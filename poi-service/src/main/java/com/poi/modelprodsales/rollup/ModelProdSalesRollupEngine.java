@@ -1,0 +1,621 @@
+package com.poi.modelprodsales.rollup;
+
+import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesPoiBootstrap;
+import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesHistoryWeekFoldSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
+import com.poi.modelprodsales.integrate.ModelProdSalesSheetBuilder;
+import com.poi.modelprodsales.integrate.ModelProdSalesStyles;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+
+import java.io.ByteArrayOutputStream;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 已生成产销表的纵向叠加器；只搬运既有套与公式，不重新执行 IntegrateEngine。
+ * <p>唯一键 = 全部主数据列，仅作身份标识；叠表时同键也各叠各的，不合并。
+ * <p>{@code keepFormulas=true}：保留公式并按行偏移重写；{@code false}：公式格落成数值/文本。
+ */
+public final class ModelProdSalesRollupEngine {
+    private ModelProdSalesRollupEngine() {
+    }
+
+    public static final class NamedBytes {
+        private final String fileLabel;
+        private final byte[] bytes;
+
+        public NamedBytes(String fileLabel, byte[] bytes) {
+            this.fileLabel = fileLabel == null || fileLabel.trim().isEmpty() ? "未命名文件" : fileLabel;
+            this.bytes = bytes;
+        }
+
+        public String getFileLabel() {
+            return fileLabel;
+        }
+
+        public byte[] getBytes() {
+            return bytes;
+        }
+    }
+
+    /**
+     * @param keepFormulas true=汇总（带公式）：保留并按行偏移重写公式；
+     *                     false=汇总（纯数据）：全部落成数值/文本，不写活公式
+     */
+    public static ModelProdSalesRollupResult rollup(
+            List<NamedBytes> sources, YearMonth period, byte[] publicMergedWorkbookOrNull) throws Exception {
+        return rollup(sources, period, publicMergedWorkbookOrNull, true);
+    }
+
+    public static ModelProdSalesRollupResult rollup(
+            List<NamedBytes> sources, YearMonth period, byte[] publicMergedWorkbookOrNull,
+            boolean keepFormulas) throws Exception {
+        List<OpenSource> opened = openSources(sources);
+        try {
+            List<ModelProdSalesRollupHeaderIssues> issues = validate(opened, period);
+            if (!issues.isEmpty()) {
+                throw new ModelProdSalesRollupHeaderException(issues);
+            }
+            try (XSSFWorkbook output = new XSSFWorkbook();
+                 ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+                List<String> names = targetSheetNames(opened);
+                List<String> warnings = new ArrayList<String>();
+                Map<Integer, Map<String, Map<Integer, Integer>>> rowMaps = allocateRows(output, opened, names);
+                copySources(output, opened, names, rowMaps, warnings, keepFormulas);
+                copyPublicSheets(output, publicMergedWorkbookOrNull);
+                orderSheets(output);
+                applyStandardHeaderAndViews(output, period);
+                output.write(bytes);
+                List<String> sheetNames = sheetNames(output);
+                return new ModelProdSalesRollupResult(bytes.toByteArray(), warnings,
+                        sheetNames, countSets(output, names));
+            }
+        } finally {
+            for (OpenSource source : opened) {
+                source.workbook.close();
+            }
+        }
+    }
+
+    private static List<OpenSource> openSources(List<NamedBytes> sources) throws Exception {
+        List<OpenSource> opened = new ArrayList<OpenSource>();
+        if (sources == null) {
+            return opened;
+        }
+        for (int i = 0; i < sources.size(); i++) {
+            NamedBytes source = sources.get(i);
+            if (source == null || source.getBytes() == null || source.getBytes().length == 0) {
+                continue;
+            }
+            opened.add(new OpenSource(i, source.getFileLabel(),
+                    ModelProdSalesPoiBootstrap.openWorkbook(source.getBytes(), source.getFileLabel())));
+        }
+        return opened;
+    }
+
+    private static List<ModelProdSalesRollupHeaderIssues> validate(List<OpenSource> sources, YearMonth period) {
+        List<ModelProdSalesRollupHeaderIssues> issues = new ArrayList<ModelProdSalesRollupHeaderIssues>();
+        for (OpenSource source : sources) {
+            issues.addAll(ModelProdSalesRollupHeaderValidator.validate(source.workbook, source.fileLabel, period));
+        }
+        return issues;
+    }
+
+    private static List<String> targetSheetNames(List<OpenSource> sources) {
+        Set<String> plants = new LinkedHashSet<String>();
+        boolean project = false;
+        boolean summary = false;
+        for (OpenSource source : sources) {
+            for (int i = 0; i < source.workbook.getNumberOfSheets(); i++) {
+                String name = source.workbook.getSheetName(i);
+                project |= ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name);
+                summary |= ModelProdSalesConstants.SUMMARY_SHEET_NAME.equals(name);
+                if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+                    plants.add(name);
+                }
+            }
+        }
+        List<String> result = new ArrayList<String>();
+        if (project) {
+            result.add(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+        }
+        if (summary) {
+            result.add(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
+        }
+        List<String> sortedPlants = new ArrayList<String>(plants);
+        Collections.sort(sortedPlants);
+        result.addAll(sortedPlants);
+        return result;
+    }
+
+    /** 先为全部来源分配行，保证公式可引用同一来源中任意结果 Sheet。 */
+    private static Map<Integer, Map<String, Map<Integer, Integer>>> allocateRows(
+            XSSFWorkbook output, List<OpenSource> sources, List<String> names) {
+        Map<Integer, Map<String, Map<Integer, Integer>>> all = new HashMap<Integer, Map<String, Map<Integer, Integer>>>();
+        for (String name : names) {
+            Sheet first = firstSheet(sources, name);
+            Sheet target = output.createSheet(name);
+            copySheetSettings(first, target);
+            copyRows(first, target, 0, dataStart(name) - 2, 0,
+                    Collections.<String, Map<Integer, Integer>>emptyMap(), name, new HashMap<CellStyle, CellStyle>());
+            copyMergedRegions(first, target, 0, dataStart(name) - 2, 0);
+            int next = dataStart(name) - 1;
+            for (OpenSource source : sources) {
+                Sheet from = source.workbook.getSheet(name);
+                if (from == null) {
+                    continue;
+                }
+                int last = lastNonEmptyDataRow0(from, name);
+                if (last < dataStart(name) - 1) {
+                    continue;
+                }
+                Map<String, Map<Integer, Integer>> sourceMaps = all.get(source.sourceIndex);
+                if (sourceMaps == null) {
+                    sourceMaps = new HashMap<String, Map<Integer, Integer>>();
+                    all.put(source.sourceIndex, sourceMaps);
+                }
+                Map<Integer, Integer> map = new HashMap<Integer, Integer>();
+                sourceMaps.put(name, map);
+                for (int oldRow0 = dataStart(name) - 1; oldRow0 <= last; oldRow0++) {
+                    map.put(oldRow0 + 1, next + 1);
+                    next++;
+                }
+            }
+        }
+        return all;
+    }
+
+    private static void copySources(XSSFWorkbook output, List<OpenSource> sources, List<String> names,
+                                    Map<Integer, Map<String, Map<Integer, Integer>>> rowMaps,
+                                    List<String> warnings, boolean keepFormulas) {
+        Map<Workbook, Map<CellStyle, CellStyle>> styleMaps = new HashMap<Workbook, Map<CellStyle, CellStyle>>();
+        Map<Workbook, org.apache.poi.ss.usermodel.FormulaEvaluator> evaluators =
+                keepFormulas ? null : new java.util.IdentityHashMap<Workbook, org.apache.poi.ss.usermodel.FormulaEvaluator>();
+        for (String name : names) {
+            Sheet target = output.getSheet(name);
+            for (OpenSource source : sources) {
+                Sheet from = source.workbook.getSheet(name);
+                Map<String, Map<Integer, Integer>> sourceMaps = rowMaps.get(source.sourceIndex);
+                if (from == null || sourceMaps == null || sourceMaps.get(name) == null) {
+                    continue;
+                }
+                Map<Integer, Integer> rows = sourceMaps.get(name);
+                int last = lastNonEmptyDataRow0(from, name);
+                if (last < dataStart(name) - 1) {
+                    continue;
+                }
+                int delta = rows.get(dataStart(name)) - dataStart(name);
+                Map<CellStyle, CellStyle> styles = styleMaps.get(source.workbook);
+                if (styles == null) {
+                    styles = new HashMap<CellStyle, CellStyle>();
+                    styleMaps.put(source.workbook, styles);
+                }
+                org.apache.poi.ss.usermodel.FormulaEvaluator evaluator = null;
+                if (evaluators != null) {
+                    evaluator = evaluators.get(source.workbook);
+                    if (evaluator == null) {
+                        evaluator = source.workbook.getCreationHelper().createFormulaEvaluator();
+                        evaluators.put(source.workbook, evaluator);
+                    }
+                }
+                copyRows(from, target, dataStart(name) - 1, last, delta, sourceMaps, name,
+                        styles, source.fileLabel, warnings, keepFormulas, evaluator);
+                copyMergedDataRegions(from, target, dataStart(name) - 1, rows, sourceMaps, name, delta);
+            }
+        }
+    }
+
+    /**
+     * 数据区最后一行（0-based）：忽略末尾空行，避免 Excel 虚高 lastRowNum 把后续来源的套挤歪。
+     */
+    private static int lastNonEmptyDataRow0(Sheet sheet, String name) {
+        int start = dataStart(name) - 1;
+        int last = sheet.getLastRowNum();
+        for (int r = last; r >= start; r--) {
+            if (!isEmptyRow(sheet.getRow(r))) {
+                return r;
+            }
+        }
+        return start - 1;
+    }
+
+    private static boolean isEmptyRow(Row row) {
+        if (row == null) {
+            return true;
+        }
+        short last = row.getLastCellNum();
+        if (last < 0) {
+            return true;
+        }
+        for (int c = 0; c < last; c++) {
+            Cell cell = row.getCell(c);
+            if (cell == null) {
+                continue;
+            }
+            CellType type = cell.getCellType();
+            if (type == CellType.BLANK) {
+                continue;
+            }
+            if (type == CellType.STRING) {
+                String v = cell.getStringCellValue();
+                if (v != null && !v.trim().isEmpty()) {
+                    return false;
+                }
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    private static void copyRows(Sheet from, Sheet target, int firstRow0, int lastRow0, int rowDelta,
+                                 Map<String, Map<Integer, Integer>> sourceMaps, String currentSheet,
+                                 Map<CellStyle, CellStyle> styleMap) {
+        copyRows(from, target, firstRow0, lastRow0, rowDelta, sourceMaps, currentSheet, styleMap,
+                null, null, true, null);
+    }
+
+    private static void copyRows(Sheet from, Sheet target, int firstRow0, int lastRow0, int rowDelta,
+                                 Map<String, Map<Integer, Integer>> sourceMaps, String currentSheet,
+                                 Map<CellStyle, CellStyle> styleMap, String fileLabel, List<String> warnings,
+                                 boolean keepFormulas,
+                                 org.apache.poi.ss.usermodel.FormulaEvaluator evaluator) {
+        for (int oldRow0 = Math.max(0, firstRow0); oldRow0 <= lastRow0; oldRow0++) {
+            Row oldRow = from.getRow(oldRow0);
+            int targetRow0 = oldRow0 + rowDelta;
+            if (sourceMaps != null && sourceMaps.get(currentSheet) != null
+                    && sourceMaps.get(currentSheet).get(oldRow0 + 1) != null) {
+                targetRow0 = sourceMaps.get(currentSheet).get(oldRow0 + 1) - 1;
+            }
+            Row newRow = target.getRow(targetRow0);
+            if (newRow == null) {
+                newRow = target.createRow(targetRow0);
+            }
+            if (oldRow == null) {
+                continue;
+            }
+            newRow.setHeight(oldRow.getHeight());
+            if (oldRow.getRowStyle() != null) {
+                newRow.setRowStyle(cloneStyle(oldRow.getRowStyle(), target.getWorkbook(), styleMap));
+            }
+            for (int col = 0; col < oldRow.getLastCellNum(); col++) {
+                Cell oldCell = oldRow.getCell(col);
+                if (oldCell == null) {
+                    continue;
+                }
+                Cell newCell = newRow.createCell(col);
+                copyCell(oldCell, newCell, currentSheet, rowDelta, sourceMaps, fileLabel, warnings,
+                        targetRow0 + 1, keepFormulas, evaluator);
+                if (oldCell.getCellStyle() != null) {
+                    newCell.setCellStyle(cloneStyle(oldCell.getCellStyle(), target.getWorkbook(), styleMap));
+                }
+            }
+        }
+    }
+
+    private static void copyCell(Cell from, Cell to, String currentSheet, int rowDelta,
+                                 Map<String, Map<Integer, Integer>> sourceMaps,
+                                 String fileLabel, List<String> warnings, int targetRow1,
+                                 boolean keepFormulas,
+                                 org.apache.poi.ss.usermodel.FormulaEvaluator evaluator) {
+        CellType type = from.getCellType();
+        switch (type) {
+            case STRING:
+                to.setCellValue(from.getRichStringCellValue());
+                break;
+            case NUMERIC:
+                to.setCellValue(from.getNumericCellValue());
+                break;
+            case BOOLEAN:
+                to.setCellValue(from.getBooleanCellValue());
+                break;
+            case FORMULA:
+                if (keepFormulas) {
+                    writeFormulaPreferringRewrite(from, to, currentSheet, rowDelta, sourceMaps,
+                            fileLabel, warnings, targetRow1);
+                } else {
+                    writeFormulaAsValue(from, to, fileLabel, warnings, currentSheet, targetRow1, evaluator);
+                }
+                break;
+            case ERROR:
+                to.setCellErrorValue(from.getErrorCellValue());
+                break;
+            default:
+                to.setBlank();
+                break;
+        }
+    }
+
+    /** 带公式模式：按行偏移重写后仍写公式，不因映射不全而抹成缓存值。 */
+    private static void writeFormulaPreferringRewrite(Cell from, Cell to, String currentSheet, int rowDelta,
+                                                      Map<String, Map<Integer, Integer>> sourceMaps,
+                                                      String fileLabel, List<String> warnings, int targetRow1) {
+        String original = from.getCellFormula();
+        ModelProdSalesRollupFormulaRewriter.RewriteResult rewritten =
+                ModelProdSalesRollupFormulaRewriter.rewrite(original, currentSheet, rowDelta, sourceMaps);
+        try {
+            to.setCellFormula(rewritten.getFormula());
+        } catch (Exception ex) {
+            if (tryWriteCachedValue(from, to)) {
+                if (warnings != null) {
+                    warnings.add((fileLabel == null ? "来源" : fileLabel) + " / " + currentSheet
+                            + " 第" + targetRow1 + "行：公式写入失败，已改为缓存值。原式：" + original);
+                }
+                return;
+            }
+            to.setBlank();
+            if (warnings != null) {
+                warnings.add((fileLabel == null ? "来源" : fileLabel) + " / " + currentSheet
+                        + " 第" + targetRow1 + "行：公式写入失败且无缓存值。原式：" + original);
+            }
+            return;
+        }
+        if (rewritten.isIncomplete() && warnings != null) {
+            warnings.add((fileLabel == null ? "来源" : fileLabel) + " / " + currentSheet
+                    + " 第" + targetRow1 + "行：部分行引用未能完整映射，已按最佳努力重写："
+                    + rewritten.getFormula());
+        }
+    }
+
+    /** 纯数据模式：公式格只落缓存/求值结果，不写活公式。evaluator 按源簿复用。 */
+    private static void writeFormulaAsValue(Cell from, Cell to, String fileLabel, List<String> warnings,
+                                            String currentSheet, int targetRow1,
+                                            org.apache.poi.ss.usermodel.FormulaEvaluator evaluator) {
+        if (tryWriteCachedValue(from, to)) {
+            return;
+        }
+        try {
+            org.apache.poi.ss.usermodel.FormulaEvaluator ev = evaluator;
+            if (ev == null) {
+                ev = from.getSheet().getWorkbook().getCreationHelper().createFormulaEvaluator();
+            }
+            org.apache.poi.ss.usermodel.CellValue cv = ev.evaluate(from);
+            if (cv == null) {
+                to.setBlank();
+                return;
+            }
+            switch (cv.getCellType()) {
+                case NUMERIC:
+                    to.setCellValue(cv.getNumberValue());
+                    return;
+                case STRING:
+                    to.setCellValue(cv.getStringValue());
+                    return;
+                case BOOLEAN:
+                    to.setCellValue(cv.getBooleanValue());
+                    return;
+                default:
+                    to.setBlank();
+            }
+        } catch (Exception ex) {
+            to.setBlank();
+            if (warnings != null) {
+                warnings.add((fileLabel == null ? "来源" : fileLabel) + " / " + currentSheet
+                        + " 第" + targetRow1 + "行：纯数据模式无法取公式值，已留空。原式："
+                        + from.getCellFormula());
+            }
+        }
+    }
+
+    private static boolean tryWriteCachedValue(Cell from, Cell to) {
+        try {
+            switch (from.getCachedFormulaResultType()) {
+                case NUMERIC:
+                    to.setCellValue(from.getNumericCellValue());
+                    return true;
+                case STRING:
+                    to.setCellValue(from.getRichStringCellValue());
+                    return true;
+                case BOOLEAN:
+                    to.setCellValue(from.getBooleanCellValue());
+                    return true;
+                default:
+                    return false;
+            }
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static CellStyle cloneStyle(CellStyle from, Workbook output, Map<CellStyle, CellStyle> styles) {
+        CellStyle result = styles.get(from);
+        if (result == null) {
+            result = output.createCellStyle();
+            result.cloneStyleFrom(from);
+            styles.put(from, result);
+        }
+        return result;
+    }
+
+    private static void copyMergedDataRegions(Sheet from, Sheet target, int dataStart0,
+                                              Map<Integer, Integer> rowMap,
+                                              Map<String, Map<Integer, Integer>> sourceMaps,
+                                              String name, int delta) {
+        for (int i = 0; i < from.getNumMergedRegions(); i++) {
+            CellRangeAddress region = from.getMergedRegion(i);
+            if (region.getFirstRow() < dataStart0 || region.getLastRow() < dataStart0) {
+                continue;
+            }
+            Integer start = rowMap.get(region.getFirstRow() + 1);
+            Integer end = rowMap.get(region.getLastRow() + 1);
+            if (start != null && end != null) {
+                target.addMergedRegion(new CellRangeAddress(start - 1, end - 1,
+                        region.getFirstColumn(), region.getLastColumn()));
+            }
+        }
+    }
+
+    private static void copyMergedRegions(Sheet from, Sheet target, int firstRow0, int lastRow0, int delta) {
+        for (int i = 0; i < from.getNumMergedRegions(); i++) {
+            CellRangeAddress region = from.getMergedRegion(i);
+            if (region.getFirstRow() >= firstRow0 && region.getLastRow() <= lastRow0) {
+                target.addMergedRegion(new CellRangeAddress(region.getFirstRow() + delta, region.getLastRow() + delta,
+                        region.getFirstColumn(), region.getLastColumn()));
+            }
+        }
+    }
+
+    private static void copySheetSettings(Sheet from, Sheet target) {
+        target.setDefaultColumnWidth(from.getDefaultColumnWidth());
+        target.setDefaultRowHeight(from.getDefaultRowHeight());
+        target.setDefaultRowHeightInPoints(from.getDefaultRowHeightInPoints());
+        target.setDisplayGridlines(from.isDisplayGridlines());
+        target.createFreezePane(from.getPaneInformation() != null && from.getPaneInformation().isFreezePane()
+                ? from.getPaneInformation().getVerticalSplitPosition() : 0,
+                from.getPaneInformation() != null && from.getPaneInformation().isFreezePane()
+                        ? from.getPaneInformation().getHorizontalSplitPosition() : 0);
+        Row header = from.getRow(dataStart(from.getSheetName()) - 2);
+        int maxCol = header == null ? 0 : header.getLastCellNum();
+        for (int c = 0; c < maxCol; c++) {
+            target.setColumnWidth(c, from.getColumnWidth(c));
+            target.setColumnHidden(c, from.isColumnHidden(c));
+        }
+    }
+
+    private static void copyPublicSheets(XSSFWorkbook output, byte[] publicBytes) throws Exception {
+        if (publicBytes == null || publicBytes.length == 0) {
+            return;
+        }
+        try (Workbook publicWorkbook = ModelProdSalesPoiBootstrap.openWorkbook(publicBytes, "产销表公共文件")) {
+            Map<CellStyle, CellStyle> styles = new HashMap<CellStyle, CellStyle>();
+            for (int i = 0; i < publicWorkbook.getNumberOfSheets(); i++) {
+                Sheet from = publicWorkbook.getSheetAt(i);
+                if (output.getSheet(from.getSheetName()) != null) {
+                    continue;
+                }
+                Sheet target = output.createSheet(from.getSheetName());
+                copySheetSettings(from, target);
+                copyRows(from, target, 0, from.getLastRowNum(), 0,
+                        Collections.<String, Map<Integer, Integer>>emptyMap(), from.getSheetName(), styles);
+                copyMergedRegions(from, target, 0, from.getLastRowNum(), 0);
+            }
+        }
+    }
+
+    private static Map<String, Integer> countSets(Workbook workbook, List<String> names) {
+        Map<String, Integer> result = new LinkedHashMap<String, Integer>();
+        for (String name : names) {
+            Sheet sheet = workbook.getSheet(name);
+            if (sheet == null) {
+                result.put(name, 0);
+                continue;
+            }
+            int last = lastNonEmptyDataRow0(sheet, name);
+            int rows = Math.max(0, last - (dataStart(name) - 1) + 1);
+            int blockSize = ModelProdSalesRollupSuiteSupport.rowsPerSuite(name);
+            result.put(name, rows / blockSize);
+        }
+        return result;
+    }
+
+    private static int dataStart(String name) {
+        return ModelProdSalesRollupSuiteSupport.dataStartRow1(name);
+    }
+
+    private static Sheet firstSheet(List<OpenSource> sources, String name) {
+        for (OpenSource source : sources) {
+            Sheet sheet = source.workbook.getSheet(name);
+            if (sheet != null) {
+                return sheet;
+            }
+        }
+        throw new IllegalStateException("未找到待叠加 Sheet：" + name);
+    }
+
+    private static List<String> sheetNames(Workbook workbook) {
+        List<String> names = new ArrayList<String>();
+        for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
+            names.add(workbook.getSheetName(i));
+        }
+        return names;
+    }
+
+    private static void orderSheets(Workbook workbook) {
+        List<String> publicNames = new ArrayList<String>();
+        List<String> plants = new ArrayList<String>();
+        for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
+            String name = workbook.getSheetName(i);
+            if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+                plants.add(name);
+            } else if (!ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name)
+                    && !ModelProdSalesConstants.SUMMARY_SHEET_NAME.equals(name)) {
+                publicNames.add(name);
+            }
+        }
+        Collections.sort(plants);
+        int position = 0;
+        for (String name : publicNames) {
+            workbook.setSheetOrder(name, position++);
+        }
+        if (workbook.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME) != null) {
+            workbook.setSheetOrder(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME, position++);
+        }
+        if (workbook.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME) != null) {
+            workbook.setSheetOrder(ModelProdSalesConstants.SUMMARY_SHEET_NAME, position++);
+        }
+        for (String name : plants) {
+            workbook.setSheetOrder(name, position++);
+        }
+    }
+
+    /**
+     * 产销汇总 / 产销xxxx：标准全年月周表头 + 默认列组合；项目汇总：历史周折叠。
+     * 与生成产销表 / 手改一致，避免叠表后只剩隐藏列、丢失大纲视图。
+     */
+    private static void applyStandardHeaderAndViews(XSSFWorkbook output, YearMonth period) {
+        if (output == null || period == null) {
+            return;
+        }
+        YearMonth previous = ModelProdSalesLayout.periodAnchor();
+        ModelProdSalesLayout.setPeriodAnchor(period);
+        try {
+            List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(period);
+            ModelProdSalesStyles sharedStyles = new ModelProdSalesStyles(output);
+            for (int i = 0; i < output.getNumberOfSheets(); i++) {
+                String name = output.getSheetName(i);
+                Sheet sheet = output.getSheetAt(i);
+                if (ModelProdSalesConstants.SUMMARY_SHEET_NAME.equals(name)
+                        || ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+                    ModelProdSalesSheetBuilder.applyStandardHeaderAndColumnView(sheet, years, sharedStyles);
+                } else if (ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name)) {
+                    ModelProdSalesHistoryWeekFoldSupport.collapseWeekColumnsBeforeAnchor(
+                            sheet, ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1);
+                }
+            }
+        } finally {
+            if (previous != null) {
+                ModelProdSalesLayout.setPeriodAnchor(previous);
+            } else {
+                ModelProdSalesLayout.clearPeriodAnchor();
+            }
+        }
+    }
+
+    private static final class OpenSource {
+        private final int sourceIndex;
+        private final String fileLabel;
+        private final Workbook workbook;
+
+        private OpenSource(int sourceIndex, String fileLabel, Workbook workbook) {
+            this.sourceIndex = sourceIndex;
+            this.fileLabel = fileLabel;
+            this.workbook = workbook;
+        }
+    }
+}

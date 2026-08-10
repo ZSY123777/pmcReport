@@ -1,0 +1,100 @@
+Budget导入模板配置说明
+================================
+
+## 一、模板文件要求
+
+文件名: budget_template.xlsx
+位置: public/template/budget_template.xlsx
+格式: Excel文件 (.xlsx 或 .xls)
+
+## 二、模板表头（必须包含的列）
+
+根据您的系统需求，模板应包含以下列：
+
+1. 代码 (code)
+2. PM (pm)
+3. No. (no)
+4. Belong to (belongTo)
+5. Program (program)
+6. Category (category)
+7. Y26 Target (y26Target)
+8. Status (status)
+9. Config. Qty (configQty)
+10. BOM Cost ($) (bomCost)
+11. SubTot ($) (subTotal)
+12. Material Loss Qty (materialLossQty)
+13. EV (ev)
+14. PS (ps)
+15. Pilot run (pilotRun)
+16. Yield Loss (yieldLoss)
+17. DVT (dvt)
+18. PQT (pqt)
+19. Sample (sample)
+20. Fixture Qty (fixtureQty)
+21. Cost for fixture ($) (costForFixture)
+22. PCB/PCBA (pcbPcba)
+23. Housing Molding (housingMolding)
+24. Housing Mechaning (housingMechaning)
+25. Optics (optics)
+26. Lens (lens)
+27. Cover (cover)
+28. MIM (mim)
+29. CB (cb)
+30. 压条 (yatiao)
+31. Optical Equip Cost (opticalEquipCost)
+32. Optical Equip Qty (opticalEquipQty)
+33. Optical Equip Budget (opticalEquipBudget)
+34. RF Equip Cost (rfEquipCost)
+35. RF Equip Qty (rfEquipQty)
+36. RF Equip Budget (rfEquipBudget)
+37. Test Equip Cost (testEquipCost)
+38. Test Equip Qty (testEquipQty)
+39. Test Equip Budget (testEquipBudget)
+40. Mechanical Equip Cost (mechanicalEquipCost)
+41. Mechanical Equip Qty (mechanicalEquipQty)
+42. Mechanical Equip Budget (mechanicalEquipBudget)
+43. Equip Amortize (equipAmortizeBudget)
+44. Equip Calibration (equipCalibration)
+45. Equip Warranty Promotion (equipWarrantyPromotion)
+46. Lab Maintenance Materials (labMaintenanceMaterials)
+47. Lab Maintenance Cost (labMaintenanceCost)
+48. Auto handling (autoHandlingBudget)
+49. Budget (budget1)
+50. Budget (budget2)
+
+## 三、示例数据（第二行）
+
+建议在模板中添加一行示例数据，例如：
+
+P0001, PM1, 1, Dept-1, Program-A, Molding, 5000, Active, 10, 150.50, 1500, 2, Yes, No, 5, 2%, Pass, Pass, 10, 3, 500, 80, 120, 95, 200, 150, 75, 110, 85, 45, 5000, 2, 6000, 4500, 1, 5000, 8000, 3, 9000, 3500, 2, 4000, 15000, 2000, 1500, 800, 1200, 3000, 25000, 18000
+
+## 四、如何创建模板
+
+### 方法1: 使用Excel手动创建
+1. 打开Microsoft Excel
+2. 在第一行输入所有列名（见上面的列表）
+3. 在第二行添加一行示例数据
+4. 保存为 budget_template.xlsx
+
+### 方法2: 从系统导出
+1. 在系统中选择部分数据
+2. 导出为Excel文件
+3. 清空数据行，只保留表头和一行示例
+4. 另存为 budget_template.xlsx
+
+### 方法3: 使用后端生成
+如果有后端API支持，可以让后端自动生成标准模板。
+
+## 五、放置模板文件
+
+将创建好的 budget_template.xlsx 文件复制到：
+项目目录/public/template/budget_template.xlsx
+
+重启开发服务器后即可使用下载功能。
+
+## 六、验证
+
+1. 启动项目: npm run dev
+2. 点击工具栏的"下载模板"按钮
+3. 应该能够成功下载 budget_template.xlsx 文件
+

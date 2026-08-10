@@ -1,0 +1,28 @@
+---
+description: 禁止启动自动跑 DDL；BudgetDB 为主库；MTRDB_V2 仅料号查询；两库 IP 不同
+alwaysApply: true
+---
+
+# 数据库与 Schema 初始化
+
+## 两库分离（IP / 库名都不同，禁止搞混）
+
+| 角色 | 库名 | 开发环境 IP（见 `application-dev.yml`） | 配置 | 用途 |
+|------|------|------------------------------------------|------|------|
+| **主库** | BudgetDB | `10.162.122.141:1433` | `spring.datasource` | 文件库、OutTH、工单等业务表 |
+| **料号库** | MTRDB_V2 | `10.168.0.93:1433` | `mtrdb.*` → `mtrDbJdbcTemplate` | **只做料号查询** |
+
+- 两台机器、两套账号，**不是**同一服务器上的两个库。
+- 业务 DDL / 手动执行 `sql/*_prod_release.sql` → **只对 BudgetDB**。
+- 料号查询 SQL → **只对 MTRDB_V2**；禁止在其上建表/改表/跑业务 DDL。
+- 生产 IP 以 `application-prod.yml` 为准，但「主库 ≠ 料号库、IP 不同」这条永远成立。
+
+## 禁止启动自动执行 SQL
+
+- **不要**写/恢复 `*SchemaInitializer`、`ApplicationRunner` 去 `CREATE`/`ALTER` 表
+- 表结构变更只落在 `poi-service/sql/**`（如 `*_prod_release.sql`），**等用户自己执行**
+- Agent **不要**擅自对生产/共享库执行 DDL（除非用户当场明确要求）
+
+## MTR 数据源
+
+- 只注册 `mtrDbJdbcTemplate`，**禁止**把 MTR 连接注册成 `DataSource` Bean（会挤掉 BudgetDB 自动配置，业务误连料号库）

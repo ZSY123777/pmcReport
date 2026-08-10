@@ -1,0 +1,795 @@
+package com.poi.modelprodsales.integrate;
+
+import com.poi.modelprodsales.ModelProdSalesConstants;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCols;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
+
+import java.util.List;
+
+/**
+ * 构建「产销汇总」Sheet：双行表头 + 3 套样例数据 + 套边框。
+ */
+public final class ModelProdSalesSheetBuilder {
+
+    private ModelProdSalesSheetBuilder() {
+    }
+
+    /**
+     * 产销汇总 / 产销xxxx：按标准「月→桥接→周」重写表头样式，并套默认列组合（与生成/手改一致）。
+     * 不改数据区；用于产销最终叠表后对齐视图。
+     */
+    public static void applyStandardHeaderAndColumnView(Sheet sheet, List<Integer> years) {
+        if (sheet == null || years == null || years.isEmpty()) {
+            return;
+        }
+        if (!(sheet.getWorkbook() instanceof XSSFWorkbook)) {
+            return;
+        }
+        applyStandardHeaderAndColumnView(sheet, years, new ModelProdSalesStyles((XSSFWorkbook) sheet.getWorkbook()));
+    }
+
+    /** 多 Sheet 刷表头时复用同一 {@link ModelProdSalesStyles}，避免样式对象膨胀。 */
+    public static void applyStandardHeaderAndColumnView(Sheet sheet, List<Integer> years,
+                                                        ModelProdSalesStyles styles) {
+        if (sheet == null || years == null || years.isEmpty() || styles == null) {
+            return;
+        }
+        ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
+        writeHeaders(sheet, years, cols, styles);
+        applyColumnWidths(sheet, cols);
+    }
+
+    public static void buildSummarySheet(XSSFWorkbook wb, List<Integer> years,
+                                         boolean includeSampleBlock, boolean formulaMode) {
+        buildSummarySheet(wb, years, includeSampleBlock, formulaMode, null, null, null, null);
+    }
+
+    public static void buildSummarySheet(XSSFWorkbook wb, List<Integer> years,
+                                         boolean includeSampleBlock, boolean formulaMode,
+                                         List<ModelProdSalesRecord> records,
+                                         ModelProdSalesSheetLayout salesForecastLayout,
+                                         Sheet salesForecastSheet) {
+        buildSummarySheet(wb, years, includeSampleBlock, formulaMode, records,
+                salesForecastLayout, salesForecastSheet, null);
+    }
+
+    public static void buildSummarySheet(XSSFWorkbook wb, List<Integer> years,
+                                         boolean includeSampleBlock, boolean formulaMode,
+                                         List<ModelProdSalesRecord> records,
+                                         ModelProdSalesSheetLayout salesForecastLayout,
+                                         Sheet salesForecastSheet,
+                                         ModelProdSalesSalesForecastIndex salesForecastIndex) {
+        buildOutputSheet(wb, ModelProdSalesConstants.SUMMARY_SHEET_NAME, years, includeSampleBlock,
+                formulaMode, records, salesForecastLayout, salesForecastSheet, salesForecastIndex,
+                null, null, null, null, null, null,
+                ModelProdSalesYieldCycleProcessIndex.empty());
+    }
+
+    public static void buildSummarySheet(XSSFWorkbook wb, List<Integer> years,
+                                         boolean includeSampleBlock, boolean formulaMode,
+                                         List<ModelProdSalesRecord> records,
+                                         ModelProdSalesSheetLayout salesForecastLayout,
+                                         Sheet salesForecastSheet,
+                                         ModelProdSalesSalesForecastIndex salesForecastIndex,
+                                         ModelProdSalesPlantMasterLayout plantMasterLayout,
+                                         Sheet plantMasterSheet,
+                                         ModelProdSalesPlantMasterIndex plantMasterIndex,
+                                         ModelProdSalesYieldCycleLayout yieldCycleLayout,
+                                         Sheet yieldCycleSheet,
+                                         ModelProdSalesYieldCycleIndex yieldCycleIndex) {
+        buildSummarySheet(wb, years, includeSampleBlock, formulaMode, records,
+                salesForecastLayout, salesForecastSheet, salesForecastIndex,
+                plantMasterLayout, plantMasterSheet, plantMasterIndex,
+                yieldCycleLayout, yieldCycleSheet, yieldCycleIndex,
+                ModelProdSalesYieldCycleProcessIndex.empty());
+    }
+
+    public static void buildSummarySheet(XSSFWorkbook wb, List<Integer> years,
+                                         boolean includeSampleBlock, boolean formulaMode,
+                                         List<ModelProdSalesRecord> records,
+                                         ModelProdSalesSheetLayout salesForecastLayout,
+                                         Sheet salesForecastSheet,
+                                         ModelProdSalesSalesForecastIndex salesForecastIndex,
+                                         ModelProdSalesPlantMasterLayout plantMasterLayout,
+                                         Sheet plantMasterSheet,
+                                         ModelProdSalesPlantMasterIndex plantMasterIndex,
+                                         ModelProdSalesYieldCycleLayout yieldCycleLayout,
+                                         Sheet yieldCycleSheet,
+                                         ModelProdSalesYieldCycleIndex yieldCycleIndex,
+                                         ModelProdSalesYieldCycleProcessIndex yieldProcessIndex) {
+        buildOutputSheet(wb, ModelProdSalesConstants.SUMMARY_SHEET_NAME, years, includeSampleBlock,
+                formulaMode, records, salesForecastLayout, salesForecastSheet, salesForecastIndex,
+                plantMasterLayout, plantMasterSheet, plantMasterIndex,
+                yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex);
+    }
+
+    public static void buildOutputSheet(XSSFWorkbook wb, String sheetName, List<Integer> years,
+                                        boolean includeSampleBlock, boolean formulaMode,
+                                        List<ModelProdSalesRecord> records,
+                                        ModelProdSalesSheetLayout salesForecastLayout,
+                                        Sheet salesForecastSheet,
+                                        ModelProdSalesSalesForecastIndex salesForecastIndex,
+                                        ModelProdSalesPlantMasterLayout plantMasterLayout,
+                                        Sheet plantMasterSheet,
+                                        ModelProdSalesPlantMasterIndex plantMasterIndex) {
+        buildOutputSheet(wb, sheetName, years, includeSampleBlock, formulaMode, records,
+                salesForecastLayout, salesForecastSheet, salesForecastIndex,
+                plantMasterLayout, plantMasterSheet, plantMasterIndex,
+                null, null, null, ModelProdSalesYieldCycleProcessIndex.empty());
+    }
+
+    public static void buildOutputSheet(XSSFWorkbook wb, String sheetName, List<Integer> years,
+                                        boolean includeSampleBlock, boolean formulaMode,
+                                        List<ModelProdSalesRecord> records,
+                                        ModelProdSalesSheetLayout salesForecastLayout,
+                                        Sheet salesForecastSheet,
+                                        ModelProdSalesSalesForecastIndex salesForecastIndex,
+                                        ModelProdSalesPlantMasterLayout plantMasterLayout,
+                                        Sheet plantMasterSheet,
+                                        ModelProdSalesPlantMasterIndex plantMasterIndex,
+                                        ModelProdSalesYieldCycleLayout yieldCycleLayout,
+                                        Sheet yieldCycleSheet,
+                                        ModelProdSalesYieldCycleIndex yieldCycleIndex) {
+        buildOutputSheet(wb, sheetName, years, includeSampleBlock, formulaMode, records,
+                salesForecastLayout, salesForecastSheet, salesForecastIndex,
+                plantMasterLayout, plantMasterSheet, plantMasterIndex,
+                yieldCycleLayout, yieldCycleSheet, yieldCycleIndex,
+                ModelProdSalesYieldCycleProcessIndex.empty());
+    }
+
+    public static void buildOutputSheet(XSSFWorkbook wb, String sheetName, List<Integer> years,
+                                        boolean includeSampleBlock, boolean formulaMode,
+                                        List<ModelProdSalesRecord> records,
+                                        ModelProdSalesSheetLayout salesForecastLayout,
+                                        Sheet salesForecastSheet,
+                                        ModelProdSalesSalesForecastIndex salesForecastIndex,
+                                        ModelProdSalesPlantMasterLayout plantMasterLayout,
+                                        Sheet plantMasterSheet,
+                                        ModelProdSalesPlantMasterIndex plantMasterIndex,
+                                        ModelProdSalesYieldCycleLayout yieldCycleLayout,
+                                        Sheet yieldCycleSheet,
+                                        ModelProdSalesYieldCycleIndex yieldCycleIndex,
+                                        ModelProdSalesYieldCycleProcessIndex yieldProcessIndex) {
+        buildOutputSheet(wb, sheetName, years, includeSampleBlock, formulaMode, records,
+                salesForecastLayout, salesForecastSheet, salesForecastIndex,
+                plantMasterLayout, plantMasterSheet, plantMasterIndex,
+                yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex,
+                null, null);
+    }
+
+    public static void buildOutputSheet(XSSFWorkbook wb, String sheetName, List<Integer> years,
+                                        boolean includeSampleBlock, boolean formulaMode,
+                                        List<ModelProdSalesRecord> records,
+                                        ModelProdSalesSheetLayout salesForecastLayout,
+                                        Sheet salesForecastSheet,
+                                        ModelProdSalesSalesForecastIndex salesForecastIndex,
+                                        ModelProdSalesPlantMasterLayout plantMasterLayout,
+                                        Sheet plantMasterSheet,
+                                        ModelProdSalesPlantMasterIndex plantMasterIndex,
+                                        ModelProdSalesYieldCycleLayout yieldCycleLayout,
+                                        Sheet yieldCycleSheet,
+                                        ModelProdSalesYieldCycleIndex yieldCycleIndex,
+                                        ModelProdSalesYieldCycleProcessIndex yieldProcessIndex,
+                                        ModelProdSalesBundleSheetIndex bundleIndex,
+                                        Sheet bundleSheet) {
+        buildOutputSheet(wb, sheetName, years, includeSampleBlock, formulaMode, records,
+                salesForecastLayout, salesForecastSheet, salesForecastIndex,
+                plantMasterLayout, plantMasterSheet, plantMasterIndex,
+                yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex,
+                bundleIndex, bundleSheet, null, null);
+    }
+
+    public static void buildOutputSheet(XSSFWorkbook wb, String sheetName, List<Integer> years,
+                                        boolean includeSampleBlock, boolean formulaMode,
+                                        List<ModelProdSalesRecord> records,
+                                        ModelProdSalesSheetLayout salesForecastLayout,
+                                        Sheet salesForecastSheet,
+                                        ModelProdSalesSalesForecastIndex salesForecastIndex,
+                                        ModelProdSalesPlantMasterLayout plantMasterLayout,
+                                        Sheet plantMasterSheet,
+                                        ModelProdSalesPlantMasterIndex plantMasterIndex,
+                                        ModelProdSalesYieldCycleLayout yieldCycleLayout,
+                                        Sheet yieldCycleSheet,
+                                        ModelProdSalesYieldCycleIndex yieldCycleIndex,
+                                        ModelProdSalesYieldCycleProcessIndex yieldProcessIndex,
+                                        ModelProdSalesBundleSheetIndex bundleIndex,
+                                        Sheet bundleSheet,
+                                        ModelProdSalesSummarySalesIndex summarySalesIndex) {
+        buildOutputSheet(wb, sheetName, years, includeSampleBlock, formulaMode, records,
+                salesForecastLayout, salesForecastSheet, salesForecastIndex,
+                plantMasterLayout, plantMasterSheet, plantMasterIndex,
+                yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex,
+                bundleIndex, bundleSheet, summarySalesIndex, null);
+    }
+
+    public static void buildOutputSheet(XSSFWorkbook wb, String sheetName, List<Integer> years,
+                                        boolean includeSampleBlock, boolean formulaMode,
+                                        List<ModelProdSalesRecord> records,
+                                        ModelProdSalesSheetLayout salesForecastLayout,
+                                        Sheet salesForecastSheet,
+                                        ModelProdSalesSalesForecastIndex salesForecastIndex,
+                                        ModelProdSalesPlantMasterLayout plantMasterLayout,
+                                        Sheet plantMasterSheet,
+                                        ModelProdSalesPlantMasterIndex plantMasterIndex,
+                                        ModelProdSalesYieldCycleLayout yieldCycleLayout,
+                                        Sheet yieldCycleSheet,
+                                        ModelProdSalesYieldCycleIndex yieldCycleIndex,
+                                        ModelProdSalesYieldCycleProcessIndex yieldProcessIndex,
+                                        ModelProdSalesBundleSheetIndex bundleIndex,
+                                        Sheet bundleSheet,
+                                        ModelProdSalesSummarySalesIndex summarySalesIndex,
+                                        ModelProdSalesStyles sharedStyles) {
+        Sheet sheet = wb.getSheet(sheetName);
+        if (sheet == null) {
+            sheet = wb.createSheet(sheetName);
+        }
+        ModelProdSalesStyles styles = sharedStyles != null ? sharedStyles : new ModelProdSalesStyles(wb);
+        // 最终厂别表：固定公共表头（月 → 桥接 → 周），含历史月/周折叠；公式仍可直链产销汇总。
+        // 不再对齐个人「产销汇总」的近周→远月无桥接布局。
+        ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
+        writeHeaders(sheet, years, cols, styles);
+        int lastDataRow0 = writeDataBlocks(sheet, cols, styles, formulaMode, records,
+                includeSampleBlock, salesForecastLayout, salesForecastSheet, salesForecastIndex,
+                plantMasterLayout, plantMasterSheet, plantMasterIndex,
+                yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex,
+                bundleIndex, bundleSheet, summarySalesIndex);
+        applyAutoFilter(sheet, lastDataRow0, cols.totalCols() - 1);
+        applyColumnWidths(sheet, cols);
+    }
+
+    /** 厂别表动态列与产销汇总一致：周列（近）→ 月列（远），无桥接 */
+    private static void writeAlignedHeaders(Sheet sheet, ModelProdSalesBundleAlignedLayout aligned,
+                                            ModelProdSalesStyles styles) {
+        int groupRowIdx = ModelProdSalesLayout.ROW_WEEK_GROUP - 1;
+        int headerRowIdx = ModelProdSalesLayout.ROW_HEADER - 1;
+        Row groupRow = sheet.getRow(groupRowIdx);
+        if (groupRow == null) {
+            groupRow = sheet.createRow(groupRowIdx);
+        }
+        groupRow.setHeightInPoints(18f);
+        Row headerRow = sheet.getRow(headerRowIdx);
+        if (headerRow == null) {
+            headerRow = sheet.createRow(headerRowIdx);
+        }
+        headerRow.setHeightInPoints(28f);
+
+        for (int c = 0; c < ModelProdSalesLayout.FIXED_HEADERS.length; c++) {
+            Cell cell = getOrCreateCell(headerRow, c);
+            cell.setCellValue(ModelProdSalesLayout.FIXED_HEADERS[c]);
+            cell.setCellStyle(styles.fixedHeader());
+            getOrCreateCell(groupRow, c).setCellStyle(styles.fixedHeader());
+        }
+
+        int weekBandStart = -1;
+        String weekBandLabel = null;
+        int lastWeekCol = -1;
+        for (ModelProdSalesBundleAlignedLayout.DynCol dc : aligned.dynCols()) {
+            Cell headerCell = getOrCreateCell(headerRow, dc.col0());
+            headerCell.setCellValue(dc.label());
+            headerCell.setCellStyle(styles.weekHeader(dc.month()));
+
+            Cell groupCell = getOrCreateCell(groupRow, dc.col0());
+            if (dc.isWeek()) {
+                String g = ModelProdSalesBundleAlignedLayout.normalizeGroupLabel(dc.groupLabel(), dc);
+                groupCell.setCellValue(g);
+                groupCell.setCellStyle(styles.weekGroupLabel());
+                if (weekBandStart < 0) {
+                    weekBandStart = dc.col0();
+                    weekBandLabel = g;
+                } else if (weekBandLabel != null && !weekBandLabel.equals(g)) {
+                    mergeGroupBand(sheet, groupRowIdx, weekBandStart, lastWeekCol);
+                    weekBandStart = dc.col0();
+                    weekBandLabel = g;
+                }
+                lastWeekCol = dc.col0();
+            } else {
+                if (weekBandStart >= 0) {
+                    mergeGroupBand(sheet, groupRowIdx, weekBandStart, lastWeekCol);
+                    weekBandStart = -1;
+                    weekBandLabel = null;
+                    lastWeekCol = -1;
+                }
+                groupCell.setCellStyle(styles.monthHeader(0));
+            }
+        }
+        if (weekBandStart >= 0 && lastWeekCol >= weekBandStart) {
+            mergeGroupBand(sheet, groupRowIdx, weekBandStart, lastWeekCol);
+        }
+
+        // 远月区：同年连续列合并写年份
+        int mi = 0;
+        List<ModelProdSalesBundleAlignedLayout.DynCol> dyn = aligned.dynCols();
+        while (mi < dyn.size()) {
+            ModelProdSalesBundleAlignedLayout.DynCol d = dyn.get(mi);
+            if (!d.isMonth()) {
+                mi++;
+                continue;
+            }
+            int year = d.year();
+            int c1 = d.col0();
+            int j = mi + 1;
+            while (j < dyn.size() && dyn.get(j).isMonth() && dyn.get(j).year() == year) {
+                j++;
+            }
+            int c2 = dyn.get(j - 1).col0();
+            Cell yearCell = getOrCreateCell(groupRow, c1);
+            yearCell.setCellValue(String.valueOf(year));
+            yearCell.setCellStyle(styles.monthHeader(0));
+            if (c2 > c1) {
+                try {
+                    sheet.addMergedRegion(new CellRangeAddress(groupRowIdx, groupRowIdx, c1, c2));
+                } catch (IllegalStateException ignored) {
+                    // overlap with prior merge
+                }
+            }
+            mi = j;
+        }
+    }
+
+    private static void mergeGroupBand(Sheet sheet, int rowIdx, int c1, int c2) {
+        if (c2 <= c1) {
+            return;
+        }
+        try {
+            sheet.addMergedRegion(new CellRangeAddress(rowIdx, rowIdx, c1, c2));
+        } catch (IllegalStateException ignored) {
+            // already merged
+        }
+    }
+
+    private static void applyAlignedColumnWidths(Sheet sheet, ModelProdSalesBundleAlignedLayout aligned) {
+        String[] fixed = ModelProdSalesLayout.FIXED_HEADERS;
+        for (int c = 0; c < ModelProdSalesLayout.FIXED_COL_COUNT; c++) {
+            String h = c < fixed.length ? fixed[c] : "";
+            int chars = 14;
+            if ("机种".equals(h) || "大机种".equals(h) || "项目代码".equals(h)) {
+                chars = 28;
+            } else if ("系列".equals(h) || "配置".equals(h) || "项".equals(h)) {
+                chars = 16;
+            }
+            sheet.setColumnWidth(c, chars * 256);
+        }
+        for (ModelProdSalesBundleAlignedLayout.DynCol dc : aligned.dynCols()) {
+            sheet.setColumnWidth(dc.col0(), 11 * 256);
+        }
+    }
+
+    /**
+     * 最终「产销」对齐「产销汇总」时，同样保留锚点之前一年的历史周列，
+     * 并默认折叠隐藏，行为与个人产销数据模板一致。
+     */
+    private static void applyAlignedHistoryWeekOutlineCollapsed(Sheet sheet,
+                                                                ModelProdSalesBundleAlignedLayout aligned) {
+        java.time.YearMonth anchor = ModelProdSalesLayout.periodAnchor();
+        if (anchor == null || aligned == null || aligned.isEmpty()) {
+            return;
+        }
+        int firstHistoryWeekCol = -1;
+        java.util.Set<Integer> historyWeekCols = new java.util.LinkedHashSet<Integer>();
+        for (ModelProdSalesBundleAlignedLayout.DynCol dc : aligned.dynCols()) {
+            if (!dc.isWeek()) {
+                continue;
+            }
+            java.time.YearMonth ym = java.time.YearMonth.of(dc.year(), dc.month());
+            if (!ym.isBefore(anchor)) {
+                continue;
+            }
+            historyWeekCols.add(dc.col0());
+            if (firstHistoryWeekCol < 0) {
+                firstHistoryWeekCol = dc.col0();
+            }
+        }
+        if (historyWeekCols.isEmpty()) {
+            return;
+        }
+        if (!(sheet instanceof XSSFSheet)) {
+            for (Integer col0 : historyWeekCols) {
+                sheet.setColumnHidden(col0, true);
+            }
+            return;
+        }
+        XSSFSheet xssf = (XSSFSheet) sheet;
+        xssf.setDisplayGuts(true);
+        CTWorksheet ct = xssf.getCTWorksheet();
+        if (ct.getSheetFormatPr() == null) {
+            ct.addNewSheetFormatPr();
+        }
+        ct.getSheetFormatPr().setOutlineLevelCol((short) 1);
+        if (ct.getSheetPr() == null) {
+            ct.addNewSheetPr();
+        }
+        if (ct.getSheetPr().getOutlinePr() == null) {
+            ct.getSheetPr().addNewOutlinePr();
+        }
+        ct.getSheetPr().getOutlinePr().setSummaryRight(true);
+
+        int totalCols = aligned.totalCols();
+        int[] widths = new int[totalCols];
+        for (int c = 0; c < totalCols; c++) {
+            widths[c] = sheet.getColumnWidth(c);
+        }
+
+        while (ct.sizeOfColsArray() > 0) {
+            ct.removeCols(0);
+        }
+        CTCols ctCols = ct.addNewCols();
+        for (int c = 0; c < totalCols; c++) {
+            CTCol col = ctCols.addNewCol();
+            long excelCol = c + 1L;
+            col.setMin(excelCol);
+            col.setMax(excelCol);
+            int width = (c < widths.length && widths[c] > 0) ? widths[c] : 11 * 256;
+            col.setWidth(width / 256.0);
+            col.setCustomWidth(true);
+            if (historyWeekCols.contains(c)) {
+                col.setOutlineLevel((short) 1);
+                col.setHidden(true);
+                if (c == firstHistoryWeekCol) {
+                    col.setCollapsed(true);
+                }
+            }
+        }
+        for (Integer col0 : historyWeekCols) {
+            sheet.setColumnHidden(col0, true);
+        }
+    }
+
+    private static int writeDataBlocksAligned(Sheet sheet, ModelProdSalesBundleAlignedLayout aligned,
+                                              ModelProdSalesStyles styles, boolean formulaMode,
+                                              List<ModelProdSalesRecord> records,
+                                              boolean includeSampleBlock,
+                                              ModelProdSalesBundleSheetIndex bundleIndex,
+                                              Sheet bundleSheet) {
+        int blockCount;
+        if (records != null && !records.isEmpty()) {
+            blockCount = records.size();
+        } else if (includeSampleBlock) {
+            blockCount = ModelProdSalesLayout.SAMPLE_BLOCK_COUNT;
+        } else {
+            return ModelProdSalesLayout.ROW_HEADER - 1;
+        }
+        int startRow = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int lastRow = startRow - 1;
+        int lastCol = aligned.totalCols() - 1;
+        for (int block = 0; block < blockCount; block++) {
+            int blockStart = startRow + block * ModelProdSalesLayout.ROWS_PER_BLOCK;
+            int blockEnd = blockStart + ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
+            ModelProdSalesRecord record = (records != null && block < records.size())
+                    ? records.get(block) : null;
+            mergeBlockFixedColumns(sheet, blockStart, blockEnd, styles, 0, ModelProdSalesLayout.COL_ITEM - 1);
+            fillRecordKeys(sheet, blockStart, record);
+            for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
+                int r = blockStart + i;
+                boolean accent = i >= 5;
+                Row row = sheet.getRow(r);
+                if (row == null) {
+                    row = sheet.createRow(r);
+                }
+                row.setHeightInPoints(18f);
+                Cell itemCell = getOrCreateCell(row, ModelProdSalesLayout.COL_ITEM);
+                itemCell.setCellValue(ModelProdSalesLayout.ITEM_LABELS[i]);
+                itemCell.setCellStyle(styles.itemLabel(accent));
+                ModelProdSalesItemCommentSupport.applyIfApplicable(sheet, itemCell, i);
+            }
+            ModelProdSalesBlockFormulaWriter.writeBlockAligned(sheet, aligned, blockStart, styles,
+                    formulaMode, record, bundleIndex, bundleSheet);
+            // 月/周动态列：套缘外黑、内灰（按格位置，不用 RegionUtil）
+            if (lastCol >= ModelProdSalesLayout.FIXED_COL_COUNT) {
+                ModelProdSalesPeriodBorderPainter.paint(sheet, styles, blockStart, blockEnd,
+                        ModelProdSalesLayout.FIXED_COL_COUNT, lastCol);
+            }
+            lastRow = blockEnd;
+        }
+        return lastRow;
+    }
+
+    static void writeHeaders(Sheet sheet, List<Integer> years, ModelProdSalesColumnMap cols,
+                                       ModelProdSalesStyles styles) {
+        int groupRowIdx = ModelProdSalesLayout.ROW_WEEK_GROUP - 1;
+        int headerRowIdx = ModelProdSalesLayout.ROW_HEADER - 1;
+
+        Row groupRow = sheet.getRow(groupRowIdx);
+        if (groupRow == null) {
+            groupRow = sheet.createRow(groupRowIdx);
+        }
+        groupRow.setHeightInPoints(18f);
+
+        Row headerRow = sheet.getRow(headerRowIdx);
+        if (headerRow == null) {
+            headerRow = sheet.createRow(headerRowIdx);
+        }
+        headerRow.setHeightInPoints(28f);
+
+        for (int c = 0; c < ModelProdSalesLayout.FIXED_HEADERS.length; c++) {
+            Cell cell = getOrCreateCell(headerRow, c);
+            cell.setCellValue(ModelProdSalesLayout.FIXED_HEADERS[c]);
+            cell.setCellStyle(styles.fixedHeader());
+        }
+
+        int col = cols.monthStart();
+        for (int year : years) {
+            int yearIdx = ModelProdSalesLayout.yearIndex(years, year);
+            for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
+                Cell monthCell = getOrCreateCell(headerRow, col);
+                monthCell.setCellValue(ModelProdSalesLayout.monthHeaderText(year, month));
+                monthCell.setCellStyle(styles.monthHeader(yearIdx));
+                col++;
+            }
+        }
+
+        getOrCreateCell(headerRow, cols.spacerLeft()).setCellStyle(styles.spacerHeader());
+        for (int b = 0; b < ModelProdSalesLayout.BRIDGE_HEADERS.length; b++) {
+            int bridgeCol = cols.bridgeStart() + b;
+            Cell bridgeCell = getOrCreateCell(headerRow, bridgeCol);
+            bridgeCell.setCellValue(ModelProdSalesLayout.BRIDGE_HEADERS[b]);
+            if (b == 2) {
+                bridgeCell.setCellStyle(styles.bridgeDiffHeader());
+            } else {
+                bridgeCell.setCellStyle(styles.bridgeHeader());
+            }
+        }
+        getOrCreateCell(headerRow, cols.spacerRight()).setCellStyle(styles.spacerHeader());
+
+        for (int year : years) {
+            for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
+                int yearIdx = ModelProdSalesLayout.yearIndex(years, year);
+                int weekFirst = cols.weekCol(yearIdx, month, 0);
+                String period = ModelProdSalesLayout.periodLabel(year, month);
+                for (int w = 0; w < ModelProdSalesLayout.WEEKS_PER_MONTH; w++) {
+                    int weekCol = weekFirst + w;
+                    Cell labelCell = getOrCreateCell(groupRow, weekCol);
+                    labelCell.setCellValue(period);
+                    labelCell.setCellStyle(styles.weekGroupLabel());
+
+                    Cell weekCell = getOrCreateCell(headerRow, weekCol);
+                    weekCell.setCellValue(ModelProdSalesLayout.weekHeaderText(year, month, w));
+                    weekCell.setCellStyle(styles.weekHeader(month));
+                }
+            }
+        }
+    }
+
+    private static int writeDataBlocks(Sheet sheet, ModelProdSalesColumnMap cols,
+                                       ModelProdSalesStyles styles, boolean formulaMode,
+                                       List<ModelProdSalesRecord> records, boolean includeSampleBlock,
+                                       ModelProdSalesSheetLayout salesForecastLayout,
+                                       Sheet salesForecastSheet,
+                                       ModelProdSalesSalesForecastIndex salesForecastIndex,
+                                       ModelProdSalesPlantMasterLayout plantMasterLayout,
+                                       Sheet plantMasterSheet,
+                                       ModelProdSalesPlantMasterIndex plantMasterIndex,
+                                       ModelProdSalesYieldCycleLayout yieldCycleLayout,
+                                       Sheet yieldCycleSheet,
+                                       ModelProdSalesYieldCycleIndex yieldCycleIndex,
+                                       ModelProdSalesYieldCycleProcessIndex yieldProcessIndex) {
+        return writeDataBlocks(sheet, cols, styles, formulaMode, records, includeSampleBlock,
+                salesForecastLayout, salesForecastSheet, salesForecastIndex,
+                plantMasterLayout, plantMasterSheet, plantMasterIndex,
+                yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex,
+                null, null);
+    }
+
+    private static int writeDataBlocks(Sheet sheet, ModelProdSalesColumnMap cols,
+                                       ModelProdSalesStyles styles, boolean formulaMode,
+                                       List<ModelProdSalesRecord> records, boolean includeSampleBlock,
+                                       ModelProdSalesSheetLayout salesForecastLayout,
+                                       Sheet salesForecastSheet,
+                                       ModelProdSalesSalesForecastIndex salesForecastIndex,
+                                       ModelProdSalesPlantMasterLayout plantMasterLayout,
+                                       Sheet plantMasterSheet,
+                                       ModelProdSalesPlantMasterIndex plantMasterIndex,
+                                       ModelProdSalesYieldCycleLayout yieldCycleLayout,
+                                       Sheet yieldCycleSheet,
+                                       ModelProdSalesYieldCycleIndex yieldCycleIndex,
+                                       ModelProdSalesYieldCycleProcessIndex yieldProcessIndex,
+                                       ModelProdSalesBundleSheetIndex bundleIndex,
+                                       Sheet bundleSheet) {
+        return writeDataBlocks(sheet, cols, styles, formulaMode, records, includeSampleBlock,
+                salesForecastLayout, salesForecastSheet, salesForecastIndex,
+                plantMasterLayout, plantMasterSheet, plantMasterIndex,
+                yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex,
+                bundleIndex, bundleSheet, null);
+    }
+
+    private static int writeDataBlocks(Sheet sheet, ModelProdSalesColumnMap cols,
+                                       ModelProdSalesStyles styles, boolean formulaMode,
+                                       List<ModelProdSalesRecord> records, boolean includeSampleBlock,
+                                       ModelProdSalesSheetLayout salesForecastLayout,
+                                       Sheet salesForecastSheet,
+                                       ModelProdSalesSalesForecastIndex salesForecastIndex,
+                                       ModelProdSalesPlantMasterLayout plantMasterLayout,
+                                       Sheet plantMasterSheet,
+                                       ModelProdSalesPlantMasterIndex plantMasterIndex,
+                                       ModelProdSalesYieldCycleLayout yieldCycleLayout,
+                                       Sheet yieldCycleSheet,
+                                       ModelProdSalesYieldCycleIndex yieldCycleIndex,
+                                       ModelProdSalesYieldCycleProcessIndex yieldProcessIndex,
+                                       ModelProdSalesBundleSheetIndex bundleIndex,
+                                       Sheet bundleSheet,
+                                       ModelProdSalesSummarySalesIndex summarySalesIndex) {
+        int blockCount;
+        if (records != null && !records.isEmpty()) {
+            blockCount = records.size();
+        } else if (includeSampleBlock) {
+            blockCount = ModelProdSalesLayout.SAMPLE_BLOCK_COUNT;
+        } else {
+            return ModelProdSalesLayout.ROW_HEADER - 1;
+        }
+
+        int startRow = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int lastRow = startRow - 1;
+        // 项目套很多时，周列边框重绘占大量时间（周列常折叠）；保留月列边框即可
+        boolean paintWeekBorders = blockCount <= 48;
+
+        for (int block = 0; block < blockCount; block++) {
+            int blockStart = startRow + block * ModelProdSalesLayout.ROWS_PER_BLOCK;
+            int blockEnd = blockStart + ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
+            ModelProdSalesRecord record = (records != null && block < records.size()) ? records.get(block) : null;
+            writeOneBlock(sheet, cols, styles, formulaMode, blockStart, record,
+                    salesForecastLayout, salesForecastSheet, salesForecastIndex,
+                    plantMasterLayout, plantMasterSheet, plantMasterIndex,
+                    yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex,
+                    bundleIndex, bundleSheet, summarySalesIndex);
+            if (cols.monthCount() > 0) {
+                ModelProdSalesPeriodBorderPainter.paint(sheet, styles, blockStart, blockEnd,
+                        cols.monthStart(), cols.monthEnd());
+            }
+            if (paintWeekBorders && cols.weekCount() > 0) {
+                ModelProdSalesPeriodBorderPainter.paint(sheet, styles, blockStart, blockEnd,
+                        cols.weekStart(), cols.weekEnd());
+            }
+            lastRow = blockEnd;
+        }
+        return lastRow;
+    }
+
+    private static void writeOneBlock(Sheet sheet, ModelProdSalesColumnMap cols,
+                                      ModelProdSalesStyles styles, boolean formulaMode, int blockStart,
+                                      ModelProdSalesRecord record,
+                                      ModelProdSalesSheetLayout salesForecastLayout,
+                                      Sheet salesForecastSheet,
+                                      ModelProdSalesSalesForecastIndex salesForecastIndex,
+                                      ModelProdSalesPlantMasterLayout plantMasterLayout,
+                                      Sheet plantMasterSheet,
+                                      ModelProdSalesPlantMasterIndex plantMasterIndex,
+                                      ModelProdSalesYieldCycleLayout yieldCycleLayout,
+                                      Sheet yieldCycleSheet,
+                                      ModelProdSalesYieldCycleIndex yieldCycleIndex,
+                                      ModelProdSalesYieldCycleProcessIndex yieldProcessIndex,
+                                      ModelProdSalesBundleSheetIndex bundleIndex,
+                                      Sheet bundleSheet) {
+        writeOneBlock(sheet, cols, styles, formulaMode, blockStart, record,
+                salesForecastLayout, salesForecastSheet, salesForecastIndex,
+                plantMasterLayout, plantMasterSheet, plantMasterIndex,
+                yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex,
+                bundleIndex, bundleSheet, null);
+    }
+
+    private static void writeOneBlock(Sheet sheet, ModelProdSalesColumnMap cols,
+                                      ModelProdSalesStyles styles, boolean formulaMode, int blockStart,
+                                      ModelProdSalesRecord record,
+                                      ModelProdSalesSheetLayout salesForecastLayout,
+                                      Sheet salesForecastSheet,
+                                      ModelProdSalesSalesForecastIndex salesForecastIndex,
+                                      ModelProdSalesPlantMasterLayout plantMasterLayout,
+                                      Sheet plantMasterSheet,
+                                      ModelProdSalesPlantMasterIndex plantMasterIndex,
+                                      ModelProdSalesYieldCycleLayout yieldCycleLayout,
+                                      Sheet yieldCycleSheet,
+                                      ModelProdSalesYieldCycleIndex yieldCycleIndex,
+                                      ModelProdSalesYieldCycleProcessIndex yieldProcessIndex,
+                                      ModelProdSalesBundleSheetIndex bundleIndex,
+                                      Sheet bundleSheet,
+                                      ModelProdSalesSummarySalesIndex summarySalesIndex) {
+        int blockEnd = blockStart + ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
+
+        // 固定列（0～COL_ITEM-1）每套 8 行纵向合并；「项」列不合并
+        mergeBlockFixedColumns(sheet, blockStart, blockEnd, styles, 0, ModelProdSalesLayout.COL_ITEM - 1);
+        fillRecordKeys(sheet, blockStart, record);
+
+        for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
+            int r = blockStart + i;
+            boolean accent = i >= 5;
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                row = sheet.createRow(r);
+            }
+            row.setHeightInPoints(18f);
+
+            Cell itemCell = getOrCreateCell(row, ModelProdSalesLayout.COL_ITEM);
+            itemCell.setCellValue(ModelProdSalesLayout.ITEM_LABELS[i]);
+            itemCell.setCellStyle(styles.itemLabel(accent));
+            ModelProdSalesItemCommentSupport.applyIfApplicable(sheet, itemCell, i);
+        }
+        ModelProdSalesBlockFormulaWriter.writeBlock(sheet, cols, blockStart, styles, formulaMode,
+                record, salesForecastLayout, salesForecastSheet, salesForecastIndex,
+                plantMasterLayout, plantMasterSheet, plantMasterIndex,
+                yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex,
+                bundleIndex, bundleSheet, summarySalesIndex);
+    }
+
+    private static void fillRecordKeys(Sheet sheet, int blockStart, ModelProdSalesRecord record) {
+        if (record == null) {
+            return;
+        }
+        // 优先按产销汇总固定列填入（厂区-DP≠厂别号）；最终表无「业务分类」列
+        if (record.hasFixedFields()) {
+            String[] headers = ModelProdSalesLayout.FIXED_HEADERS;
+            for (int i = 0; i < headers.length; i++) {
+                if ("项".equals(headers[i])) {
+                    continue;
+                }
+                String v = record.getFixedFields().get(headers[i]);
+                if (v != null && !v.isEmpty()) {
+                    getOrCreateCell(sheet, blockStart, i).setCellValue(v);
+                }
+            }
+            return;
+        }
+        // 旧路径：四键 + 比例（厂别号曾误写入厂区-DP，仅兼容无汇总场景）
+        if (record.hasPlantRatio()) {
+            getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_PLANT_DP)
+                    .setCellValue(record.getRatio());
+        }
+        getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_CUSTOMER)
+                .setCellValue(record.getCustomer());
+        getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_MODEL)
+                .setCellValue(record.getModelDpMrp());
+        getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_MAJOR_MODEL)
+                .setCellValue(record.getMajorModel());
+        getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_CONFIG)
+                .setCellValue(record.getConfig());
+    }
+
+    private static void mergeBlockFixedColumns(Sheet sheet, int blockStart, int blockEnd,
+                                               ModelProdSalesStyles styles, int colStart, int colEnd) {
+        for (int c = colStart; c <= colEnd; c++) {
+            CellStyle style = styles.blockData(false);
+            for (int r = blockStart; r <= blockEnd; r++) {
+                Cell cell = getOrCreateCell(sheet, r, c);
+                cell.setCellStyle(style);
+                if (r > blockStart) {
+                    cell.setBlank();
+                }
+            }
+            sheet.addMergedRegion(new CellRangeAddress(blockStart, blockEnd, c, c));
+        }
+    }
+
+    private static void applyAutoFilter(Sheet sheet, int lastRow0, int lastCol0) {
+        sheet.setAutoFilter(new org.apache.poi.ss.util.CellRangeAddress(
+                ModelProdSalesLayout.ROW_HEADER - 1,
+                lastRow0,
+                0,
+                lastCol0));
+    }
+
+    private static void applyColumnWidths(Sheet sheet, ModelProdSalesColumnMap cols) {
+        ModelProdSalesColumnGrouping.apply(sheet, cols);
+        // 最终表不冻结前置列；仅保留筛选、列宽与大纲。
+    }
+
+    private static Cell getOrCreateCell(Sheet sheet, int rowIdx, int col) {
+        Row row = sheet.getRow(rowIdx);
+        if (row == null) {
+            row = sheet.createRow(rowIdx);
+        }
+        return getOrCreateCell(row, col);
+    }
+
+    private static Cell getOrCreateCell(Row row, int col) {
+        Cell cell = row.getCell(col);
+        if (cell == null) {
+            cell = row.createCell(col);
+        }
+        return cell;
+    }
+}

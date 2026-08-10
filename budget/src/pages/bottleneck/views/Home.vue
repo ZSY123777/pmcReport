@@ -1,0 +1,861 @@
+<template>
+  <div class="bottleneck-container">
+    <div class="bottleneck-inner">
+      <header class="page-header">
+        <div class="page-header-row">
+          <h1 class="page-title">瓶颈明细 · 集成数据</h1>
+          <button
+            type="button"
+            class="bn-header-guide-btn"
+            title="操作说明书"
+            @click="openGuide('g-biz')">
+            操作说明书
+          </button>
+        </div>
+      </header>
+
+      <el-card class="upload-card" shadow="never">
+        <el-upload
+          ref="uploadRef"
+          :auto-upload="false"
+          :disabled="isProcessing"
+          :on-change="handleFileChange"
+          :on-remove="handleFileRemove"
+          :on-exceed="handleFileExceed"
+          :limit="1"
+          accept=".xlsx,.xls,.xlsm"
+          drag>
+          <div class="el-upload__text">
+            将 Excel 拖到此处，或<em>点击选择</em>
+          </div>
+          <template #tip>
+            <div class="el-upload__tip">
+              支持 .xlsx / .xls / .xlsm 上传；下载扩展名与上传一致。单文件不超过 50MB。
+            </div>
+          </template>
+        </el-upload>
+
+        <div v-if="selectedName" class="selected-file-row">
+          <span class="selected-file-label">已选择：</span>
+          <span class="selected-file-name">{{ selectedName }}</span>
+        </div>
+
+        <div class="action-row">
+          <el-button
+            type="primary"
+            size="large"
+            :loading="isProcessing && processingMode === 'formula'"
+            :disabled="!selectedFile || isProcessing"
+            @click="handleIntegrate('formula')">
+            {{ isProcessing && processingMode === 'formula' ? '公式版处理中…' : '集成（公式版）' }}
+          </el-button>
+          <el-button
+            type="success"
+            size="large"
+            :loading="isProcessing && processingMode === 'value'"
+            :disabled="!selectedFile || isProcessing"
+            @click="handleIntegrate('value')">
+            {{ isProcessing && processingMode === 'value' ? '数值版处理中…' : '集成（数值版）' }}
+          </el-button>
+          <el-button size="large" :loading="historyLoading" :disabled="isProcessing" @click="refreshHistory">
+            刷新历史记录
+          </el-button>
+        </div>
+
+        <div v-if="isProcessing" class="progress-hint">
+          大文件可能需要数分钟，请勿关闭页面… 已运行：{{ processingElapsedText }}
+        </div>
+
+        <div v-if="showProgressSteps" class="progress-steps-wrap">
+          <div class="progress-steps-title">
+            执行进度（{{ progressDoneCount }}/{{ integrateSteps.length }}）
+            <span v-if="progressState === 'error'" class="progress-state-error">失败</span>
+            <span v-else-if="progressState === 'success'" class="progress-state-success">完成</span>
+            <span v-else class="progress-state-running">执行中</span>
+          </div>
+          <el-steps :active="progressActive" finish-status="success" process-status="process" align-center>
+            <el-step
+              v-for="(step, idx) in integrateSteps"
+              :key="step.key"
+              :title="step.label"
+              :status="progressStepStatus(idx)">
+            </el-step>
+          </el-steps>
+          <div class="progress-current">{{ progressStatusText }}</div>
+        </div>
+      </el-card>
+
+      <el-card v-if="lastResult" class="result-card" shadow="never">
+        <template #header>
+          <div class="result-header">
+            <span>本次集成结果</span>
+            <el-button type="success" @click="handleDownloadLast">
+              下载结果 Excel
+            </el-button>
+          </div>
+        </template>
+
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="集成方式">{{ lastResultModeLabel }}</el-descriptions-item>
+          <el-descriptions-item label="集成时间">
+            {{ lastResult.integrate_time || formatIntegrateTime(lastResult.upload_time) || '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="文件 ID">{{ lastResult.file_id }}</el-descriptions-item>
+          <el-descriptions-item label="输出文件名">{{ lastResult.file_name }}</el-descriptions-item>
+          <el-descriptions-item label="机种数">{{ lastResult.models_done }}</el-descriptions-item>
+          <el-descriptions-item label="料号块数">{{ lastResult.materials_integrated }}</el-descriptions-item>
+          <el-descriptions-item label="集成耗时">{{ lastResult.elapsed_text || formatElapsed(lastResult.elapsed_ms) || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="摘要" :span="2">{{ lastResult.summary || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="输出 Sheet" :span="2">
+            <template v-if="outputSheets.length">
+              <el-tag
+                v-for="name in outputSheets"
+                :key="name"
+                size="small"
+                class="sheet-tag">
+                {{ name }}
+              </el-tag>
+            </template>
+            <span v-else>—</span>
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <el-collapse v-if="skipLogLines.length" class="skip-log-collapse">
+          <el-collapse-item title="跳过 / 告警日志" name="skip">
+            <pre class="skip-log-pre">{{ skipLogLines.join('\n') }}</pre>
+          </el-collapse-item>
+        </el-collapse>
+      </el-card>
+
+      <el-card class="history-card" shadow="never">
+        <template #header>
+          <div class="history-header">
+            <span>历史集成记录</span>
+            <el-button
+              type="danger"
+              plain
+              size="small"
+              :loading="clearHistoryLoading"
+              :disabled="isProcessing || !historyList.length"
+              @click="handleClearHistory">
+              清空历史
+            </el-button>
+          </div>
+        </template>
+        <el-table
+          v-loading="historyLoading"
+          :data="historyList"
+          stripe
+          empty-text="暂无记录，完成一次集成后将显示在此">
+          <el-table-column prop="id" label="ID" width="72" />
+          <el-table-column label="方式" width="88">
+            <template #default="{ row }">
+              <el-tag
+                size="small"
+                :type="row.file_category === 'bottleneck_integrate_value' ? 'success' : 'primary'">
+                {{ modeLabel(row.file_category) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="file_name" label="文件名" min-width="200" show-overflow-tooltip />
+          <el-table-column label="集成时间" width="180" sortable :sort-method="sortByIntegrateTime">
+            <template #default="{ row }">
+              {{ row.integrate_time || formatIntegrateTime(row.upload_time ?? row.uploadTime) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="集成耗时" width="120">
+            <template #default="{ row }">
+              {{ row.elapsed_text || formatElapsed(row.elapsed_ms ?? row.elapsedMs) || '—' }}
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="100" fixed="right">
+            <template #default="{ row }">
+              <el-button type="primary" link @click="handleDownloadRow(row)">下载</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+    </div>
+
+    <OpsGuideDialog v-model="guideVisible" :section="guideSection" />
+  </div>
+</template>
+
+<script>
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  integrateBottleneckFormula,
+  integrateBottleneckValue,
+  getBottleneckIntegrateProgress,
+  listBottleneckIntegrateFiles,
+  clearBottleneckIntegrateHistory,
+  downloadBottleneckFile,
+  bottleneckIntegrateModeLabel
+} from '../api/poi'
+import OpsGuideDialog from '../components/OpsGuideDialog.vue'
+
+export default {
+  name: 'BottleneckHome',
+  components: { OpsGuideDialog },
+  setup() {
+    const guideVisible = ref(false)
+    const guideSection = ref('g-biz')
+
+    const openGuide = (sectionId) => {
+      guideSection.value = sectionId || 'g-biz'
+      guideVisible.value = true
+    }
+
+    const uploadRef = ref(null)
+    const selectedFile = ref(null)
+    const selectedName = ref('')
+    const isProcessing = ref(false)
+    const processingMode = ref('')
+    const lastResult = ref(null)
+    const historyList = ref([])
+    const historyLoading = ref(false)
+    const clearHistoryLoading = ref(false)
+    const processingStartedAt = ref(0)
+    const processingNow = ref(0)
+    const processingTimer = ref(null)
+    const progressPollTimer = ref(null)
+    const progressState = ref('idle') // idle | running | success | error
+    const progressActive = ref(0)
+    const progressStatusText = ref('')
+    const progressDoneCount = ref(0)
+    const progressFailIndex = ref(-1)
+    const progressPollFailCount = ref(0)
+
+    const integrateSteps = [
+      { key: 'upload', label: '上传文件' },
+      { key: 'resolve', label: '解析与校验' },
+      { key: 'cache', label: '构建中间层' },
+      { key: 'model', label: '按机型生成' },
+      { key: 'finish', label: '落盘与下载' }
+    ]
+
+    const showProgressSteps = computed(() =>
+      isProcessing.value || progressState.value === 'success' || progressState.value === 'error'
+    )
+
+    const outputSheets = computed(() => {
+      const sheets = lastResult.value && lastResult.value.output_sheets
+      return Array.isArray(sheets) ? sheets : []
+    })
+
+    const skipLogLines = computed(() => {
+      const log = lastResult.value && lastResult.value.skip_log
+      if (!log) return []
+      if (Array.isArray(log)) return log.filter(Boolean)
+      return String(log).split(/\r?\n/).filter(Boolean)
+    })
+
+    const lastResultModeLabel = computed(() => {
+      const cat = lastResult.value && lastResult.value.file_category
+      return bottleneckIntegrateModeLabel(cat)
+    })
+
+    const modeLabel = (category) => bottleneckIntegrateModeLabel(category)
+
+    const formatElapsed = (ms) => {
+      const n = Number(ms)
+      if (!Number.isFinite(n) || n < 0) return ''
+      if (n < 1000) return `${Math.round(n)} 毫秒`
+      const sec = n / 1000
+      if (sec < 60) return `${sec.toFixed(1)} 秒`
+      const min = Math.floor(sec / 60)
+      const rem = Math.round(sec % 60)
+      return rem > 0 ? `${min} 分 ${rem} 秒` : `${min} 分`
+    }
+
+    const buildIntegrateSuccessMessage = (modeTitle, models, materials, fileName, elapsedText, integrateTime) => [
+      `${modeTitle}集成已完成。`,
+      '',
+      `机种数：${models}`,
+      `料号块数：${materials}`,
+      `集成时间：${integrateTime || '—'}`,
+      `集成耗时：${elapsedText}`,
+      `输出文件：${fileName}`
+    ].join('\n')
+
+    const formatIntegrateTime = (value) => {
+      if (value == null || value === '') return '—'
+      if (Array.isArray(value) && value.length >= 3) {
+        const pad = (n) => String(Number(n) || 0).padStart(2, '0')
+        const [y, m, d, h = 0, mi = 0, s = 0] = value
+        return `${y}-${pad(m)}-${pad(d)} ${pad(h)}:${pad(mi)}:${pad(Math.floor(Number(s) || 0))}`
+      }
+      if (typeof value === 'string') {
+        return value.replace('T', ' ').replace(/\.\d+$/, '').slice(0, 19) || '—'
+      }
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        const d = new Date(value)
+        if (!Number.isNaN(d.getTime())) {
+          const pad = (n) => String(n).padStart(2, '0')
+          return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+        }
+      }
+      return String(value)
+    }
+
+    const sortByIntegrateTime = (a, b) => {
+      const ta = Date.parse(String(a?.integrate_time || formatIntegrateTime(a?.upload_time ?? a?.uploadTime) || '').replace(' ', 'T')) || 0
+      const tb = Date.parse(String(b?.integrate_time || formatIntegrateTime(b?.upload_time ?? b?.uploadTime) || '').replace(' ', 'T')) || 0
+      return ta - tb
+    }
+
+    const processingElapsedText = computed(() => {
+      if (!isProcessing.value || !processingStartedAt.value) return '0 秒'
+      return formatElapsed(Math.max(0, processingNow.value - processingStartedAt.value)) || '0 秒'
+    })
+
+    const startProcessingTimer = () => {
+      processingStartedAt.value = Date.now()
+      processingNow.value = processingStartedAt.value
+      if (processingTimer.value) {
+        clearInterval(processingTimer.value)
+      }
+      processingTimer.value = setInterval(() => {
+        processingNow.value = Date.now()
+      }, 1000)
+    }
+
+    const stopProcessingTimer = () => {
+      if (processingTimer.value) {
+        clearInterval(processingTimer.value)
+        processingTimer.value = null
+      }
+      processingStartedAt.value = 0
+      processingNow.value = 0
+    }
+
+    /** 清空上次结果与进度展示（重选文件 / 再次执行前调用） */
+    const resetPageState = () => {
+      lastResult.value = null
+      progressState.value = 'idle'
+      progressActive.value = 0
+      progressDoneCount.value = 0
+      progressFailIndex.value = -1
+      progressPollFailCount.value = 0
+      progressStatusText.value = ''
+      stopProgressPolling()
+      stopProcessingTimer()
+    }
+
+    const resetProgress = () => {
+      progressState.value = 'running'
+      progressActive.value = 0
+      progressDoneCount.value = 0
+      progressFailIndex.value = -1
+      progressPollFailCount.value = 0
+      progressStatusText.value = '已上传，准备解析…'
+    }
+
+    const advanceProgress = (stepIndex, text) => {
+      progressActive.value = Math.max(0, Math.min(stepIndex, integrateSteps.length))
+      progressDoneCount.value = Math.max(progressDoneCount.value, Math.min(stepIndex, integrateSteps.length))
+      if (text) progressStatusText.value = text
+    }
+
+    const applyProgressSnapshot = (data) => {
+      if (!data || !isProcessing.value) return
+      // 忽略空闲快照（避免读到上一轮残留或 reset 间隙的 step_index=0）
+      if (!data.running && !data.finished) return
+
+      const step = Number(data.step_index)
+      const text = typeof data.status_text === 'string' ? data.status_text : ''
+
+      if (data.finished && data.success) {
+        advanceProgress(integrateSteps.length, text || undefined)
+        return
+      }
+      if (data.finished && !data.success) {
+        const failAt = Number.isFinite(step) && step > 0
+          ? Math.min(step, integrateSteps.length - 1)
+          : progressActive.value || 1
+        markProgressFailedAt(failAt, text || '执行失败')
+        // 后端线程已结束但 HTTP 可能仍挂起：立刻结束前端「处理中」态
+        stopProgressPolling()
+        stopProcessingTimer()
+        isProcessing.value = false
+        processingMode.value = ''
+        return
+      }
+      if (data.running && Number.isFinite(step) && step > 0) {
+        // 后端 step_index 1–4 与前端步骤 1–4 对齐；上传步骤 0 由本地 advance 维护
+        const active = Math.max(progressActive.value, Math.min(step, integrateSteps.length - 1))
+        advanceProgress(active, text || undefined)
+      } else if (text) {
+        progressStatusText.value = text
+      }
+    }
+
+    const pollIntegrateProgress = async () => {
+      try {
+        const res = await getBottleneckIntegrateProgress()
+        if (res && res.code === 200 && res.data) {
+          progressPollFailCount.value = 0
+          applyProgressSnapshot(res.data)
+        }
+      } catch (e) {
+        progressPollFailCount.value += 1
+        if (progressPollFailCount.value === 1 || progressPollFailCount.value % 10 === 0) {
+          console.warn('[瓶颈集成] 进度轮询失败', progressPollFailCount.value, e?.message || e)
+        }
+      }
+    }
+
+    const startProgressPolling = () => {
+      if (progressPollTimer.value) {
+        clearInterval(progressPollTimer.value)
+      }
+      void pollIntegrateProgress()
+      progressPollTimer.value = setInterval(() => {
+        void pollIntegrateProgress()
+      }, 800)
+    }
+
+    const stopProgressPolling = () => {
+      if (progressPollTimer.value) {
+        clearInterval(progressPollTimer.value)
+        progressPollTimer.value = null
+      }
+    }
+
+    const finishProgress = (ok, text) => {
+      progressState.value = ok ? 'success' : 'error'
+      if (ok) {
+        progressActive.value = integrateSteps.length
+        progressDoneCount.value = integrateSteps.length
+      }
+      if (text) progressStatusText.value = text
+    }
+
+    const markProgressFailedAt = (stepIndex, text) => {
+      progressState.value = 'error'
+      progressFailIndex.value = stepIndex
+      progressActive.value = stepIndex
+      progressDoneCount.value = Math.max(0, Math.min(stepIndex, integrateSteps.length - 1))
+      if (text) progressStatusText.value = text
+    }
+
+    const progressStepStatus = (idx) => {
+      if (progressState.value === 'error' && idx === progressFailIndex.value) return 'error'
+      if (idx < progressActive.value) return 'success'
+      if (idx === progressActive.value && isProcessing.value) return 'process'
+      if (progressState.value === 'success' && idx < integrateSteps.length) return 'success'
+      return 'wait'
+    }
+
+    const handleFileChange = (file) => {
+      if (!file.raw) return
+      if (isProcessing.value) return
+      resetPageState()
+      selectedFile.value = file.raw
+      selectedName.value = file.name || file.raw.name || ''
+    }
+
+    const handleFileExceed = (files) => {
+      if (isProcessing.value) return
+      uploadRef.value?.clearFiles()
+      const raw = files[0]
+      if (!raw) return
+      resetPageState()
+      uploadRef.value?.handleStart(raw)
+      selectedFile.value = raw
+      selectedName.value = raw.name || ''
+    }
+
+    const handleFileRemove = () => {
+      if (isProcessing.value) return
+      resetPageState()
+      selectedFile.value = null
+      selectedName.value = ''
+    }
+
+    const refreshHistory = async () => {
+      historyLoading.value = true
+      try {
+        const res = await listBottleneckIntegrateFiles()
+        if (res && res.code === 200) {
+          historyList.value = Array.isArray(res.data) ? res.data : []
+        } else {
+          ElMessage.error((res && res.message) || '加载历史记录失败')
+        }
+      } catch (e) {
+        console.error(e)
+        ElMessage.error('加载历史记录失败：' + (e.response?.data?.message || e.message || '网络错误'))
+      } finally {
+        historyLoading.value = false
+      }
+    }
+
+    const handleClearHistory = async () => {
+      if (!historyList.value.length) return
+      try {
+        await ElMessageBox.confirm(
+          '将删除全部公式版与数值版历史文件（数据库记录），并清空服务端集成诊断日志。此操作不可恢复，是否继续？',
+          '清空历史',
+          { type: 'warning', confirmButtonText: '清空', cancelButtonText: '取消' }
+        )
+      } catch {
+        return
+      }
+      clearHistoryLoading.value = true
+      try {
+        const res = await clearBottleneckIntegrateHistory()
+        if (res && res.code === 200) {
+          historyList.value = []
+          lastResult.value = null
+          ElMessage.success(res.message || '历史记录已清空')
+        } else {
+          ElMessage.error((res && res.message) || '清空失败')
+        }
+      } catch (e) {
+        console.error(e)
+        ElMessage.error('清空失败：' + (e.response?.data?.message || e.message || '网络错误'))
+      } finally {
+        clearHistoryLoading.value = false
+      }
+    }
+
+    onMounted(() => {
+      refreshHistory()
+    })
+
+    onBeforeUnmount(() => {
+      stopProcessingTimer()
+      stopProgressPolling()
+    })
+
+    const downloadResultFile = async (result) => {
+      if (!result?.file_id) {
+        ElMessage.warning('没有可下载的文件')
+        return false
+      }
+      try {
+        await downloadBottleneckFile(result.file_id, result.file_name)
+        return true
+      } catch (e) {
+        console.error(e)
+        ElMessage.error('下载失败：' + (e.message || '未知错误'))
+        return false
+      }
+    }
+
+    const formatIntegrateError = (err) => {
+      const status = err?.response?.status
+      if (status === 504) {
+        return '网关超时（504）。含文件的集成/上传接口 Nginx 应为 600s，普通接口 180s；请确认已重载 Nginx'
+      }
+      if (err?.code === 'ECONNABORTED' || /timeout/i.test(String(err?.message || ''))) {
+        return '请求超时。集成耗时超过前端等待上限（10 分钟），请检查后端日志或稍后重试'
+      }
+      const bodyMsg = err?.response?.data?.message
+      if (bodyMsg) return bodyMsg
+      return err?.message || '未知错误'
+    }
+
+    const handleIntegrate = async (mode) => {
+      if (!selectedFile.value) {
+        ElMessage.warning('请先选择 Excel 文件')
+        return
+      }
+
+      resetPageState()
+      isProcessing.value = true
+      processingMode.value = mode
+      startProcessingTimer()
+      resetProgress()
+      advanceProgress(0, '正在上传文件…')
+      startProgressPolling()
+      const startedAt = processingStartedAt.value
+      let res = null
+      let reqErr = null
+      try {
+        advanceProgress(0, '文件已提交，等待后端接收…')
+        const integrateFn = mode === 'value' ? integrateBottleneckValue : integrateBottleneckFormula
+        res = await integrateFn(selectedFile.value)
+      } catch (e) {
+        reqErr = e
+      } finally {
+        stopProgressPolling()
+        stopProcessingTimer()
+        isProcessing.value = false
+        processingMode.value = ''
+      }
+
+      if (reqErr) {
+        console.error(reqErr)
+        const msg = formatIntegrateError(reqErr)
+        markProgressFailedAt(progressActive.value || 1, '执行失败：' + msg)
+        ElMessage.error((mode === 'value' ? '数值版' : '公式版') + '集成失败：' + msg)
+        return
+      }
+
+      if (res && res.code === 200 && res.data) {
+        const serverElapsed = res.data.elapsed_text || formatElapsed(res.data.elapsed_ms)
+        const clientElapsed = formatElapsed(Math.max(0, Date.now() - startedAt))
+        const elapsedText = serverElapsed || clientElapsed || '—'
+        lastResult.value = {
+          ...res.data,
+          elapsed_text: elapsedText,
+          elapsed_ms: res.data.elapsed_ms ?? Math.max(0, Date.now() - startedAt)
+        }
+        finishProgress(true, '已完成，集成耗时：' + elapsedText)
+        const modeTitle = mode === 'value' ? '数值版' : '公式版'
+        const models = res.data.models_done ?? '—'
+        const materials = res.data.materials_integrated ?? '—'
+        const fileName = res.data.file_name || '—'
+        const integrateTime = res.data.integrate_time || formatIntegrateTime(new Date().toISOString())
+        await ElMessageBox.alert(
+          buildIntegrateSuccessMessage(modeTitle, models, materials, fileName, elapsedText, integrateTime),
+          '集成成功',
+          {
+            type: 'success',
+            confirmButtonText: '确定',
+            customClass: 'bottleneck-integrate-success-msg'
+          }
+        )
+        await refreshHistory()
+        const downloaded = await downloadResultFile(res.data)
+        if (downloaded) {
+          ElMessage.success('结果文件已开始下载')
+        }
+      } else {
+        markProgressFailedAt(progressActive.value || 1, (res && res.message) || '集成失败')
+        ElMessage.error((res && res.message) || '集成失败')
+      }
+    }
+
+    const handleDownloadLast = async () => {
+      const ok = await downloadResultFile(lastResult.value)
+      if (ok) {
+        ElMessage.success('已开始下载')
+      }
+    }
+
+    const handleDownloadRow = async (row) => {
+      if (!row?.id) return
+      try {
+        await downloadBottleneckFile(row.id, row.file_name)
+        ElMessage.success('已开始下载')
+      } catch (e) {
+        console.error(e)
+        ElMessage.error('下载失败：' + (e.message || '未知错误'))
+      }
+    }
+
+    return {
+      uploadRef,
+      selectedFile,
+      selectedName,
+      isProcessing,
+      processingMode,
+      integrateSteps,
+      showProgressSteps,
+      progressState,
+      progressActive,
+      progressDoneCount,
+      progressStatusText,
+      progressStepStatus,
+      lastResult,
+      lastResultModeLabel,
+      modeLabel,
+      historyList,
+      historyLoading,
+      clearHistoryLoading,
+      processingElapsedText,
+      outputSheets,
+      skipLogLines,
+      guideVisible,
+      guideSection,
+      openGuide,
+      handleFileChange,
+      handleFileExceed,
+      handleFileRemove,
+      handleIntegrate,
+      refreshHistory,
+      handleClearHistory,
+      handleDownloadLast,
+      handleDownloadRow,
+      formatIntegrateTime,
+      formatElapsed,
+      sortByIntegrateTime
+    }
+  }
+}
+</script>
+
+<style scoped>
+.bottleneck-container {
+  width: 100%;
+  min-height: 100vh;
+  background: linear-gradient(180deg, #f0f4f8 0%, #f5f5f5 40%);
+  padding: 24px 16px 48px;
+  box-sizing: border-box;
+}
+
+.bottleneck-inner {
+  max-width: 920px;
+  margin: 0 auto;
+}
+
+.page-header {
+  margin-bottom: 20px;
+}
+
+.page-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: #111827;
+}
+
+.bn-header-guide-btn {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid #a67c52;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #c9a87c 0%, #b8956a 100%);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(140, 100, 50, 0.25);
+  white-space: nowrap;
+}
+
+.bn-header-guide-btn:hover {
+  background: linear-gradient(180deg, #d4b48a 0%, #c9a87c 100%);
+  color: #fff;
+}
+
+.history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.upload-card,
+.result-card,
+.history-card {
+  margin-bottom: 16px;
+  border-radius: 10px;
+}
+
+.selected-file-row {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.selected-file-label {
+  color: #047857;
+  font-weight: 600;
+}
+
+.selected-file-name {
+  color: #065f46;
+  word-break: break-all;
+}
+
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.progress-hint {
+  margin-top: 12px;
+  font-size: 13px;
+  color: #d97706;
+}
+
+.progress-steps-wrap {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #dbeafe;
+  background: #f8fbff;
+  border-radius: 8px;
+}
+
+.progress-steps-title {
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: #1f2937;
+  font-weight: 600;
+}
+
+.progress-state-running {
+  color: #1d4ed8;
+  margin-left: 6px;
+}
+
+.progress-state-success {
+  color: #16a34a;
+  margin-left: 6px;
+}
+
+.progress-state-error {
+  color: #dc2626;
+  margin-left: 6px;
+}
+
+.progress-current {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.result-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sheet-tag {
+  margin: 0 6px 6px 0;
+}
+
+.skip-log-collapse {
+  margin-top: 12px;
+}
+
+.skip-log-pre {
+  margin: 0;
+  padding: 8px;
+  background: #f8fafc;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 240px;
+  overflow: auto;
+}
+</style>
+
+<style>
+.bottleneck-integrate-success-msg .el-message-box__message {
+  white-space: pre-line;
+  line-height: 1.75;
+  word-break: break-all;
+}
+</style>

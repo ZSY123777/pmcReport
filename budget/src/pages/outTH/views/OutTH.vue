@@ -1,0 +1,10542 @@
+﻿<template>
+  <FileVaultAuthShell
+    class="out-th-paper-theme"
+    v-model:authenticated="authenticated"
+    v-model:username="authUsername"
+    v-model:is-manager="authIsManager"
+    title="外发泰国-台账"
+    login-title="文件库登录"
+    :show-audit="false"
+    :show-page-admin-grant="false"
+    :show-permission="false"
+    @ready="onAuthReady"
+    @logout="onAuthLogout">
+    <template #header-leading>
+      <button
+        v-if="authenticated"
+        type="button"
+        class="out-th-header-guide-btn"
+        title="操作说明书"
+        @click="openGuide('g-life')">
+        操作说明书
+      </button>
+    </template>
+    <template #header-extra>
+      <div v-if="authenticated" class="status-board status-board-in-header">
+        <button
+          v-for="card in statusBoardCards"
+          :key="card.key"
+          type="button"
+          class="status-board-card"
+          :class="[{ active: statusBoardActiveKey === card.key }, card.tone]"
+          @click="onStatusBoardClick(card)">
+          <span class="status-board-icon">
+            <el-icon><component :is="card.icon" /></el-icon>
+          </span>
+          <span class="status-board-meta">
+            <span class="status-board-label">{{ card.label }}</span>
+            <span class="status-board-value">{{ card.count }}</span>
+            <span v-if="card.key === 'all'" class="status-board-sub">按单据数</span>
+          </span>
+        </button>
+      </div>
+    </template>
+    <div class="out-th-root">
+    <div class="out-th-layout">
+    <aside v-if="authenticated" class="out-th-side">
+      <div class="out-th-side-nav">
+        <el-menu
+          ref="sideMenuRef"
+          :key="sideMenuKey"
+          :default-openeds="sideMenuDefaultOpeneds"
+          :default-active="sideNavActive"
+          class="out-th-side-menu"
+          @close="onSideMenuClose"
+          @select="onSideNavSelect">
+          <el-sub-menu v-if="!isViewer && (canCreateMaterial || canManageOutTh)" index="edit">
+            <template #title>
+              <span>编辑</span>
+            </template>
+            <el-menu-item v-if="canCreateMaterial" index="addMaterial" data-guide="addMaterial">
+              <el-icon><Plus /></el-icon>
+              <span class="out-th-side-item-text">新增物料</span>
+            </el-menu-item>
+            <el-menu-item v-if="canManageOutTh" index="extendedEntry" data-guide="extendedEntry">
+              <el-icon><Document /></el-icon>
+              <span class="out-th-side-item-text">扩展录入</span>
+            </el-menu-item>
+          </el-sub-menu>
+          <el-sub-menu index="query">
+            <template #title>
+              <span>物料操作</span>
+            </template>
+            <el-menu-item index="form" data-guide="navForm">
+              <el-icon><Document /></el-icon>
+              <span class="out-th-side-item-text">表单</span>
+              <span class="out-th-side-badge out-th-side-badge-count">{{ sideFormBadgeText }}</span>
+            </el-menu-item>
+            <el-menu-item index="detail">
+              <el-icon><List /></el-icon>
+              <span class="out-th-side-item-text">物料列表</span>
+              <span class="out-th-side-badge out-th-side-badge-count">{{ sideDetailBadgeText }}</span>
+            </el-menu-item>
+            <el-menu-item v-if="canAccessTodo" index="todo">
+              <el-icon><CircleCheck /></el-icon>
+              <span class="out-th-side-item-text">重点待办</span>
+              <span v-if="sideTodoBadgeCount > 0" class="out-th-side-badge">{{ sideTodoBadgeCount > 99 ? '99+' : sideTodoBadgeCount }}</span>
+            </el-menu-item>
+            <el-menu-item index="formClosed">
+              <el-icon><CircleCheck /></el-icon>
+              <span class="out-th-side-item-text">已完结表单</span>
+            </el-menu-item>
+            <el-menu-item index="detailClosed">
+              <el-icon><CircleCheck /></el-icon>
+              <span class="out-th-side-item-text">已完结物料列表</span>
+            </el-menu-item>
+          </el-sub-menu>
+          <el-sub-menu v-if="!isViewer && canManageOutTh" index="extend">
+            <template #title>
+              <span>扩展</span>
+            </template>
+            <el-menu-item index="export">
+              <el-icon><Download /></el-icon>
+              <span class="out-th-side-item-text">导出</span>
+            </el-menu-item>
+            <el-menu-item index="files" v-if="canManageOutTh">
+              <el-icon><FolderOpened /></el-icon>
+              <span class="out-th-side-item-text">文件记录</span>
+            </el-menu-item>
+          </el-sub-menu>
+          <el-sub-menu v-if="!isViewer && (canCreateMaterial || canManageOutTh || canGrantRoles)" index="config">
+            <template #title>
+              <span>配置</span>
+            </template>
+            <el-menu-item v-if="canCreateMaterial || canManageOutTh" index="blocked">
+              <el-icon><CircleClose /></el-icon>
+              <span class="out-th-side-item-text">暂时无法出口</span>
+            </el-menu-item>
+            <el-menu-item v-if="canCreateMaterial || canManageOutTh" index="customs" data-guide="customs">
+              <el-icon><Document /></el-icon>
+              <span class="out-th-side-item-text">报关资料</span>
+            </el-menu-item>
+            <el-menu-item index="pageAdmin" v-if="canGrantRoles">
+              <el-icon><UserFilled /></el-icon>
+              <span class="out-th-side-item-text">权限管控</span>
+            </el-menu-item>
+          </el-sub-menu>
+        </el-menu>
+      </div>
+      <div class="out-th-side-user">
+        <span class="out-th-side-avatar">{{ sideUserInitial }}</span>
+        <span class="out-th-side-name" :title="authUsername">{{ authUsername || '未登录' }}</span>
+      </div>
+    </aside>
+    <div class="out-th-main">
+    <div class="lplan-container" v-loading="loading" element-loading-text="处理中...">
+    <div class="control-panel">
+    <div class="top-toolbar">
+      <div class="toolbar-content">
+        <div class="toolbar-section">
+          <span class="label">外发月份</span>
+          <div class="month-range-dual">
+            <el-popover
+              :visible="monthWheelOpen === 'start'"
+              placement="bottom-start"
+              :width="220"
+              trigger="click"
+              :teleported="true"
+              popper-class="out-th-month-wheel-popper"
+              @update:visible="(v) => onMonthWheelOpenChange('start', v)">
+              <template #reference>
+                <button type="button" class="month-wheel-trigger" :class="{ 'is-open': monthWheelOpen === 'start' }">
+                  <span>{{ formatMonthWheelLabel(monthStart) }}</span>
+                  <el-icon class="month-wheel-caret"><ArrowDown /></el-icon>
+                </button>
+              </template>
+              <div class="month-wheel-panel">
+                <div class="month-wheel-highlight" />
+                <div class="month-wheel-cols">
+                  <div
+                    ref="monthStartYearEl"
+                    class="month-wheel-col"
+                    @scroll.passive="() => onMonthWheelScroll('start', 'year')">
+                    <div class="month-wheel-pad" />
+                    <div
+                      v-for="y in monthWheelYears"
+                      :key="`sy-${y}`"
+                      class="month-wheel-item"
+                      :class="{ active: monthWheelDraft.start.year === y }"
+                      @click="pickMonthWheelValue('start', 'year', y)">
+                      {{ y }}年
+                    </div>
+                    <div class="month-wheel-pad" />
+                  </div>
+                  <div
+                    ref="monthStartMonthEl"
+                    class="month-wheel-col"
+                    @scroll.passive="() => onMonthWheelScroll('start', 'month')">
+                    <div class="month-wheel-pad" />
+                    <div
+                      v-for="m in 12"
+                      :key="`sm-${m}`"
+                      class="month-wheel-item"
+                      :class="{ active: monthWheelDraft.start.month === m }"
+                      @click="pickMonthWheelValue('start', 'month', m)">
+                      {{ m }}月
+                    </div>
+                    <div class="month-wheel-pad" />
+                  </div>
+                </div>
+                <div class="month-wheel-actions">
+                  <button type="button" class="month-wheel-btn" @click="closeMonthWheel">取消</button>
+                  <button type="button" class="month-wheel-btn is-primary" @click="confirmMonthWheel('start')">确定</button>
+                </div>
+              </div>
+            </el-popover>
+            <span class="month-range-sep">至</span>
+            <el-popover
+              :visible="monthWheelOpen === 'end'"
+              placement="bottom-start"
+              :width="220"
+              trigger="click"
+              :teleported="true"
+              popper-class="out-th-month-wheel-popper"
+              @update:visible="(v) => onMonthWheelOpenChange('end', v)">
+              <template #reference>
+                <button type="button" class="month-wheel-trigger" :class="{ 'is-open': monthWheelOpen === 'end' }">
+                  <span>{{ formatMonthWheelLabel(monthEnd) }}</span>
+                  <el-icon class="month-wheel-caret"><ArrowDown /></el-icon>
+                </button>
+              </template>
+              <div class="month-wheel-panel">
+                <div class="month-wheel-highlight" />
+                <div class="month-wheel-cols">
+                  <div
+                    ref="monthEndYearEl"
+                    class="month-wheel-col"
+                    @scroll.passive="() => onMonthWheelScroll('end', 'year')">
+                    <div class="month-wheel-pad" />
+                    <div
+                      v-for="y in monthWheelYears"
+                      :key="`ey-${y}`"
+                      class="month-wheel-item"
+                      :class="{ active: monthWheelDraft.end.year === y }"
+                      @click="pickMonthWheelValue('end', 'year', y)">
+                      {{ y }}年
+                    </div>
+                    <div class="month-wheel-pad" />
+                  </div>
+                  <div
+                    ref="monthEndMonthEl"
+                    class="month-wheel-col"
+                    @scroll.passive="() => onMonthWheelScroll('end', 'month')">
+                    <div class="month-wheel-pad" />
+                    <div
+                      v-for="m in 12"
+                      :key="`em-${m}`"
+                      class="month-wheel-item"
+                      :class="{ active: monthWheelDraft.end.month === m }"
+                      @click="pickMonthWheelValue('end', 'month', m)">
+                      {{ m }}月
+                    </div>
+                    <div class="month-wheel-pad" />
+                  </div>
+                </div>
+                <div class="month-wheel-actions">
+                  <button type="button" class="month-wheel-btn" @click="closeMonthWheel">取消</button>
+                  <button type="button" class="month-wheel-btn is-primary" @click="confirmMonthWheel('end')">确定</button>
+                </div>
+              </div>
+            </el-popover>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="slicer-panel">
+      <div class="toolbar-buttons">
+          <el-button type="primary" plain class="toolbar-btn" :loading="loading" :disabled="loading" @click="queryData">查询</el-button>
+          <el-button
+            v-if="canCreateFormFromMaterials && (activeTab === 'form' || activeTab === 'detail')"
+            type="primary"
+            plain
+            class="toolbar-btn"
+            data-guide="createForm"
+            :disabled="loading || createFormSaving"
+            @click="openAddFormDialog">
+            从物料建单
+          </el-button>
+          <el-button
+            v-if="canCreateFormFromMaterials && activeTab === 'detail' && formCreateMode"
+            type="primary"
+            plain
+            class="toolbar-btn"
+            :loading="createFormSaving"
+            :disabled="!canConfirmCreateFormFromList || createFormSaving || loading"
+            @click="confirmCreateFormFromList">
+            确认建单（已选 {{ selectedUnboundDetailCount }}）
+          </el-button>
+          <el-button
+            v-if="canAccessTodo && activeTab === 'form'"
+            type="primary"
+            plain
+            class="toolbar-btn"
+            data-guide="pushTodo"
+            :loading="todoActionSaving"
+            :disabled="!selectedFormRows.length || todoActionSaving || loading"
+            @click="pushSelectedFormsToTodo">
+            加入重点待办
+          </el-button>
+          <el-button
+            v-if="canAccessTodo && activeTab === 'todo'"
+            type="primary"
+            plain
+            class="toolbar-btn"
+            :loading="todoActionSaving"
+            :disabled="!hasSelectedFormInTodo || todoActionSaving || loading"
+            @click="removeSelectedFormsFromTodo">
+            取消重点待办
+          </el-button>
+          <el-button
+            v-if="canManageOutTh && activeTab === 'detail'"
+            type="primary"
+            plain
+            class="toolbar-btn"
+            data-guide="batchExtended"
+            :disabled="!canBatchExtendedEntry"
+            @click="openBatchExtendedEntry">
+            扩展录入{{ batchExtendedEntryCount ? `（${batchExtendedEntryCount}）` : '' }}
+          </el-button>
+          <el-button
+            v-if="canManageOutTh && activeTab === 'form'"
+            type="primary"
+            plain
+            class="toolbar-btn"
+            data-guide="changeStatus"
+            @click="openBatchFormStatusDialog">
+            更改状态{{ selectedFormRows.length ? `（${selectedFormRows.length}）` : '' }}
+          </el-button>
+          <el-button
+            v-if="canSplitMergeForm && activeTab === 'form'"
+            type="primary"
+            plain
+            class="toolbar-btn"
+            data-guide="mergeForm"
+            :loading="formMergeSaving"
+            @click="openMergeFormsDialog">
+            合单{{ selectedFormRows.length >= 2 ? `（${selectedFormRows.length}）` : '' }}
+          </el-button>
+          <el-button
+            v-if="canSplitMergeForm && activeTab === 'form'"
+            type="primary"
+            plain
+            class="toolbar-btn"
+            data-guide="splitForm"
+            :loading="formSplitSaving"
+            @click="openSplitForSelectedForm">
+            拆单
+          </el-button>
+      </div>
+      <div v-if="currentSlicerFields.length || showFormNoFilter || showModelFilter" class="slicer-panel-right">
+        <span class="slicer-panel-label">筛选</span>
+        <div class="slicer-panel-groups">
+          <div v-if="showFormNoFilter" class="slicer-group slicer-group-formno">
+            <div class="slicer-header">
+              <span class="slicer-title">单号</span>
+              <span
+                v-if="formNoKeyword.trim()"
+                class="slicer-clear-icon"
+                title="清除"
+                @click.stop="formNoKeyword = ''">✕</span>
+            </div>
+            <el-input
+              v-model="formNoKeyword"
+              clearable
+              size="small"
+              class="formno-filter-input"
+              placeholder="模糊匹配表单号"
+              @clear="formNoKeyword = ''" />
+          </div>
+          <div v-if="showModelFilter" class="slicer-group slicer-group-formno">
+            <div class="slicer-header">
+              <span class="slicer-title">料号</span>
+              <span
+                v-if="modelKeyword.trim()"
+                class="slicer-clear-icon"
+                title="清除"
+                @click.stop="modelKeyword = ''">✕</span>
+            </div>
+            <el-input
+              v-model="modelKeyword"
+              clearable
+              size="small"
+              class="formno-filter-input"
+              placeholder="模糊匹配料号"
+              @clear="modelKeyword = ''" />
+          </div>
+          <div
+            v-for="field in currentSlicerFields"
+            :key="field.key"
+            class="slicer-group"
+            :class="{ 'slicer-active': isSlicerActive(field.key), 'slicer-group-status': field.key === 'status' }">
+            <div class="slicer-header">
+              <span class="slicer-title">{{ field.label }}</span>
+              <span class="slicer-header-icons">
+                <span
+                  v-if="isSlicerActive(field.key)"
+                  class="slicer-clear-icon"
+                  title="清除筛选"
+                  @click.stop="clearSlicer(field.key)">✕</span>
+                <span
+                  class="slicer-icon slicer-icon-action"
+                  title="全选"
+                  @click.stop="selectAllSlicer(field.key)">≡</span>
+              </span>
+            </div>
+            <div
+              class="slicer-items"
+              :class="getSlicerOptionCols(slicerOptions[field.key]) >= 2 ? 'is-cols-2' : 'is-cols-1'"
+              :style="{ 'grid-template-columns': `repeat(${getSlicerOptionCols(slicerOptions[field.key])}, minmax(0, 1fr))` }">
+              <button
+                v-for="opt in (slicerOptions[field.key] || [])"
+                :key="opt"
+                class="slicer-btn"
+                :class="{
+                  active: !isSlicerActive(field.key) || slicerSelections[field.key].has(opt)
+                }"
+                :title="opt"
+                @click="toggleSlicerItem(field.key, opt)">
+                {{ opt }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    </div>
+
+    <div class="ledger-card">
+      <div v-if="activeTab === 'detail' && formCreateMode" class="form-lifecycle-bar is-create">
+        <b>正在建单：</b>
+        <span>请勾选「无表单」物料（可多选），再点工具栏「确认建单」。出苏州日期自动取首条物料。</span>
+        <el-button link type="primary" @click="cancelFormCreateMode">取消建单</el-button>
+      </div>
+      <div class="out-th-main-panels">
+      <div v-show="activeTab === 'form' || activeTab === 'formClosed' || activeTab === 'todo'" ref="formTableContainerRef" class="table-container list-table-panel">
+        <div ref="formTableWrapRef" class="table-body-wrap">
+        <el-table
+          ref="formTableRef"
+          :data="pagedFormRows"
+          class="out-th-table demand-plan-like-table table-detail-data table-list ledger-table form-ledger-table is-row-clickable"
+          border
+          :height="outThTableHeight"
+          :fit="false"
+          scrollbar-always-on
+          table-layout="fixed"
+          style="width: 100%"
+          :show-overflow-tooltip="true"
+          @row-click="onFormRowClick"
+          @selection-change="onFormSelectionChange">
+          <el-table-column v-if="!isClosedLedgerView" type="selection" width="42" fixed="left" align="center" :resizable="true" />
+          <el-table-column v-if="!isClosedLedgerView" label="操作" :width="100" align="center" class-name="col-row-actions" fixed="left" :resizable="true">
+            <template #header>
+              <span data-guide="formOps">操作</span>
+            </template>
+            <template #default="{ row }">
+              <el-dropdown trigger="click" placement="bottom-end" popper-class="out-th-row-action-popper" @command="(cmd) => onFormActionCommand(cmd, row)">
+                <button type="button" class="row-op-btn" title="更多操作" @click.stop>
+                  <span>操作</span>
+                  <el-icon><ArrowDown /></el-icon>
+                </button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-if="canOperateForm(row)" command="edit">编辑</el-dropdown-item>
+                    <el-dropdown-item v-if="canManageOutTh && normalizeOutThStatus(row.status) !== '结案'" command="handle">更改状态</el-dropdown-item>
+                    <el-dropdown-item v-if="canAccessTodo && !row.inTodo && normalizeOutThStatus(row.status) !== '结案'" command="pushTodo">加入重点待办</el-dropdown-item>
+                    <el-dropdown-item v-if="canAccessTodo && row.inTodo" command="removeTodo">取消重点待办</el-dropdown-item>
+                    <el-dropdown-item v-if="canSplitForm(row) && Number(row.lineCount) > 1" command="split">拆单</el-dropdown-item>
+                    <el-dropdown-item
+                      v-if="canDeleteForm(row)"
+                      command="delete"
+                      divided
+                      class="is-danger">
+                      删除单据…
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-for="col in FORM_TABLE_COLUMNS"
+            :key="col.prop"
+            :prop="col.prop"
+            :label="col.label"
+            :width="col.width"
+            :align="col.align || undefined"
+            :header-align="col.align || undefined"
+            :resizable="true"
+            show-overflow-tooltip>
+            <template #header>
+              <div class="form-th" @click="handleHeaderClickSort('form', col.prop)">
+                <span class="form-th-label" :title="col.tip || col.label">{{ col.label }}</span>
+                <span class="form-th-tools">
+                  <span class="detail-col-sort-marker" :class="`is-${getHeaderSortOrder('form', col.prop) || 'none'}`">
+                    <span class="sort-arrow up">▲</span>
+                    <span class="sort-arrow down">▼</span>
+                  </span>
+                  <el-popover
+                    placement="bottom-end"
+                    :width="280"
+                    trigger="click"
+                    :focus-on-show="true"
+                    @show="onFormFilterPopoverShow(col.prop)">
+                    <template #reference>
+                      <span class="excel-th-filter-trigger" :class="{ 'is-active': isFormHeaderFilterActive(col.prop) }" @click.stop>
+                        <el-icon><Filter /></el-icon>
+                      </span>
+                    </template>
+                    <div class="detail-header-filter-panel" @mousedown.stop>
+                      <el-input
+                        v-model="formFilterSearch"
+                        size="small"
+                        clearable
+                        placeholder="搜索值"
+                        class="detail-header-filter-search" />
+                      <div class="detail-header-filter-actions" @mousedown.stop.prevent @click.stop>
+                        <el-button
+                          size="small"
+                          :type="isFormFilterDraftAllSelected(col.prop) ? 'success' : 'default'"
+                          :link="!isFormFilterDraftAllSelected(col.prop)"
+                          @mousedown.prevent
+                          @click.stop.prevent="toggleFormFilterDraft(col.prop)">
+                          全选
+                        </el-button>
+                      </div>
+                      <div class="detail-header-filter-list">
+                        <el-checkbox-group v-model="formFilterDraftAsArray" @change="onFormHeaderCheckboxChange(col.prop)">
+                          <div v-for="opt in formFilterVisibleOptions" :key="String(opt)" class="detail-header-filter-row">
+                            <el-checkbox :label="opt">{{ displayFilterKey(opt) }}</el-checkbox>
+                          </div>
+                        </el-checkbox-group>
+                      </div>
+                    </div>
+                  </el-popover>
+                </span>
+              </div>
+            </template>
+            <template #default="{ row }">
+              <div v-if="col.prop === 'status'" class="status-cell" @click.stop>
+                <el-dropdown
+                  v-if="canManageOutTh && !isClosedLedgerView && getStatusStepOptions(row.status).length"
+                  trigger="click"
+                  @command="(cmd) => onFormStatusPick(row, cmd)">
+                  <button
+                    type="button"
+                    class="status-btn status-pill is-clickable status-btn-flow"
+                    :class="`status-btn-${statusBtnModifier(row.status)}`"
+                    :title="formStatusHint(row.status) || '点击变更状态'">
+                    <span class="status-btn-label">{{ normalizeOutThStatus(row.status) }}</span>
+                    <el-icon class="status-btn-caret"><ArrowDown /></el-icon>
+                  </button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item
+                        v-for="opt in getStatusStepOptions(row.status)"
+                        :key="opt.value"
+                        :command="opt.value"
+                        :disabled="opt.disabled">
+                        {{ opt.label }}
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+                <button
+                  v-else
+                  type="button"
+                  class="status-btn status-pill status-btn-flow"
+                  :class="`status-btn-${statusBtnModifier(row.status)}`"
+                  :title="formStatusHint(row.status)"
+                  disabled>
+                  <span class="status-btn-label">{{ normalizeOutThStatus(row.status) }}</span>
+                </button>
+              </div>
+              <span v-else-if="col.prop === 'formNo'">{{ row.formNo || '—' }}</span>
+              <span
+                v-else-if="col.prop === 'customsSummary'"
+                class="form-customs-flag"
+                :class="`is-${customsSummaryTone(row.customsSummary)}`">
+                {{ row.customsSummary || '全无' }}
+              </span>
+              <div v-else-if="col.prop === 'urgencyLevel'" class="urgency-cell" @click.stop>
+                <el-dropdown
+                  v-if="canEditUrgency(row) && !isClosedLedgerView"
+                  trigger="click"
+                  @command="(cmd) => onFormUrgencyPick(row, cmd)">
+                  <button
+                    type="button"
+                    class="urgency-btn urgency-pill is-clickable"
+                    :class="`urgency-btn-${urgencyBtnModifier(row.urgencyLevel || '一般')}`"
+                    title="点击修改紧急程度">
+                    <span>{{ normalizeUrgencyLevel(row.urgencyLevel) || '一般' }}</span>
+                    <el-icon class="status-btn-caret"><ArrowDown /></el-icon>
+                  </button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item
+                        v-for="opt in OUT_TH_URGENCY_OPTIONS"
+                        :key="opt"
+                        :command="opt"
+                        :disabled="normalizeUrgencyLevel(row.urgencyLevel) === opt || (!normalizeUrgencyLevel(row.urgencyLevel) && opt === '一般')">
+                        {{ opt }}
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+                <button
+                  v-else
+                  type="button"
+                  class="urgency-btn urgency-pill"
+                  :class="`urgency-btn-${urgencyBtnModifier(row.urgencyLevel || '一般')}`"
+                  disabled>
+                  {{ normalizeUrgencyLevel(row.urgencyLevel) || '一般' }}
+                </button>
+              </div>
+              <span v-else-if="col.prop === 'inTodo'" class="form-todo-flag" :class="{ 'is-on': row.inTodo }">
+                {{ row.inTodo ? '是' : '—' }}
+              </span>
+              <span
+                v-else-if="col.prop === 'actualSuzhouDate'"
+                :title="row.actualSuzhouDateFromMaterial ? '取自物料首行' : '暂无物料日期'">
+                {{ row[col.prop] || '—' }}
+              </span>
+              <span v-else-if="isOutThDateTimeColumn(col.prop)">
+                {{ formatOutThDateTime(row[col.prop]) || '—' }}
+              </span>
+              <span v-else>{{ row[col.prop] || '—' }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        </div>
+        <div class="table-pagination pagination-container">
+          <el-pagination v-model:current-page="formPage.pageNum" v-model:page-size="formPage.pageSize" :page-sizes="[20, 50, 100]" :layout="tablePaginationLayout" :total="finalFormRows.length" />
+        </div>
+      </div>
+      <div v-show="activeTab === 'detail' || activeTab === 'detailClosed'" ref="detailTableContainerRef" class="table-container list-table-panel">
+        <div ref="detailTableWrapRef" class="table-body-wrap">
+        <el-table
+          ref="detailTableRef"
+          :data="pagedDetailRows"
+          class="out-th-table demand-plan-like-table table-detail-data table-list ledger-table is-row-clickable"
+          border
+          :height="outThTableHeight"
+          :fit="false"
+          scrollbar-always-on
+          table-layout="fixed"
+          style="width: 100%"
+          :show-overflow-tooltip="true"
+          @row-click="(row, column) => onLedgerRowClick(row, column, 'detail')"
+          @selection-change="onDetailSelectionChange">
+          <el-table-column
+            v-if="!isClosedLedgerView"
+            type="selection"
+            width="42"
+            fixed="left"
+            align="center"
+            :resizable="true"
+            :selectable="isDetailRowSelectable" />
+          <el-table-column
+            v-if="!isClosedLedgerView"
+            label="操作"
+            :width="100"
+            align="center"
+            class-name="col-row-actions"
+            :show-overflow-tooltip="false"
+            fixed="left"
+            :resizable="true">
+            <template #default="{ row }">
+              <el-dropdown trigger="click" placement="bottom-end" popper-class="out-th-row-action-popper" @command="(cmd) => onRowActionCommand(cmd, row, 'detail')">
+                <button type="button" class="row-op-btn" title="更多操作" @click.stop>
+                  <span>操作</span>
+                  <el-icon class="row-op-caret"><ArrowDown /></el-icon>
+                </button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="view">查看</el-dropdown-item>
+                    <el-dropdown-item
+                      v-if="canOperateRow(row) && !isDetailBoundToForm(row)"
+                      command="edit">
+                      编辑
+                    </el-dropdown-item>
+                    <el-dropdown-item
+                      v-if="canOperateForm({ status: row.status }) && isDetailBoundToForm(row) && row.formId"
+                      command="editForm">
+                      编辑单据
+                    </el-dropdown-item>
+                    <el-dropdown-item
+                      v-if="canDeleteDetailRow(row)"
+                      command="delete"
+                      class="is-danger">
+                      删除
+                    </el-dropdown-item>
+                    <el-dropdown-item
+                      v-else-if="isDetailBoundToForm(row)"
+                      disabled>
+                      有表单号不可删
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-for="col in DETAIL_COLUMNS"
+            :key="col.prop"
+            :prop="col.prop"
+            :width="getDetailListColumnWidth(col)"
+            :resizable="true"
+            show-overflow-tooltip>
+            <template #header>
+              <div class="excel-th-with-filter detail-col-header" @click="handleHeaderClickSort('detail', col.prop)">
+                <span class="excel-th-label detail-col-header-label">
+                  {{ col.label }}
+                  <el-tooltip v-if="col.tip" :content="col.tip" placement="top" effect="light" :show-after="200">
+                    <el-icon class="col-header-info" @click.stop><InfoFilled /></el-icon>
+                  </el-tooltip>
+                </span>
+                <span class="detail-col-header-tools">
+                  <span class="detail-col-sort-marker" :class="`is-${getHeaderSortOrder('detail', col.prop) || 'none'}`">
+                    <span class="sort-arrow up">▲</span>
+                    <span class="sort-arrow down">▼</span>
+                  </span>
+                  <el-popover
+                    placement="bottom-end"
+                    :width="280"
+                    trigger="click"
+                    :focus-on-show="true"
+                    @show="onDetailFilterPopoverShow(col.prop)">
+                    <template #reference>
+                      <span class="excel-th-filter-trigger" :class="{ 'is-active': isDetailHeaderFilterActive(col.prop) }" @click.stop>
+                        <el-icon><Filter /></el-icon>
+                      </span>
+                    </template>
+                    <div class="detail-header-filter-panel" @mousedown.stop>
+                      <el-input
+                        v-model="detailFilterSearch"
+                        size="small"
+                        clearable
+                        placeholder="搜索值"
+                        class="detail-header-filter-search" />
+                      <div class="detail-header-filter-actions" @mousedown.stop.prevent @click.stop>
+                        <el-button
+                          size="small"
+                          :type="isDetailFilterDraftAllSelected(col.prop) ? 'success' : 'default'"
+                          :link="!isDetailFilterDraftAllSelected(col.prop)"
+                          @mousedown.prevent
+                          @click.stop.prevent="toggleDetailFilterDraft(col.prop)">
+                          全选
+                        </el-button>
+                      </div>
+                      <div class="detail-header-filter-list">
+                        <el-checkbox-group v-model="detailFilterDraftAsArray" @change="onDetailHeaderCheckboxChange(col.prop)">
+                          <div v-for="opt in detailFilterVisibleOptions" :key="String(opt)" class="detail-header-filter-row">
+                            <el-checkbox :label="opt">{{ displayFilterKey(opt) }}</el-checkbox>
+                          </div>
+                        </el-checkbox-group>
+                      </div>
+                    </div>
+                  </el-popover>
+                </span>
+              </div>
+            </template>
+            <template #default="{ row }">
+              <div v-if="col.prop === 'status'" class="status-cell">
+                <span class="status-btn status-pill status-btn-flow" :class="`status-btn-${statusBtnModifier(row.status)}`">
+                  <span class="status-btn-label">{{ normalizeOutThStatus(row.status) }}</span>
+                </span>
+              </div>
+              <span v-else-if="col.prop === 'formNo'">{{ row.formNo || '—' }}</span>
+              <div v-else-if="col.prop === 'urgencyLevel'" class="urgency-cell">
+                <span
+                  class="urgency-btn urgency-pill"
+                  :class="`urgency-btn-${urgencyBtnModifier(row.urgencyLevel || '一般')}`">
+                  {{ normalizeUrgencyLevel(row.urgencyLevel) || '一般' }}
+                </span>
+              </div>
+              <span
+                v-else-if="isOutThDateColumn(col.prop)"
+                class="out-th-date-cell"
+                :class="{ 'is-invalid': isInvalidOutThDate(row[col.prop]) }"
+                :title="outThDateTitle(row[col.prop])">
+                {{ displayOutThDate(row[col.prop]) }}
+              </span>
+              <span v-else class="out-th-text-cell">{{ row[col.prop] }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        </div>
+        <div ref="detailPaginationRef" class="table-pagination pagination-container">
+          <el-pagination
+            v-model:current-page="detailPage.pageNum"
+            v-model:page-size="detailPage.pageSize"
+            :layout="tablePaginationLayout"
+            :page-sizes="[20, 50, 100, 200]"
+            :total="finalDetailRows.length" />
+        </div>
+      </div>
+    </div>
+    </div>
+
+    <FormEditorDialog
+      v-model="formEditorVisible"
+      :mode="formEditorMode"
+      :saving="formEditorSaving"
+      :can-manage="canManageOutTh"
+      :can-edit="formEditorCanEdit"
+      :initial-form="formEditorInitial"
+      :line-columns="FORM_LINE_COLUMNS"
+      :urgency-options="OUT_TH_URGENCY_OPTIONS"
+      :normalize-status="normalizeOutThStatus"
+      :status-modifier="statusBtnModifier"
+      :try-normalize-date="tryNormalizeOutThDate"
+      :sync-customs="syncFillRowCustomsInfo"
+      @save="onFormEditorSave"
+      @change-status="onFormEditorChangeStatus"
+      @switch-edit="formEditorMode = 'edit'"
+      @closed="onFormEditorClosed" />
+
+    <FormDrawer
+      v-model="formDrawerVisible"
+      :form="formDrawerForm"
+      :logs="formDrawerLogs"
+      :logs-loading="formDrawerLogsLoading"
+      :form-no-trace="formDrawerNoTrace"
+      :form-no-trace-loading="formDrawerNoTraceLoading"
+      :normalize-status="normalizeOutThStatus" />
+
+    <FormSplitDialog
+      v-model="formSplitVisible"
+      :form="formSplitForm"
+      :saving="formSplitSaving"
+      @confirm="onFormSplitConfirm" />
+
+    <FormMergeDialog
+      v-model="formMergeVisible"
+      :forms="formMergeForms"
+      :saving="formMergeSaving"
+      @confirm="onFormMergeConfirm" />
+
+    <ImportExcelDialog
+      v-model="importDialogVisible"
+      :title="importDialogMeta.title"
+      :hint="importDialogMeta.hint"
+      :columns="importDialogMeta.columns"
+      :template-file-name="importDialogMeta.templateFileName"
+      :confirming="importDialogSaving"
+      @confirm="onImportDialogConfirm" />
+
+    <el-dialog
+      v-model="fillDialogVisible"
+      :title="fillDialogTitle"
+      width="98vw"
+      class="fill-dialog"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!fillDialogSaving"
+      :show-close="!fillDialogSaving"
+      :before-close="onFillDialogBeforeClose"
+      @closed="onFillDialogClosed">
+      <div class="fill-toolbar">
+        <el-button
+          v-if="fillDialogMode === 'extended'"
+          type="primary"
+          class="import-action-btn"
+          size="small"
+          :disabled="fillDialogSaving"
+          @click="openExtendedFormPickDialog">
+          选择单号
+        </el-button>
+        <el-button
+          v-if="fillDialogMode === 'extended'"
+          plain
+          class="import-action-btn"
+          size="small"
+          :disabled="fillDialogSaving"
+          @click="openExtendedEntryHistoryDialog">
+          录入历史
+        </el-button>
+        <el-button v-if="fillAllowRowMutate" type="primary" plain class="import-action-btn" size="small" :disabled="fillDialogSaving" @click="addFillRow">新增一行</el-button>
+        <el-button v-if="fillIsSingleRowCreate" plain class="import-action-btn" size="small" :disabled="fillDialogSaving" @click="openMaterialImportDialog">Excel导入</el-button>
+        <el-button v-if="fillDialogMode === 'extended'" plain class="import-action-btn" size="small" :disabled="fillDialogSaving" @click="openExtendedImportDialog">Excel导入</el-button>
+        <div v-if="fillDialogMode === 'extended'" class="fill-waybill-banner">
+          重点填写：<b>运单号</b>（必填）
+        </div>
+      </div>
+      <div class="excel-editor-container">
+        <div
+          class="excel-table-wrapper import-flow-green-table-wrap"
+          ref="fillTableWrapper"
+          tabindex="-1"
+          @paste="handleFillPaste"
+          @keydown="handleFillTableKeyDown">
+          <table class="excel-table" cellspacing="0" cellpadding="0">
+            <thead>
+              <tr>
+                <th class="index-header" :style="{ width: fillIndexColW + 'px', minWidth: fillIndexColW + 'px', textAlign: 'center' }">序号</th>
+                <th class="action-header" :style="{ width: fillActionColW + 'px', minWidth: fillActionColW + 'px', textAlign: 'center' }">操作</th>
+                <th
+                  v-for="(col, index) in fillColumns"
+                  :key="`fill-header-${col.prop}-${index}`"
+                  :class="{ 'is-waybill-key': fillDialogMode === 'extended' && col.prop === 'waybillNo' }"
+                  :style="{ width: getFillHeaderColWidthPx(col) + 'px', minWidth: getFillHeaderColWidthPx(col) + 'px' }">
+                  <div class="excel-th-with-filter">
+                    <span class="excel-th-label">
+                      <span v-if="col.required" class="fill-required-mark">*</span>
+                      {{ col.label }}
+                      <span v-if="fillDialogMode === 'extended' && col.prop === 'waybillNo'" class="fill-waybill-tag">必填</span>
+                      <el-tooltip v-if="col.tip" :content="col.tip" placement="top" effect="light" :show-after="200">
+                        <el-icon class="col-header-info" @click.stop><InfoFilled /></el-icon>
+                      </el-tooltip>
+                    </span>
+                  </div>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, rowIndex) in pagedFillRows" :key="`fill-row-${getFillActualRowIndex(rowIndex)}`">
+                <td class="index-cell" style="text-align: center; background-color: #f5f7fa;">{{ getFillActualRowIndex(rowIndex) + 1 }}</td>
+                <td class="action-cell">
+                  <div v-if="fillAllowRowMutate" class="row-actions">
+                    <el-tooltip content="向上插入一行" placement="top">
+                      <el-button
+                        type="text"
+                        size="small"
+                        :icon="ArrowUp"
+                        @click.stop="insertFillRowAbove(getFillActualRowIndex(rowIndex))"
+                        class="action-btn">
+                      </el-button>
+                    </el-tooltip>
+                    <el-tooltip content="删除这一行" placement="top">
+                      <el-button
+                        type="text"
+                        size="small"
+                        :icon="Delete"
+                        @click.stop="removeFillRow(getFillActualRowIndex(rowIndex))"
+                        class="action-btn delete-btn">
+                      </el-button>
+                    </el-tooltip>
+                  </div>
+                </td>
+                <td
+                  v-for="(col, colIndex) in fillColumns"
+                  :key="`fill-cell-${rowIndex}-${colIndex}`"
+                  :data-fill-row="getFillActualRowIndex(rowIndex)"
+                  :data-fill-prop="col.prop"
+                  :class="{
+                    editing: fillEditingCell.rowIndex === getFillActualRowIndex(rowIndex) && fillEditingCell.colIndex === colIndex,
+                    selected: fillSelectedCell.rowIndex === getFillActualRowIndex(rowIndex) && fillSelectedCell.colIndex === colIndex,
+                    'in-range': isFillCellInSelection(getFillActualRowIndex(rowIndex), colIndex),
+                    'is-readonly-key': isFillReadonlyKeyProp(col.prop),
+                    'is-waybill-key': fillDialogMode === 'extended' && col.prop === 'waybillNo',
+                    'is-waybill-empty': fillDialogMode === 'extended' && col.prop === 'waybillNo' && !String(row.waybillNo || '').trim()
+                  }"
+                  @mousedown.left="onFillCellMouseDown($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
+                  @mouseenter="onFillCellMouseEnter(getFillActualRowIndex(rowIndex), colIndex)"
+                  @mouseup.left="onFillCellMouseUp($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
+                  @click="onFillCellClick($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
+                  @keydown="handleFillCellKeyDown($event, getFillActualRowIndex(rowIndex), colIndex)"
+                  @paste="handleFillPaste">
+                  <div v-if="isFillUrgencyColumn(col.prop)" class="urgency-cell" @click.stop>
+                    <el-dropdown trigger="click" @command="(cmd) => onFillUrgencyPick(row, cmd)">
+                      <button
+                        type="button"
+                        class="urgency-btn urgency-pill is-clickable"
+                        :class="`urgency-btn-${urgencyBtnModifier(row[col.prop] || '一般')}`"
+                        title="点击修改紧急程度">
+                        <span>{{ normalizeUrgencyLevel(row[col.prop]) || '一般' }}</span>
+                        <el-icon class="status-btn-caret"><ArrowDown /></el-icon>
+                      </button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item
+                            v-for="opt in OUT_TH_URGENCY_OPTIONS"
+                            :key="opt"
+                            :command="opt"
+                            :disabled="normalizeUrgencyLevel(row[col.prop]) === opt || (!normalizeUrgencyLevel(row[col.prop]) && opt === '一般')">
+                            {{ opt }}
+                          </el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                  </div>
+                  <div
+                    v-else-if="isFillReadonlyKeyProp(col.prop)"
+                    class="cell-content is-readonly"
+                    title="扩展录入中单号、料号不可修改">
+                    {{ row[col.prop] || '' }}
+                  </div>
+                  <div
+                    v-else-if="isFillDateColumn(col.prop)"
+                    class="cell-date-edit"
+                    @mousedown.stop="onFillDateCellMouseDown($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
+                    @click.stop
+                  >
+                    <input
+                      class="cell-input cell-date-text"
+                      type="text"
+                      placeholder="YYYY/MM/DD"
+                      v-model="row[col.prop]"
+                      @keydown="handleFillInputKeyDown"
+                      @blur="onFillDateBlur(row, col.prop)"
+                      @keydown.enter.prevent="finishFillCellAndMoveNext(row, col.prop, getFillActualRowIndex(rowIndex), colIndex)"
+                      @keydown.tab.prevent="moveToFillNextCell(getFillActualRowIndex(rowIndex), colIndex, false)"
+                      @keydown.esc="stopFillEdit"
+                      @keydown.arrow-up.prevent="moveToFillCell(getFillActualRowIndex(rowIndex) - 1, colIndex)"
+                      @keydown.arrow-down.prevent="moveToFillCell(getFillActualRowIndex(rowIndex) + 1, colIndex)"
+                      @keydown.arrow-left.prevent="moveToFillCell(getFillActualRowIndex(rowIndex), colIndex - 1)"
+                      @keydown.arrow-right.prevent="moveToFillCell(getFillActualRowIndex(rowIndex), colIndex + 1)"
+                      @paste="handleFillPaste"
+                    >
+                    <el-date-picker
+                      class="cell-date-picker"
+                      :model-value="fillDatePickerValue(row[col.prop])"
+                      type="date"
+                      size="small"
+                      format="YYYY/MM/DD"
+                      value-format="YYYY/MM/DD"
+                      placeholder=""
+                      :clearable="false"
+                      teleported
+                      placement="bottom-end"
+                      popper-class="out-th-fill-date-popper"
+                      title="日历选择"
+                      @update:model-value="(v) => onFillDatePicked(row, col.prop, v)"
+                      @visible-change="onFillDatePickerVisible"
+                      @mousedown.stop="onFillDatePickerMouseDown($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
+                      @click.stop
+                    />
+                  </div>
+                  <div class="cell-content" v-else-if="isFillStatusColumn(col.prop) || isFillCustomsColumn(col.prop) || (fillEditingCell.rowIndex !== getFillActualRowIndex(rowIndex) || fillEditingCell.colIndex !== colIndex)">
+                    <el-tag v-if="isFillStatusColumn(col.prop)" size="small" :type="statusTagType(row[col.prop])">
+                      {{ row[col.prop] || '待办' }}
+                    </el-tag>
+                    <el-tag v-else-if="isFillCustomsColumn(col.prop)" size="small" :type="row[col.prop] === '有' ? 'success' : 'info'">
+                      {{ row[col.prop] || '无' }}
+                    </el-tag>
+                    <template v-else>{{ row[col.prop] || '' }}</template>
+                  </div>
+                  <input
+                    v-else
+                    ref="fillCellInput"
+                    class="cell-input"
+                    type="text"
+                    v-model="row[col.prop]"
+                    @keydown="handleFillInputKeyDown"
+                    @blur="stopFillEdit"
+                    @keydown.enter.prevent="finishFillCellAndMoveNext(row, col.prop, getFillActualRowIndex(rowIndex), colIndex)"
+                    @keydown.tab.prevent="moveToFillNextCell(getFillActualRowIndex(rowIndex), colIndex, false)"
+                    @keydown.esc="stopFillEdit"
+                    @keydown.arrow-up.prevent="moveToFillCell(getFillActualRowIndex(rowIndex) - 1, colIndex)"
+                    @keydown.arrow-down.prevent="moveToFillCell(getFillActualRowIndex(rowIndex) + 1, colIndex)"
+                    @keydown.arrow-left.prevent="moveToFillCell(getFillActualRowIndex(rowIndex), colIndex - 1)"
+                    @keydown.arrow-right.prevent="moveToFillCell(getFillActualRowIndex(rowIndex), colIndex + 1)"
+                    @paste="handleFillPaste" />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="excel-hint">
+          <el-icon><InfoFilled /></el-icon>
+          <span v-if="fillDialogMode === 'extended'">提示：单号/料号只读定位；<b class="fill-waybill-em">运单号、PO&样品必填</b>（PO&样品仅「样品」或数字/字母）；出苏州/到厂日期按行保存；其余空字段本次不改。可点「选择单号」载入。</span>
+          <span v-else-if="fillDialogMode === 'formEdit'">提示：按新增物料规则编辑明细；不可新增行；报关由料号清单自动关联；保存会写入操作记录。Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴。</span>
+          <span v-else-if="fillIsSingleRowEdit">提示：编辑无表单物料字段。有表单号的物料请走单据编辑；状态只能在表单上改。</span>
+          <span v-else-if="fillIsSingleRowCreate">
+            提示：支持 Excel 多行粘贴；Shift+拖选；Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴；带 * 为必填；报关由料号清单自动关联。本次新增多行会合并成同一张新表单。
+          </span>
+          <span v-else>提示：带 * 为必填；Shift+拖选多格；Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴；报关资料不可手改。</span>
+        </div>
+      </div>
+      <div
+        v-if="!fillIsSingleRowEdit"
+        class="pagination-container"
+        style="margin-top: 12px; display: flex; justify-content: center; padding: 0 20px;">
+        <el-pagination
+          v-model:current-page="fillPageNum"
+          v-model:page-size="fillPageSize"
+          :page-sizes="[20, 50, 100, 300, 500]"
+          :total="fillRows.length"
+          layout="total, sizes, prev, pager, next, jumper">
+        </el-pagination>
+      </div>
+      <template #footer>
+        <el-button class="dialog-btn-cancel" :disabled="fillDialogSaving" @click="fillDialogVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          class="dialog-btn-primary"
+          :loading="fillDialogSaving"
+          :disabled="fillDialogSaving"
+          @click="saveFillDialogData">
+          {{ fillDialogSaveLabel }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 扩展录入历史 -->
+    <el-dialog
+      v-model="extendedEntryHistoryVisible"
+      title="录入历史"
+      width="780px"
+      append-to-body
+      class="extended-entry-history-dialog"
+      @opened="loadExtendedEntryHistory">
+      <div class="eeh-toolbar">
+        <el-input
+          v-model="extendedEntryHistoryKeyword"
+          clearable
+          size="small"
+          class="eeh-search"
+          placeholder="搜索单号 / 操作人 / 内容"
+          @keyup.enter="loadExtendedEntryHistory" />
+        <el-button size="small" type="primary" plain :loading="extendedEntryHistoryLoading" @click="loadExtendedEntryHistory">
+          查询
+        </el-button>
+        <span class="eeh-meta">最近 {{ extendedEntryHistoryRows.length }} 条</span>
+      </div>
+      <el-table
+        v-loading="extendedEntryHistoryLoading"
+        :data="extendedEntryHistoryRows"
+        border
+        size="small"
+        max-height="440"
+        empty-text="暂无扩展录入记录">
+        <el-table-column prop="createdAt" label="时间" width="160">
+          <template #default="{ row }">{{ formatOutThDateTime(row.createdAt) || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="username" label="操作人" width="100" show-overflow-tooltip />
+        <el-table-column prop="formNo" label="涉及单号" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="detail" label="操作摘要" min-width="280" show-overflow-tooltip />
+      </el-table>
+      <p class="eeh-tip">每次点「确认批量保存」记一条；摘要含成功行数与涉及单号。</p>
+      <template #footer>
+        <el-button type="primary" @click="extendedEntryHistoryVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 管理员：状态变更流程 -->
+    <el-dialog
+      v-model="statusChangeVisible"
+      title="状态变更"
+      width="420px"
+      append-to-body
+      class="out-th-status-dialog"
+      :close-on-click-modal="false"
+      @closed="resetStatusChangeForm">
+      <div class="sc-confirm">
+        <p class="sc-confirm-text">
+          确认将状态从
+          <b>{{ statusChangeForm.fromStatus || '待办' }}</b>
+          变更为
+          <b>{{ statusChangeForm.toStatus || '—' }}</b>
+          ？
+        </p>
+        <div v-if="statusChangeForm.toStatus === '结案'" class="sc-arrive-row">
+          <span class="sc-arrive-label">到厂日期<span class="sc-req">*</span></span>
+          <el-date-picker
+            v-model="statusChangeForm.arriveThailandDate"
+            type="date"
+            placeholder="请选择到厂日期"
+            value-format="YYYY/MM/DD"
+            format="YYYY/MM/DD"
+            :clearable="false"
+            class="sc-arrive-picker" />
+        </div>
+        <div
+          v-if="statusChangeNeedsCustoms && !statusChangeCustomsOk"
+          class="sc-prereq-warn">
+          <span>请先维护报关资料</span>
+          <el-button link type="primary" class="sc-prereq-link" @click="openCustomsGuideFromStatus">
+            去维护
+          </el-button>
+        </div>
+        <div
+          v-if="statusChangeNeedsExtended && !statusChangeExtendedOk"
+          class="sc-prereq-warn">
+          <span>请先维护扩展录入（运单号）</span>
+          <el-button link type="primary" class="sc-prereq-link" @click="openExtendedGuideFromStatus">
+            去维护
+          </el-button>
+        </div>
+      </div>
+      <template #footer>
+        <el-button class="dialog-btn-cancel" @click="statusChangeVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          class="dialog-btn-primary"
+          :loading="statusChangeSaving"
+          :disabled="!statusChangeForm.toStatus || statusChangeSaving || statusChangeBlocked"
+          @click="submitStatusChange">
+          确认变更
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 管理员：批量改状态 -->
+    <el-dialog
+      v-model="batchStatusVisible"
+      title="批量改状态"
+      width="400px"
+      append-to-body
+      class="out-th-status-dialog"
+      :close-on-click-modal="false">
+      <div class="sc-confirm">
+        <p class="sc-confirm-text">
+          已选 <b>{{ batchStatusForm.recordIds.length }}</b> 条（当前均为
+          <b>{{ batchStatusForm.fromStatus || '—' }}</b>
+          ），确认统一
+          <b>{{ batchStatusForm.direction === 'prev' ? '退回' : '推进' }}</b>
+          一步？
+        </p>
+        <div class="sc-confirm-dirs">
+          <button
+            type="button"
+            class="sc-dir-link"
+            :class="{ 'is-active': batchStatusForm.direction === 'prev' }"
+            @click="batchStatusForm.direction = 'prev'">
+            ← 退回
+          </button>
+          <button
+            type="button"
+            class="sc-dir-link"
+            :class="{ 'is-active': batchStatusForm.direction === 'next' }"
+            @click="batchStatusForm.direction = 'next'">
+            推进 →
+          </button>
+        </div>
+        <div v-if="batchNeedsArriveDate" class="sc-arrive-row">
+          <span class="sc-arrive-label">到厂日期<span class="sc-req">*</span></span>
+          <el-date-picker
+            v-model="batchStatusForm.arriveThailandDate"
+            type="date"
+            placeholder="请选择到厂日期"
+            value-format="YYYY/MM/DD"
+            format="YYYY/MM/DD"
+            :clearable="false"
+            class="sc-arrive-picker" />
+        </div>
+      </div>
+      <template #footer>
+        <el-button class="dialog-btn-cancel" @click="batchStatusVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          class="dialog-btn-primary"
+          :loading="batchStatusSaving"
+          :disabled="!batchStatusForm.direction || batchStatusSaving || (batchNeedsArriveDate && !String(batchStatusForm.arriveThailandDate || '').trim())"
+          @click="submitBatchStatusChange">
+          确认变更
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 行详情右侧抽屉：仅状态流转 + 单号追溯 -->
+    <el-drawer
+      v-model="detailDrawerVisible"
+      direction="rtl"
+      size="52%"
+      append-to-body
+      class="out-th-detail-drawer"
+      :with-header="false"
+      destroy-on-close>
+      <div v-if="detailDrawerRow" class="detail-drawer-body">
+        <div class="detail-drawer-head">
+          <div class="detail-drawer-head-main">
+            <div class="detail-drawer-title">{{ detailDrawerRow.model || '—' }}</div>
+          </div>
+          <button type="button" class="detail-drawer-close" title="关闭" @click="detailDrawerVisible = false">×</button>
+        </div>
+
+        <section class="detail-drawer-section detail-drawer-flow-sec">
+          <div class="detail-drawer-section-title">
+            <el-icon><Clock /></el-icon>
+            <span>状态流转</span>
+          </div>
+          <div v-loading="detailDrawerLogsLoading" class="detail-drawer-status-panel">
+            <div class="detail-drawer-status-steps">
+              <template v-for="(step, idx) in OUT_TH_STATUS_OPTIONS" :key="step">
+                <div
+                  class="detail-drawer-status-step"
+                  :class="{
+                    'is-active': step === detailDrawerCurrentStatus,
+                    'is-done': getStatusStepIndex(step) < getStatusStepIndex(detailDrawerCurrentStatus)
+                  }">
+                  <span class="detail-drawer-status-dot" />
+                  <span class="detail-drawer-status-label">{{ step }}</span>
+                </div>
+                <span
+                  v-if="idx < OUT_TH_STATUS_OPTIONS.length - 1"
+                  class="detail-drawer-status-line"
+                  :class="{ 'is-filled': getStatusStepIndex(OUT_TH_STATUS_OPTIONS[idx + 1]) <= getStatusStepIndex(detailDrawerCurrentStatus) }" />
+              </template>
+            </div>
+            <div v-if="detailDrawerStatusHistory.length" class="detail-drawer-status-history">
+              <div
+                v-for="(item, idx) in detailDrawerStatusHistory"
+                :key="item.id || idx"
+                class="detail-drawer-status-hist-item">
+                <span class="detail-drawer-status-hist-change">{{ item.fromStatus }} → {{ item.toStatus }}</span>
+                <span class="detail-drawer-status-hist-meta">{{ formatOutThDateTime(item.createdAt) || '—' }} · {{ item.username || '—' }}</span>
+                <span v-if="item.reason" class="detail-drawer-status-hist-reason">{{ item.reason }}</span>
+              </div>
+            </div>
+            <p v-else-if="!detailDrawerLogsLoading" class="detail-drawer-status-note">
+              尚未发生状态变更，当前为「{{ detailDrawerCurrentStatus }}」
+            </p>
+          </div>
+        </section>
+
+        <section class="detail-drawer-section detail-drawer-trace-sec">
+          <div class="detail-drawer-section-title">
+            <el-icon><Document /></el-icon>
+            <span>单号追溯</span>
+            <em v-if="detailDrawerRow.formNo">当前 {{ detailDrawerRow.formNo }}</em>
+          </div>
+          <div class="detail-drawer-trace-panel">
+            <FormNoTracePanel
+              v-if="detailDrawerRow.formId"
+              :trace="detailDrawerNoTrace"
+              :loading="detailDrawerNoTraceLoading"
+              :current-form-no="detailDrawerRow.formNo" />
+            <p v-else class="detail-drawer-status-note">暂无关联单号</p>
+          </div>
+        </section>
+      </div>
+    </el-drawer>
+
+    <!-- 状态变更记录 -->
+    <el-dialog
+      v-model="statusLogVisible"
+      title="状态变更记录"
+      width="640px"
+      append-to-body>
+      <el-table :data="statusChangeLogs" border size="small" max-height="420" empty-text="暂无变更记录">
+        <el-table-column prop="createdAt" label="时间" min-width="160" :resizable="true">
+          <template #default="{ row }">{{ formatOutThDateTime(row.createdAt) || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="username" label="操作人" width="100" :resizable="true" />
+        <el-table-column label="变更" min-width="140" :resizable="true">
+          <template #default="{ row }">
+            {{ row.fromStatus }} → {{ row.toStatus }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="reason" label="原因" min-width="180" show-overflow-tooltip :resizable="true" />
+      </el-table>
+      <template #footer>
+        <el-button type="primary" @click="statusLogVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 暂时无法出口（仅管理员可编辑） -->
+    <el-dialog
+      v-model="blockedModelVisible"
+      title="暂时无法出口"
+      width="720px"
+      append-to-body
+      destroy-on-close
+      @open="loadBlockedModels">
+      <p class="page-admin-hint">维护暂时无法出口料号；支持批量粘贴或 Excel 导入。</p>
+      <div v-if="canManageOutTh" class="blocked-batch-add">
+        <el-input
+          v-model="blockedModelDraft"
+          type="textarea"
+          :rows="3"
+          placeholder="料号（每行一个，或逗号/分号/Tab 分隔）" />
+        <el-input
+          v-model="blockedRemarkDraft"
+          type="textarea"
+          :rows="2"
+          resize="none"
+          class="blocked-remark-draft"
+          placeholder="备注（可选，写入本次新增）" />
+        <div class="blocked-batch-actions">
+          <el-button @click="openBlockedImportDialog">Excel导入</el-button>
+          <el-button type="primary" :loading="blockedModelSaving" @click="addBlockedModelsBatch">批量新增</el-button>
+        </div>
+      </div>
+      <div class="config-list-toolbar">
+        <el-input
+          v-model="blockedModelKeyword"
+          clearable
+          size="small"
+          placeholder="模糊查询料号 / 备注"
+          class="config-list-search" />
+        <el-button
+          v-if="canManageOutTh"
+          type="danger"
+          plain
+          size="small"
+          :disabled="!blockedModelSelectedRows.length || blockedModelSaving"
+          :loading="blockedModelSaving"
+          @click="removeBlockedModelsBatch">
+          批量删除{{ blockedModelSelectedRows.length ? `（${blockedModelSelectedRows.length}）` : '' }}
+        </el-button>
+      </div>
+      <el-table
+        v-loading="blockedModelLoading"
+        :data="blockedModelFilteredRows"
+        border
+        size="small"
+        empty-text="暂无记录"
+        style="margin-top: 8px;"
+        max-height="360"
+        @selection-change="onBlockedModelSelectionChange">
+        <el-table-column v-if="canManageOutTh" type="selection" width="42" align="center" />
+        <el-table-column prop="model" label="料号" min-width="160" :resizable="true">
+          <template #default="{ row }">
+            <el-input
+              v-if="canManageOutTh && blockedEditId === row.id"
+              v-model="blockedEditModel"
+              size="small"
+              @keyup.enter="saveBlockedModelEdit(row)" />
+            <span v-else>{{ row.model }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="remark" label="备注" min-width="220" show-overflow-tooltip :resizable="true">
+          <template #default="{ row }">
+            <el-input
+              v-if="canManageOutTh && blockedEditId === row.id"
+              v-model="blockedEditRemark"
+              size="small"
+              class="blocked-remark-edit"
+              @keyup.enter="saveBlockedModelEdit(row)" />
+            <el-tooltip
+              v-else
+              :content="row.remark || '—'"
+              :disabled="!row.remark"
+              placement="top"
+              :show-after="400">
+              <span class="blocked-remark-text">{{ row.remark || '—' }}</span>
+            </el-tooltip>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="canManageOutTh" label="操作" width="140" align="center">
+          <template #default="{ row }">
+            <template v-if="blockedEditId === row.id">
+              <el-button link type="primary" size="small" :disabled="blockedModelSaving" @click="saveBlockedModelEdit(row)">保存</el-button>
+              <el-button link size="small" @click="cancelBlockedModelEdit">取消</el-button>
+            </template>
+            <template v-else>
+              <el-button link type="primary" size="small" @click="startBlockedModelEdit(row)">编辑</el-button>
+              <el-button link type="danger" size="small" @click="removeBlockedModel(row)">删除</el-button>
+            </template>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button type="primary" @click="blockedModelVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 报关资料料号清单：关联列表/待办「报关资料」列（有/无） -->
+    <el-dialog
+      v-model="customsModelVisible"
+      title="报关资料"
+      width="720px"
+      append-to-body
+      destroy-on-close
+      @open="loadCustomsModels">
+      <p class="page-admin-hint">维护料号与品名；命中后台账「报关资料」显示「有」（不可手改）。</p>
+      <div v-if="canManageOutTh" class="blocked-batch-add">
+        <el-input
+          v-model="customsModelDraft"
+          type="textarea"
+          :rows="3"
+          placeholder="每行：料号[Tab或逗号]品名；也可只写料号" />
+        <div class="blocked-batch-actions">
+          <el-button @click="openCustomsImportDialog">Excel导入</el-button>
+          <el-button type="primary" :loading="customsModelSaving" @click="addCustomsModelsBatch">批量新增</el-button>
+        </div>
+      </div>
+      <div class="config-list-toolbar">
+        <el-input
+          v-model="customsModelKeyword"
+          clearable
+          size="small"
+          placeholder="模糊查询料号 / 品名"
+          class="config-list-search" />
+        <el-button
+          v-if="canManageOutTh"
+          type="danger"
+          plain
+          size="small"
+          :disabled="!customsModelSelectedRows.length || customsModelSaving"
+          :loading="customsModelSaving"
+          @click="removeCustomsModelsBatch">
+          批量删除{{ customsModelSelectedRows.length ? `（${customsModelSelectedRows.length}）` : '' }}
+        </el-button>
+      </div>
+      <el-table
+        v-loading="customsModelLoading"
+        :data="customsModelFilteredRows"
+        border
+        size="small"
+        empty-text="暂无记录"
+        style="margin-top: 8px;"
+        max-height="360"
+        @selection-change="onCustomsModelSelectionChange">
+        <el-table-column v-if="canManageOutTh" type="selection" width="42" align="center" />
+        <el-table-column prop="model" label="料号" min-width="180" :resizable="true">
+          <template #default="{ row }">
+            <el-input
+              v-if="canManageOutTh && customsEditId === row.id"
+              v-model="customsEditModel"
+              size="small"
+              @keyup.enter="saveCustomsModelEdit(row)" />
+            <span v-else>{{ row.model }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="productName" label="品名" min-width="180" :resizable="true">
+          <template #default="{ row }">
+            <el-input
+              v-if="canManageOutTh && customsEditId === row.id"
+              v-model="customsEditProductName"
+              size="small"
+              @keyup.enter="saveCustomsModelEdit(row)" />
+            <span v-else>{{ row.productName || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="canManageOutTh" label="操作" width="140" align="center" :resizable="true">
+          <template #default="{ row }">
+            <template v-if="customsEditId === row.id">
+              <el-button link type="primary" size="small" :disabled="customsModelSaving" @click="saveCustomsModelEdit(row)">保存</el-button>
+              <el-button link size="small" @click="cancelCustomsModelEdit">取消</el-button>
+            </template>
+            <template v-else>
+              <el-button link type="primary" size="small" @click="startCustomsModelEdit(row)">编辑</el-button>
+              <el-button link type="danger" size="small" @click="removeCustomsModel(row)">删除</el-button>
+            </template>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button type="primary" @click="customsModelVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 文件记录（仅管理员：查看 / 上传 / 下载源文件） -->
+    <el-dialog
+      v-model="fileRecordVisible"
+      title="文件记录"
+      width="760px"
+      append-to-body
+      destroy-on-close
+      @open="loadFileRecords">
+      <p class="page-admin-hint">仅物料管理员可查看。上传与下载均为源文件原样，不做任何转换。</p>
+      <div class="file-record-upload">
+        <el-upload
+          :auto-upload="false"
+          :show-file-list="false"
+          :disabled="fileRecordUploading"
+          :on-change="onFileRecordPick">
+          <el-button type="primary" :loading="fileRecordUploading">选择并上传</el-button>
+        </el-upload>
+        <el-input
+          v-model="fileRecordRemark"
+          class="file-record-remark"
+          clearable
+          placeholder="备注（可选，上传时一并写入）"
+          maxlength="500" />
+      </div>
+      <el-table
+        v-loading="fileRecordLoading"
+        :data="fileRecordRows"
+        border
+        size="small"
+        empty-text="暂无文件"
+        style="margin-top: 12px;"
+        max-height="400">
+        <el-table-column prop="fileName" label="文件名" min-width="220" show-overflow-tooltip :resizable="true" />
+        <el-table-column label="大小" width="100" align="right" :resizable="true">
+          <template #default="{ row }">{{ formatFileSize(row.fileSize) }}</template>
+        </el-table-column>
+        <el-table-column prop="uploadedBy" label="上传人" width="110" :resizable="true" />
+        <el-table-column prop="uploadedAt" label="上传时间" min-width="160" :resizable="true">
+          <template #default="{ row }">{{ formatOutThDateTime(row.uploadedAt) || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="remark" label="备注" min-width="140" show-overflow-tooltip :resizable="true" />
+        <el-table-column label="操作" width="140" align="center" fixed="right" :resizable="true">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="downloadFileRecord(row)">下载</el-button>
+            <el-button link type="danger" size="small" @click="removeFileRecord(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button type="primary" @click="fileRecordVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 系统配置：权限管控（超级管理员） -->
+    <el-dialog
+      v-model="pageAdminVisible"
+      title="权限管控"
+      width="560px"
+      append-to-body
+      destroy-on-close
+      class="out-th-sys-dialog"
+      @open="loadPageAdminDialog">
+      <p class="page-admin-hint">
+        仅具备「权限管控」入口的账号可操作。角色：PMC（新增物料、建单、改紧急程度、删除，不可拆合单）；物料管理员（建单、改状态、扩展录入、拆合单等，不可新增物料、不可删）；超级管理员（全权限）；查看（只读，不可任何编辑）。文件库内置超管默认全有且不出现在名单与选人列表。
+      </p>
+      <div class="page-admin-add">
+        <el-select
+          v-model="pageAdminAddName"
+          filterable
+          clearable
+          placeholder="选择要授权的用户"
+          style="flex: 1;">
+          <el-option
+            v-for="u in pageAdminCandidateUsers"
+            :key="u.username"
+            :label="u.username"
+            :value="u.username" />
+        </el-select>
+        <el-select
+          v-model="pageAdminAddRole"
+          placeholder="选择角色"
+          style="width: 140px;">
+          <el-option
+            v-for="item in OUT_TH_ROLE_OPTIONS"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value" />
+        </el-select>
+        <el-button type="primary" :loading="pageAdminSaving" @click="addPageAdminUser">授权/更新</el-button>
+      </div>
+      <el-table v-loading="pageAdminLoading" :data="pageAdminDisplayRows" border size="small" empty-text="暂无角色授权" style="margin-top: 12px;">
+        <el-table-column prop="username" label="用户" min-width="120" :resizable="true" />
+        <el-table-column prop="roleLabel" label="角色" width="110" :resizable="true" />
+        <el-table-column prop="grantedBy" label="授权人" width="100" :resizable="true" />
+        <el-table-column prop="createdAt" label="授权时间" min-width="160" :resizable="true">
+          <template #default="{ row }">{{ formatOutThDateTime(row.createdAt) || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="90" align="center" :resizable="true">
+          <template #default="{ row }">
+            <el-button link type="danger" size="small" @click="removePageAdminUser(row.username)">取消</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button type="primary" @click="pageAdminVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 扩展录入内：表格勾选单号（大数据量） -->
+    <el-dialog
+      v-model="extendedFormPickVisible"
+      title="选择单号"
+      width="820px"
+      top="8vh"
+      append-to-body
+      class="extended-form-pick-dialog"
+      :close-on-click-modal="false"
+      @opened="onExtendedFormPickOpened"
+      @closed="resetExtendedFormPick">
+      <div class="efp-body">
+        <div class="efp-toolbar">
+          <el-input
+            v-model="extendedFormPickKeyword"
+            clearable
+            size="small"
+            class="efp-search"
+            placeholder="搜索单号 / 创建人 / 备注"
+            @input="onExtendedFormPickFilterChange" />
+          <el-select
+            v-model="extendedFormPickStatusFilter"
+            multiple
+            clearable
+            collapse-tags
+            collapse-tags-tooltip
+            size="small"
+            class="efp-status"
+            placeholder="状态筛选"
+            @change="onExtendedFormPickFilterChange">
+            <el-option label="待办" value="待办" />
+            <el-option label="已外发" value="已外发" />
+          </el-select>
+          <el-button size="small" plain @click="selectAllExtendedFormPickPage">本页全选</el-button>
+          <el-button size="small" plain @click="clearExtendedFormPickSelection">清空已选</el-button>
+          <span class="efp-meta">
+            可选 {{ extendedFormPickFilteredRows.length }} 条 · 已选 {{ extendedFormPickIds.length }}
+          </span>
+        </div>
+        <el-table
+          ref="extendedFormPickTableRef"
+          v-loading="extendedFormPickLoading"
+          :data="extendedFormPickPagedRows"
+          border
+          size="small"
+          height="440"
+          row-key="id"
+          class="efp-table"
+          table-layout="fixed"
+          empty-text="当前月份没有可载入单据（不含结案）"
+          @selection-change="onExtendedFormPickSelectionChange"
+          @row-click="onExtendedFormPickRowClick">
+          <el-table-column type="selection" width="42" align="center" />
+          <el-table-column prop="formNo" label="单号" width="132" show-overflow-tooltip />
+      <el-table-column prop="status" label="状态" width="110" align="center">
+        <template #default="{ row }">
+          <span class="status-btn status-pill status-btn-flow" :class="`status-btn-${statusBtnModifier(row.status)}`">
+            <span class="status-btn-label">{{ normalizeOutThStatus(row.status) }}</span>
+          </span>
+        </template>
+      </el-table-column>
+          <el-table-column prop="urgencyLevel" label="紧急程度" width="88" align="center">
+            <template #default="{ row }">
+              <span class="urgency-btn urgency-pill" :class="`urgency-btn-${urgencyBtnModifier(row.urgencyLevel || '一般')}`">
+                {{ normalizeUrgencyLevel(row.urgencyLevel) || '一般' }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="actualSuzhouDate" label="出苏州日期" width="112" show-overflow-tooltip>
+            <template #default="{ row }">{{ displayOutThDate(row.actualSuzhouDate) || '—' }}</template>
+          </el-table-column>
+          <el-table-column prop="arriveThailandDate" label="到厂日期" width="112" show-overflow-tooltip>
+            <template #default="{ row }">{{ displayOutThDate(row.arriveThailandDate) || '—' }}</template>
+          </el-table-column>
+          <el-table-column prop="customsSummary" label="报关" width="72" align="center">
+            <template #default="{ row }">{{ row.customsSummary || '—' }}</template>
+          </el-table-column>
+          <el-table-column prop="createdBy" label="创建人" width="108" align="center" header-align="center" show-overflow-tooltip />
+          <el-table-column prop="remark" label="备注" min-width="100" show-overflow-tooltip />
+        </el-table>
+        <div class="efp-pager">
+          <el-pagination
+            v-model:current-page="extendedFormPickPage.pageNum"
+            v-model:page-size="extendedFormPickPage.pageSize"
+            :page-sizes="[50, 100, 200]"
+            layout="total, sizes, prev, pager, next"
+            :total="extendedFormPickFilteredRows.length"
+            @current-change="syncExtendedFormPickTableSelection"
+            @size-change="onExtendedFormPickPageSizeChange" />
+        </div>
+        <p class="efp-tip">确认后载入明细到扩展录入表；已有相同「单号+料号」的行会跳过。跨页勾选会保留。</p>
+      </div>
+      <template #footer>
+        <el-button @click="extendedFormPickVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="extendedFormPickLoading"
+          :disabled="!extendedFormPickIds.length || extendedFormPickLoading"
+          @click="confirmExtendedFormPick">
+          确认载入（已选 {{ extendedFormPickIds.length }}）
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <FormGuideDialog
+      v-model="guideVisible"
+      :section="guideSection"
+      @focus-action="onGuideFocusAction" />
+
+    <ExportDialog
+      v-model="exportDialogVisible"
+      :exporting="exportSaving"
+      @confirm="onExportConfirm" />
+
+    <!-- 删除单据：可选是否连带删物料 -->
+    <el-dialog
+      v-model="deleteFormDialogVisible"
+      title="删除单据"
+      width="520px"
+      append-to-body
+      :close-on-click-modal="false">
+      <p class="page-admin-hint">
+        确认删除单据 <b>{{ deleteFormTarget?.formNo || '' }}</b>？
+      </p>
+      <el-checkbox v-model="deleteFormAlsoMaterials">
+        同时删除关联的物料列表行
+      </el-checkbox>
+      <template #footer>
+        <el-button :disabled="deleteFormSaving" @click="deleteFormDialogVisible = false">取消</el-button>
+        <el-button type="danger" :loading="deleteFormSaving" :disabled="deleteFormSaving" @click="confirmDeleteForm">确认删除</el-button>
+      </template>
+    </el-dialog>
+
+    </div>
+    </div>
+    </div>
+    </div>
+  </FileVaultAuthShell>
+</template>
+
+<script setup>
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowDown, ArrowUp, CircleCheck, CircleClose, Clock, Delete, Document, Download, Filter, FolderOpened, InfoFilled, List, Loading, Plus, Promotion, Setting, UserFilled } from '@element-plus/icons-vue'
+import { FileVaultAuthShell, clearAuth, formatApiError, fetchAdminUsers } from '@fileVaultAuth'
+import FormDrawer from '../components/FormDrawer.vue'
+import FormNoTracePanel from '../components/FormNoTracePanel.vue'
+import FormEditorDialog from '../components/FormEditorDialog.vue'
+import FormGuideDialog from '../components/FormGuideDialog.vue'
+import ExportDialog from '../components/ExportDialog.vue'
+import ImportExcelDialog from '../components/ImportExcelDialog.vue'
+import { EXPORT_SHEET_OPTIONS } from '../exportSheetOptions'
+import FormMergeDialog from '../components/FormMergeDialog.vue'
+import FormSplitDialog from '../components/FormSplitDialog.vue'
+import { FORM_TABLE_COLUMNS as FORM_TABLE_COLUMN_DEFS, FORM_STATUS_HINT, OUT_TH_DATETIME_PROPS, formatOutThDateTime, summarizeFormCustoms, customsSummaryTone, isValidPoSample, poSampleErrorMessage, PO_SAMPLE_TIP } from '../formUtils'
+import {
+  addOutThPageAdmin,
+  changeOutThFormStatus,
+  changeOutThFormStatusBatch,
+  changeOutThStatus,
+  createOutThBlockedModelsBatch,
+  createOutThCustomsModelsBatch,
+  createOutThDetail,
+  createOutThFormFromDetails,
+  createOutThTodo,
+  deleteOutThBlockedModel,
+  deleteOutThCustomsModel,
+  deleteOutThDetail,
+  deleteOutThForm,
+  deleteOutThFile,
+  deleteOutThTodo,
+  downloadOutThFile,
+  exportOutThData,
+  exportOutThAll,
+  getOutThAvailableMonths,
+  getOutThForm,
+  getOutThFormStatusLogs,
+  getOutThFormNoTrace,
+  getOutThLedger,
+  getOutThLedgerReadonly,
+  getOutThForms,
+  getOutThStatusStats,
+  getOutThPageAdminMe,
+  getOutThStatusLogs,
+  getOutThExtendedEntryHistory,
+  listOutThBlockedModels,
+  listOutThCustomsModels,
+  listOutThFiles,
+  listOutThPageAdmins,
+  mergeOutThForms,
+  pushOutThDetailsToTodo,
+  pushOutThFormsToTodo,
+  removeOutThFormsFromTodo,
+  removeOutThPageAdmin,
+  saveOutThExtendedEntries,
+  splitOutThForm,
+  updateOutThBlockedModel,
+  updateOutThCustomsModel,
+  updateOutThDetail,
+  updateOutThForm,
+  updateOutThTodo,
+  uploadOutThFile
+} from '../api/poi'
+
+const FORM_TABLE_COLUMNS = FORM_TABLE_COLUMN_DEFS
+
+/* 外发单详细 / 待办 / 填写弹窗：统一业务列 */
+const UNIFIED_COLUMNS = [
+  { prop: 'status', label: '状态', width: 118, tip: '待办 / 已外发 / 结案（仅管理员可通过变更流程修改）' },
+  { prop: 'urgencyLevel', label: '紧急程度', width: 120, tip: '高 / 中 / 一般；新增默认「一般」，非必填' },
+  { prop: 'actualSuzhouDate', label: '出苏州日期', width: 140, tip: '必填；可键入、日历选择或从 Excel 粘贴；格式 YYYY/MM/DD', required: true },
+  { prop: 'arriveThailandDate', label: '到泰国厂区日期', width: 140, tip: '可键入、日历选择或粘贴；格式 YYYY/MM/DD' },
+  { prop: 'waybillNo', label: '运单号', width: 140, tip: '扩展录入重点字段；改为已外发前必填' },
+  { prop: 'customsInfo', label: '报关资料', width: 100, tip: '行级：有 / 无（由「报关资料」料号清单自动关联）', readonly: true },
+  { prop: 'project', label: '项目', width: 132, required: true },
+  { prop: 'projectNo', label: '项目号', width: 124, required: true },
+  { prop: 'poSample', label: 'PO&样品', width: 140, required: true, tip: PO_SAMPLE_TIP },
+  { prop: 'model', label: '料号', width: 132, required: true },
+  { prop: 'version', label: '版本', width: 90 },
+  { prop: 'description', label: '描述', width: 180 },
+  { prop: 'boxCount', label: '箱数', width: 80 },
+  { prop: 'quantityPc', label: '数量（PC）', width: 80 },
+  { prop: 'receiver', label: '接收人', width: 100 },
+  { prop: 'pmc', label: 'PMC', width: 100 },
+  { prop: 'outsourceStaff', label: '外发人员', width: 100 },
+  { prop: 'remark', label: '备注', width: 140 },
+  { prop: 'typeName', label: '类型', width: 116 },
+  { prop: 'quarter', label: '季度', width: 108 },
+  { prop: 'oaNo', label: 'OA号', width: 120, tip: '扩展录入字段' },
+  { prop: 'mcSyncNotice', label: '结案流程同步通知MC', width: 160, tip: '扩展录入字段' },
+  { prop: 'productGroup', label: '产品组', width: 124 }
+]
+
+const DETAIL_COLUMNS = [
+  { prop: 'formNo', label: '单号', width: 128, tip: '有表单时显示单号；无表单为空。格式 YYMMDD+三位，拆单加 _1/_2…' },
+  ...UNIFIED_COLUMNS
+]
+const TODO_COLUMNS = UNIFIED_COLUMNS
+
+/** 新增物料：不展示（扩展录入再填）；物料列表仍展示 */
+const FILL_CREATE_HIDE_PROPS = new Set([
+  'customsInfo',
+  'status',
+  'waybillNo',
+  'oaNo',
+  'mcSyncNotice',
+  'productGroup',
+  'boxCount',
+  'receiver',
+  'outsourceStaff',
+  'typeName',
+  'quarter'
+])
+/** 新增物料填写列（顺序唯一来源） */
+const MATERIAL_FILL_COLUMNS = UNIFIED_COLUMNS.filter(col => !FILL_CREATE_HIDE_PROPS.has(col.prop))
+/** 新增物料 Excel 模板：不含紧急程度（弹窗里默认「一般」，可改） */
+const MATERIAL_IMPORT_COLUMNS = MATERIAL_FILL_COLUMNS.filter(col => col.prop !== 'urgencyLevel')
+
+/** 扩展录入填写列（顺序唯一来源；Excel 模板同源） */
+const EXTENDED_ENTRY_COLUMNS = [
+  { prop: 'formNo', label: '单号', width: 140, required: true },
+  { prop: 'model', label: '料号', width: 140, required: true },
+  { prop: 'poSample', label: 'PO&样品', width: 140, required: true, tip: PO_SAMPLE_TIP },
+  { prop: 'productGroup', label: '产品组', width: 124 },
+  { prop: 'actualSuzhouDate', label: '出苏州日期', width: 160 },
+  { prop: 'arriveThailandDate', label: '到泰国厂区日期', width: 160 },
+  { prop: 'waybillNo', label: '运单号', width: 160, required: true },
+  { prop: 'quantityPc', label: '数量（PC）', width: 128 },
+  { prop: 'boxCount', label: '箱数', width: 108 },
+  { prop: 'receiver', label: '接收人', width: 120 },
+  { prop: 'outsourceStaff', label: '外发人员', width: 128 },
+  { prop: 'typeName', label: '类型', width: 116 },
+  { prop: 'quarter', label: '季度', width: 108 },
+  { prop: 'oaNo', label: 'OA号', width: 140 },
+  { prop: 'mcSyncNotice', label: '结案流程同步通知MC', width: 180 },
+  { prop: 'remark', label: '备注', width: 160 }
+]
+
+/** 表单明细列：与新增物料同序，并保留只读报关 */
+const FORM_LINE_COLUMNS = (() => {
+  const map = new Map(UNIFIED_COLUMNS.map(c => [c.prop, c]))
+  const props = [
+    ...MATERIAL_FILL_COLUMNS.map(c => c.prop),
+  ]
+  // 报关插在料号后，便于查看
+  const withCustoms = []
+  for (const p of props) {
+    withCustoms.push(p)
+    if (p === 'model') withCustoms.push('customsInfo')
+  }
+  return withCustoms.map(p => {
+    const c = map.get(p)
+    if (!c) return null
+    return {
+      ...c,
+      required: ['project', 'projectNo', 'poSample', 'model'].includes(c.prop),
+      readonly: c.readonly || p === 'customsInfo'
+    }
+  }).filter(Boolean)
+})()
+
+const OUT_TH_DATE_PROPS = new Set(['actualSuzhouDate', 'arriveThailandDate'])
+/** 扩展录入：行级字段不再整单合并，避免把某一行内容覆盖到整张表单 */
+const EXTENDED_FORM_LEVEL_PROPS = []
+const EXTENDED_READONLY_PROPS = new Set(['formNo', 'model'])
+
+/** 导入模板样例值（与填写列 prop 对齐） */
+const IMPORT_COL_SAMPLES = {
+  formNo: '260721001',
+  model: '260-0001',
+  urgencyLevel: '一般',
+  actualSuzhouDate: '2026/07/21',
+  arriveThailandDate: '2026/07/25',
+  waybillNo: 'SF123456',
+  oaNo: 'OA-001',
+  mcSyncNotice: '已通知',
+  project: 'ProjectA',
+  projectNo: 'PA001',
+  productGroup: 'GroupA',
+  poSample: 'PO',
+  version: 'A1',
+  description: '样例物料',
+  boxCount: '1',
+  quantityPc: '100',
+  receiver: 'Tom',
+  pmc: 'Jerry',
+  outsourceStaff: 'Alice',
+  remark: '',
+  typeName: '量产',
+  quarter: 'Q3',
+  productName: '示例品名'
+}
+
+function toImportColumns(cols) {
+  return (cols || []).map(col => ({
+    key: col.prop,
+    label: col.required ? `${col.label}*` : col.label,
+    sample: IMPORT_COL_SAMPLES[col.prop] ?? '',
+    minWidth: Math.max(80, Number(col.width) || 100),
+    date: OUT_TH_DATE_PROPS.has(col.prop)
+  }))
+}
+
+function getOutThDateColumnLabel(prop) {
+  const col = UNIFIED_COLUMNS.find(c => c.prop === prop)
+  return col?.label || prop
+}
+
+function isValidOutThDateParts(year, month, day) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false
+  if (month < 1 || month > 12 || day < 1) return false
+  const dt = new Date(year, month - 1, day)
+  return dt.getFullYear() === year && dt.getMonth() === month - 1 && dt.getDate() === day
+}
+
+function formatOutThDateParts(year, month, day) {
+  return `${year}/${String(month).padStart(2, '0')}/${String(day).padStart(2, '0')}`
+}
+
+function preprocessOutThDateText(raw) {
+  let text = String(raw ?? '').trim()
+  if (!text) return ''
+  text = text.replace(/^\uFEFF/, '')
+  text = text.replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+  text = text.replace(/[／∕]/g, '/')
+  // 去掉时间：2025/06/01 00:00:00、2025-06-01T00:00:00
+  text = text.replace(/[T\s]+\d{1,2}:\d{2}(:\d{2})?(\.\d+)?(\s*(Z|[+-]\d{2}:?\d{2}))?$/i, '').trim()
+  return text
+}
+
+/**
+ * Excel 日序列：仅认约 1995–2064（35000–60000），避免把年份 2025 当成序列变成 1905/07/17。
+ * 正确例：45809 → 2025/06/01。
+ */
+function tryParseExcelSerialDate(text) {
+  const n = Number(String(text).trim())
+  if (!Number.isFinite(n)) return null
+  const serial = Math.round(n)
+  if (serial < 35000 || serial > 60000) return null
+  const base = new Date(Date.UTC(1899, 11, 30))
+  const dt = new Date(base.getTime() + serial * 86400000)
+  const year = dt.getUTCFullYear()
+  const month = dt.getUTCMonth() + 1
+  const day = dt.getUTCDate()
+  if (year < 1995 || year > 2064) return null
+  return { year, month, day }
+}
+
+/**
+ * 解析并规范为 YYYY/MM/DD。
+ * allowExcelSerial 仅粘贴时开启；列表展示/保存/静默规范化时关闭。
+ */
+function tryNormalizeOutThDate(raw, options = {}) {
+  const allowExcelSerial = options.allowExcelSerial === true
+  const text = preprocessOutThDateText(raw)
+  if (!text) return { ok: true, value: '', normalized: true }
+
+  const strict = text.match(/^(\d{4})\/(\d{2})\/(\d{2})$/)
+  if (strict) {
+    const y = +strict[1]
+    const m = +strict[2]
+    const d = +strict[3]
+    if (isValidOutThDateParts(y, m, d)) return { ok: true, value: text, normalized: true }
+    return { ok: false, value: text, message: `「${text}」不是有效的 YYYY/MM/DD 日期` }
+  }
+
+  // 2025/6/1、2025-06-01、2025年6月1日
+  const loose = text.match(/^(\d{4})[\/\-年.](\d{1,2})[\/\-月.](\d{1,2})日?$/)
+  if (loose) {
+    const y = +loose[1]
+    const m = +loose[2]
+    const d = +loose[3]
+    if (isValidOutThDateParts(y, m, d)) {
+      const formatted = formatOutThDateParts(y, m, d)
+      return { ok: true, value: formatted, normalized: formatted !== text, from: text }
+    }
+    return { ok: false, value: text, message: `「${text}」不是有效日期，请使用 YYYY/MM/DD（如 2026/07/13）` }
+  }
+
+  // 仅年月：强转为该月 1 日，如 2025/06 → 2025/06/01
+  const ymOnly = text.match(/^(\d{4})[\/\-年.](\d{1,2})月?$/)
+  if (ymOnly) {
+    const y = +ymOnly[1]
+    const m = +ymOnly[2]
+    if (isValidOutThDateParts(y, m, 1)) {
+      const formatted = formatOutThDateParts(y, m, 1)
+      return {
+        ok: true,
+        value: formatted,
+        normalized: true,
+        from: text,
+        coercedYm: true,
+        message: `「${text}」已强转为 ${formatted}（缺日默认 01）`
+      }
+    }
+    return { ok: false, value: text, message: `「${text}」年月无效，请使用 YYYY/MM/DD` }
+  }
+
+  if (/^\d{4}$/.test(text)) {
+    const y = +text
+    if (y >= 1900 && y <= 2100) {
+      return {
+        ok: false,
+        value: text,
+        message: `「${text}」不完整，禁止录入；请填写完整日期 YYYY/MM/DD（如 ${y}/01/01）`
+      }
+    }
+  }
+
+  if (allowExcelSerial && /^\d+(\.\d+)?$/.test(text)) {
+    const parts = tryParseExcelSerialDate(text)
+    if (parts && isValidOutThDateParts(parts.year, parts.month, parts.day)) {
+      const formatted = formatOutThDateParts(parts.year, parts.month, parts.day)
+      return { ok: true, value: formatted, normalized: true, from: text, excelSerial: true }
+    }
+    // 数字过小（如纯年份当成序列）一律拒绝，不写入
+    return {
+      ok: false,
+      value: text,
+      message: `「${text}」不是完整日期或合法 Excel 日期序列，禁止录入；请使用 YYYY/MM/DD`
+    }
+  }
+
+  return { ok: false, value: text, message: `「${text}」不是 YYYY/MM/DD 格式（示例：2026/07/13），禁止录入` }
+}
+
+function displayOutThDate(value) {
+  const text = String(value ?? '').trim()
+  if (!text) return ''
+  const result = tryNormalizeOutThDate(text, { allowExcelSerial: false })
+  // 合法才正常展示；非法（如仅「2025」）原样标红，便于改
+  return result.ok ? result.value : text
+}
+
+function isInvalidOutThDate(value) {
+  const text = String(value ?? '').trim()
+  if (!text) return false
+  return !tryNormalizeOutThDate(text, { allowExcelSerial: false }).ok
+}
+
+function outThDateTitle(value) {
+  const text = String(value ?? '').trim()
+  if (!text) return ''
+  const result = tryNormalizeOutThDate(text, { allowExcelSerial: false })
+  if (result.ok) return result.value
+  return result.message || '日期格式无效，应为 YYYY/MM/DD'
+}
+
+function isOutThDateColumn(prop) {
+  return OUT_TH_DATE_PROPS.has(prop)
+}
+
+function isOutThDateTimeColumn(prop) {
+  return OUT_TH_DATETIME_PROPS.has(prop)
+}
+
+function normalizeOutThRowDates(row, { silent = false } = {}) {
+  OUT_TH_DATE_PROPS.forEach(prop => {
+    const v = row?.[prop]
+    if (!String(v ?? '').trim()) return
+    const result = tryNormalizeOutThDate(v, { allowExcelSerial: false })
+    if (result.ok) {
+      row[prop] = result.value
+    } else if (!silent) {
+      ElMessage.error(`${getOutThDateColumnLabel(prop)}：${result.message}`)
+    }
+  })
+}
+
+/** 填写/粘贴：可强转则写入规范值；否则清空并提示，禁止留下不完整日期 */
+function assignPastedDateCell(row, prop, rawValue, rowNo) {
+  const label = getOutThDateColumnLabel(prop)
+  const prefix = rowNo ? `第 ${rowNo} 行「${label}」` : `「${label}」`
+  const raw = preprocessOutThDateText(rawValue)
+  if (!raw) {
+    row[prop] = ''
+    return true
+  }
+  const result = tryNormalizeOutThDate(rawValue, { allowExcelSerial: true })
+  if (!result.ok) {
+    row[prop] = ''
+    ElMessage.error(`${prefix}：${result.message}`)
+    return false
+  }
+  row[prop] = result.value
+  if (result.excelSerial) {
+    ElMessage.info(`${prefix}：已将 Excel 日期序列「${result.from}」转换为 ${result.value}`)
+  } else if (result.coercedYm) {
+    ElMessage.info(`${prefix}：${result.message}`)
+  } else if (result.normalized && result.from && result.from !== result.value) {
+    ElMessage.info(`${prefix}：已自动转换为 ${result.value}`)
+  } else if (result.normalized && preprocessOutThDateText(rawValue) !== result.value) {
+    ElMessage.info(`${prefix}：已自动转换为 ${result.value}`)
+  }
+  return true
+}
+
+function validateRowsDateFormat(rows) {
+  const errors = []
+  rows.forEach((row, idx) => {
+    OUT_TH_DATE_PROPS.forEach(prop => {
+      const v = row?.[prop]
+      if (!String(v ?? '').trim()) return
+      const result = tryNormalizeOutThDate(v, { allowExcelSerial: false })
+      if (!result.ok) {
+        errors.push(`第 ${idx + 1} 行「${getOutThDateColumnLabel(prop)}」：${result.message}`)
+        row[prop] = ''
+      } else {
+        row[prop] = result.value
+      }
+    })
+  })
+  return errors
+}
+
+function onFillDatePickerMouseDown(event, rowIndex, colIndex, prop) {
+  // 必须早于 input blur 的延时逻辑，否则编辑态被卸掉、选不到日期
+  fillDatePickerOpen.value = true
+  // 日历图标上的 mousedown 被 stop，不会冒泡到 cell；这里显式定位到本行，避免写到上一编辑行
+  if (rowIndex != null && colIndex != null) {
+    startFillEdit(rowIndex, colIndex, prop, false)
+  }
+}
+
+function onFillDateCellMouseDown(event, rowIndex, colIndex, prop) {
+  fillSelectingDrag.value = false
+  if (event.target?.closest?.('.cell-date-picker') || event.target?.closest?.('.el-input__prefix')) {
+    fillDatePickerOpen.value = true
+  }
+  startFillEdit(rowIndex, colIndex, prop, true)
+}
+
+function onFillDatePickerVisible(open) {
+  fillDatePickerOpen.value = !!open
+}
+
+function onFillDateBlur(row, prop) {
+  // 点日历图标时 input 会先 blur；日历打开期间不要结束编辑（否则选择器被卸掉）
+  const blurredRowIdx = fillEditingCell.value.rowIndex
+  const blurredColIdx = fillEditingCell.value.colIndex
+  window.setTimeout(() => {
+    if (fillDatePickerOpen.value) return
+    const active = document.activeElement
+    if (
+      active?.closest?.('.cell-date-edit')
+      || active?.closest?.('.out-th-fill-date-popper')
+    ) {
+      return
+    }
+    if (document.querySelector('.out-th-fill-date-popper')) return
+
+    // 已切到别的单元格则忽略这次滞后 blur
+    if (
+      fillEditingCell.value.rowIndex !== blurredRowIdx
+      || fillEditingCell.value.colIndex !== blurredColIdx
+    ) {
+      return
+    }
+    const editingProp = fillColumns.value[fillEditingCell.value.colIndex]?.prop
+    if (fillEditingCell.value.rowIndex < 0 || editingProp !== prop) return
+
+    const rowIdx = fillEditingCell.value.rowIndex
+    const target = fillRows.value[rowIdx] || row
+    const val = target?.[prop]
+    const raw = String(val ?? '').trim()
+    if (!raw) {
+      target[prop] = ''
+      stopFillEdit()
+      return
+    }
+    const result = tryNormalizeOutThDate(val, { allowExcelSerial: true })
+    if (!result.ok) {
+      ElMessage.error(`${getOutThDateColumnLabel(prop)}：${result.message}`)
+      target[prop] = ''
+    } else {
+      target[prop] = result.value
+      if (result.coercedYm || result.excelSerial || (result.normalized && result.from && result.from !== result.value)) {
+        ElMessage.info(`${getOutThDateColumnLabel(prop)}：已转换为 ${result.value}`)
+      }
+    }
+    stopFillEdit()
+  }, 220)
+}
+
+/** 日历选中：必须写入本行（模板传入的 row），不可用 editingCell（点日历图标时可能仍是上一行） */
+function onFillDatePicked(row, prop, value) {
+  fillDatePickerOpen.value = false
+  const target = row
+  if (!target) return
+
+  let next = ''
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    next = formatOutThDateParts(value.getFullYear(), value.getMonth() + 1, value.getDate())
+  } else {
+    next = String(value ?? '').trim()
+  }
+  if (!next) {
+    target[prop] = ''
+    touchFillCell(target, prop)
+    stopFillEdit()
+    return
+  }
+  const result = tryNormalizeOutThDate(next, { allowExcelSerial: false })
+  if (!result.ok) {
+    ElMessage.error(`${getOutThDateColumnLabel(prop)}：${result.message}`)
+    target[prop] = ''
+  } else {
+    target[prop] = result.value
+  }
+  touchFillCell(target, prop)
+  stopFillEdit()
+}
+
+/** 仅当已是合法日期时回填给日历，避免半成品键入被清掉 */
+function fillDatePickerValue(raw) {
+  const result = tryNormalizeOutThDate(raw, { allowExcelSerial: false })
+  return result.ok && result.value ? result.value : null
+}
+
+function finishFillCellAndMoveNext(row, prop, rowIndex, colIndex) {
+  if (isFillDateColumn(prop)) {
+    onFillDateBlur(row, prop)
+  } else {
+    if (isFillCustomsColumn(prop)) {
+      const v = String(row[prop] ?? '').trim()
+      row[prop] = OUT_TH_CUSTOMS_OPTIONS.includes(v) ? v : (v.includes('有') ? '有' : (v.includes('无') ? '无' : v))
+    }
+    if (isFillUrgencyColumn(prop)) {
+      const v = String(row[prop] ?? '').trim()
+      if (OUT_TH_URGENCY_OPTIONS.includes(v)) row[prop] = v
+      else if (v.includes('高')) row[prop] = '高'
+      else if (v.includes('中')) row[prop] = '中'
+      else if (v.includes('一般') || v.includes('普通') || v.includes('低')) row[prop] = '一般'
+    }
+    stopFillEdit()
+  }
+  moveToFillNextCell(rowIndex, colIndex, true)
+}
+
+function cloneFillRowsWithNormalizedDates(rows) {
+  return rows.map(r => {
+    const copy = { ...r }
+    OUT_TH_DATE_PROPS.forEach(prop => {
+      if (String(copy[prop] ?? '').trim()) {
+        const res = tryNormalizeOutThDate(copy[prop], { allowExcelSerial: false })
+        if (res.ok) copy[prop] = res.value
+      }
+    })
+    return copy
+  })
+}
+
+const OUT_TH_STATUS_OPTIONS = ['待办', '已外发', '结案']
+const OUT_TH_CUSTOMS_OPTIONS = ['有', '无']
+const OUT_TH_REQUIRED_PROPS = new Set(['actualSuzhouDate', 'project', 'projectNo', 'poSample', 'model'])
+const EXTENDED_REQUIRED_PROPS = new Set(['formNo', 'model', 'poSample', 'waybillNo'])
+const OUT_TH_URGENCY_OPTIONS = ['高', '中', '一般']
+
+/** 参考 DemandPlan：以笔记本 1280 为基准缩放列宽；表头文字+排序+筛选不可压缩 */
+const OUT_TH_LAYOUT_REF = 1280
+/**
+ * 表头控件预留：单元格左右内边距 + 排序 + 筛选 + 间距。
+ * 宁可略宽，避免中文标题与图标重合。
+ */
+const OUT_TH_HEADER_CELL_PAD = 24
+const OUT_TH_HEADER_SORT = 16
+const OUT_TH_HEADER_FILTER = 20
+const OUT_TH_HEADER_GAP = 10
+const OUT_TH_HEADER_CHROME = OUT_TH_HEADER_CELL_PAD + OUT_TH_HEADER_SORT + OUT_TH_HEADER_FILTER + OUT_TH_HEADER_GAP
+function estimateHeaderMinWidth(col) {
+  const label = String(col?.label || '')
+  if (!label) return 72
+  let textW = 0
+  for (const ch of label) {
+    // 13px 表头字号下，汉字按 14、半角按 8 估宽
+    textW += /[\u4e00-\u9fff]/.test(ch) ? 15 : 8.5
+  }
+  const tipW = col?.tip ? 16 : 0
+  return Math.ceil(textW + tipW + OUT_TH_HEADER_CHROME + 4)
+}
+const layoutViewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : OUT_TH_LAYOUT_REF)
+function outThLayoutScale() {
+  const w = layoutViewportWidth.value || OUT_TH_LAYOUT_REF
+  return Math.min(1.04, Math.max(0.85, w / OUT_TH_LAYOUT_REF))
+}
+function getAdaptiveColumnWidth(col, options = {}) {
+  const base = Number(col?.width) || 100
+  const headerFloor = options.ignoreHeaderFloor ? 0 : estimateHeaderMinWidth(col)
+  let n = Math.round(base * outThLayoutScale())
+  const floor = Math.max(
+    typeof options.floor === 'number' ? options.floor : 64,
+    headerFloor
+  )
+  n = Math.max(floor, n)
+  if (typeof options.max === 'number') n = Math.min(Math.max(options.max, headerFloor || floor), n)
+  return n
+}
+
+/** 物料列表列宽：配置值再减 10，且不强制表头最小宽（否则改 width 几乎无效） */
+function getDetailListColumnWidth(col) {
+  const base = Math.max(40, (Number(col?.width) || 100) - 10)
+  return getAdaptiveColumnWidth({ ...col, width: base }, { ignoreHeaderFloor: true, floor: 48 })
+}
+const DETAIL_FLEX_PROPS = new Set(['description', 'remark'])
+const TODO_FLEX_PROPS = new Set(['description', 'remark'])
+function isDetailFlexColumn(col) {
+  return DETAIL_FLEX_PROPS.has(col?.prop)
+}
+function isTodoFlexColumn(col) {
+  return TODO_FLEX_PROPS.has(col?.prop)
+}
+function getSlicerOptionCols(options) {
+  const list = Array.isArray(options) ? options : []
+  const count = list.length
+  if (count <= 1) return 1
+  const maxLen = Math.max(...list.map(opt => String(opt ?? '').trim().length), 0)
+  // 文案短（≤3 字）且至少 2 项 → 两列；文案长 → 一列，避免挤字
+  if (maxLen <= 3) return 2
+  return 1
+}
+function sumFixedTableWidth(columns, flexProps, leadingWidth = 0) {
+  let sum = leadingWidth
+  columns.forEach(col => {
+    if (flexProps.has(col?.prop)) {
+      sum += getAdaptiveColumnWidth(col, { floor: 96 })
+    } else {
+      sum += getAdaptiveColumnWidth(col)
+    }
+  })
+  return sum
+}
+const detailTableMinWidth = computed(() => sumFixedTableWidth(
+  DETAIL_COLUMNS,
+  DETAIL_FLEX_PROPS,
+  getAdaptiveColumnWidth({ width: 148 })
+))
+const todoTableMinWidth = computed(() => sumFixedTableWidth(
+  TODO_COLUMNS,
+  TODO_FLEX_PROPS,
+  getAdaptiveColumnWidth({ width: 148 })
+))
+
+/** 表格可视区域宽度：用于列宽缩放 */
+const tableLayoutWidth = ref(0)
+
+let outThResizeTimer = null
+let outThTableWrapObserver = null
+const observedTableWraps = new Set()
+
+function updateOutThTableLayout() {
+  const container = detailTableContainerRef.value
+  const wrap = detailTableWrapRef.value
+  const pagination = detailPaginationRef.value
+  if (!container) return
+
+  if (wrap) {
+    const wrapW = wrap.clientWidth
+    if (wrapW > 0 && tableLayoutWidth.value !== wrapW) {
+      tableLayoutWidth.value = wrapW
+    }
+    if (wrapW > 0 && layoutViewportWidth.value !== wrapW) {
+      layoutViewportWidth.value = wrapW
+    }
+  }
+
+  const containerRect = container.getBoundingClientRect()
+  const paginationH = pagination?.getBoundingClientRect().height ?? 0
+  const bottomGap = 6
+
+  const hFromContainer = Math.floor(container.clientHeight - paginationH)
+  const hFromViewport = Math.floor(window.innerHeight - containerRect.top - paginationH - bottomGap)
+
+  let h = hFromContainer
+  if (hFromViewport > 0) {
+    h = hFromContainer > 0 ? Math.min(hFromContainer, hFromViewport) : hFromViewport
+  }
+  if (h <= 0) return
+  if (outThTableHeight.value !== h) {
+    outThTableHeight.value = h
+  }
+  nextTick(() => {
+    nextTick(() => {
+      detailTableRef.value?.doLayout?.()
+    })
+  })
+}
+
+function observeOutThTableWraps() {
+  if (typeof ResizeObserver === 'undefined') return
+  if (!outThTableWrapObserver) {
+    outThTableWrapObserver = new ResizeObserver(() => {
+      updateOutThTableLayout()
+    })
+  }
+  ;[
+    detailTableContainerRef.value,
+    detailTableWrapRef.value,
+    detailPaginationRef.value
+  ].forEach(el => {
+    if (el && !observedTableWraps.has(el)) {
+      outThTableWrapObserver.observe(el)
+      observedTableWraps.add(el)
+    }
+  })
+}
+
+function scheduleOutThLayoutRefresh() {
+  if (typeof window === 'undefined') return
+  clearTimeout(outThResizeTimer)
+  outThResizeTimer = window.setTimeout(() => {
+    updateOutThTableLayout()
+  }, 100)
+}
+
+/** 外发单详细 / 待办 共用切片器；列表额外含「有无表单」 */
+const OUT_TH_SLICER_FIELDS = [
+  { key: 'status', label: '状态' },
+  { key: 'urgencyLevel', label: '紧急程度' },
+  { key: 'customsInfo', label: '报关资料' }
+]
+const OUT_TH_DETAIL_SLICER_FIELDS = [
+  { key: 'status', label: '状态' },
+  { key: 'formBound', label: '有无表单' },
+  { key: 'urgencyLevel', label: '紧急程度' },
+  { key: 'customsInfo', label: '报关资料' }
+]
+const OUT_TH_FORM_BOUND_OPTIONS = ['有表单', '无表单']
+
+/** 表格 body 高度：容器高度 − 底部分页栏，并与视口底部对齐 */
+const outThTableHeight = ref(400)
+const detailTableContainerRef = ref(null)
+const detailTableWrapRef = ref(null)
+const detailPaginationRef = ref(null)
+const todoTableContainerRef = ref(null)
+const todoTableWrapRef = ref(null)
+const todoPaginationRef = ref(null)
+
+function onMonthBoundChange() {
+  if (!authenticated.value) return
+  if (!monthStart.value || !monthEnd.value) return
+  if (monthStart.value > monthEnd.value) {
+    const t = monthStart.value
+    monthStart.value = monthEnd.value
+    monthEnd.value = t
+  }
+  queryData()
+}
+
+const MONTH_WHEEL_ITEM_H = 36
+const monthWheelOpen = ref('')
+const monthWheelDraft = reactive({
+  start: { year: new Date().getFullYear(), month: 1 },
+  end: { year: new Date().getFullYear(), month: 12 }
+})
+const monthStartYearEl = ref(null)
+const monthStartMonthEl = ref(null)
+const monthEndYearEl = ref(null)
+const monthEndMonthEl = ref(null)
+const monthWheelScrollTimers = { startYear: 0, startMonth: 0, endYear: 0, endMonth: 0 }
+
+const monthWheelYears = computed(() => {
+  const y = new Date().getFullYear()
+  const list = []
+  for (let i = y - 5; i <= y + 2; i++) list.push(i)
+  return list
+})
+
+function parseMonthKey(key) {
+  const text = String(key || '')
+  const m = text.match(/^(\d{4})-(\d{1,2})$/)
+  if (!m) {
+    const now = new Date()
+    return { year: now.getFullYear(), month: now.getMonth() + 1 }
+  }
+  return { year: Number(m[1]), month: Number(m[2]) }
+}
+
+function formatMonthWheelLabel(key) {
+  const { year, month } = parseMonthKey(key)
+  return `${year}年${month}月`
+}
+
+function toMonthKey(year, month) {
+  return `${year}-${String(month).padStart(2, '0')}`
+}
+
+function getMonthWheelEls(bound) {
+  if (bound === 'start') {
+    return { yearEl: monthStartYearEl.value, monthEl: monthStartMonthEl.value }
+  }
+  return { yearEl: monthEndYearEl.value, monthEl: monthEndMonthEl.value }
+}
+
+function scrollMonthWheelTo(bound, syncDraft = true) {
+  const source = bound === 'start' ? monthStart.value : monthEnd.value
+  const parsed = parseMonthKey(source)
+  if (syncDraft) {
+    monthWheelDraft[bound].year = parsed.year
+    monthWheelDraft[bound].month = parsed.month
+  }
+  nextTick(() => {
+    const { yearEl, monthEl } = getMonthWheelEls(bound)
+    const years = monthWheelYears.value
+    const yi = Math.max(0, years.indexOf(monthWheelDraft[bound].year))
+    const mi = Math.max(0, monthWheelDraft[bound].month - 1)
+    if (yearEl) yearEl.scrollTop = yi * MONTH_WHEEL_ITEM_H
+    if (monthEl) monthEl.scrollTop = mi * MONTH_WHEEL_ITEM_H
+  })
+}
+
+function onMonthWheelOpenChange(bound, visible) {
+  if (visible) {
+    monthWheelOpen.value = bound
+    scrollMonthWheelTo(bound, true)
+  } else if (monthWheelOpen.value === bound) {
+    monthWheelOpen.value = ''
+  }
+}
+
+function closeMonthWheel() {
+  monthWheelOpen.value = ''
+}
+
+function pickMonthWheelValue(bound, kind, value) {
+  if (kind === 'year') monthWheelDraft[bound].year = value
+  else monthWheelDraft[bound].month = value
+  scrollMonthWheelTo(bound, false)
+}
+
+function onMonthWheelScroll(bound, kind) {
+  const key = `${bound}${kind === 'year' ? 'Year' : 'Month'}`
+  clearTimeout(monthWheelScrollTimers[key])
+  monthWheelScrollTimers[key] = window.setTimeout(() => {
+    const { yearEl, monthEl } = getMonthWheelEls(bound)
+    const el = kind === 'year' ? yearEl : monthEl
+    if (!el) return
+    const idx = Math.round(el.scrollTop / MONTH_WHEEL_ITEM_H)
+    if (kind === 'year') {
+      const years = monthWheelYears.value
+      const clamped = Math.min(Math.max(idx, 0), years.length - 1)
+      monthWheelDraft[bound].year = years[clamped]
+      el.scrollTop = clamped * MONTH_WHEEL_ITEM_H
+    } else {
+      const clamped = Math.min(Math.max(idx, 0), 11)
+      monthWheelDraft[bound].month = clamped + 1
+      el.scrollTop = clamped * MONTH_WHEEL_ITEM_H
+    }
+  }, 80)
+}
+
+function confirmMonthWheel(bound) {
+  const draft = monthWheelDraft[bound]
+  const next = toMonthKey(draft.year, draft.month)
+  if (bound === 'start') monthStart.value = next
+  else monthEnd.value = next
+  monthWheelOpen.value = ''
+  onMonthBoundChange()
+}
+
+/** 默认：本月前后各三个月（共七个月） */
+function buildDefaultMonthRange() {
+  const now = new Date()
+  const prev = new Date(now.getFullYear(), now.getMonth() - 3, 1)
+  const next = new Date(now.getFullYear(), now.getMonth() + 3, 1)
+  const fmt = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  return [fmt(prev), fmt(next)]
+}
+
+const loading = ref(false)
+/** 各类提交锁：按钮 loading + 函数入口防重入，避免连点重复建单/保存 */
+const fillDialogSaving = ref(false)
+/** 保存成功后允许关闭（绕过 saving 中 before-close 拦截） */
+const fillDialogForceClose = ref(false)
+const createFormSaving = ref(false)
+const formEditorSaving = ref(false)
+const todoActionSaving = ref(false)
+const deleteFormSaving = ref(false)
+const authenticated = ref(false)
+const authUsername = ref('')
+/** 超级管理员：文件库 manager-usernames / bootstrap；可「管理授权」。≠ 本页管理员，≠ 文件库目录管理员 */
+const authIsManager = ref(false)
+const OUT_TH_ROLE_OPTIONS = [
+  { value: 'pmc', label: 'PMC' },
+  { value: 'material_admin', label: '物料管理员' },
+  { value: 'super_admin', label: '超级管理员' },
+  { value: 'viewer', label: '查看' }
+]
+/** PMC / 超级管理员：可打开「新增物料」页 */
+const canCreateMaterial = ref(false)
+/** 外发单详细可改状态：物料管理员 或 超级管理员（与文件库目录权限无关） */
+const canManageOutTh = ref(false)
+/** 删除单据/物料：仅 PMC */
+const canDeleteOutTh = ref(false)
+/** 拆合单：仅物料管理员、超级管理员 */
+const canSplitMergeForm = ref(false)
+/** 查看角色：只读 */
+const isViewer = ref(false)
+/** PMC 角色（不含超级管理员） */
+const isPmc = ref(false)
+/** 权限管控入口 */
+const canGrantRoles = ref(false)
+/** 从物料建单：PMC、物料管理员、超级管理员 */
+const canCreateFormFromMaterials = computed(() => canCreateMaterial.value || canManageOutTh.value)
+/** 改紧急程度：仅 PMC、超级管理员 */
+function canEditUrgency(row) {
+  if (!row) return false
+  if (normalizeOutThStatus(row.status) === '结案') return false
+  return canCreateMaterial.value && !isViewer.value
+}
+/** 待办 Tab：物料管理员 或 超级管理员 */
+const canAccessTodo = computed(() => canManageOutTh.value)
+const pageAdminVisible = ref(false)
+const guideVisible = ref(false)
+const guideSection = ref('')
+const deleteFormDialogVisible = ref(false)
+const deleteFormTarget = ref(null)
+const deleteFormAlsoMaterials = ref(false)
+
+function openGuide(section = '') {
+  const map = {
+    'g-life': 'g-map',
+    'g-mind': 'g-map',
+    'g-mind-detail': 'g-map',
+    'g-pages': 'g-zones',
+    'g-menu': 'g-zones',
+    'g-list': 'g-howto',
+    'g-create': 'g-howto',
+    'g-flow': 'g-howto',
+    'g-extended': 'g-howto',
+    'g-merge': 'g-howto',
+    'g-faq': 'g-howto',
+    'g-todo': 'g-status',
+    'g-delete': 'g-howto',
+    'g-customs': 'g-howto',
+    'g-files': 'g-howto',
+    'g-export': 'g-howto',
+    'g-maintain': 'g-howto',
+    'g-logic': 'g-objects',
+    'g-role': 'g-role',
+    'g-status': 'g-status'
+  }
+  const raw = String(section || '').trim()
+  guideSection.value = map[raw] || raw || 'g-map'
+  guideVisible.value = true
+}
+
+let guideFocusTimer = null
+function clearGuideFocusPulse() {
+  document.querySelectorAll('.guide-focus-pulse').forEach(el => el.classList.remove('guide-focus-pulse'))
+  if (guideFocusTimer) {
+    clearTimeout(guideFocusTimer)
+    guideFocusTimer = null
+  }
+}
+
+function pulseGuideTarget(selector, tip) {
+  clearGuideFocusPulse()
+  const el = typeof selector === 'string' ? document.querySelector(selector) : selector
+  if (!el) {
+    if (tip) ElMessage.info(tip)
+    return false
+  }
+  el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' })
+  el.classList.add('guide-focus-pulse')
+  guideFocusTimer = setTimeout(() => {
+    el.classList.remove('guide-focus-pulse')
+    guideFocusTimer = null
+  }, 2800)
+  return true
+}
+
+async function onGuideFocusAction(action) {
+  guideVisible.value = false
+  await nextTick()
+  await new Promise(r => setTimeout(r, 120))
+
+  const key = String(action || '').trim()
+  if (key === 'status') {
+    if (!canManageOutTh.value) {
+      ElMessage.error('当前账号无更改状态权限')
+      return
+    }
+    setViewTab('form')
+    await nextTick()
+    pulseGuideTarget('[data-guide="changeStatus"]', '请到「表单」页工具栏点「更改状态」')
+    return
+  }
+  if (key === 'create') {
+    if (!canCreateMaterial.value && !canSplitMergeForm.value) {
+      ElMessage.error('当前账号无建单权限')
+      return
+    }
+    setViewTab('detail')
+    await nextTick()
+    if (canCreateMaterial.value) {
+      const ok = pulseGuideTarget('[data-guide="addMaterial"]')
+      setTimeout(() => pulseGuideTarget('[data-guide="createForm"]', '侧栏「新增物料」，再用「从物料建单」'), ok ? 900 : 0)
+    } else {
+      pulseGuideTarget('[data-guide="createForm"]', '请到工具栏点「从物料建单」')
+    }
+    return
+  }
+  if (key === 'extended') {
+    if (!canManageOutTh.value) {
+      ElMessage.error('当前账号无扩展录入权限')
+      return
+    }
+    setViewTab('detail')
+    await nextTick()
+    if (!pulseGuideTarget('[data-guide="batchExtended"]')) {
+      pulseGuideTarget('[data-guide="extendedEntry"]', '请到侧栏或物料列表工具栏找「扩展录入」')
+    }
+    return
+  }
+  if (key === 'merge') {
+    if (!canSplitMergeForm.value) {
+      ElMessage.error('当前账号无合单权限')
+      return
+    }
+    setViewTab('form')
+    await nextTick()
+    pulseGuideTarget('[data-guide="mergeForm"]', '请到「表单」页工具栏点「合单」')
+    return
+  }
+  if (key === 'split') {
+    if (!canSplitMergeForm.value) {
+      ElMessage.error('当前账号无拆单权限')
+      return
+    }
+    setViewTab('form')
+    await nextTick()
+    pulseGuideTarget('[data-guide="splitForm"]', '请到「表单」页工具栏点「拆单」')
+    return
+  }
+  if (key === 'customs') {
+    if (!canCreateMaterial.value && !canManageOutTh.value) {
+      ElMessage.error('当前账号无法查看报关资料')
+      return
+    }
+    await nextTick()
+    if (!pulseGuideTarget('[data-guide="customs"]')) {
+      openCustomsModelDialog()
+    }
+    return
+  }
+  if (key === 'todo') {
+    if (!canAccessTodo.value) {
+      ElMessage.error('当前账号无重点待办权限')
+      return
+    }
+    setViewTab('form')
+    await nextTick()
+    pulseGuideTarget('[data-guide="pushTodo"]', '请到「表单」页工具栏点「加入重点待办」')
+    return
+  }
+  if (key === 'delete-form') {
+    setViewTab('form')
+    await nextTick()
+    pulseGuideTarget('[data-guide="formOps"]', '在「表单」操作列打开菜单 → 删除')
+    return
+  }
+}
+
+const exportDialogVisible = ref(false)
+const exportSaving = ref(false)
+
+function openExportDialog() {
+  exportDialogVisible.value = true
+}
+
+async function onExportConfirm({ startMonth, endMonth, sheets }) {
+  if (exportSaving.value) return
+  exportSaving.value = true
+  loading.value = true
+  try {
+    await exportOutThAll({ startMonth, endMonth, sheets })
+    const labelMap = Object.fromEntries(EXPORT_SHEET_OPTIONS.map(o => [o.key, o.label]))
+    const names = (sheets || []).map(k => labelMap[k] || k).filter(Boolean).join('、')
+    ElMessage.success(names ? `已导出：${names}` : '导出完成')
+    exportDialogVisible.value = false
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '导出失败'))
+  } finally {
+    exportSaving.value = false
+    loading.value = false
+  }
+}
+const blockedModelVisible = ref(false)
+const blockedModelLoading = ref(false)
+const blockedModelSaving = ref(false)
+const blockedModelRows = ref([])
+const blockedModelDraft = ref('')
+const blockedRemarkDraft = ref('')
+const blockedEditId = ref(null)
+const blockedEditModel = ref('')
+const blockedEditRemark = ref('')
+const blockedModelKeyword = ref('')
+const blockedModelSelectedRows = ref([])
+const blockedModelFilteredRows = computed(() => {
+  const kw = String(blockedModelKeyword.value || '').trim().toLowerCase()
+  if (!kw) return blockedModelRows.value
+  return blockedModelRows.value.filter(row => {
+    const model = String(row?.model || '').toLowerCase()
+    const remark = String(row?.remark || '').toLowerCase()
+    return model.includes(kw) || remark.includes(kw)
+  })
+})
+
+const customsModelVisible = ref(false)
+const customsModelLoading = ref(false)
+const customsModelSaving = ref(false)
+const customsModelRows = ref([])
+const customsModelDraft = ref('')
+const customsEditId = ref(null)
+const customsEditModel = ref('')
+const customsEditProductName = ref('')
+const customsModelKeyword = ref('')
+const customsModelSelectedRows = ref([])
+const customsModelFilteredRows = computed(() => {
+  const kw = String(customsModelKeyword.value || '').trim().toLowerCase()
+  if (!kw) return customsModelRows.value
+  return customsModelRows.value.filter(row => {
+    const model = String(row?.model || '').toLowerCase()
+    const productName = String(row?.productName || '').toLowerCase()
+    return model.includes(kw) || productName.includes(kw)
+  })
+})
+/** 报关资料料号匹配集合（完整键 + 核心键），用于填写弹窗即时显示有/无 */
+const customsModelKeySet = ref(new Set())
+const importDialogVisible = ref(false)
+const importDialogSaving = ref(false)
+const importDialogType = ref('')
+
+const fileRecordVisible = ref(false)
+const fileRecordLoading = ref(false)
+const fileRecordUploading = ref(false)
+const fileRecordRows = ref([])
+const fileRecordRemark = ref('')
+const pageAdminLoading = ref(false)
+const pageAdminSaving = ref(false)
+const pageAdminRows = ref([])
+const pageAdminAddName = ref('')
+const pageAdminAddRole = ref('pmc')
+const pageAdminAllUsers = ref([])
+const pageAdminCandidateUsers = computed(() => {
+  return pageAdminAllUsers.value.filter(u => {
+    const name = String(u.username || '')
+    if (!name || !u.enabled) return false
+    // 超级管理员不出现在授权人选里
+    if (u.isManager) return false
+    return true
+  })
+})
+/** 授权名单展示：再滤一遍超级管理员（兜底旧数据） */
+const pageAdminDisplayRows = computed(() => {
+  const managers = new Set(
+    pageAdminAllUsers.value
+      .filter(u => u?.isManager)
+      .map(u => String(u.username || '').trim().toLowerCase())
+      .filter(Boolean)
+  )
+  return pageAdminRows.value.filter(row => {
+    const name = String(row?.username || '').trim()
+    if (!name) return false
+    if (managers.has(name.toLowerCase())) return false
+    // 常见超级管理员账号兜底
+    if (name === '管理员' || name.toLowerCase() === 'admin') return false
+    return true
+  })
+})
+const activeTab = ref('form')
+const _defaultMonths = buildDefaultMonthRange()
+const monthStart = ref(_defaultMonths[0])
+const monthEnd = ref(_defaultMonths[1])
+const monthRange = computed(() => [monthStart.value, monthEnd.value])
+/** 有数据的月份 YYYY-MM，用于月份面板深色底 */
+const monthsWithData = ref(new Set())
+
+function toOutThMonthKey(date) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return ''
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  return `${y}-${m}`
+}
+
+function outThMonthCellClass(date) {
+  const key = toOutThMonthKey(date)
+  if (!key || !monthsWithData.value.has(key)) return ''
+  return 'out-th-month-has-data'
+}
+
+async function loadAvailableMonths() {
+  if (!authenticated.value) return
+  try {
+    const res = await getOutThAvailableMonths()
+    const list = Array.isArray(res?.data) ? res.data : []
+    monthsWithData.value = new Set(
+      list.map(m => String(m || '').replace(/\//g, '-').trim()).filter(Boolean)
+    )
+  } catch {
+    /* 标色失败不阻断主流程 */
+  }
+}
+
+function onMonthPickerVisible(visible) {
+  if (visible) loadAvailableMonths()
+}
+const detailRows = ref([])
+const formRows = ref([])
+const selectedFormRows = ref([])
+const formPage = reactive({ pageNum: 1, pageSize: 50 })
+const formEditorVisible = ref(false)
+const formEditorMode = ref('create')
+const formEditorInitial = ref(null)
+const formEditorCanEdit = computed(() => {
+  if (formEditorMode.value === 'create') return true
+  return formEditorInitial.value ? canOperateForm(formEditorInitial.value) : false
+})
+const formDrawerVisible = ref(false)
+const formDrawerForm = ref(null)
+const formDrawerLogs = ref([])
+const formDrawerLogsLoading = ref(false)
+const formDrawerNoTrace = ref(null)
+const formDrawerNoTraceLoading = ref(false)
+const formSplitVisible = ref(false)
+const formSplitForm = ref(null)
+const formSplitSaving = ref(false)
+const formMergeVisible = ref(false)
+const formMergeForms = ref([])
+const formMergeSaving = ref(false)
+const todoRows = ref([])
+const fillDialogVisible = ref(false)
+/** 从列表「操作」进入的单行修改：保存时走 PUT 单条更新，不整月覆盖 */
+const fillIsSingleRowEdit = ref(false)
+/** 从顶栏「新增」进入：保存时走 POST 单条新增，不整月覆盖 */
+const fillIsSingleRowCreate = ref(false)
+/** 表单编辑（表格模式）时保留单头，保存写回 updateForm */
+const fillFormEditMeta = ref(null)
+/** 填写弹窗表头列宽：按列配置宽度展示，长文本/日期列设下限 */
+const FILL_DIALOG_HEADER_MIN_PX = 72
+const FILL_DIALOG_COL_MIN_WIDTH = {
+  actualSuzhouDate: 136,
+  arriveThailandDate: 136,
+  description: 260,
+  project: 180,
+  model: 140,
+  remark: 180,
+  customsInfo: 100,
+  urgencyLevel: 100
+}
+const fillIndexColW = 48
+const fillActionColW = 64
+
+function getFillHeaderColWidthPx(col) {
+  const base = Number(col?.width) || 120
+  const floor = FILL_DIALOG_COL_MIN_WIDTH[col?.prop] || FILL_DIALOG_HEADER_MIN_PX
+  return Math.max(floor, base)
+}
+
+const fillRows = ref([])
+const fillPageNum = ref(1)
+const fillPageSize = ref(100)
+const fillDialogMode = ref('create')
+const fillEditingCell = ref({ rowIndex: -1, colIndex: -1 })
+const fillSelectedCell = ref({ rowIndex: 0, colIndex: 0 })
+/** 框选锚点；与 fillSelectedCell 组成矩形选区 */
+const fillSelectionAnchor = ref({ rowIndex: 0, colIndex: 0 })
+const fillSelectingDrag = ref(false)
+const fillCellInput = ref(null)
+/** 日历面板打开时禁止因 input blur 卸载编辑态 */
+const fillDatePickerOpen = ref(false)
+const fillTableWrapper = ref(null)
+const FILL_HISTORY_MAX = 30
+const fillUndoStack = ref([])
+let fillEditHistorySaved = false
+/** 单元格编辑开始时的值，用于判断是否真正改过 */
+let fillEditStartValue = null
+/** 扩展录入字段改动序号，同单号表头字段按最近改动合并 */
+let fillTouchSeq = 0
+const detailTableRef = ref(null)
+const formTableRef = ref(null)
+const todoTableRef = ref(null)
+
+const slicerSelections = reactive({})
+const slicerOptions = reactive({})
+const formNoKeyword = ref('')
+const modelKeyword = ref('')
+
+function selectAllSlicer(key) {
+  const options = slicerOptions[key] || []
+  if (!options.length) return
+  const selected = slicerSelections[key]
+  const allSelected = selected && options.every(opt => selected.has(opt))
+  slicerSelections[key] = allSelected ? new Set() : new Set(options)
+}
+
+const showFormNoFilter = computed(() =>
+  activeTab.value === 'detail'
+  || activeTab.value === 'detailClosed'
+  || activeTab.value === 'form'
+  || activeTab.value === 'formClosed'
+  || activeTab.value === 'todo'
+)
+
+/** 料号筛选项：物料列表 / 已完结物料 */
+const showModelFilter = computed(() =>
+  activeTab.value === 'detail' || activeTab.value === 'detailClosed'
+)
+
+/** 已完结表单 / 已完结物料：只读浏览，无勾选与操作 */
+const isClosedLedgerView = computed(() =>
+  activeTab.value === 'formClosed' || activeTab.value === 'detailClosed'
+)
+
+const currentSlicerFields = computed(() => {
+  if (activeTab.value === 'detail' || activeTab.value === 'detailClosed') return OUT_TH_DETAIL_SLICER_FIELDS
+  return OUT_TH_SLICER_FIELDS
+})
+
+function matchFormNoKeyword(row) {
+  const q = String(formNoKeyword.value || '').trim().toLowerCase()
+  if (!q) return true
+  return String(row?.formNo ?? '').toLowerCase().includes(q)
+}
+
+function matchModelKeyword(row) {
+  const q = String(modelKeyword.value || '').trim().toLowerCase()
+  if (!q) return true
+  return String(row?.model ?? '').toLowerCase().includes(q)
+}
+
+/** 物料行是否属于「已完结」：有表单且表单状态为结案 */
+function isDetailFormClosed(row) {
+  if (!row) return false
+  if (row.hasForm === false || row.formBound === '无表单') return false
+  if (!row.formId && !String(row.formNo || '').trim()) return false
+  return normalizeOutThStatus(row.status) === '结案'
+}
+
+const filteredDetailRows = computed(() => {
+  let rows = applySlicerFilter(detailRows.value).filter(matchFormNoKeyword).filter(matchModelKeyword)
+  if (activeTab.value === 'detailClosed') {
+    rows = rows.filter(row => isDetailFormClosed(row))
+  } else if (activeTab.value === 'detail') {
+    rows = rows.filter(row => !isDetailFormClosed(row))
+  }
+  return rows
+})
+const filteredFormRows = computed(() => {
+  let rows = applySlicerFilter(formRows.value.map(row => ({
+    ...row,
+    status: normalizeOutThStatus(row.status)
+  }))).filter(matchFormNoKeyword)
+  if (activeTab.value === 'todo' && canAccessTodo.value) {
+    rows = rows.filter(row => row.inTodo)
+  } else if (activeTab.value === 'formClosed') {
+    rows = rows.filter(row => normalizeOutThStatus(row.status) === '结案')
+  } else if (activeTab.value === 'form') {
+    rows = rows.filter(row => normalizeOutThStatus(row.status) !== '结案')
+  }
+  return rows
+})
+const filteredTodoRows = computed(() => filteredFormRows.value)
+const detailHeaderFilterAllowed = reactive({})
+const formHeaderFilterAllowed = reactive({})
+const todoHeaderFilterAllowed = reactive({})
+const detailSort = reactive({ prop: 'actualSuzhouDate', order: 'desc' })
+const formSort = reactive({ prop: 'createdAt', order: 'desc' })
+const todoSort = reactive({ prop: 'createdAt', order: 'desc' })
+const detailPage = reactive({ pageNum: 1, pageSize: 50 })
+const todoPage = reactive({ pageNum: 1, pageSize: 50 })
+const detailFilterPopoverDraft = ref(new Set())
+const detailFilterPopoverProp = ref('')
+const detailFilterSearch = ref('')
+const formFilterPopoverDraft = ref(new Set())
+const formFilterPopoverProp = ref('')
+const formFilterSearch = ref('')
+const todoFilterPopoverDraft = ref(new Set())
+const todoFilterPopoverProp = ref('')
+const todoFilterSearch = ref('')
+
+const finalDetailRows = computed(() => applyHeaderFilterAndSort(filteredDetailRows.value, detailHeaderFilterAllowed, detailSort))
+const finalFormRows = computed(() => applyHeaderFilterAndSort(filteredFormRows.value, formHeaderFilterAllowed, formSort))
+const finalTodoRows = computed(() => finalFormRows.value)
+const fillColumns = computed(() => {
+  if (fillDialogMode.value === 'extended') {
+    return EXTENDED_ENTRY_COLUMNS
+  }
+  // 新增/编辑物料、表单编辑：不含扩展录入字段（产品组/箱数/接收人/外发/类型/季度等）
+  return MATERIAL_FILL_COLUMNS
+})
+const fillDialogTitle = computed(() => {
+  if (fillDialogMode.value === 'extended') return '扩展录入 · 重点填写运单号'
+  if (fillDialogMode.value === 'formEdit') {
+    const no = fillFormEditMeta.value?.formNo
+    return no ? `表单 ${no}` : '表单'
+  }
+  if (fillIsSingleRowEdit.value) return '编辑 - 物料列表'
+  if (fillIsSingleRowCreate.value) return '新增物料（可粘贴多行）'
+  return '填写 - 物料列表'
+})
+const fillDialogSaveLabel = computed(() => {
+  if (fillDialogMode.value === 'extended') return '确认批量保存'
+  if (fillDialogMode.value === 'formEdit') return '保存表单'
+  if (fillIsSingleRowEdit.value) return '确认保存'
+  if (fillIsSingleRowCreate.value) return '确认新增并建单'
+  return '确认录入数据'
+})
+const fillAllowRowMutate = computed(() =>
+  !fillIsSingleRowEdit.value && fillDialogMode.value !== 'formEdit'
+)
+const IMPORT_DIALOG_COLUMNS = {
+  blocked: [
+    { key: 'model', label: '料号*', sample: '260-0001', minWidth: 160 },
+    { key: 'remark', label: '备注', sample: '示例备注', minWidth: 220 }
+  ],
+  customs: [
+    { key: 'model', label: '料号*', sample: '287-0134（东辉）', minWidth: 180 },
+    { key: 'productName', label: '品名', sample: IMPORT_COL_SAMPLES.productName, minWidth: 180 }
+  ]
+}
+const importDialogMeta = computed(() => {
+  if (importDialogType.value === 'blocked') {
+    return {
+      title: '导入 - 暂时无法出口',
+      hint: '表头顺序：料号、备注。选择 Excel 后将直接按料号批量导入。',
+      columns: IMPORT_DIALOG_COLUMNS.blocked,
+      templateFileName: 'OutTH_暂时无法出口_导入模板.xlsx'
+    }
+  }
+  if (importDialogType.value === 'customs') {
+    return {
+      title: '导入 - 报关资料',
+      hint: '表头顺序：料号、品名；料号支持「287-0134（东辉）」格式。选择 Excel 后将直接导入。',
+      columns: IMPORT_DIALOG_COLUMNS.customs,
+      templateFileName: 'OutTH_报关资料_导入模板.xlsx'
+    }
+  }
+  if (importDialogType.value === 'extended') {
+    return {
+      title: '导入 - 扩展录入',
+      hint: '表头与扩展录入填写列完全一致（含顺序）；运单号、PO&样品必填（PO&样品仅「样品」或数字/字母），其余列有值才更新。',
+      columns: toImportColumns(EXTENDED_ENTRY_COLUMNS),
+      templateFileName: 'OutTH_扩展录入_导入模板.xlsx'
+    }
+  }
+  return {
+    title: '导入 - 新增物料',
+    hint: '表头与「新增物料」填写列一致（含顺序）；不含紧急程度（导入后默认「一般」，可在弹窗改）、产品组/箱数/接收人/外发/类型/季度、运单号/OA/MC（改扩展录入填）。日期规范为 YYYY/MM/DD。',
+    columns: toImportColumns(MATERIAL_IMPORT_COLUMNS),
+    templateFileName: 'OutTH_新增物料_导入模板.xlsx'
+  }
+})
+const tablePaginationLayout = 'total, prev, pager, next'
+
+const pagedFormRows = computed(() => {
+  const start = (formPage.pageNum - 1) * formPage.pageSize
+  return finalFormRows.value.slice(start, start + formPage.pageSize)
+})
+
+const pagedDetailRows = computed(() => {
+  const start = (detailPage.pageNum - 1) * detailPage.pageSize
+  return finalDetailRows.value.slice(start, start + detailPage.pageSize)
+})
+
+const pagedTodoRows = computed(() => {
+  const start = (todoPage.pageNum - 1) * todoPage.pageSize
+  return finalTodoRows.value.slice(start, start + todoPage.pageSize)
+})
+const pagedFillRows = computed(() => {
+  const start = (fillPageNum.value - 1) * fillPageSize.value
+  return fillRows.value.slice(start, start + fillPageSize.value)
+})
+
+function getSlicerCellValue(row, key) {
+  if (key === 'status') return normalizeOutThStatus(row?.status)
+  if (key === 'formBound') {
+    if (row?.hasForm === false || row?.formBound === '无表单') return '无表单'
+    if (row?.hasForm === true || row?.formBound === '有表单' || row?.formId || row?.formNo) return '有表单'
+    return '无表单'
+  }
+  return String(row?.[key] ?? '').trim()
+}
+
+function applySlicerFilter(rows) {
+  let out = rows
+  currentSlicerFields.value.forEach(field => {
+    const selected = slicerSelections[field.key]
+    if (!selected || selected.size === 0) return
+    out = out.filter(row => selected.has(getSlicerCellValue(row, field.key)))
+  })
+  return out
+}
+
+function isSlicerActive(key) {
+  const selected = slicerSelections[key]
+  const options = slicerOptions[key] || []
+  return selected && selected.size > 0 && selected.size < options.length
+}
+
+function clearSlicer(key) {
+  if (formCreateMode.value && key === 'formBound') {
+    slicerSelections.formBound = new Set(['无表单'])
+    ElMessage.info('建单模式固定筛选「无表单」物料')
+    return
+  }
+  slicerSelections[key] = new Set()
+}
+
+function toggleSlicerItem(key, val) {
+  if (formCreateMode.value && key === 'formBound') {
+    ElMessage.info('建单模式固定筛选「无表单」物料')
+    return
+  }
+  if (!slicerSelections[key]) slicerSelections[key] = new Set()
+  const set = slicerSelections[key]
+  if (set.has(val)) set.delete(val)
+  else set.add(val)
+}
+
+/** 顶部状态小看板：全库「表单」计数（不受月份查询影响），点击仍筛选当前列表 */
+const STATUS_BOARD_META = [
+  { key: 'all', label: '总表单', icon: Document, tone: 'tone-total' },
+  { key: '待办', label: '待办', icon: Clock, tone: 'tone-pending' },
+  { key: '已外发', label: '已外发', icon: Loading, tone: 'tone-processing' },
+  { key: '结案', label: '结案', icon: CircleCheck, tone: 'tone-done' }
+]
+
+const emptyStatusBoardCounts = () => ({
+  total: 0,
+  待办: 0,
+  已外发: 0,
+  结案: 0
+})
+
+const statusBoardStatsCache = ref({
+  form: emptyStatusBoardCounts(),
+  todoMarked: 0
+})
+
+async function loadStatusBoardStats() {
+  if (!authenticated.value) return
+  try {
+    const res = await getOutThStatusStats()
+    const data = res?.data || {}
+    const formCounts = data.form || data.detail || {}
+    statusBoardStatsCache.value = {
+      form: { ...emptyStatusBoardCounts(), ...formCounts },
+      todoMarked: Number(data.todoMarked) || 0
+    }
+  } catch {
+    /* 统计失败不阻断主流程 */
+  }
+}
+
+const statusBoardCards = computed(() => {
+  const counts = statusBoardStatsCache.value.form
+  return STATUS_BOARD_META.map(meta => ({
+    ...meta,
+    count: meta.key === 'all' ? (Number(counts.total) || 0) : (Number(counts[meta.key]) || 0)
+  }))
+})
+
+const statusBoardActiveKey = computed(() => {
+  const selected = slicerSelections.status
+  if (!selected || selected.size === 0) return 'all'
+  if (selected.size === 1) {
+    const only = [...selected][0]
+    if (OUT_TH_STATUS_OPTIONS.includes(only)) return only
+  }
+  return ''
+})
+
+function onStatusBoardClick(card) {
+  if (!slicerOptions.status?.length) {
+    slicerOptions.status = [...OUT_TH_STATUS_OPTIONS]
+  }
+  const onDetailFamily = activeTab.value === 'detail' || activeTab.value === 'detailClosed'
+  if (card.key === 'all') {
+    slicerSelections.status = new Set()
+    if (activeTab.value === 'formClosed') setViewTab('form')
+    if (activeTab.value === 'detailClosed') setViewTab('detail')
+  } else if (statusBoardActiveKey.value === card.key) {
+    slicerSelections.status = new Set()
+  } else {
+    slicerSelections.status = new Set([card.key])
+    if (card.key === '结案') {
+      setViewTab(onDetailFamily ? 'detailClosed' : 'formClosed')
+    } else if (activeTab.value === 'formClosed') {
+      setViewTab('form')
+    } else if (activeTab.value === 'detailClosed') {
+      setViewTab('detail')
+    }
+  }
+  if (activeTab.value === 'detail' || activeTab.value === 'detailClosed' || activeTab.value === 'form' || activeTab.value === 'formClosed' || activeTab.value === 'todo') {
+    if (activeTab.value === 'detail' || activeTab.value === 'detailClosed') detailPage.pageNum = 1
+    else formPage.pageNum = 1
+  }
+}
+
+function rebuildSlicers() {
+  const rows = (activeTab.value === 'detail' || activeTab.value === 'detailClosed') ? detailRows.value : formRows.value
+  currentSlicerFields.value.forEach(field => {
+    if (field.key === 'status') {
+      slicerOptions[field.key] = [...OUT_TH_STATUS_OPTIONS]
+    } else if (field.key === 'formBound') {
+      slicerOptions[field.key] = [...OUT_TH_FORM_BOUND_OPTIONS]
+    } else if (field.key === 'urgencyLevel') {
+      slicerOptions[field.key] = [...OUT_TH_URGENCY_OPTIONS]
+    } else if (field.key === 'customsInfo') {
+      slicerOptions[field.key] = [...OUT_TH_CUSTOMS_OPTIONS]
+    } else {
+      const options = Array.from(new Set(rows.map(row => getSlicerCellValue(row, field.key)).filter(Boolean)))
+      slicerOptions[field.key] = options
+    }
+    slicerSelections[field.key] = new Set()
+  })
+  if (formCreateMode.value) {
+    slicerSelections.formBound = new Set(['无表单'])
+  }
+  resetHeaderFiltersAndSort('detail')
+  detailPage.pageNum = 1
+}
+
+function onOutThTabChange(tabName) {
+  rebuildSlicers()
+  nextTick(() => {
+    observeOutThTableWraps()
+    requestAnimationFrame(() => {
+      updateOutThTableLayout()
+    })
+  })
+}
+
+function setViewTab(tab) {
+  if (tab === 'todo' && !canAccessTodo.value) return
+  if (activeTab.value === tab) return
+  if ((tab === 'formClosed' || tab === 'detailClosed') && formCreateMode.value) {
+    cancelFormCreateMode()
+  }
+  activeTab.value = tab
+  if (tab === 'form' || tab === 'formClosed' || tab === 'todo') formPage.pageNum = 1
+  if (tab === 'detail' || tab === 'detailClosed') detailPage.pageNum = 1
+  onOutThTabChange(tab)
+}
+
+const sideNavActive = computed(() => {
+  if (activeTab.value === 'form') return 'form'
+  if (activeTab.value === 'formClosed') return 'formClosed'
+  if (activeTab.value === 'detailClosed') return 'detailClosed'
+  if (activeTab.value === 'todo' && canAccessTodo.value) return 'todo'
+  if (activeTab.value === 'detail') return 'detail'
+  return 'detail'
+})
+const sideMenuDefaultOpeneds = ['edit', 'query', 'extend', 'config']
+const sideMenuRef = ref(null)
+/** 强制 el-menu 随 activeTab / 弹窗点击后高亮回退重挂载（default-active 非受控） */
+const sideMenuEpoch = ref(0)
+const sideMenuKey = computed(() => `${sideNavActive.value}-${sideMenuEpoch.value}`)
+
+function openAllSideMenus() {
+  const menu = sideMenuRef.value
+  if (!menu?.open) return
+  sideMenuDefaultOpeneds.forEach(index => {
+    try { menu.open(index) } catch { /* ignore */ }
+  })
+}
+
+/** 一级菜单不允许收起：关闭时立刻重新展开 */
+function onSideMenuClose() {
+  nextTick(() => openAllSideMenus())
+}
+
+watch(sideMenuKey, () => {
+  nextTick(() => openAllSideMenus())
+})
+
+watch(authenticated, (ok) => {
+  if (ok) nextTick(() => openAllSideMenus())
+})
+
+const sideUserInitial = computed(() => {
+  const name = String(authUsername.value || '').trim()
+  return name ? name.charAt(0) : '用'
+})
+
+const sideFormBadgeCount = computed(() =>
+  formRows.value.filter(r => normalizeOutThStatus(r.status) !== '结案').length
+)
+const sideDetailBadgeCount = computed(() =>
+  detailRows.value.filter(r => !isDetailFormClosed(r)).length
+)
+const sideFormBadgeText = computed(() => {
+  const n = sideFormBadgeCount.value
+  return n > 99 ? '99+' : String(n)
+})
+const sideDetailBadgeText = computed(() => {
+  const n = sideDetailBadgeCount.value
+  return n > 99 ? '99+' : String(n)
+})
+
+const hasSelectedFormInTodo = computed(() => selectedFormRows.value.some(r => r.inTodo))
+
+/** 侧栏待办红点：全库待办标记数 */
+const sideTodoBadgeCount = computed(() => {
+  if (!canAccessTodo.value) return 0
+  return Number(statusBoardStatsCache.value.todoMarked) || 0
+})
+
+function onSideNavSelect(index) {
+  if (index === 'addMaterial') {
+    openAddRowDialog()
+    nextTick(() => {
+      sideMenuEpoch.value += 1
+    })
+    return
+  }
+  if (index === 'extendedEntry') {
+    openExtendedEntryDialog()
+    nextTick(() => {
+      sideMenuEpoch.value += 1
+    })
+    return
+  }
+  if (index === 'form' || index === 'formClosed' || index === 'detail' || index === 'detailClosed' || index === 'todo') {
+    setViewTab(index)
+    return
+  }
+  if (index === 'blocked') {
+    openBlockedModelDialog()
+    nextTick(() => {
+      sideMenuEpoch.value += 1
+    })
+    return
+  }
+  if (index === 'customs') {
+    openCustomsModelDialog()
+    nextTick(() => {
+      sideMenuEpoch.value += 1
+    })
+    return
+  }
+  if (index === 'files') {
+    openFileRecordDialog()
+    nextTick(() => {
+      sideMenuEpoch.value += 1
+    })
+    return
+  }
+  if (index === 'pageAdmin') {
+    openPageAdminDialog()
+    nextTick(() => {
+      sideMenuEpoch.value += 1
+    })
+    return
+  }
+  if (index === 'guide') {
+    openGuide('g-life')
+    nextTick(() => {
+      sideMenuEpoch.value += 1
+    })
+    return
+  }
+  if (index === 'export') {
+    openExportDialog()
+    nextTick(() => {
+      sideMenuEpoch.value += 1
+    })
+  }
+}
+
+function onBatchActionCommand(cmd) {
+  if (cmd === 'pushTodo') {
+    pushSelectedToTodo()
+    return
+  }
+  if (cmd === 'removeTodo') {
+    removeSelectedFromTodo()
+    return
+  }
+  if (cmd === 'batchStatus') {
+    openBatchStatusDialog('detail')
+  }
+}
+
+function onRowActionCommand(cmd, row, tab) {
+  if (isClosedLedgerView.value && cmd !== 'view') return
+  if (cmd === 'view') {
+    openDetailDrawer(row, tab)
+    return
+  }
+  if (cmd === 'handle') {
+    openStatusChangeDialog(row, tab)
+    return
+  }
+  if (cmd === 'pushTodo') {
+    pushRowToTodo(row)
+    return
+  }
+  if (cmd === 'editForm') {
+    openFormEditor({ id: row.formId, formNo: row.formNo, status: row.status }, 'edit')
+    return
+  }
+  if (cmd === 'edit') openModifyRow(row, tab)
+  else if (cmd === 'removeTodo') removeTodoFromMark(row)
+  else if (cmd === 'delete') deleteTableRow(row)
+}
+
+const detailDrawerVisible = ref(false)
+const detailDrawerRow = ref(null)
+const detailDrawerTab = ref('detail')
+const detailDrawerLogs = ref([])
+const detailDrawerLogsLoading = ref(false)
+const detailDrawerNoTrace = ref(null)
+const detailDrawerNoTraceLoading = ref(false)
+
+const detailDrawerCurrentStatus = computed(() =>
+  normalizeOutThStatus(detailDrawerRow.value?.status)
+)
+
+const detailDrawerStatusHistory = computed(() =>
+  [...(detailDrawerLogs.value || [])].reverse()
+)
+
+function onLedgerRowClick(row, column, tab) {
+  if (!row) return
+  const type = column?.type
+  if (type === 'selection' || type === 'index') return
+  const className = String(column?.className || column?.property || '')
+  if (className.includes('col-row-actions') || column?.label === '操作') return
+  openDetailDrawer(row, tab)
+}
+
+async function openDetailDrawer(row, tab) {
+  if (!row) return
+  detailDrawerRow.value = row
+  detailDrawerTab.value = 'detail'
+  detailDrawerVisible.value = true
+  detailDrawerLogs.value = []
+  detailDrawerNoTrace.value = null
+  const id = row?.id
+  if (id == null || id === '') return
+  detailDrawerLogsLoading.value = true
+  detailDrawerNoTraceLoading.value = !!row.formId
+  try {
+    if (row.formId) {
+      const [logsRes, traceRes] = await Promise.all([
+        getOutThFormStatusLogs(row.formId),
+        getOutThFormNoTrace(row.formId)
+      ])
+      detailDrawerLogs.value = Array.isArray(logsRes?.data) ? logsRes.data : []
+      detailDrawerNoTrace.value = traceRes?.data || null
+    } else {
+      const res = await getOutThStatusLogs({ tabName: detailDrawerTab.value, recordId: id })
+      detailDrawerLogs.value = Array.isArray(res?.data) ? res.data : []
+    }
+  } catch (error) {
+    detailDrawerLogs.value = []
+    detailDrawerNoTrace.value = null
+    ElMessage.error(formatApiError(error, '加载状态流转失败'))
+  } finally {
+    detailDrawerLogsLoading.value = false
+    detailDrawerNoTraceLoading.value = false
+  }
+}
+
+
+function handleHeaderClickSort(tab, prop) {
+  if (!prop) return
+  const targetSort = tab === 'detail' ? detailSort : (tab === 'form' ? formSort : todoSort)
+  if (targetSort.prop !== prop) {
+    targetSort.prop = prop
+    targetSort.order = 'asc'
+    return
+  }
+  if (targetSort.order === 'asc') {
+    targetSort.order = 'desc'
+    return
+  }
+  targetSort.prop = tab === 'form' ? 'createdAt' : (tab === 'detail' ? 'actualSuzhouDate' : 'createdAt')
+  targetSort.order = 'desc'
+}
+
+function getHeaderSortOrder(tab, prop) {
+  const targetSort = tab === 'detail' ? detailSort : (tab === 'form' ? formSort : todoSort)
+  if (targetSort.prop !== prop) return ''
+  return targetSort.order
+}
+
+function displayFilterKey(key) {
+  return key === '__EMPTY__' ? '(空白)' : String(key)
+}
+
+function toFilterKey(value) {
+  const text = String(value ?? '').trim()
+  return text === '' ? '__EMPTY__' : text
+}
+
+function getHeaderUniqueKeys(rows, prop) {
+  const set = new Set()
+  rows.forEach(row => set.add(toFilterKey(row[prop])))
+  return Array.from(set).sort((a, b) => {
+    if (a === '__EMPTY__') return -1
+    if (b === '__EMPTY__') return 1
+    return String(a).localeCompare(String(b), 'zh-CN')
+  })
+}
+
+function isHeaderFilterDraftAllSelected(fullKeys, draftSet) {
+  if (!fullKeys.length || !draftSet) return false
+  if (fullKeys.length !== draftSet.size) return false
+  return fullKeys.every(k => draftSet.has(k))
+}
+
+function onDetailFilterPopoverShow(prop) {
+  detailFilterPopoverProp.value = prop
+  const full = getHeaderUniqueKeys(filteredDetailRows.value, prop)
+  const allowed = detailHeaderFilterAllowed[prop]
+  detailFilterPopoverDraft.value = allowed ? new Set(allowed) : new Set(full)
+  detailFilterSearch.value = ''
+}
+
+function onFormFilterPopoverShow(prop) {
+  formFilterPopoverProp.value = prop
+  const full = getHeaderUniqueKeys(filteredFormRows.value, prop)
+  const allowed = formHeaderFilterAllowed[prop]
+  formFilterPopoverDraft.value = allowed ? new Set(allowed) : new Set(full)
+  formFilterSearch.value = ''
+}
+
+function onTodoFilterPopoverShow(prop) {
+  todoFilterPopoverProp.value = prop
+  const full = getHeaderUniqueKeys(filteredTodoRows.value, prop)
+  const allowed = todoHeaderFilterAllowed[prop]
+  todoFilterPopoverDraft.value = allowed ? new Set(allowed) : new Set(full)
+  todoFilterSearch.value = ''
+}
+
+const detailFilterDraftAsArray = computed({
+  get: () => Array.from(detailFilterPopoverDraft.value || []),
+  set: arr => { detailFilterPopoverDraft.value = new Set(arr || []) }
+})
+
+const formFilterDraftAsArray = computed({
+  get: () => Array.from(formFilterPopoverDraft.value || []),
+  set: arr => { formFilterPopoverDraft.value = new Set(arr || []) }
+})
+
+const todoFilterDraftAsArray = computed({
+  get: () => Array.from(todoFilterPopoverDraft.value || []),
+  set: arr => { todoFilterPopoverDraft.value = new Set(arr || []) }
+})
+
+const detailFilterVisibleOptions = computed(() => {
+  if (!detailFilterPopoverProp.value) return []
+  const all = getHeaderUniqueKeys(filteredDetailRows.value, detailFilterPopoverProp.value)
+  const q = (detailFilterSearch.value || '').trim().toLowerCase()
+  if (!q) return all
+  return all.filter(k => displayFilterKey(k).toLowerCase().includes(q))
+})
+
+const formFilterVisibleOptions = computed(() => {
+  if (!formFilterPopoverProp.value) return []
+  const all = getHeaderUniqueKeys(filteredFormRows.value, formFilterPopoverProp.value)
+  const q = (formFilterSearch.value || '').trim().toLowerCase()
+  if (!q) return all
+  return all.filter(k => displayFilterKey(k).toLowerCase().includes(q))
+})
+
+const todoFilterVisibleOptions = computed(() => {
+  if (!todoFilterPopoverProp.value) return []
+  const all = getHeaderUniqueKeys(filteredTodoRows.value, todoFilterPopoverProp.value)
+  const q = (todoFilterSearch.value || '').trim().toLowerCase()
+  if (!q) return all
+  return all.filter(k => displayFilterKey(k).toLowerCase().includes(q))
+})
+
+function commitHeaderFilter(tab, prop, draftSet) {
+  const baseRows = tab === 'detail'
+    ? filteredDetailRows.value
+    : (tab === 'form' ? filteredFormRows.value : filteredTodoRows.value)
+  const full = getHeaderUniqueKeys(baseRows, prop)
+  const target = tab === 'detail'
+    ? detailHeaderFilterAllowed
+    : (tab === 'form' ? formHeaderFilterAllowed : todoHeaderFilterAllowed)
+  if (!draftSet || draftSet.size === 0 || draftSet.size === full.length) delete target[prop]
+  else target[prop] = new Set(draftSet)
+  if (tab === 'detail') detailPage.pageNum = 1
+  else formPage.pageNum = 1
+}
+
+function onDetailHeaderCheckboxChange(prop) {
+  commitHeaderFilter('detail', prop, detailFilterPopoverDraft.value)
+}
+
+function onFormHeaderCheckboxChange(prop) {
+  commitHeaderFilter('form', prop, formFilterPopoverDraft.value)
+}
+
+function onTodoHeaderCheckboxChange(prop) {
+  commitHeaderFilter('todo', prop, todoFilterPopoverDraft.value)
+}
+
+function isDetailHeaderFilterActive(prop) {
+  return !!detailHeaderFilterAllowed[prop]
+}
+
+function isFormHeaderFilterActive(prop) {
+  return !!formHeaderFilterAllowed[prop]
+}
+
+function isTodoHeaderFilterActive(prop) {
+  return !!todoHeaderFilterAllowed[prop]
+}
+
+function isDetailFilterDraftAllSelected(prop) {
+  return isHeaderFilterDraftAllSelected(getHeaderUniqueKeys(filteredDetailRows.value, prop), detailFilterPopoverDraft.value)
+}
+
+function isFormFilterDraftAllSelected(prop) {
+  return isHeaderFilterDraftAllSelected(getHeaderUniqueKeys(filteredFormRows.value, prop), formFilterPopoverDraft.value)
+}
+
+function isTodoFilterDraftAllSelected(prop) {
+  return isHeaderFilterDraftAllSelected(getHeaderUniqueKeys(filteredTodoRows.value, prop), todoFilterPopoverDraft.value)
+}
+
+function toggleDetailFilterDraft(prop) {
+  if (isDetailFilterDraftAllSelected(prop)) detailFilterPopoverDraft.value = new Set()
+  else detailFilterPopoverDraft.value = new Set(getHeaderUniqueKeys(filteredDetailRows.value, prop))
+  commitHeaderFilter('detail', prop, detailFilterPopoverDraft.value)
+}
+
+function toggleFormFilterDraft(prop) {
+  if (isFormFilterDraftAllSelected(prop)) formFilterPopoverDraft.value = new Set()
+  else formFilterPopoverDraft.value = new Set(getHeaderUniqueKeys(filteredFormRows.value, prop))
+  commitHeaderFilter('form', prop, formFilterPopoverDraft.value)
+}
+
+function toggleTodoFilterDraft(prop) {
+  if (isTodoFilterDraftAllSelected(prop)) todoFilterPopoverDraft.value = new Set()
+  else todoFilterPopoverDraft.value = new Set(getHeaderUniqueKeys(filteredTodoRows.value, prop))
+  commitHeaderFilter('todo', prop, todoFilterPopoverDraft.value)
+}
+
+function applyHeaderFilterAndSort(rows, headerFilterMap, sortState) {
+  let out = rows
+  Object.entries(headerFilterMap).forEach(([prop, selected]) => {
+    if (!(selected instanceof Set)) return
+    if (selected.size === 0) return
+    out = out.filter(row => selected.has(toFilterKey(row[prop])))
+  })
+  const sorted = [...out]
+  if (!sortState.prop || !sortState.order) return sorted
+  sorted.sort((a, b) => compareCellValue(a[sortState.prop], b[sortState.prop]))
+  if (sortState.order === 'desc') sorted.reverse()
+  return sorted
+}
+
+function compareCellValue(a, b) {
+  const as = String(a ?? '').trim()
+  const bs = String(b ?? '').trim()
+  if (!as && !bs) return 0
+  if (!as) return 1
+  if (!bs) return -1
+  const da = parseYmdToSortNumber(as)
+  const db = parseYmdToSortNumber(bs)
+  if (da != null && db != null) return da - db
+  const ta = Date.parse(as.includes('T') ? as : as.replace(/-/g, '/'))
+  const tb = Date.parse(bs.includes('T') ? bs : bs.replace(/-/g, '/'))
+  if (Number.isFinite(ta) && Number.isFinite(tb) && (as.includes(':') || bs.includes(':'))) return ta - tb
+  const na = Number(as.replace(/,/g, ''))
+  const nb = Number(bs.replace(/,/g, ''))
+  if (!Number.isNaN(na) && !Number.isNaN(nb) && as !== '' && bs !== '') return na - nb
+  return as.localeCompare(bs, 'zh-CN')
+}
+
+function parseYmdToSortNumber(text) {
+  const m = String(text).trim().replace(/-/g, '/').match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/)
+  if (!m) return null
+  const y = Number(m[1])
+  const mo = Number(m[2])
+  const d = Number(m[3])
+  if (!Number.isFinite(y) || !Number.isFinite(mo) || !Number.isFinite(d)) return null
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null
+  return y * 10000 + mo * 100 + d
+}
+
+function resetHeaderFiltersAndSort(tabName) {
+  if (tabName === 'detail') {
+    Object.keys(detailHeaderFilterAllowed).forEach(key => delete detailHeaderFilterAllowed[key])
+    detailSort.prop = 'actualSuzhouDate'
+    detailSort.order = 'desc'
+    return
+  }
+  Object.keys(todoHeaderFilterAllowed).forEach(key => delete todoHeaderFilterAllowed[key])
+  todoSort.prop = 'actualSuzhouDate'
+  todoSort.order = 'desc'
+}
+
+async function refreshOutThManagePermission() {
+  if (!authenticated.value) {
+    canCreateMaterial.value = false
+    canManageOutTh.value = false
+    canDeleteOutTh.value = false
+    canSplitMergeForm.value = false
+    isViewer.value = false
+    isPmc.value = false
+    canGrantRoles.value = false
+    if (activeTab.value === 'todo') activeTab.value = 'form'
+    return
+  }
+  try {
+    const res = await getOutThPageAdminMe()
+    const data = res?.data || {}
+    canCreateMaterial.value = !!data.canCreateMaterial
+    canManageOutTh.value = !!data.canManage
+    canDeleteOutTh.value = !!data.canDelete
+    canSplitMergeForm.value = !!data.canSplitMerge
+    isViewer.value = !!data.isViewer
+    isPmc.value = !!data.isPmc
+    canGrantRoles.value = !!data.canGrantRoles
+    if (!canAccessTodo.value && activeTab.value === 'todo') {
+      activeTab.value = 'form'
+    }
+  } catch {
+    canCreateMaterial.value = !!authIsManager.value
+    canManageOutTh.value = !!authIsManager.value
+    canDeleteOutTh.value = false
+    canSplitMergeForm.value = !!authIsManager.value
+    isViewer.value = false
+    isPmc.value = false
+    canGrantRoles.value = !!authIsManager.value
+    if (!canAccessTodo.value && activeTab.value === 'todo') activeTab.value = 'form'
+  }
+}
+
+function onAuthReady() {
+  refreshOutThManagePermission()
+  loadAvailableMonths()
+  loadStatusBoardStats()
+  queryData()
+}
+
+/** 表单编辑：PMC / 物料管理员 / 超管可改，查看不可；结案不可改 */
+function canOperateForm(row) {
+  if (!row) return false
+  if (normalizeOutThStatus(row.status) === '结案') return false
+  return !isViewer.value && (canCreateMaterial.value || canManageOutTh.value)
+}
+
+/** 仅 PMC 可删，且仅「待办」状态单据 */
+function canDeleteForm(row) {
+  if (!canDeleteOutTh.value || !row) return false
+  return normalizeOutThStatus(row?.status) === '待办'
+}
+
+/** 仅 PMC 可删无表单物料 */
+function canDeleteDetailRow(row) {
+  if (!canDeleteOutTh.value || !row) return false
+  if (isDetailFormClosed(row)) return false
+  return !isDetailBoundToForm(row)
+}
+
+/** 结案不可拆；仅物料管理员 / 超级管理员可拆（须多明细） */
+function canSplitForm(row) {
+  if (!row) return false
+  return canSplitMergeForm.value && normalizeOutThStatus(row.status) !== '结案'
+}
+
+const canMergeSelectedForms = computed(() => {
+  if (!canSplitMergeForm.value) return false
+  const rows = selectedFormRows.value.filter(r => r?.id)
+  if (rows.length < 2) return false
+  const statuses = rows.map(r => normalizeOutThStatus(r.status))
+  if (statuses.some(s => s === '结案')) return false
+  return new Set(statuses).size === 1
+})
+
+const mergeDisabledHint = computed(() => {
+  if (!canSplitMergeForm.value) return '无合单权限'
+  const rows = selectedFormRows.value.filter(r => r?.id)
+  if (rows.length < 2) return '请先勾选至少 2 张单据再合单'
+  const statuses = rows.map(r => normalizeOutThStatus(r.status))
+  if (statuses.some(s => s === '结案')) return '结案单据不可合单'
+  if (new Set(statuses).size !== 1) {
+    return `合单要求各单状态一致（当前含：${[...new Set(statuses)].join('、')}）`
+  }
+  return ''
+})
+
+const canSplitSelectedForm = computed(() => {
+  const rows = selectedFormRows.value.filter(r => r?.id)
+  if (rows.length !== 1) return false
+  const row = rows[0]
+  return canSplitForm(row) && Number(row.lineCount || 0) > 1
+})
+
+const splitDisabledHint = computed(() => {
+  if (!canSplitMergeForm.value) return '无拆单权限'
+  const n = selectedFormRows.value.filter(r => r?.id).length
+  if (n === 0) return '请勾选 1 张单据再拆单'
+  if (n > 1) return '拆单一次只能选 1 张单据'
+  const row = selectedFormRows.value[0]
+  if (normalizeOutThStatus(row?.status) === '结案') return '结案单据不可拆单'
+  if (Number(row?.lineCount || 0) <= 1) return '该单只有 1 条明细，无法拆单'
+  return ''
+})
+
+function formStatusHint(status) {
+  const key = normalizeOutThStatus(status)
+  return FORM_STATUS_HINT[key] || ''
+}
+
+const formCreateMode = ref(false)
+
+const selectedUnboundDetails = computed(() =>
+  selectedDetailRows.value.filter(r => r && (r.hasForm === false || r.formBound === '无表单') && r.id)
+)
+const selectedUnboundDetailCount = computed(() => selectedUnboundDetails.value.length)
+const canConfirmCreateFormFromList = computed(() => selectedUnboundDetailCount.value >= 1)
+
+function isDetailRowSelectable(row) {
+  if (!row?.id) return false
+  // 建单模式只允许勾选无表单；平时可选有表单行（便于扩展录入等）
+  if (formCreateMode.value) {
+    return row.hasForm === false || row.formBound === '无表单'
+  }
+  return true
+}
+
+function onFormSelectionChange(rows) {
+  selectedFormRows.value = Array.isArray(rows) ? rows : []
+}
+
+function onFormRowClick(row, column) {
+  if (!row || column?.label === '操作' || column?.type === 'selection') return
+  formNoKeyword.value = String(row.formNo || '').trim()
+  if (!formNoKeyword.value) return
+  setViewTab(activeTab.value === 'formClosed' ? 'detailClosed' : 'detail')
+}
+
+function onFormActionCommand(cmd, row) {
+  if (isClosedLedgerView.value) return
+  if (cmd === 'edit') openFormEditor(row, 'edit')
+  else if (cmd === 'handle') openFormStatusChangeDialog(row)
+  else if (cmd === 'pushTodo') pushFormToTodo(row)
+  else if (cmd === 'removeTodo') removeFormFromTodo(row)
+  else if (cmd === 'split') openSplitFormDialog(row)
+  else if (cmd === 'delete') deleteFormRow(row)
+}
+
+function onFormEditorClosed() {
+  formEditorInitial.value = null
+  formEditorMode.value = 'create'
+}
+
+async function openAddFormDialog() {
+  if (!canCreateFormFromMaterials.value) {
+    ElMessage.error('仅 PMC、物料管理员或超级管理员可从物料建单')
+    return
+  }
+  formCreateMode.value = true
+  Object.keys(slicerSelections).forEach(key => { slicerSelections[key] = new Set() })
+  slicerSelections.formBound = new Set(['无表单'])
+  selectedDetailRows.value = []
+  setViewTab('detail')
+  await queryData()
+  ElMessage.info('已切换到物料列表并筛选「无表单」：勾选后点「确认建单」')
+}
+
+function cancelFormCreateMode() {
+  formCreateMode.value = false
+  if (slicerSelections.formBound) slicerSelections.formBound = new Set()
+}
+
+async function confirmCreateFormFromList() {
+  if (createFormSaving.value) return
+  const rows = selectedUnboundDetails.value
+  if (!rows.length) {
+    ElMessage.error('请先勾选至少一条「无表单」物料')
+    return
+  }
+  const missingDate = rows.find(r => !String(r.actualSuzhouDate || '').trim())
+  if (missingDate) {
+    ElMessage.error(`料号 ${missingDate.model || missingDate.id} 缺少出苏州日期，请先编辑物料补全`)
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `将用勾选的 ${rows.length} 条物料创建新单。\n出苏州日期取自首条：${rows[0].actualSuzhouDate}\n（生成新单号 YYMMDD+三位）`,
+      '确认建单',
+      { type: 'info', confirmButtonText: '确认建单', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  if (createFormSaving.value) return
+  const [startMonth] = monthRange.value || []
+  createFormSaving.value = true
+  try {
+    const res = await createOutThFormFromDetails({
+      detailIds: rows.map(r => r.id),
+      header: {
+        actualSuzhouDate: String(rows[0].actualSuzhouDate || '').trim(),
+        arriveThailandDate: '',
+        remark: ''
+      }
+    }, startMonth)
+    formCreateMode.value = false
+    slicerSelections.formBound = new Set()
+    await queryData()
+    setViewTab('form')
+    const formId = res?.data?.id
+    if (formId) await openFormDrawer({ id: formId, formNo: res?.data?.formNo })
+    ElMessage.success('已创建单据')
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '创建单据失败'))
+  } finally {
+    createFormSaving.value = false
+  }
+}
+
+async function openSplitForSelectedForm() {
+  if (formSplitSaving.value || loading.value) return
+  if (!canSplitSelectedForm.value) {
+    ElMessage.error(splitDisabledHint.value || '当前不可拆单')
+    return
+  }
+  await openSplitFormDialog(selectedFormRows.value[0])
+}
+
+function openFormFromLedgerRow(row) {
+  const formId = row?.formId
+  if (!formId) {
+    ElMessage.error('该行尚未挂表单')
+    return
+  }
+  detailDrawerVisible.value = false
+  openFormDrawer({ id: formId, formNo: row.formNo })
+}
+
+async function openFormEditor(row, mode = 'edit') {
+  if (!row?.id) return
+  if (mode === 'edit' && normalizeOutThStatus(row.status) === '结案') {
+    ElMessage.error('已完结单据不可编辑')
+    return
+  }
+  if (mode === 'edit' && !canOperateForm(row)) {
+    ElMessage.error('当前账号无表单编辑权限')
+    return
+  }
+  loading.value = true
+  try {
+    await refreshCustomsModelKeySet()
+    const res = await getOutThForm(row.id)
+    const data = res?.data || {}
+    const lines = Array.isArray(data.lines) ? data.lines : []
+    if (!lines.length) {
+      ElMessage.error('该单据暂无明细')
+      return
+    }
+    // 表格模式编辑（同新增物料填写规则）：无单头、不可增行
+    fillIsSingleRowEdit.value = false
+    fillIsSingleRowCreate.value = false
+    fillDialogMode.value = 'formEdit'
+    fillFormEditMeta.value = {
+      id: data.id,
+      formNo: data.formNo || '',
+      status: normalizeOutThStatus(data.status),
+      actualSuzhouDate: displayOutThDate(data.actualSuzhouDate) || String(data.actualSuzhouDate || '').trim(),
+      arriveThailandDate: displayOutThDate(data.arriveThailandDate) || String(data.arriveThailandDate || '').trim(),
+      remark: String(data.remark || '').trim()
+    }
+    const fillList = lines.map(line => {
+      const next = createEmptyFillRow()
+      Object.keys(next).forEach(key => {
+        if (line[key] != null && String(line[key]).trim() !== '') {
+          next[key] = isOutThDateColumn(key) ? (displayOutThDate(line[key]) || line[key]) : line[key]
+        }
+      })
+      if (!String(next.urgencyLevel || '').trim()) next.urgencyLevel = '一般'
+      syncFillRowCustomsInfo(next)
+      next._lineId = line.id
+      next._legacyDetailId = line.legacyDetailId
+      return next
+    })
+    initFillEditor(fillList)
+    fillPageNum.value = 1
+    fillDialogVisible.value = true
+    formDrawerVisible.value = false
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '加载单据失败'))
+  } finally {
+    loading.value = false
+  }
+}
+
+async function openFormDrawer(row) {
+  if (!row?.id) return
+  formDrawerVisible.value = true
+  formDrawerLogs.value = []
+  formDrawerNoTrace.value = null
+  formDrawerLogsLoading.value = true
+  formDrawerNoTraceLoading.value = true
+  try {
+    const [formRes, logsRes, traceRes] = await Promise.all([
+      getOutThForm(row.id),
+      getOutThFormStatusLogs(row.id),
+      getOutThFormNoTrace(row.id)
+    ])
+    formDrawerForm.value = formRes?.data || { ...row }
+    formDrawerLogs.value = Array.isArray(logsRes?.data) ? logsRes.data : []
+    formDrawerNoTrace.value = traceRes?.data || null
+  } catch (error) {
+    formDrawerForm.value = { ...row }
+    formDrawerLogs.value = []
+    formDrawerNoTrace.value = null
+    ElMessage.error(formatApiError(error, '加载单据详情失败'))
+  } finally {
+    formDrawerLogsLoading.value = false
+    formDrawerNoTraceLoading.value = false
+  }
+}
+
+async function onFormEditorSave(payload) {
+  if (formEditorSaving.value) return
+  const [startMonth] = monthRange.value || []
+  formEditorSaving.value = true
+  try {
+    if (formEditorMode.value === 'edit' && payload.id) {
+      await updateOutThForm(payload.id, payload, startMonth)
+      ElMessage.success('单据已保存')
+    } else {
+      ElMessage.error('请使用「从物料建单」勾选物料创建单据')
+      return
+    }
+    formEditorVisible.value = false
+    await queryData()
+    if (formDrawerVisible.value && payload.id) {
+      await openFormDrawer({ id: payload.id })
+    }
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '保存单据失败'))
+  } finally {
+    formEditorSaving.value = false
+  }
+}
+
+function onFormEditorChangeStatus() {
+  const form = formEditorInitial.value
+  if (!form?.id) {
+    ElMessage.error('请先保存单据后再更改状态')
+    return
+  }
+  openFormStatusChangeDialog({
+    ...form,
+    actualSuzhouDate: form.actualSuzhouDate,
+    arriveThailandDate: form.arriveThailandDate,
+    status: form.status
+  })
+}
+
+async function deleteFormRow(row) {
+  if (!canDeleteForm(row)) {
+    if (!canDeleteOutTh.value) {
+      ElMessage.error('仅 PMC 可删除单据')
+      return
+    }
+    ElMessage.error('仅流程状态为「待办」的单据可删除；已外发/结案请走状态流转')
+    return
+  }
+  deleteFormTarget.value = row
+  deleteFormAlsoMaterials.value = false
+  deleteFormDialogVisible.value = true
+}
+
+async function confirmDeleteForm() {
+  if (deleteFormSaving.value) return
+  const row = deleteFormTarget.value
+  if (!row?.id) return
+  const also = !!deleteFormAlsoMaterials.value
+  deleteFormSaving.value = true
+  try {
+    await deleteOutThForm(row.id, { deleteMaterials: also })
+    deleteFormDialogVisible.value = false
+    deleteFormTarget.value = null
+    if (formDrawerVisible.value && formDrawerForm.value?.id === row.id) {
+      formDrawerVisible.value = false
+    }
+    ElMessage.success(also ? '已删除单据及关联物料' : '已删除单据，物料已解绑为无表单')
+    try {
+      await queryData()
+    } catch (refreshError) {
+      ElMessage.error(formatApiError(refreshError, '单据已删除，但列表刷新失败，请手动点查询'))
+    }
+  } catch (error) {
+    const msg = formatApiError(error, '删除失败')
+    // 列表可能是旧缓存：单据其实已删，关弹窗并刷新
+    if (/不存在|已删除/.test(msg)) {
+      deleteFormDialogVisible.value = false
+      deleteFormTarget.value = null
+      ElMessage.error(msg)
+      try { await queryData() } catch (_) { /* ignore */ }
+      return
+    }
+    ElMessage.error(msg)
+  } finally {
+    deleteFormSaving.value = false
+  }
+}
+
+async function pushFormToTodo(row) {
+  if (!canAccessTodo.value || !row?.id || todoActionSaving.value) return
+  todoActionSaving.value = true
+  try {
+    await pushOutThFormsToTodo([row.id])
+    await queryData()
+    ElMessage.success('已加入重点待办')
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '加入重点待办失败'))
+  } finally {
+    todoActionSaving.value = false
+  }
+}
+
+async function pushSelectedFormsToTodo() {
+  if (todoActionSaving.value) return
+  const ids = selectedFormRows.value.map(r => r.id).filter(Boolean)
+  if (!ids.length) return
+  todoActionSaving.value = true
+  try {
+    await pushOutThFormsToTodo(ids)
+    await queryData()
+    ElMessage.success('已加入重点待办')
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '加入重点待办失败'))
+  } finally {
+    todoActionSaving.value = false
+  }
+}
+
+async function removeFormFromTodo(row) {
+  if (!canAccessTodo.value || !row?.id || todoActionSaving.value) return
+  todoActionSaving.value = true
+  try {
+    await removeOutThFormsFromTodo([row.id])
+    await queryData()
+    ElMessage.success('已取消重点待办')
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '取消重点待办失败'))
+  } finally {
+    todoActionSaving.value = false
+  }
+}
+
+async function removeSelectedFormsFromTodo() {
+  if (todoActionSaving.value) return
+  const ids = selectedFormRows.value.filter(r => r.inTodo).map(r => r.id).filter(Boolean)
+  if (!ids.length) return
+  todoActionSaving.value = true
+  try {
+    await removeOutThFormsFromTodo(ids)
+    await queryData()
+    ElMessage.success('已取消重点待办')
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '取消重点待办失败'))
+  } finally {
+    todoActionSaving.value = false
+  }
+}
+
+function onFormStatusClick(row) {
+  if (!canManageOutTh.value) return
+  if (isClosedLedgerView.value) return
+  if (normalizeOutThStatus(row?.status) === '结案') return
+  openFormStatusChangeDialog(row)
+}
+
+function getStatusStepOptions(status) {
+  const current = normalizeOutThStatus(status)
+  return OUT_TH_STATUS_OPTIONS.map(v => ({
+    value: v,
+    label: v,
+    disabled: v === current || !isValidStatusStep(current, v)
+  }))
+}
+
+function onFormStatusPick(row, toStatus) {
+  if (!canManageOutTh.value || !toStatus) return
+  openFormStatusChangeDialog(row, toStatus)
+}
+
+async function onDetailStatusPick(row, toStatus) {
+  if (!canManageOutTh.value || !toStatus) return
+  if (row?.formId) {
+    loading.value = true
+    try {
+      const res = await getOutThForm(row.formId)
+      const form = res?.data || {}
+      openFormStatusChangeDialog({
+        ...form,
+        id: row.formId,
+        formNo: row.formNo || form.formNo,
+        status: row.status,
+        arriveThailandDate: row.arriveThailandDate || form.arriveThailandDate
+      }, toStatus)
+    } catch (error) {
+      ElMessage.error(formatApiError(error, '加载表单状态失败'))
+    } finally {
+      loading.value = false
+    }
+    return
+  }
+  openStatusChangeDialog(row, 'detail', toStatus)
+}
+
+/** 表单列表：紧急程度下拉直改，不弹确认框 */
+async function onFormUrgencyPick(row, level) {
+  if (!canEditUrgency(row) || !row?.id || loading.value) return
+  const next = normalizeUrgencyLevel(level) || '一般'
+  const cur = normalizeUrgencyLevel(row.urgencyLevel) || '一般'
+  if (next === cur) return
+  const [startMonth] = monthRange.value || []
+  loading.value = true
+  try {
+    const res = await getOutThForm(row.id)
+    const form = res?.data || res
+    if (!form?.id) throw new Error('单据不存在')
+    const lines = Array.isArray(form.lines) ? form.lines : []
+    if (!lines.length) {
+      ElMessage.error('单据无明细，无法修改紧急程度')
+      return
+    }
+    await updateOutThForm(row.id, {
+      actualSuzhouDate: form.actualSuzhouDate || '',
+      arriveThailandDate: form.arriveThailandDate || '',
+      remark: form.remark || '',
+      lines: lines.map(line => ({ ...line, urgencyLevel: next }))
+    }, startMonth)
+    row.urgencyLevel = next
+    ElMessage.success(`紧急程度已改为「${next}」`)
+    await queryData()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '修改紧急程度失败'))
+  } finally {
+    loading.value = false
+  }
+}
+
+function pickLatestArriveThailandDate(lines, fallback = '') {
+  const list = Array.isArray(lines) ? lines : []
+  const values = list
+    .map(line => displayOutThDate(line?.arriveThailandDate) || '')
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b))
+  return values[values.length - 1] || displayOutThDate(fallback) || ''
+}
+
+function openFormStatusChangeDialog(row, presetToStatus = '') {
+  if (!row?.id) return
+  statusChangeForm.tabName = 'form'
+  statusChangeForm.recordId = row.id
+  statusChangeForm.fromStatus = normalizeOutThStatus(row.status)
+  statusChangeForm.toStatus = String(presetToStatus || '').trim() || getNextStatus(statusChangeForm.fromStatus) || getPrevStatus(statusChangeForm.fromStatus) || ''
+  statusChangeForm.arriveThailandDate = pickLatestArriveThailandDate(row.lines, row.arriveThailandDate)
+  statusChangeForm.customsSummary = row.customsSummary || summarizeFormCustoms(row.lines) || '全无'
+  statusChangeForm.customsInfo = '无'
+  statusChangeForm.extendedEntryOk = true
+  statusChangeForm.formIdForExtended = row.id
+  statusChangeVisible.value = true
+  refreshStatusChangeExtendedReady(row.id)
+}
+
+async function refreshStatusChangeExtendedReady(formId) {
+  if (formId == null || formId === '') {
+    statusChangeForm.extendedEntryOk = false
+    return
+  }
+  try {
+    const res = await getOutThForm(formId)
+    const data = res?.data || {}
+    const lines = Array.isArray(data.lines) ? data.lines : []
+    statusChangeForm.arriveThailandDate = pickLatestArriveThailandDate(lines, data.arriveThailandDate)
+    if (data.customsSummary) {
+      statusChangeForm.customsSummary = data.customsSummary
+    } else if (lines.length) {
+      statusChangeForm.customsSummary = summarizeFormCustoms(lines)
+    }
+    statusChangeForm.extendedEntryOk = isFormExtendedEntryReady(lines)
+  } catch {
+    statusChangeForm.extendedEntryOk = false
+  }
+}
+
+function isFormExtendedEntryReady(lines) {
+  const list = Array.isArray(lines) ? lines : []
+  if (!list.length) return false
+  return list.every(line => String(line?.waybillNo || '').trim() !== '')
+}
+
+/** 批量改状态：所选行状态必须一致（与合单规则相同） */
+function getBatchStatusUniform(rows) {
+  const list = (Array.isArray(rows) ? rows : []).filter(r => r?.id != null && r.id !== '')
+  if (!list.length) {
+    return { ok: false, message: '请先勾选要修改状态的记录', statuses: [], fromStatus: '' }
+  }
+  const statuses = list.map(r => normalizeOutThStatus(r.status))
+  const uniq = [...new Set(statuses)]
+  if (uniq.length !== 1) {
+    return {
+      ok: false,
+      message: `批量改状态要求所选单据状态一致（当前含：${uniq.join('、')}）`,
+      statuses: uniq,
+      fromStatus: ''
+    }
+  }
+  return { ok: true, message: '', statuses: uniq, fromStatus: uniq[0] }
+}
+
+function openBatchFormStatusDialog() {
+  if (!canManageOutTh.value) {
+    ElMessage.error('无更改状态权限')
+    return
+  }
+  const rows = selectedFormRows.value.filter(r => r?.id)
+  const check = getBatchStatusUniform(rows)
+  if (!check.ok) {
+    ElMessage.error(check.message || '请先勾选单据')
+    return
+  }
+  batchStatusForm.tabName = 'form'
+  batchStatusForm.recordIds = rows.map(r => r.id)
+  batchStatusForm.direction = 'next'
+  batchStatusForm.arriveThailandDate = ''
+  batchStatusForm.fromStatus = check.fromStatus
+  batchStatusVisible.value = true
+}
+
+async function openMergeFormsDialog() {
+  if (formMergeSaving.value || loading.value) return
+  if (!canMergeSelectedForms.value) {
+    ElMessage.error(mergeDisabledHint.value || '当前不可合单')
+    return
+  }
+  const rows = selectedFormRows.value.filter(r => r?.id)
+  formMergeForms.value = rows.map(r => ({
+    ...r,
+    status: normalizeOutThStatus(r.status),
+    lineCount: Number(r.lineCount) || 0
+  }))
+  formMergeVisible.value = true
+}
+
+async function onFormMergeConfirm({ formIds, reason }) {
+  if (formMergeSaving.value) return
+  formMergeSaving.value = true
+  try {
+    await mergeOutThForms({ formIds, reason: reason || '' })
+    formMergeVisible.value = false
+    await queryData()
+    ElMessage.success('合单成功')
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '合单失败'))
+  } finally {
+    formMergeSaving.value = false
+  }
+}
+
+async function openSplitFormDialog(row) {
+  if (!canSplitMergeForm.value) {
+    ElMessage.error('无拆单权限')
+    return
+  }
+  if (!row?.id) return
+  if (normalizeOutThStatus(row.status) === '结案') {
+    ElMessage.error('结案单据不可拆单')
+    return
+  }
+  try {
+    const res = await getOutThForm(row.id)
+    const data = res?.data || row
+    if (normalizeOutThStatus(data.status) === '结案') {
+      ElMessage.error('结案单据不可拆单')
+      return
+    }
+    const lines = Array.isArray(data.lines) ? data.lines : []
+    if (lines.length <= 1) {
+      ElMessage.error('仅一条明细时无法拆单')
+      return
+    }
+    formSplitForm.value = data
+    formSplitVisible.value = true
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '加载明细失败'))
+  }
+}
+
+async function onFormSplitConfirm({ formId, lineIds, mode, reason }) {
+  if (formSplitSaving.value) return
+  formSplitSaving.value = true
+  try {
+    const res = await splitOutThForm(formId, { lineIds, mode: mode || 'group', reason: reason || '拆单' })
+    formSplitVisible.value = false
+    await queryData()
+    const data = res?.data || {}
+    const targetIds = Array.isArray(data.targetFormIds) ? data.targetFormIds : []
+    if (formDrawerVisible.value) {
+      if (data.sourceDeleted) {
+        formDrawerVisible.value = false
+      } else if (formId) {
+        await openFormDrawer({ id: formId })
+      }
+    }
+    const n = targetIds.length || 1
+    ElMessage.success(n > 1 ? `拆单成功，已生成 ${n} 张新单` : '拆单成功')
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '拆单失败'))
+  } finally {
+    formSplitSaving.value = false
+  }
+}
+
+function onAuthLogout() {
+  detailRows.value = []
+  monthsWithData.value = new Set()
+  statusBoardStatsCache.value = {
+    form: emptyStatusBoardCounts(),
+    todoMarked: 0
+  }
+  canCreateMaterial.value = false
+  canManageOutTh.value = false
+  canDeleteOutTh.value = false
+  canSplitMergeForm.value = false
+  isViewer.value = false
+  isPmc.value = false
+  canGrantRoles.value = false
+  pageAdminRows.value = []
+  formRows.value = []
+  activeTab.value = 'form'
+}
+
+async function queryData() {
+  if (!authenticated.value) return
+  const [startMonth, endMonth] = monthRange.value || []
+  loading.value = true
+  try {
+    const [formsRes, ledgerRes] = await Promise.all([
+      getOutThForms({ startMonth, endMonth }),
+      getOutThLedgerReadonly({ startMonth, endMonth })
+    ])
+    const formsData = formsRes?.data || {}
+    formRows.value = Array.isArray(formsData.formList) ? formsData.formList.map(r => ({
+      ...r,
+      status: normalizeOutThStatus(r.status),
+      inTodo: !!r.inTodo,
+      lastStatusAt: formatOutThDateTime(r.lastStatusAt) || '',
+      createdAt: formatOutThDateTime(r.createdAt) || '',
+      updatedAt: formatOutThDateTime(r.updatedAt) || '',
+      lineCount: Number(r.lineCount) || (Array.isArray(r.lines) ? r.lines.length : 0),
+      customsSummary: r.customsSummary || summarizeFormCustoms(r.lines)
+    })) : []
+    const data = ledgerRes?.data || {}
+    detailRows.value = Array.isArray(data.detailList) ? data.detailList.map(r => {
+      const row = { ...r }
+      row.status = normalizeOutThStatus(row.status)
+      row.inTodo = !!row.inTodo
+      row.hasForm = row.hasForm !== false && !!(row.formId || row.formNo)
+      row.formBound = row.hasForm ? '有表单' : '无表单'
+      row.formNo = row.formNo || ''
+      if (row.customsInfo) row.customsInfo = OUT_TH_CUSTOMS_OPTIONS.includes(row.customsInfo) ? row.customsInfo : row.customsInfo
+      normalizeOutThRowDates(row, { silent: true })
+      return row
+    }) : []
+    if (!canAccessTodo.value && activeTab.value === 'todo') {
+      activeTab.value = 'form'
+    }
+    selectedDetailRows.value = []
+    selectedFormRows.value = []
+    rebuildSlicers()
+    if (isPmc.value) {
+      const mine = String(authUsername.value || '').trim()
+      if (mine) {
+        formHeaderFilterAllowed.createdBy = new Set([mine])
+      }
+    }
+    loadAvailableMonths()
+    loadStatusBoardStats()
+    refreshCustomsModelKeySet()
+  } catch (error) {
+    if (error?.response?.status === 401 || (error?.message && error.message.includes('登录'))) {
+      clearAuth()
+      authenticated.value = false
+      authUsername.value = ''
+      authIsManager.value = false
+    }
+    ElMessage.error(formatApiError(error, '查询失败'))
+  } finally {
+    loading.value = false
+    nextTick(() => {
+      observeOutThTableWraps()
+      updateOutThTableLayout()
+    })
+  }
+}
+
+function onFillDialogBeforeClose(done) {
+  if (fillDialogSaving.value && !fillDialogForceClose.value) return
+  fillDialogForceClose.value = false
+  done()
+}
+
+function onFillDialogClosed() {
+  fillDialogForceClose.value = false
+  fillIsSingleRowEdit.value = false
+  fillIsSingleRowCreate.value = false
+  fillDialogMode.value = 'create'
+  fillFormEditMeta.value = null
+  resetFillHistory()
+}
+
+function resetFillHistory() {
+  fillUndoStack.value = []
+  fillEditHistorySaved = false
+  fillEditStartValue = null
+}
+
+function snapshotFillRows() {
+  return JSON.parse(JSON.stringify(fillRows.value))
+}
+
+function saveFillHistory() {
+  fillUndoStack.value.push(snapshotFillRows())
+  if (fillUndoStack.value.length > FILL_HISTORY_MAX) fillUndoStack.value.shift()
+}
+
+function restoreFillSnapshot(snapshot) {
+  fillRows.value = JSON.parse(JSON.stringify(snapshot))
+  if (!fillRows.value.length) fillRows.value.push(createEmptyFillRow())
+  const maxRow = fillRows.value.length - 1
+  const maxCol = Math.max(0, fillColumns.value.length - 1)
+  const rowIndex = Math.min(Math.max(0, fillSelectedCell.value.rowIndex), maxRow)
+  const colIndex = Math.min(Math.max(0, fillSelectedCell.value.colIndex), maxCol)
+  fillSelectedCell.value = { rowIndex, colIndex }
+  fillSelectionAnchor.value = { rowIndex, colIndex }
+  fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
+  fillEditHistorySaved = false
+  const targetPage = Math.floor(rowIndex / fillPageSize.value) + 1
+  if (targetPage !== fillPageNum.value) fillPageNum.value = targetPage
+}
+
+function undoFillChange() {
+  if (!fillUndoStack.value.length) {
+    ElMessage.error('暂无可撤销操作')
+    return
+  }
+  const prev = fillUndoStack.value.pop()
+  restoreFillSnapshot(prev)
+}
+
+function initFillEditor(rows) {
+  resetFillHistory()
+  fillRows.value = cloneFillRowsWithNormalizedDates(rows)
+  saveFillHistory()
+  fillSelectionAnchor.value = { rowIndex: 0, colIndex: 0 }
+}
+
+async function openAddRowDialog() {
+  if (!canCreateMaterial.value) {
+    ElMessage.error('仅 PMC 或超级管理员可新增物料')
+    return
+  }
+  await refreshCustomsModelKeySet()
+  fillIsSingleRowEdit.value = false
+  fillIsSingleRowCreate.value = true
+  fillDialogMode.value = 'create'
+  const empty = createEmptyFillRow()
+  syncFillRowCustomsInfo(empty)
+  initFillEditor([empty])
+  fillPageNum.value = 1
+  fillPageSize.value = 100
+  fillSelectedCell.value = { rowIndex: 0, colIndex: 0 }
+  fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
+  fillDialogVisible.value = true
+  nextTick(() => {
+    fillTableWrapper.value?.focus?.()
+  })
+}
+
+function openExtendedEntryDialog() {
+  if (!canManageOutTh.value) {
+    ElMessage.error('仅物料管理员或超级管理员可扩展录入')
+    return
+  }
+  openExtendedEntryWithRows([createEmptyFillRow()])
+}
+
+const extendedEntryHistoryVisible = ref(false)
+const extendedEntryHistoryLoading = ref(false)
+const extendedEntryHistoryKeyword = ref('')
+const extendedEntryHistoryRows = ref([])
+
+async function loadExtendedEntryHistory() {
+  if (extendedEntryHistoryLoading.value) return
+  extendedEntryHistoryLoading.value = true
+  try {
+    const res = await getOutThExtendedEntryHistory({
+      keyword: String(extendedEntryHistoryKeyword.value || '').trim() || undefined,
+      limit: 200
+    })
+    extendedEntryHistoryRows.value = Array.isArray(res?.data) ? res.data : []
+  } catch (error) {
+    extendedEntryHistoryRows.value = []
+    ElMessage.error(formatApiError(error, '加载录入历史失败'))
+  } finally {
+    extendedEntryHistoryLoading.value = false
+  }
+}
+
+function openExtendedEntryHistoryDialog() {
+  extendedEntryHistoryVisible.value = true
+}
+
+const extendedFormPickVisible = ref(false)
+const extendedFormPickIds = ref([])
+const extendedFormPickLoading = ref(false)
+const extendedFormPickKeyword = ref('')
+const extendedFormPickStatusFilter = ref([])
+const extendedFormPickTableRef = ref(null)
+const extendedFormPickSuppressSelection = ref(false)
+const extendedFormPickPage = reactive({ pageNum: 1, pageSize: 50 })
+
+/** 可选单据：当前月份、非结案 */
+const extendedFormPickSourceRows = computed(() => {
+  const rows = Array.isArray(formRows.value) ? formRows.value : []
+  return rows
+    .filter(r => r?.id && String(r.formNo || '').trim() && normalizeOutThStatus(r.status) !== '结案')
+    .map(r => ({
+      ...r,
+      status: normalizeOutThStatus(r.status),
+      formNo: String(r.formNo || '').trim()
+    }))
+    .sort((a, b) => String(b.formNo).localeCompare(String(a.formNo)))
+})
+
+const extendedFormPickFilteredRows = computed(() => {
+  const q = String(extendedFormPickKeyword.value || '').trim().toLowerCase()
+  const statuses = Array.isArray(extendedFormPickStatusFilter.value)
+    ? extendedFormPickStatusFilter.value.filter(Boolean)
+    : []
+  return extendedFormPickSourceRows.value.filter(row => {
+    if (statuses.length && !statuses.includes(normalizeOutThStatus(row.status))) return false
+    if (!q) return true
+    const hay = [
+      row.formNo,
+      row.status,
+      row.createdBy,
+      row.remark,
+      row.customsSummary,
+      row.urgencyLevel
+    ].map(v => String(v ?? '').toLowerCase()).join(' ')
+    return hay.includes(q)
+  })
+})
+
+const extendedFormPickPagedRows = computed(() => {
+  const start = (extendedFormPickPage.pageNum - 1) * extendedFormPickPage.pageSize
+  return extendedFormPickFilteredRows.value.slice(start, start + extendedFormPickPage.pageSize)
+})
+
+function resetExtendedFormPick() {
+  extendedFormPickIds.value = []
+  extendedFormPickLoading.value = false
+  extendedFormPickKeyword.value = ''
+  extendedFormPickStatusFilter.value = []
+  extendedFormPickPage.pageNum = 1
+  extendedFormPickSuppressSelection.value = false
+}
+
+function onExtendedFormPickFilterChange() {
+  extendedFormPickPage.pageNum = 1
+  nextTick(() => syncExtendedFormPickTableSelection())
+}
+
+function onExtendedFormPickPageSizeChange() {
+  extendedFormPickPage.pageNum = 1
+  nextTick(() => syncExtendedFormPickTableSelection())
+}
+
+function onExtendedFormPickSelectionChange(rows) {
+  if (extendedFormPickSuppressSelection.value) return
+  const pageIds = new Set(extendedFormPickPagedRows.value.map(r => r.id))
+  const kept = extendedFormPickIds.value.filter(id => !pageIds.has(id))
+  const selected = (Array.isArray(rows) ? rows : []).map(r => r.id).filter(Boolean)
+  extendedFormPickIds.value = [...kept, ...selected]
+}
+
+/** 单击行即勾选/取消勾选 */
+function onExtendedFormPickRowClick(row, column, event) {
+  if (!row?.id) return
+  if (column?.type === 'selection') return
+  if (event?.target?.closest?.('.el-checkbox') || event?.target?.closest?.('.el-table-column--selection')) return
+  const table = extendedFormPickTableRef.value
+  if (!table) return
+  const selected = extendedFormPickIds.value.includes(row.id)
+  table.toggleRowSelection(row, !selected)
+}
+
+function syncExtendedFormPickTableSelection() {
+  const table = extendedFormPickTableRef.value
+  if (!table) return
+  extendedFormPickSuppressSelection.value = true
+  const idSet = new Set(extendedFormPickIds.value)
+  extendedFormPickPagedRows.value.forEach(row => {
+    table.toggleRowSelection(row, idSet.has(row.id))
+  })
+  nextTick(() => {
+    extendedFormPickSuppressSelection.value = false
+  })
+}
+
+function selectAllExtendedFormPickPage() {
+  const table = extendedFormPickTableRef.value
+  if (!table) return
+  extendedFormPickPagedRows.value.forEach(row => table.toggleRowSelection(row, true))
+}
+
+function clearExtendedFormPickSelection() {
+  extendedFormPickIds.value = []
+  const table = extendedFormPickTableRef.value
+  if (!table) return
+  extendedFormPickSuppressSelection.value = true
+  table.clearSelection()
+  nextTick(() => {
+    extendedFormPickSuppressSelection.value = false
+  })
+}
+
+function onExtendedFormPickOpened() {
+  nextTick(() => syncExtendedFormPickTableSelection())
+}
+
+async function openExtendedFormPickDialog() {
+  extendedFormPickIds.value = []
+  extendedFormPickKeyword.value = ''
+  extendedFormPickStatusFilter.value = []
+  extendedFormPickPage.pageNum = 1
+  extendedFormPickVisible.value = true
+  if (!extendedFormPickSourceRows.value.length) {
+    extendedFormPickLoading.value = true
+    try {
+      await queryData()
+    } catch {
+      /* queryData 自己会提示 */
+    } finally {
+      extendedFormPickLoading.value = false
+    }
+  }
+  if (!extendedFormPickSourceRows.value.length) {
+    ElMessage.error('当前月份没有可载入的单据（不含结案），请先建单或调整月份')
+  }
+  nextTick(() => syncExtendedFormPickTableSelection())
+}
+
+function extendedFillRowKey(row) {
+  const lineId = row?._lineId ?? row?.id
+  if (lineId != null && String(lineId).trim() !== '') return `line:${lineId}`
+  const legacyId = row?._legacyDetailId ?? row?.legacyDetailId
+  if (legacyId != null && String(legacyId).trim() !== '') return `legacy:${legacyId}`
+  // 无主键时退化为单号+料号+数量+箱数，尽量区分同料号多行
+  return [
+    String(row?.formNo || '').trim(),
+    String(row?.model || '').trim(),
+    String(row?.quantityPc || row?.quantity || '').trim(),
+    String(row?.boxCount || '').trim(),
+    String(row?.poSample || '').trim()
+  ].join('||')
+}
+
+/** 把选中单号的明细写入当前扩展录入表 */
+function applyExtendedPickRows(rows) {
+  const list = Array.isArray(rows) ? rows : []
+  if (!list.length) return 0
+  saveFillHistory()
+  const existing = Array.isArray(fillRows.value) ? fillRows.value : []
+  const isBlankTable = !existing.length || existing.every(r => {
+    const k = extendedFillRowKey(r)
+    return k === '||||' || k === '||'
+  })
+  if (isBlankTable) {
+    fillRows.value = cloneFillRowsWithNormalizedDates(list)
+    saveFillHistory()
+    fillPageNum.value = 1
+    fillSelectedCell.value = { rowIndex: 0, colIndex: 0 }
+    fillSelectionAnchor.value = { rowIndex: 0, colIndex: 0 }
+    return list.length
+  }
+  const have = new Set(existing.map(extendedFillRowKey).filter(k => k && k !== '||||' && k !== '||'))
+  const toAdd = list.filter(r => {
+    const k = extendedFillRowKey(r)
+    return k && k !== '||||' && k !== '||' && !have.has(k)
+  })
+  if (!toAdd.length) return 0
+  fillRows.value = [...existing, ...cloneFillRowsWithNormalizedDates(toAdd)]
+  saveFillHistory()
+  return toAdd.length
+}
+
+async function confirmExtendedFormPick() {
+  if (extendedFormPickLoading.value) return
+  const ids = (extendedFormPickIds.value || []).filter(Boolean)
+  if (!ids.length) {
+    ElMessage.error('请先选择至少一个单号')
+    return
+  }
+  extendedFormPickLoading.value = true
+  try {
+    const all = []
+    let skippedClosed = 0
+    let skippedEmpty = 0
+    for (const id of ids) {
+      const res = await getOutThForm(id)
+      const data = res?.data || {}
+      if (normalizeOutThStatus(data.status) === '结案') {
+        skippedClosed++
+        continue
+      }
+      const lines = Array.isArray(data.lines) ? data.lines : []
+      if (!lines.length) {
+        skippedEmpty++
+        continue
+      }
+      for (const line of lines) {
+        const mapped = lineToExtendedFillRow(line, data)
+        if (hasExtendedRowIdentity(mapped)) all.push(mapped)
+      }
+    }
+    if (!all.length) {
+      const tips = []
+      if (skippedClosed) tips.push(`${skippedClosed} 张结案`)
+      if (skippedEmpty) tips.push(`${skippedEmpty} 张无明细`)
+      ElMessage.error(tips.length ? `所选单据无法载入（${tips.join('、')}）` : '所选单据没有可载入的明细行')
+      return
+    }
+    // 扩展录入已打开：载入到当前表；否则新开扩展录入
+    if (fillDialogVisible.value && fillDialogMode.value === 'extended') {
+      const added = applyExtendedPickRows(all)
+      extendedFormPickVisible.value = false
+      if (!added) {
+        ElMessage.info('所选明细均已在表中，未新增行')
+      } else {
+        const skipHint = (skippedClosed || skippedEmpty)
+          ? `；已跳过结案 ${skippedClosed}、无明细 ${skippedEmpty}`
+          : ''
+        ElMessage.success(`已载入 ${added} 行${skipHint}`)
+      }
+      nextTick(() => fillTableWrapper.value?.focus?.())
+      return
+    }
+    if (skippedClosed || skippedEmpty) {
+      ElMessage.info(`已跳过：结案 ${skippedClosed}、无明细 ${skippedEmpty}`)
+    }
+    extendedFormPickVisible.value = false
+    openExtendedEntryWithRows(all)
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '加载单据失败'))
+  } finally {
+    extendedFormPickLoading.value = false
+  }
+}
+
+/** 将表单明细/物料行映射为扩展录入表格行 */
+function lineToExtendedFillRow(line, formHeader = {}) {
+  const row = createEmptyFillRow()
+  const src = { ...formHeader, ...line }
+  EXTENDED_ENTRY_COLUMNS.forEach(col => {
+    const p = col.prop
+    if (src[p] != null && String(src[p]).trim() !== '') {
+      row[p] = displayOutThDate(src[p]) || src[p]
+    }
+  })
+  row.formNo = String(src.formNo || formHeader.formNo || line?.formNo || '').trim()
+  row.model = String(src.model || line?.model || '').trim()
+  // 明细行主键：同单号下可有多行相同料号，保存必须按行 id 定位
+  const lineId = line?.id ?? line?._lineId ?? src.id ?? src._lineId
+  if (lineId != null && lineId !== '') row._lineId = Number(lineId) || lineId
+  const legacyId = line?.legacyDetailId ?? line?._legacyDetailId ?? src.legacyDetailId
+  if (legacyId != null && legacyId !== '') row._legacyDetailId = Number(legacyId) || legacyId
+  if (line?.lineNo != null) row._lineNo = line.lineNo
+  if (!row.actualSuzhouDate) {
+    row.actualSuzhouDate = displayOutThDate(line?.actualSuzhouDate) || ''
+  }
+  if (!row.arriveThailandDate) {
+    row.arriveThailandDate = displayOutThDate(line?.arriveThailandDate) || ''
+  }
+  return row
+}
+
+function hasExtendedRowIdentity(row) {
+  return !!String(row?.formNo || '').trim() && !!String(row?.model || '').trim()
+}
+
+function openExtendedEntryWithRows(rows) {
+  fillIsSingleRowEdit.value = false
+  fillIsSingleRowCreate.value = false
+  fillDialogMode.value = 'extended'
+  const source = Array.isArray(rows) ? rows.filter(hasExtendedRowIdentity) : []
+  const list = source.length ? source : [createEmptyFillRow()]
+  initFillEditor(list)
+  fillPageNum.value = 1
+  fillPageSize.value = 100
+  fillSelectedCell.value = { rowIndex: 0, colIndex: 0 }
+  fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
+  fillDialogVisible.value = true
+  nextTick(() => {
+    fillTableWrapper.value?.focus?.()
+  })
+}
+
+function isMissingWaybillStatusError(msg) {
+  const text = String(msg || '')
+  return /尚未完成扩展录入|须填写运单号/.test(text)
+}
+
+/** 按表单 id 载入明细并打开扩展录入 */
+async function openExtendedEntryByFormId(formId) {
+  if (formId == null || formId === '') {
+    ElMessage.error('缺少单据信息，无法打开扩展录入')
+    return
+  }
+  loading.value = true
+  try {
+    const res = await getOutThForm(formId)
+    const data = res?.data || {}
+    const lines = Array.isArray(data.lines) ? data.lines : []
+    if (!lines.length) {
+      ElMessage.error(`单号 ${data.formNo || formId} 无明细`)
+      return
+    }
+    openExtendedEntryWithRows(lines.map(line => lineToExtendedFillRow(line, data)).filter(hasExtendedRowIdentity))
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '打开扩展录入失败'))
+  } finally {
+    loading.value = false
+  }
+}
+
+/** 缺运单号导致无法改已外发时，引导去扩展录入 */
+async function offerOpenExtendedEntry(formId) {
+  statusChangeVisible.value = false
+  batchStatusVisible.value = false
+  statusChangeSaving.value = false
+  batchStatusSaving.value = false
+  try {
+    await ElMessageBox.confirm(
+      '改为已外发前，须先完成<strong style="color:#c45656">扩展录入（填写运单号）</strong>。是否现在去填写？',
+      '无法改为已外发',
+      {
+        type: 'error',
+        dangerouslyUseHTMLString: true,
+        confirmButtonText: '去扩展录入',
+        cancelButtonText: '关闭',
+        distinguishCancelAndClose: true
+      }
+    )
+  } catch {
+    return false
+  }
+  await openExtendedEntryByFormId(formId)
+  return true
+}
+
+const batchExtendedEntryCount = computed(() => {
+  if (activeTab.value === 'form') {
+    return selectedFormRows.value.filter(r => r?.id).length
+  }
+  if (activeTab.value === 'detail') {
+    return selectedDetailRows.value.filter(r =>
+      String(r?.formNo || '').trim() && String(r?.model || '').trim()
+    ).length
+  }
+  return 0
+})
+
+const canBatchExtendedEntry = computed(() => canManageOutTh.value && batchExtendedEntryCount.value > 0)
+
+/** 勾选单据/物料后批量打开扩展录入表格 */
+async function openBatchExtendedEntry() {
+  if (activeTab.value === 'detail') {
+    const src = selectedDetailRows.value.filter(r =>
+      String(r?.formNo || '').trim() && String(r?.model || '').trim()
+    )
+    if (!src.length) {
+      ElMessage.error('请勾选已有单号的物料行，再批量扩展录入')
+      return
+    }
+    openExtendedEntryWithRows(src.map(r => lineToExtendedFillRow(r, r)).filter(hasExtendedRowIdentity))
+    return
+  }
+  const forms = selectedFormRows.value.filter(r => r?.id)
+  if (!forms.length) {
+    ElMessage.error('请先勾选单据')
+    return
+  }
+  loading.value = true
+  try {
+    const all = []
+    for (const f of forms) {
+      const res = await getOutThForm(f.id)
+      const data = res?.data || {}
+      const lines = Array.isArray(data.lines) ? data.lines : []
+      if (!lines.length) {
+        ElMessage.error(`单号 ${data.formNo || f.formNo || f.id} 无明细，已跳过`)
+        continue
+      }
+      for (const line of lines) {
+        const mapped = lineToExtendedFillRow(line, data)
+        if (hasExtendedRowIdentity(mapped)) all.push(mapped)
+      }
+    }
+    if (!all.length) {
+      ElMessage.error('所选单据没有可扩展的明细行')
+      return
+    }
+    openExtendedEntryWithRows(all)
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '加载单据明细失败'))
+  } finally {
+    loading.value = false
+  }
+}
+
+function openMaterialImportDialog() {
+  importDialogType.value = 'material'
+  importDialogVisible.value = true
+}
+
+function openExtendedImportDialog() {
+  importDialogType.value = 'extended'
+  importDialogVisible.value = true
+}
+
+function openBlockedImportDialog() {
+  importDialogType.value = 'blocked'
+  importDialogVisible.value = true
+}
+
+function openCustomsImportDialog() {
+  importDialogType.value = 'customs'
+  importDialogVisible.value = true
+}
+
+async function onImportDialogConfirm(rows) {
+  if (importDialogSaving.value) return
+  const list = Array.isArray(rows) ? rows : []
+  if (!list.length) {
+    ElMessage.error('请先选择 Excel 文件')
+    return
+  }
+  importDialogSaving.value = true
+  try {
+    if (importDialogType.value === 'material') {
+      await refreshCustomsModelKeySet()
+      fillIsSingleRowEdit.value = false
+      fillIsSingleRowCreate.value = true
+      fillDialogMode.value = 'create'
+      fillFormEditMeta.value = null
+      const normalized = list.map(row => {
+        const next = createEmptyFillRow()
+        Object.keys(next).forEach(key => {
+          if (row[key] != null) next[key] = row[key]
+        })
+        // 导入列可能比填写列多/少：按模板列再覆盖一次
+        MATERIAL_IMPORT_COLUMNS.forEach(col => {
+          if (row[col.prop] != null) next[col.prop] = row[col.prop]
+        })
+        if (!String(next.urgencyLevel || '').trim()) next.urgencyLevel = '一般'
+        syncFillRowCustomsInfo(next)
+        return next
+      })
+      initFillEditor(normalized)
+      fillDialogVisible.value = true
+      importDialogVisible.value = false
+      ElMessage.success(`已载入 ${normalized.length} 行，请确认后保存`)
+      return
+    }
+    if (importDialogType.value === 'extended') {
+      fillIsSingleRowEdit.value = false
+      fillIsSingleRowCreate.value = false
+      fillDialogMode.value = 'extended'
+      fillFormEditMeta.value = null
+      initFillEditor(list.map(row => {
+        const next = createEmptyFillRow()
+        EXTENDED_ENTRY_COLUMNS.forEach(col => {
+          if (row[col.prop] != null) next[col.prop] = row[col.prop]
+        })
+        return next
+      }))
+      fillDialogVisible.value = true
+      importDialogVisible.value = false
+      ElMessage.success(`已载入 ${list.length} 行，请确认后保存`)
+      return
+    }
+    if (importDialogType.value === 'blocked') {
+      const models = list.map(row => String(row.model || '').trim()).filter(Boolean)
+      const remark = String(list[0]?.remark || '').trim()
+      const res = await createOutThBlockedModelsBatch(models, remark)
+      ElMessage.success(res?.message || '导入成功')
+      importDialogVisible.value = false
+      await loadBlockedModels()
+      return
+    }
+    if (importDialogType.value === 'customs') {
+      const rows = list
+        .map(row => ({
+          model: String(row.model || '').trim(),
+          productName: String(row.productName || '').trim()
+        }))
+        .filter(row => row.model)
+      if (!rows.length) {
+        ElMessage.error('请至少填写一列料号')
+        return
+      }
+      const res = await createOutThCustomsModelsBatch(rows)
+      ElMessage.success(res?.message || '导入成功')
+      importDialogVisible.value = false
+      await loadCustomsModels()
+      await queryData()
+    }
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '导入失败'))
+  } finally {
+    importDialogSaving.value = false
+  }
+}
+
+async function openModifyRow(row, tab) {
+  if (isDetailFormClosed(row)) {
+    ElMessage.error('已完结物料不可编辑')
+    return
+  }
+  if (!canOperateRow(row)) {
+    ElMessage.error('当前账号无物料编辑权限')
+    return
+  }
+  const id = row?.id
+  if (id == null || id === '') {
+    ElMessage.error('该行没有数据库主键，无法编辑。请重新查询后重试。')
+    return
+  }
+  await refreshCustomsModelKeySet()
+  fillIsSingleRowEdit.value = true
+  fillIsSingleRowCreate.value = false
+  fillDialogMode.value = 'edit'
+  const cloned = JSON.parse(JSON.stringify(row))
+  syncFillRowCustomsInfo(cloned)
+  initFillEditor([cloned])
+  fillPageNum.value = 1
+  fillPageSize.value = 100
+  fillSelectedCell.value = { rowIndex: 0, colIndex: 0 }
+  fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
+  fillDialogVisible.value = true
+  nextTick(() => {
+    fillTableWrapper.value?.focus?.()
+  })
+}
+
+function rowToUpdatePayload(row, tab) {
+  // 物料新增/编辑只提交新增物料列，避免把扩展录入字段写成空串覆盖库内值
+  const cols = MATERIAL_FILL_COLUMNS
+  const o = {}
+  cols.forEach(c => {
+    o[c.prop] = row[c.prop] ?? ''
+  })
+  if (!String(o.urgencyLevel || '').trim()) o.urgencyLevel = '一般'
+  return o
+}
+
+async function removeTodoFromMark(row) {
+  if (!canAccessTodo.value || todoActionSaving.value) {
+    if (!canAccessTodo.value) ElMessage.error('仅物料管理员或超级管理员可挪出待办')
+    return
+  }
+  const todoId = row?.todoId
+  if (todoId == null || todoId === '') {
+    ElMessage.error('该行未标记待办')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      '确认将该条取消待办？列表中的对应记录不会被删除。',
+      '取消待办',
+      { type: 'error', confirmButtonText: '取消待办', cancelButtonText: '返回' }
+    )
+  } catch {
+    return
+  }
+  if (todoActionSaving.value) return
+  todoActionSaving.value = true
+  try {
+    await deleteOutThTodo(todoId)
+    await queryData()
+    ElMessage.success('已取消待办')
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '取消待办失败'))
+  } finally {
+    todoActionSaving.value = false
+  }
+}
+
+async function deleteTableRow(row) {
+  if (loading.value) return
+  if (!canDeleteOutTh.value) {
+    ElMessage.error('仅 PMC 可删除物料')
+    return
+  }
+  if (!canDeleteDetailRow(row)) {
+    if (isDetailBoundToForm(row)) {
+      ElMessage.error('有表单号的物料不可删除；请先删除表单（可勾选是否连带删物料）')
+      return
+    }
+    ElMessage.error('当前不可删除该行')
+    return
+  }
+  const id = row?.id
+  if (id == null || id === '') {
+    ElMessage.error('该行没有数据库主键，无法操作。请重新查询后重试。')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      '确认从「物料列表」删除该行吗？（仅无表单物料可删）',
+      '删除确认',
+      { type: 'error', confirmButtonText: '删除', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  if (loading.value) return
+  loading.value = true
+  try {
+    await deleteOutThDetail(id)
+    if (detailDrawerVisible.value && detailDrawerRow.value?.id === id) {
+      detailDrawerVisible.value = false
+    }
+    await queryData()
+    ElMessage.success('已删除')
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '删除失败'))
+  } finally {
+    loading.value = false
+  }
+}
+
+function isDetailBoundToForm(row) {
+  if (!row) return false
+  if (row.hasForm === false || row.formBound === '无表单') return false
+  return !!(row.formId || row.formNo)
+}
+
+function createEmptyFillRow() {
+  const row = {}
+  fillColumns.value.forEach(col => { row[col.prop] = '' })
+  if (fillDialogMode.value === 'extended') return row
+  row.status = '待办'
+  row.urgencyLevel = '一般'
+  row.customsInfo = '无'
+  return row
+}
+
+function isFillStatusColumn(prop) {
+  return prop === 'status'
+}
+
+function isFillCustomsColumn(prop) {
+  return prop === 'customsInfo'
+}
+
+function isFillUrgencyColumn(prop) {
+  return prop === 'urgencyLevel'
+}
+
+/** 扩展录入：单号、料号仅作定位键，不可改 */
+function isFillReadonlyKeyProp(prop) {
+  return fillDialogMode.value === 'extended' && EXTENDED_READONLY_PROPS.has(prop)
+}
+
+function touchFillCell(row, prop) {
+  if (!row || !prop || isFillReadonlyKeyProp(prop)) return
+  if (!row._touch) row._touch = {}
+  row._touch[prop] = ++fillTouchSeq
+}
+
+/**
+ * 同单号多行时，仅「备注」按最近改动合并。
+ * 出苏州/到厂日期按行保留，避免整单被盖成同一天。
+ */
+function reconcileExtendedFormLevelFields(rows) {
+  const groups = new Map()
+  rows.forEach(row => {
+    const formNo = String(row?.formNo || '').trim()
+    if (!formNo) return
+    if (!groups.has(formNo)) groups.set(formNo, [])
+    groups.get(formNo).push(row)
+  })
+  groups.forEach(group => {
+    if (group.length < 2) return
+    EXTENDED_FORM_LEVEL_PROPS.forEach(prop => {
+      const touched = group.some(row => (Number(row._touch?.[prop]) || 0) > 0)
+      let bestVal = ''
+      let bestTouch = -1
+      group.forEach(row => {
+        const v = String(row[prop] ?? '').trim()
+        if (!v) return
+        const t = Number(row._touch?.[prop]) || 0
+        if (touched) {
+          if (t > bestTouch) {
+            bestTouch = t
+            bestVal = v
+          }
+        } else {
+          bestVal = v
+        }
+      })
+      if (!bestVal) return
+      group.forEach(row => {
+        row[prop] = bestVal
+      })
+    })
+  })
+}
+
+/** 把表格里仍聚焦/未 blur 的 input 值刷回 fillRows，避免「看着有字、保存却是旧值」 */
+function syncFillInputsFromDom() {
+  const wrap = fillTableWrapper.value
+  if (!wrap?.querySelectorAll) return
+  const inputs = wrap.querySelectorAll('input.cell-input, input.cell-date-text')
+  inputs.forEach(input => {
+    const td = input.closest?.('td')
+    if (!td) return
+    const rowAttr = td.getAttribute('data-fill-row')
+    const prop = td.getAttribute('data-fill-prop')
+    if (rowAttr == null || !prop) return
+    const rowIdx = Number(rowAttr)
+    if (!Number.isInteger(rowIdx) || rowIdx < 0) return
+    const row = fillRows.value[rowIdx]
+    if (!row) return
+    if (isFillReadonlyKeyProp(prop) && String(row[prop] ?? '').trim()) return
+    const next = String(input.value ?? '')
+    if (String(row[prop] ?? '') === next) return
+    row[prop] = next
+    touchFillCell(row, prop)
+  })
+}
+
+async function flushFillEditorBeforeSave() {
+  // 先刷 DOM，再处理当前编辑格（日期规范化等）
+  syncFillInputsFromDom()
+  const el = document.activeElement
+  const rowIdx = fillEditingCell.value.rowIndex
+  const colIdx = fillEditingCell.value.colIndex
+  if (
+    rowIdx >= 0
+    && colIdx >= 0
+    && el
+    && (el.classList?.contains('cell-input') || el.classList?.contains('cell-date-text'))
+  ) {
+    const prop = fillColumns.value[colIdx]?.prop
+    const row = fillRows.value[rowIdx]
+    if (row && prop && !(isFillReadonlyKeyProp(prop) && String(row[prop] ?? '').trim())) {
+      const next = el.value
+      if (String(row[prop] ?? '') !== String(next ?? '')) {
+        row[prop] = next
+        touchFillCell(row, prop)
+      } else if (fillEditStartValue != null && String(row[prop] ?? '') !== fillEditStartValue) {
+        touchFillCell(row, prop)
+      }
+    }
+  }
+  if (rowIdx >= 0 && colIdx >= 0) {
+    const prop = fillColumns.value[colIdx]?.prop
+    const row = fillRows.value[rowIdx]
+    if (row && prop && isFillDateColumn(prop)) {
+      const raw = String(row[prop] ?? '').trim()
+      if (raw) {
+        const result = tryNormalizeOutThDate(raw, { allowExcelSerial: true })
+        if (result.ok && result.value !== row[prop]) {
+          row[prop] = result.value
+          touchFillCell(row, prop)
+        }
+      }
+    }
+  }
+  // 全表日期再扫一遍（粘贴后可能未进编辑态）
+  fillRows.value.forEach((row, idx) => {
+    if (!row) return
+    OUT_TH_DATE_PROPS.forEach(prop => {
+      const raw = String(row[prop] ?? '').trim()
+      if (!raw) return
+      const result = tryNormalizeOutThDate(raw, { allowExcelSerial: true })
+      if (result.ok && result.value !== row[prop]) {
+        row[prop] = result.value
+        touchFillCell(row, prop)
+      } else if (!result.ok) {
+        // 留给 validateRowsDateFormat 提示；这里不改写
+        void idx
+      }
+    })
+  })
+  fillDatePickerOpen.value = false
+  stopFillEdit()
+  await nextTick()
+  syncFillInputsFromDom()
+}
+
+function onFillUrgencyPick(row, level) {
+  if (!row) return
+  const next = normalizeUrgencyLevel(level) || '一般'
+  const cur = normalizeUrgencyLevel(row.urgencyLevel) || '一般'
+  if (next === cur) return
+  saveFillHistory()
+  row.urgencyLevel = next
+  fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
+}
+
+function statusTagType(status) {
+  const v = normalizeOutThStatus(status)
+  if (v === '结案') return 'success'
+  if (v === '已外发') return 'warning'
+  return 'info'
+}
+
+/** 状态按钮底色修饰符 */
+function statusBtnModifier(status) {
+  const v = normalizeOutThStatus(status)
+  if (v === '已外发') return 'processing'
+  if (v === '结案') return 'done'
+  return 'pending'
+}
+
+function normalizeUrgencyLevel(level) {
+  const v = String(level || '').trim()
+  if (OUT_TH_URGENCY_OPTIONS.includes(v)) return v
+  return ''
+}
+
+function urgencyBtnModifier(level) {
+  const v = normalizeUrgencyLevel(level)
+  if (v === '高') return 'high'
+  if (v === '中') return 'medium'
+  return 'normal'
+}
+
+function normalizeOutThStatus(status) {
+  const v = String(status || '').trim()
+  if (v === '待处理' || v === '待办') return '待办'
+  if (v === '处理中' || v === '报关反馈' || v === '进行中' || v === '已办' || v === '已外发') return '已外发'
+  if (v === '结案' || v === '已完成' || v === '已关闭' || v === '结办') return '结案'
+  if (OUT_TH_STATUS_OPTIONS.includes(v)) return v
+  return '待办'
+}
+
+function getStatusStepIndex(status) {
+  return OUT_TH_STATUS_OPTIONS.indexOf(normalizeOutThStatus(status))
+}
+
+function getPrevStatus(status) {
+  const idx = getStatusStepIndex(status)
+  return idx > 0 ? OUT_TH_STATUS_OPTIONS[idx - 1] : null
+}
+
+function getNextStatus(status) {
+  const idx = getStatusStepIndex(status)
+  return idx >= 0 && idx < OUT_TH_STATUS_OPTIONS.length - 1 ? OUT_TH_STATUS_OPTIONS[idx + 1] : null
+}
+
+function isValidStatusStep(from, to) {
+  const prev = getPrevStatus(from)
+  const next = getNextStatus(from)
+  return to === prev || to === next
+}
+
+/** 无表单物料编辑：按角色（PMC），不限创建人；结案只读 */
+function canOperateRow(row) {
+  if (isDetailFormClosed(row)) return false
+  return canCreateMaterial.value
+}
+
+function onDetailSelectionChange(rows) {
+  selectedDetailRows.value = Array.isArray(rows) ? rows : []
+}
+
+function onTodoSelectionChange(rows) {
+  selectedTodoRows.value = Array.isArray(rows) ? rows : []
+}
+
+function onStatusTagClick(row, tab) {
+  if (!canManageOutTh.value) {
+    ElMessage.error('仅物料管理员或超级管理员可变更状态')
+    return
+  }
+  openStatusChangeDialog(row, tab)
+}
+
+const statusChangeVisible = ref(false)
+const statusLogVisible = ref(false)
+const statusChangeSaving = ref(false)
+const statusChangeLogs = ref([])
+const statusChangeForm = reactive({
+  tabName: 'detail',
+  recordId: null,
+  fromStatus: '待办',
+  toStatus: '',
+  arriveThailandDate: '',
+  customsSummary: '全无',
+  customsInfo: '无',
+  extendedEntryOk: true,
+  formIdForExtended: null
+})
+const selectedDetailRows = ref([])
+const selectedTodoRows = ref([])
+const hasSelectedInTodo = computed(() =>
+  selectedDetailRows.value.some(r => r?.inTodo && r?.todoId != null && r.todoId !== '')
+)
+const batchStatusVisible = ref(false)
+const batchStatusSaving = ref(false)
+const batchStatusForm = reactive({
+  tabName: 'detail',
+  recordIds: [],
+  direction: '',
+  arriveThailandDate: '',
+  fromStatus: ''
+})
+
+const batchNeedsArriveDate = computed(() => {
+  if (batchStatusForm.direction !== 'next') return false
+  const rows = batchStatusForm.tabName === 'form' ? selectedFormRows.value : selectedDetailRows.value
+  return rows.some(row => getNextStatus(normalizeOutThStatus(row.status)) === '结案')
+})
+
+/** 改为已外发 / 结案时须报关齐全 */
+const statusChangeNeedsCustoms = computed(() => {
+  const to = String(statusChangeForm.toStatus || '').trim()
+  return to === '已外发' || to === '结案'
+})
+const statusChangeCustomsOk = computed(() => {
+  if (statusChangeForm.tabName === 'form') {
+    return String(statusChangeForm.customsSummary || '').trim() === '全有'
+  }
+  return String(statusChangeForm.customsInfo || '').trim() === '有'
+})
+/** 改为已外发时须完成扩展录入（运单号） */
+const statusChangeNeedsExtended = computed(() => {
+  return String(statusChangeForm.toStatus || '').trim() === '已外发'
+})
+const statusChangeExtendedOk = computed(() => !!statusChangeForm.extendedEntryOk)
+const statusChangeBlocked = computed(() =>
+  (statusChangeNeedsCustoms.value && !statusChangeCustomsOk.value)
+  || (statusChangeNeedsExtended.value && !statusChangeExtendedOk.value)
+  || (String(statusChangeForm.toStatus || '').trim() === '结案'
+    && !String(statusChangeForm.arriveThailandDate || '').trim())
+)
+
+function isFormCustomsReady(row) {
+  return String(row?.customsSummary || summarizeFormCustoms(row?.lines) || '').trim() === '全有'
+}
+
+function isDetailCustomsReady(row) {
+  return String(row?.customsInfo || '').trim() === '有'
+}
+
+function resetStatusChangeForm() {
+  statusChangeForm.tabName = 'detail'
+  statusChangeForm.recordId = null
+  statusChangeForm.fromStatus = '待办'
+  statusChangeForm.toStatus = ''
+  statusChangeForm.arriveThailandDate = ''
+  statusChangeForm.customsSummary = '全无'
+  statusChangeForm.customsInfo = '无'
+  statusChangeForm.extendedEntryOk = true
+  statusChangeForm.formIdForExtended = null
+  statusChangeLogs.value = []
+}
+
+async function loadStatusChangeLogs(tab, recordId) {
+  try {
+    const res = await getOutThStatusLogs({ tabName: tab, recordId })
+    statusChangeLogs.value = Array.isArray(res?.data) ? res.data : []
+  } catch (error) {
+    statusChangeLogs.value = []
+    ElMessage.error(formatApiError(error, '加载状态变更记录失败'))
+  }
+}
+
+async function openStatusChangeDialog(row, tab, presetToStatus = '') {
+  const id = row?.id
+  if (id == null || id === '') {
+    ElMessage.error('该行没有数据库主键，无法变更状态')
+    return
+  }
+  statusChangeForm.tabName = 'detail'
+  statusChangeForm.recordId = id
+  statusChangeForm.fromStatus = normalizeOutThStatus(row.status)
+  statusChangeForm.toStatus = String(presetToStatus || '').trim() || getNextStatus(statusChangeForm.fromStatus) || getPrevStatus(statusChangeForm.fromStatus) || ''
+  statusChangeForm.arriveThailandDate = displayOutThDate(row.arriveThailandDate) || ''
+  statusChangeForm.customsSummary = '全无'
+  statusChangeForm.customsInfo = String(row.customsInfo || '').trim() === '有' ? '有' : '无'
+  statusChangeForm.extendedEntryOk = String(row.waybillNo || '').trim() !== ''
+  statusChangeForm.formIdForExtended = row.formId || null
+  statusChangeVisible.value = true
+  if (row.formId) {
+    refreshStatusChangeExtendedReady(row.formId)
+  }
+}
+
+async function openStatusLogDialog(row, tab) {
+  const id = row?.id
+  if (id == null || id === '') {
+    ElMessage.error('该行没有数据库主键')
+    return
+  }
+  statusLogVisible.value = true
+  await loadStatusChangeLogs(tab, id)
+}
+
+async function submitStatusChange() {
+  if (statusChangeSaving.value) return
+  if (!canManageOutTh.value) {
+    ElMessage.error('仅物料管理员或超级管理员可变更状态')
+    return
+  }
+  const toStatus = String(statusChangeForm.toStatus || '').trim()
+  if (!toStatus) {
+    ElMessage.error('请选择目标状态')
+    return
+  }
+  if (toStatus === statusChangeForm.fromStatus) {
+    ElMessage.error('目标状态与当前状态相同')
+    return
+  }
+  if (!isValidStatusStep(statusChangeForm.fromStatus, toStatus)) {
+    ElMessage.error('状态只能逐级变更（上一步或下一步），不能跳步')
+    return
+  }
+  if (statusChangeNeedsCustoms.value && !statusChangeCustomsOk.value) {
+    ElMessage.error('请先维护报关资料')
+    return
+  }
+  if (statusChangeNeedsExtended.value && !statusChangeExtendedOk.value) {
+    ElMessage.error('请先维护扩展录入（运单号）')
+    return
+  }
+  if (toStatus === '结案') {
+    const arriveRaw = String(statusChangeForm.arriveThailandDate || '').trim()
+    if (!arriveRaw) {
+      ElMessage.error('结案须填写到厂日期')
+      return
+    }
+    const arriveResult = tryNormalizeOutThDate(arriveRaw, { allowExcelSerial: false })
+    if (!arriveResult.ok) {
+      ElMessage.error(arriveResult.message || '到厂日期无效，请重新选择')
+      return
+    }
+    statusChangeForm.arriveThailandDate = arriveResult.value
+  }
+  statusChangeSaving.value = true
+  try {
+    if (statusChangeForm.tabName === 'form') {
+      await changeOutThFormStatus(statusChangeForm.recordId, {
+        toStatus,
+        arriveThailandDate: toStatus === '结案' ? statusChangeForm.arriveThailandDate : undefined
+      })
+    } else {
+      await changeOutThStatus({
+        tabName: 'detail',
+        recordId: statusChangeForm.recordId,
+        toStatus,
+        arriveThailandDate: toStatus === '结案' ? statusChangeForm.arriveThailandDate : undefined
+      })
+    }
+    ElMessage.success('状态变更成功')
+    statusChangeVisible.value = false
+    await queryData()
+    if (statusChangeForm.tabName === 'form' && formDrawerVisible.value && formDrawerForm.value?.id === statusChangeForm.recordId) {
+      await openFormDrawer({ id: statusChangeForm.recordId })
+    }
+    if (statusChangeForm.tabName === 'form' && formEditorVisible.value && formEditorInitial.value?.id === statusChangeForm.recordId) {
+      const res = await getOutThForm(statusChangeForm.recordId)
+      formEditorInitial.value = res?.data || formEditorInitial.value
+    }
+  } catch (error) {
+    const msg = formatApiError(error, '状态变更失败')
+    if (isMissingWaybillStatusError(msg) && statusChangeForm.tabName === 'form' && statusChangeForm.recordId) {
+      await offerOpenExtendedEntry(statusChangeForm.recordId)
+      return
+    }
+    ElMessage.error(msg)
+  } finally {
+    statusChangeSaving.value = false
+  }
+}
+
+function openBatchStatusDialog(tab) {
+  if (!canManageOutTh.value) {
+    ElMessage.error('仅管理员可批量修改状态')
+    return
+  }
+  const rows = selectedDetailRows.value.filter(r => r?.id != null && r.id !== '')
+  const check = getBatchStatusUniform(rows)
+  if (!check.ok) {
+    ElMessage.error(check.message)
+    return
+  }
+  batchStatusForm.tabName = 'detail'
+  batchStatusForm.recordIds = rows.map(r => r.id)
+  batchStatusForm.direction = 'next'
+  batchStatusForm.arriveThailandDate = ''
+  batchStatusForm.fromStatus = check.fromStatus
+  batchStatusVisible.value = true
+}
+
+async function submitBatchStatusChange() {
+  if (batchStatusSaving.value) return
+  if (!canManageOutTh.value) {
+    ElMessage.error('仅管理员可批量修改状态')
+    return
+  }
+  const direction = batchStatusForm.direction
+  if (direction !== 'prev' && direction !== 'next') {
+    ElMessage.error('请选择变更方向（推进一步或退回上一步）')
+    return
+  }
+  const allRows = batchStatusForm.tabName === 'form' ? selectedFormRows.value : selectedDetailRows.value
+  const idSet = new Set(batchStatusForm.recordIds)
+  const rows = allRows.filter(r => idSet.has(r?.id))
+  const check = getBatchStatusUniform(rows)
+  if (!check.ok) {
+    ElMessage.error(check.message)
+    return
+  }
+  if (direction === 'next') {
+    const missingCustoms = rows.filter(row => {
+      const from = normalizeOutThStatus(row.status)
+      const to = getNextStatus(from)
+      if (to !== '已外发' && to !== '结案') return false
+      return batchStatusForm.tabName === 'form' ? !isFormCustomsReady(row) : !isDetailCustomsReady(row)
+    })
+    if (missingCustoms.length) {
+      ElMessage.error('请先维护报关资料')
+      return
+    }
+  }
+  let arriveForClose = ''
+  if (batchNeedsArriveDate.value) {
+    const arriveRaw = String(batchStatusForm.arriveThailandDate || '').trim()
+    if (!arriveRaw) {
+      ElMessage.error('结案须填写到厂日期')
+      return
+    }
+    const arriveResult = tryNormalizeOutThDate(arriveRaw, { allowExcelSerial: false })
+    if (!arriveResult.ok) {
+      ElMessage.error(arriveResult.message || '到厂日期无效，请重新选择')
+      return
+    }
+    arriveForClose = arriveResult.value
+    batchStatusForm.arriveThailandDate = arriveForClose
+  }
+  batchStatusSaving.value = true
+  let ok = 0
+  let fail = 0
+  let firstWaybillError = ''
+  let firstWaybillFormId = null
+  try {
+    if (batchStatusForm.tabName === 'form') {
+      const targets = []
+      for (const row of rows) {
+        const from = normalizeOutThStatus(row.status)
+        const to = direction === 'next' ? getNextStatus(from) : getPrevStatus(from)
+        if (!to) { fail++; continue }
+        targets.push({ id: row.id, to, arrive: to === '结案' ? (arriveForClose || displayOutThDate(row.arriveThailandDate) || undefined) : undefined })
+      }
+      for (const item of targets) {
+        try {
+          await changeOutThFormStatus(item.id, { toStatus: item.to, arriveThailandDate: item.arrive })
+          ok++
+        } catch (error) {
+          fail++
+          const msg = formatApiError(error, '')
+          if (!firstWaybillError && isMissingWaybillStatusError(msg)) {
+            firstWaybillError = msg
+            firstWaybillFormId = item.id
+          }
+        }
+      }
+    } else {
+      for (const row of rows) {
+        const from = normalizeOutThStatus(row.status)
+        const to = direction === 'next' ? getNextStatus(from) : getPrevStatus(from)
+        if (!to) {
+          fail++
+          continue
+        }
+        try {
+          await changeOutThStatus({
+            tabName: 'detail',
+            recordId: row.id,
+            toStatus: to,
+            arriveThailandDate: to === '结案' ? (arriveForClose || displayOutThDate(row.arriveThailandDate) || undefined) : undefined
+          })
+          ok++
+        } catch {
+          fail++
+        }
+      }
+    }
+    if (firstWaybillError && firstWaybillFormId != null) {
+      batchStatusVisible.value = false
+      if (ok > 0) {
+        ElMessage.success(`成功 ${ok} 条，另有单据缺运单号`)
+        await queryData()
+      }
+      await offerOpenExtendedEntry(firstWaybillFormId)
+      return
+    }
+    if (ok === 0) {
+      const dirLabel = direction === 'next' ? '推进一步' : '退回上一步'
+      ElMessage.error('批量变更失败，请确认所选记录均可' + dirLabel)
+    } else {
+      ElMessage.success(fail ? `成功 ${ok} 条，失败 ${fail} 条` : `已批量变更 ${ok} 条`)
+    }
+    batchStatusVisible.value = false
+    selectedDetailRows.value = []
+    selectedFormRows.value = []
+    detailTableRef.value?.clearSelection?.()
+    formTableRef.value?.clearSelection?.()
+    await queryData()
+  } finally {
+    batchStatusSaving.value = false
+  }
+}
+
+async function pushRowToTodo(row) {
+  if (!canAccessTodo.value) {
+    ElMessage.error('仅物料管理员或超级管理员可将列表加入待办')
+    return
+  }
+  if (todoActionSaving.value || loading.value) return
+  const id = row?.id
+  if (id == null || id === '') {
+    ElMessage.error('该行没有数据库主键')
+    return
+  }
+  if (row.inTodo) {
+    ElMessage.info('该记录已在待办中')
+    return
+  }
+  todoActionSaving.value = true
+  loading.value = true
+  try {
+    const res = await pushOutThDetailsToTodo([id])
+    const data = res?.data || {}
+    ElMessage.success(`已加入待办（新建 ${data.createdCount || 0}，跳过 ${data.skippedCount || 0}）`)
+    await queryData()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '加入待办失败'))
+  } finally {
+    todoActionSaving.value = false
+    loading.value = false
+  }
+}
+
+async function pushSelectedToTodo() {
+  if (!canAccessTodo.value) {
+    ElMessage.error('仅物料管理员或超级管理员可将列表加入待办')
+    return
+  }
+  if (todoActionSaving.value || loading.value) return
+  const ids = selectedDetailRows.value.map(r => r?.id).filter(id => id != null && id !== '')
+  if (!ids.length) {
+    ElMessage.error('请先勾选列表中的记录')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认将选中的 ${ids.length} 条加入待办？已在待办中的会自动跳过。`,
+      '加入待办',
+      { type: 'info', confirmButtonText: '加入待办', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  if (todoActionSaving.value) return
+  todoActionSaving.value = true
+  loading.value = true
+  try {
+    const res = await pushOutThDetailsToTodo(ids)
+    const data = res?.data || {}
+    ElMessage.success(`新建 ${data.createdCount || 0} 条，跳过 ${data.skippedCount || 0} 条`)
+    selectedDetailRows.value = []
+    detailTableRef.value?.clearSelection?.()
+    await queryData()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '加入待办失败'))
+  } finally {
+    todoActionSaving.value = false
+    loading.value = false
+  }
+}
+
+async function removeSelectedFromTodo() {
+  if (!canAccessTodo.value) {
+    ElMessage.error('仅物料管理员或超级管理员可取消待办')
+    return
+  }
+  if (todoActionSaving.value || loading.value) return
+  const rows = selectedDetailRows.value.filter(r => r?.inTodo && r?.todoId != null && r.todoId !== '')
+  if (!rows.length) {
+    ElMessage.error('请先勾选已标记待办的记录')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认将选中的 ${rows.length} 条取消待办？列表记录不会删除。`,
+      '取消待办',
+      { type: 'error', confirmButtonText: '取消待办', cancelButtonText: '返回' }
+    )
+  } catch {
+    return
+  }
+  if (todoActionSaving.value) return
+  todoActionSaving.value = true
+  loading.value = true
+  let ok = 0
+  let fail = 0
+  try {
+    for (const row of rows) {
+      try {
+        await deleteOutThTodo(row.todoId)
+        ok++
+      } catch {
+        fail++
+      }
+    }
+    if (ok === 0) ElMessage.error('取消待办失败')
+    else ElMessage.success(fail ? `成功 ${ok} 条，失败 ${fail} 条` : `已取消待办 ${ok} 条`)
+    selectedDetailRows.value = []
+    detailTableRef.value?.clearSelection?.()
+    await queryData()
+  } finally {
+    todoActionSaving.value = false
+    loading.value = false
+  }
+}
+
+function openPageAdminDialog() {
+  if (!canGrantRoles.value) {
+    ElMessage.error('当前账号无权限管控权限')
+    return
+  }
+  pageAdminVisible.value = true
+}
+
+async function loadPageAdminDialog() {
+  pageAdminLoading.value = true
+  pageAdminAddName.value = ''
+  pageAdminAddRole.value = 'pmc'
+  try {
+    const [adminsRes, usersRes] = await Promise.all([
+      listOutThPageAdmins(),
+      fetchAdminUsers().catch(() => [])
+    ])
+    pageAdminRows.value = Array.isArray(adminsRes?.data) ? adminsRes.data : []
+    const users = Array.isArray(usersRes) ? usersRes : (Array.isArray(usersRes?.data) ? usersRes.data : [])
+    pageAdminAllUsers.value = users
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '加载管理授权失败'))
+  } finally {
+    pageAdminLoading.value = false
+  }
+}
+
+async function addPageAdminUser() {
+  if (pageAdminSaving.value) return
+  const name = String(pageAdminAddName.value || '').trim()
+  const roleCode = String(pageAdminAddRole.value || '').trim()
+  if (!name) {
+    ElMessage.error('请选择要授权的用户')
+    return
+  }
+  if (!roleCode) {
+    ElMessage.error('请选择角色')
+    return
+  }
+  pageAdminSaving.value = true
+  try {
+    await addOutThPageAdmin(name, roleCode)
+    const roleLabel = OUT_TH_ROLE_OPTIONS.find(item => item.value === roleCode)?.label || roleCode
+    ElMessage.success(`已更新 ${name} 的角色：${roleLabel}`)
+    pageAdminAddName.value = ''
+    pageAdminAddRole.value = 'pmc'
+    await loadPageAdminDialog()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '授权失败'))
+  } finally {
+    pageAdminSaving.value = false
+  }
+}
+
+async function removePageAdminUser(username) {
+  try {
+    await ElMessageBox.confirm(`确定取消「${username}」的本页管理授权？`, '取消授权', {
+      type: 'error',
+      confirmButtonText: '确定',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  try {
+    await removeOutThPageAdmin(username)
+    ElMessage.success('已取消授权')
+    await loadPageAdminDialog()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '取消授权失败'))
+  }
+}
+
+function openBlockedModelDialog() {
+  if (!authenticated.value) {
+    ElMessage.error('请先登录')
+    return
+  }
+  blockedModelVisible.value = true
+}
+
+async function loadBlockedModels() {
+  blockedModelLoading.value = true
+  blockedModelDraft.value = ''
+  blockedRemarkDraft.value = ''
+  blockedModelKeyword.value = ''
+  blockedModelSelectedRows.value = []
+  cancelBlockedModelEdit()
+  try {
+    const res = await listOutThBlockedModels()
+    blockedModelRows.value = Array.isArray(res?.data) ? res.data : []
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '加载暂时无法出口列表失败'))
+  } finally {
+    blockedModelLoading.value = false
+  }
+}
+
+async function addBlockedModelsBatch() {
+  if (!canManageOutTh.value) {
+    ElMessage.error('仅管理员可编辑')
+    return
+  }
+  if (blockedModelSaving.value) return
+  const models = parseBlockedModelDraft(blockedModelDraft.value)
+  if (!models.length) {
+    ElMessage.error('请填写至少一个料号（每行一个，或用逗号/分号/Tab 分隔）')
+    return
+  }
+  const remark = String(blockedRemarkDraft.value || '').trim()
+  blockedModelSaving.value = true
+  try {
+    const res = await createOutThBlockedModelsBatch(models, remark)
+    const data = res?.data || {}
+    const created = Number(data.createdCount) || 0
+    const skipped = Number(data.skippedCount) || 0
+    if (created === 0 && skipped > 0) {
+      ElMessage.error(`全部已存在，跳过 ${skipped} 条`)
+    } else {
+      ElMessage.success(res?.message || (`已新增 ${created} 条` + (skipped ? `，跳过 ${skipped} 条` : '')))
+    }
+    blockedModelDraft.value = ''
+    blockedRemarkDraft.value = ''
+    await loadBlockedModels()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '批量新增失败'))
+  } finally {
+    blockedModelSaving.value = false
+  }
+}
+
+/** 解析批量料号：换行 / 逗号 / 分号 / Tab */
+function parseBlockedModelDraft(text) {
+  return String(text || '')
+    .split(/[\n\r,;\t]+/)
+    .map(s => s.trim())
+    .filter(Boolean)
+}
+
+function startBlockedModelEdit(row) {
+  blockedEditId.value = row.id
+  blockedEditModel.value = String(row.model || '')
+  blockedEditRemark.value = String(row.remark || '')
+}
+
+function cancelBlockedModelEdit() {
+  blockedEditId.value = null
+  blockedEditModel.value = ''
+  blockedEditRemark.value = ''
+}
+
+async function saveBlockedModelEdit(row) {
+  if (!canManageOutTh.value || blockedModelSaving.value) return
+  const model = String(blockedEditModel.value || '').trim()
+  if (!model) {
+    ElMessage.error('请填写料号')
+    return
+  }
+  const remark = String(blockedEditRemark.value || '').trim()
+  blockedModelSaving.value = true
+  try {
+    await updateOutThBlockedModel(row.id, model, remark)
+    ElMessage.success('已保存')
+    cancelBlockedModelEdit()
+    await loadBlockedModels()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '保存失败'))
+  } finally {
+    blockedModelSaving.value = false
+  }
+}
+
+async function removeBlockedModel(row) {
+  if (!canManageOutTh.value) return
+  try {
+    await ElMessageBox.confirm(`确定删除料号「${row.model}」？`, '删除确认', {
+      type: 'error',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  try {
+    await deleteOutThBlockedModel(row.id)
+    ElMessage.success('已删除')
+    await loadBlockedModels()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '删除失败'))
+  }
+}
+
+function onBlockedModelSelectionChange(rows) {
+  blockedModelSelectedRows.value = Array.isArray(rows) ? rows : []
+}
+
+async function removeBlockedModelsBatch() {
+  if (!canManageOutTh.value || blockedModelSaving.value) return
+  const rows = blockedModelSelectedRows.value.filter(r => r?.id)
+  if (!rows.length) {
+    ElMessage.error('请先勾选要删除的料号')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(`确定删除已选 ${rows.length} 条料号？`, '批量删除', {
+      type: 'error',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  blockedModelSaving.value = true
+  try {
+    const results = await Promise.allSettled(rows.map(r => deleteOutThBlockedModel(r.id)))
+    const ok = results.filter(r => r.status === 'fulfilled').length
+    const fail = results.length - ok
+    if (ok === 0) {
+      ElMessage.error('批量删除失败')
+    } else if (fail > 0) {
+      ElMessage.error(`已删除 ${ok} 条，失败 ${fail} 条`)
+    } else {
+      ElMessage.success(`已删除 ${ok} 条`)
+    }
+    await loadBlockedModels()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '批量删除失败'))
+  } finally {
+    blockedModelSaving.value = false
+  }
+}
+
+function openCustomsModelDialog() {
+  customsModelVisible.value = true
+}
+
+function openCustomsGuideFromStatus() {
+  statusChangeVisible.value = false
+  openCustomsModelDialog()
+}
+
+function openExtendedGuideFromStatus() {
+  const formId = statusChangeForm.formIdForExtended || (
+    statusChangeForm.tabName === 'form' ? statusChangeForm.recordId : null
+  )
+  statusChangeVisible.value = false
+  if (formId == null || formId === '') {
+    ElMessage.error('缺少单据信息，无法打开扩展录入')
+    return
+  }
+  openExtendedEntryByFormId(formId)
+}
+
+async function refreshCustomsModelKeySet() {
+  try {
+    const res = await listOutThCustomsModels()
+    const rows = Array.isArray(res?.data) ? res.data : []
+    customsModelKeySet.value = buildCustomsModelKeySet(rows)
+  } catch {
+    customsModelKeySet.value = new Set()
+  }
+}
+
+function normalizeCustomsModelKey(model) {
+  return String(model || '').trim().toUpperCase().replace(/　/g, ' ').replace(/\s+/g, ' ')
+}
+
+/** 去掉 （…）/(…) 后缀，得到核心料号，如 287-0134（东辉）→ 287-0134 */
+function coreCustomsModelKey(model) {
+  let v = normalizeCustomsModelKey(model)
+  if (!v) return ''
+  const idxFull = v.indexOf('（')
+  const idxHalf = v.indexOf('(')
+  let idx = -1
+  if (idxFull >= 0 && idxHalf >= 0) idx = Math.min(idxFull, idxHalf)
+  else if (idxFull >= 0) idx = idxFull
+  else if (idxHalf >= 0) idx = idxHalf
+  if (idx >= 0) v = v.slice(0, idx).trim()
+  return v
+}
+
+function buildCustomsModelKeySet(rows) {
+  const set = new Set()
+  ;(Array.isArray(rows) ? rows : []).forEach(r => {
+    const full = normalizeCustomsModelKey(r?.model)
+    if (full) set.add(full)
+    const core = coreCustomsModelKey(r?.model)
+    if (core) set.add(core)
+  })
+  return set
+}
+
+function resolveCustomsInfoByModel(model) {
+  const full = normalizeCustomsModelKey(model)
+  if (!full) return '无'
+  if (customsModelKeySet.value.has(full)) return '有'
+  const core = coreCustomsModelKey(model)
+  return core && customsModelKeySet.value.has(core) ? '有' : '无'
+}
+
+function syncFillRowCustomsInfo(row) {
+  if (!row) return
+  row.customsInfo = resolveCustomsInfoByModel(row.model)
+}
+
+async function loadCustomsModels() {
+  customsModelLoading.value = true
+  customsModelDraft.value = ''
+  customsModelKeyword.value = ''
+  customsModelSelectedRows.value = []
+  cancelCustomsModelEdit()
+  try {
+    const res = await listOutThCustomsModels()
+    customsModelRows.value = Array.isArray(res?.data) ? res.data : []
+    customsModelKeySet.value = buildCustomsModelKeySet(customsModelRows.value)
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '加载报关资料失败'))
+    customsModelRows.value = []
+  } finally {
+    customsModelLoading.value = false
+  }
+}
+
+/** 解析报关批量草稿：每行「料号[Tab/逗号]品名」，也支持只写料号 */
+function parseCustomsDraft(text) {
+  const out = []
+  const seen = new Set()
+  String(text || '').split(/\r?\n/).forEach(line => {
+    const raw = String(line || '').trim()
+    if (!raw) return
+    let model = ''
+    let productName = ''
+    if (raw.includes('\t')) {
+      const parts = raw.split('\t')
+      model = String(parts[0] || '').trim()
+      productName = parts.slice(1).join('\t').trim()
+    } else if (raw.includes(',')) {
+      const idx = raw.indexOf(',')
+      model = raw.slice(0, idx).trim()
+      productName = raw.slice(idx + 1).trim()
+    } else {
+      model = raw
+    }
+    if (!model || seen.has(model)) return
+    seen.add(model)
+    out.push({ model, productName })
+  })
+  return out
+}
+
+async function addCustomsModelsBatch() {
+  if (!canManageOutTh.value || customsModelSaving.value) return
+  const rows = parseCustomsDraft(customsModelDraft.value)
+  if (!rows.length) {
+    ElMessage.error('请填写料号')
+    return
+  }
+  customsModelSaving.value = true
+  try {
+    const res = await createOutThCustomsModelsBatch(rows)
+    const data = res?.data || {}
+    const created = Number(data.createdCount) || 0
+    const skipped = Number(data.skippedCount) || 0
+    if (created === 0 && skipped > 0) {
+      ElMessage.error(`全部已存在，跳过 ${skipped} 条`)
+    } else {
+      ElMessage.success(res?.message || (`已新增 ${created} 条` + (skipped ? `，跳过 ${skipped} 条` : '')))
+    }
+    customsModelDraft.value = ''
+    await loadCustomsModels()
+    await queryData()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '批量新增失败'))
+  } finally {
+    customsModelSaving.value = false
+  }
+}
+
+function startCustomsModelEdit(row) {
+  customsEditId.value = row.id
+  customsEditModel.value = String(row.model || '')
+  customsEditProductName.value = String(row.productName || '')
+}
+
+function cancelCustomsModelEdit() {
+  customsEditId.value = null
+  customsEditModel.value = ''
+  customsEditProductName.value = ''
+}
+
+async function saveCustomsModelEdit(row) {
+  if (!canManageOutTh.value || customsModelSaving.value) return
+  const model = String(customsEditModel.value || '').trim()
+  if (!model) {
+    ElMessage.error('请填写料号')
+    return
+  }
+  customsModelSaving.value = true
+  try {
+    await updateOutThCustomsModel(row.id, model, String(customsEditProductName.value || '').trim())
+    ElMessage.success('已保存')
+    cancelCustomsModelEdit()
+    await loadCustomsModels()
+    await queryData()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '保存失败'))
+  } finally {
+    customsModelSaving.value = false
+  }
+}
+
+async function removeCustomsModel(row) {
+  if (!canManageOutTh.value) return
+  try {
+    await ElMessageBox.confirm(`确定删除料号「${row.model}」？删除后对应台账报关资料将变为「无」。`, '删除确认', {
+      type: 'error',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  try {
+    await deleteOutThCustomsModel(row.id)
+    ElMessage.success('已删除')
+    await loadCustomsModels()
+    await queryData()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '删除失败'))
+  }
+}
+
+function onCustomsModelSelectionChange(rows) {
+  customsModelSelectedRows.value = Array.isArray(rows) ? rows : []
+}
+
+async function removeCustomsModelsBatch() {
+  if (!canManageOutTh.value || customsModelSaving.value) return
+  const rows = customsModelSelectedRows.value.filter(r => r?.id)
+  if (!rows.length) {
+    ElMessage.error('请先勾选要删除的料号')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(`确定删除已选 ${rows.length} 条？删除后对应台账报关资料将变为「无」。`, '批量删除', {
+      type: 'error',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  customsModelSaving.value = true
+  try {
+    const results = await Promise.allSettled(rows.map(r => deleteOutThCustomsModel(r.id)))
+    const ok = results.filter(r => r.status === 'fulfilled').length
+    const fail = results.length - ok
+    if (ok === 0) {
+      ElMessage.error('批量删除失败')
+    } else if (fail > 0) {
+      ElMessage.error(`已删除 ${ok} 条，失败 ${fail} 条`)
+    } else {
+      ElMessage.success(`已删除 ${ok} 条`)
+    }
+    await loadCustomsModels()
+    await queryData()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '批量删除失败'))
+  } finally {
+    customsModelSaving.value = false
+  }
+}
+
+function openFileRecordDialog() {
+  if (!canManageOutTh.value) {
+    ElMessage.error('仅管理员可查看文件记录')
+    return
+  }
+  fileRecordVisible.value = true
+}
+
+function formatFileSize(size) {
+  const n = Number(size) || 0
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
+async function loadFileRecords() {
+  if (!canManageOutTh.value) return
+  fileRecordLoading.value = true
+  fileRecordRemark.value = ''
+  try {
+    const res = await listOutThFiles()
+    fileRecordRows.value = Array.isArray(res?.data) ? res.data : []
+  } catch (error) {
+    fileRecordRows.value = []
+    ElMessage.error(formatApiError(error, '加载文件列表失败'))
+  } finally {
+    fileRecordLoading.value = false
+  }
+}
+
+async function onFileRecordPick(uploadFile) {
+  const raw = uploadFile?.raw
+  if (!raw || fileRecordUploading.value) return
+  if (!canManageOutTh.value) {
+    ElMessage.error('仅管理员可上传')
+    return
+  }
+  fileRecordUploading.value = true
+  try {
+    await uploadOutThFile(raw, fileRecordRemark.value)
+    ElMessage.success('上传成功（已按源文件原样保存）')
+    fileRecordRemark.value = ''
+    await loadFileRecords()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '上传失败'))
+  } finally {
+    fileRecordUploading.value = false
+  }
+}
+
+async function downloadFileRecord(row) {
+  try {
+    await downloadOutThFile(row.id, row.fileName || 'download')
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '下载失败'))
+  }
+}
+
+async function removeFileRecord(row) {
+  if (!canManageOutTh.value) return
+  try {
+    await ElMessageBox.confirm(`确定删除文件「${row.fileName}」？`, '删除确认', {
+      type: 'error',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  try {
+    await deleteOutThFile(row.id)
+    ElMessage.success('已删除')
+    await loadFileRecords()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '删除失败'))
+  }
+}
+
+function isFillRowEmpty(row) {
+  if (!row) return true
+  if (fillDialogMode.value === 'extended') {
+    return !String(row.formNo ?? '').trim() || !String(row.model ?? '').trim()
+  }
+  return fillColumns.value.every(col => {
+    const val = String(row[col.prop] ?? '').trim()
+    if (!val) return true
+    if (col.prop === 'status' && val === '待办') return true
+    if (col.prop === 'urgencyLevel' && val === '一般') return true
+    if (col.prop === 'customsInfo' && (val === '无' || val === '有')) return true
+    return false
+  })
+}
+
+function validateFillRequiredFields(rows) {
+  const errors = []
+  const requiredProps = fillDialogMode.value === 'extended' ? EXTENDED_REQUIRED_PROPS : OUT_TH_REQUIRED_PROPS
+  ;(rows || []).forEach((row, idx) => {
+    if (isFillRowEmpty(row)) return
+    if (fillDialogMode.value !== 'extended') syncFillRowCustomsInfo(row)
+    for (const prop of requiredProps) {
+      if (!String(row[prop] ?? '').trim()) {
+        const label = fillColumns.value.find(c => c.prop === prop)?.label || prop
+        errors.push(`第 ${idx + 1} 行请填写必填项「${label}」`)
+        return
+      }
+    }
+    if (requiredProps.has('poSample')) {
+      const po = String(row.poSample ?? '').trim()
+      if (po && !isValidPoSample(po)) {
+        errors.push(`第 ${idx + 1} 行${poSampleErrorMessage(po)}`)
+      }
+    }
+  })
+  return errors
+}
+
+function addFillRow() {
+  saveFillHistory()
+  fillRows.value.push(createEmptyFillRow())
+}
+
+function insertFillRowAbove(index) {
+  saveFillHistory()
+  const i = Math.max(0, Math.min(index, fillRows.value.length))
+  fillRows.value.splice(i, 0, createEmptyFillRow())
+}
+
+function removeFillRow(index) {
+  saveFillHistory()
+  fillRows.value.splice(index, 1)
+  if (fillRows.value.length === 0) fillRows.value.push(createEmptyFillRow())
+  if (fillSelectedCell.value.rowIndex >= fillRows.value.length) {
+    const rowIndex = Math.max(0, fillRows.value.length - 1)
+    setFillSelection(rowIndex, fillSelectedCell.value.colIndex || 0)
+  }
+  if (fillEditingCell.value.rowIndex >= fillRows.value.length) {
+    fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
+  }
+}
+
+function getFillActualRowIndex(localIndex) {
+  return (fillPageNum.value - 1) * fillPageSize.value + localIndex
+}
+
+function isFillDateColumn(prop) {
+  return OUT_TH_DATE_PROPS.has(prop)
+}
+
+function getFillSelectionRect() {
+  const a = fillSelectionAnchor.value || fillSelectedCell.value
+  const f = fillSelectedCell.value
+  const r0 = Math.min(a.rowIndex ?? 0, f.rowIndex ?? 0)
+  const r1 = Math.max(a.rowIndex ?? 0, f.rowIndex ?? 0)
+  const c0 = Math.min(a.colIndex ?? 0, f.colIndex ?? 0)
+  const c1 = Math.max(a.colIndex ?? 0, f.colIndex ?? 0)
+  return { r0, r1, c0, c1 }
+}
+
+function isFillCellInSelection(rowIndex, colIndex) {
+  const { r0, r1, c0, c1 } = getFillSelectionRect()
+  return rowIndex >= r0 && rowIndex <= r1 && colIndex >= c0 && colIndex <= c1
+}
+
+function setFillSelection(rowIndex, colIndex, { extend = false } = {}) {
+  const maxRow = Math.max(0, fillRows.value.length - 1)
+  const maxCol = Math.max(0, fillColumns.value.length - 1)
+  const r = Math.max(0, Math.min(maxRow, rowIndex))
+  const c = Math.max(0, Math.min(maxCol, colIndex))
+  if (!extend) fillSelectionAnchor.value = { rowIndex: r, colIndex: c }
+  fillSelectedCell.value = { rowIndex: r, colIndex: c }
+}
+
+function onFillCellMouseDown(event, rowIndex, colIndex, prop) {
+  if (event.button !== 0) return
+  if (event.target?.closest?.('.cell-date-edit') || event.target?.closest?.('.out-th-fill-date-popper')) {
+    return
+  }
+  if (isFillReadonlyKeyProp(prop)) {
+    fillSelectingDrag.value = false
+    stopFillEdit()
+    setFillSelection(rowIndex, colIndex, { extend: !!event.shiftKey })
+    return
+  }
+  if (event.shiftKey) {
+    event.preventDefault()
+    stopFillEdit()
+    setFillSelection(rowIndex, colIndex, { extend: true })
+    return
+  }
+  fillSelectingDrag.value = true
+  stopFillEdit()
+  setFillSelection(rowIndex, colIndex, { extend: false })
+}
+
+function onFillCellMouseEnter(rowIndex, colIndex) {
+  if (!fillSelectingDrag.value) return
+  setFillSelection(rowIndex, colIndex, { extend: true })
+}
+
+function onFillCellMouseUp(event, rowIndex, colIndex, prop) {
+  if (!fillSelectingDrag.value) return
+  fillSelectingDrag.value = false
+  if (isFillReadonlyKeyProp(prop)) return
+  const { r0, r1, c0, c1 } = getFillSelectionRect()
+  if (r0 === r1 && c0 === c1) {
+    startFillEdit(rowIndex, colIndex, prop, true)
+  }
+}
+
+function onFillCellClick(event, rowIndex, colIndex, prop) {
+  // 拖选结束已由 mouseup 处理；Shift 单击在 mousedown 已处理
+  if (event.shiftKey || fillSelectingDrag.value) return
+}
+
+function endFillSelectingDrag() {
+  fillSelectingDrag.value = false
+}
+
+function startFillEdit(rowIndex, colIndex, prop, saveHistory = true) {
+  if (isFillReadonlyKeyProp(prop)) {
+    setFillSelection(rowIndex, colIndex)
+    fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
+    fillEditStartValue = null
+    return
+  }
+  if (isFillUrgencyColumn(prop)) {
+    setFillSelection(rowIndex, colIndex)
+    fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
+    fillEditStartValue = null
+    return
+  }
+  if (isFillStatusColumn(prop)) {
+    setFillSelection(rowIndex, colIndex)
+    fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
+    fillEditStartValue = null
+    ElMessage.info('状态不可在此编辑，请由物料管理员在列表中走「状态变更」流程')
+    return
+  }
+  if (isFillCustomsColumn(prop)) {
+    setFillSelection(rowIndex, colIndex)
+    fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
+    fillEditStartValue = null
+    ElMessage.info('报关资料由「报关资料」料号清单自动关联，不可手改')
+    return
+  }
+  const entering = fillEditingCell.value.rowIndex !== rowIndex || fillEditingCell.value.colIndex !== colIndex
+  if (entering && saveHistory && !fillEditHistorySaved) {
+    saveFillHistory()
+    fillEditHistorySaved = true
+  }
+  fillEditingCell.value = { rowIndex, colIndex }
+  const row = fillRows.value[rowIndex]
+  fillEditStartValue = row && prop != null ? String(row[prop] ?? '') : null
+  setFillSelection(rowIndex, colIndex)
+  nextTick(() => {
+    focusFillCellInput()
+  })
+}
+
+function focusFillCellInput() {
+  const wrap = fillTableWrapper.value
+  if (wrap) {
+    const editingTd = wrap.querySelector?.('td.editing')
+    const dateInput = editingTd?.querySelector?.('input.cell-date-text')
+    if (dateInput && typeof dateInput.focus === 'function') {
+      dateInput.focus()
+      if (typeof dateInput.select === 'function') dateInput.select()
+      return
+    }
+  }
+  let input = fillCellInput.value
+  if (Array.isArray(input)) {
+    input = input.find(el => el && (typeof el.focus === 'function' || el.tagName === 'INPUT')) || input[0]
+  }
+  if (!input) return
+  const native = input.tagName === 'INPUT' ? input : input?.$el?.querySelector?.('input')
+  const target = native || input
+  if (typeof target.focus === 'function') target.focus()
+  if (typeof target.select === 'function') target.select()
+}
+
+function stopFillEdit() {
+  const rowIdx = fillEditingCell.value.rowIndex
+  const colIdx = fillEditingCell.value.colIndex
+  if (rowIdx >= 0) {
+    const row = fillRows.value[rowIdx]
+    const prop = fillColumns.value[colIdx]?.prop
+    if (row && prop && fillEditStartValue != null && String(row[prop] ?? '') !== fillEditStartValue) {
+      touchFillCell(row, prop)
+    }
+    syncFillRowCustomsInfo(row)
+  }
+  fillDatePickerOpen.value = false
+  fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
+  fillEditHistorySaved = false
+  fillEditStartValue = null
+}
+
+function moveToFillCell(rowIndex, colIndex, { extend = false } = {}) {
+  if (fillRows.value.length === 0) return
+  rowIndex = Math.max(0, Math.min(fillRows.value.length - 1, rowIndex))
+  colIndex = Math.max(0, Math.min(fillColumns.value.length - 1, colIndex))
+  stopFillEdit()
+  setFillSelection(rowIndex, colIndex, { extend })
+  const targetPage = Math.floor(rowIndex / fillPageSize.value) + 1
+  if (targetPage !== fillPageNum.value) {
+    fillPageNum.value = targetPage
+  }
+  if (extend) return
+  nextTick(() => startFillEdit(rowIndex, colIndex, fillColumns.value[colIndex]?.prop, false))
+}
+
+function moveToFillNextCell(rowIndex, colIndex, isEnter) {
+  stopFillEdit()
+  if (isEnter) moveToFillCell(rowIndex + 1, colIndex)
+  else moveToFillCell(rowIndex, colIndex + 1)
+}
+
+function handleFillInputKeyDown(event) {
+  if (handleFillShortcut(event)) return
+}
+
+function handleFillCellKeyDown(event, rowIndex, colIndex) {
+  if (handleFillShortcut(event)) return
+  const extend = event.shiftKey
+  if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    moveToFillCell(rowIndex - 1, colIndex, { extend })
+  } else if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    moveToFillCell(rowIndex + 1, colIndex, { extend })
+  } else if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    moveToFillCell(rowIndex, colIndex - 1, { extend })
+  } else if (event.key === 'ArrowRight') {
+    event.preventDefault()
+    moveToFillCell(rowIndex, colIndex + 1, { extend })
+  } else if (event.key === 'Enter') moveToFillNextCell(rowIndex, colIndex, true)
+  else if (event.key === 'Tab') moveToFillNextCell(rowIndex, colIndex, false)
+  else if (fillEditingCell.value.rowIndex !== rowIndex || fillEditingCell.value.colIndex !== colIndex) {
+    startFillEdit(rowIndex, colIndex, fillColumns.value[colIndex]?.prop)
+  }
+}
+
+/** 解析粘贴文本，支持 Excel 引号包裹的换行/制表符单元格 */
+function parsePasteAsRows(text) {
+  if (!text || typeof text !== 'string') return []
+  const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  const rows = []
+  let currentRow = []
+  let currentCell = ''
+  let i = 0
+  let inQuotes = false
+  while (i < normalized.length) {
+    const c = normalized[i]
+    if (inQuotes) {
+      if (c === '"') {
+        if (normalized[i + 1] === '"') {
+          currentCell += '"'
+          i += 2
+          continue
+        }
+        inQuotes = false
+        i += 1
+        continue
+      }
+      currentCell += c
+      i += 1
+      continue
+    }
+    if (c === '"') {
+      inQuotes = true
+      i += 1
+      continue
+    }
+    if (c === '\t') {
+      currentRow.push(currentCell)
+      currentCell = ''
+      i += 1
+      continue
+    }
+    if (c === '\n') {
+      currentRow.push(currentCell)
+      currentCell = ''
+      rows.push(currentRow)
+      currentRow = []
+      i += 1
+      continue
+    }
+    currentCell += c
+    i += 1
+  }
+  currentRow.push(currentCell)
+  rows.push(currentRow)
+  return rows
+}
+
+function getFillScalarPasteRawValue(lines) {
+  if (!lines?.length) return null
+  if (lines[0].length !== 1) return null
+  const v0 = lines[0][0]
+  if (lines.length === 1) return v0
+  const trailingOk = lines.slice(1).every(r => r.length === 1 && String(r[0] ?? '').trim() === '')
+  return trailingOk ? v0 : null
+}
+
+function applyPasteToFillRows(pasteRows, startRow, startCol) {
+  if (!pasteRows.length) return 0
+  const rowIndex = Math.max(0, startRow)
+  const colIndex = Math.max(0, startCol)
+  const requiredRows = rowIndex + pasteRows.length
+  while (fillRows.value.length < requiredRows) {
+    fillRows.value.push(createEmptyFillRow())
+  }
+  let maxCols = 0
+  pasteRows.forEach((cells, rIdx) => {
+    if (cells.length > maxCols) maxCols = cells.length
+    cells.forEach((val, cIdx) => {
+      const targetCol = colIndex + cIdx
+      if (targetCol >= fillColumns.value.length) return
+      const prop = fillColumns.value[targetCol].prop
+      const target = fillRows.value[rowIndex + rIdx]
+      // 单号/料号：已有值不可粘贴改写；空位允许粘贴，便于整表导入定位
+      if (isFillReadonlyKeyProp(prop) && String(target?.[prop] ?? '').trim()) return
+      const raw = String(val).replace(/\n/g, ' ').trim()
+      if (isFillStatusColumn(prop)) {
+        // 状态不接受粘贴改写；新建保持待办，编辑保持原值
+        if (!fillIsSingleRowEdit.value) {
+          target[prop] = '待办'
+        }
+        return
+      }
+      if (isFillDateColumn(prop)) {
+        assignPastedDateCell(target, prop, raw, rowIndex + rIdx + 1)
+      } else if (isFillCustomsColumn(prop)) {
+        // 报关资料不可粘贴改写，由料号清单自动关联
+        return
+      } else if (isFillUrgencyColumn(prop)) {
+        let u = raw
+        if (OUT_TH_URGENCY_OPTIONS.includes(raw)) u = raw
+        else if (raw.includes('高')) u = '高'
+        else if (raw.includes('中')) u = '中'
+        else if (raw.includes('一般') || raw.includes('普通') || raw.includes('低')) u = '一般'
+        target[prop] = u
+      } else {
+        target[prop] = raw
+      }
+      touchFillCell(target, prop)
+    })
+    syncFillRowCustomsInfo(fillRows.value[rowIndex + rIdx])
+  })
+  return maxCols
+}
+
+function buildFillSelectionTsv() {
+  const { r0, r1, c0, c1 } = getFillSelectionRect()
+  const lines = []
+  for (let r = r0; r <= r1; r++) {
+    const row = fillRows.value[r]
+    if (!row) continue
+    const cells = []
+    for (let c = c0; c <= c1; c++) {
+      const prop = fillColumns.value[c]?.prop
+      cells.push(String(row?.[prop] ?? ''))
+    }
+    lines.push(cells.join('\t'))
+  }
+  return lines.join('\n')
+}
+
+function clearFillSelectionValues() {
+  saveFillHistory()
+  const { r0, r1, c0, c1 } = getFillSelectionRect()
+  for (let r = r0; r <= r1; r++) {
+    const row = fillRows.value[r]
+    if (!row) continue
+    for (let c = c0; c <= c1; c++) {
+      const prop = fillColumns.value[c]?.prop
+      if (!prop) continue
+      if (isFillReadonlyKeyProp(prop) || isFillStatusColumn(prop) || isFillCustomsColumn(prop)) continue
+      if (isFillUrgencyColumn(prop)) row[prop] = '一般'
+      else row[prop] = ''
+      touchFillCell(row, prop)
+    }
+    syncFillRowCustomsInfo(row)
+  }
+}
+
+function isFillInputTextPartialSelection() {
+  const el = document.activeElement
+  if (!el || el.tagName !== 'INPUT') return false
+  if (!el.classList?.contains('cell-input') && !el.classList?.contains('cell-date-text')) return false
+  const start = el.selectionStart
+  const end = el.selectionEnd
+  if (start == null || end == null) return false
+  const len = String(el.value ?? '').length
+  // 全选或无选区 → 按单元格操作；部分选中 → 交给浏览器
+  return end > start && !(start === 0 && end === len)
+}
+
+function isFillInputTextEditing() {
+  const el = document.activeElement
+  if (!el || el.tagName !== 'INPUT') return false
+  return !!(el.classList?.contains('cell-input') || el.classList?.contains('cell-date-text'))
+}
+
+async function copyFillSelectionToClipboard() {
+  const text = buildFillSelectionTsv()
+  const { r0, r1, c0, c1 } = getFillSelectionRect()
+  const rows = r1 - r0 + 1
+  const cols = c1 - c0 + 1
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success(rows * cols > 1 ? `已复制 ${rows} 行 × ${cols} 列` : '已复制')
+  } catch {
+    ElMessage.error('复制失败，请检查浏览器剪贴板权限')
+  }
+}
+
+async function cutFillSelectionToClipboard() {
+  await copyFillSelectionToClipboard()
+  clearFillSelectionValues()
+}
+
+function handleFillShortcut(event) {
+  const ctrl = event.ctrlKey || event.metaKey
+  if (!ctrl) return false
+  const key = String(event.key || '').toLowerCase()
+  if (key === 'z' && !event.shiftKey) {
+    // 单元格输入框内交给浏览器文字撤销，避免误把整表回滚到粘贴态
+    if (isFillInputTextEditing()) return false
+    event.preventDefault()
+    stopFillEdit()
+    undoFillChange()
+    return true
+  }
+  if (key === 'c') {
+    if (isFillInputTextPartialSelection()) return false
+    event.preventDefault()
+    stopFillEdit()
+    void copyFillSelectionToClipboard()
+    return true
+  }
+  if (key === 'x') {
+    if (isFillInputTextPartialSelection()) return false
+    event.preventDefault()
+    stopFillEdit()
+    void cutFillSelectionToClipboard()
+    return true
+  }
+  if (key === 'v') {
+    // 交给 paste 事件（可拿到 clipboardData）；若在非可编辑区则主动读剪贴板
+    if (event.target?.closest?.('input.cell-input') || event.target?.closest?.('.cell-date-edit')) {
+      return false
+    }
+    event.preventDefault()
+    stopFillEdit()
+    void pasteFillFromClipboard()
+    return true
+  }
+  return false
+}
+
+async function pasteFillFromClipboard(event) {
+  let text = event?.clipboardData?.getData('text/plain') || event?.clipboardData?.getData('text') || ''
+  if (!text) {
+    try {
+      text = await navigator.clipboard.readText()
+    } catch {
+      ElMessage.error('无法读取剪贴板，请使用 Ctrl+V 粘贴到单元格')
+      return
+    }
+  }
+  if (!text) return
+
+  const lines = parsePasteAsRows(text)
+  if (!lines.length) return
+
+  saveFillHistory()
+
+  const { r0, r1, c0, c1 } = getFillSelectionRect()
+  let startRow = Math.max(0, r0)
+  let startCol = Math.max(0, c0)
+  const selRows = Math.max(1, r1 - r0 + 1)
+  const selCols = Math.max(1, c1 - c0 + 1)
+
+  const scalar = getFillScalarPasteRawValue(lines)
+  if (scalar !== null && (selRows > 1 || selCols > 1)) {
+    const matrix = Array.from({ length: selRows }, () => Array.from({ length: selCols }, () => scalar))
+    applyPasteToFillRows(matrix, startRow, startCol)
+    await nextTick()
+    fillSelectionAnchor.value = { rowIndex: startRow, colIndex: startCol }
+    fillSelectedCell.value = {
+      rowIndex: startRow + selRows - 1,
+      colIndex: startCol + selCols - 1
+    }
+    ElMessage.success(`已粘贴到选区 ${selRows}×${selCols}`)
+    return
+  }
+
+  if (scalar !== null && lines.length === 1 && lines[0].length === 1) {
+    const targetRow = fillIsSingleRowEdit.value ? 0 : startRow
+    applyPasteToFillRows([[scalar]], targetRow, startCol)
+    await nextTick()
+    setFillSelection(targetRow, startCol)
+    ElMessage.success('已粘贴')
+    return
+  }
+
+  const pasteLines = fillIsSingleRowEdit.value ? lines.slice(0, 1) : lines
+  const maxCols = applyPasteToFillRows(pasteLines, startRow, startCol)
+  const targetPage = Math.floor(startRow / fillPageSize.value) + 1
+  if (targetPage !== fillPageNum.value) fillPageNum.value = targetPage
+
+  await nextTick()
+  const endRow = Math.min(fillRows.value.length - 1, startRow + pasteLines.length - 1)
+  const endCol = Math.min(fillColumns.value.length - 1, startCol + Math.max(1, maxCols) - 1)
+  fillSelectionAnchor.value = { rowIndex: startRow, colIndex: startCol }
+  fillSelectedCell.value = { rowIndex: endRow, colIndex: endCol }
+  ElMessage.success(`已粘贴 ${pasteLines.length} 行 × ${maxCols} 列`)
+}
+
+async function handleFillPaste(event) {
+  const text = event?.clipboardData?.getData('text/plain') || event?.clipboardData?.getData('text')
+  if (!text) return
+  event.preventDefault()
+  event.stopPropagation?.()
+  stopFillEdit()
+  await pasteFillFromClipboard(event)
+}
+
+function handleFillTableKeyDown(event) {
+  if (handleFillShortcut(event)) return
+  if (event.target?.closest?.('input.cell-input') || event.target?.closest?.('.cell-date-edit') || event.target?.closest?.('.cell-date-input')) return
+  const { rowIndex, colIndex } = fillSelectedCell.value
+  const extend = event.shiftKey
+  if (event.key === 'ArrowUp') { event.preventDefault(); moveToFillCell(rowIndex - 1, colIndex, { extend }) }
+  else if (event.key === 'ArrowDown') { event.preventDefault(); moveToFillCell(rowIndex + 1, colIndex, { extend }) }
+  else if (event.key === 'ArrowLeft') { event.preventDefault(); moveToFillCell(rowIndex, colIndex - 1, { extend }) }
+  else if (event.key === 'ArrowRight') { event.preventDefault(); moveToFillCell(rowIndex, colIndex + 1, { extend }) }
+  else if (event.key === 'Enter') { event.preventDefault(); moveToFillCell(rowIndex, colIndex) }
+  else if ((event.key === 'Delete' || event.key === 'Backspace') && rowIndex >= 0) {
+    event.preventDefault()
+    clearFillSelectionValues()
+  }
+}
+
+async function saveFillDialogData() {
+  if (fillDialogSaving.value) return
+  fillDialogSaving.value = true
+  try {
+    await flushFillEditorBeforeSave()
+    // 冻结当前表格快照，避免异步保存过程中被编辑态/撤销栈干扰
+    const rowsNow = snapshotFillRows()
+    const [startMonth, endMonth] = monthRange.value || []
+    const dateErrors = validateRowsDateFormat(rowsNow)
+    if (dateErrors.length) {
+      ElMessage.error(dateErrors[0])
+      if (dateErrors.length > 1) {
+        ElMessage.error(`另有 ${dateErrors.length - 1} 处日期格式不符合 YYYY/MM/DD，请修正后再保存`)
+      }
+      // 把规范化后的日期写回界面
+      fillRows.value = rowsNow
+      return
+    }
+    const requiredErrors = validateFillRequiredFields(rowsNow)
+    if (requiredErrors.length) {
+      ElMessage.error(requiredErrors[0])
+      return
+    }
+    if (fillIsSingleRowEdit.value) {
+      const row = rowsNow[0]
+      const id = row?._legacyDetailId ?? row?.legacyDetailId ?? row?.id
+      if (id == null || id === '') {
+        ElMessage.error('无法保存：缺少行 id')
+        return
+      }
+      if (isFillRowEmpty(row)) {
+        ElMessage.error('请至少填写一列业务数据后再保存')
+        return
+      }
+      const fallback = startMonth || endMonth || ''
+      const payload = rowToUpdatePayload(row, 'detail')
+      await updateOutThDetail(id, payload, fallback)
+      fillIsSingleRowEdit.value = false
+      fillDialogForceClose.value = true
+      fillDialogVisible.value = false
+      await queryData()
+      ElMessage.success('已保存')
+      return
+    }
+    if (fillIsSingleRowCreate.value) {
+      const rowsToCreate = rowsNow.filter(row => !isFillRowEmpty(row))
+      if (!rowsToCreate.length) {
+        ElMessage.error('请至少填写一列数据后再保存')
+        return
+      }
+      const missingDate = rowsToCreate.find(r => !String(r.actualSuzhouDate || '').trim())
+      if (missingDate) {
+        ElMessage.error('合并成表单时，每行都需填写出苏州日期（取自首行作为表单日期）')
+        return
+      }
+      const fallback = startMonth || endMonth || ''
+      const createdIds = []
+      for (const row of rowsToCreate) {
+        const payload = rowToUpdatePayload(row, 'detail')
+        // 强制带上本行日期，避免被表单头/空列逻辑冲掉
+        payload.actualSuzhouDate = String(row.actualSuzhouDate || '').trim()
+        payload.arriveThailandDate = String(row.arriveThailandDate || '').trim()
+        payload.remark = String(row.remark || '').trim()
+        const res = await createOutThDetail(payload, fallback)
+        const newId = res?.data?.id ?? res?.id
+        if (newId != null && newId !== '') createdIds.push(Number(newId))
+      }
+      let formNo = ''
+      if (createdIds.length) {
+        const formRes = await createOutThFormFromDetails({
+          detailIds: createdIds,
+          header: {
+            actualSuzhouDate: String(rowsToCreate[0].actualSuzhouDate || '').trim(),
+            arriveThailandDate: '',
+            remark: ''
+          }
+        }, fallback)
+        formNo = formRes?.data?.formNo || formRes?.formNo || ''
+      }
+      fillIsSingleRowCreate.value = false
+      fillDialogForceClose.value = true
+      fillDialogVisible.value = false
+      await queryData()
+      if (formNo) {
+        ElMessage.success(`已新增 ${createdIds.length} 条物料并合并为表单 ${formNo}`)
+      } else {
+        ElMessage.success(`已新增 ${createdIds.length} 条物料并合并为同一张表单`)
+      }
+      return
+    }
+    if (fillDialogMode.value === 'formEdit') {
+      const meta = fillFormEditMeta.value
+      if (!meta?.id) {
+        ElMessage.error('缺少单据信息，请重新打开')
+        return
+      }
+      const rowsToSave = rowsNow.filter(row => !isFillRowEmpty(row))
+      if (!rowsToSave.length) {
+        ElMessage.error('请至少保留一条明细')
+        return
+      }
+      const [startMonthOnly] = monthRange.value || []
+      try {
+        const lines = rowsToSave.map((row, idx) => {
+          const payload = {}
+          fillColumns.value.forEach(col => {
+            payload[col.prop] = row[col.prop] ?? ''
+          })
+          if (row._lineId) payload.id = row._lineId
+          if (row._legacyDetailId) payload.legacyDetailId = row._legacyDetailId
+          payload.lineNo = idx + 1
+          syncFillRowCustomsInfo(row)
+          payload.customsInfo = row.customsInfo || '无'
+          return payload
+        })
+        await updateOutThForm(meta.id, {
+          arriveThailandDate: meta.arriveThailandDate || '',
+          remark: meta.remark || '',
+          lines
+        }, startMonthOnly)
+        fillDialogForceClose.value = true
+        fillDialogVisible.value = false
+        await queryData()
+        ElMessage.success('表单已保存')
+        if (formDrawerVisible.value && formDrawerForm.value?.id === meta.id) {
+          await openFormDrawer({ id: meta.id })
+        }
+      } catch (error) {
+        ElMessage.error(formatApiError(error, '保存表单失败'))
+      }
+      return
+    }
+    if (fillDialogMode.value === 'extended') {
+      // 再刷一次，确保与界面一致后落库
+      syncFillInputsFromDom()
+      reconcileExtendedFormLevelFields(fillRows.value)
+      const rowsToSave = snapshotFillRows().filter(row => !isFillRowEmpty(row))
+      if (!rowsToSave.length) {
+        ElMessage.error('请至少填写一行「单号 + 料号 + 运单号」后再保存')
+        return
+      }
+      const missingWaybill = rowsToSave.find(r => !String(r.waybillNo || '').trim())
+      if (missingWaybill) {
+        ElMessage.error('扩展录入每行运单号必填，请补全后再保存')
+        return
+      }
+      const payloadRows = rowsToSave.map(row => {
+        const next = {
+          formNo: String(row.formNo || '').trim(),
+          model: String(row.model || '').trim()
+        }
+        const lineId = row._lineId ?? row.id
+        if (lineId != null && String(lineId).trim() !== '') next.lineId = Number(lineId) || lineId
+        const legacyId = row._legacyDetailId ?? row.legacyDetailId
+        if (legacyId != null && String(legacyId).trim() !== '') next.legacyDetailId = Number(legacyId) || legacyId
+        fillColumns.value.forEach(col => {
+          if (col.prop === 'formNo' || col.prop === 'model') return
+          const v = String(row[col.prop] ?? '').trim()
+          if (v && v !== '/' && v !== '-') next[col.prop] = v
+        })
+        return next
+      })
+      const withFields = payloadRows.filter(r => Object.keys(r).length > 2)
+      if (!withFields.length) {
+        ElMessage.error('表格里没有可保存的字段内容，请先粘贴或填写后再保存')
+        return
+      }
+      const res = await saveOutThExtendedEntries(payloadRows)
+      const data = res?.data || {}
+      const updated = Number(data.updatedCount) || 0
+      const failed = Number(data.errorCount) || 0
+      const errList = Array.isArray(data.errors) ? data.errors.filter(Boolean) : []
+      fillDialogForceClose.value = true
+      fillDialogVisible.value = false
+      await queryData()
+      if (failed > 0) {
+        const detail = errList.slice(0, 3).join('；')
+        ElMessage.error(
+          `已保存 ${updated} 行，失败 ${failed} 行`
+          + (detail ? `：${detail}` : '')
+          + (errList.length > 3 ? '…' : '')
+        )
+      } else {
+        ElMessage.success(`已保存 ${updated || rowsToSave.length} 行`)
+      }
+      return
+    }
+    ElMessage.error('已禁用整月覆盖录入，请用「新增物料」逐条添加，避免批量造出无表单数据')
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    ElMessage.error(formatApiError(error, '填写保存失败'))
+  } finally {
+    fillDialogSaving.value = false
+  }
+}
+
+onMounted(() => {
+  if (typeof window === 'undefined') return
+  window.addEventListener('resize', scheduleOutThLayoutRefresh, { passive: true })
+  window.addEventListener('mouseup', endFillSelectingDrag)
+  nextTick(() => {
+    observeOutThTableWraps()
+    updateOutThTableLayout()
+  })
+})
+
+onUnmounted(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', scheduleOutThLayoutRefresh)
+    window.removeEventListener('mouseup', endFillSelectingDrag)
+  }
+  clearTimeout(outThResizeTimer)
+  outThTableWrapObserver?.disconnect()
+  outThTableWrapObserver = null
+  observedTableWraps.clear()
+})
+</script>
+
+<style scoped>
+.cell-select {
+  width: 100%;
+}
+
+.out-th-root {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  /* 纸金暖调 */
+  --out-font: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  --out-paper: #f5f0e6;
+  --out-paper-deep: #ebe4d6;
+  --out-surface: #fffdf8;
+  --out-text: #2c2820;
+  --out-text-secondary: #6b6458;
+  --out-text-tertiary: #9a9286;
+  --out-text-quaternary: #c4bcb0;
+  --out-primary: #b8956a;
+  --out-primary-strong: #a67c52;
+  --out-primary-soft: rgba(184, 149, 106, 0.14);
+  --out-border: #e6ddd0;
+  --out-op-col-bg: #efe6d8;
+  --out-op-col-bg-hover: #e8dcc8;
+  --out-teal: #b8956a;
+  --out-teal-soft: rgba(184, 149, 106, 0.12);
+  --out-shadow: 0 10px 32px rgba(80, 60, 30, 0.08);
+  --out-shadow-soft: 0 2px 8px rgba(80, 60, 30, 0.04);
+  --out-radius: 8px;
+  --out-radius-sm: 6px;
+  --out-spring: 200ms ease;
+  font-family: var(--out-font);
+  font-size: 14px;
+  line-height: 1.5715;
+  color: var(--out-text);
+  background: var(--out-paper);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.out-th-layout {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+}
+
+.out-th-side {
+  flex: 0 0 168px;
+  width: 168px;
+  display: flex;
+  flex-direction: column;
+  background: var(--out-paper-deep);
+  border-right: 1px solid var(--out-border);
+  min-height: 0;
+  font-family: var(--out-font);
+}
+
+.out-th-side-nav {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 4px;
+}
+
+.out-th-side-menu {
+  border-right: none;
+  background: transparent;
+  --el-menu-bg-color: transparent;
+  --el-menu-hover-bg-color: var(--out-primary-soft);
+  --el-menu-active-color: var(--out-primary-strong);
+  font-family: var(--out-font);
+}
+
+.out-th-side-menu :deep(.el-sub-menu__title),
+.out-th-side-menu :deep(.el-menu-item) {
+  height: 32px;
+  line-height: 32px;
+  border-radius: 6px;
+  margin: 1px 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--out-text);
+  padding-left: 10px !important;
+}
+
+.out-th-side-menu :deep(.el-sub-menu__title) {
+  height: 36px;
+  line-height: 36px;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.out-th-side-menu :deep(.el-sub-menu__icon-arrow) {
+  display: none;
+}
+
+.out-th-side-menu :deep(.el-sub-menu .el-menu-item) {
+  padding-left: 28px !important;
+  min-width: 0;
+  height: 30px;
+  line-height: 30px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--out-text);
+}
+
+.out-th-side-menu :deep(.el-sub-menu__title .el-icon),
+.out-th-side-menu :deep(.el-menu-item .el-icon) {
+  margin-right: 6px;
+  font-size: 14px;
+  color: inherit;
+  width: 14px;
+}
+
+.out-th-side-menu :deep(.el-menu-item) {
+  display: flex;
+  align-items: center;
+}
+
+.out-th-side-item-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: inherit;
+  color: inherit;
+}
+
+.out-th-side-badge {
+  flex-shrink: 0;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: #fff1f0;
+  color: #ff4d4f;
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.out-th-side-badge-count {
+  color: #2c2820;
+}
+
+.out-th-side-menu :deep(.el-menu-item.is-active .out-th-side-badge) {
+  background: #ffccc7;
+}
+
+.out-th-side-menu :deep(.el-menu-item.is-active .out-th-side-badge-count) {
+  color: #1a1612;
+}
+
+.out-th-side-menu :deep(.el-sub-menu__title:hover),
+.out-th-side-menu :deep(.el-menu-item:hover) {
+  background: var(--out-primary-soft) !important;
+  color: var(--out-text);
+}
+
+.out-th-side-menu :deep(.el-menu-item.is-active) {
+  background: var(--out-surface) !important;
+  color: var(--out-primary-strong);
+  box-shadow: inset 3px 0 0 var(--out-primary);
+}
+
+.out-th-side-user {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--out-border);
+  background: #e8e1d4;
+}
+
+.out-th-side-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #b8956a, #c9a87c);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.out-th-side-name {
+  font-size: 12px;
+  color: var(--out-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.out-th-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ledger-card {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  margin: 2px var(--out-page-x) 4px;
+  background: var(--out-surface);
+  border: 1px solid var(--out-border);
+  border-radius: var(--out-radius);
+  box-shadow: var(--out-shadow-soft);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ledger-card-view {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--out-text-quaternary);
+}
+button.guide-jump {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  font: inherit;
+  color: var(--out-primary);
+  text-align: left;
+}
+button.guide-jump:hover {
+  color: var(--out-primary-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* 整页布局：纸金暖调 */
+.lplan-container {
+  --out-page-x: 8px;
+  --out-page-gap: 6px;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  flex: 1;
+  min-height: 0;
+  background: transparent;
+  overflow: hidden;
+  font-family: var(--out-font);
+  box-sizing: border-box;
+  font-size: 14px;
+  line-height: 1.5715;
+  color: var(--out-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+.control-panel {
+  flex-shrink: 0;
+  margin: 6px var(--out-page-x) 0;
+  width: auto;
+  background: var(--out-surface);
+  border: 1px solid var(--out-border);
+  border-radius: var(--out-radius);
+  box-shadow: var(--out-shadow);
+  overflow: hidden;
+}
+
+.status-board {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+
+.status-board-in-header {
+  padding: 0;
+  background: transparent;
+  border: none;
+  width: fit-content;
+  max-width: 720px;
+  margin-left: auto;
+  margin-right: 0;
+}
+
+.status-board-card {
+  flex: 1 1 0;
+  min-width: 88px;
+  max-width: 120px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--out-border);
+  border-radius: var(--out-radius-sm);
+  background: var(--out-surface);
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: border-color var(--out-spring), box-shadow var(--out-spring),
+    background var(--out-spring);
+  box-shadow: none;
+}
+
+.status-board-card:hover {
+  border-color: rgba(0, 0, 0, 0.12);
+  box-shadow: var(--out-shadow-soft);
+  transform: none;
+}
+
+.status-board-card:active {
+  transform: scale(0.97);
+}
+
+.status-board-card.active {
+  border-color: rgba(184, 149, 106, 0.35);
+  background: var(--out-primary-soft);
+  box-shadow: 0 0 0 1px rgba(184, 149, 106, 0.18);
+}
+
+.status-board-icon {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.04);
+  color: var(--out-text-tertiary);
+  font-size: 12px;
+}
+
+.status-board-card.tone-pending .status-board-icon {
+  background: rgba(255, 149, 0, 0.14);
+  color: #ff9500;
+}
+.status-board-card.tone-processing .status-board-icon {
+  background: var(--out-primary-soft);
+  color: var(--out-primary);
+}
+.status-board-card.tone-customs .status-board-icon {
+  background: rgba(90, 200, 250, 0.18);
+  color: #32ade6;
+}
+.status-board-card.tone-done .status-board-icon {
+  background: rgba(52, 199, 89, 0.14);
+  color: #34c759;
+}
+.status-board-card.tone-total .status-board-icon {
+  background: rgba(0, 0, 0, 0.05);
+  color: var(--out-text-secondary);
+}
+
+.status-board-meta {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+
+.status-board-label {
+  font-size: 11px;
+  color: var(--out-text-tertiary);
+  line-height: 1.2;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.status-board-value {
+  font-size: 17px;
+  line-height: 1.1;
+  font-weight: 670;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--out-font);
+}
+
+.status-board-sub {
+  display: none;
+}
+
+.status-board-card.tone-total .status-board-value {
+  color: var(--out-text);
+}
+.status-board-card.tone-pending .status-board-value {
+  color: #c93400;
+}
+.status-board-card.tone-processing .status-board-value {
+  color: var(--out-primary-strong);
+}
+.status-board-card.tone-customs .status-board-value {
+  color: #0891b2;
+}
+.status-board-card.tone-done .status-board-value {
+  color: #248a3d;
+}
+
+.top-toolbar {
+  padding: 6px 12px;
+  background: transparent;
+  border-bottom: 1px solid var(--out-border);
+}
+
+.toolbar-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+  min-width: 0;
+}
+
+.toolbar-section {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.month-range-dual {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.month-range-sep {
+  color: var(--out-text-tertiary);
+  font-size: 13px;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+
+.month-wheel-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 120px;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--out-border);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--out-text);
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: border-color var(--out-spring), box-shadow var(--out-spring), transform 100ms ease-out;
+}
+
+.month-wheel-trigger:hover,
+.month-wheel-trigger.is-open {
+  border-color: rgba(184, 149, 106, 0.45);
+  box-shadow: 0 0 0 3px rgba(184, 149, 106, 0.14);
+}
+
+.month-wheel-trigger:active {
+  transform: scale(0.98);
+}
+
+.month-wheel-caret {
+  font-size: 12px;
+  color: var(--out-text-tertiary);
+}
+
+.op-header-btn {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.label {
+  font-size: 13px;
+  color: var(--out-text);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  flex-shrink: 0;
+}
+
+.label::after {
+  content: none;
+}
+
+.toolbar-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: 4px;
+}
+
+.toolbar-btn {
+  min-width: 64px;
+  height: 28px;
+  font-size: 13px;
+  font-weight: 560;
+  border-radius: 980px;
+  padding: 0 12px;
+  box-shadow: none;
+  transition: transform 100ms ease-out, opacity 160ms ease;
+}
+
+.toolbar-btn:active {
+  transform: scale(0.97);
+}
+
+:deep(.guide-focus-pulse),
+.guide-focus-pulse {
+  position: relative;
+  z-index: 3;
+  animation: outThGuidePulse 0.9s ease-in-out 3;
+  box-shadow: 0 0 0 3px rgba(184, 149, 106, 0.55), 0 0 16px rgba(184, 149, 106, 0.35) !important;
+  border-radius: 8px;
+}
+
+@keyframes outThGuidePulse {
+  0%, 100% {
+    box-shadow: 0 0 0 3px rgba(184, 149, 106, 0.45), 0 0 10px rgba(184, 149, 106, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(184, 149, 106, 0.25), 0 0 22px rgba(230, 170, 90, 0.45);
+  }
+}
+
+.toolbar-buttons :deep(.el-button.is-plain.el-button--primary) {
+  background: rgba(184, 149, 106, 0.1);
+  border-color: rgba(184, 149, 106, 0.42);
+  color: var(--out-primary-strong, #a67c52);
+}
+
+.toolbar-buttons :deep(.el-button.is-plain.el-button--primary:hover) {
+  background: rgba(184, 149, 106, 0.18);
+  border-color: rgba(184, 149, 106, 0.55);
+  color: var(--out-primary-strong, #a67c52);
+}
+
+.toolbar-buttons :deep(.el-button.is-plain.el-button--primary.is-disabled) {
+  background: rgba(184, 149, 106, 0.06);
+  border-color: rgba(184, 149, 106, 0.2);
+  color: rgba(166, 124, 82, 0.45);
+}
+
+.row-action-cell {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0;
+  flex-wrap: nowrap;
+}
+
+.row-action-muted {
+  color: #cbd5e1;
+  font-size: 12px;
+}
+
+.status-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.status-step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.status-step-hint {
+  margin: 0;
+  font-size: 12px;
+  color: #9a9286;
+}
+
+.sc-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sc-confirm-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--out-text);
+}
+
+.sc-confirm-text b {
+  color: var(--out-primary-strong);
+  font-weight: 680;
+}
+
+.sc-confirm-dirs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sc-dir-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 13px;
+  color: var(--out-text-secondary);
+  cursor: pointer;
+  letter-spacing: -0.01em;
+}
+
+.sc-dir-link:hover {
+  color: var(--out-primary-strong);
+}
+
+.sc-dir-link.is-active {
+  color: var(--out-primary-strong);
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.sc-confirm-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--out-text-tertiary);
+}
+
+.sc-arrive-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sc-arrive-label {
+  flex: 0 0 auto;
+  font-size: 13px;
+  color: var(--out-text-secondary);
+}
+
+.sc-req {
+  margin-left: 2px;
+  color: #c45c3e;
+  font-weight: 650;
+}
+
+.sc-arrive-picker {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+}
+
+.sc-prereq-warn {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #8a4b2a;
+  background: #fff4e8;
+  border: 1px solid #efd2b0;
+  border-radius: 8px;
+}
+
+.sc-prereq-link {
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.sc-customs-warn {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #8a4b2a;
+  background: #fff4e8;
+  border: 1px solid #efd2b0;
+  border-radius: 8px;
+}
+
+.sc-customs-link {
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.sc-arrive-row :deep(.el-input),
+.sc-arrive-row :deep(.el-date-editor) {
+  flex: 1;
+  width: 100%;
+}
+
+.sc-arrive-row :deep(.el-input__wrapper) {
+  background: #fffcf6;
+  box-shadow: 0 0 0 1px var(--out-border) inset;
+}
+
+.sc-arrive-row :deep(.el-input__wrapper:hover),
+.sc-arrive-row :deep(.el-input__wrapper.is-focus) {
+  box-shadow: 0 0 0 1px var(--out-primary) inset;
+}
+
+.extended-form-pick-dialog.el-dialog {
+  width: 820px !important;
+  max-width: min(820px, 96vw);
+  margin-top: 8vh !important;
+}
+
+.extended-form-pick-dialog :deep(.el-dialog) {
+  width: 820px !important;
+  max-width: min(820px, 96vw);
+}
+
+.extended-form-pick-dialog :deep(.el-dialog__body) {
+  padding: 10px 16px 6px;
+}
+
+.efp-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.efp-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.efp-search {
+  width: 220px;
+}
+
+.efp-status {
+  width: 150px;
+}
+
+.efp-meta {
+  margin-left: auto;
+  font-size: 12px;
+  color: #6b6458;
+  white-space: nowrap;
+}
+
+.efp-table {
+  width: 100%;
+}
+
+.efp-table :deep(.el-table__row) {
+  cursor: pointer;
+}
+
+.efp-table :deep(.el-table__body-wrapper) {
+  overflow-x: auto !important;
+}
+
+.efp-pager {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+.efp-tip {
+  margin: 0;
+  font-size: 12px;
+  color: #9a9286;
+  line-height: 1.4;
+}
+
+.eeh-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.eeh-search {
+  width: 240px;
+}
+
+.eeh-meta {
+  margin-left: auto;
+  font-size: 12px;
+  color: #6b6458;
+  white-space: nowrap;
+}
+
+.eeh-tip {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #9a9286;
+  line-height: 1.4;
+}
+
+.status-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 78px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 980px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  cursor: default;
+  white-space: nowrap;
+  box-shadow: none;
+  transition: border-color var(--out-spring), background var(--out-spring),
+    box-shadow var(--out-spring), transform 100ms ease-out;
+}
+
+.status-btn-flow {
+  min-width: 84px;
+}
+
+.status-btn-label {
+  font-weight: 700;
+}
+
+.status-btn.is-clickable {
+  cursor: pointer;
+}
+
+.status-btn.is-clickable:hover {
+  filter: none;
+  transform: translateY(-1px);
+  box-shadow: var(--out-shadow-soft);
+}
+
+.status-btn.is-clickable:active {
+  transform: scale(0.97);
+  box-shadow: none;
+}
+
+.status-btn-caret {
+  font-size: 12px;
+  opacity: 0.9;
+  margin-left: 1px;
+}
+
+.status-btn-pending {
+  background: linear-gradient(180deg, #ff9f40 0%, #f0821e 100%);
+  border-color: #e07010;
+  color: #fff;
+  box-shadow: 0 1px 4px rgba(240, 130, 30, 0.35);
+}
+
+.status-btn.is-clickable.status-btn-pending:hover {
+  background: linear-gradient(180deg, #ffb05a 0%, #f59028 100%);
+  border-color: #d0660c;
+  box-shadow: 0 2px 8px rgba(240, 130, 30, 0.45);
+}
+
+.status-btn-processing {
+  background: linear-gradient(180deg, #c9a47a 0%, #b8956a 100%);
+  border-color: #a67c52;
+  color: #fff;
+  box-shadow: 0 1px 4px rgba(166, 124, 82, 0.32);
+}
+
+.status-btn.is-clickable.status-btn-processing:hover {
+  background: linear-gradient(180deg, #d4b288 0%, #c4a078 100%);
+  border-color: #967046;
+  box-shadow: 0 2px 8px rgba(166, 124, 82, 0.42);
+}
+
+.status-btn-customs {
+  background: linear-gradient(180deg, #5ac8fa 0%, #32ade6 100%);
+  border-color: #1f9fd4;
+  color: #fff;
+  box-shadow: 0 1px 4px rgba(50, 173, 230, 0.35);
+}
+
+.status-btn.is-clickable.status-btn-customs:hover {
+  background: linear-gradient(180deg, #72d0fb 0%, #48b8ea 100%);
+  border-color: #1890c4;
+  box-shadow: 0 2px 8px rgba(50, 173, 230, 0.45);
+}
+
+.status-btn-done {
+  background: #2c2820;
+  border-color: #2c2820;
+  color: #fff;
+  box-shadow: 0 1px 3px rgba(44, 40, 32, 0.28);
+}
+
+.status-btn.is-clickable.status-btn-done:hover {
+  background: #000;
+  border-color: #000;
+}
+
+.status-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+}
+
+.urgency-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 44px;
+  padding: 2px 10px;
+  border: none;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.urgency-btn.is-clickable {
+  cursor: pointer;
+}
+
+.urgency-btn.is-clickable:hover {
+  filter: brightness(0.97);
+  outline: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.urgency-btn-high {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.urgency-btn-medium {
+  background: #ffedd5;
+  color: #c2410c;
+}
+
+.urgency-btn-normal {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.in-todo-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fff7ed;
+  color: #c2410c;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.status-tag-clickable {
+  cursor: pointer;
+}
+
+.status-tag-clickable:hover {
+  opacity: 0.85;
+  outline: 1px solid #79bbff;
+}
+
+.status-tag-lg {
+  font-size: 12px;
+  padding: 0 10px;
+  height: 24px;
+  line-height: 22px;
+  min-width: 64px;
+  text-align: center;
+}
+
+.status-radio-group {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.status-radio-group :deep(.el-radio-button__inner) {
+  min-width: 80px;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+
+.list-table-panel {
+  padding-top: 0;
+}
+
+.table-list :deep(.el-table__header th) {
+  background: #fafafa !important;
+}
+
+.status-log-link {
+  padding: 0 2px;
+  height: auto;
+  font-size: 12px;
+}
+
+.page-admin-hint {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: #64748b;
+  line-height: 1.5;
+}
+
+.page-admin-add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.blocked-batch-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.blocked-batch-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.config-list-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.config-list-search {
+  flex: 1;
+  min-width: 0;
+}
+
+.blocked-remark-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  line-height: 1.4;
+}
+
+.blocked-remark-edit {
+  width: 100%;
+}
+
+.blocked-remark-draft :deep(textarea) {
+  resize: none;
+  overflow-y: auto;
+}
+
+.file-record-upload {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.file-record-remark {
+  flex: 1;
+  min-width: 180px;
+}
+
+.row-action-btn {
+  min-width: 52px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  margin: 0;
+}
+
+/* 切片器：左操作 · 右筛选（筛选贴右） */
+.slicer-panel {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px 10px;
+  background: transparent;
+  border-top: 1px solid var(--out-border);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.slicer-panel .toolbar-buttons {
+  flex: 0 1 auto;
+  margin-left: 0;
+  margin-right: auto;
+  justify-content: flex-start;
+  align-self: flex-start;
+  max-width: none;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.slicer-panel-right {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 1 auto;
+  margin-left: auto;
+  min-width: 0;
+  max-width: none;
+  box-sizing: border-box;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.slicer-panel-label {
+  flex: 0 0 auto;
+  align-self: center;
+  font-size: 12px;
+  color: var(--out-text-secondary);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  padding: 0 2px 0 0;
+}
+
+.slicer-panel-groups {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.slicer-panel::-webkit-scrollbar {
+  height: 5px;
+}
+
+.slicer-panel::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.18);
+  border-radius: 4px;
+}
+
+.slicer-group {
+  border: 1px solid var(--out-border);
+  background: rgba(255, 255, 255, 0.85);
+  flex: 0 0 auto;
+  width: 120px;
+  min-width: 120px;
+  max-width: 120px;
+  border-radius: var(--out-radius-sm);
+  box-shadow: var(--out-shadow-soft);
+  overflow: hidden;
+}
+
+.slicer-group-status {
+  width: 136px;
+  min-width: 136px;
+  max-width: 136px;
+}
+
+.slicer-group-formno {
+  width: 148px;
+  min-width: 148px;
+  max-width: 148px;
+  padding: 4px 6px 6px;
+}
+
+.formno-filter-input {
+  width: 100%;
+}
+.formno-filter-input :deep(.el-input__wrapper) {
+  background: rgba(0, 0, 0, 0.03);
+  box-shadow: 0 0 0 1px var(--out-border) inset;
+  border-radius: 8px;
+}
+
+.slicer-group-view {
+  width: 120px;
+}
+
+.slicer-items-view {
+  grid-template-columns: 1fr 1fr;
+}
+
+.slicer-group-status .slicer-btn {
+  font-size: 12px !important;
+  padding: 3px 6px !important;
+  min-height: 24px !important;
+  line-height: 1.25 !important;
+  border-radius: 6px;
+}
+
+.slicer-group.slicer-active {
+  border-color: rgba(184, 149, 106, 0.35);
+  background: rgba(184, 149, 106, 0.06);
+  box-shadow: 0 0 0 1px rgba(184, 149, 106, 0.12);
+}
+
+.slicer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 4px 8px;
+  background: rgba(0, 0, 0, 0.03);
+  border-bottom: 1px solid var(--out-border);
+  min-height: 28px;
+  gap: 2px;
+}
+
+.slicer-group.slicer-active .slicer-header {
+  background: var(--out-primary-soft);
+  border-bottom-color: rgba(184, 149, 106, 0.18);
+}
+
+.slicer-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--out-text);
+  user-select: none;
+  white-space: nowrap;
+}
+
+.slicer-header-icons {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.slicer-icon {
+  font-size: 13px;
+  color: var(--out-text-tertiary);
+  padding: 0 2px;
+  line-height: 1;
+  user-select: none;
+}
+
+.slicer-icon-action {
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color 120ms ease, background 120ms ease, transform 100ms ease-out;
+}
+
+.slicer-icon-action:hover {
+  color: var(--out-primary);
+  background: rgba(184, 149, 106, 0.1);
+}
+
+.slicer-icon-action:active {
+  transform: scale(0.92);
+  background: rgba(184, 149, 106, 0.16);
+}
+
+.slicer-clear-icon {
+  font-size: 13px;
+  color: #ff3b30;
+  cursor: pointer;
+  padding: 0 2px;
+  line-height: 1;
+}
+
+.slicer-clear-icon:hover {
+  color: #d70015;
+}
+
+.slicer-items {
+  display: grid;
+  gap: 2px;
+  overflow: hidden;
+  padding: 4px;
+}
+
+.slicer-items.is-cols-1 {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.slicer-items.is-cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.slicer-btn {
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 18px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--out-text);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 120ms ease, color 120ms ease, transform 100ms ease-out;
+  outline: none;
+  font-family: inherit;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  text-align: left;
+  margin: 0;
+  max-width: none;
+  border-radius: 6px;
+}
+
+.slicer-btn:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.slicer-btn:active {
+  transform: scale(0.97);
+}
+
+.slicer-btn.active {
+  background: var(--out-primary);
+  color: #fff;
+  border-color: var(--out-primary);
+}
+
+.slicer-group.slicer-active .slicer-btn:not(.active) {
+  background: transparent;
+  color: var(--out-text-tertiary);
+  border-color: transparent;
+}
+
+.slicer-group.slicer-active .slicer-btn:not(.active):hover {
+  color: var(--out-text-secondary);
+  background: rgba(0, 0, 0, 0.04);
+}
+
+/* 主内容区：列表/待办条件切换（非 Tab） */
+.out-th-main-panels {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+.out-th-main-panels > .table-container {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.row-op-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--out-border);
+  border-radius: 980px;
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--out-text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  transition: border-color var(--out-spring), background var(--out-spring),
+    color var(--out-spring), transform 100ms ease-out;
+}
+
+.row-op-btn .el-icon {
+  font-size: 11px;
+}
+
+.row-op-btn:hover,
+.row-op-btn.op-header-btn:hover {
+  background: var(--out-primary-soft);
+  border-color: rgba(184, 149, 106, 0.28);
+  color: var(--out-primary-strong);
+}
+
+.row-op-btn:active {
+  transform: scale(0.97);
+}
+
+:deep(.col-row-actions .cell) {
+  overflow: visible !important;
+  text-overflow: clip !important;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+
+:deep(.col-row-actions .el-tooltip) {
+  display: inline-flex;
+  max-width: none;
+}
+
+:deep(.col-row-actions .el-dropdown) {
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+/* 表格区：笔记本宽度内横向滚动，列保持可读宽度 */
+.table-container {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: auto;
+  max-width: none;
+  align-self: stretch;
+  margin: var(--out-page-gap) var(--out-page-x) 8px;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  background: var(--out-surface);
+  border: 1px solid var(--out-border);
+  border-radius: var(--out-radius);
+  box-shadow: var(--out-shadow);
+}
+
+.table-body-wrap {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  overflow: hidden;
+  position: relative;
+}
+
+:deep(.demand-plan-like-table) {
+  --el-table-font-size: 14px;
+  width: 100% !important;
+  max-width: none !important;
+  border-radius: 12px 12px 0 0;
+  font-family: var(--out-font);
+  -webkit-font-smoothing: antialiased;
+  color: var(--out-text);
+}
+:deep(.demand-plan-like-table .el-table__inner-wrapper) {
+  width: 100% !important;
+}
+:deep(.demand-plan-like-table .el-table__body-wrapper) {
+  overflow-x: auto !important;
+  overflow-y: auto !important;
+}
+:deep(.demand-plan-like-table .el-scrollbar__bar.is-horizontal) {
+  height: 8px !important;
+}
+:deep(.demand-plan-like-table .el-scrollbar__thumb) {
+  background: #c0c4cc;
+  border-radius: 4px;
+}
+:deep(.demand-plan-like-table .el-table__header-wrapper) {
+  overflow: hidden;
+}
+
+.table-pagination.pagination-container {
+  padding: 6px 12px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-shrink: 0;
+  background: rgba(0, 0, 0, 0.02);
+  border-top: 1px solid var(--out-border);
+  border-radius: 0 0 var(--out-radius) var(--out-radius);
+  min-height: 36px;
+  box-sizing: border-box;
+}
+:deep(.table-pagination .el-pagination) {
+  --el-pagination-button-height: 26px;
+  --el-pagination-font-size: 14px;
+  margin-left: auto;
+}
+:deep(.table-pagination .el-input__wrapper) {
+  min-height: 22px;
+}
+
+:deep(.demand-plan-like-table .el-table__header th) {
+  padding: 6px 0;
+}
+:deep(.demand-plan-like-table .el-table__body td) {
+  padding: 5px 0;
+}
+:deep(.demand-plan-like-table .el-table__header th) {
+  background: rgba(0, 0, 0, 0.02) !important;
+  color: var(--out-text-tertiary) !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.01em;
+  border-color: transparent !important;
+  border-bottom: 1px solid var(--out-border) !important;
+}
+:deep(.demand-plan-like-table .el-table__body td) {
+  font-size: 13px !important;
+  font-weight: 400 !important;
+  color: var(--out-text);
+  border-color: transparent !important;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05) !important;
+}
+:deep(.is-row-clickable .el-table__body tr) {
+  cursor: pointer;
+}
+:deep(.demand-plan-like-table.table-detail-data .el-table__body tr:nth-child(even) > td) {
+  background: #fff !important;
+}
+:deep(.demand-plan-like-table.table-detail-data .el-table__body tr:hover > td) {
+  background: rgba(184, 149, 106, 0.04) !important;
+}
+/* 固定列（勾选）与普通列同色；操作列单独加深底色见 .col-row-actions */
+:deep(.out-th-table) {
+  --el-table-bg-color: #fff;
+  --el-table-tr-bg-color: #fff;
+  --el-table-header-bg-color: rgba(0, 0, 0, 0.02);
+  --el-fill-color-blank: #fff;
+}
+:deep(.out-th-table .el-table__body td.el-table-fixed-column--left),
+:deep(.out-th-table .el-table__body td.el-table-fixed-column--right),
+:deep(.out-th-table .el-table__body td.el-table__cell.is-hidden),
+:deep(.out-th-table .el-table__fixed),
+:deep(.out-th-table .el-table__fixed-right),
+:deep(.out-th-table .el-table__fixed-left-patch),
+:deep(.out-th-table .el-table__border-left-patch) {
+  background-color: #fff !important;
+  background: #fff !important;
+}
+:deep(.out-th-table .el-table__header th.el-table-fixed-column--left),
+:deep(.out-th-table .el-table__header th.el-table-fixed-column--right),
+:deep(.out-th-table .el-table__fixed .el-table__header th),
+:deep(.out-th-table .el-table__fixed-right .el-table__header th) {
+  background-color: rgba(0, 0, 0, 0.02) !important;
+  background: rgba(0, 0, 0, 0.02) !important;
+}
+:deep(.out-th-table .el-table__body tr:hover > td.el-table-fixed-column--left),
+:deep(.out-th-table .el-table__body tr:hover > td.el-table-fixed-column--right),
+:deep(.out-th-table .el-table__body tr.hover-row > td.el-table-fixed-column--left),
+:deep(.out-th-table .el-table__body tr.hover-row > td.el-table-fixed-column--right) {
+  background-color: rgba(184, 149, 106, 0.04) !important;
+  background: rgba(184, 149, 106, 0.04) !important;
+}
+:deep(.out-th-table .el-table__body tr:nth-child(even) > td.el-table-fixed-column--left),
+:deep(.out-th-table .el-table__body tr:nth-child(even) > td.el-table-fixed-column--right) {
+  background-color: #fff !important;
+  background: #fff !important;
+}
+:deep(.out-th-table .el-table__body tr:nth-child(even):hover > td.el-table-fixed-column--left),
+:deep(.out-th-table .el-table__body tr:nth-child(even):hover > td.el-table-fixed-column--right) {
+  background-color: rgba(184, 149, 106, 0.04) !important;
+  background: rgba(184, 149, 106, 0.04) !important;
+}
+/* 弹窗内带 fixed 的表格同样对齐 */
+:deep(.el-table .el-table__body td.el-table-fixed-column--left),
+:deep(.el-table .el-table__body td.el-table-fixed-column--right) {
+  background-color: #fff !important;
+  background: #fff !important;
+}
+:deep(.el-table .el-table__header th.el-table-fixed-column--left),
+:deep(.el-table .el-table__header th.el-table-fixed-column--right) {
+  background-color: rgba(0, 0, 0, 0.02) !important;
+  background: rgba(0, 0, 0, 0.02) !important;
+}
+/* 操作列：表头 + 单元格加深底色（须在固定列白底规则之后，才能盖过） */
+:deep(.el-table__header th.col-row-actions),
+:deep(.el-table__body td.col-row-actions),
+:deep(.out-th-table .el-table__header th.col-row-actions),
+:deep(.out-th-table .el-table__body td.col-row-actions),
+:deep(.out-th-table .el-table__header th.el-table-fixed-column--left.col-row-actions),
+:deep(.out-th-table .el-table__body td.el-table-fixed-column--left.col-row-actions),
+:deep(.el-table .el-table__header th.el-table-fixed-column--left.col-row-actions),
+:deep(.el-table .el-table__body td.el-table-fixed-column--left.col-row-actions),
+:deep(.form-ledger-table .el-table__header th.col-row-actions),
+:deep(.form-ledger-table .el-table__body td.col-row-actions) {
+  background-color: var(--out-op-col-bg) !important;
+  background: var(--out-op-col-bg) !important;
+}
+:deep(.out-th-table .el-table__body tr:nth-child(even) > td.col-row-actions),
+:deep(.demand-plan-like-table.table-detail-data .el-table__body tr:nth-child(even) > td.col-row-actions) {
+  background-color: var(--out-op-col-bg) !important;
+  background: var(--out-op-col-bg) !important;
+}
+:deep(.out-th-table .el-table__body tr:hover > td.col-row-actions),
+:deep(.out-th-table .el-table__body tr.hover-row > td.col-row-actions),
+:deep(.out-th-table .el-table__body tr:nth-child(even):hover > td.col-row-actions),
+:deep(.el-table .el-table__body tr:hover > td.col-row-actions),
+:deep(.el-table .el-table__body tr.hover-row > td.col-row-actions),
+:deep(.demand-plan-like-table.table-detail-data .el-table__body tr:hover > td.col-row-actions) {
+  background-color: var(--out-op-col-bg-hover) !important;
+  background: var(--out-op-col-bg-hover) !important;
+}
+:deep(.ledger-table.el-table--border),
+:deep(.ledger-table.el-table--group),
+:deep(.ledger-table .el-table__inner-wrapper::before),
+:deep(.ledger-table .el-table__border-left-patch) {
+  border: none !important;
+}
+:deep(.ledger-table td.el-table__cell),
+:deep(.ledger-table th.el-table__cell) {
+  border-right: none !important;
+}
+/* 表单表：恢复列间边框，便于拉宽/对齐 */
+:deep(.form-ledger-table.el-table--border) {
+  border: 1px solid var(--out-border) !important;
+}
+:deep(.form-ledger-table th.el-table__cell),
+:deep(.form-ledger-table td.el-table__cell) {
+  border-right: 1px solid var(--out-border) !important;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05) !important;
+  border-color: var(--out-border) !important;
+}
+:deep(.form-ledger-table .el-table__inner-wrapper::before) {
+  display: none !important;
+}
+:deep(.form-ledger-table .el-table__header th) {
+  background: rgba(0, 0, 0, 0.02) !important;
+  overflow: hidden !important;
+}
+:deep(.form-ledger-table .el-table__header .cell) {
+  overflow: hidden !important;
+  padding-left: 6px !important;
+  padding-right: 6px !important;
+}
+:deep(.form-ledger-table .el-table__body .cell) {
+  overflow: hidden !important;
+}
+:deep(.form-ledger-table th.el-table__cell.is-center .cell),
+:deep(.form-ledger-table td.el-table__cell.is-center .cell) {
+  text-align: center !important;
+  justify-content: center;
+}
+:deep(.form-ledger-table th.el-table__cell.is-center .form-th) {
+  justify-content: center;
+}
+:deep(.form-ledger-table th.el-table__cell.is-center .form-th-label) {
+  flex: 0 1 auto;
+}
+
+.form-th {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.form-th-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: visible;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.form-th-tools {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.form-lifecycle-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  margin: 0 12px 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--out-text-secondary);
+  background: rgba(0, 0, 0, 0.03);
+  border: 1px solid var(--out-border);
+  border-radius: var(--out-radius-sm);
+}
+.form-lifecycle-bar b {
+  color: var(--out-primary);
+}
+.form-lifecycle-bar.is-create {
+  background: rgba(52, 199, 89, 0.08);
+  border-color: rgba(52, 199, 89, 0.22);
+  color: #248a3d;
+}
+.form-lifecycle-bar.is-create b {
+  color: #1b7a34;
+}
+.toolbar-btn-wrap {
+  display: inline-flex;
+}
+.guide-body {
+  color: var(--out-text);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.guide-sec {
+  margin-bottom: 14px;
+}
+.guide-sec h4 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  letter-spacing: -0.02em;
+  color: var(--out-primary);
+}
+.guide-sec p,
+.guide-sec ol {
+  margin: 0 0 6px;
+  padding-left: 0;
+}
+.guide-sec ol {
+  padding-left: 18px;
+}
+.guide-sec li {
+  margin-bottom: 4px;
+}
+:deep(.demand-plan-like-table.table-detail-data .el-table__body-wrapper) {
+  background: #fff !important;
+}
+:deep(.demand-plan-like-table.table-detail-data .el-table__body tr) {
+  background: #fff !important;
+}
+:deep(.demand-plan-like-table) {
+  border: none !important;
+}
+:deep(.demand-plan-like-table .el-table__body .cell) {
+  overflow: hidden;
+}
+:deep(.demand-plan-like-table .el-table__header .cell) {
+  overflow: visible;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.out-th-date-cell {
+  color: var(--out-text-quaternary);
+  font-weight: 400;
+  font-size: 14px;
+}
+
+.out-th-text-cell {
+  color: var(--out-text);
+  font-size: 14px;
+}
+
+.out-th-date-cell.is-invalid {
+  color: #ff4d4f;
+  text-decoration: underline dotted;
+  cursor: help;
+}
+:deep(.el-pagination .el-pager li.is-active) {
+  background: var(--out-primary);
+  color: #fff;
+  border-radius: 6px;
+  font-weight: 600;
+}
+
+.col-header-info {
+  font-size: 13px;
+  color: #c0c4cc;
+  cursor: help;
+  vertical-align: -2px;
+  margin-left: 2px;
+}
+
+.col-header-info:hover {
+  color: #909399;
+}
+
+.detail-col-header-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.excel-th-with-filter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.excel-th-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.fill-required-mark {
+  color: #c45656;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.fill-waybill-banner {
+  margin-left: auto;
+  padding: 4px 12px;
+  border-radius: 980px;
+  background: rgba(196, 86, 86, 0.12);
+  border: 1px solid rgba(196, 86, 86, 0.28);
+  color: #8f3a3a;
+  font-size: 13px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.fill-waybill-banner b {
+  color: #c45656;
+  font-weight: 740;
+}
+
+.fill-waybill-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  padding: 0 6px;
+  height: 18px;
+  border-radius: 980px;
+  background: #c45656;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+
+.fill-waybill-em {
+  color: #c45656;
+  font-weight: 740;
+}
+
+.fill-dialog .excel-table th.is-waybill-key {
+  background: rgba(196, 86, 86, 0.12) !important;
+  color: #8f3a3a;
+}
+
+.fill-dialog .excel-table td.is-waybill-key {
+  background: rgba(196, 86, 86, 0.04);
+}
+
+.fill-dialog .excel-table td.is-waybill-empty {
+  background: rgba(196, 86, 86, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(196, 86, 86, 0.22);
+}
+
+.detail-col-header-tools {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.detail-col-sort-marker {
+  flex-shrink: 0;
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+  width: 14px;
+  color: #c0c4cc;
+  line-height: 12px;
+  font-size: 12px;
+  user-select: none;
+  cursor: pointer;
+}
+.detail-col-sort-marker .sort-arrow {
+  display: block;
+  height: 14px;
+}
+.detail-col-sort-marker.is-asc .sort-arrow.up {
+  color: #909399;
+}
+.detail-col-sort-marker.is-desc .sort-arrow.down {
+  color: #909399;
+}
+
+.excel-th-filter-trigger {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 2px;
+  color: #c0c4cc;
+  line-height: 1;
+}
+.excel-th-filter-trigger .el-icon {
+  font-size: 14px;
+}
+.excel-th-filter-trigger:hover {
+  color: #909399;
+  background: #f0f2f5;
+}
+.excel-th-filter-trigger.is-active {
+  color: #606266;
+}
+
+.detail-header-filter-panel {
+  padding: 0 2px;
+}
+.detail-header-filter-search {
+  width: 100%;
+}
+.detail-header-filter-actions {
+  display: flex;
+  justify-content: flex-start;
+  gap: 12px;
+  margin-top: 8px;
+}
+.detail-header-filter-list {
+  max-height: 260px;
+  overflow: auto;
+  margin: 8px 0;
+  padding-right: 4px;
+}
+.detail-header-filter-row {
+  line-height: 1.5;
+}
+.fill-dialog :deep(.el-dialog) {
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.18);
+}
+.fill-dialog :deep(.el-dialog__header) {
+  margin: 0;
+  padding: 14px 18px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+}
+.fill-dialog :deep(.el-dialog__title) {
+  font-weight: 700;
+  font-size: 16px;
+  color: #0f172a;
+}
+.fill-dialog .excel-table thead {
+  background: #f5f7fa !important;
+}
+/* 填写弹窗内表格：表头浅色小字，内容深色大字 */
+.fill-dialog .excel-table {
+  font-size: 14px;
+  width: max-content;
+  min-width: 100%;
+}
+.fill-dialog .excel-table th {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 8px;
+  height: 34px !important;
+  line-height: 20px !important;
+  background: #f5f7fa !important;
+  color: #8c8c8c !important;
+  border-bottom: 1px solid #e8e8e8;
+}
+.fill-dialog .excel-table th .excel-th-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: #8c8c8c;
+  letter-spacing: 0;
+}
+.fill-dialog .excel-table tr {
+  height: 36px !important;
+  max-height: 36px !important;
+}
+.fill-dialog .excel-table tbody tr {
+  height: 36px !important;
+  max-height: 36px !important;
+}
+.fill-dialog .excel-table td {
+  height: 36px !important;
+  max-height: 36px !important;
+  line-height: 36px !important;
+  color: #1f1f1f;
+  background: #fff;
+}
+.fill-dialog .excel-table .cell-content {
+  height: 36px !important;
+  max-height: 36px !important;
+  line-height: 34px !important;
+  padding: 0 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #1f1f1f;
+}
+.fill-dialog .excel-table td.action-cell {
+  min-width: 64px;
+}
+.fill-dialog .cell-input {
+  height: 34px !important;
+  max-height: 34px !important;
+  line-height: 32px !important;
+  padding: 0 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #1f1f1f;
+}
+.fill-dialog .cell-date-edit {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  gap: 0;
+  position: relative;
+  z-index: 3;
+}
+.fill-dialog .cell-date-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto !important;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.fill-dialog .cell-date-picker {
+  flex: 0 0 30px;
+  width: 30px !important;
+  min-width: 30px;
+  position: relative;
+  z-index: 4;
+  pointer-events: auto;
+}
+.fill-dialog .excel-table td.is-readonly-key {
+  background: #f8fafc !important;
+}
+.fill-dialog .excel-table td.is-readonly-key .cell-content.is-readonly {
+  cursor: default;
+  color: #64748b;
+  background: #f8fafc;
+}
+.fill-dialog .cell-date-picker :deep(.el-input__wrapper) {
+  height: 34px !important;
+  min-height: 34px !important;
+  padding: 0 4px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  box-shadow: 0 0 0 1px var(--el-input-border-color, var(--el-border-color)) inset;
+}
+.fill-dialog .cell-date-picker :deep(.el-input__inner) {
+  display: none;
+}
+.fill-dialog .cell-date-picker :deep(.el-input__prefix) {
+  width: 100%;
+  justify-content: center;
+}
+.fill-dialog .cell-date-input {
+  width: 100%;
+  min-width: 118px;
+}
+.fill-dialog .cell-date-input :deep(.el-input__wrapper) {
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 6px;
+}
+.fill-dialog .cell-date-input :deep(.el-input__inner) {
+  font-size: 14px;
+  font-weight: 500;
+  color: #1f1f1f;
+  line-height: 30px !important;
+}
+.fill-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.import-action-btn {
+  border-radius: 8px;
+}
+.excel-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #475569;
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+}
+.excel-hint .el-icon {
+  color: var(--out-primary);
+  font-size: 18px;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.excel-editor-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+}
+.excel-table-wrapper {
+  flex: 1;
+  overflow: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #fff;
+  position: relative;
+  outline: none;
+  max-height: calc(80vh - 160px);
+  min-height: 420px;
+}
+.excel-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 14px;
+  user-select: none;
+  border-top: 0.5px solid #D0D7E5;
+  border-left: 0.5px solid #D0D7E5;
+  font-family: '等线', DengXian, 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+}
+.excel-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #e8eaed;
+}
+.import-flow-green-table-wrap .excel-table thead {
+  background: #f5f7fa;
+}
+.import-flow-green-table-wrap .excel-table th {
+  background: #f5f7fa;
+  color: #606266;
+}
+.excel-table th {
+  background: #e8eaed;
+  border-right: 0.5px solid #D0D7E5;
+  border-bottom: 0.5px solid #D0D7E5;
+  border-top: none;
+  border-left: none;
+  padding: 1px 2px;
+  text-align: center;
+  font-weight: 600;
+  color: #303133;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  height: 24px !important;
+  line-height: 18px !important;
+  position: relative;
+  z-index: 2;
+}
+.excel-table th.index-header {
+  background: #e8eaed;
+  font-weight: 600;
+  color: #303133;
+  text-align: center;
+  min-width: 50px;
+}
+.excel-table th.action-header {
+  background: #e8eaed;
+  font-weight: 600;
+  color: #303133;
+  text-align: center;
+  min-width: 60px;
+}
+.import-flow-green-table-wrap .excel-table th.index-header,
+.import-flow-green-table-wrap .excel-table th.action-header {
+  background: #f5f7fa !important;
+  color: #606266 !important;
+}
+
+.import-flow-green-table-wrap .col-header-info {
+  color: #c0c4cc;
+}
+
+.import-flow-green-table-wrap .col-header-info:hover {
+  color: #909399;
+}
+.excel-table thead tr:first-child th {
+  border-top: 0.5px solid #D0D7E5;
+}
+.excel-table tr {
+  height: 24px !important;
+  max-height: 24px !important;
+}
+.excel-table tbody tr {
+  height: 24px !important;
+  max-height: 24px !important;
+}
+.excel-table td {
+  border-right: 0.5px solid #D0D7E5;
+  border-bottom: 0.5px solid #D0D7E5;
+  border-top: none;
+  border-left: none;
+  padding: 0;
+  position: relative;
+  background: #fff;
+  transition: background-color 0.15s;
+  height: 24px !important;
+  max-height: 24px !important;
+  line-height: 24px !important;
+  vertical-align: middle !important;
+  font-family: '等线', DengXian, 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+}
+.excel-table td:first-child {
+  border-left: 0.5px solid #D0D7E5;
+}
+.excel-table td.index-cell {
+  background: #f5f7fa;
+  text-align: center;
+  font-weight: 500;
+  color: #606266;
+}
+.excel-table td.action-cell {
+  background: #f0f2f5;
+  text-align: center;
+  padding: 4px;
+  min-width: 60px;
+}
+.row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  flex-shrink: 0;
+}
+.row-actions .action-btn {
+  padding: 1px 2px;
+  min-height: auto;
+  height: 18px;
+  width: 18px;
+  font-size: 12px;
+  color: #606266;
+}
+.row-actions .action-btn:hover {
+  color: #409EFF;
+  background-color: #ecf5ff;
+}
+.row-actions .delete-btn:hover {
+  color: #f56c6c;
+  background-color: #fef0f0;
+}
+.excel-table .cell-content {
+  padding: 0 1px;
+  height: 24px !important;
+  max-height: 24px !important;
+  line-height: 18px !important;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: cell;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+.excel-table td.selected {
+  background: #e6f7ff !important;
+  border: 2px solid #1890ff !important;
+  box-shadow: inset 0 0 0 1px #1890ff;
+}
+.excel-table td.in-range {
+  background: rgba(24, 144, 255, 0.12) !important;
+}
+.excel-table td.in-range.selected {
+  background: #e6f7ff !important;
+  border: 2px solid #1890ff !important;
+}
+.excel-table td.editing {
+  background: #f0f9ff !important;
+}
+.fill-dialog .excel-table {
+  user-select: none;
+}
+.cell-input {
+  width: 100%;
+  height: 24px !important;
+  max-height: 24px !important;
+  border: none;
+  outline: none;
+  padding: 0 1px;
+  font-size: 14px;
+  font-family: '等线', DengXian, 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  background: transparent;
+  box-sizing: border-box;
+  line-height: 18px !important;
+}
+.cell-date-input {
+  width: 100%;
+}
+.cell-date-input :deep(.el-input__wrapper) {
+  box-shadow: none;
+  border-radius: 0;
+  height: 24px !important;
+  min-height: 24px !important;
+  padding: 0 1px;
+  background: transparent;
+}
+.cell-date-input :deep(.el-input__inner) {
+  font-size: 14px;
+  line-height: 18px !important;
+  font-family: '等线', DengXian, 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+}
+.dialog-btn-cancel {
+  min-width: 84px;
+}
+.dialog-btn-primary {
+  min-width: 120px;
+}
+
+/* 右侧详情抽屉 */
+.detail-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  padding: 0 2px 12px;
+  font-family: var(--out-font);
+  font-size: 14px;
+  color: var(--out-text);
+}
+
+.detail-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 4px 14px;
+  border-bottom: 1px solid var(--out-border);
+  margin-bottom: 2px;
+}
+
+.detail-drawer-head-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.detail-drawer-title {
+  font-size: 18px;
+  color: var(--out-text);
+  line-height: 1.3;
+  word-break: break-all;
+  font-weight: 650;
+  letter-spacing: -0.022em;
+}
+
+.detail-drawer-status-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 48px;
+  padding: 12px;
+  background: rgba(0, 0, 0, 0.02);
+  border: 1px solid var(--out-border);
+  border-radius: var(--out-radius-sm);
+}
+
+.detail-drawer-status-steps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.detail-drawer-status-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.detail-drawer-status-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid #d2d2d7;
+}
+
+.detail-drawer-status-label {
+  font-size: 12px;
+  color: var(--out-text-tertiary);
+  font-weight: 500;
+  white-space: nowrap;
+  letter-spacing: -0.01em;
+}
+
+.detail-drawer-status-step.is-done .detail-drawer-status-dot {
+  border-color: rgba(184, 149, 106, 0.45);
+  background: rgba(184, 149, 106, 0.2);
+}
+
+.detail-drawer-status-step.is-done .detail-drawer-status-label {
+  color: var(--out-text-secondary);
+}
+
+.detail-drawer-status-step.is-active .detail-drawer-status-dot {
+  border-color: var(--out-primary);
+  background: var(--out-primary);
+  box-shadow: 0 0 0 3px rgba(184, 149, 106, 0.18);
+}
+
+.detail-drawer-status-step.is-active .detail-drawer-status-label {
+  color: var(--out-text);
+  font-weight: 650;
+}
+
+.detail-drawer-status-line {
+  flex: 1;
+  height: 2px;
+  margin-bottom: 22px;
+  background: rgba(0, 0, 0, 0.08);
+  border-radius: 1px;
+}
+
+.detail-drawer-status-line.is-filled {
+  background: rgba(184, 149, 106, 0.45);
+}
+
+.detail-drawer-status-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--out-border);
+}
+
+.detail-drawer-status-hist-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.detail-drawer-status-hist-change {
+  font-weight: 600;
+  color: var(--out-text);
+}
+
+.detail-drawer-status-hist-meta {
+  color: var(--out-text-tertiary);
+  font-size: 11px;
+}
+
+.detail-drawer-status-hist-reason {
+  flex: 1 1 100%;
+  color: var(--out-text-secondary);
+  font-size: 11px;
+}
+
+.detail-drawer-status-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--out-text-tertiary);
+  text-align: center;
+}
+
+.detail-drawer-close {
+  border: none;
+  background: transparent;
+  color: var(--out-text-tertiary);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+  border-radius: 8px;
+  transition: color 120ms ease, background 120ms ease, transform 100ms ease-out;
+}
+
+.detail-drawer-close:hover {
+  color: var(--out-text);
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.detail-drawer-close:active {
+  transform: scale(0.92);
+}
+
+.detail-drawer-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+}
+
+.detail-drawer-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--out-text);
+  padding: 0 2px;
+}
+
+.detail-drawer-section-title .el-icon {
+  color: var(--out-primary);
+}
+
+.detail-drawer-section-title em {
+  margin-left: auto;
+  font-style: normal;
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--out-primary);
+}
+
+.detail-drawer-trace-sec {
+  margin-top: 4px;
+}
+
+.detail-drawer-trace-panel {
+  padding: 10px 12px;
+  background: rgba(0, 0, 0, 0.02);
+  border: 1px solid var(--out-border);
+  border-radius: var(--out-radius-sm);
+}
+
+.detail-drawer-panel,
+.detail-drawer-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--out-border);
+  border-radius: var(--out-radius-sm);
+}
+
+.detail-drawer-field {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 8px 10px;
+  border-right: 1px solid var(--out-border);
+  border-bottom: 1px solid var(--out-border);
+  box-sizing: border-box;
+}
+
+.detail-drawer-field:nth-child(4n) {
+  border-right: none;
+}
+
+.detail-drawer-field.is-full {
+  grid-column: 1 / -1;
+  border-right: none;
+}
+
+.detail-drawer-label {
+  flex: 0 0 auto;
+  max-width: 42%;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--out-text-tertiary);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.detail-drawer-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--out-text);
+  word-break: break-word;
+  letter-spacing: -0.01em;
+}
+
+.detail-drawer-value.is-date {
+  color: var(--out-text-secondary);
+}
+
+.detail-drawer-value.is-invalid {
+  color: #ff3b30;
+}
+
+.detail-drawer-flow-sec {
+  margin-bottom: 2px;
+}
+
+.out-th-detail-drawer.el-drawer {
+  width: min(720px, 55vw) !important;
+  max-width: 55vw;
+  background: #fffdf8;
+}
+
+@media (max-width: 1100px) {
+  .detail-drawer-fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .detail-drawer-field:nth-child(4n) {
+    border-right: 1px solid var(--out-border);
+  }
+  .detail-drawer-field:nth-child(3n) {
+    border-right: none;
+  }
+  .out-th-detail-drawer.el-drawer {
+    width: min(640px, 62vw) !important;
+    max-width: 62vw;
+  }
+}
+
+@media (max-width: 860px) {
+  .detail-drawer-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .detail-drawer-field:nth-child(3n) {
+    border-right: 1px solid var(--out-border);
+  }
+  .detail-drawer-field:nth-child(2n) {
+    border-right: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .out-th-root :is(
+    .status-board-card,
+    .month-wheel-trigger,
+    .toolbar-btn,
+    .status-btn,
+    .slicer-btn,
+    .row-op-btn,
+    .detail-drawer-close
+  ),
+  .out-th-side-menu :deep(.el-sub-menu__title),
+  .out-th-side-menu :deep(.el-menu-item) {
+    transition: opacity 160ms ease, background 160ms ease, color 160ms ease !important;
+    transform: none !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .out-th-side,
+  .control-panel,
+  .status-board-card {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: #fff !important;
+  }
+}
+
+/* 笔记本分辨率：1366×768 / 1440×900 优先保证表格可视高度 */
+@media (max-width: 1440px), (max-height: 900px) {
+  .out-th-side {
+    flex-basis: 156px;
+    width: 156px;
+  }
+  .slicer-panel {
+    padding: 2px 6px 3px;
+  }
+  .slicer-group {
+    width: 108px;
+    min-width: 108px;
+    max-width: 108px;
+  }
+  .slicer-group-status {
+    width: 120px;
+    min-width: 120px;
+    max-width: 120px;
+  }
+  .slicer-group-formno {
+    width: 132px;
+    min-width: 132px;
+    max-width: 132px;
+  }
+}
+
+/* 实在放不下：操作与筛选才上下换行 */
+@media (max-width: 900px) {
+  .slicer-panel {
+    flex-wrap: wrap;
+  }
+  .slicer-panel .toolbar-buttons,
+  .slicer-panel-right {
+    flex: 1 1 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .slicer-panel-groups {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-height: 800px) {
+  .control-panel {
+    margin-top: 0;
+  }
+  .ledger-card {
+    margin-bottom: 2px;
+  }
+  .slicer-header {
+    min-height: 22px;
+    padding: 1px 4px;
+  }
+  .slicer-group-status .slicer-btn {
+    font-size: 11px !important;
+    min-height: 20px !important;
+  }
+}
+</style>
+
+<style>
+/* OutTH 纸金暖调：壳层 */
+.out-th-paper-theme.fv-auth-shell-page,
+.out-th-paper-theme .fv-auth-shell,
+.out-th-paper-theme .fv-auth-shell-body {
+  background: #f5f0e6 !important;
+}
+.out-th-paper-theme .page-header {
+  background: #fffdf8;
+  border-bottom: 1px solid #e6ddd0;
+  box-shadow: none;
+  padding: 4px 12px;
+  min-height: 0;
+  gap: 8px;
+}
+.out-th-paper-theme .page-header .title {
+  color: #2c2820;
+  border-left: 3px solid #b8956a !important;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding-left: 8px;
+  line-height: 1.2;
+}
+.out-th-paper-theme .page-header .header-leading {
+  margin-left: 8px;
+  padding-left: 10px;
+  border-left-color: #d9cfc0;
+}
+.out-th-paper-theme .page-header .header-extra {
+  justify-content: flex-end;
+  padding: 0 4px 0 0;
+}
+.out-th-header-guide-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid #a67c52;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #c9a87c 0%, #b8956a 100%);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(140, 100, 50, 0.25);
+  white-space: nowrap;
+}
+.out-th-header-guide-btn:hover {
+  background: linear-gradient(180deg, #d4b48a 0%, #c9a87c 100%);
+  color: #fff;
+}
+.out-th-paper-theme .user-avatar {
+  background: linear-gradient(135deg, #b8956a, #c9a87c) !important;
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+}
+.out-th-paper-theme .user-name {
+  color: #6b6458;
+  font-size: 12px;
+}
+.out-th-paper-theme .user-trigger {
+  padding: 2px 6px 2px 2px;
+  gap: 6px;
+}
+
+.out-th-row-action-popper.el-popper,
+.out-th-row-action-popper {
+  border: 1px solid #e6ddd0 !important;
+  border-radius: 8px !important;
+  background: #fffdf8 !important;
+  box-shadow: 0 8px 24px rgba(80, 60, 30, 0.12) !important;
+  padding: 4px 0 !important;
+  overflow: hidden;
+}
+.out-th-row-action-popper .el-dropdown-menu {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+}
+.out-th-row-action-popper .el-dropdown-menu__item {
+  color: #2c2820;
+  font-size: 13px;
+}
+.out-th-row-action-popper .el-dropdown-menu__item:not(.is-disabled):hover,
+.out-th-row-action-popper .el-dropdown-menu__item:focus {
+  background: rgba(184, 149, 106, 0.14) !important;
+  color: #a67c52 !important;
+}
+.out-th-row-action-popper .el-dropdown-menu__item.is-danger {
+  color: #ff4d4f !important;
+}
+.out-th-row-action-popper .el-dropdown-menu__item.is-danger:hover {
+  background: #fff1f0 !important;
+  color: #ff4d4f !important;
+}
+.out-th-detail-drawer .el-drawer__body {
+  padding: 16px 16px 12px;
+  overflow: auto;
+  background: #fffdf8;
+}
+.form-no-link {
+  color: #b8956a;
+  cursor: pointer;
+  font-weight: 600;
+  text-decoration: none;
+  letter-spacing: -0.01em;
+}
+.form-no-link:hover {
+  color: #a67c52;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.form-customs-flag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 52px;
+  padding: 2px 8px;
+  border-radius: 980px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  border: 1px solid transparent;
+  letter-spacing: -0.01em;
+}
+.form-customs-flag.is-all-yes {
+  color: #248a3d;
+  background: rgba(52, 199, 89, 0.12);
+  border-color: rgba(52, 199, 89, 0.22);
+}
+.form-customs-flag.is-partial {
+  color: #b8956a;
+  background: rgba(184, 149, 106, 0.1);
+  border-color: rgba(184, 149, 106, 0.2);
+}
+.form-customs-flag.is-all-no {
+  color: #6b6458;
+  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(0, 0, 0, 0.06);
+}
+.form-no-link.is-empty {
+  color: #9a9286;
+  cursor: default;
+  font-weight: 400;
+  text-decoration: none;
+}
+.form-bound-flag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 52px;
+  padding: 2px 8px;
+  border-radius: 980px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #6b6458;
+  background: rgba(0, 0, 0, 0.04);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  letter-spacing: -0.01em;
+}
+.form-bound-flag.is-on {
+  color: #248a3d;
+  background: rgba(52, 199, 89, 0.12);
+  border-color: rgba(52, 199, 89, 0.22);
+}
+.form-todo-flag {
+  color: #9a9286;
+}
+.form-todo-flag.is-on {
+  color: #b8956a;
+  font-weight: 600;
+}
+
+.out-th-month-wheel-popper.el-popper {
+  padding: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 10px 32px rgba(80, 60, 30, 0.12);
+  border: 1px solid #e6ddd0;
+  background: #fffdf8;
+}
+.out-th-month-wheel-popper .month-wheel-panel {
+  position: relative;
+  width: 220px;
+  padding: 8px 0 0;
+  background: transparent;
+  user-select: none;
+}
+.out-th-month-wheel-popper .month-wheel-highlight {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 80px;
+  height: 36px;
+  border-radius: 8px;
+  background: rgba(184, 149, 106, 0.1);
+  border: 1px solid rgba(184, 149, 106, 0.16);
+  pointer-events: none;
+  z-index: 0;
+}
+.out-th-month-wheel-popper .month-wheel-cols {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 180px;
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%);
+}
+.out-th-month-wheel-popper .month-wheel-col {
+  height: 180px;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+}
+.out-th-month-wheel-popper .month-wheel-col::-webkit-scrollbar {
+  display: none;
+}
+.out-th-month-wheel-popper .month-wheel-pad {
+  height: 72px;
+  flex-shrink: 0;
+}
+.out-th-month-wheel-popper .month-wheel-item {
+  height: 36px;
+  line-height: 36px;
+  text-align: center;
+  font-size: 14px;
+  color: #9a9286;
+  scroll-snap-align: center;
+  cursor: pointer;
+  letter-spacing: -0.01em;
+  transition: color 120ms ease, transform 100ms ease-out;
+}
+.out-th-month-wheel-popper .month-wheel-item:active {
+  transform: scale(0.96);
+}
+.out-th-month-wheel-popper .month-wheel-item.active {
+  color: #b8956a;
+  font-weight: 650;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+.out-th-month-wheel-popper .month-wheel-actions {
+  display: flex;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+}
+.out-th-month-wheel-popper .month-wheel-btn {
+  flex: 1;
+  height: 40px;
+  border: none;
+  background: transparent;
+  font-size: 15px;
+  color: #6b6458;
+  cursor: pointer;
+  letter-spacing: -0.01em;
+  transition: background 120ms ease, transform 100ms ease-out;
+}
+.out-th-month-wheel-popper .month-wheel-btn + .month-wheel-btn {
+  border-left: 1px solid rgba(0, 0, 0, 0.08);
+}
+.out-th-month-wheel-popper .month-wheel-btn.is-primary {
+  color: #b8956a;
+  font-weight: 650;
+}
+.out-th-month-wheel-popper .month-wheel-btn:hover {
+  background: rgba(0, 0, 0, 0.03);
+}
+.out-th-month-wheel-popper .month-wheel-btn:active {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .out-th-paper-theme .page-header,
+  .out-th-row-action-popper.el-popper,
+  .out-th-month-wheel-popper.el-popper {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: #fff !important;
+  }
+}
+
+.out-th-status-dialog.el-dialog {
+  border-radius: 14px;
+  overflow: hidden;
+  background: #fffdf8;
+  box-shadow: 0 18px 48px rgba(80, 60, 30, 0.14);
+}
+.out-th-status-dialog .el-dialog__header {
+  padding: 16px 20px 10px;
+  margin-right: 0;
+  border-bottom: 1px solid #efe6d8;
+}
+.out-th-status-dialog .el-dialog__title {
+  font-size: 16px;
+  font-weight: 680;
+  color: #2c2820;
+  letter-spacing: -0.02em;
+}
+.out-th-status-dialog .el-dialog__headerbtn {
+  top: 16px;
+  right: 16px;
+  width: 28px;
+  height: 28px;
+}
+.out-th-status-dialog .el-dialog__headerbtn .el-dialog__close {
+  color: #9a9286;
+}
+.out-th-status-dialog .el-dialog__headerbtn:hover .el-dialog__close {
+  color: #a67c52;
+}
+.out-th-status-dialog .el-dialog__body {
+  padding: 16px 20px 8px;
+  background: #fffdf8;
+}
+.out-th-status-dialog .el-dialog__footer {
+  padding: 12px 20px 18px;
+  border-top: 1px solid #efe6d8;
+  background: #fffcf6;
+}
+.out-th-status-dialog .el-dialog__footer .el-button--primary {
+  --el-button-bg-color: #b8956a;
+  --el-button-border-color: #b8956a;
+  --el-button-hover-bg-color: #a67c52;
+  --el-button-hover-border-color: #a67c52;
+  --el-button-active-bg-color: #967047;
+  --el-button-active-border-color: #967047;
+}
+</style>

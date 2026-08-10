@@ -1,0 +1,189 @@
+package com.poi.modelprodsales;
+
+import org.springframework.web.multipart.MultipartFile;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 机种产销数据表 — 汇总 Sheet 生成服务（公式版 / 数据版）
+ */
+public interface ModelProdSalesService {
+
+    String FILE_CATEGORY_PUBLIC = "model_prod_sales_public";
+    /** 步骤 2：主数据模板 */
+    String FILE_CATEGORY_MASTER = "model_prod_sales_master";
+    /** 步骤 4：个人上传的产销数据（按月版本存 sheet_name=yyyy-MM） */
+    String FILE_CATEGORY_PERSONAL = "model_prod_sales_personal";
+    /**
+     * 个人上传覆盖前快照（不出现在主列表）。
+     * sheet_name = {@code yyyy-MM|c:{currentFileId}}，便于按当前行查历史。
+     */
+    String FILE_CATEGORY_PERSONAL_HIST = "model_prod_sales_personal_hist";
+    /** 按月叠加后的集成文件（sheet_name=yyyy-MM） */
+    String FILE_CATEGORY_PERSONAL_BUNDLE = "model_prod_sales_personal_bundle";
+    String FILE_CATEGORY_FORMULA = "model_prod_sales_formula";
+    String FILE_CATEGORY_DATA = "model_prod_sales_data";
+    /** 第 4 步：手改后的产销表上传（sheet_name=yyyy-MM） */
+    String FILE_CATEGORY_EDITED = "model_prod_sales_edited";
+    /**
+     * 第 5 步确认：每人每月仅一份（uploader + sheet_name=yyyy-MM）。
+     * 第 6 步产销汇总只从本分类勾选。
+     */
+    String FILE_CATEGORY_CONFIRMED = "model_prod_sales_confirmed";
+    /** 第 6 步：产销汇总结果（sheet_name=yyyy-MM） */
+    String FILE_CATEGORY_ROLLUP = "model_prod_sales_rollup";
+
+    Map<String, Object> integrateFormulaAndSave(MultipartFile file, String years) throws Exception;
+
+    Map<String, Object> integrateDataAndSave(MultipartFile file, String years) throws Exception;
+
+    Map<String, Object> generateTemplateAndSave(boolean formulaMode, String years, boolean includeSampleBlock)
+            throws Exception;
+
+    Map<String, Object> clearIntegrateHistory();
+
+    /** 公式版 / 数据版导出历史（不含二进制） */
+    List<Map<String, Object>> listIntegrateHistory();
+
+    Map<String, Object> uploadPublicWorkbook(MultipartFile file, String sheetName, String username) throws Exception;
+
+    /** 上传主数据模板（追加记录） */
+    Map<String, Object> uploadMasterWorkbook(MultipartFile file, String username) throws Exception;
+
+    /**
+     * 上传个人产销数据：抽取 Sheet「产销数据」，校验表头，按月版本落库。
+     * @param period 月版本 yyyy-MM
+     * @param overwriteFileId 非空时覆盖该条当前记录（旧内容写入历史分类），不新增主列表行
+     */
+    Map<String, Object> uploadPersonalWorkbook(MultipartFile file, String username, String period,
+                                               boolean acceptHeaderMismatch, Integer overwriteFileId)
+            throws Exception;
+
+    /** 某条个人当前记录的覆盖前历史（新→旧） */
+    List<Map<String, Object>> listPersonalOverwriteHistory(Integer fileId, String username);
+
+    /** 公共区按 Sheet 列表（覆盖关系，一行一个 Sheet） */
+    List<Map<String, Object>> listPublicSheets();
+
+    /** 当前用户主数据模板文件记录（新→旧） */
+    List<Map<String, Object>> listMasterFiles(String username);
+
+    /** 当前用户个人产销数据（可按 period 过滤；period 空=全部） */
+    List<Map<String, Object>> listPersonalFiles(String username, String period);
+
+    /** 某月版本下全员个人上传概览（管理员视角收集进度） */
+    List<Map<String, Object>> listPersonalFilesByPeriod(String period);
+
+    /** 按月集成结果列表 */
+    List<Map<String, Object>> listPersonalBundles();
+
+    /**
+     * 四步轻量修订指纹（不含 file_data）：用于前端轮询比对，有变化再刷新对应步骤。
+     * keys: public / master / collect / export
+     */
+    Map<String, Object> pageRevision(String period, String username);
+
+    /** 公共坑位空表头模板（xlsx 字节） */
+    ExcelFileWithAccess buildPublicSlotTemplate(String sheetName);
+
+    /** 主数据模板空表 */
+    ExcelFileWithAccess buildMasterTemplate();
+
+    /**
+     * 基于主数据模板 + 公共 PCS 生成「产销数据」模板；或仅表头空模板。
+     *
+     * @param period       月版本 yyyy-MM（决定滚动窗口锚点）
+     * @param headerOnly   true=仅表头（不依赖主数据）
+     * @param aggregateAll true=合并全部主数据文件为汇总版（忽略 fileId）
+     */
+    ExcelFileWithAccess buildMasterDateTemplate(String username, String years, Integer fileId,
+                                                String period, boolean headerOnly, boolean aggregateAll);
+
+    /** 叠加该月所选个人产销数据 →「N月集成」；表头不符时需 acceptStandardHeader=true 才继续 */
+    Map<String, Object> integratePersonalPeriod(String period, String username, boolean acceptStandardHeader,
+                                                List<Integer> selectedFileIds)
+            throws Exception;
+
+    /**
+     * 将个人产销数据（含覆盖前历史版本）滚动生成下一月工作簿并直接下载，不入库。
+     * 近窗平移；新进近窗的月列拆 4 周，数量÷4；良率/周期/投产厂别比例原样。
+     */
+    ExcelFileWithAccess buildPersonalNextMonthWorkbook(Integer fileId, String username) throws Exception;
+
+    /**
+     * 将生成产销表（公式/数据）或手改 Excel 滚动生成下一月并直接下载，不入库。
+     * 漂移「项目汇总」「产销汇总」「产销xxxx」；公式按表头标签做列引用重写。
+     */
+    ExcelFileWithAccess buildFinalNextMonthWorkbook(Integer fileId, String username) throws Exception;
+
+    /** @deprecated 请用 {@link #listMasterFiles(String)} */
+    Map<String, Object> getLatestMasterWorkbookMeta(String username);
+
+    /** @deprecated 请用 {@link #listPersonalFiles(String, String)} */
+    Map<String, Object> getLatestPersonalWorkbookMeta(String username);
+
+    Map<String, Object> exportFinalReportAndSave(String mode, Integer bundleFileId, String username) throws Exception;
+
+    /** 当月已确认产销表（第 6 步汇总勾选源；每人每月一份） */
+    List<Map<String, Object>> listRollupSources(String period);
+
+    /** 当前用户在该月可确认的候选（直接生成 + 手改） */
+    List<Map<String, Object>> listConfirmCandidates(String period, String username);
+
+    /** 当前用户该月已确认记录（0～1 条） */
+    Map<String, Object> getMyConfirmed(String period, String username);
+
+    /**
+     * 确认产销表：源须为本月 formula/data/edited；同人同月覆盖为唯一一份。
+     * @param sourceFileId 要确认的源文件 id
+     */
+    Map<String, Object> confirmProdSales(Integer sourceFileId, String username) throws Exception;
+
+    /** 取消确认（回退）：删除本人该月确认记录 */
+    Map<String, Object> unconfirmProdSales(String period, String username);
+
+    /** 上传手改产销表（按月入库，校验同月标准表头） */
+    Map<String, Object> uploadRollupEditedWorkbook(MultipartFile file, String username, String period)
+            throws Exception;
+
+    /** 勾选「已确认」产销表生成第 6 步产销汇总；mode=formula|data */
+    Map<String, Object> rollupProdSalesAndSave(String period, List<Integer> selectedFileIds, String username,
+                                               String mode)
+            throws Exception;
+
+    /** 产销汇总结果历史 */
+    List<Map<String, Object>> listRollupHistory(String period);
+
+    /**
+     * 删除已上传文件（公共坑位 / 主数据 / 个人数据区）。
+     * 主数据与个人数据仅本人可删；公共坑位登录用户可删。
+     */
+    Map<String, Object> deleteUploadedFile(Integer fileId, String username);
+
+    ExcelFileWithAccess getDownloadableFile(Integer fileId, String username);
+
+    final class ExcelFileWithAccess {
+        private final byte[] fileData;
+        private final String fileName;
+        private final String contentType;
+
+        public ExcelFileWithAccess(byte[] fileData, String fileName, String contentType) {
+            this.fileData = fileData;
+            this.fileName = fileName;
+            this.contentType = contentType;
+        }
+
+        public byte[] getFileData() {
+            return fileData;
+        }
+
+        public String getFileName() {
+            return fileName;
+        }
+
+        public String getContentType() {
+            return contentType;
+        }
+    }
+}

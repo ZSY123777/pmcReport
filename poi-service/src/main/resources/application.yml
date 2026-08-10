@@ -1,0 +1,25 @@
+# 主配置文件
+# 默认使用开发/测试环境配置（dev profile）
+# 生产环境启动时使用: java -jar poi-service-1.0.0.jar --spring.profiles.active=prod
+
+spring:
+  application:
+    name: poi-service
+  # 默认激活开发/测试环境配置
+  profiles:
+    active: dev
+
+# 需求计划「页面说明书」首图与 pptx 存储目录（可各环境覆盖）
+demand-plan:
+  page-manual:
+    directory: ./data/demand-plan-page-manual
+
+# 瓶颈集成诊断日志（每次集成覆盖 latest，并追加 history）
+bottleneck:
+  integrate:
+    file-log-dir: ./logs
+
+# 机种产销集成诊断日志（logs/model-prod-sales-integrate-latest.log）
+model-prod-sales:
+  integrate:
+    file-log-dir: ./logs

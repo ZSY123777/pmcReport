@@ -1,0 +1,235 @@
+/**
+ * 纸金暖调 · 设计令牌与基础组件类
+ * 新页面：根节点加 class="paper-warm-root"，再组合下方 panel / btn 类
+ */
+.paper-warm-root {
+  --paper-font: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  --paper-bg: #f5f0e6;
+  --paper-bg-deep: #ebe4d6;
+  --paper-surface: #fffdf8;
+  --paper-input-bg: #fffcf6;
+  --paper-muted-bg: #faf4ea;
+  --paper-bar-bg: #faf6ee;
+  --paper-hover-bg: #f5ebe0;
+
+  --paper-text: #2c2820;
+  --paper-text-secondary: #6b6458;
+  --paper-text-tertiary: #9a9286;
+  --paper-text-quaternary: #c4bcb0;
+
+  --paper-primary: #b8956a;
+  --paper-primary-strong: #a67c52;
+  --paper-primary-soft: rgba(184, 149, 106, 0.16);
+  --paper-primary-gradient: linear-gradient(135deg, #c4a574, #b8956a);
+
+  --paper-border: #e6ddd0;
+  --paper-shadow: 0 10px 32px rgba(80, 60, 30, 0.08);
+  --paper-shadow-primary: 0 4px 14px rgba(166, 124, 82, 0.28);
+
+  --paper-radius-lg: 16px;
+  --paper-radius-md: 12px;
+  --paper-radius-sm: 10px;
+
+  --paper-content-max: 720px;
+
+  min-height: 100vh;
+  background: var(--paper-bg);
+  color: var(--paper-text);
+  font-family: var(--paper-font);
+  font-size: 14px;
+  line-height: 1.5715;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.paper-shell {
+  max-width: var(--paper-content-max);
+  margin: 0 auto;
+  padding: 48px 20px 64px;
+}
+
+.paper-header {
+  margin-bottom: 28px;
+  text-align: center;
+}
+
+.paper-title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--paper-text);
+}
+
+.paper-panel {
+  background: var(--paper-surface);
+  border: 1px solid var(--paper-border);
+  border-radius: var(--paper-radius-lg);
+  padding: 24px;
+  box-shadow: var(--paper-shadow);
+}
+
+.paper-section-divider {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--paper-border);
+}
+
+.paper-btn {
+  appearance: none;
+  border: none;
+  border-radius: var(--paper-radius-sm);
+  padding: 10px 22px;
+  font-family: var(--paper-font);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.paper-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.paper-btn--primary {
+  background: var(--paper-primary-gradient);
+  color: #fffdf8;
+  box-shadow: var(--paper-shadow-primary);
+}
+
+.paper-btn--primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(166, 124, 82, 0.34);
+}
+
+.paper-btn--ghost {
+  background: transparent;
+  color: var(--paper-primary-strong);
+  border: 1px solid var(--paper-border);
+}
+
+.paper-btn--ghost:hover:not(:disabled) {
+  background: var(--paper-primary-soft);
+}
+
+.paper-btn--soft {
+  background: var(--paper-muted-bg);
+  color: var(--paper-text-secondary);
+  border: 1px solid var(--paper-border);
+}
+
+.paper-btn--soft:hover:not(:disabled) {
+  background: var(--paper-hover-bg);
+  color: var(--paper-primary-strong);
+}
+
+.paper-link {
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 0;
+  font-family: var(--paper-font);
+  font-size: 13px;
+  color: var(--paper-text-tertiary);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.paper-link:hover {
+  color: var(--paper-primary-strong);
+}
+
+.paper-result {
+  margin-top: 24px;
+  background: var(--paper-surface);
+  border: 1px solid var(--paper-border);
+  border-radius: var(--paper-radius-lg);
+  overflow: hidden;
+  box-shadow: var(--paper-shadow);
+}
+
+.paper-result-bar {
+  padding: 12px 18px;
+  font-size: 12px;
+  color: var(--paper-text-tertiary);
+  border-bottom: 1px solid var(--paper-border);
+  background: var(--paper-bar-bg);
+}
+
+/* Element Plus 覆盖（挂在 .paper-warm-root 下） */
+.paper-warm-root .paper-input :is(.el-input__wrapper, .el-textarea__inner) {
+  border: 1px solid var(--paper-border);
+  border-radius: var(--paper-radius-md);
+  background: var(--paper-input-bg);
+  color: var(--paper-text);
+  font-family: var(--paper-font);
+  box-shadow: none;
+}
+
+.paper-warm-root .paper-input .el-textarea__inner {
+  padding: 14px 16px;
+  line-height: 1.7;
+  min-height: 160px;
+  resize: vertical;
+}
+
+.paper-warm-root .paper-input :is(.el-input__wrapper.is-focus, .el-textarea__inner:focus) {
+  border-color: var(--paper-primary);
+  box-shadow: 0 0 0 3px var(--paper-primary-soft);
+}
+
+.paper-warm-root .paper-input :is(.el-input__inner, .el-textarea__inner)::placeholder {
+  color: var(--paper-text-tertiary);
+}
+
+.paper-warm-root .paper-table {
+  --el-table-border-color: var(--paper-border);
+  --el-table-header-bg-color: var(--paper-muted-bg);
+  --el-table-row-hover-bg-color: var(--paper-bar-bg);
+  --el-table-bg-color: var(--paper-surface);
+  --el-table-tr-bg-color: var(--paper-surface);
+  --el-table-text-color: var(--paper-text);
+  --el-table-header-text-color: var(--paper-text-secondary);
+}
+
+.paper-warm-root .paper-table .el-table__inner-wrapper::before {
+  display: none;
+}
+
+.paper-warm-root .paper-table th.el-table__cell {
+  font-weight: 500;
+}
+
+.paper-warm-root .paper-table .el-table__cell {
+  border-color: var(--paper-border);
+}
+
+/* 固定列与普通列同色（避免操作列/勾选列底色发灰或偏暖） */
+.paper-warm-root .paper-table,
+.paper-warm-root .el-table {
+  --el-table-bg-color: var(--paper-surface, #fffdf8);
+  --el-table-tr-bg-color: var(--paper-surface, #fffdf8);
+  --el-fill-color-blank: var(--paper-surface, #fffdf8);
+}
+.paper-warm-root .el-table .el-table__body td.el-table-fixed-column--left,
+.paper-warm-root .el-table .el-table__body td.el-table-fixed-column--right,
+.paper-warm-root .el-table .el-table__fixed,
+.paper-warm-root .el-table .el-table__fixed-right,
+.paper-warm-root .el-table .el-table__border-left-patch {
+  background-color: var(--el-table-tr-bg-color, var(--paper-surface, #fff)) !important;
+  background: var(--el-table-tr-bg-color, var(--paper-surface, #fff)) !important;
+}
+.paper-warm-root .el-table .el-table__header th.el-table-fixed-column--left,
+.paper-warm-root .el-table .el-table__header th.el-table-fixed-column--right {
+  background-color: var(--el-table-header-bg-color, var(--paper-muted-bg, rgba(0, 0, 0, 0.02))) !important;
+  background: var(--el-table-header-bg-color, var(--paper-muted-bg, rgba(0, 0, 0, 0.02))) !important;
+}
+.paper-warm-root .el-table .el-table__body tr:hover > td.el-table-fixed-column--left,
+.paper-warm-root .el-table .el-table__body tr:hover > td.el-table-fixed-column--right,
+.paper-warm-root .el-table .el-table__body tr.hover-row > td.el-table-fixed-column--left,
+.paper-warm-root .el-table .el-table__body tr.hover-row > td.el-table-fixed-column--right {
+  background-color: var(--el-table-row-hover-bg-color, rgba(184, 149, 106, 0.04)) !important;
+  background: var(--el-table-row-hover-bg-color, rgba(184, 149, 106, 0.04)) !important;
+}

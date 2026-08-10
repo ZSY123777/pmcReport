@@ -1,0 +1,106 @@
+# 开发/测试环境配置
+server:
+  port: 8081
+  servlet:
+    context-path: /poi-api
+  tomcat:
+    uri-encoding: UTF-8
+    connection-timeout: 600000
+
+# 应用启动信息配置
+app:
+  startup:
+    host: localhost  # 启动信息中显示的访问地址主机名
+
+spring:
+  application:
+    name: poi-service
+  
+  # SQL Server数据源配置（测试/本地环境）
+  datasource:
+    type: com.alibaba.druid.pool.DruidDataSource
+    driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
+    url: jdbc:sqlserver://10.162.122.141:1433;databaseName=BudgetDB;encrypt=false;trustServerCertificate=true
+    username: SA
+    password: Pmcpassword@1
+    
+    # Druid连接池配置
+    druid:
+      initial-size: 5
+      min-idle: 5
+      max-active: 20
+      max-wait: 60000
+      test-while-idle: true
+      test-on-borrow: false
+      test-on-return: false
+      validation-query: SELECT 1
+      time-between-eviction-runs-millis: 60000
+      min-evictable-idle-time-millis: 300000
+
+  # 文件上传配置（文件库等大文件场景；SQL Server VARBINARY(MAX) 上限约 2GB）
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 2048MB
+      max-request-size: 2048MB
+
+# MyBatis-Plus配置
+mybatis-plus:
+  mapper-locations: classpath:mapper/**/*.xml
+  type-aliases-package: com.poi.entity
+  configuration:
+    map-underscore-to-camel-case: true
+    # 启用MyBatis SQL日志输出（使用slf4j）
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+
+# MTR 物料库（料号查询报表）
+mtrdb:
+  url: jdbc:sqlserver://10.168.0.93:1433;databaseName=MTRDB_V2;encrypt=false;trustServerCertificate=true
+  username: ProjmtrUser
+  password: fmhPJgb1
+  max-active: 10
+
+# 需求计划页面说明书文件目录（相对进程工作目录）
+demand-plan:
+  page-manual:
+    directory: ./data/demand-plan-page-manual
+
+# 文件库登录（仅 /file-vault 接口校验；token 存 SQL Server，无 Redis）
+file-vault:
+  auth:
+    bootstrap-username: admin
+    bootstrap-password: admin123
+    register-enabled: true
+    manager-usernames:
+      - admin
+      - 管理员
+
+# MD文档保存配置
+md:
+  output:
+    # MD文档输出目录
+    directory: ./mdlog
+    # 是否自动创建目录
+    auto-create-dir: true
+
+# 日志配置（整体降到 warn，只保留 BOM 导入相关 info）
+logging:
+  level:
+    root: warn                  # 全局默认 warn，减少无关日志
+    com.poi: warn               # 业务包默认 warn
+    # 瓶颈集成过程明细写 logs/bottleneck-integrate*.log；控制台仅 warn/error（排查开 debug）
+    com.poi.bottleneck: warn
+    com.poi.bottleneck.BottleneckIntegrateServiceImpl: info  # 仅保留完成/清空各一条
+    com.poi.modelprodsales: warn  # 机种产销：诊断写入 logs/model-prod-sales-integrate-latest.log
+    com.poi.service.impl.LPlanBomServiceImpl: info  # 只对 BOM 导入服务保留 info 级别
+    com.poi.controller.TuvFormulaResetController: info
+    com.poi.service.impl.TuvFormulaResetServiceImpl: info
+    com.poi.service.tuv: info
+    com.poi.mapper: warn        # 只显示警告和错误，不显示SQL查询日志
+    org.apache.ibatis: warn     # MyBatis框架日志只显示警告和错误
+    java.sql: warn              # JDBC日志只显示警告和错误
+    java.sql.Connection: warn
+    java.sql.Statement: warn
+    java.sql.PreparedStatement: warn
+    java.sql.ResultSet: warn
+

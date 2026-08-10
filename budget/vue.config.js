@@ -1,0 +1,283 @@
+const { defineConfig } = require('@vue/cli-service')
+const path = require('path')
+const AutoImport = require('unplugin-auto-import/webpack')
+const Components = require('unplugin-vue-components/webpack')
+const { ElementPlusResolver } = require('unplugin-vue-components/resolvers')
+
+const isProduction = process.env.NODE_ENV === 'production'
+const targetPage = process.env.VUE_CLI_SERVICE_PAGE || process.env.npm_config_page
+
+// 所有页面配置
+const allPages = {
+  main: {
+    entry: 'src/pages/main/main.js',
+    template: 'public/index.html',
+    filename: 'main/index.html',
+    title: '',
+    chunks: ['chunk-vendors', 'chunk-common', 'main']
+  },
+  budget: {
+    entry: 'src/pages/budget/main.js',
+    template: 'public/index.html',
+    filename: 'budget/index.html',
+    title: '',
+    chunks: ['chunk-vendors', 'chunk-common', 'budget']
+  },
+  materialCost: {
+    entry: 'src/pages/materialCost/main.js',
+    template: 'public/index.html',
+    filename: 'materialCost/index.html',
+    title: '',
+    chunks: ['chunk-vendors', 'chunk-common', 'materialCost']
+  },
+  bomCalc: {
+    entry: 'src/pages/bomCalc/main.js',
+    template: 'public/index.html',
+    filename: 'bomCalc/index.html',
+    title: '',
+    chunks: ['chunk-vendors', 'chunk-common', 'bomCalc']
+  },
+  allocate: {
+    entry: 'src/pages/allocate/main.js',
+    template: 'public/index.html',
+    filename: 'allocate/index.html',
+    title: '',
+    chunks: ['chunk-vendors', 'chunk-common', 'allocate']
+  },
+  lplan: {
+    entry: 'src/pages/lplan/main.js',
+    template: 'public/index.html',
+    filename: 'lplan/index.html',
+    title: '',
+    chunks: ['chunk-vendors', 'chunk-common', 'lplan']
+  },
+  demandPlan: {
+    entry: 'src/pages/demandPlan/main.js',
+    template: 'public/index.html',
+    filename: 'demandPlan/index.html',
+    title: '',
+    chunks: ['chunk-vendors', 'chunk-common', 'demandPlan']
+  },
+  outTH: {
+    entry: 'src/pages/outTH/main.js',
+    template: 'public/index.html',
+    filename: 'outTH/index.html',
+    title: '',
+    chunks: ['chunk-vendors', 'chunk-common', 'outTH']
+  },
+  order: {
+    entry: 'src/pages/order/main.js',
+    template: 'public/index.html',
+    filename: 'order/index.html',
+    title: '',
+    chunks: ['chunk-vendors', 'chunk-common', 'order']
+  },
+  gapSwap: {
+    entry: 'src/pages/gapSwap/main.js',
+    template: 'public/index.html',
+    filename: 'gapSwap/index.html',
+    title: '',
+    chunks: ['chunk-vendors', 'chunk-common', 'gapSwap']
+  },
+  bottleneck: {
+    entry: 'src/pages/bottleneck/main.js',
+    template: 'public/index.html',
+    filename: 'bottleneck/index.html',
+    title: '',
+    chunks: ['chunk-vendors', 'chunk-common', 'bottleneck']
+  },
+  modelProdSales: {
+    entry: 'src/pages/modelProdSales/main.js',
+    template: 'public/index.html',
+    filename: 'modelProdSales/index.html',
+    title: '机种产销数据表',
+    chunks: ['chunk-vendors', 'chunk-common', 'modelProdSales']
+  },
+  scriptVault: {
+    entry: 'src/pages/scriptVault/main.js',
+    template: 'public/index.html',
+    filename: 'scriptVault/index.html',
+    title: '宏 Excel 版本库',
+    chunks: ['chunk-vendors', 'chunk-common', 'scriptVault']
+  },
+  fileVault: {
+    entry: 'src/pages/fileVault/main.js',
+    template: 'public/index.html',
+    filename: 'fileVault/index.html',
+    title: '文件库',
+    chunks: ['chunk-vendors', 'chunk-common', 'fileVault']
+  },
+  webFetch: {
+    entry: 'src/pages/webFetch/main.js',
+    template: 'public/index.html',
+    filename: 'webFetch/index.html',
+    title: '工单统计拉取',
+    chunks: ['chunk-vendors', 'chunk-common', 'webFetch']
+  },
+  workOrderFetch: {
+    entry: 'src/pages/workOrderFetch/main.js',
+    template: 'public/index.html',
+    filename: 'workOrderFetch/index.html',
+    title: '工单统计数据接口',
+    chunks: ['chunk-vendors', 'chunk-common', 'workOrderFetch']
+  },
+  mtrPartQuery: {
+    entry: 'src/pages/mtrPartQuery/main.js',
+    template: 'public/index.html',
+    filename: 'mtrPartQuery/index.html',
+    title: '料号信息查询',
+    chunks: ['chunk-vendors', 'chunk-common', 'mtrPartQuery']
+  },
+  arrivePlanFill: {
+    entry: 'src/pages/arrivePlanFill/main.js',
+    template: 'public/index.html',
+    filename: 'arrivePlanFill/index.html',
+    title: '到料计划展开',
+    chunks: ['chunk-vendors', 'chunk-common', 'arrivePlanFill']
+  }
+}
+
+// 根据环境变量选择要构建的页面
+const pages = targetPage && allPages[targetPage] 
+  ? { [targetPage]: allPages[targetPage] }
+  : allPages
+
+module.exports = defineConfig({
+  // ==================== 多页面配置 ====================
+  pages: pages,
+
+  // 根据环境变量自动设置 publicPath
+  // 开发/测试环境: / (根路径)
+  // 生产环境: /budget (部署在 /budget 路径下)
+  publicPath: process.env.VUE_APP_PUBLIC_PATH || '/',
+  
+  outputDir: 'dist',
+  assetsDir: 'static',
+  lintOnSave: false,
+  productionSourceMap: false,
+
+  // Dart Sass 弃用 legacy JS API；使用 modern API 避免编译告警（见 https://sass-lang.com/d/legacy-js-api）
+  css: {
+    loaderOptions: {
+      scss: {
+        api: 'modern',
+      },
+      sass: {
+        api: 'modern',
+      },
+    },
+  },
+  
+  devServer: {
+    port: 8091,
+    open: true,
+    // 编译错误仍显示；关闭「运行时未捕获」全屏层（含 Element Plus 表格触发的 ResizeObserver 误报，真实异常见控制台）
+    client: {
+      overlay: {
+        errors: true,
+        warnings: false,
+        runtimeErrors: false,
+      },
+    },
+    historyApiFallback: {
+      rewrites: [
+        { from: /^\/main/, to: '/main/index.html' },
+        { from: /^\/budget/, to: '/budget/index.html' },
+        { from: /^\/materialCost/, to: '/materialCost/index.html' },
+        { from: /^\/bomCalc/, to: '/bomCalc/index.html' },
+        { from: /^\/allocate/, to: '/allocate/index.html' },
+        { from: /^\/lplan/, to: '/lplan/index.html' },
+        { from: /^\/demandPlan/, to: '/demandPlan/index.html' },
+        { from: /^\/outTH/, to: '/outTH/index.html' },
+        { from: /^\/order/, to: '/order/index.html' },
+        { from: /^\/gapSwap/, to: '/gapSwap/index.html' },
+        { from: /^\/bottleneck/, to: '/bottleneck/index.html' },
+        { from: /^\/modelProdSales/, to: '/modelProdSales/index.html' },
+        { from: /^\/scriptVault/, to: '/scriptVault/index.html' },
+        { from: /^\/fileVault\/permission/, to: '/fileVault/index.html' },
+        { from: /^\/fileVault\/login/, to: '/fileVault/index.html' },
+        { from: /^\/fileVault/, to: '/fileVault/index.html' },
+        { from: /^\/webFetch/, to: '/webFetch/index.html' },
+        { from: /^\/workOrderFetch/, to: '/workOrderFetch/index.html' },
+        { from: /^\/mtrPartQuery/, to: '/mtrPartQuery/index.html' },
+        { from: /^\/arrivePlanFill/, to: '/arrivePlanFill/index.html' }
+      ]
+    },
+    proxy: {
+      '/poi-api': {
+        target: 'http://localhost:8081',
+        changeOrigin: true,
+        timeout: 600000,
+        proxyTimeout: 600000,
+        onProxyReq(proxyReq, req) {
+          // 大文件下载禁用压缩协商，避免代理层解压/缓冲导致 blob 不完整
+          if (req.url && (
+            req.url.includes('/excel/download/')
+            || req.url.includes('/excel-app/documents/download')
+            || req.url.includes('/file-vault/items/')
+            || req.url.includes('/model-prod-sales/download/')
+            || req.url.includes('/model-prod-sales/public/template')
+            || req.url.includes('/model-prod-sales/mine/template')
+            || req.url.includes('/model-prod-sales/mine/date-template')
+          )) {
+            proxyReq.setHeader('Accept-Encoding', 'identity')
+          }
+        }
+      }
+    }
+  },
+
+  configureWebpack: {
+    resolve: {
+      alias: {
+        '@fileVaultAuth': path.resolve(__dirname, 'src/modules/fileVaultAuth')
+      }
+    },
+    plugins: [
+      AutoImport({
+        resolvers: [ElementPlusResolver()],
+      }),
+      Components({
+        resolvers: [ElementPlusResolver()],
+      }),
+    ],
+    // ==================== 公共依赖提取配置 ====================
+    optimization: {
+      splitChunks: {
+        chunks: 'all',
+        cacheGroups: {
+          // 所有 node_modules 依赖
+          vendors: {
+            name: 'chunk-vendors',
+            test: /[\\/]node_modules[\\/]/,
+            priority: 10,
+            chunks: 'initial',
+            reuseExistingChunk: true
+          },
+          // Element Plus 单独提取
+          elementPlus: {
+            name: 'chunk-elementPlus',
+            priority: 20,
+            test: /[\\/]node_modules[\\/]_?element-plus(.*)/,
+            reuseExistingChunk: true
+          },
+          // 公共业务代码
+          common: {
+            name: 'chunk-common',
+            minChunks: 2,
+            priority: 5,
+            chunks: 'initial',
+            reuseExistingChunk: true
+          }
+        }
+      }
+    }
+  },
+
+  chainWebpack: config => {
+    config.resolve.alias.set(
+      '@fileVaultAuth',
+      path.resolve(__dirname, 'src/modules/fileVaultAuth')
+    )
+  }
+})

@@ -1,0 +1,664 @@
+package com.poi.modelprodsales;
+
+import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.util.CellReference;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 生成产销表 / 手改「生成下月」：表头漂移、数量÷4、良率原样、公式列漂移、历史折叠。
+ */
+class ModelProdSalesFinalWorkbookRollSupportTest {
+
+    @Test
+    void rolledFileName_containsSourceAndTarget() {
+        String name = ModelProdSalesFinalWorkbookRollSupport.rolledFileName(
+                YearMonth.of(2026, 7), YearMonth.of(2026, 8), 99);
+        assertEquals("产销表_2026年8月_自2026年7月滚动_源99.xlsx", name);
+    }
+
+    @Test
+    void isRollableSheetName_coversProjectSummaryAndPlant() {
+        assertTrue(ModelProdSalesFinalWorkbookRollSupport.isRollableSheetName("项目汇总"));
+        assertTrue(ModelProdSalesFinalWorkbookRollSupport.isRollableSheetName("产销汇总"));
+        assertTrue(ModelProdSalesFinalWorkbookRollSupport.isRollableSheetName("产销1000"));
+        assertTrue(ModelProdSalesFinalWorkbookRollSupport.isRollableSheetName("产销6000"));
+        assertFalse(ModelProdSalesFinalWorkbookRollSupport.isRollableSheetName("PCS_DP_DETAIL"));
+        assertFalse(ModelProdSalesFinalWorkbookRollSupport.isRollableSheetName("产销数据"));
+        assertFalse(ModelProdSalesFinalWorkbookRollSupport.isRollableSheetName(null));
+        assertFalse(ModelProdSalesFinalWorkbookRollSupport.isRollableSheetName(""));
+    }
+
+    @Test
+    void roll_rejectsWorkbookWithoutRollableSheets() throws Exception {
+        byte[] bytes;
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            wb.createSheet("PCS_DP_DETAIL").createRow(0).createCell(0).setCellValue("x");
+            wb.write(bos);
+            bytes = bos.toByteArray();
+        }
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(bytes, YearMonth.of(2026, 7)));
+        assertTrue(ex.getMessage().contains("项目汇总") || ex.getMessage().contains("产销"), ex.getMessage());
+    }
+
+    @Test
+    void roll_rejectsEmptyBytes() {
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(new byte[0], YearMonth.of(2026, 7)));
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(null, YearMonth.of(2026, 7)));
+    }
+
+    @Test
+    void rollJulyToAugust_salesMonthSplitsToFourWeeks() throws Exception {
+        YearMonth july = YearMonth.of(2026, 7);
+        YearMonth august = YearMonth.of(2026, 8);
+        Fixture fx = Fixture.julyBase();
+        fx.putProjectBiz("销售预测", fx.julyCols.monthStart, 100);
+
+        ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(fx.build(), july);
+
+        assertEquals(august, rolled.targetPeriod);
+        try (Workbook wb = open(rolled.bytes)) {
+            Sheet project = wb.getSheet("项目汇总");
+            int hr = projectHeaderRow();
+            ModelProdSalesPersonalDateTemplateSupport.DateCols aug = fx.augCols;
+            YearMonth oct = YearMonth.of(2026, 10);
+            assertEquals(oct, aug.weekOnly.get(2));
+            for (int w = 0; w < 4; w++) {
+                assertEquals(25.0, numeric(project, hr + 1, aug.weekCol(2, w)), 1e-6,
+                        "10 月周" + w + " 应为 100/4");
+            }
+            assertEquals(
+                    ModelProdSalesLayout.weekHeaderText(2026, 10, 0),
+                    text(project.getRow(hr).getCell(aug.weekCol(2, 0))));
+        }
+    }
+
+    @Test
+    void rollJulyToAugust_yieldAndCycleKeepEqual_notDivided() throws Exception {
+        YearMonth july = YearMonth.of(2026, 7);
+        Fixture fx = Fixture.julyBase();
+        int octMonth = fx.julyCols.monthStart;
+        fx.putProjectBiz("销售预测", octMonth, 80);
+        fx.putProjectBiz("Optics良率", octMonth, 0.98);
+        fx.putProjectBiz("Module 良率", octMonth, 0.95);
+        fx.putProjectBiz("Optics 周期", octMonth, -4);
+        fx.putProjectBiz("Module 周期", octMonth, 2);
+        fx.putProjectBiz("Optics 投产厂别 (1000)", octMonth, 0.6);
+
+        ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(fx.build(), july);
+
+        try (Workbook wb = open(rolled.bytes)) {
+            Sheet project = wb.getSheet("项目汇总");
+            int hr = projectHeaderRow();
+            int octW0 = fx.augCols.weekCol(2, 0);
+            int octW3 = fx.augCols.weekCol(2, 3);
+            // 数量 ÷4
+            assertEquals(20.0, numeric(project, hr + 1, octW0), 1e-6);
+            // 良率/周期/厂别比例：四周 = 月值
+            assertEquals(0.98, numeric(project, hr + 2, octW0), 1e-9);
+            assertEquals(0.98, numeric(project, hr + 2, octW3), 1e-9);
+            assertEquals(0.95, numeric(project, hr + 3, octW0), 1e-9);
+            assertEquals(-4.0, numeric(project, hr + 4, octW0), 1e-9);
+            assertEquals(2.0, numeric(project, hr + 5, octW0), 1e-9);
+            assertEquals(0.6, numeric(project, hr + 6, octW0), 1e-9);
+            assertEquals(0.6, numeric(project, hr + 6, octW3), 1e-9);
+        }
+    }
+
+    @Test
+    void rollJulyToAugust_existingWeekValuesPreferredOverMonthSplit() throws Exception {
+        YearMonth july = YearMonth.of(2026, 7);
+        Fixture fx = Fixture.julyBase();
+        // 8 月已在近窗：写入四周可识别值，滚到 8 月版后应原样出现在近窗第 1 月
+        for (int w = 0; w < 4; w++) {
+            fx.putProjectBizOnCol("销售预测", fx.julyCols.weekCol(1, w), 10 + w);
+        }
+        // 同时给远月 10 月写月值，不应污染已有周值路径
+        fx.putProjectBiz("瓶颈物料", fx.julyCols.monthStart, 40);
+
+        ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(fx.build(), july);
+
+        try (Workbook wb = open(rolled.bytes)) {
+            Sheet project = wb.getSheet("项目汇总");
+            int hr = projectHeaderRow();
+            assertEquals(10.0, numeric(project, hr + 1, fx.augCols.weekCol(0, 0)), 1e-6);
+            assertEquals(13.0, numeric(project, hr + 1, fx.augCols.weekCol(0, 3)), 1e-6);
+            // 瓶颈 40 → 10 月四周各 10
+            assertEquals(10.0, numeric(project, hr + 2, fx.augCols.weekCol(2, 0)), 1e-6);
+            assertEquals(10.0, numeric(project, hr + 2, fx.augCols.weekCol(2, 3)), 1e-6);
+        }
+    }
+
+    @Test
+    void rollJulyToAugust_expiredNearWindowGoesToHiddenHistory() throws Exception {
+        YearMonth july = YearMonth.of(2026, 7);
+        Fixture fx = Fixture.julyBase();
+        for (int w = 0; w < 4; w++) {
+            fx.putProjectBizOnCol("销售预测", fx.julyCols.weekCol(0, w), 70 + w);
+        }
+
+        ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(fx.build(), july);
+
+        try (Workbook wb = open(rolled.bytes)) {
+            Sheet project = wb.getSheet("项目汇总");
+            int hr = projectHeaderRow();
+            int histJul0 = fx.augCols.historyWeekCol(fx.augCols.historyWeeks.size() - 1, 0);
+            assertEquals(YearMonth.of(2026, 7),
+                    fx.augCols.historyWeeks.get(fx.augCols.historyWeeks.size() - 1));
+            assertEquals(
+                    ModelProdSalesLayout.weekHeaderText(2026, 7, 0),
+                    text(project.getRow(hr).getCell(histJul0)));
+            assertEquals(70.0, numeric(project, hr + 1, histJul0), 1e-6);
+            assertEquals(73.0, numeric(project, hr + 1,
+                    fx.augCols.historyWeekCol(fx.augCols.historyWeeks.size() - 1, 3)), 1e-6);
+            assertTrue(project.isColumnHidden(histJul0), "过期 7 月周列应默认隐藏");
+            assertFalse(project.isColumnHidden(fx.augCols.weekStart), "8 月近窗应可见");
+        }
+    }
+
+    @Test
+    void rollJulyToAugust_summaryFormulaDriftsMonthColToFirstWeek() throws Exception {
+        YearMonth july = YearMonth.of(2026, 7);
+        Fixture fx = Fixture.julyBase();
+        fx.putProjectBiz("销售预测", fx.julyCols.monthStart, 100);
+        int projectDataRow1 = projectHeaderRow() + 2;
+        String monthCol = CellReference.convertNumToColString(fx.julyCols.monthStart);
+        fx.addSummaryFormulaLink("销售预测",
+                "'项目汇总'!" + monthCol + projectDataRow1);
+
+        ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(fx.build(), july);
+
+        try (Workbook wb = open(rolled.bytes)) {
+            Sheet summary = wb.getSheet("产销汇总");
+            String f = formula(summary, ModelProdSalesLayout.ROW_DATA_START - 1,
+                    ModelProdSalesLayout.FIXED_COL_COUNT);
+            String expectCol = CellReference.convertNumToColString(fx.augCols.weekCol(2, 0));
+            assertTrue(f.contains("项目汇总"), f);
+            assertTrue(f.contains(expectCol), "formula=" + f + " expectCol=" + expectCol);
+            assertFalse(f.contains(monthCol + projectDataRow1) && !expectCol.equals(monthCol),
+                    "不应再指向旧月列: " + f);
+        }
+    }
+
+    @Test
+    void rollJulyToAugust_plantSheetFormulaAlsoDrifts() throws Exception {
+        YearMonth july = YearMonth.of(2026, 7);
+        Fixture fx = Fixture.julyBase();
+        fx.putProjectBiz("销售预测", fx.julyCols.monthStart, 200);
+        int projectDataRow1 = projectHeaderRow() + 2;
+        String monthCol = CellReference.convertNumToColString(fx.julyCols.monthStart);
+        fx.addPlant("产销1000");
+        fx.addPlantFormula("产销1000", "投产计划-DP",
+                "'项目汇总'!$" + monthCol + "$" + projectDataRow1 + "/'项目汇总'!$A$" + projectDataRow1);
+
+        ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(fx.build(), july);
+
+        try (Workbook wb = open(rolled.bytes)) {
+            assertNotNull(wb.getSheet("产销1000"));
+            assertEquals(3, rolled.rolledSheetCount);
+            Sheet plant = wb.getSheet("产销1000");
+            String f = formula(plant, ModelProdSalesLayout.ROW_DATA_START - 1,
+                    ModelProdSalesLayout.FIXED_COL_COUNT);
+            String expectCol = CellReference.convertNumToColString(fx.augCols.weekCol(2, 0));
+            assertTrue(f.contains("$" + expectCol + "$" + projectDataRow1), "formula=" + f);
+            assertTrue(f.contains("项目汇总"), f);
+        }
+    }
+
+    @Test
+    void rollJulyToAugust_summarySumOfPlants_rewritesBoth() throws Exception {
+        YearMonth july = YearMonth.of(2026, 7);
+        Fixture fx = Fixture.julyBase();
+        fx.putProjectBiz("销售预测", fx.julyCols.monthStart, 100);
+        fx.addPlant("产销1000");
+        fx.addPlant("产销2000");
+        // 产销汇总 = SUM(两厂)，引用厂别固定数据列（结构不变时列字母不变，但应完整保留）
+        int dataCol = ModelProdSalesLayout.FIXED_COL_COUNT;
+        int dataRow1 = ModelProdSalesLayout.ROW_DATA_START;
+        fx.addSummaryFormulaLink("投产计划-DP",
+                "SUM('产销1000'!" + CellReference.convertNumToColString(dataCol) + dataRow1
+                        + ",'产销2000'!" + CellReference.convertNumToColString(dataCol) + dataRow1 + ")");
+
+        ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(fx.build(), july);
+
+        try (Workbook wb = open(rolled.bytes)) {
+            String f = formula(wb.getSheet("产销汇总"),
+                    ModelProdSalesLayout.ROW_DATA_START - 1, dataCol);
+            assertTrue(f.contains("产销1000"), f);
+            assertTrue(f.contains("产销2000"), f);
+            assertTrue(f.startsWith("SUM(") || f.toUpperCase().startsWith("SUM("), f);
+            // 厂别表结构未变时列字母可保持；关键是两厂引用都还在
+            assertTrue(f.contains("N" + dataRow1) || f.contains("!" + CellReference.convertNumToColString(dataCol)),
+                    f);
+        }
+    }
+
+    @Test
+    void rollJulyToAugust_preservesNonRollablePublicSheet() throws Exception {
+        YearMonth july = YearMonth.of(2026, 7);
+        Fixture fx = Fixture.julyBase();
+        fx.putProjectBiz("销售预测", fx.julyCols.monthStart, 1);
+        fx.extraSheets.put("PCS_DP_DETAIL", "keep-me");
+
+        ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(fx.build(), july);
+
+        try (Workbook wb = open(rolled.bytes)) {
+            Sheet pub = wb.getSheet("PCS_DP_DETAIL");
+            assertNotNull(pub);
+            assertEquals("keep-me", text(pub.getRow(0).getCell(0)));
+            assertNotNull(wb.getSheet("项目汇总"));
+            assertNotNull(wb.getSheet("产销汇总"));
+        }
+    }
+
+    @Test
+    void rollJulyToAugust_farMonthStillMonth_carriesValue() throws Exception {
+        YearMonth july = YearMonth.of(2026, 7);
+        Fixture fx = Fixture.julyBase();
+        // 7 月版远月第 2 个 = 11 月；8 月版 11 月仍在远月（近窗是 8/9/10）
+        assertTrue(fx.julyCols.monthOnly.size() >= 2);
+        YearMonth nov = fx.julyCols.monthOnly.get(1);
+        assertEquals(YearMonth.of(2026, 11), nov);
+        int novColJuly = fx.julyCols.monthStart + 1;
+        fx.putProjectBiz("销售预测", novColJuly, 88);
+
+        ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(fx.build(), july);
+
+        try (Workbook wb = open(rolled.bytes)) {
+            Sheet project = wb.getSheet("项目汇总");
+            int hr = projectHeaderRow();
+            int novIdx = fx.augCols.monthOnly.indexOf(nov);
+            assertTrue(novIdx >= 0, "11 月应仍在 8 月版远月区");
+            int novColAug = fx.augCols.monthStart + novIdx;
+            assertEquals(
+                    ModelProdSalesLayout.monthHeaderText(2026, 11),
+                    text(project.getRow(hr).getCell(novColAug)));
+            assertEquals(88.0, numeric(project, hr + 1, novColAug), 1e-6);
+        }
+    }
+
+    @Test
+    void rollJulyToAugust_fixedMasterColumnsCarry() throws Exception {
+        YearMonth july = YearMonth.of(2026, 7);
+        Fixture fx = Fixture.julyBase();
+        fx.projectFixedValues.put("厂区-DP", "1000");
+        fx.projectFixedValues.put("机种", "K-TEST");
+        fx.putProjectBiz("销售预测", fx.julyCols.monthStart, 1);
+
+        ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(fx.build(), july);
+
+        try (Workbook wb = open(rolled.bytes)) {
+            Sheet project = wb.getSheet("项目汇总");
+            int hr = projectHeaderRow();
+            Row row = project.getRow(hr + 1);
+            int plantCol = indexOfFixed("厂区-DP");
+            int modelCol = indexOfFixed("机种");
+            assertEquals("1000", text(row.getCell(plantCol)));
+            assertEquals("K-TEST", text(row.getCell(modelCol)));
+            assertEquals("销售预测", text(row.getCell(indexOfFixed("业务分类"))));
+        }
+    }
+
+    @Test
+    void rollJulyToAugust_projectFormulaMonthSplitsWithDivide() throws Exception {
+        YearMonth july = YearMonth.of(2026, 7);
+        Fixture fx = Fixture.julyBase();
+        // 在项目汇总远月列放公式（模拟手改），滚到近窗后应 (公式)/4
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            Sheet project = wb.createSheet("项目汇总");
+            int hr = projectHeaderRow();
+            project.createRow(hr - 1);
+            Row header = project.createRow(hr);
+            String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
+            for (int c = 0; c < fx.julyCols.fixedCount; c++) {
+                header.createCell(c).setCellValue(c < fixed.length ? fixed[c] : "");
+            }
+            writeProjectPeriodHeaders(header, fx.julyCols);
+            Row row = project.createRow(hr + 1);
+            row.createCell(indexOfFixed("业务分类")).setCellValue("销售预测");
+            row.createCell(fx.julyCols.monthStart).setCellFormula("100+0");
+            // 产销汇总占位，保证可滚
+            writePlantLikeSheet(wb, "产销汇总", july, List.of());
+            wb.write(bos);
+            ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                    ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(bos.toByteArray(), july);
+            try (Workbook out = open(rolled.bytes)) {
+                Sheet p = out.getSheet("项目汇总");
+                Cell cell = p.getRow(hr + 1).getCell(fx.augCols.weekCol(2, 0));
+                assertEquals(CellType.FORMULA, cell.getCellType());
+                String f = cell.getCellFormula();
+                assertTrue(f.contains("/4"), f);
+                assertTrue(f.contains("100"), f);
+            }
+        }
+    }
+
+    @Test
+    void rollDecemberToJanuary_keepsDecemberWeeksInHistory() throws Exception {
+        YearMonth dec = YearMonth.of(2026, 12);
+        YearMonth jan = YearMonth.of(2027, 1);
+        ModelProdSalesPersonalDateTemplateSupport.DateCols decCols =
+                ModelProdSalesPersonalDateTemplateSupport.DateCols.of(dec);
+        ModelProdSalesPersonalDateTemplateSupport.DateCols janCols =
+                ModelProdSalesPersonalDateTemplateSupport.DateCols.of(jan);
+        byte[] bytes;
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            Sheet project = wb.createSheet("项目汇总");
+            int hr = projectHeaderRow();
+            project.createRow(hr - 1);
+            Row header = project.createRow(hr);
+            String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
+            for (int c = 0; c < decCols.fixedCount; c++) {
+                header.createCell(c).setCellValue(c < fixed.length ? fixed[c] : "");
+            }
+            writeProjectPeriodHeaders(header, decCols);
+            Row row = project.createRow(hr + 1);
+            row.createCell(indexOfFixed("业务分类")).setCellValue("销售预测");
+            for (int w = 0; w < 4; w++) {
+                row.createCell(decCols.weekCol(0, w)).setCellValue(12 + w);
+            }
+            writePlantLikeSheet(wb, "产销汇总", dec, List.of());
+            wb.write(bos);
+            bytes = bos.toByteArray();
+        }
+        ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(bytes, dec);
+        assertEquals(jan, rolled.targetPeriod);
+
+        int histIdx = janCols.historyWeeks.indexOf(YearMonth.of(2026, 12));
+        assertTrue(histIdx >= 0, "1 月版历史周应含 2026-12: " + janCols.historyWeeks);
+
+        try (Workbook wb = open(rolled.bytes)) {
+            Sheet project = wb.getSheet("项目汇总");
+            int hr = projectHeaderRow();
+            int hist0 = janCols.historyWeekCol(histIdx, 0);
+            assertEquals(12.0, numeric(project, hr + 1, hist0), 1e-6);
+            assertEquals(15.0, numeric(project, hr + 1, janCols.historyWeekCol(histIdx, 3)), 1e-6);
+            assertTrue(project.isColumnHidden(hist0), "跨年后 12 月周列应默认隐藏");
+            assertFalse(project.isColumnHidden(janCols.weekStart), "1 月近窗应可见");
+        }
+    }
+
+    @Test
+    void roll_onlySummaryWithoutProject_stillWorks() throws Exception {
+        YearMonth july = YearMonth.of(2026, 7);
+        byte[] bytes;
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            writePlantLikeSheet(wb, "产销汇总", july, "销售预测", 42);
+            wb.write(bos);
+            bytes = bos.toByteArray();
+        }
+        ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(bytes, july);
+        assertEquals(1, rolled.rolledSheetCount);
+        try (Workbook wb = open(rolled.bytes)) {
+            assertNotNull(wb.getSheet("产销汇总"));
+            assertEquals(42.0, numeric(wb.getSheet("产销汇总"),
+                    ModelProdSalesLayout.ROW_DATA_START - 1,
+                    ModelProdSalesLayout.FIXED_COL_COUNT), 1e-6);
+        }
+    }
+
+    // ---------- helpers ----------
+
+    private static final class Fixture {
+        final YearMonth july = YearMonth.of(2026, 7);
+        final YearMonth august = YearMonth.of(2026, 8);
+        final ModelProdSalesPersonalDateTemplateSupport.DateCols julyCols =
+                ModelProdSalesPersonalDateTemplateSupport.DateCols.of(july);
+        final ModelProdSalesPersonalDateTemplateSupport.DateCols augCols =
+                ModelProdSalesPersonalDateTemplateSupport.DateCols.of(august);
+
+        /** biz → (col → value) */
+        final Map<String, Map<Integer, Double>> projectBizValues = new LinkedHashMap<>();
+        final Map<String, String> projectFixedValues = new LinkedHashMap<>();
+        final List<String> plants = new ArrayList<>();
+        /** sheet → list of (item, formula) placed at first dynamic col */
+        final Map<String, List<String[]>> plantFormulas = new LinkedHashMap<>();
+        final List<String[]> summaryFormulas = new ArrayList<>();
+        final Map<String, String> extraSheets = new LinkedHashMap<>();
+
+        static Fixture julyBase() {
+            return new Fixture();
+        }
+
+        void putProjectBiz(String biz, int col, double value) {
+            putProjectBizOnCol(biz, col, value);
+        }
+
+        void putProjectBizOnCol(String biz, int col, double value) {
+            projectBizValues.computeIfAbsent(biz, k -> new LinkedHashMap<>()).put(col, value);
+        }
+
+        void addSummaryFormulaLink(String item, String formula) {
+            summaryFormulas.add(new String[]{item, formula});
+        }
+
+        void addPlant(String name) {
+            if (!plants.contains(name)) {
+                plants.add(name);
+            }
+        }
+
+        void addPlantFormula(String sheet, String item, String formula) {
+            addPlant(sheet);
+            plantFormulas.computeIfAbsent(sheet, k -> new ArrayList<>()).add(new String[]{item, formula});
+        }
+
+        byte[] build() throws Exception {
+            try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                writeProjectSheet(wb);
+                writePlantLikeSheet(wb, "产销汇总", july, summaryFormulas);
+                for (String plant : plants) {
+                    writePlantLikeSheet(wb, plant, july, plantFormulas.getOrDefault(plant, List.of()));
+                }
+                for (Map.Entry<String, String> e : extraSheets.entrySet()) {
+                    Sheet s = wb.createSheet(e.getKey());
+                    s.createRow(0).createCell(0).setCellValue(e.getValue());
+                }
+                wb.write(bos);
+                return bos.toByteArray();
+            }
+        }
+
+        private void writeProjectSheet(Workbook wb) {
+            Sheet project = wb.createSheet("项目汇总");
+            int hr = projectHeaderRow();
+            project.createRow(hr - 1);
+            Row header = project.createRow(hr);
+            String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
+            for (int c = 0; c < julyCols.fixedCount; c++) {
+                header.createCell(c).setCellValue(c < fixed.length ? fixed[c] : "");
+            }
+            writeProjectPeriodHeaders(header, julyCols);
+
+            int rowIdx = hr + 1;
+            if (projectBizValues.isEmpty()) {
+                Row row = project.createRow(rowIdx);
+                row.createCell(indexOfFixed("业务分类")).setCellValue("销售预测");
+                applyFixed(row);
+                return;
+            }
+            for (Map.Entry<String, Map<Integer, Double>> e : projectBizValues.entrySet()) {
+                Row row = project.createRow(rowIdx++);
+                applyFixed(row);
+                row.createCell(indexOfFixed("业务分类")).setCellValue(e.getKey());
+                for (Map.Entry<Integer, Double> cv : e.getValue().entrySet()) {
+                    row.createCell(cv.getKey()).setCellValue(cv.getValue());
+                }
+            }
+        }
+
+        private void applyFixed(Row row) {
+            for (Map.Entry<String, String> e : projectFixedValues.entrySet()) {
+                row.createCell(indexOfFixed(e.getKey())).setCellValue(e.getValue());
+            }
+        }
+    }
+
+    private static void writeProjectPeriodHeaders(Row header,
+                                                  ModelProdSalesPersonalDateTemplateSupport.DateCols cols) {
+        for (int mi = 0; mi < cols.historyWeeks.size(); mi++) {
+            YearMonth ym = cols.historyWeeks.get(mi);
+            for (int w = 0; w < 4; w++) {
+                header.createCell(cols.historyWeekCol(mi, w)).setCellValue(
+                        ModelProdSalesLayout.weekHeaderText(ym.getYear(), ym.getMonthValue(), w));
+            }
+        }
+        for (int mi = 0; mi < cols.weekOnly.size(); mi++) {
+            YearMonth ym = cols.weekOnly.get(mi);
+            for (int w = 0; w < 4; w++) {
+                header.createCell(cols.weekCol(mi, w)).setCellValue(
+                        ModelProdSalesLayout.weekHeaderText(ym.getYear(), ym.getMonthValue(), w));
+            }
+        }
+        for (int mi = 0; mi < cols.monthOnly.size(); mi++) {
+            YearMonth ym = cols.monthOnly.get(mi);
+            header.createCell(cols.monthStart + mi).setCellValue(
+                    ModelProdSalesLayout.monthHeaderText(ym.getYear(), ym.getMonthValue()));
+        }
+    }
+
+    private static void writePlantLikeSheet(Workbook wb, String name, YearMonth period,
+                                            String item, double value) {
+        writePlantLikeSheet(wb, name, period, List.of());
+        Sheet sheet = wb.getSheet(name);
+        Row data = sheet.getRow(ModelProdSalesLayout.ROW_DATA_START - 1);
+        if (data == null) {
+            data = sheet.createRow(ModelProdSalesLayout.ROW_DATA_START - 1);
+        }
+        data.createCell(ModelProdSalesLayout.COL_ITEM).setCellValue(item);
+        data.createCell(ModelProdSalesLayout.FIXED_COL_COUNT).setCellValue(value);
+    }
+
+    private static void writePlantLikeSheet(Workbook wb, String name, YearMonth period,
+                                            List<String[]> formulas) {
+        Sheet sheet = wb.getSheet(name);
+        if (sheet == null) {
+            sheet = wb.createSheet(name);
+        }
+        int phr = ModelProdSalesLayout.ROW_HEADER - 1;
+        sheet.createRow(ModelProdSalesLayout.ROW_WEEK_GROUP - 1);
+        Row pHeader = sheet.createRow(phr);
+        for (int c = 0; c < ModelProdSalesLayout.FIXED_HEADERS.length; c++) {
+            pHeader.createCell(c).setCellValue(ModelProdSalesLayout.FIXED_HEADERS[c]);
+        }
+        List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(period);
+        ModelProdSalesColumnMapStub.writeMonthWeekHeaders(pHeader, years);
+
+        int row0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+        if (formulas == null || formulas.isEmpty()) {
+            Row data = sheet.createRow(row0);
+            data.createCell(ModelProdSalesLayout.COL_ITEM).setCellValue("销售预测");
+            return;
+        }
+        for (int i = 0; i < formulas.size(); i++) {
+            Row data = sheet.createRow(row0 + i);
+            data.createCell(ModelProdSalesLayout.COL_ITEM).setCellValue(formulas.get(i)[0]);
+            data.createCell(ModelProdSalesLayout.FIXED_COL_COUNT).setCellFormula(formulas.get(i)[1]);
+        }
+    }
+
+    /** 避免依赖 package-private ColumnMap 写表头：只写月+周标签供滚动按标签对齐 */
+    private static final class ModelProdSalesColumnMapStub {
+        static void writeMonthWeekHeaders(Row header, List<Integer> years) {
+            int col = ModelProdSalesLayout.FIXED_COL_COUNT;
+            for (int year : years) {
+                for (int m = 1; m <= 12; m++) {
+                    header.createCell(col++).setCellValue(
+                            ModelProdSalesLayout.monthHeaderText(year, m));
+                }
+            }
+            // spacer + bridge + spacer（标签供校验/对齐）
+            header.createCell(col++); // spacer
+            for (String b : ModelProdSalesLayout.BRIDGE_HEADERS) {
+                header.createCell(col++).setCellValue(b);
+            }
+            header.createCell(col++); // spacer
+            for (int year : years) {
+                for (int m = 1; m <= 12; m++) {
+                    for (int w = 0; w < 4; w++) {
+                        header.createCell(col++).setCellValue(
+                                ModelProdSalesLayout.weekHeaderText(year, m, w));
+                    }
+                }
+            }
+        }
+    }
+
+    private static int projectHeaderRow() {
+        return ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+    }
+
+    private static int indexOfFixed(String name) {
+        String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
+        for (int i = 0; i < fixed.length; i++) {
+            if (name.equals(fixed[i])) {
+                return i;
+            }
+        }
+        throw new IllegalStateException(name);
+    }
+
+    private static Workbook open(byte[] bytes) throws Exception {
+        return new XSSFWorkbook(new ByteArrayInputStream(bytes));
+    }
+
+    private static double numeric(Sheet sheet, int row0, int col0) {
+        Cell cell = sheet.getRow(row0).getCell(col0);
+        assertNotNull(cell, "missing cell r=" + row0 + " c=" + col0);
+        if (cell.getCellType() == CellType.NUMERIC) {
+            return cell.getNumericCellValue();
+        }
+        if (cell.getCellType() == CellType.STRING) {
+            return Double.parseDouble(cell.getStringCellValue().trim());
+        }
+        return Double.parseDouble(cell.toString().trim());
+    }
+
+    private static String formula(Sheet sheet, int row0, int col0) {
+        Cell cell = sheet.getRow(row0).getCell(col0);
+        assertNotNull(cell);
+        assertEquals(CellType.FORMULA, cell.getCellType());
+        return cell.getCellFormula();
+    }
+
+    private static String text(Cell cell) {
+        if (cell == null) {
+            return "";
+        }
+        return cell.toString().trim();
+    }
+}

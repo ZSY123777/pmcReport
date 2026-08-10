@@ -1,0 +1,2071 @@
+package com.poi.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.poi.entity.OutThBlockedModel;
+import com.poi.entity.OutThFormLine;
+import com.poi.entity.OutThCustomsModel;
+import com.poi.entity.OutThDetail;
+import com.poi.entity.OutThFileRecord;
+import com.poi.entity.OutThPageAdmin;
+import com.poi.entity.OutThRemark;
+import com.poi.entity.OutThStatusChangeLog;
+import com.poi.entity.OutThTodo;
+import com.poi.entity.FileVaultUser;
+import com.poi.mapper.FileVaultUserMapper;
+import com.poi.mapper.OutThBlockedModelMapper;
+import com.poi.mapper.OutThCustomsModelMapper;
+import com.poi.mapper.OutThDetailMapper;
+import com.poi.mapper.OutThFormLineMapper;
+import com.poi.mapper.OutThFileRecordMapper;
+import com.poi.mapper.OutThPageAdminMapper;
+import com.poi.mapper.OutThRemarkMapper;
+import com.poi.mapper.OutThStatusChangeLogMapper;
+import com.poi.mapper.OutThTodoMapper;
+import com.poi.outth.OutThFormFields;
+import com.poi.outth.OutThUnifiedFields;
+import com.poi.service.FileVaultAuthService;
+import com.poi.service.OutThService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+@Service
+public class OutThServiceImpl implements OutThService {
+    private static final String DEFAULT_STATUS = "待办";
+    private static final String SCOPE_MINE = "mine";
+    private static final Set<String> ALLOWED_STATUSES = Set.of("待办", "已外发", "结案");
+    private static final String ROLE_PMC = "pmc";
+    private static final String ROLE_MATERIAL_ADMIN = "material_admin";
+    private static final String ROLE_SUPER_ADMIN = "super_admin";
+    private static final String ROLE_VIEWER = "viewer";
+
+    @Autowired
+    private OutThDetailMapper outThDetailMapper;
+    @Autowired
+    private OutThTodoMapper outThTodoMapper;
+    @Autowired
+    private OutThRemarkMapper outThRemarkMapper;
+    @Autowired
+    private OutThStatusChangeLogMapper outThStatusChangeLogMapper;
+    @Autowired
+    private OutThPageAdminMapper outThPageAdminMapper;
+    @Autowired
+    private OutThBlockedModelMapper outThBlockedModelMapper;
+    @Autowired
+    private OutThCustomsModelMapper outThCustomsModelMapper;
+    @Autowired
+    private OutThFileRecordMapper outThFileRecordMapper;
+    @Autowired
+    private FileVaultUserMapper fileVaultUserMapper;
+    @Autowired
+    private FileVaultAuthService fileVaultAuthService;
+    @Autowired
+    private OutThFormOperations outThFormOperations;
+    @Autowired
+    private OutThFormLineMapper outThFormLineMapper;
+
+    @Override
+    public Map<String, Object> listByMonthRange(String startMonth, String endMonth, String tabName, String scope, String username) {
+        String[] normalized = normalizeRange(startMonth, endMonth);
+        boolean mineOnly = SCOPE_MINE.equalsIgnoreCase(s(scope));
+        String actor = s(username);
+        List<OutThDetail> detailEntities = outThDetailMapper.selectAll();
+        detailEntities = filterDetailByOutSendMonth(detailEntities, normalized[0], normalized[1]);
+        if (mineOnly) {
+            detailEntities = detailEntities.stream().filter(r -> actor.equalsIgnoreCase(s(r.getCreatedBy()))).collect(Collectors.toList());
+        }
+        detailEntities.sort(Comparator.comparing(OutThServiceImpl::sortDateValueFromDetail).reversed());
+        Map<Long, Long> todoMarkMap = loadTodoMarkMap();
+        Set<String> customsModels = loadCustomsModelKeySet();
+        List<Map<String, Object>> detailList = new ArrayList<>();
+        for (OutThDetail row : detailEntities) {
+            applyCustomsInfoFromRegistry(row, customsModels);
+            Map<String, Object> m = OutThUnifiedFields.toRowMap(row, normalizeStatus(row.getStatus()));
+            Long todoId = row.getId() == null ? null : todoMarkMap.get(row.getId());
+            m.put("inTodo", todoId != null);
+            if (todoId != null) {
+                m.put("todoId", todoId);
+            }
+            detailList.add(m);
+        }
+        // 待办为列表标记；todoList 保留兼容导出（与 inTodo 标记一致）
+        boolean canAccessTodo = canAccessTodo(actor);
+        List<Map<String, Object>> todoList = new ArrayList<>();
+        if (canAccessTodo) {
+            for (Map<String, Object> m : detailList) {
+                if (Boolean.TRUE.equals(m.get("inTodo"))) {
+                    todoList.add(new LinkedHashMap<>(m));
+                }
+            }
+        }
+        OutThRemark remark = outThRemarkMapper.selectLatest(s(tabName), normalized[0], normalized[1]);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("detailList", detailList);
+        out.put("todoList", todoList);
+        out.put("canAccessTodo", canAccessTodo);
+        out.put("remark", remark == null ? "" : s(remark.getRemark()));
+        out.put("startMonth", normalized[0]);
+        out.put("endMonth", normalized[1]);
+        out.put("scope", mineOnly ? SCOPE_MINE : "all");
+        return out;
+    }
+
+    @Override
+    public List<String> listAvailableMonths() {
+        LinkedHashSet<String> months = new LinkedHashSet<>();
+        List<String> detailMonths = outThDetailMapper.selectDistinctMonthKeys();
+        if (detailMonths != null) {
+            for (String m : detailMonths) {
+                String n = normalizeMonth(m);
+                if (!n.isEmpty()) months.add(n);
+            }
+        }
+        List<String> todoMonths = outThTodoMapper.selectDistinctMonthKeys();
+        if (todoMonths != null) {
+            for (String m : todoMonths) {
+                String n = normalizeMonth(m);
+                if (!n.isEmpty()) months.add(n);
+            }
+        }
+        List<String> formMonths = outThFormOperations.listFormMonths();
+        if (formMonths != null) {
+            for (String m : formMonths) {
+                String n = normalizeMonth(m);
+                if (!n.isEmpty()) months.add(n);
+            }
+        }
+        List<String> out = new ArrayList<>(months);
+        out.sort(Comparator.naturalOrder());
+        return out;
+    }
+
+    @Override
+    public Map<String, Object> statusStats(String username) {
+        String actor = s(username);
+        Map<String, Object> result = new LinkedHashMap<>();
+        // 顶栏只统计表单头；PMC 仅看自己创建的表单
+        Map<String, Object> formCounts = isPmcOnly(actor)
+                ? outThFormOperations.aggregateFormStatusCountsByCreator(actor)
+                : outThFormOperations.aggregateFormStatusCounts();
+        result.put("form", formCounts);
+        result.put("detail", formCounts);
+        int todoMarked = canAccessTodo(actor)
+                ? outThFormOperations.countFormTodoMarked()
+                : 0;
+        result.put("todoMarked", todoMarked);
+        return result;
+    }
+
+    private Map<Long, Long> loadTodoMarkMap() {
+        Map<Long, Long> map = new LinkedHashMap<>();
+        List<Map<String, Object>> marks = outThTodoMapper.selectTodoMarks();
+        if (marks == null) {
+            return map;
+        }
+        for (Map<String, Object> row : marks) {
+            if (row == null) continue;
+            Object sd = row.get("sourceDetailId");
+            if (sd == null) sd = row.get("SOURCEDETAILID");
+            Object tid = row.get("todoId");
+            if (tid == null) tid = row.get("TODOID");
+            if (sd instanceof Number && tid instanceof Number) {
+                map.put(((Number) sd).longValue(), ((Number) tid).longValue());
+            }
+        }
+        return map;
+    }
+
+    private static Map<String, Object> emptyStatusCounts() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("total", 0);
+        m.put("待办", 0);
+        m.put("已外发", 0);
+        m.put("结案", 0);
+        return m;
+    }
+
+    private Map<String, Object> aggregateStatusCounts(List<Map<String, Object>> rows) {
+        Map<String, Object> out = emptyStatusCounts();
+        int total = 0;
+        if (rows != null) {
+            for (Map<String, Object> row : rows) {
+                if (row == null) continue;
+                Object nameObj = row.get("statusName");
+                if (nameObj == null) nameObj = row.get("STATUSNAME");
+                Object cntObj = row.get("cnt");
+                if (cntObj == null) cntObj = row.get("CNT");
+                String st = normalizeStatus(nameObj == null ? "" : String.valueOf(nameObj));
+                int cnt = 0;
+                if (cntObj instanceof Number) {
+                    cnt = ((Number) cntObj).intValue();
+                } else if (cntObj != null) {
+                    try {
+                        cnt = Integer.parseInt(String.valueOf(cntObj).trim());
+                    } catch (Exception ignore) {
+                        cnt = 0;
+                    }
+                }
+                total += cnt;
+                Object prev = out.get(st);
+                int base = prev instanceof Number ? ((Number) prev).intValue() : 0;
+                if (out.containsKey(st)) {
+                    out.put(st, base + cnt);
+                }
+            }
+        }
+        out.put("total", total);
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> saveRemark(String tabName, String startMonth, String endMonth, String remark) {
+        String[] normalized = normalizeRange(startMonth, endMonth);
+        OutThRemark entity = new OutThRemark();
+        entity.setTabName(s(tabName));
+        entity.setStartMonth(normalized[0]);
+        entity.setEndMonth(normalized[1]);
+        entity.setRemark(s(remark));
+        entity.setCreatedAt(LocalDateTime.now());
+        entity.setUpdatedAt(LocalDateTime.now());
+        outThRemarkMapper.insert(entity);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", entity.getId());
+        out.put("tabName", entity.getTabName());
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> saveFillData(String tabName, String startMonth, String endMonth, List<Map<String, Object>> rows, String username) {
+        if (!"todo".equalsIgnoreCase(s(tabName))) {
+            throw new IllegalArgumentException("已禁用列表整月覆盖录入；请用「新增物料」逐条添加无表单物料，再「从物料建单」挂接");
+        }
+        String[] normalized = normalizeRange(startMonth, endMonth);
+        String actor = s(username);
+        int saved = 0;
+        requireTodoAccess(actor);
+        outThTodoMapper.deleteByMonthRange(normalized[0], normalized[1]);
+        for (Map<String, Object> row : rows) {
+            OutThTodo e = new OutThTodo();
+            populateTodoFromRow(e, row, normalized[0]);
+            applyCustomsInfoFromRegistry(e, loadCustomsModelKeySet());
+            e.setStatus(DEFAULT_STATUS);
+            stampCreate(e, actor);
+            outThTodoMapper.insert(e);
+            saved++;
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("savedCount", saved);
+        out.put("tabName", tabName);
+        return out;
+    }
+
+    @Override
+    public byte[] exportCsv(String tabName, List<Map<String, Object>> detailList, List<Map<String, Object>> todoList) {
+        List<Map<String, Object>> rows = "todo".equalsIgnoreCase(s(tabName)) ? todoList : detailList;
+        StringBuilder sb = new StringBuilder();
+        appendCsvLine(sb, OutThUnifiedFields.CSV_HEADERS);
+        for (Map<String, Object> row : rows) {
+            appendCsvLine(sb, OutThUnifiedFields.toCsvCells(row));
+        }
+        return ("\uFEFF" + sb).getBytes(StandardCharsets.UTF_8);
+    }
+
+    @Override
+    public byte[] exportAllXlsx(String startMonth, String endMonth, String username, List<String> sheets) throws Exception {
+        String actor = s(username);
+        if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
+        requireMaterialManage(actor);
+        Set<String> sheetSet = parseExportSheets(sheets);
+        Set<String> customsModels = loadCustomsModelKeySet();
+
+        List<Map<String, Object>> formList = null;
+        List<Map<String, Object>> materialList = null;
+        List<Map<String, Object>> blocked = null;
+        List<Map<String, Object>> customs = null;
+
+        if (sheetSet.contains("form") || sheetSet.contains("formClosed")) {
+            Map<String, Object> formsData = outThFormOperations.listForms(startMonth, endMonth, "all", actor, customsModels);
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> rows = (List<Map<String, Object>>) formsData.getOrDefault("formList", List.of());
+            formList = rows;
+        }
+            if (sheetSet.contains("material") || sheetSet.contains("materialClosed")) {
+                Map<String, Object> ledger = listLedgerReadonly(startMonth, endMonth, "all", actor);
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> rows = (List<Map<String, Object>>) ledger.getOrDefault("detailList", List.of());
+                materialList = rows;
+            }
+        if (sheetSet.contains("blocked")) {
+            blocked = listBlockedModels(actor);
+        }
+        if (sheetSet.contains("customs")) {
+            customs = listCustomsModels(actor);
+        }
+
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+             java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream()) {
+            // 与页面「表单」列对齐
+            List<String> formHeaders = List.of(
+                    "单号", "状态", "紧急程度", "待办", "出苏州日期", "到泰国厂区日期",
+                    "报关资料", "明细行数", "最近状态变更", "备注", "创建人", "创建时间");
+            List<String> formProps = List.of(
+                    "formNo", "status", "urgencyLevel", "inTodo", "actualSuzhouDate", "arriveThailandDate",
+                    "customsSummary", "lineCount", "lastStatusAt", "remark", "createdBy", "createdAt");
+            if (sheetSet.contains("form")) {
+                List<Map<String, Object>> active = filterFormsByClosed(formList, false);
+                writeSheet(wb, "表单", formHeaders, active, formProps);
+            }
+            if (sheetSet.contains("formClosed")) {
+                List<Map<String, Object>> closed = filterFormsByClosed(formList, true);
+                writeSheet(wb, "已完结表单", formHeaders, closed, formProps);
+            }
+            // 与页面「物料列表」列对齐（出苏州/到厂按行，来自台账 overlay）
+            List<String> materialHeaders = List.of(
+                    "单号", "有无表单", "状态", "紧急程度",
+                    "出苏州日期", "到泰国厂区日期",
+                    "运单号",
+                    "报关资料", "项目", "项目号", "PO&样品", "料号", "版本", "描述",
+                    "箱数", "数量（PC）", "接收人", "PMC", "外发人员", "备注", "类型", "季度",
+                    "OA号", "结案流程同步通知MC", "产品组", "创建人");
+            List<String> materialProps = List.of(
+                    "formNo", "formBound", "status", "urgencyLevel",
+                    "actualSuzhouDate", "arriveThailandDate",
+                    "waybillNo",
+                    "customsInfo", "project", "projectNo", "poSample", "model", "version", "description",
+                    "boxCount", "quantityPc", "receiver", "pmc", "outsourceStaff", "remark", "typeName", "quarter",
+                    "oaNo", "mcSyncNotice", "productGroup", "createdBy");
+            if (sheetSet.contains("material")) {
+                List<Map<String, Object>> rows = sortMaterialExportRows(filterMaterialsByClosed(materialList, false));
+                writeSheet(wb, "物料列表", materialHeaders, rows, materialProps);
+            }
+            if (sheetSet.contains("materialClosed")) {
+                List<Map<String, Object>> rows = sortMaterialExportRows(filterMaterialsByClosed(materialList, true));
+                writeSheet(wb, "已完结物料列表", materialHeaders, rows, materialProps);
+            }
+            if (sheetSet.contains("blocked")) {
+                writeSheet(wb, "暂时无法出口",
+                        List.of("料号", "备注", "创建人"),
+                        blocked,
+                        List.of("model", "remark", "createdBy"));
+            }
+            if (sheetSet.contains("customs")) {
+                writeSheet(wb, "报关资料",
+                        List.of("料号", "品名", "创建人"),
+                        customs,
+                        List.of("model", "productName", "createdBy"));
+            }
+            if (wb.getNumberOfSheets() == 0) {
+                throw new IllegalArgumentException("请至少选择一个有效的工作表");
+            }
+            wb.write(bos);
+            return bos.toByteArray();
+        }
+    }
+
+    private static final List<String> DEFAULT_EXPORT_SHEETS = List.of("form", "formClosed", "material", "materialClosed", "blocked", "customs");
+
+    private static final Set<String> EXPORT_DATE_PROPS = Set.of("actualSuzhouDate", "arriveThailandDate");
+    private static final Set<String> EXPORT_DATETIME_PROPS = Set.of("createdAt", "updatedAt", "lastStatusAt", "uploadedAt");
+
+    private static List<Map<String, Object>> sortMaterialExportRows(List<Map<String, Object>> rows) {
+        if (rows == null || rows.isEmpty()) return List.of();
+        List<Map<String, Object>> out = new ArrayList<>(rows);
+        out.sort((a, b) -> {
+            String da = s(a == null ? null : a.get("actualSuzhouDate"));
+            String db = s(b == null ? null : b.get("actualSuzhouDate"));
+            int c = db.compareTo(da);
+            if (c != 0) return c;
+            String fa = s(a == null ? null : a.get("formNo"));
+            String fb = s(b == null ? null : b.get("formNo"));
+            c = fb.compareTo(fa);
+            if (c != 0) return c;
+            int la = toIntSafe(a == null ? null : a.get("lineNo"));
+            int lb = toIntSafe(b == null ? null : b.get("lineNo"));
+            return Integer.compare(la, lb);
+        });
+        return out;
+    }
+
+    private static int toIntSafe(Object v) {
+        if (v instanceof Number) return ((Number) v).intValue();
+        try {
+            return Integer.parseInt(s(v));
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static List<Map<String, Object>> filterFormsByClosed(List<Map<String, Object>> rows, boolean closedOnly) {
+        if (rows == null || rows.isEmpty()) return List.of();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            String st = OutThFormFields.normalizeFormStatus(row == null ? null : String.valueOf(row.getOrDefault("status", "")));
+            boolean isClosed = "结案".equals(st);
+            if (closedOnly == isClosed) out.add(row);
+        }
+        return out;
+    }
+
+    /** 已完结物料：有表单且状态为结案；物料列表：其余（含无表单） */
+    private static List<Map<String, Object>> filterMaterialsByClosed(List<Map<String, Object>> rows, boolean closedOnly) {
+        if (rows == null || rows.isEmpty()) return List.of();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            if (row == null) continue;
+            boolean unbound = Boolean.FALSE.equals(row.get("hasForm"))
+                    || "无表单".equals(s(row.get("formBound")))
+                    || (row.get("formId") == null && s(row.get("formNo")).isEmpty());
+            String st = OutThFormFields.normalizeFormStatus(String.valueOf(row.getOrDefault("status", "")));
+            boolean isClosed = !unbound && "结案".equals(st);
+            if (closedOnly == isClosed) out.add(row);
+        }
+        return out;
+    }
+
+    private static Set<String> parseExportSheets(List<String> sheets) {
+        if (sheets == null || sheets.isEmpty()) {
+            return new LinkedHashSet<>(DEFAULT_EXPORT_SHEETS);
+        }
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        for (String raw : sheets) {
+            String key = normalizeExportSheetKey(raw);
+            if (key != null) set.add(key);
+        }
+        if (set.isEmpty()) return new LinkedHashSet<>(DEFAULT_EXPORT_SHEETS);
+        return set;
+    }
+
+    private static String normalizeExportSheetKey(String raw) {
+        String s = s(raw).toLowerCase(java.util.Locale.ROOT);
+        if (s.isEmpty()) return null;
+        if ("form".equals(s) || "forms".equals(s)) return "form";
+        if ("formclosed".equals(s) || "form_closed".equals(s) || "closed".equals(s) || "closedform".equals(s)) return "formClosed";
+        if ("materialclosed".equals(s) || "material_closed".equals(s) || "closedmaterial".equals(s) || "detailclosed".equals(s)) return "materialClosed";
+        if ("material".equals(s) || "detail".equals(s) || "ledger".equals(s)) return "material";
+        if ("blocked".equals(s)) return "blocked";
+        if ("customs".equals(s)) return "customs";
+        return null;
+    }
+
+    private static String formatExportCell(String prop, Object v) {
+        if (v instanceof Boolean) return Boolean.TRUE.equals(v) ? "是" : "否";
+        String text = v == null ? "" : String.valueOf(v).trim();
+        if (text.isEmpty()) return "";
+        if (EXPORT_DATE_PROPS.contains(prop)) {
+            return formatExportDate(text);
+        }
+        if (EXPORT_DATETIME_PROPS.contains(prop)) {
+            return formatExportDateTime(text);
+        }
+        if ("urgencyLevel".equals(prop)) {
+            String u = OutThUnifiedFields.normalizeUrgency(text);
+            return u.isEmpty() ? "一般" : u;
+        }
+        if ("status".equals(prop)) {
+            return OutThFormFields.normalizeFormStatus(text);
+        }
+        if ("customsInfo".equals(prop)) {
+            return OutThUnifiedFields.normalizeCustoms(text);
+        }
+        return text;
+    }
+
+    /** 导出日期统一 YYYY/MM/DD */
+    private static String formatExportDate(String raw) {
+        String t = s(raw).replace('／', '/').replace('∕', '/').replace('-', '/').replace('.', '/');
+        t = t.replaceAll("[Tt\\s]+\\d{1,2}:\\d{2}(:\\d{2})?.*$", "").trim();
+        String[] p = t.replace("年", "/").replace("月", "/").replace("日", "").split("/");
+        if (p.length < 3) return s(raw);
+        try {
+            int y = Integer.parseInt(p[0].trim());
+            int m = Integer.parseInt(p[1].trim());
+            int d = Integer.parseInt(p[2].trim());
+            if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return s(raw);
+            return String.format("%04d/%02d/%02d", y, m, d);
+        } catch (Exception e) {
+            return s(raw);
+        }
+    }
+
+    private static String formatExportDateTime(String raw) {
+        String t = s(raw);
+        if (t.length() >= 10 && (t.charAt(4) == '-' || t.charAt(4) == '/')) {
+            String date = formatExportDate(t.substring(0, 10));
+            String rest = t.length() > 10 ? t.substring(10).trim() : "";
+            if (rest.startsWith("T")) rest = rest.substring(1).trim();
+            if (rest.length() >= 8) return date + " " + rest.substring(0, 8);
+            if (!rest.isEmpty()) return date + " " + rest;
+            return date;
+        }
+        return t;
+    }
+
+    /** 导出表头：淡绿底色 + 加粗居中 */
+    private static org.apache.poi.ss.usermodel.CellStyle createExportHeaderStyle(org.apache.poi.ss.usermodel.Workbook wb) {
+        org.apache.poi.ss.usermodel.CellStyle style = wb.createCellStyle();
+        style.setFillPattern(org.apache.poi.ss.usermodel.FillPatternType.SOLID_FOREGROUND);
+        style.setFillForegroundColor(org.apache.poi.ss.usermodel.IndexedColors.LIGHT_GREEN.getIndex());
+        org.apache.poi.ss.usermodel.Font font = wb.createFont();
+        font.setBold(true);
+        style.setFont(font);
+        style.setAlignment(org.apache.poi.ss.usermodel.HorizontalAlignment.CENTER);
+        style.setVerticalAlignment(org.apache.poi.ss.usermodel.VerticalAlignment.CENTER);
+        return style;
+    }
+
+    private static void writeSheet(org.apache.poi.ss.usermodel.Workbook wb, String sheetName,
+                                   List<String> headers, List<Map<String, Object>> rows, List<String> props) {
+        org.apache.poi.ss.usermodel.Sheet sheet = wb.createSheet(sheetName);
+        org.apache.poi.ss.usermodel.CellStyle headerStyle = createExportHeaderStyle(wb);
+        org.apache.poi.ss.usermodel.Row head = sheet.createRow(0);
+        int[] widthChars = new int[headers.size()];
+        for (int i = 0; i < headers.size(); i++) {
+            org.apache.poi.ss.usermodel.Cell cell = head.createCell(i);
+            cell.setCellValue(headers.get(i));
+            cell.setCellStyle(headerStyle);
+            widthChars[i] = estimateExcelWidthChars(headers.get(i));
+        }
+        int r = 1;
+        if (rows != null) {
+            for (Map<String, Object> row : rows) {
+                org.apache.poi.ss.usermodel.Row excelRow = sheet.createRow(r++);
+                for (int c = 0; c < props.size(); c++) {
+                    String prop = props.get(c);
+                    Object v = row == null ? null : row.get(prop);
+                    String text = formatExportCell(prop, v);
+                    excelRow.createCell(c).setCellValue(text);
+                    widthChars[c] = Math.max(widthChars[c], estimateExcelWidthChars(text));
+                }
+            }
+        }
+        for (int i = 0; i < headers.size(); i++) {
+            int min = minExportWidthChars(props.get(i), headers.get(i));
+            int max = maxExportWidthChars(props.get(i), headers.get(i));
+            int chars = Math.max(min, Math.min(max, widthChars[i] + 2));
+            sheet.setColumnWidth(i, Math.min(255 * 256, chars * 256));
+        }
+    }
+
+    private static int estimateExcelWidthChars(String text) {
+        String s = text == null ? "" : text.trim();
+        if (s.isEmpty()) return 8;
+        int width = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            width += ch <= 0x00ff ? 1 : 2;
+        }
+        return Math.min(80, width);
+    }
+
+    private static int minExportWidthChars(String prop, String header) {
+        if (Set.of("actualSuzhouDate", "arriveThailandDate", "createdAt", "updatedAt", "lastStatusAt", "uploadedAt").contains(prop)) return 14;
+        if (Set.of("status", "urgencyLevel", "customsInfo", "customsSummary", "inTodo").contains(prop)) return 10;
+        if (Set.of("formNo", "model", "projectNo", "oaNo").contains(prop)) return 14;
+        return Math.max(10, estimateExcelWidthChars(header));
+    }
+
+    private static int maxExportWidthChars(String prop, String header) {
+        if (Set.of("description", "remark", "productName", "mcSyncNotice").contains(prop)) return 40;
+        if (Set.of("model", "project", "projectNo", "productGroup", "poSample").contains(prop)) return 24;
+        if (Set.of("formNo", "waybillNo", "oaNo").contains(prop)) return 20;
+        if (Set.of("actualSuzhouDate", "arriveThailandDate", "createdAt", "updatedAt", "lastStatusAt", "uploadedAt").contains(prop)) return 22;
+        return Math.max(16, estimateExcelWidthChars(header) + 10);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int deleteByMonthRange(String tabName, String startMonth, String endMonth, String username) {
+        String[] n = normalizeRange(startMonth, endMonth);
+        if ("todo".equalsIgnoreCase(s(tabName))) {
+            requireTodoAccess(username);
+            return outThTodoMapper.deleteByMonthRange(n[0], n[1]);
+        }
+        return outThDetailMapper.deleteByMonthRange(n[0], n[1]);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> createDetail(Map<String, Object> row, String fallbackMonth, String username) {
+        // 列表录入物料：只写 detail，保持「无表单」，由「表单新增」勾选挂接
+        String actor = s(username);
+        if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
+        requireMaterialCreate(actor);
+        String fb = s(fallbackMonth).isEmpty() ? normalizeMonth(null) : normalizeMonth(fallbackMonth);
+        OutThDetail e = new OutThDetail();
+        populateDetailFromRow(e, row, fb);
+        applyCustomsInfoFromRegistry(e, loadCustomsModelKeySet());
+        e.setStatus(DEFAULT_STATUS);
+        stampCreateDetail(e, actor);
+        outThDetailMapper.insert(e);
+        Map<String, Object> out = OutThUnifiedFields.toRowMap(e, normalizeStatus(e.getStatus()));
+        out.put("hasForm", false);
+        out.put("formBound", "无表单");
+        out.put("formId", null);
+        out.put("formNo", "");
+        out.put("viaForm", false);
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> updateDetail(Long id, Map<String, Object> row, String fallbackMonth, String username) {
+        requireMaterialManage(username);
+        Long formId = resolveFormIdByLegacyDetail(id);
+        if (formId != null) {
+            // 已挂表单：只改对应明细行 + 关联物料，禁止走「整单删明细再插入一行」
+            return outThFormOperations.updateFormBoundDetailLine(
+                    formId, id, row, fallbackMonth, username, loadCustomsModelKeySet());
+        }
+        OutThDetail existing = outThDetailMapper.selectById(id);
+        if (existing == null) {
+            return null;
+        }
+        String keptStatus = normalizeStatus(existing.getStatus());
+        String fb = s(fallbackMonth).isEmpty() ? s(existing.getMonthKey()) : normalizeMonth(fallbackMonth);
+        if (fb.isEmpty()) {
+            fb = normalizeMonth(null);
+        }
+        populateDetailFromRow(existing, row, fb);
+        applyCustomsInfoFromRegistry(existing, loadCustomsModelKeySet());
+        // 状态只能走独立管理员变更接口
+        existing.setStatus(keptStatus);
+        stampUpdateDetail(existing, username);
+        outThDetailMapper.updateById(existing);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", existing.getId());
+        out.put("pushedToTodo", false);
+        out.put("viaForm", false);
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteDetailById(Long id, String username) {
+        requireDeleteOutTh(username);
+        if (id == null) return false;
+        if (resolveFormIdByLegacyDetail(id) != null) {
+            throw new IllegalArgumentException("已挂表单号的物料不可删除；请先删除表单（可勾选是否连带删物料）");
+        }
+        return outThDetailMapper.deleteById(id) > 0;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> createTodo(Map<String, Object> row, String fallbackMonth, String username) {
+        requireTodoAccess(username);
+        String fb = s(fallbackMonth).isEmpty() ? normalizeMonth(null) : normalizeMonth(fallbackMonth);
+        OutThTodo e = new OutThTodo();
+        populateTodoFromRow(e, row, fb);
+        applyCustomsInfoFromRegistry(e, loadCustomsModelKeySet());
+        e.setStatus(DEFAULT_STATUS);
+        stampCreate(e, username);
+        outThTodoMapper.insert(e);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", e.getId());
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> updateTodo(Long id, Map<String, Object> row, String fallbackMonth, String username) {
+        requireTodoAccess(username);
+        OutThTodo existing = outThTodoMapper.selectById(id);
+        if (existing == null) {
+            return null;
+        }
+        String keptStatus = normalizeStatus(existing.getStatus());
+        String fb = s(fallbackMonth).isEmpty() ? s(existing.getMonthKey()) : normalizeMonth(fallbackMonth);
+        if (fb.isEmpty()) {
+            fb = normalizeMonth(null);
+        }
+        populateTodoFromRow(existing, row, fb);
+        applyCustomsInfoFromRegistry(existing, loadCustomsModelKeySet());
+        existing.setStatus(keptStatus);
+        stampUpdate(existing, username);
+        outThTodoMapper.updateById(existing);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", existing.getId());
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteTodoById(Long id, String username) {
+        requireTodoAccess(username);
+        return id != null && outThTodoMapper.deleteById(id) > 0;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> changeStatus(String tabName, Long recordId, String toStatus, String reason, String arriveThailandDate, String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) {
+            throw new IllegalArgumentException("未登录，无法变更状态");
+        }
+        if (recordId == null || recordId <= 0) {
+            throw new IllegalArgumentException("记录 ID 无效");
+        }
+        // 管理员（本页管理员或超级管理员）可改状态；普通人不可。文件库目录管理员不算。
+        if (!canManageOutTh(actor)) {
+            throw new IllegalArgumentException("无权变更状态：仅本页管理员或超级管理员可操作");
+        }
+        String rawTarget = s(toStatus);
+        if (!ALLOWED_STATUSES.contains(rawTarget)) {
+            throw new IllegalArgumentException("目标状态不合法，可选：待办 / 已外发 / 结案");
+        }
+        String next = rawTarget;
+        String why = s(reason);
+        if (why.length() > 500) {
+            throw new IllegalArgumentException("变更原因不能超过 500 字");
+        }
+
+        OutThDetail detail;
+        if ("todo".equalsIgnoreCase(s(tabName))) {
+            OutThTodo todoRow = outThTodoMapper.selectById(recordId);
+            if (todoRow == null || todoRow.getSourceDetailId() == null) {
+                throw new IllegalArgumentException("待办记录不存在或未关联列表");
+            }
+            detail = outThDetailMapper.selectById(todoRow.getSourceDetailId());
+        } else {
+            detail = outThDetailMapper.selectById(recordId);
+        }
+        if (detail == null) {
+            throw new IllegalArgumentException("外发单记录不存在");
+        }
+        String from = normalizeStatus(detail.getStatus());
+        if (from.equals(next)) {
+            throw new IllegalArgumentException("目标状态与当前状态相同，无需变更");
+        }
+        validateStatusStep(from, next);
+
+        if ("已外发".equals(next) || "结案".equals(next)) {
+            Set<String> customsKeys = loadCustomsModelKeySet();
+            if (!OutThUnifiedFields.matchesCustomsModel(detail.getModel(), customsKeys)) {
+                String model = s(detail.getModel());
+                throw new IllegalArgumentException("报关资料为「无」，无法改为" + next
+                        + "。请先在「报关资料」维护料号" + (model.isEmpty() ? "" : ("：" + model)));
+            }
+        }
+
+        if ("结案".equals(next)) {
+            String arrive = s(arriveThailandDate);
+            if (arrive.isEmpty()) {
+                throw new IllegalArgumentException("结案须填写到厂日期");
+            }
+            arrive = requireDateYmdOrEmpty(arrive, "到厂日期");
+            if (arrive.isEmpty()) {
+                throw new IllegalArgumentException("到厂日期无效，请重新选择");
+            }
+            detail.setArriveThailandDate(arrive);
+        }
+
+        detail.setStatus(next);
+        stampUpdateDetail(detail, actor);
+        outThDetailMapper.updateById(detail);
+
+        OutThTodo linkedTodo = outThTodoMapper.selectBySourceDetailId(detail.getId());
+        if (linkedTodo != null) {
+            linkedTodo.setStatus(next);
+            if ("结案".equals(next)) {
+                linkedTodo.setArriveThailandDate(detail.getArriveThailandDate());
+            }
+            stampUpdate(linkedTodo, actor);
+            outThTodoMapper.updateById(linkedTodo);
+        }
+
+        String tab = "detail";
+        Long logRecordId = detail.getId();
+        OutThStatusChangeLog logRow = new OutThStatusChangeLog();
+        logRow.setTabName(tab);
+        logRow.setRecordId(logRecordId);
+        logRow.setFromStatus(from);
+        logRow.setToStatus(next);
+        logRow.setReason(why);
+        logRow.setUsername(actor);
+        logRow.setCreatedAt(LocalDateTime.now());
+        outThStatusChangeLogMapper.insert(logRow);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", logRow.getId());
+        out.put("tabName", tab);
+        out.put("recordId", logRecordId);
+        out.put("fromStatus", from);
+        out.put("toStatus", next);
+        out.put("reason", why);
+        out.put("username", actor);
+        out.put("arriveThailandDate", s(detail.getArriveThailandDate()));
+        out.put("createdAt", OutThUnifiedFields.formatDateTime(logRow.getCreatedAt()));
+        return out;
+    }
+
+    @Override
+    public List<Map<String, Object>> listStatusChangeLogs(String tabName, Long recordId) {
+        if (recordId == null || recordId <= 0) {
+            return List.of();
+        }
+        String tab = "todo".equalsIgnoreCase(s(tabName)) ? "todo" : "detail";
+        List<OutThStatusChangeLog> rows = outThStatusChangeLogMapper.selectByRecord(tab, recordId);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (OutThStatusChangeLog row : rows) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", row.getId());
+            m.put("tabName", s(row.getTabName()));
+            m.put("recordId", row.getRecordId());
+            m.put("fromStatus", normalizeStatus(row.getFromStatus()));
+            m.put("toStatus", normalizeStatus(row.getToStatus()));
+            m.put("reason", s(row.getReason()));
+            m.put("username", s(row.getUsername()));
+            m.put("createdAt", OutThUnifiedFields.formatDateTime(row.getCreatedAt()));
+            out.add(m);
+        }
+        return out;
+    }
+
+    @Override
+    public Map<String, Object> getPageAdminMe(String username) {
+        String actor = s(username);
+        boolean superAdmin = isSuperAdmin(actor);
+        String roleCode = getOutThRoleCode(actor);
+        boolean viewer = isViewer(actor);
+        boolean pmc = ROLE_PMC.equals(roleCode) && !superAdmin;
+        boolean materialAdmin = !viewer && (superAdmin || ROLE_MATERIAL_ADMIN.equals(roleCode));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("username", actor);
+        out.put("isSuperAdmin", superAdmin);
+        out.put("isGlobalManager", superAdmin);
+        out.put("isViewer", viewer);
+        out.put("roleCode", superAdmin && fileVaultAuthService.isManager(actor) ? "" : roleCode);
+        out.put("roleLabel", superAdmin && fileVaultAuthService.isManager(actor) ? "" : roleLabel(roleCode));
+        out.put("isPageAdmin", materialAdmin);
+        out.put("isPmc", pmc);
+        out.put("isMaterialAdmin", materialAdmin);
+        out.put("canView", !actor.isEmpty());
+        out.put("canCreateMaterial", !viewer && (superAdmin || pmc));
+        out.put("canManage", materialAdmin);
+        out.put("canAccessTodo", materialAdmin);
+        out.put("canSplitMerge", materialAdmin);
+        out.put("canDelete", !viewer && (superAdmin || pmc));
+        out.put("canGrantRoles", superAdmin);
+        return out;
+    }
+
+    @Override
+    public List<Map<String, Object>> listPageAdmins(String actorUsername) {
+        requireGlobalManager(actorUsername);
+        List<OutThPageAdmin> rows = outThPageAdminMapper.selectAllOrdered();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (OutThPageAdmin row : rows) {
+            String name = s(row.getUsername());
+            // 超级管理员不展示在角色授权名单中（其本身已有全部权限）
+            if (name.isEmpty() || fileVaultAuthService.isManager(name)) {
+                continue;
+            }
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", row.getId());
+            m.put("username", name);
+            String roleCode = normalizeRoleCode(row.getRoleCode());
+            m.put("roleCode", roleCode);
+            m.put("roleLabel", roleLabel(roleCode));
+            m.put("grantedBy", s(row.getGrantedBy()));
+            m.put("createdAt", OutThUnifiedFields.formatDateTime(row.getCreatedAt()));
+            out.add(m);
+        }
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> addPageAdmin(String actorUsername, String targetUsername, String roleCode) {
+        requireGlobalManager(actorUsername);
+        String target = s(targetUsername);
+        if (target.isEmpty()) {
+            throw new IllegalArgumentException("请填写要授权的用户名");
+        }
+        String normalizedRole = normalizeGrantRoleCode(roleCode);
+        FileVaultUser user = fileVaultUserMapper.selectByUsername(target);
+        if (user == null) {
+            throw new IllegalArgumentException("用户不存在，请先在文件库权限管理中创建账号：" + target);
+        }
+        if (user.getEnabled() != null && !user.getEnabled()) {
+            throw new IllegalArgumentException("该用户已停用，无法授权");
+        }
+        // 用库里标准用户名，避免大小写不一致
+        String canonical = s(user.getUsername());
+        if (fileVaultAuthService.isManager(canonical)) {
+            throw new IllegalArgumentException("该用户无需授权，且不可出现在角色名单中");
+        }
+        OutThPageAdmin existing = outThPageAdminMapper.selectFirstByUsername(canonical);
+        if (existing != null) {
+            existing.setRoleCode(normalizedRole);
+            existing.setGrantedBy(s(actorUsername));
+            if (existing.getCreatedAt() == null) {
+                existing.setCreatedAt(LocalDateTime.now());
+            }
+            outThPageAdminMapper.updateById(existing);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("id", existing.getId());
+            out.put("username", canonical);
+            out.put("roleCode", normalizedRole);
+            out.put("roleLabel", roleLabel(normalizedRole));
+            out.put("grantedBy", s(actorUsername));
+            out.put("createdAt", OutThUnifiedFields.formatDateTime(existing.getCreatedAt()));
+            return out;
+        }
+        OutThPageAdmin row = new OutThPageAdmin();
+        row.setUsername(canonical);
+        row.setRoleCode(normalizedRole);
+        row.setGrantedBy(s(actorUsername));
+        row.setCreatedAt(LocalDateTime.now());
+        outThPageAdminMapper.insert(row);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", row.getId());
+        out.put("username", canonical);
+        out.put("roleCode", normalizedRole);
+        out.put("roleLabel", roleLabel(normalizedRole));
+        out.put("grantedBy", s(actorUsername));
+        out.put("createdAt", OutThUnifiedFields.formatDateTime(row.getCreatedAt()));
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void removePageAdmin(String actorUsername, String targetUsername) {
+        requireGlobalManager(actorUsername);
+        String target = s(targetUsername);
+        if (target.isEmpty()) {
+            throw new IllegalArgumentException("用户名无效");
+        }
+        int n = outThPageAdminMapper.deleteByUsername(target);
+        if (n <= 0) {
+            throw new IllegalArgumentException("该用户不在本页管理员名单中");
+        }
+    }
+
+    @Override
+    public List<Map<String, Object>> listBlockedModels(String username) {
+        if (s(username).isEmpty()) {
+            throw new IllegalArgumentException("未登录");
+        }
+        List<OutThBlockedModel> rows = outThBlockedModelMapper.selectAllOrdered();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (OutThBlockedModel row : rows) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", row.getId());
+            m.put("model", s(row.getModel()));
+            m.put("remark", s(row.getRemark()));
+            m.put("createdBy", s(row.getCreatedBy()));
+            m.put("updatedBy", s(row.getUpdatedBy()));
+            m.put("createdAt", OutThUnifiedFields.formatDateTime(row.getCreatedAt()));
+            m.put("updatedAt", OutThUnifiedFields.formatDateTime(row.getUpdatedAt()));
+            out.add(m);
+        }
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> createBlockedModel(String model, String remark, String username) {
+        if (!canManageOutTh(username)) {
+            throw new IllegalArgumentException("仅管理员可编辑暂时无法出口列表");
+        }
+        String m = s(model);
+        if (m.isEmpty()) {
+            throw new IllegalArgumentException("请填写料号");
+        }
+        OutThBlockedModel e = new OutThBlockedModel();
+        e.setModel(m);
+        e.setRemark(s(remark));
+        LocalDateTime now = LocalDateTime.now();
+        e.setCreatedAt(now);
+        e.setUpdatedAt(now);
+        e.setCreatedBy(s(username));
+        e.setUpdatedBy(s(username));
+        try {
+            outThBlockedModelMapper.insert(e);
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("料号已存在或保存失败");
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", e.getId());
+        out.put("model", e.getModel());
+        out.put("remark", s(e.getRemark()));
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> createBlockedModelsBatch(List<String> models, String remark, String username) {
+        if (!canManageOutTh(username)) {
+            throw new IllegalArgumentException("仅管理员可编辑暂时无法出口列表");
+        }
+        if (models == null || models.isEmpty()) {
+            throw new IllegalArgumentException("请填写至少一个料号");
+        }
+        LinkedHashSet<String> unique = new LinkedHashSet<>();
+        for (String raw : models) {
+            String m = s(raw);
+            if (!m.isEmpty()) {
+                unique.add(m);
+            }
+        }
+        if (unique.isEmpty()) {
+            throw new IllegalArgumentException("请填写至少一个料号");
+        }
+        int created = 0;
+        int skipped = 0;
+        List<String> createdModels = new ArrayList<>();
+        LocalDateTime now = LocalDateTime.now();
+        String actor = s(username);
+        String note = s(remark);
+        for (String m : unique) {
+            OutThBlockedModel existing = outThBlockedModelMapper.selectByModel(m);
+            if (existing != null) {
+                skipped++;
+                continue;
+            }
+            OutThBlockedModel e = new OutThBlockedModel();
+            e.setModel(m);
+            e.setRemark(note);
+            e.setCreatedAt(now);
+            e.setUpdatedAt(now);
+            e.setCreatedBy(actor);
+            e.setUpdatedBy(actor);
+            try {
+                outThBlockedModelMapper.insert(e);
+                created++;
+                createdModels.add(m);
+            } catch (Exception ex) {
+                skipped++;
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("createdCount", created);
+        out.put("skippedCount", skipped);
+        out.put("createdModels", createdModels);
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> updateBlockedModel(Long id, String model, String remark, String username) {
+        if (!canManageOutTh(username)) {
+            throw new IllegalArgumentException("仅管理员可编辑暂时无法出口列表");
+        }
+        if (id == null || id <= 0) {
+            throw new IllegalArgumentException("记录无效");
+        }
+        OutThBlockedModel existing = outThBlockedModelMapper.selectById(id);
+        if (existing == null) {
+            throw new IllegalArgumentException("记录不存在");
+        }
+        String m = s(model);
+        if (m.isEmpty()) {
+            throw new IllegalArgumentException("请填写料号");
+        }
+        existing.setModel(m);
+        existing.setRemark(s(remark));
+        existing.setUpdatedAt(LocalDateTime.now());
+        existing.setUpdatedBy(s(username));
+        try {
+            outThBlockedModelMapper.updateById(existing);
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("料号已存在或保存失败");
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", existing.getId());
+        out.put("model", existing.getModel());
+        out.put("remark", s(existing.getRemark()));
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteBlockedModel(Long id, String username) {
+        if (!canManageOutTh(username)) {
+            throw new IllegalArgumentException("仅管理员可编辑暂时无法出口列表");
+        }
+        return id != null && outThBlockedModelMapper.deleteById(id) > 0;
+    }
+
+    @Override
+    public List<Map<String, Object>> listCustomsModels(String username) {
+        if (s(username).isEmpty()) {
+            throw new IllegalArgumentException("未登录");
+        }
+        List<OutThCustomsModel> rows = outThCustomsModelMapper.selectAllOrdered();
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (rows == null) return out;
+        for (OutThCustomsModel row : rows) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", row.getId());
+            m.put("model", s(row.getModel()));
+            m.put("productName", s(row.getProductName()));
+            m.put("createdBy", s(row.getCreatedBy()));
+            m.put("updatedAt", OutThUnifiedFields.formatDateTime(row.getUpdatedAt()));
+            out.add(m);
+        }
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> createCustomsModel(String model, String productName, String username) {
+        if (!canManageOutTh(username)) {
+            throw new IllegalArgumentException("仅管理员可编辑报关资料列表");
+        }
+        String m = s(model);
+        if (m.isEmpty()) {
+            throw new IllegalArgumentException("请填写料号");
+        }
+        if (outThCustomsModelMapper.selectByModel(m) != null) {
+            throw new IllegalArgumentException("料号已存在：" + m);
+        }
+        OutThCustomsModel e = new OutThCustomsModel();
+        e.setModel(m);
+        e.setProductName(s(productName));
+        e.setCreatedBy(s(username));
+        e.setUpdatedBy(s(username));
+        e.setCreatedAt(LocalDateTime.now());
+        e.setUpdatedAt(LocalDateTime.now());
+        try {
+            outThCustomsModelMapper.insert(e);
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("料号已存在或保存失败");
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", e.getId());
+        out.put("model", e.getModel());
+        out.put("productName", s(e.getProductName()));
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> createCustomsModelsBatch(List<Map<String, Object>> rows, String username) {
+        if (!canManageOutTh(username)) {
+            throw new IllegalArgumentException("仅管理员可编辑报关资料列表");
+        }
+        if (rows == null || rows.isEmpty()) {
+            throw new IllegalArgumentException("请填写料号");
+        }
+        int created = 0;
+        int skipped = 0;
+        LinkedHashMap<String, String> uniq = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            if (row == null) continue;
+            String m = s(row.get("model"));
+            if (m.isEmpty()) continue;
+            if (!uniq.containsKey(m)) {
+                uniq.put(m, s(row.get("productName")));
+            }
+        }
+        if (uniq.isEmpty()) {
+            throw new IllegalArgumentException("请填写料号");
+        }
+        for (Map.Entry<String, String> entry : uniq.entrySet()) {
+            String m = entry.getKey();
+            if (outThCustomsModelMapper.selectByModel(m) != null) {
+                skipped++;
+                continue;
+            }
+            OutThCustomsModel e = new OutThCustomsModel();
+            e.setModel(m);
+            e.setProductName(entry.getValue());
+            e.setCreatedBy(s(username));
+            e.setUpdatedBy(s(username));
+            e.setCreatedAt(LocalDateTime.now());
+            e.setUpdatedAt(LocalDateTime.now());
+            try {
+                outThCustomsModelMapper.insert(e);
+                created++;
+            } catch (Exception ex) {
+                skipped++;
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("createdCount", created);
+        out.put("skippedCount", skipped);
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> updateCustomsModel(Long id, String model, String productName, String username) {
+        if (!canManageOutTh(username)) {
+            throw new IllegalArgumentException("仅管理员可编辑报关资料列表");
+        }
+        if (id == null) {
+            throw new IllegalArgumentException("记录无效");
+        }
+        String m = s(model);
+        if (m.isEmpty()) {
+            throw new IllegalArgumentException("请填写料号");
+        }
+        OutThCustomsModel existing = outThCustomsModelMapper.selectById(id);
+        if (existing == null) {
+            throw new IllegalArgumentException("记录不存在");
+        }
+        OutThCustomsModel dup = outThCustomsModelMapper.selectByModel(m);
+        if (dup != null && !dup.getId().equals(id)) {
+            throw new IllegalArgumentException("料号已存在：" + m);
+        }
+        existing.setModel(m);
+        existing.setProductName(s(productName));
+        existing.setUpdatedBy(s(username));
+        existing.setUpdatedAt(LocalDateTime.now());
+        try {
+            outThCustomsModelMapper.updateById(existing);
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("料号已存在或保存失败");
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", existing.getId());
+        out.put("model", existing.getModel());
+        out.put("productName", s(existing.getProductName()));
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteCustomsModel(Long id, String username) {
+        if (!canManageOutTh(username)) {
+            throw new IllegalArgumentException("仅管理员可编辑报关资料列表");
+        }
+        return id != null && outThCustomsModelMapper.deleteById(id) > 0;
+    }
+
+    private void requireFileRecordAccess(String username) {
+        if (!canManageOutTh(username)) {
+            throw new IllegalArgumentException("仅本页管理员或超级管理员可查看与管理文件记录");
+        }
+    }
+
+    @Override
+    public List<Map<String, Object>> listFileRecords(String username) {
+        requireFileRecordAccess(username);
+        List<OutThFileRecord> rows = outThFileRecordMapper.selectMetaListOrdered();
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (rows == null) {
+            return out;
+        }
+        for (OutThFileRecord row : rows) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", row.getId());
+            m.put("fileName", s(row.getFileName()));
+            m.put("contentType", s(row.getContentType()));
+            m.put("fileSize", row.getFileSize() == null ? 0L : row.getFileSize());
+            m.put("uploadedBy", s(row.getUploadedBy()));
+            m.put("uploadedAt", OutThUnifiedFields.formatDateTime(row.getUploadedAt()));
+            m.put("remark", s(row.getRemark()));
+            out.add(m);
+        }
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> uploadFileRecord(MultipartFile file, String remark, String username) {
+        requireFileRecordAccess(username);
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("请选择要上传的文件");
+        }
+        String originalName = file.getOriginalFilename();
+        if (originalName == null || originalName.trim().isEmpty()) {
+            throw new IllegalArgumentException("文件名无效");
+        }
+        // 仅保留文件名，避免路径混入
+        String safeName = originalName.replace('\\', '/');
+        int slash = safeName.lastIndexOf('/');
+        if (slash >= 0 && slash < safeName.length() - 1) {
+            safeName = safeName.substring(slash + 1);
+        }
+        if (safeName.isEmpty()) {
+            throw new IllegalArgumentException("文件名无效");
+        }
+        byte[] data;
+        try {
+            data = file.getBytes();
+        } catch (Exception e) {
+            throw new IllegalArgumentException("读取上传文件失败");
+        }
+        if (data == null || data.length == 0) {
+            throw new IllegalArgumentException("文件内容为空");
+        }
+        OutThFileRecord row = new OutThFileRecord();
+        row.setFileName(safeName);
+        String ct = file.getContentType();
+        row.setContentType(ct == null || ct.isBlank() ? "application/octet-stream" : ct);
+        row.setFileSize((long) data.length);
+        row.setFileData(data);
+        row.setUploadedBy(s(username));
+        row.setUploadedAt(LocalDateTime.now());
+        row.setRemark(s(remark));
+        outThFileRecordMapper.insert(row);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", row.getId());
+        out.put("fileName", row.getFileName());
+        out.put("fileSize", row.getFileSize());
+        out.put("uploadedBy", row.getUploadedBy());
+        out.put("uploadedAt", OutThUnifiedFields.formatDateTime(row.getUploadedAt()));
+        out.put("remark", s(row.getRemark()));
+        return out;
+    }
+
+    @Override
+    public OutThFileRecord getFileRecordForDownload(Long id, String username) {
+        requireFileRecordAccess(username);
+        if (id == null || id <= 0) {
+            throw new IllegalArgumentException("文件无效");
+        }
+        OutThFileRecord row = outThFileRecordMapper.selectById(id);
+        if (row == null) {
+            throw new IllegalArgumentException("文件不存在");
+        }
+        if (row.getFileData() == null || row.getFileData().length == 0) {
+            throw new IllegalArgumentException("文件内容为空");
+        }
+        return row;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteFileRecord(Long id, String username) {
+        requireFileRecordAccess(username);
+        return id != null && outThFileRecordMapper.deleteById(id) > 0;
+    }
+
+    /**
+     * 将列表记录放入待办（本页管理员）。已存在 source_detail_id 的跳过。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> pushDetailsToTodo(List<Long> detailIds, String username) {
+        requireTodoAccess(username);
+        if (detailIds == null || detailIds.isEmpty()) {
+            throw new IllegalArgumentException("请先勾选列表中的记录");
+        }
+        int created = 0;
+        int skipped = 0;
+        List<Long> todoIds = new ArrayList<>();
+        for (Long detailId : detailIds) {
+            if (detailId == null || detailId <= 0) {
+                skipped++;
+                continue;
+            }
+            OutThDetail detail = outThDetailMapper.selectById(detailId);
+            if (detail == null) {
+                skipped++;
+                continue;
+            }
+        Long todoId = upsertTodoFromDetail(detail, username);
+            if (todoId == null) {
+                skipped++;
+            } else {
+                created++;
+                todoIds.add(todoId);
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("createdCount", created);
+        out.put("skippedCount", skipped);
+        out.put("todoIds", todoIds);
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> changeStatusBatch(String tabName, List<Long> recordIds, String toStatus, String reason, String username) {
+        if (recordIds == null || recordIds.isEmpty()) {
+            throw new IllegalArgumentException("请先勾选要变更状态的记录");
+        }
+        int ok = 0;
+        int fail = 0;
+        List<String> errors = new ArrayList<>();
+        for (Long id : recordIds) {
+            try {
+                changeStatus(tabName, id, toStatus, reason, null, username);
+                ok++;
+            } catch (IllegalArgumentException ex) {
+                fail++;
+                errors.add((id == null ? "?" : id) + ": " + ex.getMessage());
+            }
+        }
+        if (ok == 0) {
+            throw new IllegalArgumentException(errors.isEmpty() ? "批量变更失败" : errors.get(0));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("successCount", ok);
+        out.put("failCount", fail);
+        out.put("errors", errors);
+        return out;
+    }
+
+    /** 报关资料=有 → 不再自动进待办（保留方法签名兼容调用点，恒返回 false） */
+    private boolean ensureTodoWhenCustomsHas(OutThDetail detail, String username) {
+        return false;
+    }
+
+    /** @return 新建的 todoId；已存在则返回 null */
+    private Long upsertTodoFromDetail(OutThDetail detail, String username) {
+        if (detail == null || detail.getId() == null) return null;
+        OutThTodo existing = outThTodoMapper.selectBySourceDetailId(detail.getId());
+        if (existing != null) {
+            return null;
+        }
+        OutThTodo e = new OutThTodo();
+        e.setSourceDetailId(detail.getId());
+        String dateForMonth = OutThUnifiedFields.firstNonEmpty(detail.getActualSuzhouDate(), detail.getOutSendTime());
+        e.setMonthKey(s(detail.getMonthKey()).isEmpty()
+                ? resolveMonthKey(dateForMonth, normalizeMonth(null))
+                : s(detail.getMonthKey()));
+        OutThUnifiedFields.copyDetailToTodo(detail, e);
+        e.setStatus(normalizeStatus(detail.getStatus()));
+        stampCreate(e, username);
+        outThTodoMapper.insert(e);
+        return e.getId();
+    }
+
+    private String normalizeRoleCode(String raw) {
+        String code = s(raw).toLowerCase(Locale.ROOT);
+        if (ROLE_PMC.equals(code)) return ROLE_PMC;
+        if (ROLE_MATERIAL_ADMIN.equals(code)) return ROLE_MATERIAL_ADMIN;
+        if (ROLE_SUPER_ADMIN.equals(code)) return ROLE_SUPER_ADMIN;
+        if (ROLE_VIEWER.equals(code)) return ROLE_VIEWER;
+        return ROLE_MATERIAL_ADMIN;
+    }
+
+    private String normalizeGrantRoleCode(String raw) {
+        String code = s(raw).toLowerCase(Locale.ROOT);
+        if (ROLE_PMC.equals(code) || ROLE_MATERIAL_ADMIN.equals(code)
+                || ROLE_SUPER_ADMIN.equals(code) || ROLE_VIEWER.equals(code)) {
+            return code;
+        }
+        throw new IllegalArgumentException("角色无效，仅支持 PMC、物料管理员、超级管理员、查看");
+    }
+
+    private String roleLabel(String roleCode) {
+        String code = normalizeRoleCode(roleCode);
+        if (ROLE_PMC.equals(code)) return "PMC";
+        if (ROLE_SUPER_ADMIN.equals(code)) return "超级管理员";
+        if (ROLE_VIEWER.equals(code)) return "查看";
+        return "物料管理员";
+    }
+
+    private boolean isSuperAdmin(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) return false;
+        if (fileVaultAuthService.isManager(actor)) return true;
+        return ROLE_SUPER_ADMIN.equals(getOutThRoleCode(actor));
+    }
+
+    private boolean isViewer(String username) {
+        return ROLE_VIEWER.equals(getOutThRoleCode(username));
+    }
+
+    private boolean isPmcOnly(String username) {
+        String actor = s(username);
+        if (actor.isEmpty() || isSuperAdmin(actor) || isViewer(actor)) return false;
+        return ROLE_PMC.equals(getOutThRoleCode(actor));
+    }
+
+    private void requireNotViewer(String username) {
+        if (isViewer(username)) {
+            throw new IllegalArgumentException("当前账号仅可查看，无法操作");
+        }
+    }
+
+    private String getOutThRoleCode(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) return "";
+        OutThPageAdmin row = outThPageAdminMapper.selectFirstByUsername(actor);
+        if (row == null) return "";
+        return normalizeRoleCode(row.getRoleCode());
+    }
+
+    private boolean canCreateMaterial(String username) {
+        String actor = s(username);
+        if (actor.isEmpty() || isViewer(actor)) return false;
+        if (isSuperAdmin(actor)) return true;
+        return ROLE_PMC.equals(getOutThRoleCode(actor));
+    }
+
+    private void requireMaterialCreate(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) {
+            throw new IllegalArgumentException("未登录");
+        }
+        requireNotViewer(actor);
+        if (!canCreateMaterial(actor)) {
+            throw new IllegalArgumentException("仅 PMC 或超级管理员可新增物料");
+        }
+    }
+
+    /** 从已有物料建单：PMC、物料管理员、超级管理员均可（不含查看） */
+    private boolean canCreateFormFromDetails(String username) {
+        return canCreateMaterial(username) || canManageOutTh(username);
+    }
+
+    private void requireCreateFormFromDetails(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) {
+            throw new IllegalArgumentException("未登录");
+        }
+        requireNotViewer(actor);
+        if (!canCreateFormFromDetails(actor)) {
+            throw new IllegalArgumentException("仅 PMC、物料管理员或超级管理员可从物料建单");
+        }
+    }
+
+    private void requireMaterialManage(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) {
+            throw new IllegalArgumentException("未登录");
+        }
+        requireNotViewer(actor);
+        if (!canManageOutTh(actor)) {
+            throw new IllegalArgumentException("仅物料管理员或超级管理员可操作");
+        }
+    }
+
+    private boolean canDeleteOutTh(String username) {
+        String actor = s(username);
+        if (actor.isEmpty() || isViewer(actor)) return false;
+        if (isSuperAdmin(actor)) return true;
+        return ROLE_PMC.equals(getOutThRoleCode(actor));
+    }
+
+    private void requireDeleteOutTh(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) {
+            throw new IllegalArgumentException("未登录");
+        }
+        requireNotViewer(actor);
+        if (!canDeleteOutTh(actor)) {
+            throw new IllegalArgumentException("仅 PMC 可删除单据或物料");
+        }
+    }
+
+    /** 拆合单：仅物料管理员、超级管理员（PMC 不可） */
+    private boolean canSplitOrMerge(String username) {
+        String actor = s(username);
+        if (actor.isEmpty() || isViewer(actor)) return false;
+        return canManageOutTh(actor);
+    }
+
+    private void requireSplitOrMerge(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) {
+            throw new IllegalArgumentException("未登录");
+        }
+        requireNotViewer(actor);
+        if (!canSplitOrMerge(actor)) {
+            throw new IllegalArgumentException("仅物料管理员或超级管理员可拆单/合单");
+        }
+    }
+
+    /** 可变更状态：超级管理员 或 物料管理员（不含 PMC、查看） */
+    private boolean canManageOutTh(String username) {
+        String actor = s(username);
+        if (actor.isEmpty() || isViewer(actor)) return false;
+        return isSuperAdmin(actor) || ROLE_MATERIAL_ADMIN.equals(getOutThRoleCode(actor));
+    }
+
+    /** 待办可见/操作：物料管理员 或 超级管理员 */
+    private boolean canAccessTodo(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) return false;
+        return canManageOutTh(actor);
+    }
+
+    /** 待办 CRUD：物料管理员 或 超级管理员 */
+    private void requireTodoAccess(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) {
+            throw new IllegalArgumentException("未登录");
+        }
+        if (!canAccessTodo(actor)) {
+            throw new IllegalArgumentException("仅物料管理员或超级管理员可访问待办");
+        }
+    }
+
+    /** 状态只能逐级上一步或下一步，不可跳步 */
+    private static final List<String> STATUS_ORDER = List.of("待办", "已外发", "结案");
+
+    private static void validateStatusStep(String from, String to) {
+        int fromIdx = STATUS_ORDER.indexOf(from);
+        int toIdx = STATUS_ORDER.indexOf(to);
+        if (fromIdx < 0 || toIdx < 0) {
+            throw new IllegalArgumentException("状态不合法");
+        }
+        if (Math.abs(toIdx - fromIdx) != 1) {
+            throw new IllegalArgumentException("状态只能逐级变更（上一步或下一步），不能跳步");
+        }
+    }
+
+    /** 「管理授权」：文件库超管 或 本页超级管理员角色 */
+    private void requireGlobalManager(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) {
+            throw new IllegalArgumentException("未登录");
+        }
+        if (!isSuperAdmin(actor)) {
+            throw new IllegalArgumentException("当前账号无权限管控权限");
+        }
+    }
+
+    private static void populateDetailFromRow(OutThDetail e, Map<String, Object> row, String fallbackMonth) {
+        OutThUnifiedFields.validateRequired(row);
+        OutThUnifiedFields.applyToDetail(e, row);
+        e.setActualSuzhouDate(requireDateYmdOrEmpty(e.getActualSuzhouDate(), "出苏州日期"));
+        e.setOutSendTime(e.getActualSuzhouDate());
+        e.setArriveThailandDate(requireDateYmdOrEmpty(e.getArriveThailandDate(), "到泰国厂区日期"));
+        e.setDemandArriveTime(e.getArriveThailandDate());
+        String dateForMonth = OutThUnifiedFields.firstNonEmpty(e.getActualSuzhouDate(), e.getOutSendTime());
+        e.setMonthKey(resolveMonthKey(dateForMonth, fallbackMonth));
+    }
+
+    private static void populateTodoFromRow(OutThTodo e, Map<String, Object> row, String fallbackMonth) {
+        OutThUnifiedFields.validateRequired(row);
+        OutThUnifiedFields.applyToTodo(e, row);
+        e.setActualSuzhouDate(requireDateYmdOrEmpty(e.getActualSuzhouDate(), "出苏州日期"));
+        e.setArriveThailandDate(requireDateYmdOrEmpty(e.getArriveThailandDate(), "到泰国厂区日期"));
+        e.setMonthKey(resolveMonthKey(e.getActualSuzhouDate(), fallbackMonth));
+    }
+
+    /**
+     * 空串允许；非空必须能解析为完整日历日，并规范为 YYYY/MM/DD。
+     * 拒绝仅年份（如 2025）等不完整值。
+     */
+    private static String requireDateYmdOrEmpty(String raw, String fieldLabel) {
+        String t = s(raw).trim();
+        if (t.isEmpty()) return "";
+        t = t.replace('／', '/').replace('∕', '/');
+        t = t.replaceAll("[Tt\\s]+\\d{1,2}:\\d{2}(:\\d{2})?(\\.\\d+)?(\\s*(Z|[+-]\\d{2}:?\\d{2}))?$", "").trim();
+        if (t.matches("^\\d{4}$")) {
+            throw new IllegalArgumentException(fieldLabel + "「" + t + "」不完整，请填写 YYYY/MM/DD（如 " + t + "/01/01）");
+        }
+        // 仅年月：强转为该月 1 日
+        String[] ym = t.replace('-', '/').replace('.', '/').replace("年", "/").replace("月", "").split("/");
+        if (ym.length == 2) {
+            int yy = toInt(ym[0]);
+            int mm = toInt(ym[1]);
+            if (yy >= 1900 && yy <= 2100 && mm >= 1 && mm <= 12) {
+                return String.format("%04d/%02d/01", yy, mm);
+            }
+        }
+        String[] p = t.replace('-', '/').replace('.', '/').replace("年", "/").replace("月", "/").replace("日", "").split("/");
+        if (p.length < 3) {
+            throw new IllegalArgumentException(fieldLabel + "「" + raw + "」格式无效，请使用 YYYY/MM/DD");
+        }
+        int y = toInt(p[0]);
+        int m = toInt(p[1]);
+        int d = toInt(p[2]);
+        if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) {
+            throw new IllegalArgumentException(fieldLabel + "「" + raw + "」不是有效日期，请使用 YYYY/MM/DD");
+        }
+        try {
+            LocalDate.of(y, m, d);
+        } catch (Exception ex) {
+            throw new IllegalArgumentException(fieldLabel + "「" + raw + "」不是有效日期，请使用 YYYY/MM/DD");
+        }
+        return String.format("%04d/%02d/%02d", y, m, d);
+    }
+
+    private static void stampCreate(OutThTodo e, String username) {
+        LocalDateTime now = LocalDateTime.now();
+        e.setCreatedAt(now);
+        e.setUpdatedAt(now);
+        e.setCreatedBy(s(username));
+        e.setUpdatedBy(s(username));
+    }
+
+    private static void stampUpdate(OutThTodo e, String username) {
+        e.setUpdatedAt(LocalDateTime.now());
+        e.setUpdatedBy(s(username));
+    }
+
+    private static void stampCreateDetail(OutThDetail e, String username) {
+        LocalDateTime now = LocalDateTime.now();
+        e.setCreatedAt(now);
+        e.setUpdatedAt(now);
+        e.setCreatedBy(s(username));
+        e.setUpdatedBy(s(username));
+    }
+
+    private static void stampUpdateDetail(OutThDetail e, String username) {
+        e.setUpdatedAt(LocalDateTime.now());
+        e.setUpdatedBy(s(username));
+    }
+
+    private static String normalizeStatus(String status) {
+        String v = s(status);
+        if (v.isEmpty()) return DEFAULT_STATUS;
+        // 兼容旧四档及其他旧名 → 新三档
+        if ("待处理".equals(v) || "待办".equals(v)) return "待办";
+        if ("处理中".equals(v) || "报关反馈".equals(v) || "进行中".equals(v) || "已办".equals(v) || "已外发".equals(v)) return "已外发";
+        if ("结案".equals(v) || "已完成".equals(v) || "已关闭".equals(v) || "结办".equals(v)) return "结案";
+        return ALLOWED_STATUSES.contains(v) ? v : DEFAULT_STATUS;
+    }
+
+    private Set<String> loadCustomsModelKeySet() {
+        Set<String> set = new HashSet<>();
+        try {
+            List<OutThCustomsModel> rows = outThCustomsModelMapper.selectAllOrdered();
+            if (rows != null) {
+                for (OutThCustomsModel row : rows) {
+                    OutThUnifiedFields.addCustomsMatchKeys(set, row == null ? null : row.getModel());
+                }
+            }
+        } catch (Exception ignore) {
+            /* 表未建时不阻断列表查询 */
+        }
+        return set;
+    }
+
+    private static void applyCustomsInfoFromRegistry(OutThDetail e, Set<String> customsModels) {
+        if (e == null) return;
+        e.setCustomsInfo(OutThUnifiedFields.matchesCustomsModel(e.getModel(), customsModels) ? "有" : "无");
+    }
+
+    private static void applyCustomsInfoFromRegistry(OutThTodo e, Set<String> customsModels) {
+        if (e == null) return;
+        e.setCustomsInfo(OutThUnifiedFields.matchesCustomsModel(e.getModel(), customsModels) ? "有" : "无");
+    }
+
+    private static String normalizeCustomsInfo(Object raw) {
+        return OutThUnifiedFields.normalizeCustoms(raw);
+    }
+
+    private static void appendCsvLine(StringBuilder sb, String[] values) {
+        for (int i = 0; i < values.length; i++) {
+            if (i > 0) sb.append(',');
+            String v = values[i] == null ? "" : values[i];
+            sb.append('"').append(v.replace("\"", "\"\"")).append('"');
+        }
+        sb.append('\n');
+    }
+
+    private static List<OutThDetail> filterDetailByOutSendMonth(List<OutThDetail> rows, String startMonth, String endMonth) {
+        if (rows == null || rows.isEmpty()) {
+            return rows;
+        }
+        List<OutThDetail> out = new ArrayList<>();
+        for (OutThDetail row : rows) {
+            String month = extractMonthFromDateStr(OutThUnifiedFields.firstNonEmpty(row.getActualSuzhouDate(), row.getOutSendTime()));
+            if (month.isEmpty()) {
+                month = s(row.getMonthKey());
+            }
+            if (!month.isEmpty() && month.compareTo(startMonth) >= 0 && month.compareTo(endMonth) <= 0) {
+                out.add(row);
+            }
+        }
+        return out;
+    }
+
+    private static String[] normalizeRange(String startMonth, String endMonth) {
+        String start = normalizeMonth(startMonth);
+        String end = normalizeMonth(endMonth);
+        if (start.compareTo(end) > 0) {
+            String tmp = start;
+            start = end;
+            end = tmp;
+        }
+        return new String[]{start, end};
+    }
+
+    private static String sortDateValueFromDetail(OutThDetail row) {
+        String raw = row == null ? "" : OutThUnifiedFields.firstNonEmpty(row.getActualSuzhouDate(), row.getOutSendTime());
+        if (raw.isEmpty()) return "0000-00-00";
+        String[] p = raw.replace("/", "-").split("-");
+        if (p.length < 3) return "0000-00-00";
+        int y = toInt(p[0]);
+        int m = toInt(p[1]);
+        int d = toInt(p[2]);
+        if (y <= 0 || m <= 0 || d <= 0) return "0000-00-00";
+        return String.format("%04d-%02d-%02d", y, m, d);
+    }
+
+    private static String extractMonthFromDateStr(String dateText) {
+        String t = s(dateText);
+        if (t.isEmpty()) return "";
+        String[] p = t.replace("/", "-").split("-");
+        if (p.length < 2) return "";
+        int y = toInt(p[0]);
+        int m = toInt(p[1]);
+        if (y <= 0 || m < 1 || m > 12) return "";
+        return String.format("%04d-%02d", y, m);
+    }
+
+    private static String normalizeMonth(String month) {
+        String text = s(month).replace("/", "-");
+        if (text.isEmpty()) {
+            LocalDate now = LocalDate.now();
+            return String.format("%04d-%02d", now.getYear(), now.getMonthValue());
+        }
+        String[] parts = text.split("-");
+        if (parts.length < 2) return text;
+        int y = toInt(parts[0]);
+        int m = toInt(parts[1]);
+        if (y <= 0 || m < 1 || m > 12) return text;
+        return String.format("%04d-%02d", y, m);
+    }
+
+    private static String resolveMonthKey(String dateText, String fallbackMonthKey) {
+        String m = extractMonthFromDateStr(dateText);
+        return m.isEmpty() ? fallbackMonthKey : m;
+    }
+
+    private static int toInt(String v) {
+        try {
+            return Integer.parseInt(v.trim());
+        } catch (Exception ignore) {
+            return 0;
+        }
+    }
+
+    private static String s(Object v) {
+        return v == null ? "" : String.valueOf(v).trim();
+    }
+
+    private Long resolveFormIdByLegacyDetail(Long detailId) {
+        if (detailId == null || detailId <= 0) return null;
+        try {
+            QueryWrapper<OutThFormLine> qw = new QueryWrapper<>();
+            qw.eq("legacy_detail_id", detailId).orderByDesc("id").last("OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY");
+            OutThFormLine line = outThFormLineMapper.selectOne(qw);
+            return line == null ? null : line.getFormId();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    @Override
+    public Map<String, Object> listForms(String startMonth, String endMonth, String scope, String username) {
+        return outThFormOperations.listForms(startMonth, endMonth, scope, username, loadCustomsModelKeySet());
+    }
+
+    @Override
+    public Map<String, Object> getForm(Long id) {
+        if (id == null || id <= 0) return null;
+        return outThFormOperations.getForm(id, loadCustomsModelKeySet());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> createForm(Map<String, Object> payload, String fallbackMonth, String username) {
+        requireMaterialManage(username);
+        return outThFormOperations.createForm(payload, fallbackMonth, username, loadCustomsModelKeySet());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> updateForm(Long id, Map<String, Object> payload, String fallbackMonth, String username) {
+        requireMaterialManage(username);
+        return outThFormOperations.updateForm(id, payload, fallbackMonth, username, loadCustomsModelKeySet());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteForm(Long id, String username, boolean deleteMaterials) {
+        String actor = s(username);
+        if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
+        requireDeleteOutTh(actor);
+        return outThFormOperations.deleteForm(id, actor, deleteMaterials);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> changeFormStatus(Long formId, String toStatus, String reason, String arriveThailandDate, String username) {
+        if (!canManageOutTh(username)) {
+            throw new IllegalArgumentException("无权变更状态：仅本页管理员或超级管理员可操作");
+        }
+        return outThFormOperations.changeFormStatus(formId, toStatus, reason, arriveThailandDate, username, loadCustomsModelKeySet());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> changeFormStatusBatch(List<Long> formIds, String toStatus, String reason, String username) {
+        if (formIds == null || formIds.isEmpty()) {
+            throw new IllegalArgumentException("请先勾选要变更状态的单据");
+        }
+        int ok = 0;
+        int fail = 0;
+        List<String> errors = new ArrayList<>();
+        for (Long id : formIds) {
+            try {
+                changeFormStatus(id, toStatus, reason, null, username);
+                ok++;
+            } catch (IllegalArgumentException ex) {
+                fail++;
+                errors.add((id == null ? "?" : id) + ": " + ex.getMessage());
+            }
+        }
+        if (ok == 0) {
+            throw new IllegalArgumentException(errors.isEmpty() ? "批量变更失败" : errors.get(0));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("successCount", ok);
+        out.put("failCount", fail);
+        out.put("errors", errors);
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> splitForm(Long formId, List<Long> lineIds, String reason, String mode, String username) {
+        requireSplitOrMerge(username);
+        return outThFormOperations.splitForm(formId, lineIds, reason, mode, username, loadCustomsModelKeySet());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> mergeForms(List<Long> formIds, String reason, String username) {
+        requireSplitOrMerge(username);
+        return outThFormOperations.mergeForms(formIds, reason, username, loadCustomsModelKeySet());
+    }
+
+    @Override
+    public Map<String, Object> listLedgerReadonly(String startMonth, String endMonth, String scope, String username) {
+        String actor = s(username);
+        boolean canAccessTodo = canAccessTodo(actor);
+        Map<String, Object> formLedger = outThFormOperations.listLedgerReadonly(
+                startMonth, endMonth, scope, username, loadCustomsModelKeySet());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> formRows = (List<Map<String, Object>>) formLedger.get("detailList");
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (formRows != null) {
+            for (Map<String, Object> m : formRows) {
+                Map<String, Object> copy = new LinkedHashMap<>(m);
+                copy.put("hasForm", true);
+                copy.put("formBound", "有表单");
+                rows.add(copy);
+            }
+        }
+        rows.addAll(loadOrphanDetailLedgerRows(startMonth, endMonth, scope, actor));
+        rows.sort((a, b) -> {
+            String da = s(a.get("actualSuzhouDate"));
+            String db = s(b.get("actualSuzhouDate"));
+            return db.compareTo(da);
+        });
+        List<Map<String, Object>> todoList = new ArrayList<>();
+        if (canAccessTodo) {
+            for (Map<String, Object> m : rows) {
+                if (Boolean.TRUE.equals(m.get("inTodo"))) todoList.add(new LinkedHashMap<>(m));
+            }
+        }
+        formLedger.put("detailList", rows);
+        formLedger.put("todoList", todoList);
+        formLedger.put("canAccessTodo", canAccessTodo);
+        formLedger.put("readonly", true);
+        return formLedger;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> saveExtendedEntries(List<Map<String, Object>> rows, String username) {
+        // 扩展录入不限本页管理员，登录用户均可
+        return outThFormOperations.saveExtendedEntries(rows, username, loadCustomsModelKeySet());
+    }
+
+    @Override
+    public List<Map<String, Object>> listExtendedEntryHistory(String keyword, Integer limit) {
+        return outThFormOperations.listExtendedEntryHistory(keyword, limit);
+    }
+
+    /** 未挂到任何表单的 out_th_detail 行，作为「无表单」物料出现在列表 */
+    private List<Map<String, Object>> loadOrphanDetailLedgerRows(String startMonth, String endMonth, String scope, String actor) {
+        String[] normalized = normalizeRange(startMonth, endMonth);
+        boolean mineOnly = SCOPE_MINE.equalsIgnoreCase(s(scope));
+        Set<Long> linked = new HashSet<>();
+        try {
+            List<Long> ids = outThFormLineMapper.selectAllLegacyDetailIds();
+            if (ids != null) {
+                for (Long id : ids) {
+                    if (id != null && id > 0) linked.add(id);
+                }
+            }
+        } catch (Exception ignore) {
+            /* 表未就绪时不挡主流程 */
+        }
+        List<OutThDetail> detailEntities = outThDetailMapper.selectAll();
+        detailEntities = filterDetailByOutSendMonth(detailEntities, normalized[0], normalized[1]);
+        if (mineOnly) {
+            detailEntities = detailEntities.stream()
+                    .filter(r -> actor.equalsIgnoreCase(s(r.getCreatedBy())))
+                    .collect(Collectors.toList());
+        }
+        Set<String> customsModels = loadCustomsModelKeySet();
+        Map<Long, Long> todoMarkMap = loadTodoMarkMap();
+        List<Map<String, Object>> orphans = new ArrayList<>();
+        for (OutThDetail row : detailEntities) {
+            if (row.getId() != null && linked.contains(row.getId())) continue;
+            applyCustomsInfoFromRegistry(row, customsModels);
+            Map<String, Object> m = OutThUnifiedFields.toRowMap(row, normalizeStatus(row.getStatus()));
+            Long todoId = row.getId() == null ? null : todoMarkMap.get(row.getId());
+            m.put("inTodo", todoId != null);
+            if (todoId != null) m.put("todoId", todoId);
+            m.put("hasForm", false);
+            m.put("formBound", "无表单");
+            m.put("formId", null);
+            m.put("formNo", "");
+            m.put("legacyDetailId", row.getId());
+            orphans.add(m);
+        }
+        return orphans;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> pushFormsToTodo(List<Long> formIds, String username) {
+        requireTodoAccess(username);
+        return outThFormOperations.pushFormsToTodo(formIds, username);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> removeFormsFromTodo(List<Long> formIds, String username) {
+        requireTodoAccess(username);
+        return outThFormOperations.removeFormsFromTodo(formIds, username);
+    }
+
+    @Override
+    public List<Map<String, Object>> listFormOpLogs(Long formId) {
+        return outThFormOperations.listFormOpLogs(formId);
+    }
+
+    @Override
+    public Map<String, Object> listFormNoTrace(Long formId) {
+        return outThFormOperations.listFormNoTrace(formId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> createFormFromDetails(List<Long> detailIds, Map<String, Object> header,
+                                                     String fallbackMonth, String username) {
+        requireCreateFormFromDetails(username);
+        return outThFormOperations.createFormFromDetails(
+                detailIds, header, fallbackMonth, username, loadCustomsModelKeySet());
+    }
+
+    @Override
+    public List<Map<String, Object>> listFormStatusLogs(Long formId) {
+        return outThFormOperations.listFormStatusLogs(formId);
+    }
+}

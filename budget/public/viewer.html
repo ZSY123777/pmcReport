@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>查看Excel文件</title>
+  <!-- Luckysheet CSS -->
+  <link rel='stylesheet' href='https://cdn.jsdelivr.net/npm/luckysheet/dist/plugins/css/pluginsCss.css' />
+  <link rel='stylesheet' href='https://cdn.jsdelivr.net/npm/luckysheet/dist/plugins/plugins.css' />
+  <link rel='stylesheet' href='https://cdn.jsdelivr.net/npm/luckysheet/dist/css/luckysheet.css' />
+  <link rel='stylesheet' href='https://cdn.jsdelivr.net/npm/luckysheet/dist/assets/iconfont/iconfont.css' />
+  
+  <!-- Luckysheet JS -->
+  <script src="https://cdn.jsdelivr.net/npm/luckysheet/dist/plugins/js/plugin.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/luckysheet/dist/luckysheet.umd.js"></script>
+  
+  <!-- LuckyExcel JS -->
+  <script src="https://cdn.jsdelivr.net/npm/luckyexcel@1.0.0/dist/luckyexcel.umd.js"></script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+      overflow: hidden;
+    }
+    #luckysheet {
+      width: 100%;
+      height: 100vh;
+    }
+    .loading {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      background: rgba(255, 255, 255, 0.95);
+    }
+    
+    .loading-content {
+      text-align: center;
+      max-width: 400px;
+    }
+    
+    .spinner {
+      width: 50px;
+      height: 50px;
+      margin: 0 auto 20px;
+      border: 4px solid #f3f3f3;
+      border-top: 4px solid #409eff;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+    
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    
+    .loading-title {
+      font-size: 18px;
+      color: #409eff;
+      font-weight: 500;
+      margin-bottom: 20px;
+    }
+    
+    .progress-bar-container {
+      width: 300px;
+      height: 6px;
+      background: #e0e0e0;
+      border-radius: 3px;
+      overflow: hidden;
+      margin: 0 auto 15px;
+    }
+    
+    .progress-bar {
+      height: 100%;
+      background: linear-gradient(90deg, #409eff 0%, #66b1ff 100%);
+      transition: width 0.3s ease;
+      border-radius: 3px;
+      width: 0%;
+    }
+    
+    .loading-tip {
+      font-size: 14px;
+      color: #999;
+      margin-top: 10px;
+    }
+    
+    .loading-percent {
+      font-size: 16px;
+      color: #409eff;
+      font-weight: 600;
+      margin-top: 10px;
+    }
+    
+    .file-size-info {
+      font-size: 14px;
+      color: #606266;
+      margin-top: 8px;
+    }
+    
+    .file-size-large {
+      color: #f56c6c;
+      font-weight: 600;
+    }
+    
+    .file-size-large::before {
+      content: "⚠️ ";
+    }
+    .error {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      font-size: 16px;
+      color: #f56c6c;
+    }
+    .error button {
+      margin-top: 20px;
+      padding: 8px 16px;
+      cursor: pointer;
+      background: #409eff;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      font-size: 14px;
+    }
+    .error button:hover {
+      background: #66b1ff;
+    }
+  </style>
+</head>
+<body>
+  <div id="loading" class="loading">
+    <div class="loading-content">
+      <div class="spinner"></div>
+      <p class="loading-title" id="loading-title">正在加载Excel文件...</p>
+      <div class="progress-bar-container">
+        <div class="progress-bar" id="progress-bar"></div>
+      </div>
+      <div class="loading-percent" id="loading-percent">0%</div>
+      <div class="file-size-info" id="file-size-info"></div>
+      <p class="loading-tip" id="loading-tip">大文件可能需要较长时间，请耐心等待...</p>
+    </div>
+  </div>
+  <div id="error" class="error" style="display: none;">
+    <div id="error-message"></div>
+    <button onclick="loadFile()">重试</button>
+  </div>
+  <div id="luckysheet"></div>
+
+  <script>
+    // 全局错误处理，捕获未处理的Promise错误
+    window.addEventListener('unhandledrejection', function(event) {
+      console.error('未处理的Promise错误:', event.reason)
+      // 如果是formula.js的错误，尝试继续显示（可能只是公式计算失败，不影响显示）
+      if (event.reason && event.reason.message && event.reason.message.includes('length')) {
+        console.warn('检测到公式处理错误，但表格可能已部分加载，继续显示...')
+        event.preventDefault() // 阻止默认错误处理
+      }
+    })
+    
+    const POI_BASE_URL = '/poi-api'
+    
+    // 从URL获取fileId
+    function getFileIdFromUrl() {
+      const params = new URLSearchParams(window.location.search)
+      return params.get('fileId')
+    }
+    
+    // 格式化文件大小
+    function formatFileSize(bytes) {
+      if (!bytes || bytes === 0) return '0 B'
+      const k = 1024
+      const sizes = ['B', 'KB', 'MB', 'GB']
+      const i = Math.floor(Math.log(bytes) / Math.log(k))
+      return (bytes / Math.pow(k, i)).toFixed(2) + ' ' + sizes[i]
+    }
+    
+    // 更新文件大小显示
+    function updateFileSize(fileSizeBytes) {
+      const fileSizeInfo = document.getElementById('file-size-info')
+      const loadingTip = document.getElementById('loading-tip')
+      
+      if (!fileSizeInfo) return
+      
+      const fileSizeMB = fileSizeBytes / (1024 * 1024)
+      const isLargeFile = fileSizeMB > 5
+      
+      if (fileSizeBytes) {
+        const sizeText = `文件大小: ${formatFileSize(fileSizeBytes)}`
+        fileSizeInfo.textContent = sizeText
+        fileSizeInfo.className = isLargeFile ? 'file-size-info file-size-large' : 'file-size-info'
+        
+        if (isLargeFile && loadingTip) {
+          loadingTip.textContent = '⚠️ 大文件加载中，可能需要较长时间，请耐心等待...'
+        } else if (loadingTip) {
+          loadingTip.textContent = '正在加载中，请稍候...'
+        }
+      }
+    }
+    
+    function updateProgress(percent, text) {
+      const progressBar = document.getElementById('progress-bar')
+      const loadingTitle = document.getElementById('loading-title')
+      const loadingPercent = document.getElementById('loading-percent')
+      
+      if (progressBar) {
+        progressBar.style.width = percent + '%'
+      }
+      if (loadingTitle) {
+        loadingTitle.textContent = text || '正在加载Excel文件...'
+      }
+      if (loadingPercent) {
+        loadingPercent.textContent = percent + '%'
+      }
+    }
+    
+    async function loadFile() {
+      const fileId = getFileIdFromUrl()
+      if (!fileId) {
+        showError('缺少文件ID参数')
+        return
+      }
+      
+      const loadingEl = document.getElementById('loading')
+      const errorEl = document.getElementById('error')
+      const luckysheetEl = document.getElementById('luckysheet')
+      
+      loadingEl.style.display = 'flex'
+      errorEl.style.display = 'none'
+      luckysheetEl.style.display = 'none'
+      
+      try {
+        // 步骤1: 获取文件预览数据
+        updateProgress(10, '正在从服务器获取文件...')
+        console.log('正在请求文件预览，fileId:', fileId)
+        const response = await fetch(`${POI_BASE_URL}/excel/preview/${fileId}`)
+        
+        if (!response.ok) {
+          throw new Error(`HTTP错误：${response.status} ${response.statusText}`)
+        }
+        
+        const result = await response.json()
+        console.log('文件预览响应:', result)
+        
+        if (result.code !== 200 || !result.data) {
+          const errorMsg = result.msg || result.message || '获取文件失败'
+          console.error('获取文件失败:', errorMsg, result)
+          throw new Error(errorMsg)
+        }
+        
+        updateProgress(30, '正在解析文件数据...')
+        const { file_data, file_name } = result.data
+        
+        if (!file_data) {
+          throw new Error('文件数据为空，无法加载')
+        }
+        
+        // 步骤2: 将Base64转换为Blob，并计算实际文件大小
+        updateProgress(40, '正在转换文件格式...')
+        const base64Data = file_data
+        const byteCharacters = atob(base64Data)
+        const byteNumbers = new Array(byteCharacters.length)
+        for (let i = 0; i < byteCharacters.length; i++) {
+          byteNumbers[i] = byteCharacters.charCodeAt(i)
+        }
+        const byteArray = new Uint8Array(byteNumbers)
+        const blob = new Blob([byteArray], { 
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' 
+        })
+        
+        // 使用Blob的实际大小（更准确）
+        const fileSizeBytes = blob.size
+        
+        // 更新文件大小显示
+        updateFileSize(fileSizeBytes)
+        
+        console.log('文件数据长度:', file_data.length, '文件名:', file_name, '文件大小:', formatFileSize(fileSizeBytes))
+        
+        // 步骤3: 使用LuckyExcel解析Excel文件
+        updateProgress(50, '正在解析Excel内容...')
+        
+        // 添加错误处理包装
+        try {
+          LuckyExcel.transformExcelToLucky(blob, (exportJson, luckysheetfile) => {
+            try {
+              console.log('LuckyExcel解析结果:', exportJson)
+              
+              if (!exportJson) {
+                throw new Error('Excel文件解析失败：返回数据为空')
+              }
+              
+              if (!exportJson.sheets || !Array.isArray(exportJson.sheets) || exportJson.sheets.length === 0) {
+                throw new Error('Excel文件解析失败：未找到工作表')
+              }
+              
+              updateProgress(70, '正在初始化表格...')
+              
+              // 步骤4: 清理和修复数据，避免公式错误
+              updateProgress(60, '正在清理数据...')
+              const sheetsData = exportJson.sheets.map((sheet, index) => {
+                try {
+                  // 确保每个sheet都有必要的数据结构
+                  if (!sheet) {
+                    return null
+                  }
+                  
+                  // 如果sheet没有celldata，创建一个空的
+                  if (!sheet.celldata || !Array.isArray(sheet.celldata)) {
+                    sheet.celldata = []
+                  }
+                  
+                  // 清理calcChain中的null值（这是导致错误的主要原因）
+                  // 在只读模式下，我们可以直接移除calcChain，避免公式计算错误
+                  if (sheet.calcChain) {
+                    // 尝试清理calcChain
+                    if (Array.isArray(sheet.calcChain)) {
+                      // 深度清理：确保每个元素的所有字段都有效
+                      sheet.calcChain = sheet.calcChain.filter(item => {
+                        if (!item || typeof item !== 'object') {
+                          return false
+                        }
+                        // 检查必要字段是否存在且有效
+                        if (item.r === null || item.r === undefined || 
+                            item.c === null || item.c === undefined) {
+                          return false
+                        }
+                        // 如果公式字段为null或无效，移除该项
+                        if (item.f === null || item.f === undefined) {
+                          return false
+                        }
+                        // 确保公式字符串有效
+                        if (typeof item.f !== 'string' || item.f.trim() === '') {
+                          return false
+                        }
+                        return true
+                      })
+                    } else {
+                      // 如果不是数组，设置为空数组
+                      sheet.calcChain = []
+                    }
+                    
+                    // 如果清理后calcChain仍然很大且可能有问题，直接移除（只读模式不需要公式计算）
+                    if (sheet.calcChain.length > 1000) {
+                      console.warn('calcChain过大，在只读模式下移除以避免性能问题')
+                      sheet.calcChain = []
+                    }
+                  } else {
+                    sheet.calcChain = []
+                  }
+                  
+                  // 清理celldata中的null值和不合法数据
+                  if (Array.isArray(sheet.celldata)) {
+                    sheet.celldata = sheet.celldata.filter(cell => {
+                      if (!cell || typeof cell !== 'object') {
+                        return false
+                      }
+                      // 检查公式字段，如果为null则移除
+                      if (cell.f && cell.f === null) {
+                        delete cell.f
+                      }
+                      // 检查v字段，如果为null则设为空字符串
+                      if (cell.v === null || cell.v === undefined) {
+                        cell.v = ''
+                      }
+                      return true
+                    })
+                  }
+                  
+                  // 确保其他必要字段存在
+                  if (!sheet.name) {
+                    sheet.name = `Sheet${index + 1}`
+                  }
+                  if (!sheet.index) {
+                    sheet.index = index.toString()
+                  }
+                  if (!sheet.status) {
+                    sheet.status = 0
+                  }
+                  if (!sheet.order) {
+                    sheet.order = index
+                  }
+                  
+                  return sheet
+                } catch (sheetError) {
+                  console.warn(`处理工作表 ${index} 时出错:`, sheetError)
+                  return null
+                }
+              }).filter(sheet => sheet !== null)
+              
+              if (sheetsData.length === 0) {
+                throw new Error('Excel文件解析失败：所有工作表数据为空')
+              }
+              
+              console.log('清理后的工作表数据:', sheetsData)
+              
+              // 步骤5: 初始化luckysheet
+              setTimeout(() => {
+                try {
+                  updateProgress(85, '正在渲染表格...')
+                  
+                  // 使用try-catch包装luckysheet.create，捕获初始化错误
+                  try {
+                  // 在创建前，再次确保所有calcChain都被清理
+                  const finalSheetsData = sheetsData.map(sheet => {
+                    const cleanSheet = { ...sheet }
+                    // 完全移除calcChain，只读模式不需要公式计算
+                    delete cleanSheet.calcChain
+                    // 或者设置为空数组
+                    cleanSheet.calcChain = []
+                    return cleanSheet
+                  })
+                  
+                  luckysheet.create({
+                    container: 'luckysheet',
+                    data: finalSheetsData,
+                    title: file_name || 'Excel文件',
+                    userInfo: false,
+                    myFolderUrl: '',
+                    lang: 'zh',
+                    showtoolbar: true,
+                    showinfobar: false,
+                    showsheetbar: true,
+                    allowEdit: false, // 只读模式
+                    enableAddRow: false,
+                    enableAddCol: false,
+                    allowCopy: true,
+                    allowDelete: false,
+                    allowSheetEdit: false
+                  })
+                    
+                    updateProgress(100, '加载完成！')
+                    setTimeout(() => {
+                      loadingEl.style.display = 'none'
+                      luckysheetEl.style.display = 'block'
+                    }, 300)
+                  } catch (createError) {
+                    console.error('Luckysheet.create 失败:', createError)
+                    // 尝试使用更简单的配置重新初始化
+                    console.log('尝试使用简化配置重新初始化...')
+                    try {
+                      // 移除可能有问题的数据，只保留基本结构
+                      const simplifiedSheets = sheetsData.map(sheet => {
+                        const simplified = {
+                          name: sheet.name || 'Sheet1',
+                          index: sheet.index || '0',
+                          status: sheet.status || 0,
+                          order: sheet.order || 0,
+                          celldata: (sheet.celldata || []).map(cell => {
+                            // 只保留基本字段，移除公式
+                            const simpleCell = {
+                              r: cell.r,
+                              c: cell.c,
+                              v: cell.v || ''
+                            }
+                            // 如果有m（显示值），也保留
+                            if (cell.m !== undefined) {
+                              simpleCell.m = cell.m
+                            }
+                            return simpleCell
+                          }),
+                          calcChain: [] // 明确设置为空数组
+                        }
+                        return simplified
+                      })
+                      
+                      luckysheet.create({
+                        container: 'luckysheet',
+                        data: simplifiedSheets,
+                        title: file_name || 'Excel文件',
+                        userInfo: false,
+                        lang: 'zh',
+                        showtoolbar: true,
+                        showinfobar: false,
+                        showsheetbar: true,
+                        allowEdit: false
+                      })
+                      
+                      updateProgress(100, '加载完成！')
+                      setTimeout(() => {
+                        loadingEl.style.display = 'none'
+                        luckysheetEl.style.display = 'block'
+                      }, 300)
+                    } catch (retryError) {
+                      console.error('简化配置初始化也失败:', retryError)
+                      throw new Error('无法初始化表格：' + (retryError.message || retryError))
+                    }
+                  }
+                } catch (initError) {
+                  console.error('初始化Luckysheet失败:', initError)
+                  throw new Error('初始化表格失败：' + (initError.message || initError))
+                }
+              }, 100)
+            } catch (parseError) {
+              console.error('解析Excel数据失败:', parseError)
+              throw parseError
+            }
+          }, (error) => {
+            console.error('LuckyExcel转换失败:', error)
+            throw new Error('Excel文件解析失败：' + (error.message || error.toString() || '未知错误'))
+          })
+        } catch (transformError) {
+          console.error('调用LuckyExcel失败:', transformError)
+          throw new Error('无法解析Excel文件：' + (transformError.message || transformError.toString() || '未知错误'))
+        }
+        
+      } catch (error) {
+        console.error('加载Excel文件失败:', error)
+        showError(error.message || '加载文件失败，请重试')
+      }
+    }
+    
+    function showError(message) {
+      const loadingEl = document.getElementById('loading')
+      const errorEl = document.getElementById('error')
+      const errorMessageEl = document.getElementById('error-message')
+      
+      loadingEl.style.display = 'none'
+      errorEl.style.display = 'flex'
+      errorMessageEl.textContent = message
+    }
+    
+    // 页面加载完成后自动加载文件
+    window.addEventListener('DOMContentLoaded', loadFile)
+  </script>
+</body>
+</html>
+

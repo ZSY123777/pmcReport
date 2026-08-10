@@ -1,0 +1,22 @@
+---
+description: poi-service 部署时机——会话内只测/编译，会话结束再重启 8081
+globs: poi-service/**/*
+alwaysApply: false
+---
+
+# poi-service 本地部署
+
+## 时机
+
+- **会话中**：改代码 + `mvn test` / `mvn package -DskipTests` 验证；**不停服、不启动 java、不监听 8081**
+- **会话结束**：若本次改过 `poi-service/**`，执行一次部署脚本（用户说「先别部署」则跳过）
+
+## 会话结束部署命令
+
+```powershell
+powershell -ExecutionPolicy Bypass -File D:\report\.cursor\skills\poi-service-local-deploy\scripts\redeploy.ps1
+```
+
+详见 Skill `poi-service-local-deploy`。部署后只查一次 8081 是否在监听，**不要**在会话里持续轮询。
+
+用户当场说「部署/重启」时可立即跑脚本；仍禁止长期监听端口。

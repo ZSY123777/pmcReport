@@ -1,0 +1,79 @@
+package com.poi.modelprodsales;
+
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayInputStream;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ModelProdSalesPercentSupportTest {
+
+    @Test
+    void parseToFractionHandlesPercentAndDecimal() {
+        assertEquals(0.8, ModelProdSalesPercentSupport.parseToFraction("80%"), 1e-9);
+        assertEquals(0.8, ModelProdSalesPercentSupport.parseToFraction("0.8"), 1e-9);
+        assertEquals(0.8, ModelProdSalesPercentSupport.parseToFraction("80"), 1e-9);
+        assertEquals("80%", ModelProdSalesPercentSupport.formatAsPercent(0.8));
+    }
+
+    @Test
+    void rollAndRewriteKeepsPercentDisplay() throws Exception {
+        YearMonth ym = YearMonth.of(2026, 7);
+        ModelProdSalesPersonalDateTemplateSupport.DateCols cols =
+                ModelProdSalesPersonalDateTemplateSupport.DateCols.of(ym);
+        int bizCol = -1;
+        String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
+        for (int i = 0; i < fixed.length; i++) {
+            if ("业务分类".equals(fixed[i])) {
+                bizCol = i;
+                break;
+            }
+        }
+        List<String[]> rows = new ArrayList<>();
+        for (String biz : ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES) {
+            String[] row = new String[cols.totalCols];
+            for (int c = 0; c < cols.fixedCount; c++) {
+                row[c] = c == bizCol ? biz : ("V" + c);
+            }
+            if (biz.contains("良率")) {
+                for (int c = cols.weekStart; c < cols.monthStart; c++) {
+                    row[c] = "80%";
+                }
+            }
+            rows.add(row);
+        }
+        byte[] bytes = ModelProdSalesPersonalDateTemplateSupport.buildStyledFromDataRows(ym, rows);
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            Sheet sheet = wb.getSheetAt(0);
+            int headerRow0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+            int opticsRow = -1;
+            for (int r = headerRow0 + 1; r <= sheet.getLastRowNum(); r++) {
+                Row row = sheet.getRow(r);
+                if (row == null || row.getCell(bizCol) == null) {
+                    continue;
+                }
+                if (row.getCell(bizCol).getStringCellValue().contains("Optics")
+                        && row.getCell(bizCol).getStringCellValue().contains("良率")) {
+                    opticsRow = r;
+                    break;
+                }
+            }
+            assertTrue(opticsRow >= 0);
+            Cell cell = sheet.getRow(opticsRow).getCell(cols.weekStart);
+            assertEquals(0.8, cell.getNumericCellValue(), 1e-9);
+            CellStyle style = cell.getCellStyle();
+            assertTrue(style.getDataFormatString().contains("%"));
+            String shown = com.poi.modelprodsales.integrate.ModelProdSalesCellReader.read(cell, wb);
+            assertTrue(shown.contains("80"), "应显示百分比，实际=" + shown);
+        }
+    }
+}

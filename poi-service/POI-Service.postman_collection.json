@@ -1,0 +1,184 @@
+{
+	"info": {
+		"_postman_id": "poi-service-api",
+		"name": "POI Service API",
+		"description": "POI服务接口测试集合",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "测试接口",
+			"item": [
+				{
+					"name": "健康检查",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "http://localhost:8080/api/test/health",
+							"protocol": "http",
+							"host": [
+								"localhost"
+							],
+							"port": "8080",
+							"path": [
+								"api",
+								"test",
+								"health"
+							]
+						},
+						"description": "检查服务是否正常运行"
+					},
+					"response": []
+				},
+				{
+					"name": "服务信息",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "http://localhost:8080/api/test/info",
+							"protocol": "http",
+							"host": [
+								"localhost"
+							],
+							"port": "8080",
+							"path": [
+								"api",
+								"test",
+								"info"
+							]
+						},
+						"description": "获取服务基本信息"
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Excel接口",
+			"item": [
+				{
+					"name": "上传Excel文件",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "file",
+									"type": "file",
+									"src": [],
+									"description": "选择要上传的Excel文件"
+								}
+							]
+						},
+						"url": {
+							"raw": "http://localhost:8080/api/excel/upload",
+							"protocol": "http",
+							"host": [
+								"localhost"
+							],
+							"port": "8080",
+							"path": [
+								"api",
+								"excel",
+								"upload"
+							]
+						},
+						"description": "上传并读取Excel文件内容"
+					},
+					"response": []
+				},
+				{
+					"name": "导入Excel到数据库",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "file",
+									"type": "file",
+									"src": [],
+									"description": "选择要导入的Excel文件"
+								}
+							]
+						},
+						"url": {
+							"raw": "http://localhost:8080/api/excel/import",
+							"protocol": "http",
+							"host": [
+								"localhost"
+							],
+							"port": "8080",
+							"path": [
+								"api",
+								"excel",
+								"import"
+							]
+						},
+						"description": "导入Excel数据到数据库"
+					},
+					"response": []
+				},
+				{
+					"name": "导出Excel文件",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "[\n  {\n    \"姓名\": \"张三\",\n    \"年龄\": 25,\n    \"邮箱\": \"zhangsan@example.com\",\n    \"电话\": \"13800138001\"\n  },\n  {\n    \"姓名\": \"李四\",\n    \"年龄\": 28,\n    \"邮箱\": \"lisi@example.com\",\n    \"电话\": \"13800138002\"\n  },\n  {\n    \"姓名\": \"王五\",\n    \"年龄\": 30,\n    \"邮箱\": \"wangwu@example.com\",\n    \"电话\": \"13800138003\"\n  }\n]"
+						},
+						"url": {
+							"raw": "http://localhost:8080/api/excel/export",
+							"protocol": "http",
+							"host": [
+								"localhost"
+							],
+							"port": "8080",
+							"path": [
+								"api",
+								"excel",
+								"export"
+							]
+						},
+						"description": "导出数据为Excel文件"
+					},
+					"response": []
+				},
+				{
+					"name": "下载Excel模板",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "http://localhost:8080/api/excel/template",
+							"protocol": "http",
+							"host": [
+								"localhost"
+							],
+							"port": "8080",
+							"path": [
+								"api",
+								"excel",
+								"template"
+							]
+						},
+						"description": "下载Excel导入模板"
+					},
+					"response": []
+				}
+			]
+		}
+	]
+}
+

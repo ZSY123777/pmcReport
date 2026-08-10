@@ -1,0 +1,142 @@
+package com.poi.service;
+
+import com.poi.entity.OutThFileRecord;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.util.List;
+import java.util.Map;
+
+public interface OutThService {
+    Map<String, Object> listByMonthRange(String startMonth, String endMonth, String tabName, String scope, String username);
+
+    /** 有台账数据的月份（YYYY-MM），用于月份选择器标色 */
+    List<String> listAvailableMonths();
+
+    /**
+     * 全量状态统计（不受月份查询范围限制）。
+     * detail：列表全库各状态计数；todoMarked：已标记待办条数。
+     */
+    Map<String, Object> statusStats(String username);
+
+    Map<String, Object> saveRemark(String tabName, String startMonth, String endMonth, String remark);
+    Map<String, Object> saveFillData(String tabName, String startMonth, String endMonth, java.util.List<Map<String, Object>> rows, String username);
+    byte[] exportCsv(String tabName, java.util.List<Map<String, Object>> detailList, java.util.List<Map<String, Object>> todoList);
+
+    /** 导出：表单 / 物料列表 / 暂时无法出口 / 报关资料（xlsx 多 sheet，sheets 为空则全部） */
+    byte[] exportAllXlsx(String startMonth, String endMonth, String username, java.util.List<String> sheets) throws Exception;
+
+    /** 按月份范围删除当前页签表数据（detail / todo）；todo 仅本页管理员 */
+    int deleteByMonthRange(String tabName, String startMonth, String endMonth, String username);
+
+    Map<String, Object> createDetail(Map<String, Object> row, String fallbackMonth, String username);
+    Map<String, Object> updateDetail(Long id, Map<String, Object> row, String fallbackMonth, String username);
+    boolean deleteDetailById(Long id, String username);
+
+    Map<String, Object> createTodo(Map<String, Object> row, String fallbackMonth, String username);
+    Map<String, Object> updateTodo(Long id, Map<String, Object> row, String fallbackMonth, String username);
+    boolean deleteTodoById(Long id, String username);
+
+    /**
+     * 管理员变更状态（独立流程），并写入变更记录。
+     * detail：本页管理员 或 超级管理员；todo：仅本页管理员。
+     * @throws IllegalArgumentException 参数或权限不合法时，message 为对用户友好的中文说明
+     */
+    Map<String, Object> changeStatus(String tabName, Long recordId, String toStatus, String reason, String arriveThailandDate, String username);
+
+    /** 批量变更状态（同一目标状态与原因） */
+    Map<String, Object> changeStatusBatch(String tabName, List<Long> recordIds, String toStatus, String reason, String username);
+
+    /** 列表勾选 → 放入待办（仅本页管理员；已存在来源则跳过） */
+    Map<String, Object> pushDetailsToTodo(List<Long> detailIds, String username);
+
+    List<Map<String, Object>> listStatusChangeLogs(String tabName, Long recordId);
+
+    /**
+     * 当前用户对本页的角色：
+     * isSuperAdmin（超级管理员，可管理授权）、
+     * isPageAdmin（本页管理员，可看待办）、
+     * canManage（可变更外发单详细状态）、
+     * canAccessTodo（本页管理员 或 超级管理员可看/操作待办）。
+     * 注意：文件库目录管理员（目录创建者/ACL）与以上均无关。
+     */
+    Map<String, Object> getPageAdminMe(String username);
+
+    /** 列出本页管理员（仅超级管理员可查） */
+    List<Map<String, Object>> listPageAdmins(String actorUsername);
+
+    /** 授权用户本页角色（仅超级管理员） */
+    Map<String, Object> addPageAdmin(String actorUsername, String targetUsername, String roleCode);
+
+    /** 取消本页管理授权（仅超级管理员） */
+    void removePageAdmin(String actorUsername, String targetUsername);
+
+    List<Map<String, Object>> listBlockedModels(String username);
+
+    Map<String, Object> createBlockedModel(String model, String remark, String username);
+
+    /** 批量新增料号；已存在的跳过；remark 统一写入本次新增行 */
+    Map<String, Object> createBlockedModelsBatch(List<String> models, String remark, String username);
+
+    Map<String, Object> updateBlockedModel(Long id, String model, String remark, String username);
+
+    boolean deleteBlockedModel(Long id, String username);
+
+    List<Map<String, Object>> listCustomsModels(String username);
+
+    Map<String, Object> createCustomsModel(String model, String productName, String username);
+
+    Map<String, Object> createCustomsModelsBatch(List<Map<String, Object>> rows, String username);
+
+    Map<String, Object> updateCustomsModel(Long id, String model, String productName, String username);
+
+    boolean deleteCustomsModel(Long id, String username);
+
+    /** 文件记录列表（仅本页管理员或超管）；不含文件二进制 */
+    List<Map<String, Object>> listFileRecords(String username);
+
+    /** 上传源文件（原样入库，不做改动） */
+    Map<String, Object> uploadFileRecord(MultipartFile file, String remark, String username);
+
+    /** 取源文件原样（含二进制） */
+    OutThFileRecord getFileRecordForDownload(Long id, String username);
+
+    boolean deleteFileRecord(Long id, String username);
+
+    // ===== 单据头/明细（整单流程） =====
+    Map<String, Object> listForms(String startMonth, String endMonth, String scope, String username);
+
+    Map<String, Object> getForm(Long id);
+
+    Map<String, Object> createForm(Map<String, Object> payload, String fallbackMonth, String username);
+
+    Map<String, Object> createFormFromDetails(List<Long> detailIds, Map<String, Object> header, String fallbackMonth, String username);
+
+    Map<String, Object> updateForm(Long id, Map<String, Object> payload, String fallbackMonth, String username);
+
+    /** @param deleteMaterials true 时同时删除关联物料列表行；默认 false 仅解绑 */
+    boolean deleteForm(Long id, String username, boolean deleteMaterials);
+
+    Map<String, Object> changeFormStatus(Long formId, String toStatus, String reason, String arriveThailandDate, String username);
+
+    Map<String, Object> changeFormStatusBatch(List<Long> formIds, String toStatus, String reason, String username);
+
+    Map<String, Object> splitForm(Long formId, List<Long> lineIds, String reason, String mode, String username);
+
+    Map<String, Object> mergeForms(List<Long> formIds, String reason, String username);
+
+    Map<String, Object> listLedgerReadonly(String startMonth, String endMonth, String scope, String username);
+
+    Map<String, Object> saveExtendedEntries(List<Map<String, Object>> rows, String username);
+
+    List<Map<String, Object>> listExtendedEntryHistory(String keyword, Integer limit);
+
+    Map<String, Object> pushFormsToTodo(List<Long> formIds, String username);
+
+    Map<String, Object> removeFormsFromTodo(List<Long> formIds, String username);
+
+    List<Map<String, Object>> listFormStatusLogs(Long formId);
+
+    List<Map<String, Object>> listFormOpLogs(Long formId);
+
+    Map<String, Object> listFormNoTrace(Long formId);
+}

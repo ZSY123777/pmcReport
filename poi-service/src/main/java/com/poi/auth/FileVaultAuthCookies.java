@@ -1,0 +1,91 @@
+package com.poi.auth;
+
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseCookie;
+import org.springframework.util.StringUtils;
+
+import javax.servlet.http.Cookie;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import java.util.Locale;
+
+/**
+ * 文件库登录 token 走 HttpOnly Cookie，前端 JS 无法读取，降低 XSS 窃取风险。
+ */
+public final class FileVaultAuthCookies {
+
+    public static final String COOKIE_NAME = "fv_auth_token";
+    /** 与 server.servlet.context-path 一致 */
+    public static final String COOKIE_PATH = "/poi-api";
+    private static final int MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
+
+    private FileVaultAuthCookies() {
+    }
+
+    /**
+     * Secure 标志必须跟实际访问协议一致：
+     * HTTP 下发 Secure Cookie 会被浏览器直接丢弃，表现为「登录成功但弹窗还在 / 立刻掉登录」。
+     * HTTPS（含反向代理 X-Forwarded-Proto）才加 Secure。
+     */
+    public static boolean resolveSecure(HttpServletRequest request) {
+        if (request == null) {
+            return false;
+        }
+        if (request.isSecure()) {
+            return true;
+        }
+        String proto = request.getHeader("X-Forwarded-Proto");
+        if (StringUtils.hasText(proto)) {
+            String first = proto.split(",")[0].trim().toLowerCase(Locale.ROOT);
+            if (first.startsWith("https")) {
+                return true;
+            }
+        }
+        String fwdSsl = request.getHeader("X-Forwarded-Ssl");
+        return StringUtils.hasText(fwdSsl) && "on".equalsIgnoreCase(fwdSsl.trim());
+    }
+
+    public static void setToken(HttpServletResponse response, String token, boolean secure) {
+        if (response == null || token == null || token.isBlank()) {
+            return;
+        }
+        ResponseCookie cookie = ResponseCookie.from(COOKIE_NAME, token.trim())
+                .httpOnly(true)
+                .secure(secure)
+                .path(COOKIE_PATH)
+                .sameSite("Lax")
+                .maxAge(MAX_AGE_SECONDS)
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+    }
+
+    public static void clearToken(HttpServletResponse response, boolean secure) {
+        if (response == null) {
+            return;
+        }
+        ResponseCookie cookie = ResponseCookie.from(COOKIE_NAME, "")
+                .httpOnly(true)
+                .secure(secure)
+                .path(COOKIE_PATH)
+                .sameSite("Lax")
+                .maxAge(0)
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+    }
+
+
+    public static String readToken(HttpServletRequest request) {
+        if (request == null || request.getCookies() == null) {
+            return null;
+        }
+        for (Cookie cookie : request.getCookies()) {
+            if (COOKIE_NAME.equals(cookie.getName())) {
+                String v = cookie.getValue();
+                if (v != null && !v.isBlank()) {
+                    return v.trim();
+                }
+            }
+        }
+        return null;
+    }
+}

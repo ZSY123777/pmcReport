@@ -1,0 +1,611 @@
+package com.poi.modelprodsales;
+
+import com.poi.common.Result;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import java.io.OutputStream;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 机种产销数据表 — 根据各源 Sheet 生成汇总 Sheet（公式版 / 数据版）
+ */
+@Slf4j
+@RestController
+@RequestMapping("/model-prod-sales")
+public class ModelProdSalesController {
+
+    private static final int DOWNLOAD_CHUNK_SIZE = 64 * 1024;
+
+    @Autowired
+    private ModelProdSalesService modelProdSalesService;
+
+    private static String username(HttpServletRequest request) {
+        Object u = request == null ? null : request.getAttribute("fileVaultUsername");
+        return u == null ? "" : String.valueOf(u);
+    }
+
+    /**
+     * POST /poi-api/model-prod-sales/integrate-formula
+     */
+    @PostMapping("/integrate-formula")
+    public Result<Map<String, Object>> integrateFormula(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "years", required = false) String years) {
+        log.info("[机种产销] 收到公式版集成请求 file={} size={} years={}",
+                file.getOriginalFilename(), file.getSize(), years);
+        try {
+            Map<String, Object> meta = modelProdSalesService.integrateFormulaAndSave(file, years);
+            return Result.success("公式版生成完成", meta);
+        } catch (Exception e) {
+            log.error("机种产销(公式版)失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /**
+     * POST /poi-api/model-prod-sales/integrate-data
+     */
+    @PostMapping("/integrate-data")
+    public Result<Map<String, Object>> integrateData(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "years", required = false) String years) {
+        log.info("[机种产销] 收到数据版集成请求 file={} size={} years={}",
+                file.getOriginalFilename(), file.getSize(), years);
+        try {
+            Map<String, Object> meta = modelProdSalesService.integrateDataAndSave(file, years);
+            return Result.success("数据版生成完成", meta);
+        } catch (Exception e) {
+            log.error("机种产销(数据版)失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /**
+     * POST /poi-api/model-prod-sales/generate-template
+     * 无需上传文件，仅生成表头结构（可选含一行样例块）。
+     */
+    @PostMapping("/generate-template")
+    public Result<Map<String, Object>> generateTemplate(
+            @RequestParam(value = "mode", defaultValue = "formula") String mode,
+            @RequestParam(value = "years", required = false) String years,
+            @RequestParam(value = "sample_block", defaultValue = "true") boolean sampleBlock) {
+        try {
+            boolean formulaMode = !"data".equalsIgnoreCase(mode);
+            Map<String, Object> meta = modelProdSalesService.generateTemplateAndSave(
+                    formulaMode, years, sampleBlock);
+            return Result.success("表头模板生成完成", meta);
+        } catch (Exception e) {
+            log.error("机种产销表头模板失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /**
+     * DELETE /poi-api/model-prod-sales/history
+     */
+    @DeleteMapping("/history")
+    public Result<Map<String, Object>> clearHistory() {
+        try {
+            Map<String, Object> meta = modelProdSalesService.clearIntegrateHistory();
+            int total = meta.get("deleted_total") instanceof Number
+                    ? ((Number) meta.get("deleted_total")).intValue() : 0;
+            return Result.success("已清空 " + total + " 条历史记录", meta);
+        } catch (Exception e) {
+            log.error("清空机种产销历史失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/history")
+    public Result<List<Map<String, Object>>> listHistory() {
+        try {
+            return Result.success("查询成功", modelProdSalesService.listIntegrateHistory());
+        } catch (Exception e) {
+            log.error("查询机种产销导出历史失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/public/upload")
+    public Result<Map<String, Object>> uploadPublicWorkbook(@RequestParam("file") MultipartFile file,
+                                                            @RequestParam("sheetName") String sheetName,
+                                                            HttpServletRequest request) {
+        try {
+            Map<String, Object> meta = modelProdSalesService.uploadPublicWorkbook(
+                    file, sheetName, username(request));
+            return Result.success("公共坑位上传成功", meta);
+        } catch (Exception e) {
+            log.error("上传机种产销公共坑位失败 sheet={}", sheetName, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/master/upload")
+    public Result<Map<String, Object>> uploadMasterWorkbook(@RequestParam("file") MultipartFile file,
+                                                            HttpServletRequest request) {
+        try {
+            Map<String, Object> meta = modelProdSalesService.uploadMasterWorkbook(file, username(request));
+            return Result.success("主数据模板上传成功", meta);
+        } catch (Exception e) {
+            log.error("上传机种产销主数据模板失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/mine/upload")
+    public Result<Map<String, Object>> uploadPersonalWorkbook(@RequestParam("file") MultipartFile file,
+                                                              @RequestParam("period") String period,
+                                                              @RequestParam(value = "acceptHeaderMismatch",
+                                                                      defaultValue = "false") boolean acceptHeaderMismatch,
+                                                              @RequestParam(value = "overwriteFileId",
+                                                                      required = false) Integer overwriteFileId,
+                                                              HttpServletRequest request) {
+        try {
+            Map<String, Object> meta = modelProdSalesService.uploadPersonalWorkbook(
+                    file, username(request), period, acceptHeaderMismatch, overwriteFileId);
+            if (Boolean.TRUE.equals(meta.get("need_header_confirm"))) {
+                return Result.success(String.valueOf(meta.get("message")), meta);
+            }
+            String msg = meta.get("message") == null ? "产销数据上传完成" : String.valueOf(meta.get("message"));
+            return Result.success(msg, meta);
+        } catch (Exception e) {
+            log.error("上传机种产销个人产销数据失败 period={} overwriteFileId={}", period, overwriteFileId, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/mine/integrate-period")
+    public Result<Map<String, Object>> integratePersonalPeriod(
+            @RequestParam("period") String period,
+            @RequestParam(value = "acceptStandardHeader", defaultValue = "false") boolean acceptStandardHeader,
+            @RequestParam(value = "fileIds", required = false) List<Integer> fileIds,
+            HttpServletRequest request) {
+        try {
+            Map<String, Object> meta = modelProdSalesService.integratePersonalPeriod(
+                    period, username(request), acceptStandardHeader, fileIds);
+            if (Boolean.TRUE.equals(meta.get("need_header_confirm"))) {
+                return Result.success(String.valueOf(meta.get("message")), meta);
+            }
+            String msg = meta.get("message") == null ? "月集成完成" : String.valueOf(meta.get("message"));
+            return Result.success(msg, meta);
+        } catch (Exception e) {
+            log.error("机种产销月集成失败 period={}", period, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/mine/roll-next-month")
+    public void downloadPersonalNextMonth(@RequestParam("fileId") Integer fileId,
+                                          HttpServletRequest request,
+                                          HttpServletResponse response) {
+        try {
+            ModelProdSalesService.ExcelFileWithAccess file =
+                    modelProdSalesService.buildPersonalNextMonthWorkbook(fileId, username(request));
+            writeBinaryDownload(response, file);
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            log.error("机种产销滚动生成下月失败 fileId={}", fileId, e);
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    e.getMessage() == null ? "生成下月失败" : e.getMessage());
+        }
+    }
+
+    /** 生成产销表（公式/数据）与手改 Excel：滚动下月仅下载 */
+    @PostMapping("/export/roll-next-month")
+    public void downloadFinalNextMonth(@RequestParam("fileId") Integer fileId,
+                                       HttpServletRequest request,
+                                       HttpServletResponse response) {
+        try {
+            ModelProdSalesService.ExcelFileWithAccess file =
+                    modelProdSalesService.buildFinalNextMonthWorkbook(fileId, username(request));
+            writeBinaryDownload(response, file);
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            log.error("机种产销表滚动生成下月失败 fileId={}", fileId, e);
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    e.getMessage() == null ? "生成下月失败" : e.getMessage());
+        }
+    }
+
+    @GetMapping("/public/latest")
+    public Result<List<Map<String, Object>>> listPublicSheets() {
+        try {
+            return Result.success("查询成功", modelProdSalesService.listPublicSheets());
+        } catch (Exception e) {
+            log.error("查询机种产销公共 Sheet 失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/public/template")
+    public void downloadPublicSlotTemplate(@RequestParam("sheetName") String sheetName,
+                                           HttpServletResponse response) {
+        try {
+            ModelProdSalesService.ExcelFileWithAccess file =
+                    modelProdSalesService.buildPublicSlotTemplate(sheetName);
+            byte[] fileData = file.getFileData();
+            if (fileData == null || fileData.length == 0) {
+                writeDownloadError(response, HttpServletResponse.SC_NOT_FOUND, "模板内容为空");
+                return;
+            }
+            response.setContentType(file.getContentType());
+            response.setContentLength(fileData.length);
+            response.setHeader("Content-Disposition", buildAttachmentDisposition(file.getFileName()));
+            OutputStream out = response.getOutputStream();
+            for (int offset = 0; offset < fileData.length; offset += DOWNLOAD_CHUNK_SIZE) {
+                int len = Math.min(DOWNLOAD_CHUNK_SIZE, fileData.length - offset);
+                out.write(fileData, offset, len);
+            }
+            out.flush();
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            log.error("下载公共坑位模板失败 sheet={}", sheetName, e);
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    "下载模板失败: " + e.getMessage());
+        }
+    }
+
+    @GetMapping("/master/template")
+    public void downloadMasterTemplate(HttpServletResponse response) {
+        try {
+            ModelProdSalesService.ExcelFileWithAccess file = modelProdSalesService.buildMasterTemplate();
+            writeBinaryDownload(response, file);
+        } catch (Exception e) {
+            log.error("下载主数据模板失败", e);
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    "下载模板失败: " + e.getMessage());
+        }
+    }
+
+    @GetMapping("/master/date-template")
+    public void downloadMasterDateTemplate(@RequestParam(value = "years", required = false) String years,
+                                           @RequestParam(value = "fileId", required = false) Integer fileId,
+                                           @RequestParam(value = "period", required = false) String period,
+                                           @RequestParam(value = "headerOnly", defaultValue = "false") boolean headerOnly,
+                                           @RequestParam(value = "aggregateAll", defaultValue = "false") boolean aggregateAll,
+                                           HttpServletRequest request,
+                                           HttpServletResponse response) {
+        try {
+            ModelProdSalesService.ExcelFileWithAccess file =
+                    modelProdSalesService.buildMasterDateTemplate(
+                            username(request), years, fileId, period, headerOnly, aggregateAll);
+            writeBinaryDownload(response, file);
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            log.error("下载产销数据模板失败", e);
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    "下载产销数据模板失败: " + e.getMessage());
+        }
+    }
+
+    @GetMapping("/master/list")
+    public Result<List<Map<String, Object>>> listMasterFiles(HttpServletRequest request) {
+        try {
+            return Result.success("查询成功", modelProdSalesService.listMasterFiles(username(request)));
+        } catch (Exception e) {
+            log.error("查询机种产销主数据列表失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/master/latest")
+    public Result<Map<String, Object>> getLatestMasterWorkbook(HttpServletRequest request) {
+        try {
+            return Result.success("查询成功",
+                    modelProdSalesService.getLatestMasterWorkbookMeta(username(request)));
+        } catch (Exception e) {
+            log.error("查询机种产销主数据失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/mine/list")
+    public Result<List<Map<String, Object>>> listPersonalFiles(
+            @RequestParam(value = "period", required = false) String period,
+            HttpServletRequest request) {
+        try {
+            return Result.success("查询成功",
+                    modelProdSalesService.listPersonalFiles(username(request), period));
+        } catch (Exception e) {
+            log.error("查询机种产销个人产销数据列表失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/mine/overwrite-history")
+    public Result<List<Map<String, Object>>> listPersonalOverwriteHistory(
+            @RequestParam("fileId") Integer fileId,
+            HttpServletRequest request) {
+        try {
+            return Result.success("查询成功",
+                    modelProdSalesService.listPersonalOverwriteHistory(fileId, username(request)));
+        } catch (Exception e) {
+            log.error("查询机种产销个人覆盖历史失败 fileId={}", fileId, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/mine/period-overview")
+    public Result<List<Map<String, Object>>> listPersonalFilesByPeriod(
+            @RequestParam("period") String period) {
+        try {
+            return Result.success("查询成功", modelProdSalesService.listPersonalFilesByPeriod(period));
+        } catch (Exception e) {
+            log.error("查询机种产销月版本收集进度失败 period={}", period, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /**
+     * 四步轻量修订指纹：前端 10 秒轮询比对，仅刷新有变化的步骤。
+     * query: period=yyyy-MM（个人上传步骤按目标月）
+     */
+    @GetMapping("/page-revision")
+    public Result<Map<String, Object>> pageRevision(
+            @RequestParam(value = "period", required = false) String period,
+            HttpServletRequest request) {
+        try {
+            return Result.success(modelProdSalesService.pageRevision(period, username(request)));
+        } catch (Exception e) {
+            log.error("查询机种产销页面修订指纹失败 period={}", period, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/mine/bundles")
+    public Result<List<Map<String, Object>>> listPersonalBundles() {
+        try {
+            return Result.success("查询成功", modelProdSalesService.listPersonalBundles());
+        } catch (Exception e) {
+            log.error("查询机种产销月集成列表失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/mine/latest")
+    public Result<Map<String, Object>> getLatestPersonalWorkbook(HttpServletRequest request) {
+        try {
+            return Result.success("查询成功",
+                    modelProdSalesService.getLatestPersonalWorkbookMeta(username(request)));
+        } catch (Exception e) {
+            log.error("查询机种产销个人产销数据失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/export-final")
+    public Result<Map<String, Object>> exportFinalReport(
+            @RequestParam(value = "mode", defaultValue = "formula") String mode,
+            @RequestParam("bundleFileId") Integer bundleFileId,
+            HttpServletRequest request) {
+        try {
+            Map<String, Object> meta = modelProdSalesService.exportFinalReportAndSave(
+                    mode, bundleFileId, username(request));
+            return Result.success("最终报表导出完成", meta);
+        } catch (Exception e) {
+            log.error("机种产销最终报表导出失败 bundleFileId={}", bundleFileId, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 生成产销表占用状态（供前端提示「谁在生成」）。 */
+    @GetMapping("/export-final/status")
+    public Result<Map<String, Object>> exportFinalStatus() {
+        return Result.success(ModelProdSalesFinalGenerateGuard.snapshot());
+    }
+
+    @GetMapping("/rollup-sources")
+    public Result<List<Map<String, Object>>> listRollupSources(@RequestParam("period") String period) {
+        try {
+            return Result.success("查询成功", modelProdSalesService.listRollupSources(period));
+        } catch (Exception e) {
+            log.error("查询产销汇总可选源失败 period={}", period, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/confirm-candidates")
+    public Result<List<Map<String, Object>>> listConfirmCandidates(
+            @RequestParam("period") String period, HttpServletRequest request) {
+        try {
+            return Result.success("查询成功",
+                    modelProdSalesService.listConfirmCandidates(period, username(request)));
+        } catch (Exception e) {
+            log.error("查询可确认产销表失败 period={}", period, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/confirmed-me")
+    public Result<Map<String, Object>> getMyConfirmed(
+            @RequestParam("period") String period, HttpServletRequest request) {
+        try {
+            return Result.success("查询成功",
+                    modelProdSalesService.getMyConfirmed(period, username(request)));
+        } catch (Exception e) {
+            log.error("查询本人确认状态失败 period={}", period, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/confirm")
+    public Result<Map<String, Object>> confirmProdSales(
+            @RequestParam("fileId") Integer fileId, HttpServletRequest request) {
+        try {
+            Map<String, Object> meta = modelProdSalesService.confirmProdSales(fileId, username(request));
+            return Result.success("确认成功", meta);
+        } catch (Exception e) {
+            log.error("确认产销表失败 fileId={}", fileId, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/unconfirm")
+    public Result<Map<String, Object>> unconfirmProdSales(
+            @RequestParam("period") String period, HttpServletRequest request) {
+        try {
+            Map<String, Object> meta = modelProdSalesService.unconfirmProdSales(period, username(request));
+            return Result.success(String.valueOf(meta.get("message")), meta);
+        } catch (Exception e) {
+            log.error("取消确认失败 period={}", period, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/upload-rollup-source")
+    public Result<Map<String, Object>> uploadRollupSource(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam("period") String period,
+            HttpServletRequest request) {
+        try {
+            Map<String, Object> meta = modelProdSalesService.uploadRollupEditedWorkbook(
+                    file, username(request), period);
+            return Result.success("手改产销表上传成功", meta);
+        } catch (Exception e) {
+            log.error("上传手改产销表失败 period={}", period, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/rollup")
+    public Result<Map<String, Object>> rollupProdSales(
+            @RequestParam("period") String period,
+            @RequestParam("fileIds") List<Integer> fileIds,
+            @RequestParam(value = "mode", required = false, defaultValue = "formula") String mode,
+            HttpServletRequest request) {
+        try {
+            Map<String, Object> meta = modelProdSalesService.rollupProdSalesAndSave(
+                    period, fileIds, username(request), mode);
+            String label = meta != null && meta.get("mode_label") != null
+                    ? String.valueOf(meta.get("mode_label")) : "产销汇总";
+            return Result.success(label + "完成", meta);
+        } catch (Exception e) {
+            log.error("产销汇总失败 period={} fileIds={} mode={}", period, fileIds, mode, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/rollup-history")
+    public Result<List<Map<String, Object>>> listRollupHistory(
+            @RequestParam(value = "period", required = false) String period) {
+        try {
+            return Result.success("查询成功", modelProdSalesService.listRollupHistory(period));
+        } catch (Exception e) {
+            log.error("查询产销汇总历史失败 period={}", period, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @DeleteMapping("/file/{fileId}")
+    public Result<Map<String, Object>> deleteUploadedFile(@PathVariable("fileId") Integer fileId,
+                                                          HttpServletRequest request) {
+        try {
+            Map<String, Object> meta = modelProdSalesService.deleteUploadedFile(fileId, username(request));
+            return Result.success("删除成功", meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("删除机种产销文件失败 fileId={}", fileId, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/download/{fileId}")
+    public void downloadScopedFile(@PathVariable("fileId") Integer fileId,
+                                   HttpServletRequest request,
+                                   HttpServletResponse response) {
+        try {
+            ModelProdSalesService.ExcelFileWithAccess file =
+                    modelProdSalesService.getDownloadableFile(fileId, username(request));
+            byte[] fileData = file.getFileData();
+            if (fileData == null || fileData.length == 0) {
+                writeDownloadError(response, HttpServletResponse.SC_NOT_FOUND, "文件内容为空");
+                return;
+            }
+            String fileName = file.getFileName();
+            String contentType = file.getContentType();
+            if (contentType == null || contentType.isEmpty()) {
+                contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            }
+            response.setContentType(contentType);
+            response.setContentLength(fileData.length);
+            response.setHeader("Content-Disposition", buildAttachmentDisposition(fileName));
+            OutputStream out = response.getOutputStream();
+            for (int offset = 0; offset < fileData.length; offset += DOWNLOAD_CHUNK_SIZE) {
+                int len = Math.min(DOWNLOAD_CHUNK_SIZE, fileData.length - offset);
+                out.write(fileData, offset, len);
+            }
+            out.flush();
+        } catch (Exception e) {
+            log.error("下载机种产销文件失败 fileId={}", fileId, e);
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    "下载失败: " + e.getMessage());
+        }
+    }
+
+    private static void writeBinaryDownload(HttpServletResponse response,
+                                            ModelProdSalesService.ExcelFileWithAccess file) throws Exception {
+        byte[] fileData = file.getFileData();
+        if (fileData == null || fileData.length == 0) {
+            writeDownloadError(response, HttpServletResponse.SC_NOT_FOUND, "文件内容为空");
+            return;
+        }
+        String contentType = file.getContentType();
+        if (contentType == null || contentType.isEmpty()) {
+            contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        }
+        response.setContentType(contentType);
+        response.setContentLength(fileData.length);
+        response.setHeader("Content-Disposition", buildAttachmentDisposition(file.getFileName()));
+        OutputStream out = response.getOutputStream();
+        for (int offset = 0; offset < fileData.length; offset += DOWNLOAD_CHUNK_SIZE) {
+            int len = Math.min(DOWNLOAD_CHUNK_SIZE, fileData.length - offset);
+            out.write(fileData, offset, len);
+        }
+        out.flush();
+    }
+
+    private static String buildAttachmentDisposition(String fileName) {
+        String safeName = fileName == null ? "download.xlsx" : fileName;
+        String encodedFileName = URLEncoder.encode(safeName, StandardCharsets.UTF_8).replace("+", "%20");
+        String asciiFallback = safeName.replaceAll("[^\\x00-\\x7F]", "_");
+        if (asciiFallback.isEmpty()) {
+            asciiFallback = "download.xlsx";
+        }
+        return String.format("attachment; filename=\"%s\"; filename*=UTF-8''%s", asciiFallback, encodedFileName);
+    }
+
+    private static void writeDownloadError(HttpServletResponse response, int status, String message) {
+        if (response.isCommitted()) {
+            return;
+        }
+        try {
+            response.resetBuffer();
+            response.setStatus(status);
+            response.setContentType("application/json;charset=UTF-8");
+            String safe = message == null ? "下载失败" : message.replace("\"", "'");
+            response.getWriter().write("{\"error\":\"" + safe + "\"}");
+            response.getWriter().flush();
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+}

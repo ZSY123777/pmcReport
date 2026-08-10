@@ -1,0 +1,122 @@
+package com.poi.controller;
+
+import com.poi.auth.FileVaultAuthCookies;
+import com.poi.common.Result;
+import com.poi.service.FileVaultAuthService;
+import com.poi.util.ApiMessageUtils;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.util.StringUtils;
+import org.springframework.web.bind.annotation.*;
+
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import java.util.Map;
+
+@Slf4j
+@RestController
+@RequestMapping("/file-vault/auth")
+public class FileVaultAuthController {
+
+    @Autowired
+    private FileVaultAuthService fileVaultAuthService;
+
+    @PostMapping("/login")
+    public Result<Map<String, Object>> login(@RequestBody Map<String, String> body,
+                                             HttpServletRequest request,
+                                             HttpServletResponse response) {
+        try {
+            String username = body == null ? null : body.get("username");
+            String password = body == null ? null : body.get("password");
+            Map<String, Object> data = fileVaultAuthService.login(username, password, request);
+            attachAuthCookie(request, response, data);
+            return Result.success("登录成功", data);
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "文件库登录失败", log);
+        }
+    }
+
+    @PostMapping("/register")
+    public Result<Map<String, Object>> register(@RequestBody Map<String, String> body,
+                                                HttpServletRequest request,
+                                                HttpServletResponse response) {
+        try {
+            String username = body == null ? null : body.get("username");
+            String password = body == null ? null : body.get("password");
+            Map<String, Object> data = fileVaultAuthService.register(username, password, request);
+            attachAuthCookie(request, response, data);
+            return Result.success("注册成功", data);
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "文件库注册失败", log);
+        }
+    }
+
+    @GetMapping("/me")
+    public Result<Map<String, Object>> me(HttpServletRequest request) {
+        try {
+            String token = resolveToken(request);
+            return Result.success("查询成功", fileVaultAuthService.currentUser(token));
+        } catch (Exception e) {
+            return Result.error(401, ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PostMapping("/logout")
+    public Result<Void> logout(HttpServletRequest request, HttpServletResponse response) {
+        String token = resolveToken(request);
+        fileVaultAuthService.logout(token, request);
+        FileVaultAuthCookies.clearToken(response, FileVaultAuthCookies.resolveSecure(request));
+        return Result.success("已退出", null);
+    }
+
+    @PostMapping("/change-password")
+    public Result<Void> changePassword(@RequestBody Map<String, String> body,
+                                       HttpServletRequest request,
+                                       HttpServletResponse response) {
+        try {
+            String token = resolveToken(request);
+            String oldPassword = body == null ? null : body.get("oldPassword");
+            String newPassword = body == null ? null : body.get("newPassword");
+            fileVaultAuthService.changePassword(token, oldPassword, newPassword, request);
+            FileVaultAuthCookies.clearToken(response, FileVaultAuthCookies.resolveSecure(request));
+            return Result.success("密码已修改，请重新登录", null);
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "文件库修改密码失败", log);
+        }
+    }
+
+    private void attachAuthCookie(HttpServletRequest request, HttpServletResponse response, Map<String, Object> data) {
+        if (data == null) {
+            return;
+        }
+        Object tokenObj = data.remove("token");
+        if (tokenObj != null) {
+            // 忽略配置里写死的 cookie-secure：必须以当前请求是否 HTTPS 为准
+            boolean secure = FileVaultAuthCookies.resolveSecure(request);
+            FileVaultAuthCookies.setToken(response, String.valueOf(tokenObj), secure);
+        }
+    }
+
+    /**
+     * 鉴权 token 解析：优先 HttpOnly Cookie（新方式）；无 Cookie 时兼容旧版 query / Bearer，
+     * 便于旧书签、下载链接、未升级客户端过渡。登录/注册仅下发 Cookie，不再在 JSON 中返回 token。
+     */
+    public static String resolveToken(HttpServletRequest request) {
+        if (request == null) {
+            return null;
+        }
+        String fromCookie = FileVaultAuthCookies.readToken(request);
+        if (StringUtils.hasText(fromCookie)) {
+            return fromCookie.trim();
+        }
+        String q = request.getParameter("token");
+        if (StringUtils.hasText(q)) {
+            return q.trim();
+        }
+        String auth = request.getHeader("Authorization");
+        if (StringUtils.hasText(auth) && auth.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return auth.substring(7).trim();
+        }
+        return null;
+    }
+}

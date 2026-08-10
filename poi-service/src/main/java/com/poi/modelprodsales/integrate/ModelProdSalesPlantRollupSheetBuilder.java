@@ -1,0 +1,296 @@
+package com.poi.modelprodsales.integrate;
+
+import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesExcelUtils;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 最终「产销汇总」历史实现：曾对各「产销xxxx」同格相加。
+ * <p>现已改为在 {@link ModelProdSalesIntegrateEngine} 中用
+ * {@link ModelProdSalesSheetBuilder} 直链「项目汇总」生成，与厂别 Sheet 互不干扰。
+ * 本类保留 {@link #groupByProductKey} 等工具方法供兼容/诊断。</p>
+ */
+public final class ModelProdSalesPlantRollupSheetBuilder {
+
+    private ModelProdSalesPlantRollupSheetBuilder() {
+    }
+
+    /** 某一厂别 Sheet 上某产品套的块起点（0-based 行） */
+    public static final class PlantBlockRef {
+        public final String sheetName;
+        public final int blockStartRow0;
+        public final ModelProdSalesRecord record;
+
+        public PlantBlockRef(String sheetName, int blockStartRow0, ModelProdSalesRecord record) {
+            this.sheetName = sheetName;
+            this.blockStartRow0 = blockStartRow0;
+            this.record = record;
+        }
+    }
+
+    /**
+     * @param groups 套实例（同源行）→ 各厂别块引用；同唯一键多套各成一组，不合并
+     */
+    public static void build(XSSFWorkbook wb, List<Integer> years,
+                             Map<String, List<PlantBlockRef>> groups,
+                             ModelProdSalesIntegrateLog log) {
+        if (wb == null || groups == null || groups.isEmpty()) {
+            return;
+        }
+        String name = ModelProdSalesConstants.SUMMARY_SHEET_NAME;
+        int existing = wb.getSheetIndex(name);
+        if (existing >= 0) {
+            wb.removeSheetAt(existing);
+        }
+        Sheet sheet = wb.createSheet(name);
+        ModelProdSalesStyles styles = new ModelProdSalesStyles(wb);
+        ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
+        writeHeaders(sheet, years, cols, styles);
+
+        List<ModelProdSalesRecord> representative = new ArrayList<ModelProdSalesRecord>();
+        List<List<PlantBlockRef>> groupList = new ArrayList<List<PlantBlockRef>>();
+        for (Map.Entry<String, List<PlantBlockRef>> e : groups.entrySet()) {
+            if (e.getValue() == null || e.getValue().isEmpty()) {
+                continue;
+            }
+            groupList.add(e.getValue());
+            representative.add(e.getValue().get(0).record);
+        }
+
+        int blockStart = ModelProdSalesLayout.ROW_DATA_START - 1;
+        for (int g = 0; g < groupList.size(); g++) {
+            List<PlantBlockRef> refs = groupList.get(g);
+            ModelProdSalesRecord sample = representative.get(g);
+            writeOneRollupBlock(sheet, cols, styles, blockStart, sample, refs);
+            blockStart += ModelProdSalesLayout.ROWS_PER_BLOCK;
+        }
+
+        int lastDataRow0 = blockStart - 1;
+        if (lastDataRow0 >= ModelProdSalesLayout.ROW_DATA_START - 1) {
+            sheet.setAutoFilter(new CellRangeAddress(
+                    ModelProdSalesLayout.ROW_HEADER - 1, lastDataRow0,
+                    0, cols.totalCols() - 1));
+        }
+        ModelProdSalesColumnGrouping.apply(sheet, cols);
+        if (log != null) {
+            log.info("已生成「" + name + "」：产品套 " + groupList.size()
+                    + "（由 " + countRefs(groupList) + " 个厂别块相加）");
+        }
+    }
+
+    private static int countRefs(List<List<PlantBlockRef>> groups) {
+        int n = 0;
+        for (List<PlantBlockRef> g : groups) {
+            n += g.size();
+        }
+        return n;
+    }
+
+    /**
+     * 按写出顺序收集：厂别 Sheet 内第 i 套 → blockStart。
+     */
+    public static Map<String, List<PlantBlockRef>> groupByProductKey(
+            List<String> plantIds,
+            List<ModelProdSalesRecord> allRecords) {
+        Map<String, List<PlantBlockRef>> out = new LinkedHashMap<String, List<PlantBlockRef>>();
+        if (plantIds == null || allRecords == null) {
+            return out;
+        }
+        for (String plantId : plantIds) {
+            List<ModelProdSalesRecord> plantRecords = new ArrayList<ModelProdSalesRecord>();
+            for (ModelProdSalesRecord r : allRecords) {
+                if (r != null && plantId.equals(r.getRatio())) {
+                    plantRecords.add(r);
+                }
+            }
+            String sheetName = ModelProdSalesConstants.plantOutputSheetName(plantId);
+            for (int i = 0; i < plantRecords.size(); i++) {
+                ModelProdSalesRecord r = plantRecords.get(i);
+                int blockStart = ModelProdSalesLayout.ROW_DATA_START - 1
+                        + i * ModelProdSalesLayout.ROWS_PER_BLOCK;
+                String key = r.suiteInstanceId();
+                if (key == null || key.isEmpty()) {
+                    key = r.productUniqueKey();
+                }
+                if (key == null || key.isEmpty()) {
+                    key = r.unionKey();
+                }
+                List<PlantBlockRef> list = out.get(key);
+                if (list == null) {
+                    list = new ArrayList<PlantBlockRef>();
+                    out.put(key, list);
+                }
+                list.add(new PlantBlockRef(sheetName, blockStart, r));
+            }
+        }
+        return out;
+    }
+
+    private static void writeHeaders(Sheet sheet, List<Integer> years,
+                                     ModelProdSalesColumnMap cols, ModelProdSalesStyles styles) {
+        ModelProdSalesSheetBuilder.writeHeaders(sheet, years, cols, styles);
+    }
+
+    private static void writeOneRollupBlock(Sheet sheet, ModelProdSalesColumnMap cols,
+                                            ModelProdSalesStyles styles, int blockStart,
+                                            ModelProdSalesRecord sample,
+                                            List<PlantBlockRef> refs) {
+        int blockEnd = blockStart + ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
+        mergeFixed(sheet, blockStart, blockEnd, styles);
+        fillKeys(sheet, blockStart, sample);
+
+        for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
+            int r = blockStart + i;
+            boolean accent = i >= 5;
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                row = sheet.createRow(r);
+            }
+            row.setHeightInPoints(18f);
+            Cell itemCell = getOrCreate(row, ModelProdSalesLayout.COL_ITEM);
+            itemCell.setCellValue(ModelProdSalesLayout.ITEM_LABELS[i]);
+            itemCell.setCellStyle(styles.itemLabel(accent));
+
+            boolean emptyItem = i == ModelProdSalesLayout.ITEM_BOTTLENECK_OPTICAL_CAPACITY
+                    || i == ModelProdSalesLayout.ITEM_MODULE_CAPACITY
+                    || i == ModelProdSalesLayout.ITEM_PMC_REPLY;
+
+            // Total
+            Cell total = getOrCreate(row, cols.bridgeTotalCol());
+            total.setCellStyle(styles.blockNumeric(accent));
+            if (emptyItem) {
+                total.setCellValue("-");
+            } else {
+                total.setCellFormula(sumPlantCells(refs, i, cols.bridgeTotalCol()));
+            }
+
+            // bridge others
+            for (int c = cols.bridgeStart() + 1; c <= cols.bridgeEnd(); c++) {
+                Cell cell = getOrCreate(row, c);
+                if (c == cols.bridgeStart() + 2) {
+                    cell.setCellStyle(styles.blockNumericAccentDiff());
+                } else if (c == cols.bridgeEnd()) {
+                    cell.setCellStyle(styles.blockPlain());
+                } else {
+                    cell.setCellStyle(styles.blockNumeric(accent));
+                    cell.setCellValue("-");
+                }
+            }
+            getOrCreate(row, cols.spacerLeft()).setCellStyle(styles.blockPlain());
+            getOrCreate(row, cols.spacerRight()).setCellStyle(styles.blockPlain());
+
+            // months + weeks
+            List years = cols.getYears();
+            for (int yi = 0; yi < years.size(); yi++) {
+                for (int month = 1; month <= 12; month++) {
+                    int monthCol = cols.monthCol(yi, month);
+                    writeDyn(row, monthCol, styles, accent, emptyItem, refs, i);
+                    for (int w = 0; w < 4; w++) {
+                        int weekCol = cols.weekCol(yi, month, w);
+                        writeDyn(row, weekCol, styles, accent, emptyItem, refs, i);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void writeDyn(Row row, int col, ModelProdSalesStyles styles, boolean accent,
+                                 boolean emptyItem, List<PlantBlockRef> refs, int itemIdx) {
+        Cell cell = getOrCreate(row, col);
+        cell.setCellStyle(styles.periodNumeric(accent));
+        if (emptyItem) {
+            cell.setCellValue("-");
+        } else {
+            cell.setCellFormula(sumPlantCells(refs, itemIdx, col));
+        }
+    }
+
+    private static String sumPlantCells(List<PlantBlockRef> refs, int itemIdx, int col0) {
+        StringBuilder sb = new StringBuilder();
+        for (PlantBlockRef ref : refs) {
+            int excelRow = ref.blockStartRow0 + itemIdx + 1;
+            String sheet = "'" + ref.sheetName.replace("'", "''") + "'";
+            String cell = ModelProdSalesExcelUtils.cellRef(col0, excelRow);
+            if (sb.length() > 0) {
+                sb.append("+");
+            }
+            // 文本「-」当 0，避免整格变错
+            sb.append("IFERROR(").append(sheet).append("!").append(cell).append("*1,0)");
+        }
+        if (sb.length() == 0) {
+            return "\"-\"";
+        }
+        // 全 0 显示 -
+        return "IF(" + sb + "=0,\"-\"," + sb + ")";
+    }
+
+    private static void fillKeys(Sheet sheet, int blockStart, ModelProdSalesRecord record) {
+        if (record == null) {
+            return;
+        }
+        Row row = sheet.getRow(blockStart);
+        if (row == null) {
+            row = sheet.createRow(blockStart);
+        }
+        if (record.hasFixedFields()) {
+            String[] headers = ModelProdSalesLayout.FIXED_HEADERS;
+            for (int i = 0; i < headers.length; i++) {
+                if ("项".equals(headers[i])) {
+                    continue;
+                }
+                String v = record.getFixedFields().get(headers[i]);
+                if (v != null && !v.isEmpty()) {
+                    getOrCreate(row, i).setCellValue(v);
+                }
+            }
+            return;
+        }
+        getOrCreate(row, ModelProdSalesLayout.COL_CUSTOMER).setCellValue(record.getCustomer());
+        getOrCreate(row, ModelProdSalesLayout.COL_MODEL).setCellValue(record.getModelDpMrp());
+        getOrCreate(row, ModelProdSalesLayout.COL_MAJOR_MODEL).setCellValue(record.getMajorModel());
+        getOrCreate(row, ModelProdSalesLayout.COL_CONFIG).setCellValue(record.getConfig());
+    }
+
+    private static void mergeFixed(Sheet sheet, int blockStart, int blockEnd, ModelProdSalesStyles styles) {
+        for (int c = 0; c < ModelProdSalesLayout.COL_ITEM; c++) {
+            CellStyle style = styles.blockData(false);
+            for (int r = blockStart; r <= blockEnd; r++) {
+                Row row = sheet.getRow(r);
+                if (row == null) {
+                    row = sheet.createRow(r);
+                }
+                Cell cell = getOrCreate(row, c);
+                cell.setCellStyle(style);
+                if (r > blockStart) {
+                    cell.setBlank();
+                }
+            }
+            if (blockEnd > blockStart) {
+                try {
+                    sheet.addMergedRegion(new CellRangeAddress(blockStart, blockEnd, c, c));
+                } catch (IllegalStateException ignored) {
+                    // already merged
+                }
+            }
+        }
+    }
+
+    private static Cell getOrCreate(Row row, int col) {
+        Cell cell = row.getCell(col);
+        if (cell == null) {
+            cell = row.createCell(col);
+        }
+        return cell;
+    }
+}

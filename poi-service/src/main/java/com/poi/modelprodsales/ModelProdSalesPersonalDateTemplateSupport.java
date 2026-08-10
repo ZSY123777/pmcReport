@@ -1,0 +1,1266 @@
+package com.poi.modelprodsales;
+
+import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
+import com.poi.modelprodsales.integrate.ModelProdSalesPeriodWindow;
+import org.apache.poi.ss.usermodel.BorderStyle;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.Font;
+import org.apache.poi.ss.usermodel.HorizontalAlignment;
+import org.apache.poi.ss.usermodel.IndexedColors;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.VerticalAlignment;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.xssf.usermodel.XSSFCellStyle;
+import org.apache.poi.xssf.usermodel.XSSFColor;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * 步骤 2：主数据 → 日期模板（现生成）。
+ * <p>
+ * 用主数据行匹配公共 PCS_DP_DETAIL（项目代码↔项目号），展开业务分类行。
+ * <b>日期模板</b>动态列（与产销表不同，无桥接 Total/差异/备注）：
+ * <ul>
+ *   <li>历史周（过期区，默认折叠）：本年锚点之前；不足 {@link #MIN_HISTORY_MONTHS} 时补上年（如 1 月 → 上年 10–12）</li>
+ *   <li>向前滚动 {@link #ROLLING_MONTHS} 个月（可跨年）：近 3 月出周列，其后出月列</li>
+ *   <li>物理顺序：历史周列 → 近窗周列 → 远月列</li>
+ * </ul>
+ * 产销表仍是：月列 → 空 → Total/差异/备注 → 空 → 周列（见 {@link ModelProdSalesLayout}）。
+ */
+final class ModelProdSalesPersonalDateTemplateSupport {
+
+    /** 自当月起向前滚动覆盖的月数（可跨年） */
+    static final int ROLLING_MONTHS = 24;
+    /** 窗口内前 N 个月只出周列、不出月列（与 {@link ModelProdSalesPeriodWindow#NEAR_WEEK_MONTHS} 一致） */
+    static final int NEAR_TERM_WEEK_MONTHS = ModelProdSalesPeriodWindow.NEAR_WEEK_MONTHS;
+    /** 历史周至少保留月数（1–3 月时补上年） */
+    static final int MIN_HISTORY_MONTHS = 3;
+    /**
+     * 兼容旧常量名：历史不再固定 12 月，见 {@link #resolveHistoryMonths}。
+     * @deprecated 使用 {@link #resolveHistoryMonths(java.time.YearMonth)}
+     */
+    @Deprecated
+    static final int HISTORY_WEEK_MONTHS = 12;
+
+    private ModelProdSalesPersonalDateTemplateSupport() {
+    }
+
+    static byte[] buildEmptyMasterTemplate() throws IOException {
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            Sheet sheet = wb.createSheet(ModelProdSalesConstants.SHEET_MASTER_DATA);
+            Row header = sheet.createRow(0);
+            String[] cols = ModelProdSalesConstants.MASTER_DATA_HEADERS;
+            CellStyle headerStyle = ModelProdSalesTemplateFormats.emptyTemplateHeader(wb);
+            for (int i = 0; i < cols.length; i++) {
+                Cell hc = header.createCell(i);
+                hc.setCellValue(cols[i]);
+                hc.setCellStyle(headerStyle);
+                sheet.setColumnWidth(i, masterColWidthChars(cols[i]) * 256);
+            }
+            // 全部主数据列均为标识文本；预置文本区，避免「项目代码」等被 Excel 当成日期
+            ModelProdSalesTemplateFormats.applyTextEntryArea(
+                    sheet, cols.length, ModelProdSalesTemplateFormats.EMPTY_TEMPLATE_DATA_ROWS);
+            wb.write(bos);
+            return bos.toByteArray();
+        }
+    }
+
+    /** 主数据模板列宽：整体加宽，机种/项目代码等更宽 */
+    private static int masterColWidthChars(String header) {
+        if ("机种".equals(header)) {
+            return 40;
+        }
+        if ("项目代码".equals(header)) {
+            return 22;
+        }
+        if ("系列".equals(header) || "配置".equals(header) || "客户".equals(header)) {
+            return 20;
+        }
+        if ("厂区-DP".equals(header) || "PIC分类".equals(header)) {
+            return 18;
+        }
+        if (ModelProdSalesConstants.HEADER_REGION.equals(header)
+                || ModelProdSalesConstants.HEADER_REGION_LEGACY.equals(header)
+                || "版本".equals(header)) {
+            return 14;
+        }
+        return 18;
+    }
+
+    static byte[] buildDateTemplate(byte[] masterBytes, byte[] pcsBytes, String yearsCsv) throws IOException {
+        return buildDateTemplate(masterBytes, pcsBytes, yearsCsv, java.time.YearMonth.now());
+    }
+
+    /**
+     * @param masterBytes 用户上传的主数据模板 xlsx
+     * @param pcsBytes    公共区 PCS_DP_DETAIL xlsx（必填）
+     * @param yearsCsv    保留兼容，忽略
+     * @param periodYm    月版本锚点；空则当月
+     */
+    static byte[] buildDateTemplate(byte[] masterBytes, byte[] pcsBytes, String yearsCsv,
+                                    java.time.YearMonth periodYm) throws IOException {
+        List<Map<String, String>> masters = readMasterRows(masterBytes);
+        return buildDateTemplateFromMasterRows(masters, pcsBytes, yearsCsv, periodYm);
+    }
+
+    /**
+     * 多份主数据行汇总生成产销数据模板（同表头纵向叠加）。
+     */
+    static byte[] buildDateTemplateFromMasterRows(List<Map<String, String>> masters, byte[] pcsBytes,
+                                                  String yearsCsv, java.time.YearMonth periodYm)
+            throws IOException {
+        if (pcsBytes == null || pcsBytes.length == 0) {
+            throw new IllegalArgumentException("请先在公共数据区上传 PCS_DP_DETAIL，再生成日期模板");
+        }
+        if (masters == null || masters.isEmpty()) {
+            throw new IllegalArgumentException("主数据为空，请先上传有效主数据");
+        }
+        Map<String, Map<String, String>> pcsByProjectNo = indexPcsByProjectNo(pcsBytes);
+        if (pcsByProjectNo.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "公共区 PCS_DP_DETAIL 未解析到「项目号」数据。请确认表头含「项目号」列，且有有效数据行。");
+        }
+        DateCols cols = DateCols.of(periodYm != null ? periodYm : java.time.YearMonth.now());
+        // 匹配不到 PCS 时对应列留空，不阻断生成
+
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            Sheet sheet = wb.createSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
+            Styles styles = Styles.create(wb);
+
+            writeHeaderRows(sheet, styles, cols);
+
+            int rowIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW;
+            String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
+            String[] bizCats = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES;
+            int mergeEnd = ModelProdSalesConstants.DATE_TEMPLATE_MERGE_COL_END;
+            int bizCol = -1;
+            for (int i = 0; i < fixed.length; i++) {
+                if ("业务分类".equals(fixed[i])) {
+                    bizCol = i;
+                    break;
+                }
+            }
+
+            for (Map<String, String> master : masters) {
+                Map<String, String> enriched = enrichFromPcs(master, pcsByProjectNo);
+                int blockStart = rowIdx;
+                for (String biz : bizCats) {
+                    Row row = sheet.createRow(rowIdx);
+                    for (int c = 0; c < fixed.length; c++) {
+                        String key = fixed[c];
+                        Cell cell = row.createCell(c);
+                        if ("业务分类".equals(key)) {
+                            cell.setCellValue(biz);
+                            cell.setCellStyle(bizStyle(styles, biz));
+                        } else {
+                            cell.setCellValue(enriched.getOrDefault(key, ""));
+                            cell.setCellStyle(styles.textCenter);
+                        }
+                    }
+                    for (int c = cols.fixedCount; c < cols.totalCols; c++) {
+                        Cell dyn = row.createCell(c);
+                        if (ModelProdSalesPercentSupport.isPercentBiz(biz)) {
+                            dyn.setCellStyle(styles.percentCenter);
+                        } else if (biz != null && biz.contains("周期")) {
+                            dyn.setCellStyle(styles.cycleCenter);
+                        } else {
+                            dyn.setCellStyle(styles.center);
+                        }
+                    }
+                    rowIdx++;
+                }
+                int blockEnd = rowIdx - 1;
+                if (blockEnd > blockStart) {
+                    for (int c = 0; c <= mergeEnd; c++) {
+                        sheet.addMergedRegion(new CellRangeAddress(blockStart, blockEnd, c, c));
+                    }
+                }
+                paintDynPeriodBorders(sheet, styles, blockStart, blockEnd, cols, bizCol);
+            }
+
+            applyColumnWidths(sheet, cols, bizCol);
+            ModelProdSalesTemplateFormats.applyTextColumnDefaults(sheet, 0, cols.fixedCount);
+
+            wb.write(bos);
+            return bos.toByteArray();
+        }
+    }
+
+    /** 主数据产品唯一键（= 全部主数据列；同键不合并） */
+    static String masterProductKey(Map<String, String> master) {
+        if (master == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String h : ModelProdSalesConstants.PRODUCT_UNIQUE_KEY_HEADERS) {
+            if (sb.length() > 0) {
+                sb.append('\u0001');
+            }
+            String v = master.get(h);
+            sb.append(v == null ? "" : v.trim().toUpperCase(Locale.ROOT));
+        }
+        return sb.toString();
+    }
+
+    /** 仅表头的产销数据模板（无主数据行） */
+    static byte[] buildHeaderOnlyDateTemplate(java.time.YearMonth periodYm) throws IOException {
+        return buildStyledFromDataRows(periodYm, java.util.Collections.emptyList());
+    }
+
+    /**
+     * 按与「生成产销数据模板」相同的样式写表头 + 数据行（月集成用）。
+     * 数据行按业务分类「销售预测」识别套起点，每套纵向合并主数据列。
+     */
+    static byte[] buildStyledFromDataRows(java.time.YearMonth periodYm, List<String[]> dataRows)
+            throws IOException {
+        DateCols cols = DateCols.of(periodYm != null ? periodYm : java.time.YearMonth.now());
+        String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
+        int mergeEnd = ModelProdSalesConstants.DATE_TEMPLATE_MERGE_COL_END;
+        int bizCol = -1;
+        for (int i = 0; i < fixed.length; i++) {
+            if ("业务分类".equals(fixed[i])) {
+                bizCol = i;
+                break;
+            }
+        }
+        String firstBiz = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES[0];
+        int bizPerSet = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
+
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            Sheet sheet = wb.createSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
+            Styles styles = Styles.create(wb);
+            writeHeaderRows(sheet, styles, cols);
+
+            int rowIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW;
+            if (dataRows != null) {
+                int i = 0;
+                while (i < dataRows.size()) {
+                    String[] first = dataRows.get(i);
+                    String biz0 = cellAt(first, bizCol);
+                    int blockStart = rowIdx;
+                    int take = 1;
+                    if (firstBiz.equals(biz0)) {
+                        take = Math.min(bizPerSet, dataRows.size() - i);
+                        // 若后续不足一整套，仍尽量按连续行合并
+                        for (int k = 1; k < take; k++) {
+                            String[] next = dataRows.get(i + k);
+                            if (next == null || isEmptyRow(next)) {
+                                take = k;
+                                break;
+                            }
+                            if (k > 0 && firstBiz.equals(cellAt(next, bizCol))) {
+                                take = k;
+                                break;
+                            }
+                        }
+                    }
+                    for (int k = 0; k < take; k++) {
+                        String[] vals = dataRows.get(i + k);
+                        Row row = sheet.createRow(rowIdx++);
+                        writeStyledDataRow(row, vals, cols, styles, bizCol);
+                    }
+                    int blockEnd = rowIdx - 1;
+                    if (blockEnd > blockStart) {
+                        for (int c = 0; c <= mergeEnd; c++) {
+                            sheet.addMergedRegion(new CellRangeAddress(blockStart, blockEnd, c, c));
+                        }
+                    }
+                    paintDynPeriodBorders(sheet, styles, blockStart, blockEnd, cols, bizCol);
+                    i += take;
+                }
+            }
+
+            applyColumnWidths(sheet, cols, bizCol);
+            ModelProdSalesTemplateFormats.applyTextColumnDefaults(sheet, 0, cols.fixedCount);
+            wb.write(bos);
+            return bos.toByteArray();
+        }
+    }
+
+    private static void writeStyledDataRow(Row row, String[] vals, DateCols cols, Styles styles, int bizCol) {
+        String biz = cellAt(vals, bizCol);
+        boolean percentRow = ModelProdSalesPercentSupport.isPercentBiz(biz);
+        int n = Math.max(cols.totalCols, vals == null ? 0 : vals.length);
+        for (int c = 0; c < n && c < cols.totalCols; c++) {
+            Cell cell = row.createCell(c);
+            String v = cellAt(vals, c);
+            if (c == bizCol) {
+                if (!v.isEmpty()) {
+                    cell.setCellValue(v);
+                }
+                cell.setCellStyle(bizStyle(styles, v));
+                continue;
+            }
+            if (percentRow && c >= cols.fixedCount) {
+                if (!v.isEmpty() && !"-".equals(v.trim())) {
+                    Double fraction = ModelProdSalesPercentSupport.parseToFraction(v);
+                    if (fraction != null) {
+                        cell.setCellValue(fraction);
+                    } else {
+                        cell.setCellValue(v);
+                    }
+                }
+                cell.setCellStyle(styles.percentCenter);
+                continue;
+            }
+            if (!v.isEmpty() && !"-".equals(v.trim())) {
+                if (c >= cols.fixedCount) {
+                    Double num = parsePlainNumber(v);
+                    if (num != null) {
+                        cell.setCellValue(num);
+                    } else {
+                        cell.setCellValue(v);
+                    }
+                } else {
+                    cell.setCellValue(v);
+                }
+            }
+            if (c >= cols.fixedCount && biz != null && biz.contains("周期")) {
+                cell.setCellStyle(styles.cycleCenter);
+            } else if (c < cols.fixedCount) {
+                cell.setCellStyle(styles.textCenter);
+            } else {
+                cell.setCellStyle(styles.center);
+            }
+        }
+    }
+
+    /**
+     * 动态列（周/月）按套内位置刷边框：中间灰，外缘仅外侧黑。
+     * 固定列保持细黑，不改。良率/投产厂别行整列保持百分比格式（含空格）。
+     */
+    private static void paintDynPeriodBorders(Sheet sheet, Styles styles,
+                                              int blockStart, int blockEnd, DateCols cols, int bizCol) {
+        if (sheet == null || styles == null || cols == null || blockEnd < blockStart) {
+            return;
+        }
+        int colStart = cols.fixedCount;
+        int colEnd = cols.totalCols - 1;
+        if (colEnd < colStart) {
+            return;
+        }
+        for (int r = blockStart; r <= blockEnd; r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            boolean percentRow = false;
+            boolean cycleRow = false;
+            if (bizCol >= 0) {
+                String biz = cellText(row.getCell(bizCol));
+                percentRow = ModelProdSalesPercentSupport.isPercentBiz(biz);
+                cycleRow = biz != null && biz.contains("周期");
+            }
+            for (int c = colStart; c <= colEnd; c++) {
+                Cell cell = row.getCell(c);
+                if (cell == null) {
+                    cell = row.createCell(c);
+                }
+                int edges = ModelProdSalesBorderSupport.outerEdges(
+                        r, c, blockStart, blockEnd, colStart, colEnd);
+                boolean percent = percentRow || ModelProdSalesPercentSupport.isPercentFormat(cell);
+                // Optics/Module 周期：动态列沿用业务分类的周期蓝底
+                cell.setCellStyle(styles.periodCell(percent, edges, cycleRow));
+            }
+        }
+    }
+
+    private static String cellAt(String[] vals, int c) {
+        if (vals == null || c < 0 || c >= vals.length || vals[c] == null) {
+            return "";
+        }
+        return vals[c].trim();
+    }
+
+    /** 数量动态列：文本数字收成 Double；失败返回 null。 */
+    private static Double parsePlainNumber(String text) {
+        if (text == null) {
+            return null;
+        }
+        String t = text.trim().replace(",", "");
+        if (t.isEmpty() || "-".equals(t) || t.endsWith("%")) {
+            return null;
+        }
+        try {
+            return Double.parseDouble(t);
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private static boolean isEmptyRow(String[] vals) {
+        if (vals == null) {
+            return true;
+        }
+        for (String v : vals) {
+            if (v != null && !v.trim().isEmpty()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 日期模板动态列（无桥接）：
+     * 历史周（过期、本年优先）→ 近 N 月周列 → 其后滚动月列（可跨年）。
+     */
+    static final class DateCols {
+        final java.time.YearMonth anchor;
+        final List<java.time.YearMonth> rollingMonths;
+        final List<java.time.YearMonth> weekOnly;
+        final List<java.time.YearMonth> monthOnly;
+        /** 锚点往前一年（不含当月），时间升序 */
+        final List<java.time.YearMonth> historyWeeks;
+        final int fixedCount;
+        final int historyStart;
+        final int historyCount;
+        final int weekStart;
+        final int weekCount;
+        final int monthStart;
+        final int monthCount;
+        final int totalCols;
+
+        private DateCols(java.time.YearMonth anchor) {
+            this.anchor = anchor == null ? java.time.YearMonth.now() : anchor;
+            this.rollingMonths = resolveRollingMonths(this.anchor);
+            this.weekOnly = new ArrayList<>(rollingMonths.subList(0,
+                    Math.min(NEAR_TERM_WEEK_MONTHS, rollingMonths.size())));
+            this.monthOnly = rollingMonths.size() <= NEAR_TERM_WEEK_MONTHS
+                    ? new ArrayList<>()
+                    : new ArrayList<>(rollingMonths.subList(NEAR_TERM_WEEK_MONTHS, rollingMonths.size()));
+            this.historyWeeks = resolveHistoryMonths(this.anchor);
+            this.fixedCount = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length;
+            this.historyStart = fixedCount;
+            this.historyCount = historyWeeks.size() * ModelProdSalesLayout.WEEKS_PER_MONTH;
+            this.weekStart = historyStart + historyCount;
+            this.weekCount = weekOnly.size() * ModelProdSalesLayout.WEEKS_PER_MONTH;
+            this.monthStart = weekStart + weekCount;
+            this.monthCount = monthOnly.size();
+            this.totalCols = monthStart + monthCount;
+        }
+
+        static DateCols of(java.time.YearMonth anchor) {
+            return new DateCols(anchor);
+        }
+
+        int weekCol(int weekMonthIndex, int weekIndex) {
+            return weekStart
+                    + weekMonthIndex * ModelProdSalesLayout.WEEKS_PER_MONTH
+                    + weekIndex;
+        }
+
+        int historyWeekCol(int historyMonthIndex, int weekIndex) {
+            return historyStart
+                    + historyMonthIndex * ModelProdSalesLayout.WEEKS_PER_MONTH
+                    + weekIndex;
+        }
+
+        /** 第 10 行完整期望表头（固定 + 历史周 + 近窗周 + 月） */
+        List<String> expectedHeaderLabels() {
+            List<String> out = new ArrayList<>();
+            out.addAll(java.util.Arrays.asList(ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS));
+            for (java.time.YearMonth ym : historyWeeks) {
+                for (int w = 0; w < ModelProdSalesLayout.WEEKS_PER_MONTH; w++) {
+                    out.add(ModelProdSalesLayout.weekHeaderText(ym.getYear(), ym.getMonthValue(), w));
+                }
+            }
+            out.addAll(expectedActivePeriodLabels());
+            return out;
+        }
+
+        /**
+         * 上传/月集成表头校验用：固定列 + 近窗周 + 远月（不含过期历史周）。
+         * 历史周随版本滚动变化，旧文件与新口径历史区不一致时不拦集成。
+         */
+        List<String> expectedActiveHeaderLabels() {
+            List<String> out = new ArrayList<>();
+            out.addAll(java.util.Arrays.asList(ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS));
+            out.addAll(expectedActivePeriodLabels());
+            return out;
+        }
+
+        private List<String> expectedActivePeriodLabels() {
+            List<String> out = new ArrayList<>();
+            for (java.time.YearMonth ym : weekOnly) {
+                for (int w = 0; w < ModelProdSalesLayout.WEEKS_PER_MONTH; w++) {
+                    out.add(ModelProdSalesLayout.weekHeaderText(ym.getYear(), ym.getMonthValue(), w));
+                }
+            }
+            for (java.time.YearMonth ym : monthOnly) {
+                out.add(ModelProdSalesLayout.monthHeaderText(ym.getYear(), ym.getMonthValue()));
+            }
+            return out;
+        }
+    }
+
+    /**
+     * 向前滚动：锚点起连续 {@link #ROLLING_MONTHS} 个月（可跨年）。
+     * 过期历史不在此列，见 {@link #resolveHistoryMonths}。
+     */
+    static List<java.time.YearMonth> resolveRollingMonths(java.time.YearMonth anchor) {
+        java.time.YearMonth start = anchor == null ? java.time.YearMonth.now() : anchor;
+        List<java.time.YearMonth> out = new ArrayList<>(ROLLING_MONTHS);
+        for (int i = 0; i < ROLLING_MONTHS; i++) {
+            out.add(start.plusMonths(i));
+        }
+        return out;
+    }
+
+    /**
+     * 历史周（不含锚点当月）：优先本年 1 月～锚点前一月；
+     * 不足 {@link #MIN_HISTORY_MONTHS} 时从上年补齐（1 月 → 上年 10/11/12）。
+     */
+    static List<java.time.YearMonth> resolveHistoryMonths(java.time.YearMonth anchor) {
+        java.time.YearMonth start = anchor == null ? java.time.YearMonth.now() : anchor;
+        List<java.time.YearMonth> out = new ArrayList<>();
+        for (int m = 1; m < start.getMonthValue(); m++) {
+            out.add(java.time.YearMonth.of(start.getYear(), m));
+        }
+        if (out.size() >= MIN_HISTORY_MONTHS) {
+            return out;
+        }
+        int need = MIN_HISTORY_MONTHS - out.size();
+        List<java.time.YearMonth> prefix = new ArrayList<>(need);
+        java.time.YearMonth prevDec = java.time.YearMonth.of(start.getYear() - 1, 12);
+        for (int i = need; i >= 1; i--) {
+            prefix.add(prevDec.minusMonths(i - 1L));
+        }
+        prefix.addAll(out);
+        return prefix;
+    }
+
+    private static void writeHeaderRows(Sheet sheet, Styles styles, DateCols cols) {
+        int headerIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+        int groupIdx = headerIdx - 1;
+        String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
+
+        sheet.setDefaultRowHeightInPoints(15f);
+        Row groupRow = sheet.createRow(groupIdx);
+        Row header = sheet.createRow(headerIdx);
+        groupRow.setHeightInPoints(14f);
+        header.setHeightInPoints(18f);
+
+        for (int i = 0; i < fixed.length; i++) {
+            groupRow.createCell(i).setCellStyle(styles.header);
+            Cell cell = header.createCell(i);
+            cell.setCellValue(fixed[i]);
+            cell.setCellStyle(styles.header);
+        }
+
+        // 历史一年：周列在前（按表月版本折叠）
+        writeWeekBlockHeaders(groupRow, header, styles, cols.historyWeeks, cols.historyStart);
+
+        // 近 3 月：周列可见
+        for (int miWeek = 0; miWeek < cols.weekOnly.size(); miWeek++) {
+            java.time.YearMonth ym = cols.weekOnly.get(miWeek);
+            String period = ModelProdSalesLayout.periodLabel(ym.getYear(), ym.getMonthValue());
+            CellStyle periodHeader = styles.periodHeader(ym.getMonthValue());
+            CellStyle periodGroup = styles.periodGroupLabel(ym.getMonthValue());
+            for (int w = 0; w < ModelProdSalesLayout.WEEKS_PER_MONTH; w++) {
+                int c = cols.weekCol(miWeek, w);
+                Cell labelCell = groupRow.createCell(c);
+                labelCell.setCellValue(period);
+                labelCell.setCellStyle(periodGroup);
+
+                Cell weekCell = header.createCell(c);
+                weekCell.setCellValue(ModelProdSalesLayout.weekHeaderText(ym.getYear(), ym.getMonthValue(), w));
+                weekCell.setCellStyle(periodHeader);
+            }
+        }
+
+        // 其后月列（底色按月份间隔，与周列同一套色板）
+        for (int m = 0; m < cols.monthOnly.size(); m++) {
+            java.time.YearMonth ym = cols.monthOnly.get(m);
+            int c = cols.monthStart + m;
+            CellStyle periodHeader = styles.periodHeader(ym.getMonthValue());
+            Cell monthCell = header.createCell(c);
+            monthCell.setCellValue(ModelProdSalesLayout.monthHeaderText(ym.getYear(), ym.getMonthValue()));
+            monthCell.setCellStyle(periodHeader);
+            groupRow.createCell(c).setCellStyle(styles.yearBand);
+        }
+        // 第 9 行：同一年连续月份合并写年份
+        int mi = 0;
+        while (mi < cols.monthOnly.size()) {
+            int year = cols.monthOnly.get(mi).getYear();
+            int j = mi + 1;
+            while (j < cols.monthOnly.size() && cols.monthOnly.get(j).getYear() == year) {
+                j++;
+            }
+            int c1 = cols.monthStart + mi;
+            int c2 = cols.monthStart + j - 1;
+            Cell yearCell = groupRow.getCell(c1);
+            if (yearCell == null) {
+                yearCell = groupRow.createCell(c1);
+            }
+            yearCell.setCellValue(String.valueOf(year));
+            yearCell.setCellStyle(styles.yearBand);
+            if (c2 > c1) {
+                sheet.addMergedRegion(new CellRangeAddress(groupIdx, groupIdx, c1, c2));
+            }
+            mi = j;
+        }
+    }
+
+    private static void writeWeekBlockHeaders(Row groupRow, Row header, Styles styles,
+                                              List<java.time.YearMonth> months, int startCol) {
+        for (int mi = 0; mi < months.size(); mi++) {
+            java.time.YearMonth ym = months.get(mi);
+            String period = ModelProdSalesLayout.periodLabel(ym.getYear(), ym.getMonthValue());
+            CellStyle periodHeader = styles.periodHeader(ym.getMonthValue());
+            CellStyle periodGroup = styles.periodGroupLabel(ym.getMonthValue());
+            for (int w = 0; w < ModelProdSalesLayout.WEEKS_PER_MONTH; w++) {
+                int c = startCol + mi * ModelProdSalesLayout.WEEKS_PER_MONTH + w;
+                Cell labelCell = groupRow.createCell(c);
+                labelCell.setCellValue(period);
+                labelCell.setCellStyle(periodGroup);
+
+                Cell weekCell = header.createCell(c);
+                weekCell.setCellValue(ModelProdSalesLayout.weekHeaderText(ym.getYear(), ym.getMonthValue(), w));
+                weekCell.setCellStyle(periodHeader);
+            }
+        }
+    }
+
+    private static void applyColumnWidths(Sheet sheet, DateCols cols, int bizCol) {
+        int[] widths = new int[cols.totalCols];
+        for (int c = 0; c < cols.fixedCount; c++) {
+            String header = c < ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length
+                    ? ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS[c] : "";
+            widths[c] = fixedColWidthChars(header, c == bizCol) * 256;
+        }
+        for (int c = cols.historyStart; c < cols.weekStart; c++) {
+            widths[c] = 10 * 256;
+        }
+        for (int c = cols.weekStart; c < cols.monthStart; c++) {
+            widths[c] = 10 * 256;
+        }
+        for (int c = cols.monthStart; c < cols.totalCols; c++) {
+            widths[c] = 11 * 256;
+        }
+        // 大纲折叠会 wipe CTCols；必须用预先算好的 widths[]，不能 wipe 后再 getColumnWidth（会丢成默认 8）
+        applyHistoryWeekOutlineCollapsed(sheet, cols, widths);
+    }
+
+    /**
+     * 产销数据模板固定列宽（字符数）。机种/大机种/业务分类明显加宽，其余按内容略放宽，避免「全列同宽」。
+     */
+    private static int fixedColWidthChars(String header, boolean isBizCol) {
+        if (isBizCol || "业务分类".equals(header)) {
+            return 34;
+        }
+        if ("机种".equals(header) || "大机种".equals(header)) {
+            return 40;
+        }
+        if ("项目代码".equals(header)) {
+            return 20;
+        }
+        if ("系列".equals(header) || "配置".equals(header)) {
+            return 18;
+        }
+        if ("厂区-DP".equals(header) || "客户".equals(header) || "平台".equals(header)
+                || "PIC分类".equals(header)) {
+            return 16;
+        }
+        if (ModelProdSalesConstants.HEADER_REGION.equals(header)
+                || ModelProdSalesConstants.HEADER_REGION_LEGACY.equals(header)
+                || "版本".equals(header) || "SM/MM".equals(header)) {
+            return 12;
+        }
+        return 14;
+    }
+
+    /**
+     * 按表月版本：锚点往前一年历史周列做成 Excel 大纲并默认折叠。
+     * 用 widths[] 写入 CTCol，避免 removeCols 后列宽回退默认值。
+     */
+    private static void applyHistoryWeekOutlineCollapsed(Sheet sheet, DateCols cols, int[] widths) {
+        if (!(sheet instanceof org.apache.poi.xssf.usermodel.XSSFSheet)) {
+            for (int c = 0; c < cols.totalCols; c++) {
+                sheet.setColumnWidth(c, widths[c]);
+                sheet.setColumnHidden(c, cols.historyCount > 0
+                        && c >= cols.historyStart && c < cols.weekStart);
+            }
+            return;
+        }
+        org.apache.poi.xssf.usermodel.XSSFSheet xssf = (org.apache.poi.xssf.usermodel.XSSFSheet) sheet;
+        xssf.setDisplayGuts(true);
+        org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet ct = xssf.getCTWorksheet();
+        if (ct.getSheetFormatPr() == null) {
+            ct.addNewSheetFormatPr();
+        }
+        ct.getSheetFormatPr().setOutlineLevelCol((short) 1);
+        if (ct.getSheetPr() == null) {
+            ct.addNewSheetPr();
+        }
+        if (ct.getSheetPr().getOutlinePr() == null) {
+            ct.getSheetPr().addNewOutlinePr();
+        }
+        ct.getSheetPr().getOutlinePr().setSummaryRight(true);
+
+        while (ct.sizeOfColsArray() > 0) {
+            ct.removeCols(0);
+        }
+        org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCols ctCols = ct.addNewCols();
+        for (int c = 0; c < cols.totalCols; c++) {
+            org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol col = ctCols.addNewCol();
+            long excelCol = c + 1L;
+            col.setMin(excelCol);
+            col.setMax(excelCol);
+            int w = (widths != null && c < widths.length) ? widths[c] : 10 * 256;
+            col.setWidth(w / 256.0);
+            col.setCustomWidth(true);
+            if (cols.historyCount > 0 && c >= cols.historyStart && c < cols.weekStart) {
+                col.setOutlineLevel((short) 1);
+                col.setHidden(true);
+                if (c == cols.historyStart) {
+                    col.setCollapsed(true);
+                }
+            }
+        }
+        // 勿再 setColumnWidth：会改写 CTCol，冲掉 outline/hidden；宽度已写在 CTCol 上
+        for (int c = cols.historyStart; c < cols.weekStart && cols.historyCount > 0; c++) {
+            sheet.setColumnHidden(c, true);
+        }
+    }
+
+    private static Map<String, String> enrichFromPcs(Map<String, String> master,
+                                                     Map<String, Map<String, String>> pcsByProjectNo) {
+        Map<String, String> out = new LinkedHashMap<>();
+        out.put("厂区-DP", master.getOrDefault("厂区-DP", ""));
+        out.put("客户", master.getOrDefault("客户", ""));
+        out.put(ModelProdSalesConstants.HEADER_REGION,
+                ModelProdSalesConstants.fixedFieldValue(master, ModelProdSalesConstants.HEADER_REGION));
+        out.put("系列", master.getOrDefault("系列", ""));
+        out.put("机种", master.getOrDefault("机种", ""));
+        out.put("版本", master.getOrDefault("版本", ""));
+        out.put("配置", master.getOrDefault("配置", ""));
+        out.put("PIC分类", master.getOrDefault("PIC分类", ""));
+
+        String projectCode = masterProjectCode(master);
+        Map<String, String> pcs = lookupPcs(pcsByProjectNo, projectCode);
+        if (pcs != null) {
+            out.put("大机种", blankToEmpty(pcs.get("项目描述")));
+            String projectNo = blankToEmpty(pcs.get("项目号"));
+            out.put("项目代码", projectNo.isEmpty() ? projectCode : projectNo);
+            out.put("SM/MM", blankToEmpty(pcs.get("模块类型")));
+            out.put("平台", blankToEmpty(pcs.get("光源类型")));
+        } else {
+            out.put("大机种", "");
+            out.put("项目代码", projectCode);
+            out.put("SM/MM", "");
+            out.put("平台", "");
+        }
+        return out;
+    }
+
+    private static String masterProjectCode(Map<String, String> master) {
+        if (master == null) {
+            return "";
+        }
+        String code = blankToEmpty(master.get("项目代码"));
+        if (!code.isEmpty()) {
+            return code;
+        }
+        return blankToEmpty(master.get("项目号"));
+    }
+
+    private static Map<String, String> lookupPcs(Map<String, Map<String, String>> index, String projectCode) {
+        if (index == null || index.isEmpty()) {
+            return null;
+        }
+        for (String key : matchKeys(projectCode)) {
+            Map<String, String> hit = index.get(key);
+            if (hit != null) {
+                return hit;
+            }
+        }
+        return null;
+    }
+
+    private static String blankToEmpty(String v) {
+        return v == null ? "" : v.trim();
+    }
+
+    private static Map<String, Map<String, String>> indexPcsByProjectNo(byte[] pcsBytes) throws IOException {
+        Map<String, Map<String, String>> index = new HashMap<>();
+        if (pcsBytes == null || pcsBytes.length == 0) {
+            return index;
+        }
+        try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(pcsBytes, "PCS_DP_DETAIL匹配")) {
+            Sheet sheet = findSheetForSlot(wb, ModelProdSalesConstants.SHEET_PCS_DP_DETAIL);
+            if (sheet == null && wb.getNumberOfSheets() > 0) {
+                sheet = wb.getSheetAt(0);
+            }
+            if (sheet == null) {
+                return index;
+            }
+            HeaderLocate header = locateHeader(sheet, "项目号", "项目代码");
+            if (header == null) {
+                return index;
+            }
+            Map<String, Integer> col = header.colIndex;
+            Integer projectNoCol = firstCol(col, "项目号", "项目代码");
+            if (projectNoCol == null) {
+                return index;
+            }
+            for (int r = header.rowIndex + 1; r <= sheet.getLastRowNum(); r++) {
+                Row row = sheet.getRow(r);
+                if (row == null) {
+                    continue;
+                }
+                String projectNo = cellText(row.getCell(projectNoCol));
+                if (isBlank(projectNo)) {
+                    continue;
+                }
+                Map<String, String> rec = new HashMap<>();
+                putCell(rec, row, col, "项目描述", "大机种", "项目描述");
+                putCell(rec, row, col, "项目号", "项目代码", "项目号");
+                putCell(rec, row, col, "模块类型", "SM/MM", "模块类型");
+                putCell(rec, row, col, "光源类型", "平台", "光源类型");
+                if (isBlank(rec.get("项目号"))) {
+                    rec.put("项目号", projectNo);
+                }
+                for (String key : matchKeys(projectNo)) {
+                    index.putIfAbsent(key, rec);
+                }
+            }
+        }
+        return index;
+    }
+
+    /** 解析主数据行（汇总版多文件合并时复用） */
+    static List<Map<String, String>> readMasterRows(byte[] masterBytes) throws IOException {
+        List<Map<String, String>> rows = new ArrayList<>();
+        try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(masterBytes, "主数据")) {
+            Sheet sheet = findSheet(wb, ModelProdSalesConstants.SHEET_MASTER_DATA);
+            // 兼容旧版 Sheet 名「主数据」
+            if (sheet == null) {
+                sheet = findSheet(wb, "主数据");
+            }
+            if (sheet == null && wb.getNumberOfSheets() > 0) {
+                sheet = wb.getSheetAt(0);
+            }
+            if (sheet == null) {
+                return rows;
+            }
+            HeaderLocate header = locateHeader(sheet, "项目代码", "机种", "厂区-DP");
+            if (header == null) {
+                throw new IllegalArgumentException(
+                        "主数据未找到表头（需含「项目代码」或「机种」等列）。请使用「下载模板」整理后上传。");
+            }
+            Map<String, Integer> col = header.colIndex;
+            for (int r = header.rowIndex + 1; r <= sheet.getLastRowNum(); r++) {
+                Row row = sheet.getRow(r);
+                if (row == null || isBlankRow(row, Math.max(8, col.size()))) {
+                    continue;
+                }
+                Map<String, String> rec = new LinkedHashMap<>();
+                for (String h : ModelProdSalesConstants.MASTER_DATA_HEADERS) {
+                    Integer idx = firstCol(col, h, aliasOf(h));
+                    rec.put(h, idx == null ? "" : cellText(row.getCell(idx)));
+                }
+                // 兼容主数据把项目号写成「项目号」列
+                if (isBlank(rec.get("项目代码"))) {
+                    Integer alt = firstCol(col, "项目号");
+                    if (alt != null) {
+                        rec.put("项目代码", cellText(row.getCell(alt)));
+                    }
+                }
+                if (isBlank(rec.get("机种")) && isBlank(rec.get("项目代码"))) {
+                    continue;
+                }
+                rows.add(rec);
+            }
+        }
+        return rows;
+    }
+
+    private static String aliasOf(String header) {
+        if (ModelProdSalesConstants.HEADER_REGION.equals(header)) {
+            return ModelProdSalesConstants.HEADER_REGION_LEGACY;
+        }
+        if ("PIC分类".equals(header)) {
+            return "PIC 分类";
+        }
+        if ("厂区-DP".equals(header)) {
+            return "厂区";
+        }
+        return header;
+    }
+
+    private static final class HeaderLocate {
+        final int rowIndex;
+        final Map<String, Integer> colIndex;
+
+        HeaderLocate(int rowIndex, Map<String, Integer> colIndex) {
+            this.rowIndex = rowIndex;
+            this.colIndex = colIndex;
+        }
+    }
+
+    /** 在前 30 行内寻找同时包含任一关键健列的表头行 */
+    private static HeaderLocate locateHeader(Sheet sheet, String... requiredAny) {
+        int max = Math.min(sheet.getLastRowNum(), 29);
+        for (int r = 0; r <= max; r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            Map<String, Integer> col = headerIndex(row);
+            if (col.isEmpty()) {
+                continue;
+            }
+            for (String need : requiredAny) {
+                if (firstCol(col, need, aliasOf(need)) != null) {
+                    return new HeaderLocate(r, col);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static CellStyle bizStyle(Styles styles, String biz) {
+        if ("销售预测".equals(biz) || "瓶颈物料".equals(biz)) {
+            return styles.bizGreen;
+        }
+        if (biz.contains("周期")) {
+            return styles.bizBlueRed; // 同蓝底，红字
+        }
+        if (biz.contains("良率")) {
+            return styles.bizBlue;
+        }
+        if (biz.contains("投产厂别")) {
+            return styles.bizYellow;
+        }
+        return styles.center;
+    }
+
+    private static Sheet findSheet(Workbook wb, String name) {
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet s = wb.getSheetAt(i);
+            if (s != null && name.equalsIgnoreCase(s.getSheetName().trim())) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    /** 公共坑位：Sheet 名精确或包含坑位名即可 */
+    private static Sheet findSheetForSlot(Workbook wb, String slotName) {
+        List<String> names = new ArrayList<>();
+        Map<String, Sheet> byName = new LinkedHashMap<>();
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet s = wb.getSheetAt(i);
+            if (s == null || s.getSheetName() == null || s.getSheetName().isBlank()) {
+                continue;
+            }
+            String trimmed = s.getSheetName().trim();
+            if (ModelProdSalesConstants.isGeneratedOutputSheet(trimmed)) {
+                continue;
+            }
+            names.add(trimmed);
+            byName.putIfAbsent(trimmed, s);
+        }
+        String picked = ModelProdSalesConstants.pickSheetNameForSlot(names, slotName);
+        return picked == null ? null : byName.get(picked);
+    }
+
+    private static Map<String, Integer> headerIndex(Row headerRow) {
+        Map<String, Integer> map = new HashMap<>();
+        short last = headerRow.getLastCellNum();
+        for (int c = 0; c < last; c++) {
+            String t = cellText(headerRow.getCell(c));
+            if (!isBlank(t)) {
+                map.put(t.trim(), c);
+            }
+        }
+        return map;
+    }
+
+    private static Integer firstCol(Map<String, Integer> col, String... names) {
+        if (col == null || names == null) {
+            return null;
+        }
+        for (String name : names) {
+            if (name == null || name.isEmpty()) {
+                continue;
+            }
+            Integer hit = findCol(col, name);
+            if (hit != null) {
+                return hit;
+            }
+        }
+        return null;
+    }
+
+    private static Integer findCol(Map<String, Integer> col, String name) {
+        if (col.containsKey(name)) {
+            return col.get(name);
+        }
+        String want = compactHeader(name);
+        for (Map.Entry<String, Integer> e : col.entrySet()) {
+            if (e.getKey() == null) {
+                continue;
+            }
+            if (e.getKey().trim().equalsIgnoreCase(name)) {
+                return e.getValue();
+            }
+            if (compactHeader(e.getKey()).equalsIgnoreCase(want)) {
+                return e.getValue();
+            }
+        }
+        return null;
+    }
+
+    private static String compactHeader(String s) {
+        if (s == null) {
+            return "";
+        }
+        return s.replace(" ", "").replace("\u00A0", "").replace("　", "").trim();
+    }
+
+    private static void putCell(Map<String, String> rec, Row row, Map<String, Integer> col,
+                                String storeKey, String... aliases) {
+        Integer idx = firstCol(col, aliases);
+        if (idx == null) {
+            idx = findCol(col, storeKey);
+        }
+        rec.put(storeKey, idx == null ? "" : cellText(row.getCell(idx)));
+    }
+
+    private static boolean isBlankRow(Row row, int minCols) {
+        int n = Math.max(minCols, row.getLastCellNum());
+        for (int c = 0; c < n; c++) {
+            if (!isBlank(cellText(row.getCell(c)))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String cellText(Cell cell) {
+        if (cell == null) {
+            return "";
+        }
+        return com.poi.modelprodsales.integrate.ModelProdSalesCellReader.read(
+                cell, cell.getSheet() == null ? null : cell.getSheet().getWorkbook());
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.trim().isEmpty();
+    }
+
+    /** 生成多种匹配键：原值、去空格大写、去前导零 */
+    private static List<String> matchKeys(String raw) {
+        List<String> keys = new ArrayList<>();
+        if (raw == null) {
+            return keys;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return keys;
+        }
+        addKey(keys, normalizeKey(trimmed));
+        addKey(keys, normalizeKey(trimmed.replace(" ", "").replace("\u00A0", "").replace("　", "")));
+        // 纯数字时兼容前导零：000123 ↔ 123
+        String digits = trimmed.replaceAll("[^0-9]", "");
+        if (!digits.isEmpty() && digits.equals(trimmed.replace(" ", ""))) {
+            addKey(keys, normalizeKey(digits.replaceFirst("^0+(?!$)", "")));
+            addKey(keys, normalizeKey(digits));
+        }
+        return keys;
+    }
+
+    private static void addKey(List<String> keys, String key) {
+        if (key != null && !key.isEmpty() && !keys.contains(key)) {
+            keys.add(key);
+        }
+    }
+
+    private static String normalizeKey(String s) {
+        return s == null ? "" : s.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static final class Styles {
+        /** 与产销表周表头同色板：按月份循环间隔（淡色） */
+        private static final byte[][] MONTH_PERIOD_FILLS = {
+                {(byte) 252, (byte) 252, (byte) 252},
+                {(byte) 236, (byte) 248, (byte) 240},
+                {(byte) 236, (byte) 242, (byte) 250},
+                {(byte) 252, (byte) 248, (byte) 236},
+                {(byte) 240, (byte) 250, (byte) 246},
+                {(byte) 246, (byte) 240, (byte) 250}
+        };
+
+        /** 固定列表头：淡绿 */
+        final CellStyle header;
+        /** 动态数量列（General） */
+        final CellStyle center;
+        /** 固定标识列（文本 @，防项目代码变日期） */
+        final CellStyle textCenter;
+        final CellStyle percentCenter;
+        /** Optics/Module 周期动态列：与业务分类同蓝底 */
+        final CellStyle cycleCenter;
+        final CellStyle yearBand;
+        /** @deprecated 请用 {@link #periodGroupLabel(int)} */
+        final CellStyle weekGroupLabel;
+        /** 销售预测 / 瓶颈物料：绿底黑字 */
+        final CellStyle bizGreen;
+        /** Optics/Module 良率：蓝底黑字 */
+        final CellStyle bizBlue;
+        /** Optics/Module 周期：蓝底红字 */
+        final CellStyle bizBlueRed;
+        /** 投产厂别（Optics/Module 共 8 行）：淡黄底黑字 */
+        final CellStyle bizYellow;
+        private final Workbook workbook;
+        private final Font boldFont;
+        private final Font smallFont;
+        private final Map<Integer, CellStyle> periodByKey = new HashMap<>();
+        private final Map<Integer, CellStyle> periodHeaderByMonth = new HashMap<>();
+        private final Map<Integer, CellStyle> periodGroupByMonth = new HashMap<>();
+
+        private Styles(Workbook workbook, CellStyle header, CellStyle center, CellStyle textCenter,
+                       CellStyle percentCenter,
+                       CellStyle cycleCenter, CellStyle yearBand, CellStyle weekGroupLabel,
+                       CellStyle bizGreen, CellStyle bizBlue, CellStyle bizBlueRed, CellStyle bizYellow,
+                       Font boldFont, Font smallFont) {
+            this.workbook = workbook;
+            this.header = header;
+            this.center = center;
+            this.textCenter = textCenter;
+            this.percentCenter = percentCenter;
+            this.cycleCenter = cycleCenter;
+            this.yearBand = yearBand;
+            this.weekGroupLabel = weekGroupLabel;
+            this.bizGreen = bizGreen;
+            this.bizBlue = bizBlue;
+            this.bizBlueRed = bizBlueRed;
+            this.bizYellow = bizYellow;
+            this.boldFont = boldFont;
+            this.smallFont = smallFont;
+        }
+
+        /** 周/月表头底色：按 1–12 月循环间隔 */
+        CellStyle periodHeader(int month) {
+            int m = month < 1 ? 1 : month;
+            return periodHeaderByMonth.computeIfAbsent(Integer.valueOf(m), key -> {
+                byte[] fill = MONTH_PERIOD_FILLS[Math.floorMod(key.intValue() - 1, MONTH_PERIOD_FILLS.length)];
+                XSSFCellStyle st = (XSSFCellStyle) solidRgb(workbook, fill[0], fill[1], fill[2], boldFont);
+                st.setWrapText(false);
+                return st;
+            });
+        }
+
+        /** 周列上方月份分组行：同色板、小字 */
+        CellStyle periodGroupLabel(int month) {
+            int m = month < 1 ? 1 : month;
+            return periodGroupByMonth.computeIfAbsent(Integer.valueOf(m), key -> {
+                CellStyle base = periodHeader(key.intValue());
+                XSSFCellStyle st = (XSSFCellStyle) workbook.createCellStyle();
+                st.cloneStyleFrom(base);
+                st.setFont(smallFont);
+                return st;
+            });
+        }
+
+        /** 动态列边框：外缘黑、其余灰；cycleFill 时用周期蓝底 */
+        CellStyle periodCell(boolean percent, int outerEdges) {
+            return periodCell(percent, outerEdges, false);
+        }
+
+        CellStyle periodCell(boolean percent, int outerEdges, boolean cycleFill) {
+            int key = (cycleFill ? 1 : 0) << 5 | (percent ? 1 : 0) << 4 | (outerEdges & 0xF);
+            return periodByKey.computeIfAbsent(key, k -> {
+                XSSFCellStyle st = (XSSFCellStyle) workbook.createCellStyle();
+                if (cycleFill) {
+                    st.cloneStyleFrom(cycleCenter);
+                } else {
+                    st.cloneStyleFrom(percent ? percentCenter : center);
+                }
+                ModelProdSalesBorderSupport.applyPeriodBox(st, outerEdges);
+                return st;
+            });
+        }
+
+        static Styles create(Workbook wb) {
+            Font bold = wb.createFont();
+            bold.setBold(true);
+
+            Font red = wb.createFont();
+            red.setColor(IndexedColors.RED.getIndex());
+
+            Font small = wb.createFont();
+            small.setFontHeightInPoints((short) 8);
+
+            XSSFCellStyle header = (XSSFCellStyle) wb.createCellStyle();
+            header.setFont(bold);
+            header.setAlignment(HorizontalAlignment.CENTER);
+            header.setVerticalAlignment(VerticalAlignment.CENTER);
+            ModelProdSalesBorderSupport.applyAllBlack(header);
+            // 仅固定列表头用淡绿；周/月走 periodHeader(month)
+            ModelProdSalesTemplateFormats.applyEmptyTemplateHeaderFill(header);
+            header.setWrapText(false);
+
+            XSSFCellStyle center = (XSSFCellStyle) wb.createCellStyle();
+            center.setAlignment(HorizontalAlignment.CENTER);
+            center.setVerticalAlignment(VerticalAlignment.CENTER);
+            ModelProdSalesBorderSupport.applyAllBlack(center);
+
+            XSSFCellStyle textCenter = (XSSFCellStyle) wb.createCellStyle();
+            textCenter.cloneStyleFrom(center);
+            textCenter.setDataFormat(wb.createDataFormat().getFormat("@"));
+
+            XSSFCellStyle percentCenter = (XSSFCellStyle) wb.createCellStyle();
+            percentCenter.cloneStyleFrom(center);
+            percentCenter.setDataFormat(ModelProdSalesPercentSupport.percentDataFormat(wb.createDataFormat()));
+
+            CellStyle yearBand = solidRgb(wb, (byte) 0xE8, (byte) 0xF0, (byte) 0xF8, bold);
+
+            // 兼容旧字段：默认取 1 月色，实际写表用 periodGroupLabel(month)
+            CellStyle weekGroupLabel = solidRgb(wb,
+                    MONTH_PERIOD_FILLS[0][0], MONTH_PERIOD_FILLS[0][1], MONTH_PERIOD_FILLS[0][2], small);
+
+            // 业务分类底色偏淡，避免整行视觉过重；文本格式防标识串被当成日期
+            short textFmt = wb.createDataFormat().getFormat("@");
+            CellStyle bizGreen = solidRgb(wb, (byte) 0xE8, (byte) 0xF5, (byte) 0xE9, null);
+            bizGreen.setDataFormat(textFmt);
+            CellStyle bizBlue = solidRgb(wb, (byte) 0xE3, (byte) 0xF2, (byte) 0xFD, null);
+            bizBlue.setDataFormat(textFmt);
+            CellStyle bizBlueRed = solidRgb(wb, (byte) 0xE3, (byte) 0xF2, (byte) 0xFD, red);
+            bizBlueRed.setDataFormat(textFmt);
+            CellStyle bizYellow = solidRgb(wb, (byte) 0xFF, (byte) 0xF9, (byte) 0xE6, null);
+            bizYellow.setDataFormat(textFmt);
+            // 周期动态列：同蓝底，黑字（业务分类格仍用红字）
+            CellStyle cycleCenter = solidRgb(wb, (byte) 0xE3, (byte) 0xF2, (byte) 0xFD, null);
+
+            return new Styles(wb, header, center, textCenter, percentCenter, cycleCenter, yearBand, weekGroupLabel,
+                    bizGreen, bizBlue, bizBlueRed, bizYellow, bold, small);
+        }
+
+        private static CellStyle solidRgb(Workbook wb, byte r, byte g, byte b, Font font) {
+            XSSFCellStyle s = (XSSFCellStyle) wb.createCellStyle();
+            s.setAlignment(HorizontalAlignment.CENTER);
+            s.setVerticalAlignment(VerticalAlignment.CENTER);
+            ModelProdSalesBorderSupport.applyAllBlack(s);
+            s.setFillForegroundColor(new XSSFColor(new byte[]{r, g, b}, null));
+            s.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            s.setWrapText(true);
+            if (font != null) {
+                s.setFont(font);
+            }
+            return s;
+        }
+    }
+}

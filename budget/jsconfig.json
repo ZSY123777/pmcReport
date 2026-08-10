@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@fileVaultAuth": ["src/modules/fileVaultAuth"],
+      "@fileVaultAuth/*": ["src/modules/fileVaultAuth/*"]
+    }
+  },
+  "exclude": ["node_modules", "dist"]
+}

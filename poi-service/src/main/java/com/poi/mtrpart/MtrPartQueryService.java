@@ -1,0 +1,212 @@
+package com.poi.mtrpart;
+
+import lombok.extern.slf4j.Slf4j;
+import org.apache.poi.ss.usermodel.*;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+
+@Slf4j
+@Service
+public class MtrPartQueryService {
+
+    private static final String PART_NO_HEADER = "料号";
+    private static final String[] EXPORT_HEADERS = {
+            "料号", "项目号", "项目名称", "PM", "外部品名", "制造商"
+    };
+
+    private final MaterialBasicInfoRepository repository;
+
+    public MtrPartQueryService(MaterialBasicInfoRepository repository) {
+        this.repository = repository;
+    }
+
+    /**
+     * 根据料号列表查询并聚合物料基础信息，严格保持输入顺序。
+     */
+    public List<MaterialBasicInfoDTO> queryByPartNos(List<String> partNoList) {
+        List<String> normalized = MaterialBasicInfoAggregator.normalizePartNoList(partNoList);
+        if (normalized.isEmpty()) {
+            throw new IllegalArgumentException("请提供至少一个料号");
+        }
+
+        List<String> queryKeys = MaterialBasicInfoAggregator.distinctPartNos(normalized);
+        log.info("料号查询: 输入 {} 个，去重后查询 {} 个", normalized.size(), queryKeys.size());
+
+        Map<String, String> extPnByPartNo = MaterialBasicInfoRepository.toExtPnMap(
+                repository.findBasicInfoByPartNos(queryKeys));
+        Map<String, List<MtrProjectRow>> projectsByPartNo = MaterialBasicInfoRepository.groupProjects(
+                repository.findProjectsByPartNos(queryKeys));
+        Map<String, List<MtrMpnRow>> mpnByPartNo = MaterialBasicInfoRepository.groupMpn(
+                repository.findMpnByPartNos(queryKeys));
+
+        return MaterialBasicInfoAggregator.aggregate(
+                normalized, extPnByPartNo, projectsByPartNo, mpnByPartNo);
+    }
+
+    public ResponseEntity<byte[]> buildTemplateDownload() throws Exception {
+        try (Workbook workbook = new XSSFWorkbook()) {
+            Sheet sheet = workbook.createSheet("料号");
+            Row header = sheet.createRow(0);
+            header.createCell(0).setCellValue(PART_NO_HEADER);
+            sheet.setColumnWidth(0, 20 * 256);
+            return buildExcelResponse(workbook, "料号查询模板.xlsx");
+        }
+    }
+
+    public ResponseEntity<byte[]> importAndExport(MultipartFile file) throws Exception {
+        List<String> partNos = parsePartNosFromExcel(file);
+        List<MaterialBasicInfoDTO> items = queryByPartNos(partNos);
+        return buildResultExcel(items, "料号查询结果.xlsx");
+    }
+
+    public ResponseEntity<byte[]> exportResults(List<MaterialBasicInfoDTO> items) throws Exception {
+        if (items == null || items.isEmpty()) {
+            throw new IllegalArgumentException("没有可导出的数据");
+        }
+        return buildResultExcel(items, "料号查询结果.xlsx");
+    }
+
+    private List<String> parsePartNosFromExcel(MultipartFile file) throws Exception {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("文件不能为空");
+        }
+        String originalName = file.getOriginalFilename();
+        if (originalName == null || (!originalName.endsWith(".xlsx") && !originalName.endsWith(".xls"))) {
+            throw new IllegalArgumentException("只支持 Excel 文件（.xlsx / .xls）");
+        }
+
+        List<String> partNos = new java.util.ArrayList<>();
+        try (Workbook workbook = WorkbookFactory.create(new ByteArrayInputStream(file.getBytes()))) {
+            Sheet sheet = workbook.getSheetAt(0);
+            if (sheet == null) {
+                throw new IllegalArgumentException("Excel 中没有工作表");
+            }
+
+            int partNoColumn = resolvePartNoColumn(sheet);
+            int firstRow = sheet.getFirstRowNum();
+            int lastRow = sheet.getLastRowNum();
+            for (int r = firstRow + 1; r <= lastRow; r++) {
+                Row row = sheet.getRow(r);
+                if (row == null) {
+                    continue;
+                }
+                String value = readCellAsString(row.getCell(partNoColumn));
+                if (!value.isEmpty()) {
+                    partNos.add(value);
+                }
+            }
+        }
+
+        List<String> normalized = MaterialBasicInfoAggregator.normalizePartNoList(partNos);
+        if (normalized.isEmpty()) {
+            throw new IllegalArgumentException("Excel 中未找到有效料号");
+        }
+        return normalized;
+    }
+
+    private int resolvePartNoColumn(Sheet sheet) {
+        Row headerRow = sheet.getRow(sheet.getFirstRowNum());
+        if (headerRow != null) {
+            short lastCell = headerRow.getLastCellNum();
+            for (int c = 0; c < lastCell; c++) {
+                String text = readCellAsString(headerRow.getCell(c));
+                if (PART_NO_HEADER.equals(text) || "PartNo".equalsIgnoreCase(text)) {
+                    return c;
+                }
+            }
+        }
+        return 0;
+    }
+
+    private ResponseEntity<byte[]> buildResultExcel(List<MaterialBasicInfoDTO> items, String fileName) throws Exception {
+        try (Workbook workbook = new XSSFWorkbook()) {
+            Sheet sheet = workbook.createSheet("查询结果");
+            Row header = sheet.createRow(0);
+            for (int i = 0; i < EXPORT_HEADERS.length; i++) {
+                header.createCell(i).setCellValue(EXPORT_HEADERS[i]);
+                sheet.setColumnWidth(i, i == 5 ? 40 * 256 : 18 * 256);
+            }
+
+            int rowIndex = 1;
+            for (MaterialBasicInfoDTO item : items) {
+                Row row = sheet.createRow(rowIndex++);
+                row.createCell(0).setCellValue(nullToEmpty(item.getPartNo()));
+                row.createCell(1).setCellValue(nullToEmpty(item.getProjCode()));
+                row.createCell(2).setCellValue(nullToEmpty(item.getProjName()));
+                row.createCell(3).setCellValue(nullToEmpty(item.getPm()));
+                row.createCell(4).setCellValue(nullToEmpty(item.getExtPN()));
+                row.createCell(5).setCellValue(nullToEmpty(item.getManufacturerInfo()));
+            }
+
+            return buildExcelResponse(workbook, fileName);
+        }
+    }
+
+    private ResponseEntity<byte[]> buildExcelResponse(Workbook workbook, String fileName) throws Exception {
+        byte[] bytes;
+        try (ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            workbook.write(bos);
+            bytes = bos.toByteArray();
+        }
+
+        String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8.name()).replace("+", "%20");
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_OCTET_STREAM);
+        headers.add(HttpHeaders.CONTENT_DISPOSITION,
+                "attachment; filename*=UTF-8''" + encoded);
+        return ResponseEntity.ok().headers(headers).body(bytes);
+    }
+
+    private static String readCellAsString(Cell cell) {
+        if (cell == null) {
+            return "";
+        }
+        if (cell.getCellType() == CellType.STRING) {
+            return cell.getStringCellValue().trim();
+        }
+        if (cell.getCellType() == CellType.NUMERIC) {
+            if (DateUtil.isCellDateFormatted(cell)) {
+                return cell.getLocalDateTimeCellValue().toString();
+            }
+            double num = cell.getNumericCellValue();
+            if (num == Math.floor(num)) {
+                return String.valueOf((long) num);
+            }
+            return String.valueOf(num);
+        }
+        if (cell.getCellType() == CellType.BOOLEAN) {
+            return String.valueOf(cell.getBooleanCellValue());
+        }
+        if (cell.getCellType() == CellType.FORMULA) {
+            try {
+                return cell.getStringCellValue().trim();
+            } catch (Exception ignored) {
+                try {
+                    double num = cell.getNumericCellValue();
+                    if (num == Math.floor(num)) {
+                        return String.valueOf((long) num);
+                    }
+                    return String.valueOf(num);
+                } catch (Exception e) {
+                    return "";
+                }
+            }
+        }
+        return "";
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+}

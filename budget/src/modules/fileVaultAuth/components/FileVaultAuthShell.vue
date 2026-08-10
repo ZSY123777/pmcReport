@@ -1,0 +1,652 @@
+<template>
+  <div class="fv-auth-shell-page">
+    <div class="fv-auth-shell" :class="{ 'is-locked': !authenticated }">
+      <div class="fv-auth-shell-body">
+        <header v-if="showHeader" class="page-header">
+          <h1 class="title">{{ title }}</h1>
+          <div v-if="$slots['header-leading']" class="header-leading">
+            <slot name="header-leading" />
+          </div>
+          <div v-if="$slots['header-extra']" class="header-extra">
+            <slot name="header-extra" />
+          </div>
+          <div v-if="authenticated" class="header-user">
+            <el-dropdown trigger="click" @command="onUserCommand">
+              <span class="user-trigger">
+                <span class="user-avatar">{{ userInitial }}</span>
+                <span class="user-name">{{ authUsername }}</span>
+                <span class="user-caret">▾</span>
+              </span>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="profile">个人中心</el-dropdown-item>
+                  <el-dropdown-item v-if="authIsManager && showPageAdminGrant" command="pageAdmin">管理授权</el-dropdown-item>
+                  <el-dropdown-item v-if="authIsManager && showAudit" command="audit">操作审计</el-dropdown-item>
+                  <el-dropdown-item v-if="authIsManager && showPermission" command="permission">权限管理</el-dropdown-item>
+                  <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
+        </header>
+        <slot />
+      </div>
+
+      <el-dialog
+        v-model="profileVisible"
+        title="个人中心"
+        width="420px"
+        destroy-on-close
+        append-to-body
+        @closed="resetProfileForm"
+        @keyup.enter="(e) => confirmOnEnter(e, submitChangePassword, profileSaving)"
+      >
+        <el-form label-width="88px" @submit.prevent>
+          <el-form-item label="姓名">
+            <el-input :model-value="authUsername" disabled />
+          </el-form-item>
+          <el-form-item label="原密码">
+            <el-input
+              v-model="profileOldPwd"
+              type="password"
+              show-password
+              placeholder="请输入当前密码"
+              autocomplete="current-password"
+            />
+          </el-form-item>
+          <el-form-item label="新密码">
+            <el-input
+              v-model="profileNewPwd"
+              type="password"
+              show-password
+              placeholder="请输入新密码"
+              autocomplete="new-password"
+            />
+          </el-form-item>
+          <el-form-item label="确认密码">
+            <el-input
+              v-model="profileConfirmPwd"
+              type="password"
+              show-password
+              placeholder="请再次输入新密码"
+              autocomplete="new-password"
+              @keyup.enter="submitChangePassword"
+            />
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button @click="profileVisible = false">取消</el-button>
+          <el-button type="primary" :loading="profileSaving" @click="submitChangePassword">
+            保存密码
+          </el-button>
+        </template>
+      </el-dialog>
+    </div>
+
+    <div v-if="!authenticated" class="auth-mask">
+      <div v-if="sessionRestoring" class="auth-restoring">
+        <el-icon class="is-loading"><Loading /></el-icon>
+        <span>正在恢复登录…</span>
+      </div>
+      <div v-else class="auth-dialog">
+        <div class="auth-title">{{ loginTitle }}</div>
+        <div class="auth-desc">请输入真实姓名与密码</div>
+        <el-input
+          v-model="loginName"
+          placeholder="姓名"
+          clearable
+          @keyup.enter="focusPassword"
+        />
+        <el-input
+          ref="passwordInputRef"
+          v-model="loginPassword"
+          type="password"
+          show-password
+          placeholder="密码"
+          class="auth-pwd"
+          @keyup.enter="submitLogin"
+        />
+        <div v-if="loginError" class="auth-error">{{ loginError }}</div>
+        <el-button type="primary" class="auth-btn" :loading="loginLoading" @click="submitLogin">
+          登录
+        </el-button>
+        <el-button class="auth-link-btn" text type="primary" @click="openRegister">
+          没有账号？注册
+        </el-button>
+      </div>
+    </div>
+
+    <el-dialog
+      v-model="registerVisible"
+      title="注册账号"
+      width="400px"
+      destroy-on-close
+      append-to-body
+      @closed="resetRegisterForm"
+      @keyup.enter="(e) => confirmOnEnter(e, submitRegister, regLoading)"
+    >
+      <p class="register-tip">首次使用请注册，姓名即登录名</p>
+      <el-input
+        v-model="regName"
+        placeholder="真实姓名"
+        clearable
+        maxlength="80"
+      />
+      <el-input
+        v-model="regPassword"
+        type="password"
+        show-password
+        placeholder="密码（至少 4 位）"
+        class="auth-pwd"
+      />
+      <el-input
+        v-model="regConfirm"
+        type="password"
+        show-password
+        placeholder="确认密码"
+        class="auth-pwd"
+        @keyup.enter="submitRegister"
+      />
+      <div v-if="regError" class="auth-error">{{ regError }}</div>
+      <template #footer>
+        <el-button @click="registerVisible = false">取消</el-button>
+        <el-button type="primary" :loading="regLoading" @click="submitRegister">注册并登录</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Loading } from '@element-plus/icons-vue'
+import {
+  clearAuth,
+  getUsername,
+  isLoggedIn,
+  isManager as readIsManager
+} from '../session'
+import {
+  changePassword,
+  fetchCurrentUser,
+  login,
+  logout,
+  register
+} from '../api'
+import { formatApiError, formatAuthError } from '../apiError'
+
+const props = defineProps({
+  title: { type: String, default: '' },
+  loginTitle: { type: String, default: '文件库登录' },
+  showHeader: { type: Boolean, default: true },
+  /** 文件库「操作审计」；非文件库页面请关闭 */
+  showAudit: { type: Boolean, default: true },
+  /** 跳转文件库权限管理；非文件库页可按需关闭 */
+  showPermission: { type: Boolean, default: true },
+  /** OutTH 等页：「管理授权」入口，仅超级管理员可见 */
+  showPageAdminGrant: { type: Boolean, default: false }
+})
+
+const authenticated = defineModel('authenticated', { type: Boolean, default: false })
+const username = defineModel('username', { type: String, default: '' })
+const isManager = defineModel('isManager', { type: Boolean, default: false })
+
+const emit = defineEmits(['ready', 'logout', 'audit', 'page-admin'])
+
+const sessionRestoring = ref(true)
+const authUsername = ref(getUsername())
+const authIsManager = ref(readIsManager())
+/** 防止「恢复会话」异步结果覆盖已成功的登录态 */
+let restoreSeq = 0
+
+const loginName = ref('')
+const loginPassword = ref('')
+const loginError = ref('')
+const loginLoading = ref(false)
+const passwordInputRef = ref(null)
+
+const regName = ref('')
+const regPassword = ref('')
+const regConfirm = ref('')
+const regError = ref('')
+const regLoading = ref(false)
+const registerVisible = ref(false)
+
+const profileVisible = ref(false)
+const profileOldPwd = ref('')
+const profileNewPwd = ref('')
+const profileConfirmPwd = ref('')
+const profileSaving = ref(false)
+
+const userInitial = computed(() => {
+  const name = (authUsername.value || '').trim()
+  return name ? name.charAt(0) : '用'
+})
+
+function syncModelsFromAuth() {
+  username.value = authUsername.value
+  isManager.value = authIsManager.value
+  authenticated.value = true
+}
+
+function clearModels() {
+  authUsername.value = ''
+  authIsManager.value = false
+  username.value = ''
+  isManager.value = false
+  authenticated.value = false
+}
+
+function confirmOnEnter(e, submit, loading) {
+  const isLoading = loading && typeof loading === 'object' ? loading.value : !!loading
+  if (isLoading) return
+  if (e.isComposing) return
+  const tag = (e.target?.tagName || '').toLowerCase()
+  if (tag === 'textarea' && !e.ctrlKey) return
+  if (tag === 'textarea') e.preventDefault()
+  if (tag === 'button') return
+  if (e.target?.closest?.('.el-checkbox')) return
+  if (e.target?.closest?.('.el-table__body')) return
+  if (e.target?.closest?.('.el-upload')) return
+  submit()
+}
+
+function focusPassword() {
+  passwordInputRef.value?.focus?.()
+}
+
+function openRegister() {
+  resetRegisterForm()
+  registerVisible.value = true
+}
+
+function resetRegisterForm() {
+  regName.value = ''
+  regPassword.value = ''
+  regConfirm.value = ''
+  regError.value = ''
+}
+
+function openProfile() {
+  resetProfileForm()
+  profileVisible.value = true
+}
+
+function resetProfileForm() {
+  profileOldPwd.value = ''
+  profileNewPwd.value = ''
+  profileConfirmPwd.value = ''
+}
+
+function emitReady() {
+  emit('ready', {
+    username: authUsername.value,
+    isManager: authIsManager.value
+  })
+}
+
+async function submitLogin() {
+  const name = loginName.value.trim()
+  const pwd = loginPassword.value
+  if (!name && !pwd) {
+    loginError.value = '请填写姓名和密码'
+    return
+  }
+  if (!name) {
+    loginError.value = '请填写姓名'
+    return
+  }
+  if (!pwd) {
+    loginError.value = '请填写密码'
+    return
+  }
+  loginLoading.value = true
+  loginError.value = ''
+  try {
+    const data = await login(name, pwd)
+    restoreSeq += 1
+    authUsername.value = data.username || name
+    authIsManager.value = !!data.isManager
+    syncModelsFromAuth()
+    loginPassword.value = ''
+    loginError.value = ''
+    emitReady()
+  } catch (e) {
+    loginError.value = formatAuthError(e, '登录')
+  } finally {
+    loginLoading.value = false
+  }
+}
+
+async function submitRegister() {
+  const name = regName.value.trim()
+  const pwd = regPassword.value
+  const confirm = regConfirm.value
+  if (!name || !pwd || !confirm) {
+    regError.value = '请填写完整注册信息'
+    return
+  }
+  if (pwd !== confirm) {
+    regError.value = '两次密码不一致'
+    return
+  }
+  regLoading.value = true
+  regError.value = ''
+  try {
+    const data = await register(name, pwd)
+    restoreSeq += 1
+    authUsername.value = data.username || name
+    authIsManager.value = !!data.isManager
+    syncModelsFromAuth()
+    registerVisible.value = false
+    resetRegisterForm()
+    emitReady()
+  } catch (e) {
+    regError.value = formatAuthError(e, '注册')
+  } finally {
+    regLoading.value = false
+  }
+}
+
+async function submitChangePassword() {
+  if (!profileOldPwd.value || !profileNewPwd.value || !profileConfirmPwd.value) {
+    ElMessage.warning('请填写完整密码信息')
+    return
+  }
+  if (profileNewPwd.value !== profileConfirmPwd.value) {
+    ElMessage.warning('两次输入的新密码不一致')
+    return
+  }
+  profileSaving.value = true
+  try {
+    await changePassword(profileOldPwd.value, profileNewPwd.value)
+    ElMessage.success('密码已修改，请重新登录')
+    profileVisible.value = false
+    resetProfileForm()
+    clearAuth()
+    clearModels()
+    authenticated.value = false
+  } catch (e) {
+    ElMessage.error(formatApiError(e, '修改失败'))
+  } finally {
+    profileSaving.value = false
+  }
+}
+
+async function handleLogout() {
+  await logout()
+  clearModels()
+  loginName.value = ''
+  loginPassword.value = ''
+  loginError.value = ''
+  profileVisible.value = false
+  emit('logout')
+}
+
+function onUserCommand(command) {
+  if (command === 'profile') {
+    openProfile()
+  } else if (command === 'pageAdmin') {
+    if (!authIsManager.value) return
+    emit('page-admin')
+  } else if (command === 'permission') {
+    window.location.href = '/fileVault/permission'
+  } else if (command === 'audit') {
+    emit('audit')
+  } else if (command === 'logout') {
+    handleLogout()
+  }
+}
+
+async function tryRestoreSession() {
+  const seq = ++restoreSeq
+  sessionRestoring.value = true
+  try {
+    const data = await fetchCurrentUser()
+    if (seq !== restoreSeq) return false
+    authUsername.value = data.username || getUsername()
+    authIsManager.value = !!data.isManager
+    authenticated.value = true
+    syncModelsFromAuth()
+    emitReady()
+    return true
+  } catch (e) {
+    if (seq !== restoreSeq) return false
+    // 已通过登录弹窗成功登录时，不要被迟到的 /me 失败清掉
+    if (authenticated.value && isLoggedIn()) {
+      return true
+    }
+    if (e?.response?.status === 401) {
+      clearAuth()
+    }
+    authenticated.value = false
+    clearModels()
+    return false
+  } finally {
+    if (seq === restoreSeq) {
+      sessionRestoring.value = false
+    }
+  }
+}
+
+onMounted(() => {
+  if (isLoggedIn()) {
+    authenticated.value = true
+  }
+  tryRestoreSession()
+})
+
+defineExpose({ tryRestoreSession, handleLogout })
+</script>
+
+<style scoped>
+.fv-auth-shell-page {
+  width: 100%;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(160deg, #eef4ff 0%, #f7fbff 45%, #f5f7fa 100%);
+}
+
+.fv-auth-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.fv-auth-shell.is-locked .fv-auth-shell-body {
+  filter: blur(3px);
+  opacity: 0.6;
+  user-select: none;
+  pointer-events: none;
+}
+
+.fv-auth-shell-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.page-header {
+  margin-bottom: 0;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: #fff;
+  border-bottom: 1px solid #ebeef5;
+  box-shadow: 0 1px 0 rgba(31, 45, 61, 0.04);
+}
+
+.header-leading {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid #d0d5dd;
+}
+
+.title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: #1f2d3d;
+  letter-spacing: -0.01em;
+  padding-left: 10px;
+  border-left: 3px solid #0d9488;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.header-extra {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 8px 0 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.header-user {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.user-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 4px;
+  border-radius: 999px;
+  cursor: pointer;
+  color: #64748b;
+  font-size: 13px;
+  border: 1px solid transparent;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.user-trigger:hover {
+  background: #f8fafc;
+  border-color: #e8ecf1;
+}
+
+.user-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #0d9488, #14b8a6);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.user-name {
+  max-width: 100px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: #475569;
+}
+
+.user-caret {
+  font-size: 10px;
+  color: #cbd5e1;
+}
+
+.auth-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.25);
+  backdrop-filter: blur(4px);
+  padding: 16px;
+}
+
+.auth-restoring {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 24px;
+  background: #fff;
+  border-radius: 12px;
+  color: #64748b;
+  font-size: 14px;
+  box-shadow: 0 8px 32px rgba(15, 23, 42, 0.1);
+}
+
+.auth-dialog {
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  background: #fff;
+  border-radius: 16px;
+  padding: 32px 28px 24px;
+  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.12);
+  border: 1px solid #e8ecf1;
+}
+
+.auth-link-btn {
+  width: 100%;
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.register-tip {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: #94a3b8;
+}
+
+.auth-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #1e293b;
+  margin-bottom: 6px;
+  letter-spacing: -0.02em;
+}
+
+.auth-desc {
+  font-size: 13px;
+  color: #94a3b8;
+  margin-bottom: 20px;
+}
+
+.auth-pwd {
+  margin-top: 10px;
+}
+
+.auth-dialog :deep(.el-input__wrapper) {
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px #e8ecf1 inset;
+}
+
+.auth-error {
+  margin-top: 10px;
+  font-size: 13px;
+  color: #ef4444;
+}
+
+.auth-btn {
+  width: 100%;
+  margin-top: 16px;
+  height: 40px;
+  border-radius: 10px;
+  font-weight: 600;
+  font-size: 14px;
+}
+</style>

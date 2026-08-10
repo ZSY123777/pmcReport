@@ -1,0 +1,174 @@
+package com.poi.modelprodsales.integrate;
+
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCols;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
+
+/**
+ * 产销汇总 Sheet 列宽（POI 单位：字符宽 × 256）。
+ */
+public final class ModelProdSalesColumnWidths {
+
+    /** 约 11 个字符 — 月 Jan-26、周 26/1/1 */
+    private static final int W_PERIOD = 11 * 256;
+
+    /** 约 14 个字符 — 量产PC、客户、国别等 */
+    private static final int W_SHORT = 14 * 256;
+
+    /** 约 16 个字符 — 项、配置、系列等 */
+    private static final int W_MEDIUM = 16 * 256;
+
+    /** 约 28 个字符 — 机种 / 大机种 / 项目代码 */
+    private static final int W_DP_MRP = 28 * 256;
+
+    /** 约 12 个字符 — Total、产出与回复差异等 */
+    private static final int W_BRIDGE = 12 * 256;
+
+    /** 约 20 个字符 — WIP+投产*良率与产出差异 */
+    private static final int W_BRIDGE_DIFF = 20 * 256;
+
+    /** 备注 */
+    private static final int W_NARROW = 10 * 256;
+
+    private static final int W_SPACER = 2 * 256;
+
+    private ModelProdSalesColumnWidths() {
+    }
+
+    /**
+     * 默认导出视图：列宽；固定区全部可见。
+     */
+    public static void applyDefaultSheetView(Sheet sheet, ModelProdSalesColumnMap cols) {
+        if (sheet instanceof XSSFSheet) {
+            applyDefaultSheetView((XSSFSheet) sheet, cols);
+            return;
+        }
+        int last = cols.totalCols() - 1;
+        for (int c = 0; c <= last; c++) {
+            sheet.setColumnHidden(c, ModelProdSalesLayout.isDefaultHiddenFixedCol(c));
+            sheet.setColumnWidth(c, widthFor(c, cols));
+        }
+    }
+
+    private static void applyDefaultSheetView(XSSFSheet sheet, ModelProdSalesColumnMap cols) {
+        sheet.setDisplayGuts(false);
+        CTWorksheet ct = sheet.getCTWorksheet();
+        while (ct.sizeOfColsArray() > 0) {
+            ct.removeCols(0);
+        }
+        CTCols ctCols = ct.addNewCols();
+        int last = cols.totalCols() - 1;
+        for (int c = 0; c <= last; c++) {
+            CTCol col = ctCols.addNewCol();
+            long excelCol = c + 1L;
+            col.setMin(excelCol);
+            col.setMax(excelCol);
+            int width = widthFor(c, cols);
+            col.setWidth((double) width / 256);
+            col.setCustomWidth(true);
+            if (ModelProdSalesLayout.isDefaultHiddenFixedCol(c)) {
+                col.setHidden(true);
+            }
+        }
+        for (int c = 0; c <= last; c++) {
+            sheet.setColumnHidden(c, ModelProdSalesLayout.isDefaultHiddenFixedCol(c));
+        }
+    }
+
+    /**
+     * 冻结固定列（含「项」）及表头行，横向滚动时保持可见。
+     */
+    public static void applyDefaultFreezePane(Sheet sheet) {
+        sheet.createFreezePane(
+                ModelProdSalesLayout.DEFAULT_FREEZE_COL_SPLIT,
+                ModelProdSalesLayout.DEFAULT_FREEZE_ROW_SPLIT);
+    }
+
+    /**
+     * 设置全部列宽，并取消隐藏/大纲（调试用）。
+     */
+    public static void applyAllVisible(Sheet sheet, ModelProdSalesColumnMap cols) {
+        if (sheet instanceof XSSFSheet) {
+            applyAllVisible((XSSFSheet) sheet, cols);
+            return;
+        }
+        int last = cols.totalCols() - 1;
+        for (int c = 0; c <= last; c++) {
+            sheet.setColumnHidden(c, false);
+            sheet.setColumnWidth(c, widthFor(c, cols));
+        }
+    }
+
+    private static void applyAllVisible(XSSFSheet sheet, ModelProdSalesColumnMap cols) {
+        sheet.setDisplayGuts(false);
+        CTWorksheet ct = sheet.getCTWorksheet();
+        while (ct.sizeOfColsArray() > 0) {
+            ct.removeCols(0);
+        }
+        CTCols ctCols = ct.addNewCols();
+        int last = cols.totalCols() - 1;
+        for (int c = 0; c <= last; c++) {
+            CTCol col = ctCols.addNewCol();
+            long excelCol = c + 1L;
+            col.setMin(excelCol);
+            col.setMax(excelCol);
+            int width = widthFor(c, cols);
+            col.setWidth((double) width / 256);
+            col.setCustomWidth(true);
+        }
+        for (int c = 0; c <= last; c++) {
+            sheet.setColumnHidden(c, false);
+        }
+    }
+
+    public static void apply(SheetLike sheet, ModelProdSalesColumnMap cols) {
+        int last = cols.totalCols() - 1;
+        for (int c = 0; c <= last; c++) {
+            sheet.setColumnWidth(c, widthFor(c, cols));
+        }
+    }
+
+    public static int widthFor(int col0, ModelProdSalesColumnMap cols) {
+        if (col0 == ModelProdSalesLayout.COL_ITEM) {
+            return W_MEDIUM;
+        }
+        if (col0 >= 0 && col0 < ModelProdSalesLayout.COL_ITEM) {
+            if (col0 == ModelProdSalesLayout.COL_MODEL
+                    || col0 == ModelProdSalesLayout.COL_MAJOR_MODEL
+                    || col0 == ModelProdSalesLayout.COL_PROJECT_CODE) {
+                return W_DP_MRP;
+            }
+            if (col0 == ModelProdSalesLayout.COL_CONFIG
+                    || col0 == ModelProdSalesLayout.COL_SERIES) {
+                return W_MEDIUM;
+            }
+            return W_SHORT;
+        }
+        if (col0 == cols.spacerLeft() || col0 == cols.spacerRight()) {
+            return W_SPACER;
+        }
+        if (col0 >= cols.bridgeStart() && col0 <= cols.bridgeEnd()) {
+            int bridgeIdx = col0 - cols.bridgeStart();
+            if (bridgeIdx == 2) {
+                return W_BRIDGE_DIFF;
+            }
+            if (bridgeIdx == 3) {
+                return W_NARROW;
+            }
+            return W_BRIDGE;
+        }
+        if (col0 >= cols.monthStart() && col0 <= cols.monthEnd()) {
+            return W_PERIOD;
+        }
+        if (col0 >= cols.weekStart() && col0 <= cols.weekEnd()) {
+            return W_PERIOD;
+        }
+        return W_SHORT;
+    }
+
+    public interface SheetLike {
+        void setColumnWidth(int col0, int width);
+    }
+}

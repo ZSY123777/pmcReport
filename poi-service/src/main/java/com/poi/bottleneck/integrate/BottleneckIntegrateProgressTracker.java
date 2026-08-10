@@ -1,0 +1,224 @@
+package com.poi.bottleneck.integrate;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 瓶颈集成实时进度（内存态，供前端轮询）。与 {@link BottleneckIntegrateOpLog} 步骤同步更新。
+ */
+public final class BottleneckIntegrateProgressTracker {
+
+    private static final Object LOCK = new Object();
+    private static volatile Snapshot SNAPSHOT = Snapshot.idle();
+
+    private BottleneckIntegrateProgressTracker() {
+    }
+
+    public static void begin(String mode) {
+        synchronized (LOCK) {
+            SNAPSHOT = Snapshot.running(mode, 1, "已进入后端，正在解析与校验源数据…");
+        }
+    }
+
+    public static void onStep(String stepName, String detail) {
+        int uiStep = mapUiStep(stepName, detail);
+        String text = buildStatusText(stepName, detail);
+        synchronized (LOCK) {
+            Snapshot cur = SNAPSHOT;
+            if (!cur.running) {
+                return;
+            }
+            int nextStep = Math.max(cur.stepIndex, uiStep);
+            SNAPSHOT = Snapshot.running(cur.mode, nextStep, text);
+        }
+    }
+
+    public static void end(boolean ok, String detail) {
+        synchronized (LOCK) {
+            Snapshot cur = SNAPSHOT;
+            if (!cur.running) {
+                SNAPSHOT = Snapshot.idle();
+                return;
+            }
+            if (ok) {
+                SNAPSHOT = Snapshot.done(cur.mode, detail);
+            } else {
+                SNAPSHOT = Snapshot.failed(cur.mode, cur.stepIndex, detail);
+            }
+        }
+    }
+
+    public static void reset() {
+        synchronized (LOCK) {
+            SNAPSHOT = Snapshot.idle();
+        }
+    }
+
+    public static Snapshot snapshot() {
+        return SNAPSHOT;
+    }
+
+    static int mapUiStep(String stepName, String detail) {
+        if (stepName == null || stepName.isEmpty()) {
+            return 1;
+        }
+        switch (stepName) {
+            case "Cache":
+            case "源表预读":
+                return 2;
+            case "output":
+            case "write":
+            case "周表头":
+            case "样式":
+                return 3;
+            case "数据量":
+            case "落盘":
+            case "完成":
+                return 4;
+            case "解析":
+            case "版式":
+            case "用户端":
+            case "bom":
+            case "列映射":
+            case "表头行":
+            case "块标签":
+            case "init":
+            default:
+                return 1;
+        }
+    }
+
+    private static String buildStatusText(String stepName, String detail) {
+        String d = detail == null ? "" : detail.trim();
+        if (d.isEmpty()) {
+            return defaultLabel(stepName);
+        }
+        if ("output".equals(stepName) && d.contains("开始机型")) {
+            return d;
+        }
+        if ("output".equals(stepName) && d.contains("机型完成")) {
+            return d;
+        }
+        if ("write".equals(stepName) && (d.contains("块进度") || d.contains("制程完成"))) {
+            return d;
+        }
+        if ("落盘".equals(stepName)) {
+            return d.contains("完成") ? "正在落盘与下载…" : d;
+        }
+        if ("Cache".equals(stepName)) {
+            return "正在构建中间层（L1Meta 缓存）…";
+        }
+        if ("源表预读".equals(stepName)) {
+            return "正在预读源表索引…";
+        }
+        if ("init".equals(stepName) && d.contains("可集成机种")) {
+            return d;
+        }
+        if ("解析".equals(stepName)) {
+            return "正在解析源 Sheet…";
+        }
+        if ("列映射".equals(stepName) || "表头行".equals(stepName) || "块标签".equals(stepName)) {
+            return "正在解析列映射与表头…";
+        }
+        if ("版式".equals(stepName) || "用户端".equals(stepName)) {
+            return "正在校验版式与用户端绑定…";
+        }
+        if ("bom".equals(stepName)) {
+            return "正在预处理 BOM 替代组…";
+        }
+        return d.length() > 120 ? d.substring(0, 120) + "…" : d;
+    }
+
+    private static String defaultLabel(String stepName) {
+        switch (stepName) {
+            case "Cache":
+                return "正在构建中间层…";
+            case "源表预读":
+                return "正在预读源表…";
+            case "output":
+            case "write":
+                return "正在按机型生成输出表…";
+            case "落盘":
+                return "正在落盘与下载…";
+            default:
+                return "正在处理…";
+        }
+    }
+
+    public static final class Snapshot {
+        private final boolean running;
+        private final boolean finished;
+        private final boolean success;
+        private final String mode;
+        private final int stepIndex;
+        private final String statusText;
+        private final long updatedAt;
+
+        private Snapshot(boolean running, boolean finished, boolean success,
+                         String mode, int stepIndex, String statusText, long updatedAt) {
+            this.running = running;
+            this.finished = finished;
+            this.success = success;
+            this.mode = mode == null ? "" : mode;
+            this.stepIndex = stepIndex;
+            this.statusText = statusText == null ? "" : statusText;
+            this.updatedAt = updatedAt;
+        }
+
+        static Snapshot idle() {
+            return new Snapshot(false, false, false, "", 0, "", System.currentTimeMillis());
+        }
+
+        static Snapshot running(String mode, int stepIndex, String statusText) {
+            return new Snapshot(true, false, false, mode, stepIndex, statusText, System.currentTimeMillis());
+        }
+
+        static Snapshot done(String mode, String statusText) {
+            return new Snapshot(false, true, true, mode, 5, statusText, System.currentTimeMillis());
+        }
+
+        static Snapshot failed(String mode, int stepIndex, String statusText) {
+            return new Snapshot(false, true, false, mode, stepIndex, statusText, System.currentTimeMillis());
+        }
+
+        public boolean isRunning() {
+            return running;
+        }
+
+        public boolean isFinished() {
+            return finished;
+        }
+
+        public boolean isSuccess() {
+            return success;
+        }
+
+        public String getMode() {
+            return mode;
+        }
+
+        public int getStepIndex() {
+            return stepIndex;
+        }
+
+        public String getStatusText() {
+            return statusText;
+        }
+
+        public long getUpdatedAt() {
+            return updatedAt;
+        }
+
+        public Map<String, Object> toMap() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("running", running);
+            m.put("finished", finished);
+            m.put("success", success);
+            m.put("mode", mode);
+            m.put("step_index", stepIndex);
+            m.put("status_text", statusText);
+            m.put("updated_at", updatedAt);
+            return m;
+        }
+    }
+}

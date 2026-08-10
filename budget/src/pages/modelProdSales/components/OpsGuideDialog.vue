@@ -1,0 +1,1384 @@
+<template>
+  <el-dialog
+    :model-value="modelValue"
+    :width="dialogWidthPx"
+    align-center
+    append-to-body
+    destroy-on-close
+    class="mps-guide-dialog"
+    :class="{ 'is-maximized': isMaximized }"
+    modal-class="mps-guide-dialog-modal"
+    :z-index="3400"
+    :style="dialogCssVars"
+    @update:model-value="emit('update:modelValue', $event)"
+    @opened="onOpened"
+    @closed="onClosed"
+  >
+    <template #header="{ titleId, titleClass, close }">
+      <div class="guide-dialog-header">
+        <span :id="titleId" :class="titleClass">机种产销数据表 · 操作说明</span>
+        <div class="guide-dialog-header-actions">
+          <button type="button" class="guide-size-btn" @click="toggleMaximize">
+            {{ isMaximized ? '还原' : '放大' }}
+          </button>
+          <button type="button" class="guide-size-btn guide-close-btn" aria-label="关闭" @click="close">
+            ×
+          </button>
+        </div>
+      </div>
+    </template>
+    <div class="guide-shell">
+      <aside class="guide-sidebar">
+        <div class="guide-sidebar-title">目录</div>
+        <nav class="guide-toc">
+          <template v-for="item in tocItems" :key="item.id || item.label">
+            <div v-if="item.type === 'group'" class="guide-toc-group">{{ item.label }}</div>
+            <a
+              v-else
+              href="#"
+              class="guide-toc-link"
+              :class="{ 'is-active': activeSection === item.id }"
+              @click.prevent="scrollTo(item.id)"
+            >
+              {{ item.label }}
+            </a>
+          </template>
+        </nav>
+      </aside>
+      <div ref="contentRef" class="guide-content" @scroll.passive="onContentScroll">
+        <section id="g-flow" class="guide-sec">
+          <h4>六步总览</h4>
+          <p class="guide-lead">登录后按左栏六步走完：公共与主数据准备 → 生成个人产销表 → 产出区确认 → 多份汇总成终表。</p>
+          <div class="mps-flowmap" aria-label="机种产销六步流程">
+            <div class="mps-flowmap-vtrack">
+              <div class="mps-flowmap-node mps-flowmap-node--root">
+                <strong>需登录</strong>
+              </div>
+
+              <div class="mps-flowmap-arrows" aria-hidden="true">
+                <span>↓</span><span>↓</span><span>↓</span>
+              </div>
+
+              <div class="mps-flowmap-stage">
+                <div class="mps-flowmap-stage-title">一、公共数据</div>
+                <div class="mps-flowmap-node mps-flowmap-node--system">
+                  <span class="mps-flowmap-idx">1</span>
+                  <div>
+                    <strong>公共数据</strong>
+                    <em>Sheet 须含 PCS_DP_DETAIL</em>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mps-flowmap-arrows" aria-hidden="true">
+                <span>↓</span><span>↓</span><span>↓</span>
+              </div>
+
+              <div class="mps-flowmap-stage">
+                <div class="mps-flowmap-stage-title">二、主数据区</div>
+                <div class="mps-flowmap-node mps-flowmap-node--personal">
+                  <div>
+                    <strong>主数据 → 产销填写模板</strong>
+                    <em>选月生成填报 Excel</em>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mps-flowmap-arrow-row">
+                <div class="mps-flowmap-arrows" aria-hidden="true">
+                  <span>↓</span><span>↓</span><span>↓</span>
+                </div>
+                <span class="mps-flowmap-arrow-tag">上传填写表</span>
+              </div>
+
+              <div class="mps-flowmap-node mps-flowmap-node--personal mps-flowmap-node--output">
+                <div>
+                  <strong>三、生成产销表</strong>
+                  <em>公式版 / 数据版 · 弹窗选月</em>
+                </div>
+              </div>
+
+              <div class="mps-flowmap-arrow-row">
+                <div class="mps-flowmap-arrows" aria-hidden="true">
+                  <span>↓</span><span>↓</span><span>↓</span>
+                </div>
+                <span class="mps-flowmap-arrow-tag mps-flowmap-arrow-tag--accent">写入产出</span>
+              </div>
+
+              <div class="mps-flowmap-stage mps-flowmap-stage--highlight">
+                <div class="mps-flowmap-stage-title">四、产销表存储 · 手改</div>
+                <div class="mps-flowmap-join mps-flowmap-join--wide">
+                  <div class="mps-flowmap-parallel">
+                    <div class="mps-flowmap-join-col">
+                      <div class="mps-flowmap-node mps-flowmap-node--output">
+                        <div>
+                          <strong>直接生成区</strong>
+                          <em>系统自动表</em>
+                        </div>
+                      </div>
+                    </div>
+                    <span class="mps-flowmap-parallel-mark" aria-hidden="true">∥</span>
+                    <div class="mps-flowmap-join-col">
+                      <div class="mps-flowmap-node mps-flowmap-node--output mps-flowmap-node--optional">
+                        <span class="mps-flowmap-idx">可选</span>
+                        <div>
+                          <strong>手改回传</strong>
+                          <em>同月标准表头</em>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mps-flowmap-arrows" aria-hidden="true">
+                <span>↓</span><span>↓</span><span>↓</span>
+              </div>
+
+              <div class="mps-flowmap-stage">
+                <div class="mps-flowmap-stage-title">五、确认产销表</div>
+                <div class="mps-flowmap-node mps-flowmap-node--action">
+                  <div>
+                    <strong>人 + 月唯一确认</strong>
+                    <em>本月仅一份生效；可取消后换表</em>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mps-flowmap-arrows" aria-hidden="true">
+                <span>↓</span><span>↓</span><span>↓</span>
+              </div>
+
+              <div class="mps-flowmap-stage">
+                <div class="mps-flowmap-stage-title">六、产销汇总</div>
+                <div class="mps-flowmap-join mps-flowmap-join--wide">
+                  <div class="mps-flowmap-parallel">
+                    <div class="mps-flowmap-join-col">
+                      <div class="mps-flowmap-node mps-flowmap-node--system">
+                        <div>
+                          <strong>汇总（带公式）</strong>
+                          <em>保留并重写行偏移</em>
+                        </div>
+                      </div>
+                    </div>
+                    <span class="mps-flowmap-parallel-mark" aria-hidden="true">∥</span>
+                    <div class="mps-flowmap-join-col">
+                      <div class="mps-flowmap-node mps-flowmap-node--system">
+                        <div>
+                          <strong>汇总（纯数据）</strong>
+                          <em>按序叠数值，无活公式</em>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mps-flowmap-arrows" aria-hidden="true">
+                <span>↓</span><span>↓</span><span>↓</span>
+              </div>
+
+              <div class="mps-flowmap-node mps-flowmap-node--primary mps-flowmap-node--system">
+                <span class="mps-flowmap-idx">终</span>
+                <div>
+                  <strong>产销最终表</strong>
+                  <em>带公式 / 纯数据 文件名区分</em>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="g-steps" class="guide-sec">
+          <h4>分步操作要点</h4>
+          <table class="guide-table guide-table--compact mps-zones-table">
+            <thead>
+              <tr>
+                <th class="col-item">步骤</th>
+                <th class="col-logic">做什么</th>
+                <th class="col-mw">选月</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="col-item">一、公共数据</td>
+                <td class="col-logic">上传 PCS；文件内须有 Sheet「PCS_DP_DETAIL」（名称包含亦可）。同坑位再传覆盖。登录用户可删。</td>
+                <td class="col-mw">否</td>
+              </tr>
+              <tr>
+                <td class="col-item">二、主数据区</td>
+                <td class="col-logic">上传主数据；弹窗选月生成「产销填写」模板（也可空表头/汇总版）。本人可删自己的主数据。</td>
+                <td class="col-mw">生成模板时选</td>
+              </tr>
+              <tr>
+                <td class="col-item">三、生成产销表</td>
+                <td class="col-logic">点「公式版 / 数据版」→ 弹窗选目标月并勾选个人填写 Excel → 系统月集成后写出。页面此处不必先选月。</td>
+                <td class="col-mw">弹窗内选</td>
+              </tr>
+              <tr>
+                <td class="col-item">四、存储 / 手改</td>
+                <td class="col-logic">先选目标月：左看直接生成区，右可选手改回传（表头须对应当月）。行内「确认」进入第五步。</td>
+                <td class="col-mw"><strong>必须</strong></td>
+              </tr>
+              <tr>
+                <td class="col-item">五、确认</td>
+                <td class="col-logic">本月每人仅一份已确认生效。已确认源文件禁用「确认」与「删除」；换表或删除源文件须先「取消确认」。他人已确认时不可再确认占位。</td>
+                <td class="col-mw"><strong>必须</strong></td>
+              </tr>
+              <tr>
+                <td class="col-item">六、汇总</td>
+                <td class="col-logic">只勾第五步「已确认」表；下方调合并顺序后确认。顺序 = 终表纵向叠套顺序。</td>
+                <td class="col-mw"><strong>必须</strong>（与确认同月）</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="guide-note">生成与汇总可能较久；请勿重复连点。他人正在生成时会提示占用。</p>
+        </section>
+
+        <section id="g-rollup" class="guide-sec">
+          <h4>两种汇总</h4>
+          <table class="guide-table guide-table--compact">
+            <thead>
+              <tr>
+                <th class="col-item">模式</th>
+                <th class="col-logic">行为</th>
+                <th class="col-mw">适用</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="col-item">汇总（带公式）</td>
+                <td class="col-logic">按勾选顺序纵向叠「项目汇总 / 产销汇总 / 产销xxxx」。个人表若带公式则保留，并按叠表后的行偏移重写引用。</td>
+                <td class="col-mw">要在终表里继续改公式、联动计算</td>
+              </tr>
+              <tr>
+                <td class="col-item">汇总（纯数据）</td>
+                <td class="col-logic">同样按序叠表，但所有公式格落成数值/文本，不写活公式。</td>
+                <td class="col-mw">只要定稿数值、避免公式错位</td>
+              </tr>
+            </tbody>
+          </table>
+          <ul class="guide-list">
+            <li>同产品键多份各叠各套，不去重合并。</li>
+            <li>产出名：<code>产销最终_带公式_M-d.xlsx</code> / <code>产销最终_纯数据_M-d.xlsx</code>。</li>
+            <li>终表历史「类型」列可区分两种汇总；旧文件可能仍显示「产销汇总」。</li>
+          </ul>
+        </section>
+
+        <section id="g-plant" class="guide-sec">
+          <h4>厂别表 · 各项口径</h4>
+          <table class="guide-table guide-table--compact">
+            <thead>
+              <tr>
+                <th class="col-item">项</th>
+                <th class="col-logic">口径</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="col-item">产销xxxx · 销售 / 各项</td>
+                <td class="col-logic">← 项目汇总（含投产计划-DP 所用销售，不经产销汇总，避免环引用）</td>
+              </tr>
+              <tr>
+                <td class="col-item">产销xxxx · 良率 / 周期 / 厂别比例</td>
+                <td class="col-logic">← 项目汇总；良率空=1，比例空/「-」=0</td>
+              </tr>
+              <tr>
+                <td class="col-item">产销汇总各项</td>
+                <td class="col-logic">= SUM(各产销xxxx)；厂别「-」按 0；手改厂别后汇总公式联动</td>
+              </tr>
+              <tr>
+                <td class="col-item">厂区-DP（A 列）</td>
+                <td class="col-logic">只约束<strong>销售预测</strong>落厂（A 含本厂号才落值，否则 0）；不决定投产计划-DP 写哪厂</td>
+              </tr>
+              <tr>
+                <td class="col-item">投产计划-DP</td>
+                <td class="col-logic">量 = ROUND(销售÷(光×模良率)×光学厂别比例, 0)；写在<strong>投产厂别比例</strong>所在厂；落周 = 销售周 − lead</td>
+              </tr>
+              <tr>
+                <td class="col-item">DP · lead</td>
+                <td class="col-logic">lead = |光周期| + |模周期|（4 与 -4 同义）[+ 跨厂 1 周]</td>
+              </tr>
+              <tr>
+                <td class="col-item">跨厂 +1</td>
+                <td class="col-logic">同产品 ≥2 个产销xxxx；且本厂光学比例有值，并且（模块比例空 或 光% &lt; 模%）。<strong>不再</strong>因「A 命中但光学在别厂」加周</td>
+              </tr>
+              <tr>
+                <td class="col-item">同格多源</td>
+                <td class="col-logic">多个销售周因不同 lead 落入同一 DP 格时，有销量的源周贡献相加；无销量源周不占格</td>
+              </tr>
+              <tr>
+                <td class="col-item">瓶颈投产-物料</td>
+                <td class="col-logic">项目汇总 × Optics 比例；无周期偏移</td>
+              </tr>
+              <tr>
+                <td class="col-item">模块投入</td>
+                <td class="col-logic">瓶颈×光良率×模比例，按|光周期|前移；跨厂缺料可再延 1 周；汇总=SUM厂别</td>
+              </tr>
+              <tr>
+                <td class="col-item">模块产出</td>
+                <td class="col-logic">本表投入×模良率，按|模周期|前移；汇总=SUM厂别</td>
+              </tr>
+              <tr>
+                <td class="col-item">PMC / 光学产能 / 模块产能</td>
+                <td class="col-logic">空（「-」）</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section id="g-names" class="guide-sec">
+          <h4>下载文件名</h4>
+          <p class="guide-lead"><code>M-d</code> = 月-日（如 8-10）。上传源再下载一般保留原名。</p>
+          <table class="guide-table guide-table--compact">
+            <thead>
+              <tr>
+                <th class="col-item">区域</th>
+                <th class="col-logic">规则</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="col-item">公共 · 空模板</td>
+                <td class="col-logic"><code>PCS_DP_DETAIL填写模板_M-d.xlsx</code></td>
+              </tr>
+              <tr>
+                <td class="col-item">主数据 · 空模板</td>
+                <td class="col-logic"><code>项目数据填写模板_M-d.xlsx</code></td>
+              </tr>
+              <tr>
+                <td class="col-item">主数据 → 产销填写</td>
+                <td class="col-logic"><code>产销填写_M-d.xlsx</code></td>
+              </tr>
+              <tr>
+                <td class="col-item">直接生成区</td>
+                <td class="col-logic"><code>产销_自动_{用户}_M-d.xlsx</code></td>
+              </tr>
+              <tr>
+                <td class="col-item">第五步确认</td>
+                <td class="col-logic"><code>产销_确认_{用户}_M-d.xlsx</code></td>
+              </tr>
+              <tr>
+                <td class="col-item">汇总 · 带公式</td>
+                <td class="col-logic"><code>产销最终_带公式_M-d.xlsx</code></td>
+              </tr>
+              <tr>
+                <td class="col-item">汇总 · 纯数据</td>
+                <td class="col-logic"><code>产销最终_纯数据_M-d.xlsx</code></td>
+              </tr>
+              <tr>
+                <td class="col-item">滚动下月</td>
+                <td class="col-logic">「自×月滚动_源id」格式（直接下载，默认不入库）</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+      </div>
+    </div>
+    <div
+      v-show="!isMaximized"
+      class="guide-resize-handle"
+      title="拖拽调整大小"
+      @mousedown.prevent="startResize"
+    />
+    <template #footer>
+      <el-button type="primary" @click="emit('update:modelValue', false)">知道了</el-button>
+    </template>
+  </el-dialog>
+</template>
+
+<script setup>
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+
+const props = defineProps({
+  modelValue: { type: Boolean, default: false },
+  section: { type: String, default: '' }
+})
+const emit = defineEmits(['update:modelValue'])
+
+const MIN_W = 720
+const MIN_H = 420
+
+function defaultSize() {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1366
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 768
+  return {
+    w: Math.round(Math.min(Math.max(vw * 0.92, 980), vw * 0.96)),
+    h: Math.round(Math.min(Math.max(vh * 0.88, 640), vh * 0.94))
+  }
+}
+
+const size = ref(defaultSize())
+const isMaximized = ref(false)
+const savedBeforeMax = ref(null)
+const dialogWidthPx = computed(() => `${size.value.w}px`)
+const dialogCssVars = computed(() => ({
+  '--mps-guide-w': `${size.value.w}px`,
+  '--mps-guide-h': `${size.value.h}px`
+}))
+
+let resizeState = null
+
+function clampSize(w, h) {
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  return {
+    w: Math.round(Math.min(Math.max(w, MIN_W), vw * 0.98)),
+    h: Math.round(Math.min(Math.max(h, MIN_H), vh * 0.98))
+  }
+}
+
+function toggleMaximize() {
+  if (isMaximized.value) {
+    size.value = savedBeforeMax.value || defaultSize()
+    savedBeforeMax.value = null
+    isMaximized.value = false
+    return
+  }
+  savedBeforeMax.value = { ...size.value }
+  size.value = clampSize(window.innerWidth * 0.98, window.innerHeight * 0.96)
+  isMaximized.value = true
+}
+
+function startResize(e) {
+  if (isMaximized.value) return
+  resizeState = {
+    startX: e.clientX,
+    startY: e.clientY,
+    startW: size.value.w,
+    startH: size.value.h
+  }
+  window.addEventListener('mousemove', onResizeMove)
+  window.addEventListener('mouseup', stopResize)
+  document.body.style.cursor = 'nwse-resize'
+  document.body.style.userSelect = 'none'
+}
+
+function onResizeMove(e) {
+  if (!resizeState) return
+  size.value = clampSize(
+    resizeState.startW + (e.clientX - resizeState.startX),
+    resizeState.startH + (e.clientY - resizeState.startY)
+  )
+}
+
+function stopResize() {
+  resizeState = null
+  window.removeEventListener('mousemove', onResizeMove)
+  window.removeEventListener('mouseup', stopResize)
+  document.body.style.cursor = ''
+  document.body.style.userSelect = ''
+}
+
+const tocItems = [
+  { id: 'g-flow', label: '六步总览' },
+  { id: 'g-steps', label: '分步要点' },
+  { id: 'g-rollup', label: '两种汇总' },
+  { id: 'g-plant', label: '厂别口径' },
+  { id: 'g-names', label: '下载文件名' }
+]
+
+const contentRef = ref(null)
+const activeSection = ref('g-flow')
+
+function scrollTo(id) {
+  const root = contentRef.value
+  const targetId = resolveGuideSectionId(id)
+  if (!root || !targetId) return
+  const el = root.querySelector(`#${CSS.escape(targetId)}`)
+  if (!el) return
+  activeSection.value = targetId
+  // 只滚正文区，避免 scrollIntoView 把整页/弹窗顶飞
+  root.scrollTop = Math.max(0, el.offsetTop - 4)
+}
+
+/** 兼容旧锚点：g-map / g-zones / g-plant-logic / g-download */
+function resolveGuideSectionId(id) {
+  if (!id) return 'g-flow'
+  if (id === 'g-map') return 'g-flow'
+  if (id === 'g-zones') return 'g-steps'
+  if (id === 'g-plant-logic') return 'g-plant'
+  if (id === 'g-download') return 'g-names'
+  return id
+}
+
+function syncActiveSection() {
+  const root = contentRef.value
+  if (!root) return
+  const sections = tocItems
+    .filter(item => item.id)
+    .map(item => ({ id: item.id, el: root.querySelector(`#${CSS.escape(item.id)}`) }))
+    .filter(x => x.el)
+  const top = root.scrollTop + 12
+  let current = sections[0]?.id || 'g-flow'
+  for (const sec of sections) {
+    if (sec.el.offsetTop <= top) current = sec.id
+  }
+  activeSection.value = current
+}
+
+function onContentScroll() {
+  syncActiveSection()
+}
+
+async function onOpened() {
+  if (!isMaximized.value) {
+    size.value = defaultSize()
+  }
+  await nextTick()
+  if (props.section) {
+    scrollTo(props.section)
+  } else {
+    syncActiveSection()
+  }
+}
+
+function onClosed() {
+  stopResize()
+  isMaximized.value = false
+  savedBeforeMax.value = null
+}
+
+watch(
+  () => props.section,
+  (id) => {
+    if (props.modelValue && id) {
+      nextTick(() => scrollTo(id))
+    }
+  }
+)
+
+onBeforeUnmount(() => {
+  stopResize()
+})
+</script>
+
+<style scoped>
+.guide-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding-right: 4px;
+}
+
+.guide-dialog-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.guide-size-btn {
+  border: 0;
+  background: transparent;
+  color: #6b4f2e;
+  font-size: 13px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.guide-size-btn:hover {
+  background: rgba(184, 149, 106, 0.16);
+}
+
+.guide-close-btn {
+  font-size: 18px;
+  width: 28px;
+  padding: 2px 0;
+  color: #8a8276;
+}
+
+.guide-resize-handle {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  z-index: 2;
+  background:
+    linear-gradient(135deg, transparent 0 45%, #c4b5a0 45% 55%, transparent 55%) 0 0 / 100% 100%,
+    linear-gradient(135deg, transparent 0 62%, #c4b5a0 62% 72%, transparent 72%) 0 0 / 100% 100%,
+    linear-gradient(135deg, transparent 0 78%, #c4b5a0 78% 88%, transparent 88%) 0 0 / 100% 100%;
+}
+
+.guide-shell {
+  display: grid;
+  grid-template-columns: 132px 1fr;
+  gap: 20px;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.guide-sidebar {
+  min-height: 0;
+  overflow: auto;
+  border-right: 1px solid var(--el-border-color-lighter, #ebeef5);
+  padding-right: 8px;
+}
+
+.guide-sidebar-title {
+  font-size: 12px;
+  color: #8a8276;
+  margin-bottom: 8px;
+}
+
+.guide-toc {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.guide-toc-group {
+  margin: 10px 0 2px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #9a9286;
+  letter-spacing: 0.04em;
+}
+
+.guide-toc-link {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: #5c564c;
+  text-decoration: none;
+  font-size: 13px;
+}
+
+.guide-toc-link:hover,
+.guide-toc-link.is-active {
+  background: rgba(184, 149, 106, 0.14);
+  color: #6b4f2e;
+}
+
+.guide-content {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding-right: 4px;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.guide-sec {
+  margin-bottom: 22px;
+}
+
+.guide-sec h4 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  color: #2c2820;
+}
+
+.mps-zones-flow,
+.mps-flowmap {
+  --flow-surface: #f4f7fb;
+  --flow-surface-border: #d8e1ec;
+  --flow-zone-bg: #ffffff;
+  --flow-zone-border: #d0dae6;
+  --flow-zone-personal-bg: #f8fbff;
+  --flow-zone-personal-border: #b8cce4;
+  --flow-node-bg: #ffffff;
+  --flow-node-border: #d0dae6;
+  --flow-accent-bg: #eef4fc;
+  --flow-accent-border: #8eb3e8;
+  --flow-accent-text: #2c4a6e;
+  --flow-head-text: #334155;
+  --flow-text: #1e293b;
+  --flow-muted: #64748b;
+  --flow-arrow: #5b7c99;
+}
+
+.mps-zones-flow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 14px;
+  padding: 14px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--flow-surface-border);
+  background: var(--flow-surface);
+}
+
+.mps-zones-zone {
+  width: 100%;
+  max-width: 440px;
+  padding: 10px 12px 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--flow-zone-border);
+  background: var(--flow-zone-bg);
+  box-sizing: border-box;
+}
+
+.mps-zones-zone--personal {
+  max-width: 480px;
+  border-color: var(--flow-zone-personal-border);
+  border-style: solid;
+  background: var(--flow-zone-personal-bg);
+}
+
+.mps-zones-zone-head {
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--flow-head-text);
+}
+
+.mps-zones-chain {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.mps-zones-node {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--flow-node-border);
+  background: var(--flow-node-bg);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--flow-text);
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.mps-zones-node--accent {
+  border-color: var(--flow-accent-border);
+  background: var(--flow-accent-bg);
+  font-weight: 650;
+  color: var(--flow-accent-text);
+}
+
+.mps-zones-node--sub {
+  flex: 1 1 140px;
+  min-width: 120px;
+  font-size: 11px;
+  padding: 7px 10px;
+}
+
+.mps-zones-node--optional {
+  border-style: dashed;
+  color: var(--flow-muted);
+}
+
+.mps-zones-split {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.mps-zones-split-mark {
+  align-self: center;
+  color: var(--flow-arrow);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.mps-zones-arrow,
+.mps-zones-arrow-inline {
+  color: var(--flow-arrow);
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 650;
+}
+
+.mps-zones-arrow-inline {
+  padding: 2px 0;
+}
+
+.mps-zones-table {
+  margin-bottom: 14px;
+}
+
+.mps-zones-table .col-mw {
+  width: 28%;
+  min-width: 108px;
+}
+
+.mps-flowmap {
+  margin: 0 0 14px;
+  padding: 14px 12px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--flow-surface-border);
+  background: var(--flow-surface);
+}
+
+.mps-flowmap-vtrack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+}
+
+.mps-flowmap-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 420px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--flow-zone-border);
+  background: var(--flow-zone-bg);
+  box-sizing: border-box;
+}
+
+.mps-flowmap-stage-title {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--flow-muted);
+}
+
+.mps-flowmap-stage--highlight {
+  max-width: 480px;
+  padding: 12px 14px 10px;
+  border: 2px solid var(--flow-accent-border);
+  border-style: solid;
+  background: linear-gradient(180deg, #f5f9ff 0%, #eaf1fb 100%);
+  box-shadow: 0 2px 8px rgba(59, 99, 149, 0.08);
+}
+
+.mps-flowmap-stage--highlight .mps-flowmap-stage-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--flow-accent-text);
+}
+
+.mps-flowmap-join--wide {
+  max-width: 100%;
+  width: 100%;
+}
+
+.mps-flowmap-hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--flow-muted);
+  text-align: center;
+}
+
+.mps-flowmap-parallel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.mps-flowmap-parallel-mark {
+  align-self: center;
+  color: var(--flow-arrow);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.mps-flowmap-series-branch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 8px;
+}
+
+.mps-flowmap-join {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  width: 100%;
+  max-width: 420px;
+}
+
+.mps-flowmap-join-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 140px;
+}
+
+.mps-flowmap-branch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mps-flowmap-branch--stack {
+  align-items: flex-start;
+}
+
+.mps-flowmap-branch-mark {
+  color: var(--flow-arrow);
+  font-size: 14px;
+  line-height: 1;
+  margin-top: 12px;
+}
+
+.mps-flowmap-optional-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+}
+
+.mps-flowmap-arrows--short {
+  margin: 2px 0;
+}
+
+.mps-flowmap-arrows--short span {
+  height: 12px;
+}
+
+.mps-flowmap-node--action {
+  justify-content: center;
+  align-items: center;
+  min-width: 88px;
+  max-width: none;
+  padding: 8px 16px;
+  border-color: #8eb3e8;
+  background: #e8f1fc;
+}
+
+.mps-flowmap-node--action strong {
+  font-size: 13px;
+  color: var(--flow-accent-text);
+}
+
+.mps-flowmap-node {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  min-width: 140px;
+  max-width: 200px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--flow-node-border);
+  background: var(--flow-node-bg);
+  box-sizing: border-box;
+}
+
+.mps-flowmap-node strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--flow-text);
+  line-height: 1.3;
+}
+
+.mps-flowmap-node em {
+  display: block;
+  margin-top: 2px;
+  font-style: normal;
+  font-size: 11px;
+  color: var(--flow-muted);
+  line-height: 1.35;
+}
+
+.mps-flowmap-idx {
+  flex: 0 0 auto;
+  min-width: 28px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 650;
+  color: #475569;
+  background: #e8eef5;
+}
+
+.mps-flowmap-node--root {
+  justify-content: center;
+  align-items: center;
+  min-width: 120px;
+  max-width: none;
+  padding: 8px 18px;
+  border-radius: 999px;
+  border-color: #94a3b8;
+  background: linear-gradient(180deg, #f8fafc 0%, #e8eef5 100%);
+}
+
+.mps-flowmap-node--root strong {
+  color: var(--flow-head-text);
+  font-size: 13px;
+}
+
+.mps-flowmap-node--output {
+  border-color: var(--flow-accent-border);
+  background: var(--flow-accent-bg);
+  min-width: 150px;
+  max-width: 220px;
+  box-shadow: 0 1px 4px rgba(59, 99, 149, 0.06);
+}
+
+.mps-flowmap-node--output strong {
+  color: var(--flow-accent-text);
+}
+
+.mps-flowmap-arrow-tag--accent {
+  border-color: #8eb3e8;
+  border-style: solid;
+  background: #e8f1fc;
+  color: var(--flow-accent-text);
+  font-size: 12px;
+  padding: 3px 10px;
+}
+
+.mps-flowmap-node--personal {
+  border-color: #b8cce4;
+  background: linear-gradient(180deg, #ffffff 0%, #f5f9ff 100%);
+}
+
+.mps-flowmap-node--personal .mps-flowmap-idx {
+  color: #3d5a80;
+  background: #dce8f8;
+}
+
+.mps-flowmap-node--manual {
+  border-color: #b8cce4;
+  background: linear-gradient(180deg, #ffffff 0%, #f5f9ff 100%);
+}
+
+.mps-flowmap-node--manual .mps-flowmap-idx {
+  color: #3d5a80;
+  background: #dce8f8;
+}
+
+.mps-flowmap-node--system {
+  border-color: #d5dde8;
+  background: linear-gradient(180deg, #fbfcfe 0%, #f0f4f9 100%);
+}
+
+.mps-flowmap-node--system .mps-flowmap-idx {
+  color: #4a5568;
+  background: rgba(100, 116, 139, 0.15);
+}
+
+.mps-flowmap-node--accent {
+  border-color: #8eb3e8;
+  background: #eef4fc;
+}
+
+.mps-flowmap-node--primary {
+  border-color: #6b9fd4;
+  background: linear-gradient(180deg, #e8f1fc 0%, #dce8f8 100%);
+}
+
+.mps-flowmap-node--primary .mps-flowmap-idx {
+  color: #f8fafc;
+  background: #4a6fa5;
+}
+
+.mps-flowmap-node--optional {
+  border-style: dashed;
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
+.mps-flowmap-arrows {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  margin: 6px 0;
+  color: var(--flow-arrow);
+  font-size: 15px;
+  line-height: 1.05;
+  letter-spacing: 0;
+}
+
+.mps-flowmap-arrows span {
+  display: block;
+  height: 14px;
+}
+
+.mps-flowmap-arrow-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.mps-flowmap-arrow-row .mps-flowmap-arrows {
+  margin: 0;
+}
+
+.mps-flowmap-arrow-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px dashed #94a3b8;
+  background: #f1f5f9;
+  font-size: 11px;
+  font-weight: 650;
+  color: #475569;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .mps-flowmap-parallel-mark {
+    display: none;
+  }
+
+  .mps-flowmap-series-branch,
+  .mps-flowmap-join .mps-flowmap-parallel {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .mps-flowmap-join-col {
+    width: 100%;
+  }
+
+  .mps-flowmap-branch {
+    flex-direction: column;
+  }
+
+  .mps-flowmap-node {
+    max-width: none;
+    width: 100%;
+  }
+
+  .mps-flowmap-join {
+    max-width: none;
+  }
+}
+
+.guide-subh {
+  margin: 14px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #3d3830;
+}
+
+.guide-lead {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #5c564c;
+}
+
+.guide-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #8a8276;
+}
+
+.guide-list {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #5c564c;
+}
+
+.guide-ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #5c564c;
+}
+
+.guide-ul.tight {
+  margin-top: 8px;
+  margin-bottom: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #6b6458;
+}
+
+.guide-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  color: #5c564c;
+  table-layout: fixed;
+}
+
+.guide-table th,
+.guide-table td {
+  border: 1px solid rgba(184, 149, 106, 0.32);
+  padding: 14px 16px;
+  vertical-align: top;
+  text-align: left;
+}
+
+.guide-table thead th {
+  background: rgba(184, 149, 106, 0.14);
+  color: #6b4f2e;
+  font-weight: 600;
+  font-size: 13px;
+  padding: 12px 16px;
+}
+
+.guide-table tbody tr + tr td {
+  border-top: none;
+}
+
+.guide-table tbody tr:nth-child(even) td {
+  background: rgba(248, 244, 236, 0.45);
+}
+
+.guide-table .col-item {
+  width: 8.2em;
+  white-space: normal;
+  font-weight: 600;
+  color: #2c2820;
+  background: rgba(248, 244, 236, 0.85);
+  line-height: 1.45;
+}
+
+.guide-table .col-logic {
+  width: 40%;
+}
+
+.guide-table .col-mw {
+  width: auto;
+  color: #5c564c;
+  font-size: 12px;
+  line-height: 1.5;
+  vertical-align: top;
+}
+
+.guide-formula {
+  font-size: 14px;
+  line-height: 1.55;
+  color: #2c2820;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.guide-table--compact .col-item {
+  width: 7em;
+}
+
+.guide-content code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: #6b4f2e;
+  background: rgba(184, 149, 106, 0.12);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.flow-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.flow-node {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(184, 149, 106, 0.12);
+  font-size: 12px;
+  color: #5c564c;
+}
+
+.flow-arrow {
+  color: #b8956a;
+  font-size: 12px;
+}
+
+.flow-col.compact {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.flow-step {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #5c564c;
+}
+
+.flow-step span {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #b8956a;
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+</style>
+
+<!-- teleport 到 body，必须非 scoped -->
+<style>
+.mps-guide-dialog-modal .el-overlay-dialog {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+/* 默认可更大；宽高由 --mps-guide-* 控制，支持拖拽/放大 */
+.mps-guide-dialog.el-dialog {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  width: var(--mps-guide-w, min(1200px, 94vw)) !important;
+  height: var(--mps-guide-h, min(90vh, 860px)) !important;
+  max-width: 98vw;
+  max-height: 98vh;
+  margin: 0 !important;
+  overflow: hidden;
+}
+
+.mps-guide-dialog .el-dialog__header {
+  flex-shrink: 0;
+  margin-right: 0;
+  padding-right: 12px;
+}
+
+.mps-guide-dialog .el-dialog__headerbtn {
+  display: none;
+}
+
+.mps-guide-dialog .el-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding-top: 10px;
+  padding-bottom: 8px;
+}
+
+.mps-guide-dialog .el-dialog__footer {
+  flex-shrink: 0;
+  padding-top: 8px;
+  padding-right: 20px;
+}
+</style>

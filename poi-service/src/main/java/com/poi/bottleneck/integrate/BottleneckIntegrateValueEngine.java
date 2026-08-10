@@ -1,0 +1,234 @@
+package com.poi.bottleneck.integrate;
+
+
+
+import com.poi.bottleneck.BottleneckExcelUtils;
+
+import lombok.RequiredArgsConstructor;
+
+import lombok.extern.slf4j.Slf4j;
+
+import org.apache.poi.ss.usermodel.Workbook;
+
+import org.apache.poi.ss.usermodel.WorkbookFactory;
+
+import org.apache.poi.util.IOUtils;
+
+import org.springframework.stereotype.Component;
+
+
+
+import java.io.ByteArrayInputStream;
+
+import java.util.List;
+
+
+
+/**
+
+ * 集成数据（数值版）：共用编排 + 数值块写入，不依赖公式引擎。
+
+ */
+
+@Component
+
+@Slf4j
+
+@RequiredArgsConstructor
+
+public class BottleneckIntegrateValueEngine {
+
+
+
+    private final BottleneckIntegrateModelRunner modelRunner;
+
+    private final BottleneckIntegrateWorkbookFinisher workbookFinisher;
+
+    private final BottleneckSourceDataLoader sourceDataLoader;
+
+    private final BottleneckValueBlockHandler valueBlockHandler;
+
+
+
+    public BottleneckIntegrateResult integrate(byte[] inputBytes) throws Exception {
+
+        IOUtils.setByteArrayMaxOverride(512 * 1024 * 1024);
+
+        Workbook wb;
+
+        try (ByteArrayInputStream in = new ByteArrayInputStream(inputBytes)) {
+
+            wb = WorkbookFactory.create(in);
+
+        }
+
+        BottleneckIntegrateOpLog opLog = new BottleneckIntegrateOpLog(wb);
+
+        opLog.beginOp("集成数据(数值版)");
+
+        BottleneckIntegrateFileLog.beginSession("集成数据(数值版)");
+
+        BottleneckIntegrateResult result = new BottleneckIntegrateResult();
+
+        BottleneckIntegrateContext ctx = new BottleneckIntegrateContext();
+
+        try {
+
+            ctx.setWorkbook(wb);
+
+            ctx.setSourceWorkbookBytes(inputBytes);
+
+            ctx.setOpLog(opLog);
+
+
+
+            opLog.step("init", "开始解析工作簿，Sheet数=" + wb.getNumberOfSheets());
+
+            BottleneckSheetResolver.resolve(ctx);
+
+            BottleneckLayoutEmbedEnsurer.ensureReady(ctx);
+
+            BottleneckLayoutEmbedEnsurer.requireForIntegrate(ctx);
+
+            BottleneckSheetResolver.validateForIntegrate(ctx);
+
+
+
+            int[] bomStats = new int[3];
+
+            String bomErr = BottleneckBomAltGroupRunner.run(ctx.getWsBom(), bomStats);
+
+            if (bomErr != null && !bomErr.isEmpty()) {
+
+                throw new IllegalStateException("BOM替代组分组失败：" + bomErr);
+
+            }
+
+            BottleneckColumnMapResolver.prepareAll(ctx);
+
+
+
+            sourceDataLoader.loadGlobal(ctx);
+
+
+
+            StringBuilder planSkipLog = new StringBuilder();
+
+            List<String> models = modelRunner.prepareIntegratableModels(ctx, planSkipLog);
+
+            if (planSkipLog.length() > 0) {
+
+                opLog.warn("略过", "投产计划机种未匹配BOM:\n" + planSkipLog);
+
+            }
+
+            if (models.isEmpty()) {
+
+                String msg = modelRunner.buildNoIntegratableModelsMsg(ctx, planSkipLog);
+
+                opLog.fail("init", msg);
+
+                throw new IllegalStateException(msg);
+
+            }
+
+            opLog.step("init", "可集成机种数=" + models.size() + "；源表预读 " + ctx.getSourceData().summaryLine());
+
+
+
+            int removedOut = BottleneckSheetResolver.removePriorOutputSheets(wb, ctx);
+
+            int removedStale = BottleneckSheetResolver.removeStaleModelOutputSheets(wb, ctx, models);
+
+            opLog.step("init", "清理历史输出表 marker=" + removedOut + " stale=" + removedStale);
+
+
+
+            int nMatAll = 0;
+
+            int nModelsDone = 0;
+
+            StringBuilder modelSkipLog = new StringBuilder();
+
+
+
+            for (String modelKey : models) {
+
+                ctx.setModelKeyLit(BottleneckExcelUtils.formulaLit(modelKey));
+
+                int nMat = modelRunner.integrateOneModel(
+
+                        ctx, modelKey, result, modelSkipLog, valueBlockHandler);
+
+                if (nMat > 0) {
+
+                    nMatAll += nMat;
+
+                    nModelsDone++;
+
+                }
+
+            }
+
+
+
+            if (modelSkipLog.length() > 0) {
+
+                opLog.warn("略过", "机型未写入:\n" + modelSkipLog);
+
+            }
+
+            if (nMatAll == 0) {
+
+                String msg = "未集成任何物料块";
+
+                opLog.fail("write", msg + "\n" + modelSkipLog);
+
+                throw new IllegalStateException(msg);
+
+            }
+
+
+
+            result.setModelsDone(nModelsDone);
+
+            result.setMaterialsIntegrated(nMatAll);
+
+            result.setSummary("机型=" + nModelsDone + "|料号块=" + nMatAll + "|模式=数值");
+
+            if (modelSkipLog.length() > 0) {
+
+                result.setSkipLog(modelSkipLog.toString());
+
+            }
+
+            opLog.step("数据量", result.getSummary(), "SUM");
+            ctx.releaseHeavyCachesBeforeWrite();
+            BottleneckIntegrateResult finished = workbookFinisher.finishValue(wb, result, ctx);
+
+            opLog.endOp("OK", result.getSummary());
+
+            BottleneckIntegrateFileLog.endSession("OK", result.getSummary());
+
+            return finished;
+
+        } catch (Exception e) {
+
+            log.error("瓶颈集成(数值版)异常", e);
+
+            BottleneckIntegrateFileLog.endSession("失败", e.getMessage());
+
+            if (!opLog.isEnded()) {
+
+                opLog.fail("异常", e.getClass().getSimpleName() + ": " + e.getMessage());
+
+            }
+
+            throw e;
+
+        }
+
+    }
+
+}
+

@@ -1,0 +1,136 @@
+package com.poi.modelprodsales.integrate;
+
+import com.poi.modelprodsales.ModelProdSalesConstants;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.ClientAnchor;
+import org.apache.poi.ss.usermodel.Comment;
+import org.apache.poi.ss.usermodel.CreationHelper;
+import org.apache.poi.ss.usermodel.Drawing;
+import org.apache.poi.ss.usermodel.Sheet;
+
+/**
+ * 「产销汇总 / 产销xxxx」项列批注：口径对齐操作说明书「厂别表 · 各项行逻辑」。
+ */
+public final class ModelProdSalesItemCommentSupport {
+
+    private ModelProdSalesItemCommentSupport() {
+    }
+
+    /**
+     * 若当前 Sheet 为产销汇总或产销xxxx，给「项」单元格写批注。
+     */
+    public static void applyIfApplicable(Sheet sheet, Cell itemCell, int itemIdx) {
+        if (sheet == null || itemCell == null || itemIdx < 0
+                || itemIdx >= ModelProdSalesLayout.ITEM_LABELS.length) {
+            return;
+        }
+        Boolean plantSheet = plantSheetKind(sheet.getSheetName());
+        if (plantSheet == null) {
+            return;
+        }
+        String note = commentFor(itemIdx, plantSheet.booleanValue());
+        if (note == null || note.isEmpty()) {
+            return;
+        }
+        setCellComment(sheet, itemCell, note);
+    }
+
+    /**
+     * @return {@code true}=产销xxxx，{@code false}=产销汇总，{@code null}=不写批注
+     */
+    static Boolean plantSheetKind(String sheetName) {
+        if (sheetName == null || sheetName.isBlank()) {
+            return null;
+        }
+        String name = sheetName.trim();
+        if (ModelProdSalesConstants.SUMMARY_SHEET_NAME.equals(name)) {
+            return Boolean.FALSE;
+        }
+        if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+            return Boolean.TRUE;
+        }
+        return null;
+    }
+
+    static String commentFor(int itemIdx, boolean plantSheet) {
+        switch (itemIdx) {
+            case ModelProdSalesLayout.ITEM_SALES_FORECAST:
+                if (plantSheet) {
+                    return "公式计算方式：项目汇总「销售预测」（按厂区-DP落值）\n"
+                            + "制程周期：无";
+                }
+                return "公式计算方式：= SUM(各产销xxxx「销售预测」)\n"
+                        + "制程周期：无";
+            case ModelProdSalesLayout.ITEM_PMC_REPLY:
+                if (plantSheet) {
+                    return "公式计算方式：暂空（尚未落公式）\n"
+                            + "制程周期：—";
+                }
+                return "公式计算方式：= SUM(各产销xxxx「PMC回复」)\n"
+                        + "制程周期：—";
+            case ModelProdSalesLayout.ITEM_DP_PLAN:
+                if (plantSheet) {
+                    return "公式计算方式：销售 ÷ (光学良率 × 模块良率) × 光学投产厂别比例（销售=项目汇总全量；比例空/- 按 0；DP 落在有投产比例的厂，不按 A 列厂区-DP 过滤）\n"
+                            + "制程周期：往前（S-总周期）；多厂且（光学有且模块空或光<模）则 +1";
+                }
+                return "公式计算方式：= SUM(各产销xxxx「投产计划-DP」)\n"
+                        + "制程周期：汇总（无额外偏移；厂别已含加周落位）";
+            case ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL:
+                if (plantSheet) {
+                    return "公式计算方式：项目汇总「瓶颈物料」 × Optics投产厂别比例\n"
+                            + "制程周期：无";
+                }
+                return "公式计算方式：= SUM(各产销xxxx「瓶颈投产-物料」)\n"
+                        + "制程周期：无";
+            case ModelProdSalesLayout.ITEM_BOTTLENECK_OPTICAL_CAPACITY:
+            case ModelProdSalesLayout.ITEM_MODULE_CAPACITY:
+                return "公式计算方式：空（显示「-」）\n"
+                        + "制程周期：—";
+            case ModelProdSalesLayout.ITEM_MODULE_INPUT:
+                if (plantSheet) {
+                    return "公式计算方式：瓶颈物料 × Optics良率 × Module投产厂别比例\n"
+                            + "制程周期：往前（|Optics周期|）";
+                }
+                return "公式计算方式：= SUM(各产销xxxx「模块投入」)\n"
+                        + "制程周期：汇总（无额外偏移）";
+            case ModelProdSalesLayout.ITEM_MODULE_OUTPUT:
+                if (plantSheet) {
+                    return "公式计算方式：本表「模块投入」 × Module良率\n"
+                            + "制程周期：往前（|Module周期|）";
+                }
+                return "公式计算方式：= SUM(各产销xxxx「模块产出」)\n"
+                        + "制程周期：汇总（无额外偏移）";
+            default:
+                return null;
+        }
+    }
+
+    private static void setCellComment(Sheet sheet, Cell cell, String noteText) {
+        String note = noteText.trim();
+        Comment existing = cell.getCellComment();
+        if (existing != null && existing.getString() != null
+                && note.equals(existing.getString().getString())) {
+            return;
+        }
+        if (existing != null) {
+            cell.removeCellComment();
+        }
+        CreationHelper helper = sheet.getWorkbook().getCreationHelper();
+        Drawing<?> drawing = sheet.createDrawingPatriarch();
+        ClientAnchor anchor = helper.createClientAnchor();
+        int col = cell.getColumnIndex();
+        int row = cell.getRowIndex();
+        anchor.setCol1(col);
+        // 拉宽批注框：Excel 批注宽度本质按「覆盖多少列」估算
+        // 这里给到更大的列跨度，尽量达到你要的 ~100px 可读宽度。
+        anchor.setCol2(col + 28);
+        anchor.setRow1(row);
+        // 两行文字通常够用；高度过大反而抢视图
+        anchor.setRow2(row + 4);
+        Comment comment = drawing.createCellComment(anchor);
+        comment.setString(helper.createRichTextString(note));
+        comment.setAuthor("机种产销");
+        comment.setVisible(false);
+        cell.setCellComment(comment);
+    }
+}

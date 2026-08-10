@@ -1,0 +1,148 @@
+import axios from 'axios'
+
+import { AUTH_WITH_CREDENTIALS, clearAuth, saveAuth } from './session'
+import { pickServerMessage } from './apiError'
+
+const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
+
+function throwApiError(body, fallback) {
+  const msg = String(body?.message || body?.msg || fallback).trim() || fallback
+  const err = new Error(msg)
+  err.code = body?.code
+  err.isBusinessError = body?.code === 400
+  err.serverMessage = msg
+  throw err
+}
+
+function unwrap(body, fallback = '请求失败') {
+  if (!body || body.code === 200 || body.code === 0) {
+    return body?.data
+  }
+  throwApiError(body, fallback)
+}
+
+function normalizeTransportError(error, fallback) {
+  if (error?.serverMessage) {
+    return error
+  }
+  const body = error?.response?.data
+  if (body && typeof body === 'object' && (body.message || body.msg)) {
+    throwApiError(body, fallback)
+  }
+  const status = error?.response?.status
+  let msg = pickServerMessage(error)
+  if (!msg || isTechnicalTransport(msg)) {
+    if (!error?.response) {
+      msg = '无法连接后端服务，请确认 poi-service 已启动（端口 8081）且前端代理 /poi-api 正常'
+    } else if (status === 401) {
+      msg = '登录已失效，请重新登录'
+    } else if (status >= 500) {
+      msg = '服务器异常，请稍后重试或联系管理员'
+    } else {
+      msg = fallback
+    }
+  }
+  const err = new Error(msg)
+  err.serverMessage = msg
+  err.code = body?.code ?? status
+  return err
+}
+
+function isTechnicalTransport(text) {
+  return /^(Network Error|Request failed with status code \d+)$/i.test(text)
+}
+
+async function callAuthApi(requestPromise, fallback) {
+  try {
+    const res = await requestPromise
+    return unwrap(res.data, fallback)
+  } catch (e) {
+    throw normalizeTransportError(e, fallback)
+  }
+}
+
+export async function login(username, password) {
+  const data = await callAuthApi(
+    axios.post(`${POI_BASE_URL}/file-vault/auth/login`, { username, password }, AUTH_WITH_CREDENTIALS),
+    '登录失败，请稍后重试'
+  )
+  saveAuth({ username: data.username, isManager: data.isManager })
+  return data
+}
+
+export async function register(username, password) {
+  const data = await callAuthApi(
+    axios.post(`${POI_BASE_URL}/file-vault/auth/register`, { username, password }, AUTH_WITH_CREDENTIALS),
+    '注册失败，请稍后重试'
+  )
+  saveAuth({ username: data.username, isManager: data.isManager })
+  return data
+}
+
+export async function logout() {
+  try {
+    await axios.post(`${POI_BASE_URL}/file-vault/auth/logout`, null, AUTH_WITH_CREDENTIALS)
+  } finally {
+    clearAuth()
+  }
+}
+
+export async function fetchCurrentUser() {
+  const data = await callAuthApi(
+    axios.get(`${POI_BASE_URL}/file-vault/auth/me`, AUTH_WITH_CREDENTIALS),
+    '获取登录信息失败'
+  )
+  saveAuth({ username: data.username, isManager: data.isManager })
+  return data
+}
+
+export async function changePassword(oldPassword, newPassword) {
+  await callAuthApi(
+    axios.post(
+      `${POI_BASE_URL}/file-vault/auth/change-password`,
+      { oldPassword, newPassword },
+      AUTH_WITH_CREDENTIALS
+    ),
+    '修改密码失败'
+  )
+}
+
+export async function fetchAdminUsers() {
+  return callAuthApi(
+    axios.get(`${POI_BASE_URL}/file-vault/auth/admin/users`, AUTH_WITH_CREDENTIALS),
+    '加载用户列表失败'
+  )
+}
+
+export async function adminCreateUser(username, password, remark) {
+  return callAuthApi(
+    axios.post(
+      `${POI_BASE_URL}/file-vault/auth/admin/users`,
+      { username, password, remark },
+      AUTH_WITH_CREDENTIALS
+    ),
+    '创建用户失败'
+  )
+}
+
+export async function adminSetUserEnabled(userId, enabled) {
+  await callAuthApi(
+    axios.post(
+      `${POI_BASE_URL}/file-vault/auth/admin/users/${userId}/enabled`,
+      { enabled },
+      AUTH_WITH_CREDENTIALS
+    ),
+    '更新用户状态失败'
+  )
+}
+
+export async function adminResetUserPassword(userId, newPassword) {
+  await callAuthApi(
+    axios.post(
+      `${POI_BASE_URL}/file-vault/auth/admin/users/${userId}/reset-password`,
+      { newPassword },
+      AUTH_WITH_CREDENTIALS
+    ),
+    '重置密码失败'
+  )
+}
