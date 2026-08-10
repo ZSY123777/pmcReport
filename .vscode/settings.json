@@ -1,9 +1,0 @@
-{
-    "java.compile.nullAnalysis.mode": "disabled",
-    "workbench.panel.defaultLocation": "bottom",
-    "workbench.sideBar.location": "left",
-    "workbench.activityBar.location": "hidden",
-    "workbench.editor.centeredLayoutAutoResize": false,
-    "cursor.defaultSidebarLocation": "right",
-    "cursor.agentIdeUnification.sidebarLocation": "right"
-}
