@@ -2,7 +2,7 @@
 
 本文档为 **唯一规则源（Single Source of Truth for behavior specification）**：凡涉及「制程周期偏移、良率乘法、光学 Plan Output 汇总到模块 Plan Input、手填与公式来源、周列锚点」等行为描述，**前后端实现与产品验收**均以本文为准；代码中的注释若与本文冲突，**以本文为准并应修正代码注释**。
 
-> **说明**：算法仍分别实现在前端（Vue）与后端（Java）两处，属「双实现」；本文约束的是 **规则语义一致**，不是「只保留一份代码」。任一侧修改规则时，**必须同步修改另一侧**，并更新本文版本记录。
+> **说明**：算法123仍分别实现在前端（Vue）与后端（Java）两处，属「双实现」；本文约束的是 **规则语义一致**，不是「只保留一份代码」。任一侧修改规则时，**必须同步修改另一侧**，并更新本文版本记录。
 
 ---
 
@@ -14,7 +14,7 @@
 | 后端 | `poi-service/src/main/java/com/poi/demandplan/DemandPlanPlanOutputFormulaRunner.java` | 与前端同序的 Plan Output 计算 + 光学→模块同步 + 模块第二轮 |
 | 后端 | `poi-service/src/main/java/com/poi/service/impl/DemandPlanFormulaRecalcScope.java` | 良率五键命中分组 + 光学↔模块扩展后「哪些 8 键分组允许落库」 |
 | 查询 | `GET /lplan/demand-plan/change-data/dialog/list`（`startYear`/`endYear`/可选 `keyword`、`pc`） | 一次返回 `rows` + `yieldRows` + 统计字段；与 `DemandPlanYieldService.listByYearRange` 同年份区间 |
-| 五键规范 | `poi-service/src/main/java/com/poi/util/DemandPlanYieldMatchKeys.java`（及前端同名逻辑） | 项目名称、项目代码、厂区、线别、制程 的规范化与拼接 |
+| 五键规范 | `poi-service/src/main/java/com/poi/util/DemandPlanYieldMatchKeys.java`（及前端同名逻辑） | 项目名称、项目代码、厂区、线别、制程 的规范化与拼接 1|
 
 ---
 
