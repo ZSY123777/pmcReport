@@ -1,2 +1,4 @@
 /.cursor
 /.vscode
+/budget/node_modules
+./poi-service/target 

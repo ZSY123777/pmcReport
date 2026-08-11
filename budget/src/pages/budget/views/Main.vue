@@ -1,43 +1,56 @@
 <template>
   <div class="main-page">
-    <div class="main-card" :class="{ 'is-locked': showAuthMask }">
-      <div class="header">
+    <div class="main-shell" :class="{ 'is-locked': showAuthMask }">
+      <header class="page-header">
         <div class="header-left">
-          <h2 class="title">管理中心</h2>
-          <p class="subtitle">统一入口 · 新标签打开 · 本地记住登录态</p>
+          <h1 class="title">管理中心</h1>
+          <p class="subtitle">统一入口 · 新标签打开</p>
         </div>
         <div v-if="!showAuthMask" class="header-right">
-          <el-tag v-if="fileVaultSession.username" type="success" effect="plain">
+          <el-tag v-if="fileVaultSession.username" type="success" effect="plain" size="small">
             文件库：{{ fileVaultSession.username }}
           </el-tag>
+          <el-tag v-else type="info" effect="plain" size="small">文件库未登录</el-tag>
           <el-button size="small" text type="danger" @click="lockCenter">锁定</el-button>
         </div>
-      </div>
+      </header>
 
-      <div class="tip-row">
-        <el-tag type="info" effect="plain">点击模块在新标签页打开</el-tag>
-        <el-tag v-if="fileVaultSession.loggedIn" type="success" effect="plain">文件库已登录（Cookie 会话）</el-tag>
-      </div>
-
-      <div v-for="group in moduleGroups" :key="group.title" class="module-group">
-        <h3 class="group-title">{{ group.title }}</h3>
-        <div class="button-grid">
-          <el-button
-            v-for="item in group.items"
-            :key="item.path"
-            :type="item.type"
-            class="route-btn"
-            :class="[`route-btn--${item.type}`, { 'route-btn--featured': item.featured }]"
-            @click="openInNewTab(item.path)"
-          >
-            <div class="btn-top">
-              <span class="btn-title">{{ item.desc }}</span>
-              <el-tag v-if="item.badge" size="small" :type="item.badgeType || 'info'" effect="dark">{{ item.badge }}</el-tag>
-            </div>
-            <div class="btn-desc">{{ item.label }}</div>
-            <div v-if="item.hint" class="btn-hint">{{ item.hint }}</div>
-          </el-button>
-        </div>
+      <div class="content-scroll">
+        <section
+          v-for="group in moduleGroups"
+          :key="group.title"
+          class="module-group"
+        >
+          <div class="group-head">
+            <h2 class="group-title">{{ group.title }}</h2>
+            <span class="group-count">{{ group.items.length }}</span>
+          </div>
+          <div class="button-grid">
+            <button
+              v-for="item in group.items"
+              :key="item.path"
+              type="button"
+              class="route-card"
+              :class="[
+                `route-card--${item.type}`,
+                { 'route-card--featured': item.featured }
+              ]"
+              @click="openInNewTab(item.path)"
+            >
+              <div class="card-top">
+                <span class="card-name">{{ item.desc }}</span>
+                <el-tag
+                  v-if="item.badge"
+                  size="small"
+                  :type="item.badgeType || 'info'"
+                  effect="dark"
+                >{{ item.badge }}</el-tag>
+              </div>
+              <p class="card-desc">{{ item.label }}</p>
+              <p v-if="item.hint" class="card-hint">{{ item.hint }}</p>
+            </button>
+          </div>
+        </section>
       </div>
     </div>
 
@@ -90,7 +103,7 @@ export default {
               desc: '料号查询',
               path: '/mtrPartQuery/',
               type: 'primary',
-              hint: '支持粘贴料号或 Excel 导入，自动导出五列结果'
+              hint: '支持粘贴料号或 Excel 导入'
             }
           ]
         },
@@ -99,22 +112,34 @@ export default {
           items: [
             { label: '瓶颈删除 T 周脚本', desc: 'Allocate', path: '/allocate', type: 'danger' },
             { label: '6.24 集成数据（公式版）', desc: '瓶颈集成', path: '/bottleneck', type: 'danger' },
-            { label: '机种产销数据表', desc: '产销汇总 · 公式版/数据版', path: '/modelProdSales', type: 'danger' },
-            { label: '替代料梳理脚本', desc: 'BOM Calc', path: '/bomCalc', type: 'info' },
-            { label: 'GAP Swap', desc: '导入 Excel 对调', path: '/gapSwap', type: 'success' },
             {
-              label: '按替代组展开「到料计划」到新 sheet',
+              label: '机种产销数据表 · 公式版/数据版',
+              desc: '产销汇总',
+              path: '/modelProdSales',
+              type: 'danger'
+            },
+            { label: '替代料梳理脚本', desc: 'BOM Calc', path: '/bomCalc', type: 'info' },
+            { label: '导入 Excel 对调', desc: 'GAP Swap', path: '/gapSwap', type: 'success' },
+            {
+              label: '按替代组展开到料计划到新 sheet',
               desc: '到料计划展开',
               path: '/arrivePlanFill/',
               type: 'success',
-              hint: '上传看板 Excel，组内每个料号复制同一套到料计划周值'
+              hint: '上传看板 Excel，组内料号复制同一套周值'
             },
             {
               label: '批量拉取 Pit Time / Outbound · 导出 Excel',
               desc: '工单统计拉取',
               path: '/webFetch/',
               type: 'success',
-              hint: '填 Cookies + 工单号，自动解析 FormID 并拉取'
+              hint: '填 Cookies + 工单号，自动解析 FormID'
+            },
+            {
+              label: '工单统计数据接口页',
+              desc: '工单数据接口',
+              path: '/workOrderFetch/',
+              type: 'info',
+              hint: '工单统计数据接口'
             }
           ]
         },
@@ -135,7 +160,7 @@ export default {
               featured: true,
               badge: '需登录',
               badgeType: 'warning',
-              hint: '登录后 HttpOnly Cookie 保存会话，下次自动进入'
+              hint: '登录后 Cookie 保存会话，下次自动进入'
             }
           ]
         }
@@ -164,11 +189,10 @@ export default {
       } else {
         fvItem.badge = '需登录'
         fvItem.badgeType = 'warning'
-        fvItem.hint = '登录后 HttpOnly Cookie 保存会话，下次自动进入'
+        fvItem.hint = '登录后 Cookie 保存会话'
       }
     },
     async refreshFileVaultSession() {
-      // 先用本页 sessionStorage 快速展示；再调 /auth/me（读 HttpOnly Cookie，跨标签页有效）
       const peeked = peekFileVaultSession()
       this.fileVaultSession = {
         username: peeked.username,
@@ -214,34 +238,42 @@ export default {
 
 <style scoped>
 .main-page {
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
   background: linear-gradient(160deg, #eef4ff 0%, #f7fbff 45%, #f5f7fa 100%);
-  padding: 40px 24px;
+  padding: 16px 20px;
   font-family: "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
 }
 
-.main-card {
+.main-shell {
   margin: 0 auto;
   width: 100%;
-  max-width: 1120px;
+  max-width: 1180px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
   background: #fff;
-  border-radius: 16px;
-  padding: 28px 30px 30px;
-  box-shadow: 0 12px 36px rgba(31, 45, 61, 0.08);
+  border-radius: 14px;
   border: 1px solid #ebeef5;
+  box-shadow: 0 10px 28px rgba(31, 45, 61, 0.08);
+  overflow: hidden;
 }
 
-.main-card.is-locked {
+.main-shell.is-locked {
   filter: blur(2px);
   user-select: none;
 }
 
-.header {
+.page-header {
+  flex-shrink: 0;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 10px;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid #eef1f6;
+  background: #fff;
 }
 
 .header-right {
@@ -253,109 +285,127 @@ export default {
 
 .title {
   margin: 0;
-  font-size: 28px;
-  letter-spacing: 0.3px;
+  font-size: 22px;
+  line-height: 1.2;
   color: #1f2d3d;
 }
 
 .subtitle {
-  margin: 8px 0 0;
-  color: #606266;
-  font-size: 14px;
+  margin: 4px 0 0;
+  color: #909399;
+  font-size: 12px;
 }
 
-.tip-row {
-  margin-bottom: 22px;
+.content-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 14px 20px 20px;
+}
+
+.module-group + .module-group {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed #ebeef5;
+}
+
+.group-head {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-}
-
-.module-group {
-  margin-bottom: 22px;
-}
-
-.module-group:last-child {
-  margin-bottom: 0;
+  margin-bottom: 10px;
 }
 
 .group-title {
-  margin: 0 0 12px;
-  font-size: 15px;
+  margin: 0;
+  font-size: 14px;
   font-weight: 600;
   color: #303133;
-  padding-left: 10px;
+  padding-left: 8px;
   border-left: 3px solid #409eff;
+}
+
+.group-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: #f0f2f5;
+  color: #909399;
+  font-size: 11px;
 }
 
 .button-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
 }
 
-.route-btn {
+.route-card {
   width: 100%;
-  min-height: 88px;
-  justify-content: flex-start;
+  min-height: 72px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding: 12px 14px;
-  border-width: 1px;
-  border-style: solid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid transparent;
   border-radius: 10px;
-  color: #1f2d3d;
-  transition: transform 0.18s ease, box-shadow 0.18s ease;
+  cursor: pointer;
   text-align: left;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+  font: inherit;
+  color: #1f2d3d;
 }
 
-.route-btn--featured {
-  box-shadow: 0 0 0 1px rgba(64, 158, 255, 0.25);
+.route-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.08);
 }
 
-.route-btn:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.08);
+.route-card--featured {
+  box-shadow: 0 0 0 1px rgba(64, 158, 255, 0.28);
 }
 
-.btn-top {
+.card-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   width: 100%;
   gap: 8px;
-  margin-bottom: 6px;
 }
 
-.btn-title {
+.card-name {
   font-weight: 700;
-  line-height: 1.2;
-  font-size: 15px;
+  font-size: 14px;
+  line-height: 1.25;
   color: #1f2d3d;
 }
 
-.btn-desc {
+.card-desc {
+  margin: 0;
   width: 100%;
   font-size: 12px;
   line-height: 1.35;
   color: #606266;
 }
 
-.btn-hint {
-  margin-top: 6px;
+.card-hint {
+  margin: 2px 0 0;
   font-size: 11px;
-  color: #909399;
   line-height: 1.3;
+  color: #909399;
 }
 
-.route-btn--primary { background: #d9ecff; border-color: #79bbff; }
-.route-btn--success { background: #e1f3d8; border-color: #95d475; }
-.route-btn--warning { background: #faecd8; border-color: #e6a23c; }
-.route-btn--danger { background: #fde2e2; border-color: #f89898; }
-.route-btn--info { background: #e9e9eb; border-color: #a6a9ad; }
-
-:deep(.route-btn.el-button) { color: #1f2d3d; height: auto; white-space: normal; }
+.route-card--primary { background: #d9ecff; border-color: #79bbff; }
+.route-card--success { background: #e1f3d8; border-color: #95d475; }
+.route-card--warning { background: #faecd8; border-color: #e6a23c; }
+.route-card--danger { background: #fde2e2; border-color: #f89898; }
+.route-card--info { background: #e9e9eb; border-color: #a6a9ad; }
 
 .auth-mask {
   position: fixed;
@@ -407,15 +457,39 @@ export default {
   text-align: center;
 }
 
+@media (max-width: 1100px) {
+  .button-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 768px) {
-  .main-page { padding: 18px; }
-  .main-card { padding: 20px 16px; }
-  .title { font-size: 22px; }
-  .button-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .header { flex-direction: column; }
+  .main-page {
+    padding: 10px;
+  }
+
+  .page-header {
+    padding: 12px 14px;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .content-scroll {
+    padding: 12px 14px 16px;
+  }
+
+  .title {
+    font-size: 20px;
+  }
+
+  .button-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 520px) {
-  .button-grid { grid-template-columns: 1fr; }
+  .button-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

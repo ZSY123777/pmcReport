@@ -15,38 +15,42 @@ export default {
   box-sizing: border-box;
 }
 
+html,
 body {
+  width: 100%;
+  height: 100%;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 #app {
   width: 100%;
-  height: 100vh;
+  min-height: 100%;
 }
 
 *::-webkit-scrollbar {
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
 }
 
 *::-webkit-scrollbar-track {
-  background: #f1f1f1;
-  border-radius: 6px;
+  background: #eef1f6;
+  border-radius: 5px;
 }
 
 *::-webkit-scrollbar-thumb {
-  background: #888;
-  border-radius: 6px;
-  border: 2px solid #f1f1f1;
+  background: #b0b8c4;
+  border-radius: 5px;
+  border: 2px solid #eef1f6;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: #555;
+  background: #8a93a0;
 }
 
 * {
-  scrollbar-width: thick;
-  scrollbar-color: #888 #f1f1f1;
+  scrollbar-width: thin;
+  scrollbar-color: #b0b8c4 #eef1f6;
 }
 </style>
