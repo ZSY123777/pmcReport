@@ -88,8 +88,14 @@ export default {
         return
       }
       this.processing = true
+      const t0 = performance.now()
       try {
         const res = await processArrivePlanFill(this.file)
+        const elapsedSec = ((performance.now() - t0) / 1000).toFixed(1)
+        const serverMs = res.headers['x-process-ms']
+        const serverSec = serverMs != null && serverMs !== ''
+          ? (Number(serverMs) / 1000).toFixed(1)
+          : null
         const fileName = resolveFileNameFromDisposition(
           res.headers['content-disposition'],
           `${this.fileName.replace(/\.(xlsx|xls)$/i, '')}_到料计划.xlsx`
@@ -99,9 +105,13 @@ export default {
         const groups = res.headers['x-alt-group-count']
         const rows = res.headers['x-output-row-count']
         const rows2 = res.headers['x-output-row-count-2']
+        const stacked = res.headers['x-stacked-row-count']
         const weeks = res.headers['x-week-col-count']
-        this.resultHint = `已下载 · 替代组 ${groups ?? '-'} · 到料计划 ${rows ?? '-'} 行 · 到料计划2 ${rows2 ?? '-'} 行 · 周/月列 ${weeks ?? '-'}`
-        ElMessage.success('处理完成，已下载')
+        const timePart = serverSec != null
+          ? `耗时 ${elapsedSec}s（服务端 ${serverSec}s）`
+          : `耗时 ${elapsedSec}s`
+        this.resultHint = `已下载 · ${timePart} · 成套 ${groups ?? '-'} · 到料计划 ${rows ?? '-'} 行 · 到料计划-整 ${stacked ?? '-'} 行 · 到料计划-非整保留 ${rows2 ?? '-'} 行 · 周/月列 ${weeks ?? '-'}`
+        ElMessage.success(`处理完成，已下载（${timePart}）`)
       } catch (e) {
         const msg = await readBlobErrorMessage(e)
         ElMessage.error(msg)

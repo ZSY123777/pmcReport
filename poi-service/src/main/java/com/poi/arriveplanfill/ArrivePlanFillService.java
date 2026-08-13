@@ -2,6 +2,7 @@ package com.poi.arriveplanfill;
 
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Row;
@@ -20,6 +21,9 @@ import java.io.ByteArrayOutputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -30,27 +34,44 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 从「瓶颈+订单看板」提取「到料计划」：
- * 有替代组 → sheet「到料计划」（组内物料号展开，周值相同）；
- * 无替代组 → sheet「到料计划2」（按源表顺序罗列）。
+ * 从「瓶颈+订单看板」按「项目」五件套拆分：
+ * <ul>
+ *   <li>「到料计划-整」：成套整行堆叠（公式落成值；合并格摊平）</li>
+ *   <li>「到料计划-非整」：非整套按原行号保留</li>
+ *   <li>「到料计划」：按成套展开料号×周值（替代组统一，空则 AA+序号）</li>
+ * </ul>
  */
 @Slf4j
 @Service
 public class ArrivePlanFillService {
 
     static final String SOURCE_SHEET = "瓶颈+订单看板";
-    static final String OUT_SHEET = "到料计划";
-    static final String OUT_SHEET_NO_ALT = "到料计划2";
+    static final String OUT_SHEET_FULL = "到料计划-整";
+    static final String OUT_SHEET_REMAINDER = "到料计划-非整";
+    static final String OUT_SHEET_NARROW = "到料计划";
+
     static final String ITEM_ARRIVE = "到料计划";
-    static final String HDR_PN = "物料号";
+    static final String HDR_PN = "料号";
     static final String HDR_ALT = "替代组";
+
+    /** 成套项目顺序（compact 后精确匹配） */
+    static final String[] SUITE_ITEMS = {
+            "量产需求",
+            "研发需求",
+            "到料计划",
+            "库存缺口",
+            "订单缺口"
+    };
+    static final int SUITE_SIZE = SUITE_ITEMS.length;
+
+    /** 已知项目标签 = 成套五项；其它（空、0、#N/A、客户需求等）在成套续行时一律当空，继续并入 */
+    private static final Set<String> KNOWN_ITEM_LABELS =
+            Collections.unmodifiableSet(new HashSet<>(Arrays.asList(SUITE_ITEMS)));
 
     private static final Pattern WEEK_RANGE = Pattern.compile(
             "(\\d{1,2})/(\\d{1,2})\\s*[-~～–—`]\\s*(\\d{1,2})/(\\d{1,2})");
-    /** 11月 / 11月份 / 2026年11月 */
     private static final Pattern MONTH_CN = Pattern.compile(
             "^(?:(\\d{2,4})年)?([1-9]|1[0-2])月份?$");
-    /** Mar-27 / mar-27 */
     private static final Pattern MONTH_ABB = Pattern.compile(
             "^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)-\\d{1,2}$",
             Pattern.CASE_INSENSITIVE);
@@ -59,6 +80,7 @@ public class ArrivePlanFillService {
 
     public ResponseEntity<byte[]> processAndDownload(MultipartFile file) throws Exception {
         validateExcel(file);
+        long t0 = System.nanoTime();
 
         byte[] outputBytes;
         ExpandStats stats;
@@ -70,6 +92,9 @@ public class ArrivePlanFillService {
             }
         }
 
+        long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+        stats.elapsedMs = elapsedMs;
+
         String downloadName = buildProcessedName(file.getOriginalFilename());
         String encodedName = URLEncoder.encode(downloadName, StandardCharsets.UTF_8.name()).replace("+", "%20");
 
@@ -77,22 +102,22 @@ public class ArrivePlanFillService {
         headers.setContentType(MediaType.APPLICATION_OCTET_STREAM);
         headers.add("Content-Disposition",
                 "attachment; filename=\"" + encodedName + "\"; filename*=UTF-8''" + encodedName);
-        headers.add("X-Alt-Group-Count", String.valueOf(stats.groupCount));
-        headers.add("X-Output-Row-Count", String.valueOf(stats.outputRows));
-        headers.add("X-Output-Row-Count-2", String.valueOf(stats.outputRowsNoAlt));
+        headers.add("X-Alt-Group-Count", String.valueOf(stats.suiteCount));
+        headers.add("X-Output-Row-Count", String.valueOf(stats.narrowRows));
+        headers.add("X-Output-Row-Count-2", String.valueOf(stats.remainderRows));
+        headers.add("X-Stacked-Row-Count", String.valueOf(stats.stackedRows));
         headers.add("X-Week-Col-Count", String.valueOf(stats.weekColCount));
+        headers.add("X-Process-Ms", String.valueOf(elapsedMs));
         headers.add("Access-Control-Expose-Headers",
-                "Content-Disposition, X-Alt-Group-Count, X-Output-Row-Count, X-Output-Row-Count-2, X-Week-Col-Count");
+                "Content-Disposition, X-Alt-Group-Count, X-Output-Row-Count, X-Output-Row-Count-2, "
+                        + "X-Stacked-Row-Count, X-Week-Col-Count, X-Process-Ms");
 
-        log.info("到料计划展开完成: file={}, groups={}, outRows={}, outRows2={}, weeks={}",
-                file.getOriginalFilename(), stats.groupCount, stats.outputRows,
-                stats.outputRowsNoAlt, stats.weekColCount);
+        log.info("到料计划拆分完成: file={}, suites={}, stacked={}, narrow={}, remainder={}, weeks={}, {}ms",
+                file.getOriginalFilename(), stats.suiteCount, stats.stackedRows,
+                stats.narrowRows, stats.remainderRows, stats.weekColCount, elapsedMs);
         return ResponseEntity.ok().headers(headers).body(outputBytes);
     }
 
-    /**
-     * 读看板 → 有替代组写「到料计划」，无替代组写「到料计划2」。
-     */
     ExpandStats expandArrivePlanSheet(Workbook wb) {
         Sheet source = findSheet(wb, SOURCE_SHEET);
         if (source == null) {
@@ -100,47 +125,151 @@ public class ArrivePlanFillService {
         }
 
         HeaderLayout layout = resolveHeaderLayout(source);
-        List<SourceRow> rows = collectSourceRows(source, layout);
-        Map<String, AltGroup> groups = groupByAlt(rows);
+        int dataStart = Math.max(layout.headerRow, layout.weekHeaderRow) + 1;
+        int maxCol = resolveMaxCol(source, layout);
 
-        List<String> periodHeaders = layout.periodHeaders;
-        List<OutRow> withAlt = buildAltGroupOutputRows(groups);
-        List<OutRow> noAlt = buildNoAltOutputRows(rows);
+        BoardRow[] rows = loadBoardRows(source, layout, maxCol);
+        List<int[]> suites = findSuites(rows, dataStart);
 
-        writeOutSheet(wb, OUT_SHEET, periodHeaders, withAlt);
-        writeOutSheet(wb, OUT_SHEET_NO_ALT, periodHeaders, noAlt);
+        // 兼容旧名清理
+        removeSheetIfExists(wb, OUT_SHEET_FULL);
+        removeSheetIfExists(wb, OUT_SHEET_REMAINDER);
+        removeSheetIfExists(wb, OUT_SHEET_NARROW);
+        removeSheetIfExists(wb, "到料计划2");
 
+        writeStackedSuitesSheet(wb, source, rows, dataStart, suites, maxCol);
+        writeRemainderSheet(wb, source, rows, suites, maxCol);
+        int narrowRows = writeNarrowArrivePlanSheet(wb, rows, layout, suites);
+
+        Set<Integer> suiteRows = suiteRowSet(suites);
         ExpandStats stats = new ExpandStats();
-        stats.groupCount = groups.size();
-        stats.outputRows = withAlt.size();
-        stats.outputRowsNoAlt = noAlt.size();
-        stats.weekColCount = periodHeaders.size();
+        stats.suiteCount = suites.size();
+        stats.stackedRows = countSuiteRows(suites);
+        stats.narrowRows = narrowRows;
+        stats.remainderRows = countRemainderDataRows(rows, dataStart, suiteRows);
+        stats.weekColCount = layout.periodCols.size();
+        stats.groupCount = stats.suiteCount;
+        stats.outputRows = stats.narrowRows;
+        stats.outputRowsNoAlt = stats.remainderRows;
         return stats;
+    }
+
+    BoardRow[] loadBoardRows(Sheet sheet, HeaderLayout layout, int maxCol) {
+        int last = sheet.getLastRowNum();
+        BoardRow[] rows = new BoardRow[last + 1];
+        for (int r = 0; r <= last; r++) {
+            Row poiRow = sheet.getRow(r);
+            if (poiRow == null) {
+                continue;
+            }
+            BoardRow br = new BoardRow();
+            br.rowIndex = r;
+            br.height = poiRow.getHeight();
+            br.cells = new ResolvedCell[maxCol + 1];
+            for (int c = 0; c <= maxCol; c++) {
+                br.cells[c] = resolveCell(sheet, r, c);
+            }
+            if (layout.itemCol >= 0 && layout.itemCol <= maxCol && br.cells[layout.itemCol] != null) {
+                br.item = normalizeItemLabel(br.cells[layout.itemCol].text);
+            }
+            if (layout.altCol >= 0 && layout.altCol <= maxCol && br.cells[layout.altCol] != null) {
+                br.altGroup = safeTrim(br.cells[layout.altCol].text);
+            }
+            if (layout.pnCol >= 0 && layout.pnCol <= maxCol && br.cells[layout.pnCol] != null) {
+                br.partNo = normalizePn(br.cells[layout.pnCol].text);
+            }
+            rows[r] = br;
+        }
+        return rows;
+    }
+
+    private ResolvedCell resolveCell(Sheet sheet, int rowIdx, int colIdx) {
+        CellRangeAddress merge = findMerge(sheet, rowIdx, colIdx);
+        int valueRow = rowIdx;
+        int valueCol = colIdx;
+        if (merge != null) {
+            valueRow = merge.getFirstRow();
+            valueCol = merge.getFirstColumn();
+        }
+        Cell valueCell = getCell(sheet, valueRow, valueCol);
+        Cell styleCell = getCell(sheet, rowIdx, colIdx);
+        if (styleCell == null) {
+            styleCell = valueCell;
+        }
+        if (valueCell == null && styleCell == null) {
+            return null;
+        }
+        ResolvedCell rc = new ResolvedCell();
+        rc.valueCell = valueCell;
+        rc.styleCell = styleCell;
+        if (valueCell != null) {
+            String text = FORMATTER.formatCellValue(valueCell);
+            rc.text = text == null ? "" : text.trim();
+            rc.hasValue = !rc.text.isEmpty()
+                    || valueCell.getCellType() == CellType.NUMERIC
+                    || valueCell.getCellType() == CellType.BOOLEAN
+                    || valueCell.getCellType() == CellType.FORMULA;
+        } else {
+            rc.text = "";
+            rc.hasValue = false;
+        }
+        return rc;
+    }
+
+    private CellRangeAddress findMerge(Sheet sheet, int rowIdx, int colIdx) {
+        for (int i = 0; i < sheet.getNumMergedRegions(); i++) {
+            CellRangeAddress region = sheet.getMergedRegion(i);
+            if (region.isInRange(rowIdx, colIdx)) {
+                return region;
+            }
+        }
+        return null;
+    }
+
+    private static Cell getCell(Sheet sheet, int rowIdx, int colIdx) {
+        Row row = sheet.getRow(rowIdx);
+        return row == null ? null : row.getCell(colIdx);
+    }
+
+    private int resolveMaxCol(Sheet sheet, HeaderLayout layout) {
+        int max = 0;
+        for (int r = 0; r <= Math.min(sheet.getLastRowNum(), layout.headerRow + 3); r++) {
+            Row row = sheet.getRow(r);
+            if (row != null && row.getLastCellNum() > max) {
+                max = row.getLastCellNum();
+            }
+        }
+        int dataStart = Math.max(layout.headerRow, layout.weekHeaderRow) + 1;
+        int probeEnd = Math.min(sheet.getLastRowNum(), dataStart + 40);
+        for (int r = dataStart; r <= probeEnd; r++) {
+            Row row = sheet.getRow(r);
+            if (row != null && row.getLastCellNum() > max) {
+                max = row.getLastCellNum();
+            }
+        }
+        return Math.max(max - 1, Math.max(layout.itemCol, Math.max(layout.altCol, layout.pnCol)));
     }
 
     HeaderLayout resolveHeaderLayout(Sheet sheet) {
         int maxProbe = Math.min(sheet.getLastRowNum(), 12);
         HeaderLayout best = null;
         int bestScore = -1;
-
         for (int r = 0; r <= maxProbe; r++) {
             HeaderLayout cand = tryParseHeaderRow(sheet, r);
             if (cand == null) {
                 continue;
             }
-            int score = (cand.pnCol >= 0 ? 10 : 0)
-                    + (cand.altCol >= 0 ? 10 : 0)
-                    + (cand.itemCol >= 0 ? 10 : 0)
+            int score = (cand.itemCol >= 0 ? 20 : 0)
+                    + (cand.pnCol >= 0 ? 5 : 0)
+                    + (cand.altCol >= 0 ? 5 : 0)
                     + cand.periodCols.size();
             if (score > bestScore) {
                 bestScore = score;
                 best = cand;
             }
         }
-
-        if (best == null || best.pnCol < 0 || best.altCol < 0 || best.itemCol < 0 || best.periodCols.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "未能识别表头：需含「物料号/料号」「替代组」「项目」及日期表头（周如 8/1-8/7，月如 11月）");
+        if (best == null || best.itemCol < 0) {
+            throw new IllegalArgumentException("未能识别表头：需含「项目」列");
         }
         return best;
     }
@@ -155,7 +284,6 @@ public class ArrivePlanFillService {
         layout.headerRow = hdrRow;
         layout.weekHeaderRow = hdrRow;
 
-        // 先认固定列
         for (int c = 0; c <= last; c++) {
             String raw = cellText(sheet, hdrRow, c);
             String norm = compact(raw);
@@ -171,7 +299,6 @@ public class ArrivePlanFillService {
             }
         }
 
-        // 日期相关列：本行 + 下一行（周/月可能分两行），按列号去重，保留原表头文案
         Map<Integer, String> periodByCol = new LinkedHashMap<>();
         collectPeriodHeadersOnRow(sheet, hdrRow, last, periodByCol);
         if (hdrRow + 1 <= sheet.getLastRowNum()) {
@@ -185,18 +312,13 @@ public class ArrivePlanFillService {
                 }
             }
         }
-
         for (Map.Entry<Integer, String> e : periodByCol.entrySet().stream()
                 .sorted(Map.Entry.comparingByKey())
                 .toList()) {
             layout.periodCols.add(e.getKey());
             layout.periodHeaders.add(e.getValue());
         }
-
-        if (layout.pnCol < 0 && layout.altCol < 0 && layout.itemCol < 0) {
-            return null;
-        }
-        return layout;
+        return layout.itemCol < 0 ? null : layout;
     }
 
     private void collectPeriodHeadersOnRow(Sheet sheet, int rowIdx, int lastCol, Map<Integer, String> periodByCol) {
@@ -219,169 +341,411 @@ public class ArrivePlanFillService {
                 || "PN".equalsIgnoreCase(norm);
     }
 
-    List<SourceRow> collectSourceRows(Sheet sheet, HeaderLayout layout) {
-        List<SourceRow> list = new ArrayList<>();
-        int dataStart = Math.max(layout.headerRow, layout.weekHeaderRow) + 1;
-        int last = sheet.getLastRowNum();
-        String carryAlt = "";
-        boolean seenArriveInCarry = false;
-
-        for (int r = dataStart; r <= last; r++) {
-            String altCell = normalizePn(cellTextWithMerge(sheet, r, layout.altCol));
-            String pn = normalizePn(cellTextWithMerge(sheet, r, layout.pnCol));
-            String item = compact(cellText(sheet, r, layout.itemCol));
-
-            boolean blank = altCell.isEmpty() && pn.isEmpty() && item.isEmpty();
-            if (blank) {
-                carryAlt = "";
-                seenArriveInCarry = false;
-                continue;
-            }
-
-            String altGroup;
-            if (!altCell.isEmpty()) {
-                // 显式/合并得到的替代组
-                if (!altCell.equals(carryAlt)) {
-                    seenArriveInCarry = false;
-                }
-                altGroup = altCell;
-                carryAlt = altCell;
-            } else if (!pn.isEmpty()) {
-                // 新物料号且替代组为空：
-                // 仅当当前替代组尚未出现「到料计划」时，视为组内后续料号；否则视为无替代组
-                if (!carryAlt.isEmpty() && !seenArriveInCarry) {
-                    altGroup = carryAlt;
-                } else {
-                    altGroup = "";
-                    carryAlt = "";
-                    seenArriveInCarry = false;
-                }
+    List<int[]> findSuites(BoardRow[] rows, int dataStart) {
+        List<int[]> suites = new ArrayList<>();
+        int last = rows.length - 1;
+        int r = dataStart;
+        while (r <= last - SUITE_SIZE + 1) {
+            if (matchesSuite(rows, r)) {
+                int end = extendSuiteWithEmptyItemRows(rows, r + SUITE_SIZE - 1, last);
+                suites.add(new int[]{r, end});
+                r = end + 1;
             } else {
-                // 无物料号续行：可继承当前替代组（如组内「到料计划」行）
-                altGroup = carryAlt;
+                r++;
             }
-
-            SourceRow sr = new SourceRow();
-            sr.rowIndex = r;
-            sr.altGroup = altGroup;
-            sr.partNo = pn;
-            sr.effectivePn = pn;
-            sr.item = item;
-
-            if (ITEM_ARRIVE.equals(item)) {
-                sr.weekValues = new double[layout.periodCols.size()];
-                for (int i = 0; i < layout.periodCols.size(); i++) {
-                    sr.weekValues[i] = cellNumber(sheet, r, layout.periodCols.get(i));
-                }
-                if (!altGroup.isEmpty()) {
-                    seenArriveInCarry = true;
-                }
-            }
-            list.add(sr);
         }
-        return list;
+        return suites;
     }
 
-    Map<String, AltGroup> groupByAlt(List<SourceRow> rows) {
-        Map<String, AltGroup> groups = new LinkedHashMap<>();
-        for (SourceRow sr : rows) {
-            if (sr.altGroup == null || sr.altGroup.isEmpty()) {
-                continue;
-            }
-            AltGroup g = groups.computeIfAbsent(sr.altGroup, AltGroup::new);
-            if (sr.partNo != null && !sr.partNo.isEmpty()) {
-                g.partNos.add(sr.partNo);
-            }
-            // 到料计划周值：必须挂在非空替代组上（续行继承的也算）
-            if (ITEM_ARRIVE.equals(sr.item) && sr.weekValues != null) {
-                if (g.arriveWeeks == null) {
-                    g.arriveWeeks = sr.weekValues;
-                    g.arriveSourceRow = sr.rowIndex;
-                }
+    private boolean matchesSuite(BoardRow[] rows, int startRow) {
+        for (int i = 0; i < SUITE_SIZE; i++) {
+            BoardRow br = rows[startRow + i];
+            String item = br == null ? "" : normalizeItemLabel(br.item);
+            if (!SUITE_ITEMS[i].equals(item)) {
+                return false;
             }
         }
-        return groups;
-    }
-
-    /** 有替代组：组内每个物料号一行，周值相同；组顺序/料号顺序按源表出现顺序 */
-    List<OutRow> buildAltGroupOutputRows(Map<String, AltGroup> groups) {
-        List<OutRow> out = new ArrayList<>();
-        for (AltGroup g : groups.values()) {
-            if (g.partNos.isEmpty() || g.arriveWeeks == null) {
-                continue;
-            }
-            for (String pn : g.partNos) {
-                OutRow or = new OutRow();
-                or.partNo = pn;
-                or.weekValues = g.arriveWeeks;
-                or.altGroup = g.altKey;
-                out.add(or);
-            }
-        }
-        return out;
+        return true;
     }
 
     /**
-     * 无替代组：只取「到料计划」且本行有物料号、替代组为空的行，按源表顺序罗列。
-     * 不向下继承物料号，避免空替代组误取值。
+     * 五件套末行之后：项目为空（或非已知项目标签）的行并入本套；
+     * 遇到下一个已知项目标签或表尾停止。
+     * <p>红底空单元格、公式落成 0/#N/A 等不能当「新项目」打断成套。
      */
-    List<OutRow> buildNoAltOutputRows(List<SourceRow> rows) {
-        List<OutRow> out = new ArrayList<>();
-        for (SourceRow sr : rows) {
-            if (!ITEM_ARRIVE.equals(sr.item) || sr.weekValues == null) {
-                continue;
+    private int extendSuiteWithEmptyItemRows(BoardRow[] rows, int suiteLastRow, int last) {
+        int end = suiteLastRow;
+        for (int r = suiteLastRow + 1; r <= last; r++) {
+            if (!isContinuableEmptyItem(rows, r)) {
+                break;
             }
-            if (sr.altGroup != null && !sr.altGroup.isEmpty()) {
-                continue;
-            }
-            if (sr.partNo == null || sr.partNo.isEmpty()) {
-                continue;
-            }
-            OutRow or = new OutRow();
-            or.partNo = sr.partNo;
-            or.altGroup = "";
-            or.weekValues = sr.weekValues;
-            out.add(or);
+            end = r;
         }
-        return out;
+        return end;
     }
 
-    void writeOutSheet(Workbook wb, String sheetName, List<String> weekHeaders, List<OutRow> outRows) {
-        int exist = wb.getSheetIndex(sheetName);
-        if (exist >= 0) {
-            wb.removeSheetAt(exist);
+    private static boolean isContinuableEmptyItem(BoardRow[] rows, int rowIdx) {
+        if (rowIdx < 0 || rowIdx >= rows.length || rows[rowIdx] == null) {
+            return true;
         }
-        Sheet out = wb.createSheet(sheetName);
+        String item = normalizeItemLabel(rows[rowIdx].item);
+        if (item.isEmpty()) {
+            return true;
+        }
+        // 只有明确的项目标签才结束续行；「0」「#N/A」等继续并入本套
+        return !KNOWN_ITEM_LABELS.contains(item);
+    }
 
+    private static String normalizeItemLabel(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        return compact(raw)
+                .replace("\u00A0", "")
+                .replace("\u200B", "")
+                .replace("\uFEFF", "");
+    }
+
+    private static int countSuiteRows(List<int[]> suites) {
+        int n = 0;
+        for (int[] suite : suites) {
+            n += suite[1] - suite[0] + 1;
+        }
+        return n;
+    }
+
+    private void writeStackedSuitesSheet(Workbook wb, Sheet source, BoardRow[] rows,
+                                         int dataStart, List<int[]> suites, int maxCol) {
+        Sheet out = wb.createSheet(OUT_SHEET_FULL);
+        int destRow = 0;
+        for (int r = 0; r < dataStart; r++) {
+            writeBoardRowAsValues(rows, r, out, destRow++, maxCol);
+        }
+        copyColumnWidths(source, out, maxCol);
+        copyMergedRegionsInRange(source, out, 0, dataStart - 1, 0);
+        for (int[] suite : suites) {
+            for (int r = suite[0]; r <= suite[1]; r++) {
+                writeBoardRowAsValues(rows, r, out, destRow++, maxCol);
+            }
+        }
+    }
+
+    /**
+     * 「到料计划-非整」：非整套行按顺序写出；连续空行压缩为 1 行空行（不再保原行号）。
+     */
+    private void writeRemainderSheet(Workbook wb, Sheet source, BoardRow[] rows,
+                                     List<int[]> suites, int maxCol) {
+        Sheet out = wb.createSheet(OUT_SHEET_REMAINDER);
+        Set<Integer> suiteRows = suiteRowSet(suites);
+        copyColumnWidths(source, out, maxCol);
+
+        int dest = 0;
+        boolean pendingEmpty = false;
+        for (int r = 0; r < rows.length; r++) {
+            if (suiteRows.contains(r)) {
+                // 成套行已进「整」：在非整里视作间隔，可触发空行压缩
+                if (dest > 0) {
+                    pendingEmpty = true;
+                }
+                continue;
+            }
+            if (isBoardRowEmpty(rows[r])) {
+                if (dest > 0) {
+                    pendingEmpty = true;
+                }
+                continue;
+            }
+            if (pendingEmpty) {
+                // 数据块之间只留一行空行
+                out.createRow(dest);
+                dest++;
+                pendingEmpty = false;
+            }
+            writeBoardRowAsValues(rows, r, out, dest, maxCol);
+            dest++;
+        }
+    }
+
+    /** 无业务内容的行（整行空 / 仅空白） */
+    private static boolean isBoardRowEmpty(BoardRow br) {
+        if (br == null) {
+            return true;
+        }
+        if ((br.item != null && !br.item.isEmpty() && KNOWN_ITEM_LABELS.contains(br.item))
+                || (br.partNo != null && !br.partNo.isEmpty())
+                || (br.altGroup != null && !br.altGroup.isEmpty())) {
+            return false;
+        }
+        if (br.cells == null) {
+            return true;
+        }
+        for (ResolvedCell rc : br.cells) {
+            if (rc != null && rc.hasValue && rc.text != null && !rc.text.trim().isEmpty()) {
+                // 纯 0 / #N/A / - 不算“有内容的数据行”，避免周列残留打断压缩
+                String t = rc.text.trim();
+                if ("0".equals(t) || "0.0".equals(t) || "-".equals(t) || "—".equals(t)
+                        || t.startsWith("#")) {
+                    continue;
+                }
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 按成套生成窄表「到料计划」：料号 | 替代组 | 周/月列（取自套内「到料计划」行的值）。
+     */
+    int writeNarrowArrivePlanSheet(Workbook wb, BoardRow[] rows, HeaderLayout layout, List<int[]> suites) {
+        Sheet out = wb.createSheet(OUT_SHEET_NARROW);
         Row hdr = out.createRow(0);
         hdr.createCell(0).setCellValue(HDR_PN);
         hdr.createCell(1).setCellValue(HDR_ALT);
-        for (int i = 0; i < weekHeaders.size(); i++) {
-            hdr.createCell(i + 2).setCellValue(weekHeaders.get(i));
+        for (int i = 0; i < layout.periodHeaders.size(); i++) {
+            hdr.createCell(i + 2).setCellValue(layout.periodHeaders.get(i));
         }
 
-        int r = 1;
-        for (OutRow or : outRows) {
-            Row row = out.createRow(r++);
-            row.createCell(0).setCellValue(or.partNo);
-            row.createCell(1).setCellValue(or.altGroup == null ? "" : or.altGroup);
-            if (or.weekValues == null) {
+        int outR = 1;
+        int aaSeq = 1;
+        for (int[] suite : suites) {
+            String alt = unifyAltGroup(rows, suite);
+            if (alt.isEmpty()) {
+                alt = "AA" + aaSeq++;
+            }
+            Set<String> partNos = collectPartNos(rows, suite);
+            double[] weeks = readArriveWeekValues(rows, suite, layout);
+            if (partNos.isEmpty() || weeks == null) {
                 continue;
             }
-            for (int i = 0; i < weekHeaders.size(); i++) {
-                double v = i < or.weekValues.length ? or.weekValues[i] : 0d;
-                row.createCell(i + 2).setCellValue(v);
+            for (String pn : partNos) {
+                Row row = out.createRow(outR++);
+                row.createCell(0).setCellValue(pn);
+                row.createCell(1).setCellValue(alt);
+                for (int i = 0; i < weeks.length; i++) {
+                    row.createCell(i + 2).setCellValue(weeks[i]);
+                }
             }
         }
 
         out.setColumnWidth(0, 14 * 256);
         out.setColumnWidth(1, 10 * 256);
-        for (int i = 0; i < weekHeaders.size(); i++) {
+        for (int i = 0; i < layout.periodHeaders.size(); i++) {
             out.setColumnWidth(i + 2, 12 * 256);
+        }
+        return outR - 1;
+    }
+
+    /** 套内替代组：取第一个非空；已解析合并，故续行也应带上 */
+    private String unifyAltGroup(BoardRow[] rows, int[] suite) {
+        for (int r = suite[0]; r <= suite[1]; r++) {
+            BoardRow br = rows[r];
+            if (br == null) {
+                continue;
+            }
+            if (br.altGroup != null && !br.altGroup.isEmpty()) {
+                return br.altGroup;
+            }
+        }
+        return "";
+    }
+
+    private Set<String> collectPartNos(BoardRow[] rows, int[] suite) {
+        Set<String> set = new LinkedHashSet<>();
+        for (int r = suite[0]; r <= suite[1]; r++) {
+            BoardRow br = rows[r];
+            if (br == null || br.partNo == null || br.partNo.isEmpty()) {
+                continue;
+            }
+            set.add(br.partNo);
+        }
+        return set;
+    }
+
+    private double[] readArriveWeekValues(BoardRow[] rows, int[] suite, HeaderLayout layout) {
+        if (layout.periodCols.isEmpty()) {
+            return new double[0];
+        }
+        for (int r = suite[0]; r <= suite[1]; r++) {
+            BoardRow br = rows[r];
+            if (br == null || !ITEM_ARRIVE.equals(br.item)) {
+                continue;
+            }
+            double[] weeks = new double[layout.periodCols.size()];
+            for (int i = 0; i < layout.periodCols.size(); i++) {
+                int col = layout.periodCols.get(i);
+                weeks[i] = cellNumberFromResolved(br, col);
+            }
+            return weeks;
+        }
+        return null;
+    }
+
+    private double cellNumberFromResolved(BoardRow br, int col) {
+        if (br.cells == null || col < 0 || col >= br.cells.length || br.cells[col] == null) {
+            return 0d;
+        }
+        Cell cell = br.cells[col].valueCell;
+        if (cell == null) {
+            return parseNumber(br.cells[col].text);
+        }
+        try {
+            CellType type = cell.getCellType();
+            if (type == CellType.FORMULA) {
+                type = cell.getCachedFormulaResultType();
+            }
+            if (type == CellType.NUMERIC) {
+                return cell.getNumericCellValue();
+            }
+            return parseNumber(FORMATTER.formatCellValue(cell));
+        } catch (Exception e) {
+            return parseNumber(br.cells[col].text);
         }
     }
 
-    /** 周区间 / 中文月 / 英文月缩写 等日期相关表头 */
+    /** 写出解析后的值（公式只落缓存结果，不写公式） */
+    private void writeBoardRowAsValues(BoardRow[] rows, int srcIdx, Sheet dest, int destRowIdx, int maxCol) {
+        if (srcIdx < 0 || srcIdx >= rows.length || rows[srcIdx] == null) {
+            return;
+        }
+        BoardRow br = rows[srcIdx];
+        Row destRow = dest.getRow(destRowIdx);
+        if (destRow == null) {
+            destRow = dest.createRow(destRowIdx);
+        }
+        destRow.setHeight(br.height);
+        if (br.cells == null) {
+            return;
+        }
+        for (int c = 0; c <= maxCol && c < br.cells.length; c++) {
+            ResolvedCell rc = br.cells[c];
+            if (rc == null || (rc.valueCell == null && rc.styleCell == null)) {
+                continue;
+            }
+            Cell destCell = destRow.getCell(c);
+            if (destCell == null) {
+                destCell = destRow.createCell(c);
+            }
+            if (rc.valueCell != null) {
+                copyCellAsValue(rc.valueCell, destCell);
+            }
+            if (rc.styleCell != null) {
+                try {
+                    CellStyle style = rc.styleCell.getCellStyle();
+                    if (style != null) {
+                        destCell.setCellStyle(style);
+                    }
+                } catch (Exception ignored) {
+                    // ignore
+                }
+            }
+        }
+    }
+
+    /** 公式 → 缓存值；其它类型原样拷值 */
+    static void copyCellAsValue(Cell src, Cell dest) {
+        if (src == null || dest == null) {
+            return;
+        }
+        CellType type = src.getCellType();
+        if (type == CellType.FORMULA) {
+            try {
+                type = src.getCachedFormulaResultType();
+            } catch (Exception e) {
+                dest.setCellValue(FORMATTER.formatCellValue(src));
+                return;
+            }
+        }
+        switch (type) {
+            case NUMERIC:
+                dest.setCellValue(src.getNumericCellValue());
+                break;
+            case STRING:
+                dest.setCellValue(src.getStringCellValue());
+                break;
+            case BOOLEAN:
+                dest.setCellValue(src.getBooleanCellValue());
+                break;
+            case BLANK:
+                dest.setBlank();
+                break;
+            case ERROR:
+                // 公式错误（如 #N/A）落成文本，避免再带错公式
+                dest.setCellValue(FORMATTER.formatCellValue(src));
+                break;
+            default:
+                dest.setCellValue(FORMATTER.formatCellValue(src));
+                break;
+        }
+    }
+
+    private static Set<Integer> suiteRowSet(List<int[]> suites) {
+        Set<Integer> set = new HashSet<>();
+        for (int[] suite : suites) {
+            for (int r = suite[0]; r <= suite[1]; r++) {
+                set.add(r);
+            }
+        }
+        return set;
+    }
+
+    private int countRemainderDataRows(BoardRow[] rows, int dataStart, Set<Integer> suiteRows) {
+        int count = 0;
+        for (int r = dataStart; r < rows.length; r++) {
+            if (suiteRows.contains(r) || rows[r] == null) {
+                continue;
+            }
+            BoardRow br = rows[r];
+            if ((br.item != null && !br.item.isEmpty())
+                    || (br.altGroup != null && !br.altGroup.isEmpty())
+                    || (br.partNo != null && !br.partNo.isEmpty())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private void copyColumnWidths(Sheet src, Sheet dest, int maxCol) {
+        for (int c = 0; c <= maxCol; c++) {
+            dest.setColumnWidth(c, src.getColumnWidth(c));
+        }
+    }
+
+    private void copyMergedRegionsInRange(Sheet src, Sheet dest, int srcFirst, int srcLast, int rowDelta) {
+        if (srcLast < srcFirst) {
+            return;
+        }
+        for (int i = 0; i < src.getNumMergedRegions(); i++) {
+            CellRangeAddress region = src.getMergedRegion(i);
+            if (region.getFirstRow() < srcFirst || region.getLastRow() > srcLast) {
+                continue;
+            }
+            CellRangeAddress moved = new CellRangeAddress(
+                    region.getFirstRow() + rowDelta,
+                    region.getLastRow() + rowDelta,
+                    region.getFirstColumn(),
+                    region.getLastColumn());
+            if (!hasOverlappingMerge(dest, moved)) {
+                dest.addMergedRegion(moved);
+            }
+        }
+    }
+
+    private boolean hasOverlappingMerge(Sheet sheet, CellRangeAddress candidate) {
+        for (int i = 0; i < sheet.getNumMergedRegions(); i++) {
+            if (sheet.getMergedRegion(i).intersects(candidate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void removeSheetIfExists(Workbook wb, String name) {
+        int idx = wb.getSheetIndex(name);
+        if (idx >= 0) {
+            wb.removeSheetAt(idx);
+        }
+    }
+
     static boolean isDateRelatedHeader(String raw) {
         if (raw == null) {
             return false;
@@ -394,10 +758,7 @@ public class ArrivePlanFillService {
             return true;
         }
         String compact = compact(s);
-        if (MONTH_CN.matcher(compact).matches()) {
-            return true;
-        }
-        return MONTH_ABB.matcher(compact).matches();
+        return MONTH_CN.matcher(compact).matches() || MONTH_ABB.matcher(compact).matches();
     }
 
     static String normalizeWeekKey(String raw) {
@@ -437,6 +798,10 @@ public class ArrivePlanFillService {
         return raw.replace("\u3000", "").replace(" ", "").replace("\n", "").replace("\r", "").trim();
     }
 
+    private static String safeTrim(String raw) {
+        return raw == null ? "" : raw.trim();
+    }
+
     private static String normalizePn(String raw) {
         if (raw == null) {
             return "";
@@ -466,11 +831,7 @@ public class ArrivePlanFillService {
     }
 
     private String cellText(Sheet sheet, int rowIdx, int colIdx) {
-        Row row = sheet.getRow(rowIdx);
-        if (row == null) {
-            return "";
-        }
-        Cell cell = row.getCell(colIdx);
+        Cell cell = getCell(sheet, rowIdx, colIdx);
         if (cell == null) {
             return "";
         }
@@ -478,48 +839,13 @@ public class ArrivePlanFillService {
         return text == null ? "" : text.trim();
     }
 
-    /** 合并单元格取左上角值，避免替代组/物料号只在首格有值时读成空 */
-    private String cellTextWithMerge(Sheet sheet, int rowIdx, int colIdx) {
-        for (int i = 0; i < sheet.getNumMergedRegions(); i++) {
-            CellRangeAddress region = sheet.getMergedRegion(i);
-            if (region.isInRange(rowIdx, colIdx)) {
-                return cellText(sheet, region.getFirstRow(), region.getFirstColumn());
-            }
-        }
-        return cellText(sheet, rowIdx, colIdx);
-    }
-
-    private double cellNumber(Sheet sheet, int rowIdx, int colIdx) {
-        Row row = sheet.getRow(rowIdx);
-        if (row == null) {
-            return 0d;
-        }
-        Cell cell = row.getCell(colIdx);
-        if (cell == null) {
-            return 0d;
-        }
-        try {
-            if (cell.getCellType() == CellType.NUMERIC) {
-                return cell.getNumericCellValue();
-            }
-            if (cell.getCellType() == CellType.FORMULA) {
-                if (cell.getCachedFormulaResultType() == CellType.NUMERIC) {
-                    return cell.getNumericCellValue();
-                }
-                return parseNumber(FORMATTER.formatCellValue(cell));
-            }
-            return parseNumber(FORMATTER.formatCellValue(cell));
-        } catch (Exception e) {
-            return 0d;
-        }
-    }
-
     private static double parseNumber(String raw) {
         if (raw == null) {
             return 0d;
         }
         String s = raw.trim().replace(",", "").replace("，", "");
-        if (s.isEmpty() || "-".equals(s) || "—".equals(s)) {
+        if (s.isEmpty() || "-".equals(s) || "—".equals(s) || "#N/A".equalsIgnoreCase(s)
+                || s.startsWith("#")) {
             return 0d;
         }
         try {
@@ -549,50 +875,41 @@ public class ArrivePlanFillService {
         return base + "_到料计划.xlsx";
     }
 
+    static final class BoardRow {
+        int rowIndex;
+        short height;
+        String item = "";
+        String altGroup = "";
+        String partNo = "";
+        ResolvedCell[] cells;
+    }
+
+    static final class ResolvedCell {
+        Cell valueCell;
+        Cell styleCell;
+        String text = "";
+        boolean hasValue;
+    }
+
     static final class HeaderLayout {
         int headerRow;
         int weekHeaderRow;
         int pnCol = -1;
         int altCol = -1;
         int itemCol = -1;
-        /** 日期相关列（周区间 + 月份等），按列号顺序 */
         final List<Integer> periodCols = new ArrayList<>();
-        /** 原始表头文本，输出 sheet 原样使用 */
         final List<String> periodHeaders = new ArrayList<>();
     }
 
-    static final class SourceRow {
-        int rowIndex;
-        String altGroup;
-        /** 本行物料号（可空） */
-        String partNo;
-        /** 本行或向上继承的物料号 */
-        String effectivePn;
-        String item;
-        double[] weekValues;
-    }
-
-    static final class AltGroup {
-        final String altKey;
-        final Set<String> partNos = new LinkedHashSet<>();
-        double[] arriveWeeks;
-        int arriveSourceRow = -1;
-
-        AltGroup(String altKey) {
-            this.altKey = altKey;
-        }
-    }
-
-    static final class OutRow {
-        String partNo;
-        String altGroup;
-        double[] weekValues;
-    }
-
     static final class ExpandStats {
+        int suiteCount;
+        int stackedRows;
+        int narrowRows;
+        int remainderRows;
+        int weekColCount;
+        long elapsedMs;
         int groupCount;
         int outputRows;
         int outputRowsNoAlt;
-        int weekColCount;
     }
 }

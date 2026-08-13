@@ -121,11 +121,11 @@ export default {
             { label: '替代料梳理脚本', desc: 'BOM Calc', path: '/bomCalc', type: 'info' },
             { label: '导入 Excel 对调', desc: 'GAP Swap', path: '/gapSwap', type: 'success' },
             {
-              label: '按替代组展开到料计划到新 sheet',
+              label: '按项目成套拆分并展开到料计划',
               desc: '到料计划展开',
               path: '/arrivePlanFill/',
               type: 'success',
-              hint: '上传看板 Excel，组内料号复制同一套周值'
+              hint: '整/非整拆分；窄表按成套展开料号与周值（空替代组补 AA）'
             },
             {
               label: '批量拉取 Pit Time / Outbound · 导出 Excel',
