@@ -18,23 +18,25 @@
           <div class="fnt-body">
             <div class="fnt-flow">
               <template v-if="ev.fromFormNos?.length">
-                <span
-                  v-for="(no, i) in ev.fromFormNos"
-                  :key="`f-${idx}-${i}`"
-                  class="fnt-no"
-                  :class="{ 'is-void': isVoidNo(no) }">
-                  {{ no }}
-                </span>
+                <template v-for="(no, i) in ev.fromFormNos" :key="`f-${idx}-${i}`">
+                  <span v-if="i > 0" class="fnt-plus">+</span>
+                  <span
+                    class="fnt-no"
+                    :class="{ 'is-void': isVoidNo(no) }">
+                    {{ no }}
+                  </span>
+                </template>
                 <span class="fnt-arrow">→</span>
               </template>
-              <span
-                v-for="(no, i) in (ev.toFormNos || [])"
-                :key="`t-${idx}-${i}`"
-                class="fnt-no"
-                :class="{ 'is-current-no': no === currentFormNo, 'is-void': isVoidNo(no) }">
-                {{ no }}
-              </span>
-              <span v-if="!ev.fromFormNos?.length && !ev.toFormNos?.length" class="fnt-no">{{ ev.formNo || '—' }}</span>
+              <template v-for="(no, i) in displayToFormNos(ev)" :key="`t-${idx}-${i}`">
+                <span v-if="i > 0" class="fnt-plus">+</span>
+                <span
+                  class="fnt-no"
+                  :class="{ 'is-current-no': no === currentFormNo, 'is-void': isVoidNo(no) }">
+                  {{ no }}
+                </span>
+              </template>
+              <span v-if="!ev.fromFormNos?.length && !displayToFormNos(ev).length" class="fnt-no">{{ ev.formNo || '—' }}</span>
             </div>
             <div class="fnt-meta">
               <span class="fnt-type">{{ eventLabel(ev.eventType) }}</span>
@@ -67,6 +69,19 @@ function eventLabel(t) {
   return map[String(t || '')] || (t || '变更')
 }
 
+/** 拆单结果侧：原单 + 新单（兼容后端旧数据只返回新单） */
+function displayToFormNos(ev) {
+  const to = Array.isArray(ev?.toFormNos) ? ev.toFormNos : []
+  const from = Array.isArray(ev?.fromFormNos) ? ev.fromFormNos : []
+  if (String(ev?.eventType || '') !== 'split') return to
+  const out = []
+  for (const no of [...from, ...to]) {
+    const t = String(no || '').trim()
+    if (t && !out.includes(t)) out.push(t)
+  }
+  return out.length ? out : to
+}
+
 function displaySummary(ev) {
   return String(ev?.summary || '').trim()
 }
@@ -74,7 +89,7 @@ function displaySummary(ev) {
 function isCurrentEvent(ev) {
   const no = currentFormNo.value
   if (!no) return false
-  return (ev.toFormNos || []).includes(no) || ev.formNo === no
+  return displayToFormNos(ev).includes(no) || ev.formNo === no
 }
 
 function isVoidNo(no) {
@@ -192,6 +207,11 @@ function isVoidNo(no) {
 .fnt-arrow {
   color: #b8956a;
   font-weight: 700;
+}
+.fnt-plus {
+  color: #9a9286;
+  font-weight: 700;
+  padding: 0 1px;
 }
 .fnt-meta {
   display: flex;

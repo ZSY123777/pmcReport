@@ -6,10 +6,8 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 
 /**
  * 解析用户端与各源 Sheet（对齐 WsUser / GetWsPlan / GetWsBom 等）。
@@ -197,85 +195,22 @@ public final class BottleneckSheetResolver {
     }
 
     /**
-     * 删除与本次待集成机种同名的陈旧输出 Sheet（含 _1/_2、（2）/（3）后缀），
-     * 避免重复集成或 BOM/计划机种写法略异时叠出多张同机型表。
+     * @deprecated 业务要求：重新集成不得删除任何原有 Sheet；重名改用「机种名（2）」。
+     *             保留方法供测试/兼容调用，现恒返回 0。
      */
+    @Deprecated
     public static int removeStaleModelOutputSheets(Workbook wb, BottleneckIntegrateContext ctx,
                                                     List<String> planModels) {
-        if (wb == null || planModels == null || planModels.isEmpty()) {
-            return 0;
-        }
-        int removed = 0;
-        Set<String> baseNames = new HashSet<>();
-        for (String model : planModels) {
-            baseNames.add(BottleneckExcelUtils.sanitizeSheetName(model).toUpperCase(Locale.ROOT));
-        }
-        for (int i = wb.getNumberOfSheets() - 1; i >= 0; i--) {
-            Sheet ws = wb.getSheetAt(i);
-            if (isKnownSourceSheet(ctx, ws)) {
-                continue;
-            }
-            String name = ws.getSheetName();
-            if (name == null || name.isEmpty()) {
-                continue;
-            }
-            if (matchesStaleModelOutputName(name, baseNames)) {
-                wb.removeSheetAt(i);
-                removed++;
-            }
-        }
-        return removed;
+        return 0;
     }
 
-    private static boolean matchesStaleModelOutputName(String sheetName, Set<String> baseNames) {
-        String up = sheetName.toUpperCase(Locale.ROOT);
-        if (baseNames.contains(up)) {
-            return true;
-        }
-        for (String base : baseNames) {
-            if (up.length() <= base.length() || !up.startsWith(base)) {
-                continue;
-            }
-            String suffix = sheetName.substring(base.length());
-            // 历史：Model_1 / Model_2
-            if (suffix.length() > 1 && suffix.charAt(0) == '_') {
-                String digits = suffix.substring(1);
-                if (!digits.isEmpty() && digits.chars().allMatch(Character::isDigit)) {
-                    return true;
-                }
-            }
-            // 现规则：Model（2）/ Model（3）…（全角括号）
-            if (suffix.length() >= 3 && suffix.charAt(0) == '（' && suffix.charAt(suffix.length() - 1) == '）') {
-                String digits = suffix.substring(1, suffix.length() - 1);
-                if (!digits.isEmpty() && digits.chars().allMatch(Character::isDigit)) {
-                    return true;
-                }
-            }
-            // 半角：Model (2)
-            if (suffix.matches(" \\(\\d+\\)")) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** 集成前删除历史输出 Sheet（仅带 BOTTLENECK_OUT_V1 标记，且非源数据表） */
+    /**
+     * @deprecated 业务要求：重新集成不得删除任何原有 Sheet；重名改用「机种名（2）」。
+     *             保留方法供测试/兼容调用，现恒返回 0。
+     */
+    @Deprecated
     public static int removePriorOutputSheets(Workbook wb, BottleneckIntegrateContext ctx) {
-        if (wb == null) {
-            return 0;
-        }
-        int removed = 0;
-        for (int i = wb.getNumberOfSheets() - 1; i >= 0; i--) {
-            Sheet ws = wb.getSheetAt(i);
-            if (isKnownSourceSheet(ctx, ws)) {
-                continue;
-            }
-            if (isOutputSheet(ws)) {
-                wb.removeSheetAt(i);
-                removed++;
-            }
-        }
-        return removed;
+        return 0;
     }
 
     /** 投产计划 / BOM 等源数据表，集成过程不得删除或覆写 */

@@ -559,17 +559,25 @@ public class OutThFormOperations {
             refreshFormMonthKeyFromFirstMaterial(source, s(source.getMonthKey()));
             outThFormMapper.updateById(source);
         }
-        writeMergeSplitLog("split", List.of(formId), targetIds, reason, actor);
-        String targetNos = targetIds.stream()
-                .map(outThFormMapper::selectById)
-                .filter(f -> f != null)
-                .map(f -> s(f.getFormNo()))
+        // 拆单结果侧：原单保留时写入「原单 + 新单」，便于追溯展示全部单号
+        List<Long> resultIds = new ArrayList<>();
+        if (!remain.isEmpty()) {
+            resultIds.add(formId);
+        }
+        resultIds.addAll(targetIds);
+        writeMergeSplitLog("split", List.of(formId), resultIds, reason, actor);
+        String resultNos = resultIds.stream()
+                .map(id -> {
+                    if (!remain.isEmpty() && id.equals(formId)) return s(source.getFormNo());
+                    OutThForm f = outThFormMapper.selectById(id);
+                    return f != null ? s(f.getFormNo()) : "";
+                })
                 .filter(n -> !n.isEmpty())
                 .collect(Collectors.joining("、"));
         writeOpLog(formId, source.getFormNo(), "split",
-                targetNos.isEmpty()
-                        ? ("拆单，新单 " + targetIds.size() + " 张；原号保留")
-                        : ("拆单：" + source.getFormNo() + " → " + targetNos),
+                resultNos.isEmpty()
+                        ? ("拆单，新单 " + targetIds.size() + " 张" + (remain.isEmpty() ? "" : "；原号保留"))
+                        : ("拆单：" + source.getFormNo() + " → " + resultNos),
                 actor);
         for (Long tid : targetIds) {
             OutThForm t = outThFormMapper.selectById(tid);
@@ -1096,6 +1104,10 @@ public class OutThFormOperations {
             List<String> fromNos = parseFormNoTokens(log.getSourceFormIds(), srcIds);
             List<String> toNos = parseFormNoTokens(log.getTargetFormIds(), tgtIds);
             String op = s(log.getOpType());
+            // 兼容旧拆单日志：结果侧只记了新单，展示时补上原单（原号保留语义）
+            if ("split".equals(op)) {
+                toNos = enrichSplitResultFormNos(fromNos, toNos, srcIds, tgtIds);
+            }
             Map<String, Object> e = new LinkedHashMap<>();
             e.put("id", log.getId());
             e.put("eventType", op);
@@ -1162,11 +1174,13 @@ public class OutThFormOperations {
         for (int guard = 0; guard < 20; guard++) {
             OutThFormMergeSplitLog hit = null;
             for (OutThFormMergeSplitLog log : allMs) {
+                Set<Long> src = parseFormIdTokens(log.getSourceFormIds());
                 Set<Long> tgt = parseFormIdTokens(log.getTargetFormIds());
-                if (tgt.contains(cursor)) {
-                    hit = log;
-                    break;
-                }
+                if (!tgt.contains(cursor)) continue;
+                // 拆单原单保留时 target 含自身：追溯跳过，避免 A→A
+                if ("split".equals(s(log.getOpType())) && src.contains(cursor)) continue;
+                hit = log;
+                break;
             }
             if (hit == null) break;
             Set<Long> srcIds = parseFormIdTokens(hit.getSourceFormIds());
@@ -1198,6 +1212,28 @@ public class OutThFormOperations {
             } catch (NumberFormatException ignore) {
                 /* skip */
             }
+        }
+        return out;
+    }
+
+    /**
+     * 拆单展示：结果侧应为「原单 + 新单」（原号保留语义）。
+     * 兼容旧日志 target 只记新单的情况；原单随后被合单删掉也不影响展示。
+     */
+    private List<String> enrichSplitResultFormNos(List<String> fromNos, List<String> toNos, Set<Long> srcIds, Set<Long> tgtIds) {
+        List<String> out = new ArrayList<>();
+        boolean alreadyHasSource = srcIds.stream().anyMatch(tgtIds::contains);
+        // 新日志已把原单写入 target 时，toNos 已含原号，不必再从头插入 fromNos 之外的重复项
+        if (!alreadyHasSource) {
+            for (String fn : fromNos) {
+                if (!s(fn).isEmpty() && !out.contains(fn)) out.add(fn);
+            }
+        }
+        for (String tn : toNos) {
+            if (!s(tn).isEmpty() && !out.contains(tn)) out.add(tn);
+        }
+        if (out.isEmpty() && toNos != null) {
+            out.addAll(toNos);
         }
         return out;
     }

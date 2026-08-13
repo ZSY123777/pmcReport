@@ -98,9 +98,8 @@ public class BottleneckIntegrateFormulaEngine {
 
             cacheSheetWriter.writeGlobal(ctx);
 
-            int removedOut = BottleneckSheetResolver.removePriorOutputSheets(wb, ctx);
-            int removedStale = BottleneckSheetResolver.removeStaleModelOutputSheets(wb, ctx, models);
-            opLog.step("init", "清理历史输出表 marker=" + removedOut + " stale=" + removedStale);
+            // 不删除任何原有 Sheet；机种表重名时由 prepareOutputSheet 用「机种名（2）」新建
+            opLog.step("init", "保留原有 Sheet；输出表重名则使用（2）（3）…后缀");
 
             int nMatAll = 0;
             int nModelsDone = 0;

@@ -561,46 +561,28 @@
                   <span class="status-btn-label">{{ normalizeOutThStatus(row.status) }}</span>
                 </button>
               </div>
-              <span v-else-if="col.prop === 'formNo'">{{ row.formNo || '—' }}</span>
+              <button
+                v-else-if="col.prop === 'formNo'"
+                type="button"
+                class="form-no-link"
+                :class="{ 'is-empty': !String(row.formNo || '').trim() }"
+                :title="row.formNo ? '查看该单物料列表' : ''"
+                :disabled="!String(row.formNo || '').trim()"
+                @click.stop="jumpToDetailByFormNo(row.formNo)">
+                {{ row.formNo || '—' }}
+              </button>
               <span
                 v-else-if="col.prop === 'customsSummary'"
                 class="form-customs-flag"
                 :class="`is-${customsSummaryTone(row.customsSummary)}`">
                 {{ row.customsSummary || '全无' }}
               </span>
-              <div v-else-if="col.prop === 'urgencyLevel'" class="urgency-cell" @click.stop>
-                <el-dropdown
-                  v-if="canEditUrgency(row) && !isClosedLedgerView"
-                  trigger="click"
-                  @command="(cmd) => onFormUrgencyPick(row, cmd)">
-                  <button
-                    type="button"
-                    class="urgency-btn urgency-pill is-clickable"
-                    :class="`urgency-btn-${urgencyBtnModifier(row.urgencyLevel || '一般')}`"
-                    title="点击修改紧急程度">
-                    <span>{{ normalizeUrgencyLevel(row.urgencyLevel) || '一般' }}</span>
-                    <el-icon class="status-btn-caret"><ArrowDown /></el-icon>
-                  </button>
-                  <template #dropdown>
-                    <el-dropdown-menu>
-                      <el-dropdown-item
-                        v-for="opt in OUT_TH_URGENCY_OPTIONS"
-                        :key="opt"
-                        :command="opt"
-                        :disabled="normalizeUrgencyLevel(row.urgencyLevel) === opt || (!normalizeUrgencyLevel(row.urgencyLevel) && opt === '一般')">
-                        {{ opt }}
-                      </el-dropdown-item>
-                    </el-dropdown-menu>
-                  </template>
-                </el-dropdown>
-                <button
-                  v-else
-                  type="button"
+              <div v-else-if="col.prop === 'urgencyLevel'" class="urgency-cell">
+                <span
                   class="urgency-btn urgency-pill"
-                  :class="`urgency-btn-${urgencyBtnModifier(row.urgencyLevel || '一般')}`"
-                  disabled>
+                  :class="`urgency-btn-${urgencyBtnModifier(row.urgencyLevel || '一般')}`">
                   {{ normalizeUrgencyLevel(row.urgencyLevel) || '一般' }}
-                </button>
+                </span>
               </div>
               <span v-else-if="col.prop === 'inTodo'" class="form-todo-flag" :class="{ 'is-on': row.inTodo }">
                 {{ row.inTodo ? '是' : '—' }}
@@ -3405,6 +3387,10 @@ function onOutThTabChange(tabName) {
 
 function setViewTab(tab) {
   if (tab === 'todo' && !canAccessTodo.value) return
+  // 表单/重点待办页不沿用物料列表的单号筛选（含重复点侧栏时也清空）
+  if (tab === 'form' || tab === 'formClosed' || tab === 'todo') {
+    formNoKeyword.value = ''
+  }
   if (activeTab.value === tab) return
   if ((tab === 'formClosed' || tab === 'detailClosed') && formCreateMode.value) {
     cancelFormCreateMode()
@@ -4005,9 +3991,23 @@ function onFormSelectionChange(rows) {
 }
 
 function onFormRowClick(row, column) {
-  if (!row || column?.label === '操作' || column?.type === 'selection') return
-  formNoKeyword.value = String(row.formNo || '').trim()
-  if (!formNoKeyword.value) return
+  if (!row) return
+  const type = column?.type
+  if (type === 'selection' || type === 'index') return
+  const className = String(column?.className || column?.property || '')
+  if (className.includes('col-row-actions') || column?.label === '操作') return
+  // 单号→物料列表；状态→下拉改状态；其余列（含紧急程度）→抽屉
+  const prop = String(column?.property || '')
+  if (prop === 'formNo' || column?.label === '单号') return
+  if (prop === 'status' || column?.label === '状态') return
+  openFormDrawer(row)
+}
+
+/** 表单单号链接：跳转物料列表并按单号筛选（仅此时写入 formNoKeyword） */
+function jumpToDetailByFormNo(formNo) {
+  const no = String(formNo || '').trim()
+  if (!no) return
+  formNoKeyword.value = no
   setViewTab(activeTab.value === 'formClosed' ? 'detailClosed' : 'detail')
 }
 
@@ -10318,11 +10318,20 @@ button.guide-jump:hover {
   font-weight: 600;
   text-decoration: none;
   letter-spacing: -0.01em;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  text-align: left;
 }
 .form-no-link:hover {
   color: #a67c52;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+.form-no-link:disabled {
+  cursor: default;
 }
 .form-customs-flag {
   display: inline-flex;
