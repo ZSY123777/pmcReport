@@ -90,14 +90,14 @@ public final class BottleneckIntegrateLookup {
         return "";
     }
 
-    /** 按机种+计划制程+料号取 BOM 用量首条匹配（同键多行不求和） */
+    /** 按机种+料号对 BOM 用量求和。PCBA 只认 504- 且不同制程端都加；其他制程不看制程端。 */
     public static double sumBomQtyByPlanProc(BottleneckIntegrateContext ctx, String model,
                                               String planProc, String pn) {
         if (ctx.getBomColQty() < 1 || pn == null || pn.isEmpty()) {
             return 0;
         }
         String plan = planProc == null ? "" : planProc.trim();
-        String key = "bomFirstQ|" + model + "|" + plan + "|" + pn;
+        String key = "bomSumQ|" + model + "|" + plan + "|" + pn;
         Double cached = ctx.cachedLookupNum(key);
         if (cached != null) {
             return cached;
@@ -106,16 +106,39 @@ public final class BottleneckIntegrateLookup {
         if (ws == null) {
             return 0;
         }
+        double sum = 0;
         for (int r : bomCandidateRows(ctx, pn)) {
             if (!rowMatchesBomByPlanProc(ctx, ws, r, model, plan, pn)) {
                 continue;
             }
-            double first = BottleneckExcelUtils.cellDouble(ws, r - 1, ctx.getBomColQty() - 1);
-            ctx.putLookupNumCache(key, first);
-            return first;
+            sum += BottleneckExcelUtils.cellDouble(ws, r - 1, ctx.getBomColQty() - 1);
         }
-        ctx.putLookupNumCache(key, 0d);
-        return 0;
+        ctx.putLookupNumCache(key, sum);
+        return sum;
+    }
+
+    /**
+     * 用量匹配到的 BOM 行（Excel 1-based），最多 {@code max} 条。
+     * PCBA 只认 504- 且不同制程端都收录；其他制程不看制程端。
+     */
+    public static java.util.List<Integer> listBomQtyMatchRows(BottleneckIntegrateContext ctx, String model,
+                                                               String planProc, String pn, int max) {
+        java.util.List<Integer> rows = new java.util.ArrayList<>();
+        if (ctx == null || ctx.getWsBom() == null || pn == null || pn.isEmpty() || max < 1) {
+            return rows;
+        }
+        String plan = planProc == null ? "" : planProc.trim();
+        Sheet ws = ctx.getWsBom();
+        for (int r : bomCandidateRows(ctx, pn)) {
+            if (!rowMatchesBomByPlanProc(ctx, ws, r, model, plan, pn)) {
+                continue;
+            }
+            rows.add(r);
+            if (rows.size() >= max) {
+                break;
+            }
+        }
+        return rows;
     }
 
     /** 有索引时只扫该 PN 的 BOM 行；无索引才回退全表 */
@@ -406,6 +429,7 @@ public final class BottleneckIntegrateLookup {
     private static int findRdWeekColByHdr(BottleneckIntegrateContext ctx, Sheet ws, int hdrRow, String weekHdrOnOut) {
         String want = BottleneckExcelUtils.normHdr(BottleneckPlanWeekHdr.normalizeOutputWeekHdrText(weekHdrOnOut));
         int last = BottleneckExcelUtils.lastColWithData(ws, hdrRow - 1) + 1;
+        int fuzzy = -1;
         for (int c = 1; c <= last; c++) {
             String h = BottleneckPlanWeekHdr.textAt(ws, hdrRow, c);
             if (h.isEmpty()) {
@@ -415,8 +439,11 @@ public final class BottleneckIntegrateLookup {
             if (want.equalsIgnoreCase(norm)) {
                 return c;
             }
+            if (fuzzy < 0 && BottleneckPlanWeekHdr.weekHeadersMatch(want, norm)) {
+                fuzzy = c;
+            }
         }
-        return -1;
+        return fuzzy;
     }
 
     private static boolean rowMatchesBom(BottleneckIntegrateContext ctx, Sheet ws, int r,
@@ -434,18 +461,24 @@ public final class BottleneckIntegrateLookup {
 
     private static boolean rowMatchesBomByPlanProc(BottleneckIntegrateContext ctx, Sheet ws, int r,
                                                     String model, String planProc, String pn) {
-        if (!BottleneckExcelUtils.modelMatches(
-                BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColModel() - 1), model)) {
-            return false;
-        }
         if (!pn.equalsIgnoreCase(BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColPn() - 1).trim())) {
             return false;
         }
-        String bomProc = BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColProc() - 1).trim();
+        String bomModel = BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColModel() - 1);
+        if (!BottleneckExcelUtils.modelMatches(bomModel, model)) {
+            return false;
+        }
         if (BottleneckConstants.ITEM_PCBA.equalsIgnoreCase(planProc)) {
+            String bomProc = BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColProc() - 1).trim();
             return bomProc.startsWith(BottleneckConstants.PCBA_PREFIX);
         }
-        return planProc.isEmpty() || planProc.equalsIgnoreCase(bomProc);
+        // 其他制程：制程端必须相同（BOSA 只加 BOSA）
+        if (planProc == null || planProc.isEmpty() || ctx.getBomColProc() < 1) {
+            return false;
+        }
+        String bomProc = BottleneckExcelUtils.normalizeText(
+                BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColProc() - 1));
+        return planProc.equalsIgnoreCase(bomProc);
     }
 
     /** 对齐 VBA {@code LookupSharedUsageValue}：专用 / 公用 */

@@ -314,7 +314,7 @@ public final class ModelProdSalesBlockFormulaWriter {
         if (ratio == null || ratio.trim().isEmpty()) {
             return valueFormula;
         }
-        String plantDpRef = "$" + ModelProdSalesExcelUtils.colLetterFromIndex(0) + "$" + excelRow;
+        String plantDpRef = ModelProdSalesExcelUtils.cellRef(0, excelRow);
         String escapedRatio = ratio.replace("\"", "\"\"");
         // 单厂：A 列空/"-" 也落值（缺省本厂）；跨厂：须 A 列含本厂号，避免各厂重复计入
         if (!record.isCrossPlant()) {

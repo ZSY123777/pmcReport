@@ -206,14 +206,14 @@ public final class ModelProdSalesBundleSheetIndex {
         return label == null ? null : colByLabel.get(label);
     }
 
+    /** 跨表单元格相对引用（不含 $），如 {@code '项目汇总'!AY13} */
     public String absoluteCellRef(ModelProdSalesRecord record, String biz, String label) {
         Integer r = row0(record, biz);
         Integer c = colOfLabel(label);
         if (r == null || c == null) {
             return null;
         }
-        return quotedSheetName() + "!$"
-                + ModelProdSalesExcelUtils.colLetterFromIndex(c) + "$" + (r + 1);
+        return ModelProdSalesExcelUtils.sheetCellRef(quotedSheetName(), c, r + 1);
     }
 
     /**

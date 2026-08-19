@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.poi.entity.OutThBlockedModel;
 import com.poi.entity.OutThFormLine;
 import com.poi.entity.OutThCustomsModel;
+import com.poi.entity.OutThWarehouseLocation;
 import com.poi.entity.OutThDetail;
 import com.poi.entity.OutThFileRecord;
 import com.poi.entity.OutThPageAdmin;
@@ -14,6 +15,7 @@ import com.poi.entity.FileVaultUser;
 import com.poi.mapper.FileVaultUserMapper;
 import com.poi.mapper.OutThBlockedModelMapper;
 import com.poi.mapper.OutThCustomsModelMapper;
+import com.poi.mapper.OutThWarehouseLocationMapper;
 import com.poi.mapper.OutThDetailMapper;
 import com.poi.mapper.OutThFormLineMapper;
 import com.poi.mapper.OutThFileRecordMapper;
@@ -68,6 +70,8 @@ public class OutThServiceImpl implements OutThService {
     private OutThBlockedModelMapper outThBlockedModelMapper;
     @Autowired
     private OutThCustomsModelMapper outThCustomsModelMapper;
+    @Autowired
+    private OutThWarehouseLocationMapper outThWarehouseLocationMapper;
     @Autowired
     private OutThFileRecordMapper outThFileRecordMapper;
     @Autowired
@@ -288,12 +292,14 @@ public class OutThServiceImpl implements OutThService {
     }
 
     @Override
-    public byte[] exportAllXlsx(String startMonth, String endMonth, String username, List<String> sheets) throws Exception {
+    public byte[] exportAllXlsx(String startMonth, String endMonth, String username,
+                                List<String> sheets, List<String> formNos) throws Exception {
         String actor = s(username);
         if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
         requireMaterialManage(actor);
         Set<String> sheetSet = parseExportSheets(sheets);
         Set<String> customsModels = loadCustomsModelKeySet();
+        Set<String> formNoSet = parseExportFormNos(formNos);
 
         List<Map<String, Object>> formList = null;
         List<Map<String, Object>> materialList = null;
@@ -317,6 +323,10 @@ public class OutThServiceImpl implements OutThService {
         }
         if (sheetSet.contains("customs")) {
             customs = listCustomsModels(actor);
+        }
+        if (!formNoSet.isEmpty()) {
+            formList = filterExportRowsByFormNos(formList, formNoSet);
+            materialList = filterExportRowsByFormNos(materialList, formNoSet);
         }
 
         try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
@@ -410,6 +420,27 @@ public class OutThServiceImpl implements OutThService {
         } catch (Exception e) {
             return 0;
         }
+    }
+
+    private static Set<String> parseExportFormNos(List<String> formNos) {
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        if (formNos == null || formNos.isEmpty()) return set;
+        for (String raw : formNos) {
+            String value = s(raw);
+            if (!value.isEmpty()) set.add(value);
+        }
+        return set;
+    }
+
+    private static List<Map<String, Object>> filterExportRowsByFormNos(List<Map<String, Object>> rows, Set<String> formNoSet) {
+        if (rows == null || rows.isEmpty() || formNoSet == null || formNoSet.isEmpty()) return rows;
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            if (row == null) continue;
+            String formNo = s(row.get("formNo"));
+            if (formNoSet.contains(formNo)) out.add(row);
+        }
+        return out;
     }
 
     private static List<Map<String, Object>> filterFormsByClosed(List<Map<String, Object>> rows, boolean closedOnly) {
@@ -1251,6 +1282,189 @@ public class OutThServiceImpl implements OutThService {
         return id != null && outThCustomsModelMapper.deleteById(id) > 0;
     }
 
+    private static final String WAREHOUSE_STATUS_ENABLED = "仓库启用";
+    private static final String WAREHOUSE_STATUS_DISABLED = "仓库停用";
+
+    private static String normalizeWarehouseStatus(String status) {
+        String v = s(status);
+        if (v.isEmpty()) return WAREHOUSE_STATUS_ENABLED;
+        if (WAREHOUSE_STATUS_DISABLED.equals(v)) return WAREHOUSE_STATUS_DISABLED;
+        if (WAREHOUSE_STATUS_ENABLED.equals(v)) return WAREHOUSE_STATUS_ENABLED;
+        return v;
+    }
+
+    @Override
+    public List<Map<String, Object>> listWarehouseLocations(String username) {
+        if (s(username).isEmpty()) {
+            throw new IllegalArgumentException("未登录");
+        }
+        List<OutThWarehouseLocation> rows = outThWarehouseLocationMapper.selectAllOrdered();
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (rows == null) return out;
+        for (OutThWarehouseLocation row : rows) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", row.getId());
+            m.put("factoryCode", s(row.getFactoryCode()));
+            m.put("warehouseName", s(row.getWarehouseName()));
+            m.put("sapLocation", s(row.getSapLocation()));
+            m.put("warehouseStatus", normalizeWarehouseStatus(row.getWarehouseStatus()));
+            m.put("createdBy", s(row.getCreatedBy()));
+            m.put("updatedAt", OutThUnifiedFields.formatDateTime(row.getUpdatedAt()));
+            out.add(m);
+        }
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> createWarehouseLocation(String factoryCode, String warehouseName, String sapLocation,
+                                                       String warehouseStatus, String username) {
+        if (!canManageOutTh(username)) {
+            throw new IllegalArgumentException("仅管理员可编辑仓位列表");
+        }
+        String factory = s(factoryCode);
+        String name = s(warehouseName);
+        String sap = s(sapLocation);
+        if (factory.isEmpty()) throw new IllegalArgumentException("请填写工厂");
+        if (name.isEmpty()) throw new IllegalArgumentException("请填写仓库名称");
+        if (sap.isEmpty()) throw new IllegalArgumentException("请填写 SAP 库存地点");
+        if (outThWarehouseLocationMapper.selectByFactoryAndSapLocation(factory, sap) != null) {
+            throw new IllegalArgumentException("该工厂下 SAP 库存地点已存在：" + sap);
+        }
+        OutThWarehouseLocation e = new OutThWarehouseLocation();
+        e.setFactoryCode(factory);
+        e.setWarehouseName(name);
+        e.setSapLocation(sap);
+        e.setWarehouseStatus(normalizeWarehouseStatus(warehouseStatus));
+        e.setCreatedBy(s(username));
+        e.setUpdatedBy(s(username));
+        e.setCreatedAt(LocalDateTime.now());
+        e.setUpdatedAt(LocalDateTime.now());
+        try {
+            outThWarehouseLocationMapper.insert(e);
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("保存失败或记录已存在");
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", e.getId());
+        out.put("factoryCode", e.getFactoryCode());
+        out.put("warehouseName", e.getWarehouseName());
+        out.put("sapLocation", e.getSapLocation());
+        out.put("warehouseStatus", e.getWarehouseStatus());
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> createWarehouseLocationsBatch(List<Map<String, Object>> rows, String username) {
+        if (!canManageOutTh(username)) {
+            throw new IllegalArgumentException("仅管理员可编辑仓位列表");
+        }
+        if (rows == null || rows.isEmpty()) {
+            throw new IllegalArgumentException("请填写仓位数据");
+        }
+        int created = 0;
+        int skipped = 0;
+        LinkedHashMap<String, Map<String, Object>> uniq = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            if (row == null) continue;
+            String factory = OutThUnifiedFields.firstNonEmpty(s(row.get("factoryCode")), "1000");
+            String name = s(row.get("warehouseName"));
+            String sap = s(row.get("sapLocation"));
+            if (name.isEmpty() || sap.isEmpty()) continue;
+            String key = factory + "\u0001" + sap;
+            if (!uniq.containsKey(key)) {
+                Map<String, Object> one = new LinkedHashMap<>();
+                one.put("factoryCode", factory);
+                one.put("warehouseName", name);
+                one.put("sapLocation", sap);
+                one.put("warehouseStatus", normalizeWarehouseStatus(s(row.get("warehouseStatus"))));
+                uniq.put(key, one);
+            }
+        }
+        if (uniq.isEmpty()) {
+            throw new IllegalArgumentException("请至少填写一行：仓库名称 + SAP 库存地点");
+        }
+        String actor = s(username);
+        LocalDateTime now = LocalDateTime.now();
+        for (Map<String, Object> row : uniq.values()) {
+            String factory = s(row.get("factoryCode"));
+            String sap = s(row.get("sapLocation"));
+            if (outThWarehouseLocationMapper.selectByFactoryAndSapLocation(factory, sap) != null) {
+                skipped++;
+                continue;
+            }
+            OutThWarehouseLocation e = new OutThWarehouseLocation();
+            e.setFactoryCode(factory);
+            e.setWarehouseName(s(row.get("warehouseName")));
+            e.setSapLocation(sap);
+            e.setWarehouseStatus(normalizeWarehouseStatus(s(row.get("warehouseStatus"))));
+            e.setCreatedBy(actor);
+            e.setUpdatedBy(actor);
+            e.setCreatedAt(now);
+            e.setUpdatedAt(now);
+            try {
+                outThWarehouseLocationMapper.insert(e);
+                created++;
+            } catch (Exception ex) {
+                skipped++;
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("createdCount", created);
+        out.put("skippedCount", skipped);
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> updateWarehouseLocation(Long id, String factoryCode, String warehouseName, String sapLocation,
+                                                       String warehouseStatus, String username) {
+        if (!canManageOutTh(username)) {
+            throw new IllegalArgumentException("仅管理员可编辑仓位列表");
+        }
+        if (id == null) throw new IllegalArgumentException("记录无效");
+        String factory = s(factoryCode);
+        String name = s(warehouseName);
+        String sap = s(sapLocation);
+        if (factory.isEmpty()) throw new IllegalArgumentException("请填写工厂");
+        if (name.isEmpty()) throw new IllegalArgumentException("请填写仓库名称");
+        if (sap.isEmpty()) throw new IllegalArgumentException("请填写 SAP 库存地点");
+        OutThWarehouseLocation existing = outThWarehouseLocationMapper.selectById(id);
+        if (existing == null) throw new IllegalArgumentException("记录不存在");
+        OutThWarehouseLocation dup = outThWarehouseLocationMapper.selectByFactoryAndSapLocation(factory, sap);
+        if (dup != null && !dup.getId().equals(id)) {
+            throw new IllegalArgumentException("该工厂下 SAP 库存地点已存在：" + sap);
+        }
+        existing.setFactoryCode(factory);
+        existing.setWarehouseName(name);
+        existing.setSapLocation(sap);
+        existing.setWarehouseStatus(normalizeWarehouseStatus(warehouseStatus));
+        existing.setUpdatedBy(s(username));
+        existing.setUpdatedAt(LocalDateTime.now());
+        try {
+            outThWarehouseLocationMapper.updateById(existing);
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("更新失败");
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", existing.getId());
+        out.put("factoryCode", existing.getFactoryCode());
+        out.put("warehouseName", existing.getWarehouseName());
+        out.put("sapLocation", existing.getSapLocation());
+        out.put("warehouseStatus", existing.getWarehouseStatus());
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteWarehouseLocation(Long id, String username) {
+        if (!canManageOutTh(username)) {
+            throw new IllegalArgumentException("仅管理员可编辑仓位列表");
+        }
+        return id != null && outThWarehouseLocationMapper.deleteById(id) > 0;
+    }
+
     private void requireFileRecordAccess(String username) {
         if (!canManageOutTh(username)) {
             throw new IllegalArgumentException("仅本页管理员或超级管理员可查看与管理文件记录");
@@ -1630,8 +1844,32 @@ public class OutThServiceImpl implements OutThService {
         }
     }
 
-    private static void populateDetailFromRow(OutThDetail e, Map<String, Object> row, String fallbackMonth) {
+    private void validateWarehouseLocationOnRow(Map<String, Object> row) {
+        if (row == null) return;
+        String factory = OutThUnifiedFields.firstNonEmpty(s(row.get("factoryCode")), "1000");
+        String sap = OutThUnifiedFields.firstNonEmpty(s(row.get("warehouseLocation")), s(row.get("sapLocation")));
+        if (sap.isEmpty()) {
+            throw new IllegalArgumentException("请填写必填项：「仓位」");
+        }
+        OutThWarehouseLocation loc;
+        try {
+            loc = outThWarehouseLocationMapper.selectByFactoryAndSapLocation(factory, sap);
+        } catch (Exception ex) {
+            loc = null;
+        }
+        if (loc == null) {
+            throw new IllegalArgumentException("仓位不存在：" + factory + " / " + sap);
+        }
+        if (!WAREHOUSE_STATUS_ENABLED.equals(normalizeWarehouseStatus(loc.getWarehouseStatus()))) {
+            throw new IllegalArgumentException("仓位已停用：" + s(loc.getWarehouseName()) + " (" + sap + ")");
+        }
+        row.put("factoryCode", factory);
+        row.put("warehouseLocation", sap);
+    }
+
+    private void populateDetailFromRow(OutThDetail e, Map<String, Object> row, String fallbackMonth) {
         OutThUnifiedFields.validateRequired(row);
+        validateWarehouseLocationOnRow(row);
         OutThUnifiedFields.applyToDetail(e, row);
         e.setActualSuzhouDate(requireDateYmdOrEmpty(e.getActualSuzhouDate(), "出苏州日期"));
         e.setOutSendTime(e.getActualSuzhouDate());

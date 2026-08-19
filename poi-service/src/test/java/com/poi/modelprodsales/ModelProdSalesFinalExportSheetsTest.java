@@ -227,8 +227,8 @@ class ModelProdSalesFinalExportSheetsTest {
                     + ModelProdSalesLayout.ITEM_SALES_FORECAST;
             String mayF = plant.getRow(salesRow0).getCell(mayW0).getCellFormula();
             assertTrue(mayF.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), mayF);
-            // 直链项目汇总周格（展开后可见过期周数据）
-            assertTrue(mayF.contains("!$"), mayF);
+            // 直链项目汇总周格（展开后可见过期周数据；相对引用，不含 $）
+            assertFalse(mayF.contains("$"), mayF);
         }
     }
 

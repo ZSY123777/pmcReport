@@ -64,4 +64,14 @@ public final class ModelProdSalesExcelUtils {
     public static String cellRef(int colIndex, int excelRow) {
         return colLetterFromIndex(colIndex) + excelRow;
     }
+
+    /** 跨表单元格引用（相对，不含 $），如 {@code '项目汇总'!AY13} */
+    public static String sheetCellRef(String quotedSheetName, int colIndex, int excelRow) {
+        return quotedSheetName + "!" + cellRef(colIndex, excelRow);
+    }
+
+    /** 跨表单元格引用（相对，不含 $），列字母已解析时使用 */
+    public static String sheetCellRef(String quotedSheetName, String colLetters, int excelRow) {
+        return quotedSheetName + "!" + colLetters + excelRow;
+    }
 }

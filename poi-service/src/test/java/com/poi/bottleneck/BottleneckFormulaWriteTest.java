@@ -13,7 +13,6 @@ import org.junit.jupiter.api.Test;
 import com.poi.bottleneck.integrate.BottleneckFormulaBuilder;
 import com.poi.bottleneck.integrate.BottleneckFormulaContext;
 import com.poi.bottleneck.integrate.BottleneckIntegrateContext;
-import com.poi.bottleneck.integrate.L1MetaRegions;
 import com.poi.bottleneck.integrate.BottleneckOutputHdrColCache;
 import com.poi.bottleneck.integrate.BottleneckOutputColumnMap;
 import com.poi.bottleneck.integrate.BottleneckTailGapDaysCalc;
@@ -379,6 +378,16 @@ class BottleneckFormulaWriteTest {
     }
 
     @Test
+    void tailStockKitQtyUsesRelativeRefsAndParentheses() {
+        BottleneckIntegrateContext ctx = new BottleneckIntegrateContext();
+        ctx.setLayoutColLead(1);
+        BottleneckOutputColumnMap cols = BottleneckOutputColumnMap.resolve(ctx);
+        String f = BottleneckFormulaBuilder.tailStockKitQty(cols, 4, 8);
+        assertEquals("IF(R4*(1+N(N4))=0,\"\",SUM(O4:O8)/(R4*(1+N(N4))))", f);
+        assertFalse(f.contains("$"), f);
+    }
+
+    @Test
     void qtyBlockTimesOverUsesFirstRowOnly() {
         BottleneckIntegrateContext ctx = new BottleneckIntegrateContext();
         ctx.setLayoutColLead(1);
@@ -584,7 +593,7 @@ class BottleneckFormulaWriteTest {
     }
 
     @Test
-    void letBomLookupNumTakesFirstMatchingRow() throws Exception {
+    void letBomLookupNumSumsMatchingRows() throws Exception {
         BottleneckIntegrateContext ctx = new BottleneckIntegrateContext();
         ctx.setBomColModel(1);
         ctx.setBomColProc(3);
@@ -595,27 +604,36 @@ class BottleneckFormulaWriteTest {
             Sheet bom = wb.createSheet("BOM清单");
             ctx.setWsBom(bom);
             ctx.setWorkbook(wb);
-            bom.createRow(3).createCell(0).setCellValue("m");
+            bom.createRow(3).createCell(0).setCellValue("机种");
+            bom.getRow(3).createCell(1).setCellValue("项目代码");
+            ctx.setBomColProject(2);
             BottleneckOutputHdrColCache.write(ctx, null);
             String f = BottleneckFormulaBuilder.letBomLookupNum(ctx, bom, ctx.getBomColQty(),
-                    "$Q$17", "\"PCBA\"", "$I$17");
-            assertTrue(f.contains("XLOOKUP(1,"), f);
-            assertTrue(f.contains("'BOM清单'!"), f);
-            assertTrue(f.contains("$Q$17"), f);
-            assertTrue(f.contains("504-"), f);
-            assertTrue(f.contains("$I$17"), f);
-            assertFalse(f.contains("SUMPRODUCT("), f);
-            assertFalse(f.contains("_L1Meta"), f);
-            assertFalse(f.contains("IFERROR"), f);
+                    "$Q$17", "\"PCBA\"", "$I$17", "M1", "PCBA", "PN1");
+            assertTrue(f.contains("MATCH(k,"), f);
+            assertTrue(f.contains("INDEX("), f);
+            assertTrue(f.contains("Q17"), f);
+            assertFalse(f.contains("$Q"), f);
+            assertTrue(f.contains("I17"), f);
+            assertFalse(f.contains("$I"), f);
+            assertTrue(f.contains("\"PCBA\""), f);
+            assertTrue(f.contains("+"), f);
+            assertFalse(f.contains("SUMPRODUCT"), f);
+            assertFalse(f.contains("_L1Meta'!W8"), f);
 
             String firstF = BottleneckFormulaBuilder.bomQtySumFormula(ctx, bom,
                     "\"M1\"", "\"PCBA\"", "\"PN1\"");
-            assertTrue(firstF.contains("LET("), firstF);
-            assertTrue(firstF.contains("XLOOKUP(1,"), firstF);
-            assertFalse(firstF.contains("SUMPRODUCT("), firstF);
-            assertTrue(firstF.contains("504-"), firstF);
-            assertTrue(firstF.contains("SEARCH"), firstF);
-            assertTrue(firstF.contains("cQ"), firstF);
+            assertTrue(firstF.contains("MATCH(k,"), firstF);
+            assertTrue(firstF.contains("\"PCBA\""), firstF);
+            assertTrue(firstF.contains("INDEX("), firstF);
+            assertFalse(firstF.contains("SUMPRODUCT"), firstF);
+
+            String otherF = BottleneckFormulaBuilder.bomQtySumFormula(ctx, bom,
+                    "\"M1\"", "\"COC\"", "\"PN1\"");
+            assertTrue(otherF.contains("\"COC\""), otherF);
+            assertFalse(otherF.contains("\"OTHER\""), otherF);
+            assertTrue(otherF.contains("MATCH(k,"), otherF);
+            assertTrue(otherF.contains("INDEX("), otherF);
         }
     }
 
@@ -681,9 +699,9 @@ class BottleneckFormulaWriteTest {
             ctx.setWorkbook(wb);
             BottleneckOutputHdrColCache.write(ctx, null);
             String f = BottleneckFormulaBuilder.letBomLookup(ctx, bom, ctx.getBomColProject(),
-                    "$Q$9", "\"504-2699\"", "$I$9", "\"\"");
+                    "$Q$9", "\"PCBA\"", "$I$9", "\"\"");
             assertTrue(f.contains("SEARCH($Q$9,cM)"), f);
-            assertTrue(f.contains("504-2699"), f);
+            assertTrue(f.contains("LEFT(cP,4)=\"504-\""), f);
             assertFalse(f.contains("_L1Meta!$V"), f);
         }
     }

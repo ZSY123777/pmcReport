@@ -11,7 +11,12 @@ import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Comment;
 import org.apache.poi.ss.usermodel.CreationHelper;
 import org.apache.poi.ss.usermodel.Drawing;
+import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.Font;
+import org.apache.poi.ss.usermodel.HorizontalAlignment;
+import org.apache.poi.ss.usermodel.IndexedColors;
+import org.apache.poi.ss.usermodel.VerticalAlignment;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
@@ -20,6 +25,8 @@ import org.apache.poi.ooxml.POIXMLDocumentPart;
 import org.apache.poi.xssf.model.CalculationChain;
 import org.apache.poi.xssf.usermodel.XSSFCell;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
+import org.apache.poi.xssf.usermodel.XSSFColor;
+import org.apache.poi.xssf.usermodel.DefaultIndexedColorMap;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCell;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCellFormula;
@@ -886,6 +893,32 @@ public final class BottleneckExcelUtils {
         return false;
     }
 
+    /** 拆除与指定矩形相交的合并区（先拆再写值，才能让块内每一行都有值）。 */
+    public static void removeMergedRegionsOverlapping(Sheet sheet, int firstRow, int lastRow,
+                                                       int firstCol, int lastCol) {
+        if (sheet == null) {
+            return;
+        }
+        for (int i = sheet.getNumMergedRegions() - 1; i >= 0; i--) {
+            CellRangeAddress existing = sheet.getMergedRegion(i);
+            if (existing.getFirstRow() <= lastRow && existing.getLastRow() >= firstRow
+                    && existing.getFirstColumn() <= lastCol && existing.getLastColumn() >= firstCol) {
+                sheet.removeMergedRegion(i);
+            }
+        }
+    }
+
+    public static void addMergedRegionIfAbsent(Sheet sheet, int firstRow, int lastRow,
+                                               int firstCol, int lastCol) {
+        if (sheet == null || lastRow < firstRow || lastCol < firstCol) {
+            return;
+        }
+        CellRangeAddress region = new CellRangeAddress(firstRow, lastRow, firstCol, lastCol);
+        if (!mergedRegionExists(sheet, region)) {
+            sheet.addMergedRegion(region);
+        }
+    }
+
     private static void copyCellWithFormulaShift(Cell src, Cell dest, Workbook wb, int colDelta, int rowDelta) {
         copyCellWithFormulaShift(src, dest, wb, colDelta, rowDelta, true);
     }
@@ -1054,6 +1087,11 @@ public final class BottleneckExcelUtils {
 
     public static String colAddr(int col, int row) {
         return "$" + colLetter(col) + row;
+    }
+
+    /** 相对引用，如 {@code R4}（无 $）。 */
+    public static String colAddrRel(int col, int row) {
+        return colLetter(col) + row;
     }
 
     public static String colAddrRowAbs(int col, int row) {
@@ -1413,6 +1451,11 @@ public final class BottleneckExcelUtils {
 
     /** 对齐 VBA WriteWeekHdrCell：文本格式写入（调用方传入已规范化表头） */
     public static void setWeekHdrCell(Sheet sheet, int row1, int col1, String hdr) {
+        setWeekHdrCell(sheet, row1, col1, hdr, null);
+    }
+
+    /** 写入周表头并套用样式（优先沿用参考列；否则使用拆月默认周表头样式） */
+    public static void setWeekHdrCell(Sheet sheet, int row1, int col1, String hdr, CellStyle style) {
         if (sheet == null || row1 < 1 || col1 < 1) {
             return;
         }
@@ -1426,11 +1469,73 @@ public final class BottleneckExcelUtils {
             cell = row.createCell(col1 - 1);
         }
         cell.setCellValue(t);
-        try {
-            cell.getCellStyle().setDataFormat((short) 49);
-        } catch (Exception ignored) {
-            // 49 = @ text format when style exists
+        Workbook wb = sheet.getWorkbook();
+        CellStyle applied = style != null ? cloneWeekHdrTextStyle(wb, style) : getOrCreateSplitWeekHdrStyle(wb);
+        if (applied != null) {
+            cell.setCellStyle(applied);
+        } else {
+            try {
+                cell.getCellStyle().setDataFormat((short) 49);
+            } catch (Exception ignored) {
+                // 49 = @ text format when style exists
+            }
         }
+    }
+
+    /** 拆月成周默认周表头：浅蓝底、白字加粗、居中、文本格式 */
+    public static CellStyle getOrCreateSplitWeekHdrStyle(Workbook wb) {
+        if (wb == null) {
+            return null;
+        }
+        return SPLIT_WEEK_HDR_STYLES.computeIfAbsent(wb, BottleneckExcelUtils::buildSplitWeekHdrStyle);
+    }
+
+    private static final java.util.Map<Workbook, CellStyle> SPLIT_WEEK_HDR_STYLES =
+            new java.util.WeakHashMap<>();
+
+    private static CellStyle buildSplitWeekHdrStyle(Workbook wb) {
+        CellStyle base = wb.createCellStyle();
+        Font font = wb.createFont();
+        font.setFontName("微软雅黑");
+        font.setFontHeightInPoints((short) 10);
+        font.setBold(true);
+        if (wb instanceof XSSFWorkbook) {
+            XSSFCellStyle xs = (XSSFCellStyle) base;
+            xs.setFont(font);
+            xs.setAlignment(HorizontalAlignment.CENTER);
+            xs.setVerticalAlignment(VerticalAlignment.CENTER);
+            xs.setWrapText(true);
+            xs.setBorderTop(BorderStyle.THIN);
+            xs.setBorderBottom(BorderStyle.THIN);
+            xs.setBorderLeft(BorderStyle.THIN);
+            xs.setBorderRight(BorderStyle.THIN);
+            xs.setTopBorderColor(IndexedColors.GREY_50_PERCENT.getIndex());
+            xs.setBottomBorderColor(IndexedColors.GREY_50_PERCENT.getIndex());
+            xs.setLeftBorderColor(IndexedColors.GREY_50_PERCENT.getIndex());
+            xs.setRightBorderColor(IndexedColors.GREY_50_PERCENT.getIndex());
+            xs.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            xs.setFillForegroundColor(new XSSFColor(new byte[]{(byte) 142, (byte) 180, (byte) 227},
+                    new DefaultIndexedColorMap()));
+            font.setColor(IndexedColors.WHITE.getIndex());
+            xs.setFont(font);
+            xs.setDataFormat(wb.createDataFormat().getFormat("@"));
+            return xs;
+        }
+        base.setFont(font);
+        base.setAlignment(HorizontalAlignment.CENTER);
+        base.setVerticalAlignment(VerticalAlignment.CENTER);
+        base.setDataFormat(wb.createDataFormat().getFormat("@"));
+        return base;
+    }
+
+    private static CellStyle cloneWeekHdrTextStyle(Workbook wb, CellStyle style) {
+        if (wb == null || style == null) {
+            return null;
+        }
+        CellStyle cloned = wb.createCellStyle();
+        cloned.cloneStyleFrom(style);
+        cloned.setDataFormat(wb.createDataFormat().getFormat("@"));
+        return cloned;
     }
 
     /**

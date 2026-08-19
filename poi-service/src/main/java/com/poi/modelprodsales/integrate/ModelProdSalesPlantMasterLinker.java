@@ -49,8 +49,8 @@ public final class ModelProdSalesPlantMasterLinker {
         if (row0 == null) {
             return null;
         }
-        String colLetter = com.poi.modelprodsales.ModelProdSalesExcelUtils.colLetterFromIndex(col);
-        return source.quotedSheetName() + "!$" + colLetter + "$" + (row0 + 1);
+        return com.poi.modelprodsales.ModelProdSalesExcelUtils.sheetCellRef(
+                source.quotedSheetName(), col, row0 + 1);
     }
 
     private static String cellFormula(ModelProdSalesPlantMasterLayout source, String label,
@@ -68,8 +68,8 @@ public final class ModelProdSalesPlantMasterLinker {
             return null;
         }
         String sheet = source.quotedSheetName();
-        String cellRef = sheet + "!$" + col + "$" + (row0 + 1);
-        return ModelProdSalesExcelFormula.ifEmptyOrZero(cellRef);
+        return ModelProdSalesExcelFormula.ifEmptyOrZero(
+                com.poi.modelprodsales.ModelProdSalesExcelUtils.sheetCellRef(sheet, col, row0 + 1));
     }
 
     private static double cellValue(ModelProdSalesPlantMasterLayout source, String label,

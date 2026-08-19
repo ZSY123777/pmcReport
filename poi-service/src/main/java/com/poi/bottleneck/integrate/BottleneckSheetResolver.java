@@ -126,7 +126,20 @@ public final class BottleneckSheetResolver {
                 continue;
             }
             String keyUp = key.toUpperCase(Locale.ROOT);
-            if (nameUp.equals(keyUp) || nameUp.contains(keyUp)) {
+            if (nameUp.equals(keyUp)) {
+                return true;
+            }
+        }
+        for (String key : keys) {
+            if (key == null || key.isEmpty()) {
+                continue;
+            }
+            String keyUp = key.toUpperCase(Locale.ROOT);
+            // 「到料计划」不得靠包含命中「到料计划-整/非整」
+            if (BottleneckConstants.SHEET_ARRIVE.equalsIgnoreCase(key)) {
+                continue;
+            }
+            if (nameUp.contains(keyUp)) {
                 return true;
             }
         }
@@ -169,16 +182,36 @@ public final class BottleneckSheetResolver {
             return null;
         }
         String want = part.toUpperCase(Locale.ROOT);
+        Sheet best = null;
+        int bestScore = Integer.MAX_VALUE;
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             Sheet ws = wb.getSheetAt(i);
             if (!isUsableSourceSheet(ws)) {
                 continue;
             }
-            if (ws.getSheetName().toUpperCase(Locale.ROOT).contains(want)) {
-                return ws;
+            String name = ws.getSheetName();
+            String up = name.toUpperCase(Locale.ROOT);
+            if (!up.contains(want)) {
+                continue;
+            }
+            // 「到料」优先精确「到料计划」，避免先命中「到料计划-整」
+            if (BottleneckConstants.SHEET_ARRIVE.equalsIgnoreCase(part)
+                    || "到料".equals(part)) {
+                if (BottleneckConstants.SHEET_ARRIVE.equalsIgnoreCase(name)) {
+                    return ws;
+                }
+                // 跳过展开副产品
+                if (name.contains("-整") || name.contains("-非整") || name.endsWith("2")) {
+                    continue;
+                }
+            }
+            int score = name.length();
+            if (score < bestScore) {
+                bestScore = score;
+                best = ws;
             }
         }
-        return null;
+        return best;
     }
 
     /** 集成源表：排除用户端、缓存、历史输出等无关 Sheet */

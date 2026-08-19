@@ -281,7 +281,7 @@
               <td>库存齐套</td>
               <td>仅 5</td>
               <td>SUM(O) ÷ (R×(1+N))</td>
-              <td><code class="formula">BC5 =IF($R$5*(1+N($N$5))=0,"",SUM($O$5:$O$9)/($R$5*(1+N($N$5))))</code></td>
+              <td><code class="formula">BC5 =IF(R5*(1+N(N5))=0,"",SUM(O5:O9)/(R5*(1+N(N5))))</code></td>
               <td class="cell-muted">—</td>
               <td>库存</td>
             </tr>

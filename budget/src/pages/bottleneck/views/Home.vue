@@ -57,6 +57,14 @@
             @click="handleIntegrate('value')">
             {{ isProcessing && processingMode === 'value' ? '数值版处理中…' : '集成（数值版）' }}
           </el-button>
+          <el-button
+            type="warning"
+            size="large"
+            :loading="isProcessing && (processingMode === 'split' || processingMode === 'split-preview')"
+            :disabled="!selectedFile || isProcessing"
+            @click="handleSplitMonth">
+            {{ splitButtonText }}
+          </el-button>
           <el-button size="large" :loading="historyLoading" :disabled="isProcessing" @click="refreshHistory">
             刷新历史记录
           </el-button>
@@ -99,6 +107,12 @@
           <el-descriptions-item label="集成方式">{{ lastResultModeLabel }}</el-descriptions-item>
           <el-descriptions-item label="集成时间">
             {{ lastResult.integrate_time || formatIntegrateTime(lastResult.upload_time) || '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="lastResult.plan_first_month || lastResult.arrive_first_month" label="投产计划第一个月" :span="2">
+            {{ formatFoundMonth(lastResult, 'plan') }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="lastResult.plan_first_month || lastResult.arrive_first_month" label="到料计划第一个月" :span="2">
+            {{ formatFoundMonth(lastResult, 'arrive') }}
           </el-descriptions-item>
           <el-descriptions-item label="文件 ID">{{ lastResult.file_id }}</el-descriptions-item>
           <el-descriptions-item label="输出文件名">{{ lastResult.file_name }}</el-descriptions-item>
@@ -152,7 +166,7 @@
             <template #default="{ row }">
               <el-tag
                 size="small"
-                :type="row.file_category === 'bottleneck_integrate_value' ? 'success' : 'primary'">
+                :type="modeTagType(row.file_category)">
                 {{ modeLabel(row.file_category) }}
               </el-tag>
             </template>
@@ -177,16 +191,68 @@
       </el-card>
     </div>
 
+    <el-dialog
+      v-model="splitMonthDialogVisible"
+      title="核对拆月：选择要拆的瓶颈明细生成表"
+      width="900px"
+      :close-on-click-modal="false"
+      :show-close="true"
+      @closed="clearSplitMonthDialogState"
+    >
+      <div class="split-month-dialog-body">
+        <div v-if="splitMonthHintText" class="split-month-dialog-hint">
+          <pre class="skip-log-pre split-month-dialog-pre">{{ splitMonthHintText }}</pre>
+        </div>
+
+        <div class="split-month-dialog-select">
+          <div class="split-month-dialog-select-title">
+            瓶颈明细生成表（可选，默认已勾选）
+          </div>
+
+          <div v-if="splitMonthCandidates.length" class="split-month-dialog-checkbox-list">
+            <el-checkbox-group v-model="splitMonthSelectedOutputSheets">
+              <el-checkbox
+                v-for="c in splitMonthCandidates"
+                :key="c.name"
+                :label="c.name"
+                class="split-month-dialog-checkbox"
+              >
+                <span>{{ c.name }}</span>
+                <span v-if="c.defaultChecked" class="split-month-dialog-badge">默认</span>
+              </el-checkbox>
+            </el-checkbox-group>
+          </div>
+
+          <div v-else class="split-month-dialog-empty">
+            未识别到可选瓶颈明细生成表，将按投产/到料计划的拆月逻辑执行。
+          </div>
+        </div>
+      </div>
+
+      <template #footer>
+        <el-button @click="splitMonthDialogVisible = false">取消</el-button>
+        <el-button
+          type="warning"
+          :disabled="splitMonthCandidates.length > 0 && !splitMonthSelectedOutputSheets.length"
+          @click="confirmSplitMonth"
+        >
+          确认拆分
+        </el-button>
+      </template>
+    </el-dialog>
+
     <OpsGuideDialog v-model="guideVisible" :section="guideSection" />
   </div>
 </template>
 
 <script>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   integrateBottleneckFormula,
   integrateBottleneckValue,
+  previewSplitFirstMonth,
+  splitBottleneckFirstMonthToWeek,
   getBottleneckIntegrateProgress,
   listBottleneckIntegrateFiles,
   clearBottleneckIntegrateHistory,
@@ -227,6 +293,12 @@ export default {
     const progressFailIndex = ref(-1)
     const progressPollFailCount = ref(0)
 
+    // 拆月核对：选择要拆的瓶颈明细生成表（输出 Sheet）
+    const splitMonthDialogVisible = ref(false)
+    const splitMonthHintText = ref('')
+    const splitMonthCandidates = ref([])
+    const splitMonthSelectedOutputSheets = ref([])
+
     const integrateSteps = [
       { key: 'upload', label: '上传文件' },
       { key: 'resolve', label: '解析与校验' },
@@ -235,9 +307,18 @@ export default {
       { key: 'finish', label: '落盘与下载' }
     ]
 
-    const showProgressSteps = computed(() =>
-      isProcessing.value || progressState.value === 'success' || progressState.value === 'error'
-    )
+    const showProgressSteps = computed(() => {
+      const splitBusy = processingMode.value === 'split' || processingMode.value === 'split-preview'
+      return (!splitBusy && isProcessing.value)
+        || progressState.value === 'success'
+        || progressState.value === 'error'
+    })
+
+    const splitButtonText = computed(() => {
+      if (isProcessing.value && processingMode.value === 'split-preview') return '识别第一个月…'
+      if (isProcessing.value && processingMode.value === 'split') return '拆月成周处理中…'
+      return '拆月成周'
+    })
 
     const outputSheets = computed(() => {
       const sheets = lastResult.value && lastResult.value.output_sheets
@@ -257,6 +338,56 @@ export default {
     })
 
     const modeLabel = (category) => bottleneckIntegrateModeLabel(category)
+
+    const modeTagType = (category) => {
+      if (category === 'bottleneck_integrate_value') return 'success'
+      if (category === 'split_month_week' || category === 'bottleneck_split_month_week') return 'warning'
+      return 'primary'
+    }
+
+    const formatFoundMonth = (row, key) => {
+      if (!row) return '—'
+      const month = row[`${key}_first_month`]
+      const col = row[`${key}_col`]
+      const weeks = Array.isArray(row[`${key}_week_headers`]) ? row[`${key}_week_headers`] : []
+      if (!month) return '未找到'
+      const loc = col ? `${month}（${col}列）` : month
+      return weeks.length ? `${loc} → ${weeks.join('、')}` : loc
+    }
+
+    const hasSplitMonthTarget = (data) => {
+      if (!data) return false
+      if (data.plan_first_month || data.arrive_first_month) return true
+      const count = Number(data.output_sheet_count || 0)
+      for (let i = 0; i < count; i++) {
+        if (data[`output_${i}_first_month`]) return true
+      }
+      return false
+    }
+
+    /** 拆月核对弹窗：逐条分行展示，避免长文本挤在一起 */
+    const buildSplitMonthPreviewMessage = (hint) => {
+      const lines = String(hint || '')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+      const renderLine = (line) => {
+        const syncIdx = line.indexOf('（同步至投产')
+        if (syncIdx >= 0) {
+          return h('div', { class: 'split-month-preview-line' }, [
+            h('span', null, line.slice(0, syncIdx)),
+            h('span', { class: 'split-month-preview-sync' }, line.slice(syncIdx))
+          ])
+        }
+        return h('div', { class: 'split-month-preview-line' }, line)
+      }
+      return h('div', { class: 'split-month-preview-body' }, [
+        h('p', { class: 'split-month-preview-lead' }, '请核对将要拆分的第一个月：'),
+        h('div', { class: 'split-month-preview-lines' }, lines.map(renderLine)),
+        h('p', { class: 'split-month-preview-foot' },
+          '确认后将在该列前插入四周（周值 = 月/4），再删除原月列。')
+      ])
+    }
 
     const formatElapsed = (ms) => {
       const n = Number(ms)
@@ -495,7 +626,7 @@ export default {
       if (!historyList.value.length) return
       try {
         await ElMessageBox.confirm(
-          '将删除全部公式版与数值版历史文件（数据库记录），并清空服务端集成诊断日志。此操作不可恢复，是否继续？',
+          '将删除全部公式版、数值版与拆月成周历史文件（数据库记录），并清空服务端集成诊断日志。此操作不可恢复，是否继续？',
           '清空历史',
           { type: 'warning', confirmButtonText: '清空', cancelButtonText: '取消' }
         )
@@ -557,6 +688,53 @@ export default {
       return err?.message || '未知错误'
     }
 
+    const isDisconnectError = (err) => {
+      if (err?.response) return false
+      const msg = String(err?.message || '')
+      return err?.code === 'ERR_NETWORK' || err?.code === 'ECONNABORTED' || msg === 'Network Error' || /timeout/i.test(msg)
+    }
+
+    const findHistorySince = async (startedAt, mode) => {
+      const wantFormula = mode !== 'value'
+      const hist = await listBottleneckIntegrateFiles()
+      const rows = Array.isArray(hist?.data) ? hist.data : []
+      return rows.find((row) => {
+        const cat = row.file_category || row.fileCategory || row.category
+        const isFormula = cat === 'bottleneck_integrate_formula'
+        const isValue = cat === 'bottleneck_integrate_value'
+        if (wantFormula ? !isFormula : !isValue) return false
+        const ts = Date.parse(String(row.integrate_time || formatIntegrateTime(row.upload_time ?? row.uploadTime) || '').replace(' ', 'T'))
+        return Number.isFinite(ts) && ts >= startedAt - 8000
+      }) || null
+    }
+
+    /** 页面断线时后端往往还在跑：跟进度直到结束，再从历史找回结果 */
+    const recoverFinishedIntegrate = async (startedAt, mode) => {
+      const deadline = startedAt + 600000
+      while (Date.now() < deadline) {
+        try {
+          const hit = await findHistorySince(startedAt, mode)
+          if (hit) {
+            return { code: 200, data: hit }
+          }
+          const prog = await getBottleneckIntegrateProgress()
+          const data = prog && prog.data
+          if (data && data.finished && data.success === false) {
+            return null
+          }
+        } catch (e) {
+          console.warn('[瓶颈集成] 断线后回查失败', e?.message || e)
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2000))
+      }
+      try {
+        const hit = await findHistorySince(startedAt, mode)
+        return hit ? { code: 200, data: hit } : null
+      } catch (e) {
+        return null
+      }
+    }
+
     const handleIntegrate = async (mode) => {
       if (!selectedFile.value) {
         ElMessage.warning('请先选择 Excel 文件')
@@ -588,10 +766,24 @@ export default {
 
       if (reqErr) {
         console.error(reqErr)
-        const msg = formatIntegrateError(reqErr)
-        markProgressFailedAt(progressActive.value || 1, '执行失败：' + msg)
-        ElMessage.error((mode === 'value' ? '数值版' : '公式版') + '集成失败：' + msg)
-        return
+        if (isDisconnectError(reqErr)) {
+          isProcessing.value = true
+          progressState.value = 'running'
+          progressStatusText.value = '页面连接已断开，正在确认后端任务…'
+          startProgressPolling()
+          const recovered = await recoverFinishedIntegrate(startedAt, mode)
+          stopProgressPolling()
+          isProcessing.value = false
+          if (recovered && recovered.data) {
+            res = recovered
+          }
+        }
+        if (!res) {
+          const msg = formatIntegrateError(reqErr)
+          markProgressFailedAt(progressActive.value || 1, '执行失败：' + msg)
+          ElMessage.error((mode === 'value' ? '数值版' : '公式版') + '集成失败：' + msg)
+          return
+        }
       }
 
       if (res && res.code === 200 && res.data) {
@@ -629,6 +821,142 @@ export default {
       }
     }
 
+    const handleSplitMonth = async () => {
+      if (!selectedFile.value) {
+        ElMessage.warning('请先选择 Excel 文件')
+        return
+      }
+
+      isProcessing.value = true
+      processingMode.value = 'split-preview'
+      let preview = null
+      try {
+        preview = await previewSplitFirstMonth(selectedFile.value)
+      } catch (e) {
+        console.error(e)
+        ElMessage.error('识别第一个月失败：' + formatIntegrateError(e))
+        isProcessing.value = false
+        processingMode.value = ''
+        return
+      }
+      isProcessing.value = false
+      processingMode.value = ''
+
+      if (!preview || preview.code !== 200 || !preview.data) {
+        ElMessage.error((preview && preview.message) || '识别第一个月失败')
+        return
+      }
+      if (!hasSplitMonthTarget(preview.data)) {
+        ElMessage.warning(preview.data.hint || '未找到投产计划 / 到料计划 / 瓶颈汇总明细的第一个月表头，请核对文件')
+        return
+      }
+
+      const candidates = Array.isArray(preview.data.output_sheet_candidates)
+        ? preview.data.output_sheet_candidates
+        : []
+      if (candidates.length) {
+        splitMonthHintText.value = preview.data.hint || preview.data.summary || ''
+        splitMonthCandidates.value = candidates
+        const defaultNames = candidates
+          .filter(c => c && c.defaultChecked)
+          .map(c => c.name)
+          .filter(Boolean)
+        splitMonthSelectedOutputSheets.value = defaultNames.length
+          ? defaultNames
+          : candidates.map(c => c && c.name).filter(Boolean)
+        splitMonthDialogVisible.value = true
+        return
+      }
+
+      try {
+        await ElMessageBox.confirm(
+          buildSplitMonthPreviewMessage(preview.data.hint),
+          '核对第一个月',
+          {
+            type: 'warning',
+            confirmButtonText: '确认拆分',
+            cancelButtonText: '取消',
+            customClass: 'bottleneck-split-month-preview-msg',
+            distinguishCancelAndClose: true
+          }
+        )
+      } catch {
+        return
+      }
+
+      await doSplitMonth([])
+    }
+
+    const doSplitMonth = async (selectedSheets) => {
+      resetPageState()
+      isProcessing.value = true
+      processingMode.value = 'split'
+      startProcessingTimer()
+      const startedAt = processingStartedAt.value
+      let res = null
+      let reqErr = null
+      try {
+        res = await splitBottleneckFirstMonthToWeek(selectedFile.value, selectedSheets || [])
+      } catch (e) {
+        reqErr = e
+      } finally {
+        stopProcessingTimer()
+        isProcessing.value = false
+        processingMode.value = ''
+      }
+
+      if (reqErr) {
+        console.error(reqErr)
+        ElMessage.error('拆月成周失败：' + formatIntegrateError(reqErr))
+        return
+      }
+
+      if (res && res.code === 200 && res.data) {
+        const elapsedText = res.data.elapsed_text || formatElapsed(res.data.elapsed_ms)
+          || formatElapsed(Math.max(0, Date.now() - startedAt)) || '—'
+        lastResult.value = {
+          ...res.data,
+          elapsed_text: elapsedText,
+          elapsed_ms: res.data.elapsed_ms ?? Math.max(0, Date.now() - startedAt)
+        }
+        await ElMessageBox.alert(
+          [
+            '拆月成周已完成。',
+            '',
+            res.data.hint || res.data.summary || '',
+            '',
+            `处理时间：${res.data.integrate_time || '—'}`,
+            `耗时：${elapsedText}`,
+            `输出文件：${res.data.file_name || '—'}`
+          ].join('\n'),
+          '拆月成周成功',
+          {
+            type: 'success',
+            confirmButtonText: '确定',
+            customClass: 'bottleneck-integrate-success-msg'
+          }
+        )
+        await refreshHistory()
+        const downloaded = await downloadResultFile(res.data)
+        if (downloaded) {
+          ElMessage.success('结果文件已开始下载')
+        }
+      } else {
+        ElMessage.error((res && res.message) || '拆月成周失败')
+      }
+    }
+
+    const confirmSplitMonth = async () => {
+      splitMonthDialogVisible.value = false
+      await doSplitMonth(splitMonthSelectedOutputSheets.value || [])
+    }
+
+    const clearSplitMonthDialogState = () => {
+      splitMonthHintText.value = ''
+      splitMonthCandidates.value = []
+      splitMonthSelectedOutputSheets.value = []
+    }
+
     const handleDownloadLast = async () => {
       const ok = await downloadResultFile(lastResult.value)
       if (ok) {
@@ -655,6 +983,7 @@ export default {
       processingMode,
       integrateSteps,
       showProgressSteps,
+      splitButtonText,
       progressState,
       progressActive,
       progressDoneCount,
@@ -663,6 +992,7 @@ export default {
       lastResult,
       lastResultModeLabel,
       modeLabel,
+      modeTagType,
       historyList,
       historyLoading,
       clearHistoryLoading,
@@ -672,16 +1002,24 @@ export default {
       guideVisible,
       guideSection,
       openGuide,
+      splitMonthDialogVisible,
+      splitMonthHintText,
+      splitMonthCandidates,
+      splitMonthSelectedOutputSheets,
       handleFileChange,
       handleFileExceed,
       handleFileRemove,
       handleIntegrate,
+      handleSplitMonth,
+      confirmSplitMonth,
+      clearSplitMonthDialogState,
       refreshHistory,
       handleClearHistory,
       handleDownloadLast,
       handleDownloadRow,
       formatIntegrateTime,
       formatElapsed,
+      formatFoundMonth,
       sortByIntegrateTime
     }
   }
@@ -857,5 +1195,129 @@ export default {
   white-space: pre-line;
   line-height: 1.75;
   word-break: break-all;
+}
+
+.bottleneck-split-month-preview-msg {
+  width: 680px;
+  max-width: 92vw;
+}
+
+.bottleneck-split-month-preview-msg .el-message-box__header {
+  padding-bottom: 8px;
+}
+
+.bottleneck-split-month-preview-msg .el-message-box__title {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.bottleneck-split-month-preview-msg .el-message-box__content {
+  padding-top: 4px;
+  padding-bottom: 16px;
+}
+
+.bottleneck-split-month-preview-msg .el-message-box__message {
+  width: 100%;
+}
+
+.bottleneck-split-month-preview-msg .el-message-box__message p {
+  margin: 0;
+}
+
+.split-month-preview-body {
+  text-align: left;
+}
+
+.split-month-preview-lead {
+  margin: 0 0 14px !important;
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+  line-height: 1.6;
+}
+
+.split-month-preview-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.split-month-preview-line {
+  padding: 12px 14px;
+  background: #f5f7fa;
+  border: 1px solid #e4e7ed;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: #303133;
+  word-break: break-word;
+}
+
+.split-month-preview-sync {
+  color: #e6a23c;
+  font-weight: 600;
+}
+
+.split-month-preview-foot {
+  margin: 14px 0 0 !important;
+  font-size: 13px;
+  color: #606266;
+  line-height: 1.65;
+}
+
+.split-month-dialog-body {
+  padding-top: 4px;
+  padding-bottom: 12px;
+}
+
+.split-month-dialog-hint {
+  margin-bottom: 12px;
+}
+
+.split-month-dialog-pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.split-month-dialog-select {
+  margin-top: 4px;
+}
+
+.split-month-dialog-select-title {
+  font-weight: 650;
+  color: #303133;
+  margin-bottom: 8px;
+}
+
+.split-month-dialog-checkbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.split-month-dialog-checkbox {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.split-month-dialog-badge {
+  margin-left: 8px;
+  color: #e6a23c;
+  font-weight: 650;
+  font-size: 12px;
+}
+
+.split-month-dialog-empty {
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.6;
 }
 </style>

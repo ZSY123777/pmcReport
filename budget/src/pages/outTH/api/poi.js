@@ -256,6 +256,27 @@ export function deleteOutThCustomsModel(id) {
   return poiRequest.delete(`/out-th/customs-models/${id}`)
 }
 
+export function listOutThWarehouseLocations() {
+  return poiRequest.get('/out-th/warehouse-locations')
+}
+
+export function createOutThWarehouseLocationsBatch(rows) {
+  return poiRequest.post('/out-th/warehouse-locations/batch', { rows })
+}
+
+/** 单条新增（批量导入失败时的兜底） */
+export function createOutThWarehouseLocation(payload) {
+  return poiRequest.post('/out-th/warehouse-locations', payload)
+}
+
+export function updateOutThWarehouseLocation(id, payload) {
+  return poiRequest.put(`/out-th/warehouse-locations/${id}`, payload)
+}
+
+export function deleteOutThWarehouseLocation(id) {
+  return poiRequest.delete(`/out-th/warehouse-locations/${id}`)
+}
+
 /** 管理员文件记录列表（元数据） */
 export function listOutThFiles() {
   return poiRequest.get('/out-th/files')

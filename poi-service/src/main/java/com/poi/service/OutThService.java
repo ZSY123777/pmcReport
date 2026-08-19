@@ -23,7 +23,8 @@ public interface OutThService {
     byte[] exportCsv(String tabName, java.util.List<Map<String, Object>> detailList, java.util.List<Map<String, Object>> todoList);
 
     /** 导出：表单 / 物料列表 / 暂时无法出口 / 报关资料（xlsx 多 sheet，sheets 为空则全部） */
-    byte[] exportAllXlsx(String startMonth, String endMonth, String username, java.util.List<String> sheets) throws Exception;
+    byte[] exportAllXlsx(String startMonth, String endMonth, String username,
+                         java.util.List<String> sheets, java.util.List<String> formNos) throws Exception;
 
     /** 按月份范围删除当前页签表数据（detail / todo）；todo 仅本页管理员 */
     int deleteByMonthRange(String tabName, String startMonth, String endMonth, String username);
@@ -90,6 +91,18 @@ public interface OutThService {
     Map<String, Object> updateCustomsModel(Long id, String model, String productName, String username);
 
     boolean deleteCustomsModel(Long id, String username);
+
+    List<Map<String, Object>> listWarehouseLocations(String username);
+
+    Map<String, Object> createWarehouseLocation(String factoryCode, String warehouseName, String sapLocation,
+                                                String warehouseStatus, String username);
+
+    Map<String, Object> createWarehouseLocationsBatch(List<Map<String, Object>> rows, String username);
+
+    Map<String, Object> updateWarehouseLocation(Long id, String factoryCode, String warehouseName, String sapLocation,
+                                                String warehouseStatus, String username);
+
+    boolean deleteWarehouseLocation(Long id, String username);
 
     /** 文件记录列表（仅本页管理员或超管）；不含文件二进制 */
     List<Map<String, Object>> listFileRecords(String username);

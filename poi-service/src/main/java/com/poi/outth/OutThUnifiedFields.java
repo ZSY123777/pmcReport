@@ -17,6 +17,7 @@ public final class OutThUnifiedFields {
 
     /** 必填业务字段（prop → 中文名）——扁平行 / 旧填写弹窗 */
     public static final String[][] REQUIRED_FIELDS = {
+            {"warehouseLocation", "仓位"},
             {"actualSuzhouDate", "出苏州日期"},
             {"project", "项目"},
             {"projectNo", "项目号"},
@@ -162,6 +163,8 @@ public final class OutThUnifiedFields {
                 row.getReceiver(), row.getPmc(), row.getOutsourceStaff(),
                 row.getRemark(), row.getTypeName(), row.getQuarter(),
                 row.getUrgencyLevel());
+        m.put("factoryCode", s(row.getFactoryArea()));
+        m.put("warehouseLocation", s(row.getWarehouseType()));
         return m;
     }
 
@@ -259,6 +262,12 @@ public final class OutThUnifiedFields {
         if (row.containsKey("outsourceStaff")) e.setOutsourceStaff(s(row.get("outsourceStaff")));
         if (row.containsKey("typeName")) e.setTypeName(s(row.get("typeName")));
         if (row.containsKey("quarter")) e.setQuarter(s(row.get("quarter")));
+        String factory = firstNonEmpty(s(row.get("factoryCode")), "1000");
+        String sap = firstNonEmpty(s(row.get("warehouseLocation")), s(row.get("sapLocation")));
+        if (!sap.isEmpty() || row.containsKey("warehouseLocation") || row.containsKey("factoryCode")) {
+            e.setFactoryArea(factory);
+            e.setWarehouseType(sap);
+        }
     }
 
     public static void applyToTodo(OutThTodo e, Map<String, Object> row) {

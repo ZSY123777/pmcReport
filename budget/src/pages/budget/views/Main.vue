@@ -132,7 +132,14 @@ export default {
               desc: '工单统计拉取',
               path: '/webFetch/',
               type: 'success',
-              hint: '填 Cookies + 工单号，自动解析 FormID'
+              hint: 'Sub process 明细：Pit Time / Outbound'
+            },
+            {
+              label: '批量拉取 Process 制程汇总 · 导出 Excel',
+              desc: '工单制程汇总',
+              path: '/webFetch2/',
+              type: 'success',
+              hint: 'Statistics 汇总行；首列工单号，支持多工单'
             },
             {
               label: '工单统计数据接口页',

@@ -114,6 +114,13 @@ const allPages = {
     title: '工单统计拉取',
     chunks: ['chunk-vendors', 'chunk-common', 'webFetch']
   },
+  webFetch2: {
+    entry: 'src/pages/webFetch2/main.js',
+    template: 'public/index.html',
+    filename: 'webFetch2/index.html',
+    title: '工单统计拉取（副本）',
+    chunks: ['chunk-vendors', 'chunk-common', 'webFetch2']
+  },
   workOrderFetch: {
     entry: 'src/pages/workOrderFetch/main.js',
     template: 'public/index.html',
@@ -170,7 +177,8 @@ module.exports = defineConfig({
   
   devServer: {
     port: 8091,
-    open: true,
+    // 不自动打开浏览器，避免拉起带 --no-sandbox 的调试 Chrome；请手动在常用浏览器访问 localhost:8091
+    open: false,
     // 编译错误仍显示；关闭「运行时未捕获」全屏层（含 Element Plus 表格触发的 ResizeObserver 误报，真实异常见控制台）
     client: {
       overlay: {
@@ -197,6 +205,7 @@ module.exports = defineConfig({
         { from: /^\/fileVault\/permission/, to: '/fileVault/index.html' },
         { from: /^\/fileVault\/login/, to: '/fileVault/index.html' },
         { from: /^\/fileVault/, to: '/fileVault/index.html' },
+        { from: /^\/webFetch2/, to: '/webFetch2/index.html' },
         { from: /^\/webFetch/, to: '/webFetch/index.html' },
         { from: /^\/workOrderFetch/, to: '/workOrderFetch/index.html' },
         { from: /^\/mtrPartQuery/, to: '/mtrPartQuery/index.html' },

@@ -119,7 +119,8 @@ public final class BottleneckSheetHeaderResolver {
                 || nm.contains("RD")) {
             return BottleneckConstants.SHEET_RD;
         }
-        if (BottleneckConstants.SHEET_ARRIVE.equalsIgnoreCase(nm)) {
+        if (BottleneckConstants.SHEET_ARRIVE.equalsIgnoreCase(nm)
+                || nm.contains("到料")) {
             return BottleneckConstants.SHEET_ARRIVE;
         }
         return nm;
@@ -170,8 +171,12 @@ public final class BottleneckSheetHeaderResolver {
             case SRC_PLAN:
                 return planRowHasModelAnchor(ws, hdrRow) && planRowHasProcAnchor(ws, hdrRow);
             case SRC_BOM:
-            case SRC_ARRIVE:
                 return findAnchorColExact(ws, hdrRow, "料号") > 0;
+            case SRC_ARRIVE:
+                // 窄表「到料计划」用「料号」；看板/整表常用「物料号」
+                return findAnchorColExact(ws, hdrRow, "料号") > 0
+                        || findAnchorColExact(ws, hdrRow, "物料号") > 0
+                        || findAnchorColExact(ws, hdrRow, "PN") > 0;
             case SRC_MAT:
             case SRC_STOCK:
                 return findAnchorColExact(ws, hdrRow, "物料号") > 0;

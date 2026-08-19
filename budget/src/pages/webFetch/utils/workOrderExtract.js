@@ -91,30 +91,23 @@ export function buildVdtForRowIndex(baseTime, rowIndex, stepSeconds = VDT_ROW_OF
 }
 
 export function buildPageUrlForRow(formId, baseTime, rowIndex, options = {}) {
-  const stepSeconds = options.stepSeconds != null ? options.stepSeconds : VDT_ROW_OFFSET_SECONDS
   return buildLegacyWorkOrderPageUrl(formId, {
-    origin: options.origin,
-    vdt: buildVdtForRowIndex(baseTime, rowIndex, stepSeconds)
+    origin: options.origin
   })
 }
 
-/** 解析完成后一次性生成访问地址，避免 computed 里用当前时间 */
-export function attachPageUrlsToMappings(mappings, baseTime = Date.now()) {
-  return (mappings || []).map((row, index) => ({
+/** 解析完成后一次性生成访问地址（仅 FormID，不含 vdt） */
+export function attachPageUrlsToMappings(mappings) {
+  return (mappings || []).map((row) => ({
     ...row,
-    pageUrl: row.found && row.formId != null ? buildPageUrlForRow(row.formId, baseTime, index) : ''
+    pageUrl: row.found && row.formId != null ? buildPageUrlForRow(row.formId) : ''
   }))
 }
 
 /** 工单统计页（FailureAnalysis2.html），与 GetWoStatisticData 同目录 */
 export function buildLegacyWorkOrderPageUrl(formId, options = {}) {
   const origin = options.origin || DEFAULT_WO_ORIGIN
-  const vdt = options.vdt
-  let url = `${origin}${WO_LEGACY_PAGE_PATH}?FormID=${formId}`
-  if (vdt) {
-    url += `&vdt=${vdt}`
-  }
-  return url
+  return `${origin}${WO_LEGACY_PAGE_PATH}?FormID=${formId}`
 }
 
 export function buildVueWorkOrderPageUrl(formId, options = {}) {
@@ -260,7 +253,8 @@ export function composeFromPageUrl(pageUrl, overrides = {}) {
   }
 
   const headers = {
-    'Content-Type': 'application/json;charset=UTF-8',
+    // 对齐浏览器 Network：页面 axios 发的是 x-www-form-urlencoded + JSON 字符串 body
+    'Content-Type': 'application/x-www-form-urlencoded',
     Accept: 'application/json, text/plain, */*',
     'X-Requested-With': 'XMLHttpRequest'
   }

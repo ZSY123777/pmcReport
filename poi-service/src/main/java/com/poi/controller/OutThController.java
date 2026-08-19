@@ -523,6 +523,82 @@ public class OutThController {
         }
     }
 
+    @GetMapping("/warehouse-locations")
+    public Result<?> listWarehouseLocations(HttpServletRequest request) {
+        try {
+            return Result.success("查询成功", outThService.listWarehouseLocations(username(request)));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PostMapping("/warehouse-locations/batch")
+    public Result<?> createWarehouseLocationsBatch(@RequestBody Map<String, Object> body, HttpServletRequest request) {
+        try {
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> rows = body.get("rows") instanceof List
+                    ? (List<Map<String, Object>>) body.get("rows") : List.of();
+            Map<String, Object> data = outThService.createWarehouseLocationsBatch(rows, username(request));
+            int created = data.get("createdCount") == null ? 0 : ((Number) data.get("createdCount")).intValue();
+            int skipped = data.get("skippedCount") == null ? 0 : ((Number) data.get("skippedCount")).intValue();
+            String msg = "导入完成：新增 " + created + " 条" + (skipped > 0 ? "，跳过 " + skipped + " 条" : "");
+            return Result.success(msg, data);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PostMapping("/warehouse-locations")
+    public Result<?> createWarehouseLocation(@RequestBody Map<String, Object> body, HttpServletRequest request) {
+        try {
+            String factoryCode = body.get("factoryCode") == null ? "" : String.valueOf(body.get("factoryCode"));
+            String warehouseName = body.get("warehouseName") == null ? "" : String.valueOf(body.get("warehouseName"));
+            String sapLocation = body.get("sapLocation") == null ? "" : String.valueOf(body.get("sapLocation"));
+            String warehouseStatus = body.get("warehouseStatus") == null ? "" : String.valueOf(body.get("warehouseStatus"));
+            return Result.success("已新增", outThService.createWarehouseLocation(
+                    factoryCode, warehouseName, sapLocation, warehouseStatus, username(request)));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PutMapping("/warehouse-locations/{id:\\d+}")
+    public Result<?> updateWarehouseLocation(@PathVariable Long id, @RequestBody Map<String, Object> body,
+                                             HttpServletRequest request) {
+        try {
+            String factoryCode = body.get("factoryCode") == null ? "" : String.valueOf(body.get("factoryCode"));
+            String warehouseName = body.get("warehouseName") == null ? "" : String.valueOf(body.get("warehouseName"));
+            String sapLocation = body.get("sapLocation") == null ? "" : String.valueOf(body.get("sapLocation"));
+            String warehouseStatus = body.get("warehouseStatus") == null ? "" : String.valueOf(body.get("warehouseStatus"));
+            return Result.success("已更新", outThService.updateWarehouseLocation(
+                    id, factoryCode, warehouseName, sapLocation, warehouseStatus, username(request)));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @DeleteMapping("/warehouse-locations/{id:\\d+}")
+    public Result<?> deleteWarehouseLocation(@PathVariable Long id, HttpServletRequest request) {
+        try {
+            if (!outThService.deleteWarehouseLocation(id, username(request))) {
+                return Result.error("记录不存在或已删除");
+            }
+            return Result.success("已删除", null);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
     /** 文件记录列表（仅管理员，不含二进制） */
     @GetMapping("/files")
     public Result<?> listFiles(HttpServletRequest request) {
@@ -956,7 +1032,19 @@ public class OutThController {
                     if (o != null) sheets.add(String.valueOf(o));
                 }
             }
-            byte[] bytes = outThService.exportAllXlsx(startMonth, endMonth, username(request), sheets);
+            java.util.List<String> formNos = null;
+            Object formNosRaw = body.get("formNos");
+            if (formNosRaw instanceof java.util.List) {
+                java.util.List<?> list = (java.util.List<?>) formNosRaw;
+                formNos = new java.util.ArrayList<>();
+                for (Object o : list) {
+                    if (o != null) {
+                        String value = String.valueOf(o).trim();
+                        if (!value.isEmpty()) formNos.add(value);
+                    }
+                }
+            }
+            byte[] bytes = outThService.exportAllXlsx(startMonth, endMonth, username(request), sheets, formNos);
             boolean allSheets = sheets == null || sheets.isEmpty() || sheets.size() >= 4;
             String fileName = (allSheets ? "OutTH_全部_" : "OutTH_导出_")
                     + LocalDateTime.now().format(EXPORT_FILE_TIME_FORMATTER) + ".xlsx";

@@ -23,8 +23,9 @@ import java.util.regex.Pattern;
 public class WebFetchService {
 
     private static final int CONNECT_TIMEOUT_MS = 15_000;
-    private static final int READ_TIMEOUT_MS = 60_000;
-    private static final int MAX_BODY_BYTES = 5 * 1024 * 1024;
+    private static final int READ_TIMEOUT_MS = 180_000;
+    /** 工单 GetWoStatisticData 实测可达十余 MB，过小会截断导致前端误报「空内容」 */
+    private static final int MAX_BODY_BYTES = 48 * 1024 * 1024;
     private static final String DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";

@@ -93,6 +93,7 @@ logging:
     com.poi: info
     com.poi.bottleneck: warn
     com.poi.bottleneck.BottleneckIntegrateServiceImpl: info
+    com.poi.splitmonth.SplitMonthServiceImpl: info
     com.poi.mapper: warn  # 只显示警告和错误，不显示SQL查询日志
     org.apache.ibatis: warn  # MyBatis框架日志只显示警告和错误
     root: info

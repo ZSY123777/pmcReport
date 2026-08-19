@@ -3,6 +3,7 @@ package com.poi.bottleneck.integrate;
 import com.poi.bottleneck.BottleneckConstants;
 import com.poi.bottleneck.BottleneckExcelUtils;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.util.CellRangeAddress;
 
 /**
  * 服务端内置版式（Layout Embed）快照，对齐生产环境「用户端模板」BA 内嵌区。
@@ -43,6 +44,7 @@ public final class BottleneckBundledLayout {
         setLayoutCell(wsUser, BottleneckConstants.ROW_PCBA, BottleneckConstants.COL_REMARK, "备注投产计划");
         setLayoutCell(wsUser, BottleneckConstants.ROW_PCBA, BottleneckConstants.COL_ITEM, "PCBA");
         installBlockLabels(wsUser);
+        mergeBlockIdentityCols(wsUser);
         installTailHeaders(wsUser);
         BottleneckExcelUtils.setCellString(wsUser, 1, 25, BottleneckConstants.MARKER_LAYOUT_EMBED);
     }
@@ -53,6 +55,15 @@ public final class BottleneckBundledLayout {
         setLayoutCell(wsUser, BottleneckConstants.ROW_DATA_START + 2, BottleneckConstants.COL_ITEM, "到料计划");
         setLayoutCell(wsUser, BottleneckConstants.ROW_DATA_START + 3, BottleneckConstants.COL_ITEM, "投产缺口");
         setLayoutCell(wsUser, BottleneckConstants.ROW_DATA_START + 4, BottleneckConstants.COL_ITEM, "订单缺口");
+    }
+
+    private static void mergeBlockIdentityCols(Sheet wsUser) {
+        int r1 = BottleneckExcelUtils.layoutRow(BottleneckConstants.ROW_DATA_START) - 1;
+        int r2 = r1 + BottleneckConstants.BLOCK_SIZE - 1;
+        int buy = BottleneckExcelUtils.layoutCol(BottleneckConstants.COL_BUY) - 1;
+        int pn = BottleneckExcelUtils.layoutCol(BottleneckConstants.COL_PN) - 1;
+        wsUser.addMergedRegion(new CellRangeAddress(r1, r2, buy, buy));
+        wsUser.addMergedRegion(new CellRangeAddress(r1, r2, pn, pn));
     }
 
     private static void installTailHeaders(Sheet wsUser) {

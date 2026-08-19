@@ -15,6 +15,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -72,7 +73,8 @@ class ModelProdSalesIntegrateEngineFormulaTest {
 
             int sfRow = blockStart + ModelProdSalesLayout.ITEM_SALES_FORECAST;
             String sfMonthFormula = sheet.getRow(sfRow).getCell(cols.monthCol(0, 1)).getCellFormula();
-            assertTrue(sfMonthFormula.contains("$Q$2"), "销售预测应引用源行: " + sfMonthFormula);
+            assertTrue(sfMonthFormula.contains("Q2"), "销售预测应引用源行: " + sfMonthFormula);
+            assertFalse(sfMonthFormula.contains("$"), sfMonthFormula);
         }
     }
 

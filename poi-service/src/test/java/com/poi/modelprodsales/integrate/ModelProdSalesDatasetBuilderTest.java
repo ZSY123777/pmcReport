@@ -61,7 +61,8 @@ class ModelProdSalesDatasetBuilderTest {
         ModelProdSalesRecord record = new ModelProdSalesRecord("M1", "DP1", "C1", "CFG1", 1);
         String f = ModelProdSalesSalesForecastLinker.monthFormula(layout, "Jan-26", record, sheet);
         assertNotNull(f);
-        assertTrue(f.contains("'销售预测'!$E$2"));
+        assertTrue(f.contains("'销售预测'!E2"));
+        assertFalse(f.contains("$"));
         assertFalse(f.contains("SUMIFS"));
         assertFalse(f.contains("1048576"));
         wb.close();
@@ -77,7 +78,8 @@ class ModelProdSalesDatasetBuilderTest {
         ModelProdSalesRecord record = new ModelProdSalesRecord("M1", "DP1", "C1", "CFG1");
         String f = ModelProdSalesSalesForecastLinker.monthFormula(layout, "Jan-26", record, sheet);
         assertNotNull(f);
-        assertTrue(f.contains("$E$2"));
+        assertTrue(f.contains("E2"));
+        assertFalse(f.contains("$"));
         wb.close();
     }
 

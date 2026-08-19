@@ -814,8 +814,21 @@ public final class BottleneckPlanWeekHdr {
             return false;
         }
         try {
-            int mo = Integer.parseInt(s.substring(0, p).trim());
-            int dy = Integer.parseInt(s.substring(p + 1).trim());
+            // 支持 M/D 与 Y/M/D
+            int p2 = s.indexOf('/', p + 1);
+            int mo;
+            int dy;
+            if (p2 > p) {
+                int yr = Integer.parseInt(s.substring(0, p).trim());
+                if (yr < 100) {
+                    yr += 2000;
+                }
+                mo = Integer.parseInt(s.substring(p + 1, p2).trim());
+                dy = Integer.parseInt(s.substring(p2 + 1).trim());
+            } else {
+                mo = Integer.parseInt(s.substring(0, p).trim());
+                dy = Integer.parseInt(s.substring(p + 1).trim());
+            }
             if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
                 moOut[0] = mo;
                 dayOut[0] = dy;
@@ -825,6 +838,157 @@ public final class BottleneckPlanWeekHdr {
             return false;
         }
         return false;
+    }
+
+    /**
+     * 周/月表头模糊匹配：精确 → 去空白/统一分隔符 → 月日区间（忽略年份）→ 双向包含。
+     * 供输出周列对齐到料计划/RD 等源表周列。
+     */
+    public static boolean weekHeadersMatch(String a, String b) {
+        String na = BottleneckExcelUtils.normHdr(normalizeOutputWeekHdrText(a));
+        String nb = BottleneckExcelUtils.normHdr(normalizeOutputWeekHdrText(b));
+        if (na.isEmpty() || nb.isEmpty()) {
+            return false;
+        }
+        if (na.equalsIgnoreCase(nb)) {
+            return true;
+        }
+        String ca = compactWeekHdr(na);
+        String cb = compactWeekHdr(nb);
+        if (ca.equalsIgnoreCase(cb)) {
+            return true;
+        }
+        int[] rangeA = monthDayRangeKey(na);
+        int[] rangeB = monthDayRangeKey(nb);
+        if (rangeA != null && rangeB != null
+                && rangeA[0] == rangeB[0] && rangeA[1] == rangeB[1]
+                && rangeA[2] == rangeB[2] && rangeA[3] == rangeB[3]) {
+            return true;
+        }
+        String ua = ca.toUpperCase(Locale.ROOT);
+        String ub = cb.toUpperCase(Locale.ROOT);
+        return ua.contains(ub) || ub.contains(ua);
+    }
+
+    /** 拆月成周专用：Abb/中文/整月；不认 M/D/Y 单日期，也不认带 ~ 的周区间 */
+    public static boolean isStrictMonthHeaderText(String hdr) {
+        String norm = normalizeOutputWeekHdrText(hdr);
+        if (norm.isEmpty() || weekHdrSeparatorPos(norm) > 0) {
+            return false;
+        }
+        if (isChineseMonthHdrText(norm) || isAbbMonthHdrText(norm)) {
+            return true;
+        }
+        int[] yr = {0};
+        int[] mo = {0};
+        return parseMonthHdrParts(norm, yr, mo);
+    }
+
+    /** ym2 是否为 ym1 的下一自然月（含 12 月 → 次年 1 月） */
+    public static boolean isConsecutiveCalendarMonth(int[] ym1, int[] ym2) {
+        if (ym1 == null || ym2 == null || ym1.length < 2 || ym2.length < 2) {
+            return false;
+        }
+        int y1 = ym1[0];
+        int m1 = ym1[1];
+        int y2 = ym2[0];
+        int m2 = ym2[1];
+        if (y1 == y2 && m2 == m1 + 1) {
+            return true;
+        }
+        return m1 == 12 && m2 == 1 && y2 == y1 + 1;
+    }
+
+    /** 月表头（非周区间）：Jan-26 / 2026/8/1 / 2026年8月 */
+    public static boolean isMonthHeaderText(String hdr) {
+        String norm = normalizeOutputWeekHdrText(hdr);
+        if (norm.isEmpty() || weekHdrSeparatorPos(norm) > 0) {
+            return false;
+        }
+        int[] yr = {0};
+        int[] mo = {0};
+        if (parseMonthHdrParts(norm, yr, mo)) {
+            return true;
+        }
+        return isChineseMonthHdrText(norm) || isAbbMonthHdrText(norm) || isYmdMonthHdrText(norm);
+    }
+
+    /** @return [year, month]；无法解析返回 null */
+    public static int[] parseYearMonth(String hdr) {
+        String norm = normalizeOutputWeekHdrText(hdr);
+        int[] yr = {0};
+        int[] mo = {0};
+        if (parseMonthHdrParts(norm, yr, mo)) {
+            return new int[]{yr[0], mo[0]};
+        }
+        return null;
+    }
+
+    /** 一个月拆成四周表头，如 8/1`8/7 … 8/22`8/31（末周至月末） */
+    public static String[] fourWeekRangeHeaders(int year, int month) {
+        int lastDay = lastDayOfMonth(year, month);
+        return new String[]{
+                month + "/1`" + month + "/7",
+                month + "/8`" + month + "/14",
+                month + "/15`" + month + "/21",
+                month + "/22`" + month + "/" + lastDay
+        };
+    }
+
+    /** @deprecated 缺年份时按非闰年 2 月处理；优先使用 {@link #fourWeekRangeHeaders(int, int)} */
+    public static String[] fourWeekRangeHeaders(int month) {
+        return fourWeekRangeHeaders(2026, month);
+    }
+
+    private static int lastDayOfMonth(int year, int month) {
+        switch (month) {
+            case 2:
+                return (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) ? 29 : 28;
+            case 4:
+            case 6:
+            case 9:
+            case 11:
+                return 30;
+            default:
+                return 31;
+        }
+    }
+
+    private static String compactWeekHdr(String hdr) {
+        if (hdr == null) {
+            return "";
+        }
+        String s = hdr.replace(" ", "").replace("\u00A0", "");
+        s = s.replace('～', '~').replace('–', '~').replace('—', '~').replace('`', '~').replace('-', '~');
+        // 去掉年份前缀便于 2025/03/03~… 与 3/3~… 再走区间比较前的压缩相等
+        return s;
+    }
+
+    /** @return [m1,d1,m2,d2] 周区间；月头则 [m,0,m,0]；无法解析返回 null */
+    private static int[] monthDayRangeKey(String hdr) {
+        String h = BottleneckExcelUtils.normHdr(hdr);
+        if (h.isEmpty()) {
+            return null;
+        }
+        int p = weekHdrSeparatorPos(h);
+        if (p > 0) {
+            String a = h.substring(0, p - 1).trim();
+            String b = h.substring(p).trim();
+            int[] ma = {0};
+            int[] da = {0};
+            int[] mb = {0};
+            int[] db = {0};
+            if (!parseMonthDayPair(a, ma, da) || !parseMonthDayPair(b, mb, db)) {
+                return null;
+            }
+            return new int[]{ma[0], da[0], mb[0], db[0]};
+        }
+        int[] yr = {0};
+        int[] mo = {0};
+        if (parseMonthHdrParts(h, yr, mo)) {
+            return new int[]{mo[0], 0, mo[0], 0};
+        }
+        return null;
     }
 
 }

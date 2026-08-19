@@ -759,6 +759,10 @@ public class OutThFormOperations {
         if (!oa.isEmpty()) row.put("oaNo", oa);
         String mc = OutThUnifiedFields.firstNonEmpty(s(row.get("mcSyncNotice")), s(detail.getMcSyncNotice()));
         if (!mc.isEmpty()) row.put("mcSyncNotice", mc);
+        String factory = s(detail.getFactoryArea());
+        String sap = s(detail.getWarehouseType());
+        if (!factory.isEmpty()) row.put("factoryCode", factory);
+        if (!sap.isEmpty()) row.put("warehouseLocation", sap);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -868,6 +872,11 @@ public class OutThFormOperations {
         OutThUnifiedFields.validatePoSample(poSample);
         target.setPoSample(poSample);
         changedBits.add("PO样=" + poSample);
+        String version = meaningful(s(row.get("version")));
+        if (!version.isEmpty()) {
+            target.setVersion(version);
+            changedBits.add("版本=" + version);
+        }
         String waybillNo = meaningful(s(row.get("waybillNo")));
         if (!waybillNo.isEmpty()) { target.setWaybillNo(waybillNo); changedBits.add("运单号=" + waybillNo); }
         String qty = meaningful(OutThUnifiedFields.firstNonEmpty(s(row.get("quantityPc")), s(row.get("quantity"))));
@@ -924,6 +933,7 @@ public class OutThFormOperations {
                         detail.setDemandArriveTime(arrive);
                     }
                     if (!poSample.isEmpty()) detail.setPoSample(target.getPoSample());
+                    if (!version.isEmpty()) detail.setVersion(target.getVersion());
                     if (!waybillNo.isEmpty()) detail.setWaybillNo(target.getWaybillNo());
                     if (!qty.isEmpty()) {
                         detail.setQuantityPc(target.getQuantityPc());
@@ -1137,8 +1147,55 @@ public class OutThFormOperations {
         out.put("formId", formId);
         out.put("currentFormNo", currentNo);
         out.put("lineageSummary", buildFormNoLineageSummary(formId, currentNo, allMs));
+        out.put("formStatusByNo", buildFormStatusByNo(events, currentNo, current));
         out.put("events", events);
         return out;
+    }
+
+    /**
+     * 追溯表中仍存活（库中有记录）的单号 → 状态；供前端给未作废单号打状态小标。
+     */
+    private Map<String, String> buildFormStatusByNo(List<Map<String, Object>> events,
+                                                     String currentNo, OutThForm current) {
+        LinkedHashSet<String> nos = new LinkedHashSet<>();
+        if (!s(currentNo).isEmpty()) {
+            nos.add(s(currentNo));
+        }
+        for (Map<String, Object> ev : events) {
+            Object from = ev.get("fromFormNos");
+            Object to = ev.get("toFormNos");
+            if (from instanceof List) {
+                for (Object o : (List<?>) from) {
+                    String n = s(o == null ? null : String.valueOf(o));
+                    if (!n.isEmpty()) nos.add(n);
+                }
+            }
+            if (to instanceof List) {
+                for (Object o : (List<?>) to) {
+                    String n = s(o == null ? null : String.valueOf(o));
+                    if (!n.isEmpty()) nos.add(n);
+                }
+            }
+            String fn = s(ev.get("formNo") == null ? null : String.valueOf(ev.get("formNo")));
+            if (!fn.isEmpty()) nos.add(fn);
+        }
+        Map<String, String> statusByNo = new LinkedHashMap<>();
+        if (current != null && !s(current.getFormNo()).isEmpty()) {
+            statusByNo.put(s(current.getFormNo()), OutThFormFields.normalizeFormStatus(current.getStatus()));
+        }
+        for (String no : nos) {
+            if (statusByNo.containsKey(no)) continue;
+            try {
+                List<OutThForm> found = outThFormMapper.selectList(new QueryWrapper<OutThForm>()
+                        .eq("form_no", no));
+                if (found != null && !found.isEmpty()) {
+                    statusByNo.put(no, OutThFormFields.normalizeFormStatus(found.get(0).getStatus()));
+                }
+            } catch (Exception ignore) {
+                /* 查不到则不写入，前端按「已删除」处理 */
+            }
+        }
+        return statusByNo;
     }
 
     private Set<Long> expandRelatedFormIds(Long formId, List<OutThFormMergeSplitLog> allMs) {

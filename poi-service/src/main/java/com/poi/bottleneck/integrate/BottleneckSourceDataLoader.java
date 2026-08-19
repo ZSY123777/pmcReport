@@ -262,7 +262,7 @@ public class BottleneckSourceDataLoader {
                 if (hdr.isEmpty()) {
                     continue;
                 }
-                double v = e.getValue().getOrDefault(hdr, 0d);
+                double v = lookupByWeekHdr(e.getValue(), hdr);
                 if (v != 0) {
                     outWeeks.put(outCol, v);
                 }
@@ -291,7 +291,7 @@ public class BottleneckSourceDataLoader {
                 if (hdr.isEmpty()) {
                     continue;
                 }
-                double v = total.getOrDefault(hdr, 0d) - self.getOrDefault(hdr, 0d);
+                double v = lookupByWeekHdr(total, hdr) - lookupByWeekHdr(self, hdr);
                 if (v != 0) {
                     outWeeks.put(outCol, v);
                 }
@@ -305,5 +305,22 @@ public class BottleneckSourceDataLoader {
     private static String normalizedWeekHdr(Sheet ws, int hdrRow, int col) {
         return BottleneckExcelUtils.normHdr(BottleneckPlanWeekHdr.normalizeOutputWeekHdrText(
                 BottleneckPlanWeekHdr.textAt(ws, hdrRow, col)));
+    }
+
+    /** 精确命中优先，否则按周表头模糊匹配取值 */
+    private static double lookupByWeekHdr(Map<String, Double> weekMap, String wantHdr) {
+        if (weekMap == null || weekMap.isEmpty() || wantHdr == null || wantHdr.isEmpty()) {
+            return 0d;
+        }
+        Double exact = weekMap.get(wantHdr);
+        if (exact != null) {
+            return exact;
+        }
+        for (Map.Entry<String, Double> e : weekMap.entrySet()) {
+            if (BottleneckPlanWeekHdr.weekHeadersMatch(wantHdr, e.getKey())) {
+                return e.getValue() == null ? 0d : e.getValue();
+            }
+        }
+        return 0d;
     }
 }

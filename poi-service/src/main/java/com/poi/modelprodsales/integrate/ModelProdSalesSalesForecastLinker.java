@@ -1,6 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import org.apache.poi.ss.usermodel.Sheet;
 
 import java.util.ArrayList;
@@ -55,7 +56,7 @@ public final class ModelProdSalesSalesForecastLinker {
 
         String[] refs = new String[matchRows.size()];
         for (int i = 0; i < matchRows.size(); i++) {
-            refs[i] = sheet + "!$" + monthCol + "$" + (matchRows.get(i) + 1);
+            refs[i] = ModelProdSalesExcelUtils.sheetCellRef(sheet, monthCol, matchRows.get(i) + 1);
         }
         return ModelProdSalesExcelFormula.ifSumZero(ModelProdSalesExcelFormula.sumRefs(refs));
     }
@@ -86,8 +87,8 @@ public final class ModelProdSalesSalesForecastLinker {
     }
 
     private static String directCellFormula(String sheet, String monthCol, int excelRow) {
-        String cellRef = sheet + "!$" + monthCol + "$" + excelRow;
-        return ModelProdSalesExcelFormula.ifEmptyOrZero(cellRef);
+        return ModelProdSalesExcelFormula.ifEmptyOrZero(
+                ModelProdSalesExcelUtils.sheetCellRef(sheet, monthCol, excelRow));
     }
 
     public static List<Integer> findMatchingRows(Sheet sheet, ModelProdSalesSheetLayout source,

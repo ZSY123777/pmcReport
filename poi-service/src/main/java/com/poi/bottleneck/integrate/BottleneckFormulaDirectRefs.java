@@ -53,6 +53,10 @@ public final class BottleneckFormulaDirectRefs {
         return colRng(ctx, ctx.getWsBom(), ctx.getBomColQty(), ctx.getBomColModel() - 1);
     }
 
+    public static String bomProjectCol(BottleneckIntegrateContext ctx) {
+        return colRng(ctx, ctx.getWsBom(), ctx.getBomColProject(), ctx.getBomColModel() - 1);
+    }
+
     public static String bomRetCol(BottleneckIntegrateContext ctx, int returnCol) {
         return colRng(ctx, ctx.getWsBom(), returnCol, ctx.getBomColModel() - 1);
     }

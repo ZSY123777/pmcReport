@@ -35,6 +35,17 @@
     </div>
 
     <div class="exp-block">
+      <div class="exp-block-title">按单号筛选</div>
+      <el-input
+        v-model="draft.formNosText"
+        type="textarea"
+        :rows="5"
+        resize="none"
+        placeholder="每行一个单号；留空则导出全部&#10;例如：&#10;260721001&#10;260721001_1" />
+      <p class="exp-block-note">仅作用于：表单、已完结表单、物料列表、已完结物料列表。支持换行、逗号、分号分隔。</p>
+    </div>
+
+    <div class="exp-block">
       <div class="exp-block-head">
         <span class="exp-block-title">工作表</span>
         <button type="button" class="exp-link-btn" @click="toggleAllSheets">
@@ -81,6 +92,7 @@ const sheetOptions = EXPORT_SHEET_OPTIONS
 const draft = reactive({
   startMonth: '',
   endMonth: '',
+  formNosText: '',
   sheets: EXPORT_SHEET_OPTIONS.map(o => o.key)
 })
 
@@ -102,6 +114,7 @@ function onOpen() {
   const { start, end } = currentYearMonthRange()
   draft.startMonth = start
   draft.endMonth = end
+  draft.formNosText = ''
   if (!draft.sheets.length) {
     draft.sheets = EXPORT_SHEET_OPTIONS.map(o => o.key)
   }
@@ -125,6 +138,7 @@ function confirm() {
   emit('confirm', {
     startMonth: draft.startMonth,
     endMonth: draft.endMonth,
+    formNosText: draft.formNosText,
     sheets: [...draft.sheets]
   })
 }

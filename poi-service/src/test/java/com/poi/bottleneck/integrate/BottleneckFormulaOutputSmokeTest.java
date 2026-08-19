@@ -80,13 +80,14 @@ class BottleneckFormulaOutputSmokeTest {
       assertFalse(lFormula.contains("_L1Meta!$V"), "L列不应走BOM缓存V列: " + lFormula);
 
       String rFormula = formulaAt(out, matRow - 1, cQty);
-      assertTrue(rFormula.contains("XLOOKUP") || rFormula.contains("'BOM"),
-          "R列应直连BOM: " + rFormula);
-      assertTrue(rFormula.contains("504-") || rFormula.contains("PCBA"),
-          "R列应含PCBA匹配: " + rFormula);
-      assertTrue(rFormula.contains("$I" + matRow), "R列应引用本行料号: " + rFormula);
-      assertTrue(rFormula.contains("$Q" + matRow) || rFormula.contains("$Q$" + matRow),
-          "R列应引用本行机种: " + rFormula);
+      assertTrue(rFormula.contains("MATCH("), "R列应先按料号定位中间表行: " + rFormula);
+      assertTrue(rFormula.contains("INDEX("), "R列应按定位行取十列: " + rFormula);
+      assertTrue(rFormula.contains("+"), "R列应将定位行十列相加: " + rFormula);
+      assertTrue(rFormula.contains("I" + matRow), "R列应引用本行料号: " + rFormula);
+      assertFalse(rFormula.contains("$I"), "用量公式输出区料号不应有$: " + rFormula);
+      assertTrue(rFormula.contains("Q" + matRow), "R列应引用本行机种: " + rFormula);
+      assertFalse(rFormula.contains("$Q"), "用量公式输出区机种不应有$: " + rFormula);
+      assertFalse(rFormula.contains("SUMPRODUCT"), "R列不应再用数组SUMPRODUCT: " + rFormula);
     }
   }
 

@@ -91,6 +91,7 @@ logging:
     # 瓶颈集成过程明细写 logs/bottleneck-integrate*.log；控制台仅 warn/error（排查开 debug）
     com.poi.bottleneck: warn
     com.poi.bottleneck.BottleneckIntegrateServiceImpl: info  # 仅保留完成/清空各一条
+    com.poi.splitmonth.SplitMonthServiceImpl: info
     com.poi.modelprodsales: warn  # 机种产销：诊断写入 logs/model-prod-sales-integrate-latest.log
     com.poi.service.impl.LPlanBomServiceImpl: info  # 只对 BOM 导入服务保留 info 级别
     com.poi.controller.TuvFormulaResetController: info

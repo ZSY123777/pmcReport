@@ -19,6 +19,7 @@
     "dev:modelProdSales": "set VUE_CLI_SERVICE_PAGE=modelProdSales && vue-cli-service serve --open",
     "dev:scriptVault": "set VUE_CLI_SERVICE_PAGE=scriptVault && vue-cli-service serve --open",
     "dev:webFetch": "set VUE_CLI_SERVICE_PAGE=webFetch && vue-cli-service serve --open",
+    "dev:webFetch2": "set VUE_CLI_SERVICE_PAGE=webFetch2 && vue-cli-service serve",
     "dev:workOrderFetch": "set VUE_CLI_SERVICE_PAGE=workOrderFetch && vue-cli-service serve --open",
     "dev:mtrPartQuery": "set VUE_CLI_SERVICE_PAGE=mtrPartQuery && vue-cli-service serve --open",
     "dev": "vue-cli-service serve --open",
@@ -38,6 +39,7 @@
     "build:modelProdSales": "set VUE_CLI_SERVICE_PAGE=modelProdSales && vue-cli-service build --mode development",
     "build:scriptVault": "set VUE_CLI_SERVICE_PAGE=scriptVault && vue-cli-service build --mode development",
     "build:webFetch": "set VUE_CLI_SERVICE_PAGE=webFetch && vue-cli-service build --mode development",
+    "build:webFetch2": "set VUE_CLI_SERVICE_PAGE=webFetch2 && vue-cli-service build --mode development",
     "build:workOrderFetch": "set VUE_CLI_SERVICE_PAGE=workOrderFetch && vue-cli-service build --mode development",
     "build:mtrPartQuery": "set VUE_CLI_SERVICE_PAGE=mtrPartQuery && vue-cli-service build --mode development",
     "preview": "vue-cli-service serve --mode production"

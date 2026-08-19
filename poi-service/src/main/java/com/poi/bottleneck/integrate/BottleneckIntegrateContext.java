@@ -117,6 +117,8 @@ public class BottleneckIntegrateContext {
     private BottleneckIntegrateOpLog opLog;
     /** 步骤2：投产计划机种去重后的主数据集（一张 Sheet 对应一项） */
     private List<String> planModelDataset;
+    /** 用量十列：key=机种|PCBA或真实制程端|料号 → _L1Meta 1-based 行号 */
+    private final Map<String, Integer> bomQtyPartRowByKey = new HashMap<>();
     private final Map<String, BottleneckMaterialItem> matStore = new HashMap<>();
     private final Map<String, Integer> planProcRowCache = new HashMap<>();
     /** 集成算值缓存（按机种集成批次清空，避免 sumStock 等反复全表扫描） */

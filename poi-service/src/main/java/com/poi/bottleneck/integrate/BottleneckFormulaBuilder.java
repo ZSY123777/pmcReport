@@ -32,35 +32,41 @@ public final class BottleneckFormulaBuilder {
         return BottleneckFormulaContext.of(ctx);
     }
 
-    /** @deprecated 公式已直连源表，不再读 _L1Meta 缓存列 */
-    @Deprecated
     public static String l1Xlookup(String keyExpr, int keyCol0, int valCol0, String defaultVal) {
-        return "0";
+        return "XLOOKUP(" + keyExpr + "," + L1MetaRegions.colRef(keyCol0) + ","
+                + L1MetaRegions.colRef(valCol0) + "," + defaultVal + ")";
     }
 
-    /** 用量/中间表键：机种 + 计划制程（PCBA/COC…）+ 料号 */
-    private static String bomKeyPlanProcExpr(String modelAddr, String planProcLit, String pnAddr) {
-        return modelAddr + "&\"|\"&" + planProcLit + "&\"|\"&" + pnAddr;
+    /** 用量中间表键：PCBA 用 PCBA；其他制程用真实制程端 CB/COC/BOSA */
+    private static String bomQtyCacheKeyExpr(String modelAddr, String planProcLit, String pnAddr) {
+        String bucket = isPcbaPlanProcLit(planProcLit) ? "\"PCBA\"" : planProcLit;
+        return modelAddr + "&\"|\"&" + bucket + "&\"|\"&" + pnAddr;
     }
 
     /** _L1Meta V:Z 区 BOM 元数据键（与 {@link BottleneckCacheSheetWriter#writeBomMetaCache} 一致） */
     public static String bomCacheKeyExpr(String modelAddr, String planProcLit, String pnAddr) {
-        return bomKeyPlanProcExpr(modelAddr, planProcLit, pnAddr);
+        return bomQtyCacheKeyExpr(modelAddr, planProcLit, pnAddr);
     }
 
     /**
      * BOM 共享 LET 绑定：列向量直连源表有界区域（集成时烘焙）。
+     * <p>用量逻辑：
+     * 机种相同（计划机种归属）且 料号相同，Qty 预聚合后落到 _L1Meta。
+     * PCBA：不同 504- 制程端行都计入后再相加。
+     * 其他制程：制程端必须相同（BOSA 只和 BOSA 加，不能把 CB/COC 混在一起）。
      */
     private static String bomSharedBindings(BottleneckIntegrateContext ctx, Sheet wsBom) {
         String cM = BottleneckFormulaDirectRefs.bomModelCol(ctx);
         String cP = BottleneckFormulaDirectRefs.bomProcCol(ctx);
         String cPn = BottleneckFormulaDirectRefs.bomPnCol(ctx);
         String cQ = BottleneckFormulaDirectRefs.bomQtyCol(ctx);
-        return "cM," + cM + "," + NL
-                + "cP," + cP + "," + NL
-                + "cPn," + cPn + "," + NL
-                + "cQ," + cQ + "," + NL
-                + "pcba,\"504-*\"," + NL;
+        StringBuilder b = new StringBuilder();
+        b.append("cM,").append(cM).append(",").append(NL)
+                .append("cP,").append(cP).append(",").append(NL)
+                .append("cPn,").append(cPn).append(",").append(NL)
+                .append("cQ,").append(cQ).append(",").append(NL)
+                .append("pcba,\"504-*\",").append(NL);
+        return b.toString();
     }
 
     /**
@@ -124,31 +130,122 @@ public final class BottleneckFormulaBuilder {
         return "(ISNUMBER(SEARCH(" + modelExpr + ",cM)))";
     }
 
-    /** 对齐 {@link BottleneckExcelUtils#modelMatches}：机种与 Q 列/键文本双向包含 */
-    private static String bomModelBidirectionalMatch(String modelExpr) {
-        return "((ISNUMBER(SEARCH(" + modelExpr + ",cM)))"
+    /** 机种相同：精确相等或双向包含；空单元格不算（SEARCH("",x)=1） */
+    private static String bomModelHit(String modelExpr) {
+        return "(LEN(TRIM(cM&\"\"))>0)"
+                + "*((TRIM(cM&\"\")=TRIM(" + modelExpr + "&\"\"))"
+                + "+(ISNUMBER(SEARCH(" + modelExpr + ",cM)))"
                 + "+(ISNUMBER(SEARCH(cM," + modelExpr + ")))>0)";
     }
 
-    /** 在 bomSharedBindings 之后：按 cM/cP/cPn 向量匹配行；procLit 为 BOM 制程端或 _L1Meta 键中的 PCBA */
-    private static String bomRowMatchOnVectors(String modelExpr, String procLit, String pnExpr) {
-        String model = bomModelBidirectionalMatch(modelExpr);
-        if (isPcbaPlanProcLit(procLit)) {
-            return model + "*(LEFT(cP,4)=\"504-\")*(cPn=" + pnExpr + ")";
-        }
-        return model + "*(cP=" + procLit + ")*(cPn=" + pnExpr + ")";
+    /** 料号相同（去空格） */
+    private static String bomPnHit(String pnExpr) {
+        return "(TRIM(cPn&\"\")=TRIM(" + pnExpr + "&\"\"))";
     }
 
-    /** 直连 BOM：LET + XLOOKUP 取首条匹配用量（同键多行不求和） */
+    /**
+     * PCBA：只认 504- 前缀，不同制程端/PCBA料号都要加进来。
+     * 其他制程：不判断制程端/PCBA料号。
+     */
+    private static String bomProcHit(String procLit) {
+        if (isPcbaPlanProcLit(procLit)) {
+            return "(LEFT(cP,4)=\"504-\")";
+        }
+        return "1";
+    }
+
+    /**
+     * 机种+料号+制程。项目代码不在这里比 Q——输出 Q 是机种长名，B 列是 500631-1，对 Q 做 SEARCH 会全 0。
+     */
+    private static String bomRowMatchOnVectors(BottleneckIntegrateContext ctx,
+                                                String modelExpr, String procLit, String pnExpr) {
+        return bomModelHit(modelExpr) + "*" + bomProcHit(procLit) + "*" + bomPnHit(pnExpr);
+    }
+
+    /** 用量公式里输出区 Q/I 去掉 $，复制到其他料号块时跟着行号走 */
+    private static String relOutAddr(String expr) {
+        if (expr == null || expr.startsWith("\"")) {
+            return expr;
+        }
+        return expr.replace("$", "");
+    }
+
+    /**
+     * 用量：先按机种|类别|料号在 {@code _L1Meta!V} 定位行，再把该行 W:AF 十列用 + 加总。
+     */
     public static String bomQtySumLet(BottleneckIntegrateContext ctx, Sheet wsBom,
                                        String modelExpr, String planProcLit, String pnExpr) {
-        if (wsBom == null || ctx.getBomColQty() < 1) {
+        return bomQtySumLet(ctx, wsBom, modelExpr, planProcLit, pnExpr, null, null, null);
+    }
+
+    public static String bomQtySumLet(BottleneckIntegrateContext ctx, Sheet wsBom,
+                                       String modelExpr, String planProcLit, String pnExpr,
+                                       String modelKey, String planProc, String pn) {
+        if (wsBom == null || ctx.getBomColQty() < 1 || modelExpr == null || modelExpr.trim().isEmpty()) {
             return "0";
         }
-        String bindings = bomSharedBindings(ctx, wsBom);
-        String match = bomRowMatchOnVectors(modelExpr, planProcLit, pnExpr);
-        String first = "XLOOKUP(1," + match + ",cQ,0)";
-        return letWrap(letWithResult(bindings, first));
+        String model = relOutAddr(modelExpr);
+        String part = relOutAddr(pnExpr);
+        return bomQtyPlusByMatchedPn(bomQtyCacheKeyExpr(model, planProcLit, part));
+    }
+
+    /**
+     * {@code LET(k, Q8&"|PCBA|"&I8, r, MATCH(k,V:V,0), INDEX(W,r)+INDEX(X,r)+...)}
+     * MATCH/INDEX 都是单值，不会触发数组 @。
+     */
+    static String bomQtyPlusByMatchedPn(String keyExpr) {
+        String v = L1MetaRegions.colRef(L1MetaRegions.BOM_KEY);
+        StringBuilder sum = new StringBuilder();
+        for (int i = 0; i < L1MetaRegions.BOM_QTY_PART_COUNT; i++) {
+            if (i > 0) {
+                sum.append("+");
+            }
+            sum.append("INDEX(")
+                    .append(L1MetaRegions.colRef(L1MetaRegions.BOM_QTY_PART_START + i))
+                    .append(",r)");
+        }
+        return letWrap("k," + keyExpr + "," + NL
+                + "r,IFERROR(MATCH(k," + v + ",0),0)," + NL
+                + "IF(r=0,0," + sum + ")");
+    }
+
+    /** 单格：{@code IFERROR(VALUE('BOM清单'!L549&""),0)}，Excel 不会加 @ */
+    public static String bomQtyPartCellFormula(Sheet wsBom, int qtyCol, int bomRow1) {
+        if (wsBom == null || qtyCol < 1 || bomRow1 < 1) {
+            return "0";
+        }
+        String cell = BottleneckExcelUtils.sheetRefName(wsBom) + "!"
+                + BottleneckExcelUtils.colLetter(qtyCol) + bomRow1;
+        return "IFERROR(VALUE(" + cell + "&\"\"),0)";
+    }
+
+    public static String bomQtyPlusMetaRow(int metaRow1) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < L1MetaRegions.BOM_QTY_PART_COUNT; i++) {
+            if (i > 0) {
+                sb.append("+");
+            }
+            sb.append("'").append(L1MetaRegions.SHEET).append("'!")
+                    .append(L1MetaRegions.colLetter(L1MetaRegions.BOM_QTY_PART_START + i))
+                    .append(metaRow1);
+        }
+        return sb.toString();
+    }
+
+    public static String bomQtyPlusBomRows(Sheet wsBom, int qtyCol, java.util.List<Integer> bomRows) {
+        StringBuilder sb = new StringBuilder();
+        int n = L1MetaRegions.BOM_QTY_PART_COUNT;
+        for (int i = 0; i < n; i++) {
+            if (i > 0) {
+                sb.append("+");
+            }
+            if (bomRows != null && i < bomRows.size()) {
+                sb.append(bomQtyPartCellFormula(wsBom, qtyCol, bomRows.get(i)));
+            } else {
+                sb.append("0");
+            }
+        }
+        return sb.toString();
     }
 
     /** 直连 BOM：LET + XLOOKUP 取首条匹配（描述/供应商/报废率等） */
@@ -160,7 +257,7 @@ public final class BottleneckFormulaBuilder {
         String retCol = BottleneckFormulaDirectRefs.bomRetCol(ctx, returnCol);
         String bindings = bomSharedBindings(ctx, wsBom)
                 + "cRet," + retCol + "," + NL;
-        String match = bomRowMatchOnVectors(modelExpr, planProcLit, pnExpr);
+        String match = bomRowMatchOnVectors(ctx, modelExpr, planProcLit, pnExpr);
         String result = "XLOOKUP(1," + match + ",cRet," + ifNotFound + ")";
         return letWrap(letWithResult(bindings, result));
     }
@@ -185,7 +282,7 @@ public final class BottleneckFormulaBuilder {
         return "\"*\"&" + modelLit + "&\"*\"";
     }
 
-    /** 输出区用量：LET 内共享 BOM 绑定后取首条匹配（无 IFERROR） */
+    /** 输出区用量：LET 内共享 BOM 绑定后对匹配行求和 */
     public static String bomQtySumByAddrs(BottleneckIntegrateContext ctx, Sheet wsBom,
                                           String modelAddr, String planProcLit, String pnAddr) {
         if (modelAddr == null || modelAddr.trim().isEmpty()) {
@@ -217,7 +314,8 @@ public final class BottleneckFormulaBuilder {
         String cM = BottleneckFormulaDirectRefs.planModelCol(ctx);
         String cP = BottleneckFormulaDirectRefs.planProcCol(ctx);
         String weekR = BottleneckFormulaDirectRefs.colRng(ctx, wsPlan, planCol, 0);
-        String model = bomModelBidirectionalMatch(modelLit);
+        String model = "(LEN(TRIM(cM&\"\"))>0)*((ISNUMBER(SEARCH(" + modelLit + ",cM)))"
+                + "+(ISNUMBER(SEARCH(cM," + modelLit + ")))>0)";
         String bindings = "cM," + cM + "," + NL + "cP," + cP + "," + NL;
         String result = "XLOOKUP(1,(" + model + ")*(" + cP + "=" + procLit + ")," + weekR + ",0)";
         return letWrap(letWithResult(bindings, result));
@@ -285,7 +383,7 @@ public final class BottleneckFormulaBuilder {
         return bomFirstMatchLet(ctx, wsBom, returnCol, modelAddr, planProcLit, pnAddr, ifNotFound);
     }
 
-    /** BOM 数值列：用量取首条匹配；其它列仍多行求和 */
+    /** BOM 数值列：用量按匹配行求和；其它列仍多行求和 */
     public static String letBomLookupSum(BottleneckIntegrateContext ctx, Sheet wsBom, int returnCol,
                                          String modelAddr, String planProcLit, String pnAddr) {
         if (wsBom == null || returnCol < 1 || modelAddr == null || modelAddr.trim().isEmpty()) {
@@ -297,7 +395,7 @@ public final class BottleneckFormulaBuilder {
         String retCol = BottleneckFormulaDirectRefs.bomRetCol(ctx, returnCol);
         String bindings = bomSharedBindings(ctx, wsBom)
                 + "cRet," + retCol + "," + NL;
-        String match = bomRowMatchOnVectors(modelAddr, planProcLit, pnAddr);
+        String match = bomRowMatchOnVectors(ctx, modelAddr, planProcLit, pnAddr);
         String result = "SUMPRODUCT(" + match + ",cRet)";
         return letWrap(letWithResult(bindings, result));
     }
@@ -376,16 +474,22 @@ public final class BottleneckFormulaBuilder {
 
     public static String letBomLookupNum(BottleneckIntegrateContext ctx, Sheet wsBom, int returnCol,
                                           String modelAddr, String planProcLit, String pnAddr) {
+        return letBomLookupNum(ctx, wsBom, returnCol, modelAddr, planProcLit, pnAddr, null, null, null);
+    }
+
+    public static String letBomLookupNum(BottleneckIntegrateContext ctx, Sheet wsBom, int returnCol,
+                                          String modelAddr, String planProcLit, String pnAddr,
+                                          String modelKey, String planProc, String pn) {
         if (modelAddr == null || modelAddr.trim().isEmpty()) {
             return "0";
         }
         if (wsBom == null || returnCol < 1) {
             return "0";
         }
-        return bomQtySumByAddrs(ctx, wsBom, modelAddr, planProcLit, pnAddr);
+        return bomQtySumLet(ctx, wsBom, modelAddr, planProcLit, pnAddr, modelKey, planProc, pn);
     }
 
-    /** _L1Meta 用量列：与输出区相同的 LET+XLOOKUP 首条 */
+    /** 用量列：与输出区相同的 LET+SUMPRODUCT 求和 */
     public static String bomQtySumFormula(BottleneckIntegrateContext ctx, Sheet wsBom,
                                            String modelLit, String planProcLit, String pnLit) {
         return bomQtySumLet(ctx, wsBom, modelLit, planProcLit, pnLit);
@@ -656,7 +760,7 @@ public final class BottleneckFormulaBuilder {
         }
         String bomBindings = bomSharedBindings(ctx, ctx.getWsBom());
         String projRet = BottleneckFormulaDirectRefs.bomRetCol(ctx, ctx.getBomColProject());
-        String projMatch = bomRowMatchOnVectors(modelAddr, planProcLit, pnAddr);
+        String projMatch = bomRowMatchOnVectors(ctx, modelAddr, planProcLit, pnAddr);
         String projExpr = "XLOOKUP(1," + projMatch + "," + projRet + ",\"\")";
         String rdPn = BottleneckFormulaDirectRefs.rdCol(ctx, ctx.getRdColPn());
         String rdProj = BottleneckFormulaDirectRefs.rdCol(ctx, ctx.getRdColProj());
@@ -712,8 +816,11 @@ public final class BottleneckFormulaBuilder {
 
     public static String tailStockKitQty(BottleneckOutputColumnMap cols, int mainR, int ordR) {
         String stk = BottleneckExcelUtils.colLetter(cols.rdStk());
-        String effQty = qtyBlockTimesOver(cols, mainR, ordR);
-        return "IF(" + effQty + "=0,\"\",SUM(" + BottleneckExcelUtils.rangeAddrRel(stk, mainR, stk, ordR) + ")/" + effQty + ")";
+        String qtyAddr = BottleneckExcelUtils.colAddrRel(cols.qty(), mainR);
+        String overAddr = BottleneckExcelUtils.colAddrRel(cols.overIssue(), mainR);
+        String effQty = qtyAddr + "*(1+N(" + overAddr + "))";
+        return "IF(" + effQty + "=0,\"\",SUM(" + BottleneckExcelUtils.rangeAddrRel(stk, mainR, stk, ordR)
+                + ")/(" + effQty + "))";
     }
 
     public static String tailLtRatio(String projLtAddr, String totalLtAddr) {

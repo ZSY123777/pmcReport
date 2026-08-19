@@ -118,7 +118,7 @@ public final class BottleneckColumnMapResolver {
         }
         if (ctx.getWsArrive() != null) {
             opLog.step("列映射", formatSheetMap(ctx, ctx.getWsArrive(), ctx.getArrHdrRow(),
-                    "物料号", ctx.getArrColPn()));
+                    "料号", ctx.getArrColPn()));
         }
         opLog.step("列映射", "尾部输出列 gapDays=" + ctx.getColGapDays()
                 + " moq=" + ctx.getColMoq()
@@ -301,8 +301,11 @@ public final class BottleneckColumnMapResolver {
                 findColExactInRow(ws, hdr, "描述"),
                 BottleneckConstants.BOM_COL_DESC));
         ctx.setBomColQty(firstPositive(
+                findColExactInRow(ws, hdr, "Qty_BOM"),
                 findColExactInRow(ws, hdr, "Qty"),
                 findColExactInRow(ws, hdr, "用量"),
+                findColContainsInRow(ws, hdr, "Qty_BOM"),
+                findColContainsInRow(ws, hdr, "用量"),
                 BottleneckConstants.BOM_COL_QTY));
         ctx.setBomColSupp(firstPositive(
                 findColExactInRow(ws, hdr, "Suppier"),
@@ -313,7 +316,7 @@ public final class BottleneckColumnMapResolver {
                 findColExactInRow(ws, hdr, "AlternateGroup"),
                 findColExactInRow(ws, hdr, "替代组")));
         ctx.setBomColProject(firstPositive(
-                findColInSheet(ws, hdr, "项目代码"),
+                findBomProjectCol(ws, hdr, ctx.getBomColModel(), ctx.getBomColProc(), ctx.getBomColPn()),
                 BottleneckConstants.BOM_COL_PROJECT));
         ctx.setBomColDo(findColInSheet(ws, hdr, "是否DO", "是否 DO"));
         ctx.setBomColScrap(firstPositive(
@@ -427,12 +430,74 @@ public final class BottleneckColumnMapResolver {
         if (ws == null) {
             return;
         }
-        int hdr = ctx.getSheetHeaderRow(ws);
+        int[] pnAt = findArrivePnColumn(ws, ctx);
+        if (pnAt != null) {
+            ctx.setArrHdrRow(pnAt[0]);
+            ctx.setArrColPn(pnAt[1]);
+            return;
+        }
+        int hdr = BottleneckSheetHeaderResolver.resolveHeaderRow(ctx, ws);
         ctx.setArrHdrRow(hdr);
-        ctx.setArrColPn(firstPositive(
-                findColInSheet(ws, hdr, "物料号"),
-                findColExactInRow(ws, hdr, "PN"),
-                1));
+        ctx.setArrColPn(0);
+    }
+
+    /**
+     * 到料计划料号列：必须对齐「料号/物料号」表头，禁止回退 A 列「辅助列」
+     * （辅助列为「到料计划-xxx」，与输出区 $I 裸料号无法 XLOOKUP 匹配）。
+     *
+     * @return int[]{表头行(1-based), 料号列(1-based)}，未找到则 null
+     */
+    static int[] findArrivePnColumn(Sheet ws, BottleneckIntegrateContext ctx) {
+        if (ws == null) {
+            return null;
+        }
+        int preferredHdr = 0;
+        if (ctx != null) {
+            if (ctx.getArrHdrRow() > 0) {
+                preferredHdr = ctx.getArrHdrRow();
+            } else {
+                preferredHdr = BottleneckSheetHeaderResolver.resolveHeaderRow(ctx, ws);
+            }
+        }
+        for (int hdr : orderedHdrCandidates(preferredHdr)) {
+            for (String name : new String[]{"料号", "物料号", "BOM料号", "PN"}) {
+                int col = findColExactInRow(ws, hdr, name);
+                if (col > 0 && !isAuxiliaryArriveColumn(ws, hdr, col)) {
+                    return new int[]{hdr, col};
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int[] orderedHdrCandidates(int preferredHdr) {
+        java.util.LinkedHashSet<Integer> set = new java.util.LinkedHashSet<>();
+        if (preferredHdr > 0) {
+            set.add(preferredHdr);
+        }
+        for (int r = 1; r <= 15; r++) {
+            set.add(r);
+        }
+        int[] out = new int[set.size()];
+        int i = 0;
+        for (Integer v : set) {
+            out[i++] = v;
+        }
+        return out;
+    }
+
+    /** A 列「辅助列」或数据形如「到料计划-140-1731」时不得当料号查找列 */
+    static boolean isAuxiliaryArriveColumn(Sheet ws, int hdrRow, int col) {
+        if (ws == null || hdrRow < 1 || col < 1) {
+            return true;
+        }
+        String hdr = BottleneckExcelUtils.normHdr(
+                BottleneckExcelUtils.cellString(ws, hdrRow - 1, col - 1));
+        if (hdr.contains("辅助")) {
+            return true;
+        }
+        String sample = BottleneckExcelUtils.cellString(ws, hdrRow, col - 1).trim();
+        return sample.startsWith("到料计划-");
     }
 
     /** 对齐 VBA FindHeaderColInSheet：先精确再包含；「料号」仅精确匹配 */
@@ -530,16 +595,66 @@ public final class BottleneckColumnMapResolver {
         return 0;
     }
 
-    private static int findBomPnCol(Sheet ws, int hdrRow) {
-        int col = findColExactInRow(ws, hdrRow, "料号");
+    /**
+     * 用量匹配用的项目代码列：必须是表头「项目代码/项目」，且不能与机种/制程端/料号撞列。
+     * 找不到时返回 0（调用方再回退默认列，仅供公用/专用使用）。
+     */
+    static int findBomProjectCol(Sheet ws, int hdrRow, int modelCol, int procCol, int pnCol) {
+        int col = findColExactInRow(ws, hdrRow, "项目代码");
         if (col < 1) {
-            col = findColExactInRow(ws, hdrRow, "BOM料号");
+            col = findColContainsInRow(ws, hdrRow, "项目代码");
+        }
+        if (col < 1) {
+            col = findColExactInRow(ws, hdrRow, "项目");
+        }
+        if (col > 0 && (col == modelCol || col == procCol || col == pnCol)) {
+            return 0;
+        }
+        if (col < 1 && modelCol > 0 && procCol == modelCol + 2) {
+            return modelCol + 1;
+        }
+        return col;
+    }
+
+    /** 用量公式是否把项目代码列加入匹配（表头对、且与制程端不是同一列） */
+    public static boolean bomProjectUsableForQty(BottleneckIntegrateContext ctx) {
+        if (ctx == null || ctx.getWsBom() == null) {
+            return false;
+        }
+        int c = ctx.getBomColProject();
+        if (c < 1 || c == ctx.getBomColModel() || c == ctx.getBomColProc()
+                || c == ctx.getBomColPn() || c == ctx.getBomColQty()) {
+            return false;
+        }
+        if (c == ctx.getBomColModel() + 1 && ctx.getBomColProc() == c + 1) {
+            return true;
+        }
+        int hdr = ctx.getBomHdrRow() > 0 ? ctx.getBomHdrRow() : ctx.getSheetHeaderRow(ctx.getWsBom());
+        String h = BottleneckExcelUtils.normHdr(
+                BottleneckExcelUtils.cellString(ctx.getWsBom(), hdr - 1, c - 1));
+        if (h.isEmpty()) {
+            return false;
+        }
+        String u = h.toUpperCase(Locale.ROOT);
+        return "项目代码".equals(h) || "项目".equals(h) || u.contains("项目代码");
+    }
+
+    private static int findBomPnCol(Sheet ws, int hdrRow) {
+        int col = findColExactInRow(ws, hdrRow, "BOM料号");
+        if (col < 1) {
+            col = findColExactInRow(ws, hdrRow, "料号");
+        }
+        if (col < 1) {
+            col = findColContainsInRow(ws, hdrRow, "BOM料号");
         }
         return col > 0 ? col : BottleneckConstants.BOM_COL_PN;
     }
 
     private static int findBomModelCol(Sheet ws, int hdrRow) {
-        int col = findColExactInRow(ws, hdrRow, "机型", "机种");
+        int col = findColExactInRow(ws, hdrRow, "使用机种", "机种", "机型");
+        if (col < 1) {
+            col = findColContainsInRow(ws, hdrRow, "使用机种", "机种", "机型");
+        }
         return col > 0 ? col : BottleneckConstants.BOM_COL_MODEL;
     }
 

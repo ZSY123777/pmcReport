@@ -72,9 +72,13 @@ public class BottleneckMaterialBlockValueWriter {
         writeRdOtherWeeks(ctx, wsOut, otherR, java.util.List.of(pn), modelKey, weekCnt, cols, preserveFormula);
         writeArrivalWeeks(ctx, wsOut, arrR, pn, weekCnt, cols, preserveFormula);
         if (!preserveFormula) {
-            BottleneckExcelUtils.setCellNumeric(wsOut, mainR - 1, cols.qty() - 1, mat.getQty());
+            double qty = BottleneckIntegrateLookup.sumBomQtyByPlanProc(ctx, modelKey, planProc, pn);
+            BottleneckExcelUtils.setCellNumeric(wsOut, mainR - 1, cols.qty() - 1, qty);
         }
         ensureQtyOverIssueFormat(ctx, wsOut, mainR, cols, preserveFormula);
+        if (!preserveFormula) {
+            BottleneckBlockIdentityMerge.apply(wsOut, mainR, cols, mat);
+        }
     }
 
     private void writeMerged(BottleneckIntegrateContext ctx, Sheet wsOut, int baseRow,
@@ -97,9 +101,10 @@ public class BottleneckMaterialBlockValueWriter {
             }
             BottleneckExcelUtils.setCellString(wsOut, rowR - 1, cols.supp() - 1, mem.getSupp(), preserveFormula);
             BottleneckExcelUtils.setCellString(wsOut, rowR - 1, cols.desc() - 1, mem.getDesc(), preserveFormula);
-            // 互替分组：用量只写套内首行
+            // 互替分组：用量只写套内首行（首个料号在 BOM 中匹配行求和）
             if (!preserveFormula && memberRows == 1) {
-                BottleneckExcelUtils.setCellNumeric(wsOut, rowR - 1, cols.qty() - 1, mem.getQty());
+                double qty = BottleneckIntegrateLookup.sumBomQtyByPlanProc(ctx, modelKey, planProc, memPn);
+                BottleneckExcelUtils.setCellNumeric(wsOut, rowR - 1, cols.qty() - 1, qty);
             }
             writeBomScrap(ctx, wsOut, rowR, mem.getBomRow(), cols, preserveFormula);
             ensureQtyOverIssueFormat(ctx, wsOut, rowR, cols, preserveFormula);
@@ -148,6 +153,7 @@ public class BottleneckMaterialBlockValueWriter {
         writeArrivalWeeks(ctx, wsOut, baseRow + 2, mat.getPn(), weekCnt, cols, preserveFormula);
         if (!preserveFormula) {
             clearNonMemberMetaRows(wsOut, mainR, memberRows, cols);
+            BottleneckBlockIdentityMerge.apply(wsOut, mainR, cols, mat);
         }
     }
 

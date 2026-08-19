@@ -35,7 +35,7 @@ class ModelProdSalesYieldCycleTest {
                 layout, "26/1/1", record, yieldSheet, index);
         assertNotNull(ref);
         assertTrue(ref.contains("'良率+生产周期'!"));
-        assertTrue(ref.contains("$"));
+        assertFalse(ref.contains("$"));
         assertEquals(0.8, ModelProdSalesYieldCycleLinker.weekValue(
                 layout, "26/1/1", record, yieldSheet, index), 0.001);
         wb.close();
@@ -467,7 +467,8 @@ class ModelProdSalesYieldCycleTest {
                 layout, "27/1/1", record, yieldSheet,
                 ModelProdSalesYieldCycleIndex.build(yieldSheet, layout));
         assertNotNull(ref);
-        assertTrue(ref.contains("$F$2"), "应回退 AVG 列 F2");
+        assertTrue(ref.contains("F2"), "应回退 AVG 列 F2");
+        assertFalse(ref.contains("$"), ref);
         wb.close();
     }
 

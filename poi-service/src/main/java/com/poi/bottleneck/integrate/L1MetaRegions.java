@@ -28,9 +28,11 @@ public final class L1MetaRegions {
     public static final int RD_KEY = 18;
     public static final int RD_VAL = 19;
 
-    /** V:Z BOM 元数据 model|planProc|pn（planProc=PCBA 时 BOM 制程端按 504- 前缀） */
+    /** V:Z 区历史位；用量改为 V=键，W 起连续 10 列各指向一条 BOM Qty */
     public static final int BOM_KEY = 21;
     public static final int BOM_QTY = 22;
+    public static final int BOM_QTY_PART_START = 22;
+    public static final int BOM_QTY_PART_COUNT = 10;
     public static final int BOM_DESC = 23;
     public static final int BOM_SUPP = 24;
     public static final int BOM_SCRAP = 25;

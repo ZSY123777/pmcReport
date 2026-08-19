@@ -3,50 +3,74 @@
     <div v-if="loading" class="fnt-muted">加载单号追溯…</div>
     <div v-else-if="!trace" class="fnt-muted">暂无追溯数据</div>
     <template v-else>
-      <div v-if="lineageSummary" class="fnt-summary">
-        <span class="fnt-summary-label">链条</span>
-        <span class="fnt-summary-val">{{ lineageSummary }}</span>
-      </div>
       <div v-if="!events.length" class="fnt-muted">暂无合单/拆单记录，当前单号 {{ currentFormNo || '—' }}</div>
-      <div v-else class="fnt-timeline">
-        <div
-          v-for="(ev, idx) in events"
-          :key="ev.id || idx"
-          class="fnt-item"
-          :class="[`is-${ev.eventType || 'other'}`, { 'is-current': isCurrentEvent(ev) }]">
-          <div class="fnt-dot" />
-          <div class="fnt-body">
-            <div class="fnt-flow">
-              <template v-if="ev.fromFormNos?.length">
-                <template v-for="(no, i) in ev.fromFormNos" :key="`f-${idx}-${i}`">
-                  <span v-if="i > 0" class="fnt-plus">+</span>
+      <el-table
+        v-else
+        :data="tableRows"
+        border
+        size="small"
+        class="fnt-table"
+        :row-class-name="rowClassName"
+        empty-text="暂无记录">
+        <el-table-column label="原表单" min-width="180">
+          <template #default="{ row }">
+            <template v-if="row.fromNos.length">
+              <template v-for="(no, i) in row.fromNos" :key="`f-${row.key}-${i}`">
+                <span v-if="i > 0" class="fnt-plus">+</span>
+                <span class="fnt-chip">
                   <span
                     class="fnt-no"
-                    :class="{ 'is-void': isVoidNo(no) }">
+                    :class="{ 'is-current-no': no === currentFormNo, 'is-void': isVoidNo(no) }">
                     {{ no }}
                   </span>
-                </template>
-                <span class="fnt-arrow">→</span>
-              </template>
-              <template v-for="(no, i) in displayToFormNos(ev)" :key="`t-${idx}-${i}`">
-                <span v-if="i > 0" class="fnt-plus">+</span>
-                <span
-                  class="fnt-no"
-                  :class="{ 'is-current-no': no === currentFormNo, 'is-void': isVoidNo(no) }">
-                  {{ no }}
+                  <span
+                    v-if="!isVoidNo(no) && chipBadge(no).text"
+                    class="fnt-badge"
+                    :class="`is-${chipBadge(no).kind}`"
+                    :title="chipBadge(no).title">
+                    {{ chipBadge(no).text }}
+                  </span>
                 </span>
               </template>
-              <span v-if="!ev.fromFormNos?.length && !displayToFormNos(ev).length" class="fnt-no">{{ ev.formNo || '—' }}</span>
-            </div>
-            <div class="fnt-meta">
-              <span class="fnt-type">{{ eventLabel(ev.eventType) }}</span>
-              <span>{{ ev.createdAt || '—' }}</span>
-              <span>{{ ev.username || '—' }}</span>
-            </div>
-            <div v-if="ev.summary && ev.summary !== displaySummary(ev)" class="fnt-detail">{{ ev.summary }}</div>
-          </div>
-        </div>
-      </div>
+            </template>
+            <span v-else class="fnt-empty">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="80" align="center">
+          <template #default="{ row }">
+            <span class="fnt-type" :class="`is-${row.eventType}`">{{ row.opLabel }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="结果表单" min-width="240">
+          <template #default="{ row }">
+            <template v-if="row.toNos.length">
+              <template v-for="(no, i) in row.toNos" :key="`t-${row.key}-${i}`">
+                <span v-if="i > 0" class="fnt-plus">+</span>
+                <span class="fnt-chip">
+                  <span
+                    class="fnt-no"
+                    :class="{ 'is-current-no': no === currentFormNo, 'is-void': isVoidNo(no) }">
+                    {{ no }}
+                  </span>
+                  <span
+                    v-if="!isVoidNo(no) && chipBadge(no).text"
+                    class="fnt-badge"
+                    :class="`is-${chipBadge(no).kind}`"
+                    :title="chipBadge(no).title">
+                    {{ chipBadge(no).text }}
+                  </span>
+                </span>
+              </template>
+            </template>
+            <span v-else class="fnt-empty">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作时间" prop="createdAt" width="168" align="center">
+          <template #default="{ row }">
+            <span class="fnt-time">{{ row.createdAt || '—' }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
     </template>
   </div>
 </template>
@@ -61,8 +85,25 @@ const props = defineProps({
 })
 
 const events = computed(() => (Array.isArray(props.trace?.events) ? props.trace.events : []))
-const lineageSummary = computed(() => String(props.trace?.lineageSummary || '').trim())
 const currentFormNo = computed(() => String(props.currentFormNo || props.trace?.currentFormNo || '').trim())
+const formStatusByNo = computed(() => {
+  const raw = props.trace?.formStatusByNo
+  return raw && typeof raw === 'object' ? raw : {}
+})
+
+const tableRows = computed(() => events.value.map((ev, idx) => {
+  const fromNos = Array.isArray(ev?.fromFormNos) ? ev.fromFormNos.filter(Boolean) : []
+  const toNos = displayToFormNos(ev)
+  return {
+    key: ev.id || idx,
+    eventType: String(ev?.eventType || 'other'),
+    opLabel: eventLabel(ev?.eventType),
+    fromNos,
+    toNos,
+    createdAt: String(ev?.createdAt || '').trim(),
+    isCurrent: isCurrentEvent(ev)
+  }
+}))
 
 function eventLabel(t) {
   const map = { create: '创建', merge: '合单', split: '拆单' }
@@ -82,10 +123,6 @@ function displayToFormNos(ev) {
   return out.length ? out : to
 }
 
-function displaySummary(ev) {
-  return String(ev?.summary || '').trim()
-}
-
 function isCurrentEvent(ev) {
   const no = currentFormNo.value
   if (!no) return false
@@ -99,6 +136,41 @@ function isVoidNo(no) {
     if (ev.eventType !== 'merge') return false
     return (ev.fromFormNos || []).includes(no) && !(ev.toFormNos || []).includes(no)
   })
+}
+
+function chipBadge(no) {
+  if (isVoidNo(no)) return { text: '', kind: 'void', title: '' }
+  const status = String(formStatusByNo.value[no] || '').trim()
+  if (no === currentFormNo.value) {
+    return {
+      text: status ? `当前·${status}` : '当前',
+      kind: 'current',
+      title: status ? `当前单据，状态：${status}` : '当前单据'
+    }
+  }
+  if (status) {
+    return {
+      text: status,
+      kind: statusKind(status),
+      title: `仍在库，状态：${status}`
+    }
+  }
+  return {
+    text: '已删除',
+    kind: 'gone',
+    title: '库中已无此单（未走合单作废）'
+  }
+}
+
+function statusKind(status) {
+  if (status === '待办') return 'todo'
+  if (status === '已外发') return 'sent'
+  if (status === '结案') return 'done'
+  return 'alive'
+}
+
+function rowClassName({ row }) {
+  return row.isCurrent ? 'fnt-row-current' : ''
 }
 </script>
 
@@ -116,83 +188,32 @@ function isVoidNo(no) {
   border: 1px dashed #e6ddd0;
   border-radius: 8px;
 }
-.fnt-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  align-items: baseline;
-  margin-bottom: 10px;
-  padding: 8px 10px;
-  background: #fff8ee;
-  border: 1px solid #eadfce;
-  border-radius: 8px;
+.fnt-table {
+  width: 100%;
 }
-.fnt-summary-label {
-  font-size: 11px;
-  font-weight: 650;
-  color: #a67c52;
+.fnt-table :deep(.el-table__cell) {
+  vertical-align: middle;
 }
-.fnt-summary-val {
-  font-weight: 600;
-  color: #2c2820;
-  word-break: break-all;
+.fnt-table :deep(.fnt-row-current > td.el-table__cell) {
+  background: #fff7f0 !important;
 }
-.fnt-timeline {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  padding-left: 4px;
-}
-.fnt-item {
-  display: flex;
-  gap: 10px;
-  padding: 8px 0 8px 0;
-  position: relative;
-}
-.fnt-item:not(:last-child)::before {
-  content: '';
-  position: absolute;
-  left: 5px;
-  top: 22px;
-  bottom: -2px;
-  width: 2px;
-  background: #eadfce;
-}
-.fnt-dot {
-  flex: 0 0 12px;
-  width: 12px;
-  height: 12px;
-  margin-top: 4px;
-  border-radius: 50%;
-  background: #fff;
-  border: 2px solid #b8956a;
-  z-index: 1;
-}
-.fnt-item.is-merge .fnt-dot { border-color: #c9a87c; background: #faf4eb; }
-.fnt-item.is-split .fnt-dot { border-color: #8fad8a; background: #f3faf5; }
-.fnt-item.is-create .fnt-dot { border-color: #a67c52; }
-.fnt-item.is-current .fnt-body {
-  background: #fff7f0;
-  border-radius: 8px;
-  padding: 6px 8px;
-  margin: -6px -8px;
-}
-.fnt-body { flex: 1; min-width: 0; }
-.fnt-flow {
-  display: flex;
-  flex-wrap: wrap;
+.fnt-chip {
+  display: inline-flex;
   align-items: center;
-  gap: 4px 6px;
-  font-weight: 600;
-  color: #2c2820;
+  gap: 4px;
+  margin: 2px 0;
+  vertical-align: middle;
 }
 .fnt-no {
+  display: inline-block;
   padding: 2px 8px;
   border-radius: 6px;
   background: #fff;
   border: 1px solid #d4c4a8;
   font-family: ui-monospace, monospace;
   font-size: 12px;
+  font-weight: 600;
+  color: #2c2820;
 }
 .fnt-no.is-current-no {
   border-color: #b8956a;
@@ -204,30 +225,64 @@ function isVoidNo(no) {
   color: #9a9286;
   border-style: dashed;
 }
-.fnt-arrow {
-  color: #b8956a;
-  font-weight: 700;
+.fnt-badge {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 16px;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.fnt-badge.is-current {
+  color: #8b6914;
+  background: #fff3df;
+  border-color: #e2c48a;
+}
+.fnt-badge.is-todo {
+  color: #6a5a2e;
+  background: #f7f1e3;
+  border-color: #e0d4bc;
+}
+.fnt-badge.is-sent {
+  color: #2f6b8f;
+  background: #eef6fb;
+  border-color: #b7d3e6;
+}
+.fnt-badge.is-done {
+  color: #3d6b45;
+  background: #eef6ef;
+  border-color: #b7d4bc;
+}
+.fnt-badge.is-alive {
+  color: #5c564c;
+  background: #f4f1ea;
+  border-color: #ddd4c4;
+}
+.fnt-badge.is-gone {
+  color: #9a5b3c;
+  background: #fbf0e8;
+  border-color: #e6c4ae;
 }
 .fnt-plus {
   color: #9a9286;
   font-weight: 700;
-  padding: 0 1px;
+  padding: 0 4px;
 }
-.fnt-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  margin-top: 4px;
-  font-size: 11px;
+.fnt-empty {
   color: #9a9286;
 }
 .fnt-type {
+  font-weight: 650;
   color: #a67c52;
-  font-weight: 600;
 }
-.fnt-detail {
-  margin-top: 4px;
-  font-size: 11px;
+.fnt-type.is-merge { color: #a67c52; }
+.fnt-type.is-split { color: #5a8f5a; }
+.fnt-type.is-create { color: #8b6914; }
+.fnt-time {
   color: #6b6458;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 </style>

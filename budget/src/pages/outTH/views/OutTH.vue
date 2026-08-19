@@ -119,6 +119,10 @@
               <el-icon><Document /></el-icon>
               <span class="out-th-side-item-text">报关资料</span>
             </el-menu-item>
+            <el-menu-item v-if="canCreateMaterial || canManageOutTh" index="warehouseLocation">
+              <el-icon><OfficeBuilding /></el-icon>
+              <span class="out-th-side-item-text">仓位</span>
+            </el-menu-item>
             <el-menu-item index="pageAdmin" v-if="canGrantRoles">
               <el-icon><UserFilled /></el-icon>
               <span class="out-th-side-item-text">权限管控</span>
@@ -337,7 +341,7 @@
             拆单
           </el-button>
       </div>
-      <div v-if="currentSlicerFields.length || showFormNoFilter || showModelFilter" class="slicer-panel-right">
+      <div v-if="currentSlicerFields.length || showFormNoFilter || showWarehouseFilter || showModelFilter" class="slicer-panel-right">
         <span class="slicer-panel-label">筛选</span>
         <div class="slicer-panel-groups">
           <div v-if="showFormNoFilter" class="slicer-group slicer-group-formno">
@@ -356,6 +360,23 @@
               class="formno-filter-input"
               placeholder="模糊匹配表单号"
               @clear="formNoKeyword = ''" />
+          </div>
+          <div v-if="showWarehouseFilter" class="slicer-group slicer-group-formno">
+            <div class="slicer-header">
+              <span class="slicer-title">仓位</span>
+              <span
+                v-if="warehouseFilterKeyword.trim()"
+                class="slicer-clear-icon"
+                title="清除"
+                @click.stop="warehouseFilterKeyword = ''">✕</span>
+            </div>
+            <el-input
+              v-model="warehouseFilterKeyword"
+              clearable
+              size="small"
+              class="formno-filter-input"
+              placeholder="模糊匹配仓位"
+              @clear="warehouseFilterKeyword = ''" />
           </div>
           <div v-if="showModelFilter" class="slicer-group slicer-group-formno">
             <div class="slicer-header">
@@ -745,6 +766,7 @@
                   {{ normalizeUrgencyLevel(row.urgencyLevel) || '一般' }}
                 </span>
               </div>
+              <span v-else-if="col.prop === 'warehouseLocation'">{{ formatWarehouseLocationDisplay(row) || '—' }}</span>
               <span
                 v-else-if="isOutThDateColumn(col.prop)"
                 class="out-th-date-cell"
@@ -950,6 +972,29 @@
                       </template>
                     </el-dropdown>
                   </div>
+                  <div v-else-if="isFillWarehouseColumn(col.prop)" class="warehouse-cell" @click.stop>
+                    <el-dropdown trigger="click" @command="(cmd) => onFillWarehousePick(row, cmd)">
+                      <button
+                        type="button"
+                        class="warehouse-pick-btn"
+                        :class="{ 'is-empty': !String(row.warehouseLocation || '').trim() }"
+                        title="点击选择仓位">
+                        <span>{{ formatWarehouseLocationDisplay(row) || '请选择仓位' }}</span>
+                        <el-icon class="status-btn-caret"><ArrowDown /></el-icon>
+                      </button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item
+                            v-for="loc in enabledWarehouseLocations"
+                            :key="`${loc.factoryCode}-${loc.sapLocation}`"
+                            :command="loc.sapLocation"
+                            :disabled="String(row.warehouseLocation || '').trim() === String(loc.sapLocation || '').trim()">
+                            {{ formatWarehouseOptionLabel(loc) }}
+                          </el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                  </div>
                   <div
                     v-else-if="isFillReadonlyKeyProp(col.prop)"
                     class="cell-content is-readonly"
@@ -997,7 +1042,7 @@
                       @click.stop
                     />
                   </div>
-                  <div class="cell-content" v-else-if="isFillStatusColumn(col.prop) || isFillCustomsColumn(col.prop) || (fillEditingCell.rowIndex !== getFillActualRowIndex(rowIndex) || fillEditingCell.colIndex !== colIndex)">
+                  <div class="cell-content" v-else-if="isFillStatusColumn(col.prop) || isFillCustomsColumn(col.prop) || isFillWarehouseColumn(col.prop) || (fillEditingCell.rowIndex !== getFillActualRowIndex(rowIndex) || fillEditingCell.colIndex !== colIndex)">
                     <el-tag v-if="isFillStatusColumn(col.prop)" size="small" :type="statusTagType(row[col.prop])">
                       {{ row[col.prop] || '待办' }}
                     </el-tag>
@@ -1503,6 +1548,103 @@
       </template>
     </el-dialog>
 
+    <!-- 研发调拨仓：工厂 / 仓库名称 / SAP 库存地点 / 状态 -->
+    <el-dialog
+      v-model="warehouseLocationVisible"
+      title="仓位"
+      width="860px"
+      append-to-body
+      destroy-on-close
+      @open="loadWarehouseLocations">
+      <p class="page-admin-hint">维护研发调拨仓名称与 SAP 库存地点；工厂 + SAP 库存地点不可重复。请下载模板后 Excel 导入。</p>
+      <div v-if="canManageOutTh" class="blocked-batch-actions warehouse-import-actions">
+        <el-button @click="openWarehouseImportDialog">Excel导入</el-button>
+      </div>
+      <div class="config-list-toolbar">
+        <el-input
+          v-model="warehouseLocationKeyword"
+          clearable
+          size="small"
+          placeholder="模糊查询工厂 / 仓库名称 / SAP 库存地点"
+          class="config-list-search" />
+        <el-button
+          v-if="canManageOutTh"
+          type="danger"
+          plain
+          size="small"
+          :disabled="!warehouseLocationSelectedRows.length || warehouseLocationSaving"
+          :loading="warehouseLocationSaving"
+          @click="removeWarehouseLocationsBatch">
+          批量删除{{ warehouseLocationSelectedRows.length ? `（${warehouseLocationSelectedRows.length}）` : '' }}
+        </el-button>
+      </div>
+      <el-table
+        v-loading="warehouseLocationLoading"
+        :data="warehouseLocationFilteredRows"
+        border
+        size="small"
+        empty-text="暂无记录"
+        style="margin-top: 8px;"
+        max-height="420"
+        @selection-change="onWarehouseLocationSelectionChange">
+        <el-table-column v-if="canManageOutTh" type="selection" width="42" align="center" />
+        <el-table-column prop="factoryCode" label="工厂" width="88" align="center">
+          <template #default="{ row }">
+            <el-input
+              v-if="canManageOutTh && warehouseEditId === row.id"
+              v-model="warehouseEditForm.factoryCode"
+              size="small" />
+            <span v-else>{{ row.factoryCode || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="warehouseName" label="仓库名称" min-width="180">
+          <template #default="{ row }">
+            <el-input
+              v-if="canManageOutTh && warehouseEditId === row.id"
+              v-model="warehouseEditForm.warehouseName"
+              size="small" />
+            <span v-else>{{ row.warehouseName || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="sapLocation" label="SAP库存地点" width="120" align="center">
+          <template #default="{ row }">
+            <el-input
+              v-if="canManageOutTh && warehouseEditId === row.id"
+              v-model="warehouseEditForm.sapLocation"
+              size="small" />
+            <span v-else>{{ row.sapLocation || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="warehouseStatus" label="仓库状态" width="120" align="center">
+          <template #default="{ row }">
+            <el-select
+              v-if="canManageOutTh && warehouseEditId === row.id"
+              v-model="warehouseEditForm.warehouseStatus"
+              size="small"
+              style="width: 100%;">
+              <el-option v-for="opt in WAREHOUSE_STATUS_OPTIONS" :key="opt" :label="opt" :value="opt" />
+            </el-select>
+            <span v-else>{{ row.warehouseStatus || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="canManageOutTh" label="操作" width="140" align="center">
+          <template #default="{ row }">
+            <template v-if="warehouseEditId === row.id">
+              <el-button link type="primary" size="small" :disabled="warehouseLocationSaving" @click="saveWarehouseLocationEdit(row)">保存</el-button>
+              <el-button link size="small" @click="cancelWarehouseLocationEdit">取消</el-button>
+            </template>
+            <template v-else>
+              <el-button link type="primary" size="small" @click="startWarehouseLocationEdit(row)">编辑</el-button>
+              <el-button link type="danger" size="small" @click="removeWarehouseLocation(row)">删除</el-button>
+            </template>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button type="primary" @click="warehouseLocationVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 文件记录（仅管理员：查看 / 上传 / 下载源文件） -->
     <el-dialog
       v-model="fileRecordVisible"
@@ -1754,7 +1896,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, ArrowUp, CircleCheck, CircleClose, Clock, Delete, Document, Download, Filter, FolderOpened, InfoFilled, List, Loading, Plus, Promotion, Setting, UserFilled } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowUp, CircleCheck, CircleClose, Clock, Delete, Document, Download, Filter, FolderOpened, InfoFilled, List, Loading, OfficeBuilding, Plus, Promotion, Setting, UserFilled } from '@element-plus/icons-vue'
 import { FileVaultAuthShell, clearAuth, formatApiError, fetchAdminUsers } from '@fileVaultAuth'
 import FormDrawer from '../components/FormDrawer.vue'
 import FormNoTracePanel from '../components/FormNoTracePanel.vue'
@@ -1776,12 +1918,15 @@ import {
   createOutThDetail,
   createOutThFormFromDetails,
   createOutThTodo,
+  createOutThWarehouseLocationsBatch,
+  createOutThWarehouseLocation,
   deleteOutThBlockedModel,
   deleteOutThCustomsModel,
   deleteOutThDetail,
   deleteOutThForm,
   deleteOutThFile,
   deleteOutThTodo,
+  deleteOutThWarehouseLocation,
   downloadOutThFile,
   exportOutThData,
   exportOutThAll,
@@ -1798,6 +1943,7 @@ import {
   getOutThExtendedEntryHistory,
   listOutThBlockedModels,
   listOutThCustomsModels,
+  listOutThWarehouseLocations,
   listOutThFiles,
   listOutThPageAdmins,
   mergeOutThForms,
@@ -1812,6 +1958,7 @@ import {
   updateOutThDetail,
   updateOutThForm,
   updateOutThTodo,
+  updateOutThWarehouseLocation,
   uploadOutThFile
 } from '../api/poi'
 
@@ -1821,6 +1968,7 @@ const FORM_TABLE_COLUMNS = FORM_TABLE_COLUMN_DEFS
 const UNIFIED_COLUMNS = [
   { prop: 'status', label: '状态', width: 118, tip: '待办 / 已外发 / 结案（仅管理员可通过变更流程修改）' },
   { prop: 'urgencyLevel', label: '紧急程度', width: 120, tip: '高 / 中 / 一般；新增默认「一般」，非必填' },
+  { prop: 'warehouseLocation', label: '仓位', width: 148, required: true, tip: '必填；从仓位配置选择；导入可填 SAP 库存地点或仓库名称' },
   { prop: 'actualSuzhouDate', label: '出苏州日期', width: 140, tip: '必填；可键入、日历选择或从 Excel 粘贴；格式 YYYY/MM/DD', required: true },
   { prop: 'arriveThailandDate', label: '到泰国厂区日期', width: 140, tip: '可键入、日历选择或粘贴；格式 YYYY/MM/DD' },
   { prop: 'waybillNo', label: '运单号', width: 140, tip: '扩展录入重点字段；改为已外发前必填' },
@@ -1873,6 +2021,7 @@ const MATERIAL_IMPORT_COLUMNS = MATERIAL_FILL_COLUMNS.filter(col => col.prop !==
 const EXTENDED_ENTRY_COLUMNS = [
   { prop: 'formNo', label: '单号', width: 140, required: true },
   { prop: 'model', label: '料号', width: 140, required: true },
+  { prop: 'version', label: '版本', width: 110 },
   { prop: 'poSample', label: 'PO&样品', width: 140, required: true, tip: PO_SAMPLE_TIP },
   { prop: 'productGroup', label: '产品组', width: 124 },
   { prop: 'actualSuzhouDate', label: '出苏州日期', width: 160 },
@@ -1906,7 +2055,7 @@ const FORM_LINE_COLUMNS = (() => {
     if (!c) return null
     return {
       ...c,
-      required: ['project', 'projectNo', 'poSample', 'model'].includes(c.prop),
+      required: ['warehouseLocation', 'project', 'projectNo', 'poSample', 'model'].includes(c.prop),
       readonly: c.readonly || p === 'customsInfo'
     }
   }).filter(Boolean)
@@ -1922,6 +2071,7 @@ const IMPORT_COL_SAMPLES = {
   formNo: '260721001',
   model: '260-0001',
   urgencyLevel: '一般',
+  warehouseLocation: '9030',
   actualSuzhouDate: '2026/07/21',
   arriveThailandDate: '2026/07/25',
   waybillNo: 'SF123456',
@@ -2305,7 +2455,7 @@ function cloneFillRowsWithNormalizedDates(rows) {
 
 const OUT_TH_STATUS_OPTIONS = ['待办', '已外发', '结案']
 const OUT_TH_CUSTOMS_OPTIONS = ['有', '无']
-const OUT_TH_REQUIRED_PROPS = new Set(['actualSuzhouDate', 'project', 'projectNo', 'poSample', 'model'])
+const OUT_TH_REQUIRED_PROPS = new Set(['warehouseLocation', 'actualSuzhouDate', 'project', 'projectNo', 'poSample', 'model'])
 const EXTENDED_REQUIRED_PROPS = new Set(['formNo', 'model', 'poSample', 'waybillNo'])
 const OUT_TH_URGENCY_OPTIONS = ['高', '中', '一般']
 
@@ -2821,15 +2971,26 @@ function openExportDialog() {
   exportDialogVisible.value = true
 }
 
-async function onExportConfirm({ startMonth, endMonth, sheets }) {
+function parseExportFormNos(formNosText) {
+  return Array.from(new Set(
+    String(formNosText || '')
+      .split(/[\r\n,;；，]+/)
+      .map(v => String(v || '').trim())
+      .filter(Boolean)
+  ))
+}
+
+async function onExportConfirm({ startMonth, endMonth, sheets, formNosText }) {
   if (exportSaving.value) return
   exportSaving.value = true
   loading.value = true
   try {
-    await exportOutThAll({ startMonth, endMonth, sheets })
+    const formNos = parseExportFormNos(formNosText)
+    await exportOutThAll({ startMonth, endMonth, sheets, formNos })
     const labelMap = Object.fromEntries(EXPORT_SHEET_OPTIONS.map(o => [o.key, o.label]))
     const names = (sheets || []).map(k => labelMap[k] || k).filter(Boolean).join('、')
-    ElMessage.success(names ? `已导出：${names}` : '导出完成')
+    const scopeText = formNos.length ? `（筛选 ${formNos.length} 个单号）` : ''
+    ElMessage.success(names ? `已导出：${names}${scopeText}` : `导出完成${scopeText}`)
     exportDialogVisible.value = false
   } catch (error) {
     ElMessage.error(formatApiError(error, '导出失败'))
@@ -2880,6 +3041,34 @@ const customsModelFilteredRows = computed(() => {
 })
 /** 报关资料料号匹配集合（完整键 + 核心键），用于填写弹窗即时显示有/无 */
 const customsModelKeySet = ref(new Set())
+
+const WAREHOUSE_STATUS_OPTIONS = ['仓库启用', '仓库停用']
+const warehouseLocationVisible = ref(false)
+const warehouseLocationLoading = ref(false)
+const warehouseLocationSaving = ref(false)
+const warehouseLocationRows = ref([])
+const warehouseLocationKeyword = ref('')
+const warehouseLocationSelectedRows = ref([])
+const warehouseEditId = ref(null)
+const warehouseEditForm = reactive({
+  factoryCode: '',
+  warehouseName: '',
+  sapLocation: '',
+  warehouseStatus: '仓库启用'
+})
+const warehouseLocationFilteredRows = computed(() => {
+  const kw = String(warehouseLocationKeyword.value || '').trim().toLowerCase()
+  if (!kw) return warehouseLocationRows.value
+  return warehouseLocationRows.value.filter(row => {
+    const hay = [
+      row.factoryCode,
+      row.warehouseName,
+      row.sapLocation,
+      row.warehouseStatus
+    ].map(v => String(v ?? '').toLowerCase()).join(' ')
+    return hay.includes(kw)
+  })
+})
 const importDialogVisible = ref(false)
 const importDialogSaving = ref(false)
 const importDialogType = ref('')
@@ -3038,6 +3227,8 @@ const slicerSelections = reactive({})
 const slicerOptions = reactive({})
 const formNoKeyword = ref('')
 const modelKeyword = ref('')
+const warehouseFilterKeyword = ref('')
+const warehouseLocationOptions = ref([])
 
 function selectAllSlicer(key) {
   const options = slicerOptions[key] || []
@@ -3058,6 +3249,16 @@ const showFormNoFilter = computed(() =>
 /** 料号筛选项：物料列表 / 已完结物料 */
 const showModelFilter = computed(() =>
   activeTab.value === 'detail' || activeTab.value === 'detailClosed'
+)
+
+/** 仓位筛选项：物料列表 / 已完结物料（单号之后） */
+const showWarehouseFilter = computed(() =>
+  activeTab.value === 'detail' || activeTab.value === 'detailClosed'
+)
+
+const enabledWarehouseLocations = computed(() =>
+  (Array.isArray(warehouseLocationOptions.value) ? warehouseLocationOptions.value : [])
+    .filter(row => String(row?.warehouseStatus || '仓库启用').trim() === '仓库启用')
 )
 
 /** 已完结表单 / 已完结物料：只读浏览，无勾选与操作 */
@@ -3082,6 +3283,21 @@ function matchModelKeyword(row) {
   return String(row?.model ?? '').toLowerCase().includes(q)
 }
 
+function matchWarehouseFilterKeyword(row) {
+  const q = String(warehouseFilterKeyword.value || '').trim().toLowerCase()
+  if (!q) return true
+  const loc = findWarehouseByRow(row)
+  const parts = [
+    row?.warehouseLocation,
+    row?.warehouseType,
+    row?.factoryCode,
+    loc?.warehouseName,
+    loc?.sapLocation,
+    formatWarehouseLocationDisplay(row)
+  ].map(v => String(v ?? '').trim().toLowerCase()).filter(Boolean)
+  return parts.some(p => p.includes(q))
+}
+
 /** 物料行是否属于「已完结」：有表单且表单状态为结案 */
 function isDetailFormClosed(row) {
   if (!row) return false
@@ -3091,7 +3307,10 @@ function isDetailFormClosed(row) {
 }
 
 const filteredDetailRows = computed(() => {
-  let rows = applySlicerFilter(detailRows.value).filter(matchFormNoKeyword).filter(matchModelKeyword)
+  let rows = applySlicerFilter(detailRows.value)
+    .filter(matchFormNoKeyword)
+    .filter(matchWarehouseFilterKeyword)
+    .filter(matchModelKeyword)
   if (activeTab.value === 'detailClosed') {
     rows = rows.filter(row => isDetailFormClosed(row))
   } else if (activeTab.value === 'detail') {
@@ -3170,6 +3389,12 @@ const IMPORT_DIALOG_COLUMNS = {
   customs: [
     { key: 'model', label: '料号*', sample: '287-0134（东辉）', minWidth: 180 },
     { key: 'productName', label: '品名', sample: IMPORT_COL_SAMPLES.productName, minWidth: 180 }
+  ],
+  warehouse: [
+    { key: 'factoryCode', label: '工厂*', sample: '1000', minWidth: 88 },
+    { key: 'warehouseName', label: '仓库名称*', sample: 'RD原料仓', minWidth: 180 },
+    { key: 'sapLocation', label: 'SAP库存地点*', sample: '9030', minWidth: 120 },
+    { key: 'warehouseStatus', label: '仓库状态', sample: '仓库启用', minWidth: 120 }
   ]
 }
 const importDialogMeta = computed(() => {
@@ -3189,6 +3414,14 @@ const importDialogMeta = computed(() => {
       templateFileName: 'OutTH_报关资料_导入模板.xlsx'
     }
   }
+  if (importDialogType.value === 'warehouse') {
+    return {
+      title: '导入 - 仓位',
+      hint: '表头顺序：工厂、仓库名称、SAP库存地点、仓库状态。工厂默认 1000；状态填「仓库启用」或「仓库停用」，空则默认启用。选择 Excel 后将直接导入。',
+      columns: IMPORT_DIALOG_COLUMNS.warehouse,
+      templateFileName: 'OutTH_仓位_导入模板.xlsx'
+    }
+  }
   if (importDialogType.value === 'extended') {
     return {
       title: '导入 - 扩展录入',
@@ -3199,7 +3432,7 @@ const importDialogMeta = computed(() => {
   }
   return {
     title: '导入 - 新增物料',
-    hint: '表头与「新增物料」填写列一致（含顺序）；不含紧急程度（导入后默认「一般」，可在弹窗改）、产品组/箱数/接收人/外发/类型/季度、运单号/OA/MC（改扩展录入填）。日期规范为 YYYY/MM/DD。',
+    hint: '表头与「新增物料」填写列一致（含顺序）；仓位必填（SAP 或仓库名称）；不含紧急程度（导入后默认「一般」，可在弹窗改）、产品组/箱数/接收人/外发/类型/季度、运单号/OA/MC（改扩展录入填）。日期规范为 YYYY/MM/DD。',
     columns: toImportColumns(MATERIAL_IMPORT_COLUMNS),
     templateFileName: 'OutTH_新增物料_导入模板.xlsx'
   }
@@ -3392,7 +3625,8 @@ function setViewTab(tab) {
     formNoKeyword.value = ''
   }
   if (activeTab.value === tab) return
-  if ((tab === 'formClosed' || tab === 'detailClosed') && formCreateMode.value) {
+  // 离开物料列表（含跳出 OutTH 前切走）即退出建单状态
+  if (formCreateMode.value && tab !== 'detail') {
     cancelFormCreateMode()
   }
   activeTab.value = tab
@@ -3492,6 +3726,13 @@ function onSideNavSelect(index) {
   }
   if (index === 'customs') {
     openCustomsModelDialog()
+    nextTick(() => {
+      sideMenuEpoch.value += 1
+    })
+    return
+  }
+  if (index === 'warehouseLocation') {
+    openWarehouseLocationDialog()
     nextTick(() => {
       sideMenuEpoch.value += 1
     })
@@ -4042,6 +4283,7 @@ async function openAddFormDialog() {
 
 function cancelFormCreateMode() {
   formCreateMode.value = false
+  selectedDetailRows.value = []
   if (slicerSelections.formBound) slicerSelections.formBound = new Set()
 }
 
@@ -4124,6 +4366,7 @@ async function openFormEditor(row, mode = 'edit') {
   loading.value = true
   try {
     await refreshCustomsModelKeySet()
+    await refreshWarehouseLocationOptions()
     const res = await getOutThForm(row.id)
     const data = res?.data || {}
     const lines = Array.isArray(data.lines) ? data.lines : []
@@ -4658,6 +4901,7 @@ async function queryData() {
     loadAvailableMonths()
     loadStatusBoardStats()
     refreshCustomsModelKeySet()
+    refreshWarehouseLocationOptions()
   } catch (error) {
     if (error?.response?.status === 401 || (error?.message && error.message.includes('登录'))) {
       clearAuth()
@@ -4707,8 +4951,10 @@ function saveFillHistory() {
 
 function restoreFillSnapshot(snapshot) {
   fillRows.value = JSON.parse(JSON.stringify(snapshot))
-  if (!fillRows.value.length) fillRows.value.push(createEmptyFillRow())
-  const maxRow = fillRows.value.length - 1
+  if (!fillRows.value.length && fillDialogMode.value !== 'extended') {
+    fillRows.value.push(createEmptyFillRow())
+  }
+  const maxRow = Math.max(0, fillRows.value.length - 1)
   const maxCol = Math.max(0, fillColumns.value.length - 1)
   const rowIndex = Math.min(Math.max(0, fillSelectedCell.value.rowIndex), maxRow)
   const colIndex = Math.min(Math.max(0, fillSelectedCell.value.colIndex), maxCol)
@@ -4742,6 +4988,7 @@ async function openAddRowDialog() {
     return
   }
   await refreshCustomsModelKeySet()
+  await refreshWarehouseLocationOptions()
   fillIsSingleRowEdit.value = false
   fillIsSingleRowCreate.value = true
   fillDialogMode.value = 'create'
@@ -4763,7 +5010,8 @@ function openExtendedEntryDialog() {
     ElMessage.error('仅物料管理员或超级管理员可扩展录入')
     return
   }
-  openExtendedEntryWithRows([createEmptyFillRow()])
+  // 扩展录入不预置空行，用「选择单号」载入
+  openExtendedEntryWithRows([])
 }
 
 const extendedEntryHistoryVisible = ref(false)
@@ -4948,17 +5196,22 @@ function extendedFillRowKey(row) {
   ].join('||')
 }
 
-/** 把选中单号的明细写入当前扩展录入表 */
+function isBlankExtendedFillRow(row) {
+  if (!row) return true
+  return !hasExtendedRowIdentity(row)
+}
+
+function stripBlankExtendedFillRows(rows) {
+  return (Array.isArray(rows) ? rows : []).filter(r => !isBlankExtendedFillRow(r))
+}
+
+/** 把选中单号的明细写入当前扩展录入表（不保留空行） */
 function applyExtendedPickRows(rows) {
-  const list = Array.isArray(rows) ? rows : []
+  const list = stripBlankExtendedFillRows(rows)
   if (!list.length) return 0
   saveFillHistory()
-  const existing = Array.isArray(fillRows.value) ? fillRows.value : []
-  const isBlankTable = !existing.length || existing.every(r => {
-    const k = extendedFillRowKey(r)
-    return k === '||||' || k === '||'
-  })
-  if (isBlankTable) {
+  const existing = stripBlankExtendedFillRows(fillRows.value)
+  if (!existing.length) {
     fillRows.value = cloneFillRowsWithNormalizedDates(list)
     saveFillHistory()
     fillPageNum.value = 1
@@ -4966,12 +5219,19 @@ function applyExtendedPickRows(rows) {
     fillSelectionAnchor.value = { rowIndex: 0, colIndex: 0 }
     return list.length
   }
-  const have = new Set(existing.map(extendedFillRowKey).filter(k => k && k !== '||||' && k !== '||'))
+  const have = new Set(existing.map(extendedFillRowKey).filter(Boolean))
   const toAdd = list.filter(r => {
     const k = extendedFillRowKey(r)
-    return k && k !== '||||' && k !== '||' && !have.has(k)
+    return k && !have.has(k)
   })
-  if (!toAdd.length) return 0
+  if (!toAdd.length) {
+    // 即便没有新增，也清掉表里残留空行
+    if (existing.length !== (fillRows.value || []).length) {
+      fillRows.value = cloneFillRowsWithNormalizedDates(existing)
+      saveFillHistory()
+    }
+    return 0
+  }
   fillRows.value = [...existing, ...cloneFillRowsWithNormalizedDates(toAdd)]
   saveFillHistory()
   return toAdd.length
@@ -5075,8 +5335,8 @@ function openExtendedEntryWithRows(rows) {
   fillIsSingleRowEdit.value = false
   fillIsSingleRowCreate.value = false
   fillDialogMode.value = 'extended'
-  const source = Array.isArray(rows) ? rows.filter(hasExtendedRowIdentity) : []
-  const list = source.length ? source : [createEmptyFillRow()]
+  // 扩展录入只保留有单号+料号的行，不塞空行
+  const list = stripBlankExtendedFillRows(rows)
   initFillEditor(list)
   fillPageNum.value = 1
   fillPageSize.value = 100
@@ -5221,6 +5481,11 @@ function openCustomsImportDialog() {
   importDialogVisible.value = true
 }
 
+function openWarehouseImportDialog() {
+  importDialogType.value = 'warehouse'
+  importDialogVisible.value = true
+}
+
 async function onImportDialogConfirm(rows) {
   if (importDialogSaving.value) return
   const list = Array.isArray(rows) ? rows : []
@@ -5232,6 +5497,7 @@ async function onImportDialogConfirm(rows) {
   try {
     if (importDialogType.value === 'material') {
       await refreshCustomsModelKeySet()
+      await refreshWarehouseLocationOptions()
       fillIsSingleRowEdit.value = false
       fillIsSingleRowCreate.value = true
       fillDialogMode.value = 'create'
@@ -5249,6 +5515,19 @@ async function onImportDialogConfirm(rows) {
         syncFillRowCustomsInfo(next)
         return next
       })
+      const importErrors = []
+      normalized.forEach((row, idx) => {
+        if (isFillRowEmpty(row)) return
+        const whErr = validateWarehouseOnFillRow(row, idx)
+        if (whErr) importErrors.push(whErr)
+      })
+      if (importErrors.length) {
+        ElMessage.error(importErrors[0])
+        if (importErrors.length > 1) {
+          ElMessage.error(`另有 ${importErrors.length - 1} 行仓位校验未通过`)
+        }
+        return
+      }
       initFillEditor(normalized)
       fillDialogVisible.value = true
       importDialogVisible.value = false
@@ -5260,16 +5539,21 @@ async function onImportDialogConfirm(rows) {
       fillIsSingleRowCreate.value = false
       fillDialogMode.value = 'extended'
       fillFormEditMeta.value = null
-      initFillEditor(list.map(row => {
+      const normalized = stripBlankExtendedFillRows(list.map(row => {
         const next = createEmptyFillRow()
         EXTENDED_ENTRY_COLUMNS.forEach(col => {
           if (row[col.prop] != null) next[col.prop] = row[col.prop]
         })
         return next
       }))
+      if (!normalized.length) {
+        ElMessage.error('导入数据缺少有效「单号+料号」行')
+        return
+      }
+      initFillEditor(normalized)
       fillDialogVisible.value = true
       importDialogVisible.value = false
-      ElMessage.success(`已载入 ${list.length} 行，请确认后保存`)
+      ElMessage.success(`已载入 ${normalized.length} 行，请确认后保存`)
       return
     }
     if (importDialogType.value === 'blocked') {
@@ -5297,11 +5581,60 @@ async function onImportDialogConfirm(rows) {
       importDialogVisible.value = false
       await loadCustomsModels()
       await queryData()
+      return
+    }
+    if (importDialogType.value === 'warehouse') {
+      const rows = list
+        .map(row => ({
+          factoryCode: String(row.factoryCode || '1000').trim(),
+          warehouseName: String(row.warehouseName || '').trim(),
+          sapLocation: String(row.sapLocation || '').trim(),
+          warehouseStatus: String(row.warehouseStatus || '仓库启用').trim()
+        }))
+        .filter(row => row.warehouseName && row.sapLocation)
+      if (!rows.length) {
+        ElMessage.error('请至少填写一行：仓库名称 + SAP 库存地点')
+        return
+      }
+      const res = await importWarehouseLocationsRows(rows)
+      const created = res?.data?.createdCount ?? 0
+      const skipped = res?.data?.skippedCount ?? 0
+      ElMessage.success(res?.message || `导入完成：新增 ${created} 条${skipped ? `，跳过 ${skipped} 条` : ''}`)
+      importDialogVisible.value = false
+      await loadWarehouseLocations()
+      await refreshWarehouseLocationOptions()
+      return
     }
   } catch (error) {
     ElMessage.error(formatApiError(error, '导入失败'))
   } finally {
     importDialogSaving.value = false
+  }
+}
+
+async function importWarehouseLocationsRows(rows) {
+  try {
+    return await createOutThWarehouseLocationsBatch(rows)
+  } catch (error) {
+    const status = error?.response?.status
+    if (status !== 404 && status !== 405) throw error
+    let created = 0
+    let skipped = 0
+    for (const row of rows) {
+      try {
+        await createOutThWarehouseLocation(row)
+        created++
+      } catch {
+        skipped++
+      }
+    }
+    if (created === 0 && skipped > 0) {
+      throw error
+    }
+    return {
+      message: `导入完成：新增 ${created} 条${skipped ? `，跳过 ${skipped} 条` : ''}`,
+      data: { createdCount: created, skippedCount: skipped }
+    }
   }
 }
 
@@ -5320,6 +5653,7 @@ async function openModifyRow(row, tab) {
     return
   }
   await refreshCustomsModelKeySet()
+  await refreshWarehouseLocationOptions()
   fillIsSingleRowEdit.value = true
   fillIsSingleRowCreate.value = false
   fillDialogMode.value = 'edit'
@@ -5344,6 +5678,13 @@ function rowToUpdatePayload(row, tab) {
     o[c.prop] = row[c.prop] ?? ''
   })
   if (!String(o.urgencyLevel || '').trim()) o.urgencyLevel = '一般'
+  const resolved = resolveWarehouseLocationInput(o.warehouseLocation)
+  if (resolved) {
+    o.factoryCode = resolved.factoryCode
+    o.warehouseLocation = resolved.warehouseLocation
+  } else if (String(row.factoryCode || '').trim()) {
+    o.factoryCode = String(row.factoryCode).trim()
+  }
   return o
 }
 
@@ -5449,6 +5790,10 @@ function isFillCustomsColumn(prop) {
 
 function isFillUrgencyColumn(prop) {
   return prop === 'urgencyLevel'
+}
+
+function isFillWarehouseColumn(prop) {
+  return prop === 'warehouseLocation'
 }
 
 /** 扩展录入：单号、料号仅作定位键，不可改 */
@@ -5591,6 +5936,19 @@ function onFillUrgencyPick(row, level) {
   if (next === cur) return
   saveFillHistory()
   row.urgencyLevel = next
+  fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
+}
+
+function onFillWarehousePick(row, sapLocation) {
+  if (!row) return
+  const loc = enabledWarehouseLocations.value.find(item => String(item?.sapLocation || '').trim() === String(sapLocation || '').trim())
+  if (!loc) return
+  const nextSap = String(loc.sapLocation || '').trim()
+  const curSap = String(row.warehouseLocation || '').trim()
+  if (nextSap === curSap) return
+  saveFillHistory()
+  row.factoryCode = String(loc.factoryCode || '1000').trim()
+  row.warehouseLocation = nextSap
   fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
 }
 
@@ -6386,6 +6744,139 @@ async function refreshCustomsModelKeySet() {
   }
 }
 
+async function refreshWarehouseLocationOptions() {
+  try {
+    const res = await listOutThWarehouseLocations()
+    warehouseLocationOptions.value = Array.isArray(res?.data) ? res.data : []
+  } catch {
+    warehouseLocationOptions.value = []
+  }
+}
+
+function formatWarehouseOptionLabel(loc) {
+  const name = String(loc?.warehouseName || '').trim()
+  const sap = String(loc?.sapLocation || '').trim()
+  const factory = String(loc?.factoryCode || '1000').trim()
+  if (name && sap) return `${name} (${sap}) · ${factory}`
+  return name || sap || '—'
+}
+
+function findWarehouseByRow(row) {
+  const factory = String(row?.factoryCode || '1000').trim()
+  const sap = String(row?.warehouseLocation ?? row?.warehouseType ?? '').trim()
+  if (!sap) return null
+  const enabled = enabledWarehouseLocations.value
+  let hit = enabled.find(loc =>
+    String(loc?.factoryCode || '1000').trim() === factory
+    && String(loc?.sapLocation || '').trim() === sap
+  )
+  if (hit) return hit
+  const matches = enabled.filter(loc => String(loc?.sapLocation || '').trim() === sap)
+  return matches.length === 1 ? matches[0] : null
+}
+
+function formatWarehouseLocationDisplay(row) {
+  const loc = findWarehouseByRow(row)
+  if (loc) return formatWarehouseOptionLabel(loc)
+  const sap = String(row?.warehouseLocation ?? row?.warehouseType ?? '').trim()
+  return sap
+}
+
+function resolveWarehouseLocationInput(text) {
+  const raw = String(text ?? '').trim()
+  if (!raw) return null
+  const enabled = enabledWarehouseLocations.value
+  if (!enabled.length) return null
+
+  const exactSap = enabled.find(loc => String(loc?.sapLocation || '').trim() === raw)
+  if (exactSap) {
+    return {
+      factoryCode: String(exactSap.factoryCode || '1000').trim(),
+      warehouseLocation: String(exactSap.sapLocation || '').trim()
+    }
+  }
+
+  const exactName = enabled.filter(loc => String(loc?.warehouseName || '').trim() === raw)
+  if (exactName.length === 1) {
+    return {
+      factoryCode: String(exactName[0].factoryCode || '1000').trim(),
+      warehouseLocation: String(exactName[0].sapLocation || '').trim()
+    }
+  }
+
+  const parenMatch = raw.match(/^(.+?)\s*[（(]\s*([^）)]+)\s*[）)]\s*$/)
+  if (parenMatch) {
+    const namePart = String(parenMatch[1] || '').trim()
+    const sapPart = String(parenMatch[2] || '').trim()
+    const byBoth = enabled.find(loc =>
+      String(loc?.warehouseName || '').trim() === namePart
+      && String(loc?.sapLocation || '').trim() === sapPart
+    )
+    if (byBoth) {
+      return {
+        factoryCode: String(byBoth.factoryCode || '1000').trim(),
+        warehouseLocation: String(byBoth.sapLocation || '').trim()
+      }
+    }
+    const bySapOnly = enabled.filter(loc => String(loc?.sapLocation || '').trim() === sapPart)
+    if (bySapOnly.length === 1) {
+      return {
+        factoryCode: String(bySapOnly[0].factoryCode || '1000').trim(),
+        warehouseLocation: String(bySapOnly[0].sapLocation || '').trim()
+      }
+    }
+  }
+
+  const splitMatch = raw.match(/^([^/／|]+)[/／|](.+)$/)
+  if (splitMatch) {
+    const factoryPart = String(splitMatch[1] || '').trim()
+    const sapPart = String(splitMatch[2] || '').trim()
+    const byFactorySap = enabled.find(loc =>
+      String(loc?.factoryCode || '1000').trim() === factoryPart
+      && String(loc?.sapLocation || '').trim() === sapPart
+    )
+    if (byFactorySap) {
+      return {
+        factoryCode: factoryPart,
+        warehouseLocation: sapPart
+      }
+    }
+  }
+
+  const lower = raw.toLowerCase()
+  const fuzzy = enabled.filter(loc => {
+    const name = String(loc?.warehouseName || '').trim().toLowerCase()
+    const sap = String(loc?.sapLocation || '').trim().toLowerCase()
+    const factory = String(loc?.factoryCode || '1000').trim().toLowerCase()
+    return (name && name.includes(lower)) || (sap && sap.includes(lower)) || (factory && factory.includes(lower))
+  })
+  if (fuzzy.length === 1) {
+    return {
+      factoryCode: String(fuzzy[0].factoryCode || '1000').trim(),
+      warehouseLocation: String(fuzzy[0].sapLocation || '').trim()
+    }
+  }
+  return null
+}
+
+function applyWarehouseToFillRow(row, text) {
+  const resolved = resolveWarehouseLocationInput(text)
+  if (!resolved) return false
+  row.factoryCode = resolved.factoryCode
+  row.warehouseLocation = resolved.warehouseLocation
+  return true
+}
+
+function validateWarehouseOnFillRow(row, rowIndex) {
+  const raw = String(row?.warehouseLocation ?? '').trim()
+  if (!raw) return `第 ${rowIndex + 1} 行请填写必填项「仓位」`
+  const resolved = resolveWarehouseLocationInput(raw)
+  if (!resolved) return `第 ${rowIndex + 1} 行仓位无效或未启用：${raw}`
+  row.factoryCode = resolved.factoryCode
+  row.warehouseLocation = resolved.warehouseLocation
+  return ''
+}
+
 function normalizeCustomsModelKey(model) {
   return String(model || '').trim().toUpperCase().replace(/　/g, ' ').replace(/\s+/g, ' ')
 }
@@ -6596,6 +7087,127 @@ async function removeCustomsModelsBatch() {
   }
 }
 
+function openWarehouseLocationDialog() {
+  warehouseLocationVisible.value = true
+}
+
+function cancelWarehouseLocationEdit() {
+  warehouseEditId.value = null
+  warehouseEditForm.factoryCode = ''
+  warehouseEditForm.warehouseName = ''
+  warehouseEditForm.sapLocation = ''
+  warehouseEditForm.warehouseStatus = '仓库启用'
+}
+
+async function loadWarehouseLocations() {
+  warehouseLocationLoading.value = true
+  warehouseLocationKeyword.value = ''
+  warehouseLocationSelectedRows.value = []
+  cancelWarehouseLocationEdit()
+  try {
+    const res = await listOutThWarehouseLocations()
+    warehouseLocationRows.value = Array.isArray(res?.data) ? res.data : []
+    warehouseLocationOptions.value = warehouseLocationRows.value
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '加载仓位失败'))
+    warehouseLocationRows.value = []
+  } finally {
+    warehouseLocationLoading.value = false
+  }
+}
+
+function startWarehouseLocationEdit(row) {
+  warehouseEditId.value = row.id
+  warehouseEditForm.factoryCode = String(row.factoryCode || '')
+  warehouseEditForm.warehouseName = String(row.warehouseName || '')
+  warehouseEditForm.sapLocation = String(row.sapLocation || '')
+  warehouseEditForm.warehouseStatus = String(row.warehouseStatus || '仓库启用')
+}
+
+async function saveWarehouseLocationEdit(row) {
+  if (!canManageOutTh.value || warehouseLocationSaving.value) return
+  const factoryCode = String(warehouseEditForm.factoryCode || '').trim()
+  const warehouseName = String(warehouseEditForm.warehouseName || '').trim()
+  const sapLocation = String(warehouseEditForm.sapLocation || '').trim()
+  const warehouseStatus = String(warehouseEditForm.warehouseStatus || '仓库启用').trim()
+  if (!factoryCode || !warehouseName || !sapLocation) {
+    ElMessage.error('请填写工厂、仓库名称、SAP 库存地点')
+    return
+  }
+  warehouseLocationSaving.value = true
+  try {
+    await updateOutThWarehouseLocation(row.id, { factoryCode, warehouseName, sapLocation, warehouseStatus })
+    ElMessage.success('已保存')
+    cancelWarehouseLocationEdit()
+    await loadWarehouseLocations()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '保存失败'))
+  } finally {
+    warehouseLocationSaving.value = false
+  }
+}
+
+async function removeWarehouseLocation(row) {
+  if (!canManageOutTh.value) return
+  const label = `${row.factoryCode || ''} / ${row.warehouseName || ''} / ${row.sapLocation || ''}`
+  try {
+    await ElMessageBox.confirm(`确定删除仓位「${label}」？`, '删除确认', {
+      type: 'error',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  try {
+    await deleteOutThWarehouseLocation(row.id)
+    ElMessage.success('已删除')
+    await loadWarehouseLocations()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '删除失败'))
+  }
+}
+
+function onWarehouseLocationSelectionChange(rows) {
+  warehouseLocationSelectedRows.value = Array.isArray(rows) ? rows : []
+}
+
+async function removeWarehouseLocationsBatch() {
+  if (!canManageOutTh.value || warehouseLocationSaving.value) return
+  const rows = warehouseLocationSelectedRows.value.filter(r => r?.id)
+  if (!rows.length) {
+    ElMessage.error('请先勾选要删除的记录')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(`确定删除已选 ${rows.length} 条仓位？`, '批量删除', {
+      type: 'error',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  warehouseLocationSaving.value = true
+  try {
+    const results = await Promise.allSettled(rows.map(r => deleteOutThWarehouseLocation(r.id)))
+    const ok = results.filter(r => r.status === 'fulfilled').length
+    const fail = results.length - ok
+    if (ok === 0) {
+      ElMessage.error('批量删除失败')
+    } else if (fail > 0) {
+      ElMessage.error(`已删除 ${ok} 条，失败 ${fail} 条`)
+    } else {
+      ElMessage.success(`已删除 ${ok} 条`)
+    }
+    await loadWarehouseLocations()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '批量删除失败'))
+  } finally {
+    warehouseLocationSaving.value = false
+  }
+}
+
 function openFileRecordDialog() {
   if (!canManageOutTh.value) {
     ElMessage.error('仅管理员可查看文件记录')
@@ -6709,6 +7321,10 @@ function validateFillRequiredFields(rows) {
         errors.push(`第 ${idx + 1} 行${poSampleErrorMessage(po)}`)
       }
     }
+    if (fillDialogMode.value !== 'extended' && !isFillRowEmpty(row)) {
+      const whErr = validateWarehouseOnFillRow(row, idx)
+      if (whErr) errors.push(whErr)
+    }
   })
   return errors
 }
@@ -6727,7 +7343,10 @@ function insertFillRowAbove(index) {
 function removeFillRow(index) {
   saveFillHistory()
   fillRows.value.splice(index, 1)
-  if (fillRows.value.length === 0) fillRows.value.push(createEmptyFillRow())
+  // 扩展录入删光后保持空表；其它模式保留一行空行便于继续填
+  if (fillRows.value.length === 0 && fillDialogMode.value !== 'extended') {
+    fillRows.value.push(createEmptyFillRow())
+  }
   if (fillSelectedCell.value.rowIndex >= fillRows.value.length) {
     const rowIndex = Math.max(0, fillRows.value.length - 1)
     setFillSelection(rowIndex, fillSelectedCell.value.colIndex || 0)
@@ -6823,6 +7442,12 @@ function startFillEdit(rowIndex, colIndex, prop, saveHistory = true) {
     return
   }
   if (isFillUrgencyColumn(prop)) {
+    setFillSelection(rowIndex, colIndex)
+    fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
+    fillEditStartValue = null
+    return
+  }
+  if (isFillWarehouseColumn(prop)) {
     setFillSelection(rowIndex, colIndex)
     fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
     fillEditStartValue = null
@@ -7041,6 +7666,8 @@ function applyPasteToFillRows(pasteRows, startRow, startCol) {
         else if (raw.includes('中')) u = '中'
         else if (raw.includes('一般') || raw.includes('普通') || raw.includes('低')) u = '一般'
         target[prop] = u
+      } else if (isFillWarehouseColumn(prop)) {
+        applyWarehouseToFillRow(target, raw)
       } else {
         target[prop] = raw
       }
@@ -7078,7 +7705,10 @@ function clearFillSelectionValues() {
       if (!prop) continue
       if (isFillReadonlyKeyProp(prop) || isFillStatusColumn(prop) || isFillCustomsColumn(prop)) continue
       if (isFillUrgencyColumn(prop)) row[prop] = '一般'
-      else row[prop] = ''
+      else if (isFillWarehouseColumn(prop)) {
+        row[prop] = ''
+        row.factoryCode = ''
+      } else row[prop] = ''
       touchFillCell(row, prop)
     }
     syncFillRowCustomsInfo(row)
@@ -7459,6 +8089,8 @@ onUnmounted(() => {
   outThTableWrapObserver?.disconnect()
   outThTableWrapObserver = null
   observedTableWraps.clear()
+  // 离开台账页时退出建单，避免下次进来仍卡在「正在建单」
+  if (formCreateMode.value) cancelFormCreateMode()
 })
 </script>
 
@@ -8431,6 +9063,37 @@ button.guide-jump:hover {
   color: #047857;
 }
 
+.warehouse-cell {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+}
+
+.warehouse-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid #dcdfe6;
+  border-radius: 6px;
+  background: #fff;
+  color: #303133;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.warehouse-pick-btn.is-empty {
+  color: #909399;
+  border-style: dashed;
+}
+
+.warehouse-pick-btn:hover {
+  border-color: #409eff;
+  color: #409eff;
+}
+
 .in-todo-mark {
   display: inline-flex;
   align-items: center;
@@ -8505,6 +9168,10 @@ button.guide-jump:hover {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.warehouse-import-actions {
+  margin-bottom: 8px;
 }
 
 .blocked-batch-actions {
@@ -10313,10 +10980,11 @@ button.guide-jump:hover {
   background: #fffdf8;
 }
 .form-no-link {
-  color: #b8956a;
+  color: #1677ff;
   cursor: pointer;
-  font-weight: 600;
-  text-decoration: none;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
   letter-spacing: -0.01em;
   margin: 0;
   padding: 0;
@@ -10326,12 +10994,18 @@ button.guide-jump:hover {
   text-align: left;
 }
 .form-no-link:hover {
-  color: #a67c52;
+  color: #4096ff;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 .form-no-link:disabled {
   cursor: default;
+}
+.form-no-link.is-empty {
+  color: #9a9286;
+  cursor: default;
+  font-weight: 400;
+  text-decoration: none;
 }
 .form-customs-flag {
   display: inline-flex;
@@ -10360,12 +11034,6 @@ button.guide-jump:hover {
   color: #6b6458;
   background: rgba(0, 0, 0, 0.04);
   border-color: rgba(0, 0, 0, 0.06);
-}
-.form-no-link.is-empty {
-  color: #9a9286;
-  cursor: default;
-  font-weight: 400;
-  text-decoration: none;
 }
 .form-bound-flag {
   display: inline-flex;

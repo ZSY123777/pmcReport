@@ -86,8 +86,9 @@ class BottleneckFormulaBatchVerifyTest {
             assertFalse(lF.contains("INDEX(d,,"), "L列无INDEX矩形 seed=" + seed);
 
             String rF = BottleneckExcelUtils.cellFormulaText(out, r0, cols.qty() - 1);
-            assertTrue(rF.contains("XLOOKUP") || rF.contains("BOM"),
-                    "R列直连BOM seed=" + seed);
+            assertTrue(rF.contains("MATCH(") && rF.contains("INDEX(") && rF.contains("+"),
+                    "R列应按料号定位后十列相加 seed=" + seed);
+            assertFalse(rF.contains("SUMPRODUCT"), "R列无SUMPRODUCT seed=" + seed);
 
             String nF = BottleneckExcelUtils.cellFormulaText(out, r0, cols.overIssue() - 1);
             assertTrue(nF.contains("XLOOKUP") || nF.contains("物料主数据"),

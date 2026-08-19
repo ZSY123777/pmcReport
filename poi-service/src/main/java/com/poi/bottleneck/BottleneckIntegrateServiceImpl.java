@@ -68,7 +68,8 @@ public class BottleneckIntegrateServiceImpl implements BottleneckIntegrateServic
         int valueDeleted = excelFileMapper.deleteByCategory(FILE_CATEGORY_VALUE);
         boolean logsCleared = BottleneckIntegrateFileLog.clearHistoryFiles();
 
-        log.info("瓶颈集成历史已清空 formula={} value={} logs={}", formulaDeleted, valueDeleted, logsCleared);
+        log.info("瓶颈集成历史已清空 formula={} value={} logs={}",
+                formulaDeleted, valueDeleted, logsCleared);
 
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("deleted_formula", formulaDeleted);

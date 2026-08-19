@@ -79,7 +79,7 @@ public final class BottleneckWeekColMap {
     }
 
     private static int resolveHdrCol(Map<String, Integer> hdrToCol, String hdr) {
-        if (hdr == null || hdr.isEmpty()) {
+        if (hdr == null || hdr.isEmpty() || hdrToCol == null || hdrToCol.isEmpty()) {
             return 0;
         }
         Integer c = hdrToCol.get(hdr);
@@ -88,6 +88,12 @@ public final class BottleneckWeekColMap {
         }
         for (Map.Entry<String, Integer> e : hdrToCol.entrySet()) {
             if (hdr.equalsIgnoreCase(e.getKey())) {
+                return e.getValue();
+            }
+        }
+        // 模糊：3/3-3/9 ↔ 2025/03/03~2025/03/09 等
+        for (Map.Entry<String, Integer> e : hdrToCol.entrySet()) {
+            if (BottleneckPlanWeekHdr.weekHeadersMatch(hdr, e.getKey())) {
                 return e.getValue();
             }
         }

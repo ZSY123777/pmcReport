@@ -13,6 +13,7 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.VerticalAlignment;
 import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.DefaultIndexedColorMap;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFColor;
@@ -103,6 +104,16 @@ public final class BottleneckBundledTemplateFactory {
         }
         paintWeekCols(sh, BottleneckConstants.ROW_DATA_START, blockEnd, styles.week);
         paintStockNumCols(sh, BottleneckConstants.ROW_DATA_START, blockEnd, styles.stockNum);
+        mergeBlockIdentityCols(sh, BottleneckConstants.ROW_DATA_START, blockEnd);
+    }
+
+    private static void mergeBlockIdentityCols(Sheet sh, int row1, int row2) {
+        int r1 = BottleneckExcelUtils.layoutRow(row1) - 1;
+        int r2 = BottleneckExcelUtils.layoutRow(row2) - 1;
+        int buy = BottleneckExcelUtils.layoutCol(BottleneckConstants.COL_BUY) - 1;
+        int pn = BottleneckExcelUtils.layoutCol(BottleneckConstants.COL_PN) - 1;
+        sh.addMergedRegion(new CellRangeAddress(r1, r2, buy, buy));
+        sh.addMergedRegion(new CellRangeAddress(r1, r2, pn, pn));
     }
 
     private static void paintStockNumCols(Sheet sh, int row1, int row2, CellStyle stockNum) {

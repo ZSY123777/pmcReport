@@ -1,6 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import org.apache.poi.ss.usermodel.Sheet;
 
 /**
@@ -36,7 +37,7 @@ public final class ModelProdSalesYieldCycleLinker {
         if (row0 == null) {
             return null;
         }
-        return layout.quotedSheetName() + "!$" + weekCol + "$" + (row0 + 1);
+        return ModelProdSalesExcelUtils.sheetCellRef(layout.quotedSheetName(), weekCol, row0 + 1);
     }
 
     public static String avgCellRef(ModelProdSalesYieldCycleLayout layout,
@@ -53,7 +54,7 @@ public final class ModelProdSalesYieldCycleLinker {
         if (row0 == null) {
             return null;
         }
-        return layout.quotedSheetName() + "!$" + avgCol + "$" + (row0 + 1);
+        return ModelProdSalesExcelUtils.sheetCellRef(layout.quotedSheetName(), avgCol, row0 + 1);
     }
 
     public static double weekValue(ModelProdSalesYieldCycleLayout layout, String weekLabel,
@@ -107,7 +108,8 @@ public final class ModelProdSalesYieldCycleLinker {
                 col = layout.weekColLetter(layout.getWeekColByLabel().keySet().iterator().next());
             }
             if (col != null) {
-                return layout.quotedSheetName() + "!$" + col + "$" + (layout.getDataStartRow0() + 1);
+                return ModelProdSalesExcelUtils.sheetCellRef(
+                        layout.quotedSheetName(), col, layout.getDataStartRow0() + 1);
             }
         }
         return "1";
@@ -129,7 +131,7 @@ public final class ModelProdSalesYieldCycleLinker {
         if (row0 == null) {
             return null;
         }
-        return layout.quotedSheetName() + "!$" + weekCol + "$" + (row0 + 1);
+        return ModelProdSalesExcelUtils.sheetCellRef(layout.quotedSheetName(), weekCol, row0 + 1);
     }
 
     /** 制程周期（周，可负）：来自良率表制程行，如 -4 表示产出周回溯 4 周取数。 */
@@ -151,7 +153,7 @@ public final class ModelProdSalesYieldCycleLinker {
         if (row0 == null) {
             return null;
         }
-        return layout.quotedSheetName() + "!$" + avgCol + "$" + (row0 + 1);
+        return ModelProdSalesExcelUtils.sheetCellRef(layout.quotedSheetName(), avgCol, row0 + 1);
     }
 
     private static Integer resolveProcessRow(ModelProdSalesYieldCycleLayout layout,
@@ -253,7 +255,7 @@ public final class ModelProdSalesYieldCycleLinker {
             }
             if (col != null) {
                 int row = layout.getDataStartRow0() + 1;
-                return layout.quotedSheetName() + "!$" + col + "$" + row;
+                return ModelProdSalesExcelUtils.sheetCellRef(layout.quotedSheetName(), col, row);
             }
         }
         return "1";

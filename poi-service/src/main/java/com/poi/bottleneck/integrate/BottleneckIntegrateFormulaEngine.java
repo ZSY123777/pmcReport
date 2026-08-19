@@ -497,7 +497,8 @@ public class BottleneckIntegrateFormulaEngine {
         BottleneckExcelUtils.setCellString(wsOut, mainR - 1, cols.pn() - 1, mat.getPn());
         resetBlockOverIssueColumn(ctx, wsOut, mainR);
         setItemPlanModelFormula(ctx, wsOut, mainR, cols.item(), modelKey, planProc);
-        applyMemberMetaFormulas(ctx, wsOut, mainR, pnAddr, modelAddr, planProcLit, true, true);
+        applyMemberMetaFormulas(ctx, wsOut, mainR, pnAddr, modelAddr, planProcLit, true, true,
+                modelKey, planProc, mat.getPn());
 
         if (ctx.getWsRd() != null && ctx.getWsBom() != null && ctx.getBomColProject() > 0) {
             BottleneckExcelUtils.setFormula(wsOut, mainR - 1, cols.shared() - 1,
@@ -510,6 +511,7 @@ public class BottleneckIntegrateFormulaEngine {
         applyRdOtherWeekFormulas(ctx, wsOut, otherR, weekCnt, mainR, 1);
         applyArrivalWeekFormulas(ctx, wsOut, arrR, pnAddr, weekCnt);
         clearBlockOverIssueNonMemberRows(ctx, wsOut, mainR, 1);
+        BottleneckBlockIdentityMerge.apply(wsOut, mainR, cols, mat);
     }
 
     private void setItemPlanModelFormula(BottleneckIntegrateContext ctx, Sheet wsOut, int rowR,
@@ -827,7 +829,8 @@ public class BottleneckIntegrateFormulaEngine {
             BottleneckExcelUtils.setCellString(wsOut, rowR - 1, cols.pn() - 1, mem.getPn());
             String pnAddr = BottleneckExcelUtils.colAddr(cols.pn(), rowR);
             // 互替分组：用量只写套内首行（替代料号行不写用量）
-            applyMemberMetaFormulas(ctx, wsOut, rowR, pnAddr, modelAddr, planProcLit, false, i == 0);
+            applyMemberMetaFormulas(ctx, wsOut, rowR, pnAddr, modelAddr, planProcLit, false, i == 0,
+                    modelKey, planProc, mem.getPn());
             if (i > 0) {
                 BottleneckExcelUtils.clearCell(wsOut, rowR - 1, cols.qty() - 1);
             }
@@ -853,12 +856,14 @@ public class BottleneckIntegrateFormulaEngine {
         applyArrivalWeekFormulas(ctx, wsOut, mainR + 2,
                 BottleneckExcelUtils.colAddr(cols.pn(), mainR), weekCnt);
         clearBlockOverIssueNonMemberRows(ctx, wsOut, mainR, mat.getMembers().size());
+        BottleneckBlockIdentityMerge.apply(wsOut, mainR, cols, mat);
     }
 
     /** 对齐 VBA FillMaterialMetaBlockFormula / FillMaterialMetaMergedFormula 元数据列 */
     private void applyMemberMetaFormulas(BottleneckIntegrateContext ctx, Sheet wsOut, int rowR,
                                           String pnAddr, String modelAddr, String planProcLit,
-                                          boolean includeMainOnlyCols, boolean writeQty) {
+                                          boolean includeMainOnlyCols, boolean writeQty,
+                                          String modelKey, String planProc, String pn) {
         Sheet wsMat = ctx.getWsMat();
         Sheet wsBom = ctx.getWsBom();
         BottleneckOutputColumnMap cols = oc(ctx);
@@ -885,7 +890,7 @@ public class BottleneckIntegrateFormulaEngine {
         }
         if (writeQty && wsBom != null) {
             setBomLookupNumFormula(ctx, wsOut, rowR, cols.qty(), ctx.getBomColQty(),
-                    modelAddr, planProcLit, pnAddr);
+                    modelAddr, planProcLit, pnAddr, modelKey, planProc, pn);
         }
         applyOverIssueFormulaAtRow(ctx, wsOut, rowR, pnAddr);
     }
@@ -928,14 +933,15 @@ public class BottleneckIntegrateFormulaEngine {
 
     /** VBA FormulaBomLookupNum */
     private void setBomLookupNumFormula(BottleneckIntegrateContext ctx, Sheet wsOut, int rowR, int outCol,
-                                         int returnCol, String modelAddr, String planProcLit, String pnAddr) {
+                                         int returnCol, String modelAddr, String planProcLit, String pnAddr,
+                                         String modelKey, String planProc, String pn) {
         Sheet wsBom = ctx.getWsBom();
         if (wsBom == null || returnCol < 1) {
             return;
         }
         BottleneckExcelUtils.setFormula(wsOut, rowR - 1, outCol - 1,
                 "=" + BottleneckFormulaBuilder.letBomLookupNum(ctx, wsBom, returnCol,
-                        modelAddr, planProcLit, pnAddr));
+                        modelAddr, planProcLit, pnAddr, modelKey, planProc, pn));
         BottleneckExcelUtils.ensureCellDataFormat(wsOut, rowR - 1, outCol - 1, ctx.getWorkbook(), "0");
     }
 

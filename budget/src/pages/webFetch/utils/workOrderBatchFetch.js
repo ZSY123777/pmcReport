@@ -8,6 +8,7 @@ import {
   describeEmptyApiBody,
   extractPitTimeOutbound,
   getWorkOrderApiError,
+  isEmptyApiBody,
   isWorkOrderApiSuccess,
   parseApiPayload
 } from './workOrderExtract'
@@ -99,16 +100,30 @@ export async function fetchSingleWorkOrder({
   })
   assertProxyHttpOk(result, '拉取统计数据')
 
+  if (result.truncated) {
+    throw new Error(
+      `接口响应过大已被代理截断（已读 ${result.bodyLength || 0} 字符）。`
+      + '请确认服务端 WebFetch 体积上限足够（工单统计可达十余 MB），并重试。'
+    )
+  }
+
   const payload = parseApiPayload(result.body)
   if (!payload) {
-    const bodyText = String(result.body || '').trim().toLowerCase()
+    const raw = String(result.body || '')
+    const bodyText = raw.trim().toLowerCase()
     if (bodyText.includes('<html') || bodyText.includes('<!doctype')) {
       throw new Error(
         '接口返回 HTML 而非 JSON：当前请求地址可能不对（勿用 /vue/FailureAnalysisController）。'
         + '请 Ctrl+Shift+R 刷新页面后重试；若仍失败，核对 Network 里 GetWoStatisticData 的完整 URL'
       )
     }
-    throw new Error(describeEmptyApiBody(result.headers))
+    if (isEmptyApiBody(raw)) {
+      throw new Error(describeEmptyApiBody(result.headers))
+    }
+    throw new Error(
+      `接口返回无法解析为 JSON（长度 ${raw.length}）。`
+      + '请核对 Cookie 是否与浏览器一致，或对照 Network 里成功请求的 Headers/Payload。'
+    )
   }
   if (!isWorkOrderApiSuccess(payload)) {
     throw new Error(getWorkOrderApiError(payload) || '接口失败')

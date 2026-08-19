@@ -27,6 +27,8 @@ function resolvePoiDownloadBaseUrl() {
 
 export const BOTTLENECK_CATEGORY_FORMULA = 'bottleneck_integrate_formula'
 export const BOTTLENECK_CATEGORY_VALUE = 'bottleneck_integrate_value'
+export const BOTTLENECK_CATEGORY_SPLIT_MONTH = 'split_month_week'
+export const BOTTLENECK_CATEGORY_SPLIT_MONTH_LEGACY = 'bottleneck_split_month_week'
 
 const poiRequest = axios.create({
   baseURL: POI_BASE_URL,
@@ -44,10 +46,11 @@ poiRequest.interceptors.response.use(
 function postIntegrate(path, file) {
   const formData = new FormData()
   formData.append('file', file)
-  return poiRequest.post(path, formData, {
+  // 开发环境直连 8081，避免 webpack 代理与进度轮询抢同一条长连接 → 前端 Network Error、后端其实已跑完
+  return axios.post(`${resolvePoiDirectBaseUrl()}${path}`, formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: POI_INTEGRATE_TIMEOUT_MS
-  })
+  }).then(response => response.data)
 }
 
 /**
@@ -66,24 +69,50 @@ export function integrateBottleneckValue(file) {
   return postIntegrate('/bottleneck/integrate-value', file)
 }
 
+export function previewSplitFirstMonth(file) {
+  return postIntegrate('/split-month/preview-first-month', file)
+}
+
+export function splitBottleneckFirstMonthToWeek(file, selectedSheets = []) {
+  const formData = new FormData()
+  formData.append('file', file)
+  if (Array.isArray(selectedSheets)) {
+    selectedSheets.filter(Boolean).forEach(s => formData.append('selected_sheets', String(s)))
+  }
+  return axios.post(`${resolvePoiDirectBaseUrl()}/split-month/split-first-month-to-week`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: POI_INTEGRATE_TIMEOUT_MS
+  }).then(response => response.data)
+}
+
 /**
- * 轮询瓶颈集成实时进度（与集成 POST 同走 poiRequest 基址，避免直连 8081 跨域/错主机导致轮询静默失败）
+ * 轮询瓶颈集成实时进度。开发环境直连 8081，与长 POST 错开 webpack 代理连接。
  */
 export function getBottleneckIntegrateProgress() {
-  return poiRequest.get('/bottleneck/integrate-progress', { timeout: 8000 })
+  return axios.get(`${resolvePoiDirectBaseUrl()}/bottleneck/integrate-progress`, {
+    timeout: 8000
+  }).then(response => response.data)
 }
 
 /**
  * 查询历史集成结果列表（公式版 + 数值版）
  */
 export async function listBottleneckIntegrateFiles() {
-  const [formulaRes, valueRes] = await Promise.all([
+  const [formulaRes, valueRes, splitRes, splitLegacyRes] = await Promise.all([
     poiRequest.get('/excel/files', {
       params: { category: BOTTLENECK_CATEGORY_FORMULA },
       timeout: 30000
     }),
     poiRequest.get('/excel/files', {
       params: { category: BOTTLENECK_CATEGORY_VALUE },
+      timeout: 30000
+    }),
+    poiRequest.get('/excel/files', {
+      params: { category: BOTTLENECK_CATEGORY_SPLIT_MONTH },
+      timeout: 30000
+    }),
+    poiRequest.get('/excel/files', {
+      params: { category: BOTTLENECK_CATEGORY_SPLIT_MONTH_LEGACY },
       timeout: 30000
     })
   ])
@@ -93,6 +122,10 @@ export async function listBottleneckIntegrateFiles() {
   const valueList = valueRes && valueRes.code === 200 && Array.isArray(valueRes.data)
     ? valueRes.data
     : []
+  const splitList = [
+    ...(splitRes && splitRes.code === 200 && Array.isArray(splitRes.data) ? splitRes.data : []),
+    ...(splitLegacyRes && splitLegacyRes.code === 200 && Array.isArray(splitLegacyRes.data) ? splitLegacyRes.data : [])
+  ]
 
   const pad = (n) => String(Number(n) || 0).padStart(2, '0')
   const toIntegrateTime = (v) => {
@@ -129,7 +162,7 @@ export async function listBottleneckIntegrateFiles() {
     return rem > 0 ? `${min} 分 ${rem} 秒` : `${min} 分`
   }
 
-  const merged = [...formulaList, ...valueList].map((row) => {
+  const merged = [...formulaList, ...valueList, ...splitList].map((row) => {
     const elapsedMs = row.elapsed_ms ?? row.elapsedMs
     return {
       ...row,
@@ -142,12 +175,18 @@ export async function listBottleneckIntegrateFiles() {
 }
 
 export function clearBottleneckIntegrateHistory() {
-  return poiRequest.delete('/bottleneck/history', { timeout: 30000 })
+  return Promise.all([
+    poiRequest.delete('/bottleneck/history', { timeout: 30000 }),
+    poiRequest.delete('/split-month/history', { timeout: 30000 })
+  ]).then(([bnRes]) => bnRes)
 }
 
 export function bottleneckIntegrateModeLabel(category) {
   if (category === BOTTLENECK_CATEGORY_VALUE) return '数值版'
   if (category === BOTTLENECK_CATEGORY_FORMULA) return '公式版'
+  if (category === BOTTLENECK_CATEGORY_SPLIT_MONTH || category === BOTTLENECK_CATEGORY_SPLIT_MONTH_LEGACY) {
+    return '拆月成周'
+  }
   return '—'
 }
 
