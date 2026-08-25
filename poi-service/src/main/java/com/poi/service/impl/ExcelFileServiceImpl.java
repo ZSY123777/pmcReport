@@ -159,34 +159,46 @@ public class ExcelFileServiceImpl implements ExcelFileService {
         // 大 xlsx 内单个 ZIP 条目可能超过 POI 默认 100MB 限制，临时提高上限后再解析
         IOUtils.setByteArrayMaxOverride(512 * 1024 * 1024); // 512MB
         try (Workbook workbook = WorkbookFactory.create(new ByteArrayInputStream(fileData))) {
-            // 光学基础数据
-            Map<String, Object> basicResult = lPlanService.getBasicData(yearParam, null, null);
-            @SuppressWarnings("unchecked")
-            List<Map<String, Object>> opticalList = (List<Map<String, Object>>) basicResult.get("data");
-            if (opticalList != null) {
-                Sheet sheetOptical = workbook.createSheet("光学");
-                writeOpticalToSheet(sheetOptical, opticalList, yearParam);
-            }
-            // PCBA 基础数据
-            Map<String, Object> pcbaResult = lPlanPcbaService.getPcbaData(yearParam, null, null);
-            @SuppressWarnings("unchecked")
-            List<LPlanPcba> pcbaList = (List<LPlanPcba>) pcbaResult.get("list");
-            if (pcbaList != null) {
-                Sheet sheetPcba = workbook.createSheet("PCBA");
-                writePcbaToSheet(sheetPcba, pcbaList);
-            }
-            // 项目BOM 基础数据
-            Map<String, Object> bomResult = lPlanBomService.getBomData(yearParam, null, null);
-            @SuppressWarnings("unchecked")
-            List<LPlanBom> bomList = (List<LPlanBom>) bomResult.get("list");
-            if (bomList != null) {
-                Sheet sheetBom = workbook.createSheet("项目BOM");
-                writeBomToSheet(sheetBom, bomList);
-            }
-
+            fillLplanDataSheets(workbook, yearParam);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             workbook.write(out);
             return out.toByteArray();
+        }
+    }
+
+    @Override
+    public byte[] exportLplanSheetsWorkbook(Integer year) throws Exception {
+        int yearParam = year != null ? year : LocalDateTime.now().getYear();
+        IOUtils.setByteArrayMaxOverride(512 * 1024 * 1024);
+        try (Workbook workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook()) {
+            fillLplanDataSheets(workbook, yearParam);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            workbook.write(out);
+            return out.toByteArray();
+        }
+    }
+
+    private void fillLplanDataSheets(Workbook workbook, int yearParam) throws Exception {
+        Map<String, Object> basicResult = lPlanService.getBasicData(yearParam, null, null);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> opticalList = (List<Map<String, Object>>) basicResult.get("data");
+        if (opticalList != null) {
+            Sheet sheetOptical = workbook.createSheet("光学");
+            writeOpticalToSheet(sheetOptical, opticalList, yearParam);
+        }
+        Map<String, Object> pcbaResult = lPlanPcbaService.getPcbaData(yearParam, null, null);
+        @SuppressWarnings("unchecked")
+        List<LPlanPcba> pcbaList = (List<LPlanPcba>) pcbaResult.get("list");
+        if (pcbaList != null) {
+            Sheet sheetPcba = workbook.createSheet("PCBA");
+            writePcbaToSheet(sheetPcba, pcbaList);
+        }
+        Map<String, Object> bomResult = lPlanBomService.getBomData(yearParam, null, null);
+        @SuppressWarnings("unchecked")
+        List<LPlanBom> bomList = (List<LPlanBom>) bomResult.get("list");
+        if (bomList != null) {
+            Sheet sheetBom = workbook.createSheet("项目BOM");
+            writeBomToSheet(sheetBom, bomList);
         }
     }
 

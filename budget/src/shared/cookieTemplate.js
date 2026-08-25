@@ -4,7 +4,7 @@ export const COOKIE_FIELD_TEMPLATE = `ASP.NET_SessionId=
 token_ICORD_api=`
 
 export const COOKIE_FILL_HINT =
-  'F12 → Application → Cookies → rdcs.innolight.com，分别复制两项的 Value 贴到等号后面'
+  '抓取前会自动查库并验证 Cookie；失效或不存在时由 Ubuntu 登录获取。一般无需手动填写'
 
 export function parseCookieMap(cookieText) {
   const map = {}

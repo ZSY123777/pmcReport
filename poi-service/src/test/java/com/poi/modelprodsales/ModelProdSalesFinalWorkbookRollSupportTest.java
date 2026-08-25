@@ -216,7 +216,7 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
         String monthCol = CellReference.convertNumToColString(fx.julyCols.monthStart);
         fx.addPlant("产销1000");
         fx.addPlantFormula("产销1000", "投产计划-DP",
-                "'项目汇总'!$" + monthCol + "$" + projectDataRow1 + "/'项目汇总'!$A$" + projectDataRow1);
+                "'项目汇总'!" + monthCol + projectDataRow1 + "/'项目汇总'!A" + projectDataRow1);
 
         ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
                 ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(fx.build(), july);
@@ -228,7 +228,8 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
             String f = formula(plant, ModelProdSalesLayout.ROW_DATA_START - 1,
                     ModelProdSalesLayout.FIXED_COL_COUNT);
             String expectCol = CellReference.convertNumToColString(fx.augCols.weekCol(2, 0));
-            assertTrue(f.contains("$" + expectCol + "$" + projectDataRow1), "formula=" + f);
+            assertTrue(f.contains(expectCol + projectDataRow1), "formula=" + f);
+            assertFalse(f.contains("$"), f);
             assertTrue(f.contains("项目汇总"), f);
         }
     }

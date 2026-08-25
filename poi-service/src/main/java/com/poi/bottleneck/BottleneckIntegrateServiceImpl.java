@@ -1,5 +1,6 @@
 package com.poi.bottleneck;
 
+import com.poi.bottleneck.integrate.BottleneckHeapDiag;
 import com.poi.bottleneck.integrate.BottleneckIntegrateFileLog;
 import com.poi.bottleneck.integrate.BottleneckIntegrateFormulaEngine;
 import com.poi.bottleneck.integrate.BottleneckIntegrateProgressTracker;
@@ -83,63 +84,83 @@ public class BottleneckIntegrateServiceImpl implements BottleneckIntegrateServic
         if (input == null || input.length == 0) {
             throw new IllegalArgumentException("文件不能为空");
         }
+        String mode = formulaMode ? "formula" : "value";
+        long heapRunId = BottleneckHeapDiag.begin(mode, input.length);
         long startedAtNs = System.nanoTime();
         BottleneckIntegrateResult result;
         try {
+            BottleneckHeapDiag.mark("BEFORE_ENGINE");
             result = formulaMode
                     ? formulaEngine.integrate(input)
                     : valueEngine.integrate(input);
+            BottleneckHeapDiag.mark("AFTER_ENGINE",
+                    "outBytes=" + (result.getWorkbookBytes() == null ? 0 : result.getWorkbookBytes().length));
+
+            byte[] outBytes = result.getWorkbookBytes();
+            String outName = buildOutputFileName(origFileName, formulaMode);
+            if (outName.toLowerCase().endsWith(".xlsm")) {
+                BottleneckHeapDiag.mark("BEFORE_MACRO_RESTORE");
+                outBytes = BottleneckXlsmMacroPreserver.restoreMacroProjectIfMissing(input, outBytes);
+                BottleneckHeapDiag.mark("AFTER_MACRO_RESTORE", "outBytes=" + outBytes.length);
+            }
+            BottleneckExcelUtils.assertOoxmlZipPackage(outBytes);
+            BottleneckHeapDiag.mark("BEFORE_VALIDATE_OPEN");
+            validateIntegrateOutputReadable(outBytes);
+            BottleneckHeapDiag.mark("AFTER_VALIDATE_OPEN");
+
+            String category = formulaMode ? FILE_CATEGORY : FILE_CATEGORY_VALUE;
+
+            LocalDateTime integrateTime = LocalDateTime.now();
+            int elapsedMs = (int) Math.min(Integer.MAX_VALUE,
+                    Math.max(0L, (System.nanoTime() - startedAtNs) / 1_000_000L));
+            String elapsedText = formatElapsedText(elapsedMs);
+
+            ExcelFile excelFile = new ExcelFile();
+            excelFile.setFileName(outName);
+            excelFile.setContentType(resolveContentType(outName));
+            excelFile.setFileData(outBytes);
+            excelFile.setUploadTime(integrateTime);
+            excelFile.setFileCategory(category);
+            excelFile.setElapsedMs(elapsedMs);
+            BottleneckIntegrateProgressTracker.onStep("落盘", "正在保存结果到数据库…");
+            BottleneckHeapDiag.mark("BEFORE_DB_INSERT", "outBytes=" + outBytes.length);
+            excelFileMapper.insert(excelFile);
+            BottleneckHeapDiag.mark("AFTER_DB_INSERT");
+
+            String modeLabel = formulaMode ? "公式版" : "数值版";
+            String integrateTimeText = integrateTime.format(INTEGRATE_TIME_FMT);
+            log.info("瓶颈集成({})完成 fileId={} integrateTime={} elapsed={} models={} blocks={}",
+                    modeLabel, excelFile.getId(), integrateTimeText, elapsedText,
+                    result.getModelsDone(), result.getMaterialsIntegrated());
+
+            Map<String, Object> meta = new LinkedHashMap<>();
+            meta.put("file_id", excelFile.getId());
+            meta.put("file_name", outName);
+            meta.put("file_category", category);
+            meta.put("integrate_time", integrateTimeText);
+            meta.put("elapsed_ms", elapsedMs);
+            meta.put("elapsed_text", elapsedText);
+            meta.put("summary", result.getSummary());
+            meta.put("skip_log", result.getSkipLog());
+            meta.put("models_done", result.getModelsDone());
+            meta.put("materials_integrated", result.getMaterialsIntegrated());
+            meta.put("output_sheets", result.getOutputSheetNames());
+            meta.put("heap_run_id", heapRunId);
+            BottleneckHeapDiag.end(heapRunId, mode, true,
+                    "fileId=" + excelFile.getId() + " elapsedMs=" + elapsedMs);
+            return meta;
         } catch (Exception e) {
             if (!BottleneckIntegrateProgressTracker.snapshot().isFinished()) {
                 BottleneckIntegrateProgressTracker.end(false, e.getMessage());
             }
+            BottleneckHeapDiag.end(heapRunId, mode, false,
+                    e.getClass().getSimpleName() + ": " + e.getMessage());
+            throw e;
+        } catch (Error e) {
+            BottleneckHeapDiag.end(heapRunId, mode, false,
+                    e.getClass().getSimpleName() + ": " + e.getMessage());
             throw e;
         }
-
-        byte[] outBytes = result.getWorkbookBytes();
-        String outName = buildOutputFileName(origFileName, formulaMode);
-        if (outName.toLowerCase().endsWith(".xlsm")) {
-            outBytes = BottleneckXlsmMacroPreserver.restoreMacroProjectIfMissing(input, outBytes);
-        }
-        BottleneckExcelUtils.assertOoxmlZipPackage(outBytes);
-        validateIntegrateOutputReadable(outBytes);
-
-        String category = formulaMode ? FILE_CATEGORY : FILE_CATEGORY_VALUE;
-
-        LocalDateTime integrateTime = LocalDateTime.now();
-        int elapsedMs = (int) Math.min(Integer.MAX_VALUE,
-                Math.max(0L, (System.nanoTime() - startedAtNs) / 1_000_000L));
-        String elapsedText = formatElapsedText(elapsedMs);
-
-        ExcelFile excelFile = new ExcelFile();
-        excelFile.setFileName(outName);
-        excelFile.setContentType(resolveContentType(outName));
-        excelFile.setFileData(outBytes);
-        excelFile.setUploadTime(integrateTime);
-        excelFile.setFileCategory(category);
-        excelFile.setElapsedMs(elapsedMs);
-        BottleneckIntegrateProgressTracker.onStep("落盘", "正在保存结果到数据库…");
-        excelFileMapper.insert(excelFile);
-
-        String modeLabel = formulaMode ? "公式版" : "数值版";
-        String integrateTimeText = integrateTime.format(INTEGRATE_TIME_FMT);
-        log.info("瓶颈集成({})完成 fileId={} integrateTime={} elapsed={} models={} blocks={}",
-                modeLabel, excelFile.getId(), integrateTimeText, elapsedText,
-                result.getModelsDone(), result.getMaterialsIntegrated());
-
-        Map<String, Object> meta = new LinkedHashMap<>();
-        meta.put("file_id", excelFile.getId());
-        meta.put("file_name", outName);
-        meta.put("file_category", category);
-        meta.put("integrate_time", integrateTimeText);
-        meta.put("elapsed_ms", elapsedMs);
-        meta.put("elapsed_text", elapsedText);
-        meta.put("summary", result.getSummary());
-        meta.put("skip_log", result.getSkipLog());
-        meta.put("models_done", result.getModelsDone());
-        meta.put("materials_integrated", result.getMaterialsIntegrated());
-        meta.put("output_sheets", result.getOutputSheetNames());
-        return meta;
     }
 
     static String formatElapsedText(int elapsedMs) {

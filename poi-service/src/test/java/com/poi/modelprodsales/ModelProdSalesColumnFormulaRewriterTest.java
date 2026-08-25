@@ -18,8 +18,8 @@ class ModelProdSalesColumnFormulaRewriterTest {
                 "IF('项目汇总'!$AY$13=\"\",0,'项目汇总'!$AY$13)",
                 "产销汇总",
                 maps);
-        assertTrue(out.contains("'项目汇总'!$BC$13"), out);
-        assertFalse(out.contains("$AY$13"), out);
+        assertTrue(out.contains("'项目汇总'!BC13"), out);
+        assertFalse(out.contains("$"), out);
     }
 
     @Test
@@ -64,11 +64,7 @@ class ModelProdSalesColumnFormulaRewriterTest {
                 "'项目汇总'!$C13+'项目汇总'!C$14+'项目汇总'!$C$15",
                 "产销xxxx",
                 maps);
-        assertTrue(out.contains("!$F13") || out.contains("$F13"), out);
-        assertTrue(out.contains("!F$14"), out);
-        assertTrue(out.contains("!$F$15") || out.contains("$F$15"), out);
-        assertFalse(out.contains("!$C13") || out.contains("$C13"), out);
-        assertFalse(out.contains("!C$14"), out);
+        assertEquals("'项目汇总'!F13+'项目汇总'!F14+'项目汇总'!F15", out);
     }
 
     @Test
@@ -79,6 +75,15 @@ class ModelProdSalesColumnFormulaRewriterTest {
                 "产销汇总",
                 maps);
         assertEquals("'项目汇总'!B1", out);
+    }
+
+    @Test
+    void rewrite_stripsDollarEvenWhenColumnUnchanged() {
+        String out = ModelProdSalesColumnFormulaRewriter.rewrite(
+                "'项目汇总'!$AY$13+$A$5",
+                "产销汇总",
+                Map.of());
+        assertEquals("'项目汇总'!AY13+A5", out);
     }
 
     @Test
@@ -105,8 +110,8 @@ class ModelProdSalesColumnFormulaRewriterTest {
                 "IF(OR('项目汇总'!$AY$13=\"\",'项目汇总'!$AY$13=\"-\"),0,'项目汇总'!$AY$13)/4",
                 "产销汇总",
                 maps);
-        assertEquals(3, countOccurrences(out, "$BI$13"));
-        assertFalse(out.contains("$AY$13"), out);
+        assertEquals(3, countOccurrences(out, "BI13"));
+        assertFalse(out.contains("$"), out);
     }
 
     private static Map<String, Map<Integer, Integer>> maps(String sheet, int from, int to) {

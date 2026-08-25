@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agent 流程图（介绍用）</title>
+    <style>
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        margin: 16px;
+        color: #303133;
+      }
+      .nav {
+        position: sticky;
+        top: 0;
+        background: #fff;
+        padding: 10px 0;
+        z-index: 10;
+      }
+      .nav button {
+        margin-right: 8px;
+        padding: 8px 12px;
+        border: 1px solid #dcdfe6;
+        border-radius: 6px;
+        background: #f5f7fa;
+        cursor: pointer;
+      }
+      .section {
+        margin-top: 18px;
+        padding-top: 8px;
+      }
+      .section h2 {
+        margin: 14px 0;
+        font-size: 18px;
+      }
+      .hint {
+        color: #909399;
+        font-size: 13px;
+        margin: 6px 0 14px;
+      }
+      .mermaid {
+        margin: 10px 0 24px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 10px 0 24px;
+        font-size: 14px;
+      }
+      th, td {
+        border: 1px solid #e4e7ed;
+        padding: 10px 12px;
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        background: #f5f7fa;
+        font-weight: 600;
+      }
+      tr:nth-child(even) td {
+        background: #fafafa;
+      }
+      .code {
+        font-family: Consolas, Monaco, monospace;
+        font-size: 13px;
+        color: #606266;
+      }
+      pre {
+        white-space: pre-wrap;
+      }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+    <script>
+      mermaid.initialize({ startOnLoad: true, theme: "default" });
+    </script>
+  </head>
+  <body>
+    <div class="nav">
+      <button onclick="document.getElementById('s1').scrollIntoView({behavior:'smooth'})">架构</button>
+      <button onclick="document.getElementById('s2').scrollIntoView({behavior:'smooth'})">生命周期</button>
+      <button onclick="document.getElementById('s3').scrollIntoView({behavior:'smooth'})">Observe/OCR/定位</button>
+      <button onclick="document.getElementById('s4').scrollIntoView({behavior:'smooth'})">iPortal 业务主流程</button>
+      <button onclick="document.getElementById('s6').scrollIntoView({behavior:'smooth'})">动作实现</button>
+      <button onclick="document.getElementById('s7').scrollIntoView({behavior:'smooth'})">技术对照</button>
+    </div>
+
+    <div class="section" id="s1">
+      <h2>1) 系统架构（介绍级）</h2>
+      <div class="hint">从前端发任务，到执行端操作桌面，再把结果返回。</div>
+      <div class="mermaid">
+        flowchart LR
+          FE["妙搭助手前端"] --> BE["现有业务后端(可选)"]
+          BE --> UA["Ubuntu Agent / 18081 /tasks"]
+          UA --> WE["Windows Executor / 18080"]
+          WE --> BROWSER["Chrome / iPortal / iCoRD / Excel"]
+          UA --> LOGS["任务落盘 / data/tasks/taskId/"]
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>模块</th>
+            <th>部署位置</th>
+            <th>主要职责</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>妙搭助手前端</td>
+            <td>前端页面</td>
+            <td>发起任务、展示执行进度、展示结果</td>
+          </tr>
+          <tr>
+            <td>现有业务后端</td>
+            <td>服务端</td>
+            <td>可选转发任务；后续承接文件上传、通知等业务链路</td>
+          </tr>
+          <tr>
+            <td>Ubuntu Agent</td>
+            <td>当前在本机运行</td>
+            <td>规划步骤、OCR/定位、调度执行、任务状态管理</td>
+          </tr>
+          <tr>
+            <td>Windows Executor</td>
+            <td>当前在本机运行</td>
+            <td>截图、键鼠、窗口、浏览器、下载、文件复制</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="section" id="s2">
+      <h2>2) 任务生命周期（Plan → Execute → Verify）</h2>
+      <div class="hint">每一步都走 Observe/Act/Verify，失败会重试。</div>
+      <div class="mermaid">
+        flowchart TD
+          A[POST /tasks<br/>instruction] --> B[plan 生成步骤]
+          B --> C[循环 execute 每步]
+          C --> D[Observe: screenshot + OCR + DOM候选]
+          D --> E[Act: click/open/download]
+          E --> F[Verify: OCR/文本校验]
+          F -->|OK| G[SUCCESS/返回 stagedPath]
+          F -->|Fail| C
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>阶段</th>
+            <th>说明</th>
+            <th>产出</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Plan</td>
+            <td>把 instruction 拆成标准步骤</td>
+            <td>步骤列表（如 15 步）</td>
+          </tr>
+          <tr>
+            <td>Observe</td>
+            <td>截图、OCR、读取页面 DOM 文本</td>
+            <td>当前页面状态、文本候选、OCR 结果</td>
+          </tr>
+          <tr>
+            <td>Act</td>
+            <td>点击、跳转、展开菜单、下载文件</td>
+            <td>动作执行结果</td>
+          </tr>
+          <tr>
+            <td>Verify</td>
+            <td>校验页面或文件结果是否符合预期</td>
+            <td>成功 / 重试 / 人工介入</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="section" id="s3">
+      <h2>3) Observe/OCR/定位链路</h2>
+      <div class="hint">截图由 Windows 抓取；OCR 和定位决策在 Ubuntu 执行。</div>
+      <div class="mermaid">
+        flowchart LR
+          S1["Ubuntu observe()"] --> S2["Windows 截图 mss"]
+          S2 --> S3["Ubuntu OCR / 识别文本"]
+          S3 --> S4["Locator 定位目标: 文本 / OCR bbox / DOM"]
+          S4 --> S5["执行 click / navigate / download"]
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>步骤</th>
+            <th>在哪一侧</th>
+            <th>说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>截图</td>
+            <td>Windows Executor</td>
+            <td>抓取当前屏幕，返回图片数据</td>
+          </tr>
+          <tr>
+            <td>OCR</td>
+            <td>Ubuntu Agent</td>
+            <td>识别图片文字，得到文本和位置</td>
+          </tr>
+          <tr>
+            <td>DOM 文本候选</td>
+            <td>Windows Executor / Browser</td>
+            <td>从浏览器页面提取可见文本，辅助 OCR</td>
+          </tr>
+          <tr>
+            <td>定位</td>
+            <td>Ubuntu Agent</td>
+            <td>综合文本、OCR bbox、DOM 信息定位目标</td>
+          </tr>
+          <tr>
+            <td>执行动作</td>
+            <td>Windows Executor</td>
+            <td>完成点击、导航、下载、窗口切换等</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="section" id="s4">
+      <h2>4) iPortal / iCoRD 工单导出主流程</h2>
+      <div class="hint">15 步可拆成这几个阶段（用于讲解更清晰）。</div>
+      <div class="mermaid">
+        flowchart TD
+          A["1-4: portal 首页 + 观察"] --> B["5-6: 登录 if needed"]
+          B --> C["7: 点击 iCoRD"]
+          C --> D["8-9: iCoRD 首页"]
+          D --> E["10: 进入 生产 / 工单信息(苏州)"]
+          E --> F["11-13: 等待列表 + 校验 Excel导出按钮"]
+          F --> G["14: 点击 Excel导出 + 下载"]
+          G --> H["15: staging 暂存 + 返回 SUCCESS"]
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>阶段</th>
+            <th>对应步骤</th>
+            <th>说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>进入门户</td>
+            <td>1 - 4</td>
+            <td>打开 Chrome，进入 iPortal，等待页面稳定并观察首页</td>
+          </tr>
+          <tr>
+            <td>登录检查</td>
+            <td>5 - 6</td>
+            <td>判断是否已登录，必要时自动登录</td>
+          </tr>
+          <tr>
+            <td>进入 iCoRD</td>
+            <td>7 - 9</td>
+            <td>点击 iCoRD，并等待新标签页加载完成</td>
+          </tr>
+          <tr>
+            <td>进入业务菜单</td>
+            <td>10 - 13</td>
+            <td>展开生产菜单，进入工单信息页面，并校验 Excel 导出按钮存在</td>
+          </tr>
+          <tr>
+            <td>导出结果</td>
+            <td>14 - 15</td>
+            <td>点击 Excel 导出，复制到 staging，并返回成功结果</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="section" id="s5">
+      <h2>5) 常用接口与日志文件</h2>
+      <div class="hint">这一部分适合给前端对接和排查时使用。</div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>类型</th>
+            <th>地址 / 路径</th>
+            <th>用途</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>创建任务</td>
+            <td class="code">POST http://127.0.0.1:18081/tasks</td>
+            <td>前端/后端发起一个 Agent 任务</td>
+          </tr>
+          <tr>
+            <td>查询任务</td>
+            <td class="code">GET http://127.0.0.1:18081/tasks/{taskId}</td>
+            <td>轮询任务状态和结果</td>
+          </tr>
+          <tr>
+            <td>步骤日志</td>
+            <td class="code">D:\report\desktop-agent\ubuntu-agent\data\tasks\{taskId}\step.log</td>
+            <td>人类可读的步骤过程</td>
+          </tr>
+          <tr>
+            <td>事件日志</td>
+            <td class="code">D:\report\desktop-agent\ubuntu-agent\data\tasks\{taskId}\events.jsonl</td>
+            <td>结构化动作事件，可做前端展示</td>
+          </tr>
+          <tr>
+            <td>任务结果</td>
+            <td class="code">D:\report\desktop-agent\ubuntu-agent\data\tasks\{taskId}\task.json</td>
+            <td>任务最终状态、进度、stagedPath</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="section" id="s6">
+      <h2>6) 动作是怎么实现的</h2>
+      <div class="hint">这一部分解释“打开、进入、观察、等待、判断、点击、校验”等动作背后的实现技术。</div>
+
+      <div class="mermaid">
+        flowchart TD
+          A["Plan: 任务拆步骤"] --> B["Observe: 截图 + OCR + DOM文本"]
+          B --> C["Judge: 判断当前页面/目标/文件状态"]
+          C --> D["Act: 打开 / 进入 / 点击 / 下载"]
+          D --> E["Verify: 校验页面或文件结果"]
+          E -->|通过| F["进入下一步"]
+          E -->|失败| G["重试 / 恢复 / HUMAN_REQUIRED"]
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>动作</th>
+            <th>怎么实现</th>
+            <th>关键技术</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>打开</td>
+            <td>先检查应用是否已运行；已运行则激活窗口，未运行则启动进程。打开网页时通过 Playwright 控制受管 Chrome 执行页面跳转。</td>
+            <td>Win32 窗口控制、Python subprocess、Playwright、CDP</td>
+          </tr>
+          <tr>
+            <td>进入</td>
+            <td>在页面中定位入口文字或菜单项，必要时先展开一级菜单，再点击子菜单；如果打开新标签页，会自动切换上下文。</td>
+            <td>Playwright 文本定位、DOM click、新标签页捕获</td>
+          </tr>
+          <tr>
+            <td>观察</td>
+            <td>Windows 侧抓屏返回 base64 图片；Ubuntu 侧做 OCR，同时从浏览器 DOM 抽取可见文本，形成混合候选集。</td>
+            <td>mss、Pillow、base64、RapidOCR、Playwright DOM snapshot</td>
+          </tr>
+          <tr>
+            <td>等待</td>
+            <td>一部分是显式等待（sleep），一部分是截图前先做稳定检测，避免页面仍在变化时就 OCR。</td>
+            <td>time.sleep、连续截图比对、界面稳定检测</td>
+          </tr>
+          <tr>
+            <td>判断</td>
+            <td>通过 OCR 文本、DOM 文本、页面元素、文件状态来判断是否已登录、目标是否存在、文件是否生成。</td>
+            <td>规则判断、关键词匹配、DOM 检测、文件系统检测</td>
+          </tr>
+          <tr>
+            <td>点击</td>
+            <td>优先用浏览器 DOM 元素点击；如果 DOM 无法稳定定位，则回退到 OCR bbox 中心点坐标点击。</td>
+            <td>Playwright locator、OCR bbox、鼠标坐标控制</td>
+          </tr>
+          <tr>
+            <td>校验</td>
+            <td>动作完成后再次 Observe，检查页面是否出现预期文字、按钮、业务结果，或文件是否存在且大小正常。</td>
+            <td>OCR/DOM 校验、文件校验、规则验证</td>
+          </tr>
+          <tr>
+            <td>下载</td>
+            <td>点击导出后监听 Playwright 下载事件；如事件不稳定，则轮询下载目录，拿到文件后复制到 staging 并做校验。</td>
+            <td>Playwright 下载事件、目录轮询、文件复制、文件信息读取</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <table>
+        <thead>
+          <tr>
+            <th>动作</th>
+            <th>更细的说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>打开 Chrome</td>
+            <td>如果 Chrome 已在运行，就激活当前窗口；如果没运行，就启动 Chrome，并尽量让后续 Playwright 可接管。</td>
+          </tr>
+          <tr>
+            <td>打开 iPortal</td>
+            <td>由 Playwright 控制页面跳转，等待 <span class="code">domcontentloaded</span>，再尽量等待网络空闲。</td>
+          </tr>
+          <tr>
+            <td>进入 iCoRD</td>
+            <td>通过页面文本定位 “iCoRD”，点击后如果新开标签页，就切换到新标签页继续后续动作。</td>
+          </tr>
+          <tr>
+            <td>进入工单信息(苏州)</td>
+            <td>判断子菜单是否已经展开；如果没有，先点一级菜单“生产”，再点击“工单信息(苏州)”。</td>
+          </tr>
+          <tr>
+            <td>判断是否登录</td>
+            <td>通过密码框、登录按钮、页面关键词（如“登录”“首页”“工单”）识别当前是登录页还是业务页。</td>
+          </tr>
+          <tr>
+            <td>校验导出按钮</td>
+            <td>再次 Observe，确认页面上存在“Excel导出”或“Excel”等关键词，保证已经进入正确业务页面。</td>
+          </tr>
+          <tr>
+            <td>下载并暂存</td>
+            <td>下载目录先接住浏览器导出文件，再复制到 staging，方便前端/后端接着做上传或通知。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="section" id="s7">
+      <h2>7) 技术栈对照表</h2>
+      <div class="hint">这一部分适合用来回答“每个动作到底用到了什么技术”。</div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>能力</th>
+            <th>主要技术</th>
+            <th>用途</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>桌面截图</td>
+            <td>mss、Pillow</td>
+            <td>抓取当前屏幕，生成 OCR 输入</td>
+          </tr>
+          <tr>
+            <td>OCR 识别</td>
+            <td>RapidOCR、ONNX Runtime</td>
+            <td>识别页面文字，并返回文字位置</td>
+          </tr>
+          <tr>
+            <td>浏览器控制</td>
+            <td>Playwright、Chrome DevTools Protocol</td>
+            <td>打开页面、点击按钮、填写表单、等待下载</td>
+          </tr>
+          <tr>
+            <td>DOM 文本获取</td>
+            <td>Playwright evaluate / locator</td>
+            <td>从页面提取可见文本，辅助 OCR</td>
+          </tr>
+          <tr>
+            <td>窗口/应用控制</td>
+            <td>Win32 窗口控制、subprocess</td>
+            <td>激活 Chrome、启动应用、切换窗口</td>
+          </tr>
+          <tr>
+            <td>键盘鼠标</td>
+            <td>Windows 输入模拟</td>
+            <td>点击、双击、输入、滚动、热键</td>
+          </tr>
+          <tr>
+            <td>文件处理</td>
+            <td>文件系统、目录轮询、复制、info 读取</td>
+            <td>等待下载文件出现、复制到 staging、校验大小</td>
+          </tr>
+          <tr>
+            <td>任务编排</td>
+            <td>Python 状态机、规则技能、重试逻辑</td>
+            <td>Plan、Observe、Act、Verify、Retry</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="mermaid">
+        flowchart LR
+          FEEL["感知层<br/>截图 + OCR + DOM文本"] --> THINK["决策层<br/>规则判断 + 步骤编排"]
+          THINK --> DO["执行层<br/>浏览器 / 键鼠 / 文件"]
+          DO --> CHECK["校验层<br/>页面校验 / 文件校验 / 重试"]
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>层</th>
+            <th>解释口径</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>感知层</td>
+            <td>负责“看懂当前屏幕和页面”，知道当前处于哪一步、目标是否存在。</td>
+          </tr>
+          <tr>
+            <td>决策层</td>
+            <td>负责“决定下一步做什么”，例如是否登录、是否展开菜单、是否重试。</td>
+          </tr>
+          <tr>
+            <td>执行层</td>
+            <td>负责真实操作电脑，包括浏览器点击、窗口切换、下载文件。</td>
+          </tr>
+          <tr>
+            <td>校验层</td>
+            <td>负责确认动作之后的业务结果是不是对的，而不是只判断按钮有没有点下去。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </body>
+</html>
+

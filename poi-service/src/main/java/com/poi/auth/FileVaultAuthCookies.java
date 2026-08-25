@@ -14,9 +14,13 @@ import java.util.Locale;
  */
 public final class FileVaultAuthCookies {
 
-    public static final String COOKIE_NAME = "fv_auth_token";
-    /** 与 server.servlet.context-path 一致 */
-    public static final String COOKIE_PATH = "/poi-api";
+    public static final String COOKIE_NAME = "budget_fv_auth_token";
+    /** 旧版 Cookie 名，登录/退出时一并清除，避免与同域其它页面混用 */
+    public static final String LEGACY_COOKIE_NAME = "fv_auth_token";
+    /** 前端 token 兜底专用头，避免占用通用 Authorization */
+    public static final String AUTH_HEADER = "X-Budget-Fv-Auth";
+    /** 站点根路径，避免 Path=/poi-api 在部分反代/浏览器下 Cookie 未随页面请求保留 */
+    public static final String COOKIE_PATH = "/";
     private static final int MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
 
     private FileVaultAuthCookies() {
@@ -57,6 +61,7 @@ public final class FileVaultAuthCookies {
                 .maxAge(MAX_AGE_SECONDS)
                 .build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+        clearLegacyToken(response, secure);
     }
 
     public static void clearToken(HttpServletResponse response, boolean secure) {
@@ -71,15 +76,44 @@ public final class FileVaultAuthCookies {
                 .maxAge(0)
                 .build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+        clearLegacyToken(response, secure);
     }
 
+    /** 清除旧版 Cookie，避免与同域其它 auth 冲突 */
+    public static void clearLegacyToken(HttpServletResponse response, boolean secure) {
+        if (response == null) {
+            return;
+        }
+        for (String path : new String[] { COOKIE_PATH, "/poi-api" }) {
+            ResponseCookie legacy = ResponseCookie.from(LEGACY_COOKIE_NAME, "")
+                    .httpOnly(true)
+                    .secure(secure)
+                    .path(path)
+                    .sameSite("Lax")
+                    .maxAge(0)
+                    .build();
+            response.addHeader(HttpHeaders.SET_COOKIE, legacy.toString());
+        }
+    }
 
     public static String readToken(HttpServletRequest request) {
         if (request == null || request.getCookies() == null) {
             return null;
         }
+        String fromNew = readCookieValue(request, COOKIE_NAME);
+        if (StringUtils.hasText(fromNew)) {
+            return fromNew.trim();
+        }
+        String fromLegacy = readCookieValue(request, LEGACY_COOKIE_NAME);
+        if (StringUtils.hasText(fromLegacy)) {
+            return fromLegacy.trim();
+        }
+        return null;
+    }
+
+    private static String readCookieValue(HttpServletRequest request, String name) {
         for (Cookie cookie : request.getCookies()) {
-            if (COOKIE_NAME.equals(cookie.getName())) {
+            if (name.equals(cookie.getName())) {
                 String v = cookie.getValue();
                 if (v != null && !v.isBlank()) {
                     return v.trim();

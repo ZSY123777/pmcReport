@@ -73,24 +73,39 @@ file-vault:
     register-enabled: true
     manager-usernames:
       - admin
-      - 管理员
 
 # MD文档保存配置
 md:
   output:
-    # MD文档输出目录
     directory: ./mdlog
-    # 是否自动创建目录
     auto-create-dir: true
+
+# 飞书凭证（与 push源码 清单一致）
+feishu:
+  webhook:
+    enabled: ${FEISHU_WEBHOOK_ENABLED:false}
+    url: ${FEISHU_WEBHOOK_URL:}
+  app:
+    id: ${FEISHU_APP_ID:cli_aaf05cc839b95d11}
+    secret: ${FEISHU_APP_SECRET:5mDpBob2kbTX8IjImfCfHgB0zqas7HLx}
+    chat-id: ${FEISHU_CHAT_ID:oc_359ce8d4f71deb6b4c41f7368c3cc3f3,oc_e96a6670d04bf954a67509ecdd32d368}
+  screenshot:
+    directory: ./data/feishu-screenshots
+  notify:
+    budget:
+      enabled: ${FEISHU_BUDGET_NOTIFY_ENABLED:false}
+      cron: "0 0 9 * * MON-FRI"
 
 # 日志配置（整体降到 warn，只保留 BOM 导入相关 info）
 logging:
   level:
     root: warn                  # 全局默认 warn，减少无关日志
     com.poi: warn               # 业务包默认 warn
+    com.poi.feishu: info
     # 瓶颈集成过程明细写 logs/bottleneck-integrate*.log；控制台仅 warn/error（排查开 debug）
     com.poi.bottleneck: warn
     com.poi.bottleneck.BottleneckIntegrateServiceImpl: info  # 仅保留完成/清空各一条
+    com.poi.bottleneck.integrate.BottleneckHeapDiag: info  # 堆内存打点 [瓶颈堆]
     com.poi.splitmonth.SplitMonthServiceImpl: info
     com.poi.modelprodsales: warn  # 机种产销：诊断写入 logs/model-prod-sales-integrate-latest.log
     com.poi.service.impl.LPlanBomServiceImpl: info  # 只对 BOM 导入服务保留 info 级别

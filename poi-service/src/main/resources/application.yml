@@ -23,3 +23,30 @@ bottleneck:
 model-prod-sales:
   integrate:
     file-log-dir: ./logs
+
+# desktop-agent（同仓目录 desktop-agent/，执行落库 agent_command）
+desktop-agent:
+  base-url: http://127.0.0.1:18081
+  connect-timeout-ms: 5000
+  read-timeout-ms: 15000
+
+# webFetch 共用 iCoRD Cookie（查库探测 → Ubuntu Playwright 登录落库）
+icord-cookie:
+  enabled: true
+  read-timeout-ms: 180000
+
+# 飞书（与 push源码 feishu-config.yml 对齐：Webhook 发文字/图 + 自建应用发文件）
+feishu:
+  webhook:
+    enabled: ${FEISHU_WEBHOOK_ENABLED:false}
+    url: ${FEISHU_WEBHOOK_URL:}
+  app:
+    id: ${FEISHU_APP_ID:cli_aaf05cc839b95d11}
+    secret: ${FEISHU_APP_SECRET:5mDpBob2kbTX8IjImfCfHgB0zqas7HLx}
+    chat-id: ${FEISHU_CHAT_ID:oc_359ce8d4f71deb6b4c41f7368c3cc3f3,oc_e96a6670d04bf954a67509ecdd32d368}
+  screenshot:
+    directory: ./data/feishu-screenshots
+  notify:
+    budget:
+      enabled: ${FEISHU_BUDGET_NOTIFY_ENABLED:false}
+      cron: "0 0 9 * * MON-FRI"

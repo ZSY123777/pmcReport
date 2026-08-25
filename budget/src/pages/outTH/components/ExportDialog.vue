@@ -2,13 +2,13 @@
   <el-dialog
     :model-value="modelValue"
     title="导出"
-    width="520px"
+    width="720px"
     append-to-body
     class="out-th-export-dialog"
     :close-on-click-modal="false"
     @update:model-value="emit('update:modelValue', $event)"
     @open="onOpen">
-    <p class="exp-hint">按月份筛选表单与物料相关工作表；可勾选要导出的工作表，生成一个 xlsx。物料表出苏州日期按行导出（与列表一致）。</p>
+    <p class="exp-hint">按月份筛选表单与物料相关工作表；可勾选要导出的工作表，生成一个 xlsx。物料表含仓位（SAP 库存地点）；「仓位」工作表为全量清单。</p>
 
     <div class="exp-block">
       <div class="exp-block-title">月份范围</div>
@@ -31,7 +31,7 @@
           :clearable="false"
           class="exp-month-picker" />
       </div>
-      <p class="exp-block-note">作用于：表单、已完结表单、物料列表、已完结物料列表。「暂时无法出口」「报关资料」导出全量。</p>
+      <p class="exp-block-note">作用于：表单、已完结表单、物料列表、已完结物料列表。「暂时无法出口」「报关资料」「仓位」导出全量。</p>
     </div>
 
     <div class="exp-block">
@@ -206,8 +206,8 @@ function confirm() {
   color: #8f6844;
 }
 .exp-sheet-group {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 8px;
   width: 100%;
 }
@@ -220,6 +220,7 @@ function confirm() {
   border-radius: 8px;
   background: #fffdf8;
   cursor: pointer;
+  min-width: 0;
 }
 .exp-sheet-item.is-checked {
   border-color: #d4b896;

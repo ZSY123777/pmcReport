@@ -141,6 +141,13 @@ const allPages = {
     filename: 'arrivePlanFill/index.html',
     title: '到料计划展开',
     chunks: ['chunk-vendors', 'chunk-common', 'arrivePlanFill']
+  },
+  agentCommand: {
+    entry: 'src/pages/agentCommand/main.js',
+    template: 'public/index.html',
+    filename: 'agentCommand/index.html',
+    title: 'Agent 调试',
+    chunks: ['chunk-vendors', 'chunk-common', 'agentCommand']
   }
 }
 
@@ -209,7 +216,8 @@ module.exports = defineConfig({
         { from: /^\/webFetch/, to: '/webFetch/index.html' },
         { from: /^\/workOrderFetch/, to: '/workOrderFetch/index.html' },
         { from: /^\/mtrPartQuery/, to: '/mtrPartQuery/index.html' },
-        { from: /^\/arrivePlanFill/, to: '/arrivePlanFill/index.html' }
+        { from: /^\/arrivePlanFill/, to: '/arrivePlanFill/index.html' },
+        { from: /^\/agentCommand/, to: '/agentCommand/index.html' }
       ]
     },
     proxy: {

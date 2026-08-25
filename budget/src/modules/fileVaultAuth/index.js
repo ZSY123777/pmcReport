@@ -1,12 +1,12 @@
 /**
- * 文件库共用登录模块（HttpOnly Cookie + 登录壳组件）
+ * 文件库共用登录模块（HttpOnly Cookie 优先 + sessionStorage Bearer 兜底）
  *
  * 需要登录的页面：
  * 1. 用 FileVaultAuthShell 包裹业务内容
- * 2. API 请求带 AUTH_WITH_CREDENTIALS / withCredentials: true
+ * 2. API 请求带 attachAuthRequest / withCredentials: true（专用头 X-Budget-Fv-Auth，不用 Authorization）
  *
  * @example
- * import { FileVaultAuthShell, AUTH_WITH_CREDENTIALS } from '@fileVaultAuth'
+ * import { FileVaultAuthShell, attachAuthRequest } from '@fileVaultAuth'
  */
 export * from './session'
 export * from './api'

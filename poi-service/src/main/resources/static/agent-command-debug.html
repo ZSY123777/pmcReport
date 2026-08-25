@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agent 调试已迁到前端</title>
+  <script>
+    (function () {
+      var localFront = "http://localhost:8091/agentCommand/index.html";
+      var prodFront = "/agentCommand/index.html";
+      var target = (location.port === "8081" || location.hostname === "localhost" || location.hostname === "127.0.0.1")
+        ? localFront
+        : prodFront;
+      location.replace(target);
+    })();
+  </script>
+</head>
+<body>
+  <p>此页已迁到前端，请打开：</p>
+  <p><a href="http://localhost:8091/agentCommand/index.html">http://localhost:8091/agentCommand/index.html</a></p>
+  <p>部署环境：<a href="/agentCommand/index.html">/agentCommand/index.html</a></p>
+</body>
+</html>

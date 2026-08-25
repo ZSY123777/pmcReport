@@ -12,6 +12,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -113,6 +114,7 @@ class ModelProdSalesFormulaCoverageTest {
     String f = cell.getCellFormula();
     assertTrue(f != null && !f.isEmpty(), label + " 公式为空");
     assertTrue(!f.equals("\"-\""), label + " 不应仅为常量 \"-\"");
+    assertFalse(f.contains("$"), label + " 公式不应带绝对引用 $: " + f);
   }
 
   private static void writeSalesForecastHeader(XSSFSheet sheet, List<Integer> years) {

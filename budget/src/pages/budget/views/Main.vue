@@ -151,6 +151,25 @@ export default {
           ]
         },
         {
+          title: '测试页面',
+          items: [
+            {
+              label: '下发/查询 Agent 指令 · 联调测试',
+              desc: '测试 Agent',
+              path: '/agentCommand/',
+              type: 'warning',
+              hint: 'agentCommand 测试页'
+            },
+            {
+              label: 'Agent 流程图 · 架构与 iCoRD 链路',
+              desc: 'Agent 流程图',
+              path: '/main/agent_diagrams.html',
+              type: 'info',
+              hint: '介绍用静态页，含 Mermaid 流程图'
+            }
+          ]
+        },
+        {
           title: '文件与版本',
           items: [
             {
@@ -187,7 +206,9 @@ export default {
   },
   methods: {
     applyFileVaultBadge() {
-      const fvItem = this.moduleGroups[2].items.find((i) => i.path.includes('fileVault'))
+      const fvItem = this.moduleGroups
+        .flatMap((g) => g.items)
+        .find((i) => i.path.includes('fileVault'))
       if (!fvItem) return
       if (this.fileVaultSession.loggedIn && this.fileVaultSession.username) {
         fvItem.badge = this.fileVaultSession.isManager ? '已登录·管理员' : '已登录'

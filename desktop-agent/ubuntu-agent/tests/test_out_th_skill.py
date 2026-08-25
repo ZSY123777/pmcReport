@@ -1,0 +1,34 @@
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from skills.out_th_export import build_out_th_export_plan, plan_out_th_export
+
+
+class OutThSkillTest(unittest.TestCase):
+    def test_build_plan_has_export_steps(self):
+        plan = build_out_th_export_plan()
+        actions = [s.action for s in plan.steps]
+        self.assertIn("navigate_menu", actions)
+        self.assertIn("switch_tab", actions)
+        self.assertIn("download_and_stage", actions)
+        export_step = next(s for s in plan.steps if s.action == "download_and_stage")
+        self.assertEqual(export_step.text, "开始导出")
+        sidebar = next(s for s in plan.steps if s.action == "verify_screen" and "侧栏" in (s.description or ""))
+        self.assertIn("文件库登录", (sidebar.verify or {}).get("not_contains_any") or [])
+
+    def test_match_instruction(self):
+        plan = plan_out_th_export("打开外发泰国页面，扩展导出，开始导出")
+        self.assertIsNotNone(plan)
+
+    def test_ignore_unrelated(self):
+        self.assertIsNone(plan_out_th_export("打开 SAP 查询销售数据"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,6 @@
+logs/
+staging/
+*.log
+*.err
+local-deploy.status.txt
+tools/putty/

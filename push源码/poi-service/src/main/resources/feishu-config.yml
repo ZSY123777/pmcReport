@@ -1,0 +1,18 @@
+# 从 application.yml / application-dev.yml / application-prod.yml 抽出
+# 密钥已换成占位符
+
+feishu:
+  webhook:
+    enabled: true
+    url: ${FEISHU_WEBHOOK_URL:}
+  app:
+    id: ${FEISHU_APP_ID:}
+    secret: ${FEISHU_APP_SECRET:}
+  screenshot:
+    directory: ./data/feishu-screenshots
+  notify:
+    budget:
+      enabled: true
+      cron: "0 0 9 * * MON-FRI"
+      year:
+      version:

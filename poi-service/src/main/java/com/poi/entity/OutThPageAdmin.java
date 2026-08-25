@@ -8,7 +8,7 @@ import lombok.Data;
 
 import java.time.LocalDateTime;
 
-/** OutTH 台账页管理员（可看待办、变更状态等；与超级管理员、文件库目录管理员分开） */
+/** OutTH 台账页角色（pmc / material_admin / viewer / super_admin） */
 @Data
 @TableName("out_th_page_admin")
 public class OutThPageAdmin {

@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "iCoRD Cookie Sync",
+  "version": "1.0.0",
+  "description": "Auto-fill ASP.NET_SessionId and token_ICORD_api into webFetch pages from browser cookies",
+  "permissions": [
+    "cookies"
+  ],
+  "host_permissions": [
+    "https://rdcs.innolight.com/*",
+    "https://rdcs.innolight.com:20080/*",
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "include_globs": [
+        "*webFetch*",
+        "*webFetch2*",
+        "*workOrderFetch*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

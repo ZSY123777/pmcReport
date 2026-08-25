@@ -3257,7 +3257,7 @@ const viewOriginalFile = () => {
     ElMessage.warning('当前版本没有关联的文件')
     return
   }
-  const viewerUrl = `/viewer.html?fileId=${currentVersionFileId.value}`
+  const viewerUrl = `/budget/viewer.html?fileId=${currentVersionFileId.value}`
   window.open(viewerUrl, '_blank')
 }
 

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Install iCoRD Cookie Sync</title>
+  <style>
+    body { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; max-width: 720px; margin: 40px auto; padding: 0 16px; color: #1f2937; line-height: 1.6; }
+    h1 { font-size: 22px; margin-bottom: 8px; }
+    code, kbd { background: #f3f4f6; padding: 2px 6px; border-radius: 4px; }
+    ol { padding-left: 1.25rem; }
+    li { margin: 8px 0; }
+    .note { background: #eff6ff; border: 1px solid #bfdbfe; padding: 12px 14px; border-radius: 8px; margin-top: 20px; }
+  </style>
+</head>
+<body>
+  <h1>Install: iCoRD Cookie Sync</h1>
+  <p>No desktop-agent needed. After you login iCoRD in another Chrome tab, open webFetch / webFetch2 and cookies are filled automatically.</p>
+  <ol>
+    <li>Open <kbd>chrome://extensions</kbd></li>
+    <li>Enable Developer mode</li>
+    <li>Click "Load unpacked"</li>
+    <li>Select this folder <code>icord-cookie-helper</code> (must contain <code>manifest.json</code>)</li>
+    <li>Login iCoRD in another tab:
+      <a href="https://portal.innolight.com:50001/go/iCoRD" target="_blank" rel="noopener">portal /go/iCoRD</a>
+    </li>
+    <li>Open or refresh webFetch — cookies sync automatically</li>
+  </ol>
+  <div class="note">
+    Why an extension: a normal webpage cannot read cookies from another origin/tab.
+    This extension uses the Chrome cookies API to read HttpOnly
+    <code>ASP.NET_SessionId</code> and <code>token_ICORD_api</code> from
+    <code>rdcs.innolight.com</code>, then posts them into the page.
+  </div>
+</body>
+</html>

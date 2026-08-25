@@ -831,12 +831,16 @@
       @confirm="onFormMergeConfirm" />
 
     <ImportExcelDialog
+      ref="importExcelDialogRef"
       v-model="importDialogVisible"
       :title="importDialogMeta.title"
       :hint="importDialogMeta.hint"
       :columns="importDialogMeta.columns"
       :template-file-name="importDialogMeta.templateFileName"
       :confirming="importDialogSaving"
+      :custom-download="importDialogType === 'extended'"
+      :download-button-text="importDialogType === 'extended' ? '选择单号导出' : '下载模板'"
+      @download-request="onExtendedImportDownloadRequest"
       @confirm="onImportDialogConfirm" />
 
     <el-dialog
@@ -856,7 +860,7 @@
           class="import-action-btn"
           size="small"
           :disabled="fillDialogSaving"
-          @click="openExtendedFormPickDialog">
+          @click="openExtendedFormPickForLoad">
           选择单号
         </el-button>
         <el-button
@@ -886,7 +890,12 @@
             <thead>
               <tr>
                 <th class="index-header" :style="{ width: fillIndexColW + 'px', minWidth: fillIndexColW + 'px', textAlign: 'center' }">序号</th>
-                <th class="action-header" :style="{ width: fillActionColW + 'px', minWidth: fillActionColW + 'px', textAlign: 'center' }">操作</th>
+                <th
+                  v-if="fillAllowRowMutate"
+                  class="action-header"
+                  :style="{ width: fillActionColW + 'px', minWidth: fillActionColW + 'px', textAlign: 'center' }">
+                  操作
+                </th>
                 <th
                   v-for="(col, index) in fillColumns"
                   :key="`fill-header-${col.prop}-${index}`"
@@ -908,8 +917,8 @@
             <tbody>
               <tr v-for="(row, rowIndex) in pagedFillRows" :key="`fill-row-${getFillActualRowIndex(rowIndex)}`">
                 <td class="index-cell" style="text-align: center; background-color: #f5f7fa;">{{ getFillActualRowIndex(rowIndex) + 1 }}</td>
-                <td class="action-cell">
-                  <div v-if="fillAllowRowMutate" class="row-actions">
+                <td v-if="fillAllowRowMutate" class="action-cell">
+                  <div class="row-actions">
                     <el-tooltip content="向上插入一行" placement="top">
                       <el-button
                         type="text"
@@ -972,28 +981,28 @@
                       </template>
                     </el-dropdown>
                   </div>
-                  <div v-else-if="isFillWarehouseColumn(col.prop)" class="warehouse-cell" @click.stop>
-                    <el-dropdown trigger="click" @command="(cmd) => onFillWarehousePick(row, cmd)">
-                      <button
-                        type="button"
-                        class="warehouse-pick-btn"
-                        :class="{ 'is-empty': !String(row.warehouseLocation || '').trim() }"
-                        title="点击选择仓位">
-                        <span>{{ formatWarehouseLocationDisplay(row) || '请选择仓位' }}</span>
-                        <el-icon class="status-btn-caret"><ArrowDown /></el-icon>
-                      </button>
-                      <template #dropdown>
-                        <el-dropdown-menu>
-                          <el-dropdown-item
-                            v-for="loc in enabledWarehouseLocations"
-                            :key="`${loc.factoryCode}-${loc.sapLocation}`"
-                            :command="loc.sapLocation"
-                            :disabled="String(row.warehouseLocation || '').trim() === String(loc.sapLocation || '').trim()">
-                            {{ formatWarehouseOptionLabel(loc) }}
-                          </el-dropdown-item>
-                        </el-dropdown-menu>
-                      </template>
-                    </el-dropdown>
+                  <div v-else-if="isFillWarehouseColumn(col.prop)" class="warehouse-cell" @click.stop @keydown.stop>
+                    <el-select
+                      class="warehouse-select"
+                      :model-value="String(row.warehouseLocation || '').trim() || undefined"
+                      filterable
+                      clearable
+                      allow-create
+                      default-first-option
+                      :filter-method="filterWarehouseSelectOptions"
+                      placeholder="输入模糊匹配仓位"
+                      size="small"
+                      teleported
+                      popper-class="out-th-warehouse-select-popper"
+                      @visible-change="(v) => onWarehouseSelectVisible(v)"
+                      @update:model-value="(v) => onFillWarehousePick(row, v)"
+                      @clear="onFillWarehousePick(row, '')">
+                      <el-option
+                        v-for="loc in filteredWarehouseSelectOptions"
+                        :key="`${loc.factoryCode}-${loc.sapLocation}`"
+                        :label="formatWarehouseOptionLabel(loc)"
+                        :value="String(loc.sapLocation || '').trim()" />
+                    </el-select>
                   </div>
                   <div
                     v-else-if="isFillReadonlyKeyProp(col.prop)"
@@ -1074,8 +1083,8 @@
         </div>
         <div class="excel-hint">
           <el-icon><InfoFilled /></el-icon>
-          <span v-if="fillDialogMode === 'extended'">提示：单号/料号只读定位；<b class="fill-waybill-em">运单号、PO&样品必填</b>（PO&样品仅「样品」或数字/字母）；出苏州/到厂日期按行保存；其余空字段本次不改。可点「选择单号」载入。</span>
-          <span v-else-if="fillDialogMode === 'formEdit'">提示：按新增物料规则编辑明细；不可新增行；报关由料号清单自动关联；保存会写入操作记录。Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴。</span>
+          <span v-if="fillDialogMode === 'extended'">提示：单号/料号只读定位；仓位可输入模糊匹配或下拉（仅启用的 SAP 库存地点）；<b class="fill-waybill-em">运单号、PO&样品必填</b>（PO&样品仅「样品」或数字/字母）；出苏州/到厂日期按行保存；其余空字段本次不改。通过「选择单号」或「Excel 导入（先选单号导出）」载入，不可手工增删行。复制/粘贴/撤销不额外受限。</span>
+          <span v-else-if="fillDialogMode === 'formEdit'">提示：按新增物料规则编辑明细；不可新增行；仓位可模糊匹配；报关由料号清单自动关联；保存会写入操作记录。Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴（无需额外权限）。</span>
           <span v-else-if="fillIsSingleRowEdit">提示：编辑无表单物料字段。有表单号的物料请走单据编辑；状态只能在表单上改。</span>
           <span v-else-if="fillIsSingleRowCreate">
             提示：支持 Excel 多行粘贴；Shift+拖选；Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴；带 * 为必填；报关由料号清单自动关联。本次新增多行会合并成同一张新表单。
@@ -1361,7 +1370,7 @@
       </template>
     </el-dialog>
 
-    <!-- 暂时无法出口（仅管理员可编辑） -->
+    <!-- 暂时无法出口（PMC / 物料管理员可维护） -->
     <el-dialog
       v-model="blockedModelVisible"
       title="暂时无法出口"
@@ -1370,7 +1379,7 @@
       destroy-on-close
       @open="loadBlockedModels">
       <p class="page-admin-hint">维护暂时无法出口料号；支持批量粘贴或 Excel 导入。</p>
-      <div v-if="canManageOutTh" class="blocked-batch-add">
+      <div v-if="canEditConfigLists" class="blocked-batch-add">
         <el-input
           v-model="blockedModelDraft"
           type="textarea"
@@ -1396,7 +1405,7 @@
           placeholder="模糊查询料号 / 备注"
           class="config-list-search" />
         <el-button
-          v-if="canManageOutTh"
+          v-if="canEditConfigLists"
           type="danger"
           plain
           size="small"
@@ -1415,11 +1424,11 @@
         style="margin-top: 8px;"
         max-height="360"
         @selection-change="onBlockedModelSelectionChange">
-        <el-table-column v-if="canManageOutTh" type="selection" width="42" align="center" />
+        <el-table-column v-if="canEditConfigLists" type="selection" width="42" align="center" />
         <el-table-column prop="model" label="料号" min-width="160" :resizable="true">
           <template #default="{ row }">
             <el-input
-              v-if="canManageOutTh && blockedEditId === row.id"
+              v-if="canEditConfigLists && blockedEditId === row.id"
               v-model="blockedEditModel"
               size="small"
               @keyup.enter="saveBlockedModelEdit(row)" />
@@ -1429,7 +1438,7 @@
         <el-table-column prop="remark" label="备注" min-width="220" show-overflow-tooltip :resizable="true">
           <template #default="{ row }">
             <el-input
-              v-if="canManageOutTh && blockedEditId === row.id"
+              v-if="canEditConfigLists && blockedEditId === row.id"
               v-model="blockedEditRemark"
               size="small"
               class="blocked-remark-edit"
@@ -1444,7 +1453,7 @@
             </el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column v-if="canManageOutTh" label="操作" width="140" align="center">
+        <el-table-column v-if="canEditConfigLists" label="操作" width="140" align="center">
           <template #default="{ row }">
             <template v-if="blockedEditId === row.id">
               <el-button link type="primary" size="small" :disabled="blockedModelSaving" @click="saveBlockedModelEdit(row)">保存</el-button>
@@ -1471,7 +1480,7 @@
       destroy-on-close
       @open="loadCustomsModels">
       <p class="page-admin-hint">维护料号与品名；命中后台账「报关资料」显示「有」（不可手改）。</p>
-      <div v-if="canManageOutTh" class="blocked-batch-add">
+      <div v-if="canEditConfigLists" class="blocked-batch-add">
         <el-input
           v-model="customsModelDraft"
           type="textarea"
@@ -1490,7 +1499,7 @@
           placeholder="模糊查询料号 / 品名"
           class="config-list-search" />
         <el-button
-          v-if="canManageOutTh"
+          v-if="canEditConfigLists"
           type="danger"
           plain
           size="small"
@@ -1509,11 +1518,11 @@
         style="margin-top: 8px;"
         max-height="360"
         @selection-change="onCustomsModelSelectionChange">
-        <el-table-column v-if="canManageOutTh" type="selection" width="42" align="center" />
+        <el-table-column v-if="canEditConfigLists" type="selection" width="42" align="center" />
         <el-table-column prop="model" label="料号" min-width="180" :resizable="true">
           <template #default="{ row }">
             <el-input
-              v-if="canManageOutTh && customsEditId === row.id"
+              v-if="canEditConfigLists && customsEditId === row.id"
               v-model="customsEditModel"
               size="small"
               @keyup.enter="saveCustomsModelEdit(row)" />
@@ -1523,14 +1532,14 @@
         <el-table-column prop="productName" label="品名" min-width="180" :resizable="true">
           <template #default="{ row }">
             <el-input
-              v-if="canManageOutTh && customsEditId === row.id"
+              v-if="canEditConfigLists && customsEditId === row.id"
               v-model="customsEditProductName"
               size="small"
               @keyup.enter="saveCustomsModelEdit(row)" />
             <span v-else>{{ row.productName || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="canManageOutTh" label="操作" width="140" align="center" :resizable="true">
+        <el-table-column v-if="canEditConfigLists" label="操作" width="140" align="center" :resizable="true">
           <template #default="{ row }">
             <template v-if="customsEditId === row.id">
               <el-button link type="primary" size="small" :disabled="customsModelSaving" @click="saveCustomsModelEdit(row)">保存</el-button>
@@ -1552,15 +1561,14 @@
     <el-dialog
       v-model="warehouseLocationVisible"
       title="仓位"
-      width="860px"
+      width="96vw"
+      top="4vh"
       append-to-body
       destroy-on-close
+      class="out-th-warehouse-dialog"
       @open="loadWarehouseLocations">
-      <p class="page-admin-hint">维护研发调拨仓名称与 SAP 库存地点；工厂 + SAP 库存地点不可重复。请下载模板后 Excel 导入。</p>
-      <div v-if="canManageOutTh" class="blocked-batch-actions warehouse-import-actions">
-        <el-button @click="openWarehouseImportDialog">Excel导入</el-button>
-      </div>
-      <div class="config-list-toolbar">
+      <p class="page-admin-hint">维护研发调拨仓名称与 SAP 库存地点；工厂 + SAP 库存地点不可重复。列表按 SAP 库存地点排序。请下载模板后 Excel 导入。</p>
+      <div class="warehouse-dialog-toolbar">
         <el-input
           v-model="warehouseLocationKeyword"
           clearable
@@ -1568,7 +1576,13 @@
           placeholder="模糊查询工厂 / 仓库名称 / SAP 库存地点"
           class="config-list-search" />
         <el-button
-          v-if="canManageOutTh"
+          v-if="canEditConfigLists"
+          size="small"
+          @click="openWarehouseImportDialog">
+          Excel导入
+        </el-button>
+        <el-button
+          v-if="canEditConfigLists"
           type="danger"
           plain
           size="small"
@@ -1584,41 +1598,41 @@
         border
         size="small"
         empty-text="暂无记录"
-        style="margin-top: 8px;"
-        max-height="420"
+        class="warehouse-dialog-table"
+        height="calc(92vh - 220px)"
         @selection-change="onWarehouseLocationSelectionChange">
-        <el-table-column v-if="canManageOutTh" type="selection" width="42" align="center" />
-        <el-table-column prop="factoryCode" label="工厂" width="88" align="center">
+        <el-table-column v-if="canEditConfigLists" type="selection" width="40" align="center" />
+        <el-table-column prop="factoryCode" label="工厂" width="72" align="center">
           <template #default="{ row }">
             <el-input
-              v-if="canManageOutTh && warehouseEditId === row.id"
+              v-if="canEditConfigLists && warehouseEditId === row.id"
               v-model="warehouseEditForm.factoryCode"
               size="small" />
             <span v-else>{{ row.factoryCode || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="warehouseName" label="仓库名称" min-width="180">
+        <el-table-column prop="sapLocation" label="SAP库存地点" width="110" align="center" sortable>
           <template #default="{ row }">
             <el-input
-              v-if="canManageOutTh && warehouseEditId === row.id"
-              v-model="warehouseEditForm.warehouseName"
-              size="small" />
-            <span v-else>{{ row.warehouseName || '—' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="sapLocation" label="SAP库存地点" width="120" align="center">
-          <template #default="{ row }">
-            <el-input
-              v-if="canManageOutTh && warehouseEditId === row.id"
+              v-if="canEditConfigLists && warehouseEditId === row.id"
               v-model="warehouseEditForm.sapLocation"
               size="small" />
             <span v-else>{{ row.sapLocation || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="warehouseStatus" label="仓库状态" width="120" align="center">
+        <el-table-column prop="warehouseName" label="仓库名称" min-width="160">
+          <template #default="{ row }">
+            <el-input
+              v-if="canEditConfigLists && warehouseEditId === row.id"
+              v-model="warehouseEditForm.warehouseName"
+              size="small" />
+            <span v-else>{{ row.warehouseName || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="warehouseStatus" label="仓库状态" width="100" align="center">
           <template #default="{ row }">
             <el-select
-              v-if="canManageOutTh && warehouseEditId === row.id"
+              v-if="canEditConfigLists && warehouseEditId === row.id"
               v-model="warehouseEditForm.warehouseStatus"
               size="small"
               style="width: 100%;">
@@ -1627,7 +1641,7 @@
             <span v-else>{{ row.warehouseStatus || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="canManageOutTh" label="操作" width="140" align="center">
+        <el-table-column v-if="canEditConfigLists" label="操作" width="120" align="center" fixed="right">
           <template #default="{ row }">
             <template v-if="warehouseEditId === row.id">
               <el-button link type="primary" size="small" :disabled="warehouseLocationSaving" @click="saveWarehouseLocationEdit(row)">保存</el-button>
@@ -1698,7 +1712,7 @@
       </template>
     </el-dialog>
 
-    <!-- 系统配置：权限管控（超级管理员） -->
+    <!-- 系统配置：权限管控 -->
     <el-dialog
       v-model="pageAdminVisible"
       title="权限管控"
@@ -1708,7 +1722,7 @@
       class="out-th-sys-dialog"
       @open="loadPageAdminDialog">
       <p class="page-admin-hint">
-        仅具备「权限管控」入口的账号可操作。角色：PMC（新增物料、建单、改紧急程度、删除，不可拆合单）；物料管理员（建单、改状态、扩展录入、拆合单等，不可新增物料、不可删）；超级管理员（全权限）；查看（只读，不可任何编辑）。文件库内置超管默认全有且不出现在名单与选人列表。
+        仅超级管理员可操作本页。可选角色：超级管理员（全部能力，含权限管控）；PMC（新增物料、建单、编辑单据、配置清单维护、改紧急程度、删除；不可拆合单/改状态/扩展录入）；物料管理员（建单、改状态、扩展录入、拆合单、配置清单等，不可新增物料、不可删）；查看（只读）。配置区「能看见即可编辑」。文件库 bootstrap 账号 admin 默认全有，不出现在选人列表。
       </p>
       <div class="page-admin-add">
         <el-select
@@ -1726,7 +1740,7 @@
         <el-select
           v-model="pageAdminAddRole"
           placeholder="选择角色"
-          style="width: 140px;">
+          style="width: 150px;">
           <el-option
             v-for="item in OUT_TH_ROLE_OPTIONS"
             :key="item.value"
@@ -1753,10 +1767,10 @@
       </template>
     </el-dialog>
 
-    <!-- 扩展录入内：表格勾选单号（大数据量） -->
+    <!-- 扩展录入内：表格勾选单号（大数据量）；也用于 Excel「选择单号导出」 -->
     <el-dialog
       v-model="extendedFormPickVisible"
-      title="选择单号"
+      :title="extendedFormPickPurpose === 'export' ? '选择单号并导出' : '选择单号'"
       width="820px"
       top="8vh"
       append-to-body
@@ -1843,7 +1857,14 @@
             @current-change="syncExtendedFormPickTableSelection"
             @size-change="onExtendedFormPickPageSizeChange" />
         </div>
-        <p class="efp-tip">确认后载入明细到扩展录入表；已有相同「单号+料号」的行会跳过。跨页勾选会保留。</p>
+        <p class="efp-tip">
+          <template v-if="extendedFormPickPurpose === 'export'">
+            确认后按所选单号导出明细 Excel（可多选）；填写运单号、PO&样品等后再导入，导入时会校验单号范围与必填项。跨页勾选会保留。
+          </template>
+          <template v-else>
+            确认后载入明细到扩展录入表；已有相同「单号+料号」的行会跳过。跨页勾选会保留。
+          </template>
+        </p>
       </div>
       <template #footer>
         <el-button @click="extendedFormPickVisible = false">取消</el-button>
@@ -1852,7 +1873,12 @@
           :loading="extendedFormPickLoading"
           :disabled="!extendedFormPickIds.length || extendedFormPickLoading"
           @click="confirmExtendedFormPick">
-          确认载入（已选 {{ extendedFormPickIds.length }}）
+          <template v-if="extendedFormPickPurpose === 'export'">
+            确认导出（已选 {{ extendedFormPickIds.length }}）
+          </template>
+          <template v-else>
+            确认载入（已选 {{ extendedFormPickIds.length }}）
+          </template>
         </el-button>
       </template>
     </el-dialog>
@@ -1968,7 +1994,7 @@ const FORM_TABLE_COLUMNS = FORM_TABLE_COLUMN_DEFS
 const UNIFIED_COLUMNS = [
   { prop: 'status', label: '状态', width: 118, tip: '待办 / 已外发 / 结案（仅管理员可通过变更流程修改）' },
   { prop: 'urgencyLevel', label: '紧急程度', width: 120, tip: '高 / 中 / 一般；新增默认「一般」，非必填' },
-  { prop: 'warehouseLocation', label: '仓位', width: 148, required: true, tip: '必填；从仓位配置选择；导入可填 SAP 库存地点或仓库名称' },
+  { prop: 'warehouseLocation', label: '仓位', width: 148, required: true, tip: '必填；可输入模糊匹配 SAP/仓库名，或从下拉选择；导入可填 SAP 库存地点或仓库名称' },
   { prop: 'actualSuzhouDate', label: '出苏州日期', width: 140, tip: '必填；可键入、日历选择或从 Excel 粘贴；格式 YYYY/MM/DD', required: true },
   { prop: 'arriveThailandDate', label: '到泰国厂区日期', width: 140, tip: '可键入、日历选择或粘贴；格式 YYYY/MM/DD' },
   { prop: 'waybillNo', label: '运单号', width: 140, tip: '扩展录入重点字段；改为已外发前必填' },
@@ -2021,6 +2047,7 @@ const MATERIAL_IMPORT_COLUMNS = MATERIAL_FILL_COLUMNS.filter(col => col.prop !==
 const EXTENDED_ENTRY_COLUMNS = [
   { prop: 'formNo', label: '单号', width: 140, required: true },
   { prop: 'model', label: '料号', width: 140, required: true },
+  { prop: 'warehouseLocation', label: '仓位', width: 128, tip: '可改；输入模糊匹配或下拉选 SAP 库存地点' },
   { prop: 'version', label: '版本', width: 110 },
   { prop: 'poSample', label: 'PO&样品', width: 140, required: true, tip: PO_SAMPLE_TIP },
   { prop: 'productGroup', label: '产品组', width: 124 },
@@ -2036,6 +2063,11 @@ const EXTENDED_ENTRY_COLUMNS = [
   { prop: 'oaNo', label: 'OA号', width: 140 },
   { prop: 'mcSyncNotice', label: '结案流程同步通知MC', width: 180 },
   { prop: 'remark', label: '备注', width: 160 }
+]
+/** Excel 导入/导出：行 ID 用于同料号多行精确回写，勿改 */
+const EXTENDED_IMPORT_COLUMNS = [
+  { prop: '_lineId', label: '行ID(勿改)', width: 100 },
+  ...EXTENDED_ENTRY_COLUMNS
 ]
 
 /** 表单明细列：与新增物料同序，并保留只读报关 */
@@ -2780,12 +2812,12 @@ const todoActionSaving = ref(false)
 const deleteFormSaving = ref(false)
 const authenticated = ref(false)
 const authUsername = ref('')
-/** 超级管理员：文件库 manager-usernames / bootstrap；可「管理授权」。≠ 本页管理员，≠ 文件库目录管理员 */
+/** 超级管理员：文件库 admin，或本页授权的 super_admin；可「权限管控」 */
 const authIsManager = ref(false)
 const OUT_TH_ROLE_OPTIONS = [
+  { value: 'super_admin', label: '超级管理员' },
   { value: 'pmc', label: 'PMC' },
   { value: 'material_admin', label: '物料管理员' },
-  { value: 'super_admin', label: '超级管理员' },
   { value: 'viewer', label: '查看' }
 ]
 /** PMC / 超级管理员：可打开「新增物料」页 */
@@ -2800,10 +2832,14 @@ const canSplitMergeForm = ref(false)
 const isViewer = ref(false)
 /** PMC 角色（不含超级管理员） */
 const isPmc = ref(false)
+/** PMC：创建人默认筛「自己」是否已初始化（用户放开后不再强制改回） */
+const pmcFormCreatorFilterInitialized = ref(false)
 /** 权限管控入口 */
 const canGrantRoles = ref(false)
 /** 从物料建单：PMC、物料管理员、超级管理员 */
 const canCreateFormFromMaterials = computed(() => canCreateMaterial.value || canManageOutTh.value)
+/** 配置清单（报关 / 暂时无法出口 / 仓位）：能看见即可维护 */
+const canEditConfigLists = computed(() => !isViewer.value && (canCreateMaterial.value || canManageOutTh.value))
 /** 改紧急程度：仅 PMC、超级管理员 */
 function canEditUrgency(row) {
   if (!row) return false
@@ -3058,20 +3094,39 @@ const warehouseEditForm = reactive({
 })
 const warehouseLocationFilteredRows = computed(() => {
   const kw = String(warehouseLocationKeyword.value || '').trim().toLowerCase()
-  if (!kw) return warehouseLocationRows.value
-  return warehouseLocationRows.value.filter(row => {
-    const hay = [
-      row.factoryCode,
-      row.warehouseName,
-      row.sapLocation,
-      row.warehouseStatus
-    ].map(v => String(v ?? '').toLowerCase()).join(' ')
-    return hay.includes(kw)
+  const rows = Array.isArray(warehouseLocationRows.value) ? [...warehouseLocationRows.value] : []
+  const filtered = !kw
+    ? rows
+    : rows.filter(row => {
+      const hay = [
+        row.factoryCode,
+        row.warehouseName,
+        row.sapLocation,
+        row.warehouseStatus
+      ].map(v => String(v ?? '').toLowerCase()).join(' ')
+      return hay.includes(kw)
+    })
+  // 默认按 SAP 库存地点排序（工厂次之）
+  filtered.sort((a, b) => {
+    const sa = String(a?.sapLocation ?? '').trim()
+    const sb = String(b?.sapLocation ?? '').trim()
+    const c = sa.localeCompare(sb, 'zh-CN', { numeric: true, sensitivity: 'base' })
+    if (c !== 0) return c
+    const fa = String(a?.factoryCode ?? '').trim()
+    const fb = String(b?.factoryCode ?? '').trim()
+    return fa.localeCompare(fb, 'zh-CN', { numeric: true, sensitivity: 'base' })
   })
+  return filtered
 })
 const importDialogVisible = ref(false)
 const importDialogSaving = ref(false)
 const importDialogType = ref('')
+const importExcelDialogRef = ref(null)
+/** 扩展录入 Excel：最近一次「选择单号导出」允许导入的单号集合 */
+const extendedImportAllowedFormNos = ref(new Set())
+/** 扩展录入 Excel：导出时的明细底稿（按行ID / 退化键），导入时用于校验与回写 _lineId */
+const extendedImportBaseByLineId = ref(new Map())
+const extendedImportBaseByFallbackKey = ref(new Map())
 
 const fileRecordVisible = ref(false)
 const fileRecordLoading = ref(false)
@@ -3093,7 +3148,7 @@ const pageAdminCandidateUsers = computed(() => {
     return true
   })
 })
-/** 授权名单展示：再滤一遍超级管理员（兜底旧数据） */
+/** 授权名单：展示含超级管理员在内的全部角色；仅隐藏文件库 bootstrap（admin） */
 const pageAdminDisplayRows = computed(() => {
   const managers = new Set(
     pageAdminAllUsers.value
@@ -3105,8 +3160,7 @@ const pageAdminDisplayRows = computed(() => {
     const name = String(row?.username || '').trim()
     if (!name) return false
     if (managers.has(name.toLowerCase())) return false
-    // 常见超级管理员账号兜底
-    if (name === '管理员' || name.toLowerCase() === 'admin') return false
+    if (name.toLowerCase() === 'admin') return false
     return true
   })
 })
@@ -3261,6 +3315,29 @@ const enabledWarehouseLocations = computed(() =>
     .filter(row => String(row?.warehouseStatus || '仓库启用').trim() === '仓库启用')
 )
 
+/** 填写弹窗仓位下拉：支持输入模糊过滤 */
+const warehouseSelectFilterKeyword = ref('')
+const filteredWarehouseSelectOptions = computed(() => {
+  const list = enabledWarehouseLocations.value
+  const kw = String(warehouseSelectFilterKeyword.value || '').trim().toLowerCase()
+  if (!kw) return list
+  return list.filter(loc => {
+    const name = String(loc?.warehouseName || '').trim().toLowerCase()
+    const sap = String(loc?.sapLocation || '').trim().toLowerCase()
+    const factory = String(loc?.factoryCode || '1000').trim().toLowerCase()
+    const label = formatWarehouseOptionLabel(loc).toLowerCase()
+    return name.includes(kw) || sap.includes(kw) || factory.includes(kw) || label.includes(kw)
+  })
+})
+
+function filterWarehouseSelectOptions(query) {
+  warehouseSelectFilterKeyword.value = String(query || '')
+}
+
+function onWarehouseSelectVisible(visible) {
+  if (!visible) warehouseSelectFilterKeyword.value = ''
+}
+
 /** 已完结表单 / 已完结物料：只读浏览，无勾选与操作 */
 const isClosedLedgerView = computed(() =>
   activeTab.value === 'formClosed' || activeTab.value === 'detailClosed'
@@ -3378,8 +3455,11 @@ const fillDialogSaveLabel = computed(() => {
   if (fillIsSingleRowCreate.value) return '确认新增并建单'
   return '确认录入数据'
 })
+/** 扩展录入行只能来自「选择单号」，不可手工增删 */
 const fillAllowRowMutate = computed(() =>
-  !fillIsSingleRowEdit.value && fillDialogMode.value !== 'formEdit'
+  !fillIsSingleRowEdit.value
+  && fillDialogMode.value !== 'formEdit'
+  && fillDialogMode.value !== 'extended'
 )
 const IMPORT_DIALOG_COLUMNS = {
   blocked: [
@@ -3425,8 +3505,8 @@ const importDialogMeta = computed(() => {
   if (importDialogType.value === 'extended') {
     return {
       title: '导入 - 扩展录入',
-      hint: '表头与扩展录入填写列完全一致（含顺序）；运单号、PO&样品必填（PO&样品仅「样品」或数字/字母），其余列有值才更新。',
-      columns: toImportColumns(EXTENDED_ENTRY_COLUMNS),
+      hint: '请先点「选择单号导出」（可多选），按导出的明细填写后导入。表头须与导出列一致；行ID勿改；运单号、PO&样品必填（PO&样品仅「样品」或数字/字母）；单号须在本次导出范围内。',
+      columns: toImportColumns(EXTENDED_IMPORT_COLUMNS),
       templateFileName: 'OutTH_扩展录入_导入模板.xlsx'
     }
   }
@@ -4269,7 +4349,7 @@ function onFormEditorClosed() {
 
 async function openAddFormDialog() {
   if (!canCreateFormFromMaterials.value) {
-    ElMessage.error('仅 PMC、物料管理员或超级管理员可从物料建单')
+    ElMessage.error('仅 PMC 或物料管理员可从物料建单')
     return
   }
   formCreateMode.value = true
@@ -4849,6 +4929,8 @@ function onAuthLogout() {
   isViewer.value = false
   isPmc.value = false
   canGrantRoles.value = false
+  pmcFormCreatorFilterInitialized.value = false
+  Object.keys(formHeaderFilterAllowed).forEach(key => delete formHeaderFilterAllowed[key])
   pageAdminRows.value = []
   formRows.value = []
   activeTab.value = 'form'
@@ -4892,11 +4974,13 @@ async function queryData() {
     selectedDetailRows.value = []
     selectedFormRows.value = []
     rebuildSlicers()
-    if (isPmc.value) {
+    // PMC 默认只看自己创建的表单；仅首次套用。用户在表头「创建人」全选放开后，后续查询不再强制改回
+    if (isPmc.value && !pmcFormCreatorFilterInitialized.value) {
       const mine = String(authUsername.value || '').trim()
       if (mine) {
         formHeaderFilterAllowed.createdBy = new Set([mine])
       }
+      pmcFormCreatorFilterInitialized.value = true
     }
     loadAvailableMonths()
     loadStatusBoardStats()
@@ -4984,7 +5068,7 @@ function initFillEditor(rows) {
 
 async function openAddRowDialog() {
   if (!canCreateMaterial.value) {
-    ElMessage.error('仅 PMC 或超级管理员可新增物料')
+    ElMessage.error('仅 PMC 可新增物料')
     return
   }
   await refreshCustomsModelKeySet()
@@ -5007,7 +5091,7 @@ async function openAddRowDialog() {
 
 function openExtendedEntryDialog() {
   if (!canManageOutTh.value) {
-    ElMessage.error('仅物料管理员或超级管理员可扩展录入')
+    ElMessage.error('仅物料管理员可扩展录入')
     return
   }
   // 扩展录入不预置空行，用「选择单号」载入
@@ -5041,6 +5125,8 @@ function openExtendedEntryHistoryDialog() {
 }
 
 const extendedFormPickVisible = ref(false)
+/** load=载入到扩展录入表；export=Excel 选单号导出 */
+const extendedFormPickPurpose = ref('load')
 const extendedFormPickIds = ref([])
 const extendedFormPickLoading = ref(false)
 const extendedFormPickKeyword = ref('')
@@ -5094,6 +5180,7 @@ function resetExtendedFormPick() {
   extendedFormPickStatusFilter.value = []
   extendedFormPickPage.pageNum = 1
   extendedFormPickSuppressSelection.value = false
+  extendedFormPickPurpose.value = 'load'
 }
 
 function onExtendedFormPickFilterChange() {
@@ -5157,6 +5244,16 @@ function clearExtendedFormPickSelection() {
 
 function onExtendedFormPickOpened() {
   nextTick(() => syncExtendedFormPickTableSelection())
+}
+
+function openExtendedFormPickForLoad() {
+  extendedFormPickPurpose.value = 'load'
+  openExtendedFormPickDialog()
+}
+
+function onExtendedImportDownloadRequest() {
+  extendedFormPickPurpose.value = 'export'
+  openExtendedFormPickDialog()
 }
 
 async function openExtendedFormPickDialog() {
@@ -5273,6 +5370,29 @@ async function confirmExtendedFormPick() {
       ElMessage.error(tips.length ? `所选单据无法载入（${tips.join('、')}）` : '所选单据没有可载入的明细行')
       return
     }
+
+    // Excel：选单号后导出明细（含行ID），供填写后回导
+    if (extendedFormPickPurpose.value === 'export') {
+      rememberExtendedImportBase(all)
+      const exportRows = all.map(row => {
+        const out = {}
+        EXTENDED_IMPORT_COLUMNS.forEach(col => {
+          out[col.prop] = row[col.prop] ?? ''
+        })
+        return out
+      })
+      importExcelDialogRef.value?.downloadDataRows?.(
+        exportRows,
+        importDialogMeta.value.templateFileName || 'OutTH_扩展录入_导入模板.xlsx'
+      )
+      extendedFormPickVisible.value = false
+      const skipHint = (skippedClosed || skippedEmpty)
+        ? `；已跳过结案 ${skippedClosed}、无明细 ${skippedEmpty}`
+        : ''
+      ElMessage.success(`已导出 ${exportRows.length} 行（${extendedImportAllowedFormNos.value.size} 个单号）${skipHint}，填写后请选择 Excel 导入`)
+      return
+    }
+
     // 扩展录入已打开：载入到当前表；否则新开扩展录入
     if (fillDialogVisible.value && fillDialogMode.value === 'extended') {
       const added = applyExtendedPickRows(all)
@@ -5312,6 +5432,10 @@ function lineToExtendedFillRow(line, formHeader = {}) {
   })
   row.formNo = String(src.formNo || formHeader.formNo || line?.formNo || '').trim()
   row.model = String(src.model || line?.model || '').trim()
+  row.factoryCode = String(src.factoryCode || line?.factoryCode || formHeader.factoryCode || '1000').trim()
+  row.warehouseLocation = String(
+    src.warehouseLocation || src.warehouseType || line?.warehouseLocation || line?.warehouseType || ''
+  ).trim()
   // 明细行主键：同单号下可有多行相同料号，保存必须按行 id 定位
   const lineId = line?.id ?? line?._lineId ?? src.id ?? src._lineId
   if (lineId != null && lineId !== '') row._lineId = Number(lineId) || lineId
@@ -5331,6 +5455,151 @@ function hasExtendedRowIdentity(row) {
   return !!String(row?.formNo || '').trim() && !!String(row?.model || '').trim()
 }
 
+function extendedImportFallbackKey(row) {
+  return [
+    String(row?.formNo || '').trim(),
+    String(row?.model || '').trim(),
+    String(row?.quantityPc || row?.quantity || '').trim(),
+    String(row?.boxCount || '').trim(),
+    String(row?.poSample || '').trim()
+  ].join('||')
+}
+
+/** 记住本次导出范围，供导入校验与行ID回写 */
+function rememberExtendedImportBase(rows) {
+  const list = stripBlankExtendedFillRows(rows)
+  const formNos = new Set()
+  const byLineId = new Map()
+  const byFallback = new Map()
+  list.forEach(row => {
+    const formNo = String(row.formNo || '').trim()
+    if (formNo) formNos.add(formNo)
+    const lineId = row._lineId ?? row.id
+    if (lineId != null && String(lineId).trim() !== '') {
+      byLineId.set(String(lineId), { ...row })
+    }
+    const fb = extendedImportFallbackKey(row)
+    if (fb && !byFallback.has(fb)) byFallback.set(fb, { ...row })
+  })
+  extendedImportAllowedFormNos.value = formNos
+  extendedImportBaseByLineId.value = byLineId
+  extendedImportBaseByFallbackKey.value = byFallback
+}
+
+/**
+ * 校验并规范化扩展录入 Excel 行：
+ * - 须先「选择单号导出」
+ * - 单号须在导出范围内
+ * - 行须能匹配导出明细（行ID 优先）
+ * - 运单号、PO&样品必填且格式合法
+ */
+function validateAndNormalizeExtendedImportRows(list) {
+  const allowed = extendedImportAllowedFormNos.value
+  if (!allowed || !allowed.size) {
+    return { ok: false, error: '请先点击「选择单号导出」并导出明细，再导入填写后的 Excel' }
+  }
+  const byLineId = extendedImportBaseByLineId.value || new Map()
+  const byFallback = extendedImportBaseByFallbackKey.value || new Map()
+  const usedLineIds = new Set()
+  const normalized = []
+  const errors = []
+
+  ;(Array.isArray(list) ? list : []).forEach((row, idx) => {
+    const lineNo = idx + 1
+    const formNo = String(row.formNo || '').trim()
+    const model = String(row.model || '').trim()
+    if (!formNo && !model) return
+    if (!formNo || !model) {
+      errors.push(`第 ${lineNo} 行须同时填写单号与料号`)
+      return
+    }
+    if (!allowed.has(formNo)) {
+      errors.push(`第 ${lineNo} 行单号「${formNo}」不在本次导出范围内`)
+      return
+    }
+    const waybillNo = String(row.waybillNo || '').trim()
+    if (!waybillNo) {
+      errors.push(`第 ${lineNo} 行请填写必填项「运单号」`)
+      return
+    }
+    const po = String(row.poSample || '').trim()
+    if (!po) {
+      errors.push(`第 ${lineNo} 行请填写必填项「PO&样品」`)
+      return
+    }
+    if (!isValidPoSample(po)) {
+      errors.push(`第 ${lineNo} 行${poSampleErrorMessage(po)}`)
+      return
+    }
+
+    const rawLineId = row._lineId ?? row.lineId
+    const lineIdText = rawLineId != null && String(rawLineId).trim() !== '' ? String(rawLineId).trim() : ''
+    let base = lineIdText ? byLineId.get(lineIdText) : null
+    if (base && usedLineIds.has(lineIdText)) {
+      errors.push(`第 ${lineNo} 行行ID「${lineIdText}」重复`)
+      return
+    }
+    if (!base) {
+      const fb = extendedImportFallbackKey({ ...row, formNo, model, poSample: po })
+      base = byFallback.get(fb) || null
+      // 再退化为单号+料号（仅当导出底稿中该组合唯一）
+      if (!base) {
+        const candidates = []
+        byLineId.forEach(v => {
+          if (String(v.formNo || '').trim() === formNo && String(v.model || '').trim() === model) {
+            candidates.push(v)
+          }
+        })
+        if (candidates.length === 1) base = candidates[0]
+      }
+    }
+    if (!base) {
+      errors.push(`第 ${lineNo} 行「${formNo} / ${model}」无法匹配导出明细（请勿改行ID、单号、料号）`)
+      return
+    }
+    const baseLineId = base._lineId ?? base.id
+    if (baseLineId != null && String(baseLineId).trim() !== '') {
+      usedLineIds.add(String(baseLineId))
+    }
+
+    const next = createEmptyFillRow()
+    EXTENDED_ENTRY_COLUMNS.forEach(col => {
+      const fromImport = row[col.prop]
+      if (fromImport != null && String(fromImport).trim() !== '') {
+        next[col.prop] = fromImport
+      } else if (base[col.prop] != null && String(base[col.prop]).trim() !== '') {
+        next[col.prop] = base[col.prop]
+      }
+    })
+    next.formNo = formNo
+    next.model = model
+    next.waybillNo = waybillNo
+    next.poSample = po
+    next.factoryCode = String(base.factoryCode || row.factoryCode || '1000').trim() || '1000'
+    if (String(next.warehouseLocation || '').trim()) {
+      const resolved = resolveWarehouseLocationInput(next.warehouseLocation)
+      if (resolved) {
+        next.warehouseLocation = resolved.warehouseLocation
+        next.factoryCode = resolved.factoryCode || next.factoryCode
+      }
+    }
+    if (baseLineId != null && String(baseLineId).trim() !== '') {
+      next._lineId = Number(baseLineId) || baseLineId
+    }
+    if (base._legacyDetailId != null) next._legacyDetailId = base._legacyDetailId
+    if (base._lineNo != null) next._lineNo = base._lineNo
+    normalized.push(next)
+  })
+
+  if (errors.length) {
+    return { ok: false, error: errors[0], extraCount: Math.max(0, errors.length - 1) }
+  }
+  if (!normalized.length) {
+    return { ok: false, error: '导入数据缺少有效「单号+料号」行' }
+  }
+  return { ok: true, rows: stripBlankExtendedFillRows(normalized) }
+}
+
 function openExtendedEntryWithRows(rows) {
   fillIsSingleRowEdit.value = false
   fillIsSingleRowCreate.value = false
@@ -5343,6 +5612,7 @@ function openExtendedEntryWithRows(rows) {
   fillSelectedCell.value = { rowIndex: 0, colIndex: 0 }
   fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
   fillDialogVisible.value = true
+  refreshWarehouseLocationOptions()
   nextTick(() => {
     fillTableWrapper.value?.focus?.()
   })
@@ -5539,21 +5809,19 @@ async function onImportDialogConfirm(rows) {
       fillIsSingleRowCreate.value = false
       fillDialogMode.value = 'extended'
       fillFormEditMeta.value = null
-      const normalized = stripBlankExtendedFillRows(list.map(row => {
-        const next = createEmptyFillRow()
-        EXTENDED_ENTRY_COLUMNS.forEach(col => {
-          if (row[col.prop] != null) next[col.prop] = row[col.prop]
-        })
-        return next
-      }))
-      if (!normalized.length) {
-        ElMessage.error('导入数据缺少有效「单号+料号」行')
+      const checked = validateAndNormalizeExtendedImportRows(list)
+      if (!checked.ok) {
+        ElMessage.error(checked.error)
+        if (checked.extraCount > 0) {
+          ElMessage.error(`另有 ${checked.extraCount} 处校验未通过`)
+        }
         return
       }
+      const normalized = checked.rows
       initFillEditor(normalized)
       fillDialogVisible.value = true
       importDialogVisible.value = false
-      ElMessage.success(`已载入 ${normalized.length} 行，请确认后保存`)
+      ElMessage.success(`已载入 ${normalized.length} 行（校验通过），请确认后保存`)
       return
     }
     if (importDialogType.value === 'blocked') {
@@ -5690,7 +5958,7 @@ function rowToUpdatePayload(row, tab) {
 
 async function removeTodoFromMark(row) {
   if (!canAccessTodo.value || todoActionSaving.value) {
-    if (!canAccessTodo.value) ElMessage.error('仅物料管理员或超级管理员可挪出待办')
+    if (!canAccessTodo.value) ElMessage.error('仅物料管理员可挪出待办')
     return
   }
   const todoId = row?.todoId
@@ -5941,13 +6209,28 @@ function onFillUrgencyPick(row, level) {
 
 function onFillWarehousePick(row, sapLocation) {
   if (!row) return
-  const loc = enabledWarehouseLocations.value.find(item => String(item?.sapLocation || '').trim() === String(sapLocation || '').trim())
-  if (!loc) return
-  const nextSap = String(loc.sapLocation || '').trim()
+  const raw = String(sapLocation ?? '').trim()
+  if (!raw) {
+    if (!String(row.warehouseLocation || '').trim() && !String(row.factoryCode || '').trim()) return
+    saveFillHistory()
+    row.factoryCode = ''
+    row.warehouseLocation = ''
+    fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
+    return
+  }
+  // 下拉选中 / 输入模糊值：统一走解析（支持 SAP、仓库名、名称(SAP) 等）
+  const resolved = resolveWarehouseLocationInput(raw)
+  if (!resolved) {
+    ElMessage.warning(`未匹配到启用仓位：${raw}`)
+    return
+  }
+  const nextSap = resolved.warehouseLocation
+  const nextFactory = resolved.factoryCode
   const curSap = String(row.warehouseLocation || '').trim()
-  if (nextSap === curSap) return
+  const curFactory = String(row.factoryCode || '').trim()
+  if (nextSap === curSap && nextFactory === curFactory) return
   saveFillHistory()
-  row.factoryCode = String(loc.factoryCode || '1000').trim()
+  row.factoryCode = nextFactory
   row.warehouseLocation = nextSap
   fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
 }
@@ -6025,7 +6308,7 @@ function onTodoSelectionChange(rows) {
 
 function onStatusTagClick(row, tab) {
   if (!canManageOutTh.value) {
-    ElMessage.error('仅物料管理员或超级管理员可变更状态')
+    ElMessage.error('仅物料管理员可变更状态')
     return
   }
   openStatusChangeDialog(row, tab)
@@ -6155,7 +6438,7 @@ async function openStatusLogDialog(row, tab) {
 async function submitStatusChange() {
   if (statusChangeSaving.value) return
   if (!canManageOutTh.value) {
-    ElMessage.error('仅物料管理员或超级管理员可变更状态')
+    ElMessage.error('仅物料管理员可变更状态')
     return
   }
   const toStatus = String(statusChangeForm.toStatus || '').trim()
@@ -6370,7 +6653,7 @@ async function submitBatchStatusChange() {
 
 async function pushRowToTodo(row) {
   if (!canAccessTodo.value) {
-    ElMessage.error('仅物料管理员或超级管理员可将列表加入待办')
+    ElMessage.error('仅物料管理员可将列表加入待办')
     return
   }
   if (todoActionSaving.value || loading.value) return
@@ -6400,7 +6683,7 @@ async function pushRowToTodo(row) {
 
 async function pushSelectedToTodo() {
   if (!canAccessTodo.value) {
-    ElMessage.error('仅物料管理员或超级管理员可将列表加入待办')
+    ElMessage.error('仅物料管理员可将列表加入待办')
     return
   }
   if (todoActionSaving.value || loading.value) return
@@ -6438,7 +6721,7 @@ async function pushSelectedToTodo() {
 
 async function removeSelectedFromTodo() {
   if (!canAccessTodo.value) {
-    ElMessage.error('仅物料管理员或超级管理员可取消待办')
+    ElMessage.error('仅物料管理员可取消待办')
     return
   }
   if (todoActionSaving.value || loading.value) return
@@ -6580,8 +6863,8 @@ async function loadBlockedModels() {
 }
 
 async function addBlockedModelsBatch() {
-  if (!canManageOutTh.value) {
-    ElMessage.error('仅管理员可编辑')
+  if (!canEditConfigLists.value) {
+    ElMessage.error('当前账号无配置维护权限')
     return
   }
   if (blockedModelSaving.value) return
@@ -6633,7 +6916,7 @@ function cancelBlockedModelEdit() {
 }
 
 async function saveBlockedModelEdit(row) {
-  if (!canManageOutTh.value || blockedModelSaving.value) return
+  if (!canEditConfigLists.value || blockedModelSaving.value) return
   const model = String(blockedEditModel.value || '').trim()
   if (!model) {
     ElMessage.error('请填写料号')
@@ -6654,7 +6937,7 @@ async function saveBlockedModelEdit(row) {
 }
 
 async function removeBlockedModel(row) {
-  if (!canManageOutTh.value) return
+  if (!canEditConfigLists.value) return
   try {
     await ElMessageBox.confirm(`确定删除料号「${row.model}」？`, '删除确认', {
       type: 'error',
@@ -6678,7 +6961,7 @@ function onBlockedModelSelectionChange(rows) {
 }
 
 async function removeBlockedModelsBatch() {
-  if (!canManageOutTh.value || blockedModelSaving.value) return
+  if (!canEditConfigLists.value || blockedModelSaving.value) return
   const rows = blockedModelSelectedRows.value.filter(r => r?.id)
   if (!rows.length) {
     ElMessage.error('请先勾选要删除的料号')
@@ -6776,10 +7059,13 @@ function findWarehouseByRow(row) {
 }
 
 function formatWarehouseLocationDisplay(row) {
+  // 列表/单元格只展示 SAP 库存地点；下拉选项仍用 formatWarehouseOptionLabel 显示全称
   const loc = findWarehouseByRow(row)
-  if (loc) return formatWarehouseOptionLabel(loc)
-  const sap = String(row?.warehouseLocation ?? row?.warehouseType ?? '').trim()
-  return sap
+  if (loc) {
+    const sap = String(loc.sapLocation || '').trim()
+    if (sap) return sap
+  }
+  return String(row?.warehouseLocation ?? row?.warehouseType ?? '').trim()
 }
 
 function resolveWarehouseLocationInput(text) {
@@ -6965,7 +7251,7 @@ function parseCustomsDraft(text) {
 }
 
 async function addCustomsModelsBatch() {
-  if (!canManageOutTh.value || customsModelSaving.value) return
+  if (!canEditConfigLists.value || customsModelSaving.value) return
   const rows = parseCustomsDraft(customsModelDraft.value)
   if (!rows.length) {
     ElMessage.error('请填写料号')
@@ -7005,7 +7291,7 @@ function cancelCustomsModelEdit() {
 }
 
 async function saveCustomsModelEdit(row) {
-  if (!canManageOutTh.value || customsModelSaving.value) return
+  if (!canEditConfigLists.value || customsModelSaving.value) return
   const model = String(customsEditModel.value || '').trim()
   if (!model) {
     ElMessage.error('请填写料号')
@@ -7026,7 +7312,7 @@ async function saveCustomsModelEdit(row) {
 }
 
 async function removeCustomsModel(row) {
-  if (!canManageOutTh.value) return
+  if (!canEditConfigLists.value) return
   try {
     await ElMessageBox.confirm(`确定删除料号「${row.model}」？删除后对应台账报关资料将变为「无」。`, '删除确认', {
       type: 'error',
@@ -7051,7 +7337,7 @@ function onCustomsModelSelectionChange(rows) {
 }
 
 async function removeCustomsModelsBatch() {
-  if (!canManageOutTh.value || customsModelSaving.value) return
+  if (!canEditConfigLists.value || customsModelSaving.value) return
   const rows = customsModelSelectedRows.value.filter(r => r?.id)
   if (!rows.length) {
     ElMessage.error('请先勾选要删除的料号')
@@ -7125,7 +7411,7 @@ function startWarehouseLocationEdit(row) {
 }
 
 async function saveWarehouseLocationEdit(row) {
-  if (!canManageOutTh.value || warehouseLocationSaving.value) return
+  if (!canEditConfigLists.value || warehouseLocationSaving.value) return
   const factoryCode = String(warehouseEditForm.factoryCode || '').trim()
   const warehouseName = String(warehouseEditForm.warehouseName || '').trim()
   const sapLocation = String(warehouseEditForm.sapLocation || '').trim()
@@ -7148,7 +7434,7 @@ async function saveWarehouseLocationEdit(row) {
 }
 
 async function removeWarehouseLocation(row) {
-  if (!canManageOutTh.value) return
+  if (!canEditConfigLists.value) return
   const label = `${row.factoryCode || ''} / ${row.warehouseName || ''} / ${row.sapLocation || ''}`
   try {
     await ElMessageBox.confirm(`确定删除仓位「${label}」？`, '删除确认', {
@@ -7173,7 +7459,7 @@ function onWarehouseLocationSelectionChange(rows) {
 }
 
 async function removeWarehouseLocationsBatch() {
-  if (!canManageOutTh.value || warehouseLocationSaving.value) return
+  if (!canEditConfigLists.value || warehouseLocationSaving.value) return
   const rows = warehouseLocationSelectedRows.value.filter(r => r?.id)
   if (!rows.length) {
     ElMessage.error('请先勾选要删除的记录')
@@ -7321,7 +7607,13 @@ function validateFillRequiredFields(rows) {
         errors.push(`第 ${idx + 1} 行${poSampleErrorMessage(po)}`)
       }
     }
-    if (fillDialogMode.value !== 'extended' && !isFillRowEmpty(row)) {
+    // 扩展录入：仓位可改；有值则校验合法性（空则本次不覆盖库内仓位）
+    if (fillDialogMode.value === 'extended') {
+      if (String(row.warehouseLocation ?? '').trim()) {
+        const whErr = validateWarehouseOnFillRow(row, idx)
+        if (whErr) errors.push(whErr)
+      }
+    } else if (!isFillRowEmpty(row)) {
       const whErr = validateWarehouseOnFillRow(row, idx)
       if (whErr) errors.push(whErr)
     }
@@ -7330,17 +7622,29 @@ function validateFillRequiredFields(rows) {
 }
 
 function addFillRow() {
+  if (fillDialogMode.value === 'extended') {
+    ElMessage.warning('扩展录入不可手工增行，请通过「选择单号」或 Excel 导入载入')
+    return
+  }
   saveFillHistory()
   fillRows.value.push(createEmptyFillRow())
 }
 
 function insertFillRowAbove(index) {
+  if (fillDialogMode.value === 'extended') {
+    ElMessage.warning('扩展录入不可手工增行，请通过「选择单号」或 Excel 导入载入')
+    return
+  }
   saveFillHistory()
   const i = Math.max(0, Math.min(index, fillRows.value.length))
   fillRows.value.splice(i, 0, createEmptyFillRow())
 }
 
 function removeFillRow(index) {
+  if (fillDialogMode.value === 'extended') {
+    ElMessage.warning('扩展录入不可删行；不需要的单号请勿载入，或关闭后重新选择')
+    return
+  }
   saveFillHistory()
   fillRows.value.splice(index, 1)
   // 扩展录入删光后保持空表；其它模式保留一行空行便于继续填
@@ -7633,17 +7937,22 @@ function applyPasteToFillRows(pasteRows, startRow, startCol) {
   const rowIndex = Math.max(0, startRow)
   const colIndex = Math.max(0, startCol)
   const requiredRows = rowIndex + pasteRows.length
-  while (fillRows.value.length < requiredRows) {
-    fillRows.value.push(createEmptyFillRow())
+  // 扩展录入不可因粘贴自动增行
+  if (fillDialogMode.value !== 'extended') {
+    while (fillRows.value.length < requiredRows) {
+      fillRows.value.push(createEmptyFillRow())
+    }
   }
   let maxCols = 0
   pasteRows.forEach((cells, rIdx) => {
+    const targetRowIdx = rowIndex + rIdx
+    if (targetRowIdx >= fillRows.value.length) return
     if (cells.length > maxCols) maxCols = cells.length
     cells.forEach((val, cIdx) => {
       const targetCol = colIndex + cIdx
       if (targetCol >= fillColumns.value.length) return
       const prop = fillColumns.value[targetCol].prop
-      const target = fillRows.value[rowIndex + rIdx]
+      const target = fillRows.value[targetRowIdx]
       // 单号/料号：已有值不可粘贴改写；空位允许粘贴，便于整表导入定位
       if (isFillReadonlyKeyProp(prop) && String(target?.[prop] ?? '').trim()) return
       const raw = String(val).replace(/\n/g, ' ').trim()
@@ -7655,7 +7964,7 @@ function applyPasteToFillRows(pasteRows, startRow, startCol) {
         return
       }
       if (isFillDateColumn(prop)) {
-        assignPastedDateCell(target, prop, raw, rowIndex + rIdx + 1)
+        assignPastedDateCell(target, prop, raw, targetRowIdx + 1)
       } else if (isFillCustomsColumn(prop)) {
         // 报关资料不可粘贴改写，由料号清单自动关联
         return
@@ -7673,7 +7982,7 @@ function applyPasteToFillRows(pasteRows, startRow, startCol) {
       }
       touchFillCell(target, prop)
     })
-    syncFillRowCustomsInfo(fillRows.value[rowIndex + rIdx])
+    syncFillRowCustomsInfo(fillRows.value[targetRowIdx])
   })
   return maxCols
 }
@@ -7738,11 +8047,32 @@ async function copyFillSelectionToClipboard() {
   const { r0, r1, c0, c1 } = getFillSelectionRect()
   const rows = r1 - r0 + 1
   const cols = c1 - c0 + 1
+  const okMsg = rows * cols > 1 ? `已复制 ${rows} 行 × ${cols} 列` : '已复制'
   try {
-    await navigator.clipboard.writeText(text)
-    ElMessage.success(rows * cols > 1 ? `已复制 ${rows} 行 × ${cols} 列` : '已复制')
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      ElMessage.success(okMsg)
+      return
+    }
+    throw new Error('no clipboard api')
   } catch {
-    ElMessage.error('复制失败，请检查浏览器剪贴板权限')
+    // 不依赖浏览器剪贴板权限：用临时 textarea + execCommand 兜底
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.setAttribute('readonly', '')
+      ta.style.position = 'fixed'
+      ta.style.left = '-9999px'
+      ta.style.top = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      const ok = document.execCommand('copy')
+      document.body.removeChild(ta)
+      if (!ok) throw new Error('execCommand failed')
+      ElMessage.success(okMsg)
+    } catch {
+      ElMessage.error('复制失败，请手动框选后 Ctrl+C')
+    }
   }
 }
 
@@ -7765,6 +8095,8 @@ function handleFillShortcut(event) {
   }
   if (key === 'c') {
     if (isFillInputTextPartialSelection()) return false
+    // 仓位下拉输入框内交给浏览器原生复制
+    if (event.target?.closest?.('.warehouse-cell')) return false
     event.preventDefault()
     stopFillEdit()
     void copyFillSelectionToClipboard()
@@ -7772,6 +8104,7 @@ function handleFillShortcut(event) {
   }
   if (key === 'x') {
     if (isFillInputTextPartialSelection()) return false
+    if (event.target?.closest?.('.warehouse-cell')) return false
     event.preventDefault()
     stopFillEdit()
     void cutFillSelectionToClipboard()
@@ -7779,7 +8112,11 @@ function handleFillShortcut(event) {
   }
   if (key === 'v') {
     // 交给 paste 事件（可拿到 clipboardData）；若在非可编辑区则主动读剪贴板
-    if (event.target?.closest?.('input.cell-input') || event.target?.closest?.('.cell-date-edit')) {
+    if (
+      event.target?.closest?.('input.cell-input')
+      || event.target?.closest?.('.cell-date-edit')
+      || event.target?.closest?.('.warehouse-cell')
+    ) {
       return false
     }
     event.preventDefault()
@@ -7794,13 +8131,19 @@ async function pasteFillFromClipboard(event) {
   let text = event?.clipboardData?.getData('text/plain') || event?.clipboardData?.getData('text') || ''
   if (!text) {
     try {
-      text = await navigator.clipboard.readText()
+      if (navigator.clipboard?.readText) {
+        text = await navigator.clipboard.readText()
+      }
     } catch {
-      ElMessage.error('无法读取剪贴板，请使用 Ctrl+V 粘贴到单元格')
-      return
+      // 无剪贴板读权限时，依赖 Ctrl+V 触发的 paste 事件携带 clipboardData
     }
   }
-  if (!text) return
+  if (!text) {
+    if (!event?.clipboardData) {
+      ElMessage.info('请使用 Ctrl+V 直接粘贴到表格（无需额外剪贴板授权）')
+    }
+    return
+  }
 
   const lines = parsePasteAsRows(text)
   if (!lines.length) return
@@ -7860,7 +8203,16 @@ async function handleFillPaste(event) {
 
 function handleFillTableKeyDown(event) {
   if (handleFillShortcut(event)) return
-  if (event.target?.closest?.('input.cell-input') || event.target?.closest?.('.cell-date-edit') || event.target?.closest?.('.cell-date-input')) return
+  // 单元格原生输入 / 仓位下拉搜索框：交给浏览器删字，不要清空整格
+  if (
+    event.target?.closest?.('input.cell-input')
+    || event.target?.closest?.('.cell-date-edit')
+    || event.target?.closest?.('.cell-date-input')
+    || event.target?.closest?.('.warehouse-cell')
+    || event.target?.closest?.('.el-select')
+    || event.target?.tagName === 'INPUT'
+    || event.target?.tagName === 'TEXTAREA'
+  ) return
   const { rowIndex, colIndex } = fillSelectedCell.value
   const extend = event.shiftKey
   if (event.key === 'ArrowUp') { event.preventDefault(); moveToFillCell(rowIndex - 1, colIndex, { extend }) }
@@ -8034,6 +8386,10 @@ async function saveFillDialogData() {
           const v = String(row[col.prop] ?? '').trim()
           if (v && v !== '/' && v !== '-') next[col.prop] = v
         })
+        // 仓位随 SAP 地点一并带上工厂，便于后端写回物料表
+        if (next.warehouseLocation) {
+          next.factoryCode = String(row.factoryCode || '1000').trim() || '1000'
+        }
         return next
       })
       const withFields = payloadRows.filter(r => Object.keys(r).length > 2)
@@ -9067,6 +9423,25 @@ button.guide-jump:hover {
   display: flex;
   align-items: center;
   min-height: 28px;
+  width: 100%;
+}
+
+.warehouse-select {
+  width: 100%;
+}
+
+.warehouse-select :deep(.el-select__wrapper) {
+  min-height: 28px;
+  box-shadow: none;
+  border: 1px solid #dcdfe6;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.warehouse-select :deep(.el-select__wrapper.is-focused),
+.warehouse-select :deep(.el-select__wrapper:hover) {
+  border-color: #409eff;
+  box-shadow: none;
 }
 
 .warehouse-pick-btn {
@@ -9172,6 +9547,23 @@ button.guide-jump:hover {
 
 .warehouse-import-actions {
   margin-bottom: 8px;
+}
+
+.warehouse-dialog-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.warehouse-dialog-toolbar .config-list-search {
+  flex: 1;
+  min-width: 0;
+  max-width: 420px;
+}
+
+.warehouse-dialog-table {
+  width: 100%;
 }
 
 .blocked-batch-actions {
@@ -11215,5 +11607,14 @@ button.guide-jump:hover {
   --el-button-hover-border-color: #a67c52;
   --el-button-active-bg-color: #967047;
   --el-button-active-border-color: #967047;
+}
+
+.out-th-warehouse-dialog.el-dialog {
+  max-width: 1100px;
+  margin-bottom: 2vh;
+}
+.out-th-warehouse-dialog .el-dialog__body {
+  padding-top: 8px;
+  padding-bottom: 8px;
 }
 </style>

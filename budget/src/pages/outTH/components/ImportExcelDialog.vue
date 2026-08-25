@@ -11,7 +11,7 @@
     <p class="imp-hint">{{ hint }}</p>
 
     <div v-loading="parsing || confirming" class="imp-toolbar">
-      <el-button :disabled="parsing || confirming" @click="downloadTemplate">下载模板</el-button>
+      <el-button :disabled="parsing || confirming" @click="onDownloadClick">{{ downloadButtonText }}</el-button>
       <el-upload
         :auto-upload="false"
         :show-file-list="false"
@@ -40,10 +40,13 @@ const props = defineProps({
   hint: { type: String, default: '' },
   columns: { type: Array, default: () => [] },
   templateFileName: { type: String, default: '导入模板.xlsx' },
-  confirming: { type: Boolean, default: false }
+  confirming: { type: Boolean, default: false },
+  /** 为 true 时不下载空白模板，改为向外抛出 download-request（如扩展录入先选单号再导出） */
+  customDownload: { type: Boolean, default: false },
+  downloadButtonText: { type: String, default: '下载模板' }
 })
 
-const emit = defineEmits(['update:modelValue', 'confirm'])
+const emit = defineEmits(['update:modelValue', 'confirm', 'download-request'])
 
 const fileName = ref('')
 const parsing = ref(false)
@@ -184,11 +187,52 @@ function buildTemplateSheet() {
   return ws
 }
 
+function onDownloadClick() {
+  if (props.customDownload) {
+    emit('download-request')
+    return
+  }
+  downloadTemplate()
+}
+
 function downloadTemplate() {
   const wb = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb, buildTemplateSheet(), '导入模板')
   XLSX.writeFile(wb, props.templateFileName || '导入模板.xlsx')
 }
+
+/** 按当前列定义导出已有数据行（扩展录入：选单号后带出明细） */
+function downloadDataRows(dataRows, fileName) {
+  const header = props.columns.map(col => col.label)
+  const body = (Array.isArray(dataRows) ? dataRows : []).map(row =>
+    props.columns.map(col => {
+      const raw = row?.[col.key]
+      if (raw == null) return ''
+      if (isDateColumn(col)) return normalizeImportDate(raw) || String(raw).trim()
+      return String(raw).trim()
+    })
+  )
+  const ws = XLSX.utils.aoa_to_sheet([header, ...body])
+  props.columns.forEach((col, idx) => {
+    if (!isDateColumn(col)) return
+    body.forEach((cells, rowIdx) => {
+      const text = cells[idx]
+      const parts = parseYmdText(text)
+      if (!parts) return
+      const addr = XLSX.utils.encode_cell({ r: rowIdx + 1, c: idx })
+      ws[addr] = {
+        t: 'n',
+        v: ymdToExcelSerial(parts.year, parts.month, parts.day),
+        z: 'yyyy/mm/dd'
+      }
+    })
+  })
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, '导入模板')
+  XLSX.writeFile(wb, fileName || props.templateFileName || '导入模板.xlsx')
+}
+
+defineExpose({ downloadDataRows })
 
 function parseSheetRows(ws) {
   const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true })

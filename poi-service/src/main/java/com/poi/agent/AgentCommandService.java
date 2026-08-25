@@ -1,0 +1,553 @@
+package com.poi.agent;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.poi.entity.AgentCommand;
+import com.poi.entity.AgentCommandEvent;
+import com.poi.feishu.AgentFeishuFileService;
+import com.poi.mapper.AgentCommandEventMapper;
+import com.poi.mapper.AgentCommandMapper;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+@Service
+public class AgentCommandService {
+
+    private static final int DISPATCH_DB_RETRY = 5;
+    private static final long DISPATCH_DB_RETRY_MS = 200L;
+
+    /** 同业务视为「在跑」的状态：终态 SUCCESS/FAILED/CANCELLED 不拦截；不同业务可并行。 */
+    private static final List<String> ACTIVE_STATUSES = Collections.unmodifiableList(Arrays.asList(
+            "CREATED", "PLANNING", "EXECUTING", "WAITING", "VERIFYING", "RETRY", "HUMAN_REQUIRED"
+    ));
+
+    /** 活跃状态超过该分钟数无推进，视为僵尸任务并自动释放占用。 */
+    private static final long STALE_ACTIVE_MINUTES = 15L;
+
+    private static final String BUSY_MESSAGE = "已有在执行，请勿重复触发";
+
+    @Autowired
+    private AgentCommandMapper commandMapper;
+
+    @Autowired
+    private AgentCommandEventMapper eventMapper;
+
+    @Autowired
+    private DesktopAgentClient desktopAgentClient;
+
+    @Autowired
+    private AgentFeishuFileService agentFeishuFileService;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    /** 同业务串行下发，避免并发请求同时通过校验。 */
+    private final ConcurrentHashMap<String, Object> businessDispatchLocks = new ConcurrentHashMap<String, Object>();
+
+    /**
+     * 业务指令下发：校验 → 转发 desktop-agent → 从同库读取落库结果。
+     * 同 businessType 已有在跑任务时直接拒绝；不同业务互不影响。查询接口不拦截。
+     */
+    public AgentCommandView dispatch(AgentCommandDispatchRequest request) {
+        if (request == null || isBlank(request.getBusinessType())) {
+            throw new IllegalArgumentException("businessType 不能为空");
+        }
+        String businessType = request.getBusinessType().trim();
+        Object lock = businessDispatchLocks.computeIfAbsent(businessType.toLowerCase(), k -> new Object());
+        synchronized (lock) {
+            AgentCommand running = findActiveByBusinessType(businessType);
+            if (running != null) {
+                throw new IllegalStateException(BUSY_MESSAGE
+                        + "（businessType=" + businessType
+                        + ", commandId=" + running.getCommandId()
+                        + ", status=" + running.getStatus() + "）");
+            }
+            Map<String, Object> dispatched = desktopAgentClient.dispatch(request);
+            String commandId = stringVal(dispatched.get("commandId"));
+            if (isBlank(commandId)) {
+                commandId = request.getCommandId();
+            }
+            if (isBlank(commandId)) {
+                throw new IllegalStateException("desktop-agent 未返回 commandId");
+            }
+            AgentCommand saved = waitForCommandRecord(commandId.trim());
+            if (saved != null) {
+                return toView(saved, true);
+            }
+            return buildFallbackView(commandId.trim(), request, dispatched);
+        }
+    }
+
+    /** 同业务是否已有未结束任务（含 HUMAN_REQUIRED）。僵尸 CREATED/卡住任务会自动释放。 */
+    private AgentCommand findActiveByBusinessType(String businessType) {
+        if (isBlank(businessType)) {
+            return null;
+        }
+        List<AgentCommand> rows = commandMapper.selectList(
+                new LambdaQueryWrapper<AgentCommand>()
+                        .eq(AgentCommand::getBusinessType, businessType.trim())
+                        .in(AgentCommand::getStatus, ACTIVE_STATUSES)
+                        .orderByDesc(AgentCommand::getUpdatedAt)
+                        .last("OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY"));
+        if (rows == null || rows.isEmpty()) {
+            return null;
+        }
+        for (AgentCommand row : rows) {
+            if (isStaleActive(row)) {
+                markStaleFailed(row);
+                continue;
+            }
+            return row;
+        }
+        return null;
+    }
+
+    private boolean isStaleActive(AgentCommand row) {
+        if (row == null) {
+            return true;
+        }
+        LocalDateTime anchor = row.getUpdatedAt() != null ? row.getUpdatedAt() : row.getCreatedAt();
+        if (anchor == null) {
+            return true;
+        }
+        return anchor.isBefore(LocalDateTime.now().minusMinutes(STALE_ACTIVE_MINUTES));
+    }
+
+    private void markStaleFailed(AgentCommand row) {
+        String oldStatus = row.getStatus();
+        row.setStatus("FAILED");
+        String reason = "超时未推进，自动释放占用（原 status=" + oldStatus
+                + ", commandId=" + row.getCommandId() + "）";
+        if (isBlank(row.getError())) {
+            row.setError(reason);
+        }
+        row.setReason(reason);
+        row.setUpdatedAt(LocalDateTime.now());
+        commandMapper.updateById(row);
+    }
+
+    /**
+     * 指令执行反馈：读取 agent_command 及最近事件。
+     */
+    public AgentCommandView getByCommandId(String commandId) {
+        AgentCommand command = requireCommand(commandId);
+        // 查询反馈时顺带触发推送，不必等定时任务（仍约秒级，无需重启后端）
+        if (command != null && "SUCCESS".equalsIgnoreCase(command.getStatus())) {
+            agentFeishuFileService.pushIfNeeded(command, false);
+        }
+        return toView(command, true);
+    }
+
+    public AgentCommandView pushFeishu(String commandId) {
+        AgentCommand command = requireCommand(commandId);
+        agentFeishuFileService.pushIfNeeded(command, true);
+        return toView(command, true);
+    }
+
+    public List<AgentCommandView> list(String businessType, String status, String externalRef, Integer limit) {
+        int size = limit == null || limit < 1 ? 50 : Math.min(limit, 200);
+        LambdaQueryWrapper<AgentCommand> wrapper = new LambdaQueryWrapper<AgentCommand>()
+                .orderByDesc(AgentCommand::getCreatedAt)
+                .last("OFFSET 0 ROWS FETCH NEXT " + size + " ROWS ONLY");
+        if (!isBlank(businessType)) {
+            wrapper.eq(AgentCommand::getBusinessType, businessType.trim());
+        }
+        if (!isBlank(status)) {
+            wrapper.eq(AgentCommand::getStatus, status.trim());
+        }
+        if (!isBlank(externalRef)) {
+            wrapper.eq(AgentCommand::getExternalRef, externalRef.trim());
+        }
+        List<AgentCommand> rows = commandMapper.selectList(wrapper);
+        List<AgentCommandView> views = new ArrayList<AgentCommandView>();
+        for (AgentCommand row : rows) {
+            views.add(toView(row, false));
+        }
+        return views;
+    }
+
+    public AgentCommandView update(String commandId, AgentCommandUpdateRequest request) {
+        AgentCommand command = requireCommand(commandId);
+        if (request == null) {
+            return toView(command, true);
+        }
+        if (!isBlank(request.getInstruction())) {
+            command.setInstruction(request.getInstruction().trim());
+        }
+        if (!isBlank(request.getStatus())) {
+            command.setStatus(request.getStatus().trim());
+        }
+        if (request.getError() != null) {
+            command.setError(request.getError());
+        }
+        if (request.getReason() != null) {
+            command.setReason(request.getReason());
+        }
+        if (request.getExternalRef() != null) {
+            command.setExternalRef(request.getExternalRef());
+        }
+        command.setUpdatedAt(LocalDateTime.now());
+        commandMapper.updateById(command);
+        return toView(requireCommand(commandId), true);
+    }
+
+    public AgentCommandView cancel(String commandId) {
+        AgentCommand command = requireCommand(commandId);
+        try {
+            desktopAgentClient.cancel(commandId);
+        } catch (Exception ignored) {
+            // Agent 不可达时仍释放库占用，避免「已有在执行」永久卡住
+        }
+        AgentCommand latest = findByCommandId(commandId);
+        if (latest == null) {
+            AgentCommandView view = new AgentCommandView();
+            view.setCommandId(commandId);
+            view.setStatus("CANCELLED");
+            return view;
+        }
+        String status = latest.getStatus() == null ? "" : latest.getStatus().trim();
+        if (!"SUCCESS".equalsIgnoreCase(status)
+                && !"FAILED".equalsIgnoreCase(status)
+                && !"CANCELLED".equalsIgnoreCase(status)) {
+            latest.setStatus("CANCELLED");
+            latest.setReason("手动取消，释放业务占用");
+            latest.setUpdatedAt(LocalDateTime.now());
+            commandMapper.updateById(latest);
+            latest = findByCommandId(commandId);
+        }
+        return toView(latest != null ? latest : command, true);
+    }
+
+    /**
+     * 统一停止：可不传 commandId。
+     * - 有 commandId：停指定任务
+     * - 有 businessType：停该业务下全部在跑任务
+     * - 都不传：停当前所有在跑任务
+     */
+    public List<AgentCommandView> cancelRunning(String commandId, String businessType) {
+        if (!isBlank(commandId)) {
+            return Collections.singletonList(cancel(commandId.trim()));
+        }
+        List<AgentCommand> actives = findAllActive(businessType);
+        if (actives.isEmpty()) {
+            throw new IllegalStateException(isBlank(businessType)
+                    ? "当前没有在执行的任务"
+                    : "业务 " + businessType.trim() + " 当前没有在执行的任务");
+        }
+        List<AgentCommandView> views = new ArrayList<AgentCommandView>();
+        for (AgentCommand row : actives) {
+            if (row == null || isBlank(row.getCommandId())) {
+                continue;
+            }
+            views.add(cancel(row.getCommandId()));
+        }
+        if (views.isEmpty()) {
+            throw new IllegalStateException("当前没有在执行的任务");
+        }
+        return views;
+    }
+
+    private List<AgentCommand> findAllActive(String businessType) {
+        LambdaQueryWrapper<AgentCommand> wrapper = new LambdaQueryWrapper<AgentCommand>()
+                .in(AgentCommand::getStatus, ACTIVE_STATUSES)
+                .orderByDesc(AgentCommand::getUpdatedAt)
+                .last("OFFSET 0 ROWS FETCH NEXT 50 ROWS ONLY");
+        if (!isBlank(businessType)) {
+            wrapper.eq(AgentCommand::getBusinessType, businessType.trim());
+        }
+        List<AgentCommand> rows = commandMapper.selectList(wrapper);
+        if (rows == null || rows.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<AgentCommand> alive = new ArrayList<AgentCommand>();
+        for (AgentCommand row : rows) {
+            if (isStaleActive(row)) {
+                markStaleFailed(row);
+                continue;
+            }
+            alive.add(row);
+        }
+        return alive;
+    }
+
+    @Transactional
+    public void delete(String commandId) {
+        requireCommand(commandId);
+        eventMapper.delete(new LambdaQueryWrapper<AgentCommandEvent>()
+                .eq(AgentCommandEvent::getCommandId, commandId));
+        commandMapper.delete(new LambdaQueryWrapper<AgentCommand>()
+                .eq(AgentCommand::getCommandId, commandId));
+    }
+
+    private AgentCommand waitForCommandRecord(String commandId) {
+        for (int i = 0; i < DISPATCH_DB_RETRY; i++) {
+            AgentCommand saved = findByCommandId(commandId);
+            if (saved != null) {
+                return saved;
+            }
+            if (i < DISPATCH_DB_RETRY - 1) {
+                try {
+                    Thread.sleep(DISPATCH_DB_RETRY_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        return null;
+    }
+
+    private AgentCommandView buildFallbackView(String commandId,
+                                               AgentCommandDispatchRequest request,
+                                               Map<String, Object> dispatched) {
+        AgentCommandView view = new AgentCommandView();
+        view.setCommandId(commandId);
+        view.setBusinessType(stringVal(dispatched.get("businessType")));
+        if (isBlank(view.getBusinessType())) {
+            view.setBusinessType(request.getBusinessType());
+        }
+        view.setStatus(stringVal(dispatched.get("status")));
+        view.setSource(isBlank(request.getSource()) ? "feishu_miaoda" : request.getSource());
+        view.setExternalRef(request.getExternalRef());
+        view.setInstruction(request.getInstruction());
+        if (request.getParams() != null && !request.getParams().isEmpty()) {
+            try {
+                view.setParamsJson(objectMapper.writeValueAsString(request.getParams()));
+            } catch (Exception ignored) {
+                // 降级：不影响下发响应
+            }
+        }
+        return view;
+    }
+
+    private AgentCommand requireCommand(String commandId) {
+        AgentCommand command = findByCommandId(commandId);
+        if (command == null) {
+            throw new IllegalArgumentException("指令不存在: " + commandId);
+        }
+        return command;
+    }
+
+    private AgentCommand findByCommandId(String commandId) {
+        if (isBlank(commandId)) {
+            throw new IllegalArgumentException("commandId 不能为空");
+        }
+        return commandMapper.selectOne(new LambdaQueryWrapper<AgentCommand>()
+                .eq(AgentCommand::getCommandId, commandId.trim()));
+    }
+
+    private AgentCommandView toView(AgentCommand command, boolean includeEvents) {
+        AgentCommandView view = new AgentCommandView();
+        view.setId(command.getId());
+        view.setCommandId(command.getCommandId());
+        view.setBusinessType(command.getBusinessType());
+        view.setInstruction(command.getInstruction());
+        view.setStatus(command.getStatus());
+        view.setSource(command.getSource());
+        view.setExternalRef(command.getExternalRef());
+        view.setParamsJson(command.getParamsJson());
+        view.setPlanSummary(command.getPlanSummary());
+        view.setProgressCurrent(command.getProgressCurrent());
+        view.setProgressTotal(command.getProgressTotal());
+        view.setProgressCurrentDescription(command.getProgressCurrentDescription());
+        view.setProgressStepsJson(command.getProgressStepsJson());
+        view.setFilePath(command.getFilePath());
+        view.setStagedPath(command.getStagedPath());
+        view.setError(command.getError());
+        view.setReason(command.getReason());
+        fillErrorScreenshot(view, command.getSnapshotJson());
+        view.setCreatedAt(command.getCreatedAt());
+        view.setUpdatedAt(command.getUpdatedAt());
+        AgentCommandProgressView progress = buildProgress(command);
+        view.setProgress(progress);
+        if (progress != null && progress.getLog() != null && !progress.getLog().isEmpty()) {
+            StringBuilder joined = new StringBuilder();
+            for (int i = 0; i < progress.getLog().size(); i++) {
+                if (i > 0) {
+                    joined.append('\n');
+                }
+                joined.append(progress.getLog().get(i));
+            }
+            view.setProgressLog(joined.toString());
+        }
+        if (includeEvents) {
+            List<AgentCommandEvent> events = eventMapper.selectList(
+                    new LambdaQueryWrapper<AgentCommandEvent>()
+                            .eq(AgentCommandEvent::getCommandId, command.getCommandId())
+                            .orderByDesc(AgentCommandEvent::getId)
+                            .last("OFFSET 0 ROWS FETCH NEXT 50 ROWS ONLY"));
+            List<AgentCommandEventView> eventViews = new ArrayList<AgentCommandEventView>();
+            for (int i = events.size() - 1; i >= 0; i--) {
+                eventViews.add(toEventView(events.get(i)));
+            }
+            view.setRecentEvents(eventViews);
+            view.setFeishuPushed(agentFeishuFileService.alreadyPushed(command.getCommandId()));
+            view.setFeishuPushMessage(agentFeishuFileService.latestPushMessage(command.getCommandId()));
+        }
+        return view;
+    }
+
+    private void fillErrorScreenshot(AgentCommandView view, String snapshotJson) {
+        if (view == null || isBlank(snapshotJson)) {
+            return;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(snapshotJson);
+            if (root.hasNonNull("errorScreenshot")) {
+                view.setErrorScreenshot(root.get("errorScreenshot").asText());
+            }
+            if (root.hasNonNull("errorScreenshotFormat")) {
+                view.setErrorScreenshotFormat(root.get("errorScreenshotFormat").asText());
+            }
+            if (root.has("errorScreenshotAt") && root.get("errorScreenshotAt").canConvertToLong()) {
+                view.setErrorScreenshotAt(root.get("errorScreenshotAt").asLong());
+            }
+        } catch (Exception ignored) {
+            // 截图字段解析失败时不影响主流程
+        }
+    }
+
+    private AgentCommandProgressView buildProgress(AgentCommand command) {
+        Integer total = command.getProgressTotal();
+        if (total == null || total <= 0) {
+            return null;
+        }
+        AgentCommandProgressView progress = new AgentCommandProgressView();
+        progress.setCurrent(command.getProgressCurrent() == null ? 0 : command.getProgressCurrent());
+        progress.setTotal(total);
+        progress.setCurrentDescription(command.getProgressCurrentDescription());
+        progress.setSteps(parseSteps(command.getProgressStepsJson()));
+        progress.setLog(buildProgressLog(progress));
+        return progress;
+    }
+
+    private List<String> buildProgressLog(AgentCommandProgressView progress) {
+        int current = progress.getCurrent() == null ? 0 : progress.getCurrent();
+        int total = progress.getTotal() == null ? 0 : progress.getTotal();
+        List<String> lines = new ArrayList<String>();
+        for (AgentCommandStepView step : progress.getSteps()) {
+            Integer index = step.getIndex();
+            if (index == null || current <= 0 || index > current) {
+                continue;
+            }
+            String status = step.getStatus() == null ? "" : step.getStatus().trim();
+            String desc = step.getDescription() == null ? "" : step.getDescription().trim();
+            if (desc.isEmpty()) {
+                desc = step.getAction() == null ? "" : step.getAction();
+            }
+            StringBuilder line = new StringBuilder();
+            line.append(index).append('/').append(total).append(' ').append(desc);
+            if (!status.isEmpty() && !"pending".equalsIgnoreCase(status)) {
+                line.append(" [").append(status).append(']');
+            }
+            lines.add(line.toString());
+            if (step.getLogs() != null) {
+                for (String log : step.getLogs()) {
+                    if (log != null && !log.trim().isEmpty()) {
+                        lines.add("  " + log.trim());
+                    }
+                }
+            }
+        }
+        if (lines.isEmpty() && current > 0) {
+            String desc = progress.getCurrentDescription() == null ? "" : progress.getCurrentDescription().trim();
+            if (!desc.isEmpty()) {
+                lines.add(current + "/" + total + " " + desc);
+            }
+        }
+        return lines;
+    }
+
+    private List<AgentCommandStepView> parseSteps(String stepsJson) {
+        if (isBlank(stepsJson)) {
+            return Collections.emptyList();
+        }
+        try {
+            List<Map<String, Object>> raw = objectMapper.readValue(
+                    stepsJson, new TypeReference<List<Map<String, Object>>>() {});
+            List<AgentCommandStepView> steps = new ArrayList<AgentCommandStepView>();
+            for (Map<String, Object> item : raw) {
+                AgentCommandStepView step = new AgentCommandStepView();
+                step.setIndex(intVal(item.get("index")));
+                step.setAction(stringVal(item.get("action")));
+                step.setDescription(stringVal(item.get("description")));
+                step.setStatus(stringVal(item.get("status")));
+                Object logs = item.get("logs");
+                if (logs instanceof List) {
+                    @SuppressWarnings("unchecked")
+                    List<Object> logItems = (List<Object>) logs;
+                    for (Object log : logItems) {
+                        if (log != null) {
+                            step.getLogs().add(String.valueOf(log));
+                        }
+                    }
+                }
+                steps.add(step);
+            }
+            return steps;
+        } catch (Exception e) {
+            return Collections.emptyList();
+        }
+    }
+
+    private AgentCommandEventView toEventView(AgentCommandEvent event) {
+        AgentCommandEventView view = new AgentCommandEventView();
+        view.setId(event.getId());
+        view.setCommandId(event.getCommandId());
+        view.setEventTime(event.getEventTime());
+        view.setEventType(event.getEventType());
+        view.setPayloadJson(event.getPayloadJson());
+        if (!isBlank(event.getPayloadJson())) {
+            try {
+                JsonNode payload = objectMapper.readTree(event.getPayloadJson());
+                if (payload.hasNonNull("message")) {
+                    view.setMessage(payload.get("message").asText());
+                }
+                if (payload.has("step") && !payload.get("step").isNull()) {
+                    view.setStep(payload.get("step").asInt());
+                }
+                if (payload.hasNonNull("result")) {
+                    view.setResult(payload.get("result").asText());
+                } else if (payload.hasNonNull("action")) {
+                    view.setResult(payload.get("action").asText());
+                }
+            } catch (Exception ignored) {
+                // 保留原始 payloadJson
+            }
+        }
+        return view;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
+    }
+
+    private static String stringVal(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private static Integer intVal(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number) {
+            return ((Number) value).intValue();
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+}

@@ -47,10 +47,12 @@ public class BottleneckIntegrateFormulaEngine {
 
     public BottleneckIntegrateResult integrate(byte[] inputBytes) throws Exception {
         IOUtils.setByteArrayMaxOverride(512 * 1024 * 1024);
+        BottleneckHeapDiag.mark("FORMULA_OPEN_WB");
         Workbook wb;
         try (ByteArrayInputStream in = new ByteArrayInputStream(inputBytes)) {
             wb = WorkbookFactory.create(in);
         }
+        BottleneckHeapDiag.mark("FORMULA_WB_OPENED", "sheets=" + wb.getNumberOfSheets());
         BottleneckIntegrateOpLog opLog = new BottleneckIntegrateOpLog(wb);
         opLog.beginOp("集成数据(公式版)");
         BottleneckIntegrateFileLog.beginSession("集成数据(公式版)");
@@ -95,6 +97,7 @@ public class BottleneckIntegrateFormulaEngine {
                 throw new IllegalStateException(msg);
             }
             opLog.step("init", "可集成机种数=" + models.size() + " → " + String.join(" | ", models));
+            BottleneckHeapDiag.mark("FORMULA_MODELS_READY", "models=" + models.size());
 
             cacheSheetWriter.writeGlobal(ctx);
 
@@ -119,6 +122,8 @@ public class BottleneckIntegrateFormulaEngine {
                         + "：「" + modelKey + "」块数=" + nMat
                         + " 累计机型=" + nModelsDone + " 累计块=" + nMatAll, "SUM");
             }
+            BottleneckHeapDiag.mark("FORMULA_MODELS_DONE",
+                    "modelsDone=" + nModelsDone + " blocks=" + nMatAll);
 
             if (modelSkipLog.length() > 0) {
                 opLog.warn("略过", "机型未写入:\n" + modelSkipLog);
@@ -140,7 +145,10 @@ public class BottleneckIntegrateFormulaEngine {
             opLog.step("公式日志", "已写入 " + BottleneckIntegrateFormulaFileLog.latestPath().toAbsolutePath(), "SUM");
             opLog.step("落盘", "开始写入结果文件（清理内部表 + OOXML sanitize）", "SUM");
             ctx.releaseHeavyCachesBeforeWrite();
+            BottleneckHeapDiag.mark("FORMULA_BEFORE_FINISH");
             BottleneckIntegrateResult finished = workbookFinisher.finishFormula(wb, result, ctx);
+            BottleneckHeapDiag.mark("FORMULA_AFTER_FINISH",
+                    "bytes=" + (finished.getWorkbookBytes() == null ? 0 : finished.getWorkbookBytes().length));
             opLog.step("落盘", "结果文件写入完成 bytes=" + (finished.getWorkbookBytes() == null ? 0 : finished.getWorkbookBytes().length), "SUM");
             opLog.endOp("OK", result.getSummary());
             BottleneckIntegrateFileLog.endSession("OK", result.getSummary());

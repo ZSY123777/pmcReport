@@ -22,7 +22,7 @@ public interface OutThService {
     Map<String, Object> saveFillData(String tabName, String startMonth, String endMonth, java.util.List<Map<String, Object>> rows, String username);
     byte[] exportCsv(String tabName, java.util.List<Map<String, Object>> detailList, java.util.List<Map<String, Object>> todoList);
 
-    /** 导出：表单 / 物料列表 / 暂时无法出口 / 报关资料（xlsx 多 sheet，sheets 为空则全部） */
+    /** 导出：表单 / 物料列表 / 暂时无法出口 / 报关资料 / 仓位（xlsx 多 sheet，sheets 为空则全部） */
     byte[] exportAllXlsx(String startMonth, String endMonth, String username,
                          java.util.List<String> sheets, java.util.List<String> formNos) throws Exception;
 

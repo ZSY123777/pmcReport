@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { AUTH_WITH_CREDENTIALS, clearAuth, formatApiError } from '@fileVaultAuth'
+import { AUTH_WITH_CREDENTIALS, clearAuth, formatApiError, attachAuthRequest } from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 
@@ -10,7 +10,7 @@ const poiRequest = axios.create({
   // 不设全局 Content-Type：无 body 的请求带 application/json 易触发代理/预检异常
 })
 
-poiRequest.interceptors.request.use(config => config)
+poiRequest.interceptors.request.use(config => attachAuthRequest(config))
 
 poiRequest.interceptors.response.use(
   response => {
@@ -25,10 +25,6 @@ poiRequest.interceptors.response.use(
   error => {
     if (error?.response?.status === 401) {
       clearAuth()
-      const path = window.location.pathname || ''
-      if (path.includes('/outTH')) {
-        window.location.reload()
-      }
       error.message = error?.response?.data?.message || '登录已失效，请重新登录'
     } else {
       error.message = formatApiError(error, error.message || '请求失败')

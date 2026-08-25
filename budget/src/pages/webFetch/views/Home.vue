@@ -2,31 +2,42 @@
   <div class="web-fetch-page">
     <header class="page-header">
       <h1 class="title">工单统计 · Pit Time / Outbound</h1>
+      <div v-if="loading" class="live-status">
+        <span class="live-dot"></span>
+        <span>{{ liveStatusText }}</span>
+      </div>
     </header>
 
     <el-card shadow="never" class="input-card">
       <el-form label-width="88px" @submit.prevent>
-        <el-form-item label="Cookies" required>
-          <el-input v-model="form.cookies" type="textarea" :rows="3" class="cookie-input" />
-          <div class="hint">{{ cookieHint }}</div>
-        </el-form-item>
-
         <el-form-item label="工单号" required>
-          <el-input
-            v-model="form.orderNos"
-            type="textarea"
-            :rows="6"
-            placeholder="每行一个工单号"
-          />
-          <div class="hint">共 {{ orderCount }} 个</div>
+          <div class="order-import">
+            <div class="order-import-toolbar">
+              <el-button type="primary" link :disabled="templateImporting" @click="downloadOrderNoTemplate">
+                下载模板
+              </el-button>
+              <el-upload
+                :auto-upload="false"
+                :show-file-list="false"
+                accept=".xlsx,.xls"
+                :disabled="templateImporting"
+                :on-change="handleOrderNoTemplatePicked">
+                <el-button type="success" :loading="templateImporting">
+                  上传填写好的模板
+                </el-button>
+              </el-upload>
+              <span class="file-hint">{{ importedFileName || '未选择文件' }}</span>
+            </div>
+            <div class="hint">共 {{ orderCount }} 个</div>
+          </div>
         </el-form-item>
 
         <div class="form-actions">
           <el-button type="primary" :loading="loading" @click="handleFetch">
             {{ loadingLabel }}
           </el-button>
-          <el-button type="success" :disabled="!batchResults.length" @click="handleExport">
-            导出 Excel
+          <el-button type="success" :disabled="selectedOrderNos.length === 0" @click="handleExportSelected">
+            导出汇总（勾选）
           </el-button>
         </div>
       </el-form>
@@ -36,11 +47,15 @@
       <el-table
         v-if="displayRows.length"
         :data="displayRows"
+        ref="orderTableRef"
+        row-key="orderNo"
+        @selection-change="handleOrderSelectionChange"
         border
         stripe
         size="small"
         max-height="360"
       >
+        <el-table-column type="selection" width="55" align="center" />
         <el-table-column type="index" label="#" width="48" align="center" />
         <el-table-column prop="orderNo" label="工单号" width="150" show-overflow-tooltip />
         <el-table-column prop="formId" label="FormID" width="100" align="center">
@@ -88,25 +103,74 @@
         <el-table-column prop="outbound" label="Outbound" width="110" align="center" />
       </el-table>
     </el-card>
+
+    <el-card shadow="never" class="history-card">
+      <div class="history-head">
+        <div class="history-title">历史记录</div>
+        <el-button type="danger" link :disabled="historyRecords.length === 0" @click="handleClearHistory">
+          清空历史
+        </el-button>
+      </div>
+
+      <el-table
+        v-if="historyRecords.length"
+        :data="historyRecords"
+        :row-class-name="historyRowClassName"
+        border
+        stripe
+        size="small"
+        max-height="360"
+      >
+        <el-table-column prop="createdAt" label="时间" width="180" align="center">
+          <template #default="{ row }">
+            {{ formatHistoryTime(row.createdAt) }}
+          </template>
+        </el-table-column>
+        <el-table-column label="工单数" width="90" align="center">
+          <template #default="{ row }">
+            {{ row.totalOrders || 0 }}
+          </template>
+        </el-table-column>
+        <el-table-column label="成功/失败" min-width="140" align="center">
+          <template #default="{ row }">
+            {{ `${row.successCount || 0}/${row.failCount || 0}` }}
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="100" align="center">
+          <template #default="{ row }">
+            <el-tag :type="historyStatusType(row.status)" size="small">{{ historyStatusLabel(row.status) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="statusMessage" label="说明" min-width="240" show-overflow-tooltip />
+        <el-table-column label="操作" width="240" align="center" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              size="small"
+              type="primary"
+              :loading="historyExportingId === row.id"
+              @click="handleExportHistory(row)"
+            >
+              导出 Excel
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div v-else class="history-empty">暂无历史记录</div>
+    </el-card>
   </div>
 </template>
 
 <script>
 import { ElMessage } from 'element-plus'
-import {
-  COOKIE_FIELD_TEMPLATE,
-  COOKIE_FILL_HINT,
-  isCookieIncomplete,
-  normalizeCookieInput
-} from '@/shared/cookieTemplate'
-import {
-  aggregateRows,
-  fetchMultipleByMappings,
-  parseOrderNoLines,
-  resolveOrderMappings
-} from '../utils/workOrderBatchFetch'
+import * as XLSX from 'xlsx'
+import { aggregateRows, parseOrderNoLines } from '../utils/workOrderBatchFetch'
 import { downloadWorkOrderExcel } from '../utils/workOrderExport'
-import { attachPageUrlsToMappings } from '../utils/workOrderExtract'
+import {
+  getWorkOrderJobDetail,
+  listWorkOrderJobHistory,
+  submitWorkOrderJob
+} from '../api/workOrderResolveApi'
 
 export default {
   name: 'WebFetchHome',
@@ -115,14 +179,37 @@ export default {
       loading: false,
       loadingPhase: '',
       form: {
-        cookies: COOKIE_FIELD_TEMPLATE,
         orderNos: ''
       },
       listRows: [],
       batchResults: [],
       progress: { done: 0, total: 0 },
-      cookieHint: COOKIE_FILL_HINT
+
+      selectedOrderNos: [],
+      templateImporting: false,
+      importedFileName: '',
+      historyRecords: [],
+      historyExportingId: null,
+      batchMeta: {
+        currentBatch: 0,
+        totalBatches: 0,
+        currentBatchSize: 0,
+        lastActiveAt: 0
+      },
+      currentStatusMessage: '',
+      currentJobId: '',
+      pollTimer: null
     }
+  },
+  async mounted() {
+    await this.refreshHistory()
+    const activeJob = this.historyRecords.find((row) => ['QUEUED', 'RUNNING'].includes(row.status))
+    if (activeJob?.jobId) {
+      this.startPolling(activeJob.jobId)
+    }
+  },
+  beforeUnmount() {
+    this.stopPolling()
   },
   computed: {
     orderCount() {
@@ -156,61 +243,230 @@ export default {
       if (!this.loading) return '批量拉取'
       if (this.loadingPhase === 'resolve') return '解析工单号…'
       return `拉取中 ${this.progress.done}/${this.progress.total}`
+    },
+    liveStatusText() {
+      if (!this.loading) return ''
+      if (this.currentStatusMessage) return this.currentStatusMessage
+      if (this.loadingPhase === 'resolve') {
+        return `正在解析工单号，已导入 ${this.orderCount} 个`
+      }
+      const { currentBatch, totalBatches, currentBatchSize } = this.batchMeta
+      return `执行中：第 ${currentBatch}/${totalBatches} 批，本批 ${currentBatchSize} 个，累计 ${this.progress.done}/${this.progress.total}`
     }
   },
   methods: {
+    async refreshHistory() {
+      this.historyRecords = await listWorkOrderJobHistory('webFetch', 50)
+    },
+    buildBatchResultsFromItems(items) {
+      return (items || []).map((item) => ({
+        pageUrl: item.pageUrl || '',
+        formId: item.formId,
+        orderNo: item.orderNo || '',
+        rows: Array.isArray(item.rows) ? item.rows : [],
+        success: Boolean(item.success),
+        error: item.errorMessage || ''
+      }))
+    },
+    applyJobSnapshot(job) {
+      const items = Array.isArray(job?.items) ? job.items : []
+      this.currentJobId = job?.jobId || ''
+      this.currentStatusMessage = job?.statusMessage || ''
+      this.batchResults = this.buildBatchResultsFromItems(items)
+      this.listRows = items.map((item) => ({
+        orderNo: item.orderNo || '',
+        formId: item.formId,
+        found: Boolean(item.found),
+        pageUrl: item.pageUrl || ''
+      }))
+      this.progress = {
+        done: Number(job?.finishedOrders || 0),
+        total: Number(job?.totalOrders || 0)
+      }
+      this.loading = ['QUEUED', 'RUNNING'].includes(job?.status)
+      this.loadingPhase = job?.status === 'QUEUED' ? 'resolve' : (this.loading ? 'fetch' : '')
+      this.batchMeta = {
+        currentBatch: Number(job?.currentBatch || 0),
+        totalBatches: Number(job?.totalBatches || 0),
+        currentBatchSize: 0,
+        lastActiveAt: Date.now()
+      }
+    },
+    async fetchAndApplyJob(jobId) {
+      const detail = await getWorkOrderJobDetail(jobId)
+      this.applyJobSnapshot(detail)
+      await this.refreshHistory()
+      if (!['QUEUED', 'RUNNING'].includes(detail?.status)) {
+        this.stopPolling()
+        this.loading = false
+        this.loadingPhase = ''
+        if (detail?.status === 'FAILED') {
+          ElMessage.error(detail?.statusMessage || detail?.errorMessage || '批量拉取失败')
+        }
+      }
+      return detail
+    },
+    startPolling(jobId) {
+      if (!jobId) return
+      this.stopPolling()
+      this.currentJobId = jobId
+      this.fetchAndApplyJob(jobId).catch((e) => {
+        ElMessage.error(e.message || '读取后台任务失败')
+      })
+      this.pollTimer = window.setInterval(() => {
+        this.fetchAndApplyJob(jobId).catch(() => {
+          this.stopPolling()
+        })
+      }, 5000)
+    },
+    stopPolling() {
+      if (this.pollTimer) {
+        window.clearInterval(this.pollTimer)
+        this.pollTimer = null
+      }
+    },
+    downloadOrderNoTemplate() {
+      const wb = XLSX.utils.book_new()
+      const ws = XLSX.utils.aoa_to_sheet([['工单号']])
+      XLSX.utils.book_append_sheet(wb, ws, '导入模板')
+      XLSX.writeFile(wb, '工单号导入模板.xlsx')
+      ElMessage.success('已下载模板')
+    },
+    async handleOrderNoTemplatePicked(uploadFile) {
+      const raw = uploadFile?.raw
+      if (!raw) return
+      this.templateImporting = true
+      this.importedFileName = raw.name || ''
+      try {
+        const buf = await raw.arrayBuffer()
+        const wb = XLSX.read(buf, { type: 'array', cellDates: true })
+        const firstSheetName = wb.SheetNames?.[0]
+        const ws = firstSheetName ? wb.Sheets[firstSheetName] : null
+        if (!ws) {
+          ElMessage.error('Excel 解析失败：未找到工作表')
+          return
+        }
+        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' })
+        if (!rows || !rows.length) {
+          ElMessage.error('Excel 内容为空')
+          return
+        }
+        const firstCell = String(rows[0]?.[0] ?? '').trim()
+        const startIndex = firstCell.includes('工单') ? 1 : 0
+        const orderNos = []
+        for (let i = startIndex; i < rows.length; i += 1) {
+          const cell = rows[i]?.[0]
+          if (cell == null || cell === '') continue
+          let text = String(cell).replace(/^\uFEFF/, '').trim()
+          text = text.replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+          if (!text) continue
+          orderNos.push(text)
+        }
+        if (!orderNos.length) {
+          ElMessage.error('未解析到工单号')
+          return
+        }
+        this.form.orderNos = orderNos.join('\n')
+        ElMessage.success(`模板解析完成：共 ${orderNos.length} 行`)
+      } catch (e) {
+        ElMessage.error(e?.message || '解析 Excel 失败')
+      } finally {
+        this.templateImporting = false
+      }
+    },
+    handleOrderSelectionChange(selectedRows) {
+      this.selectedOrderNos = (selectedRows || []).map((r) => r.orderNo)
+    },
+    formatHistoryTime(iso) {
+      try {
+        return new Date(iso).toLocaleString()
+      } catch {
+        return iso || ''
+      }
+    },
+    historyStatusLabel(status) {
+      if (status === 'DONE') return '成功'
+      if (status === 'FAILED') return '失败'
+      if (status === 'RUNNING') return '执行中'
+      if (status === 'QUEUED') return '准备中'
+      return status || '未知'
+    },
+    historyStatusType(status) {
+      if (status === 'DONE') return 'success'
+      if (status === 'FAILED') return 'danger'
+      if (status === 'RUNNING') return 'warning'
+      return 'info'
+    },
+    historyRowClassName({ row }) {
+      return row?.status === 'FAILED' ? 'history-row-failed' : ''
+    },
+    async handleExportHistory(record) {
+      const pageName = record?.pageType || 'webFetch'
+      const stamp = (record?.createdAt || '').slice(0, 10) || new Date().toISOString().slice(0, 10)
+      const fileName = `${pageName}_历史_导出_${stamp}.xlsx`
+      this.historyExportingId = record.id
+      try {
+        if (!record.jobId) {
+          ElMessage.warning('历史记录缺少任务 ID')
+          return
+        }
+        await downloadWorkOrderExcel(fileName, record.jobId)
+        ElMessage.success('历史 Excel 已下载')
+      } catch (e) {
+        ElMessage.error(e?.message || '历史导出失败')
+      } finally {
+        this.historyExportingId = null
+      }
+    },
+    async handleClearHistory() {
+      ElMessage.warning('数据库历史暂不支持前端一键清空')
+    },
     async handleFetch() {
       const orderNos = parseOrderNoLines(this.form.orderNos)
       if (!orderNos.length) {
         ElMessage.warning('请填写至少一个工单号')
         return
       }
-      if (isCookieIncomplete(this.form.cookies)) {
-        ElMessage.warning('请填写 Cookies')
-        return
-      }
-
-      const cookies = normalizeCookieInput(this.form.cookies)
-      this.loading = true
-      this.batchResults = []
-      this.listRows = []
-      this.progress = { done: 0, total: 0 }
 
       try {
+        const job = await submitWorkOrderJob({
+          pageType: 'webFetch',
+          orderNos
+        })
+        this.batchResults = []
+        this.listRows = []
+        this.selectedOrderNos = []
+        this.progress = { done: 0, total: orderNos.length }
+        this.loading = true
         this.loadingPhase = 'resolve'
-        const mappings = await resolveOrderMappings(orderNos, cookies)
-        this.listRows = attachPageUrlsToMappings(mappings)
-
-        const fetchable = this.listRows.filter((m) => m.found && m.formId != null)
-        const notFound = mappings.filter((m) => !m.found).length
-        if (!fetchable.length) {
-          ElMessage.warning(notFound ? '所有工单号均未找到' : '没有可拉取的工单')
-          return
+        this.batchMeta = {
+          currentBatch: 0,
+          totalBatches: Number(job?.totalBatches || 0),
+          currentBatchSize: 0,
+          lastActiveAt: Date.now()
         }
-
-        this.loadingPhase = 'fetch'
-        this.progress = { done: 0, total: fetchable.length }
-        const results = await fetchMultipleByMappings(
-          fetchable,
-          { cookies, bootstrapSession: true, prcsAloneOverride: 'auto' },
-          ({ index, total }) => {
-            this.progress = { done: index, total }
-          }
-        )
-        this.batchResults = results
-        const ok = results.filter((r) => r.success).length
-        ElMessage.success(`完成：解析 ${fetchable.length}/${orderNos.length}，拉取 ${ok}/${fetchable.length}`)
+        this.startPolling(job.jobId)
+        ElMessage.success('后台任务已提交，关闭页面后服务端会继续执行')
       } catch (e) {
-        ElMessage.error(e.message || '批量拉取失败')
-      } finally {
-        this.loading = false
-        this.loadingPhase = ''
+        ElMessage.error(e.message || '提交后台任务失败')
       }
     },
-    handleExport() {
+    async handleExportSelected() {
+      if (this.selectedOrderNos.length === 0) {
+        ElMessage.warning('请先勾选要导出的工单')
+        return
+      }
+      if (!this.currentJobId) {
+        ElMessage.warning('当前没有可导出的后台任务')
+        return
+      }
       const stamp = new Date().toISOString().slice(0, 10)
-      downloadWorkOrderExcel(`工单批量_PitTime_Outbound_${stamp}.xlsx`, this.batchResults)
-      ElMessage.success('Excel 已下载')
+      try {
+        await downloadWorkOrderExcel(`工单汇总_PitTime_Outbound_${stamp}.xlsx`, this.currentJobId, this.selectedOrderNos)
+        ElMessage.success('汇总 Excel 已下载')
+      } catch (e) {
+        ElMessage.error(e.message || '导出失败')
+      }
     }
   }
 }
@@ -224,17 +480,48 @@ export default {
 }
 .page-header { margin-bottom: 20px; }
 .title { font-size: 22px; font-weight: 600; color: #1f2937; }
-.hint { margin-top: 6px; font-size: 12px; color: #9ca3af; }
-.cookie-input :deep(textarea) {
-  font-family: Consolas, "Courier New", monospace;
+.live-status {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #2563eb;
   font-size: 13px;
 }
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #22c55e;
+  box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55);
+  animation: livePulse 1.4s infinite;
+}
+.hint { margin-top: 6px; font-size: 12px; color: #9ca3af; }
 .form-actions {
   padding-left: 88px;
   display: flex;
   gap: 10px;
 }
 .output-card { margin-top: 16px; }
+.history-card { margin-top: 16px; }
+.history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.history-title { font-weight: 650; color: #2c2820; }
+.history-empty { padding: 14px; text-align: center; color: #9a9286; }
+.order-import-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.file-hint {
+  color: #9a9286;
+  font-size: 12px;
+}
 .fetch-summary {
   margin: 16px 0 8px;
   font-size: 13px;
@@ -250,5 +537,13 @@ export default {
 }
 .muted {
   color: #c0c4cc;
+}
+.history-card :deep(.history-row-failed) {
+  --el-table-tr-bg-color: #fef2f2;
+}
+@keyframes livePulse {
+  0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55); }
+  70% { box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
 }
 </style>

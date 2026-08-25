@@ -264,9 +264,6 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       return false;
     }
     String name = username.trim();
-    if ("管理员".equals(name)) {
-      return true;
-    }
     if (authProperties.getBootstrapUsername() != null
         && name.equalsIgnoreCase(authProperties.getBootstrapUsername().trim())) {
       return true;

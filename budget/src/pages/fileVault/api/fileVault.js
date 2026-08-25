@@ -6,8 +6,7 @@
 
 import axios from 'axios'
 
-import { clearAuth, AUTH_WITH_CREDENTIALS } from '@fileVaultAuth'
-import { formatApiError } from '@fileVaultAuth'
+import { AUTH_WITH_CREDENTIALS, authHeaders, clearAuth, formatApiError, attachAuthRequest } from '@fileVaultAuth'
 
 
 
@@ -35,7 +34,7 @@ const request = axios.create({
 
 
 
-request.interceptors.request.use((config) => config)
+request.interceptors.request.use(config => attachAuthRequest(config))
 
 
 
@@ -47,12 +46,7 @@ request.interceptors.response.use(
 
     if (error.response?.status === 401) {
       clearAuth()
-      const onFileVault = window.location.pathname.includes('/fileVault') || window.location.pathname === '/'
-      if (onFileVault) {
-        window.location.reload()
-      } else {
-        window.location.href = '/fileVault/'
-      }
+      error.message = formatApiError(error, '登录已失效，请重新登录')
     }
 
     return Promise.reject(error)
@@ -71,7 +65,7 @@ function withAuth(config = {}) {
 
     ...AUTH_WITH_CREDENTIALS,
 
-    headers: { ...(config.headers || {}) }
+    headers: { ...authHeaders(), ...(config.headers || {}) }
 
   }
 

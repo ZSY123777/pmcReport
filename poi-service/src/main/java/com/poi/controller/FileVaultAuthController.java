@@ -89,17 +89,18 @@ public class FileVaultAuthController {
         if (data == null) {
             return;
         }
-        Object tokenObj = data.remove("token");
+        Object tokenObj = data.get("token");
         if (tokenObj != null) {
             // 忽略配置里写死的 cookie-secure：必须以当前请求是否 HTTPS 为准
             boolean secure = FileVaultAuthCookies.resolveSecure(request);
             FileVaultAuthCookies.setToken(response, String.valueOf(tokenObj), secure);
+            // token 仍留在 JSON 中：Cookie 被浏览器/反代丢弃时，前端可用 sessionStorage + Bearer 兜底
         }
     }
 
     /**
-     * 鉴权 token 解析：优先 HttpOnly Cookie（新方式）；无 Cookie 时兼容旧版 query / Bearer，
-     * 便于旧书签、下载链接、未升级客户端过渡。登录/注册仅下发 Cookie，不再在 JSON 中返回 token。
+     * 鉴权 token 解析：优先 HttpOnly Cookie；其次专用头 X-Budget-Fv-Auth；
+     * 仍兼容旧版 query / Authorization Bearer，便于过渡。
      */
     public static String resolveToken(HttpServletRequest request) {
         if (request == null) {
@@ -108,6 +109,10 @@ public class FileVaultAuthController {
         String fromCookie = FileVaultAuthCookies.readToken(request);
         if (StringUtils.hasText(fromCookie)) {
             return fromCookie.trim();
+        }
+        String fromHeader = request.getHeader(FileVaultAuthCookies.AUTH_HEADER);
+        if (StringUtils.hasText(fromHeader)) {
+            return fromHeader.trim();
         }
         String q = request.getParameter("token");
         if (StringUtils.hasText(q)) {

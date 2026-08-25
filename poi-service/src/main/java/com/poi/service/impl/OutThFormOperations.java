@@ -897,6 +897,12 @@ public class OutThFormOperations {
         if (!oaNo.isEmpty()) { target.setOaNo(oaNo); changedBits.add("OA号=" + oaNo); }
         String mcSync = meaningful(s(row.get("mcSyncNotice")));
         if (!mcSync.isEmpty()) { target.setMcSyncNotice(mcSync); changedBits.add("结案同步MC=" + mcSync); }
+        String warehouseSap = meaningful(OutThUnifiedFields.firstNonEmpty(
+                s(row.get("warehouseLocation")), s(row.get("sapLocation"))));
+        String factoryCode = OutThUnifiedFields.firstNonEmpty(s(row.get("factoryCode")), "1000");
+        if (!warehouseSap.isEmpty()) {
+            changedBits.add("仓位=" + warehouseSap);
+        }
         if (!suzhou.isEmpty()) changedBits.add("出苏州=" + suzhou);
         if (!arrive.isEmpty()) changedBits.add("到厂=" + arrive);
         if (!remark.isEmpty()) changedBits.add("备注=" + remark);
@@ -947,6 +953,10 @@ public class OutThFormOperations {
                     if (!quarter.isEmpty()) detail.setQuarter(target.getQuarter());
                     if (!oaNo.isEmpty()) detail.setOaNo(target.getOaNo());
                     if (!mcSync.isEmpty()) detail.setMcSyncNotice(target.getMcSyncNotice());
+                    if (!warehouseSap.isEmpty()) {
+                        detail.setFactoryArea(factoryCode);
+                        detail.setWarehouseType(warehouseSap);
+                    }
                     if (row.containsKey("remark")) detail.setRemark(remark);
                     detail.setCustomsInfo(s(target.getCustomsInfo()));
                     detail.setUpdatedAt(LocalDateTime.now());
@@ -956,6 +966,8 @@ public class OutThFormOperations {
             } catch (Exception ignore) {
                 /* 关联物料表缺列/异常时不阻断扩展录入主路径（form_line 已更新） */
             }
+        } else if (!warehouseSap.isEmpty()) {
+            throw new IllegalArgumentException("料号 " + model + " 无关联物料行，无法保存仓位");
         }
         return s(form.getFormNo());
     }

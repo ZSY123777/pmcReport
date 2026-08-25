@@ -87,7 +87,7 @@ export const FORM_LINE_EDIT_PROPS = [
 /** 扩展录入维护的字段：表单编辑有值才带回，无键则后端不覆盖 */
 export const FORM_LINE_EXTENDED_PROPS = [
   'productGroup', 'boxCount', 'receiver', 'outsourceStaff', 'typeName', 'quarter',
-  'waybillNo', 'oaNo', 'mcSyncNotice'
+  'waybillNo', 'oaNo', 'mcSyncNotice', 'warehouseLocation'
 ]
 
 export function summarizeFormCustoms(lines) {

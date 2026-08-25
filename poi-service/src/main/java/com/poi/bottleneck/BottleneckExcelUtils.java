@@ -169,6 +169,16 @@ public final class BottleneckExcelUtils {
         DATA_FORMAT_STYLE_CACHE.remove();
     }
 
+    /** 显式移除与指定 Workbook 绑定的静态样式缓存，避免跨请求保留整份工作簿。 */
+    public static void clearWorkbookStyleCaches(Workbook wb) {
+        if (wb == null) {
+            return;
+        }
+        synchronized (SPLIT_WEEK_HDR_STYLES) {
+            SPLIT_WEEK_HDR_STYLES.remove(wb);
+        }
+    }
+
     private BottleneckExcelUtils() {
     }
 
@@ -1487,7 +1497,15 @@ public final class BottleneckExcelUtils {
         if (wb == null) {
             return null;
         }
-        return SPLIT_WEEK_HDR_STYLES.computeIfAbsent(wb, BottleneckExcelUtils::buildSplitWeekHdrStyle);
+        synchronized (SPLIT_WEEK_HDR_STYLES) {
+            CellStyle cached = SPLIT_WEEK_HDR_STYLES.get(wb);
+            if (cached != null) {
+                return cached;
+            }
+            CellStyle created = buildSplitWeekHdrStyle(wb);
+            SPLIT_WEEK_HDR_STYLES.put(wb, created);
+            return created;
+        }
     }
 
     private static final java.util.Map<Workbook, CellStyle> SPLIT_WEEK_HDR_STYLES =

@@ -1,0 +1,56 @@
+{
+  "id": "automation_result_group_notification_1",
+  "pluginKey": "@official-plugins/send-feishu-message",
+  "pluginVersion": "1.0.29",
+  "name": "自动化执行结果群通知",
+  "description": "自动化指令执行成功后，向动态指定的飞书群发送包含执行信息和结果文件下载链接的通知消息",
+  "icon": "",
+  "paramsSchema": {
+    "required": [
+      "chat_id",
+      "instruction_name",
+      "execution_id",
+      "result_file_url"
+    ],
+    "type": "object",
+    "properties": {
+      "chat_id": {
+        "type": "string",
+        "description": "接收通知的飞书群ID"
+      },
+      "instruction_name": {
+        "type": "string",
+        "description": "执行的指令名称"
+      },
+      "execution_id": {
+        "type": "string",
+        "description": "执行ID"
+      },
+      "result_file_url": {
+        "type": "string",
+        "description": "结果文件下载链接"
+      }
+    }
+  },
+  "formValue": {
+    "receiverGroupList": [
+      "{{input.chat_id}}"
+    ],
+    "receiverUserList": [],
+    "sender": "bot",
+    "buttons": [
+      {
+        "style": "primary",
+        "text": "查看结果文件",
+        "url": "{{input.result_file_url}}"
+      }
+    ],
+    "title": {
+      "text": "自动化指令执行成功通知"
+    },
+    "content": "✅ 自动化指令执行完成\n\n📋 指令名称：{{input.instruction_name}}\n🆔 执行ID：{{input.execution_id}}\n📎 结果文件：[点击下载]({{input.result_file_url}})"
+  },
+  "createdAt": 1787026105616,
+  "updatedAt": 1787026105616,
+  "createdBy": 7615415891391433914
+}

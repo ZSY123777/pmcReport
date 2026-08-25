@@ -1,0 +1,34 @@
+报表 Excel 推送 + 页面截图推送 相关代码
+目录与仓库一致。现有类名带 LPlan / DemandPlan，只是当前落地入口，能力本身不绑死某一页。
+
+一、公共（两套推送都用）
+  poi-service/.../feishu/FeishuOpenApiClient.java
+    token、uploadImage、uploadFile、listChatIds、sendFileToChat
+  poi-service/.../feishu/FeishuWebhookClient.java
+    Webhook 发文字 / 发图
+  poi-service/.../feishu/FeishuProperties.java
+    feishu.webhook / app / screenshot / notify
+  poi-service/.../controller/FeishuNotifyController.java
+    手动触发入口
+  poi-service/.../PoiServiceApplication.java
+    里面的 @EnableScheduling 给定时任务用
+  poi-service/.../feishu/BudgetNotifyJob.java
+    定时 Cron 写法参考（每周几几点）
+  poi-service/.../feishu/BudgetNotifyService.java
+    Job 调用的文字摘要，可对照「定时 → Service → Webhook」
+
+二、Excel 推送（生成 xlsx → 服务器落盘 → 文字 + 文件附件）
+  poi-service/.../feishu/LPlanExportNotifyService.java
+    核心：sendBytes → 落盘 → Webhook 文字 → uploadFile → sendFileToChat
+  excerpts/ExcelFileService-exportLplanSheets.java
+    无上传文件时服务端组簿（可换成任意报表的取数生成）
+
+三、截图推送（截屏 PNG → 服务器落盘 → 文字 + 图片）
+  budget/src/utils/feishuScreenshot.js
+    html2canvas，selector 可换，不绑死 Demand Plan
+  poi-service/.../feishu/DemandPlanScreenshotNotifyService.java
+    接收 PNG → uploadImage → Webhook 发图
+    类名是历史落地，套到其他页只需换 caption / latest 文件名
+  excerpts/screenshot-call-example.js
+    前端调用示例（capture → POST）
+

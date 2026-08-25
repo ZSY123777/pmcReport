@@ -1,0 +1,171 @@
+package com.poi.controller;
+
+import com.poi.agent.AgentCommandDispatchRequest;
+import com.poi.agent.AgentCommandService;
+import com.poi.agent.AgentCommandUpdateRequest;
+import com.poi.agent.AgentCommandView;
+import com.poi.common.Result;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@Slf4j
+@RestController
+@RequestMapping("/agent/commands")
+public class AgentCommandController {
+
+    @Autowired
+    private AgentCommandService agentCommandService;
+
+    /** 业务指令下发（飞书妙搭 → poi-service → desktop-agent） */
+    @PostMapping
+    public Result<AgentCommandView> dispatch(@RequestBody AgentCommandDispatchRequest request) {
+        try {
+            return Result.success(agentCommandService.dispatch(request));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (IllegalStateException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("下发 Agent 指令失败", e);
+            return Result.error("下发指令失败: " + e.getMessage());
+        }
+    }
+
+    /** 调试下发（GET 方式，便于直接拼 URL 联调） */
+    @GetMapping("/dispatch")
+    public Result<AgentCommandView> dispatchByGet(@RequestParam String businessType,
+                                                  @RequestParam(required = false) String commandId,
+                                                  @RequestParam(required = false) String source,
+                                                  @RequestParam(required = false) String externalRef,
+                                                  @RequestParam(required = false) String instruction) {
+        try {
+            AgentCommandDispatchRequest request = new AgentCommandDispatchRequest();
+            request.setBusinessType(businessType);
+            request.setCommandId(commandId);
+            request.setSource(source);
+            request.setExternalRef(externalRef);
+            request.setInstruction(instruction);
+            return Result.success(agentCommandService.dispatch(request));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (IllegalStateException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("GET 下发 Agent 指令失败", e);
+            return Result.error("下发指令失败: " + e.getMessage());
+        }
+    }
+
+    /** 指令执行反馈（轮询进度、终态、最近事件） */
+    @GetMapping("/{commandId}")
+    public Result<AgentCommandView> detail(@PathVariable String commandId) {
+        try {
+            return Result.success(agentCommandService.getByCommandId(commandId));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("查询 Agent 指令失败, commandId={}", commandId, e);
+            return Result.error("查询指令失败: " + e.getMessage());
+        }
+    }
+
+    @GetMapping
+    public Result<List<AgentCommandView>> list(@RequestParam(required = false) String businessType,
+                                               @RequestParam(required = false) String status,
+                                               @RequestParam(required = false) String externalRef,
+                                               @RequestParam(required = false) Integer limit) {
+        try {
+            return Result.success(agentCommandService.list(businessType, status, externalRef, limit));
+        } catch (Exception e) {
+            log.error("查询 Agent 指令列表失败", e);
+            return Result.error("查询指令列表失败: " + e.getMessage());
+        }
+    }
+
+    @PutMapping("/{commandId}")
+    public Result<AgentCommandView> update(@PathVariable String commandId,
+                                           @RequestBody AgentCommandUpdateRequest request) {
+        try {
+            return Result.success(agentCommandService.update(commandId, request));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("更新 Agent 指令失败, commandId={}", commandId, e);
+            return Result.error("更新指令失败: " + e.getMessage());
+        }
+    }
+
+    @PostMapping("/{commandId}/push-feishu")
+    public Result<AgentCommandView> pushFeishu(@PathVariable String commandId) {
+        try {
+            return Result.success(agentCommandService.pushFeishu(commandId));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("推送飞书失败, commandId={}", commandId, e);
+            return Result.error("推送飞书失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 统一停止执行（GET，固定地址，无需拼接 commandId）：
+     * GET /agent/commands/cancel
+     * 可选 ?businessType=out_th_export 只停某一业务；可选 ?commandId=xxx 停指定任务。
+     */
+    @GetMapping("/cancel")
+    public Result<?> cancelByGet(@RequestParam(required = false) String commandId,
+                                 @RequestParam(required = false) String businessType) {
+        try {
+            List<AgentCommandView> stopped = agentCommandService.cancelRunning(commandId, businessType);
+            if (stopped.size() == 1) {
+                return Result.success(stopped.get(0));
+            }
+            return Result.success(stopped);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (IllegalStateException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("取消 Agent 指令失败, commandId={}, businessType={}", commandId, businessType, e);
+            return Result.error("取消指令失败: " + e.getMessage());
+        }
+    }
+
+    @PostMapping("/{commandId}/cancel")
+    public Result<AgentCommandView> cancel(@PathVariable String commandId) {
+        try {
+            return Result.success(agentCommandService.cancel(commandId));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (IllegalStateException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("取消 Agent 指令失败, commandId={}", commandId, e);
+            return Result.error("取消指令失败: " + e.getMessage());
+        }
+    }
+
+    @DeleteMapping("/{commandId}")
+    public Result<Void> delete(@PathVariable String commandId) {
+        try {
+            agentCommandService.delete(commandId);
+            return Result.success();
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("删除 Agent 指令失败, commandId={}", commandId, e);
+            return Result.error("删除指令失败: " + e.getMessage());
+        }
+    }
+}

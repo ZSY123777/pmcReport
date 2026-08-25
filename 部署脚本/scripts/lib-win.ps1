@@ -1,0 +1,427 @@
+﻿# [Win] 本地部署公共函数
+
+function Write-DeployStep([string]$Msg) {
+    Write-Host ""
+    Write-Host "== $Msg ==" -ForegroundColor Cyan
+}
+
+function Stop-PortListeners {
+    param([int[]]$Ports)
+    foreach ($port in $Ports) {
+        Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+            ForEach-Object {
+                Write-Host "[stop] port $port pid=$($_.OwningProcess)"
+                Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue
+            }
+    }
+}
+
+function Stop-LocalStack {
+    param($Config)
+
+    Write-DeployStep "停止旧进程"
+    $port = if ($Config["POI_SERVICE_PORT"]) { [int]$Config["POI_SERVICE_PORT"] } else { 8081 }
+    $frontendPort = if ($Config["LOCAL_FRONTEND_PORT"]) { [int]$Config["LOCAL_FRONTEND_PORT"] } else { 8091 }
+    Stop-PortListeners -Ports @($port, $frontendPort, 18080, 18081)
+
+    $jarName = if ($Config["BACKEND_JAR_NAME"]) { $Config["BACKEND_JAR_NAME"] } else { "poi-service.jar" }
+    Get-CimInstance Win32_Process -Filter "Name='java.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -match [regex]::Escape($jarName) } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
+    $agentDir = $Config["AGENT_DIR"]
+    if ($agentDir -and (Test-Path $agentDir)) {
+        $rootHint = [regex]::Escape($agentDir)
+        Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -match "$rootHint\\windows-executor\\main.py|$rootHint\\ubuntu-agent\\main.py" } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    }
+
+    $frontendDir = $Config["FRONTEND_DIR"]
+    if ($frontendDir -and (Test-Path $frontendDir)) {
+        $feHint = [regex]::Escape($frontendDir)
+        Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -match $feHint } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    }
+
+    Start-Sleep -Seconds 1
+    Write-Host "[stop] 完成" -ForegroundColor Green
+}
+
+function Start-HiddenWithLog {
+    param(
+        [string]$FilePath,
+        [string[]]$ArgumentList,
+        [string]$WorkingDirectory,
+        [string]$LogPath
+    )
+    $logDir = Split-Path $LogPath -Parent
+    if (-not (Test-Path $logDir)) {
+        New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+    }
+    if (Test-Path $LogPath) { Remove-Item $LogPath -Force -ErrorAction SilentlyContinue }
+
+    Start-Process -FilePath $FilePath `
+        -ArgumentList $ArgumentList `
+        -WorkingDirectory $WorkingDirectory `
+        -WindowStyle Hidden `
+        -RedirectStandardOutput $LogPath `
+        -RedirectStandardError ($LogPath + ".err") | Out-Null
+}
+
+function Wait-HttpOk {
+    param(
+        [string]$Url,
+        [string]$Name,
+        [int]$TimeoutSec = 60
+    )
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $started = Get-Date
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $r = Invoke-WebRequest -Uri $Url -TimeoutSec 5 -UseBasicParsing
+            if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 400) {
+                Write-Host "[ok] $Name" -ForegroundColor Green
+                return $r
+            }
+        } catch {
+            $elapsed = [int]((Get-Date) - $started).TotalSeconds
+            if ($elapsed -gt 0 -and ($elapsed % 10 -eq 0)) {
+                Write-Host "[wait] $Name ... ${elapsed}s (first npm run dev may take 1-3 min)" -ForegroundColor Gray
+            }
+            Start-Sleep -Seconds 1
+        }
+    }
+    throw "$Name not ready in ${TimeoutSec}s: $Url (see scripts/logs/)"
+}
+
+function Sync-LocalCredentials {
+    param($Config)
+
+    Write-DeployStep "同步凭证"
+    $secrets = Join-Path $Config["AGENT_DIR"] "data\secrets.env"
+    Write-AgentSecretsFile -Config $Config -TargetPath $secrets
+
+    $py = Join-Path $Config["AGENT_DIR"] "windows-executor\.venv\Scripts\python.exe"
+    if (Test-Path $py) {
+        $ip = $Config["IPORTAL_PASSWORD"].Replace("'", "''")
+        $fvRaw = if ($Config["FILEVAULT_PASSWORD"]) { $Config["FILEVAULT_PASSWORD"] } else { "" }
+        $fv = $fvRaw.Replace("'", "''")
+        & $py -c @"
+import keyring
+keyring.set_password('desktop-agent', 'IPORTAL_PASSWORD', r'''$ip''')
+if r'''$fv''':
+    keyring.set_password('desktop-agent', 'FILEVAULT_PASSWORD', r'''$fv''')
+"@
+    }
+}
+
+function Test-HttpOkQuiet {
+    param([string]$Url)
+    try {
+        $r = Invoke-WebRequest -Uri $Url -TimeoutSec 3 -UseBasicParsing
+        return ($r.StatusCode -ge 200 -and $r.StatusCode -lt 400)
+    } catch {
+        return $false
+    }
+}
+
+function Test-PortListenQuiet {
+    param([int]$Port)
+    return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+}
+
+function Start-AgentProcesses {
+    param(
+        $Config,
+        [string]$LogDir
+    )
+
+    $root = $Config["AGENT_DIR"]
+    $executorPy = Join-Path $root "windows-executor\.venv\Scripts\python.exe"
+    $agentPy = Join-Path $root "ubuntu-agent\.venv\Scripts\python.exe"
+    $executorDir = Join-Path $root "windows-executor"
+    $agentDir = Join-Path $root "ubuntu-agent"
+
+    if (-not (Test-Path $executorPy)) {
+        throw "missing venv: $executorPy"
+    }
+    if (-not (Test-Path $agentPy)) {
+        throw "missing venv: $agentPy"
+    }
+
+    foreach ($d in @("data\staging", "data\downloads", "data\chrome-profile")) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $root $d) | Out-Null
+    }
+
+    Start-HiddenWithLog -FilePath $executorPy -ArgumentList @("main.py") `
+        -WorkingDirectory $executorDir -LogPath (Join-Path $LogDir "agent-executor.log")
+    Start-Sleep -Seconds 2
+    Start-HiddenWithLog -FilePath $agentPy -ArgumentList @("main.py", "--serve") `
+        -WorkingDirectory $agentDir -LogPath (Join-Path $LogDir "agent-ubuntu.log")
+}
+
+function Start-AgentSilent {
+    param(
+        $Config,
+        [string]$LogDir
+    )
+
+    Write-Host "[start] desktop-agent (silent) ..."
+    Start-AgentProcesses -Config $Config -LogDir $LogDir
+    Start-Sleep -Seconds 2
+    Wait-HttpOk -Url "http://127.0.0.1:18080/health" -Name "executor :18080"
+    Wait-HttpOk -Url "http://127.0.0.1:18081/health" -Name "agent :18081"
+}
+
+function Invoke-BackendBuildAndStart {
+    param(
+        $Config,
+        [string]$LogDir
+    )
+
+    $port = if ($Config["POI_SERVICE_PORT"]) { [int]$Config["POI_SERVICE_PORT"] } else { 8081 }
+    $backendDir = $Config["BACKEND_DIR"]
+    $jarName = if ($Config["BACKEND_JAR_NAME"]) { $Config["BACKEND_JAR_NAME"] } else { "poi-service.jar" }
+    $jarRel = Join-Path "target" $jarName
+    $javaOpts = if ($Config["LOCAL_JAVA_OPTS"]) { $Config["LOCAL_JAVA_OPTS"] } else { "-Xms1g -Xmx4g" }
+    $mvnLog = Join-Path $LogDir "mvn-build.log"
+
+    $jarAbs = Join-Path $backendDir $jarRel
+    $backupDir = Join-Path $LogDir "rollback"
+    if (-not (Test-Path $backupDir)) {
+        New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
+    }
+    $stamp = Get-Date -Format "yyyyMMddHHmmss"
+    $jarBak = Join-Path $backupDir ($jarName + ".bak." + $stamp)
+    $hadBak = $false
+    if (Test-Path $jarAbs) {
+        Copy-Item $jarAbs $jarBak -Force
+        $hadBak = $true
+        Write-Host "[backup] old jar -> $jarBak" -ForegroundColor Gray
+    }
+
+    function Start-LocalJar {
+        param([string]$JarFile)
+        Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+            ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+        $jvmArgs = $javaOpts.Split(" ", [System.StringSplitOptions]::RemoveEmptyEntries)
+        $allArgs = @($jvmArgs + @("-jar", $JarFile))
+        $profile = $Config["LOCAL_SPRING_PROFILE"]
+        if ($profile) {
+            $allArgs += "--spring.profiles.active=$profile"
+        }
+        Start-HiddenWithLog -FilePath "java" `
+            -ArgumentList $allArgs `
+            -WorkingDirectory $backendDir `
+            -LogPath (Join-Path $LogDir "poi-service.log")
+        $deadline = (Get-Date).AddSeconds(120)
+        while ((Get-Date) -lt $deadline) {
+            if (Test-PortListenQuiet -Port $port) { return $true }
+            Start-Sleep -Seconds 1
+        }
+        return $false
+    }
+
+    Push-Location $backendDir
+    try {
+        Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+            ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+
+        & mvn clean package -DskipTests *> $mvnLog
+        $buildOk = ($LASTEXITCODE -eq 0) -and (Test-Path $jarRel)
+        if ($buildOk) {
+            if (Start-LocalJar -JarFile $jarRel) { return }
+            Write-Host "[rollback] new jar did not listen on :$port, restoring old jar" -ForegroundColor Yellow
+        } else {
+            Write-Host "[rollback] mvn failed, restoring old jar (see $mvnLog)" -ForegroundColor Yellow
+        }
+
+        if (-not $hadBak) {
+            throw "backend failed and no previous jar to rollback"
+        }
+        Copy-Item $jarBak $jarAbs -Force
+        if (Start-LocalJar -JarFile $jarRel) {
+            Write-Host "[rollback] old jar is running on :$port" -ForegroundColor Green
+            return
+        }
+        throw "rollback old jar still not listening on :$port within 120s"
+    } finally {
+        Pop-Location
+    }
+}
+
+function Invoke-PoiServiceBuildAndStart {
+    param(
+        $Config,
+        [string]$LogDir
+    )
+
+    $port = if ($Config["POI_SERVICE_PORT"]) { [int]$Config["POI_SERVICE_PORT"] } else { 8081 }
+    $jarRel = Join-Path "target" ($(if ($Config["BACKEND_JAR_NAME"]) { $Config["BACKEND_JAR_NAME"] } else { "poi-service.jar" }))
+    $javaOpts = if ($Config["LOCAL_JAVA_OPTS"]) { $Config["LOCAL_JAVA_OPTS"] } else { "-Xms1g -Xmx4g" }
+
+    Write-DeployStep "backend: mvn clean package -> java $javaOpts -jar $jarRel"
+    Write-Host "[start] poi-service :$port ..."
+    Invoke-BackendBuildAndStart -Config $Config -LogDir $LogDir
+    Write-Host "[ok] poi-service :$port" -ForegroundColor Green
+}
+
+function Start-PoiServiceSilent {
+    param(
+        $Config,
+        [string]$LogDir
+    )
+    Invoke-PoiServiceBuildAndStart -Config $Config -LogDir $LogDir
+}
+
+function Start-FrontendDevProcess {
+    param(
+        $Config,
+        [string]$LogDir
+    )
+
+    $frontendDir = $Config["FRONTEND_DIR"]
+    if (-not (Test-Path (Join-Path $frontendDir "package.json"))) {
+        throw "invalid frontend dir: $frontendDir"
+    }
+
+    $npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
+    if (-not $npm) { $npm = "npm.cmd" }
+
+    if (-not (Test-Path (Join-Path $frontendDir "node_modules"))) {
+        Push-Location $frontendDir
+        try {
+            & npm install *> (Join-Path $LogDir "npm-install.log")
+            if ($LASTEXITCODE -ne 0) { throw "npm install failed" }
+        } finally {
+            Pop-Location
+        }
+    }
+
+    Start-HiddenWithLog -FilePath $npm `
+        -ArgumentList @("run", "dev") `
+        -WorkingDirectory $frontendDir `
+        -LogPath (Join-Path $LogDir "frontend-dev.log")
+}
+
+function Start-FrontendDevSilent {
+    param(
+        $Config,
+        [string]$LogDir
+    )
+
+    Write-Host "[start] frontend npm run dev :8091 (compiling ...)..." -ForegroundColor Cyan
+    Start-FrontendDevProcess -Config $Config -LogDir $LogDir
+    Wait-HttpOk -Url "http://127.0.0.1:8091/main/" -Name "frontend :8091" -TimeoutSec 180
+}
+
+function Start-WinRunWorker {
+    param(
+        [string]$WorkerScript,
+        [string]$ScriptsDir,
+        [string]$LogDir,
+        [string]$Name
+    )
+    $log = Join-Path $LogDir ("worker-" + $Name + ".log")
+    if (Test-Path $log) { Remove-Item $log -Force -ErrorAction SilentlyContinue }
+    $errLog = $log + ".err"
+    if (Test-Path $errLog) { Remove-Item $errLog -Force -ErrorAction SilentlyContinue }
+
+    Start-Process -FilePath "powershell.exe" `
+        -ArgumentList @(
+            "-ExecutionPolicy", "Bypass",
+            "-NoProfile",
+            "-File", $WorkerScript,
+            "-ScriptsDir", $ScriptsDir,
+            "-LogDir", $LogDir
+        ) `
+        -WindowStyle Hidden `
+        -RedirectStandardOutput $log `
+        -RedirectStandardError $errLog | Out-Null
+}
+
+function Wait-WinRunParallel {
+    param(
+        $Checks,
+        [int]$TimeoutSec = 300,
+        [int]$ProgressSec = 5
+    )
+
+    $started = Get-Date
+    $deadline = $started.AddSeconds($TimeoutSec)
+    $state = @{}
+    foreach ($c in $Checks) { $state[$c.Name] = "pending" }
+    $lastProgress = $started.AddSeconds(-$ProgressSec)
+
+    while ((Get-Date) -lt $deadline) {
+        foreach ($c in $Checks) {
+            if ($state[$c.Name] -eq "ok") { continue }
+            $ok = $false
+            if ($c.Url) { $ok = Test-HttpOkQuiet -Url $c.Url }
+            elseif ($c.Port) { $ok = Test-PortListenQuiet -Port $c.Port }
+            if ($ok) { $state[$c.Name] = "ok" }
+        }
+
+        $allOk = ($Checks | ForEach-Object { $state[$_.Name] -eq "ok" }) -notcontains $false
+        if ($allOk) { break }
+
+        if (((Get-Date) - $lastProgress).TotalSeconds -ge $ProgressSec) {
+            $elapsed = [int]((Get-Date) - $started).TotalSeconds
+            $parts = @()
+            foreach ($c in $Checks) {
+                $label = if ($state[$c.Name] -eq "ok") { "OK" } else { "..." }
+                $parts += "$($c.Name)=$label"
+            }
+            Write-Host ("[parallel {0}s] {1}" -f $elapsed, ($parts -join " | ")) -ForegroundColor Gray
+            $lastProgress = Get-Date
+        }
+
+        Start-Sleep -Seconds 2
+    }
+
+    return $state
+}
+
+function Write-WinRunSummary {
+    param(
+        $Results,
+        $Checks,
+        [string]$LogDir,
+        [int]$Port
+    )
+
+    Write-Host ""
+    Write-Host "========================================" -ForegroundColor Cyan
+    Write-Host " win-run summary" -ForegroundColor Cyan
+    Write-Host "========================================" -ForegroundColor Cyan
+
+    $allOk = $true
+    foreach ($c in $Checks) {
+        $ok = ($Results[$c.Name] -eq "ok")
+        if (-not $ok) { $allOk = $false }
+        $mark = if ($ok) { "OK  " } else { "FAIL" }
+        $color = if ($ok) { "Green" } else { "Red" }
+        $detail = if ($c.Url) { $c.Url } else { ":$($c.Port)" }
+        Write-Host ("  {0}  {1,-18} {2}" -f $mark, $c.Label, $detail) -ForegroundColor $color
+        if (-not $ok -and $c.Log) {
+            Write-Host ("       log: {0}" -f $c.Log) -ForegroundColor Yellow
+        }
+    }
+
+    Write-Host ""
+    if ($allOk) {
+        Write-Host "  ALL OK - local stack is running" -ForegroundColor Green
+        Write-Host "  frontend  http://localhost:8091/main/" -ForegroundColor Green
+        Write-Host "  backend   http://localhost:$Port/poi-api" -ForegroundColor Green
+        Write-Host "  agent     http://127.0.0.1:18081" -ForegroundColor Green
+    } else {
+        Write-Host "  SOME FAILED - check logs under scripts/logs/" -ForegroundColor Red
+    }
+    Write-Host "  logs      $LogDir" -ForegroundColor Gray
+    Write-Host "  stop      win-stop.bat" -ForegroundColor Yellow
+    Write-Host "========================================" -ForegroundColor Cyan
+
+    return $allOk
+}

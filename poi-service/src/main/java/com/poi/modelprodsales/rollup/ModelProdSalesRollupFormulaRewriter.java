@@ -56,8 +56,9 @@ public final class ModelProdSalesRollupFormulaRewriter {
                 incomplete = true;
                 newRow = oldRow;
             }
-            String replacement = matcher.group(0).substring(0,
-                    matcher.group(0).length() - matcher.group(5).length()) + newRow;
+            String prefix = matcher.group(0).substring(0,
+                    matcher.group(0).length() - matcher.group(5).length()).replace("$", "");
+            String replacement = prefix + newRow;
             matcher.appendReplacement(out, Matcher.quoteReplacement(replacement));
         }
         matcher.appendTail(out);

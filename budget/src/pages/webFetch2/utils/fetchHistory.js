@@ -1,4 +1,4 @@
-const STORAGE_KEY = 'pmc-web-fetch-history'
+const STORAGE_KEY = 'pmc-web-fetch2-history'
 const MAX_RECORDS = 50
 
 function uid() {

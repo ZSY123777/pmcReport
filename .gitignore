@@ -3,3 +3,9 @@
 /budget/node_modules
 ./poi-service/target
 /.vs
+/desktop-agent/.venv
+/desktop-agent/**/.venv
+/desktop-agent/data
+/desktop-agent/ubuntu-agent/data
+/desktop-agent/.env
+/desktop-agent/**/__pycache__

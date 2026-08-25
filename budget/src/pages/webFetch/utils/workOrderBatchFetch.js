@@ -170,7 +170,9 @@ export async function fetchMultipleWorkOrders(urls, options, onProgress) {
 }
 
 export async function fetchMultipleByMappings(mappings, options, onProgress) {
-  const list = (mappings || []).filter((m) => m && m.found && m.formId != null)
+  // 与 webFetch2 对齐：即使未解析到 FormID，也要返回一条失败结果，
+  // 否则导出《工单号列表/执行汇总》无法覆盖“未找到/未解析”的工单。
+  const list = (mappings || []).filter((m) => m && m.orderNo)
   const results = []
   for (let i = 0; i < list.length; i += 1) {
     const mapping = list[i]
@@ -182,24 +184,37 @@ export async function fetchMultipleByMappings(mappings, options, onProgress) {
         phase: 'fetching'
       })
     }
-    try {
-      const item = await fetchSingleWorkOrder({
-        ...options,
-        formId: mapping.formId,
-        orderNo: mapping.orderNo,
-        pageUrl: mapping.pageUrl
-      })
-      results.push(item)
-    } catch (e) {
+
+    if (!mapping.found || mapping.formId == null || mapping.formId === '') {
       results.push({
-        pageUrl: mapping.pageUrl || buildLegacyWorkOrderPageUrl(mapping.formId),
-        formId: mapping.formId,
+        pageUrl: mapping.pageUrl || '',
+        formId: mapping.formId != null ? mapping.formId : '',
         orderNo: mapping.orderNo,
         rows: [],
         success: false,
-        error: e.message || '拉取失败'
+        error: !mapping.found ? '工单号未解析' : `工单 ${mapping.orderNo} 未解析到 FormID`
       })
+    } else {
+      try {
+        const item = await fetchSingleWorkOrder({
+          ...options,
+          formId: mapping.formId,
+          orderNo: mapping.orderNo,
+          pageUrl: mapping.pageUrl
+        })
+        results.push(item)
+      } catch (e) {
+        results.push({
+          pageUrl: mapping.pageUrl || buildLegacyWorkOrderPageUrl(mapping.formId),
+          formId: mapping.formId,
+          orderNo: mapping.orderNo,
+          rows: [],
+          success: false,
+          error: e.message || '拉取失败'
+        })
+      }
     }
+
     if (onProgress) {
       onProgress({
         index: i + 1,

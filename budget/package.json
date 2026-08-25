@@ -22,6 +22,7 @@
     "dev:webFetch2": "set VUE_CLI_SERVICE_PAGE=webFetch2 && vue-cli-service serve",
     "dev:workOrderFetch": "set VUE_CLI_SERVICE_PAGE=workOrderFetch && vue-cli-service serve --open",
     "dev:mtrPartQuery": "set VUE_CLI_SERVICE_PAGE=mtrPartQuery && vue-cli-service serve --open",
+    "dev:agentCommand": "set VUE_CLI_SERVICE_PAGE=agentCommand && vue-cli-service serve --open",
     "dev": "vue-cli-service serve --open",
     "build": "vue-cli-service build --mode development",
     "build:prod": "vue-cli-service build --mode production",
@@ -42,6 +43,7 @@
     "build:webFetch2": "set VUE_CLI_SERVICE_PAGE=webFetch2 && vue-cli-service build --mode development",
     "build:workOrderFetch": "set VUE_CLI_SERVICE_PAGE=workOrderFetch && vue-cli-service build --mode development",
     "build:mtrPartQuery": "set VUE_CLI_SERVICE_PAGE=mtrPartQuery && vue-cli-service build --mode development",
+    "build:agentCommand": "set VUE_CLI_SERVICE_PAGE=agentCommand && vue-cli-service build --mode development",
     "preview": "vue-cli-service serve --mode production"
   },
   "dependencies": {

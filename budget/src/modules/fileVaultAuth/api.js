@@ -1,7 +1,9 @@
 import axios from 'axios'
-
-import { AUTH_WITH_CREDENTIALS, clearAuth, saveAuth } from './session'
+import { attachAuthRequest, clearAuth, saveAuth } from './session'
 import { pickServerMessage } from './apiError'
+
+const authAxios = axios.create()
+authAxios.interceptors.request.use(attachAuthRequest)
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 
@@ -63,25 +65,25 @@ async function callAuthApi(requestPromise, fallback) {
 
 export async function login(username, password) {
   const data = await callAuthApi(
-    axios.post(`${POI_BASE_URL}/file-vault/auth/login`, { username, password }, AUTH_WITH_CREDENTIALS),
+    authAxios.post(`${POI_BASE_URL}/file-vault/auth/login`, { username, password }),
     '登录失败，请稍后重试'
   )
-  saveAuth({ username: data.username, isManager: data.isManager })
+  saveAuth({ username: data.username, isManager: data.isManager, token: data.token })
   return data
 }
 
 export async function register(username, password) {
   const data = await callAuthApi(
-    axios.post(`${POI_BASE_URL}/file-vault/auth/register`, { username, password }, AUTH_WITH_CREDENTIALS),
+    authAxios.post(`${POI_BASE_URL}/file-vault/auth/register`, { username, password }),
     '注册失败，请稍后重试'
   )
-  saveAuth({ username: data.username, isManager: data.isManager })
+  saveAuth({ username: data.username, isManager: data.isManager, token: data.token })
   return data
 }
 
 export async function logout() {
   try {
-    await axios.post(`${POI_BASE_URL}/file-vault/auth/logout`, null, AUTH_WITH_CREDENTIALS)
+    await authAxios.post(`${POI_BASE_URL}/file-vault/auth/logout`, null)
   } finally {
     clearAuth()
   }
@@ -89,60 +91,44 @@ export async function logout() {
 
 export async function fetchCurrentUser() {
   const data = await callAuthApi(
-    axios.get(`${POI_BASE_URL}/file-vault/auth/me`, AUTH_WITH_CREDENTIALS),
+    authAxios.get(`${POI_BASE_URL}/file-vault/auth/me`),
     '获取登录信息失败'
   )
-  saveAuth({ username: data.username, isManager: data.isManager })
+  saveAuth({ username: data.username, isManager: data.isManager, token: data.token || undefined })
   return data
 }
 
 export async function changePassword(oldPassword, newPassword) {
   await callAuthApi(
-    axios.post(
-      `${POI_BASE_URL}/file-vault/auth/change-password`,
-      { oldPassword, newPassword },
-      AUTH_WITH_CREDENTIALS
-    ),
+    authAxios.post(`${POI_BASE_URL}/file-vault/auth/change-password`, { oldPassword, newPassword }),
     '修改密码失败'
   )
 }
 
 export async function fetchAdminUsers() {
   return callAuthApi(
-    axios.get(`${POI_BASE_URL}/file-vault/auth/admin/users`, AUTH_WITH_CREDENTIALS),
+    authAxios.get(`${POI_BASE_URL}/file-vault/auth/admin/users`),
     '加载用户列表失败'
   )
 }
 
 export async function adminCreateUser(username, password, remark) {
   return callAuthApi(
-    axios.post(
-      `${POI_BASE_URL}/file-vault/auth/admin/users`,
-      { username, password, remark },
-      AUTH_WITH_CREDENTIALS
-    ),
+    authAxios.post(`${POI_BASE_URL}/file-vault/auth/admin/users`, { username, password, remark }),
     '创建用户失败'
   )
 }
 
 export async function adminSetUserEnabled(userId, enabled) {
   await callAuthApi(
-    axios.post(
-      `${POI_BASE_URL}/file-vault/auth/admin/users/${userId}/enabled`,
-      { enabled },
-      AUTH_WITH_CREDENTIALS
-    ),
+    authAxios.post(`${POI_BASE_URL}/file-vault/auth/admin/users/${userId}/enabled`, { enabled }),
     '更新用户状态失败'
   )
 }
 
 export async function adminResetUserPassword(userId, newPassword) {
   await callAuthApi(
-    axios.post(
-      `${POI_BASE_URL}/file-vault/auth/admin/users/${userId}/reset-password`,
-      { newPassword },
-      AUTH_WITH_CREDENTIALS
-    ),
+    authAxios.post(`${POI_BASE_URL}/file-vault/auth/admin/users/${userId}/reset-password`, { newPassword }),
     '重置密码失败'
   )
 }

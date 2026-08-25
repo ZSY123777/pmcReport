@@ -1,29 +1,44 @@
 /**
- * 文件库登录态（新方式）：token 仅存 HttpOnly Cookie，JS 不可读；sessionStorage 仅放展示字段。
- * 登录/注册成功后服务端写 Cookie 并清 localStorage 旧 token，后续请求只带 Cookie（withCredentials）。
- * 后端仍兼容旧版 ?token= / Bearer，供旧书签、下载链接过渡；新前端不再主动使用。
+ * 文件库登录态：优先 HttpOnly Cookie；Cookie 未留住时用 sessionStorage + 专用请求头兜底。
+ * 命名空间 budget-fv-* / budget_fv_auth_token，避免与同域其它页面 auth 冲突。
  */
-const LEGACY_TOKEN_KEY = 'file-vault-auth-token'
-const USERNAME_KEY = 'file-vault-auth-username'
-const MANAGER_KEY = 'file-vault-auth-is-manager'
-const SESSION_KEY = 'file-vault-auth-session'
+/** 专用鉴权头，不用通用 Authorization: Bearer */
+export const FV_AUTH_HEADER = 'X-Budget-Fv-Auth'
+
+const TOKEN_KEY = 'budget-fv-auth-token'
+const USERNAME_KEY = 'budget-fv-auth-username'
+const MANAGER_KEY = 'budget-fv-auth-is-manager'
+const SESSION_KEY = 'budget-fv-auth-session'
+
+/** 旧版 storage / cookie 键，启动与登出时清理 */
+const LEGACY_STORAGE_KEYS = [
+  'file-vault-auth-token',
+  'file-vault-auth-username',
+  'file-vault-auth-is-manager',
+  'file-vault-auth-session',
+  'file-vault-auth-saved-at'
+]
 
 /** axios / fetch 需带此配置，浏览器才会自动附带 Cookie */
 export const AUTH_WITH_CREDENTIALS = { withCredentials: true }
 
 function clearLegacyStorage() {
   try {
-    localStorage.removeItem(LEGACY_TOKEN_KEY)
-    localStorage.removeItem(USERNAME_KEY)
-    localStorage.removeItem(MANAGER_KEY)
-    localStorage.removeItem('file-vault-auth-saved-at')
+    LEGACY_STORAGE_KEYS.forEach(key => {
+      localStorage.removeItem(key)
+      sessionStorage.removeItem(key)
+    })
   } catch {
     /* ignore */
   }
 }
 
 export function getToken() {
-  return ''
+  try {
+    return sessionStorage.getItem(TOKEN_KEY) || ''
+  } catch {
+    return ''
+  }
 }
 
 export function getUsername() {
@@ -42,12 +57,13 @@ export function isManager() {
   }
 }
 
-export function saveAuth({ username, isManager: mgr }) {
+export function saveAuth({ username, isManager: mgr, token }) {
   clearLegacyStorage()
   try {
     if (username) sessionStorage.setItem(USERNAME_KEY, username)
     sessionStorage.setItem(MANAGER_KEY, mgr ? '1' : '0')
     sessionStorage.setItem(SESSION_KEY, '1')
+    if (token) sessionStorage.setItem(TOKEN_KEY, token)
   } catch {
     /* ignore */
   }
@@ -59,6 +75,7 @@ export function clearAuth() {
     sessionStorage.removeItem(USERNAME_KEY)
     sessionStorage.removeItem(MANAGER_KEY)
     sessionStorage.removeItem(SESSION_KEY)
+    sessionStorage.removeItem(TOKEN_KEY)
   } catch {
     /* ignore */
   }
@@ -72,12 +89,30 @@ export function isLoggedIn() {
   }
 }
 
-/** Cookie 自动携带，无需 Authorization 头 */
+/** Cookie 优先；无 Cookie 时用专用头 X-Budget-Fv-Auth（不用 Authorization） */
 export function authHeaders() {
+  const token = getToken()
+  if (token) {
+    return { [FV_AUTH_HEADER]: token }
+  }
   return {}
 }
 
-/** 供管理中心等页面读取文件库登录展示信息（不含 token） */
+/** 挂到 axios 请求：withCredentials + 专用鉴权头 */
+export function attachAuthRequest(config) {
+  config.withCredentials = true
+  const extra = authHeaders()
+  const headerName = FV_AUTH_HEADER
+  if (extra[headerName]) {
+    config.headers = config.headers || {}
+    if (!config.headers[headerName]) {
+      config.headers[headerName] = extra[headerName]
+    }
+  }
+  return config
+}
+
+/** 供管理中心等页面读取文件库登录展示信息 */
 export function peekFileVaultSession() {
   return {
     username: getUsername(),
@@ -86,5 +121,5 @@ export function peekFileVaultSession() {
   }
 }
 
-/** 进入页面时清掉旧版 localStorage token，避免与 Cookie 混用；仅 Cookie 未建立时需重新登录一次 */
+/** 进入页面时清掉旧版 storage，避免与其它页面 auth 混用 */
 clearLegacyStorage()

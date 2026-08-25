@@ -54,6 +54,8 @@ public class BottleneckIntegrateValueEngine {
 
         IOUtils.setByteArrayMaxOverride(512 * 1024 * 1024);
 
+        BottleneckHeapDiag.mark("VALUE_OPEN_WB");
+
         Workbook wb;
 
         try (ByteArrayInputStream in = new ByteArrayInputStream(inputBytes)) {
@@ -61,6 +63,8 @@ public class BottleneckIntegrateValueEngine {
             wb = WorkbookFactory.create(in);
 
         }
+
+        BottleneckHeapDiag.mark("VALUE_WB_OPENED", "sheets=" + wb.getNumberOfSheets());
 
         BottleneckIntegrateOpLog opLog = new BottleneckIntegrateOpLog(wb);
 
@@ -134,6 +138,8 @@ public class BottleneckIntegrateValueEngine {
 
             opLog.step("init", "可集成机种数=" + models.size() + "；源表预读 " + ctx.getSourceData().summaryLine());
 
+            BottleneckHeapDiag.mark("VALUE_MODELS_READY", "models=" + models.size());
+
 
 
             // 不删除任何原有 Sheet；机种表重名时由 prepareOutputSheet 用「机种名（2）」新建
@@ -166,6 +172,9 @@ public class BottleneckIntegrateValueEngine {
                 }
 
             }
+
+            BottleneckHeapDiag.mark("VALUE_MODELS_DONE",
+                    "modelsDone=" + nModelsDone + " blocks=" + nMatAll);
 
 
 
@@ -201,7 +210,10 @@ public class BottleneckIntegrateValueEngine {
 
             opLog.step("数据量", result.getSummary(), "SUM");
             ctx.releaseHeavyCachesBeforeWrite();
+            BottleneckHeapDiag.mark("VALUE_BEFORE_FINISH");
             BottleneckIntegrateResult finished = workbookFinisher.finishValue(wb, result, ctx);
+            BottleneckHeapDiag.mark("VALUE_AFTER_FINISH",
+                    "bytes=" + (finished.getWorkbookBytes() == null ? 0 : finished.getWorkbookBytes().length));
 
             opLog.endOp("OK", result.getSummary());
 
@@ -223,6 +235,8 @@ public class BottleneckIntegrateValueEngine {
 
             throw e;
 
+        } finally {
+            BottleneckExcelUtils.clearStyleCaches();
         }
 
     }

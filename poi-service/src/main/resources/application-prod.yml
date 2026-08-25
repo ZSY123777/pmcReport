@@ -74,7 +74,6 @@ file-vault:
     register-enabled: true
     manager-usernames:
       - admin
-      - 管理员
     # Cookie Secure 已改为按请求协议自动判断（HTTP 不加 Secure，HTTPS/反代 X-Forwarded-Proto 才加）
     # 勿再写死 cookie-secure: true，否则纯 HTTP 正式环境登录 Cookie 会被浏览器丢弃
     cookie-secure: false
@@ -93,6 +92,7 @@ logging:
     com.poi: info
     com.poi.bottleneck: warn
     com.poi.bottleneck.BottleneckIntegrateServiceImpl: info
+    com.poi.bottleneck.integrate.BottleneckHeapDiag: info
     com.poi.splitmonth.SplitMonthServiceImpl: info
     com.poi.mapper: warn  # 只显示警告和错误，不显示SQL查询日志
     org.apache.ibatis: warn  # MyBatis框架日志只显示警告和错误

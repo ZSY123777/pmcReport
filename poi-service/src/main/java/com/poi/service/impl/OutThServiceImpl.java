@@ -305,6 +305,7 @@ public class OutThServiceImpl implements OutThService {
         List<Map<String, Object>> materialList = null;
         List<Map<String, Object>> blocked = null;
         List<Map<String, Object>> customs = null;
+        List<Map<String, Object>> warehouses = null;
 
         if (sheetSet.contains("form") || sheetSet.contains("formClosed")) {
             Map<String, Object> formsData = outThFormOperations.listForms(startMonth, endMonth, "all", actor, customsModels);
@@ -323,6 +324,9 @@ public class OutThServiceImpl implements OutThService {
         }
         if (sheetSet.contains("customs")) {
             customs = listCustomsModels(actor);
+        }
+        if (sheetSet.contains("warehouse")) {
+            warehouses = listWarehouseLocations(actor);
         }
         if (!formNoSet.isEmpty()) {
             formList = filterExportRowsByFormNos(formList, formNoSet);
@@ -346,16 +350,16 @@ public class OutThServiceImpl implements OutThService {
                 List<Map<String, Object>> closed = filterFormsByClosed(formList, true);
                 writeSheet(wb, "已完结表单", formHeaders, closed, formProps);
             }
-            // 与页面「物料列表」列对齐（出苏州/到厂按行，来自台账 overlay）
+            // 与页面「物料列表」列对齐（出苏州/到厂按行，来自台账 overlay；含仓位=SAP库存地点）
             List<String> materialHeaders = List.of(
-                    "单号", "有无表单", "状态", "紧急程度",
+                    "单号", "有无表单", "状态", "紧急程度", "仓位",
                     "出苏州日期", "到泰国厂区日期",
                     "运单号",
                     "报关资料", "项目", "项目号", "PO&样品", "料号", "版本", "描述",
                     "箱数", "数量（PC）", "接收人", "PMC", "外发人员", "备注", "类型", "季度",
                     "OA号", "结案流程同步通知MC", "产品组", "创建人");
             List<String> materialProps = List.of(
-                    "formNo", "formBound", "status", "urgencyLevel",
+                    "formNo", "formBound", "status", "urgencyLevel", "warehouseLocation",
                     "actualSuzhouDate", "arriveThailandDate",
                     "waybillNo",
                     "customsInfo", "project", "projectNo", "poSample", "model", "version", "description",
@@ -381,6 +385,12 @@ public class OutThServiceImpl implements OutThService {
                         customs,
                         List.of("model", "productName", "createdBy"));
             }
+            if (sheetSet.contains("warehouse")) {
+                writeSheet(wb, "仓位",
+                        List.of("工厂", "SAP库存地点", "仓库名称", "仓库状态"),
+                        sortWarehouseExportRows(warehouses),
+                        List.of("factoryCode", "sapLocation", "warehouseName", "warehouseStatus"));
+            }
             if (wb.getNumberOfSheets() == 0) {
                 throw new IllegalArgumentException("请至少选择一个有效的工作表");
             }
@@ -389,10 +399,26 @@ public class OutThServiceImpl implements OutThService {
         }
     }
 
-    private static final List<String> DEFAULT_EXPORT_SHEETS = List.of("form", "formClosed", "material", "materialClosed", "blocked", "customs");
+    private static final List<String> DEFAULT_EXPORT_SHEETS = List.of(
+            "form", "formClosed", "material", "materialClosed", "blocked", "customs", "warehouse");
 
     private static final Set<String> EXPORT_DATE_PROPS = Set.of("actualSuzhouDate", "arriveThailandDate");
     private static final Set<String> EXPORT_DATETIME_PROPS = Set.of("createdAt", "updatedAt", "lastStatusAt", "uploadedAt");
+
+    private static List<Map<String, Object>> sortWarehouseExportRows(List<Map<String, Object>> rows) {
+        if (rows == null || rows.isEmpty()) return List.of();
+        List<Map<String, Object>> out = new ArrayList<>(rows);
+        out.sort((a, b) -> {
+            String sa = s(a == null ? null : a.get("sapLocation"));
+            String sb = s(b == null ? null : b.get("sapLocation"));
+            int c = sa.compareToIgnoreCase(sb);
+            if (c != 0) return c;
+            String fa = s(a == null ? null : a.get("factoryCode"));
+            String fb = s(b == null ? null : b.get("factoryCode"));
+            return fa.compareToIgnoreCase(fb);
+        });
+        return out;
+    }
 
     private static List<Map<String, Object>> sortMaterialExportRows(List<Map<String, Object>> rows) {
         if (rows == null || rows.isEmpty()) return List.of();
@@ -492,6 +518,8 @@ public class OutThServiceImpl implements OutThService {
         if ("material".equals(s) || "detail".equals(s) || "ledger".equals(s)) return "material";
         if ("blocked".equals(s)) return "blocked";
         if ("customs".equals(s)) return "customs";
+        if ("warehouse".equals(s) || "warehouses".equals(s) || "warehouselocation".equals(s)
+                || "warehouse_location".equals(s)) return "warehouse";
         return null;
     }
 
@@ -657,13 +685,15 @@ public class OutThServiceImpl implements OutThService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateDetail(Long id, Map<String, Object> row, String fallbackMonth, String username) {
-        requireMaterialManage(username);
         Long formId = resolveFormIdByLegacyDetail(id);
         if (formId != null) {
-            // 已挂表单：只改对应明细行 + 关联物料，禁止走「整单删明细再插入一行」
+            // 已挂表单：PMC / 物料管理员均可改对应明细行（与编辑单据一致）
+            requireFormEdit(username);
             return outThFormOperations.updateFormBoundDetailLine(
                     formId, id, row, fallbackMonth, username, loadCustomsModelKeySet());
         }
+        // 无表单物料：仅 PMC / 超级管理员
+        requireMaterialCreate(username);
         OutThDetail existing = outThDetailMapper.selectById(id);
         if (existing == null) {
             return null;
@@ -755,7 +785,7 @@ public class OutThServiceImpl implements OutThService {
         }
         // 管理员（本页管理员或超级管理员）可改状态；普通人不可。文件库目录管理员不算。
         if (!canManageOutTh(actor)) {
-            throw new IllegalArgumentException("无权变更状态：仅本页管理员或超级管理员可操作");
+            throw new IllegalArgumentException("无权变更状态：仅物料管理员可操作");
         }
         String rawTarget = s(toStatus);
         if (!ALLOWED_STATUSES.contains(rawTarget)) {
@@ -904,7 +934,7 @@ public class OutThServiceImpl implements OutThService {
         List<Map<String, Object>> out = new ArrayList<>();
         for (OutThPageAdmin row : rows) {
             String name = s(row.getUsername());
-            // 超级管理员不展示在角色授权名单中（其本身已有全部权限）
+            // 文件库 bootstrap（admin）不出现在名单；页面授权的超级管理员要展示
             if (name.isEmpty() || fileVaultAuthService.isManager(name)) {
                 continue;
             }
@@ -1013,9 +1043,7 @@ public class OutThServiceImpl implements OutThService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createBlockedModel(String model, String remark, String username) {
-        if (!canManageOutTh(username)) {
-            throw new IllegalArgumentException("仅管理员可编辑暂时无法出口列表");
-        }
+        requireConfigEdit(username);
         String m = s(model);
         if (m.isEmpty()) {
             throw new IllegalArgumentException("请填写料号");
@@ -1043,9 +1071,7 @@ public class OutThServiceImpl implements OutThService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createBlockedModelsBatch(List<String> models, String remark, String username) {
-        if (!canManageOutTh(username)) {
-            throw new IllegalArgumentException("仅管理员可编辑暂时无法出口列表");
-        }
+        requireConfigEdit(username);
         if (models == null || models.isEmpty()) {
             throw new IllegalArgumentException("请填写至少一个料号");
         }
@@ -1096,9 +1122,7 @@ public class OutThServiceImpl implements OutThService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateBlockedModel(Long id, String model, String remark, String username) {
-        if (!canManageOutTh(username)) {
-            throw new IllegalArgumentException("仅管理员可编辑暂时无法出口列表");
-        }
+        requireConfigEdit(username);
         if (id == null || id <= 0) {
             throw new IllegalArgumentException("记录无效");
         }
@@ -1129,9 +1153,7 @@ public class OutThServiceImpl implements OutThService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean deleteBlockedModel(Long id, String username) {
-        if (!canManageOutTh(username)) {
-            throw new IllegalArgumentException("仅管理员可编辑暂时无法出口列表");
-        }
+        requireConfigEdit(username);
         return id != null && outThBlockedModelMapper.deleteById(id) > 0;
     }
 
@@ -1158,9 +1180,7 @@ public class OutThServiceImpl implements OutThService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createCustomsModel(String model, String productName, String username) {
-        if (!canManageOutTh(username)) {
-            throw new IllegalArgumentException("仅管理员可编辑报关资料列表");
-        }
+        requireConfigEdit(username);
         String m = s(model);
         if (m.isEmpty()) {
             throw new IllegalArgumentException("请填写料号");
@@ -1190,9 +1210,7 @@ public class OutThServiceImpl implements OutThService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createCustomsModelsBatch(List<Map<String, Object>> rows, String username) {
-        if (!canManageOutTh(username)) {
-            throw new IllegalArgumentException("仅管理员可编辑报关资料列表");
-        }
+        requireConfigEdit(username);
         if (rows == null || rows.isEmpty()) {
             throw new IllegalArgumentException("请填写料号");
         }
@@ -1239,9 +1257,7 @@ public class OutThServiceImpl implements OutThService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateCustomsModel(Long id, String model, String productName, String username) {
-        if (!canManageOutTh(username)) {
-            throw new IllegalArgumentException("仅管理员可编辑报关资料列表");
-        }
+        requireConfigEdit(username);
         if (id == null) {
             throw new IllegalArgumentException("记录无效");
         }
@@ -1276,9 +1292,7 @@ public class OutThServiceImpl implements OutThService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean deleteCustomsModel(Long id, String username) {
-        if (!canManageOutTh(username)) {
-            throw new IllegalArgumentException("仅管理员可编辑报关资料列表");
-        }
+        requireConfigEdit(username);
         return id != null && outThCustomsModelMapper.deleteById(id) > 0;
     }
 
@@ -1319,9 +1333,7 @@ public class OutThServiceImpl implements OutThService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createWarehouseLocation(String factoryCode, String warehouseName, String sapLocation,
                                                        String warehouseStatus, String username) {
-        if (!canManageOutTh(username)) {
-            throw new IllegalArgumentException("仅管理员可编辑仓位列表");
-        }
+        requireConfigEdit(username);
         String factory = s(factoryCode);
         String name = s(warehouseName);
         String sap = s(sapLocation);
@@ -1357,9 +1369,7 @@ public class OutThServiceImpl implements OutThService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createWarehouseLocationsBatch(List<Map<String, Object>> rows, String username) {
-        if (!canManageOutTh(username)) {
-            throw new IllegalArgumentException("仅管理员可编辑仓位列表");
-        }
+        requireConfigEdit(username);
         if (rows == null || rows.isEmpty()) {
             throw new IllegalArgumentException("请填写仓位数据");
         }
@@ -1420,9 +1430,7 @@ public class OutThServiceImpl implements OutThService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateWarehouseLocation(Long id, String factoryCode, String warehouseName, String sapLocation,
                                                        String warehouseStatus, String username) {
-        if (!canManageOutTh(username)) {
-            throw new IllegalArgumentException("仅管理员可编辑仓位列表");
-        }
+        requireConfigEdit(username);
         if (id == null) throw new IllegalArgumentException("记录无效");
         String factory = s(factoryCode);
         String name = s(warehouseName);
@@ -1459,15 +1467,13 @@ public class OutThServiceImpl implements OutThService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean deleteWarehouseLocation(Long id, String username) {
-        if (!canManageOutTh(username)) {
-            throw new IllegalArgumentException("仅管理员可编辑仓位列表");
-        }
+        requireConfigEdit(username);
         return id != null && outThWarehouseLocationMapper.deleteById(id) > 0;
     }
 
     private void requireFileRecordAccess(String username) {
         if (!canManageOutTh(username)) {
-            throw new IllegalArgumentException("仅本页管理员或超级管理员可查看与管理文件记录");
+            throw new IllegalArgumentException("仅物料管理员可查看与管理文件记录");
         }
     }
 
@@ -1668,10 +1674,10 @@ public class OutThServiceImpl implements OutThService {
     private String normalizeGrantRoleCode(String raw) {
         String code = s(raw).toLowerCase(Locale.ROOT);
         if (ROLE_PMC.equals(code) || ROLE_MATERIAL_ADMIN.equals(code)
-                || ROLE_SUPER_ADMIN.equals(code) || ROLE_VIEWER.equals(code)) {
+                || ROLE_VIEWER.equals(code) || ROLE_SUPER_ADMIN.equals(code)) {
             return code;
         }
-        throw new IllegalArgumentException("角色无效，仅支持 PMC、物料管理员、超级管理员、查看");
+        throw new IllegalArgumentException("角色无效，仅支持 PMC、物料管理员、查看、超级管理员");
     }
 
     private String roleLabel(String roleCode) {
@@ -1727,7 +1733,7 @@ public class OutThServiceImpl implements OutThService {
         }
         requireNotViewer(actor);
         if (!canCreateMaterial(actor)) {
-            throw new IllegalArgumentException("仅 PMC 或超级管理员可新增物料");
+            throw new IllegalArgumentException("仅 PMC 可新增物料");
         }
     }
 
@@ -1743,7 +1749,7 @@ public class OutThServiceImpl implements OutThService {
         }
         requireNotViewer(actor);
         if (!canCreateFormFromDetails(actor)) {
-            throw new IllegalArgumentException("仅 PMC、物料管理员或超级管理员可从物料建单");
+            throw new IllegalArgumentException("仅 PMC 或物料管理员可从物料建单");
         }
     }
 
@@ -1754,7 +1760,35 @@ public class OutThServiceImpl implements OutThService {
         }
         requireNotViewer(actor);
         if (!canManageOutTh(actor)) {
-            throw new IllegalArgumentException("仅物料管理员或超级管理员可操作");
+            throw new IllegalArgumentException("仅物料管理员可操作");
+        }
+    }
+
+    /** 编辑单据 / 挂表明细：PMC、物料管理员、超级管理员均可 */
+    private void requireFormEdit(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) {
+            throw new IllegalArgumentException("未登录");
+        }
+        requireNotViewer(actor);
+        if (!canCreateMaterial(actor) && !canManageOutTh(actor)) {
+            throw new IllegalArgumentException("当前账号无编辑单据权限");
+        }
+    }
+
+    /** 配置清单（报关 / 暂时无法出口 / 仓位）：能看见即可维护（PMC + 物料管理员） */
+    private boolean canMaintainConfig(String username) {
+        return canCreateMaterial(username) || canManageOutTh(username);
+    }
+
+    private void requireConfigEdit(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) {
+            throw new IllegalArgumentException("未登录");
+        }
+        requireNotViewer(actor);
+        if (!canMaintainConfig(actor)) {
+            throw new IllegalArgumentException("当前账号无配置维护权限");
         }
     }
 
@@ -1790,7 +1824,7 @@ public class OutThServiceImpl implements OutThService {
         }
         requireNotViewer(actor);
         if (!canSplitOrMerge(actor)) {
-            throw new IllegalArgumentException("仅物料管理员或超级管理员可拆单/合单");
+            throw new IllegalArgumentException("仅物料管理员可拆单/合单");
         }
     }
 
@@ -1815,7 +1849,7 @@ public class OutThServiceImpl implements OutThService {
             throw new IllegalArgumentException("未登录");
         }
         if (!canAccessTodo(actor)) {
-            throw new IllegalArgumentException("仅物料管理员或超级管理员可访问待办");
+            throw new IllegalArgumentException("仅物料管理员可访问待办");
         }
     }
 
@@ -1833,7 +1867,7 @@ public class OutThServiceImpl implements OutThService {
         }
     }
 
-    /** 「管理授权」：文件库超管 或 本页超级管理员角色 */
+    /** 「权限管控」：文件库 admin（配置）或本页授权的超级管理员 */
     private void requireGlobalManager(String username) {
         String actor = s(username);
         if (actor.isEmpty()) {
@@ -2115,7 +2149,7 @@ public class OutThServiceImpl implements OutThService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateForm(Long id, Map<String, Object> payload, String fallbackMonth, String username) {
-        requireMaterialManage(username);
+        requireFormEdit(username);
         return outThFormOperations.updateForm(id, payload, fallbackMonth, username, loadCustomsModelKeySet());
     }
 
@@ -2132,7 +2166,7 @@ public class OutThServiceImpl implements OutThService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> changeFormStatus(Long formId, String toStatus, String reason, String arriveThailandDate, String username) {
         if (!canManageOutTh(username)) {
-            throw new IllegalArgumentException("无权变更状态：仅本页管理员或超级管理员可操作");
+            throw new IllegalArgumentException("无权变更状态：仅物料管理员可操作");
         }
         return outThFormOperations.changeFormStatus(formId, toStatus, reason, arriveThailandDate, username, loadCustomsModelKeySet());
     }

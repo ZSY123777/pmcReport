@@ -47,11 +47,13 @@ public interface ExcelFileService {
 
     /**
      * 导出时在文件流中追加三个 sheet：光学、PCBA、项目BOM（基础数据），再输出为文件流
-     * @param fileId 存储的文件 ID
-     * @param year 年份（用于查询光学/PCBA/BOM 数据，可为 null 表示当年）
-     * @return 追加 sheet 后的 Excel 字节数组
      */
     byte[] exportWithLplanSheets(Integer fileId, Integer year) throws Exception;
+
+    /**
+     * 仅生成光学/PCBA/项目BOM 三表工作簿（飞书 LPlan 导出无上传文件时使用）
+     */
+    byte[] exportLplanSheetsWorkbook(Integer year) throws Exception;
 
     /**
      * 以覆盖方式保存 Allocate 公共模板：先删除该分类下历史记录，再写入新文件（全员可下载）。

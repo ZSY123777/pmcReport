@@ -76,10 +76,13 @@ public class BottleneckIntegrateWorkbookFinisher {
         BottleneckSheetResolver.removeInternalSheets(wb);
 
         // 先写临时文件再关闭工作簿，避免与后续 sanitize 的 byte[] 叠峰值
+        BottleneckHeapDiag.mark("WRITE_WB_BEFORE");
         byte[] bytes = writeWorkbookToBytes(wb);
+        BottleneckHeapDiag.mark("WRITE_WB_AFTER", "bytes=" + bytes.length);
         long t4 = System.nanoTime();
 
         bytes = BottleneckExcelUtils.sanitizeOoxmlZipFormulas(bytes);
+        BottleneckHeapDiag.mark("ZIP_SANITIZE_AFTER", "bytes=" + bytes.length);
         long t5 = System.nanoTime();
 
         BottleneckExcelUtils.assertOoxmlZipPackage(bytes);
@@ -114,7 +117,9 @@ public class BottleneckIntegrateWorkbookFinisher {
         BottleneckSheetResolver.removeInternalSheets(wb);
 
         // 先写临时文件再关闭工作簿，避免 XSSF DOM 与结果 byte[] 同时占满堆
+        BottleneckHeapDiag.mark("WRITE_WB_BEFORE");
         byte[] bytes = writeWorkbookToBytes(wb);
+        BottleneckHeapDiag.mark("WRITE_WB_AFTER", "bytes=" + bytes.length);
         BottleneckExcelUtils.assertOoxmlZipPackage(bytes);
         log.debug("[瓶颈集成] 数值版落盘 bytes={} sheets={}", bytes.length,
                 result.getOutputSheetNames() == null ? "?" : result.getOutputSheetNames().size());
@@ -131,6 +136,7 @@ public class BottleneckIntegrateWorkbookFinisher {
             try (java.io.OutputStream fos = java.nio.file.Files.newOutputStream(tmp)) {
                 wb.write(fos);
             }
+            BottleneckExcelUtils.clearWorkbookStyleCaches(wb);
             try {
                 wb.close();
             } catch (Exception ignored) {
@@ -138,6 +144,7 @@ public class BottleneckIntegrateWorkbookFinisher {
             }
             return java.nio.file.Files.readAllBytes(tmp);
         } finally {
+            BottleneckExcelUtils.clearWorkbookStyleCaches(wb);
             try {
                 java.nio.file.Files.deleteIfExists(tmp);
             } catch (Exception ignored) {

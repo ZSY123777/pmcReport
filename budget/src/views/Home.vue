@@ -1435,7 +1435,7 @@ export default {
       }
       
       // 使用独立的viewer.html页面（开发和生产环境都适用）
-      const baseUrl = process.env.NODE_ENV === 'production' ? '/budget' : ''
+      const baseUrl = '/budget'
       const viewerUrl = `${baseUrl}/viewer.html?fileId=${this.currentVersionFileId}`
       window.open(viewerUrl, '_blank')
     },

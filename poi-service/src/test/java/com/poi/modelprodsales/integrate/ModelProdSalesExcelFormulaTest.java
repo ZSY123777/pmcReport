@@ -29,12 +29,12 @@ class ModelProdSalesExcelFormulaTest {
 
     @Test
     void preferPrimaryOrFallbackUsesFallbackWhenEmpty() {
-        String f = ModelProdSalesExcelFormula.preferPrimaryOrFallback("'产销汇总'!$A$1", "B1/4");
+        String f = ModelProdSalesExcelFormula.preferPrimaryOrFallback("'产销汇总'!A1", "B1/4");
         assertTrue(f.contains("=\"\""), f);
         assertTrue(f.contains("=\"-\""), f);
         assertTrue(f.contains("=0"), f);
         assertTrue(f.contains("B1/4"), f);
-        assertTrue(f.contains("'产销汇总'!$A$1"), f);
+        assertTrue(f.contains("'产销汇总'!A1"), f);
         assertTrue(f.contains("\n"), f);
     }
 
@@ -49,36 +49,36 @@ class ModelProdSalesExcelFormulaTest {
 
     @Test
     void safeMultiplyByYieldIsMultilineReadable() {
-        String f = ModelProdSalesExcelFormula.safeMultiplyByYield("EK15", "'产销汇总'!$BJ$27");
+        String f = ModelProdSalesExcelFormula.safeMultiplyByYield("EK15", "'产销汇总'!BJ27");
         assertTrue(f.contains("\n"), f);
         assertTrue(f.contains("ROUND("), f);
         assertTrue(f.contains("EK15"), f);
         assertTrue(f.contains("IFERROR"), f);
-        assertTrue(f.contains("IF('产销汇总'!$BJ$27=\"\",1,'产销汇总'!$BJ$27)"), f);
+        assertTrue(f.contains("IF('产销汇总'!BJ27=\"\",1,'产销汇总'!BJ27)"), f);
     }
 
     @Test
     void safeDpPlanWeekIsShortAndMultiline() {
         String f = ModelProdSalesExcelFormula.safeDpPlanWeek(
                 "'产销汇总'!CU4",
-                "'项目汇总'!$AY$13",
-                "'项目汇总'!$AY$14",
-                "'项目汇总'!$AY$17");
+                "'项目汇总'!AY13",
+                "'项目汇总'!AY14",
+                "'项目汇总'!AY17");
         assertTrue(f.contains("\n"), f);
         assertTrue(f.contains("ROUND("), f);
         assertTrue(f.contains("'产销汇总'!CU4"), f);
-        assertTrue(f.contains("'项目汇总'!$AY$13"), f);
-        assertTrue(f.contains("'项目汇总'!$AY$17"), f);
+        assertTrue(f.contains("'项目汇总'!AY13"), f);
+        assertTrue(f.contains("'项目汇总'!AY17"), f);
         assertTrue(f.contains("IFERROR"), "仅保留一层 IFERROR: " + f);
         assertFalse(f.contains("*1"), "不应再 *1 强制转数值: " + f);
         // 厂别比例经 factorOrZero：空 / "-" → 0（跨厂显式 0% 仍为 0）
-        assertTrue(f.contains("OR('项目汇总'!$AY$17=\"\",'项目汇总'!$AY$17=\"-\")"), f);
-        assertTrue(f.contains(",0,'项目汇总'!$AY$17)"), f);
+        assertTrue(f.contains("OR('项目汇总'!AY17=\"\",'项目汇总'!AY17=\"-\")"), f);
+        assertTrue(f.contains(",0,'项目汇总'!AY17)"), f);
     }
 
     @Test
     void multiRefSumIsMultiline() {
-        String s = ModelProdSalesExcelFormula.sumRefs("'销售预测'!$R$12", "'销售预测'!$R$15");
+        String s = ModelProdSalesExcelFormula.sumRefs("'销售预测'!R12", "'销售预测'!R15");
         assertTrue(s.contains("\n"));
         assertTrue(s.contains("+ "));
         assertFalse(s.contains("SUMIFS"));
@@ -105,7 +105,7 @@ class ModelProdSalesExcelFormulaTest {
 
     @Test
     void factorOrZeroGuardsBlankAndRefErrors() {
-        String f = ModelProdSalesExcelFormula.factorOrZero("'项目汇总'!$AY$17");
+        String f = ModelProdSalesExcelFormula.factorOrZero("'项目汇总'!AY17");
         assertTrue(f.contains("IFERROR"), f);
         assertTrue(f.contains("=\"\""), f);
         assertTrue(f.contains("=\"-\""), f);
@@ -117,8 +117,8 @@ class ModelProdSalesExcelFormulaTest {
 
     @Test
     void ifEmptyOrZeroIsPlainRef() {
-        String f = ModelProdSalesExcelFormula.ifEmptyOrZero("'销售预测'!$R$12");
-        assertTrue(f.contains("'销售预测'!$R$12"), f);
+        String f = ModelProdSalesExcelFormula.ifEmptyOrZero("'销售预测'!R12");
+        assertTrue(f.contains("'销售预测'!R12"), f);
         assertFalse(f.contains("IF("), f);
     }
 }

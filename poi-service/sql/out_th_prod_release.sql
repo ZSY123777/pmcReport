@@ -707,12 +707,49 @@ BEGIN
         (N'1000', N'RD策略仓', N'9039', N'仓库启用', N'system', N'system'),
         (N'1000', N'研发二供仓', N'9034', N'仓库启用', N'system', N'system'),
         (N'1000', N'研发待确认仓', N'9035', N'仓库启用', N'system', N'system'),
+        (N'1000', N'RD中转仓', N'9036', N'仓库启用', N'system', N'system'),
+        (N'1000', N'RD RMA维修仓', N'9037', N'仓库启用', N'system', N'system'),
         (N'1000', N'研发二供调拨仓', N'903A', N'仓库启用', N'system', N'system'),
+        (N'1000', N'研发验证调拨仓', N'903B', N'仓库启用', N'system', N'system'),
+        (N'1000', N'研发待确认调拨仓', N'903C', N'仓库启用', N'system', N'system'),
         (N'1000', N'非美产保税RD原材料仓', N'930N', N'仓库启用', N'system', N'system'),
         (N'1000', N'非美产保税RD成品仓', N'931N', N'仓库启用', N'system', N'system'),
         (N'1000', N'美产保税RD成品仓', N'931U', N'仓库启用', N'system', N'system'),
+        (N'1000', N'非美产保税RD调拨仓', N'936N', N'仓库启用', N'system', N'system'),
+        (N'1000', N'美产保税RD调拨仓', N'936U', N'仓库启用', N'system', N'system'),
+        (N'1000', N'非美产保税RD RMA维修仓', N'937N', N'仓库启用', N'system', N'system'),
+        (N'1000', N'美产保税RD RMA维修仓', N'937U', N'仓库启用', N'system', N'system'),
         (N'1000', N'非美产保税RD策略仓', N'939N', N'仓库启用', N'system', N'system'),
         (N'1000', N'美产保税RD策略仓', N'939U', N'仓库启用', N'system', N'system');
+END
+GO
+
+/* ============================================================
+-- ===== PATCH 2026-08-21-A：补图示 8 条调拨仓（表已有数据时也可执行）=====
+============================================================ */
+IF OBJECT_ID(N'dbo.out_th_warehouse_location', N'U') IS NOT NULL
+BEGIN
+    MERGE dbo.out_th_warehouse_location AS t
+    USING (VALUES
+        (N'1000', N'RD中转仓', N'9036', N'仓库启用'),
+        (N'1000', N'RD RMA维修仓', N'9037', N'仓库启用'),
+        (N'1000', N'研发验证调拨仓', N'903B', N'仓库启用'),
+        (N'1000', N'研发待确认调拨仓', N'903C', N'仓库启用'),
+        (N'1000', N'非美产保税RD调拨仓', N'936N', N'仓库启用'),
+        (N'1000', N'美产保税RD调拨仓', N'936U', N'仓库启用'),
+        (N'1000', N'非美产保税RD RMA维修仓', N'937N', N'仓库启用'),
+        (N'1000', N'美产保税RD RMA维修仓', N'937U', N'仓库启用')
+    ) AS s(factory_code, warehouse_name, sap_location, warehouse_status)
+        ON t.factory_code = s.factory_code AND t.sap_location = s.sap_location
+    WHEN MATCHED THEN
+        UPDATE SET
+            t.warehouse_name = s.warehouse_name,
+            t.warehouse_status = s.warehouse_status,
+            t.updated_by = N'system',
+            t.updated_at = GETDATE()
+    WHEN NOT MATCHED THEN
+        INSERT (factory_code, warehouse_name, sap_location, warehouse_status, created_by, updated_by)
+        VALUES (s.factory_code, s.warehouse_name, s.sap_location, s.warehouse_status, N'system', N'system');
 END
 GO
 

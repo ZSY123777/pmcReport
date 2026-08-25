@@ -20,8 +20,8 @@ public class FileVaultAuthProperties {
     /** 是否开放自助注册 */
     private boolean registerEnabled = true;
 
-    /** 可进入「权限管理」的超级管理员账号 */
-    private List<String> managerUsernames = new ArrayList<>(List.of("admin", "管理员"));
+    /** 文件库 bootstrap 超管；OutTH 业务超管在页面「权限管控」里授权，不要往这里加业务账号 */
+    private List<String> managerUsernames = new ArrayList<>(List.of("admin"));
 
     /** 已废弃：Secure 按请求 HTTPS 自动判断，见 FileVaultAuthCookies.resolveSecure */
     private boolean cookieSecure = false;
