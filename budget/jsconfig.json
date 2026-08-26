@@ -3,7 +3,9 @@
     "baseUrl": ".",
     "paths": {
       "@fileVaultAuth": ["src/modules/fileVaultAuth"],
-      "@fileVaultAuth/*": ["src/modules/fileVaultAuth/*"]
+      "@fileVaultAuth/*": ["src/modules/fileVaultAuth/*"],
+      "@userManage": ["src/modules/userManage"],
+      "@userManage/*": ["src/modules/userManage/*"]
     }
   },
   "exclude": ["node_modules", "dist"]

@@ -2,7 +2,7 @@
   <div class="fv-auth-shell-page">
     <div class="fv-auth-shell" :class="{ 'is-locked': !authenticated }">
       <div class="fv-auth-shell-body">
-        <header v-if="showHeader" class="page-header">
+        <header v-if="effectiveShowHeader" class="page-header">
           <h1 class="title">{{ title }}</h1>
           <div v-if="$slots['header-leading']" class="header-leading">
             <slot name="header-leading" />
@@ -22,7 +22,7 @@
                   <el-dropdown-item command="profile">个人中心</el-dropdown-item>
                   <el-dropdown-item v-if="authIsManager && showPageAdminGrant" command="pageAdmin">管理授权</el-dropdown-item>
                   <el-dropdown-item v-if="authIsManager && showAudit" command="audit">操作审计</el-dropdown-item>
-                  <el-dropdown-item v-if="authIsManager && showPermission" command="permission">权限管理</el-dropdown-item>
+                  <el-dropdown-item v-if="authIsManager && showPermission" command="permission">用户管理</el-dropdown-item>
                   <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
@@ -88,66 +88,126 @@
         <el-icon class="is-loading"><Loading /></el-icon>
         <span>正在恢复登录…</span>
       </div>
-      <div v-else class="auth-dialog">
-        <div class="auth-title">{{ loginTitle }}</div>
-        <div class="auth-desc">请输入真实姓名与密码</div>
-        <el-input
-          v-model="loginName"
-          placeholder="姓名"
-          clearable
-          @keyup.enter="focusPassword"
-        />
-        <el-input
-          ref="passwordInputRef"
-          v-model="loginPassword"
-          type="password"
-          show-password
-          placeholder="密码"
-          class="auth-pwd"
-          @keyup.enter="submitLogin"
-        />
-        <div v-if="loginError" class="auth-error">{{ loginError }}</div>
-        <el-button type="primary" class="auth-btn" :loading="loginLoading" @click="submitLogin">
-          登录
-        </el-button>
-        <el-button class="auth-link-btn" text type="primary" @click="openRegister">
-          没有账号？注册
-        </el-button>
+      <div v-else class="auth-panel">
+        <div class="auth-panel-main">
+          <div class="auth-title">{{ loginTitle }}</div>
+          <div class="auth-desc">请输入真实姓名与密码（默认密码为 123456，需手动填写）</div>
+          <el-input
+            v-model="loginName"
+            placeholder="姓名"
+            clearable
+            @keyup.enter="focusPassword"
+          />
+          <el-input
+            ref="passwordInputRef"
+            v-model="loginPassword"
+            type="password"
+            show-password
+            placeholder="请输入密码"
+            class="auth-pwd"
+            @keyup.enter="submitLogin"
+          />
+          <div v-if="loginError" class="auth-error">{{ loginError }}</div>
+          <el-button type="primary" class="auth-btn" :loading="loginLoading" @click="submitLogin">
+            登录
+          </el-button>
+          <el-button class="auth-link-btn" text type="primary" @click="openRegister">
+            没有账号？注册
+          </el-button>
+        </div>
+        <aside class="auth-panel-side">
+          <div class="side-title">已注册用户</div>
+          <el-input
+            v-model="loginUserFilter"
+            placeholder="模糊搜索（姓名/拼音/首字母）"
+            clearable
+            size="small"
+            class="side-filter"
+          />
+          <div class="side-list" v-loading="usernamesLoading">
+            <button
+              v-for="name in filteredLoginUsernames"
+              :key="name"
+              type="button"
+              class="side-item"
+              :class="{ active: loginName.trim() === name }"
+              @click="pickLoginUsername(name)"
+            >
+              {{ name }}
+            </button>
+            <div v-if="!usernamesLoading && !filteredLoginUsernames.length" class="side-empty">
+              {{ loginUserFilter.trim() ? '无匹配用户' : '暂无已注册用户' }}
+            </div>
+          </div>
+          <div class="side-hint">点击姓名填入左侧；密码需自行输入（默认多为 123456）</div>
+        </aside>
       </div>
     </div>
 
     <el-dialog
       v-model="registerVisible"
       title="注册账号"
-      width="400px"
+      width="720px"
       destroy-on-close
       append-to-body
+      class="fv-register-dialog"
+      @open="loadUsernames"
       @closed="resetRegisterForm"
       @keyup.enter="(e) => confirmOnEnter(e, submitRegister, regLoading)"
     >
-      <p class="register-tip">首次使用请注册，姓名即登录名</p>
-      <el-input
-        v-model="regName"
-        placeholder="真实姓名"
-        clearable
-        maxlength="80"
-      />
-      <el-input
-        v-model="regPassword"
-        type="password"
-        show-password
-        placeholder="密码（至少 4 位）"
-        class="auth-pwd"
-      />
-      <el-input
-        v-model="regConfirm"
-        type="password"
-        show-password
-        placeholder="确认密码"
-        class="auth-pwd"
-        @keyup.enter="submitRegister"
-      />
-      <div v-if="regError" class="auth-error">{{ regError }}</div>
+      <div class="reg-panel">
+        <div class="reg-panel-main">
+          <p class="register-tip">首次使用请注册，姓名即登录名（建议密码设为 123456）</p>
+          <el-input
+            v-model="regName"
+            placeholder="真实姓名"
+            clearable
+            maxlength="80"
+          />
+          <el-input
+            v-model="regPassword"
+            type="password"
+            show-password
+            placeholder="请输入密码（至少 4 位）"
+            class="auth-pwd"
+          />
+          <el-input
+            v-model="regConfirm"
+            type="password"
+            show-password
+            placeholder="确认密码"
+            class="auth-pwd"
+            @keyup.enter="submitRegister"
+          />
+          <div v-if="regError" class="auth-error">{{ regError }}</div>
+        </div>
+        <aside class="reg-panel-side">
+          <div class="side-title">已注册用户</div>
+          <el-input
+            v-model="regUserFilter"
+            placeholder="模糊搜索（姓名/拼音/首字母）"
+            clearable
+            size="small"
+            class="side-filter"
+          />
+          <div class="side-list" v-loading="usernamesLoading">
+            <button
+              v-for="name in filteredRegUsernames"
+              :key="name"
+              type="button"
+              class="side-item"
+              :class="{ active: regName.trim() === name }"
+              @click="pickRegUsername(name)"
+            >
+              {{ name }}
+            </button>
+            <div v-if="!usernamesLoading && !filteredRegUsernames.length" class="side-empty">
+              {{ regUserFilter.trim() ? '无匹配用户' : '暂无已注册用户' }}
+            </div>
+          </div>
+          <div class="side-hint">已注册姓名不可重复；点击可对照填写</div>
+        </aside>
+      </div>
       <template #footer>
         <el-button @click="registerVisible = false">取消</el-button>
         <el-button type="primary" :loading="regLoading" @click="submitRegister">注册并登录</el-button>
@@ -157,7 +217,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
 import {
@@ -169,11 +229,13 @@ import {
 import {
   changePassword,
   fetchCurrentUser,
+  fetchPublicUsernames,
   login,
   logout,
   register
 } from '../api'
 import { formatApiError, formatAuthError } from '../apiError'
+import { fuzzyMatchUsername } from '../usernameMatch'
 
 const props = defineProps({
   title: { type: String, default: '' },
@@ -204,6 +266,7 @@ const loginPassword = ref('')
 const loginError = ref('')
 const loginLoading = ref(false)
 const passwordInputRef = ref(null)
+const loginUserFilter = ref('')
 
 const regName = ref('')
 const regPassword = ref('')
@@ -211,6 +274,11 @@ const regConfirm = ref('')
 const regError = ref('')
 const regLoading = ref(false)
 const registerVisible = ref(false)
+const regUserFilter = ref('')
+
+const registeredUsernames = ref([])
+const usernamesLoading = ref(false)
+let usernamesLoaded = false
 
 const profileVisible = ref(false)
 const profileOldPwd = ref('')
@@ -222,6 +290,56 @@ const userInitial = computed(() => {
   const name = (authUsername.value || '').trim()
   return name ? name.charAt(0) : '用'
 })
+
+const effectiveShowHeader = computed(() => {
+  if (!props.showHeader) return false
+  if (typeof window === 'undefined') return true
+  try {
+    const params = new URLSearchParams(window.location.search)
+    return params.get('embed') !== '1'
+  } catch (_) {
+    return true
+  }
+})
+
+function fuzzyMatch(name, keyword) {
+  return fuzzyMatchUsername(name, keyword)
+}
+
+const filteredLoginUsernames = computed(() =>
+  registeredUsernames.value.filter((n) => fuzzyMatch(n, loginUserFilter.value))
+)
+
+const filteredRegUsernames = computed(() =>
+  registeredUsernames.value.filter((n) => fuzzyMatch(n, regUserFilter.value))
+)
+
+async function loadUsernames(force = false) {
+  if (usernamesLoaded && !force) return
+  usernamesLoading.value = true
+  try {
+    const list = await fetchPublicUsernames()
+    registeredUsernames.value = Array.isArray(list)
+      ? list.map((x) => String(x || '').trim()).filter(Boolean)
+      : []
+    usernamesLoaded = true
+  } catch (e) {
+    registeredUsernames.value = []
+  } finally {
+    usernamesLoading.value = false
+  }
+}
+
+function pickLoginUsername(name) {
+  loginName.value = name
+  loginError.value = ''
+  focusPassword()
+}
+
+function pickRegUsername(name) {
+  regName.value = name
+  regError.value = '该姓名已注册，请直接登录或更换姓名'
+}
 
 function syncModelsFromAuth() {
   username.value = authUsername.value
@@ -258,6 +376,7 @@ function focusPassword() {
 function openRegister() {
   resetRegisterForm()
   registerVisible.value = true
+  loadUsernames()
 }
 
 function resetRegisterForm() {
@@ -265,6 +384,7 @@ function resetRegisterForm() {
   regPassword.value = ''
   regConfirm.value = ''
   regError.value = ''
+  regUserFilter.value = ''
 }
 
 function openProfile() {
@@ -340,6 +460,7 @@ async function submitRegister() {
     syncModelsFromAuth()
     registerVisible.value = false
     resetRegisterForm()
+    usernamesLoaded = false
     emitReady()
   } catch (e) {
     regError.value = formatAuthError(e, '注册')
@@ -379,7 +500,11 @@ async function handleLogout() {
   loginName.value = ''
   loginPassword.value = ''
   loginError.value = ''
+  loginUserFilter.value = ''
   profileVisible.value = false
+  // 阻止迟到的 /me 恢复会话
+  restoreSeq += 1
+  sessionRestoring.value = false
   emit('logout')
 }
 
@@ -390,7 +515,7 @@ function onUserCommand(command) {
     if (!authIsManager.value) return
     emit('page-admin')
   } else if (command === 'permission') {
-    window.location.href = '/fileVault/permission'
+    window.location.href = '/userManage/'
   } else if (command === 'audit') {
     emit('audit')
   } else if (command === 'logout') {
@@ -429,9 +554,17 @@ async function tryRestoreSession() {
   }
 }
 
+watch(authenticated, (ok) => {
+  if (!ok) {
+    loadUsernames(true)
+  }
+})
+
 onMounted(() => {
   if (isLoggedIn()) {
     authenticated.value = true
+  } else {
+    loadUsernames()
   }
   tryRestoreSession()
 })
@@ -590,14 +723,99 @@ defineExpose({ tryRestoreSession, handleLogout })
   box-shadow: 0 8px 32px rgba(15, 23, 42, 0.1);
 }
 
-.auth-dialog {
-  width: 320px;
-  max-width: calc(100vw - 32px);
+.auth-panel,
+.reg-panel {
+  display: flex;
+  align-items: stretch;
   background: #fff;
   border-radius: 16px;
-  padding: 32px 28px 24px;
+  overflow: hidden;
   box-shadow: 0 12px 40px rgba(15, 23, 42, 0.12);
   border: 1px solid #e8ecf1;
+  max-width: calc(100vw - 32px);
+}
+
+.auth-panel {
+  width: 640px;
+}
+
+.auth-panel-main,
+.reg-panel-main {
+  flex: 1 1 280px;
+  min-width: 0;
+  padding: 32px 28px 24px;
+}
+
+.auth-panel-side,
+.reg-panel-side {
+  flex: 0 0 240px;
+  width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px 16px;
+  background: #f8fafc;
+  border-left: 1px solid #e8ecf1;
+}
+
+.side-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.side-filter {
+  flex-shrink: 0;
+}
+
+.side-list {
+  flex: 1 1 auto;
+  min-height: 180px;
+  max-height: 280px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 2px;
+}
+
+.side-item {
+  appearance: none;
+  border: 1px solid transparent;
+  background: #fff;
+  color: #334155;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.side-item:hover {
+  background: #ecfdf5;
+  border-color: #99f6e4;
+  color: #0f766e;
+}
+
+.side-item.active {
+  background: #ccfbf1;
+  border-color: #5eead4;
+  color: #0f766e;
+  font-weight: 600;
+}
+
+.side-empty {
+  padding: 24px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.side-hint {
+  font-size: 11px;
+  color: #94a3b8;
+  line-height: 1.4;
 }
 
 .auth-link-btn {
@@ -630,7 +848,8 @@ defineExpose({ tryRestoreSession, handleLogout })
   margin-top: 10px;
 }
 
-.auth-dialog :deep(.el-input__wrapper) {
+.auth-panel-main :deep(.el-input__wrapper),
+.reg-panel-main :deep(.el-input__wrapper) {
   border-radius: 10px;
   box-shadow: 0 0 0 1px #e8ecf1 inset;
 }
@@ -648,5 +867,33 @@ defineExpose({ tryRestoreSession, handleLogout })
   border-radius: 10px;
   font-weight: 600;
   font-size: 14px;
+}
+
+@media (max-width: 640px) {
+  .auth-panel,
+  .reg-panel {
+    flex-direction: column;
+    width: 100%;
+  }
+
+  .auth-panel-side,
+  .reg-panel-side {
+    flex: none;
+    width: 100%;
+    border-left: none;
+    border-top: 1px solid #e8ecf1;
+  }
+
+  .side-list {
+    max-height: 160px;
+    min-height: 120px;
+  }
+}
+</style>
+
+<style>
+.fv-register-dialog .el-dialog__body {
+  padding-top: 10px;
+  padding-bottom: 8px;
 }
 </style>

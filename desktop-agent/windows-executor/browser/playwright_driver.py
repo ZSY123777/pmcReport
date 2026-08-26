@@ -1687,12 +1687,12 @@ def open_downloaded_file(path: str) -> dict[str, Any]:
     return {"success": True, "path": str(target), "opened": True}
 
 
-@_on_pw_thread
 def fetch_icord_cookies(
     username: str = "jinrong.lai",
     password_credential_id: str = "IPORTAL_PASSWORD",
     portal_url: str = "https://portal.innolight.com:50001/go/iCoRD",
 ) -> dict[str, Any]:
+    """独立拉 Cookie（自建 Playwright，不占用浏览器会话线程）。"""
     import sys
     from pathlib import Path
 

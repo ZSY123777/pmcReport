@@ -21,9 +21,21 @@ public final class FileVaultAuthCookies {
     public static final String AUTH_HEADER = "X-Budget-Fv-Auth";
     /** 站点根路径，避免 Path=/poi-api 在部分反代/浏览器下 Cookie 未随页面请求保留 */
     public static final String COOKIE_PATH = "/";
-    private static final int MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
+    private static final int MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 
     private FileVaultAuthCookies() {
+    }
+
+    /** Cookie 有效期（秒），默认 30 天 */
+    public static int maxAgeSeconds() {
+        return MAX_AGE_SECONDS;
+    }
+
+    public static int maxAgeSeconds(int ttlDays) {
+        if (ttlDays <= 0) {
+            return MAX_AGE_SECONDS;
+        }
+        return ttlDays * 24 * 60 * 60;
     }
 
     /**
@@ -50,15 +62,20 @@ public final class FileVaultAuthCookies {
     }
 
     public static void setToken(HttpServletResponse response, String token, boolean secure) {
+        setToken(response, token, secure, MAX_AGE_SECONDS);
+    }
+
+    public static void setToken(HttpServletResponse response, String token, boolean secure, int maxAgeSeconds) {
         if (response == null || token == null || token.isBlank()) {
             return;
         }
+        int age = maxAgeSeconds > 0 ? maxAgeSeconds : MAX_AGE_SECONDS;
         ResponseCookie cookie = ResponseCookie.from(COOKIE_NAME, token.trim())
                 .httpOnly(true)
                 .secure(secure)
                 .path(COOKIE_PATH)
                 .sameSite("Lax")
-                .maxAge(MAX_AGE_SECONDS)
+                .maxAge(age)
                 .build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
         clearLegacyToken(response, secure);
@@ -68,14 +85,17 @@ public final class FileVaultAuthCookies {
         if (response == null) {
             return;
         }
-        ResponseCookie cookie = ResponseCookie.from(COOKIE_NAME, "")
-                .httpOnly(true)
-                .secure(secure)
-                .path(COOKIE_PATH)
-                .sameSite("Lax")
-                .maxAge(0)
-                .build();
-        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+        // 多 Path 清掉，避免历史 Cookie（Path=/ 或 /poi-api）残留导致「退出后又自动登录」
+        for (String path : new String[] { COOKIE_PATH, "/poi-api" }) {
+            ResponseCookie cookie = ResponseCookie.from(COOKIE_NAME, "")
+                    .httpOnly(true)
+                    .secure(secure)
+                    .path(path)
+                    .sameSite("Lax")
+                    .maxAge(0)
+                    .build();
+            response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+        }
         clearLegacyToken(response, secure);
     }
 

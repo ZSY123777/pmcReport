@@ -11,4 +11,5 @@
 export * from './session'
 export * from './api'
 export * from './apiError'
+export * from './usernameMatch'
 export { default as FileVaultAuthShell } from './components/FileVaultAuthShell.vue'

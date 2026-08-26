@@ -1,10 +1,18 @@
-"""Shared iCoRD cookie fetch (Windows / Linux executor)."""
+"""Shared iCoRD cookie fetch (Windows / Linux executor).
+
+Playwright Sync API 不能在已有 asyncio 事件循环的线程里启动（FastAPI/uvicorn
+工作线程偶发也会带上 loop）。本模块始终在独立线程中跑 Sync API。
+"""
 
 from __future__ import annotations
 
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+
+# 专用线程：避免 Sync API 撞上 asyncio loop；与 executor 浏览器会话线程隔离
+_ICORD_PW_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="icord-cookie-pw")
 
 
 def _import_playwright():
@@ -26,10 +34,10 @@ def _launch_browser(playwright):
     return playwright.chromium.launch(headless=True, args=["--disable-infobars"])
 
 
-def fetch_icord_cookies(
+def _fetch_icord_cookies_sync(
     username: str,
     password: str,
-    portal_url: str = "https://portal.innolight.com:50001/go/iCoRD",
+    portal_url: str,
 ) -> dict[str, Any]:
     want = ["ASP.NET_SessionId", "token_ICORD_api"]
     logs: list[str] = []
@@ -140,3 +148,13 @@ def fetch_icord_cookies(
             playwright.stop()
         except Exception:
             pass
+
+
+def fetch_icord_cookies(
+    username: str,
+    password: str,
+    portal_url: str = "https://portal.innolight.com:50001/go/iCoRD",
+) -> dict[str, Any]:
+    """Fetch cookies; always runs Playwright Sync API off the caller's thread."""
+    future = _ICORD_PW_POOL.submit(_fetch_icord_cookies_sync, username, password, portal_url)
+    return future.result(timeout=300)

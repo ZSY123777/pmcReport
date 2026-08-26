@@ -67,11 +67,13 @@ demand-plan:
     directory: ./data/demand-plan-page-manual
 
 # 文件库登录（仅 /file-vault 接口校验；token 存 SQL Server，无 Redis）
+# 超级管理员仅读配置，不写入 file_vault_user
 file-vault:
   auth:
     bootstrap-username: admin
-    bootstrap-password: admin123
+    bootstrap-password: "admin123"
     register-enabled: true
+    token-ttl-days: 30
     manager-usernames:
       - admin
     # Cookie Secure 已改为按请求协议自动判断（HTTP 不加 Secure，HTTPS/反代 X-Forwarded-Proto 才加）

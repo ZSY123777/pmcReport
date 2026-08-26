@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <FileVaultAuthShell
     class="out-th-paper-theme"
     v-model:authenticated="authenticated"
@@ -1712,57 +1712,18 @@
       </template>
     </el-dialog>
 
-    <!-- 系统配置：权限管控 -->
+    <!-- 系统配置：权限管控（与用户管理页共用组件） -->
     <el-dialog
       v-model="pageAdminVisible"
-      title="权限管控"
-      width="560px"
+      title="权限管控 · 外发泰国"
+      width="720px"
       append-to-body
       destroy-on-close
       class="out-th-sys-dialog"
-      @open="loadPageAdminDialog">
-      <p class="page-admin-hint">
-        仅超级管理员可操作本页。可选角色：超级管理员（全部能力，含权限管控）；PMC（新增物料、建单、编辑单据、配置清单维护、改紧急程度、删除；不可拆合单/改状态/扩展录入）；物料管理员（建单、改状态、扩展录入、拆合单、配置清单等，不可新增物料、不可删）；查看（只读）。配置区「能看见即可编辑」。文件库 bootstrap 账号 admin 默认全有，不出现在选人列表。
-      </p>
-      <div class="page-admin-add">
-        <el-select
-          v-model="pageAdminAddName"
-          filterable
-          clearable
-          placeholder="选择要授权的用户"
-          style="flex: 1;">
-          <el-option
-            v-for="u in pageAdminCandidateUsers"
-            :key="u.username"
-            :label="u.username"
-            :value="u.username" />
-        </el-select>
-        <el-select
-          v-model="pageAdminAddRole"
-          placeholder="选择角色"
-          style="width: 150px;">
-          <el-option
-            v-for="item in OUT_TH_ROLE_OPTIONS"
-            :key="item.value"
-            :label="item.label"
-            :value="item.value" />
-        </el-select>
-        <el-button type="primary" :loading="pageAdminSaving" @click="addPageAdminUser">授权/更新</el-button>
-      </div>
-      <el-table v-loading="pageAdminLoading" :data="pageAdminDisplayRows" border size="small" empty-text="暂无角色授权" style="margin-top: 12px;">
-        <el-table-column prop="username" label="用户" min-width="120" :resizable="true" />
-        <el-table-column prop="roleLabel" label="角色" width="110" :resizable="true" />
-        <el-table-column prop="grantedBy" label="授权人" width="100" :resizable="true" />
-        <el-table-column prop="createdAt" label="授权时间" min-width="160" :resizable="true">
-          <template #default="{ row }">{{ formatOutThDateTime(row.createdAt) || '—' }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="90" align="center" :resizable="true">
-          <template #default="{ row }">
-            <el-button link type="danger" size="small" @click="removePageAdminUser(row.username)">取消</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+    >
+      <OutThRolesPanel v-if="pageAdminVisible" />
       <template #footer>
+        <el-button @click="goUserManageOutTh">打开用户管理</el-button>
         <el-button type="primary" @click="pageAdminVisible = false">关闭</el-button>
       </template>
     </el-dialog>
@@ -1923,7 +1884,8 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ArrowUp, CircleCheck, CircleClose, Clock, Delete, Document, Download, Filter, FolderOpened, InfoFilled, List, Loading, OfficeBuilding, Plus, Promotion, Setting, UserFilled } from '@element-plus/icons-vue'
-import { FileVaultAuthShell, clearAuth, formatApiError, fetchAdminUsers } from '@fileVaultAuth'
+import { FileVaultAuthShell, clearAuth, formatApiError } from '@fileVaultAuth'
+import { OutThRolesPanel } from '@userManage'
 import FormDrawer from '../components/FormDrawer.vue'
 import FormNoTracePanel from '../components/FormNoTracePanel.vue'
 import FormEditorDialog from '../components/FormEditorDialog.vue'
@@ -1935,7 +1897,6 @@ import FormMergeDialog from '../components/FormMergeDialog.vue'
 import FormSplitDialog from '../components/FormSplitDialog.vue'
 import { FORM_TABLE_COLUMNS as FORM_TABLE_COLUMN_DEFS, FORM_STATUS_HINT, OUT_TH_DATETIME_PROPS, formatOutThDateTime, summarizeFormCustoms, customsSummaryTone, isValidPoSample, poSampleErrorMessage, PO_SAMPLE_TIP } from '../formUtils'
 import {
-  addOutThPageAdmin,
   changeOutThFormStatus,
   changeOutThFormStatusBatch,
   changeOutThStatus,
@@ -1971,12 +1932,10 @@ import {
   listOutThCustomsModels,
   listOutThWarehouseLocations,
   listOutThFiles,
-  listOutThPageAdmins,
   mergeOutThForms,
   pushOutThDetailsToTodo,
   pushOutThFormsToTodo,
   removeOutThFormsFromTodo,
-  removeOutThPageAdmin,
   saveOutThExtendedEntries,
   splitOutThForm,
   updateOutThBlockedModel,
@@ -2814,12 +2773,6 @@ const authenticated = ref(false)
 const authUsername = ref('')
 /** 超级管理员：文件库 admin，或本页授权的 super_admin；可「权限管控」 */
 const authIsManager = ref(false)
-const OUT_TH_ROLE_OPTIONS = [
-  { value: 'super_admin', label: '超级管理员' },
-  { value: 'pmc', label: 'PMC' },
-  { value: 'material_admin', label: '物料管理员' },
-  { value: 'viewer', label: '查看' }
-]
 /** PMC / 超级管理员：可打开「新增物料」页 */
 const canCreateMaterial = ref(false)
 /** 外发单详细可改状态：物料管理员 或 超级管理员（与文件库目录权限无关） */
@@ -3133,37 +3086,6 @@ const fileRecordLoading = ref(false)
 const fileRecordUploading = ref(false)
 const fileRecordRows = ref([])
 const fileRecordRemark = ref('')
-const pageAdminLoading = ref(false)
-const pageAdminSaving = ref(false)
-const pageAdminRows = ref([])
-const pageAdminAddName = ref('')
-const pageAdminAddRole = ref('pmc')
-const pageAdminAllUsers = ref([])
-const pageAdminCandidateUsers = computed(() => {
-  return pageAdminAllUsers.value.filter(u => {
-    const name = String(u.username || '')
-    if (!name || !u.enabled) return false
-    // 超级管理员不出现在授权人选里
-    if (u.isManager) return false
-    return true
-  })
-})
-/** 授权名单：展示含超级管理员在内的全部角色；仅隐藏文件库 bootstrap（admin） */
-const pageAdminDisplayRows = computed(() => {
-  const managers = new Set(
-    pageAdminAllUsers.value
-      .filter(u => u?.isManager)
-      .map(u => String(u.username || '').trim().toLowerCase())
-      .filter(Boolean)
-  )
-  return pageAdminRows.value.filter(row => {
-    const name = String(row?.username || '').trim()
-    if (!name) return false
-    if (managers.has(name.toLowerCase())) return false
-    if (name.toLowerCase() === 'admin') return false
-    return true
-  })
-})
 const activeTab = ref('form')
 const _defaultMonths = buildDefaultMonthRange()
 const monthStart = ref(_defaultMonths[0])
@@ -4931,7 +4853,6 @@ function onAuthLogout() {
   canGrantRoles.value = false
   pmcFormCreatorFilterInitialized.value = false
   Object.keys(formHeaderFilterAllowed).forEach(key => delete formHeaderFilterAllowed[key])
-  pageAdminRows.value = []
   formRows.value = []
   activeTab.value = 'form'
 }
@@ -6772,69 +6693,8 @@ function openPageAdminDialog() {
   pageAdminVisible.value = true
 }
 
-async function loadPageAdminDialog() {
-  pageAdminLoading.value = true
-  pageAdminAddName.value = ''
-  pageAdminAddRole.value = 'pmc'
-  try {
-    const [adminsRes, usersRes] = await Promise.all([
-      listOutThPageAdmins(),
-      fetchAdminUsers().catch(() => [])
-    ])
-    pageAdminRows.value = Array.isArray(adminsRes?.data) ? adminsRes.data : []
-    const users = Array.isArray(usersRes) ? usersRes : (Array.isArray(usersRes?.data) ? usersRes.data : [])
-    pageAdminAllUsers.value = users
-  } catch (error) {
-    ElMessage.error(formatApiError(error, '加载管理授权失败'))
-  } finally {
-    pageAdminLoading.value = false
-  }
-}
-
-async function addPageAdminUser() {
-  if (pageAdminSaving.value) return
-  const name = String(pageAdminAddName.value || '').trim()
-  const roleCode = String(pageAdminAddRole.value || '').trim()
-  if (!name) {
-    ElMessage.error('请选择要授权的用户')
-    return
-  }
-  if (!roleCode) {
-    ElMessage.error('请选择角色')
-    return
-  }
-  pageAdminSaving.value = true
-  try {
-    await addOutThPageAdmin(name, roleCode)
-    const roleLabel = OUT_TH_ROLE_OPTIONS.find(item => item.value === roleCode)?.label || roleCode
-    ElMessage.success(`已更新 ${name} 的角色：${roleLabel}`)
-    pageAdminAddName.value = ''
-    pageAdminAddRole.value = 'pmc'
-    await loadPageAdminDialog()
-  } catch (error) {
-    ElMessage.error(formatApiError(error, '授权失败'))
-  } finally {
-    pageAdminSaving.value = false
-  }
-}
-
-async function removePageAdminUser(username) {
-  try {
-    await ElMessageBox.confirm(`确定取消「${username}」的本页管理授权？`, '取消授权', {
-      type: 'error',
-      confirmButtonText: '确定',
-      cancelButtonText: '取消'
-    })
-  } catch {
-    return
-  }
-  try {
-    await removeOutThPageAdmin(username)
-    ElMessage.success('已取消授权')
-    await loadPageAdminDialog()
-  } catch (error) {
-    ElMessage.error(formatApiError(error, '取消授权失败'))
-  }
+function goUserManageOutTh() {
+  window.open('/userManage/?tab=outTH', '_blank')
 }
 
 function openBlockedModelDialog() {

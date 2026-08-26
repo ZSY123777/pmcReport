@@ -107,6 +107,13 @@ const allPages = {
     title: '文件库',
     chunks: ['chunk-vendors', 'chunk-common', 'fileVault']
   },
+  userManage: {
+    entry: 'src/pages/userManage/main.js',
+    template: 'public/index.html',
+    filename: 'userManage/index.html',
+    title: '用户管理',
+    chunks: ['chunk-vendors', 'chunk-common', 'userManage']
+  },
   webFetch: {
     entry: 'src/pages/webFetch/main.js',
     template: 'public/index.html',
@@ -212,6 +219,7 @@ module.exports = defineConfig({
         { from: /^\/fileVault\/permission/, to: '/fileVault/index.html' },
         { from: /^\/fileVault\/login/, to: '/fileVault/index.html' },
         { from: /^\/fileVault/, to: '/fileVault/index.html' },
+        { from: /^\/userManage/, to: '/userManage/index.html' },
         { from: /^\/webFetch2/, to: '/webFetch2/index.html' },
         { from: /^\/webFetch/, to: '/webFetch/index.html' },
         { from: /^\/workOrderFetch/, to: '/workOrderFetch/index.html' },
@@ -247,7 +255,8 @@ module.exports = defineConfig({
   configureWebpack: {
     resolve: {
       alias: {
-        '@fileVaultAuth': path.resolve(__dirname, 'src/modules/fileVaultAuth')
+        '@fileVaultAuth': path.resolve(__dirname, 'src/modules/fileVaultAuth'),
+        '@userManage': path.resolve(__dirname, 'src/modules/userManage')
       }
     },
     plugins: [
@@ -295,6 +304,10 @@ module.exports = defineConfig({
     config.resolve.alias.set(
       '@fileVaultAuth',
       path.resolve(__dirname, 'src/modules/fileVaultAuth')
+    )
+    config.resolve.alias.set(
+      '@userManage',
+      path.resolve(__dirname, 'src/modules/userManage')
     )
   }
 })

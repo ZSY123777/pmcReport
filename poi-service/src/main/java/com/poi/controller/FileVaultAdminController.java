@@ -140,6 +140,38 @@ public class FileVaultAdminController {
 
     }
 
+
+
+    @PostMapping("/users/{id}")
+
+    public Result<Map<String, Object>> updateUser(@PathVariable Long id,
+
+                                                  @RequestBody Map<String, String> body,
+
+                                                  HttpServletRequest request) {
+
+        try {
+
+            String token = FileVaultAuthController.resolveToken(request);
+
+            String username = body == null ? null : body.get("username");
+
+            String password = body == null ? null : body.get("password");
+
+            String remark = body == null ? null : body.get("remark");
+
+            return Result.success("已更新",
+
+                    fileVaultAuthService.adminUpdateUser(token, id, username, password, remark, request));
+
+        } catch (Exception e) {
+
+            return ApiMessageUtils.failResult(e, "文件库更新用户失败", log);
+
+        }
+
+    }
+
 }
 
 

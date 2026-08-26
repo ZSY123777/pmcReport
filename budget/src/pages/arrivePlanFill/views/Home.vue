@@ -30,6 +30,14 @@
         <div class="apf-actions">
           <button
             type="button"
+            class="apf-btn apf-btn--soft"
+            :disabled="processing"
+            @click="downloadTemplate"
+          >
+            下载模板
+          </button>
+          <button
+            type="button"
             class="apf-btn apf-btn--primary"
             :disabled="processing || !file"
             @click="handleProcess"
@@ -50,6 +58,7 @@
 
 <script>
 import { ElMessage } from 'element-plus'
+import * as XLSX from 'xlsx'
 import {
   downloadBlob,
   processArrivePlanFill,
@@ -71,6 +80,37 @@ export default {
     }
   },
   methods: {
+    downloadTemplate() {
+      const wb = XLSX.utils.book_new()
+      // Sheet1：展开前（输入样例，瓶颈+订单看板）
+      const before = [
+        ['物料号', '替代组', '项目', '8/1-8/7', '8/8-8/14'],
+        ['PN-A001', 'G1', '量产需求', 100, 120],
+        ['PN-A001', 'G1', '研发需求', 10, 10],
+        ['PN-A001', 'G1', '到料计划', 80, 90],
+        ['PN-A001', 'G1', '库存缺口', 20, 30],
+        ['PN-A001', 'G1', '订单缺口', 10, 20],
+        ['PN-B002', '', '量产需求', 50, 60],
+        ['PN-B002', '', '研发需求', 0, 0],
+        ['PN-B002', '', '到料计划', 40, 50],
+        ['PN-B002', '', '库存缺口', 10, 10],
+        ['PN-B002', '', '订单缺口', 0, 0]
+      ]
+      const wsBefore = XLSX.utils.aoa_to_sheet(before)
+      XLSX.utils.book_append_sheet(wb, wsBefore, '展开前')
+
+      // Sheet2：展开后（窄表对照示例）
+      const after = [
+        ['料号', '替代组', '8/1-8/7', '8/8-8/14', '说明'],
+        ['PN-A001', 'G1', 80, 90, '取「到料计划」行周值；替代组保留 G1'],
+        ['PN-B002', 'AA1', 40, 50, '原替代组为空时自动补 AA1 / AA2…']
+      ]
+      const wsAfter = XLSX.utils.aoa_to_sheet(after)
+      XLSX.utils.book_append_sheet(wb, wsAfter, '展开后')
+
+      XLSX.writeFile(wb, '到料计划展开_模板_前后对照.xlsx')
+      ElMessage.success('已下载模板（含「展开前」「展开后」对照）')
+    },
     onFileChange(file) {
       const raw = file?.raw
       if (!raw) return

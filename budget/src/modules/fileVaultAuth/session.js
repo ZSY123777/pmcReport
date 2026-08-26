@@ -1,16 +1,20 @@
 /**
- * 文件库登录态：优先 HttpOnly Cookie；Cookie 未留住时用 sessionStorage + 专用请求头兜底。
- * 命名空间 budget-fv-* / budget_fv_auth_token，避免与同域其它页面 auth 冲突。
+ * 文件库登录态：优先 HttpOnly Cookie；Cookie 未留住时用 localStorage + 专用请求头兜底。
+ * 单点登录：同域各业务页共用同一 token；默认有效期 30 天。
  */
 /** 专用鉴权头，不用通用 Authorization: Bearer */
 export const FV_AUTH_HEADER = 'X-Budget-Fv-Auth'
+
+/** 与后端 file-vault.auth.token-ttl-days 对齐（天） */
+export const AUTH_TOKEN_TTL_DAYS = 30
 
 const TOKEN_KEY = 'budget-fv-auth-token'
 const USERNAME_KEY = 'budget-fv-auth-username'
 const MANAGER_KEY = 'budget-fv-auth-is-manager'
 const SESSION_KEY = 'budget-fv-auth-session'
+const SAVED_AT_KEY = 'budget-fv-auth-saved-at'
 
-/** 旧版 storage / cookie 键，启动与登出时清理 */
+/** 旧版 storage 键（不含当前键） */
 const LEGACY_STORAGE_KEYS = [
   'file-vault-auth-token',
   'file-vault-auth-username',
@@ -22,9 +26,17 @@ const LEGACY_STORAGE_KEYS = [
 /** axios / fetch 需带此配置，浏览器才会自动附带 Cookie */
 export const AUTH_WITH_CREDENTIALS = { withCredentials: true }
 
+function storage() {
+  try {
+    return localStorage
+  } catch {
+    return null
+  }
+}
+
 function clearLegacyStorage() {
   try {
-    LEGACY_STORAGE_KEYS.forEach(key => {
+    LEGACY_STORAGE_KEYS.forEach((key) => {
       localStorage.removeItem(key)
       sessionStorage.removeItem(key)
     })
@@ -33,25 +45,45 @@ function clearLegacyStorage() {
   }
 }
 
+function isLocalExpired() {
+  const store = storage()
+  if (!store) return true
+  const raw = store.getItem(SAVED_AT_KEY)
+  if (!raw) return false
+  const savedAt = Number(raw)
+  if (!Number.isFinite(savedAt) || savedAt <= 0) return false
+  const ttlMs = AUTH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000
+  return Date.now() - savedAt > ttlMs
+}
+
+function ensureNotExpired() {
+  if (!isLocalExpired()) return true
+  clearAuth()
+  return false
+}
+
 export function getToken() {
+  if (!ensureNotExpired()) return ''
   try {
-    return sessionStorage.getItem(TOKEN_KEY) || ''
+    return storage()?.getItem(TOKEN_KEY) || ''
   } catch {
     return ''
   }
 }
 
 export function getUsername() {
+  if (!ensureNotExpired()) return ''
   try {
-    return sessionStorage.getItem(USERNAME_KEY) || ''
+    return storage()?.getItem(USERNAME_KEY) || ''
   } catch {
     return ''
   }
 }
 
 export function isManager() {
+  if (!ensureNotExpired()) return false
   try {
-    return sessionStorage.getItem(MANAGER_KEY) === '1'
+    return storage()?.getItem(MANAGER_KEY) === '1'
   } catch {
     return false
   }
@@ -60,10 +92,19 @@ export function isManager() {
 export function saveAuth({ username, isManager: mgr, token }) {
   clearLegacyStorage()
   try {
-    if (username) sessionStorage.setItem(USERNAME_KEY, username)
-    sessionStorage.setItem(MANAGER_KEY, mgr ? '1' : '0')
-    sessionStorage.setItem(SESSION_KEY, '1')
-    if (token) sessionStorage.setItem(TOKEN_KEY, token)
+    // 清掉 sessionStorage 旧副本，统一落到 localStorage（跨页签 SSO）
+    sessionStorage.removeItem(TOKEN_KEY)
+    sessionStorage.removeItem(USERNAME_KEY)
+    sessionStorage.removeItem(MANAGER_KEY)
+    sessionStorage.removeItem(SESSION_KEY)
+
+    const store = storage()
+    if (!store) return
+    if (username) store.setItem(USERNAME_KEY, username)
+    store.setItem(MANAGER_KEY, mgr ? '1' : '0')
+    store.setItem(SESSION_KEY, '1')
+    store.setItem(SAVED_AT_KEY, String(Date.now()))
+    if (token) store.setItem(TOKEN_KEY, token)
   } catch {
     /* ignore */
   }
@@ -72,18 +113,19 @@ export function saveAuth({ username, isManager: mgr, token }) {
 export function clearAuth() {
   clearLegacyStorage()
   try {
-    sessionStorage.removeItem(USERNAME_KEY)
-    sessionStorage.removeItem(MANAGER_KEY)
-    sessionStorage.removeItem(SESSION_KEY)
-    sessionStorage.removeItem(TOKEN_KEY)
+    ;[TOKEN_KEY, USERNAME_KEY, MANAGER_KEY, SESSION_KEY, SAVED_AT_KEY].forEach((key) => {
+      localStorage.removeItem(key)
+      sessionStorage.removeItem(key)
+    })
   } catch {
     /* ignore */
   }
 }
 
 export function isLoggedIn() {
+  if (!ensureNotExpired()) return false
   try {
-    return sessionStorage.getItem(SESSION_KEY) === '1'
+    return storage()?.getItem(SESSION_KEY) === '1'
   } catch {
     return false
   }
@@ -121,5 +163,29 @@ export function peekFileVaultSession() {
   }
 }
 
-/** 进入页面时清掉旧版 storage，避免与其它页面 auth 混用 */
 clearLegacyStorage()
+
+/** 将旧 sessionStorage 登录态迁移到 localStorage（一次性） */
+;(function migrateSessionToLocal() {
+  try {
+    const ssToken = sessionStorage.getItem(TOKEN_KEY)
+    const ssUser = sessionStorage.getItem(USERNAME_KEY)
+    const ssMgr = sessionStorage.getItem(MANAGER_KEY)
+    const ssSession = sessionStorage.getItem(SESSION_KEY)
+    if (ssSession === '1' || ssToken || ssUser) {
+      if (!localStorage.getItem(SESSION_KEY)) {
+        if (ssUser) localStorage.setItem(USERNAME_KEY, ssUser)
+        localStorage.setItem(MANAGER_KEY, ssMgr === '1' ? '1' : '0')
+        localStorage.setItem(SESSION_KEY, '1')
+        localStorage.setItem(SAVED_AT_KEY, String(Date.now()))
+        if (ssToken) localStorage.setItem(TOKEN_KEY, ssToken)
+      }
+      sessionStorage.removeItem(TOKEN_KEY)
+      sessionStorage.removeItem(USERNAME_KEY)
+      sessionStorage.removeItem(MANAGER_KEY)
+      sessionStorage.removeItem(SESSION_KEY)
+    }
+  } catch {
+    /* ignore */
+  }
+})()

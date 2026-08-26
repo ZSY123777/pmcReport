@@ -10,11 +10,34 @@
           </div>
         </div>
         <div class="wb-header-right">
+          <button type="button" class="wb-guide-btn" title="操作说明书" @click="diagramGuideVisible = true">
+            操作说明书
+          </button>
           <span class="wb-mono-pill">{{ todayText }}</span>
           <span class="wb-ok-pill"><i class="dot" />系统正常</span>
         </div>
       </div>
     </header>
+
+    <el-dialog
+      v-model="diagramGuideVisible"
+      title="操作说明书 · Agent 流程图"
+      width="92%"
+      top="4vh"
+      destroy-on-close
+      append-to-body
+      class="agent-guide-dialog"
+    >
+      <iframe
+        class="agent-guide-frame"
+        src="/main/agent_diagrams.html"
+        title="Agent 流程图"
+      />
+      <template #footer>
+        <el-button @click="diagramGuideVisible = false">关闭</el-button>
+        <el-button type="primary" @click="openDiagramGuideInTab">新标签打开</el-button>
+      </template>
+    </el-dialog>
 
     <main class="wb-main">
       <!-- 1. 指令选择 -->
@@ -407,6 +430,7 @@ export default {
       feishuWaitCount: 0,
       historyOpen: false,
       guideOpen: false,
+      diagramGuideVisible: false,
       historyLoading: false,
       historyRows: [],
       histFilter: { businessType: '', status: '' },
@@ -530,6 +554,9 @@ export default {
     this.stopPoll()
   },
   methods: {
+    openDiagramGuideInTab() {
+      window.open('/main/agent_diagrams.html', '_blank')
+    },
     nodeState(key) {
       const st = this.statusText
       const failed = this.phase === 'trigger-error' || st === 'FAILED'
@@ -872,6 +899,23 @@ export default {
   display: flex;
   gap: 8px;
   align-items: center;
+}
+
+.wb-guide-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wb-guide-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
 }
 
 .wb-mono-pill,
@@ -1497,4 +1541,20 @@ export default {
 
 .muted { color: var(--muted); }
 .spin { letter-spacing: 1px; }
+</style>
+
+<style>
+.agent-guide-dialog .el-dialog__body {
+  padding: 0 12px 8px;
+  height: 78vh;
+}
+.agent-guide-frame {
+  width: 100%;
+  height: 100%;
+  min-height: 70vh;
+  border: 0;
+  display: block;
+  background: #fff;
+  border-radius: 8px;
+}
 </style>

@@ -1,0 +1,63 @@
+import axios from 'axios'
+import { attachAuthRequest } from '@fileVaultAuth'
+
+const authAxios = axios.create()
+authAxios.interceptors.request.use(attachAuthRequest)
+
+const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
+
+function unwrap(body, fallback = '请求失败') {
+  if (!body || body.code === 200 || body.code === 0) return body?.data
+  const err = new Error(String(body.message || body.msg || fallback))
+  throw err
+}
+
+async function call(promise, fallback) {
+  try {
+    const res = await promise
+    return unwrap(res.data, fallback)
+  } catch (e) {
+    if (e?.response?.data?.message) {
+      throw new Error(e.response.data.message)
+    }
+    throw e
+  }
+}
+
+export function listPortalPages() {
+  return call(authAxios.get(`${POI_BASE_URL}/portal/pages`), '加载页面目录失败')
+}
+
+export function fetchMyVisiblePages() {
+  return call(authAxios.get(`${POI_BASE_URL}/portal/me/visible-pages`), '加载可见页面失败')
+}
+
+export function listPortalRoles() {
+  return call(authAxios.get(`${POI_BASE_URL}/portal/roles`), '加载角色失败')
+}
+
+export function createPortalRole(payload) {
+  return call(authAxios.post(`${POI_BASE_URL}/portal/roles`, payload), '创建角色失败')
+}
+
+export function deletePortalRole(id) {
+  return call(authAxios.delete(`${POI_BASE_URL}/portal/roles/${id}`), '删除角色失败')
+}
+
+export function savePortalRolePages(id, pageKeys) {
+  return call(
+    authAxios.put(`${POI_BASE_URL}/portal/roles/${id}/pages`, { pageKeys }),
+    '保存角色页面失败'
+  )
+}
+
+export function listPortalUserRoles() {
+  return call(authAxios.get(`${POI_BASE_URL}/portal/user-roles`), '加载用户角色失败')
+}
+
+export function savePortalUserRoles(username, roleIds) {
+  return call(
+    authAxios.put(`${POI_BASE_URL}/portal/users/${encodeURIComponent(username)}/roles`, { roleIds }),
+    '保存用户角色失败'
+  )
+}

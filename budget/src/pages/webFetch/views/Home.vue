@@ -16,6 +16,9 @@
               <el-button type="primary" link :disabled="templateImporting" @click="downloadOrderNoTemplate">
                 下载模板
               </el-button>
+              <el-button type="primary" link :disabled="templateImporting" @click="downloadSampleExcel">
+                下载示例
+              </el-button>
               <el-upload
                 :auto-upload="false"
                 :show-file-list="false"
@@ -331,6 +334,23 @@ export default {
       XLSX.utils.book_append_sheet(wb, ws, '导入模板')
       XLSX.writeFile(wb, '工单号导入模板.xlsx')
       ElMessage.success('已下载模板')
+    },
+    downloadSampleExcel() {
+      const wb = XLSX.utils.book_new()
+      const wsOrders = XLSX.utils.aoa_to_sheet([
+        ['工单号'],
+        ['FO6841268L01'],
+        ['FO6841269L01']
+      ])
+      XLSX.utils.book_append_sheet(wb, wsOrders, '工单号')
+      const wsResult = XLSX.utils.aoa_to_sheet([
+        ['工单号', 'FormID', 'Process', 'Type', 'Sub process', 'Pit Time', 'Outbound', 'Input', 'Final OutPut', '1st Yield', 'Final Yield'],
+        ['FO6841268L01', '12345', 'ASSY', 'Normal', 'Pit', '2026-08-01 09:00', '2026-08-01 18:00', 1000, 980, '98%', '97%'],
+        ['FO6841269L01', '12346', 'TEST', 'Normal', 'Outbound', '2026-08-02 09:00', '2026-08-02 17:30', 800, 790, '99%', '98.5%']
+      ])
+      XLSX.utils.book_append_sheet(wb, wsResult, '示例结果')
+      XLSX.writeFile(wb, '工单统计批量_示例.xlsx')
+      ElMessage.success('已下载示例（含工单号与示例结果值）')
     },
     async handleOrderNoTemplatePicked(uploadFile) {
       const raw = uploadFile?.raw

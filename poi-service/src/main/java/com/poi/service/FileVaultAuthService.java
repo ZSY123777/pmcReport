@@ -6,6 +6,7 @@ import java.util.Map;
 
 public interface FileVaultAuthService {
 
+    /** 启动时清理用户表中的配置超管残留；超管账号只认配置文件 */
     void bootstrapAdminIfNeeded();
 
     Map<String, Object> login(String username, String password, HttpServletRequest request);
@@ -27,9 +28,19 @@ public interface FileVaultAuthService {
 
     List<Map<String, Object>> listUsers(String token);
 
+    /** 登录/注册弹窗用：仅返回已启用用户的姓名列表（无需登录） */
+    List<String> listPublicUsernames();
+
     Map<String, Object> adminCreateUser(String token, String username, String password, String remark, HttpServletRequest request);
+
+    /** 管理员修改用户：可改姓名、密码、备注（密码为空则不改） */
+    Map<String, Object> adminUpdateUser(String token, Long userId, String username, String password, String remark,
+                                        HttpServletRequest request);
 
     void adminSetEnabled(String token, Long userId, boolean enabled, HttpServletRequest request);
 
     void adminResetPassword(String token, Long userId, String newPassword, HttpServletRequest request);
+
+    /** 登录 token 有效期（天） */
+    int tokenTtlDays();
 }

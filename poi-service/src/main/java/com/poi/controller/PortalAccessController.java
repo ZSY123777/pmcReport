@@ -1,0 +1,144 @@
+package com.poi.controller;
+
+import com.poi.common.Result;
+import com.poi.service.PortalAccessService;
+import com.poi.util.ApiMessageUtils;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import javax.servlet.http.HttpServletRequest;
+import java.util.List;
+import java.util.Map;
+
+@Slf4j
+@RestController
+@RequestMapping("/portal")
+public class PortalAccessController {
+
+    @Autowired
+    private PortalAccessService portalAccessService;
+
+    private static String username(HttpServletRequest request) {
+        Object u = request == null ? null : request.getAttribute("fileVaultUsername");
+        return u == null ? "" : String.valueOf(u);
+    }
+
+    @GetMapping("/pages")
+    public Result<?> pages() {
+        try {
+            return Result.success("ok", portalAccessService.listPages());
+        } catch (Exception e) {
+            log.warn("list portal pages failed", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @GetMapping("/me/visible-pages")
+    public Result<?> myVisiblePages(HttpServletRequest request) {
+        try {
+            return Result.success("ok", portalAccessService.myVisiblePages(username(request)));
+        } catch (Exception e) {
+            log.warn("my visible pages failed", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @GetMapping("/roles")
+    public Result<?> roles(HttpServletRequest request) {
+        try {
+            return Result.success("ok", portalAccessService.listRoles());
+        } catch (Exception e) {
+            log.warn("list roles failed", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PostMapping("/roles")
+    public Result<?> createRole(@RequestBody Map<String, Object> body, HttpServletRequest request) {
+        try {
+            String roleKey = body == null ? null : String.valueOf(body.getOrDefault("roleKey", ""));
+            String roleName = body == null ? null : String.valueOf(body.getOrDefault("roleName", ""));
+            String description = body == null ? null : String.valueOf(body.getOrDefault("description", ""));
+            return Result.success("已创建", portalAccessService.createRole(username(request), roleKey, roleName, description));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("create role failed", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @DeleteMapping("/roles/{id}")
+    public Result<?> deleteRole(@PathVariable("id") Long id, HttpServletRequest request) {
+        try {
+            portalAccessService.deleteRole(username(request), id);
+            return Result.success("已删除");
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("delete role failed", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PutMapping("/roles/{id}/pages")
+    @SuppressWarnings("unchecked")
+    public Result<?> saveRolePages(@PathVariable("id") Long id,
+                                   @RequestBody Map<String, Object> body,
+                                   HttpServletRequest request) {
+        try {
+            List<String> pageKeys = body == null ? null : (List<String>) body.get("pageKeys");
+            portalAccessService.saveRolePages(username(request), id, pageKeys);
+            return Result.success("已保存角色页面权限");
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("save role pages failed", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @GetMapping("/user-roles")
+    public Result<?> userRoles(HttpServletRequest request) {
+        try {
+            return Result.success("ok", portalAccessService.listUserRoleBindings());
+        } catch (Exception e) {
+            log.warn("list user roles failed", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PutMapping("/users/{username}/roles")
+    @SuppressWarnings("unchecked")
+    public Result<?> saveUserRoles(@PathVariable("username") String targetUser,
+                                   @RequestBody Map<String, Object> body,
+                                   HttpServletRequest request) {
+        try {
+            List<?> raw = body == null ? null : (List<?>) body.get("roleIds");
+            List<Long> roleIds = null;
+            if (raw != null) {
+                roleIds = new java.util.ArrayList<>();
+                for (Object n : raw) {
+                    if (n instanceof Number) {
+                        roleIds.add(((Number) n).longValue());
+                    }
+                }
+            }
+            portalAccessService.saveUserRoles(username(request), targetUser, roleIds);
+            return Result.success("已保存用户角色");
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("save user roles failed", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+}

@@ -14,10 +14,11 @@ public class FileVaultWebConfig implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(fileVaultAuthInterceptor)
-                .addPathPatterns("/file-vault/**", "/out-th/**", "/model-prod-sales/**")
+                .addPathPatterns("/file-vault/**", "/out-th/**", "/model-prod-sales/**", "/portal/**")
                 .excludePathPatterns(
                         "/file-vault/auth/login",
-                        "/file-vault/auth/register"
+                        "/file-vault/auth/register",
+                        "/file-vault/auth/usernames"
                 );
     }
 }

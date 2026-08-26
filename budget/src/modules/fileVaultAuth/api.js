@@ -83,8 +83,11 @@ export async function register(username, password) {
 
 export async function logout() {
   try {
-    await authAxios.post(`${POI_BASE_URL}/file-vault/auth/logout`, null)
+    await authAxios.post(`${POI_BASE_URL}/file-vault/auth/logout`, null, {
+      withCredentials: true
+    })
   } finally {
+    // 无论后端是否成功，本地 token / 会话必须清掉
     clearAuth()
   }
 }
@@ -102,6 +105,13 @@ export async function changePassword(oldPassword, newPassword) {
   await callAuthApi(
     authAxios.post(`${POI_BASE_URL}/file-vault/auth/change-password`, { oldPassword, newPassword }),
     '修改密码失败'
+  )
+}
+
+export async function fetchPublicUsernames() {
+  return callAuthApi(
+    authAxios.get(`${POI_BASE_URL}/file-vault/auth/usernames`),
+    '加载用户名列表失败'
   )
 }
 
@@ -130,5 +140,16 @@ export async function adminResetUserPassword(userId, newPassword) {
   await callAuthApi(
     authAxios.post(`${POI_BASE_URL}/file-vault/auth/admin/users/${userId}/reset-password`, { newPassword }),
     '重置密码失败'
+  )
+}
+
+export async function adminUpdateUser(userId, { username, password, remark } = {}) {
+  return callAuthApi(
+    authAxios.post(`${POI_BASE_URL}/file-vault/auth/admin/users/${userId}`, {
+      username,
+      password,
+      remark
+    }),
+    '更新用户失败'
   )
 }

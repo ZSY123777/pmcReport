@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.*;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import java.util.List;
 import java.util.Map;
 
 @Slf4j
@@ -48,6 +49,16 @@ public class FileVaultAuthController {
             return Result.success("注册成功", data);
         } catch (Exception e) {
             return ApiMessageUtils.failResult(e, "文件库注册失败", log);
+        }
+    }
+
+    /** 登录/注册弹窗：已注册姓名列表（仅启用账号，无密码） */
+    @GetMapping("/usernames")
+    public Result<List<String>> listUsernames() {
+        try {
+            return Result.success("查询成功", fileVaultAuthService.listPublicUsernames());
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "加载用户名列表失败", log);
         }
     }
 
@@ -93,8 +104,9 @@ public class FileVaultAuthController {
         if (tokenObj != null) {
             // 忽略配置里写死的 cookie-secure：必须以当前请求是否 HTTPS 为准
             boolean secure = FileVaultAuthCookies.resolveSecure(request);
-            FileVaultAuthCookies.setToken(response, String.valueOf(tokenObj), secure);
-            // token 仍留在 JSON 中：Cookie 被浏览器/反代丢弃时，前端可用 sessionStorage + Bearer 兜底
+            int maxAge = FileVaultAuthCookies.maxAgeSeconds(fileVaultAuthService.tokenTtlDays());
+            FileVaultAuthCookies.setToken(response, String.valueOf(tokenObj), secure, maxAge);
+            // token 仍留在 JSON 中：Cookie 被浏览器/反代丢弃时，前端可用 localStorage + 专用头兜底
         }
     }
 

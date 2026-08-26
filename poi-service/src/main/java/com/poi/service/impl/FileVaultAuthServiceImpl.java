@@ -1,15 +1,24 @@
 package com.poi.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.poi.auth.FileVaultLoginRateLimiter;
 import com.poi.auth.FileVaultTokenRuntimeCache;
 import com.poi.config.FileVaultAuthProperties;
+import com.poi.entity.FileVaultCategory;
+import com.poi.entity.FileVaultCategoryAcl;
+import com.poi.entity.FileVaultItem;
 import com.poi.entity.FileVaultLoginLog;
 import com.poi.entity.FileVaultToken;
 import com.poi.entity.FileVaultUser;
+import com.poi.entity.OutThPageAdmin;
+import com.poi.mapper.FileVaultCategoryAclMapper;
+import com.poi.mapper.FileVaultCategoryMapper;
+import com.poi.mapper.FileVaultItemMapper;
 import com.poi.mapper.FileVaultLoginLogMapper;
 import com.poi.mapper.FileVaultTokenMapper;
 import com.poi.mapper.FileVaultUserMapper;
+import com.poi.mapper.OutThPageAdminMapper;
 import com.poi.service.FileVaultAuthService;
 import com.poi.util.HttpRequestUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -42,6 +51,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
   private static final String ACTION_ADMIN_DISABLE = "admin_disable_user";
   private static final String ACTION_ADMIN_ENABLE = "admin_enable_user";
   private static final String ACTION_ADMIN_RESET_PWD = "admin_reset_password";
+  private static final String ACTION_ADMIN_UPDATE = "admin_update_user";
 
   @Autowired
   private FileVaultUserMapper userMapper;
@@ -51,6 +61,18 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
   @Autowired
   private FileVaultLoginLogMapper loginLogMapper;
+
+  @Autowired
+  private FileVaultCategoryMapper categoryMapper;
+
+  @Autowired
+  private FileVaultItemMapper itemMapper;
+
+  @Autowired
+  private FileVaultCategoryAclMapper categoryAclMapper;
+
+  @Autowired
+  private OutThPageAdminMapper outThPageAdminMapper;
 
   @Autowired
   private FileVaultTokenRuntimeCache tokenRuntimeCache;
@@ -72,37 +94,39 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     }
   }
 
-  /** 保证超级管理员 admin 存在且密码与配置一致（token 不设过期） */
+  /** 配置型超级管理员：从用户表移除（若仍有历史记录），密码只认配置文件 */
   private void ensureSuperAdmin() {
-    String username = authProperties.getBootstrapUsername();
-    String password = authProperties.getBootstrapPassword();
-    if (!StringUtils.hasText(username) || !StringUtils.hasText(password)) {
+    String name = bootstrapUsername();
+    if (!StringUtils.hasText(name)) {
       return;
     }
-    String name = username.trim();
     FileVaultUser existing = userMapper.selectByUsername(name);
-    LocalDateTime now = LocalDateTime.now();
     if (existing == null) {
-      Long count = userMapper.selectCount(new LambdaQueryWrapper<>());
-      FileVaultUser user = new FileVaultUser();
-      user.setUsername(name);
-      user.setPassword(password);
-      user.setEnabled(true);
-      user.setRemark(count != null && count > 0 ? "超级管理员" : null);
-      user.setLoginCount(0);
-      user.setCreatedAt(now);
-      user.setUpdatedAt(now);
-      userMapper.insert(user);
-      log.info("文件库已确保超级管理员账号：{}", name);
       return;
     }
-    if (!Objects.equals(existing.getPassword(), password) || Boolean.FALSE.equals(existing.getEnabled())) {
-      existing.setPassword(password);
-      existing.setEnabled(true);
-      existing.setUpdatedAt(now);
-      userMapper.updateById(existing);
-      log.info("文件库已同步超级管理员密码：{}", name);
+    try {
+      revokeTokensForUser(existing.getId());
+      userMapper.deleteById(existing.getId());
+      log.info("已从用户表移除配置型超级管理员：{}（请使用配置文件账号密码登录）", name);
+    } catch (Exception e) {
+      log.warn("移除用户表中的超级管理员失败（可手工删除）：{} - {}", name, e.getMessage());
     }
+  }
+
+  private String bootstrapUsername() {
+    String u = authProperties.getBootstrapUsername();
+    return StringUtils.hasText(u) ? u.trim() : "";
+  }
+
+  private String bootstrapPassword() {
+    String p = authProperties.getBootstrapPassword();
+    return p == null ? "" : p;
+  }
+
+  private boolean isBootstrapAdmin(String username) {
+    String boot = bootstrapUsername();
+    return StringUtils.hasText(boot) && StringUtils.hasText(username)
+        && boot.equalsIgnoreCase(username.trim());
   }
 
   private void warmUpTokenCache() {
@@ -137,6 +161,38 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     }
 
     String realName = username.trim();
+
+    // 配置型超级管理员：不查用户表，只校验配置密码
+    if (isBootstrapAdmin(realName)) {
+      if (!StringUtils.hasText(bootstrapPassword()) || !Objects.equals(password, bootstrapPassword())) {
+        writeLoginLog(null, realName, ACTION_LOGIN_FAIL, false, null, ip, ua, uri, "配置超管密码错误");
+        throw new IllegalArgumentException("密码不正确，请检查后重试");
+      }
+      LocalDateTime now = LocalDateTime.now();
+      String token = UUID.randomUUID().toString().replace("-", "");
+      FileVaultToken row = new FileVaultToken();
+      row.setToken(token);
+      row.setUserId(null);
+      row.setUsername(bootstrapUsername());
+      row.setStatus(TOKEN_STATUS_ACTIVE);
+      row.setClientIp(ip);
+      row.setUserAgent(ua);
+      row.setLoginIp(ip);
+      row.setLoginAt(now);
+      row.setLastUsedAt(now);
+      row.setUseCount(1);
+      row.setCreatedAt(now);
+      try {
+        tokenMapper.insert(row);
+      } catch (Exception e) {
+        throw new IllegalArgumentException(
+            "配置超管登录失败：请先执行 sql/file_vault_config_admin.sql（允许 token.user_id 为空）");
+      }
+      tokenRuntimeCache.putFromEntity(row);
+      writeLoginLog(null, bootstrapUsername(), ACTION_LOGIN_SUCCESS, true, token, ip, ua, uri, "配置超管登录成功");
+      return buildAuthResponse(bootstrapUsername(), token, now, ip);
+    }
+
     FileVaultUser user = userMapper.selectByUsername(realName);
     if (user == null) {
       writeLoginLog(null, realName, ACTION_LOGIN_FAIL, false, null, ip, ua, uri, "用户不存在");
@@ -176,7 +232,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     tokenRuntimeCache.putFromEntity(row);
     writeLoginLog(user.getId(), user.getUsername(), ACTION_LOGIN_SUCCESS, true, token, ip, ua, uri, "登录成功");
 
-    return buildAuthResponse(user, token, now, ip);
+    return buildAuthResponse(user.getUsername(), token, now, ip);
   }
 
   @Override
@@ -245,16 +301,16 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     tokenRuntimeCache.putFromEntity(row);
     writeLoginLog(user.getId(), user.getUsername(), ACTION_REGISTER, true, token, ip, ua, uri, "注册成功");
 
-    return buildAuthResponse(user, token, now, ip);
+    return buildAuthResponse(user.getUsername(), token, now, ip);
   }
 
-  private Map<String, Object> buildAuthResponse(FileVaultUser user, String token, LocalDateTime loginAt, String ip) {
+  private Map<String, Object> buildAuthResponse(String username, String token, LocalDateTime loginAt, String ip) {
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("token", token);
-    out.put("username", user.getUsername());
+    out.put("username", username);
     out.put("loginAt", loginAt.toString());
     out.put("loginIp", ip);
-    out.put("isManager", isManager(user.getUsername()));
+    out.put("isManager", isManager(username));
     return out;
   }
 
@@ -264,8 +320,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       return false;
     }
     String name = username.trim();
-    if (authProperties.getBootstrapUsername() != null
-        && name.equalsIgnoreCase(authProperties.getBootstrapUsername().trim())) {
+    if (isBootstrapAdmin(name)) {
       return true;
     }
     if (authProperties.getManagerUsernames() == null) {
@@ -287,8 +342,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       return false;
     }
     String name = username.trim();
-    if (authProperties.getBootstrapUsername() != null
-        && name.equalsIgnoreCase(authProperties.getBootstrapUsername().trim())) {
+    if (isBootstrapAdmin(name)) {
       return true;
     }
     return authProperties.getManagerUsernames() != null
@@ -323,7 +377,13 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
     if (row != null) {
       writeLoginLog(row.getUserId(), row.getUsername(), ACTION_LOGOUT, true, trimmed, ip, ua, uri, "主动退出");
-      revokeTokensForUser(row.getUserId());
+      if (row.getUserId() != null) {
+        revokeTokensForUser(row.getUserId());
+      } else if (StringUtils.hasText(row.getUsername())) {
+        revokeTokensForUsername(row.getUsername());
+      } else {
+        revokeTokenEntity(row);
+      }
       return;
     }
     tokenRuntimeCache.remove(trimmed);
@@ -338,6 +398,10 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
     FileVaultTokenRuntimeCache.CachedToken cached = tokenRuntimeCache.get(trimmed);
     if (cached != null) {
+      if (isCachedTokenExpired(cached)) {
+        revokeCachedToken(trimmed, cached);
+        return null;
+      }
       FileVaultTokenRuntimeCache.CachedToken touched = tokenRuntimeCache.touch(trimmed);
       if (touched != null && touched.getTokenId() != null) {
         tokenMapper.updateUsage(touched.getTokenId(), touched.getLastUsedAt(), touched.getUseCount());
@@ -347,6 +411,10 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
     FileVaultToken row = tokenMapper.selectActiveByToken(trimmed);
     if (row == null) {
+      return null;
+    }
+    if (isTokenExpired(row)) {
+      revokeTokenEntity(row);
       return null;
     }
 
@@ -361,6 +429,55 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
   }
 
   @Override
+  public int tokenTtlDays() {
+    int days = authProperties.getTokenTtlDays();
+    return days > 0 ? days : 30;
+  }
+
+  private boolean isTokenExpired(FileVaultToken row) {
+    if (row == null) {
+      return true;
+    }
+    LocalDateTime base = row.getLoginAt() != null ? row.getLoginAt() : row.getCreatedAt();
+    if (base == null) {
+      return false;
+    }
+    return base.plusDays(tokenTtlDays()).isBefore(LocalDateTime.now());
+  }
+
+  private boolean isCachedTokenExpired(FileVaultTokenRuntimeCache.CachedToken cached) {
+    if (cached == null) {
+      return true;
+    }
+    LocalDateTime base = cached.getLoginAt();
+    if (base == null) {
+      return false;
+    }
+    return base.plusDays(tokenTtlDays()).isBefore(LocalDateTime.now());
+  }
+
+  private void revokeCachedToken(String token, FileVaultTokenRuntimeCache.CachedToken cached) {
+    tokenRuntimeCache.remove(token);
+    if (cached != null && cached.getTokenId() != null) {
+      FileVaultToken row = tokenMapper.selectById(cached.getTokenId());
+      if (row != null && TOKEN_STATUS_ACTIVE.equalsIgnoreCase(String.valueOf(row.getStatus()))) {
+        revokeTokenEntity(row);
+      }
+    }
+  }
+
+  private void revokeTokenEntity(FileVaultToken row) {
+    if (row == null) {
+      return;
+    }
+    row.setStatus("expired");
+    tokenMapper.updateById(row);
+    if (StringUtils.hasText(row.getToken())) {
+      tokenRuntimeCache.remove(row.getToken());
+    }
+  }
+
+  @Override
   @Transactional(rollbackFor = Exception.class)
   public void changePassword(String token, String oldPassword, String newPassword, HttpServletRequest request) {
     if (!StringUtils.hasText(oldPassword) || !StringUtils.hasText(newPassword)) {
@@ -370,6 +487,9 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       throw new IllegalArgumentException("新密码不能与原密码相同");
     }
     FileVaultToken tokenRow = requireToken(token);
+    if (isBootstrapAdmin(tokenRow.getUsername())) {
+      throw new IllegalArgumentException("配置型超级管理员请修改配置文件中的密码（file-vault.auth.bootstrap-password）");
+    }
     FileVaultUser user = userMapper.selectById(tokenRow.getUserId());
     String ip = HttpRequestUtils.clientIp(request);
     String ua = HttpRequestUtils.userAgent(request);
@@ -403,6 +523,25 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
         continue;
       }
       out.add(toUserView(u));
+    }
+    return out;
+  }
+
+  @Override
+  public List<String> listPublicUsernames() {
+    List<FileVaultUser> users = userMapper.selectList(
+        new LambdaQueryWrapper<FileVaultUser>()
+            .eq(FileVaultUser::getEnabled, true)
+            .orderByAsc(FileVaultUser::getUsername));
+    List<String> out = new ArrayList<>();
+    for (FileVaultUser u : users) {
+      if (u == null || !StringUtils.hasText(u.getUsername())) {
+        continue;
+      }
+      if (isHiddenFromAclPicker(u.getUsername())) {
+        continue;
+      }
+      out.add(u.getUsername().trim());
     }
     return out;
   }
@@ -472,6 +611,9 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     if (!StringUtils.hasText(newPassword)) {
       throw new IllegalArgumentException("请填写新密码");
     }
+    if (newPassword.length() < 4) {
+      throw new IllegalArgumentException("密码至少 4 位");
+    }
     FileVaultUser user = requireUserById(userId);
     String ip = HttpRequestUtils.clientIp(request);
     String ua = HttpRequestUtils.userAgent(request);
@@ -484,6 +626,106 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
     writeLoginLog(mgr.getUserId(), mgr.getUsername(), ACTION_ADMIN_RESET_PWD, true, token, ip, ua, uri,
         "重置密码：" + user.getUsername());
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
+  public Map<String, Object> adminUpdateUser(String token, Long userId, String username, String password, String remark,
+                                             HttpServletRequest request) {
+    FileVaultToken mgr = requireManager(token);
+    FileVaultUser user = requireUserById(userId);
+    if (isReservedUsername(user.getUsername()) || isManager(user.getUsername())) {
+      throw new IllegalArgumentException("不可修改超级管理员账号");
+    }
+
+    String ip = HttpRequestUtils.clientIp(request);
+    String ua = HttpRequestUtils.userAgent(request);
+    String uri = request == null ? null : request.getRequestURI();
+
+    String oldName = user.getUsername();
+    boolean renamed = false;
+    boolean pwdChanged = false;
+
+    if (StringUtils.hasText(username)) {
+      String newName = username.trim();
+      if (newName.length() < 2) {
+        throw new IllegalArgumentException("姓名至少 2 个字");
+      }
+      if (isReservedUsername(newName)) {
+        throw new IllegalArgumentException("该姓名为系统保留，不可使用");
+      }
+      if (!newName.equals(oldName)) {
+        FileVaultUser clash = userMapper.selectByUsername(newName);
+        if (clash != null && !Objects.equals(clash.getId(), userId)) {
+          throw new IllegalArgumentException("该姓名已被其他用户使用");
+        }
+        user.setUsername(newName);
+        renamed = true;
+      }
+    }
+
+    if (password != null && !password.isEmpty()) {
+      if (password.length() < 4) {
+        throw new IllegalArgumentException("密码至少 4 位");
+      }
+      if (!Objects.equals(password, user.getPassword())) {
+        user.setPassword(password);
+        pwdChanged = true;
+      }
+    }
+
+    if (remark != null) {
+      user.setRemark(StringUtils.hasText(remark) ? remark.trim() : null);
+    }
+
+    user.setUpdatedAt(LocalDateTime.now());
+    userMapper.updateById(user);
+
+    if (renamed) {
+      syncUsernameReferences(oldName, user.getUsername());
+      // 活动 token 上的 username 一并改掉，避免会话显示旧名
+      LambdaUpdateWrapper<FileVaultToken> tw = new LambdaUpdateWrapper<>();
+      tw.eq(FileVaultToken::getUserId, userId).set(FileVaultToken::getUsername, user.getUsername());
+      tokenMapper.update(null, tw);
+      warmUpTokenCache();
+    }
+    if (pwdChanged) {
+      revokeTokensForUser(userId);
+    }
+
+    StringBuilder detail = new StringBuilder("更新用户");
+    if (renamed) {
+      detail.append("：姓名 ").append(oldName).append(" → ").append(user.getUsername());
+    } else {
+      detail.append("：").append(user.getUsername());
+    }
+    if (pwdChanged) {
+      detail.append("（已改密码）");
+    }
+    writeLoginLog(mgr.getUserId(), mgr.getUsername(), ACTION_ADMIN_UPDATE, true, token, ip, ua, uri, detail.toString());
+    return toUserView(user);
+  }
+
+  /** 姓名变更时同步业务表中的冗余 username */
+  private void syncUsernameReferences(String oldName, String newName) {
+    if (!StringUtils.hasText(oldName) || !StringUtils.hasText(newName) || oldName.equals(newName)) {
+      return;
+    }
+    LambdaUpdateWrapper<FileVaultCategory> cw = new LambdaUpdateWrapper<>();
+    cw.eq(FileVaultCategory::getOwnerUsername, oldName).set(FileVaultCategory::getOwnerUsername, newName);
+    categoryMapper.update(null, cw);
+
+    LambdaUpdateWrapper<FileVaultItem> iw = new LambdaUpdateWrapper<>();
+    iw.eq(FileVaultItem::getOwnerUsername, oldName).set(FileVaultItem::getOwnerUsername, newName);
+    itemMapper.update(null, iw);
+
+    LambdaUpdateWrapper<FileVaultCategoryAcl> aw = new LambdaUpdateWrapper<>();
+    aw.eq(FileVaultCategoryAcl::getUsername, oldName).set(FileVaultCategoryAcl::getUsername, newName);
+    categoryAclMapper.update(null, aw);
+
+    LambdaUpdateWrapper<OutThPageAdmin> ow = new LambdaUpdateWrapper<>();
+    ow.eq(OutThPageAdmin::getUsername, oldName).set(OutThPageAdmin::getUsername, newName);
+    outThPageAdminMapper.update(null, ow);
   }
 
   private FileVaultToken requireManager(String token) {
@@ -519,8 +761,26 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
   }
 
   private void revokeTokensForUser(Long userId) {
+    if (userId == null) {
+      return;
+    }
     LambdaQueryWrapper<FileVaultToken> qw = new LambdaQueryWrapper<>();
     qw.eq(FileVaultToken::getUserId, userId).eq(FileVaultToken::getStatus, TOKEN_STATUS_ACTIVE);
+    List<FileVaultToken> tokens = tokenMapper.selectList(qw);
+    for (FileVaultToken t : tokens) {
+      t.setStatus("revoked");
+      tokenMapper.updateById(t);
+      tokenRuntimeCache.remove(t.getToken());
+    }
+  }
+
+  private void revokeTokensForUsername(String username) {
+    if (!StringUtils.hasText(username)) {
+      return;
+    }
+    LambdaQueryWrapper<FileVaultToken> qw = new LambdaQueryWrapper<>();
+    qw.eq(FileVaultToken::getUsername, username.trim())
+        .eq(FileVaultToken::getStatus, TOKEN_STATUS_ACTIVE);
     List<FileVaultToken> tokens = tokenMapper.selectList(qw);
     for (FileVaultToken t : tokens) {
       t.setStatus("revoked");
@@ -535,6 +795,10 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     }
     FileVaultTokenRuntimeCache.CachedToken cached = tokenRuntimeCache.get(token.trim());
     if (cached != null) {
+      if (isCachedTokenExpired(cached)) {
+        revokeCachedToken(token.trim(), cached);
+        throw new IllegalArgumentException("登录已过期，请重新登录");
+      }
       FileVaultToken row = new FileVaultToken();
       row.setToken(cached.getToken());
       row.setUserId(cached.getUserId());
@@ -547,6 +811,10 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     FileVaultToken row = tokenMapper.selectActiveByToken(token.trim());
     if (row == null) {
       throw new IllegalArgumentException("登录已失效，请重新登录");
+    }
+    if (isTokenExpired(row)) {
+      revokeTokenEntity(row);
+      throw new IllegalArgumentException("登录已过期，请重新登录");
     }
     tokenRuntimeCache.putFromEntity(row);
     return row;
