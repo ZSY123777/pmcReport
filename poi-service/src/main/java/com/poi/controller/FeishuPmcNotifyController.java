@@ -1,0 +1,195 @@
+package com.poi.controller;
+
+import com.poi.common.Result;
+import com.poi.entity.FeishuBot;
+import com.poi.entity.FeishuChat;
+import com.poi.feishu.FeishuPmcNotifyConfigService;
+import com.poi.feishu.FeishuPmcNotifyConfigService.BotSaveRequest;
+import com.poi.feishu.FeishuPmcNotifyConfigService.BotUpsertRequest;
+import com.poi.feishu.FeishuPmcNotifyConfigService.ChatUpsertRequest;
+import com.poi.feishu.FeishuPmcNotifyConfigService.NotifyConfig;
+import com.poi.service.FileVaultAuthService;
+import com.poi.util.ApiMessageUtils;
+import lombok.Data;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.util.StringUtils;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import javax.servlet.http.HttpServletRequest;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 飞书机器人全配置管理（数据库）：机器人 / 推送群 / 模板
+ */
+@Slf4j
+@RestController
+@RequestMapping({"/feishu/bot-admin", "/feishu/pmc-notify"})
+public class FeishuPmcNotifyController {
+
+    @Autowired
+    private FeishuPmcNotifyConfigService configService;
+
+    @Autowired
+    private FileVaultAuthService fileVaultAuthService;
+
+    @GetMapping("/config")
+    public Result<Map<String, Object>> getConfig(HttpServletRequest request) {
+        try {
+            requireManager(request);
+            return Result.success("查询成功", configService.buildAdminView());
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "加载机器人推送配置失败", log);
+        }
+    }
+
+    /** 兼容旧接口：按 botKey 保存开关/群/模板 */
+    @PutMapping("/config")
+    public Result<Map<String, Object>> saveConfig(@RequestBody NotifyConfig body, HttpServletRequest request) {
+        try {
+            requireManager(request);
+            String botKey = body != null && StringUtils.hasText(body.getBotKey())
+                    ? body.getBotKey()
+                    : FeishuPmcNotifyConfigService.BOT_PMC;
+            BotSaveRequest req = new BotSaveRequest();
+            if (body != null) {
+                req.setEnabled(body.isEnabled());
+                req.setSelectedChatIds(body.getSelectedChatIds());
+                req.setTemplates(body.getTemplates());
+            }
+            return Result.success("已保存", configService.saveBotConfig(botKey, req));
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "保存机器人推送配置失败", log);
+        }
+    }
+
+    @PostMapping("/bots")
+    public Result<Map<String, Object>> createBot(@RequestBody BotUpsertRequest body, HttpServletRequest request) {
+        try {
+            requireManager(request);
+            FeishuBot bot = configService.createBot(body);
+            Map<String, Object> view = configService.buildAdminView();
+            view.put("createdBotId", bot.getId());
+            return Result.success("机器人已创建", view);
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "创建机器人失败", log);
+        }
+    }
+
+    @PutMapping("/bots/{id}")
+    public Result<Map<String, Object>> updateBot(@PathVariable("id") Long id,
+                                                 @RequestBody BotUpsertRequest body,
+                                                 HttpServletRequest request) {
+        try {
+            requireManager(request);
+            configService.updateBot(id, body);
+            return Result.success("已保存", configService.buildAdminView());
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "更新机器人失败", log);
+        }
+    }
+
+    @DeleteMapping("/bots/{id}")
+    public Result<Map<String, Object>> deleteBot(@PathVariable("id") Long id, HttpServletRequest request) {
+        try {
+            requireManager(request);
+            configService.deleteBot(id);
+            return Result.success("已删除", configService.buildAdminView());
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "删除机器人失败", log);
+        }
+    }
+
+    @PostMapping("/chats")
+    public Result<Map<String, Object>> createChat(@RequestBody ChatUpsertRequest body, HttpServletRequest request) {
+        try {
+            requireManager(request);
+            FeishuChat chat = configService.createChat(body);
+            Map<String, Object> view = configService.buildAdminView();
+            view.put("createdChatId", chat.getId());
+            return Result.success("推送群已添加", view);
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "添加推送群失败", log);
+        }
+    }
+
+    @PutMapping("/chats/{id}")
+    public Result<Map<String, Object>> updateChat(@PathVariable("id") Long id,
+                                                  @RequestBody ChatUpsertRequest body,
+                                                  HttpServletRequest request) {
+        try {
+            requireManager(request);
+            configService.updateChat(id, body);
+            return Result.success("已保存", configService.buildAdminView());
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "更新推送群失败", log);
+        }
+    }
+
+    @DeleteMapping("/chats/{id}")
+    public Result<Map<String, Object>> deleteChat(@PathVariable("id") Long id, HttpServletRequest request) {
+        try {
+            requireManager(request);
+            configService.deleteChat(id);
+            return Result.success("已删除", configService.buildAdminView());
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "删除推送群失败", log);
+        }
+    }
+
+    @PostMapping("/chats/{id}/refresh-name")
+    public Result<?> refreshChatName(@PathVariable("id") Long id,
+                                     @RequestParam(value = "botId", required = false) Long botId,
+                                     HttpServletRequest request) {
+        try {
+            requireManager(request);
+            String name = configService.refreshChatName(id, botId);
+            return Result.success("已更新群名", Map.of("name", name, "view", configService.buildAdminView()));
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "拉取群名失败", log);
+        }
+    }
+
+    @PostMapping("/test")
+    public Result<?> sendTest(@RequestBody(required = false) TestRequest body, HttpServletRequest request) {
+        try {
+            requireManager(request);
+            String botKey = body == null ? null : body.getBotKey();
+            if (!StringUtils.hasText(botKey) && body != null && body.getBotId() != null) {
+                botKey = String.valueOf(body.getBotId());
+            }
+            String event = body == null ? null : body.getEventKey();
+            List<String> chats = body == null ? null : body.getChatIds();
+            int sent = configService.sendTest(botKey, event, chats);
+            return Result.success("测试消息已发送到 " + sent + " 个群", Map.of("sent", sent));
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "发送测试消息失败", log);
+        }
+    }
+
+    private void requireManager(HttpServletRequest request) {
+        String token = FileVaultAuthController.resolveToken(request);
+        Map<String, Object> me = fileVaultAuthService.currentUser(token);
+        Object mgr = me == null ? null : me.get("isManager");
+        if (!(mgr instanceof Boolean) || !((Boolean) mgr)) {
+            throw new IllegalArgumentException("无权访问，仅超级管理员可配置");
+        }
+    }
+
+    @Data
+    public static class TestRequest {
+        private Long botId;
+        private String botKey;
+        private String eventKey;
+        private List<String> chatIds;
+    }
+}

@@ -20,8 +20,18 @@ public class AgentFeishuPushJob {
     @Autowired
     private FeishuOpenApiClient feishuOpenApiClient;
 
+    @Autowired
+    private FeishuProperties feishuProperties;
+
     @PostConstruct
     public void logStatus() {
+        boolean pushOn = feishuProperties != null
+                && feishuProperties.getAgentPush() != null
+                && feishuProperties.getAgentPush().isEnabled();
+        if (!pushOn) {
+            log.warn("飞书 Agent 推送已暂时关闭（feishu.agent-push.enabled=false）");
+            return;
+        }
         if (feishuOpenApiClient.isConfigured()) {
             log.info("飞书文件推送已启用：Agent 导出 SUCCESS 后将自动发到群");
         } else {
@@ -32,6 +42,11 @@ public class AgentFeishuPushJob {
     /** 兜底扫描：Agent 写库 SUCCESS 后约 20 秒内推飞书，不依赖重启。 */
     @Scheduled(fixedDelay = 20000L)
     public void pushExportedFiles() {
+        if (feishuProperties == null
+                || feishuProperties.getAgentPush() == null
+                || !feishuProperties.getAgentPush().isEnabled()) {
+            return;
+        }
         agentFeishuFileService.pushPendingSuccessCommands();
     }
 }

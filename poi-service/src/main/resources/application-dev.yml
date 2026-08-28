@@ -82,21 +82,31 @@ md:
     directory: ./mdlog
     auto-create-dir: true
 
-# 飞书凭证（与 push源码 清单一致）
+# 飞书凭证（原 app 保留；pmc 为新增 PMC机器人）
 feishu:
   webhook:
     enabled: ${FEISHU_WEBHOOK_ENABLED:false}
     url: ${FEISHU_WEBHOOK_URL:}
   app:
+    name: ${FEISHU_APP_NAME:导出推送机器人}
     id: ${FEISHU_APP_ID:cli_aaf05cc839b95d11}
     secret: ${FEISHU_APP_SECRET:5mDpBob2kbTX8IjImfCfHgB0zqas7HLx}
     chat-id: ${FEISHU_CHAT_ID:oc_359ce8d4f71deb6b4c41f7368c3cc3f3,oc_e96a6670d04bf954a67509ecdd32d368}
+  pmc:
+    name: ${FEISHU_PMC_APP_NAME:PMC机器人}
+    id: ${FEISHU_PMC_APP_ID:cli_aa884ea6127b1cc9}
+    secret: ${FEISHU_PMC_APP_SECRET:TOo978hKXOuj0qDrQfTUPd7oCzPVlc0J}
+    chat-id: ${FEISHU_PMC_CHAT_ID:oc_359ce8d4f71deb6b4c41f7368c3cc3f3,oc_dd319bf1fdbcd222456ace8c70e54bd8}
   screenshot:
     directory: ./data/feishu-screenshots
+  agent-push:
+    enabled: ${FEISHU_AGENT_PUSH_ENABLED:true}
   notify:
     budget:
       enabled: ${FEISHU_BUDGET_NOTIFY_ENABLED:false}
       cron: "0 0 9 * * MON-FRI"
+    outth-form:
+      enabled: ${FEISHU_OUTTH_FORM_NOTIFY_ENABLED:true}
 
 # 日志配置（整体降到 warn，只保留 BOM 导入相关 info）
 logging:

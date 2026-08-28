@@ -35,6 +35,7 @@ public final class PortalPageCatalog {
         add(list, "bomCalc", "替代组分组", "其他", "/bomCalc");
         add(list, "gapSwap", "GAP Swap", "其他", "/gapSwap");
         add(list, "userManage", "用户管理", "系统与权限", "/userManage/");
+        add(list, "botNotify", "机器人配置", "系统与权限", "/botNotify/");
         return Collections.unmodifiableList(list);
     }
 

@@ -11,7 +11,7 @@ import org.springframework.util.StringUtils;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 飞书开放平台 API（上传图片拿 image_key，供 Webhook 发图）
@@ -31,8 +31,17 @@ public class FeishuOpenApiClient {
     private static final String MESSAGES_URL =
             "https://open.feishu.cn/open-apis/im/v1/messages";
 
-    private final AtomicReference<String> cachedToken = new AtomicReference<>("");
-    private volatile long tokenExpireAtEpochSec = 0L;
+    private final ConcurrentHashMap<String, CachedToken> tokenByAppId = new ConcurrentHashMap<>();
+
+    private static final class CachedToken {
+        final String token;
+        final long expireAtEpochSec;
+
+        CachedToken(String token, long expireAtEpochSec) {
+            this.token = token;
+            this.expireAtEpochSec = expireAtEpochSec;
+        }
+    }
 
     @Autowired
     private FeishuProperties feishuProperties;
@@ -92,18 +101,23 @@ public class FeishuOpenApiClient {
     }
 
     /**
-     * 上传文件（xlsx 用 file_type=stream），返回 file_key
+     * 上传文件（xlsx 用 file_type=stream），返回 file_key（默认 feishu.app）
      */
     public String uploadFile(byte[] fileBytes, String filename) {
+        FeishuProperties.App app = feishuProperties.getApp();
+        return uploadFile(app.getId(), app.getSecret(), fileBytes, filename);
+    }
+
+    /** 指定应用凭证上传文件 */
+    public String uploadFile(String appId, String appSecret, byte[] fileBytes, String filename) {
         if (fileBytes == null || fileBytes.length == 0) {
             return null;
         }
-        FeishuProperties.App app = feishuProperties.getApp();
-        if (!StringUtils.hasText(app.getId()) || !StringUtils.hasText(app.getSecret())) {
+        if (!StringUtils.hasText(appId) || !StringUtils.hasText(appSecret)) {
             log.warn("飞书 app.id / app.secret 未配置，无法上传文件到飞书");
             return null;
         }
-        String token = getTenantAccessToken(app.getId(), app.getSecret());
+        String token = getTenantAccessToken(appId, appSecret);
         if (!StringUtils.hasText(token)) {
             return null;
         }
@@ -203,11 +217,19 @@ public class FeishuOpenApiClient {
     }
 
     public boolean sendFileToChat(String chatId, String fileKey) {
+        FeishuProperties.App app = feishuProperties.getApp();
+        return sendFileToChat(app.getId(), app.getSecret(), chatId, fileKey);
+    }
+
+    /** 指定应用凭证向群发文件 */
+    public boolean sendFileToChat(String appId, String appSecret, String chatId, String fileKey) {
         if (!StringUtils.hasText(chatId) || !StringUtils.hasText(fileKey)) {
             return false;
         }
-        FeishuProperties.App app = feishuProperties.getApp();
-        String token = getTenantAccessToken(app.getId(), app.getSecret());
+        if (!StringUtils.hasText(appId) || !StringUtils.hasText(appSecret)) {
+            return false;
+        }
+        String token = getTenantAccessToken(appId, appSecret);
         if (!StringUtils.hasText(token)) {
             return false;
         }
@@ -237,13 +259,159 @@ public class FeishuOpenApiClient {
         }
     }
 
+    /**
+     * 向指定群发送纯文本（使用默认 feishu.app）
+     */
+    public boolean sendTextToChat(String chatId, String text) {
+        FeishuProperties.App app = feishuProperties.getApp();
+        return sendTextToChat(app.getId(), app.getSecret(), chatId, text);
+    }
+
+    /** 指定应用凭证向群发纯文本 */
+    public boolean sendTextToChat(String appId, String appSecret, String chatId, String text) {
+        if (!StringUtils.hasText(chatId) || !StringUtils.hasText(text)) {
+            return false;
+        }
+        if (!StringUtils.hasText(appId) || !StringUtils.hasText(appSecret)) {
+            log.warn("飞书 app 未配置，无法发群文本");
+            return false;
+        }
+        String token = getTenantAccessToken(appId, appSecret);
+        if (!StringUtils.hasText(token)) {
+            return false;
+        }
+        JSONObject content = new JSONObject();
+        content.put("text", text);
+        JSONObject req = new JSONObject();
+        req.put("receive_id", chatId);
+        req.put("msg_type", "text");
+        req.put("content", content.toJSONString());
+        try {
+            String body = HttpRequest.post(MESSAGES_URL + "?receive_id_type=chat_id")
+                    .header("Authorization", "Bearer " + token)
+                    .body(req.toJSONString())
+                    .timeout(30000)
+                    .execute()
+                    .body();
+            JSONObject json = JSONObject.parseObject(body);
+            if (json == null || json.getIntValue("code") != 0) {
+                log.error("飞书发送文本失败 chatId={}: {}", chatId, body);
+                return false;
+            }
+            log.info("飞书文本已发送 chatId={}", chatId);
+            return true;
+        } catch (Exception e) {
+            log.error("飞书发送文本异常 chatId={}", chatId, e);
+            return false;
+        }
+    }
+
+    /** 向配置的全部目标群发送同一段文本，返回成功群数（默认 feishu.app） */
+    public int sendTextToConfiguredChats(String text) {
+        if (!StringUtils.hasText(text) || !isConfigured()) {
+            return 0;
+        }
+        List<String> chatIds = listChatIds();
+        if (chatIds.isEmpty()) {
+            log.warn("飞书无可用群 chat_id，跳过文本发送");
+            return 0;
+        }
+        FeishuProperties.App app = feishuProperties.getApp();
+        int sent = 0;
+        for (String chatId : chatIds) {
+            if (sendTextToChat(app.getId(), app.getSecret(), chatId, text)) {
+                sent++;
+            }
+        }
+        return sent;
+    }
+
+    /**
+     * 用 PMC机器人凭证发文本到其配置群。
+     */
+    public int sendTextAsPmcBot(String text) {
+        if (!StringUtils.hasText(text)) {
+            return 0;
+        }
+        FeishuProperties.Pmc pmc = feishuProperties.getPmc();
+        if (pmc == null || !StringUtils.hasText(pmc.getId()) || !StringUtils.hasText(pmc.getSecret())) {
+            log.warn("飞书 PMC机器人未配置 app id/secret，跳过发送");
+            return 0;
+        }
+        List<String> chatIds = splitChatIds(pmc.getChatId());
+        if (chatIds.isEmpty()) {
+            log.warn("飞书 PMC机器人未配置 chat-id，跳过发送");
+            return 0;
+        }
+        int sent = 0;
+        for (String chatId : chatIds) {
+            if (sendTextToChat(pmc.getId(), pmc.getSecret(), chatId, text)) {
+                sent++;
+            }
+        }
+        return sent;
+    }
+
+    /** 用 PMC 应用查询群名称 */
+    public String fetchChatNameAsPmc(String chatId) {
+        FeishuProperties.Pmc pmc = feishuProperties.getPmc();
+        if (pmc == null) return null;
+        return fetchChatName(pmc.getId(), pmc.getSecret(), chatId);
+    }
+
+    public String fetchChatName(String appId, String appSecret, String chatId) {
+        if (!StringUtils.hasText(chatId) || !StringUtils.hasText(appId) || !StringUtils.hasText(appSecret)) {
+            return null;
+        }
+        String token = getTenantAccessToken(appId, appSecret);
+        if (!StringUtils.hasText(token)) {
+            return null;
+        }
+        try {
+            String body = HttpRequest.get(CHATS_URL + "/" + chatId)
+                    .header("Authorization", "Bearer " + token)
+                    .timeout(15000)
+                    .execute()
+                    .body();
+            JSONObject json = JSONObject.parseObject(body);
+            if (json == null || json.getIntValue("code") != 0) {
+                return null;
+            }
+            JSONObject data = json.getJSONObject("data");
+            if (data == null) {
+                return null;
+            }
+            String name = data.getString("name");
+            if (!StringUtils.hasText(name)) {
+                name = data.getString("chat_name");
+            }
+            return StringUtils.hasText(name) ? name.trim() : null;
+        } catch (Exception e) {
+            log.debug("查询飞书群名失败 chatId={}: {}", chatId, e.getMessage());
+            return null;
+        }
+    }
+
+    public static List<String> splitChatIds(String raw) {
+        List<String> ids = new ArrayList<>();
+        if (!StringUtils.hasText(raw)) {
+            return ids;
+        }
+        String[] parts = raw.split("[,，;；\\s]+");
+        for (String part : parts) {
+            String chatId = part == null ? "" : part.trim();
+            if (StringUtils.hasText(chatId) && !ids.contains(chatId)) {
+                ids.add(chatId);
+            }
+        }
+        return ids;
+    }
+
     private String getTenantAccessToken(String appId, String appSecret) {
         long now = Instant.now().getEpochSecond();
-        if (now < tokenExpireAtEpochSec - 60) {
-            String cached = cachedToken.get();
-            if (StringUtils.hasText(cached)) {
-                return cached;
-            }
+        CachedToken cached = tokenByAppId.get(appId);
+        if (cached != null && now < cached.expireAtEpochSec - 60 && StringUtils.hasText(cached.token)) {
+            return cached.token;
         }
 
         JSONObject req = new JSONObject();
@@ -257,20 +425,19 @@ public class FeishuOpenApiClient {
                     .body();
             JSONObject json = JSONObject.parseObject(body);
             if (json == null || json.getIntValue("code") != 0) {
-                log.error("获取飞书 tenant_access_token 失败: {}", body);
+                log.error("获取飞书 tenant_access_token 失败 appId={}: {}", appId, body);
                 return null;
             }
             String token = json.getString("tenant_access_token");
             int expire = json.getIntValue("expire");
             if (!StringUtils.hasText(token)) {
-                log.error("飞书 tenant_access_token 为空: {}", body);
+                log.error("飞书 tenant_access_token 为空 appId={}: {}", appId, body);
                 return null;
             }
-            cachedToken.set(token);
-            tokenExpireAtEpochSec = now + Math.max(expire, 300);
+            tokenByAppId.put(appId, new CachedToken(token, now + Math.max(expire, 300)));
             return token;
         } catch (Exception e) {
-            log.error("获取飞书 tenant_access_token 异常", e);
+            log.error("获取飞书 tenant_access_token 异常 appId={}", appId, e);
             return null;
         }
     }

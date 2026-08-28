@@ -158,6 +158,7 @@ import { fetchMyVisiblePages } from '@userManage'
 
 const SIDE_WIDTH_KEY = 'main-side-width'
 const SIDE_COLLAPSE_KEY = 'main-side-collapsed'
+const LAST_PAGE_KEY = 'main-last-page'
 const SIDE_MIN = 160
 const SIDE_MAX = 420
 const SIDE_DEFAULT = 220
@@ -311,6 +312,13 @@ export default {
               desc: '权限管理',
               path: '/userManage/?tab=pageAccess',
               type: 'warning'
+            },
+            {
+              pageKey: 'botNotify',
+              label: '飞书机器人：新增机器人 / 推送群 / 模板（数据库）',
+              desc: '机器人配置',
+              path: '/botNotify/',
+              type: 'warning'
             }
           ]
         }
@@ -463,6 +471,16 @@ export default {
     },
     toggleSide() {
       if (this.sideAnimating) return
+      // 悬停已展开时，同一次“去点按钮打开”的点击不要立刻收起
+      if (
+        !this.sideCollapsed &&
+        this._hoverExpandedAt &&
+        Date.now() - this._hoverExpandedAt < 800
+      ) {
+        this._hoverExpandedAt = 0
+        return
+      }
+      this._hoverExpandedAt = 0
       this.setSideCollapsed(!this.sideCollapsed)
     },
     onToggleMouseMove(e) {
@@ -476,11 +494,13 @@ export default {
     },
     expandSideByHover() {
       if (this.sideAnimating || !this.sideCollapsed) return
+      this._hoverExpandedAt = Date.now()
       this.setSideCollapsed(false)
     },
     /** 点右侧内容区（个人首页等）时收起左侧菜单 */
     onRightContentPointerDown() {
       if (!this.authenticated || this.sideCollapsed || this.sideAnimating) return
+      this._hoverExpandedAt = 0
       this.setSideCollapsed(true)
     },
     /** iframe 内点击不会冒泡，靠窗口失焦判断 */
@@ -489,6 +509,7 @@ export default {
         if (!this.authenticated || this.sideCollapsed || this.sideAnimating) return
         const el = document.activeElement
         if (el && el.tagName === 'IFRAME' && el.classList.contains('main-embed')) {
+          this._hoverExpandedAt = 0
           this.setSideCollapsed(true)
         }
       }, 0)
@@ -508,6 +529,7 @@ export default {
       }, ms)
     },
     onSideTransitionEnd(e) {
+      if (e?.target !== e?.currentTarget) return
       if (e?.propertyName && e.propertyName !== 'width' && e.propertyName !== 'flex-basis') return
       this.finishSideAnim()
     },
@@ -550,6 +572,7 @@ export default {
       this.applyFileVaultBadge()
       this.sideMenuKey += 1
       await Promise.all([this.loadProfile(), this.loadVisiblePages()])
+      this.restoreLastPage()
     },
     onLogout() {
       this.authUsername = ''
@@ -617,19 +640,81 @@ export default {
         return `${path}${hasQuery ? '&' : '?'}embed=1`
       }
     },
-    openItem(gi, ii) {
+    openItem(gi, ii, opts = {}) {
       const item = this.moduleGroups[gi]?.items?.[ii]
       if (!item) return
       this.activeGroupIndex = gi
       this.activeItemIndex = ii
       this.embedSrc = this.buildEmbedPath(item.path)
-      this.setSideCollapsed(true)
+      this.persistLastPage(item.path)
+      if (!opts.keepSide) this.setSideCollapsed(true)
     },
     goHome() {
       this.embedSrc = ''
       this.activeGroupIndex = -1
       this.activeItemIndex = -1
+      this.persistLastPage('')
       this.loadProfile()
+    },
+    persistLastPage(path) {
+      const next = String(path || '').trim()
+      try {
+        if (next) sessionStorage.setItem(LAST_PAGE_KEY, next)
+        else sessionStorage.removeItem(LAST_PAGE_KEY)
+      } catch (_) {
+        /* ignore */
+      }
+      try {
+        const url = new URL(window.location.href)
+        if (next) url.searchParams.set('page', next)
+        else url.searchParams.delete('page')
+        const qs = url.searchParams.toString()
+        window.history.replaceState(null, '', `${url.pathname}${qs ? `?${qs}` : ''}${url.hash}`)
+      } catch (_) {
+        /* ignore */
+      }
+    },
+    readLastPage() {
+      try {
+        const q = new URLSearchParams(window.location.search).get('page')
+        if (q) return String(q).trim()
+      } catch (_) {
+        /* ignore */
+      }
+      try {
+        return String(sessionStorage.getItem(LAST_PAGE_KEY) || '').trim()
+      } catch (_) {
+        return ''
+      }
+    },
+    findMenuItem(path) {
+      const want = String(path || '').trim()
+      if (!want) return null
+      const groups = this.filteredGroups || []
+      let fallback = null
+      for (const group of groups) {
+        for (const item of group.items || []) {
+          const p = String(item?.path || '')
+          if (p === want) {
+            return { gi: item._gi, ii: item._ii }
+          }
+          if (
+            !fallback &&
+            p &&
+            (want.startsWith(p) || p.startsWith(want.split('?')[0]))
+          ) {
+            fallback = { gi: item._gi, ii: item._ii }
+          }
+        }
+      }
+      return fallback
+    },
+    restoreLastPage() {
+      const path = this.readLastPage()
+      if (!path) return
+      const found = this.findMenuItem(path)
+      if (!found) return
+      this.openItem(found.gi, found.ii, { keepSide: true })
     },
     openInNewTab(path) {
       window.open(path, '_blank')

@@ -16,22 +16,38 @@
 
       <template v-else>
         <header class="um-main-header">
-          <h2 class="um-main-title">{{ currentMeta.title }}</h2>
-          <p class="um-main-desc">{{ currentMeta.desc }}</p>
+          <h2 class="um-main-title">用户管理</h2>
+          <p class="um-main-desc">三个模块：账号 · 外发泰国权限 · 页面权限；用户一律列表明示</p>
         </header>
 
         <div v-if="forbidden" class="um-panel um-forbidden">
           <p>{{ forbiddenMsg }}</p>
         </div>
 
-        <div v-else class="um-panel">
-          <AccountsPanel v-if="activeTab === 'accounts' && canManageAccounts" />
-          <OutThRolesPanel v-else-if="activeTab === 'outTH' && canGrantOutTh" />
-          <PageAccessPanel v-else-if="activeTab === 'pageAccess' && canManagePageAccess" />
-          <div v-else class="um-forbidden inner">
-            <p>当前账号没有任何可管理的权限模块</p>
+        <template v-else>
+          <nav v-if="moduleTabs.length" class="um-modules" aria-label="管理模块">
+            <button
+              v-for="tab in moduleTabs"
+              :key="tab.key"
+              type="button"
+              class="um-module-btn"
+              :class="{ active: activeTab === tab.key }"
+              @click="switchTab(tab.key)"
+            >
+              <span class="um-module-title">{{ tab.title }}</span>
+              <span class="um-module-desc">{{ tab.desc }}</span>
+            </button>
+          </nav>
+
+          <div class="um-panel">
+            <AccountsPanel v-if="activeTab === 'accounts' && canManageAccounts" />
+            <OutThRolesPanel v-else-if="activeTab === 'outTH' && canGrantOutTh" />
+            <PageAccessPanel v-else-if="activeTab === 'pageAccess' && canManagePageAccess" />
+            <div v-else class="um-forbidden inner">
+              <p>当前账号没有任何可管理的权限模块</p>
+            </div>
           </div>
-        </div>
+        </template>
       </template>
     </div>
   </FileVaultAuthShell>
@@ -39,7 +55,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   FileVaultAuthShell,
   isManager
@@ -51,6 +67,7 @@ import {
 } from '@userManage'
 
 const route = useRoute()
+const router = useRouter()
 
 const authenticated = ref(false)
 const authUsername = ref('')
@@ -66,32 +83,27 @@ const permReady = ref(false)
 const TAB_META = {
   accounts: {
     title: '账号管理',
-    desc: '全局账号：新增、改名、改密、启禁用'
+    desc: '全部用户 · 新增改密启禁用'
   },
   outTH: {
     title: '外发泰国权限',
-    desc: 'OutTH 台账角色授权（超级管理员 / PMC / 物料管理员 / 查看）'
+    desc: '全部用户 · 台账角色'
   },
   pageAccess: {
     title: '权限管理',
-    desc: '左已授权 · 右未授权，调整后自动保存'
+    desc: '全部用户 · 角色与可见页面'
   }
 }
 
-const availableTabs = computed(() => {
+const moduleTabs = computed(() => {
   const tabs = []
-  if (canManageAccounts.value) tabs.push('accounts')
-  if (canGrantOutTh.value) tabs.push('outTH')
-  if (canManagePageAccess.value) tabs.push('pageAccess')
+  if (canManageAccounts.value) tabs.push({ key: 'accounts', ...TAB_META.accounts })
+  if (canGrantOutTh.value) tabs.push({ key: 'outTH', ...TAB_META.outTH })
+  if (canManagePageAccess.value) tabs.push({ key: 'pageAccess', ...TAB_META.pageAccess })
   return tabs
 })
 
-const currentMeta = computed(() => {
-  return TAB_META[activeTab.value] || {
-    title: '用户管理',
-    desc: '统一管理账号与各业务模块权限'
-  }
-})
+const availableTabs = computed(() => moduleTabs.value.map((t) => t.key))
 
 function readTabFromQuery() {
   const q = String(route.query.tab || '').trim()
@@ -110,6 +122,12 @@ function syncTab() {
   } else if (!tabs.includes(activeTab.value)) {
     activeTab.value = tabs[0]
   }
+}
+
+function switchTab(key) {
+  if (!availableTabs.value.includes(key) || key === activeTab.value) return
+  activeTab.value = key
+  router.replace({ query: { ...route.query, tab: key } })
 }
 
 async function refreshPermissions() {
@@ -195,6 +213,51 @@ onMounted(() => {
   color: var(--um-text-tertiary);
 }
 
+.um-modules {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.um-module-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--um-border);
+  background: var(--um-surface);
+  color: var(--um-text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+.um-module-btn:hover {
+  border-color: #d4c4a8;
+  background: #fffaf0;
+}
+
+.um-module-btn.active {
+  border-color: var(--um-primary);
+  background: var(--um-primary-soft);
+  box-shadow: inset 3px 0 0 var(--um-primary);
+}
+
+.um-module-title {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.um-module-desc {
+  font-size: 11px;
+  color: var(--um-text-tertiary);
+  line-height: 1.35;
+}
+
 .um-panel {
   flex: 1;
   min-height: 0;
@@ -252,5 +315,11 @@ onMounted(() => {
 .um-panel :deep(.el-select .el-input__wrapper.is-focus),
 .um-panel :deep(.el-input__wrapper.is-focus) {
   box-shadow: 0 0 0 1px var(--um-primary) inset;
+}
+
+@media (max-width: 900px) {
+  .um-modules {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

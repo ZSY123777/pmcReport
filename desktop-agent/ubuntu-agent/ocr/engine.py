@@ -3,11 +3,19 @@ from __future__ import annotations
 import base64
 import io
 import logging
+import sys
+from pathlib import Path
 from typing import Any
 
 from PIL import Image
 
 from config.settings import settings
+
+_DESKTOP_ROOT = Path(__file__).resolve().parents[2]
+if str(_DESKTOP_ROOT) not in sys.path:
+    sys.path.insert(0, str(_DESKTOP_ROOT))
+
+from common.text_match import find_best_text  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -70,23 +78,16 @@ def center_of(bbox: list[float]) -> tuple[int, int]:
     return int((bbox[0] + bbox[2]) / 2), int((bbox[1] + bbox[3]) / 2)
 
 
-def find_text(elements: list[dict[str, Any]], query: str, min_score: float = 0.4) -> dict[str, Any] | None:
-    q = (query or "").strip().lower()
-    if not q:
-        return None
-    best = None
-    best_score = -1.0
-    for el in elements:
-        text = str(el.get("text") or "")
-        hay = text.lower()
-        conf = float(el.get("confidence") or 1.0)
-        if q == hay:
-            score = 2.0 + conf
-        elif q in hay:
-            score = 1.0 + conf
-        else:
-            continue
-        if score > best_score and conf >= min_score:
-            best = el
-            best_score = score
-    return best
+def find_text(
+    elements: list[dict[str, Any]],
+    query: str,
+    min_score: float = 0.35,
+    min_similarity: float = 0.72,
+) -> dict[str, Any] | None:
+    """Exact / substring first, then fuzzy (OCR noise, spacing, aliases)."""
+    return find_best_text(
+        elements or [],
+        query,
+        min_confidence=min_score,
+        min_similarity=min_similarity,
+    )

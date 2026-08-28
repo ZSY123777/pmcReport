@@ -114,6 +114,13 @@ const allPages = {
     title: '用户管理',
     chunks: ['chunk-vendors', 'chunk-common', 'userManage']
   },
+  botNotify: {
+    entry: 'src/pages/botNotify/main.js',
+    template: 'public/index.html',
+    filename: 'botNotify/index.html',
+    title: '机器人推送',
+    chunks: ['chunk-vendors', 'chunk-common', 'botNotify']
+  },
   webFetch: {
     entry: 'src/pages/webFetch/main.js',
     template: 'public/index.html',
@@ -220,6 +227,7 @@ module.exports = defineConfig({
         { from: /^\/fileVault\/login/, to: '/fileVault/index.html' },
         { from: /^\/fileVault/, to: '/fileVault/index.html' },
         { from: /^\/userManage/, to: '/userManage/index.html' },
+        { from: /^\/botNotify/, to: '/botNotify/index.html' },
         { from: /^\/webFetch2/, to: '/webFetch2/index.html' },
         { from: /^\/webFetch/, to: '/webFetch/index.html' },
         { from: /^\/workOrderFetch/, to: '/workOrderFetch/index.html' },

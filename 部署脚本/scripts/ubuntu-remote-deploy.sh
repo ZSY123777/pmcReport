@@ -62,7 +62,7 @@ fi
 JAR_NAME="$(strip_cr "${BACKEND_JAR_NAME:-poi-service.jar}")"
 JAR_PATH="$DEPLOY_DIR/jar/$JAR_NAME"
 SPRING_PROFILE="$(strip_cr "${SPRING_PROFILE:-prod}")"
-JAVA_OPTS="$(strip_cr "${JAVA_OPTS:--Xms512m -Xmx2048m}")"
+JAVA_OPTS="$(strip_cr "${JAVA_OPTS:--Xms1g -Xmx8g}")"
 
 log "DEPLOY_DIR=$DEPLOY_DIR"
 log "AGENT_DIR=$AGENT_DIR"

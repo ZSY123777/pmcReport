@@ -19,8 +19,13 @@ class OutThSkillTest(unittest.TestCase):
         self.assertIn("download_and_stage", actions)
         export_step = next(s for s in plan.steps if s.action == "download_and_stage")
         self.assertEqual(export_step.text, "开始导出")
-        sidebar = next(s for s in plan.steps if s.action == "verify_screen" and "侧栏" in (s.description or ""))
-        self.assertIn("文件库登录", (sidebar.verify or {}).get("not_contains_any") or [])
+        menu = next(s for s in plan.steps if s.action == "navigate_menu" and s.text == "外发泰国")
+        self.assertEqual(menu.url, "http://10.162.122.141/outTH/")
+        sidebar = next(s for s in plan.steps if s.action == "verify_screen" and "登录遮罩" in (s.description or ""))
+        blocked = (sidebar.verify or {}).get("not_contains_any") or []
+        self.assertIn("请输入真实姓名与密码", blocked)
+        self.assertIn("已注册用户", blocked)
+        self.assertNotIn("管理中心登录", blocked)
 
     def test_match_instruction(self):
         plan = plan_out_th_export("打开外发泰国页面，扩展导出，开始导出")

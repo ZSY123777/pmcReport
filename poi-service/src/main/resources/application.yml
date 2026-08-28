@@ -35,18 +35,31 @@ icord-cookie:
   enabled: true
   read-timeout-ms: 180000
 
-# 飞书（与 push源码 feishu-config.yml 对齐：Webhook 发文字/图 + 自建应用发文件）
+# 飞书（原应用：Webhook/导出推文件；另增 pmc：单据变更提醒）
 feishu:
   webhook:
     enabled: ${FEISHU_WEBHOOK_ENABLED:false}
     url: ${FEISHU_WEBHOOK_URL:}
   app:
+    name: ${FEISHU_APP_NAME:导出推送机器人}
     id: ${FEISHU_APP_ID:cli_aaf05cc839b95d11}
     secret: ${FEISHU_APP_SECRET:5mDpBob2kbTX8IjImfCfHgB0zqas7HLx}
     chat-id: ${FEISHU_CHAT_ID:oc_359ce8d4f71deb6b4c41f7368c3cc3f3,oc_e96a6670d04bf954a67509ecdd32d368}
+  # 新增 PMC机器人（勿覆盖上面的原 app）
+  pmc:
+    name: ${FEISHU_PMC_APP_NAME:PMC机器人}
+    id: ${FEISHU_PMC_APP_ID:cli_aa884ea6127b1cc9}
+    secret: ${FEISHU_PMC_APP_SECRET:TOo978hKXOuj0qDrQfTUPd7oCzPVlc0J}
+    chat-id: ${FEISHU_PMC_CHAT_ID:oc_359ce8d4f71deb6b4c41f7368c3cc3f3,oc_dd319bf1fdbcd222456ace8c70e54bd8}
   screenshot:
     directory: ./data/feishu-screenshots
+  # Agent 导出成功后自动推飞书群（可用 FEISHU_AGENT_PUSH_ENABLED=false 临时关闭）
+  agent-push:
+    enabled: ${FEISHU_AGENT_PUSH_ENABLED:true}
   notify:
     budget:
       enabled: ${FEISHU_BUDGET_NOTIFY_ENABLED:false}
       cron: "0 0 9 * * MON-FRI"
+    # 外发泰国单据变更 → 走 PMC机器人
+    outth-form:
+      enabled: ${FEISHU_OUTTH_FORM_NOTIFY_ENABLED:true}

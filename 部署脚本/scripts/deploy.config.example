@@ -26,7 +26,8 @@ REMOTE_AGENT_DIR=/home/l/local/desktop-agent
 
 # ---------- 后端 JVM ----------
 SPRING_PROFILE=prod
-JAVA_OPTS=-Xms512m -Xmx2048m
+# 大表 XSSF 落盘峰值常需 6～8g
+JAVA_OPTS=-Xms1g -Xmx8g
 BACKEND_JAR_NAME=poi-service.jar
 
 # ---------- desktop-agent / iCoRD 凭证 ----------

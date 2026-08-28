@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     icord_username: str = "jinrong.lai"
     icord_password_credential_id: str = "IPORTAL_PASSWORD"
     icord_portal_url: str = "https://portal.innolight.com:50001/go/iCoRD"
+    # 外发泰国 / 管理中心超级管理员（Agent 固定用此账号登录）
+    filevault_username: str = "admin"
+    filevault_password_credential_id: str = "FILEVAULT_PASSWORD"
 
 
 settings = Settings()

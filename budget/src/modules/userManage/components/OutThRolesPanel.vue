@@ -1,52 +1,81 @@
 <template>
   <div class="out-th-roles-panel">
-    <div class="add-row">
-      <el-select
-        v-model="addName"
-        filterable
+    <div class="toolbar">
+      <el-input
+        v-model="keyword"
         clearable
-        placeholder="选择要授权的用户"
-        style="flex: 1; min-width: 160px"
-      >
-        <el-option
-          v-for="u in candidateUsers"
-          :key="u.username"
-          :label="u.username"
-          :value="u.username"
-        />
-      </el-select>
-      <el-select v-model="addRole" placeholder="选择角色" style="width: 150px">
-        <el-option
-          v-for="item in OUT_TH_ROLE_OPTIONS"
-          :key="item.value"
-          :label="item.label"
-          :value="item.value"
-        />
-      </el-select>
-      <el-button type="primary" :loading="saving" @click="addUser">授权/更新</el-button>
+        size="small"
+        placeholder="搜索用户名"
+        style="width: 200px"
+      />
       <el-button :loading="loading" @click="loadData">刷新</el-button>
+      <span class="toolbar-hint">
+        共 {{ displayRows.length }} 人 · 超管默认全权限，不在此改 · 其余用户可直接改角色
+      </span>
     </div>
     <p class="hint">
-      角色：超管 / PMC / 物料管理员 / 查看。admin 默认全有，不出现在选人列表。
+      角色：超管 / PMC / 物料管理员 / 查看。未授权用户也会列出，可直接在「角色」列选择后保存。
     </p>
     <el-table
-      v-loading="loading"
-      :data="displayRows"
+      v-loading="loading || saving"
+      :data="filteredRows"
       border
       size="small"
       height="100%"
-      empty-text="暂无角色授权"
+      empty-text="暂无用户"
       class="role-table"
     >
       <el-table-column prop="username" label="用户" min-width="120" />
-      <el-table-column prop="roleLabel" label="角色" width="120" />
-      <el-table-column prop="grantedBy" label="授权人" width="100" />
+      <el-table-column label="账号状态" width="88" align="center">
+        <template #default="{ row }">
+          <el-tag :type="row.enabled ? 'success' : 'info'" size="small">
+            {{ row.enabled ? '启用' : '禁用' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="角色" width="180">
+        <template #default="{ row }">
+          <span v-if="row.isManager" class="manager-text">超级管理员（默认全有）</span>
+          <el-select
+            v-else
+            :model-value="row.roleCode || ''"
+            placeholder="未授权"
+            clearable
+            size="small"
+            style="width: 150px"
+            :disabled="!row.enabled || saving"
+            @change="(val) => onRoleChange(row, val)"
+          >
+            <el-option
+              v-for="item in OUT_TH_ROLE_OPTIONS"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </template>
+      </el-table-column>
+      <el-table-column prop="grantedBy" label="授权人" width="100">
+        <template #default="{ row }">{{ row.isManager ? '—' : row.grantedBy || '—' }}</template>
+      </el-table-column>
       <el-table-column label="授权时间" min-width="160">
-        <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+        <template #default="{ row }">
+          {{ row.isManager ? '—' : formatTime(row.createdAt) }}
+        </template>
       </el-table-column>
       <el-table-column label="操作" width="90" align="center">
         <template #default="{ row }">
-          <el-button link type="danger" size="small" @click="removeUser(row.username)">取消</el-button>
+          <el-button
+            v-if="!row.isManager && row.roleCode"
+            link
+            type="danger"
+            size="small"
+            :disabled="saving"
+            @click="removeUser(row.username)"
+          >
+            取消
+          </el-button>
+          <span v-else class="muted">—</span>
         </template>
       </el-table-column>
     </el-table>
@@ -68,42 +97,51 @@ const loading = ref(false)
 const saving = ref(false)
 const rows = ref([])
 const allUsers = ref([])
-const addName = ref('')
-const addRole = ref('pmc')
+const keyword = ref('')
 
-const candidateUsers = computed(() =>
-  allUsers.value.filter((u) => {
-    const name = String(u.username || '')
-    if (!name || !u.enabled) return false
-    if (u.isManager) return false
-    return true
-  })
-)
+const grantByUser = computed(() => {
+  const map = new Map()
+  for (const row of rows.value) {
+    const name = String(row?.username || '').trim()
+    if (name) map.set(name.toLowerCase(), row)
+  }
+  return map
+})
 
+/** 全部用户明示（含超管、未授权、禁用） */
 const displayRows = computed(() => {
-  const managers = new Set(
-    allUsers.value
-      .filter((u) => u?.isManager)
-      .map((u) => String(u.username || '').trim().toLowerCase())
-      .filter(Boolean)
-  )
-  return rows.value
-    .filter((row) => {
-      const name = String(row?.username || '').trim()
-      if (!name) return false
-      if (managers.has(name.toLowerCase())) return false
-      if (name.toLowerCase() === 'admin') return false
-      return true
+  return allUsers.value
+    .filter((u) => u?.username)
+    .map((u) => {
+      const username = String(u.username)
+      const grant = grantByUser.value.get(username.toLowerCase())
+      const roleCode = grant?.roleCode || grant?.role_code || ''
+      return {
+        username,
+        enabled: u.enabled !== false,
+        isManager: !!u.isManager,
+        roleCode,
+        roleLabel:
+          grant?.roleLabel ||
+          OUT_TH_ROLE_OPTIONS.find((o) => o.value === roleCode)?.label ||
+          roleCode ||
+          '',
+        grantedBy: grant?.grantedBy || '',
+        createdAt: grant?.createdAt || ''
+      }
     })
-    .map((row) => ({
-      ...row,
-      roleLabel:
-        row.roleLabel ||
-        OUT_TH_ROLE_OPTIONS.find((o) => o.value === (row.roleCode || row.role_code))?.label ||
-        row.roleCode ||
-        row.role_code ||
-        '—'
-    }))
+    .sort((a, b) => {
+      if (a.isManager !== b.isManager) return a.isManager ? -1 : 1
+      if (!!a.roleCode !== !!b.roleCode) return a.roleCode ? -1 : 1
+      if (a.enabled !== b.enabled) return a.enabled ? -1 : 1
+      return a.username.localeCompare(b.username, 'zh')
+    })
+})
+
+const filteredRows = computed(() => {
+  const kw = String(keyword.value || '').trim().toLowerCase()
+  if (!kw) return displayRows.value
+  return displayRows.value.filter((r) => r.username.toLowerCase().includes(kw))
 })
 
 function formatTime(v) {
@@ -113,8 +151,6 @@ function formatTime(v) {
 
 async function loadData() {
   loading.value = true
-  addName.value = ''
-  addRole.value = 'pmc'
   try {
     const [adminsRes, usersRes] = await Promise.all([
       listOutThPageAdmins(),
@@ -129,18 +165,17 @@ async function loadData() {
   }
 }
 
-async function addUser() {
-  if (saving.value) return
-  const name = String(addName.value || '').trim()
-  const roleCode = String(addRole.value || '').trim()
-  if (!name) {
-    ElMessage.error('请选择要授权的用户')
-    return
-  }
+async function onRoleChange(row, val) {
+  if (!row || row.isManager || saving.value) return
+  const name = String(row.username || '').trim()
+  const roleCode = String(val || '').trim()
+  if (!name) return
+
   if (!roleCode) {
-    ElMessage.error('请选择角色')
+    await removeUser(name, { silentConfirm: false })
     return
   }
+
   saving.value = true
   try {
     await addOutThPageAdmin(name, roleCode)
@@ -149,27 +184,35 @@ async function addUser() {
     await loadData()
   } catch (e) {
     ElMessage.error(formatApiError(e, '授权失败'))
+    await loadData()
   } finally {
     saving.value = false
   }
 }
 
-async function removeUser(username) {
-  try {
-    await ElMessageBox.confirm(`确定取消「${username}」的外发泰国管理授权？`, '取消授权', {
-      type: 'error',
-      confirmButtonText: '确定',
-      cancelButtonText: '取消'
-    })
-  } catch {
-    return
+async function removeUser(username, { silentConfirm } = {}) {
+  if (!silentConfirm) {
+    try {
+      await ElMessageBox.confirm(`确定取消「${username}」的外发泰国管理授权？`, '取消授权', {
+        type: 'error',
+        confirmButtonText: '确定',
+        cancelButtonText: '取消'
+      })
+    } catch {
+      await loadData()
+      return
+    }
   }
+  saving.value = true
   try {
     await removeOutThPageAdmin(username)
     ElMessage.success('已取消授权')
     await loadData()
   } catch (e) {
     ElMessage.error(formatApiError(e, '取消失败'))
+    await loadData()
+  } finally {
+    saving.value = false
   }
 }
 
@@ -186,6 +229,20 @@ defineExpose({ loadData })
   flex-direction: column;
 }
 
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.toolbar-hint {
+  font-size: 12px;
+  color: #9a9286;
+}
+
 .hint {
   margin: 0 0 10px;
   font-size: 12px;
@@ -194,19 +251,20 @@ defineExpose({ loadData })
   flex-shrink: 0;
 }
 
-.add-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 8px;
-  align-items: center;
-  flex-shrink: 0;
-}
-
 .role-table {
   width: 100%;
   flex: 1;
   min-height: 0;
   background: #fffdf8;
+}
+
+.manager-text {
+  color: #a67c52;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.muted {
+  color: #c4bcb0;
 }
 </style>

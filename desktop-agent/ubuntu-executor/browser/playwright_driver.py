@@ -12,6 +12,17 @@ from app.launcher import is_running, start_app
 from security.credentials import get_secret
 from security.guard import assert_safe_path
 
+_DESKTOP_ROOT = Path(__file__).resolve().parents[2]
+if str(_DESKTOP_ROOT) not in sys.path:
+    sys.path.insert(0, str(_DESKTOP_ROOT))
+
+from common.text_match import (  # noqa: E402
+    best_candidate,
+    login_name_candidates,
+    rank_registered_names,
+    text_variants,
+)
+
 _playwright = None
 _browser = None
 _context = None
@@ -295,29 +306,9 @@ def _roots(page) -> Iterator[Any]:
             yield frame
 
 
-def _normalize_menu_text(text: str) -> str:
-    return (text or "").replace("（", "(").replace("）", ")").strip()
-
-
-def _child_text_variants(text: str) -> list[str]:
-    base = _normalize_menu_text(text)
-    variants = [base, text.strip()]
-    if "苏州" in base:
-        variants.append("工单信息(苏州)")
-        variants.append("工单信息（苏州）")
-    if "外发泰国" in base or base == "外发泰国":
-        variants.extend(["外发泰国-台账", "OutTH", "外发 TH"])
-    if base == "物料":
-        variants.extend(["数据与计划", "物料总需求"])
-    out: list[str] = []
-    for item in variants:
-        if item and item not in out:
-            out.append(item)
-    return out
-
-
 def _find_text_locator(root: Any, text: str, exact: bool = False):
-    for candidate in _child_text_variants(text) if not exact else [text]:
+    candidates = [text] if exact else text_variants(text)
+    for candidate in candidates:
         try:
             loc = root.get_by_text(candidate, exact=exact)
             if loc.count() > 0:
@@ -328,6 +319,43 @@ def _find_text_locator(root: Any, text: str, exact: bool = False):
             loc = root.locator(f"text={candidate}")
             if loc.count() > 0:
                 return loc.first, candidate
+        except Exception:
+            pass
+    if exact:
+        return None, None
+    try:
+        texts = root.evaluate(
+            """() => {
+              const out = [];
+              const seen = new Set();
+              const push = (el) => {
+                const r = el.getBoundingClientRect();
+                if (r.width < 2 || r.height < 2) return;
+                const t = (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || '').trim();
+                if (!t || t.length > 80) return;
+                const key = t.slice(0, 80);
+                if (seen.has(key)) return;
+                seen.add(key);
+                out.push(key);
+              };
+              document.querySelectorAll('a,button,li,span,div,label,[role=\"button\"],[role=\"menuitem\"],td,th').forEach(push);
+              return out.slice(0, 500);
+            }"""
+        )
+    except Exception:
+        texts = []
+    matched, _sim = best_candidate(text, list(texts or []), min_similarity=0.72)
+    if matched:
+        try:
+            loc = root.get_by_text(matched, exact=False)
+            if loc.count() > 0:
+                return loc.first, matched
+        except Exception:
+            pass
+        try:
+            loc = root.locator(f"text={matched}")
+            if loc.count() > 0:
+                return loc.first, matched
         except Exception:
             pass
     return None, None
@@ -707,10 +735,21 @@ def _dismiss_chrome_password_ui(page, logs: list[str] | None = None) -> None:
 
 
 def _blocking_login_ui(page) -> bool:
-    """文件库/OutTH 会在业务页上盖登录遮罩；遮罩在时绝不能当成已登录。"""
-    if _visible_password_count(page) > 0:
-        return True
-    for marker in ("文件库登录", "请输入真实姓名与密码", "正在恢复登录"):
+    """仅管理中心/文件库遮罩才算挡业务；不要仅凭 password 输入框误判 iPortal 首页。"""
+    for selector in (".auth-panel", ".auth-mask", ".fv-auth-shell .auth-panel-main"):
+        try:
+            loc = page.locator(selector).first
+            if loc.count() > 0 and loc.is_visible(timeout=400):
+                return True
+        except Exception:
+            continue
+    for marker in (
+        "管理中心登录",
+        "文件库登录",
+        "请输入真实姓名与密码",
+        "正在恢复登录",
+        "已注册用户",
+    ):
         if _is_visible_text(page, marker):
             return True
     return False
@@ -722,11 +761,208 @@ def _wait_session_restore(page, logs: list[str], timeout: float = 15.0) -> None:
     while time.time() < deadline:
         if not _is_visible_text(page, "正在恢复登录"):
             if saw:
-                logs.append("文件库会话恢复结束")
+                logs.append("会话恢复结束")
             return
         saw = True
         time.sleep(0.4)
     logs.append("等待「正在恢复登录」超时，继续检测登录表单")
+
+
+def _side_filter_loc(page):
+    filter_selectors = [
+        ".auth-panel-side input",
+        "aside.auth-panel-side input",
+        "input[placeholder*='模糊搜索']",
+        "input[placeholder*='快速搜索']",
+        "input[placeholder*='拼音']",
+        "input[placeholder*='首字母']",
+    ]
+    loc, _ = _first_visible(page, filter_selectors)
+    return loc
+
+
+def _set_side_filter(page, keyword: str, logs: list[str] | None = None) -> bool:
+    loc = _side_filter_loc(page)
+    if loc is None:
+        return False
+    try:
+        loc.click(timeout=2000)
+        loc.fill(keyword or "", timeout=3000)
+        time.sleep(0.2)
+        if logs is not None:
+            logs.append(f"侧栏搜索关键字：「{keyword or '(清空)'}」")
+        return True
+    except Exception:
+        return False
+
+
+def _collect_side_usernames(page) -> list[str]:
+    try:
+        names = page.evaluate(
+            """() => {
+              const nodes = document.querySelectorAll('button.side-item, .auth-panel-side .side-item, .side-list .side-item');
+              const out = [];
+              const seen = new Set();
+              for (const n of nodes) {
+                const t = (n.textContent || '').trim();
+                if (!t || seen.has(t)) continue;
+                seen.add(t);
+                out.push(t);
+              }
+              return out;
+            }"""
+        )
+        return [str(x) for x in (names or []) if str(x).strip()]
+    except Exception:
+        return []
+
+
+def _click_side_username(page, name: str) -> bool:
+    if not name:
+        return False
+    item_selectors = [
+        f"button.side-item:text-is('{name}')",
+        f".auth-panel-side button.side-item:text-is('{name}')",
+        f"button.side-item >> text={name}",
+        f".side-item:text-is('{name}')",
+    ]
+    for selector in item_selectors:
+        try:
+            loc = page.locator(selector).first
+            if loc.count() > 0 and loc.is_visible(timeout=1000):
+                loc.click(timeout=5000)
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _read_username_field(user_loc) -> str:
+    try:
+        return (user_loc.input_value(timeout=1500) or "").strip()
+    except Exception:
+        return ""
+
+
+def _username_field_matches(user_loc, expected_names: list[str]) -> bool:
+    got = _read_username_field(user_loc)
+    if not got:
+        return False
+    for name in expected_names:
+        if not name:
+            continue
+        if got == name:
+            return True
+        hit, sim = best_candidate(got, [name], min_similarity=0.85)
+        if hit and sim >= 0.85:
+            return True
+    return False
+
+
+def _fill_login_field_simple(loc, value: str, label: str, logs: list[str]) -> None:
+    text = (value or "").strip()
+    if not text:
+        raise ValueError(f"{label} 为空，无法登录")
+    loc.click(timeout=5000)
+    try:
+        loc.fill("", timeout=3000)
+    except Exception:
+        pass
+    loc.fill(text, timeout=10000)
+    time.sleep(0.15)
+    got = _read_username_field(loc) if label != "密码" else text
+    if label != "密码":
+        if got != text:
+            loc.click(timeout=3000)
+            page = loc.page
+            page.keyboard.press("Control+A")
+            page.keyboard.press("Backspace")
+            page.keyboard.type(text, delay=25)
+            time.sleep(0.15)
+            got = _read_username_field(loc)
+        if got != text:
+            raise RuntimeError(f"{label} 填写失败：期望「{text}」，实际「{got or '(空)'}」")
+    logs.append(f"已填写{label}：{text if label != '密码' else '******'}")
+
+
+def _fill_username_with_decisions(page, user_loc, candidates: list[str], logs: list[str]) -> str:
+    logs.append(f"登录姓名候选决策链：{' → '.join(candidates)}")
+    _set_side_filter(page, "", logs)
+    time.sleep(0.15)
+    all_names = _collect_side_usernames(page)
+    if all_names:
+        logs.append(f"已注册用户可见 {len(all_names)} 人")
+
+    for cand in candidates:
+        logs.append(f"—— 决策目标姓名「{cand}」——")
+        ranked = rank_registered_names(cand, all_names, min_similarity=0.62) if all_names else []
+        if ranked:
+            preview = ", ".join(f"{n}({s:.2f})" for n, s in ranked[:3])
+            logs.append(f"列表模糊排序 Top：{preview}")
+        click_targets = []
+        for n, _s in ranked:
+            if n not in click_targets:
+                click_targets.append(n)
+        if cand not in click_targets:
+            click_targets.insert(0, cand)
+
+        for target in click_targets[:4]:
+            logs.append(f"策略A 精确点选「{target}」")
+            _set_side_filter(page, "", None)
+            if _click_side_username(page, target):
+                time.sleep(0.15)
+                if _username_field_matches(user_loc, [target, cand]):
+                    logs.append(f"策略A 成功：点选「{target}」")
+                    return _read_username_field(user_loc) or target
+                logs.append("策略A 点选后姓名框未同步，回退")
+            else:
+                logs.append("策略A 未找到该按钮，回退")
+
+        filter_keys = [cand]
+        if len(cand) >= 2:
+            filter_keys.extend([cand[-2:], cand[:2]])
+        for key in filter_keys:
+            logs.append(f"策略B 侧栏搜索「{key}」后再点选")
+            _set_side_filter(page, key, logs)
+            time.sleep(0.2)
+            filtered = _collect_side_usernames(page)
+            ranked_f = rank_registered_names(cand, filtered, min_similarity=0.55) if filtered else []
+            targets = [n for n, _ in ranked_f] or filtered[:3] or [cand]
+            for target in targets[:4]:
+                if _click_side_username(page, target):
+                    time.sleep(0.15)
+                    if _username_field_matches(user_loc, [target, cand]):
+                        logs.append(f"策略B 成功：搜索「{key}」点选「{target}」")
+                        return _read_username_field(user_loc) or target
+                    logs.append(f"策略B 点选「{target}」后未同步，回退")
+            logs.append(f"策略B 关键字「{key}」失败，回退")
+
+        logs.append("策略C 全量列表模糊重扫")
+        _set_side_filter(page, "", logs)
+        time.sleep(0.15)
+        all_names = _collect_side_usernames(page) or all_names
+        ranked = rank_registered_names(cand, all_names, min_similarity=0.58)
+        for target, sim in ranked[:5]:
+            logs.append(f"策略C 尝试「{target}」(sim={sim:.2f})")
+            if _click_side_username(page, target):
+                time.sleep(0.15)
+                if _username_field_matches(user_loc, [target, cand]):
+                    logs.append(f"策略C 成功：模糊点选「{target}」")
+                    return _read_username_field(user_loc) or target
+        logs.append("策略C 失败，回退到手填")
+
+        fill_name = ranked[0][0] if ranked else cand
+        logs.append(f"策略D 左侧手填「{fill_name}」")
+        try:
+            _fill_login_field_simple(user_loc, fill_name, "姓名/账号", logs)
+            if _username_field_matches(user_loc, [fill_name, cand]):
+                logs.append(f"策略D 成功：手填「{fill_name}」")
+                return fill_name
+        except Exception as exc:
+            logs.append(f"策略D 失败：{exc}")
+            continue
+
+    raise LookupError(f"所有姓名策略均失败，候选={candidates}")
 
 
 def page_state() -> dict[str, Any]:
@@ -785,14 +1021,17 @@ def _first_visible(page, selectors: list[str]):
 def login_if_needed(username: str, password_credential_id: str) -> dict[str, Any]:
     page = _require_page()
     logs: list[str] = []
+    candidates = login_name_candidates(username)
     _wait_session_restore(page, logs)
     state = page_state()
     if state.get("loggedIn") and not state.get("loginRequired"):
         logs.append("检测到已登录（无登录遮罩），跳过登录")
         return {"success": True, "skipped": True, "reason": "already logged in", "logs": logs, **state}
 
-    logs.append("检测到登录页/登录遮罩，准备登录")
+    logs.append("检测到登录页/登录遮罩，准备多策略登录")
     user_selectors = [
+            ".auth-panel-main input[placeholder*='姓名']",
+            ".auth-panel input[placeholder*='姓名']",
             "input[placeholder*='姓名']",
             "input[placeholder='姓名']",
             "input[name='username']",
@@ -801,15 +1040,22 @@ def login_if_needed(username: str, password_credential_id: str) -> dict[str, Any
             "input[id*='user' i]",
             "input[placeholder*='账号']",
             "input[placeholder*='用户']",
+            ".auth-panel-main input[type='text']",
             "input[type='text']",
             "input[type='email']",
+    ]
+    pass_selectors = [
+            ".auth-panel-main input[type='password']",
+            ".auth-panel input[type='password']",
+            "input[placeholder*='请输入密码']",
+            "input[type='password']",
     ]
     user_loc = pass_loc = None
     user_sel = pass_sel = None
     form_deadline = time.time() + 8.0
     while time.time() < form_deadline:
         user_loc, user_sel = _first_visible(page, user_selectors)
-        pass_loc, pass_sel = _first_visible(page, ["input[type='password']"])
+        pass_loc, pass_sel = _first_visible(page, pass_selectors)
         if user_loc is not None and pass_loc is not None:
             break
         refreshed = page_state()
@@ -820,19 +1066,30 @@ def login_if_needed(username: str, password_credential_id: str) -> dict[str, Any
     if user_loc is None or pass_loc is None:
         raise LookupError("login form not found")
 
-    logs.append(f"模拟键盘输入账号：{username}")
-    user_loc.fill(username, timeout=10000)
-    logs.append(f"模拟键盘输入密码：******（凭证 {password_credential_id}）")
-    pass_loc.fill(get_secret(password_credential_id), timeout=10000)
+    password = get_secret(password_credential_id)
+    fixed_user = (username or "").strip() or "admin"
+    if fixed_user.lower() in {"admin", "administrator"}:
+        fixed_user = "admin"
+    logs.append(f"文件库/管理中心登录：固定手填「{fixed_user}」，禁止点选右侧列表")
+    try:
+        _set_side_filter(page, "", None)
+    except Exception:
+        pass
+    _fill_login_field_simple(user_loc, fixed_user, "姓名/账号", logs)
+    got = _read_username_field(user_loc)
+    if got != fixed_user:
+        logs.append(f"姓名框变成「{got}」，强制改回「{fixed_user}」")
+        _fill_login_field_simple(user_loc, fixed_user, "姓名/账号", logs)
+    _fill_login_field_simple(pass_loc, password, "密码", logs)
 
     submit_loc, submit_sel = _first_visible(
         page,
         [
+            ".auth-panel-main button.auth-btn",
+            ".auth-panel-main button:has-text('登录')",
+            "button.auth-btn",
             "button[type='submit']",
             "input[type='submit']",
-            "button:has-text('登录')",
-            "button:has-text('Login')",
-            "text=登录",
         ],
     )
     if submit_loc is not None:
@@ -846,21 +1103,24 @@ def login_if_needed(username: str, password_credential_id: str) -> dict[str, Any
         page.wait_for_load_state("networkidle", timeout=12000)
     except Exception:
         pass
-    time.sleep(1.5)
+    time.sleep(1.0)
     _dismiss_chrome_password_ui(page, logs)
-    wait_until = time.time() + 12.0
-    while time.time() < wait_until and _blocking_login_ui(page):
-        time.sleep(0.4)
+    if _blocking_login_ui(page):
+        again = _read_username_field(user_loc)
+        if again != fixed_user:
+            _fill_login_field_simple(user_loc, fixed_user, "姓名/账号", logs)
+            _fill_login_field_simple(pass_loc, password, "密码", logs)
+            if submit_loc is not None:
+                submit_loc.click(timeout=10000)
+            time.sleep(1.0)
     after = page_state()
     if after.get("loginRequired"):
-        _dismiss_chrome_password_ui(page, logs)
-        after = page_state()
-    if after.get("loginRequired"):
-        raise RuntimeError("login still required after submit")
-    logs.append(f"登录成功，当前页面：{after.get('title') or after.get('url') or '首页'}")
+        raise RuntimeError(f"固定账号登录失败 user={fixed_user}")
+    logs.append(f"登录成功（固定账号「{fixed_user}」）")
     return {
         "success": True,
         "skipped": False,
+        "username": fixed_user,
         "usernameSelector": user_sel,
         "passwordSelector": pass_sel,
         "submitSelector": submit_sel,

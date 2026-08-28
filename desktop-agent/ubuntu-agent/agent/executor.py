@@ -130,9 +130,53 @@ class ActionExecutor:
         if action == "login_if_needed":
             return self.client.browser_login_if_needed(step.text or "", step.credential_id or "IPORTAL_PASSWORD", action_id=action_id)
         if action == "click_text":
-            return self.client.browser_click_text(step.text or (step.target.value if step.target else ""), action_id=action_id)
+            needle = step.text or (step.target.value if step.target else "") or ""
+            try:
+                return self.client.browser_click_text(needle, action_id=action_id)
+            except Exception as browser_exc:
+                # DOM 精确/变体失败时：观察 + 模糊 OCR/DOM 文本定位，再坐标点击
+                self.observe()
+                located = self.locator.locate(
+                    Target(type="text", value=needle),
+                    self.last_ocr,
+                    self.last_screenshot["image"] if self.last_screenshot else None,
+                )
+                center = located.get("center")
+                if not center:
+                    raise browser_exc
+                clicked = self.client.click(int(center[0]), int(center[1]), action_id=action_id)
+                return {
+                    **clicked,
+                    "fallback": "ocr_fuzzy",
+                    "matchedText": located.get("text"),
+                    "matchSimilarity": located.get("matchSimilarity"),
+                    "browserError": str(browser_exc),
+                }
         if action == "navigate_menu":
-            return self.client.browser_navigate_menu(step.name or "", step.text or "", action_id=action_id)
+            parent = step.name or ""
+            child = step.text or ""
+            fallback_url = (step.url or "").strip()
+            try:
+                result = self.client.browser_navigate_menu(parent, child, action_id=action_id)
+                return {**result, "path": "menu"}
+            except Exception as menu_exc:
+                if not fallback_url:
+                    raise
+                # B 方案：iCoRD 找不到菜单项时，直接打开业务 URL
+                opened = self.client.open_url(fallback_url, action_id=f"{action_id}-fallback-url")
+                return {
+                    **opened,
+                    "success": True,
+                    "path": "direct_url",
+                    "fallback": "direct_url",
+                    "fallbackUrl": fallback_url,
+                    "menuError": str(menu_exc),
+                    "logs": list(opened.get("logs") or [])
+                    + [
+                        f"A 方案菜单「{parent}→{child}」失败：{menu_exc}",
+                        f"已启用 B 方案：直接打开 {fallback_url}",
+                    ],
+                }
         if action == "prepare_icord_home":
             return self.client.browser_prepare_icord_home(action_id=action_id)
         if action == "switch_tab":

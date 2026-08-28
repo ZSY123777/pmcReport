@@ -38,9 +38,19 @@ class Verifier:
                 return False, f"missing any of: {needles}"
             notes.append(f"found {found}")
         if "not_contains_any" in spec:
+            # 禁止项只用「原文包含」判断，避免模糊匹配把「管理中心」误判成「管理中心登录」
+            blob_lower = text_blob.lower()
             for needle in spec["not_contains_any"]:
-                if find_text(ocr_elements or [], str(needle)) or str(needle) in text_blob:
+                n = str(needle or "").strip()
+                if not n:
+                    continue
+                if n.lower() in blob_lower:
                     return False, f"unexpected text: {needle}"
+                # 精确 OCR 命中（完全相等或子串），不用 fuzzy find_text
+                for el in ocr_elements or []:
+                    hay = str(el.get("text") or "")
+                    if n == hay or n in hay:
+                        return False, f"unexpected text: {needle}"
         if spec.get("file_exists"):
             if result.get("exists") or result.get("file") or result.get("path") or result.get("filePath"):
                 notes.append("file exists")

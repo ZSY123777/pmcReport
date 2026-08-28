@@ -17,6 +17,7 @@ import com.poi.mapper.OutThFormStatusLogMapper;
 import com.poi.mapper.OutThFormTodoMapper;
 import com.poi.outth.OutThFormFields;
 import com.poi.outth.OutThUnifiedFields;
+import com.poi.feishu.OutThFormChangeNotifyService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,6 +58,8 @@ public class OutThFormOperations {
     private OutThFormOpLogMapper outThFormOpLogMapper;
     @Autowired
     private OutThDetailMapper outThDetailMapper;
+    @Autowired(required = false)
+    private OutThFormChangeNotifyService outThFormChangeNotifyService;
 
     public Map<String, Object> listForms(String startMonth, String endMonth, String scope, String username, Set<String> customsModels) {
         String[] normalized = normalizeRange(startMonth, endMonth);
@@ -165,6 +168,7 @@ public class OutThFormOperations {
         saveLines(form.getId(), lineRows, customsModels, true);
         writeOpLog(form.getId(), form.getFormNo(), "create",
                 "从物料列表勾选创建，挂接 " + details.size() + " 行", actor);
+        notifyCreatedSafe(form.getFormNo(), details.size(), actor);
         return getForm(form.getId(), customsModels);
     }
 
@@ -327,6 +331,7 @@ public class OutThFormOperations {
                             ? ("删除单据，并删除关联物料 " + touched + " 行")
                             : ("删除单据，解绑物料 " + touched + " 行（恢复为无表单）"),
                     actor);
+            notifyDeletedSafe(List.of(formNo), actor);
         }
         return ok;
     }
@@ -473,6 +478,7 @@ public class OutThFormOperations {
         outThFormStatusLogMapper.insert(logRow);
         writeOpLog(formId, form.getFormNo(), "status", from + " → " + next, actor);
         clearFormTodoAfterStatusChange(formId, form.getFormNo(), actor);
+        notifyStatusSafe(form.getFormNo(), from, next, why, actor);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", logRow.getId());
         out.put("formId", formId);
@@ -585,6 +591,13 @@ public class OutThFormOperations {
                 writeOpLog(tid, t.getFormNo(), "split", "由 " + s(source.getFormNo()) + " 拆出", actor);
             }
         }
+        List<String> newNos = targetIds.stream()
+                .map(outThFormMapper::selectById)
+                .filter(t -> t != null)
+                .map(t -> s(t.getFormNo()))
+                .filter(n -> !n.isEmpty())
+                .collect(Collectors.toList());
+        notifySplitSafe(s(source.getFormNo()), newNos, reason, actor);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("sourceFormId", remain.isEmpty() ? null : formId);
         out.put("sourceDeleted", remain.isEmpty());
@@ -657,6 +670,8 @@ public class OutThFormOperations {
                         ? ("合单生成新单号（原号作废），来源 " + ids.size() + " 张")
                         : ("合单：" + mergedFrom + " → " + target.getFormNo() + "（原号作废）"),
                 actor);
+        List<String> sourceNos = forms.stream().map(f -> s(f.getFormNo())).filter(n -> !n.isEmpty()).collect(Collectors.toList());
+        notifyMergeSafe(sourceNos, s(target.getFormNo()), reason, actor);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("sourceFormIds", new ArrayList<>(ids));
         out.put("targetFormId", target.getId());
@@ -1434,6 +1449,51 @@ public class OutThFormOperations {
             outThFormOpLogMapper.insert(log);
         } catch (Exception ignore) {
             /* 日志表未建时不阻断主流程 */
+        }
+    }
+
+    private void notifyStatusSafe(String formNo, String from, String to, String reason, String username) {
+        if (outThFormChangeNotifyService == null) return;
+        try {
+            outThFormChangeNotifyService.notifyStatusChange(formNo, from, to, reason, username);
+        } catch (Exception ignore) {
+            /* 飞书失败不阻断 */
+        }
+    }
+
+    private void notifyCreatedSafe(String formNo, int lineCount, String username) {
+        if (outThFormChangeNotifyService == null) return;
+        try {
+            outThFormChangeNotifyService.notifyCreated(formNo, lineCount, username);
+        } catch (Exception ignore) {
+            /* 飞书失败不阻断 */
+        }
+    }
+
+    private void notifySplitSafe(String sourceNo, List<String> targetNos, String reason, String username) {
+        if (outThFormChangeNotifyService == null) return;
+        try {
+            outThFormChangeNotifyService.notifySplit(sourceNo, targetNos, reason, username);
+        } catch (Exception ignore) {
+            /* 飞书失败不阻断 */
+        }
+    }
+
+    private void notifyMergeSafe(List<String> sourceNos, String targetNo, String reason, String username) {
+        if (outThFormChangeNotifyService == null) return;
+        try {
+            outThFormChangeNotifyService.notifyMerge(sourceNos, targetNo, reason, username);
+        } catch (Exception ignore) {
+            /* 飞书失败不阻断 */
+        }
+    }
+
+    private void notifyDeletedSafe(List<String> formNos, String username) {
+        if (outThFormChangeNotifyService == null) return;
+        try {
+            outThFormChangeNotifyService.notifyDeleted(formNos, username);
+        } catch (Exception ignore) {
+            /* 飞书失败不阻断 */
         }
     }
 

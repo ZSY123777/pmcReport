@@ -8,8 +8,6 @@
     :close-on-click-modal="false"
     @update:model-value="emit('update:modelValue', $event)"
     @open="onOpen">
-    <p class="exp-hint">按月份筛选表单与物料相关工作表；可勾选要导出的工作表，生成一个 xlsx。物料表含仓位（SAP 库存地点）；「仓位」工作表为全量清单。</p>
-
     <div class="exp-block">
       <div class="exp-block-title">月份范围</div>
       <div class="exp-month-row">
@@ -31,7 +29,6 @@
           :clearable="false"
           class="exp-month-picker" />
       </div>
-      <p class="exp-block-note">作用于：表单、已完结表单、物料列表、已完结物料列表。「暂时无法出口」「报关资料」「仓位」导出全量。</p>
     </div>
 
     <div class="exp-block">
@@ -41,8 +38,7 @@
         type="textarea"
         :rows="5"
         resize="none"
-        placeholder="每行一个单号；留空则导出全部&#10;例如：&#10;260721001&#10;260721001_1" />
-      <p class="exp-block-note">仅作用于：表单、已完结表单、物料列表、已完结物料列表。支持换行、逗号、分号分隔。</p>
+        placeholder="单号（可选）" />
     </div>
 
     <div class="exp-block">
@@ -59,7 +55,6 @@
           class="exp-sheet-item"
           :class="{ 'is-checked': draft.sheets.includes(opt.key) }">
           <el-checkbox :label="opt.key">{{ opt.label }}</el-checkbox>
-          <span class="exp-sheet-desc">{{ opt.desc }}</span>
         </label>
       </el-checkbox-group>
     </div>
@@ -145,12 +140,6 @@ function confirm() {
 </script>
 
 <style scoped>
-.exp-hint {
-  margin: 0 0 14px;
-  font-size: 13px;
-  color: #6b6458;
-  line-height: 1.5;
-}
 .exp-block {
   padding: 12px;
   background: #fffcf6;
@@ -171,12 +160,10 @@ function confirm() {
   font-size: 13px;
   font-weight: 650;
   color: #2c2820;
+  margin-bottom: 8px;
 }
-.exp-block-note {
-  margin: 8px 0 0;
-  font-size: 11px;
-  color: #9a9286;
-  line-height: 1.4;
+.exp-block-head .exp-block-title {
+  margin-bottom: 0;
 }
 .exp-month-row {
   display: flex;
@@ -213,8 +200,7 @@ function confirm() {
 }
 .exp-sheet-item {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
   padding: 8px 10px;
   border: 1px solid #eadfce;
   border-radius: 8px;
@@ -234,11 +220,5 @@ function confirm() {
   font-size: 13px;
   font-weight: 600;
   color: #2c2820;
-}
-.exp-sheet-desc {
-  padding-left: 22px;
-  font-size: 11px;
-  color: #9a9286;
-  line-height: 1.35;
 }
 </style>

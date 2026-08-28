@@ -5,7 +5,7 @@
     v-model:username="authUsername"
     v-model:is-manager="authIsManager"
     title="外发泰国-台账"
-    login-title="文件库登录"
+    login-title="管理中心登录"
     :show-audit="false"
     :show-page-admin-grant="false"
     :show-permission="false"
@@ -392,7 +392,9 @@
               clearable
               size="small"
               class="formno-filter-input"
-              placeholder="模糊匹配料号"
+              type="textarea"
+              :autosize="{ minRows: 1, maxRows: 4 }"
+              placeholder="模糊匹配；多料号可粘贴，每行一个或逗号分隔"
               @clear="modelKeyword = ''" />
           </div>
           <div
@@ -626,6 +628,9 @@
         </div>
       </div>
       <div v-show="activeTab === 'detail' || activeTab === 'detailClosed'" ref="detailTableContainerRef" class="table-container list-table-panel">
+        <p v-if="detailLedgerCopySelectionInfo" class="detail-ledger-copy-hint">
+          已选 {{ detailLedgerCopySelectionInfo.rows }} 行 × {{ detailLedgerCopySelectionInfo.cols }} 列，松开鼠标即复制到剪贴板
+        </p>
         <div ref="detailTableWrapRef" class="table-body-wrap">
         <el-table
           ref="detailTableRef"
@@ -693,7 +698,7 @@
             </template>
           </el-table-column>
           <el-table-column
-            v-for="col in DETAIL_COLUMNS"
+            v-for="(col, colIndex) in DETAIL_COLUMNS"
             :key="col.prop"
             :prop="col.prop"
             :width="getDetailListColumnWidth(col)"
@@ -752,29 +757,40 @@
                 </span>
               </div>
             </template>
-            <template #default="{ row }">
-              <div v-if="col.prop === 'status'" class="status-cell">
-                <span class="status-btn status-pill status-btn-flow" :class="`status-btn-${statusBtnModifier(row.status)}`">
-                  <span class="status-btn-label">{{ normalizeOutThStatus(row.status) }}</span>
-                </span>
-              </div>
-              <span v-else-if="col.prop === 'formNo'">{{ row.formNo || '—' }}</span>
-              <div v-else-if="col.prop === 'urgencyLevel'" class="urgency-cell">
-                <span
-                  class="urgency-btn urgency-pill"
-                  :class="`urgency-btn-${urgencyBtnModifier(row.urgencyLevel || '一般')}`">
-                  {{ normalizeUrgencyLevel(row.urgencyLevel) || '一般' }}
-                </span>
-              </div>
-              <span v-else-if="col.prop === 'warehouseLocation'">{{ formatWarehouseLocationDisplay(row) || '—' }}</span>
+            <template #default="{ row, $index }">
               <span
-                v-else-if="isOutThDateColumn(col.prop)"
-                class="out-th-date-cell"
-                :class="{ 'is-invalid': isInvalidOutThDate(row[col.prop]) }"
-                :title="outThDateTitle(row[col.prop])">
-                {{ displayOutThDate(row[col.prop]) }}
+                class="ledger-copy-cell"
+                :data-ledger-row="$index"
+                :data-ledger-col="colIndex"
+                :class="{ 'is-selected': isDetailLedgerCopyCellSelected($index, colIndex) }"
+                @mousedown.stop.prevent="onDetailLedgerCopyMouseDown($event, $index, colIndex)"
+                @mouseenter="onDetailLedgerCopyMouseEnter($index, colIndex)"
+                @click.stop
+                @dblclick.stop="openDetailDrawer(row, 'detail')">
+                <div v-if="col.prop === 'status'" class="status-cell">
+                  <span class="status-btn status-pill status-btn-flow" :class="`status-btn-${statusBtnModifier(row.status)}`">
+                    <span class="status-btn-label">{{ normalizeOutThStatus(row.status) }}</span>
+                  </span>
+                </div>
+                <template v-else-if="col.prop === 'formNo'">{{ row.formNo || '—' }}</template>
+                <template v-else-if="col.prop === 'model'">{{ row.model || '—' }}</template>
+                <div v-else-if="col.prop === 'urgencyLevel'" class="urgency-cell">
+                  <span
+                    class="urgency-btn urgency-pill"
+                    :class="`urgency-btn-${urgencyBtnModifier(row.urgencyLevel || '一般')}`">
+                    {{ normalizeUrgencyLevel(row.urgencyLevel) || '一般' }}
+                  </span>
+                </div>
+                <template v-else-if="col.prop === 'warehouseLocation'">{{ formatWarehouseLocationDisplay(row) || '—' }}</template>
+                <span
+                  v-else-if="isOutThDateColumn(col.prop)"
+                  class="out-th-date-cell"
+                  :class="{ 'is-invalid': isInvalidOutThDate(row[col.prop]) }"
+                  :title="outThDateTitle(row[col.prop])">
+                  {{ displayOutThDate(row[col.prop]) }}
+                </span>
+                <template v-else>{{ row[col.prop] }}</template>
               </span>
-              <span v-else class="out-th-text-cell">{{ row[col.prop] }}</span>
             </template>
           </el-table-column>
         </el-table>
@@ -1399,11 +1415,12 @@
       </div>
       <div class="config-list-toolbar">
         <el-input
-          v-model="blockedModelKeyword"
+          v-model="blockedModelKeywordInput"
           clearable
           size="small"
           placeholder="模糊查询料号 / 备注"
-          class="config-list-search" />
+          class="config-list-search"
+          @clear="flushBlockedModelKeyword" />
         <el-button
           v-if="canEditConfigLists"
           type="danger"
@@ -1417,7 +1434,7 @@
       </div>
       <el-table
         v-loading="blockedModelLoading"
-        :data="blockedModelFilteredRows"
+        :data="blockedModelPagedRows"
         border
         size="small"
         empty-text="暂无记录"
@@ -1466,6 +1483,14 @@
           </template>
         </el-table-column>
       </el-table>
+      <div class="config-list-pager">
+        <el-pagination
+          v-model:current-page="blockedModelPage.pageNum"
+          v-model:page-size="blockedModelPage.pageSize"
+          :page-sizes="CONFIG_LIST_PAGE_SIZES"
+          layout="total, sizes, prev, pager, next"
+          :total="blockedModelFilteredRows.length" />
+      </div>
       <template #footer>
         <el-button type="primary" @click="blockedModelVisible = false">关闭</el-button>
       </template>
@@ -1493,11 +1518,12 @@
       </div>
       <div class="config-list-toolbar">
         <el-input
-          v-model="customsModelKeyword"
+          v-model="customsModelKeywordInput"
           clearable
           size="small"
           placeholder="模糊查询料号 / 品名"
-          class="config-list-search" />
+          class="config-list-search"
+          @clear="flushCustomsModelKeyword" />
         <el-button
           v-if="canEditConfigLists"
           type="danger"
@@ -1511,7 +1537,7 @@
       </div>
       <el-table
         v-loading="customsModelLoading"
-        :data="customsModelFilteredRows"
+        :data="customsModelPagedRows"
         border
         size="small"
         empty-text="暂无记录"
@@ -1552,6 +1578,14 @@
           </template>
         </el-table-column>
       </el-table>
+      <div class="config-list-pager">
+        <el-pagination
+          v-model:current-page="customsModelPage.pageNum"
+          v-model:page-size="customsModelPage.pageSize"
+          :page-sizes="CONFIG_LIST_PAGE_SIZES"
+          layout="total, sizes, prev, pager, next"
+          :total="customsModelFilteredRows.length" />
+      </div>
       <template #footer>
         <el-button type="primary" @click="customsModelVisible = false">关闭</el-button>
       </template>
@@ -1570,11 +1604,12 @@
       <p class="page-admin-hint">维护研发调拨仓名称与 SAP 库存地点；工厂 + SAP 库存地点不可重复。列表按 SAP 库存地点排序。请下载模板后 Excel 导入。</p>
       <div class="warehouse-dialog-toolbar">
         <el-input
-          v-model="warehouseLocationKeyword"
+          v-model="warehouseLocationKeywordInput"
           clearable
           size="small"
           placeholder="模糊查询工厂 / 仓库名称 / SAP 库存地点"
-          class="config-list-search" />
+          class="config-list-search"
+          @clear="flushWarehouseLocationKeyword" />
         <el-button
           v-if="canEditConfigLists"
           size="small"
@@ -1594,12 +1629,12 @@
       </div>
       <el-table
         v-loading="warehouseLocationLoading"
-        :data="warehouseLocationFilteredRows"
+        :data="warehouseLocationPagedRows"
         border
         size="small"
         empty-text="暂无记录"
         class="warehouse-dialog-table"
-        height="calc(92vh - 220px)"
+        height="calc(92vh - 270px)"
         @selection-change="onWarehouseLocationSelectionChange">
         <el-table-column v-if="canEditConfigLists" type="selection" width="40" align="center" />
         <el-table-column prop="factoryCode" label="工厂" width="72" align="center">
@@ -1654,6 +1689,14 @@
           </template>
         </el-table-column>
       </el-table>
+      <div class="config-list-pager">
+        <el-pagination
+          v-model:current-page="warehouseLocationPage.pageNum"
+          v-model:page-size="warehouseLocationPage.pageSize"
+          :page-sizes="CONFIG_LIST_PAGE_SIZES"
+          layout="total, sizes, prev, pager, next"
+          :total="warehouseLocationFilteredRows.length" />
+      </div>
       <template #footer>
         <el-button type="primary" @click="warehouseLocationVisible = false">关闭</el-button>
       </template>
@@ -2997,8 +3040,10 @@ const blockedRemarkDraft = ref('')
 const blockedEditId = ref(null)
 const blockedEditModel = ref('')
 const blockedEditRemark = ref('')
+const blockedModelKeywordInput = ref('')
 const blockedModelKeyword = ref('')
 const blockedModelSelectedRows = ref([])
+const blockedModelPage = reactive({ pageNum: 1, pageSize: 50 })
 const blockedModelFilteredRows = computed(() => {
   const kw = String(blockedModelKeyword.value || '').trim().toLowerCase()
   if (!kw) return blockedModelRows.value
@@ -3007,6 +3052,10 @@ const blockedModelFilteredRows = computed(() => {
     const remark = String(row?.remark || '').toLowerCase()
     return model.includes(kw) || remark.includes(kw)
   })
+})
+const blockedModelPagedRows = computed(() => {
+  const start = (blockedModelPage.pageNum - 1) * blockedModelPage.pageSize
+  return blockedModelFilteredRows.value.slice(start, start + blockedModelPage.pageSize)
 })
 
 const customsModelVisible = ref(false)
@@ -3017,8 +3066,10 @@ const customsModelDraft = ref('')
 const customsEditId = ref(null)
 const customsEditModel = ref('')
 const customsEditProductName = ref('')
+const customsModelKeywordInput = ref('')
 const customsModelKeyword = ref('')
 const customsModelSelectedRows = ref([])
+const customsModelPage = reactive({ pageNum: 1, pageSize: 50 })
 const customsModelFilteredRows = computed(() => {
   const kw = String(customsModelKeyword.value || '').trim().toLowerCase()
   if (!kw) return customsModelRows.value
@@ -3028,16 +3079,24 @@ const customsModelFilteredRows = computed(() => {
     return model.includes(kw) || productName.includes(kw)
   })
 })
+const customsModelPagedRows = computed(() => {
+  const start = (customsModelPage.pageNum - 1) * customsModelPage.pageSize
+  return customsModelFilteredRows.value.slice(start, start + customsModelPage.pageSize)
+})
 /** 报关资料料号匹配集合（完整键 + 核心键），用于填写弹窗即时显示有/无 */
 const customsModelKeySet = ref(new Set())
 
 const WAREHOUSE_STATUS_OPTIONS = ['仓库启用', '仓库停用']
+const CONFIG_LIST_PAGE_SIZES = [20, 50, 100, 200]
+const CONFIG_LIST_SEARCH_DEBOUNCE_MS = 280
 const warehouseLocationVisible = ref(false)
 const warehouseLocationLoading = ref(false)
 const warehouseLocationSaving = ref(false)
 const warehouseLocationRows = ref([])
+const warehouseLocationKeywordInput = ref('')
 const warehouseLocationKeyword = ref('')
 const warehouseLocationSelectedRows = ref([])
+const warehouseLocationPage = reactive({ pageNum: 1, pageSize: 50 })
 const warehouseEditId = ref(null)
 const warehouseEditForm = reactive({
   factoryCode: '',
@@ -3045,22 +3104,10 @@ const warehouseEditForm = reactive({
   sapLocation: '',
   warehouseStatus: '仓库启用'
 })
-const warehouseLocationFilteredRows = computed(() => {
-  const kw = String(warehouseLocationKeyword.value || '').trim().toLowerCase()
+/** 仓位按 SAP 排序（仅随源数据变化，避免每次模糊查询重排） */
+const warehouseLocationSortedRows = computed(() => {
   const rows = Array.isArray(warehouseLocationRows.value) ? [...warehouseLocationRows.value] : []
-  const filtered = !kw
-    ? rows
-    : rows.filter(row => {
-      const hay = [
-        row.factoryCode,
-        row.warehouseName,
-        row.sapLocation,
-        row.warehouseStatus
-      ].map(v => String(v ?? '').toLowerCase()).join(' ')
-      return hay.includes(kw)
-    })
-  // 默认按 SAP 库存地点排序（工厂次之）
-  filtered.sort((a, b) => {
+  rows.sort((a, b) => {
     const sa = String(a?.sapLocation ?? '').trim()
     const sb = String(b?.sapLocation ?? '').trim()
     const c = sa.localeCompare(sb, 'zh-CN', { numeric: true, sensitivity: 'base' })
@@ -3069,8 +3116,71 @@ const warehouseLocationFilteredRows = computed(() => {
     const fb = String(b?.factoryCode ?? '').trim()
     return fa.localeCompare(fb, 'zh-CN', { numeric: true, sensitivity: 'base' })
   })
-  return filtered
+  return rows
 })
+const warehouseLocationFilteredRows = computed(() => {
+  const kw = String(warehouseLocationKeyword.value || '').trim().toLowerCase()
+  const rows = warehouseLocationSortedRows.value
+  if (!kw) return rows
+  return rows.filter(row => {
+    const hay = [
+      row.factoryCode,
+      row.warehouseName,
+      row.sapLocation,
+      row.warehouseStatus
+    ].map(v => String(v ?? '').toLowerCase()).join(' ')
+    return hay.includes(kw)
+  })
+})
+const warehouseLocationPagedRows = computed(() => {
+  const start = (warehouseLocationPage.pageNum - 1) * warehouseLocationPage.pageSize
+  return warehouseLocationFilteredRows.value.slice(start, start + warehouseLocationPage.pageSize)
+})
+
+function clampConfigListPage(page, total) {
+  const size = Math.max(1, Number(page.pageSize) || 50)
+  const maxPage = Math.max(1, Math.ceil(Math.max(0, total) / size) || 1)
+  if (page.pageNum > maxPage) page.pageNum = maxPage
+  if (page.pageNum < 1) page.pageNum = 1
+}
+
+function createConfigListKeywordBinder(inputRef, keywordRef, pageState) {
+  let timer = null
+  const flush = (val = inputRef.value) => {
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+    keywordRef.value = String(val ?? '')
+    pageState.pageNum = 1
+  }
+  watch(inputRef, (val) => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => {
+      timer = null
+      keywordRef.value = String(val ?? '')
+      pageState.pageNum = 1
+    }, CONFIG_LIST_SEARCH_DEBOUNCE_MS)
+  })
+  return flush
+}
+
+const flushBlockedModelKeyword = createConfigListKeywordBinder(
+  blockedModelKeywordInput, blockedModelKeyword, blockedModelPage
+)
+const flushCustomsModelKeyword = createConfigListKeywordBinder(
+  customsModelKeywordInput, customsModelKeyword, customsModelPage
+)
+const flushWarehouseLocationKeyword = createConfigListKeywordBinder(
+  warehouseLocationKeywordInput, warehouseLocationKeyword, warehouseLocationPage
+)
+
+watch(() => blockedModelFilteredRows.value.length, (total) => clampConfigListPage(blockedModelPage, total))
+watch(() => customsModelFilteredRows.value.length, (total) => clampConfigListPage(customsModelPage, total))
+watch(() => warehouseLocationFilteredRows.value.length, (total) => clampConfigListPage(warehouseLocationPage, total))
+watch(() => blockedModelPage.pageSize, () => { blockedModelPage.pageNum = 1 })
+watch(() => customsModelPage.pageSize, () => { customsModelPage.pageNum = 1 })
+watch(() => warehouseLocationPage.pageSize, () => { warehouseLocationPage.pageNum = 1 })
 const importDialogVisible = ref(false)
 const importDialogSaving = ref(false)
 const importDialogType = ref('')
@@ -3276,10 +3386,34 @@ function matchFormNoKeyword(row) {
   return String(row?.formNo ?? '').toLowerCase().includes(q)
 }
 
+/** 解析侧栏料号筛选：换行 / 逗号 / 分号 / Tab（支持从 Excel 批量粘贴） */
+function parseModelKeywordTokens(text) {
+  return Array.from(new Set(
+    String(text || '')
+      .split(/[\r\n,;；，\t]+/)
+      .map(s => s.trim())
+      .filter(Boolean)
+  ))
+}
+
 function matchModelKeyword(row) {
-  const q = String(modelKeyword.value || '').trim().toLowerCase()
-  if (!q) return true
-  return String(row?.model ?? '').toLowerCase().includes(q)
+  const raw = String(modelKeyword.value || '').trim()
+  if (!raw) return true
+  const tokens = parseModelKeywordTokens(raw)
+  if (!tokens.length) return true
+  const rowModel = String(row?.model ?? '')
+  const rowModelLc = rowModel.toLowerCase()
+  const rowCoreLc = coreCustomsModelKey(rowModel).toLowerCase()
+  if (tokens.length === 1) {
+    return rowModelLc.includes(tokens[0].toLowerCase())
+  }
+  return tokens.some(token => {
+    const q = token.toLowerCase()
+    if (rowModelLc.includes(q)) return true
+    const core = coreCustomsModelKey(token).toLowerCase()
+    if (!core) return false
+    return rowCoreLc === core || rowModelLc.includes(core)
+  })
 }
 
 function matchWarehouseFilterKeyword(row) {
@@ -3826,7 +3960,9 @@ function onLedgerRowClick(row, column, tab) {
   if (!row) return
   const type = column?.type
   if (type === 'selection' || type === 'index') return
-  const className = String(column?.className || column?.property || '')
+  const prop = String(column?.property || '')
+  if (DETAIL_COLUMNS.some(col => col.prop === prop)) return
+  const className = String(column?.className || prop || '')
   if (className.includes('col-row-actions') || column?.label === '操作') return
   openDetailDrawer(row, tab)
 }
@@ -6223,6 +6359,247 @@ function onDetailSelectionChange(rows) {
   selectedDetailRows.value = Array.isArray(rows) ? rows : []
 }
 
+/** 物料列表：全表拖选，松开鼠标自动复制（制表符分隔，可贴 Excel） */
+const detailLedgerCopyAnchor = ref(null)
+const detailLedgerCopyFocus = ref(null)
+const detailLedgerCopyDragging = ref(false)
+const detailLedgerLastDragClient = ref({ x: 0, y: 0 })
+let detailLedgerAutoScrollRafId = null
+const detailLedgerCopySelectionInfo = computed(() => {
+  const range = getDetailLedgerCopyRange()
+  if (!range) return null
+  return {
+    rows: range.r1 - range.r0 + 1,
+    cols: range.c1 - range.c0 + 1
+  }
+})
+
+function getDetailLedgerCopyRange() {
+  if (!detailLedgerCopyAnchor.value || !detailLedgerCopyFocus.value) return null
+  const a = detailLedgerCopyAnchor.value
+  const f = detailLedgerCopyFocus.value
+  return {
+    r0: Math.min(a.rowIndex, f.rowIndex),
+    r1: Math.max(a.rowIndex, f.rowIndex),
+    c0: Math.min(a.colIndex, f.colIndex),
+    c1: Math.max(a.colIndex, f.colIndex)
+  }
+}
+
+function isDetailLedgerCopyCellSelected(rowIndex, colIndex) {
+  const range = getDetailLedgerCopyRange()
+  if (!range) return false
+  return rowIndex >= range.r0
+    && rowIndex <= range.r1
+    && colIndex >= range.c0
+    && colIndex <= range.c1
+}
+
+function setDetailLedgerCopySelection(rowIndex, colIndex, { extend = false } = {}) {
+  const maxRow = Math.max(0, pagedDetailRows.value.length - 1)
+  const maxCol = Math.max(0, DETAIL_COLUMNS.length - 1)
+  const r = Math.max(0, Math.min(maxRow, rowIndex))
+  const c = Math.max(0, Math.min(maxCol, colIndex))
+  if (!extend) detailLedgerCopyAnchor.value = { rowIndex: r, colIndex: c }
+  detailLedgerCopyFocus.value = { rowIndex: r, colIndex: c }
+}
+
+function clearDetailLedgerCopySelection() {
+  detailLedgerCopyAnchor.value = null
+  detailLedgerCopyFocus.value = null
+  detailLedgerCopyDragging.value = false
+  stopDetailLedgerDragListeners()
+}
+
+function getDetailLedgerScrollWrap() {
+  const root = detailTableRef.value?.$el
+  if (!root) return null
+  return root.querySelector('.el-table__body-wrapper .el-scrollbar__wrap')
+    || root.querySelector('.el-table__body-wrapper')
+}
+
+function getDetailLedgerHeaderScrollWrap() {
+  const root = detailTableRef.value?.$el
+  if (!root) return null
+  return root.querySelector('.el-table__header-wrapper .el-scrollbar__wrap')
+    || root.querySelector('.el-table__header-wrapper')
+}
+
+function syncDetailLedgerHeaderScroll(scrollLeft) {
+  const header = getDetailLedgerHeaderScrollWrap()
+  if (header && header.scrollLeft !== scrollLeft) {
+    header.scrollLeft = scrollLeft
+  }
+}
+
+function updateDetailLedgerCopyFromPoint(clientX, clientY) {
+  const under = document.elementFromPoint(clientX, clientY)
+  const cell = under?.closest?.('[data-ledger-row]')
+  if (!cell || !detailTableWrapRef.value?.contains(cell)) return
+  const rowIndex = Number(cell.dataset.ledgerRow)
+  const colIndex = Number(cell.dataset.ledgerCol)
+  if (Number.isNaN(rowIndex) || Number.isNaN(colIndex)) return
+  setDetailLedgerCopySelection(rowIndex, colIndex, { extend: true })
+}
+
+function isNearDetailLedgerScrollEdge(clientX, clientY, rect, edgePx) {
+  const leftIn = clientX - rect.left
+  const rightIn = rect.right - clientX
+  const topIn = clientY - rect.top
+  const bottomIn = rect.bottom - clientY
+  return leftIn < edgePx || rightIn < edgePx || topIn < edgePx || bottomIn < edgePx
+}
+
+function applyDetailLedgerDragScrollAndHitTest(clientX, clientY) {
+  const wrap = getDetailLedgerScrollWrap()
+  if (!wrap || !detailLedgerCopyDragging.value) return
+  const rect = wrap.getBoundingClientRect()
+  const EDGE = 48
+  const MAX_STEP = 26
+  let dx = 0
+  let dy = 0
+  const leftIn = clientX - rect.left
+  const rightIn = rect.right - clientX
+  const topIn = clientY - rect.top
+  const bottomIn = rect.bottom - clientY
+  if (leftIn < EDGE) {
+    const t = Math.min(1, Math.max(0, (EDGE - leftIn) / EDGE))
+    dx = -Math.max(1, Math.round(t * MAX_STEP))
+  } else if (rightIn < EDGE) {
+    const t = Math.min(1, Math.max(0, (EDGE - rightIn) / EDGE))
+    dx = Math.max(1, Math.round(t * MAX_STEP))
+  }
+  if (topIn < EDGE) {
+    const t = Math.min(1, Math.max(0, (EDGE - topIn) / EDGE))
+    dy = -Math.max(1, Math.round(t * MAX_STEP))
+  } else if (bottomIn < EDGE) {
+    const t = Math.min(1, Math.max(0, (EDGE - bottomIn) / EDGE))
+    dy = Math.max(1, Math.round(t * MAX_STEP))
+  }
+  if (dx !== 0) {
+    wrap.scrollLeft += dx
+    syncDetailLedgerHeaderScroll(wrap.scrollLeft)
+  }
+  if (dy !== 0) wrap.scrollTop += dy
+  updateDetailLedgerCopyFromPoint(clientX, clientY)
+}
+
+function ensureDetailLedgerAutoScrollLoop() {
+  if (detailLedgerAutoScrollRafId != null) return
+  const wrap = getDetailLedgerScrollWrap()
+  if (!wrap || !detailLedgerCopyDragging.value) return
+  const EDGE = 48
+  const { x, y } = detailLedgerLastDragClient.value
+  const rect = wrap.getBoundingClientRect()
+  if (!isNearDetailLedgerScrollEdge(x, y, rect, EDGE)) return
+
+  const tick = () => {
+    detailLedgerAutoScrollRafId = null
+    if (!detailLedgerCopyDragging.value) return
+    const wrap2 = getDetailLedgerScrollWrap()
+    if (!wrap2) return
+    const { x: lx, y: ly } = detailLedgerLastDragClient.value
+    applyDetailLedgerDragScrollAndHitTest(lx, ly)
+    const r = wrap2.getBoundingClientRect()
+    if (detailLedgerCopyDragging.value && isNearDetailLedgerScrollEdge(lx, ly, r, EDGE)) {
+      detailLedgerAutoScrollRafId = requestAnimationFrame(tick)
+    }
+  }
+  detailLedgerAutoScrollRafId = requestAnimationFrame(tick)
+}
+
+function onDetailLedgerDragMouseMove(event) {
+  if (!detailLedgerCopyDragging.value) return
+  detailLedgerLastDragClient.value = { x: event.clientX, y: event.clientY }
+  applyDetailLedgerDragScrollAndHitTest(event.clientX, event.clientY)
+  ensureDetailLedgerAutoScrollLoop()
+}
+
+function stopDetailLedgerDragListeners() {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('mousemove', onDetailLedgerDragMouseMove)
+  }
+  if (detailLedgerAutoScrollRafId != null) {
+    cancelAnimationFrame(detailLedgerAutoScrollRafId)
+    detailLedgerAutoScrollRafId = null
+  }
+}
+
+function onDetailLedgerCopyMouseDown(event, rowIndex, colIndex) {
+  if (event.button !== 0) return
+  detailLedgerCopyDragging.value = true
+  setDetailLedgerCopySelection(rowIndex, colIndex, { extend: !!event.shiftKey })
+  detailLedgerLastDragClient.value = { x: event.clientX, y: event.clientY }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('mousemove', onDetailLedgerDragMouseMove, { passive: true })
+  }
+}
+
+function onDetailLedgerCopyMouseEnter(rowIndex, colIndex) {
+  if (!detailLedgerCopyDragging.value) return
+  setDetailLedgerCopySelection(rowIndex, colIndex, { extend: true })
+}
+
+function endDetailLedgerCopyDrag() {
+  if (!detailLedgerCopyDragging.value) return
+  detailLedgerCopyDragging.value = false
+  stopDetailLedgerDragListeners()
+  if (getDetailLedgerCopyRange()) {
+    void copyDetailLedgerSelectionToClipboard()
+  }
+}
+
+function formatDetailLedgerCellForCopy(row, prop) {
+  if (!row || !prop) return ''
+  if (prop === 'status') return normalizeOutThStatus(row.status) || ''
+  if (prop === 'formNo') return String(row.formNo || '').trim()
+  if (prop === 'urgencyLevel') return normalizeUrgencyLevel(row.urgencyLevel || '一般') || '一般'
+  if (prop === 'warehouseLocation') return formatWarehouseLocationDisplay(row) || ''
+  if (isOutThDateColumn(prop)) return displayOutThDate(row[prop]) || ''
+  const v = row[prop]
+  if (v == null || v === '') return ''
+  return String(v).trim()
+}
+
+async function copyDetailLedgerSelectionToClipboard() {
+  const range = getDetailLedgerCopyRange()
+  if (!range) return false
+  const { r0, r1, c0, c1 } = range
+  const rows = pagedDetailRows.value
+  const lines = []
+  for (let r = r0; r <= r1; r++) {
+    const cells = []
+    for (let c = c0; c <= c1; c++) {
+      const prop = DETAIL_COLUMNS[c]?.prop
+      cells.push(formatDetailLedgerCellForCopy(rows[r], prop))
+    }
+    lines.push(cells.join('\t'))
+  }
+  const text = lines.join('\n')
+  if (!text.trim()) {
+    ElMessage.warning('选区没有可复制的内容')
+    return false
+  }
+  const rowCount = r1 - r0 + 1
+  const colCount = c1 - c0 + 1
+  const okMsg = rowCount === 1 && colCount === 1
+    ? '已复制'
+    : `已复制 ${rowCount} 行 × ${colCount} 列`
+  const ok = await copyPlainTextToClipboard(text, okMsg)
+  if (ok) clearDetailLedgerCopySelection()
+  return ok
+}
+
+function onWindowMouseUpForCopy() {
+  endFillSelectingDrag()
+  endDetailLedgerCopyDrag()
+}
+
+watch(
+  () => [activeTab.value, detailPage.pageNum, detailPage.pageSize],
+  () => clearDetailLedgerCopySelection()
+)
+
 function onTodoSelectionChange(rows) {
   selectedTodoRows.value = Array.isArray(rows) ? rows : []
 }
@@ -6709,7 +7086,9 @@ async function loadBlockedModels() {
   blockedModelLoading.value = true
   blockedModelDraft.value = ''
   blockedRemarkDraft.value = ''
+  blockedModelKeywordInput.value = ''
   blockedModelKeyword.value = ''
+  blockedModelPage.pageNum = 1
   blockedModelSelectedRows.value = []
   cancelBlockedModelEdit()
   try {
@@ -7068,7 +7447,9 @@ function syncFillRowCustomsInfo(row) {
 async function loadCustomsModels() {
   customsModelLoading.value = true
   customsModelDraft.value = ''
+  customsModelKeywordInput.value = ''
   customsModelKeyword.value = ''
+  customsModelPage.pageNum = 1
   customsModelSelectedRows.value = []
   cancelCustomsModelEdit()
   try {
@@ -7247,7 +7628,9 @@ function cancelWarehouseLocationEdit() {
 
 async function loadWarehouseLocations() {
   warehouseLocationLoading.value = true
+  warehouseLocationKeywordInput.value = ''
   warehouseLocationKeyword.value = ''
+  warehouseLocationPage.pageNum = 1
   warehouseLocationSelectedRows.value = []
   cancelWarehouseLocationEdit()
   try {
@@ -7902,21 +8285,15 @@ function isFillInputTextEditing() {
   return !!(el.classList?.contains('cell-input') || el.classList?.contains('cell-date-text'))
 }
 
-async function copyFillSelectionToClipboard() {
-  const text = buildFillSelectionTsv()
-  const { r0, r1, c0, c1 } = getFillSelectionRect()
-  const rows = r1 - r0 + 1
-  const cols = c1 - c0 + 1
-  const okMsg = rows * cols > 1 ? `已复制 ${rows} 行 × ${cols} 列` : '已复制'
+async function copyPlainTextToClipboard(text, okMsg = '已复制') {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text)
       ElMessage.success(okMsg)
-      return
+      return true
     }
     throw new Error('no clipboard api')
   } catch {
-    // 不依赖浏览器剪贴板权限：用临时 textarea + execCommand 兜底
     try {
       const ta = document.createElement('textarea')
       ta.value = text
@@ -7930,10 +8307,21 @@ async function copyFillSelectionToClipboard() {
       document.body.removeChild(ta)
       if (!ok) throw new Error('execCommand failed')
       ElMessage.success(okMsg)
+      return true
     } catch {
-      ElMessage.error('复制失败，请手动框选后 Ctrl+C')
+      ElMessage.error('复制失败，请检查浏览器剪贴板权限')
+      return false
     }
   }
+}
+
+async function copyFillSelectionToClipboard() {
+  const text = buildFillSelectionTsv()
+  const { r0, r1, c0, c1 } = getFillSelectionRect()
+  const rows = r1 - r0 + 1
+  const cols = c1 - c0 + 1
+  const okMsg = rows * cols > 1 ? `已复制 ${rows} 行 × ${cols} 列` : '已复制'
+  await copyPlainTextToClipboard(text, okMsg)
 }
 
 async function cutFillSelectionToClipboard() {
@@ -8289,7 +8677,7 @@ async function saveFillDialogData() {
 onMounted(() => {
   if (typeof window === 'undefined') return
   window.addEventListener('resize', scheduleOutThLayoutRefresh, { passive: true })
-  window.addEventListener('mouseup', endFillSelectingDrag)
+  window.addEventListener('mouseup', onWindowMouseUpForCopy)
   nextTick(() => {
     observeOutThTableWraps()
     updateOutThTableLayout()
@@ -8299,12 +8687,13 @@ onMounted(() => {
 onUnmounted(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', scheduleOutThLayoutRefresh)
-    window.removeEventListener('mouseup', endFillSelectingDrag)
+    window.removeEventListener('mouseup', onWindowMouseUpForCopy)
   }
   clearTimeout(outThResizeTimer)
   outThTableWrapObserver?.disconnect()
   outThTableWrapObserver = null
   observedTableWraps.clear()
+  stopDetailLedgerDragListeners()
   // 离开台账页时退出建单，避免下次进来仍卡在「正在建单」
   if (formCreateMode.value) cancelFormCreateMode()
 })
@@ -8313,6 +8702,37 @@ onUnmounted(() => {
 <style scoped>
 .cell-select {
   width: 100%;
+}
+
+.detail-ledger-copy-hint {
+  margin: 0 0 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--out-text-secondary, #6b6458);
+  background: rgba(64, 158, 255, 0.08);
+  border-radius: 6px;
+}
+
+.ledger-copy-cell {
+  display: block;
+  width: 100%;
+  min-height: 1.2em;
+  margin: -4px -8px;
+  padding: 4px 8px;
+  cursor: cell;
+  user-select: none;
+  border-radius: 3px;
+}
+
+.ledger-copy-cell.is-selected {
+  background: rgba(64, 158, 255, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(64, 158, 255, 0.55);
+}
+
+.ledger-copy-cell .status-cell,
+.ledger-copy-cell .urgency-cell {
+  pointer-events: none;
 }
 
 .out-th-root {
@@ -9441,6 +9861,13 @@ button.guide-jump:hover {
 .config-list-search {
   flex: 1;
   min-width: 0;
+}
+
+.config-list-pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+  padding: 0 2px;
 }
 
 .blocked-remark-text {

@@ -42,6 +42,26 @@ public class AgentFeishuFileService {
     @Autowired
     private AgentCommandMapper commandMapper;
 
+    @Autowired
+    private FeishuProperties feishuProperties;
+
+    @Autowired
+    private FeishuPmcNotifyConfigService botNotifyConfigService;
+
+    private boolean agentPushEnabled() {
+        boolean ymlOn = feishuProperties != null
+                && feishuProperties.getAgentPush() != null
+                && feishuProperties.getAgentPush().isEnabled();
+        if (!ymlOn) {
+            return false;
+        }
+        try {
+            return botNotifyConfigService == null || botNotifyConfigService.isAppPushEnabled();
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
     /**
      * 指令 SUCCESS 且有本地文件时推一次；已推过则跳过。
      */
@@ -50,6 +70,11 @@ public class AgentFeishuFileService {
     }
 
     public synchronized String pushIfNeeded(AgentCommand command, boolean force) {
+        if (!agentPushEnabled()) {
+            log.info("飞书 Agent 推送已暂停（feishu.agent-push.enabled=false），跳过 commandId={}",
+                    command == null ? null : command.getCommandId());
+            return "disabled";
+        }
         if (command == null || !"SUCCESS".equalsIgnoreCase(command.getStatus())) {
             return null;
         }
@@ -74,8 +99,25 @@ public class AgentFeishuFileService {
         if (!force && shouldSkipPush(command.getCommandId(), file, path, filename)) {
             return "already";
         }
-        if (!feishuOpenApiClient.isConfigured()) {
-            log.warn("飞书应用未配置 FEISHU_APP_ID / FEISHU_APP_SECRET，暂不推送 commandId={}", command.getCommandId());
+        FeishuPmcNotifyConfigService.BotRuntime exportBot = null;
+        try {
+            exportBot = botNotifyConfigService == null ? null
+                    : botNotifyConfigService.resolveFeatureBot(FeishuPmcNotifyConfigService.FEATURE_AGENT_EXPORT);
+        } catch (Exception ignored) {
+            // 表未建时回退 yml
+        }
+        String appId;
+        String appSecret;
+        if (exportBot != null) {
+            appId = exportBot.getAppId();
+            appSecret = exportBot.getAppSecret();
+        } else {
+            FeishuProperties.App app = feishuProperties.getApp();
+            appId = app == null ? null : app.getId();
+            appSecret = app == null ? null : app.getSecret();
+        }
+        if (!StringUtils.hasText(appId) || !StringUtils.hasText(appSecret)) {
+            log.warn("飞书导出机器人未配置 App ID/Secret，暂不推送 commandId={}", command.getCommandId());
             return "not_configured";
         }
         try {
@@ -88,17 +130,22 @@ public class AgentFeishuFileService {
             }
             String caption = buildCaption(command, filename, bytes.length);
             feishuWebhookClient.sendText(caption);
-            String fileKey = feishuOpenApiClient.uploadFile(bytes, filename);
+            String fileKey = feishuOpenApiClient.uploadFile(appId, appSecret, bytes, filename);
             if (!StringUtils.hasText(fileKey)) {
                 throw new IllegalStateException("飞书 uploadFile 失败，请确认 App ID/Secret 与 im:file 权限");
             }
-            List<String> chatIds = feishuOpenApiClient.listChatIds();
+            List<String> chatIds = botNotifyConfigService != null
+                    ? botNotifyConfigService.selectedAppChatIds()
+                    : feishuOpenApiClient.listChatIds();
+            if (chatIds == null || chatIds.isEmpty()) {
+                chatIds = feishuOpenApiClient.listChatIds();
+            }
             if (chatIds.isEmpty()) {
-                throw new IllegalStateException("listChatIds 为空。请把应用拉进目标群，或配置 FEISHU_CHAT_ID");
+                throw new IllegalStateException("listChatIds 为空。请把应用拉进目标群，或在机器人配置页添加推送群");
             }
             int sent = 0;
             for (String chatId : chatIds) {
-                if (feishuOpenApiClient.sendFileToChat(chatId, fileKey)) {
+                if (feishuOpenApiClient.sendFileToChat(appId, appSecret, chatId, fileKey)) {
                     sent++;
                 }
             }
@@ -123,6 +170,9 @@ public class AgentFeishuFileService {
 
     /** poi-service 定时扫描：SUCCESS 且有本地文件、尚未推送的指令。 */
     public void pushPendingSuccessCommands() {
+        if (!agentPushEnabled()) {
+            return;
+        }
         if (!feishuOpenApiClient.isConfigured()) {
             return;
         }

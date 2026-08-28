@@ -17,7 +17,7 @@ if [ -f "$remoteDir/poi-service.pid" ]; then
 fi
 pkill -f "$jarName" 2>/dev/null || true
 sleep 1
-nohup java -Xms512m -Xmx2048m -jar "`$JAR_PATH" --spring.profiles.active=prod >"$remoteDir/logs/poi-service.log" 2>&1 &
+nohup java -Xms1g -Xmx8g -jar "`$JAR_PATH" --spring.profiles.active=prod >"$remoteDir/logs/poi-service.log" 2>&1 &
 echo `$! >"$remoteDir/poi-service.pid"
 sleep 8
 echo ===PID===

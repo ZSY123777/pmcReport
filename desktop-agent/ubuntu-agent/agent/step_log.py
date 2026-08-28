@@ -19,7 +19,9 @@ def _default_description(step: ActionStep) -> str:
     if action == "click_text":
         return f"点击页面上的「{step.text or ''}」"
     if action == "navigate_menu":
-        return f"菜单导航：{step.name or ''} → {step.text or ''}"
+        return f"菜单导航：{step.name or ''} → {step.text or ''}" + (
+            f"（失败则直开 {step.url}）" if step.url else ""
+        )
     if action == "prepare_icord_home":
         return "观察 iCoRD 首页：折叠全部菜单并缩放至 50%"
     if action == "switch_tab":
@@ -61,8 +63,12 @@ def result_messages(step: ActionStep, result: dict | None) -> list[str]:
         if result.get("newTab") and not any("标签页" in line for line in logs):
             logs.append(f"已打开新标签页：{result.get('title') or result.get('url') or ''}")
     elif action == "navigate_menu":
-        if result.get("expanded"):
+        if result.get("fallback") == "direct_url" or result.get("path") == "direct_url":
+            logs.append(f"B 方案已直开：{result.get('fallbackUrl') or step.url or ''}")
+        elif result.get("expanded"):
             logs.append(f"已展开一级菜单「{result.get('parent') or step.name}」")
+        elif result.get("path") == "menu":
+            logs.append(f"A 方案菜单成功：{step.name or ''} → {step.text or ''}")
     elif action == "switch_tab":
         if not any("标签页" in line for line in logs):
             logs.append(f"当前标签：{result.get('title') or result.get('url') or ''}")
