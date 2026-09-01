@@ -1,7 +1,16 @@
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
+
+_AGENT_PKG = Path(__file__).resolve().parents[1]
+_DESKTOP_ROOT = _AGENT_PKG.parent
+if str(_DESKTOP_ROOT) not in sys.path:
+    sys.path.insert(0, str(_DESKTOP_ROOT))
+from shared.deploy_version import deploy_version_payload
 
 from models.commands import (
     CommandDispatchIn,
@@ -27,7 +36,9 @@ def create_app(manager: TaskManager | None = None) -> FastAPI:
             win = mgr.loop.client.health()
         except Exception as exc:
             win = {"ok": False, "error": str(exc)}
-        return {"ok": True, "role": "ubuntu-agent", "windows": win}
+        payload = {"ok": True, "role": "ubuntu-agent", "windows": win}
+        payload.update(deploy_version_payload())
+        return payload
 
     @app.get("/icord/cookies")
     def get_icord_cookies(refresh: bool = Query(False)):

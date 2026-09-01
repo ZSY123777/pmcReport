@@ -755,6 +755,46 @@ def _blocking_login_ui(page) -> bool:
     return False
 
 
+def _has_mgmt_auth_panel(page) -> bool:
+    for selector in (".auth-panel", ".auth-mask", ".fv-auth-shell .auth-panel-main"):
+        try:
+            loc = page.locator(selector).first
+            if loc.count() > 0 and loc.is_visible(timeout=400):
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _has_classic_login_form(page) -> bool:
+    selectors = [
+        "input[name='j_username']",
+        "input[name='username']",
+        "input[id='username']",
+        "input[placeholder*='账号']",
+        "input[placeholder*='用户名']",
+    ]
+    user, _ = _first_visible(page, selectors)
+    if user is None:
+        return False
+    pwd, _ = _first_visible(page, ["input[type='password']"])
+    return pwd is not None
+
+
+def _looks_like_portal_home(page) -> bool:
+    title = page.title() or ""
+    url = page.url or ""
+    t = title.lower()
+    u = url.lower()
+    if "portal.innolight" not in u and ":50001" not in u:
+        return False
+    if _has_mgmt_auth_panel(page) or _has_classic_login_form(page):
+        return False
+    if "home" in t or "首页" in title or "iportal" in t:
+        return True
+    return _visible_password_count(page) == 0
+
+
 def _wait_session_restore(page, logs: list[str], timeout: float = 15.0) -> None:
     deadline = time.time() + timeout
     saw = False
@@ -1022,38 +1062,61 @@ def login_if_needed(username: str, password_credential_id: str) -> dict[str, Any
     page = _require_page()
     logs: list[str] = []
     candidates = login_name_candidates(username)
+    _dismiss_chrome_password_ui(page, logs)
+
+    if _looks_like_portal_home(page):
+        state = page_state()
+        logs.append(f"检测到 iPortal 已登录首页（title={state.get('title')}），跳过登录")
+        return {"success": True, "skipped": True, "reason": "portal home already", "logs": logs, **state}
+
     _wait_session_restore(page, logs)
+    if _looks_like_portal_home(page):
+        state = page_state()
+        logs.append("会话恢复后已是 iPortal 首页，跳过登录")
+        return {"success": True, "skipped": True, "reason": "portal home after restore", "logs": logs, **state}
+
     state = page_state()
     if state.get("loggedIn") and not state.get("loginRequired"):
         logs.append("检测到已登录（无登录遮罩），跳过登录")
         return {"success": True, "skipped": True, "reason": "already logged in", "logs": logs, **state}
 
-    logs.append("检测到登录页/登录遮罩，准备多策略登录")
-    user_selectors = [
+    mgmt = _has_mgmt_auth_panel(page)
+    logs.append("检测到需要登录（" + ("管理中心/文件库遮罩" if mgmt else "传统登录表单") + "）")
+    if mgmt:
+        user_selectors = [
             ".auth-panel-main input[placeholder*='姓名']",
             ".auth-panel input[placeholder*='姓名']",
             "input[placeholder*='姓名']",
             "input[placeholder='姓名']",
-            "input[name='username']",
-            "input[name='user']",
-            "input[name='j_username']",
-            "input[id*='user' i]",
-            "input[placeholder*='账号']",
-            "input[placeholder*='用户']",
-            ".auth-panel-main input[type='text']",
-            "input[type='text']",
-            "input[type='email']",
-    ]
-    pass_selectors = [
+            "input[placeholder*='真实姓名']",
+        ]
+        pass_selectors = [
             ".auth-panel-main input[type='password']",
             ".auth-panel input[type='password']",
             "input[placeholder*='请输入密码']",
             "input[type='password']",
-    ]
+        ]
+    else:
+        user_selectors = [
+            "input[name='j_username']",
+            "input[name='username']",
+            "input[name='user']",
+            "input[id*='user' i]",
+            "input[placeholder*='账号']",
+            "input[placeholder*='用户']",
+            "input[type='text']",
+            "input[type='email']",
+        ]
+        pass_selectors = ["input[type='password']"]
+
     user_loc = pass_loc = None
     user_sel = pass_sel = None
-    form_deadline = time.time() + 8.0
+    form_deadline = time.time() + 6.0
     while time.time() < form_deadline:
+        if _looks_like_portal_home(page):
+            refreshed = page_state()
+            logs.append("等待登录表单时页面已进入 iPortal 首页，跳过登录")
+            return {"success": True, "skipped": True, "reason": "portal home while waiting form", "logs": logs, **refreshed}
         user_loc, user_sel = _first_visible(page, user_selectors)
         pass_loc, pass_sel = _first_visible(page, pass_selectors)
         if user_loc is not None and pass_loc is not None:
@@ -1062,65 +1125,127 @@ def login_if_needed(username: str, password_credential_id: str) -> dict[str, Any
         if refreshed.get("loggedIn") and not refreshed.get("loginRequired"):
             logs.append("等待表单时确认已登录，跳过登录")
             return {"success": True, "skipped": True, "reason": "already logged in", "logs": logs, **refreshed}
-        time.sleep(0.4)
+        time.sleep(0.35)
     if user_loc is None or pass_loc is None:
+        if _looks_like_portal_home(page) or (page_state().get("loggedIn") and not page_state().get("loginRequired")):
+            refreshed = page_state()
+            logs.append("未找到登录表单且页面已登录，跳过")
+            return {"success": True, "skipped": True, "reason": "no form but logged in", "logs": logs, **refreshed}
         raise LookupError("login form not found")
 
     password = get_secret(password_credential_id)
-    fixed_user = (username or "").strip() or "admin"
-    if fixed_user.lower() in {"admin", "administrator"}:
-        fixed_user = "admin"
-    logs.append(f"文件库/管理中心登录：固定手填「{fixed_user}」，禁止点选右侧列表")
-    try:
-        _set_side_filter(page, "", None)
-    except Exception:
-        pass
-    _fill_login_field_simple(user_loc, fixed_user, "姓名/账号", logs)
-    got = _read_username_field(user_loc)
-    if got != fixed_user:
-        logs.append(f"姓名框变成「{got}」，强制改回「{fixed_user}」")
-        _fill_login_field_simple(user_loc, fixed_user, "姓名/账号", logs)
-    _fill_login_field_simple(pass_loc, password, "密码", logs)
 
+    if mgmt:
+        fixed_user = (username or "").strip() or "admin"
+        if fixed_user.lower() in {"admin", "administrator"}:
+            fixed_user = "admin"
+        logs.append(f"管理中心/文件库登录：固定手填账号「{fixed_user}」，禁止点选右侧列表")
+        try:
+            _set_side_filter(page, "", None)
+        except Exception:
+            pass
+        _fill_login_field_simple(user_loc, fixed_user, "姓名/账号", logs)
+        got = _read_username_field(user_loc)
+        if got != fixed_user:
+            logs.append(f"姓名框被改成「{got}」，强制改回「{fixed_user}」")
+            _fill_login_field_simple(user_loc, fixed_user, "姓名/账号", logs)
+        _fill_login_field_simple(pass_loc, password, "密码", logs)
+        submit_loc, submit_sel = _first_visible(
+            page,
+            [
+                ".auth-panel-main button.auth-btn",
+                ".auth-panel-main button:has-text('登录')",
+                "button.auth-btn",
+                "button[type='submit']",
+                "input[type='submit']",
+            ],
+        )
+        if submit_loc is None:
+            try:
+                submit_loc = page.locator(".auth-panel-main .auth-btn, .auth-panel-main button.el-button--primary").first
+                if submit_loc.count() <= 0:
+                    submit_loc = None
+            except Exception:
+                submit_loc = None
+        if submit_loc is not None:
+            logs.append("点击「登录」提交（固定账号）")
+            submit_loc.click(timeout=10000)
+        else:
+            logs.append("未找到登录按钮，回退 Enter")
+            page.keyboard.press("Enter")
+        try:
+            page.wait_for_load_state("networkidle", timeout=12000)
+        except Exception:
+            pass
+        time.sleep(1.0)
+        _dismiss_chrome_password_ui(page, logs)
+        if _blocking_login_ui(page):
+            again = _read_username_field(user_loc)
+            if again != fixed_user:
+                logs.append(f"提交后姓名变成「{again}」，再次强制「{fixed_user}」+密码重试一次")
+                _fill_login_field_simple(user_loc, fixed_user, "姓名/账号", logs)
+                _fill_login_field_simple(pass_loc, password, "密码", logs)
+                if submit_loc is not None:
+                    submit_loc.click(timeout=10000)
+                time.sleep(1.0)
+            if _blocking_login_ui(page):
+                raise RuntimeError(f"固定账号登录失败 user={fixed_user}")
+        after = page_state()
+        if _blocking_login_ui(page):
+            raise RuntimeError(f"固定账号登录后仍见登录遮罩 user={fixed_user}")
+        logs.append(f"登录成功（固定账号「{fixed_user}」）")
+        return {
+            "success": True,
+            "skipped": False,
+            "username": fixed_user,
+            "usernameSelector": user_sel,
+            "passwordSelector": pass_sel,
+            "submitSelector": submit_sel,
+            "logs": logs,
+            **after,
+        }
+
+    chosen_name = (username or "").strip() or (candidates[0] if candidates else "")
+    logs.append(f"传统登录表单：填写账号「{chosen_name}」")
+    _fill_login_field_simple(user_loc, chosen_name, "姓名/账号", logs)
+    _fill_login_field_simple(pass_loc, password, "密码", logs)
     submit_loc, submit_sel = _first_visible(
         page,
         [
-            ".auth-panel-main button.auth-btn",
-            ".auth-panel-main button:has-text('登录')",
-            "button.auth-btn",
             "button[type='submit']",
             "input[type='submit']",
+            "button:has-text('登录')",
+            "button:has-text('Login')",
+            "input[value='登录']",
         ],
     )
     if submit_loc is not None:
-        logs.append("模拟鼠标点击「登录」按钮")
+        logs.append("点击「登录」提交")
         submit_loc.click(timeout=10000)
     else:
-        logs.append("模拟键盘按下 Enter 提交登录")
         page.keyboard.press("Enter")
-
     try:
         page.wait_for_load_state("networkidle", timeout=12000)
     except Exception:
         pass
     time.sleep(1.0)
     _dismiss_chrome_password_ui(page, logs)
-    if _blocking_login_ui(page):
-        again = _read_username_field(user_loc)
-        if again != fixed_user:
-            _fill_login_field_simple(user_loc, fixed_user, "姓名/账号", logs)
-            _fill_login_field_simple(pass_loc, password, "密码", logs)
-            if submit_loc is not None:
-                submit_loc.click(timeout=10000)
-            time.sleep(1.0)
+    wait_until = time.time() + 10.0
+    while time.time() < wait_until:
+        if _looks_like_portal_home(page) or (page_state().get("loggedIn") and not page_state().get("loginRequired")):
+            break
+        if _has_classic_login_form(page):
+            time.sleep(0.35)
+            continue
+        break
     after = page_state()
-    if after.get("loginRequired"):
-        raise RuntimeError(f"固定账号登录失败 user={fixed_user}")
-    logs.append(f"登录成功（固定账号「{fixed_user}」）")
+    if after.get("loginRequired") and not _looks_like_portal_home(page):
+        raise RuntimeError("login still required after submit")
+    logs.append("登录提交完成")
     return {
         "success": True,
         "skipped": False,
-        "username": fixed_user,
+        "username": chosen_name,
         "usernameSelector": user_sel,
         "passwordSelector": pass_sel,
         "submitSelector": submit_sel,

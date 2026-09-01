@@ -722,7 +722,7 @@ public class OutThServiceImpl implements OutThService {
         requireDeleteOutTh(username);
         if (id == null) return false;
         if (resolveFormIdByLegacyDetail(id) != null) {
-            throw new IllegalArgumentException("已挂表单号的物料不可删除；请先删除表单（可勾选是否连带删物料）");
+            return outThFormOperations.deleteFormBoundDetail(id, username);
         }
         return outThDetailMapper.deleteById(id) > 0;
     }

@@ -185,8 +185,13 @@ public class OutThFormOperations {
         if (payload.containsKey("lines")) {
             List<Map<String, Object>> lineRows = extractLines(payload);
             if (lineRows.isEmpty()) throw new IllegalArgumentException("请至少保留一条明细");
+            String status = OutThFormFields.normalizeFormStatus(form.getStatus());
+            if (!"待办".equals(status)) {
+                throw new IllegalArgumentException("仅「待办」状态单据可增删明细行");
+            }
+            List<OutThFormLine> linesBefore = safeSelectLines(id);
             upsertLines(id, lineRows, customsModels);
-            syncLegacyDetailsFromFormLines(id, form, lineRows, actor);
+            reconcileLegacyDetailsAfterLineUpsert(id, form, linesBefore, lineRows, actor, customsModels);
         }
         refreshFormMonthKeyFromFirstMaterial(form, fb);
         stampUpdateForm(form, actor);
@@ -273,6 +278,43 @@ public class OutThFormOperations {
         out.put("viaForm", true);
         out.put("formNo", s(form.getFormNo()));
         return out;
+    }
+
+    /**
+     * PMC 从物料列表删除已挂表单的单行：删 form_line + legacy detail，单据至少保留一条明细。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteFormBoundDetail(Long legacyDetailId, String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
+        if (legacyDetailId == null || legacyDetailId <= 0) return false;
+
+        QueryWrapper<OutThFormLine> qw = new QueryWrapper<>();
+        qw.eq("legacy_detail_id", legacyDetailId).last("OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY");
+        OutThFormLine targetLine = outThFormLineMapper.selectOne(qw);
+        if (targetLine == null) {
+            throw new IllegalArgumentException("未找到挂表物料 id=" + legacyDetailId);
+        }
+        OutThForm form = outThFormMapper.selectById(targetLine.getFormId());
+        if (form == null) {
+            throw new IllegalArgumentException("单据不存在");
+        }
+        String status = OutThFormFields.normalizeFormStatus(form.getStatus());
+        if (!"待办".equals(status)) {
+            throw new IllegalArgumentException("仅「待办」状态单据下的物料可删除");
+        }
+        List<OutThFormLine> allLines = safeSelectLines(form.getId());
+        if (allLines.size() <= 1) {
+            throw new IllegalArgumentException("单据至少保留一条明细；要删整张单请用「删除单据」");
+        }
+        outThFormLineMapper.deleteById(targetLine.getId());
+        if (outThDetailMapper.deleteById(legacyDetailId) <= 0) {
+            throw new IllegalArgumentException("删除物料失败 id=" + legacyDetailId);
+        }
+        renumberLines(form.getId());
+        writeOpLog(form.getId(), s(form.getFormNo()), "update",
+                "删除挂表物料：料号 " + s(targetLine.getModel()), actor);
+        return true;
     }
 
     /**
@@ -1640,6 +1682,63 @@ public class OutThFormOperations {
         }
     }
 
+    /** 表单保存后：删掉的行同步删物料；新增行写入物料并挂 legacy_detail_id；其余行更新。 */
+    private void reconcileLegacyDetailsAfterLineUpsert(Long formId, OutThForm form, List<OutThFormLine> linesBefore,
+                                                      List<Map<String, Object>> lineRows, String actor,
+                                                      Set<String> customsModels) {
+        if (formId == null || form == null) return;
+        List<OutThFormLine> linesAfter = safeSelectLines(formId);
+        Set<Long> afterLegacyIds = new LinkedHashSet<>();
+        for (OutThFormLine line : linesAfter) {
+            if (line != null && line.getLegacyDetailId() != null && line.getLegacyDetailId() > 0) {
+                afterLegacyIds.add(line.getLegacyDetailId());
+            }
+        }
+        for (OutThFormLine old : linesBefore) {
+            if (old == null) continue;
+            Long legacyId = old.getLegacyDetailId();
+            if (legacyId == null || legacyId <= 0) continue;
+            if (afterLegacyIds.contains(legacyId)) continue;
+            try {
+                outThDetailMapper.deleteById(legacyId);
+            } catch (Exception ex) {
+                throw new IllegalArgumentException("删除物料行失败（id=" + legacyId + "）：" + ex.getMessage());
+            }
+        }
+        String fb = s(form.getMonthKey());
+        if (fb.isEmpty()) fb = normalizeMonth(null);
+        for (OutThFormLine line : linesAfter) {
+            if (line == null) continue;
+            if (line.getLegacyDetailId() != null && line.getLegacyDetailId() > 0) continue;
+            Map<String, Object> payload = findPayloadRowForLine(line, lineRows);
+            if (payload == null) {
+                throw new IllegalArgumentException("第 " + line.getLineNo() + " 行保存数据未对齐，请关闭弹窗后重试");
+            }
+            OutThUnifiedFields.validateRequired(payload);
+            OutThDetail detail = buildDetailFromLine(form, line, actor);
+            OutThUnifiedFields.applyToDetail(detail, payload);
+            String suzhou = requireDateYmdOrEmpty(s(payload.get("actualSuzhouDate")), "出苏州日期");
+            if (!suzhou.isEmpty()) {
+                detail.setActualSuzhouDate(suzhou);
+                detail.setOutSendTime(suzhou);
+                detail.setMonthKey(resolveMonthKey(suzhou, fb));
+            } else if (detail.getMonthKey() == null || s(detail.getMonthKey()).isEmpty()) {
+                detail.setMonthKey(fb);
+            }
+            String arrive = requireDateYmdOrEmpty(s(payload.get("arriveThailandDate")), "到泰国厂区日期");
+            detail.setArriveThailandDate(arrive);
+            detail.setDemandArriveTime(arrive);
+            detail.setRemark(s(payload.get("remark")));
+            detail.setCustomsInfo(s(line.getCustomsInfo()));
+            detail.setStatus(OutThFormFields.normalizeFormStatus(form.getStatus()));
+            outThDetailMapper.insert(detail);
+            line.setLegacyDetailId(detail.getId());
+            line.setUpdatedAt(LocalDateTime.now());
+            outThFormLineMapper.updateById(line);
+        }
+        syncLegacyDetailsFromFormLines(formId, form, lineRows, actor);
+    }
+
     /** 表单保存后：只把行级字段同步回对应物料，禁止整单备注/日期覆盖所有行。 */
     private void syncLegacyDetailsFromFormLines(Long formId, OutThForm form, List<Map<String, Object>> lineRows, String actor) {
         if (formId == null) return;
@@ -1684,6 +1783,12 @@ public class OutThFormOperations {
                     detail.setArriveThailandDate(arrive);
                     detail.setDemandArriveTime(arrive);
                     detail.setRemark(s(payload.get("remark")));
+                    String factory = OutThUnifiedFields.firstNonEmpty(s(payload.get("factoryCode")), "1000");
+                    String sap = OutThUnifiedFields.firstNonEmpty(s(payload.get("warehouseLocation")), s(payload.get("sapLocation")));
+                    if (!sap.isEmpty()) {
+                        detail.setFactoryArea(factory);
+                        detail.setWarehouseType(sap);
+                    }
                 }
                 detail.setUpdatedAt(LocalDateTime.now());
                 detail.setUpdatedBy(s(actor));
@@ -1698,12 +1803,21 @@ public class OutThFormOperations {
         if (line == null || rows == null || rows.isEmpty()) return null;
         Long legacyId = line.getLegacyDetailId();
         Long lineId = line.getId();
+        Integer lineNo = line.getLineNo();
         for (Map<String, Object> row : rows) {
             if (row == null) continue;
             Long rowLegacyId = parseLongId(row.get("legacyDetailId"));
-            if (legacyId != null && legacyId.equals(rowLegacyId)) return row;
+            if (legacyId != null && legacyId > 0 && legacyId.equals(rowLegacyId)) return row;
             Long rowLineId = parseLongId(row.get("id"));
             if (lineId != null && lineId.equals(rowLineId)) return row;
+        }
+        // 新增行 upsert 后才有 id，前端 payload 无 id，按 lineNo 对齐（与保存时 idx+1 一致）
+        if (lineNo != null && lineNo > 0) {
+            for (Map<String, Object> row : rows) {
+                if (row == null) continue;
+                Long rowNo = parseLongId(row.get("lineNo"));
+                if (rowNo != null && rowNo.intValue() == lineNo) return row;
+            }
         }
         return null;
     }

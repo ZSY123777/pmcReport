@@ -30,6 +30,15 @@ desktop-agent:
   connect-timeout-ms: 5000
   read-timeout-ms: 15000
 
+# Ubuntu 部署版本中控（本机 local；仅显式 mode=ssh 才连远端）
+deploy:
+  version:
+    deploy-dir: /home/l/local/budget
+    agent-dir: /home/l/local/desktop-agent
+    mode: local
+    command-timeout-seconds: 600
+    retention-count: 10
+
 # webFetch 共用 iCoRD Cookie（查库探测 → Ubuntu Playwright 登录落库）
 icord-cookie:
   enabled: true

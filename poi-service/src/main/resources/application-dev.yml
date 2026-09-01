@@ -108,6 +108,16 @@ feishu:
     outth-form:
       enabled: ${FEISHU_OUTTH_FORM_NOTIFY_ENABLED:true}
 
+# 本地开发：版本中控只管理本机 agent（不连生产 Ubuntu）
+deploy:
+  version:
+    mode: local
+    deploy-dir: D:/report/.local-deploy
+    agent-dir: D:/report/desktop-agent
+    control-script: D:/report/部署脚本/scripts/deploy-control.ps1
+    command-timeout-seconds: 360
+    retention-count: 10
+
 # 日志配置（整体降到 warn，只保留 BOM 导入相关 info）
 logging:
   level:

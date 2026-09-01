@@ -3,6 +3,7 @@
 
 $script:SshPasswordPlain = $null
 $global:ReportDeploySshPassword = $null
+$script:SshKeyAuthOk = $null
 
 function Get-RemoteTarget {
     param($Config)
@@ -48,18 +49,45 @@ function Test-HasSshKey {
     return ($Config["SSH_KEY_PATH"] -and (Test-Path $Config["SSH_KEY_PATH"]))
 }
 
+function Test-SshKeyAuthWorks {
+    param($Config)
+    if (-not (Test-HasSshKey -Config $Config)) { return $false }
+    if (-not (Get-Command ssh -ErrorAction SilentlyContinue)) { return $false }
+    $target = Get-RemoteTarget $Config
+    # ubuntu-run 等脚本设了 $ErrorActionPreference=Stop；ssh 失败时 stderr 会当成终止错误，须临时忽略
+    $prevEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'SilentlyContinue'
+        & ssh -i $Config["SSH_KEY_PATH"] -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 $target "echo ok" 2>&1 | Out-Null
+        return ($LASTEXITCODE -eq 0)
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
+# 密钥文件存在且远端已授权才走 OpenSSH 免密；否则回退 plink/pscp 手输密码（只输一次）
+function Test-UseSshKeyAuth {
+    param($Config)
+    if ($null -ne $script:SshKeyAuthOk) { return $script:SshKeyAuthOk }
+    if (-not (Test-HasSshKey -Config $Config)) {
+        $script:SshKeyAuthOk = $false
+        return $false
+    }
+    $script:SshKeyAuthOk = Test-SshKeyAuthWorks -Config $Config
+    if (-not $script:SshKeyAuthOk) {
+        Write-Host "SSH 密钥未免密（远端未授权或密钥不可用），改用手输密码（只输一次）" -ForegroundColor Yellow
+        Write-Host "  配置免密: powershell -ExecutionPolicy Bypass -File `"$PSScriptRoot\setup-deploy-ssh-key.ps1`"" -ForegroundColor Gray
+    }
+    return $script:SshKeyAuthOk
+}
+
 function Connect-RemoteSession {
     param($Config)
 
     $target = Get-RemoteTarget $Config
 
-    if (Test-HasSshKey -Config $Config) {
-        if (-not (Get-Command ssh -ErrorAction SilentlyContinue)) {
-            throw "未找到 ssh。请启用 Windows OpenSSH 客户端，或改用手输密码模式。"
-        }
-        Write-Host "SSH key login -> $target" -ForegroundColor Gray
-        & ssh -i $Config["SSH_KEY_PATH"] -o StrictHostKeyChecking=accept-new $target "echo ok"
-        if ($LASTEXITCODE -ne 0) { throw "ssh 登录失败: $target" }
+    if (Test-UseSshKeyAuth -Config $Config) {
+        Write-Host "SSH key login -> $target (免密)" -ForegroundColor Green
         return
     }
 
@@ -111,6 +139,7 @@ ssh 登录失败: $target
 function Disconnect-RemoteSession {
     $script:SshPasswordPlain = $null
     $global:ReportDeploySshPassword = $null
+    $script:SshKeyAuthOk = $null
 }
 
 function Invoke-RemoteCommand {
@@ -122,8 +151,8 @@ function Invoke-RemoteCommand {
     $Command = ($Command -replace "`r", "").Trim()
     $target = Get-RemoteTarget $Config
 
-    if (Test-HasSshKey -Config $Config) {
-        & ssh -i $Config["SSH_KEY_PATH"] -o StrictHostKeyChecking=accept-new $target $Command
+    if (Test-UseSshKeyAuth -Config $Config) {
+        & ssh -i $Config["SSH_KEY_PATH"] -o BatchMode=yes -o StrictHostKeyChecking=accept-new $target $Command
         if ($LASTEXITCODE -ne 0) { throw "ssh failed: $Command" }
         return
     }
@@ -148,8 +177,8 @@ function Copy-ToRemote {
     }
     $target = Get-RemoteTarget $Config
 
-    if (Test-HasSshKey -Config $Config) {
-        & scp -i $Config["SSH_KEY_PATH"] -o StrictHostKeyChecking=accept-new $LocalPath "${target}:${RemotePath}"
+    if (Test-UseSshKeyAuth -Config $Config) {
+        & scp -i $Config["SSH_KEY_PATH"] -o BatchMode=yes -o StrictHostKeyChecking=accept-new $LocalPath "${target}:${RemotePath}"
         if ($LASTEXITCODE -ne 0) { throw "scp failed: $LocalPath -> $RemotePath" }
         return
     }

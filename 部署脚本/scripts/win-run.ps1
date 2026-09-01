@@ -51,4 +51,11 @@ Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -ArgumentList @(
 ) | Out-Null
 
 if (-not $allOk) { exit 1 }
+
+try {
+    . (Join-Path $ScriptsDir "register-local-deploy-version.ps1") -Config $config | Out-Null
+} catch {
+    Write-Host "warn: local version register failed (non-fatal): $_" -ForegroundColor Yellow
+}
+
 exit 0

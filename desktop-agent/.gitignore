@@ -5,6 +5,7 @@ __pycache__/
 *.egg-info/
 .env
 .env.local
+DEPLOY_VERSION.json
 .idea/
 .vscode/
 .ms-ad/

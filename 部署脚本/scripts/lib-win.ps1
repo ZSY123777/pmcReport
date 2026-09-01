@@ -5,14 +5,30 @@ function Write-DeployStep([string]$Msg) {
     Write-Host "== $Msg ==" -ForegroundColor Cyan
 }
 
+function Get-ListeningPidsForPort {
+    param([int]$Port)
+    $pids = @()
+    try {
+        $pids = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Stop | ForEach-Object { $_.OwningProcess } | Select-Object -Unique)
+    } catch {
+        netstat -ano | Select-String ":$Port\s" | Select-String "LISTENING" | ForEach-Object {
+            $parts = ($_.Line -split '\s+') | Where-Object { $_ -ne '' }
+            if ($parts.Count -ge 1) {
+                $pids += [int]$parts[-1]
+            }
+        }
+        $pids = @($pids | Select-Object -Unique)
+    }
+    return $pids
+}
+
 function Stop-PortListeners {
     param([int[]]$Ports)
     foreach ($port in $Ports) {
-        Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
-            ForEach-Object {
-                Write-Host "[stop] port $port pid=$($_.OwningProcess)"
-                Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue
-            }
+        foreach ($procId in (Get-ListeningPidsForPort -Port $port)) {
+            Write-Host "[stop] port $port pid=$procId"
+            Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 
@@ -129,7 +145,7 @@ function Test-HttpOkQuiet {
 
 function Test-PortListenQuiet {
     param([int]$Port)
-    return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+    return (Get-ListeningPidsForPort -Port $Port).Count -gt 0
 }
 
 function Start-AgentProcesses {
@@ -315,6 +331,131 @@ function Start-FrontendDevSilent {
     Write-Host "[start] frontend npm run dev :8091 (compiling ...)..." -ForegroundColor Cyan
     Start-FrontendDevProcess -Config $Config -LogDir $LogDir
     Wait-HttpOk -Url "http://127.0.0.1:8091/main/" -Name "frontend :8091" -TimeoutSec 180
+}
+
+function Start-BackendJarSilent {
+    param(
+        $Config,
+        [Parameter(Mandatory = $true)][string]$JarPath,
+        [string]$LogDir
+    )
+    if (-not (Test-Path -LiteralPath $JarPath)) {
+        throw "backend jar not found: $JarPath"
+    }
+    $port = if ($Config["POI_SERVICE_PORT"]) { [int]$Config["POI_SERVICE_PORT"] } else { 8081 }
+    $backendDir = $Config["BACKEND_DIR"]
+    $javaOpts = if ($Config["LOCAL_JAVA_OPTS"]) { $Config["LOCAL_JAVA_OPTS"] } else { "-Xms1g -Xmx4g" }
+    $jvmArgs = $javaOpts.Split(" ", [System.StringSplitOptions]::RemoveEmptyEntries)
+    $jarAbs = (Resolve-Path -LiteralPath $JarPath).Path
+    $allArgs = @($jvmArgs + @("-jar", $jarAbs))
+    $profile = $Config["LOCAL_SPRING_PROFILE"]
+    if ($profile) {
+        $allArgs += "--spring.profiles.active=$profile"
+    }
+
+    Write-Host "[start] poi-service :$port <- $jarAbs" -ForegroundColor Cyan
+    Start-HiddenWithLog -FilePath "java" `
+        -ArgumentList $allArgs `
+        -WorkingDirectory $backendDir `
+        -LogPath (Join-Path $LogDir "poi-service.log")
+
+    $deadline = (Get-Date).AddSeconds(120)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-PortListenQuiet -Port $port) {
+            Write-Host "[ok] poi-service :$port" -ForegroundColor Green
+            return
+        }
+        Start-Sleep -Seconds 1
+    }
+    throw "poi-service not listening on :$port within 120s (see $LogDir/poi-service.log)"
+}
+
+function Invoke-LocalVersionActivate {
+    param(
+        [Parameter(Mandatory = $true)][string]$Version,
+        [Parameter(Mandatory = $true)][string]$DeployDir,
+        [Parameter(Mandatory = $true)][string]$AgentDir,
+        [Parameter(Mandatory = $true)][string]$ReleasesDir,
+        [Parameter(Mandatory = $true)][string]$ScriptsDir,
+        [switch]$AgentOnly
+    )
+
+    . (Join-Path $ScriptsDir "lib-config.ps1")
+    $config = Read-DeployConfig
+    if ($AgentDir) { $config["AGENT_DIR"] = $AgentDir }
+
+    $rel = Join-Path $ReleasesDir $Version
+    if (-not (Test-Path -LiteralPath $rel)) {
+        throw "版本目录不存在: $rel"
+    }
+
+    $logDir = Join-Path $ScriptsDir "logs"
+    if (-not (Test-Path $logDir)) {
+        New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+    }
+
+    Write-DeployStep "activate $Version : sync files + restart stack"
+    # 等 Web API 先返回 pending，再停 poi-service（否则浏览器收不到响应）
+    Start-Sleep -Seconds 3
+
+    $agentVer = Join-Path $rel "agent-version.json"
+    if (Test-Path -LiteralPath $agentVer) {
+        Copy-Item -LiteralPath $agentVer -Destination (Join-Path $AgentDir "DEPLOY_VERSION.json") -Force
+        Write-Host "[sync] agent DEPLOY_VERSION.json" -ForegroundColor Gray
+    }
+
+    $agentTgz = Join-Path $rel "desktop-agent.tgz"
+    if (Test-Path -LiteralPath $agentTgz) {
+        $parent = Split-Path $AgentDir -Parent
+        if (-not (Test-Path $parent)) {
+            New-Item -ItemType Directory -Force -Path $parent | Out-Null
+        }
+        & tar -xzf $agentTgz -C $parent
+        Write-Host "[sync] desktop-agent.tgz extracted" -ForegroundColor Gray
+    }
+
+    if (-not $AgentOnly) {
+        $mf = Join-Path $rel "manifest.json"
+        if (Test-Path -LiteralPath $mf) {
+            Copy-Item -LiteralPath $mf -Destination (Join-Path $DeployDir "deploy.version.json") -Force
+            Write-Host "[sync] deploy.version.json" -ForegroundColor Gray
+        }
+
+        $dist = Join-Path $rel "dist.zip"
+        if (Test-Path -LiteralPath $dist) {
+            $feDist = Join-Path $config["FRONTEND_DIR"] "dist"
+            if (Test-Path $feDist) { Remove-Item $feDist -Recurse -Force }
+            Expand-Archive -Path $dist -DestinationPath $feDist -Force
+            Write-Host "[sync] frontend dist.zip -> $feDist" -ForegroundColor Gray
+        }
+
+        $jar = Get-ChildItem $rel -Filter "*.jar" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($jar) {
+            $jarStore = Join-Path $DeployDir "jar"
+            New-Item -ItemType Directory -Force -Path $jarStore | Out-Null
+            Copy-Item $jar.FullName (Join-Path $jarStore "poi-service.jar") -Force
+            Write-Host "[sync] backend jar -> $jarStore" -ForegroundColor Gray
+        }
+    }
+
+    Stop-LocalStack -Config $config
+
+    Write-Host "[restart] agent ..." -ForegroundColor Cyan
+    Start-AgentProcesses -Config $config -LogDir $logDir
+    Start-Sleep -Seconds 2
+    Wait-HttpOk -Url "http://127.0.0.1:18080/health" -Name "executor :18080" -TimeoutSec 90
+    Wait-HttpOk -Url "http://127.0.0.1:18081/health" -Name "agent :18081" -TimeoutSec 90
+
+    if (-not $AgentOnly) {
+        $jar = Get-ChildItem $rel -Filter "*.jar" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $jar) {
+            throw "版本 $Version 无后端 jar，无法切换"
+        }
+        Start-BackendJarSilent -Config $config -JarPath $jar.FullName -LogDir $logDir
+        Start-FrontendDevSilent -Config $config -LogDir $logDir
+    }
+
+    Write-Host "[ok] version $Version is now running" -ForegroundColor Green
 }
 
 function Start-WinRunWorker {

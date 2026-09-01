@@ -61,6 +61,14 @@ mtrdb:
   password: fmhPJgb1
   max-active: 20
 
+# Ubuntu 部署版本中控（poi-service 与脚本同机，本机执行）
+deploy:
+  version:
+    deploy-dir: /home/l/local/budget
+    agent-dir: /home/l/local/desktop-agent
+    mode: local
+    command-timeout-seconds: 600
+
 # 需求计划页面说明书（生产环境建议改为绝对路径，便于备份与权限管理）
 demand-plan:
   page-manual:

@@ -1,0 +1,596 @@
+<template>
+  <FileVaultAuthShell
+    class="dv-paper-theme"
+    v-model:authenticated="authenticated"
+    v-model:username="authUsername"
+    v-model:is-manager="authIsManager"
+    title="版本中控"
+    login-title="版本中控登录"
+    :show-permission="false"
+    :show-audit="false"
+    :show-page-admin-grant="false"
+    @ready="onAuthReady"
+  >
+    <div class="dv-root">
+      <div v-if="!authenticated" class="dv-placeholder" />
+      <template v-else>
+        <header class="dv-topbar">
+          <div class="dv-topbar-left">
+            <h2 class="dv-title">部署版本中控</h2>
+            <el-tag size="small" effect="dark" type="success" class="dv-ui-badge">UI 831031</el-tag>
+            <span class="dv-subtitle">切换 = 同步 release 文件并重启前后端 + Agent（约 1–3 分钟）</span>
+          </div>
+          <div class="dv-topbar-right">
+            <el-button :loading="loading" @click="refreshAll">刷新</el-button>
+            <el-button
+              type="warning"
+              plain
+              :loading="rolling"
+              :disabled="!lastSuccessVersion"
+              @click="doRollback"
+            >
+              回滚到上次成功
+            </el-button>
+          </div>
+        </header>
+
+        <div v-if="!authIsManager" class="dv-forbidden">仅超级管理员可操作</div>
+
+        <div v-else v-loading="loading" class="dv-layout">
+          <div v-if="lastSwitchNotice" class="dv-switch-done">
+            <span class="dv-switch-done-icon">✓</span>
+            <span>
+              已{{ lastSwitchNotice.action === 'rollback' ? '回滚' : '切换' }}到
+              <strong class="mono">{{ lastSwitchNotice.version }}</strong>
+              <template v-if="lastSwitchNotice.fromVersion">
+                （原 <span class="mono">{{ lastSwitchNotice.fromVersion }}</span>）
+              </template>
+              · 用时 {{ lastSwitchNotice.elapsedSec }} 秒
+            </span>
+            <span class="dv-switch-done-at">{{ lastSwitchNotice.at }}</span>
+            <el-button link type="info" size="small" @click="lastSwitchNotice = null">关闭</el-button>
+          </div>
+
+          <section class="dv-summary">
+            <div class="dv-stat" :class="{ 'dv-stat-flash': activeVersionFlash }">
+              <div class="dv-stat-label">当前运行</div>
+              <div class="dv-stat-value">{{ activeVersion || '—' }}</div>
+            </div>
+            <div class="dv-stat">
+              <div class="dv-stat-label">上次成功</div>
+              <div class="dv-stat-value ok">{{ lastSuccessVersion || '—' }}</div>
+            </div>
+            <div class="dv-stat wide">
+              <div class="dv-stat-label">Agent 版本</div>
+              <div class="dv-stat-value mono">{{ agentVersionText }}</div>
+            </div>
+          </section>
+
+          <section v-if="switchProgress.visible" class="dv-switch-progress">
+            <div class="dv-switch-progress-head">
+              <div class="dv-card-title">
+                {{ switchProgress.action === 'rollback' ? '回滚中' : '版本切换中' }}
+                <span class="mono">→ {{ switchProgress.targetVersion }}</span>
+              </div>
+              <span class="dv-switch-elapsed">已等待 {{ switchProgress.elapsedSec }} 秒</span>
+            </div>
+            <el-progress
+              :percentage="switchProgress.percent"
+              :stroke-width="16"
+              striped
+              striped-flow
+              :duration="12"
+            />
+            <div class="dv-progress-meta">
+              <span class="dv-progress-stage">{{ switchProgress.stageLabel }}</span>
+              <span v-if="switchProgress.percent < 100" class="dv-progress-eta">
+                预计剩余约 {{ switchProgress.remainingSec }} 秒（总约 {{ switchProgress.estimatedSec }} 秒）
+              </span>
+              <span v-else class="dv-progress-eta ok">已完成</span>
+            </div>
+            <p v-if="!switchProgress.backendUp" class="dv-progress-hint">
+              后端正在重启，短暂无法连接属正常现象。
+            </p>
+          </section>
+
+          <section class="dv-health" v-if="status">
+            <div class="dv-card-title">健康检查</div>
+            <div class="dv-health-grid">
+              <div class="dv-health-item">
+                <span>Agent :18081</span>
+                <el-tag :type="healthOk(status.agentHealth) ? 'success' : 'danger'" size="small">
+                  {{ healthLabel(status.agentHealth) }}
+                </el-tag>
+              </div>
+              <div class="dv-health-item">
+                <span>Executor :18080</span>
+                <el-tag :type="healthOk(status.executorHealth) ? 'success' : 'danger'" size="small">
+                  {{ healthLabel(status.executorHealth) }}
+                </el-tag>
+              </div>
+            </div>
+          </section>
+
+          <section class="dv-table-wrap">
+            <div class="dv-card-title">版本列表（releases/）</div>
+            <div v-if="!releases.length" class="dv-empty-hint">
+              本地暂无已登记版本。每次 <code>win-run.bat</code> 成功后会自动登记一条；也可手动运行
+              <code>部署脚本/scripts/register-local-deploy-version.ps1</code>
+            </div>
+            <el-table v-else :data="releases" stripe border size="small" height="360">
+              <el-table-column prop="version" label="版本号" min-width="220">
+                <template #default="{ row }">
+                  <span class="mono">{{ row.version }}</span>
+                  <el-tag v-if="row.isActive" size="small" type="success" class="dv-tag">当前</el-tag>
+                  <el-tag v-if="row.isLastSuccess" size="small" type="warning" class="dv-tag">上次成功</el-tag>
+                  <el-tag v-if="row.markStatus === 'success'" size="small" type="success" class="dv-tag">已标成功</el-tag>
+                  <el-tag v-if="row.markStatus === 'failed'" size="small" type="danger" class="dv-tag">已标失败</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="builtAt" label="构建时间" min-width="160" />
+              <el-table-column prop="gitCommit" label="Git" width="90">
+                <template #default="{ row }">
+                  <span class="mono">{{ shortSha(row.gitCommit) }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="builtBy" label="构建者" width="100" />
+              <el-table-column label="组件" width="180">
+                <template #default="{ row }">
+                  <el-tag v-if="row.hasFrontend" size="small">前端</el-tag>
+                  <el-tag v-if="row.hasBackend" size="small" type="info">后端</el-tag>
+                  <el-tag v-if="row.hasAgent" size="small" type="warning">Agent</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="320" fixed="right">
+                <template #default="{ row }">
+                  <el-button
+                    link
+                    type="success"
+                    :loading="marking === row.version + ':ok'"
+                    @click="doMarkSuccess(row.version)"
+                  >
+                    标成功
+                  </el-button>
+                  <el-button
+                    link
+                    type="danger"
+                    :loading="marking === row.version + ':fail'"
+                    @click="doMarkFailed(row.version)"
+                  >
+                    标失败
+                  </el-button>
+                  <el-button
+                    link
+                    type="primary"
+                    :disabled="row.isActive"
+                    :loading="activating === row.version"
+                    @click="doActivate(row.version, false)"
+                  >
+                    切换
+                  </el-button>
+                  <el-button
+                    link
+                    type="danger"
+                    :loading="deleting === row.version"
+                    @click="doDelete(row.version, row.isActive)"
+                  >
+                    删除
+                  </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </section>
+
+          <section class="dv-jobs" v-if="jobs.length">
+            <div class="dv-card-title">最近操作</div>
+            <el-table :data="jobs" size="small" border stripe max-height="200">
+              <el-table-column prop="at" label="时间" width="170" />
+              <el-table-column prop="action" label="动作" width="120" />
+              <el-table-column prop="version" label="版本" min-width="200" />
+              <el-table-column prop="status" label="状态" width="90" />
+              <el-table-column prop="operator" label="操作人" width="100" />
+              <el-table-column prop="message" label="备注" min-width="160" show-overflow-tooltip />
+            </el-table>
+          </section>
+        </div>
+      </template>
+    </div>
+  </FileVaultAuthShell>
+</template>
+
+<script>
+import { FileVaultAuthShell } from '@fileVaultAuth'
+import {
+  fetchDeployOverview,
+  activateDeployVersion,
+  rollbackDeployVersion,
+  markDeployVersionSuccess,
+  markDeployVersionFailed,
+  deleteDeployVersion,
+  waitDeployActivateComplete,
+  DEPLOY_SWITCH_ESTIMATE_SEC
+} from '../api'
+
+export default {
+  name: 'DeployVersionHome',
+  components: { FileVaultAuthShell },
+  data() {
+    return {
+      authenticated: false,
+      authUsername: '',
+      authIsManager: false,
+      loading: false,
+      rolling: false,
+      activating: '',
+      marking: '',
+      deleting: '',
+      overview: null,
+      status: null,
+      switchProgress: {
+        visible: false,
+        action: 'switch',
+        targetVersion: '',
+        percent: 0,
+        stageLabel: '',
+        elapsedSec: 0,
+        remainingSec: DEPLOY_SWITCH_ESTIMATE_SEC,
+        estimatedSec: DEPLOY_SWITCH_ESTIMATE_SEC,
+        backendUp: true
+      },
+      switchStartedAt: 0,
+      switchTickTimer: null,
+      switchFromVersion: '',
+      lastSwitchNotice: null,
+      activeVersionFlash: false,
+      activeVersionFlashTimer: null
+    }
+  },
+  computed: {
+    activeVersion() {
+      return this.overview?.activeVersion || ''
+    },
+    lastSuccessVersion() {
+      return this.overview?.lastSuccessVersion || ''
+    },
+    releases() {
+      return Array.isArray(this.overview?.releases) ? this.overview.releases : []
+    },
+    jobs() {
+      return Array.isArray(this.overview?.recentJobs) ? this.overview.recentJobs : []
+    },
+    agentVersionText() {
+      const v = this.overview?.agentDeployVersion
+      if (!v || typeof v !== 'object') return '—'
+      return v.version || JSON.stringify(v)
+    }
+  },
+  beforeUnmount() {
+    this.clearSwitchTick()
+    this.clearActiveFlash()
+  },
+  methods: {
+    onAuthReady(payload) {
+      if (payload?.username) this.authUsername = payload.username
+      if (typeof payload?.isManager === 'boolean') {
+        this.authIsManager = payload.isManager
+      }
+      if (this.authenticated && this.authIsManager) this.refreshAll()
+    },
+    async refreshAll() {
+      this.loading = true
+      try {
+        const overview = await fetchDeployOverview()
+        this.overview = overview
+        this.status = {
+          activeVersion: overview?.activeVersion,
+          lastSuccessVersion: overview?.lastSuccessVersion,
+          manifest: overview?.manifest || {},
+          agentHealth: overview?.agentHealth,
+          executorHealth: overview?.executorHealth,
+          environment: overview?.environment
+        }
+      } catch (e) {
+        this.$message.error(e.message || '加载失败')
+      } finally {
+        this.loading = false
+      }
+    },
+    shortSha(v) {
+      const s = String(v || '')
+      return s.length > 8 ? s.slice(0, 8) : s || '—'
+    },
+    healthOk(h) {
+      return h && h.ok !== false && !h.error
+    },
+    healthLabel(h) {
+      if (!h) return '未知'
+      if (h.error) return '异常'
+      return h.ok === false ? '异常' : '正常'
+    },
+    beginSwitchProgress(targetVersion, action = 'switch') {
+      this.clearSwitchTick()
+      this.switchFromVersion = this.activeVersion || ''
+      this.lastSwitchNotice = null
+      this.clearActiveFlash()
+      this.switchStartedAt = Date.now()
+      this.switchProgress = {
+        visible: true,
+        action,
+        targetVersion,
+        percent: 0,
+        stageLabel: '已提交，准备同步…',
+        elapsedSec: 0,
+        remainingSec: DEPLOY_SWITCH_ESTIMATE_SEC,
+        estimatedSec: DEPLOY_SWITCH_ESTIMATE_SEC,
+        backendUp: true
+      }
+      this.switchTickTimer = setInterval(() => this.tickSwitchProgress(), 1000)
+    },
+    tickSwitchProgress() {
+      if (!this.switchProgress.visible || !this.switchStartedAt) return
+      const elapsedMs = Date.now() - this.switchStartedAt
+      const estimatedMs = DEPLOY_SWITCH_ESTIMATE_SEC * 1000
+      const elapsedSec = Math.floor(elapsedMs / 1000)
+      const remainingSec = Math.max(0, Math.ceil((estimatedMs - elapsedMs) / 1000))
+      const percent = this.switchProgress.percent >= 100
+        ? 100
+        : Math.min(95, Math.round((elapsedMs / estimatedMs) * 100))
+      this.switchProgress = {
+        ...this.switchProgress,
+        elapsedSec,
+        remainingSec,
+        percent
+      }
+    },
+    clearSwitchTick() {
+      if (this.switchTickTimer) {
+        clearInterval(this.switchTickTimer)
+        this.switchTickTimer = null
+      }
+    },
+    updateSwitchProgress(payload) {
+      if (!payload) return
+      this.switchProgress = {
+        ...this.switchProgress,
+        visible: true,
+        percent: payload.percent ?? this.switchProgress.percent,
+        stageLabel: payload.stageLabel ?? this.switchProgress.stageLabel,
+        elapsedSec: payload.elapsedSec ?? this.switchProgress.elapsedSec,
+        remainingSec: payload.remainingSec ?? this.switchProgress.remainingSec,
+        estimatedSec: payload.estimatedSec ?? this.switchProgress.estimatedSec,
+        backendUp: payload.backendUp !== false
+      }
+    },
+    endSwitchProgress() {
+      this.clearSwitchTick()
+      this.switchStartedAt = 0
+      this.switchProgress = { ...this.switchProgress, visible: false }
+    },
+    clearActiveFlash() {
+      if (this.activeVersionFlashTimer) {
+        clearTimeout(this.activeVersionFlashTimer)
+        this.activeVersionFlashTimer = null
+      }
+      this.activeVersionFlash = false
+    },
+    flashActiveVersion() {
+      this.clearActiveFlash()
+      this.activeVersionFlash = true
+      this.activeVersionFlashTimer = setTimeout(() => {
+        this.activeVersionFlash = false
+        this.activeVersionFlashTimer = null
+      }, 6000)
+    },
+    markSwitchDone(targetVersion, action = 'switch') {
+      const elapsedSec = this.switchProgress.elapsedSec || 0
+      const now = new Date()
+      const at = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`
+      this.lastSwitchNotice = {
+        version: targetVersion,
+        fromVersion: this.switchFromVersion,
+        elapsedSec,
+        action,
+        at
+      }
+      this.flashActiveVersion()
+    },
+    async finishSwitchWait(targetVersion, action) {
+      await this.waitSwitchComplete(targetVersion)
+      this.updateSwitchProgress({
+        percent: 100,
+        remainingSec: 0,
+        stageLabel: action === 'rollback' ? '回滚完成' : '切换完成'
+      })
+      await new Promise((r) => setTimeout(r, 1500))
+      this.markSwitchDone(targetVersion, action)
+    },
+    waitSwitchComplete(targetVersion) {
+      return waitDeployActivateComplete(targetVersion, {
+        onProgress: (p) => this.updateSwitchProgress(p)
+      })
+    },
+    async doActivate(version, agentOnly) {
+      const label = agentOnly ? '仅 Agent' : '全量'
+      try {
+        await this.$confirm(`确认${label}切换到版本 ${version}？`, '版本切换', { type: 'warning' })
+      } catch {
+        return
+      }
+      this.activating = agentOnly ? version + ':agent' : version
+      try {
+        const result = await activateDeployVersion(version, agentOnly)
+        if (result?.pending) {
+          this.beginSwitchProgress(version, 'switch')
+          await this.finishSwitchWait(version, 'switch')
+        }
+        this.$message.success(`已切换到 ${version}（用时 ${this.lastSwitchNotice?.elapsedSec ?? '—'} 秒）`)
+        await this.refreshAll()
+      } catch (e) {
+        this.$message.error(e.message || '切换失败')
+      } finally {
+        this.endSwitchProgress()
+        this.activating = ''
+      }
+    },
+    async doRollback() {
+      if (!this.lastSuccessVersion) return
+      try {
+        await this.$confirm(`确认回滚到上次成功版本 ${this.lastSuccessVersion}？`, '回滚', { type: 'warning' })
+      } catch {
+        return
+      }
+      this.rolling = true
+      try {
+        const target = this.lastSuccessVersion
+        const result = await rollbackDeployVersion()
+        if (result?.pending && target) {
+          this.beginSwitchProgress(target, 'rollback')
+          await this.finishSwitchWait(target, 'rollback')
+        }
+        this.$message.success(`已回滚到 ${target}（用时 ${this.lastSwitchNotice?.elapsedSec ?? '—'} 秒）`)
+        await this.refreshAll()
+      } catch (e) {
+        this.$message.error(e.message || '回滚失败')
+      } finally {
+        this.endSwitchProgress()
+        this.rolling = false
+      }
+    },
+    async doMarkSuccess(version) {
+      try {
+        await this.$confirm(`将 ${version} 标记为「成功」？会更新「上次成功」指针。`, '标记成功', { type: 'info' })
+      } catch {
+        return
+      }
+      this.marking = version + ':ok'
+      try {
+        await markDeployVersionSuccess(version)
+        this.$message.success('已标记为成功')
+        await this.refreshAll()
+      } catch (e) {
+        this.$message.error(e.message || '标记失败')
+      } finally {
+        this.marking = ''
+      }
+    },
+    async doMarkFailed(version) {
+      try {
+        await this.$confirm(`将 ${version} 标记为「失败」？`, '标记失败', { type: 'warning' })
+      } catch {
+        return
+      }
+      this.marking = version + ':fail'
+      try {
+        await markDeployVersionFailed(version)
+        this.$message.success('已标记为失败')
+        await this.refreshAll()
+      } catch (e) {
+        this.$message.error(e.message || '标记失败')
+      } finally {
+        this.marking = ''
+      }
+    },
+    async doDelete(version, isActive) {
+      const extra = isActive ? '（当前运行版本，删除后会清空当前指针）' : ''
+      try {
+        await this.$confirm(`确认删除版本 ${version}？此操作不可恢复。${extra}`, '删除版本', { type: 'warning' })
+      } catch {
+        return
+      }
+      this.deleting = version
+      try {
+        await deleteDeployVersion(version)
+        this.$message.success('已删除')
+        await this.refreshAll()
+      } catch (e) {
+        this.$message.error(e.message || '删除失败')
+      } finally {
+        this.deleting = ''
+      }
+    }
+  }
+}
+</script>
+
+<style scoped>
+.dv-root { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #f5f0e6; }
+.dv-placeholder { flex: 1; }
+.dv-topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 16px 20px 12px; border-bottom: 1px solid #e8dfd0; background: #faf6ee;
+}
+.dv-title { font-size: 18px; font-weight: 600; margin: 0; }
+.dv-ui-badge { margin-left: 10px; vertical-align: middle; font-family: ui-monospace, Consolas, monospace; }
+.dv-subtitle { font-size: 12px; color: #8a7f6f; margin-left: 12px; }
+.dv-switch-done {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+  background: #eef8ea; border: 1px solid #b8ddb0; border-radius: 8px;
+  padding: 10px 14px; margin-bottom: 12px; font-size: 13px; color: #3d6b35;
+  animation: dv-done-in 0.35s ease-out;
+}
+.dv-switch-done-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: 50%; background: #67a35f; color: #fff;
+  font-weight: 700; font-size: 13px; flex-shrink: 0;
+}
+.dv-switch-done-at { color: #7a9a72; font-size: 12px; margin-left: auto; }
+.dv-stat-flash {
+  border-color: #67a35f !important;
+  box-shadow: 0 0 0 3px rgba(103, 163, 95, 0.25);
+  animation: dv-flash 1.2s ease-in-out 3;
+}
+@keyframes dv-done-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes dv-flash {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(103, 163, 95, 0.25); }
+  50% { box-shadow: 0 0 0 6px rgba(103, 163, 95, 0.45); }
+}
+.dv-topbar-right { display: flex; gap: 8px; }
+.dv-forbidden { padding: 40px; text-align: center; color: #c45656; }
+.dv-layout { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px 24px; }
+.dv-summary { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.dv-stat {
+  background: #fff; border: 1px solid #e8dfd0; border-radius: 8px;
+  padding: 12px 16px; min-width: 200px;
+}
+.dv-stat.wide { flex: 1; min-width: 280px; }
+.dv-stat-label { font-size: 12px; color: #8a7f6f; margin-bottom: 4px; }
+.dv-stat-value { font-size: 15px; font-weight: 600; word-break: break-all; }
+.dv-stat-value.ok { color: #67a35f; }
+.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.dv-switch-progress {
+  background: linear-gradient(180deg, #fff 0%, #faf6ee 100%);
+  border: 1px solid #d4c4a8; border-radius: 8px;
+  padding: 14px 16px 16px; margin-bottom: 16px;
+  box-shadow: 0 2px 8px rgba(120, 90, 40, 0.08);
+}
+.dv-switch-progress-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; margin-bottom: 10px;
+}
+.dv-switch-elapsed { font-size: 12px; color: #8a7f6f; white-space: nowrap; }
+.dv-progress-meta {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; margin-top: 10px; font-size: 13px;
+}
+.dv-progress-stage { color: #5c5346; font-weight: 500; }
+.dv-progress-eta { color: #8a7f6f; white-space: nowrap; }
+.dv-progress-eta.ok { color: #67a35f; font-weight: 600; }
+.dv-progress-hint {
+  margin: 10px 0 0; font-size: 12px; color: #b88230; line-height: 1.5;
+}
+.dv-health, .dv-table-wrap, .dv-jobs {
+  background: #fff; border: 1px solid #e8dfd0; border-radius: 8px;
+  padding: 12px 16px 16px; margin-bottom: 16px;
+}
+.dv-card-title { font-weight: 600; margin-bottom: 10px; }
+.dv-health-grid { display: flex; gap: 24px; flex-wrap: wrap; }
+.dv-health-item { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.dv-tag { margin-left: 6px; vertical-align: middle; }
+.dv-empty-hint {
+  font-size: 13px; color: #8a7f6f; line-height: 1.6; padding: 8px 0 12px;
+}
+.dv-empty-hint code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+</style>

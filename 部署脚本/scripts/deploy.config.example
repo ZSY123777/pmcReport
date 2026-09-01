@@ -40,6 +40,11 @@ POI_SERVICE_PORT=8081
 LOCAL_FRONTEND_PORT=8091
 LOCAL_SPRING_PROFILE=dev
 LOCAL_JAVA_OPTS=-Xms1g -Xmx4g
+
+# ---------- 部署版本 ----------
+# latest / new = 打包并部署新版本；或填已上传的版本号仅切换
+# DEPLOY_VERSION=latest
+DEPLOY_VERSION=latest
 # FRONTEND_DIR=
 # BACKEND_DIR=
 # AGENT_DIR=

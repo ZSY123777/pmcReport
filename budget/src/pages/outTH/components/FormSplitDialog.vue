@@ -17,6 +17,11 @@
       <el-table-column type="selection" width="42" :selectable="() => true" :resizable="true" />
       <el-table-column prop="lineNo" label="#" width="48" :resizable="true" />
       <el-table-column prop="model" label="料号" min-width="120" show-overflow-tooltip :resizable="true" />
+      <el-table-column prop="customsInfo" label="报关资料" width="100" :resizable="true">
+        <template #default="{ row }">
+          {{ row.customsInfo || '无' }}
+        </template>
+      </el-table-column>
       <el-table-column prop="project" label="项目" min-width="100" show-overflow-tooltip :resizable="true" />
       <el-table-column prop="projectNo" label="项目号" min-width="100" show-overflow-tooltip :resizable="true" />
       <el-table-column prop="quantityPc" label="数量" width="80" :resizable="true" />

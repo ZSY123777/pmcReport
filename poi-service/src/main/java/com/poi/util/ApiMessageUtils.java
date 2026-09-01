@@ -93,6 +93,9 @@ public final class ApiMessageUtils {
             return "服务暂不可用，请确认后端与数据库已启动后重试";
         }
         if (looksTechnical(msg)) {
+            if (msg.contains("deploy-control")) {
+                return trimBusiness(msg, "操作失败，请稍后重试");
+            }
             return "操作失败，请稍后重试";
         }
         if (msg.length() > 200) {

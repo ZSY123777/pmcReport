@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import sys
 import time
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -50,6 +52,12 @@ from security.guard import SafetyError
 from ui.automation import dump_foreground, find_element
 from window import controller as window
 
+_EXECUTOR_PKG = Path(__file__).resolve().parents[1]
+_DESKTOP_ROOT = _EXECUTOR_PKG.parent
+if str(_DESKTOP_ROOT) not in sys.path:
+    sys.path.insert(0, str(_DESKTOP_ROOT))
+from shared.deploy_version import deploy_version_payload
+
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Ubuntu Executor", version="1.0.0")
@@ -72,13 +80,15 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     def health():
-        return {
+        payload = {
             "ok": True,
             "role": "ubuntu-executor",
             "playwright": browser.available(),
             "headless": bool(settings.headless),
             "ts": int(time.time() * 1000),
         }
+        payload.update(deploy_version_payload())
+        return payload
 
     def _ids(body) -> tuple[str, str | None]:
         return new_ids(body)

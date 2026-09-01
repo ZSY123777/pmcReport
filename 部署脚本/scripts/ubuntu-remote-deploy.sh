@@ -251,6 +251,67 @@ elif [[ -f "$DEPLOY_DIR/deploy.config" ]]; then
     >"$AGENT_DIR/data/secrets.env" 2>/dev/null || true
 fi
 
+verify_deploy_version() {
+  local manifest="$DEPLOY_DIR/deploy.version.json"
+  if [[ ! -f "$manifest" ]]; then
+    log "warn: 未找到 deploy.version.json，跳过版本校验"
+    return 0
+  fi
+  local ver
+  ver="$(python3 - "$manifest" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding='utf-8') as f:
+    data = json.load(f)
+print(data.get('version', ''))
+PY
+)"
+  if [[ -n "$ver" ]]; then
+    printf '%s\n' "$ver" >"$DEPLOY_DIR/active-version.txt"
+    log "当前版本: $ver"
+  fi
+  if ! python3 - "$DEPLOY_DIR" "$AGENT_DIR" "$JAR_PATH" "$manifest" <<'PY'
+import json, sys
+from pathlib import Path
+deploy_dir, agent_dir, jar_path, manifest_path = sys.argv[1:5]
+with open(manifest_path, encoding='utf-8') as f:
+    manifest = json.load(f)
+components = manifest.get('components') or {}
+
+def sha256(path: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+failed = False
+backend = components.get('backend') or {}
+expected = backend.get('sha256')
+if expected and Path(jar_path).is_file():
+    got = sha256(Path(jar_path))
+    ok = got == expected
+    print(f"[version] {'OK' if ok else 'MISMATCH'} backend jar: got={got} expected={expected}")
+    failed = failed or not ok
+
+agent_marker = Path(agent_dir) / 'DEPLOY_VERSION.json'
+if agent_marker.is_file():
+    with open(agent_marker, encoding='utf-8') as f:
+        agent_ver = json.load(f)
+    print(f"[version] OK agent DEPLOY_VERSION: {agent_ver.get('version', '')}")
+else:
+    print(f"[version] warn agent DEPLOY_VERSION.json missing (manifest={manifest.get('version', '')})")
+
+if failed:
+    raise SystemExit(2)
+PY
+  then
+    log "ERROR: 版本校验失败（文件可能未正确覆盖）"
+    exit 1
+  fi
+  log "版本校验通过"
+}
+
 # ---------- 4. desktop-agent ----------
 restart_agent() {
   if [[ ! -f "$AGENT_DIR/run.py" ]]; then
@@ -298,8 +359,18 @@ restart_agent() {
 }
 
 restart_agent
+verify_deploy_version
 if [[ "$rollback_happened" -eq 1 ]]; then
   log "部署完成（已回滚到上一个前后端版本）"
 else
+  if [[ -f "$DEPLOY_DIR/scripts/deploy-control.sh" ]]; then
+    bash "$DEPLOY_DIR/scripts/deploy-control.sh" mark-success || true
+  else
+    ver="$(cat "$DEPLOY_DIR/active-version.txt" 2>/dev/null || true)"
+    if [[ -n "$ver" ]]; then
+      printf '%s\n' "$ver" >"$DEPLOY_DIR/last-success-version.txt"
+      log "已标记上次成功版本: $ver"
+    fi
+  fi
   log "部署完成"
 fi

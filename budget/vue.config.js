@@ -121,6 +121,13 @@ const allPages = {
     title: '机器人推送',
     chunks: ['chunk-vendors', 'chunk-common', 'botNotify']
   },
+  deployVersion: {
+    entry: 'src/pages/deployVersion/main.js',
+    template: 'public/index.html',
+    filename: 'deployVersion/index.html',
+    title: '版本中控',
+    chunks: ['chunk-vendors', 'chunk-common', 'deployVersion']
+  },
   webFetch: {
     entry: 'src/pages/webFetch/main.js',
     template: 'public/index.html',

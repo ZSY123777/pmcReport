@@ -1,5 +1,15 @@
 ﻿# ubuntu-run: 先打生产前端（及必要时重编 jar）-> SSH 上传 -> remote deploy
 # 不停本地 Win 服务。win-run 只起 npm run dev，不会更新 dist/，所以这里必须 build:prod。
+#
+# 用法:
+#   .\ubuntu-run.ps1                    # 打包新版本并部署（latest）
+#   .\ubuntu-run.ps1 -Version 20260831-132045-a1b2c3d  # 仅切换已上传版本
+#   .\ubuntu-run.ps1 -ListVersions      # 查看远端版本列表
+
+param(
+    [string]$Version = "",
+    [switch]$ListVersions
+)
 
 $ErrorActionPreference = "Stop"
 $ScriptsDir = $PSScriptRoot
@@ -8,6 +18,21 @@ $StagingDir = Join-Path $ScriptsDir "staging"
 
 . (Join-Path $ScriptsDir "lib-config.ps1")
 . (Join-Path $ScriptsDir "lib-remote.ps1")
+. (Join-Path $ScriptsDir "lib-version.ps1")
+
+if ($ListVersions) {
+    & (Join-Path $ScriptsDir "ubuntu-list-versions.ps1")
+    return
+}
+
+$config = Read-DeployConfig
+Test-DeployConfigReady -Config $config -RequireSsh
+$versionPlan = Resolve-DeployVersionParam -Config $config -VersionParam $Version
+
+if ($versionPlan.mode -eq "list") {
+    & (Join-Path $ScriptsDir "ubuntu-list-versions.ps1")
+    return
+}
 
 function Write-Step([string]$Msg) {
     Write-Host ""
@@ -144,8 +169,46 @@ function Write-UnixTextFile {
     return $DestPath
 }
 
-$config = Read-DeployConfig
-Test-DeployConfigReady -Config $config -RequireSsh
+function Invoke-RemoteDeploy {
+    param(
+        $Config,
+        [string]$RemoteDir,
+        [string]$RemoteAgent,
+        [string]$RemoteJarNew,
+        [string]$DeployVersionId = ""
+    )
+    $remoteScripts = "$RemoteDir/scripts"
+    $activateSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "ubuntu-remote-activate-version.sh") -DestPath (Join-Path $StagingDir "ubuntu-remote-activate-version.sh")
+    Copy-ToRemote -Config $Config -LocalPath $activateSh -RemotePath "$remoteScripts/ubuntu-remote-activate-version.sh"
+    Invoke-RemoteCommand -Config $Config -Command "chmod +x $remoteScripts/ubuntu-remote-activate-version.sh"
+
+    if ($versionPlan.mode -eq "activate") {
+        Write-Step "[Ubuntu] activate version $($versionPlan.versionId)"
+        $actCmd = "DEPLOY_DIR=$RemoteDir AGENT_DIR=$RemoteAgent DEPLOY_VERSION=$($versionPlan.versionId) bash $remoteScripts/ubuntu-remote-activate-version.sh"
+        Invoke-RemoteCommand -Config $Config -Command $actCmd
+    }
+
+    Write-Step "[Ubuntu] remote deploy.sh"
+    $verEnv = if ($DeployVersionId) { "DEPLOY_VERSION=$DeployVersionId " } else { "" }
+    $remoteCmd = "${verEnv}chmod +x $RemoteDir/deploy.sh && DEPLOY_DIR=$RemoteDir AGENT_DIR=$RemoteAgent BACKEND_JAR_NEW_PATH=$RemoteJarNew bash $RemoteDir/deploy.sh"
+    Invoke-RemoteCommand -Config $Config -Command $remoteCmd
+}
+
+if ($versionPlan.mode -eq "activate") {
+    Write-Step "ubuntu-run (activate existing version: $($versionPlan.versionId))"
+    $remoteDir = $config["REMOTE_DIR"]
+    $remoteAgent = $config["REMOTE_AGENT_DIR"].TrimEnd('/')
+    $remoteJarNew = $config["REMOTE_BACKEND_JAR"] + ".new"
+    try {
+        Connect-RemoteSession -Config $config
+        Invoke-RemoteDeploy -Config $config -RemoteDir $remoteDir -RemoteAgent $remoteAgent -RemoteJarNew $remoteJarNew -DeployVersionId $versionPlan.versionId
+        Write-Step "[Ubuntu] done (activated $($versionPlan.versionId))"
+        & (Join-Path $ScriptsDir "ubuntu-list-versions.ps1") -ConfigPath $config["_CONFIG_PATH"]
+    } finally {
+        Disconnect-RemoteSession
+    }
+    return
+}
 
 Write-Step "ubuntu-run (build prod frontend, then upload; local services keep running)"
 Write-Host "  win-run = localhost:8091 npm run dev  |  this script = npm run build:prod -> 141" -ForegroundColor Gray
@@ -180,22 +243,57 @@ $stagingSecrets = Join-Path $StagingDir "secrets.env"
 Write-AgentSecretsFile -Config $config -TargetPath $stagingSecrets
 Write-Host "OK secrets -> $stagingSecrets" -ForegroundColor Green
 
+# ---------- version manifest ----------
+$deployVersionId = New-DeployVersionId -RepoRoot $config["_REPO_ROOT"] -ReleasesDir (Join-Path $config["_REPO_ROOT"] ".local-deploy\releases")
+Write-Step "deploy version: $deployVersionId"
+$jarName = if ($config["BACKEND_JAR_NAME"]) { $config["BACKEND_JAR_NAME"] } else { "poi-service.jar" }
+$agentSha = ""
+$frontendSha = Get-FileSha256Hex -Path $frontendZip
+$jarSha = Get-FileSha256Hex -Path $jarPath
+
 # ---------- 4. desktop-agent ----------
 Write-Step "pack desktop-agent"
 $agentTgz = Join-Path $StagingDir "desktop-agent-deploy.tgz"
 if (Test-Path $agentTgz) { Remove-Item $agentTgz -Force }
-Push-Location $config["_REPO_ROOT"]
-& tar --exclude="desktop-agent/.venv" `
-    --exclude="desktop-agent/**/.venv" `
-    --exclude="desktop-agent/**/__pycache__" `
-    --exclude="desktop-agent/.env" `
-    --exclude="desktop-agent/data/chrome-profile" `
-    --exclude="desktop-agent/data/staging" `
-    --exclude="desktop-agent/data/downloads" `
-    -czf $agentTgz desktop-agent
-if ($LASTEXITCODE -ne 0) { throw "tar desktop-agent failed" }
-Pop-Location
+$agentRoot = $config["AGENT_DIR"]
+$agentVersionFile = Join-Path $agentRoot "DEPLOY_VERSION.json"
+try {
+    Write-AgentDeployVersionFile -Path $agentVersionFile -VersionId $deployVersionId -RepoRoot $config["_REPO_ROOT"]
+    Push-Location $config["_REPO_ROOT"]
+    & tar --exclude="desktop-agent/.venv" `
+        --exclude="desktop-agent/**/.venv" `
+        --exclude="desktop-agent/**/__pycache__" `
+        --exclude="desktop-agent/.env" `
+        --exclude="desktop-agent/data/chrome-profile" `
+        --exclude="desktop-agent/data/staging" `
+        --exclude="desktop-agent/data/downloads" `
+        -czf $agentTgz desktop-agent
+    if ($LASTEXITCODE -ne 0) { throw "tar desktop-agent failed" }
+    Pop-Location
+} finally {
+    if (Test-Path $agentVersionFile) { Remove-Item $agentVersionFile -Force }
+}
+$agentSha = Get-FileSha256Hex -Path $agentTgz
 Write-Host "OK agent -> $agentTgz" -ForegroundColor Green
+
+$manifest = New-DeployManifestObject -VersionId $deployVersionId -RepoRoot $config["_REPO_ROOT"] -Components @{
+    agent = @{
+        file = "desktop-agent.tgz"
+        sha256 = $agentSha
+        marker = "desktop-agent/DEPLOY_VERSION.json"
+    }
+    frontend = @{
+        file = "dist.zip"
+        sha256 = $frontendSha
+    }
+    backend = @{
+        file = $jarName
+        sha256 = $jarSha
+    }
+}
+$manifestPath = Join-Path $StagingDir "deploy.version.json"
+Write-DeployManifestFile -Path $manifestPath -ManifestObject $manifest
+Write-Host "OK manifest -> $manifestPath" -ForegroundColor Green
 
 # ---------- 5. upload ----------
 Write-Step "upload to Ubuntu $($config['REMOTE_IP'])"
@@ -215,13 +313,14 @@ Write-Host "  unpack agent to: $remoteParent/desktop-agent" -ForegroundColor Gra
 try {
     Connect-RemoteSession -Config $config
 
-    Invoke-RemoteCommand -Config $config -Command "mkdir -p $remoteDir/jar $remoteDir/logs $remoteScripts $remoteAgent/data"
+    Invoke-RemoteCommand -Config $config -Command "mkdir -p $remoteDir/jar $remoteDir/logs $remoteScripts $remoteAgent/data $remoteDir/releases/$deployVersionId"
 
     $deployConfig = Write-UnixTextFile -SourcePath (Join-Path $DeployRoot "deploy.config") -DestPath (Join-Path $StagingDir "deploy.config")
     $remoteDeploySh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "ubuntu-remote-deploy.sh") -DestPath (Join-Path $StagingDir "ubuntu-remote-deploy.sh")
     $remoteStopSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "ubuntu-remote-stop.sh") -DestPath (Join-Path $StagingDir "ubuntu-remote-stop.sh")
     $compatDeploySh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "deploy.sh") -DestPath (Join-Path $StagingDir "deploy.sh")
     $cleanupSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "cleanup-old-backups.sh") -DestPath (Join-Path $StagingDir "cleanup-old-backups.sh")
+    $deployControlSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "deploy-control.sh") -DestPath (Join-Path $StagingDir "deploy-control.sh")
 
     $uploads = @(
         @{ Local = $remoteDeploySh; Remote = "$remoteDir/deploy.sh"; Label = "deploy.sh" },
@@ -231,10 +330,16 @@ try {
         @{ Local = $remoteStopSh; Remote = "$remoteScripts/ubuntu-remote-stop.sh"; Label = "scripts/ubuntu-remote-stop.sh" },
         @{ Local = $compatDeploySh; Remote = "$remoteScripts/deploy.sh"; Label = "scripts/deploy.sh" },
         @{ Local = $cleanupSh; Remote = "$remoteScripts/cleanup-old-backups.sh"; Label = "scripts/cleanup-old-backups.sh" },
+        @{ Local = $deployControlSh; Remote = "$remoteScripts/deploy-control.sh"; Label = "scripts/deploy-control.sh" },
         @{ Local = $stagingSecrets; Remote = "$remoteAgent/data/secrets.env"; Label = "agent secrets.env" },
+        @{ Local = $manifestPath; Remote = "$remoteDir/deploy.version.json"; Label = "deploy.version.json (live)" },
+        @{ Local = $manifestPath; Remote = "$remoteDir/releases/$deployVersionId/manifest.json"; Label = "manifest (release)" },
         @{ Local = $frontendZip; Remote = $config["REMOTE_FRONTEND_ZIP"]; Label = "dist.zip" },
+        @{ Local = $frontendZip; Remote = "$remoteDir/releases/$deployVersionId/dist.zip"; Label = "dist.zip (release)" },
         @{ Local = $jarPath; Remote = $remoteJarNew; Label = "backend jar (new)" },
-        @{ Local = $agentTgz; Remote = "/tmp/desktop-agent-deploy.tgz"; Label = "desktop-agent.tgz" }
+        @{ Local = $jarPath; Remote = "$remoteDir/releases/$deployVersionId/$jarName"; Label = "backend jar (release)" },
+        @{ Local = $agentTgz; Remote = "/tmp/desktop-agent-deploy.tgz"; Label = "desktop-agent.tgz" },
+        @{ Local = $agentTgz; Remote = "$remoteDir/releases/$deployVersionId/desktop-agent.tgz"; Label = "desktop-agent.tgz (release)" }
     )
 
     foreach ($item in $uploads) {
@@ -257,13 +362,24 @@ bash -lc 'set -euo pipefail; mkdir -p "$remoteParent"; tar -xzf /tmp/desktop-age
     Write-Host "OK agent unpacked -> $remoteAgent" -ForegroundColor Green
 
     Write-Host "OK all files uploaded" -ForegroundColor Green
+    $winUser = if ($env:USERNAME) { $env:USERNAME } else { "windows" }
+    $regCmd = "chmod +x $remoteScripts/deploy-control.sh && DEPLOY_DIR=$remoteDir AGENT_DIR=$remoteAgent bash $remoteScripts/deploy-control.sh register $deployVersionId $winUser uploaded"
+    try {
+        Invoke-RemoteCommand -Config $config -Command $regCmd | Out-Null
+        Write-Host "OK version registered: $deployVersionId" -ForegroundColor Green
+    } catch {
+        Write-Host "warn: register version failed (non-fatal): $_" -ForegroundColor Yellow
+    }
+    Write-Host "  version: $deployVersionId" -ForegroundColor Cyan
+    Write-Host "  agent sha256:   $agentSha" -ForegroundColor Gray
+    Write-Host "  frontend sha256: $frontendSha" -ForegroundColor Gray
+    Write-Host "  backend sha256:  $jarSha" -ForegroundColor Gray
 
     # ---------- 6. remote deploy ----------
-    Write-Step "[Ubuntu] remote deploy.sh"
-    $remoteCmd = "chmod +x $remoteDir/deploy.sh && DEPLOY_DIR=$remoteDir AGENT_DIR=$remoteAgent BACKEND_JAR_NEW_PATH=$remoteJarNew bash $remoteDir/deploy.sh"
-    Invoke-RemoteCommand -Config $config -Command $remoteCmd
+    Invoke-RemoteDeploy -Config $config -RemoteDir $remoteDir -RemoteAgent $remoteAgent -RemoteJarNew $remoteJarNew -DeployVersionId $deployVersionId
 
     Write-Step "[Ubuntu] done"
+    Write-Host "  active version:  $deployVersionId" -ForegroundColor Green
     Write-Host "  remote frontend: $remoteDir/dist" -ForegroundColor Green
     Write-Host "  remote backend:  $($config['REMOTE_BACKEND_JAR'])" -ForegroundColor Green
     Write-Host "  remote agent:    $remoteAgent" -ForegroundColor Green

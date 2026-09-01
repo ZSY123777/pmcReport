@@ -461,33 +461,50 @@
           @row-click="onFormRowClick"
           @selection-change="onFormSelectionChange">
           <el-table-column v-if="!isClosedLedgerView" type="selection" width="42" fixed="left" align="center" :resizable="true" />
-          <el-table-column v-if="!isClosedLedgerView" label="操作" :width="100" align="center" class-name="col-row-actions" fixed="left" :resizable="true">
+          <el-table-column v-if="!isClosedLedgerView" label="操作" min-width="150" align="center" class-name="col-row-actions" :show-overflow-tooltip="false" :resizable="true">
             <template #header>
               <span data-guide="formOps">操作</span>
             </template>
             <template #default="{ row }">
-              <el-dropdown trigger="click" placement="bottom-end" popper-class="out-th-row-action-popper" @command="(cmd) => onFormActionCommand(cmd, row)">
-                <button type="button" class="row-op-btn" title="更多操作" @click.stop>
-                  <span>操作</span>
-                  <el-icon><ArrowDown /></el-icon>
+              <div class="row-op-actions" @click.stop>
+                <button type="button" class="row-op-chip is-blue" @click="onFormActionCommand('view', row)">详情</button>
+                <button v-if="canOperateForm(row)" type="button" class="row-op-chip is-green" @click="onFormActionCommand('edit', row)">编辑</button>
+                <button
+                  v-if="canManageOutTh && normalizeOutThStatus(row.status) !== '结案'"
+                  type="button"
+                  class="row-op-chip is-blue"
+                  @click="onFormActionCommand('handle', row)">
+                  改状态
                 </button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item v-if="canOperateForm(row)" command="edit">编辑</el-dropdown-item>
-                    <el-dropdown-item v-if="canManageOutTh && normalizeOutThStatus(row.status) !== '结案'" command="handle">更改状态</el-dropdown-item>
-                    <el-dropdown-item v-if="canAccessTodo && !row.inTodo && normalizeOutThStatus(row.status) !== '结案'" command="pushTodo">加入重点待办</el-dropdown-item>
-                    <el-dropdown-item v-if="canAccessTodo && row.inTodo" command="removeTodo">取消重点待办</el-dropdown-item>
-                    <el-dropdown-item v-if="canSplitForm(row) && Number(row.lineCount) > 1" command="split">拆单</el-dropdown-item>
-                    <el-dropdown-item
-                      v-if="canDeleteForm(row)"
-                      command="delete"
-                      divided
-                      class="is-danger">
-                      删除单据…
-                    </el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
+                <button
+                  v-if="canAccessTodo && !row.inTodo && normalizeOutThStatus(row.status) !== '结案'"
+                  type="button"
+                  class="row-op-chip is-pink"
+                  @click="onFormActionCommand('pushTodo', row)">
+                  加入待办
+                </button>
+                <button
+                  v-if="canAccessTodo && row.inTodo"
+                  type="button"
+                  class="row-op-chip is-muted"
+                  @click="onFormActionCommand('removeTodo', row)">
+                  取消待办
+                </button>
+                <button
+                  v-if="canSplitForm(row) && Number(row.lineCount) > 1"
+                  type="button"
+                  class="row-op-chip is-blue"
+                  @click="onFormActionCommand('split', row)">
+                  拆单
+                </button>
+                <button
+                  v-if="canDeleteForm(row)"
+                  type="button"
+                  class="row-op-chip is-pink"
+                  @click="onFormActionCommand('delete', row)">
+                  删除
+                </button>
+              </div>
             </template>
           </el-table-column>
           <el-table-column
@@ -628,9 +645,6 @@
         </div>
       </div>
       <div v-show="activeTab === 'detail' || activeTab === 'detailClosed'" ref="detailTableContainerRef" class="table-container list-table-panel">
-        <p v-if="detailLedgerCopySelectionInfo" class="detail-ledger-copy-hint">
-          已选 {{ detailLedgerCopySelectionInfo.rows }} 行 × {{ detailLedgerCopySelectionInfo.cols }} 列，松开鼠标即复制到剪贴板
-        </p>
         <div ref="detailTableWrapRef" class="table-body-wrap">
         <el-table
           ref="detailTableRef"
@@ -656,45 +670,43 @@
           <el-table-column
             v-if="!isClosedLedgerView"
             label="操作"
-            :width="100"
+            min-width="168"
             align="center"
             class-name="col-row-actions"
             :show-overflow-tooltip="false"
-            fixed="left"
             :resizable="true">
             <template #default="{ row }">
-              <el-dropdown trigger="click" placement="bottom-end" popper-class="out-th-row-action-popper" @command="(cmd) => onRowActionCommand(cmd, row, 'detail')">
-                <button type="button" class="row-op-btn" title="更多操作" @click.stop>
-                  <span>操作</span>
-                  <el-icon class="row-op-caret"><ArrowDown /></el-icon>
+              <div class="row-op-actions" @click.stop>
+                <button type="button" class="row-op-chip is-blue" @click="onRowActionCommand('view', row, 'detail')">详情</button>
+                <button
+                  v-if="canOperateRow(row) && !isDetailBoundToForm(row)"
+                  type="button"
+                  class="row-op-chip is-green"
+                  @click="onRowActionCommand('edit', row, 'detail')">
+                  编辑
                 </button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="view">查看</el-dropdown-item>
-                    <el-dropdown-item
-                      v-if="canOperateRow(row) && !isDetailBoundToForm(row)"
-                      command="edit">
-                      编辑
-                    </el-dropdown-item>
-                    <el-dropdown-item
-                      v-if="canOperateForm({ status: row.status }) && isDetailBoundToForm(row) && row.formId"
-                      command="editForm">
-                      编辑单据
-                    </el-dropdown-item>
-                    <el-dropdown-item
-                      v-if="canDeleteDetailRow(row)"
-                      command="delete"
-                      class="is-danger">
-                      删除
-                    </el-dropdown-item>
-                    <el-dropdown-item
-                      v-else-if="isDetailBoundToForm(row)"
-                      disabled>
-                      有表单号不可删
-                    </el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
+                <button
+                  v-if="canOperateForm({ status: row.status }) && isDetailBoundToForm(row) && row.formId"
+                  type="button"
+                  class="row-op-chip is-green"
+                  @click="onRowActionCommand('editForm', row, 'detail')">
+                  编辑物料
+                </button>
+                <button
+                  v-if="canDeleteDetailRow(row)"
+                  type="button"
+                  class="row-op-chip is-pink"
+                  @click="onRowActionCommand('delete', row, 'detail')">
+                  删除
+                </button>
+                <el-tooltip
+                  v-else-if="canDeleteOutTh && isDetailBoundToForm(row)"
+                  :content="deleteDetailDisabledHint(row)"
+                  placement="top"
+                  :show-after="200">
+                  <button type="button" class="row-op-chip is-pink" disabled>删除</button>
+                </el-tooltip>
+              </div>
             </template>
           </el-table-column>
           <el-table-column
@@ -1012,7 +1024,8 @@
                       popper-class="out-th-warehouse-select-popper"
                       @visible-change="(v) => onWarehouseSelectVisible(v)"
                       @update:model-value="(v) => onFillWarehousePick(row, v)"
-                      @clear="onFillWarehousePick(row, '')">
+                      @clear="onFillWarehousePick(row, '')"
+                      @blur="() => onFillWarehouseBlur(row)">
                       <el-option
                         v-for="loc in filteredWarehouseSelectOptions"
                         :key="`${loc.factoryCode}-${loc.sapLocation}`"
@@ -1100,10 +1113,10 @@
         <div class="excel-hint">
           <el-icon><InfoFilled /></el-icon>
           <span v-if="fillDialogMode === 'extended'">提示：单号/料号只读定位；仓位可输入模糊匹配或下拉（仅启用的 SAP 库存地点）；<b class="fill-waybill-em">运单号、PO&样品必填</b>（PO&样品仅「样品」或数字/字母）；出苏州/到厂日期按行保存；其余空字段本次不改。通过「选择单号」或「Excel 导入（先选单号导出）」载入，不可手工增删行。复制/粘贴/撤销不额外受限。</span>
-          <span v-else-if="fillDialogMode === 'formEdit'">提示：按新增物料规则编辑明细；不可新增行；仓位可模糊匹配；报关由料号清单自动关联；保存会写入操作记录。Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴（无需额外权限）。</span>
-          <span v-else-if="fillIsSingleRowEdit">提示：编辑无表单物料字段。有表单号的物料请走单据编辑；状态只能在表单上改。</span>
+          <span v-else-if="fillDialogMode === 'formEdit'">提示：按新增物料规则编辑明细；待办可增删行；仓位可模糊匹配或下拉选择；报关由料号清单自动关联。Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴。</span>
+          <span v-else-if="fillIsSingleRowEdit">提示：编辑无表单物料；有表单号请用「编辑物料」；状态只能在表单上改。</span>
           <span v-else-if="fillIsSingleRowCreate">
-            提示：支持 Excel 多行粘贴；Shift+拖选；Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴；带 * 为必填；报关由料号清单自动关联。本次新增多行会合并成同一张新表单。
+            提示：支持 Excel 多行粘贴；Shift+拖选；带 * 为必填；报关由料号清单自动关联。多行保存后合并为同一张新表单。
           </span>
           <span v-else>提示：带 * 为必填；Shift+拖选多格；Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴；报关资料不可手改。</span>
         </div>
@@ -1470,16 +1483,18 @@
             </el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column v-if="canEditConfigLists" label="操作" width="140" align="center">
+        <el-table-column v-if="canEditConfigLists" label="操作" min-width="60" align="center">
           <template #default="{ row }">
-            <template v-if="blockedEditId === row.id">
-              <el-button link type="primary" size="small" :disabled="blockedModelSaving" @click="saveBlockedModelEdit(row)">保存</el-button>
-              <el-button link size="small" @click="cancelBlockedModelEdit">取消</el-button>
-            </template>
-            <template v-else>
-              <el-button link type="primary" size="small" @click="startBlockedModelEdit(row)">编辑</el-button>
-              <el-button link type="danger" size="small" @click="removeBlockedModel(row)">删除</el-button>
-            </template>
+            <div class="row-op-actions">
+              <template v-if="blockedEditId === row.id">
+                <button type="button" class="row-op-chip is-green" :disabled="blockedModelSaving" @click="saveBlockedModelEdit(row)">保存</button>
+                <button type="button" class="row-op-chip is-muted" @click="cancelBlockedModelEdit">取消</button>
+              </template>
+              <template v-else>
+                <button type="button" class="row-op-chip is-green" @click="startBlockedModelEdit(row)">编辑</button>
+                <button type="button" class="row-op-chip is-pink" @click="removeBlockedModel(row)">删除</button>
+              </template>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -1565,16 +1580,18 @@
             <span v-else>{{ row.productName || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="canEditConfigLists" label="操作" width="140" align="center" :resizable="true">
+        <el-table-column v-if="canEditConfigLists" label="操作" min-width="60" align="center" :resizable="true">
           <template #default="{ row }">
-            <template v-if="customsEditId === row.id">
-              <el-button link type="primary" size="small" :disabled="customsModelSaving" @click="saveCustomsModelEdit(row)">保存</el-button>
-              <el-button link size="small" @click="cancelCustomsModelEdit">取消</el-button>
-            </template>
-            <template v-else>
-              <el-button link type="primary" size="small" @click="startCustomsModelEdit(row)">编辑</el-button>
-              <el-button link type="danger" size="small" @click="removeCustomsModel(row)">删除</el-button>
-            </template>
+            <div class="row-op-actions">
+              <template v-if="customsEditId === row.id">
+                <button type="button" class="row-op-chip is-green" :disabled="customsModelSaving" @click="saveCustomsModelEdit(row)">保存</button>
+                <button type="button" class="row-op-chip is-muted" @click="cancelCustomsModelEdit">取消</button>
+              </template>
+              <template v-else>
+                <button type="button" class="row-op-chip is-green" @click="startCustomsModelEdit(row)">编辑</button>
+                <button type="button" class="row-op-chip is-pink" @click="removeCustomsModel(row)">删除</button>
+              </template>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -1676,16 +1693,18 @@
             <span v-else>{{ row.warehouseStatus || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="canEditConfigLists" label="操作" width="120" align="center" fixed="right">
+        <el-table-column v-if="canEditConfigLists" label="操作" min-width="60" align="center">
           <template #default="{ row }">
-            <template v-if="warehouseEditId === row.id">
-              <el-button link type="primary" size="small" :disabled="warehouseLocationSaving" @click="saveWarehouseLocationEdit(row)">保存</el-button>
-              <el-button link size="small" @click="cancelWarehouseLocationEdit">取消</el-button>
-            </template>
-            <template v-else>
-              <el-button link type="primary" size="small" @click="startWarehouseLocationEdit(row)">编辑</el-button>
-              <el-button link type="danger" size="small" @click="removeWarehouseLocation(row)">删除</el-button>
-            </template>
+            <div class="row-op-actions">
+              <template v-if="warehouseEditId === row.id">
+                <button type="button" class="row-op-chip is-green" :disabled="warehouseLocationSaving" @click="saveWarehouseLocationEdit(row)">保存</button>
+                <button type="button" class="row-op-chip is-muted" @click="cancelWarehouseLocationEdit">取消</button>
+              </template>
+              <template v-else>
+                <button type="button" class="row-op-chip is-green" @click="startWarehouseLocationEdit(row)">编辑</button>
+                <button type="button" class="row-op-chip is-pink" @click="removeWarehouseLocation(row)">删除</button>
+              </template>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -1743,10 +1762,12 @@
           <template #default="{ row }">{{ formatOutThDateTime(row.uploadedAt) || '—' }}</template>
         </el-table-column>
         <el-table-column prop="remark" label="备注" min-width="140" show-overflow-tooltip :resizable="true" />
-        <el-table-column label="操作" width="140" align="center" fixed="right" :resizable="true">
+        <el-table-column label="操作" min-width="60" align="center" :resizable="true">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="downloadFileRecord(row)">下载</el-button>
-            <el-button link type="danger" size="small" @click="removeFileRecord(row)">删除</el-button>
+            <div class="row-op-actions">
+              <button type="button" class="row-op-chip is-blue" @click="downloadFileRecord(row)">下载</button>
+              <button type="button" class="row-op-chip is-pink" @click="removeFileRecord(row)">删除</button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -2991,7 +3012,7 @@ async function onGuideFocusAction(action) {
   if (key === 'delete-form') {
     setViewTab('form')
     await nextTick()
-    pulseGuideTarget('[data-guide="formOps"]', '在「表单」操作列打开菜单 → 删除')
+    pulseGuideTarget('[data-guide="formOps"]', '在「表单」操作列点「删除」')
     return
   }
 }
@@ -3498,25 +3519,28 @@ const fillDialogTitle = computed(() => {
   if (fillDialogMode.value === 'extended') return '扩展录入 · 重点填写运单号'
   if (fillDialogMode.value === 'formEdit') {
     const no = fillFormEditMeta.value?.formNo
-    return no ? `表单 ${no}` : '表单'
+    return no ? `编辑物料 · ${no}` : '编辑物料'
   }
-  if (fillIsSingleRowEdit.value) return '编辑 - 物料列表'
+  if (fillIsSingleRowEdit.value) return '编辑物料'
   if (fillIsSingleRowCreate.value) return '新增物料（可粘贴多行）'
   return '填写 - 物料列表'
 })
 const fillDialogSaveLabel = computed(() => {
   if (fillDialogMode.value === 'extended') return '确认批量保存'
-  if (fillDialogMode.value === 'formEdit') return '保存表单'
-  if (fillIsSingleRowEdit.value) return '确认保存'
+  if (fillDialogMode.value === 'formEdit') return '确认修改'
+  if (fillIsSingleRowEdit.value) return '确认修改'
   if (fillIsSingleRowCreate.value) return '确认新增并建单'
   return '确认录入数据'
 })
-/** 扩展录入行只能来自「选择单号」，不可手工增删 */
-const fillAllowRowMutate = computed(() =>
-  !fillIsSingleRowEdit.value
-  && fillDialogMode.value !== 'formEdit'
-  && fillDialogMode.value !== 'extended'
-)
+/** 扩展录入行只能来自「选择单号」，不可手工增删；待办表单编辑可增删明细行 */
+const fillAllowRowMutate = computed(() => {
+  if (fillIsSingleRowEdit.value) return false
+  if (fillDialogMode.value === 'extended') return false
+  if (fillDialogMode.value === 'formEdit') {
+    return normalizeOutThStatus(fillFormEditMeta.value?.status) === '待办'
+  }
+  return true
+})
 const IMPORT_DIALOG_COLUMNS = {
   blocked: [
     { key: 'model', label: '料号*', sample: '260-0001', minWidth: 160 },
@@ -4291,11 +4315,23 @@ function canDeleteForm(row) {
   return normalizeOutThStatus(row?.status) === '待办'
 }
 
-/** 仅 PMC 可删无表单物料 */
+/** 仅 PMC 可删；无表单任意删；挂表单仅「待办」且非结案 */
 function canDeleteDetailRow(row) {
   if (!canDeleteOutTh.value || !row) return false
   if (isDetailFormClosed(row)) return false
-  return !isDetailBoundToForm(row)
+  if (isDetailBoundToForm(row)) {
+    return normalizeOutThStatus(row?.status) === '待办'
+  }
+  return true
+}
+
+function deleteDetailDisabledHint(row) {
+  if (!row) return '不可删除'
+  if (isDetailFormClosed(row)) return '结案不可删'
+  if (isDetailBoundToForm(row) && normalizeOutThStatus(row.status) !== '待办') {
+    return '仅待办单据可删'
+  }
+  return '不可删除'
 }
 
 /** 结案不可拆；仅物料管理员 / 超级管理员可拆（须多明细） */
@@ -4391,7 +4427,11 @@ function jumpToDetailByFormNo(formNo) {
 }
 
 function onFormActionCommand(cmd, row) {
-  if (isClosedLedgerView.value) return
+  if (isClosedLedgerView.value && cmd !== 'view') return
+  if (cmd === 'view') {
+    openFormDrawer(row)
+    return
+  }
   if (cmd === 'edit') openFormEditor(row, 'edit')
   else if (cmd === 'handle') openFormStatusChangeDialog(row)
   else if (cmd === 'pushTodo') pushFormToTodo(row)
@@ -4512,7 +4552,7 @@ async function openFormEditor(row, mode = 'edit') {
       ElMessage.error('该单据暂无明细')
       return
     }
-    // 表格模式编辑（同新增物料填写规则）：无单头、不可增行
+    // 表格模式编辑（同新增物料填写规则）：待办可增删明细行
     fillIsSingleRowEdit.value = false
     fillIsSingleRowCreate.value = false
     fillDialogMode.value = 'formEdit'
@@ -6053,10 +6093,10 @@ async function deleteTableRow(row) {
   }
   if (!canDeleteDetailRow(row)) {
     if (isDetailBoundToForm(row)) {
-      ElMessage.error('有表单号的物料不可删除；请先删除表单（可勾选是否连带删物料）')
-      return
+      ElMessage.error(deleteDetailDisabledHint(row) || '有表单号的物料仅「待办」状态可删；最后一条请删整张单据')
+    } else {
+      ElMessage.error('当前不可删除该行')
     }
-    ElMessage.error('当前不可删除该行')
     return
   }
   const id = row?.id
@@ -6064,11 +6104,16 @@ async function deleteTableRow(row) {
     ElMessage.error('该行没有数据库主键，无法操作。请重新查询后重试。')
     return
   }
+  const bound = isDetailBoundToForm(row)
+  const modelHint = String(row?.model || '').trim()
+  const modelPart = modelHint ? `（料号 ${modelHint}）` : ''
   try {
     await ElMessageBox.confirm(
-      '确认从「物料列表」删除该行吗？（仅无表单物料可删）',
-      '删除确认',
-      { type: 'error', confirmButtonText: '删除', cancelButtonText: '取消' }
+      bound
+        ? `删：将从单据 ${row.formNo || ''} 移除该物料行${modelPart}。\n\n仅「待办」可删；单据至少保留 1 条明细。`
+        : `删：将从物料列表永久删除该行${modelPart}。\n\n仅 PMC 可删无表单物料。`,
+      '删除物料',
+      { type: 'error', confirmButtonText: '确认删除', cancelButtonText: '取消' }
     )
   } catch {
     return
@@ -6252,6 +6297,23 @@ async function flushFillEditorBeforeSave() {
   stopFillEdit()
   await nextTick()
   syncFillInputsFromDom()
+  // 仓位下拉：保存前把每行输入框里的模糊文本尝试解析为 SAP（未点选选项时）
+  const whInputs = document.querySelectorAll('.fill-dialog .warehouse-select input')
+  fillRows.value.forEach((row, idx) => {
+    if (!row) return
+    const sap = String(row.warehouseLocation ?? '').trim()
+    if (sap) {
+      const resolved = resolveWarehouseLocationInput(sap)
+      if (resolved) {
+        row.factoryCode = resolved.factoryCode
+        row.warehouseLocation = resolved.warehouseLocation
+      }
+      return
+    }
+    const el = whInputs[idx]
+    const typed = String(el?.value ?? '').trim()
+    if (typed) applyWarehouseToFillRow(row, typed)
+  })
 }
 
 function onFillUrgencyPick(row, level) {
@@ -6290,6 +6352,15 @@ function onFillWarehousePick(row, sapLocation) {
   row.factoryCode = nextFactory
   row.warehouseLocation = nextSap
   fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
+}
+
+function onFillWarehouseBlur(row) {
+  if (!row) return
+  if (String(row.warehouseLocation ?? '').trim()) return
+  const idx = fillRows.value.indexOf(row)
+  const inputs = document.querySelectorAll('.fill-dialog .warehouse-select input')
+  const typed = String(inputs[idx]?.value ?? '').trim()
+  if (typed) onFillWarehousePick(row, typed)
 }
 
 function statusTagType(status) {
@@ -6365,14 +6436,6 @@ const detailLedgerCopyFocus = ref(null)
 const detailLedgerCopyDragging = ref(false)
 const detailLedgerLastDragClient = ref({ x: 0, y: 0 })
 let detailLedgerAutoScrollRafId = null
-const detailLedgerCopySelectionInfo = computed(() => {
-  const range = getDetailLedgerCopyRange()
-  if (!range) return null
-  return {
-    rows: range.r1 - range.r0 + 1,
-    cols: range.c1 - range.c0 + 1
-  }
-})
 
 function getDetailLedgerCopyRange() {
   if (!detailLedgerCopyAnchor.value || !detailLedgerCopyFocus.value) return null
@@ -7888,6 +7951,14 @@ function removeFillRow(index) {
     ElMessage.warning('扩展录入不可删行；不需要的单号请勿载入，或关闭后重新选择')
     return
   }
+  if (fillDialogMode.value === 'formEdit') {
+    const removing = fillRows.value[index]
+    const nonEmptyCount = fillRows.value.filter(r => !isFillRowEmpty(r)).length
+    if (removing && !isFillRowEmpty(removing) && nonEmptyCount <= 1) {
+      ElMessage.warning('单据至少保留一条明细')
+      return
+    }
+  }
   saveFillHistory()
   fillRows.value.splice(index, 1)
   // 扩展录入删光后保持空表；其它模式保留一行空行便于继续填
@@ -8587,6 +8658,9 @@ async function saveFillDialogData() {
           payload.lineNo = idx + 1
           syncFillRowCustomsInfo(row)
           payload.customsInfo = row.customsInfo || '无'
+          if (String(row.factoryCode || '').trim()) {
+            payload.factoryCode = String(row.factoryCode).trim()
+          }
           return payload
         })
         await updateOutThForm(meta.id, {
@@ -8704,16 +8778,6 @@ onUnmounted(() => {
   width: 100%;
 }
 
-.detail-ledger-copy-hint {
-  margin: 0 0 6px;
-  padding: 4px 10px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--out-text-secondary, #6b6458);
-  background: rgba(64, 158, 255, 0.08);
-  border-radius: 6px;
-}
-
 .ledger-copy-cell {
   display: block;
   width: 100%;
@@ -8754,8 +8818,8 @@ onUnmounted(() => {
   --out-primary-strong: #a67c52;
   --out-primary-soft: rgba(184, 149, 106, 0.14);
   --out-border: #e6ddd0;
-  --out-op-col-bg: #efe6d8;
-  --out-op-col-bg-hover: #e8dcc8;
+  --out-op-col-bg: rgba(72, 130, 128, 0.07);
+  --out-op-col-bg-hover: rgba(72, 130, 128, 0.11);
   --out-teal: #b8956a;
   --out-teal-soft: rgba(184, 149, 106, 0.12);
   --out-shadow: 0 10px 32px rgba(80, 60, 30, 0.08);
@@ -9557,28 +9621,28 @@ button.guide-jump:hover {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-width: 78px;
-  height: 30px;
-  padding: 0 12px;
+  min-width: 64px;
+  height: 24px;
+  padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 980px;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
   line-height: 1;
   cursor: default;
   white-space: nowrap;
   box-shadow: none;
-  transition: border-color var(--out-spring), background var(--out-spring),
-    box-shadow var(--out-spring), transform 100ms ease-out;
+  transition: background var(--out-spring), border-color var(--out-spring),
+    color var(--out-spring), transform 100ms ease-out;
 }
 
 .status-btn-flow {
-  min-width: 84px;
+  min-width: 68px;
 }
 
 .status-btn-label {
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .status-btn.is-clickable {
@@ -9587,8 +9651,8 @@ button.guide-jump:hover {
 
 .status-btn.is-clickable:hover {
   filter: none;
-  transform: translateY(-1px);
-  box-shadow: var(--out-shadow-soft);
+  transform: none;
+  box-shadow: none;
 }
 
 .status-btn.is-clickable:active {
@@ -9597,67 +9661,64 @@ button.guide-jump:hover {
 }
 
 .status-btn-caret {
-  font-size: 12px;
-  opacity: 0.9;
+  font-size: 11px;
+  opacity: 0.75;
   margin-left: 1px;
 }
 
 .status-btn-pending {
-  background: linear-gradient(180deg, #ff9f40 0%, #f0821e 100%);
-  border-color: #e07010;
-  color: #fff;
-  box-shadow: 0 1px 4px rgba(240, 130, 30, 0.35);
+  background: rgba(168, 132, 122, 0.12);
+  border-color: rgba(168, 132, 122, 0.2);
+  color: #8a736c;
 }
 
 .status-btn.is-clickable.status-btn-pending:hover {
-  background: linear-gradient(180deg, #ffb05a 0%, #f59028 100%);
-  border-color: #d0660c;
-  box-shadow: 0 2px 8px rgba(240, 130, 30, 0.45);
+  background: rgba(168, 132, 122, 0.18);
+  border-color: rgba(168, 132, 122, 0.28);
+  color: #7a645e;
 }
 
 .status-btn-processing {
-  background: linear-gradient(180deg, #c9a47a 0%, #b8956a 100%);
-  border-color: #a67c52;
-  color: #fff;
-  box-shadow: 0 1px 4px rgba(166, 124, 82, 0.32);
+  background: rgba(118, 148, 132, 0.12);
+  border-color: rgba(118, 148, 132, 0.2);
+  color: #6d8576;
 }
 
 .status-btn.is-clickable.status-btn-processing:hover {
-  background: linear-gradient(180deg, #d4b288 0%, #c4a078 100%);
-  border-color: #967046;
-  box-shadow: 0 2px 8px rgba(166, 124, 82, 0.42);
+  background: rgba(118, 148, 132, 0.18);
+  border-color: rgba(118, 148, 132, 0.28);
+  color: #5f7568;
 }
 
 .status-btn-customs {
-  background: linear-gradient(180deg, #5ac8fa 0%, #32ade6 100%);
-  border-color: #1f9fd4;
-  color: #fff;
-  box-shadow: 0 1px 4px rgba(50, 173, 230, 0.35);
+  background: rgba(118, 142, 162, 0.12);
+  border-color: rgba(118, 142, 162, 0.2);
+  color: #6b7f92;
 }
 
 .status-btn.is-clickable.status-btn-customs:hover {
-  background: linear-gradient(180deg, #72d0fb 0%, #48b8ea 100%);
-  border-color: #1890c4;
-  box-shadow: 0 2px 8px rgba(50, 173, 230, 0.45);
+  background: rgba(118, 142, 162, 0.18);
+  border-color: rgba(118, 142, 162, 0.28);
+  color: #5d6f80;
 }
 
 .status-btn-done {
-  background: #2c2820;
-  border-color: #2c2820;
-  color: #fff;
-  box-shadow: 0 1px 3px rgba(44, 40, 32, 0.28);
+  background: rgba(130, 140, 155, 0.12);
+  border-color: rgba(130, 140, 155, 0.2);
+  color: #6b7280;
 }
 
 .status-btn.is-clickable.status-btn-done:hover {
-  background: #000;
-  border-color: #000;
+  background: rgba(130, 140, 155, 0.18);
+  border-color: rgba(130, 140, 155, 0.28);
+  color: #5c6370;
 }
 
 .status-cell {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 34px;
+  min-height: 28px;
 }
 
 .urgency-btn {
@@ -9666,12 +9727,13 @@ button.guide-jump:hover {
   justify-content: center;
   gap: 2px;
   min-width: 44px;
-  padding: 2px 10px;
-  border: none;
-  border-radius: 999px;
-  font-size: 12px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-size: 11px;
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1;
   white-space: nowrap;
 }
 
@@ -9685,18 +9747,21 @@ button.guide-jump:hover {
 }
 
 .urgency-btn-high {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: rgba(180, 130, 130, 0.14);
+  border-color: rgba(180, 130, 130, 0.22);
+  color: #8f6666;
 }
 
 .urgency-btn-medium {
-  background: #ffedd5;
-  color: #c2410c;
+  background: rgba(180, 150, 120, 0.14);
+  border-color: rgba(180, 150, 120, 0.22);
+  color: #8a7358;
 }
 
 .urgency-btn-normal {
-  background: #ecfdf5;
-  color: #047857;
+  background: rgba(118, 148, 132, 0.12);
+  border-color: rgba(118, 148, 132, 0.2);
+  color: #6d8576;
 }
 
 .warehouse-cell {
@@ -10191,61 +10256,112 @@ button.guide-jump:hover {
   background: transparent;
 }
 
-.row-op-btn {
+.row-op-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px 0;
+  max-width: 100%;
+}
+
+.row-op-chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--out-border);
-  border-radius: 980px;
-  background: rgba(255, 255, 255, 0.9);
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: var(--out-op-col-bg);
   color: var(--out-text-secondary);
   cursor: pointer;
-  font-size: 12px;
-  font-weight: 560;
+  font-size: 11px;
+  font-weight: 500;
   letter-spacing: -0.01em;
   line-height: 1;
   white-space: nowrap;
-  transition: border-color var(--out-spring), background var(--out-spring),
+  transition: background var(--out-spring), border-color var(--out-spring),
     color var(--out-spring), transform 100ms ease-out;
 }
 
-.row-op-btn .el-icon {
-  font-size: 11px;
+.row-op-chip:hover:not(:disabled):not(.is-blue):not(.is-green):not(.is-pink):not(.is-muted) {
+  background: var(--out-op-col-bg-hover);
+  color: #5f8572;
 }
 
-.row-op-btn:hover,
-.row-op-btn.op-header-btn:hover {
-  background: var(--out-primary-soft);
-  border-color: rgba(184, 149, 106, 0.28);
-  color: var(--out-primary-strong);
-}
-
-.row-op-btn:active {
+.row-op-chip:active:not(:disabled) {
   transform: scale(0.97);
+}
+
+.row-op-chip.is-blue {
+  background: rgba(88, 130, 150, 0.12);
+  border-color: rgba(88, 130, 150, 0.2);
+  color: #5f7f92;
+}
+
+.row-op-chip.is-blue:hover:not(:disabled) {
+  background: rgba(88, 130, 150, 0.18);
+  border-color: rgba(88, 130, 150, 0.28);
+  color: #516f80;
+}
+
+.row-op-chip.is-green {
+  background: rgba(88, 140, 120, 0.12);
+  border-color: rgba(88, 140, 120, 0.2);
+  color: #5f8572;
+}
+
+.row-op-chip.is-green:hover:not(:disabled) {
+  background: rgba(88, 140, 120, 0.18);
+  border-color: rgba(88, 140, 120, 0.28);
+  color: #517564;
+}
+
+.row-op-chip.is-pink,
+.row-op-chip.is-danger {
+  background: rgba(180, 130, 140, 0.12);
+  border-color: rgba(180, 130, 140, 0.2);
+  color: #946b76;
+}
+
+.row-op-chip.is-pink:hover:not(:disabled),
+.row-op-chip.is-danger:hover:not(:disabled) {
+  background: rgba(180, 130, 140, 0.18);
+  border-color: rgba(180, 130, 140, 0.28);
+  color: #805c66;
+}
+
+.row-op-chip.is-muted {
+  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(0, 0, 0, 0.06);
+  color: var(--out-text-tertiary);
+}
+
+.row-op-chip.is-muted:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.07);
+  color: var(--out-text-secondary);
+}
+
+.row-op-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 :deep(.col-row-actions .cell) {
   overflow: visible !important;
   text-overflow: clip !important;
-  white-space: nowrap;
+  white-space: normal;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding-left: 4px;
-  padding-right: 4px;
+  padding: 4px 6px;
 }
 
 :deep(.col-row-actions .el-tooltip) {
   display: inline-flex;
   max-width: none;
-}
-
-:deep(.col-row-actions .el-dropdown) {
-  display: inline-flex;
-  vertical-align: middle;
 }
 
 /* 表格区：笔记本宽度内横向滚动，列保持可读宽度 */
@@ -10356,7 +10472,7 @@ button.guide-jump:hover {
 :deep(.demand-plan-like-table.table-detail-data .el-table__body tr:hover > td) {
   background: rgba(184, 149, 106, 0.04) !important;
 }
-/* 固定列（勾选）与普通列同色；操作列单独加深底色见 .col-row-actions */
+/* 固定列（勾选）与普通列同色；操作列不单独设底色 */
 :deep(.out-th-table) {
   --el-table-bg-color: #fff;
   --el-table-tr-bg-color: #fff;
@@ -10407,34 +10523,6 @@ button.guide-jump:hover {
 :deep(.el-table .el-table__header th.el-table-fixed-column--right) {
   background-color: rgba(0, 0, 0, 0.02) !important;
   background: rgba(0, 0, 0, 0.02) !important;
-}
-/* 操作列：表头 + 单元格加深底色（须在固定列白底规则之后，才能盖过） */
-:deep(.el-table__header th.col-row-actions),
-:deep(.el-table__body td.col-row-actions),
-:deep(.out-th-table .el-table__header th.col-row-actions),
-:deep(.out-th-table .el-table__body td.col-row-actions),
-:deep(.out-th-table .el-table__header th.el-table-fixed-column--left.col-row-actions),
-:deep(.out-th-table .el-table__body td.el-table-fixed-column--left.col-row-actions),
-:deep(.el-table .el-table__header th.el-table-fixed-column--left.col-row-actions),
-:deep(.el-table .el-table__body td.el-table-fixed-column--left.col-row-actions),
-:deep(.form-ledger-table .el-table__header th.col-row-actions),
-:deep(.form-ledger-table .el-table__body td.col-row-actions) {
-  background-color: var(--out-op-col-bg) !important;
-  background: var(--out-op-col-bg) !important;
-}
-:deep(.out-th-table .el-table__body tr:nth-child(even) > td.col-row-actions),
-:deep(.demand-plan-like-table.table-detail-data .el-table__body tr:nth-child(even) > td.col-row-actions) {
-  background-color: var(--out-op-col-bg) !important;
-  background: var(--out-op-col-bg) !important;
-}
-:deep(.out-th-table .el-table__body tr:hover > td.col-row-actions),
-:deep(.out-th-table .el-table__body tr.hover-row > td.col-row-actions),
-:deep(.out-th-table .el-table__body tr:nth-child(even):hover > td.col-row-actions),
-:deep(.el-table .el-table__body tr:hover > td.col-row-actions),
-:deep(.el-table .el-table__body tr.hover-row > td.col-row-actions),
-:deep(.demand-plan-like-table.table-detail-data .el-table__body tr:hover > td.col-row-actions) {
-  background-color: var(--out-op-col-bg-hover) !important;
-  background: var(--out-op-col-bg-hover) !important;
 }
 :deep(.ledger-table.el-table--border),
 :deep(.ledger-table.el-table--group),
@@ -11476,7 +11564,7 @@ button.guide-jump:hover {
     .toolbar-btn,
     .status-btn,
     .slicer-btn,
-    .row-op-btn,
+    .row-op-chip,
     .detail-drawer-close
   ),
   .out-th-side-menu :deep(.el-sub-menu__title),

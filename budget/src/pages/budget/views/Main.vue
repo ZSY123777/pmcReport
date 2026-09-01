@@ -319,6 +319,13 @@ export default {
               desc: '机器人配置',
               path: '/botNotify/',
               type: 'warning'
+            },
+            {
+              pageKey: 'deployVersion',
+              label: 'Ubuntu 部署版本：查看 / 切换 / 回滚',
+              desc: '版本中控',
+              path: '/deployVersion/',
+              type: 'warning'
             }
           ]
         }

@@ -36,6 +36,7 @@ public final class PortalPageCatalog {
         add(list, "gapSwap", "GAP Swap", "其他", "/gapSwap");
         add(list, "userManage", "用户管理", "系统与权限", "/userManage/");
         add(list, "botNotify", "机器人配置", "系统与权限", "/botNotify/");
+        add(list, "deployVersion", "版本中控", "系统与权限", "/deployVersion/");
         return Collections.unmodifiableList(list);
     }
 
