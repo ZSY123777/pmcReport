@@ -178,6 +178,8 @@ public class OutThFormOperations {
         if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
         OutThForm form = outThFormMapper.selectById(id);
         if (form == null) return null;
+        String keptCreatedBy = form.getCreatedBy();
+        java.time.LocalDateTime keptCreatedAt = form.getCreatedAt();
         OutThFormFields.applyHeader(form, payload);
         form.setArriveThailandDate(requireDateYmdOrEmpty(s(form.getArriveThailandDate()), "到泰国厂区日期"));
         String fb = s(fallbackMonth).isEmpty() ? s(form.getMonthKey()) : normalizeMonth(fallbackMonth);
@@ -194,6 +196,7 @@ public class OutThFormOperations {
             reconcileLegacyDetailsAfterLineUpsert(id, form, linesBefore, lineRows, actor, customsModels);
         }
         refreshFormMonthKeyFromFirstMaterial(form, fb);
+        preserveFormAuditFields(form, keptCreatedBy, keptCreatedAt);
         stampUpdateForm(form, actor);
         outThFormMapper.updateById(form);
         writeOpLog(id, form.getFormNo(), "update", "保存单据", actor);
@@ -238,6 +241,8 @@ public class OutThFormOperations {
         String remark = s(lineRow.get("remark"));
         OutThDetail detail = outThDetailMapper.selectById(legacyDetailId);
         if (detail != null) {
+            String keptCreatedBy = detail.getCreatedBy();
+            java.time.LocalDateTime keptCreatedAt = detail.getCreatedAt();
             OutThUnifiedFields.applyToDetail(detail, lineRow);
             if (!suzhou.isEmpty()) {
                 detail.setActualSuzhouDate(suzhou);
@@ -820,6 +825,23 @@ public class OutThFormOperations {
         String sap = s(detail.getWarehouseType());
         if (!factory.isEmpty()) row.put("factoryCode", factory);
         if (!sap.isEmpty()) row.put("warehouseLocation", sap);
+        String creator = s(detail.getCreatedBy());
+        if (!creator.isEmpty()) row.put("createdBy", creator);
+        if (detail.getCreatedAt() != null) {
+            row.put("createdAt", OutThUnifiedFields.formatDateTime(detail.getCreatedAt()));
+        }
+    }
+
+    private static void preserveDetailAuditFields(OutThDetail e, String createdBy, LocalDateTime createdAt) {
+        if (e == null) return;
+        if (!s(createdBy).isEmpty()) e.setCreatedBy(s(createdBy));
+        if (createdAt != null) e.setCreatedAt(createdAt);
+    }
+
+    private static void preserveFormAuditFields(OutThForm e, String createdBy, LocalDateTime createdAt) {
+        if (e == null) return;
+        if (!s(createdBy).isEmpty()) e.setCreatedBy(s(createdBy));
+        if (createdAt != null) e.setCreatedAt(createdAt);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -1015,10 +1037,11 @@ public class OutThFormOperations {
                         detail.setWarehouseType(warehouseSap);
                     }
                     if (row.containsKey("remark")) detail.setRemark(remark);
-                    detail.setCustomsInfo(s(target.getCustomsInfo()));
-                    detail.setUpdatedAt(LocalDateTime.now());
-                    detail.setUpdatedBy(actor);
-                    outThDetailMapper.updateById(detail);
+            detail.setCustomsInfo(s(target.getCustomsInfo()));
+            preserveDetailAuditFields(detail, keptCreatedBy, keptCreatedAt);
+            detail.setUpdatedAt(LocalDateTime.now());
+            detail.setUpdatedBy(actor);
+            outThDetailMapper.updateById(detail);
                 }
             } catch (Exception ignore) {
                 /* 关联物料表缺列/异常时不阻断扩展录入主路径（form_line 已更新） */
@@ -1748,6 +1771,8 @@ public class OutThFormOperations {
             try {
                 OutThDetail detail = outThDetailMapper.selectById(line.getLegacyDetailId());
                 if (detail == null) continue;
+                String keptCreatedBy = detail.getCreatedBy();
+                LocalDateTime keptCreatedAt = detail.getCreatedAt();
                 Map<String, Object> payload = findPayloadRowForLine(line, payloadRows);
                 if (form != null) {
                     detail.setStatus(OutThFormFields.normalizeFormStatus(form.getStatus()));
@@ -1790,6 +1815,7 @@ public class OutThFormOperations {
                         detail.setWarehouseType(sap);
                     }
                 }
+                preserveDetailAuditFields(detail, keptCreatedBy, keptCreatedAt);
                 detail.setUpdatedAt(LocalDateTime.now());
                 detail.setUpdatedBy(s(actor));
                 outThDetailMapper.updateById(detail);

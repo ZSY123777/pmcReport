@@ -1,10 +1,10 @@
 <template>
   <FileVaultAuthShell
-    class="main-paper-theme"
+    :class="['main-paper-theme', { 'main-has-out-th-embed': outThEmbedActive }]"
     v-model:authenticated="authenticated"
     v-model:username="authUsername"
     v-model:is-manager="authIsManager"
-    title="管理中心"
+    :title="shellTitle"
     login-title="管理中心登录"
     :show-permission="false"
     :show-audit="false"
@@ -12,6 +12,27 @@
     @ready="onAuthReady"
     @logout="onLogout"
   >
+    <template #header-leading>
+      <button
+        v-if="authenticated && outThEmbedActive"
+        type="button"
+        class="main-out-th-guide-btn"
+        title="操作说明书"
+        @click="onOutThOpenGuide"
+      >
+        操作说明书
+      </button>
+    </template>
+    <template #header-extra>
+      <div v-if="authenticated && outThEmbedActive" class="main-header-status-center">
+        <OutThStatusBoard
+          :cards="outThStatusBoardCards"
+          :active-key="outThStatusBoardActiveKey"
+          :in-header="false"
+          @card-click="onOutThStatusBoardClick"
+        />
+      </div>
+    </template>
     <div class="main-root">
       <div
         v-if="authenticated && sideCollapsed"
@@ -105,6 +126,7 @@
 
             <div class="main-panel">
               <iframe
+                ref="embedFrame"
                 v-if="embedSrc"
                 :key="embedSrc"
                 class="main-embed"
@@ -152,9 +174,11 @@
 </template>
 
 <script>
-import { FileVaultAuthShell, fetchCurrentUser, fuzzyMatchUsername } from '@fileVaultAuth'
+import { FileVaultAuthShell, fetchCurrentUser, fuzzyMatchUsername, isManager as readIsManager } from '@fileVaultAuth'
 import { Expand, Fold } from '@element-plus/icons-vue'
 import { fetchMyVisiblePages } from '@userManage'
+import OutThStatusBoard from '../../outTH/components/OutThStatusBoard.vue'
+import { buildStatusBoardCards, emptyStatusBoardCounts } from '../../outTH/constants/statusBoard.js'
 
 const SIDE_WIDTH_KEY = 'main-side-width'
 const SIDE_COLLAPSE_KEY = 'main-side-collapsed'
@@ -165,7 +189,7 @@ const SIDE_DEFAULT = 220
 
 export default {
   name: 'Main',
-  components: { FileVaultAuthShell, Expand, Fold },
+  components: { FileVaultAuthShell, Expand, Fold, OutThStatusBoard },
   data() {
     return {
       authenticated: false,
@@ -187,6 +211,8 @@ export default {
       profileLoading: false,
       profile: {},
       visiblePageKeys: null,
+      outThStatusBoardStats: { form: emptyStatusBoardCounts() },
+      outThStatusBoardActiveKey: '',
       moduleGroups: [
         {
           title: '数据与计划',
@@ -388,6 +414,10 @@ export default {
       if (!this.embedSrc) return '个人首页'
       return this.currentItem?.desc || '模块'
     },
+    shellTitle() {
+      if (!this.embedSrc) return '管理中心'
+      return this.currentItem?.label || this.currentItem?.desc || '模块'
+    },
     currentDesc() {
       if (!this.embedSrc) return '账号信息与登录概况'
       return this.currentItem?.label || this.currentItem?.hint || ''
@@ -416,6 +446,20 @@ export default {
         return { width: '0px', flexBasis: '0px' }
       }
       return { width: `${this.sideWidth}px`, flexBasis: `${this.sideWidth}px` }
+    },
+    outThEmbedActive() {
+      return /\/outTH/i.test(String(this.embedSrc || ''))
+    },
+    outThStatusBoardCards() {
+      return buildStatusBoardCards(this.outThStatusBoardStats?.form || {})
+    }
+  },
+  watch: {
+    embedSrc(next) {
+      if (!/\/outTH/i.test(String(next || ''))) {
+        this.outThStatusBoardStats = { form: emptyStatusBoardCounts() }
+        this.outThStatusBoardActiveKey = ''
+      }
     }
   },
   mounted() {
@@ -423,12 +467,14 @@ export default {
     this.restoreSideCollapsed()
     document.addEventListener('mousemove', this.onToggleMouseMove, { passive: true })
     window.addEventListener('blur', this.onWindowBlurForIframe)
+    window.addEventListener('message', this.onEmbedMessage)
   },
   beforeUnmount() {
     this.stopResize()
     clearTimeout(this._sideAnimTimer)
     document.removeEventListener('mousemove', this.onToggleMouseMove)
     window.removeEventListener('blur', this.onWindowBlurForIframe)
+    window.removeEventListener('message', this.onEmbedMessage)
   },
   methods: {
     groupKey(gi) {
@@ -575,7 +621,7 @@ export default {
     },
     async onAuthReady(payload) {
       this.authUsername = payload?.username || this.authUsername
-      this.authIsManager = !!payload?.isManager
+      this.authIsManager = !!(payload?.isManager ?? readIsManager())
       this.applyFileVaultBadge()
       this.sideMenuKey += 1
       await Promise.all([this.loadProfile(), this.loadVisiblePages()])
@@ -589,7 +635,32 @@ export default {
       this.activeItemIndex = -1
       this.profile = {}
       this.visiblePageKeys = null
+      this.outThStatusBoardStats = { form: emptyStatusBoardCounts() }
+      this.outThStatusBoardActiveKey = ''
       this.applyFileVaultBadge()
+    },
+    onOutThStatusBoardClick(card) {
+      const win = this.$refs.embedFrame?.contentWindow
+      if (!win) return
+      win.postMessage({ type: 'out-th-status-board-click', key: card.key }, window.location.origin)
+    },
+    onOutThOpenGuide() {
+      const win = this.$refs.embedFrame?.contentWindow
+      if (!win) return
+      win.postMessage({ type: 'out-th-open-guide', section: 'g-life' }, window.location.origin)
+    },
+    onEmbedMessage(ev) {
+      if (ev.origin !== window.location.origin) return
+      if (ev.data?.type !== 'out-th-status-board-state') return
+      if (!this.outThEmbedActive) return
+      const stats = ev.data.stats
+      if (stats?.form) {
+        this.outThStatusBoardStats = {
+          form: { ...stats.form },
+          todoMarked: Number(stats.todoMarked) || 0
+        }
+      }
+      this.outThStatusBoardActiveKey = ev.data.activeKey ?? ''
     },
     async loadVisiblePages() {
       try {
@@ -607,11 +678,17 @@ export default {
         const data = await fetchCurrentUser()
         this.profile = data || {}
         if (data?.username) this.authUsername = data.username
-        if (typeof data?.isManager === 'boolean') this.authIsManager = data.isManager
+        if (typeof data?.isManager === 'boolean') {
+          this.authIsManager = data.isManager
+        } else if (readIsManager()) {
+          this.authIsManager = true
+        }
       } catch (_) {
+        const mgr = !!(this.authIsManager || readIsManager())
+        this.authIsManager = mgr
         this.profile = {
           username: this.authUsername,
-          isManager: this.authIsManager
+          isManager: mgr
         }
       } finally {
         this.profileLoading = false
@@ -1136,6 +1213,44 @@ export default {
   padding: 4px 12px;
   min-height: 0;
   gap: 8px;
+  position: relative;
+}
+.main-paper-theme.main-has-out-th-embed .page-header .header-extra {
+  position: static;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  overflow: visible;
+}
+.main-header-status-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 1;
+  max-width: min(720px, calc(100vw - 360px));
+  pointer-events: none;
+}
+.main-header-status-center > * {
+  pointer-events: auto;
+}
+.main-out-th-guide-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid #a67c52;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #c9a87c 0%, #b8956a 100%);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(140, 100, 50, 0.25);
+  white-space: nowrap;
+}
+.main-out-th-guide-btn:hover {
+  background: linear-gradient(180deg, #d4b48a 0%, #c9a87c 100%);
+  color: #fff;
 }
 .main-paper-theme .page-header .title {
   color: #2c2820;
@@ -1145,6 +1260,15 @@ export default {
   letter-spacing: 0.02em;
   padding-left: 8px;
   line-height: 1.2;
+}
+.main-paper-theme .page-header .header-leading {
+  margin-left: 8px;
+  padding-left: 10px;
+  border-left-color: #d9cfc0;
+}
+.main-paper-theme .page-header .header-extra {
+  justify-content: flex-end;
+  padding: 0 4px 0 0;
 }
 .main-paper-theme .user-avatar {
   background: linear-gradient(135deg, #b8956a, #c9a87c) !important;

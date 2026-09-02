@@ -36,6 +36,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -699,6 +700,8 @@ public class OutThServiceImpl implements OutThService {
             return null;
         }
         String keptStatus = normalizeStatus(existing.getStatus());
+        String keptCreatedBy = existing.getCreatedBy();
+        java.time.LocalDateTime keptCreatedAt = existing.getCreatedAt();
         String fb = s(fallbackMonth).isEmpty() ? s(existing.getMonthKey()) : normalizeMonth(fallbackMonth);
         if (fb.isEmpty()) {
             fb = normalizeMonth(null);
@@ -707,6 +710,7 @@ public class OutThServiceImpl implements OutThService {
         applyCustomsInfoFromRegistry(existing, loadCustomsModelKeySet());
         // 状态只能走独立管理员变更接口
         existing.setStatus(keptStatus);
+        preserveDetailAuditFields(existing, keptCreatedBy, keptCreatedAt);
         stampUpdateDetail(existing, username);
         outThDetailMapper.updateById(existing);
         Map<String, Object> out = new LinkedHashMap<>();
@@ -1696,6 +1700,7 @@ public class OutThServiceImpl implements OutThService {
     }
 
     private boolean isViewer(String username) {
+        if (isSuperAdmin(username)) return false;
         return ROLE_VIEWER.equals(getOutThRoleCode(username));
     }
 
@@ -1973,6 +1978,26 @@ public class OutThServiceImpl implements OutThService {
         e.setUpdatedBy(s(username));
     }
 
+    private static void preserveDetailAuditFields(OutThDetail e, String createdBy, java.time.LocalDateTime createdAt) {
+        if (e == null) return;
+        if (StringUtils.hasText(createdBy)) {
+            e.setCreatedBy(createdBy.trim());
+        }
+        if (createdAt != null) {
+            e.setCreatedAt(createdAt);
+        }
+    }
+
+    private static void preserveFormAuditFields(OutThForm e, String createdBy, java.time.LocalDateTime createdAt) {
+        if (e == null) return;
+        if (StringUtils.hasText(createdBy)) {
+            e.setCreatedBy(createdBy.trim());
+        }
+        if (createdAt != null) {
+            e.setCreatedAt(createdAt);
+        }
+    }
+
     private static void stampCreateDetail(OutThDetail e, String username) {
         LocalDateTime now = LocalDateTime.now();
         e.setCreatedAt(now);
@@ -2216,6 +2241,9 @@ public class OutThServiceImpl implements OutThService {
     @Override
     public Map<String, Object> listLedgerReadonly(String startMonth, String endMonth, String scope, String username) {
         String actor = s(username);
+        if (isPmcOnly(actor)) {
+            scope = SCOPE_MINE;
+        }
         boolean canAccessTodo = canAccessTodo(actor);
         Map<String, Object> formLedger = outThFormOperations.listLedgerReadonly(
                 startMonth, endMonth, scope, username, loadCustomsModelKeySet());
@@ -2278,10 +2306,9 @@ public class OutThServiceImpl implements OutThService {
         }
         List<OutThDetail> detailEntities = outThDetailMapper.selectAll();
         detailEntities = filterDetailByOutSendMonth(detailEntities, normalized[0], normalized[1]);
+        // PMC scope=mine：物料列表只按单号（表单）限制，无表单物料不展示
         if (mineOnly) {
-            detailEntities = detailEntities.stream()
-                    .filter(r -> actor.equalsIgnoreCase(s(r.getCreatedBy())))
-                    .collect(Collectors.toList());
+            return Collections.emptyList();
         }
         Set<String> customsModels = loadCustomsModelKeySet();
         Map<Long, Long> todoMarkMap = loadTodoMarkMap();

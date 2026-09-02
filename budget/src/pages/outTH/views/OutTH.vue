@@ -13,7 +13,7 @@
     @logout="onAuthLogout">
     <template #header-leading>
       <button
-        v-if="authenticated"
+        v-if="authenticated && !embedMode"
         type="button"
         class="out-th-header-guide-btn"
         title="操作说明书"
@@ -22,23 +22,13 @@
       </button>
     </template>
     <template #header-extra>
-      <div v-if="authenticated" class="status-board status-board-in-header">
-        <button
-          v-for="card in statusBoardCards"
-          :key="card.key"
-          type="button"
-          class="status-board-card"
-          :class="[{ active: statusBoardActiveKey === card.key }, card.tone]"
-          @click="onStatusBoardClick(card)">
-          <span class="status-board-icon">
-            <el-icon><component :is="card.icon" /></el-icon>
-          </span>
-          <span class="status-board-meta">
-            <span class="status-board-label">{{ card.label }}</span>
-            <span class="status-board-value">{{ card.count }}</span>
-            <span v-if="card.key === 'all'" class="status-board-sub">按单据数</span>
-          </span>
-        </button>
+      <div v-if="authenticated && !embedMode" class="out-th-header-status-center">
+        <OutThStatusBoard
+          :cards="statusBoardCards"
+          :active-key="statusBoardActiveKey"
+          :in-header="false"
+          @card-click="onStatusBoardClick"
+        />
       </div>
     </template>
     <div class="out-th-root">
@@ -78,7 +68,6 @@
             <el-menu-item index="detail">
               <el-icon><List /></el-icon>
               <span class="out-th-side-item-text">物料列表</span>
-              <span class="out-th-side-badge out-th-side-badge-count">{{ sideDetailBadgeText }}</span>
             </el-menu-item>
             <el-menu-item v-if="canAccessTodo" index="todo">
               <el-icon><CircleCheck /></el-icon>
@@ -461,7 +450,7 @@
           @row-click="onFormRowClick"
           @selection-change="onFormSelectionChange">
           <el-table-column v-if="!isClosedLedgerView" type="selection" width="42" fixed="left" align="center" :resizable="true" />
-          <el-table-column v-if="!isClosedLedgerView" label="操作" min-width="150" align="center" class-name="col-row-actions" :show-overflow-tooltip="false" :resizable="true">
+          <el-table-column v-if="!isClosedLedgerView" label="操作" :width="formRowOpColumnWidth" align="center" class-name="col-row-actions" :show-overflow-tooltip="false" :resizable="true">
             <template #header>
               <span data-guide="formOps">操作</span>
             </template>
@@ -571,14 +560,13 @@
                   v-if="canManageOutTh && !isClosedLedgerView && getStatusStepOptions(row.status).length"
                   trigger="click"
                   @command="(cmd) => onFormStatusPick(row, cmd)">
-                  <button
-                    type="button"
-                    class="status-btn status-pill is-clickable status-btn-flow"
-                    :class="`status-btn-${statusBtnModifier(row.status)}`"
+                  <span
+                    class="status-label is-clickable"
+                    :class="`status-label-${statusBtnModifier(row.status)}`"
                     :title="formStatusHint(row.status) || '点击变更状态'">
-                    <span class="status-btn-label">{{ normalizeOutThStatus(row.status) }}</span>
-                    <el-icon class="status-btn-caret"><ArrowDown /></el-icon>
-                  </button>
+                    <span>{{ normalizeOutThStatus(row.status) }}</span>
+                    <el-icon class="status-label-caret"><ArrowDown /></el-icon>
+                  </span>
                   <template #dropdown>
                     <el-dropdown-menu>
                       <el-dropdown-item
@@ -591,15 +579,13 @@
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
-                <button
+                <span
                   v-else
-                  type="button"
-                  class="status-btn status-pill status-btn-flow"
-                  :class="`status-btn-${statusBtnModifier(row.status)}`"
-                  :title="formStatusHint(row.status)"
-                  disabled>
-                  <span class="status-btn-label">{{ normalizeOutThStatus(row.status) }}</span>
-                </button>
+                  class="status-label"
+                  :class="`status-label-${statusBtnModifier(row.status)}`"
+                  :title="formStatusHint(row.status)">
+                  {{ normalizeOutThStatus(row.status) }}
+                </span>
               </div>
               <button
                 v-else-if="col.prop === 'formNo'"
@@ -619,8 +605,8 @@
               </span>
               <div v-else-if="col.prop === 'urgencyLevel'" class="urgency-cell">
                 <span
-                  class="urgency-btn urgency-pill"
-                  :class="`urgency-btn-${urgencyBtnModifier(row.urgencyLevel || '一般')}`">
+                  class="urgency-label"
+                  :class="`urgency-label-${urgencyBtnModifier(row.urgencyLevel || '一般')}`">
                   {{ normalizeUrgencyLevel(row.urgencyLevel) || '一般' }}
                 </span>
               </div>
@@ -670,7 +656,7 @@
           <el-table-column
             v-if="!isClosedLedgerView"
             label="操作"
-            min-width="168"
+            :width="detailRowOpColumnWidth"
             align="center"
             class-name="col-row-actions"
             :show-overflow-tooltip="false"
@@ -678,34 +664,6 @@
             <template #default="{ row }">
               <div class="row-op-actions" @click.stop>
                 <button type="button" class="row-op-chip is-blue" @click="onRowActionCommand('view', row, 'detail')">详情</button>
-                <button
-                  v-if="canOperateRow(row) && !isDetailBoundToForm(row)"
-                  type="button"
-                  class="row-op-chip is-green"
-                  @click="onRowActionCommand('edit', row, 'detail')">
-                  编辑
-                </button>
-                <button
-                  v-if="canOperateForm({ status: row.status }) && isDetailBoundToForm(row) && row.formId"
-                  type="button"
-                  class="row-op-chip is-green"
-                  @click="onRowActionCommand('editForm', row, 'detail')">
-                  编辑物料
-                </button>
-                <button
-                  v-if="canDeleteDetailRow(row)"
-                  type="button"
-                  class="row-op-chip is-pink"
-                  @click="onRowActionCommand('delete', row, 'detail')">
-                  删除
-                </button>
-                <el-tooltip
-                  v-else-if="canDeleteOutTh && isDetailBoundToForm(row)"
-                  :content="deleteDetailDisabledHint(row)"
-                  placement="top"
-                  :show-after="200">
-                  <button type="button" class="row-op-chip is-pink" disabled>删除</button>
-                </el-tooltip>
               </div>
             </template>
           </el-table-column>
@@ -780,16 +738,16 @@
                 @click.stop
                 @dblclick.stop="openDetailDrawer(row, 'detail')">
                 <div v-if="col.prop === 'status'" class="status-cell">
-                  <span class="status-btn status-pill status-btn-flow" :class="`status-btn-${statusBtnModifier(row.status)}`">
-                    <span class="status-btn-label">{{ normalizeOutThStatus(row.status) }}</span>
+                  <span class="status-label" :class="`status-label-${statusBtnModifier(row.status)}`">
+                    {{ normalizeOutThStatus(row.status) }}
                   </span>
                 </div>
                 <template v-else-if="col.prop === 'formNo'">{{ row.formNo || '—' }}</template>
                 <template v-else-if="col.prop === 'model'">{{ row.model || '—' }}</template>
                 <div v-else-if="col.prop === 'urgencyLevel'" class="urgency-cell">
                   <span
-                    class="urgency-btn urgency-pill"
-                    :class="`urgency-btn-${urgencyBtnModifier(row.urgencyLevel || '一般')}`">
+                    class="urgency-label"
+                    :class="`urgency-label-${urgencyBtnModifier(row.urgencyLevel || '一般')}`">
                     {{ normalizeUrgencyLevel(row.urgencyLevel) || '一般' }}
                   </span>
                 </div>
@@ -874,8 +832,9 @@
     <el-dialog
       v-model="fillDialogVisible"
       :title="fillDialogTitle"
-      width="98vw"
+      :width="fillDialogWidth"
       class="fill-dialog"
+      top="5vh"
       :close-on-click-modal="false"
       :close-on-press-escape="!fillDialogSaving"
       :show-close="!fillDialogSaving"
@@ -911,6 +870,7 @@
         <div
           class="excel-table-wrapper import-flow-green-table-wrap"
           ref="fillTableWrapper"
+          :style="fillTableWrapperStyle"
           tabindex="-1"
           @paste="handleFillPaste"
           @keydown="handleFillTableKeyDown">
@@ -947,24 +907,14 @@
                 <td class="index-cell" style="text-align: center; background-color: #f5f7fa;">{{ getFillActualRowIndex(rowIndex) + 1 }}</td>
                 <td v-if="fillAllowRowMutate" class="action-cell">
                   <div class="row-actions">
-                    <el-tooltip content="向上插入一行" placement="top">
-                      <el-button
-                        type="text"
-                        size="small"
-                        :icon="ArrowUp"
-                        @click.stop="insertFillRowAbove(getFillActualRowIndex(rowIndex))"
-                        class="action-btn">
-                      </el-button>
-                    </el-tooltip>
-                    <el-tooltip content="删除这一行" placement="top">
-                      <el-button
-                        type="text"
-                        size="small"
-                        :icon="Delete"
-                        @click.stop="removeFillRow(getFillActualRowIndex(rowIndex))"
-                        class="action-btn delete-btn">
-                      </el-button>
-                    </el-tooltip>
+                    <el-button
+                      link
+                      type="danger"
+                      size="small"
+                      @click.stop="removeFillRow(getFillActualRowIndex(rowIndex))"
+                      class="action-btn delete-btn">
+                      删除
+                    </el-button>
                   </div>
                 </td>
                 <td
@@ -988,14 +938,13 @@
                   @paste="handleFillPaste">
                   <div v-if="isFillUrgencyColumn(col.prop)" class="urgency-cell" @click.stop>
                     <el-dropdown trigger="click" @command="(cmd) => onFillUrgencyPick(row, cmd)">
-                      <button
-                        type="button"
-                        class="urgency-btn urgency-pill is-clickable"
-                        :class="`urgency-btn-${urgencyBtnModifier(row[col.prop] || '一般')}`"
+                      <span
+                        class="urgency-label is-clickable"
+                        :class="`urgency-label-${urgencyBtnModifier(row[col.prop] || '一般')}`"
                         title="点击修改紧急程度">
                         <span>{{ normalizeUrgencyLevel(row[col.prop]) || '一般' }}</span>
-                        <el-icon class="status-btn-caret"><ArrowDown /></el-icon>
-                      </button>
+                        <el-icon class="status-label-caret"><ArrowDown /></el-icon>
+                      </span>
                       <template #dropdown>
                         <el-dropdown-menu>
                           <el-dropdown-item
@@ -1040,53 +989,39 @@
                     {{ row[col.prop] || '' }}
                   </div>
                   <div
-                    v-else-if="isFillDateColumn(col.prop)"
+                    v-else-if="isFillDateColumn(col.prop) && fillEditingCell.rowIndex === getFillActualRowIndex(rowIndex) && fillEditingCell.colIndex === colIndex"
                     class="cell-date-edit"
                     @mousedown.stop="onFillDateCellMouseDown($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
                     @click.stop
                   >
-                    <input
-                      class="cell-input cell-date-text"
-                      type="text"
-                      placeholder="YYYY/MM/DD"
-                      v-model="row[col.prop]"
-                      @keydown="handleFillInputKeyDown"
-                      @blur="onFillDateBlur(row, col.prop)"
-                      @keydown.enter.prevent="finishFillCellAndMoveNext(row, col.prop, getFillActualRowIndex(rowIndex), colIndex)"
-                      @keydown.tab.prevent="moveToFillNextCell(getFillActualRowIndex(rowIndex), colIndex, false)"
-                      @keydown.esc="stopFillEdit"
-                      @keydown.arrow-up.prevent="moveToFillCell(getFillActualRowIndex(rowIndex) - 1, colIndex)"
-                      @keydown.arrow-down.prevent="moveToFillCell(getFillActualRowIndex(rowIndex) + 1, colIndex)"
-                      @keydown.arrow-left.prevent="moveToFillCell(getFillActualRowIndex(rowIndex), colIndex - 1)"
-                      @keydown.arrow-right.prevent="moveToFillCell(getFillActualRowIndex(rowIndex), colIndex + 1)"
-                      @paste="handleFillPaste"
-                    >
                     <el-date-picker
-                      class="cell-date-picker"
+                      class="cell-date-picker cell-date-picker-full"
                       :model-value="fillDatePickerValue(row[col.prop])"
                       type="date"
                       size="small"
                       format="YYYY/MM/DD"
                       value-format="YYYY/MM/DD"
-                      placeholder=""
+                      placeholder="YYYY/MM/DD"
                       :clearable="false"
+                      editable
                       teleported
                       placement="bottom-end"
                       popper-class="out-th-fill-date-popper"
-                      title="日历选择"
                       @update:model-value="(v) => onFillDatePicked(row, col.prop, v)"
                       @visible-change="onFillDatePickerVisible"
+                      @blur="onFillDateBlur(row, col.prop)"
                       @mousedown.stop="onFillDatePickerMouseDown($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
                       @click.stop
                     />
                   </div>
-                  <div class="cell-content" v-else-if="isFillStatusColumn(col.prop) || isFillCustomsColumn(col.prop) || isFillWarehouseColumn(col.prop) || (fillEditingCell.rowIndex !== getFillActualRowIndex(rowIndex) || fillEditingCell.colIndex !== colIndex)">
+                  <div class="cell-content" v-else-if="isFillStatusColumn(col.prop) || isFillCustomsColumn(col.prop) || isFillWarehouseColumn(col.prop) || isFillDateColumn(col.prop) || (fillEditingCell.rowIndex !== getFillActualRowIndex(rowIndex) || fillEditingCell.colIndex !== colIndex)">
                     <el-tag v-if="isFillStatusColumn(col.prop)" size="small" :type="statusTagType(row[col.prop])">
                       {{ row[col.prop] || '待办' }}
                     </el-tag>
                     <el-tag v-else-if="isFillCustomsColumn(col.prop)" size="small" :type="row[col.prop] === '有' ? 'success' : 'info'">
                       {{ row[col.prop] || '无' }}
                     </el-tag>
+                    <template v-else-if="isFillDateColumn(col.prop)">{{ displayOutThDate(row[col.prop]) || '—' }}</template>
                     <template v-else>{{ row[col.prop] || '' }}</template>
                   </div>
                   <input
@@ -1122,7 +1057,7 @@
         </div>
       </div>
       <div
-        v-if="!fillIsSingleRowEdit"
+        v-if="!fillIsSingleRowEdit && fillRows.length > fillPageSize"
         class="pagination-container"
         style="margin-top: 12px; display: flex; justify-content: center; padding: 0 20px;">
         <el-pagination
@@ -1848,14 +1783,14 @@
           <el-table-column prop="formNo" label="单号" width="132" show-overflow-tooltip />
       <el-table-column prop="status" label="状态" width="110" align="center">
         <template #default="{ row }">
-          <span class="status-btn status-pill status-btn-flow" :class="`status-btn-${statusBtnModifier(row.status)}`">
-            <span class="status-btn-label">{{ normalizeOutThStatus(row.status) }}</span>
+          <span class="status-label" :class="`status-label-${statusBtnModifier(row.status)}`">
+            {{ normalizeOutThStatus(row.status) }}
           </span>
         </template>
       </el-table-column>
           <el-table-column prop="urgencyLevel" label="紧急程度" width="88" align="center">
             <template #default="{ row }">
-              <span class="urgency-btn urgency-pill" :class="`urgency-btn-${urgencyBtnModifier(row.urgencyLevel || '一般')}`">
+              <span class="urgency-label" :class="`urgency-label-${urgencyBtnModifier(row.urgencyLevel || '一般')}`">
                 {{ normalizeUrgencyLevel(row.urgencyLevel) || '一般' }}
               </span>
             </template>
@@ -1947,8 +1882,8 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, ArrowUp, CircleCheck, CircleClose, Clock, Delete, Document, Download, Filter, FolderOpened, InfoFilled, List, Loading, OfficeBuilding, Plus, Promotion, Setting, UserFilled } from '@element-plus/icons-vue'
-import { FileVaultAuthShell, clearAuth, formatApiError } from '@fileVaultAuth'
+import { ArrowDown, ArrowUp, CircleCheck, CircleClose, Clock, Document, Download, Filter, FolderOpened, InfoFilled, List, Loading, OfficeBuilding, Plus, Promotion, Setting, UserFilled } from '@element-plus/icons-vue'
+import { FileVaultAuthShell, clearAuth, formatApiError, isManager as readIsManager } from '@fileVaultAuth'
 import { OutThRolesPanel } from '@userManage'
 import FormDrawer from '../components/FormDrawer.vue'
 import FormNoTracePanel from '../components/FormNoTracePanel.vue'
@@ -1959,6 +1894,8 @@ import ImportExcelDialog from '../components/ImportExcelDialog.vue'
 import { EXPORT_SHEET_OPTIONS } from '../exportSheetOptions'
 import FormMergeDialog from '../components/FormMergeDialog.vue'
 import FormSplitDialog from '../components/FormSplitDialog.vue'
+import OutThStatusBoard from '../components/OutThStatusBoard.vue'
+import { buildStatusBoardCards, emptyStatusBoardCounts } from '../constants/statusBoard.js'
 import { FORM_TABLE_COLUMNS as FORM_TABLE_COLUMN_DEFS, FORM_STATUS_HINT, OUT_TH_DATETIME_PROPS, formatOutThDateTime, summarizeFormCustoms, customsSummaryTone, isValidPoSample, poSampleErrorMessage, PO_SAMPLE_TIP } from '../formUtils'
 import {
   changeOutThFormStatus,
@@ -3285,25 +3222,44 @@ const fillIsSingleRowEdit = ref(false)
 const fillIsSingleRowCreate = ref(false)
 /** 表单编辑（表格模式）时保留单头，保存写回 updateForm */
 const fillFormEditMeta = ref(null)
-/** 填写弹窗表头列宽：按列配置宽度展示，长文本/日期列设下限 */
-const FILL_DIALOG_HEADER_MIN_PX = 72
-const FILL_DIALOG_COL_MIN_WIDTH = {
-  actualSuzhouDate: 136,
-  arriveThailandDate: 136,
-  description: 260,
-  project: 180,
-  model: 140,
-  remark: 180,
-  customsInfo: 100,
-  urgencyLevel: 100
+/** 填写弹窗表头列宽：紧凑展示，避免单行撑得过宽 */
+const FILL_DIALOG_COL_WIDTH = {
+  urgencyLevel: 72,
+  warehouseLocation: 112,
+  actualSuzhouDate: 88,
+  arriveThailandDate: 88,
+  waybillNo: 92,
+  customsInfo: 72,
+  project: 76,
+  projectNo: 84,
+  poSample: 92,
+  model: 100,
+  version: 52,
+  description: 112,
+  boxCount: 56,
+  quantityPc: 64,
+  receiver: 72,
+  pmc: 64,
+  outsourceStaff: 72,
+  remark: 96,
+  typeName: 72,
+  quarter: 64,
+  oaNo: 88,
+  mcSyncNotice: 120,
+  productGroup: 88,
+  formNo: 100,
+  status: 72
 }
-const fillIndexColW = 48
-const fillActionColW = 64
+const fillIndexColW = 40
+const fillActionColW = 50
 
 function getFillHeaderColWidthPx(col) {
-  const base = Number(col?.width) || 120
-  const floor = FILL_DIALOG_COL_MIN_WIDTH[col?.prop] || FILL_DIALOG_HEADER_MIN_PX
-  return Math.max(floor, base)
+  const prop = col?.prop
+  if (prop && FILL_DIALOG_COL_WIDTH[prop] != null) {
+    return FILL_DIALOG_COL_WIDTH[prop]
+  }
+  const base = Number(col?.width) || 96
+  return Math.max(56, Math.round(base * 0.68))
 }
 
 const fillRows = ref([])
@@ -3465,6 +3421,9 @@ const filteredDetailRows = computed(() => {
     .filter(matchFormNoKeyword)
     .filter(matchWarehouseFilterKeyword)
     .filter(matchModelKeyword)
+  if (isPmc.value) {
+    rows = rows.filter(isDetailRowViewableForPmc)
+  }
   if (activeTab.value === 'detailClosed') {
     rows = rows.filter(row => isDetailFormClosed(row))
   } else if (activeTab.value === 'detail') {
@@ -3490,7 +3449,7 @@ const filteredTodoRows = computed(() => filteredFormRows.value)
 const detailHeaderFilterAllowed = reactive({})
 const formHeaderFilterAllowed = reactive({})
 const todoHeaderFilterAllowed = reactive({})
-const detailSort = reactive({ prop: 'actualSuzhouDate', order: 'desc' })
+const detailSort = reactive({ prop: 'formNo', order: 'desc' })
 const formSort = reactive({ prop: 'createdAt', order: 'desc' })
 const todoSort = reactive({ prop: 'createdAt', order: 'desc' })
 const detailPage = reactive({ pageNum: 1, pageSize: 50 })
@@ -3505,7 +3464,7 @@ const todoFilterPopoverDraft = ref(new Set())
 const todoFilterPopoverProp = ref('')
 const todoFilterSearch = ref('')
 
-const finalDetailRows = computed(() => applyHeaderFilterAndSort(filteredDetailRows.value, detailHeaderFilterAllowed, detailSort))
+const finalDetailRows = computed(() => applyDetailHeaderFilterAndSort(filteredDetailRows.value, detailHeaderFilterAllowed, detailSort))
 const finalFormRows = computed(() => applyHeaderFilterAndSort(filteredFormRows.value, formHeaderFilterAllowed, formSort))
 const finalTodoRows = computed(() => finalFormRows.value)
 const fillColumns = computed(() => {
@@ -3525,6 +3484,13 @@ const fillDialogTitle = computed(() => {
   if (fillIsSingleRowCreate.value) return '新增物料（可粘贴多行）'
   return '填写 - 物料列表'
 })
+
+const fillDialogWidth = computed(() => {
+  if (fillDialogMode.value === 'extended') return '98vw'
+  if (typeof window === 'undefined') return '1280px'
+  return `${Math.min(1280, Math.floor(window.innerWidth * 0.96))}px`
+})
+
 const fillDialogSaveLabel = computed(() => {
   if (fillDialogMode.value === 'extended') return '确认批量保存'
   if (fillDialogMode.value === 'formEdit') return '确认修改'
@@ -3618,6 +3584,19 @@ const pagedFillRows = computed(() => {
   return fillRows.value.slice(start, start + fillPageSize.value)
 })
 
+const fillTableWrapperStyle = computed(() => {
+  const rowCount = Math.max(pagedFillRows.value.length, 1)
+  const contentH = 32 + rowCount * 32 + 16
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800
+  const maxH = Math.max(380, Math.floor(vh * 0.58 - 210))
+  const comfortMin = Math.min(320, maxH)
+  const height = Math.min(Math.max(contentH, comfortMin), maxH)
+  return {
+    height: `${height}px`,
+    maxHeight: `${maxH}px`
+  }
+})
+
 function getSlicerCellValue(row, key) {
   if (key === 'status') return normalizeOutThStatus(row?.status)
   if (key === 'formBound') {
@@ -3665,18 +3644,13 @@ function toggleSlicerItem(key, val) {
 }
 
 /** 顶部状态小看板：全库「表单」计数（不受月份查询影响），点击仍筛选当前列表 */
-const STATUS_BOARD_META = [
-  { key: 'all', label: '总表单', icon: Document, tone: 'tone-total' },
-  { key: '待办', label: '待办', icon: Clock, tone: 'tone-pending' },
-  { key: '已外发', label: '已外发', icon: Loading, tone: 'tone-processing' },
-  { key: '结案', label: '结案', icon: CircleCheck, tone: 'tone-done' }
-]
-
-const emptyStatusBoardCounts = () => ({
-  total: 0,
-  待办: 0,
-  已外发: 0,
-  结案: 0
+const embedMode = computed(() => {
+  if (typeof window === 'undefined') return false
+  try {
+    return new URLSearchParams(window.location.search).get('embed') === '1'
+  } catch {
+    return false
+  }
 })
 
 const statusBoardStatsCache = ref({
@@ -3684,14 +3658,61 @@ const statusBoardStatsCache = ref({
   todoMarked: 0
 })
 
+function getViewableFormRows(rows) {
+  const list = Array.isArray(rows) ? rows : []
+  if (!isPmc.value) return list
+  const mine = String(authUsername.value || '').trim()
+  if (!mine) return list
+  return list.filter((row) => String(row?.createdBy || '').trim() === mine)
+}
+
+/** PMC 物料可见性：仅看自己创建的表单下的物料，与物料创建人无关 */
+function getViewableFormKeySet(rows) {
+  const formNos = new Set()
+  const formIds = new Set()
+  for (const row of getViewableFormRows(rows)) {
+    const formNo = String(row?.formNo || '').trim()
+    if (formNo) formNos.add(formNo)
+    const formId = row?.formId ?? row?.id
+    if (formId != null && String(formId).trim()) formIds.add(String(formId).trim())
+  }
+  return { formNos, formIds }
+}
+
+function isDetailRowViewableForPmc(row) {
+  if (!isPmc.value) return true
+  const { formNos, formIds } = getViewableFormKeySet(formRows.value)
+  const formNo = String(row?.formNo || '').trim()
+  if (formNo && formNos.has(formNo)) return true
+  const formId = row?.formId
+  if (formId != null && formIds.has(String(formId).trim())) return true
+  return false
+}
+
+function refreshStatusBoardFormCounts() {
+  const viewable = getViewableFormRows(formRows.value)
+  const counts = emptyStatusBoardCounts()
+  for (const row of viewable) {
+    counts.total += 1
+    const st = normalizeOutThStatus(row.status)
+    if (Object.prototype.hasOwnProperty.call(counts, st)) {
+      counts[st] += 1
+    }
+  }
+  statusBoardStatsCache.value = {
+    ...statusBoardStatsCache.value,
+    form: counts
+  }
+  postStatusBoardStateToParent()
+}
+
 async function loadStatusBoardStats() {
   if (!authenticated.value) return
   try {
     const res = await getOutThStatusStats()
     const data = res?.data || {}
-    const formCounts = data.form || data.detail || {}
     statusBoardStatsCache.value = {
-      form: { ...emptyStatusBoardCounts(), ...formCounts },
+      ...statusBoardStatsCache.value,
       todoMarked: Number(data.todoMarked) || 0
     }
   } catch {
@@ -3699,13 +3720,42 @@ async function loadStatusBoardStats() {
   }
 }
 
-const statusBoardCards = computed(() => {
-  const counts = statusBoardStatsCache.value.form
-  return STATUS_BOARD_META.map(meta => ({
-    ...meta,
-    count: meta.key === 'all' ? (Number(counts.total) || 0) : (Number(counts[meta.key]) || 0)
-  }))
-})
+function postStatusBoardStateToParent() {
+  if (!embedMode.value || typeof window === 'undefined' || window.parent === window) return
+  const cache = statusBoardStatsCache.value
+  const form = cache?.form || {}
+  window.parent.postMessage(
+    {
+      type: 'out-th-status-board-state',
+      activeKey: String(statusBoardActiveKey.value || ''),
+      stats: {
+        form: {
+          total: Number(form.total) || 0,
+          待办: Number(form['待办']) || 0,
+          已外发: Number(form['已外发']) || 0,
+          结案: Number(form['结案']) || 0
+        },
+        todoMarked: Number(cache?.todoMarked) || 0
+      }
+    },
+    window.location.origin
+  )
+}
+
+function onEmbedStatusBoardMessage(ev) {
+  if (typeof window === 'undefined') return
+  if (ev.origin !== window.location.origin) return
+  if (ev.data?.type === 'out-th-open-guide') {
+    openGuide(ev.data?.section || 'g-life')
+    return
+  }
+  if (ev.data?.type !== 'out-th-status-board-click') return
+  const key = String(ev.data.key || '')
+  const card = statusBoardCards.value.find((item) => item.key === key) || { key }
+  onStatusBoardClick(card)
+}
+
+const statusBoardCards = computed(() => buildStatusBoardCards(statusBoardStatsCache.value.form))
 
 const statusBoardActiveKey = computed(() => {
   const selected = slicerSelections.status
@@ -3742,7 +3792,12 @@ function onStatusBoardClick(card) {
     if (activeTab.value === 'detail' || activeTab.value === 'detailClosed') detailPage.pageNum = 1
     else formPage.pageNum = 1
   }
+  postStatusBoardStateToParent()
 }
+
+watch(statusBoardActiveKey, () => {
+  postStatusBoardStateToParent()
+})
 
 function rebuildSlicers() {
   const rows = (activeTab.value === 'detail' || activeTab.value === 'detailClosed') ? detailRows.value : formRows.value
@@ -3826,8 +3881,16 @@ watch(sideMenuKey, () => {
   nextTick(() => openAllSideMenus())
 })
 
-watch(authenticated, (ok) => {
-  if (ok) nextTick(() => openAllSideMenus())
+watch(authenticated, async (ok) => {
+  if (ok) {
+    if (readIsManager()) authIsManager.value = true
+    nextTick(() => openAllSideMenus())
+    await refreshOutThManagePermission()
+    if (!formRows.value.length && !detailRows.value.length) {
+      loadAvailableMonths()
+      queryData()
+    }
+  }
 })
 
 const sideUserInitial = computed(() => {
@@ -3836,17 +3899,10 @@ const sideUserInitial = computed(() => {
 })
 
 const sideFormBadgeCount = computed(() =>
-  formRows.value.filter(r => normalizeOutThStatus(r.status) !== '结案').length
-)
-const sideDetailBadgeCount = computed(() =>
-  detailRows.value.filter(r => !isDetailFormClosed(r)).length
+  getViewableFormRows(formRows.value).filter(r => normalizeOutThStatus(r.status) !== '结案').length
 )
 const sideFormBadgeText = computed(() => {
   const n = sideFormBadgeCount.value
-  return n > 99 ? '99+' : String(n)
-})
-const sideDetailBadgeText = computed(() => {
-  const n = sideDetailBadgeCount.value
   return n > 99 ? '99+' : String(n)
 })
 
@@ -4037,7 +4093,7 @@ function handleHeaderClickSort(tab, prop) {
     targetSort.order = 'desc'
     return
   }
-  targetSort.prop = tab === 'form' ? 'createdAt' : (tab === 'detail' ? 'actualSuzhouDate' : 'createdAt')
+  targetSort.prop = tab === 'form' ? 'createdAt' : (tab === 'detail' ? 'formNo' : 'createdAt')
   targetSort.order = 'desc'
 }
 
@@ -4217,6 +4273,39 @@ function applyHeaderFilterAndSort(rows, headerFilterMap, sortState) {
   return sorted
 }
 
+/** 物料列表：先按单号（与表单列表同规则），再按用户选中的列 */
+function applyDetailHeaderFilterAndSort(rows, headerFilterMap, sortState) {
+  let out = rows
+  Object.entries(headerFilterMap).forEach(([prop, selected]) => {
+    if (!(selected instanceof Set)) return
+    if (selected.size === 0) return
+    out = out.filter(row => selected.has(toFilterKey(row[prop])))
+  })
+  const sorted = [...out]
+  const prop = sortState.prop || 'formNo'
+  const order = sortState.order || 'desc'
+  if (!prop || !order) return sorted
+
+  sorted.sort((a, b) => {
+    const formCmp = compareCellValue(a.formNo, b.formNo)
+    if (prop === 'formNo') {
+      if (formCmp !== 0) return order === 'desc' ? -formCmp : formCmp
+    } else if (formCmp !== 0) {
+      return -formCmp
+    }
+    if (prop !== 'formNo') {
+      const colCmp = compareCellValue(a[prop], b[prop])
+      if (colCmp !== 0) return order === 'desc' ? -colCmp : colCmp
+    }
+    const dateCmp = compareCellValue(a.actualSuzhouDate, b.actualSuzhouDate)
+    if (dateCmp !== 0) return -dateCmp
+    const idA = Number(a?.id ?? a?.legacyDetailId ?? 0)
+    const idB = Number(b?.id ?? b?.legacyDetailId ?? 0)
+    return idA - idB
+  })
+  return sorted
+}
+
 function compareCellValue(a, b) {
   const as = String(a ?? '').trim()
   const bs = String(b ?? '').trim()
@@ -4249,7 +4338,7 @@ function parseYmdToSortNumber(text) {
 function resetHeaderFiltersAndSort(tabName) {
   if (tabName === 'detail') {
     Object.keys(detailHeaderFilterAllowed).forEach(key => delete detailHeaderFilterAllowed[key])
-    detailSort.prop = 'actualSuzhouDate'
+    detailSort.prop = 'formNo'
     detailSort.order = 'desc'
     return
   }
@@ -4259,7 +4348,8 @@ function resetHeaderFiltersAndSort(tabName) {
 }
 
 async function refreshOutThManagePermission() {
-  if (!authenticated.value) {
+  const loggedIn = authenticated.value || !!authUsername.value || readIsManager()
+  if (!loggedIn) {
     canCreateMaterial.value = false
     canManageOutTh.value = false
     canDeleteOutTh.value = false
@@ -4280,25 +4370,29 @@ async function refreshOutThManagePermission() {
     isViewer.value = !!data.isViewer
     isPmc.value = !!data.isPmc
     canGrantRoles.value = !!data.canGrantRoles
+    if (data.isSuperAdmin || data.isGlobalManager) authIsManager.value = true
     if (!canAccessTodo.value && activeTab.value === 'todo') {
       activeTab.value = 'form'
     }
   } catch {
-    canCreateMaterial.value = !!authIsManager.value
-    canManageOutTh.value = !!authIsManager.value
+    const mgr = !!(authIsManager.value || readIsManager())
+    canCreateMaterial.value = mgr
+    canManageOutTh.value = mgr
     canDeleteOutTh.value = false
-    canSplitMergeForm.value = !!authIsManager.value
+    canSplitMergeForm.value = mgr
     isViewer.value = false
     isPmc.value = false
-    canGrantRoles.value = !!authIsManager.value
+    canGrantRoles.value = mgr
+    if (mgr) authIsManager.value = true
     if (!canAccessTodo.value && activeTab.value === 'todo') activeTab.value = 'form'
   }
 }
 
-function onAuthReady() {
-  refreshOutThManagePermission()
+async function onAuthReady(payload) {
+  if (payload?.username) authUsername.value = payload.username
+  authIsManager.value = !!(payload?.isManager ?? readIsManager())
+  await refreshOutThManagePermission()
   loadAvailableMonths()
-  loadStatusBoardStats()
   queryData()
 }
 
@@ -4339,6 +4433,51 @@ function canSplitForm(row) {
   if (!row) return false
   return canSplitMergeForm.value && normalizeOutThStatus(row.status) !== '结案'
 }
+
+function estimateRowOpColumnWidth(labels) {
+  if (!labels?.length) return 56
+  const gap = 4
+  const cellPadding = 12
+  let width = cellPadding
+  labels.forEach((label, index) => {
+    const btnW = Math.max(44, String(label).length * 11 + 20)
+    width += btnW
+    if (index > 0) width += gap
+  })
+  width += cellPadding
+  return Math.min(Math.max(width, 56), 420)
+}
+
+function getFormRowActionLabels(row) {
+  const labels = ['详情']
+  if (canOperateForm(row)) labels.push('编辑')
+  if (canManageOutTh.value && normalizeOutThStatus(row.status) !== '结案') labels.push('改状态')
+  if (canAccessTodo.value && !row.inTodo && normalizeOutThStatus(row.status) !== '结案') labels.push('加入待办')
+  if (canAccessTodo.value && row.inTodo) labels.push('取消待办')
+  if (canSplitForm(row) && Number(row.lineCount) > 1) labels.push('拆单')
+  if (canDeleteForm(row)) labels.push('删除')
+  return labels
+}
+
+const formRowOpColumnWidth = computed(() => {
+  let maxW = estimateRowOpColumnWidth(['详情'])
+  const sample = finalFormRows.value.length ? finalFormRows.value : formRows.value
+  for (const row of sample) {
+    maxW = Math.max(maxW, estimateRowOpColumnWidth(getFormRowActionLabels(row)))
+  }
+  if (!sample.length) {
+    const labels = ['详情']
+    if (!isViewer.value && (canCreateMaterial.value || canManageOutTh.value)) labels.push('编辑')
+    if (canManageOutTh.value) labels.push('改状态')
+    if (canAccessTodo.value) labels.push('加入待办')
+    if (canSplitMergeForm.value) labels.push('拆单')
+    if (canDeleteOutTh.value) labels.push('删除')
+    maxW = Math.max(maxW, estimateRowOpColumnWidth(labels))
+  }
+  return maxW
+})
+
+const detailRowOpColumnWidth = computed(() => estimateRowOpColumnWidth(['详情']))
 
 const canMergeSelectedForms = computed(() => {
   if (!canSplitMergeForm.value) return false
@@ -5038,9 +5177,10 @@ async function queryData() {
   const [startMonth, endMonth] = monthRange.value || []
   loading.value = true
   try {
+    const ledgerScope = isPmc.value ? 'mine' : 'all'
     const [formsRes, ledgerRes] = await Promise.all([
       getOutThForms({ startMonth, endMonth }),
-      getOutThLedgerReadonly({ startMonth, endMonth })
+      getOutThLedgerReadonly({ startMonth, endMonth, scope: ledgerScope })
     ])
     const formsData = formsRes?.data || {}
     formRows.value = Array.isArray(formsData.formList) ? formsData.formList.map(r => ({
@@ -5080,7 +5220,8 @@ async function queryData() {
       pmcFormCreatorFilterInitialized.value = true
     }
     loadAvailableMonths()
-    loadStatusBoardStats()
+    await loadStatusBoardStats()
+    refreshStatusBoardFormCounts()
     refreshCustomsModelKeySet()
     refreshWarehouseLocationOptions()
   } catch (error) {
@@ -8103,7 +8244,7 @@ function focusFillCellInput() {
   const wrap = fillTableWrapper.value
   if (wrap) {
     const editingTd = wrap.querySelector?.('td.editing')
-    const dateInput = editingTd?.querySelector?.('input.cell-date-text')
+    const dateInput = editingTd?.querySelector?.('.cell-date-picker input')
     if (dateInput && typeof dateInput.focus === 'function') {
       dateInput.focus()
       if (typeof dateInput.select === 'function') dateInput.select()
@@ -8752,9 +8893,11 @@ onMounted(() => {
   if (typeof window === 'undefined') return
   window.addEventListener('resize', scheduleOutThLayoutRefresh, { passive: true })
   window.addEventListener('mouseup', onWindowMouseUpForCopy)
+  window.addEventListener('message', onEmbedStatusBoardMessage)
   nextTick(() => {
     observeOutThTableWraps()
     updateOutThTableLayout()
+    postStatusBoardStateToParent()
   })
 })
 
@@ -8762,6 +8905,7 @@ onUnmounted(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', scheduleOutThLayoutRefresh)
     window.removeEventListener('mouseup', onWindowMouseUpForCopy)
+    window.removeEventListener('message', onEmbedStatusBoardMessage)
   }
   clearTimeout(outThResizeTimer)
   outThTableWrapObserver?.disconnect()
@@ -9074,139 +9218,6 @@ button.guide-jump:hover {
   border-radius: var(--out-radius);
   box-shadow: var(--out-shadow);
   overflow: hidden;
-}
-
-.status-board {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 6px;
-  align-items: center;
-  min-width: 0;
-}
-
-.status-board-in-header {
-  padding: 0;
-  background: transparent;
-  border: none;
-  width: fit-content;
-  max-width: 720px;
-  margin-left: auto;
-  margin-right: 0;
-}
-
-.status-board-card {
-  flex: 1 1 0;
-  min-width: 88px;
-  max-width: 120px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid var(--out-border);
-  border-radius: var(--out-radius-sm);
-  background: var(--out-surface);
-  cursor: pointer;
-  text-align: left;
-  font-family: inherit;
-  transition: border-color var(--out-spring), box-shadow var(--out-spring),
-    background var(--out-spring);
-  box-shadow: none;
-}
-
-.status-board-card:hover {
-  border-color: rgba(0, 0, 0, 0.12);
-  box-shadow: var(--out-shadow-soft);
-  transform: none;
-}
-
-.status-board-card:active {
-  transform: scale(0.97);
-}
-
-.status-board-card.active {
-  border-color: rgba(184, 149, 106, 0.35);
-  background: var(--out-primary-soft);
-  box-shadow: 0 0 0 1px rgba(184, 149, 106, 0.18);
-}
-
-.status-board-icon {
-  flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.04);
-  color: var(--out-text-tertiary);
-  font-size: 12px;
-}
-
-.status-board-card.tone-pending .status-board-icon {
-  background: rgba(255, 149, 0, 0.14);
-  color: #ff9500;
-}
-.status-board-card.tone-processing .status-board-icon {
-  background: var(--out-primary-soft);
-  color: var(--out-primary);
-}
-.status-board-card.tone-customs .status-board-icon {
-  background: rgba(90, 200, 250, 0.18);
-  color: #32ade6;
-}
-.status-board-card.tone-done .status-board-icon {
-  background: rgba(52, 199, 89, 0.14);
-  color: #34c759;
-}
-.status-board-card.tone-total .status-board-icon {
-  background: rgba(0, 0, 0, 0.05);
-  color: var(--out-text-secondary);
-}
-
-.status-board-meta {
-  display: flex;
-  flex-direction: row;
-  align-items: baseline;
-  gap: 4px;
-  min-width: 0;
-}
-
-.status-board-label {
-  font-size: 11px;
-  color: var(--out-text-tertiary);
-  line-height: 1.2;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-}
-
-.status-board-value {
-  font-size: 17px;
-  line-height: 1.1;
-  font-weight: 670;
-  letter-spacing: -0.03em;
-  font-variant-numeric: tabular-nums;
-  font-family: var(--out-font);
-}
-
-.status-board-sub {
-  display: none;
-}
-
-.status-board-card.tone-total .status-board-value {
-  color: var(--out-text);
-}
-.status-board-card.tone-pending .status-board-value {
-  color: #c93400;
-}
-.status-board-card.tone-processing .status-board-value {
-  color: var(--out-primary-strong);
-}
-.status-board-card.tone-customs .status-board-value {
-  color: #0891b2;
-}
-.status-board-card.tone-done .status-board-value {
-  color: #248a3d;
 }
 
 .top-toolbar {
@@ -9721,47 +9732,104 @@ button.guide-jump:hover {
   min-height: 28px;
 }
 
-.urgency-btn {
+.status-label {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  min-width: 44px;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 5px;
+  gap: 3px;
+  min-width: 48px;
+  height: 20px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: none;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+  letter-spacing: 0.01em;
+}
+
+.status-label.is-clickable {
+  cursor: pointer;
+}
+
+.status-label.is-clickable:hover {
+  filter: brightness(0.95);
+}
+
+.status-label-caret {
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+.status-label-pending {
+  background: rgba(168, 132, 122, 0.16);
+  color: #8a736c;
+}
+
+.status-label-processing {
+  background: rgba(118, 148, 132, 0.16);
+  color: #6d8576;
+}
+
+.status-label-customs {
+  background: rgba(118, 142, 162, 0.16);
+  color: #6b7f92;
+}
+
+.status-label-done {
+  background: rgba(130, 140, 155, 0.16);
+  color: #6b7280;
+}
+
+.urgency-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 40px;
+  height: 20px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: none;
   font-size: 11px;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
+  cursor: default;
+  user-select: none;
 }
 
-.urgency-btn.is-clickable {
+.urgency-label.is-clickable {
   cursor: pointer;
 }
 
-.urgency-btn.is-clickable:hover {
-  filter: brightness(0.97);
-  outline: 1px solid rgba(0, 0, 0, 0.08);
+.urgency-label.is-clickable:hover {
+  filter: brightness(0.95);
 }
 
-.urgency-btn-high {
-  background: rgba(180, 130, 130, 0.14);
-  border-color: rgba(180, 130, 130, 0.22);
+.urgency-label-high {
+  background: rgba(180, 130, 130, 0.16);
   color: #8f6666;
 }
 
-.urgency-btn-medium {
-  background: rgba(180, 150, 120, 0.14);
-  border-color: rgba(180, 150, 120, 0.22);
+.urgency-label-medium {
+  background: rgba(180, 150, 120, 0.16);
   color: #8a7358;
 }
 
-.urgency-btn-normal {
-  background: rgba(118, 148, 132, 0.12);
-  border-color: rgba(118, 148, 132, 0.2);
+.urgency-label-normal {
+  background: rgba(118, 148, 132, 0.14);
   color: #6d8576;
+}
+
+.urgency-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
 }
 
 .warehouse-cell {
@@ -10258,32 +10326,35 @@ button.guide-jump:hover {
 
 .row-op-actions {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
   gap: 4px;
   padding: 2px 0;
-  max-width: 100%;
+  width: max-content;
+  max-width: none;
 }
 
 .row-op-chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 22px;
-  padding: 0 7px;
+  min-width: 44px;
+  height: 24px;
+  padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--out-op-col-bg);
   color: var(--out-text-secondary);
   cursor: pointer;
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1;
   white-space: nowrap;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.04);
   transition: background var(--out-spring), border-color var(--out-spring),
-    color var(--out-spring), transform 100ms ease-out;
+    color var(--out-spring), box-shadow var(--out-spring), transform 100ms ease-out;
 }
 
 .row-op-chip:hover:not(:disabled):not(.is-blue):not(.is-green):not(.is-pink):not(.is-muted) {
@@ -10296,15 +10367,17 @@ button.guide-jump:hover {
 }
 
 .row-op-chip.is-blue {
-  background: rgba(88, 130, 150, 0.12);
-  border-color: rgba(88, 130, 150, 0.2);
-  color: #5f7f92;
+  background: #f4f8fa;
+  border-color: rgba(88, 130, 150, 0.35);
+  color: #4f7184;
+  box-shadow: 0 1px 0 rgba(88, 130, 150, 0.08);
 }
 
 .row-op-chip.is-blue:hover:not(:disabled) {
-  background: rgba(88, 130, 150, 0.18);
-  border-color: rgba(88, 130, 150, 0.28);
-  color: #516f80;
+  background: #eaf2f6;
+  border-color: rgba(88, 130, 150, 0.45);
+  color: #3f6174;
+  box-shadow: 0 1px 2px rgba(88, 130, 150, 0.12);
 }
 
 .row-op-chip.is-green {
@@ -10352,11 +10425,13 @@ button.guide-jump:hover {
 :deep(.col-row-actions .cell) {
   overflow: visible !important;
   text-overflow: clip !important;
-  white-space: normal;
+  white-space: nowrap;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 4px 6px;
+  width: max-content;
+  max-width: none;
 }
 
 :deep(.col-row-actions .el-tooltip) {
@@ -10865,6 +10940,10 @@ button.guide-jump:hover {
   border-radius: 14px;
   overflow: hidden;
   box-shadow: 0 24px 64px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  max-height: 90vh;
+  margin-bottom: 5vh;
 }
 .fill-dialog :deep(.el-dialog__header) {
   margin: 0;
@@ -10876,6 +10955,33 @@ button.guide-jump:hover {
   font-weight: 700;
   font-size: 16px;
   color: #0f172a;
+}
+.fill-dialog :deep(.el-dialog__body) {
+  padding-top: 12px;
+  padding-bottom: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.fill-dialog .excel-editor-container {
+  height: auto;
+  min-height: 0;
+}
+.fill-dialog .excel-table-wrapper {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
+}
+.fill-dialog .excel-table-wrapper::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.fill-dialog .excel-table-wrapper::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.45);
+}
+.fill-dialog .excel-table-wrapper::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.62);
 }
 .fill-dialog .excel-table thead {
   background: #f5f7fa !important;
@@ -10889,9 +10995,9 @@ button.guide-jump:hover {
 .fill-dialog .excel-table th {
   font-size: 12px;
   font-weight: 500;
-  padding: 6px 8px;
-  height: 34px !important;
-  line-height: 20px !important;
+  padding: 4px 6px;
+  height: 32px !important;
+  line-height: 18px !important;
   background: #f5f7fa !important;
   color: #8c8c8c !important;
   border-bottom: 1px solid #e8e8e8;
@@ -10903,38 +11009,40 @@ button.guide-jump:hover {
   letter-spacing: 0;
 }
 .fill-dialog .excel-table tr {
-  height: 36px !important;
-  max-height: 36px !important;
+  height: 32px !important;
+  max-height: 32px !important;
 }
 .fill-dialog .excel-table tbody tr {
-  height: 36px !important;
-  max-height: 36px !important;
+  height: 32px !important;
+  max-height: 32px !important;
 }
 .fill-dialog .excel-table td {
-  height: 36px !important;
-  max-height: 36px !important;
-  line-height: 36px !important;
+  height: 32px !important;
+  max-height: 32px !important;
+  line-height: 32px !important;
+  padding: 0 4px;
   color: #1f1f1f;
   background: #fff;
 }
 .fill-dialog .excel-table .cell-content {
-  height: 36px !important;
-  max-height: 36px !important;
-  line-height: 34px !important;
-  padding: 0 8px;
-  font-size: 14px;
+  height: 32px !important;
+  max-height: 32px !important;
+  line-height: 30px !important;
+  padding: 0 6px;
+  font-size: 13px;
   font-weight: 500;
   color: #1f1f1f;
 }
 .fill-dialog .excel-table td.action-cell {
-  min-width: 64px;
+  min-width: 50px;
+  padding: 0 2px;
 }
 .fill-dialog .cell-input {
-  height: 34px !important;
-  max-height: 34px !important;
-  line-height: 32px !important;
-  padding: 0 8px;
-  font-size: 14px;
+  height: 30px !important;
+  max-height: 30px !important;
+  line-height: 28px !important;
+  padding: 0 6px;
+  font-size: 13px;
   font-weight: 500;
   color: #1f1f1f;
 }
@@ -10943,25 +11051,33 @@ button.guide-jump:hover {
   align-items: stretch;
   width: 100%;
   min-width: 0;
-  height: 34px;
+  height: 30px;
   gap: 0;
   position: relative;
   z-index: 3;
 }
-.fill-dialog .cell-date-text {
+.fill-dialog .cell-date-picker-full {
   flex: 1 1 auto;
+  width: 100% !important;
   min-width: 0;
-  width: auto !important;
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
 }
-.fill-dialog .cell-date-picker {
-  flex: 0 0 30px;
-  width: 30px !important;
-  min-width: 30px;
-  position: relative;
-  z-index: 4;
-  pointer-events: auto;
+.fill-dialog .cell-date-picker-full :deep(.el-input__wrapper) {
+  width: 100%;
+  height: 30px !important;
+  min-height: 30px !important;
+  padding: 0 6px 0 8px;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--el-input-border-color, var(--el-border-color)) inset;
+}
+.fill-dialog .cell-date-picker-full :deep(.el-input__inner) {
+  display: block;
+  font-size: 12px;
+  line-height: 28px;
+  height: 28px;
+}
+.fill-dialog .cell-date-picker-full :deep(.el-input__prefix) {
+  width: auto;
+  justify-content: center;
 }
 .fill-dialog .excel-table td.is-readonly-key {
   background: #f8fafc !important;
@@ -10971,20 +11087,24 @@ button.guide-jump:hover {
   color: #64748b;
   background: #f8fafc;
 }
-.fill-dialog .cell-date-picker :deep(.el-input__wrapper) {
-  height: 34px !important;
-  min-height: 34px !important;
-  padding: 0 4px;
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
-  box-shadow: 0 0 0 1px var(--el-input-border-color, var(--el-border-color)) inset;
-}
-.fill-dialog .cell-date-picker :deep(.el-input__inner) {
-  display: none;
-}
-.fill-dialog .cell-date-picker :deep(.el-input__prefix) {
+.fill-dialog .warehouse-select {
   width: 100%;
-  justify-content: center;
+  max-width: 100%;
+}
+.fill-dialog .warehouse-select :deep(.el-select__wrapper) {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.fill-dialog .warehouse-select :deep(.el-select__selected-item) {
+  font-size: 12px;
+}
+.fill-dialog .urgency-cell .urgency-label {
+  min-width: 0;
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
 }
 .fill-dialog .cell-date-input {
   width: 100%;
@@ -11032,19 +11152,17 @@ button.guide-jump:hover {
 .excel-editor-container {
   display: flex;
   flex-direction: column;
-  height: 100%;
   width: 100%;
 }
 .excel-table-wrapper {
-  flex: 1;
+  flex: 0 1 auto;
   overflow: auto;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
   background: #fff;
   position: relative;
   outline: none;
-  max-height: calc(80vh - 160px);
-  min-height: 420px;
+  min-height: 0;
 }
 .excel-table {
   width: 100%;
@@ -11163,16 +11281,13 @@ button.guide-jump:hover {
   flex-shrink: 0;
 }
 .row-actions .action-btn {
-  padding: 1px 2px;
+  padding: 0 4px;
   min-height: auto;
-  height: 18px;
-  width: 18px;
+  height: auto;
   font-size: 12px;
-  color: #606266;
 }
-.row-actions .action-btn:hover {
-  color: #409EFF;
-  background-color: #ecf5ff;
+.row-actions .delete-btn {
+  color: #f56c6c;
 }
 .row-actions .delete-btn:hover {
   color: #f56c6c;
@@ -11562,7 +11677,8 @@ button.guide-jump:hover {
     .status-board-card,
     .month-wheel-trigger,
     .toolbar-btn,
-    .status-btn,
+    .status-label,
+    .urgency-label,
     .slicer-btn,
     .row-op-chip,
     .detail-drawer-close
@@ -11658,6 +11774,7 @@ button.guide-jump:hover {
   padding: 4px 12px;
   min-height: 0;
   gap: 8px;
+  position: relative;
 }
 .out-th-paper-theme .page-header .title {
   color: #2c2820;
@@ -11674,8 +11791,23 @@ button.guide-jump:hover {
   border-left-color: #d9cfc0;
 }
 .out-th-paper-theme .page-header .header-extra {
-  justify-content: flex-end;
-  padding: 0 4px 0 0;
+  position: static;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  overflow: visible;
+}
+.out-th-header-status-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 1;
+  max-width: min(720px, calc(100vw - 360px));
+  pointer-events: none;
+}
+.out-th-header-status-center > * {
+  pointer-events: auto;
 }
 .out-th-header-guide-btn {
   height: 28px;

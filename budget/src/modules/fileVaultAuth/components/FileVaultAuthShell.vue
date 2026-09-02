@@ -217,7 +217,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
 import {
@@ -399,9 +399,11 @@ function resetProfileForm() {
 }
 
 function emitReady() {
-  emit('ready', {
-    username: authUsername.value,
-    isManager: authIsManager.value
+  nextTick(() => {
+    emit('ready', {
+      username: authUsername.value,
+      isManager: authIsManager.value
+    })
   })
 }
 

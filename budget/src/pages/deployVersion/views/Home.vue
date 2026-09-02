@@ -199,7 +199,7 @@
 </template>
 
 <script>
-import { FileVaultAuthShell } from '@fileVaultAuth'
+import { FileVaultAuthShell, isManager as readIsManager } from '@fileVaultAuth'
 import {
   fetchDeployOverview,
   activateDeployVersion,
@@ -264,17 +264,31 @@ export default {
       return v.version || JSON.stringify(v)
     }
   },
+  watch: {
+    authenticated(ok) {
+      if (ok) this.syncAuthFromSession()
+    },
+    authIsManager(ok) {
+      if (ok && this.authenticated && !this.overview) this.refreshAll()
+    }
+  },
   beforeUnmount() {
     this.clearSwitchTick()
     this.clearActiveFlash()
   },
+  mounted() {
+    if (this.authenticated) this.syncAuthFromSession()
+  },
   methods: {
+    syncAuthFromSession() {
+      const mgr = readIsManager()
+      if (mgr) this.authIsManager = true
+      if (mgr) this.refreshAll()
+    },
     onAuthReady(payload) {
-      if (payload?.username) this.authUsername = payload.username
-      if (typeof payload?.isManager === 'boolean') {
-        this.authIsManager = payload.isManager
-      }
-      if (this.authenticated && this.authIsManager) this.refreshAll()
+      this.authUsername = payload?.username || this.authUsername
+      this.authIsManager = !!(payload?.isManager ?? readIsManager())
+      if (this.authIsManager) this.refreshAll()
     },
     async refreshAll() {
       this.loading = true
