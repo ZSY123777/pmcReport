@@ -132,6 +132,7 @@
                 class="main-embed"
                 :src="embedSrc"
                 :title="currentTitle"
+                @load="onEmbedFrameLoad"
               />
               <div v-else-if="!embedSrc" class="main-home" v-loading="profileLoading">
                 <div class="main-home-card">
@@ -459,7 +460,12 @@ export default {
       if (!/\/outTH/i.test(String(next || ''))) {
         this.outThStatusBoardStats = { form: emptyStatusBoardCounts() }
         this.outThStatusBoardActiveKey = ''
+      } else {
+        this.$nextTick(() => this.postOutThParentShell())
       }
+    },
+    authenticated(next) {
+      if (next) this.$nextTick(() => this.postOutThParentShell())
     }
   },
   mounted() {
@@ -649,6 +655,15 @@ export default {
       if (!win) return
       win.postMessage({ type: 'out-th-open-guide', section: 'g-life' }, window.location.origin)
     },
+    postOutThParentShell() {
+      if (!this.authenticated || !this.outThEmbedActive) return
+      const win = this.$refs.embedFrame?.contentWindow
+      if (!win) return
+      win.postMessage({ type: 'out-th-parent-shell', active: true }, window.location.origin)
+    },
+    onEmbedFrameLoad() {
+      this.postOutThParentShell()
+    },
     onEmbedMessage(ev) {
       if (ev.origin !== window.location.origin) return
       if (ev.data?.type !== 'out-th-status-board-state') return
@@ -715,13 +730,15 @@ export default {
       this.openItem(Number(m[1]), Number(m[2]))
     },
     buildEmbedPath(path) {
+      let raw = String(path || '').trim()
+      if (!raw.startsWith('/')) raw = `/${raw}`
+      if (!raw.endsWith('/')) raw = `${raw}/`
       try {
-        const url = new URL(path, window.location.origin)
+        const url = new URL(raw, window.location.origin)
         url.searchParams.set('embed', '1')
         return `${url.pathname}${url.search}${url.hash}`
       } catch (_) {
-        const hasQuery = String(path).includes('?')
-        return `${path}${hasQuery ? '&' : '?'}embed=1`
+        return `${raw}?embed=1`
       }
     },
     openItem(gi, ii, opts = {}) {

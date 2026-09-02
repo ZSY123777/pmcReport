@@ -1008,6 +1008,8 @@ public class OutThFormOperations {
             try {
                 OutThDetail detail = outThDetailMapper.selectById(target.getLegacyDetailId());
                 if (detail != null) {
+                    String keptCreatedBy = detail.getCreatedBy();
+                    LocalDateTime keptCreatedAt = detail.getCreatedAt();
                     if (!suzhou.isEmpty()) {
                         detail.setActualSuzhouDate(suzhou);
                         detail.setOutSendTime(suzhou);
@@ -1037,11 +1039,11 @@ public class OutThFormOperations {
                         detail.setWarehouseType(warehouseSap);
                     }
                     if (row.containsKey("remark")) detail.setRemark(remark);
-            detail.setCustomsInfo(s(target.getCustomsInfo()));
-            preserveDetailAuditFields(detail, keptCreatedBy, keptCreatedAt);
-            detail.setUpdatedAt(LocalDateTime.now());
-            detail.setUpdatedBy(actor);
-            outThDetailMapper.updateById(detail);
+                    detail.setCustomsInfo(s(target.getCustomsInfo()));
+                    preserveDetailAuditFields(detail, keptCreatedBy, keptCreatedAt);
+                    detail.setUpdatedAt(LocalDateTime.now());
+                    detail.setUpdatedBy(actor);
+                    outThDetailMapper.updateById(detail);
                 }
             } catch (Exception ignore) {
                 /* 关联物料表缺列/异常时不阻断扩展录入主路径（form_line 已更新） */

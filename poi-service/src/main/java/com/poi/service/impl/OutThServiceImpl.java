@@ -7,6 +7,7 @@ import com.poi.entity.OutThCustomsModel;
 import com.poi.entity.OutThWarehouseLocation;
 import com.poi.entity.OutThDetail;
 import com.poi.entity.OutThFileRecord;
+import com.poi.entity.OutThForm;
 import com.poi.entity.OutThPageAdmin;
 import com.poi.entity.OutThRemark;
 import com.poi.entity.OutThStatusChangeLog;
@@ -30,6 +31,7 @@ import com.poi.service.OutThService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.nio.charset.StandardCharsets;

@@ -6,6 +6,7 @@
     v-model:is-manager="authIsManager"
     title="外发泰国-台账"
     login-title="管理中心登录"
+    :show-header="showLocalOutThHeader"
     :show-audit="false"
     :show-page-admin-grant="false"
     :show-permission="false"
@@ -13,7 +14,7 @@
     @logout="onAuthLogout">
     <template #header-leading>
       <button
-        v-if="authenticated && !embedMode"
+        v-if="authenticated && showLocalOutThHeader"
         type="button"
         class="out-th-header-guide-btn"
         title="操作说明书"
@@ -22,7 +23,7 @@
       </button>
     </template>
     <template #header-extra>
-      <div v-if="authenticated && !embedMode" class="out-th-header-status-center">
+      <div v-if="authenticated && showLocalOutThHeader" class="out-th-header-status-center">
         <OutThStatusBoard
           :cards="statusBoardCards"
           :active-key="statusBoardActiveKey"
@@ -1883,7 +1884,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ArrowUp, CircleCheck, CircleClose, Clock, Document, Download, Filter, FolderOpened, InfoFilled, List, Loading, OfficeBuilding, Plus, Promotion, Setting, UserFilled } from '@element-plus/icons-vue'
-import { FileVaultAuthShell, clearAuth, formatApiError, isManager as readIsManager } from '@fileVaultAuth'
+import { FileVaultAuthShell, clearAuth, formatApiError, isEmbedRequested, OUT_TH_PARENT_SHELL_MSG, isManager as readIsManager } from '@fileVaultAuth'
 import { OutThRolesPanel } from '@userManage'
 import FormDrawer from '../components/FormDrawer.vue'
 import FormNoTracePanel from '../components/FormNoTracePanel.vue'
@@ -3644,14 +3645,31 @@ function toggleSlicerItem(key, val) {
 }
 
 /** 顶部状态小看板：全库「表单」计数（不受月份查询影响），点击仍筛选当前列表 */
-const embedMode = computed(() => {
-  if (typeof window === 'undefined') return false
-  try {
-    return new URLSearchParams(window.location.search).get('embed') === '1'
-  } catch {
-    return false
-  }
+/** embed=1：优先用 Main 顶栏；父页未声明时再显示 OutTH 自有顶栏 */
+const embedRequested = computed(() => isEmbedRequested())
+const inParentFrame = typeof window !== 'undefined' && window.parent !== window
+const parentShellConfirmed = ref(false)
+const parentShellHeaderActive = ref(isEmbedRequested() && inParentFrame)
+let parentShellFallbackTimer = null
+
+const showLocalOutThHeader = computed(() => {
+  if (!embedRequested.value) return true
+  return !parentShellHeaderActive.value
 })
+
+function scheduleParentShellFallback() {
+  if (parentShellFallbackTimer != null) {
+    clearTimeout(parentShellFallbackTimer)
+    parentShellFallbackTimer = null
+  }
+  if (!embedRequested.value || !inParentFrame) return
+  parentShellFallbackTimer = setTimeout(() => {
+    parentShellFallbackTimer = null
+    if (!parentShellConfirmed.value) {
+      parentShellHeaderActive.value = false
+    }
+  }, 800)
+}
 
 const statusBoardStatsCache = ref({
   form: emptyStatusBoardCounts(),
@@ -3721,7 +3739,8 @@ async function loadStatusBoardStats() {
 }
 
 function postStatusBoardStateToParent() {
-  if (!embedMode.value || typeof window === 'undefined' || window.parent === window) return
+  if (!embedRequested.value || !parentShellHeaderActive.value) return
+  if (typeof window === 'undefined' || window.parent === window) return
   const cache = statusBoardStatsCache.value
   const form = cache?.form || {}
   window.parent.postMessage(
@@ -3745,6 +3764,18 @@ function postStatusBoardStateToParent() {
 function onEmbedStatusBoardMessage(ev) {
   if (typeof window === 'undefined') return
   if (ev.origin !== window.location.origin) return
+  if (ev.data?.type === OUT_TH_PARENT_SHELL_MSG) {
+    if (ev.data?.active) {
+      parentShellConfirmed.value = true
+      parentShellHeaderActive.value = true
+      if (parentShellFallbackTimer != null) {
+        clearTimeout(parentShellFallbackTimer)
+        parentShellFallbackTimer = null
+      }
+      postStatusBoardStateToParent()
+    }
+    return
+  }
   if (ev.data?.type === 'out-th-open-guide') {
     openGuide(ev.data?.section || 'g-life')
     return
@@ -8894,6 +8925,7 @@ onMounted(() => {
   window.addEventListener('resize', scheduleOutThLayoutRefresh, { passive: true })
   window.addEventListener('mouseup', onWindowMouseUpForCopy)
   window.addEventListener('message', onEmbedStatusBoardMessage)
+  if (embedRequested.value) scheduleParentShellFallback()
   nextTick(() => {
     observeOutThTableWraps()
     updateOutThTableLayout()
@@ -8906,6 +8938,10 @@ onUnmounted(() => {
     window.removeEventListener('resize', scheduleOutThLayoutRefresh)
     window.removeEventListener('mouseup', onWindowMouseUpForCopy)
     window.removeEventListener('message', onEmbedStatusBoardMessage)
+  }
+  if (parentShellFallbackTimer != null) {
+    clearTimeout(parentShellFallbackTimer)
+    parentShellFallbackTimer = null
   }
   clearTimeout(outThResizeTimer)
   outThTableWrapObserver?.disconnect()

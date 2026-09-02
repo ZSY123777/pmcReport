@@ -291,16 +291,7 @@ const userInitial = computed(() => {
   return name ? name.charAt(0) : '用'
 })
 
-const effectiveShowHeader = computed(() => {
-  if (!props.showHeader) return false
-  if (typeof window === 'undefined') return true
-  try {
-    const params = new URLSearchParams(window.location.search)
-    return params.get('embed') !== '1'
-  } catch (_) {
-    return true
-  }
-})
+const effectiveShowHeader = computed(() => props.showHeader)
 
 function fuzzyMatch(name, keyword) {
   return fuzzyMatchUsername(name, keyword)
