@@ -91,7 +91,7 @@ const TAB_META = {
   },
   pageAccess: {
     title: '权限管理',
-    desc: '全部用户 · 角色与可见页面'
+    desc: '角色、可见页面、PVA 看全部'
   }
 }
 

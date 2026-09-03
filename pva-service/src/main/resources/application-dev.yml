@@ -1,0 +1,53 @@
+server:
+  port: 8082
+  servlet:
+    context-path: /pva-api
+  tomcat:
+    uri-encoding: UTF-8
+    connection-timeout: 600000
+
+app:
+  startup:
+    host: localhost
+
+# 飞书开放平台配置；App ID 和 App Secret 已配置。
+# Verification Token、Encrypt Key 在飞书「事件与回调」页面复制。
+feishu:
+  app-id: cli_aaf05cc839b95d11
+  app-secret: 5mDpBob2kbTX8IjImfCfHgB0zqas7HLx
+  verification-token:
+  encrypt-key:
+
+spring:
+  application:
+    name: pva-service
+  datasource:
+    type: com.alibaba.druid.pool.DruidDataSource
+    driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
+    url: jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true;socketTimeout=600000;loginTimeout=30;useBulkCopyForBatchInsert=true
+    username: ProjmtrUser
+    password: ProjmtrUser2025
+    druid:
+      initial-size: 3
+      min-idle: 3
+      max-active: 20
+      max-wait: 60000
+      test-while-idle: true
+      validation-query: SELECT 1
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 512MB
+      max-request-size: 512MB
+
+# MTRDB_V2 料号-项目关系，只读用于 OPO/库存的第四级匹配
+mtrdb:
+  driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
+  url: jdbc:sqlserver://10.168.0.93:1433;databaseName=MTRDB_V2;encrypt=false;trustServerCertificate=true;socketTimeout=600000;loginTimeout=30
+  username: ProjmtrUser
+  password: fmhPJgb1
+
+logging:
+  level:
+    root: warn
+    com.pva: info

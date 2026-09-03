@@ -20,6 +20,10 @@ public final class PortalPageCatalog {
         add(list, "outTH", "外发泰国", "数据与计划", "/outTH");
         add(list, "materialCost", "月度物耗", "数据与计划", "/materialCost");
         add(list, "mtrPartQuery", "料号查询", "数据与计划", "/mtrPartQuery/");
+        add(list, "pvaUpload", "原始表上传", "项目价值分析", "/pvaUpload/");
+        add(list, "pvaReport", "数据查询", "项目价值分析", "/pvaReport/");
+        add(list, "pvaDashboard", "项目价值分析", "项目价值分析", "/pvaDashboard/");
+        add(list, "pvaProjectList", "项目清单维护", "项目价值分析", "/pvaProjectList/");
         add(list, "bottleneck", "瓶颈集成", "脚本与工具", "/bottleneck");
         add(list, "modelProdSales", "产销汇总", "脚本与工具", "/modelProdSales");
         add(list, "webFetch", "工单统计批量", "脚本与工具", "/webFetch/");

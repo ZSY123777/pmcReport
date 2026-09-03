@@ -1,0 +1,866 @@
+<template>
+  <div v-if="canUpload" class="pva-page">
+    <div class="pva-shell">
+      <header class="pva-header">
+        <div>
+          <h1 class="pva-title">项目价值分析 · 原始表上传</h1>
+          <p class="pva-sub">Excel 分别写入对应表。按月表用上传时间生成版本号（如 202609），只替换当月。BOM清册、DO工单对应项目、项目清单、材料分类一次性整表替换；项目预算按年维护、整表替换。库存 / OPO 项目跟上月数据与 BOM清册，不再维护物料号项目、OPO项目。</p>
+        </div>
+        <div class="header-tags">
+          <el-tag effect="plain" size="small">{{ mcScope }}</el-tag>
+          <el-tag :type="backendOk ? 'success' : 'danger'" effect="plain" size="small">
+            {{ backendOk ? 'pva-service 已连接' : 'pva-service 未启动（8082）' }}
+          </el-tag>
+        </div>
+      </header>
+
+      <section class="pva-toolbar">
+        <div class="field">
+          <span class="label">本月版本</span>
+          <el-tag type="warning" effect="plain">{{ versionNo }}</el-tag>
+          <span class="hint">由上传时间生成，再次导入只覆盖这一版</span>
+        </div>
+        <el-button type="primary" :loading="uploadingAll" :disabled="!canUploadAll" @click="uploadAll">
+          {{ uploadingAll ? '导入中…' : '全部导入' }}
+        </el-button>
+        <el-button text @click="loadStats">刷新库内统计</el-button>
+      </section>
+
+      <section class="pva-view-all">
+        <div class="section-heading">
+          <div>
+            <div class="section-kicker">ACCESS</div>
+            <h2>谁可以看全部项目</h2>
+            <p>加进去的人看全部 MC；没加的人只看项目清单里 MC 等于自己用户名的项目。</p>
+          </div>
+          <span class="section-count">{{ viewAllUsers.length }} 人</span>
+        </div>
+        <div class="view-all-body">
+          <el-tag
+            v-for="name in viewAllUsers"
+            :key="name"
+            class="view-all-tag"
+            :closable="viewAllCanEdit && name !== currentMcName"
+            @close="removeViewAll(name)"
+          >
+            {{ name }}
+          </el-tag>
+          <div v-if="viewAllCanEdit" class="view-all-add">
+            <el-select
+              v-model="viewAllAddName"
+              filterable
+              allow-create
+              default-first-option
+              clearable
+              size="small"
+              placeholder="选择或输入用户名"
+              style="width: 220px"
+            >
+              <el-option v-for="name in viewAllCandidates" :key="name" :label="name" :value="name" />
+            </el-select>
+            <el-button type="primary" size="small" :loading="viewAllSaving" @click="addViewAll">加入</el-button>
+          </div>
+          <p v-else class="view-all-tip">你当前只能看自己的项目。需要看全部时，让已授权的人把你加进这份名单。</p>
+        </div>
+      </section>
+
+      <div v-for="group in uploadGroups" :key="group.key" class="upload-section">
+        <div class="section-heading">
+          <div>
+            <div class="section-kicker">{{ group.kicker }}</div>
+            <h2>{{ group.title }}</h2>
+            <p>{{ group.description }}</p>
+          </div>
+          <span class="section-count">{{ group.slots.length }} 项</span>
+        </div>
+        <div class="pva-grid">
+          <el-card
+            v-for="slot in group.slots"
+            :key="slot.key"
+            shadow="never"
+            class="pva-card"
+            :class="'card-' + group.key"
+          >
+            <div class="card-topline">
+              <span class="card-dot"></span>
+              <div class="card-title">{{ slot.label }}</div>
+            </div>
+            <p class="card-hint">{{ slot.hint }}</p>
+            <div class="card-file-row">
+              <el-upload
+                :ref="'upload-' + slot.key"
+                :auto-upload="false"
+                :show-file-list="true"
+                :limit="1"
+                accept=".xlsx,.xls"
+                :on-change="(file) => onFileChange(slot, file)"
+                :on-remove="() => onFileRemove(slot)"
+                :on-exceed="onExceed"
+              >
+                <el-button size="small">选择 Excel</el-button>
+              </el-upload>
+              <el-button size="small" text type="primary" :loading="slot.templateLoading" @click="downloadTemplate(slot)">
+                导出模板
+              </el-button>
+            </div>
+            <div class="card-actions">
+              <el-button
+                type="success"
+                size="small"
+                :loading="slot.loading"
+                :disabled="!slot.file || uploadingAll"
+                @click="uploadOne(slot)"
+              >
+                导入此表
+              </el-button>
+            </div>
+            <p v-if="slot.result" class="card-result">{{ slot.result }}</p>
+            <p v-if="slot.error" class="card-error">{{ slot.error }}</p>
+          </el-card>
+        </div>
+      </div>
+
+      <section v-if="stats.length" class="pva-stats">
+        <h2>库内版本</h2>
+        <el-table :data="stats" size="small" border>
+          <el-table-column prop="label" label="表" width="140" />
+          <el-table-column prop="maintainLabel" label="维护方式" width="110" />
+          <el-table-column prop="totalRows" label="总行数" width="100" />
+          <el-table-column label="版本明细" min-width="220">
+            <template #default="{ row }">
+              <span v-if="row.error" class="stats-warn">{{ row.error }}</span>
+              <span v-else-if="!row.useVersionNo">
+                {{ row.totalRows ? ('整表 · ' + row.totalRows + ' 行') : '暂无数据' }}
+              </span>
+              <span v-else-if="!row.versions || !row.versions.length">暂无数据</span>
+              <span v-else>
+                <el-tag
+                  v-for="v in row.versions"
+                  :key="v.versionNo"
+                  size="small"
+                  class="ver-tag"
+                >{{ v.versionNo }} · {{ v.rowCnt }} 行</el-tag>
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="导出" width="260" align="center">
+            <template #default="{ row }">
+              <div class="stats-export">
+                <el-select
+                  v-if="row.useVersionNo && row.versions && row.versions.length"
+                  v-model="row.exportVersion"
+                  size="small"
+                  placeholder="选择版本"
+                  style="width: 120px"
+                >
+                  <el-option
+                    v-for="v in row.versions"
+                    :key="v.versionNo"
+                    :label="v.versionNo + ' · ' + v.rowCnt + ' 行'"
+                    :value="v.versionNo"
+                  />
+                </el-select>
+                <span v-else-if="row.useVersionNo" class="stats-export-hint">无版本</span>
+                <span v-else class="stats-export-hint">全部</span>
+                <el-button
+                  type="primary"
+                  size="small"
+                  :loading="row.exporting"
+                  :disabled="!row.totalRows || (row.useVersionNo && !row.exportVersion)"
+                  @click="exportDb(row)"
+                >
+                  导出
+                </el-button>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </section>
+    </div>
+  </div>
+</template>
+
+<script>
+import { ElMessage } from 'element-plus'
+import { fetchPublicUsernames } from '@fileVaultAuth'
+import { currentMc, loadMcScope } from '../../pvaShared/mc'
+import { listPvaViewAllUsers, savePvaViewAllUsers } from '../../../modules/userManage/pvaViewAllApi'
+import { checkPvaHealth, getPvaCurrentVersion, getPvaStats, importPvaExcel, downloadPvaTemplate, exportPvaTable, saveBlob } from '../api/pva'
+
+function currentVersion() {
+  const now = new Date()
+  return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`
+}
+
+function hiddenStatsRow(row) {
+  const key = String(row?.tableKey || '')
+  const table = String(row?.tableName || '')
+  return (
+    key === 'evbBom' || table === 'PVA_EvbBom'
+    || key === 'materialProject' || table === 'PVA_MaterialProject'
+    || key === 'opoProject' || table === 'PVA_OpoProject'
+  )
+}
+
+const MAINTAIN_MONTHLY = ['doWip', 'opo', 'rdInventory', 'rdConsume', 'rdWorkOrder', 'wip', 'pr']
+const MAINTAIN_YEARLY = ['projectBudget']
+const MAINTAIN_ONCE = ['bomCatalog', 'doWipProject', 'projectList', 'materialCategory']
+const STATS_ORDER = [...MAINTAIN_MONTHLY, ...MAINTAIN_YEARLY, ...MAINTAIN_ONCE]
+
+function maintainMeta(tableKey) {
+  if (MAINTAIN_YEARLY.includes(tableKey)) {
+    return { maintain: 'yearly', maintainLabel: '年度' }
+  }
+  if (MAINTAIN_ONCE.includes(tableKey)) {
+    return { maintain: 'once', maintainLabel: '一次性' }
+  }
+  return { maintain: 'monthly', maintainLabel: '按月' }
+}
+
+export default {
+  name: 'PvaUploadHome',
+  data() {
+    return {
+      backendOk: false,
+      versionNo: currentVersion(),
+      uploadingAll: false,
+      stats: [],
+      slots: [
+        {
+          key: 'doWip',
+          label: 'DO工单WIP',
+          tableName: 'PVA_DoWip',
+          hint: 'DO工单wip*.xlsx',
+          file: null,
+          loading: false,
+          result: '',
+          error: ''
+        },
+        {
+          key: 'opo',
+          label: 'OPO',
+          tableName: 'PVA_Opo',
+          hint: 'OPO *.xlsx，各年度 sheet 一并导入。可在原表最后加「项目」「项目号」手填，已填的不覆盖。空白行跟上月同一采购订单/PR 行带出项目，再按 BOM清册补',
+          file: null,
+          loading: false,
+          result: '',
+          error: ''
+        },
+        {
+          key: 'rdInventory',
+          label: 'RD库存',
+          tableName: 'PVA_RdInventory',
+          hint: 'RD库存*.xlsx。空白项目跟上月同一料号库存带出，不再用物料号项目表',
+          file: null,
+          loading: false,
+          result: '',
+          error: ''
+        },
+        {
+          key: 'bomCatalog',
+          label: 'BOM清册',
+          tableName: 'PVA_BomCatalog',
+          hint: 'Sheet「BOM清册」：W 需求用量、X 6个月总需求、Y 总需求。一次性维护，每次导入整表替换',
+          file: null,
+          loading: false,
+          templateLoading: false,
+          result: '',
+          error: ''
+        },
+        {
+          key: 'rdConsume',
+          label: '研发物料消耗',
+          tableName: 'PVA_RdConsume',
+          hint: '研发物料消耗.xlsx，按表头识别 sheet（不限 sheet 名，可多 sheet）；版本号按上传日期 YYYYMM，只替换当月',
+          file: null,
+          loading: false,
+          result: '',
+          error: ''
+        },
+        {
+          key: 'rdWorkOrder',
+          label: '新研发工单明细',
+          tableName: 'PVA_RdWorkOrder',
+          hint: '新研发工单明细.xlsx；版本号按上传日期 YYYYMM，只替换当月',
+          file: null,
+          loading: false,
+          result: '',
+          error: ''
+        },
+        {
+          key: 'materialCategory',
+          label: '材料分类',
+          tableName: 'PVA_MaterialCategory',
+          hint: '材料分类.xlsx。一次性维护，可导入多 Sheet，整表替换',
+          file: null,
+          loading: false,
+          result: '',
+          error: ''
+        },
+        {
+          key: 'wip',
+          label: '工单WIP',
+          tableName: 'PVA_Wip',
+          hint: '工单 WIP Excel，按表头识别数据 sheet（不限文件名 / sheet 名）；项目代码=项目号，按项目清单关联',
+          file: null,
+          loading: false,
+          result: '',
+          error: ''
+        },
+        {
+          key: 'pr',
+          label: 'PR',
+          tableName: 'PVA_Pr',
+          hint: 'PR.xls',
+          file: null,
+          loading: false,
+          result: '',
+          error: ''
+        },
+        {
+          key: 'doWipProject',
+          label: 'DO工单对应项目',
+          tableName: 'PVA_DoWipProject',
+          hint: 'DO工单对应项目.xlsx。一次性维护，每次导入整表替换，无版本号',
+          file: null,
+          loading: false,
+          result: '',
+          error: ''
+        },
+        {
+          key: 'projectList',
+          label: '项目清单',
+          tableName: 'PVA_ProjectList',
+          hint: '项目清单.xlsx。一次性维护，每次导入整表替换，无版本号',
+          file: null,
+          loading: false,
+          result: '',
+          error: ''
+        },
+        {
+          key: 'projectBudget',
+          label: '项目预算',
+          tableName: 'PVA_ProjectBudget',
+          hint: '表头：年份、项目、预算。年度维护，每次导入整表替换，无月版本',
+          file: null,
+          loading: false,
+          result: '',
+          error: ''
+        }
+      ],
+      mcScope: '',
+      currentMcName: '',
+      viewAllCanEdit: false,
+      viewAllUsers: [],
+      viewAllAddName: '',
+      viewAllSaving: false,
+      publicUsernames: []
+    }
+  },
+  computed: {
+    canUpload() {
+      const name = String(currentMc() || this.currentMcName || '').trim().toLowerCase()
+      return name === '赵永晓'.toLowerCase() || name === 'admin'
+    },
+    viewAllCandidates() {
+      const taken = new Set(this.viewAllUsers.map((n) => String(n || '').trim().toLowerCase()))
+      return this.publicUsernames.filter((name) => !taken.has(String(name || '').trim().toLowerCase()))
+    },
+    canUploadAll() {
+      return this.slots.some((s) => s.file) && !this.uploadingAll
+    },
+    uploadGroups() {
+      const definitions = [
+        {
+          key: 'monthly',
+          kicker: 'MONTHLY',
+          title: '按月维护',
+          description: '每月更新业务数据，导入后只替换当前版本。库存 / OPO 空白项目跟上月数据，再按 BOM清册补。',
+          keys: ['doWip', 'opo', 'rdInventory', 'rdConsume', 'rdWorkOrder', 'wip', 'pr']
+        },
+        {
+          key: 'yearly',
+          kicker: 'YEARLY',
+          title: '年度维护',
+          description: '项目预算按年维护，导入后整表替换。',
+          keys: ['projectBudget']
+        },
+        {
+          key: 'once',
+          kicker: 'ONE-TIME',
+          title: '一次性维护',
+          description: 'BOM清册、DO工单对应项目、项目清单、材料分类不常改，导入后整表替换。',
+          keys: ['bomCatalog', 'doWipProject', 'projectList', 'materialCategory']
+        }
+      ]
+      return definitions.map((group) => ({
+        ...group,
+        slots: group.keys.map((key) => this.slots.find((slot) => slot.key === key)).filter(Boolean)
+      }))
+    }
+  },
+  created() {
+    if (!this.canUpload) {
+      const home = '/'
+      if (window.top && window.top !== window) {
+        window.top.location.replace(home)
+      } else {
+        window.location.replace(home)
+      }
+    }
+  },
+  mounted() {
+    if (!this.canUpload) return
+    this.refreshMcScope()
+    this.loadViewAll()
+    this.ping()
+    this.loadStats()
+  },
+  methods: {
+    async refreshMcScope() {
+      const scope = await loadMcScope()
+      this.mcScope = scope.label
+      this.currentMcName = scope.mc || currentMc()
+      this.viewAllCanEdit = !!scope.viewAll
+    },
+    async loadViewAll() {
+      try {
+        const [granted, names] = await Promise.all([
+          listPvaViewAllUsers(),
+          fetchPublicUsernames().catch(() => [])
+        ])
+        this.viewAllUsers = Array.isArray(granted) ? granted : []
+        this.publicUsernames = Array.isArray(names) ? names : names?.list || []
+      } catch (e) {
+        this.viewAllUsers = []
+      }
+    },
+    async persistViewAll(next, successText) {
+      this.viewAllSaving = true
+      try {
+        const saved = await savePvaViewAllUsers(next)
+        this.viewAllUsers = Array.isArray(saved) ? saved : next
+        await this.refreshMcScope()
+        ElMessage.success(successText)
+      } catch (e) {
+        ElMessage.error(e.response?.data?.message || e.message || '保存失败')
+        await this.loadViewAll()
+      } finally {
+        this.viewAllSaving = false
+      }
+    },
+    addViewAll() {
+      const name = String(this.viewAllAddName || '').trim()
+      if (!name) {
+        ElMessage.warning('请选择或输入用户名')
+        return
+      }
+      const next = [...this.viewAllUsers]
+      if (!next.some((item) => String(item).trim().toLowerCase() === name.toLowerCase())) {
+        next.push(name)
+      }
+      this.viewAllAddName = ''
+      this.persistViewAll(next, `已让「${name}」看全部`)
+    },
+    removeViewAll(name) {
+      const next = this.viewAllUsers.filter((item) => item !== name)
+      this.persistViewAll(next, `「${name}」改为仅本人 MC`)
+    },
+    async ping() {
+      try {
+        const res = await checkPvaHealth()
+        this.backendOk = res.data?.code === 200
+      } catch (e) {
+        this.backendOk = false
+      }
+      try {
+        const ver = await getPvaCurrentVersion()
+        if (ver.data?.code === 200 && ver.data?.data?.versionNo) {
+          this.versionNo = ver.data.data.versionNo
+        }
+      } catch (e) {
+        this.versionNo = currentVersion()
+      }
+    },
+    async loadStats() {
+      try {
+        const res = await getPvaStats()
+        if (res.data?.code === 200) {
+          this.stats = (res.data.data || [])
+            .filter((row) => !hiddenStatsRow(row))
+            .map((row) => {
+            const versions = row.versions || []
+            return {
+              ...row,
+              ...maintainMeta(row.tableKey),
+              exportVersion: row.useVersionNo && versions.length ? versions[0].versionNo : '',
+              exporting: false
+            }
+          })
+            .sort((a, b) => {
+              const ia = STATS_ORDER.indexOf(a.tableKey)
+              const ib = STATS_ORDER.indexOf(b.tableKey)
+              return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
+            })
+        }
+      } catch (e) {
+        this.stats = []
+      }
+    },
+    onFileChange(slot, file) {
+      slot.file = file.raw
+      slot.result = ''
+      slot.error = ''
+    },
+    onFileRemove(slot) {
+      slot.file = null
+    },
+    onExceed() {
+      ElMessage.warning('每个位置只能选一个文件')
+    },
+    async downloadTemplate(slot) {
+      slot.templateLoading = true
+      try {
+        const res = await downloadPvaTemplate(slot.key)
+        saveBlob(res.data, `${slot.label}_模板.xlsx`)
+      } catch (e) {
+        ElMessage.error((e.response?.data?.message || e.message || '导出模板失败'))
+      } finally {
+        slot.templateLoading = false
+      }
+    },
+    async exportDb(row) {
+      row.exporting = true
+      try {
+        const ver = row.useVersionNo ? row.exportVersion : ''
+        const res = await exportPvaTable(row.tableKey, ver)
+        const suffix = ver ? `_${ver}` : ''
+        saveBlob(res.data, `${row.label}${suffix}.xlsx`)
+      } catch (e) {
+        ElMessage.error(e.response?.data?.message || e.message || '导出失败')
+      } finally {
+        row.exporting = false
+      }
+    },
+    formatResult(data) {
+      const parts = [`写入 ${data.insertedRows} 行`]
+      if (data.versionNo) {
+        parts.push(`当月 ${data.versionNo}`)
+      } else {
+        parts.push('整表覆盖')
+      }
+      if (data.deletedRows) {
+        parts.push(data.versionNo ? `替换当月旧数据 ${data.deletedRows} 行` : `替换旧数据 ${data.deletedRows} 行`)
+      }
+      if (data.sheetCount > 1) {
+        parts.push(`${data.sheetCount} 个 sheet`)
+      }
+      parts.push(`${data.elapsedMs} ms`)
+      return parts.join(' · ')
+    },
+    async uploadOne(slot) {
+      if (!slot.file) {
+        return
+      }
+      slot.loading = true
+      slot.result = ''
+      slot.error = ''
+      try {
+        const res = await importPvaExcel(slot.key, slot.file)
+        if (res.data?.code !== 200) {
+          throw new Error(res.data?.message || '导入失败')
+        }
+        slot.result = this.formatResult(res.data.data)
+        ElMessage.success(`${slot.label} 导入完成`)
+        await this.loadStats()
+      } catch (e) {
+        const msg = e.response?.data?.message || e.message || '导入失败'
+        slot.error = msg
+        ElMessage.error(`${slot.label}：${msg}`)
+      } finally {
+        slot.loading = false
+      }
+    },
+    async uploadAll() {
+      const targets = this.slots.filter((s) => s.file)
+      if (!targets.length) {
+        ElMessage.warning('请至少选择一个 Excel')
+        return
+      }
+      this.uploadingAll = true
+      try {
+        for (const slot of targets) {
+          await this.uploadOne(slot)
+        }
+      } finally {
+        this.uploadingAll = false
+      }
+    }
+  }
+}
+</script>
+
+<style scoped>
+.pva-page {
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 8% 0%, rgba(64, 158, 255, .12), transparent 28%),
+    #f4f7fb;
+  padding: 28px;
+}
+
+.pva-shell {
+  max-width: 1180px;
+  margin: 0 auto;
+}
+
+.pva-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.header-tags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.pva-title {
+  font-size: 22px;
+  font-weight: 650;
+  color: #1f2328;
+}
+
+.pva-sub {
+  margin-top: 6px;
+  color: #606266;
+  font-size: 13px;
+}
+
+.pva-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin-bottom: 24px;
+  box-shadow: 0 5px 18px rgba(31, 56, 88, .05);
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.label {
+  font-size: 13px;
+  color: #606266;
+}
+
+.hint {
+  font-size: 12px;
+  color: #909399;
+}
+
+.upload-section {
+  margin-bottom: 28px;
+}
+
+.section-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+  padding: 0 4px;
+}
+
+.section-kicker {
+  color: #8a96a8;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .14em;
+  margin-bottom: 3px;
+}
+
+.section-heading h2 {
+  margin: 0;
+  color: #25364d;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.section-heading p {
+  margin: 5px 0 0;
+  color: #8692a3;
+  font-size: 12px;
+}
+
+.section-count {
+  flex: none;
+  color: #6b7b91;
+  background: #eaf0f7;
+  border-radius: 20px;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.pva-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.pva-card {
+  min-height: 218px;
+  border: 1px solid #e6edf5;
+  border-radius: 12px;
+  transition: transform .2s ease, box-shadow .2s ease;
+}
+
+.pva-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px rgba(31, 56, 88, .09);
+}
+
+.card-topline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.card-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #409eff;
+}
+
+.card-yearly .card-dot {
+  background: #e6a23c;
+}
+
+.card-once .card-dot {
+  background: #67c23a;
+}
+
+.card-title {
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.card-monthly :deep(.el-card__body) {
+  border-top: 2px solid rgba(64, 158, 255, .5);
+}
+
+.card-yearly :deep(.el-card__body) {
+  border-top: 2px solid rgba(230, 162, 60, .55);
+}
+
+.card-once :deep(.el-card__body) {
+  border-top: 2px solid rgba(103, 194, 58, .55);
+}
+
+.card-hint {
+  margin: 8px 0 12px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.card-file-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.card-actions {
+  margin-top: 12px;
+}
+
+.card-result {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #67c23a;
+}
+
+.card-error {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #f56c6c;
+}
+
+.pva-stats {
+  margin-top: 20px;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.pva-view-all {
+  margin: 8px 0 20px;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  padding: 16px;
+}
+.view-all-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.view-all-tag {
+  margin: 0;
+}
+.view-all-add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.view-all-tip {
+  margin: 0;
+  font-size: 13px;
+  color: #909399;
+}
+.pva-stats h2 {
+  font-size: 15px;
+  margin-bottom: 12px;
+}
+
+.ver-tag {
+  margin: 0 6px 6px 0;
+}
+
+.stats-export {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.stats-export-hint {
+  color: #909399;
+  font-size: 12px;
+}
+
+.stats-warn {
+  color: #e6a23c;
+  font-size: 12px;
+}
+
+@media (max-width: 800px) {
+  .pva-page {
+    padding: 16px;
+  }
+
+  .section-heading {
+    align-items: flex-start;
+  }
+
+  .pva-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

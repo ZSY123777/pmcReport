@@ -1,0 +1,19 @@
+import axios from 'axios'
+import { withMc } from '../../pvaShared/mc'
+
+const request = axios.create({
+  baseURL: process.env.VUE_APP_PVA_API_BASE_URL || '/pva-api',
+  timeout: 120000
+})
+
+export function listProjectList() {
+  return request.get('/project-list', { params: withMc() })
+}
+
+export function saveProjectList(projectNo, fields) {
+  return request.put('/project-list', { projectNo, ...fields }, { params: withMc() })
+}
+
+export function markAllProjectList() {
+  return request.put('/project-list/mark-all', null, { params: withMc() })
+}

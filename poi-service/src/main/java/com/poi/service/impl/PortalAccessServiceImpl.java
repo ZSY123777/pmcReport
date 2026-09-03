@@ -17,6 +17,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -44,6 +45,13 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         }
     }
 
+    private static final String PVA_UPLOAD_PAGE = "pvaUpload";
+    private static final List<String> PVA_PAGE_KEYS = Arrays.asList(
+            "pvaUpload", "pvaReport", "pvaDashboard", "pvaProjectList");
+    private static final List<String> PVA_VIEW_PAGE_KEYS = Arrays.asList(
+            "pvaReport", "pvaDashboard", "pvaProjectList");
+    private static final List<String> PVA_UPLOAD_USERS = Arrays.asList("赵永晓", "admin");
+
     @Override
     public List<Map<String, Object>> listPages() {
         return PortalPageCatalog.allPages();
@@ -51,7 +59,7 @@ public class PortalAccessServiceImpl implements PortalAccessService {
 
     @Override
     public List<Map<String, Object>> listRoles() {
-        ensureDefaultRoleSeeded();
+        ensurePortalRolesSeeded();
         List<PortalRole> roles = roleMapper.selectList(new LambdaQueryWrapper<PortalRole>().orderByAsc(PortalRole::getId));
         List<Map<String, Object>> out = new ArrayList<>();
         for (PortalRole r : roles) {
@@ -67,7 +75,12 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         return out;
     }
 
-    /** 首次保证 default 角色存在且带全部页面 */
+    /** 首次保证 default / 项目价值分析 角色存在。查询/看板/清单全员可见；原始表上传只给赵永晓、admin。 */
+    private void ensurePortalRolesSeeded() {
+        ensureDefaultRoleSeeded();
+        ensurePvaRoleSeeded();
+    }
+
     private void ensureDefaultRoleSeeded() {
         PortalRole def = findRoleByKey("default");
         if (def == null) {
@@ -81,8 +94,88 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         }
         Long count = rolePageMapper.selectCount(new LambdaQueryWrapper<PortalRolePage>().eq(PortalRolePage::getRoleId, def.getId()));
         if (count == null || count == 0) {
-            saveRolePagesInternal(def.getId(), PortalPageCatalog.allPageKeys());
+            saveRolePagesInternal(def.getId(), defaultRolePageKeys());
+            return;
         }
+        List<String> have = getRolePageKeys(def.getId());
+        List<String> next = new ArrayList<String>(have);
+        boolean changed = false;
+        for (String key : PVA_VIEW_PAGE_KEYS) {
+            if (!next.contains(key)) {
+                next.add(key);
+                changed = true;
+            }
+        }
+        if (next.remove(PVA_UPLOAD_PAGE)) {
+            changed = true;
+        }
+        if (changed) {
+            saveRolePagesInternal(def.getId(), next);
+        }
+    }
+
+    private void ensurePvaRoleSeeded() {
+        PortalRole pva = findRoleByKey("pva");
+        if (pva == null) {
+            pva = new PortalRole();
+            pva.setRoleKey("pva");
+            pva.setRoleName("项目价值分析");
+            pva.setDescription("原始表上传、数据查询、看板、项目清单；可挂到指定用户");
+            pva.setIsSystem(true);
+            pva.setCreatedAt(LocalDateTime.now());
+            roleMapper.insert(pva);
+        }
+        Long count = rolePageMapper.selectCount(
+                new LambdaQueryWrapper<PortalRolePage>().eq(PortalRolePage::getRoleId, pva.getId()));
+        if (count == null || count == 0) {
+            saveRolePagesInternal(pva.getId(), PVA_PAGE_KEYS);
+            return;
+        }
+        List<String> have = getRolePageKeys(pva.getId());
+        List<String> next = new ArrayList<String>(have);
+        boolean missing = false;
+        for (String key : PVA_PAGE_KEYS) {
+            if (!next.contains(key)) {
+                next.add(key);
+                missing = true;
+            }
+        }
+        if (missing) {
+            saveRolePagesInternal(pva.getId(), next);
+        }
+    }
+
+    private static List<String> defaultRolePageKeys() {
+        List<String> keys = new ArrayList<String>(PortalPageCatalog.allPageKeys());
+        keys.remove(PVA_UPLOAD_PAGE);
+        return keys;
+    }
+
+    private static boolean canOpenPvaUpload(String username) {
+        String name = username == null ? "" : username.trim();
+        if (name.isEmpty()) {
+            return false;
+        }
+        for (String allow : PVA_UPLOAD_USERS) {
+            if (allow.equalsIgnoreCase(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<String> withPvaPages(List<String> keys, String username) {
+        LinkedHashSet<String> out = new LinkedHashSet<String>();
+        if (keys != null) {
+            out.addAll(keys);
+        }
+        out.addAll(PVA_VIEW_PAGE_KEYS);
+        if (canOpenPvaUpload(username)) {
+            out.add(PVA_UPLOAD_PAGE);
+        } else {
+            out.remove(PVA_UPLOAD_PAGE);
+        }
+        return new ArrayList<String>(out);
     }
 
     private PortalRole findRoleByKey(String roleKey) {
@@ -190,7 +283,7 @@ public class PortalAccessServiceImpl implements PortalAccessService {
 
     @Override
     public List<Map<String, Object>> listUserRoleBindings() {
-        ensureDefaultRoleSeeded();
+        ensurePortalRolesSeeded();
         List<PortalUserRole> rows = userRoleMapper.selectList(new LambdaQueryWrapper<PortalUserRole>()
                 .orderByAsc(PortalUserRole::getUsername));
         Map<String, List<Long>> byUser = new LinkedHashMap<>();
@@ -244,14 +337,14 @@ public class PortalAccessServiceImpl implements PortalAccessService {
 
     @Override
     public Map<String, Object> myVisiblePages(String username) {
-        ensureDefaultRoleSeeded();
+        ensurePortalRolesSeeded();
         String name = String.valueOf(username == null ? "" : username).trim();
         Map<String, Object> out = new LinkedHashMap<>();
         List<String> all = PortalPageCatalog.allPageKeys();
         boolean manager = StringUtils.hasText(name) && fileVaultAuthService.isManager(name);
         out.put("isManager", manager);
         if (manager) {
-            out.put("pageKeys", all);
+            out.put("pageKeys", withPvaPages(all, name));
             out.put("mode", "manager_all");
             return out;
         }
@@ -259,8 +352,8 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         if (roleIds.isEmpty()) {
             // 未分配角色：走 default 角色（全员默认）
             PortalRole def = findRoleByKey("default");
-            List<String> keys = def == null ? all : getRolePageKeys(def.getId());
-            out.put("pageKeys", keys);
+            List<String> keys = def == null ? defaultRolePageKeys() : getRolePageKeys(def.getId());
+            out.put("pageKeys", withPvaPages(keys, name));
             out.put("mode", "default_role");
             return out;
         }
@@ -268,7 +361,7 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         for (Long roleId : roleIds) {
             keys.addAll(getRolePageKeys(roleId));
         }
-        out.put("pageKeys", new ArrayList<>(keys));
+        out.put("pageKeys", withPvaPages(new ArrayList<>(keys), name));
         out.put("mode", "assigned_roles");
         return out;
     }

@@ -232,6 +232,43 @@ export default {
           ]
         },
         {
+          title: '项目价值分析',
+          items: [
+            {
+              pageKey: 'pvaUpload',
+              label: '原始表上传：库存 / OPO / WIP / 物耗等',
+              desc: '原始表上传',
+              path: '/pvaUpload/',
+              type: 'warning',
+              hint: '按表上传 Excel，整表替换'
+            },
+            {
+              pageKey: 'pvaReport',
+              label: '按 VersionNo 查询分类汇总、分析汇总并导出',
+              desc: '数据查询',
+              path: '/pvaReport/',
+              type: 'success',
+              hint: '分类汇总 / 分析汇总 / 明细导出'
+            },
+            {
+              pageKey: 'pvaDashboard',
+              label: '库存 / WIP / OPO / 消耗结构可视化',
+              desc: '项目价值分析',
+              path: '/pvaDashboard/',
+              type: 'primary',
+              hint: '按 VersionNo 看分类汇总'
+            },
+            {
+              pageKey: 'pvaProjectList',
+              label: '项目清单维护：按 MC 改产品组 / 转产等',
+              desc: '项目清单',
+              path: '/pvaProjectList/',
+              type: 'warning',
+              hint: '项目号主键，保存后标记已更新'
+            }
+          ]
+        },
+        {
           title: '脚本与工具',
           items: [
             { pageKey: 'bottleneck', label: '6.24 集成数据（公式版）', desc: '瓶颈集成', path: '/bottleneck', type: 'danger' },
@@ -376,6 +413,7 @@ export default {
               _ii: ii
             }))
             .filter((item) => {
+              if (item.pageKey === 'pvaUpload' && !this.canOpenPvaUpload) return false
               if (visible && item.pageKey && !visible.has(item.pageKey)) return false
               if (!kw) return true
               return (
@@ -406,6 +444,10 @@ export default {
     sideActive() {
       if (this.activeGroupIndex < 0 || this.activeItemIndex < 0 || !this.embedSrc) return ''
       return this.itemKey(this.activeGroupIndex, this.activeItemIndex)
+    },
+    canOpenPvaUpload() {
+      const name = String(this.authUsername || '').trim().toLowerCase()
+      return name === '赵永晓'.toLowerCase() || name === 'admin'
     },
     currentItem() {
       if (this.activeGroupIndex < 0 || this.activeItemIndex < 0) return null

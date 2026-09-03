@@ -56,3 +56,10 @@ BEGIN
     VALUES (N'readonly', N'只读访客', N'示例角色：可按需勾选少量页面', 1);
 END
 GO
+
+IF NOT EXISTS (SELECT 1 FROM dbo.portal_role WHERE role_key = N'pva')
+BEGIN
+    INSERT INTO dbo.portal_role(role_key, role_name, description, is_system)
+    VALUES (N'pva', N'项目价值分析', N'原始表上传、数据查询、看板、项目清单；可挂到指定用户', 1);
+END
+GO
