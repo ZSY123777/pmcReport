@@ -163,6 +163,34 @@ const allPages = {
     title: '到料计划展开',
     chunks: ['chunk-vendors', 'chunk-common', 'arrivePlanFill']
   },
+  pvaUpload: {
+    entry: 'src/pages/pvaUpload/main.js',
+    template: 'public/index.html',
+    filename: 'pvaUpload/index.html',
+    title: '项目价值分析原始表上传',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaUpload']
+  },
+  pvaReport: {
+    entry: 'src/pages/pvaReport/main.js',
+    template: 'public/index.html',
+    filename: 'pvaReport/index.html',
+    title: '项目价值分析数据库查询',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaReport']
+  },
+  pvaDashboard: {
+    entry: 'src/pages/pvaDashboard/main.js',
+    template: 'public/index.html',
+    filename: 'pvaDashboard/index.html',
+    title: '项目价值分析',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaDashboard']
+  },
+  pvaProjectList: {
+    entry: 'src/pages/pvaProjectList/main.js',
+    template: 'public/index.html',
+    filename: 'pvaProjectList/index.html',
+    title: '项目清单维护',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaProjectList']
+  },
   agentCommand: {
     entry: 'src/pages/agentCommand/main.js',
     template: 'public/index.html',
@@ -240,10 +268,20 @@ module.exports = defineConfig({
         { from: /^\/workOrderFetch/, to: '/workOrderFetch/index.html' },
         { from: /^\/mtrPartQuery/, to: '/mtrPartQuery/index.html' },
         { from: /^\/arrivePlanFill/, to: '/arrivePlanFill/index.html' },
+        { from: /^\/pvaUpload/, to: '/pvaUpload/index.html' },
+        { from: /^\/pvaReport/, to: '/pvaReport/index.html' },
+        { from: /^\/pvaDashboard/, to: '/pvaDashboard/index.html' },
+        { from: /^\/pvaProjectList/, to: '/pvaProjectList/index.html' },
         { from: /^\/agentCommand/, to: '/agentCommand/index.html' }
       ]
     },
     proxy: {
+      '/pva-api': {
+        target: 'http://localhost:8082',
+        changeOrigin: true,
+        timeout: 600000,
+        proxyTimeout: 600000
+      },
       '/poi-api': {
         target: 'http://localhost:8081',
         changeOrigin: true,

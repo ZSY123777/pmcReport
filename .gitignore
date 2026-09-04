@@ -2,6 +2,7 @@
 /.vscode
 /budget/node_modules
 ./poi-service/target
+./pva-service/target
 /.vs
 /desktop-agent/.venv
 /desktop-agent/**/.venv

@@ -1,0 +1,2243 @@
+package com.pva.service;
+
+import com.pva.PvaMcScope;
+import com.pva.excel.ColumnDef;
+import com.pva.excel.PvaExportStyles;
+import com.pva.excel.PvaOriginalLayout;
+import com.pva.excel.PvaStockKind;
+import com.pva.excel.PvaTableRegistry;
+import com.pva.excel.TableSpec;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.xssf.streaming.SXSSFWorkbook;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.math.BigDecimal;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.time.LocalDate;
+import java.time.temporal.WeekFields;
+import java.sql.Timestamp;
+import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Qualifier;
+
+@Service
+public class PvaReportService {
+
+    private static final Logger log = LoggerFactory.getLogger(PvaReportService.class);
+    private static final int DISPLAY_LIMIT = 200;
+    private static final Pattern PLAIN_NUMBER = Pattern.compile("-?\\d+(\\.\\d+)?");
+    /** WIP 项目代码即项目号，按项目清单 ProjectNo / ProjectCode / ProjectAlias / 项目名称 匹配。 */
+    private static final String WIP_PROJECT_APPLY =
+            "OUTER APPLY (SELECT TOP 1 ProjectNo, ProjectName, Mc, Pdm2, ProductGroup4 "
+                    + "FROM dbo.PVA_ProjectList "
+                    + "WHERE LTRIM(RTRIM(ProjectNo)) = LTRIM(RTRIM(w.ProjectCode)) "
+                    + "   OR LTRIM(RTRIM(ProjectCode)) = LTRIM(RTRIM(w.ProjectCode)) "
+                    + "   OR LTRIM(RTRIM(ProjectAlias)) = LTRIM(RTRIM(w.ProjectCode)) "
+                    + "   OR (NULLIF(LTRIM(RTRIM(w.ProjectName)), N'') IS NOT NULL "
+                    + "       AND LTRIM(RTRIM(ProjectName)) = LTRIM(RTRIM(w.ProjectName))) "
+                    + "ORDER BY CASE "
+                    + "  WHEN LTRIM(RTRIM(ProjectNo)) = LTRIM(RTRIM(w.ProjectCode)) THEN 0 "
+                    + "  WHEN LTRIM(RTRIM(ProjectCode)) = LTRIM(RTRIM(w.ProjectCode)) THEN 1 "
+                    + "  WHEN LTRIM(RTRIM(ProjectAlias)) = LTRIM(RTRIM(w.ProjectCode)) THEN 2 "
+                    + "  ELSE 3 END) pl ";
+    private static final List<String> FEE_TOTAL_CHILDREN = Arrays.asList(
+            "实验类（实验工单/快速验证/超快验证/一次性辅助料）",
+            "DPA/PVT领料", "ECX 报废", "MFG charge", "WaferQual",
+            "分/盘/开/搭/取/样品/外/外", "辅耗材", "胶水", "二供领料（器件中心二供）");
+    private static final List<String> SPECIAL_TOTAL_CHILDREN = Arrays.asList(
+            "DPA/PVT领料", "ECX 报废", "MFG charge", "WaferQual",
+            "分/盘/开/搭/取/样品/外/外", "辅耗材", "胶水", "二供领料（器件中心二供）", "暂估待产出");
+    private static final List<String> ISSUE_TOTAL_CHILDREN = Arrays.asList(
+            "费用类-合计", "实验类（实验工单/快速验证/超快验证/一次性辅助料）",
+            "DPA/PVT领料", "ECX 报废", "MFG charge", "WaferQual",
+            "分/盘/开/搭/取/样品/外/外", "辅耗材", "胶水", "二供领料（器件中心二供）",
+            "账面值 生产类-待入库", "生产类-发料值", "生产类-发料", "SAP工单-发料",
+            "生产类-暂估损失", "实验类-发料值");
+    private static final List<String> STOCK_TOTAL_CHILDREN = Arrays.asList(
+            "原材料库存价值", "半成品库存价值", "成品库存价值");
+    private static final List<String> VALUE_TOTAL_CHILDREN = Arrays.asList(
+            "库存总价值", "WIP价值", "OPO价值");
+    private static final List<String> CONSUME_CHILDREN = Arrays.asList(
+            "库存 无法消耗", "库存 缓慢消耗", "库存 正常消耗");
+
+    private static final List<ReportSpec> REPORTS = Arrays.asList(
+            new ReportSpec("analysisSummary", "分析汇总-PDM", null, true, null),
+            new ReportSpec("classificationSummary", "分类汇总", null, true, null),
+            new ReportSpec("consumeAnalysis", "物耗透视", null, true, null),
+            new ReportSpec("inventory", "SAP库存值明细", "PVA_RdInventory", true, null),
+            new ReportSpec("rdConsume", "研发物料消耗", "PVA_RdConsume", true, null),
+            new ReportSpec("opo", "OPO明细", "PVA_Opo", true, null),
+            new ReportSpec("wip", "WIP明细", "PVA_Wip", true, null),
+            new ReportSpec("doWip", "DO工单明细", null, true,
+                    "SELECT p.ProjectLookup, d.* "
+                            + "FROM dbo.PVA_DoWip d "
+                            + "OUTER APPLY (SELECT TOP 1 ProjectName AS ProjectLookup "
+                            + "FROM dbo.PVA_DoWipProject p "
+                            + "WHERE p.MaterialGroup1 = d.MaterialGroup1) p "
+                            + "WHERE d.VersionNo = ?"),
+            new ReportSpec("doWipProject", "DO工单对应项目", "PVA_DoWipProject", false, null),
+            new ReportSpec("projectList", "项目清单", "PVA_ProjectList", false, null),
+            new ReportSpec("projectBudget", "项目预算", "PVA_ProjectBudget", false, null),
+            new ReportSpec("pr", "PR", "PVA_Pr", false, null)
+    );
+
+    private final JdbcTemplate jdbcTemplate;
+    private final PvaMtrProjectRepository mtrProjectRepository;
+    private final PvaInventoryRuleService inventoryRuleService;
+    private final PvaViewAllService viewAllService;
+    private final Map<String, PvaWorkbookLogic.Facts> factsByVersion = new HashMap<String, PvaWorkbookLogic.Facts>();
+    private volatile boolean materialProjectNosResolved;
+
+    public PvaReportService(@Qualifier("jdbcTemplate") JdbcTemplate jdbcTemplate,
+                            PvaMtrProjectRepository mtrProjectRepository,
+                            PvaInventoryRuleService inventoryRuleService,
+                            PvaViewAllService viewAllService) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.mtrProjectRepository = mtrProjectRepository;
+        this.inventoryRuleService = inventoryRuleService;
+        this.viewAllService = viewAllService;
+    }
+
+    public List<Map<String, String>> reports() {
+        List<Map<String, String>> result = new ArrayList<>();
+        for (ReportSpec spec : REPORTS) {
+            if (!isVisibleWorkbookSheet(spec)) {
+                continue;
+            }
+            Map<String, String> item = new LinkedHashMap<>();
+            item.put("key", spec.key);
+            item.put("label", spec.label);
+            item.put("tableName", spec.tableName);
+            result.add(item);
+        }
+        return result;
+    }
+
+    public ReportData query(String reportKey, String versionNo, int limit) {
+        return query(reportKey, versionNo, limit, null);
+    }
+
+    public ReportData query(String reportKey, String versionNo, int limit, String mc) {
+        return queryInternal(reportKey, versionNo, false, mc);
+    }
+
+    private ReportData queryInternal(String reportKey, String versionNo, boolean forExport) {
+        return queryInternal(reportKey, versionNo, forExport, null);
+    }
+
+    private ReportData queryInternal(String reportKey, String versionNo, boolean forExport, String mc) {
+        String restrictMc = viewAllService.restrictMc(mc);
+        ReportSpec spec = require(reportKey);
+        if (isWorkbookSummary(spec) || isPivotAnalysis(spec)) {
+            PvaWorkbookLogic.Facts facts = loadFacts(versionNo);
+            if ("classificationSummary".equals(spec.key)) {
+                return PvaWorkbookLogic.classification(spec.label, facts, forExport, restrictMc);
+            }
+            if ("analysisSummary".equals(spec.key)) {
+                return PvaWorkbookLogic.analysis(spec.label, facts, forExport, restrictMc);
+            }
+            return new PvaReportService.ReportData(spec.key, spec.label,
+                    PvaWorkbookLogic.pivots(spec.key, facts, forExport, restrictMc));
+        }
+        if (spec.querySql != null) {
+            Object[] parameters = "analysisSummary".equals(spec.key)
+                    ? new Object[]{versionNo, versionNo, versionNo}
+                    : new Object[]{versionNo};
+            List<Map<String, Object>> allRows = jdbcTemplate.queryForList(
+                    spec.querySql, parameters);
+            List<String> columns = allRows.isEmpty()
+                    ? new ArrayList<String>() : new ArrayList<String>(allRows.get(0).keySet());
+            hideInternalColumns(columns);
+            int rowLimit = isSummary(spec) || forExport
+                    ? allRows.size() : Math.min(DISPLAY_LIMIT, allRows.size());
+            List<Map<String, Object>> limited = new ArrayList<Map<String, Object>>(allRows.subList(0, rowLimit));
+            LocalizedTable localized = localize(spec.key, columns, limited);
+            return new ReportData(spec.key, spec.label, localized.columns,
+                    filterRowsByMc(localized.rows, restrictMc));
+        }
+        List<String> columns = jdbcTemplate.queryForList(
+                "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo." + spec.tableName
+                        + "') ORDER BY column_id", String.class);
+        if (columns.isEmpty()) {
+            if ("rdConsume".equals(spec.key) || "projectBudget".equals(spec.key)) {
+                return new ReportData(spec.key, spec.label,
+                        new ArrayList<String>(), new ArrayList<Map<String, Object>>());
+            }
+            throw new IllegalArgumentException("表不存在或没有权限读取: " + spec.tableName);
+        }
+        int top = forExport || restrictMc != null ? 1000000 : DISPLAY_LIMIT;
+        String sql = "SELECT TOP " + top + " * FROM dbo." + spec.tableName;
+        if (spec.versioned) {
+            sql += " WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ?";
+        }
+        sql += " ORDER BY (SELECT 0)";
+        List<Map<String, Object>> rows = spec.versioned
+                ? jdbcTemplate.queryForList(sql, normalizeVersionNo(versionNo))
+                : jdbcTemplate.queryForList(sql);
+        enrichDetailRows(spec.key, rows, versionNo, forExport);
+        rows = filterRowsByMc(rows, restrictMc);
+        if (!forExport && rows.size() > DISPLAY_LIMIT) {
+            rows = new ArrayList<Map<String, Object>>(rows.subList(0, DISPLAY_LIMIT));
+        }
+        hideInternalColumns(columns);
+        LocalizedTable localized = localize(spec.key, columns, rows);
+        return new ReportData(spec.key, spec.label, localized.columns, localized.rows);
+    }
+
+    public byte[] export(String reportKey, String versionNo, int limit) throws Exception {
+        return export(reportKey, versionNo, limit, null);
+    }
+
+    public byte[] export(String reportKey, String versionNo, int limit, String mc) throws Exception {
+        ReportData data = queryInternal(reportKey, versionNo, true, mc);
+        SXSSFWorkbook workbook = new SXSSFWorkbook(1000);
+        workbook.setForceFormulaRecalculation(true);
+        workbook.setCompressTempFiles(true);
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            writeSheet(workbook, data, versionNo, PvaExportStyles.create(workbook));
+            workbook.write(output);
+            return output.toByteArray();
+        } finally {
+            // SXSSF writes large exports to temporary files; clean them immediately.
+            workbook.close();
+            workbook.dispose();
+        }
+    }
+
+    public byte[] exportAll(String versionNo) throws Exception {
+        return exportAll(versionNo, null);
+    }
+
+    public byte[] exportAll(String versionNo, String mc) throws Exception {
+        SXSSFWorkbook workbook = new SXSSFWorkbook(1000);
+        workbook.setForceFormulaRecalculation(true);
+        workbook.setCompressTempFiles(true);
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            PvaExportStyles styles = PvaExportStyles.create(workbook);
+            for (ReportSpec spec : REPORTS) {
+                if (!isVisibleWorkbookSheet(spec)) {
+                    continue;
+                }
+                writeSheet(workbook, queryInternal(spec.key, versionNo, true, mc), versionNo, styles);
+            }
+            workbook.write(output);
+            return output.toByteArray();
+        } finally {
+            workbook.close();
+            workbook.dispose();
+        }
+    }
+
+    private List<Map<String, Object>> filterRowsByMc(List<Map<String, Object>> rows, String restrictMc) {
+        if (restrictMc == null || rows == null || rows.isEmpty()) {
+            return rows;
+        }
+        Set<String> projectKeys = restrictMc.isEmpty() ? Collections.<String>emptySet() : projectKeysOfMc(restrictMc);
+        List<Map<String, Object>> kept = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> row : rows) {
+            if (PvaMcScope.rowAllowed(row, restrictMc, projectKeys)) {
+                kept.add(row);
+            }
+        }
+        return kept;
+    }
+
+    private Set<String> projectKeysOfMc(String mc) {
+        Set<String> keys = new HashSet<String>();
+        if (mc == null || mc.isEmpty()) {
+            return keys;
+        }
+        try {
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                    "SELECT ProjectNo, ProjectName, ProjectNameMerged, ProjectCode, ProjectAlias "
+                            + "FROM dbo.PVA_ProjectList WHERE LTRIM(RTRIM(Mc)) = ?",
+                    mc);
+            for (Map<String, Object> row : rows) {
+                addProjectKey(keys, row.get("ProjectNo"));
+                addProjectKey(keys, row.get("ProjectName"));
+                addProjectKey(keys, row.get("ProjectNameMerged"));
+                addProjectKey(keys, row.get("ProjectCode"));
+                addProjectKey(keys, row.get("ProjectAlias"));
+            }
+        } catch (Exception ignored) {
+            return keys;
+        }
+        return keys;
+    }
+
+    private static void addProjectKey(Set<String> keys, Object value) {
+        if (value == null) {
+            return;
+        }
+        String text = String.valueOf(value).trim();
+        if (!text.isEmpty() && !"NA".equalsIgnoreCase(text)) {
+            keys.add(text.toUpperCase(java.util.Locale.ROOT));
+        }
+    }
+
+    private boolean isVisibleWorkbookSheet(ReportSpec spec) {
+        return "analysisSummary".equals(spec.key)
+                || "classificationSummary".equals(spec.key)
+                || "inventory".equals(spec.key)
+                || "opo".equals(spec.key)
+                || "wip".equals(spec.key)
+                || "doWip".equals(spec.key)
+                || "doWipProject".equals(spec.key)
+                || "projectList".equals(spec.key);
+    }
+
+    private boolean isSummary(ReportSpec spec) {
+        return "analysisSummary".equals(spec.key)
+                || "classificationSummary".equals(spec.key);
+    }
+
+    private boolean isWorkbookSummary(ReportSpec spec) {
+        return "analysisSummary".equals(spec.key)
+                || "classificationSummary".equals(spec.key);
+    }
+
+    private boolean isPivotAnalysis(ReportSpec spec) {
+        return "consumeAnalysis".equals(spec.key);
+    }
+
+    public void clearFactsCache() {
+        synchronized (factsByVersion) {
+            factsByVersion.clear();
+        }
+        materialProjectNosResolved = false;
+    }
+
+    private PvaWorkbookLogic.Facts loadFacts(String versionNo) {
+        // 每次查询都重新读取数据库，避免数据库修改后仍返回旧的版本缓存。
+        List<Map<String, Object>> budgets = filterBudgetYear(
+                queryAllSafe("PVA_ProjectBudget", false, versionNo), versionNo);
+        return loadFactsUncached(versionNo, budgets);
+    }
+
+    private PvaWorkbookLogic.Facts loadFactsUncached(String versionNo, List<Map<String, Object>> budgets) {
+        List<Map<String, Object>> inventory = queryAll("PVA_RdInventory", true, versionNo);
+        enrichDetailRows("inventory", inventory, versionNo, false);
+        List<Map<String, Object>> opo = queryAll("PVA_Opo", true, versionNo);
+        enrichDetailRows("opo", opo, versionNo, false);
+        List<Map<String, Object>> wip = queryAll("PVA_Wip", true, versionNo);
+        enrichDetailRows("wip", wip, versionNo, false);
+        List<Map<String, Object>> projects = queryAllSafe("PVA_ProjectList", false, versionNo);
+        List<Map<String, Object>> consume = queryConsumeAggregated(versionNo);
+        List<Map<String, Object>> workOrders = queryWorkOrdersSlim(versionNo);
+        Map<String, String> partCategory = new HashMap<String, String>();
+        Map<String, String> partGroupDesc = new HashMap<String, String>();
+        for (Map<String, Object> row : inventory) {
+            String part = stringValue(row.get("MaterialNo")).trim();
+            if (part.isEmpty() || partCategory.containsKey(part)) {
+                continue;
+            }
+            partCategory.put(part, stringValue(row.get("品类")));
+            partGroupDesc.put(part, stringValue(row.get("物料组描述")));
+        }
+        for (Map<String, Object> row : opo) {
+            String part = stringValue(row.get("MaterialNo")).trim();
+            if (stringValue(row.get("品类")).isEmpty()) {
+                row.put("品类", partCategory.get(part));
+            }
+            if (stringValue(row.get("物料组描述")).isEmpty()) {
+                row.put("物料组描述", partGroupDesc.get(part));
+            }
+        }
+        return new PvaWorkbookLogic.Facts(inventory, opo, wip, projects, consume, workOrders, budgets, versionNo);
+    }
+
+    private List<Map<String, Object>> filterBudgetYear(List<Map<String, Object>> rows, String versionNo) {
+        if (rows == null || rows.isEmpty() || versionNo == null || versionNo.length() < 4) {
+            return rows;
+        }
+        String year = versionNo.substring(0, 4);
+        String shortYear = year.substring(2);
+        List<Map<String, Object>> matched = new ArrayList<Map<String, Object>>();
+        boolean anyYear = false;
+        for (Map<String, Object> row : rows) {
+        String value = stringValue(firstMapValue(row, "BudgetYear", "年份", "年"))
+                    .replace(".0", "").replace("年", "").trim();
+            if (!value.isEmpty()) {
+                anyYear = true;
+            }
+            if (value.isEmpty() || year.equals(value) || shortYear.equals(value)) {
+                matched.add(row);
+            }
+        }
+        return anyYear ? matched : rows;
+    }
+
+    private List<Map<String, Object>> queryConsumeAggregated(String versionNo) {
+        if (!tableExists("PVA_RdConsume")) {
+            return new ArrayList<Map<String, Object>>();
+        }
+        String version = normalizeVersionNo(versionNo);
+        if (version == null) {
+            return new ArrayList<Map<String, Object>>();
+        }
+        try {
+            return jdbcTemplate.queryForList(
+                    "SELECT LTRIM(RTRIM(ISNULL(MaintProjectName, N''))) AS MaintProjectName, "
+                            + "LTRIM(RTRIM(ISNULL(MaintProjectNo, N''))) AS MaintProjectNo, "
+                            + "LTRIM(RTRIM(ISNULL(PeriodMonth, N''))) AS PeriodMonth, "
+                            + "LTRIM(RTRIM(ISNULL(SpecialAdj, N''))) AS SpecialAdj, "
+                            + "LTRIM(RTRIM(ISNULL(WoYear2025, N''))) AS WoYear2025, "
+                            + "LTRIM(RTRIM(ISNULL(FeeType3, N''))) AS FeeType3, "
+                            + "LTRIM(RTRIM(ISNULL(FeeTypeDetail, N''))) AS FeeTypeDetail, "
+                            + "LTRIM(RTRIM(ISNULL(FeeTypeInboundSplit, N''))) AS FeeTypeInboundSplit, "
+                            + "SUM(ISNULL(ReportCnyAmt, 0)) AS ReportCnyAmt "
+                            + "FROM dbo.PVA_RdConsume WITH (NOLOCK) "
+                            + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ? "
+                            + "GROUP BY LTRIM(RTRIM(ISNULL(MaintProjectName, N''))), "
+                            + "LTRIM(RTRIM(ISNULL(MaintProjectNo, N''))), "
+                            + "LTRIM(RTRIM(ISNULL(PeriodMonth, N''))), "
+                            + "LTRIM(RTRIM(ISNULL(SpecialAdj, N''))), "
+                            + "LTRIM(RTRIM(ISNULL(WoYear2025, N''))), "
+                            + "LTRIM(RTRIM(ISNULL(FeeType3, N''))), "
+                            + "LTRIM(RTRIM(ISNULL(FeeTypeDetail, N''))), "
+                            + "LTRIM(RTRIM(ISNULL(FeeTypeInboundSplit, N'')))",
+                    version);
+        } catch (Exception e) {
+            log.warn("query consume aggregate failed: {}", e.getMessage());
+            return new ArrayList<Map<String, Object>>();
+        }
+    }
+
+    private List<Map<String, Object>> queryWorkOrdersSlim(String versionNo) {
+        if (!tableExists("PVA_RdWorkOrder")) {
+            return new ArrayList<Map<String, Object>>();
+        }
+        String version = normalizeVersionNo(versionNo);
+        if (version == null) {
+            return new ArrayList<Map<String, Object>>();
+        }
+        try {
+            return jdbcTemplate.queryForList(
+                    "SELECT ProjectNo, MoveType, PostingDate, Amount, Currency "
+                            + "FROM dbo.PVA_RdWorkOrder WITH (NOLOCK) "
+                            + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ?",
+                    version);
+        } catch (Exception e) {
+            log.warn("query work orders failed: {}", e.getMessage());
+            return new ArrayList<Map<String, Object>>();
+        }
+    }
+
+    private List<Map<String, Object>> queryAllSafe(String tableName, boolean versioned, String versionNo) {
+        if (!tableExists(tableName)) {
+            return new ArrayList<Map<String, Object>>();
+        }
+        try {
+            return queryAll(tableName, versioned, versionNo);
+        } catch (Exception e) {
+            log.warn("query {} failed: {}", tableName, e.getMessage());
+            return new ArrayList<Map<String, Object>>();
+        }
+    }
+
+    private boolean tableExists(String tableName) {
+        Integer n = jdbcTemplate.queryForObject(
+                "SELECT CASE WHEN OBJECT_ID(N'dbo." + tableName + "', N'U') IS NULL THEN 0 ELSE 1 END",
+                Integer.class);
+        return n != null && n.intValue() == 1;
+    }
+
+    private List<Map<String, Object>> queryAll(String tableName, boolean versioned, String versionNo) {
+        String sql = "SELECT * FROM dbo." + tableName;
+        if (versioned) {
+            String version = normalizeVersionNo(versionNo);
+            if (version == null) {
+                return new ArrayList<Map<String, Object>>();
+            }
+            sql += " WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ?";
+            return jdbcTemplate.queryForList(sql, version);
+        }
+        return jdbcTemplate.queryForList(sql);
+    }
+
+    private static String normalizeVersionNo(String versionNo) {
+        if (versionNo == null) {
+            return null;
+        }
+        String version = versionNo.trim();
+        return version.isEmpty() ? null : version;
+    }
+
+    private List<ReportBlock> pivotBlocks(String reportKey, String versionNo) {
+        List<PivotBlockSpec> specs = new ArrayList<PivotBlockSpec>();
+        if ("inventoryAnalysis".equals(reportKey)) {
+            specs.add(block("库存价值", new String[]{"项目组"}, new String[]{"项目"}, "库存价值", "库存数量"));
+            specs.add(block("料号分布", new String[]{"物料分类", "项目组"}, new String[]{"物料号"}, "库存价值", "库存数量"));
+            specs.add(block("项目消耗", new String[]{"物料分类", "项目组", "处理建议"}, new String[]{"项目", "消耗规则"}, "库存价值", "库存数量"));
+            specs.add(block("项目组消耗", new String[]{"物料分类", "处理建议"}, new String[]{"项目组", "消耗规则"}, "库存价值", "库存数量"));
+            specs.add(block("品类分布", new String[]{"物料分类", "项目组", "处理建议"}, new String[]{"品类"}, "库存价值", "库存数量"));
+            specs.add(block("项目组汇总", new String[0], new String[]{"项目组"}, "库存价值", "库存数量"));
+            specs.add(block("项目号消耗", new String[]{"物料分类", "项目组", "处理建议"}, new String[]{"项目", "项目号"}, "库存价值", "库存数量"));
+            specs.add(block("项目组规则", new String[]{"物料分类", "处理建议"}, new String[]{"项目组", "消耗规则"}, "库存价值", "库存数量"));
+            specs.add(block("物料组品类", new String[]{"物料分类", "项目组", "处理建议"}, new String[]{"物料组描述", "品类"}, "库存价值", "库存数量"));
+        } else if ("opoAnalysis".equals(reportKey)) {
+            specs.add(block("价值对比", new String[]{"项目组"}, new String[]{"项目"}, "OPO价值", "未清数量"));
+            specs.add(block("料号分布", new String[]{"项目组"}, new String[]{"物料号"}, "OPO价值", "未清数量"));
+            specs.add(block("品类分布", new String[]{"项目组"}, new String[]{"品类"}, "OPO价值", "未清数量"));
+            specs.add(block("项目组汇总", new String[0], new String[]{"项目组"}, "OPO价值", "未清数量"));
+            specs.add(block("项目分类", new String[]{"物料分类"}, new String[]{"项目"}, "OPO价值", "未清数量"));
+            specs.add(block("品类物料组", new String[]{"项目组"}, new String[]{"品类", "物料组描述"}, "OPO价值", "未清数量"));
+        } else {
+            specs.add(block("WIP价值", new String[]{"产品组", "工单归类", "项目组"}, new String[]{"项目名称"}, "WIP价值", "WIP数量"));
+            specs.add(block("类型对比", new String[]{"项目组"}, new String[]{"项目名称", "工单类型"}, "WIP价值", "WIP数量"));
+        }
+        String base = pivotBaseSql(reportKey);
+        List<ReportBlock> result = new ArrayList<ReportBlock>();
+        for (PivotBlockSpec spec : specs) {
+            StringBuilder select = new StringBuilder("SELECT ");
+            List<String> outputFields = new ArrayList<String>();
+            for (String field : spec.filters) {
+                if (!outputFields.contains(field)) outputFields.add(field);
+            }
+            for (String field : spec.rows) {
+                if (!outputFields.contains(field)) outputFields.add(field);
+            }
+            for (String field : outputFields) {
+                select.append("b.[").append(field).append("] AS [").append(field).append("], ");
+            }
+            select.append("SUM(ISNULL(b.[value], 0)) AS [").append(spec.valueName).append("], ")
+                    .append("SUM(ISNULL(b.[quantity], 0)) AS [").append(spec.quantityName).append("] ")
+                    .append("FROM (").append(base).append(") b GROUP BY ");
+            for (int i = 0; i < outputFields.size(); i++) {
+                if (i > 0) select.append(", ");
+                select.append("b.[").append(outputFields.get(i)).append("]");
+            }
+            select.append(" ORDER BY ");
+            if (outputFields.isEmpty()) select.append("(SELECT 0)");
+            else select.append("b.[").append(outputFields.get(0)).append("]");
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(select.toString(), versionNo);
+            List<String> columns = new ArrayList<String>(outputFields);
+            if (!columns.contains(spec.valueName)) {
+                columns.add(spec.valueName);
+            }
+            if (!columns.contains(spec.quantityName)) {
+                columns.add(spec.quantityName);
+            }
+            result.add(new ReportBlock(spec.name, spec.filters, columns,
+                    spec.valueName, spec.quantityName, rows));
+        }
+        return result;
+    }
+
+    private PivotBlockSpec block(String name, String[] filters, String[] rows,
+                                 String valueName, String quantityName) {
+        return new PivotBlockSpec(name, Arrays.asList(filters), Arrays.asList(rows),
+                valueName, quantityName);
+    }
+
+    private String pivotBaseSql(String reportKey) {
+        if ("inventoryAnalysis".equals(reportKey)) {
+            return "SELECT COALESCE(pl.ProjectNo, N'NA') AS [项目组], "
+                    + "COALESCE(pl.Pdm2, N'NA') AS [PM], "
+                    + "COALESCE(pr.ProjectName, N'NA') AS [项目], "
+                    + "COALESCE(pr.ProjectName, N'NA') AS [项目号], "
+                    + "i.MaterialNo AS [物料号], i.MaterialCategory AS [物料分类], "
+                    + "i.CategoryL1 AS [品类], i.MaterialGroupDesc AS [物料组描述], "
+                    + "CASE WHEN pr.ProjectName IS NULL THEN N'无法消耗' "
+                    + "WHEN ISNULL(i.QtyOver541Days, 0) > 0 THEN N'缓慢消耗' ELSE N'正常消耗' END AS [处理建议], "
+                    + "CASE WHEN pr.ProjectName IS NULL THEN N'无法消耗' "
+                    + "WHEN ISNULL(i.QtyOver541Days, 0) > 0 THEN N'缓慢消耗' ELSE N'正常消耗' END AS [消耗规则], "
+                    + "i.GroupTotalAmt AS [value], i.StockQty AS [quantity] "
+                    + "FROM dbo.PVA_RdInventory i "
+                    + "OUTER APPLY (SELECT TOP 1 ProjectName FROM dbo.PVA_Pr "
+                    + "WHERE MaterialNo = i.MaterialNo AND ProjectName IS NOT NULL ORDER BY OrderTime DESC) pr "
+                    + "OUTER APPLY (SELECT TOP 1 ProjectNo, Pdm2 FROM dbo.PVA_ProjectList "
+                    + "WHERE ProjectCode = pr.ProjectName OR ProjectName = pr.ProjectName) pl "
+                    + "WHERE i.VersionNo = ?";
+        }
+        if ("opoAnalysis".equals(reportKey)) {
+            return "SELECT COALESCE(pl.ProjectNo, N'NA') AS [项目组], "
+                    + "COALESCE(pr.ProjectName, N'NA') AS [项目], o.MaterialNo AS [物料号], "
+                    + "o.Category AS [品类], o.MaterialGroup AS [物料组描述], "
+                    + "CASE WHEN COALESCE(pr.ProjectName, N'NA') = N'400G OFC-EMLITFLN/Sipho' "
+                    + "THEN N'PIC' ELSE N'原材料' END AS [物料分类], "
+                    + "o.LocalCurrencyTotalAmt AS [value], o.OpenQty AS [quantity] "
+                    + "FROM dbo.PVA_Opo o "
+                    + "OUTER APPLY (SELECT TOP 1 ProjectName FROM dbo.PVA_Pr "
+                    + "WHERE MaterialNo = o.MaterialNo AND ProjectName IS NOT NULL ORDER BY OrderTime DESC) pr "
+                    + "OUTER APPLY (SELECT TOP 1 ProjectNo FROM dbo.PVA_ProjectList "
+                    + "WHERE ProjectCode = pr.ProjectName OR ProjectName = pr.ProjectName) pl "
+                    + "WHERE o.VersionNo = ?";
+        }
+        return "SELECT COALESCE(pl.ProjectNo, w.ProjectCode, N'NA') AS [产品组], "
+                + "COALESCE(w.ProjectGroup, N'NA') AS [项目组], "
+                + "w.ProjectName AS [项目名称], w.WoType AS [工单类型], "
+                + "CASE WHEN NULLIF(LTRIM(RTRIM(w.ProjectName)), N'') IS NULL "
+                + "THEN N'' ELSE N'正常WIP' END AS [工单归类], "
+                + "w.WipTotalAmt AS [value], w.WipQty AS [quantity] "
+                + "FROM dbo.PVA_Wip w "
+                + WIP_PROJECT_APPLY
+                + "WHERE w.VersionNo = ?";
+    }
+
+    private void writeSheet(Workbook workbook, ReportData data, String versionNo, PvaExportStyles styles) {
+        String sheetName = data.label.length() > 31
+                ? data.label.substring(0, 31) : data.label;
+        Sheet sheet = workbook.createSheet(sheetName);
+        sheet.setDefaultRowHeightInPoints(PvaExportStyles.DATA_HEIGHT);
+        sheet.setDisplayGridlines(false);
+        if (!data.blocks.isEmpty()) {
+            int[] widths = new int[64];
+            int rowOffset = 0;
+            rowOffset = writeTitleRow(sheet, styles.sheetTitle, PvaExportStyles.SHEET_TITLE_HEIGHT,
+                    data.label, maxBlockColumns(data.blocks), widths, rowOffset);
+            sheet.setRowSumsBelow(false);
+            boolean firstBlock = true;
+            for (ReportBlock block : data.blocks) {
+                rowOffset = writeBlock(sheet, block, rowOffset, styles, widths, !firstBlock);
+                firstBlock = false;
+            }
+            applyColumnWidths(sheet, maxBlockColumns(data.blocks), widths);
+            if (maxBlockColumns(data.blocks) > 0) {
+                sheet.createFreezePane(0, 1);
+            }
+            return;
+        }
+        List<String> headers = new ArrayList<String>();
+        List<String> valueKeys = new ArrayList<String>();
+        for (String column : data.columns) {
+            addExportColumn(headers, valueKeys, column, column);
+        }
+        boolean outline = isOutlineReport(data.reportKey);
+        List<ExportColGroup> colGroups = outline
+                ? buildExportColGroups(data.reportKey, headers) : Collections.<ExportColGroup>emptyList();
+        if (!colGroups.isEmpty()) {
+            Map<String, String> keyByHeader = new LinkedHashMap<String, String>();
+            for (int i = 0; i < headers.size(); i++) {
+                keyByHeader.put(headers.get(i), valueKeys.get(i));
+            }
+            headers = new ArrayList<String>();
+            valueKeys = new ArrayList<String>();
+            for (ExportColGroup group : colGroups) {
+                for (String column : group.columns) {
+                    headers.add(column);
+                    String key = keyByHeader.get(column);
+                    valueKeys.add(key == null ? column : key);
+                }
+            }
+        }
+        int colCount = Math.max(1, headers.size());
+        int[] widths = new int[Math.max(16, colCount)];
+        int rowIdx = 0;
+        int headerRowIndex;
+        if (!colGroups.isEmpty()) {
+            headerRowIndex = writeGroupedHeaders(sheet, colGroups, styles, widths);
+            rowIdx = headerRowIndex + 1;
+        } else {
+            Row header = sheet.createRow(rowIdx++);
+            header.setHeightInPoints(PvaExportStyles.HEADER_HEIGHT);
+            for (int i = 0; i < headers.size(); i++) {
+                Cell cell = header.createCell(i);
+                cell.setCellValue(headers.get(i));
+                cell.setCellStyle(styles.header(isChildHeader(headers.get(i))));
+                noteWidth(widths, i, widthHintForHeader(headers.get(i)));
+            }
+            headerRowIndex = rowIdx - 1;
+        }
+        Set<String> parentIds = parentOutlineIds(data.rows);
+        int[] lastDesc = outline ? lastDescendantIndexes(data.rows) : new int[0];
+        int budgetCol = headerIndex(headers, "2026预算");
+        if (budgetCol < 0) {
+            budgetCol = headerIndex(headers, "物耗预算 Y26");
+        }
+        int consumeCol = headerIndex(headers, "物耗财务-合计");
+        if (consumeCol < 0) {
+            consumeCol = headerIndex(headers, "物耗-合计 1月~6月");
+        }
+        for (int r = 0; r < data.rows.size(); r++) {
+            Row row = sheet.createRow(rowIdx++);
+            row.setHeightInPoints(PvaExportStyles.DATA_HEIGHT);
+            Map<String, Object> values = data.rows.get(r);
+            boolean alt = r % 2 == 1;
+            int band = styleBand(values, alt, parentIds);
+            boolean summary = outline && lastDesc[r] > r;
+            int excelRow = headerRowIndex + 2 + r;
+            int firstChildExcel = excelRow + 1;
+            int lastChildExcel = outline ? headerRowIndex + 2 + lastDesc[r] : excelRow;
+            for (int c = 0; c < headers.size(); c++) {
+                String valueColumn = valueKeys.get(c);
+                writeOutlineCell(row.createCell(c), values.get(valueColumn), styles, band, widths, c,
+                        headers.get(c), valueColumn, outline, summary, excelRow,
+                        firstChildExcel, lastChildExcel, headers, budgetCol, consumeCol);
+            }
+        }
+        applyColumnWidths(sheet, colCount, widths);
+        sheet.createFreezePane(0, headerRowIndex + 1);
+        if (!headers.isEmpty() && !data.rows.isEmpty()) {
+            sheet.setAutoFilter(new CellRangeAddress(headerRowIndex, headerRowIndex + data.rows.size(),
+                    0, headers.size() - 1));
+        }
+        applyExcelOutline(sheet, data, headerRowIndex + 1);
+    }
+
+    private int writeBlock(Sheet sheet, ReportBlock block, int rowOffset,
+                           PvaExportStyles styles, int[] widths, boolean collapse) {
+        int colCount = Math.max(1, block.columns.size());
+        int titleRow = rowOffset;
+        rowOffset = writeTitleRow(sheet, styles.sectionTitle, PvaExportStyles.SECTION_TITLE_HEIGHT,
+                block.name, colCount, widths, rowOffset);
+        int contentStart = rowOffset;
+        Row header = sheet.createRow(rowOffset++);
+        header.setHeightInPoints(PvaExportStyles.HEADER_HEIGHT);
+        for (int i = 0; i < block.columns.size(); i++) {
+            Cell cell = header.createCell(i);
+            cell.setCellValue(block.columns.get(i));
+            cell.setCellStyle(styles.header(false));
+            noteWidth(widths, i, widthHintForHeader(block.columns.get(i)));
+        }
+        int r = 0;
+        for (Map<String, Object> values : block.rows) {
+            Row row = sheet.createRow(rowOffset++);
+            row.setHeightInPoints(PvaExportStyles.DATA_HEIGHT);
+            boolean alt = r++ % 2 == 1;
+            int band = styleBand(values, alt, Collections.<String>emptySet());
+            for (int i = 0; i < block.columns.size(); i++) {
+                writeTypedCell(row.createCell(i), values.get(block.columns.get(i)),
+                        styles, band, widths, i, block.columns.get(i), block.columns.get(i));
+            }
+        }
+        int contentEnd = rowOffset - 1;
+        if (contentEnd > contentStart && contentEnd - titleRow < 900) {
+            sheet.groupRow(contentStart, contentEnd);
+            if (collapse) {
+                sheet.setRowGroupCollapsed(contentStart, true);
+            }
+        }
+        return rowOffset + 1;
+    }
+
+    private int writeTitleRow(Sheet sheet, CellStyle style, float height, String text,
+                              int colCount, int[] widths, int rowOffset) {
+        Row title = sheet.createRow(rowOffset);
+        title.setHeightInPoints(height);
+        Cell cell = title.createCell(0);
+        cell.setCellValue(text);
+        cell.setCellStyle(style);
+        noteWidth(widths, 0, text);
+        for (int i = 1; i < colCount; i++) {
+            Cell rest = title.createCell(i);
+            rest.setCellStyle(style);
+        }
+        if (colCount > 1) {
+            sheet.addMergedRegion(new CellRangeAddress(rowOffset, rowOffset, 0, colCount - 1));
+        }
+        return rowOffset + 1;
+    }
+
+    private void applyExcelOutline(Sheet sheet, ReportData data, int firstDataRow) {
+        applyRowOutline(sheet, data, firstDataRow);
+    }
+
+    private int writeGroupedHeaders(Sheet sheet, List<ExportColGroup> groups,
+                                    PvaExportStyles styles, int[] widths) {
+        sheet.setRowSumsRight(false);
+        Row groupRow = sheet.createRow(0);
+        Row leafRow = sheet.createRow(1);
+        groupRow.setHeightInPoints(PvaExportStyles.HEADER_HEIGHT);
+        leafRow.setHeightInPoints(PvaExportStyles.HEADER_HEIGHT);
+        int col = 0;
+        List<int[]> collapseGroups = new ArrayList<int[]>();
+        for (ExportColGroup group : groups) {
+            int start = col;
+            if (!group.grouped || group.columns.size() == 1) {
+                String label = group.label;
+                Cell top = groupRow.createCell(col);
+                top.setCellValue(label);
+                top.setCellStyle(styles.header(false));
+                Cell bottom = leafRow.createCell(col);
+                bottom.setCellValue(label);
+                bottom.setCellStyle(styles.header(false));
+                noteWidth(widths, col, widthHintForHeader(label));
+                sheet.addMergedRegion(new CellRangeAddress(0, 1, col, col));
+                col++;
+                continue;
+            }
+            for (int i = 0; i < group.columns.size(); i++) {
+                String name = group.columns.get(i);
+                Cell top = groupRow.createCell(col);
+                if (i == 0) {
+                    top.setCellValue(group.label);
+                }
+                top.setCellStyle(styles.header(false));
+                Cell bottom = leafRow.createCell(col);
+                bottom.setCellValue(name);
+                boolean child = i > 0 && !isParentHeader(name);
+                bottom.setCellStyle(styles.header(child));
+                noteWidth(widths, col, widthHintForHeader(name));
+                col++;
+            }
+            int end = col - 1;
+            if (end > start) {
+                sheet.addMergedRegion(new CellRangeAddress(0, 0, start, end));
+                sheet.groupColumn(start + 1, end);
+                if (group.collapsed) {
+                    collapseGroups.add(new int[]{start + 1, end});
+                }
+            }
+        }
+        for (int[] range : collapseGroups) {
+            sheet.setColumnGroupCollapsed(range[0], true);
+        }
+        return 1;
+    }
+
+    private static boolean isOutlineReport(String reportKey) {
+        return "analysisSummary".equals(reportKey) || "classificationSummary".equals(reportKey);
+    }
+
+    private static List<ExportColGroup> buildExportColGroups(String reportKey, List<String> headers) {
+        Set<String> present = new HashSet<String>(headers);
+        List<ColGroupDef> defs = new ArrayList<ColGroupDef>();
+        if ("analysisSummary".equals(reportKey) || "classificationSummary".equals(reportKey)) {
+            defs.add(new ColGroupDef("物耗财务-合计",
+                    monthHeaders(headers), true));
+            defs.add(new ColGroupDef("物耗内部-合计", ISSUE_TOTAL_CHILDREN, true));
+            defs.add(new ColGroupDef("价值合计 （库存+OPO+WIP）",
+                    concat(VALUE_TOTAL_CHILDREN, STOCK_TOTAL_CHILDREN, CONSUME_CHILDREN), false));
+        } else {
+            defs.add(new ColGroupDef("价值合计 （库存+OPO+WIP）",
+                    concat(VALUE_TOTAL_CHILDREN, STOCK_TOTAL_CHILDREN, CONSUME_CHILDREN), false));
+            defs.add(new ColGroupDef("物耗-合计 1月~6月", monthHeaders(headers), true));
+            defs.add(new ColGroupDef("专项类-合计", SPECIAL_TOTAL_CHILDREN, true));
+        }
+        Map<String, ColGroupDef> parentToGroup = new HashMap<String, ColGroupDef>();
+        Map<String, ColGroupDef> childToGroup = new HashMap<String, ColGroupDef>();
+        for (ColGroupDef def : defs) {
+            List<String> kids = pickPresent(def.children, present);
+            kids.remove(def.parent);
+            if (!present.contains(def.parent) || kids.isEmpty()) {
+                continue;
+            }
+            ColGroupDef live = new ColGroupDef(def.parent, kids, def.collapsed);
+            parentToGroup.put(live.parent, live);
+            for (String child : live.children) {
+                childToGroup.put(child, live);
+            }
+        }
+        Set<String> seen = new HashSet<String>();
+        List<ExportColGroup> result = new ArrayList<ExportColGroup>();
+        for (String header : headers) {
+            if (seen.contains(header)) {
+                continue;
+            }
+            ColGroupDef asParent = parentToGroup.get(header);
+            if (asParent != null) {
+                List<String> cols = new ArrayList<String>();
+                cols.add(asParent.parent);
+                cols.addAll(asParent.children);
+                for (String col : cols) {
+                    seen.add(col);
+                }
+                result.add(new ExportColGroup(asParent.parent, true, asParent.collapsed, cols));
+                continue;
+            }
+            ColGroupDef asChild = childToGroup.get(header);
+            if (asChild != null) {
+                seen.add(header);
+                continue;
+            }
+            seen.add(header);
+            result.add(new ExportColGroup(header, false, false, Collections.singletonList(header)));
+        }
+        return result;
+    }
+
+    private static List<String> monthHeaders(List<String> headers) {
+        List<String> months = new ArrayList<String>();
+        for (String header : headers) {
+            if (isMonthHeader(header)) {
+                months.add(header);
+            }
+        }
+        return months;
+    }
+
+    private static List<String> pickPresent(List<String> names, Set<String> present) {
+        List<String> result = new ArrayList<String>();
+        for (String name : names) {
+            if (present.contains(name)) {
+                result.add(name);
+            }
+        }
+        return result;
+    }
+
+    private static List<String> concat(List<String> a, List<String> b) {
+        List<String> result = new ArrayList<String>(a);
+        result.addAll(b);
+        return result;
+    }
+
+    private static List<String> concat(List<String> a, List<String> b, List<String> c) {
+        List<String> result = concat(a, b);
+        result.addAll(c);
+        return result;
+    }
+
+    private static List<String> list(String... names) {
+        return new ArrayList<String>(Arrays.asList(names));
+    }
+
+    private void applyRowOutline(Sheet sheet, ReportData data, int firstDataRow) {
+        List<Map<String, Object>> rows = data.rows;
+        if (rows == null || rows.isEmpty() || rows.size() >= 5000) {
+            return;
+        }
+        boolean hasOutline = false;
+        for (Map<String, Object> row : rows) {
+            if (!outlineId(row.get("_id")).isEmpty()) {
+                hasOutline = true;
+                break;
+            }
+        }
+        if (!hasOutline) {
+            return;
+        }
+        sheet.setRowSumsBelow(false);
+        List<int[]> groups = new ArrayList<int[]>();
+        for (int i = 0; i < rows.size(); i++) {
+            String id = outlineId(rows.get(i).get("_id"));
+            if (id.isEmpty()) {
+                continue;
+            }
+            int last = lastDescendantIndex(rows, i, id);
+            if (last <= i) {
+                continue;
+            }
+            groups.add(new int[]{firstDataRow + i + 1, firstDataRow + last, analysisCollapse(data, id) ? 1 : 0});
+        }
+        for (int[] group : groups) {
+            sheet.groupRow(group[0], group[1]);
+        }
+        for (int[] group : groups) {
+            if (group[2] == 1) {
+                sheet.setRowGroupCollapsed(group[0], true);
+            }
+        }
+    }
+
+    private static boolean analysisCollapse(ReportData data, String id) {
+        return ("analysisSummary".equals(data.reportKey) || "classificationSummary".equals(data.reportKey))
+                && !"non-coherent".equals(id);
+    }
+
+    private static int lastDescendantIndex(List<Map<String, Object>> rows, int parentIndex, String parentId) {
+        int last = parentIndex;
+        for (int j = parentIndex + 1; j < rows.size(); j++) {
+            if (!isUnderParent(rows, j, parentId)) {
+                break;
+            }
+            last = j;
+        }
+        return last;
+    }
+
+    private static boolean isUnderParent(List<Map<String, Object>> rows, int index, String parentId) {
+        String current = outlineId(rows.get(index).get("_parent"));
+        int guard = 0;
+        while (!current.isEmpty() && guard++ < 8) {
+            if (parentId.equals(current)) {
+                return true;
+            }
+            current = parentOf(rows, current);
+        }
+        return false;
+    }
+
+    private static String parentOf(List<Map<String, Object>> rows, String id) {
+        for (Map<String, Object> row : rows) {
+            if (id.equals(outlineId(row.get("_id")))) {
+                return outlineId(row.get("_parent"));
+            }
+        }
+        return "";
+    }
+
+    private static String outlineId(Object value) {
+        if (value == null) {
+            return "";
+        }
+        String text = String.valueOf(value).trim();
+        return "null".equalsIgnoreCase(text) ? "" : text;
+    }
+
+    private static boolean isMonthHeader(String header) {
+        return header != null && header.matches("物耗-\\d+月.*") && !header.contains("合计");
+    }
+
+    private static String widthHintForHeader(String header) {
+        if (header == null || header.isEmpty()) {
+            return "";
+        }
+        if (isMonthHeader(header)
+                || "物耗财务-合计".equals(header)
+                || header.contains("物耗-合计")) {
+            return "000,000,000.00";
+        }
+        if ("产品组".equals(header)) {
+            return "1.6T/0.8T";
+        }
+        if ("转产状态".equals(header)) {
+            return "转产状态";
+        }
+        if ("项目清单".equals(header) || "项目2-合并".equals(header)
+                || "项目名称".equals(header) || "项目".equals(header)) {
+            return "0000000000000000000000";
+        }
+        if ("项目号".equals(header)) {
+            return "500491-2";
+        }
+        if ("MC".equals(header) || "PM".equals(header)) {
+            return "王萍";
+        }
+        if ("PDM".equals(header)) {
+            return "郭金明";
+        }
+        if ("预算使用率".equals(header)) {
+            return "000.0%";
+        }
+        if ("2026预算".equals(header) || "物耗预算 Y26".equals(header)) {
+            return "000,000,000.00";
+        }
+        return header;
+    }
+
+    private void writeOutlineCell(Cell cell, Object value, PvaExportStyles styles,
+                                  int band, int[] widths, int col,
+                                  String header, String dbColumn,
+                                  boolean outline, boolean summary, int excelRow,
+                                  int firstChildExcel, int lastChildExcel,
+                                  List<String> headers, int budgetCol, int consumeCol) {
+        if (outline && isPercentColumn(header, dbColumn) && budgetCol >= 0 && consumeCol >= 0) {
+            String budgetRef = excelColumn(budgetCol) + excelRow;
+            String consumeRef = excelColumn(consumeCol) + excelRow;
+            cell.setCellFormula("IF(" + budgetRef + "=0,\"\"," + consumeRef + "/" + budgetRef + ")");
+            cell.setCellStyle(styles.percent(band));
+            noteWidth(widths, col, "000.0%");
+            return;
+        }
+        if (summary && !isOutlineTextColumn(header) && !isPercentColumn(header, dbColumn)
+                && lastChildExcel >= firstChildExcel) {
+            String letter = excelColumn(col);
+            // SUBTOTAL 会忽略子范围内已经是 SUBTOTAL 的中间汇总行，避免重复累计。
+            cell.setCellFormula("SUBTOTAL(9," + letter + firstChildExcel + ":" + letter + lastChildExcel + ")");
+            Number number = toNumber(value);
+            cell.setCellStyle(number != null && isWholeNumber(number)
+                    ? styles.integer(band) : styles.number(band));
+            noteWidth(widths, col, number == null ? "000,000,000.00" : formatAmountHint(number));
+            return;
+        }
+        if (outline && !summary) {
+            String formula = leafTotalFormula(header, headers, excelRow);
+            if (formula != null) {
+                cell.setCellFormula(formula);
+                Number number = toNumber(value);
+                cell.setCellStyle(number != null && isWholeNumber(number)
+                        ? styles.integer(band) : styles.number(band));
+                noteWidth(widths, col, number == null ? "000,000,000.00" : formatAmountHint(number));
+                return;
+            }
+        }
+        writeTypedCell(cell, value, styles, band, widths, col, header, dbColumn);
+    }
+
+    private static String leafTotalFormula(String header, List<String> headers, int excelRow) {
+        if ("库存总价值".equals(header)) {
+            return joinPlus(headers, STOCK_TOTAL_CHILDREN, excelRow);
+        }
+        if ("价值合计 （库存+OPO+WIP）".equals(header)) {
+            return joinPlus(headers, Arrays.asList("库存总价值", "WIP价值", "OPO价值"), excelRow);
+        }
+        if ("物耗财务-合计".equals(header) || "物耗-合计 1月~6月".equals(header)) {
+            return joinPlus(headers, monthHeaders(headers), excelRow);
+        }
+        if ("费用类-合计".equals(header)) {
+            return sumContiguous(headers, FEE_TOTAL_CHILDREN, excelRow);
+        }
+        if ("生产类-暂估损失".equals(header)) {
+            int src = headerIndex(headers, "生产类-发料值");
+            return src < 0 ? null : excelColumn(src) + excelRow + "*25%";
+        }
+        if ("账面值 生产类-待入库".equals(header)) {
+            int src = headerIndex(headers, "生产类-待入库");
+            return src < 0 ? null : excelColumn(src) + excelRow;
+        }
+        if ("生产类-发料值".equals(header)) {
+            return joinPlus(headers, Arrays.asList("生产类-发料", "SAP工单-发料"), excelRow);
+        }
+        if ("实验类-发料值".equals(header)) {
+            int src = headerIndex(headers, "实验类-发料");
+            return src < 0 ? null : excelColumn(src) + excelRow;
+        }
+        if ("物耗内部-合计".equals(header)) {
+            return joinPlus(headers, Arrays.asList("费用类-合计", "生产类-暂估损失"), excelRow);
+        }
+        if ("专项类-合计".equals(header)) {
+            return joinPlus(headers, SPECIAL_TOTAL_CHILDREN, excelRow);
+        }
+        if ("TLL".equals(header) || "较验2-TLL".equals(header)) {
+            int consume = headerIndex(headers, "物耗财务-合计");
+            if (consume < 0) {
+                consume = headerIndex(headers, "物耗-合计 1月~6月");
+            }
+            return consume < 0 ? null : excelColumn(consume) + excelRow;
+        }
+        if ("实验类-调整".equals(header)) {
+            int src = headerIndex(headers, "实验类（实验工单/快速验证/超快验证/一次性辅助料）");
+            return src < 0 ? null : excelColumn(src) + excelRow;
+        }
+        if ("生产损耗".equals(header)) {
+            int consume = headerIndex(headers, "物耗财务-合计");
+            if (consume < 0) {
+                consume = headerIndex(headers, "物耗-合计 1月~6月");
+            }
+            int experiment = headerIndex(headers, "实验类（实验工单/快速验证/超快验证/一次性辅助料）");
+            int special = headerIndex(headers, "专项类-合计");
+            if (consume < 0 || experiment < 0 || special < 0) {
+                return null;
+            }
+            return excelColumn(consume) + excelRow
+                    + "-" + excelColumn(experiment) + excelRow
+                    + "-" + excelColumn(special) + excelRow;
+        }
+        return null;
+    }
+
+    private static String joinPlus(List<String> headers, List<String> names, int excelRow) {
+        List<String> refs = new ArrayList<String>();
+        for (String name : names) {
+            int idx = headerIndex(headers, name);
+            if (idx >= 0) {
+                refs.add(excelColumn(idx) + excelRow);
+            }
+        }
+        if (refs.isEmpty()) {
+            return null;
+        }
+        StringBuilder formula = new StringBuilder();
+        for (int i = 0; i < refs.size(); i++) {
+            if (i > 0) {
+                formula.append('+');
+            }
+            formula.append(refs.get(i));
+        }
+        return formula.toString();
+    }
+
+    private static String sumContiguous(List<String> headers, List<String> names, int excelRow) {
+        int min = Integer.MAX_VALUE;
+        int max = -1;
+        int found = 0;
+        for (String name : names) {
+            int idx = headerIndex(headers, name);
+            if (idx >= 0) {
+                found++;
+                if (idx < min) {
+                    min = idx;
+                }
+                if (idx > max) {
+                    max = idx;
+                }
+            }
+        }
+        if (found == 0) {
+            return null;
+        }
+        if (found == names.size() && max - min + 1 == found) {
+            return "SUM(" + excelColumn(min) + excelRow + ":" + excelColumn(max) + excelRow + ")";
+        }
+        return joinPlus(headers, names, excelRow);
+    }
+
+    private static String joinMinus(List<String> headers, String left, String right, int excelRow) {
+        int a = headerIndex(headers, left);
+        int b = headerIndex(headers, right);
+        if (a < 0 || b < 0) {
+            return null;
+        }
+        return excelColumn(a) + excelRow + "-" + excelColumn(b) + excelRow;
+    }
+
+    private static int[] lastDescendantIndexes(List<Map<String, Object>> rows) {
+        int[] last = new int[rows.size()];
+        for (int i = 0; i < rows.size(); i++) {
+            String id = outlineId(rows.get(i).get("_id"));
+            last[i] = id.isEmpty() ? i : lastDescendantIndex(rows, i, id);
+        }
+        return last;
+    }
+
+    private static boolean isOutlineTextColumn(String header) {
+        if (header == null || header.isEmpty()) {
+            return true;
+        }
+        if (header.contains("说明") || header.contains("备注")) {
+            return true;
+        }
+        return "项目2-合并".equals(header)
+                || "项目清单".equals(header)
+                || "产品组".equals(header)
+                || "转产状态".equals(header)
+                || "项目号".equals(header)
+                || "MC".equals(header)
+                || "PM".equals(header)
+                || "PDM".equals(header);
+    }
+
+    private static int headerIndex(List<String> headers, String name) {
+        if (headers == null || name == null) {
+            return -1;
+        }
+        for (int i = 0; i < headers.size(); i++) {
+            if (name.equals(headers.get(i))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static String excelColumn(int index) {
+        StringBuilder text = new StringBuilder();
+        int n = index + 1;
+        while (n > 0) {
+            int rem = (n - 1) % 26;
+            text.insert(0, (char) ('A' + rem));
+            n = (n - 1) / 26;
+        }
+        return text.toString();
+    }
+
+    private void writeTypedCell(Cell cell, Object value, PvaExportStyles styles,
+                                int band, int[] widths, int col,
+                                String header, String dbColumn) {
+        if (value == null) {
+            cell.setBlank();
+            cell.setCellStyle(styles.text(band));
+            return;
+        }
+        if (value instanceof Timestamp) {
+            cell.setCellValue(new java.util.Date(((Timestamp) value).getTime()));
+            cell.setCellStyle(styles.date(band));
+            noteWidth(widths, col, "yyyy-mm-dd hh:mm");
+            return;
+        }
+        if (value instanceof java.sql.Date) {
+            cell.setCellValue(new java.util.Date(((java.sql.Date) value).getTime()));
+            cell.setCellStyle(styles.date(band));
+            noteWidth(widths, col, "yyyy-mm-dd");
+            return;
+        }
+        if (value instanceof java.util.Date) {
+            cell.setCellValue((java.util.Date) value);
+            cell.setCellStyle(styles.date(band));
+            noteWidth(widths, col, "yyyy-mm-dd hh:mm");
+            return;
+        }
+        if (isPercentColumn(header, dbColumn)) {
+            Number number = toNumber(value);
+            if (number != null && number.doubleValue() == 0d) {
+                cell.setBlank();
+                cell.setCellStyle(styles.text(band));
+                return;
+            }
+            if (number != null) {
+                cell.setCellValue(number.doubleValue());
+                cell.setCellStyle(styles.percent(band));
+                noteWidth(widths, col, "000.0%");
+                return;
+            }
+        }
+        if (isAmountOrQtyColumn(header, dbColumn)) {
+            Number number = toNumber(value);
+            if (number != null && number.doubleValue() == 0d) {
+                cell.setBlank();
+                cell.setCellStyle(styles.text(band));
+                return;
+            }
+            if (number != null) {
+                cell.setCellValue(number.doubleValue());
+                cell.setCellStyle(isWholeNumber(number) ? styles.integer(band) : styles.number(band));
+                noteWidth(widths, col, formatAmountHint(number));
+                return;
+            }
+        }
+        String text = toPlainText(value);
+        cell.setCellValue(text);
+        cell.setCellStyle(styles.text(band));
+        if (!skipContentWidth(header)) {
+            noteWidth(widths, col, text);
+        }
+    }
+
+    private static boolean skipContentWidth(String header) {
+        return "项目清单".equals(header)
+                || "项目2-合并".equals(header)
+                || "项目名称".equals(header)
+                || "项目".equals(header)
+                || "产品组".equals(header)
+                || "转产状态".equals(header)
+                || "MC".equals(header)
+                || "PM".equals(header)
+                || "PDM".equals(header);
+    }
+
+    private static boolean isPercentColumn(String header, String dbColumn) {
+        String key = ((header == null ? "" : header) + " " + (dbColumn == null ? "" : dbColumn));
+        return key.contains("使用率");
+    }
+
+    private static boolean isAmountOrQtyColumn(String header, String dbColumn) {
+        String key = ((header == null ? "" : header) + " " + (dbColumn == null ? "" : dbColumn));
+        if (key.contains("使用率")) {
+            return false;
+        }
+        if (key.matches(".*?(工厂|序号|代码|编号|单号|物料号|料号).*")
+                && !key.matches(".*?(金额|数量|价值|总额).*")) {
+            return false;
+        }
+        return key.matches("(?i).*(金额|数量|价值|总额|本位币|未清|单价|预算|物耗|损耗|发料|领料|报废|待入库|原材料|半成品|成品|总计|消耗|生产交付类|实验类|TLL|Amt|Qty).*");
+    }
+
+    private static boolean isChildHeader(String header) {
+        if (header == null || header.isEmpty()) {
+            return false;
+        }
+        if (isParentHeader(header)) {
+            return false;
+        }
+        return isMonthHeader(header)
+                || "生产交付类（EO/CR/CO/RO）".equals(header)
+                || "原材料库存价值".equals(header)
+                || "半成品库存价值".equals(header)
+                || "成品库存价值".equals(header)
+                || "库存 无法消耗".equals(header)
+                || "库存 缓慢消耗".equals(header)
+                || "库存 正常消耗".equals(header)
+                || "WIP价值".equals(header)
+                || "OPO价值".equals(header)
+                || "实验类（实验工单/快速验证/超快验证/一次性辅助料）".equals(header)
+                || "DPA/PVT领料".equals(header)
+                || "ECX 报废".equals(header)
+                || "MFG charge".equals(header)
+                || "WaferQual".equals(header)
+                || "分/盘/开/搭/取/样品/外/外".equals(header)
+                || "辅耗材".equals(header)
+                || "胶水".equals(header)
+                || "二供领料（器件中心二供）".equals(header)
+                || "暂估待产出".equals(header)
+                || "账面值 生产类-待入库".equals(header)
+                || "生产类-发料值".equals(header)
+                || "实验类-发料值".equals(header)
+                || "生产类-暂估损失".equals(header)
+                || "24年12月末研发产出暂估差异".equals(header)
+                || "生产类-待入库".equals(header)
+                || "生产类-发料".equals(header)
+                || "SAP工单-发料".equals(header)
+                || "实验类-发料".equals(header)
+                || "25年12月末研发产出暂估差异".equals(header);
+    }
+
+    private static boolean isParentHeader(String header) {
+        return "价值合计 （库存+OPO+WIP）".equals(header)
+                || "库存总价值".equals(header)
+                || "物耗财务-合计".equals(header)
+                || "物耗-合计 1月~6月".equals(header)
+                || "费用类-合计".equals(header)
+                || "物耗内部-合计".equals(header)
+                || "专项类-合计".equals(header);
+    }
+
+    private static Set<String> parentOutlineIds(List<Map<String, Object>> rows) {
+        Set<String> ids = new HashSet<String>();
+        if (rows == null) {
+            return ids;
+        }
+        for (Map<String, Object> row : rows) {
+            String parent = outlineId(row.get("_parent"));
+            if (!parent.isEmpty()) {
+                ids.add(parent);
+            }
+        }
+        return ids;
+    }
+
+    private static int styleBand(Map<String, Object> values, boolean alt, Set<String> parentIds) {
+        int level = 0;
+        if (values != null) {
+            Object raw = values.get("_level");
+            if (raw instanceof Number) {
+                level = ((Number) raw).intValue();
+            }
+        }
+        String id = values == null ? "" : outlineId(values.get("_id"));
+        if (level == 1) {
+            return PvaExportStyles.BAND_LEVEL1;
+        }
+        if (level == 2 && parentIds.contains(id)) {
+            return PvaExportStyles.BAND_LEVEL2;
+        }
+        return alt ? PvaExportStyles.BAND_ALT : PvaExportStyles.BAND_WHITE;
+    }
+
+    private static Number toNumber(Object value) {
+        if (value instanceof Number) {
+            return (Number) value;
+        }
+        String text = String.valueOf(value).trim().replace(",", "");
+        if (text.isEmpty() || !PLAIN_NUMBER.matcher(text).matches()) {
+            return null;
+        }
+        try {
+            return new BigDecimal(text);
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private static String toPlainText(Object value) {
+        if (value instanceof BigDecimal) {
+            return ((BigDecimal) value).stripTrailingZeros().toPlainString();
+        }
+        if (value instanceof Number) {
+            Number number = (Number) value;
+            if (number instanceof Double || number instanceof Float) {
+                return BigDecimal.valueOf(number.doubleValue()).stripTrailingZeros().toPlainString();
+            }
+            return String.valueOf(number);
+        }
+        return String.valueOf(value).trim();
+    }
+
+    private static String formatAmountHint(Number number) {
+        if (isWholeNumber(number)) {
+            return String.format("%,d", number.longValue());
+        }
+        return String.format("%,.2f", number.doubleValue());
+    }
+
+    private static boolean isWholeNumber(Number number) {
+        if (number instanceof Integer || number instanceof Long || number instanceof Short
+                || number instanceof Byte) {
+            return true;
+        }
+        if (number instanceof BigDecimal) {
+            return ((BigDecimal) number).stripTrailingZeros().scale() <= 0;
+        }
+        double value = number.doubleValue();
+        return Math.abs(value - Math.rint(value)) < 1e-9;
+    }
+
+    private static void hideInternalColumns(List<String> columns) {
+        columns.removeIf(PvaReportService::isInternalColumn);
+    }
+
+    private static boolean isInternalColumn(String name) {
+        if (name == null) {
+            return false;
+        }
+        String n = name.trim();
+        return "UploadTime".equalsIgnoreCase(n)
+                || "VersionNo".equalsIgnoreCase(n)
+                || "上传时间".equals(n)
+                || "Seq".equalsIgnoreCase(n)
+                || "匹配项目号".equals(n)
+                || "ProjectLookup".equalsIgnoreCase(n)
+                || n.startsWith("_");
+    }
+
+    private static TableSpec displayTableSpec(String reportKey) {
+        if ("inventory".equals(reportKey)) {
+            return PvaTableRegistry.require("rdInventory");
+        }
+        if ("doWip".equals(reportKey)) {
+            return PvaTableRegistry.require("doWip");
+        }
+        try {
+            return PvaTableRegistry.require(reportKey);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private LocalizedTable localize(String reportKey, List<String> columns, List<Map<String, Object>> rows) {
+        List<PvaOriginalLayout.Col> layout = PvaOriginalLayout.columns(reportKey);
+        if (layout != null) {
+            return applyLayout(layout, rows);
+        }
+        TableSpec spec = displayTableSpec(reportKey);
+        if (spec == null) {
+            hideInternalColumns(columns);
+            return new LocalizedTable(new ArrayList<String>(columns), rows);
+        }
+        Map<String, String> dbToHeader = new LinkedHashMap<String, String>();
+        Set<String> usedHeaders = new HashSet<String>();
+        for (ColumnDef col : spec.getColumns()) {
+            if (isInternalColumn(col.getDbColumn()) || isInternalColumn(col.getExcelHeader())) {
+                continue;
+            }
+            dbToHeader.put(col.getDbColumn(), uniqueHeader(col.getExcelHeader(), usedHeaders));
+        }
+        List<String> ordered = new ArrayList<String>();
+        for (ColumnDef col : spec.getColumns()) {
+            String header = dbToHeader.get(col.getDbColumn());
+            if (header != null && !ordered.contains(header)) {
+                ordered.add(header);
+            }
+        }
+        List<Map<String, Object>> mapped = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> row : rows) {
+            Map<String, Object> next = new LinkedHashMap<String, Object>();
+            for (String header : ordered) {
+                Object value = null;
+                for (Map.Entry<String, String> entry : dbToHeader.entrySet()) {
+                    if (header.equals(entry.getValue())) {
+                        value = row.get(entry.getKey());
+                        break;
+                    }
+                }
+                next.put(header, value);
+            }
+            mapped.add(next);
+        }
+        return new LocalizedTable(ordered, mapped);
+    }
+
+    private static LocalizedTable applyLayout(List<PvaOriginalLayout.Col> layout,
+                                              List<Map<String, Object>> rows) {
+        Set<String> usedHeaders = new HashSet<String>();
+        List<String> ordered = new ArrayList<String>();
+        for (PvaOriginalLayout.Col col : layout) {
+            ordered.add(uniqueHeader(col.header, usedHeaders));
+        }
+        List<Map<String, Object>> mapped = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> row : rows) {
+            Map<String, Object> next = new LinkedHashMap<String, Object>();
+            for (int i = 0; i < layout.size(); i++) {
+                next.put(ordered.get(i), firstValue(row, layout.get(i).sources));
+            }
+            mapped.add(next);
+        }
+        return new LocalizedTable(ordered, mapped);
+    }
+
+    private static Object firstValue(Map<String, Object> row, String[] sources) {
+        if (sources == null) {
+            return null;
+        }
+        for (String source : sources) {
+            if (source == null || source.isEmpty()) {
+                continue;
+            }
+            Object value = row.get(source);
+            if (value != null) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private static String uniqueHeader(String header, Set<String> used) {
+        if (used.add(header)) {
+            return header;
+        }
+        int i = 2;
+        while (!used.add(header + i)) {
+            i++;
+        }
+        return header + i;
+    }
+
+    private static void addExportColumn(List<String> headers, List<String> valueKeys,
+                                        String header, String valueKey) {
+        if (isInternalColumn(header) || isInternalColumn(valueKey)) {
+            return;
+        }
+        headers.add(header);
+        valueKeys.add(valueKey);
+    }
+
+    private static void addTableColumns(List<String> headers, List<String> valueKeys, TableSpec spec) {
+        for (ColumnDef column : spec.getColumns()) {
+            addExportColumn(headers, valueKeys, column.getExcelHeader(), column.getDbColumn());
+        }
+    }
+
+    private static int maxBlockColumns(List<ReportBlock> blocks) {
+        int max = 1;
+        for (ReportBlock block : blocks) {
+            max = Math.max(max, block.columns.size());
+        }
+        return max;
+    }
+
+    private static void noteWidth(int[] widths, int col, String text) {
+        if (col < 0 || col >= widths.length || text == null) {
+            return;
+        }
+        int width = displayWidth(text);
+        if (width > widths[col]) {
+            widths[col] = width;
+        }
+    }
+
+    private static int displayWidth(String text) {
+        int width = 0;
+        for (int i = 0; i < text.length(); i++) {
+            width += text.charAt(i) > 255 ? 2 : 1;
+        }
+        return width;
+    }
+
+    private static void applyColumnWidths(Sheet sheet, int colCount, int[] widths) {
+        for (int i = 0; i < colCount; i++) {
+            int chars = i < widths.length ? widths[i] : 10;
+            int excel = Math.min(48, Math.max(10, chars + 3)) * 256;
+            sheet.setColumnWidth(i, excel);
+        }
+    }
+
+    private TableSpec tableSpec(String reportKey) {
+        if ("doWip".equals(reportKey) || "opo".equals(reportKey)
+                || "inventory".equals(reportKey) || "wip".equals(reportKey)) {
+            return null;
+        }
+        String tableKey = "inventory".equals(reportKey) ? "rdInventory" : reportKey;
+        try {
+            return PvaTableRegistry.require(tableKey);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private void enrichDetailRows(String reportKey, List<Map<String, Object>> rows,
+                                  String versionNo, boolean persistInventoryRules) {
+        if ("wip".equals(reportKey)) {
+            enrichWipRows(rows);
+            return;
+        }
+        if (!"opo".equals(reportKey) && !"inventory".equals(reportKey)) {
+            return;
+        }
+        List<String> partNos = PvaMtrProjectRepository.distinctPartNos(rows);
+        resolveMaterialProjectNamesToNos();
+        Map<String, Set<String>> uploadedProjects = findUploadedProjectNos(
+                "opo".equals(reportKey) ? "OPO" : "库存");
+        Map<String, String> uploadedCategories = findUploadedCategories(partNos);
+        Map<String, Map<String, String>> projectInfos = loadProjectInfos();
+        for (Map<String, Object> row : rows) {
+            String partNo = stringValue(row.get("MaterialNo")).trim();
+            Set<String> mappedNos = uploadedProjects.get(normalizePartNo(partNo));
+            String storedNo = stringValue(row.get("ProjectNo")).trim();
+            String storedName = stringValue(row.get("ProjectName")).trim();
+            boolean stored = !isBlankOrNa(storedNo) || !isBlankOrNa(storedName);
+            String projectNo;
+            if (stored) {
+                projectNo = firstNonEmpty(storedNo, storedName);
+            } else {
+                projectNo = pickDisplayProjectNo(mappedNos, projectInfos);
+            }
+            if (projectNo == null || projectNo.trim().isEmpty()) {
+                projectNo = "NA";
+            }
+            Map<String, String> info = projectInfo(projectInfos, projectNo);
+            String projectName = firstNonEmpty(info.get("projectName"),
+                    firstNonEmpty(storedName, "NA".equals(projectNo) ? "NA" : projectNo));
+            String resolvedNo = firstNonEmpty(info.get("projectNo"),
+                    firstNonEmpty(storedNo, "NA".equals(projectNo) ? "" : projectNo));
+            row.put("ProjectLookup", projectNo);
+            row.put("匹配项目号", mappedNos == null || mappedNos.isEmpty()
+                    ? "" : String.join(",", mappedNos));
+            row.put("项目", projectName);
+            row.put("周别", weekLabel(row.get("UploadTime")));
+            row.put("物料号", partNo);
+            row.put("项目组", naIfEmpty(info.get("productGroup4")));
+            row.put("PDM", naIfEmpty(info.get("pdm")));
+            row.put("PM", naIfEmpty(info.get("pm")));
+            row.put("MC", naIfEmpty(info.get("mc")));
+            if ("opo".equals(reportKey)) {
+                row.put("项目号", isBlankOrNa(storedNo) ? "" : storedNo);
+            } else {
+                row.put("项目号", resolvedNo);
+            }
+            row.put("是否转产", info.get("transferStatus"));
+            row.put("状态2", info.get("status2"));
+            row.put("项目阶段", info.get("phase"));
+            String uploadedCategory = uploadedCategories.get(normalizePartNo(partNo));
+            row.put("上传物料分类", uploadedCategory);
+            if ("opo".equals(reportKey)) {
+                row.put("物料分类", firstNonEmpty(uploadedCategory,
+                        "400G OFC-EMLITFLN/Sipho".equals(projectName) ? "PIC" : "原材料"));
+                row.put("工厂", plantCity(row.get("CompanyCode")));
+                row.put("归属", stringValue(row.get("CompanyCode")));
+                applyOpoValue(row);
+                row.put("状态", info.get("status2"));
+            } else {
+                String plant = stringValue(row.get("Plant")).trim();
+                row.put("辅助列", plant + partNo);
+                row.put("物料分类", PvaStockKind.of(row));
+                row.put("归属", plantCity(plant));
+                BigDecimal qty = decimalValue(row.get("StockQty"));
+                BigDecimal amt = decimalValue(row.get("GroupTotalAmt"));
+                row.put("价值-本月", amt);
+                row.put("单价", divide(amt, qty));
+                row.put("品类", firstNonEmpty(row.get("CategoryL1"), row.get("CategoryL3")));
+                row.put("物料组描述", row.get("MaterialGroupDesc"));
+                row.put("状态", info.get("status2"));
+                BigDecimal withinYear = sumDecimals(row,
+                        "AmtWithin30Days", "Amt31To60Days", "Amt61To90Days",
+                        "AmtWithin180Days", "Amt181To360Days");
+                BigDecimal overYear = sumDecimals(row, "Amt361To540Days", "AmtOver541Days");
+                row.put("<1年金额", withinYear);
+                row.put(">1年金额", overYear);
+            }
+        }
+        if ("inventory".equals(reportKey)) {
+            inventoryRuleService.apply(rows, versionNo, persistInventoryRules);
+        }
+    }
+
+    private Map<String, Set<String>> findUploadedProjectNos(String matchType) {
+        Map<String, Set<String>> all = new HashMap<String, Set<String>>();
+        boolean hasMatchType = columnExists("PVA_MaterialProject", "MatchType");
+        String sql = "SELECT DISTINCT LTRIM(RTRIM(MaterialNo)) AS MaterialNo, "
+                + "LTRIM(RTRIM(ProjectNo)) AS ProjectNo "
+                + "FROM dbo.PVA_MaterialProject "
+                + "WHERE NULLIF(LTRIM(RTRIM(MaterialNo)), N'') IS NOT NULL "
+                + "AND NULLIF(LTRIM(RTRIM(ProjectNo)), N'') IS NOT NULL";
+        if (hasMatchType && matchType != null && !matchType.trim().isEmpty()) {
+            sql += " AND MatchType LIKE ?";
+        }
+        try {
+            Object[] args = hasMatchType && matchType != null && !matchType.trim().isEmpty()
+                    ? new Object[]{"%" + matchType.trim() + "%"}
+                    : new Object[0];
+            jdbcTemplate.query(sql, args, rs -> {
+                String material = normalizePartNo(rs.getString("MaterialNo"));
+                String project = stringValue(rs.getString("ProjectNo")).trim();
+                if (material.isEmpty() || project.isEmpty()) {
+                    return;
+                }
+                Set<String> nos = all.get(material);
+                if (nos == null) {
+                    nos = new LinkedHashSet<String>();
+                    all.put(material, nos);
+                }
+                nos.add(project);
+            });
+        } catch (Exception ignored) {
+            return new HashMap<String, Set<String>>();
+        }
+        return all;
+    }
+
+    /**
+     * 物料号项目表里「项目号」列现在填的是项目名称，先按项目清单换成正式项目号再匹配。
+     */
+    private void resolveMaterialProjectNamesToNos() {
+        if (materialProjectNosResolved) {
+            return;
+        }
+        synchronized (this) {
+            if (materialProjectNosResolved) {
+                return;
+            }
+            try {
+                int updated = jdbcTemplate.update(
+                        "UPDATE mp SET mp.ProjectNo = x.ProjectNo "
+                                + "FROM dbo.PVA_MaterialProject mp "
+                                + "CROSS APPLY ("
+                                + "  SELECT TOP 1 LTRIM(RTRIM(pl.ProjectNo)) AS ProjectNo "
+                                + "  FROM dbo.PVA_ProjectList pl "
+                                + "  WHERE NULLIF(LTRIM(RTRIM(pl.ProjectNo)), N'') IS NOT NULL "
+                                + "  AND ("
+                                + "    LTRIM(RTRIM(pl.ProjectNo)) = LTRIM(RTRIM(mp.ProjectNo)) "
+                                + "    OR LTRIM(RTRIM(pl.ProjectName)) = LTRIM(RTRIM(mp.ProjectNo)) "
+                                + "    OR LTRIM(RTRIM(pl.ProjectCode)) = LTRIM(RTRIM(mp.ProjectNo)) "
+                                + "    OR LTRIM(RTRIM(pl.ProjectAlias)) = LTRIM(RTRIM(mp.ProjectNo))"
+                                + "  ) "
+                                + "  ORDER BY CASE "
+                                + "    WHEN LTRIM(RTRIM(pl.ProjectNo)) = LTRIM(RTRIM(mp.ProjectNo)) THEN 0 "
+                                + "    WHEN LTRIM(RTRIM(pl.ProjectName)) = LTRIM(RTRIM(mp.ProjectNo)) THEN 1 "
+                                + "    ELSE 2 END"
+                                + ") x "
+                                + "WHERE LTRIM(RTRIM(mp.ProjectNo)) <> x.ProjectNo");
+                log.info("PVA_MaterialProject ProjectNo resolved from project name: {} rows", updated);
+            } catch (Exception e) {
+                log.warn("resolve PVA_MaterialProject ProjectNo failed: {}", e.getMessage());
+            }
+            materialProjectNosResolved = true;
+        }
+    }
+
+    private boolean columnExists(String tableName, String columnName) {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM sys.columns c "
+                        + "INNER JOIN sys.tables t ON t.object_id = c.object_id "
+                        + "WHERE t.name = ? AND c.name = ?",
+                Integer.class, tableName, columnName);
+        return count != null && count.intValue() > 0;
+    }
+
+    private String pickDisplayProjectNo(Set<String> mappedNos, Map<String, Map<String, String>> projectInfos) {
+        if (mappedNos == null || mappedNos.isEmpty()) {
+            return null;
+        }
+        for (String projectNo : mappedNos) {
+            Map<String, String> info = projectInfo(projectInfos, projectNo);
+            if (info != null && !firstNonEmpty(info.get("projectName"), "").isEmpty()) {
+                return projectNo;
+            }
+        }
+        return mappedNos.iterator().next();
+    }
+
+    private Map<String, String> findUploadedCategories(List<String> partNos) {
+        Map<String, String> all = new HashMap<String, String>();
+        try {
+            jdbcTemplate.query(
+                    "SELECT MaterialNo, MaterialCategory FROM ("
+                            + "SELECT DISTINCT LTRIM(RTRIM(MaterialNo)) AS MaterialNo, "
+                            + "LTRIM(RTRIM(MaterialCategory)) AS MaterialCategory "
+                            + "FROM dbo.PVA_MaterialCategory "
+                            + "WHERE NULLIF(LTRIM(RTRIM(MaterialNo)), N'') IS NOT NULL "
+                            + "AND NULLIF(LTRIM(RTRIM(MaterialCategory)), N'') IS NOT NULL"
+                            + ") t ORDER BY MaterialNo, MaterialCategory",
+                    rs -> {
+                        String material = normalizePartNo(rs.getString("MaterialNo"));
+                        String category = stringValue(rs.getString("MaterialCategory")).trim();
+                        if (!material.isEmpty() && !category.isEmpty()) {
+                            all.putIfAbsent(material, category);
+                        }
+                    });
+        } catch (Exception ignored) {
+            return new HashMap<String, String>();
+        }
+        if (partNos == null || partNos.isEmpty()) {
+            return all;
+        }
+        Map<String, String> result = new HashMap<String, String>();
+        for (String partNo : partNos) {
+            String key = normalizePartNo(partNo);
+            String category = all.get(key);
+            if (category != null) {
+                result.put(key, category);
+            }
+        }
+        return result;
+    }
+
+    private Map<String, String> emptyProjectInfo() {
+        Map<String, String> result = new HashMap<String, String>();
+        result.put("productGroup4", "NA");
+        result.put("mc", "NA");
+        result.put("pm", "NA");
+        result.put("pdm", "NA");
+        result.put("projectNo", "");
+        result.put("phase", "");
+        result.put("transferStatus", "");
+        result.put("status2", "");
+        return result;
+    }
+
+    private Map<String, String> projectInfo(Map<String, Map<String, String>> all, String project) {
+        if (project == null) {
+            return emptyProjectInfo();
+        }
+        Map<String, String> found = all.get(project.trim());
+        return found == null ? emptyProjectInfo() : found;
+    }
+
+    private Map<String, Map<String, String>> loadProjectInfos() {
+        Map<String, Map<String, String>> result = new HashMap<String, Map<String, String>>();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT ProjectCode, ProjectName, ProjectNo, ProjectNameMerged, MfgProjectName, "
+                        + "ProjectAlias, Pdm, Pdm2, Pm2, Mc, ProductGroup4, "
+                        + "Phase, TransferStatus, Status2 FROM dbo.PVA_ProjectList");
+        for (Map<String, Object> row : rows) {
+            Map<String, String> info = new HashMap<String, String>();
+            info.put("productGroup4", stringValue(row.get("ProductGroup4")));
+            info.put("mc", stringValue(row.get("Mc")));
+            info.put("pm", stringValue(row.get("Pm2")));
+            info.put("pdm", firstNonEmpty(stringValue(row.get("Pdm2")), stringValue(row.get("Pdm"))));
+            info.put("projectNo", stringValue(row.get("ProjectNo")));
+            info.put("projectName", stringValue(row.get("ProjectName")));
+            info.put("phase", stringValue(row.get("Phase")));
+            info.put("transferStatus", stringValue(row.get("TransferStatus")));
+            info.put("status2", stringValue(row.get("Status2")));
+            String code = stringValue(row.get("ProjectCode")).trim();
+            String name = stringValue(row.get("ProjectName")).trim();
+            if (!code.isEmpty()) {
+                result.putIfAbsent(code, info);
+            }
+            if (!name.isEmpty()) {
+                result.putIfAbsent(name, info);
+            }
+            String projectNo = stringValue(row.get("ProjectNo")).trim();
+            if (!projectNo.isEmpty()) {
+                result.putIfAbsent(projectNo, info);
+            }
+            String merged = stringValue(row.get("ProjectNameMerged")).trim();
+            if (!merged.isEmpty()) {
+                result.putIfAbsent(merged, info);
+            }
+            String mfg = stringValue(row.get("MfgProjectName")).trim();
+            if (!mfg.isEmpty()) {
+                result.putIfAbsent(mfg, info);
+            }
+            String alias = stringValue(row.get("ProjectAlias")).trim();
+            if (!alias.isEmpty()) {
+                result.putIfAbsent(alias, info);
+            }
+        }
+        return result;
+    }
+
+    private void enrichWipRows(List<Map<String, Object>> rows) {
+        Map<String, Map<String, String>> projects = loadProjectInfos();
+        for (Map<String, Object> row : rows) {
+            String projectCode = stringValue(row.get("ProjectCode")).trim();
+            String projectName = stringValue(row.get("ProjectName")).trim();
+            Map<String, String> project = projects.get(projectCode);
+            if (project == null) {
+                project = projects.get(projectName);
+            }
+            if (project == null) {
+                project = emptyProjectInfo();
+            }
+            String projectNo = firstNonEmpty(project.get("projectNo"), projectCode);
+            row.put("周别", weekLabel(row.get("UploadTime")));
+            row.put("产品组", naIfEmpty(project.get("productGroup4")));
+            row.put("PDM", naIfEmpty(project.get("pdm")));
+            row.put("工单归类", projectName.isEmpty() ? "" : "正常WIP");
+            row.put("项目号", projectNo);
+            row.put("项目代码", projectCode);
+            row.put("项目名称", firstNonEmpty(projectName, project.get("projectName")));
+            row.put("工单类型", row.get("WoType"));
+            if (stringValue(row.get("ProjectGroup")).trim().isEmpty()) {
+                row.put("项目组", naIfEmpty(project.get("mc")));
+            }
+            Object wipAmt = row.get("WipTotalAmt");
+            row.put("本周WIP总金额", wipAmt);
+            row.put("差异", wipAmt);
+        }
+    }
+
+    private static Object firstMapValue(Map<String, Object> row, String... keys) {
+        if (row == null || keys == null) {
+            return null;
+        }
+        for (String key : keys) {
+            if (key == null) {
+                continue;
+            }
+            Object value = row.get(key);
+            if (value != null && !"".equals(String.valueOf(value).trim())) {
+                return value;
+            }
+        }
+        for (String key : keys) {
+            if (key == null) {
+                continue;
+            }
+            for (Map.Entry<String, Object> entry : row.entrySet()) {
+                if (entry.getKey() != null && key.equalsIgnoreCase(entry.getKey())) {
+                    Object value = entry.getValue();
+                    if (value != null && !"".equals(String.valueOf(value).trim())) {
+                        return value;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private String stringValue(Object value) {
+        return value == null ? "" : String.valueOf(value);
+    }
+
+    private static String naIfEmpty(String value) {
+        return value == null || value.trim().isEmpty() ? "NA" : value;
+    }
+
+    private static String normalizePartNo(String value) {
+        return value == null ? "" : value.trim().replace(" ", "").replace("\u00A0", "");
+    }
+
+    private static boolean isBlankOrNa(String value) {
+        return value == null || value.trim().isEmpty() || "NA".equalsIgnoreCase(value.trim());
+    }
+
+    private static String firstNonEmpty(Object first, Object second) {
+        String a = first == null ? "" : String.valueOf(first).trim();
+        if (!a.isEmpty()) {
+            return a;
+        }
+        return second == null ? "" : String.valueOf(second).trim();
+    }
+
+    private static String plantCity(Object plant) {
+        String code = plant == null ? "" : String.valueOf(plant).trim();
+        if ("1000".equals(code) || "2000".equals(code)) {
+            return "苏州";
+        }
+        if ("5000".equals(code)) {
+            return "泰国";
+        }
+        return code;
+    }
+
+    private static BigDecimal decimalValue(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof BigDecimal) {
+            return (BigDecimal) value;
+        }
+        if (value instanceof Number) {
+            return BigDecimal.valueOf(((Number) value).doubleValue());
+        }
+        String text = String.valueOf(value).trim().replace(",", "");
+        if (text.isEmpty()) {
+            return null;
+        }
+        try {
+            return new BigDecimal(text);
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    /** 最终版 OPO明细：单价 BF=净价*本位币汇率，价值-本月 BG=单价*未清数量。 */
+    private static void applyOpoValue(Map<String, Object> row) {
+        BigDecimal net = nvlDecimal(decimalValue(row.get("NetPrice")));
+        BigDecimal rate = decimalValue(row.get("LocalCurrencyRate"));
+        if (rate == null) {
+            rate = BigDecimal.ONE;
+        }
+        BigDecimal unit = net.multiply(rate);
+        row.put("单价", unit);
+        row.put("价值-本月", unit.multiply(nvlDecimal(decimalValue(row.get("OpenQty")))));
+    }
+
+    private static BigDecimal nvlDecimal(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
+    private static BigDecimal multiply(BigDecimal a, BigDecimal b) {
+        if (a == null || b == null) {
+            return null;
+        }
+        return a.multiply(b);
+    }
+
+    private static BigDecimal divide(BigDecimal a, BigDecimal b) {
+        if (a == null || b == null || b.compareTo(BigDecimal.ZERO) == 0) {
+            return null;
+        }
+        return a.divide(b, 10, BigDecimal.ROUND_HALF_UP);
+    }
+
+    private static BigDecimal sumDecimals(Map<String, Object> row, String... keys) {
+        BigDecimal sum = BigDecimal.ZERO;
+        boolean any = false;
+        for (String key : keys) {
+            BigDecimal value = decimalValue(row.get(key));
+            if (value != null) {
+                sum = sum.add(value);
+                any = true;
+            }
+        }
+        return any ? sum : null;
+    }
+
+    private Map<String, String> findPrProjects(List<String> partNos) {
+        if (partNos.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> result = new HashMap<String, String>();
+        for (int start = 0; start < partNos.size(); start += 800) {
+            List<String> batch = partNos.subList(start, Math.min(start + 800, partNos.size()));
+            StringBuilder placeholders = new StringBuilder();
+            for (int i = 0; i < batch.size(); i++) {
+                if (i > 0) {
+                    placeholders.append(',');
+                }
+                placeholders.append('?');
+            }
+            String sql = "SELECT MaterialNo, ProjectName FROM dbo.PVA_Pr "
+                    + "WHERE MaterialNo IN (" + placeholders + ") "
+                    + "AND ProjectName IS NOT NULL AND LTRIM(RTRIM(ProjectName)) <> '' "
+                    + "ORDER BY OrderTime DESC";
+            jdbcTemplate.query(sql, batch.toArray(), rs -> {
+                String materialNo = rs.getString("MaterialNo");
+                if (materialNo != null && !result.containsKey(materialNo)) {
+                    result.put(materialNo, rs.getString("ProjectName"));
+                }
+            });
+        }
+        return result;
+    }
+
+    private String weekLabel(Object uploadTime) {
+        LocalDate date;
+        if (uploadTime instanceof Timestamp) {
+            date = ((Timestamp) uploadTime).toLocalDateTime().toLocalDate();
+        } else if (uploadTime instanceof java.sql.Date) {
+            date = ((java.sql.Date) uploadTime).toLocalDate();
+        } else {
+            date = LocalDate.now();
+        }
+        return WeekFields.ISO.weekOfWeekBasedYear().getFrom(date) + "W";
+    }
+
+    private ReportSpec require(String key) {
+        for (ReportSpec spec : REPORTS) {
+            if (spec.key.equals(key)) {
+                return spec;
+            }
+        }
+        throw new IllegalArgumentException("未知报表: " + key);
+    }
+
+    private static final class ColGroupDef {
+        final String parent;
+        final List<String> children;
+        final boolean collapsed;
+
+        ColGroupDef(String parent, List<String> children, boolean collapsed) {
+            this.parent = parent;
+            this.children = children;
+            this.collapsed = collapsed;
+        }
+    }
+
+    private static final class ExportColGroup {
+        final String label;
+        final boolean grouped;
+        final boolean collapsed;
+        final List<String> columns;
+
+        ExportColGroup(String label, boolean grouped, boolean collapsed, List<String> columns) {
+            this.label = label;
+            this.grouped = grouped;
+            this.collapsed = collapsed;
+            this.columns = columns;
+        }
+    }
+
+    public static class ReportData {
+        public final String reportKey;
+        public final String label;
+        public final List<String> columns;
+        public final List<Map<String, Object>> rows;
+        public final List<ReportBlock> blocks;
+        public final List<String> filterFields;
+
+        ReportData(String reportKey, String label, List<String> columns, List<Map<String, Object>> rows) {
+            this(reportKey, label, columns, rows, Collections.<String>emptyList());
+        }
+
+        ReportData(String reportKey, String label, List<String> columns, List<Map<String, Object>> rows,
+                   List<String> filterFields) {
+            this.reportKey = reportKey;
+            this.label = label;
+            this.columns = columns;
+            this.rows = rows;
+            this.blocks = Collections.emptyList();
+            this.filterFields = filterFields;
+        }
+
+        ReportData(String reportKey, String label, List<ReportBlock> blocks) {
+            this.reportKey = reportKey;
+            this.label = label;
+            this.columns = Collections.emptyList();
+            this.rows = Collections.emptyList();
+            this.blocks = blocks;
+            this.filterFields = Collections.emptyList();
+        }
+    }
+
+    public static class ReportBlock {
+        public final String name;
+        public final List<String> filterFields;
+        public final List<String> columns;
+        public final String valueName;
+        public final String quantityName;
+        public final List<Map<String, Object>> rows;
+
+        ReportBlock(String name, List<String> filterFields, List<String> columns,
+                    String valueName, String quantityName, List<Map<String, Object>> rows) {
+            this.name = name;
+            this.filterFields = filterFields;
+            this.columns = columns;
+            this.valueName = valueName;
+            this.quantityName = quantityName;
+            this.rows = rows;
+        }
+    }
+
+    private static class PivotBlockSpec {
+        final String name;
+        final List<String> filters;
+        final List<String> rows;
+        final String valueName;
+        final String quantityName;
+
+        PivotBlockSpec(String name, List<String> filters, List<String> rows,
+                       String valueName, String quantityName) {
+            this.name = name;
+            this.filters = filters;
+            this.rows = rows;
+            this.valueName = valueName;
+            this.quantityName = quantityName;
+        }
+    }
+
+    private static class ReportSpec {
+        final String key;
+        final String label;
+        final String tableName;
+        final boolean versioned;
+        final String querySql;
+
+        ReportSpec(String key, String label, String tableName, boolean versioned, String querySql) {
+            this.key = key;
+            this.label = label;
+            this.tableName = tableName;
+            this.versioned = versioned;
+            this.querySql = querySql;
+        }
+    }
+
+    private static class LocalizedTable {
+        final List<String> columns;
+        final List<Map<String, Object>> rows;
+
+        LocalizedTable(List<String> columns, List<Map<String, Object>> rows) {
+            this.columns = columns;
+            this.rows = rows;
+        }
+    }
+}

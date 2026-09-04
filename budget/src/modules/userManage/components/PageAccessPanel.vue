@@ -240,6 +240,42 @@
           </div>
         </div>
       </el-tab-pane>
+
+      <el-tab-pane label="PVA 看全部" name="pvaViewAll">
+        <div class="toolbar">
+          <el-input
+            v-model="viewAllKeyword"
+            clearable
+            size="small"
+            placeholder="搜索用户名"
+            style="width: 200px"
+          />
+          <el-button native-type="button" :loading="viewAllLoading" @click="reloadViewAll">刷新</el-button>
+          <span class="toolbar-hint">
+            打开的人能看全部项目数据；未打开的人只能看项目清单里 MC 等于自己用户名的项目。
+            {{ canEditViewAll ? '不能关掉自己。' : '只有已在名单里的人能改。' }}
+          </span>
+        </div>
+        <div v-loading="viewAllLoading" class="view-all-layout">
+          <el-table :data="filteredViewAllRows" border size="small" height="100%" empty-text="暂无用户">
+            <el-table-column prop="username" label="用户" min-width="140" show-overflow-tooltip />
+            <el-table-column label="看全部" width="120" align="center">
+              <template #default="{ row }">
+                <el-switch
+                  :model-value="row.viewAll"
+                  :disabled="!canEditViewAll || row.locked || viewAllSaving"
+                  @change="(on) => toggleViewAll(row, on)"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="数据范围" min-width="180">
+              <template #default="{ row }">
+                {{ row.viewAll ? '全部项目' : '仅本人 MC' }}
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </el-tab-pane>
     </el-tabs>
 
     <el-dialog v-model="createVisible" title="新建角色" width="400px" destroy-on-close append-to-body>
@@ -268,7 +304,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { fetchAdminUsers, formatApiError } from '@fileVaultAuth'
+import { fetchAdminUsers, formatApiError, getUsername } from '@fileVaultAuth'
 import {
   createPortalRole,
   deletePortalRole,
@@ -278,6 +314,7 @@ import {
   savePortalRolePages,
   savePortalUserRoles
 } from '../portalApi'
+import { listPvaViewAllUsers, savePvaViewAllUsers } from '../pvaViewAllApi'
 
 const loading = ref(false)
 const savingPages = ref(false)
@@ -300,6 +337,12 @@ const createForm = ref({ roleKey: '', roleName: '', description: '' })
 
 const leftPageSel = ref([])
 const rightPageSel = ref([])
+const viewAllNames = ref([])
+const viewAllKeyword = ref('')
+const viewAllLoading = ref(false)
+const viewAllSaving = ref(false)
+
+const currentUsername = computed(() => String(getUsername() || '').trim())
 
 const activeRole = computed(() => roles.value.find((r) => r.id === activeRoleId.value) || null)
 
@@ -369,6 +412,49 @@ const filteredUserRows = computed(() => {
 const activeUserIsManager = computed(() => {
   const row = userRows.value.find((u) => u.username === activeUsername.value)
   return !!row?.isManager
+})
+
+const viewAllNameSet = computed(() => {
+  const set = new Set()
+  for (const name of viewAllNames.value) {
+    const key = String(name || '').trim().toLowerCase()
+    if (key) set.add(key)
+  }
+  return set
+})
+
+const viewAllRows = computed(() => {
+  const seen = new Set()
+  const rows = []
+  const push = (username) => {
+    const name = String(username || '').trim()
+    if (!name) return
+    const key = name.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    rows.push({
+      username: name,
+      viewAll: viewAllNameSet.value.has(key),
+      locked: key === currentUsername.value.toLowerCase()
+    })
+  }
+  for (const row of userRows.value) push(row.username)
+  for (const name of viewAllNames.value) push(name)
+  return rows.sort((a, b) => {
+    if (a.viewAll !== b.viewAll) return a.viewAll ? -1 : 1
+    return a.username.localeCompare(b.username, 'zh')
+  })
+})
+
+const filteredViewAllRows = computed(() => {
+  const kw = String(viewAllKeyword.value || '').trim().toLowerCase()
+  if (!kw) return viewAllRows.value
+  return viewAllRows.value.filter((u) => u.username.toLowerCase().includes(kw))
+})
+
+const canEditViewAll = computed(() => {
+  const me = currentUsername.value.toLowerCase()
+  return !!me && viewAllNameSet.value.has(me)
 })
 
 const pageKeySet = computed(() => new Set(checkedPageKeys.value))
@@ -483,12 +569,14 @@ async function revokePages(rows) {
 async function reload() {
   loading.value = true
   try {
-    const [pageList, roleList, bindings, users] = await Promise.all([
+    const [pageList, roleList, bindings, users, granted] = await Promise.all([
       listPortalPages(),
       listPortalRoles(),
       listPortalUserRoles(),
-      fetchAdminUsers()
+      fetchAdminUsers(),
+      listPvaViewAllUsers().catch(() => [])
     ])
+    viewAllNames.value = Array.isArray(granted) ? granted : []
     pages.value = Array.isArray(pageList) ? pageList : []
     roles.value = Array.isArray(roleList) ? roleList : []
     userBindings.value = Array.isArray(bindings) ? bindings : []
@@ -640,6 +728,42 @@ async function removeRole() {
   }
 }
 
+async function reloadViewAll() {
+  viewAllLoading.value = true
+  try {
+    const granted = await listPvaViewAllUsers()
+    viewAllNames.value = Array.isArray(granted) ? granted : []
+  } catch (e) {
+    ElMessage.error(formatApiError(e, '加载 PVA 看全部名单失败'))
+  } finally {
+    viewAllLoading.value = false
+  }
+}
+
+async function toggleViewAll(row, on) {
+  const name = String(row?.username || '').trim()
+  if (!name || viewAllSaving.value) return
+  if (name.toLowerCase() === currentUsername.value.toLowerCase() && !on) {
+    ElMessage.warning('不能把自己从「看全部」里去掉')
+    return
+  }
+  const next = new Set(viewAllNames.value.map((item) => String(item || '').trim()).filter(Boolean))
+  if (on) next.add(name)
+  else next.delete(name)
+  if (currentUsername.value) next.add(currentUsername.value)
+  viewAllSaving.value = true
+  try {
+    const saved = await savePvaViewAllUsers([...next])
+    viewAllNames.value = Array.isArray(saved) ? saved : [...next]
+    ElMessage.success(on ? `已让「${name}」看全部` : `「${name}」改为仅本人 MC`)
+  } catch (e) {
+    ElMessage.error(formatApiError(e, '保存失败'))
+    await reloadViewAll()
+  } finally {
+    viewAllSaving.value = false
+  }
+}
+
 onMounted(reload)
 
 defineExpose({ reload })
@@ -695,6 +819,10 @@ defineExpose({ reload })
   border: 1px solid #e6ddd0;
   background: #fffdf8;
   overflow: hidden;
+}
+.view-all-layout {
+  flex: 1;
+  min-height: 0;
 }
 .user-role-pane {
   flex: 1;
