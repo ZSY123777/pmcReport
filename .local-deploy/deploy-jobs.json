@@ -1,5 +1,23 @@
 ﻿[
     {
+        "id":  "20260904142529148148",
+        "action":  "prune",
+        "version":  "",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "removed: 903001",
+        "at":  "2026-09-04T14:25:29.1481482+08:00"
+    },
+    {
+        "id":  "20260904142529058105",
+        "action":  "register",
+        "version":  "904007",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "win-run",
+        "at":  "2026-09-04T14:25:29.0581054+08:00"
+    },
+    {
         "id":  "20260904140628580452",
         "action":  "prune",
         "version":  "",
