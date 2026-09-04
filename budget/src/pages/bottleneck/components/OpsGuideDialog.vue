@@ -9,12 +9,29 @@
     class="bn-guide-dialog"
     :z-index="3400"
     @update:model-value="emit('update:modelValue', $event)"
+    @opened="onOpened"
   >
     <template #header="{ titleId, titleClass }">
       <span :id="titleId" :class="titleClass">瓶颈明细 · 操作说明</span>
     </template>
-    <div class="guide-body">
-      <section class="guide-sec">
+    <div class="guide-shell">
+      <aside class="guide-sidebar">
+        <div class="guide-sidebar-title">目录</div>
+        <nav class="guide-toc">
+          <a
+            v-for="item in tocItems"
+            :key="item.id"
+            href="#"
+            class="guide-toc-link"
+            :class="{ 'is-active': activeSection === item.id }"
+            @click.prevent="scrollTo(item.id)"
+          >
+            {{ item.label }}
+          </a>
+        </nav>
+      </aside>
+      <div ref="contentRef" class="guide-content" @scroll.passive="onContentScroll">
+      <section id="g-biz" class="guide-sec">
         <h4>业务逻辑</h4>
         <table class="guide-table">
           <thead>
@@ -54,7 +71,30 @@
         </table>
       </section>
 
-      <section class="guide-sec">
+      <section id="g-models" class="guide-sec">
+        <h4>具体生成哪些机种</h4>
+        <p class="guide-hint">生成谁 = <strong>可集成名单</strong> ∩ <strong>弹窗勾选</strong>。</p>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th style="width: 8em">决定层</th>
+              <th>要点</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>① 可集成名单</td>
+              <td>投产计划有的机种，且 BOM + 制程能对上。</td>
+            </tr>
+            <tr>
+              <td>② 弹窗勾选</td>
+              <td>勾谁生成谁；默认全选。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="g-values" class="guide-sec">
         <h4>生成表怎么取值（按写入顺序）</h4>
         <p class="guide-hint">
           首块参照：行 5～9 为一块；列 <code>I</code> 料号 · <code>Q</code> 机种 · <code>R</code> 用量 · <code>S</code> 起周列 · <code>AV</code> 起尾部。
@@ -288,25 +328,130 @@
           </tbody>
         </table>
       </section>
+      </div>
     </div>
   </el-dialog>
 </template>
 
 <script setup>
+import { nextTick, ref, watch } from 'vue'
+
 defineOptions({ name: 'BottleneckOpsGuideDialog' })
 
-defineProps({
+const props = defineProps({
   modelValue: { type: Boolean, default: false },
   section: { type: String, default: '' }
 })
 
 const emit = defineEmits(['update:modelValue'])
+
+const tocItems = [
+  { id: 'g-biz', label: '业务逻辑' },
+  { id: 'g-models', label: '生成哪些机种' },
+  { id: 'g-values', label: '生成表怎么取值' }
+]
+
+const contentRef = ref(null)
+const activeSection = ref('g-biz')
+
+function scrollTo(id) {
+  const root = contentRef.value
+  const targetId = id || 'g-biz'
+  if (!root || !targetId) return
+  const el = root.querySelector(`#${CSS.escape(targetId)}`)
+  if (!el) return
+  activeSection.value = targetId
+  root.scrollTop = Math.max(0, el.offsetTop - 4)
+}
+
+function syncActiveSection() {
+  const root = contentRef.value
+  if (!root) return
+  const sections = tocItems
+    .map(item => ({ id: item.id, el: root.querySelector(`#${CSS.escape(item.id)}`) }))
+    .filter(x => x.el)
+  const top = root.scrollTop + 12
+  let current = sections[0]?.id || 'g-biz'
+  for (const sec of sections) {
+    if (sec.el.offsetTop <= top) current = sec.id
+  }
+  activeSection.value = current
+}
+
+function onContentScroll() {
+  syncActiveSection()
+}
+
+async function onOpened() {
+  await nextTick()
+  if (props.section) {
+    scrollTo(props.section)
+  } else {
+    syncActiveSection()
+  }
+}
+
+watch(
+  () => props.section,
+  (id) => {
+    if (props.modelValue && id) {
+      nextTick(() => scrollTo(id))
+    }
+  }
+)
 </script>
 
 <style scoped>
-.guide-body {
-  max-height: min(82vh, 720px);
+.guide-shell {
+  display: grid;
+  grid-template-columns: 132px 1fr;
+  gap: 20px;
+  height: min(82vh, 720px);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.guide-sidebar {
+  min-height: 0;
   overflow: auto;
+  border-right: 1px solid #e6ddd0;
+  padding-right: 8px;
+}
+
+.guide-sidebar-title {
+  font-size: 12px;
+  color: #8a8276;
+  margin-bottom: 8px;
+}
+
+.guide-toc {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.guide-toc-link {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: #5c564c;
+  text-decoration: none;
+  font-size: 13px;
+}
+
+.guide-toc-link:hover,
+.guide-toc-link.is-active {
+  background: rgba(184, 149, 106, 0.14);
+  color: #6b4f2e;
+}
+
+.guide-content {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding-right: 4px;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .guide-sec {

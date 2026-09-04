@@ -46,6 +46,10 @@ public class BottleneckIntegrateFormulaEngine {
     }
 
     public BottleneckIntegrateResult integrate(byte[] inputBytes) throws Exception {
+        return integrate(inputBytes, null);
+    }
+
+    public BottleneckIntegrateResult integrate(byte[] inputBytes, List<String> selectedModels) throws Exception {
         IOUtils.setByteArrayMaxOverride(512 * 1024 * 1024);
         BottleneckHeapDiag.mark("FORMULA_OPEN_WB");
         Workbook wb;
@@ -93,6 +97,13 @@ public class BottleneckIntegrateFormulaEngine {
             }
             if (models.isEmpty()) {
                 String msg = modelRunner.buildNoIntegratableModelsMsg(ctx, planSkipLog);
+                opLog.fail("init", msg);
+                throw new IllegalStateException(msg);
+            }
+            List<String> allModels = models;
+            models = BottleneckIntegrateModelRunner.filterSelectedModels(allModels, selectedModels);
+            if (models.isEmpty()) {
+                String msg = BottleneckIntegrateModelRunner.buildEmptySelectionMsg(allModels, selectedModels);
                 opLog.fail("init", msg);
                 throw new IllegalStateException(msg);
             }
@@ -174,7 +185,6 @@ public class BottleneckIntegrateFormulaEngine {
         if (opLog == null) {
             return;
         }
-        opLog.step("解析", describeSheet(ctx.getWsUser(), "用户端", BottleneckConstants.USER_CLIENT_MARKER));
         opLog.step("解析", describeSheet(ctx.getWsPlan(), BottleneckConstants.SHEET_PLAN, null));
         opLog.step("解析", describeSheet(ctx.getWsBom(), "BOM", null));
         opLog.step("解析", describeSheet(ctx.getWsMat(), BottleneckConstants.SHEET_MAT, null));
@@ -201,11 +211,11 @@ public class BottleneckIntegrateFormulaEngine {
 
     private void logLayoutEmbed(BottleneckIntegrateContext ctx) {
         BottleneckIntegrateOpLog opLog = ctx.getOpLog();
-        Sheet wsUser = ctx.getWsUser();
-        if (opLog == null || wsUser == null) {
+        Sheet wsLayout = ctx.getWsUser();
+        if (opLog == null || wsLayout == null) {
             return;
         }
-        String z2 = BottleneckExcelUtils.cellString(wsUser, 1, 25);
+        String z2 = BottleneckExcelUtils.cellString(wsLayout, 1, 25);
         int lead = ctx.getLayoutColLead() > 0 ? ctx.getLayoutColLead() : 1;
         String hdrSample = ctx.layoutCellString(BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RISK);
         String itemSample = ctx.layoutCellString(BottleneckConstants.ROW_DATA_START, BottleneckConstants.COL_ITEM);

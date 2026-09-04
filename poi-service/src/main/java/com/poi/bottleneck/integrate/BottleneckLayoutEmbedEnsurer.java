@@ -270,10 +270,10 @@ public final class BottleneckLayoutEmbedEnsurer {
 
     private static void installDefaultBlockLabels(Sheet wsUser) {
         setLayoutCell(wsUser, BottleneckConstants.ROW_DATA_START, BottleneckConstants.COL_ITEM, "机型");
-        setLayoutCell(wsUser, BottleneckConstants.ROW_DATA_START + 1, BottleneckConstants.COL_ITEM, "其他机型需求");
-        setLayoutCell(wsUser, BottleneckConstants.ROW_DATA_START + 2, BottleneckConstants.COL_ITEM, "到料");
-        setLayoutCell(wsUser, BottleneckConstants.ROW_DATA_START + 3, BottleneckConstants.COL_ITEM, "生产缺口");
-        setLayoutCell(wsUser, BottleneckConstants.ROW_DATA_START + 4, BottleneckConstants.COL_ITEM, "下单缺口");
+        setLayoutCell(wsUser, BottleneckConstants.ROW_DATA_START + 1, BottleneckConstants.COL_ITEM, "其他机种");
+        setLayoutCell(wsUser, BottleneckConstants.ROW_DATA_START + 2, BottleneckConstants.COL_ITEM, "到料计划");
+        setLayoutCell(wsUser, BottleneckConstants.ROW_DATA_START + 3, BottleneckConstants.COL_ITEM, "投产缺口");
+        setLayoutCell(wsUser, BottleneckConstants.ROW_DATA_START + 4, BottleneckConstants.COL_ITEM, "订单缺口");
     }
 
     private static void setLayoutCell(Sheet wsUser, int layoutRow, int layoutCol, String value) {

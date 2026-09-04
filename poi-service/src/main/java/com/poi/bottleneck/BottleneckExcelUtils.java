@@ -2207,6 +2207,43 @@ public final class BottleneckExcelUtils {
         cloneCellStyleOnto(src, dest);
     }
 
+    /**
+     * 复制单元格为<strong>纯值</strong>（公式取缓存计算结果），并复制样式；目标格不写公式。
+     */
+    public static void copyCellAsValue(Cell src, Cell dest, Workbook wb) {
+        if (src == null || dest == null) {
+            return;
+        }
+        CellType type = src.getCellType();
+        if (type == CellType.FORMULA) {
+            type = src.getCachedFormulaResultType();
+        }
+        switch (type) {
+            case STRING:
+                dest.setCellValue(src.getStringCellValue());
+                break;
+            case NUMERIC:
+                dest.setCellValue(src.getNumericCellValue());
+                break;
+            case BOOLEAN:
+                dest.setCellValue(src.getBooleanCellValue());
+                break;
+            case BLANK:
+                dest.setBlank();
+                break;
+            default:
+                String text = normalizeText(cellString(
+                        src.getSheet(), src.getRowIndex(), src.getColumnIndex())).trim();
+                if (text.isEmpty()) {
+                    dest.setBlank();
+                } else {
+                    dest.setCellValue(text);
+                }
+                break;
+        }
+        cloneCellStyleOnto(src, dest);
+    }
+
     public static void copyRange(Sheet srcSheet, int r1, int c1, int r2, int c2,
                                  Sheet destSheet, int destR1, int destC1, Workbook wb) {
         for (int r = r1; r <= r2; r++) {
