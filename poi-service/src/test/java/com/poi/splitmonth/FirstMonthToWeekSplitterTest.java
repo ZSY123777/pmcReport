@@ -51,6 +51,9 @@ class FirstMonthToWeekSplitterTest {
             assertEquals("7/22`7/31", BottleneckPlanWeekHdr.textAt(plan, 1, BottleneckConstants.PLAN_COL_WEEK_START + 3));
             assertEquals("Aug-26", BottleneckPlanWeekHdr.textAt(plan, 1, BottleneckConstants.PLAN_COL_WEEK_START + 4));
             assertEquals(10.0, BottleneckExcelUtils.cellDouble(plan, 1, weekStart), 1e-9);
+            assertEquals(10.0, BottleneckExcelUtils.cellDouble(plan, 1, weekStart + 1), 1e-9);
+            assertEquals(10.0, BottleneckExcelUtils.cellDouble(plan, 1, weekStart + 2), 1e-9);
+            assertEquals(10.0, BottleneckExcelUtils.cellDouble(plan, 1, weekStart + 3), 1e-9);
             assertEquals(80.0, BottleneckExcelUtils.cellDouble(plan, 1, weekStart + 4), 1e-9);
 
             assertEquals(2.0, BottleneckExcelUtils.cellDouble(arrive, 1, 1), 1e-9);
@@ -219,7 +222,197 @@ class FirstMonthToWeekSplitterTest {
             assertEquals("Jan-27", BottleneckPlanWeekHdr.textAt(out, hdrRow,
                     BottleneckConstants.COL_WEEK_START + 8));
             assertEquals(100.0, BottleneckExcelUtils.cellDouble(out, 2, outWeek0), 1e-9);
+            assertEquals(100.0, BottleneckExcelUtils.cellDouble(out, 2, outWeek0 + 1), 1e-9);
+            assertEquals(100.0, BottleneckExcelUtils.cellDouble(out, 2, outWeek0 + 2), 1e-9);
+            assertEquals(100.0, BottleneckExcelUtils.cellDouble(out, 2, outWeek0 + 3), 1e-9);
             assertEquals(150.0, BottleneckExcelUtils.cellDouble(out, 2, outWeek0 + 4), 1e-9);
+            assertEquals(150.0, BottleneckExcelUtils.cellDouble(out, 2, outWeek0 + 5), 1e-9);
+            assertEquals(150.0, BottleneckExcelUtils.cellDouble(out, 2, outWeek0 + 6), 1e-9);
+            assertEquals(150.0, BottleneckExcelUtils.cellDouble(out, 2, outWeek0 + 7), 1e-9);
         }
+    }
+
+    /**
+     * 原月列为公式时：第 1 周不残留月合计；绝对引用四周相同（已去 /4）。
+     */
+    @Test
+    void firstWeekEqualsOtherWeeks_whenMonthCellIsFormula() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet plan = wb.createSheet(BottleneckConstants.SHEET_PLAN);
+            int weekStart = BottleneckConstants.PLAN_COL_WEEK_START - 1;
+            plan.createRow(0).createCell(weekStart).setCellValue("Dec-26");
+            plan.getRow(0).createCell(weekStart + 1).setCellValue("Jan-27");
+            plan.createRow(1).createCell(0).setCellValue(8607);
+            // 绝对列：右填漂移不应改引用
+            plan.getRow(1).createCell(weekStart).setCellFormula("($A2)/4");
+            plan.getRow(1).createCell(weekStart + 1).setCellValue(80);
+
+            FirstMonthToWeekSplitter.split(wb);
+
+            String f0 = normalizeFormula(BottleneckExcelUtils.cellFormulaText(plan.getRow(1).getCell(weekStart)));
+            String f1 = normalizeFormula(BottleneckExcelUtils.cellFormulaText(plan.getRow(1).getCell(weekStart + 1)));
+            String f2 = normalizeFormula(BottleneckExcelUtils.cellFormulaText(plan.getRow(1).getCell(weekStart + 2)));
+            String f3 = normalizeFormula(BottleneckExcelUtils.cellFormulaText(plan.getRow(1).getCell(weekStart + 3)));
+            assertTrue(!f0.contains("/4") && !f0.contains("/ 4"), "week0 不应再带 /4, formula=" + f0);
+            assertEquals("($A2)", f0);
+            assertEquals(f0, f1);
+            assertEquals(f0, f2);
+            assertEquals(f0, f3);
+
+            wb.getCreationHelper().createFormulaEvaluator().evaluateAll();
+            assertEquals(8607.0, BottleneckExcelUtils.cellDouble(plan, 1, weekStart), 1e-6);
+            assertEquals(8607.0, BottleneckExcelUtils.cellDouble(plan, 1, weekStart + 1), 1e-6);
+            assertEquals("Jan-27", BottleneckPlanWeekHdr.textAt(plan, 1, BottleneckConstants.PLAN_COL_WEEK_START + 4));
+        }
+    }
+
+    @Test
+    void stripTrailingDivideByWeeks_removesOuterSlash4() {
+        assertEquals("(SUM($O4:$O8)+SUM($F4:$F8)-SUM($S4:AF5)+SUM($S6:AF6))",
+                FirstMonthToWeekSplitter.stripTrailingDivideByWeeks(
+                        "(SUM($O4:$O8)+SUM($F4:$F8)-SUM($S4:AF5)+SUM($S6:AF6))/4"));
+        assertEquals("A2+B2", FirstMonthToWeekSplitter.stripTrailingDivideByWeeks("A2+B2"));
+        assertEquals("(A2)", FirstMonthToWeekSplitter.stripTrailingDivideByWeeks("=(A2)/4"));
+    }
+
+    /**
+     * 对照：投产计划公式月 —— 绝对引用去 /4 后四周相同。
+     */
+    @Test
+    void formulaMonthSplit_predictedFormulaAndValue_matchActual() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet sh = wb.createSheet(BottleneckConstants.SHEET_PLAN);
+            int monthCol0 = BottleneckConstants.PLAN_COL_WEEK_START - 1; // D
+            sh.createRow(0).createCell(monthCol0).setCellValue("Dec-26");
+            sh.getRow(0).createCell(monthCol0 + 1).setCellValue("Jan-27");
+
+            sh.createRow(1);
+            sh.getRow(1).createCell(0).setCellValue(10);
+            sh.getRow(1).createCell(1).setCellValue(20);
+            sh.getRow(1).createCell(2).setCellValue(6);
+            String srcFormula = "($A2+$B2-$C2)/4";
+            sh.getRow(1).createCell(monthCol0).setCellFormula(srcFormula);
+            sh.getRow(1).createCell(monthCol0 + 1).setCellValue(99);
+
+            String predictedFormula = normalizeFormula(
+                    FirstMonthToWeekSplitter.stripTrailingDivideByWeeks(srcFormula));
+            assertEquals("($A2+$B2-$C2)", predictedFormula);
+            double predictedValue = 10 + 20 - 6;
+
+            FirstMonthToWeekSplitter.split(wb);
+
+            String[] actualFormulas = new String[4];
+            for (int i = 0; i < 4; i++) {
+                actualFormulas[i] = normalizeFormula(
+                        BottleneckExcelUtils.cellFormulaText(sh, 1, monthCol0 + i));
+                assertTrue(!actualFormulas[i].matches("(?is).*/\\s*4(\\.0+)?$"),
+                        "第" + (i + 1) + "周仍带 /4: " + actualFormulas[i]);
+                assertEquals(predictedFormula, actualFormulas[i], "第" + (i + 1) + "周公式");
+            }
+
+            wb.getCreationHelper().createFormulaEvaluator().evaluateAll();
+            for (int i = 0; i < 4; i++) {
+                double actual = BottleneckExcelUtils.cellDouble(sh, 1, monthCol0 + i);
+                assertEquals(predictedValue, actual, 1e-6,
+                        "第" + (i + 1) + "周求值 预测=" + predictedValue + " 实际=" + actual
+                                + " 公式=" + actualFormulas[i]);
+            }
+
+            assertEquals("Jan-27", BottleneckPlanWeekHdr.textAt(sh, 1,
+                    BottleneckConstants.PLAN_COL_WEEK_START + 4));
+            assertEquals(99.0, BottleneckExcelUtils.cellDouble(sh, 1, monthCol0 + 4), 1e-9);
+        }
+    }
+
+    /**
+     * 对照：数值月列仍应按月/4（与公式路径不同）。
+     */
+    @Test
+    void numericMonthSplit_predictedQuarter_matchActual() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet sh = wb.createSheet(BottleneckConstants.SHEET_PLAN);
+            int monthCol0 = BottleneckConstants.PLAN_COL_WEEK_START - 1;
+            sh.createRow(0).createCell(monthCol0).setCellValue("Dec-26");
+            sh.getRow(0).createCell(monthCol0 + 1).setCellValue("Jan-27");
+            sh.createRow(1).createCell(monthCol0).setCellValue(8607);
+            sh.getRow(1).createCell(monthCol0 + 1).setCellValue(80);
+
+            double predicted = 8607.0 / 4.0;
+            FirstMonthToWeekSplitter.split(wb);
+
+            for (int i = 0; i < 4; i++) {
+                assertEquals(predicted, BottleneckExcelUtils.cellDouble(sh, 1, monthCol0 + i), 1e-6,
+                        "数值第" + (i + 1) + "周");
+            }
+            assertEquals(80.0, BottleneckExcelUtils.cellDouble(sh, 1, monthCol0 + 4), 1e-9);
+        }
+    }
+
+    /**
+     * 瓶颈汇总明细缺口公式：结束列为相对引用，拆周后应右填递推（与未拆月列 AD/AE 递进同理），
+     * 不是四周抄同一条 AF。
+     */
+    @Test
+    void bottleneckGapFormula_relativeEndCol_driftsPerWeek() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet plan = wb.createSheet(BottleneckConstants.SHEET_PLAN);
+            int planMonth0 = BottleneckConstants.PLAN_COL_WEEK_START - 1;
+            plan.createRow(0).createCell(planMonth0).setCellValue("Dec-26");
+            plan.getRow(0).createCell(planMonth0 + 1).setCellValue("Jan-27");
+            plan.createRow(1).createCell(planMonth0).setCellValue(400);
+
+            Sheet sh = wb.createSheet(BottleneckConstants.OUT_PREFIX + "_GAP");
+            int hdr = BottleneckConstants.ROW_HDR;
+            int monthCol0 = BottleneckConstants.COL_WEEK_START - 1; // S
+            String monthLet = BottleneckExcelUtils.colLetter(monthCol0 + 1); // S
+            sh.createRow(hdr - 1).createCell(monthCol0).setCellValue("Dec-26");
+            sh.getRow(hdr - 1).createCell(monthCol0 + 1).setCellValue("Jan-27");
+
+            int dataRow0 = 8; // Excel 行 9
+            sh.createRow(dataRow0);
+            // 与现场一致：绝对 $O/$F/$S + 相对结束列（当前月列）
+            String src = "SUM($O9:$O13)+SUM($F9:$F13)-SUM($S9:" + monthLet + "10)+SUM($S11:" + monthLet + "11)";
+            sh.getRow(dataRow0).createCell(monthCol0).setCellFormula(src);
+            // 右侧未拆月列：结束列递进（对照）
+            String janLet = BottleneckExcelUtils.colLetter(monthCol0 + 2); // T before split → after split +3 = W
+            sh.getRow(dataRow0).createCell(monthCol0 + 1).setCellFormula(
+                    "SUM($O9:$O13)+SUM($F9:$F13)-SUM($S9:" + janLet + "10)+SUM($S11:" + janLet + "11)");
+
+            FirstMonthToWeekSplitter.split(wb);
+
+            String[] expectedEnds = new String[4];
+            for (int i = 0; i < 4; i++) {
+                expectedEnds[i] = BottleneckExcelUtils.colLetter(monthCol0 + 1 + i);
+                String predicted = normalizeFormula(BottleneckExcelUtils.shiftFormulaRefs(src, i, 0));
+                String actual = normalizeFormula(
+                        BottleneckExcelUtils.cellFormulaText(sh, dataRow0, monthCol0 + i));
+                assertEquals(predicted, actual, "周" + (i + 1) + " 公式应右填漂移");
+                assertTrue(actual.contains(":" + expectedEnds[i] + "10"),
+                        "周" + (i + 1) + " 结束列应为 " + expectedEnds[i] + "，实际=" + actual);
+                assertTrue(!actual.matches("(?is).*/\\s*4(\\.0+)?$"), actual);
+            }
+            // 四周公式互不相同（相对结束列递进）
+            assertTrue(!normalizeFormula(BottleneckExcelUtils.cellFormulaText(sh, dataRow0, monthCol0))
+                    .equals(normalizeFormula(BottleneckExcelUtils.cellFormulaText(sh, dataRow0, monthCol0 + 1))));
+
+            // 未拆的 Jan 月列：右移 3 列后仍在原公式基础上由 POI 校正；结束列相对引用随列走
+            int janCol0 = monthCol0 + 4;
+            String janActual = normalizeFormula(
+                    BottleneckExcelUtils.cellFormulaText(sh, dataRow0, janCol0));
+            String janEnd = BottleneckExcelUtils.colLetter(janCol0 + 1);
+            assertTrue(janActual.contains(":" + janEnd + "10"),
+                    "未拆月列结束列应为自身 " + janEnd + "，实际=" + janActual);
+        }
+    }
+
+    private static String normalizeFormula(String f) {
+        if (f == null) {
+            return "";
+        }
+        String s = f.trim();
+        if (s.startsWith("=")) {
+            s = s.substring(1).trim();
+        }
+        return s.replace(" ", "");
     }
 }

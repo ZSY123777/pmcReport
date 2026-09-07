@@ -606,12 +606,12 @@
               </span>
               <div v-else-if="col.prop === 'urgencyLevel'" class="urgency-cell">
                 <span
-                  class="urgency-label"
+                  class="urgency-label is-vivid-red"
                   :class="`urgency-label-${urgencyBtnModifier(row.urgencyLevel || '一般')}`">
                   {{ normalizeUrgencyLevel(row.urgencyLevel) || '一般' }}
                 </span>
               </div>
-              <span v-else-if="col.prop === 'inTodo'" class="form-todo-flag" :class="{ 'is-on': row.inTodo }">
+              <span v-else-if="col.prop === 'inTodo'" class="form-todo-flag is-vivid-red" :class="{ 'is-on': row.inTodo }">
                 {{ row.inTodo ? '是' : '—' }}
               </span>
               <span
@@ -11995,6 +11995,21 @@ button.guide-jump:hover {
 .form-todo-flag.is-on {
   color: #b8956a;
   font-weight: 600;
+}
+
+/* 表单表：紧急程度 / 重点待办 列内容偏红、适中醒目 */
+.urgency-label.is-vivid-red,
+.urgency-label.is-vivid-red.urgency-label-high,
+.urgency-label.is-vivid-red.urgency-label-medium,
+.urgency-label.is-vivid-red.urgency-label-normal {
+  background: rgba(220, 68, 68, 0.12) !important;
+  color: #d04444 !important;
+  font-weight: 600 !important;
+}
+.form-todo-flag.is-vivid-red,
+.form-todo-flag.is-vivid-red.is-on {
+  color: #d04444 !important;
+  font-weight: 600 !important;
 }
 
 .out-th-month-wheel-popper.el-popper {

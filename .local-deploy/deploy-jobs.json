@@ -1,5 +1,149 @@
 ﻿[
     {
+        "id":  "20260907153522558337",
+        "action":  "prune",
+        "version":  "",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "removed: 904005",
+        "at":  "2026-09-07T15:35:22.5583371+08:00"
+    },
+    {
+        "id":  "20260907153522435481",
+        "action":  "register",
+        "version":  "907004",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "win-run",
+        "at":  "2026-09-07T15:35:22.4354812+08:00"
+    },
+    {
+        "id":  "20260907141805540848",
+        "action":  "prune",
+        "version":  "",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "removed: 904004",
+        "at":  "2026-09-07T14:18:05.5408481+08:00"
+    },
+    {
+        "id":  "20260907141805392992",
+        "action":  "register",
+        "version":  "907003",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "win-run",
+        "at":  "2026-09-07T14:18:05.3929924+08:00"
+    },
+    {
+        "id":  "20260907113834686209",
+        "action":  "prune",
+        "version":  "",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "removed: 904003",
+        "at":  "2026-09-07T11:38:34.6862090+08:00"
+    },
+    {
+        "id":  "20260907113834380204",
+        "action":  "register",
+        "version":  "907002",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "win-run",
+        "at":  "2026-09-07T11:38:34.3802047+08:00"
+    },
+    {
+        "id":  "20260907102922656950",
+        "action":  "prune",
+        "version":  "",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "removed: 904002",
+        "at":  "2026-09-07T10:29:22.6569501+08:00"
+    },
+    {
+        "id":  "20260907102922537263",
+        "action":  "register",
+        "version":  "907001",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "win-run",
+        "at":  "2026-09-07T10:29:22.5372630+08:00"
+    },
+    {
+        "id":  "20260904180226605198",
+        "action":  "prune",
+        "version":  "",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "removed: 904001",
+        "at":  "2026-09-04T18:02:26.6051980+08:00"
+    },
+    {
+        "id":  "20260904180226478259",
+        "action":  "register",
+        "version":  "904011",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "win-run",
+        "at":  "2026-09-04T18:02:26.4782595+08:00"
+    },
+    {
+        "id":  "20260904174752203835",
+        "action":  "prune",
+        "version":  "",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "removed: 903004",
+        "at":  "2026-09-04T17:47:52.2038353+08:00"
+    },
+    {
+        "id":  "20260904174752125677",
+        "action":  "register",
+        "version":  "904010",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "win-run",
+        "at":  "2026-09-04T17:47:52.1256776+08:00"
+    },
+    {
+        "id":  "20260904172844379792",
+        "action":  "prune",
+        "version":  "",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "removed: 903003",
+        "at":  "2026-09-04T17:28:44.3797923+08:00"
+    },
+    {
+        "id":  "20260904172844298659",
+        "action":  "register",
+        "version":  "904009",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "win-run",
+        "at":  "2026-09-04T17:28:44.2986590+08:00"
+    },
+    {
+        "id":  "20260904155038919050",
+        "action":  "prune",
+        "version":  "",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "removed: 903002",
+        "at":  "2026-09-04T15:50:38.9200317+08:00"
+    },
+    {
+        "id":  "20260904155038832510",
+        "action":  "register",
+        "version":  "904008",
+        "status":  "ok",
+        "operator":  "jinrong.lai",
+        "message":  "win-run",
+        "at":  "2026-09-04T15:50:38.8325103+08:00"
+    },
+    {
         "id":  "20260904142529148148",
         "action":  "prune",
         "version":  "",
@@ -574,87 +718,6 @@
         "operator":  "admin",
         "message":  "completed",
         "at":  "2026-08-31T17:42:20.0602158+08:00"
-    },
-    {
-        "id":  "20260831174125372762",
-        "action":  "activate",
-        "version":  "831006",
-        "status":  "running",
-        "operator":  "admin",
-        "message":  "",
-        "at":  "2026-08-31T17:41:25.3744527+08:00"
-    },
-    {
-        "id":  "20260831174011852584",
-        "action":  "register",
-        "version":  "831007",
-        "status":  "ok",
-        "operator":  "jinrong.lai",
-        "message":  "win-run",
-        "at":  "2026-08-31T17:40:11.8525843+08:00"
-    },
-    {
-        "id":  "20260831173730720847",
-        "action":  "register",
-        "version":  "831006",
-        "status":  "ok",
-        "operator":  "jinrong.lai",
-        "message":  "win-run",
-        "at":  "2026-08-31T17:37:30.7218449+08:00"
-    },
-    {
-        "id":  "1df1d1d5d8d04e4081effb6e2bf75635",
-        "action":  "activate",
-        "version":  "831004",
-        "status":  "ok",
-        "operator":  "admin",
-        "message":  "completed",
-        "at":  "2026-08-31T17:24:59.124702+08:00"
-    },
-    {
-        "id":  "9050f7018bec4b059b34233dfda99f0a",
-        "action":  "activate",
-        "version":  "831004",
-        "status":  "running",
-        "operator":  "admin",
-        "message":  "",
-        "at":  "2026-08-31T17:24:59.0958082+08:00"
-    },
-    {
-        "id":  "20260831172233324628",
-        "action":  "register",
-        "version":  "831005",
-        "status":  "ok",
-        "operator":  "jinrong.lai",
-        "message":  "win-run",
-        "at":  "2026-08-31T17:22:33.3246285+08:00"
-    },
-    {
-        "id":  "20260831171237561006",
-        "action":  "register",
-        "version":  "831004",
-        "status":  "ok",
-        "operator":  "jinrong.lai",
-        "message":  "win-run",
-        "at":  "2026-08-31T17:12:37.5610060+08:00"
-    },
-    {
-        "id":  "20260831170652452022",
-        "action":  "activate",
-        "version":  "831002",
-        "status":  "ok",
-        "operator":  "admin",
-        "message":  "completed",
-        "at":  "2026-08-31T17:06:52.4540394+08:00"
-    },
-    {
-        "id":  "20260831170651699614",
-        "action":  "activate",
-        "version":  "831002",
-        "status":  "running",
-        "operator":  "admin",
-        "message":  "",
-        "at":  "2026-08-31T17:06:51.7218965+08:00"
     }
 ]
 

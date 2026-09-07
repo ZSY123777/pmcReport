@@ -36,40 +36,60 @@ public class SplitMonthServiceImpl implements SplitMonthService {
         }
         long startedAtNs = System.nanoTime();
         IOUtils.setByteArrayMaxOverride(512 * 1024 * 1024);
+        SplitMonthDevTiming.begin("拆月成周 file=" + (origFileName == null ? "?" : origFileName)
+                + " bytes=" + input.length
+                + " selectedSheets=" + (selectedSheets == null ? "[]" : selectedSheets));
         Map<String, Object> splitMeta;
         byte[] outBytes;
-        try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(input))) {
-            splitMeta = FirstMonthToWeekSplitter.split(wb, selectedSheets);
-            java.nio.file.Path tmp = java.nio.file.Files.createTempFile("split-month-", ".bin");
-            try {
-                try (java.io.OutputStream fos = java.nio.file.Files.newOutputStream(tmp)) {
-                    wb.write(fos);
-                }
-                outBytes = java.nio.file.Files.readAllBytes(tmp);
-            } finally {
+        try {
+            long tOpen = SplitMonthDevTiming.start();
+            try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(input))) {
+                SplitMonthDevTiming.elapsed("打开Workbook sheets=" + wb.getNumberOfSheets(), tOpen);
+                long tSplit = SplitMonthDevTiming.start();
+                splitMeta = FirstMonthToWeekSplitter.split(wb, selectedSheets);
+                SplitMonthDevTiming.elapsed("算法拆月合计 changed=" + splitMeta.get("changed_sheets"), tSplit);
+                java.nio.file.Path tmp = java.nio.file.Files.createTempFile("split-month-", ".bin");
                 try {
-                    java.nio.file.Files.deleteIfExists(tmp);
-                } catch (Exception ignored) {
-                    // ignore
+                    long tWrite = SplitMonthDevTiming.start();
+                    try (java.io.OutputStream fos = java.nio.file.Files.newOutputStream(tmp)) {
+                        wb.write(fos);
+                    }
+                    outBytes = java.nio.file.Files.readAllBytes(tmp);
+                    SplitMonthDevTiming.elapsed("wb.write+读回 outBytes=" + outBytes.length, tWrite);
+                } finally {
+                    try {
+                        java.nio.file.Files.deleteIfExists(tmp);
+                    } catch (Exception ignored) {
+                        // ignore
+                    }
                 }
             }
-        }
-        String outName = buildOutputFileName(origFileName);
-        if (outName.toLowerCase().endsWith(".xlsm")) {
-            outBytes = BottleneckXlsmMacroPreserver.restoreMacroProjectIfMissing(input, outBytes);
-        }
-        BottleneckExcelUtils.assertOoxmlZipPackage(outBytes);
-        try (Workbook check = WorkbookFactory.create(new ByteArrayInputStream(outBytes))) {
-            if (check.getNumberOfSheets() < 1) {
-                throw new IllegalStateException("拆月成周输出无工作表");
+            if (origFileName != null && origFileName.toLowerCase().endsWith(".xlsm")) {
+                long tMacro = SplitMonthDevTiming.start();
+                outBytes = BottleneckXlsmMacroPreserver.restoreMacroProjectIfMissing(input, outBytes);
+                SplitMonthDevTiming.elapsed("xlsm宏补回", tMacro);
             }
+            BottleneckExcelUtils.assertOoxmlZipPackage(outBytes);
+            long tCheck = SplitMonthDevTiming.start();
+            try (Workbook check = WorkbookFactory.create(new ByteArrayInputStream(outBytes))) {
+                if (check.getNumberOfSheets() < 1) {
+                    throw new IllegalStateException("拆月成周输出无工作表");
+                }
+            }
+            SplitMonthDevTiming.elapsed("输出校验再打开", tCheck);
+        } catch (Exception e) {
+            SplitMonthDevTiming.line("失败: " + e.getMessage());
+            SplitMonthDevTiming.end("FAIL");
+            throw e;
         }
 
+        String outName = buildOutputFileName(origFileName);
         LocalDateTime doneAt = LocalDateTime.now();
         int elapsedMs = (int) Math.min(Integer.MAX_VALUE,
                 Math.max(0L, (System.nanoTime() - startedAtNs) / 1_000_000L));
         String elapsedText = formatElapsedText(elapsedMs);
 
+        long tDb = SplitMonthDevTiming.start();
         ExcelFile excelFile = new ExcelFile();
         excelFile.setFileName(outName);
         excelFile.setContentType(resolveContentType(outName));
@@ -78,6 +98,9 @@ public class SplitMonthServiceImpl implements SplitMonthService {
         excelFile.setFileCategory(FILE_CATEGORY);
         excelFile.setElapsedMs(elapsedMs);
         excelFileMapper.insert(excelFile);
+        SplitMonthDevTiming.elapsed("入库 fileId=" + excelFile.getId(), tDb);
+        SplitMonthDevTiming.line("TOTAL " + elapsedMs + " ms (" + elapsedText + ")");
+        SplitMonthDevTiming.end("OK");
 
         log.info("拆月成周完成 fileId={} elapsed={} summary={}",
                 excelFile.getId(), elapsedText, splitMeta.get("summary"));
