@@ -81,8 +81,9 @@ class BottleneckFormulaBatchVerifyTest {
             assertFalse(cF.contains("\"" + c.bomProject + "\""), "C列不写死项目 seed=" + seed);
 
             String lF = BottleneckExcelUtils.cellFormulaText(out, r0, cols.supp() - 1);
-            assertTrue(lF.contains("'物料主数据'!") || lF.contains("物料主数据"),
-                    "L列直连物料 seed=" + seed);
+            assertTrue(lF.contains("'BOM清单'!") || lF.contains("BOM清单") || lF.contains("BOM"),
+                    "L列直连BOM seed=" + seed);
+            assertFalse(lF.contains("'物料主数据'!"), "L列供应商不读物料 seed=" + seed);
             assertFalse(lF.contains("INDEX(d,,"), "L列无INDEX矩形 seed=" + seed);
 
             String rF = BottleneckExcelUtils.cellFormulaText(out, r0, cols.qty() - 1);

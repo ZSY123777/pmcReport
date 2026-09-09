@@ -217,14 +217,15 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
 import {
   clearAuth,
   getUsername,
   isLoggedIn,
-  isManager as readIsManager
+  isManager as readIsManager,
+  saveAuth
 } from '../session'
 import {
   changePassword,
@@ -236,6 +237,13 @@ import {
 } from '../api'
 import { formatApiError, formatAuthError } from '../apiError'
 import { fuzzyMatchUsername } from '../usernameMatch'
+import {
+  FV_PARENT_AUTH_MSG,
+  FV_REQUEST_PARENT_AUTH_MSG,
+  OUT_TH_PARENT_SHELL_MSG,
+  applyParentAuthPayload,
+  isEmbedInParentFrame
+} from '../embed'
 
 const props = defineProps({
   title: { type: String, default: '' },
@@ -260,6 +268,120 @@ const authUsername = ref(getUsername())
 const authIsManager = ref(readIsManager())
 /** 防止「恢复会话」异步结果覆盖已成功的登录态 */
 let restoreSeq = 0
+/** 避免父页同步与本地恢复重复触发 ready */
+let lastReadyKey = ''
+/** 管理中心 iframe：继承父页登录，避免顶栏已登录却再弹登录 */
+const embedInParent = isEmbedInParentFrame()
+/** @type {Array<(ok: boolean) => void>} */
+let parentAuthWaiters = []
+let parentAuthListening = false
+
+function settleParentAuthWaiters(ok) {
+  const list = parentAuthWaiters
+  parentAuthWaiters = []
+  list.forEach((fn) => {
+    try {
+      fn(!!ok)
+    } catch {
+      /* ignore */
+    }
+  })
+}
+
+function waitForParentAuth(timeoutMs = 1500) {
+  if (!embedInParent) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    let settled = false
+    const done = (ok) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(!!ok)
+    }
+    const timer = setTimeout(() => done(false), timeoutMs)
+    parentAuthWaiters.push(done)
+    requestParentAuth()
+  })
+}
+
+function requestParentAuth() {
+  if (!embedInParent || typeof window === 'undefined') return
+  try {
+    window.parent.postMessage({ type: FV_REQUEST_PARENT_AUTH_MSG }, window.location.origin)
+  } catch {
+    /* ignore */
+  }
+}
+
+function acceptRestoredUser(data, fallbackName = '') {
+  authUsername.value = data?.username || fallbackName || getUsername()
+  authIsManager.value = !!(data?.isManager ?? readIsManager())
+  authenticated.value = true
+  syncModelsFromAuth()
+  emitReady()
+  settleParentAuthWaiters(true)
+}
+
+async function applyParentAuthMessage(auth) {
+  if (!auth || auth.loggedOut) {
+    if (auth?.loggedOut) {
+      clearAuth()
+      clearModels()
+      authenticated.value = false
+      sessionRestoring.value = false
+      settleParentAuthWaiters(false)
+    }
+    return false
+  }
+  if (!applyParentAuthPayload(auth)) {
+    settleParentAuthWaiters(false)
+    return false
+  }
+  const seq = ++restoreSeq
+  sessionRestoring.value = true
+  try {
+    const data = await fetchCurrentUser()
+    if (seq !== restoreSeq) return false
+    acceptRestoredUser(data, auth.username)
+    sessionRestoring.value = false
+    return true
+  } catch {
+    if (seq !== restoreSeq) return false
+    // Cookie 未带上时，仍可用父页下发的 token 头维持登录
+    const name = String(auth.username || getUsername() || '').trim()
+    if (name && (auth.token || isLoggedIn())) {
+      saveAuth({
+        username: name,
+        isManager: !!auth.isManager,
+        token: auth.token || undefined
+      })
+      acceptRestoredUser({ username: name, isManager: !!auth.isManager }, name)
+      sessionRestoring.value = false
+      return true
+    }
+    sessionRestoring.value = false
+    settleParentAuthWaiters(false)
+    return false
+  }
+}
+
+function onParentAuthMessage(ev) {
+  if (typeof window === 'undefined') return
+  if (ev.origin !== window.location.origin) return
+  const data = ev.data
+  if (!data || typeof data !== 'object') return
+  if (data.type === FV_PARENT_AUTH_MSG) {
+    if (data.loggedOut) {
+      applyParentAuthMessage({ loggedOut: true })
+      return
+    }
+    applyParentAuthMessage(data.auth || data)
+    return
+  }
+  if (data.type === OUT_TH_PARENT_SHELL_MSG && data.auth) {
+    applyParentAuthMessage(data.auth)
+  }
+}
 
 const loginName = ref('')
 const loginPassword = ref('')
@@ -344,6 +466,7 @@ function clearModels() {
   username.value = ''
   isManager.value = false
   authenticated.value = false
+  lastReadyKey = ''
 }
 
 function confirmOnEnter(e, submit, loading) {
@@ -390,6 +513,9 @@ function resetProfileForm() {
 }
 
 function emitReady() {
+  const key = `${String(authUsername.value || '').trim()}|${authIsManager.value ? 1 : 0}`
+  if (authenticated.value && key && key === lastReadyKey) return
+  lastReadyKey = key
   nextTick(() => {
     emit('ready', {
       username: authUsername.value,
@@ -522,17 +648,21 @@ async function tryRestoreSession() {
   try {
     const data = await fetchCurrentUser()
     if (seq !== restoreSeq) return false
-    authUsername.value = data.username || getUsername()
-    authIsManager.value = !!data.isManager
-    authenticated.value = true
-    syncModelsFromAuth()
-    emitReady()
+    acceptRestoredUser(data)
     return true
   } catch (e) {
     if (seq !== restoreSeq) return false
     // 已通过登录弹窗成功登录时，不要被迟到的 /me 失败清掉
     if (authenticated.value && isLoggedIn()) {
       return true
+    }
+    // embed：先向父页要登录态，避免顶栏已登录、iframe 再弹一次
+    if (embedInParent) {
+      const handed = await waitForParentAuth(1600)
+      if (handed || authenticated.value) {
+        return true
+      }
+      if (seq !== restoreSeq) return false
     }
     if (e?.response?.status === 401) {
       clearAuth()
@@ -554,12 +684,25 @@ watch(authenticated, (ok) => {
 })
 
 onMounted(() => {
+  if (embedInParent) {
+    parentAuthListening = true
+    window.addEventListener('message', onParentAuthMessage)
+    requestParentAuth()
+  }
   if (isLoggedIn()) {
     authenticated.value = true
   } else {
     loadUsernames()
   }
   tryRestoreSession()
+})
+
+onUnmounted(() => {
+  if (parentAuthListening && typeof window !== 'undefined') {
+    window.removeEventListener('message', onParentAuthMessage)
+    parentAuthListening = false
+  }
+  settleParentAuthWaiters(false)
 })
 
 defineExpose({ tryRestoreSession, handleLogout })

@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { attachAuthRequest, clearAuth, saveAuth } from './session'
+import { attachAuthRequest, clearAuth, getUsername, saveAuth } from './session'
 import { pickServerMessage } from './apiError'
 
 const authAxios = axios.create()
@@ -99,6 +99,20 @@ export async function fetchCurrentUser() {
   )
   saveAuth({ username: data.username, isManager: data.isManager, token: data.token || undefined })
   return data
+}
+
+/** 不强制登录：本地有 admin 或 Cookie/me 能认出 admin 则 true，失败当未登录 */
+export async function peekIsFileVaultAdmin() {
+  const local = String(getUsername() || '').trim().toLowerCase()
+  if (local === 'admin') {
+    return true
+  }
+  try {
+    const data = await fetchCurrentUser()
+    return String(data?.username || '').trim().toLowerCase() === 'admin'
+  } catch {
+    return false
+  }
 }
 
 export async function changePassword(oldPassword, newPassword) {

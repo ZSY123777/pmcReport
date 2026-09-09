@@ -22,7 +22,8 @@ import java.util.Map;
 /**
  * 投产计划 / 到料计划 / 瓶颈汇总明细：投产拆第一个月；
  * 到料从第一个月拆到与投产目标月对齐；瓶颈表拆投产+到料涉及的全部月份（表头存在则拆）。
- * 周表头 M/D`M/D，并套用周表头样式；数值周 = 月/4；公式周去 /4 后按列右填漂移相对引用。
+ * 周表头 M/D`M/D，并套用周表头样式；数值周 = 月/4；
+ * 公式周去 /4 后按周漂移（相对列 + 本月/投产/到料/RD 首周绝对列）。
  */
 public final class FirstMonthToWeekSplitter {
 
@@ -487,12 +488,31 @@ public final class FirstMonthToWeekSplitter {
                     ? label + "：未找到可拆月列"
                     : label + "：未找到该 Sheet";
         }
-        String loc = col.isEmpty() ? month : month + "（原 " + col + " 列）";
+        String loc = formatChangedColsLoc(month, col);
         String weeks = formatWeekList(meta.get(key + "_week_headers"));
         if (weeks.isEmpty()) {
             return label + "：" + loc;
         }
         return label + "：" + loc + " → " + weeks;
+    }
+
+    /** 如：Dec-26｜变更列 AF~AI（原 AF） */
+    private static String formatChangedColsLoc(String month, String startColLetter) {
+        if (startColLetter == null || startColLetter.trim().isEmpty()) {
+            return month;
+        }
+        String start = startColLetter.trim().toUpperCase(Locale.ROOT);
+        String end = weekRangeEndColLetter(start);
+        return month + "｜变更列 " + start + "~" + end + "（原 " + start + "）";
+    }
+
+    /** 月列字母 → 拆成四周后的末列字母（起点 + 3） */
+    static String weekRangeEndColLetter(String startColLetter) {
+        if (startColLetter == null || startColLetter.isEmpty()) {
+            return "";
+        }
+        int n = BottleneckExcelUtils.colLetterToNum(startColLetter.trim());
+        return BottleneckExcelUtils.colLetter(n + WEEKS_PER_MONTH - 1);
     }
 
     /** 提示用表名：投产计划/到料计划原样；明细表加书名号，避免与「第一个月」粘连 */
@@ -526,7 +546,7 @@ public final class FirstMonthToWeekSplitter {
             Object colObj = item.get("col");
             String month = monthObj == null ? "" : String.valueOf(monthObj).trim();
             String col = colObj == null ? "" : String.valueOf(colObj).trim();
-            String loc = col.isEmpty() ? month : month + "（原 " + col + " 列）";
+            String loc = formatChangedColsLoc(month, col);
             String weeks = formatWeekList(item.get("week_headers"));
             sb.append(label).append(" · ").append(ord).append("：").append(loc);
             if (!weeks.isEmpty()) {
@@ -645,8 +665,8 @@ public final class FirstMonthToWeekSplitter {
         int last = lastUsedCol(sheet);
         int lastRow = sheet.getLastRowNum();
         int netExtra = WEEKS_PER_MONTH - 1;
-        CellStyle hdrStyle = resolveWeekHdrStyle(sheet, hdrRow1 - 1, monthCol0, monthCol0);
-
+        // 拆出的四周表头一律用醒目样式（浅蓝底白字），便于识别变更列
+        CellStyle hdrStyle = BottleneckExcelUtils.getOrCreateSplitWeekHdrStyle(sheet.getWorkbook());
         MonthCellSnapshot[] monthSnap = new MonthCellSnapshot[Math.max(0, lastRow + 1)];
         for (int r = 0; r <= lastRow; r++) {
             if (r + 1 == hdrRow1) {
@@ -700,6 +720,8 @@ public final class FirstMonthToWeekSplitter {
         for (int i = 0; i < WEEKS_PER_MONTH; i++) {
             BottleneckExcelUtils.setWeekHdrCell(sheet, hdrRow1, monthCol0 + i + 1, weeks[i], hdrStyle);
         }
+        // 本表月列 + 投产/到料/RD 上该月首周列（源表若已拆，表头已是 weeks[0]）
+        int[] driftCols = resolveWeekSplitDriftCols(sheet.getWorkbook(), monthCol0 + 1, weeks);
         for (int r = 0; r <= lastRow; r++) {
             if (r + 1 == hdrRow1) {
                 continue;
@@ -708,9 +730,70 @@ public final class FirstMonthToWeekSplitter {
             for (int i = 0; i < WEEKS_PER_MONTH; i++) {
                 removePhysicalCell(sheet, r, monthCol0 + i);
             }
-            writeWeeksFromSnapshot(sheet, r, monthCol0, monthSnap[r]);
+            writeWeeksFromSnapshot(sheet, r, monthCol0, monthSnap[r], driftCols);
         }
         SplitMonthDevTiming.elapsed("    写四周值 rows=" + (lastRow + 1), tWrite);
+    }
+
+    /**
+     * 拆周时需要一并漂移的绝对列：本月列，以及投产计划/到料计划/RD总需求上已对齐的首周列。
+     */
+    static int[] resolveWeekSplitDriftCols(Workbook wb, int monthCol1, String[] weeks) {
+        List<Integer> cols = new ArrayList<>();
+        cols.add(monthCol1);
+        if (wb != null && weeks != null && weeks.length > 0 && weeks[0] != null && !weeks[0].isEmpty()) {
+            String week0 = weeks[0];
+            addIfPositive(cols, findColByWeekHdr(wb, BottleneckConstants.SHEET_PLAN, week0));
+            addIfPositive(cols, findColByWeekHdr(wb, BottleneckConstants.SHEET_ARRIVE, week0));
+            addIfPositive(cols, findColByWeekHdr(wb, BottleneckConstants.SHEET_RD, week0));
+        }
+        int[] arr = new int[cols.size()];
+        for (int i = 0; i < cols.size(); i++) {
+            arr[i] = cols.get(i);
+        }
+        return arr;
+    }
+
+    private static void addIfPositive(List<Integer> cols, int col1) {
+        if (col1 < 1) {
+            return;
+        }
+        for (int c : cols) {
+            if (c == col1) {
+                return;
+            }
+        }
+        cols.add(col1);
+    }
+
+    /** 在指定 Sheet 表头行查找与周表头文本匹配的列（1-based）；找不到返回 0 */
+    private static int findColByWeekHdr(Workbook wb, String sheetName, String weekHdr) {
+        Sheet sh = findSheet(wb, sheetName);
+        if (sh == null || weekHdr == null || weekHdr.isEmpty()) {
+            return 0;
+        }
+        String want = BottleneckExcelUtils.normHdr(
+                BottleneckPlanWeekHdr.normalizeOutputWeekHdrText(weekHdr));
+        if (want.isEmpty()) {
+            return 0;
+        }
+        int startCol1 = 1;
+        if (BottleneckConstants.SHEET_PLAN.equals(sheetName)) {
+            startCol1 = BottleneckConstants.PLAN_COL_WEEK_START;
+        } else if (BottleneckConstants.SHEET_ARRIVE.equals(sheetName)) {
+            int pn = findArrivePnCol(sh);
+            startCol1 = pn > 0 ? pn + 1 : 1;
+        }
+        int hdrRow = detectHeaderRow(sh, startCol1);
+        int last = lastUsedCol(sh) + 1;
+        for (int c = startCol1; c <= last; c++) {
+            String h = BottleneckExcelUtils.normHdr(BottleneckPlanWeekHdr.normalizeOutputWeekHdrText(
+                    BottleneckPlanWeekHdr.textAt(sh, hdrRow, c)));
+            if (want.equals(h)) {
+                return c;
+            }
+        }
+        return 0;
     }
 
     /** 物理移除单元格（含公式/共享公式），避免 setCellValue 盖不掉旧缓存 */
@@ -762,7 +845,8 @@ public final class FirstMonthToWeekSplitter {
         return f.replaceFirst("(?is)/\\s*4(\\.0+)?\\s*$", "").trim();
     }
 
-    private static void writeWeeksFromSnapshot(Sheet sheet, int row0, int weekCol0, MonthCellSnapshot snap) {
+    private static void writeWeeksFromSnapshot(Sheet sheet, int row0, int weekCol0, MonthCellSnapshot snap,
+                                               int[] driftCols1Based) {
         if (snap == null) {
             for (int i = 0; i < WEEKS_PER_MONTH; i++) {
                 clearCell(sheet, row0, weekCol0 + i);
@@ -770,11 +854,11 @@ public final class FirstMonthToWeekSplitter {
             return;
         }
         if (snap.formula != null) {
-            // 公式周列：去 /4 后按「右填」漂移相对列引用（$S9:AD10 → 四周 AD/AE/AF/AG），
-            // 绝对列 $O/$F/$S 不动；数值月列仍按月/4 拆
+            // 公式周列：去 /4 后按周漂移——相对列 + 本月/源表首周绝对列；数值月列仍 /4
             String base = stripTrailingDivideByWeeks(snap.formula);
+            int[] drift = driftCols1Based == null ? new int[]{weekCol0 + 1} : driftCols1Based;
             for (int i = 0; i < WEEKS_PER_MONTH; i++) {
-                String f = BottleneckExcelUtils.shiftFormulaRefs(base, i, 0);
+                String f = BottleneckExcelUtils.shiftFormulaRefsForWeekSplit(base, i, drift);
                 if (f.startsWith("=")) {
                     f = f.substring(1);
                 }

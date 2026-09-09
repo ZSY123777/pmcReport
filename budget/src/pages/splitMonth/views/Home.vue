@@ -36,6 +36,7 @@
 
         <div class="action-row">
           <el-button
+            v-if="canShowSplitMonth"
             type="warning"
             size="large"
             :loading="isProcessing || previewing"
@@ -140,6 +141,7 @@
 <script>
 import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { peekIsFileVaultAdmin, getUsername } from '@fileVaultAuth'
 import {
   previewFirstMonth,
   splitFirstMonthToWeek,
@@ -164,6 +166,17 @@ export default {
     const processingNow = ref(0)
     let processingTimer = null
 
+    /** 页面可不登录进入；静默判断是否 admin 再显示拆月按钮 */
+    const canShowSplitMonth = ref(false)
+
+    const refreshSplitMonthVisibility = async () => {
+      try {
+        canShowSplitMonth.value = await peekIsFileVaultAdmin()
+      } catch {
+        canShowSplitMonth.value = String(getUsername() || '').trim().toLowerCase() === 'admin'
+      }
+    }
+
     const changedSheets = computed(() => {
       const sheets = lastResult.value && (lastResult.value.changed_sheets || lastResult.value.output_sheets)
       return Array.isArray(sheets) ? sheets : []
@@ -175,8 +188,27 @@ export default {
       const col = row[`${key}_col`]
       const weeks = Array.isArray(row[`${key}_week_headers`]) ? row[`${key}_week_headers`] : []
       if (!month) return '未找到'
-      const loc = col ? `${month}（原 ${col} 列）` : month
+      let loc = month
+      if (col) {
+        const end = colRangeEnd(col, 3)
+        loc = `${month}｜变更列 ${String(col).toUpperCase()}~${end}（原 ${String(col).toUpperCase()}）`
+      }
       return weeks.length ? `${loc} → ${weeks.join('、')}` : loc
+    }
+
+    const colRangeEnd = (startCol, extra) => {
+      const s = String(startCol || '').toUpperCase()
+      let n = 0
+      for (let i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64)
+      n = Math.max(1, n + (Number(extra) || 0))
+      let out = ''
+      let x = n
+      while (x > 0) {
+        const r = (x - 1) % 26
+        out = String.fromCharCode(65 + r) + out
+        x = Math.floor((x - 1) / 26)
+      }
+      return out || 'A'
     }
 
     const parseSplitMonthHintLine = (line) => {
@@ -184,7 +216,7 @@ export default {
       if (!raw) return null
       const colon = raw.indexOf('：')
       if (colon < 0) {
-        return { label: raw, month: '', col: '', weeks: [], sync: '', warn: /未找到/.test(raw) }
+        return { label: raw, month: '', col: '', newCols: '', weeks: [], sync: '', warn: /未找到/.test(raw) }
       }
       const label = raw.slice(0, colon).trim()
       let rest = raw.slice(colon + 1).trim()
@@ -195,19 +227,32 @@ export default {
         rest = rest.slice(0, syncIdx).trim()
       }
       if (/未找到/.test(rest)) {
-        return { label, month: rest, col: '', weeks: [], sync, warn: true }
+        return { label, month: rest, col: '', newCols: '', weeks: [], sync, warn: true }
       }
       const parts = rest.split(/\s*→\s*/)
       const left = (parts[0] || '').trim()
       const weeksPart = (parts[1] || '').trim()
-      const colMatch = left.match(/（原\s*([^）]+?)\s*列）/)
-        || left.match(/（([^）]+?)列）/)
-      const month = left.replace(/（原\s*[^）]+?\s*列）/, '').replace(/（[^）]+?列）/, '').trim()
-      const col = colMatch ? String(colMatch[1]).trim() : ''
+      let month = left
+      let col = ''
+      let newCols = ''
+      const changedMatch = left.match(/^(.*?)｜变更列\s*([A-Z]{1,3}~[A-Z]{1,3})\s*（原\s*([A-Z]{1,3})\s*）\s*$/i)
+      if (changedMatch) {
+        month = changedMatch[1].trim()
+        newCols = changedMatch[2].toUpperCase()
+        col = changedMatch[3].toUpperCase()
+      } else {
+        const colMatch = left.match(/（原\s*([^）]+?)\s*列）/)
+          || left.match(/（([^）]+?)列）/)
+        month = left.replace(/｜变更列[^（]*（原[^）]+）/, '')
+          .replace(/（原\s*[^）]+?\s*列）/, '')
+          .replace(/（[^）]+?列）/, '')
+          .trim()
+        col = colMatch ? String(colMatch[1]).trim() : ''
+      }
       const weeks = weeksPart
         ? weeksPart.split(/[、,，]/).map((s) => s.trim()).filter(Boolean)
         : []
-      return { label, month, col, weeks, sync, warn: false }
+      return { label, month, col, newCols, weeks, sync, warn: false }
     }
 
     const buildSplitMonthSuccessMessage = (data, elapsedText) => {
@@ -223,8 +268,11 @@ export default {
         if (row.month) {
           metaChildren.push(h('span', { class: row.warn ? 'sm-success-month warn' : 'sm-success-month' }, row.month))
         }
+        if (row.newCols) {
+          metaChildren.push(h('span', { class: 'sm-success-changed-cols' }, `变更列 ${row.newCols}`))
+        }
         if (row.col) {
-          metaChildren.push(h('span', { class: 'sm-success-col' }, `原 ${row.col} 列`))
+          metaChildren.push(h('span', { class: 'sm-success-col' }, `原 ${row.col}`))
         }
         if (metaChildren.length) {
           body.push(h('div', { class: 'sm-success-card-meta' }, metaChildren))
@@ -245,7 +293,7 @@ export default {
       return h('div', { class: 'sm-success-body' }, [
         h('p', { class: 'sm-success-lead' }, '拆月成周已完成'),
         h('p', { class: 'sm-success-note' },
-          '月列已展开为四周表头；数值按月/4，公式按周列递推（含投产/到料源列对应）。'),
+          '变更列已在 Excel 中以琥珀表头标出；数值按月/4，公式按周列递推。'),
         cardNodes.length
           ? h('div', { class: 'sm-success-cards' }, cardNodes)
           : h('div', { class: 'sm-success-empty' }, '无明细'),
@@ -408,6 +456,10 @@ export default {
     }
 
     const handleSplitMonth = async () => {
+      if (!canShowSplitMonth.value) {
+        ElMessage.warning('仅 admin 可使用拆月成周')
+        return
+      }
       if (!selectedFile.value) {
         ElMessage.warning('请先选择 Excel 文件')
         return
@@ -521,6 +573,7 @@ export default {
 
     onMounted(() => {
       refreshHistory()
+      refreshSplitMonthVisibility()
     })
 
     onBeforeUnmount(() => {
@@ -539,6 +592,7 @@ export default {
       clearHistoryLoading,
       processingElapsedText,
       changedSheets,
+      canShowSplitMonth,
       handleFileChange,
       handleFileExceed,
       handleFileRemove,
@@ -740,11 +794,25 @@ export default {
   align-items: center;
   padding: 1px 8px;
   border-radius: 999px;
-  background: #eef2ff;
-  color: #3b5bdb;
+  background: #f0f2f5;
+  color: #606266;
   font-size: 12px;
   font-weight: 600;
   line-height: 1.6;
+}
+
+.sm-success-changed-cols {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #ffc107;
+  color: #3d2900;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.55;
+  box-shadow: 0 0 0 1px rgba(61, 41, 0, 0.12);
 }
 
 .sm-success-weeks {

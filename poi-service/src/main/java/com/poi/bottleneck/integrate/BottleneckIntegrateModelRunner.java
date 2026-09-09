@@ -907,8 +907,8 @@ public class BottleneckIntegrateModelRunner {
             case "供应商":
                 return note(
                         sheetColRef(ctx.getWsBom(), ctx.getBomHdrRow(), ctx.getBomColSupp()),
-                        "优先按 BOM 料号；缺失时回退物料主数据",
-                        sheetColRef(ctx.getWsMat(), ctx.getMatHdrRow(), ctx.getMatColSupp()));
+                        "只取 BOM「Suppier/供应商」：机种+料号（不回退物料主数据）",
+                        "");
             case "L/T":
                 return note(
                         sheetColRef(ctx.getWsMat(), ctx.getMatHdrRow(), ctx.getMatColLt()),

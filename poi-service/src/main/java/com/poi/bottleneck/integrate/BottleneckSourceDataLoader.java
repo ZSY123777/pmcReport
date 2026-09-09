@@ -29,16 +29,13 @@ public class BottleneckSourceDataLoader {
         }
         loadMaterialMasterAndRows(ctx, store);
         loadStockSummary(ctx, store);
-        // 线边列多为 VLOOKUP(外部「用户端模板」)；落盘剥缓存/删模板后公式失效，
-        // SUMIFS(...,"RD"/"MFG") 全空。预读后把已解析的线边写回为纯文本，供公式直连。
-        int lsN = materializeStockLineSideValues(ctx, store);
+        // 库存数据「线边」等列保留源表公式，不写回固化文本
         loadBomRowsByPn(ctx, store);
         loadArrivalPlanGlobal(ctx, store);
         loadRdDemandGlobal(ctx, store);
         store.setGlobalLoaded(true);
         if (ctx.getOpLog() != null) {
-            ctx.getOpLog().step("源表预读", "全局索引 " + store.summaryLine()
-                    + (lsN > 0 ? " 线边固化=" + lsN : ""));
+            ctx.getOpLog().step("源表预读", "全局索引 " + store.summaryLine());
         }
         return store;
     }
@@ -134,36 +131,6 @@ public class BottleneckSourceDataLoader {
                     rdOpenCol > 0 ? BottleneckExcelUtils.cellDouble(ws, r - 1, rdOpenCol - 1) : 0,
                     rdOprCol > 0 ? BottleneckExcelUtils.cellDouble(ws, r - 1, rdOprCol - 1) : 0);
         }
-    }
-
-    /**
-     * 把库存「线边」列从 VLOOKUP 公式改为预读得到的 RD/MFG 文本。
-     * 源表线边常引用外部/将删除的「用户端模板」，直连 SUMIFS 无法匹配。
-     *
-     * @return 固化的单元格数
-     */
-    static int materializeStockLineSideValues(BottleneckIntegrateContext ctx, BottleneckSourceDataStore store) {
-        Sheet ws = ctx.getWsStock();
-        int lsCol = ctx.getStkColLineSide();
-        if (ws == null || lsCol < 1 || store == null) {
-            return 0;
-        }
-        int n = 0;
-        for (Map.Entry<String, java.util.List<Integer>> e : store.getStkRowsByKey().entrySet()) {
-            String[] parts = e.getKey().split("\n", -1);
-            String lineSide = parts.length > 2 ? parts[2].trim() : "";
-            if (lineSide.isEmpty()) {
-                continue;
-            }
-            for (Integer row1 : e.getValue()) {
-                if (row1 == null || row1 < 1) {
-                    continue;
-                }
-                BottleneckExcelUtils.setCellString(ws, row1 - 1, lsCol - 1, lineSide);
-                n++;
-            }
-        }
-        return n;
     }
 
     private static void loadBomRowsByPn(BottleneckIntegrateContext ctx, BottleneckSourceDataStore store) {

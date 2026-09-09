@@ -26,6 +26,7 @@ import org.apache.poi.xssf.model.CalculationChain;
 import org.apache.poi.xssf.usermodel.XSSFCell;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFColor;
+import org.apache.poi.xssf.usermodel.XSSFFont;
 import org.apache.poi.xssf.usermodel.DefaultIndexedColorMap;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCell;
@@ -774,6 +775,68 @@ public final class BottleneckExcelUtils {
     }
 
     /**
+     * 拆月成周：生成第 {@code weekOffset} 周（0=首周）公式。
+     * <ul>
+     *   <li>相对列：一律 +weekOffset（缺口 {@code $S9:AF10} 的 AF）</li>
+     *   <li>绝对列：仅当列号属于 {@code driftCols1Based} 时 +weekOffset
+     *       （本表月列、投产/到料/RD 对应首周列）</li>
+     * </ul>
+     * 覆盖组头/主需求/其他机种/到料/投产缺口/订单缺口，避免四周抄同一条绝对公式。
+     */
+    public static String shiftFormulaRefsForWeekSplit(String formula, int weekOffset, int... driftCols1Based) {
+        if (formula == null || formula.isEmpty() || weekOffset == 0) {
+            return formula;
+        }
+        boolean[] drift = new boolean[BottleneckConstants.COL_OUTPUT_MAX + 1];
+        if (driftCols1Based != null) {
+            for (int c : driftCols1Based) {
+                if (c > 0 && c < drift.length) {
+                    drift[c] = true;
+                }
+            }
+        }
+        boolean hasEq = formula.startsWith("=");
+        String body = hasEq ? formula.substring(1) : formula;
+        Matcher m = CELL_REF_PATTERN.matcher(body);
+        StringBuilder sb = new StringBuilder();
+        int last = 0;
+        while (m.find()) {
+            sb.append(body, last, m.start());
+            String colAbs = m.group(1);
+            String colLetters = m.group(2).toUpperCase(Locale.ROOT);
+            String rowAbs = m.group(3);
+            int rowNum = Integer.parseInt(m.group(4));
+            int colNum = colLetterToNum(colLetters);
+            boolean absCol = !colAbs.isEmpty();
+            boolean absRow = !rowAbs.isEmpty();
+            boolean move;
+            if (!absCol) {
+                // 相对列：一律右移（缺口结束列 AF、S 等）
+                move = weekOffset != 0;
+            } else if (colNum > 0 && colNum < drift.length && drift[colNum]) {
+                // 绝对列在漂移集合内：
+                // 仅列绝对、行相对，且列为周区首列 → 视为累计起点 $S9，不漂移
+                if (!absRow && colNum == BottleneckConstants.COL_WEEK_START) {
+                    move = false;
+                } else {
+                    // $S$3 组头引用、$AF$3 主需求、源表 $R$2 等：漂移
+                    move = weekOffset != 0;
+                }
+            } else {
+                move = false;
+            }
+            if (move) {
+                colNum = Math.max(1, Math.min(colNum + weekOffset, BottleneckConstants.COL_OUTPUT_MAX));
+            }
+            sb.append(colAbs).append(colLetter(colNum)).append(rowAbs).append(rowNum);
+            last = m.end();
+        }
+        sb.append(body.substring(last));
+        String shifted = sb.toString();
+        return hasEq ? "=" + shifted : shifted;
+    }
+
+    /**
      * 从用户端内嵌版式区复制到输出 Sheet（逻辑行列号 1 起；目标行列亦为 Excel 1 起）。
      * {@code copyStyles=true} 时对齐 VBA {@code PasteSpecial xlPasteFormats}：单元格样式 + 行高 + 列宽 + 合并单元格。
      */
@@ -1492,7 +1555,7 @@ public final class BottleneckExcelUtils {
         }
     }
 
-    /** 拆月成周默认周表头：浅蓝底、白字加粗、居中、文本格式 */
+    /** 拆月成周默认周表头：琥珀底深字加粗、居中——醒目标记本次变更列 */
     public static CellStyle getOrCreateSplitWeekHdrStyle(Workbook wb) {
         if (wb == null) {
             return null;
@@ -1519,7 +1582,6 @@ public final class BottleneckExcelUtils {
         font.setBold(true);
         if (wb instanceof XSSFWorkbook) {
             XSSFCellStyle xs = (XSSFCellStyle) base;
-            xs.setFont(font);
             xs.setAlignment(HorizontalAlignment.CENTER);
             xs.setVerticalAlignment(VerticalAlignment.CENTER);
             xs.setWrapText(true);
@@ -1532,16 +1594,20 @@ public final class BottleneckExcelUtils {
             xs.setLeftBorderColor(IndexedColors.GREY_50_PERCENT.getIndex());
             xs.setRightBorderColor(IndexedColors.GREY_50_PERCENT.getIndex());
             xs.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            xs.setFillForegroundColor(new XSSFColor(new byte[]{(byte) 142, (byte) 180, (byte) 227},
+            // 琥珀高亮：打开文件即可辨认「本次拆出的周列」
+            xs.setFillForegroundColor(new XSSFColor(new byte[]{(byte) 255, (byte) 193, (byte) 7},
                     new DefaultIndexedColorMap()));
-            font.setColor(IndexedColors.WHITE.getIndex());
-            xs.setFont(font);
+            XSSFFont xf = (XSSFFont) font;
+            xf.setColor(new XSSFColor(new byte[]{(byte) 61, (byte) 41, (byte) 0}, new DefaultIndexedColorMap()));
+            xs.setFont(xf);
             xs.setDataFormat(wb.createDataFormat().getFormat("@"));
             return xs;
         }
         base.setFont(font);
         base.setAlignment(HorizontalAlignment.CENTER);
         base.setVerticalAlignment(VerticalAlignment.CENTER);
+        base.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+        base.setFillForegroundColor(IndexedColors.LIGHT_ORANGE.getIndex());
         base.setDataFormat(wb.createDataFormat().getFormat("@"));
         return base;
     }

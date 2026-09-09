@@ -886,14 +886,14 @@ public class BottleneckIntegrateFormulaEngine {
         Sheet wsBom = ctx.getWsBom();
         BottleneckOutputColumnMap cols = oc(ctx);
 
+        // 供应商：只读 BOM「Suppier/供应商」，机种+料号；不回退物料主数据
+        if (wsBom != null && ctx.getBomColSupp() > 0) {
+            BottleneckExcelUtils.setFormula(wsOut, rowR - 1, cols.supp() - 1,
+                    "=" + BottleneckFormulaBuilder.bomSuppByModelPn(ctx, wsBom, modelAddr, pnAddr));
+        }
+
         if (wsMat != null) {
             setMatLookupFormula(ctx, wsOut, rowR, cols.desc(), ctx.getMatColDesc(), pnAddr);
-            if (ctx.getMatColSupp() > 0) {
-                setMatLookupFormula(ctx, wsOut, rowR, cols.supp(), ctx.getMatColSupp(), pnAddr);
-            } else if (wsBom != null) {
-                setBomLookupFormula(ctx, wsOut, rowR, cols.supp(), ctx.getBomColSupp(),
-                        modelAddr, planProcLit, pnAddr);
-            }
             setMatLookupFormula(ctx, wsOut, rowR, cols.ver(), ctx.getMatColVer(), pnAddr);
             if (includeMainOnlyCols) {
                 setMatLookupFormula(ctx, wsOut, rowR, cols.buy(), ctx.getMatColBuy(), pnAddr);
@@ -902,8 +902,6 @@ public class BottleneckIntegrateFormulaEngine {
             }
         } else if (wsBom != null) {
             setBomLookupFormula(ctx, wsOut, rowR, cols.desc(), ctx.getBomColDesc(),
-                    modelAddr, planProcLit, pnAddr);
-            setBomLookupFormula(ctx, wsOut, rowR, cols.supp(), ctx.getBomColSupp(),
                     modelAddr, planProcLit, pnAddr);
         }
         if (writeQty && wsBom != null) {

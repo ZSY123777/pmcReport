@@ -121,14 +121,18 @@ function parseYmdText(text) {
 
 /**
  * 导入日期统一转成 YYYY/MM/DD：
- * - Date 对象（cellDates）
- * - Excel 序列号（46225）
+ * - Excel 序列号（46225）——主路径，与时区无关
+ * - Date 对象（若仍出现）：SheetJS cellDates 在东八区会偏一天，须经序列还原
  * - 文本日期（2026/7/21、2026-07-21）
  */
 function normalizeImportDate(raw) {
   if (raw == null || raw === '') return ''
 
   if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+    // SheetJS Date 不是日历日午夜；用 Excel 序列反推才与单元格显示一致
+    const serial = Math.round(raw.getTime() / 86400000 + 25569)
+    const fromSerial = excelSerialToYmd(serial)
+    if (fromSerial) return fromSerial
     const y = raw.getFullYear()
     const m = raw.getMonth() + 1
     const d = raw.getDate()
@@ -258,7 +262,8 @@ async function onPickFile(uploadFile) {
   parsing.value = true
   try {
     const buf = await raw.arrayBuffer()
-    const wb = XLSX.read(buf, { type: 'array', cellDates: true })
+    // 关闭 cellDates：东八区下 Date 会偏一天；日期列走 Excel 序列 → excelSerialToYmd
+    const wb = XLSX.read(buf, { type: 'array', cellDates: false })
     const ws = wb.Sheets[wb.SheetNames[0]]
     const list = parseSheetRows(ws)
     if (!list.length) {

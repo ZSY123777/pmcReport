@@ -62,7 +62,7 @@ public class BottleneckMaterialBlockValueWriter {
             BottleneckExcelUtils.setCellString(wsOut, mainR - 1, cols.pn() - 1, mat.getPn());
         }
         writeBomScrap(ctx, wsOut, mainR, mem.getBomRow(), cols, preserveFormula);
-        cacheSuppDisplay(ctx, wsOut, mainR, pn, mat, cols, preserveFormula);
+        cacheSuppDisplay(ctx, wsOut, mainR, pn, mat, modelKey, cols, preserveFormula);
         if (!mat.getDesc().isEmpty()) {
             BottleneckExcelUtils.setCellString(wsOut, mainR - 1, cols.desc() - 1, mat.getDesc(), preserveFormula);
         }
@@ -218,15 +218,18 @@ public class BottleneckMaterialBlockValueWriter {
         }
     }
 
+    /** 供应商：只取 BOM（机种+料号），不回退物料主数据 */
     private static void cacheSuppDisplay(BottleneckIntegrateContext ctx, Sheet wsOut, int rowR, String pn,
-                                          BottleneckMaterialItem mat, BottleneckOutputColumnMap cols,
-                                          boolean preserveFormula) {
-        if (ctx.getWsMat() != null && ctx.getMatColSupp() > 0) {
-            String ms = BottleneckIntegrateLookup.lookupMatText(ctx, pn, "supp");
-            if (!ms.isEmpty()) {
-                BottleneckExcelUtils.setCellString(wsOut, rowR - 1, cols.supp() - 1, ms, preserveFormula);
-                return;
-            }
+                                          BottleneckMaterialItem mat, String modelKey,
+                                          BottleneckOutputColumnMap cols, boolean preserveFormula) {
+        if (ctx.getWsBom() == null || ctx.getBomColSupp() < 1) {
+            return;
+        }
+        String bs = BottleneckIntegrateLookup.lookupBomTextByModelPn(
+                ctx, modelKey, pn, ctx.getBomColSupp());
+        if (bs != null && !bs.isEmpty()) {
+            BottleneckExcelUtils.setCellString(wsOut, rowR - 1, cols.supp() - 1, bs, preserveFormula);
+            return;
         }
         if (mat.getSupp() != null && !mat.getSupp().isEmpty()) {
             BottleneckExcelUtils.setCellString(wsOut, rowR - 1, cols.supp() - 1, mat.getSupp(), preserveFormula);

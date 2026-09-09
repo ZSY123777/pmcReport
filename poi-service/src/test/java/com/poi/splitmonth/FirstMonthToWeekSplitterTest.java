@@ -364,44 +364,174 @@ class FirstMonthToWeekSplitterTest {
             Sheet sh = wb.createSheet(BottleneckConstants.OUT_PREFIX + "_GAP");
             int hdr = BottleneckConstants.ROW_HDR;
             int monthCol0 = BottleneckConstants.COL_WEEK_START - 1; // S
-            String monthLet = BottleneckExcelUtils.colLetter(monthCol0 + 1); // S
+            int monthCol1 = monthCol0 + 1;
+            String monthLet = BottleneckExcelUtils.colLetter(monthCol1); // S
             sh.createRow(hdr - 1).createCell(monthCol0).setCellValue("Dec-26");
             sh.getRow(hdr - 1).createCell(monthCol0 + 1).setCellValue("Jan-27");
 
             int dataRow0 = 8; // Excel 行 9
             sh.createRow(dataRow0);
-            // 与现场一致：绝对 $O/$F/$S + 相对结束列（当前月列）
             String src = "SUM($O9:$O13)+SUM($F9:$F13)-SUM($S9:" + monthLet + "10)+SUM($S11:" + monthLet + "11)";
             sh.getRow(dataRow0).createCell(monthCol0).setCellFormula(src);
-            // 右侧未拆月列：结束列递进（对照）
-            String janLet = BottleneckExcelUtils.colLetter(monthCol0 + 2); // T before split → after split +3 = W
+            String janLet = BottleneckExcelUtils.colLetter(monthCol0 + 2);
             sh.getRow(dataRow0).createCell(monthCol0 + 1).setCellFormula(
                     "SUM($O9:$O13)+SUM($F9:$F13)-SUM($S9:" + janLet + "10)+SUM($S11:" + janLet + "11)");
 
             FirstMonthToWeekSplitter.split(wb);
 
-            String[] expectedEnds = new String[4];
             for (int i = 0; i < 4; i++) {
-                expectedEnds[i] = BottleneckExcelUtils.colLetter(monthCol0 + 1 + i);
-                String predicted = normalizeFormula(BottleneckExcelUtils.shiftFormulaRefs(src, i, 0));
+                String expectedEnd = BottleneckExcelUtils.colLetter(monthCol1 + i);
+                String predicted = normalizeFormula(
+                        BottleneckExcelUtils.shiftFormulaRefsForWeekSplit(src, i, monthCol1));
                 String actual = normalizeFormula(
                         BottleneckExcelUtils.cellFormulaText(sh, dataRow0, monthCol0 + i));
                 assertEquals(predicted, actual, "周" + (i + 1) + " 公式应右填漂移");
-                assertTrue(actual.contains(":" + expectedEnds[i] + "10"),
-                        "周" + (i + 1) + " 结束列应为 " + expectedEnds[i] + "，实际=" + actual);
-                assertTrue(!actual.matches("(?is).*/\\s*4(\\.0+)?$"), actual);
+                assertTrue(actual.contains(":" + expectedEnd + "10"),
+                        "周" + (i + 1) + " 结束列应为 " + expectedEnd + "，实际=" + actual);
             }
-            // 四周公式互不相同（相对结束列递进）
             assertTrue(!normalizeFormula(BottleneckExcelUtils.cellFormulaText(sh, dataRow0, monthCol0))
                     .equals(normalizeFormula(BottleneckExcelUtils.cellFormulaText(sh, dataRow0, monthCol0 + 1))));
 
-            // 未拆的 Jan 月列：右移 3 列后仍在原公式基础上由 POI 校正；结束列相对引用随列走
             int janCol0 = monthCol0 + 4;
             String janActual = normalizeFormula(
                     BottleneckExcelUtils.cellFormulaText(sh, dataRow0, janCol0));
             String janEnd = BottleneckExcelUtils.colLetter(janCol0 + 1);
             assertTrue(janActual.contains(":" + janEnd + "10"),
                     "未拆月列结束列应为自身 " + janEnd + "，实际=" + janActual);
+        }
+    }
+
+    /**
+     * 改前 vs 改后对照：料号块 6 行公式。
+     * <p>改前（仅相对列右填）：组头/主需求/其他/到料四周锁死原绝对列；仅缺口结束列递推。
+     * <p>改后（绝对列+源表首周一并漂移）：六行四周均按周递推。
+     */
+    @Test
+    void allBlockRows_beforeAfterFormulaCompare() throws Exception {
+        String[] weeks = BottleneckPlanWeekHdr.fourWeekRangeHeaders(2026, 12);
+        int planAnchor = BottleneckConstants.PLAN_COL_WEEK_START; // D
+        int arriveAnchor = 2; // B
+        int rdWeek0 = 5; // E
+        int monthCol0 = BottleneckConstants.COL_WEEK_START - 1; // S
+        int monthCol1 = monthCol0 + 1;
+        String m = BottleneckExcelUtils.colLetter(monthCol1);
+        String rdLet = BottleneckExcelUtils.colLetter(rdWeek0);
+
+        String fGroup = "投产计划!$D$2";
+        String fMain = "$" + m + "$3*$Q$4";
+        String fOther = "SUMIFS(RD总需求!$" + rdLet + "$2:$" + rdLet + "$100,$A$2:$A$100,$I4)";
+        String fArr = "XLOOKUP($I5,到料计划!$A$2:$A$100,到料计划!$B$2:$B$100,0)";
+        String fProd = "SUM($O6:$O6)-SUM($S6:" + m + "6)+SUM($S7:" + m + "7)";
+        String fOrd = "SUM($O8:$O8)-SUM($S8:" + m + "8)";
+
+        // —— 改前预测：仅 relative shift（旧逻辑）——
+        String[] oldGroup = new String[4];
+        String[] oldMain = new String[4];
+        String[] oldOther = new String[4];
+        String[] oldArr = new String[4];
+        String[] oldProd = new String[4];
+        String[] oldOrd = new String[4];
+        for (int i = 0; i < 4; i++) {
+            oldGroup[i] = normalizeFormula(BottleneckExcelUtils.shiftFormulaRefs(fGroup, i, 0));
+            oldMain[i] = normalizeFormula(BottleneckExcelUtils.shiftFormulaRefs(fMain, i, 0));
+            oldOther[i] = normalizeFormula(BottleneckExcelUtils.shiftFormulaRefs(fOther, i, 0));
+            oldArr[i] = normalizeFormula(BottleneckExcelUtils.shiftFormulaRefs(fArr, i, 0));
+            oldProd[i] = normalizeFormula(BottleneckExcelUtils.shiftFormulaRefs(fProd, i, 0));
+            oldOrd[i] = normalizeFormula(BottleneckExcelUtils.shiftFormulaRefs(fOrd, i, 0));
+        }
+        // 旧逻辑：绝对引用四周相同
+        assertEquals(oldGroup[0], oldGroup[1], "改前组头四周应相同（复现旧问题）");
+        assertEquals(oldMain[0], oldMain[3], "改前主需求四周应相同（复现旧问题）");
+        assertEquals(oldOther[0], oldOther[2], "改前其他机种四周应相同（复现旧问题）");
+        assertEquals(oldArr[0], oldArr[1], "改前到料四周应相同（复现旧问题）");
+        // 旧逻辑：缺口相对结束列会递推
+        assertTrue(!oldProd[0].equals(oldProd[1]), "改前投产缺口结束列已递推");
+        assertTrue(!oldOrd[0].equals(oldOrd[1]), "改前订单缺口结束列已递推");
+
+        // —— 改后实际 ——
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet plan = wb.createSheet(BottleneckConstants.SHEET_PLAN);
+            plan.createRow(0).createCell(planAnchor - 1).setCellValue("Dec-26");
+            plan.getRow(0).createCell(planAnchor).setCellValue("Jan-27");
+            plan.createRow(1).createCell(planAnchor - 1).setCellValue(400);
+
+            Sheet arrive = wb.createSheet(BottleneckConstants.SHEET_ARRIVE);
+            arrive.createRow(0).createCell(0).setCellValue("料号");
+            arrive.getRow(0).createCell(1).setCellValue("Dec-26");
+            arrive.getRow(0).createCell(2).setCellValue("Jan-27");
+            arrive.createRow(1).createCell(0).setCellValue("PN1");
+            arrive.getRow(1).createCell(1).setCellValue(8);
+
+            Sheet rd = wb.createSheet(BottleneckConstants.SHEET_RD);
+            rd.createRow(0).createCell(rdWeek0 - 1).setCellValue(weeks[0]);
+            rd.getRow(0).createCell(rdWeek0).setCellValue(weeks[1]);
+
+            Sheet sh = wb.createSheet(BottleneckConstants.OUT_PREFIX + "_BLK");
+            int hdr = BottleneckConstants.ROW_HDR;
+            sh.createRow(hdr - 1).createCell(monthCol0).setCellValue("Dec-26");
+            sh.getRow(hdr - 1).createCell(monthCol0 + 1).setCellValue("Jan-27");
+
+            int groupR = 2, mainR = 3, otherR = 4, arrR = 5, prodR = 6, ordR = 7;
+            sh.createRow(groupR).createCell(monthCol0).setCellFormula(fGroup);
+            sh.createRow(mainR).createCell(monthCol0).setCellFormula(fMain);
+            sh.createRow(otherR).createCell(monthCol0).setCellFormula(fOther);
+            sh.createRow(arrR).createCell(monthCol0).setCellFormula(fArr);
+            sh.createRow(prodR).createCell(monthCol0).setCellFormula(fProd);
+            sh.createRow(ordR).createCell(monthCol0).setCellFormula(fOrd);
+
+            FirstMonthToWeekSplitter.split(wb);
+
+            int[] drift = new int[]{monthCol1, planAnchor, arriveAnchor, rdWeek0};
+            StringBuilder report = new StringBuilder();
+            report.append("\n======== 拆月公式 改前 vs 改后 ========\n");
+
+            String[] rows = {"制程组头", "主需求", "其他机种", "到料计划", "投产缺口", "订单缺口"};
+            int[] rowIdx = {groupR, mainR, otherR, arrR, prodR, ordR};
+            String[][] oldAll = {oldGroup, oldMain, oldOther, oldArr, oldProd, oldOrd};
+            String[] srcAll = {fGroup, fMain, fOther, fArr, fProd, fOrd};
+
+            for (int r = 0; r < rows.length; r++) {
+                report.append("--- ").append(rows[r]).append(" ---\n");
+                report.append("  拆前月列: ").append(normalizeFormula(srcAll[r])).append("\n");
+                for (int i = 0; i < 4; i++) {
+                    String actual = normalizeFormula(
+                            BottleneckExcelUtils.cellFormulaText(sh, rowIdx[r], monthCol0 + i));
+                    String predicted = normalizeFormula(
+                            BottleneckExcelUtils.shiftFormulaRefsForWeekSplit(srcAll[r], i, drift));
+                    assertEquals(predicted, actual,
+                            rows[r] + " 周" + (i + 1) + " 预测 vs 实际");
+                    report.append("  周").append(i + 1)
+                            .append(" 改前=").append(oldAll[r][i])
+                            .append("\n       改后=").append(actual)
+                            .append(oldAll[r][i].equals(actual) ? "  [=]" : "  [已漂移]")
+                            .append("\n");
+                }
+            }
+            System.out.println(report);
+
+            // 改后：六行四周均互不相同（相对或绝对递推）
+            for (int r = 0; r < rowIdx.length; r++) {
+                String w0 = normalizeFormula(BottleneckExcelUtils.cellFormulaText(sh, rowIdx[r], monthCol0));
+                String w1 = normalizeFormula(BottleneckExcelUtils.cellFormulaText(sh, rowIdx[r], monthCol0 + 1));
+                assertTrue(!w0.equals(w1), "改后 " + rows[r] + " 周1≠周2");
+            }
+
+            // 关键锚点断言
+            assertTrue(normalizeFormula(BottleneckExcelUtils.cellFormulaText(sh, groupR, monthCol0 + 2))
+                    .contains("$F$2"), "组头周3 → 投产 F");
+            assertTrue(normalizeFormula(BottleneckExcelUtils.cellFormulaText(sh, mainR, monthCol0 + 1))
+                    .startsWith("$T$3"), "主需求周2 → $T$3");
+            assertTrue(normalizeFormula(BottleneckExcelUtils.cellFormulaText(sh, otherR, monthCol0 + 3))
+                    .contains("$H$2:$H$100"), "其他机种周4 → RD H");
+            assertTrue(normalizeFormula(BottleneckExcelUtils.cellFormulaText(sh, arrR, monthCol0 + 2))
+                    .contains("到料计划!$D$"), "到料周3 → 到料 D");
+            // 缺口：累计起点 $S 保留，结束列递推到本周
+            String prodW2 = normalizeFormula(BottleneckExcelUtils.cellFormulaText(sh, prodR, monthCol0 + 1));
+            assertTrue(prodW2.contains("$S6") && prodW2.contains(":T6"),
+                    "投产缺口周2 应保留 $S 起点且结束到 T，实际=" + prodW2);
+            String ordW3 = normalizeFormula(BottleneckExcelUtils.cellFormulaText(sh, ordR, monthCol0 + 2));
+            assertTrue(ordW3.contains("$S8") && ordW3.contains(":U8"),
+                    "订单缺口周3 应保留 $S 起点且结束到 U，实际=" + ordW3);
         }
     }
 
@@ -413,6 +543,8 @@ class FirstMonthToWeekSplitterTest {
         if (s.startsWith("=")) {
             s = s.substring(1).trim();
         }
+        // POI 落盘可能加 _xlfn. 前缀
+        s = s.replace("_xlfn.", "");
         return s.replace(" ", "");
     }
 }

@@ -24,7 +24,19 @@ poiRequest.interceptors.response.use(
   },
   error => {
     if (error?.response?.status === 401) {
-      clearAuth()
+      // embed 子页勿立刻清登录：交给 FileVaultAuthShell 向父页重同步
+      const embed =
+        typeof window !== 'undefined' &&
+        (() => {
+          try {
+            return new URLSearchParams(window.location.search).get('embed') === '1'
+          } catch {
+            return false
+          }
+        })()
+      if (!embed) {
+        clearAuth()
+      }
       error.message = error?.response?.data?.message || '登录已失效，请重新登录'
     } else {
       error.message = formatApiError(error, error.message || '请求失败')
@@ -427,4 +439,9 @@ export async function exportOutThAll(payload) {
     }
     throw error
   }
+}
+
+/** 按料号批量自动获取项目 / 项目号 / 描述（MTR 查询库） */
+export function autofillOutThMaterialByPartNos(partNoList) {
+  return poiRequest.post('/out-th/material-autofill', { partNoList })
 }

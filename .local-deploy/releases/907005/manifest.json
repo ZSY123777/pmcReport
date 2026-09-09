@@ -1,0 +1,20 @@
+{
+    "version":  "907005",
+    "builtAt":  "2026-09-07T16:39:04+08:00",
+    "gitCommit":  "a456cdb",
+    "gitBranch":  "master",
+    "builtBy":  "jinrong.lai",
+    "components":  {
+                       "agent":  {
+                                     "marker":  "desktop-agent/DEPLOY_VERSION.json",
+                                     "note":  "local win-run"
+                                 },
+                       "frontend":  {
+                                        "note":  "npm run dev (8091), not dist zip"
+                                    },
+                       "backend":  {
+                                       "sha256":  "ab298b232b6cfe245da5f9699e9a316c765a165ded5a1068b5f98704ddbb203b",
+                                       "file":  "poi-service.jar"
+                                   }
+                   }
+}

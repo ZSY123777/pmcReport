@@ -248,7 +248,27 @@ public final class BottleneckFormulaBuilder {
         return sb.toString();
     }
 
-    /** 直连 BOM：LET + XLOOKUP 取首条匹配（描述/供应商/报废率等） */
+    /** 供应商：仅 BOM 机种+料号取首条（无制程、不回退物料主数据），公式尽量短 */
+    public static String bomSuppByModelPn(BottleneckIntegrateContext ctx, Sheet wsBom,
+                                          String modelExpr, String pnExpr) {
+        if (wsBom == null || ctx.getBomColSupp() < 1
+                || modelExpr == null || modelExpr.trim().isEmpty()
+                || pnExpr == null || pnExpr.trim().isEmpty()) {
+            return "\"\"";
+        }
+        String model = relOutAddr(modelExpr);
+        String pn = relOutAddr(pnExpr);
+        String cM = BottleneckFormulaDirectRefs.bomModelCol(ctx);
+        String cPn = BottleneckFormulaDirectRefs.bomPnCol(ctx);
+        String cRet = BottleneckFormulaDirectRefs.bomRetCol(ctx, ctx.getBomColSupp());
+        String bindings = "cM," + cM + "," + NL
+                + "cPn," + cPn + "," + NL
+                + "cRet," + cRet + "," + NL;
+        String match = bomModelHit(model) + "*" + bomPnHit(pn);
+        return letWrap(letWithResult(bindings, "XLOOKUP(1," + match + ",cRet,\"\")"));
+    }
+
+    /** 直连 BOM：LET + XLOOKUP 取首条匹配（描述等；供应商请用 {@link #bomSuppByModelPn}） */
     public static String bomFirstMatchLet(BottleneckIntegrateContext ctx, Sheet wsBom, int returnCol,
                                            String modelExpr, String planProcLit, String pnExpr, String ifNotFound) {
         if (wsBom == null || returnCol < 1 || modelExpr == null || modelExpr.trim().isEmpty()) {

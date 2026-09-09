@@ -74,8 +74,9 @@ class BottleneckFormulaOutputSmokeTest {
 
       String lFormula = formulaAt(out, matRow - 1, cSupp);
       assertTrue(lFormula.contains("XLOOKUP("), "L列: " + lFormula);
-      assertTrue(lFormula.contains("'物料主数据'!") || lFormula.contains("物料主数据"),
-          "L列应直连物料表: " + lFormula);
+      assertTrue(lFormula.contains("'BOM清单'!") || lFormula.contains("BOM清单") || lFormula.contains("BOM"),
+          "L列供应商应直连BOM: " + lFormula);
+      assertFalse(lFormula.contains("'物料主数据'!"), "L列供应商不应再读物料主数据: " + lFormula);
       assertFalse(lFormula.contains("INDEX(d,,"), "L列不应 INDEX 矩形区: " + lFormula);
       assertFalse(lFormula.contains("_L1Meta!$V"), "L列不应走BOM缓存V列: " + lFormula);
 
@@ -109,7 +110,8 @@ class BottleneckFormulaOutputSmokeTest {
 
       BottleneckOutputColumnMap cols = ctx.getOutCols();
       String lFormula = formulaAt(out, matRow - 1, cols.supp() - 1);
-      assertTrue(lFormula.contains("'物料主数据'!") || lFormula.contains("物料主数据"), lFormula);
+      assertTrue(lFormula.contains("'BOM清单'!") || lFormula.contains("BOM清单") || lFormula.contains("BOM"), lFormula);
+      assertFalse(lFormula.contains("'物料主数据'!"), lFormula);
       assertFalse(lFormula.contains("INDEX(d,,"), lFormula);
       assertEquals(MODEL, BottleneckExcelUtils.cellString(out, matRow - 1, cols.item() - 1),
           "写回后Q列机种常量不能被覆盖");

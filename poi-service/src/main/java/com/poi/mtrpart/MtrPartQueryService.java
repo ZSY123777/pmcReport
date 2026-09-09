@@ -13,6 +13,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -52,6 +54,63 @@ public class MtrPartQueryService {
 
         return MaterialBasicInfoAggregator.aggregate(
                 normalized, extPnByPartNo, projectsByPartNo, mpnByPartNo);
+    }
+
+    /**
+     * 外发泰国新增物料：按料号批量回填项目 / 项目号 / 描述。
+     * 一次 IN 查询（分批），同料号多项目取 ProjCode 排序后首条。
+     */
+    public List<MaterialAutofillDTO> autofillByPartNos(List<String> partNoList) {
+        List<String> normalized = MaterialBasicInfoAggregator.normalizePartNoList(partNoList);
+        if (normalized.isEmpty()) {
+            throw new IllegalArgumentException("请先填写料号");
+        }
+        List<String> queryKeys = MaterialBasicInfoAggregator.distinctPartNos(normalized);
+        log.info("料号自动获取: 输入 {} 个，去重后查询 {} 个", normalized.size(), queryKeys.size());
+
+        List<MtrBasicInfoRow> basicRows = repository.findBasicInfoByPartNos(queryKeys);
+        Map<String, String> descByPartNo = MaterialBasicInfoRepository.toDescTxtMap(basicRows);
+        Map<String, List<MtrProjectRow>> projectsByPartNo = MaterialBasicInfoRepository.groupProjects(
+                repository.findProjectsByPartNos(queryKeys));
+
+        List<MaterialAutofillDTO> out = new ArrayList<>(queryKeys.size());
+        for (String partNo : queryKeys) {
+            MaterialAutofillDTO dto = new MaterialAutofillDTO();
+            dto.setPartNo(partNo);
+            String desc = descByPartNo.getOrDefault(partNo, "");
+            dto.setDescription(desc);
+            List<MtrProjectRow> projects = projectsByPartNo.get(partNo);
+            if (projects != null && !projects.isEmpty()) {
+                MtrProjectRow first = projects.get(0);
+                dto.setProjectNo(nullToEmpty(first.getProjCode()));
+                dto.setProject(nullToEmpty(first.getProjName()));
+            } else {
+                dto.setProjectNo("");
+                dto.setProject("");
+            }
+            boolean found = !desc.isEmpty()
+                    || !dto.getProject().isEmpty()
+                    || !dto.getProjectNo().isEmpty()
+                    || descByPartNo.containsKey(partNo)
+                    || (projects != null && !projects.isEmpty());
+            dto.setFound(found);
+            out.add(dto);
+        }
+        return out;
+    }
+
+    /** 便于前端按料号回填：LinkedHashMap 保序 */
+    public Map<String, MaterialAutofillDTO> autofillMapByPartNos(List<String> partNoList) {
+        List<MaterialAutofillDTO> list = autofillByPartNos(partNoList);
+        Map<String, MaterialAutofillDTO> map = new LinkedHashMap<>(list.size());
+        for (MaterialAutofillDTO dto : list) {
+            map.put(dto.getPartNo(), dto);
+        }
+        return map;
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value.trim();
     }
 
     public ResponseEntity<byte[]> buildTemplateDownload() throws Exception {
@@ -204,9 +263,5 @@ public class MtrPartQueryService {
             }
         }
         return "";
-    }
-
-    private static String nullToEmpty(String value) {
-        return value == null ? "" : value;
     }
 }

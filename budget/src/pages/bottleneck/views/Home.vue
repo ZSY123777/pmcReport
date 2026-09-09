@@ -69,6 +69,7 @@
             {{ isProcessing && processingMode === 'value' ? '数值版处理中…' : '集成（数值版）' }}
           </el-button>
           <el-button
+            v-if="canShowSplitMonth"
             type="warning"
             size="large"
             :loading="isProcessing && (processingMode === 'split' || processingMode === 'split-preview')"
@@ -318,6 +319,7 @@
 <script>
 import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { getUsername, peekIsFileVaultAdmin } from '@fileVaultAuth'
 import {
   integrateBottleneckFormula,
   integrateBottleneckValue,
@@ -424,13 +426,14 @@ export default {
         syncTail = rest.slice(syncIdx)
       }
 
-      const splitRe = /^([^（→]+)(（原?\s*[^）]*列）)?(\s*→\s*|，将拆成\s*|，已拆成\s+)?(.*)$/
+      const splitRe = /^([^｜（→]+)(｜变更列\s*[A-Za-z]{1,3}~[A-Za-z]{1,3})?(（原?\s*[^）]*）)?(\s*→\s*|，将拆成\s*|，已拆成\s+)?(.*)$/
       const m = main.match(splitRe)
       if (m) {
         if (m[1]) tokens.push({ text: m[1], cls: 'hint-month' })
-        if (m[2]) tokens.push({ text: m[2], cls: 'hint-col' })
-        if (m[3]) tokens.push({ text: m[3], cls: 'hint-action' })
-        if (m[4]) tokens.push({ text: m[4], cls: 'hint-weeks' })
+        if (m[2]) tokens.push({ text: m[2], cls: 'hint-changed-cols' })
+        if (m[3]) tokens.push({ text: m[3], cls: 'hint-col' })
+        if (m[4]) tokens.push({ text: m[4], cls: 'hint-action' })
+        if (m[5]) tokens.push({ text: m[5], cls: 'hint-weeks' })
       } else {
         tokens.push({ text: main, cls: '' })
       }
@@ -438,13 +441,13 @@ export default {
       return tokens.length ? tokens : [{ text: raw, cls: '' }]
     }
 
-    /** 解析 hint 行 → { label, month, col, weeks[], sync } */
+    /** 解析 hint 行 → { label, month, col, newCols, weeks[], sync } */
     const parseSplitMonthHintLine = (line) => {
       const raw = String(line || '').trim()
       if (!raw) return null
       const colon = raw.indexOf('：')
       if (colon < 0) {
-        return { label: raw, month: '', col: '', weeks: [], sync: '', warn: /未找到/.test(raw) }
+        return { label: raw, month: '', col: '', newCols: '', weeks: [], sync: '', warn: /未找到/.test(raw) }
       }
       const label = raw.slice(0, colon).replace(/：$/, '').trim()
       let rest = raw.slice(colon + 1).trim()
@@ -455,22 +458,36 @@ export default {
         rest = rest.slice(0, syncIdx).trim()
       }
       if (/未找到/.test(rest)) {
-        return { label, month: rest, col: '', weeks: [], sync, warn: true }
+        return { label, month: rest, col: '', newCols: '', weeks: [], sync, warn: true }
       }
       const parts = rest.split(/\s*→\s*/)
       const left = (parts[0] || '').trim()
       const weeksPart = (parts[1] || '').trim()
-      const colMatch = left.match(/（原\s*([^）]+?)\s*列）/)
-        || left.match(/（([^）]+?)列）/)
-      const month = left.replace(/（原\s*[^）]+?\s*列）/, '').replace(/（[^）]+?列）/, '').trim()
-      const col = colMatch ? String(colMatch[1]).trim() : ''
+      // Dec-26｜变更列 AF~AI（原 AF） 或 旧格式 Dec-26（原 AF 列）
+      let month = left
+      let col = ''
+      let newCols = ''
+      const changedMatch = left.match(/^(.*?)｜变更列\s*([A-Z]{1,3}~[A-Z]{1,3})\s*（原\s*([A-Z]{1,3})\s*）\s*$/i)
+      if (changedMatch) {
+        month = changedMatch[1].trim()
+        newCols = changedMatch[2].toUpperCase()
+        col = changedMatch[3].toUpperCase()
+      } else {
+        const colMatch = left.match(/（原\s*([^）]+?)\s*列）/)
+          || left.match(/（([^）]+?)列）/)
+        month = left.replace(/｜变更列[^（]*（原[^）]+）/, '')
+          .replace(/（原\s*[^）]+?\s*列）/, '')
+          .replace(/（[^）]+?列）/, '')
+          .trim()
+        col = colMatch ? String(colMatch[1]).trim() : ''
+      }
       const weeks = weeksPart
         ? weeksPart.split(/[、,，]/).map((s) => s.trim()).filter(Boolean)
         : []
-      return { label, month, col, weeks, sync, warn: false }
+      return { label, month, col, newCols, weeks, sync, warn: false }
     }
 
-    /** 拆月成功弹窗：卡片化展示 */
+    /** 拆月成功弹窗：卡片化展示，重点标记变更列 */
     const buildSplitMonthSuccessMessage = (data, elapsedText) => {
       const hint = String((data && (data.hint || data.summary)) || '')
       const rows = hint
@@ -479,18 +496,20 @@ export default {
         .filter(Boolean)
 
       const cardNodes = rows.map((row) => {
-        const titleChildren = [h('div', { class: 'sm-success-card-title' }, row.label)]
+        const body = [h('div', { class: 'sm-success-card-title' }, row.label)]
         const metaChildren = []
         if (row.month) {
           metaChildren.push(h('span', { class: row.warn ? 'sm-success-month warn' : 'sm-success-month' }, row.month))
         }
-        if (row.col) {
-          metaChildren.push(h('span', { class: 'sm-success-col' }, `原 ${row.col} 列`))
+        if (row.newCols) {
+          metaChildren.push(h('span', { class: 'sm-success-changed-cols' }, `变更列 ${row.newCols}`))
         }
-        const body = [
-          ...titleChildren,
-          metaChildren.length ? h('div', { class: 'sm-success-card-meta' }, metaChildren) : null
-        ]
+        if (row.col) {
+          metaChildren.push(h('span', { class: 'sm-success-col' }, `原 ${row.col}`))
+        }
+        if (metaChildren.length) {
+          body.push(h('div', { class: 'sm-success-card-meta' }, metaChildren))
+        }
         if (row.weeks.length) {
           body.push(h(
             'div',
@@ -501,13 +520,13 @@ export default {
         if (row.sync) {
           body.push(h('div', { class: 'sm-success-sync' }, row.sync))
         }
-        return h('div', { class: 'sm-success-card' }, body.filter(Boolean))
+        return h('div', { class: 'sm-success-card' }, body)
       })
 
       return h('div', { class: 'sm-success-body' }, [
         h('p', { class: 'sm-success-lead' }, '拆月成周已完成'),
         h('p', { class: 'sm-success-note' },
-          '月列已展开为四周表头；数值按月/4，公式按周列递推（含投产/到料源列对应）。'),
+          '变更列已在 Excel 中以琥珀表头标出；数值按月/4，公式按周列递推。'),
         cardNodes.length
           ? h('div', { class: 'sm-success-cards' }, cardNodes)
           : h('div', { class: 'sm-success-empty' }, '无明细'),
@@ -549,6 +568,17 @@ export default {
       return '拆月成周'
     })
 
+    /** 页面可不登录进入；静默判断是否 admin 再显示拆月按钮 */
+    const canShowSplitMonth = ref(false)
+
+    const refreshSplitMonthVisibility = async () => {
+      try {
+        canShowSplitMonth.value = await peekIsFileVaultAdmin()
+      } catch {
+        canShowSplitMonth.value = String(getUsername() || '').trim().toLowerCase() === 'admin'
+      }
+    }
+
     const outputSheets = computed(() => {
       const sheets = lastResult.value && lastResult.value.output_sheets
       return Array.isArray(sheets) ? sheets : []
@@ -580,7 +610,21 @@ export default {
       const col = row[`${key}_col`]
       const weeks = Array.isArray(row[`${key}_week_headers`]) ? row[`${key}_week_headers`] : []
       if (!month) return '未找到'
-      const loc = col ? `${month}（原 ${col} 列）` : month
+      let loc = month
+      if (col) {
+        const s = String(col).toUpperCase()
+        let n = 0
+        for (let i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64)
+        n = Math.max(1, n + 3)
+        let end = ''
+        let x = n
+        while (x > 0) {
+          const r = (x - 1) % 26
+          end = String.fromCharCode(65 + r) + end
+          x = Math.floor((x - 1) / 26)
+        }
+        loc = `${month}｜变更列 ${s}~${end}（原 ${s}）`
+      }
       return weeks.length ? `${loc} → ${weeks.join('、')}` : loc
     }
 
@@ -882,6 +926,7 @@ export default {
 
     onMounted(() => {
       refreshHistory()
+      refreshSplitMonthVisibility()
     })
 
     onBeforeUnmount(() => {
@@ -1127,6 +1172,10 @@ export default {
     }
 
     const handleSplitMonth = async () => {
+      if (!canShowSplitMonth.value) {
+        ElMessage.warning('仅 admin 可使用拆月成周')
+        return
+      }
       if (!selectedFile.value) {
         ElMessage.warning('请先选择 Excel 文件')
         return
@@ -1311,6 +1360,7 @@ export default {
       integrateSelectedModels,
       splitMonthHintLines,
       tokenizeSplitMonthHintLine,
+      canShowSplitMonth,
       handleFileChange,
       handleFileExceed,
       handleFileRemove,
@@ -1610,11 +1660,25 @@ export default {
   align-items: center;
   padding: 1px 8px;
   border-radius: 999px;
-  background: #eef2ff;
-  color: #3b5bdb;
+  background: #f0f2f5;
+  color: #606266;
   font-size: 12px;
   font-weight: 600;
   line-height: 1.6;
+}
+
+.sm-success-changed-cols {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #ffc107;
+  color: #3d2900;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.55;
+  box-shadow: 0 0 0 1px rgba(61, 41, 0, 0.12);
 }
 
 .sm-success-weeks {
@@ -1805,10 +1869,19 @@ export default {
 
 .split-month-hint-line .hint-col {
   font-weight: 700;
-  color: #1d4ed8;
-  background: #dbeafe;
+  color: #606266;
+  background: #f0f2f5;
   padding: 1px 6px;
   border-radius: 4px;
+}
+
+.split-month-hint-line .hint-changed-cols {
+  font-weight: 700;
+  color: #3d2900;
+  background: #ffc107;
+  padding: 2px 8px;
+  border-radius: 999px;
+  margin: 0 2px;
 }
 
 .split-month-hint-line .hint-action {
