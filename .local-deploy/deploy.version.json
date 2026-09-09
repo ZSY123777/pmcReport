@@ -1,7 +1,7 @@
 {
-    "version":  "909002",
-    "builtAt":  "2026-09-09T11:30:57+08:00",
-    "gitCommit":  "a456cdb",
+    "version":  "909005",
+    "builtAt":  "2026-09-09T16:15:22+08:00",
+    "gitCommit":  "9e859e5",
     "gitBranch":  "master",
     "builtBy":  "jinrong.lai",
     "components":  {
@@ -13,7 +13,7 @@
                                         "note":  "npm run dev (8091), not dist zip"
                                     },
                        "backend":  {
-                                       "sha256":  "d42ad5b0b8d8707f2f97a2ea73df8bd81deaa9190a36a3ea3fe36c791894b92d",
+                                       "sha256":  "2da297933df24759ac5d34d56b9295f2ba4474393767a886404191a79a2b5967",
                                        "file":  "poi-service.jar"
                                    }
                    }

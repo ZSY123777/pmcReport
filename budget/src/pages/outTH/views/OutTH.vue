@@ -870,7 +870,7 @@
           size="small"
           :loading="fillAutofillLoading"
           :disabled="fillDialogSaving || fillAutofillLoading"
-          title="按料号从物料库获取；项目/项目号/描述仅空字段才填写，已有内容不覆盖"
+          title="按料号取描述/项目；若已填项目号则按项目号取项目名；仅空字段填写"
           @click="autofillFillRowsByModel">
           自动获取
         </el-button>
@@ -956,6 +956,7 @@
                   @mouseenter="onFillCellMouseEnter(getFillActualRowIndex(rowIndex), colIndex)"
                   @mouseup.left="onFillCellMouseUp($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
                   @click="onFillCellClick($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
+                  @dblclick="onFillCellDblClick($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
                   @keydown="handleFillCellKeyDown($event, getFillActualRowIndex(rowIndex), colIndex)"
                   @paste="handleFillPaste">
                   <div v-if="isFillUrgencyColumn(col.prop)" class="urgency-cell" @click.stop>
@@ -1059,6 +1060,7 @@
                     @keydown.arrow-down.prevent="moveToFillCell(getFillActualRowIndex(rowIndex) + 1, colIndex)"
                     @keydown.arrow-left.prevent="moveToFillCell(getFillActualRowIndex(rowIndex), colIndex - 1)"
                     @keydown.arrow-right.prevent="moveToFillCell(getFillActualRowIndex(rowIndex), colIndex + 1)"
+                    @dblclick.prevent="onFillInputDblClick"
                     @paste="handleFillPaste" />
                 </td>
               </tr>
@@ -1071,7 +1073,7 @@
           <span v-else-if="fillDialogMode === 'formEdit'">提示：按新增物料规则编辑明细；待办可增删行；仓位可模糊匹配或下拉选择；报关由料号清单自动关联。Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴。</span>
           <span v-else-if="fillIsSingleRowEdit">提示：编辑无表单物料；有表单号请用「编辑物料」；状态只能在表单上改。</span>
           <span v-else-if="fillIsSingleRowCreate">
-            提示：支持 Excel 多行粘贴；Shift+拖选；带 * 为必填；报关由料号清单自动关联；表头可拖拽调列宽；Ctrl+Z 撤销；可点「自动获取」按料号带出项目/项目号/描述（仅空字段填写，已有内容不覆盖）。多行保存后合并为同一张新表单。
+            提示：支持 Excel 多行粘贴；Shift+拖选；带 * 为必填；报关由料号清单自动关联；表头可拖拽调列宽；Ctrl+Z 撤销；可点「自动获取」：料号+项目号→描述+项目；仅料号→项目/项目号/描述（仅空字段填写）。多行保存后合并为同一张新表单。
           </span>
           <span v-else>提示：带 * 为必填；Shift+拖选多格；Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴；报关资料不可手改。</span>
         </div>
@@ -1110,8 +1112,8 @@
         :style="fillModelGuideStyle"
         @click="clearFillModelFlash">
         <div class="fill-model-guide-bubble">
-          <div class="fill-model-guide-title">请先填写「料号」</div>
-          <div class="fill-model-guide-desc">自动获取需根据料号查询项目 / 项目号 / 描述</div>
+          <div class="fill-model-guide-title">请先填写「料号」或「项目号」</div>
+          <div class="fill-model-guide-desc">有料号+项目号：按料号取描述、按项目号取项目；仅料号：取项目/项目号/描述</div>
         </div>
         <div class="fill-model-guide-arrow" aria-hidden="true" />
       </div>
@@ -1996,12 +1998,12 @@ const UNIFIED_COLUMNS = [
   { prop: 'arriveThailandDate', label: '到泰国厂区日期', width: 140, tip: '可键入、日历选择或粘贴；格式 YYYY/MM/DD' },
   { prop: 'waybillNo', label: '运单号', width: 140, tip: '扩展录入重点字段；改为已外发前必填' },
   { prop: 'customsInfo', label: '报关资料', width: 100, tip: '行级：有 / 无（由「报关资料」料号清单自动关联）', readonly: true },
-  { prop: 'project', label: '项目（可自动获取）', width: 148, required: true, tip: '可手填；也可填料号后点「自动获取」。已有内容不会覆盖，仅空字段才填写' },
-  { prop: 'projectNo', label: '项目号（可自动获取）', width: 148, required: true, tip: '可手填；也可填料号后点「自动获取」。已有内容不会覆盖，仅空字段才填写' },
+  { prop: 'project', label: '项目（可自动获取）', width: 148, required: true, tip: '可手填；也可点「自动获取」。有项目号时按项目号取项目名；仅料号时按料号取。已有内容不覆盖' },
+  { prop: 'projectNo', label: '项目号（可自动获取）', width: 148, required: true, tip: '可手填；仅填料号时自动获取会带出项目号。已有内容不覆盖' },
   { prop: 'poSample', label: 'PO&样品', width: 140, required: true, tip: PO_SAMPLE_TIP },
   { prop: 'model', label: '料号', width: 132, required: true },
   { prop: 'version', label: '版本', width: 90 },
-  { prop: 'description', label: '描述（可自动获取）', width: 180, tip: '可手填；也可填料号后点「自动获取」。已有内容不会覆盖，仅空字段才填写' },
+  { prop: 'description', label: '描述（可自动获取）', width: 180, tip: '可手填；有料号时点「自动获取」按料号取描述。已有内容不覆盖' },
   { prop: 'boxCount', label: '箱数', width: 80 },
   { prop: 'quantityPc', label: '数量（PC）', width: 80 },
   { prop: 'receiver', label: '接收人', width: 100 },
@@ -5347,23 +5349,11 @@ async function queryData() {
     refreshCustomsModelKeySet()
     refreshWarehouseLocationOptions()
   } catch (error) {
-    if (error?.response?.status === 401 || (error?.message && error.message.includes('登录'))) {
-      // embed：请求父页重同步，避免清掉与管理中心共享的登录态后反复弹窗
-      const embed = embedRequested.value && inParentFrame
-      if (embed) {
-        try {
-          window.parent.postMessage({ type: FV_REQUEST_PARENT_AUTH_MSG }, window.location.origin)
-        } catch {
-          /* ignore */
-        }
-      } else {
-        clearAuth()
-        authenticated.value = false
-        authUsername.value = ''
-        authIsManager.value = false
-      }
-    }
-    ElMessage.error(formatApiError(error, '查询失败'))
+    const authFail =
+      error?.response?.status === 401 ||
+      (error?.message && /登录|请先登录/.test(String(error.message)))
+    // 鉴权清理由 poi 拦截器 + Shell（embed 会通知父页）；勿再向父页要失效 token
+    ElMessage.error(authFail ? (error.message || '登录已失效，请重新登录') : formatApiError(error, '查询失败'))
   } finally {
     loading.value = false
     nextTick(() => {
@@ -8304,95 +8294,123 @@ function addFillRow() {
   fillRows.value.push(createEmptyFillRow())
 }
 
-/** 按料号批量回填项目 / 项目号 / 描述（MTR 查询库，与「查询料号」同源） */
+/** 按料号 / 项目号批量回填（MTR 查询库）
+ * 1) 料号+项目号：描述←料号，项目←项目号
+ * 2) 仅料号：项目 / 项目号 / 描述 全取
+ * 3) 都没有：提示
+ * 仅空字段填写，已有内容不覆盖
+ */
 async function autofillFillRowsByModel() {
   if (fillAutofillLoading.value || fillDialogSaving.value) return
   stopFillEdit()
   clearFillModelFlash()
   const rows = fillRows.value || []
   const partNos = []
-  const seen = new Set()
-  const missingModelRows = []
-  const nonEmptyMissingModelRows = []
+  const projectNos = []
+  const seenPart = new Set()
+  const seenProj = new Set()
+  const missingBothRows = []
+  const nonEmptyMissingBothRows = []
+
   rows.forEach((row, idx) => {
     const partNo = String(row.model || '').trim()
-    if (!partNo) {
-      missingModelRows.push(idx)
-      if (!isFillRowEmpty(row)) nonEmptyMissingModelRows.push(idx)
+    const projectNo = String(row.projectNo || '').trim()
+    if (!partNo && !projectNo) {
+      missingBothRows.push(idx)
+      if (!isFillRowEmpty(row)) nonEmptyMissingBothRows.push(idx)
       return
     }
-    if (seen.has(partNo)) return
-    seen.add(partNo)
-    partNos.push(partNo)
+    if (partNo && !seenPart.has(partNo)) {
+      seenPart.add(partNo)
+      partNos.push(partNo)
+    }
+    if (projectNo && !seenProj.has(projectNo)) {
+      seenProj.add(projectNo)
+      projectNos.push(projectNo)
+    }
   })
-  if (!partNos.length) {
-    ElMessage.error('请先填写料号')
-    // 优先闪有内容但缺料号的行；否则闪所有空料号格（含空白首行）
+
+  if (!partNos.length && !projectNos.length) {
+    ElMessage.error('请先填写料号或项目号')
     flashFillModelCells(
-      nonEmptyMissingModelRows.length ? nonEmptyMissingModelRows : missingModelRows
+      nonEmptyMissingBothRows.length ? nonEmptyMissingBothRows : missingBothRows
     )
     return
   }
+
   fillAutofillLoading.value = true
   try {
-    const res = await autofillOutThMaterialByPartNos(partNos)
+    const res = await autofillOutThMaterialByPartNos(partNos, projectNos)
     const byPartNo = res?.data?.byPartNo || res?.byPartNo || {}
+    const byProjectNo = res?.data?.byProjectNo || res?.byProjectNo || {}
     saveFillHistory()
     let filled = 0
     let skippedKept = 0
     let missed = 0
+
+    const fillIfEmpty = (row, prop, value) => {
+      const next = String(value || '').trim()
+      if (!next) return 'none'
+      if (String(row[prop] || '').trim()) return 'kept'
+      row[prop] = next
+      return 'filled'
+    }
+
     rows.forEach(row => {
       if (isFillRowEmpty(row)) return
       const partNo = String(row.model || '').trim()
-      if (!partNo) return
-      const hit = byPartNo[partNo]
-      if (!hit || !hit.found) {
-        missed++
-        return
-      }
+      const projectNo = String(row.projectNo || '').trim()
+      if (!partNo && !projectNo) return
+
       let changed = false
       let kept = false
-      const project = String(hit.project || '').trim()
-      const projectNo = String(hit.projectNo || '').trim()
-      const description = String(hit.description || '').trim()
-      // 仅空字段才填写，已有内容不覆盖
-      if (!String(row.project || '').trim()) {
-        if (project) {
-          row.project = project
-          changed = true
-        }
-      } else if (project) {
-        kept = true
+      let anyHit = false
+
+      if (partNo && projectNo) {
+        // 料号+项目号：描述←料号，项目←项目号（不改项目号、不按料号覆写项目）
+        const partHit = byPartNo[partNo]
+        const projHit = byProjectNo[projectNo]
+        if (partHit?.found) anyHit = true
+        if (projHit?.found) anyHit = true
+        const rDesc = fillIfEmpty(row, 'description', partHit?.description)
+        const rProj = fillIfEmpty(row, 'project', projHit?.project)
+        if (rDesc === 'filled' || rProj === 'filled') changed = true
+        if (rDesc === 'kept' || rProj === 'kept') kept = true
+      } else if (partNo) {
+        // 仅料号：取三个
+        const hit = byPartNo[partNo]
+        if (hit?.found) anyHit = true
+        const r1 = fillIfEmpty(row, 'project', hit?.project)
+        const r2 = fillIfEmpty(row, 'projectNo', hit?.projectNo)
+        const r3 = fillIfEmpty(row, 'description', hit?.description)
+        if (r1 === 'filled' || r2 === 'filled' || r3 === 'filled') changed = true
+        if (r1 === 'kept' || r2 === 'kept' || r3 === 'kept') kept = true
+      } else {
+        // 仅项目号：取项目名
+        const projHit = byProjectNo[projectNo]
+        if (projHit?.found) anyHit = true
+        const rProj = fillIfEmpty(row, 'project', projHit?.project)
+        if (rProj === 'filled') changed = true
+        if (rProj === 'kept') kept = true
       }
-      if (!String(row.projectNo || '').trim()) {
-        if (projectNo) {
-          row.projectNo = projectNo
-          changed = true
-        }
-      } else if (projectNo) {
-        kept = true
-      }
-      if (!String(row.description || '').trim()) {
-        if (description) {
-          row.description = description
-          changed = true
-        }
-      } else if (description) {
-        kept = true
-      }
+
       if (changed) filled++
       else if (kept) skippedKept++
+      else if (!anyHit) missed++
       else missed++
     })
-    const foundCount = Number(res?.data?.foundCount ?? res?.foundCount ?? filled)
+
+    const foundCount = Number(res?.data?.foundCount ?? res?.foundCount ?? 0)
+    const projectFoundCount = Number(res?.data?.projectFoundCount ?? res?.projectFoundCount ?? 0)
     if (filled > 0) {
-      const keepHint = skippedKept > 0 ? `；另有 ${skippedKept} 行已有内容未覆盖` : ''
-      ElMessage.success(`已自动填写 ${filled} 行空字段（库中命中 ${foundCount} 个料号）${keepHint}`)
-      if (nonEmptyMissingModelRows.length) {
-        flashFillModelCells(nonEmptyMissingModelRows)
+      ElMessage.success(
+        `已自动填写 ${filled} 行空字段（料号命中 ${foundCount}，项目号命中 ${projectFoundCount}）`
+      )
+      if (nonEmptyMissingBothRows.length) {
+        flashFillModelCells(nonEmptyMissingBothRows)
       }
     } else if (skippedKept > 0) {
-      ElMessage.info(`项目 / 项目号 / 描述已有内容，未覆盖（${skippedKept} 行）。仅空字段才会自动填写`)
+      // 已有内容未覆盖：不弹提示，避免连点刷屏
     } else {
       ElMessage.warning(missed ? `未匹配到物料库信息（${missed} 行）` : '未获取到可回填内容')
     }
@@ -8478,6 +8496,10 @@ function onFillCellMouseDown(event, rowIndex, colIndex, prop) {
   if (event.target?.closest?.('.cell-date-edit') || event.target?.closest?.('.out-th-fill-date-popper')) {
     return
   }
+  // 已在输入框内点击/双击：勿 stopFillEdit，否则双击全选会被打断
+  if (event.target?.closest?.('input.cell-input')) {
+    return
+  }
   if (isFillReadonlyKeyProp(prop)) {
     fillSelectingDrag.value = false
     stopFillEdit()
@@ -8506,7 +8528,7 @@ function onFillCellMouseUp(event, rowIndex, colIndex, prop) {
   if (isFillReadonlyKeyProp(prop)) return
   const { r0, r1, c0, c1 } = getFillSelectionRect()
   if (r0 === r1 && c0 === c1) {
-    startFillEdit(rowIndex, colIndex, prop, true)
+    startFillEdit(rowIndex, colIndex, prop, true, { selectAll: false })
   }
 }
 
@@ -8515,11 +8537,30 @@ function onFillCellClick(event, rowIndex, colIndex, prop) {
   if (event.shiftKey || fillSelectingDrag.value) return
 }
 
+/** 双击单元格 / 已在编辑的输入框：全选，便于整格覆盖 */
+function onFillCellDblClick(event, rowIndex, colIndex, prop) {
+  if (event.shiftKey) return
+  if (isFillReadonlyKeyProp(prop) || isFillUrgencyColumn(prop) || isFillWarehouseColumn(prop)
+    || isFillStatusColumn(prop) || isFillCustomsColumn(prop) || isFillDateColumn(prop)) {
+    return
+  }
+  event.preventDefault()
+  fillSelectingDrag.value = false
+  startFillEdit(rowIndex, colIndex, prop, true, { selectAll: true })
+}
+
+function onFillInputDblClick(event) {
+  const el = event?.target
+  if (!el) return
+  event.preventDefault()
+  if (typeof el.select === 'function') el.select()
+}
+
 function endFillSelectingDrag() {
   fillSelectingDrag.value = false
 }
 
-function startFillEdit(rowIndex, colIndex, prop, saveHistory = true) {
+function startFillEdit(rowIndex, colIndex, prop, saveHistory = true, { selectAll = false } = {}) {
   if (isFillReadonlyKeyProp(prop)) {
     setFillSelection(rowIndex, colIndex)
     fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
@@ -8562,18 +8603,18 @@ function startFillEdit(rowIndex, colIndex, prop, saveHistory = true) {
   fillEditStartValue = row && prop != null ? String(row[prop] ?? '') : null
   setFillSelection(rowIndex, colIndex)
   nextTick(() => {
-    focusFillCellInput()
+    focusFillCellInput({ selectAll })
   })
 }
 
-function focusFillCellInput() {
+function focusFillCellInput({ selectAll = false } = {}) {
   const wrap = fillTableWrapper.value
   if (wrap) {
     const editingTd = wrap.querySelector?.('td.editing')
     const dateInput = editingTd?.querySelector?.('.cell-date-picker input')
     if (dateInput && typeof dateInput.focus === 'function') {
       dateInput.focus()
-      if (typeof dateInput.select === 'function') dateInput.select()
+      if (selectAll && typeof dateInput.select === 'function') dateInput.select()
       return
     }
   }
@@ -8585,7 +8626,8 @@ function focusFillCellInput() {
   const native = input.tagName === 'INPUT' ? input : input?.$el?.querySelector?.('input')
   const target = native || input
   if (typeof target.focus === 'function') target.focus()
-  if (typeof target.select === 'function') target.select()
+  // 鼠标点入不全选，便于改局部；键盘导航进入仍全选（可直接覆盖或 Ctrl+A）
+  if (selectAll && typeof target.select === 'function') target.select()
 }
 
 function stopFillEdit() {
@@ -8621,7 +8663,7 @@ function moveToFillCell(rowIndex, colIndex, { extend = false } = {}) {
     fillPageNum.value = targetPage
   }
   if (extend) return
-  nextTick(() => startFillEdit(rowIndex, colIndex, fillColumns.value[colIndex]?.prop, false))
+  nextTick(() => startFillEdit(rowIndex, colIndex, fillColumns.value[colIndex]?.prop, false, { selectAll: true }))
 }
 
 function moveToFillNextCell(rowIndex, colIndex, isEnter) {
@@ -8652,7 +8694,7 @@ function handleFillCellKeyDown(event, rowIndex, colIndex) {
   } else if (event.key === 'Enter') moveToFillNextCell(rowIndex, colIndex, true)
   else if (event.key === 'Tab') moveToFillNextCell(rowIndex, colIndex, false)
   else if (fillEditingCell.value.rowIndex !== rowIndex || fillEditingCell.value.colIndex !== colIndex) {
-    startFillEdit(rowIndex, colIndex, fillColumns.value[colIndex]?.prop)
+    startFillEdit(rowIndex, colIndex, fillColumns.value[colIndex]?.prop, true, { selectAll: true })
   }
 }
 

@@ -355,11 +355,36 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
   public Map<String, Object> currentUser(String token) {
     FileVaultToken row = requireToken(token);
     Map<String, Object> out = new LinkedHashMap<>();
-    out.put("username", row.getUsername());
+
+    if (row.getUserId() != null) {
+      FileVaultUser user = userMapper.selectById(row.getUserId());
+      if (user != null) {
+        out.putAll(toUserView(user));
+      }
+    }
+
+    if (!out.containsKey("username")) {
+      out.put("username", row.getUsername());
+      out.put("isManager", isManager(row.getUsername()));
+      out.put("enabled", true);
+      out.put("remark", isBootstrapAdmin(row.getUsername()) ? "配置型超级管理员" : null);
+      out.put("loginCount", row.getUseCount());
+      out.put("lastLoginAt", row.getLoginAt() != null ? row.getLoginAt().toString() : null);
+      out.put("createdAt", null);
+    } else if (!out.containsKey("isManager")) {
+      out.put("isManager", isManager(row.getUsername()));
+    }
+
     out.put("loginAt", row.getLoginAt() != null ? row.getLoginAt().toString() : null);
     out.put("lastUsedAt", row.getLastUsedAt() != null ? row.getLastUsedAt().toString() : null);
     out.put("useCount", row.getUseCount());
-    out.put("isManager", isManager(row.getUsername()));
+    // 兼容前端：无库内 lastLoginAt 时回退 token 登录时间
+    if (out.get("lastLoginAt") == null && row.getLoginAt() != null) {
+      out.put("lastLoginAt", row.getLoginAt().toString());
+    }
+    if (out.get("loginCount") == null && row.getUseCount() != null) {
+      out.put("loginCount", row.getUseCount());
+    }
     return out;
   }
 
@@ -529,6 +554,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
   @Override
   public List<String> listPublicUsernames() {
+    // 登录/注册弹窗选人：所有启用账号均可点选（不因超管身份隐藏）
     List<FileVaultUser> users = userMapper.selectList(
         new LambdaQueryWrapper<FileVaultUser>()
             .eq(FileVaultUser::getEnabled, true)
@@ -536,9 +562,6 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     List<String> out = new ArrayList<>();
     for (FileVaultUser u : users) {
       if (u == null || !StringUtils.hasText(u.getUsername())) {
-        continue;
-      }
-      if (isHiddenFromAclPicker(u.getUsername())) {
         continue;
       }
       out.add(u.getUsername().trim());

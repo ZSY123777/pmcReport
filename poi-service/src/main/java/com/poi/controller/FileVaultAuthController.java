@@ -63,10 +63,11 @@ public class FileVaultAuthController {
     }
 
     @GetMapping("/me")
-    public Result<Map<String, Object>> me(HttpServletRequest request) {
+    public Result<Map<String, Object>> me(HttpServletRequest request, HttpServletResponse response) {
         try {
             return Result.success("查询成功", fileVaultAuthService.currentUser(resolveTokenPreferringValid(request)));
         } catch (Exception e) {
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             return Result.error(401, ApiMessageUtils.toUserMessage(e));
         }
     }

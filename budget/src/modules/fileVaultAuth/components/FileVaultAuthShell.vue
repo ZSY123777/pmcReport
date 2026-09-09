@@ -135,8 +135,20 @@
             >
               {{ name }}
             </button>
-            <div v-if="!usernamesLoading && !filteredLoginUsernames.length" class="side-empty">
+            <div v-if="!usernamesLoading && usernamesError" class="side-empty">
+              <div>{{ usernamesError }}</div>
+              <button type="button" class="side-retry" @click="loadUsernames(true)">重新加载</button>
+            </div>
+            <div v-else-if="!usernamesLoading && !filteredLoginUsernames.length" class="side-empty">
               {{ loginUserFilter.trim() ? '无匹配用户' : '暂无已注册用户' }}
+              <button
+                v-if="!loginUserFilter.trim()"
+                type="button"
+                class="side-retry"
+                @click="loadUsernames(true)"
+              >
+                重新加载
+              </button>
             </div>
           </div>
           <div class="side-hint">点击姓名填入左侧；密码需自行输入（默认多为 123456）</div>
@@ -151,7 +163,7 @@
       destroy-on-close
       append-to-body
       class="fv-register-dialog"
-      @open="loadUsernames"
+      @open="() => loadUsernames(true)"
       @closed="resetRegisterForm"
       @keyup.enter="(e) => confirmOnEnter(e, submitRegister, regLoading)"
     >
@@ -225,7 +237,7 @@ import {
   getUsername,
   isLoggedIn,
   isManager as readIsManager,
-  saveAuth
+  FV_AUTH_EXPIRED_EVENT
 } from '../session'
 import {
   changePassword,
@@ -242,7 +254,8 @@ import {
   FV_REQUEST_PARENT_AUTH_MSG,
   OUT_TH_PARENT_SHELL_MSG,
   applyParentAuthPayload,
-  isEmbedInParentFrame
+  isEmbedInParentFrame,
+  notifyParentAuthExpired
 } from '../embed'
 
 const props = defineProps({
@@ -345,22 +358,17 @@ async function applyParentAuthMessage(auth) {
     acceptRestoredUser(data, auth.username)
     sessionRestoring.value = false
     return true
-  } catch {
+  } catch (e) {
     if (seq !== restoreSeq) return false
-    // Cookie 未带上时，仍可用父页下发的 token 头维持登录
-    const name = String(auth.username || getUsername() || '').trim()
-    if (name && (auth.token || isLoggedIn())) {
-      saveAuth({
-        username: name,
-        isManager: !!auth.isManager,
-        token: auth.token || undefined
-      })
-      acceptRestoredUser({ username: name, isManager: !!auth.isManager }, name)
-      sessionRestoring.value = false
-      return true
-    }
+    // 父页下发的 token/Cookie 无效：绝不假装已登录（否则会「顶栏 admin + 请先登录文件库」死循环）
+    clearAuth()
+    clearModels()
     sessionRestoring.value = false
     settleParentAuthWaiters(false)
+    const status = e?.response?.status
+    if (status === 401 || /请先登录|登录已失|登录已过/.test(String(e?.message || e?.serverMessage || ''))) {
+      notifyParentAuthExpired()
+    }
     return false
   }
 }
@@ -400,7 +408,9 @@ const regUserFilter = ref('')
 
 const registeredUsernames = ref([])
 const usernamesLoading = ref(false)
+const usernamesError = ref('')
 let usernamesLoaded = false
+let usernamesLoadSeq = 0
 
 const profileVisible = ref(false)
 const profileOldPwd = ref('')
@@ -429,17 +439,27 @@ const filteredRegUsernames = computed(() =>
 
 async function loadUsernames(force = false) {
   if (usernamesLoaded && !force) return
+  const seq = ++usernamesLoadSeq
   usernamesLoading.value = true
+  usernamesError.value = ''
   try {
     const list = await fetchPublicUsernames()
+    if (seq !== usernamesLoadSeq) return
     registeredUsernames.value = Array.isArray(list)
       ? list.map((x) => String(x || '').trim()).filter(Boolean)
       : []
     usernamesLoaded = true
   } catch (e) {
-    registeredUsernames.value = []
+    if (seq !== usernamesLoadSeq) return
+    usernamesError.value = formatApiError(e, '加载用户列表失败（此接口无需登录）')
+    // 失败时保留已有名单，避免并发请求失败把列表清空
+    if (!registeredUsernames.value.length) {
+      usernamesLoaded = false
+    }
   } finally {
-    usernamesLoading.value = false
+    if (seq === usernamesLoadSeq) {
+      usernamesLoading.value = false
+    }
   }
 }
 
@@ -646,33 +666,39 @@ async function tryRestoreSession() {
   const seq = ++restoreSeq
   sessionRestoring.value = true
   try {
+    // embed：先等父页下发并完成 /me 校验
+    if (embedInParent) {
+      const handed = await waitForParentAuth(2000)
+      if (seq !== restoreSeq) return false
+      if (handed && authenticated.value) return true
+    }
+
     const data = await fetchCurrentUser()
     if (seq !== restoreSeq) return false
     acceptRestoredUser(data)
     return true
   } catch (e) {
     if (seq !== restoreSeq) return false
-    // 已通过登录弹窗成功登录时，不要被迟到的 /me 失败清掉
-    if (authenticated.value && isLoggedIn()) {
-      return true
-    }
-    // embed：先向父页要登录态，避免顶栏已登录、iframe 再弹一次
-    if (embedInParent) {
-      const handed = await waitForParentAuth(1600)
-      if (handed || authenticated.value) {
-        return true
-      }
-      if (seq !== restoreSeq) return false
-    }
-    if (e?.response?.status === 401) {
+    const status = e?.response?.status
+    const code = Number(e?.code ?? e?.response?.data?.code)
+    const msg = String(e?.message || e?.serverMessage || '')
+    const authFail =
+      status === 401 ||
+      code === 401 ||
+      /请先登录|登录已失|登录已过|未登录/.test(msg)
+    // 仅明确鉴权失败时清 token；网络异常保留本地会话，便于后端恢复后刷新
+    if (authFail) {
       clearAuth()
+      if (embedInParent) notifyParentAuthExpired()
     }
-    authenticated.value = false
     clearModels()
     return false
   } finally {
     if (seq === restoreSeq) {
       sessionRestoring.value = false
+      if (!authenticated.value) {
+        loadUsernames(true)
+      }
     }
   }
 }
@@ -683,17 +709,31 @@ watch(authenticated, (ok) => {
   }
 })
 
+// 登录遮罩真正展示时再拉一次（避免恢复会话期间的失败把列表卡在空状态）
+watch(sessionRestoring, (restoring) => {
+  if (!restoring && !authenticated.value) {
+    loadUsernames(true)
+  }
+})
+
+function onAuthExpiredFromApi() {
+  clearModels()
+  sessionRestoring.value = false
+  settleParentAuthWaiters(false)
+  loadUsernames(true)
+  if (embedInParent) notifyParentAuthExpired()
+}
+
 onMounted(() => {
   if (embedInParent) {
     parentAuthListening = true
     window.addEventListener('message', onParentAuthMessage)
     requestParentAuth()
   }
-  if (isLoggedIn()) {
-    authenticated.value = true
-  } else {
-    loadUsernames()
+  if (typeof window !== 'undefined') {
+    window.addEventListener(FV_AUTH_EXPIRED_EVENT, onAuthExpiredFromApi)
   }
+  // 有本地会话时先转圈校验 /me，成功则进页；失败再弹登录并拉用户列表
   tryRestoreSession()
 })
 
@@ -701,6 +741,9 @@ onUnmounted(() => {
   if (parentAuthListening && typeof window !== 'undefined') {
     window.removeEventListener('message', onParentAuthMessage)
     parentAuthListening = false
+  }
+  if (typeof window !== 'undefined') {
+    window.removeEventListener(FV_AUTH_EXPIRED_EVENT, onAuthExpiredFromApi)
   }
   settleParentAuthWaiters(false)
 })
@@ -946,6 +989,25 @@ defineExpose({ tryRestoreSession, handleLogout })
   text-align: center;
   font-size: 12px;
   color: #94a3b8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.side-retry {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #334155;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.side-retry:hover {
+  border-color: #94a3b8;
+  color: #0f172a;
 }
 
 .side-hint {

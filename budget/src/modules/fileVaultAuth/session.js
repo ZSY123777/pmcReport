@@ -122,6 +122,20 @@ export function clearAuth() {
   }
 }
 
+/** 接口 401 时：清本地态并通知 Shell 弹出登录（避免顶栏仍显示用户名） */
+export const FV_AUTH_EXPIRED_EVENT = 'budget-fv-auth-expired'
+
+export function notifyAuthExpired() {
+  clearAuth()
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(FV_AUTH_EXPIRED_EVENT))
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 export function isLoggedIn() {
   if (!ensureNotExpired()) return false
   try {

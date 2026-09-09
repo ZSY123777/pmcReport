@@ -123,10 +123,19 @@ export async function changePassword(oldPassword, newPassword) {
 }
 
 export async function fetchPublicUsernames() {
-  return callAuthApi(
-    authAxios.get(`${POI_BASE_URL}/file-vault/auth/usernames`),
-    '加载用户名列表失败'
-  )
+  // 公开接口：不走鉴权 axios，无需登录
+  try {
+    const res = await axios.get(`${POI_BASE_URL}/file-vault/auth/usernames`, {
+      withCredentials: true
+    })
+    const raw = unwrap(res.data, '加载用户名列表失败')
+    if (Array.isArray(raw)) return raw
+    if (Array.isArray(raw?.usernames)) return raw.usernames
+    if (Array.isArray(raw?.list)) return raw.list
+    return []
+  } catch (e) {
+    throw normalizeTransportError(e, '加载用户名列表失败')
+  }
 }
 
 export async function fetchAdminUsers() {

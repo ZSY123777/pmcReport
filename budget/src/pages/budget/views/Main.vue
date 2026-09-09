@@ -182,8 +182,10 @@ import {
   isManager as readIsManager,
   getToken,
   getUsername,
+  notifyAuthExpired,
   FV_PARENT_AUTH_MSG,
   FV_REQUEST_PARENT_AUTH_MSG,
+  FV_CHILD_AUTH_EXPIRED_MSG,
   OUT_TH_PARENT_SHELL_MSG,
   buildParentAuthPayload
 } from '@fileVaultAuth'
@@ -517,7 +519,17 @@ export default {
       if (next) this.$nextTick(() => this.postEmbedAuth())
     },
     authenticated(next) {
-      if (next) this.$nextTick(() => this.postEmbedAuth())
+      if (!next) return
+      // Shell 偶发只翻了 authenticated、未及时写入 username
+      if (!String(this.authUsername || '').trim()) {
+        const name = String(getUsername() || '').trim()
+        if (name) this.authUsername = name
+        this.authIsManager = !!(this.authIsManager || readIsManager())
+      }
+      this.$nextTick(() => this.postEmbedAuth())
+      if (!this.profileLoading && !this.profile?.username) {
+        this.loadProfile()
+      }
     }
   },
   mounted() {
@@ -678,8 +690,9 @@ export default {
       document.body.style.userSelect = ''
     },
     async onAuthReady(payload) {
-      this.authUsername = payload?.username || this.authUsername
-      this.authIsManager = !!(payload?.isManager ?? readIsManager())
+      const name = String(payload?.username || this.authUsername || getUsername() || '').trim()
+      if (name) this.authUsername = name
+      this.authIsManager = !!(payload?.isManager ?? this.authIsManager ?? readIsManager())
       this.applyFileVaultBadge()
       this.sideMenuKey += 1
       await Promise.all([this.loadProfile(), this.loadVisiblePages()])
@@ -750,6 +763,10 @@ export default {
         this.postEmbedAuth()
         return
       }
+      if (ev.data?.type === FV_CHILD_AUTH_EXPIRED_MSG) {
+        this.onChildAuthExpired()
+        return
+      }
       if (ev.data?.type !== 'out-th-status-board-state') return
       if (!this.outThEmbedActive) return
       const stats = ev.data.stats
@@ -760,6 +777,14 @@ export default {
         }
       }
       this.outThStatusBoardActiveKey = ev.data.activeKey ?? ''
+    },
+    onChildAuthExpired() {
+      // iframe 内接口 401：父页同步退出，避免顶栏仍显示已登录
+      notifyAuthExpired()
+      this.authenticated = false
+      this.authUsername = ''
+      this.authIsManager = false
+      this.onLogout()
     },
     async loadVisiblePages() {
       try {
@@ -775,20 +800,33 @@ export default {
       this.profileLoading = true
       try {
         const data = await fetchCurrentUser()
-        this.profile = data || {}
-        if (data?.username) this.authUsername = data.username
-        if (typeof data?.isManager === 'boolean') {
-          this.authIsManager = data.isManager
+        const merged = data || {}
+        // 兼容旧 /me：useCount/loginAt
+        if (merged.loginCount == null && merged.useCount != null) {
+          merged.loginCount = merged.useCount
+        }
+        if (!merged.lastLoginAt) {
+          merged.lastLoginAt = merged.loginAt || merged.lastUsedAt || null
+        }
+        this.profile = merged
+        if (merged?.username) this.authUsername = merged.username
+        if (typeof merged?.isManager === 'boolean') {
+          this.authIsManager = merged.isManager
         } else if (readIsManager()) {
           this.authIsManager = true
         }
+        this.applyFileVaultBadge()
       } catch (_) {
+        const name = String(this.authUsername || getUsername() || '').trim()
         const mgr = !!(this.authIsManager || readIsManager())
+        if (name) this.authUsername = name
         this.authIsManager = mgr
         this.profile = {
-          username: this.authUsername,
-          isManager: mgr
+          username: name,
+          isManager: mgr,
+          enabled: true
         }
+        this.applyFileVaultBadge()
       } finally {
         this.profileLoading = false
       }

@@ -33,6 +33,11 @@ class MaterialBasicInfoRepository {
         return queryInBatches(partNos, this::queryProjectBatch);
     }
 
+    /** 按项目号（ProjCode）查项目关系，同码多行按 PartNo 排序取调用方首条即可 */
+    List<MtrProjectRow> findProjectsByProjCodes(List<String> projCodes) {
+        return queryInBatches(projCodes, this::queryProjectByCodeBatch);
+    }
+
     List<MtrMpnRow> findMpnByPartNos(List<String> partNos) {
         return queryInBatches(partNos, this::queryMpnBatch);
     }
@@ -51,6 +56,18 @@ class MaterialBasicInfoRepository {
         String placeholders = placeholders(batch.size());
         String sql = "SELECT PartNo, ProjCode, ProjName, [name] FROM Vw_MtrProjectRelation WHERE PartNo IN ("
                 + placeholders + ") ORDER BY PartNo, ProjCode";
+        return jdbcTemplate.query(sql, batch.toArray(), (rs, rowNum) -> new MtrProjectRow(
+                rs.getString("PartNo"),
+                rs.getString("ProjCode"),
+                rs.getString("ProjName"),
+                rs.getString("name")
+        ));
+    }
+
+    private List<MtrProjectRow> queryProjectByCodeBatch(List<String> batch) {
+        String placeholders = placeholders(batch.size());
+        String sql = "SELECT PartNo, ProjCode, ProjName, [name] FROM Vw_MtrProjectRelation WHERE ProjCode IN ("
+                + placeholders + ") ORDER BY ProjCode, PartNo";
         return jdbcTemplate.query(sql, batch.toArray(), (rs, rowNum) -> new MtrProjectRow(
                 rs.getString("PartNo"),
                 rs.getString("ProjCode"),
@@ -109,6 +126,19 @@ class MaterialBasicInfoRepository {
         return rows.stream()
                 .filter(row -> row.getPartNo() != null)
                 .collect(Collectors.groupingBy(MtrProjectRow::getPartNo, LinkedHashMap::new, Collectors.toList()));
+    }
+
+    /** ProjCode → ProjName（同码多行取首条） */
+    static Map<String, String> toProjNameByCodeMap(List<MtrProjectRow> rows) {
+        Map<String, String> map = new LinkedHashMap<>();
+        for (MtrProjectRow row : rows) {
+            String code = nullToEmpty(row.getProjCode()).trim();
+            if (code.isEmpty()) {
+                continue;
+            }
+            map.putIfAbsent(code, nullToEmpty(row.getProjName()).trim());
+        }
+        return map;
     }
 
     static Map<String, List<MtrMpnRow>> groupMpn(List<MtrMpnRow> rows) {

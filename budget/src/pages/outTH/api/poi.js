@@ -1,5 +1,11 @@
 import axios from 'axios'
-import { AUTH_WITH_CREDENTIALS, clearAuth, formatApiError, attachAuthRequest } from '@fileVaultAuth'
+import {
+  notifyAuthExpired,
+  formatApiError,
+  attachAuthRequest,
+  isEmbedRequested,
+  notifyParentAuthExpired
+} from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 
@@ -7,8 +13,19 @@ const poiRequest = axios.create({
   baseURL: POI_BASE_URL,
   timeout: 60000,
   withCredentials: true
-  // 不设全局 Content-Type：无 body 的请求带 application/json 易触发代理/预检异常
 })
+
+function handleAuthExpired() {
+  notifyAuthExpired()
+  if (isEmbedRequested()) {
+    notifyParentAuthExpired()
+  }
+}
+
+function isAuthExpiredPayload(data) {
+  if (!data || typeof data !== 'object') return false
+  return Number(data.code) === 401
+}
 
 poiRequest.interceptors.request.use(config => attachAuthRequest(config))
 
@@ -16,30 +33,23 @@ poiRequest.interceptors.response.use(
   response => {
     const data = response.data
     if (data && data.code && data.code !== 200 && data.code !== 0) {
-      const error = new Error(data.message || data.msg || '请求失败')
+      if (isAuthExpiredPayload(data)) {
+        handleAuthExpired()
+      }
+      const error = new Error(data.message || data.msg || '\u8bf7\u6c42\u5931\u8d25')
       error.response = response
       return Promise.reject(error)
     }
     return data
   },
   error => {
-    if (error?.response?.status === 401) {
-      // embed 子页勿立刻清登录：交给 FileVaultAuthShell 向父页重同步
-      const embed =
-        typeof window !== 'undefined' &&
-        (() => {
-          try {
-            return new URLSearchParams(window.location.search).get('embed') === '1'
-          } catch {
-            return false
-          }
-        })()
-      if (!embed) {
-        clearAuth()
-      }
-      error.message = error?.response?.data?.message || '登录已失效，请重新登录'
+    const status = error?.response?.status
+    const body = error?.response?.data
+    if (status === 401 || isAuthExpiredPayload(body)) {
+      handleAuthExpired()
+      error.message = body?.message || body?.msg || '登录已失效，请重新登录'
     } else {
-      error.message = formatApiError(error, error.message || '请求失败')
+      error.message = formatApiError(error, error.message || '\u8bf7\u6c42\u5931\u8d25')
     }
     return Promise.reject(error)
   }
@@ -49,12 +59,12 @@ export function getOutThLedger(params) {
   return poiRequest.get('/out-th/list', { params })
 }
 
-/** 只读明细台账（form + line 投影） */
+/** ???????form + line ??? */
 export function getOutThLedgerReadonly(params) {
   return poiRequest.get('/out-th/ledger-readonly', { params })
 }
 
-/** 单据头列表 */
+/** ????? */
 export function getOutThForms(params) {
   return poiRequest.get('/out-th/forms', { params })
 }
@@ -69,7 +79,7 @@ export function createOutThForm(body, fallbackMonth) {
   })
 }
 
-/** 从无表单物料勾选创建单据 */
+/** ???????????? */
 export function createOutThFormFromDetails(payload, fallbackMonth) {
   return poiRequest.post('/out-th/forms/from-details', payload, {
     params: fallbackMonth ? { fallbackMonth } : {}
@@ -83,7 +93,7 @@ export function updateOutThForm(id, body, fallbackMonth) {
 }
 
 export function deleteOutThForm(id, { deleteMaterials = false } = {}) {
-  // 用 POST，避免 DELETE 被代理/网关拦截后前端只看到 Network Error
+  // ? POST??? DELETE ???/?????????? Network Error
   return poiRequest.post(`/out-th/forms/${id}/delete`, {
     deleteMaterials: !!deleteMaterials
   })
@@ -125,12 +135,12 @@ export function getOutThFormNoTrace(id) {
   return poiRequest.get(`/out-th/forms/${id}/form-no-trace`)
 }
 
-/** 有台账数据的月份列表（YYYY-MM） */
+/** ???????????YYYY-MM? */
 export function getOutThAvailableMonths() {
   return poiRequest.get('/out-th/available-months')
 }
 
-/** 全量状态统计（不受当前月份范围限制） */
+/** ?????????????????? */
 export function getOutThStatusStats() {
   return poiRequest.get('/out-th/status-stats')
 }
@@ -143,19 +153,19 @@ export function saveOutThFillData(payload) {
   return poiRequest.post('/out-th/fill/save', payload)
 }
 
-/** 按月份范围删除当前页签数据（detail / todo） */
+/** ??????????????detail / todo? */
 export function deleteOutThRange(params) {
   return poiRequest.delete('/out-th/range', { params })
 }
 
-/** 新增一条外发单详细；fallbackMonth 用于推算 month_key（外发时间为空时） */
+/** ??????????fallbackMonth ???? month_key????????? */
 export function createOutThDetail(body, fallbackMonth) {
   return poiRequest.post('/out-th/detail', body, {
     params: fallbackMonth ? { fallbackMonth } : {}
   })
 }
 
-/** 按 id 修改外发单详细 */
+/** ? id ??????? */
 export function updateOutThDetail(id, body, fallbackMonth) {
   return poiRequest.put(`/out-th/detail/${id}`, body, {
     params: fallbackMonth ? { fallbackMonth } : {}
@@ -166,12 +176,12 @@ export function saveOutThExtendedEntries(rows) {
   return poiRequest.post('/out-th/extended-entries/save', { rows })
 }
 
-/** 扩展录入历史 */
+/** ?????? */
 export function getOutThExtendedEntryHistory(params) {
   return poiRequest.get('/out-th/extended-entries/history', { params })
 }
 
-/** 按 id 删除外发单详细 */
+/** ? id ??????? */
 export function deleteOutThDetail(id) {
   return poiRequest.delete(`/out-th/detail/${id}`)
 }
@@ -192,22 +202,22 @@ export function deleteOutThTodo(id) {
   return poiRequest.delete(`/out-th/todo/${id}`)
 }
 
-/** 管理员变更状态（需填写原因） */
+/** ?????????????? */
 export function changeOutThStatus(payload) {
   return poiRequest.put('/out-th/status/change', payload)
 }
 
-/** 批量变更状态 */
+/** ?????? */
 export function changeOutThStatusBatch(payload) {
   return poiRequest.put('/out-th/status/change-batch', payload)
 }
 
-/** 列表勾选放入待办 */
+/** ???????? */
 export function pushOutThDetailsToTodo(detailIds) {
   return poiRequest.post('/out-th/todo/from-details', { detailIds })
 }
 
-/** 查询状态变更记录 */
+/** ???????? */
 export function getOutThStatusLogs(params) {
   return poiRequest.get('/out-th/status/logs', { params })
 }
@@ -272,7 +282,7 @@ export function createOutThWarehouseLocationsBatch(rows) {
   return poiRequest.post('/out-th/warehouse-locations/batch', { rows })
 }
 
-/** 单条新增（批量导入失败时的兜底） */
+/** ???????????????? */
 export function createOutThWarehouseLocation(payload) {
   return poiRequest.post('/out-th/warehouse-locations', payload)
 }
@@ -285,12 +295,12 @@ export function deleteOutThWarehouseLocation(id) {
   return poiRequest.delete(`/out-th/warehouse-locations/${id}`)
 }
 
-/** 管理员文件记录列表（元数据） */
+/** ?????????????? */
 export function listOutThFiles() {
   return poiRequest.get('/out-th/files')
 }
 
-/** 上传源文件（原样） */
+/** ????????? */
 export function uploadOutThFile(file, remark = '') {
   const form = new FormData()
   form.append('file', file)
@@ -305,7 +315,7 @@ export function deleteOutThFile(id) {
   return poiRequest.delete(`/out-th/files/${id}`)
 }
 
-/** 下载源文件（原样 blob） */
+/** ???????? blob? */
 export async function downloadOutThFile(id, fallbackName = 'download') {
   const base = (poiRequest.defaults.baseURL || '').replace(/\/$/, '')
   const url = `${base}/out-th/files/${id}/download`
@@ -317,7 +327,7 @@ export async function downloadOutThFile(id, fallbackName = 'download') {
   const blob = response.data
   if (blob?.type?.includes('application/json')) {
     const text = await blob.text()
-    let message = '下载失败'
+    let message = '????'
     try {
       const json = JSON.parse(text)
       message = json.message || json.msg || message
@@ -353,7 +363,7 @@ export async function exportOutThData(payload) {
     const blob = response.data
     if (blob?.type?.includes('application/json')) {
       const text = await blob.text()
-      let message = '导出失败'
+      let message = '????'
       try {
         const json = JSON.parse(text)
         message = json.message || json.msg || message
@@ -384,13 +394,13 @@ export async function exportOutThData(payload) {
       }
     }
     if (!error.message) {
-      error.message = formatApiError(error, '导出失败')
+      error.message = formatApiError(error, '????')
     }
     throw error
   }
 }
 
-/** 导出：可选工作表（xlsx） */
+/** ?????????xlsx? */
 export async function exportOutThAll(payload) {
   const base = (poiRequest.defaults.baseURL || '').replace(/\/$/, '')
   const url = `${base}/out-th/export-all`
@@ -404,7 +414,7 @@ export async function exportOutThAll(payload) {
     const blob = response.data
     if (blob?.type?.includes('application/json')) {
       const text = await blob.text()
-      let message = '导出失败'
+      let message = '????'
       try {
         const json = JSON.parse(text)
         message = json.message || json.msg || message
@@ -414,7 +424,7 @@ export async function exportOutThAll(payload) {
       throw new Error(message)
     }
     const disposition = response.headers['content-disposition']
-    let filename = `OutTH_全部_${Date.now()}.xlsx`
+    let filename = `OutTH_??_${Date.now()}.xlsx`
     if (disposition) {
       const match = disposition.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i) || disposition.match(/filename=["']?([^"';]+)["']?/i)
       if (match && match[1]) filename = decodeURIComponent(match[1].trim())
@@ -435,13 +445,16 @@ export async function exportOutThAll(payload) {
       }
     }
     if (!error.message) {
-      error.message = formatApiError(error, '导出失败')
+      error.message = formatApiError(error, '????')
     }
     throw error
   }
 }
 
-/** 按料号批量自动获取项目 / 项目号 / 描述（MTR 查询库） */
-export function autofillOutThMaterialByPartNos(partNoList) {
-  return poiRequest.post('/out-th/material-autofill', { partNoList })
+/** ??? / ??????????MTR ???? */
+export function autofillOutThMaterialByPartNos(partNoList, projectNoList) {
+  const body = {}
+  if (Array.isArray(partNoList) && partNoList.length) body.partNoList = partNoList
+  if (Array.isArray(projectNoList) && projectNoList.length) body.projectNoList = projectNoList
+  return poiRequest.post('/out-th/material-autofill', body)
 }

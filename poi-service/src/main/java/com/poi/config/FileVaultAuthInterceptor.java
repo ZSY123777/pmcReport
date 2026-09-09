@@ -26,6 +26,10 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true;
         }
+        // 双保险：登录相关公开接口不鉴权（避免 context-path / 匹配差异导致误拦）
+        if (isPublicAuthPath(request)) {
+            return true;
+        }
         String username = resolveUsername(request);
         if (StringUtils.hasText(username)) {
             request.setAttribute("fileVaultUsername", username);
@@ -35,6 +39,23 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
         response.setContentType("application/json;charset=UTF-8");
         response.getWriter().write(objectMapper.writeValueAsString(Result.error(401, "请先登录文件库")));
         return false;
+    }
+
+    private static boolean isPublicAuthPath(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        if (uri == null) {
+            return false;
+        }
+        String context = request.getContextPath();
+        if (context != null && !context.isEmpty() && uri.startsWith(context)) {
+            uri = uri.substring(context.length());
+        }
+        if (uri.isEmpty()) {
+            uri = "/";
+        }
+        return "/file-vault/auth/login".equals(uri)
+                || "/file-vault/auth/register".equals(uri)
+                || "/file-vault/auth/usernames".equals(uri);
     }
 
     /**

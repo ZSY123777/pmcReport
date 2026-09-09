@@ -109,6 +109,35 @@ public class MtrPartQueryService {
         return map;
     }
 
+    /**
+     * 按项目号批量解析项目名称。
+     * 同项目号多条取首条 ProjName。
+     */
+    public Map<String, MaterialAutofillDTO> resolveProjectsByProjectNos(List<String> projectNoList) {
+        List<String> normalized = MaterialBasicInfoAggregator.normalizePartNoList(projectNoList);
+        if (normalized.isEmpty()) {
+            return new LinkedHashMap<>();
+        }
+        List<String> queryKeys = MaterialBasicInfoAggregator.distinctPartNos(normalized);
+        log.info("项目号自动获取: 输入 {} 个，去重后查询 {} 个", normalized.size(), queryKeys.size());
+
+        Map<String, String> nameByCode = MaterialBasicInfoRepository.toProjNameByCodeMap(
+                repository.findProjectsByProjCodes(queryKeys));
+
+        Map<String, MaterialAutofillDTO> out = new LinkedHashMap<>(queryKeys.size());
+        for (String code : queryKeys) {
+            MaterialAutofillDTO dto = new MaterialAutofillDTO();
+            dto.setProjectNo(code);
+            String name = nameByCode.getOrDefault(code, "");
+            dto.setProject(name);
+            dto.setDescription("");
+            dto.setPartNo("");
+            dto.setFound(nameByCode.containsKey(code) || !name.isEmpty());
+            out.put(code, dto);
+        }
+        return out;
+    }
+
     private static String nullToEmpty(String value) {
         return value == null ? "" : value.trim();
     }

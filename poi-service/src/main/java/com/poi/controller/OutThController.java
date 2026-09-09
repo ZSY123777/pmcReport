@@ -138,19 +138,36 @@ public class OutThController {
     }
 
     /**
-     * 新增物料：按料号批量从 MTR 查询库回填项目 / 项目号 / 描述。
-     * body: { "partNoList": ["260-0001", ...] } 或 { "partNos": [...] }
+     * 新增物料自动回填。
+     * body: {
+     *   "partNoList": ["260-0001", ...],      // 可选：按料号取描述/项目/项目号
+     *   "projectNoList": ["500001", ...]      // 可选：按项目号取项目名
+     * }
+     * 至少提供一类列表。
      */
     @PostMapping("/material-autofill")
     public Result<?> materialAutofill(@RequestBody Map<String, Object> body) {
         try {
             List<String> partNos = resolvePartNoList(body);
-            Map<String, MaterialAutofillDTO> byPartNo = mtrPartQueryService.autofillMapByPartNos(partNos);
+            List<String> projectNos = resolveStringList(body, "projectNoList", "projectNos");
+            if (partNos.isEmpty() && projectNos.isEmpty()) {
+                throw new IllegalArgumentException("请先填写料号或项目号");
+            }
+            Map<String, MaterialAutofillDTO> byPartNo = partNos.isEmpty()
+                    ? new LinkedHashMap<>()
+                    : mtrPartQueryService.autofillMapByPartNos(partNos);
+            Map<String, MaterialAutofillDTO> byProjectNo = projectNos.isEmpty()
+                    ? new LinkedHashMap<>()
+                    : mtrPartQueryService.resolveProjectsByProjectNos(projectNos);
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("byPartNo", byPartNo);
+            data.put("byProjectNo", byProjectNo);
             data.put("count", byPartNo.size());
+            data.put("projectCount", byProjectNo.size());
             long found = byPartNo.values().stream().filter(MaterialAutofillDTO::isFound).count();
+            long projectFound = byProjectNo.values().stream().filter(MaterialAutofillDTO::isFound).count();
             data.put("foundCount", found);
+            data.put("projectFoundCount", projectFound);
             return Result.success(data);
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());
@@ -162,12 +179,17 @@ public class OutThController {
 
     @SuppressWarnings("unchecked")
     private static List<String> resolvePartNoList(Map<String, Object> body) {
+        return resolveStringList(body, "partNoList", "partNos");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> resolveStringList(Map<String, Object> body, String primaryKey, String altKey) {
         if (body == null) {
             return new ArrayList<>();
         }
-        Object raw = body.get("partNoList");
+        Object raw = body.get(primaryKey);
         if (raw == null) {
-            raw = body.get("partNos");
+            raw = body.get(altKey);
         }
         if (raw instanceof List) {
             List<?> list = (List<?>) raw;
