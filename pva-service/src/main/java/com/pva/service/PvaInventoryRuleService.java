@@ -29,20 +29,23 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 库存规则：
- * 处理建议：①沿用上月同一料号的处理建议；②项目为 NA 且归属 BOM内/EVB → 继续使用；③其余空着由人判定。
- * 消耗规则：半成品/成品沿用上月，比对不到则空着；
- * 原材料归属：料号在 BOM清册 → BOM内；只在 EVB → EVB；都没有 → BOM外。
- * 原材料消耗按该 VersionNo 的料号库存加和对比：
- * BOM内 = BOM清册六个月需求 + EVB 总需求；EVB = EVB 总需求；BOM外 = 无法消耗。
- * 需求 ≥ 总库存 → 正常消耗，否则缓慢消耗。
- * 上期消耗规则单独落在最后一列，仅供对照。
+ * 库存消耗 / 归属 / 处理建议：
+ * 归属：①上月同一辅助列；②NA 时成品/半成品不处理；原材料对 BOM 清册→BOM内，再 EVB→EVB，否则 BOM外。
+ * 处理建议：①上月；②NA 且 BOM内/EVB→继续使用，其余由人判定。
+ * 消耗规则：
+ * ①半成品/成品依上月，比对不到不处理；
+ * ②原材料 + BOM内：BOM 清册 DC 列 6 月总需求 + EVB AA 列总需求 vs 库存加和，≥ 正常，否则缓慢；
+ * ③原材料 + EVB：EVB AA 列 vs 库存加和，≥ 正常，否则缓慢；
+ * ④原材料 + BOM外 → 无法消耗。
+ * 上期消耗规则落在最后一列，仅供对照。
+ * 展示/导出：库内为空才按规则计算；库内已有值（含用户提交）原样保留。
  */
 @Service
 public class PvaInventoryRuleService {
 
     private static final Logger log = LoggerFactory.getLogger(PvaInventoryRuleService.class);
     private static final DateTimeFormatter VERSION_FMT = DateTimeFormatter.ofPattern("yyyyMM");
+    private static final int MATERIAL_IN_BATCH = 400;
     static final String BELONG_BOM = "BOM内";
     static final String BELONG_EVB = "EVB";
     static final String BELONG_OUT = "BOM外";
@@ -58,10 +61,35 @@ public class PvaInventoryRuleService {
     }
 
     public void apply(List<Map<String, Object>> rows, String versionNo, boolean persist) {
+        apply(rows, versionNo, persist, false);
+    }
+
+    /**
+     * 导出核对：与 {@link #apply} 同一套空值填充规则，额外标注消耗规则来源，不回写库。
+     */
+    public void applyForExport(List<Map<String, Object>> rows, String versionNo) {
+        apply(rows, versionNo, false, true);
+    }
+
+    private final Object contextLock = new Object();
+    private String cachedContextVersion;
+    private Context cachedContext;
+
+    public void clearContextCache() {
+        synchronized (contextLock) {
+            cachedContextVersion = null;
+            cachedContext = null;
+        }
+    }
+
+    private void apply(List<Map<String, Object>> rows, String versionNo,
+                       boolean persist, boolean trackConsumeSource) {
         if (rows == null || rows.isEmpty()) {
             return;
         }
-        ensureRuleTable();
+        if (persist) {
+            ensureRuleTable();
+        }
         Context ctx = loadContext(versionNo, rows);
         Map<String, Object[]> saved = new HashMap<String, Object[]>();
         for (Map<String, Object> row : rows) {
@@ -70,33 +98,51 @@ public class PvaInventoryRuleService {
                 part = text(row.get("物料号"));
             }
             String category = PvaStockKind.of(row);
-            putText(row, "物料分类", category);
-            boolean manual = isManual(row.get("ConsumeManual"));
-            String belong = firstNonEmpty(row.get("MaterialBelong"), row.get("物料归属"));
+            putBoth(row, "物料分类", category);
+
+            boolean consumeManual = isManual(row.get("ConsumeManual"));
+            String storedBelong = text(firstNonEmpty(row.get("MaterialBelong"), row.get("物料归属")));
+            String storedConsume = text(firstNonEmpty(row.get("ConsumeRule"), row.get("消耗规则")));
+            String storedAdvice = text(firstNonEmpty(row.get("Advice"), row.get("处理建议")));
+
+            String belong = storedBelong;
             if (isBlankOrNa(belong)) {
                 belong = belongOf(ctx, part, category);
             }
-            putText(row, "物料归属", belong);
+            putBoth(row, "MaterialBelong", "物料归属", belong);
+
             Prev hist = historyOf(ctx, part);
             String prevConsume = firstNonEmpty(row.get("PrevConsumeRule"), row.get("上期消耗规则"));
-            if (prevConsume.isEmpty()) {
+            if (isBlankOrNa(prevConsume)) {
                 prevConsume = hist == null ? "" : nvl(hist.consume);
             }
-            putText(row, "上期消耗规则", prevConsume);
-            String consume = firstNonEmpty(row.get("ConsumeRule"), row.get("消耗规则"));
-            String kind = stockKind(category);
-            boolean raw = !PvaStockKind.SEMI.equals(kind) && !PvaStockKind.FINISHED.equals(kind);
-            if (persist && !manual && raw) {
-                consume = consumeRule(ctx, part, category, belong);
+            putBoth(row, "PrevConsumeRule", "上期消耗规则", prevConsume);
+
+            String consume = storedConsume;
+            if (consumeManual && !isBlankOrNa(storedConsume)) {
+                if (trackConsumeSource) {
+                    row.put("消耗规则来源", "库内");
+                }
+            } else if (trackConsumeSource && isKnownConsume(consume)) {
+                row.put("消耗规则来源", "库内");
             } else if (isBlankOrNa(consume)) {
                 consume = consumeRule(ctx, part, category, belong);
+                if (trackConsumeSource) {
+                    row.put("消耗规则来源", consume.isEmpty() ? "规则未判定" : "规则计算");
+                }
+            } else if (trackConsumeSource) {
+                row.put("消耗规则来源", "库内");
             }
-            putText(row, "消耗规则", consume);
-            String advice = firstNonEmpty(row.get("Advice"), row.get("处理建议"));
-            if (isBlankOrNa(advice)) {
+            putBoth(row, "ConsumeRule", "消耗规则", consume);
+
+            String advice = storedAdvice;
+            if (consumeManual && !isBlankOrNa(storedAdvice)) {
+                advice = storedAdvice;
+            } else if (isBlankOrNa(advice)) {
                 advice = adviceOf(ctx, part, belong);
             }
-            putText(row, "处理建议", advice);
+            putBoth(row, "Advice", "处理建议", advice);
+
             if (!part.isEmpty()) {
                 saved.put(part, new Object[]{belong, advice, consume});
             }
@@ -106,7 +152,26 @@ public class PvaInventoryRuleService {
         }
     }
 
+    static boolean isKnownConsume(String rule) {
+        return RULE_NORMAL.equals(rule) || RULE_SLOW.equals(rule) || RULE_NONE.equals(rule);
+    }
+
     private Context loadContext(String versionNo, List<Map<String, Object>> rows) {
+        String key = versionNo == null ? "" : versionNo.trim();
+        synchronized (contextLock) {
+            if (!key.isEmpty() && key.equals(cachedContextVersion) && cachedContext != null) {
+                return cachedContext;
+            }
+        }
+        Context ctx = loadContextUncached(versionNo, rows);
+        synchronized (contextLock) {
+            cachedContextVersion = key;
+            cachedContext = ctx;
+        }
+        return ctx;
+    }
+
+    private Context loadContextUncached(String versionNo, List<Map<String, Object>> rows) {
         Context ctx = new Context();
         ctx.prev = loadPrevRules(previousVersion(versionNo));
         if (ctx.prev.isEmpty()) {
@@ -116,7 +181,13 @@ public class PvaInventoryRuleService {
             }
         }
         ctx.saved = loadPrevRules(versionNo);
-        loadDemandAll(ctx.bomDemand, ctx.inBom, "PVA_BomCatalog");
+        loadBomDemand(ctx.bomDemand, ctx.inBom, versionNo);
+        if (ctx.inBom.isEmpty()) {
+            String fallback = latestTableVersion("PVA_BomCatalog");
+            if (fallback != null && !fallback.equals(versionNo)) {
+                loadBomDemand(ctx.bomDemand, ctx.inBom, fallback);
+            }
+        }
         loadDemand(ctx.evbDemand, ctx.inEvb, "PVA_EvbBom", versionNo);
         if (ctx.inEvb.isEmpty()) {
             String fallback = latestTableVersion("PVA_EvbBom");
@@ -173,20 +244,19 @@ public class PvaInventoryRuleService {
         return stock;
     }
 
-    private void loadDemandAll(Map<String, BigDecimal> demand, Set<String> present, String tableName) {
-        if (!tableExists(tableName)) {
+    private void loadBomDemand(Map<String, BigDecimal> demand, Set<String> present, String versionNo) {
+        if (versionNo == null || !tableExists("PVA_BomCatalog")) {
             return;
         }
-        if ("PVA_BomCatalog".equals(tableName)) {
-            jdbcTemplate.execute(
-                    "IF COL_LENGTH(N'dbo.PVA_BomCatalog', N'SixMonthDemand') IS NULL "
-                            + "ALTER TABLE dbo.PVA_BomCatalog ADD SixMonthDemand DECIMAL(18,4) NULL; "
-                            + "IF COL_LENGTH(N'dbo.PVA_BomCatalog', N'TotalDemand') IS NULL "
-                            + "ALTER TABLE dbo.PVA_BomCatalog ADD TotalDemand DECIMAL(18,4) NULL");
-        }
+        jdbcTemplate.execute(
+                "IF COL_LENGTH(N'dbo.PVA_BomCatalog', N'SixMonthDemand') IS NULL "
+                        + "ALTER TABLE dbo.PVA_BomCatalog ADD SixMonthDemand DECIMAL(18,4) NULL; "
+                        + "IF COL_LENGTH(N'dbo.PVA_BomCatalog', N'VersionNo') IS NULL "
+                        + "ALTER TABLE dbo.PVA_BomCatalog ADD VersionNo CHAR(6) NULL");
         jdbcTemplate.query(
-                "SELECT MaterialNo, SUM(ISNULL(SixMonthDemand, ISNULL(TotalDemand, ISNULL(DemandQty, 0)))) AS Qty "
-                        + "FROM dbo." + tableName + " GROUP BY MaterialNo",
+                "SELECT MaterialNo, ROUND(SUM(ISNULL(SixMonthDemand, 0)), 0) AS Qty "
+                        + "FROM dbo.PVA_BomCatalog WHERE VersionNo = ? GROUP BY MaterialNo",
+                new Object[]{versionNo},
                 (RowCallbackHandler) rs -> addDemand(demand, present, rs.getString("MaterialNo"), rs.getBigDecimal("Qty")));
     }
 
@@ -292,12 +362,16 @@ public class PvaInventoryRuleService {
     }
 
     public void fillMissingOnImport(String versionNo) {
+        fillMissingOnImport(versionNo, null);
+    }
+
+    /** @param onlyMaterials 非空时仅处理这些料号（多人并行提交时缩小范围） */
+    public void fillMissingOnImport(String versionNo, Set<String> onlyMaterials) {
         if (versionNo == null || versionNo.trim().isEmpty() || !tableExists("PVA_RdInventory")) {
             return;
         }
         long t0 = System.currentTimeMillis();
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT * FROM dbo.PVA_RdInventory WHERE VersionNo = ?", versionNo);
+        List<Map<String, Object>> rows = loadInventoryRowsForRules(versionNo, onlyMaterials);
         if (rows.isEmpty()) {
             return;
         }
@@ -319,7 +393,8 @@ public class PvaInventoryRuleService {
             return;
         }
         ensureRuleStageTable();
-        jdbcTemplate.update("DELETE FROM dbo.PVA_ImportRuleStage WHERE VersionNo = ?", versionNo);
+        Set<String> stagedMaterials = byMaterial.keySet();
+        deleteRuleStageMaterials(versionNo, stagedMaterials);
         List<String> names = Arrays.asList(
                 "VersionNo", "MaterialNo", "MaterialBelong", "Advice", "ConsumeRule", "PrevConsumeRule");
         List<Object[]> payload = new ArrayList<Object[]>(byMaterial.size());
@@ -337,7 +412,6 @@ public class PvaInventoryRuleService {
                         + "OR NULLIF(LTRIM(RTRIM(t.Advice)), N'') IS NOT NULL "
                         + "THEN t.Advice ELSE s.Advice END, "
                         + "t.ConsumeRule = CASE WHEN t.ConsumeManual = 1 "
-                        + "OR NULLIF(LTRIM(RTRIM(t.ConsumeRule)), N'') IS NOT NULL "
                         + "THEN t.ConsumeRule ELSE s.ConsumeRule END, "
                         + "t.PrevConsumeRule = CASE WHEN NULLIF(LTRIM(RTRIM(t.PrevConsumeRule)), N'') IS NOT NULL "
                         + "THEN t.PrevConsumeRule ELSE s.PrevConsumeRule END "
@@ -347,9 +421,60 @@ public class PvaInventoryRuleService {
                         + " AND LTRIM(RTRIM(ISNULL(t.MaterialNo, N''))) = s.MaterialNo "
                         + "WHERE t.VersionNo = ?",
                 versionNo);
-        jdbcTemplate.update("DELETE FROM dbo.PVA_ImportRuleStage WHERE VersionNo = ?", versionNo);
+        deleteRuleStageMaterials(versionNo, stagedMaterials);
         log.info("fill inventory rules persist version={} parts={} {}ms",
                 versionNo, Integer.valueOf(byMaterial.size()), Long.valueOf(System.currentTimeMillis() - t0));
+    }
+
+    private List<Map<String, Object>> loadInventoryRowsForRules(String versionNo, Set<String> onlyMaterials) {
+        if (onlyMaterials == null || onlyMaterials.isEmpty()) {
+            return jdbcTemplate.queryForList(
+                    "SELECT * FROM dbo.PVA_RdInventory WHERE VersionNo = ?", versionNo);
+        }
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        List<String> materials = new ArrayList<String>(onlyMaterials);
+        for (int offset = 0; offset < materials.size(); offset += MATERIAL_IN_BATCH) {
+            int end = Math.min(offset + MATERIAL_IN_BATCH, materials.size());
+            List<String> batch = materials.subList(offset, end);
+            StringBuilder sql = new StringBuilder("SELECT * FROM dbo.PVA_RdInventory WHERE VersionNo = ? AND MaterialNo IN (");
+            List<Object> args = new ArrayList<Object>();
+            args.add(versionNo);
+            for (int i = 0; i < batch.size(); i++) {
+                if (i > 0) {
+                    sql.append(", ");
+                }
+                sql.append("?");
+                args.add(batch.get(i));
+            }
+            sql.append(")");
+            rows.addAll(jdbcTemplate.queryForList(sql.toString(), args.toArray()));
+        }
+        return rows;
+    }
+
+    /** 仅清理本批料号，避免多人并行导入时互相清空暂存表。 */
+    private void deleteRuleStageMaterials(String versionNo, Set<String> materials) {
+        if (materials == null || materials.isEmpty()) {
+            return;
+        }
+        List<String> materialList = new ArrayList<String>(materials);
+        for (int offset = 0; offset < materialList.size(); offset += MATERIAL_IN_BATCH) {
+            int end = Math.min(offset + MATERIAL_IN_BATCH, materialList.size());
+            List<String> batch = materialList.subList(offset, end);
+            StringBuilder sql = new StringBuilder(
+                    "DELETE FROM dbo.PVA_ImportRuleStage WHERE VersionNo = ? AND MaterialNo IN (");
+            List<Object> args = new ArrayList<Object>();
+            args.add(versionNo);
+            for (int i = 0; i < batch.size(); i++) {
+                if (i > 0) {
+                    sql.append(", ");
+                }
+                sql.append("?");
+                args.add(batch.get(i));
+            }
+            sql.append(")");
+            jdbcTemplate.update(sql.toString(), args.toArray());
+        }
     }
 
     private Map<String, Prev> loadPrevRules(String prevVersion) {
@@ -510,6 +635,15 @@ public class PvaInventoryRuleService {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private static void putBoth(Map<String, Object> row, String key, String value) {
+        putText(row, key, value);
+    }
+
+    private static void putBoth(Map<String, Object> row, String enKey, String cnKey, String value) {
+        putText(row, enKey, value);
+        putText(row, cnKey, value);
     }
 
     private static void putText(Map<String, Object> row, String key, String value) {

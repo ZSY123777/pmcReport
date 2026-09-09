@@ -1,0 +1,183 @@
+package com.pva.excel;
+
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
+
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** 解析 SAP 库存明细导出 Excel（含 xlsm 第 1 行提交按钮、第 2 行表头布局）。 */
+public final class PvaInventoryImportExcelParser {
+
+    private static final String INVENTORY_SHEET = "PVA_Inventory";
+
+    private PvaInventoryImportExcelParser() {
+    }
+
+    public static List<Map<String, String>> parseRows(InputStream input) throws Exception {
+        DataFormatter formatter = new DataFormatter();
+        try (Workbook workbook = WorkbookFactory.create(input)) {
+            Sheet sheet = resolveSheet(workbook);
+            if (sheet == null) {
+                throw new IllegalArgumentException("Excel 中没有工作表");
+            }
+            int headerRowIdx = resolveHeaderRowIndex(sheet, formatter);
+            if (headerRowIdx < 0) {
+                throw new IllegalArgumentException("无法识别库存明细表头，请使用 SAP 库存明细页面导出的 Excel");
+            }
+            Row headerRow = sheet.getRow(headerRowIdx);
+            if (headerRow == null) {
+                throw new IllegalArgumentException("Excel 表头为空");
+            }
+            Map<Integer, String> headers = readHeaders(headerRow, formatter);
+            int dataStartRow = resolveDataStartRow(sheet, headerRowIdx, formatter);
+            List<Map<String, String>> rows = new ArrayList<Map<String, String>>();
+            int emptyMaterialStreak = 0;
+            for (int r = dataStartRow; r <= sheet.getLastRowNum(); r++) {
+                Row row = sheet.getRow(r);
+                if (row == null) {
+                    emptyMaterialStreak++;
+                    if (emptyMaterialStreak >= 8) {
+                        break;
+                    }
+                    continue;
+                }
+                Map<String, String> item = new LinkedHashMap<String, String>();
+                for (Map.Entry<Integer, String> entry : headers.entrySet()) {
+                    Cell cell = row.getCell(entry.getKey().intValue());
+                    String value = cell == null ? "" : text(formatter.formatCellValue(cell));
+                    item.put(entry.getValue(), value);
+                }
+                if (!rowHasMaterialNo(item)) {
+                    emptyMaterialStreak++;
+                    if (emptyMaterialStreak >= 8) {
+                        break;
+                    }
+                    continue;
+                }
+                emptyMaterialStreak = 0;
+                rows.add(item);
+            }
+            if (rows.isEmpty()) {
+                throw new IllegalArgumentException("Excel 中未读到有效数据行，请确认文件来自 SAP 库存明细导出且未删改表头");
+            }
+            return rows;
+        }
+    }
+
+    private static Sheet resolveSheet(Workbook workbook) {
+        Sheet named = workbook.getSheet(INVENTORY_SHEET);
+        if (named != null) {
+            return named;
+        }
+        for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
+            Sheet sheet = workbook.getSheetAt(i);
+            if (sheet == null || "_PVA".equalsIgnoreCase(sheet.getSheetName())) {
+                continue;
+            }
+            if (resolveHeaderRowIndex(sheet, new DataFormatter()) >= 0) {
+                return sheet;
+            }
+        }
+        return workbook.getNumberOfSheets() > 0 ? workbook.getSheetAt(0) : null;
+    }
+
+    static int resolveHeaderRowIndex(Sheet sheet, DataFormatter formatter) {
+        if (sheet == null) {
+            return -1;
+        }
+        if (rowLooksLikeInventoryHeader(sheet.getRow(1), formatter)) {
+            return 1;
+        }
+        if (rowLooksLikeInventoryHeader(sheet.getRow(0), formatter)) {
+            return 0;
+        }
+        return -1;
+    }
+
+    static int resolveDataStartRow(Sheet sheet, int headerRowIdx, DataFormatter formatter) {
+        if (headerRowIdx == 1) {
+            Row dbRow = sheet.getRow(2);
+            if (dbRow != null && rowLooksLikeDbFieldRow(dbRow, formatter)) {
+                return 3;
+            }
+            return 2;
+        }
+        return headerRowIdx + 1;
+    }
+
+    private static Map<Integer, String> readHeaders(Row headerRow, DataFormatter formatter) {
+        Map<Integer, String> headers = new LinkedHashMap<Integer, String>();
+        for (Cell cell : headerRow) {
+            String header = text(formatter.formatCellValue(cell));
+            if (!header.isEmpty()) {
+                headers.put(Integer.valueOf(cell.getColumnIndex()), header);
+            }
+        }
+        return headers;
+    }
+
+    private static boolean rowLooksLikeInventoryHeader(Row row, DataFormatter formatter) {
+        if (row == null) {
+            return false;
+        }
+        boolean hasPlant = false;
+        boolean hasMaterial = false;
+        for (Cell cell : row) {
+            String header = text(formatter.formatCellValue(cell));
+            if ("工厂".equals(header) || "Plant".equalsIgnoreCase(header)) {
+                hasPlant = true;
+            }
+            if (isMaterialHeader(header)) {
+                hasMaterial = true;
+            }
+        }
+        return hasPlant && hasMaterial;
+    }
+
+    static boolean rowHasMaterialNo(Map<String, String> row) {
+        if (row == null || row.isEmpty()) {
+            return false;
+        }
+        for (String key : row.keySet()) {
+            if (isMaterialHeader(key) && !text(row.get(key)).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isMaterialHeader(String header) {
+        if (header == null) {
+            return false;
+        }
+        String h = header.trim();
+        return "物料号".equals(h) || "MaterialNo".equalsIgnoreCase(h)
+                || "物料".equals(h) || "料号".equals(h) || "物料编号".equals(h);
+    }
+
+    private static boolean rowLooksLikeDbFieldRow(Row row, DataFormatter formatter) {
+        if (row == null) {
+            return false;
+        }
+        for (Cell cell : row) {
+            String value = text(formatter.formatCellValue(cell));
+            if ("Plant".equalsIgnoreCase(value) || "MaterialNo".equalsIgnoreCase(value)
+                    || "StorageLocation".equalsIgnoreCase(value) || "ProjectName".equalsIgnoreCase(value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String text(String value) {
+        return value == null ? "" : value.trim();
+    }
+}
