@@ -29,6 +29,9 @@ SPRING_PROFILE=prod
 # 机器约 64G：大表 XSSF 落盘建议 24g 堆，留余量给 OS/Nginx/Agent
 JAVA_OPTS=-Xms8g -Xmx24g -XX:+UseG1GC -XX:MaxGCPauseMillis=200
 BACKEND_JAR_NAME=poi-service.jar
+PVA_JAR_NAME=pva-service.jar
+PVA_SERVICE_PORT=8082
+PVA_JAVA_OPTS=-Xms256m -Xmx2g
 
 # ---------- desktop-agent / iCoRD 凭证 ----------
 ICORD_USERNAME=jinrong.lai

@@ -191,6 +191,20 @@ const allPages = {
     title: '项目清单维护',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaProjectList']
   },
+  pvaInventoryEdit: {
+    entry: 'src/pages/pvaInventoryEdit/main.js',
+    template: 'public/index.html',
+    filename: 'pvaInventoryEdit/index.html',
+    title: 'SAP库存明细维护',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaInventoryEdit']
+  },
+  pvaInventoryExport: {
+    entry: 'src/pages/pvaInventoryExport/main.js',
+    template: 'public/index.html',
+    filename: 'pvaInventoryExport/index.html',
+    title: 'SAP库存明细导出',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaInventoryExport']
+  },
   agentCommand: {
     entry: 'src/pages/agentCommand/main.js',
     template: 'public/index.html',
@@ -233,6 +247,14 @@ module.exports = defineConfig({
   
   devServer: {
     port: 8091,
+    onListening(devServer) {
+      const addr = devServer.server.address()
+      const port = typeof addr === 'object' && addr ? addr.port : 0
+      if (port !== 8091) {
+        console.error(`[devServer] 需要端口 8091，当前为 ${port}。请先关闭占用 8091 的进程后重启。`)
+        process.exit(1)
+      }
+    },
     // 不自动打开浏览器，避免拉起带 --no-sandbox 的调试 Chrome；请手动在常用浏览器访问 localhost:8091
     open: false,
     // 编译错误仍显示；关闭「运行时未捕获」全屏层（含 Element Plus 表格触发的 ResizeObserver 误报，真实异常见控制台）
@@ -272,6 +294,8 @@ module.exports = defineConfig({
         { from: /^\/pvaReport/, to: '/pvaReport/index.html' },
         { from: /^\/pvaDashboard/, to: '/pvaDashboard/index.html' },
         { from: /^\/pvaProjectList/, to: '/pvaProjectList/index.html' },
+        { from: /^\/pvaInventoryEdit/, to: '/pvaInventoryEdit/index.html' },
+        { from: /^\/pvaInventoryExport/, to: '/pvaInventoryExport/index.html' },
         { from: /^\/agentCommand/, to: '/agentCommand/index.html' }
       ]
     },

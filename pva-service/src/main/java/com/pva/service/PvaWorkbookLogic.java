@@ -77,6 +77,12 @@ final class PvaWorkbookLogic {
             "项目2-合并", "项目清单", "产品组", "转产状态", "项目号", "MC", "PM", "PDM",
             "_level", "_id", "_parent", "预算使用率"
     ));
+    /** 汇总行不计入「未匹配」项目的库存金额（明细仍保留该行供核对）。 */
+    private static final Set<String> STOCK_EXCLUDE_UNMATCHED_KEYS = new HashSet<String>(Arrays.asList(
+            "原材料库存价值", "半成品库存价值", "成品库存价值",
+            "库存 无法消耗", "库存 缓慢消耗", "库存 正常消耗",
+            "库存总价值"
+    ));
 
     private PvaWorkbookLogic() {
     }
@@ -325,7 +331,7 @@ final class PvaWorkbookLogic {
             if (!versionMatches(row, facts.versionNo)) {
                 continue;
             }
-            String project = opoProjectNo(row);
+            String project = rowProjectKey(row, projectByKey);
             opoByProject.put(project, nvl(opoByProject.get(project)).add(num(row.get("价值-本月"))));
         }
         Map<String, Map<Integer, BigDecimal>> rdMonths = rdConsumeMonths(facts.consume);
@@ -432,6 +438,7 @@ final class PvaWorkbookLogic {
         row.put("项目清单", title);
         row.put("产品组", title);
         sumNumeric(row, details);
+        applyClassFormulas(row);
         refreshBudgetRate(row, false);
         compactZeros(row);
         return row;
@@ -449,9 +456,11 @@ final class PvaWorkbookLogic {
                                                       Map<String, BigDecimal> budgetByProject) {
             Map<String, String> project = findProject(projectByKey, name);
             Map<String, Object> row = new LinkedHashMap<String, Object>();
-            row.put("项目2-合并", firstNonEmpty(project.get("merged"), firstNonEmpty(project.get("name"), name)));
-            row.put("项目清单", firstNonEmpty(project.get("name"), name));
-            row.put("产品组", na(groupOf(project)));
+            boolean unmatched = "NA".equalsIgnoreCase(name);
+            row.put("项目2-合并", unmatched ? "未匹配"
+                    : firstNonEmpty(project.get("merged"), firstNonEmpty(project.get("name"), name)));
+            row.put("项目清单", unmatched ? "未匹配" : firstNonEmpty(project.get("name"), name));
+            row.put("产品组", unmatched ? "NA" : na(groupOf(project)));
             row.put("PM", na(project.get("pm")));
             row.put("PDM", na(project.get("pdm")));
             row.put("项目号", project.get("projectNo"));
@@ -465,7 +474,7 @@ final class PvaWorkbookLogic {
             putAmt(row, "库存 缓慢消耗", get(consume, "缓慢消耗"));
             putAmt(row, "库存 正常消耗", get(consume, "正常消耗"));
             putAmt(row, "WIP价值", getAmt(wipByProject, firstNonEmpty(project.get("projectNo"), name)));
-            putAmt(row, "OPO价值", getAmt(opoByProject, firstNonEmpty(project.get("projectNo"), name)));
+            putAmt(row, "OPO价值", getAmt(opoByProject, name));
             Map<Integer, BigDecimal> months = lookupRdMonths(rdMonths, name, project);
             if (months != null) {
                 for (int i = 0; i < MONTHS.length; i++) {
@@ -566,6 +575,7 @@ final class PvaWorkbookLogic {
         row.put("产品组", productGroup);
         row.put("项目清单", projectName);
         sumNumeric(row, lines);
+        applyAnalysisFormulas(row);
         refreshBudgetRate(row, true);
         compactZeros(row);
         return row;
@@ -645,8 +655,38 @@ final class PvaWorkbookLogic {
             }
         }
         for (String key : keys) {
-            putAmt(target, key, sum(details, key));
+            if (STOCK_EXCLUDE_UNMATCHED_KEYS.contains(key)) {
+                putAmt(target, key, sumExcludingUnmatchedStock(details, key));
+            } else {
+                putAmt(target, key, sum(details, key));
+            }
         }
+    }
+
+    private static boolean isUnmatchedProjectRow(Map<String, Object> row) {
+        return "未匹配".equals(text(row.get("项目清单")));
+    }
+
+    private static boolean isUnmatchedInventoryLine(Map<String, Object> row) {
+        if (isUnmatchedProjectRow(row)) {
+            return true;
+        }
+        String project = text(row.get("项目"));
+        if ("NA".equalsIgnoreCase(project) || "未匹配".equals(project)) {
+            return true;
+        }
+        return "NA".equalsIgnoreCase(text(row.get("ProjectLookup")));
+    }
+
+    private static BigDecimal sumExcludingUnmatchedStock(List<Map<String, Object>> rows, String key) {
+        BigDecimal total = BigDecimal.ZERO;
+        for (Map<String, Object> row : rows) {
+            if (isUnmatchedProjectRow(row)) {
+                continue;
+            }
+            total = total.add(num(row.get(key)));
+        }
+        return total;
     }
 
     private static void refreshBudgetRate(Map<String, Object> row, boolean analysis) {
@@ -752,7 +792,7 @@ final class PvaWorkbookLogic {
         BigDecimal wip = num(row.get("WIP价值"));
         BigDecimal opo = num(row.get("OPO价值"));
         putAmt(row, "库存总价值", stock);
-        alignConsumeToStock(row, stock);
+        alignConsumeToStock(row);
         putAmt(row, "价值合计 （库存+OPO+WIP）", stock.add(wip).add(opo));
         BigDecimal monthSum = BigDecimal.ZERO;
         for (String month : MONTHS) {
@@ -769,7 +809,7 @@ final class PvaWorkbookLogic {
         BigDecimal fin = num(row.get("成品库存价值"));
         BigDecimal stock = raw.add(semi).add(fin);
         putAmt(row, "库存总价值", stock);
-        alignConsumeToStock(row, stock);
+        alignConsumeToStock(row);
         putAmt(row, "价值合计 （库存+OPO+WIP）",
                 stock.add(num(row.get("WIP价值"))).add(num(row.get("OPO价值"))));
         BigDecimal monthSum = BigDecimal.ZERO;
@@ -796,17 +836,18 @@ final class PvaWorkbookLogic {
         applyConsumeDerived(row, monthSum);
     }
 
-    /** 最终版：无法+缓慢+正常 = 库存总价值；未判定消耗的金额归入正常消耗。 */
-    private static void alignConsumeToStock(Map<String, Object> row, BigDecimal stock) {
-        BigDecimal none = num(row.get("库存 无法消耗"));
-        BigDecimal slow = num(row.get("库存 缓慢消耗"));
-        BigDecimal normal = stock.subtract(none).subtract(slow);
-        if (normal.compareTo(BigDecimal.ZERO) < 0) {
-            normal = BigDecimal.ZERO;
-        }
+    /** 按消耗规则加总；半成品/成品比对不到等未判定金额不并入正常消耗。 */
+    private static void alignConsumeToStock(Map<String, Object> row) {
+        BigDecimal none = clampAmt(num(row.get("库存 无法消耗")));
+        BigDecimal slow = clampAmt(num(row.get("库存 缓慢消耗")));
+        BigDecimal normal = clampAmt(num(row.get("库存 正常消耗")));
         putAmt(row, "库存 无法消耗", none);
         putAmt(row, "库存 缓慢消耗", slow);
         putAmt(row, "库存 正常消耗", normal);
+    }
+
+    private static BigDecimal clampAmt(BigDecimal amt) {
+        return amt.compareTo(BigDecimal.ZERO) < 0 ? BigDecimal.ZERO : amt;
     }
 
     private static void applyConsumeDerived(Map<String, Object> row, BigDecimal monthSum) {
@@ -930,17 +971,17 @@ final class PvaWorkbookLogic {
                 Arrays.asList("项目", "项目号", "无法消耗", "正常消耗", "缓慢消耗", "总计"),
                 consumeCrosstab(facts)));
         blocks.add(aggregate("料号分布", Arrays.asList("项目组", "物料分类"),
-                Arrays.asList("物料号"), facts.inventory,
+                Arrays.asList("物料号"), matchedInventory(facts.inventory),
                 new String[]{"价值-本月", "AmtWithin180Days", "Amt181To360Days", "Amt361To540Days", "AmtOver541Days"},
                 new String[]{"价值-本月", "180天内金额", "181-360天金额", "361-540天金额", "541天以上金额"}));
         blocks.add(aggregate("品类分布", Arrays.asList("项目组", "物料分类", "处理建议"),
-                Arrays.asList("品类"), facts.inventory,
+                Arrays.asList("品类"), matchedInventory(facts.inventory),
                 new String[]{"价值-本月"}, new String[]{"库存总价值"}));
         blocks.add(aggregate("物料组品类", Arrays.asList("项目组", "物料分类", "处理建议"),
-                Arrays.asList("品类", "物料组描述"), facts.inventory,
+                Arrays.asList("品类", "物料组描述"), matchedInventory(facts.inventory),
                 new String[]{"价值-本月"}, new String[]{"库存总价值"}));
         blocks.add(aggregate("项目组汇总", Collections.<String>emptyList(),
-                Arrays.asList("项目组"), facts.inventory,
+                Arrays.asList("项目组"), matchedInventory(facts.inventory),
                 new String[]{"价值-本月"}, new String[]{"库存总价值"}));
         return blocks;
     }
@@ -979,6 +1020,16 @@ final class PvaWorkbookLogic {
                 new String[]{"上周WIP总金额", "本周WIP总金额", "差异"},
                 new String[]{"上周WIP总金额", "本周WIP总金额", "差异"}));
         return blocks;
+    }
+
+    private static List<Map<String, Object>> matchedInventory(List<Map<String, Object>> inventory) {
+        List<Map<String, Object>> kept = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> row : inventory) {
+            if (!isUnmatchedInventoryLine(row)) {
+                kept.add(row);
+            }
+        }
+        return kept;
     }
 
     private static List<Map<String, Object>> stockValueCrosstab(Facts facts) {
@@ -1027,7 +1078,9 @@ final class PvaWorkbookLogic {
             BigDecimal amt = num(src.get("价值-本月"));
             row.put("总计", num(row.get("总计")).add(amt));
             String rule = normalizeConsume(text(src.get("消耗规则")));
-            row.put(rule, num(row.get(rule)).add(amt));
+            if (!rule.isEmpty()) {
+                row.put(rule, num(row.get(rule)).add(amt));
+            }
         }
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>(byProject.values());
         for (Map<String, Object> row : rows) {
@@ -1141,23 +1194,21 @@ final class PvaWorkbookLogic {
             String merged = text(row.get("ProjectNameMerged")).trim();
             String projectNo = text(row.get("ProjectNo")).trim();
             String alias = text(row.get("ProjectAlias")).trim();
-            if (!code.isEmpty()) {
-                result.putIfAbsent(code, info);
-            }
-            if (!name.isEmpty()) {
-                result.putIfAbsent(name, info);
-            }
-            if (!merged.isEmpty()) {
-                result.putIfAbsent(merged, info);
-            }
-            if (!projectNo.isEmpty()) {
-                result.putIfAbsent(projectNo, info);
-            }
-            if (!alias.isEmpty()) {
-                result.putIfAbsent(alias, info);
-            }
+            putProjectKey(result, code, info);
+            putProjectKey(result, name, info);
+            putProjectKey(result, merged, info);
+            putProjectKey(result, projectNo, info);
+            putProjectKey(result, alias, info);
         }
         return result;
+    }
+
+    private static void putProjectKey(Map<String, Map<String, String>> index, String key,
+                                      Map<String, String> info) {
+        if (key == null || key.isEmpty() || "NA".equalsIgnoreCase(key.trim())) {
+            return;
+        }
+        index.putIfAbsent(key, info);
     }
 
     private static Map<String, String> findProject(Map<String, Map<String, String>> index, String name) {
@@ -1222,19 +1273,26 @@ final class PvaWorkbookLogic {
         }
     }
 
-    private static String opoProjectNo(Map<String, Object> row) {
-        String no = firstNonEmpty(text(row.get("ProjectNo")), text(row.get("项目号")));
-        if (no.isEmpty() || "NA".equalsIgnoreCase(no)) {
-            return "NA";
-        }
-        return no;
-    }
-
     private static String rowProjectKey(Map<String, Object> row, Map<String, Map<String, String>> projectByKey) {
         String no = firstNonEmpty(text(row.get("ProjectNo")), text(row.get("项目号")));
         String name = firstNonEmpty(text(row.get("ProjectName")), text(row.get("项目")));
+        if (no.isEmpty() && name.startsWith("[")) {
+            int end = name.indexOf(']');
+            if (end > 1) {
+                no = name.substring(1, end).trim();
+                name = name.substring(end + 1).trim();
+            }
+        }
         String official = officialName(firstNonEmpty(no, name), projectByKey);
-        return official.isEmpty() ? "NA" : official;
+        if (!official.isEmpty() && !"NA".equalsIgnoreCase(official) && !"未匹配".equals(official)) {
+            return official;
+        }
+        // 匹配链已保证兜底；这里再防一层，避免汇总仍出现 NA
+        String rd = officialName("500000", projectByKey);
+        if (rd.isEmpty()) {
+            rd = officialName("研发公用项目", projectByKey);
+        }
+        return rd.isEmpty() ? "研发公用项目" : rd;
     }
 
     /** 一侧有项目却没有库存、另一侧有多余行时，挪一行过去，保证一对一。 */
@@ -1353,7 +1411,7 @@ final class PvaWorkbookLogic {
         String consume = normalizeConsume(text(line.get("消耗规则")));
         for (String project : projects) {
             add(stockByProject, project, kind, share);
-            if (consumeByProject != null) {
+            if (consumeByProject != null && !consume.isEmpty()) {
                 add(consumeByProject, project, consume, share);
             }
         }
@@ -1472,7 +1530,7 @@ final class PvaWorkbookLogic {
         if ("无法消耗".equals(rule) || "缓慢消耗".equals(rule) || "正常消耗".equals(rule)) {
             return rule;
         }
-        return "正常消耗";
+        return "";
     }
 
     private static BigDecimal splitAmount(BigDecimal amt, int n) {
@@ -1546,7 +1604,11 @@ final class PvaWorkbookLogic {
             Map<String, Map<String, String>> projectByKey) {
         Map<String, Map<String, BigDecimal>> result = new LinkedHashMap<String, Map<String, BigDecimal>>();
         for (Map.Entry<String, Map<String, BigDecimal>> entry : source.entrySet()) {
-            String key = officialName(entry.getKey(), projectByKey);
+            String raw = entry.getKey();
+            String key = officialName(raw, projectByKey);
+            if (key.isEmpty() && raw != null && "NA".equalsIgnoreCase(raw.trim())) {
+                key = "NA";
+            }
             if (key.isEmpty() || entry.getValue() == null) {
                 continue;
             }
@@ -1749,7 +1811,14 @@ final class PvaWorkbookLogic {
 
     private static String groupOf(Map<String, String> project) {
         String group = project.get("group");
-        return group == null || group.isEmpty() ? "其他" : group;
+        if (group == null || group.isEmpty()) {
+            return "其他";
+        }
+        // 成研项目并入「其他」，不再单独成组
+        if (group.contains("成研")) {
+            return "其他";
+        }
+        return group;
     }
 
     private static boolean isCoherentGroup(String group) {

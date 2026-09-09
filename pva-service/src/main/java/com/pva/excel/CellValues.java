@@ -62,6 +62,18 @@ public final class CellValues {
         return BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
     }
 
+    /** 读单元格原始文本；数字列返回完整精度，不用 #,##0 显示值。 */
+    public static String rawCellText(Cell cell) {
+        if (cell == null) {
+            return "";
+        }
+        CellType type = resultType(cell);
+        if (type == CellType.NUMERIC && !DateUtil.isCellDateFormatted(cell)) {
+            return exactNumberText(cell.getNumericCellValue());
+        }
+        return rawString(cell).trim();
+    }
+
     public static String headerText(Cell cell) {
         if (cell == null) {
             return "";
@@ -247,11 +259,20 @@ public final class CellValues {
         return parseDateText(text);
     }
 
+    /** PR 料号常带版本后缀，如 100-0875#A；匹配前去掉 # 及之后部分。 */
+    public static String stripRevisionSuffix(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        int idx = raw.indexOf('#');
+        return idx >= 0 ? raw.substring(0, idx) : raw;
+    }
+
     public static String normalizePartNo(String raw) {
         if (raw == null) {
             return "";
         }
-        String text = raw.trim().replace('\u00A0', ' ').replace(" ", "");
+        String text = stripRevisionSuffix(raw).trim().replace('\u00A0', ' ').replace(" ", "");
         if (text.isEmpty()) {
             return "";
         }
@@ -269,6 +290,32 @@ public final class CellValues {
         return text;
     }
 
+    /** 去空格/科学计数，但保留 #A/#B 等后缀（MainMtrCode 完整匹配用）。 */
+    public static String normalizePartNoKeepRevision(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String text = raw.trim().replace('\u00A0', ' ').replace(" ", "");
+        if (text.isEmpty()) {
+            return "";
+        }
+        if (text.matches("(?i)[-+]?\\d+(\\.\\d+)?e[-+]?\\d+")) {
+            try {
+                text = new BigDecimal(text).stripTrailingZeros().toPlainString();
+            } catch (NumberFormatException ignored) {
+                return text;
+            }
+        }
+        int hash = text.indexOf('#');
+        String head = hash >= 0 ? text.substring(0, hash) : text;
+        String tail = hash >= 0 ? text.substring(hash) : "";
+        int dot = head.indexOf('.');
+        if (dot > 0 && head.substring(dot + 1).matches("0+")) {
+            head = head.substring(0, dot);
+        }
+        return head + tail;
+    }
+
     public static String partMatchKey(String raw) {
         String text = normalizePartNo(raw);
         if (text.isEmpty()) {
@@ -279,5 +326,21 @@ public final class CellValues {
             i++;
         }
         return text.substring(i).toUpperCase(Locale.ROOT);
+    }
+
+    /** MainMtrCode 完整键：不去 #，仅规整空格/大小写。 */
+    public static String partMatchKeyKeepRevision(String raw) {
+        String text = normalizePartNoKeepRevision(raw);
+        if (text.isEmpty()) {
+            return "";
+        }
+        int hash = text.indexOf('#');
+        String head = hash >= 0 ? text.substring(0, hash) : text;
+        String tail = hash >= 0 ? text.substring(hash) : "";
+        int i = 0;
+        while (i < head.length() - 1 && head.charAt(i) == '0') {
+            i++;
+        }
+        return (head.substring(i) + tail).toUpperCase(Locale.ROOT);
     }
 }

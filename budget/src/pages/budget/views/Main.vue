@@ -276,6 +276,14 @@ export default {
               path: '/pvaProjectList/',
               type: 'warning',
               hint: '项目号主键，保存后标记已更新'
+            },
+            {
+              pageKey: 'pvaInventoryEdit',
+              label: 'SAP 库存明细：在线维护 / 导出 Excel 提交',
+              desc: '库存明细',
+              path: '/pvaInventoryEdit/',
+              type: 'warning',
+              hint: '网格编辑或导出 .xlsm，改完可导入或点一键提交'
             }
           ]
         },
@@ -424,8 +432,21 @@ export default {
               _ii: ii
             }))
             .filter((item) => {
+              // 系统与权限：只认超级管理员，不受角色 pageKeys 裁剪（避免菜单时有时无）
+              if (group.requireSuperAdmin) {
+                if (!kw) return true
+                return (
+                  fuzzyMatchUsername(item.desc, kw) ||
+                  fuzzyMatchUsername(item.label, kw) ||
+                  fuzzyMatchUsername(group.title, kw) ||
+                  fuzzyMatchUsername(item.hint || '', kw) ||
+                  String(item.path || '').toLowerCase().includes(kw.toLowerCase())
+                )
+              }
               if (item.pageKey === 'pvaUpload' && !this.canOpenPvaUpload) return false
-              if (visible && item.pageKey && !visible.has(item.pageKey)) return false
+              if (visible && item.pageKey && !this.canShowPortalItem(item.pageKey, visible)) {
+                return false
+              }
               if (!kw) return true
               return (
                 fuzzyMatchUsername(item.desc, kw) ||
@@ -540,6 +561,14 @@ export default {
     },
     itemKey(gi, ii) {
       return `g${gi}:${ii}`
+    },
+    canShowPortalItem(pageKey, visible) {
+      if (!pageKey || !visible) return true
+      if (visible.has(pageKey)) return true
+      if (pageKey === 'pvaInventoryEdit' || pageKey === 'pvaInventoryExport') {
+        return visible.has('pvaInventoryEdit') || visible.has('pvaReport') || visible.has('pvaDashboard') || visible.has('pvaProjectList')
+      }
+      return false
     },
     formatTime(v) {
       if (!v) return '—'

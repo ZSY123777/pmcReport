@@ -202,9 +202,9 @@ function hiddenStatsRow(row) {
   )
 }
 
-const MAINTAIN_MONTHLY = ['doWip', 'opo', 'rdInventory', 'rdConsume', 'rdWorkOrder', 'wip', 'pr']
+const MAINTAIN_MONTHLY = ['doWip', 'opo', 'rdInventory', 'rdConsume', 'rdWorkOrder', 'wip', 'pr', 'bomCatalog']
 const MAINTAIN_YEARLY = ['projectBudget']
-const MAINTAIN_ONCE = ['bomCatalog', 'doWipProject', 'projectList', 'materialCategory']
+const MAINTAIN_ONCE = ['doWipProject', 'projectList', 'materialCategory']
 const STATS_ORDER = [...MAINTAIN_MONTHLY, ...MAINTAIN_YEARLY, ...MAINTAIN_ONCE]
 
 function maintainMeta(tableKey) {
@@ -240,7 +240,7 @@ export default {
           key: 'opo',
           label: 'OPO',
           tableName: 'PVA_Opo',
-          hint: 'OPO *.xlsx，各年度 sheet 一并导入。可在原表最后加「项目」「项目号」手填，已填的不覆盖。空白行跟上月同一采购订单/PR 行带出项目，再按 BOM清册补',
+          hint: 'OPO *.xlsx。当月可不带项目：①B列（公司+物料）对上月 ②C列对PR ③物料号对PR ④物料号对料号vs项目。已填或手改的不覆盖',
           file: null,
           loading: false,
           result: '',
@@ -250,7 +250,7 @@ export default {
           key: 'rdInventory',
           label: 'RD库存',
           tableName: 'PVA_RdInventory',
-          hint: 'RD库存*.xlsx。空白项目跟上月同一料号库存带出，不再用物料号项目表',
+          hint: 'RD库存*.xlsx。当月可不带项目名：①A列（工厂+物料）对上月 ②物料号对PR ③物料号对料号vs项目。归属/建议/消耗规则按上月+BOM/EVB口径自动填',
           file: null,
           loading: false,
           result: '',
@@ -260,7 +260,7 @@ export default {
           key: 'bomCatalog',
           label: 'BOM清册',
           tableName: 'PVA_BomCatalog',
-          hint: 'Sheet「BOM清册」：W 需求用量、X 6个月总需求、Y 总需求。一次性维护，每次导入整表替换',
+          hint: 'RD需求汇总.xlsx，Sheet「物料需求(RD)」：A~U 列原样；BOM料号匹配；6个月总需求=第1行精准分配+预分配各列动态求和（遇DP止，列数随月份变），求和后四舍五入取整。版本号按上传月份 YYYYMM，只替换当月',
           file: null,
           loading: false,
           templateLoading: false,
@@ -376,7 +376,7 @@ export default {
           kicker: 'MONTHLY',
           title: '按月维护',
           description: '每月更新业务数据，导入后只替换当前版本。库存 / OPO 空白项目跟上月数据，再按 BOM清册补。',
-          keys: ['doWip', 'opo', 'rdInventory', 'rdConsume', 'rdWorkOrder', 'wip', 'pr']
+          keys: ['doWip', 'opo', 'rdInventory', 'rdConsume', 'rdWorkOrder', 'wip', 'pr', 'bomCatalog']
         },
         {
           key: 'yearly',
@@ -389,8 +389,8 @@ export default {
           key: 'once',
           kicker: 'ONE-TIME',
           title: '一次性维护',
-          description: 'BOM清册、DO工单对应项目、项目清单、材料分类不常改，导入后整表替换。',
-          keys: ['bomCatalog', 'doWipProject', 'projectList', 'materialCategory']
+          description: 'DO工单对应项目、项目清单、材料分类不常改，导入后整表替换。',
+          keys: ['doWipProject', 'projectList', 'materialCategory']
         }
       ]
       return definitions.map((group) => ({

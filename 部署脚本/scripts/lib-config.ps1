@@ -1,4 +1,4 @@
-﻿# 解析 deploy.config（KEY=VALUE，# 开头为注释）
+# 解析 deploy.config（KEY=VALUE，# 开头为注释）
 
 function Get-DeployRootDir {
     return $PSScriptRoot
@@ -45,16 +45,23 @@ function Read-DeployConfig {
 
     $cfg["FRONTEND_DIR"] = if ($cfg["FRONTEND_DIR"]) { $cfg["FRONTEND_DIR"] } else { Join-Path $cfg["_REPO_ROOT"] "budget" }
     $cfg["BACKEND_DIR"] = if ($cfg["BACKEND_DIR"]) { $cfg["BACKEND_DIR"] } else { Join-Path $cfg["_REPO_ROOT"] "poi-service" }
+    $cfg["PVA_DIR"] = if ($cfg["PVA_DIR"]) { $cfg["PVA_DIR"] } else { Join-Path $cfg["_REPO_ROOT"] "pva-service" }
     $cfg["AGENT_DIR"] = if ($cfg["AGENT_DIR"]) { $cfg["AGENT_DIR"] } else { Join-Path $cfg["_REPO_ROOT"] "desktop-agent" }
     $cfg["FRONTEND_ZIP"] = Join-Path $cfg["FRONTEND_DIR"] "dist.zip"
     $jarName = if ($cfg["BACKEND_JAR_NAME"]) { $cfg["BACKEND_JAR_NAME"] } else { "poi-service.jar" }
     $cfg["BACKEND_JAR_PATH"] = Join-Path $cfg["BACKEND_DIR"] ("target\" + $jarName)
+    $pvaJarName = if ($cfg["PVA_JAR_NAME"]) { $cfg["PVA_JAR_NAME"] } else { "pva-service.jar" }
+    $cfg["PVA_JAR_NAME"] = $pvaJarName
+    $cfg["PVA_JAR_PATH"] = Join-Path $cfg["PVA_DIR"] ("target\" + $pvaJarName)
+    if (-not $cfg["PVA_SERVICE_PORT"]) { $cfg["PVA_SERVICE_PORT"] = "8082" }
+    if (-not $cfg["PVA_JAVA_OPTS"]) { $cfg["PVA_JAVA_OPTS"] = "-Xms256m -Xmx2g" }
 
     $remoteDir = if ($cfg["REMOTE_DIR"]) { $cfg["REMOTE_DIR"] } else { "/home/l/local/budget" }
     $remoteDir = $remoteDir.TrimEnd("/")
     $cfg["REMOTE_DIR"] = $remoteDir
     $cfg["REMOTE_FRONTEND_ZIP"] = "$remoteDir/dist.zip"
     $cfg["REMOTE_BACKEND_JAR"] = "$remoteDir/jar/$jarName"
+    $cfg["REMOTE_PVA_JAR"] = "$remoteDir/jar/$pvaJarName"
 
     return $cfg
 }

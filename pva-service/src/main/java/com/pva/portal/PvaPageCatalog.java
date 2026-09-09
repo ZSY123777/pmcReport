@@ -1,0 +1,58 @@
+package com.pva.portal;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 项目价值分析页面目录（与前端 Main.vue pageKey 对齐）。
+ */
+public final class PvaPageCatalog {
+
+    public static final String UPLOAD_PAGE = "pvaUpload";
+
+    private static final List<String> VIEW_PAGE_KEYS = Collections.unmodifiableList(Arrays.asList(
+            "pvaReport",
+            "pvaDashboard",
+            "pvaProjectList",
+            "pvaInventoryEdit"
+    ));
+
+    private PvaPageCatalog() {
+    }
+
+    public static List<Map<String, Object>> allPages() {
+        List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
+        add(list, UPLOAD_PAGE, "原始表上传", "项目价值分析", "/pvaUpload/");
+        add(list, "pvaReport", "数据查询", "项目价值分析", "/pvaReport/");
+        add(list, "pvaDashboard", "项目价值分析", "项目价值分析", "/pvaDashboard/");
+        add(list, "pvaProjectList", "项目清单维护", "项目价值分析", "/pvaProjectList/");
+        add(list, "pvaInventoryEdit", "SAP库存明细", "项目价值分析", "/pvaInventoryEdit/");
+        return Collections.unmodifiableList(list);
+    }
+
+    public static List<String> allPageKeys() {
+        List<String> keys = new ArrayList<String>();
+        for (Map<String, Object> page : allPages()) {
+            keys.add(String.valueOf(page.get("pageKey")));
+        }
+        return keys;
+    }
+
+    public static List<String> viewPageKeys() {
+        return VIEW_PAGE_KEYS;
+    }
+
+    private static void add(List<Map<String, Object>> list, String pageKey, String title,
+                            String groupName, String path) {
+        Map<String, Object> item = new LinkedHashMap<String, Object>();
+        item.put("pageKey", pageKey);
+        item.put("title", title);
+        item.put("groupName", groupName);
+        item.put("path", path);
+        list.add(item);
+    }
+}

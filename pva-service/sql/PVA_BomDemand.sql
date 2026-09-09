@@ -1,11 +1,7 @@
--- BOM清册：完整列见 sql/PVA_BomCatalog.sql
--- EVB BOM 不再从页面上传；表保留给旧数据/消耗规则回退。
+-- BOM清册：完整列见 sql/PVA_BomCatalog.sql（RD需求汇总 / 物料需求 RD）
 
 IF OBJECT_ID(N'dbo.PVA_BomCatalog', N'U') IS NULL
 CREATE TABLE dbo.PVA_BomCatalog (
-    ProjectListName         NVARCHAR(255)   NULL,
-    ProjectGroup            NVARCHAR(100)   NULL,
-    MaterialType            NVARCHAR(50)    NULL,
     Model                   NVARCHAR(100)   NULL,
     ProjectCode             NVARCHAR(50)    NULL,
     ProcessPcbaPn           NVARCHAR(80)    NULL,
@@ -27,7 +23,7 @@ CREATE TABLE dbo.PVA_BomCatalog (
     MainAlternateGroup      NVARCHAR(50)    NULL,
     DemandQty               DECIMAL(18, 4)  NULL,
     SixMonthDemand          DECIMAL(18, 4)  NULL,
-    TotalDemand             DECIMAL(18, 4)  NULL,
+    VersionNo               CHAR(6)         NULL,
     UploadTime DATETIME NOT NULL CONSTRAINT DF_PVA_BomCatalog_UploadTime DEFAULT (GETDATE())
 );
 

@@ -73,10 +73,17 @@ public class PvaViewAllService {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("mc", name);
         out.put("viewAll", Boolean.valueOf(viewAll));
+        out.put("canEdit", Boolean.valueOf(canEditMcData(name)));
         out.put("label", name.isEmpty()
                 ? "未登录，看不到项目数据"
-                : (viewAll ? name + " · 可看全部" : name + " · 仅本人"));
+                : (viewAll ? name + " · 可看全部（只读）" : name + " · 仅本人可改"));
         return out;
+    }
+
+    /** 看全部账号只读；普通 MC 可维护本人数据。 */
+    public boolean canEditMcData(String viewer) {
+        String restrictMc = restrictMc(viewer);
+        return restrictMc != null && !restrictMc.isEmpty();
     }
 
     public List<String> list() {

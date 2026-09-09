@@ -48,6 +48,14 @@ public final class PvaExportStyles {
     public final CellStyle integerAlt;
     public final CellStyle date;
     public final CellStyle dateAlt;
+    /** 库存明细导出：可编辑列表头 */
+    public final CellStyle editableHeader;
+    /** 库存明细导出：可编辑列文本 */
+    public final CellStyle editableText;
+    /** 库存明细导出：可编辑列数值 */
+    public final CellStyle editableNumber;
+    /** 库存明细导出：可编辑列整数 */
+    public final CellStyle editableInteger;
 
     private final CellStyle[] texts;
     private final CellStyle[] numbers;
@@ -58,7 +66,9 @@ public final class PvaExportStyles {
     private PvaExportStyles(CellStyle sheetTitle, CellStyle sectionTitle,
                             CellStyle header, CellStyle headerChild,
                             CellStyle[] texts, CellStyle[] numbers, CellStyle[] integers,
-                            CellStyle[] percents, CellStyle[] dates) {
+                            CellStyle[] percents, CellStyle[] dates,
+                            CellStyle editableHeader, CellStyle editableText,
+                            CellStyle editableNumber, CellStyle editableInteger) {
         this.sheetTitle = sheetTitle;
         this.sectionTitle = sectionTitle;
         this.header = header;
@@ -76,6 +86,10 @@ public final class PvaExportStyles {
         this.integerAlt = integers[BAND_ALT];
         this.date = dates[BAND_WHITE];
         this.dateAlt = dates[BAND_ALT];
+        this.editableHeader = editableHeader;
+        this.editableText = editableText;
+        this.editableNumber = editableNumber;
+        this.editableInteger = editableInteger;
     }
 
     public static PvaExportStyles create(Workbook workbook) {
@@ -122,8 +136,15 @@ public final class PvaExportStyles {
             dates[band] = data(xssf, rowFont, band, HorizontalAlignment.CENTER, FMT_DATE);
         }
 
+        XSSFFont editableHeaderFont = font(xssf, 10, true, false);
+        CellStyle editableHeader = headerStyle(xssf, editableHeaderFont, 255, 217, 102);
+        CellStyle editableText = data(xssf, dataFont, 255, 255, 153, HorizontalAlignment.LEFT, null);
+        CellStyle editableNumber = data(xssf, dataFont, 255, 255, 153, HorizontalAlignment.RIGHT, FMT_NUMBER);
+        CellStyle editableInteger = data(xssf, dataFont, 255, 255, 153, HorizontalAlignment.RIGHT, FMT_INTEGER);
+
         return new PvaExportStyles(sheetTitle, sectionTitle, header, headerChild,
-                texts, numbers, integers, percents, dates);
+                texts, numbers, integers, percents, dates,
+                editableHeader, editableText, editableNumber, editableInteger);
     }
 
     public CellStyle header(boolean child) {
@@ -201,6 +222,20 @@ public final class PvaExportStyles {
                                   HorizontalAlignment align, String format) {
         XSSFCellStyle style = xssf.createCellStyle();
         fillBand(style, band);
+        borders(style);
+        style.setAlignment(align);
+        style.setVerticalAlignment(VerticalAlignment.CENTER);
+        style.setFont(font);
+        if (format != null) {
+            style.setDataFormat(xssf.createDataFormat().getFormat(format));
+        }
+        return style;
+    }
+
+    private static CellStyle data(XSSFWorkbook xssf, Font font, int r, int g, int b,
+                                  HorizontalAlignment align, String format) {
+        XSSFCellStyle style = xssf.createCellStyle();
+        fill(style, r, g, b);
         borders(style);
         style.setAlignment(align);
         style.setVerticalAlignment(VerticalAlignment.CENTER);

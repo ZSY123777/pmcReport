@@ -24,7 +24,7 @@ if [[ -f "$CONFIG_FILE" ]]; then
     key="$(strip_cr "${line%%=*}")"
     val="$(strip_cr "${line#*=}")"
     case "$key" in
-      REMOTE_DIR|REMOTE_AGENT_DIR|BACKEND_JAR_NAME)
+      REMOTE_DIR|REMOTE_AGENT_DIR|BACKEND_JAR_NAME|PVA_JAR_NAME)
         export "$key=$val"
         ;;
     esac
@@ -44,6 +44,7 @@ elif [[ -n "${REMOTE_AGENT_DIR:-}" ]]; then
 fi
 
 JAR_NAME="$(strip_cr "$JAR_NAME")"
+PVA_JAR_NAME="$(strip_cr "${PVA_JAR_NAME:-pva-service.jar}")"
 
 echo "[stop] DEPLOY_DIR=$DEPLOY_DIR AGENT_DIR=$AGENT_DIR"
 
@@ -52,6 +53,12 @@ if [[ -f "$DEPLOY_DIR/poi-service.pid" ]]; then
   rm -f "$DEPLOY_DIR/poi-service.pid"
 fi
 pkill -f "$JAR_NAME" 2>/dev/null || true
+
+if [[ -f "$DEPLOY_DIR/pva-service.pid" ]]; then
+  kill "$(cat "$DEPLOY_DIR/pva-service.pid")" 2>/dev/null || true
+  rm -f "$DEPLOY_DIR/pva-service.pid"
+fi
+pkill -f "$PVA_JAR_NAME" 2>/dev/null || true
 
 if [[ -d "$AGENT_DIR" ]]; then
   if [[ -f "$AGENT_DIR/run.py" ]]; then
