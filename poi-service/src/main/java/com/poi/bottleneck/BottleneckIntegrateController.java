@@ -1,11 +1,14 @@
 package com.poi.bottleneck;
 
 import com.poi.bottleneck.integrate.BottleneckIntegrateProgressTracker;
+import com.poi.bottleneck.integrate.BottleneckSampleTemplateBuilder;
+import com.poi.bottleneck.integrate.BottleneckSelectedModelsParam;
 import com.poi.common.Result;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -14,6 +17,11 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.async.DeferredResult;
 import org.springframework.web.multipart.MultipartFile;
 
+import javax.servlet.http.HttpServletResponse;
+import java.io.OutputStream;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
 
@@ -34,14 +42,53 @@ public class BottleneckIntegrateController {
     @Qualifier("bottleneckIntegrateExecutor")
     private Executor bottleneckIntegrateExecutor;
 
+    @GetMapping("/template/download")
+    public void downloadTemplate(HttpServletResponse response) {
+        try {
+            byte[] bytes = BottleneckSampleTemplateBuilder.buildWorkbookBytes();
+            String fileName = BottleneckSampleTemplateBuilder.defaultFileName();
+            response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            response.setContentLength(bytes.length);
+            String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+            response.setHeader("Content-Disposition",
+                    "attachment; filename=\"" + fileName + "\"; filename*=UTF-8''" + encoded);
+            try (OutputStream out = response.getOutputStream()) {
+                out.write(bytes);
+                out.flush();
+            }
+        } catch (Exception e) {
+            log.error("瓶颈明细模板下载失败", e);
+            response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    @PostMapping("/preview-models")
+    public Result<Map<String, Object>> previewModels(@RequestParam("file") MultipartFile file) {
+        try {
+            Map<String, Object> meta = bottleneckIntegrateService.previewIntegratableModels(file);
+            return Result.success(meta);
+        } catch (Exception e) {
+            log.error("瓶颈集成机种预览失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
     @PostMapping("/integrate-formula")
-    public DeferredResult<Result<Map<String, Object>>> integrateFormula(@RequestParam("file") MultipartFile file) {
-        return submitIntegrate(file, true);
+    public DeferredResult<Result<Map<String, Object>>> integrateFormula(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "selected_models_json", required = false) String selectedModelsJson,
+            @RequestParam(value = "selected_models", required = false) List<String> selectedModels) {
+        return submitIntegrate(file, true,
+                BottleneckSelectedModelsParam.resolve(selectedModelsJson, selectedModels));
     }
 
     @PostMapping("/integrate-value")
-    public DeferredResult<Result<Map<String, Object>>> integrateValue(@RequestParam("file") MultipartFile file) {
-        return submitIntegrate(file, false);
+    public DeferredResult<Result<Map<String, Object>>> integrateValue(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "selected_models_json", required = false) String selectedModelsJson,
+            @RequestParam(value = "selected_models", required = false) List<String> selectedModels) {
+        return submitIntegrate(file, false,
+                BottleneckSelectedModelsParam.resolve(selectedModelsJson, selectedModels));
     }
 
     @GetMapping("/integrate-progress")
@@ -62,9 +109,12 @@ public class BottleneckIntegrateController {
         }
     }
 
-    private DeferredResult<Result<Map<String, Object>>> submitIntegrate(MultipartFile file, boolean formulaMode) {
+    private DeferredResult<Result<Map<String, Object>>> submitIntegrate(MultipartFile file, boolean formulaMode,
+                                                                          List<String> selectedModels) {
         DeferredResult<Result<Map<String, Object>>> deferred = new DeferredResult<>(INTEGRATE_TIMEOUT_MS);
         String modeLabel = formulaMode ? "公式版" : "数值版";
+        log.info("瓶颈集成({}) 收到 selected_models={}", modeLabel,
+                selectedModels == null ? "(null)" : selectedModels);
         deferred.onTimeout(() -> {
             log.error("瓶颈集成({})超时", modeLabel);
             deferred.setResult(Result.error("集成超时（超过10分钟）"));
@@ -91,8 +141,8 @@ public class BottleneckIntegrateController {
         bottleneckIntegrateExecutor.execute(() -> {
             try {
                 Map<String, Object> meta = formulaMode
-                        ? bottleneckIntegrateService.integrateFormulaAndSave(input, origName)
-                        : bottleneckIntegrateService.integrateValueAndSave(input, origName);
+                        ? bottleneckIntegrateService.integrateFormulaAndSave(input, origName, selectedModels)
+                        : bottleneckIntegrateService.integrateValueAndSave(input, origName, selectedModels);
                 BottleneckIntegrateProgressTracker.end(true, modeLabel + "集成完成");
                 deferred.setResult(Result.success(modeLabel + "集成完成", meta));
             } catch (Throwable t) {

@@ -175,7 +175,18 @@
 </template>
 
 <script>
-import { FileVaultAuthShell, fetchCurrentUser, fuzzyMatchUsername, isManager as readIsManager } from '@fileVaultAuth'
+import {
+  FileVaultAuthShell,
+  fetchCurrentUser,
+  fuzzyMatchUsername,
+  isManager as readIsManager,
+  getToken,
+  getUsername,
+  FV_PARENT_AUTH_MSG,
+  FV_REQUEST_PARENT_AUTH_MSG,
+  OUT_TH_PARENT_SHELL_MSG,
+  buildParentAuthPayload
+} from '@fileVaultAuth'
 import { Expand, Fold } from '@element-plus/icons-vue'
 import { fetchMyVisiblePages } from '@userManage'
 import OutThStatusBoard from '../../outTH/components/OutThStatusBoard.vue'
@@ -502,12 +513,11 @@ export default {
       if (!/\/outTH/i.test(String(next || ''))) {
         this.outThStatusBoardStats = { form: emptyStatusBoardCounts() }
         this.outThStatusBoardActiveKey = ''
-      } else {
-        this.$nextTick(() => this.postOutThParentShell())
       }
+      if (next) this.$nextTick(() => this.postEmbedAuth())
     },
     authenticated(next) {
-      if (next) this.$nextTick(() => this.postOutThParentShell())
+      if (next) this.$nextTick(() => this.postEmbedAuth())
     }
   },
   mounted() {
@@ -678,6 +688,7 @@ export default {
     onLogout() {
       this.authUsername = ''
       this.authIsManager = false
+      this.postEmbedLoggedOut()
       this.embedSrc = ''
       this.activeGroupIndex = -1
       this.activeItemIndex = -1
@@ -697,17 +708,48 @@ export default {
       if (!win) return
       win.postMessage({ type: 'out-th-open-guide', section: 'g-life' }, window.location.origin)
     },
-    postOutThParentShell() {
-      if (!this.authenticated || !this.outThEmbedActive) return
+    /** 向 iframe 同步管理中心已登录态，避免子页再弹登录 */
+    postEmbedAuth() {
+      if (!this.authenticated) return
       const win = this.$refs.embedFrame?.contentWindow
       if (!win) return
-      win.postMessage({ type: 'out-th-parent-shell', active: true }, window.location.origin)
+      const snap = buildParentAuthPayload()
+      const auth = {
+        ...snap,
+        username: this.authUsername || snap.username || getUsername(),
+        isManager: !!(this.authIsManager || snap.isManager || readIsManager()),
+        token: getToken() || snap.token,
+        loggedIn: true
+      }
+      win.postMessage({ type: FV_PARENT_AUTH_MSG, auth }, window.location.origin)
+      if (this.outThEmbedActive) {
+        win.postMessage(
+          { type: OUT_TH_PARENT_SHELL_MSG, active: true, auth },
+          window.location.origin
+        )
+      }
+    },
+    postEmbedLoggedOut() {
+      const win = this.$refs.embedFrame?.contentWindow
+      if (!win) return
+      try {
+        win.postMessage({ type: FV_PARENT_AUTH_MSG, loggedOut: true }, window.location.origin)
+      } catch {
+        /* ignore */
+      }
+    },
+    postOutThParentShell() {
+      this.postEmbedAuth()
     },
     onEmbedFrameLoad() {
-      this.postOutThParentShell()
+      this.postEmbedAuth()
     },
     onEmbedMessage(ev) {
       if (ev.origin !== window.location.origin) return
+      if (ev.data?.type === FV_REQUEST_PARENT_AUTH_MSG) {
+        this.postEmbedAuth()
+        return
+      }
       if (ev.data?.type !== 'out-th-status-board-state') return
       if (!this.outThEmbedActive) return
       const stats = ev.data.stats

@@ -1,6 +1,8 @@
 package com.poi.controller;
 
 import com.poi.common.Result;
+import com.poi.mtrpart.MaterialAutofillDTO;
+import com.poi.mtrpart.MtrPartQueryService;
 import com.poi.service.OutThService;
 import com.poi.util.ApiMessageUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -37,6 +39,9 @@ public class OutThController {
 
     @Autowired
     private OutThService outThService;
+
+    @Autowired
+    private MtrPartQueryService mtrPartQueryService;
 
     private static String username(HttpServletRequest request) {
         Object u = request == null ? null : request.getAttribute("fileVaultUsername");
@@ -130,6 +135,56 @@ public class OutThController {
         } catch (Exception e) {
             return Result.error(ApiMessageUtils.toUserMessage(e));
         }
+    }
+
+    /**
+     * 新增物料：按料号批量从 MTR 查询库回填项目 / 项目号 / 描述。
+     * body: { "partNoList": ["260-0001", ...] } 或 { "partNos": [...] }
+     */
+    @PostMapping("/material-autofill")
+    public Result<?> materialAutofill(@RequestBody Map<String, Object> body) {
+        try {
+            List<String> partNos = resolvePartNoList(body);
+            Map<String, MaterialAutofillDTO> byPartNo = mtrPartQueryService.autofillMapByPartNos(partNos);
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("byPartNo", byPartNo);
+            data.put("count", byPartNo.size());
+            long found = byPartNo.values().stream().filter(MaterialAutofillDTO::isFound).count();
+            data.put("foundCount", found);
+            return Result.success(data);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("OutTH 料号自动获取失败", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> resolvePartNoList(Map<String, Object> body) {
+        if (body == null) {
+            return new ArrayList<>();
+        }
+        Object raw = body.get("partNoList");
+        if (raw == null) {
+            raw = body.get("partNos");
+        }
+        if (raw instanceof List) {
+            List<?> list = (List<?>) raw;
+            List<String> out = new ArrayList<>(list.size());
+            for (Object item : list) {
+                if (item != null) {
+                    out.add(String.valueOf(item));
+                }
+            }
+            return out;
+        }
+        if (raw != null) {
+            List<String> single = new ArrayList<>(1);
+            single.add(String.valueOf(raw));
+            return single;
+        }
+        return new ArrayList<>();
     }
 
     @PutMapping("/detail/{id}")

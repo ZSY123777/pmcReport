@@ -2,7 +2,6 @@ package com.poi.bottleneck.integrate;
 
 import com.poi.bottleneck.BottleneckExcelUtils;
 import org.apache.poi.ss.usermodel.Cell;
-import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
@@ -11,11 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 库存线边 VLOOKUP 须固化为 RD/MFG 文本，否则直连 SUMIFS 全空。 */
+/** 库存数据「线边」保留源表公式，预读不得写回固化文本。 */
 class BottleneckStockLineSideMaterializeTest {
 
     @Test
-    void materializeReplacesLineSideFormulaWithCachedRdMfg() throws Exception {
+    void loadGlobal_preservesLineSideFormula() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             Sheet stk = wb.createSheet("库存数据");
             BottleneckExcelUtils.setCellString(stk, 0, 0, "工厂");
@@ -26,7 +25,8 @@ class BottleneckStockLineSideMaterializeTest {
             BottleneckExcelUtils.setCellString(stk, 1, 1, "120-0094");
             BottleneckExcelUtils.setCellNumeric(stk, 1, 10, 100);
             Cell ls = stk.getRow(1).createCell(19);
-            ls.setCellFormula("VLOOKUP(W2,'用户端模板'!D:E,2,0)");
+            String formula = "VLOOKUP(W2,'用户端模板'!D:E,2,0)";
+            ls.setCellFormula(formula);
             BottleneckExcelUtils.cacheFormulaString(ls, "RD");
 
             BottleneckIntegrateContext ctx = new BottleneckIntegrateContext();
@@ -40,14 +40,14 @@ class BottleneckStockLineSideMaterializeTest {
 
             BottleneckSourceDataStore store = new BottleneckSourceDataLoader().loadGlobal(ctx);
             assertFalse(store.getStkRowsByKey().isEmpty());
-            assertEquals("RD", BottleneckExcelUtils.cellString(stk, 1, 19));
-            assertEquals(CellType.STRING, stk.getRow(1).getCell(19).getCellType());
-            assertFalse(BottleneckExcelUtils.isFormulaCell(stk.getRow(1).getCell(19)));
 
-            String f = BottleneckFormulaBuilder.letStockRdMfg(ctx, stk, null, 11, "$I4", "1000", "$Q4", "\"PCBA\"");
-            assertTrue(f.contains("SUMIFS"), f);
-            assertTrue(f.contains("\"RD\""), f);
-            assertTrue(f.contains("库存数据") || f.contains("$K$"), f);
+            Cell after = stk.getRow(1).getCell(19);
+            assertTrue(BottleneckExcelUtils.isFormulaCell(after), "线边应仍为公式");
+            String actual = BottleneckExcelUtils.cellFormulaText(after);
+            assertTrue(actual.contains("VLOOKUP") || actual.contains("用户端模板"),
+                    "公式文本应保留，实际=" + actual);
+            assertEquals("RD", BottleneckExcelUtils.cellString(stk, 1, 19),
+                    "预读仍可从缓存读到 RD");
         }
     }
 }

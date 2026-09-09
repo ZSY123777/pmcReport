@@ -1,4 +1,4 @@
-ï»¿# [Win] æœ¬åœ°éƒ¨ç½²å…¬å…±å‡½æ•°
+# [Win] ±¾µØ²¿Êğ¹«¹²º¯Êı
 
 function Write-DeployStep([string]$Msg) {
     Write-Host ""
@@ -35,7 +35,7 @@ function Stop-PortListeners {
 function Stop-LocalStack {
     param($Config)
 
-    Write-DeployStep "åœæ­¢æ—§è¿›ç¨‹"
+    Write-DeployStep "Í£Ö¹¾É½ø³Ì"
     $port = if ($Config["POI_SERVICE_PORT"]) { [int]$Config["POI_SERVICE_PORT"] } else { 8081 }
     $frontendPort = if ($Config["LOCAL_FRONTEND_PORT"]) { [int]$Config["LOCAL_FRONTEND_PORT"] } else { 8091 }
     Stop-PortListeners -Ports @($port, $frontendPort, 18080, 18081)
@@ -62,7 +62,7 @@ function Stop-LocalStack {
     }
 
     Start-Sleep -Seconds 1
-    Write-Host "[stop] å®Œæˆ" -ForegroundColor Green
+    Write-Host "[stop] Íê³É" -ForegroundColor Green
 }
 
 function Start-HiddenWithLog {
@@ -115,7 +115,7 @@ function Wait-HttpOk {
 function Sync-LocalCredentials {
     param($Config)
 
-    Write-DeployStep "åŒæ­¥å‡­è¯"
+    Write-DeployStep "Í¬²½Æ¾Ö¤"
     $secrets = Join-Path $Config["AGENT_DIR"] "data\secrets.env"
     Write-AgentSecretsFile -Config $Config -TargetPath $secrets
 
@@ -386,7 +386,7 @@ function Invoke-LocalVersionActivate {
 
     $rel = Join-Path $ReleasesDir $Version
     if (-not (Test-Path -LiteralPath $rel)) {
-        throw "ç‰ˆæœ¬ç›®å½•ä¸å­˜åœ¨: $rel"
+        throw "°æ±¾Ä¿Â¼²»´æÔÚ: $rel"
     }
 
     $logDir = Join-Path $ScriptsDir "logs"
@@ -395,7 +395,7 @@ function Invoke-LocalVersionActivate {
     }
 
     Write-DeployStep "activate $Version : sync files + restart stack"
-    # ç­‰ Web API å…ˆè¿”å› pendingï¼Œå†åœ poi-serviceï¼ˆå¦åˆ™æµè§ˆå™¨æ”¶ä¸åˆ°å“åº”ï¼‰
+    # µÈ Web API ÏÈ·µ»Ø pending£¬ÔÙÍ£ poi-service£¨·ñÔòä¯ÀÀÆ÷ÊÕ²»µ½ÏìÓ¦£©
     Start-Sleep -Seconds 3
 
     $agentVer = Join-Path $rel "agent-version.json"
@@ -449,7 +449,7 @@ function Invoke-LocalVersionActivate {
     if (-not $AgentOnly) {
         $jar = Get-ChildItem $rel -Filter "*.jar" -ErrorAction SilentlyContinue | Select-Object -First 1
         if (-not $jar) {
-            throw "ç‰ˆæœ¬ $Version æ— åç«¯ jarï¼Œæ— æ³•åˆ‡æ¢"
+            throw "°æ±¾ $Version ÎŞºó¶Ë jar£¬ÎŞ·¨ÇĞ»»"
         }
         Start-BackendJarSilent -Config $config -JarPath $jar.FullName -LogDir $logDir
         Start-FrontendDevSilent -Config $config -LogDir $logDir

@@ -51,6 +51,10 @@ public class BottleneckIntegrateValueEngine {
 
 
     public BottleneckIntegrateResult integrate(byte[] inputBytes) throws Exception {
+        return integrate(inputBytes, null);
+    }
+
+    public BottleneckIntegrateResult integrate(byte[] inputBytes, List<String> selectedModels) throws Exception {
 
         IOUtils.setByteArrayMaxOverride(512 * 1024 * 1024);
 
@@ -96,7 +100,7 @@ public class BottleneckIntegrateValueEngine {
 
             BottleneckSheetResolver.validateForIntegrate(ctx);
 
-
+            BottleneckUserSheetCatalog.logTemplateAndBindings(ctx);
 
             int[] bomStats = new int[3];
 
@@ -134,6 +138,14 @@ public class BottleneckIntegrateValueEngine {
 
                 throw new IllegalStateException(msg);
 
+            }
+
+            List<String> allModels = models;
+            models = BottleneckIntegrateModelRunner.filterSelectedModels(allModels, selectedModels);
+            if (models.isEmpty()) {
+                String msg = BottleneckIntegrateModelRunner.buildEmptySelectionMsg(allModels, selectedModels);
+                opLog.fail("init", msg);
+                throw new IllegalStateException(msg);
             }
 
             opLog.step("init", "可集成机种数=" + models.size() + "；源表预读 " + ctx.getSourceData().summaryLine());

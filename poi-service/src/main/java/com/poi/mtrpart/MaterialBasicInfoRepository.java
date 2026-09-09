@@ -39,17 +39,18 @@ class MaterialBasicInfoRepository {
 
     private List<MtrBasicInfoRow> queryBasicInfoBatch(List<String> batch) {
         String placeholders = placeholders(batch.size());
-        String sql = "SELECT PartNo, ExtPN FROM Vw_MtrBasicInfo WHERE PartNo IN (" + placeholders + ")";
+        String sql = "SELECT PartNo, ExtPN, DescTxt FROM Vw_MtrBasicInfo WHERE PartNo IN (" + placeholders + ")";
         return jdbcTemplate.query(sql, batch.toArray(), (rs, rowNum) -> new MtrBasicInfoRow(
                 rs.getString("PartNo"),
-                rs.getString("ExtPN")
+                rs.getString("ExtPN"),
+                rs.getString("DescTxt")
         ));
     }
 
     private List<MtrProjectRow> queryProjectBatch(List<String> batch) {
         String placeholders = placeholders(batch.size());
         String sql = "SELECT PartNo, ProjCode, ProjName, [name] FROM Vw_MtrProjectRelation WHERE PartNo IN ("
-                + placeholders + ")";
+                + placeholders + ") ORDER BY PartNo, ProjCode";
         return jdbcTemplate.query(sql, batch.toArray(), (rs, rowNum) -> new MtrProjectRow(
                 rs.getString("PartNo"),
                 rs.getString("ProjCode"),
@@ -88,6 +89,18 @@ class MaterialBasicInfoRepository {
                 continue;
             }
             map.putIfAbsent(row.getPartNo(), nullToEmpty(row.getExtPN()));
+        }
+        return map;
+    }
+
+    /** PartNo → DescTxt（同料号多行取首条） */
+    static Map<String, String> toDescTxtMap(List<MtrBasicInfoRow> rows) {
+        Map<String, String> map = new LinkedHashMap<>();
+        for (MtrBasicInfoRow row : rows) {
+            if (row.getPartNo() == null) {
+                continue;
+            }
+            map.putIfAbsent(row.getPartNo(), nullToEmpty(row.getDescTxt()));
         }
         return map;
     }

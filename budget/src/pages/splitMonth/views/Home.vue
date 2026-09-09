@@ -4,7 +4,7 @@
       <header class="page-header">
         <h1 class="page-title">拆月成周</h1>
         <p class="page-desc">
-          在投产计划、到料计划中定位最先一个月表头，在该列前插入四周（周值 = 月 / 4），再删除原月列。已有周列与其余月份不改动。
+          在投产计划、到料计划（及可选瓶颈明细）中定位待拆月列，展开为四周表头（右侧列右移）；数值按月/4，本表相对列公式按周递推。
         </p>
       </header>
 
@@ -36,6 +36,7 @@
 
         <div class="action-row">
           <el-button
+            v-if="canShowSplitMonth"
             type="warning"
             size="large"
             :loading="isProcessing || previewing"
@@ -64,10 +65,10 @@
         </template>
 
         <el-descriptions :column="2" border size="small">
-          <el-descriptions-item label="投产计划第一个月" :span="2">
+          <el-descriptions-item label="投产计划" :span="2">
             {{ formatFoundMonth(lastResult, 'plan') }}
           </el-descriptions-item>
-          <el-descriptions-item label="到料计划第一个月" :span="2">
+          <el-descriptions-item label="到料计划" :span="2">
             {{ formatFoundMonth(lastResult, 'arrive') }}
           </el-descriptions-item>
           <el-descriptions-item label="处理时间">
@@ -138,8 +139,9 @@
 </template>
 
 <script>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { peekIsFileVaultAdmin, getUsername } from '@fileVaultAuth'
 import {
   previewFirstMonth,
   splitFirstMonthToWeek,
@@ -164,6 +166,17 @@ export default {
     const processingNow = ref(0)
     let processingTimer = null
 
+    /** 页面可不登录进入；静默判断是否 admin 再显示拆月按钮 */
+    const canShowSplitMonth = ref(false)
+
+    const refreshSplitMonthVisibility = async () => {
+      try {
+        canShowSplitMonth.value = await peekIsFileVaultAdmin()
+      } catch {
+        canShowSplitMonth.value = String(getUsername() || '').trim().toLowerCase() === 'admin'
+      }
+    }
+
     const changedSheets = computed(() => {
       const sheets = lastResult.value && (lastResult.value.changed_sheets || lastResult.value.output_sheets)
       return Array.isArray(sheets) ? sheets : []
@@ -175,8 +188,130 @@ export default {
       const col = row[`${key}_col`]
       const weeks = Array.isArray(row[`${key}_week_headers`]) ? row[`${key}_week_headers`] : []
       if (!month) return '未找到'
-      const loc = col ? `${month}（${col}列）` : month
+      let loc = month
+      if (col) {
+        const end = colRangeEnd(col, 3)
+        loc = `${month}｜变更列 ${String(col).toUpperCase()}~${end}（原 ${String(col).toUpperCase()}）`
+      }
       return weeks.length ? `${loc} → ${weeks.join('、')}` : loc
+    }
+
+    const colRangeEnd = (startCol, extra) => {
+      const s = String(startCol || '').toUpperCase()
+      let n = 0
+      for (let i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64)
+      n = Math.max(1, n + (Number(extra) || 0))
+      let out = ''
+      let x = n
+      while (x > 0) {
+        const r = (x - 1) % 26
+        out = String.fromCharCode(65 + r) + out
+        x = Math.floor((x - 1) / 26)
+      }
+      return out || 'A'
+    }
+
+    const parseSplitMonthHintLine = (line) => {
+      const raw = String(line || '').trim()
+      if (!raw) return null
+      const colon = raw.indexOf('：')
+      if (colon < 0) {
+        return { label: raw, month: '', col: '', newCols: '', weeks: [], sync: '', warn: /未找到/.test(raw) }
+      }
+      const label = raw.slice(0, colon).trim()
+      let rest = raw.slice(colon + 1).trim()
+      const syncIdx = rest.search(/（同步至投产/)
+      let sync = ''
+      if (syncIdx >= 0) {
+        sync = rest.slice(syncIdx)
+        rest = rest.slice(0, syncIdx).trim()
+      }
+      if (/未找到/.test(rest)) {
+        return { label, month: rest, col: '', newCols: '', weeks: [], sync, warn: true }
+      }
+      const parts = rest.split(/\s*→\s*/)
+      const left = (parts[0] || '').trim()
+      const weeksPart = (parts[1] || '').trim()
+      let month = left
+      let col = ''
+      let newCols = ''
+      const changedMatch = left.match(/^(.*?)｜变更列\s*([A-Z]{1,3}~[A-Z]{1,3})\s*（原\s*([A-Z]{1,3})\s*）\s*$/i)
+      if (changedMatch) {
+        month = changedMatch[1].trim()
+        newCols = changedMatch[2].toUpperCase()
+        col = changedMatch[3].toUpperCase()
+      } else {
+        const colMatch = left.match(/（原\s*([^）]+?)\s*列）/)
+          || left.match(/（([^）]+?)列）/)
+        month = left.replace(/｜变更列[^（]*（原[^）]+）/, '')
+          .replace(/（原\s*[^）]+?\s*列）/, '')
+          .replace(/（[^）]+?列）/, '')
+          .trim()
+        col = colMatch ? String(colMatch[1]).trim() : ''
+      }
+      const weeks = weeksPart
+        ? weeksPart.split(/[、,，]/).map((s) => s.trim()).filter(Boolean)
+        : []
+      return { label, month, col, newCols, weeks, sync, warn: false }
+    }
+
+    const buildSplitMonthSuccessMessage = (data, elapsedText) => {
+      const hint = String((data && (data.hint || data.summary)) || '')
+      const rows = hint
+        .split('\n')
+        .map((l) => parseSplitMonthHintLine(l))
+        .filter(Boolean)
+
+      const cardNodes = rows.map((row) => {
+        const body = [h('div', { class: 'sm-success-card-title' }, row.label)]
+        const metaChildren = []
+        if (row.month) {
+          metaChildren.push(h('span', { class: row.warn ? 'sm-success-month warn' : 'sm-success-month' }, row.month))
+        }
+        if (row.newCols) {
+          metaChildren.push(h('span', { class: 'sm-success-changed-cols' }, `变更列 ${row.newCols}`))
+        }
+        if (row.col) {
+          metaChildren.push(h('span', { class: 'sm-success-col' }, `原 ${row.col}`))
+        }
+        if (metaChildren.length) {
+          body.push(h('div', { class: 'sm-success-card-meta' }, metaChildren))
+        }
+        if (row.weeks.length) {
+          body.push(h(
+            'div',
+            { class: 'sm-success-weeks' },
+            row.weeks.map((w) => h('span', { class: 'sm-success-week-chip' }, w))
+          ))
+        }
+        if (row.sync) {
+          body.push(h('div', { class: 'sm-success-sync' }, row.sync))
+        }
+        return h('div', { class: 'sm-success-card' }, body)
+      })
+
+      return h('div', { class: 'sm-success-body' }, [
+        h('p', { class: 'sm-success-lead' }, '拆月成周已完成'),
+        h('p', { class: 'sm-success-note' },
+          '变更列已在 Excel 中以琥珀表头标出；数值按月/4，公式按周列递推。'),
+        cardNodes.length
+          ? h('div', { class: 'sm-success-cards' }, cardNodes)
+          : h('div', { class: 'sm-success-empty' }, '无明细'),
+        h('div', { class: 'sm-success-footer' }, [
+          h('div', { class: 'sm-success-footer-row' }, [
+            h('span', { class: 'k' }, '处理时间'),
+            h('span', { class: 'v' }, (data && data.integrate_time) || '—')
+          ]),
+          h('div', { class: 'sm-success-footer-row' }, [
+            h('span', { class: 'k' }, '耗时'),
+            h('span', { class: 'v' }, elapsedText || '—')
+          ]),
+          h('div', { class: 'sm-success-footer-row' }, [
+            h('span', { class: 'k' }, '输出文件'),
+            h('span', { class: 'v file' }, (data && data.file_name) || '—')
+          ])
+        ])
+      ])
     }
 
     const formatElapsed = (ms) => {
@@ -321,6 +456,10 @@ export default {
     }
 
     const handleSplitMonth = async () => {
+      if (!canShowSplitMonth.value) {
+        ElMessage.warning('仅 admin 可使用拆月成周')
+        return
+      }
       if (!selectedFile.value) {
         ElMessage.warning('请先选择 Excel 文件')
         return
@@ -353,13 +492,13 @@ export default {
       try {
         await ElMessageBox.confirm(
           [
-            '请核对将要拆分的第一个月：',
+            '请核对将要拆的月份（月列 → 四周）：',
             '',
             preview.data.hint || '',
             '',
-            '确认后将在该列前插入四周（周值 = 月/4），再删除原月列。'
+            '确认后：月列展开为四周（右侧列右移）；数值按月/4，本表相对列公式按周递推。'
           ].join('\n'),
-          '核对第一个月',
+          '核对拆月',
           { type: 'warning', confirmButtonText: '确认拆分', cancelButtonText: '取消', customClass: 'split-month-hint-msg' }
         )
       } catch {
@@ -396,20 +535,12 @@ export default {
           elapsed_ms: res.data.elapsed_ms ?? Math.max(0, Date.now() - startedAt)
         }
         await ElMessageBox.alert(
-          [
-            '拆月成周已完成。',
-            '',
-            res.data.hint || res.data.summary || '',
-            '',
-            `处理时间：${res.data.integrate_time || '—'}`,
-            `耗时：${elapsedText}`,
-            `输出文件：${res.data.file_name || '—'}`
-          ].join('\n'),
+          buildSplitMonthSuccessMessage(res.data, elapsedText),
           '拆月成周成功',
           {
             type: 'success',
             confirmButtonText: '确定',
-            customClass: 'split-month-hint-msg'
+            customClass: 'split-month-success-msg'
           }
         )
         await refreshHistory()
@@ -442,6 +573,7 @@ export default {
 
     onMounted(() => {
       refreshHistory()
+      refreshSplitMonthVisibility()
     })
 
     onBeforeUnmount(() => {
@@ -460,6 +592,7 @@ export default {
       clearHistoryLoading,
       processingElapsedText,
       changedSheets,
+      canShowSplitMonth,
       handleFileChange,
       handleFileExceed,
       handleFileRemove,
@@ -559,5 +692,195 @@ export default {
 .split-month-hint-msg .el-message-box__message {
   white-space: pre-line;
   line-height: 1.6;
+}
+
+.split-month-success-msg {
+  width: 720px;
+  max-width: 94vw;
+}
+
+.split-month-success-msg .el-message-box__header {
+  padding-bottom: 6px;
+}
+
+.split-month-success-msg .el-message-box__title {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.split-month-success-msg .el-message-box__content {
+  padding-top: 2px;
+  padding-bottom: 12px;
+}
+
+.split-month-success-msg .el-message-box__message {
+  width: 100%;
+}
+
+.split-month-success-msg .el-message-box__message p {
+  margin: 0;
+}
+
+.split-month-success-msg .el-message-box__status {
+  display: none;
+}
+
+.sm-success-body {
+  text-align: left;
+  color: #303133;
+}
+
+.sm-success-lead {
+  margin: 0 0 6px !important;
+  font-size: 15px;
+  font-weight: 650;
+  color: #067d3f;
+  line-height: 1.5;
+}
+
+.sm-success-note {
+  margin: 0 0 14px !important;
+  font-size: 13px;
+  color: #606266;
+  line-height: 1.65;
+}
+
+.sm-success-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(420px, 52vh);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sm-success-card {
+  padding: 12px 14px;
+  background: linear-gradient(180deg, #f8fafc 0%, #f3f6fa 100%);
+  border: 1px solid #e4e7ed;
+  border-radius: 10px;
+}
+
+.sm-success-card-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: #1f2d3d;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.sm-success-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sm-success-month {
+  font-size: 14px;
+  font-weight: 650;
+  color: #2f54eb;
+  letter-spacing: 0.02em;
+}
+
+.sm-success-month.warn {
+  color: #c45656;
+  font-weight: 600;
+}
+
+.sm-success-col {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #f0f2f5;
+  color: #606266;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.sm-success-changed-cols {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #ffc107;
+  color: #3d2900;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.55;
+  box-shadow: 0 0 0 1px rgba(61, 41, 0, 0.12);
+}
+
+.sm-success-weeks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.sm-success-week-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: #fff;
+  border: 1px solid #d9e2ec;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.sm-success-sync {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #d48806;
+  font-weight: 600;
+}
+
+.sm-success-empty {
+  padding: 16px;
+  text-align: center;
+  color: #909399;
+  background: #f5f7fa;
+  border-radius: 8px;
+}
+
+.sm-success-footer {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed #e4e7ed;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sm-success-footer-row {
+  display: flex;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.sm-success-footer-row .k {
+  flex: 0 0 64px;
+  color: #909399;
+}
+
+.sm-success-footer-row .v {
+  flex: 1;
+  color: #303133;
+  word-break: break-all;
+}
+
+.sm-success-footer-row .v.file {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: #1f2d3d;
 }
 </style>

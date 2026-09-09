@@ -53,7 +53,7 @@ export const FORM_TABLE_COLUMNS = [
   { prop: 'formNo', label: '单号', tip: 'YYMMDD+三位；拆单为 原号_1' },
   { prop: 'status', label: '状态', tip: '待办→已外发→结案（仅管理员可改）', width: 118 },
   { prop: 'urgencyLevel', label: '紧急程度', tip: '取单内物料最高：高 > 中 > 一般' },
-  { prop: 'inTodo', label: '待办', tip: '是否在待办页' },
+  { prop: 'inTodo', label: '重点待办', tip: '是否在重点待办页' },
   { prop: 'actualSuzhouDate', label: '出苏州日期', tip: '取自物料首行，不是表单独立字段' },
   { prop: 'arriveThailandDate', label: '到泰国厂区日期' },
   { prop: 'customsSummary', label: '报关资料', tip: '整单汇总：全有 / 部分有 / 全无（按明细行报关有无）' },

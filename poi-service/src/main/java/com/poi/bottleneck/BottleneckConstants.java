@@ -93,6 +93,11 @@ public final class BottleneckConstants {
     public static final String USER_CACHE_MARKER = "BOTTLENECK_USER_CACHE_V1";
     public static final String OUTPUT_SHEET_MARKER = "BOTTLENECK_OUT_V1";
     public static final String OUTPUT_SHEET_MARKER_ADDR = "DZ1";
+    /**
+     * 输出表完整机种名落点（1-based，紧挨标记列左侧 DY1）。
+     * Sheet 名仅保留机种末尾 {@link #OUTPUT_SHEET_MODEL_TAIL_LEN} 字，机种对比必须以本格为准。
+     */
+    public static final int OUTPUT_SHEET_MODEL_KEY_COL = COL_OUTPUT_MAX - 1;
 
     /** 对齐 modOperationLog.bas */
     public static final String OP_LOG_SHEET_MARKER = "OP_LOG_SHEET_V1";

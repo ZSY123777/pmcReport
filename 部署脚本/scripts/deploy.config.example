@@ -26,8 +26,8 @@ REMOTE_AGENT_DIR=/home/l/local/desktop-agent
 
 # ---------- 后端 JVM ----------
 SPRING_PROFILE=prod
-# 大表 XSSF 落盘峰值常需 6～8g
-JAVA_OPTS=-Xms1g -Xmx8g
+# 机器约 64G：大表 XSSF 落盘建议 24g 堆，留余量给 OS/Nginx/Agent
+JAVA_OPTS=-Xms8g -Xmx24g -XX:+UseG1GC -XX:MaxGCPauseMillis=200
 BACKEND_JAR_NAME=poi-service.jar
 
 # ---------- desktop-agent / iCoRD 凭证 ----------

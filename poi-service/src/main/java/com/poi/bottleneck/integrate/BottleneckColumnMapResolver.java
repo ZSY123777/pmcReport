@@ -37,16 +37,16 @@ public final class BottleneckColumnMapResolver {
         ctx.setLblProdGap(ctx.layoutCellString(BottleneckConstants.ROW_DATA_START + 3, BottleneckConstants.COL_ITEM));
         ctx.setLblOrdGap(ctx.layoutCellString(BottleneckConstants.ROW_DATA_START + 4, BottleneckConstants.COL_ITEM));
         if (ctx.getLblOther().isEmpty()) {
-            ctx.setLblOther("其他");
+            ctx.setLblOther("其他机种");
         }
         if (ctx.getLblArrive().isEmpty()) {
-            ctx.setLblArrive("到料");
+            ctx.setLblArrive("到料计划");
         }
         if (ctx.getLblProdGap().isEmpty()) {
-            ctx.setLblProdGap("生产缺口");
+            ctx.setLblProdGap("投产缺口");
         }
         if (ctx.getLblOrdGap().isEmpty()) {
-            ctx.setLblOrdGap("下单缺口");
+            ctx.setLblOrdGap("订单缺口");
         }
         loadTailColumnMap(ctx);
         ctx.setOutCols(BottleneckOutputColumnMap.resolve(ctx));
@@ -127,10 +127,10 @@ public final class BottleneckColumnMapResolver {
                 + " embedTail=" + ctx.getEmbedTailStartLc() + "-" + ctx.getEmbedTailLastLc()
                 + " tailEnd=" + ctx.getTailEndOut());
         opLog.step("列映射", "尾部表头映射 " + BottleneckTailColumnRegistry.formatTailHeaderMap(ctx));
-        opLog.step("块标签", "其他=" + ctx.getLblOther()
-                + " 到料=" + ctx.getLblArrive()
-                + " 生产缺口=" + ctx.getLblProdGap()
-                + " 下单缺口=" + ctx.getLblOrdGap());
+        opLog.step("块标签", "其他机种=" + ctx.getLblOther()
+                + " 到料计划=" + ctx.getLblArrive()
+                + " 投产缺口=" + ctx.getLblProdGap()
+                + " 订单缺口=" + ctx.getLblOrdGap());
         if (ctx.getOutCols() != null) {
             opLog.step("列映射", "输出表元数据列 " + ctx.getOutCols().formatForLog()
                     + " layoutColLead=" + ctx.getLayoutColLead());

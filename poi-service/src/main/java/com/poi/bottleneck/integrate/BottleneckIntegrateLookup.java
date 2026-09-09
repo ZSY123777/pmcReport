@@ -62,6 +62,33 @@ public final class BottleneckIntegrateLookup {
         return "";
     }
 
+    /** 按机种+料号取 BOM 文本列首条（不比制程；供应商用） */
+    public static String lookupBomTextByModelPn(BottleneckIntegrateContext ctx, String model,
+                                                 String pn, int returnCol) {
+        if (returnCol < 1 || pn == null || pn.isEmpty()) {
+            return "";
+        }
+        String key = "bomTmp|" + model + "|" + pn + "|" + returnCol;
+        String cached = ctx.cachedLookupText(key);
+        if (cached != null) {
+            return cached;
+        }
+        Sheet ws = ctx.getWsBom();
+        if (ws == null) {
+            return "";
+        }
+        for (int r : bomCandidateRows(ctx, pn)) {
+            if (!rowMatchesBomModelPn(ctx, ws, r, model, pn)) {
+                continue;
+            }
+            String v = BottleneckExcelUtils.cellString(ws, r - 1, returnCol - 1);
+            ctx.putLookupTextCache(key, v);
+            return v;
+        }
+        ctx.putLookupTextCache(key, "");
+        return "";
+    }
+
     /** 按机种+计划制程+料号取 BOM 文本列首条（PCBA 时制程端 504-*），对齐公式版缓存语义 */
     public static String lookupBomTextByPlanProc(BottleneckIntegrateContext ctx, String model,
                                                   String planProc, String pn, int returnCol) {
@@ -444,6 +471,15 @@ public final class BottleneckIntegrateLookup {
             }
         }
         return fuzzy;
+    }
+
+    private static boolean rowMatchesBomModelPn(BottleneckIntegrateContext ctx, Sheet ws, int r,
+                                                 String model, String pn) {
+        if (!pn.equalsIgnoreCase(BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColPn() - 1).trim())) {
+            return false;
+        }
+        String bomModel = BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColModel() - 1);
+        return BottleneckExcelUtils.modelMatches(bomModel, model);
     }
 
     private static boolean rowMatchesBom(BottleneckIntegrateContext ctx, Sheet ws, int r,

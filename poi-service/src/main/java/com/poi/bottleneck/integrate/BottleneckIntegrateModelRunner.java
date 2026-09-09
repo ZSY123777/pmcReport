@@ -15,6 +15,67 @@ import java.util.*;
 @Component
 public class BottleneckIntegrateModelRunner {
 
+    /** 前端勾选的机种过滤；selected 为空则返回全部。比较前做 normalize，避免不可见字符导致勾了却对不上。 */
+    public static List<String> filterSelectedModels(List<String> all, List<String> selected) {
+        if (all == null || all.isEmpty()) {
+            return List.of();
+        }
+        if (selected == null || selected.isEmpty()) {
+            return all;
+        }
+        Set<String> want = new LinkedHashSet<>();
+        for (String sel : selected) {
+            String key = modelFilterKey(sel);
+            if (!key.isEmpty()) {
+                want.add(key);
+            }
+        }
+        if (want.isEmpty()) {
+            return all;
+        }
+        List<String> out = new ArrayList<>();
+        for (String model : all) {
+            if (model == null) {
+                continue;
+            }
+            if (want.contains(modelFilterKey(model))) {
+                out.add(model);
+            }
+        }
+        return out;
+    }
+
+    static String modelFilterKey(String model) {
+        return BottleneckExcelUtils.normalizeText(model == null ? "" : model)
+                .trim()
+                .toUpperCase(Locale.ROOT);
+    }
+
+    /** 过滤后为空时的可读错误（含勾选与可集成列表，便于排查传参/编码问题） */
+    public static String buildEmptySelectionMsg(List<String> all, List<String> selected) {
+        StringBuilder sb = new StringBuilder("未选择任何可集成机种");
+        if (selected != null && !selected.isEmpty()) {
+            sb.append("：勾选 ").append(quoteList(selected));
+            sb.append(" 与可集成列表对不上");
+        }
+        if (all != null && !all.isEmpty()) {
+            sb.append("；当前可集成 ").append(quoteList(all));
+        }
+        return sb.toString();
+    }
+
+    private static String quoteList(List<String> items) {
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) {
+                sb.append(" ； ");
+            }
+            sb.append('「').append(items.get(i)).append('」');
+        }
+        sb.append(']');
+        return sb.toString();
+    }
+
     public List<String> prepareIntegratableModels(BottleneckIntegrateContext ctx, StringBuilder planSkipLog) {
         ctx.setPlanModelDataset(loadDistinctPlanModels(ctx));
         if (ctx.getOpLog() != null) {
@@ -181,7 +242,8 @@ public class BottleneckIntegrateModelRunner {
         BottleneckOutputWeekMetaWriter.hideWeekMetaRows(wsOut);
 
         applyFinalPeriodNegativeRedFont(ctx, wsOut, baseRow - 1);
-        stampOutputSheetMarker(wsOut);
+        BottleneckRemarkCopier.copyRemarksFromPriorSheet(ctx, modelKey, wsOut, opLog);
+        stampOutputSheetMarker(wsOut, modelKey);
         applyOutputHeaderFieldNotes(ctx, wsOut, dataLastCol);
         ctx.setValidateProcOrder(procOrder);
         ctx.setValidateProcItems(procItems);
@@ -552,6 +614,8 @@ public class BottleneckIntegrateModelRunner {
         String nm = BottleneckExcelUtils.uniqueSheetNameParen(wb, baseName);
         ctx.setOutSheetName(nm);
         Sheet ws = wb.createSheet(nm);
+        // 完整机种写入隐藏元数据列（Sheet 名可能截断，备注/对比勿依赖表名）
+        stampOutputSheetModelKey(ws, modelKey);
 
         BottleneckLayoutEmbedEnsurer.copyLayoutHeaderToOutput(ctx, ws, layoutLast, wb);
         BottleneckExcelUtils.copyLayoutHeaderRowHeights(layout, ws);
@@ -769,9 +833,19 @@ public class BottleneckIntegrateModelRunner {
         }
     }
 
-    private static void stampOutputSheetMarker(Sheet ws) {
+    private static void stampOutputSheetMarker(Sheet ws, String modelKey) {
+        stampOutputSheetModelKey(ws, modelKey);
         BottleneckExcelUtils.setCellString(ws, 0, BottleneckConstants.COL_OUTPUT_MAX - 1,
                 BottleneckConstants.OUTPUT_SHEET_MARKER);
+    }
+
+    /** 完整机种名 → DY1（Sheet 名可能被截断到末尾 25 字） */
+    private static void stampOutputSheetModelKey(Sheet ws, String modelKey) {
+        if (ws == null || modelKey == null || modelKey.isBlank()) {
+            return;
+        }
+        BottleneckExcelUtils.setCellString(ws, 0, BottleneckConstants.OUTPUT_SHEET_MODEL_KEY_COL - 1,
+                modelKey.trim());
     }
 
     /** 对齐宏 ApplyOutputFieldNotes：在输出表头写入「取值来源」批注。 */
@@ -833,8 +907,8 @@ public class BottleneckIntegrateModelRunner {
             case "供应商":
                 return note(
                         sheetColRef(ctx.getWsBom(), ctx.getBomHdrRow(), ctx.getBomColSupp()),
-                        "优先按 BOM 料号；缺失时回退物料主数据",
-                        sheetColRef(ctx.getWsMat(), ctx.getMatHdrRow(), ctx.getMatColSupp()));
+                        "只取 BOM「Suppier/供应商」：机种+料号（不回退物料主数据）",
+                        "");
             case "L/T":
                 return note(
                         sheetColRef(ctx.getWsMat(), ctx.getMatHdrRow(), ctx.getMatColLt()),

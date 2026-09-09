@@ -24,11 +24,11 @@ spring:
     username: ProjmtrUser
     password: ProjmtrUser2025
     
-    # Druid连接池配置（生产环境建议增大连接池）
+    # Druid连接池配置（64G 机器、多人并发导入时可提高）
     druid:
       initial-size: 10
       min-idle: 10
-      max-active: 50
+      max-active: 80
       max-wait: 60000
       test-while-idle: true
       test-on-borrow: false
@@ -59,7 +59,7 @@ mtrdb:
   url: jdbc:sqlserver://10.168.0.93:1433;databaseName=MTRDB_V2;encrypt=false;trustServerCertificate=true
   username: ProjmtrUser
   password: fmhPJgb1
-  max-active: 20
+  max-active: 40
 
 # Ubuntu 部署版本中控（poi-service 与脚本同机，本机执行）
 deploy:

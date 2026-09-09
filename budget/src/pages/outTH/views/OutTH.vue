@@ -606,12 +606,12 @@
               </span>
               <div v-else-if="col.prop === 'urgencyLevel'" class="urgency-cell">
                 <span
-                  class="urgency-label"
+                  class="urgency-label is-vivid-red"
                   :class="`urgency-label-${urgencyBtnModifier(row.urgencyLevel || '一般')}`">
                   {{ normalizeUrgencyLevel(row.urgencyLevel) || '一般' }}
                 </span>
               </div>
-              <span v-else-if="col.prop === 'inTodo'" class="form-todo-flag" :class="{ 'is-on': row.inTodo }">
+              <span v-else-if="col.prop === 'inTodo'" class="form-todo-flag is-vivid-red" :class="{ 'is-on': row.inTodo }">
                 {{ row.inTodo ? '是' : '—' }}
               </span>
               <span
@@ -862,6 +862,18 @@
         </el-button>
         <el-button v-if="fillAllowRowMutate" type="primary" plain class="import-action-btn" size="small" :disabled="fillDialogSaving" @click="addFillRow">新增一行</el-button>
         <el-button v-if="fillIsSingleRowCreate" plain class="import-action-btn" size="small" :disabled="fillDialogSaving" @click="openMaterialImportDialog">Excel导入</el-button>
+        <el-button
+          v-if="fillShowMaterialAutofill"
+          type="primary"
+          plain
+          class="import-action-btn"
+          size="small"
+          :loading="fillAutofillLoading"
+          :disabled="fillDialogSaving || fillAutofillLoading"
+          title="按料号从物料库获取；项目/项目号/描述仅空字段才填写，已有内容不覆盖"
+          @click="autofillFillRowsByModel">
+          自动获取
+        </el-button>
         <el-button v-if="fillDialogMode === 'extended'" plain class="import-action-btn" size="small" :disabled="fillDialogSaving" @click="openExtendedImportDialog">Excel导入</el-button>
         <div v-if="fillDialogMode === 'extended'" class="fill-waybill-banner">
           重点填写：<b>运单号</b>（必填）
@@ -889,7 +901,7 @@
                   v-for="(col, index) in fillColumns"
                   :key="`fill-header-${col.prop}-${index}`"
                   :class="{ 'is-waybill-key': fillDialogMode === 'extended' && col.prop === 'waybillNo' }"
-                  :style="{ width: getFillHeaderColWidthPx(col) + 'px', minWidth: getFillHeaderColWidthPx(col) + 'px' }">
+                  :style="{ width: getFillHeaderColWidthPx(col) + 'px', minWidth: getFillHeaderColWidthPx(col) + 'px', maxWidth: getFillHeaderColWidthPx(col) + 'px' }">
                   <div class="excel-th-with-filter">
                     <span class="excel-th-label">
                       <span v-if="col.required" class="fill-required-mark">*</span>
@@ -900,6 +912,12 @@
                       </el-tooltip>
                     </span>
                   </div>
+                  <span
+                    class="excel-col-resizer"
+                    title="拖动调整列宽"
+                    @mousedown.stop.prevent="startFillColResize(col.prop, $event)"
+                    @click.stop.prevent
+                  ></span>
                 </th>
               </tr>
             </thead>
@@ -923,14 +941,17 @@
                   :key="`fill-cell-${rowIndex}-${colIndex}`"
                   :data-fill-row="getFillActualRowIndex(rowIndex)"
                   :data-fill-prop="col.prop"
+                  :style="{ width: getFillHeaderColWidthPx(col) + 'px', maxWidth: getFillHeaderColWidthPx(col) + 'px' }"
                   :class="{
                     editing: fillEditingCell.rowIndex === getFillActualRowIndex(rowIndex) && fillEditingCell.colIndex === colIndex,
                     selected: fillSelectedCell.rowIndex === getFillActualRowIndex(rowIndex) && fillSelectedCell.colIndex === colIndex,
                     'in-range': isFillCellInSelection(getFillActualRowIndex(rowIndex), colIndex),
                     'is-readonly-key': isFillReadonlyKeyProp(col.prop),
                     'is-waybill-key': fillDialogMode === 'extended' && col.prop === 'waybillNo',
-                    'is-waybill-empty': fillDialogMode === 'extended' && col.prop === 'waybillNo' && !String(row.waybillNo || '').trim()
+                    'is-waybill-empty': fillDialogMode === 'extended' && col.prop === 'waybillNo' && !String(row.waybillNo || '').trim(),
+                    'is-model-flash': col.prop === 'model' && fillModelFlashRows.has(getFillActualRowIndex(rowIndex))
                   }"
+                  :title="isFillDateColumn(col.prop) ? undefined : String(row[col.prop] || '')"
                   @mousedown.left="onFillCellMouseDown($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
                   @mouseenter="onFillCellMouseEnter(getFillActualRowIndex(rowIndex), colIndex)"
                   @mouseup.left="onFillCellMouseUp($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
@@ -964,7 +985,6 @@
                       class="warehouse-select"
                       :model-value="String(row.warehouseLocation || '').trim() || undefined"
                       filterable
-                      clearable
                       allow-create
                       default-first-option
                       :filter-method="filterWarehouseSelectOptions"
@@ -974,7 +994,6 @@
                       popper-class="out-th-warehouse-select-popper"
                       @visible-change="(v) => onWarehouseSelectVisible(v)"
                       @update:model-value="(v) => onFillWarehousePick(row, v)"
-                      @clear="onFillWarehousePick(row, '')"
                       @blur="() => onFillWarehouseBlur(row)">
                       <el-option
                         v-for="loc in filteredWarehouseSelectOptions"
@@ -1052,7 +1071,7 @@
           <span v-else-if="fillDialogMode === 'formEdit'">提示：按新增物料规则编辑明细；待办可增删行；仓位可模糊匹配或下拉选择；报关由料号清单自动关联。Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴。</span>
           <span v-else-if="fillIsSingleRowEdit">提示：编辑无表单物料；有表单号请用「编辑物料」；状态只能在表单上改。</span>
           <span v-else-if="fillIsSingleRowCreate">
-            提示：支持 Excel 多行粘贴；Shift+拖选；带 * 为必填；报关由料号清单自动关联。多行保存后合并为同一张新表单。
+            提示：支持 Excel 多行粘贴；Shift+拖选；带 * 为必填；报关由料号清单自动关联；表头可拖拽调列宽；Ctrl+Z 撤销；可点「自动获取」按料号带出项目/项目号/描述（仅空字段填写，已有内容不覆盖）。多行保存后合并为同一张新表单。
           </span>
           <span v-else>提示：带 * 为必填；Shift+拖选多格；Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴；报关资料不可手改。</span>
         </div>
@@ -1081,6 +1100,22 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 自动获取缺料号：箭头 + 文字指向料号格 -->
+    <Teleport to="body">
+      <div
+        v-if="fillModelGuideVisible"
+        class="fill-model-guide"
+        :class="{ 'is-below': fillModelGuideBelow }"
+        :style="fillModelGuideStyle"
+        @click="clearFillModelFlash">
+        <div class="fill-model-guide-bubble">
+          <div class="fill-model-guide-title">请先填写「料号」</div>
+          <div class="fill-model-guide-desc">自动获取需根据料号查询项目 / 项目号 / 描述</div>
+        </div>
+        <div class="fill-model-guide-arrow" aria-hidden="true" />
+      </div>
+    </Teleport>
 
     <!-- 扩展录入历史 -->
     <el-dialog
@@ -1884,7 +1919,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ArrowUp, CircleCheck, CircleClose, Clock, Document, Download, Filter, FolderOpened, InfoFilled, List, Loading, OfficeBuilding, Plus, Promotion, Setting, UserFilled } from '@element-plus/icons-vue'
-import { FileVaultAuthShell, clearAuth, formatApiError, isEmbedRequested, OUT_TH_PARENT_SHELL_MSG, isManager as readIsManager } from '@fileVaultAuth'
+import { FileVaultAuthShell, clearAuth, formatApiError, isEmbedRequested, OUT_TH_PARENT_SHELL_MSG, FV_REQUEST_PARENT_AUTH_MSG, isManager as readIsManager } from '@fileVaultAuth'
 import { OutThRolesPanel } from '@userManage'
 import FormDrawer from '../components/FormDrawer.vue'
 import FormNoTracePanel from '../components/FormNoTracePanel.vue'
@@ -1946,7 +1981,8 @@ import {
   updateOutThForm,
   updateOutThTodo,
   updateOutThWarehouseLocation,
-  uploadOutThFile
+  uploadOutThFile,
+  autofillOutThMaterialByPartNos
 } from '../api/poi'
 
 const FORM_TABLE_COLUMNS = FORM_TABLE_COLUMN_DEFS
@@ -1960,12 +1996,12 @@ const UNIFIED_COLUMNS = [
   { prop: 'arriveThailandDate', label: '到泰国厂区日期', width: 140, tip: '可键入、日历选择或粘贴；格式 YYYY/MM/DD' },
   { prop: 'waybillNo', label: '运单号', width: 140, tip: '扩展录入重点字段；改为已外发前必填' },
   { prop: 'customsInfo', label: '报关资料', width: 100, tip: '行级：有 / 无（由「报关资料」料号清单自动关联）', readonly: true },
-  { prop: 'project', label: '项目', width: 132, required: true },
-  { prop: 'projectNo', label: '项目号', width: 124, required: true },
+  { prop: 'project', label: '项目（可自动获取）', width: 148, required: true, tip: '可手填；也可填料号后点「自动获取」。已有内容不会覆盖，仅空字段才填写' },
+  { prop: 'projectNo', label: '项目号（可自动获取）', width: 148, required: true, tip: '可手填；也可填料号后点「自动获取」。已有内容不会覆盖，仅空字段才填写' },
   { prop: 'poSample', label: 'PO&样品', width: 140, required: true, tip: PO_SAMPLE_TIP },
   { prop: 'model', label: '料号', width: 132, required: true },
   { prop: 'version', label: '版本', width: 90 },
-  { prop: 'description', label: '描述', width: 180 },
+  { prop: 'description', label: '描述（可自动获取）', width: 180, tip: '可手填；也可填料号后点「自动获取」。已有内容不会覆盖，仅空字段才填写' },
   { prop: 'boxCount', label: '箱数', width: 80 },
   { prop: 'quantityPc', label: '数量（PC）', width: 80 },
   { prop: 'receiver', label: '接收人', width: 100 },
@@ -3231,12 +3267,12 @@ const FILL_DIALOG_COL_WIDTH = {
   arriveThailandDate: 88,
   waybillNo: 92,
   customsInfo: 72,
-  project: 76,
-  projectNo: 84,
+  project: 140,
+  projectNo: 100,
   poSample: 92,
   model: 100,
   version: 52,
-  description: 112,
+  description: 160,
   boxCount: 56,
   quantityPc: 64,
   receiver: 72,
@@ -3253,14 +3289,55 @@ const FILL_DIALOG_COL_WIDTH = {
 }
 const fillIndexColW = 40
 const fillActionColW = 50
+/** 填写弹窗列宽拖拽覆盖（prop → px） */
+const fillColWidths = reactive({})
+const FILL_COL_MIN_WIDTH = 48
+const fillColResizeState = {
+  active: false,
+  prop: '',
+  startX: 0,
+  startWidth: 0
+}
 
 function getFillHeaderColWidthPx(col) {
   const prop = col?.prop
+  if (prop && fillColWidths[prop] != null) {
+    return fillColWidths[prop]
+  }
   if (prop && FILL_DIALOG_COL_WIDTH[prop] != null) {
     return FILL_DIALOG_COL_WIDTH[prop]
   }
   const base = Number(col?.width) || 96
   return Math.max(56, Math.round(base * 0.68))
+}
+
+function startFillColResize(prop, event) {
+  if (!prop) return
+  const col = fillColumns.value.find(c => c.prop === prop)
+  fillColResizeState.active = true
+  fillColResizeState.prop = prop
+  fillColResizeState.startX = event.clientX
+  fillColResizeState.startWidth = getFillHeaderColWidthPx(col || { prop })
+  document.body.style.cursor = 'col-resize'
+  document.body.style.userSelect = 'none'
+  window.addEventListener('mousemove', onFillColResizeMove)
+  window.addEventListener('mouseup', onFillColResizeUp)
+}
+
+function onFillColResizeMove(event) {
+  if (!fillColResizeState.active) return
+  const delta = event.clientX - fillColResizeState.startX
+  const next = Math.max(FILL_COL_MIN_WIDTH, Math.round(fillColResizeState.startWidth + delta))
+  fillColWidths[fillColResizeState.prop] = next
+}
+
+function onFillColResizeUp() {
+  fillColResizeState.active = false
+  fillColResizeState.prop = ''
+  document.body.style.cursor = ''
+  document.body.style.userSelect = ''
+  window.removeEventListener('mousemove', onFillColResizeMove)
+  window.removeEventListener('mouseup', onFillColResizeUp)
 }
 
 const fillRows = ref([])
@@ -3278,6 +3355,12 @@ const fillDatePickerOpen = ref(false)
 const fillTableWrapper = ref(null)
 const FILL_HISTORY_MAX = 30
 const fillUndoStack = ref([])
+/** 自动获取时缺料号：闪烁提示的行号集合 */
+const fillModelFlashRows = ref(new Set())
+let fillModelFlashTimer = null
+const fillModelGuideVisible = ref(false)
+const fillModelGuideStyle = ref({})
+const fillModelGuideBelow = ref(false)
 let fillEditHistorySaved = false
 /** 单元格编辑开始时的值，用于判断是否真正改过 */
 let fillEditStartValue = null
@@ -3488,8 +3571,7 @@ const fillDialogTitle = computed(() => {
 
 const fillDialogWidth = computed(() => {
   if (fillDialogMode.value === 'extended') return '98vw'
-  if (typeof window === 'undefined') return '1280px'
-  return `${Math.min(1280, Math.floor(window.innerWidth * 0.96))}px`
+  return '90vw'
 })
 
 const fillDialogSaveLabel = computed(() => {
@@ -3508,6 +3590,15 @@ const fillAllowRowMutate = computed(() => {
   }
   return true
 })
+/** 新增物料 / 编辑物料 / 表单明细编辑：可按料号自动获取项目信息 */
+const fillShowMaterialAutofill = computed(() => {
+  if (fillDialogMode.value === 'extended') return false
+  return fillIsSingleRowCreate.value
+    || fillIsSingleRowEdit.value
+    || fillDialogMode.value === 'formEdit'
+    || fillDialogMode.value === 'create'
+})
+const fillAutofillLoading = ref(false)
 const IMPORT_DIALOG_COLUMNS = {
   blocked: [
     { key: 'model', label: '料号*', sample: '260-0001', minWidth: 160 },
@@ -5257,10 +5348,20 @@ async function queryData() {
     refreshWarehouseLocationOptions()
   } catch (error) {
     if (error?.response?.status === 401 || (error?.message && error.message.includes('登录'))) {
-      clearAuth()
-      authenticated.value = false
-      authUsername.value = ''
-      authIsManager.value = false
+      // embed：请求父页重同步，避免清掉与管理中心共享的登录态后反复弹窗
+      const embed = embedRequested.value && inParentFrame
+      if (embed) {
+        try {
+          window.parent.postMessage({ type: FV_REQUEST_PARENT_AUTH_MSG }, window.location.origin)
+        } catch {
+          /* ignore */
+        }
+      } else {
+        clearAuth()
+        authenticated.value = false
+        authUsername.value = ''
+        authIsManager.value = false
+      }
     }
     ElMessage.error(formatApiError(error, '查询失败'))
   } finally {
@@ -5291,6 +5392,71 @@ function resetFillHistory() {
   fillUndoStack.value = []
   fillEditHistorySaved = false
   fillEditStartValue = null
+  clearFillModelFlash()
+}
+
+function clearFillModelFlash() {
+  if (fillModelFlashTimer != null) {
+    clearTimeout(fillModelFlashTimer)
+    fillModelFlashTimer = null
+  }
+  fillModelFlashRows.value = new Set()
+  fillModelGuideVisible.value = false
+  fillModelGuideStyle.value = {}
+  fillModelGuideBelow.value = false
+}
+
+function positionFillModelGuide(td) {
+  if (!td || typeof window === 'undefined') {
+    fillModelGuideVisible.value = false
+    return
+  }
+  const rect = td.getBoundingClientRect()
+  const bubbleW = 248
+  const bubbleH = 68
+  let left = rect.left + rect.width / 2 - bubbleW / 2
+  left = Math.max(12, Math.min(left, window.innerWidth - bubbleW - 12))
+  let top = rect.top - bubbleH - 16
+  let placeBelow = false
+  if (top < 8) {
+    top = rect.bottom + 16
+    placeBelow = true
+  }
+  fillModelGuideBelow.value = placeBelow
+  fillModelGuideStyle.value = {
+    left: `${Math.round(left)}px`,
+    top: `${Math.round(top)}px`,
+    width: `${bubbleW}px`,
+    '--guide-arrow-left': `${Math.round(rect.left + rect.width / 2 - left)}px`
+  }
+  fillModelGuideVisible.value = true
+}
+
+/** 料号格闪烁提示，并定位到首个缺料号单元格 */
+function flashFillModelCells(rowIndexes) {
+  const indexes = Array.isArray(rowIndexes) ? rowIndexes.filter(i => i >= 0) : []
+  const set = new Set(indexes.length ? indexes : (fillRows.value.length ? [0] : []))
+  if (!set.size) return
+  fillModelFlashRows.value = set
+  const modelCol = fillColumns.value.findIndex(c => c.prop === 'model')
+  const first = [...set].sort((a, b) => a - b)[0]
+  if (first != null && modelCol >= 0) {
+    const targetPage = Math.floor(first / fillPageSize.value) + 1
+    if (targetPage !== fillPageNum.value) fillPageNum.value = targetPage
+    setFillSelection(first, modelCol)
+    nextTick(() => {
+      const td = fillTableWrapper.value?.querySelector?.(
+        `td[data-fill-row="${first}"][data-fill-prop="model"]`
+      )
+      td?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      // 再等一帧，确保滚动后坐标准确
+      requestAnimationFrame(() => positionFillModelGuide(td))
+    })
+  }
+  if (fillModelFlashTimer != null) clearTimeout(fillModelFlashTimer)
+  fillModelFlashTimer = setTimeout(() => {
+    clearFillModelFlash()
+  }, 3200)
 }
 
 function snapshotFillRows() {
@@ -5320,6 +5486,7 @@ function restoreFillSnapshot(snapshot) {
 }
 
 function undoFillChange() {
+  stopFillEdit()
   if (!fillUndoStack.value.length) {
     ElMessage.error('暂无可撤销操作')
     return
@@ -5328,10 +5495,24 @@ function undoFillChange() {
   restoreFillSnapshot(prev)
 }
 
+function onFillDialogWindowKeyDown(event) {
+  if (!fillDialogVisible.value || fillDialogSaving.value) return
+  handleFillShortcut(event)
+}
+
+watch(fillDialogVisible, (open) => {
+  if (typeof window === 'undefined') return
+  if (open) {
+    window.addEventListener('keydown', onFillDialogWindowKeyDown, true)
+  } else {
+    window.removeEventListener('keydown', onFillDialogWindowKeyDown, true)
+    onFillColResizeUp()
+  }
+})
+
 function initFillEditor(rows) {
   resetFillHistory()
   fillRows.value = cloneFillRowsWithNormalizedDates(rows)
-  saveFillHistory()
   fillSelectionAnchor.value = { rowIndex: 0, colIndex: 0 }
 }
 
@@ -7514,8 +7695,9 @@ function formatWarehouseOptionLabel(loc) {
   const name = String(loc?.warehouseName || '').trim()
   const sap = String(loc?.sapLocation || '').trim()
   const factory = String(loc?.factoryCode || '1000').trim()
-  if (name && sap) return `${name} (${sap}) · ${factory}`
-  return name || sap || '—'
+  // 展示顺序：SAP库存地点在前，仓库名称在后
+  if (name && sap) return `${sap} (${name}) · ${factory}`
+  return sap || name || '—'
 }
 
 function findWarehouseByRow(row) {
@@ -7564,21 +7746,35 @@ function resolveWarehouseLocationInput(text) {
     }
   }
 
-  const parenMatch = raw.match(/^(.+?)\s*[（(]\s*([^）)]+)\s*[）)]\s*$/)
+  const parenMatch = raw.match(/^(.+?)\s*[（(]\s*([^）)]+)\s*[）)]\s*(?:[·•].*)?$/)
   if (parenMatch) {
-    const namePart = String(parenMatch[1] || '').trim()
-    const sapPart = String(parenMatch[2] || '').trim()
-    const byBoth = enabled.find(loc =>
-      String(loc?.warehouseName || '').trim() === namePart
-      && String(loc?.sapLocation || '').trim() === sapPart
+    const outer = String(parenMatch[1] || '').trim()
+    const inner = String(parenMatch[2] || '').trim()
+    // 新格式：SAP (仓库名称)；旧格式：仓库名称 (SAP) — 两种都认
+    const bySapOuter = enabled.find(loc =>
+      String(loc?.sapLocation || '').trim() === outer
+      && String(loc?.warehouseName || '').trim() === inner
     )
-    if (byBoth) {
+    if (bySapOuter) {
       return {
-        factoryCode: String(byBoth.factoryCode || '1000').trim(),
-        warehouseLocation: String(byBoth.sapLocation || '').trim()
+        factoryCode: String(bySapOuter.factoryCode || '1000').trim(),
+        warehouseLocation: String(bySapOuter.sapLocation || '').trim()
       }
     }
-    const bySapOnly = enabled.filter(loc => String(loc?.sapLocation || '').trim() === sapPart)
+    const byNameOuter = enabled.find(loc =>
+      String(loc?.warehouseName || '').trim() === outer
+      && String(loc?.sapLocation || '').trim() === inner
+    )
+    if (byNameOuter) {
+      return {
+        factoryCode: String(byNameOuter.factoryCode || '1000').trim(),
+        warehouseLocation: String(byNameOuter.sapLocation || '').trim()
+      }
+    }
+    const bySapOnly = enabled.filter(loc =>
+      String(loc?.sapLocation || '').trim() === outer
+      || String(loc?.sapLocation || '').trim() === inner
+    )
     if (bySapOnly.length === 1) {
       return {
         factoryCode: String(bySapOnly[0].factoryCode || '1000').trim(),
@@ -8108,6 +8304,105 @@ function addFillRow() {
   fillRows.value.push(createEmptyFillRow())
 }
 
+/** 按料号批量回填项目 / 项目号 / 描述（MTR 查询库，与「查询料号」同源） */
+async function autofillFillRowsByModel() {
+  if (fillAutofillLoading.value || fillDialogSaving.value) return
+  stopFillEdit()
+  clearFillModelFlash()
+  const rows = fillRows.value || []
+  const partNos = []
+  const seen = new Set()
+  const missingModelRows = []
+  const nonEmptyMissingModelRows = []
+  rows.forEach((row, idx) => {
+    const partNo = String(row.model || '').trim()
+    if (!partNo) {
+      missingModelRows.push(idx)
+      if (!isFillRowEmpty(row)) nonEmptyMissingModelRows.push(idx)
+      return
+    }
+    if (seen.has(partNo)) return
+    seen.add(partNo)
+    partNos.push(partNo)
+  })
+  if (!partNos.length) {
+    ElMessage.error('请先填写料号')
+    // 优先闪有内容但缺料号的行；否则闪所有空料号格（含空白首行）
+    flashFillModelCells(
+      nonEmptyMissingModelRows.length ? nonEmptyMissingModelRows : missingModelRows
+    )
+    return
+  }
+  fillAutofillLoading.value = true
+  try {
+    const res = await autofillOutThMaterialByPartNos(partNos)
+    const byPartNo = res?.data?.byPartNo || res?.byPartNo || {}
+    saveFillHistory()
+    let filled = 0
+    let skippedKept = 0
+    let missed = 0
+    rows.forEach(row => {
+      if (isFillRowEmpty(row)) return
+      const partNo = String(row.model || '').trim()
+      if (!partNo) return
+      const hit = byPartNo[partNo]
+      if (!hit || !hit.found) {
+        missed++
+        return
+      }
+      let changed = false
+      let kept = false
+      const project = String(hit.project || '').trim()
+      const projectNo = String(hit.projectNo || '').trim()
+      const description = String(hit.description || '').trim()
+      // 仅空字段才填写，已有内容不覆盖
+      if (!String(row.project || '').trim()) {
+        if (project) {
+          row.project = project
+          changed = true
+        }
+      } else if (project) {
+        kept = true
+      }
+      if (!String(row.projectNo || '').trim()) {
+        if (projectNo) {
+          row.projectNo = projectNo
+          changed = true
+        }
+      } else if (projectNo) {
+        kept = true
+      }
+      if (!String(row.description || '').trim()) {
+        if (description) {
+          row.description = description
+          changed = true
+        }
+      } else if (description) {
+        kept = true
+      }
+      if (changed) filled++
+      else if (kept) skippedKept++
+      else missed++
+    })
+    const foundCount = Number(res?.data?.foundCount ?? res?.foundCount ?? filled)
+    if (filled > 0) {
+      const keepHint = skippedKept > 0 ? `；另有 ${skippedKept} 行已有内容未覆盖` : ''
+      ElMessage.success(`已自动填写 ${filled} 行空字段（库中命中 ${foundCount} 个料号）${keepHint}`)
+      if (nonEmptyMissingModelRows.length) {
+        flashFillModelCells(nonEmptyMissingModelRows)
+      }
+    } else if (skippedKept > 0) {
+      ElMessage.info(`项目 / 项目号 / 描述已有内容，未覆盖（${skippedKept} 行）。仅空字段才会自动填写`)
+    } else {
+      ElMessage.warning(missed ? `未匹配到物料库信息（${missed} 行）` : '未获取到可回填内容')
+    }
+  } catch (e) {
+    ElMessage.error(formatApiError(e, '自动获取失败'))
+  } finally {
+    fillAutofillLoading.value = false
+  }
+}
+
 function insertFillRowAbove(index) {
   if (fillDialogMode.value === 'extended') {
     ElMessage.warning('扩展录入不可手工增行，请通过「选择单号」或 Excel 导入载入')
@@ -8296,11 +8591,16 @@ function focusFillCellInput() {
 function stopFillEdit() {
   const rowIdx = fillEditingCell.value.rowIndex
   const colIdx = fillEditingCell.value.colIndex
+  let changed = false
   if (rowIdx >= 0) {
     const row = fillRows.value[rowIdx]
     const prop = fillColumns.value[colIdx]?.prop
-    if (row && prop && fillEditStartValue != null && String(row[prop] ?? '') !== fillEditStartValue) {
+    changed = !!(row && prop && fillEditStartValue != null && String(row[prop] ?? '') !== fillEditStartValue)
+    if (changed) {
       touchFillCell(row, prop)
+    } else if (fillEditHistorySaved && fillUndoStack.value.length) {
+      // 进入编辑但未改值：丢掉空历史，避免 Ctrl+Z「点一下才生效」
+      fillUndoStack.value.pop()
     }
     syncFillRowCustomsInfo(row)
   }
@@ -8522,12 +8822,6 @@ function isFillInputTextPartialSelection() {
   return end > start && !(start === 0 && end === len)
 }
 
-function isFillInputTextEditing() {
-  const el = document.activeElement
-  if (!el || el.tagName !== 'INPUT') return false
-  return !!(el.classList?.contains('cell-input') || el.classList?.contains('cell-date-text'))
-}
-
 async function copyPlainTextToClipboard(text, okMsg = '已复制') {
   try {
     if (navigator.clipboard?.writeText) {
@@ -8573,14 +8867,13 @@ async function cutFillSelectionToClipboard() {
 }
 
 function handleFillShortcut(event) {
+  if (event.defaultPrevented) return true
   const ctrl = event.ctrlKey || event.metaKey
   if (!ctrl) return false
   const key = String(event.key || '').toLowerCase()
   if (key === 'z' && !event.shiftKey) {
-    // 单元格输入框内交给浏览器文字撤销，避免误把整表回滚到粘贴态
-    if (isFillInputTextEditing()) return false
+    // 表格级撤销：结束当前格编辑后回滚（含粘贴/改格）；输入框内不再交给浏览器单字撤销
     event.preventDefault()
-    stopFillEdit()
     undoFillChange()
     return true
   }
@@ -8602,7 +8895,7 @@ function handleFillShortcut(event) {
     return true
   }
   if (key === 'v') {
-    // 交给 paste 事件（可拿到 clipboardData）；若在非可编辑区则主动读剪贴板
+    // 不拦截 Ctrl+V：交给浏览器 paste 事件（自带 clipboardData），无需剪贴板读权限
     if (
       event.target?.closest?.('input.cell-input')
       || event.target?.closest?.('.cell-date-edit')
@@ -8610,10 +8903,9 @@ function handleFillShortcut(event) {
     ) {
       return false
     }
-    event.preventDefault()
     stopFillEdit()
-    void pasteFillFromClipboard()
-    return true
+    fillTableWrapper.value?.focus?.()
+    return false
   }
   return false
 }
@@ -8621,20 +8913,16 @@ function handleFillShortcut(event) {
 async function pasteFillFromClipboard(event) {
   let text = event?.clipboardData?.getData('text/plain') || event?.clipboardData?.getData('text') || ''
   if (!text) {
+    // 仅在已有 paste 事件但仍无数据时尝试；失败则静默返回，不弹「授权」提示
     try {
-      if (navigator.clipboard?.readText) {
+      if (event && navigator.clipboard?.readText) {
         text = await navigator.clipboard.readText()
       }
     } catch {
-      // 无剪贴板读权限时，依赖 Ctrl+V 触发的 paste 事件携带 clipboardData
+      // ignore
     }
   }
-  if (!text) {
-    if (!event?.clipboardData) {
-      ElMessage.info('请使用 Ctrl+V 直接粘贴到表格（无需额外剪贴板授权）')
-    }
-    return
-  }
+  if (!text) return
 
   const lines = parsePasteAsRows(text)
   if (!lines.length) return
@@ -8938,7 +9226,9 @@ onUnmounted(() => {
     window.removeEventListener('resize', scheduleOutThLayoutRefresh)
     window.removeEventListener('mouseup', onWindowMouseUpForCopy)
     window.removeEventListener('message', onEmbedStatusBoardMessage)
+    window.removeEventListener('keydown', onFillDialogWindowKeyDown, true)
   }
+  onFillColResizeUp()
   if (parentShellFallbackTimer != null) {
     clearTimeout(parentShellFallbackTimer)
     parentShellFallbackTimer = null
@@ -11022,11 +11312,12 @@ button.guide-jump:hover {
 .fill-dialog .excel-table thead {
   background: #f5f7fa !important;
 }
-/* 填写弹窗内表格：表头浅色小字，内容深色大字 */
+/* 填写弹窗内表格：固定列宽，长文本省略，不随内容撑开 */
 .fill-dialog .excel-table {
   font-size: 14px;
   width: max-content;
   min-width: 100%;
+  table-layout: fixed;
 }
 .fill-dialog .excel-table th {
   font-size: 12px;
@@ -11037,6 +11328,32 @@ button.guide-jump:hover {
   background: #f5f7fa !important;
   color: #8c8c8c !important;
   border-bottom: 1px solid #e8e8e8;
+  position: relative;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.fill-dialog .excel-table th .excel-col-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+  user-select: none;
+  z-index: 3;
+}
+.fill-dialog .excel-table th .excel-col-resizer::after {
+  content: '';
+  position: absolute;
+  right: 2px;
+  top: 22%;
+  height: 56%;
+  border-right: 2px solid #94a3b8;
+  opacity: 0.55;
+}
+.fill-dialog .excel-table th .excel-col-resizer:hover::after {
+  opacity: 1;
+  border-right-color: #64748b;
 }
 .fill-dialog .excel-table th .excel-th-label {
   font-size: 12px;
@@ -11052,6 +11369,11 @@ button.guide-jump:hover {
   height: 32px !important;
   max-height: 32px !important;
 }
+.fill-dialog .excel-table th,
+.fill-dialog .excel-table td {
+  overflow: hidden;
+  box-sizing: border-box;
+}
 .fill-dialog .excel-table td {
   height: 32px !important;
   max-height: 32px !important;
@@ -11059,6 +11381,7 @@ button.guide-jump:hover {
   padding: 0 4px;
   color: #1f1f1f;
   background: #fff;
+  white-space: nowrap;
 }
 .fill-dialog .excel-table .cell-content {
   height: 32px !important;
@@ -11068,6 +11391,17 @@ button.guide-jump:hover {
   font-size: 13px;
   font-weight: 500;
   color: #1f1f1f;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.fill-dialog .excel-table .cell-input {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .fill-dialog .excel-table td.action-cell {
   min-width: 50px;
@@ -11358,6 +11692,86 @@ button.guide-jump:hover {
 .excel-table td.editing {
   background: #f0f9ff !important;
 }
+.fill-dialog .excel-table td.is-model-flash {
+  animation: fill-model-flash 0.4s ease-in-out 5;
+  z-index: 2;
+}
+@keyframes fill-model-flash {
+  0%,
+  100% {
+    background: #fff1f0 !important;
+    box-shadow: inset 0 0 0 2px #f56c6c;
+  }
+  50% {
+    background: #ffccc7 !important;
+    box-shadow: inset 0 0 0 2px #cf1322;
+  }
+}
+
+.fill-model-guide {
+  position: fixed;
+  z-index: 4010;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  animation: fill-model-guide-in 0.22s ease-out;
+  cursor: pointer;
+}
+.fill-model-guide.is-below {
+  flex-direction: column-reverse;
+}
+.fill-model-guide-bubble {
+  background: #cf1322;
+  color: #fff;
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: 0 10px 28px rgba(207, 19, 34, 0.28);
+  line-height: 1.35;
+}
+.fill-model-guide-title {
+  font-size: 14px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.fill-model-guide-desc {
+  font-size: 12px;
+  opacity: 0.92;
+}
+.fill-model-guide-arrow {
+  width: 0;
+  height: 0;
+  margin-left: calc(var(--guide-arrow-left, 50%) - 8px);
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+  border-top: 10px solid #cf1322;
+  align-self: flex-start;
+  animation: fill-model-arrow-bounce 0.7s ease-in-out infinite;
+}
+.fill-model-guide.is-below .fill-model-guide-arrow {
+  border-top: none;
+  border-bottom: 10px solid #cf1322;
+}
+@keyframes fill-model-guide-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes fill-model-arrow-bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(3px);
+  }
+}
+
 .fill-dialog .excel-table {
   user-select: none;
 }
@@ -11995,6 +12409,21 @@ button.guide-jump:hover {
 .form-todo-flag.is-on {
   color: #b8956a;
   font-weight: 600;
+}
+
+/* 表单表：紧急程度 / 重点待办 列内容偏红、适中醒目 */
+.urgency-label.is-vivid-red,
+.urgency-label.is-vivid-red.urgency-label-high,
+.urgency-label.is-vivid-red.urgency-label-medium,
+.urgency-label.is-vivid-red.urgency-label-normal {
+  background: rgba(220, 68, 68, 0.12) !important;
+  color: #d04444 !important;
+  font-weight: 600 !important;
+}
+.form-todo-flag.is-vivid-red,
+.form-todo-flag.is-vivid-red.is-on {
+  color: #d04444 !important;
+  font-weight: 600 !important;
 }
 
 .out-th-month-wheel-popper.el-popper {

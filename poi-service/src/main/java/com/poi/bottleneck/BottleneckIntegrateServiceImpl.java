@@ -1,17 +1,24 @@
 package com.poi.bottleneck;
 
+import com.poi.bottleneck.integrate.BottleneckBomAltGroupRunner;
+import com.poi.bottleneck.integrate.BottleneckColumnMapResolver;
 import com.poi.bottleneck.integrate.BottleneckHeapDiag;
+import com.poi.bottleneck.integrate.BottleneckIntegrateContext;
 import com.poi.bottleneck.integrate.BottleneckIntegrateFileLog;
 import com.poi.bottleneck.integrate.BottleneckIntegrateFormulaEngine;
+import com.poi.bottleneck.integrate.BottleneckIntegrateModelRunner;
 import com.poi.bottleneck.integrate.BottleneckIntegrateProgressTracker;
 import com.poi.bottleneck.integrate.BottleneckIntegrateResult;
 import com.poi.bottleneck.integrate.BottleneckIntegrateValueEngine;
+import com.poi.bottleneck.integrate.BottleneckLayoutEmbedEnsurer;
+import com.poi.bottleneck.integrate.BottleneckSheetResolver;
 import com.poi.bottleneck.integrate.BottleneckXlsmMacroPreserver;
 import com.poi.entity.ExcelFile;
 import com.poi.mapper.ExcelFileMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.util.IOUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,7 +26,9 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.io.ByteArrayInputStream;
 
@@ -40,26 +49,94 @@ public class BottleneckIntegrateServiceImpl implements BottleneckIntegrateServic
     @Autowired
     private BottleneckIntegrateValueEngine valueEngine;
 
+    @Autowired
+    private BottleneckIntegrateModelRunner modelRunner;
+
+    @Override
+    public Map<String, Object> integrateFormulaAndSave(MultipartFile file, List<String> selectedModels) throws Exception {
+        validateUpload(file);
+        return integrateAndSave(file.getBytes(), file.getOriginalFilename(), true, selectedModels);
+    }
+
     @Override
     public Map<String, Object> integrateFormulaAndSave(MultipartFile file) throws Exception {
-        validateUpload(file);
-        return integrateAndSave(file.getBytes(), file.getOriginalFilename(), true);
+        return integrateFormulaAndSave(file, null);
     }
 
     @Override
     public Map<String, Object> integrateFormulaAndSave(byte[] input, String origFileName) throws Exception {
-        return integrateAndSave(input, origFileName, true);
+        return integrateFormulaAndSave(input, origFileName, null);
+    }
+
+    @Override
+    public Map<String, Object> integrateFormulaAndSave(byte[] input, String origFileName,
+                                                        List<String> selectedModels) throws Exception {
+        return integrateAndSave(input, origFileName, true, selectedModels);
+    }
+
+    @Override
+    public Map<String, Object> integrateValueAndSave(MultipartFile file, List<String> selectedModels) throws Exception {
+        validateUpload(file);
+        return integrateAndSave(file.getBytes(), file.getOriginalFilename(), false, selectedModels);
     }
 
     @Override
     public Map<String, Object> integrateValueAndSave(MultipartFile file) throws Exception {
-        validateUpload(file);
-        return integrateAndSave(file.getBytes(), file.getOriginalFilename(), false);
+        return integrateValueAndSave(file, null);
     }
 
     @Override
     public Map<String, Object> integrateValueAndSave(byte[] input, String origFileName) throws Exception {
-        return integrateAndSave(input, origFileName, false);
+        return integrateValueAndSave(input, origFileName, null);
+    }
+
+    @Override
+    public Map<String, Object> integrateValueAndSave(byte[] input, String origFileName,
+                                                      List<String> selectedModels) throws Exception {
+        return integrateAndSave(input, origFileName, false, selectedModels);
+    }
+
+    @Override
+    public Map<String, Object> previewIntegratableModels(MultipartFile file) throws Exception {
+        validateUpload(file);
+        byte[] input = file.getBytes();
+        IOUtils.setByteArrayMaxOverride(512 * 1024 * 1024);
+        Map<String, Object> meta = new LinkedHashMap<>();
+        List<Map<String, Object>> candidates = new ArrayList<>();
+        try (ByteArrayInputStream in = new ByteArrayInputStream(input);
+             Workbook wb = WorkbookFactory.create(in)) {
+            BottleneckIntegrateContext ctx = new BottleneckIntegrateContext();
+            ctx.setWorkbook(wb);
+            BottleneckSheetResolver.resolve(ctx);
+            BottleneckLayoutEmbedEnsurer.ensureReady(ctx);
+            BottleneckLayoutEmbedEnsurer.requireForIntegrate(ctx);
+            BottleneckSheetResolver.validateForIntegrate(ctx);
+            int[] bomStats = new int[3];
+            String bomErr = BottleneckBomAltGroupRunner.run(ctx.getWsBom(), bomStats);
+            if (bomErr != null && !bomErr.isEmpty()) {
+                throw new IllegalStateException("BOM替代组分组失败：" + bomErr);
+            }
+            BottleneckColumnMapResolver.prepareAll(ctx);
+            StringBuilder planSkipLog = new StringBuilder();
+            List<String> models = modelRunner.prepareIntegratableModels(ctx, planSkipLog);
+            for (String model : models) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("name", model);
+                item.put("defaultChecked", true);
+                candidates.add(item);
+            }
+            meta.put("model_candidates", candidates);
+            meta.put("model_count", models.size());
+            if (planSkipLog.length() > 0) {
+                meta.put("skip_log", planSkipLog.toString());
+            }
+            if (models.isEmpty()) {
+                meta.put("hint", modelRunner.buildNoIntegratableModelsMsg(ctx, planSkipLog));
+            } else {
+                meta.put("hint", "识别到 " + models.size() + " 个可集成机种，默认全部勾选。");
+            }
+        }
+        return meta;
     }
 
     @Override
@@ -81,6 +158,11 @@ public class BottleneckIntegrateServiceImpl implements BottleneckIntegrateServic
     }
 
     private Map<String, Object> integrateAndSave(byte[] input, String origFileName, boolean formulaMode) throws Exception {
+        return integrateAndSave(input, origFileName, formulaMode, null);
+    }
+
+    private Map<String, Object> integrateAndSave(byte[] input, String origFileName, boolean formulaMode,
+                                                    List<String> selectedModels) throws Exception {
         if (input == null || input.length == 0) {
             throw new IllegalArgumentException("文件不能为空");
         }
@@ -91,8 +173,8 @@ public class BottleneckIntegrateServiceImpl implements BottleneckIntegrateServic
         try {
             BottleneckHeapDiag.mark("BEFORE_ENGINE");
             result = formulaMode
-                    ? formulaEngine.integrate(input)
-                    : valueEngine.integrate(input);
+                    ? formulaEngine.integrate(input, selectedModels)
+                    : valueEngine.integrate(input, selectedModels);
             BottleneckHeapDiag.mark("AFTER_ENGINE",
                     "outBytes=" + (result.getWorkbookBytes() == null ? 0 : result.getWorkbookBytes().length));
 

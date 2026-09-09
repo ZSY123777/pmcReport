@@ -9,12 +9,29 @@
     class="bn-guide-dialog"
     :z-index="3400"
     @update:model-value="emit('update:modelValue', $event)"
+    @opened="onOpened"
   >
     <template #header="{ titleId, titleClass }">
       <span :id="titleId" :class="titleClass">瓶颈明细 · 操作说明</span>
     </template>
-    <div class="guide-body">
-      <section class="guide-sec">
+    <div class="guide-shell">
+      <aside class="guide-sidebar">
+        <div class="guide-sidebar-title">目录</div>
+        <nav class="guide-toc">
+          <a
+            v-for="item in tocItems"
+            :key="item.id"
+            href="#"
+            class="guide-toc-link"
+            :class="{ 'is-active': activeSection === item.id }"
+            @click.prevent="scrollTo(item.id)"
+          >
+            {{ item.label }}
+          </a>
+        </nav>
+      </aside>
+      <div ref="contentRef" class="guide-content" @scroll.passive="onContentScroll">
+      <section id="g-biz" class="guide-sec">
         <h4>业务逻辑</h4>
         <table class="guide-table">
           <thead>
@@ -54,7 +71,30 @@
         </table>
       </section>
 
-      <section class="guide-sec">
+      <section id="g-models" class="guide-sec">
+        <h4>具体生成哪些机种</h4>
+        <p class="guide-hint">生成谁 = <strong>可集成名单</strong> ∩ <strong>弹窗勾选</strong>。</p>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th style="width: 8em">决定层</th>
+              <th>要点</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>① 可集成名单</td>
+              <td>投产计划有的机种，且 BOM + 制程能对上。</td>
+            </tr>
+            <tr>
+              <td>② 弹窗勾选</td>
+              <td>勾谁生成谁；默认全选。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="g-values" class="guide-sec">
         <h4>生成表怎么取值（按写入顺序）</h4>
         <p class="guide-hint">
           首块参照：行 5～9 为一块；列 <code>I</code> 料号 · <code>Q</code> 机种 · <code>R</code> 用量 · <code>S</code> 起周列 · <code>AV</code> 起尾部。
@@ -180,10 +220,10 @@
               <td><code>J/K/L/M</code></td>
               <td>版本/描述/供应商/L/T</td>
               <td>5～9</td>
-              <td>XLOOKUP(本行料号)</td>
-              <td><code class="formula">J5 =XLOOKUP($I$5,物料!C:C,物料!D:D,"")</code></td>
-              <td><code class="formula">K5 =XLOOKUP($I$5,物料!C:C,物料!E:E,"")</code></td>
-              <td>物料</td>
+              <td>版本/描述/L/T：物料 XLOOKUP(料号)；供应商：仅 BOM 机种+料号（不回退物料）</td>
+              <td><code class="formula">L5 =LET(cM,BOM!机种,cPn,BOM!料号,cRet,BOM!Suppier,XLOOKUP(1,(机种命中)*(料号),cRet,""))</code></td>
+              <td><code class="formula">J5 =XLOOKUP($I$5,物料!…)</code></td>
+              <td>BOM+物料</td>
             </tr>
             <tr>
               <td>4</td>
@@ -288,25 +328,600 @@
           </tbody>
         </table>
       </section>
+
+      <section id="g-source-match" class="guide-sec">
+        <h4>源数据表匹配逻辑</h4>
+        <p class="guide-hint">
+          集成时各源表怎么对上行、怎么取值。表名优先精确匹配；列名先精确再包含（「料号」禁止子串误伤）。
+          <strong>公式版与数值版个别字段不一致</strong>，见各表说明与文末速查。
+          制程相关请先看下方「制程端详解」。
+        </p>
+
+        <h5 class="guide-subh">⓪ 制程端详解（重要）</h5>
+        <p class="guide-hint">
+          系统里有两套「制程」概念，不要混用：
+        </p>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th style="width: 7em">概念</th>
+              <th>来源</th>
+              <th>典型值</th>
+              <th>作用</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>计划制程</td>
+              <td>投产计划「制程端」列</td>
+              <td><code>PCBA</code>、<code>BOSA</code>、<code>COC</code>、<code>CB</code>、<code>OE</code>、<code>Module</code>…</td>
+              <td>决定输出表里有哪些<strong>制程组头</strong>；料号块挂在哪个组下</td>
+            </tr>
+            <tr>
+              <td>BOM 制程端<br />/ PCBA料号</td>
+              <td>BOM「制程端」或「PCBA料号」列</td>
+              <td><code>504-2699</code>、<code>504-xxxx</code>、<code>BOSA</code>…</td>
+              <td>决定该 BOM 行<strong>归入哪个计划制程</strong>，以及用量/文本匹配时要不要比制程</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <p class="guide-hint" style="margin-top: 8px"><strong>A. BOM → 计划制程归类</strong>（<code>resolvePlanProcForBom</code>）</p>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th style="width: 10em">BOM 制程端原值</th>
+              <th>归入的计划制程</th>
+              <th>说明</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>以 <code>504-</code> 开头<br />（如 <code>504-2699</code>）</td>
+              <td><code>PCBA</code></td>
+              <td>
+                不论后缀是什么，一律归到投产计划的 <strong>PCBA</strong> 组。
+                前提：该机种在投产计划里<strong>有 PCBA 行</strong>，否则该 BOM 行不进本机种输出。
+              </td>
+            </tr>
+            <tr>
+              <td>非 <code>504-</code><br />（如 <code>BOSA</code>、<code>COC</code>）</td>
+              <td>原值本身（去空格）</td>
+              <td>
+                必须与投产计划该机种的某条「制程端」<strong>忽略大小写全等</strong>，
+                才挂到对应组（BOSA 行只进 BOSA 组，不会进 PCBA）。
+              </td>
+            </tr>
+            <tr>
+              <td>空</td>
+              <td>—</td>
+              <td>无法归类，该行不进入料号块</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <p class="guide-hint" style="margin-top: 8px"><strong>B. 在某个计划制程组下，再按 BOM 取数时怎么比特程</strong></p>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th style="width: 8em">当前计划制程</th>
+              <th style="width: 7em">用途</th>
+              <th>BOM 制程端条件</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td rowspan="3"><code>PCBA</code></td>
+              <td>用量（求和）</td>
+              <td>
+                命中<strong>所有</strong>制程端以 <code>504-</code> 开头的 BOM 行（不同 504-xxx 都加进来），再按料号求和。
+                例：同料号在 <code>504-A</code> 与 <code>504-B</code> 各有用量 → 相加。
+              </td>
+            </tr>
+            <tr>
+              <td>描述 / DO / 项目代码等</td>
+              <td>同样要求 BOM 制程端以 <code>504-</code> 开头；多行取<strong>首条</strong></td>
+            </tr>
+            <tr>
+              <td>供应商</td>
+              <td><strong>不比</strong>制程端，只比机种+料号</td>
+            </tr>
+            <tr>
+              <td rowspan="3">非 PCBA<br />（BOSA / COC…）</td>
+              <td>用量（数值版）</td>
+              <td>
+                BOM 制程端须与<strong>当前计划制程全等</strong>（忽略大小写）。
+                例：BOSA 组只加 BOM 制程端=<code>BOSA</code> 的行，不会把 CB/COC 混进来。
+              </td>
+            </tr>
+            <tr>
+              <td>描述等（公式侧）</td>
+              <td>
+                公式 <code>bomProcHit</code> 对非 PCBA 当前较松（几乎不比特程）；
+                数值版按「制程端全等」。以数值版/用量规则为准更稳。
+              </td>
+            </tr>
+            <tr>
+              <td>供应商</td>
+              <td>同样<strong>不比</strong>制程端</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <p class="guide-hint" style="margin-top: 8px"><strong>C. 互替合并 vs 计划制程归类（不要混）</strong></p>
+        <ul class="guide-list">
+          <li>
+            <strong>归到哪一组</strong>：看 <code>504-</code> → PCBA，或原值 → BOSA/COC…（见 A）。
+          </li>
+          <li>
+            <strong>同组内谁和谁并成一块</strong>：优先 BOM「组号」；否则要求 BOM 制程端<strong>原值一模一样</strong>
+            + 同一 AlternateGroup。注意：两个不同的 <code>504-xxx</code> / <code>504-yyy</code>
+            虽然都归 PCBA，但原值不同 → <strong>不会因 ALT 相同就并成一块</strong>（避免不同 PCBA 料号误合并）。
+          </li>
+        </ul>
+
+        <p class="guide-hint" style="margin-top: 8px"><strong>D. 投产计划怎么找组头行</strong></p>
+        <ul class="guide-list">
+          <li>键：机种双向包含 + 计划制程端与投产「制程端」列<strong>精确忽略大小写全等</strong> → 取首条。</li>
+          <li>例：输出组头标签 <code>PCBA</code> 时，投产须有制程端正好为 <code>PCBA</code> 的行（不是 <code>504-…</code>）。</li>
+        </ul>
+
+        <p class="guide-hint" style="margin-top: 8px"><strong>E. 输出制程组顺序</strong></p>
+        <ul class="guide-list">
+          <li>优先顺序：<code>PCBA</code> → <code>COC</code> → <code>CB</code>（或 CB 前缀）→ <code>OE</code> → <code>BOSA</code> → <code>Module</code> → 其余按名排序。</li>
+        </ul>
+
+        <h5 class="guide-subh">① 投产计划</h5>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th style="width: 6em">项</th>
+              <th>规则</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>识别</td>
+              <td>Sheet 名精确或含「投产计划」；表头锚点=机种/机型 + 制程端</td>
+            </tr>
+            <tr>
+              <td>匹配键</td>
+              <td>
+                机种双向包含 + 制程端与计划制程<strong>精确全等</strong>（忽略大小写）→ 取首条。
+                详见上方「⓪ 制程端详解 · D」。
+              </td>
+            </tr>
+            <tr>
+              <td>周列</td>
+              <td>输出周序与计划表非空周/月头按序对齐；组头周量读该行该列</td>
+            </tr>
+            <tr>
+              <td>输出</td>
+              <td>制程组头周投产；料号块 Q 列机种；缺口用计划工厂等</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h5 class="guide-subh">② BOM清单</h5>
+        <p class="guide-hint">
+          Sheet 名含 <code>BOM</code>（如「BOM清单」）。不同字段命中条件<strong>目前不完全相同</strong>。
+        </p>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th style="width: 6em">条件</th>
+              <th>怎么比</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>料号</td>
+              <td>输出料号 = BOM 料号（去空格；数值版忽略大小写）</td>
+            </tr>
+            <tr>
+              <td>机种</td>
+              <td>
+                精确相等或双向包含（如 <code>2699</code> ↔ <code>504-2699</code>）。任一侧为空 → 不命中。
+              </td>
+            </tr>
+            <tr>
+              <td>制程归类</td>
+              <td>
+                <code>504-*</code> → 计划制程 <code>PCBA</code>；否则 BOM 制程端原值须等于投产某制程。
+                取数时 PCBA 组认所有 <code>504-*</code>；非 PCBA 组数值版要求制程端全等。详见「⓪」。
+              </td>
+            </tr>
+            <tr>
+              <td>多行命中</td>
+              <td>文本列取<strong>首条</strong>；用量对匹配行<strong>求和</strong>（最多约 10 段）</td>
+            </tr>
+          </tbody>
+        </table>
+        <table class="guide-table" style="margin-top: 8px">
+          <thead>
+            <tr>
+              <th style="width: 9em">用途</th>
+              <th style="width: 3.5em">机种</th>
+              <th style="width: 3.5em">料号</th>
+              <th>制程</th>
+              <th>说明</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>供应商</td>
+              <td>✅</td>
+              <td>✅</td>
+              <td>❌ 不比</td>
+              <td>
+                只读 BOM <code>Suppier</code>/<code>供应商</code>；
+                <strong>不回退</strong>物料主数据。简短 <code>LET+XLOOKUP</code>。
+              </td>
+            </tr>
+            <tr>
+              <td>描述 / DO / 项目代码等</td>
+              <td>✅</td>
+              <td>✅</td>
+              <td>见「⓪ · B」</td>
+              <td>
+                公式版描述：有物料主数据时优先物料 XLOOKUP；无物料表才走 BOM。
+                数值版描述：优先 BOM，空再物料。
+              </td>
+            </tr>
+            <tr>
+              <td>用量</td>
+              <td>✅</td>
+              <td>✅</td>
+              <td>见「⓪ · B」</td>
+              <td>
+                PCBA：所有 <code>504-*</code> 行用量相加；非 PCBA（数值）：制程端须与计划制程相同。
+                公式走 <code>_L1Meta</code> 匹配行相加。
+              </td>
+            </tr>
+            <tr>
+              <td>块合并 / 替代</td>
+              <td colspan="3">见「⓪ · C」</td>
+              <td>
+                优先「组号」；否则制程端<strong>原值一模一样</strong> + AlternateGroup。
+                不同 <code>504-xxx</code> 不因同 ALT 合并。互替块用量只计首料号。
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <ul class="guide-list">
+          <li>同一张 BOM，不同列可能命中不同行（供应商不比制程，用量要比制程）。</li>
+          <li>超领已不读 BOM 报废率，改读物料主数据「装配报废率」（仅按料号）。</li>
+        </ul>
+
+        <h5 class="guide-subh">③ 物料主数据</h5>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th style="width: 6em">项</th>
+              <th>规则</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>识别</td>
+              <td>Sheet 名精确或含「物料」；键列=物料号/料号</td>
+            </tr>
+            <tr>
+              <td>匹配键</td>
+              <td>仅<strong>料号</strong>（忽略大小写）；同料号保留<strong>首条</strong>；无机制程条件</td>
+            </tr>
+            <tr>
+              <td>取值</td>
+              <td>版本、描述、采购、L/T、品类、MOQ/最小包装、装配报废率（→超领）等</td>
+            </tr>
+            <tr>
+              <td>公式/数值</td>
+              <td>均为按料号 XLOOKUP/首条；描述与 BOM 的优先级见上节</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h5 class="guide-subh">④ 库存数据</h5>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th style="width: 6em">项</th>
+              <th>规则</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>识别</td>
+              <td>Sheet 名精确或含「库存」</td>
+            </tr>
+            <tr>
+              <td>匹配键</td>
+              <td>料号精确 + 工厂精确 + 线边（RD/MFG，忽略大小写）→ <strong>求和</strong></td>
+            </tr>
+            <tr>
+              <td>RD库存-厂</td>
+              <td>
+                对应工厂线边=<code>RD</code>；若 BOM「是否DO」=<code>是</code>，再加同厂
+                <code>MFG</code>
+              </td>
+            </tr>
+            <tr>
+              <td>DO 判定</td>
+              <td>
+                回查 BOM：PCBA 用机种+料号+<code>504-*</code> 取首条；非 PCBA 用机种+计划制程+料号
+              </td>
+            </tr>
+            <tr>
+              <td>未清/OPR 总</td>
+              <td>工厂 1000+2000+5000 的 RD（及 DO=是时的 MFG）合计</td>
+            </tr>
+            <tr>
+              <td>特殊</td>
+              <td>线边列<strong>保留源表公式</strong>，集成不固化写回</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h5 class="guide-subh">⑤ RD总需求</h5>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th style="width: 6em">项</th>
+              <th>规则</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>识别</td>
+              <td>Sheet 名精确「RD总需求」或名称含 <code>RD</code></td>
+            </tr>
+            <tr>
+              <td>其他机种周</td>
+              <td>
+                料号匹配 + 机种 <strong>≠</strong> 当前机种 → 周列<strong>求和</strong>。
+                公式：块内各料号各一条 <code>SUMIFS</code> 再相加；数值：全机种合计 − 本机种
+              </td>
+            </tr>
+            <tr>
+              <td>公用/专用</td>
+              <td>
+                先从 BOM 取项目代码（机种+制程规则+料号）；RD 同料号若存在<strong>不同项目</strong>→「公用」，否则「专用」
+              </td>
+            </tr>
+            <tr>
+              <td>周列</td>
+              <td>与输出周头模糊对齐（去空白/区间/包含）</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h5 class="guide-subh">⑥ 到料计划</h5>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th style="width: 6em">项</th>
+              <th>规则</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>识别</td>
+              <td>优先精确「到料计划」；跳过「到料计划-整/非整」等展开表</td>
+            </tr>
+            <tr>
+              <td>匹配键</td>
+              <td>料号精确（表头「料号/物料号/BOM料号/PN」）</td>
+            </tr>
+            <tr>
+              <td>周列</td>
+              <td>与输出周头精确优先，否则周头模糊匹配</td>
+            </tr>
+            <tr>
+              <td>公式 vs 数值</td>
+              <td>
+                <strong>公式</strong>：<code>XLOOKUP(料号→周列)</code> 取<strong>首条</strong>；
+                <strong>数值</strong>：同料号各行按周<strong>求和</strong>后再映射
+              </td>
+            </tr>
+            <tr>
+              <td>输出</td>
+              <td>「到料计划」行各周；参与投产缺口累计</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h5 class="guide-subh">⑦ 替代组（可选）</h5>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th style="width: 6em">项</th>
+              <th>规则</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>识别</td>
+              <td>Sheet 名「替代组」（非必需）</td>
+            </tr>
+            <tr>
+              <td>匹配键</td>
+              <td>机种模糊 + 料号 → 映射 AlternateGroup（可补 BOM 空替代）</td>
+            </tr>
+            <tr>
+              <td>BOM 内组号</td>
+              <td>
+                预处理按 机种 + 制程端原值 + AlternateGroup + Priority 写「组号」；
+                同机种同制程同 ALT → 同组
+              </td>
+            </tr>
+            <tr>
+              <td>输出影响</td>
+              <td>互替料号合成一块；用量只计首料号</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h5 class="guide-subh">⑧ 公式版 vs 数值版速查</h5>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th style="width: 7em">项</th>
+              <th>公式版</th>
+              <th>数值版</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>描述</td>
+              <td>优先物料主数据</td>
+              <td>优先 BOM，空则物料</td>
+            </tr>
+            <tr>
+              <td>供应商</td>
+              <td colspan="2">只读 BOM（机种+料号），不回退物料</td>
+            </tr>
+            <tr>
+              <td>到料</td>
+              <td>XLOOKUP 首条</td>
+              <td>同 PN 周列求和</td>
+            </tr>
+            <tr>
+              <td>用量</td>
+              <td><code>_L1Meta</code> 匹配行相加</td>
+              <td><code>sumBomQtyByPlanProc</code></td>
+            </tr>
+            <tr>
+              <td>库存 / 超领 / RD其他</td>
+              <td colspan="2">语义对齐；数值版预读索引加速</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      </div>
     </div>
   </el-dialog>
 </template>
 
 <script setup>
+import { nextTick, ref, watch } from 'vue'
+
 defineOptions({ name: 'BottleneckOpsGuideDialog' })
 
-defineProps({
+const props = defineProps({
   modelValue: { type: Boolean, default: false },
   section: { type: String, default: '' }
 })
 
 const emit = defineEmits(['update:modelValue'])
+
+const tocItems = [
+  { id: 'g-biz', label: '业务逻辑' },
+  { id: 'g-models', label: '生成哪些机种' },
+  { id: 'g-values', label: '生成表怎么取值' },
+  { id: 'g-source-match', label: '源表匹配逻辑' }
+]
+
+const contentRef = ref(null)
+const activeSection = ref('g-biz')
+
+function scrollTo(id) {
+  const root = contentRef.value
+  const targetId = id || 'g-biz'
+  if (!root || !targetId) return
+  const el = root.querySelector(`#${CSS.escape(targetId)}`)
+  if (!el) return
+  activeSection.value = targetId
+  root.scrollTop = Math.max(0, el.offsetTop - 4)
+}
+
+function syncActiveSection() {
+  const root = contentRef.value
+  if (!root) return
+  const sections = tocItems
+    .map(item => ({ id: item.id, el: root.querySelector(`#${CSS.escape(item.id)}`) }))
+    .filter(x => x.el)
+  const top = root.scrollTop + 12
+  let current = sections[0]?.id || 'g-biz'
+  for (const sec of sections) {
+    if (sec.el.offsetTop <= top) current = sec.id
+  }
+  activeSection.value = current
+}
+
+function onContentScroll() {
+  syncActiveSection()
+}
+
+async function onOpened() {
+  await nextTick()
+  if (props.section) {
+    scrollTo(props.section)
+  } else {
+    syncActiveSection()
+  }
+}
+
+watch(
+  () => props.section,
+  (id) => {
+    if (props.modelValue && id) {
+      nextTick(() => scrollTo(id))
+    }
+  }
+)
 </script>
 
 <style scoped>
-.guide-body {
-  max-height: min(82vh, 720px);
+.guide-shell {
+  display: grid;
+  grid-template-columns: 132px 1fr;
+  gap: 20px;
+  height: min(82vh, 720px);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.guide-sidebar {
+  min-height: 0;
   overflow: auto;
+  border-right: 1px solid #e6ddd0;
+  padding-right: 8px;
+}
+
+.guide-sidebar-title {
+  font-size: 12px;
+  color: #8a8276;
+  margin-bottom: 8px;
+}
+
+.guide-toc {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.guide-toc-link {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: #5c564c;
+  text-decoration: none;
+  font-size: 13px;
+}
+
+.guide-toc-link:hover,
+.guide-toc-link.is-active {
+  background: rgba(184, 149, 106, 0.14);
+  color: #6b4f2e;
+}
+
+.guide-content {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding-right: 4px;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .guide-sec {
@@ -342,6 +957,27 @@ const emit = defineEmits(['update:modelValue'])
 }
 
 .guide-hint code {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: #6b4f2e;
+  background: rgba(184, 149, 106, 0.1);
+  padding: 0 3px;
+  border-radius: 3px;
+}
+
+.guide-list {
+  margin: 0 0 8px;
+  padding-left: 1.25em;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #5c564c;
+}
+
+.guide-list li {
+  margin: 4px 0;
+}
+
+.guide-list code {
   font-family: ui-monospace, Menlo, Consolas, monospace;
   font-size: 11px;
   color: #6b4f2e;

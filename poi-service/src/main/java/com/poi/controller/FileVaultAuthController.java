@@ -65,8 +65,7 @@ public class FileVaultAuthController {
     @GetMapping("/me")
     public Result<Map<String, Object>> me(HttpServletRequest request) {
         try {
-            String token = resolveToken(request);
-            return Result.success("查询成功", fileVaultAuthService.currentUser(token));
+            return Result.success("查询成功", fileVaultAuthService.currentUser(resolveTokenPreferringValid(request)));
         } catch (Exception e) {
             return Result.error(401, ApiMessageUtils.toUserMessage(e));
         }
@@ -74,7 +73,7 @@ public class FileVaultAuthController {
 
     @PostMapping("/logout")
     public Result<Void> logout(HttpServletRequest request, HttpServletResponse response) {
-        String token = resolveToken(request);
+        String token = resolveTokenPreferringValid(request);
         fileVaultAuthService.logout(token, request);
         FileVaultAuthCookies.clearToken(response, FileVaultAuthCookies.resolveSecure(request));
         return Result.success("已退出", null);
@@ -85,7 +84,7 @@ public class FileVaultAuthController {
                                        HttpServletRequest request,
                                        HttpServletResponse response) {
         try {
-            String token = resolveToken(request);
+            String token = resolveTokenPreferringValid(request);
             String oldPassword = body == null ? null : body.get("oldPassword");
             String newPassword = body == null ? null : body.get("newPassword");
             fileVaultAuthService.changePassword(token, oldPassword, newPassword, request);
@@ -135,5 +134,23 @@ public class FileVaultAuthController {
             return auth.substring(7).trim();
         }
         return null;
+    }
+
+    /**
+     * Cookie 无效时回退到请求头 token，避免「头里有有效会话、Cookie 已过期」导致 /me 401。
+     */
+    private String resolveTokenPreferringValid(HttpServletRequest request) {
+        String primary = resolveToken(request);
+        if (StringUtils.hasText(fileVaultAuthService.validateToken(primary, request))) {
+            return primary;
+        }
+        String header = request.getHeader(FileVaultAuthCookies.AUTH_HEADER);
+        if (StringUtils.hasText(header)) {
+            String h = header.trim();
+            if (!h.equals(primary) && StringUtils.hasText(fileVaultAuthService.validateToken(h, request))) {
+                return h;
+            }
+        }
+        return primary;
     }
 }

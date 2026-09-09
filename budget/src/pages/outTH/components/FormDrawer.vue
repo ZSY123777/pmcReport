@@ -52,6 +52,24 @@
         </div>
       </section>
 
+      <section class="fd-section">
+        <div class="fd-section-title">
+          物料清单
+          <em>{{ materialRows.length }} 行（含重复料号）</em>
+        </div>
+        <el-table
+          :data="materialRows"
+          border
+          size="small"
+          class="fd-material-table"
+          max-height="320"
+          empty-text="暂无物料明细">
+          <el-table-column type="index" label="#" width="48" align="center" />
+          <el-table-column prop="model" label="料号" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="project" label="项目名" min-width="160" show-overflow-tooltip />
+        </el-table>
+      </section>
+
       <section class="fd-section fd-section-trace">
         <div class="fd-section-title">
           单号追溯
@@ -87,6 +105,16 @@ const emit = defineEmits(['update:modelValue', 'guide'])
 
 const currentStatus = computed(() => props.normalizeStatus(props.form?.status))
 const statusHistory = computed(() => [...(props.logs || [])].reverse())
+
+/** 表单明细：料号 + 项目名；按行原样展示，不去重（同料号多行都保留） */
+const materialRows = computed(() => {
+  const lines = Array.isArray(props.form?.lines) ? props.form.lines : []
+  return lines.map((line, idx) => ({
+    key: line?.id ?? line?._lineId ?? line?.legacyDetailId ?? `line-${idx}`,
+    model: String(line?.model ?? '').trim() || '—',
+    project: String(line?.project ?? '').trim() || '—'
+  }))
+})
 
 function formatTime(v) {
   return formatOutThDateTime(v) || '—'
@@ -155,6 +183,20 @@ function statusStepRank(status) {
   font-weight: 400;
   font-size: 12px;
   color: #9a9286;
+}
+
+.fd-material-table {
+  width: 100%;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.fd-material-table :deep(.el-table__header th) {
+  background: #fffcf6;
+  color: #6b6458;
+  font-weight: 600;
+}
+.fd-material-table :deep(.el-table__body td) {
+  color: #2c2820;
 }
 
 .fd-status-panel {

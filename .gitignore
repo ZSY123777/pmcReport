@@ -10,3 +10,4 @@
 /desktop-agent/ubuntu-agent/data
 /desktop-agent/.env
 /desktop-agent/**/__pycache__
+/budget/dist.zip

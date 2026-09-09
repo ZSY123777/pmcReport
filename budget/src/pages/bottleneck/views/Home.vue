@@ -40,6 +40,17 @@
           <span class="selected-file-name">{{ selectedName }}</span>
         </div>
 
+        <div class="action-row action-row-top">
+          <el-button
+            type="info"
+            plain
+            size="large"
+            :disabled="isProcessing"
+            @click="handleDownloadTemplate">
+            下载模板
+          </el-button>
+        </div>
+
         <div class="action-row">
           <el-button
             type="primary"
@@ -58,6 +69,7 @@
             {{ isProcessing && processingMode === 'value' ? '数值版处理中…' : '集成（数值版）' }}
           </el-button>
           <el-button
+            v-if="canShowSplitMonth"
             type="warning"
             size="large"
             :loading="isProcessing && (processingMode === 'split' || processingMode === 'split-preview')"
@@ -108,10 +120,10 @@
           <el-descriptions-item label="集成时间">
             {{ lastResult.integrate_time || formatIntegrateTime(lastResult.upload_time) || '—' }}
           </el-descriptions-item>
-          <el-descriptions-item v-if="lastResult.plan_first_month || lastResult.arrive_first_month" label="投产计划第一个月" :span="2">
+          <el-descriptions-item v-if="lastResult.plan_first_month || lastResult.arrive_first_month" label="投产计划" :span="2">
             {{ formatFoundMonth(lastResult, 'plan') }}
           </el-descriptions-item>
-          <el-descriptions-item v-if="lastResult.plan_first_month || lastResult.arrive_first_month" label="到料计划第一个月" :span="2">
+          <el-descriptions-item v-if="lastResult.plan_first_month || lastResult.arrive_first_month" label="到料计划" :span="2">
             {{ formatFoundMonth(lastResult, 'arrive') }}
           </el-descriptions-item>
           <el-descriptions-item label="文件 ID">{{ lastResult.file_id }}</el-descriptions-item>
@@ -200,8 +212,17 @@
       @closed="clearSplitMonthDialogState"
     >
       <div class="split-month-dialog-body">
-        <div v-if="splitMonthHintText" class="split-month-dialog-hint">
-          <pre class="skip-log-pre split-month-dialog-pre">{{ splitMonthHintText }}</pre>
+        <div v-if="splitMonthHintLines.length" class="split-month-dialog-hint">
+          <div class="split-month-hint-lines">
+            <div
+              v-for="(line, idx) in splitMonthHintLines"
+              :key="'hint-' + idx"
+              class="split-month-hint-line">
+              <template v-for="(seg, sidx) in tokenizeSplitMonthHintLine(line)" :key="'seg-' + idx + '-' + sidx">
+                <span :class="seg.cls">{{ seg.text }}</span>
+              </template>
+            </div>
+          </div>
         </div>
 
         <div class="split-month-dialog-select">
@@ -241,6 +262,56 @@
       </template>
     </el-dialog>
 
+    <el-dialog
+      v-model="integrateModelDialogVisible"
+      :title="integrateModelDialogTitle"
+      width="720px"
+      :close-on-click-modal="false"
+      :show-close="true"
+      @closed="clearIntegrateModelDialogState"
+    >
+      <div class="split-month-dialog-body">
+        <div v-if="integrateModelHint" class="split-month-dialog-hint integrate-model-hint">
+          {{ integrateModelHint }}
+        </div>
+
+        <div class="split-month-dialog-select">
+          <div class="split-month-dialog-select-title">
+            可集成机种（解析识别后勾选，默认全选）
+          </div>
+
+          <div v-if="integrateModelCandidates.length" class="split-month-dialog-checkbox-list">
+            <el-checkbox-group v-model="integrateSelectedModels">
+              <el-checkbox
+                v-for="c in integrateModelCandidates"
+                :key="c.name"
+                :label="c.name"
+                class="split-month-dialog-checkbox"
+              >
+                <span class="integrate-model-name">{{ c.name }}</span>
+                <span v-if="c.defaultChecked" class="split-month-dialog-badge">默认</span>
+              </el-checkbox>
+            </el-checkbox-group>
+          </div>
+
+          <div v-else class="split-month-dialog-empty">
+            未识别到可集成机种，请核对投产计划与 BOM。
+          </div>
+        </div>
+      </div>
+
+      <template #footer>
+        <el-button @click="integrateModelDialogVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :disabled="!integrateSelectedModels.length"
+          @click="confirmIntegrateModels"
+        >
+          确认生成
+        </el-button>
+      </template>
+    </el-dialog>
+
     <OpsGuideDialog v-model="guideVisible" :section="guideSection" />
   </div>
 </template>
@@ -248,9 +319,12 @@
 <script>
 import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { getUsername, peekIsFileVaultAdmin } from '@fileVaultAuth'
 import {
   integrateBottleneckFormula,
   integrateBottleneckValue,
+  previewBottleneckModels,
+  downloadBottleneckTemplate,
   previewSplitFirstMonth,
   splitBottleneckFirstMonthToWeek,
   getBottleneckIntegrateProgress,
@@ -299,6 +373,180 @@ export default {
     const splitMonthCandidates = ref([])
     const splitMonthSelectedOutputSheets = ref([])
 
+    // 集成前：选择要生成的机种
+    const integrateModelDialogVisible = ref(false)
+    const integrateModelDialogTitle = ref('')
+    const integrateModelHint = ref('')
+    const integrateModelCandidates = ref([])
+    const integrateSelectedModels = ref([])
+    const pendingIntegrateMode = ref('')
+
+    /** 拆月 hint 按行拆分 */
+    const splitMonthHintLines = computed(() => {
+      return String(splitMonthHintText.value || '')
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean)
+    })
+
+    /**
+     * 拆月核对提示：重点片段加底色加粗
+     * @returns {{ text: string, cls: string }[]}
+     */
+    const tokenizeSplitMonthHintLine = (line) => {
+      const raw = String(line || '').trim()
+      if (!raw) return []
+
+      if (/未找到/.test(raw)) {
+        const m = raw.match(/^(.+?：)(未找到.*)$/)
+        if (m) {
+          return [
+            { text: m[1], cls: 'hint-label' },
+            { text: m[2], cls: 'hint-warn' }
+          ]
+        }
+        return [{ text: raw, cls: 'hint-warn' }]
+      }
+
+      // 投产计划：… / 瓶颈明细「…」：… / 到料计划 · 第一个月：…
+      const labelRe = /^(.+?：)/
+      const labelMatch = raw.match(labelRe)
+      const tokens = []
+      let rest = raw
+      if (labelMatch) {
+        tokens.push({ text: labelMatch[1], cls: 'hint-label' })
+        rest = raw.slice(labelMatch[1].length)
+      }
+
+      const syncIdx = rest.search(/（同步至投产/)
+      let main = rest
+      let syncTail = ''
+      if (syncIdx >= 0) {
+        main = rest.slice(0, syncIdx)
+        syncTail = rest.slice(syncIdx)
+      }
+
+      const splitRe = /^([^｜（→]+)(｜变更列\s*[A-Za-z]{1,3}~[A-Za-z]{1,3})?(（原?\s*[^）]*）)?(\s*→\s*|，将拆成\s*|，已拆成\s+)?(.*)$/
+      const m = main.match(splitRe)
+      if (m) {
+        if (m[1]) tokens.push({ text: m[1], cls: 'hint-month' })
+        if (m[2]) tokens.push({ text: m[2], cls: 'hint-changed-cols' })
+        if (m[3]) tokens.push({ text: m[3], cls: 'hint-col' })
+        if (m[4]) tokens.push({ text: m[4], cls: 'hint-action' })
+        if (m[5]) tokens.push({ text: m[5], cls: 'hint-weeks' })
+      } else {
+        tokens.push({ text: main, cls: '' })
+      }
+      if (syncTail) tokens.push({ text: syncTail, cls: 'hint-sync' })
+      return tokens.length ? tokens : [{ text: raw, cls: '' }]
+    }
+
+    /** 解析 hint 行 → { label, month, col, newCols, weeks[], sync } */
+    const parseSplitMonthHintLine = (line) => {
+      const raw = String(line || '').trim()
+      if (!raw) return null
+      const colon = raw.indexOf('：')
+      if (colon < 0) {
+        return { label: raw, month: '', col: '', newCols: '', weeks: [], sync: '', warn: /未找到/.test(raw) }
+      }
+      const label = raw.slice(0, colon).replace(/：$/, '').trim()
+      let rest = raw.slice(colon + 1).trim()
+      const syncIdx = rest.search(/（同步至投产/)
+      let sync = ''
+      if (syncIdx >= 0) {
+        sync = rest.slice(syncIdx)
+        rest = rest.slice(0, syncIdx).trim()
+      }
+      if (/未找到/.test(rest)) {
+        return { label, month: rest, col: '', newCols: '', weeks: [], sync, warn: true }
+      }
+      const parts = rest.split(/\s*→\s*/)
+      const left = (parts[0] || '').trim()
+      const weeksPart = (parts[1] || '').trim()
+      // Dec-26｜变更列 AF~AI（原 AF） 或 旧格式 Dec-26（原 AF 列）
+      let month = left
+      let col = ''
+      let newCols = ''
+      const changedMatch = left.match(/^(.*?)｜变更列\s*([A-Z]{1,3}~[A-Z]{1,3})\s*（原\s*([A-Z]{1,3})\s*）\s*$/i)
+      if (changedMatch) {
+        month = changedMatch[1].trim()
+        newCols = changedMatch[2].toUpperCase()
+        col = changedMatch[3].toUpperCase()
+      } else {
+        const colMatch = left.match(/（原\s*([^）]+?)\s*列）/)
+          || left.match(/（([^）]+?)列）/)
+        month = left.replace(/｜变更列[^（]*（原[^）]+）/, '')
+          .replace(/（原\s*[^）]+?\s*列）/, '')
+          .replace(/（[^）]+?列）/, '')
+          .trim()
+        col = colMatch ? String(colMatch[1]).trim() : ''
+      }
+      const weeks = weeksPart
+        ? weeksPart.split(/[、,，]/).map((s) => s.trim()).filter(Boolean)
+        : []
+      return { label, month, col, newCols, weeks, sync, warn: false }
+    }
+
+    /** 拆月成功弹窗：卡片化展示，重点标记变更列 */
+    const buildSplitMonthSuccessMessage = (data, elapsedText) => {
+      const hint = String((data && (data.hint || data.summary)) || '')
+      const rows = hint
+        .split('\n')
+        .map((l) => parseSplitMonthHintLine(l))
+        .filter(Boolean)
+
+      const cardNodes = rows.map((row) => {
+        const body = [h('div', { class: 'sm-success-card-title' }, row.label)]
+        const metaChildren = []
+        if (row.month) {
+          metaChildren.push(h('span', { class: row.warn ? 'sm-success-month warn' : 'sm-success-month' }, row.month))
+        }
+        if (row.newCols) {
+          metaChildren.push(h('span', { class: 'sm-success-changed-cols' }, `变更列 ${row.newCols}`))
+        }
+        if (row.col) {
+          metaChildren.push(h('span', { class: 'sm-success-col' }, `原 ${row.col}`))
+        }
+        if (metaChildren.length) {
+          body.push(h('div', { class: 'sm-success-card-meta' }, metaChildren))
+        }
+        if (row.weeks.length) {
+          body.push(h(
+            'div',
+            { class: 'sm-success-weeks' },
+            row.weeks.map((w) => h('span', { class: 'sm-success-week-chip' }, w))
+          ))
+        }
+        if (row.sync) {
+          body.push(h('div', { class: 'sm-success-sync' }, row.sync))
+        }
+        return h('div', { class: 'sm-success-card' }, body)
+      })
+
+      return h('div', { class: 'sm-success-body' }, [
+        h('p', { class: 'sm-success-lead' }, '拆月成周已完成'),
+        h('p', { class: 'sm-success-note' },
+          '变更列已在 Excel 中以琥珀表头标出；数值按月/4，公式按周列递推。'),
+        cardNodes.length
+          ? h('div', { class: 'sm-success-cards' }, cardNodes)
+          : h('div', { class: 'sm-success-empty' }, '无明细'),
+        h('div', { class: 'sm-success-footer' }, [
+          h('div', { class: 'sm-success-footer-row' }, [
+            h('span', { class: 'k' }, '处理时间'),
+            h('span', { class: 'v' }, (data && data.integrate_time) || '—')
+          ]),
+          h('div', { class: 'sm-success-footer-row' }, [
+            h('span', { class: 'k' }, '耗时'),
+            h('span', { class: 'v' }, elapsedText || '—')
+          ]),
+          h('div', { class: 'sm-success-footer-row' }, [
+            h('span', { class: 'k' }, '输出文件'),
+            h('span', { class: 'v file' }, (data && data.file_name) || '—')
+          ])
+        ])
+      ])
+    }
+
     const integrateSteps = [
       { key: 'upload', label: '上传文件' },
       { key: 'resolve', label: '解析与校验' },
@@ -319,6 +567,17 @@ export default {
       if (isProcessing.value && processingMode.value === 'split') return '拆月成周处理中…'
       return '拆月成周'
     })
+
+    /** 页面可不登录进入；静默判断是否 admin 再显示拆月按钮 */
+    const canShowSplitMonth = ref(false)
+
+    const refreshSplitMonthVisibility = async () => {
+      try {
+        canShowSplitMonth.value = await peekIsFileVaultAdmin()
+      } catch {
+        canShowSplitMonth.value = String(getUsername() || '').trim().toLowerCase() === 'admin'
+      }
+    }
 
     const outputSheets = computed(() => {
       const sheets = lastResult.value && lastResult.value.output_sheets
@@ -351,7 +610,21 @@ export default {
       const col = row[`${key}_col`]
       const weeks = Array.isArray(row[`${key}_week_headers`]) ? row[`${key}_week_headers`] : []
       if (!month) return '未找到'
-      const loc = col ? `${month}（${col}列）` : month
+      let loc = month
+      if (col) {
+        const s = String(col).toUpperCase()
+        let n = 0
+        for (let i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64)
+        n = Math.max(1, n + 3)
+        let end = ''
+        let x = n
+        while (x > 0) {
+          const r = (x - 1) % 26
+          end = String.fromCharCode(65 + r) + end
+          x = Math.floor((x - 1) / 26)
+        }
+        loc = `${month}｜变更列 ${s}~${end}（原 ${s}）`
+      }
       return weeks.length ? `${loc} → ${weeks.join('、')}` : loc
     }
 
@@ -382,10 +655,10 @@ export default {
         return h('div', { class: 'split-month-preview-line' }, line)
       }
       return h('div', { class: 'split-month-preview-body' }, [
-        h('p', { class: 'split-month-preview-lead' }, '请核对将要拆分的第一个月：'),
+        h('p', { class: 'split-month-preview-lead' }, '请核对将要拆的月份（月列 → 四周）：'),
         h('div', { class: 'split-month-preview-lines' }, lines.map(renderLine)),
         h('p', { class: 'split-month-preview-foot' },
-          '确认后将在该列前插入四周（周值 = 月/4），再删除原月列。')
+          '确认后：月列展开为四周（右侧列右移）；数值按月/4，本表相对列公式按周递推。')
       ])
     }
 
@@ -653,6 +926,7 @@ export default {
 
     onMounted(() => {
       refreshHistory()
+      refreshSplitMonthVisibility()
     })
 
     onBeforeUnmount(() => {
@@ -735,12 +1009,67 @@ export default {
       }
     }
 
+    const handleDownloadTemplate = async () => {
+      try {
+        await downloadBottleneckTemplate()
+        ElMessage.success('填写模板已开始下载')
+      } catch (e) {
+        console.error(e)
+        ElMessage.error('下载模板失败：' + (e.message || '未知错误'))
+      }
+    }
+
     const handleIntegrate = async (mode) => {
       if (!selectedFile.value) {
         ElMessage.warning('请先选择 Excel 文件')
         return
       }
 
+      isProcessing.value = true
+      processingMode.value = mode === 'value' ? 'integrate-preview-value' : 'integrate-preview-formula'
+      let preview = null
+      try {
+        preview = await previewBottleneckModels(selectedFile.value)
+      } catch (e) {
+        console.error(e)
+        ElMessage.error('识别可集成机种失败：' + formatIntegrateError(e))
+        isProcessing.value = false
+        processingMode.value = ''
+        return
+      }
+      isProcessing.value = false
+      processingMode.value = ''
+
+      if (!preview || preview.code !== 200 || !preview.data) {
+        ElMessage.error((preview && preview.message) || '识别可集成机种失败')
+        return
+      }
+
+      const candidates = Array.isArray(preview.data.model_candidates)
+        ? preview.data.model_candidates
+        : []
+      if (!candidates.length) {
+        ElMessage.warning(preview.data.hint || '未识别到可集成机种，请核对投产计划与 BOM')
+        return
+      }
+
+      pendingIntegrateMode.value = mode
+      integrateModelDialogTitle.value = mode === 'value'
+        ? '选择要生成的机种（数值版）'
+        : '选择要生成的机种（公式版）'
+      integrateModelHint.value = preview.data.hint || ''
+      integrateModelCandidates.value = candidates
+      integrateSelectedModels.value = candidates
+        .filter(c => c && c.defaultChecked !== false)
+        .map(c => c.name)
+        .filter(Boolean)
+      if (!integrateSelectedModels.value.length) {
+        integrateSelectedModels.value = candidates.map(c => c && c.name).filter(Boolean)
+      }
+      integrateModelDialogVisible.value = true
+    }
+
+    const runIntegrate = async (mode, selectedModels) => {
       resetPageState()
       isProcessing.value = true
       processingMode.value = mode
@@ -754,7 +1083,7 @@ export default {
       try {
         advanceProgress(0, '文件已提交，等待后端接收…')
         const integrateFn = mode === 'value' ? integrateBottleneckValue : integrateBottleneckFormula
-        res = await integrateFn(selectedFile.value)
+        res = await integrateFn(selectedFile.value, selectedModels || [])
       } catch (e) {
         reqErr = e
       } finally {
@@ -821,7 +1150,32 @@ export default {
       }
     }
 
+    const confirmIntegrateModels = async () => {
+      const mode = pendingIntegrateMode.value
+      const selected = [...(integrateSelectedModels.value || [])]
+        .map(m => (m == null ? '' : String(m).trim()))
+        .filter(Boolean)
+      integrateModelDialogVisible.value = false
+      if (!mode || !selected.length) {
+        ElMessage.warning('请至少勾选一个机种')
+        return
+      }
+      await runIntegrate(mode, selected)
+    }
+
+    const clearIntegrateModelDialogState = () => {
+      integrateModelHint.value = ''
+      integrateModelCandidates.value = []
+      integrateSelectedModels.value = []
+      pendingIntegrateMode.value = ''
+      integrateModelDialogTitle.value = ''
+    }
+
     const handleSplitMonth = async () => {
+      if (!canShowSplitMonth.value) {
+        ElMessage.warning('仅 admin 可使用拆月成周')
+        return
+      }
       if (!selectedFile.value) {
         ElMessage.warning('请先选择 Excel 文件')
         return
@@ -871,7 +1225,7 @@ export default {
       try {
         await ElMessageBox.confirm(
           buildSplitMonthPreviewMessage(preview.data.hint),
-          '核对第一个月',
+          '核对拆月',
           {
             type: 'warning',
             confirmButtonText: '确认拆分',
@@ -920,20 +1274,13 @@ export default {
           elapsed_ms: res.data.elapsed_ms ?? Math.max(0, Date.now() - startedAt)
         }
         await ElMessageBox.alert(
-          [
-            '拆月成周已完成。',
-            '',
-            res.data.hint || res.data.summary || '',
-            '',
-            `处理时间：${res.data.integrate_time || '—'}`,
-            `耗时：${elapsedText}`,
-            `输出文件：${res.data.file_name || '—'}`
-          ].join('\n'),
+          buildSplitMonthSuccessMessage(res.data, elapsedText),
           '拆月成周成功',
           {
             type: 'success',
             confirmButtonText: '确定',
-            customClass: 'bottleneck-integrate-success-msg'
+            customClass: 'bottleneck-split-month-success-msg',
+            dangerouslyUseHTMLString: false
           }
         )
         await refreshHistory()
@@ -1006,10 +1353,21 @@ export default {
       splitMonthHintText,
       splitMonthCandidates,
       splitMonthSelectedOutputSheets,
+      integrateModelDialogVisible,
+      integrateModelDialogTitle,
+      integrateModelHint,
+      integrateModelCandidates,
+      integrateSelectedModels,
+      splitMonthHintLines,
+      tokenizeSplitMonthHintLine,
+      canShowSplitMonth,
       handleFileChange,
       handleFileExceed,
       handleFileRemove,
+      handleDownloadTemplate,
       handleIntegrate,
+      confirmIntegrateModels,
+      clearIntegrateModelDialogState,
       handleSplitMonth,
       confirmSplitMonth,
       clearSplitMonthDialogState,
@@ -1119,6 +1477,11 @@ export default {
   margin-top: 16px;
 }
 
+.action-row-top {
+  margin-top: 12px;
+  margin-bottom: -4px;
+}
+
 .progress-hint {
   margin-top: 12px;
   font-size: 13px;
@@ -1195,6 +1558,196 @@ export default {
   white-space: pre-line;
   line-height: 1.75;
   word-break: break-all;
+}
+
+.bottleneck-split-month-success-msg {
+  width: 720px;
+  max-width: 94vw;
+}
+
+.bottleneck-split-month-success-msg .el-message-box__header {
+  padding-bottom: 6px;
+}
+
+.bottleneck-split-month-success-msg .el-message-box__title {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.bottleneck-split-month-success-msg .el-message-box__content {
+  padding-top: 2px;
+  padding-bottom: 12px;
+}
+
+.bottleneck-split-month-success-msg .el-message-box__message {
+  width: 100%;
+}
+
+.bottleneck-split-month-success-msg .el-message-box__message p {
+  margin: 0;
+}
+
+.bottleneck-split-month-success-msg .el-message-box__status {
+  display: none;
+}
+
+.sm-success-body {
+  text-align: left;
+  color: #303133;
+}
+
+.sm-success-lead {
+  margin: 0 0 6px !important;
+  font-size: 15px;
+  font-weight: 650;
+  color: #067d3f;
+  line-height: 1.5;
+}
+
+.sm-success-note {
+  margin: 0 0 14px !important;
+  font-size: 13px;
+  color: #606266;
+  line-height: 1.65;
+}
+
+.sm-success-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(420px, 52vh);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sm-success-card {
+  padding: 12px 14px;
+  background: linear-gradient(180deg, #f8fafc 0%, #f3f6fa 100%);
+  border: 1px solid #e4e7ed;
+  border-radius: 10px;
+}
+
+.sm-success-card-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: #1f2d3d;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.sm-success-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sm-success-month {
+  font-size: 14px;
+  font-weight: 650;
+  color: #2f54eb;
+  letter-spacing: 0.02em;
+}
+
+.sm-success-month.warn {
+  color: #c45656;
+  font-weight: 600;
+}
+
+.sm-success-col {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #f0f2f5;
+  color: #606266;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.sm-success-changed-cols {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #ffc107;
+  color: #3d2900;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.55;
+  box-shadow: 0 0 0 1px rgba(61, 41, 0, 0.12);
+}
+
+.sm-success-weeks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.sm-success-week-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: #fff;
+  border: 1px solid #d9e2ec;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.sm-success-sync {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #d48806;
+  font-weight: 600;
+}
+
+.sm-success-empty {
+  padding: 16px;
+  text-align: center;
+  color: #909399;
+  background: #f5f7fa;
+  border-radius: 8px;
+}
+
+.sm-success-footer {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed #e4e7ed;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sm-success-footer-row {
+  display: flex;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.sm-success-footer-row .k {
+  flex: 0 0 64px;
+  color: #909399;
+}
+
+.sm-success-footer-row .v {
+  flex: 1;
+  color: #303133;
+  word-break: break-all;
+}
+
+.sm-success-footer-row .v.file {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: #1f2d3d;
 }
 
 .bottleneck-split-month-preview-msg {
@@ -1275,6 +1828,104 @@ export default {
 
 .split-month-dialog-hint {
   margin-bottom: 12px;
+}
+
+.split-month-hint-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.split-month-hint-line {
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.85;
+  color: #334155;
+  word-break: break-word;
+}
+
+.split-month-hint-line .hint-label {
+  font-weight: 700;
+  color: #1e293b;
+  background: #e0e7ff;
+  padding: 1px 6px;
+  border-radius: 4px;
+  margin-right: 2px;
+}
+
+.split-month-hint-line .hint-month {
+  font-weight: 700;
+  color: #0f766e;
+  background: #ccfbf1;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.split-month-hint-line .hint-col {
+  font-weight: 700;
+  color: #606266;
+  background: #f0f2f5;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.split-month-hint-line .hint-changed-cols {
+  font-weight: 700;
+  color: #3d2900;
+  background: #ffc107;
+  padding: 2px 8px;
+  border-radius: 999px;
+  margin: 0 2px;
+}
+
+.split-month-hint-line .hint-action {
+  color: #64748b;
+  font-weight: 600;
+}
+
+.split-month-hint-line .hint-weeks {
+  font-weight: 700;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.split-month-hint-line .hint-sync {
+  font-weight: 700;
+  color: #c2410c;
+  background: #ffedd5;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.split-month-hint-line .hint-warn {
+  font-weight: 700;
+  color: #b91c1c;
+  background: #fee2e2;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.integrate-model-hint {
+  padding: 10px 12px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #1e40af;
+  line-height: 1.65;
+}
+
+.integrate-model-name {
+  font-weight: 600;
+  color: #1d4ed8;
 }
 
 .split-month-dialog-pre {

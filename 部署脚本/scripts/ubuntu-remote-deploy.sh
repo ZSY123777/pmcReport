@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Ubuntu 端：解压前端、重启 jar、重启 desktop-agent
+# Ubuntu 端：解压前端、重�?jar、重�?desktop-agent
 set -euo pipefail
 
-# Caller (ubuntu-run) may pass DEPLOY_DIR / AGENT_DIR — those must win over deploy.config
+# Caller (ubuntu-run) may pass DEPLOY_DIR / AGENT_DIR �?those must win over deploy.config
 CALLER_DEPLOY_DIR="${DEPLOY_DIR:-}"
 CALLER_AGENT_DIR="${AGENT_DIR:-}"
 
@@ -18,7 +18,7 @@ strip_cr() {
 
 load_config() {
   if [[ ! -f "$CONFIG_FILE" ]]; then
-    log "warn: 未找到 $CONFIG_FILE，使用环境变量默认值"
+    log "warn: 未找�?$CONFIG_FILE，使用环境变量默认�?
     return 0
   fi
   while IFS= read -r line || [[ -n "$line" ]]; do
@@ -62,7 +62,7 @@ fi
 JAR_NAME="$(strip_cr "${BACKEND_JAR_NAME:-poi-service.jar}")"
 JAR_PATH="$DEPLOY_DIR/jar/$JAR_NAME"
 SPRING_PROFILE="$(strip_cr "${SPRING_PROFILE:-prod}")"
-JAVA_OPTS="$(strip_cr "${JAVA_OPTS:--Xms1g -Xmx8g}")"
+JAVA_OPTS="$(strip_cr "${JAVA_OPTS:--Xms8g -Xmx24g -XX:+UseG1GC -XX:MaxGCPauseMillis=200}")"
 
 log "DEPLOY_DIR=$DEPLOY_DIR"
 log "AGENT_DIR=$AGENT_DIR"
@@ -118,7 +118,7 @@ wait_backend_health() {
   while [[ $(date +%s) -lt $deadline ]]; do
     for u in "${backend_health_urls[@]}"; do
       if curl -sf "$u" >/dev/null 2>&1; then
-        log "后端健康检查 OK: $u"
+        log "后端健康检�?OK: $u"
         return 0
       fi
     done
@@ -157,9 +157,9 @@ restore_frontend_from_backup_if_needed() {
   fi
 }
 
-# ---------- 1. 前端（先解压到 temp，校验通过后再提交） ----------
+# ---------- 1. 前端（先解压�?temp，校验通过后再提交�?----------
 if [[ ! -f "$DEPLOY_DIR/dist.zip" ]]; then
-  log "ERROR: 未找到 $DEPLOY_DIR/dist.zip（前端未更新）"
+  log "ERROR: 未找�?$DEPLOY_DIR/dist.zip（前端未更新�?
   exit 1
 fi
 
@@ -167,8 +167,7 @@ rm -rf "$DIST_NEW_PATH"
 mkdir -p "$DIST_NEW_PATH"
 
 log "解压前端 dist.zip -> temp: $DIST_NEW_PATH"
-# Python 解压：兼容 Windows zip 反斜杠路径
-python3 - "$DEPLOY_DIR/dist.zip" "$DIST_NEW_PATH" <<'PY'
+# Python 解压：兼�?Windows zip 反斜杠路�?python3 - "$DEPLOY_DIR/dist.zip" "$DIST_NEW_PATH" <<'PY'
 import sys, zipfile
 from pathlib import Path
 src, dst = Path(sys.argv[1]), Path(sys.argv[2])
@@ -184,12 +183,12 @@ with zipfile.ZipFile(src) as zf:
 print("ok", dst)
 PY
 if [[ ! -f "$DIST_NEW_PATH/main/index.html" ]]; then
-  log "ERROR: 解压后缺少 $DIST_NEW_PATH/main/index.html"
+  log "ERROR: 解压后缺�?$DIST_NEW_PATH/main/index.html"
   exit 1
 fi
 log "前端新版本已解压完成: $DIST_NEW_PATH/main/index.html"
 
-# ---------- 2. 后端（备份旧 jar -> 启动新 jar -> 健康检查；失败则回滚并重启旧 jar） ----------
+# ---------- 2. 后端（备份旧 jar -> 启动�?jar -> 健康检查；失败则回滚并重启�?jar�?----------
 if [[ ! -f "$NEW_JAR_PATH" ]]; then
   log "ERROR: 未找到新后端 jar: $NEW_JAR_PATH"
   exit 1
@@ -199,13 +198,12 @@ if [[ -f "$JAR_PATH" ]]; then
   cp -f "$JAR_PATH" "$JAR_BAK_PATH"
   log "已备份旧后端 jar: $JAR_BAK_PATH"
 else
-  log "warn: 未找到旧后端 jar（$JAR_PATH），回滚能力受限"
+  log "warn: 未找到旧后端 jar�?JAR_PATH），回滚能力受限"
 fi
 
 stop_backend
 
-# 只有在新 jar 位于 .new 时才 mv；兼容旧上传方式（NEW_JAR_PATH == JAR_PATH）
-if [[ "$NEW_JAR_PATH" != "$JAR_PATH" ]]; then
+# 只有在新 jar 位于 .new 时才 mv；兼容旧上传方式（NEW_JAR_PATH == JAR_PATH�?if [[ "$NEW_JAR_PATH" != "$JAR_PATH" ]]; then
   mv -f "$NEW_JAR_PATH" "$JAR_PATH"
 fi
 
@@ -215,13 +213,13 @@ if ! wait_backend_health; then
   log "ERROR: 新后端启动失败，准备回滚旧后端并重启..."
   if restore_backend_from_backup; then
     rollback_happened=1
-    log "后端已回滚到旧版本并恢复健康。前端仍保持旧 dist（未提交新版本）。"
+    log "后端已回滚到旧版本并恢复健康。前端仍保持�?dist（未提交新版本）�?
   else
-    log "ERROR: 回滚后端仍失败（已破坏/无法恢复）。"
+    log "ERROR: 回滚后端仍失败（已破�?无法恢复）�?
     exit 1
   fi
 else
-  log "后端新版本健康 OK，提交前端 dist 新版本..."
+  log "后端新版本健�?OK，提交前�?dist 新版�?.."
 
   # ---------- 3. 提交前端 dist（失败则回滚前后端） ----------
   if [[ -d "$DIST_BAK_PATH" ]]; then rm -rf "$DIST_BAK_PATH"; fi
@@ -236,16 +234,16 @@ else
     restore_frontend_from_backup_if_needed
     restore_backend_from_backup || exit 1
   else
-    log "前端提交并校验 OK: http://127.0.0.1/main/"
+    log "前端提交并校�?OK: http://127.0.0.1/main/"
   fi
 fi
 
 # ---------- 3. agent 凭证 ----------
 mkdir -p "$AGENT_DIR/data"
 if [[ -f "$AGENT_DIR/data/secrets.env" ]]; then
-  log "agent secrets.env 已就绪"
+  log "agent secrets.env 已就�?
 elif [[ -f "$DEPLOY_DIR/deploy.config" ]]; then
-  log "从 deploy.config 生成 secrets.env ..."
+  log "�?deploy.config 生成 secrets.env ..."
   tr -d '\r' < "$DEPLOY_DIR/deploy.config" \
     | grep -E '^(IPORTAL_PASSWORD|FILEVAULT_PASSWORD|ICORD_USERNAME)=' \
     >"$AGENT_DIR/data/secrets.env" 2>/dev/null || true
@@ -254,7 +252,7 @@ fi
 verify_deploy_version() {
   local manifest="$DEPLOY_DIR/deploy.version.json"
   if [[ ! -f "$manifest" ]]; then
-    log "warn: 未找到 deploy.version.json，跳过版本校验"
+    log "warn: 未找�?deploy.version.json，跳过版本校�?
     return 0
   fi
   local ver
@@ -306,7 +304,7 @@ if failed:
     raise SystemExit(2)
 PY
   then
-    log "ERROR: 版本校验失败（文件可能未正确覆盖）"
+    log "ERROR: 版本校验失败（文件可能未正确覆盖�?
     exit 1
   fi
   log "版本校验通过"
@@ -315,26 +313,25 @@ PY
 # ---------- 4. desktop-agent ----------
 restart_agent() {
   if [[ ! -f "$AGENT_DIR/run.py" ]]; then
-    log "ERROR: 未找到 $AGENT_DIR/run.py（agent 未正确解压到 Ubuntu）"
+    log "ERROR: 未找�?$AGENT_DIR/run.py（agent 未正确解压到 Ubuntu�?
     ls -la "$AGENT_DIR" 2>/dev/null || true
     exit 1
   fi
   if [[ ! -f "$AGENT_DIR/scripts/ubuntu/start.sh" ]]; then
-    log "ERROR: 未找到 $AGENT_DIR/scripts/ubuntu/start.sh"
+    log "ERROR: 未找�?$AGENT_DIR/scripts/ubuntu/start.sh"
     exit 1
   fi
 
   cd "$AGENT_DIR"
   log "重启 desktop-agent (Ubuntu) ..."
-  # 去掉 Windows CRLF，避免 set: pipefail 无效选项
+  # 去掉 Windows CRLF，避�?set: pipefail 无效选项
   find "$AGENT_DIR" -type f -name '*.sh' -print0 2>/dev/null | xargs -0 -r sed -i 's/\r$//' || true
   if [[ -f "$AGENT_DIR/.env" ]]; then
     sed -i 's/\r$//' "$AGENT_DIR/.env" || true
   fi
 
   python3 "$AGENT_DIR/run.py" stop || true
-  # start.sh 首次会装 venv / playwright，可能较久
-  if ! bash "$AGENT_DIR/scripts/ubuntu/start.sh"; then
+  # start.sh 首次会装 venv / playwright，可能较�?  if ! bash "$AGENT_DIR/scripts/ubuntu/start.sh"; then
     log "ERROR: start.sh 失败"
     tail -n 80 "$AGENT_DIR/data/agent.log" 2>/dev/null || true
     tail -n 80 "$AGENT_DIR/data/executor.log" 2>/dev/null || true
@@ -345,14 +342,14 @@ restart_agent() {
   if curl -sf "http://127.0.0.1:18081/health" >/dev/null; then
     log "Agent :18081 OK"
   else
-    log "ERROR: Agent :18081 未响应（日志见下）"
+    log "ERROR: Agent :18081 未响应（日志见下�?
     tail -n 80 "$AGENT_DIR/data/agent.log" 2>/dev/null || true
     exit 1
   fi
   if curl -sf "http://127.0.0.1:18080/health" >/dev/null; then
     log "Executor :18080 OK"
   else
-    log "ERROR: Executor :18080 未响应（日志见下）"
+    log "ERROR: Executor :18080 未响应（日志见下�?
     tail -n 80 "$AGENT_DIR/data/executor.log" 2>/dev/null || true
     exit 1
   fi
@@ -361,7 +358,7 @@ restart_agent() {
 restart_agent
 verify_deploy_version
 if [[ "$rollback_happened" -eq 1 ]]; then
-  log "部署完成（已回滚到上一个前后端版本）"
+  log "部署完成（已回滚到上一个前后端版本�?
 else
   if [[ -f "$DEPLOY_DIR/scripts/deploy-control.sh" ]]; then
     bash "$DEPLOY_DIR/scripts/deploy-control.sh" mark-success || true
@@ -369,7 +366,7 @@ else
     ver="$(cat "$DEPLOY_DIR/active-version.txt" 2>/dev/null || true)"
     if [[ -n "$ver" ]]; then
       printf '%s\n' "$ver" >"$DEPLOY_DIR/last-success-version.txt"
-      log "已标记上次成功版本: $ver"
+      log "已标记上次成功版�? $ver"
     fi
   fi
   log "部署完成"

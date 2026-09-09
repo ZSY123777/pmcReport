@@ -43,30 +43,65 @@ poiRequest.interceptors.response.use(
   }
 )
 
-function postIntegrate(path, file) {
+function postIntegrate(path, file, selectedModels = []) {
   const formData = new FormData()
   formData.append('file', file)
+  if (Array.isArray(selectedModels) && selectedModels.length) {
+    const cleaned = selectedModels
+      .map(m => (m == null ? '' : String(m).trim()))
+      .filter(Boolean)
+    // 机种名常含英文逗号；Spring List 绑定会按逗号拆段，必须整段 JSON 传递
+    if (cleaned.length) {
+      formData.append('selected_models_json', JSON.stringify(cleaned))
+    }
+  }
   // 开发环境直连 8081，避免 webpack 代理与进度轮询抢同一条长连接 → 前端 Network Error、后端其实已跑完
+  // 不要手写 Content-Type：须由浏览器/axios 自动带 multipart boundary
   return axios.post(`${resolvePoiDirectBaseUrl()}${path}`, formData, {
-    headers: { 'Content-Type': 'multipart/form-data' },
     timeout: POI_INTEGRATE_TIMEOUT_MS
   }).then(response => response.data)
 }
 
 /**
- * 上传 Excel 并执行集成数据（公式版）
+ * 解析上传文件，返回可集成机种列表
  * @param {File} file
  */
-export function integrateBottleneckFormula(file) {
-  return postIntegrate('/bottleneck/integrate-formula', file)
+export function previewBottleneckModels(file) {
+  return postIntegrate('/bottleneck/preview-models', file)
+}
+
+/**
+ * 下载瓶颈明细填写模板（含大量示例数据）
+ */
+export function downloadBottleneckTemplate() {
+  const base = resolvePoiDirectBaseUrl()
+  const url = `${base}/bottleneck/template/download`
+  const link = document.createElement('a')
+  link.href = url
+  link.rel = 'noopener'
+  link.style.display = 'none'
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  return Promise.resolve({ success: true })
+}
+
+/**
+ * 上传 Excel 并执行集成数据（公式版）
+ * @param {File} file
+ * @param {string[]} [selectedModels]
+ */
+export function integrateBottleneckFormula(file, selectedModels = []) {
+  return postIntegrate('/bottleneck/integrate-formula', file, selectedModels)
 }
 
 /**
  * 上传 Excel 并执行集成数据（数值版）
  * @param {File} file
+ * @param {string[]} [selectedModels]
  */
-export function integrateBottleneckValue(file) {
-  return postIntegrate('/bottleneck/integrate-value', file)
+export function integrateBottleneckValue(file, selectedModels = []) {
+  return postIntegrate('/bottleneck/integrate-value', file, selectedModels)
 }
 
 export function previewSplitFirstMonth(file) {
@@ -80,7 +115,6 @@ export function splitBottleneckFirstMonthToWeek(file, selectedSheets = []) {
     selectedSheets.filter(Boolean).forEach(s => formData.append('selected_sheets', String(s)))
   }
   return axios.post(`${resolvePoiDirectBaseUrl()}/split-month/split-first-month-to-week`, formData, {
-    headers: { 'Content-Type': 'multipart/form-data' },
     timeout: POI_INTEGRATE_TIMEOUT_MS
   }).then(response => response.data)
 }

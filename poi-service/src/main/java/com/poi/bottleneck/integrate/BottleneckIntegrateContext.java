@@ -29,10 +29,10 @@ public class BottleneckIntegrateContext {
     private Sheet wsAltGroup;
 
     private int layoutColLead = 1;
-    private String lblOther = "其他";
-    private String lblArrive = "到料";
-    private String lblProdGap = "生产缺口";
-    private String lblOrdGap = "下单缺口";
+    private String lblOther = "其他机种";
+    private String lblArrive = "到料计划";
+    private String lblProdGap = "投产缺口";
+    private String lblOrdGap = "订单缺口";
 
     private int bomHdrRow;
     private int bomColModel;
