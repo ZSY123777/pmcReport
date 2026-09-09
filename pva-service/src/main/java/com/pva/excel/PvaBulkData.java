@@ -69,7 +69,15 @@ public class PvaBulkData implements ISQLServerBulkData {
     public static void fillMeta(List<ColumnDef> columns, int[] types, int[] precision, int[] scale,
                                 boolean useVersionNo) {
         for (int i = 0; i < columns.size(); i++) {
-            ColumnType t = columns.get(i).getType();
+            ColumnDef col = columns.get(i);
+            ColumnType t = col.getType();
+            String db = col.getDbColumn();
+            if ("VersionNo".equals(db)) {
+                types[i] = Types.CHAR;
+                precision[i] = 6;
+                scale[i] = 0;
+                continue;
+            }
             switch (t) {
                 case DATE:
                     types[i] = Types.DATE;
@@ -79,7 +87,7 @@ public class PvaBulkData implements ISQLServerBulkData {
                 case DECIMAL:
                     types[i] = Types.DECIMAL;
                     precision[i] = 18;
-                    scale[i] = 6;
+                    scale[i] = decimalScale(db);
                     break;
                 case INT:
                     types[i] = Types.INTEGER;
@@ -103,5 +111,19 @@ public class PvaBulkData implements ISQLServerBulkData {
             precision[last + 1] = 6;
             scale[last + 1] = 0;
         }
+    }
+
+    private static int decimalScale(String dbColumn) {
+        if ("DemandQty".equals(dbColumn)) {
+            return 4;
+        }
+        if ("SixMonthDemand".equals(dbColumn)) {
+            return 0;
+        }
+        return 6;
+    }
+
+    public static int decimalScaleForColumn(String dbColumn) {
+        return decimalScale(dbColumn);
     }
 }

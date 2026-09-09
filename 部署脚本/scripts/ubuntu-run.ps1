@@ -1,4 +1,4 @@
-﻿# ubuntu-run: 先打生产前端（及必要时重编 jar）-> SSH 上传 -> remote deploy
+# ubuntu-run: 先打生产前端（及必要时重编 jar）-> SSH 上传 -> remote deploy
 # 不停本地 Win 服务。win-run 只起 npm run dev，不会更新 dist/，所以这里必须 build:prod。
 #
 # 用法:
@@ -156,6 +156,52 @@ function Ensure-BackendJar {
     return [string]$jarPath
 }
 
+function Ensure-PvaJar {
+    param($Config)
+
+    $jarPath = [string]$Config["PVA_JAR_PATH"]
+    $pvaDir = $Config["PVA_DIR"]
+    $srcDir = Join-Path $pvaDir "src\main\java"
+    $needBuild = $false
+    $reason = ""
+
+    if (-not (Test-Path -LiteralPath $pvaDir)) {
+        throw "pva-service not found: $pvaDir"
+    }
+    if (-not (Test-Path -LiteralPath $jarPath)) {
+        $needBuild = $true
+        $reason = "jar missing"
+    } elseif (Test-Path $srcDir) {
+        $newestSrc = Get-ChildItem -Path $srcDir -Filter *.java -Recurse -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+        if ($newestSrc -and $newestSrc.LastWriteTime -gt (Get-Item -LiteralPath $jarPath).LastWriteTime.AddSeconds(2)) {
+            $needBuild = $true
+            $reason = "java newer than jar ($($newestSrc.Name) $($newestSrc.LastWriteTime.ToString('HH:mm:ss')) > jar $((Get-Item -LiteralPath $jarPath).LastWriteTime.ToString('HH:mm:ss')))"
+        }
+    }
+
+    if (-not $needBuild) {
+        Write-Host "pva jar is newer than Java sources, skip mvn" -ForegroundColor Gray
+        return [string]$jarPath
+    }
+
+    Write-Host "mvn package pva-service ($reason) ..." -ForegroundColor Yellow
+    $mvnLog = Join-Path $ScriptsDir "logs\ubuntu-run-mvn-pva.log"
+    $logDir = Split-Path $mvnLog -Parent
+    if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
+    Push-Location $pvaDir
+    try {
+        cmd.exe /c "mvn package -DskipTests > `"$mvnLog`" 2>&1"
+        if (($LASTEXITCODE -ne 0) -or (-not (Test-Path -LiteralPath $jarPath))) {
+            throw "pva-service mvn package failed. See $mvnLog"
+        }
+    } finally {
+        Pop-Location
+    }
+    return [string]$jarPath
+}
+
 function Write-UnixTextFile {
     param(
         [string]$SourcePath,
@@ -190,7 +236,8 @@ function Invoke-RemoteDeploy {
 
     Write-Step "[Ubuntu] remote deploy.sh"
     $verEnv = if ($DeployVersionId) { "DEPLOY_VERSION=$DeployVersionId " } else { "" }
-    $remoteCmd = "${verEnv}chmod +x $RemoteDir/deploy.sh && DEPLOY_DIR=$RemoteDir AGENT_DIR=$RemoteAgent BACKEND_JAR_NEW_PATH=$RemoteJarNew bash $RemoteDir/deploy.sh"
+    $remotePvaJarNew = $Config["REMOTE_PVA_JAR"] + ".new"
+    $remoteCmd = "${verEnv}chmod +x $RemoteDir/deploy.sh && DEPLOY_DIR=$RemoteDir AGENT_DIR=$RemoteAgent BACKEND_JAR_NEW_PATH=$RemoteJarNew PVA_JAR_NEW_PATH=$remotePvaJarNew bash $RemoteDir/deploy.sh"
     Invoke-RemoteCommand -Config $Config -Command $remoteCmd
 }
 
@@ -237,6 +284,14 @@ if ([string]::IsNullOrWhiteSpace($jarPath) -or -not (Test-Path -LiteralPath $jar
 }
 Write-Host "OK backend -> $jarPath" -ForegroundColor Green
 
+# ---------- 2b. pva-service jar ----------
+Write-Step "pva-service jar"
+$pvaJarPath = Ensure-PvaJar -Config $config
+if ([string]::IsNullOrWhiteSpace($pvaJarPath) -or -not (Test-Path -LiteralPath $pvaJarPath)) {
+    throw "pva jar path invalid: '$pvaJarPath'"
+}
+Write-Host "OK pva -> $pvaJarPath" -ForegroundColor Green
+
 # ---------- 3. secrets ----------
 Write-Step "remote secrets.env"
 $stagingSecrets = Join-Path $StagingDir "secrets.env"
@@ -247,9 +302,11 @@ Write-Host "OK secrets -> $stagingSecrets" -ForegroundColor Green
 $deployVersionId = New-DeployVersionId -RepoRoot $config["_REPO_ROOT"] -ReleasesDir (Join-Path $config["_REPO_ROOT"] ".local-deploy\releases")
 Write-Step "deploy version: $deployVersionId"
 $jarName = if ($config["BACKEND_JAR_NAME"]) { $config["BACKEND_JAR_NAME"] } else { "poi-service.jar" }
+$pvaJarName = if ($config["PVA_JAR_NAME"]) { $config["PVA_JAR_NAME"] } else { "pva-service.jar" }
 $agentSha = ""
 $frontendSha = Get-FileSha256Hex -Path $frontendZip
 $jarSha = Get-FileSha256Hex -Path $jarPath
+$pvaJarSha = Get-FileSha256Hex -Path $pvaJarPath
 
 # ---------- 4. desktop-agent ----------
 Write-Step "pack desktop-agent"
@@ -290,6 +347,10 @@ $manifest = New-DeployManifestObject -VersionId $deployVersionId -RepoRoot $conf
         file = $jarName
         sha256 = $jarSha
     }
+    pva = @{
+        file = $pvaJarName
+        sha256 = $pvaJarSha
+    }
 }
 $manifestPath = Join-Path $StagingDir "deploy.version.json"
 Write-DeployManifestFile -Path $manifestPath -ManifestObject $manifest
@@ -308,6 +369,7 @@ $remoteParent = if ($remoteAgent.Contains('/')) {
 $remoteScripts = "$remoteDir/scripts"
     # 上传到 .new，避免 scp 覆盖旧 jar，导致远端无法回滚到上一个可用版本
     $remoteJarNew = $config["REMOTE_BACKEND_JAR"] + ".new"
+    $remotePvaJarNew = $config["REMOTE_PVA_JAR"] + ".new"
 Write-Host "  unpack agent to: $remoteParent/desktop-agent" -ForegroundColor Gray
 
 try {
@@ -338,6 +400,9 @@ try {
         @{ Local = $frontendZip; Remote = "$remoteDir/releases/$deployVersionId/dist.zip"; Label = "dist.zip (release)" },
         @{ Local = $jarPath; Remote = $remoteJarNew; Label = "backend jar (new)" },
         @{ Local = $jarPath; Remote = "$remoteDir/releases/$deployVersionId/$jarName"; Label = "backend jar (release)" },
+        @{ Local = $pvaJarPath; Remote = $remotePvaJarNew; Label = "pva jar (new)" },
+        @{ Local = $pvaJarPath; Remote = "$remoteDir/releases/$deployVersionId/$pvaJarName"; Label = "pva jar (release)" },
+        @{ Local = (Join-Path $ScriptsDir "nginx-ubuntu.conf"); Remote = "$remoteDir/nginx-ubuntu.conf"; Label = "nginx-ubuntu.conf" },
         @{ Local = $agentTgz; Remote = "/tmp/desktop-agent-deploy.tgz"; Label = "desktop-agent.tgz" },
         @{ Local = $agentTgz; Remote = "$remoteDir/releases/$deployVersionId/desktop-agent.tgz"; Label = "desktop-agent.tgz (release)" }
     )
@@ -374,6 +439,7 @@ bash -lc 'set -euo pipefail; mkdir -p "$remoteParent"; tar -xzf /tmp/desktop-age
     Write-Host "  agent sha256:   $agentSha" -ForegroundColor Gray
     Write-Host "  frontend sha256: $frontendSha" -ForegroundColor Gray
     Write-Host "  backend sha256:  $jarSha" -ForegroundColor Gray
+    Write-Host "  pva sha256:      $pvaJarSha" -ForegroundColor Gray
 
     # ---------- 6. remote deploy ----------
     Invoke-RemoteDeploy -Config $config -RemoteDir $remoteDir -RemoteAgent $remoteAgent -RemoteJarNew $remoteJarNew -DeployVersionId $deployVersionId

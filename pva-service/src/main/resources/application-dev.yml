@@ -10,6 +10,9 @@ app:
   startup:
     host: localhost
 
+pva:
+  public-api-base: http://127.0.0.1:8082/pva-api
+
 # 飞书开放平台配置；App ID 和 App Secret 已配置。
 # Verification Token、Encrypt Key 在飞书「事件与回调」页面复制。
 feishu:
@@ -17,6 +20,11 @@ feishu:
   app-secret: 5mDpBob2kbTX8IjImfCfHgB0zqas7HLx
   verification-token:
   encrypt-key:
+  inventory-notify:
+    enabled: true
+    # 库存 MC 变更仅发私聊；收件人 open_id 读 file_vault_user.userid
+    app-id: cli_aa1508510f781cb3
+    app-secret: 3JpMg495NrJiq8koCMAiMg8N5rUW78Xb
 
 spring:
   application:
@@ -51,3 +59,4 @@ logging:
   level:
     root: warn
     com.pva: info
+    com.pva.feishu: info

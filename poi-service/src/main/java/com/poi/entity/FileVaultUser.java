@@ -25,6 +25,9 @@ public class FileVaultUser {
 
     private String remark;
 
+    /** 该人员在飞书的 open_id（人员档案，非机器人配置）；username 与 MC 姓名对应 */
+    private String userid;
+
     @TableField("login_count")
     private Integer loginCount;
 

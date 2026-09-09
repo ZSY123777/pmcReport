@@ -192,6 +192,7 @@ BEGIN
         password        NVARCHAR(120) NOT NULL,
         enabled         BIT NOT NULL CONSTRAINT DF_fv_user_enabled DEFAULT 1,
         remark          NVARCHAR(500) NULL,
+        userid          NVARCHAR(64) NULL,
         login_count     INT NOT NULL DEFAULT 0,
         last_login_at   DATETIME2 NULL,
         created_at      DATETIME2 NOT NULL CONSTRAINT DF_fv_user_created DEFAULT GETDATE(),
@@ -291,6 +292,11 @@ BEGIN
     BEGIN
         ALTER TABLE dbo.file_vault_user ADD remark NVARCHAR(500) NULL;
         PRINT N'[OK] 已追加 file_vault_user.remark';
+    END
+    IF COL_LENGTH('dbo.file_vault_user', 'userid') IS NULL
+    BEGIN
+        ALTER TABLE dbo.file_vault_user ADD userid NVARCHAR(64) NULL;
+        PRINT N'[OK] 已追加 file_vault_user.userid';
     END
     IF COL_LENGTH('dbo.file_vault_user', 'login_count') IS NULL
     BEGIN

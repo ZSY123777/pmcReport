@@ -1,9 +1,9 @@
 package com.pva.service;
 
-import com.pva.PvaMcScope;
 import com.pva.excel.ColumnDef;
 import com.pva.excel.PvaTableRegistry;
 import com.pva.excel.TableSpec;
+import com.pva.util.PvaDateTimes;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -38,6 +38,7 @@ public class PvaProjectListService {
     public Map<String, Object> list(String viewer) {
         ensureColumns();
         String restrictMc = viewAllService.restrictMc(viewer);
+        boolean canEdit = viewAllService.canEditMcData(viewer);
         String sql = "SELECT * FROM dbo.PVA_ProjectList";
         List<Map<String, Object>> rows;
         if (restrictMc == null) {
@@ -49,20 +50,26 @@ public class PvaProjectListService {
                     sql + " WHERE LTRIM(RTRIM(Mc)) = ? ORDER BY Mc, ProjectNo, ProjectName",
                     restrictMc);
         }
+        normalizeUploadTime(rows);
         TableSpec spec = PvaTableRegistry.require("projectList");
         List<Map<String, Object>> columns = new ArrayList<Map<String, Object>>();
         addColumn(columns, "UpdatedFlag", "已更新", false);
         addColumn(columns, "LastUpdateUser", "最后更新", false);
+        addColumn(columns, "UploadTime", "更新时间", false);
         addColumn(columns, "ProjectNo", "项目号", false);
         for (ColumnDef col : spec.getColumns()) {
-            if ("ProjectNo".equals(col.getDbColumn())) {
+            if ("ProjectNo".equals(col.getDbColumn())
+                    || "UpdatedFlag".equals(col.getDbColumn())
+                    || "LastUpdateUser".equals(col.getDbColumn())
+                    || "UploadTime".equals(col.getDbColumn())) {
                 continue;
             }
-            addColumn(columns, col.getDbColumn(), col.getExcelHeader(), true);
+            addColumn(columns, col.getDbColumn(), col.getExcelHeader(), canEdit);
         }
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("mc", viewer == null ? "" : viewer.trim());
         out.put("viewAll", restrictMc == null);
+        out.put("canEdit", Boolean.valueOf(canEdit));
         out.put("columns", columns);
         out.put("rows", rows);
         return out;
@@ -70,18 +77,13 @@ public class PvaProjectListService {
 
     public Map<String, Object> update(String viewer, String projectNo, Map<String, Object> fields) {
         ensureColumns();
+        assertCanEdit(viewer);
         String no = projectNo == null ? "" : projectNo.trim();
         if (no.isEmpty()) {
             throw new IllegalArgumentException("项目号不能为空");
         }
         String restrictMc = viewAllService.restrictMc(viewer);
-        if (restrictMc != null && restrictMc.isEmpty()) {
-            throw new IllegalArgumentException("未登录，无法更新项目清单");
-        }
-        List<Map<String, Object>> current = restrictMc == null
-                ? jdbcTemplate.queryForList(
-                "SELECT * FROM dbo.PVA_ProjectList WHERE LTRIM(RTRIM(ProjectNo)) = ?", no)
-                : jdbcTemplate.queryForList(
+        List<Map<String, Object>> current = jdbcTemplate.queryForList(
                 "SELECT * FROM dbo.PVA_ProjectList WHERE LTRIM(RTRIM(ProjectNo)) = ? AND LTRIM(RTRIM(Mc)) = ?",
                 no, restrictMc);
         if (current.isEmpty()) {
@@ -131,12 +133,9 @@ public class PvaProjectListService {
             }
             sql.append(sets.get(i));
         }
-        sql.append(" WHERE LTRIM(RTRIM(ProjectNo)) = ?");
+        sql.append(" WHERE LTRIM(RTRIM(ProjectNo)) = ? AND LTRIM(RTRIM(Mc)) = ?");
         args.add(no);
-        if (restrictMc != null) {
-            sql.append(" AND LTRIM(RTRIM(Mc)) = ?");
-            args.add(restrictMc);
-        }
+        args.add(restrictMc);
         int updated = jdbcTemplate.update(sql.toString(), args.toArray());
         if (updated <= 0) {
             throw new IllegalArgumentException("更新失败: " + no);
@@ -146,30 +145,93 @@ public class PvaProjectListService {
         out.put("updated", updated);
         out.put("updatedFlag", "Y");
         out.put("lastUpdateUser", viewer == null ? "" : viewer.trim());
+        out.put("uploadTime", PvaDateTimes.nowDateTime());
         return out;
     }
 
     public Map<String, Object> markAll(String viewer) {
+        return markAll(viewer, null);
+    }
+
+    /** 先写入有改动的行，再把当前 MC 下全部项目标为已更新。 */
+    public Map<String, Object> markAll(String viewer, List<Map<String, Object>> dirtyRows) {
         ensureColumns();
+        assertCanEdit(viewer);
         String who = viewer == null ? "" : viewer.trim();
         String restrictMc = viewAllService.restrictMc(viewer);
-        if (restrictMc != null && restrictMc.isEmpty()) {
-            throw new IllegalArgumentException("未登录，无法更新项目清单");
-        }
-        String targetMc = restrictMc == null ? who : restrictMc;
-        if (targetMc.isEmpty()) {
-            throw new IllegalArgumentException("未登录，无法更新项目清单");
+        int saved = 0;
+        List<String> errors = new ArrayList<String>();
+        if (dirtyRows != null) {
+            for (Map<String, Object> row : dirtyRows) {
+                if (row == null) {
+                    continue;
+                }
+                String projectNo = extractProjectNo(row);
+                if (projectNo.isEmpty()) {
+                    continue;
+                }
+                try {
+                    Map<String, Object> fields = new LinkedHashMap<String, Object>(row);
+                    fields.remove("projectNo");
+                    fields.remove("ProjectNo");
+                    fields.remove("项目号");
+                    update(viewer, projectNo, fields);
+                    saved++;
+                } catch (Exception ex) {
+                    errors.add(projectNo + ": " + ex.getMessage());
+                }
+            }
         }
         int updated = jdbcTemplate.update(
                 "UPDATE dbo.PVA_ProjectList SET LastUpdateUser = ?, UpdatedFlag = N'Y', UploadTime = GETDATE() "
                         + "WHERE LTRIM(RTRIM(ISNULL(Mc, N''))) = ?",
-                who, targetMc);
+                who, restrictMc);
         Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("mc", targetMc);
+        out.put("mc", restrictMc);
+        out.put("saved", Integer.valueOf(saved));
         out.put("updated", Integer.valueOf(updated));
         out.put("updatedFlag", "Y");
         out.put("lastUpdateUser", who);
+        if (!errors.isEmpty()) {
+            out.put("errors", errors);
+        }
         return out;
+    }
+
+    private static String extractProjectNo(Map<String, Object> row) {
+        Object no = row.get("projectNo");
+        if (no == null) {
+            no = row.get("ProjectNo");
+        }
+        if (no == null) {
+            no = row.get("项目号");
+        }
+        return no == null ? "" : String.valueOf(no).trim();
+    }
+
+    private void assertCanEdit(String viewer) {
+        String restrictMc = viewAllService.restrictMc(viewer);
+        if (restrictMc != null && restrictMc.isEmpty()) {
+            throw new IllegalArgumentException("未登录，无法更新项目清单");
+        }
+        if (!viewAllService.canEditMcData(viewer)) {
+            throw new IllegalArgumentException("当前账号仅可查看，不能上传或修改");
+        }
+    }
+
+    private static void normalizeUploadTime(List<Map<String, Object>> rows) {
+        if (rows == null) {
+            return;
+        }
+        for (Map<String, Object> row : rows) {
+            if (row == null) {
+                continue;
+            }
+            Object uploadTime = row.get("UploadTime");
+            if (uploadTime != null) {
+                row.put("UploadTime", PvaDateTimes.formatDateTime(uploadTime));
+            }
+        }
     }
 
     private static void addColumn(List<Map<String, Object>> columns, String field, String label, boolean editable) {

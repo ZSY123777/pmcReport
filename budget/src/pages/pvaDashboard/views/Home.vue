@@ -132,20 +132,15 @@
 import * as echarts from 'echarts'
 import { getPvaStats, getReport } from '../api/pva'
 import { loadMcScope } from '../../pvaShared/mc'
+import {
+  COL_BUDGET, COL_FIN, COL_NONE, COL_NORMAL, COL_OPO, COL_RATE, COL_RAW,
+  COL_SEMI, COL_SLOW, COL_STOCK, COL_TOTAL, COL_USED, COL_WIP,
+  FEE_ITEMS, MONTH_DETAIL_COLS
+} from '../../pvaShared/analysisFields'
+import { collectVersionOptions, isLayerSection, isLeafProject } from '../../pvaShared/versions'
 
-const MONTHS = Array.from({ length: 12 }, (_, i) => `物耗-${i + 1}月 (已扣除工单预估待产出)`)
+const MONTHS = MONTH_DETAIL_COLS
 const YI = 100000000
-const FEE_ITEMS = [
-  { key: '实验类（实验工单/快速验证/超快验证/一次性辅助料）', name: '实验类' },
-  { key: 'DPA/PVT领料', name: 'DPA/PVT' },
-  { key: 'ECX 报废', name: 'ECX 报废' },
-  { key: 'MFG charge', name: 'MFG charge' },
-  { key: 'WaferQual', name: 'WaferQual' },
-  { key: '分/盘/开/搭/取/样品/外/外', name: '分盘开搭' },
-  { key: '辅耗材', name: '辅耗材' },
-  { key: '胶水', name: '胶水' },
-  { key: '二供领料（器件中心二供）', name: '二供领料' }
-]
 const THEME = {
   text: '#1e4a63',
   muted: '#4f7a94',
@@ -180,21 +175,7 @@ function num(v) {
 }
 
 function isSection(row) {
-  const id = String(row._id || '')
-  if (id === 'total') return false
-  const name = String(row['项目清单'] || '')
-  if (name === '合计') return false
-  const level = Number(row._level)
-  if (level === 1) return true
-  return name === '非相干' || name === '相干'
-}
-
-function isLeafProject(row) {
-  const id = String(row._id || '')
-  if (!id || id === 'total' || id === 'non-coherent' || id === 'coherent') return false
-  const name = String(row['项目清单'] || '')
-  if (!name || name === '合计' || name.endsWith('汇总')) return false
-  return Number(row._level) > 1
+  return isLayerSection(row)
 }
 
 export default {
@@ -293,22 +274,9 @@ export default {
     async loadVersions() {
       try {
         const res = await getPvaStats()
-        const tables = res.data?.data || []
-        const byVersion = {}
-        tables.forEach((table) => {
-          if (!['opo', 'rdInventory', 'wip'].includes(table.tableKey)) return
-          ;(table.versions || []).forEach((ver) => {
-            const no = String(ver.versionNo || '').trim()
-            if (!no) return
-            byVersion[no] = byVersion[no] || { value: no, weight: 0 }
-            byVersion[no].weight += Number(ver.rowCnt || 0)
-          })
-        })
-        this.versionOptions = Object.values(byVersion)
-          .sort((a, b) => b.value.localeCompare(a.value))
-          .map((item) => ({ value: item.value, label: item.value }))
-        const preferred = this.versionOptions[0]
-        if (preferred) this.versionNo = preferred.value
+        const picked = collectVersionOptions(res.data?.data || [])
+        this.versionOptions = picked.options
+        if (picked.preferred) this.versionNo = picked.preferred
       } catch (e) {
         this.versionOptions = []
       }
@@ -324,6 +292,7 @@ export default {
       this.stockFormGroup = ''
       this.monthDrill = null
       try {
+        // 只读分析汇总-PDM，与查询页同一接口、同一列名，不在前端重算。
         const res = await getReport('analysisSummary', this.versionNo, 20000)
         const rows = res.data?.data?.rows || []
         this.sections = rows.filter(isSection)
@@ -341,16 +310,16 @@ export default {
       const src = this.sections.length ? this.sections : this.details
       const sum = (key) => src.reduce((acc, row) => acc + num(row[key]), 0)
       this.kpi = {
-        total: sum('价值合计 （库存+OPO+WIP）'),
-        stock: sum('库存总价值'),
-        wip: sum('WIP价值'),
-        opo: sum('OPO价值'),
-        none: sum('库存 无法消耗'),
-        slow: sum('库存 缓慢消耗'),
-        normal: sum('库存 正常消耗'),
-        raw: sum('原材料库存价值'),
-        semi: sum('半成品库存价值'),
-        fin: sum('成品库存价值'),
+        total: sum(COL_TOTAL),
+        stock: sum(COL_STOCK),
+        wip: sum(COL_WIP),
+        opo: sum(COL_OPO),
+        none: sum(COL_NONE),
+        slow: sum(COL_SLOW),
+        normal: sum(COL_NORMAL),
+        raw: sum(COL_RAW),
+        semi: sum(COL_SEMI),
+        fin: sum(COL_FIN),
         fee: FEE_ITEMS.reduce((acc, item) => acc + sum(item.key), 0)
       }
       this.feeParts = FEE_ITEMS
@@ -370,25 +339,29 @@ export default {
       this.renderMonthLine()
       this.renderBudget()
     },
+    normalizeGroup(group) {
+      const name = String(group || 'NA')
+      return name.includes('成研') ? '其他' : name
+    },
     metricOf(row) {
       return {
         name: this.projectName(row),
-        group: String(row['产品组'] || 'NA'),
+        group: this.normalizeGroup(row['产品组']),
         layer: this.layerOf(row),
-        stock: num(row['库存总价值']),
-        raw: num(row['原材料库存价值']),
-        semi: num(row['半成品库存价值']),
-        fin: num(row['成品库存价值']),
-        wip: num(row['WIP价值']),
-        opo: num(row['OPO价值']),
-        none: num(row['库存 无法消耗']),
-        slow: num(row['库存 缓慢消耗']),
-        normal: num(row['库存 正常消耗']),
-        total: num(row['价值合计 （库存+OPO+WIP）']),
+        stock: num(row[COL_STOCK]),
+        raw: num(row[COL_RAW]),
+        semi: num(row[COL_SEMI]),
+        fin: num(row[COL_FIN]),
+        wip: num(row[COL_WIP]),
+        opo: num(row[COL_OPO]),
+        none: num(row[COL_NONE]),
+        slow: num(row[COL_SLOW]),
+        normal: num(row[COL_NORMAL]),
+        total: num(row[COL_TOTAL]),
         fee: FEE_ITEMS.reduce((acc, item) => acc + num(row[item.key]), 0),
-        budget: num(row['2026预算']),
-        used: num(row['物耗财务-合计']),
-        rate: num(row['预算使用率']),
+        budget: num(row[COL_BUDGET]),
+        used: num(row[COL_USED]),
+        rate: num(row[COL_RATE]),
         months: MONTHS.map((col) => num(row[col]))
       }
     },
@@ -425,7 +398,8 @@ export default {
         .map((name) => map[name])
         .sort((a, b) => {
           const rank = this.groupRank(a.name) - this.groupRank(b.name)
-          return rank !== 0 ? rank : order.indexOf(a.name) - order.indexOf(b.name)
+          if (rank !== 0) return rank
+          return num(b.total) - num(a.total)
         })
     },
     groupRank(name) {
@@ -460,6 +434,13 @@ export default {
       return (rows || this.details)
         .map((row) => this.metricOf(row))
         .filter((x) => x.name)
+    },
+    /** 按金额从高到低；末层下钻只取 TOP10 */
+    sortByValueDesc(items, field = 'total') {
+      return (items || []).slice().sort((a, b) => num(b[field]) - num(a[field]))
+    },
+    topByValue(items, field = 'total', limit = 10) {
+      return this.sortByValueDesc(items, field).slice(0, limit)
     },
     barLabel(dense, chartMax) {
       const max = num(chartMax)
@@ -535,9 +516,11 @@ export default {
       }, onClick)
     },
     renderGroupBar() {
-      const items = this.valueItems(this.barGroup
-        ? this.projectRows(this.details.filter((r) => String(r['产品组'] || 'NA') === this.barGroup))
+      const leaf = !!this.barGroup
+      const raw = this.valueItems(leaf
+        ? this.projectRows(this.details.filter((r) => this.normalizeGroup(r['产品组']) === this.barGroup))
         : this.groupRows())
+      const items = leaf ? this.topByValue(raw, 'total', 10) : this.sortByValueDesc(raw, 'total')
       this.renderGroupedBars('groupBar', items, (params) => {
         if (this.barGroup || !params.name) return
         this.barGroup = params.name
@@ -545,11 +528,11 @@ export default {
       })
     },
     renderTopBar() {
-      const top = this.projectRows()
-        .filter((x) => x.total > 0)
-        .slice()
-        .sort((a, b) => a.total - b.total)
-        .slice(-10)
+      const top = this.topByValue(
+        this.projectRows().filter((x) => x.total > 0),
+        'total',
+        10
+      ).reverse()
       this.setChart('topBar', {
         tooltip: { trigger: 'axis', valueFormatter: (v) => this.formatYi(v) + ' 亿' },
         grid: { left: 118, right: 58, top: 8, bottom: 8 },
@@ -588,10 +571,11 @@ export default {
       if (this.consumeDrill) {
         const field = this.consumeDrill === '无法消耗' ? 'none'
           : this.consumeDrill === '缓慢消耗' ? 'slow' : 'normal'
-        const items = this.projectRows()
-          .filter((x) => num(x[field]) > 0)
-          .sort((a, b) => num(b[field]) - num(a[field]))
-          .slice(0, 20)
+        const items = this.topByValue(
+          this.projectRows().filter((x) => num(x[field]) > 0),
+          field,
+          10
+        )
         this.renderRankBars('consumePie', items, field)
         return
       }
@@ -621,10 +605,12 @@ export default {
       })
     },
     renderStockForm() {
-      const items = (this.stockFormGroup
-        ? this.projectRows(this.details.filter((r) => String(r['产品组'] || 'NA') === this.stockFormGroup))
+      const leaf = !!this.stockFormGroup
+      const raw = (leaf
+        ? this.projectRows(this.details.filter((r) => this.normalizeGroup(r['产品组']) === this.stockFormGroup))
         : this.groupRows()
       ).filter((item) => this.hasStockForm(item))
+      const items = leaf ? this.topByValue(raw, 'total', 10) : this.sortByValueDesc(raw, 'total')
       this.renderGroupedBars('stockFormBar', items, (params) => {
         if (this.stockFormGroup || !params.name) return
         this.stockFormGroup = params.name
@@ -638,11 +624,13 @@ export default {
     renderFeePie() {
       if (this.feeDrill) {
         const key = this.feeDrill.key
-        const ranked = this.details
-          .map((row) => ({ name: this.projectName(row), value: num(row[key]) }))
-          .filter((x) => x.name && x.value > 0)
-          .sort((a, b) => b.value - a.value)
-          .slice(0, 20)
+        const ranked = this.topByValue(
+          this.details
+            .map((row) => ({ name: this.projectName(row), value: num(row[key]) }))
+            .filter((x) => x.name && x.value > 0),
+          'value',
+          10
+        )
         this.renderRankBars('feePie', ranked, 'value')
         return
       }
@@ -704,11 +692,21 @@ export default {
       let items
       const dashed = []
       if (this.monthDrill && this.monthDrill.group) {
-        items = this.monthItems(this.projectRows(this.details.filter((r) =>
-          String(r['产品组'] || 'NA') === this.monthDrill.group
-        )))
+        items = this.topByValue(
+          this.monthItems(this.projectRows(this.details.filter((r) =>
+            this.normalizeGroup(r['产品组']) === this.monthDrill.group
+          ))).map((item) => ({
+            ...item,
+            _monthSum: (item.months || []).reduce((acc, v) => acc + num(v), 0)
+          })),
+          '_monthSum',
+          10
+        )
       } else if (this.monthDrill && this.monthDrill.layer) {
-        items = this.monthItems(this.groupRows(this.details.filter((r) => this.layerOf(r) === this.monthDrill.layer)))
+        items = this.sortByValueDesc(
+          this.monthItems(this.groupRows(this.details.filter((r) => this.layerOf(r) === this.monthDrill.layer))),
+          'total'
+        )
       } else {
         items = this.layerRows()
       }
@@ -748,42 +746,53 @@ export default {
     renderBudget() {
       const rateOf = (item) => item.budget > 0 ? (item.used / item.budget) * 100 : 0
       if (this.budgetGroup) {
-        const items = this.projectRows(this.details.filter((r) => String(r['产品组'] || 'NA') === this.budgetGroup))
-          .filter((x) => x.budget > 0 || x.used > 0)
-          .sort((a, b) => b.used - a.used)
-          .slice(0, 16)
-          const zoom = items.length > 8
-          const dense = items.length > 4
-          const chartMax = Math.max(1, ...items.flatMap((g) => [num(g.budget), num(g.used)]))
-          const label = this.barLabel(dense, chartMax)
-          const labelLayout = { hideOverlap: true }
-          this.setChart('budgetBar', {
+        const items = this.topByValue(
+          this.projectRows(this.details.filter((r) => this.normalizeGroup(r['产品组']) === this.budgetGroup))
+            .filter((x) => x.budget > 0 || x.used > 0)
+            .map((x) => ({ ...x, rate: rateOf(x) })),
+          'rate',
+          10
+        ).sort((a, b) => b.rate - a.rate)
+        this.setChart('budgetBar', {
           tooltip: {
             trigger: 'axis',
             formatter: (params) => {
               const name = params[0] && params[0].name
               const item = items.find((x) => x.name === name)
               if (!item) return ''
-              return `${item.name}<br/>预算 ${this.formatYi(item.budget)} 亿<br/>已用 ${this.formatYi(item.used)} 亿<br/>使用率 ${rateOf(item).toFixed(1)}%`
+              return `${item.name}<br/>预算 ${this.formatYi(item.budget)} 亿<br/>已用 ${this.formatYi(item.used)} 亿<br/>使用率 ${item.rate.toFixed(1)}%`
             }
           },
-          legend: { data: ['2026预算', '物耗已用'], top: 0, textStyle: { color: THEME.muted } },
-          grid: { left: 52, right: 16, top: 28, bottom: zoom ? 52 : 40 },
-          dataZoom: zoom ? [{ type: 'inside', xAxisIndex: 0 }, { type: 'slider', height: 14, bottom: 4 }] : [],
+          grid: { left: 88, right: 48, top: 8, bottom: 8 },
           xAxis: {
-            type: 'category',
-            data: items.map((g) => g.name),
-            axisLabel: this.barAxisLabel(items.length)
-          },
-          yAxis: {
             type: 'value',
-            axisLabel: { color: THEME.muted, formatter: (v) => this.labelYi(v) },
+            axisLabel: { color: THEME.muted, formatter: (v) => `${v}%` },
             splitLine: { lineStyle: { color: THEME.split } }
           },
-          series: [
-            { name: '2026预算', type: 'bar', barGap: '28%', barMaxWidth: 22, data: items.map((g) => g.budget), itemStyle: { color: THEME.budget }, label, labelLayout },
-            { name: '物耗已用', type: 'bar', barMaxWidth: 22, data: items.map((g) => g.used), itemStyle: { color: THEME.used }, label, labelLayout }
-          ]
+          yAxis: {
+            type: 'category',
+            data: items.map((x) => x.name),
+            axisLabel: { color: THEME.text, fontSize: 10, width: 80, overflow: 'truncate' }
+          },
+          series: [{
+            type: 'bar',
+            data: items.map((x) => Number(x.rate.toFixed(1))),
+            barWidth: 10,
+            label: {
+              show: true,
+              position: 'right',
+              color: THEME.label,
+              fontSize: 10,
+              formatter: (p) => `${p.value}%`
+            },
+            labelLayout: { hideOverlap: true },
+            itemStyle: {
+              color: new echarts.graphic.LinearGradient(0, 0, 1, 0, [
+                { offset: 0, color: THEME.rateFrom },
+                { offset: 1, color: THEME.rateTo }
+              ])
+            }
+          }]
         })
         return
       }

@@ -74,6 +74,49 @@ public final class PvaMcScope {
         return value == null ? "" : String.valueOf(value).trim();
     }
 
+    /** 提交人与行上 MC（项目所属 MC）不一致，表示他人把项目改到了本 MC 范围。 */
+    public static boolean isForeignSubmit(String lastSubmitUser, String rowMc) {
+        String submit = lastSubmitUser == null ? "" : lastSubmitUser.trim();
+        if (submit.isEmpty()) {
+            return false;
+        }
+        String mc = rowMc == null ? "" : rowMc.trim();
+        if (mc.isEmpty() || "NA".equalsIgnoreCase(mc)) {
+            return false;
+        }
+        return !matches(submit, mc);
+    }
+
+    /**
+     * 库内已有项目时：仅项目清单上的 MC 持有者可改。
+     * 库内仍无项目时：由 {@link #rowAllowed} 按可见范围判断可否认领。
+     */
+    public static boolean viewerHoldsProjectMc(String restrictMc, String projectNo, String projectName,
+                                               String projectMc) {
+        if (restrictMc == null) {
+            return true;
+        }
+        if (restrictMc.isEmpty()) {
+            return false;
+        }
+        if (isBlankProject(projectNo) && isBlankProject(projectName)) {
+            return true;
+        }
+        String mc = projectMc == null ? "" : projectMc.trim();
+        if (mc.isEmpty() || "NA".equalsIgnoreCase(mc)) {
+            return false;
+        }
+        return matches(mc, restrictMc);
+    }
+
+    private static boolean isBlankProject(String value) {
+        if (value == null) {
+            return true;
+        }
+        String text = value.trim();
+        return text.isEmpty() || "NA".equalsIgnoreCase(text);
+    }
+
     public static boolean rowAllowed(Map<String, Object> row, String restrictMc, Set<String> projectKeys) {
         if (restrictMc == null) {
             return true;
@@ -81,8 +124,9 @@ public final class PvaMcScope {
         if (restrictMc.isEmpty()) {
             return false;
         }
-        if (matches(rowMc(row), restrictMc)) {
-            return true;
+        String mc = rowMc(row);
+        if (!mc.isEmpty() && !"NA".equalsIgnoreCase(mc)) {
+            return matches(mc, restrictMc);
         }
         if (projectKeys == null || projectKeys.isEmpty()) {
             return false;

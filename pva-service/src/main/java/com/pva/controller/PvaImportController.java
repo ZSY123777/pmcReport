@@ -6,6 +6,8 @@ import com.pva.dto.ImportResult;
 import com.pva.excel.PvaTableRegistry;
 import com.pva.excel.TableSpec;
 import com.pva.service.PvaImportService;
+import com.pva.service.PvaInventoryEditService;
+import com.pva.service.PvaPortalService;
 import com.pva.service.PvaProjectListService;
 import com.pva.service.PvaReportService;
 import com.pva.service.PvaViewAllService;
@@ -36,14 +38,21 @@ public class PvaImportController {
     private final PvaImportService importService;
     private final PvaReportService reportService;
     private final PvaProjectListService projectListService;
+    private final PvaInventoryEditService inventoryEditService;
     private final PvaViewAllService viewAllService;
+    private final PvaPortalService portalService;
 
     public PvaImportController(PvaImportService importService, PvaReportService reportService,
-                               PvaProjectListService projectListService, PvaViewAllService viewAllService) {
+                               PvaProjectListService projectListService,
+                               PvaInventoryEditService inventoryEditService,
+                               PvaViewAllService viewAllService,
+                               PvaPortalService portalService) {
         this.importService = importService;
         this.reportService = reportService;
         this.projectListService = projectListService;
+        this.inventoryEditService = inventoryEditService;
         this.viewAllService = viewAllService;
+        this.portalService = portalService;
     }
 
     @GetMapping("/health")
@@ -119,10 +128,34 @@ public class PvaImportController {
     }
 
     private static ResponseEntity<byte[]> xlsxFile(byte[] bytes, String asciiName, String displayName) {
+        return officeFile(bytes, asciiName, displayName,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    }
+
+    private static ResponseEntity<byte[]> xlsmFile(byte[] bytes, String asciiName, String displayName) {
+        return officeFile(bytes, asciiName, displayName,
+                "application/vnd.ms-excel.sheet.macroEnabled.12");
+    }
+
+    private static String[] inventoryOfficeNames(String versionNo, boolean macro) {
+        String version = versionNo == null ? "" : versionNo.trim();
+        String stamp = com.pva.util.PvaDateTimes.nowExportStamp();
+        String ext = macro ? ".xlsm" : ".xlsx";
+        return new String[]{
+                "SAP_inventory_" + version + "_" + stamp + ext,
+                "库存明细_" + stamp + ext
+        };
+    }
+
+    private static String[] inventoryXlsmNames(String versionNo) {
+        return inventoryOfficeNames(versionNo, true);
+    }
+
+    private static ResponseEntity<byte[]> officeFile(byte[] bytes, String asciiName, String displayName,
+                                                     String contentType) {
         String encoded = URLEncoder.encode(displayName, StandardCharsets.UTF_8).replace("+", "%20");
         return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType(
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .contentType(MediaType.parseMediaType(contentType))
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         "attachment; filename=\"" + asciiName + "\"; filename*=UTF-8''" + encoded)
                 .body(bytes);
@@ -138,6 +171,18 @@ public class PvaImportController {
             @RequestParam(value = "mc", required = false) String mc
     ) {
         return Result.success(viewAllService.scope(mc));
+    }
+
+    @GetMapping("/portal/pages")
+    public Result<List<Map<String, Object>>> portalPages() {
+        return Result.success(portalService.listPages());
+    }
+
+    @GetMapping("/portal/me/visible-pages")
+    public Result<Map<String, Object>> myVisiblePages(
+            @RequestParam(value = "mc", required = false) String mc
+    ) {
+        return Result.success(portalService.myVisiblePages(mc));
     }
 
     @GetMapping("/view-all-users")
@@ -187,9 +232,123 @@ public class PvaImportController {
 
     @PutMapping("/project-list/mark-all")
     public Result<Map<String, Object>> markAllProjectList(
-            @RequestParam(value = "mc", required = false) String mc
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestBody(required = false) List<Map<String, Object>> rows
     ) {
-        return Result.success("已全部标记更新", projectListService.markAll(mc));
+        return Result.success("已全部标记更新", projectListService.markAll(mc, rows));
+    }
+
+    @GetMapping("/inventory-edit")
+    public Result<Map<String, Object>> inventoryEditList(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo
+    ) {
+        return Result.success(inventoryEditService.list(mc, versionNo));
+    }
+
+    @PutMapping("/inventory-edit")
+    public Result<Map<String, Object>> inventoryEditUpdate(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestBody(required = false) Map<String, Object> body
+    ) {
+        Map<String, Object> payload = body == null ? new LinkedHashMap<String, Object>() : body;
+        Object rowKey = payload.remove("rowKey");
+        if (rowKey == null) {
+            rowKey = payload.remove("_rowKey");
+        }
+        return Result.success("已更新",
+                inventoryEditService.update(mc, versionNo,
+                        rowKey == null ? "" : String.valueOf(rowKey), payload));
+    }
+
+    @PostMapping("/inventory-edit/import")
+    public Result<Map<String, Object>> inventoryEditImport(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestParam("file") MultipartFile file
+    ) throws Exception {
+        return Result.success("导入完成", inventoryEditService.importExcel(mc, versionNo, file));
+    }
+
+    @GetMapping("/inventory-edit/export")
+    public ResponseEntity<byte[]> inventoryEditExport(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo
+    ) throws Exception {
+        String version = versionNo == null || versionNo.trim().isEmpty()
+                ? importService.currentMonthVersion() : versionNo.trim();
+        boolean macro = inventoryEditService.isEditableVersion(version);
+        String[] names = inventoryOfficeNames(version, macro);
+        byte[] bytes = inventoryEditService.exportExcel(mc, version);
+        return macro ? xlsmFile(bytes, names[0], names[1]) : xlsxFile(bytes, names[0], names[1]);
+    }
+
+    @PutMapping("/inventory-edit/mark-all")
+    public Result<Map<String, Object>> inventoryEditMarkAll(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestBody(required = false) List<Map<String, Object>> rows
+    ) {
+        return Result.success("已全部标记提交", inventoryEditService.markAllSubmitted(mc, versionNo, rows));
+    }
+
+    @PostMapping("/inventory-edit/mark-all")
+    public Result<Map<String, Object>> inventoryEditMarkAllPost(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestBody(required = false) List<Map<String, Object>> rows
+    ) {
+        return Result.success("已全部标记提交", inventoryEditService.markAllSubmitted(mc, versionNo, rows));
+    }
+
+    @GetMapping("/inventory-export")
+    public ResponseEntity<byte[]> inventoryExport(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo
+    ) throws Exception {
+        String version = versionNo == null || versionNo.trim().isEmpty()
+                ? importService.currentMonthVersion() : versionNo.trim();
+        boolean macro = inventoryEditService.isEditableVersion(version);
+        String[] names = inventoryOfficeNames(version, macro);
+        byte[] bytes = inventoryEditService.exportExcel(mc, version);
+        return macro ? xlsmFile(bytes, names[0], names[1]) : xlsxFile(bytes, names[0], names[1]);
+    }
+
+    @PostMapping("/inventory-export/import")
+    public Result<Map<String, Object>> inventoryExportImport(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestParam("file") MultipartFile file
+    ) throws Exception {
+        return Result.success("导入完成", inventoryEditService.importExcel(mc, versionNo, file));
+    }
+
+    @PostMapping("/inventory-export/import-json")
+    public Result<Map<String, Object>> inventoryExportImportJson(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestBody List<Map<String, Object>> rows
+    ) {
+        return Result.success("导入完成", inventoryEditService.importJsonRows(mc, versionNo, rows));
+    }
+
+    @PutMapping("/inventory-export/mark-all")
+    public Result<Map<String, Object>> inventoryExportMarkAll(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestBody(required = false) List<Map<String, Object>> rows
+    ) {
+        return Result.success("已全部标记提交", inventoryEditService.markAllSubmitted(mc, versionNo, rows));
+    }
+
+    @PostMapping("/inventory-export/mark-all")
+    public Result<Map<String, Object>> inventoryExportMarkAllPost(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestBody(required = false) List<Map<String, Object>> rows
+    ) {
+        return Result.success("已全部标记提交", inventoryEditService.markAllSubmitted(mc, versionNo, rows));
     }
 
     @GetMapping("/reports/{reportKey}")

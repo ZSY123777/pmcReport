@@ -38,30 +38,30 @@
               </span>
             </button>
             <template v-if="openPivot === block.name">
-              <div v-if="block.filterFields.length" class="filter-bar">
+            <div v-if="block.filterFields.length" class="filter-bar">
                 <span class="filter-title">筛选</span>
-                <div v-for="field in block.filterFields" :key="field" class="filter-item">
-                  <span>{{ field }}</span>
-                  <el-select
-                    v-model="block.filters[field]"
-                    multiple
-                    collapse-tags
-                    collapse-tags-tooltip
-                    filterable
-                    clearable
-                    size="small"
-                    :placeholder="`选择${field}`"
-                  >
-                    <el-option
-                      v-for="value in blockFilterOptions(block, field)"
-                      :key="value"
-                      :label="value"
-                      :value="value"
-                    />
-                  </el-select>
-                </div>
-                <el-button link type="primary" @click="clearBlockFilters(block)">清除筛选</el-button>
+              <div v-for="field in block.filterFields" :key="field" class="filter-item">
+                <span>{{ field }}</span>
+                <el-select
+                  v-model="block.filters[field]"
+                  multiple
+                  collapse-tags
+                  collapse-tags-tooltip
+                  filterable
+                  clearable
+                  size="small"
+                  :placeholder="`选择${field}`"
+                >
+                  <el-option
+                    v-for="value in blockFilterOptions(block, field)"
+                    :key="value"
+                    :label="value"
+                    :value="value"
+                  />
+                </el-select>
               </div>
+              <el-button link type="primary" @click="clearBlockFilters(block)">清除筛选</el-button>
+            </div>
               <el-table
                 :data="blockFilteredRows(block)"
                 border
@@ -70,18 +70,18 @@
                 :row-class-name="summaryRowClass"
                 :cell-class-name="cellClassName"
               >
-                <el-table-column
-                  v-for="column in block.columns"
-                  :key="column"
-                  :prop="column"
-                  :label="column"
+              <el-table-column
+                v-for="column in block.columns"
+                :key="column"
+                :prop="column"
+                :label="column"
                   :min-width="columnWidth(column, block.rows)"
                   :align="isNumericColumn(column) ? 'right' : 'left'"
                   header-align="center"
                   :formatter="formatCell"
-                  show-overflow-tooltip
-                />
-              </el-table>
+                show-overflow-tooltip
+              />
+            </el-table>
             </template>
           </section>
           <el-empty v-if="!loading && !blocks.length" description="暂无数据" />
@@ -209,14 +209,14 @@
                   </el-table-column>
                 </template>
               </el-table-column>
-              <el-table-column
+          <el-table-column
                 v-else
                 :prop="node.prop"
                 :label="node.label"
                 :min-width="columnWidth(node.prop, rows)"
                 :align="isNumericColumn(node.prop) ? 'right' : 'left'"
                 header-align="center"
-                show-overflow-tooltip
+            show-overflow-tooltip
               >
                 <template #default="{ row }">
                   <span
@@ -255,70 +255,18 @@
 import { ElMessage } from 'element-plus'
 import { exportAllReports, exportReport, getPvaStats, getReport, getReports } from '../api/pva'
 import { loadMcScope } from '../../pvaShared/mc'
+import {
+  CONSUME_CHILDREN,
+  FEE_TOTAL_CHILDREN,
+  ISSUE_TOTAL_CHILDREN,
+  MONTH_DETAIL_COLS,
+  SPECIAL_TOTAL_CHILDREN,
+  STOCK_TOTAL_CHILDREN,
+  VALUE_TOTAL_CHILDREN
+} from '../../pvaShared/analysisFields'
+import { collectVersionOptions } from '../../pvaShared/versions'
 
 const PREVIEW_LIMIT_HINT = '因浏览器缓存限制，页面只展示前两百行，导出Excel可以查询全部结果'
-
-const MONTH_DETAIL_COLS = [
-  '物耗-1月 (已扣除工单预估待产出)',
-  '物耗-2月 (已扣除工单预估待产出)',
-  '物耗-3月 (已扣除工单预估待产出)',
-  '物耗-4月 (已扣除工单预估待产出)',
-  '物耗-5月 (已扣除工单预估待产出)',
-  '物耗-6月 (已扣除工单预估待产出)',
-  '物耗-7月 (已扣除工单预估待产出)',
-  '物耗-8月 (已扣除工单预估待产出)',
-  '物耗-9月 (已扣除工单预估待产出)',
-  '物耗-10月 (已扣除工单预估待产出)',
-  '物耗-11月 (已扣除工单预估待产出)',
-  '物耗-12月 (已扣除工单预估待产出)'
-]
-const FEE_TOTAL_CHILDREN = [
-  '实验类（实验工单/快速验证/超快验证/一次性辅助料）',
-  'DPA/PVT领料',
-  'ECX 报废',
-  'MFG charge',
-  'WaferQual',
-  '分/盘/开/搭/取/样品/外/外',
-  '辅耗材',
-  '胶水',
-  '二供领料（器件中心二供）'
-]
-const SPECIAL_TOTAL_CHILDREN = [
-  'DPA/PVT领料',
-  'ECX 报废',
-  'MFG charge',
-  'WaferQual',
-  '分/盘/开/搭/取/样品/外/外',
-  '辅耗材',
-  '胶水',
-  '二供领料（器件中心二供）',
-  '暂估待产出'
-]
-const ISSUE_TOTAL_CHILDREN = [
-  '费用类-合计',
-  ...FEE_TOTAL_CHILDREN,
-  '账面值 生产类-待入库',
-  '生产类-发料值',
-  '生产类-发料',
-  'SAP工单-发料',
-  '生产类-暂估损失',
-  '实验类-发料值'
-]
-const STOCK_TOTAL_CHILDREN = [
-  '原材料库存价值',
-  '半成品库存价值',
-  '成品库存价值'
-]
-const VALUE_TOTAL_CHILDREN = [
-  '库存总价值',
-  'WIP价值',
-  'OPO价值'
-]
-const CONSUME_CHILDREN = [
-  '库存 无法消耗',
-  '库存 缓慢消耗',
-  '库存 正常消耗'
-]
 const PARENT_HEADER_LABELS = new Set([
   '价值合计 （库存+OPO+WIP）',
   '库存总价值',
@@ -577,31 +525,12 @@ export default {
       this.mcScope = scope.label
     },
     async loadVersions() {
-      const SNAPSHOT_KEYS = new Set(['opo', 'rdInventory', 'wip', 'rdConsume'])
       try {
         const res = await getPvaStats()
-        const tables = res.data?.data || []
-        const byVersion = {}
-        tables.forEach((table) => {
-          if (!SNAPSHOT_KEYS.has(table.tableKey)) return
-          ;(table.versions || []).forEach((ver) => {
-            const no = String(ver.versionNo || '').trim()
-            if (!no) return
-            const cur = byVersion[no] || { value: no, tables: {} }
-            cur.tables[table.tableKey] = Number(ver.rowCnt || 0)
-            byVersion[no] = cur
-          })
-        })
-        const options = Object.values(byVersion).sort((a, b) => b.value.localeCompare(a.value))
-        this.versionOptions = options.map((item) => ({
-          value: item.value,
-          label: item.value
-        }))
-        const preferred = options.find((item) => (item.tables.opo || 0) > 0 || (item.tables.rdInventory || 0) > 0)
-        if (preferred) {
-          this.versionNo = preferred.value
-        } else if (options[0]) {
-          this.versionNo = options[0].value
+        const picked = collectVersionOptions(res.data?.data || [])
+        this.versionOptions = picked.options
+        if (picked.preferred) {
+          this.versionNo = picked.preferred
         }
       } catch (e) {
         this.versionOptions = this.versionNo ? [{ value: this.versionNo, label: this.versionNo }] : []

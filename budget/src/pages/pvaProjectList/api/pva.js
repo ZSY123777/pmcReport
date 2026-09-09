@@ -14,6 +14,6 @@ export function saveProjectList(projectNo, fields) {
   return request.put('/project-list', { projectNo, ...fields }, { params: withMc() })
 }
 
-export function markAllProjectList() {
-  return request.put('/project-list/mark-all', null, { params: withMc() })
+export function markAllProjectList(rows) {
+  return request.put('/project-list/mark-all', rows && rows.length ? rows : null, { params: withMc() })
 }

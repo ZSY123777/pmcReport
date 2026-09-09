@@ -217,9 +217,6 @@ public final class PvaTableRegistry {
     }
 
     private static boolean matchesBomHeader(String db, String n) {
-        if ("ProjectListName".equals(db)) {
-            return "项目清单".equals(n) || "项目清单名称".equals(n);
-        }
         if ("Model".equals(db)) {
             return "机种".equals(n) || "使用机种".equals(n);
         }
@@ -235,7 +232,8 @@ public final class PvaTableRegistry {
             return "BOM料号".equals(n) || "物料号".equals(n) || "料号".equals(n);
         }
         if ("BomVersion".equals(db)) {
-            return "版本ver".equals(n) || "版本version".equals(n) || "版本".equals(n);
+            return "版本ver".equals(n) || "版本version".equals(n)
+                    || (n.contains("版本") && n.toLowerCase().contains("version"));
         }
         if ("PartType".equals(db)) {
             return "PartType".equalsIgnoreCase(n) || "Part_Type".equalsIgnoreCase(n)
@@ -273,11 +271,8 @@ public final class PvaTableRegistry {
         if ("DemandQty".equals(db)) {
             return "需求用量".equals(n);
         }
-        if ("SixMonthDemand".equals(db)) {
-            return isSixMonthDemandHeader(n);
-        }
-        if ("TotalDemand".equals(db)) {
-            return "总需求".equals(n);
+        if ("SixMonthDemand".equals(db) || "VersionNo".equals(db)) {
+            return false;
         }
         return false;
     }
@@ -464,7 +459,10 @@ public final class PvaTableRegistry {
                 col("备注", "Remark", STRING),
                 col("消耗规则", "ConsumeRule", STRING),
                 col("消耗原因备注", "ConsumeRemark", STRING),
-                col("上期消耗规则", "PrevConsumeRule", STRING)
+                col("上期消耗规则", "PrevConsumeRule", STRING),
+                col("提交人", "LastSubmitUser", STRING),
+                col("提交时间", "LastSubmitTime", DATE),
+                col("是否已完成更新", "UpdatedFlag", STRING)
         );
     }
 
@@ -649,7 +647,9 @@ public final class PvaTableRegistry {
                 col("清单内/外", "ListInOut", STRING),
                 col("项目号", "ProjectNo", STRING),
                 col("产品组4", "ProductGroup4", STRING),
-                col("项目名称合并", "ProjectNameMerged", STRING)
+                col("项目名称合并", "ProjectNameMerged", STRING),
+                col("已更新", "UpdatedFlag", STRING),
+                col("最后更新", "LastUpdateUser", STRING)
         );
     }
 
@@ -662,10 +662,7 @@ public final class PvaTableRegistry {
     }
 
     private static TableSpec bomCatalog() {
-        return TableSpec.ofNamedSheetNoVersion("bomCatalog", "PVA_BomCatalog", "BOM清册", "BOM清册",
-                col("项目清单名称", "ProjectListName", STRING),
-                col("项目组", "ProjectGroup", STRING),
-                col("物料类型", "MaterialType", STRING),
+        return TableSpec.ofNamedSheetNoVersion("bomCatalog", "PVA_BomCatalog", "BOM清册", "物料需求",
                 col("机种", "Model", STRING),
                 col("项目代码", "ProjectCode", STRING),
                 col("制程端/PCBA料号", "ProcessPcbaPn", STRING),
@@ -687,7 +684,7 @@ public final class PvaTableRegistry {
                 col("大替代组", "MainAlternateGroup", STRING),
                 col("需求用量", "DemandQty", DECIMAL),
                 col("6个月总需求", "SixMonthDemand", DECIMAL),
-                col("总需求", "TotalDemand", DECIMAL)
+                col("版本", "VersionNo", STRING)
         );
     }
 

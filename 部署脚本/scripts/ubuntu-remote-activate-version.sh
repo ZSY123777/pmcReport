@@ -59,6 +59,13 @@ if [[ -f "$REL/$JAR_NAME" ]]; then
   log "  OK $JAR_NAME -> $DEPLOY_DIR/jar/${JAR_NAME}.new"
 fi
 
+PVA_JAR_NAME="${PVA_JAR_NAME:-pva-service.jar}"
+if [[ -f "$REL/$PVA_JAR_NAME" ]]; then
+  mkdir -p "$DEPLOY_DIR/jar"
+  cp -f "$REL/$PVA_JAR_NAME" "$DEPLOY_DIR/jar/${PVA_JAR_NAME}.new"
+  log "  OK $PVA_JAR_NAME -> $DEPLOY_DIR/jar/${PVA_JAR_NAME}.new"
+fi
+
 cp -f "$MANIFEST" "$DEPLOY_DIR/deploy.version.json"
 printf '%s\n' "$TARGET_VERSION" >"$DEPLOY_DIR/active-version.txt"
 

@@ -105,7 +105,10 @@ public final class PvaOriginalLayout {
                 c("TOP1机种描述", "Model"),
                 c("大替代组"),
                 c("TOP1需求数量"),
-                c("上期消耗规则", "上期消耗规则", "PrevConsumeRule")
+                c("上期消耗规则", "上期消耗规则", "PrevConsumeRule"),
+                c("提交人", "LastSubmitUser"),
+                c("提交时间", "LastSubmitTime"),
+                c("是否已完成更新", "UpdatedFlag")
         );
     }
 
@@ -354,7 +357,9 @@ public final class PvaOriginalLayout {
                 c("清单内/外", "ListInOut"),
                 c("项目号", "ProjectNo"),
                 c("产品组4", "ProductGroup4"),
-                c("项目名称合并", "ProjectNameMerged")
+                c("项目名称合并", "ProjectNameMerged"),
+                c("已更新", "UpdatedFlag"),
+                c("最后更新", "LastUpdateUser")
         );
     }
 

@@ -17,7 +17,7 @@ export function withMc(params = {}) {
 export async function loadMcScope() {
   const mc = currentMc()
   if (!mc) {
-    return { mc: '', viewAll: false, label: '未登录，看不到项目数据' }
+    return { mc: '', viewAll: false, canEdit: false, label: '未登录，看不到项目数据' }
   }
   try {
     const res = await request.get('/mc-scope', { params: { mc } })
@@ -25,9 +25,10 @@ export async function loadMcScope() {
     return {
       mc: data.mc || mc,
       viewAll: !!data.viewAll,
-      label: data.label || (data.viewAll ? `${mc} · 可看全部` : `${mc} · 仅本人`)
+      canEdit: !!data.canEdit,
+      label: data.label || (data.viewAll ? `${mc} · 可看全部（只读）` : `${mc} · 仅本人可改`)
     }
   } catch (e) {
-    return { mc, viewAll: false, label: `${mc} · 仅本人` }
+    return { mc, viewAll: false, canEdit: true, label: `${mc} · 仅本人可改` }
   }
 }

@@ -4,13 +4,13 @@
       <header class="pl-header">
         <div>
           <h1>项目价值分析 · 项目清单维护</h1>
-          <p>除项目号外，其余字段均可维护。支持按项目逐条保存，亦可一键提交：将当前 MC 下全部项目标记为已更新，并同步最后更新人、UploadTime。一键导出按当前筛选结果输出，未筛选时导出全部。已更新、最后更新为系统维护字段，不包含在 Excel 原表中。</p>
+          <p>除项目号外，其余字段均可维护。支持按项目逐条保存，亦可一键提交：先写入本页未保存的改动，再把当前 MC 下全部项目标为已更新（Y），并同步最后更新人、UploadTime。一键导出按当前筛选结果输出，未筛选时导出全部。</p>
         </div>
         <div class="toolbar">
           <el-tag effect="plain" size="small">{{ mcScope }}</el-tag>
           <el-input v-model="keyword" clearable size="small" placeholder="搜索项目号 / 名称 / MC" class="search" />
           <el-button type="primary" size="small" :loading="loading" @click="load">刷新</el-button>
-          <el-button type="warning" size="small" :loading="markingAll" :disabled="!rows.length" @click="markAll">
+          <el-button type="warning" size="small" :loading="markingAll" :disabled="!canEdit || !rows.length" @click="markAll">
             一键提交
           </el-button>
           <el-button size="small" :disabled="!visibleRows.length" @click="exportVisible">
@@ -20,7 +20,7 @@
       </header>
       <p v-if="error" class="pl-error">{{ error }}</p>
       <p class="pl-meta">
-        {{ visibleRows.length }} / {{ rows.length }} 条 · 点格子编辑
+        {{ visibleRows.length }} / {{ rows.length }} 条 · {{ canEdit ? '点格子编辑' : '只读模式，不可修改' }}
         <span v-if="dupCount" class="pl-dup"> · {{ dupCount }} 个项目号在清单里出现多次</span>
       </p>
       <div v-loading="loading" class="pl-grid-wrap">
@@ -34,7 +34,7 @@
               >
                 {{ col.label }}
               </th>
-              <th class="th-act sticky-right">操作</th>
+              <th class="th-act sticky-right" v-if="canEdit">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -50,6 +50,7 @@
                 @click="col.editable && beginEdit(row, col)"
               >
                 <span v-if="col.field === 'UpdatedFlag'" class="flag">{{ isUpdated(row) ? 'Y' : '' }}</span>
+                <span v-else-if="col.field === 'UploadTime'" class="cell-text">{{ formatTime(row[col.field]) }}</span>
                 <input
                   v-else-if="isEditing(row, col)"
                   ref="editInput"
@@ -62,7 +63,7 @@
                 />
                 <span v-else class="cell-text">{{ row[col.field] == null ? '' : row[col.field] }}</span>
               </td>
-              <td class="td-act sticky-right">
+              <td class="td-act sticky-right" v-if="canEdit">
                 <button
                   type="button"
                   class="save-btn"
@@ -74,7 +75,7 @@
               </td>
             </tr>
             <tr v-if="!visibleRows.length && !loading">
-              <td class="empty" :colspan="displayColumns.length + 1">暂无数据</td>
+              <td class="empty" :colspan="displayColumns.length + (canEdit ? 1 : 0)">暂无数据</td>
             </tr>
           </tbody>
         </table>
@@ -101,13 +102,15 @@ export default {
       columns: [],
       rows: [],
       mcScope: '',
+      canEdit: false,
+      viewAll: false,
       editKey: '',
       _searchTimer: null
     }
   },
   computed: {
     displayColumns() {
-      const order = ['UpdatedFlag', 'LastUpdateUser', 'ProjectNo']
+      const order = ['UpdatedFlag', 'LastUpdateUser', 'UploadTime', 'ProjectNo']
       const rank = (field) => {
         const i = order.indexOf(field)
         return i === -1 ? order.length : i
@@ -144,12 +147,21 @@ export default {
   },
   methods: {
     isStickyCol(field) {
-      return field === 'UpdatedFlag' || field === 'LastUpdateUser' || field === 'ProjectNo'
+      return field === 'UpdatedFlag' || field === 'LastUpdateUser' || field === 'UploadTime' || field === 'ProjectNo'
     },
-    nowText() {
-      const d = new Date()
-      const p = (n) => String(n).padStart(2, '0')
-      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+    formatTime(v) {
+      if (v == null || v === '') return ''
+      const text = String(v).trim()
+      if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text)) return text
+      if (/^\d{4}-\d{2}-\d{2}T/.test(text)) {
+        const d = new Date(text)
+        if (!Number.isNaN(d.getTime())) {
+          const p = (n) => String(n).padStart(2, '0')
+          return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+        }
+      }
+      const s = text.replace('T', ' ')
+      return s.length > 19 ? s.slice(0, 19) : s
     },
     isUpdated(row) {
       return String(row.UpdatedFlag || '').toUpperCase() === 'Y'
@@ -158,6 +170,7 @@ export default {
       return this.editKey === `${row._key}:${col.field}`
     },
     beginEdit(row, col) {
+      if (!this.canEdit || !col.editable) return
       this.editKey = `${row._key}:${col.field}`
       this.$nextTick(() => {
         const el = this.$refs.editInput
@@ -180,6 +193,8 @@ export default {
     async refreshMcScope() {
       const scope = await loadMcScope()
       this.mcScope = scope.label
+      this.canEdit = !!scope.canEdit
+      this.viewAll = !!scope.viewAll
     },
     async load() {
       this.loading = true
@@ -189,6 +204,8 @@ export default {
         const res = await listProjectList()
         const data = res.data?.data || {}
         this.columns = data.columns || []
+        this.canEdit = !!data.canEdit
+        this.viewAll = !!data.viewAll
         const mapped = (data.rows || []).map((row, idx) => {
           const no = String(row.ProjectNo || '').trim()
           return {
@@ -239,10 +256,11 @@ export default {
       })
       row._saving = true
       try {
-        await saveProjectList(projectNo, fields)
-        row.LastUpdateUser = currentMc()
+        const res = await saveProjectList(projectNo, fields)
+        const data = res.data?.data || {}
+        row.LastUpdateUser = data.lastUpdateUser || currentMc()
         row.UpdatedFlag = 'Y'
-        row.UploadTime = nowText()
+        row.UploadTime = data.uploadTime || this.formatTime(new Date())
         row._dirty = false
         ElMessage.success(`已更新 ${projectNo}`)
       } catch (e) {
@@ -250,6 +268,14 @@ export default {
       } finally {
         row._saving = false
       }
+    },
+    buildMarkAllRow(row) {
+      const fields = { projectNo: row.ProjectNo }
+      this.columns.forEach((col) => {
+        if (!col.editable) return
+        fields[col.field] = row[col.field]
+      })
+      return fields
     },
     async markAll() {
       const mc = currentMc()
@@ -259,9 +285,12 @@ export default {
       }
       const mine = this.rows.filter((row) => String(row.Mc || '').trim().toLowerCase() === mc.toLowerCase())
       const count = mine.length || this.rows.length
+      const dirtyCount = mine.filter((row) => row._dirty).length
       try {
         await ElMessageBox.confirm(
-          `把当前 MC「${mc}」下全部项目标为已更新 = Y？共 ${count} 条。未点行内保存的格子改动不会写入。`,
+          `当前 MC「${mc}」共 ${count} 条：` +
+            (dirtyCount ? `先上传 ${dirtyCount} 条未保存改动，` : '') +
+            '再把全部项目写入最后更新人并标为已更新 = Y。',
           '一键提交',
           { type: 'warning', confirmButtonText: '全部提交', cancelButtonText: '取消' }
         )
@@ -270,17 +299,17 @@ export default {
       }
       this.markingAll = true
       try {
-        const res = await markAllProjectList()
-        const n = res.data?.data?.updated ?? 0
-        const who = currentMc()
-        this.rows.forEach((row) => {
-          if (String(row.Mc || '').trim().toLowerCase() === mc.toLowerCase()) {
-            row.UpdatedFlag = 'Y'
-            row.LastUpdateUser = who
-            row.UploadTime = nowText()
-          }
-        })
-        ElMessage.success(`已把 ${n} 条标为已更新`)
+        const payload = mine.filter((row) => row._dirty).map((row) => this.buildMarkAllRow(row))
+        const res = await markAllProjectList(payload.length ? payload : null)
+        const data = res.data?.data || {}
+        const saved = data.saved ?? 0
+        const n = data.updated ?? 0
+        const errs = data.errors || []
+        if (errs.length) {
+          ElMessage.warning(errs.slice(0, 3).join('；') + (errs.length > 3 ? '…' : ''))
+        }
+        ElMessage.success(`已更新 ${saved} 条改动，${n} 条标为已更新`)
+        await this.load()
       } catch (e) {
         ElMessage.error(e.response?.data?.message || e.message || '一键提交失败')
       } finally {
@@ -296,7 +325,9 @@ export default {
       }
       const header = cols.map((col) => col.label)
       const body = list.map((row) => cols.map((col) => {
-        if (col.field === 'UpdatedFlag') return this.isUpdated(row) ? 'Y' : ''
+        if (col.field === 'UpdatedFlag') return this.isUpdated(row) ? 'Y' : '未提交'
+        if (col.field === 'LastUpdateUser') return row.LastUpdateUser == null ? '' : row.LastUpdateUser
+        if (col.field === 'UploadTime') return this.formatTime(row.UploadTime)
         const v = row[col.field]
         return v == null ? '' : v
       }))
@@ -372,16 +403,20 @@ export default {
 }
 .th-UpdatedFlag, .td-UpdatedFlag { width: 64px; min-width: 64px; max-width: 64px; text-align: center; }
 .th-LastUpdateUser, .td-LastUpdateUser { width: 88px; min-width: 88px; max-width: 88px; }
+.th-UploadTime, .td-UploadTime { width: 140px; min-width: 140px; max-width: 140px; }
 .th-ProjectNo, .td-ProjectNo { width: 110px; min-width: 110px; }
 .th-UpdatedFlag, .td-UpdatedFlag.sticky,
 .th-LastUpdateUser, .td-LastUpdateUser.sticky,
+.th-UploadTime, .td-UploadTime.sticky,
 .th-ProjectNo, .td-ProjectNo.sticky { position: sticky; z-index: 2; }
 .th-UpdatedFlag { left: 0; z-index: 5; }
 .td-UpdatedFlag.sticky { left: 0; }
 .th-LastUpdateUser { left: 64px; z-index: 5; }
 .td-LastUpdateUser.sticky { left: 64px; }
-.th-ProjectNo { left: 152px; z-index: 5; }
-.td-ProjectNo.sticky { left: 152px; }
+.th-UploadTime { left: 152px; z-index: 5; }
+.td-UploadTime.sticky { left: 152px; }
+.th-ProjectNo { left: 292px; z-index: 5; }
+.td-ProjectNo.sticky { left: 292px; }
 .th-act, .td-act { width: 64px; min-width: 64px; max-width: 64px; }
 .sticky-right { position: sticky; right: 0; z-index: 2; }
 .pl-grid thead .sticky-right { z-index: 5; background: #f3f7fb; }

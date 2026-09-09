@@ -1,10 +1,12 @@
 import axios from 'axios'
 import { attachAuthRequest } from '@fileVaultAuth'
+import { getUsername } from '@fileVaultAuth/session'
 
 const authAxios = axios.create()
 authAxios.interceptors.request.use(attachAuthRequest)
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
+const PVA_BASE_URL = process.env.VUE_APP_PVA_API_BASE_URL || '/pva-api'
 
 function unwrap(body, fallback = '请求失败') {
   if (!body || body.code === 200 || body.code === 0) return body?.data
@@ -24,12 +26,49 @@ async function call(promise, fallback) {
   }
 }
 
-export function listPortalPages() {
-  return call(authAxios.get(`${POI_BASE_URL}/portal/pages`), '加载页面目录失败')
+async function listPvaPortalPages() {
+  return call(
+    authAxios.get(`${PVA_BASE_URL}/portal/pages`),
+    '加载 PVA 页面目录失败'
+  )
 }
 
-export function fetchMyVisiblePages() {
-  return call(authAxios.get(`${POI_BASE_URL}/portal/me/visible-pages`), '加载可见页面失败')
+async function fetchPvaVisiblePages() {
+  const mc = String(getUsername() || '').trim()
+  if (!mc) return { pageKeys: [] }
+  return call(
+    authAxios.get(`${PVA_BASE_URL}/portal/me/visible-pages`, { params: { mc } }),
+    '加载 PVA 可见页面失败'
+  )
+}
+
+function mergePageKeys(...lists) {
+  const keys = new Set()
+  lists.forEach((list) => {
+    ;(list || []).forEach((key) => {
+      if (key) keys.add(String(key))
+    })
+  })
+  return [...keys]
+}
+
+export async function listPortalPages() {
+  const [poiPages, pvaPages] = await Promise.all([
+    call(authAxios.get(`${POI_BASE_URL}/portal/pages`), '加载页面目录失败'),
+    listPvaPortalPages().catch(() => [])
+  ])
+  return [...(poiPages || []), ...(pvaPages || [])]
+}
+
+export async function fetchMyVisiblePages() {
+  const [poi, pva] = await Promise.all([
+    call(authAxios.get(`${POI_BASE_URL}/portal/me/visible-pages`), '加载可见页面失败'),
+    fetchPvaVisiblePages().catch(() => ({ pageKeys: [] }))
+  ])
+  return {
+    ...poi,
+    pageKeys: mergePageKeys(poi?.pageKeys, pva?.pageKeys)
+  }
 }
 
 export function listPortalRoles() {

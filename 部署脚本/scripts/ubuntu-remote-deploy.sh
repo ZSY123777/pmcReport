@@ -34,7 +34,7 @@ load_config() {
     val="${val#"${val%%[![:space:]]*}"}"
     val="${val%"${val##*[![:space:]]}"}"
     case "$key" in
-      REMOTE_DIR|REMOTE_AGENT_DIR|SPRING_PROFILE|JAVA_OPTS|BACKEND_JAR_NAME|POI_SERVICE_PORT|IPORTAL_PASSWORD|FILEVAULT_PASSWORD|ICORD_USERNAME)
+      REMOTE_DIR|REMOTE_AGENT_DIR|SPRING_PROFILE|JAVA_OPTS|BACKEND_JAR_NAME|POI_SERVICE_PORT|PVA_JAR_NAME|PVA_SERVICE_PORT|PVA_JAVA_OPTS|IPORTAL_PASSWORD|FILEVAULT_PASSWORD|ICORD_USERNAME)
         export "$key=$val"
         ;;
     esac
@@ -63,6 +63,11 @@ JAR_NAME="$(strip_cr "${BACKEND_JAR_NAME:-poi-service.jar}")"
 JAR_PATH="$DEPLOY_DIR/jar/$JAR_NAME"
 SPRING_PROFILE="$(strip_cr "${SPRING_PROFILE:-prod}")"
 JAVA_OPTS="$(strip_cr "${JAVA_OPTS:--Xms8g -Xmx24g -XX:+UseG1GC -XX:MaxGCPauseMillis=200}")"
+PVA_JAR_NAME="$(strip_cr "${PVA_JAR_NAME:-pva-service.jar}")"
+PVA_JAR_PATH="$DEPLOY_DIR/jar/$PVA_JAR_NAME"
+PVA_NEW_JAR_PATH="${PVA_JAR_NEW_PATH:-$DEPLOY_DIR/jar/${PVA_JAR_NAME}.new}"
+PVA_PORT="$(strip_cr "${PVA_SERVICE_PORT:-8082}")"
+PVA_JAVA_OPTS="$(strip_cr "${PVA_JAVA_OPTS:--Xms256m -Xmx2g}")"
 
 log "DEPLOY_DIR=$DEPLOY_DIR"
 log "AGENT_DIR=$AGENT_DIR"
@@ -105,6 +110,69 @@ start_backend() {
     >"$DEPLOY_DIR/logs/poi-service.log" 2>&1 &
   echo $! >"$DEPLOY_DIR/poi-service.pid"
   log "backend pid=$(cat "$DEPLOY_DIR/poi-service.pid")"
+}
+
+stop_pva() {
+  if [[ -f "$DEPLOY_DIR/pva-service.pid" ]]; then
+    old_pid="$(cat "$DEPLOY_DIR/pva-service.pid" 2>/dev/null || true)"
+    [[ -n "$old_pid" ]] && kill "$old_pid" 2>/dev/null || true
+    rm -f "$DEPLOY_DIR/pva-service.pid" 2>/dev/null || true
+  fi
+  pkill -f "$PVA_JAR_NAME" 2>/dev/null || true
+  sleep 1
+}
+
+start_pva() {
+  local jar_file="$1"
+  mkdir -p "$DEPLOY_DIR/logs"
+  # shellcheck disable=SC2086
+  nohup java $PVA_JAVA_OPTS -jar "$jar_file" --spring.profiles.active="$SPRING_PROFILE" \
+    >"$DEPLOY_DIR/logs/pva-service.log" 2>&1 &
+  echo $! >"$DEPLOY_DIR/pva-service.pid"
+  log "PVA pid=$(cat "$DEPLOY_DIR/pva-service.pid")"
+}
+
+wait_pva_health() {
+  local deadline=$(( $(date +%s) + 120 ))
+  local u="http://127.0.0.1:${PVA_PORT}/pva-api/health"
+  while [[ $(date +%s) -lt $deadline ]]; do
+    if curl -sf "$u" >/dev/null 2>&1; then
+      log "PVA health OK: $u"
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+apply_nginx_pva() {
+  local conf="$DEPLOY_DIR/nginx-ubuntu.conf"
+  if [[ ! -f "$conf" ]]; then
+    log "warn: missing $conf, skip nginx update"
+    return 0
+  fi
+  if ! sudo -n true >/dev/null 2>&1; then
+    log "warn: no passwordless sudo; please install $conf to /etc/nginx/sites-enabled/default and nginx -s reload"
+    return 0
+  fi
+  if sudo nginx -t >/dev/null 2>&1; then
+    sudo cp -f "$conf" /etc/nginx/sites-enabled/default
+    if sudo nginx -t; then
+      sudo nginx -s reload
+      log "nginx updated and reloaded (includes /pva-api -> :8082)"
+    else
+      log "ERROR: nginx -t failed, not reloaded"
+      return 1
+    fi
+  else
+    sudo cp -f "$conf" /etc/nginx/sites-enabled/default
+    if sudo nginx -t && sudo nginx -s reload; then
+      log "nginx updated and reloaded (includes /pva-api -> :8082)"
+    else
+      log "ERROR: nginx validation failed after write"
+      return 1
+    fi
+  fi
 }
 
 backend_health_urls=(
@@ -204,6 +272,7 @@ else
 fi
 
 stop_backend
+stop_pva
 
 # only mv when new jar is a .new path; legacy upload may set NEW_JAR_PATH == JAR_PATH
 if [[ "$NEW_JAR_PATH" != "$JAR_PATH" ]]; then
@@ -222,7 +291,25 @@ if ! wait_backend_health; then
     exit 1
   fi
 else
-  log "backend new version healthy OK, committing frontend dist..."
+  log "backend new version healthy OK"
+
+  if [[ -f "$PVA_NEW_JAR_PATH" || -f "$PVA_JAR_PATH" ]]; then
+    if [[ -f "$PVA_NEW_JAR_PATH" && "$PVA_NEW_JAR_PATH" != "$PVA_JAR_PATH" ]]; then
+      mv -f "$PVA_NEW_JAR_PATH" "$PVA_JAR_PATH"
+    fi
+    start_pva "$PVA_JAR_PATH"
+    if ! wait_pva_health; then
+      log "ERROR: pva-service :${PVA_PORT} failed to start, see $DEPLOY_DIR/logs/pva-service.log"
+      tail -n 40 "$DEPLOY_DIR/logs/pva-service.log" 2>/dev/null || true
+      exit 1
+    fi
+  else
+    log "warn: pva-service jar not found, skip :8082"
+  fi
+
+  apply_nginx_pva || true
+
+  log "committing frontend dist..."
 
   # ---------- 3. commit frontend dist (on fail rollback both) ----------
   if [[ -d "$DIST_BAK_PATH" ]]; then rm -rf "$DIST_BAK_PATH"; fi
