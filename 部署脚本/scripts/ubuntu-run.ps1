@@ -1,4 +1,4 @@
-# ubuntu-run: 先打生产前端（及必要时重编 jar）-> SSH 上传 -> remote deploy
+﻿# ubuntu-run: 先打生产前端（及必要时重编 jar）-> SSH 上传 -> remote deploy
 # 不停本地 Win 服务。win-run 只起 npm run dev，不会更新 dist/，所以这里必须 build:prod。
 #
 # 用法:

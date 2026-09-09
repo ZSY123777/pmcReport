@@ -1,4 +1,4 @@
-# 解析 deploy.config（KEY=VALUE，# 开头为注释）
+﻿# 解析 deploy.config（KEY=VALUE，# 开头为注释）
 
 function Get-DeployRootDir {
     return $PSScriptRoot
