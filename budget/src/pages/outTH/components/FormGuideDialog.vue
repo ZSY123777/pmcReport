@@ -110,7 +110,7 @@
                     <span class="outth-flowmap-idx">3</span>
                     <div>
                       <strong>扩展录入</strong>
-                      <em>运单号、PO&样品必填</em>
+                      <em>运单号、版本、PO&样品必填</em>
                     </div>
                   </div>
                   <span class="outth-flowmap-parallel-mark" aria-hidden="true">∥</span>
@@ -270,12 +270,12 @@
               <tr>
                 <td class="col-item">新增物料</td>
                 <td class="col-logic">出苏州、项目、项目号、PO&样品、料号、版本、描述、数量、PMC、备注等</td>
-                <td class="col-mw">出苏州、项目、项目号、PO&样品、料号</td>
+                <td class="col-mw">出苏州、项目、项目号、PO&样品、料号、版本</td>
               </tr>
               <tr>
                 <td class="col-item">扩展录入</td>
                 <td class="col-logic">运单、产品组、箱数、接收人、外发、类型、季度、OA、结案同步 MC、到厂等</td>
-                <td class="col-mw">单号、料号、运单号、PO&样品</td>
+                <td class="col-mw">单号、料号、版本、运单号、PO&样品</td>
               </tr>
               <tr>
                   <td class="col-item">PO&样品规则</td>

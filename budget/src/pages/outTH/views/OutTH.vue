@@ -1069,7 +1069,7 @@
         </div>
         <div class="excel-hint">
           <el-icon><InfoFilled /></el-icon>
-          <span v-if="fillDialogMode === 'extended'">提示：单号/料号只读定位；仓位可输入模糊匹配或下拉（仅启用的 SAP 库存地点）；<b class="fill-waybill-em">运单号、PO&样品必填</b>（PO&样品仅「样品」或数字/字母）；出苏州/到厂日期按行保存；其余空字段本次不改。通过「选择单号」或「Excel 导入（先选单号导出）」载入，不可手工增删行。复制/粘贴/撤销不额外受限。</span>
+          <span v-if="fillDialogMode === 'extended'">提示：单号/料号只读定位；仓位可输入模糊匹配或下拉（仅启用的 SAP 库存地点）；<b class="fill-waybill-em">运单号、版本、PO&样品必填</b>（PO&样品仅「样品」或数字/字母）；出苏州/到厂日期按行保存；其余空字段本次不改。通过「选择单号」或「Excel 导入（先选单号导出）」载入，不可手工增删行。复制/粘贴/撤销不额外受限。</span>
           <span v-else-if="fillDialogMode === 'formEdit'">提示：按新增物料规则编辑明细；待办可增删行；仓位可模糊匹配或下拉选择；报关由料号清单自动关联。Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴。</span>
           <span v-else-if="fillIsSingleRowEdit">提示：编辑无表单物料；有表单号请用「编辑物料」；状态只能在表单上改。</span>
           <span v-else-if="fillIsSingleRowCreate">
@@ -2002,7 +2002,7 @@ const UNIFIED_COLUMNS = [
   { prop: 'projectNo', label: '项目号（可自动获取）', width: 148, required: true, tip: '可手填；仅填料号时自动获取会带出项目号。已有内容不覆盖' },
   { prop: 'poSample', label: 'PO&样品', width: 140, required: true, tip: PO_SAMPLE_TIP },
   { prop: 'model', label: '料号', width: 132, required: true },
-  { prop: 'version', label: '版本', width: 90 },
+  { prop: 'version', label: '版本', width: 90, required: true },
   { prop: 'description', label: '描述（可自动获取）', width: 180, tip: '可手填；有料号时点「自动获取」按料号取描述。已有内容不覆盖' },
   { prop: 'boxCount', label: '箱数', width: 80 },
   { prop: 'quantityPc', label: '数量（PC）', width: 80 },
@@ -2047,7 +2047,7 @@ const EXTENDED_ENTRY_COLUMNS = [
   { prop: 'formNo', label: '单号', width: 140, required: true },
   { prop: 'model', label: '料号', width: 140, required: true },
   { prop: 'warehouseLocation', label: '仓位', width: 128, tip: '可改；输入模糊匹配或下拉选 SAP 库存地点' },
-  { prop: 'version', label: '版本', width: 110 },
+  { prop: 'version', label: '版本', width: 110, required: true },
   { prop: 'poSample', label: 'PO&样品', width: 140, required: true, tip: PO_SAMPLE_TIP },
   { prop: 'productGroup', label: '产品组', width: 124 },
   { prop: 'actualSuzhouDate', label: '出苏州日期', width: 160 },
@@ -2086,7 +2086,7 @@ const FORM_LINE_COLUMNS = (() => {
     if (!c) return null
     return {
       ...c,
-      required: ['warehouseLocation', 'project', 'projectNo', 'poSample', 'model'].includes(c.prop),
+      required: ['warehouseLocation', 'project', 'projectNo', 'poSample', 'model', 'version'].includes(c.prop),
       readonly: c.readonly || p === 'customsInfo'
     }
   }).filter(Boolean)
@@ -2486,8 +2486,8 @@ function cloneFillRowsWithNormalizedDates(rows) {
 
 const OUT_TH_STATUS_OPTIONS = ['待办', '已外发', '结案']
 const OUT_TH_CUSTOMS_OPTIONS = ['有', '无']
-const OUT_TH_REQUIRED_PROPS = new Set(['warehouseLocation', 'actualSuzhouDate', 'project', 'projectNo', 'poSample', 'model'])
-const EXTENDED_REQUIRED_PROPS = new Set(['formNo', 'model', 'poSample', 'waybillNo'])
+const OUT_TH_REQUIRED_PROPS = new Set(['warehouseLocation', 'actualSuzhouDate', 'project', 'projectNo', 'poSample', 'model', 'version'])
+const EXTENDED_REQUIRED_PROPS = new Set(['formNo', 'model', 'version', 'poSample', 'waybillNo'])
 const OUT_TH_URGENCY_OPTIONS = ['高', '中', '一般']
 
 /** 参考 DemandPlan：以笔记本 1280 为基准缩放列宽；表头文字+排序+筛选不可压缩 */
@@ -3645,7 +3645,7 @@ const importDialogMeta = computed(() => {
   if (importDialogType.value === 'extended') {
     return {
       title: '导入 - 扩展录入',
-      hint: '请先点「选择单号导出」（可多选），按导出的明细填写后导入。表头须与导出列一致；行ID勿改；运单号、PO&样品必填（PO&样品仅「样品」或数字/字母）；单号须在本次导出范围内。',
+      hint: '请先点「选择单号导出」（可多选），按导出的明细填写后导入。表头须与导出列一致；行ID勿改；运单号、版本、PO&样品必填（PO&样品仅「样品」或数字/字母）；单号须在本次导出范围内。',
       columns: toImportColumns(EXTENDED_IMPORT_COLUMNS),
       templateFileName: 'OutTH_扩展录入_导入模板.xlsx'
     }
@@ -5931,7 +5931,7 @@ function rememberExtendedImportBase(rows) {
  * - 须先「选择单号导出」
  * - 单号须在导出范围内
  * - 行须能匹配导出明细（行ID 优先）
- * - 运单号、PO&样品必填且格式合法
+ * - 运单号、PO&样品、版本必填且格式合法
  */
 function validateAndNormalizeExtendedImportRows(list) {
   const allowed = extendedImportAllowedFormNos.value
@@ -5960,6 +5960,11 @@ function validateAndNormalizeExtendedImportRows(list) {
     const waybillNo = String(row.waybillNo || '').trim()
     if (!waybillNo) {
       errors.push(`第 ${lineNo} 行请填写必填项「运单号」`)
+      return
+    }
+    const version = String(row.version || '').trim()
+    if (!version) {
+      errors.push(`第 ${lineNo} 行请填写必填项「版本」`)
       return
     }
     const po = String(row.poSample || '').trim()

@@ -2,7 +2,7 @@
 
 export const FORM_HEADER_REQUIRED = ['actualSuzhouDate']
 
-export const FORM_LINE_REQUIRED = ['project', 'projectNo', 'poSample', 'model']
+export const FORM_LINE_REQUIRED = ['project', 'projectNo', 'poSample', 'model', 'version']
 
 /** PO&样品：必填；仅允许「样品」或纯数字/字母 */
 export const PO_SAMPLE_TIP = '必填：填「样品」，或仅数字/字母（如 PO123）'

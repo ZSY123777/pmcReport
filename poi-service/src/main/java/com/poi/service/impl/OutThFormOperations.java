@@ -952,10 +952,11 @@ public class OutThFormOperations {
         target.setPoSample(poSample);
         changedBits.add("PO样=" + poSample);
         String version = meaningful(s(row.get("version")));
-        if (!version.isEmpty()) {
-            target.setVersion(version);
-            changedBits.add("版本=" + version);
+        if (version.isEmpty()) {
+            throw new IllegalArgumentException("请填写必填项：「版本」");
         }
+        target.setVersion(version);
+        changedBits.add("版本=" + version);
         String waybillNo = meaningful(s(row.get("waybillNo")));
         if (!waybillNo.isEmpty()) { target.setWaybillNo(waybillNo); changedBits.add("运单号=" + waybillNo); }
         String qty = meaningful(OutThUnifiedFields.firstNonEmpty(s(row.get("quantityPc")), s(row.get("quantity"))));
