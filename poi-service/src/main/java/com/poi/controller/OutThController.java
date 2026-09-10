@@ -177,6 +177,28 @@ public class OutThController {
         }
     }
 
+    /**
+     * 按料号批量取 Vw_MtrBasicInfo.Rev（同料号可多版本）。
+     * body: { "partNoList": ["260-0001", ...] }
+     */
+    @PostMapping("/material-revs")
+    public Result<?> materialRevs(@RequestBody Map<String, Object> body) {
+        try {
+            List<String> partNos = resolvePartNoList(body);
+            if (partNos.isEmpty()) {
+                throw new IllegalArgumentException("请先填写料号");
+            }
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("byPartNo", mtrPartQueryService.revsByPartNos(partNos));
+            return Result.success(data);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("OutTH 料号版本查询失败", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
     @SuppressWarnings("unchecked")
     private static List<String> resolvePartNoList(Map<String, Object> body) {
         return resolveStringList(body, "partNoList", "partNos");

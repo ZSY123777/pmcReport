@@ -85,6 +85,8 @@ public class OutThServiceImpl implements OutThService {
     private OutThFormOperations outThFormOperations;
     @Autowired
     private OutThFormLineMapper outThFormLineMapper;
+    @Autowired
+    private com.poi.mtrpart.MtrPartQueryService mtrPartQueryService;
 
     @Override
     public Map<String, Object> listByMonthRange(String startMonth, String endMonth, String tabName, String scope, String username) {
@@ -1911,6 +1913,9 @@ public class OutThServiceImpl implements OutThService {
     private void populateDetailFromRow(OutThDetail e, Map<String, Object> row, String fallbackMonth) {
         OutThUnifiedFields.validateRequired(row);
         validateWarehouseLocationOnRow(row);
+        mtrPartQueryService.assertVersionInRevs(
+                OutThUnifiedFields.s(row.get("model")),
+                OutThUnifiedFields.s(row.get("version")));
         OutThUnifiedFields.applyToDetail(e, row);
         e.setActualSuzhouDate(requireDateYmdOrEmpty(e.getActualSuzhouDate(), "出苏州日期"));
         e.setOutSendTime(e.getActualSuzhouDate());

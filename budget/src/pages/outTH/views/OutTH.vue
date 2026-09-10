@@ -375,17 +375,19 @@
                 v-if="modelKeyword.trim()"
                 class="slicer-clear-icon"
                 title="清除"
-                @click.stop="modelKeyword = ''">✕</span>
+                @click.stop="clearModelKeywordFilter">✕</span>
             </div>
             <el-input
-              v-model="modelKeyword"
+              v-model="modelKeywordInput"
               clearable
               size="small"
               class="formno-filter-input"
               type="textarea"
               :autosize="{ minRows: 1, maxRows: 4 }"
-              placeholder="模糊匹配；多料号可粘贴，每行一个或逗号分隔"
-              @clear="modelKeyword = ''" />
+              placeholder="多料号：每行一个或逗号分隔；Enter 或点查询"
+              @keydown.enter.exact.prevent="applyModelKeywordFilter()"
+              @clear="clearModelKeywordFilter" />
+            <el-button size="small" type="primary" plain class="model-filter-query-btn" @click="applyModelKeywordFilter()">查询</el-button>
           </div>
           <div
             v-for="field in currentSlicerFields"
@@ -870,7 +872,7 @@
           size="small"
           :loading="fillAutofillLoading"
           :disabled="fillDialogSaving || fillAutofillLoading"
-          title="按料号取描述/项目；若已填项目号则按项目号取项目名；仅空字段填写"
+          title="按料号取描述/项目；若已填项目号则按项目号取项目名；会覆盖已有内容；Enter 也可触发"
           @click="autofillFillRowsByModel">
           自动获取
         </el-button>
@@ -949,7 +951,7 @@
                     'is-readonly-key': isFillReadonlyKeyProp(col.prop),
                     'is-waybill-key': fillDialogMode === 'extended' && col.prop === 'waybillNo',
                     'is-waybill-empty': fillDialogMode === 'extended' && col.prop === 'waybillNo' && !String(row.waybillNo || '').trim(),
-                    'is-model-flash': col.prop === 'model' && fillModelFlashRows.has(getFillActualRowIndex(rowIndex))
+                    'is-model-flash': fillFlashProp === col.prop && fillFlashRows.has(getFillActualRowIndex(rowIndex))
                   }"
                   :title="isFillDateColumn(col.prop) ? undefined : String(row[col.prop] || '')"
                   @mousedown.left="onFillCellMouseDown($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
@@ -981,7 +983,11 @@
                       </template>
                     </el-dropdown>
                   </div>
-                  <div v-else-if="isFillWarehouseColumn(col.prop)" class="warehouse-cell" @click.stop @keydown.stop>
+                  <div
+                    v-else-if="isFillWarehouseColumn(col.prop)"
+                    class="warehouse-cell"
+                    @click.stop
+                    @paste.prevent="handleFillPaste">
                     <el-select
                       class="warehouse-select"
                       :model-value="String(row.warehouseLocation || '').trim() || undefined"
@@ -1058,8 +1064,6 @@
                     @keydown.esc="stopFillEdit"
                     @keydown.arrow-up.prevent="moveToFillCell(getFillActualRowIndex(rowIndex) - 1, colIndex)"
                     @keydown.arrow-down.prevent="moveToFillCell(getFillActualRowIndex(rowIndex) + 1, colIndex)"
-                    @keydown.arrow-left.prevent="moveToFillCell(getFillActualRowIndex(rowIndex), colIndex - 1)"
-                    @keydown.arrow-right.prevent="moveToFillCell(getFillActualRowIndex(rowIndex), colIndex + 1)"
                     @dblclick.prevent="onFillInputDblClick"
                     @paste="handleFillPaste" />
                 </td>
@@ -1073,7 +1077,7 @@
           <span v-else-if="fillDialogMode === 'formEdit'">提示：按新增物料规则编辑明细；待办可增删行；仓位可模糊匹配或下拉选择；报关由料号清单自动关联。Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴。</span>
           <span v-else-if="fillIsSingleRowEdit">提示：编辑无表单物料；有表单号请用「编辑物料」；状态只能在表单上改。</span>
           <span v-else-if="fillIsSingleRowCreate">
-            提示：支持 Excel 多行粘贴；Shift+拖选；带 * 为必填；报关由料号清单自动关联；表头可拖拽调列宽；Ctrl+Z 撤销；可点「自动获取」：料号+项目号→描述+项目；仅料号→项目/项目号/描述（仅空字段填写）。多行保存后合并为同一张新表单。
+            提示：支持 Excel 多行粘贴；Shift+拖选；带 * 为必填；报关由料号清单自动关联；表头可拖拽调列宽；Ctrl+Z 撤销；可点「自动获取」或按 Enter：料号+项目号→描述+项目；仅料号→项目/项目号/描述（覆盖已有内容）。版本须在物料库同料号 Rev 中。多行保存后合并为同一张新表单。
           </span>
           <span v-else>提示：带 * 为必填；Shift+拖选多格；Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴；报关资料不可手改。</span>
         </div>
@@ -1399,14 +1403,17 @@
           <el-button type="primary" :loading="blockedModelSaving" @click="addBlockedModelsBatch">批量新增</el-button>
         </div>
       </div>
-      <div class="config-list-toolbar">
+      <div class="config-list-toolbar config-list-toolbar--search">
         <el-input
           v-model="blockedModelKeywordInput"
           clearable
-          size="small"
-          placeholder="模糊查询料号 / 备注"
-          class="config-list-search"
-          @clear="flushBlockedModelKeyword" />
+          type="textarea"
+          :autosize="{ minRows: 3, maxRows: 8 }"
+          placeholder="多料号精确查询：每行一个，或逗号/分号/Tab 分隔；回车或点「查询」"
+          class="config-list-search config-list-search--large"
+          @keydown.enter.exact.prevent="flushBlockedModelKeyword()"
+          @clear="flushBlockedModelKeyword('')" />
+        <el-button type="primary" size="small" @click="flushBlockedModelKeyword()">查询</el-button>
         <el-button
           v-if="canEditConfigLists"
           type="danger"
@@ -1504,14 +1511,17 @@
           <el-button type="primary" :loading="customsModelSaving" @click="addCustomsModelsBatch">批量新增</el-button>
         </div>
       </div>
-      <div class="config-list-toolbar">
+      <div class="config-list-toolbar config-list-toolbar--search">
         <el-input
           v-model="customsModelKeywordInput"
           clearable
-          size="small"
-          placeholder="模糊查询料号 / 品名"
-          class="config-list-search"
-          @clear="flushCustomsModelKeyword" />
+          type="textarea"
+          :autosize="{ minRows: 3, maxRows: 8 }"
+          placeholder="多料号精确查询：每行一个，或逗号/分号/Tab 分隔；回车或点「查询」"
+          class="config-list-search config-list-search--large"
+          @keydown.enter.exact.prevent="flushCustomsModelKeyword()"
+          @clear="flushCustomsModelKeyword('')" />
+        <el-button type="primary" size="small" @click="flushCustomsModelKeyword()">查询</el-button>
         <el-button
           v-if="canEditConfigLists"
           type="danger"
@@ -1592,14 +1602,17 @@
       class="out-th-warehouse-dialog"
       @open="loadWarehouseLocations">
       <p class="page-admin-hint">维护研发调拨仓名称与 SAP 库存地点；工厂 + SAP 库存地点不可重复。列表按 SAP 库存地点排序。请下载模板后 Excel 导入。</p>
-      <div class="warehouse-dialog-toolbar">
+      <div class="warehouse-dialog-toolbar config-list-toolbar--search">
         <el-input
           v-model="warehouseLocationKeywordInput"
           clearable
-          size="small"
-          placeholder="模糊查询工厂 / 仓库名称 / SAP 库存地点"
-          class="config-list-search"
-          @clear="flushWarehouseLocationKeyword" />
+          type="textarea"
+          :autosize="{ minRows: 3, maxRows: 8 }"
+          placeholder="多值精确查询：工厂 / 仓库名称 / SAP 库存地点；每行一个或逗号分隔；回车或点「查询」"
+          class="config-list-search config-list-search--large"
+          @keydown.enter.exact.prevent="flushWarehouseLocationKeyword()"
+          @clear="flushWarehouseLocationKeyword('')" />
+        <el-button type="primary" size="small" @click="flushWarehouseLocationKeyword()">查询</el-button>
         <el-button
           v-if="canEditConfigLists"
           size="small"
@@ -1984,7 +1997,8 @@ import {
   updateOutThTodo,
   updateOutThWarehouseLocation,
   uploadOutThFile,
-  autofillOutThMaterialByPartNos
+  autofillOutThMaterialByPartNos,
+  fetchOutThMaterialRevs
 } from '../api/poi'
 
 const FORM_TABLE_COLUMNS = FORM_TABLE_COLUMN_DEFS
@@ -1998,12 +2012,12 @@ const UNIFIED_COLUMNS = [
   { prop: 'arriveThailandDate', label: '到泰国厂区日期', width: 140, tip: '可键入、日历选择或粘贴；格式 YYYY/MM/DD' },
   { prop: 'waybillNo', label: '运单号', width: 140, tip: '扩展录入重点字段；改为已外发前必填' },
   { prop: 'customsInfo', label: '报关资料', width: 100, tip: '行级：有 / 无（由「报关资料」料号清单自动关联）', readonly: true },
-  { prop: 'project', label: '项目（可自动获取）', width: 148, required: true, tip: '可手填；也可点「自动获取」。有项目号时按项目号取项目名；仅料号时按料号取。已有内容不覆盖' },
-  { prop: 'projectNo', label: '项目号（可自动获取）', width: 148, required: true, tip: '可手填；仅填料号时自动获取会带出项目号。已有内容不覆盖' },
+  { prop: 'project', label: '项目（可自动获取）', width: 148, required: true, tip: '可手填；也可点「自动获取」。有项目号时按项目号取项目名；仅料号时按料号取。自动获取会覆盖已有内容' },
+  { prop: 'projectNo', label: '项目号（可自动获取）', width: 148, required: true, tip: '可手填；仅填料号时自动获取会带出项目号。自动获取会覆盖已有内容' },
   { prop: 'poSample', label: 'PO&样品', width: 140, required: true, tip: PO_SAMPLE_TIP },
   { prop: 'model', label: '料号', width: 132, required: true },
-  { prop: 'version', label: '版本', width: 90, required: true },
-  { prop: 'description', label: '描述（可自动获取）', width: 180, tip: '可手填；有料号时点「自动获取」按料号取描述。已有内容不覆盖' },
+  { prop: 'version', label: '版本', width: 90, required: true, tip: '必填；须与物料库 Vw_MtrBasicInfo 同料号的 Rev 一致' },
+  { prop: 'description', label: '描述（可自动获取）', width: 180, tip: '可手填；有料号时点「自动获取」按料号取描述。自动获取会覆盖已有内容' },
   { prop: 'boxCount', label: '箱数', width: 80 },
   { prop: 'quantityPc', label: '数量（PC）', width: 80 },
   { prop: 'receiver', label: '接收人', width: 100 },
@@ -2039,8 +2053,8 @@ const FILL_CREATE_HIDE_PROPS = new Set([
 ])
 /** 新增物料填写列（顺序唯一来源） */
 const MATERIAL_FILL_COLUMNS = UNIFIED_COLUMNS.filter(col => !FILL_CREATE_HIDE_PROPS.has(col.prop))
-/** 新增物料 Excel 模板：不含紧急程度（弹窗里默认「一般」，可改） */
-const MATERIAL_IMPORT_COLUMNS = MATERIAL_FILL_COLUMNS.filter(col => col.prop !== 'urgencyLevel')
+/** 新增物料 Excel 模板：含紧急程度（下拉限制：高/中/一般） */
+const MATERIAL_IMPORT_COLUMNS = MATERIAL_FILL_COLUMNS
 
 /** 扩展录入填写列（顺序唯一来源；Excel 模板同源） */
 const EXTENDED_ENTRY_COLUMNS = [
@@ -2131,7 +2145,8 @@ function toImportColumns(cols) {
     label: col.required ? `${col.label}*` : col.label,
     sample: IMPORT_COL_SAMPLES[col.prop] ?? '',
     minWidth: Math.max(80, Number(col.width) || 100),
-    date: OUT_TH_DATE_PROPS.has(col.prop)
+    date: OUT_TH_DATE_PROPS.has(col.prop),
+    listOptions: col.prop === 'urgencyLevel' ? [...OUT_TH_URGENCY_OPTIONS] : undefined
   }))
 }
 
@@ -2469,6 +2484,9 @@ function finishFillCellAndMoveNext(row, prop, rowIndex, colIndex) {
     stopFillEdit()
   }
   moveToFillNextCell(rowIndex, colIndex, true)
+  if (fillShowMaterialAutofill.value) {
+    nextTick(() => { autofillFillRowsByModel() })
+  }
 }
 
 function cloneFillRowsWithNormalizedDates(rows) {
@@ -3042,12 +3060,12 @@ const blockedModelKeyword = ref('')
 const blockedModelSelectedRows = ref([])
 const blockedModelPage = reactive({ pageNum: 1, pageSize: 50 })
 const blockedModelFilteredRows = computed(() => {
-  const kw = String(blockedModelKeyword.value || '').trim().toLowerCase()
-  if (!kw) return blockedModelRows.value
+  const tokens = parseModelKeywordTokens(blockedModelKeyword.value)
+  if (!tokens.length) return blockedModelRows.value
+  const set = new Set(tokens.map(t => t.toLowerCase()))
   return blockedModelRows.value.filter(row => {
-    const model = String(row?.model || '').toLowerCase()
-    const remark = String(row?.remark || '').toLowerCase()
-    return model.includes(kw) || remark.includes(kw)
+    const model = String(row?.model || '').trim().toLowerCase()
+    return model && set.has(model)
   })
 })
 const blockedModelPagedRows = computed(() => {
@@ -3068,12 +3086,12 @@ const customsModelKeyword = ref('')
 const customsModelSelectedRows = ref([])
 const customsModelPage = reactive({ pageNum: 1, pageSize: 50 })
 const customsModelFilteredRows = computed(() => {
-  const kw = String(customsModelKeyword.value || '').trim().toLowerCase()
-  if (!kw) return customsModelRows.value
+  const tokens = parseModelKeywordTokens(customsModelKeyword.value)
+  if (!tokens.length) return customsModelRows.value
+  const set = new Set(tokens.map(t => t.toLowerCase()))
   return customsModelRows.value.filter(row => {
-    const model = String(row?.model || '').toLowerCase()
-    const productName = String(row?.productName || '').toLowerCase()
-    return model.includes(kw) || productName.includes(kw)
+    const model = String(row?.model || '').trim().toLowerCase()
+    return model && set.has(model)
   })
 })
 const customsModelPagedRows = computed(() => {
@@ -3085,7 +3103,6 @@ const customsModelKeySet = ref(new Set())
 
 const WAREHOUSE_STATUS_OPTIONS = ['仓库启用', '仓库停用']
 const CONFIG_LIST_PAGE_SIZES = [20, 50, 100, 200]
-const CONFIG_LIST_SEARCH_DEBOUNCE_MS = 280
 const warehouseLocationVisible = ref(false)
 const warehouseLocationLoading = ref(false)
 const warehouseLocationSaving = ref(false)
@@ -3116,17 +3133,17 @@ const warehouseLocationSortedRows = computed(() => {
   return rows
 })
 const warehouseLocationFilteredRows = computed(() => {
-  const kw = String(warehouseLocationKeyword.value || '').trim().toLowerCase()
+  const tokens = parseModelKeywordTokens(warehouseLocationKeyword.value)
   const rows = warehouseLocationSortedRows.value
-  if (!kw) return rows
+  if (!tokens.length) return rows
+  const set = new Set(tokens.map(t => t.toLowerCase()))
   return rows.filter(row => {
-    const hay = [
+    const keys = [
       row.factoryCode,
       row.warehouseName,
-      row.sapLocation,
-      row.warehouseStatus
-    ].map(v => String(v ?? '').toLowerCase()).join(' ')
-    return hay.includes(kw)
+      row.sapLocation
+    ].map(v => String(v ?? '').trim().toLowerCase()).filter(Boolean)
+    return keys.some(k => set.has(k))
   })
 })
 const warehouseLocationPagedRows = computed(() => {
@@ -3142,23 +3159,10 @@ function clampConfigListPage(page, total) {
 }
 
 function createConfigListKeywordBinder(inputRef, keywordRef, pageState) {
-  let timer = null
   const flush = (val = inputRef.value) => {
-    if (timer) {
-      clearTimeout(timer)
-      timer = null
-    }
     keywordRef.value = String(val ?? '')
     pageState.pageNum = 1
   }
-  watch(inputRef, (val) => {
-    if (timer) clearTimeout(timer)
-    timer = setTimeout(() => {
-      timer = null
-      keywordRef.value = String(val ?? '')
-      pageState.pageNum = 1
-    }, CONFIG_LIST_SEARCH_DEBOUNCE_MS)
-  })
   return flush
 }
 
@@ -3351,6 +3355,8 @@ const fillSelectedCell = ref({ rowIndex: 0, colIndex: 0 })
 /** 框选锚点；与 fillSelectedCell 组成矩形选区 */
 const fillSelectionAnchor = ref({ rowIndex: 0, colIndex: 0 })
 const fillSelectingDrag = ref(false)
+/** Ctrl+V 按下时冻结的选区，避免聚焦切换把多行选中冲成单格 */
+let fillPasteSelectionSnapshot = null
 const fillCellInput = ref(null)
 /** 日历面板打开时禁止因 input blur 卸载编辑态 */
 const fillDatePickerOpen = ref(false)
@@ -3358,8 +3364,9 @@ const fillTableWrapper = ref(null)
 const FILL_HISTORY_MAX = 30
 const fillUndoStack = ref([])
 /** 自动获取时缺料号：闪烁提示的行号集合 */
-const fillModelFlashRows = ref(new Set())
-let fillModelFlashTimer = null
+const fillFlashRows = ref(new Set())
+const fillFlashProp = ref('')
+let fillFlashTimer = null
 const fillModelGuideVisible = ref(false)
 const fillModelGuideStyle = ref({})
 const fillModelGuideBelow = ref(false)
@@ -3375,7 +3382,19 @@ const todoTableRef = ref(null)
 const slicerSelections = reactive({})
 const slicerOptions = reactive({})
 const formNoKeyword = ref('')
+const modelKeywordInput = ref('')
 const modelKeyword = ref('')
+
+function applyModelKeywordFilter() {
+  modelKeyword.value = String(modelKeywordInput.value || '')
+  detailPage.pageNum = 1
+}
+
+function clearModelKeywordFilter() {
+  modelKeywordInput.value = ''
+  modelKeyword.value = ''
+  detailPage.pageNum = 1
+}
 const warehouseFilterKeyword = ref('')
 const warehouseLocationOptions = ref([])
 
@@ -3652,7 +3671,7 @@ const importDialogMeta = computed(() => {
   }
   return {
     title: '导入 - 新增物料',
-    hint: '表头与「新增物料」填写列一致（含顺序）；仓位必填（SAP 或仓库名称）；不含紧急程度（导入后默认「一般」，可在弹窗改）、产品组/箱数/接收人/外发/类型/季度、运单号/OA/MC（改扩展录入填）。日期规范为 YYYY/MM/DD。',
+    hint: '表头与「新增物料」填写列一致（含顺序）；含紧急程度（仅高/中/一般）；仓位必填（SAP 或仓库名称）；不含产品组/箱数/接收人/外发/类型/季度、运单号/OA/MC（改扩展录入填）。日期规范为 YYYY/MM/DD。',
     columns: toImportColumns(MATERIAL_IMPORT_COLUMNS),
     templateFileName: 'OutTH_新增物料_导入模板.xlsx'
   }
@@ -4883,6 +4902,15 @@ async function onFormEditorSave(payload) {
   const [startMonth] = monthRange.value || []
   formEditorSaving.value = true
   try {
+    const lines = Array.isArray(payload?.lines) ? payload.lines : []
+    const { errors: versionErrors } = await validateFillModelVersions(lines)
+    if (versionErrors.length) {
+      ElMessage.error(versionErrors[0])
+      if (versionErrors.length > 1) {
+        ElMessage.error(`另有 ${versionErrors.length - 1} 处版本与物料库 Rev 不匹配`)
+      }
+      return
+    }
     if (formEditorMode.value === 'edit' && payload.id) {
       await updateOutThForm(payload.id, payload, startMonth)
       ElMessage.success('单据已保存')
@@ -5386,11 +5414,12 @@ function resetFillHistory() {
 }
 
 function clearFillModelFlash() {
-  if (fillModelFlashTimer != null) {
-    clearTimeout(fillModelFlashTimer)
-    fillModelFlashTimer = null
+  if (fillFlashTimer != null) {
+    clearTimeout(fillFlashTimer)
+    fillFlashTimer = null
   }
-  fillModelFlashRows.value = new Set()
+  fillFlashRows.value = new Set()
+  fillFlashProp.value = ''
   fillModelGuideVisible.value = false
   fillModelGuideStyle.value = {}
   fillModelGuideBelow.value = false
@@ -5422,31 +5451,45 @@ function positionFillModelGuide(td) {
   fillModelGuideVisible.value = true
 }
 
+/** 指定列闪红并聚焦首个错误格；showGuide 仅料号缺省提示气泡 */
+function flashFillCells(prop, rowIndexes, { showGuide = false, startEdit = true } = {}) {
+  const indexes = Array.isArray(rowIndexes) ? rowIndexes.filter(i => i >= 0) : []
+  const set = new Set(indexes.length ? indexes : [])
+  if (!set.size || !prop) return
+  clearFillModelFlash()
+  fillFlashProp.value = prop
+  fillFlashRows.value = set
+  const colIndex = fillColumns.value.findIndex(c => c.prop === prop)
+  const first = [...set].sort((a, b) => a - b)[0]
+  if (first != null && colIndex >= 0) {
+    const targetPage = Math.floor(first / fillPageSize.value) + 1
+    if (targetPage !== fillPageNum.value) fillPageNum.value = targetPage
+    setFillSelection(first, colIndex)
+    nextTick(() => {
+      const td = fillTableWrapper.value?.querySelector?.(
+        `td[data-fill-row="${first}"][data-fill-prop="${prop}"]`
+      )
+      td?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      requestAnimationFrame(() => {
+        if (showGuide) positionFillModelGuide(td)
+        if (startEdit) startFillEdit(first, colIndex, prop, false, { selectAll: true })
+      })
+    })
+  }
+  if (fillFlashTimer != null) clearTimeout(fillFlashTimer)
+  fillFlashTimer = setTimeout(() => {
+    clearFillModelFlash()
+  }, 3200)
+}
+
 /** 料号格闪烁提示，并定位到首个缺料号单元格 */
 function flashFillModelCells(rowIndexes) {
   const indexes = Array.isArray(rowIndexes) ? rowIndexes.filter(i => i >= 0) : []
-  const set = new Set(indexes.length ? indexes : (fillRows.value.length ? [0] : []))
-  if (!set.size) return
-  fillModelFlashRows.value = set
-  const modelCol = fillColumns.value.findIndex(c => c.prop === 'model')
-  const first = [...set].sort((a, b) => a - b)[0]
-  if (first != null && modelCol >= 0) {
-    const targetPage = Math.floor(first / fillPageSize.value) + 1
-    if (targetPage !== fillPageNum.value) fillPageNum.value = targetPage
-    setFillSelection(first, modelCol)
-    nextTick(() => {
-      const td = fillTableWrapper.value?.querySelector?.(
-        `td[data-fill-row="${first}"][data-fill-prop="model"]`
-      )
-      td?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-      // 再等一帧，确保滚动后坐标准确
-      requestAnimationFrame(() => positionFillModelGuide(td))
-    })
-  }
-  if (fillModelFlashTimer != null) clearTimeout(fillModelFlashTimer)
-  fillModelFlashTimer = setTimeout(() => {
-    clearFillModelFlash()
-  }, 3200)
+  flashFillCells('model', indexes.length ? indexes : (fillRows.value.length ? [0] : []), { showGuide: true })
+}
+
+function flashFillVersionCells(rowIndexes) {
+  flashFillCells('version', rowIndexes, { showGuide: false, startEdit: true })
 }
 
 function snapshotFillRows() {
@@ -5487,7 +5530,28 @@ function undoFillChange() {
 
 function onFillDialogWindowKeyDown(event) {
   if (!fillDialogVisible.value || fillDialogSaving.value) return
-  handleFillShortcut(event)
+  if (handleFillShortcut(event)) return
+  // 粘贴后焦点可能不在表格上：全局 Enter 仍触发自动获取
+  if (
+    event.key === 'Enter'
+    && !event.shiftKey
+    && !event.ctrlKey
+    && !event.metaKey
+    && !event.altKey
+    && fillShowMaterialAutofill.value
+    && !fillAutofillLoading.value
+  ) {
+    const tag = String(event.target?.tagName || '').toUpperCase()
+    const inOtherTextarea = tag === 'TEXTAREA' && !event.target?.closest?.('.excel-table-wrapper')
+    if (inOtherTextarea) return
+    // 单元格 input 内的 Enter 由 finishFillCellAndMoveNext 处理，避免重复触发
+    if (event.target?.closest?.('input.cell-input')) return
+    if (event.target?.closest?.('.cell-date-edit')) return
+    if (event.target?.closest?.('.el-select')) return
+    event.preventDefault()
+    event.stopPropagation()
+    autofillFillRowsByModel()
+  }
 }
 
 watch(fillDialogVisible, (open) => {
@@ -6233,6 +6297,12 @@ async function onImportDialogConfirm(rows) {
       const importErrors = []
       normalized.forEach((row, idx) => {
         if (isFillRowEmpty(row)) return
+        const urgency = String(row.urgencyLevel || '').trim()
+        if (urgency && !OUT_TH_URGENCY_OPTIONS.includes(urgency)) {
+          importErrors.push(`第 ${idx + 1} 行「紧急程度」仅允许：高、中、一般（当前：${urgency}）`)
+          return
+        }
+        if (!urgency) row.urgencyLevel = '一般'
         const whErr = validateWarehouseOnFillRow(row, idx)
         if (whErr) importErrors.push(whErr)
       })
@@ -8290,6 +8360,43 @@ function validateFillRequiredFields(rows) {
   return errors
 }
 
+/** 保存前：料号+版本须命中 Vw_MtrBasicInfo.Rev（新增/编辑共用）
+ * @returns {{ errors: string[], rowIndexes: number[] }}
+ */
+async function validateFillModelVersions(rows) {
+  const targets = []
+  ;(Array.isArray(rows) ? rows : []).forEach((row, idx) => {
+    const model = String(row?.model || '').trim()
+    const version = String(row?.version || '').trim()
+    if (!model || !version) return
+    targets.push({ idx, model, version })
+  })
+  if (!targets.length) return { errors: [], rowIndexes: [] }
+
+  const partNos = [...new Set(targets.map(t => t.model))]
+  const res = await fetchOutThMaterialRevs(partNos)
+  const byPartNo = res?.data?.byPartNo || res?.byPartNo || {}
+  const errors = []
+  const rowIndexes = []
+  for (const t of targets) {
+    const revsRaw = byPartNo[t.model]
+      || byPartNo[Object.keys(byPartNo).find(k => String(k).trim().toLowerCase() === t.model.toLowerCase())]
+      || []
+    const revs = Array.isArray(revsRaw) ? revsRaw : []
+    if (!revs.length) {
+      errors.push(`第 ${t.idx + 1} 行料号「${t.model}」在物料库中未找到版本(Rev)，无法校验「${t.version}」`)
+      rowIndexes.push(t.idx)
+      continue
+    }
+    const ok = revs.some(r => String(r || '').trim().toLowerCase() === t.version.toLowerCase())
+    if (!ok) {
+      errors.push(`第 ${t.idx + 1} 行料号「${t.model}」的版本「${t.version}」不在物料库 Rev 中（允许：${revs.join('、')}）`)
+      rowIndexes.push(t.idx)
+    }
+  }
+  return { errors, rowIndexes }
+}
+
 function addFillRow() {
   if (fillDialogMode.value === 'extended') {
     ElMessage.warning('扩展录入不可手工增行，请通过「选择单号」或 Excel 导入载入')
@@ -8303,7 +8410,7 @@ function addFillRow() {
  * 1) 料号+项目号：描述←料号，项目←项目号
  * 2) 仅料号：项目 / 项目号 / 描述 全取
  * 3) 都没有：提示
- * 仅空字段填写，已有内容不覆盖
+ * 有返回值则覆盖已有内容
  */
 async function autofillFillRowsByModel() {
   if (fillAutofillLoading.value || fillDialogSaving.value) return
@@ -8350,15 +8457,27 @@ async function autofillFillRowsByModel() {
     const byProjectNo = res?.data?.byProjectNo || res?.byProjectNo || {}
     saveFillHistory()
     let filled = 0
-    let skippedKept = 0
     let missed = 0
 
-    const fillIfEmpty = (row, prop, value) => {
+    const fillOverwrite = (row, prop, value) => {
       const next = String(value || '').trim()
       if (!next) return 'none'
-      if (String(row[prop] || '').trim()) return 'kept'
+      const prev = String(row[prop] || '').trim()
       row[prop] = next
-      return 'filled'
+      return prev === next ? 'same' : 'filled'
+    }
+
+    const resolvePartHit = (partNo) => {
+      if (!partNo) return null
+      if (byPartNo[partNo]) return byPartNo[partNo]
+      const key = Object.keys(byPartNo).find(k => String(k).trim().toLowerCase() === partNo.toLowerCase())
+      return key ? byPartNo[key] : null
+    }
+    const resolveProjHit = (projectNo) => {
+      if (!projectNo) return null
+      if (byProjectNo[projectNo]) return byProjectNo[projectNo]
+      const key = Object.keys(byProjectNo).find(k => String(k).trim().toLowerCase() === projectNo.toLowerCase())
+      return key ? byProjectNo[key] : null
     }
 
     rows.forEach(row => {
@@ -8368,54 +8487,46 @@ async function autofillFillRowsByModel() {
       if (!partNo && !projectNo) return
 
       let changed = false
-      let kept = false
       let anyHit = false
 
       if (partNo && projectNo) {
         // 料号+项目号：描述←料号，项目←项目号（不改项目号、不按料号覆写项目）
-        const partHit = byPartNo[partNo]
-        const projHit = byProjectNo[projectNo]
+        const partHit = resolvePartHit(partNo)
+        const projHit = resolveProjHit(projectNo)
         if (partHit?.found) anyHit = true
         if (projHit?.found) anyHit = true
-        const rDesc = fillIfEmpty(row, 'description', partHit?.description)
-        const rProj = fillIfEmpty(row, 'project', projHit?.project)
+        const rDesc = fillOverwrite(row, 'description', partHit?.description)
+        const rProj = fillOverwrite(row, 'project', projHit?.project)
         if (rDesc === 'filled' || rProj === 'filled') changed = true
-        if (rDesc === 'kept' || rProj === 'kept') kept = true
       } else if (partNo) {
         // 仅料号：取三个
-        const hit = byPartNo[partNo]
+        const hit = resolvePartHit(partNo)
         if (hit?.found) anyHit = true
-        const r1 = fillIfEmpty(row, 'project', hit?.project)
-        const r2 = fillIfEmpty(row, 'projectNo', hit?.projectNo)
-        const r3 = fillIfEmpty(row, 'description', hit?.description)
+        const r1 = fillOverwrite(row, 'project', hit?.project)
+        const r2 = fillOverwrite(row, 'projectNo', hit?.projectNo)
+        const r3 = fillOverwrite(row, 'description', hit?.description)
         if (r1 === 'filled' || r2 === 'filled' || r3 === 'filled') changed = true
-        if (r1 === 'kept' || r2 === 'kept' || r3 === 'kept') kept = true
       } else {
         // 仅项目号：取项目名
-        const projHit = byProjectNo[projectNo]
+        const projHit = resolveProjHit(projectNo)
         if (projHit?.found) anyHit = true
-        const rProj = fillIfEmpty(row, 'project', projHit?.project)
+        const rProj = fillOverwrite(row, 'project', projHit?.project)
         if (rProj === 'filled') changed = true
-        if (rProj === 'kept') kept = true
       }
 
       if (changed) filled++
-      else if (kept) skippedKept++
       else if (!anyHit) missed++
-      else missed++
     })
 
     const foundCount = Number(res?.data?.foundCount ?? res?.foundCount ?? 0)
     const projectFoundCount = Number(res?.data?.projectFoundCount ?? res?.projectFoundCount ?? 0)
     if (filled > 0) {
       ElMessage.success(
-        `已自动填写 ${filled} 行空字段（料号命中 ${foundCount}，项目号命中 ${projectFoundCount}）`
+        `已自动填写 ${filled} 行（料号命中 ${foundCount}，项目号命中 ${projectFoundCount}）`
       )
       if (nonEmptyMissingBothRows.length) {
         flashFillModelCells(nonEmptyMissingBothRows)
       }
-    } else if (skippedKept > 0) {
-      // 已有内容未覆盖：不弹提示，避免连点刷屏
     } else {
       ElMessage.warning(missed ? `未匹配到物料库信息（${missed} 行）` : '未获取到可回填内容')
     }
@@ -8579,7 +8690,12 @@ function startFillEdit(rowIndex, colIndex, prop, saveHistory = true, { selectAll
     return
   }
   if (isFillWarehouseColumn(prop)) {
-    setFillSelection(rowIndex, colIndex)
+    // 多行选中时点到仓位控件：勿把选区压成单格，否则 Ctrl+V 只会贴第一行
+    const { r0, r1, c0, c1 } = getFillSelectionRect()
+    const multi = r0 !== r1 || c0 !== c1
+    if (!multi || !isFillCellInSelection(rowIndex, colIndex)) {
+      setFillSelection(rowIndex, colIndex)
+    }
     fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
     fillEditStartValue = null
     return
@@ -8679,10 +8795,21 @@ function moveToFillNextCell(rowIndex, colIndex, isEnter) {
 
 function handleFillInputKeyDown(event) {
   if (handleFillShortcut(event)) return
+  // 编辑态：左右键在输入框内挪光标，阻止冒泡以免跳到相邻单元格；上下仍由模板跳行
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.stopPropagation()
+  }
 }
 
 function handleFillCellKeyDown(event, rowIndex, colIndex) {
   if (handleFillShortcut(event)) return
+  // 正在输入框编辑时，左右键交给输入框（不跳格）
+  if (
+    (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+    && event.target?.closest?.('input.cell-input')
+  ) {
+    return
+  }
   const extend = event.shiftKey
   if (event.key === 'ArrowUp') {
     event.preventDefault()
@@ -8809,7 +8936,11 @@ function applyPasteToFillRows(pasteRows, startRow, startCol) {
         else if (raw.includes('一般') || raw.includes('普通') || raw.includes('低')) u = '一般'
         target[prop] = u
       } else if (isFillWarehouseColumn(prop)) {
-        applyWarehouseToFillRow(target, raw)
+        if (!applyWarehouseToFillRow(target, raw)) {
+          // 未匹配到启用仓位时仍写入粘贴值，保存时再校验
+          target.warehouseLocation = raw
+          if (!String(target.factoryCode || '').trim()) target.factoryCode = '1000'
+        }
       } else {
         target[prop] = raw
       }
@@ -8860,13 +8991,29 @@ function clearFillSelectionValues() {
 function isFillInputTextPartialSelection() {
   const el = document.activeElement
   if (!el || el.tagName !== 'INPUT') return false
-  if (!el.classList?.contains('cell-input') && !el.classList?.contains('cell-date-text')) return false
+  if (
+    !el.classList?.contains('cell-input')
+    && !el.classList?.contains('cell-date-text')
+    && !el.closest?.('.cell-date-edit')
+  ) return false
   const start = el.selectionStart
   const end = el.selectionEnd
   if (start == null || end == null) return false
   const len = String(el.value ?? '').length
   // 全选或无选区 → 按单元格操作；部分选中 → 交给浏览器
   return end > start && !(start === 0 && end === len)
+}
+
+/** 仓位下拉过滤器内局部选中文字时，交给浏览器原生复制 */
+function isFillWarehouseFilterPartialSelection() {
+  const el = document.activeElement
+  if (!el || el.tagName !== 'INPUT') return false
+  if (!el.closest?.('.warehouse-cell')) return false
+  const start = el.selectionStart
+  const end = el.selectionEnd
+  const len = String(el.value || '').length
+  if (start == null || end == null) return false
+  return len > 0 && start !== end && !(start === 0 && end === len)
 }
 
 async function copyPlainTextToClipboard(text, okMsg = '已复制') {
@@ -8913,6 +9060,23 @@ async function cutFillSelectionToClipboard() {
   clearFillSelectionValues()
 }
 
+function captureFillPasteSelection() {
+  const rect = getFillSelectionRect()
+  fillPasteSelectionSnapshot = {
+    r0: rect.r0,
+    r1: rect.r1,
+    c0: rect.c0,
+    c1: rect.c1
+  }
+  return fillPasteSelectionSnapshot
+}
+
+function takeFillPasteSelection() {
+  const snap = fillPasteSelectionSnapshot
+  fillPasteSelectionSnapshot = null
+  return snap
+}
+
 function handleFillShortcut(event) {
   if (event.defaultPrevented) return true
   const ctrl = event.ctrlKey || event.metaKey
@@ -8926,8 +9090,7 @@ function handleFillShortcut(event) {
   }
   if (key === 'c') {
     if (isFillInputTextPartialSelection()) return false
-    // 仓位下拉输入框内交给浏览器原生复制
-    if (event.target?.closest?.('.warehouse-cell')) return false
+    if (isFillWarehouseFilterPartialSelection()) return false
     event.preventDefault()
     stopFillEdit()
     void copyFillSelectionToClipboard()
@@ -8935,34 +9098,40 @@ function handleFillShortcut(event) {
   }
   if (key === 'x') {
     if (isFillInputTextPartialSelection()) return false
-    if (event.target?.closest?.('.warehouse-cell')) return false
+    if (isFillWarehouseFilterPartialSelection()) return false
     event.preventDefault()
     stopFillEdit()
     void cutFillSelectionToClipboard()
     return true
   }
   if (key === 'v') {
-    // 不拦截 Ctrl+V：交给浏览器 paste 事件（自带 clipboardData），无需剪贴板读权限
-    if (
+    // 先冻结选区：后续 focus / 下拉开合会把多行选中冲成单格
+    const preserved = captureFillPasteSelection()
+    // 勿在此处 stopFillEdit / focus 表格，否则 paste 触发前选区已丢
+    // 普通输入 / 仓位：优先交给 @paste（clipboardData 更稳）
+    // 仓位 el-select（尤其 teleported 下拉）可能吞掉 paste：短延迟兜底主动粘贴
+    const needClipboardFallback = !(
       event.target?.closest?.('input.cell-input')
       || event.target?.closest?.('.cell-date-edit')
-      || event.target?.closest?.('.warehouse-cell')
-    ) {
-      return false
+    )
+    if (needClipboardFallback) {
+      window.setTimeout(() => {
+        if (fillPasteSelectionSnapshot !== preserved) return
+        fillPasteSelectionSnapshot = null
+        void pasteFillFromClipboard(null, preserved)
+      }, 0)
     }
-    stopFillEdit()
-    fillTableWrapper.value?.focus?.()
     return false
   }
   return false
 }
 
-async function pasteFillFromClipboard(event) {
+async function pasteFillFromClipboard(event, selectionOverride = null) {
   let text = event?.clipboardData?.getData('text/plain') || event?.clipboardData?.getData('text') || ''
   if (!text) {
     // 仅在已有 paste 事件但仍无数据时尝试；失败则静默返回，不弹「授权」提示
     try {
-      if (event && navigator.clipboard?.readText) {
+      if (navigator.clipboard?.readText) {
         text = await navigator.clipboard.readText()
       }
     } catch {
@@ -8976,11 +9145,20 @@ async function pasteFillFromClipboard(event) {
 
   saveFillHistory()
 
-  const { r0, r1, c0, c1 } = getFillSelectionRect()
-  let startRow = Math.max(0, r0)
-  let startCol = Math.max(0, c0)
-  const selRows = Math.max(1, r1 - r0 + 1)
-  const selCols = Math.max(1, c1 - c0 + 1)
+  const snap = selectionOverride || takeFillPasteSelection()
+  fillPasteSelectionSnapshot = null
+  const rect = snap || getFillSelectionRect()
+  let startRow = Math.max(0, rect.r0)
+  let startCol = Math.max(0, rect.c0)
+  const selRows = Math.max(1, rect.r1 - rect.r0 + 1)
+  const selCols = Math.max(1, rect.c1 - rect.c0 + 1)
+
+  // 按冻结选区恢复高亮，避免异步读剪贴板后只剩单格
+  fillSelectionAnchor.value = { rowIndex: startRow, colIndex: startCol }
+  fillSelectedCell.value = {
+    rowIndex: startRow + selRows - 1,
+    colIndex: startCol + selCols - 1
+  }
 
   const scalar = getFillScalarPasteRawValue(lines)
   if (scalar !== null && (selRows > 1 || selCols > 1)) {
@@ -8993,6 +9171,7 @@ async function pasteFillFromClipboard(event) {
       colIndex: startCol + selCols - 1
     }
     ElMessage.success(`已粘贴到选区 ${selRows}×${selCols}`)
+    nextTick(() => fillTableWrapper.value?.focus?.())
     return
   }
 
@@ -9002,6 +9181,7 @@ async function pasteFillFromClipboard(event) {
     await nextTick()
     setFillSelection(targetRow, startCol)
     ElMessage.success('已粘贴')
+    nextTick(() => fillTableWrapper.value?.focus?.())
     return
   }
 
@@ -9016,6 +9196,7 @@ async function pasteFillFromClipboard(event) {
   fillSelectionAnchor.value = { rowIndex: startRow, colIndex: startCol }
   fillSelectedCell.value = { rowIndex: endRow, colIndex: endCol }
   ElMessage.success(`已粘贴 ${pasteLines.length} 行 × ${maxCols} 列`)
+  nextTick(() => fillTableWrapper.value?.focus?.())
 }
 
 async function handleFillPaste(event) {
@@ -9023,8 +9204,10 @@ async function handleFillPaste(event) {
   if (!text) return
   event.preventDefault()
   event.stopPropagation?.()
+  // 若 Ctrl+V 已冻结选区则沿用；消费后兜底定时器不会再粘贴一次
+  const preserved = takeFillPasteSelection()
   stopFillEdit()
-  await pasteFillFromClipboard(event)
+  await pasteFillFromClipboard(event, preserved)
 }
 
 function handleFillTableKeyDown(event) {
@@ -9045,7 +9228,13 @@ function handleFillTableKeyDown(event) {
   else if (event.key === 'ArrowDown') { event.preventDefault(); moveToFillCell(rowIndex + 1, colIndex, { extend }) }
   else if (event.key === 'ArrowLeft') { event.preventDefault(); moveToFillCell(rowIndex, colIndex - 1, { extend }) }
   else if (event.key === 'ArrowRight') { event.preventDefault(); moveToFillCell(rowIndex, colIndex + 1, { extend }) }
-  else if (event.key === 'Enter') { event.preventDefault(); moveToFillCell(rowIndex, colIndex) }
+  else if (event.key === 'Enter') {
+    event.preventDefault()
+    moveToFillCell(rowIndex, colIndex)
+    if (fillShowMaterialAutofill.value) {
+      nextTick(() => { autofillFillRowsByModel() })
+    }
+  }
   else if ((event.key === 'Delete' || event.key === 'Backspace') && rowIndex >= 0) {
     event.preventDefault()
     clearFillSelectionValues()
@@ -9074,6 +9263,17 @@ async function saveFillDialogData() {
     if (requiredErrors.length) {
       ElMessage.error(requiredErrors[0])
       return
+    }
+    if (fillDialogMode.value !== 'extended') {
+      const { errors: versionErrors, rowIndexes: versionBadRows } = await validateFillModelVersions(rowsNow)
+      if (versionErrors.length) {
+        ElMessage.error(versionErrors[0])
+        if (versionErrors.length > 1) {
+          ElMessage.error(`另有 ${versionErrors.length - 1} 处版本与物料库 Rev 不匹配`)
+        }
+        flashFillVersionCells(versionBadRows)
+        return
+      }
     }
     if (fillIsSingleRowEdit.value) {
       const row = rowsNow[0]
@@ -10345,7 +10545,10 @@ button.guide-jump:hover {
 .warehouse-dialog-toolbar .config-list-search {
   flex: 1;
   min-width: 0;
-  max-width: 420px;
+}
+
+.warehouse-dialog-toolbar.config-list-toolbar--search {
+  align-items: flex-start;
 }
 
 .warehouse-dialog-table {
@@ -10364,9 +10567,30 @@ button.guide-jump:hover {
   margin-top: 12px;
 }
 
+.config-list-toolbar--search {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
 .config-list-search {
   flex: 1;
   min-width: 0;
+}
+
+.config-list-search--large {
+  flex: 1 1 100%;
+  min-width: 280px;
+}
+
+.config-list-search--large :deep(textarea) {
+  min-height: 72px !important;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.model-filter-query-btn {
+  margin-top: 6px;
+  width: 100%;
 }
 
 .config-list-pager {

@@ -138,6 +138,49 @@ public class MtrPartQueryService {
         return out;
     }
 
+    /**
+     * 按料号取 Vw_MtrBasicInfo.Rev 列表（同料号多行合并去重）。
+     */
+    public Map<String, List<String>> revsByPartNos(List<String> partNoList) {
+        List<String> normalized = MaterialBasicInfoAggregator.normalizePartNoList(partNoList);
+        if (normalized.isEmpty()) {
+            return new LinkedHashMap<>();
+        }
+        List<String> queryKeys = MaterialBasicInfoAggregator.distinctPartNos(normalized);
+        Map<String, List<String>> found = MaterialBasicInfoRepository.toRevsByPartNoMap(
+                repository.findBasicInfoRevsByPartNos(queryKeys));
+        Map<String, List<String>> out = new LinkedHashMap<>(queryKeys.size());
+        for (String partNo : queryKeys) {
+            out.put(partNo, found.getOrDefault(partNo, List.of()));
+        }
+        return out;
+    }
+
+    /**
+     * 校验料号+版本：版本须落在同料号的 Rev 集合中。
+     * @throws IllegalArgumentException 不通过时抛出可读中文错误
+     */
+    public void assertVersionInRevs(String partNo, String version) {
+        String model = nullToEmpty(partNo);
+        String ver = nullToEmpty(version);
+        if (model.isEmpty() || ver.isEmpty()) {
+            return;
+        }
+        Map<String, List<String>> revsMap = revsByPartNos(List.of(model));
+        List<String> revs = revsMap.getOrDefault(model, List.of());
+        if (revs.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "料号「" + model + "」在物料库 Vw_MtrBasicInfo 中未找到版本(Rev)，无法校验「" + ver + "」");
+        }
+        for (String rev : revs) {
+            if (ver.equalsIgnoreCase(nullToEmpty(rev))) {
+                return;
+            }
+        }
+        throw new IllegalArgumentException(
+                "料号「" + model + "」的版本「" + ver + "」不在物料库 Rev 中（允许：" + String.join("、", revs) + "）");
+    }
+
     private static String nullToEmpty(String value) {
         return value == null ? "" : value.trim();
     }

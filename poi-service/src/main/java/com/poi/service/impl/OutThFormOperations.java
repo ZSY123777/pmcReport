@@ -60,6 +60,8 @@ public class OutThFormOperations {
     private OutThDetailMapper outThDetailMapper;
     @Autowired(required = false)
     private OutThFormChangeNotifyService outThFormChangeNotifyService;
+    @Autowired
+    private com.poi.mtrpart.MtrPartQueryService mtrPartQueryService;
 
     public Map<String, Object> listForms(String startMonth, String endMonth, String scope, String username, Set<String> customsModels) {
         String[] normalized = normalizeRange(startMonth, endMonth);
@@ -230,6 +232,7 @@ public class OutThFormOperations {
         Map<String, Object> lineRow = row == null ? Map.of() : new LinkedHashMap<>(row);
         lineRow.put("legacyDetailId", legacyDetailId);
         OutThFormFields.applyLine(target, lineRow);
+        OutThFormFields.assertLineVersionInRevs(lineRow, mtrPartQueryService);
         OutThFormFields.applyCustomsFromRegistry(target, customsModels);
         target.setUpdatedAt(LocalDateTime.now());
         outThFormLineMapper.updateById(target);
@@ -1652,6 +1655,7 @@ public class OutThFormOperations {
             line.setLineNo(no++);
             if (validate) OutThFormFields.applyLine(line, row);
             else OutThFormFields.applyLine(line, row);
+            if (validate) OutThFormFields.assertLineVersionInRevs(row, mtrPartQueryService);
             OutThFormFields.applyCustomsFromRegistry(line, customsModels);
             line.setCreatedAt(now);
             line.setUpdatedAt(now);
@@ -1690,6 +1694,7 @@ public class OutThFormOperations {
             }
             line.setLineNo(no++);
             OutThFormFields.applyLine(line, row);
+            OutThFormFields.assertLineVersionInRevs(row, mtrPartQueryService);
             OutThFormFields.applyCustomsFromRegistry(line, customsModels);
             Long legacyId = parseLongId(row.get("legacyDetailId"));
             if (legacyId != null) line.setLegacyDetailId(legacyId);

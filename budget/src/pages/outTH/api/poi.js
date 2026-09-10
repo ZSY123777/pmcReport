@@ -458,3 +458,10 @@ export function autofillOutThMaterialByPartNos(partNoList, projectNoList) {
   if (Array.isArray(projectNoList) && projectNoList.length) body.projectNoList = projectNoList
   return poiRequest.post('/out-th/material-autofill', body)
 }
+
+/** ?????? Vw_MtrBasicInfo.Rev */
+export function fetchOutThMaterialRevs(partNoList) {
+  const body = {}
+  if (Array.isArray(partNoList) && partNoList.length) body.partNoList = partNoList
+  return poiRequest.post('/out-th/material-revs', body)
+}

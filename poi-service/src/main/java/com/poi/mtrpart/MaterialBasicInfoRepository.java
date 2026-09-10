@@ -44,12 +44,29 @@ class MaterialBasicInfoRepository {
 
     private List<MtrBasicInfoRow> queryBasicInfoBatch(List<String> batch) {
         String placeholders = placeholders(batch.size());
+        // 自动获取仍只读基础列，避免 Rev 列差异拖垮回填
         String sql = "SELECT PartNo, ExtPN, DescTxt FROM Vw_MtrBasicInfo WHERE PartNo IN (" + placeholders + ")";
         return jdbcTemplate.query(sql, batch.toArray(), (rs, rowNum) -> new MtrBasicInfoRow(
                 rs.getString("PartNo"),
                 rs.getString("ExtPN"),
-                rs.getString("DescTxt")
+                rs.getString("DescTxt"),
+                null
         ));
+    }
+
+    private List<MtrBasicInfoRow> queryBasicInfoRevBatch(List<String> batch) {
+        String placeholders = placeholders(batch.size());
+        String sql = "SELECT PartNo, Rev FROM Vw_MtrBasicInfo WHERE PartNo IN (" + placeholders + ")";
+        return jdbcTemplate.query(sql, batch.toArray(), (rs, rowNum) -> new MtrBasicInfoRow(
+                rs.getString("PartNo"),
+                null,
+                null,
+                rs.getString("Rev")
+        ));
+    }
+
+    List<MtrBasicInfoRow> findBasicInfoRevsByPartNos(List<String> partNos) {
+        return queryInBatches(partNos, this::queryBasicInfoRevBatch);
     }
 
     private List<MtrProjectRow> queryProjectBatch(List<String> batch) {
@@ -118,6 +135,33 @@ class MaterialBasicInfoRepository {
                 continue;
             }
             map.putIfAbsent(row.getPartNo(), nullToEmpty(row.getDescTxt()));
+        }
+        return map;
+    }
+
+    /** PartNo → 去重后的 Rev 列表（同料号可多版本） */
+    static Map<String, List<String>> toRevsByPartNoMap(List<MtrBasicInfoRow> rows) {
+        Map<String, List<String>> map = new LinkedHashMap<>();
+        for (MtrBasicInfoRow row : rows) {
+            if (row.getPartNo() == null) {
+                continue;
+            }
+            String rev = nullToEmpty(row.getRev()).trim();
+            if (rev.isEmpty()) {
+                map.putIfAbsent(row.getPartNo(), new ArrayList<>());
+                continue;
+            }
+            List<String> list = map.computeIfAbsent(row.getPartNo(), k -> new ArrayList<>());
+            boolean exists = false;
+            for (String existing : list) {
+                if (existing.equalsIgnoreCase(rev)) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                list.add(rev);
+            }
         }
         return map;
     }
