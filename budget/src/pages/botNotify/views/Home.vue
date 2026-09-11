@@ -17,7 +17,7 @@
         <header class="bn-topbar">
           <div class="bn-topbar-left">
             <h2 class="bn-title">飞书机器人配置</h2>
-            <span class="bn-subtitle">机器人 · 推送群 · 模板，全部存数据库</span>
+            <span class="bn-subtitle">机器人 · 推送群 · 推送人 · 模板，全部存数据库</span>
           </div>
           <div class="bn-topbar-right">
             <el-button :loading="loading" @click="load">刷新</el-button>
@@ -43,6 +43,14 @@
               @click="mainTab = 'chats'"
             >
               推送群库
+            </button>
+            <button
+              type="button"
+              class="bn-tab"
+              :class="{ active: mainTab === 'persons' }"
+              @click="mainTab = 'persons'"
+            >
+              推送人库
             </button>
           </div>
 
@@ -156,18 +164,25 @@
                     <div class="bn-form-label">
                       <div class="bn-label">艾特人</div>
                       <div class="bn-help">
-                        配置后可在模板插入 {@所有人} / {@姓名} / {@操作人}。open_id 需在飞书开放平台获取（ou_ 开头）
+                        从推送人库勾选；未配置 open_id 的请先到「推送人库」填写。模板可用 {@所有人} / {@姓名} / {@操作人}
                       </div>
                     </div>
-                    <div class="bn-form-control bn-at-box">
-                      <div v-for="(m, idx) in form.atMentions" :key="idx" class="bn-at-row">
-                        <el-input v-model="m.name" placeholder="显示名，如 张三" style="width: 140px" />
-                        <el-input v-model="m.openId" placeholder="open_id，如 ou_xxx" style="flex: 1" />
-                        <el-button link type="danger" @click="form.atMentions.splice(idx, 1)">删除</el-button>
-                      </div>
-                      <el-button size="small" @click="form.atMentions.push({ name: '', openId: '' })">
-                        ＋ 添加艾特人
-                      </el-button>
+                    <div class="bn-form-control">
+                      <el-checkbox-group v-model="form.selectedPersonIds" class="bn-chat-grid">
+                        <el-checkbox
+                          v-for="p in personsWithOpenId"
+                          :key="p.id"
+                          :label="p.id"
+                          border
+                          class="bn-chat-check"
+                        >
+                          <span class="bn-chat-name">{{ p.name }}</span>
+                          <span class="bn-chat-id">{{ p.openId }}</span>
+                        </el-checkbox>
+                      </el-checkbox-group>
+                      <p v-if="!personsWithOpenId.length" class="bn-empty">
+                        推送人库中尚无已配置 open_id 的人员，请先到「推送人库」填写
+                      </p>
                     </div>
                   </div>
                   <div class="bn-form-row">
@@ -274,6 +289,45 @@
               </el-table>
             </div>
           </div>
+
+          <!-- 推送人库 -->
+          <div v-show="mainTab === 'persons'" class="bn-pane bn-pane-chats">
+            <div class="bn-card" style="width: 100%">
+              <div class="bn-card-head">
+                <div>
+                  <div class="bn-card-title" style="padding: 0; border: none; background: transparent">
+                    推送人库
+                  </div>
+                  <div class="bn-help" style="margin-top: 4px">
+                    数据来自文件库用户；open_id 对应 file_vault_user.userid（ou_ 开头）
+                  </div>
+                </div>
+              </div>
+              <el-table :data="personPool" size="small" border stripe class="bn-table">
+                <el-table-column prop="name" label="姓名" min-width="120" />
+                <el-table-column prop="openId" label="open_id" min-width="280">
+                  <template #default="{ row }">
+                    <span :class="{ 'bn-empty-id': !row.openId }">{{ row.openId || '未配置' }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="remark" label="备注" min-width="120" />
+                <el-table-column label="状态" width="90">
+                  <template #default="{ row }">
+                    <el-tag size="small" :type="row.enabled ? 'success' : 'info'">
+                      {{ row.enabled ? '启用' : '禁用' }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="100" fixed="right">
+                  <template #default="{ row }">
+                    <el-button link type="primary" size="small" @click="openEditPerson(row)">
+                      编辑 open_id
+                    </el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
+          </div>
         </div>
       </template>
     </div>
@@ -329,6 +383,21 @@
         <el-button type="primary" :loading="saving" @click="submitChat">保存</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="personDialog" title="编辑推送人 open_id" width="480px" destroy-on-close>
+      <el-form label-width="90px">
+        <el-form-item label="姓名">
+          <el-input :model-value="personForm.name" disabled />
+        </el-form-item>
+        <el-form-item label="open_id">
+          <el-input v-model="personForm.openId" placeholder="ou_xxxxxxxx（飞书人员 open_id，可留空清空）" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="personDialog = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="submitPerson">保存</el-button>
+      </template>
+    </el-dialog>
   </FileVaultAuthShell>
 </template>
 
@@ -345,7 +414,8 @@ import {
   refreshChatName,
   testBotNotify,
   updateBot,
-  updateChat
+  updateChat,
+  updatePerson
 } from '../api'
 
 const authenticated = ref(false)
@@ -360,6 +430,7 @@ const refreshingId = ref(null)
 const mainTab = ref('bots')
 const bots = ref([])
 const chatPool = ref([])
+const personPool = ref([])
 const featureOptions = ref([])
 const events = ref([])
 const placeholders = ref([])
@@ -369,6 +440,8 @@ const activeEvent = ref('created')
 const botDialog = ref(false)
 const chatDialog = ref(false)
 const chatEditId = ref(null)
+const personDialog = ref(false)
+const personEditId = ref(null)
 const newBot = reactive({
   name: '',
   botKey: '',
@@ -378,6 +451,7 @@ const newBot = reactive({
   featureCode: ''
 })
 const chatForm = reactive({ chatId: '', name: '', remark: '' })
+const personForm = reactive({ name: '', openId: '' })
 
 const form = reactive({
   id: null,
@@ -390,6 +464,7 @@ const form = reactive({
   featureCode: '',
   enabled: true,
   selectedChatIds: [],
+  selectedPersonIds: [],
   templates: {},
   atMentions: []
 })
@@ -412,6 +487,16 @@ const DEFAULT_TEMPLATES = {
 const currentBot = computed(() => bots.value.find((b) => b.id === activeBotId.value) || null)
 const showTemplates = computed(() => form.featureCode === 'outth_form')
 const activeEventMeta = computed(() => events.value.find((e) => e.key === activeEvent.value))
+const personsWithOpenId = computed(() =>
+  (personPool.value || []).filter((p) => p?.id != null && String(p.openId || '').trim())
+)
+const selectedAtMentions = computed(() => {
+  const byId = new Map(personsWithOpenId.value.map((p) => [p.id, p]))
+  return (form.selectedPersonIds || [])
+    .map((id) => byId.get(id))
+    .filter(Boolean)
+    .map((p) => ({ name: p.name, openId: p.openId }))
+})
 const displayPlaceholders = computed(() => {
   const base = Array.isArray(placeholders.value) ? [...placeholders.value] : []
   const keys = new Set(base.map((p) => p.key))
@@ -422,7 +507,7 @@ const displayPlaceholders = computed(() => {
   }
   ensure('@所有人', '飞书艾特群内所有人')
   ensure('@操作人', '按艾特人同名匹配；未匹配则显示姓名')
-  for (const m of form.atMentions || []) {
+  for (const m of selectedAtMentions.value) {
     if (m?.name) ensure(`@${m.name.trim()}`, `艾特 ${m.name.trim()}`)
   }
   return base
@@ -451,9 +536,10 @@ function localPreview(tpl) {
   }
   let text = String(tpl || '')
   text = text.split('{@所有人}').join('@所有人')
-  const opMention = (form.atMentions || []).find((m) => m?.name && m.name.trim() === demo.操作人)
+  const mentions = selectedAtMentions.value
+  const opMention = mentions.find((m) => m?.name && m.name.trim() === demo.操作人)
   text = text.split('{@操作人}').join(opMention ? `@${demo.操作人}` : demo.操作人)
-  for (const m of form.atMentions || []) {
+  for (const m of mentions) {
     if (!m?.name) continue
     text = text.split(`{@${m.name.trim()}}`).join(`@${m.name.trim()}`)
   }
@@ -461,6 +547,21 @@ function localPreview(tpl) {
     text = text.split(`{${k}}`).join(v)
   }
   return text.replace(/\{[^}]+\}/g, '') || '（空模板）'
+}
+
+function resolveSelectedPersonIds(atMentions) {
+  const list = Array.isArray(atMentions) ? atMentions : []
+  const ids = []
+  for (const m of list) {
+    const name = String(m?.name || '').trim()
+    const openId = String(m?.openId || '').trim()
+    if (!name || !openId) continue
+    const byOpenId = (personPool.value || []).find((p) => String(p.openId || '').trim() === openId)
+    const byName = (personPool.value || []).find((p) => String(p.name || '').trim() === name)
+    const hit = byOpenId || byName
+    if (hit?.id != null && !ids.includes(hit.id)) ids.push(hit.id)
+  }
+  return ids
 }
 
 function applyBot(bot) {
@@ -479,6 +580,7 @@ function applyBot(bot) {
   form.atMentions = Array.isArray(bot.atMentions)
     ? bot.atMentions.map((m) => ({ name: m.name || '', openId: m.openId || '' }))
     : []
+  form.selectedPersonIds = resolveSelectedPersonIds(form.atMentions)
   if (Array.isArray(bot.placeholders) && bot.placeholders.length) {
     placeholders.value = bot.placeholders
   }
@@ -487,6 +589,7 @@ function applyBot(bot) {
 function applyView(data, preferBotId) {
   bots.value = Array.isArray(data?.bots) ? data.bots : []
   chatPool.value = Array.isArray(data?.chats) ? data.chats : []
+  personPool.value = Array.isArray(data?.persons) ? data.persons : []
   featureOptions.value = Array.isArray(data?.featureOptions) ? data.featureOptions : []
   events.value = Array.isArray(data?.events) ? data.events : []
   placeholders.value = Array.isArray(data?.placeholders) ? data.placeholders : []
@@ -529,7 +632,7 @@ async function saveCurrentBot() {
       enabled: form.enabled,
       boundChatIds: form.selectedChatIds,
       selectedChatIds: form.selectedChatIds,
-      atMentions: (form.atMentions || []).filter((m) => m.name && m.openId),
+      atMentions: selectedAtMentions.value,
       templates: showTemplates.value ? form.templates : undefined
     }
     if (form.appSecret) payload.appSecret = form.appSecret
@@ -661,6 +764,34 @@ async function doRefreshName(row) {
     ElMessage.error(e.message || '拉取失败')
   } finally {
     refreshingId.value = null
+  }
+}
+
+function openEditPerson(row) {
+  personEditId.value = row.id
+  Object.assign(personForm, {
+    name: row.name || '',
+    openId: row.openId || ''
+  })
+  personDialog.value = true
+}
+
+async function submitPerson() {
+  if (!personEditId.value) return
+  const openId = String(personForm.openId || '').trim()
+  if (openId && !openId.startsWith('ou_')) {
+    ElMessage.warning('open_id 应以 ou_ 开头')
+    return
+  }
+  saving.value = true
+  try {
+    applyView(await updatePerson(personEditId.value, { openId }))
+    personDialog.value = false
+    ElMessage.success('已保存')
+  } catch (e) {
+    ElMessage.error(e.message || '保存失败')
+  } finally {
+    saving.value = false
   }
 }
 
@@ -831,6 +962,7 @@ async function onAuthReady() {
 }
 .bn-chat-id { font-size: 11px; color: var(--bn-muted); font-family: ui-monospace, Consolas, monospace; }
 .bn-empty { margin: 0; font-size: 13px; color: var(--bn-muted); }
+.bn-empty-id { color: var(--bn-muted); font-style: italic; }
 .bn-table { margin: 12px 16px 16px; width: calc(100% - 32px); }
 .bn-tpl-card { min-height: 420px; }
 .bn-tpl-layout { display: grid; grid-template-columns: 160px minmax(0, 1fr); min-height: 400px; }

@@ -44,7 +44,7 @@
           class="out-th-side-menu"
           @close="onSideMenuClose"
           @select="onSideNavSelect">
-          <el-sub-menu v-if="!isViewer && (canCreateMaterial || canManageOutTh)" index="edit">
+          <el-sub-menu v-if="canCreateMaterial || canExtendedEntry" index="edit">
             <template #title>
               <span>编辑</span>
             </template>
@@ -52,7 +52,7 @@
               <el-icon><Plus /></el-icon>
               <span class="out-th-side-item-text">新增物料</span>
             </el-menu-item>
-            <el-menu-item v-if="canManageOutTh" index="extendedEntry" data-guide="extendedEntry">
+            <el-menu-item v-if="canExtendedEntry" index="extendedEntry" data-guide="extendedEntry">
               <el-icon><Document /></el-icon>
               <span class="out-th-side-item-text">扩展录入</span>
             </el-menu-item>
@@ -84,32 +84,32 @@
               <span class="out-th-side-item-text">已完结物料列表</span>
             </el-menu-item>
           </el-sub-menu>
-          <el-sub-menu v-if="!isViewer && canManageOutTh" index="extend">
+          <el-sub-menu v-if="canExport || canAccessFiles" index="extend">
             <template #title>
               <span>扩展</span>
             </template>
-            <el-menu-item index="export">
+            <el-menu-item v-if="canExport" index="export">
               <el-icon><Download /></el-icon>
               <span class="out-th-side-item-text">导出</span>
             </el-menu-item>
-            <el-menu-item index="files" v-if="canManageOutTh">
+            <el-menu-item index="files" v-if="canAccessFiles">
               <el-icon><FolderOpened /></el-icon>
               <span class="out-th-side-item-text">文件记录</span>
             </el-menu-item>
           </el-sub-menu>
-          <el-sub-menu v-if="!isViewer && (canCreateMaterial || canManageOutTh || canGrantRoles)" index="config">
+          <el-sub-menu v-if="canViewBlocked || canViewCustoms || canViewWarehouse || canGrantRoles" index="config">
             <template #title>
               <span>配置</span>
             </template>
-            <el-menu-item v-if="canCreateMaterial || canManageOutTh" index="blocked">
+            <el-menu-item v-if="canViewBlocked" index="blocked">
               <el-icon><CircleClose /></el-icon>
               <span class="out-th-side-item-text">暂时无法出口</span>
             </el-menu-item>
-            <el-menu-item v-if="canCreateMaterial || canManageOutTh" index="customs" data-guide="customs">
+            <el-menu-item v-if="canViewCustoms" index="customs" data-guide="customs">
               <el-icon><Document /></el-icon>
               <span class="out-th-side-item-text">报关资料</span>
             </el-menu-item>
-            <el-menu-item v-if="canCreateMaterial || canManageOutTh" index="warehouseLocation">
+            <el-menu-item v-if="canViewWarehouse" index="warehouseLocation">
               <el-icon><OfficeBuilding /></el-icon>
               <span class="out-th-side-item-text">仓位</span>
             </el-menu-item>
@@ -1376,334 +1376,402 @@
       </template>
     </el-dialog>
 
-    <!-- 暂时无法出口（PMC / 物料管理员可维护） -->
+    <!-- 暂时无法出口：主界面仅查询 + 列表 -->
     <el-dialog
       v-model="blockedModelVisible"
       title="暂时无法出口"
-      width="720px"
+      width="920px"
+      top="6vh"
       append-to-body
       destroy-on-close
+      class="out-th-config-dialog"
       @open="loadBlockedModels">
-      <p class="page-admin-hint">维护暂时无法出口料号；支持批量粘贴或 Excel 导入。</p>
-      <div v-if="canEditConfigLists" class="blocked-batch-add">
-        <el-input
-          v-model="blockedModelDraft"
-          type="textarea"
-          :rows="3"
-          placeholder="料号（每行一个，或逗号/分号/Tab 分隔）" />
-        <el-input
-          v-model="blockedRemarkDraft"
-          type="textarea"
-          :rows="2"
-          resize="none"
-          class="blocked-remark-draft"
-          placeholder="备注（可选，写入本次新增）" />
-        <div class="blocked-batch-actions">
-          <el-button @click="openBlockedImportDialog">Excel导入</el-button>
-          <el-button type="primary" :loading="blockedModelSaving" @click="addBlockedModelsBatch">批量新增</el-button>
+      <div class="config-dialog-body">
+        <p class="config-dialog-hint">维护暂时无法出口料号。</p>
+        <div class="config-toolbar">
+          <el-input
+            v-model="blockedModelKeywordInput"
+            clearable
+            type="textarea"
+            :autosize="{ minRows: 1, maxRows: 3 }"
+            placeholder="查询料号：每行一个，或逗号 / 分号 / Tab 分隔"
+            class="config-toolbar-search"
+            @keydown.enter.exact.prevent="flushBlockedModelKeyword()"
+            @clear="flushBlockedModelKeyword('')" />
+          <div class="config-toolbar-actions">
+            <el-button type="primary" size="small" @click="flushBlockedModelKeyword()">查询</el-button>
+            <el-button v-if="canEditBlocked" size="small" @click="blockedAddVisible = true">新增</el-button>
+            <el-button
+              v-if="canEditBlocked"
+              type="danger"
+              plain
+              size="small"
+              :disabled="!blockedModelSelectedRows.length || blockedModelSaving"
+              :loading="blockedModelSaving"
+              @click="removeBlockedModelsBatch">
+              批量删除{{ blockedModelSelectedRows.length ? `（${blockedModelSelectedRows.length}）` : '' }}
+            </el-button>
+          </div>
         </div>
-      </div>
-      <div class="config-list-toolbar config-list-toolbar--search">
-        <el-input
-          v-model="blockedModelKeywordInput"
-          clearable
-          type="textarea"
-          :autosize="{ minRows: 3, maxRows: 8 }"
-          placeholder="多料号精确查询：每行一个，或逗号/分号/Tab 分隔；回车或点「查询」"
-          class="config-list-search config-list-search--large"
-          @keydown.enter.exact.prevent="flushBlockedModelKeyword()"
-          @clear="flushBlockedModelKeyword('')" />
-        <el-button type="primary" size="small" @click="flushBlockedModelKeyword()">查询</el-button>
-        <el-button
-          v-if="canEditConfigLists"
-          type="danger"
-          plain
-          size="small"
-          :disabled="!blockedModelSelectedRows.length || blockedModelSaving"
-          :loading="blockedModelSaving"
-          @click="removeBlockedModelsBatch">
-          批量删除{{ blockedModelSelectedRows.length ? `（${blockedModelSelectedRows.length}）` : '' }}
-        </el-button>
-      </div>
-      <el-table
-        v-loading="blockedModelLoading"
-        :data="blockedModelPagedRows"
-        border
-        size="small"
-        empty-text="暂无记录"
-        style="margin-top: 8px;"
-        max-height="360"
-        @selection-change="onBlockedModelSelectionChange">
-        <el-table-column v-if="canEditConfigLists" type="selection" width="42" align="center" />
-        <el-table-column prop="model" label="料号" min-width="160" :resizable="true">
-          <template #default="{ row }">
-            <el-input
-              v-if="canEditConfigLists && blockedEditId === row.id"
-              v-model="blockedEditModel"
-              size="small"
-              @keyup.enter="saveBlockedModelEdit(row)" />
-            <span v-else>{{ row.model }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="remark" label="备注" min-width="220" show-overflow-tooltip :resizable="true">
-          <template #default="{ row }">
-            <el-input
-              v-if="canEditConfigLists && blockedEditId === row.id"
-              v-model="blockedEditRemark"
-              size="small"
-              class="blocked-remark-edit"
-              @keyup.enter="saveBlockedModelEdit(row)" />
-            <el-tooltip
-              v-else
-              :content="row.remark || '—'"
-              :disabled="!row.remark"
-              placement="top"
-              :show-after="400">
-              <span class="blocked-remark-text">{{ row.remark || '—' }}</span>
-            </el-tooltip>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="canEditConfigLists" label="操作" min-width="60" align="center">
-          <template #default="{ row }">
-            <div class="row-op-actions">
-              <template v-if="blockedEditId === row.id">
-                <button type="button" class="row-op-chip is-green" :disabled="blockedModelSaving" @click="saveBlockedModelEdit(row)">保存</button>
-                <button type="button" class="row-op-chip is-muted" @click="cancelBlockedModelEdit">取消</button>
+        <div class="config-dialog-table-wrap">
+          <el-table
+            v-loading="blockedModelLoading"
+            :data="blockedModelPagedRows"
+            border
+            size="small"
+            empty-text="暂无记录"
+            height="100%"
+            @selection-change="onBlockedModelSelectionChange">
+            <el-table-column v-if="canEditBlocked" type="selection" width="42" align="center" />
+            <el-table-column prop="model" label="料号" min-width="160" :resizable="true">
+              <template #default="{ row }">
+                <el-input
+                  v-if="canEditBlocked && blockedEditId === row.id"
+                  v-model="blockedEditModel"
+                  size="small"
+                  @keyup.enter="saveBlockedModelEdit(row)" />
+                <span v-else>{{ row.model }}</span>
               </template>
-              <template v-else>
-                <button type="button" class="row-op-chip is-green" @click="startBlockedModelEdit(row)">编辑</button>
-                <button type="button" class="row-op-chip is-pink" @click="removeBlockedModel(row)">删除</button>
+            </el-table-column>
+            <el-table-column prop="remark" label="备注" min-width="200" show-overflow-tooltip :resizable="true">
+              <template #default="{ row }">
+                <el-input
+                  v-if="canEditBlocked && blockedEditId === row.id"
+                  v-model="blockedEditRemark"
+                  size="small"
+                  class="blocked-remark-edit"
+                  @keyup.enter="saveBlockedModelEdit(row)" />
+                <el-tooltip
+                  v-else
+                  :content="row.remark || '—'"
+                  :disabled="!row.remark"
+                  placement="top"
+                  :show-after="400">
+                  <span class="blocked-remark-text">{{ row.remark || '—' }}</span>
+                </el-tooltip>
               </template>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-      <div class="config-list-pager">
-        <el-pagination
-          v-model:current-page="blockedModelPage.pageNum"
-          v-model:page-size="blockedModelPage.pageSize"
-          :page-sizes="CONFIG_LIST_PAGE_SIZES"
-          layout="total, sizes, prev, pager, next"
-          :total="blockedModelFilteredRows.length" />
+            </el-table-column>
+            <el-table-column prop="createdBy" label="创建人" width="100" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.createdBy || '—' }}</template>
+            </el-table-column>
+            <el-table-column prop="createdAt" label="创建时间" width="160">
+              <template #default="{ row }">{{ formatOutThDateTime(row.createdAt) || '—' }}</template>
+            </el-table-column>
+            <el-table-column v-if="canEditBlocked" label="操作" width="132" align="center" fixed="right">
+              <template #default="{ row }">
+                <div class="row-op-actions">
+                  <template v-if="blockedEditId === row.id">
+                    <button type="button" class="row-op-chip is-green" :disabled="blockedModelSaving" @click="saveBlockedModelEdit(row)">保存</button>
+                    <button type="button" class="row-op-chip is-muted" @click="cancelBlockedModelEdit">取消</button>
+                  </template>
+                  <template v-else>
+                    <button type="button" class="row-op-chip is-green" @click="startBlockedModelEdit(row)">编辑</button>
+                    <button type="button" class="row-op-chip is-pink" @click="removeBlockedModel(row)">删除</button>
+                  </template>
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+        <div class="config-list-pager">
+          <el-pagination
+            v-model:current-page="blockedModelPage.pageNum"
+            v-model:page-size="blockedModelPage.pageSize"
+            :page-sizes="CONFIG_LIST_PAGE_SIZES"
+            layout="total, sizes, prev, pager, next"
+            :total="blockedModelFilteredRows.length" />
+        </div>
       </div>
       <template #footer>
         <el-button type="primary" @click="blockedModelVisible = false">关闭</el-button>
       </template>
     </el-dialog>
 
-    <!-- 报关资料料号清单：关联列表/待办「报关资料」列（有/无） -->
+    <el-dialog
+      v-model="blockedAddVisible"
+      title="新增 · 暂时无法出口"
+      width="560px"
+      append-to-body
+      destroy-on-close
+      class="out-th-config-add-dialog"
+      @closed="blockedModelDraft = ''; blockedRemarkDraft = ''">
+      <p class="config-dialog-hint">粘贴料号批量新增，或下载模板后 Excel 导入。</p>
+      <el-input
+        v-model="blockedModelDraft"
+        type="textarea"
+        :rows="6"
+        placeholder="料号：每行一个，或逗号 / 分号 / Tab 分隔" />
+      <el-input
+        v-model="blockedRemarkDraft"
+        type="textarea"
+        :rows="2"
+        resize="none"
+        class="config-add-remark"
+        placeholder="备注（可选，写入本次新增）" />
+      <template #footer>
+        <el-button @click="openBlockedImportDialog">Excel导入</el-button>
+        <el-button @click="blockedAddVisible = false">取消</el-button>
+        <el-button type="primary" :loading="blockedModelSaving" @click="addBlockedModelsBatch">批量新增</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 报关资料：主界面仅查询 + 列表 -->
     <el-dialog
       v-model="customsModelVisible"
       title="报关资料"
-      width="720px"
+      width="920px"
+      top="6vh"
       append-to-body
       destroy-on-close
+      class="out-th-config-dialog"
       @open="loadCustomsModels">
-      <p class="page-admin-hint">维护料号与品名；命中后台账「报关资料」显示「有」（不可手改）。</p>
-      <div v-if="canEditConfigLists" class="blocked-batch-add">
-        <el-input
-          v-model="customsModelDraft"
-          type="textarea"
-          :rows="3"
-          placeholder="每行：料号[Tab或逗号]品名；也可只写料号" />
-        <div class="blocked-batch-actions">
-          <el-button @click="openCustomsImportDialog">Excel导入</el-button>
-          <el-button type="primary" :loading="customsModelSaving" @click="addCustomsModelsBatch">批量新增</el-button>
+      <div class="config-dialog-body">
+        <p class="config-dialog-hint">维护料号与品名；命中后台账报关显示「有」（不可手改）。</p>
+        <div class="config-toolbar">
+          <el-input
+            v-model="customsModelKeywordInput"
+            clearable
+            type="textarea"
+            :autosize="{ minRows: 1, maxRows: 3 }"
+            placeholder="查询料号：每行一个，或逗号 / 分号 / Tab 分隔"
+            class="config-toolbar-search"
+            @keydown.enter.exact.prevent="flushCustomsModelKeyword()"
+            @clear="flushCustomsModelKeyword('')" />
+          <div class="config-toolbar-actions">
+            <el-button type="primary" size="small" @click="flushCustomsModelKeyword()">查询</el-button>
+            <el-button v-if="canEditCustomsModels" size="small" @click="customsAddVisible = true">新增</el-button>
+            <el-button
+              v-if="canEditCustomsModels"
+              type="danger"
+              plain
+              size="small"
+              :disabled="!customsModelSelectedRows.length || customsModelSaving"
+              :loading="customsModelSaving"
+              @click="removeCustomsModelsBatch">
+              批量删除{{ customsModelSelectedRows.length ? `（${customsModelSelectedRows.length}）` : '' }}
+            </el-button>
+          </div>
         </div>
-      </div>
-      <div class="config-list-toolbar config-list-toolbar--search">
-        <el-input
-          v-model="customsModelKeywordInput"
-          clearable
-          type="textarea"
-          :autosize="{ minRows: 3, maxRows: 8 }"
-          placeholder="多料号精确查询：每行一个，或逗号/分号/Tab 分隔；回车或点「查询」"
-          class="config-list-search config-list-search--large"
-          @keydown.enter.exact.prevent="flushCustomsModelKeyword()"
-          @clear="flushCustomsModelKeyword('')" />
-        <el-button type="primary" size="small" @click="flushCustomsModelKeyword()">查询</el-button>
-        <el-button
-          v-if="canEditConfigLists"
-          type="danger"
-          plain
-          size="small"
-          :disabled="!customsModelSelectedRows.length || customsModelSaving"
-          :loading="customsModelSaving"
-          @click="removeCustomsModelsBatch">
-          批量删除{{ customsModelSelectedRows.length ? `（${customsModelSelectedRows.length}）` : '' }}
-        </el-button>
-      </div>
-      <el-table
-        v-loading="customsModelLoading"
-        :data="customsModelPagedRows"
-        border
-        size="small"
-        empty-text="暂无记录"
-        style="margin-top: 8px;"
-        max-height="360"
-        @selection-change="onCustomsModelSelectionChange">
-        <el-table-column v-if="canEditConfigLists" type="selection" width="42" align="center" />
-        <el-table-column prop="model" label="料号" min-width="180" :resizable="true">
-          <template #default="{ row }">
-            <el-input
-              v-if="canEditConfigLists && customsEditId === row.id"
-              v-model="customsEditModel"
-              size="small"
-              @keyup.enter="saveCustomsModelEdit(row)" />
-            <span v-else>{{ row.model }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="productName" label="品名" min-width="180" :resizable="true">
-          <template #default="{ row }">
-            <el-input
-              v-if="canEditConfigLists && customsEditId === row.id"
-              v-model="customsEditProductName"
-              size="small"
-              @keyup.enter="saveCustomsModelEdit(row)" />
-            <span v-else>{{ row.productName || '—' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="canEditConfigLists" label="操作" min-width="60" align="center" :resizable="true">
-          <template #default="{ row }">
-            <div class="row-op-actions">
-              <template v-if="customsEditId === row.id">
-                <button type="button" class="row-op-chip is-green" :disabled="customsModelSaving" @click="saveCustomsModelEdit(row)">保存</button>
-                <button type="button" class="row-op-chip is-muted" @click="cancelCustomsModelEdit">取消</button>
+        <div class="config-dialog-table-wrap">
+          <el-table
+            v-loading="customsModelLoading"
+            :data="customsModelPagedRows"
+            border
+            size="small"
+            empty-text="暂无记录"
+            height="100%"
+            @selection-change="onCustomsModelSelectionChange">
+            <el-table-column v-if="canEditCustomsModels" type="selection" width="42" align="center" />
+            <el-table-column prop="model" label="料号" min-width="180" :resizable="true">
+              <template #default="{ row }">
+                <el-input
+                  v-if="canEditCustomsModels && customsEditId === row.id"
+                  v-model="customsEditModel"
+                  size="small"
+                  @keyup.enter="saveCustomsModelEdit(row)" />
+                <span v-else>{{ row.model }}</span>
               </template>
-              <template v-else>
-                <button type="button" class="row-op-chip is-green" @click="startCustomsModelEdit(row)">编辑</button>
-                <button type="button" class="row-op-chip is-pink" @click="removeCustomsModel(row)">删除</button>
+            </el-table-column>
+            <el-table-column prop="productName" label="品名" min-width="180" :resizable="true">
+              <template #default="{ row }">
+                <el-input
+                  v-if="canEditCustomsModels && customsEditId === row.id"
+                  v-model="customsEditProductName"
+                  size="small"
+                  @keyup.enter="saveCustomsModelEdit(row)" />
+                <span v-else>{{ row.productName || '—' }}</span>
               </template>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-      <div class="config-list-pager">
-        <el-pagination
-          v-model:current-page="customsModelPage.pageNum"
-          v-model:page-size="customsModelPage.pageSize"
-          :page-sizes="CONFIG_LIST_PAGE_SIZES"
-          layout="total, sizes, prev, pager, next"
-          :total="customsModelFilteredRows.length" />
+            </el-table-column>
+            <el-table-column prop="createdBy" label="创建人" width="100" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.createdBy || '—' }}</template>
+            </el-table-column>
+            <el-table-column prop="createdAt" label="创建时间" width="160">
+              <template #default="{ row }">{{ formatOutThDateTime(row.createdAt) || '—' }}</template>
+            </el-table-column>
+            <el-table-column v-if="canEditCustomsModels" label="操作" width="132" align="center" fixed="right">
+              <template #default="{ row }">
+                <div class="row-op-actions">
+                  <template v-if="customsEditId === row.id">
+                    <button type="button" class="row-op-chip is-green" :disabled="customsModelSaving" @click="saveCustomsModelEdit(row)">保存</button>
+                    <button type="button" class="row-op-chip is-muted" @click="cancelCustomsModelEdit">取消</button>
+                  </template>
+                  <template v-else>
+                    <button type="button" class="row-op-chip is-green" @click="startCustomsModelEdit(row)">编辑</button>
+                    <button type="button" class="row-op-chip is-pink" @click="removeCustomsModel(row)">删除</button>
+                  </template>
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+        <div class="config-list-pager">
+          <el-pagination
+            v-model:current-page="customsModelPage.pageNum"
+            v-model:page-size="customsModelPage.pageSize"
+            :page-sizes="CONFIG_LIST_PAGE_SIZES"
+            layout="total, sizes, prev, pager, next"
+            :total="customsModelFilteredRows.length" />
+        </div>
       </div>
       <template #footer>
         <el-button type="primary" @click="customsModelVisible = false">关闭</el-button>
       </template>
     </el-dialog>
 
-    <!-- 研发调拨仓：工厂 / 仓库名称 / SAP 库存地点 / 状态 -->
+    <el-dialog
+      v-model="customsAddVisible"
+      title="新增 · 报关资料"
+      width="560px"
+      append-to-body
+      destroy-on-close
+      class="out-th-config-add-dialog"
+      @closed="customsModelDraft = ''">
+      <p class="config-dialog-hint">粘贴料号与品名批量新增，或下载模板后 Excel 导入。</p>
+      <el-input
+        v-model="customsModelDraft"
+        type="textarea"
+        :rows="8"
+        placeholder="每行：料号[Tab或逗号]品名；也可只写料号" />
+      <template #footer>
+        <el-button @click="openCustomsImportDialog">Excel导入</el-button>
+        <el-button @click="customsAddVisible = false">取消</el-button>
+        <el-button type="primary" :loading="customsModelSaving" @click="addCustomsModelsBatch">批量新增</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 仓位：主界面仅查询 + 列表 -->
     <el-dialog
       v-model="warehouseLocationVisible"
       title="仓位"
-      width="96vw"
-      top="4vh"
+      width="960px"
+      top="6vh"
       append-to-body
       destroy-on-close
-      class="out-th-warehouse-dialog"
+      class="out-th-config-dialog"
       @open="loadWarehouseLocations">
-      <p class="page-admin-hint">维护研发调拨仓名称与 SAP 库存地点；工厂 + SAP 库存地点不可重复。列表按 SAP 库存地点排序。请下载模板后 Excel 导入。</p>
-      <div class="warehouse-dialog-toolbar config-list-toolbar--search">
-        <el-input
-          v-model="warehouseLocationKeywordInput"
-          clearable
-          type="textarea"
-          :autosize="{ minRows: 3, maxRows: 8 }"
-          placeholder="多值精确查询：工厂 / 仓库名称 / SAP 库存地点；每行一个或逗号分隔；回车或点「查询」"
-          class="config-list-search config-list-search--large"
-          @keydown.enter.exact.prevent="flushWarehouseLocationKeyword()"
-          @clear="flushWarehouseLocationKeyword('')" />
-        <el-button type="primary" size="small" @click="flushWarehouseLocationKeyword()">查询</el-button>
-        <el-button
-          v-if="canEditConfigLists"
-          size="small"
-          @click="openWarehouseImportDialog">
-          Excel导入
-        </el-button>
-        <el-button
-          v-if="canEditConfigLists"
-          type="danger"
-          plain
-          size="small"
-          :disabled="!warehouseLocationSelectedRows.length || warehouseLocationSaving"
-          :loading="warehouseLocationSaving"
-          @click="removeWarehouseLocationsBatch">
-          批量删除{{ warehouseLocationSelectedRows.length ? `（${warehouseLocationSelectedRows.length}）` : '' }}
-        </el-button>
-      </div>
-      <el-table
-        v-loading="warehouseLocationLoading"
-        :data="warehouseLocationPagedRows"
-        border
-        size="small"
-        empty-text="暂无记录"
-        class="warehouse-dialog-table"
-        height="calc(92vh - 270px)"
-        @selection-change="onWarehouseLocationSelectionChange">
-        <el-table-column v-if="canEditConfigLists" type="selection" width="40" align="center" />
-        <el-table-column prop="factoryCode" label="工厂" width="72" align="center">
-          <template #default="{ row }">
-            <el-input
-              v-if="canEditConfigLists && warehouseEditId === row.id"
-              v-model="warehouseEditForm.factoryCode"
-              size="small" />
-            <span v-else>{{ row.factoryCode || '—' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="sapLocation" label="SAP库存地点" width="110" align="center" sortable>
-          <template #default="{ row }">
-            <el-input
-              v-if="canEditConfigLists && warehouseEditId === row.id"
-              v-model="warehouseEditForm.sapLocation"
-              size="small" />
-            <span v-else>{{ row.sapLocation || '—' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="warehouseName" label="仓库名称" min-width="160">
-          <template #default="{ row }">
-            <el-input
-              v-if="canEditConfigLists && warehouseEditId === row.id"
-              v-model="warehouseEditForm.warehouseName"
-              size="small" />
-            <span v-else>{{ row.warehouseName || '—' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="warehouseStatus" label="仓库状态" width="100" align="center">
-          <template #default="{ row }">
-            <el-select
-              v-if="canEditConfigLists && warehouseEditId === row.id"
-              v-model="warehouseEditForm.warehouseStatus"
+      <div class="config-dialog-body">
+        <p class="config-dialog-hint">工厂 + SAP 库存地点不可重复；列表按 SAP 排序。</p>
+        <div class="config-toolbar">
+          <el-input
+            v-model="warehouseLocationKeywordInput"
+            clearable
+            type="textarea"
+            :autosize="{ minRows: 1, maxRows: 3 }"
+            placeholder="查询：工厂 / 仓库名称 / SAP 库存地点；每行一个或逗号分隔"
+            class="config-toolbar-search"
+            @keydown.enter.exact.prevent="flushWarehouseLocationKeyword()"
+            @clear="flushWarehouseLocationKeyword('')" />
+          <div class="config-toolbar-actions">
+            <el-button type="primary" size="small" @click="flushWarehouseLocationKeyword()">查询</el-button>
+            <el-button v-if="canEditWarehouse" size="small" @click="warehouseAddVisible = true">新增</el-button>
+            <el-button
+              v-if="canEditWarehouse"
+              type="danger"
+              plain
               size="small"
-              style="width: 100%;">
-              <el-option v-for="opt in WAREHOUSE_STATUS_OPTIONS" :key="opt" :label="opt" :value="opt" />
-            </el-select>
-            <span v-else>{{ row.warehouseStatus || '—' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="canEditConfigLists" label="操作" min-width="60" align="center">
-          <template #default="{ row }">
-            <div class="row-op-actions">
-              <template v-if="warehouseEditId === row.id">
-                <button type="button" class="row-op-chip is-green" :disabled="warehouseLocationSaving" @click="saveWarehouseLocationEdit(row)">保存</button>
-                <button type="button" class="row-op-chip is-muted" @click="cancelWarehouseLocationEdit">取消</button>
+              :disabled="!warehouseLocationSelectedRows.length || warehouseLocationSaving"
+              :loading="warehouseLocationSaving"
+              @click="removeWarehouseLocationsBatch">
+              批量删除{{ warehouseLocationSelectedRows.length ? `（${warehouseLocationSelectedRows.length}）` : '' }}
+            </el-button>
+          </div>
+        </div>
+        <div class="config-dialog-table-wrap">
+          <el-table
+            v-loading="warehouseLocationLoading"
+            :data="warehouseLocationPagedRows"
+            border
+            size="small"
+            empty-text="暂无记录"
+            height="100%"
+            @selection-change="onWarehouseLocationSelectionChange">
+            <el-table-column v-if="canEditWarehouse" type="selection" width="40" align="center" />
+            <el-table-column prop="factoryCode" label="工厂" width="72" align="center">
+              <template #default="{ row }">
+                <el-input
+                  v-if="canEditWarehouse && warehouseEditId === row.id"
+                  v-model="warehouseEditForm.factoryCode"
+                  size="small" />
+                <span v-else>{{ row.factoryCode || '—' }}</span>
               </template>
-              <template v-else>
-                <button type="button" class="row-op-chip is-green" @click="startWarehouseLocationEdit(row)">编辑</button>
-                <button type="button" class="row-op-chip is-pink" @click="removeWarehouseLocation(row)">删除</button>
+            </el-table-column>
+            <el-table-column prop="sapLocation" label="SAP库存地点" width="110" align="center" sortable>
+              <template #default="{ row }">
+                <el-input
+                  v-if="canEditWarehouse && warehouseEditId === row.id"
+                  v-model="warehouseEditForm.sapLocation"
+                  size="small" />
+                <span v-else>{{ row.sapLocation || '—' }}</span>
               </template>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-      <div class="config-list-pager">
-        <el-pagination
-          v-model:current-page="warehouseLocationPage.pageNum"
-          v-model:page-size="warehouseLocationPage.pageSize"
-          :page-sizes="CONFIG_LIST_PAGE_SIZES"
-          layout="total, sizes, prev, pager, next"
-          :total="warehouseLocationFilteredRows.length" />
+            </el-table-column>
+            <el-table-column prop="warehouseName" label="仓库名称" min-width="180">
+              <template #default="{ row }">
+                <el-input
+                  v-if="canEditWarehouse && warehouseEditId === row.id"
+                  v-model="warehouseEditForm.warehouseName"
+                  size="small" />
+                <span v-else>{{ row.warehouseName || '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="warehouseStatus" label="仓库状态" width="100" align="center">
+              <template #default="{ row }">
+                <el-select
+                  v-if="canEditWarehouse && warehouseEditId === row.id"
+                  v-model="warehouseEditForm.warehouseStatus"
+                  size="small"
+                  style="width: 100%;">
+                  <el-option v-for="opt in WAREHOUSE_STATUS_OPTIONS" :key="opt" :label="opt" :value="opt" />
+                </el-select>
+                <span v-else>{{ row.warehouseStatus || '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="createdBy" label="创建人" width="100" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.createdBy || '—' }}</template>
+            </el-table-column>
+            <el-table-column prop="createdAt" label="创建时间" width="160">
+              <template #default="{ row }">{{ formatOutThDateTime(row.createdAt) || '—' }}</template>
+            </el-table-column>
+            <el-table-column v-if="canEditWarehouse" label="操作" width="132" align="center" fixed="right">
+              <template #default="{ row }">
+                <div class="row-op-actions">
+                  <template v-if="warehouseEditId === row.id">
+                    <button type="button" class="row-op-chip is-green" :disabled="warehouseLocationSaving" @click="saveWarehouseLocationEdit(row)">保存</button>
+                    <button type="button" class="row-op-chip is-muted" @click="cancelWarehouseLocationEdit">取消</button>
+                  </template>
+                  <template v-else>
+                    <button type="button" class="row-op-chip is-green" @click="startWarehouseLocationEdit(row)">编辑</button>
+                    <button type="button" class="row-op-chip is-pink" @click="removeWarehouseLocation(row)">删除</button>
+                  </template>
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+        <div class="config-list-pager">
+          <el-pagination
+            v-model:current-page="warehouseLocationPage.pageNum"
+            v-model:page-size="warehouseLocationPage.pageSize"
+            :page-sizes="CONFIG_LIST_PAGE_SIZES"
+            layout="total, sizes, prev, pager, next"
+            :total="warehouseLocationFilteredRows.length" />
+        </div>
       </div>
       <template #footer>
         <el-button type="primary" @click="warehouseLocationVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="warehouseAddVisible"
+      title="新增 · 仓位"
+      width="480px"
+      append-to-body
+      destroy-on-close
+      class="out-th-config-add-dialog">
+      <p class="config-dialog-hint">请下载模板填写后 Excel 导入。工厂 + SAP 库存地点不可重复。</p>
+      <template #footer>
+        <el-button @click="warehouseAddVisible = false">取消</el-button>
+        <el-button type="primary" @click="openWarehouseImportDialog">Excel导入</el-button>
       </template>
     </el-dialog>
 
@@ -1766,7 +1834,7 @@
     <el-dialog
       v-model="pageAdminVisible"
       title="权限管控 · 外发泰国"
-      width="720px"
+      width="960px"
       append-to-body
       destroy-on-close
       class="out-th-sys-dialog"
@@ -2831,15 +2899,25 @@ const authenticated = ref(false)
 const authUsername = ref('')
 /** 超级管理员：文件库 admin，或本页授权的 super_admin；可「权限管控」 */
 const authIsManager = ref(false)
-/** PMC / 超级管理员：可打开「新增物料」页 */
+/** 能力 flag：来自 /page-admins/me（角色权限矩阵） */
 const canCreateMaterial = ref(false)
-/** 外发单详细可改状态：物料管理员 或 超级管理员（与文件库目录权限无关） */
-const canManageOutTh = ref(false)
-/** 删除单据/物料：仅 PMC */
+const canManageOutTh = ref(false) // changeStatus
 const canDeleteOutTh = ref(false)
-/** 拆合单：仅物料管理员、超级管理员 */
 const canSplitMergeForm = ref(false)
-/** 查看角色：只读 */
+const canExport = ref(false)
+const canFormEdit = ref(false)
+const canEditUrgencyFlag = ref(false)
+const canCreateFormFromMaterials = ref(false)
+const canExtendedEntry = ref(false)
+const canViewBlocked = ref(false)
+const canEditBlocked = ref(false)
+const canViewCustoms = ref(false)
+const canEditCustomsModels = ref(false)
+const canViewWarehouse = ref(false)
+const canEditWarehouse = ref(false)
+const canAccessFiles = ref(false)
+const canAccessTodo = ref(false)
+/** 查看角色标记（展示用；具体能力以矩阵为准） */
 const isViewer = ref(false)
 /** PMC 角色（不含超级管理员） */
 const isPmc = ref(false)
@@ -2847,18 +2925,11 @@ const isPmc = ref(false)
 const pmcFormCreatorFilterInitialized = ref(false)
 /** 权限管控入口 */
 const canGrantRoles = ref(false)
-/** 从物料建单：PMC、物料管理员、超级管理员 */
-const canCreateFormFromMaterials = computed(() => canCreateMaterial.value || canManageOutTh.value)
-/** 配置清单（报关 / 暂时无法出口 / 仓位）：能看见即可维护 */
-const canEditConfigLists = computed(() => !isViewer.value && (canCreateMaterial.value || canManageOutTh.value))
-/** 改紧急程度：仅 PMC、超级管理员 */
 function canEditUrgency(row) {
   if (!row) return false
   if (normalizeOutThStatus(row.status) === '结案') return false
-  return canCreateMaterial.value && !isViewer.value
+  return canEditUrgencyFlag.value
 }
-/** 待办 Tab：物料管理员 或 超级管理员 */
-const canAccessTodo = computed(() => canManageOutTh.value)
 const pageAdminVisible = ref(false)
 const guideVisible = ref(false)
 const guideSection = ref('')
@@ -2951,7 +3022,7 @@ async function onGuideFocusAction(action) {
     return
   }
   if (key === 'extended') {
-    if (!canManageOutTh.value) {
+    if (!canExtendedEntry.value) {
       ElMessage.error('当前账号无扩展录入权限')
       return
     }
@@ -2983,8 +3054,8 @@ async function onGuideFocusAction(action) {
     return
   }
   if (key === 'customs') {
-    if (!canCreateMaterial.value && !canManageOutTh.value) {
-      ElMessage.error('当前账号无法查看报关资料')
+    if (!canViewCustoms.value) {
+      ElMessage.error('当前账号无报关资料查看权限')
       return
     }
     await nextTick()
@@ -3015,6 +3086,10 @@ const exportDialogVisible = ref(false)
 const exportSaving = ref(false)
 
 function openExportDialog() {
+  if (!canExport.value) {
+    ElMessage.error('当前账号无导出权限')
+    return
+  }
   exportDialogVisible.value = true
 }
 
@@ -3028,6 +3103,10 @@ function parseExportFormNos(formNosText) {
 }
 
 async function onExportConfirm({ startMonth, endMonth, sheets, formNosText }) {
+  if (!canExport.value) {
+    ElMessage.error('当前账号无导出权限')
+    return
+  }
   if (exportSaving.value) return
   exportSaving.value = true
   loading.value = true
@@ -3047,6 +3126,7 @@ async function onExportConfirm({ startMonth, endMonth, sheets, formNosText }) {
   }
 }
 const blockedModelVisible = ref(false)
+const blockedAddVisible = ref(false)
 const blockedModelLoading = ref(false)
 const blockedModelSaving = ref(false)
 const blockedModelRows = ref([])
@@ -3074,6 +3154,7 @@ const blockedModelPagedRows = computed(() => {
 })
 
 const customsModelVisible = ref(false)
+const customsAddVisible = ref(false)
 const customsModelLoading = ref(false)
 const customsModelSaving = ref(false)
 const customsModelRows = ref([])
@@ -3104,6 +3185,7 @@ const customsModelKeySet = ref(new Set())
 const WAREHOUSE_STATUS_OPTIONS = ['仓库启用', '仓库停用']
 const CONFIG_LIST_PAGE_SIZES = [20, 50, 100, 200]
 const warehouseLocationVisible = ref(false)
+const warehouseAddVisible = ref(false)
 const warehouseLocationLoading = ref(false)
 const warehouseLocationSaving = ref(false)
 const warehouseLocationRows = ref([])
@@ -4492,14 +4574,30 @@ function resetHeaderFiltersAndSort(tabName) {
 
 async function refreshOutThManagePermission() {
   const loggedIn = authenticated.value || !!authUsername.value || readIsManager()
-  if (!loggedIn) {
+  function clearPerms() {
     canCreateMaterial.value = false
     canManageOutTh.value = false
     canDeleteOutTh.value = false
     canSplitMergeForm.value = false
+    canExport.value = false
+    canFormEdit.value = false
+    canEditUrgencyFlag.value = false
+    canCreateFormFromMaterials.value = false
+    canExtendedEntry.value = false
+    canViewBlocked.value = false
+    canEditBlocked.value = false
+    canViewCustoms.value = false
+    canEditCustomsModels.value = false
+    canViewWarehouse.value = false
+    canEditWarehouse.value = false
+    canAccessFiles.value = false
+    canAccessTodo.value = false
     isViewer.value = false
     isPmc.value = false
     canGrantRoles.value = false
+  }
+  if (!loggedIn) {
+    clearPerms()
     if (activeTab.value === 'todo') activeTab.value = 'form'
     return
   }
@@ -4510,6 +4608,21 @@ async function refreshOutThManagePermission() {
     canManageOutTh.value = !!data.canManage
     canDeleteOutTh.value = !!data.canDelete
     canSplitMergeForm.value = !!data.canSplitMerge
+    canExport.value = !!data.canExport
+    canFormEdit.value = data.canFormEdit != null ? !!data.canFormEdit : (!!data.canCreateMaterial || !!data.canManage)
+    canEditUrgencyFlag.value = data.canEditUrgency != null ? !!data.canEditUrgency : !!data.canCreateMaterial
+    canCreateFormFromMaterials.value = data.canCreateFormFromMaterials != null
+      ? !!data.canCreateFormFromMaterials
+      : (!!data.canCreateMaterial || !!data.canManage)
+    canExtendedEntry.value = data.canExtendedEntry != null ? !!data.canExtendedEntry : !!data.canManage
+    canViewBlocked.value = data.canViewBlocked != null ? !!data.canViewBlocked : (!!data.canCreateMaterial || !!data.canManage)
+    canEditBlocked.value = data.canEditBlocked != null ? !!data.canEditBlocked : (!!data.canCreateMaterial || !!data.canManage)
+    canViewCustoms.value = data.canViewCustoms != null ? !!data.canViewCustoms : (!!data.canCreateMaterial || !!data.canManage)
+    canEditCustomsModels.value = data.canEditCustoms != null ? !!data.canEditCustoms : !!data.canManage
+    canViewWarehouse.value = data.canViewWarehouse != null ? !!data.canViewWarehouse : (!!data.canCreateMaterial || !!data.canManage)
+    canEditWarehouse.value = data.canEditWarehouse != null ? !!data.canEditWarehouse : (!!data.canCreateMaterial || !!data.canManage)
+    canAccessFiles.value = data.canAccessFiles != null ? !!data.canAccessFiles : !!data.canManage
+    canAccessTodo.value = data.canAccessTodo != null ? !!data.canAccessTodo : !!data.canManage
     isViewer.value = !!data.isViewer
     isPmc.value = !!data.isPmc
     canGrantRoles.value = !!data.canGrantRoles
@@ -4519,12 +4632,23 @@ async function refreshOutThManagePermission() {
     }
   } catch {
     const mgr = !!(authIsManager.value || readIsManager())
+    clearPerms()
     canCreateMaterial.value = mgr
     canManageOutTh.value = mgr
-    canDeleteOutTh.value = false
     canSplitMergeForm.value = mgr
-    isViewer.value = false
-    isPmc.value = false
+    canExport.value = mgr
+    canFormEdit.value = mgr
+    canEditUrgencyFlag.value = mgr
+    canCreateFormFromMaterials.value = mgr
+    canExtendedEntry.value = mgr
+    canViewBlocked.value = mgr
+    canEditBlocked.value = mgr
+    canViewCustoms.value = mgr
+    canEditCustomsModels.value = mgr
+    canViewWarehouse.value = mgr
+    canEditWarehouse.value = mgr
+    canAccessFiles.value = mgr
+    canAccessTodo.value = mgr
     canGrantRoles.value = mgr
     if (mgr) authIsManager.value = true
     if (!canAccessTodo.value && activeTab.value === 'todo') activeTab.value = 'form'
@@ -4539,11 +4663,11 @@ async function onAuthReady(payload) {
   queryData()
 }
 
-/** 表单编辑：PMC / 物料管理员 / 超管可改，查看不可；结案不可改 */
+/** 表单编辑：矩阵 formEdit；结案不可改 */
 function canOperateForm(row) {
   if (!row) return false
   if (normalizeOutThStatus(row.status) === '结案') return false
-  return !isViewer.value && (canCreateMaterial.value || canManageOutTh.value)
+  return canFormEdit.value
 }
 
 /** 仅 PMC 可删，且仅「待办」状态单据 */
@@ -4610,7 +4734,7 @@ const formRowOpColumnWidth = computed(() => {
   }
   if (!sample.length) {
     const labels = ['详情']
-    if (!isViewer.value && (canCreateMaterial.value || canManageOutTh.value)) labels.push('编辑')
+    if (canFormEdit.value) labels.push('编辑')
     if (canManageOutTh.value) labels.push('改状态')
     if (canAccessTodo.value) labels.push('加入待办')
     if (canSplitMergeForm.value) labels.push('拆单')
@@ -5315,6 +5439,19 @@ function onAuthLogout() {
   canManageOutTh.value = false
   canDeleteOutTh.value = false
   canSplitMergeForm.value = false
+  canExport.value = false
+  canFormEdit.value = false
+  canEditUrgencyFlag.value = false
+  canCreateFormFromMaterials.value = false
+  canExtendedEntry.value = false
+  canViewBlocked.value = false
+  canEditBlocked.value = false
+  canViewCustoms.value = false
+  canEditCustomsModels.value = false
+  canViewWarehouse.value = false
+  canEditWarehouse.value = false
+  canAccessFiles.value = false
+  canAccessTodo.value = false
   isViewer.value = false
   isPmc.value = false
   canGrantRoles.value = false
@@ -5594,8 +5731,8 @@ async function openAddRowDialog() {
 }
 
 function openExtendedEntryDialog() {
-  if (!canManageOutTh.value) {
-    ElMessage.error('仅物料管理员可扩展录入')
+  if (!canExtendedEntry.value) {
+    ElMessage.error('当前账号无扩展录入权限')
     return
   }
   // 扩展录入不预置空行，用「选择单号」载入
@@ -6192,7 +6329,7 @@ const batchExtendedEntryCount = computed(() => {
   return 0
 })
 
-const canBatchExtendedEntry = computed(() => canManageOutTh.value && batchExtendedEntryCount.value > 0)
+const canBatchExtendedEntry = computed(() => canExtendedEntry.value && batchExtendedEntryCount.value > 0)
 
 /** 勾选单据/物料后批量打开扩展录入表格 */
 async function openBatchExtendedEntry() {
@@ -6345,6 +6482,7 @@ async function onImportDialogConfirm(rows) {
       const res = await createOutThBlockedModelsBatch(models, remark)
       ElMessage.success(res?.message || '导入成功')
       importDialogVisible.value = false
+      blockedAddVisible.value = false
       await loadBlockedModels()
       return
     }
@@ -6362,6 +6500,7 @@ async function onImportDialogConfirm(rows) {
       const res = await createOutThCustomsModelsBatch(rows)
       ElMessage.success(res?.message || '导入成功')
       importDialogVisible.value = false
+      customsAddVisible.value = false
       await loadCustomsModels()
       await queryData()
       return
@@ -6384,6 +6523,7 @@ async function onImportDialogConfirm(rows) {
       const skipped = res?.data?.skippedCount ?? 0
       ElMessage.success(res?.message || `导入完成：新增 ${created} 条${skipped ? `，跳过 ${skipped} 条` : ''}`)
       importDialogVisible.value = false
+      warehouseAddVisible.value = false
       await loadWarehouseLocations()
       await refreshWarehouseLocationOptions()
       return
@@ -7583,7 +7723,7 @@ async function loadBlockedModels() {
 }
 
 async function addBlockedModelsBatch() {
-  if (!canEditConfigLists.value) {
+  if (!canEditBlocked.value) {
     ElMessage.error('当前账号无配置维护权限')
     return
   }
@@ -7604,6 +7744,7 @@ async function addBlockedModelsBatch() {
       ElMessage.error(`全部已存在，跳过 ${skipped} 条`)
     } else {
       ElMessage.success(res?.message || (`已新增 ${created} 条` + (skipped ? `，跳过 ${skipped} 条` : '')))
+      blockedAddVisible.value = false
     }
     blockedModelDraft.value = ''
     blockedRemarkDraft.value = ''
@@ -7636,7 +7777,7 @@ function cancelBlockedModelEdit() {
 }
 
 async function saveBlockedModelEdit(row) {
-  if (!canEditConfigLists.value || blockedModelSaving.value) return
+  if (!canEditBlocked.value || blockedModelSaving.value) return
   const model = String(blockedEditModel.value || '').trim()
   if (!model) {
     ElMessage.error('请填写料号')
@@ -7657,7 +7798,7 @@ async function saveBlockedModelEdit(row) {
 }
 
 async function removeBlockedModel(row) {
-  if (!canEditConfigLists.value) return
+  if (!canEditBlocked.value) return
   try {
     await ElMessageBox.confirm(`确定删除料号「${row.model}」？`, '删除确认', {
       type: 'error',
@@ -7681,7 +7822,7 @@ function onBlockedModelSelectionChange(rows) {
 }
 
 async function removeBlockedModelsBatch() {
-  if (!canEditConfigLists.value || blockedModelSaving.value) return
+  if (!canEditBlocked.value || blockedModelSaving.value) return
   const rows = blockedModelSelectedRows.value.filter(r => r?.id)
   if (!rows.length) {
     ElMessage.error('请先勾选要删除的料号')
@@ -7717,6 +7858,10 @@ async function removeBlockedModelsBatch() {
 }
 
 function openCustomsModelDialog() {
+  if (!canViewCustoms.value) {
+    ElMessage.error('当前账号无报关资料查看权限')
+    return
+  }
   customsModelVisible.value = true
 }
 
@@ -7988,7 +8133,7 @@ function parseCustomsDraft(text) {
 }
 
 async function addCustomsModelsBatch() {
-  if (!canEditConfigLists.value || customsModelSaving.value) return
+  if (!canEditCustomsModels.value || customsModelSaving.value) return
   const rows = parseCustomsDraft(customsModelDraft.value)
   if (!rows.length) {
     ElMessage.error('请填写料号')
@@ -8004,6 +8149,7 @@ async function addCustomsModelsBatch() {
       ElMessage.error(`全部已存在，跳过 ${skipped} 条`)
     } else {
       ElMessage.success(res?.message || (`已新增 ${created} 条` + (skipped ? `，跳过 ${skipped} 条` : '')))
+      customsAddVisible.value = false
     }
     customsModelDraft.value = ''
     await loadCustomsModels()
@@ -8028,7 +8174,7 @@ function cancelCustomsModelEdit() {
 }
 
 async function saveCustomsModelEdit(row) {
-  if (!canEditConfigLists.value || customsModelSaving.value) return
+  if (!canEditCustomsModels.value || customsModelSaving.value) return
   const model = String(customsEditModel.value || '').trim()
   if (!model) {
     ElMessage.error('请填写料号')
@@ -8049,7 +8195,7 @@ async function saveCustomsModelEdit(row) {
 }
 
 async function removeCustomsModel(row) {
-  if (!canEditConfigLists.value) return
+  if (!canEditCustomsModels.value) return
   try {
     await ElMessageBox.confirm(`确定删除料号「${row.model}」？删除后对应台账报关资料将变为「无」。`, '删除确认', {
       type: 'error',
@@ -8074,7 +8220,7 @@ function onCustomsModelSelectionChange(rows) {
 }
 
 async function removeCustomsModelsBatch() {
-  if (!canEditConfigLists.value || customsModelSaving.value) return
+  if (!canEditCustomsModels.value || customsModelSaving.value) return
   const rows = customsModelSelectedRows.value.filter(r => r?.id)
   if (!rows.length) {
     ElMessage.error('请先勾选要删除的料号')
@@ -8111,6 +8257,10 @@ async function removeCustomsModelsBatch() {
 }
 
 function openWarehouseLocationDialog() {
+  if (!canViewWarehouse.value) {
+    ElMessage.error('当前账号无仓位查看权限')
+    return
+  }
   warehouseLocationVisible.value = true
 }
 
@@ -8150,7 +8300,7 @@ function startWarehouseLocationEdit(row) {
 }
 
 async function saveWarehouseLocationEdit(row) {
-  if (!canEditConfigLists.value || warehouseLocationSaving.value) return
+  if (!canEditWarehouse.value || warehouseLocationSaving.value) return
   const factoryCode = String(warehouseEditForm.factoryCode || '').trim()
   const warehouseName = String(warehouseEditForm.warehouseName || '').trim()
   const sapLocation = String(warehouseEditForm.sapLocation || '').trim()
@@ -8173,7 +8323,7 @@ async function saveWarehouseLocationEdit(row) {
 }
 
 async function removeWarehouseLocation(row) {
-  if (!canEditConfigLists.value) return
+  if (!canEditWarehouse.value) return
   const label = `${row.factoryCode || ''} / ${row.warehouseName || ''} / ${row.sapLocation || ''}`
   try {
     await ElMessageBox.confirm(`确定删除仓位「${label}」？`, '删除确认', {
@@ -8198,7 +8348,7 @@ function onWarehouseLocationSelectionChange(rows) {
 }
 
 async function removeWarehouseLocationsBatch() {
-  if (!canEditConfigLists.value || warehouseLocationSaving.value) return
+  if (!canEditWarehouse.value || warehouseLocationSaving.value) return
   const rows = warehouseLocationSelectedRows.value.filter(r => r?.id)
   if (!rows.length) {
     ElMessage.error('请先勾选要删除的记录')
@@ -8234,8 +8384,8 @@ async function removeWarehouseLocationsBatch() {
 }
 
 function openFileRecordDialog() {
-  if (!canManageOutTh.value) {
-    ElMessage.error('仅管理员可查看文件记录')
+  if (!canAccessFiles.value) {
+    ElMessage.error('当前账号无文件记录权限')
     return
   }
   fileRecordVisible.value = true
@@ -8250,7 +8400,7 @@ function formatFileSize(size) {
 }
 
 async function loadFileRecords() {
-  if (!canManageOutTh.value) return
+  if (!canAccessFiles.value) return
   fileRecordLoading.value = true
   fileRecordRemark.value = ''
   try {
@@ -8267,8 +8417,8 @@ async function loadFileRecords() {
 async function onFileRecordPick(uploadFile) {
   const raw = uploadFile?.raw
   if (!raw || fileRecordUploading.value) return
-  if (!canManageOutTh.value) {
-    ElMessage.error('仅管理员可上传')
+  if (!canAccessFiles.value) {
+    ElMessage.error('当前账号无文件记录权限')
     return
   }
   fileRecordUploading.value = true
@@ -8293,7 +8443,7 @@ async function downloadFileRecord(row) {
 }
 
 async function removeFileRecord(row) {
-  if (!canManageOutTh.value) return
+  if (!canAccessFiles.value) return
   try {
     await ElMessageBox.confirm(`确定删除文件「${row.fileName}」？`, '删除确认', {
       type: 'error',
@@ -10519,45 +10669,100 @@ button.guide-jump:hover {
   line-height: 1.5;
 }
 
+:deep(.out-th-sys-dialog .el-dialog__body) {
+  height: min(70vh, 640px);
+  min-height: 420px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .page-admin-add {
   display: flex;
   gap: 8px;
   align-items: center;
 }
 
-.blocked-batch-add {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .warehouse-import-actions {
   margin-bottom: 8px;
 }
 
-.warehouse-dialog-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
+/* 仓位 / 报关资料 / 暂时无法出口：统一布局 */
+:deep(.out-th-config-dialog.el-dialog) {
+  max-width: 980px;
+  margin-bottom: 4vh;
 }
 
-.warehouse-dialog-toolbar .config-list-search {
+:deep(.out-th-config-dialog .el-dialog__body) {
+  padding: 8px 16px 4px;
+  height: min(78vh, 720px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+:deep(.out-th-config-dialog .el-dialog__footer) {
+  padding: 8px 16px 12px;
+}
+
+.config-dialog-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.config-dialog-hint {
+  margin: 0;
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.45;
+}
+
+.config-toolbar {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.config-toolbar-search {
   flex: 1;
   min-width: 0;
 }
 
-.warehouse-dialog-toolbar.config-list-toolbar--search {
-  align-items: flex-start;
+.config-toolbar-search :deep(textarea) {
+  min-height: 32px !important;
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 6px 10px;
 }
 
-.warehouse-dialog-table {
-  width: 100%;
-}
-
-.blocked-batch-actions {
+.config-toolbar-actions {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: flex-start;
+  flex-shrink: 0;
+  padding-top: 1px;
+}
+
+.config-add-remark {
+  margin-top: 10px;
+}
+
+:deep(.out-th-config-add-dialog .el-dialog__body) {
+  padding-top: 8px;
+  padding-bottom: 4px;
+}
+
+.config-dialog-table-wrap {
+  flex: 1;
+  min-height: 240px;
+  height: 0;
+  width: 100%;
+  overflow: hidden;
 }
 
 .config-list-toolbar {
@@ -10596,8 +10801,9 @@ button.guide-jump:hover {
 .config-list-pager {
   display: flex;
   justify-content: flex-end;
-  margin-top: 10px;
+  margin-top: 0;
   padding: 0 2px;
+  flex-shrink: 0;
 }
 
 .blocked-remark-text {
@@ -12852,12 +13058,4 @@ button.guide-jump:hover {
   --el-button-active-border-color: #967047;
 }
 
-.out-th-warehouse-dialog.el-dialog {
-  max-width: 1100px;
-  margin-bottom: 2vh;
-}
-.out-th-warehouse-dialog .el-dialog__body {
-  padding-top: 8px;
-  padding-bottom: 8px;
-}
 </style>

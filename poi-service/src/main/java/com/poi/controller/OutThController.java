@@ -445,6 +445,31 @@ public class OutThController {
         }
     }
 
+    /** 角色权限矩阵（仅超级管理员） */
+    @GetMapping("/role-permissions")
+    public Result<?> getRolePermissions(HttpServletRequest request) {
+        try {
+            return Result.success("查询成功", outThService.getRolePermissions(username(request)));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    /** 保存角色权限矩阵（仅超级管理员） */
+    @PutMapping("/role-permissions")
+    public Result<?> saveRolePermissions(@RequestBody(required = false) Map<String, Object> body,
+                                         HttpServletRequest request) {
+        try {
+            return Result.success("已保存", outThService.saveRolePermissions(username(request), body));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
     @GetMapping("/blocked-models")
     public Result<?> listBlockedModels(HttpServletRequest request) {
         try {

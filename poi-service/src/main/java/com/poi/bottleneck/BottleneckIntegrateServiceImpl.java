@@ -55,7 +55,7 @@ public class BottleneckIntegrateServiceImpl implements BottleneckIntegrateServic
     @Override
     public Map<String, Object> integrateFormulaAndSave(MultipartFile file, List<String> selectedModels) throws Exception {
         validateUpload(file);
-        return integrateAndSave(file.getBytes(), file.getOriginalFilename(), true, selectedModels);
+        return integrateAndSave(file.getBytes(), file.getOriginalFilename(), true, selectedModels, true);
     }
 
     @Override
@@ -65,19 +65,26 @@ public class BottleneckIntegrateServiceImpl implements BottleneckIntegrateServic
 
     @Override
     public Map<String, Object> integrateFormulaAndSave(byte[] input, String origFileName) throws Exception {
-        return integrateFormulaAndSave(input, origFileName, null);
+        return integrateFormulaAndSave(input, origFileName, null, true);
     }
 
     @Override
     public Map<String, Object> integrateFormulaAndSave(byte[] input, String origFileName,
                                                         List<String> selectedModels) throws Exception {
-        return integrateAndSave(input, origFileName, true, selectedModels);
+        return integrateFormulaAndSave(input, origFileName, selectedModels, true);
+    }
+
+    @Override
+    public Map<String, Object> integrateFormulaAndSave(byte[] input, String origFileName,
+                                                        List<String> selectedModels,
+                                                        boolean mergePnColumn) throws Exception {
+        return integrateAndSave(input, origFileName, true, selectedModels, mergePnColumn);
     }
 
     @Override
     public Map<String, Object> integrateValueAndSave(MultipartFile file, List<String> selectedModels) throws Exception {
         validateUpload(file);
-        return integrateAndSave(file.getBytes(), file.getOriginalFilename(), false, selectedModels);
+        return integrateAndSave(file.getBytes(), file.getOriginalFilename(), false, selectedModels, true);
     }
 
     @Override
@@ -93,7 +100,7 @@ public class BottleneckIntegrateServiceImpl implements BottleneckIntegrateServic
     @Override
     public Map<String, Object> integrateValueAndSave(byte[] input, String origFileName,
                                                       List<String> selectedModels) throws Exception {
-        return integrateAndSave(input, origFileName, false, selectedModels);
+        return integrateAndSave(input, origFileName, false, selectedModels, true);
     }
 
     @Override
@@ -143,43 +150,52 @@ public class BottleneckIntegrateServiceImpl implements BottleneckIntegrateServic
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> clearIntegrateHistory() {
         int formulaDeleted = excelFileMapper.deleteByCategory(FILE_CATEGORY);
+        int formulaUnmergeDeleted = excelFileMapper.deleteByCategory(FILE_CATEGORY_FORMULA_UNMERGE_PN);
         int valueDeleted = excelFileMapper.deleteByCategory(FILE_CATEGORY_VALUE);
         boolean logsCleared = BottleneckIntegrateFileLog.clearHistoryFiles();
 
-        log.info("瓶颈集成历史已清空 formula={} value={} logs={}",
-                formulaDeleted, valueDeleted, logsCleared);
+        log.info("瓶颈集成历史已清空 formula={} formulaUnmerge={} value={} logs={}",
+                formulaDeleted, formulaUnmergeDeleted, valueDeleted, logsCleared);
 
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("deleted_formula", formulaDeleted);
+        meta.put("deleted_formula_unmerge", formulaUnmergeDeleted);
         meta.put("deleted_value", valueDeleted);
-        meta.put("deleted_total", formulaDeleted + valueDeleted);
+        meta.put("deleted_total", formulaDeleted + formulaUnmergeDeleted + valueDeleted);
         meta.put("logs_cleared", logsCleared);
         return meta;
     }
 
     private Map<String, Object> integrateAndSave(byte[] input, String origFileName, boolean formulaMode) throws Exception {
-        return integrateAndSave(input, origFileName, formulaMode, null);
+        return integrateAndSave(input, origFileName, formulaMode, null, true);
     }
 
     private Map<String, Object> integrateAndSave(byte[] input, String origFileName, boolean formulaMode,
                                                     List<String> selectedModels) throws Exception {
+        return integrateAndSave(input, origFileName, formulaMode, selectedModels, true);
+    }
+
+    private Map<String, Object> integrateAndSave(byte[] input, String origFileName, boolean formulaMode,
+                                                    List<String> selectedModels, boolean mergePnColumn) throws Exception {
         if (input == null || input.length == 0) {
             throw new IllegalArgumentException("文件不能为空");
         }
-        String mode = formulaMode ? "formula" : "value";
+        String mode = formulaMode
+                ? (mergePnColumn ? "formula" : "formula-unmerge")
+                : "value";
         long heapRunId = BottleneckHeapDiag.begin(mode, input.length);
         long startedAtNs = System.nanoTime();
         BottleneckIntegrateResult result;
         try {
             BottleneckHeapDiag.mark("BEFORE_ENGINE");
             result = formulaMode
-                    ? formulaEngine.integrate(input, selectedModels)
+                    ? formulaEngine.integrate(input, selectedModels, mergePnColumn)
                     : valueEngine.integrate(input, selectedModels);
             BottleneckHeapDiag.mark("AFTER_ENGINE",
                     "outBytes=" + (result.getWorkbookBytes() == null ? 0 : result.getWorkbookBytes().length));
 
             byte[] outBytes = result.getWorkbookBytes();
-            String outName = buildOutputFileName(origFileName, formulaMode);
+            String outName = buildOutputFileName(origFileName, formulaMode, mergePnColumn);
             if (outName.toLowerCase().endsWith(".xlsm")) {
                 BottleneckHeapDiag.mark("BEFORE_MACRO_RESTORE");
                 outBytes = BottleneckXlsmMacroPreserver.restoreMacroProjectIfMissing(input, outBytes);
@@ -190,7 +206,9 @@ public class BottleneckIntegrateServiceImpl implements BottleneckIntegrateServic
             validateIntegrateOutputReadable(outBytes);
             BottleneckHeapDiag.mark("AFTER_VALIDATE_OPEN");
 
-            String category = formulaMode ? FILE_CATEGORY : FILE_CATEGORY_VALUE;
+            String category = !formulaMode
+                    ? FILE_CATEGORY_VALUE
+                    : (mergePnColumn ? FILE_CATEGORY : FILE_CATEGORY_FORMULA_UNMERGE_PN);
 
             LocalDateTime integrateTime = LocalDateTime.now();
             int elapsedMs = (int) Math.min(Integer.MAX_VALUE,
@@ -209,7 +227,9 @@ public class BottleneckIntegrateServiceImpl implements BottleneckIntegrateServic
             excelFileMapper.insert(excelFile);
             BottleneckHeapDiag.mark("AFTER_DB_INSERT");
 
-            String modeLabel = formulaMode ? "公式版" : "数值版";
+            String modeLabel = !formulaMode
+                    ? "数值版"
+                    : (mergePnColumn ? "公式版" : "不合并单元格公式版");
             String integrateTimeText = integrateTime.format(INTEGRATE_TIME_FMT);
             log.info("瓶颈集成({})完成 fileId={} integrateTime={} elapsed={} models={} blocks={}",
                     modeLabel, excelFile.getId(), integrateTimeText, elapsedText,
@@ -219,6 +239,7 @@ public class BottleneckIntegrateServiceImpl implements BottleneckIntegrateServic
             meta.put("file_id", excelFile.getId());
             meta.put("file_name", outName);
             meta.put("file_category", category);
+            meta.put("merge_pn_column", mergePnColumn);
             meta.put("integrate_time", integrateTimeText);
             meta.put("elapsed_ms", elapsedMs);
             meta.put("elapsed_text", elapsedText);
@@ -278,7 +299,7 @@ public class BottleneckIntegrateServiceImpl implements BottleneckIntegrateServic
         }
     }
 
-    private static String buildOutputFileName(String origName, boolean formulaMode) {
+    private static String buildOutputFileName(String origName, boolean formulaMode, boolean mergePnColumn) {
         String base = origName == null ? "瓶颈明细汇总" : origName;
         String ext = resolveOutputExtension(origName);
         int dot = base.lastIndexOf('.');
@@ -288,7 +309,14 @@ public class BottleneckIntegrateServiceImpl implements BottleneckIntegrateServic
         if (base.isEmpty()) {
             base = "瓶颈明细汇总";
         }
-        String tag = formulaMode ? "集成公式" : "集成数值";
+        String tag;
+        if (!formulaMode) {
+            tag = "集成数值";
+        } else if (mergePnColumn) {
+            tag = "集成公式";
+        } else {
+            tag = "集成公式不合并";
+        }
         return base + "_" + tag + "_" + BottleneckExcelUtils.outStamp() + ext;
     }
 

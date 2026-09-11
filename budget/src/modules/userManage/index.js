@@ -3,10 +3,13 @@ export { default as OutThRolesPanel } from './components/OutThRolesPanel.vue'
 export { default as PageAccessPanel } from './components/PageAccessPanel.vue'
 export {
   OUT_TH_ROLE_OPTIONS,
+  OUT_TH_ROLE_PERM_ROLE_LABELS,
   getOutThPageAdminMe,
   listOutThPageAdmins,
   addOutThPageAdmin,
-  removeOutThPageAdmin
+  removeOutThPageAdmin,
+  getOutThRolePermissions,
+  saveOutThRolePermissions
 } from './outThAdminApi'
 export {
   listPortalPages,

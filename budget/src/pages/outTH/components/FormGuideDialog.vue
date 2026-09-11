@@ -182,14 +182,24 @@
                 <td class="col-mw">物料管理员</td>
               </tr>
               <tr>
-                <td class="col-item">报关 / 暂时无法出口 / 仓位</td>
-                <td class="col-logic">维护料号清单与仓位；命中后台账报关=有</td>
-                <td class="col-mw">PMC / 管理员可维护</td>
+                <td class="col-item">报关资料</td>
+                <td class="col-logic">查看料号与品名；编辑维护；命中后台账报关=有</td>
+                <td class="col-mw">查看：PMC；编辑：物料管理员（可配）</td>
               </tr>
               <tr>
-                <td class="col-item">文件记录 / 导出</td>
-                <td class="col-logic">上传源文件；按月导出多工作表 xlsx</td>
+                <td class="col-item">暂时无法出口 / 仓位</td>
+                <td class="col-logic">查看或维护料号清单与仓位（查看/编辑分开配）</td>
+                <td class="col-mw">默认 PMC / 管理员均可查看与编辑</td>
+              </tr>
+              <tr>
+                <td class="col-item">文件记录</td>
+                <td class="col-logic">上传源文件</td>
                 <td class="col-mw">物料管理员</td>
+              </tr>
+              <tr>
+                <td class="col-item">导出</td>
+                <td class="col-logic">按月导出多工作表 xlsx（默认 PMC/物料管理员；可在权限管控配置）</td>
+                <td class="col-mw">可配置</td>
               </tr>
             </tbody>
           </table>
@@ -197,7 +207,10 @@
 
         <section id="g-role" class="guide-sec">
           <h4>角色权限</h4>
-          <p class="guide-lead">编辑不限「是否本人创建」。超级管理员在「权限管控」里授权，会出现在角色名单。文件库 bootstrap 账号 admin 默认全有。</p>
+          <p class="guide-lead">
+            下表为<strong>默认</strong>能力对照。实际以超级管理员在「权限管控 → 角色权限」中的配置为准（可勾选调整；超管始终全有）。
+            编辑不限「是否本人创建」。文件库 bootstrap 账号 admin 默认全有。
+          </p>
           <table class="guide-table guide-table--compact guide-role-table">
             <thead>
               <tr>
@@ -205,23 +218,28 @@
                 <th class="col-mw">超级管理员</th>
                 <th class="col-mw">PMC</th>
                 <th class="col-mw">物料管理员</th>
+                <th class="col-mw">查看</th>
               </tr>
             </thead>
             <tbody>
-              <tr><td class="col-item">新增物料</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
-              <tr><td class="col-item">从物料建单</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">编辑表单</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">修改紧急程度</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
-              <tr><td class="col-item">编辑无表单物料</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
-              <tr><td class="col-item">查询表单 / 物料</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">拆单 / 合单</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">删除单据 / 物料</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
-              <tr><td class="col-item">更改状态</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">扩展录入</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">重点待办</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">报关 / 暂时无法出口 / 仓位</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">文件记录 / 导出</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">权限管控</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">新增物料</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">从物料建单</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">编辑表单 / 明细</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">修改紧急程度</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">删除单据 / 物料</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">更改状态</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">拆单 / 合单</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">扩展录入</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">重点待办</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">暂时无法出口 · 查看</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">暂时无法出口 · 编辑</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">报关资料 · 查看</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">报关资料 · 编辑</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">仓位 · 查看</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">仓位 · 编辑</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">文件记录</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">导出</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">权限管控</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-no">—</td><td class="is-no">—</td></tr>
             </tbody>
           </table>
         </section>

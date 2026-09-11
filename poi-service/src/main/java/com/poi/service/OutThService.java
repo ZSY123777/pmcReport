@@ -53,14 +53,16 @@ public interface OutThService {
     List<Map<String, Object>> listStatusChangeLogs(String tabName, Long recordId);
 
     /**
-     * 当前用户对本页的角色：
-     * isSuperAdmin（超级管理员，可管理授权）、
-     * isPageAdmin（本页管理员，可看待办）、
-     * canManage（可变更外发单详细状态）、
-     * canAccessTodo（本页管理员 或 超级管理员可看/操作待办）。
-     * 注意：文件库目录管理员（目录创建者/ACL）与以上均无关。
+     * 当前用户对本页的角色与能力（能力来自可配置角色权限矩阵；超级管理员全开）。
+     * canGrantRoles 仅超级管理员，不进矩阵。
      */
     Map<String, Object> getPageAdminMe(String username);
+
+    /** 角色权限矩阵（仅超级管理员） */
+    Map<String, Object> getRolePermissions(String actorUsername);
+
+    /** 保存角色权限矩阵（仅超级管理员） */
+    Map<String, Object> saveRolePermissions(String actorUsername, Map<String, Object> matrix);
 
     /** 列出本页管理员（仅超级管理员可查） */
     List<Map<String, Object>> listPageAdmins(String actorUsername);

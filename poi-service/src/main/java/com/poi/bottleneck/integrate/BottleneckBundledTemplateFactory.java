@@ -25,11 +25,11 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
  */
 public final class BottleneckBundledTemplateFactory {
 
-    private static final byte[] HDR_FILL = {(byte) 217, (byte) 217, (byte) 217};
-    private static final byte[] LABEL_FILL = {(byte) 242, (byte) 242, (byte) 242};
-    private static final byte[] ORD_GAP_FILL = {(byte) 255, (byte) 242, (byte) 204};
+    private static final byte[] HDR_FILL = { (byte) 217, (byte) 217, (byte) 217 };
+    private static final byte[] LABEL_FILL = { (byte) 242, (byte) 242, (byte) 242 };
+    private static final byte[] ORD_GAP_FILL = { (byte) 255, (byte) 242, (byte) 204 };
     /** 制程组头黄底（对齐用户端 PCBA 行） */
-    private static final byte[] PCBA_FILL = {(byte) 255, (byte) 255, (byte) 0};
+    private static final byte[] PCBA_FILL = { (byte) 255, (byte) 255, (byte) 0 };
 
     private BottleneckBundledTemplateFactory() {
     }
@@ -76,16 +76,26 @@ public final class BottleneckBundledTemplateFactory {
         set(sh, BottleneckConstants.ROW_PCBA, BottleneckConstants.COL_REMARK, "备注投产计划", styles.label);
         set(sh, BottleneckConstants.ROW_PCBA, BottleneckConstants.COL_ITEM, "PCBA", styles.label);
         paintRowStyle(sh, BottleneckConstants.ROW_PCBA, 1, BottleneckConstants.COL_TAIL_END, styles.pcbaRow);
-        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START, BottleneckTailHeaders.GAP_DAYS, styles.header);
-        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 1, BottleneckTailHeaders.MOQ_LEGACY, styles.header);
-        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 2, BottleneckTailHeaders.PROJ_LT, styles.header);
-        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 3, BottleneckTailHeaders.TOTAL_LT, styles.header);
-        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 4, BottleneckTailHeaders.PROJ_REPL, styles.header);
-        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 5, BottleneckTailHeaders.TOTAL_REPL, styles.header);
-        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 6, BottleneckTailHeaders.REPLEN_QTY, styles.header);
-        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 7, BottleneckTailHeaders.STOCK_KIT, styles.header);
-        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 8, BottleneckTailHeaders.LT_RATIO, styles.header);
-        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 9, BottleneckTailHeaders.ORDER_NOTE, styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START, BottleneckTailHeaders.GAP_DAYS,
+                styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 1, BottleneckTailHeaders.MOQ_LEGACY,
+                styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 2, BottleneckTailHeaders.PROJ_LT,
+                styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 3, BottleneckTailHeaders.TOTAL_LT,
+                styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 4, BottleneckTailHeaders.PROJ_REPL,
+                styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 5, BottleneckTailHeaders.TOTAL_REPL,
+                styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 6, BottleneckTailHeaders.REPLEN_QTY,
+                styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 7, BottleneckTailHeaders.STOCK_KIT,
+                styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 8, BottleneckTailHeaders.LT_RATIO,
+                styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_TAIL_START + 9, BottleneckTailHeaders.ORDER_NOTE,
+                styles.header);
         paintRowStyle(sh, BottleneckConstants.ROW_HDR, 1, BottleneckConstants.COL_TAIL_END, styles.header);
         paintRowStyle(sh, BottleneckConstants.ROW_LT_DAYS, 1, BottleneckConstants.COL_WEEK_START - 1, styles.header);
     }
@@ -190,8 +200,8 @@ public final class BottleneckBundledTemplateFactory {
     private static void applyRowHeights(Sheet sh) {
         setHeight(sh, BottleneckConstants.ROW_LT_DAYS, 420);
         setHeight(sh, BottleneckConstants.ROW_HDR, 480);
-        for (int r = BottleneckConstants.ROW_DATA_START;
-             r < BottleneckConstants.ROW_DATA_START + BottleneckConstants.BLOCK_SIZE; r++) {
+        for (int r = BottleneckConstants.ROW_DATA_START; r < BottleneckConstants.ROW_DATA_START
+                + BottleneckConstants.BLOCK_SIZE; r++) {
             setHeight(sh, r, 360);
         }
         setHeight(sh, BottleneckConstants.ROW_PCBA, 360);
@@ -226,7 +236,7 @@ public final class BottleneckBundledTemplateFactory {
         }
 
         private static CellStyle bordered(XSSFWorkbook wb, byte[] fillRgb, boolean bold,
-                                          HorizontalAlignment align) {
+                HorizontalAlignment align) {
             XSSFCellStyle st = wb.createCellStyle();
             Font font = wb.createFont();
             font.setFontHeightInPoints((short) 10);

@@ -41,6 +41,37 @@ class BottleneckBlockIdentityMergeTest {
     }
 
     @Test
+    void singlePnWithoutMergePnKeepsFirstRowOnly() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet out = wb.createSheet("out");
+            BottleneckIntegrateContext ctx = new BottleneckIntegrateContext();
+            ctx.setLayoutColLead(1);
+            BottleneckOutputColumnMap cols = BottleneckOutputColumnMap.resolve(ctx);
+            int mainR = 4;
+            BottleneckExcelUtils.setCellString(out, mainR - 1, cols.buy() - 1, "张奇");
+            BottleneckExcelUtils.setCellString(out, mainR - 1, cols.pn() - 1, "PN-1");
+            // 模拟版式/写块后曾填满 5 行
+            int r2 = mainR + BottleneckConstants.BLOCK_SIZE - 2;
+            for (int r = mainR; r <= r2; r++) {
+                BottleneckExcelUtils.setCellString(out, r, cols.pn() - 1, "PN-1");
+            }
+            BottleneckMaterialItem mat = new BottleneckMaterialItem();
+            BottleneckMaterialItem.Member mem = new BottleneckMaterialItem.Member();
+            mem.setPn("PN-1");
+            mat.getMembers().add(mem);
+
+            BottleneckBlockIdentityMerge.apply(out, mainR, cols, mat, false);
+
+            assertEquals("PN-1", BottleneckExcelUtils.cellString(out, mainR - 1, cols.pn() - 1));
+            for (int r = mainR; r <= r2; r++) {
+                assertEquals("", BottleneckExcelUtils.cellString(out, r, cols.pn() - 1));
+            }
+            assertTrue(hasMerge(out, mainR - 1, r2, cols.buy() - 1));
+            assertFalse(hasMerge(out, mainR - 1, r2, cols.pn() - 1));
+        }
+    }
+
+    @Test
     void altGroupDoesNotMergePnAndKeepsMemberPns() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             Sheet out = wb.createSheet("out");

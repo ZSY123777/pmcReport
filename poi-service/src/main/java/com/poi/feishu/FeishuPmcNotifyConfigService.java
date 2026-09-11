@@ -3,14 +3,17 @@ package com.poi.feishu;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.poi.entity.FeishuBot;
 import com.poi.entity.FeishuBotChat;
 import com.poi.entity.FeishuBotTemplate;
 import com.poi.entity.FeishuChat;
+import com.poi.entity.FileVaultUser;
 import com.poi.mapper.FeishuBotChatMapper;
 import com.poi.mapper.FeishuBotMapper;
 import com.poi.mapper.FeishuBotTemplateMapper;
 import com.poi.mapper.FeishuChatMapper;
+import com.poi.mapper.FileVaultUserMapper;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,7 +37,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 飞书机器人全配置：机器人 / 推送群 / 绑定 / 模板，全部落库。
+ * 飞书机器人全配置：机器人 / 推送群 / 推送人 / 绑定 / 模板，全部落库。
+ * 推送人库复用 file_vault_user，其中 userid 字段即为飞书 open_id。
  */
 @Slf4j
 @Service
@@ -68,6 +72,8 @@ public class FeishuPmcNotifyConfigService {
     private FeishuBotChatMapper botChatMapper;
     @Autowired
     private FeishuBotTemplateMapper templateMapper;
+    @Autowired
+    private FileVaultUserMapper fileVaultUserMapper;
 
     private final Object lock = new Object();
 
@@ -98,6 +104,7 @@ public class FeishuPmcNotifyConfigService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("bots", botViews);
         out.put("chats", chats.stream().map(this::chatRow).collect(Collectors.toList()));
+        out.put("persons", listPersons());
         out.put("featureOptions", featureOptions());
         out.put("events", eventMeta());
         out.put("placeholders", placeholderMeta(List.of()));
@@ -290,6 +297,50 @@ public class FeishuPmcNotifyConfigService {
             botChatMapper.delete(new LambdaQueryWrapper<FeishuBotChat>().eq(FeishuBotChat::getChatPk, id));
             chatMapper.deleteById(id);
         }
+    }
+
+    /** 推送人库：file_vault_user，userid = 飞书 open_id */
+    public List<Map<String, Object>> listPersons() {
+        List<FileVaultUser> users = fileVaultUserMapper.selectList(
+                new LambdaQueryWrapper<FileVaultUser>().orderByAsc(FileVaultUser::getUsername));
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (FileVaultUser u : users) {
+            if (u == null || !StringUtils.hasText(u.getUsername())) continue;
+            out.add(personRow(u));
+        }
+        return out;
+    }
+
+    /**
+     * 更新推送人 open_id（写入 file_vault_user.userid）。
+     * openId 传空字符串可清空。
+     */
+    public Map<String, Object> updatePersonOpenId(Long id, PersonUpsertRequest req) {
+        if (id == null) throw new IllegalArgumentException("id 不能为空");
+        FileVaultUser user = fileVaultUserMapper.selectById(id);
+        if (user == null) throw new IllegalArgumentException("推送人不存在");
+        String openId = req == null ? null : req.getOpenId();
+        String normalized = openId == null ? null : openId.trim();
+        if (StringUtils.hasText(normalized) && !normalized.startsWith("ou_")) {
+            throw new IllegalArgumentException("open_id 格式不正确，应以 ou_ 开头");
+        }
+        LambdaUpdateWrapper<FileVaultUser> uw = new LambdaUpdateWrapper<>();
+        uw.eq(FileVaultUser::getId, id)
+                .set(FileVaultUser::getUserid, StringUtils.hasText(normalized) ? normalized : null)
+                .set(FileVaultUser::getUpdatedAt, LocalDateTime.now());
+        fileVaultUserMapper.update(null, uw);
+        FileVaultUser refreshed = fileVaultUserMapper.selectById(id);
+        return personRow(refreshed != null ? refreshed : user);
+    }
+
+    private Map<String, Object> personRow(FileVaultUser u) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", u.getId());
+        row.put("name", u.getUsername());
+        row.put("openId", StringUtils.hasText(u.getUserid()) ? u.getUserid().trim() : "");
+        row.put("remark", u.getRemark());
+        row.put("enabled", u.getEnabled() == null || u.getEnabled());
+        return row;
     }
 
     public String refreshChatName(Long chatPk, Long botId) {
@@ -1110,6 +1161,12 @@ public class FeishuPmcNotifyConfigService {
         private String chatId;
         private String name;
         private String remark;
+    }
+
+    @Data
+    public static class PersonUpsertRequest {
+        /** 飞书 open_id，对应 file_vault_user.userid */
+        private String openId;
     }
 
     @Data

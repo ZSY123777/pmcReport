@@ -8,6 +8,7 @@ import com.poi.feishu.FeishuPmcNotifyConfigService.BotSaveRequest;
 import com.poi.feishu.FeishuPmcNotifyConfigService.BotUpsertRequest;
 import com.poi.feishu.FeishuPmcNotifyConfigService.ChatUpsertRequest;
 import com.poi.feishu.FeishuPmcNotifyConfigService.NotifyConfig;
+import com.poi.feishu.FeishuPmcNotifyConfigService.PersonUpsertRequest;
 import com.poi.service.FileVaultAuthService;
 import com.poi.util.ApiMessageUtils;
 import lombok.Data;
@@ -29,7 +30,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 飞书机器人全配置管理（数据库）：机器人 / 推送群 / 模板
+ * 飞书机器人全配置管理（数据库）：机器人 / 推送群 / 推送人 / 模板
  */
 @Slf4j
 @RestController
@@ -156,6 +157,20 @@ public class FeishuPmcNotifyController {
             return Result.success("已更新群名", Map.of("name", name, "view", configService.buildAdminView()));
         } catch (Exception e) {
             return ApiMessageUtils.failResult(e, "拉取群名失败", log);
+        }
+    }
+
+    /** 更新推送人 open_id（写入 file_vault_user.userid） */
+    @PutMapping("/persons/{id}")
+    public Result<Map<String, Object>> updatePerson(@PathVariable("id") Long id,
+                                                    @RequestBody PersonUpsertRequest body,
+                                                    HttpServletRequest request) {
+        try {
+            requireManager(request);
+            configService.updatePersonOpenId(id, body);
+            return Result.success("已保存", configService.buildAdminView());
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "更新推送人失败", log);
         }
     }
 

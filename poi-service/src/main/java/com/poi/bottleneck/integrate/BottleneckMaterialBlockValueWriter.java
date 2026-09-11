@@ -77,7 +77,7 @@ public class BottleneckMaterialBlockValueWriter {
         }
         ensureQtyOverIssueFormat(ctx, wsOut, mainR, cols, preserveFormula);
         if (!preserveFormula) {
-            BottleneckBlockIdentityMerge.apply(wsOut, mainR, cols, mat);
+            BottleneckBlockIdentityMerge.apply(wsOut, mainR, cols, mat, ctx.isMergePnColumn());
         }
     }
 
@@ -153,7 +153,7 @@ public class BottleneckMaterialBlockValueWriter {
         writeArrivalWeeks(ctx, wsOut, baseRow + 2, mat.getPn(), weekCnt, cols, preserveFormula);
         if (!preserveFormula) {
             clearNonMemberMetaRows(wsOut, mainR, memberRows, cols);
-            BottleneckBlockIdentityMerge.apply(wsOut, mainR, cols, mat);
+            BottleneckBlockIdentityMerge.apply(wsOut, mainR, cols, mat, ctx.isMergePnColumn());
         }
     }
 

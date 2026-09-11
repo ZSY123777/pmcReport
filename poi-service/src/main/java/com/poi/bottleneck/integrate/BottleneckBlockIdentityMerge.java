@@ -14,6 +14,7 @@ import org.apache.poi.ss.usermodel.VerticalAlignment;
  * 料号块 H（采购）/ I（BOM料号）：
  * 先拆除版式拷来的合并区，把首行值写入块内每一行，再按规则重新合并。
  * 替代组不合并料号列；采购始终取首个料号对应采购名。
+ * {@code mergePnColumn=false} 时单料号也不合并 I 列（仍向下填充值）。
  */
 public final class BottleneckBlockIdentityMerge {
 
@@ -21,6 +22,11 @@ public final class BottleneckBlockIdentityMerge {
     }
 
     public static void apply(Sheet wsOut, int mainR, BottleneckOutputColumnMap cols, BottleneckMaterialItem mat) {
+        apply(wsOut, mainR, cols, mat, true);
+    }
+
+    public static void apply(Sheet wsOut, int mainR, BottleneckOutputColumnMap cols,
+                             BottleneckMaterialItem mat, boolean mergePnColumn) {
         if (wsOut == null || cols == null || mainR < 1) {
             return;
         }
@@ -36,9 +42,15 @@ public final class BottleneckBlockIdentityMerge {
 
         boolean altGroup = mat != null && mat.getMembers() != null && mat.getMembers().size() > 1;
         if (!altGroup) {
-            fillColumnFromFirst(wsOut, r1, r2, pnC);
-            BottleneckExcelUtils.addMergedRegionIfAbsent(wsOut, r1, r2, pnC, pnC);
-            centerColumn(wsOut, r1, r2, pnC);
+            if (mergePnColumn) {
+                fillColumnFromFirst(wsOut, r1, r2, pnC);
+                BottleneckExcelUtils.addMergedRegionIfAbsent(wsOut, r1, r2, pnC, pnC);
+                centerColumn(wsOut, r1, r2, pnC);
+            } else {
+                // 不合并：仅保留块首行料号，清空其余行（避免 5 行重复显示）
+                clearColumnExceptFirst(wsOut, r1, r2, pnC);
+                centerColumn(wsOut, r1, r2, pnC);
+            }
         }
         BottleneckExcelUtils.addMergedRegionIfAbsent(wsOut, r1, r2, buyC, buyC);
         centerColumn(wsOut, r1, r2, buyC);
@@ -66,6 +78,13 @@ public final class BottleneckBlockIdentityMerge {
             if (dest != null && style != null) {
                 dest.setCellStyle(style);
             }
+        }
+    }
+
+    /** 不合并模式下：块内除首行外清空该列，避免料号重复显示。 */
+    private static void clearColumnExceptFirst(Sheet wsOut, int r1, int r2, int col0) {
+        for (int r = r1 + 1; r <= r2; r++) {
+            BottleneckExcelUtils.clearCell(wsOut, r, col0);
         }
     }
 

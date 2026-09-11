@@ -61,6 +61,11 @@ export function refreshChatName(id, botId) {
   return call(authAxios.post(`${BASE}/chats/${id}/refresh-name${q}`), '拉取群名失败')
 }
 
+/** 更新推送人 open_id（写入 file_vault_user.userid） */
+export function updatePerson(id, payload) {
+  return call(authAxios.put(`${BASE}/persons/${id}`, payload), '更新推送人失败')
+}
+
 export function testBotNotify(payload) {
   return call(authAxios.post(`${BASE}/test`, payload || {}), '测试发送失败')
 }

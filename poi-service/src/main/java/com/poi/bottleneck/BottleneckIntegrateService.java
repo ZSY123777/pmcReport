@@ -12,6 +12,8 @@ public interface BottleneckIntegrateService {
 
     String FILE_CATEGORY = "bottleneck_integrate_formula";
     String FILE_CATEGORY_VALUE = "bottleneck_integrate_value";
+    /** 公式版且单料号不合并 I 列 */
+    String FILE_CATEGORY_FORMULA_UNMERGE_PN = "bottleneck_integrate_formula_unmerge";
 
     /**
      * 上传工作簿 → 执行公式版集成 → 将结果工作簿存入 excel_files。
@@ -28,13 +30,22 @@ public interface BottleneckIntegrateService {
     /**
      * 已读入内存的工作簿 → 公式版集成 → 存入 excel_files（供异步 HTTP 线程调用）。
      */
-    Map<String, Object> integrateFormulaAndSave(byte[] input, String origFileName, List<String> selectedModels) throws Exception;
+    default Map<String, Object> integrateFormulaAndSave(byte[] input, String origFileName,
+                                                        List<String> selectedModels) throws Exception {
+        return integrateFormulaAndSave(input, origFileName, selectedModels, true);
+    }
+
+    /**
+     * 已读入内存的工作簿 → 公式版集成；{@code mergePnColumn=false} 时不合并 I 列（其余逻辑相同）。
+     */
+    Map<String, Object> integrateFormulaAndSave(byte[] input, String origFileName,
+                                                List<String> selectedModels, boolean mergePnColumn) throws Exception;
 
     /**
      * 已读入内存的工作簿 → 公式版集成 → 存入 excel_files（供异步 HTTP 线程调用）。
      */
     default Map<String, Object> integrateFormulaAndSave(byte[] input, String origFileName) throws Exception {
-        return integrateFormulaAndSave(input, origFileName, null);
+        return integrateFormulaAndSave(input, origFileName, null, true);
     }
 
     /**
