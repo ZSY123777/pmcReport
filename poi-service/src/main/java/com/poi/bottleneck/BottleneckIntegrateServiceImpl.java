@@ -315,7 +315,7 @@ public class BottleneckIntegrateServiceImpl implements BottleneckIntegrateServic
         } else if (mergePnColumn) {
             tag = "集成公式";
         } else {
-            tag = "集成公式不合并";
+            tag = "集成";
         }
         return base + "_" + tag + "_" + BottleneckExcelUtils.outStamp() + ext;
     }

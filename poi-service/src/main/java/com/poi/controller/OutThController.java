@@ -418,6 +418,18 @@ public class OutThController {
         }
     }
 
+    /** 表单分享候选人（登录即可；不含授权元数据） */
+    @GetMapping("/share-candidates")
+    public Result<?> listShareCandidates(HttpServletRequest request) {
+        try {
+            return Result.success("查询成功", outThService.listShareCandidates(username(request)));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
     /** 授权用户管理 OutTH（仅超级管理员） */
     @PostMapping("/page-admins")
     public Result<?> addPageAdmin(@RequestBody Map<String, Object> body, HttpServletRequest request) {
@@ -611,8 +623,35 @@ public class OutThController {
             Map<String, Object> data = outThService.createCustomsModelsBatch(rows, username(request));
             int created = data.get("createdCount") instanceof Number ? ((Number) data.get("createdCount")).intValue() : 0;
             int skipped = data.get("skippedCount") instanceof Number ? ((Number) data.get("skippedCount")).intValue() : 0;
-            String msg = "已新增 " + created + " 条" + (skipped > 0 ? "，跳过已存在 " + skipped + " 条" : "");
+            String status = data.get("confirmStatus") == null ? "" : String.valueOf(data.get("confirmStatus"));
+            String msg = "已新增 " + created + " 条"
+                    + (skipped > 0 ? "，跳过已存在 " + skipped + " 条" : "")
+                    + ("待确认".equals(status) ? "（待物料管理员确认）" : "");
             return Result.success(msg, data);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PostMapping("/customs-models/confirm")
+    public Result<?> confirmCustomsModels(@RequestBody Map<String, Object> body, HttpServletRequest request) {
+        try {
+            List<Long> ids = new ArrayList<>();
+            Object raw = body == null ? null : body.get("ids");
+            if (raw instanceof List) {
+                for (Object o : (List<?>) raw) {
+                    if (o instanceof Number) {
+                        ids.add(((Number) o).longValue());
+                    } else if (o != null && !String.valueOf(o).trim().isEmpty()) {
+                        ids.add(Long.parseLong(String.valueOf(o).trim()));
+                    }
+                }
+            }
+            Map<String, Object> data = outThService.confirmCustomsModels(ids, username(request));
+            int confirmed = data.get("confirmedCount") instanceof Number ? ((Number) data.get("confirmedCount")).intValue() : 0;
+            return Result.success("已确认 " + confirmed + " 条", data);
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());
         } catch (Exception e) {
@@ -824,6 +863,41 @@ public class OutThController {
             return Result.success("查询成功", data);
         } catch (Exception e) {
             log.warn("OutTH 单据详情查询失败", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @GetMapping("/forms/{id}/shares")
+    public Result<?> getFormShares(@PathVariable Long id, HttpServletRequest request) {
+        try {
+            return Result.success("查询成功", outThService.getFormShares(id, username(request)));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("OutTH 单据分享查询失败", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PutMapping("/forms/{id}/shares")
+    public Result<?> saveFormShares(@PathVariable Long id,
+                                    @RequestBody Map<String, Object> body,
+                                    HttpServletRequest request) {
+        try {
+            List<String> usernames = new ArrayList<>();
+            Object raw = body == null ? null : body.get("usernames");
+            if (raw instanceof List) {
+                for (Object o : (List<?>) raw) {
+                    if (o != null && !String.valueOf(o).trim().isEmpty()) {
+                        usernames.add(String.valueOf(o).trim());
+                    }
+                }
+            }
+            return Result.success("保存成功", outThService.saveFormShares(id, usernames, username(request)));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("OutTH 单据分享保存失败", e);
             return Result.error(ApiMessageUtils.toUserMessage(e));
         }
     }

@@ -19,6 +19,7 @@ import com.poi.mapper.OutThCustomsModelMapper;
 import com.poi.mapper.OutThWarehouseLocationMapper;
 import com.poi.mapper.OutThDetailMapper;
 import com.poi.mapper.OutThFormLineMapper;
+import com.poi.mapper.OutThFormMapper;
 import com.poi.mapper.OutThFileRecordMapper;
 import com.poi.mapper.OutThPageAdminMapper;
 import com.poi.mapper.OutThRemarkMapper;
@@ -86,6 +87,8 @@ public class OutThServiceImpl implements OutThService {
     private OutThFormOperations outThFormOperations;
     @Autowired
     private OutThFormLineMapper outThFormLineMapper;
+    @Autowired
+    private OutThFormMapper outThFormMapper;
     @Autowired
     private com.poi.mtrpart.MtrPartQueryService mtrPartQueryService;
     @Autowired
@@ -393,7 +396,7 @@ public class OutThServiceImpl implements OutThService {
                 writeSheet(wb, "报关资料",
                         List.of("料号", "品名", "创建人", "创建时间"),
                         customs,
-                        List.of("model", "productName", "createdBy", "createdAt"));
+                        List.of("model", "productName", "confirmStatus", "createdBy", "createdAt"));
             }
             if (sheetSet.contains("warehouse")) {
                 writeSheet(wb, "仓位",
@@ -996,6 +999,18 @@ public class OutThServiceImpl implements OutThService {
     @Override
     public List<Map<String, Object>> listPageAdmins(String actorUsername) {
         requireGlobalManager(actorUsername);
+        return buildPageAdminRows(true);
+    }
+
+    @Override
+    public List<Map<String, Object>> listShareCandidates(String actorUsername) {
+        String actor = s(actorUsername);
+        if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
+        return buildPageAdminRows(false);
+    }
+
+    /** @param includeGrantMeta 是否带授权人/时间（仅超管名单用） */
+    private List<Map<String, Object>> buildPageAdminRows(boolean includeGrantMeta) {
         List<OutThPageAdmin> rows = outThPageAdminMapper.selectAllOrdered();
         List<Map<String, Object>> out = new ArrayList<>();
         for (OutThPageAdmin row : rows) {
@@ -1010,8 +1025,10 @@ public class OutThServiceImpl implements OutThService {
             String roleCode = normalizeRoleCode(row.getRoleCode());
             m.put("roleCode", roleCode);
             m.put("roleLabel", roleLabel(roleCode));
-            m.put("grantedBy", s(row.getGrantedBy()));
-            m.put("createdAt", OutThUnifiedFields.formatDateTime(row.getCreatedAt()));
+            if (includeGrantMeta) {
+                m.put("grantedBy", s(row.getGrantedBy()));
+                m.put("createdAt", OutThUnifiedFields.formatDateTime(row.getCreatedAt()));
+            }
             out.add(m);
         }
         return out;
@@ -1224,6 +1241,9 @@ public class OutThServiceImpl implements OutThService {
         return id != null && outThBlockedModelMapper.deleteById(id) > 0;
     }
 
+    private static final String CUSTOMS_STATUS_PENDING = "待确认";
+    private static final String CUSTOMS_STATUS_CONFIRMED = "已确认";
+
     @Override
     public List<Map<String, Object>> listCustomsModels(String username) {
         // 列表接口供台账「有/无」匹配；菜单「查看」另控。仅校验登录。
@@ -1234,14 +1254,7 @@ public class OutThServiceImpl implements OutThService {
         List<Map<String, Object>> out = new ArrayList<>();
         if (rows == null) return out;
         for (OutThCustomsModel row : rows) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", row.getId());
-            m.put("model", s(row.getModel()));
-            m.put("productName", s(row.getProductName()));
-            m.put("createdBy", s(row.getCreatedBy()));
-            m.put("updatedAt", OutThUnifiedFields.formatDateTime(row.getUpdatedAt()));
-            m.put("createdAt", OutThUnifiedFields.formatDateTime(row.getCreatedAt()));
-            out.add(m);
+            out.add(toCustomsModelMap(row));
         }
         return out;
     }
@@ -1249,7 +1262,7 @@ public class OutThServiceImpl implements OutThService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createCustomsModel(String model, String productName, String username) {
-        requireCustomsEdit(username);
+        requireCustomsPropose(username);
         String m = s(model);
         if (m.isEmpty()) {
             throw new IllegalArgumentException("请填写料号");
@@ -1260,6 +1273,7 @@ public class OutThServiceImpl implements OutThService {
         OutThCustomsModel e = new OutThCustomsModel();
         e.setModel(m);
         e.setProductName(s(productName));
+        e.setConfirmStatus(resolveCustomsConfirmStatusOnCreate(username));
         e.setCreatedBy(s(username));
         e.setUpdatedBy(s(username));
         e.setCreatedAt(LocalDateTime.now());
@@ -1269,22 +1283,19 @@ public class OutThServiceImpl implements OutThService {
         } catch (Exception ex) {
             throw new IllegalArgumentException("料号已存在或保存失败");
         }
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("id", e.getId());
-        out.put("model", e.getModel());
-        out.put("productName", s(e.getProductName()));
-        return out;
+        return toCustomsModelMap(e);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createCustomsModelsBatch(List<Map<String, Object>> rows, String username) {
-        requireCustomsEdit(username);
+        requireCustomsPropose(username);
         if (rows == null || rows.isEmpty()) {
             throw new IllegalArgumentException("请填写料号");
         }
         int created = 0;
         int skipped = 0;
+        String confirmStatus = resolveCustomsConfirmStatusOnCreate(username);
         LinkedHashMap<String, String> uniq = new LinkedHashMap<>();
         for (Map<String, Object> row : rows) {
             if (row == null) continue;
@@ -1306,6 +1317,7 @@ public class OutThServiceImpl implements OutThService {
             OutThCustomsModel e = new OutThCustomsModel();
             e.setModel(m);
             e.setProductName(entry.getValue());
+            e.setConfirmStatus(confirmStatus);
             e.setCreatedBy(s(username));
             e.setUpdatedBy(s(username));
             e.setCreatedAt(LocalDateTime.now());
@@ -1320,13 +1332,13 @@ public class OutThServiceImpl implements OutThService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("createdCount", created);
         out.put("skippedCount", skipped);
+        out.put("confirmStatus", confirmStatus);
         return out;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateCustomsModel(Long id, String model, String productName, String username) {
-        requireCustomsEdit(username);
         if (id == null) {
             throw new IllegalArgumentException("记录无效");
         }
@@ -1338,6 +1350,7 @@ public class OutThServiceImpl implements OutThService {
         if (existing == null) {
             throw new IllegalArgumentException("记录不存在");
         }
+        requireCustomsUpdate(existing, username);
         OutThCustomsModel dup = outThCustomsModelMapper.selectByModel(m);
         if (dup != null && !dup.getId().equals(id)) {
             throw new IllegalArgumentException("料号已存在：" + m);
@@ -1351,18 +1364,115 @@ public class OutThServiceImpl implements OutThService {
         } catch (Exception ex) {
             throw new IllegalArgumentException("料号已存在或保存失败");
         }
+        return toCustomsModelMap(existing);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> confirmCustomsModels(List<Long> ids, String username) {
+        requireCustomsEdit(username);
+        if (ids == null || ids.isEmpty()) {
+            throw new IllegalArgumentException("请选择要确认的报关资料");
+        }
+        String actor = s(username);
+        int confirmed = 0;
+        int skipped = 0;
+        for (Long id : ids) {
+            if (id == null || id <= 0) {
+                skipped++;
+                continue;
+            }
+            OutThCustomsModel row = outThCustomsModelMapper.selectById(id);
+            if (row == null) {
+                skipped++;
+                continue;
+            }
+            if (CUSTOMS_STATUS_CONFIRMED.equals(normalizeCustomsConfirmStatus(row.getConfirmStatus()))) {
+                skipped++;
+                continue;
+            }
+            row.setConfirmStatus(CUSTOMS_STATUS_CONFIRMED);
+            row.setUpdatedBy(actor);
+            row.setUpdatedAt(LocalDateTime.now());
+            outThCustomsModelMapper.updateById(row);
+            confirmed++;
+        }
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("id", existing.getId());
-        out.put("model", existing.getModel());
-        out.put("productName", s(existing.getProductName()));
+        out.put("confirmedCount", confirmed);
+        out.put("skippedCount", skipped);
         return out;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean deleteCustomsModel(Long id, String username) {
-        requireCustomsEdit(username);
-        return id != null && outThCustomsModelMapper.deleteById(id) > 0;
+        if (id == null) return false;
+        OutThCustomsModel existing = outThCustomsModelMapper.selectById(id);
+        if (existing == null) return false;
+        requireCustomsDelete(existing, username);
+        return outThCustomsModelMapper.deleteById(id) > 0;
+    }
+
+    private Map<String, Object> toCustomsModelMap(OutThCustomsModel row) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        if (row == null) return m;
+        m.put("id", row.getId());
+        m.put("model", s(row.getModel()));
+        m.put("productName", s(row.getProductName()));
+        m.put("confirmStatus", normalizeCustomsConfirmStatus(row.getConfirmStatus()));
+        m.put("createdBy", s(row.getCreatedBy()));
+        m.put("updatedBy", s(row.getUpdatedBy()));
+        m.put("updatedAt", OutThUnifiedFields.formatDateTime(row.getUpdatedAt()));
+        m.put("createdAt", OutThUnifiedFields.formatDateTime(row.getCreatedAt()));
+        return m;
+    }
+
+    /** 物料管理员/超管新增直接已确认；PMC 新增待确认 */
+    private String resolveCustomsConfirmStatusOnCreate(String username) {
+        if (hasPerm(username, OutThRolePermissionService.P_EDIT_CUSTOMS) || isSuperAdmin(username)) {
+            return CUSTOMS_STATUS_CONFIRMED;
+        }
+        return CUSTOMS_STATUS_PENDING;
+    }
+
+    private static String normalizeCustomsConfirmStatus(String raw) {
+        String v = s(raw);
+        if (CUSTOMS_STATUS_PENDING.equals(v)) return CUSTOMS_STATUS_PENDING;
+        return CUSTOMS_STATUS_CONFIRMED;
+    }
+
+    /** PMC 可提报；有编辑权也可新增 */
+    private void requireCustomsPropose(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
+        if (hasPerm(actor, OutThRolePermissionService.P_EDIT_CUSTOMS) || isSuperAdmin(actor)) return;
+        if (isPmcOnly(actor) && hasPerm(actor, OutThRolePermissionService.P_VIEW_CUSTOMS)) return;
+        throw new IllegalArgumentException("当前账号无报关资料新增权限");
+    }
+
+    private void requireCustomsUpdate(OutThCustomsModel row, String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
+        if (hasPerm(actor, OutThRolePermissionService.P_EDIT_CUSTOMS) || isSuperAdmin(actor)) return;
+        // PMC 仅可改自己提报的待确认
+        if (isPmcOnly(actor)
+                && CUSTOMS_STATUS_PENDING.equals(normalizeCustomsConfirmStatus(row.getConfirmStatus()))
+                && actor.equalsIgnoreCase(s(row.getCreatedBy()))) {
+            return;
+        }
+        throw new IllegalArgumentException("当前账号无报关资料编辑权限");
+    }
+
+    private void requireCustomsDelete(OutThCustomsModel row, String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
+        if (hasPerm(actor, OutThRolePermissionService.P_EDIT_CUSTOMS) || isSuperAdmin(actor)) return;
+        if (isPmcOnly(actor)
+                && CUSTOMS_STATUS_PENDING.equals(normalizeCustomsConfirmStatus(row.getConfirmStatus()))
+                && actor.equalsIgnoreCase(s(row.getCreatedBy()))) {
+            return;
+        }
+        throw new IllegalArgumentException("当前账号无报关资料删除权限");
     }
 
     private static final String WAREHOUSE_STATUS_ENABLED = "仓库启用";
@@ -2049,7 +2159,12 @@ public class OutThServiceImpl implements OutThService {
             List<OutThCustomsModel> rows = outThCustomsModelMapper.selectAllOrdered();
             if (rows != null) {
                 for (OutThCustomsModel row : rows) {
-                    OutThUnifiedFields.addCustomsMatchKeys(set, row == null ? null : row.getModel());
+                    if (row == null) continue;
+                    // 仅「已确认」计入台账报关有无
+                    if (!CUSTOMS_STATUS_CONFIRMED.equals(normalizeCustomsConfirmStatus(row.getConfirmStatus()))) {
+                        continue;
+                    }
+                    OutThUnifiedFields.addCustomsMatchKeys(set, row.getModel());
                 }
             }
         } catch (Exception ignore) {
@@ -2388,5 +2503,71 @@ public class OutThServiceImpl implements OutThService {
     @Override
     public List<Map<String, Object>> listFormStatusLogs(Long formId) {
         return outThFormOperations.listFormStatusLogs(formId);
+    }
+
+    @Override
+    public Map<String, Object> getFormShares(Long formId, String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
+        if (formId == null || formId <= 0) throw new IllegalArgumentException("单据不存在");
+        OutThForm form = outThFormMapper.selectById(formId);
+        if (form == null) throw new IllegalArgumentException("单据不存在");
+        requireCanViewFormShares(form, actor);
+        List<String> usernames = outThFormOperations.listFormShareUsernames(formId);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("formId", formId);
+        out.put("formNo", s(form.getFormNo()));
+        out.put("createdBy", s(form.getCreatedBy()));
+        out.put("usernames", usernames);
+        out.put("canEdit", canManageFormShares(form, actor));
+        return out;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> saveFormShares(Long formId, List<String> usernames, String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
+        if (formId == null || formId <= 0) throw new IllegalArgumentException("单据不存在");
+        OutThForm form = outThFormMapper.selectById(formId);
+        if (form == null) throw new IllegalArgumentException("单据不存在");
+        if (!canManageFormShares(form, actor)) {
+            throw new IllegalArgumentException("仅创建人或超级管理员可设置分享");
+        }
+        List<String> normalized = normalizeShareUsernames(usernames, s(form.getCreatedBy()));
+        List<String> saved = outThFormOperations.replaceFormShares(formId, normalized, actor);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("formId", formId);
+        out.put("formNo", s(form.getFormNo()));
+        out.put("usernames", saved);
+        return out;
+    }
+
+    private void requireCanViewFormShares(OutThForm form, String actor) {
+        if (canManageFormShares(form, actor)) return;
+        if (outThFormOperations.isFormSharedTo(form.getId(), actor)) return;
+        throw new IllegalArgumentException("无权查看该单据分享");
+    }
+
+    private boolean canManageFormShares(OutThForm form, String actor) {
+        if (form == null || s(actor).isEmpty()) return false;
+        if (isSuperAdmin(actor)) return true;
+        return actor.equalsIgnoreCase(s(form.getCreatedBy()));
+    }
+
+    private List<String> normalizeShareUsernames(List<String> usernames, String creator) {
+        LinkedHashSet<String> unique = new LinkedHashSet<>();
+        if (usernames == null) return new ArrayList<>();
+        for (String raw : usernames) {
+            String u = s(raw);
+            if (u.isEmpty()) continue;
+            if (u.equalsIgnoreCase(creator)) continue;
+            OutThPageAdmin admin = outThPageAdminMapper.selectFirstByUsername(u);
+            if (admin == null) {
+                throw new IllegalArgumentException("用户未授权外发泰国页面，无法分享：" + u);
+            }
+            unique.add(s(admin.getUsername()).isEmpty() ? u : s(admin.getUsername()));
+        }
+        return new ArrayList<>(unique);
     }
 }

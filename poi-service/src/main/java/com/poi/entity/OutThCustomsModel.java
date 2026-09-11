@@ -19,6 +19,9 @@ public class OutThCustomsModel {
     /** 品名 */
     @TableField("product_name")
     private String productName;
+    /** 确认状态：待确认 / 已确认 */
+    @TableField("confirm_status")
+    private String confirmStatus;
     @TableField("created_by")
     private String createdBy;
     @TableField("updated_by")

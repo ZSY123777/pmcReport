@@ -2,8 +2,14 @@ package com.poi.bottleneck.integrate;
 
 import com.poi.bottleneck.BottleneckConstants;
 import com.poi.bottleneck.BottleneckExcelUtils;
+import org.apache.poi.ss.usermodel.BorderStyle;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.IndexedColors;
+import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
@@ -68,6 +74,63 @@ class BottleneckBlockIdentityMergeTest {
             }
             assertTrue(hasMerge(out, mainR - 1, r2, cols.buy() - 1));
             assertFalse(hasMerge(out, mainR - 1, r2, cols.pn() - 1));
+        }
+    }
+
+    @Test
+    void unmergedPnInternalBordersMatchNeighborG() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet out = wb.createSheet("out");
+            BottleneckIntegrateContext ctx = new BottleneckIntegrateContext();
+            ctx.setLayoutColLead(1);
+            BottleneckOutputColumnMap cols = BottleneckOutputColumnMap.resolve(ctx);
+            int mainR = 4;
+            int r1 = mainR - 1;
+            int r2 = mainR + BottleneckConstants.BLOCK_SIZE - 2;
+            XSSFCellStyle thinGrey = wb.createCellStyle();
+            thinGrey.setBorderTop(BorderStyle.THIN);
+            thinGrey.setBorderBottom(BorderStyle.THIN);
+            thinGrey.setTopBorderColor(IndexedColors.GREY_50_PERCENT.getIndex());
+            thinGrey.setBottomBorderColor(IndexedColors.GREY_50_PERCENT.getIndex());
+            XSSFCellStyle thickBlack = wb.createCellStyle();
+            thickBlack.setBorderTop(BorderStyle.MEDIUM);
+            thickBlack.setBorderBottom(BorderStyle.MEDIUM);
+            thickBlack.setTopBorderColor(IndexedColors.BLACK.getIndex());
+            thickBlack.setBottomBorderColor(IndexedColors.BLACK.getIndex());
+
+            BottleneckExcelUtils.setCellString(out, r1, cols.buy() - 1, "王紫慧");
+            BottleneckExcelUtils.setCellString(out, r1, cols.pn() - 1, "220-0633");
+            for (int r = r1; r <= r2; r++) {
+                Row row = out.getRow(r);
+                if (row == null) {
+                    row = out.createRow(r);
+                }
+                Cell g = row.getCell(cols.rdOpr() - 1);
+                if (g == null) {
+                    g = row.createCell(cols.rdOpr() - 1);
+                }
+                g.setCellStyle(thinGrey);
+                Cell i = row.getCell(cols.pn() - 1);
+                if (i == null) {
+                    i = row.createCell(cols.pn() - 1);
+                }
+                i.setCellStyle(thickBlack);
+            }
+            BottleneckMaterialItem mat = new BottleneckMaterialItem();
+            BottleneckMaterialItem.Member mem = new BottleneckMaterialItem.Member();
+            mem.setPn("220-0633");
+            mat.getMembers().add(mem);
+
+            BottleneckBlockIdentityMerge.apply(out, mainR, cols, mat, false);
+
+            for (int r = r1; r <= r2; r++) {
+                CellStyle pnStyle = out.getRow(r).getCell(cols.pn() - 1).getCellStyle();
+                CellStyle gStyle = out.getRow(r).getCell(cols.rdOpr() - 1).getCellStyle();
+                assertEquals(gStyle.getBorderBottom(), pnStyle.getBorderBottom());
+                assertEquals(gStyle.getBorderTop(), pnStyle.getBorderTop());
+                assertEquals(gStyle.getBottomBorderColor(), pnStyle.getBottomBorderColor());
+                assertEquals(gStyle.getTopBorderColor(), pnStyle.getTopBorderColor());
+            }
         }
     }
 

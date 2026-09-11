@@ -183,8 +183,8 @@
               </tr>
               <tr>
                 <td class="col-item">报关资料</td>
-                <td class="col-logic">查看料号与品名；编辑维护；命中后台账报关=有</td>
-                <td class="col-mw">查看：PMC；编辑：物料管理员（可配）</td>
+                <td class="col-logic">查看料号与品名；PMC 新增为待确认，物料管理员确认后计入台账「有」</td>
+                <td class="col-mw">查看：PMC；新增/确认：见角色表</td>
               </tr>
               <tr>
                 <td class="col-item">暂时无法出口 / 仓位</td>

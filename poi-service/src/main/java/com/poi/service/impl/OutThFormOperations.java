@@ -6,6 +6,7 @@ import com.poi.entity.OutThForm;
 import com.poi.entity.OutThFormLine;
 import com.poi.entity.OutThFormMergeSplitLog;
 import com.poi.entity.OutThFormOpLog;
+import com.poi.entity.OutThFormShare;
 import com.poi.entity.OutThFormStatusLog;
 import com.poi.entity.OutThFormTodo;
 import com.poi.mapper.OutThDetailMapper;
@@ -13,6 +14,7 @@ import com.poi.mapper.OutThFormLineMapper;
 import com.poi.mapper.OutThFormMapper;
 import com.poi.mapper.OutThFormMergeSplitLogMapper;
 import com.poi.mapper.OutThFormOpLogMapper;
+import com.poi.mapper.OutThFormShareMapper;
 import com.poi.mapper.OutThFormStatusLogMapper;
 import com.poi.mapper.OutThFormTodoMapper;
 import com.poi.outth.OutThFormFields;
@@ -26,10 +28,12 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -58,6 +62,8 @@ public class OutThFormOperations {
     private OutThFormOpLogMapper outThFormOpLogMapper;
     @Autowired
     private OutThDetailMapper outThDetailMapper;
+    @Autowired
+    private OutThFormShareMapper outThFormShareMapper;
     @Autowired(required = false)
     private OutThFormChangeNotifyService outThFormChangeNotifyService;
     @Autowired
@@ -70,8 +76,11 @@ public class OutThFormOperations {
         boolean todoOnly = SCOPE_TODO.equals(scopeKey);
         String actor = s(username);
         List<OutThForm> forms = safeSelectFormsByMonth(normalized[0], normalized[1]);
+        Set<Long> sharedFormIds = mineOnly ? loadSharedFormIds(actor) : Collections.emptySet();
         if (mineOnly) {
-            forms = forms.stream().filter(f -> actor.equalsIgnoreCase(s(f.getCreatedBy()))).collect(Collectors.toList());
+            forms = forms.stream()
+                    .filter(f -> isMineOrShared(f, actor, sharedFormIds))
+                    .collect(Collectors.toList());
         }
         forms.sort(Comparator
                 .comparing(OutThForm::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder()))
@@ -83,6 +92,8 @@ public class OutThFormOperations {
                     .collect(Collectors.toList());
         }
         Map<Long, String> lastStatusAtMap = loadLastStatusAtMap();
+        Map<Long, List<String>> sharesByForm = loadSharesByFormIds(
+                forms.stream().map(OutThForm::getId).filter(id -> id != null).collect(Collectors.toSet()));
         List<Map<String, Object>> list = new ArrayList<>();
         for (OutThForm form : forms) {
             List<OutThFormLine> lines = safeSelectLines(form.getId());
@@ -97,6 +108,7 @@ public class OutThFormOperations {
                 m.put("lastStatusAt", "");
             }
             applyFirstMaterialSuzhouDate(m, lines);
+            applyShareFields(m, form, actor, sharesByForm);
             list.add(m);
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -108,6 +120,10 @@ public class OutThFormOperations {
     }
 
     public Map<String, Object> getForm(Long id, Set<String> customsModels) {
+        return getForm(id, customsModels, "");
+    }
+
+    public Map<String, Object> getForm(Long id, Set<String> customsModels, String username) {
         OutThForm form = outThFormMapper.selectById(id);
         if (form == null) return null;
         List<OutThFormLine> lines = safeSelectLines(id);
@@ -119,6 +135,9 @@ public class OutThFormOperations {
         Map<Long, String> lastStatusAtMap = loadLastStatusAtMap();
         m.put("lastStatusAt", form.getId() == null ? "" : lastStatusAtMap.getOrDefault(form.getId(), ""));
         applyFirstMaterialSuzhouDate(m, lines);
+        Map<Long, List<String>> sharesByForm = loadSharesByFormIds(
+                form.getId() == null ? Collections.emptySet() : Set.of(form.getId()));
+        applyShareFields(m, form, s(username), sharesByForm);
         return m;
     }
 
@@ -365,6 +384,7 @@ public class OutThFormOperations {
         outThFormTodoMapper.deleteByFormId(id);
         try { outThFormStatusLogMapper.deleteByFormId(id); } catch (Exception ignore) { /* 表未就绪 */ }
         try { outThFormOpLogMapper.deleteByFormId(id); } catch (Exception ignore) { /* 表未就绪 */ }
+        try { outThFormShareMapper.deleteByFormId(id); } catch (Exception ignore) { /* 表未就绪 */ }
         boolean ok = outThFormMapper.deleteById(id) > 0;
         if (ok && deleteMaterials && !legacyIds.isEmpty()) {
             for (Long legacyId : legacyIds) {
@@ -736,8 +756,11 @@ public class OutThFormOperations {
         boolean todoOnly = SCOPE_TODO.equals(scopeKey);
         String actor = s(username);
         List<OutThForm> forms = safeSelectFormsByMonth(normalized[0], normalized[1]);
+        Set<Long> sharedFormIds = mineOnly ? loadSharedFormIds(actor) : Collections.emptySet();
         if (mineOnly) {
-            forms = forms.stream().filter(f -> actor.equalsIgnoreCase(s(f.getCreatedBy()))).collect(Collectors.toList());
+            forms = forms.stream()
+                    .filter(f -> isMineOrShared(f, actor, sharedFormIds))
+                    .collect(Collectors.toList());
         }
         Map<Long, Long> todoMap = loadFormTodoMap();
         if (todoOnly) {
@@ -1616,9 +1639,13 @@ public class OutThFormOperations {
             return emptyStatusCounts();
         }
         try {
-            return aggregateStatusCounts(outThFormMapper.countGroupByStatusForCreator(creator));
+            return aggregateStatusCounts(outThFormMapper.countGroupByStatusForUserIncludingShares(creator));
         } catch (Exception e) {
-            return emptyStatusCounts();
+            try {
+                return aggregateStatusCounts(outThFormMapper.countGroupByStatusForCreator(creator));
+            } catch (Exception e2) {
+                return emptyStatusCounts();
+            }
         }
     }
 
@@ -2198,6 +2225,136 @@ public class OutThFormOperations {
     private static void stampUpdateForm(OutThForm e, String username) {
         e.setUpdatedAt(LocalDateTime.now());
         e.setUpdatedBy(s(username));
+    }
+
+    private static boolean isMineOrShared(OutThForm form, String actor, Set<Long> sharedFormIds) {
+        if (form == null) return false;
+        if (actor.equalsIgnoreCase(s(form.getCreatedBy()))) return true;
+        Long id = form.getId();
+        return id != null && sharedFormIds != null && sharedFormIds.contains(id);
+    }
+
+    private Set<Long> loadSharedFormIds(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) return Collections.emptySet();
+        try {
+            List<Long> ids = outThFormShareMapper.selectFormIdsBySharedTo(actor);
+            if (ids == null || ids.isEmpty()) return Collections.emptySet();
+            return new LinkedHashSet<>(ids);
+        } catch (Exception e) {
+            return Collections.emptySet();
+        }
+    }
+
+    private Map<Long, List<String>> loadSharesByFormIds(Set<Long> formIds) {
+        Map<Long, List<String>> out = new LinkedHashMap<>();
+        if (formIds == null || formIds.isEmpty()) return out;
+        for (Long formId : formIds) {
+            if (formId == null) continue;
+            try {
+                List<OutThFormShare> rows = outThFormShareMapper.selectByFormId(formId);
+                if (rows == null || rows.isEmpty()) {
+                    out.put(formId, Collections.emptyList());
+                    continue;
+                }
+                List<String> names = new ArrayList<>();
+                for (OutThFormShare row : rows) {
+                    String u = s(row.getSharedTo());
+                    if (!u.isEmpty()) names.add(u);
+                }
+                out.put(formId, names);
+            } catch (Exception e) {
+                out.put(formId, Collections.emptyList());
+            }
+        }
+        return out;
+    }
+
+    private static void applyShareFields(Map<String, Object> m, OutThForm form, String actor,
+                                         Map<Long, List<String>> sharesByForm) {
+        if (m == null) return;
+        Long formId = form == null ? null : form.getId();
+        List<String> sharedWith = formId == null || sharesByForm == null
+                ? Collections.emptyList()
+                : sharesByForm.getOrDefault(formId, Collections.emptyList());
+        m.put("sharedWith", sharedWith);
+        boolean sharedToMe = false;
+        if (!s(actor).isEmpty() && sharedWith != null) {
+            for (String u : sharedWith) {
+                if (actor.equalsIgnoreCase(s(u))) {
+                    sharedToMe = true;
+                    break;
+                }
+            }
+        }
+        m.put("sharedToMe", sharedToMe);
+    }
+
+    /** 列出某单分享用户（表不存在时返回空） */
+    public List<String> listFormShareUsernames(Long formId) {
+        if (formId == null || formId <= 0) return Collections.emptyList();
+        try {
+            List<OutThFormShare> rows = outThFormShareMapper.selectByFormId(formId);
+            if (rows == null || rows.isEmpty()) return Collections.emptyList();
+            List<String> out = new ArrayList<>();
+            for (OutThFormShare row : rows) {
+                String u = s(row.getSharedTo());
+                if (!u.isEmpty()) out.add(u);
+            }
+            return out;
+        } catch (Exception e) {
+            return Collections.emptyList();
+        }
+    }
+
+    /** 全量覆盖分享名单；返回最新名单 */
+    @Transactional(rollbackFor = Exception.class)
+    public List<String> replaceFormShares(Long formId, List<String> usernames, String grantedBy) {
+        if (formId == null || formId <= 0) {
+            throw new IllegalArgumentException("单据不存在");
+        }
+        OutThForm form = outThFormMapper.selectById(formId);
+        if (form == null) {
+            throw new IllegalArgumentException("单据不存在");
+        }
+        String actor = s(grantedBy);
+        LinkedHashSet<String> unique = new LinkedHashSet<>();
+        if (usernames != null) {
+            for (String raw : usernames) {
+                String u = s(raw);
+                if (u.isEmpty()) continue;
+                if (u.equalsIgnoreCase(s(form.getCreatedBy()))) continue; // 创建人不必分享给自己
+                unique.add(u);
+            }
+        }
+        try {
+            outThFormShareMapper.deleteByFormId(formId);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("保存失败：请先执行表单分享表 SQL 补丁");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        for (String u : unique) {
+            OutThFormShare row = new OutThFormShare();
+            row.setFormId(formId);
+            row.setSharedTo(u);
+            row.setGrantedBy(actor);
+            row.setCreatedAt(now);
+            try {
+                outThFormShareMapper.insert(row);
+            } catch (Exception e) {
+                throw new IllegalArgumentException("保存分享失败：" + e.getMessage());
+            }
+        }
+        return new ArrayList<>(unique);
+    }
+
+    public boolean isFormSharedTo(Long formId, String username) {
+        if (formId == null || formId <= 0 || s(username).isEmpty()) return false;
+        try {
+            return outThFormShareMapper.countByFormIdAndSharedTo(formId, s(username)) > 0;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static int toInt(String v) {

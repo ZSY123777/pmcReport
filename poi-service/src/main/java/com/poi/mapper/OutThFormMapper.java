@@ -23,6 +23,13 @@ public interface OutThFormMapper extends BaseMapper<OutThForm> {
     @Select("SELECT ISNULL(status, N'') AS statusName, COUNT(1) AS cnt FROM out_th_form WHERE created_by = #{createdBy} GROUP BY status")
     List<Map<String, Object>> countGroupByStatusForCreator(@Param("createdBy") String createdBy);
 
+    /** PMC 可见：自己创建 + 被分享给我的 */
+    @Select("SELECT ISNULL(f.status, N'') AS statusName, COUNT(1) AS cnt FROM out_th_form f "
+            + "WHERE LOWER(f.created_by) = LOWER(#{username}) "
+            + "OR EXISTS (SELECT 1 FROM out_th_form_share s WHERE s.form_id = f.id AND LOWER(s.shared_to) = LOWER(#{username})) "
+            + "GROUP BY f.status")
+    List<Map<String, Object>> countGroupByStatusForUserIncludingShares(@Param("username") String username);
+
     @Select("SELECT form_no FROM out_th_form WHERE form_no LIKE #{prefix} + N'%'")
     List<String> selectFormNosStartingWith(@Param("prefix") String prefix);
 }

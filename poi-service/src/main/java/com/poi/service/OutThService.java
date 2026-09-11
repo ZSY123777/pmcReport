@@ -67,6 +67,9 @@ public interface OutThService {
     /** 列出本页管理员（仅超级管理员可查） */
     List<Map<String, Object>> listPageAdmins(String actorUsername);
 
+    /** 表单分享候选人（已授权外发泰国的用户；登录即可读） */
+    List<Map<String, Object>> listShareCandidates(String actorUsername);
+
     /** 授权用户本页角色（仅超级管理员） */
     Map<String, Object> addPageAdmin(String actorUsername, String targetUsername, String roleCode);
 
@@ -91,6 +94,9 @@ public interface OutThService {
     Map<String, Object> createCustomsModelsBatch(List<Map<String, Object>> rows, String username);
 
     Map<String, Object> updateCustomsModel(Long id, String model, String productName, String username);
+
+    /** 物料管理员确认报关资料（待确认 → 已确认） */
+    Map<String, Object> confirmCustomsModels(List<Long> ids, String username);
 
     boolean deleteCustomsModel(Long id, String username);
 
@@ -154,4 +160,10 @@ public interface OutThService {
     List<Map<String, Object>> listFormOpLogs(Long formId);
 
     Map<String, Object> listFormNoTrace(Long formId);
+
+    /** 表单分享名单 */
+    Map<String, Object> getFormShares(Long formId, String username);
+
+    /** 全量覆盖表单分享名单；body.usernames */
+    Map<String, Object> saveFormShares(Long formId, List<String> usernames, String username);
 }

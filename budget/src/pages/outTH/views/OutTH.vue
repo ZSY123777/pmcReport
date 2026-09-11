@@ -462,6 +462,13 @@
                 <button type="button" class="row-op-chip is-blue" @click="onFormActionCommand('view', row)">详情</button>
                 <button v-if="canOperateForm(row)" type="button" class="row-op-chip is-green" @click="onFormActionCommand('edit', row)">编辑</button>
                 <button
+                  v-if="canShareForm(row)"
+                  type="button"
+                  class="row-op-chip is-blue"
+                  @click="openFormShareDialog(row)">
+                  分享
+                </button>
+                <button
                   v-if="canManageOutTh && normalizeOutThStatus(row.status) !== '结案'"
                   type="button"
                   class="row-op-chip is-blue"
@@ -599,6 +606,7 @@
                 :disabled="!String(row.formNo || '').trim()"
                 @click.stop="jumpToDetailByFormNo(row.formNo)">
                 {{ row.formNo || '—' }}
+                <span v-if="row.sharedToMe" class="form-share-badge">分享给我</span>
               </button>
               <span
                 v-else-if="col.prop === 'customsSummary'"
@@ -1526,7 +1534,9 @@
       class="out-th-config-dialog"
       @open="loadCustomsModels">
       <div class="config-dialog-body">
-        <p class="config-dialog-hint">维护料号与品名；命中后台账报关显示「有」（不可手改）。</p>
+        <p class="config-dialog-hint">
+          维护料号与品名；仅「已确认」计入台账报关「有」。PMC 新增需物料管理员确认。
+        </p>
         <div class="config-toolbar">
           <el-input
             v-model="customsModelKeywordInput"
@@ -1539,16 +1549,26 @@
             @clear="flushCustomsModelKeyword('')" />
           <div class="config-toolbar-actions">
             <el-button type="primary" size="small" @click="flushCustomsModelKeyword()">查询</el-button>
-            <el-button v-if="canEditCustomsModels" size="small" @click="customsAddVisible = true">新增</el-button>
+            <el-button v-if="canProposeCustomsModels" size="small" @click="customsAddVisible = true">新增</el-button>
             <el-button
               v-if="canEditCustomsModels"
+              type="success"
+              plain
+              size="small"
+              :disabled="!customsPendingSelectedRows.length || customsModelSaving"
+              :loading="customsModelSaving"
+              @click="confirmCustomsModelsBatch">
+              批量确认{{ customsPendingSelectedRows.length ? `（${customsPendingSelectedRows.length}）` : '' }}
+            </el-button>
+            <el-button
+              v-if="canProposeCustomsModels"
               type="danger"
               plain
               size="small"
-              :disabled="!customsModelSelectedRows.length || customsModelSaving"
+              :disabled="!customsDeletableSelectedRows.length || customsModelSaving"
               :loading="customsModelSaving"
               @click="removeCustomsModelsBatch">
-              批量删除{{ customsModelSelectedRows.length ? `（${customsModelSelectedRows.length}）` : '' }}
+              批量删除{{ customsDeletableSelectedRows.length ? `（${customsDeletableSelectedRows.length}）` : '' }}
             </el-button>
           </div>
         </div>
@@ -1561,25 +1581,39 @@
             empty-text="暂无记录"
             height="100%"
             @selection-change="onCustomsModelSelectionChange">
-            <el-table-column v-if="canEditCustomsModels" type="selection" width="42" align="center" />
-            <el-table-column prop="model" label="料号" min-width="180" :resizable="true">
+            <el-table-column
+              v-if="canProposeCustomsModels"
+              type="selection"
+              width="42"
+              align="center"
+              :selectable="isCustomsRowSelectable" />
+            <el-table-column prop="model" label="料号" min-width="160" :resizable="true">
               <template #default="{ row }">
                 <el-input
-                  v-if="canEditCustomsModels && customsEditId === row.id"
+                  v-if="canEditCustomsRow(row) && customsEditId === row.id"
                   v-model="customsEditModel"
                   size="small"
                   @keyup.enter="saveCustomsModelEdit(row)" />
                 <span v-else>{{ row.model }}</span>
               </template>
             </el-table-column>
-            <el-table-column prop="productName" label="品名" min-width="180" :resizable="true">
+            <el-table-column prop="productName" label="品名" min-width="160" :resizable="true">
               <template #default="{ row }">
                 <el-input
-                  v-if="canEditCustomsModels && customsEditId === row.id"
+                  v-if="canEditCustomsRow(row) && customsEditId === row.id"
                   v-model="customsEditProductName"
                   size="small"
                   @keyup.enter="saveCustomsModelEdit(row)" />
                 <span v-else>{{ row.productName || '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="confirmStatus" label="状态" width="88" align="center">
+              <template #default="{ row }">
+                <span
+                  class="customs-confirm-flag"
+                  :class="isCustomsPending(row) ? 'is-pending' : 'is-confirmed'">
+                  {{ normalizeCustomsConfirmStatus(row.confirmStatus) }}
+                </span>
               </template>
             </el-table-column>
             <el-table-column prop="createdBy" label="创建人" width="100" show-overflow-tooltip>
@@ -1588,7 +1622,12 @@
             <el-table-column prop="createdAt" label="创建时间" width="160">
               <template #default="{ row }">{{ formatOutThDateTime(row.createdAt) || '—' }}</template>
             </el-table-column>
-            <el-table-column v-if="canEditCustomsModels" label="操作" width="132" align="center" fixed="right">
+            <el-table-column
+              v-if="canProposeCustomsModels"
+              label="操作"
+              width="168"
+              align="center"
+              fixed="right">
               <template #default="{ row }">
                 <div class="row-op-actions">
                   <template v-if="customsEditId === row.id">
@@ -1596,8 +1635,28 @@
                     <button type="button" class="row-op-chip is-muted" @click="cancelCustomsModelEdit">取消</button>
                   </template>
                   <template v-else>
-                    <button type="button" class="row-op-chip is-green" @click="startCustomsModelEdit(row)">编辑</button>
-                    <button type="button" class="row-op-chip is-pink" @click="removeCustomsModel(row)">删除</button>
+                    <button
+                      v-if="canEditCustomsModels && isCustomsPending(row)"
+                      type="button"
+                      class="row-op-chip is-green"
+                      :disabled="customsModelSaving"
+                      @click="confirmCustomsModel(row)">
+                      确认
+                    </button>
+                    <button
+                      v-if="canEditCustomsRow(row)"
+                      type="button"
+                      class="row-op-chip is-green"
+                      @click="startCustomsModelEdit(row)">
+                      编辑
+                    </button>
+                    <button
+                      v-if="canDeleteCustomsRow(row)"
+                      type="button"
+                      class="row-op-chip is-pink"
+                      @click="removeCustomsModel(row)">
+                      删除
+                    </button>
                   </template>
                 </div>
               </template>
@@ -1626,7 +1685,10 @@
       destroy-on-close
       class="out-th-config-add-dialog"
       @closed="customsModelDraft = ''">
-      <p class="config-dialog-hint">粘贴料号与品名批量新增，或下载模板后 Excel 导入。</p>
+      <p class="config-dialog-hint">
+        粘贴料号与品名批量新增，或下载模板后 Excel 导入。
+        <template v-if="isPmc && !canEditCustomsModels">PMC 新增后为「待确认」，需物料管理员确认后才计入台账。</template>
+      </p>
       <el-input
         v-model="customsModelDraft"
         type="textarea"
@@ -1773,6 +1835,53 @@
         <el-button @click="warehouseAddVisible = false">取消</el-button>
         <el-button type="primary" @click="openWarehouseImportDialog">Excel导入</el-button>
       </template>
+    </el-dialog>
+
+    <!-- 表单分享 -->
+    <el-dialog
+      v-model="formShareVisible"
+      :title="`分享 · ${formShareTarget?.formNo || ''}`"
+      width="560px"
+      top="18vh"
+      append-to-body
+      destroy-on-close
+      :close-on-click-modal="false"
+      :show-close="true"
+      class="out-th-form-share-dialog"
+      @open="loadFormShareDialog">
+      <div class="form-share-body">
+        <p class="config-dialog-hint">被分享人可在表单/物料列表看到本单，并按其角色权限编辑。</p>
+        <div class="form-share-row">
+          <el-select
+            ref="formShareSelectRef"
+            v-model="formShareUsernames"
+            multiple
+            filterable
+            clearable
+            collapse-tags
+            collapse-tags-tooltip
+            :max-collapse-tags="2"
+            :reserve-keyword="false"
+            placement="bottom-start"
+            teleported
+            popper-class="out-th-form-share-select-popper"
+            placeholder="输入姓名模糊匹配，多选用户"
+            class="form-share-select"
+            :loading="formShareLoading"
+            @change="clearFormShareFilterQuery"
+            @visible-change="onFormShareSelectVisible">
+            <el-option
+              v-for="opt in formShareUserOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value" />
+          </el-select>
+          <div class="form-share-actions">
+            <el-button @click="formShareVisible = false">取消</el-button>
+            <el-button type="primary" :loading="formShareSaving" @click="saveFormShareDialog">保存</el-button>
+          </div>
+        </div>
+      </div>
     </el-dialog>
 
     <!-- 文件记录（仅管理员：查看 / 上传 / 下载源文件） -->
@@ -2022,6 +2131,7 @@ import {
   changeOutThStatus,
   createOutThBlockedModelsBatch,
   createOutThCustomsModelsBatch,
+  confirmOutThCustomsModels,
   createOutThDetail,
   createOutThFormFromDetails,
   createOutThTodo,
@@ -2039,6 +2149,7 @@ import {
   exportOutThAll,
   getOutThAvailableMonths,
   getOutThForm,
+  getOutThFormShares,
   getOutThFormStatusLogs,
   getOutThFormNoTrace,
   getOutThLedger,
@@ -2052,11 +2163,13 @@ import {
   listOutThCustomsModels,
   listOutThWarehouseLocations,
   listOutThFiles,
+  listOutThShareCandidates,
   mergeOutThForms,
   pushOutThDetailsToTodo,
   pushOutThFormsToTodo,
   removeOutThFormsFromTodo,
   saveOutThExtendedEntries,
+  saveOutThFormShares,
   splitOutThForm,
   updateOutThBlockedModel,
   updateOutThCustomsModel,
@@ -3166,6 +3279,14 @@ const customsModelKeywordInput = ref('')
 const customsModelKeyword = ref('')
 const customsModelSelectedRows = ref([])
 const customsModelPage = reactive({ pageNum: 1, pageSize: 50 })
+/** PMC 可提报新增；物料管理员可编辑确认 */
+const canProposeCustomsModels = computed(() => canEditCustomsModels.value || (isPmc.value && canViewCustoms.value))
+const customsPendingSelectedRows = computed(() =>
+  customsModelSelectedRows.value.filter((r) => isCustomsPending(r))
+)
+const customsDeletableSelectedRows = computed(() =>
+  customsModelSelectedRows.value.filter((r) => canDeleteCustomsRow(r))
+)
 const customsModelFilteredRows = computed(() => {
   const tokens = parseModelKeywordTokens(customsModelKeyword.value)
   if (!tokens.length) return customsModelRows.value
@@ -3318,6 +3439,13 @@ function onMonthPickerVisible(visible) {
 }
 const detailRows = ref([])
 const formRows = ref([])
+const formShareVisible = ref(false)
+const formShareLoading = ref(false)
+const formShareSaving = ref(false)
+const formShareTarget = ref(null)
+const formShareUsernames = ref([])
+const formShareUserOptions = ref([])
+const formShareSelectRef = ref(null)
 const selectedFormRows = ref([])
 const formPage = reactive({ pageNum: 1, pageSize: 50 })
 const formEditorVisible = ref(false)
@@ -3873,9 +4001,12 @@ const statusBoardStatsCache = ref({
 function getViewableFormRows(rows) {
   const list = Array.isArray(rows) ? rows : []
   if (!isPmc.value) return list
-  const mine = String(authUsername.value || '').trim()
+  const mine = String(authUsername.value || '').trim().toLowerCase()
   if (!mine) return list
-  return list.filter((row) => String(row?.createdBy || '').trim() === mine)
+  return list.filter((row) => {
+    if (row?.sharedToMe) return true
+    return String(row?.createdBy || '').trim().toLowerCase() === mine
+  })
 }
 
 /** PMC 物料可见性：仅看自己创建的表单下的物料，与物料创建人无关 */
@@ -4670,6 +4801,100 @@ function canOperateForm(row) {
   return canFormEdit.value
 }
 
+/** 创建人或超管可分享 */
+function canShareForm(row) {
+  if (!row?.id) return false
+  if (canGrantRoles.value || authIsManager.value) return true
+  const mine = String(authUsername.value || '').trim()
+  if (!mine) return false
+  return mine.toLowerCase() === String(row.createdBy || '').trim().toLowerCase()
+}
+
+async function openFormShareDialog(row) {
+  if (!canShareForm(row)) {
+    ElMessage.error('仅创建人或超级管理员可设置分享')
+    return
+  }
+  formShareTarget.value = row
+  formShareUsernames.value = Array.isArray(row.sharedWith) ? [...row.sharedWith] : []
+  formShareVisible.value = true
+}
+
+function clearFormShareFilterQuery() {
+  nextTick(() => {
+    const sel = formShareSelectRef.value
+    if (!sel) return
+    try {
+      if (sel.states) {
+        sel.states.inputValue = ''
+        if (typeof sel.states.previousQuery !== 'undefined') sel.states.previousQuery = ''
+      }
+      if (typeof sel.query !== 'undefined') sel.query = ''
+      const input = sel.input || sel.$el?.querySelector?.('input')
+      if (input) input.value = ''
+    } catch {
+      /* ignore */
+    }
+  })
+}
+
+function onFormShareSelectVisible(visible) {
+  if (!visible) clearFormShareFilterQuery()
+}
+
+async function loadFormShareDialog() {
+  const target = formShareTarget.value
+  if (!target?.id) return
+  formShareLoading.value = true
+  try {
+    const [adminsRes, sharesRes] = await Promise.all([
+      listOutThShareCandidates(),
+      getOutThFormShares(target.id)
+    ])
+    const mine = String(authUsername.value || '').trim().toLowerCase()
+    const admins = Array.isArray(adminsRes?.data) ? adminsRes.data : []
+    formShareUserOptions.value = admins
+      .map((a) => {
+        const u = String(a.username || '').trim()
+        if (!u) return null
+        const role = String(a.roleLabel || a.roleCode || '').trim()
+        return {
+          value: u,
+          label: role ? `${u}（${role}）` : u
+        }
+      })
+      .filter((opt) => opt && opt.value.toLowerCase() !== mine)
+    const data = sharesRes?.data || {}
+    formShareUsernames.value = Array.isArray(data.usernames)
+      ? data.usernames.map((u) => String(u || '').trim()).filter(Boolean)
+      : []
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '加载分享名单失败'))
+  } finally {
+    formShareLoading.value = false
+  }
+}
+
+async function saveFormShareDialog() {
+  const target = formShareTarget.value
+  if (!target?.id || formShareSaving.value) return
+  formShareSaving.value = true
+  try {
+    const res = await saveOutThFormShares(target.id, formShareUsernames.value)
+    const usernames = Array.isArray(res?.data?.usernames) ? res.data.usernames : formShareUsernames.value
+    ElMessage.success(res?.message || '分享已保存')
+    const row = formRows.value.find((r) => r.id === target.id)
+    if (row) {
+      row.sharedWith = [...usernames]
+    }
+    formShareVisible.value = false
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '保存分享失败'))
+  } finally {
+    formShareSaving.value = false
+  }
+}
+
 /** 仅 PMC 可删，且仅「待办」状态单据 */
 function canDeleteForm(row) {
   if (!canDeleteOutTh.value || !row) return false
@@ -4718,6 +4943,7 @@ function estimateRowOpColumnWidth(labels) {
 function getFormRowActionLabels(row) {
   const labels = ['详情']
   if (canOperateForm(row)) labels.push('编辑')
+  if (canShareForm(row)) labels.push('分享')
   if (canManageOutTh.value && normalizeOutThStatus(row.status) !== '结案') labels.push('改状态')
   if (canAccessTodo.value && !row.inTodo && normalizeOutThStatus(row.status) !== '结案') labels.push('加入待办')
   if (canAccessTodo.value && row.inTodo) labels.push('取消待办')
@@ -5468,7 +5694,7 @@ async function queryData() {
   try {
     const ledgerScope = isPmc.value ? 'mine' : 'all'
     const [formsRes, ledgerRes] = await Promise.all([
-      getOutThForms({ startMonth, endMonth }),
+      getOutThForms({ startMonth, endMonth, scope: ledgerScope }),
       getOutThLedgerReadonly({ startMonth, endMonth, scope: ledgerScope })
     ])
     const formsData = formsRes?.data || {}
@@ -5476,6 +5702,8 @@ async function queryData() {
       ...r,
       status: normalizeOutThStatus(r.status),
       inTodo: !!r.inTodo,
+      sharedToMe: !!r.sharedToMe,
+      sharedWith: Array.isArray(r.sharedWith) ? r.sharedWith : [],
       lastStatusAt: formatOutThDateTime(r.lastStatusAt) || '',
       createdAt: formatOutThDateTime(r.createdAt) || '',
       updatedAt: formatOutThDateTime(r.updatedAt) || '',
@@ -5500,11 +5728,17 @@ async function queryData() {
     selectedDetailRows.value = []
     selectedFormRows.value = []
     rebuildSlicers()
-    // PMC 默认只看自己创建的表单；仅首次套用。用户在表头「创建人」全选放开后，后续查询不再强制改回
+    // PMC：后端已 scope=mine（含分享）；表头创建人默认勾选当前结果里出现的创建人，避免把「分享给我」的单滤掉
     if (isPmc.value && !pmcFormCreatorFilterInitialized.value) {
+      const creators = new Set(
+        formRows.value
+          .map((r) => String(r?.createdBy || '').trim())
+          .filter(Boolean)
+      )
       const mine = String(authUsername.value || '').trim()
-      if (mine) {
-        formHeaderFilterAllowed.createdBy = new Set([mine])
+      if (mine) creators.add(mine)
+      if (creators.size) {
+        formHeaderFilterAllowed.createdBy = creators
       }
       pmcFormCreatorFilterInitialized.value = true
     }
@@ -8064,12 +8298,41 @@ function coreCustomsModelKey(model) {
 function buildCustomsModelKeySet(rows) {
   const set = new Set()
   ;(Array.isArray(rows) ? rows : []).forEach(r => {
+    if (normalizeCustomsConfirmStatus(r?.confirmStatus) !== '已确认') return
     const full = normalizeCustomsModelKey(r?.model)
     if (full) set.add(full)
     const core = coreCustomsModelKey(r?.model)
     if (core) set.add(core)
   })
   return set
+}
+
+function normalizeCustomsConfirmStatus(raw) {
+  return String(raw || '').trim() === '待确认' ? '待确认' : '已确认'
+}
+
+function isCustomsPending(row) {
+  return normalizeCustomsConfirmStatus(row?.confirmStatus) === '待确认'
+}
+
+function isCustomsOwnedByMe(row) {
+  const mine = String(authUsername.value || '').trim().toLowerCase()
+  if (!mine) return false
+  return mine === String(row?.createdBy || '').trim().toLowerCase()
+}
+
+function canEditCustomsRow(row) {
+  if (!row) return false
+  if (canEditCustomsModels.value) return true
+  return isPmc.value && isCustomsPending(row) && isCustomsOwnedByMe(row)
+}
+
+function canDeleteCustomsRow(row) {
+  return canEditCustomsRow(row)
+}
+
+function isCustomsRowSelectable(row) {
+  return canDeleteCustomsRow(row) || (canEditCustomsModels.value && isCustomsPending(row))
 }
 
 function resolveCustomsInfoByModel(model) {
@@ -8133,7 +8396,7 @@ function parseCustomsDraft(text) {
 }
 
 async function addCustomsModelsBatch() {
-  if (!canEditCustomsModels.value || customsModelSaving.value) return
+  if (!canProposeCustomsModels.value || customsModelSaving.value) return
   const rows = parseCustomsDraft(customsModelDraft.value)
   if (!rows.length) {
     ElMessage.error('请填写料号')
@@ -8162,6 +8425,7 @@ async function addCustomsModelsBatch() {
 }
 
 function startCustomsModelEdit(row) {
+  if (!canEditCustomsRow(row)) return
   customsEditId.value = row.id
   customsEditModel.value = String(row.model || '')
   customsEditProductName.value = String(row.productName || '')
@@ -8174,7 +8438,7 @@ function cancelCustomsModelEdit() {
 }
 
 async function saveCustomsModelEdit(row) {
-  if (!canEditCustomsModels.value || customsModelSaving.value) return
+  if (!canEditCustomsRow(row) || customsModelSaving.value) return
   const model = String(customsEditModel.value || '').trim()
   if (!model) {
     ElMessage.error('请填写料号')
@@ -8194,8 +8458,43 @@ async function saveCustomsModelEdit(row) {
   }
 }
 
+async function confirmCustomsModel(row) {
+  if (!canEditCustomsModels.value || !row?.id || customsModelSaving.value) return
+  customsModelSaving.value = true
+  try {
+    const res = await confirmOutThCustomsModels([row.id])
+    ElMessage.success(res?.message || '已确认')
+    await loadCustomsModels()
+    await queryData()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '确认失败'))
+  } finally {
+    customsModelSaving.value = false
+  }
+}
+
+async function confirmCustomsModelsBatch() {
+  if (!canEditCustomsModels.value || customsModelSaving.value) return
+  const rows = customsPendingSelectedRows.value.filter((r) => r?.id)
+  if (!rows.length) {
+    ElMessage.error('请先勾选待确认的料号')
+    return
+  }
+  customsModelSaving.value = true
+  try {
+    const res = await confirmOutThCustomsModels(rows.map((r) => r.id))
+    ElMessage.success(res?.message || `已确认 ${rows.length} 条`)
+    await loadCustomsModels()
+    await queryData()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '批量确认失败'))
+  } finally {
+    customsModelSaving.value = false
+  }
+}
+
 async function removeCustomsModel(row) {
-  if (!canEditCustomsModels.value) return
+  if (!canDeleteCustomsRow(row)) return
   try {
     await ElMessageBox.confirm(`确定删除料号「${row.model}」？删除后对应台账报关资料将变为「无」。`, '删除确认', {
       type: 'error',
@@ -8220,8 +8519,8 @@ function onCustomsModelSelectionChange(rows) {
 }
 
 async function removeCustomsModelsBatch() {
-  if (!canEditCustomsModels.value || customsModelSaving.value) return
-  const rows = customsModelSelectedRows.value.filter(r => r?.id)
+  if (!canProposeCustomsModels.value || customsModelSaving.value) return
+  const rows = customsDeletableSelectedRows.value.filter(r => r?.id)
   if (!rows.length) {
     ElMessage.error('请先勾选要删除的料号')
     return
@@ -12833,6 +13132,36 @@ button.guide-jump:hover {
   font-weight: 400;
   text-decoration: none;
 }
+.form-share-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #eef2ff;
+  color: #4338ca;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  text-decoration: none;
+  vertical-align: middle;
+}
+.customs-confirm-flag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.customs-confirm-flag.is-pending {
+  background: #fff7ed;
+  color: #c2410c;
+}
+.customs-confirm-flag.is-confirmed {
+  background: #ecfdf5;
+  color: #047857;
+}
+
 .form-customs-flag {
   display: inline-flex;
   align-items: center;
@@ -13056,6 +13385,58 @@ button.guide-jump:hover {
   --el-button-hover-border-color: #a67c52;
   --el-button-active-bg-color: #967047;
   --el-button-active-border-color: #967047;
+}
+
+.out-th-form-share-dialog.el-dialog {
+  width: 560px !important;
+  max-width: calc(100vw - 32px);
+}
+
+.out-th-form-share-dialog .el-dialog__body {
+  min-height: 160px;
+  padding-top: 12px;
+  padding-bottom: 16px;
+  overflow: visible;
+}
+
+.out-th-form-share-dialog .el-dialog__footer {
+  display: none;
+}
+
+.out-th-form-share-dialog .form-share-body {
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.out-th-form-share-dialog .form-share-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.out-th-form-share-dialog .form-share-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.out-th-form-share-dialog .form-share-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+  padding-top: 1px;
+}
+
+.out-th-form-share-select-popper.el-select__popper,
+.out-th-form-share-select-popper {
+  max-width: 360px;
+  max-height: 420px;
+  --el-select-dropdown-max-height: 400px;
+}
+
+.out-th-form-share-select-popper .el-select-dropdown__wrap {
+  max-height: 400px !important;
 }
 
 </style>

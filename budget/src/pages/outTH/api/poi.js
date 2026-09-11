@@ -47,7 +47,7 @@ poiRequest.interceptors.response.use(
     const body = error?.response?.data
     if (status === 401 || isAuthExpiredPayload(body)) {
       handleAuthExpired()
-      error.message = body?.message || body?.msg || '登录已失效，请重新登录'
+      error.message = body?.message || body?.msg || '???????????'
     } else {
       error.message = formatApiError(error, error.message || '\u8bf7\u6c42\u5931\u8d25')
     }
@@ -71,6 +71,14 @@ export function getOutThForms(params) {
 
 export function getOutThForm(id) {
   return poiRequest.get(`/out-th/forms/${id}`)
+}
+
+export function getOutThFormShares(id) {
+  return poiRequest.get(`/out-th/forms/${id}/shares`)
+}
+
+export function saveOutThFormShares(id, usernames) {
+  return poiRequest.put(`/out-th/forms/${id}/shares`, { usernames: usernames || [] })
 }
 
 export function createOutThForm(body, fallbackMonth) {
@@ -230,6 +238,10 @@ export function listOutThPageAdmins() {
   return poiRequest.get('/out-th/page-admins')
 }
 
+export function listOutThShareCandidates() {
+  return poiRequest.get('/out-th/share-candidates')
+}
+
 export function addOutThPageAdmin(username, roleCode) {
   return poiRequest.post('/out-th/page-admins', { username, roleCode })
 }
@@ -272,6 +284,10 @@ export function updateOutThCustomsModel(id, model, productName = '') {
 
 export function deleteOutThCustomsModel(id) {
   return poiRequest.delete(`/out-th/customs-models/${id}`)
+}
+
+export function confirmOutThCustomsModels(ids) {
+  return poiRequest.post('/out-th/customs-models/confirm', { ids: ids || [] })
 }
 
 export function listOutThWarehouseLocations() {
