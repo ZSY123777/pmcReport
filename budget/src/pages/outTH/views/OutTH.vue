@@ -108,6 +108,12 @@
             <el-menu-item v-if="canViewCustoms" index="customs" data-guide="customs">
               <el-icon><Document /></el-icon>
               <span class="out-th-side-item-text">报关资料</span>
+              <span
+                v-if="canSeeCustomsPendingBadge() && customsPendingBadgeCount > 0"
+                class="out-th-side-badge"
+                title="待物料管理员确认">
+                {{ customsPendingBadgeCount > 99 ? '99+' : customsPendingBadgeCount }}
+              </span>
             </el-menu-item>
             <el-menu-item v-if="canViewWarehouse" index="warehouseLocation">
               <el-icon><OfficeBuilding /></el-icon>
@@ -2148,6 +2154,7 @@ import {
   exportOutThData,
   exportOutThAll,
   getOutThAvailableMonths,
+  getOutThCustomsPendingCount,
   getOutThForm,
   getOutThFormShares,
   getOutThFormStatusLogs,
@@ -3026,6 +3033,8 @@ const canViewBlocked = ref(false)
 const canEditBlocked = ref(false)
 const canViewCustoms = ref(false)
 const canEditCustomsModels = ref(false)
+const customsPendingCount = ref(0)
+const customsPendingBadgeCount = computed(() => Math.max(0, Number(customsPendingCount.value) || 0))
 const canViewWarehouse = ref(false)
 const canEditWarehouse = ref(false)
 const canAccessFiles = ref(false)
@@ -4719,6 +4728,7 @@ async function refreshOutThManagePermission() {
     canEditBlocked.value = false
     canViewCustoms.value = false
     canEditCustomsModels.value = false
+    customsPendingCount.value = 0
     canViewWarehouse.value = false
     canEditWarehouse.value = false
     canAccessFiles.value = false
@@ -4761,6 +4771,7 @@ async function refreshOutThManagePermission() {
     if (!canAccessTodo.value && activeTab.value === 'todo') {
       activeTab.value = 'form'
     }
+    await refreshCustomsPendingCount()
   } catch {
     const mgr = !!(authIsManager.value || readIsManager())
     clearPerms()
@@ -4783,6 +4794,7 @@ async function refreshOutThManagePermission() {
     canGrantRoles.value = mgr
     if (mgr) authIsManager.value = true
     if (!canAccessTodo.value && activeTab.value === 'todo') activeTab.value = 'form'
+    await refreshCustomsPendingCount()
   }
 }
 
@@ -5681,6 +5693,7 @@ function onAuthLogout() {
   isViewer.value = false
   isPmc.value = false
   canGrantRoles.value = false
+  customsPendingCount.value = 0
   pmcFormCreatorFilterInitialized.value = false
   Object.keys(formHeaderFilterAllowed).forEach(key => delete formHeaderFilterAllowed[key])
   formRows.value = []
@@ -5746,6 +5759,7 @@ async function queryData() {
     await loadStatusBoardStats()
     refreshStatusBoardFormCounts()
     refreshCustomsModelKeySet()
+    refreshCustomsPendingCount()
     refreshWarehouseLocationOptions()
   } catch (error) {
     const authFail =
@@ -8126,6 +8140,25 @@ async function refreshCustomsModelKeySet() {
   }
 }
 
+/** 红点仅对：物料管理员、超级管理员、本人有待确认提报的 PMC（后端已按角色过滤数量） */
+function canSeeCustomsPendingBadge() {
+  return !!(canEditCustomsModels.value || canGrantRoles.value || authIsManager.value || (isPmc.value && canViewCustoms.value))
+}
+
+async function refreshCustomsPendingCount() {
+  if (!canSeeCustomsPendingBadge()) {
+    customsPendingCount.value = 0
+    return
+  }
+  try {
+    const res = await getOutThCustomsPendingCount()
+    const n = Number(res?.data?.count)
+    customsPendingCount.value = Number.isFinite(n) ? Math.max(0, n) : 0
+  } catch {
+    customsPendingCount.value = 0
+  }
+}
+
 async function refreshWarehouseLocationOptions() {
   try {
     const res = await listOutThWarehouseLocations()
@@ -8360,6 +8393,7 @@ async function loadCustomsModels() {
     const res = await listOutThCustomsModels()
     customsModelRows.value = Array.isArray(res?.data) ? res.data : []
     customsModelKeySet.value = buildCustomsModelKeySet(customsModelRows.value)
+    await refreshCustomsPendingCount()
   } catch (error) {
     ElMessage.error(formatApiError(error, '加载报关资料失败'))
     customsModelRows.value = []

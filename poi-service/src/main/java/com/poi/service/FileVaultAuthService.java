@@ -21,6 +21,13 @@ public interface FileVaultAuthService {
 
     void changePassword(String token, String oldPassword, String newPassword, HttpServletRequest request);
 
+    /**
+     * 个人中心自助更新：可改姓名、可改密码（至少改一项）。
+     * 改密码成功后会使当前会话失效；仅改姓名则保持登录并同步 token 上的姓名。
+     */
+    Map<String, Object> changeProfile(String token, String username, String oldPassword, String newPassword,
+                                      HttpServletRequest request);
+
     boolean isManager(String username);
 
     /** 目录授权选人时隐藏（manager / bootstrap 等），其仍可通过 isManager 拥有全部能力且不对外露角色 */

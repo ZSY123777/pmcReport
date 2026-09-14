@@ -89,6 +89,9 @@ public interface OutThService {
 
     List<Map<String, Object>> listCustomsModels(String username);
 
+    /** 待确认报关资料数量：物料管理员/超管全量；PMC 仅本人创建；其他人 0 */
+    int countCustomsPendingConfirm(String username);
+
     Map<String, Object> createCustomsModel(String model, String productName, String username);
 
     Map<String, Object> createCustomsModelsBatch(List<Map<String, Object>> rows, String username);

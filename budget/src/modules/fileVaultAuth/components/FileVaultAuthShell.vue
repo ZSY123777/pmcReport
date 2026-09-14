@@ -39,18 +39,23 @@
         destroy-on-close
         append-to-body
         @closed="resetProfileForm"
-        @keyup.enter="(e) => confirmOnEnter(e, submitChangePassword, profileSaving)"
+        @keyup.enter="(e) => confirmOnEnter(e, submitProfile, profileSaving)"
       >
         <el-form label-width="88px" @submit.prevent>
           <el-form-item label="姓名">
-            <el-input :model-value="authUsername" disabled />
+            <el-input
+              v-model="profileName"
+              placeholder="真实姓名（即登录名）"
+              maxlength="80"
+              clearable
+            />
           </el-form-item>
           <el-form-item label="原密码">
             <el-input
               v-model="profileOldPwd"
               type="password"
               show-password
-              placeholder="请输入当前密码"
+              placeholder="改密码时必填；仅改姓名可留空"
               autocomplete="current-password"
             />
           </el-form-item>
@@ -59,7 +64,7 @@
               v-model="profileNewPwd"
               type="password"
               show-password
-              placeholder="请输入新密码"
+              placeholder="不改密码请留空"
               autocomplete="new-password"
             />
           </el-form-item>
@@ -68,16 +73,16 @@
               v-model="profileConfirmPwd"
               type="password"
               show-password
-              placeholder="请再次输入新密码"
+              placeholder="再次输入新密码"
               autocomplete="new-password"
-              @keyup.enter="submitChangePassword"
+              @keyup.enter="submitProfile"
             />
           </el-form-item>
         </el-form>
         <template #footer>
           <el-button @click="profileVisible = false">取消</el-button>
-          <el-button type="primary" :loading="profileSaving" @click="submitChangePassword">
-            保存密码
+          <el-button type="primary" :loading="profileSaving" @click="submitProfile">
+            保存
           </el-button>
         </template>
       </el-dialog>
@@ -240,7 +245,7 @@ import {
   FV_AUTH_EXPIRED_EVENT
 } from '../session'
 import {
-  changePassword,
+  changeProfile,
   fetchCurrentUser,
   fetchPublicUsernames,
   login,
@@ -413,6 +418,7 @@ let usernamesLoaded = false
 let usernamesLoadSeq = 0
 
 const profileVisible = ref(false)
+const profileName = ref('')
 const profileOldPwd = ref('')
 const profileNewPwd = ref('')
 const profileConfirmPwd = ref('')
@@ -523,10 +529,12 @@ function resetRegisterForm() {
 
 function openProfile() {
   resetProfileForm()
+  profileName.value = authUsername.value || ''
   profileVisible.value = true
 }
 
 function resetProfileForm() {
+  profileName.value = authUsername.value || ''
   profileOldPwd.value = ''
   profileNewPwd.value = ''
   profileConfirmPwd.value = ''
@@ -608,24 +616,56 @@ async function submitRegister() {
   }
 }
 
-async function submitChangePassword() {
-  if (!profileOldPwd.value || !profileNewPwd.value || !profileConfirmPwd.value) {
-    ElMessage.warning('请填写完整密码信息')
+async function submitProfile() {
+  const name = profileName.value.trim()
+  const oldPwd = profileOldPwd.value
+  const newPwd = profileNewPwd.value
+  const confirmPwd = profileConfirmPwd.value
+  const nameChanged = name !== String(authUsername.value || '').trim()
+  const wantPwd = !!(oldPwd || newPwd || confirmPwd)
+
+  if (!name) {
+    ElMessage.warning('请填写姓名')
     return
   }
-  if (profileNewPwd.value !== profileConfirmPwd.value) {
-    ElMessage.warning('两次输入的新密码不一致')
+  if (!nameChanged && !wantPwd) {
+    ElMessage.warning('请修改姓名或密码后再保存')
     return
   }
+  if (wantPwd) {
+    if (!oldPwd || !newPwd || !confirmPwd) {
+      ElMessage.warning('改密码时请填写原密码、新密码和确认密码')
+      return
+    }
+    if (newPwd !== confirmPwd) {
+      ElMessage.warning('两次输入的新密码不一致')
+      return
+    }
+  }
+
   profileSaving.value = true
   try {
-    await changePassword(profileOldPwd.value, profileNewPwd.value)
-    ElMessage.success('密码已修改，请重新登录')
+    const data = await changeProfile({
+      // 姓名没变就不要传，避免后端走重名检索
+      username: nameChanged ? name : undefined,
+      oldPassword: wantPwd ? oldPwd : undefined,
+      newPassword: wantPwd ? newPwd : undefined
+    })
     profileVisible.value = false
+    if (data?.passwordChanged) {
+      ElMessage.success('资料已更新，密码已修改请重新登录')
+      clearAuth()
+      clearModels()
+      authenticated.value = false
+    } else {
+      authUsername.value = data?.username || name
+      authIsManager.value = !!(data?.isManager ?? authIsManager.value)
+      syncModelsFromAuth()
+      usernamesLoaded = false
+      ElMessage.success(data?.renamed ? '姓名已更新' : '资料已更新')
+      emitReady()
+    }
     resetProfileForm()
-    clearAuth()
-    clearModels()
-    authenticated.value = false
   } catch (e) {
     ElMessage.error(formatApiError(e, '修改失败'))
   } finally {

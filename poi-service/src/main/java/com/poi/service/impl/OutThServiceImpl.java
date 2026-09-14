@@ -1260,6 +1260,27 @@ public class OutThServiceImpl implements OutThService {
     }
 
     @Override
+    public int countCustomsPendingConfirm(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) {
+            throw new IllegalArgumentException("未登录");
+        }
+        // 仅物料管理员 / 超级管理员看全量；创建人(PMC)只看自己提报的；查看等其他角色不展示
+        try {
+            if (isSuperAdmin(actor) || hasPerm(actor, OutThRolePermissionService.P_EDIT_CUSTOMS)) {
+                return Math.max(0, outThCustomsModelMapper.countPendingConfirm());
+            }
+            if (isPmcOnly(actor) && hasPerm(actor, OutThRolePermissionService.P_VIEW_CUSTOMS)) {
+                return Math.max(0, outThCustomsModelMapper.countPendingConfirmByCreator(actor));
+            }
+            return 0;
+        } catch (Exception e) {
+            // 列未建时不阻断
+            return 0;
+        }
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createCustomsModel(String model, String productName, String username) {
         requireCustomsPropose(username);

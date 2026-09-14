@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { attachAuthRequest, clearAuth, getUsername, saveAuth } from './session'
+import { attachAuthRequest, clearAuth, getToken, getUsername, saveAuth } from './session'
 import { pickServerMessage } from './apiError'
 
 const authAxios = axios.create()
@@ -120,6 +120,34 @@ export async function changePassword(oldPassword, newPassword) {
     authAxios.post(`${POI_BASE_URL}/file-vault/auth/change-password`, { oldPassword, newPassword }),
     '修改密码失败'
   )
+}
+
+/** 个人中心：改姓名 / 改密码（至少一项）。改密码后需重新登录。 */
+export async function changeProfile({ username, oldPassword, newPassword } = {}) {
+  const body = {}
+  if (username != null && String(username).trim()) {
+    body.username = String(username).trim()
+  }
+  if (oldPassword != null && oldPassword !== '') {
+    body.oldPassword = oldPassword
+  }
+  if (newPassword != null && newPassword !== '') {
+    body.newPassword = newPassword
+  }
+  const data = await callAuthApi(
+    authAxios.post(`${POI_BASE_URL}/file-vault/auth/change-profile`, body),
+    '修改资料失败'
+  )
+  if (data?.passwordChanged) {
+    clearAuth()
+  } else if (data?.username) {
+    saveAuth({
+      username: data.username,
+      isManager: !!data.isManager,
+      token: getToken() || undefined
+    })
+  }
+  return data
 }
 
 export async function fetchPublicUsernames() {

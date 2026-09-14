@@ -96,6 +96,29 @@ public class FileVaultAuthController {
         }
     }
 
+    /** 个人中心：改姓名 / 改密码（至少一项） */
+    @PostMapping("/change-profile")
+    public Result<Map<String, Object>> changeProfile(@RequestBody Map<String, String> body,
+                                                     HttpServletRequest request,
+                                                     HttpServletResponse response) {
+        try {
+            String token = resolveTokenPreferringValid(request);
+            String username = body == null ? null : body.get("username");
+            String oldPassword = body == null ? null : body.get("oldPassword");
+            String newPassword = body == null ? null : body.get("newPassword");
+            Map<String, Object> data = fileVaultAuthService.changeProfile(
+                    token, username, oldPassword, newPassword, request);
+            boolean pwdChanged = data != null && Boolean.TRUE.equals(data.get("passwordChanged"));
+            if (pwdChanged) {
+                FileVaultAuthCookies.clearToken(response, FileVaultAuthCookies.resolveSecure(request));
+                return Result.success("资料已更新，密码已修改请重新登录", data);
+            }
+            return Result.success("资料已更新", data);
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "文件库修改资料失败", log);
+        }
+    }
+
     private void attachAuthCookie(HttpServletRequest request, HttpServletResponse response, Map<String, Object> data) {
         if (data == null) {
             return;

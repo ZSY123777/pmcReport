@@ -570,6 +570,20 @@ public class OutThController {
         }
     }
 
+    @GetMapping("/customs-models/pending-count")
+    public Result<?> countCustomsPending(HttpServletRequest request) {
+        try {
+            int count = outThService.countCustomsPendingConfirm(username(request));
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("count", count);
+            return Result.success("查询成功", data);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
     @PostMapping("/customs-models")
     public Result<?> createCustomsModel(@RequestBody Map<String, Object> body, HttpServletRequest request) {
         try {

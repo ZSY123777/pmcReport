@@ -1,5 +1,6 @@
 import axios from 'axios'
 import {
+  AUTH_WITH_CREDENTIALS,
   notifyAuthExpired,
   formatApiError,
   attachAuthRequest,
@@ -272,6 +273,10 @@ export function deleteOutThBlockedModel(id) {
 
 export function listOutThCustomsModels() {
   return poiRequest.get('/out-th/customs-models')
+}
+
+export function getOutThCustomsPendingCount() {
+  return poiRequest.get('/out-th/customs-models/pending-count')
 }
 
 export function createOutThCustomsModelsBatch(rows) {
