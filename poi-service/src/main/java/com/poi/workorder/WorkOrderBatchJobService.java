@@ -20,16 +20,17 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Slf4j
 @Service
 public class WorkOrderBatchJobService {
 
     private static final int BATCH_SIZE = 30;
-    private static final List<String> ACTIVE_STATUSES = java.util.Arrays.asList("QUEUED", "RUNNING");
+    private final AtomicInteger threadSeq = new AtomicInteger();
 
-    private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "work-order-batch-job");
+    private final ExecutorService executor = Executors.newFixedThreadPool(8, r -> {
+        Thread t = new Thread(r, "work-order-batch-job-" + threadSeq.incrementAndGet());
         t.setDaemon(true);
         return t;
     });
@@ -61,7 +62,6 @@ public class WorkOrderBatchJobService {
         if (orderNos.isEmpty()) {
             throw new IllegalArgumentException("请填写至少一个工单号");
         }
-        ensureNoActiveJob();
 
         WorkOrderBatchJob job = new WorkOrderBatchJob();
         job.setJobId(UUID.randomUUID().toString().replace("-", ""));
@@ -225,14 +225,6 @@ public class WorkOrderBatchJobService {
             job.setFinishedAt(LocalDateTime.now());
             job.setUpdatedAt(LocalDateTime.now());
             jobMapper.updateById(job);
-        }
-    }
-
-    private void ensureNoActiveJob() {
-        Long count = jobMapper.selectCount(new LambdaQueryWrapper<WorkOrderBatchJob>()
-                .in(WorkOrderBatchJob::getStatus, ACTIVE_STATUSES));
-        if (count != null && count > 0) {
-            throw new IllegalStateException("已有后台任务正在执行，请勿多人或多页同时使用");
         }
     }
 

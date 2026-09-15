@@ -55,16 +55,21 @@ public class FeishuOpenApiClient {
      * 上传 PNG/JPEG 到飞书，返回 image_key；未配置 app 或上传失败返回 null
      */
     public String uploadImage(byte[] imageBytes, String filename) {
+        FeishuProperties.App app = feishuProperties.getApp();
+        return uploadImage(app.getId(), app.getSecret(), imageBytes, filename);
+    }
+
+    /** 指定应用凭证上传图片 */
+    public String uploadImage(String appId, String appSecret, byte[] imageBytes, String filename) {
         if (imageBytes == null || imageBytes.length == 0) {
             return null;
         }
-        FeishuProperties.App app = feishuProperties.getApp();
-        if (!StringUtils.hasText(app.getId()) || !StringUtils.hasText(app.getSecret())) {
+        if (!StringUtils.hasText(appId) || !StringUtils.hasText(appSecret)) {
             log.warn("飞书 app.id / app.secret 未配置，无法上传图片到飞书");
             return null;
         }
 
-        String token = getTenantAccessToken(app.getId(), app.getSecret());
+        String token = getTenantAccessToken(appId, appSecret);
         if (!StringUtils.hasText(token)) {
             return null;
         }
@@ -97,6 +102,45 @@ public class FeishuOpenApiClient {
         } catch (Exception e) {
             log.error("飞书上传图片异常", e);
             return null;
+        }
+    }
+
+    /** 指定应用凭证向群发图片 */
+    public boolean sendImageToChat(String appId, String appSecret, String chatId, String imageKey) {
+        if (!StringUtils.hasText(chatId) || !StringUtils.hasText(imageKey)) {
+            return false;
+        }
+        if (!StringUtils.hasText(appId) || !StringUtils.hasText(appSecret)) {
+            log.warn("飞书 app 未配置，无法发群图片");
+            return false;
+        }
+        String token = getTenantAccessToken(appId, appSecret);
+        if (!StringUtils.hasText(token)) {
+            return false;
+        }
+        JSONObject content = new JSONObject();
+        content.put("image_key", imageKey);
+        JSONObject req = new JSONObject();
+        req.put("receive_id", chatId);
+        req.put("msg_type", "image");
+        req.put("content", content.toJSONString());
+        try {
+            String body = HttpRequest.post(MESSAGES_URL + "?receive_id_type=chat_id")
+                    .header("Authorization", "Bearer " + token)
+                    .body(req.toJSONString())
+                    .timeout(30000)
+                    .execute()
+                    .body();
+            JSONObject json = JSONObject.parseObject(body);
+            if (json == null || json.getIntValue("code") != 0) {
+                log.error("飞书发送图片失败 chatId={}: {}", chatId, body);
+                return false;
+            }
+            log.info("飞书图片已发送 chatId={}", chatId);
+            return true;
+        } catch (Exception e) {
+            log.error("飞书发送图片异常 chatId={}", chatId, e);
+            return false;
         }
     }
 
@@ -267,27 +311,46 @@ public class FeishuOpenApiClient {
         return sendTextToChat(app.getId(), app.getSecret(), chatId, text);
     }
 
+    /** 指定应用凭证向个人发纯文本（receive_id_type=open_id） */
+    public boolean sendTextToOpenId(String appId, String appSecret, String openId, String text) {
+        return sendText(appId, appSecret, openId, "open_id", text).isOk();
+    }
+
+    /** 同 {@link #sendTextToOpenId}，额外返回飞书错误信息便于排查 */
+    public SendResult sendTextToOpenIdDetailed(String appId, String appSecret, String openId, String text) {
+        return sendText(appId, appSecret, openId, "open_id", text);
+    }
+
+    private boolean sendTextToChatInternal(String appId, String appSecret, String chatId, String text) {
+        return sendText(appId, appSecret, chatId, "chat_id", text).isOk();
+    }
+
     /** 指定应用凭证向群发纯文本 */
     public boolean sendTextToChat(String appId, String appSecret, String chatId, String text) {
-        if (!StringUtils.hasText(chatId) || !StringUtils.hasText(text)) {
-            return false;
+        return sendTextToChatInternal(appId, appSecret, chatId, text);
+    }
+
+    private SendResult sendText(String appId, String appSecret, String receiveId,
+                                String receiveIdType, String text) {
+        if (!StringUtils.hasText(receiveId) || !StringUtils.hasText(text)) {
+            return SendResult.fail("receive_id 或文案为空");
         }
         if (!StringUtils.hasText(appId) || !StringUtils.hasText(appSecret)) {
-            log.warn("飞书 app 未配置，无法发群文本");
-            return false;
+            log.warn("飞书 app 未配置，无法发文本 receiveIdType={}", receiveIdType);
+            return SendResult.fail("机器人 App 未配置");
         }
         String token = getTenantAccessToken(appId, appSecret);
         if (!StringUtils.hasText(token)) {
-            return false;
+            return SendResult.fail("获取 tenant_access_token 失败");
         }
         JSONObject content = new JSONObject();
         content.put("text", text);
         JSONObject req = new JSONObject();
-        req.put("receive_id", chatId);
+        req.put("receive_id", receiveId);
         req.put("msg_type", "text");
         req.put("content", content.toJSONString());
         try {
-            String body = HttpRequest.post(MESSAGES_URL + "?receive_id_type=chat_id")
+            String body = HttpRequest.post(MESSAGES_URL + "?receive_id_type=" + receiveIdType)
                     .header("Authorization", "Bearer " + token)
                     .body(req.toJSONString())
                     .timeout(30000)
@@ -295,14 +358,35 @@ public class FeishuOpenApiClient {
                     .body();
             JSONObject json = JSONObject.parseObject(body);
             if (json == null || json.getIntValue("code") != 0) {
-                log.error("飞书发送文本失败 chatId={}: {}", chatId, body);
-                return false;
+                String msg = json == null ? body : json.getString("msg");
+                int code = json == null ? -1 : json.getIntValue("code");
+                log.error("飞书发送文本失败 type={} id={}: {}", receiveIdType, receiveId, body);
+                return SendResult.fail("飞书错误 " + code + ": " + (StringUtils.hasText(msg) ? msg : body));
             }
-            log.info("飞书文本已发送 chatId={}", chatId);
-            return true;
+            log.info("飞书文本已发送 type={} id={}", receiveIdType, receiveId);
+            return SendResult.ok();
         } catch (Exception e) {
-            log.error("飞书发送文本异常 chatId={}", chatId, e);
-            return false;
+            log.error("飞书发送文本异常 type={} id={}", receiveIdType, receiveId, e);
+            return SendResult.fail("请求异常: " + e.getMessage());
+        }
+    }
+
+    @lombok.Data
+    public static class SendResult {
+        private boolean ok;
+        private String error;
+
+        public static SendResult ok() {
+            SendResult r = new SendResult();
+            r.ok = true;
+            return r;
+        }
+
+        public static SendResult fail(String error) {
+            SendResult r = new SendResult();
+            r.ok = false;
+            r.error = error;
+            return r;
         }
     }
 

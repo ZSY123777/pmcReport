@@ -70,6 +70,11 @@ export function testBotNotify(payload) {
   return call(authAxios.post(`${BASE}/test`, payload || {}), '测试发送失败')
 }
 
+/** 仅测私信个人 */
+export function testBotDmNotify(payload) {
+  return call(authAxios.post(`${BASE}/test-dm`, payload || {}), '私信测试失败')
+}
+
 // 兼容旧名
 export const fetchPmcNotifyConfig = fetchBotAdminConfig
 export const testPmcNotify = testBotNotify

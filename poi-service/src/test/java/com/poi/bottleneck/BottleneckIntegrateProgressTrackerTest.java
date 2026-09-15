@@ -35,4 +35,16 @@ class BottleneckIntegrateProgressTrackerTest {
         assertTrue(done.isSuccess());
         assertEquals(5, done.getStepIndex());
     }
+
+    @Test
+    void concurrentJobsKeepIndependentProgress() {
+        String a = BottleneckIntegrateProgressTracker.begin("formula", "job-a");
+        String b = BottleneckIntegrateProgressTracker.begin("value", "job-b");
+        BottleneckIntegrateProgressTracker.bind(a);
+        BottleneckIntegrateProgressTracker.onStep("Cache", "A");
+        BottleneckIntegrateProgressTracker.bind(b);
+        BottleneckIntegrateProgressTracker.onStep("落盘", "B");
+        assertEquals(2, BottleneckIntegrateProgressTracker.snapshot("job-a").getStepIndex());
+        assertEquals(4, BottleneckIntegrateProgressTracker.snapshot("job-b").getStepIndex());
+    }
 }

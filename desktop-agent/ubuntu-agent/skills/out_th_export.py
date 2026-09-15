@@ -115,7 +115,7 @@ def build_out_th_export_plan() -> TaskPlan:
                 total,
                 "确认导出弹窗包含「开始导出」按钮",
                 action="verify_screen",
-                verify={"contains_any": ["开始导出", "月份范围", "工作表"]},
+                verify={"contains_any": ["开始导出", "日期范围", "工作表"]},
             ),
             _step(
                 22,

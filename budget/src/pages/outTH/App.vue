@@ -66,29 +66,7 @@ body {
   overflow: hidden;
 }
 
-/* 外发月份：有数据的月份深色底（弹层挂到 body，需全局样式） */
-.el-month-table td.out-th-month-has-data .cell {
-  background-color: #6b6458 !important;
-  color: #fff !important;
-  border-radius: 8px;
-}
-.el-month-table td.out-th-month-has-data:not(.disabled) .cell:hover {
-  background-color: #2c2820 !important;
-  color: #fff !important;
-}
-/* 已选起止月份仍用主题选中色，避免被深色底盖住 */
-.el-month-table td.out-th-month-has-data.start-date .cell,
-.el-month-table td.out-th-month-has-data.end-date .cell {
-  background-color: var(--el-datepicker-active-color, #b8956a) !important;
-  color: #fff !important;
-}
-.el-month-table td.out-th-month-has-data.in-range .cell {
-  background-color: rgba(184, 149, 106, 0.28) !important;
-  color: #2c2820 !important;
-  border-radius: 0;
-}
-
-/* 日期/月份选择器主色对齐纸金 */
+/* 日期选择器主色对齐纸金（出苏州日期范围） */
 .el-picker-panel,
 .el-date-picker,
 .el-select__popper.el-popper {

@@ -404,7 +404,6 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             return meta;
         }
 
-        // 与生成产销表导出共用互斥：同时只允许一人跑生成
         try (AutoCloseable ignored = ModelProdSalesFinalGenerateGuard.tryEnter(actor)) {
             ModelProdSalesPersonalCollectSupport.StackResult stacked =
                     ModelProdSalesPersonalCollectSupport.stackPeriodFiles(blobs, ym);
@@ -916,7 +915,6 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
     public Map<String, Object> exportFinalReportAndSave(String mode, Integer bundleFileId, String username)
             throws Exception {
         String actor = requireUsername(username);
-        // 与月集成共用互斥：同时只允许一人跑生成产销表
         try (AutoCloseable ignored = ModelProdSalesFinalGenerateGuard.tryEnter(actor)) {
             if (bundleFileId == null) {
                 throw new IllegalArgumentException("请选择月集成文件后再生成产销表");

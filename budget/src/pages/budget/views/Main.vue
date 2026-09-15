@@ -88,6 +88,13 @@
               class="main-side-menu"
               @select="onSideSelect"
             >
+              <el-menu-item
+                v-if="showPersonalCenterMenu"
+                index="personal-center"
+                class="main-side-home-item"
+              >
+                <span class="main-side-item-text" title="个人中心">个人中心</span>
+              </el-menu-item>
               <el-sub-menu
                 v-for="group in filteredGroups"
                 :key="group.key"
@@ -105,7 +112,7 @@
                 </el-menu-item>
               </el-sub-menu>
             </el-menu>
-            <div v-if="!filteredGroups.length" class="main-side-empty">无匹配菜单</div>
+            <div v-if="!showPersonalCenterMenu && !filteredGroups.length" class="main-side-empty">无匹配菜单</div>
           </div>
           <div
             class="main-side-resizer"
@@ -135,35 +142,56 @@
                 @load="onEmbedFrameLoad"
               />
               <div v-else-if="!embedSrc" class="main-home" v-loading="profileLoading">
-                <div class="main-home-card">
-                  <div class="main-home-avatar">{{ userInitial }}</div>
-                  <div class="main-home-name">{{ authUsername || '—' }}</div>
-                  <div class="main-home-role">
-                    {{ authIsManager ? '超级管理员' : '普通用户' }}
+                <div class="main-cockpit" aria-label="个人中心驾驶舱">
+                  <section class="main-cockpit-welcome">
+                    <div class="main-cockpit-welcome-main">
+                      <div class="main-cockpit-avatar">{{ userInitial }}</div>
+                      <div class="main-cockpit-welcome-text">
+                        <h3 class="main-cockpit-hello">你好，{{ authUsername || '用户' }}</h3>
+                        <p class="main-cockpit-role">
+                          {{ authIsManager ? '超级管理员' : '普通用户' }}
+                          <span>· 模块看板</span>
+                        </p>
+                      </div>
+                    </div>
+                    <div class="main-cockpit-welcome-stats">
+                      <div class="main-cockpit-stat">
+                        <span>登录次数</span>
+                        <strong>{{ profile.loginCount ?? '—' }}</strong>
+                      </div>
+                      <div class="main-cockpit-stat">
+                        <span>最近登录</span>
+                        <strong>{{ formatTime(profile.lastLoginAt) }}</strong>
+                      </div>
+                      <div class="main-cockpit-stat">
+                        <span>账号状态</span>
+                        <strong>{{ profile.enabled === false ? '已禁用' : '正常' }}</strong>
+                      </div>
+                    </div>
+                  </section>
+
+                  <div class="main-cockpit-modules">
+                    <article
+                      v-for="slot in cockpitBoardSlots"
+                      :key="slot.id"
+                      class="main-cockpit-tile"
+                      :style="{ gridArea: slot.area }"
+                    >
+                      <OutThHomeKanban
+                        v-if="slot.type === 'outTH'"
+                        :loading="homeBoardLoading"
+                        :scope="homeBoardScope"
+                        :action-kind="homeBoardActionKind"
+                        :form-counts="homeBoardForm"
+                        :delay="homeBoardDelay"
+                        @open-module="openOutThFromHome"
+                        @filter-status="openOutThWithStatus"
+                        @add-material="openOutThAddMaterial"
+                        @extended-entry="openOutThExtendedEntry"
+                      />
+                      <div v-else class="main-cockpit-pending" aria-label="待定模块" />
+                    </article>
                   </div>
-                  <dl class="main-home-meta">
-                    <div class="main-home-row">
-                      <dt>登录次数</dt>
-                      <dd>{{ profile.loginCount ?? '—' }}</dd>
-                    </div>
-                    <div class="main-home-row">
-                      <dt>最近登录</dt>
-                      <dd>{{ formatTime(profile.lastLoginAt) }}</dd>
-                    </div>
-                    <div class="main-home-row">
-                      <dt>注册时间</dt>
-                      <dd>{{ formatTime(profile.createdAt) }}</dd>
-                    </div>
-                    <div class="main-home-row">
-                      <dt>账号状态</dt>
-                      <dd>{{ profile.enabled === false ? '已禁用' : '正常' }}</dd>
-                    </div>
-                    <div class="main-home-row">
-                      <dt>备注</dt>
-                      <dd>{{ profile.remark || '—' }}</dd>
-                    </div>
-                  </dl>
-                  <p class="main-home-tip">从左侧菜单打开业务模块；可在右上角用户菜单修改密码。</p>
                 </div>
               </div>
             </div>
@@ -192,7 +220,9 @@ import {
 import { Expand, Fold } from '@element-plus/icons-vue'
 import { fetchMyVisiblePages } from '@userManage'
 import OutThStatusBoard from '../../outTH/components/OutThStatusBoard.vue'
+import OutThHomeKanban from '../../outTH/components/OutThHomeKanban.vue'
 import { buildStatusBoardCards, emptyStatusBoardCounts } from '../../outTH/constants/statusBoard.js'
+import { getOutThHomeBoard, getOutThPageAdminMe } from '../../outTH/api/poi.js'
 
 const SIDE_WIDTH_KEY = 'main-side-width'
 const SIDE_COLLAPSE_KEY = 'main-side-collapsed'
@@ -203,7 +233,7 @@ const SIDE_DEFAULT = 220
 
 export default {
   name: 'Main',
-  components: { FileVaultAuthShell, Expand, Fold, OutThStatusBoard },
+  components: { FileVaultAuthShell, Expand, Fold, OutThStatusBoard, OutThHomeKanban },
   data() {
     return {
       authenticated: false,
@@ -227,6 +257,12 @@ export default {
       visiblePageKeys: null,
       outThStatusBoardStats: { form: emptyStatusBoardCounts() },
       outThStatusBoardActiveKey: '',
+      homeBoardLoading: false,
+      homeBoardScope: 'mine',
+      homeBoardActionKind: '',
+      homeBoardForm: emptyStatusBoardCounts(),
+      homeBoardDelay: { buckets: [], sampleCount: 0, ongoingCount: 0, averageDays: null },
+      pendingOutThOpen: null,
       moduleGroups: [
         {
           title: '数据与计划',
@@ -418,6 +454,11 @@ export default {
     }
   },
   computed: {
+    showPersonalCenterMenu() {
+      const kw = String(this.menuKeyword || '').trim()
+      if (!kw) return true
+      return fuzzyMatchUsername('个人中心', kw) || fuzzyMatchUsername('个人首页', kw)
+    },
     filteredGroups() {
       const kw = String(this.menuKeyword || '').trim()
       const visible = this.visiblePageKeys
@@ -476,7 +517,8 @@ export default {
       return this.menuOpeneds.join('|') + '|' + this.menuKeyword
     },
     sideActive() {
-      if (this.activeGroupIndex < 0 || this.activeItemIndex < 0 || !this.embedSrc) return ''
+      if (!this.embedSrc) return 'personal-center'
+      if (this.activeGroupIndex < 0 || this.activeItemIndex < 0) return ''
       return this.itemKey(this.activeGroupIndex, this.activeItemIndex)
     },
     canOpenPvaUpload() {
@@ -488,7 +530,7 @@ export default {
       return this.moduleGroups[this.activeGroupIndex]?.items?.[this.activeItemIndex] || null
     },
     currentTitle() {
-      if (!this.embedSrc) return '个人首页'
+      if (!this.embedSrc) return '个人中心'
       return this.currentItem?.desc || '模块'
     },
     shellTitle() {
@@ -496,8 +538,36 @@ export default {
       return this.currentItem?.label || this.currentItem?.desc || '模块'
     },
     currentDesc() {
-      if (!this.embedSrc) return '账号信息与登录概况'
+      if (!this.embedSrc) return '业务模块概览与账号信息'
       return this.currentItem?.label || this.currentItem?.hint || ''
+    },
+    canShowOutThHome() {
+      if (this.authIsManager) return true
+      if (!this.visiblePageKeys) return true
+      return this.canShowPortalItem('outTH', this.visiblePageKeys)
+    },
+    /** 驾驶舱模块墙：外发泰国为真实模块，其余为待定占位（非菜单入口） */
+    cockpitBoardSlots() {
+      const pending = (id, area, title = '模块展示') => ({
+        id,
+        type: 'pending',
+        title,
+        subtitle: '待定',
+        area
+      })
+      const slots = [
+        this.canShowOutThHome
+          ? { id: 'outTH', type: 'outTH', area: '1 / 1 / 4 / 5' }
+          : pending('outTH-pending', '1 / 1 / 4 / 5', '外发泰国'),
+        pending('m1', '1 / 5 / 3 / 9'),
+        pending('m2', '1 / 9 / 3 / 13'),
+        pending('m3', '3 / 5 / 5 / 9'),
+        pending('m4', '3 / 9 / 5 / 13'),
+        pending('m5', '4 / 1 / 7 / 5'),
+        pending('m6', '5 / 5 / 7 / 9'),
+        pending('m7', '5 / 9 / 7 / 13')
+      ]
+      return slots
     },
     userInitial() {
       const n = String(this.authUsername || '').trim()
@@ -724,7 +794,7 @@ export default {
       this.authIsManager = !!(payload?.isManager ?? this.authIsManager ?? readIsManager())
       this.applyFileVaultBadge()
       this.sideMenuKey += 1
-      await Promise.all([this.loadProfile(), this.loadVisiblePages()])
+      await Promise.all([this.loadProfile(), this.loadVisiblePages(), this.loadHomeBoard()])
       this.restoreLastPage()
     },
     onLogout() {
@@ -738,6 +808,11 @@ export default {
       this.visiblePageKeys = null
       this.outThStatusBoardStats = { form: emptyStatusBoardCounts() }
       this.outThStatusBoardActiveKey = ''
+      this.homeBoardScope = 'mine'
+      this.homeBoardActionKind = ''
+      this.homeBoardForm = emptyStatusBoardCounts()
+      this.homeBoardDelay = { buckets: [], sampleCount: 0, ongoingCount: 0, averageDays: null }
+      this.pendingOutThOpen = null
       this.applyFileVaultBadge()
     },
     onOutThStatusBoardClick(card) {
@@ -785,6 +860,132 @@ export default {
     },
     onEmbedFrameLoad() {
       this.postEmbedAuth()
+      this.flushPendingOutThOpen()
+    },
+    findOutThMenuIndex() {
+      for (let gi = 0; gi < this.moduleGroups.length; gi++) {
+        const items = this.moduleGroups[gi]?.items || []
+        for (let ii = 0; ii < items.length; ii++) {
+          if (items[ii]?.pageKey === 'outTH') return { gi, ii, item: items[ii] }
+        }
+      }
+      return null
+    },
+    openOutThEmbed({ open = '', status = '', formId = '', formNo = '' } = {}) {
+      const found = this.findOutThMenuIndex()
+      if (!found) return
+      const action = {}
+      if (open) action.open = open
+      if (status) action.status = status
+      if (formId) action.formId = String(formId)
+      if (formNo) action.formNo = String(formNo)
+      this.pendingOutThOpen = Object.keys(action).length ? action : null
+      this.activeGroupIndex = found.gi
+      this.activeItemIndex = found.ii
+      try {
+        const url = new URL(this.buildEmbedPath(found.item.path), window.location.origin)
+        if (open) url.searchParams.set('open', open)
+        else url.searchParams.delete('open')
+        if (status) url.searchParams.set('status', status)
+        else url.searchParams.delete('status')
+        if (formId) url.searchParams.set('formId', String(formId))
+        else url.searchParams.delete('formId')
+        if (formNo) url.searchParams.set('formNo', String(formNo))
+        else url.searchParams.delete('formNo')
+        this.embedSrc = `${url.pathname}${url.search}`
+      } catch (_) {
+        this.embedSrc = this.buildEmbedPath(found.item.path)
+      }
+      this.persistLastPage(found.item.path)
+      this.setSideCollapsed(true)
+      // 若 iframe 已在外发泰国页，load 未必再触发，主动补发一次
+      this.$nextTick(() => {
+        if (this.outThEmbedActive) this.flushPendingOutThOpen()
+      })
+    },
+    openOutThFromHome() {
+      this.openOutThEmbed()
+    },
+    openOutThWithStatus(statusKey) {
+      const status = String(statusKey || '').trim()
+      if (!status || status === 'all') {
+        this.openOutThEmbed()
+        return
+      }
+      this.openOutThEmbed({ status })
+    },
+    openOutThAddMaterial() {
+      this.openOutThEmbed({ open: 'addMaterial' })
+    },
+    openOutThExtendedEntry() {
+      this.openOutThEmbed({ open: 'extendedEntry' })
+    },
+    /** PMC→新增物料；物料管理员→录入；超级管理员→无按钮 */
+    resolveHomeBoardActionKind(me = {}) {
+      if (this.authIsManager || me.isSuperAdmin || me.isGlobalManager) return ''
+      if (me.isPmc || String(me.roleCode || '').toLowerCase() === 'pmc') return 'addMaterial'
+      if (me.isMaterialAdmin || String(me.roleCode || '').toLowerCase() === 'material_admin') {
+        return 'extendedEntry'
+      }
+      return ''
+    },
+    flushPendingOutThOpen() {
+      if (!this.outThEmbedActive || !this.pendingOutThOpen) return
+      const win = this.$refs.embedFrame?.contentWindow
+      if (!win) return
+      const payload = { ...this.pendingOutThOpen }
+      // 保留到子页确认消费前：多次 flush 用同一动作；子页处理后会清 URL
+      const send = () => {
+        try {
+          win.postMessage({ type: 'out-th-home-action', ...payload }, window.location.origin)
+        } catch (_) {
+          /* ignore */
+        }
+      }
+      // 鉴权/首屏加载可能较慢，连发两次提高命中
+      setTimeout(send, 200)
+      setTimeout(() => {
+        send()
+        this.pendingOutThOpen = null
+      }, 900)
+    },
+    async loadHomeBoard() {
+      if (!this.authenticated) return
+      if (!this.canShowOutThHome) {
+        this.homeBoardScope = 'mine'
+        this.homeBoardActionKind = ''
+        this.homeBoardForm = emptyStatusBoardCounts()
+        this.homeBoardDelay = { buckets: [], sampleCount: 0, ongoingCount: 0, averageDays: null }
+        return
+      }
+      this.homeBoardLoading = true
+      try {
+        const [boardRes, meRes] = await Promise.all([
+          getOutThHomeBoard(),
+          getOutThPageAdminMe().catch(() => null)
+        ])
+        const data = boardRes?.data || boardRes || {}
+        const me = meRes?.data || meRes || {}
+        this.homeBoardScope = data.scope === 'all' ? 'all' : 'mine'
+        this.homeBoardActionKind = this.resolveHomeBoardActionKind(me)
+        this.homeBoardForm = {
+          ...emptyStatusBoardCounts(),
+          ...(data.form || {})
+        }
+        this.homeBoardDelay = {
+          buckets: Array.isArray(data.delay?.buckets) ? data.delay.buckets : [],
+          sampleCount: Number(data.delay?.sampleCount) || 0,
+          ongoingCount: Number(data.delay?.ongoingCount) || 0,
+          averageDays: data.delay?.averageDays ?? null
+        }
+      } catch (_) {
+        this.homeBoardScope = 'mine'
+        this.homeBoardActionKind = ''
+        this.homeBoardForm = emptyStatusBoardCounts()
+        this.homeBoardDelay = { buckets: [], sampleCount: 0, ongoingCount: 0, averageDays: null }
+      } finally {
+        this.homeBoardLoading = false
+      }
     },
     onEmbedMessage(ev) {
       if (ev.origin !== window.location.origin) return
@@ -876,6 +1077,11 @@ export default {
       }
     },
     onSideSelect(index) {
+      if (index === 'personal-center') {
+        this.goHome()
+        this.setSideCollapsed(true)
+        return
+      }
       const m = String(index).match(/^g(\d+):(\d+)$/)
       if (!m) return
       this.openItem(Number(m[1]), Number(m[2]))
@@ -905,8 +1111,10 @@ export default {
       this.embedSrc = ''
       this.activeGroupIndex = -1
       this.activeItemIndex = -1
+      this.pendingOutThOpen = null
       this.persistLastPage('')
       this.loadProfile()
+      this.loadHomeBoard()
     },
     persistLastPage(path) {
       const next = String(path || '').trim()
@@ -962,6 +1170,28 @@ export default {
       return fallback
     },
     restoreLastPage() {
+      let formId = ''
+      let formNo = ''
+      try {
+        const q = new URLSearchParams(window.location.search)
+        formId = String(q.get('formId') || '').trim()
+        formNo = String(q.get('formNo') || '').trim()
+      } catch (_) {
+        /* ignore */
+      }
+      if (formId || formNo) {
+        this.openOutThEmbed({ formId, formNo })
+        try {
+          const url = new URL(window.location.href)
+          url.searchParams.delete('formId')
+          url.searchParams.delete('formNo')
+          const qs = url.searchParams.toString()
+          window.history.replaceState(null, '', `${url.pathname}${qs ? `?${qs}` : ''}${url.hash}`)
+        } catch (_) {
+          /* ignore */
+        }
+        return
+      }
       const path = this.readLastPage()
       if (!path) return
       const found = this.findMenuItem(path)
@@ -1162,6 +1392,22 @@ export default {
   background: var(--main-menu-l1);
 }
 
+.main-side-menu :deep(.main-side-home-item) {
+  height: 36px;
+  line-height: 36px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #1f4e79;
+  background: rgba(183, 214, 240, 0.55);
+}
+
+.main-side-menu :deep(.main-side-home-item.is-active) {
+  background: var(--main-menu-active) !important;
+  color: #1f4e79 !important;
+}
+
 .main-side-menu :deep(.el-sub-menu__title) {
   height: 36px;
   line-height: 36px;
@@ -1265,6 +1511,11 @@ export default {
   overflow: hidden;
 }
 
+.main-panel:has(.main-home) {
+  border: 0;
+  background: transparent;
+}
+
 .main-embed {
   width: 100%;
   height: 100%;
@@ -1276,92 +1527,154 @@ export default {
 .main-home {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 28px 20px;
-  background: var(--main-surface);
+  padding: 10px 12px 12px;
+  background: linear-gradient(180deg, #f4f8fc 0%, #eef4f9 100%);
 }
 
-.main-home-card {
-  width: min(420px, 100%);
-  padding: 28px 26px 22px;
-  border: 1px solid var(--main-border);
-  background: #fffdf8;
-  box-shadow: 0 8px 24px rgba(80, 60, 30, 0.06);
-  text-align: center;
+.main-cockpit {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
 }
 
-.main-home-avatar {
-  width: 64px;
-  height: 64px;
-  margin: 0 auto 12px;
-  border-radius: 50%;
+.main-cockpit-welcome {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  border: 0;
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(47, 95, 138, 0.08);
+}
+
+.main-cockpit-welcome-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.main-cockpit-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 26px;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 750;
   color: #fff;
-  background: linear-gradient(135deg, #b8956a, #c9a87c);
-  box-shadow: 0 4px 12px rgba(140, 100, 50, 0.25);
-}
-
-.main-home-name {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--main-text);
-  line-height: 1.3;
-}
-
-.main-home-role {
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--main-primary-strong, #a67c52);
-  font-weight: 650;
-}
-
-.main-home-meta {
-  margin: 20px 0 0;
-  padding: 0;
-  text-align: left;
-  border-top: 1px solid var(--main-border);
-}
-
-.main-home-row {
-  display: flex;
-  gap: 12px;
-  padding: 10px 2px;
-  border-bottom: 1px dashed #efe6d8;
-}
-
-.main-home-row:last-child {
-  border-bottom: none;
-}
-
-.main-home-row dt {
-  width: 72px;
+  background: linear-gradient(135deg, #4d8bff, #2f6fed);
+  box-shadow: 0 6px 14px rgba(47, 111, 237, 0.28);
   flex-shrink: 0;
-  color: var(--main-text-tertiary);
-  font-size: 12px;
 }
 
-.main-home-row dd {
+.main-cockpit-hello {
   margin: 0;
-  flex: 1;
-  min-width: 0;
-  color: var(--main-text);
-  font-size: 13px;
-  word-break: break-all;
+  font-size: 16px;
+  font-weight: 750;
+  color: #1e293b;
+  line-height: 1.2;
 }
 
-.main-home-tip {
-  margin: 16px 0 0;
-  font-size: 12px;
-  color: var(--main-text-tertiary);
-  line-height: 1.5;
+.main-cockpit-role {
+  margin: 2px 0 0;
+  font-size: 11px;
+  font-weight: 650;
+  color: #64748b;
 }
+
+.main-cockpit-role span {
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.main-cockpit-welcome-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.main-cockpit-stat {
+  min-width: 96px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  border: 0;
+  background: #f5f8fd;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.main-cockpit-stat span {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.main-cockpit-stat strong {
+  font-size: 12px;
+  font-weight: 720;
+  color: #1e293b;
+  font-variant-numeric: tabular-nums;
+}
+
+.main-cockpit-modules {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-rows: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+  overflow: hidden;
+}
+
+.main-cockpit-tile {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.main-cockpit-tile > * {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+
+.main-cockpit-pending {
+  height: 100%;
+  box-sizing: border-box;
+  border-radius: 18px;
+  border: 0;
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(47, 95, 138, 0.08);
+}
+
+@media (max-width: 960px) {
+  .main-cockpit-welcome {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .main-cockpit-welcome-stats {
+    justify-content: flex-start;
+  }
+}
+
 </style>
 
 <style>

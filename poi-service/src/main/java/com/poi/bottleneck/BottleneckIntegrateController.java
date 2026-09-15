@@ -9,7 +9,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -77,9 +76,10 @@ public class BottleneckIntegrateController {
     public DeferredResult<Result<Map<String, Object>>> integrateFormula(
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "selected_models_json", required = false) String selectedModelsJson,
-            @RequestParam(value = "selected_models", required = false) List<String> selectedModels) {
+            @RequestParam(value = "selected_models", required = false) List<String> selectedModels,
+            @RequestParam(value = "progress_job_id", required = false) String progressJobId) {
         return submitIntegrate(file, true, true,
-                BottleneckSelectedModelsParam.resolve(selectedModelsJson, selectedModels));
+                BottleneckSelectedModelsParam.resolve(selectedModelsJson, selectedModels), progressJobId);
     }
 
     /**
@@ -89,23 +89,26 @@ public class BottleneckIntegrateController {
     public DeferredResult<Result<Map<String, Object>>> integrateFormulaUnmergePn(
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "selected_models_json", required = false) String selectedModelsJson,
-            @RequestParam(value = "selected_models", required = false) List<String> selectedModels) {
+            @RequestParam(value = "selected_models", required = false) List<String> selectedModels,
+            @RequestParam(value = "progress_job_id", required = false) String progressJobId) {
         return submitIntegrate(file, true, false,
-                BottleneckSelectedModelsParam.resolve(selectedModelsJson, selectedModels));
+                BottleneckSelectedModelsParam.resolve(selectedModelsJson, selectedModels), progressJobId);
     }
 
     @PostMapping("/integrate-value")
     public DeferredResult<Result<Map<String, Object>>> integrateValue(
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "selected_models_json", required = false) String selectedModelsJson,
-            @RequestParam(value = "selected_models", required = false) List<String> selectedModels) {
+            @RequestParam(value = "selected_models", required = false) List<String> selectedModels,
+            @RequestParam(value = "progress_job_id", required = false) String progressJobId) {
         return submitIntegrate(file, false, true,
-                BottleneckSelectedModelsParam.resolve(selectedModelsJson, selectedModels));
+                BottleneckSelectedModelsParam.resolve(selectedModelsJson, selectedModels), progressJobId);
     }
 
     @GetMapping("/integrate-progress")
-    public Result<Map<String, Object>> integrateProgress() {
-        return Result.success(BottleneckIntegrateProgressTracker.snapshot().toMap());
+    public Result<Map<String, Object>> integrateProgress(
+            @RequestParam(value = "jobId", required = false) String jobId) {
+        return Result.success(BottleneckIntegrateProgressTracker.snapshot(jobId).toMap());
     }
 
     @DeleteMapping("/history")
@@ -123,7 +126,8 @@ public class BottleneckIntegrateController {
 
     private DeferredResult<Result<Map<String, Object>>> submitIntegrate(MultipartFile file, boolean formulaMode,
                                                                           boolean mergePnColumn,
-                                                                          List<String> selectedModels) {
+                                                                          List<String> selectedModels,
+                                                                          String progressJobId) {
         DeferredResult<Result<Map<String, Object>>> deferred = new DeferredResult<>(INTEGRATE_TIMEOUT_MS);
         String modeLabel = !formulaMode
                 ? "数值版"
@@ -150,12 +154,14 @@ public class BottleneckIntegrateController {
             return deferred;
         }
 
-        BottleneckIntegrateProgressTracker.reset();
-        BottleneckIntegrateProgressTracker.begin(formulaMode
+        String modeKey = formulaMode
                 ? (mergePnColumn ? "formula" : "formula-unmerge")
-                : "value");
+                : "value";
+        String jobId = BottleneckIntegrateProgressTracker.begin(modeKey, progressJobId);
+        BottleneckIntegrateProgressTracker.unbind();
 
         bottleneckIntegrateExecutor.execute(() -> {
+            BottleneckIntegrateProgressTracker.bind(jobId);
             try {
                 Map<String, Object> meta = formulaMode
                         ? bottleneckIntegrateService.integrateFormulaAndSave(
@@ -176,6 +182,8 @@ public class BottleneckIntegrateController {
                 if (!deferred.isSetOrExpired()) {
                     deferred.setResult(Result.error(msg));
                 }
+            } finally {
+                BottleneckIntegrateProgressTracker.unbind();
             }
         });
         return deferred;

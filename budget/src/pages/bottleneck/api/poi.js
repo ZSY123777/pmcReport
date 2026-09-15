@@ -44,9 +44,12 @@ poiRequest.interceptors.response.use(
   }
 )
 
-function postIntegrate(path, file, selectedModels = []) {
+function postIntegrate(path, file, selectedModels = [], progressJobId = '') {
   const formData = new FormData()
   formData.append('file', file)
+  if (progressJobId) {
+    formData.append('progress_job_id', String(progressJobId))
+  }
   if (Array.isArray(selectedModels) && selectedModels.length) {
     const cleaned = selectedModels
       .map(m => (m == null ? '' : String(m).trim()))
@@ -92,8 +95,8 @@ export function downloadBottleneckTemplate() {
  * @param {File} file
  * @param {string[]} [selectedModels]
  */
-export function integrateBottleneckFormula(file, selectedModels = []) {
-  return postIntegrate('/bottleneck/integrate-formula', file, selectedModels)
+export function integrateBottleneckFormula(file, selectedModels = [], progressJobId = '') {
+  return postIntegrate('/bottleneck/integrate-formula', file, selectedModels, progressJobId)
 }
 
 /**
@@ -101,8 +104,8 @@ export function integrateBottleneckFormula(file, selectedModels = []) {
  * @param {File} file
  * @param {string[]} [selectedModels]
  */
-export function integrateBottleneckFormulaUnmerge(file, selectedModels = []) {
-  return postIntegrate('/bottleneck/integrate-formula-unmerge-pn', file, selectedModels)
+export function integrateBottleneckFormulaUnmerge(file, selectedModels = [], progressJobId = '') {
+  return postIntegrate('/bottleneck/integrate-formula-unmerge-pn', file, selectedModels, progressJobId)
 }
 
 /**
@@ -110,8 +113,8 @@ export function integrateBottleneckFormulaUnmerge(file, selectedModels = []) {
  * @param {File} file
  * @param {string[]} [selectedModels]
  */
-export function integrateBottleneckValue(file, selectedModels = []) {
-  return postIntegrate('/bottleneck/integrate-value', file, selectedModels)
+export function integrateBottleneckValue(file, selectedModels = [], progressJobId = '') {
+  return postIntegrate('/bottleneck/integrate-value', file, selectedModels, progressJobId)
 }
 
 export function previewSplitFirstMonth(file) {
@@ -132,9 +135,10 @@ export function splitBottleneckFirstMonthToWeek(file, selectedSheets = []) {
 /**
  * 轮询瓶颈集成实时进度。开发环境直连 8081，与长 POST 错开 webpack 代理连接。
  */
-export function getBottleneckIntegrateProgress() {
+export function getBottleneckIntegrateProgress(jobId = '') {
   return axios.get(`${resolvePoiDirectBaseUrl()}/bottleneck/integrate-progress`, {
-    timeout: 8000
+    timeout: 8000,
+    params: jobId ? { jobId } : undefined
   }).then(response => response.data)
 }
 

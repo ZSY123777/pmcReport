@@ -101,10 +101,10 @@ export function updateOutThForm(id, body, fallbackMonth) {
   })
 }
 
-export function deleteOutThForm(id, { deleteMaterials = false } = {}) {
-  // ? POST??? DELETE ???/?????????? Network Error
+export function deleteOutThForm(id) {
+  // POST 避免部分代理拦截 DELETE 导致 Network Error；物料随单据一并删除
   return poiRequest.post(`/out-th/forms/${id}/delete`, {
-    deleteMaterials: !!deleteMaterials
+    deleteMaterials: true
   })
 }
 
@@ -144,14 +144,19 @@ export function getOutThFormNoTrace(id) {
   return poiRequest.get(`/out-th/forms/${id}/form-no-trace`)
 }
 
-/** ???????????YYYY-MM? */
+/** 有数据的月份列表（兼容旧接口；台账已改为按日筛选） */
 export function getOutThAvailableMonths() {
   return poiRequest.get('/out-th/available-months')
 }
 
-/** ?????????????????? */
+/** 全量状态统计（顶栏） */
 export function getOutThStatusStats() {
   return poiRequest.get('/out-th/status-stats')
+}
+
+/** 个人首页看板：本人单据状态 + 物料延期 */
+export function getOutThHomeBoard() {
+  return poiRequest.get('/out-th/home-board')
 }
 
 export function saveOutThRemark(payload) {

@@ -137,117 +137,29 @@
     <div class="top-toolbar">
       <div class="toolbar-content">
         <div class="toolbar-section">
-          <span class="label">外发月份</span>
+          <span class="label">出苏州日期</span>
           <div class="month-range-dual">
-            <el-popover
-              :visible="monthWheelOpen === 'start'"
-              placement="bottom-start"
-              :width="220"
-              trigger="click"
-              :teleported="true"
-              popper-class="out-th-month-wheel-popper"
-              @update:visible="(v) => onMonthWheelOpenChange('start', v)">
-              <template #reference>
-                <button type="button" class="month-wheel-trigger" :class="{ 'is-open': monthWheelOpen === 'start' }">
-                  <span>{{ formatMonthWheelLabel(monthStart) }}</span>
-                  <el-icon class="month-wheel-caret"><ArrowDown /></el-icon>
-                </button>
-              </template>
-              <div class="month-wheel-panel">
-                <div class="month-wheel-highlight" />
-                <div class="month-wheel-cols">
-                  <div
-                    ref="monthStartYearEl"
-                    class="month-wheel-col"
-                    @scroll.passive="() => onMonthWheelScroll('start', 'year')">
-                    <div class="month-wheel-pad" />
-                    <div
-                      v-for="y in monthWheelYears"
-                      :key="`sy-${y}`"
-                      class="month-wheel-item"
-                      :class="{ active: monthWheelDraft.start.year === y }"
-                      @click="pickMonthWheelValue('start', 'year', y)">
-                      {{ y }}年
-                    </div>
-                    <div class="month-wheel-pad" />
-                  </div>
-                  <div
-                    ref="monthStartMonthEl"
-                    class="month-wheel-col"
-                    @scroll.passive="() => onMonthWheelScroll('start', 'month')">
-                    <div class="month-wheel-pad" />
-                    <div
-                      v-for="m in 12"
-                      :key="`sm-${m}`"
-                      class="month-wheel-item"
-                      :class="{ active: monthWheelDraft.start.month === m }"
-                      @click="pickMonthWheelValue('start', 'month', m)">
-                      {{ m }}月
-                    </div>
-                    <div class="month-wheel-pad" />
-                  </div>
-                </div>
-                <div class="month-wheel-actions">
-                  <button type="button" class="month-wheel-btn" @click="closeMonthWheel">取消</button>
-                  <button type="button" class="month-wheel-btn is-primary" @click="confirmMonthWheel('start')">确定</button>
-                </div>
-              </div>
-            </el-popover>
+            <el-date-picker
+              v-model="monthStart"
+              type="date"
+              value-format="YYYY-MM-DD"
+              format="YYYY/MM/DD"
+              placeholder="开始日期"
+              :clearable="false"
+              :disabled-date="disableStartAfterEnd"
+              class="out-th-date-bound"
+              @change="onDateBoundChange" />
             <span class="month-range-sep">至</span>
-            <el-popover
-              :visible="monthWheelOpen === 'end'"
-              placement="bottom-start"
-              :width="220"
-              trigger="click"
-              :teleported="true"
-              popper-class="out-th-month-wheel-popper"
-              @update:visible="(v) => onMonthWheelOpenChange('end', v)">
-              <template #reference>
-                <button type="button" class="month-wheel-trigger" :class="{ 'is-open': monthWheelOpen === 'end' }">
-                  <span>{{ formatMonthWheelLabel(monthEnd) }}</span>
-                  <el-icon class="month-wheel-caret"><ArrowDown /></el-icon>
-                </button>
-              </template>
-              <div class="month-wheel-panel">
-                <div class="month-wheel-highlight" />
-                <div class="month-wheel-cols">
-                  <div
-                    ref="monthEndYearEl"
-                    class="month-wheel-col"
-                    @scroll.passive="() => onMonthWheelScroll('end', 'year')">
-                    <div class="month-wheel-pad" />
-                    <div
-                      v-for="y in monthWheelYears"
-                      :key="`ey-${y}`"
-                      class="month-wheel-item"
-                      :class="{ active: monthWheelDraft.end.year === y }"
-                      @click="pickMonthWheelValue('end', 'year', y)">
-                      {{ y }}年
-                    </div>
-                    <div class="month-wheel-pad" />
-                  </div>
-                  <div
-                    ref="monthEndMonthEl"
-                    class="month-wheel-col"
-                    @scroll.passive="() => onMonthWheelScroll('end', 'month')">
-                    <div class="month-wheel-pad" />
-                    <div
-                      v-for="m in 12"
-                      :key="`em-${m}`"
-                      class="month-wheel-item"
-                      :class="{ active: monthWheelDraft.end.month === m }"
-                      @click="pickMonthWheelValue('end', 'month', m)">
-                      {{ m }}月
-                    </div>
-                    <div class="month-wheel-pad" />
-                  </div>
-                </div>
-                <div class="month-wheel-actions">
-                  <button type="button" class="month-wheel-btn" @click="closeMonthWheel">取消</button>
-                  <button type="button" class="month-wheel-btn is-primary" @click="confirmMonthWheel('end')">确定</button>
-                </div>
-              </div>
-            </el-popover>
+            <el-date-picker
+              v-model="monthEnd"
+              type="date"
+              value-format="YYYY-MM-DD"
+              format="YYYY/MM/DD"
+              placeholder="结束日期"
+              :clearable="false"
+              :disabled-date="disableEndBeforeStart"
+              class="out-th-date-bound"
+              @change="onDateBoundChange" />
           </div>
         </div>
       </div>
@@ -256,26 +168,6 @@
     <div class="slicer-panel">
       <div class="toolbar-buttons">
           <el-button type="primary" plain class="toolbar-btn" :loading="loading" :disabled="loading" @click="queryData">查询</el-button>
-          <el-button
-            v-if="canCreateFormFromMaterials && (activeTab === 'form' || activeTab === 'detail')"
-            type="primary"
-            plain
-            class="toolbar-btn"
-            data-guide="createForm"
-            :disabled="loading || createFormSaving"
-            @click="openAddFormDialog">
-            从物料建单
-          </el-button>
-          <el-button
-            v-if="canCreateFormFromMaterials && activeTab === 'detail' && formCreateMode"
-            type="primary"
-            plain
-            class="toolbar-btn"
-            :loading="createFormSaving"
-            :disabled="!canConfirmCreateFormFromList || createFormSaving || loading"
-            @click="confirmCreateFormFromList">
-            确认建单（已选 {{ selectedUnboundDetailCount }}）
-          </el-button>
           <el-button
             v-if="canAccessTodo && activeTab === 'form'"
             type="primary"
@@ -437,11 +329,6 @@
     </div>
 
     <div class="ledger-card">
-      <div v-if="activeTab === 'detail' && formCreateMode" class="form-lifecycle-bar is-create">
-        <b>正在建单：</b>
-        <span>请勾选「无表单」物料（可多选），再点工具栏「确认建单」。出苏州日期自动取首条物料。</span>
-        <el-button link type="primary" @click="cancelFormCreateMode">取消建单</el-button>
-      </div>
       <div class="out-th-main-panels">
       <div v-show="activeTab === 'form' || activeTab === 'formClosed' || activeTab === 'todo'" ref="formTableContainerRef" class="table-container list-table-panel">
         <div ref="formTableWrapRef" class="table-body-wrap">
@@ -1089,9 +976,9 @@
           <el-icon><InfoFilled /></el-icon>
           <span v-if="fillDialogMode === 'extended'">提示：单号/料号只读定位；仓位可输入模糊匹配或下拉（仅启用的 SAP 库存地点）；<b class="fill-waybill-em">运单号、版本、PO&样品必填</b>（PO&样品仅「样品」或数字/字母）；出苏州/到厂日期按行保存；其余空字段本次不改。通过「选择单号」或「Excel 导入（先选单号导出）」载入，不可手工增删行。复制/粘贴/撤销不额外受限。</span>
           <span v-else-if="fillDialogMode === 'formEdit'">提示：按新增物料规则编辑明细；待办可增删行；仓位可模糊匹配或下拉选择；报关由料号清单自动关联。Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴。</span>
-          <span v-else-if="fillIsSingleRowEdit">提示：编辑无表单物料；有表单号请用「编辑物料」；状态只能在表单上改。</span>
+          <span v-else-if="fillIsSingleRowEdit">提示：编辑物料行；状态只能在表单上改。</span>
           <span v-else-if="fillIsSingleRowCreate">
-            提示：支持 Excel 多行粘贴；Shift+拖选；带 * 为必填；报关由料号清单自动关联；表头可拖拽调列宽；Ctrl+Z 撤销；可点「自动获取」或按 Enter：料号+项目号→描述+项目；仅料号→项目/项目号/描述（覆盖已有内容）。版本须在物料库同料号 Rev 中。多行保存后合并为同一张新表单。
+            提示：支持 Excel 多行粘贴；Shift+拖选；带 * 为必填；报关由料号清单自动关联；表头可拖拽调列宽；Ctrl+Z 撤销；可点「自动获取」或按 Enter：料号+项目号→描述+项目；仅料号→项目/项目号/描述（覆盖已有内容）。版本须在物料库同料号 Rev 中。保存后自动生成单号（同一批物料同一张表单）。
           </span>
           <span v-else>提示：带 * 为必填；Shift+拖选多格；Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴；报关资料不可手改。</span>
         </div>
@@ -2010,7 +1897,7 @@
           row-key="id"
           class="efp-table"
           table-layout="fixed"
-          empty-text="当前月份没有可载入单据（不含结案）"
+          empty-text="当前日期范围没有可载入单据（不含结案）"
           @selection-change="onExtendedFormPickSelectionChange"
           @row-click="onExtendedFormPickRowClick">
           <el-table-column type="selection" width="42" align="center" />
@@ -2085,21 +1972,20 @@
     <ExportDialog
       v-model="exportDialogVisible"
       :exporting="exportSaving"
+      :initial-start="monthStart"
+      :initial-end="monthEnd"
       @confirm="onExportConfirm" />
 
-    <!-- 删除单据：可选是否连带删物料 -->
+    <!-- 删除单据：同时删除关联物料 -->
     <el-dialog
       v-model="deleteFormDialogVisible"
       title="删除单据"
-      width="520px"
+      width="480px"
       append-to-body
       :close-on-click-modal="false">
       <p class="page-admin-hint">
-        确认删除单据 <b>{{ deleteFormTarget?.formNo || '' }}</b>？
+        确认删除单据 <b>{{ deleteFormTarget?.formNo || '' }}</b>？关联物料明细将一并删除。
       </p>
-      <el-checkbox v-model="deleteFormAlsoMaterials">
-        同时删除关联的物料列表行
-      </el-checkbox>
       <template #footer>
         <el-button :disabled="deleteFormSaving" @click="deleteFormDialogVisible = false">取消</el-button>
         <el-button type="danger" :loading="deleteFormSaving" :disabled="deleteFormSaving" @click="confirmDeleteForm">确认删除</el-button>
@@ -2153,7 +2039,6 @@ import {
   downloadOutThFile,
   exportOutThData,
   exportOutThAll,
-  getOutThAvailableMonths,
   getOutThCustomsPendingCount,
   getOutThForm,
   getOutThFormShares,
@@ -2220,7 +2105,7 @@ const UNIFIED_COLUMNS = [
 ]
 
 const DETAIL_COLUMNS = [
-  { prop: 'formNo', label: '单号', width: 128, tip: '有表单时显示单号；无表单为空。格式 YYMMDD+三位，拆单加 _1/_2…' },
+  { prop: 'formNo', label: '单号', width: 128, tip: '新增物料保存后自动生成。格式 YYMMDD+三位，拆单加 _1/_2…' },
   ...UNIFIED_COLUMNS
 ]
 const TODO_COLUMNS = UNIFIED_COLUMNS
@@ -2852,7 +2737,7 @@ function scheduleOutThLayoutRefresh() {
   }, 100)
 }
 
-/** 外发单详细 / 待办 共用切片器；列表额外含「有无表单」 */
+/** 外发单详细 / 待办 共用切片器（物料必须有单号，不再筛「有无表单」） */
 const OUT_TH_SLICER_FIELDS = [
   { key: 'status', label: '状态' },
   { key: 'urgencyLevel', label: '紧急程度' },
@@ -2860,11 +2745,9 @@ const OUT_TH_SLICER_FIELDS = [
 ]
 const OUT_TH_DETAIL_SLICER_FIELDS = [
   { key: 'status', label: '状态' },
-  { key: 'formBound', label: '有无表单' },
   { key: 'urgencyLevel', label: '紧急程度' },
   { key: 'customsInfo', label: '报关资料' }
 ]
-const OUT_TH_FORM_BOUND_OPTIONS = ['有表单', '无表单']
 
 /** 表格 body 高度：容器高度 − 底部分页栏，并与视口底部对齐 */
 const outThTableHeight = ref(400)
@@ -2875,134 +2758,56 @@ const todoTableContainerRef = ref(null)
 const todoTableWrapRef = ref(null)
 const todoPaginationRef = ref(null)
 
-function onMonthBoundChange() {
+function ymdFromPickerTime(time) {
+  if (!(time instanceof Date) || Number.isNaN(time.getTime())) return ''
+  const y = time.getFullYear()
+  const m = String(time.getMonth() + 1).padStart(2, '0')
+  const d = String(time.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function parseYmd(ymd) {
+  const t = String(ymd || '').replace(/\//g, '-').trim().slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : ''
+}
+
+/** 开始日期不能晚于结束日期 */
+function disableStartAfterEnd(time) {
+  const end = parseYmd(monthEnd.value)
+  if (!end) return false
+  return ymdFromPickerTime(time) > end
+}
+
+/** 结束日期不能早于开始日期 */
+function disableEndBeforeStart(time) {
+  const start = parseYmd(monthStart.value)
+  if (!start) return false
+  return ymdFromPickerTime(time) < start
+}
+
+function onDateBoundChange() {
   if (!authenticated.value) return
   if (!monthStart.value || !monthEnd.value) return
   if (monthStart.value > monthEnd.value) {
-    const t = monthStart.value
-    monthStart.value = monthEnd.value
-    monthEnd.value = t
+    monthEnd.value = monthStart.value
   }
   queryData()
 }
 
-const MONTH_WHEEL_ITEM_H = 36
-const monthWheelOpen = ref('')
-const monthWheelDraft = reactive({
-  start: { year: new Date().getFullYear(), month: 1 },
-  end: { year: new Date().getFullYear(), month: 12 }
-})
-const monthStartYearEl = ref(null)
-const monthStartMonthEl = ref(null)
-const monthEndYearEl = ref(null)
-const monthEndMonthEl = ref(null)
-const monthWheelScrollTimers = { startYear: 0, startMonth: 0, endYear: 0, endMonth: 0 }
-
-const monthWheelYears = computed(() => {
-  const y = new Date().getFullYear()
-  const list = []
-  for (let i = y - 5; i <= y + 2; i++) list.push(i)
-  return list
-})
-
-function parseMonthKey(key) {
-  const text = String(key || '')
-  const m = text.match(/^(\d{4})-(\d{1,2})$/)
-  if (!m) {
-    const now = new Date()
-    return { year: now.getFullYear(), month: now.getMonth() + 1 }
-  }
-  return { year: Number(m[1]), month: Number(m[2]) }
+/** 建单/保存等仍要 YYYY-MM 的 fallbackMonth */
+function toFallbackMonth(dateOrMonth) {
+  const t = String(dateOrMonth || '').replace(/\//g, '-').trim()
+  const m = t.match(/^(\d{4}-\d{2})/)
+  return m ? m[1] : ''
 }
 
-function formatMonthWheelLabel(key) {
-  const { year, month } = parseMonthKey(key)
-  return `${year}年${month}月`
-}
-
-function toMonthKey(year, month) {
-  return `${year}-${String(month).padStart(2, '0')}`
-}
-
-function getMonthWheelEls(bound) {
-  if (bound === 'start') {
-    return { yearEl: monthStartYearEl.value, monthEl: monthStartMonthEl.value }
-  }
-  return { yearEl: monthEndYearEl.value, monthEl: monthEndMonthEl.value }
-}
-
-function scrollMonthWheelTo(bound, syncDraft = true) {
-  const source = bound === 'start' ? monthStart.value : monthEnd.value
-  const parsed = parseMonthKey(source)
-  if (syncDraft) {
-    monthWheelDraft[bound].year = parsed.year
-    monthWheelDraft[bound].month = parsed.month
-  }
-  nextTick(() => {
-    const { yearEl, monthEl } = getMonthWheelEls(bound)
-    const years = monthWheelYears.value
-    const yi = Math.max(0, years.indexOf(monthWheelDraft[bound].year))
-    const mi = Math.max(0, monthWheelDraft[bound].month - 1)
-    if (yearEl) yearEl.scrollTop = yi * MONTH_WHEEL_ITEM_H
-    if (monthEl) monthEl.scrollTop = mi * MONTH_WHEEL_ITEM_H
-  })
-}
-
-function onMonthWheelOpenChange(bound, visible) {
-  if (visible) {
-    monthWheelOpen.value = bound
-    scrollMonthWheelTo(bound, true)
-  } else if (monthWheelOpen.value === bound) {
-    monthWheelOpen.value = ''
-  }
-}
-
-function closeMonthWheel() {
-  monthWheelOpen.value = ''
-}
-
-function pickMonthWheelValue(bound, kind, value) {
-  if (kind === 'year') monthWheelDraft[bound].year = value
-  else monthWheelDraft[bound].month = value
-  scrollMonthWheelTo(bound, false)
-}
-
-function onMonthWheelScroll(bound, kind) {
-  const key = `${bound}${kind === 'year' ? 'Year' : 'Month'}`
-  clearTimeout(monthWheelScrollTimers[key])
-  monthWheelScrollTimers[key] = window.setTimeout(() => {
-    const { yearEl, monthEl } = getMonthWheelEls(bound)
-    const el = kind === 'year' ? yearEl : monthEl
-    if (!el) return
-    const idx = Math.round(el.scrollTop / MONTH_WHEEL_ITEM_H)
-    if (kind === 'year') {
-      const years = monthWheelYears.value
-      const clamped = Math.min(Math.max(idx, 0), years.length - 1)
-      monthWheelDraft[bound].year = years[clamped]
-      el.scrollTop = clamped * MONTH_WHEEL_ITEM_H
-    } else {
-      const clamped = Math.min(Math.max(idx, 0), 11)
-      monthWheelDraft[bound].month = clamped + 1
-      el.scrollTop = clamped * MONTH_WHEEL_ITEM_H
-    }
-  }, 80)
-}
-
-function confirmMonthWheel(bound) {
-  const draft = monthWheelDraft[bound]
-  const next = toMonthKey(draft.year, draft.month)
-  if (bound === 'start') monthStart.value = next
-  else monthEnd.value = next
-  monthWheelOpen.value = ''
-  onMonthBoundChange()
-}
-
-/** 默认：本月前后各三个月（共七个月） */
+/** 默认：前三个月月初 → 后三个月末 */
 function buildDefaultMonthRange() {
   const now = new Date()
   const prev = new Date(now.getFullYear(), now.getMonth() - 3, 1)
-  const next = new Date(now.getFullYear(), now.getMonth() + 3, 1)
-  const fmt = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  const next = new Date(now.getFullYear(), now.getMonth() + 4, 0)
+  const fmt = (d) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   return [fmt(prev), fmt(next)]
 }
 
@@ -3011,7 +2816,6 @@ const loading = ref(false)
 const fillDialogSaving = ref(false)
 /** 保存成功后允许关闭（绕过 saving 中 before-close 拦截） */
 const fillDialogForceClose = ref(false)
-const createFormSaving = ref(false)
 const formEditorSaving = ref(false)
 const todoActionSaving = ref(false)
 const deleteFormSaving = ref(false)
@@ -3057,7 +2861,6 @@ const guideVisible = ref(false)
 const guideSection = ref('')
 const deleteFormDialogVisible = ref(false)
 const deleteFormTarget = ref(null)
-const deleteFormAlsoMaterials = ref(false)
 
 function openGuide(section = '') {
   const map = {
@@ -3135,12 +2938,7 @@ async function onGuideFocusAction(action) {
     }
     setViewTab('detail')
     await nextTick()
-    if (canCreateMaterial.value) {
-      const ok = pulseGuideTarget('[data-guide="addMaterial"]')
-      setTimeout(() => pulseGuideTarget('[data-guide="createForm"]', '侧栏「新增物料」，再用「从物料建单」'), ok ? 900 : 0)
-    } else {
-      pulseGuideTarget('[data-guide="createForm"]', '请到工具栏点「从物料建单」')
-    }
+    pulseGuideTarget('[data-guide="addMaterial"]', '请到侧栏点「新增物料」，保存后自动生成单号')
     return
   }
   if (key === 'extended') {
@@ -3414,38 +3212,7 @@ const _defaultMonths = buildDefaultMonthRange()
 const monthStart = ref(_defaultMonths[0])
 const monthEnd = ref(_defaultMonths[1])
 const monthRange = computed(() => [monthStart.value, monthEnd.value])
-/** 有数据的月份 YYYY-MM，用于月份面板深色底 */
-const monthsWithData = ref(new Set())
 
-function toOutThMonthKey(date) {
-  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return ''
-  const y = date.getFullYear()
-  const m = String(date.getMonth() + 1).padStart(2, '0')
-  return `${y}-${m}`
-}
-
-function outThMonthCellClass(date) {
-  const key = toOutThMonthKey(date)
-  if (!key || !monthsWithData.value.has(key)) return ''
-  return 'out-th-month-has-data'
-}
-
-async function loadAvailableMonths() {
-  if (!authenticated.value) return
-  try {
-    const res = await getOutThAvailableMonths()
-    const list = Array.isArray(res?.data) ? res.data : []
-    monthsWithData.value = new Set(
-      list.map(m => String(m || '').replace(/\//g, '-').trim()).filter(Boolean)
-    )
-  } catch {
-    /* 标色失败不阻断主流程 */
-  }
-}
-
-function onMonthPickerVisible(visible) {
-  if (visible) loadAvailableMonths()
-}
 const detailRows = ref([])
 const formRows = ref([])
 const formShareVisible = ref(false)
@@ -3931,11 +3698,6 @@ const fillTableWrapperStyle = computed(() => {
 
 function getSlicerCellValue(row, key) {
   if (key === 'status') return normalizeOutThStatus(row?.status)
-  if (key === 'formBound') {
-    if (row?.hasForm === false || row?.formBound === '无表单') return '无表单'
-    if (row?.hasForm === true || row?.formBound === '有表单' || row?.formId || row?.formNo) return '有表单'
-    return '无表单'
-  }
   return String(row?.[key] ?? '').trim()
 }
 
@@ -3956,26 +3718,17 @@ function isSlicerActive(key) {
 }
 
 function clearSlicer(key) {
-  if (formCreateMode.value && key === 'formBound') {
-    slicerSelections.formBound = new Set(['无表单'])
-    ElMessage.info('建单模式固定筛选「无表单」物料')
-    return
-  }
   slicerSelections[key] = new Set()
 }
 
 function toggleSlicerItem(key, val) {
-  if (formCreateMode.value && key === 'formBound') {
-    ElMessage.info('建单模式固定筛选「无表单」物料')
-    return
-  }
   if (!slicerSelections[key]) slicerSelections[key] = new Set()
   const set = slicerSelections[key]
   if (set.has(val)) set.delete(val)
   else set.add(val)
 }
 
-/** 顶部状态小看板：全库「表单」计数（不受月份查询影响），点击仍筛选当前列表 */
+/** 顶部状态小看板：全库「表单」计数（不受日期查询影响），点击仍筛选当前列表 */
 /** embed=1：优先用 Main 顶栏；父页未声明时再显示 OutTH 自有顶栏 */
 const embedRequested = computed(() => isEmbedRequested())
 const inParentFrame = typeof window !== 'undefined' && window.parent !== window
@@ -4114,10 +3867,146 @@ function onEmbedStatusBoardMessage(ev) {
     openGuide(ev.data?.section || 'g-life')
     return
   }
+  if (ev.data?.type === 'out-th-home-action') {
+    consumeHomeAction(ev.data || {})
+    return
+  }
   if (ev.data?.type !== 'out-th-status-board-click') return
   const key = String(ev.data.key || '')
   const card = statusBoardCards.value.find((item) => item.key === key) || { key }
   onStatusBoardClick(card)
+}
+
+/** 个人首页跳转动作：等数据加载/切片重建后再落地，避免被 rebuildSlicers 清掉 */
+const pendingHomeAction = ref(null)
+
+function readHomeActionFromUrl() {
+  try {
+    const q = new URLSearchParams(window.location.search)
+    const open = String(q.get('open') || '').trim()
+    const status = String(q.get('status') || '').trim()
+    const formId = String(q.get('formId') || '').trim()
+    const formNo = String(q.get('formNo') || '').trim()
+    if (!open && !status && !formId && !formNo) return null
+    return { open, status, formId, formNo }
+  } catch (_) {
+    return null
+  }
+}
+
+function clearHomeActionFromUrl() {
+  try {
+    const url = new URL(window.location.href)
+    const keys = ['open', 'status', 'formId', 'formNo']
+    if (!keys.some((k) => url.searchParams.has(k))) return
+    keys.forEach((k) => url.searchParams.delete(k))
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+  } catch (_) {
+    /* ignore */
+  }
+}
+
+function consumeHomeAction(raw = {}) {
+  const open = String(raw.open || '').trim()
+  const status = String(raw.status || '').trim()
+  const formId = String(raw.formId || '').trim()
+  const formNo = String(raw.formNo || '').trim()
+  if (!open && !status && !formId && !formNo) return
+  const prev = pendingHomeAction.value || {}
+  pendingHomeAction.value = {
+    open: open || prev.open || '',
+    status: status || prev.status || '',
+    formId: formId || prev.formId || '',
+    formNo: formNo || prev.formNo || ''
+  }
+  // 状态可先落地；若随后 rebuildSlicers 清掉，load 结束还会再刷一次
+  if (pendingHomeAction.value.status) {
+    applyStatusFilterFromHome(pendingHomeAction.value.status)
+  }
+  // 无弹窗/打开单据需求时可立即清掉
+  if (!pendingHomeAction.value.open && !pendingHomeAction.value.formId && !pendingHomeAction.value.formNo) {
+    pendingHomeAction.value = null
+    clearHomeActionFromUrl()
+  }
+}
+
+/** 强制按状态筛选（不走顶栏 toggle 逻辑） */
+function applyStatusFilterFromHome(statusKey) {
+  const status = String(statusKey || '').trim()
+  if (!status) return
+  if (!slicerOptions.status?.length) {
+    slicerOptions.status = [...OUT_TH_STATUS_OPTIONS]
+  }
+  // 先切页签（会 rebuildSlicers 清空筛选），再写入状态筛选
+  if (status === 'all') {
+    if (activeTab.value !== 'form') setViewTab('form')
+    slicerSelections.status = new Set()
+  } else if (status === '结案') {
+    if (activeTab.value !== 'formClosed') setViewTab('formClosed')
+    slicerSelections.status = new Set(['结案'])
+  } else {
+    if (activeTab.value === 'formClosed' || activeTab.value === 'detailClosed' || activeTab.value === 'todo') {
+      setViewTab('form')
+    } else if (activeTab.value !== 'form' && activeTab.value !== 'detail') {
+      setViewTab('form')
+    }
+    slicerSelections.status = new Set([status])
+  }
+  formPage.pageNum = 1
+  postStatusBoardStateToParent()
+}
+
+function reapplyPendingHomeStatus() {
+  const status = String(pendingHomeAction.value?.status || '').trim()
+  if (status) applyStatusFilterFromHome(status)
+}
+
+async function flushPendingHomeAction() {
+  const action = pendingHomeAction.value
+  if (!action) {
+    // URL 上也可能带 open/status/formId（无 pending 时补读一次）
+    const fromUrl = readHomeActionFromUrl()
+    if (fromUrl) pendingHomeAction.value = fromUrl
+  }
+  const current = pendingHomeAction.value
+  if (!current) return
+
+  if (current.status) applyStatusFilterFromHome(current.status)
+
+  const formIdRaw = String(current.formId || '').trim()
+  const formNoRaw = String(current.formNo || '').trim()
+  if (formIdRaw || formNoRaw) {
+    try {
+      if (formIdRaw) {
+        const id = Number(formIdRaw)
+        if (Number.isFinite(id) && id > 0) {
+          await openFormDrawer({ id, formNo: formNoRaw })
+        }
+      } else if (formNoRaw) {
+        jumpToDetailByFormNo(formNoRaw)
+        const hit = (formRows.value || []).find(
+          (r) => String(r?.formNo || '').trim() === formNoRaw
+        )
+        if (hit?.id) await openFormDrawer({ id: hit.id, formNo: formNoRaw })
+      }
+    } catch (_) {
+      /* ignore */
+    }
+  } else if (current.open === 'addMaterial') {
+    try {
+      await openAddRowDialog()
+    } catch (_) {
+      /* 权限不足等，仍清理动作避免死循环 */
+    }
+  } else if (current.open === 'extendedEntry') {
+    try {
+      openExtendedEntryDialog()
+    } catch (_) {
+      /* ignore */
+    }
+  }
+  pendingHomeAction.value = null
+  clearHomeActionFromUrl()
 }
 
 const statusBoardCards = computed(() => buildStatusBoardCards(statusBoardStatsCache.value.form))
@@ -4169,8 +4058,6 @@ function rebuildSlicers() {
   currentSlicerFields.value.forEach(field => {
     if (field.key === 'status') {
       slicerOptions[field.key] = [...OUT_TH_STATUS_OPTIONS]
-    } else if (field.key === 'formBound') {
-      slicerOptions[field.key] = [...OUT_TH_FORM_BOUND_OPTIONS]
     } else if (field.key === 'urgencyLevel') {
       slicerOptions[field.key] = [...OUT_TH_URGENCY_OPTIONS]
     } else if (field.key === 'customsInfo') {
@@ -4181,9 +4068,6 @@ function rebuildSlicers() {
     }
     slicerSelections[field.key] = new Set()
   })
-  if (formCreateMode.value) {
-    slicerSelections.formBound = new Set(['无表单'])
-  }
   resetHeaderFiltersAndSort('detail')
   detailPage.pageNum = 1
 }
@@ -4205,10 +4089,6 @@ function setViewTab(tab) {
     formNoKeyword.value = ''
   }
   if (activeTab.value === tab) return
-  // 离开物料列表（含跳出 OutTH 前切走）即退出建单状态
-  if (formCreateMode.value && tab !== 'detail') {
-    cancelFormCreateMode()
-  }
   activeTab.value = tab
   if (tab === 'form' || tab === 'formClosed' || tab === 'todo') formPage.pageNum = 1
   if (tab === 'detail' || tab === 'detailClosed') detailPage.pageNum = 1
@@ -4252,7 +4132,6 @@ watch(authenticated, async (ok) => {
     nextTick(() => openAllSideMenus())
     await refreshOutThManagePermission()
     if (!formRows.value.length && !detailRows.value.length) {
-      loadAvailableMonths()
       queryData()
     }
   }
@@ -4802,7 +4681,6 @@ async function onAuthReady(payload) {
   if (payload?.username) authUsername.value = payload.username
   authIsManager.value = !!(payload?.isManager ?? readIsManager())
   await refreshOutThManagePermission()
-  loadAvailableMonths()
   queryData()
 }
 
@@ -5028,21 +4906,9 @@ function formStatusHint(status) {
   return FORM_STATUS_HINT[key] || ''
 }
 
-const formCreateMode = ref(false)
-
-const selectedUnboundDetails = computed(() =>
-  selectedDetailRows.value.filter(r => r && (r.hasForm === false || r.formBound === '无表单') && r.id)
-)
-const selectedUnboundDetailCount = computed(() => selectedUnboundDetails.value.length)
-const canConfirmCreateFormFromList = computed(() => selectedUnboundDetailCount.value >= 1)
-
 function isDetailRowSelectable(row) {
   if (!row?.id) return false
-  // 建单模式只允许勾选无表单；平时可选有表单行（便于扩展录入等）
-  if (formCreateMode.value) {
-    return row.hasForm === false || row.formBound === '无表单'
-  }
-  return true
+  return !!String(row.formNo || '').trim()
 }
 
 function onFormSelectionChange(rows) {
@@ -5087,73 +4953,6 @@ function onFormActionCommand(cmd, row) {
 function onFormEditorClosed() {
   formEditorInitial.value = null
   formEditorMode.value = 'create'
-}
-
-async function openAddFormDialog() {
-  if (!canCreateFormFromMaterials.value) {
-    ElMessage.error('仅 PMC 或物料管理员可从物料建单')
-    return
-  }
-  formCreateMode.value = true
-  Object.keys(slicerSelections).forEach(key => { slicerSelections[key] = new Set() })
-  slicerSelections.formBound = new Set(['无表单'])
-  selectedDetailRows.value = []
-  setViewTab('detail')
-  await queryData()
-  ElMessage.info('已切换到物料列表并筛选「无表单」：勾选后点「确认建单」')
-}
-
-function cancelFormCreateMode() {
-  formCreateMode.value = false
-  selectedDetailRows.value = []
-  if (slicerSelections.formBound) slicerSelections.formBound = new Set()
-}
-
-async function confirmCreateFormFromList() {
-  if (createFormSaving.value) return
-  const rows = selectedUnboundDetails.value
-  if (!rows.length) {
-    ElMessage.error('请先勾选至少一条「无表单」物料')
-    return
-  }
-  const missingDate = rows.find(r => !String(r.actualSuzhouDate || '').trim())
-  if (missingDate) {
-    ElMessage.error(`料号 ${missingDate.model || missingDate.id} 缺少出苏州日期，请先编辑物料补全`)
-    return
-  }
-  try {
-    await ElMessageBox.confirm(
-      `将用勾选的 ${rows.length} 条物料创建新单。\n出苏州日期取自首条：${rows[0].actualSuzhouDate}\n（生成新单号 YYMMDD+三位）`,
-      '确认建单',
-      { type: 'info', confirmButtonText: '确认建单', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
-  }
-  if (createFormSaving.value) return
-  const [startMonth] = monthRange.value || []
-  createFormSaving.value = true
-  try {
-    const res = await createOutThFormFromDetails({
-      detailIds: rows.map(r => r.id),
-      header: {
-        actualSuzhouDate: String(rows[0].actualSuzhouDate || '').trim(),
-        arriveThailandDate: '',
-        remark: ''
-      }
-    }, startMonth)
-    formCreateMode.value = false
-    slicerSelections.formBound = new Set()
-    await queryData()
-    setViewTab('form')
-    const formId = res?.data?.id
-    if (formId) await openFormDrawer({ id: formId, formNo: res?.data?.formNo })
-    ElMessage.success('已创建单据')
-  } catch (error) {
-    ElMessage.error(formatApiError(error, '创建单据失败'))
-  } finally {
-    createFormSaving.value = false
-  }
 }
 
 async function openSplitForSelectedForm() {
@@ -5274,10 +5073,10 @@ async function onFormEditorSave(payload) {
       return
     }
     if (formEditorMode.value === 'edit' && payload.id) {
-      await updateOutThForm(payload.id, payload, startMonth)
+      await updateOutThForm(payload.id, payload, toFallbackMonth(startMonth))
       ElMessage.success('单据已保存')
     } else {
-      ElMessage.error('请使用「从物料建单」勾选物料创建单据')
+      ElMessage.error('请使用「新增物料」创建单据（保存后自动生成单号）')
       return
     }
     formEditorVisible.value = false
@@ -5316,7 +5115,6 @@ async function deleteFormRow(row) {
     return
   }
   deleteFormTarget.value = row
-  deleteFormAlsoMaterials.value = false
   deleteFormDialogVisible.value = true
 }
 
@@ -5324,16 +5122,15 @@ async function confirmDeleteForm() {
   if (deleteFormSaving.value) return
   const row = deleteFormTarget.value
   if (!row?.id) return
-  const also = !!deleteFormAlsoMaterials.value
   deleteFormSaving.value = true
   try {
-    await deleteOutThForm(row.id, { deleteMaterials: also })
+    await deleteOutThForm(row.id)
     deleteFormDialogVisible.value = false
     deleteFormTarget.value = null
     if (formDrawerVisible.value && formDrawerForm.value?.id === row.id) {
       formDrawerVisible.value = false
     }
-    ElMessage.success(also ? '已删除单据及关联物料' : '已删除单据，物料已解绑为无表单')
+    ElMessage.success('已删除单据及关联物料')
     try {
       await queryData()
     } catch (refreshError) {
@@ -5482,7 +5279,7 @@ async function onFormUrgencyPick(row, level) {
       arriveThailandDate: form.arriveThailandDate || '',
       remark: form.remark || '',
       lines: lines.map(line => ({ ...line, urgencyLevel: next }))
-    }, startMonth)
+    }, toFallbackMonth(startMonth))
     row.urgencyLevel = next
     ElMessage.success(`紧急程度已改为「${next}」`)
     await queryData()
@@ -5668,7 +5465,6 @@ async function onFormSplitConfirm({ formId, lineIds, mode, reason }) {
 
 function onAuthLogout() {
   detailRows.value = []
-  monthsWithData.value = new Set()
   statusBoardStatsCache.value = {
     form: emptyStatusBoardCounts(),
     todoMarked: 0
@@ -5734,13 +5530,14 @@ async function queryData() {
       if (row.customsInfo) row.customsInfo = OUT_TH_CUSTOMS_OPTIONS.includes(row.customsInfo) ? row.customsInfo : row.customsInfo
       normalizeOutThRowDates(row, { silent: true })
       return row
-    }) : []
+    }).filter(row => String(row.formNo || '').trim()) : []
     if (!canAccessTodo.value && activeTab.value === 'todo') {
       activeTab.value = 'form'
     }
     selectedDetailRows.value = []
     selectedFormRows.value = []
     rebuildSlicers()
+    reapplyPendingHomeStatus()
     // PMC：后端已 scope=mine（含分享）；表头创建人默认勾选当前结果里出现的创建人，避免把「分享给我」的单滤掉
     if (isPmc.value && !pmcFormCreatorFilterInitialized.value) {
       const creators = new Set(
@@ -5755,11 +5552,11 @@ async function queryData() {
       }
       pmcFormCreatorFilterInitialized.value = true
     }
-    loadAvailableMonths()
     await loadStatusBoardStats()
     refreshStatusBoardFormCounts()
     refreshCustomsModelKeySet()
     refreshCustomsPendingCount()
+    await flushPendingHomeAction()
     refreshWarehouseLocationOptions()
   } catch (error) {
     const authFail =
@@ -6024,7 +5821,7 @@ const extendedFormPickTableRef = ref(null)
 const extendedFormPickSuppressSelection = ref(false)
 const extendedFormPickPage = reactive({ pageNum: 1, pageSize: 50 })
 
-/** 可选单据：当前月份、非结案 */
+/** 可选单据：当前出苏州日期范围内、非结案 */
 const extendedFormPickSourceRows = computed(() => {
   const rows = Array.isArray(formRows.value) ? formRows.value : []
   return rows
@@ -6162,7 +5959,7 @@ async function openExtendedFormPickDialog() {
     }
   }
   if (!extendedFormPickSourceRows.value.length) {
-    ElMessage.error('当前月份没有可载入的单据（不含结案），请先建单或调整月份')
+    ElMessage.error('当前日期范围没有可载入的单据（不含结案），请先建单或调整日期')
   }
   nextTick(() => syncExtendedFormPickTableSelection())
 }
@@ -6917,7 +6714,7 @@ async function deleteTableRow(row) {
     await ElMessageBox.confirm(
       bound
         ? `删：将从单据 ${row.formNo || ''} 移除该物料行${modelPart}。\n\n仅「待办」可删；单据至少保留 1 条明细。`
-        : `删：将从物料列表永久删除该行${modelPart}。\n\n仅 PMC 可删无表单物料。`,
+        : `删：将从物料列表永久删除该行${modelPart}。`,
       '删除物料',
       { type: 'error', confirmButtonText: '确认删除', cancelButtonText: '取消' }
     )
@@ -7226,7 +7023,7 @@ function isValidStatusStep(from, to) {
   return to === prev || to === next
 }
 
-/** 无表单物料编辑：按角色（PMC），不限创建人；结案只读 */
+/** 物料行编辑：按角色（PMC），不限创建人；结案只读 */
 function canOperateRow(row) {
   if (isDetailFormClosed(row)) return false
   return canCreateMaterial.value
@@ -9769,7 +9566,7 @@ async function saveFillDialogData() {
         ElMessage.error('请至少填写一列业务数据后再保存')
         return
       }
-      const fallback = startMonth || endMonth || ''
+      const fallback = toFallbackMonth(startMonth || endMonth || '')
       const payload = rowToUpdatePayload(row, 'detail')
       await updateOutThDetail(id, payload, fallback)
       fillIsSingleRowEdit.value = false
@@ -9790,7 +9587,7 @@ async function saveFillDialogData() {
         ElMessage.error('合并成表单时，每行都需填写出苏州日期（取自首行作为表单日期）')
         return
       }
-      const fallback = startMonth || endMonth || ''
+      const fallback = toFallbackMonth(startMonth || endMonth || '')
       const createdIds = []
       for (const row of rowsToCreate) {
         const payload = rowToUpdatePayload(row, 'detail')
@@ -9813,16 +9610,16 @@ async function saveFillDialogData() {
           }
         }, fallback)
         formNo = formRes?.data?.formNo || formRes?.formNo || ''
+        if (!formNo) {
+          ElMessage.error('物料已写入，但未能生成单号，请联系管理员')
+          return
+        }
       }
       fillIsSingleRowCreate.value = false
       fillDialogForceClose.value = true
       fillDialogVisible.value = false
       await queryData()
-      if (formNo) {
-        ElMessage.success(`已新增 ${createdIds.length} 条物料并合并为表单 ${formNo}`)
-      } else {
-        ElMessage.success(`已新增 ${createdIds.length} 条物料并合并为同一张表单`)
-      }
+      ElMessage.success(`已新增 ${createdIds.length} 条物料，单号 ${formNo}`)
       return
     }
     if (fillDialogMode.value === 'formEdit') {
@@ -9857,7 +9654,7 @@ async function saveFillDialogData() {
           arriveThailandDate: meta.arriveThailandDate || '',
           remark: meta.remark || '',
           lines
-        }, startMonthOnly)
+        }, toFallbackMonth(startMonthOnly))
         fillDialogForceClose.value = true
         fillDialogVisible.value = false
         await queryData()
@@ -9929,7 +9726,7 @@ async function saveFillDialogData() {
       }
       return
     }
-    ElMessage.error('已禁用整月覆盖录入，请用「新增物料」逐条添加，避免批量造出无表单数据')
+    ElMessage.error('已禁用整月覆盖录入，请用「新增物料」逐条添加')
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
     ElMessage.error(formatApiError(error, '填写保存失败'))
@@ -9944,11 +9741,13 @@ onMounted(() => {
   window.addEventListener('mouseup', onWindowMouseUpForCopy)
   window.addEventListener('message', onEmbedStatusBoardMessage)
   if (embedRequested.value) scheduleParentShellFallback()
+  const fromUrl = readHomeActionFromUrl()
+  if (fromUrl) pendingHomeAction.value = fromUrl
   nextTick(() => {
     observeOutThTableWraps()
     updateOutThTableLayout()
-    postStatusBoardStateToParent()
   })
+  postStatusBoardStateToParent()
 })
 
 onUnmounted(() => {
@@ -9968,8 +9767,6 @@ onUnmounted(() => {
   outThTableWrapObserver = null
   observedTableWraps.clear()
   stopDetailLedgerDragListeners()
-  // 离开台账页时退出建单，避免下次进来仍卡在「正在建单」
-  if (formCreateMode.value) cancelFormCreateMode()
 })
 </script>
 
@@ -10311,38 +10108,13 @@ button.guide-jump:hover {
   flex: 0 0 auto;
 }
 
-.month-wheel-trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 120px;
-  height: 28px;
-  padding: 0 8px 0 10px;
-  border: 1px solid var(--out-border);
+.out-th-date-bound {
+  width: 148px;
+}
+
+.out-th-date-bound :deep(.el-input__wrapper) {
+  min-height: 28px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.9);
-  color: var(--out-text);
-  font-size: 13px;
-  line-height: 1;
-  letter-spacing: -0.01em;
-  cursor: pointer;
-  transition: border-color var(--out-spring), box-shadow var(--out-spring), transform 100ms ease-out;
-}
-
-.month-wheel-trigger:hover,
-.month-wheel-trigger.is-open {
-  border-color: rgba(184, 149, 106, 0.45);
-  box-shadow: 0 0 0 3px rgba(184, 149, 106, 0.14);
-}
-
-.month-wheel-trigger:active {
-  transform: scale(0.98);
-}
-
-.month-wheel-caret {
-  font-size: 12px;
-  color: var(--out-text-tertiary);
 }
 
 .op-header-btn {

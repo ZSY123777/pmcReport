@@ -406,7 +406,7 @@ public class ModelProdSalesController {
         }
     }
 
-    /** 生成产销表占用状态（供前端提示「谁在生成」）。 */
+    /** 生成产销表占用状态（已取消互斥，恒为未占用）。 */
     @GetMapping("/export-final/status")
     public Result<Map<String, Object>> exportFinalStatus() {
         return Result.success(ModelProdSalesFinalGenerateGuard.snapshot());

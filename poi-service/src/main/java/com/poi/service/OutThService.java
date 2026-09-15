@@ -18,6 +18,9 @@ public interface OutThService {
      */
     Map<String, Object> statusStats(String username);
 
+    /** 个人首页：本人创建单据状态 + 物料出苏州→已外发延期统计 */
+    Map<String, Object> homeBoard(String username);
+
     Map<String, Object> saveRemark(String tabName, String startMonth, String endMonth, String remark);
     Map<String, Object> saveFillData(String tabName, String startMonth, String endMonth, java.util.List<Map<String, Object>> rows, String username);
     byte[] exportCsv(String tabName, java.util.List<Map<String, Object>> detailList, java.util.List<Map<String, Object>> todoList);
@@ -137,8 +140,8 @@ public interface OutThService {
 
     Map<String, Object> updateForm(Long id, Map<String, Object> payload, String fallbackMonth, String username);
 
-    /** @param deleteMaterials true 时同时删除关联物料列表行；默认 false 仅解绑 */
-    boolean deleteForm(Long id, String username, boolean deleteMaterials);
+    /** 删除单据时同时删除关联物料列表行 */
+    boolean deleteForm(Long id, String username);
 
     Map<String, Object> changeFormStatus(Long formId, String toStatus, String reason, String arriveThailandDate, String username);
 

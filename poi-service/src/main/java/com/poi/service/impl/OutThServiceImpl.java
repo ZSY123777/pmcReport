@@ -90,6 +90,8 @@ public class OutThServiceImpl implements OutThService {
     @Autowired
     private OutThFormMapper outThFormMapper;
     @Autowired
+    private com.poi.mapper.OutThFormStatusLogMapper outThFormStatusLogMapper;
+    @Autowired
     private com.poi.mtrpart.MtrPartQueryService mtrPartQueryService;
     @Autowired
     private OutThRolePermissionService rolePermissionService;
@@ -186,6 +188,132 @@ public class OutThServiceImpl implements OutThService {
         return result;
     }
 
+    @Override
+    public Map<String, Object> homeBoard(String username) {
+        String actor = s(username);
+        Map<String, Object> result = new LinkedHashMap<>();
+        boolean allForms = canViewAllHomeBoard(actor);
+        Map<String, Object> formCounts;
+        try {
+            formCounts = allForms
+                    ? aggregateStatusCounts(outThFormMapper.countGroupByStatus())
+                    : aggregateStatusCounts(outThFormMapper.countGroupByStatusForCreator(actor));
+        } catch (Exception e) {
+            formCounts = emptyStatusCounts();
+        }
+        result.put("form", formCounts);
+        result.put("scope", allForms ? "all" : "mine");
+        result.put("delay", buildShipDelayStats(allForms ? null : actor));
+        return result;
+    }
+
+    /** 超级管理员 / 物料管理员：首页看板看全部表单 */
+    private boolean canViewAllHomeBoard(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) return false;
+        if (isSuperAdmin(actor)) return true;
+        return ROLE_MATERIAL_ADMIN.equals(getOutThRoleCode(actor));
+    }
+
+    /**
+     * 物料延期统计：
+     * - createdBy == null：全部单据（超管/物料管理员）
+     * - 否则：仅该创建人
+     * - 已外发：出苏州 → 首次「已外发」
+     * - 仍待办（未外发/未结案）：出苏州 → 今天（延期中）
+     */
+    private Map<String, Object> buildShipDelayStats(String createdByOrNull) {
+        Map<String, Object> delay = new LinkedHashMap<>();
+        int[] buckets = new int[4]; // 0-5 / 6-10 / 11-15 / 15+
+        List<String> bucketLabels = List.of("0–5天", "6–10天", "11–15天", "15天以上");
+        long sum = 0;
+        int sample = 0;
+        int ongoingCount = 0;
+        LocalDate today = LocalDate.now();
+        try {
+            List<Map<String, Object>> rows = (createdByOrNull == null || createdByOrNull.isEmpty())
+                    ? outThFormStatusLogMapper.selectAllShipDelayRows()
+                    : outThFormStatusLogMapper.selectCreatorShipDelayRows(createdByOrNull);
+            if (rows != null) {
+                for (Map<String, Object> row : rows) {
+                    if (row == null) continue;
+                    LocalDate suzhou = parseFlexibleLocalDate(row.get("suzhouDate"));
+                    if (suzhou == null) suzhou = parseFlexibleLocalDate(row.get("SUZHOUDATE"));
+                    if (suzhou == null) continue;
+
+                    LocalDate shipped = toLocalDate(row.get("shippedAt"));
+                    if (shipped == null) shipped = toLocalDate(row.get("SHIPPEDAT"));
+                    String formStatus = s(row.get("formStatus"));
+                    if (formStatus.isEmpty()) formStatus = s(row.get("FORMSTATUS"));
+                    formStatus = normalizeStatus(formStatus);
+
+                    LocalDate end;
+                    boolean ongoing = false;
+                    if (shipped != null) {
+                        end = shipped;
+                    } else if ("待办".equals(formStatus) || formStatus.isEmpty()) {
+                        end = today;
+                        ongoing = true;
+                    } else {
+                        continue;
+                    }
+
+                    long days = java.time.temporal.ChronoUnit.DAYS.between(suzhou, end);
+                    if (days < 0) days = 0;
+                    sum += days;
+                    sample++;
+                    if (ongoing) ongoingCount++;
+                    if (days <= 5) buckets[0]++;
+                    else if (days <= 10) buckets[1]++;
+                    else if (days <= 15) buckets[2]++;
+                    else buckets[3]++;
+                }
+            }
+        } catch (Exception ignore) {
+            /* 表未就绪或无数据时返回空统计 */
+        }
+        List<Map<String, Object>> bucketList = new ArrayList<>();
+        for (int i = 0; i < bucketLabels.size(); i++) {
+            Map<String, Object> b = new LinkedHashMap<>();
+            b.put("label", bucketLabels.get(i));
+            b.put("count", buckets[i]);
+            bucketList.add(b);
+        }
+        delay.put("buckets", bucketList);
+        delay.put("sampleCount", sample);
+        delay.put("ongoingCount", ongoingCount);
+        delay.put("averageDays", sample == 0 ? null : Math.round(sum * 10.0 / sample) / 10.0);
+        return delay;
+    }
+
+    private static LocalDate toLocalDate(Object v) {
+        if (v == null) return null;
+        if (v instanceof LocalDateTime) return ((LocalDateTime) v).toLocalDate();
+        if (v instanceof LocalDate) return (LocalDate) v;
+        if (v instanceof java.sql.Timestamp) return ((java.sql.Timestamp) v).toLocalDateTime().toLocalDate();
+        if (v instanceof java.sql.Date) return ((java.sql.Date) v).toLocalDate();
+        if (v instanceof java.util.Date) {
+            return ((java.util.Date) v).toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDate();
+        }
+        return parseFlexibleLocalDate(v);
+    }
+
+    private static LocalDate parseFlexibleLocalDate(Object raw) {
+        String t = s(raw).replace('／', '/').replace('∕', '/').replace('-', '/').replace('.', '/');
+        t = t.replaceAll("[Tt\\s]+\\d{1,2}:\\d{2}(:\\d{2})?.*$", "").trim();
+        if (t.isEmpty()) return null;
+        String[] p = t.replace("年", "/").replace("月", "/").replace("日", "").split("/");
+        if (p.length < 3) return null;
+        try {
+            int y = Integer.parseInt(p[0].trim());
+            int m = Integer.parseInt(p[1].trim());
+            int d = Integer.parseInt(p[2].trim());
+            return LocalDate.of(y, m, d);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private Map<Long, Long> loadTodoMarkMap() {
         Map<Long, Long> map = new LinkedHashMap<>();
         List<Map<String, Object>> marks = outThTodoMapper.selectTodoMarks();
@@ -269,16 +397,18 @@ public class OutThServiceImpl implements OutThService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> saveFillData(String tabName, String startMonth, String endMonth, List<Map<String, Object>> rows, String username) {
         if (!"todo".equalsIgnoreCase(s(tabName))) {
-            throw new IllegalArgumentException("已禁用列表整月覆盖录入；请用「新增物料」逐条添加无表单物料，再「从物料建单」挂接");
+            throw new IllegalArgumentException("已禁用列表整月覆盖录入；请用「新增物料」逐条添加（保存后自动生成单号）");
         }
         String[] normalized = normalizeRange(startMonth, endMonth);
+        String monthStart = coveringMonth(normalized[0]);
+        String monthEnd = coveringMonth(normalized[1]);
         String actor = s(username);
         int saved = 0;
         requireTodoAccess(actor);
-        outThTodoMapper.deleteByMonthRange(normalized[0], normalized[1]);
+        outThTodoMapper.deleteByMonthRange(monthStart, monthEnd);
         for (Map<String, Object> row : rows) {
             OutThTodo e = new OutThTodo();
-            populateTodoFromRow(e, row, normalized[0]);
+            populateTodoFromRow(e, row, monthStart);
             applyCustomsInfoFromRegistry(e, loadCustomsModelKeySet());
             e.setStatus(DEFAULT_STATUS);
             stampCreate(e, actor);
@@ -394,7 +524,7 @@ public class OutThServiceImpl implements OutThService {
             }
             if (sheetSet.contains("customs")) {
                 writeSheet(wb, "报关资料",
-                        List.of("料号", "品名", "创建人", "创建时间"),
+                        List.of("料号", "品名", "确认状态", "创建人", "创建时间"),
                         customs,
                         List.of("model", "productName", "confirmStatus", "createdBy", "createdAt"));
             }
@@ -604,6 +734,13 @@ public class OutThServiceImpl implements OutThService {
 
     private static void writeSheet(org.apache.poi.ss.usermodel.Workbook wb, String sheetName,
                                    List<String> headers, List<Map<String, Object>> rows, List<String> props) {
+        if (headers == null) headers = List.of();
+        if (props == null) props = List.of();
+        if (headers.size() != props.size()) {
+            throw new IllegalArgumentException(
+                    "导出工作表「" + sheetName + "」表头与字段数量不一致："
+                            + headers.size() + " vs " + props.size());
+        }
         org.apache.poi.ss.usermodel.Sheet sheet = wb.createSheet(sheetName);
         org.apache.poi.ss.usermodel.CellStyle headerStyle = createExportHeaderStyle(wb);
         org.apache.poi.ss.usermodel.Row head = sheet.createRow(0);
@@ -665,17 +802,19 @@ public class OutThServiceImpl implements OutThService {
     @Transactional(rollbackFor = Exception.class)
     public int deleteByMonthRange(String tabName, String startMonth, String endMonth, String username) {
         String[] n = normalizeRange(startMonth, endMonth);
+        String monthStart = coveringMonth(n[0]);
+        String monthEnd = coveringMonth(n[1]);
         if ("todo".equalsIgnoreCase(s(tabName))) {
             requireTodoAccess(username);
-            return outThTodoMapper.deleteByMonthRange(n[0], n[1]);
+            return outThTodoMapper.deleteByMonthRange(monthStart, monthEnd);
         }
-        return outThDetailMapper.deleteByMonthRange(n[0], n[1]);
+        return outThDetailMapper.deleteByMonthRange(monthStart, monthEnd);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createDetail(Map<String, Object> row, String fallbackMonth, String username) {
-        // 列表录入物料：只写 detail，保持「无表单」，由「表单新增」勾选挂接
+        // 列表录入物料：只写 detail，随后由「新增物料」保存流程自动建单挂单号
         String actor = s(username);
         if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
         requireMaterialCreate(actor);
@@ -1936,7 +2075,7 @@ public class OutThServiceImpl implements OutThService {
     }
 
     private void requireCreateFormFromDetails(String username) {
-        requirePerm(username, OutThRolePermissionService.P_CREATE_FORM_FROM_MATERIALS, "当前账号无从物料建单权限");
+        requirePerm(username, OutThRolePermissionService.P_CREATE_FORM_FROM_MATERIALS, "当前账号无建单权限");
     }
 
     private void requireCustomsView(String username) {
@@ -2221,22 +2360,27 @@ public class OutThServiceImpl implements OutThService {
         if (rows == null || rows.isEmpty()) {
             return rows;
         }
+        // 兼容：入参可能是 YYYY-MM 或 YYYY-MM-DD
+        String[] range = normalizeRange(startMonth, endMonth);
+        String start = range[0];
+        String end = range[1];
         List<OutThDetail> out = new ArrayList<>();
         for (OutThDetail row : rows) {
-            String month = extractMonthFromDateStr(OutThUnifiedFields.firstNonEmpty(row.getActualSuzhouDate(), row.getOutSendTime()));
-            if (month.isEmpty()) {
-                month = s(row.getMonthKey());
+            String day = toComparableYmd(OutThUnifiedFields.firstNonEmpty(row.getActualSuzhouDate(), row.getOutSendTime()));
+            if (day.isEmpty()) {
+                day = monthKeyToStartYmd(s(row.getMonthKey()));
             }
-            if (!month.isEmpty() && month.compareTo(startMonth) >= 0 && month.compareTo(endMonth) <= 0) {
+            if (!day.isEmpty() && day.compareTo(start) >= 0 && day.compareTo(end) <= 0) {
                 out.add(row);
             }
         }
         return out;
     }
 
+    /** 规范化为按日区间 [YYYY-MM-DD, YYYY-MM-DD]；兼容旧的 YYYY-MM（扩成月初/月末） */
     private static String[] normalizeRange(String startMonth, String endMonth) {
-        String start = normalizeMonth(startMonth);
-        String end = normalizeMonth(endMonth);
+        String start = normalizeToYmd(startMonth, true);
+        String end = normalizeToYmd(endMonth, false);
         if (start.compareTo(end) > 0) {
             String tmp = start;
             start = end;
@@ -2245,19 +2389,72 @@ public class OutThServiceImpl implements OutThService {
         return new String[]{start, end};
     }
 
-    private static String sortDateValueFromDetail(OutThDetail row) {
-        String raw = row == null ? "" : OutThUnifiedFields.firstNonEmpty(row.getActualSuzhouDate(), row.getOutSendTime());
-        if (raw.isEmpty()) return "0000-00-00";
-        String[] p = raw.replace("/", "-").split("-");
-        if (p.length < 3) return "0000-00-00";
+    private static String normalizeToYmd(String raw, boolean startOfPeriod) {
+        String text = s(raw).replace("/", "-").trim();
+        LocalDate now = LocalDate.now();
+        if (text.isEmpty()) {
+            if (startOfPeriod) {
+                return now.minusMonths(3).withDayOfMonth(1).toString();
+            }
+            LocalDate end = now.plusMonths(3);
+            return end.withDayOfMonth(end.lengthOfMonth()).toString();
+        }
+        String ymd = toComparableYmd(text);
+        if (!ymd.isEmpty()) return ymd;
+        String[] p = text.split("-");
+        if (p.length >= 2) {
+            int y = toInt(p[0]);
+            int m = toInt(p[1]);
+            if (y > 0 && m >= 1 && m <= 12) {
+                LocalDate first = LocalDate.of(y, m, 1);
+                return startOfPeriod ? first.toString() : first.withDayOfMonth(first.lengthOfMonth()).toString();
+            }
+        }
+        return startOfPeriod ? now.withDayOfMonth(1).toString() : now.toString();
+    }
+
+    private static String toComparableYmd(String dateText) {
+        String t = s(dateText).replace("/", "-").replace(".", "-").trim();
+        if (t.isEmpty()) return "";
+        String[] p = t.split("-");
+        if (p.length < 3) return "";
         int y = toInt(p[0]);
         int m = toInt(p[1]);
-        int d = toInt(p[2]);
-        if (y <= 0 || m <= 0 || d <= 0) return "0000-00-00";
-        return String.format("%04d-%02d-%02d", y, m, d);
+        int d = toInt(p[2].replaceAll("[^0-9].*$", ""));
+        if (y <= 0 || m < 1 || m > 12 || d < 1 || d > 31) return "";
+        try {
+            return LocalDate.of(y, m, d).toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String monthKeyToStartYmd(String monthKey) {
+        String mk = s(monthKey).replace("/", "-");
+        if (mk.length() < 7) return "";
+        String[] p = mk.split("-");
+        if (p.length < 2) return "";
+        int y = toInt(p[0]);
+        int m = toInt(p[1]);
+        if (y <= 0 || m < 1 || m > 12) return "";
+        return String.format("%04d-%02d-01", y, m);
+    }
+
+    private static String coveringMonth(String ymdOrMonth) {
+        String t = s(ymdOrMonth).replace("/", "-");
+        if (t.length() >= 7) return t.substring(0, 7);
+        return normalizeMonth(t);
+    }
+
+    private static String sortDateValueFromDetail(OutThDetail row) {
+        String raw = row == null ? "" : OutThUnifiedFields.firstNonEmpty(row.getActualSuzhouDate(), row.getOutSendTime());
+        String ymd = toComparableYmd(raw);
+        return ymd.isEmpty() ? "0000-00-00" : ymd;
     }
 
     private static String extractMonthFromDateStr(String dateText) {
+        String ymd = toComparableYmd(dateText);
+        if (!ymd.isEmpty()) return ymd.substring(0, 7);
         String t = s(dateText);
         if (t.isEmpty()) return "";
         String[] p = t.replace("/", "-").split("-");
@@ -2274,6 +2471,9 @@ public class OutThServiceImpl implements OutThService {
             LocalDate now = LocalDate.now();
             return String.format("%04d-%02d", now.getYear(), now.getMonthValue());
         }
+        // 若传入完整日期，取年月
+        String ymd = toComparableYmd(text);
+        if (!ymd.isEmpty()) return ymd.substring(0, 7);
         String[] parts = text.split("-");
         if (parts.length < 2) return text;
         int y = toInt(parts[0]);
@@ -2338,11 +2538,11 @@ public class OutThServiceImpl implements OutThService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public boolean deleteForm(Long id, String username, boolean deleteMaterials) {
+    public boolean deleteForm(Long id, String username) {
         String actor = s(username);
         if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
         requireDeleteOutTh(actor);
-        return outThFormOperations.deleteForm(id, actor, deleteMaterials);
+        return outThFormOperations.deleteForm(id, actor);
     }
 
     @Override
@@ -2413,10 +2613,10 @@ public class OutThServiceImpl implements OutThService {
                 Map<String, Object> copy = new LinkedHashMap<>(m);
                 copy.put("hasForm", true);
                 copy.put("formBound", "有表单");
+                if (!StringUtils.hasText(s(copy.get("formNo")))) continue;
                 rows.add(copy);
             }
         }
-        rows.addAll(loadOrphanDetailLedgerRows(startMonth, endMonth, scope, actor));
         rows.sort((a, b) -> {
             String da = s(a.get("actualSuzhouDate"));
             String db = s(b.get("actualSuzhouDate"));
@@ -2445,47 +2645,6 @@ public class OutThServiceImpl implements OutThService {
     @Override
     public List<Map<String, Object>> listExtendedEntryHistory(String keyword, Integer limit) {
         return outThFormOperations.listExtendedEntryHistory(keyword, limit);
-    }
-
-    /** 未挂到任何表单的 out_th_detail 行，作为「无表单」物料出现在列表 */
-    private List<Map<String, Object>> loadOrphanDetailLedgerRows(String startMonth, String endMonth, String scope, String actor) {
-        String[] normalized = normalizeRange(startMonth, endMonth);
-        boolean mineOnly = SCOPE_MINE.equalsIgnoreCase(s(scope));
-        Set<Long> linked = new HashSet<>();
-        try {
-            List<Long> ids = outThFormLineMapper.selectAllLegacyDetailIds();
-            if (ids != null) {
-                for (Long id : ids) {
-                    if (id != null && id > 0) linked.add(id);
-                }
-            }
-        } catch (Exception ignore) {
-            /* 表未就绪时不挡主流程 */
-        }
-        List<OutThDetail> detailEntities = outThDetailMapper.selectAll();
-        detailEntities = filterDetailByOutSendMonth(detailEntities, normalized[0], normalized[1]);
-        // PMC scope=mine：物料列表只按单号（表单）限制，无表单物料不展示
-        if (mineOnly) {
-            return Collections.emptyList();
-        }
-        Set<String> customsModels = loadCustomsModelKeySet();
-        Map<Long, Long> todoMarkMap = loadTodoMarkMap();
-        List<Map<String, Object>> orphans = new ArrayList<>();
-        for (OutThDetail row : detailEntities) {
-            if (row.getId() != null && linked.contains(row.getId())) continue;
-            applyCustomsInfoFromRegistry(row, customsModels);
-            Map<String, Object> m = OutThUnifiedFields.toRowMap(row, normalizeStatus(row.getStatus()));
-            Long todoId = row.getId() == null ? null : todoMarkMap.get(row.getId());
-            m.put("inTodo", todoId != null);
-            if (todoId != null) m.put("todoId", todoId);
-            m.put("hasForm", false);
-            m.put("formBound", "无表单");
-            m.put("formId", null);
-            m.put("formNo", "");
-            m.put("legacyDetailId", row.getId());
-            orphans.add(m);
-        }
-        return orphans;
     }
 
     @Override

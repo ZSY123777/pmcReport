@@ -66,7 +66,7 @@
                   <span class="outth-flowmap-idx">1</span>
                   <div>
                     <strong>新增物料</strong>
-                    <em>PMC · 粘贴 / Excel 导入</em>
+                    <em>保存即生成单号 · 状态 = 待办</em>
                   </div>
                 </div>
               </div>
@@ -76,22 +76,12 @@
               </div>
 
               <div class="outth-flowmap-stage">
-                <div class="outth-flowmap-stage-title">二、挂单号</div>
-                <div class="outth-flowmap-parallel">
-                  <div class="outth-flowmap-node outth-flowmap-node--pending">
-                    <span class="outth-flowmap-idx">2</span>
-                    <div>
-                      <strong>从物料建单</strong>
-                      <em>状态 = 待办</em>
-                    </div>
-                  </div>
-                  <span class="outth-flowmap-parallel-mark" aria-hidden="true">∥</span>
-                  <div class="outth-flowmap-node outth-flowmap-node--optional">
-                    <span class="outth-flowmap-idx">可选</span>
-                    <div>
-                      <strong>重点待办</strong>
-                      <em>关注标签，非流程状态</em>
-                    </div>
+                <div class="outth-flowmap-stage-title">二、关注</div>
+                <div class="outth-flowmap-node outth-flowmap-node--optional">
+                  <span class="outth-flowmap-idx">可选</span>
+                  <div>
+                    <strong>重点待办</strong>
+                    <em>关注标签，非流程状态</em>
                   </div>
                 </div>
               </div>
@@ -156,7 +146,7 @@
 
         <section id="g-zones" class="guide-sec">
           <h4>页面区块</h4>
-          <p class="guide-lead">侧栏切换视图；顶栏按「出苏州月份」筛表单/物料相关列表。</p>
+          <p class="guide-lead">侧栏切换视图；顶栏按「出苏州日期」筛表单/物料相关列表。</p>
           <table class="guide-table guide-table--compact">
             <thead>
               <tr>
@@ -223,7 +213,6 @@
             </thead>
             <tbody>
               <tr><td class="col-item">新增物料</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-no">—</td></tr>
-              <tr><td class="col-item">从物料建单</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
               <tr><td class="col-item">编辑表单 / 明细</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
               <tr><td class="col-item">修改紧急程度</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-no">—</td></tr>
               <tr><td class="col-item">删除单据 / 物料</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-no">—</td></tr>
@@ -256,11 +245,11 @@
             <tbody>
               <tr>
                 <td class="col-item">物料行</td>
-                <td class="col-logic">新增物料写入「物料列表」；可无单号，或已挂某张表单</td>
+                <td class="col-logic">新增物料写入「物料列表」，保存后必须带单号</td>
               </tr>
               <tr>
                 <td class="col-item">表单 / 单号</td>
-                <td class="col-logic">勾选无表单物料建单生成；格式 <code>YYMMDD</code>+三位；拆单后缀 <code>_1</code>…；状态在表单级</td>
+                <td class="col-logic">新增物料保存时自动生成；格式 <code>YYMMDD</code>+三位；拆单后缀 <code>_1</code>…；状态在表单级</td>
               </tr>
               <tr>
                 <td class="col-item">明细行</td>
@@ -384,8 +373,8 @@
                 <td class="col-mw"><a href="#" class="guide-jump" @click.prevent="jump('status')">去页面 →</a></td>
               </tr>
               <tr>
-                <td class="col-item">新增 + 建单</td>
-                <td class="col-logic">侧栏新增物料保存 → 勾选无表单 → 确认建单</td>
+                <td class="col-item">新增物料</td>
+                <td class="col-logic">侧栏新增物料保存 → 自动生成单号</td>
                 <td class="col-mw"><a href="#" class="guide-jump" @click.prevent="jump('create')">去页面 →</a></td>
               </tr>
               <tr>

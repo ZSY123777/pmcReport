@@ -48,6 +48,7 @@ public class OutThController {
         return u == null ? "" : String.valueOf(u);
     }
 
+    /** startMonth/endMonth：支持 YYYY-MM-DD（按日出苏州日期）；兼容 YYYY-MM（扩成月初/月末） */
     @GetMapping("/list")
     public Result<?> list(@RequestParam(value = "startMonth", required = false) String startMonth,
                           @RequestParam(value = "endMonth", required = false) String endMonth,
@@ -78,6 +79,17 @@ public class OutThController {
             return Result.success("查询成功", outThService.statusStats(username(request)));
         } catch (Exception e) {
             log.warn("OutTH 状态统计失败", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    /** 个人首页看板：本人单据状态 + 物料延期 */
+    @GetMapping("/home-board")
+    public Result<?> homeBoard(HttpServletRequest request) {
+        try {
+            return Result.success("查询成功", outThService.homeBoard(username(request)));
+        } catch (Exception e) {
+            log.warn("OutTH 个人看板失败", e);
             return Result.error(ApiMessageUtils.toUserMessage(e));
         }
     }
@@ -856,6 +868,7 @@ public class OutThController {
     }
 
     // ===== 单据头/明细（整单流程） =====
+    /** startMonth/endMonth：支持 YYYY-MM-DD；兼容 YYYY-MM */
     @GetMapping("/forms")
     public Result<?> listForms(@RequestParam(value = "startMonth", required = false) String startMonth,
                                @RequestParam(value = "endMonth", required = false) String endMonth,
@@ -974,35 +987,22 @@ public class OutThController {
     }
 
     @DeleteMapping("/forms/{id}")
-    public Result<?> deleteForm(@PathVariable Long id,
-                                @RequestParam(value = "deleteMaterials", defaultValue = "false") boolean deleteMaterials,
-                                HttpServletRequest request) {
-        return doDeleteForm(id, deleteMaterials, request);
+    public Result<?> deleteForm(@PathVariable Long id, HttpServletRequest request) {
+        return doDeleteForm(id, request);
     }
 
     /** POST 删除：避免部分代理/网关拦截 DELETE 导致前端 Network Error */
     @PostMapping("/forms/{id}/delete")
-    public Result<?> deleteFormByPost(@PathVariable Long id,
-                                      @RequestBody(required = false) Map<String, Object> body,
-                                      @RequestParam(value = "deleteMaterials", required = false) Boolean deleteMaterialsParam,
-                                      HttpServletRequest request) {
-        boolean deleteMaterials = false;
-        if (deleteMaterialsParam != null) {
-            deleteMaterials = deleteMaterialsParam;
-        } else if (body != null && body.get("deleteMaterials") != null) {
-            Object v = body.get("deleteMaterials");
-            if (v instanceof Boolean) deleteMaterials = (Boolean) v;
-            else deleteMaterials = Boolean.parseBoolean(String.valueOf(v));
-        }
-        return doDeleteForm(id, deleteMaterials, request);
+    public Result<?> deleteFormByPost(@PathVariable Long id, HttpServletRequest request) {
+        return doDeleteForm(id, request);
     }
 
-    private Result<?> doDeleteForm(Long id, boolean deleteMaterials, HttpServletRequest request) {
+    private Result<?> doDeleteForm(Long id, HttpServletRequest request) {
         try {
-            if (!outThService.deleteForm(id, username(request), deleteMaterials)) {
+            if (!outThService.deleteForm(id, username(request))) {
                 return Result.error("单据不存在或已删除");
             }
-            return Result.success(deleteMaterials ? "已删除单据及关联物料" : "已删除单据（物料已解绑为无表单）", null);
+            return Result.success("已删除单据及关联物料", null);
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());
         } catch (Exception e) {
@@ -1092,6 +1092,7 @@ public class OutThController {
         }
     }
 
+    /** startMonth/endMonth：支持 YYYY-MM-DD；兼容 YYYY-MM */
     @GetMapping("/ledger-readonly")
     public Result<?> ledgerReadonly(@RequestParam(value = "startMonth", required = false) String startMonth,
                                     @RequestParam(value = "endMonth", required = false) String endMonth,

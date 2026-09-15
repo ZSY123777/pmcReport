@@ -17,6 +17,11 @@ public class FeishuProperties {
     private App app = new App();
     /** 新增：PMC机器人（外发单据变更提醒） */
     private Pmc pmc = new Pmc();
+    /**
+     * 私信个人专用应用（须与 file_vault_user.userid 同源）。
+     * 与 PVA 库存私聊、飞书「豆包」等同一套；不要用群推送的 PMC App。
+     */
+    private Dm dm = new Dm();
     private Screenshot screenshot = new Screenshot();
     private Notify notify = new Notify();
     /** Agent 导出成功后自动推飞书（定时任务 / 查询反馈触发） */
@@ -53,6 +58,15 @@ public class FeishuProperties {
     }
 
     @Data
+    public static class Dm {
+        /** 显示名，如 豆包 */
+        private String name = "私信机器人";
+        /** 与人员库 open_id 同源的 App ID */
+        private String id = "";
+        private String secret = "";
+    }
+
+    @Data
     public static class Screenshot {
         /** 最新截图本地缓存目录 */
         private String directory = "./data/feishu-screenshots";
@@ -80,6 +94,15 @@ public class FeishuProperties {
     public static class OutthForm {
         /** 外发泰国单据变更是否由 PMC机器人 推飞书群 */
         private boolean enabled = true;
+        /**
+         * 消息里「打开单据」链接的前端基址，例如 http://localhost:8091/outTH/
+         * 会拼上 ?formId=&formNo=
+         */
+        private String formLinkBase = "";
+        /**
+         * 推送失败时尝试私信告警的人员姓名（逗号分隔），须在推送人库 file_vault_user.username 匹配且填好 userid(open_id)
+         */
+        private String failAlertNames = "赖金荣";
     }
 
     @Data

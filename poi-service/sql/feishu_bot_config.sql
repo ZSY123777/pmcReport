@@ -28,6 +28,20 @@ BEGIN
 END
 GO
 
+-- 推送内容通道：JSON 数组，如 ["text","image","dm"]；空/NULL 表示文字+图片（兼容旧数据）
+IF COL_LENGTH('dbo.feishu_bot', 'push_channels_json') IS NULL
+BEGIN
+    ALTER TABLE dbo.feishu_bot ADD push_channels_json NVARCHAR(200) NULL;
+END
+GO
+
+-- 私信事项：JSON 数组，如 ["created","status"]；勾选「私信个人」时用
+IF COL_LENGTH('dbo.feishu_bot', 'dm_events_json') IS NULL
+BEGIN
+    ALTER TABLE dbo.feishu_bot ADD dm_events_json NVARCHAR(500) NULL;
+END
+GO
+
 IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'feishu_chat')
 BEGIN
     CREATE TABLE dbo.feishu_chat (

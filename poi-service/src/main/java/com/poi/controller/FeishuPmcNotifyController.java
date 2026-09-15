@@ -191,6 +191,25 @@ public class FeishuPmcNotifyController {
         }
     }
 
+    /** 仅测私信：不发群，按 openId / 已勾选推送人发 */
+    @PostMapping("/test-dm")
+    public Result<?> sendDmTest(@RequestBody(required = false) TestRequest body, HttpServletRequest request) {
+        try {
+            requireManager(request);
+            String botKey = body == null ? null : body.getBotKey();
+            if (!StringUtils.hasText(botKey) && body != null && body.getBotId() != null) {
+                botKey = String.valueOf(body.getBotId());
+            }
+            String event = body == null ? null : body.getEventKey();
+            List<String> openIds = body == null ? null : body.getOpenIds();
+            Map<String, Object> result = configService.sendDmTest(botKey, event, openIds);
+            int sent = result.get("sent") instanceof Number ? ((Number) result.get("sent")).intValue() : 0;
+            return Result.success("私信测试已发送到 " + sent + " 人", result);
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "私信测试失败", log);
+        }
+    }
+
     private void requireManager(HttpServletRequest request) {
         String token = FileVaultAuthController.resolveToken(request);
         Map<String, Object> me = fileVaultAuthService.currentUser(token);
@@ -206,5 +225,7 @@ public class FeishuPmcNotifyController {
         private String botKey;
         private String eventKey;
         private List<String> chatIds;
+        /** 私信测试指定收件人 open_id；为空则用机器人已勾选的艾特人 */
+        private List<String> openIds;
     }
 }

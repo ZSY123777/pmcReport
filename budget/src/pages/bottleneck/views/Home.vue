@@ -386,6 +386,7 @@ export default {
     const processingNow = ref(0)
     const processingTimer = ref(null)
     const progressPollTimer = ref(null)
+    const progressJobId = ref('')
     const progressState = ref('idle') // idle | running | success | error
     const progressActive = ref(0)
     const progressStatusText = ref('')
@@ -844,8 +845,16 @@ export default {
       if (text) progressStatusText.value = text
     }
 
+    const newProgressJobId = () => {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID()
+      }
+      return `${Date.now()}-${Math.random().toString(16).slice(2)}`
+    }
+
     const applyProgressSnapshot = (data) => {
       if (!data || !isProcessing.value) return
+      if (data.job_id && progressJobId.value && data.job_id !== progressJobId.value) return
       // 忽略空闲快照（避免读到上一轮残留或 reset 间隙的 step_index=0）
       if (!data.running && !data.finished) return
 
@@ -879,7 +888,7 @@ export default {
 
     const pollIntegrateProgress = async () => {
       try {
-        const res = await getBottleneckIntegrateProgress()
+        const res = await getBottleneckIntegrateProgress(progressJobId.value)
         if (res && res.code === 200 && res.data) {
           progressPollFailCount.value = 0
           applyProgressSnapshot(res.data)
@@ -1157,6 +1166,7 @@ export default {
 
     const runIntegrate = async (mode, selectedModels) => {
       resetPageState()
+      progressJobId.value = newProgressJobId()
       isProcessing.value = true
       processingMode.value = mode
       startProcessingTimer()
@@ -1171,7 +1181,7 @@ export default {
         const integrateFn = mode === 'value'
           ? integrateBottleneckValue
           : (mode === 'formula-unmerge' ? integrateBottleneckFormulaUnmerge : integrateBottleneckFormula)
-        res = await integrateFn(selectedFile.value, selectedModels || [])
+        res = await integrateFn(selectedFile.value, selectedModels || [], progressJobId.value)
       } catch (e) {
         reqErr = e
       } finally {
