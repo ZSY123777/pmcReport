@@ -18,6 +18,9 @@ public class PvaViewAllService {
     static final List<String> SEED = Arrays.asList(
             "李敏", "刘贺西", "孙静", "赵永晓", "admin");
 
+    /** 未匹配项目库存由这些人认领、维护并一键提交。 */
+    static final List<String> INVENTORY_REVIEWERS = Arrays.asList("孙静", "赵永晓", "admin");
+
     private final JdbcTemplate jdbcTemplate;
 
     public PvaViewAllService(@Qualifier("jdbcTemplate") JdbcTemplate jdbcTemplate) {
@@ -73,10 +76,9 @@ public class PvaViewAllService {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("mc", name);
         out.put("viewAll", Boolean.valueOf(viewAll));
-        out.put("canEdit", Boolean.valueOf(canEditMcData(name)));
-        out.put("label", name.isEmpty()
-                ? "未登录，看不到项目数据"
-                : (viewAll ? name + " · 可看全部（只读）" : name + " · 仅本人可改"));
+        out.put("canEdit", Boolean.valueOf(canEditInventoryData(name)));
+        out.put("inventoryReviewer", Boolean.valueOf(isInventoryReviewer(name)));
+        out.put("label", scopeLabel(name, viewAll));
         return out;
     }
 
@@ -84,6 +86,46 @@ public class PvaViewAllService {
     public boolean canEditMcData(String viewer) {
         String restrictMc = restrictMc(viewer);
         return restrictMc != null && !restrictMc.isEmpty();
+    }
+
+    /** 普通 MC 或未匹配项目审核人（孙静/赵永晓/admin）可改库存。 */
+    public boolean canEditInventoryData(String viewer) {
+        return canEditMcData(viewer) || isInventoryReviewer(viewer);
+    }
+
+    public boolean isInventoryReviewer(String viewer) {
+        String name = viewer == null ? "" : viewer.trim();
+        if (name.isEmpty()) {
+            return false;
+        }
+        for (String reviewer : INVENTORY_REVIEWERS) {
+            if (reviewer.equalsIgnoreCase(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String scopeLabel(String name, boolean viewAll) {
+        if (name.isEmpty()) {
+            return "未登录，看不到项目数据";
+        }
+        if (isInventoryReviewerName(name)) {
+            return name + " · 可看全部，未匹配项目可维护";
+        }
+        if (viewAll) {
+            return name + " · 可看全部（只读）";
+        }
+        return name + " · 仅本人可改";
+    }
+
+    private static boolean isInventoryReviewerName(String name) {
+        for (String reviewer : INVENTORY_REVIEWERS) {
+            if (reviewer.equalsIgnoreCase(name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public List<String> list() {

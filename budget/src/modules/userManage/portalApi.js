@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { attachAuthRequest } from '@fileVaultAuth'
+import { attachAuthRequest, fetchCurrentUser } from '@fileVaultAuth'
 import { getUsername } from '@fileVaultAuth/session'
 
 const authAxios = axios.create()
@@ -33,8 +33,19 @@ async function listPvaPortalPages() {
   )
 }
 
-async function fetchPvaVisiblePages() {
-  const mc = String(getUsername() || '').trim()
+async function resolveMcUsername(preferred) {
+  const direct = String(preferred || getUsername() || '').trim()
+  if (direct) return direct
+  try {
+    const data = await fetchCurrentUser()
+    return String(data?.username || '').trim()
+  } catch {
+    return ''
+  }
+}
+
+async function fetchPvaVisiblePages(username) {
+  const mc = await resolveMcUsername(username)
   if (!mc) return { pageKeys: [] }
   return call(
     authAxios.get(`${PVA_BASE_URL}/portal/me/visible-pages`, { params: { mc } }),
@@ -60,10 +71,10 @@ export async function listPortalPages() {
   return [...(poiPages || []), ...(pvaPages || [])]
 }
 
-export async function fetchMyVisiblePages() {
+export async function fetchMyVisiblePages(username) {
   const [poi, pva] = await Promise.all([
     call(authAxios.get(`${POI_BASE_URL}/portal/me/visible-pages`), '加载可见页面失败'),
-    fetchPvaVisiblePages().catch(() => ({ pageKeys: [] }))
+    fetchPvaVisiblePages(username).catch(() => ({ pageKeys: [] }))
   ])
   return {
     ...poi,

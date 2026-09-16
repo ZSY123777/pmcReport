@@ -123,7 +123,7 @@ public class PvaInventoryEditService {
     public Map<String, Object> list(String viewer, String versionNo) {
         String version = normalizeVersion(versionNo);
         String restrictMc = viewAllService.restrictMc(viewer);
-        boolean roleCanEdit = viewAllService.canEditMcData(viewer);
+        boolean roleCanEdit = viewAllService.canEditInventoryData(viewer);
         boolean versionEditable = isEditableVersion(version);
         boolean canEdit = roleCanEdit && versionEditable;
         if (restrictMc != null && restrictMc.isEmpty()) {
@@ -179,6 +179,7 @@ public class PvaInventoryEditService {
         if (editable.isEmpty()) {
             throw new IllegalArgumentException("没有可更新的字段");
         }
+        assertEditableEnumValues(editable);
 
         String projectName = editable.get("ProjectName");
         String projectNo = null;
@@ -314,8 +315,10 @@ public class PvaInventoryEditService {
         return importParsedRows(viewer, version, parsedRows, requireExportStamp, deferSideEffects);
     }
 
-    private static final String RD_COMMON_PROJECT_NO = "500000";
-    private static final String RD_COMMON_PROJECT_NAME = "研发公用项目";
+    private static final java.util.Set<String> ALLOWED_SHARED_TYPES = new java.util.LinkedHashSet<String>(
+            java.util.Arrays.asList("公用", "专用"));
+    private static final java.util.Set<String> ALLOWED_CONSUME_RULES = new java.util.LinkedHashSet<String>(
+            java.util.Arrays.asList("正常消耗", "缓慢消耗", "无法消耗"));
 
     private Map<String, Object> importParsedRows(String viewer, String version, List<Map<String, String>> parsedRows,
                                                  boolean requireExportStamp) {
@@ -783,7 +786,8 @@ public class PvaInventoryEditService {
             if (valuesDiffer(location, dbValues.get("StorageLocation"))) {
                 return rowLabel + "：禁止对源数据进行改动（仓库）";
             }
-            return null;
+            String enumError = validateEditableEnumValues(parsed, rowLabel);
+            return enumError;
         }
         if (dbValues != null) {
             if (valuesDiffer(plant, dbValues.get("Plant"))) {
@@ -812,6 +816,33 @@ public class PvaInventoryEditService {
             if (valuesDiffer(imported, dbVal == null ? "" : dbVal)) {
                 return rowLabel + "：禁止对源数据进行改动";
             }
+        }
+        return validateEditableEnumValues(parsed, rowLabel);
+    }
+
+    private static void assertEditableEnumValues(Map<String, String> editable) {
+        if (editable.containsKey("SharedType")) {
+            String value = text(editable.get("SharedType"));
+            if (!value.isEmpty() && !ALLOWED_SHARED_TYPES.contains(value)) {
+                throw new IllegalArgumentException("公用/专用只能填「公用」或「专用」");
+            }
+        }
+        if (editable.containsKey("ConsumeRule")) {
+            String value = text(editable.get("ConsumeRule"));
+            if (!value.isEmpty() && !ALLOWED_CONSUME_RULES.contains(value)) {
+                throw new IllegalArgumentException("消耗规则只能填「正常消耗」「缓慢消耗」或「无法消耗」");
+            }
+        }
+    }
+
+    private static String validateEditableEnumValues(Map<String, String> parsed, String rowLabel) {
+        String shared = parsedValue(parsed, "公用/专用", "SharedType");
+        if (!shared.isEmpty() && !ALLOWED_SHARED_TYPES.contains(shared)) {
+            return rowLabel + "：公用/专用只能填「公用」或「专用」";
+        }
+        String rule = parsedValue(parsed, "消耗规则", "ConsumeRule");
+        if (!rule.isEmpty() && !ALLOWED_CONSUME_RULES.contains(rule)) {
+            return rowLabel + "：消耗规则只能填「正常消耗」「缓慢消耗」或「无法消耗」";
         }
         return null;
     }
@@ -919,7 +950,7 @@ public class PvaInventoryEditService {
                                                       boolean clearCache) {
         assertCanEdit(viewer);
         String restrictMc = viewAllService.restrictMc(viewer);
-        if (restrictMc == null) {
+        if (restrictMc == null && !viewAllService.isInventoryReviewer(viewer)) {
             throw new IllegalArgumentException("当前账号仅可查看，不能上传或修改");
         }
         String user = viewer == null ? "" : viewer.trim();
@@ -1091,7 +1122,7 @@ public class PvaInventoryEditService {
         if (restrictMc != null && restrictMc.isEmpty()) {
             throw new IllegalArgumentException("未登录，无法更新库存明细");
         }
-        if (!viewAllService.canEditMcData(viewer)) {
+        if (!viewAllService.canEditInventoryData(viewer)) {
             throw new IllegalArgumentException("当前账号仅可查看，不能上传或修改");
         }
     }
@@ -1125,7 +1156,7 @@ public class PvaInventoryEditService {
         out.put("ProjectName", first(row, "项目", "ProjectName"));
         out.put("MaterialBelong", first(row, "物料归属", "MaterialBelong"));
         out.put("Advice", first(row, "处理建议", "Advice"));
-        out.put("SharedType", first(row, "公用/专用", "SharedType"));
+        out.put("SharedType", firstNonBlankSharedType(row));
         out.put("Remark", first(row, "备注", "Remark"));
         out.put("ConsumeRule", first(row, "消耗规则", "ConsumeRule"));
         out.put("ConsumeRemark", first(row, "消耗原因备注", "ConsumeRemark"));
@@ -1209,16 +1240,7 @@ public class PvaInventoryEditService {
                 probe.put("Mc", resolveProjectMc(projectMcLookup, id.projectNo, id.projectName));
                 probe.put("MC", probe.get("Mc"));
             }
-            if (id.projectNo.isEmpty() && id.projectName.isEmpty()) {
-                String rdMc = resolveProjectMc(projectMcLookup, RD_COMMON_PROJECT_NO, RD_COMMON_PROJECT_NAME);
-                probe.put("ProjectNo", RD_COMMON_PROJECT_NO);
-                probe.put("ProjectName", RD_COMMON_PROJECT_NAME);
-                probe.put("Mc", rdMc);
-                probe.put("MC", rdMc);
-                if (PvaMcScope.rowAllowed(probe, restrictMc, projectKeys)) {
-                    filtered.put(id.rowKey, id);
-                }
-            } else if (PvaMcScope.rowAllowed(probe, restrictMc, projectKeys)) {
+            if (PvaMcScope.rowAllowed(probe, restrictMc, projectKeys)) {
                 filtered.put(id.rowKey, id);
             }
         }
@@ -1345,7 +1367,10 @@ public class PvaInventoryEditService {
 
     private void assertRowAllowed(String viewer, String version, Identity id, String restrictMc) {
         if (restrictMc == null) {
-            throw new IllegalArgumentException("当前账号仅可查看，不能上传或修改");
+            if (!viewAllService.isInventoryReviewer(viewer)) {
+                throw new IllegalArgumentException("当前账号仅可查看，不能上传或修改");
+            }
+            return;
         }
         if (restrictMc.isEmpty()) {
             throw new IllegalArgumentException("未登录，不能上传或修改");
@@ -1652,6 +1677,14 @@ public class PvaInventoryEditService {
             }
         }
         return "";
+    }
+
+    private static String firstNonBlankSharedType(Map<String, Object> row) {
+        String value = text(first(row, "公用/专用", "SharedType"));
+        if (!value.isEmpty() && !"NA".equalsIgnoreCase(value)) {
+            return value;
+        }
+        return "专用";
     }
 
     private static Object first(Map<String, Object> row, String... keys) {

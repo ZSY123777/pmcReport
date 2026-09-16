@@ -37,19 +37,9 @@ public class PvaProjectListService {
 
     public Map<String, Object> list(String viewer) {
         ensureColumns();
-        String restrictMc = viewAllService.restrictMc(viewer);
-        boolean canEdit = viewAllService.canEditMcData(viewer);
-        String sql = "SELECT * FROM dbo.PVA_ProjectList";
-        List<Map<String, Object>> rows;
-        if (restrictMc == null) {
-            rows = jdbcTemplate.queryForList(sql + " ORDER BY Mc, ProjectNo, ProjectName");
-        } else if (restrictMc.isEmpty()) {
-            rows = new ArrayList<Map<String, Object>>();
-        } else {
-            rows = jdbcTemplate.queryForList(
-                    sql + " WHERE LTRIM(RTRIM(Mc)) = ? ORDER BY Mc, ProjectNo, ProjectName",
-                    restrictMc);
-        }
+        // 项目清单参考表：全员可见全量，不按 MC 过滤；本接口仅查阅，修改走 update/markAll
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT * FROM dbo.PVA_ProjectList ORDER BY Mc, ProjectNo, ProjectName");
         normalizeUploadTime(rows);
         TableSpec spec = PvaTableRegistry.require("projectList");
         List<Map<String, Object>> columns = new ArrayList<Map<String, Object>>();
@@ -64,12 +54,12 @@ public class PvaProjectListService {
                     || "UploadTime".equals(col.getDbColumn())) {
                 continue;
             }
-            addColumn(columns, col.getDbColumn(), col.getExcelHeader(), canEdit);
+            addColumn(columns, col.getDbColumn(), col.getExcelHeader(), false);
         }
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("mc", viewer == null ? "" : viewer.trim());
-        out.put("viewAll", restrictMc == null);
-        out.put("canEdit", Boolean.valueOf(canEdit));
+        out.put("viewAll", Boolean.TRUE);
+        out.put("canEdit", Boolean.FALSE);
         out.put("columns", columns);
         out.put("rows", rows);
         return out;

@@ -135,7 +135,8 @@
             >
               {{ name }}
             </button>
-            <div v-if="!usernamesLoading && !filteredLoginUsernames.length" class="side-empty">
+            <div v-if="usernamesLoadError" class="side-error">{{ usernamesLoadError }}</div>
+            <div v-else-if="!usernamesLoading && !filteredLoginUsernames.length" class="side-empty">
               {{ loginUserFilter.trim() ? '无匹配用户' : '暂无已注册用户' }}
             </div>
           </div>
@@ -201,7 +202,8 @@
             >
               {{ name }}
             </button>
-            <div v-if="!usernamesLoading && !filteredRegUsernames.length" class="side-empty">
+            <div v-if="usernamesLoadError" class="side-error">{{ usernamesLoadError }}</div>
+            <div v-else-if="!usernamesLoading && !filteredRegUsernames.length" class="side-empty">
               {{ regUserFilter.trim() ? '无匹配用户' : '暂无已注册用户' }}
             </div>
           </div>
@@ -400,7 +402,15 @@ const regUserFilter = ref('')
 
 const registeredUsernames = ref([])
 const usernamesLoading = ref(false)
+const usernamesLoadError = ref('')
 let usernamesLoaded = false
+
+function sanitizeUsernameList(list) {
+  if (!Array.isArray(list)) return []
+  return list
+    .map((x) => String(x || '').trim())
+    .filter((n) => n && n.length <= 80 && !/[<>]/.test(n))
+}
 
 const profileVisible = ref(false)
 const profileOldPwd = ref('')
@@ -432,12 +442,12 @@ async function loadUsernames(force = false) {
   usernamesLoading.value = true
   try {
     const list = await fetchPublicUsernames()
-    registeredUsernames.value = Array.isArray(list)
-      ? list.map((x) => String(x || '').trim()).filter(Boolean)
-      : []
+    registeredUsernames.value = sanitizeUsernameList(list)
+    usernamesLoadError.value = ''
     usernamesLoaded = true
   } catch (e) {
     registeredUsernames.value = []
+    usernamesLoadError.value = e?.message || '加载用户列表失败，请确认 poi-service 已启动'
   } finally {
     usernamesLoading.value = false
   }
@@ -946,6 +956,16 @@ defineExpose({ tryRestoreSession, handleLogout })
   text-align: center;
   font-size: 12px;
   color: #94a3b8;
+}
+
+.side-error {
+  padding: 12px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
 }
 
 .side-hint {

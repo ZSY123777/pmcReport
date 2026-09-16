@@ -170,6 +170,13 @@ const allPages = {
     title: '项目价值分析原始表上传',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaUpload']
   },
+  pvaAutoFetch: {
+    entry: 'src/pages/pvaAutoFetch/main.js',
+    template: 'public/index.html',
+    filename: 'pvaAutoFetch/index.html',
+    title: '项目价值分析原始表自动抓取',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaAutoFetch']
+  },
   pvaReport: {
     entry: 'src/pages/pvaReport/main.js',
     template: 'public/index.html',
@@ -291,6 +298,7 @@ module.exports = defineConfig({
         { from: /^\/mtrPartQuery/, to: '/mtrPartQuery/index.html' },
         { from: /^\/arrivePlanFill/, to: '/arrivePlanFill/index.html' },
         { from: /^\/pvaUpload/, to: '/pvaUpload/index.html' },
+        { from: /^\/pvaAutoFetch/, to: '/pvaAutoFetch/index.html' },
         { from: /^\/pvaReport/, to: '/pvaReport/index.html' },
         { from: /^\/pvaDashboard/, to: '/pvaDashboard/index.html' },
         { from: /^\/pvaProjectList/, to: '/pvaProjectList/index.html' },

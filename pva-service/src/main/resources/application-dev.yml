@@ -12,6 +12,22 @@ app:
 
 pva:
   public-api-base: http://127.0.0.1:8082/pva-api
+  auto-fetch:
+    enabled: false
+    cron: "0 30 8 * * MON-FRI"
+    default-trigger-user: admin
+    sources:
+      bom-catalog:
+        enabled: true
+        table-key: bomCatalog
+        label: BOM清册
+        watch-dir: "\\\\sznas01\\MFGOA\\PMC\\PMC（物控组&RD物料组)"
+        file-pattern: "RD需求汇总*.xlsx"
+        exclude-file-patterns:
+          - "*- DP*.xlsx"
+          - "*-DP*.xlsx"
+          - "* DP*.xlsx"
+        env-dir-key: PVA_AUTO_FETCH_BOM_WATCH_DIR
 
 # 飞书开放平台配置；App ID 和 App Secret 已配置。
 # Verification Token、Encrypt Key 在飞书「事件与回调」页面复制。

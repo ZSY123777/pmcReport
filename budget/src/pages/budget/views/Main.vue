@@ -254,6 +254,14 @@ export default {
               hint: '按表上传 Excel，整表替换'
             },
             {
+              pageKey: 'pvaAutoFetch',
+              label: '原始表自动抓取：BOM清册等共享目录',
+              desc: '原始表自动抓取',
+              path: '/pvaAutoFetch/',
+              type: 'warning',
+              hint: '从 NAS 目录自动读取 RD需求汇总 并导入'
+            },
+            {
               pageKey: 'pvaReport',
               label: '按 VersionNo 查询分类汇总、分析汇总并导出',
               desc: '数据查询',
@@ -270,20 +278,12 @@ export default {
               hint: '按 VersionNo 看分类汇总'
             },
             {
-              pageKey: 'pvaProjectList',
-              label: '项目清单维护：按 MC 改产品组 / 转产等',
-              desc: '项目清单',
-              path: '/pvaProjectList/',
-              type: 'warning',
-              hint: '项目号主键，保存后标记已更新'
-            },
-            {
               pageKey: 'pvaInventoryEdit',
               label: 'SAP 库存明细：在线维护 / 导出 Excel 提交',
               desc: '库存明细',
               path: '/pvaInventoryEdit/',
               type: 'warning',
-              hint: '网格编辑或导出 .xlsm，改完可导入或点一键提交'
+              hint: '含项目清单第二 Tab；导出 .xlsm 第二 Sheet 只读参考'
             }
           ]
         },
@@ -443,7 +443,7 @@ export default {
                   String(item.path || '').toLowerCase().includes(kw.toLowerCase())
                 )
               }
-              if (item.pageKey === 'pvaUpload' && !this.canOpenPvaUpload) return false
+              if ((item.pageKey === 'pvaUpload' || item.pageKey === 'pvaAutoFetch') && !this.canOpenPvaUpload) return false
               if (visible && item.pageKey && !this.canShowPortalItem(item.pageKey, visible)) {
                 return false
               }
@@ -711,7 +711,8 @@ export default {
       this.authIsManager = !!(payload?.isManager ?? readIsManager())
       this.applyFileVaultBadge()
       this.sideMenuKey += 1
-      await Promise.all([this.loadProfile(), this.loadVisiblePages()])
+      await this.loadProfile()
+      await this.loadVisiblePages()
       this.restoreLastPage()
     },
     onLogout() {
@@ -792,7 +793,8 @@ export default {
     },
     async loadVisiblePages() {
       try {
-        const data = await fetchMyVisiblePages()
+        const mc = String(this.authUsername || getUsername() || '').trim()
+        const data = await fetchMyVisiblePages(mc)
         const keys = Array.isArray(data?.pageKeys) ? data.pageKeys : []
         this.visiblePageKeys = new Set(keys)
       } catch (_) {

@@ -29,6 +29,7 @@ public final class PvaTableRegistry {
         map.put("materialProject", materialProject());
         map.put("opoProject", opoProject());
         map.put("materialCategory", materialCategory());
+        map.put("plantWarehouse", plantWarehouse());
         SPECS = Collections.unmodifiableMap(map);
     }
 
@@ -703,13 +704,20 @@ public final class PvaTableRegistry {
     }
 
     private static TableSpec materialCategory() {
-        return TableSpec.ofNoVersion("materialCategory", "PVA_MaterialCategory", "材料分类", true,
+        return TableSpec.ofNoVersion("materialCategory", "PVA_MaterialCategory", "品类表", true,
                 col("物料字段", "MaterialField", STRING),
-                col("物料号", "MaterialNo", STRING),
-                col("描述", "Description", STRING),
                 col("物料分类", "MaterialCategory", STRING),
                 col("物料分类描述", "MaterialCategoryDesc", STRING),
                 col("物料组编号", "MaterialGroupCode", STRING),
-                col("物料组描述", "MaterialGroupDesc", STRING));
+                col("物料组描述", "MaterialGroupDesc", STRING),
+                col("品类", "CategoryName", STRING));
+    }
+
+    private static TableSpec plantWarehouse() {
+        return TableSpec.ofNoVersion("plantWarehouse", "PVA_PlantWarehouse", "工厂仓库归属", true,
+                col("工厂", "Plant", STRING),
+                col("仓库", "StorageLocation", STRING),
+                col("描述", "Description", STRING),
+                col("归属", "Ownership", STRING));
     }
 }

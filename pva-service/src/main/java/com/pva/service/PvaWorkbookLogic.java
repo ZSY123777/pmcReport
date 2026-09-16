@@ -1287,12 +1287,7 @@ final class PvaWorkbookLogic {
         if (!official.isEmpty() && !"NA".equalsIgnoreCase(official) && !"未匹配".equals(official)) {
             return official;
         }
-        // 匹配链已保证兜底；这里再防一层，避免汇总仍出现 NA
-        String rd = officialName("500000", projectByKey);
-        if (rd.isEmpty()) {
-            rd = officialName("研发公用项目", projectByKey);
-        }
-        return rd.isEmpty() ? "研发公用项目" : rd;
+        return "未匹配";
     }
 
     /** 一侧有项目却没有库存、另一侧有多余行时，挪一行过去，保证一对一。 */

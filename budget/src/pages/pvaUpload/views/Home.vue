@@ -14,6 +14,8 @@
         </div>
       </header>
 
+      <PvaAutoFetchPanel @imported="loadStats" />
+
       <section class="pva-toolbar">
         <div class="field">
           <span class="label">本月版本</span>
@@ -186,6 +188,7 @@ import { fetchPublicUsernames } from '@fileVaultAuth'
 import { currentMc, loadMcScope } from '../../pvaShared/mc'
 import { listPvaViewAllUsers, savePvaViewAllUsers } from '../../../modules/userManage/pvaViewAllApi'
 import { checkPvaHealth, getPvaCurrentVersion, getPvaStats, importPvaExcel, downloadPvaTemplate, exportPvaTable, saveBlob } from '../api/pva'
+import PvaAutoFetchPanel from '../../pvaShared/PvaAutoFetchPanel.vue'
 
 function currentVersion() {
   const now = new Date()
@@ -204,7 +207,7 @@ function hiddenStatsRow(row) {
 
 const MAINTAIN_MONTHLY = ['doWip', 'opo', 'rdInventory', 'rdConsume', 'rdWorkOrder', 'wip', 'pr', 'bomCatalog']
 const MAINTAIN_YEARLY = ['projectBudget']
-const MAINTAIN_ONCE = ['doWipProject', 'projectList', 'materialCategory']
+const MAINTAIN_ONCE = ['doWipProject', 'projectList', 'materialCategory', 'plantWarehouse']
 const STATS_ORDER = [...MAINTAIN_MONTHLY, ...MAINTAIN_YEARLY, ...MAINTAIN_ONCE]
 
 function maintainMeta(tableKey) {
@@ -219,6 +222,7 @@ function maintainMeta(tableKey) {
 
 export default {
   name: 'PvaUploadHome',
+  components: { PvaAutoFetchPanel },
   data() {
     return {
       backendOk: false,
@@ -289,9 +293,19 @@ export default {
         },
         {
           key: 'materialCategory',
-          label: '材料分类',
+          label: '品类表',
           tableName: 'PVA_MaterialCategory',
-          hint: '材料分类.xlsx。一次性维护，可导入多 Sheet，整表替换',
+          hint: '品类表.xlsx：物料字段、物料分类、物料分类描述、物料组编号、物料组描述、品类。按物料字段关联库存品类；物料分类描述按「物料字段+物料分类」匹配，否则用库存 MaterialCategory2',
+          file: null,
+          loading: false,
+          result: '',
+          error: ''
+        },
+        {
+          key: 'plantWarehouse',
+          label: '工厂仓库归属',
+          tableName: 'PVA_PlantWarehouse',
+          hint: '工厂、仓库、描述、归属。库存「归属」必须工厂+仓库同时命中此表（如 1000+W002→苏州），未命中留空，整表替换',
           file: null,
           loading: false,
           result: '',
@@ -389,8 +403,8 @@ export default {
           key: 'once',
           kicker: 'ONE-TIME',
           title: '一次性维护',
-          description: 'DO工单对应项目、项目清单、材料分类不常改，导入后整表替换。',
-          keys: ['doWipProject', 'projectList', 'materialCategory']
+          description: 'DO工单对应项目、项目清单、品类表、工厂仓库归属不常改，导入后整表替换。',
+          keys: ['doWipProject', 'projectList', 'materialCategory', 'plantWarehouse']
         }
       ]
       return definitions.map((group) => ({

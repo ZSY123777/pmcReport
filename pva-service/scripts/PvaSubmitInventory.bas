@@ -1,11 +1,11 @@
 Attribute VB_Name = "PvaSubmit"
 Option Explicit
 
-Public Const PVA_MACRO_VERSION As String = "submit-v50"
+Public Const PVA_MACRO_VERSION As String = "submit-v51"
 
 Private Const CFG_SHEET As String = "_PVA"
 Private Const DATA_SHEET As String = "PVA_Inventory"
-Private Const DB_FIELD_ROW As Long = 3
+Private Const DB_FIELD_ROW As Long = 2
 Private Const DATA_START_ROW As Long = 4
 
 #If VBA7 Then

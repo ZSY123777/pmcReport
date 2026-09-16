@@ -18,6 +18,7 @@ import org.slf4j.LoggerFactory;
 import org.xml.sax.InputSource;
 import org.xml.sax.XMLReader;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.math.BigDecimal;
@@ -44,9 +45,13 @@ public final class PvaBomCatalogSheetParser {
     public static List<Object[]> parse(File file, TableSpec spec, String versionNo) throws Exception {
         String name = file.getName() == null ? "" : file.getName().toLowerCase();
         if (name.endsWith(".xlsx")) {
-            List<Object[]> streamed = parseXlsx(file, spec, versionNo);
-            if (!streamed.isEmpty()) {
-                return streamed;
+            try {
+                List<Object[]> streamed = parseXlsxFile(file, spec, versionNo);
+                if (!streamed.isEmpty()) {
+                    return streamed;
+                }
+            } catch (Exception ex) {
+                log.warn("BOM xlsx stream parse failed, fallback to workbook: {}", ex.getMessage());
             }
         }
         try (Workbook workbook = WorkbookFactory.create(file)) {
@@ -54,31 +59,59 @@ public final class PvaBomCatalogSheetParser {
         }
     }
 
-    private static List<Object[]> parseXlsx(File xlsx, TableSpec spec, String versionNo) throws Exception {
+    /** 从内存解析，避免 Windows 上临时文件被 POI 误读为损坏 zip。 */
+    public static List<Object[]> parseBytes(byte[] data, TableSpec spec, String versionNo) throws Exception {
+        if (data == null || data.length < 4) {
+            throw new IllegalArgumentException("BOM xlsx 内容为空");
+        }
+        try {
+            List<Object[]> streamed = parseXlsxBytes(data, spec, versionNo);
+            if (!streamed.isEmpty()) {
+                return streamed;
+            }
+        } catch (Exception ex) {
+            log.warn("BOM xlsx stream parse failed (bytes), fallback to workbook: {}", ex.getMessage());
+        }
+        try (Workbook workbook = WorkbookFactory.create(new ByteArrayInputStream(data))) {
+            return parseWorkbook(workbook, spec, versionNo);
+        }
+    }
+
+    private static List<Object[]> parseXlsxFile(File xlsx, TableSpec spec, String versionNo) throws Exception {
+        try (OPCPackage pkg = OPCPackage.open(xlsx, PackageAccess.READ)) {
+            return parseXlsxPackage(pkg, spec, versionNo);
+        }
+    }
+
+    private static List<Object[]> parseXlsxBytes(byte[] data, TableSpec spec, String versionNo) throws Exception {
+        try (OPCPackage pkg = OPCPackage.open(new ByteArrayInputStream(data))) {
+            return parseXlsxPackage(pkg, spec, versionNo);
+        }
+    }
+
+    private static List<Object[]> parseXlsxPackage(OPCPackage pkg, TableSpec spec, String versionNo) throws Exception {
         List<Object[]> preferred = new ArrayList<Object[]>();
         List<Object[]> fallback = new ArrayList<Object[]>();
-        try (OPCPackage pkg = OPCPackage.open(xlsx, PackageAccess.READ)) {
-            XSSFReader reader = new XSSFReader(pkg);
-            SharedStrings sst = new ReadOnlySharedStringsTable(pkg);
-            StylesTable styles = reader.getStylesTable();
-            XSSFReader.SheetIterator sheets = (XSSFReader.SheetIterator) reader.getSheetsData();
-            while (sheets.hasNext()) {
-                try (InputStream sheetStream = sheets.next()) {
-                    String sheetName = sheets.getSheetName();
-                    SheetCollector collector = new SheetCollector(spec, versionNo);
-                    XMLReader xmlReader = XMLHelper.newXMLReader();
-                    xmlReader.setContentHandler(new XSSFSheetXMLHandler(
-                            styles, sst, collector, CellValues.exactNumberFormatter(), false));
-                    xmlReader.parse(new InputSource(sheetStream));
-                    if (collector.rows.isEmpty()) {
-                        continue;
-                    }
-                    log.info("BOM catalog sheet={} parsed {} rows", sheetName, collector.rows.size());
-                    if (preferSheet(sheetName)) {
-                        preferred.addAll(collector.rows);
-                    } else {
-                        fallback.addAll(collector.rows);
-                    }
+        XSSFReader reader = new XSSFReader(pkg);
+        SharedStrings sst = new ReadOnlySharedStringsTable(pkg);
+        StylesTable styles = reader.getStylesTable();
+        XSSFReader.SheetIterator sheets = (XSSFReader.SheetIterator) reader.getSheetsData();
+        while (sheets.hasNext()) {
+            try (InputStream sheetStream = sheets.next()) {
+                String sheetName = sheets.getSheetName();
+                SheetCollector collector = new SheetCollector(spec, versionNo);
+                XMLReader xmlReader = XMLHelper.newXMLReader();
+                xmlReader.setContentHandler(new XSSFSheetXMLHandler(
+                        styles, sst, collector, CellValues.exactNumberFormatter(), false));
+                xmlReader.parse(new InputSource(sheetStream));
+                if (collector.rows.isEmpty()) {
+                    continue;
+                }
+                log.info("BOM catalog sheet={} parsed {} rows", sheetName, collector.rows.size());
+                if (preferSheet(sheetName)) {
+                    preferred.addAll(collector.rows);
+                } else {
+                    fallback.addAll(collector.rows);
                 }
             }
         }

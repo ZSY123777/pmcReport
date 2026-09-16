@@ -2,6 +2,9 @@ package com.pva.service;
 
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.DataValidation;
+import org.apache.poi.ss.usermodel.DataValidationConstraint;
+import org.apache.poi.ss.usermodel.DataValidationHelper;
 import org.apache.poi.ss.usermodel.FillPatternType;
 import org.apache.poi.ss.usermodel.Font;
 import org.apache.poi.ss.usermodel.IndexedColors;
@@ -10,8 +13,12 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.ss.util.CellRangeAddressList;
+import org.apache.poi.ss.util.CellReference;
+import org.apache.poi.openxml4j.opc.OPCPackage;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTDataValidations;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -23,12 +30,16 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -42,8 +53,13 @@ public class PvaInventoryXlsmExporter {
 
     private static final String TEMPLATE = "/templates/PVA_InventorySubmit.zip";
     /** 与 scripts/PvaSubmitInventory.bas 中 PVA_MACRO_VERSION 保持一致 */
-    public static final String MACRO_VERSION = "submit-v50";
+    public static final String MACRO_VERSION = "submit-v51";
+    /** 0-based：第 1 行按钮、第 2 行英文字段名、第 3 行中文表头、第 4 行起数据 */
+    private static final int DB_FIELD_ROW_IDX = 1;
+    private static final int HEADER_ROW_IDX = 2;
+    private static final int DATA_START_ROW_IDX = 3;
     private static final String DATA_SHEET = "PVA_Inventory";
+    private static final String PROJECT_LIST_SHEET = "项目清单";
     private static final String CONFIG_SHEET = "_PVA";
     private static final int ORIG_FIELD_COUNT = 10;
     private static final Set<String> IDENTITY_EXPORT_HEADERS = new LinkedHashSet<String>(
@@ -94,16 +110,21 @@ public class PvaInventoryXlsmExporter {
         }
         byte[] templateBytes = loadTemplateBytes();
         byte[] merged = mergeIntoTemplate(templateBytes, built.bytes);
-        return repairForExcel(merged, built.fieldToCol);
+        byte[] out = sanitizeXlsmPackage(patchListValidationsInZip(
+                repairForExcel(merged, built.fieldToCol), built.fieldToCol, built.lastDataExcelRow));
+        assertValidXlsmPackage(out);
+        return out;
     }
 
     private static final class BuiltWorkbook {
         final byte[] bytes;
         final Map<String, Integer> fieldToCol;
+        final int lastDataExcelRow;
 
-        BuiltWorkbook(byte[] bytes, Map<String, Integer> fieldToCol) {
+        BuiltWorkbook(byte[] bytes, Map<String, Integer> fieldToCol, int lastDataExcelRow) {
             this.bytes = bytes;
             this.fieldToCol = fieldToCol;
+            this.lastDataExcelRow = lastDataExcelRow;
         }
     }
 
@@ -201,69 +222,189 @@ public class PvaInventoryXlsmExporter {
     private static final Object STYLE_REPAIR_LOCK = new Object();
     private static final long STYLE_REPAIR_TIMEOUT_SEC = 25L;
 
-    /** openpyxl 刷黄列样式；超时或失败则直接返回 POI 结果，避免导出线程永久卡住。 */
+    /**
+     * 仅 zip 级修补提交按钮锚点。禁止 openpyxl/POI 整包 save（会破坏多 sheet + VBA，Excel 打开后表头/前几列被修复删除）。
+     * 黄列样式与下拉在 {@link #buildDataWorkbook} 里由 POI 写入，merge 后保留。
+     */
     private static byte[] repairForExcel(byte[] xlsm, Map<String, Integer> fieldToCol) throws IOException {
-        Path in = Files.createTempFile("pva-inv-in-", ".xlsm");
-        Path styled = Files.createTempFile("pva-inv-styled-", ".xlsm");
-        Path styleScript = resolveStyleScript();
-        try {
-            Files.write(in, xlsm);
-            if (styleScript == null) {
-                return patchSubmitButtonAnchors(xlsm, fieldToCol);
+        return patchSubmitButtonAnchors(xlsm, fieldToCol);
+    }
+
+    /** 导出前自检：避免服务器与本地行为不一致时把损坏 xlsm 交给用户。 */
+    static void assertValidXlsmPackage(byte[] xlsm) throws IOException {
+        if (!isZip(xlsm)) {
+            throw new IOException("xlsm export is not a zip package");
+        }
+        Map<String, byte[]> zip = readZip(xlsm);
+        if (!zip.containsKey("xl/vbaProject.bin")) {
+            throw new IOException("xlsm export missing xl/vbaProject.bin");
+        }
+        if (!zip.containsKey("xl/drawings/vmlDrawing1.vml")) {
+            throw new IOException("xlsm export missing submit button drawing");
+        }
+        byte[] contentTypes = zip.get("[Content_Types].xml");
+        if (contentTypes == null) {
+            throw new IOException("xlsm export missing [Content_Types].xml");
+        }
+        String ct = new String(contentTypes, StandardCharsets.UTF_8);
+        int binDefaults = countOccurrences(ct, "Extension=\"bin\"");
+        if (binDefaults != 1) {
+            throw new IOException("xlsm [Content_Types].xml has " + binDefaults
+                    + " Default Extension=bin entries (expected 1)");
+        }
+        if (!ct.contains("PartName=\"/xl/vbaProject.bin\"")) {
+            throw new IOException("xlsm [Content_Types].xml missing /xl/vbaProject.bin override");
+        }
+        Set<String> overrideParts = new HashSet<String>();
+        Matcher overrideMatcher = PART_NAME_ATTR.matcher(ct);
+        while (overrideMatcher.find()) {
+            String part = overrideMatcher.group(1);
+            if (!overrideParts.add(part)) {
+                throw new IOException("xlsm [Content_Types].xml duplicate Override PartName: " + part);
             }
-            String projectCol = String.valueOf(editableCol0(fieldToCol, "ProjectName", 30) + 1);
-            String consumeCol = String.valueOf(editableCol0(fieldToCol, "ConsumeRemark", 36) + 1);
-            ProcessBuilder style = new ProcessBuilder(
-                    "python", styleScript.toString(), in.toString(), styled.toString(),
-                    projectCol, consumeCol);
-            style.redirectErrorStream(true);
-            synchronized (STYLE_REPAIR_LOCK) {
-                Process process = style.start();
-                boolean done = process.waitFor(STYLE_REPAIR_TIMEOUT_SEC, TimeUnit.SECONDS);
-                if (!done) {
-                    process.destroyForcibly();
-                    return patchSubmitButtonAnchors(xlsm, fieldToCol);
-                }
-                if (process.exitValue() == 0 && Files.exists(styled) && Files.size(styled) > 0) {
-                    return Files.readAllBytes(styled);
+        }
+        for (String name : zip.keySet()) {
+            if (name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")) {
+                String part = "/" + name;
+                if (!overrideParts.contains(part)) {
+                    throw new IOException("xlsm [Content_Types].xml missing worksheet override: " + part);
                 }
             }
-            return patchSubmitButtonAnchors(xlsm, fieldToCol);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            return patchSubmitButtonAnchors(xlsm, fieldToCol);
-        } catch (Exception ex) {
-            return patchSubmitButtonAnchors(xlsm, fieldToCol);
-        } finally {
-            Files.deleteIfExists(in);
-            Files.deleteIfExists(styled);
+        }
+        if (zip.containsKey("xl/sharedStrings.xml")
+                && !overrideParts.contains("/xl/sharedStrings.xml")) {
+            throw new IOException("xlsm [Content_Types].xml missing /xl/sharedStrings.xml override");
         }
     }
 
-    private static Path resolveStyleScript() {
-        Path[] candidates = {
-                Path.of("scripts", "apply-inventory-export-styles.py"),
-                Path.of("pva-service", "scripts", "apply-inventory-export-styles.py")
-        };
-        for (Path candidate : candidates) {
-            if (Files.isRegularFile(candidate)) {
-                return candidate.toAbsolutePath();
+    /**
+     * openpyxl wb.save(keep_vba=True) 常会重复写入 Default Extension=bin 等条目，Excel 打开即弹修复框。
+     * 导出链路末尾统一消毒，避免「有时正常、过一会又坏」。
+     */
+    static byte[] sanitizeXlsmPackage(byte[] xlsm) throws IOException {
+        Map<String, byte[]> zip = readZip(xlsm);
+        byte[] contentTypes = zip.get("[Content_Types].xml");
+        if (contentTypes != null) {
+            String sanitized = sanitizeContentTypesXml(new String(contentTypes, StandardCharsets.UTF_8));
+            sanitized = ensureMissingOverridesFromZip(zip, sanitized);
+            zip.put("[Content_Types].xml", sanitized.getBytes(StandardCharsets.UTF_8));
+        }
+        return writeZip(zip);
+    }
+
+    private static final Pattern CONTENT_TYPE_DEFAULT =
+            Pattern.compile("<Default Extension=\"([^\"]+)\"[^>]*/>");
+    /** POI 常把 ContentType 写在 PartName 前面，不能假定属性顺序。 */
+    private static final Pattern CONTENT_TYPE_OVERRIDE =
+            Pattern.compile("<Override\\s+[^>]*/>");
+    private static final Pattern PART_NAME_ATTR =
+            Pattern.compile("PartName=\"([^\"]+)\"");
+    private static final Pattern CONTENT_TYPE_VALUE =
+            Pattern.compile("ContentType=\"([^\"]+)\"");
+    private static final String WORKSHEET_CONTENT_TYPE =
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
+    private static final String SHARED_STRINGS_CONTENT_TYPE =
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml";
+
+    static String sanitizeContentTypesXml(String xml) {
+        xml = dedupeAllContentTypeDefaults(xml);
+        xml = dedupeAllContentTypeOverrides(xml);
+        if (xml.contains("Extension=\"bin\"") && !xml.contains("PartName=\"/xl/vbaProject.bin\"")) {
+            xml = xml.replace("</Types>", VBA_BIN_OVERRIDE + "</Types>");
+        }
+        return dedupeContentTypeDefaults(xml, "bin");
+    }
+
+    private static String dedupeAllContentTypeDefaults(String xml) {
+        Matcher matcher = CONTENT_TYPE_DEFAULT.matcher(xml);
+        StringBuilder out = new StringBuilder();
+        Set<String> seen = new LinkedHashSet<String>();
+        int lastEnd = 0;
+        while (matcher.find()) {
+            out.append(xml, lastEnd, matcher.start());
+            String extension = matcher.group(1);
+            if (!seen.contains(extension)) {
+                seen.add(extension);
+                out.append(matcher.group(0));
+            }
+            lastEnd = matcher.end();
+        }
+        out.append(xml.substring(lastEnd));
+        return out.toString();
+    }
+
+    private static String dedupeAllContentTypeOverrides(String xml) {
+        Matcher matcher = CONTENT_TYPE_OVERRIDE.matcher(xml);
+        StringBuilder out = new StringBuilder();
+        Set<String> seen = new LinkedHashSet<String>();
+        int lastEnd = 0;
+        while (matcher.find()) {
+            out.append(xml, lastEnd, matcher.start());
+            String partName = partNameFromOverrideTag(matcher.group(0));
+            if (!partName.isEmpty() && !seen.contains(partName)) {
+                seen.add(partName);
+                out.append(matcher.group(0));
+            }
+            lastEnd = matcher.end();
+        }
+        out.append(xml.substring(lastEnd));
+        return out.toString();
+    }
+
+    private static String partNameFromOverrideTag(String tag) {
+        Matcher matcher = PART_NAME_ATTR.matcher(tag);
+        return matcher.find() ? matcher.group(1) : "";
+    }
+
+    /** zip 里有的 worksheet / sharedStrings 必须在 [Content_Types].xml 注册，否则 Excel 修复后清空数据。 */
+    private static String ensureMissingOverridesFromZip(Map<String, byte[]> zip, String xml) {
+        for (String name : zip.keySet()) {
+            if (name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")) {
+                xml = ensurePartOverride(xml, "/" + name, WORKSHEET_CONTENT_TYPE);
             }
         }
-        return null;
+        if (zip.containsKey("xl/sharedStrings.xml")) {
+            xml = ensurePartOverride(xml, "/xl/sharedStrings.xml", SHARED_STRINGS_CONTENT_TYPE);
+        }
+        return xml;
+    }
+
+    private static String ensurePartOverride(String xml, String partName, String contentType) {
+        if (xml.contains("PartName=\"" + partName + "\"")) {
+            return xml;
+        }
+        return xml.replace("</Types>",
+                "<Override PartName=\"" + partName + "\" ContentType=\"" + contentType + "\"/></Types>");
+    }
+
+    private static int countOccurrences(String text, String needle) {
+        int count = 0;
+        int idx = 0;
+        while ((idx = text.indexOf(needle, idx)) >= 0) {
+            count++;
+            idx += needle.length();
+        }
+        return count;
     }
 
     private byte[] loadTemplateBytes() throws IOException {
-        InputStream templateStream = PvaInventoryXlsmExporter.class.getResourceAsStream(TEMPLATE);
-        if (templateStream == null) {
-            throw new IllegalStateException("缺少 Excel 模板: " + TEMPLATE
-                    + "，请运行 scripts/build-inventory-xlsm-template.py");
+        String[] candidates = new String[]{
+                TEMPLATE,
+                "/templates/PVA_InventorySubmit.xlsm"
+        };
+        for (String path : candidates) {
+            try (InputStream templateStream = PvaInventoryXlsmExporter.class.getResourceAsStream(path)) {
+                if (templateStream == null) {
+                    continue;
+                }
+                byte[] templateBytes = readAll(templateStream);
+                if (isZip(templateBytes)) {
+                    return templateBytes;
+                }
+            }
         }
-        byte[] templateBytes = readAll(templateStream);
-        if (!isZip(templateBytes)) {
-            throw new IllegalStateException("Excel 模板无效，请运行 scripts/build-inventory-xlsm-template.py 重新生成");
-        }
-        return templateBytes;
+        throw new IllegalStateException("缺少有效 Excel 模板（PVA_InventorySubmit.zip/.xlsm），"
+                + "请运行 pva-service/scripts/build-inventory-xlsm-template.py 重新生成");
     }
 
     private BuiltWorkbook buildDataWorkbook(String viewer, String versionNo,
@@ -271,8 +412,12 @@ public class PvaInventoryXlsmExporter {
                                             boolean includeSubmit) throws Exception {
         XSSFWorkbook workbook = new XSSFWorkbook();
         try {
-            workbook.createSheet(DATA_SHEET);
+            Sheet dataSheet = workbook.createSheet(DATA_SHEET);
+            int reservedTopRows = 0;
             if (includeSubmit) {
+                Row banner = dataSheet.createRow(0);
+                banner.setHeightInPoints(34f);
+                reservedTopRows = HEADER_ROW_IDX;
                 Sheet cfg = workbook.createSheet(CONFIG_SHEET);
                 workbook.setSheetHidden(workbook.getSheetIndex(cfg), true);
             }
@@ -283,17 +428,22 @@ public class PvaInventoryXlsmExporter {
                     workbook, DATA_SHEET, viewer, versionNo,
                     highlightHeaders,
                     PvaInventoryEditService.inventoryEditExportExcludedHeaders(),
-                    preloadedRows);
+                    preloadedRows, reservedTopRows);
+            workbook.createSheet(PROJECT_LIST_SHEET);
+            // 参考清单必须全量；库存数据行仍按 viewer/MC 在 writeInventoryEditExportSheet 内过滤
+            reportService.writeProjectListReferenceSheet(workbook, PROJECT_LIST_SHEET, versionNo);
             Map<String, Integer> fieldToCol;
             if (includeSubmit) {
                 fieldToCol = addSubmitLinkBanner(workbook, viewer, versionNo);
+                // 下拉仅在 merge 后通过 patchListValidationsInZip 注入，禁止 POI 写入（会与 legacyDrawing 顺序冲突）
             } else {
                 fieldToCol = new LinkedHashMap<String, Integer>();
             }
             fillConfigSheet(workbook, viewer, versionNo);
+            int lastDataExcelRow = dataSheet == null ? DATA_START_ROW_IDX + 1 : dataSheet.getLastRowNum() + 1;
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             workbook.write(out);
-            return new BuiltWorkbook(out.toByteArray(), fieldToCol);
+            return new BuiltWorkbook(out.toByteArray(), fieldToCol, lastDataExcelRow);
         } finally {
             workbook.close();
         }
@@ -308,19 +458,20 @@ public class PvaInventoryXlsmExporter {
         names.addAll(tpl.keySet());
         names.addAll(dat.keySet());
 
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try (ZipOutputStream zos = new ZipOutputStream(out)) {
-            for (String name : names) {
-                byte[] bytes = resolveEntry(name, tpl, dat);
-                if (bytes == null) {
-                    continue;
-                }
-                zos.putNextEntry(new ZipEntry(name));
-                zos.write(bytes);
-                zos.closeEntry();
+        Map<String, byte[]> merged = new LinkedHashMap<String, byte[]>();
+        for (String name : names) {
+            byte[] bytes = resolveEntry(name, tpl, dat);
+            if (bytes != null) {
+                merged.put(name, bytes);
             }
         }
-        return out.toByteArray();
+        byte[] contentTypes = merged.get("[Content_Types].xml");
+        if (contentTypes != null) {
+            String xml = new String(contentTypes, StandardCharsets.UTF_8);
+            xml = ensureMissingOverridesFromZip(merged, xml);
+            merged.put("[Content_Types].xml", xml.getBytes(StandardCharsets.UTF_8));
+        }
+        return writeZip(merged);
     }
 
     private static byte[] resolveEntry(String name, Map<String, byte[]> tpl, Map<String, byte[]> dat) {
@@ -447,27 +598,75 @@ public class PvaInventoryXlsmExporter {
         return data.replace("</worksheet>", LEGACY_DRAWING + "</worksheet>").getBytes(StandardCharsets.UTF_8);
     }
 
+    private static final String VBA_BIN_DEFAULT =
+            "<Default Extension=\"bin\" ContentType=\"application/vnd.ms-office.vbaProject\"/>";
+    private static final String VBA_BIN_OVERRIDE =
+            "<Override PartName=\"/xl/vbaProject.bin\" ContentType=\"application/vnd.ms-office.vbaProject\"/>";
+
     private static byte[] mergeContentTypes(byte[] template, byte[] data) {
         if (template == null) {
             return data;
         }
         String merged = new String(template, StandardCharsets.UTF_8);
         if (data != null) {
-            String d = new String(data, StandardCharsets.UTF_8);
-            if (d.contains("sharedStrings.xml") && !merged.contains("sharedStrings.xml")) {
-                merged = merged.replace("</Types>",
-                        "<Override PartName=\"/xl/sharedStrings.xml\" "
-                                + "ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml\"/>"
-                                + "</Types>");
+            merged = mergeContentTypeOverrides(merged, new String(data, StandardCharsets.UTF_8));
+        }
+        // Template uses Default Extension="bin" for vba; never add a second Default bin (Excel repair dialog).
+        if (!merged.contains("PartName=\"/xl/vbaProject.bin\"")) {
+            if (!merged.contains("Extension=\"bin\"")) {
+                merged = merged.replace("</Types>", VBA_BIN_DEFAULT + "</Types>");
+            }
+            merged = merged.replace("</Types>", VBA_BIN_OVERRIDE + "</Types>");
+        }
+        merged = dedupeContentTypeDefaults(merged, "bin");
+        return merged.getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** Excel rejects xlsm when [Content_Types].xml lists the same Default Extension twice. */
+    private static String mergeContentTypeOverrides(String templateXml, String dataXml) {
+        String merged = templateXml;
+        Matcher matcher = CONTENT_TYPE_OVERRIDE.matcher(dataXml);
+        while (matcher.find()) {
+            String tag = matcher.group(0);
+            String part = partNameFromOverrideTag(tag);
+            if (part.isEmpty() || part.contains("vbaProject.bin")) {
+                continue;
+            }
+            if (!merged.contains("PartName=\"" + part + "\"")) {
+                merged = merged.replace("</Types>", normalizeOverrideTag(part, tag) + "</Types>");
             }
         }
-        if (!merged.contains("vbaProject.bin")) {
-            merged = merged.replace("</Types>",
-                    "<Default Extension=\"bin\" ContentType=\"application/vnd.ms-office.vbaProject\"/>"
-                            + "<Override PartName=\"/xl/vbaProject.bin\" ContentType=\"application/vnd.ms-office.vbaProject\"/>"
-                            + "</Types>");
+        return merged;
+    }
+
+    private static String normalizeOverrideTag(String partName, String tag) {
+        Matcher contentMatcher = CONTENT_TYPE_VALUE.matcher(tag);
+        if (!contentMatcher.find()) {
+            return tag;
         }
-        return merged.getBytes(StandardCharsets.UTF_8);
+        return "<Override PartName=\"" + partName + "\" ContentType=\"" + contentMatcher.group(1) + "\"/>";
+    }
+
+    private static String dedupeContentTypeDefaults(String xml, String extension) {
+        String needle = "<Default Extension=\"" + extension + "\"";
+        int first = xml.indexOf(needle);
+        if (first < 0) {
+            return xml;
+        }
+        int search = first + needle.length();
+        while (true) {
+            int next = xml.indexOf(needle, search);
+            if (next < 0) {
+                break;
+            }
+            int end = xml.indexOf("/>", next);
+            if (end < 0) {
+                break;
+            }
+            xml = xml.substring(0, next) + xml.substring(end + 2);
+            search = next;
+        }
+        return xml;
     }
 
     private static Map<String, byte[]> readZip(byte[] bytes) throws IOException {
@@ -499,6 +698,173 @@ public class PvaInventoryXlsmExporter {
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         copyStream(in, buf);
         return buf.toByteArray();
+    }
+
+    private static void applyListValidations(Sheet sheet, Map<String, Integer> fieldToCol, int lastRow0) {
+        if (sheet == null || fieldToCol == null || lastRow0 < DATA_START_ROW_IDX) {
+            return;
+        }
+        DataValidationHelper helper = sheet.getDataValidationHelper();
+        addListValidation(sheet, helper, fieldToCol.get("SharedType"), DATA_START_ROW_IDX, lastRow0,
+                new String[] { "公用", "专用" });
+        addListValidation(sheet, helper, fieldToCol.get("ConsumeRule"), DATA_START_ROW_IDX, lastRow0,
+                new String[] { "正常消耗", "缓慢消耗", "无法消耗" });
+    }
+
+    private static void addListValidation(Sheet sheet, DataValidationHelper helper, Integer col1,
+                                          int firstRow0, int lastRow0, String[] options) {
+        if (col1 == null || col1.intValue() <= 0) {
+            return;
+        }
+        int col0 = col1.intValue() - 1;
+        DataValidationConstraint constraint = helper.createExplicitListConstraint(options);
+        CellRangeAddressList regions = new CellRangeAddressList(firstRow0, lastRow0, col0, col0);
+        DataValidation validation = helper.createValidation(constraint, regions);
+        validation.setShowErrorBox(true);
+        validation.setSuppressDropDownArrow(false);
+        sheet.addValidationData(validation);
+    }
+
+    /** 仅在 sheet1.xml 注入下拉，禁止 POI/openpyxl 整包 save（会破坏非黄列单元格）。 */
+    static byte[] patchListValidationsInZip(byte[] xlsm, Map<String, Integer> fieldToCol, int lastDataExcelRow) {
+        if (xlsm == null || xlsm.length == 0 || fieldToCol == null || fieldToCol.isEmpty()) {
+            return xlsm;
+        }
+        int firstExcelRow = DATA_START_ROW_IDX + 1;
+        if (lastDataExcelRow < firstExcelRow) {
+            return xlsm;
+        }
+        try {
+            Map<String, byte[]> zip = readZip(xlsm);
+            byte[] sheetBytes = zip.get("xl/worksheets/sheet1.xml");
+            if (sheetBytes == null) {
+                return xlsm;
+            }
+            String xml = new String(sheetBytes, StandardCharsets.UTF_8);
+            xml = xml.replaceAll("<dataValidations[^>]*>[\\s\\S]*?</dataValidations>", "");
+            StringBuilder inner = new StringBuilder();
+            int count = 0;
+            Integer sharedCol = fieldToCol.get("SharedType");
+            if (sharedCol != null) {
+                appendListValidationXml(inner, sharedCol.intValue(), firstExcelRow, lastDataExcelRow,
+                        new String[]{"公用", "专用"});
+                count++;
+            }
+            Integer consumeCol = fieldToCol.get("ConsumeRule");
+            if (consumeCol != null) {
+                appendListValidationXml(inner, consumeCol.intValue(), firstExcelRow, lastDataExcelRow,
+                        new String[]{"正常消耗", "缓慢消耗", "无法消耗"});
+                count++;
+            }
+            if (count == 0) {
+                return xlsm;
+            }
+            String block = "<dataValidations count=\"" + count + "\">" + inner + "</dataValidations>";
+            // OOXML 顺序：autoFilter → dataValidations → pageMargins → legacyDrawing
+            xml = insertDataValidations(xml, block);
+            zip.put("xl/worksheets/sheet1.xml", xml.getBytes(StandardCharsets.UTF_8));
+            return writeZip(zip);
+        } catch (Exception ex) {
+            return xlsm;
+        }
+    }
+
+    private static String insertDataValidations(String xml, String block) {
+        int autoFilterStart = xml.indexOf("<autoFilter");
+        if (autoFilterStart >= 0) {
+            int autoFilterEnd = xml.indexOf("/>", autoFilterStart);
+            if (autoFilterEnd >= 0) {
+                int insertAt = autoFilterEnd + 2;
+                return xml.substring(0, insertAt) + block + xml.substring(insertAt);
+            }
+        }
+        int pageMargins = xml.indexOf("<pageMargins");
+        if (pageMargins >= 0) {
+            return xml.substring(0, pageMargins) + block + xml.substring(pageMargins);
+        }
+        int legacyDrawing = xml.indexOf("<legacyDrawing");
+        if (legacyDrawing >= 0) {
+            return xml.substring(0, legacyDrawing) + block + xml.substring(legacyDrawing);
+        }
+        int sheetDataEnd = xml.indexOf("</sheetData>");
+        if (sheetDataEnd >= 0) {
+            int insertAt = sheetDataEnd + "</sheetData>".length();
+            return xml.substring(0, insertAt) + block + xml.substring(insertAt);
+        }
+        return xml.replace("</worksheet>", block + "</worksheet>");
+    }
+
+    private static void appendListValidationXml(StringBuilder out, int col1, int firstExcelRow, int lastExcelRow,
+                                                String[] options) {
+        String col = CellReference.convertNumToColString(col1 - 1);
+        StringBuilder formula = new StringBuilder("\"");
+        for (int i = 0; i < options.length; i++) {
+            if (i > 0) {
+                formula.append(',');
+            }
+            formula.append(options[i]);
+        }
+        formula.append('"');
+        out.append("<dataValidation type=\"list\" allowBlank=\"1\" showErrorMessage=\"1\" showDropDown=\"0\" sqref=\"")
+                .append(col).append(firstExcelRow).append(':').append(col).append(lastExcelRow).append("\">")
+                .append("<formula1>").append(formula).append("</formula1>")
+                .append("</dataValidation>");
+    }
+
+    /** @deprecated 整包 POI save 会破坏 xlsm，请用 {@link #patchListValidationsInZip} */
+    @Deprecated
+    static byte[] patchListValidations(byte[] xlsm, Map<String, Integer> fieldToCol) throws Exception {
+        if (xlsm == null || xlsm.length == 0) {
+            return xlsm;
+        }
+        try (OPCPackage pkg = OPCPackage.open(new ByteArrayInputStream(xlsm));
+             XSSFWorkbook workbook = new XSSFWorkbook(pkg)) {
+            Sheet sheet = workbook.getSheet(DATA_SHEET);
+            if (sheet == null) {
+                return xlsm;
+            }
+            Map<String, Integer> cols = resolveFieldToCol(sheet, fieldToCol);
+            clearListValidations(sheet);
+            applyListValidations(sheet, cols, sheet.getLastRowNum());
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            workbook.write(out);
+            return out.toByteArray();
+        } catch (Exception ex) {
+            return xlsm;
+        }
+    }
+
+    private static Map<String, Integer> resolveFieldToCol(Sheet sheet, Map<String, Integer> fieldToCol) {
+        Map<String, Integer> out = fieldToCol == null
+                ? new LinkedHashMap<String, Integer>()
+                : new LinkedHashMap<String, Integer>(fieldToCol);
+        Row dbRow = sheet.getRow(DB_FIELD_ROW_IDX);
+        if (dbRow == null) {
+            return out;
+        }
+        for (Cell cell : dbRow) {
+            if (cell == null) {
+                continue;
+            }
+            String field = readCellText(cell);
+            if (!field.isEmpty()) {
+                out.put(field, Integer.valueOf(cell.getColumnIndex() + 1));
+            }
+        }
+        return out;
+    }
+
+    private static void clearListValidations(Sheet sheet) {
+        if (!(sheet instanceof XSSFSheet)) {
+            return;
+        }
+        XSSFSheet xssf = (XSSFSheet) sheet;
+        if (xssf.getCTWorksheet().isSetDataValidations()) {
+            CTDataValidations validations = xssf.getCTWorksheet().getDataValidations();
+            while (validations.sizeOfDataValidationArray() > 0) {
+                validations.removeDataValidation(0);
+            }
+        }
     }
 
     private void fillConfigSheet(Workbook workbook, String viewer, String versionNo) {
@@ -583,16 +949,15 @@ public class PvaInventoryXlsmExporter {
         if (sheet == null) {
             return new LinkedHashMap<String, Integer>();
         }
-        int lastRow = sheet.getLastRowNum();
-        if (lastRow >= 0) {
-            sheet.shiftRows(0, lastRow, 1, true, false);
+        // 第 1 行留给提交按钮（模板 VML 锚点），数据已在 buildDataWorkbook 预留顶部行
+        Row banner = sheet.getRow(0);
+        if (banner == null) {
+            banner = sheet.createRow(0);
+            banner.setHeightInPoints(34f);
         }
-        // 第 1 行留给提交按钮（模板 VML 锚点），不设文字、不改数据区格式
-        Row banner = sheet.createRow(0);
-        banner.setHeightInPoints(34f);
 
         Map<String, Integer> fieldToCol = writeHiddenDbNameRow(workbook, sheet);
-        Row headerRow = sheet.getRow(1);
+        Row headerRow = sheet.getRow(HEADER_ROW_IDX);
         if (headerRow == null) {
             defineConfigNames(workbook);
             return fieldToCol;
@@ -648,10 +1013,10 @@ public class PvaInventoryXlsmExporter {
         return style;
     }
 
-    /** 写表时 AutoFilter 在插入第 1 行前已设好，需改到第 2 行表头。 */
+    /** 自动筛选仅覆盖中文表头 + 数据区；英文字段名行在表头上方，避免筛选出现 (空白)。 */
     private void fixInventoryAutoFilter(Sheet sheet) {
-        final int headerRowIdx = 1;
-        final int dataStartRowIdx = 3;
+        final int headerRowIdx = HEADER_ROW_IDX;
+        final int dataStartRowIdx = DATA_START_ROW_IDX;
         if (sheet instanceof XSSFSheet) {
             XSSFSheet xssf = (XSSFSheet) sheet;
             if (xssf.getCTWorksheet().isSetAutoFilter()) {
@@ -679,26 +1044,19 @@ public class PvaInventoryXlsmExporter {
         sheet.createFreezePane(0, dataStartRowIdx);
     }
 
-    /** 在第 3 行写入英文字段名；列号映射 AE 起 + _PVA；快照列用白字保留不折叠。 */
+    /** 在中文表头上一行写入英文字段名；列号映射 AE 起 + _PVA；快照列用白字保留不折叠。 */
     private Map<String, Integer> writeHiddenDbNameRow(Workbook workbook, Sheet sheet) {
         Map<String, Integer> fieldToCol = new LinkedHashMap<String, Integer>();
-        Row headerRow = sheet.getRow(1);
+        Row headerRow = sheet.getRow(HEADER_ROW_IDX);
         if (headerRow == null) {
-            sheet.createFreezePane(0, 2);
+            sheet.createFreezePane(0, HEADER_ROW_IDX);
             return fieldToCol;
         }
-        int lastRow = sheet.getLastRowNum();
-        if (lastRow >= 2) {
-            sheet.shiftRows(2, lastRow, 1, true, false);
-        }
-        Row dbRow = sheet.createRow(2);
-        dbRow.setHeightInPoints(0.75f);
-        CellStyle invisible = whiteInvisibleStyle(workbook);
-
         Map<String, String> labelToField = new LinkedHashMap<String, String>();
         for (String[] pair : SUBMIT_LABEL_TO_FIELD) {
             labelToField.put(pair[0], pair[1]);
         }
+        List<int[]> headerCols = new ArrayList<int[]>();
         for (Cell headerCell : headerRow) {
             if (headerCell == null) {
                 continue;
@@ -706,14 +1064,29 @@ public class PvaInventoryXlsmExporter {
             String label = readCellText(headerCell);
             String dbField = labelToField.get(label);
             if (dbField != null && !dbField.isEmpty()) {
-                int col1 = headerCell.getColumnIndex() + 1;
-                setCell(sheet, 2, headerCell.getColumnIndex(), dbField);
-                Cell dbCell = sheet.getRow(2).getCell(headerCell.getColumnIndex());
-                if (dbCell != null) {
-                    dbCell.setCellStyle(invisible);
-                }
-                fieldToCol.put(dbField, Integer.valueOf(col1));
+                headerCols.add(new int[]{headerCell.getColumnIndex(), headerCell.getColumnIndex() + 1});
             }
+        }
+        Row dbRow = sheet.getRow(DB_FIELD_ROW_IDX);
+        if (dbRow == null) {
+            dbRow = sheet.createRow(DB_FIELD_ROW_IDX);
+        }
+        dbRow.setZeroHeight(true);
+        CellStyle invisible = whiteInvisibleStyle(workbook);
+        for (int[] headerCol : headerCols) {
+            int col0 = headerCol[0];
+            int col1 = headerCol[1];
+            String label = readCellText(sheet.getRow(HEADER_ROW_IDX).getCell(col0));
+            String dbField = labelToField.get(label);
+            if (dbField == null || dbField.isEmpty()) {
+                continue;
+            }
+            setCell(sheet, DB_FIELD_ROW_IDX, col0, dbField);
+            Cell dbCell = sheet.getRow(DB_FIELD_ROW_IDX).getCell(col0);
+            if (dbCell != null) {
+                dbCell.setCellStyle(invisible);
+            }
+            fieldToCol.put(dbField, Integer.valueOf(col1));
         }
         for (int i = 0; i < SUBMIT_LABEL_TO_FIELD.length; i++) {
             Integer col = fieldToCol.get(SUBMIT_LABEL_TO_FIELD[i][1]);
@@ -743,7 +1116,7 @@ public class PvaInventoryXlsmExporter {
         if (max > 0) {
             return max;
         }
-        Row refreshed = sheet.getRow(1);
+        Row refreshed = sheet.getRow(HEADER_ROW_IDX);
         max = maxHeaderColumn(refreshed);
         if (max > 0) {
             return max;
@@ -760,7 +1133,7 @@ public class PvaInventoryXlsmExporter {
                                      int origStart0) {
         CellStyle invisible = whiteInvisibleStyle(workbook);
         int lastRow = dataSheet.getLastRowNum();
-        for (int r = 3; r <= lastRow; r++) {
+        for (int r = DATA_START_ROW_IDX; r <= lastRow; r++) {
             Row dataRow = dataSheet.getRow(r);
             for (int i = 0; i < SUBMIT_LABEL_TO_FIELD.length; i++) {
                 String dbField = SUBMIT_LABEL_TO_FIELD[i][1];
@@ -786,19 +1159,26 @@ public class PvaInventoryXlsmExporter {
         }
         CellStyle invisible = whiteInvisibleStyle(workbook);
         Set<String> editableLabels = PvaInventoryEditService.editableExportHeaders();
+        List<int[]> frozenCols = new ArrayList<int[]>();
+        for (Cell headerCell : headerRow) {
+            if (headerCell == null) {
+                continue;
+            }
+            String label = readCellText(headerCell);
+            if (label.isEmpty() || editableLabels.contains(label) || IDENTITY_EXPORT_HEADERS.contains(label)
+                    || AUDIT_EXPORT_HEADERS.contains(label)) {
+                continue;
+            }
+            frozenCols.add(new int[]{headerCell.getColumnIndex()});
+        }
+        if (frozenCols.isEmpty()) {
+            return;
+        }
         int lastRow = dataSheet.getLastRowNum();
-        for (int r = 3; r <= lastRow; r++) {
+        for (int r = DATA_START_ROW_IDX; r <= lastRow; r++) {
             Row dataRow = dataSheet.getRow(r);
-            for (Cell headerCell : headerRow) {
-                if (headerCell == null) {
-                    continue;
-                }
-                String label = readCellText(headerCell);
-                if (label.isEmpty() || editableLabels.contains(label) || IDENTITY_EXPORT_HEADERS.contains(label)
-                        || AUDIT_EXPORT_HEADERS.contains(label)) {
-                    continue;
-                }
-                int col0 = headerCell.getColumnIndex();
+            for (int[] frozen : frozenCols) {
+                int col0 = frozen[0];
                 String val = readRowCell(dataRow, col0 + 1);
                 int snapCol = origFullStart0 + col0;
                 setCell(dataSheet, r, snapCol, val);
@@ -815,7 +1195,7 @@ public class PvaInventoryXlsmExporter {
             return 0;
         }
         Integer materialCol = null;
-        Row headerRow = dataSheet.getRow(1);
+        Row headerRow = dataSheet.getRow(HEADER_ROW_IDX);
         if (headerRow != null) {
             for (Cell headerCell : headerRow) {
                 if (headerCell == null) {

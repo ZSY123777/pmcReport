@@ -1,35 +1,27 @@
-IF OBJECT_ID(N'dbo.PVA_MaterialCategory', N'U') IS NULL
-BEGIN
-    CREATE TABLE dbo.PVA_MaterialCategory
-    (
-        MaterialField NVARCHAR(20) NULL,
-        MaterialNo NVARCHAR(100) NULL,
-        Description NVARCHAR(500) NULL,
-        MaterialCategory NVARCHAR(50) NULL,
-        MaterialCategoryDesc NVARCHAR(100) NULL,
-        MaterialGroupCode NVARCHAR(100) NULL,
-        MaterialGroupDesc NVARCHAR(255) NULL,
-        UploadTime DATETIME NOT NULL
-            CONSTRAINT DF_PVA_MaterialCategory_UploadTime DEFAULT (GETDATE())
-    );
-END
+-- 品类表：列顺序与 Excel / SSMS 粘贴一致（共 6 列业务字段）
+-- 物料字段 | 物料分类 | 物料分类描述 | 物料组编号 | 物料组描述 | 品类
+
+IF OBJECT_ID(N'dbo.PVA_MaterialCategory', N'U') IS NOT NULL
+    DROP TABLE dbo.PVA_MaterialCategory;
 GO
 
-IF COL_LENGTH(N'dbo.PVA_MaterialCategory', N'MaterialField') IS NULL
-    ALTER TABLE dbo.PVA_MaterialCategory ADD MaterialField NVARCHAR(20) NULL;
-IF COL_LENGTH(N'dbo.PVA_MaterialCategory', N'Description') IS NULL
-    ALTER TABLE dbo.PVA_MaterialCategory ADD Description NVARCHAR(500) NULL;
-IF COL_LENGTH(N'dbo.PVA_MaterialCategory', N'MaterialCategoryDesc') IS NULL
-    ALTER TABLE dbo.PVA_MaterialCategory ADD MaterialCategoryDesc NVARCHAR(100) NULL;
-IF COL_LENGTH(N'dbo.PVA_MaterialCategory', N'MaterialGroupCode') IS NULL
-    ALTER TABLE dbo.PVA_MaterialCategory ADD MaterialGroupCode NVARCHAR(100) NULL;
-IF COL_LENGTH(N'dbo.PVA_MaterialCategory', N'MaterialGroupDesc') IS NULL
-    ALTER TABLE dbo.PVA_MaterialCategory ADD MaterialGroupDesc NVARCHAR(255) NULL;
+CREATE TABLE dbo.PVA_MaterialCategory
+(
+    MaterialField        NVARCHAR(20)  NULL,   -- 物料字段（如 100）
+    MaterialCategory     NVARCHAR(50)  NULL,   -- 物料分类（如 3000）
+    MaterialCategoryDesc NVARCHAR(100) NULL,   -- 物料分类描述（如 原材料）
+    MaterialGroupCode    NVARCHAR(100) NULL,   -- 物料组编号
+    MaterialGroupDesc    NVARCHAR(255) NULL,   -- 物料组描述
+    CategoryName         NVARCHAR(50)  NULL,   -- 品类（如 电子）
+    UploadTime           DATETIME      NOT NULL
+        CONSTRAINT DF_PVA_MaterialCategory_UploadTime DEFAULT (GETDATE())
+);
 GO
 
-IF NOT EXISTS (SELECT 1 FROM sys.indexes
-               WHERE name = N'IX_PVA_MaterialCategory_Material'
-                 AND object_id = OBJECT_ID(N'dbo.PVA_MaterialCategory'))
-    CREATE NONCLUSTERED INDEX IX_PVA_MaterialCategory_Material
-        ON dbo.PVA_MaterialCategory(MaterialNo);
+CREATE NONCLUSTERED INDEX IX_PVA_MaterialCategory_Field
+    ON dbo.PVA_MaterialCategory(MaterialField);
+GO
+
+CREATE NONCLUSTERED INDEX IX_PVA_MaterialCategory_FieldCat
+    ON dbo.PVA_MaterialCategory(MaterialField, MaterialCategory);
 GO

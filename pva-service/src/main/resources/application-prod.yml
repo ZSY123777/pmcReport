@@ -13,6 +13,22 @@ app:
 # Excel 导出 xlsm 时写入 _PVA.ApiBase；用户本地提交会 POST 到此地址（须与浏览器访问的服务器一致）
 pva:
   public-api-base: http://10.162.122.141/pva-api
+  auto-fetch:
+    enabled: true
+    cron: "0 30 8 * * MON-FRI"
+    default-trigger-user: admin
+    sources:
+      bom-catalog:
+        enabled: true
+        table-key: bomCatalog
+        label: BOM清册
+        watch-dir: "\\\\sznas01\\MFGOA\\PMC\\PMC（物控组&RD物料组)"
+        file-pattern: "RD需求汇总*.xlsx"
+        exclude-file-patterns:
+          - "*- DP*.xlsx"
+          - "*-DP*.xlsx"
+          - "* DP*.xlsx"
+        env-dir-key: PVA_AUTO_FETCH_BOM_WATCH_DIR
 
 feishu:
   app-id: cli_aaf05cc839b95d11

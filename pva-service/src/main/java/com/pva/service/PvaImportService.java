@@ -31,7 +31,13 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Connection;
@@ -141,23 +147,60 @@ public class PvaImportService {
     }
 
     private void ensureMaterialCategoryTable() {
+        if (!tableExists("PVA_MaterialCategory")) {
+            createMaterialCategoryTable();
+            return;
+        }
+        Integer legacy = jdbcTemplate.queryForObject(
+                "SELECT COUNT(1) FROM sys.columns "
+                        + "WHERE object_id = OBJECT_ID(N'dbo.PVA_MaterialCategory') "
+                        + "AND name IN (N'MaterialNo', N'Description')",
+                Integer.class);
+        if (legacy != null && legacy.intValue() > 0) {
+            rebuildMaterialCategoryTable();
+        }
+    }
+
+    private void createMaterialCategoryTable() {
         jdbcTemplate.execute(
-                "IF OBJECT_ID(N'dbo.PVA_MaterialCategory', N'U') IS NULL "
-                        + "CREATE TABLE dbo.PVA_MaterialCategory ("
-                        + "MaterialNo NVARCHAR(100) NULL, MaterialCategory NVARCHAR(50) NULL, "
+                "CREATE TABLE dbo.PVA_MaterialCategory ("
+                        + "MaterialField NVARCHAR(20) NULL, "
+                        + "MaterialCategory NVARCHAR(50) NULL, "
+                        + "MaterialCategoryDesc NVARCHAR(100) NULL, "
+                        + "MaterialGroupCode NVARCHAR(100) NULL, "
+                        + "MaterialGroupDesc NVARCHAR(255) NULL, "
+                        + "CategoryName NVARCHAR(50) NULL, "
                         + "UploadTime DATETIME NOT NULL "
                         + "CONSTRAINT DF_PVA_MaterialCategory_UploadTime DEFAULT (GETDATE()))");
         jdbcTemplate.execute(
-                "IF COL_LENGTH(N'dbo.PVA_MaterialCategory', N'MaterialField') IS NULL "
-                        + "ALTER TABLE dbo.PVA_MaterialCategory ADD MaterialField NVARCHAR(20) NULL; "
-                        + "IF COL_LENGTH(N'dbo.PVA_MaterialCategory', N'Description') IS NULL "
-                        + "ALTER TABLE dbo.PVA_MaterialCategory ADD Description NVARCHAR(500) NULL; "
-                        + "IF COL_LENGTH(N'dbo.PVA_MaterialCategory', N'MaterialCategoryDesc') IS NULL "
-                        + "ALTER TABLE dbo.PVA_MaterialCategory ADD MaterialCategoryDesc NVARCHAR(100) NULL; "
-                        + "IF COL_LENGTH(N'dbo.PVA_MaterialCategory', N'MaterialGroupCode') IS NULL "
-                        + "ALTER TABLE dbo.PVA_MaterialCategory ADD MaterialGroupCode NVARCHAR(100) NULL; "
-                        + "IF COL_LENGTH(N'dbo.PVA_MaterialCategory', N'MaterialGroupDesc') IS NULL "
-                        + "ALTER TABLE dbo.PVA_MaterialCategory ADD MaterialGroupDesc NVARCHAR(255) NULL");
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PVA_MaterialCategory_Field' "
+                        + "AND object_id = OBJECT_ID(N'dbo.PVA_MaterialCategory')) "
+                        + "CREATE NONCLUSTERED INDEX IX_PVA_MaterialCategory_Field "
+                        + "ON dbo.PVA_MaterialCategory(MaterialField)");
+        jdbcTemplate.execute(
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PVA_MaterialCategory_FieldCat' "
+                        + "AND object_id = OBJECT_ID(N'dbo.PVA_MaterialCategory')) "
+                        + "CREATE NONCLUSTERED INDEX IX_PVA_MaterialCategory_FieldCat "
+                        + "ON dbo.PVA_MaterialCategory(MaterialField, MaterialCategory)");
+    }
+
+    /** 旧表含 MaterialNo/Description 等历史列，列序与 Excel 不一致，整表重建。 */
+    private void rebuildMaterialCategoryTable() {
+        jdbcTemplate.execute("DROP TABLE dbo.PVA_MaterialCategory");
+        createMaterialCategoryTable();
+    }
+
+    private void ensurePlantWarehouseTable() {
+        jdbcTemplate.execute(
+                "IF OBJECT_ID(N'dbo.PVA_PlantWarehouse', N'U') IS NULL "
+                        + "CREATE TABLE dbo.PVA_PlantWarehouse ("
+                        + "Plant NVARCHAR(20) NOT NULL, "
+                        + "StorageLocation NVARCHAR(20) NOT NULL, "
+                        + "Description NVARCHAR(100) NULL, "
+                        + "Ownership NVARCHAR(50) NULL, "
+                        + "UploadTime DATETIME NOT NULL "
+                        + "CONSTRAINT DF_PVA_PlantWarehouse_UploadTime DEFAULT (GETDATE()), "
+                        + "CONSTRAINT PK_PVA_PlantWarehouse PRIMARY KEY (Plant, StorageLocation))");
     }
 
     private void ensureWipTable() {
@@ -207,10 +250,167 @@ public class PvaImportService {
             throw new IllegalArgumentException("请选择 Excel 文件");
         }
         String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
+        requireExcelFileName(name);
+        File tmp = null;
+        try {
+            tmp = createImportTempFile(name);
+            copyUploadToTemp(file, tmp);
+            return importExcelFromLocalFile(tableKey, tmp, name);
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("读取 Excel 失败：" + e.getMessage(), e);
+        } finally {
+            if (tmp != null && tmp.exists() && !tmp.delete()) {
+                tmp.deleteOnExit();
+            }
+        }
+    }
+
+    /** 从共享目录等本地路径导入（先读入内存再写临时文件，避免 NAS/UNC 上 POI 打不开 zip）。 */
+    public ImportResult importExcelFromPath(String tableKey, Path sourcePath) {
+        if (sourcePath == null || !Files.isRegularFile(sourcePath)) {
+            throw new IllegalArgumentException("文件不存在或不可读: " + sourcePath);
+        }
+        String name = sourcePath.getFileName().toString();
+        requireExcelFileName(name);
+        File tmp = null;
+        try {
+            byte[] data = loadExcelBytes(sourcePath);
+            tmp = createImportTempFile(name);
+            return importExcelFromLocalFile(tableKey, tmp, name, data);
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("读取 Excel 失败：" + e.getMessage(), e);
+        } finally {
+            if (tmp != null && tmp.exists() && !tmp.delete()) {
+                tmp.deleteOnExit();
+            }
+        }
+    }
+
+    private static void requireExcelFileName(String name) {
         if (!name.toLowerCase().matches(".*\\.(xlsx|xlsm|xls)$")) {
             throw new IllegalArgumentException("只支持 .xlsx / .xlsm / .xls");
         }
+    }
 
+    private static void copyUploadToTemp(MultipartFile file, File tmp) throws IOException {
+        try (InputStream in = file.getInputStream()) {
+            Files.copy(in, tmp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
+        long expected = file.getSize();
+        if (expected > 0 && tmp.length() != expected) {
+            throw new IOException("上传文件复制不完整: expected=" + expected + " actual=" + tmp.length());
+        }
+    }
+
+    /**
+     * 读取 Excel 原始字节。企业加密环境下 Java 直读往往是加密包装，需退回 python 助手读取。
+     */
+    private static byte[] loadExcelBytes(Path sourcePath) throws IOException {
+        byte[] data = readAllBytesReliable(sourcePath);
+        if (!hasZipMagic(data)) {
+            log.warn("Java 直读不是 zip，改用 python 读取: {}", sourcePath);
+            data = readBytesViaPython(sourcePath);
+        }
+        if (!hasZipMagic(data)) {
+            log.error("invalid excel zip magic path={} size={} head={}",
+                    sourcePath, data.length, hexHead(data, 8));
+            throw new IOException("Excel 不是有效的 xlsx/xlsm zip 包");
+        }
+        return data;
+    }
+
+    private static byte[] readAllBytesReliable(Path sourcePath) throws IOException {
+        try (InputStream in = new FileInputStream(sourcePath.toFile())) {
+            return in.readAllBytes();
+        } catch (IOException fromFile) {
+            log.warn("FileInputStream read failed for {}, fallback to NIO: {}", sourcePath, fromFile.getMessage());
+            return Files.readAllBytes(sourcePath);
+        }
+    }
+
+    private static byte[] readBytesViaPython(Path sourcePath) throws IOException {
+        Path script = Path.of(System.getProperty("user.dir")).resolve("scripts/read_binary.py");
+        if (!Files.isRegularFile(script)) {
+            throw new IOException("缺少 scripts/read_binary.py，无法读取加密 Excel");
+        }
+        IOException last = null;
+        for (String python : new String[]{"python", "py"}) {
+            try {
+                return runPythonRead(python, script, sourcePath);
+            } catch (IOException ex) {
+                last = ex;
+            }
+        }
+        throw last == null ? new IOException("未找到 python，无法读取加密 Excel") : last;
+    }
+
+    private static byte[] runPythonRead(String python, Path script, Path sourcePath) throws IOException {
+        ProcessBuilder pb = new ProcessBuilder(
+                python,
+                script.toAbsolutePath().toString(),
+                sourcePath.toAbsolutePath().toString());
+        pb.redirectErrorStream(false);
+        Process process = pb.start();
+        byte[] data;
+        String errText = "";
+        try (InputStream out = process.getInputStream();
+             InputStream err = process.getErrorStream()) {
+            data = out.readAllBytes();
+            errText = new String(err.readAllBytes(), StandardCharsets.UTF_8).trim();
+            int code = process.waitFor();
+            if (code != 0) {
+                throw new IOException("python 读取 Excel 失败: " + errText);
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IOException("python 读取被中断", ex);
+        }
+        if (data.length == 0) {
+            throw new IOException("python 读取 Excel 为空" + (errText.isEmpty() ? "" : ": " + errText));
+        }
+        return data;
+    }
+
+    private static boolean hasZipMagic(byte[] data) {
+        return data != null && data.length >= 4 && data[0] == 'P' && data[1] == 'K';
+    }
+
+    private static String hexHead(byte[] data, int max) {
+        if (data == null || data.length == 0) {
+            return "";
+        }
+        int limit = Math.min(max, data.length);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < limit; i++) {
+            if (i > 0) {
+                sb.append(' ');
+            }
+            sb.append(String.format("%02x", data[i]));
+        }
+        return sb.toString();
+    }
+
+    /** 避免 Windows 用户短路径 Temp（如 EVA~1.ZHA）导致 POI 无法读 xlsx zip。 */
+    private static File createImportTempFile(String originalName) throws IOException {
+        String lower = originalName == null ? "" : originalName.toLowerCase();
+        String suffix = lower.endsWith(".xls") && !lower.endsWith(".xlsm") ? ".xls" : ".xlsx";
+        Path dir = Path.of("target", "import-tmp");
+        if (!dir.isAbsolute()) {
+            dir = Path.of(System.getProperty("user.dir")).resolve(dir);
+        }
+        Files.createDirectories(dir);
+        return Files.createTempFile(dir, "pva-import-", suffix).toFile();
+    }
+
+    private ImportResult importExcelFromLocalFile(String tableKey, File tmp, String name) {
+        return importExcelFromLocalFile(tableKey, tmp, name, null);
+    }
+
+    private ImportResult importExcelFromLocalFile(String tableKey, File tmp, String name, byte[] rawBytes) {
         TableSpec spec = PvaTableRegistry.require(tableKey);
         if ("rdConsume".equals(spec.getKey())) {
             ensureRdConsumeTable();
@@ -230,6 +430,9 @@ public class PvaImportService {
         if ("materialCategory".equals(spec.getKey())) {
             ensureMaterialCategoryTable();
         }
+        if ("plantWarehouse".equals(spec.getKey())) {
+            ensurePlantWarehouseTable();
+        }
         if ("wip".equals(spec.getKey())) {
             ensureWipTable();
         }
@@ -239,20 +442,18 @@ public class PvaImportService {
         String version = isVersionPartitioned(spec) ? currentMonthVersion() : null;
         long start = System.currentTimeMillis();
 
-        File tmp = null;
         List<Object[]> rows;
         int sheetCount;
         try {
-            tmp = File.createTempFile("pva-import-",
-                    name.toLowerCase().endsWith(".xls") && !name.toLowerCase().endsWith(".xlsm") ? ".xls" : ".xlsx");
-            file.transferTo(tmp);
             if (name.toLowerCase().endsWith(".xlsx") || name.toLowerCase().endsWith(".xlsm")) {
                 if ("evbBom".equals(spec.getKey())) {
                     int month = Integer.parseInt(currentMonthVersion().substring(4, 6));
                     rows = PvaBomSheetParser.parse(tmp, true, month);
                     sheetCount = rows.isEmpty() ? 0 : 1;
                 } else if ("bomCatalog".equals(spec.getKey())) {
-                    rows = PvaBomCatalogSheetParser.parse(tmp, spec, version);
+                    rows = rawBytes != null
+                            ? PvaBomCatalogSheetParser.parseBytes(rawBytes, spec, version)
+                            : PvaBomCatalogSheetParser.parse(tmp, spec, version);
                     sheetCount = rows.isEmpty() ? 0 : 1;
                 } else {
                     // 库存、OPO、工单等一律读单元格原始值，不用「显示 7 / 实际 6.8067」那种格式化文本。
@@ -266,7 +467,9 @@ public class PvaImportService {
                     rows = PvaBomSheetParser.parse(tmp, true, month);
                     sheetCount = rows.isEmpty() ? 0 : 1;
                 } else if ("bomCatalog".equals(spec.getKey())) {
-                    rows = PvaBomCatalogSheetParser.parse(tmp, spec, version);
+                    rows = rawBytes != null
+                            ? PvaBomCatalogSheetParser.parseBytes(rawBytes, spec, version)
+                            : PvaBomCatalogSheetParser.parse(tmp, spec, version);
                     sheetCount = rows.isEmpty() ? 0 : 1;
                 } else {
                     try (Workbook workbook = WorkbookFactory.create(tmp)) {
@@ -280,10 +483,6 @@ public class PvaImportService {
             throw e;
         } catch (Exception e) {
             throw new IllegalArgumentException("读取 Excel 失败：" + e.getMessage(), e);
-        } finally {
-            if (tmp != null && tmp.exists() && !tmp.delete()) {
-                tmp.deleteOnExit();
-            }
         }
         long parseMs = System.currentTimeMillis() - start;
 
@@ -302,6 +501,8 @@ public class PvaImportService {
         // 库存/OPO：物料号为空的合计行、空行不入库
         if ("rdInventory".equals(spec.getKey()) || "opo".equals(spec.getKey())) {
             rows = dropRowsWithoutMaterialNo(spec, rows);
+            // SAP 原始表不带项目；匹配只在查询/导出时内存完成，不入库
+            stripSapImportedProjectColumns(spec, rows);
         }
         if ("bomCatalog".equals(spec.getKey())) {
             normalizeBomCatalogRows(rows, version);
@@ -354,10 +555,16 @@ public class PvaImportService {
         }
         if ("rdInventory".equals(spec.getKey()) || "opo".equals(spec.getKey())) {
             try {
+                clearImportedProjectFields(spec.getKey(), version);
+            } catch (Exception e) {
+                log.warn("clear {} project fields after import failed: {}", spec.getTableName(), e.getMessage());
+            }
+            try {
                 prepareProjectAuxKeys(spec.getKey(), version);
             } catch (Exception e) {
                 log.warn("prepare {} aux keys after import failed: {}", spec.getTableName(), e.getMessage());
             }
+            clearProjectMatchCache();
         }
         if ("rdInventory".equals(spec.getKey())) {
             try {
@@ -468,7 +675,7 @@ public class PvaImportService {
 
     /**
      * 库存/OPO：先按原逻辑（上期 → 当月 PR）匹配；
-     * 仍没有项目号的，再查 MTR 料号库；再没有才落到研发公用项目。
+     * 仍没有项目号的，再查 MTR 料号库；再没有则保持空项目，由孙静/赵永晓认领。
      */
     /** 导入时只写辅助列；项目匹配在查询/看板加载时内存完成，不回写库。 */
     private void prepareProjectAuxKeys(String tableKey, String version) {
@@ -481,7 +688,6 @@ public class PvaImportService {
                             + "LTRIM(RTRIM(ISNULL(Plant, N''))) + LTRIM(RTRIM(ISNULL(MaterialNo, N''))) "
                             + "WHERE VersionNo = ?",
                     version);
-            markManualProjects("PVA_RdInventory", version);
         } else if ("opo".equals(tableKey)) {
             jdbcTemplate.update(
                     "UPDATE dbo.PVA_Opo SET "
@@ -489,8 +695,56 @@ public class PvaImportService {
                             + "AuxKeyC = LTRIM(RTRIM(ISNULL(MaterialNo, N''))) "
                             + "WHERE VersionNo = ?",
                     version);
-            markManualProjects("PVA_Opo", version);
         }
+    }
+
+    /** SAP 库存/OPO 原始表无项目列；解析行里若有残留也强制清空。 */
+    static void stripSapImportedProjectColumns(TableSpec spec, List<Object[]> rows) {
+        if (spec == null || rows == null || rows.isEmpty()) {
+            return;
+        }
+        int nameIdx = -1;
+        int noIdx = -1;
+        List<ColumnDef> cols = spec.getColumns();
+        for (int i = 0; i < cols.size(); i++) {
+            String db = cols.get(i).getDbColumn();
+            if ("ProjectName".equals(db)) {
+                nameIdx = i;
+            } else if ("ProjectNo".equals(db)) {
+                noIdx = i;
+            }
+        }
+        if (nameIdx < 0 && noIdx < 0) {
+            return;
+        }
+        for (Object[] row : rows) {
+            if (nameIdx >= 0 && nameIdx < row.length) {
+                row[nameIdx] = null;
+            }
+            if (noIdx >= 0 && noIdx < row.length) {
+                row[noIdx] = null;
+            }
+        }
+    }
+
+    /** 清掉非手工行的库内项目，避免历史落库匹配污染本月 SAP 导入。 */
+    private void clearImportedProjectFields(String tableKey, String version) {
+        if (version == null || version.trim().isEmpty()) {
+            return;
+        }
+        String table = null;
+        if ("rdInventory".equals(tableKey)) {
+            table = "PVA_RdInventory";
+        } else if ("opo".equals(tableKey)) {
+            table = "PVA_Opo";
+        }
+        if (table == null) {
+            return;
+        }
+        jdbcTemplate.update(
+                "UPDATE dbo." + table + " SET ProjectName = NULL, ProjectNo = NULL "
+                        + "WHERE VersionNo = ? AND ISNULL(ProjectManual, 0) = 0",
+                version);
     }
 
     /** 手工触发落库匹配（正常查询走内存，不必调用）。 */
@@ -1808,8 +2062,7 @@ public class PvaImportService {
         Map<String, String[]> prevByAuxKey = buildInventoryPrevByAuxKey(version, bundle.projectList, rows);
         applyInventoryProjectMatch(rows, prevByAuxKey, bundle.prByMat, bundle.projectList, null, null);
         Map<String, String[]> mtrByMat = loadMtrProjectsForRows(unmatchedMaterialRows(rows));
-        applyInventoryProjectMatch(rows, prevByAuxKey, bundle.prByMat, bundle.projectList, mtrByMat,
-                bundle.rdCommon);
+        applyInventoryProjectMatch(rows, prevByAuxKey, bundle.prByMat, bundle.projectList, mtrByMat, null);
     }
 
     public void clearProjectMatchCache() {
@@ -1943,9 +2196,17 @@ public class PvaImportService {
                 completeInventoryProject(row, name, no, projectList, "库内");
                 continue;
             }
-            // 已有有效项目（上一轮已配上）则跳过，避免 MTR/研发公用覆盖上期/PR
-            if (!isEmptyProject(name, no) && !"未匹配".equals(exportText(row.get("项目来源")))) {
+            // 仅跳过本轮已匹配行；库内 ProjectName 可能是导入 PR 残留，不能挡住 ①上月A列
+            if (!exportText(row.get("项目来源")).isEmpty()) {
                 continue;
+            }
+            if (!isEmptyProject(name, no)) {
+                row.put("ProjectName", "");
+                row.put("项目", "");
+                row.put("ProjectNo", "");
+                row.put("项目号", "");
+                name = "";
+                no = "";
             }
             String matRaw = exportText(firstMap(row, "MaterialNo", "物料号"));
             String auxKey = exportText(firstMap(row, "AuxKey", "辅助列"));
@@ -2042,8 +2303,16 @@ public class PvaImportService {
                 normalizeOpoProjectFromStored(row, name, no, projectList);
                 continue;
             }
-            if (!isEmptyProject(name, no) && !"未匹配".equals(exportText(row.get("项目来源")))) {
+            if (!exportText(row.get("项目来源")).isEmpty()) {
                 continue;
+            }
+            if (!isEmptyProject(name, no)) {
+                row.put("ProjectName", "");
+                row.put("项目", "");
+                row.put("ProjectNo", "");
+                row.put("项目号", "");
+                name = "";
+                no = "";
             }
             String matRaw = exportText(firstMap(row, "MaterialNo", "物料号"));
             String auxB = exportText(firstMap(row, "AuxKeyB", "辅助列B"));
@@ -2100,9 +2369,7 @@ public class PvaImportService {
             return need;
         }
         for (Map<String, Object> row : rows) {
-            String name = exportText(firstMap(row, "ProjectName", "项目"));
-            String no = exportText(firstMap(row, "ProjectNo", "项目号"));
-            if (!isEmptyProject(name, no)) {
+            if (!exportText(row.get("项目来源")).isEmpty()) {
                 continue;
             }
             String mat = exportText(firstMap(row, "MaterialNo", "物料号"));
@@ -2242,8 +2509,9 @@ public class PvaImportService {
 
     private static void completeOpoProject(Map<String, Object> row, String name, String no,
                                            Map<String, String[]> projectList, String source) {
-        String outName = exportText(name);
-        String outNo = exportText(no);
+        String[] tokens = PvaProjectText.normalizeProjectNameNo(exportText(name), exportText(no));
+        String outName = tokens[0];
+        String outNo = tokens[1];
         String[] official = lookupProjectList(projectList, outNo, outName);
         if (official != null) {
             if (outName.isEmpty()) {
@@ -2513,8 +2781,9 @@ public class PvaImportService {
 
     private static void completeInventoryProject(Map<String, Object> row, String name, String no,
                                                  Map<String, String[]> projectList, String source) {
-        String outName = exportText(name);
-        String outNo = exportText(no);
+        String[] tokens = PvaProjectText.normalizeProjectNameNo(exportText(name), exportText(no));
+        String outName = tokens[0];
+        String outNo = tokens[1];
         String[] official = lookupProjectList(projectList, outNo, outName);
         if (official == null && !outNo.isEmpty()) {
             official = lookupProjectList(projectList, outNo, outNo);
@@ -2589,14 +2858,7 @@ public class PvaImportService {
 
     /** PR 项目列是「[项目号]项目名」，拆开才能对上八月那种项目号。 */
     private static String[] parsePrProject(String raw) {
-        String text = exportText(raw);
-        if (text.startsWith("[")) {
-            int end = text.indexOf(']');
-            if (end > 1) {
-                return new String[]{text.substring(end + 1).trim(), text.substring(1, end).trim()};
-            }
-        }
-        return new String[]{text, ""};
+        return PvaProjectText.parseBracketProject(exportText(raw));
     }
 
     private static boolean isTruthy(Object value) {

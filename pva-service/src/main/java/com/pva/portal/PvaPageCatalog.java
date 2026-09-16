@@ -13,6 +13,7 @@ import java.util.Map;
 public final class PvaPageCatalog {
 
     public static final String UPLOAD_PAGE = "pvaUpload";
+    public static final String AUTO_FETCH_PAGE = "pvaAutoFetch";
 
     private static final List<String> VIEW_PAGE_KEYS = Collections.unmodifiableList(Arrays.asList(
             "pvaReport",
@@ -27,6 +28,7 @@ public final class PvaPageCatalog {
     public static List<Map<String, Object>> allPages() {
         List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
         add(list, UPLOAD_PAGE, "原始表上传", "项目价值分析", "/pvaUpload/");
+        add(list, AUTO_FETCH_PAGE, "原始表自动抓取", "项目价值分析", "/pvaAutoFetch/");
         add(list, "pvaReport", "数据查询", "项目价值分析", "/pvaReport/");
         add(list, "pvaDashboard", "项目价值分析", "项目价值分析", "/pvaDashboard/");
         add(list, "pvaProjectList", "项目清单维护", "项目价值分析", "/pvaProjectList/");

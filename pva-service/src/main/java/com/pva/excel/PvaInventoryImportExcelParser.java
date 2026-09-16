@@ -13,10 +13,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 解析 SAP 库存明细导出 Excel（含 xlsm 第 1 行提交按钮、第 2 行表头布局）。 */
+/** 解析 SAP 库存明细导出 Excel（第 1 行按钮、第 2 行英文字段名、第 3 行表头；兼容旧版字段名在表头下）。 */
 public final class PvaInventoryImportExcelParser {
 
     private static final String INVENTORY_SHEET = "PVA_Inventory";
+    private static final String PROJECT_LIST_SHEET = "项目清单";
 
     private PvaInventoryImportExcelParser() {
     }
@@ -79,7 +80,7 @@ public final class PvaInventoryImportExcelParser {
         }
         for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
             Sheet sheet = workbook.getSheetAt(i);
-            if (sheet == null || "_PVA".equalsIgnoreCase(sheet.getSheetName())) {
+            if (sheet == null || isReferenceSheet(sheet.getSheetName())) {
                 continue;
             }
             if (resolveHeaderRowIndex(sheet, new DataFormatter()) >= 0) {
@@ -93,8 +94,18 @@ public final class PvaInventoryImportExcelParser {
         if (sheet == null) {
             return -1;
         }
-        if (rowLooksLikeInventoryHeader(sheet.getRow(1), formatter)) {
+        Row row1 = sheet.getRow(1);
+        Row row2 = sheet.getRow(2);
+        if (row1 != null && rowLooksLikeDbFieldRow(row1, formatter)
+                && rowLooksLikeInventoryHeader(row2, formatter)) {
+            return 2;
+        }
+        if (rowLooksLikeInventoryHeader(row1, formatter)) {
             return 1;
+        }
+        if (rowLooksLikeInventoryHeader(row2, formatter)
+                && !rowLooksLikeDbFieldRow(row2, formatter)) {
+            return 2;
         }
         if (rowLooksLikeInventoryHeader(sheet.getRow(0), formatter)) {
             return 0;
@@ -103,6 +114,13 @@ public final class PvaInventoryImportExcelParser {
     }
 
     static int resolveDataStartRow(Sheet sheet, int headerRowIdx, DataFormatter formatter) {
+        if (headerRowIdx == 2) {
+            Row dbRow = sheet.getRow(1);
+            if (dbRow != null && rowLooksLikeDbFieldRow(dbRow, formatter)) {
+                return 3;
+            }
+            return headerRowIdx + 1;
+        }
         if (headerRowIdx == 1) {
             Row dbRow = sheet.getRow(2);
             if (dbRow != null && rowLooksLikeDbFieldRow(dbRow, formatter)) {
@@ -179,5 +197,15 @@ public final class PvaInventoryImportExcelParser {
 
     private static String text(String value) {
         return value == null ? "" : value.trim();
+    }
+
+    private static boolean isReferenceSheet(String name) {
+        if (name == null) {
+            return false;
+        }
+        String trimmed = name.trim();
+        return "_PVA".equalsIgnoreCase(trimmed)
+                || PROJECT_LIST_SHEET.equals(trimmed)
+                || "PVA_ProjectList".equalsIgnoreCase(trimmed);
     }
 }

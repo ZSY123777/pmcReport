@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
-"""Re-apply yellow editable-column styles after openpyxl xlsm repair (POI styles are lost)."""
+"""DEPRECATED: openpyxl wb.save() corrupts multi-sheet xlsm+VBA (Excel repair deletes non-yellow cells).
+
+Use POI export styles + zip-level patchListValidationsInZip instead.
+Only run when PVA_INVENTORY_STYLE_SCRIPT is explicitly set for experiments.
+"""
 from __future__ import annotations
 
 import io
+import re
 import sys
 import zipfile
 from pathlib import Path
 
 from openpyxl import load_workbook
 from openpyxl.styles import Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.datavalidation import DataValidation
 
 EDITABLE_HEADERS = frozenset(
     {
@@ -21,7 +28,7 @@ EDITABLE_HEADERS = frozenset(
         "消耗原因备注",
     }
 )
-HEADER_ROW = 2
+HEADER_ROW = 3
 DATA_START_ROW = 4
 HDR_FILL = PatternFill("solid", fgColor="FFD966")
 DATA_FILL = PatternFill("solid", fgColor="FFFF99")
@@ -33,6 +40,10 @@ FOREIGN_FILL = PatternFill("solid", fgColor="FFE8D0")
 FOREIGN_EDITABLE_FILL = PatternFill("solid", fgColor="FFD9A8")
 SUBMIT_HEADERS = frozenset({"提交人", "LastSubmitUser"})
 MC_HEADERS = frozenset({"MC", "Mc"})
+SHARED_TYPE_HEADER = "公用/专用"
+CONSUME_RULE_HEADER = "消耗规则"
+SHARED_TYPE_OPTIONS = "公用,专用"
+CONSUME_RULE_OPTIONS = "正常消耗,缓慢消耗,无法消耗"
 
 
 def _header_map(ws, row_idx: int) -> dict[str, int]:
@@ -113,6 +124,95 @@ def _build_vml(project_col0: int, consume_col0: int) -> str:
 """
 
 
+CONTENT_TYPE_DEFAULT = re.compile(r'<Default Extension="([^"]+)"[^>]*/>')
+CONTENT_TYPE_OVERRIDE = re.compile(r'<Override PartName="([^"]+)"[^>]*/>')
+VBA_BIN_OVERRIDE = (
+    '<Override PartName="/xl/vbaProject.bin" '
+    'ContentType="application/vnd.ms-office.vbaProject"/>'
+)
+
+
+def _dedupe_content_type_defaults(xml: str) -> str:
+    seen: set[str] = set()
+    out: list[str] = []
+    last = 0
+    for match in CONTENT_TYPE_DEFAULT.finditer(xml):
+        out.append(xml[last : match.start()])
+        ext = match.group(1)
+        if ext not in seen:
+            seen.add(ext)
+            out.append(match.group(0))
+        last = match.end()
+    out.append(xml[last:])
+    return "".join(out)
+
+
+def _dedupe_content_type_overrides(xml: str) -> str:
+    seen: set[str] = set()
+    out: list[str] = []
+    last = 0
+    for match in CONTENT_TYPE_OVERRIDE.finditer(xml):
+        out.append(xml[last : match.start()])
+        part = match.group(1)
+        if part not in seen:
+            seen.add(part)
+            out.append(match.group(0))
+        last = match.end()
+    out.append(xml[last:])
+    return "".join(out)
+
+
+def _sanitize_content_types_xml(xml: str) -> str:
+    xml = _dedupe_content_type_defaults(xml)
+    xml = _dedupe_content_type_overrides(xml)
+    if 'Extension="bin"' in xml and 'PartName="/xl/vbaProject.bin"' not in xml:
+        xml = xml.replace("</Types>", VBA_BIN_OVERRIDE + "</Types>")
+    return _dedupe_content_type_defaults(xml)
+
+
+def _sanitize_content_types(path: str | Path) -> None:
+    src = Path(path)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(src, "r") as zin:
+        with zipfile.ZipFile(buf, "w") as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename == "[Content_Types].xml":
+                    data = _sanitize_content_types_xml(data.decode("utf-8")).encode("utf-8")
+                zout.writestr(item, data)
+    src.write_bytes(buf.getvalue())
+
+
+def _apply_list_validations(ws, headers: dict[str, int], max_row: int) -> None:
+    if max_row < DATA_START_ROW:
+        return
+    shared_col = headers.get(SHARED_TYPE_HEADER)
+    if shared_col:
+        dv = DataValidation(type="list", formula1=f'"{SHARED_TYPE_OPTIONS}"', allow_blank=True)
+        dv.showDropDown = False  # Excel: False = 显示下拉箭头
+        col_letter = get_column_letter(shared_col)
+        dv.add(f"{col_letter}{DATA_START_ROW}:{col_letter}{max_row}")
+        ws.add_data_validation(dv)
+    consume_col = headers.get(CONSUME_RULE_HEADER)
+    if consume_col:
+        dv = DataValidation(type="list", formula1=f'"{CONSUME_RULE_OPTIONS}"', allow_blank=True)
+        dv.showDropDown = False
+        col_letter = get_column_letter(consume_col)
+        dv.add(f"{col_letter}{DATA_START_ROW}:{col_letter}{max_row}")
+        ws.add_data_validation(dv)
+
+
+def _reapply_list_validations(path: str | Path) -> None:
+    wb = load_workbook(path, keep_vba=True)
+    ws = wb["PVA_Inventory"]
+    headers = _header_map(ws, HEADER_ROW)
+    max_row = ws.max_row or DATA_START_ROW
+    ws.data_validations.dataValidation = []
+    _apply_list_validations(ws, headers, max_row)
+    wb.save(path)
+    _sanitize_content_types(path)
+
+
 def _patch_submit_buttons(path: str | Path, project_col1: int, consume_col1: int) -> None:
     project_col0 = max(0, int(project_col1) - 1)
     consume_col0 = max(0, int(consume_col1) - 1)
@@ -130,6 +230,12 @@ def _patch_submit_buttons(path: str | Path, project_col1: int, consume_col1: int
 
 
 def apply(src: str | Path, dst: str | Path, project_col1: int = 30, consume_col1: int = 36) -> None:
+    import os
+    if os.environ.get("PVA_INVENTORY_STYLE_SCRIPT_FORCE", "").strip().lower() not in ("1", "true", "yes"):
+        raise RuntimeError(
+            "apply-inventory-export-styles.py disabled: openpyxl save corrupts xlsm. "
+            "Set PVA_INVENTORY_STYLE_SCRIPT_FORCE=1 to override."
+        )
     wb = load_workbook(src, keep_vba=True)
     ws = wb["PVA_Inventory"]
     headers = _header_map(ws, HEADER_ROW)
@@ -169,11 +275,16 @@ def apply(src: str | Path, dst: str | Path, project_col1: int = 30, consume_col1
                     cell.font = DATA_FONT
                 cell.border = BORDER
 
+    _apply_list_validations(ws, headers, max_row)
+
     wb.save(dst)
+    _sanitize_content_types(dst)
     headers = _header_map(ws, HEADER_ROW)
     project_col = headers.get("项目", project_col1)
     consume_col = headers.get("消耗原因备注", consume_col1)
     _patch_submit_buttons(dst, project_col, consume_col)
+    _sanitize_content_types(dst)
+    _reapply_list_validations(dst)
 
 
 def main() -> int:

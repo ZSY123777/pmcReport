@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 库存物料分类：按 PVA_RdInventory.MaterialField（Excel「类」）。
+ * 库存物料分类：按 PVA_RdInventory.MaterialField（Excel「物料字段」）。
  * 成品 500/501/503/506/562/563；半成品 260/262/263/264/280；其余原材料。
  * Q 开头物料组号对应的也是 MaterialField=500/562，不能用组号前缀。
  */

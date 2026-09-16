@@ -107,6 +107,24 @@ public class PvaReportService {
     private final Map<String, PvaWorkbookLogic.Facts> factsByVersion = new HashMap<String, PvaWorkbookLogic.Facts>();
     private volatile boolean materialProjectNosResolved;
     private volatile Map<String, Map<String, String>> cachedProjectInfos;
+    private volatile Map<String, MaterialFieldRef> cachedCategoryByField;
+    private volatile Map<String, String> cachedCategoryDescByFieldCat;
+    private volatile Map<String, String> cachedOwnershipByPlantWh;
+
+    private static final class MaterialFieldRef {
+        final String categoryName;
+        final String materialCategoryDesc;
+        final String materialGroupCode;
+        final String materialGroupDesc;
+
+        MaterialFieldRef(String categoryName, String materialCategoryDesc,
+                         String materialGroupCode, String materialGroupDesc) {
+            this.categoryName = categoryName;
+            this.materialCategoryDesc = materialCategoryDesc;
+            this.materialGroupCode = materialGroupCode;
+            this.materialGroupDesc = materialGroupDesc;
+        }
+    }
 
     public PvaReportService(@Qualifier("jdbcTemplate") JdbcTemplate jdbcTemplate,
                             PvaMtrProjectRepository mtrProjectRepository,
@@ -144,11 +162,19 @@ public class PvaReportService {
     }
 
     private ReportData queryInternal(String reportKey, String versionNo, boolean forExport) {
-        return queryInternal(reportKey, versionNo, forExport, null);
+        return queryInternal(reportKey, versionNo, forExport, null, false);
     }
 
     private ReportData queryInternal(String reportKey, String versionNo, boolean forExport, String mc) {
-        String restrictMc = viewAllService.restrictMc(mc);
+        return queryInternal(reportKey, versionNo, forExport, mc, false);
+    }
+
+    /**
+     * @param ignoreMcScope true 时不按 MC 过滤（库存导出「项目清单」参考表用）
+     */
+    private ReportData queryInternal(String reportKey, String versionNo, boolean forExport, String mc,
+                                     boolean ignoreMcScope) {
+        String restrictMc = ignoreMcScope ? null : viewAllService.restrictMc(mc);
         ReportSpec spec = require(reportKey);
         if (isWorkbookSummary(spec) || isPivotAnalysis(spec)) {
             PvaWorkbookLogic.Facts facts = loadFacts(versionNo);
@@ -328,8 +354,15 @@ public class PvaReportService {
         }
         materialProjectNosResolved = false;
         cachedProjectInfos = null;
+        clearReferenceDataCache();
         inventoryRuleService.clearContextCache();
         importService.clearProjectMatchCache();
+    }
+
+    public void clearReferenceDataCache() {
+        cachedCategoryByField = null;
+        cachedCategoryDescByFieldCat = null;
+        cachedOwnershipByPlantWh = null;
     }
 
     /** 仅失效指定版本缓存，避免多人并行导入时互相清空全量缓存。 */
@@ -351,9 +384,25 @@ public class PvaReportService {
             rows = preFilterInventoryByMc(rows, restrictMc, projectKeys);
         }
         enrichDetailRows("inventory", rows, versionNo, forExport);
+        if (restrictMc == null && !viewAllService.isInventoryReviewer(mc)) {
+            List<Map<String, Object>> matchedOnly = new ArrayList<Map<String, Object>>();
+            for (Map<String, Object> row : rows) {
+                if (hasAssignedProject(row)) {
+                    matchedOnly.add(row);
+                }
+            }
+            rows = matchedOnly;
+        }
         rows = filterRowsByMc(rows, restrictMc);
         PvaInventoryEditService.sortForeignSubmitFirst(rows);
         return rows;
+    }
+
+    private boolean hasAssignedProject(Map<String, Object> row) {
+        return !isBlankOrNa(stringValue(row.get("ProjectNo")))
+                || !isBlankOrNa(stringValue(row.get("ProjectName")))
+                || !isBlankOrNa(stringValue(row.get("项目")))
+                || !isBlankOrNa(stringValue(row.get("项目号")));
     }
 
     private List<Map<String, Object>> loadInventoryRowsRaw(String versionNo, String restrictMc) {
@@ -439,13 +488,38 @@ public class PvaReportService {
                                               Set<String> highlightHeaders, Set<String> excludeHeaders,
                                               List<Map<String, Object>> preloadedRows)
             throws Exception {
+        writeInventoryEditExportSheet(workbook, sheetName, mc, versionNo, highlightHeaders, excludeHeaders,
+                preloadedRows, 0);
+    }
+
+    /**
+     * @param reservedTopRows 预留顶部行数（xlsm 提交版为 2：第 1 行按钮、第 2 行英文字段名），表头从该行起写，避免 shiftRows。
+     */
+    public void writeInventoryEditExportSheet(Workbook workbook, String sheetName, String mc, String versionNo,
+                                              Set<String> highlightHeaders, Set<String> excludeHeaders,
+                                              List<Map<String, Object>> preloadedRows, int reservedTopRows)
+            throws Exception {
         ReportData data = queryInventoryEditReport(mc, versionNo, false, preloadedRows);
         Sheet sheet = workbook.getSheet(sheetName);
         if (sheet == null) {
             throw new IllegalArgumentException("缺少 sheet: " + sheetName);
         }
         writeSheet(workbook, sheet, data, versionNo, PvaExportStyles.create(workbook),
-                highlightHeaders, excludeHeaders);
+                highlightHeaders, excludeHeaders, reservedTopRows);
+    }
+
+    /**
+     * 库存导出「项目清单」只读参考 Sheet：始终全量，不按当前 MC 过滤。
+     * 普通 MC 导出库存明细仍只见本人行，但参考清单要能看到全部项目以便选/对。
+     */
+    public void writeProjectListReferenceSheet(Workbook workbook, String sheetName, String versionNo)
+            throws Exception {
+        ReportData data = queryInternal("projectList", versionNo, true, null, true);
+        Sheet sheet = workbook.getSheet(sheetName);
+        if (sheet == null) {
+            throw new IllegalArgumentException("缺少 sheet: " + sheetName);
+        }
+        writeSheet(workbook, sheet, data, versionNo, PvaExportStyles.create(workbook), null, null);
     }
 
     private List<Map<String, Object>> preFilterInventoryByMc(List<Map<String, Object>> rows,
@@ -471,7 +545,7 @@ public class PvaReportService {
         String storedName = stringValue(row.get("ProjectName")).trim();
         if (isBlankOrNa(storedNo) && isBlankOrNa(storedName)) {
             // 库内仍为空：先放行给 enrich（上期/PR/MTR 可能配上本 MC 项目）；最终仍由 filterRowsByMc 收口。
-            // 匹配失败落到研发公用项目的，仅其 MC（项目清单）可见/可提交。
+            // 库内仍无项目：留给未匹配审核人（孙静/赵永晓）认领；普通 MC 在 filterRowsByMc 收口。
             return true;
         }
         Map<String, Object> probe = new LinkedHashMap<String, Object>();
@@ -824,11 +898,19 @@ public class PvaReportService {
     private void writeSheet(Workbook workbook, Sheet existingSheet, ReportData data, String versionNo,
                             PvaExportStyles styles, Set<String> highlightHeaders,
                             Set<String> excludeHeaders) {
+        writeSheet(workbook, existingSheet, data, versionNo, styles, highlightHeaders, excludeHeaders, 0);
+    }
+
+    private void writeSheet(Workbook workbook, Sheet existingSheet, ReportData data, String versionNo,
+                            PvaExportStyles styles, Set<String> highlightHeaders,
+                            Set<String> excludeHeaders, int reservedTopRows) {
         Sheet sheet = existingSheet;
         if (sheet == null) {
         String sheetName = data.label.length() > 31
                 ? data.label.substring(0, 31) : data.label;
             sheet = workbook.createSheet(sheetName);
+        } else if (reservedTopRows > 0) {
+            clearSheetRowsFrom(sheet, reservedTopRows);
         } else {
             clearSheetRows(sheet);
         }
@@ -879,7 +961,7 @@ public class PvaReportService {
         }
         int colCount = Math.max(1, headers.size());
         int[] widths = new int[Math.max(16, colCount)];
-        int rowIdx = 0;
+        int rowIdx = Math.max(0, reservedTopRows);
         int headerRowIndex;
         if (!colGroups.isEmpty()) {
             headerRowIndex = writeGroupedHeaders(sheet, colGroups, styles, widths);
@@ -1891,8 +1973,12 @@ public class PvaReportService {
     }
 
     private static void clearSheetRows(Sheet sheet) {
+        clearSheetRowsFrom(sheet, 0);
+    }
+
+    private static void clearSheetRowsFrom(Sheet sheet, int fromRow) {
         int last = sheet.getLastRowNum();
-        for (int i = last; i >= 0; i--) {
+        for (int i = last; i >= fromRow; i--) {
             Row row = sheet.getRow(i);
             if (row != null) {
                 sheet.removeRow(row);
@@ -1921,6 +2007,304 @@ public class PvaReportService {
         }
     }
 
+    private static final class BomTop1Info {
+        final String model;
+        final String mainAlternateGroup;
+        final BigDecimal demand;
+
+        BomTop1Info(String model, String mainAlternateGroup, BigDecimal demand) {
+            this.model = model == null ? "" : model;
+            this.mainAlternateGroup = mainAlternateGroup == null ? "" : mainAlternateGroup;
+            this.demand = demand == null ? BigDecimal.ZERO : demand;
+        }
+    }
+
+    private static final class BomTop1Lookup {
+        final Map<String, BomTop1Info> byMaterial = new HashMap<String, BomTop1Info>();
+        final Map<String, BomTop1Info> byMaterialProject = new HashMap<String, BomTop1Info>();
+    }
+
+    private static final char BOM_TOP1_KEY_SEP = '\u001F';
+
+    private BomTop1Lookup loadBomTop1Lookup(String versionNo, List<String> partNos) {
+        return loadBomTop1Lookup(versionNo, partNos, true);
+    }
+
+    private BomTop1Lookup loadBomTop1Lookup(String versionNo, List<String> partNos, boolean allowFallback) {
+        BomTop1Lookup lookup = new BomTop1Lookup();
+        if (versionNo == null || versionNo.trim().isEmpty() || !tableExists("PVA_BomCatalog")) {
+            return lookup;
+        }
+        String version = versionNo.trim();
+        Set<String> wanted = new HashSet<String>();
+        if (partNos != null) {
+            for (String partNo : partNos) {
+                String key = normalizePartNo(partNo);
+                if (!key.isEmpty()) {
+                    wanted.add(key);
+                }
+            }
+        }
+        jdbcTemplate.query(
+                "SELECT MaterialNo, ProjectCode, Model, MainAlternateGroup, "
+                        + "ROUND(SUM(ISNULL(SixMonthDemand, 0)), 0) AS DemandQty "
+                        + "FROM dbo.PVA_BomCatalog WITH (NOLOCK) "
+                        + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ? "
+                        + "AND NULLIF(LTRIM(RTRIM(MaterialNo)), N'') IS NOT NULL "
+                        + "GROUP BY MaterialNo, ProjectCode, Model, MainAlternateGroup",
+                new Object[]{version},
+                rs -> {
+                    String material = normalizePartNo(rs.getString("MaterialNo"));
+                    if (material.isEmpty() || (!wanted.isEmpty() && !wanted.contains(material))) {
+                        return;
+                    }
+                    BigDecimal demand = rs.getBigDecimal("DemandQty");
+                    if (demand == null) {
+                        demand = BigDecimal.ZERO;
+                    }
+                    BomTop1Info candidate = new BomTop1Info(
+                            stringValue(rs.getString("Model")),
+                            stringValue(rs.getString("MainAlternateGroup")),
+                            demand);
+                    putBetterTop1(lookup.byMaterial, material, candidate);
+                    String projectCode = stringValue(rs.getString("ProjectCode"));
+                    putBetterTop1(lookup.byMaterialProject,
+                            bomTop1ProjectKey(material, PvaProjectText.projectKey(projectCode, "")),
+                            candidate);
+                    putBetterTop1(lookup.byMaterialProject,
+                            bomTop1ProjectKey(material, PvaProjectText.projectKey(projectCode, candidate.model)),
+                            candidate);
+                });
+        if (lookup.byMaterial.isEmpty() && lookup.byMaterialProject.isEmpty() && allowFallback) {
+            String fallback = latestInventoryTableVersion("PVA_BomCatalog", version);
+            if (fallback != null) {
+                return loadBomTop1Lookup(fallback, partNos, false);
+            }
+        }
+        return lookup;
+    }
+
+    private static String bomTop1ProjectKey(String material, String projectKey) {
+        return material + BOM_TOP1_KEY_SEP + (projectKey == null ? "" : projectKey);
+    }
+
+    private static void putBetterTop1(Map<String, BomTop1Info> bucket, String key, BomTop1Info candidate) {
+        if (key == null || key.isEmpty() || candidate == null) {
+            return;
+        }
+        BomTop1Info current = bucket.get(key);
+        if (current == null || isBetterTop1(candidate, current)) {
+            bucket.put(key, candidate);
+        }
+    }
+
+    private static boolean isBetterTop1(BomTop1Info candidate, BomTop1Info current) {
+        if (candidate.demand.compareTo(current.demand) > 0) {
+            return true;
+        }
+        if (candidate.demand.compareTo(current.demand) < 0) {
+            return false;
+        }
+        boolean candidateHasModel = !candidate.model.isEmpty();
+        boolean currentHasModel = !current.model.isEmpty();
+        if (candidateHasModel && !currentHasModel) {
+            return true;
+        }
+        if (!candidateHasModel && currentHasModel) {
+            return false;
+        }
+        return candidate.model.compareTo(current.model) < 0;
+    }
+
+    static BomTop1Info resolveBomTop1(BomTop1Lookup lookup, String material, String projectNo, String projectName) {
+        if (lookup == null || material == null || material.isEmpty()) {
+            return null;
+        }
+        String[] projectKeys = new String[]{
+                PvaProjectText.projectKey(projectNo, projectName),
+                PvaProjectText.projectKey(projectNo, ""),
+                PvaProjectText.projectKey("", projectName)
+        };
+        for (String projectKey : projectKeys) {
+            if (projectKey.isEmpty()) {
+                continue;
+            }
+            BomTop1Info hit = lookup.byMaterialProject.get(bomTop1ProjectKey(material, projectKey));
+            if (hit != null) {
+                return hit;
+            }
+        }
+        return lookup.byMaterial.get(material);
+    }
+
+    private Map<String, Set<String>> loadDistinctProjectsByMaterial(String versionNo, List<String> partNos,
+                                                                    Map<String, Set<String>> uploadedProjects,
+                                                                    List<Map<String, Object>> rows) {
+        Map<String, Set<String>> result = new LinkedHashMap<String, Set<String>>();
+        Set<String> wanted = new HashSet<String>();
+        if (partNos != null) {
+            for (String partNo : partNos) {
+                String key = normalizePartNo(partNo);
+                if (!key.isEmpty()) {
+                    wanted.add(key);
+                }
+            }
+        }
+        mergeInventoryRowProjects(rows, result);
+        if (uploadedProjects != null) {
+            for (Map.Entry<String, Set<String>> entry : uploadedProjects.entrySet()) {
+                if (!wanted.isEmpty() && !wanted.contains(entry.getKey())) {
+                    continue;
+                }
+                mergeProjectKeys(result, entry.getKey(), entry.getValue());
+            }
+        }
+        Map<String, Set<String>> mtrProjects = mtrProjectRepository.findDistinctProjectKeysByPartNos(partNos);
+        for (Map.Entry<String, Set<String>> entry : mtrProjects.entrySet()) {
+            mergeProjectKeys(result, normalizePartNo(entry.getKey()), entry.getValue());
+        }
+        mergeBomDistinctProjects(versionNo, wanted, result);
+        mergePrDistinctProjects(versionNo, wanted, result);
+        return result;
+    }
+
+    /** 同料号在库存里落到不同项目也计为多个项目（对齐 Excel 公用/专用规则）。 */
+    private void mergeInventoryRowProjects(List<Map<String, Object>> rows, Map<String, Set<String>> result) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        for (Map<String, Object> row : rows) {
+            String material = normalizePartNo(stringValue(row.get("MaterialNo")));
+            if (material.isEmpty()) {
+                continue;
+            }
+            String[] tokens = PvaProjectText.normalizeProjectNameNo(
+                    firstNonEmpty(stringValue(row.get("ProjectName")), stringValue(row.get("项目"))),
+                    firstNonEmpty(stringValue(row.get("ProjectNo")), stringValue(row.get("项目号"))));
+            String projectKey = PvaProjectText.projectKey(tokens[1], tokens[0]);
+            if (!projectKey.isEmpty()) {
+                addProjectKey(result, material, projectKey);
+            }
+        }
+    }
+
+    private void mergeBomDistinctProjects(String versionNo, Set<String> wanted,
+                                          Map<String, Set<String>> result) {
+        if (versionNo == null || versionNo.trim().isEmpty() || !tableExists("PVA_BomCatalog")) {
+            return;
+        }
+        jdbcTemplate.query(
+                "SELECT MaterialNo, ProjectCode, Model FROM dbo.PVA_BomCatalog WITH (NOLOCK) "
+                        + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ? "
+                        + "AND NULLIF(LTRIM(RTRIM(MaterialNo)), N'') IS NOT NULL",
+                new Object[]{versionNo.trim()},
+                rs -> {
+                    String material = normalizePartNo(rs.getString("MaterialNo"));
+                    if (material.isEmpty() || (!wanted.isEmpty() && !wanted.contains(material))) {
+                        return;
+                    }
+                    String key = PvaProjectText.projectKey(rs.getString("ProjectCode"), rs.getString("Model"));
+                    if (!key.isEmpty()) {
+                        addProjectKey(result, material, key);
+                    }
+                });
+    }
+
+    private void mergePrDistinctProjects(String versionNo, Set<String> wanted,
+                                         Map<String, Set<String>> result) {
+        if (versionNo == null || versionNo.trim().isEmpty() || !tableExists("PVA_Pr")) {
+            return;
+        }
+        jdbcTemplate.query(
+                "SELECT LTRIM(RTRIM(MaterialNo)) AS MaterialNo, "
+                        + "LTRIM(RTRIM(MainMtrCode)) AS MainMtrCode, "
+                        + "LTRIM(RTRIM(ProjectName)) AS ProjectName "
+                        + "FROM dbo.PVA_Pr WITH (NOLOCK) "
+                        + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ? "
+                        + "AND NULLIF(LTRIM(RTRIM(ProjectName)), N'') IS NOT NULL "
+                        + "AND UPPER(LTRIM(RTRIM(ProjectName))) <> N'NA'",
+                new Object[]{versionNo.trim()},
+                rs -> {
+                    String[] parsed = PvaProjectText.parseBracketProject(rs.getString("ProjectName"));
+                    String projectKey = PvaProjectText.projectKey(parsed[1], parsed[0]);
+                    if (projectKey.isEmpty()) {
+                        return;
+                    }
+                    addProjectKey(result, normalizePartNo(rs.getString("MaterialNo")), projectKey);
+                    addProjectKey(result, normalizePartNo(rs.getString("MainMtrCode")), projectKey);
+                });
+    }
+
+    private static void mergeProjectKeys(Map<String, Set<String>> target, String material,
+                                         Set<String> keys) {
+        if (material == null || material.isEmpty() || keys == null || keys.isEmpty()) {
+            return;
+        }
+        Set<String> bucket = target.get(material);
+        if (bucket == null) {
+            bucket = new LinkedHashSet<String>();
+            target.put(material, bucket);
+        }
+        bucket.addAll(keys);
+    }
+
+    private static void addProjectKey(Map<String, Set<String>> target, String material, String projectKey) {
+        if (material == null || material.isEmpty() || projectKey == null || projectKey.isEmpty()) {
+            return;
+        }
+        Set<String> bucket = target.get(material);
+        if (bucket == null) {
+            bucket = new LinkedHashSet<String>();
+            target.put(material, bucket);
+        }
+        bucket.add(projectKey);
+    }
+
+    private void applyBomTop1Fields(Map<String, Object> row, BomTop1Info top1) {
+        if (top1 == null) {
+            return;
+        }
+        if (!top1.model.isEmpty()) {
+            row.put("Model", top1.model);
+            row.put("TOP1机种描述", top1.model);
+        }
+        if (!top1.mainAlternateGroup.isEmpty()) {
+            row.put("MainAlternateGroup", top1.mainAlternateGroup);
+            row.put("大替代组", top1.mainAlternateGroup);
+        }
+        row.put("Top1DemandQty", top1.demand);
+        row.put("TOP1需求数量", top1.demand);
+    }
+
+    private void applySharedType(Map<String, Object> row, Set<String> projectKeys) {
+        String stored = firstNonEmpty(
+                stringValue(row.get("SharedType")),
+                stringValue(row.get("公用/专用"))).trim();
+        if (!stored.isEmpty() && !"NA".equalsIgnoreCase(stored)) {
+            return;
+        }
+        int count = projectKeys == null ? 0 : projectKeys.size();
+        String sharedType = PvaProjectText.sharedTypeForProjectCount(count);
+        row.put("SharedType", sharedType);
+        row.put("公用/专用", sharedType);
+    }
+
+    private String latestInventoryTableVersion(String tableName, String currentVersion) {
+        if (!tableExists(tableName)) {
+            return null;
+        }
+        try {
+            String latest = jdbcTemplate.queryForObject(
+                    "SELECT MAX(VersionNo) FROM dbo." + tableName, String.class);
+            if (latest == null || latest.trim().isEmpty() || latest.equals(currentVersion)) {
+                return null;
+            }
+            return latest.trim();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private void enrichDetailRows(String reportKey, List<Map<String, Object>> rows,
                                   String versionNo, boolean forExport) {
         if ("wip".equals(reportKey)) {
@@ -1939,40 +2323,45 @@ public class PvaReportService {
         resolveMaterialProjectNamesToNos();
         Map<String, Set<String>> uploadedProjects = findUploadedProjectNos(
                 "opo".equals(reportKey) ? "OPO" : "库存");
-        Map<String, String> uploadedCategories = findUploadedCategories(partNos);
+        Map<String, MaterialFieldRef> categoryByField = loadCategoryByMaterialField();
+        Map<String, String> categoryDescByFieldCat = loadCategoryDescByFieldAndCategory();
+        Map<String, String> ownershipByPlantWh = loadOwnershipByPlantWarehouse();
         Map<String, Map<String, String>> projectInfos = loadProjectInfos();
+        BomTop1Lookup bomTop1Lookup = "inventory".equals(reportKey)
+                ? loadBomTop1Lookup(versionNo, partNos) : null;
+        Map<String, Set<String>> distinctProjectsByMaterial = "inventory".equals(reportKey)
+                ? loadDistinctProjectsByMaterial(versionNo, partNos, uploadedProjects, rows) : Collections.emptyMap();
         for (Map<String, Object> row : rows) {
             String partNo = stringValue(row.get("MaterialNo")).trim();
             Set<String> mappedNos = uploadedProjects.get(normalizePartNo(partNo));
-            String storedNo = firstNonEmpty(
-                    stringValue(row.get("ProjectNo")),
-                    stringValue(row.get("项目号"))).trim();
-            String storedName = firstNonEmpty(
-                    stringValue(row.get("ProjectName")),
-                    stringValue(row.get("项目"))).trim();
+            String[] projectTokens = PvaProjectText.normalizeProjectNameNo(
+                    firstNonEmpty(stringValue(row.get("ProjectName")), stringValue(row.get("项目"))),
+                    firstNonEmpty(stringValue(row.get("ProjectNo")), stringValue(row.get("项目号"))));
+            String storedName = projectTokens[0];
+            String storedNo = projectTokens[1];
             boolean stored = !isBlankOrNa(storedNo) || !isBlankOrNa(storedName);
             String projectNo;
             if (stored) {
                 projectNo = firstNonEmpty(storedNo, storedName);
             } else {
-                // fill*InMemory 已按 上期→PR→MTR→研发公用 重算；仍无则兜底研发公用
-                projectNo = "500000";
+                projectNo = "";
             }
-            if (projectNo == null || projectNo.trim().isEmpty() || isBlankOrNa(projectNo)) {
-                projectNo = "500000";
-            }
-            Map<String, String> info = projectInfo(projectInfos, projectNo);
-            String projectName = firstNonEmpty(info.get("projectName"),
-                    firstNonEmpty(storedName, "500000".equals(projectNo) ? "研发公用项目" : projectNo));
-            String resolvedNo = firstNonEmpty(info.get("projectNo"),
-                    firstNonEmpty(storedNo, projectNo));
+            Map<String, String> info = isBlankOrNa(projectNo)
+                    ? emptyProjectInfo()
+                    : projectInfo(projectInfos, projectNo);
+            String projectName = stored
+                    ? firstNonEmpty(info.get("projectName"), firstNonEmpty(storedName, projectNo))
+                    : "";
+            String resolvedNo = stored
+                    ? firstNonEmpty(info.get("projectNo"), firstNonEmpty(storedNo, projectNo))
+                    : "";
             row.put("ProjectLookup", projectNo);
             row.put("匹配项目号", mappedNos == null || mappedNos.isEmpty()
                     ? "" : String.join(",", mappedNos));
             row.put("项目", projectName);
                 row.put("周别", weekLabel(row.get("UploadTime")));
             row.put("物料号", partNo);
-            row.put("项目组", naIfEmpty(info.get("productGroup4")));
+            row.put("项目组", naIfEmpty(PvaProjectText.normalizeProductGroup(info.get("productGroup4"))));
             row.put("PDM", naIfEmpty(info.get("pdm")));
             row.put("PM", naIfEmpty(info.get("pm")));
             row.put("MC", naIfEmpty(info.get("mc")));
@@ -1984,26 +2373,29 @@ public class PvaReportService {
             row.put("是否转产", info.get("transferStatus"));
             row.put("状态2", info.get("status2"));
             row.put("项目阶段", info.get("phase"));
-            String uploadedCategory = uploadedCategories.get(normalizePartNo(partNo));
-            row.put("上传物料分类", uploadedCategory);
             if ("opo".equals(reportKey)) {
-                row.put("物料分类", firstNonEmpty(uploadedCategory,
-                        "400G OFC-EMLITFLN/Sipho".equals(projectName) ? "PIC" : "原材料"));
+                row.put("物料分类", "400G OFC-EMLITFLN/Sipho".equals(projectName) ? "PIC" : "原材料");
                 row.put("工厂", plantCity(row.get("CompanyCode")));
                 row.put("归属", stringValue(row.get("CompanyCode")));
                 applyOpoValue(row);
                 row.put("状态", info.get("status2"));
             } else {
                 String plant = stringValue(row.get("Plant")).trim();
+                String warehouse = stringValue(row.get("StorageLocation")).trim();
                 row.put("辅助列", plant + partNo);
                 row.put("物料分类", PvaStockKind.of(row));
-                row.put("归属", plantCity(plant));
+                applyMaterialCategoryReference(row, categoryByField, categoryDescByFieldCat);
+                row.put("归属", resolvePlantOwnership(plant, warehouse, ownershipByPlantWh));
                 BigDecimal qty = decimalValue(row.get("StockQty"));
                 BigDecimal amt = decimalValue(row.get("GroupTotalAmt"));
                 row.put("价值-本月", amt);
                 row.put("单价", divide(amt, qty));
-                row.put("品类", firstNonEmpty(row.get("CategoryL1"), row.get("CategoryL3")));
-                row.put("物料组描述", row.get("MaterialGroupDesc"));
+                if (stringValue(row.get("品类")).isEmpty()) {
+                    row.put("品类", firstNonEmpty(row.get("CategoryL1"), row.get("CategoryL3")));
+                }
+                if (stringValue(row.get("物料组描述")).isEmpty()) {
+                    row.put("物料组描述", row.get("MaterialGroupDesc"));
+                }
                 row.put("状态", info.get("status2"));
                 BigDecimal withinYear = sumDecimals(row,
                         "AmtWithin30Days", "Amt31To60Days", "Amt61To90Days",
@@ -2011,8 +2403,9 @@ public class PvaReportService {
                 BigDecimal overYear = sumDecimals(row, "Amt361To540Days", "AmtOver541Days");
                 row.put("<1年金额", withinYear);
                 row.put(">1年金额", overYear);
-                String warehouse = stringValue(row.get("StorageLocation")).trim();
                 row.put("是否策略", "9039".equals(warehouse) ? "是" : "否");
+                applyBomTop1Fields(row, resolveBomTop1(
+                        bomTop1Lookup, normalizePartNo(partNo), resolvedNo, projectName));
             }
         }
         if ("inventory".equals(reportKey)) {
@@ -2020,6 +2413,10 @@ public class PvaReportService {
                 inventoryRuleService.applyForExport(rows, versionNo);
             } else {
                 inventoryRuleService.apply(rows, versionNo, false);
+            }
+            for (Map<String, Object> row : rows) {
+                String partNo = normalizePartNo(stringValue(row.get("MaterialNo")));
+                applySharedType(row, distinctProjectsByMaterial.get(partNo));
             }
         }
     }
@@ -2311,6 +2708,175 @@ public class PvaReportService {
             return a;
         }
         return second == null ? "" : String.valueOf(second).trim();
+    }
+
+    private void applyMaterialCategoryReference(Map<String, Object> row,
+                                                Map<String, MaterialFieldRef> categoryByField,
+                                                Map<String, String> categoryDescByFieldCat) {
+        String field = stringValue(row.get("MaterialField")).trim();
+        if (!field.isEmpty() && categoryByField != null) {
+            MaterialFieldRef ref = categoryByField.get(field);
+            if (ref != null) {
+                if (!ref.categoryName.isEmpty()) {
+                    row.put("CategoryL1", ref.categoryName);
+                    row.put("品类", ref.categoryName);
+                }
+                if (stringValue(row.get("MaterialGroupCode")).isEmpty() && !ref.materialGroupCode.isEmpty()) {
+                    row.put("MaterialGroupCode", ref.materialGroupCode);
+                }
+                if (stringValue(row.get("MaterialGroupDesc")).isEmpty() && !ref.materialGroupDesc.isEmpty()) {
+                    row.put("MaterialGroupDesc", ref.materialGroupDesc);
+                }
+            }
+        }
+        String matCategory = stringValue(row.get("MaterialCategory")).trim();
+        String desc = "";
+        if (!field.isEmpty() && !matCategory.isEmpty() && categoryDescByFieldCat != null) {
+            desc = stringValue(categoryDescByFieldCat.get(field + "|" + matCategory)).trim();
+        }
+        if (desc.isEmpty()) {
+            desc = stringValue(row.get("MaterialCategory2")).trim();
+        }
+        if (!desc.isEmpty()) {
+            row.put("MaterialCategoryDesc", desc);
+        }
+    }
+
+    private Map<String, MaterialFieldRef> loadCategoryByMaterialField() {
+        Map<String, MaterialFieldRef> cached = cachedCategoryByField;
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (this) {
+            if (cachedCategoryByField != null) {
+                return cachedCategoryByField;
+            }
+            Map<String, MaterialFieldRef> out = new LinkedHashMap<String, MaterialFieldRef>();
+            if (!tableExists("PVA_MaterialCategory")) {
+                cachedCategoryByField = out;
+                return out;
+            }
+            try {
+                jdbcTemplate.query(
+                        "SELECT LTRIM(RTRIM(MaterialField)) AS MaterialField, "
+                                + "LTRIM(RTRIM(CategoryName)) AS CategoryName, "
+                                + "LTRIM(RTRIM(MaterialCategoryDesc)) AS MaterialCategoryDesc, "
+                                + "LTRIM(RTRIM(MaterialGroupCode)) AS MaterialGroupCode, "
+                                + "LTRIM(RTRIM(MaterialGroupDesc)) AS MaterialGroupDesc "
+                                + "FROM dbo.PVA_MaterialCategory "
+                                + "WHERE NULLIF(LTRIM(RTRIM(MaterialField)), N'') IS NOT NULL",
+                        rs -> {
+                            String field = stringValue(rs.getString("MaterialField")).trim();
+                            if (field.isEmpty() || out.containsKey(field)) {
+                                return;
+                            }
+                            out.put(field, new MaterialFieldRef(
+                                    stringValue(rs.getString("CategoryName")).trim(),
+                                    stringValue(rs.getString("MaterialCategoryDesc")).trim(),
+                                    stringValue(rs.getString("MaterialGroupCode")).trim(),
+                                    stringValue(rs.getString("MaterialGroupDesc")).trim()));
+                        });
+            } catch (Exception ignored) {
+                // table may be mid-migration
+            }
+            cachedCategoryByField = out;
+            return out;
+        }
+    }
+
+    private Map<String, String> loadCategoryDescByFieldAndCategory() {
+        Map<String, String> cached = cachedCategoryDescByFieldCat;
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (this) {
+            if (cachedCategoryDescByFieldCat != null) {
+                return cachedCategoryDescByFieldCat;
+            }
+            Map<String, String> out = new LinkedHashMap<String, String>();
+            if (!tableExists("PVA_MaterialCategory")) {
+                cachedCategoryDescByFieldCat = out;
+                return out;
+            }
+            try {
+                jdbcTemplate.query(
+                        "SELECT LTRIM(RTRIM(MaterialField)) AS MaterialField, "
+                                + "LTRIM(RTRIM(MaterialCategory)) AS MaterialCategory, "
+                                + "LTRIM(RTRIM(MaterialCategoryDesc)) AS MaterialCategoryDesc "
+                                + "FROM dbo.PVA_MaterialCategory "
+                                + "WHERE NULLIF(LTRIM(RTRIM(MaterialField)), N'') IS NOT NULL "
+                                + "AND NULLIF(LTRIM(RTRIM(MaterialCategory)), N'') IS NOT NULL "
+                                + "AND NULLIF(LTRIM(RTRIM(MaterialCategoryDesc)), N'') IS NOT NULL",
+                        rs -> {
+                            String field = stringValue(rs.getString("MaterialField")).trim();
+                            String category = stringValue(rs.getString("MaterialCategory")).trim();
+                            String desc = stringValue(rs.getString("MaterialCategoryDesc")).trim();
+                            if (!field.isEmpty() && !category.isEmpty() && !desc.isEmpty()) {
+                                out.putIfAbsent(field + "|" + category, desc);
+                            }
+                        });
+            } catch (Exception ignored) {
+                // table may be mid-migration
+            }
+            cachedCategoryDescByFieldCat = out;
+            return out;
+        }
+    }
+
+    private Map<String, String> loadOwnershipByPlantWarehouse() {
+        Map<String, String> cached = cachedOwnershipByPlantWh;
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (this) {
+            if (cachedOwnershipByPlantWh != null) {
+                return cachedOwnershipByPlantWh;
+            }
+            Map<String, String> out = new LinkedHashMap<String, String>();
+            if (!tableExists("PVA_PlantWarehouse")) {
+                cachedOwnershipByPlantWh = out;
+                return out;
+            }
+            try {
+                jdbcTemplate.query(
+                        "SELECT LTRIM(RTRIM(Plant)) AS Plant, "
+                                + "LTRIM(RTRIM(StorageLocation)) AS StorageLocation, "
+                                + "LTRIM(RTRIM(Ownership)) AS Ownership "
+                                + "FROM dbo.PVA_PlantWarehouse",
+                        rs -> {
+                            String key = plantWarehouseKey(
+                                    stringValue(rs.getString("Plant")),
+                                    stringValue(rs.getString("StorageLocation")));
+                            String ownership = stringValue(rs.getString("Ownership")).trim();
+                            if (!key.isEmpty() && !ownership.isEmpty()) {
+                                out.put(key, ownership);
+                            }
+                        });
+            } catch (Exception ignored) {
+                // table may not exist yet
+            }
+            cachedOwnershipByPlantWh = out;
+            return out;
+        }
+    }
+
+    /** 归属仅按基准表「工厂 + 仓库」联合匹配，不按工厂单独兜底。 */
+    private String resolvePlantOwnership(String plant, String warehouse, Map<String, String> ownershipByPlantWh) {
+        String key = plantWarehouseKey(plant, warehouse);
+        if (key.isEmpty() || ownershipByPlantWh == null) {
+            return "";
+        }
+        String hit = ownershipByPlantWh.get(key);
+        return hit == null ? "" : hit;
+    }
+
+    private static String plantWarehouseKey(String plant, String warehouse) {
+        String p = plant == null ? "" : plant.trim();
+        String w = warehouse == null ? "" : warehouse.trim();
+        if (p.isEmpty() || w.isEmpty()) {
+            return "";
+        }
+        return p + "|" + w;
     }
 
     private static String plantCity(Object plant) {
