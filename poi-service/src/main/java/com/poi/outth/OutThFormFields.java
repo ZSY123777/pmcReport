@@ -163,6 +163,12 @@ public final class OutThFormFields {
         if (row.containsKey("mcSyncNotice")) line.setMcSyncNotice(s(row.get("mcSyncNotice")));
     }
 
+    /** 明细行必填通过后，校验版本须在 Vw_MtrBasicInfo.Rev 中 */
+    public static void assertLineVersionInRevs(Map<String, Object> row, com.poi.mtrpart.MtrPartQueryService mtr) {
+        if (row == null || mtr == null) return;
+        mtr.assertVersionInRevs(s(row.get("model")), s(row.get("version")));
+    }
+
     public static void applyCustomsFromRegistry(OutThFormLine line, Set<String> customsModels) {
         if (line == null) return;
         String info = OutThUnifiedFields.matchesCustomsModel(line.getModel(), customsModels) ? "有" : "无";

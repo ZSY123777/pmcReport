@@ -3,8 +3,14 @@ package com.poi.splitmonth;
 import com.poi.bottleneck.BottleneckConstants;
 import com.poi.bottleneck.BottleneckExcelUtils;
 import com.poi.bottleneck.integrate.BottleneckPlanWeekHdr;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.usermodel.XSSFCell;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCell;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCellFormula;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.STCellFormulaType;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -233,7 +239,7 @@ class FirstMonthToWeekSplitterTest {
     }
 
     /**
-     * 原月列为公式时：第 1 周不残留月合计；绝对引用四周相同（已去 /4）。
+     * 投产计划原月列为公式时：先求值再 /4 写数值，四周相同且不保留公式。
      */
     @Test
     void firstWeekEqualsOtherWeeks_whenMonthCellIsFormula() throws Exception {
@@ -243,26 +249,20 @@ class FirstMonthToWeekSplitterTest {
             plan.createRow(0).createCell(weekStart).setCellValue("Dec-26");
             plan.getRow(0).createCell(weekStart + 1).setCellValue("Jan-27");
             plan.createRow(1).createCell(0).setCellValue(8607);
-            // 绝对列：右填漂移不应改引用
-            plan.getRow(1).createCell(weekStart).setCellFormula("($A2)/4");
+            plan.getRow(1).createCell(weekStart).setCellFormula("A2");
             plan.getRow(1).createCell(weekStart + 1).setCellValue(80);
 
             FirstMonthToWeekSplitter.split(wb);
 
-            String f0 = normalizeFormula(BottleneckExcelUtils.cellFormulaText(plan.getRow(1).getCell(weekStart)));
-            String f1 = normalizeFormula(BottleneckExcelUtils.cellFormulaText(plan.getRow(1).getCell(weekStart + 1)));
-            String f2 = normalizeFormula(BottleneckExcelUtils.cellFormulaText(plan.getRow(1).getCell(weekStart + 2)));
-            String f3 = normalizeFormula(BottleneckExcelUtils.cellFormulaText(plan.getRow(1).getCell(weekStart + 3)));
-            assertTrue(!f0.contains("/4") && !f0.contains("/ 4"), "week0 不应再带 /4, formula=" + f0);
-            assertEquals("($A2)", f0);
-            assertEquals(f0, f1);
-            assertEquals(f0, f2);
-            assertEquals(f0, f3);
-
-            wb.getCreationHelper().createFormulaEvaluator().evaluateAll();
-            assertEquals(8607.0, BottleneckExcelUtils.cellDouble(plan, 1, weekStart), 1e-6);
-            assertEquals(8607.0, BottleneckExcelUtils.cellDouble(plan, 1, weekStart + 1), 1e-6);
+            double predicted = 8607.0 / 4.0;
+            for (int i = 0; i < 4; i++) {
+                Cell cell = plan.getRow(1).getCell(weekStart + i);
+                assertTrue(cell == null || cell.getCellType() != CellType.FORMULA,
+                        "投产周列不应保留公式, week=" + (i + 1));
+                assertEquals(predicted, BottleneckExcelUtils.cellDouble(plan, 1, weekStart + i), 1e-6);
+            }
             assertEquals("Jan-27", BottleneckPlanWeekHdr.textAt(plan, 1, BottleneckConstants.PLAN_COL_WEEK_START + 4));
+            assertEquals(80.0, BottleneckExcelUtils.cellDouble(plan, 1, weekStart + 4), 1e-9);
         }
     }
 
@@ -276,10 +276,10 @@ class FirstMonthToWeekSplitterTest {
     }
 
     /**
-     * 对照：投产计划公式月 —— 绝对引用去 /4 后四周相同。
+     * 对照：投产计划公式月 —— 求值后按月/4 写数值（不保留公式）。
      */
     @Test
-    void formulaMonthSplit_predictedFormulaAndValue_matchActual() throws Exception {
+    void formulaMonthSplit_plan_writesNumericQuarter() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             Sheet sh = wb.createSheet(BottleneckConstants.SHEET_PLAN);
             int monthCol0 = BottleneckConstants.PLAN_COL_WEEK_START - 1; // D
@@ -290,32 +290,18 @@ class FirstMonthToWeekSplitterTest {
             sh.getRow(1).createCell(0).setCellValue(10);
             sh.getRow(1).createCell(1).setCellValue(20);
             sh.getRow(1).createCell(2).setCellValue(6);
-            String srcFormula = "($A2+$B2-$C2)/4";
-            sh.getRow(1).createCell(monthCol0).setCellFormula(srcFormula);
+            sh.getRow(1).createCell(monthCol0).setCellFormula("A2+B2-C2");
             sh.getRow(1).createCell(monthCol0 + 1).setCellValue(99);
 
-            String predictedFormula = normalizeFormula(
-                    FirstMonthToWeekSplitter.stripTrailingDivideByWeeks(srcFormula));
-            assertEquals("($A2+$B2-$C2)", predictedFormula);
-            double predictedValue = 10 + 20 - 6;
-
+            double predicted = (10 + 20 - 6) / 4.0;
             FirstMonthToWeekSplitter.split(wb);
 
-            String[] actualFormulas = new String[4];
             for (int i = 0; i < 4; i++) {
-                actualFormulas[i] = normalizeFormula(
-                        BottleneckExcelUtils.cellFormulaText(sh, 1, monthCol0 + i));
-                assertTrue(!actualFormulas[i].matches("(?is).*/\\s*4(\\.0+)?$"),
-                        "第" + (i + 1) + "周仍带 /4: " + actualFormulas[i]);
-                assertEquals(predictedFormula, actualFormulas[i], "第" + (i + 1) + "周公式");
-            }
-
-            wb.getCreationHelper().createFormulaEvaluator().evaluateAll();
-            for (int i = 0; i < 4; i++) {
-                double actual = BottleneckExcelUtils.cellDouble(sh, 1, monthCol0 + i);
-                assertEquals(predictedValue, actual, 1e-6,
-                        "第" + (i + 1) + "周求值 预测=" + predictedValue + " 实际=" + actual
-                                + " 公式=" + actualFormulas[i]);
+                Cell cell = sh.getRow(1).getCell(monthCol0 + i);
+                assertTrue(cell == null || cell.getCellType() != CellType.FORMULA,
+                        "第" + (i + 1) + "周不应保留公式");
+                assertEquals(predicted, BottleneckExcelUtils.cellDouble(sh, 1, monthCol0 + i), 1e-6,
+                        "第" + (i + 1) + "周");
             }
 
             assertEquals("Jan-27", BottleneckPlanWeekHdr.textAt(sh, 1,
@@ -325,7 +311,39 @@ class FirstMonthToWeekSplitterTest {
     }
 
     /**
-     * 对照：数值月列仍应按月/4（与公式路径不同）。
+     * 到料计划公式月：同样求值后 /4，不写公式。
+     */
+    @Test
+    void formulaMonthSplit_arrive_writesNumericQuarter() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet plan = wb.createSheet(BottleneckConstants.SHEET_PLAN);
+            int planCol0 = BottleneckConstants.PLAN_COL_WEEK_START - 1;
+            plan.createRow(0).createCell(planCol0).setCellValue("Dec-26");
+            plan.getRow(0).createCell(planCol0 + 1).setCellValue("Jan-27");
+            plan.createRow(1).createCell(planCol0).setCellValue(400);
+
+            Sheet arrive = wb.createSheet(BottleneckConstants.SHEET_ARRIVE);
+            arrive.createRow(0).createCell(0).setCellValue("料号");
+            arrive.getRow(0).createCell(1).setCellValue("Dec-26");
+            arrive.getRow(0).createCell(2).setCellValue("Jan-27");
+            arrive.createRow(1).createCell(0).setCellValue("PN1");
+            arrive.getRow(1).createCell(3).setCellValue(100);
+            arrive.getRow(1).createCell(1).setCellFormula("D2*2");
+
+            FirstMonthToWeekSplitter.split(wb);
+
+            double predicted = 200.0 / 4.0;
+            for (int i = 0; i < 4; i++) {
+                Cell cell = arrive.getRow(1).getCell(1 + i);
+                assertTrue(cell == null || cell.getCellType() != CellType.FORMULA,
+                        "到料周列不应保留公式");
+                assertEquals(predicted, BottleneckExcelUtils.cellDouble(arrive, 1, 1 + i), 1e-6);
+            }
+        }
+    }
+
+    /**
+     * 对照：数值月列仍应按月/4。
      */
     @Test
     void numericMonthSplit_predictedQuarter_matchActual() throws Exception {
@@ -345,6 +363,184 @@ class FirstMonthToWeekSplitterTest {
                         "数值第" + (i + 1) + "周");
             }
             assertEquals(80.0, BottleneckExcelUtils.cellDouble(sh, 1, monthCol0 + 4), 1e-9);
+        }
+    }
+
+    /**
+     * 投产计划：表头上从前一列公式右填漂移；表头下仍 /4 写数值。
+     * 前一列 {@code =B1+1} → 四周 {@code C1+1 / D1+1 / E1+1 / F1+1}。
+     */
+    @Test
+    void plan_aboveHeader_fillFormulaFromPrev_belowHeader_quarterValue() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet plan = wb.createSheet(BottleneckConstants.SHEET_PLAN);
+            int monthCol0 = BottleneckConstants.PLAN_COL_WEEK_START - 1; // D
+            int prevCol0 = monthCol0 - 1; // C
+
+            // 表头上方（Excel 行1）
+            plan.createRow(0);
+            plan.getRow(0).createCell(prevCol0 - 1).setCellValue(10); // B1
+            plan.getRow(0).createCell(prevCol0).setCellFormula("B1+1"); // C1
+            plan.getRow(0).createCell(monthCol0).setCellValue("meta"); // 将被四周公式覆盖
+            plan.getRow(0).createCell(monthCol0 + 1).setCellValue("keep-jan-meta");
+
+            // 表头行（Excel 行2）
+            plan.createRow(1);
+            plan.getRow(1).createCell(monthCol0).setCellValue("Dec-26");
+            plan.getRow(1).createCell(monthCol0 + 1).setCellValue("Jan-27");
+
+            // 表头下方数据
+            plan.createRow(2);
+            plan.getRow(2).createCell(monthCol0).setCellValue(400);
+            plan.getRow(2).createCell(monthCol0 + 1).setCellValue(80);
+
+            FirstMonthToWeekSplitter.split(wb);
+
+            assertEquals("12/1`12/7", BottleneckPlanWeekHdr.textAt(plan, 2, BottleneckConstants.PLAN_COL_WEEK_START));
+            String[] expected = {"C1+1", "D1+1", "E1+1", "F1+1"};
+            for (int i = 0; i < 4; i++) {
+                String actual = normalizeFormula(BottleneckExcelUtils.cellFormulaText(plan, 0, monthCol0 + i));
+                assertEquals(expected[i], actual, "表头上第" + (i + 1) + "周公式");
+            }
+            double q = 400.0 / 4.0;
+            for (int i = 0; i < 4; i++) {
+                Cell cell = plan.getRow(2).getCell(monthCol0 + i);
+                assertTrue(cell == null || cell.getCellType() != CellType.FORMULA, "表头下不应公式");
+                assertEquals(q, BottleneckExcelUtils.cellDouble(plan, 2, monthCol0 + i), 1e-6);
+            }
+            assertEquals(80.0, BottleneckExcelUtils.cellDouble(plan, 2, monthCol0 + 4), 1e-9);
+        }
+    }
+
+    /**
+     * 前一列仅有数值、无公式文本：合成左邻+1 链条并右填满四周（不回退月列）。
+     */
+    @Test
+    void plan_aboveHeader_numericPrev_synthesizesFullChain() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet plan = wb.createSheet(BottleneckConstants.SHEET_PLAN);
+            int monthCol0 = BottleneckConstants.PLAN_COL_WEEK_START - 1;
+
+            plan.createRow(0);
+            plan.getRow(0).createCell(monthCol0 - 1).setCellValue(60);
+            // 月列即使有公式也不应作为种子
+            plan.getRow(0).createCell(monthCol0).setCellFormula("Z1+99");
+
+            plan.createRow(1);
+            plan.getRow(1).createCell(monthCol0).setCellValue("Dec-26");
+            plan.getRow(1).createCell(monthCol0 + 1).setCellValue("Jan-27");
+
+            plan.createRow(2).createCell(monthCol0).setCellValue(8);
+
+            FirstMonthToWeekSplitter.split(wb);
+
+            String[] expected = {"C1+1", "D1+1", "E1+1", "F1+1"};
+            for (int i = 0; i < 4; i++) {
+                assertEquals(expected[i],
+                        normalizeFormula(BottleneckExcelUtils.cellFormulaText(plan, 0, monthCol0 + i)),
+                        "应从前一列合成并右填满，周" + (i + 1));
+            }
+            assertEquals(2.0, BottleneckExcelUtils.cellDouble(plan, 2, monthCol0), 1e-6);
+        }
+    }
+
+    @Test
+    void rebindRelativeRowsTo_bindsSharedMasterRowToCurrentRow() {
+        assertEquals("P3+1", FirstMonthToWeekSplitter.rebindRelativeRowsTo("P2+1", 3));
+        assertEquals("P3+Q3", FirstMonthToWeekSplitter.rebindRelativeRowsTo("P2+Q2", 3));
+        assertEquals("$P$2+1", FirstMonthToWeekSplitter.rebindRelativeRowsTo("$P$2+1", 3));
+        assertEquals("P3+$Q$2", FirstMonthToWeekSplitter.rebindRelativeRowsTo("P2+$Q$2", 3));
+    }
+
+    /**
+     * 复现「光学有公式、PCBA 仅数值/共享从属格」：第二行前一列无公式文本但有数值时，
+     * 仍应按「前列+1」合成右填，不能四周留空。
+     */
+    @Test
+    void plan_aboveHeader_secondRow_numericPrev_synthesizesChain() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet plan = wb.createSheet(BottleneckConstants.SHEET_PLAN);
+            int monthCol0 = BottleneckConstants.PLAN_COL_WEEK_START - 1; // D
+            int prevCol0 = monthCol0 - 1; // C
+
+            // 行1（光学）：前一列有公式
+            plan.createRow(0);
+            plan.getRow(0).createCell(prevCol0 - 1).setCellValue(75);
+            plan.getRow(0).createCell(prevCol0).setCellFormula("B1+1");
+
+            // 行2（PCBA）：前一列只有数值（模拟共享公式从属格读不出文本）
+            plan.createRow(1);
+            plan.getRow(1).createCell(prevCol0 - 1).setCellValue(59);
+            plan.getRow(1).createCell(prevCol0).setCellValue(60);
+
+            // 表头
+            plan.createRow(2);
+            plan.getRow(2).createCell(monthCol0).setCellValue("Dec-26");
+            plan.getRow(2).createCell(monthCol0 + 1).setCellValue("Jan-27");
+
+            plan.createRow(3).createCell(monthCol0).setCellValue(400);
+
+            FirstMonthToWeekSplitter.split(wb);
+
+            String[] optics = {"C1+1", "D1+1", "E1+1", "F1+1"};
+            for (int i = 0; i < 4; i++) {
+                assertEquals(optics[i],
+                        normalizeFormula(BottleneckExcelUtils.cellFormulaText(plan, 0, monthCol0 + i)),
+                        "光学周" + (i + 1));
+            }
+            // PCBA：合成 C2+1 起右填，不再留空
+            String[] pcba = {"C2+1", "D2+1", "E2+1", "F2+1"};
+            for (int i = 0; i < 4; i++) {
+                String actual = normalizeFormula(BottleneckExcelUtils.cellFormulaText(plan, 1, monthCol0 + i));
+                assertEquals(pcba[i], actual, "PCBA周" + (i + 1) + " 不应为空");
+            }
+        }
+    }
+
+    /**
+     * 共享公式从属格误带主格行号：应纠正到本行后再整式右填满四周。
+     */
+    @Test
+    void plan_aboveHeader_sharedFormulaSlave_expandsPerRow() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet plan = wb.createSheet(BottleneckConstants.SHEET_PLAN);
+            int monthCol0 = BottleneckConstants.PLAN_COL_WEEK_START - 1;
+            int prevCol0 = monthCol0 - 1;
+
+            plan.createRow(0);
+            plan.getRow(0).createCell(prevCol0 - 1).setCellValue(10);
+            XSSFCell master = (XSSFCell) plan.getRow(0).createCell(prevCol0);
+            master.setCellFormula("B1+1");
+
+            plan.createRow(1);
+            plan.getRow(1).createCell(prevCol0 - 1).setCellValue(20);
+            XSSFCell slave = (XSSFCell) plan.getRow(1).createCell(prevCol0);
+            // 模拟共享从属格：只有 t=shared si，无公式文本；若读到主格公式则行号为 1
+            CTCell ct = slave.getCTCell();
+            CTCellFormula cf = ct.isSetF() ? ct.getF() : ct.addNewF();
+            cf.setT(STCellFormulaType.SHARED);
+            cf.setSi(0);
+            cf.setStringValue("");
+            master.getCTCell().getF().setT(STCellFormulaType.SHARED);
+            master.getCTCell().getF().setSi(0);
+            master.getCTCell().getF().setRef("C1:C2");
+            // 强制从属格侧也带上误读的主格公式文本（部分文件会这样）
+            slave.getCTCell().getF().setStringValue("B1+1");
+
+            plan.createRow(2);
+            plan.getRow(2).createCell(monthCol0).setCellValue("Dec-26");
+            plan.getRow(2).createCell(monthCol0 + 1).setCellValue("Jan-27");
+            plan.createRow(3).createCell(monthCol0).setCellValue(8);
+
+            FirstMonthToWeekSplitter.split(wb);
+
+            assertEquals("C1+1", normalizeFormula(BottleneckExcelUtils.cellFormulaText(plan, 0, monthCol0)));
+            String[] pcba = {"C2+1", "D2+1", "E2+1", "F2+1"};
+            for (int i = 0; i < 4; i++) {
+                assertEquals(pcba[i],
+                        normalizeFormula(BottleneckExcelUtils.cellFormulaText(plan, 1, monthCol0 + i)),
+                        "从属行周" + (i + 1) + " 应整式复制到本行");
+            }
         }
     }
 

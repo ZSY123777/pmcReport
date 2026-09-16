@@ -33,24 +33,58 @@ class MaterialBasicInfoRepository {
         return queryInBatches(partNos, this::queryProjectBatch);
     }
 
+    /** 按项目号（ProjCode）查项目关系，同码多行按 PartNo 排序取调用方首条即可 */
+    List<MtrProjectRow> findProjectsByProjCodes(List<String> projCodes) {
+        return queryInBatches(projCodes, this::queryProjectByCodeBatch);
+    }
+
     List<MtrMpnRow> findMpnByPartNos(List<String> partNos) {
         return queryInBatches(partNos, this::queryMpnBatch);
     }
 
     private List<MtrBasicInfoRow> queryBasicInfoBatch(List<String> batch) {
         String placeholders = placeholders(batch.size());
+        // 自动获取仍只读基础列，避免 Rev 列差异拖垮回填
         String sql = "SELECT PartNo, ExtPN, DescTxt FROM Vw_MtrBasicInfo WHERE PartNo IN (" + placeholders + ")";
         return jdbcTemplate.query(sql, batch.toArray(), (rs, rowNum) -> new MtrBasicInfoRow(
                 rs.getString("PartNo"),
                 rs.getString("ExtPN"),
-                rs.getString("DescTxt")
+                rs.getString("DescTxt"),
+                null
         ));
+    }
+
+    private List<MtrBasicInfoRow> queryBasicInfoRevBatch(List<String> batch) {
+        String placeholders = placeholders(batch.size());
+        String sql = "SELECT PartNo, Rev FROM Vw_MtrBasicInfo WHERE PartNo IN (" + placeholders + ")";
+        return jdbcTemplate.query(sql, batch.toArray(), (rs, rowNum) -> new MtrBasicInfoRow(
+                rs.getString("PartNo"),
+                null,
+                null,
+                rs.getString("Rev")
+        ));
+    }
+
+    List<MtrBasicInfoRow> findBasicInfoRevsByPartNos(List<String> partNos) {
+        return queryInBatches(partNos, this::queryBasicInfoRevBatch);
     }
 
     private List<MtrProjectRow> queryProjectBatch(List<String> batch) {
         String placeholders = placeholders(batch.size());
         String sql = "SELECT PartNo, ProjCode, ProjName, [name] FROM Vw_MtrProjectRelation WHERE PartNo IN ("
                 + placeholders + ") ORDER BY PartNo, ProjCode";
+        return jdbcTemplate.query(sql, batch.toArray(), (rs, rowNum) -> new MtrProjectRow(
+                rs.getString("PartNo"),
+                rs.getString("ProjCode"),
+                rs.getString("ProjName"),
+                rs.getString("name")
+        ));
+    }
+
+    private List<MtrProjectRow> queryProjectByCodeBatch(List<String> batch) {
+        String placeholders = placeholders(batch.size());
+        String sql = "SELECT PartNo, ProjCode, ProjName, [name] FROM Vw_MtrProjectRelation WHERE ProjCode IN ("
+                + placeholders + ") ORDER BY ProjCode, PartNo";
         return jdbcTemplate.query(sql, batch.toArray(), (rs, rowNum) -> new MtrProjectRow(
                 rs.getString("PartNo"),
                 rs.getString("ProjCode"),
@@ -105,10 +139,50 @@ class MaterialBasicInfoRepository {
         return map;
     }
 
+    /** PartNo → 去重后的 Rev 列表（同料号可多版本） */
+    static Map<String, List<String>> toRevsByPartNoMap(List<MtrBasicInfoRow> rows) {
+        Map<String, List<String>> map = new LinkedHashMap<>();
+        for (MtrBasicInfoRow row : rows) {
+            if (row.getPartNo() == null) {
+                continue;
+            }
+            String rev = nullToEmpty(row.getRev()).trim();
+            if (rev.isEmpty()) {
+                map.putIfAbsent(row.getPartNo(), new ArrayList<>());
+                continue;
+            }
+            List<String> list = map.computeIfAbsent(row.getPartNo(), k -> new ArrayList<>());
+            boolean exists = false;
+            for (String existing : list) {
+                if (existing.equalsIgnoreCase(rev)) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                list.add(rev);
+            }
+        }
+        return map;
+    }
+
     static Map<String, List<MtrProjectRow>> groupProjects(List<MtrProjectRow> rows) {
         return rows.stream()
                 .filter(row -> row.getPartNo() != null)
                 .collect(Collectors.groupingBy(MtrProjectRow::getPartNo, LinkedHashMap::new, Collectors.toList()));
+    }
+
+    /** ProjCode → ProjName（同码多行取首条） */
+    static Map<String, String> toProjNameByCodeMap(List<MtrProjectRow> rows) {
+        Map<String, String> map = new LinkedHashMap<>();
+        for (MtrProjectRow row : rows) {
+            String code = nullToEmpty(row.getProjCode()).trim();
+            if (code.isEmpty()) {
+                continue;
+            }
+            map.putIfAbsent(code, nullToEmpty(row.getProjName()).trim());
+        }
+        return map;
     }
 
     static Map<String, List<MtrMpnRow>> groupMpn(List<MtrMpnRow> rows) {

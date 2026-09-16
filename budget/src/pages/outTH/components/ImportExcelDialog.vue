@@ -33,6 +33,7 @@
 import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as XLSX from 'xlsx'
+import ExcelJS from 'exceljs'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -199,10 +200,63 @@ function onDownloadClick() {
   downloadTemplate()
 }
 
-function downloadTemplate() {
+async function downloadTemplate() {
+  const hasList = props.columns.some(col => Array.isArray(col.listOptions) && col.listOptions.length)
+  if (hasList) {
+    await downloadTemplateWithExcelJs()
+    return
+  }
   const wb = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb, buildTemplateSheet(), '导入模板')
   XLSX.writeFile(wb, props.templateFileName || '导入模板.xlsx')
+}
+
+/** 含下拉限制的模板（如紧急程度：高/中/一般）用 ExcelJS 写出 dataValidation */
+async function downloadTemplateWithExcelJs() {
+  const wb = new ExcelJS.Workbook()
+  const ws = wb.addWorksheet('导入模板')
+  const headers = props.columns.map(col => col.label)
+  const samples = props.columns.map(col => (col.sample == null ? '' : col.sample))
+  ws.addRow(headers)
+  const sampleRow = ws.addRow(samples)
+
+  props.columns.forEach((col, idx) => {
+    const colNo = idx + 1
+    ws.getColumn(colNo).width = Math.max(12, Math.min(28, Math.ceil((String(col.label || '').length + 2) * 1.6)))
+    if (isDateColumn(col)) {
+      const parts = parseYmdText(col.sample)
+      if (parts) {
+        const cell = sampleRow.getCell(colNo)
+        cell.value = new Date(Date.UTC(parts.year, parts.month - 1, parts.day))
+        cell.numFmt = 'yyyy/mm/dd'
+      }
+    }
+    const options = Array.isArray(col.listOptions) ? col.listOptions.filter(Boolean) : []
+    if (options.length) {
+      // 预留到第 1000 行，导入时下拉可选
+      for (let r = 2; r <= 1000; r++) {
+        ws.getCell(r, colNo).dataValidation = {
+          type: 'list',
+          allowBlank: true,
+          formulae: [`"${options.join(',')}"`],
+          showErrorMessage: true,
+          errorTitle: '输入无效',
+          error: `只能填写：${options.join('、')}`
+        }
+      }
+    }
+  })
+
+  const buf = await wb.xlsx.writeBuffer()
+  const blob = new Blob([buf], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = props.templateFileName || '导入模板.xlsx'
+  a.click()
+  URL.revokeObjectURL(url)
 }
 
 /** 按当前列定义导出已有数据行（扩展录入：选单号后带出明细） */

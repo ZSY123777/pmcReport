@@ -26,6 +26,7 @@ function resolvePoiDownloadBaseUrl() {
 }
 
 export const BOTTLENECK_CATEGORY_FORMULA = 'bottleneck_integrate_formula'
+export const BOTTLENECK_CATEGORY_FORMULA_UNMERGE = 'bottleneck_integrate_formula_unmerge'
 export const BOTTLENECK_CATEGORY_VALUE = 'bottleneck_integrate_value'
 export const BOTTLENECK_CATEGORY_SPLIT_MONTH = 'split_month_week'
 export const BOTTLENECK_CATEGORY_SPLIT_MONTH_LEGACY = 'bottleneck_split_month_week'
@@ -43,9 +44,12 @@ poiRequest.interceptors.response.use(
   }
 )
 
-function postIntegrate(path, file, selectedModels = []) {
+function postIntegrate(path, file, selectedModels = [], progressJobId = '') {
   const formData = new FormData()
   formData.append('file', file)
+  if (progressJobId) {
+    formData.append('progress_job_id', String(progressJobId))
+  }
   if (Array.isArray(selectedModels) && selectedModels.length) {
     const cleaned = selectedModels
       .map(m => (m == null ? '' : String(m).trim()))
@@ -91,8 +95,17 @@ export function downloadBottleneckTemplate() {
  * @param {File} file
  * @param {string[]} [selectedModels]
  */
-export function integrateBottleneckFormula(file, selectedModels = []) {
-  return postIntegrate('/bottleneck/integrate-formula', file, selectedModels)
+export function integrateBottleneckFormula(file, selectedModels = [], progressJobId = '') {
+  return postIntegrate('/bottleneck/integrate-formula', file, selectedModels, progressJobId)
+}
+
+/**
+ * 上传 Excel 并执行集成数据（公式版，单料号不合并 I 列）
+ * @param {File} file
+ * @param {string[]} [selectedModels]
+ */
+export function integrateBottleneckFormulaUnmerge(file, selectedModels = [], progressJobId = '') {
+  return postIntegrate('/bottleneck/integrate-formula-unmerge-pn', file, selectedModels, progressJobId)
 }
 
 /**
@@ -100,8 +113,8 @@ export function integrateBottleneckFormula(file, selectedModels = []) {
  * @param {File} file
  * @param {string[]} [selectedModels]
  */
-export function integrateBottleneckValue(file, selectedModels = []) {
-  return postIntegrate('/bottleneck/integrate-value', file, selectedModels)
+export function integrateBottleneckValue(file, selectedModels = [], progressJobId = '') {
+  return postIntegrate('/bottleneck/integrate-value', file, selectedModels, progressJobId)
 }
 
 export function previewSplitFirstMonth(file) {
@@ -122,9 +135,10 @@ export function splitBottleneckFirstMonthToWeek(file, selectedSheets = []) {
 /**
  * 轮询瓶颈集成实时进度。开发环境直连 8081，与长 POST 错开 webpack 代理连接。
  */
-export function getBottleneckIntegrateProgress() {
+export function getBottleneckIntegrateProgress(jobId = '') {
   return axios.get(`${resolvePoiDirectBaseUrl()}/bottleneck/integrate-progress`, {
-    timeout: 8000
+    timeout: 8000,
+    params: jobId ? { jobId } : undefined
   }).then(response => response.data)
 }
 
@@ -132,9 +146,13 @@ export function getBottleneckIntegrateProgress() {
  * 查询历史集成结果列表（公式版 + 数值版）
  */
 export async function listBottleneckIntegrateFiles() {
-  const [formulaRes, valueRes, splitRes, splitLegacyRes] = await Promise.all([
+  const [formulaRes, formulaUnmergeRes, valueRes, splitRes, splitLegacyRes] = await Promise.all([
     poiRequest.get('/excel/files', {
       params: { category: BOTTLENECK_CATEGORY_FORMULA },
+      timeout: 30000
+    }),
+    poiRequest.get('/excel/files', {
+      params: { category: BOTTLENECK_CATEGORY_FORMULA_UNMERGE },
       timeout: 30000
     }),
     poiRequest.get('/excel/files', {
@@ -152,6 +170,10 @@ export async function listBottleneckIntegrateFiles() {
   ])
   const formulaList = formulaRes && formulaRes.code === 200 && Array.isArray(formulaRes.data)
     ? formulaRes.data
+    : []
+  const formulaUnmergeList = formulaUnmergeRes && formulaUnmergeRes.code === 200
+    && Array.isArray(formulaUnmergeRes.data)
+    ? formulaUnmergeRes.data
     : []
   const valueList = valueRes && valueRes.code === 200 && Array.isArray(valueRes.data)
     ? valueRes.data
@@ -196,7 +218,7 @@ export async function listBottleneckIntegrateFiles() {
     return rem > 0 ? `${min} 分 ${rem} 秒` : `${min} 分`
   }
 
-  const merged = [...formulaList, ...valueList, ...splitList].map((row) => {
+  const merged = [...formulaList, ...formulaUnmergeList, ...valueList, ...splitList].map((row) => {
     const elapsedMs = row.elapsed_ms ?? row.elapsedMs
     return {
       ...row,
@@ -218,6 +240,7 @@ export function clearBottleneckIntegrateHistory() {
 export function bottleneckIntegrateModeLabel(category) {
   if (category === BOTTLENECK_CATEGORY_VALUE) return '数值版'
   if (category === BOTTLENECK_CATEGORY_FORMULA) return '公式版'
+  if (category === BOTTLENECK_CATEGORY_FORMULA_UNMERGE) return '不合并公式'
   if (category === BOTTLENECK_CATEGORY_SPLIT_MONTH || category === BOTTLENECK_CATEGORY_SPLIT_MONTH_LEGACY) {
     return '拆月成周'
   }

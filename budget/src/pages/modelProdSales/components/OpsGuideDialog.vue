@@ -232,7 +232,7 @@
               </tr>
             </tbody>
           </table>
-          <p class="guide-note">生成与汇总可能较久；请勿重复连点。他人正在生成时会提示占用。</p>
+          <p class="guide-note">生成与汇总可能较久；请勿对同一操作重复连点。多人可同时生成。</p>
         </section>
 
         <section id="g-rollup" class="guide-sec">

@@ -11,3 +11,6 @@
 /desktop-agent/.env
 /desktop-agent/**/__pycache__
 /budget/dist.zip
+/.local-deploy
+/docs/daily
+/部署脚本/logs

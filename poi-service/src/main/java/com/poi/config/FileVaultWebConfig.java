@@ -18,7 +18,10 @@ public class FileVaultWebConfig implements WebMvcConfigurer {
                 .excludePathPatterns(
                         "/file-vault/auth/login",
                         "/file-vault/auth/register",
-                        "/file-vault/auth/usernames"
+                        "/file-vault/auth/usernames",
+                        "/**/file-vault/auth/login",
+                        "/**/file-vault/auth/register",
+                        "/**/file-vault/auth/usernames"
                 );
     }
 }

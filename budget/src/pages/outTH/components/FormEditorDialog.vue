@@ -413,7 +413,7 @@ function save() {
   }
   const dateResult = props.tryNormalizeDate(header.actualSuzhouDate, { allowExcelSerial: false })
   if (!dateResult?.ok || !dateResult.value) {
-    ElMessage.error('缺少出苏州日期（应来自首行物料）。请回到列表补全物料日期，或重新从物料建单。')
+    ElMessage.error('缺少出苏州日期（应来自首行物料）。请回到列表补全物料日期，或重新新增物料。')
     return
   }
   header.actualSuzhouDate = dateResult.value

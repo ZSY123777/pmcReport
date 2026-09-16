@@ -44,7 +44,7 @@
           class="out-th-side-menu"
           @close="onSideMenuClose"
           @select="onSideNavSelect">
-          <el-sub-menu v-if="!isViewer && (canCreateMaterial || canManageOutTh)" index="edit">
+          <el-sub-menu v-if="canCreateMaterial || canExtendedEntry" index="edit">
             <template #title>
               <span>编辑</span>
             </template>
@@ -52,7 +52,7 @@
               <el-icon><Plus /></el-icon>
               <span class="out-th-side-item-text">新增物料</span>
             </el-menu-item>
-            <el-menu-item v-if="canManageOutTh" index="extendedEntry" data-guide="extendedEntry">
+            <el-menu-item v-if="canExtendedEntry" index="extendedEntry" data-guide="extendedEntry">
               <el-icon><Document /></el-icon>
               <span class="out-th-side-item-text">扩展录入</span>
             </el-menu-item>
@@ -84,32 +84,38 @@
               <span class="out-th-side-item-text">已完结物料列表</span>
             </el-menu-item>
           </el-sub-menu>
-          <el-sub-menu v-if="!isViewer && canManageOutTh" index="extend">
+          <el-sub-menu v-if="canExport || canAccessFiles" index="extend">
             <template #title>
               <span>扩展</span>
             </template>
-            <el-menu-item index="export">
+            <el-menu-item v-if="canExport" index="export">
               <el-icon><Download /></el-icon>
               <span class="out-th-side-item-text">导出</span>
             </el-menu-item>
-            <el-menu-item index="files" v-if="canManageOutTh">
+            <el-menu-item index="files" v-if="canAccessFiles">
               <el-icon><FolderOpened /></el-icon>
               <span class="out-th-side-item-text">文件记录</span>
             </el-menu-item>
           </el-sub-menu>
-          <el-sub-menu v-if="!isViewer && (canCreateMaterial || canManageOutTh || canGrantRoles)" index="config">
+          <el-sub-menu v-if="canViewBlocked || canViewCustoms || canViewWarehouse || canGrantRoles" index="config">
             <template #title>
               <span>配置</span>
             </template>
-            <el-menu-item v-if="canCreateMaterial || canManageOutTh" index="blocked">
+            <el-menu-item v-if="canViewBlocked" index="blocked">
               <el-icon><CircleClose /></el-icon>
               <span class="out-th-side-item-text">暂时无法出口</span>
             </el-menu-item>
-            <el-menu-item v-if="canCreateMaterial || canManageOutTh" index="customs" data-guide="customs">
+            <el-menu-item v-if="canViewCustoms" index="customs" data-guide="customs">
               <el-icon><Document /></el-icon>
               <span class="out-th-side-item-text">报关资料</span>
+              <span
+                v-if="canSeeCustomsPendingBadge() && customsPendingBadgeCount > 0"
+                class="out-th-side-badge"
+                title="待物料管理员确认">
+                {{ customsPendingBadgeCount > 99 ? '99+' : customsPendingBadgeCount }}
+              </span>
             </el-menu-item>
-            <el-menu-item v-if="canCreateMaterial || canManageOutTh" index="warehouseLocation">
+            <el-menu-item v-if="canViewWarehouse" index="warehouseLocation">
               <el-icon><OfficeBuilding /></el-icon>
               <span class="out-th-side-item-text">仓位</span>
             </el-menu-item>
@@ -131,117 +137,29 @@
     <div class="top-toolbar">
       <div class="toolbar-content">
         <div class="toolbar-section">
-          <span class="label">外发月份</span>
+          <span class="label">出苏州日期</span>
           <div class="month-range-dual">
-            <el-popover
-              :visible="monthWheelOpen === 'start'"
-              placement="bottom-start"
-              :width="220"
-              trigger="click"
-              :teleported="true"
-              popper-class="out-th-month-wheel-popper"
-              @update:visible="(v) => onMonthWheelOpenChange('start', v)">
-              <template #reference>
-                <button type="button" class="month-wheel-trigger" :class="{ 'is-open': monthWheelOpen === 'start' }">
-                  <span>{{ formatMonthWheelLabel(monthStart) }}</span>
-                  <el-icon class="month-wheel-caret"><ArrowDown /></el-icon>
-                </button>
-              </template>
-              <div class="month-wheel-panel">
-                <div class="month-wheel-highlight" />
-                <div class="month-wheel-cols">
-                  <div
-                    ref="monthStartYearEl"
-                    class="month-wheel-col"
-                    @scroll.passive="() => onMonthWheelScroll('start', 'year')">
-                    <div class="month-wheel-pad" />
-                    <div
-                      v-for="y in monthWheelYears"
-                      :key="`sy-${y}`"
-                      class="month-wheel-item"
-                      :class="{ active: monthWheelDraft.start.year === y }"
-                      @click="pickMonthWheelValue('start', 'year', y)">
-                      {{ y }}年
-                    </div>
-                    <div class="month-wheel-pad" />
-                  </div>
-                  <div
-                    ref="monthStartMonthEl"
-                    class="month-wheel-col"
-                    @scroll.passive="() => onMonthWheelScroll('start', 'month')">
-                    <div class="month-wheel-pad" />
-                    <div
-                      v-for="m in 12"
-                      :key="`sm-${m}`"
-                      class="month-wheel-item"
-                      :class="{ active: monthWheelDraft.start.month === m }"
-                      @click="pickMonthWheelValue('start', 'month', m)">
-                      {{ m }}月
-                    </div>
-                    <div class="month-wheel-pad" />
-                  </div>
-                </div>
-                <div class="month-wheel-actions">
-                  <button type="button" class="month-wheel-btn" @click="closeMonthWheel">取消</button>
-                  <button type="button" class="month-wheel-btn is-primary" @click="confirmMonthWheel('start')">确定</button>
-                </div>
-              </div>
-            </el-popover>
+            <el-date-picker
+              v-model="monthStart"
+              type="date"
+              value-format="YYYY-MM-DD"
+              format="YYYY/MM/DD"
+              placeholder="开始日期"
+              :clearable="false"
+              :disabled-date="disableStartAfterEnd"
+              class="out-th-date-bound"
+              @change="onDateBoundChange" />
             <span class="month-range-sep">至</span>
-            <el-popover
-              :visible="monthWheelOpen === 'end'"
-              placement="bottom-start"
-              :width="220"
-              trigger="click"
-              :teleported="true"
-              popper-class="out-th-month-wheel-popper"
-              @update:visible="(v) => onMonthWheelOpenChange('end', v)">
-              <template #reference>
-                <button type="button" class="month-wheel-trigger" :class="{ 'is-open': monthWheelOpen === 'end' }">
-                  <span>{{ formatMonthWheelLabel(monthEnd) }}</span>
-                  <el-icon class="month-wheel-caret"><ArrowDown /></el-icon>
-                </button>
-              </template>
-              <div class="month-wheel-panel">
-                <div class="month-wheel-highlight" />
-                <div class="month-wheel-cols">
-                  <div
-                    ref="monthEndYearEl"
-                    class="month-wheel-col"
-                    @scroll.passive="() => onMonthWheelScroll('end', 'year')">
-                    <div class="month-wheel-pad" />
-                    <div
-                      v-for="y in monthWheelYears"
-                      :key="`ey-${y}`"
-                      class="month-wheel-item"
-                      :class="{ active: monthWheelDraft.end.year === y }"
-                      @click="pickMonthWheelValue('end', 'year', y)">
-                      {{ y }}年
-                    </div>
-                    <div class="month-wheel-pad" />
-                  </div>
-                  <div
-                    ref="monthEndMonthEl"
-                    class="month-wheel-col"
-                    @scroll.passive="() => onMonthWheelScroll('end', 'month')">
-                    <div class="month-wheel-pad" />
-                    <div
-                      v-for="m in 12"
-                      :key="`em-${m}`"
-                      class="month-wheel-item"
-                      :class="{ active: monthWheelDraft.end.month === m }"
-                      @click="pickMonthWheelValue('end', 'month', m)">
-                      {{ m }}月
-                    </div>
-                    <div class="month-wheel-pad" />
-                  </div>
-                </div>
-                <div class="month-wheel-actions">
-                  <button type="button" class="month-wheel-btn" @click="closeMonthWheel">取消</button>
-                  <button type="button" class="month-wheel-btn is-primary" @click="confirmMonthWheel('end')">确定</button>
-                </div>
-              </div>
-            </el-popover>
+            <el-date-picker
+              v-model="monthEnd"
+              type="date"
+              value-format="YYYY-MM-DD"
+              format="YYYY/MM/DD"
+              placeholder="结束日期"
+              :clearable="false"
+              :disabled-date="disableEndBeforeStart"
+              class="out-th-date-bound"
+              @change="onDateBoundChange" />
           </div>
         </div>
       </div>
@@ -250,26 +168,6 @@
     <div class="slicer-panel">
       <div class="toolbar-buttons">
           <el-button type="primary" plain class="toolbar-btn" :loading="loading" :disabled="loading" @click="queryData">查询</el-button>
-          <el-button
-            v-if="canCreateFormFromMaterials && (activeTab === 'form' || activeTab === 'detail')"
-            type="primary"
-            plain
-            class="toolbar-btn"
-            data-guide="createForm"
-            :disabled="loading || createFormSaving"
-            @click="openAddFormDialog">
-            从物料建单
-          </el-button>
-          <el-button
-            v-if="canCreateFormFromMaterials && activeTab === 'detail' && formCreateMode"
-            type="primary"
-            plain
-            class="toolbar-btn"
-            :loading="createFormSaving"
-            :disabled="!canConfirmCreateFormFromList || createFormSaving || loading"
-            @click="confirmCreateFormFromList">
-            确认建单（已选 {{ selectedUnboundDetailCount }}）
-          </el-button>
           <el-button
             v-if="canAccessTodo && activeTab === 'form'"
             type="primary"
@@ -375,17 +273,19 @@
                 v-if="modelKeyword.trim()"
                 class="slicer-clear-icon"
                 title="清除"
-                @click.stop="modelKeyword = ''">✕</span>
+                @click.stop="clearModelKeywordFilter">✕</span>
             </div>
             <el-input
-              v-model="modelKeyword"
+              v-model="modelKeywordInput"
               clearable
               size="small"
               class="formno-filter-input"
               type="textarea"
               :autosize="{ minRows: 1, maxRows: 4 }"
-              placeholder="模糊匹配；多料号可粘贴，每行一个或逗号分隔"
-              @clear="modelKeyword = ''" />
+              placeholder="多料号：每行一个或逗号分隔；Enter 或点查询"
+              @keydown.enter.exact.prevent="applyModelKeywordFilter()"
+              @clear="clearModelKeywordFilter" />
+            <el-button size="small" type="primary" plain class="model-filter-query-btn" @click="applyModelKeywordFilter()">查询</el-button>
           </div>
           <div
             v-for="field in currentSlicerFields"
@@ -429,11 +329,6 @@
     </div>
 
     <div class="ledger-card">
-      <div v-if="activeTab === 'detail' && formCreateMode" class="form-lifecycle-bar is-create">
-        <b>正在建单：</b>
-        <span>请勾选「无表单」物料（可多选），再点工具栏「确认建单」。出苏州日期自动取首条物料。</span>
-        <el-button link type="primary" @click="cancelFormCreateMode">取消建单</el-button>
-      </div>
       <div class="out-th-main-panels">
       <div v-show="activeTab === 'form' || activeTab === 'formClosed' || activeTab === 'todo'" ref="formTableContainerRef" class="table-container list-table-panel">
         <div ref="formTableWrapRef" class="table-body-wrap">
@@ -459,6 +354,13 @@
               <div class="row-op-actions" @click.stop>
                 <button type="button" class="row-op-chip is-blue" @click="onFormActionCommand('view', row)">详情</button>
                 <button v-if="canOperateForm(row)" type="button" class="row-op-chip is-green" @click="onFormActionCommand('edit', row)">编辑</button>
+                <button
+                  v-if="canShareForm(row)"
+                  type="button"
+                  class="row-op-chip is-blue"
+                  @click="openFormShareDialog(row)">
+                  分享
+                </button>
                 <button
                   v-if="canManageOutTh && normalizeOutThStatus(row.status) !== '结案'"
                   type="button"
@@ -597,6 +499,7 @@
                 :disabled="!String(row.formNo || '').trim()"
                 @click.stop="jumpToDetailByFormNo(row.formNo)">
                 {{ row.formNo || '—' }}
+                <span v-if="row.sharedToMe" class="form-share-badge">分享给我</span>
               </button>
               <span
                 v-else-if="col.prop === 'customsSummary'"
@@ -870,7 +773,7 @@
           size="small"
           :loading="fillAutofillLoading"
           :disabled="fillDialogSaving || fillAutofillLoading"
-          title="按料号从物料库获取；项目/项目号/描述仅空字段才填写，已有内容不覆盖"
+          title="按料号取描述/项目；若已填项目号则按项目号取项目名；会覆盖已有内容；Enter 也可触发"
           @click="autofillFillRowsByModel">
           自动获取
         </el-button>
@@ -949,13 +852,14 @@
                     'is-readonly-key': isFillReadonlyKeyProp(col.prop),
                     'is-waybill-key': fillDialogMode === 'extended' && col.prop === 'waybillNo',
                     'is-waybill-empty': fillDialogMode === 'extended' && col.prop === 'waybillNo' && !String(row.waybillNo || '').trim(),
-                    'is-model-flash': col.prop === 'model' && fillModelFlashRows.has(getFillActualRowIndex(rowIndex))
+                    'is-model-flash': fillFlashProp === col.prop && fillFlashRows.has(getFillActualRowIndex(rowIndex))
                   }"
                   :title="isFillDateColumn(col.prop) ? undefined : String(row[col.prop] || '')"
                   @mousedown.left="onFillCellMouseDown($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
                   @mouseenter="onFillCellMouseEnter(getFillActualRowIndex(rowIndex), colIndex)"
                   @mouseup.left="onFillCellMouseUp($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
                   @click="onFillCellClick($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
+                  @dblclick="onFillCellDblClick($event, getFillActualRowIndex(rowIndex), colIndex, col.prop)"
                   @keydown="handleFillCellKeyDown($event, getFillActualRowIndex(rowIndex), colIndex)"
                   @paste="handleFillPaste">
                   <div v-if="isFillUrgencyColumn(col.prop)" class="urgency-cell" @click.stop>
@@ -980,7 +884,11 @@
                       </template>
                     </el-dropdown>
                   </div>
-                  <div v-else-if="isFillWarehouseColumn(col.prop)" class="warehouse-cell" @click.stop @keydown.stop>
+                  <div
+                    v-else-if="isFillWarehouseColumn(col.prop)"
+                    class="warehouse-cell"
+                    @click.stop
+                    @paste.prevent="handleFillPaste">
                     <el-select
                       class="warehouse-select"
                       :model-value="String(row.warehouseLocation || '').trim() || undefined"
@@ -1057,8 +965,7 @@
                     @keydown.esc="stopFillEdit"
                     @keydown.arrow-up.prevent="moveToFillCell(getFillActualRowIndex(rowIndex) - 1, colIndex)"
                     @keydown.arrow-down.prevent="moveToFillCell(getFillActualRowIndex(rowIndex) + 1, colIndex)"
-                    @keydown.arrow-left.prevent="moveToFillCell(getFillActualRowIndex(rowIndex), colIndex - 1)"
-                    @keydown.arrow-right.prevent="moveToFillCell(getFillActualRowIndex(rowIndex), colIndex + 1)"
+                    @dblclick.prevent="onFillInputDblClick"
                     @paste="handleFillPaste" />
                 </td>
               </tr>
@@ -1067,11 +974,11 @@
         </div>
         <div class="excel-hint">
           <el-icon><InfoFilled /></el-icon>
-          <span v-if="fillDialogMode === 'extended'">提示：单号/料号只读定位；仓位可输入模糊匹配或下拉（仅启用的 SAP 库存地点）；<b class="fill-waybill-em">运单号、PO&样品必填</b>（PO&样品仅「样品」或数字/字母）；出苏州/到厂日期按行保存；其余空字段本次不改。通过「选择单号」或「Excel 导入（先选单号导出）」载入，不可手工增删行。复制/粘贴/撤销不额外受限。</span>
+          <span v-if="fillDialogMode === 'extended'">提示：单号/料号只读定位；仓位可输入模糊匹配或下拉（仅启用的 SAP 库存地点）；<b class="fill-waybill-em">运单号、版本、PO&样品必填</b>（PO&样品仅「样品」或数字/字母）；出苏州/到厂日期按行保存；其余空字段本次不改。通过「选择单号」或「Excel 导入（先选单号导出）」载入，不可手工增删行。复制/粘贴/撤销不额外受限。</span>
           <span v-else-if="fillDialogMode === 'formEdit'">提示：按新增物料规则编辑明细；待办可增删行；仓位可模糊匹配或下拉选择；报关由料号清单自动关联。Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴。</span>
-          <span v-else-if="fillIsSingleRowEdit">提示：编辑无表单物料；有表单号请用「编辑物料」；状态只能在表单上改。</span>
+          <span v-else-if="fillIsSingleRowEdit">提示：编辑物料行；状态只能在表单上改。</span>
           <span v-else-if="fillIsSingleRowCreate">
-            提示：支持 Excel 多行粘贴；Shift+拖选；带 * 为必填；报关由料号清单自动关联；表头可拖拽调列宽；Ctrl+Z 撤销；可点「自动获取」按料号带出项目/项目号/描述（仅空字段填写，已有内容不覆盖）。多行保存后合并为同一张新表单。
+            提示：支持 Excel 多行粘贴；Shift+拖选；带 * 为必填；报关由料号清单自动关联；表头可拖拽调列宽；Ctrl+Z 撤销；可点「自动获取」或按 Enter：料号+项目号→描述+项目；仅料号→项目/项目号/描述（覆盖已有内容）。版本须在物料库同料号 Rev 中。保存后自动生成单号（同一批物料同一张表单）。
           </span>
           <span v-else>提示：带 * 为必填；Shift+拖选多格；Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴；报关资料不可手改。</span>
         </div>
@@ -1110,8 +1017,8 @@
         :style="fillModelGuideStyle"
         @click="clearFillModelFlash">
         <div class="fill-model-guide-bubble">
-          <div class="fill-model-guide-title">请先填写「料号」</div>
-          <div class="fill-model-guide-desc">自动获取需根据料号查询项目 / 项目号 / 描述</div>
+          <div class="fill-model-guide-title">请先填写「料号」或「项目号」</div>
+          <div class="fill-model-guide-desc">有料号+项目号：按料号取描述、按项目号取项目；仅料号：取项目/项目号/描述</div>
         </div>
         <div class="fill-model-guide-arrow" aria-hidden="true" />
       </div>
@@ -1370,326 +1277,504 @@
       </template>
     </el-dialog>
 
-    <!-- 暂时无法出口（PMC / 物料管理员可维护） -->
+    <!-- 暂时无法出口：主界面仅查询 + 列表 -->
     <el-dialog
       v-model="blockedModelVisible"
       title="暂时无法出口"
-      width="720px"
+      width="920px"
+      top="6vh"
       append-to-body
       destroy-on-close
+      class="out-th-config-dialog"
       @open="loadBlockedModels">
-      <p class="page-admin-hint">维护暂时无法出口料号；支持批量粘贴或 Excel 导入。</p>
-      <div v-if="canEditConfigLists" class="blocked-batch-add">
-        <el-input
-          v-model="blockedModelDraft"
-          type="textarea"
-          :rows="3"
-          placeholder="料号（每行一个，或逗号/分号/Tab 分隔）" />
-        <el-input
-          v-model="blockedRemarkDraft"
-          type="textarea"
-          :rows="2"
-          resize="none"
-          class="blocked-remark-draft"
-          placeholder="备注（可选，写入本次新增）" />
-        <div class="blocked-batch-actions">
-          <el-button @click="openBlockedImportDialog">Excel导入</el-button>
-          <el-button type="primary" :loading="blockedModelSaving" @click="addBlockedModelsBatch">批量新增</el-button>
+      <div class="config-dialog-body">
+        <p class="config-dialog-hint">维护暂时无法出口料号。</p>
+        <div class="config-toolbar">
+          <el-input
+            v-model="blockedModelKeywordInput"
+            clearable
+            type="textarea"
+            :autosize="{ minRows: 1, maxRows: 3 }"
+            placeholder="查询料号：每行一个，或逗号 / 分号 / Tab 分隔"
+            class="config-toolbar-search"
+            @keydown.enter.exact.prevent="flushBlockedModelKeyword()"
+            @clear="flushBlockedModelKeyword('')" />
+          <div class="config-toolbar-actions">
+            <el-button type="primary" size="small" @click="flushBlockedModelKeyword()">查询</el-button>
+            <el-button v-if="canEditBlocked" size="small" @click="blockedAddVisible = true">新增</el-button>
+            <el-button
+              v-if="canEditBlocked"
+              type="danger"
+              plain
+              size="small"
+              :disabled="!blockedModelSelectedRows.length || blockedModelSaving"
+              :loading="blockedModelSaving"
+              @click="removeBlockedModelsBatch">
+              批量删除{{ blockedModelSelectedRows.length ? `（${blockedModelSelectedRows.length}）` : '' }}
+            </el-button>
+          </div>
         </div>
-      </div>
-      <div class="config-list-toolbar">
-        <el-input
-          v-model="blockedModelKeywordInput"
-          clearable
-          size="small"
-          placeholder="模糊查询料号 / 备注"
-          class="config-list-search"
-          @clear="flushBlockedModelKeyword" />
-        <el-button
-          v-if="canEditConfigLists"
-          type="danger"
-          plain
-          size="small"
-          :disabled="!blockedModelSelectedRows.length || blockedModelSaving"
-          :loading="blockedModelSaving"
-          @click="removeBlockedModelsBatch">
-          批量删除{{ blockedModelSelectedRows.length ? `（${blockedModelSelectedRows.length}）` : '' }}
-        </el-button>
-      </div>
-      <el-table
-        v-loading="blockedModelLoading"
-        :data="blockedModelPagedRows"
-        border
-        size="small"
-        empty-text="暂无记录"
-        style="margin-top: 8px;"
-        max-height="360"
-        @selection-change="onBlockedModelSelectionChange">
-        <el-table-column v-if="canEditConfigLists" type="selection" width="42" align="center" />
-        <el-table-column prop="model" label="料号" min-width="160" :resizable="true">
-          <template #default="{ row }">
-            <el-input
-              v-if="canEditConfigLists && blockedEditId === row.id"
-              v-model="blockedEditModel"
-              size="small"
-              @keyup.enter="saveBlockedModelEdit(row)" />
-            <span v-else>{{ row.model }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="remark" label="备注" min-width="220" show-overflow-tooltip :resizable="true">
-          <template #default="{ row }">
-            <el-input
-              v-if="canEditConfigLists && blockedEditId === row.id"
-              v-model="blockedEditRemark"
-              size="small"
-              class="blocked-remark-edit"
-              @keyup.enter="saveBlockedModelEdit(row)" />
-            <el-tooltip
-              v-else
-              :content="row.remark || '—'"
-              :disabled="!row.remark"
-              placement="top"
-              :show-after="400">
-              <span class="blocked-remark-text">{{ row.remark || '—' }}</span>
-            </el-tooltip>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="canEditConfigLists" label="操作" min-width="60" align="center">
-          <template #default="{ row }">
-            <div class="row-op-actions">
-              <template v-if="blockedEditId === row.id">
-                <button type="button" class="row-op-chip is-green" :disabled="blockedModelSaving" @click="saveBlockedModelEdit(row)">保存</button>
-                <button type="button" class="row-op-chip is-muted" @click="cancelBlockedModelEdit">取消</button>
+        <div class="config-dialog-table-wrap">
+          <el-table
+            v-loading="blockedModelLoading"
+            :data="blockedModelPagedRows"
+            border
+            size="small"
+            empty-text="暂无记录"
+            height="100%"
+            @selection-change="onBlockedModelSelectionChange">
+            <el-table-column v-if="canEditBlocked" type="selection" width="42" align="center" />
+            <el-table-column prop="model" label="料号" min-width="160" :resizable="true">
+              <template #default="{ row }">
+                <el-input
+                  v-if="canEditBlocked && blockedEditId === row.id"
+                  v-model="blockedEditModel"
+                  size="small"
+                  @keyup.enter="saveBlockedModelEdit(row)" />
+                <span v-else>{{ row.model }}</span>
               </template>
-              <template v-else>
-                <button type="button" class="row-op-chip is-green" @click="startBlockedModelEdit(row)">编辑</button>
-                <button type="button" class="row-op-chip is-pink" @click="removeBlockedModel(row)">删除</button>
+            </el-table-column>
+            <el-table-column prop="remark" label="备注" min-width="200" show-overflow-tooltip :resizable="true">
+              <template #default="{ row }">
+                <el-input
+                  v-if="canEditBlocked && blockedEditId === row.id"
+                  v-model="blockedEditRemark"
+                  size="small"
+                  class="blocked-remark-edit"
+                  @keyup.enter="saveBlockedModelEdit(row)" />
+                <el-tooltip
+                  v-else
+                  :content="row.remark || '—'"
+                  :disabled="!row.remark"
+                  placement="top"
+                  :show-after="400">
+                  <span class="blocked-remark-text">{{ row.remark || '—' }}</span>
+                </el-tooltip>
               </template>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-      <div class="config-list-pager">
-        <el-pagination
-          v-model:current-page="blockedModelPage.pageNum"
-          v-model:page-size="blockedModelPage.pageSize"
-          :page-sizes="CONFIG_LIST_PAGE_SIZES"
-          layout="total, sizes, prev, pager, next"
-          :total="blockedModelFilteredRows.length" />
+            </el-table-column>
+            <el-table-column prop="createdBy" label="创建人" width="100" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.createdBy || '—' }}</template>
+            </el-table-column>
+            <el-table-column prop="createdAt" label="创建时间" width="160">
+              <template #default="{ row }">{{ formatOutThDateTime(row.createdAt) || '—' }}</template>
+            </el-table-column>
+            <el-table-column v-if="canEditBlocked" label="操作" width="132" align="center" fixed="right">
+              <template #default="{ row }">
+                <div class="row-op-actions">
+                  <template v-if="blockedEditId === row.id">
+                    <button type="button" class="row-op-chip is-green" :disabled="blockedModelSaving" @click="saveBlockedModelEdit(row)">保存</button>
+                    <button type="button" class="row-op-chip is-muted" @click="cancelBlockedModelEdit">取消</button>
+                  </template>
+                  <template v-else>
+                    <button type="button" class="row-op-chip is-green" @click="startBlockedModelEdit(row)">编辑</button>
+                    <button type="button" class="row-op-chip is-pink" @click="removeBlockedModel(row)">删除</button>
+                  </template>
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+        <div class="config-list-pager">
+          <el-pagination
+            v-model:current-page="blockedModelPage.pageNum"
+            v-model:page-size="blockedModelPage.pageSize"
+            :page-sizes="CONFIG_LIST_PAGE_SIZES"
+            layout="total, sizes, prev, pager, next"
+            :total="blockedModelFilteredRows.length" />
+        </div>
       </div>
       <template #footer>
         <el-button type="primary" @click="blockedModelVisible = false">关闭</el-button>
       </template>
     </el-dialog>
 
-    <!-- 报关资料料号清单：关联列表/待办「报关资料」列（有/无） -->
+    <el-dialog
+      v-model="blockedAddVisible"
+      title="新增 · 暂时无法出口"
+      width="560px"
+      append-to-body
+      destroy-on-close
+      class="out-th-config-add-dialog"
+      @closed="blockedModelDraft = ''; blockedRemarkDraft = ''">
+      <p class="config-dialog-hint">粘贴料号批量新增，或下载模板后 Excel 导入。</p>
+      <el-input
+        v-model="blockedModelDraft"
+        type="textarea"
+        :rows="6"
+        placeholder="料号：每行一个，或逗号 / 分号 / Tab 分隔" />
+      <el-input
+        v-model="blockedRemarkDraft"
+        type="textarea"
+        :rows="2"
+        resize="none"
+        class="config-add-remark"
+        placeholder="备注（可选，写入本次新增）" />
+      <template #footer>
+        <el-button @click="openBlockedImportDialog">Excel导入</el-button>
+        <el-button @click="blockedAddVisible = false">取消</el-button>
+        <el-button type="primary" :loading="blockedModelSaving" @click="addBlockedModelsBatch">批量新增</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 报关资料：主界面仅查询 + 列表 -->
     <el-dialog
       v-model="customsModelVisible"
       title="报关资料"
-      width="720px"
+      width="920px"
+      top="6vh"
       append-to-body
       destroy-on-close
+      class="out-th-config-dialog"
       @open="loadCustomsModels">
-      <p class="page-admin-hint">维护料号与品名；命中后台账「报关资料」显示「有」（不可手改）。</p>
-      <div v-if="canEditConfigLists" class="blocked-batch-add">
-        <el-input
-          v-model="customsModelDraft"
-          type="textarea"
-          :rows="3"
-          placeholder="每行：料号[Tab或逗号]品名；也可只写料号" />
-        <div class="blocked-batch-actions">
-          <el-button @click="openCustomsImportDialog">Excel导入</el-button>
-          <el-button type="primary" :loading="customsModelSaving" @click="addCustomsModelsBatch">批量新增</el-button>
+      <div class="config-dialog-body">
+        <p class="config-dialog-hint">
+          维护料号与品名；仅「已确认」计入台账报关「有」。PMC 新增需物料管理员确认。
+        </p>
+        <div class="config-toolbar">
+          <el-input
+            v-model="customsModelKeywordInput"
+            clearable
+            type="textarea"
+            :autosize="{ minRows: 1, maxRows: 3 }"
+            placeholder="查询料号：每行一个，或逗号 / 分号 / Tab 分隔"
+            class="config-toolbar-search"
+            @keydown.enter.exact.prevent="flushCustomsModelKeyword()"
+            @clear="flushCustomsModelKeyword('')" />
+          <div class="config-toolbar-actions">
+            <el-button type="primary" size="small" @click="flushCustomsModelKeyword()">查询</el-button>
+            <el-button v-if="canProposeCustomsModels" size="small" @click="customsAddVisible = true">新增</el-button>
+            <el-button
+              v-if="canEditCustomsModels"
+              type="success"
+              plain
+              size="small"
+              :disabled="!customsPendingSelectedRows.length || customsModelSaving"
+              :loading="customsModelSaving"
+              @click="confirmCustomsModelsBatch">
+              批量确认{{ customsPendingSelectedRows.length ? `（${customsPendingSelectedRows.length}）` : '' }}
+            </el-button>
+            <el-button
+              v-if="canProposeCustomsModels"
+              type="danger"
+              plain
+              size="small"
+              :disabled="!customsDeletableSelectedRows.length || customsModelSaving"
+              :loading="customsModelSaving"
+              @click="removeCustomsModelsBatch">
+              批量删除{{ customsDeletableSelectedRows.length ? `（${customsDeletableSelectedRows.length}）` : '' }}
+            </el-button>
+          </div>
         </div>
-      </div>
-      <div class="config-list-toolbar">
-        <el-input
-          v-model="customsModelKeywordInput"
-          clearable
-          size="small"
-          placeholder="模糊查询料号 / 品名"
-          class="config-list-search"
-          @clear="flushCustomsModelKeyword" />
-        <el-button
-          v-if="canEditConfigLists"
-          type="danger"
-          plain
-          size="small"
-          :disabled="!customsModelSelectedRows.length || customsModelSaving"
-          :loading="customsModelSaving"
-          @click="removeCustomsModelsBatch">
-          批量删除{{ customsModelSelectedRows.length ? `（${customsModelSelectedRows.length}）` : '' }}
-        </el-button>
-      </div>
-      <el-table
-        v-loading="customsModelLoading"
-        :data="customsModelPagedRows"
-        border
-        size="small"
-        empty-text="暂无记录"
-        style="margin-top: 8px;"
-        max-height="360"
-        @selection-change="onCustomsModelSelectionChange">
-        <el-table-column v-if="canEditConfigLists" type="selection" width="42" align="center" />
-        <el-table-column prop="model" label="料号" min-width="180" :resizable="true">
-          <template #default="{ row }">
-            <el-input
-              v-if="canEditConfigLists && customsEditId === row.id"
-              v-model="customsEditModel"
-              size="small"
-              @keyup.enter="saveCustomsModelEdit(row)" />
-            <span v-else>{{ row.model }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="productName" label="品名" min-width="180" :resizable="true">
-          <template #default="{ row }">
-            <el-input
-              v-if="canEditConfigLists && customsEditId === row.id"
-              v-model="customsEditProductName"
-              size="small"
-              @keyup.enter="saveCustomsModelEdit(row)" />
-            <span v-else>{{ row.productName || '—' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="canEditConfigLists" label="操作" min-width="60" align="center" :resizable="true">
-          <template #default="{ row }">
-            <div class="row-op-actions">
-              <template v-if="customsEditId === row.id">
-                <button type="button" class="row-op-chip is-green" :disabled="customsModelSaving" @click="saveCustomsModelEdit(row)">保存</button>
-                <button type="button" class="row-op-chip is-muted" @click="cancelCustomsModelEdit">取消</button>
+        <div class="config-dialog-table-wrap">
+          <el-table
+            v-loading="customsModelLoading"
+            :data="customsModelPagedRows"
+            border
+            size="small"
+            empty-text="暂无记录"
+            height="100%"
+            @selection-change="onCustomsModelSelectionChange">
+            <el-table-column
+              v-if="canProposeCustomsModels"
+              type="selection"
+              width="42"
+              align="center"
+              :selectable="isCustomsRowSelectable" />
+            <el-table-column prop="model" label="料号" min-width="160" :resizable="true">
+              <template #default="{ row }">
+                <el-input
+                  v-if="canEditCustomsRow(row) && customsEditId === row.id"
+                  v-model="customsEditModel"
+                  size="small"
+                  @keyup.enter="saveCustomsModelEdit(row)" />
+                <span v-else>{{ row.model }}</span>
               </template>
-              <template v-else>
-                <button type="button" class="row-op-chip is-green" @click="startCustomsModelEdit(row)">编辑</button>
-                <button type="button" class="row-op-chip is-pink" @click="removeCustomsModel(row)">删除</button>
+            </el-table-column>
+            <el-table-column prop="productName" label="品名" min-width="160" :resizable="true">
+              <template #default="{ row }">
+                <el-input
+                  v-if="canEditCustomsRow(row) && customsEditId === row.id"
+                  v-model="customsEditProductName"
+                  size="small"
+                  @keyup.enter="saveCustomsModelEdit(row)" />
+                <span v-else>{{ row.productName || '—' }}</span>
               </template>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-      <div class="config-list-pager">
-        <el-pagination
-          v-model:current-page="customsModelPage.pageNum"
-          v-model:page-size="customsModelPage.pageSize"
-          :page-sizes="CONFIG_LIST_PAGE_SIZES"
-          layout="total, sizes, prev, pager, next"
-          :total="customsModelFilteredRows.length" />
+            </el-table-column>
+            <el-table-column prop="confirmStatus" label="状态" width="88" align="center">
+              <template #default="{ row }">
+                <span
+                  class="customs-confirm-flag"
+                  :class="isCustomsPending(row) ? 'is-pending' : 'is-confirmed'">
+                  {{ normalizeCustomsConfirmStatus(row.confirmStatus) }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="createdBy" label="创建人" width="100" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.createdBy || '—' }}</template>
+            </el-table-column>
+            <el-table-column prop="createdAt" label="创建时间" width="160">
+              <template #default="{ row }">{{ formatOutThDateTime(row.createdAt) || '—' }}</template>
+            </el-table-column>
+            <el-table-column
+              v-if="canProposeCustomsModels"
+              label="操作"
+              width="168"
+              align="center"
+              fixed="right">
+              <template #default="{ row }">
+                <div class="row-op-actions">
+                  <template v-if="customsEditId === row.id">
+                    <button type="button" class="row-op-chip is-green" :disabled="customsModelSaving" @click="saveCustomsModelEdit(row)">保存</button>
+                    <button type="button" class="row-op-chip is-muted" @click="cancelCustomsModelEdit">取消</button>
+                  </template>
+                  <template v-else>
+                    <button
+                      v-if="canEditCustomsModels && isCustomsPending(row)"
+                      type="button"
+                      class="row-op-chip is-green"
+                      :disabled="customsModelSaving"
+                      @click="confirmCustomsModel(row)">
+                      确认
+                    </button>
+                    <button
+                      v-if="canEditCustomsRow(row)"
+                      type="button"
+                      class="row-op-chip is-green"
+                      @click="startCustomsModelEdit(row)">
+                      编辑
+                    </button>
+                    <button
+                      v-if="canDeleteCustomsRow(row)"
+                      type="button"
+                      class="row-op-chip is-pink"
+                      @click="removeCustomsModel(row)">
+                      删除
+                    </button>
+                  </template>
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+        <div class="config-list-pager">
+          <el-pagination
+            v-model:current-page="customsModelPage.pageNum"
+            v-model:page-size="customsModelPage.pageSize"
+            :page-sizes="CONFIG_LIST_PAGE_SIZES"
+            layout="total, sizes, prev, pager, next"
+            :total="customsModelFilteredRows.length" />
+        </div>
       </div>
       <template #footer>
         <el-button type="primary" @click="customsModelVisible = false">关闭</el-button>
       </template>
     </el-dialog>
 
-    <!-- 研发调拨仓：工厂 / 仓库名称 / SAP 库存地点 / 状态 -->
+    <el-dialog
+      v-model="customsAddVisible"
+      title="新增 · 报关资料"
+      width="560px"
+      append-to-body
+      destroy-on-close
+      class="out-th-config-add-dialog"
+      @closed="customsModelDraft = ''">
+      <p class="config-dialog-hint">
+        粘贴料号与品名批量新增，或下载模板后 Excel 导入。
+        <template v-if="isPmc && !canEditCustomsModels">PMC 新增后为「待确认」，需物料管理员确认后才计入台账。</template>
+      </p>
+      <el-input
+        v-model="customsModelDraft"
+        type="textarea"
+        :rows="8"
+        placeholder="每行：料号[Tab或逗号]品名；也可只写料号" />
+      <template #footer>
+        <el-button @click="openCustomsImportDialog">Excel导入</el-button>
+        <el-button @click="customsAddVisible = false">取消</el-button>
+        <el-button type="primary" :loading="customsModelSaving" @click="addCustomsModelsBatch">批量新增</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 仓位：主界面仅查询 + 列表 -->
     <el-dialog
       v-model="warehouseLocationVisible"
       title="仓位"
-      width="96vw"
-      top="4vh"
+      width="960px"
+      top="6vh"
       append-to-body
       destroy-on-close
-      class="out-th-warehouse-dialog"
+      class="out-th-config-dialog"
       @open="loadWarehouseLocations">
-      <p class="page-admin-hint">维护研发调拨仓名称与 SAP 库存地点；工厂 + SAP 库存地点不可重复。列表按 SAP 库存地点排序。请下载模板后 Excel 导入。</p>
-      <div class="warehouse-dialog-toolbar">
-        <el-input
-          v-model="warehouseLocationKeywordInput"
-          clearable
-          size="small"
-          placeholder="模糊查询工厂 / 仓库名称 / SAP 库存地点"
-          class="config-list-search"
-          @clear="flushWarehouseLocationKeyword" />
-        <el-button
-          v-if="canEditConfigLists"
-          size="small"
-          @click="openWarehouseImportDialog">
-          Excel导入
-        </el-button>
-        <el-button
-          v-if="canEditConfigLists"
-          type="danger"
-          plain
-          size="small"
-          :disabled="!warehouseLocationSelectedRows.length || warehouseLocationSaving"
-          :loading="warehouseLocationSaving"
-          @click="removeWarehouseLocationsBatch">
-          批量删除{{ warehouseLocationSelectedRows.length ? `（${warehouseLocationSelectedRows.length}）` : '' }}
-        </el-button>
-      </div>
-      <el-table
-        v-loading="warehouseLocationLoading"
-        :data="warehouseLocationPagedRows"
-        border
-        size="small"
-        empty-text="暂无记录"
-        class="warehouse-dialog-table"
-        height="calc(92vh - 270px)"
-        @selection-change="onWarehouseLocationSelectionChange">
-        <el-table-column v-if="canEditConfigLists" type="selection" width="40" align="center" />
-        <el-table-column prop="factoryCode" label="工厂" width="72" align="center">
-          <template #default="{ row }">
-            <el-input
-              v-if="canEditConfigLists && warehouseEditId === row.id"
-              v-model="warehouseEditForm.factoryCode"
-              size="small" />
-            <span v-else>{{ row.factoryCode || '—' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="sapLocation" label="SAP库存地点" width="110" align="center" sortable>
-          <template #default="{ row }">
-            <el-input
-              v-if="canEditConfigLists && warehouseEditId === row.id"
-              v-model="warehouseEditForm.sapLocation"
-              size="small" />
-            <span v-else>{{ row.sapLocation || '—' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="warehouseName" label="仓库名称" min-width="160">
-          <template #default="{ row }">
-            <el-input
-              v-if="canEditConfigLists && warehouseEditId === row.id"
-              v-model="warehouseEditForm.warehouseName"
-              size="small" />
-            <span v-else>{{ row.warehouseName || '—' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="warehouseStatus" label="仓库状态" width="100" align="center">
-          <template #default="{ row }">
-            <el-select
-              v-if="canEditConfigLists && warehouseEditId === row.id"
-              v-model="warehouseEditForm.warehouseStatus"
+      <div class="config-dialog-body">
+        <p class="config-dialog-hint">工厂 + SAP 库存地点不可重复；列表按 SAP 排序。</p>
+        <div class="config-toolbar">
+          <el-input
+            v-model="warehouseLocationKeywordInput"
+            clearable
+            type="textarea"
+            :autosize="{ minRows: 1, maxRows: 3 }"
+            placeholder="查询：工厂 / 仓库名称 / SAP 库存地点；每行一个或逗号分隔"
+            class="config-toolbar-search"
+            @keydown.enter.exact.prevent="flushWarehouseLocationKeyword()"
+            @clear="flushWarehouseLocationKeyword('')" />
+          <div class="config-toolbar-actions">
+            <el-button type="primary" size="small" @click="flushWarehouseLocationKeyword()">查询</el-button>
+            <el-button v-if="canEditWarehouse" size="small" @click="warehouseAddVisible = true">新增</el-button>
+            <el-button
+              v-if="canEditWarehouse"
+              type="danger"
+              plain
               size="small"
-              style="width: 100%;">
-              <el-option v-for="opt in WAREHOUSE_STATUS_OPTIONS" :key="opt" :label="opt" :value="opt" />
-            </el-select>
-            <span v-else>{{ row.warehouseStatus || '—' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="canEditConfigLists" label="操作" min-width="60" align="center">
-          <template #default="{ row }">
-            <div class="row-op-actions">
-              <template v-if="warehouseEditId === row.id">
-                <button type="button" class="row-op-chip is-green" :disabled="warehouseLocationSaving" @click="saveWarehouseLocationEdit(row)">保存</button>
-                <button type="button" class="row-op-chip is-muted" @click="cancelWarehouseLocationEdit">取消</button>
+              :disabled="!warehouseLocationSelectedRows.length || warehouseLocationSaving"
+              :loading="warehouseLocationSaving"
+              @click="removeWarehouseLocationsBatch">
+              批量删除{{ warehouseLocationSelectedRows.length ? `（${warehouseLocationSelectedRows.length}）` : '' }}
+            </el-button>
+          </div>
+        </div>
+        <div class="config-dialog-table-wrap">
+          <el-table
+            v-loading="warehouseLocationLoading"
+            :data="warehouseLocationPagedRows"
+            border
+            size="small"
+            empty-text="暂无记录"
+            height="100%"
+            @selection-change="onWarehouseLocationSelectionChange">
+            <el-table-column v-if="canEditWarehouse" type="selection" width="40" align="center" />
+            <el-table-column prop="factoryCode" label="工厂" width="72" align="center">
+              <template #default="{ row }">
+                <el-input
+                  v-if="canEditWarehouse && warehouseEditId === row.id"
+                  v-model="warehouseEditForm.factoryCode"
+                  size="small" />
+                <span v-else>{{ row.factoryCode || '—' }}</span>
               </template>
-              <template v-else>
-                <button type="button" class="row-op-chip is-green" @click="startWarehouseLocationEdit(row)">编辑</button>
-                <button type="button" class="row-op-chip is-pink" @click="removeWarehouseLocation(row)">删除</button>
+            </el-table-column>
+            <el-table-column prop="sapLocation" label="SAP库存地点" width="110" align="center" sortable>
+              <template #default="{ row }">
+                <el-input
+                  v-if="canEditWarehouse && warehouseEditId === row.id"
+                  v-model="warehouseEditForm.sapLocation"
+                  size="small" />
+                <span v-else>{{ row.sapLocation || '—' }}</span>
               </template>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-      <div class="config-list-pager">
-        <el-pagination
-          v-model:current-page="warehouseLocationPage.pageNum"
-          v-model:page-size="warehouseLocationPage.pageSize"
-          :page-sizes="CONFIG_LIST_PAGE_SIZES"
-          layout="total, sizes, prev, pager, next"
-          :total="warehouseLocationFilteredRows.length" />
+            </el-table-column>
+            <el-table-column prop="warehouseName" label="仓库名称" min-width="180">
+              <template #default="{ row }">
+                <el-input
+                  v-if="canEditWarehouse && warehouseEditId === row.id"
+                  v-model="warehouseEditForm.warehouseName"
+                  size="small" />
+                <span v-else>{{ row.warehouseName || '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="warehouseStatus" label="仓库状态" width="100" align="center">
+              <template #default="{ row }">
+                <el-select
+                  v-if="canEditWarehouse && warehouseEditId === row.id"
+                  v-model="warehouseEditForm.warehouseStatus"
+                  size="small"
+                  style="width: 100%;">
+                  <el-option v-for="opt in WAREHOUSE_STATUS_OPTIONS" :key="opt" :label="opt" :value="opt" />
+                </el-select>
+                <span v-else>{{ row.warehouseStatus || '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="createdBy" label="创建人" width="100" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.createdBy || '—' }}</template>
+            </el-table-column>
+            <el-table-column prop="createdAt" label="创建时间" width="160">
+              <template #default="{ row }">{{ formatOutThDateTime(row.createdAt) || '—' }}</template>
+            </el-table-column>
+            <el-table-column v-if="canEditWarehouse" label="操作" width="132" align="center" fixed="right">
+              <template #default="{ row }">
+                <div class="row-op-actions">
+                  <template v-if="warehouseEditId === row.id">
+                    <button type="button" class="row-op-chip is-green" :disabled="warehouseLocationSaving" @click="saveWarehouseLocationEdit(row)">保存</button>
+                    <button type="button" class="row-op-chip is-muted" @click="cancelWarehouseLocationEdit">取消</button>
+                  </template>
+                  <template v-else>
+                    <button type="button" class="row-op-chip is-green" @click="startWarehouseLocationEdit(row)">编辑</button>
+                    <button type="button" class="row-op-chip is-pink" @click="removeWarehouseLocation(row)">删除</button>
+                  </template>
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+        <div class="config-list-pager">
+          <el-pagination
+            v-model:current-page="warehouseLocationPage.pageNum"
+            v-model:page-size="warehouseLocationPage.pageSize"
+            :page-sizes="CONFIG_LIST_PAGE_SIZES"
+            layout="total, sizes, prev, pager, next"
+            :total="warehouseLocationFilteredRows.length" />
+        </div>
       </div>
       <template #footer>
         <el-button type="primary" @click="warehouseLocationVisible = false">关闭</el-button>
       </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="warehouseAddVisible"
+      title="新增 · 仓位"
+      width="480px"
+      append-to-body
+      destroy-on-close
+      class="out-th-config-add-dialog">
+      <p class="config-dialog-hint">请下载模板填写后 Excel 导入。工厂 + SAP 库存地点不可重复。</p>
+      <template #footer>
+        <el-button @click="warehouseAddVisible = false">取消</el-button>
+        <el-button type="primary" @click="openWarehouseImportDialog">Excel导入</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 表单分享 -->
+    <el-dialog
+      v-model="formShareVisible"
+      :title="`分享 · ${formShareTarget?.formNo || ''}`"
+      width="560px"
+      top="18vh"
+      append-to-body
+      destroy-on-close
+      :close-on-click-modal="false"
+      :show-close="true"
+      class="out-th-form-share-dialog"
+      @open="loadFormShareDialog">
+      <div class="form-share-body">
+        <p class="config-dialog-hint">被分享人可在表单/物料列表看到本单，并按其角色权限编辑。</p>
+        <div class="form-share-row">
+          <el-select
+            ref="formShareSelectRef"
+            v-model="formShareUsernames"
+            multiple
+            filterable
+            clearable
+            collapse-tags
+            collapse-tags-tooltip
+            :max-collapse-tags="2"
+            :reserve-keyword="false"
+            placement="bottom-start"
+            teleported
+            popper-class="out-th-form-share-select-popper"
+            placeholder="输入姓名模糊匹配，多选用户"
+            class="form-share-select"
+            :loading="formShareLoading"
+            @change="clearFormShareFilterQuery"
+            @visible-change="onFormShareSelectVisible">
+            <el-option
+              v-for="opt in formShareUserOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value" />
+          </el-select>
+          <div class="form-share-actions">
+            <el-button @click="formShareVisible = false">取消</el-button>
+            <el-button type="primary" :loading="formShareSaving" @click="saveFormShareDialog">保存</el-button>
+          </div>
+        </div>
+      </div>
     </el-dialog>
 
     <!-- 文件记录（仅管理员：查看 / 上传 / 下载源文件） -->
@@ -1751,7 +1836,7 @@
     <el-dialog
       v-model="pageAdminVisible"
       title="权限管控 · 外发泰国"
-      width="720px"
+      width="960px"
       append-to-body
       destroy-on-close
       class="out-th-sys-dialog"
@@ -1812,7 +1897,7 @@
           row-key="id"
           class="efp-table"
           table-layout="fixed"
-          empty-text="当前月份没有可载入单据（不含结案）"
+          empty-text="当前日期范围没有可载入单据（不含结案）"
           @selection-change="onExtendedFormPickSelectionChange"
           @row-click="onExtendedFormPickRowClick">
           <el-table-column type="selection" width="42" align="center" />
@@ -1887,21 +1972,20 @@
     <ExportDialog
       v-model="exportDialogVisible"
       :exporting="exportSaving"
+      :initial-start="monthStart"
+      :initial-end="monthEnd"
       @confirm="onExportConfirm" />
 
-    <!-- 删除单据：可选是否连带删物料 -->
+    <!-- 删除单据：同时删除关联物料 -->
     <el-dialog
       v-model="deleteFormDialogVisible"
       title="删除单据"
-      width="520px"
+      width="480px"
       append-to-body
       :close-on-click-modal="false">
       <p class="page-admin-hint">
-        确认删除单据 <b>{{ deleteFormTarget?.formNo || '' }}</b>？
+        确认删除单据 <b>{{ deleteFormTarget?.formNo || '' }}</b>？关联物料明细将一并删除。
       </p>
-      <el-checkbox v-model="deleteFormAlsoMaterials">
-        同时删除关联的物料列表行
-      </el-checkbox>
       <template #footer>
         <el-button :disabled="deleteFormSaving" @click="deleteFormDialogVisible = false">取消</el-button>
         <el-button type="danger" :loading="deleteFormSaving" :disabled="deleteFormSaving" @click="confirmDeleteForm">确认删除</el-button>
@@ -1939,6 +2023,7 @@ import {
   changeOutThStatus,
   createOutThBlockedModelsBatch,
   createOutThCustomsModelsBatch,
+  confirmOutThCustomsModels,
   createOutThDetail,
   createOutThFormFromDetails,
   createOutThTodo,
@@ -1954,8 +2039,9 @@ import {
   downloadOutThFile,
   exportOutThData,
   exportOutThAll,
-  getOutThAvailableMonths,
+  getOutThCustomsPendingCount,
   getOutThForm,
+  getOutThFormShares,
   getOutThFormStatusLogs,
   getOutThFormNoTrace,
   getOutThLedger,
@@ -1969,11 +2055,13 @@ import {
   listOutThCustomsModels,
   listOutThWarehouseLocations,
   listOutThFiles,
+  listOutThShareCandidates,
   mergeOutThForms,
   pushOutThDetailsToTodo,
   pushOutThFormsToTodo,
   removeOutThFormsFromTodo,
   saveOutThExtendedEntries,
+  saveOutThFormShares,
   splitOutThForm,
   updateOutThBlockedModel,
   updateOutThCustomsModel,
@@ -1982,7 +2070,8 @@ import {
   updateOutThTodo,
   updateOutThWarehouseLocation,
   uploadOutThFile,
-  autofillOutThMaterialByPartNos
+  autofillOutThMaterialByPartNos,
+  fetchOutThMaterialRevs
 } from '../api/poi'
 
 const FORM_TABLE_COLUMNS = FORM_TABLE_COLUMN_DEFS
@@ -1996,12 +2085,12 @@ const UNIFIED_COLUMNS = [
   { prop: 'arriveThailandDate', label: '到泰国厂区日期', width: 140, tip: '可键入、日历选择或粘贴；格式 YYYY/MM/DD' },
   { prop: 'waybillNo', label: '运单号', width: 140, tip: '扩展录入重点字段；改为已外发前必填' },
   { prop: 'customsInfo', label: '报关资料', width: 100, tip: '行级：有 / 无（由「报关资料」料号清单自动关联）', readonly: true },
-  { prop: 'project', label: '项目（可自动获取）', width: 148, required: true, tip: '可手填；也可填料号后点「自动获取」。已有内容不会覆盖，仅空字段才填写' },
-  { prop: 'projectNo', label: '项目号（可自动获取）', width: 148, required: true, tip: '可手填；也可填料号后点「自动获取」。已有内容不会覆盖，仅空字段才填写' },
+  { prop: 'project', label: '项目（可自动获取）', width: 148, required: true, tip: '可手填；也可点「自动获取」。有项目号时按项目号取项目名；仅料号时按料号取。自动获取会覆盖已有内容' },
+  { prop: 'projectNo', label: '项目号（可自动获取）', width: 148, required: true, tip: '可手填；仅填料号时自动获取会带出项目号。自动获取会覆盖已有内容' },
   { prop: 'poSample', label: 'PO&样品', width: 140, required: true, tip: PO_SAMPLE_TIP },
   { prop: 'model', label: '料号', width: 132, required: true },
-  { prop: 'version', label: '版本', width: 90 },
-  { prop: 'description', label: '描述（可自动获取）', width: 180, tip: '可手填；也可填料号后点「自动获取」。已有内容不会覆盖，仅空字段才填写' },
+  { prop: 'version', label: '版本', width: 90, required: true, tip: '必填；须与物料库 Vw_MtrBasicInfo 同料号的 Rev 一致' },
+  { prop: 'description', label: '描述（可自动获取）', width: 180, tip: '可手填；有料号时点「自动获取」按料号取描述。自动获取会覆盖已有内容' },
   { prop: 'boxCount', label: '箱数', width: 80 },
   { prop: 'quantityPc', label: '数量（PC）', width: 80 },
   { prop: 'receiver', label: '接收人', width: 100 },
@@ -2016,7 +2105,7 @@ const UNIFIED_COLUMNS = [
 ]
 
 const DETAIL_COLUMNS = [
-  { prop: 'formNo', label: '单号', width: 128, tip: '有表单时显示单号；无表单为空。格式 YYMMDD+三位，拆单加 _1/_2…' },
+  { prop: 'formNo', label: '单号', width: 128, tip: '新增物料保存后自动生成。格式 YYMMDD+三位，拆单加 _1/_2…' },
   ...UNIFIED_COLUMNS
 ]
 const TODO_COLUMNS = UNIFIED_COLUMNS
@@ -2037,15 +2126,15 @@ const FILL_CREATE_HIDE_PROPS = new Set([
 ])
 /** 新增物料填写列（顺序唯一来源） */
 const MATERIAL_FILL_COLUMNS = UNIFIED_COLUMNS.filter(col => !FILL_CREATE_HIDE_PROPS.has(col.prop))
-/** 新增物料 Excel 模板：不含紧急程度（弹窗里默认「一般」，可改） */
-const MATERIAL_IMPORT_COLUMNS = MATERIAL_FILL_COLUMNS.filter(col => col.prop !== 'urgencyLevel')
+/** 新增物料 Excel 模板：含紧急程度（下拉限制：高/中/一般） */
+const MATERIAL_IMPORT_COLUMNS = MATERIAL_FILL_COLUMNS
 
 /** 扩展录入填写列（顺序唯一来源；Excel 模板同源） */
 const EXTENDED_ENTRY_COLUMNS = [
   { prop: 'formNo', label: '单号', width: 140, required: true },
   { prop: 'model', label: '料号', width: 140, required: true },
   { prop: 'warehouseLocation', label: '仓位', width: 128, tip: '可改；输入模糊匹配或下拉选 SAP 库存地点' },
-  { prop: 'version', label: '版本', width: 110 },
+  { prop: 'version', label: '版本', width: 110, required: true },
   { prop: 'poSample', label: 'PO&样品', width: 140, required: true, tip: PO_SAMPLE_TIP },
   { prop: 'productGroup', label: '产品组', width: 124 },
   { prop: 'actualSuzhouDate', label: '出苏州日期', width: 160 },
@@ -2084,7 +2173,7 @@ const FORM_LINE_COLUMNS = (() => {
     if (!c) return null
     return {
       ...c,
-      required: ['warehouseLocation', 'project', 'projectNo', 'poSample', 'model'].includes(c.prop),
+      required: ['warehouseLocation', 'project', 'projectNo', 'poSample', 'model', 'version'].includes(c.prop),
       readonly: c.readonly || p === 'customsInfo'
     }
   }).filter(Boolean)
@@ -2129,7 +2218,8 @@ function toImportColumns(cols) {
     label: col.required ? `${col.label}*` : col.label,
     sample: IMPORT_COL_SAMPLES[col.prop] ?? '',
     minWidth: Math.max(80, Number(col.width) || 100),
-    date: OUT_TH_DATE_PROPS.has(col.prop)
+    date: OUT_TH_DATE_PROPS.has(col.prop),
+    listOptions: col.prop === 'urgencyLevel' ? [...OUT_TH_URGENCY_OPTIONS] : undefined
   }))
 }
 
@@ -2467,6 +2557,9 @@ function finishFillCellAndMoveNext(row, prop, rowIndex, colIndex) {
     stopFillEdit()
   }
   moveToFillNextCell(rowIndex, colIndex, true)
+  if (fillShowMaterialAutofill.value) {
+    nextTick(() => { autofillFillRowsByModel() })
+  }
 }
 
 function cloneFillRowsWithNormalizedDates(rows) {
@@ -2484,8 +2577,8 @@ function cloneFillRowsWithNormalizedDates(rows) {
 
 const OUT_TH_STATUS_OPTIONS = ['待办', '已外发', '结案']
 const OUT_TH_CUSTOMS_OPTIONS = ['有', '无']
-const OUT_TH_REQUIRED_PROPS = new Set(['warehouseLocation', 'actualSuzhouDate', 'project', 'projectNo', 'poSample', 'model'])
-const EXTENDED_REQUIRED_PROPS = new Set(['formNo', 'model', 'poSample', 'waybillNo'])
+const OUT_TH_REQUIRED_PROPS = new Set(['warehouseLocation', 'actualSuzhouDate', 'project', 'projectNo', 'poSample', 'model', 'version'])
+const EXTENDED_REQUIRED_PROPS = new Set(['formNo', 'model', 'version', 'poSample', 'waybillNo'])
 const OUT_TH_URGENCY_OPTIONS = ['高', '中', '一般']
 
 /** 参考 DemandPlan：以笔记本 1280 为基准缩放列宽；表头文字+排序+筛选不可压缩 */
@@ -2644,7 +2737,7 @@ function scheduleOutThLayoutRefresh() {
   }, 100)
 }
 
-/** 外发单详细 / 待办 共用切片器；列表额外含「有无表单」 */
+/** 外发单详细 / 待办 共用切片器（物料必须有单号，不再筛「有无表单」） */
 const OUT_TH_SLICER_FIELDS = [
   { key: 'status', label: '状态' },
   { key: 'urgencyLevel', label: '紧急程度' },
@@ -2652,11 +2745,9 @@ const OUT_TH_SLICER_FIELDS = [
 ]
 const OUT_TH_DETAIL_SLICER_FIELDS = [
   { key: 'status', label: '状态' },
-  { key: 'formBound', label: '有无表单' },
   { key: 'urgencyLevel', label: '紧急程度' },
   { key: 'customsInfo', label: '报关资料' }
 ]
-const OUT_TH_FORM_BOUND_OPTIONS = ['有表单', '无表单']
 
 /** 表格 body 高度：容器高度 − 底部分页栏，并与视口底部对齐 */
 const outThTableHeight = ref(400)
@@ -2667,134 +2758,56 @@ const todoTableContainerRef = ref(null)
 const todoTableWrapRef = ref(null)
 const todoPaginationRef = ref(null)
 
-function onMonthBoundChange() {
+function ymdFromPickerTime(time) {
+  if (!(time instanceof Date) || Number.isNaN(time.getTime())) return ''
+  const y = time.getFullYear()
+  const m = String(time.getMonth() + 1).padStart(2, '0')
+  const d = String(time.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function parseYmd(ymd) {
+  const t = String(ymd || '').replace(/\//g, '-').trim().slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : ''
+}
+
+/** 开始日期不能晚于结束日期 */
+function disableStartAfterEnd(time) {
+  const end = parseYmd(monthEnd.value)
+  if (!end) return false
+  return ymdFromPickerTime(time) > end
+}
+
+/** 结束日期不能早于开始日期 */
+function disableEndBeforeStart(time) {
+  const start = parseYmd(monthStart.value)
+  if (!start) return false
+  return ymdFromPickerTime(time) < start
+}
+
+function onDateBoundChange() {
   if (!authenticated.value) return
   if (!monthStart.value || !monthEnd.value) return
   if (monthStart.value > monthEnd.value) {
-    const t = monthStart.value
-    monthStart.value = monthEnd.value
-    monthEnd.value = t
+    monthEnd.value = monthStart.value
   }
   queryData()
 }
 
-const MONTH_WHEEL_ITEM_H = 36
-const monthWheelOpen = ref('')
-const monthWheelDraft = reactive({
-  start: { year: new Date().getFullYear(), month: 1 },
-  end: { year: new Date().getFullYear(), month: 12 }
-})
-const monthStartYearEl = ref(null)
-const monthStartMonthEl = ref(null)
-const monthEndYearEl = ref(null)
-const monthEndMonthEl = ref(null)
-const monthWheelScrollTimers = { startYear: 0, startMonth: 0, endYear: 0, endMonth: 0 }
-
-const monthWheelYears = computed(() => {
-  const y = new Date().getFullYear()
-  const list = []
-  for (let i = y - 5; i <= y + 2; i++) list.push(i)
-  return list
-})
-
-function parseMonthKey(key) {
-  const text = String(key || '')
-  const m = text.match(/^(\d{4})-(\d{1,2})$/)
-  if (!m) {
-    const now = new Date()
-    return { year: now.getFullYear(), month: now.getMonth() + 1 }
-  }
-  return { year: Number(m[1]), month: Number(m[2]) }
+/** 建单/保存等仍要 YYYY-MM 的 fallbackMonth */
+function toFallbackMonth(dateOrMonth) {
+  const t = String(dateOrMonth || '').replace(/\//g, '-').trim()
+  const m = t.match(/^(\d{4}-\d{2})/)
+  return m ? m[1] : ''
 }
 
-function formatMonthWheelLabel(key) {
-  const { year, month } = parseMonthKey(key)
-  return `${year}年${month}月`
-}
-
-function toMonthKey(year, month) {
-  return `${year}-${String(month).padStart(2, '0')}`
-}
-
-function getMonthWheelEls(bound) {
-  if (bound === 'start') {
-    return { yearEl: monthStartYearEl.value, monthEl: monthStartMonthEl.value }
-  }
-  return { yearEl: monthEndYearEl.value, monthEl: monthEndMonthEl.value }
-}
-
-function scrollMonthWheelTo(bound, syncDraft = true) {
-  const source = bound === 'start' ? monthStart.value : monthEnd.value
-  const parsed = parseMonthKey(source)
-  if (syncDraft) {
-    monthWheelDraft[bound].year = parsed.year
-    monthWheelDraft[bound].month = parsed.month
-  }
-  nextTick(() => {
-    const { yearEl, monthEl } = getMonthWheelEls(bound)
-    const years = monthWheelYears.value
-    const yi = Math.max(0, years.indexOf(monthWheelDraft[bound].year))
-    const mi = Math.max(0, monthWheelDraft[bound].month - 1)
-    if (yearEl) yearEl.scrollTop = yi * MONTH_WHEEL_ITEM_H
-    if (monthEl) monthEl.scrollTop = mi * MONTH_WHEEL_ITEM_H
-  })
-}
-
-function onMonthWheelOpenChange(bound, visible) {
-  if (visible) {
-    monthWheelOpen.value = bound
-    scrollMonthWheelTo(bound, true)
-  } else if (monthWheelOpen.value === bound) {
-    monthWheelOpen.value = ''
-  }
-}
-
-function closeMonthWheel() {
-  monthWheelOpen.value = ''
-}
-
-function pickMonthWheelValue(bound, kind, value) {
-  if (kind === 'year') monthWheelDraft[bound].year = value
-  else monthWheelDraft[bound].month = value
-  scrollMonthWheelTo(bound, false)
-}
-
-function onMonthWheelScroll(bound, kind) {
-  const key = `${bound}${kind === 'year' ? 'Year' : 'Month'}`
-  clearTimeout(monthWheelScrollTimers[key])
-  monthWheelScrollTimers[key] = window.setTimeout(() => {
-    const { yearEl, monthEl } = getMonthWheelEls(bound)
-    const el = kind === 'year' ? yearEl : monthEl
-    if (!el) return
-    const idx = Math.round(el.scrollTop / MONTH_WHEEL_ITEM_H)
-    if (kind === 'year') {
-      const years = monthWheelYears.value
-      const clamped = Math.min(Math.max(idx, 0), years.length - 1)
-      monthWheelDraft[bound].year = years[clamped]
-      el.scrollTop = clamped * MONTH_WHEEL_ITEM_H
-    } else {
-      const clamped = Math.min(Math.max(idx, 0), 11)
-      monthWheelDraft[bound].month = clamped + 1
-      el.scrollTop = clamped * MONTH_WHEEL_ITEM_H
-    }
-  }, 80)
-}
-
-function confirmMonthWheel(bound) {
-  const draft = monthWheelDraft[bound]
-  const next = toMonthKey(draft.year, draft.month)
-  if (bound === 'start') monthStart.value = next
-  else monthEnd.value = next
-  monthWheelOpen.value = ''
-  onMonthBoundChange()
-}
-
-/** 默认：本月前后各三个月（共七个月） */
+/** 默认：前三个月月初 → 后三个月末 */
 function buildDefaultMonthRange() {
   const now = new Date()
   const prev = new Date(now.getFullYear(), now.getMonth() - 3, 1)
-  const next = new Date(now.getFullYear(), now.getMonth() + 3, 1)
-  const fmt = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  const next = new Date(now.getFullYear(), now.getMonth() + 4, 0)
+  const fmt = (d) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   return [fmt(prev), fmt(next)]
 }
 
@@ -2803,7 +2816,6 @@ const loading = ref(false)
 const fillDialogSaving = ref(false)
 /** 保存成功后允许关闭（绕过 saving 中 before-close 拦截） */
 const fillDialogForceClose = ref(false)
-const createFormSaving = ref(false)
 const formEditorSaving = ref(false)
 const todoActionSaving = ref(false)
 const deleteFormSaving = ref(false)
@@ -2811,15 +2823,27 @@ const authenticated = ref(false)
 const authUsername = ref('')
 /** 超级管理员：文件库 admin，或本页授权的 super_admin；可「权限管控」 */
 const authIsManager = ref(false)
-/** PMC / 超级管理员：可打开「新增物料」页 */
+/** 能力 flag：来自 /page-admins/me（角色权限矩阵） */
 const canCreateMaterial = ref(false)
-/** 外发单详细可改状态：物料管理员 或 超级管理员（与文件库目录权限无关） */
-const canManageOutTh = ref(false)
-/** 删除单据/物料：仅 PMC */
+const canManageOutTh = ref(false) // changeStatus
 const canDeleteOutTh = ref(false)
-/** 拆合单：仅物料管理员、超级管理员 */
 const canSplitMergeForm = ref(false)
-/** 查看角色：只读 */
+const canExport = ref(false)
+const canFormEdit = ref(false)
+const canEditUrgencyFlag = ref(false)
+const canCreateFormFromMaterials = ref(false)
+const canExtendedEntry = ref(false)
+const canViewBlocked = ref(false)
+const canEditBlocked = ref(false)
+const canViewCustoms = ref(false)
+const canEditCustomsModels = ref(false)
+const customsPendingCount = ref(0)
+const customsPendingBadgeCount = computed(() => Math.max(0, Number(customsPendingCount.value) || 0))
+const canViewWarehouse = ref(false)
+const canEditWarehouse = ref(false)
+const canAccessFiles = ref(false)
+const canAccessTodo = ref(false)
+/** 查看角色标记（展示用；具体能力以矩阵为准） */
 const isViewer = ref(false)
 /** PMC 角色（不含超级管理员） */
 const isPmc = ref(false)
@@ -2827,24 +2851,16 @@ const isPmc = ref(false)
 const pmcFormCreatorFilterInitialized = ref(false)
 /** 权限管控入口 */
 const canGrantRoles = ref(false)
-/** 从物料建单：PMC、物料管理员、超级管理员 */
-const canCreateFormFromMaterials = computed(() => canCreateMaterial.value || canManageOutTh.value)
-/** 配置清单（报关 / 暂时无法出口 / 仓位）：能看见即可维护 */
-const canEditConfigLists = computed(() => !isViewer.value && (canCreateMaterial.value || canManageOutTh.value))
-/** 改紧急程度：仅 PMC、超级管理员 */
 function canEditUrgency(row) {
   if (!row) return false
   if (normalizeOutThStatus(row.status) === '结案') return false
-  return canCreateMaterial.value && !isViewer.value
+  return canEditUrgencyFlag.value
 }
-/** 待办 Tab：物料管理员 或 超级管理员 */
-const canAccessTodo = computed(() => canManageOutTh.value)
 const pageAdminVisible = ref(false)
 const guideVisible = ref(false)
 const guideSection = ref('')
 const deleteFormDialogVisible = ref(false)
 const deleteFormTarget = ref(null)
-const deleteFormAlsoMaterials = ref(false)
 
 function openGuide(section = '') {
   const map = {
@@ -2922,16 +2938,11 @@ async function onGuideFocusAction(action) {
     }
     setViewTab('detail')
     await nextTick()
-    if (canCreateMaterial.value) {
-      const ok = pulseGuideTarget('[data-guide="addMaterial"]')
-      setTimeout(() => pulseGuideTarget('[data-guide="createForm"]', '侧栏「新增物料」，再用「从物料建单」'), ok ? 900 : 0)
-    } else {
-      pulseGuideTarget('[data-guide="createForm"]', '请到工具栏点「从物料建单」')
-    }
+    pulseGuideTarget('[data-guide="addMaterial"]', '请到侧栏点「新增物料」，保存后自动生成单号')
     return
   }
   if (key === 'extended') {
-    if (!canManageOutTh.value) {
+    if (!canExtendedEntry.value) {
       ElMessage.error('当前账号无扩展录入权限')
       return
     }
@@ -2963,8 +2974,8 @@ async function onGuideFocusAction(action) {
     return
   }
   if (key === 'customs') {
-    if (!canCreateMaterial.value && !canManageOutTh.value) {
-      ElMessage.error('当前账号无法查看报关资料')
+    if (!canViewCustoms.value) {
+      ElMessage.error('当前账号无报关资料查看权限')
       return
     }
     await nextTick()
@@ -2995,6 +3006,10 @@ const exportDialogVisible = ref(false)
 const exportSaving = ref(false)
 
 function openExportDialog() {
+  if (!canExport.value) {
+    ElMessage.error('当前账号无导出权限')
+    return
+  }
   exportDialogVisible.value = true
 }
 
@@ -3008,6 +3023,10 @@ function parseExportFormNos(formNosText) {
 }
 
 async function onExportConfirm({ startMonth, endMonth, sheets, formNosText }) {
+  if (!canExport.value) {
+    ElMessage.error('当前账号无导出权限')
+    return
+  }
   if (exportSaving.value) return
   exportSaving.value = true
   loading.value = true
@@ -3027,6 +3046,7 @@ async function onExportConfirm({ startMonth, endMonth, sheets, formNosText }) {
   }
 }
 const blockedModelVisible = ref(false)
+const blockedAddVisible = ref(false)
 const blockedModelLoading = ref(false)
 const blockedModelSaving = ref(false)
 const blockedModelRows = ref([])
@@ -3040,12 +3060,12 @@ const blockedModelKeyword = ref('')
 const blockedModelSelectedRows = ref([])
 const blockedModelPage = reactive({ pageNum: 1, pageSize: 50 })
 const blockedModelFilteredRows = computed(() => {
-  const kw = String(blockedModelKeyword.value || '').trim().toLowerCase()
-  if (!kw) return blockedModelRows.value
+  const tokens = parseModelKeywordTokens(blockedModelKeyword.value)
+  if (!tokens.length) return blockedModelRows.value
+  const set = new Set(tokens.map(t => t.toLowerCase()))
   return blockedModelRows.value.filter(row => {
-    const model = String(row?.model || '').toLowerCase()
-    const remark = String(row?.remark || '').toLowerCase()
-    return model.includes(kw) || remark.includes(kw)
+    const model = String(row?.model || '').trim().toLowerCase()
+    return model && set.has(model)
   })
 })
 const blockedModelPagedRows = computed(() => {
@@ -3054,6 +3074,7 @@ const blockedModelPagedRows = computed(() => {
 })
 
 const customsModelVisible = ref(false)
+const customsAddVisible = ref(false)
 const customsModelLoading = ref(false)
 const customsModelSaving = ref(false)
 const customsModelRows = ref([])
@@ -3065,13 +3086,21 @@ const customsModelKeywordInput = ref('')
 const customsModelKeyword = ref('')
 const customsModelSelectedRows = ref([])
 const customsModelPage = reactive({ pageNum: 1, pageSize: 50 })
+/** PMC 可提报新增；物料管理员可编辑确认 */
+const canProposeCustomsModels = computed(() => canEditCustomsModels.value || (isPmc.value && canViewCustoms.value))
+const customsPendingSelectedRows = computed(() =>
+  customsModelSelectedRows.value.filter((r) => isCustomsPending(r))
+)
+const customsDeletableSelectedRows = computed(() =>
+  customsModelSelectedRows.value.filter((r) => canDeleteCustomsRow(r))
+)
 const customsModelFilteredRows = computed(() => {
-  const kw = String(customsModelKeyword.value || '').trim().toLowerCase()
-  if (!kw) return customsModelRows.value
+  const tokens = parseModelKeywordTokens(customsModelKeyword.value)
+  if (!tokens.length) return customsModelRows.value
+  const set = new Set(tokens.map(t => t.toLowerCase()))
   return customsModelRows.value.filter(row => {
-    const model = String(row?.model || '').toLowerCase()
-    const productName = String(row?.productName || '').toLowerCase()
-    return model.includes(kw) || productName.includes(kw)
+    const model = String(row?.model || '').trim().toLowerCase()
+    return model && set.has(model)
   })
 })
 const customsModelPagedRows = computed(() => {
@@ -3083,8 +3112,8 @@ const customsModelKeySet = ref(new Set())
 
 const WAREHOUSE_STATUS_OPTIONS = ['仓库启用', '仓库停用']
 const CONFIG_LIST_PAGE_SIZES = [20, 50, 100, 200]
-const CONFIG_LIST_SEARCH_DEBOUNCE_MS = 280
 const warehouseLocationVisible = ref(false)
+const warehouseAddVisible = ref(false)
 const warehouseLocationLoading = ref(false)
 const warehouseLocationSaving = ref(false)
 const warehouseLocationRows = ref([])
@@ -3114,17 +3143,17 @@ const warehouseLocationSortedRows = computed(() => {
   return rows
 })
 const warehouseLocationFilteredRows = computed(() => {
-  const kw = String(warehouseLocationKeyword.value || '').trim().toLowerCase()
+  const tokens = parseModelKeywordTokens(warehouseLocationKeyword.value)
   const rows = warehouseLocationSortedRows.value
-  if (!kw) return rows
+  if (!tokens.length) return rows
+  const set = new Set(tokens.map(t => t.toLowerCase()))
   return rows.filter(row => {
-    const hay = [
+    const keys = [
       row.factoryCode,
       row.warehouseName,
-      row.sapLocation,
-      row.warehouseStatus
-    ].map(v => String(v ?? '').toLowerCase()).join(' ')
-    return hay.includes(kw)
+      row.sapLocation
+    ].map(v => String(v ?? '').trim().toLowerCase()).filter(Boolean)
+    return keys.some(k => set.has(k))
   })
 })
 const warehouseLocationPagedRows = computed(() => {
@@ -3140,23 +3169,10 @@ function clampConfigListPage(page, total) {
 }
 
 function createConfigListKeywordBinder(inputRef, keywordRef, pageState) {
-  let timer = null
   const flush = (val = inputRef.value) => {
-    if (timer) {
-      clearTimeout(timer)
-      timer = null
-    }
     keywordRef.value = String(val ?? '')
     pageState.pageNum = 1
   }
-  watch(inputRef, (val) => {
-    if (timer) clearTimeout(timer)
-    timer = setTimeout(() => {
-      timer = null
-      keywordRef.value = String(val ?? '')
-      pageState.pageNum = 1
-    }, CONFIG_LIST_SEARCH_DEBOUNCE_MS)
-  })
   return flush
 }
 
@@ -3196,40 +3212,16 @@ const _defaultMonths = buildDefaultMonthRange()
 const monthStart = ref(_defaultMonths[0])
 const monthEnd = ref(_defaultMonths[1])
 const monthRange = computed(() => [monthStart.value, monthEnd.value])
-/** 有数据的月份 YYYY-MM，用于月份面板深色底 */
-const monthsWithData = ref(new Set())
 
-function toOutThMonthKey(date) {
-  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return ''
-  const y = date.getFullYear()
-  const m = String(date.getMonth() + 1).padStart(2, '0')
-  return `${y}-${m}`
-}
-
-function outThMonthCellClass(date) {
-  const key = toOutThMonthKey(date)
-  if (!key || !monthsWithData.value.has(key)) return ''
-  return 'out-th-month-has-data'
-}
-
-async function loadAvailableMonths() {
-  if (!authenticated.value) return
-  try {
-    const res = await getOutThAvailableMonths()
-    const list = Array.isArray(res?.data) ? res.data : []
-    monthsWithData.value = new Set(
-      list.map(m => String(m || '').replace(/\//g, '-').trim()).filter(Boolean)
-    )
-  } catch {
-    /* 标色失败不阻断主流程 */
-  }
-}
-
-function onMonthPickerVisible(visible) {
-  if (visible) loadAvailableMonths()
-}
 const detailRows = ref([])
 const formRows = ref([])
+const formShareVisible = ref(false)
+const formShareLoading = ref(false)
+const formShareSaving = ref(false)
+const formShareTarget = ref(null)
+const formShareUsernames = ref([])
+const formShareUserOptions = ref([])
+const formShareSelectRef = ref(null)
 const selectedFormRows = ref([])
 const formPage = reactive({ pageNum: 1, pageSize: 50 })
 const formEditorVisible = ref(false)
@@ -3349,6 +3341,8 @@ const fillSelectedCell = ref({ rowIndex: 0, colIndex: 0 })
 /** 框选锚点；与 fillSelectedCell 组成矩形选区 */
 const fillSelectionAnchor = ref({ rowIndex: 0, colIndex: 0 })
 const fillSelectingDrag = ref(false)
+/** Ctrl+V 按下时冻结的选区，避免聚焦切换把多行选中冲成单格 */
+let fillPasteSelectionSnapshot = null
 const fillCellInput = ref(null)
 /** 日历面板打开时禁止因 input blur 卸载编辑态 */
 const fillDatePickerOpen = ref(false)
@@ -3356,8 +3350,9 @@ const fillTableWrapper = ref(null)
 const FILL_HISTORY_MAX = 30
 const fillUndoStack = ref([])
 /** 自动获取时缺料号：闪烁提示的行号集合 */
-const fillModelFlashRows = ref(new Set())
-let fillModelFlashTimer = null
+const fillFlashRows = ref(new Set())
+const fillFlashProp = ref('')
+let fillFlashTimer = null
 const fillModelGuideVisible = ref(false)
 const fillModelGuideStyle = ref({})
 const fillModelGuideBelow = ref(false)
@@ -3373,7 +3368,19 @@ const todoTableRef = ref(null)
 const slicerSelections = reactive({})
 const slicerOptions = reactive({})
 const formNoKeyword = ref('')
+const modelKeywordInput = ref('')
 const modelKeyword = ref('')
+
+function applyModelKeywordFilter() {
+  modelKeyword.value = String(modelKeywordInput.value || '')
+  detailPage.pageNum = 1
+}
+
+function clearModelKeywordFilter() {
+  modelKeywordInput.value = ''
+  modelKeyword.value = ''
+  detailPage.pageNum = 1
+}
 const warehouseFilterKeyword = ref('')
 const warehouseLocationOptions = ref([])
 
@@ -3643,14 +3650,14 @@ const importDialogMeta = computed(() => {
   if (importDialogType.value === 'extended') {
     return {
       title: '导入 - 扩展录入',
-      hint: '请先点「选择单号导出」（可多选），按导出的明细填写后导入。表头须与导出列一致；行ID勿改；运单号、PO&样品必填（PO&样品仅「样品」或数字/字母）；单号须在本次导出范围内。',
+      hint: '请先点「选择单号导出」（可多选），按导出的明细填写后导入。表头须与导出列一致；行ID勿改；运单号、版本、PO&样品必填（PO&样品仅「样品」或数字/字母）；单号须在本次导出范围内。',
       columns: toImportColumns(EXTENDED_IMPORT_COLUMNS),
       templateFileName: 'OutTH_扩展录入_导入模板.xlsx'
     }
   }
   return {
     title: '导入 - 新增物料',
-    hint: '表头与「新增物料」填写列一致（含顺序）；仓位必填（SAP 或仓库名称）；不含紧急程度（导入后默认「一般」，可在弹窗改）、产品组/箱数/接收人/外发/类型/季度、运单号/OA/MC（改扩展录入填）。日期规范为 YYYY/MM/DD。',
+    hint: '表头与「新增物料」填写列一致（含顺序）；含紧急程度（仅高/中/一般）；仓位必填（SAP 或仓库名称）；不含产品组/箱数/接收人/外发/类型/季度、运单号/OA/MC（改扩展录入填）。日期规范为 YYYY/MM/DD。',
     columns: toImportColumns(MATERIAL_IMPORT_COLUMNS),
     templateFileName: 'OutTH_新增物料_导入模板.xlsx'
   }
@@ -3691,11 +3698,6 @@ const fillTableWrapperStyle = computed(() => {
 
 function getSlicerCellValue(row, key) {
   if (key === 'status') return normalizeOutThStatus(row?.status)
-  if (key === 'formBound') {
-    if (row?.hasForm === false || row?.formBound === '无表单') return '无表单'
-    if (row?.hasForm === true || row?.formBound === '有表单' || row?.formId || row?.formNo) return '有表单'
-    return '无表单'
-  }
   return String(row?.[key] ?? '').trim()
 }
 
@@ -3716,26 +3718,17 @@ function isSlicerActive(key) {
 }
 
 function clearSlicer(key) {
-  if (formCreateMode.value && key === 'formBound') {
-    slicerSelections.formBound = new Set(['无表单'])
-    ElMessage.info('建单模式固定筛选「无表单」物料')
-    return
-  }
   slicerSelections[key] = new Set()
 }
 
 function toggleSlicerItem(key, val) {
-  if (formCreateMode.value && key === 'formBound') {
-    ElMessage.info('建单模式固定筛选「无表单」物料')
-    return
-  }
   if (!slicerSelections[key]) slicerSelections[key] = new Set()
   const set = slicerSelections[key]
   if (set.has(val)) set.delete(val)
   else set.add(val)
 }
 
-/** 顶部状态小看板：全库「表单」计数（不受月份查询影响），点击仍筛选当前列表 */
+/** 顶部状态小看板：全库「表单」计数（不受日期查询影响），点击仍筛选当前列表 */
 /** embed=1：优先用 Main 顶栏；父页未声明时再显示 OutTH 自有顶栏 */
 const embedRequested = computed(() => isEmbedRequested())
 const inParentFrame = typeof window !== 'undefined' && window.parent !== window
@@ -3770,9 +3763,12 @@ const statusBoardStatsCache = ref({
 function getViewableFormRows(rows) {
   const list = Array.isArray(rows) ? rows : []
   if (!isPmc.value) return list
-  const mine = String(authUsername.value || '').trim()
+  const mine = String(authUsername.value || '').trim().toLowerCase()
   if (!mine) return list
-  return list.filter((row) => String(row?.createdBy || '').trim() === mine)
+  return list.filter((row) => {
+    if (row?.sharedToMe) return true
+    return String(row?.createdBy || '').trim().toLowerCase() === mine
+  })
 }
 
 /** PMC 物料可见性：仅看自己创建的表单下的物料，与物料创建人无关 */
@@ -3871,10 +3867,146 @@ function onEmbedStatusBoardMessage(ev) {
     openGuide(ev.data?.section || 'g-life')
     return
   }
+  if (ev.data?.type === 'out-th-home-action') {
+    consumeHomeAction(ev.data || {})
+    return
+  }
   if (ev.data?.type !== 'out-th-status-board-click') return
   const key = String(ev.data.key || '')
   const card = statusBoardCards.value.find((item) => item.key === key) || { key }
   onStatusBoardClick(card)
+}
+
+/** 个人首页跳转动作：等数据加载/切片重建后再落地，避免被 rebuildSlicers 清掉 */
+const pendingHomeAction = ref(null)
+
+function readHomeActionFromUrl() {
+  try {
+    const q = new URLSearchParams(window.location.search)
+    const open = String(q.get('open') || '').trim()
+    const status = String(q.get('status') || '').trim()
+    const formId = String(q.get('formId') || '').trim()
+    const formNo = String(q.get('formNo') || '').trim()
+    if (!open && !status && !formId && !formNo) return null
+    return { open, status, formId, formNo }
+  } catch (_) {
+    return null
+  }
+}
+
+function clearHomeActionFromUrl() {
+  try {
+    const url = new URL(window.location.href)
+    const keys = ['open', 'status', 'formId', 'formNo']
+    if (!keys.some((k) => url.searchParams.has(k))) return
+    keys.forEach((k) => url.searchParams.delete(k))
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+  } catch (_) {
+    /* ignore */
+  }
+}
+
+function consumeHomeAction(raw = {}) {
+  const open = String(raw.open || '').trim()
+  const status = String(raw.status || '').trim()
+  const formId = String(raw.formId || '').trim()
+  const formNo = String(raw.formNo || '').trim()
+  if (!open && !status && !formId && !formNo) return
+  const prev = pendingHomeAction.value || {}
+  pendingHomeAction.value = {
+    open: open || prev.open || '',
+    status: status || prev.status || '',
+    formId: formId || prev.formId || '',
+    formNo: formNo || prev.formNo || ''
+  }
+  // 状态可先落地；若随后 rebuildSlicers 清掉，load 结束还会再刷一次
+  if (pendingHomeAction.value.status) {
+    applyStatusFilterFromHome(pendingHomeAction.value.status)
+  }
+  // 无弹窗/打开单据需求时可立即清掉
+  if (!pendingHomeAction.value.open && !pendingHomeAction.value.formId && !pendingHomeAction.value.formNo) {
+    pendingHomeAction.value = null
+    clearHomeActionFromUrl()
+  }
+}
+
+/** 强制按状态筛选（不走顶栏 toggle 逻辑） */
+function applyStatusFilterFromHome(statusKey) {
+  const status = String(statusKey || '').trim()
+  if (!status) return
+  if (!slicerOptions.status?.length) {
+    slicerOptions.status = [...OUT_TH_STATUS_OPTIONS]
+  }
+  // 先切页签（会 rebuildSlicers 清空筛选），再写入状态筛选
+  if (status === 'all') {
+    if (activeTab.value !== 'form') setViewTab('form')
+    slicerSelections.status = new Set()
+  } else if (status === '结案') {
+    if (activeTab.value !== 'formClosed') setViewTab('formClosed')
+    slicerSelections.status = new Set(['结案'])
+  } else {
+    if (activeTab.value === 'formClosed' || activeTab.value === 'detailClosed' || activeTab.value === 'todo') {
+      setViewTab('form')
+    } else if (activeTab.value !== 'form' && activeTab.value !== 'detail') {
+      setViewTab('form')
+    }
+    slicerSelections.status = new Set([status])
+  }
+  formPage.pageNum = 1
+  postStatusBoardStateToParent()
+}
+
+function reapplyPendingHomeStatus() {
+  const status = String(pendingHomeAction.value?.status || '').trim()
+  if (status) applyStatusFilterFromHome(status)
+}
+
+async function flushPendingHomeAction() {
+  const action = pendingHomeAction.value
+  if (!action) {
+    // URL 上也可能带 open/status/formId（无 pending 时补读一次）
+    const fromUrl = readHomeActionFromUrl()
+    if (fromUrl) pendingHomeAction.value = fromUrl
+  }
+  const current = pendingHomeAction.value
+  if (!current) return
+
+  if (current.status) applyStatusFilterFromHome(current.status)
+
+  const formIdRaw = String(current.formId || '').trim()
+  const formNoRaw = String(current.formNo || '').trim()
+  if (formIdRaw || formNoRaw) {
+    try {
+      if (formIdRaw) {
+        const id = Number(formIdRaw)
+        if (Number.isFinite(id) && id > 0) {
+          await openFormDrawer({ id, formNo: formNoRaw })
+        }
+      } else if (formNoRaw) {
+        jumpToDetailByFormNo(formNoRaw)
+        const hit = (formRows.value || []).find(
+          (r) => String(r?.formNo || '').trim() === formNoRaw
+        )
+        if (hit?.id) await openFormDrawer({ id: hit.id, formNo: formNoRaw })
+      }
+    } catch (_) {
+      /* ignore */
+    }
+  } else if (current.open === 'addMaterial') {
+    try {
+      await openAddRowDialog()
+    } catch (_) {
+      /* 权限不足等，仍清理动作避免死循环 */
+    }
+  } else if (current.open === 'extendedEntry') {
+    try {
+      openExtendedEntryDialog()
+    } catch (_) {
+      /* ignore */
+    }
+  }
+  pendingHomeAction.value = null
+  clearHomeActionFromUrl()
 }
 
 const statusBoardCards = computed(() => buildStatusBoardCards(statusBoardStatsCache.value.form))
@@ -3926,8 +4058,6 @@ function rebuildSlicers() {
   currentSlicerFields.value.forEach(field => {
     if (field.key === 'status') {
       slicerOptions[field.key] = [...OUT_TH_STATUS_OPTIONS]
-    } else if (field.key === 'formBound') {
-      slicerOptions[field.key] = [...OUT_TH_FORM_BOUND_OPTIONS]
     } else if (field.key === 'urgencyLevel') {
       slicerOptions[field.key] = [...OUT_TH_URGENCY_OPTIONS]
     } else if (field.key === 'customsInfo') {
@@ -3938,9 +4068,6 @@ function rebuildSlicers() {
     }
     slicerSelections[field.key] = new Set()
   })
-  if (formCreateMode.value) {
-    slicerSelections.formBound = new Set(['无表单'])
-  }
   resetHeaderFiltersAndSort('detail')
   detailPage.pageNum = 1
 }
@@ -3962,10 +4089,6 @@ function setViewTab(tab) {
     formNoKeyword.value = ''
   }
   if (activeTab.value === tab) return
-  // 离开物料列表（含跳出 OutTH 前切走）即退出建单状态
-  if (formCreateMode.value && tab !== 'detail') {
-    cancelFormCreateMode()
-  }
   activeTab.value = tab
   if (tab === 'form' || tab === 'formClosed' || tab === 'todo') formPage.pageNum = 1
   if (tab === 'detail' || tab === 'detailClosed') detailPage.pageNum = 1
@@ -4009,7 +4132,6 @@ watch(authenticated, async (ok) => {
     nextTick(() => openAllSideMenus())
     await refreshOutThManagePermission()
     if (!formRows.value.length && !detailRows.value.length) {
-      loadAvailableMonths()
       queryData()
     }
   }
@@ -4471,14 +4593,31 @@ function resetHeaderFiltersAndSort(tabName) {
 
 async function refreshOutThManagePermission() {
   const loggedIn = authenticated.value || !!authUsername.value || readIsManager()
-  if (!loggedIn) {
+  function clearPerms() {
     canCreateMaterial.value = false
     canManageOutTh.value = false
     canDeleteOutTh.value = false
     canSplitMergeForm.value = false
+    canExport.value = false
+    canFormEdit.value = false
+    canEditUrgencyFlag.value = false
+    canCreateFormFromMaterials.value = false
+    canExtendedEntry.value = false
+    canViewBlocked.value = false
+    canEditBlocked.value = false
+    canViewCustoms.value = false
+    canEditCustomsModels.value = false
+    customsPendingCount.value = 0
+    canViewWarehouse.value = false
+    canEditWarehouse.value = false
+    canAccessFiles.value = false
+    canAccessTodo.value = false
     isViewer.value = false
     isPmc.value = false
     canGrantRoles.value = false
+  }
+  if (!loggedIn) {
+    clearPerms()
     if (activeTab.value === 'todo') activeTab.value = 'form'
     return
   }
@@ -4489,6 +4628,21 @@ async function refreshOutThManagePermission() {
     canManageOutTh.value = !!data.canManage
     canDeleteOutTh.value = !!data.canDelete
     canSplitMergeForm.value = !!data.canSplitMerge
+    canExport.value = !!data.canExport
+    canFormEdit.value = data.canFormEdit != null ? !!data.canFormEdit : (!!data.canCreateMaterial || !!data.canManage)
+    canEditUrgencyFlag.value = data.canEditUrgency != null ? !!data.canEditUrgency : !!data.canCreateMaterial
+    canCreateFormFromMaterials.value = data.canCreateFormFromMaterials != null
+      ? !!data.canCreateFormFromMaterials
+      : (!!data.canCreateMaterial || !!data.canManage)
+    canExtendedEntry.value = data.canExtendedEntry != null ? !!data.canExtendedEntry : !!data.canManage
+    canViewBlocked.value = data.canViewBlocked != null ? !!data.canViewBlocked : (!!data.canCreateMaterial || !!data.canManage)
+    canEditBlocked.value = data.canEditBlocked != null ? !!data.canEditBlocked : (!!data.canCreateMaterial || !!data.canManage)
+    canViewCustoms.value = data.canViewCustoms != null ? !!data.canViewCustoms : (!!data.canCreateMaterial || !!data.canManage)
+    canEditCustomsModels.value = data.canEditCustoms != null ? !!data.canEditCustoms : !!data.canManage
+    canViewWarehouse.value = data.canViewWarehouse != null ? !!data.canViewWarehouse : (!!data.canCreateMaterial || !!data.canManage)
+    canEditWarehouse.value = data.canEditWarehouse != null ? !!data.canEditWarehouse : (!!data.canCreateMaterial || !!data.canManage)
+    canAccessFiles.value = data.canAccessFiles != null ? !!data.canAccessFiles : !!data.canManage
+    canAccessTodo.value = data.canAccessTodo != null ? !!data.canAccessTodo : !!data.canManage
     isViewer.value = !!data.isViewer
     isPmc.value = !!data.isPmc
     canGrantRoles.value = !!data.canGrantRoles
@@ -4496,17 +4650,30 @@ async function refreshOutThManagePermission() {
     if (!canAccessTodo.value && activeTab.value === 'todo') {
       activeTab.value = 'form'
     }
+    await refreshCustomsPendingCount()
   } catch {
     const mgr = !!(authIsManager.value || readIsManager())
+    clearPerms()
     canCreateMaterial.value = mgr
     canManageOutTh.value = mgr
-    canDeleteOutTh.value = false
     canSplitMergeForm.value = mgr
-    isViewer.value = false
-    isPmc.value = false
+    canExport.value = mgr
+    canFormEdit.value = mgr
+    canEditUrgencyFlag.value = mgr
+    canCreateFormFromMaterials.value = mgr
+    canExtendedEntry.value = mgr
+    canViewBlocked.value = mgr
+    canEditBlocked.value = mgr
+    canViewCustoms.value = mgr
+    canEditCustomsModels.value = mgr
+    canViewWarehouse.value = mgr
+    canEditWarehouse.value = mgr
+    canAccessFiles.value = mgr
+    canAccessTodo.value = mgr
     canGrantRoles.value = mgr
     if (mgr) authIsManager.value = true
     if (!canAccessTodo.value && activeTab.value === 'todo') activeTab.value = 'form'
+    await refreshCustomsPendingCount()
   }
 }
 
@@ -4514,15 +4681,108 @@ async function onAuthReady(payload) {
   if (payload?.username) authUsername.value = payload.username
   authIsManager.value = !!(payload?.isManager ?? readIsManager())
   await refreshOutThManagePermission()
-  loadAvailableMonths()
   queryData()
 }
 
-/** 表单编辑：PMC / 物料管理员 / 超管可改，查看不可；结案不可改 */
+/** 表单编辑：矩阵 formEdit；结案不可改 */
 function canOperateForm(row) {
   if (!row) return false
   if (normalizeOutThStatus(row.status) === '结案') return false
-  return !isViewer.value && (canCreateMaterial.value || canManageOutTh.value)
+  return canFormEdit.value
+}
+
+/** 创建人或超管可分享 */
+function canShareForm(row) {
+  if (!row?.id) return false
+  if (canGrantRoles.value || authIsManager.value) return true
+  const mine = String(authUsername.value || '').trim()
+  if (!mine) return false
+  return mine.toLowerCase() === String(row.createdBy || '').trim().toLowerCase()
+}
+
+async function openFormShareDialog(row) {
+  if (!canShareForm(row)) {
+    ElMessage.error('仅创建人或超级管理员可设置分享')
+    return
+  }
+  formShareTarget.value = row
+  formShareUsernames.value = Array.isArray(row.sharedWith) ? [...row.sharedWith] : []
+  formShareVisible.value = true
+}
+
+function clearFormShareFilterQuery() {
+  nextTick(() => {
+    const sel = formShareSelectRef.value
+    if (!sel) return
+    try {
+      if (sel.states) {
+        sel.states.inputValue = ''
+        if (typeof sel.states.previousQuery !== 'undefined') sel.states.previousQuery = ''
+      }
+      if (typeof sel.query !== 'undefined') sel.query = ''
+      const input = sel.input || sel.$el?.querySelector?.('input')
+      if (input) input.value = ''
+    } catch {
+      /* ignore */
+    }
+  })
+}
+
+function onFormShareSelectVisible(visible) {
+  if (!visible) clearFormShareFilterQuery()
+}
+
+async function loadFormShareDialog() {
+  const target = formShareTarget.value
+  if (!target?.id) return
+  formShareLoading.value = true
+  try {
+    const [adminsRes, sharesRes] = await Promise.all([
+      listOutThShareCandidates(),
+      getOutThFormShares(target.id)
+    ])
+    const mine = String(authUsername.value || '').trim().toLowerCase()
+    const admins = Array.isArray(adminsRes?.data) ? adminsRes.data : []
+    formShareUserOptions.value = admins
+      .map((a) => {
+        const u = String(a.username || '').trim()
+        if (!u) return null
+        const role = String(a.roleLabel || a.roleCode || '').trim()
+        return {
+          value: u,
+          label: role ? `${u}（${role}）` : u
+        }
+      })
+      .filter((opt) => opt && opt.value.toLowerCase() !== mine)
+    const data = sharesRes?.data || {}
+    formShareUsernames.value = Array.isArray(data.usernames)
+      ? data.usernames.map((u) => String(u || '').trim()).filter(Boolean)
+      : []
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '加载分享名单失败'))
+  } finally {
+    formShareLoading.value = false
+  }
+}
+
+async function saveFormShareDialog() {
+  const target = formShareTarget.value
+  if (!target?.id || formShareSaving.value) return
+  formShareSaving.value = true
+  try {
+    const res = await saveOutThFormShares(target.id, formShareUsernames.value)
+    const usernames = Array.isArray(res?.data?.usernames) ? res.data.usernames : formShareUsernames.value
+    ElMessage.success(res?.message || '分享已保存')
+    const row = formRows.value.find((r) => r.id === target.id)
+    if (row) {
+      row.sharedWith = [...usernames]
+    }
+    formShareVisible.value = false
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '保存分享失败'))
+  } finally {
+    formShareSaving.value = false
+  }
 }
 
 /** 仅 PMC 可删，且仅「待办」状态单据 */
@@ -4573,6 +4833,7 @@ function estimateRowOpColumnWidth(labels) {
 function getFormRowActionLabels(row) {
   const labels = ['详情']
   if (canOperateForm(row)) labels.push('编辑')
+  if (canShareForm(row)) labels.push('分享')
   if (canManageOutTh.value && normalizeOutThStatus(row.status) !== '结案') labels.push('改状态')
   if (canAccessTodo.value && !row.inTodo && normalizeOutThStatus(row.status) !== '结案') labels.push('加入待办')
   if (canAccessTodo.value && row.inTodo) labels.push('取消待办')
@@ -4589,7 +4850,7 @@ const formRowOpColumnWidth = computed(() => {
   }
   if (!sample.length) {
     const labels = ['详情']
-    if (!isViewer.value && (canCreateMaterial.value || canManageOutTh.value)) labels.push('编辑')
+    if (canFormEdit.value) labels.push('编辑')
     if (canManageOutTh.value) labels.push('改状态')
     if (canAccessTodo.value) labels.push('加入待办')
     if (canSplitMergeForm.value) labels.push('拆单')
@@ -4645,21 +4906,9 @@ function formStatusHint(status) {
   return FORM_STATUS_HINT[key] || ''
 }
 
-const formCreateMode = ref(false)
-
-const selectedUnboundDetails = computed(() =>
-  selectedDetailRows.value.filter(r => r && (r.hasForm === false || r.formBound === '无表单') && r.id)
-)
-const selectedUnboundDetailCount = computed(() => selectedUnboundDetails.value.length)
-const canConfirmCreateFormFromList = computed(() => selectedUnboundDetailCount.value >= 1)
-
 function isDetailRowSelectable(row) {
   if (!row?.id) return false
-  // 建单模式只允许勾选无表单；平时可选有表单行（便于扩展录入等）
-  if (formCreateMode.value) {
-    return row.hasForm === false || row.formBound === '无表单'
-  }
-  return true
+  return !!String(row.formNo || '').trim()
 }
 
 function onFormSelectionChange(rows) {
@@ -4704,73 +4953,6 @@ function onFormActionCommand(cmd, row) {
 function onFormEditorClosed() {
   formEditorInitial.value = null
   formEditorMode.value = 'create'
-}
-
-async function openAddFormDialog() {
-  if (!canCreateFormFromMaterials.value) {
-    ElMessage.error('仅 PMC 或物料管理员可从物料建单')
-    return
-  }
-  formCreateMode.value = true
-  Object.keys(slicerSelections).forEach(key => { slicerSelections[key] = new Set() })
-  slicerSelections.formBound = new Set(['无表单'])
-  selectedDetailRows.value = []
-  setViewTab('detail')
-  await queryData()
-  ElMessage.info('已切换到物料列表并筛选「无表单」：勾选后点「确认建单」')
-}
-
-function cancelFormCreateMode() {
-  formCreateMode.value = false
-  selectedDetailRows.value = []
-  if (slicerSelections.formBound) slicerSelections.formBound = new Set()
-}
-
-async function confirmCreateFormFromList() {
-  if (createFormSaving.value) return
-  const rows = selectedUnboundDetails.value
-  if (!rows.length) {
-    ElMessage.error('请先勾选至少一条「无表单」物料')
-    return
-  }
-  const missingDate = rows.find(r => !String(r.actualSuzhouDate || '').trim())
-  if (missingDate) {
-    ElMessage.error(`料号 ${missingDate.model || missingDate.id} 缺少出苏州日期，请先编辑物料补全`)
-    return
-  }
-  try {
-    await ElMessageBox.confirm(
-      `将用勾选的 ${rows.length} 条物料创建新单。\n出苏州日期取自首条：${rows[0].actualSuzhouDate}\n（生成新单号 YYMMDD+三位）`,
-      '确认建单',
-      { type: 'info', confirmButtonText: '确认建单', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
-  }
-  if (createFormSaving.value) return
-  const [startMonth] = monthRange.value || []
-  createFormSaving.value = true
-  try {
-    const res = await createOutThFormFromDetails({
-      detailIds: rows.map(r => r.id),
-      header: {
-        actualSuzhouDate: String(rows[0].actualSuzhouDate || '').trim(),
-        arriveThailandDate: '',
-        remark: ''
-      }
-    }, startMonth)
-    formCreateMode.value = false
-    slicerSelections.formBound = new Set()
-    await queryData()
-    setViewTab('form')
-    const formId = res?.data?.id
-    if (formId) await openFormDrawer({ id: formId, formNo: res?.data?.formNo })
-    ElMessage.success('已创建单据')
-  } catch (error) {
-    ElMessage.error(formatApiError(error, '创建单据失败'))
-  } finally {
-    createFormSaving.value = false
-  }
 }
 
 async function openSplitForSelectedForm() {
@@ -4881,11 +5063,20 @@ async function onFormEditorSave(payload) {
   const [startMonth] = monthRange.value || []
   formEditorSaving.value = true
   try {
+    const lines = Array.isArray(payload?.lines) ? payload.lines : []
+    const { errors: versionErrors } = await validateFillModelVersions(lines)
+    if (versionErrors.length) {
+      ElMessage.error(versionErrors[0])
+      if (versionErrors.length > 1) {
+        ElMessage.error(`另有 ${versionErrors.length - 1} 处版本与物料库 Rev 不匹配`)
+      }
+      return
+    }
     if (formEditorMode.value === 'edit' && payload.id) {
-      await updateOutThForm(payload.id, payload, startMonth)
+      await updateOutThForm(payload.id, payload, toFallbackMonth(startMonth))
       ElMessage.success('单据已保存')
     } else {
-      ElMessage.error('请使用「从物料建单」勾选物料创建单据')
+      ElMessage.error('请使用「新增物料」创建单据（保存后自动生成单号）')
       return
     }
     formEditorVisible.value = false
@@ -4924,7 +5115,6 @@ async function deleteFormRow(row) {
     return
   }
   deleteFormTarget.value = row
-  deleteFormAlsoMaterials.value = false
   deleteFormDialogVisible.value = true
 }
 
@@ -4932,16 +5122,15 @@ async function confirmDeleteForm() {
   if (deleteFormSaving.value) return
   const row = deleteFormTarget.value
   if (!row?.id) return
-  const also = !!deleteFormAlsoMaterials.value
   deleteFormSaving.value = true
   try {
-    await deleteOutThForm(row.id, { deleteMaterials: also })
+    await deleteOutThForm(row.id)
     deleteFormDialogVisible.value = false
     deleteFormTarget.value = null
     if (formDrawerVisible.value && formDrawerForm.value?.id === row.id) {
       formDrawerVisible.value = false
     }
-    ElMessage.success(also ? '已删除单据及关联物料' : '已删除单据，物料已解绑为无表单')
+    ElMessage.success('已删除单据及关联物料')
     try {
       await queryData()
     } catch (refreshError) {
@@ -5090,7 +5279,7 @@ async function onFormUrgencyPick(row, level) {
       arriveThailandDate: form.arriveThailandDate || '',
       remark: form.remark || '',
       lines: lines.map(line => ({ ...line, urgencyLevel: next }))
-    }, startMonth)
+    }, toFallbackMonth(startMonth))
     row.urgencyLevel = next
     ElMessage.success(`紧急程度已改为「${next}」`)
     await queryData()
@@ -5276,7 +5465,6 @@ async function onFormSplitConfirm({ formId, lineIds, mode, reason }) {
 
 function onAuthLogout() {
   detailRows.value = []
-  monthsWithData.value = new Set()
   statusBoardStatsCache.value = {
     form: emptyStatusBoardCounts(),
     todoMarked: 0
@@ -5285,9 +5473,23 @@ function onAuthLogout() {
   canManageOutTh.value = false
   canDeleteOutTh.value = false
   canSplitMergeForm.value = false
+  canExport.value = false
+  canFormEdit.value = false
+  canEditUrgencyFlag.value = false
+  canCreateFormFromMaterials.value = false
+  canExtendedEntry.value = false
+  canViewBlocked.value = false
+  canEditBlocked.value = false
+  canViewCustoms.value = false
+  canEditCustomsModels.value = false
+  canViewWarehouse.value = false
+  canEditWarehouse.value = false
+  canAccessFiles.value = false
+  canAccessTodo.value = false
   isViewer.value = false
   isPmc.value = false
   canGrantRoles.value = false
+  customsPendingCount.value = 0
   pmcFormCreatorFilterInitialized.value = false
   Object.keys(formHeaderFilterAllowed).forEach(key => delete formHeaderFilterAllowed[key])
   formRows.value = []
@@ -5301,7 +5503,7 @@ async function queryData() {
   try {
     const ledgerScope = isPmc.value ? 'mine' : 'all'
     const [formsRes, ledgerRes] = await Promise.all([
-      getOutThForms({ startMonth, endMonth }),
+      getOutThForms({ startMonth, endMonth, scope: ledgerScope }),
       getOutThLedgerReadonly({ startMonth, endMonth, scope: ledgerScope })
     ])
     const formsData = formsRes?.data || {}
@@ -5309,6 +5511,8 @@ async function queryData() {
       ...r,
       status: normalizeOutThStatus(r.status),
       inTodo: !!r.inTodo,
+      sharedToMe: !!r.sharedToMe,
+      sharedWith: Array.isArray(r.sharedWith) ? r.sharedWith : [],
       lastStatusAt: formatOutThDateTime(r.lastStatusAt) || '',
       createdAt: formatOutThDateTime(r.createdAt) || '',
       updatedAt: formatOutThDateTime(r.updatedAt) || '',
@@ -5326,44 +5530,40 @@ async function queryData() {
       if (row.customsInfo) row.customsInfo = OUT_TH_CUSTOMS_OPTIONS.includes(row.customsInfo) ? row.customsInfo : row.customsInfo
       normalizeOutThRowDates(row, { silent: true })
       return row
-    }) : []
+    }).filter(row => String(row.formNo || '').trim()) : []
     if (!canAccessTodo.value && activeTab.value === 'todo') {
       activeTab.value = 'form'
     }
     selectedDetailRows.value = []
     selectedFormRows.value = []
     rebuildSlicers()
-    // PMC 默认只看自己创建的表单；仅首次套用。用户在表头「创建人」全选放开后，后续查询不再强制改回
+    reapplyPendingHomeStatus()
+    // PMC：后端已 scope=mine（含分享）；表头创建人默认勾选当前结果里出现的创建人，避免把「分享给我」的单滤掉
     if (isPmc.value && !pmcFormCreatorFilterInitialized.value) {
+      const creators = new Set(
+        formRows.value
+          .map((r) => String(r?.createdBy || '').trim())
+          .filter(Boolean)
+      )
       const mine = String(authUsername.value || '').trim()
-      if (mine) {
-        formHeaderFilterAllowed.createdBy = new Set([mine])
+      if (mine) creators.add(mine)
+      if (creators.size) {
+        formHeaderFilterAllowed.createdBy = creators
       }
       pmcFormCreatorFilterInitialized.value = true
     }
-    loadAvailableMonths()
     await loadStatusBoardStats()
     refreshStatusBoardFormCounts()
     refreshCustomsModelKeySet()
+    refreshCustomsPendingCount()
+    await flushPendingHomeAction()
     refreshWarehouseLocationOptions()
   } catch (error) {
-    if (error?.response?.status === 401 || (error?.message && error.message.includes('登录'))) {
-      // embed：请求父页重同步，避免清掉与管理中心共享的登录态后反复弹窗
-      const embed = embedRequested.value && inParentFrame
-      if (embed) {
-        try {
-          window.parent.postMessage({ type: FV_REQUEST_PARENT_AUTH_MSG }, window.location.origin)
-        } catch {
-          /* ignore */
-        }
-      } else {
-        clearAuth()
-        authenticated.value = false
-        authUsername.value = ''
-        authIsManager.value = false
-      }
-    }
-    ElMessage.error(formatApiError(error, '查询失败'))
+    const authFail =
+      error?.response?.status === 401 ||
+      (error?.message && /登录|请先登录/.test(String(error.message)))
+    // 鉴权清理由 poi 拦截器 + Shell（embed 会通知父页）；勿再向父页要失效 token
+    ElMessage.error(authFail ? (error.message || '登录已失效，请重新登录') : formatApiError(error, '查询失败'))
   } finally {
     loading.value = false
     nextTick(() => {
@@ -5396,11 +5596,12 @@ function resetFillHistory() {
 }
 
 function clearFillModelFlash() {
-  if (fillModelFlashTimer != null) {
-    clearTimeout(fillModelFlashTimer)
-    fillModelFlashTimer = null
+  if (fillFlashTimer != null) {
+    clearTimeout(fillFlashTimer)
+    fillFlashTimer = null
   }
-  fillModelFlashRows.value = new Set()
+  fillFlashRows.value = new Set()
+  fillFlashProp.value = ''
   fillModelGuideVisible.value = false
   fillModelGuideStyle.value = {}
   fillModelGuideBelow.value = false
@@ -5432,31 +5633,45 @@ function positionFillModelGuide(td) {
   fillModelGuideVisible.value = true
 }
 
+/** 指定列闪红并聚焦首个错误格；showGuide 仅料号缺省提示气泡 */
+function flashFillCells(prop, rowIndexes, { showGuide = false, startEdit = true } = {}) {
+  const indexes = Array.isArray(rowIndexes) ? rowIndexes.filter(i => i >= 0) : []
+  const set = new Set(indexes.length ? indexes : [])
+  if (!set.size || !prop) return
+  clearFillModelFlash()
+  fillFlashProp.value = prop
+  fillFlashRows.value = set
+  const colIndex = fillColumns.value.findIndex(c => c.prop === prop)
+  const first = [...set].sort((a, b) => a - b)[0]
+  if (first != null && colIndex >= 0) {
+    const targetPage = Math.floor(first / fillPageSize.value) + 1
+    if (targetPage !== fillPageNum.value) fillPageNum.value = targetPage
+    setFillSelection(first, colIndex)
+    nextTick(() => {
+      const td = fillTableWrapper.value?.querySelector?.(
+        `td[data-fill-row="${first}"][data-fill-prop="${prop}"]`
+      )
+      td?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      requestAnimationFrame(() => {
+        if (showGuide) positionFillModelGuide(td)
+        if (startEdit) startFillEdit(first, colIndex, prop, false, { selectAll: true })
+      })
+    })
+  }
+  if (fillFlashTimer != null) clearTimeout(fillFlashTimer)
+  fillFlashTimer = setTimeout(() => {
+    clearFillModelFlash()
+  }, 3200)
+}
+
 /** 料号格闪烁提示，并定位到首个缺料号单元格 */
 function flashFillModelCells(rowIndexes) {
   const indexes = Array.isArray(rowIndexes) ? rowIndexes.filter(i => i >= 0) : []
-  const set = new Set(indexes.length ? indexes : (fillRows.value.length ? [0] : []))
-  if (!set.size) return
-  fillModelFlashRows.value = set
-  const modelCol = fillColumns.value.findIndex(c => c.prop === 'model')
-  const first = [...set].sort((a, b) => a - b)[0]
-  if (first != null && modelCol >= 0) {
-    const targetPage = Math.floor(first / fillPageSize.value) + 1
-    if (targetPage !== fillPageNum.value) fillPageNum.value = targetPage
-    setFillSelection(first, modelCol)
-    nextTick(() => {
-      const td = fillTableWrapper.value?.querySelector?.(
-        `td[data-fill-row="${first}"][data-fill-prop="model"]`
-      )
-      td?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-      // 再等一帧，确保滚动后坐标准确
-      requestAnimationFrame(() => positionFillModelGuide(td))
-    })
-  }
-  if (fillModelFlashTimer != null) clearTimeout(fillModelFlashTimer)
-  fillModelFlashTimer = setTimeout(() => {
-    clearFillModelFlash()
-  }, 3200)
+  flashFillCells('model', indexes.length ? indexes : (fillRows.value.length ? [0] : []), { showGuide: true })
+}
+
+function flashFillVersionCells(rowIndexes) {
+  flashFillCells('version', rowIndexes, { showGuide: false, startEdit: true })
 }
 
 function snapshotFillRows() {
@@ -5497,7 +5712,28 @@ function undoFillChange() {
 
 function onFillDialogWindowKeyDown(event) {
   if (!fillDialogVisible.value || fillDialogSaving.value) return
-  handleFillShortcut(event)
+  if (handleFillShortcut(event)) return
+  // 粘贴后焦点可能不在表格上：全局 Enter 仍触发自动获取
+  if (
+    event.key === 'Enter'
+    && !event.shiftKey
+    && !event.ctrlKey
+    && !event.metaKey
+    && !event.altKey
+    && fillShowMaterialAutofill.value
+    && !fillAutofillLoading.value
+  ) {
+    const tag = String(event.target?.tagName || '').toUpperCase()
+    const inOtherTextarea = tag === 'TEXTAREA' && !event.target?.closest?.('.excel-table-wrapper')
+    if (inOtherTextarea) return
+    // 单元格 input 内的 Enter 由 finishFillCellAndMoveNext 处理，避免重复触发
+    if (event.target?.closest?.('input.cell-input')) return
+    if (event.target?.closest?.('.cell-date-edit')) return
+    if (event.target?.closest?.('.el-select')) return
+    event.preventDefault()
+    event.stopPropagation()
+    autofillFillRowsByModel()
+  }
 }
 
 watch(fillDialogVisible, (open) => {
@@ -5540,8 +5776,8 @@ async function openAddRowDialog() {
 }
 
 function openExtendedEntryDialog() {
-  if (!canManageOutTh.value) {
-    ElMessage.error('仅物料管理员可扩展录入')
+  if (!canExtendedEntry.value) {
+    ElMessage.error('当前账号无扩展录入权限')
     return
   }
   // 扩展录入不预置空行，用「选择单号」载入
@@ -5585,7 +5821,7 @@ const extendedFormPickTableRef = ref(null)
 const extendedFormPickSuppressSelection = ref(false)
 const extendedFormPickPage = reactive({ pageNum: 1, pageSize: 50 })
 
-/** 可选单据：当前月份、非结案 */
+/** 可选单据：当前出苏州日期范围内、非结案 */
 const extendedFormPickSourceRows = computed(() => {
   const rows = Array.isArray(formRows.value) ? formRows.value : []
   return rows
@@ -5723,7 +5959,7 @@ async function openExtendedFormPickDialog() {
     }
   }
   if (!extendedFormPickSourceRows.value.length) {
-    ElMessage.error('当前月份没有可载入的单据（不含结案），请先建单或调整月份')
+    ElMessage.error('当前日期范围没有可载入的单据（不含结案），请先建单或调整日期')
   }
   nextTick(() => syncExtendedFormPickTableSelection())
 }
@@ -5941,7 +6177,7 @@ function rememberExtendedImportBase(rows) {
  * - 须先「选择单号导出」
  * - 单号须在导出范围内
  * - 行须能匹配导出明细（行ID 优先）
- * - 运单号、PO&样品必填且格式合法
+ * - 运单号、PO&样品、版本必填且格式合法
  */
 function validateAndNormalizeExtendedImportRows(list) {
   const allowed = extendedImportAllowedFormNos.value
@@ -5970,6 +6206,11 @@ function validateAndNormalizeExtendedImportRows(list) {
     const waybillNo = String(row.waybillNo || '').trim()
     if (!waybillNo) {
       errors.push(`第 ${lineNo} 行请填写必填项「运单号」`)
+      return
+    }
+    const version = String(row.version || '').trim()
+    if (!version) {
+      errors.push(`第 ${lineNo} 行请填写必填项「版本」`)
       return
     }
     const po = String(row.poSample || '').trim()
@@ -6133,7 +6374,7 @@ const batchExtendedEntryCount = computed(() => {
   return 0
 })
 
-const canBatchExtendedEntry = computed(() => canManageOutTh.value && batchExtendedEntryCount.value > 0)
+const canBatchExtendedEntry = computed(() => canExtendedEntry.value && batchExtendedEntryCount.value > 0)
 
 /** 勾选单据/物料后批量打开扩展录入表格 */
 async function openBatchExtendedEntry() {
@@ -6238,6 +6479,12 @@ async function onImportDialogConfirm(rows) {
       const importErrors = []
       normalized.forEach((row, idx) => {
         if (isFillRowEmpty(row)) return
+        const urgency = String(row.urgencyLevel || '').trim()
+        if (urgency && !OUT_TH_URGENCY_OPTIONS.includes(urgency)) {
+          importErrors.push(`第 ${idx + 1} 行「紧急程度」仅允许：高、中、一般（当前：${urgency}）`)
+          return
+        }
+        if (!urgency) row.urgencyLevel = '一般'
         const whErr = validateWarehouseOnFillRow(row, idx)
         if (whErr) importErrors.push(whErr)
       })
@@ -6280,6 +6527,7 @@ async function onImportDialogConfirm(rows) {
       const res = await createOutThBlockedModelsBatch(models, remark)
       ElMessage.success(res?.message || '导入成功')
       importDialogVisible.value = false
+      blockedAddVisible.value = false
       await loadBlockedModels()
       return
     }
@@ -6297,6 +6545,7 @@ async function onImportDialogConfirm(rows) {
       const res = await createOutThCustomsModelsBatch(rows)
       ElMessage.success(res?.message || '导入成功')
       importDialogVisible.value = false
+      customsAddVisible.value = false
       await loadCustomsModels()
       await queryData()
       return
@@ -6319,6 +6568,7 @@ async function onImportDialogConfirm(rows) {
       const skipped = res?.data?.skippedCount ?? 0
       ElMessage.success(res?.message || `导入完成：新增 ${created} 条${skipped ? `，跳过 ${skipped} 条` : ''}`)
       importDialogVisible.value = false
+      warehouseAddVisible.value = false
       await loadWarehouseLocations()
       await refreshWarehouseLocationOptions()
       return
@@ -6464,7 +6714,7 @@ async function deleteTableRow(row) {
     await ElMessageBox.confirm(
       bound
         ? `删：将从单据 ${row.formNo || ''} 移除该物料行${modelPart}。\n\n仅「待办」可删；单据至少保留 1 条明细。`
-        : `删：将从物料列表永久删除该行${modelPart}。\n\n仅 PMC 可删无表单物料。`,
+        : `删：将从物料列表永久删除该行${modelPart}。`,
       '删除物料',
       { type: 'error', confirmButtonText: '确认删除', cancelButtonText: '取消' }
     )
@@ -6773,7 +7023,7 @@ function isValidStatusStep(from, to) {
   return to === prev || to === next
 }
 
-/** 无表单物料编辑：按角色（PMC），不限创建人；结案只读 */
+/** 物料行编辑：按角色（PMC），不限创建人；结案只读 */
 function canOperateRow(row) {
   if (isDetailFormClosed(row)) return false
   return canCreateMaterial.value
@@ -7518,7 +7768,7 @@ async function loadBlockedModels() {
 }
 
 async function addBlockedModelsBatch() {
-  if (!canEditConfigLists.value) {
+  if (!canEditBlocked.value) {
     ElMessage.error('当前账号无配置维护权限')
     return
   }
@@ -7539,6 +7789,7 @@ async function addBlockedModelsBatch() {
       ElMessage.error(`全部已存在，跳过 ${skipped} 条`)
     } else {
       ElMessage.success(res?.message || (`已新增 ${created} 条` + (skipped ? `，跳过 ${skipped} 条` : '')))
+      blockedAddVisible.value = false
     }
     blockedModelDraft.value = ''
     blockedRemarkDraft.value = ''
@@ -7571,7 +7822,7 @@ function cancelBlockedModelEdit() {
 }
 
 async function saveBlockedModelEdit(row) {
-  if (!canEditConfigLists.value || blockedModelSaving.value) return
+  if (!canEditBlocked.value || blockedModelSaving.value) return
   const model = String(blockedEditModel.value || '').trim()
   if (!model) {
     ElMessage.error('请填写料号')
@@ -7592,7 +7843,7 @@ async function saveBlockedModelEdit(row) {
 }
 
 async function removeBlockedModel(row) {
-  if (!canEditConfigLists.value) return
+  if (!canEditBlocked.value) return
   try {
     await ElMessageBox.confirm(`确定删除料号「${row.model}」？`, '删除确认', {
       type: 'error',
@@ -7616,7 +7867,7 @@ function onBlockedModelSelectionChange(rows) {
 }
 
 async function removeBlockedModelsBatch() {
-  if (!canEditConfigLists.value || blockedModelSaving.value) return
+  if (!canEditBlocked.value || blockedModelSaving.value) return
   const rows = blockedModelSelectedRows.value.filter(r => r?.id)
   if (!rows.length) {
     ElMessage.error('请先勾选要删除的料号')
@@ -7652,6 +7903,10 @@ async function removeBlockedModelsBatch() {
 }
 
 function openCustomsModelDialog() {
+  if (!canViewCustoms.value) {
+    ElMessage.error('当前账号无报关资料查看权限')
+    return
+  }
   customsModelVisible.value = true
 }
 
@@ -7679,6 +7934,25 @@ async function refreshCustomsModelKeySet() {
     customsModelKeySet.value = buildCustomsModelKeySet(rows)
   } catch {
     customsModelKeySet.value = new Set()
+  }
+}
+
+/** 红点仅对：物料管理员、超级管理员、本人有待确认提报的 PMC（后端已按角色过滤数量） */
+function canSeeCustomsPendingBadge() {
+  return !!(canEditCustomsModels.value || canGrantRoles.value || authIsManager.value || (isPmc.value && canViewCustoms.value))
+}
+
+async function refreshCustomsPendingCount() {
+  if (!canSeeCustomsPendingBadge()) {
+    customsPendingCount.value = 0
+    return
+  }
+  try {
+    const res = await getOutThCustomsPendingCount()
+    const n = Number(res?.data?.count)
+    customsPendingCount.value = Number.isFinite(n) ? Math.max(0, n) : 0
+  } catch {
+    customsPendingCount.value = 0
   }
 }
 
@@ -7854,12 +8128,41 @@ function coreCustomsModelKey(model) {
 function buildCustomsModelKeySet(rows) {
   const set = new Set()
   ;(Array.isArray(rows) ? rows : []).forEach(r => {
+    if (normalizeCustomsConfirmStatus(r?.confirmStatus) !== '已确认') return
     const full = normalizeCustomsModelKey(r?.model)
     if (full) set.add(full)
     const core = coreCustomsModelKey(r?.model)
     if (core) set.add(core)
   })
   return set
+}
+
+function normalizeCustomsConfirmStatus(raw) {
+  return String(raw || '').trim() === '待确认' ? '待确认' : '已确认'
+}
+
+function isCustomsPending(row) {
+  return normalizeCustomsConfirmStatus(row?.confirmStatus) === '待确认'
+}
+
+function isCustomsOwnedByMe(row) {
+  const mine = String(authUsername.value || '').trim().toLowerCase()
+  if (!mine) return false
+  return mine === String(row?.createdBy || '').trim().toLowerCase()
+}
+
+function canEditCustomsRow(row) {
+  if (!row) return false
+  if (canEditCustomsModels.value) return true
+  return isPmc.value && isCustomsPending(row) && isCustomsOwnedByMe(row)
+}
+
+function canDeleteCustomsRow(row) {
+  return canEditCustomsRow(row)
+}
+
+function isCustomsRowSelectable(row) {
+  return canDeleteCustomsRow(row) || (canEditCustomsModels.value && isCustomsPending(row))
 }
 
 function resolveCustomsInfoByModel(model) {
@@ -7887,6 +8190,7 @@ async function loadCustomsModels() {
     const res = await listOutThCustomsModels()
     customsModelRows.value = Array.isArray(res?.data) ? res.data : []
     customsModelKeySet.value = buildCustomsModelKeySet(customsModelRows.value)
+    await refreshCustomsPendingCount()
   } catch (error) {
     ElMessage.error(formatApiError(error, '加载报关资料失败'))
     customsModelRows.value = []
@@ -7923,7 +8227,7 @@ function parseCustomsDraft(text) {
 }
 
 async function addCustomsModelsBatch() {
-  if (!canEditConfigLists.value || customsModelSaving.value) return
+  if (!canProposeCustomsModels.value || customsModelSaving.value) return
   const rows = parseCustomsDraft(customsModelDraft.value)
   if (!rows.length) {
     ElMessage.error('请填写料号')
@@ -7939,6 +8243,7 @@ async function addCustomsModelsBatch() {
       ElMessage.error(`全部已存在，跳过 ${skipped} 条`)
     } else {
       ElMessage.success(res?.message || (`已新增 ${created} 条` + (skipped ? `，跳过 ${skipped} 条` : '')))
+      customsAddVisible.value = false
     }
     customsModelDraft.value = ''
     await loadCustomsModels()
@@ -7951,6 +8256,7 @@ async function addCustomsModelsBatch() {
 }
 
 function startCustomsModelEdit(row) {
+  if (!canEditCustomsRow(row)) return
   customsEditId.value = row.id
   customsEditModel.value = String(row.model || '')
   customsEditProductName.value = String(row.productName || '')
@@ -7963,7 +8269,7 @@ function cancelCustomsModelEdit() {
 }
 
 async function saveCustomsModelEdit(row) {
-  if (!canEditConfigLists.value || customsModelSaving.value) return
+  if (!canEditCustomsRow(row) || customsModelSaving.value) return
   const model = String(customsEditModel.value || '').trim()
   if (!model) {
     ElMessage.error('请填写料号')
@@ -7983,8 +8289,43 @@ async function saveCustomsModelEdit(row) {
   }
 }
 
+async function confirmCustomsModel(row) {
+  if (!canEditCustomsModels.value || !row?.id || customsModelSaving.value) return
+  customsModelSaving.value = true
+  try {
+    const res = await confirmOutThCustomsModels([row.id])
+    ElMessage.success(res?.message || '已确认')
+    await loadCustomsModels()
+    await queryData()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '确认失败'))
+  } finally {
+    customsModelSaving.value = false
+  }
+}
+
+async function confirmCustomsModelsBatch() {
+  if (!canEditCustomsModels.value || customsModelSaving.value) return
+  const rows = customsPendingSelectedRows.value.filter((r) => r?.id)
+  if (!rows.length) {
+    ElMessage.error('请先勾选待确认的料号')
+    return
+  }
+  customsModelSaving.value = true
+  try {
+    const res = await confirmOutThCustomsModels(rows.map((r) => r.id))
+    ElMessage.success(res?.message || `已确认 ${rows.length} 条`)
+    await loadCustomsModels()
+    await queryData()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '批量确认失败'))
+  } finally {
+    customsModelSaving.value = false
+  }
+}
+
 async function removeCustomsModel(row) {
-  if (!canEditConfigLists.value) return
+  if (!canDeleteCustomsRow(row)) return
   try {
     await ElMessageBox.confirm(`确定删除料号「${row.model}」？删除后对应台账报关资料将变为「无」。`, '删除确认', {
       type: 'error',
@@ -8009,8 +8350,8 @@ function onCustomsModelSelectionChange(rows) {
 }
 
 async function removeCustomsModelsBatch() {
-  if (!canEditConfigLists.value || customsModelSaving.value) return
-  const rows = customsModelSelectedRows.value.filter(r => r?.id)
+  if (!canProposeCustomsModels.value || customsModelSaving.value) return
+  const rows = customsDeletableSelectedRows.value.filter(r => r?.id)
   if (!rows.length) {
     ElMessage.error('请先勾选要删除的料号')
     return
@@ -8046,6 +8387,10 @@ async function removeCustomsModelsBatch() {
 }
 
 function openWarehouseLocationDialog() {
+  if (!canViewWarehouse.value) {
+    ElMessage.error('当前账号无仓位查看权限')
+    return
+  }
   warehouseLocationVisible.value = true
 }
 
@@ -8085,7 +8430,7 @@ function startWarehouseLocationEdit(row) {
 }
 
 async function saveWarehouseLocationEdit(row) {
-  if (!canEditConfigLists.value || warehouseLocationSaving.value) return
+  if (!canEditWarehouse.value || warehouseLocationSaving.value) return
   const factoryCode = String(warehouseEditForm.factoryCode || '').trim()
   const warehouseName = String(warehouseEditForm.warehouseName || '').trim()
   const sapLocation = String(warehouseEditForm.sapLocation || '').trim()
@@ -8108,7 +8453,7 @@ async function saveWarehouseLocationEdit(row) {
 }
 
 async function removeWarehouseLocation(row) {
-  if (!canEditConfigLists.value) return
+  if (!canEditWarehouse.value) return
   const label = `${row.factoryCode || ''} / ${row.warehouseName || ''} / ${row.sapLocation || ''}`
   try {
     await ElMessageBox.confirm(`确定删除仓位「${label}」？`, '删除确认', {
@@ -8133,7 +8478,7 @@ function onWarehouseLocationSelectionChange(rows) {
 }
 
 async function removeWarehouseLocationsBatch() {
-  if (!canEditConfigLists.value || warehouseLocationSaving.value) return
+  if (!canEditWarehouse.value || warehouseLocationSaving.value) return
   const rows = warehouseLocationSelectedRows.value.filter(r => r?.id)
   if (!rows.length) {
     ElMessage.error('请先勾选要删除的记录')
@@ -8169,8 +8514,8 @@ async function removeWarehouseLocationsBatch() {
 }
 
 function openFileRecordDialog() {
-  if (!canManageOutTh.value) {
-    ElMessage.error('仅管理员可查看文件记录')
+  if (!canAccessFiles.value) {
+    ElMessage.error('当前账号无文件记录权限')
     return
   }
   fileRecordVisible.value = true
@@ -8185,7 +8530,7 @@ function formatFileSize(size) {
 }
 
 async function loadFileRecords() {
-  if (!canManageOutTh.value) return
+  if (!canAccessFiles.value) return
   fileRecordLoading.value = true
   fileRecordRemark.value = ''
   try {
@@ -8202,8 +8547,8 @@ async function loadFileRecords() {
 async function onFileRecordPick(uploadFile) {
   const raw = uploadFile?.raw
   if (!raw || fileRecordUploading.value) return
-  if (!canManageOutTh.value) {
-    ElMessage.error('仅管理员可上传')
+  if (!canAccessFiles.value) {
+    ElMessage.error('当前账号无文件记录权限')
     return
   }
   fileRecordUploading.value = true
@@ -8228,7 +8573,7 @@ async function downloadFileRecord(row) {
 }
 
 async function removeFileRecord(row) {
-  if (!canManageOutTh.value) return
+  if (!canAccessFiles.value) return
   try {
     await ElMessageBox.confirm(`确定删除文件「${row.fileName}」？`, '删除确认', {
       type: 'error',
@@ -8295,6 +8640,43 @@ function validateFillRequiredFields(rows) {
   return errors
 }
 
+/** 保存前：料号+版本须命中 Vw_MtrBasicInfo.Rev（新增/编辑共用）
+ * @returns {{ errors: string[], rowIndexes: number[] }}
+ */
+async function validateFillModelVersions(rows) {
+  const targets = []
+  ;(Array.isArray(rows) ? rows : []).forEach((row, idx) => {
+    const model = String(row?.model || '').trim()
+    const version = String(row?.version || '').trim()
+    if (!model || !version) return
+    targets.push({ idx, model, version })
+  })
+  if (!targets.length) return { errors: [], rowIndexes: [] }
+
+  const partNos = [...new Set(targets.map(t => t.model))]
+  const res = await fetchOutThMaterialRevs(partNos)
+  const byPartNo = res?.data?.byPartNo || res?.byPartNo || {}
+  const errors = []
+  const rowIndexes = []
+  for (const t of targets) {
+    const revsRaw = byPartNo[t.model]
+      || byPartNo[Object.keys(byPartNo).find(k => String(k).trim().toLowerCase() === t.model.toLowerCase())]
+      || []
+    const revs = Array.isArray(revsRaw) ? revsRaw : []
+    if (!revs.length) {
+      errors.push(`第 ${t.idx + 1} 行料号「${t.model}」在物料库中未找到版本(Rev)，无法校验「${t.version}」`)
+      rowIndexes.push(t.idx)
+      continue
+    }
+    const ok = revs.some(r => String(r || '').trim().toLowerCase() === t.version.toLowerCase())
+    if (!ok) {
+      errors.push(`第 ${t.idx + 1} 行料号「${t.model}」的版本「${t.version}」不在物料库 Rev 中（允许：${revs.join('、')}）`)
+      rowIndexes.push(t.idx)
+    }
+  }
+  return { errors, rowIndexes }
+}
+
 function addFillRow() {
   if (fillDialogMode.value === 'extended') {
     ElMessage.warning('扩展录入不可手工增行，请通过「选择单号」或 Excel 导入载入')
@@ -8304,95 +8686,127 @@ function addFillRow() {
   fillRows.value.push(createEmptyFillRow())
 }
 
-/** 按料号批量回填项目 / 项目号 / 描述（MTR 查询库，与「查询料号」同源） */
+/** 按料号 / 项目号批量回填（MTR 查询库）
+ * 1) 料号+项目号：描述←料号，项目←项目号
+ * 2) 仅料号：项目 / 项目号 / 描述 全取
+ * 3) 都没有：提示
+ * 有返回值则覆盖已有内容
+ */
 async function autofillFillRowsByModel() {
   if (fillAutofillLoading.value || fillDialogSaving.value) return
   stopFillEdit()
   clearFillModelFlash()
   const rows = fillRows.value || []
   const partNos = []
-  const seen = new Set()
-  const missingModelRows = []
-  const nonEmptyMissingModelRows = []
+  const projectNos = []
+  const seenPart = new Set()
+  const seenProj = new Set()
+  const missingBothRows = []
+  const nonEmptyMissingBothRows = []
+
   rows.forEach((row, idx) => {
     const partNo = String(row.model || '').trim()
-    if (!partNo) {
-      missingModelRows.push(idx)
-      if (!isFillRowEmpty(row)) nonEmptyMissingModelRows.push(idx)
+    const projectNo = String(row.projectNo || '').trim()
+    if (!partNo && !projectNo) {
+      missingBothRows.push(idx)
+      if (!isFillRowEmpty(row)) nonEmptyMissingBothRows.push(idx)
       return
     }
-    if (seen.has(partNo)) return
-    seen.add(partNo)
-    partNos.push(partNo)
+    if (partNo && !seenPart.has(partNo)) {
+      seenPart.add(partNo)
+      partNos.push(partNo)
+    }
+    if (projectNo && !seenProj.has(projectNo)) {
+      seenProj.add(projectNo)
+      projectNos.push(projectNo)
+    }
   })
-  if (!partNos.length) {
-    ElMessage.error('请先填写料号')
-    // 优先闪有内容但缺料号的行；否则闪所有空料号格（含空白首行）
+
+  if (!partNos.length && !projectNos.length) {
+    ElMessage.error('请先填写料号或项目号')
     flashFillModelCells(
-      nonEmptyMissingModelRows.length ? nonEmptyMissingModelRows : missingModelRows
+      nonEmptyMissingBothRows.length ? nonEmptyMissingBothRows : missingBothRows
     )
     return
   }
+
   fillAutofillLoading.value = true
   try {
-    const res = await autofillOutThMaterialByPartNos(partNos)
+    const res = await autofillOutThMaterialByPartNos(partNos, projectNos)
     const byPartNo = res?.data?.byPartNo || res?.byPartNo || {}
+    const byProjectNo = res?.data?.byProjectNo || res?.byProjectNo || {}
     saveFillHistory()
     let filled = 0
-    let skippedKept = 0
     let missed = 0
+
+    const fillOverwrite = (row, prop, value) => {
+      const next = String(value || '').trim()
+      if (!next) return 'none'
+      const prev = String(row[prop] || '').trim()
+      row[prop] = next
+      return prev === next ? 'same' : 'filled'
+    }
+
+    const resolvePartHit = (partNo) => {
+      if (!partNo) return null
+      if (byPartNo[partNo]) return byPartNo[partNo]
+      const key = Object.keys(byPartNo).find(k => String(k).trim().toLowerCase() === partNo.toLowerCase())
+      return key ? byPartNo[key] : null
+    }
+    const resolveProjHit = (projectNo) => {
+      if (!projectNo) return null
+      if (byProjectNo[projectNo]) return byProjectNo[projectNo]
+      const key = Object.keys(byProjectNo).find(k => String(k).trim().toLowerCase() === projectNo.toLowerCase())
+      return key ? byProjectNo[key] : null
+    }
+
     rows.forEach(row => {
       if (isFillRowEmpty(row)) return
       const partNo = String(row.model || '').trim()
-      if (!partNo) return
-      const hit = byPartNo[partNo]
-      if (!hit || !hit.found) {
-        missed++
-        return
-      }
+      const projectNo = String(row.projectNo || '').trim()
+      if (!partNo && !projectNo) return
+
       let changed = false
-      let kept = false
-      const project = String(hit.project || '').trim()
-      const projectNo = String(hit.projectNo || '').trim()
-      const description = String(hit.description || '').trim()
-      // 仅空字段才填写，已有内容不覆盖
-      if (!String(row.project || '').trim()) {
-        if (project) {
-          row.project = project
-          changed = true
-        }
-      } else if (project) {
-        kept = true
+      let anyHit = false
+
+      if (partNo && projectNo) {
+        // 料号+项目号：描述←料号，项目←项目号（不改项目号、不按料号覆写项目）
+        const partHit = resolvePartHit(partNo)
+        const projHit = resolveProjHit(projectNo)
+        if (partHit?.found) anyHit = true
+        if (projHit?.found) anyHit = true
+        const rDesc = fillOverwrite(row, 'description', partHit?.description)
+        const rProj = fillOverwrite(row, 'project', projHit?.project)
+        if (rDesc === 'filled' || rProj === 'filled') changed = true
+      } else if (partNo) {
+        // 仅料号：取三个
+        const hit = resolvePartHit(partNo)
+        if (hit?.found) anyHit = true
+        const r1 = fillOverwrite(row, 'project', hit?.project)
+        const r2 = fillOverwrite(row, 'projectNo', hit?.projectNo)
+        const r3 = fillOverwrite(row, 'description', hit?.description)
+        if (r1 === 'filled' || r2 === 'filled' || r3 === 'filled') changed = true
+      } else {
+        // 仅项目号：取项目名
+        const projHit = resolveProjHit(projectNo)
+        if (projHit?.found) anyHit = true
+        const rProj = fillOverwrite(row, 'project', projHit?.project)
+        if (rProj === 'filled') changed = true
       }
-      if (!String(row.projectNo || '').trim()) {
-        if (projectNo) {
-          row.projectNo = projectNo
-          changed = true
-        }
-      } else if (projectNo) {
-        kept = true
-      }
-      if (!String(row.description || '').trim()) {
-        if (description) {
-          row.description = description
-          changed = true
-        }
-      } else if (description) {
-        kept = true
-      }
+
       if (changed) filled++
-      else if (kept) skippedKept++
-      else missed++
+      else if (!anyHit) missed++
     })
-    const foundCount = Number(res?.data?.foundCount ?? res?.foundCount ?? filled)
+
+    const foundCount = Number(res?.data?.foundCount ?? res?.foundCount ?? 0)
+    const projectFoundCount = Number(res?.data?.projectFoundCount ?? res?.projectFoundCount ?? 0)
     if (filled > 0) {
-      const keepHint = skippedKept > 0 ? `；另有 ${skippedKept} 行已有内容未覆盖` : ''
-      ElMessage.success(`已自动填写 ${filled} 行空字段（库中命中 ${foundCount} 个料号）${keepHint}`)
-      if (nonEmptyMissingModelRows.length) {
-        flashFillModelCells(nonEmptyMissingModelRows)
+      ElMessage.success(
+        `已自动填写 ${filled} 行（料号命中 ${foundCount}，项目号命中 ${projectFoundCount}）`
+      )
+      if (nonEmptyMissingBothRows.length) {
+        flashFillModelCells(nonEmptyMissingBothRows)
       }
-    } else if (skippedKept > 0) {
-      ElMessage.info(`项目 / 项目号 / 描述已有内容，未覆盖（${skippedKept} 行）。仅空字段才会自动填写`)
     } else {
       ElMessage.warning(missed ? `未匹配到物料库信息（${missed} 行）` : '未获取到可回填内容')
     }
@@ -8478,6 +8892,10 @@ function onFillCellMouseDown(event, rowIndex, colIndex, prop) {
   if (event.target?.closest?.('.cell-date-edit') || event.target?.closest?.('.out-th-fill-date-popper')) {
     return
   }
+  // 已在输入框内点击/双击：勿 stopFillEdit，否则双击全选会被打断
+  if (event.target?.closest?.('input.cell-input')) {
+    return
+  }
   if (isFillReadonlyKeyProp(prop)) {
     fillSelectingDrag.value = false
     stopFillEdit()
@@ -8506,7 +8924,7 @@ function onFillCellMouseUp(event, rowIndex, colIndex, prop) {
   if (isFillReadonlyKeyProp(prop)) return
   const { r0, r1, c0, c1 } = getFillSelectionRect()
   if (r0 === r1 && c0 === c1) {
-    startFillEdit(rowIndex, colIndex, prop, true)
+    startFillEdit(rowIndex, colIndex, prop, true, { selectAll: false })
   }
 }
 
@@ -8515,11 +8933,30 @@ function onFillCellClick(event, rowIndex, colIndex, prop) {
   if (event.shiftKey || fillSelectingDrag.value) return
 }
 
+/** 双击单元格 / 已在编辑的输入框：全选，便于整格覆盖 */
+function onFillCellDblClick(event, rowIndex, colIndex, prop) {
+  if (event.shiftKey) return
+  if (isFillReadonlyKeyProp(prop) || isFillUrgencyColumn(prop) || isFillWarehouseColumn(prop)
+    || isFillStatusColumn(prop) || isFillCustomsColumn(prop) || isFillDateColumn(prop)) {
+    return
+  }
+  event.preventDefault()
+  fillSelectingDrag.value = false
+  startFillEdit(rowIndex, colIndex, prop, true, { selectAll: true })
+}
+
+function onFillInputDblClick(event) {
+  const el = event?.target
+  if (!el) return
+  event.preventDefault()
+  if (typeof el.select === 'function') el.select()
+}
+
 function endFillSelectingDrag() {
   fillSelectingDrag.value = false
 }
 
-function startFillEdit(rowIndex, colIndex, prop, saveHistory = true) {
+function startFillEdit(rowIndex, colIndex, prop, saveHistory = true, { selectAll = false } = {}) {
   if (isFillReadonlyKeyProp(prop)) {
     setFillSelection(rowIndex, colIndex)
     fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
@@ -8533,7 +8970,12 @@ function startFillEdit(rowIndex, colIndex, prop, saveHistory = true) {
     return
   }
   if (isFillWarehouseColumn(prop)) {
-    setFillSelection(rowIndex, colIndex)
+    // 多行选中时点到仓位控件：勿把选区压成单格，否则 Ctrl+V 只会贴第一行
+    const { r0, r1, c0, c1 } = getFillSelectionRect()
+    const multi = r0 !== r1 || c0 !== c1
+    if (!multi || !isFillCellInSelection(rowIndex, colIndex)) {
+      setFillSelection(rowIndex, colIndex)
+    }
     fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
     fillEditStartValue = null
     return
@@ -8562,18 +9004,18 @@ function startFillEdit(rowIndex, colIndex, prop, saveHistory = true) {
   fillEditStartValue = row && prop != null ? String(row[prop] ?? '') : null
   setFillSelection(rowIndex, colIndex)
   nextTick(() => {
-    focusFillCellInput()
+    focusFillCellInput({ selectAll })
   })
 }
 
-function focusFillCellInput() {
+function focusFillCellInput({ selectAll = false } = {}) {
   const wrap = fillTableWrapper.value
   if (wrap) {
     const editingTd = wrap.querySelector?.('td.editing')
     const dateInput = editingTd?.querySelector?.('.cell-date-picker input')
     if (dateInput && typeof dateInput.focus === 'function') {
       dateInput.focus()
-      if (typeof dateInput.select === 'function') dateInput.select()
+      if (selectAll && typeof dateInput.select === 'function') dateInput.select()
       return
     }
   }
@@ -8585,7 +9027,8 @@ function focusFillCellInput() {
   const native = input.tagName === 'INPUT' ? input : input?.$el?.querySelector?.('input')
   const target = native || input
   if (typeof target.focus === 'function') target.focus()
-  if (typeof target.select === 'function') target.select()
+  // 鼠标点入不全选，便于改局部；键盘导航进入仍全选（可直接覆盖或 Ctrl+A）
+  if (selectAll && typeof target.select === 'function') target.select()
 }
 
 function stopFillEdit() {
@@ -8621,7 +9064,7 @@ function moveToFillCell(rowIndex, colIndex, { extend = false } = {}) {
     fillPageNum.value = targetPage
   }
   if (extend) return
-  nextTick(() => startFillEdit(rowIndex, colIndex, fillColumns.value[colIndex]?.prop, false))
+  nextTick(() => startFillEdit(rowIndex, colIndex, fillColumns.value[colIndex]?.prop, false, { selectAll: true }))
 }
 
 function moveToFillNextCell(rowIndex, colIndex, isEnter) {
@@ -8632,10 +9075,21 @@ function moveToFillNextCell(rowIndex, colIndex, isEnter) {
 
 function handleFillInputKeyDown(event) {
   if (handleFillShortcut(event)) return
+  // 编辑态：左右键在输入框内挪光标，阻止冒泡以免跳到相邻单元格；上下仍由模板跳行
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.stopPropagation()
+  }
 }
 
 function handleFillCellKeyDown(event, rowIndex, colIndex) {
   if (handleFillShortcut(event)) return
+  // 正在输入框编辑时，左右键交给输入框（不跳格）
+  if (
+    (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+    && event.target?.closest?.('input.cell-input')
+  ) {
+    return
+  }
   const extend = event.shiftKey
   if (event.key === 'ArrowUp') {
     event.preventDefault()
@@ -8652,7 +9106,7 @@ function handleFillCellKeyDown(event, rowIndex, colIndex) {
   } else if (event.key === 'Enter') moveToFillNextCell(rowIndex, colIndex, true)
   else if (event.key === 'Tab') moveToFillNextCell(rowIndex, colIndex, false)
   else if (fillEditingCell.value.rowIndex !== rowIndex || fillEditingCell.value.colIndex !== colIndex) {
-    startFillEdit(rowIndex, colIndex, fillColumns.value[colIndex]?.prop)
+    startFillEdit(rowIndex, colIndex, fillColumns.value[colIndex]?.prop, true, { selectAll: true })
   }
 }
 
@@ -8762,7 +9216,11 @@ function applyPasteToFillRows(pasteRows, startRow, startCol) {
         else if (raw.includes('一般') || raw.includes('普通') || raw.includes('低')) u = '一般'
         target[prop] = u
       } else if (isFillWarehouseColumn(prop)) {
-        applyWarehouseToFillRow(target, raw)
+        if (!applyWarehouseToFillRow(target, raw)) {
+          // 未匹配到启用仓位时仍写入粘贴值，保存时再校验
+          target.warehouseLocation = raw
+          if (!String(target.factoryCode || '').trim()) target.factoryCode = '1000'
+        }
       } else {
         target[prop] = raw
       }
@@ -8813,13 +9271,29 @@ function clearFillSelectionValues() {
 function isFillInputTextPartialSelection() {
   const el = document.activeElement
   if (!el || el.tagName !== 'INPUT') return false
-  if (!el.classList?.contains('cell-input') && !el.classList?.contains('cell-date-text')) return false
+  if (
+    !el.classList?.contains('cell-input')
+    && !el.classList?.contains('cell-date-text')
+    && !el.closest?.('.cell-date-edit')
+  ) return false
   const start = el.selectionStart
   const end = el.selectionEnd
   if (start == null || end == null) return false
   const len = String(el.value ?? '').length
   // 全选或无选区 → 按单元格操作；部分选中 → 交给浏览器
   return end > start && !(start === 0 && end === len)
+}
+
+/** 仓位下拉过滤器内局部选中文字时，交给浏览器原生复制 */
+function isFillWarehouseFilterPartialSelection() {
+  const el = document.activeElement
+  if (!el || el.tagName !== 'INPUT') return false
+  if (!el.closest?.('.warehouse-cell')) return false
+  const start = el.selectionStart
+  const end = el.selectionEnd
+  const len = String(el.value || '').length
+  if (start == null || end == null) return false
+  return len > 0 && start !== end && !(start === 0 && end === len)
 }
 
 async function copyPlainTextToClipboard(text, okMsg = '已复制') {
@@ -8866,6 +9340,23 @@ async function cutFillSelectionToClipboard() {
   clearFillSelectionValues()
 }
 
+function captureFillPasteSelection() {
+  const rect = getFillSelectionRect()
+  fillPasteSelectionSnapshot = {
+    r0: rect.r0,
+    r1: rect.r1,
+    c0: rect.c0,
+    c1: rect.c1
+  }
+  return fillPasteSelectionSnapshot
+}
+
+function takeFillPasteSelection() {
+  const snap = fillPasteSelectionSnapshot
+  fillPasteSelectionSnapshot = null
+  return snap
+}
+
 function handleFillShortcut(event) {
   if (event.defaultPrevented) return true
   const ctrl = event.ctrlKey || event.metaKey
@@ -8879,8 +9370,7 @@ function handleFillShortcut(event) {
   }
   if (key === 'c') {
     if (isFillInputTextPartialSelection()) return false
-    // 仓位下拉输入框内交给浏览器原生复制
-    if (event.target?.closest?.('.warehouse-cell')) return false
+    if (isFillWarehouseFilterPartialSelection()) return false
     event.preventDefault()
     stopFillEdit()
     void copyFillSelectionToClipboard()
@@ -8888,34 +9378,40 @@ function handleFillShortcut(event) {
   }
   if (key === 'x') {
     if (isFillInputTextPartialSelection()) return false
-    if (event.target?.closest?.('.warehouse-cell')) return false
+    if (isFillWarehouseFilterPartialSelection()) return false
     event.preventDefault()
     stopFillEdit()
     void cutFillSelectionToClipboard()
     return true
   }
   if (key === 'v') {
-    // 不拦截 Ctrl+V：交给浏览器 paste 事件（自带 clipboardData），无需剪贴板读权限
-    if (
+    // 先冻结选区：后续 focus / 下拉开合会把多行选中冲成单格
+    const preserved = captureFillPasteSelection()
+    // 勿在此处 stopFillEdit / focus 表格，否则 paste 触发前选区已丢
+    // 普通输入 / 仓位：优先交给 @paste（clipboardData 更稳）
+    // 仓位 el-select（尤其 teleported 下拉）可能吞掉 paste：短延迟兜底主动粘贴
+    const needClipboardFallback = !(
       event.target?.closest?.('input.cell-input')
       || event.target?.closest?.('.cell-date-edit')
-      || event.target?.closest?.('.warehouse-cell')
-    ) {
-      return false
+    )
+    if (needClipboardFallback) {
+      window.setTimeout(() => {
+        if (fillPasteSelectionSnapshot !== preserved) return
+        fillPasteSelectionSnapshot = null
+        void pasteFillFromClipboard(null, preserved)
+      }, 0)
     }
-    stopFillEdit()
-    fillTableWrapper.value?.focus?.()
     return false
   }
   return false
 }
 
-async function pasteFillFromClipboard(event) {
+async function pasteFillFromClipboard(event, selectionOverride = null) {
   let text = event?.clipboardData?.getData('text/plain') || event?.clipboardData?.getData('text') || ''
   if (!text) {
     // 仅在已有 paste 事件但仍无数据时尝试；失败则静默返回，不弹「授权」提示
     try {
-      if (event && navigator.clipboard?.readText) {
+      if (navigator.clipboard?.readText) {
         text = await navigator.clipboard.readText()
       }
     } catch {
@@ -8929,11 +9425,20 @@ async function pasteFillFromClipboard(event) {
 
   saveFillHistory()
 
-  const { r0, r1, c0, c1 } = getFillSelectionRect()
-  let startRow = Math.max(0, r0)
-  let startCol = Math.max(0, c0)
-  const selRows = Math.max(1, r1 - r0 + 1)
-  const selCols = Math.max(1, c1 - c0 + 1)
+  const snap = selectionOverride || takeFillPasteSelection()
+  fillPasteSelectionSnapshot = null
+  const rect = snap || getFillSelectionRect()
+  let startRow = Math.max(0, rect.r0)
+  let startCol = Math.max(0, rect.c0)
+  const selRows = Math.max(1, rect.r1 - rect.r0 + 1)
+  const selCols = Math.max(1, rect.c1 - rect.c0 + 1)
+
+  // 按冻结选区恢复高亮，避免异步读剪贴板后只剩单格
+  fillSelectionAnchor.value = { rowIndex: startRow, colIndex: startCol }
+  fillSelectedCell.value = {
+    rowIndex: startRow + selRows - 1,
+    colIndex: startCol + selCols - 1
+  }
 
   const scalar = getFillScalarPasteRawValue(lines)
   if (scalar !== null && (selRows > 1 || selCols > 1)) {
@@ -8946,6 +9451,7 @@ async function pasteFillFromClipboard(event) {
       colIndex: startCol + selCols - 1
     }
     ElMessage.success(`已粘贴到选区 ${selRows}×${selCols}`)
+    nextTick(() => fillTableWrapper.value?.focus?.())
     return
   }
 
@@ -8955,6 +9461,7 @@ async function pasteFillFromClipboard(event) {
     await nextTick()
     setFillSelection(targetRow, startCol)
     ElMessage.success('已粘贴')
+    nextTick(() => fillTableWrapper.value?.focus?.())
     return
   }
 
@@ -8969,6 +9476,7 @@ async function pasteFillFromClipboard(event) {
   fillSelectionAnchor.value = { rowIndex: startRow, colIndex: startCol }
   fillSelectedCell.value = { rowIndex: endRow, colIndex: endCol }
   ElMessage.success(`已粘贴 ${pasteLines.length} 行 × ${maxCols} 列`)
+  nextTick(() => fillTableWrapper.value?.focus?.())
 }
 
 async function handleFillPaste(event) {
@@ -8976,8 +9484,10 @@ async function handleFillPaste(event) {
   if (!text) return
   event.preventDefault()
   event.stopPropagation?.()
+  // 若 Ctrl+V 已冻结选区则沿用；消费后兜底定时器不会再粘贴一次
+  const preserved = takeFillPasteSelection()
   stopFillEdit()
-  await pasteFillFromClipboard(event)
+  await pasteFillFromClipboard(event, preserved)
 }
 
 function handleFillTableKeyDown(event) {
@@ -8998,7 +9508,13 @@ function handleFillTableKeyDown(event) {
   else if (event.key === 'ArrowDown') { event.preventDefault(); moveToFillCell(rowIndex + 1, colIndex, { extend }) }
   else if (event.key === 'ArrowLeft') { event.preventDefault(); moveToFillCell(rowIndex, colIndex - 1, { extend }) }
   else if (event.key === 'ArrowRight') { event.preventDefault(); moveToFillCell(rowIndex, colIndex + 1, { extend }) }
-  else if (event.key === 'Enter') { event.preventDefault(); moveToFillCell(rowIndex, colIndex) }
+  else if (event.key === 'Enter') {
+    event.preventDefault()
+    moveToFillCell(rowIndex, colIndex)
+    if (fillShowMaterialAutofill.value) {
+      nextTick(() => { autofillFillRowsByModel() })
+    }
+  }
   else if ((event.key === 'Delete' || event.key === 'Backspace') && rowIndex >= 0) {
     event.preventDefault()
     clearFillSelectionValues()
@@ -9028,6 +9544,17 @@ async function saveFillDialogData() {
       ElMessage.error(requiredErrors[0])
       return
     }
+    if (fillDialogMode.value !== 'extended') {
+      const { errors: versionErrors, rowIndexes: versionBadRows } = await validateFillModelVersions(rowsNow)
+      if (versionErrors.length) {
+        ElMessage.error(versionErrors[0])
+        if (versionErrors.length > 1) {
+          ElMessage.error(`另有 ${versionErrors.length - 1} 处版本与物料库 Rev 不匹配`)
+        }
+        flashFillVersionCells(versionBadRows)
+        return
+      }
+    }
     if (fillIsSingleRowEdit.value) {
       const row = rowsNow[0]
       const id = row?._legacyDetailId ?? row?.legacyDetailId ?? row?.id
@@ -9039,7 +9566,7 @@ async function saveFillDialogData() {
         ElMessage.error('请至少填写一列业务数据后再保存')
         return
       }
-      const fallback = startMonth || endMonth || ''
+      const fallback = toFallbackMonth(startMonth || endMonth || '')
       const payload = rowToUpdatePayload(row, 'detail')
       await updateOutThDetail(id, payload, fallback)
       fillIsSingleRowEdit.value = false
@@ -9060,7 +9587,7 @@ async function saveFillDialogData() {
         ElMessage.error('合并成表单时，每行都需填写出苏州日期（取自首行作为表单日期）')
         return
       }
-      const fallback = startMonth || endMonth || ''
+      const fallback = toFallbackMonth(startMonth || endMonth || '')
       const createdIds = []
       for (const row of rowsToCreate) {
         const payload = rowToUpdatePayload(row, 'detail')
@@ -9083,16 +9610,16 @@ async function saveFillDialogData() {
           }
         }, fallback)
         formNo = formRes?.data?.formNo || formRes?.formNo || ''
+        if (!formNo) {
+          ElMessage.error('物料已写入，但未能生成单号，请联系管理员')
+          return
+        }
       }
       fillIsSingleRowCreate.value = false
       fillDialogForceClose.value = true
       fillDialogVisible.value = false
       await queryData()
-      if (formNo) {
-        ElMessage.success(`已新增 ${createdIds.length} 条物料并合并为表单 ${formNo}`)
-      } else {
-        ElMessage.success(`已新增 ${createdIds.length} 条物料并合并为同一张表单`)
-      }
+      ElMessage.success(`已新增 ${createdIds.length} 条物料，单号 ${formNo}`)
       return
     }
     if (fillDialogMode.value === 'formEdit') {
@@ -9127,7 +9654,7 @@ async function saveFillDialogData() {
           arriveThailandDate: meta.arriveThailandDate || '',
           remark: meta.remark || '',
           lines
-        }, startMonthOnly)
+        }, toFallbackMonth(startMonthOnly))
         fillDialogForceClose.value = true
         fillDialogVisible.value = false
         await queryData()
@@ -9199,7 +9726,7 @@ async function saveFillDialogData() {
       }
       return
     }
-    ElMessage.error('已禁用整月覆盖录入，请用「新增物料」逐条添加，避免批量造出无表单数据')
+    ElMessage.error('已禁用整月覆盖录入，请用「新增物料」逐条添加')
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
     ElMessage.error(formatApiError(error, '填写保存失败'))
@@ -9214,11 +9741,13 @@ onMounted(() => {
   window.addEventListener('mouseup', onWindowMouseUpForCopy)
   window.addEventListener('message', onEmbedStatusBoardMessage)
   if (embedRequested.value) scheduleParentShellFallback()
+  const fromUrl = readHomeActionFromUrl()
+  if (fromUrl) pendingHomeAction.value = fromUrl
   nextTick(() => {
     observeOutThTableWraps()
     updateOutThTableLayout()
-    postStatusBoardStateToParent()
   })
+  postStatusBoardStateToParent()
 })
 
 onUnmounted(() => {
@@ -9238,8 +9767,6 @@ onUnmounted(() => {
   outThTableWrapObserver = null
   observedTableWraps.clear()
   stopDetailLedgerDragListeners()
-  // 离开台账页时退出建单，避免下次进来仍卡在「正在建单」
-  if (formCreateMode.value) cancelFormCreateMode()
 })
 </script>
 
@@ -9581,38 +10108,13 @@ button.guide-jump:hover {
   flex: 0 0 auto;
 }
 
-.month-wheel-trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 120px;
-  height: 28px;
-  padding: 0 8px 0 10px;
-  border: 1px solid var(--out-border);
+.out-th-date-bound {
+  width: 148px;
+}
+
+.out-th-date-bound :deep(.el-input__wrapper) {
+  min-height: 28px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.9);
-  color: var(--out-text);
-  font-size: 13px;
-  line-height: 1;
-  letter-spacing: -0.01em;
-  cursor: pointer;
-  transition: border-color var(--out-spring), box-shadow var(--out-spring), transform 100ms ease-out;
-}
-
-.month-wheel-trigger:hover,
-.month-wheel-trigger.is-open {
-  border-color: rgba(184, 149, 106, 0.45);
-  box-shadow: 0 0 0 3px rgba(184, 149, 106, 0.14);
-}
-
-.month-wheel-trigger:active {
-  transform: scale(0.98);
-}
-
-.month-wheel-caret {
-  font-size: 12px;
-  color: var(--out-text-tertiary);
 }
 
 .op-header-btn {
@@ -10272,42 +10774,100 @@ button.guide-jump:hover {
   line-height: 1.5;
 }
 
+:deep(.out-th-sys-dialog .el-dialog__body) {
+  height: min(70vh, 640px);
+  min-height: 420px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .page-admin-add {
   display: flex;
   gap: 8px;
   align-items: center;
 }
 
-.blocked-batch-add {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .warehouse-import-actions {
   margin-bottom: 8px;
 }
 
-.warehouse-dialog-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
+/* 仓位 / 报关资料 / 暂时无法出口：统一布局 */
+:deep(.out-th-config-dialog.el-dialog) {
+  max-width: 980px;
+  margin-bottom: 4vh;
 }
 
-.warehouse-dialog-toolbar .config-list-search {
+:deep(.out-th-config-dialog .el-dialog__body) {
+  padding: 8px 16px 4px;
+  height: min(78vh, 720px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+:deep(.out-th-config-dialog .el-dialog__footer) {
+  padding: 8px 16px 12px;
+}
+
+.config-dialog-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.config-dialog-hint {
+  margin: 0;
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.45;
+}
+
+.config-toolbar {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.config-toolbar-search {
   flex: 1;
   min-width: 0;
-  max-width: 420px;
 }
 
-.warehouse-dialog-table {
-  width: 100%;
+.config-toolbar-search :deep(textarea) {
+  min-height: 32px !important;
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 6px 10px;
 }
 
-.blocked-batch-actions {
+.config-toolbar-actions {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: flex-start;
+  flex-shrink: 0;
+  padding-top: 1px;
+}
+
+.config-add-remark {
+  margin-top: 10px;
+}
+
+:deep(.out-th-config-add-dialog .el-dialog__body) {
+  padding-top: 8px;
+  padding-bottom: 4px;
+}
+
+.config-dialog-table-wrap {
+  flex: 1;
+  min-height: 240px;
+  height: 0;
+  width: 100%;
+  overflow: hidden;
 }
 
 .config-list-toolbar {
@@ -10317,16 +10877,38 @@ button.guide-jump:hover {
   margin-top: 12px;
 }
 
+.config-list-toolbar--search {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
 .config-list-search {
   flex: 1;
   min-width: 0;
 }
 
+.config-list-search--large {
+  flex: 1 1 100%;
+  min-width: 280px;
+}
+
+.config-list-search--large :deep(textarea) {
+  min-height: 72px !important;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.model-filter-query-btn {
+  margin-top: 6px;
+  width: 100%;
+}
+
 .config-list-pager {
   display: flex;
   justify-content: flex-end;
-  margin-top: 10px;
+  margin-top: 0;
   padding: 0 2px;
+  flex-shrink: 0;
 }
 
 .blocked-remark-text {
@@ -12356,6 +12938,36 @@ button.guide-jump:hover {
   font-weight: 400;
   text-decoration: none;
 }
+.form-share-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #eef2ff;
+  color: #4338ca;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  text-decoration: none;
+  vertical-align: middle;
+}
+.customs-confirm-flag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.customs-confirm-flag.is-pending {
+  background: #fff7ed;
+  color: #c2410c;
+}
+.customs-confirm-flag.is-confirmed {
+  background: #ecfdf5;
+  color: #047857;
+}
+
 .form-customs-flag {
   display: inline-flex;
   align-items: center;
@@ -12581,12 +13193,56 @@ button.guide-jump:hover {
   --el-button-active-border-color: #967047;
 }
 
-.out-th-warehouse-dialog.el-dialog {
-  max-width: 1100px;
-  margin-bottom: 2vh;
+.out-th-form-share-dialog.el-dialog {
+  width: 560px !important;
+  max-width: calc(100vw - 32px);
 }
-.out-th-warehouse-dialog .el-dialog__body {
-  padding-top: 8px;
-  padding-bottom: 8px;
+
+.out-th-form-share-dialog .el-dialog__body {
+  min-height: 160px;
+  padding-top: 12px;
+  padding-bottom: 16px;
+  overflow: visible;
 }
+
+.out-th-form-share-dialog .el-dialog__footer {
+  display: none;
+}
+
+.out-th-form-share-dialog .form-share-body {
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.out-th-form-share-dialog .form-share-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.out-th-form-share-dialog .form-share-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.out-th-form-share-dialog .form-share-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+  padding-top: 1px;
+}
+
+.out-th-form-share-select-popper.el-select__popper,
+.out-th-form-share-select-popper {
+  max-width: 360px;
+  max-height: 420px;
+  --el-select-dropdown-max-height: 400px;
+}
+
+.out-th-form-share-select-popper .el-select-dropdown__wrap {
+  max-height: 400px !important;
+}
+
 </style>

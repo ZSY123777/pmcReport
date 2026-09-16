@@ -4,7 +4,7 @@
       <header class="page-header">
         <h1 class="page-title">拆月成周</h1>
         <p class="page-desc">
-          在投产计划、到料计划（及可选瓶颈明细）中定位待拆月列，展开为四周表头（右侧列右移）；数值按月/4，本表相对列公式按周递推。
+          在投产计划、到料计划（及可选瓶颈明细）中定位待拆月列，展开为四周表头（右侧列右移）；投产/到料表头下按月值÷4写数值，表头上从前一列公式右填漂移；瓶颈明细公式按周递推。
         </p>
       </header>
 
@@ -455,6 +455,106 @@ export default {
       return err?.message || '未知错误'
     }
 
+    /** 识别结果是否有异常（如某表未找到可拆月列） */
+    const hasPreviewAbnormal = (data) => {
+      const hint = String((data && data.hint) || '')
+      if (!hint.trim()) return false
+      if (/未找到/.test(hint)) return true
+      return hint
+        .split('\n')
+        .map((l) => parseSplitMonthHintLine(l))
+        .filter(Boolean)
+        .some((row) => row.warn)
+    }
+
+    const buildSplitConfirmMessage = (data) => [
+      '请核对将要拆的月份（月列 → 四周）：',
+      '',
+      (data && data.hint) || '',
+      '',
+      '确认后：投产/到料表头下按月值÷4写数值，表头上从前一列公式右填；瓶颈明细公式按周递推。'
+    ].join('\n')
+
+    /**
+     * 识别无异常：确认弹窗倒数 20 秒后自动确认（期间可点「确认拆分」提前确认，或取消）。
+     * 有异常：仅手动确认，不自动倒计时。
+     */
+    const CONFIRM_COUNTDOWN_SEC = 20
+    const confirmSplitPreview = async (previewData) => {
+      const message = buildSplitConfirmMessage(previewData)
+      const abnormal = hasPreviewAbnormal(previewData)
+      if (abnormal) {
+        await ElMessageBox.confirm(message, '核对拆月（请注意异常项）', {
+          type: 'warning',
+          confirmButtonText: '仍要拆分',
+          cancelButtonText: '取消',
+          customClass: 'split-month-hint-msg',
+          closeOnClickModal: false
+        })
+        return
+      }
+
+      let remaining = CONFIRM_COUNTDOWN_SEC
+      let timer = null
+      const clearTimer = () => {
+        if (timer != null) {
+          clearInterval(timer)
+          timer = null
+        }
+      }
+
+      const confirmBtnLabel = () => (
+        remaining > 0 ? `确认拆分（${remaining}s）` : '确认拆分'
+      )
+
+      const setConfirmBtnText = (text) => {
+        const btn = document.querySelector(
+          '.split-month-hint-msg .el-message-box__btns .el-button--primary'
+        )
+        if (!btn) return
+        const label = btn.querySelector('span') || btn
+        label.textContent = text
+      }
+
+      const boxPromise = ElMessageBox.confirm(message, '核对拆月', {
+        type: 'success',
+        confirmButtonText: confirmBtnLabel(),
+        cancelButtonText: '取消',
+        customClass: 'split-month-hint-msg',
+        closeOnClickModal: false,
+        closeOnPressEscape: true,
+        beforeClose: (action, instance, done) => {
+          clearTimer()
+          done()
+        }
+      })
+
+      window.setTimeout(() => {
+        setConfirmBtnText(confirmBtnLabel())
+        timer = window.setInterval(() => {
+          remaining -= 1
+          if (remaining > 0) {
+            setConfirmBtnText(confirmBtnLabel())
+            return
+          }
+          clearTimer()
+          setConfirmBtnText('确认拆分')
+          const btn = document.querySelector(
+            '.split-month-hint-msg .el-message-box__btns .el-button--primary'
+          )
+          if (btn) btn.click()
+        }, 1000)
+      }, 0)
+
+      try {
+        await boxPromise
+      } catch (e) {
+        clearTimer()
+        throw e
+      }
+      clearTimer()
+    }
+
     const handleSplitMonth = async () => {
       if (!canShowSplitMonth.value) {
         ElMessage.warning('仅 admin 可使用拆月成周')
@@ -490,17 +590,7 @@ export default {
       }
 
       try {
-        await ElMessageBox.confirm(
-          [
-            '请核对将要拆的月份（月列 → 四周）：',
-            '',
-            preview.data.hint || '',
-            '',
-            '确认后：月列展开为四周（右侧列右移）；数值按月/4，本表相对列公式按周递推。'
-          ].join('\n'),
-          '核对拆月',
-          { type: 'warning', confirmButtonText: '确认拆分', cancelButtonText: '取消', customClass: 'split-month-hint-msg' }
-        )
+        await confirmSplitPreview(preview.data)
       } catch {
         return
       }

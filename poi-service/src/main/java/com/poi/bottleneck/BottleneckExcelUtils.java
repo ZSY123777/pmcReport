@@ -647,17 +647,41 @@ public final class BottleneckExcelUtils {
         if (cell instanceof XSSFCell) {
             CTCell ct = ((XSSFCell) cell).getCTCell();
             if (ct != null && ct.isSetF()) {
-                String v = ct.getF().getStringValue();
-                return v != null && !v.isEmpty();
+                CTCellFormula f = ct.getF();
+                // 共享/数组从属格：<f t="shared" si="0"/> 无公式文本，但仍是公式格
+                if (f.isSetT() && (f.getT() == STCellFormulaType.SHARED
+                        || f.getT() == STCellFormulaType.ARRAY
+                        || f.getT() == STCellFormulaType.DATA_TABLE)) {
+                    return true;
+                }
+                String v = f.getStringValue();
+                if (v != null && !v.isEmpty()) {
+                    return true;
+                }
             }
-            return false;
+            try {
+                return cell.getCellType() == CellType.FORMULA;
+            } catch (Exception ignored) {
+                return false;
+            }
         }
         return cell.getCellType() == CellType.FORMULA;
     }
 
     public static String cellFormulaText(Cell cell) {
-        if (!isFormulaCell(cell)) {
+        if (cell == null) {
             return "";
+        }
+        // 共享公式从属格：CT 内 f 文本为空，须用 POI 展开为本格相对公式（如主格 P2+1 → 本格 P3+1）
+        try {
+            if (cell.getCellType() == CellType.FORMULA) {
+                String poi = cell.getCellFormula();
+                if (poi != null && !poi.isEmpty()) {
+                    return poi;
+                }
+            }
+        } catch (Exception ignored) {
+            // fall through to CT / raw
         }
         if (cell instanceof XSSFCell) {
             CTCell ct = ((XSSFCell) cell).getCTCell();

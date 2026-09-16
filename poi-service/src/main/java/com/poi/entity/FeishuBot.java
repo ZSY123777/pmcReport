@@ -41,6 +41,19 @@ public class FeishuBot {
     @TableField("at_mentions_json")
     private String atMentionsJson;
 
+    /**
+     * 外发单据提醒推送内容：JSON 数组，如 ["text","image","dm"]。
+     * text=群文字，image=建单物料表图片，dm=私信个人；空/NULL 表示文字+图片（不含私信）。
+     */
+    @TableField("push_channels_json")
+    private String pushChannelsJson;
+
+    /**
+     * 勾选「私信个人」后，哪些事项发私信：JSON 数组，如 ["created","status"]。
+     */
+    @TableField("dm_events_json")
+    private String dmEventsJson;
+
     @TableField("created_at")
     private LocalDateTime createdAt;
 

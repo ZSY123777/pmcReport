@@ -22,7 +22,8 @@ public final class OutThUnifiedFields {
             {"project", "项目"},
             {"projectNo", "项目号"},
             {"poSample", "PO&样品"},
-            {"model", "料号"}
+            {"model", "料号"},
+            {"version", "版本"}
     };
 
     /** 单据明细行必填（出苏州日期在单头，不在行上；产品组等改扩展录入） */
@@ -30,7 +31,8 @@ public final class OutThUnifiedFields {
             {"project", "项目"},
             {"projectNo", "项目号"},
             {"poSample", "PO&样品"},
-            {"model", "料号"}
+            {"model", "料号"},
+            {"version", "版本"}
     };
 
     public static final String[] CSV_HEADERS = {

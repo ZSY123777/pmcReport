@@ -48,9 +48,23 @@ export function removeOutThPageAdmin(username) {
   return poiRequest.delete('/out-th/page-admins', { params: { username } })
 }
 
+export function getOutThRolePermissions() {
+  return poiRequest.get('/out-th/role-permissions')
+}
+
+export function saveOutThRolePermissions(matrix) {
+  return poiRequest.put('/out-th/role-permissions', { matrix })
+}
+
 export const OUT_TH_ROLE_OPTIONS = [
   { value: 'super_admin', label: '超级管理员' },
   { value: 'pmc', label: 'PMC' },
   { value: 'material_admin', label: '物料管理员' },
   { value: 'viewer', label: '查看' }
 ]
+
+export const OUT_TH_ROLE_PERM_ROLE_LABELS = {
+  pmc: 'PMC',
+  material_admin: '物料管理员',
+  viewer: '查看'
+}

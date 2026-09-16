@@ -39,18 +39,23 @@
         destroy-on-close
         append-to-body
         @closed="resetProfileForm"
-        @keyup.enter="(e) => confirmOnEnter(e, submitChangePassword, profileSaving)"
+        @keyup.enter="(e) => confirmOnEnter(e, submitProfile, profileSaving)"
       >
         <el-form label-width="88px" @submit.prevent>
           <el-form-item label="姓名">
-            <el-input :model-value="authUsername" disabled />
+            <el-input
+              v-model="profileName"
+              placeholder="真实姓名（即登录名）"
+              maxlength="80"
+              clearable
+            />
           </el-form-item>
           <el-form-item label="原密码">
             <el-input
               v-model="profileOldPwd"
               type="password"
               show-password
-              placeholder="请输入当前密码"
+              placeholder="改密码时必填；仅改姓名可留空"
               autocomplete="current-password"
             />
           </el-form-item>
@@ -59,7 +64,7 @@
               v-model="profileNewPwd"
               type="password"
               show-password
-              placeholder="请输入新密码"
+              placeholder="不改密码请留空"
               autocomplete="new-password"
             />
           </el-form-item>
@@ -68,16 +73,16 @@
               v-model="profileConfirmPwd"
               type="password"
               show-password
-              placeholder="请再次输入新密码"
+              placeholder="再次输入新密码"
               autocomplete="new-password"
-              @keyup.enter="submitChangePassword"
+              @keyup.enter="submitProfile"
             />
           </el-form-item>
         </el-form>
         <template #footer>
           <el-button @click="profileVisible = false">取消</el-button>
-          <el-button type="primary" :loading="profileSaving" @click="submitChangePassword">
-            保存密码
+          <el-button type="primary" :loading="profileSaving" @click="submitProfile">
+            保存
           </el-button>
         </template>
       </el-dialog>
@@ -135,9 +140,20 @@
             >
               {{ name }}
             </button>
-            <div v-if="usernamesLoadError" class="side-error">{{ usernamesLoadError }}</div>
+            <div v-if="!usernamesLoading && usernamesError" class="side-empty">
+              <div>{{ usernamesError }}</div>
+              <button type="button" class="side-retry" @click="loadUsernames(true)">重新加载</button>
+            </div>
             <div v-else-if="!usernamesLoading && !filteredLoginUsernames.length" class="side-empty">
               {{ loginUserFilter.trim() ? '无匹配用户' : '暂无已注册用户' }}
+              <button
+                v-if="!loginUserFilter.trim()"
+                type="button"
+                class="side-retry"
+                @click="loadUsernames(true)"
+              >
+                重新加载
+              </button>
             </div>
           </div>
           <div class="side-hint">点击姓名填入左侧；密码需自行输入（默认多为 123456）</div>
@@ -152,7 +168,7 @@
       destroy-on-close
       append-to-body
       class="fv-register-dialog"
-      @open="loadUsernames"
+      @open="() => loadUsernames(true)"
       @closed="resetRegisterForm"
       @keyup.enter="(e) => confirmOnEnter(e, submitRegister, regLoading)"
     >
@@ -202,8 +218,7 @@
             >
               {{ name }}
             </button>
-            <div v-if="usernamesLoadError" class="side-error">{{ usernamesLoadError }}</div>
-            <div v-else-if="!usernamesLoading && !filteredRegUsernames.length" class="side-empty">
+            <div v-if="!usernamesLoading && !filteredRegUsernames.length" class="side-empty">
               {{ regUserFilter.trim() ? '无匹配用户' : '暂无已注册用户' }}
             </div>
           </div>
@@ -227,10 +242,10 @@ import {
   getUsername,
   isLoggedIn,
   isManager as readIsManager,
-  saveAuth
+  FV_AUTH_EXPIRED_EVENT
 } from '../session'
 import {
-  changePassword,
+  changeProfile,
   fetchCurrentUser,
   fetchPublicUsernames,
   login,
@@ -244,7 +259,8 @@ import {
   FV_REQUEST_PARENT_AUTH_MSG,
   OUT_TH_PARENT_SHELL_MSG,
   applyParentAuthPayload,
-  isEmbedInParentFrame
+  isEmbedInParentFrame,
+  notifyParentAuthExpired
 } from '../embed'
 
 const props = defineProps({
@@ -347,22 +363,17 @@ async function applyParentAuthMessage(auth) {
     acceptRestoredUser(data, auth.username)
     sessionRestoring.value = false
     return true
-  } catch {
+  } catch (e) {
     if (seq !== restoreSeq) return false
-    // Cookie 未带上时，仍可用父页下发的 token 头维持登录
-    const name = String(auth.username || getUsername() || '').trim()
-    if (name && (auth.token || isLoggedIn())) {
-      saveAuth({
-        username: name,
-        isManager: !!auth.isManager,
-        token: auth.token || undefined
-      })
-      acceptRestoredUser({ username: name, isManager: !!auth.isManager }, name)
-      sessionRestoring.value = false
-      return true
-    }
+    // 父页下发的 token/Cookie 无效：绝不假装已登录（否则会「顶栏 admin + 请先登录文件库」死循环）
+    clearAuth()
+    clearModels()
     sessionRestoring.value = false
     settleParentAuthWaiters(false)
+    const status = e?.response?.status
+    if (status === 401 || /请先登录|登录已失|登录已过/.test(String(e?.message || e?.serverMessage || ''))) {
+      notifyParentAuthExpired()
+    }
     return false
   }
 }
@@ -402,17 +413,12 @@ const regUserFilter = ref('')
 
 const registeredUsernames = ref([])
 const usernamesLoading = ref(false)
-const usernamesLoadError = ref('')
+const usernamesError = ref('')
 let usernamesLoaded = false
-
-function sanitizeUsernameList(list) {
-  if (!Array.isArray(list)) return []
-  return list
-    .map((x) => String(x || '').trim())
-    .filter((n) => n && n.length <= 80 && !/[<>]/.test(n))
-}
+let usernamesLoadSeq = 0
 
 const profileVisible = ref(false)
+const profileName = ref('')
 const profileOldPwd = ref('')
 const profileNewPwd = ref('')
 const profileConfirmPwd = ref('')
@@ -439,17 +445,27 @@ const filteredRegUsernames = computed(() =>
 
 async function loadUsernames(force = false) {
   if (usernamesLoaded && !force) return
+  const seq = ++usernamesLoadSeq
   usernamesLoading.value = true
+  usernamesError.value = ''
   try {
     const list = await fetchPublicUsernames()
-    registeredUsernames.value = sanitizeUsernameList(list)
-    usernamesLoadError.value = ''
+    if (seq !== usernamesLoadSeq) return
+    registeredUsernames.value = Array.isArray(list)
+      ? list.map((x) => String(x || '').trim()).filter(Boolean)
+      : []
     usernamesLoaded = true
   } catch (e) {
-    registeredUsernames.value = []
-    usernamesLoadError.value = e?.message || '加载用户列表失败，请确认 poi-service 已启动'
+    if (seq !== usernamesLoadSeq) return
+    usernamesError.value = formatApiError(e, '加载用户列表失败（此接口无需登录）')
+    // 失败时保留已有名单，避免并发请求失败把列表清空
+    if (!registeredUsernames.value.length) {
+      usernamesLoaded = false
+    }
   } finally {
-    usernamesLoading.value = false
+    if (seq === usernamesLoadSeq) {
+      usernamesLoading.value = false
+    }
   }
 }
 
@@ -513,10 +529,12 @@ function resetRegisterForm() {
 
 function openProfile() {
   resetProfileForm()
+  profileName.value = authUsername.value || ''
   profileVisible.value = true
 }
 
 function resetProfileForm() {
+  profileName.value = authUsername.value || ''
   profileOldPwd.value = ''
   profileNewPwd.value = ''
   profileConfirmPwd.value = ''
@@ -598,24 +616,56 @@ async function submitRegister() {
   }
 }
 
-async function submitChangePassword() {
-  if (!profileOldPwd.value || !profileNewPwd.value || !profileConfirmPwd.value) {
-    ElMessage.warning('请填写完整密码信息')
+async function submitProfile() {
+  const name = profileName.value.trim()
+  const oldPwd = profileOldPwd.value
+  const newPwd = profileNewPwd.value
+  const confirmPwd = profileConfirmPwd.value
+  const nameChanged = name !== String(authUsername.value || '').trim()
+  const wantPwd = !!(oldPwd || newPwd || confirmPwd)
+
+  if (!name) {
+    ElMessage.warning('请填写姓名')
     return
   }
-  if (profileNewPwd.value !== profileConfirmPwd.value) {
-    ElMessage.warning('两次输入的新密码不一致')
+  if (!nameChanged && !wantPwd) {
+    ElMessage.warning('请修改姓名或密码后再保存')
     return
   }
+  if (wantPwd) {
+    if (!oldPwd || !newPwd || !confirmPwd) {
+      ElMessage.warning('改密码时请填写原密码、新密码和确认密码')
+      return
+    }
+    if (newPwd !== confirmPwd) {
+      ElMessage.warning('两次输入的新密码不一致')
+      return
+    }
+  }
+
   profileSaving.value = true
   try {
-    await changePassword(profileOldPwd.value, profileNewPwd.value)
-    ElMessage.success('密码已修改，请重新登录')
+    const data = await changeProfile({
+      // 姓名没变就不要传，避免后端走重名检索
+      username: nameChanged ? name : undefined,
+      oldPassword: wantPwd ? oldPwd : undefined,
+      newPassword: wantPwd ? newPwd : undefined
+    })
     profileVisible.value = false
+    if (data?.passwordChanged) {
+      ElMessage.success('资料已更新，密码已修改请重新登录')
+      clearAuth()
+      clearModels()
+      authenticated.value = false
+    } else {
+      authUsername.value = data?.username || name
+      authIsManager.value = !!(data?.isManager ?? authIsManager.value)
+      syncModelsFromAuth()
+      usernamesLoaded = false
+      ElMessage.success(data?.renamed ? '姓名已更新' : '资料已更新')
+      emitReady()
+    }
     resetProfileForm()
-    clearAuth()
-    clearModels()
-    authenticated.value = false
   } catch (e) {
     ElMessage.error(formatApiError(e, '修改失败'))
   } finally {
@@ -656,33 +706,39 @@ async function tryRestoreSession() {
   const seq = ++restoreSeq
   sessionRestoring.value = true
   try {
+    // embed：先等父页下发并完成 /me 校验
+    if (embedInParent) {
+      const handed = await waitForParentAuth(2000)
+      if (seq !== restoreSeq) return false
+      if (handed && authenticated.value) return true
+    }
+
     const data = await fetchCurrentUser()
     if (seq !== restoreSeq) return false
     acceptRestoredUser(data)
     return true
   } catch (e) {
     if (seq !== restoreSeq) return false
-    // 已通过登录弹窗成功登录时，不要被迟到的 /me 失败清掉
-    if (authenticated.value && isLoggedIn()) {
-      return true
-    }
-    // embed：先向父页要登录态，避免顶栏已登录、iframe 再弹一次
-    if (embedInParent) {
-      const handed = await waitForParentAuth(1600)
-      if (handed || authenticated.value) {
-        return true
-      }
-      if (seq !== restoreSeq) return false
-    }
-    if (e?.response?.status === 401) {
+    const status = e?.response?.status
+    const code = Number(e?.code ?? e?.response?.data?.code)
+    const msg = String(e?.message || e?.serverMessage || '')
+    const authFail =
+      status === 401 ||
+      code === 401 ||
+      /请先登录|登录已失|登录已过|未登录/.test(msg)
+    // 仅明确鉴权失败时清 token；网络异常保留本地会话，便于后端恢复后刷新
+    if (authFail) {
       clearAuth()
+      if (embedInParent) notifyParentAuthExpired()
     }
-    authenticated.value = false
     clearModels()
     return false
   } finally {
     if (seq === restoreSeq) {
       sessionRestoring.value = false
+      if (!authenticated.value) {
+        loadUsernames(true)
+      }
     }
   }
 }
@@ -693,17 +749,31 @@ watch(authenticated, (ok) => {
   }
 })
 
+// 登录遮罩真正展示时再拉一次（避免恢复会话期间的失败把列表卡在空状态）
+watch(sessionRestoring, (restoring) => {
+  if (!restoring && !authenticated.value) {
+    loadUsernames(true)
+  }
+})
+
+function onAuthExpiredFromApi() {
+  clearModels()
+  sessionRestoring.value = false
+  settleParentAuthWaiters(false)
+  loadUsernames(true)
+  if (embedInParent) notifyParentAuthExpired()
+}
+
 onMounted(() => {
   if (embedInParent) {
     parentAuthListening = true
     window.addEventListener('message', onParentAuthMessage)
     requestParentAuth()
   }
-  if (isLoggedIn()) {
-    authenticated.value = true
-  } else {
-    loadUsernames()
+  if (typeof window !== 'undefined') {
+    window.addEventListener(FV_AUTH_EXPIRED_EVENT, onAuthExpiredFromApi)
   }
+  // 有本地会话时先转圈校验 /me，成功则进页；失败再弹登录并拉用户列表
   tryRestoreSession()
 })
 
@@ -711,6 +781,9 @@ onUnmounted(() => {
   if (parentAuthListening && typeof window !== 'undefined') {
     window.removeEventListener('message', onParentAuthMessage)
     parentAuthListening = false
+  }
+  if (typeof window !== 'undefined') {
+    window.removeEventListener(FV_AUTH_EXPIRED_EVENT, onAuthExpiredFromApi)
   }
   settleParentAuthWaiters(false)
 })
@@ -956,16 +1029,25 @@ defineExpose({ tryRestoreSession, handleLogout })
   text-align: center;
   font-size: 12px;
   color: #94a3b8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
 }
 
-.side-error {
-  padding: 12px 8px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: #b45309;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+.side-retry {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #334155;
   border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.side-retry:hover {
+  border-color: #94a3b8;
+  color: #0f172a;
 }
 
 .side-hint {

@@ -50,6 +50,14 @@ public class BottleneckIntegrateFormulaEngine {
     }
 
     public BottleneckIntegrateResult integrate(byte[] inputBytes, List<String> selectedModels) throws Exception {
+        return integrate(inputBytes, selectedModels, true);
+    }
+
+    /**
+     * @param mergePnColumn 单料号是否合并 I 列；false 时复用全部公式逻辑，仅不合并料号列
+     */
+    public BottleneckIntegrateResult integrate(byte[] inputBytes, List<String> selectedModels,
+                                               boolean mergePnColumn) throws Exception {
         IOUtils.setByteArrayMaxOverride(512 * 1024 * 1024);
         BottleneckHeapDiag.mark("FORMULA_OPEN_WB");
         Workbook wb;
@@ -58,15 +66,17 @@ public class BottleneckIntegrateFormulaEngine {
         }
         BottleneckHeapDiag.mark("FORMULA_WB_OPENED", "sheets=" + wb.getNumberOfSheets());
         BottleneckIntegrateOpLog opLog = new BottleneckIntegrateOpLog(wb);
-        opLog.beginOp("集成数据(公式版)");
-        BottleneckIntegrateFileLog.beginSession("集成数据(公式版)");
-        BottleneckIntegrateFormulaFileLog.beginSession("集成数据(公式版)");
+        String opTitle = mergePnColumn ? "集成数据(公式版)" : "集成数据(公式版·不合并I列)";
+        opLog.beginOp(opTitle);
+        BottleneckIntegrateFileLog.beginSession(opTitle);
+        BottleneckIntegrateFormulaFileLog.beginSession(opTitle);
         BottleneckIntegrateResult result = new BottleneckIntegrateResult();
         BottleneckIntegrateContext ctx = null;
         try {
             ctx = new BottleneckIntegrateContext();
             ctx.setWorkbook(wb);
             ctx.setSourceWorkbookBytes(inputBytes);
+            ctx.setMergePnColumn(mergePnColumn);
             ctx.setOpLog(opLog);
 
             opLog.step("init", "开始解析工作簿，Sheet数=" + wb.getNumberOfSheets());
@@ -147,7 +157,8 @@ public class BottleneckIntegrateFormulaEngine {
 
             result.setModelsDone(nModelsDone);
             result.setMaterialsIntegrated(nMatAll);
-            result.setSummary("机型=" + nModelsDone + "|料号块=" + nMatAll + "|模式=公式");
+            result.setSummary("机型=" + nModelsDone + "|料号块=" + nMatAll
+                    + (mergePnColumn ? "|模式=公式" : "|模式=公式(不合并I列)"));
             if (modelSkipLog.length() > 0) {
                 result.setSkipLog(modelSkipLog.toString());
             }
@@ -529,7 +540,7 @@ public class BottleneckIntegrateFormulaEngine {
         applyRdOtherWeekFormulas(ctx, wsOut, otherR, weekCnt, mainR, 1);
         applyArrivalWeekFormulas(ctx, wsOut, arrR, pnAddr, weekCnt);
         clearBlockOverIssueNonMemberRows(ctx, wsOut, mainR, 1);
-        BottleneckBlockIdentityMerge.apply(wsOut, mainR, cols, mat);
+        BottleneckBlockIdentityMerge.apply(wsOut, mainR, cols, mat, ctx.isMergePnColumn());
     }
 
     private void setItemPlanModelFormula(BottleneckIntegrateContext ctx, Sheet wsOut, int rowR,
@@ -874,7 +885,7 @@ public class BottleneckIntegrateFormulaEngine {
         applyArrivalWeekFormulas(ctx, wsOut, mainR + 2,
                 BottleneckExcelUtils.colAddr(cols.pn(), mainR), weekCnt);
         clearBlockOverIssueNonMemberRows(ctx, wsOut, mainR, mat.getMembers().size());
-        BottleneckBlockIdentityMerge.apply(wsOut, mainR, cols, mat);
+        BottleneckBlockIdentityMerge.apply(wsOut, mainR, cols, mat, ctx.isMergePnColumn());
     }
 
     /** 对齐 VBA FillMaterialMetaBlockFormula / FillMaterialMetaMergedFormula 元数据列 */

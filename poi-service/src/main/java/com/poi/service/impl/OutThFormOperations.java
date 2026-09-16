@@ -6,6 +6,7 @@ import com.poi.entity.OutThForm;
 import com.poi.entity.OutThFormLine;
 import com.poi.entity.OutThFormMergeSplitLog;
 import com.poi.entity.OutThFormOpLog;
+import com.poi.entity.OutThFormShare;
 import com.poi.entity.OutThFormStatusLog;
 import com.poi.entity.OutThFormTodo;
 import com.poi.mapper.OutThDetailMapper;
@@ -13,6 +14,7 @@ import com.poi.mapper.OutThFormLineMapper;
 import com.poi.mapper.OutThFormMapper;
 import com.poi.mapper.OutThFormMergeSplitLogMapper;
 import com.poi.mapper.OutThFormOpLogMapper;
+import com.poi.mapper.OutThFormShareMapper;
 import com.poi.mapper.OutThFormStatusLogMapper;
 import com.poi.mapper.OutThFormTodoMapper;
 import com.poi.outth.OutThFormFields;
@@ -26,10 +28,12 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -58,8 +62,12 @@ public class OutThFormOperations {
     private OutThFormOpLogMapper outThFormOpLogMapper;
     @Autowired
     private OutThDetailMapper outThDetailMapper;
+    @Autowired
+    private OutThFormShareMapper outThFormShareMapper;
     @Autowired(required = false)
     private OutThFormChangeNotifyService outThFormChangeNotifyService;
+    @Autowired
+    private com.poi.mtrpart.MtrPartQueryService mtrPartQueryService;
 
     public Map<String, Object> listForms(String startMonth, String endMonth, String scope, String username, Set<String> customsModels) {
         String[] normalized = normalizeRange(startMonth, endMonth);
@@ -67,9 +75,13 @@ public class OutThFormOperations {
         boolean mineOnly = SCOPE_MINE.equals(scopeKey);
         boolean todoOnly = SCOPE_TODO.equals(scopeKey);
         String actor = s(username);
-        List<OutThForm> forms = safeSelectFormsByMonth(normalized[0], normalized[1]);
+        // SQL 仍按 month_key 取覆盖月份，再按出苏州日期精确到日过滤
+        List<OutThForm> forms = safeSelectFormsByMonth(coveringMonth(normalized[0]), coveringMonth(normalized[1]));
+        Set<Long> sharedFormIds = mineOnly ? loadSharedFormIds(actor) : Collections.emptySet();
         if (mineOnly) {
-            forms = forms.stream().filter(f -> actor.equalsIgnoreCase(s(f.getCreatedBy()))).collect(Collectors.toList());
+            forms = forms.stream()
+                    .filter(f -> isMineOrShared(f, actor, sharedFormIds))
+                    .collect(Collectors.toList());
         }
         forms.sort(Comparator
                 .comparing(OutThForm::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder()))
@@ -81,13 +93,15 @@ public class OutThFormOperations {
                     .collect(Collectors.toList());
         }
         Map<Long, String> lastStatusAtMap = loadLastStatusAtMap();
+        Map<Long, List<String>> sharesByForm = loadSharesByFormIds(
+                forms.stream().map(OutThForm::getId).filter(id -> id != null).collect(Collectors.toSet()));
         List<Map<String, Object>> list = new ArrayList<>();
         for (OutThForm form : forms) {
             List<OutThFormLine> lines = safeSelectLines(form.getId());
             applyCustomsOnLines(lines, customsModels);
             Long todoId = form.getId() == null ? null : todoMap.get(form.getId());
             Map<String, Object> m = OutThFormFields.toFormMap(form, lines, todoId != null);
-        overlayLegacyDetailFieldsOnFormLines(m, lines);
+            overlayLegacyDetailFieldsOnFormLines(m, lines);
             if (todoId != null) m.put("todoId", todoId);
             if (form.getId() != null && lastStatusAtMap.containsKey(form.getId())) {
                 m.put("lastStatusAt", lastStatusAtMap.get(form.getId()));
@@ -95,6 +109,10 @@ public class OutThFormOperations {
                 m.put("lastStatusAt", "");
             }
             applyFirstMaterialSuzhouDate(m, lines);
+            applyShareFields(m, form, actor, sharesByForm);
+            if (!inDateRange(s(m.get("actualSuzhouDate")), s(form.getMonthKey()), normalized[0], normalized[1])) {
+                continue;
+            }
             list.add(m);
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -106,6 +124,10 @@ public class OutThFormOperations {
     }
 
     public Map<String, Object> getForm(Long id, Set<String> customsModels) {
+        return getForm(id, customsModels, "");
+    }
+
+    public Map<String, Object> getForm(Long id, Set<String> customsModels, String username) {
         OutThForm form = outThFormMapper.selectById(id);
         if (form == null) return null;
         List<OutThFormLine> lines = safeSelectLines(id);
@@ -117,6 +139,9 @@ public class OutThFormOperations {
         Map<Long, String> lastStatusAtMap = loadLastStatusAtMap();
         m.put("lastStatusAt", form.getId() == null ? "" : lastStatusAtMap.getOrDefault(form.getId(), ""));
         applyFirstMaterialSuzhouDate(m, lines);
+        Map<Long, List<String>> sharesByForm = loadSharesByFormIds(
+                form.getId() == null ? Collections.emptySet() : Set.of(form.getId()));
+        applyShareFields(m, form, s(username), sharesByForm);
         return m;
     }
 
@@ -168,8 +193,10 @@ public class OutThFormOperations {
         saveLines(form.getId(), lineRows, customsModels, true);
         writeOpLog(form.getId(), form.getFormNo(), "create",
                 "从物料列表勾选创建，挂接 " + details.size() + " 行", actor);
-        notifyCreatedSafe(form.getFormNo(), details.size(), actor);
-        return getForm(form.getId(), customsModels);
+        Map<String, Object> createdForm = getForm(form.getId(), customsModels);
+        // 推送图：表一物料明细（新增物料列）+ 表二表单信息（台账表单表头）
+        notifyCreatedSafe(form.getFormNo(), form.getId(), details.size(), actor, lineRows, createdForm);
+        return createdForm;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -230,6 +257,7 @@ public class OutThFormOperations {
         Map<String, Object> lineRow = row == null ? Map.of() : new LinkedHashMap<>(row);
         lineRow.put("legacyDetailId", legacyDetailId);
         OutThFormFields.applyLine(target, lineRow);
+        OutThFormFields.assertLineVersionInRevs(lineRow, mtrPartQueryService);
         OutThFormFields.applyCustomsFromRegistry(target, customsModels);
         target.setUpdatedAt(LocalDateTime.now());
         outThFormLineMapper.updateById(target);
@@ -323,11 +351,10 @@ public class OutThFormOperations {
     }
 
     /**
-     * 删除单据。
-     * @param deleteMaterials true=同时物理删除关联物料；false（默认）=仅删单，物料解绑为「无表单」
+     * 删除单据，并同时物理删除关联物料明细（物料必须挂单据，不允许解绑为无单号）。
      */
     @Transactional(rollbackFor = Exception.class)
-    public boolean deleteForm(Long id, String username, boolean deleteMaterials) {
+    public boolean deleteForm(Long id, String username) {
         if (id == null) return false;
         String actor = s(username);
         OutThForm form = outThFormMapper.selectById(id);
@@ -342,28 +369,15 @@ public class OutThFormOperations {
             Long legacyId = line == null ? null : line.getLegacyDetailId();
             if (legacyId != null && legacyId > 0) legacyIds.add(legacyId);
         }
-        int touched = 0;
-        if (deleteMaterials) {
-            touched = legacyIds.size();
-        } else {
-            for (OutThFormLine line : lines) {
-                if (line.getLegacyDetailId() != null && line.getLegacyDetailId() > 0) {
-                    touched++;
-                    continue;
-                }
-                OutThDetail detail = buildDetailFromLine(form, line, actor);
-                outThDetailMapper.insert(detail);
-                touched++;
-            }
-        }
+        int touched = legacyIds.size();
         String formNo = s(form.getFormNo());
-        // 先清明细/待办/日志，再删表单头；连带删物料时最后删 detail，避免外键/引用冲突
         outThFormLineMapper.deleteByFormId(id);
         outThFormTodoMapper.deleteByFormId(id);
         try { outThFormStatusLogMapper.deleteByFormId(id); } catch (Exception ignore) { /* 表未就绪 */ }
         try { outThFormOpLogMapper.deleteByFormId(id); } catch (Exception ignore) { /* 表未就绪 */ }
+        try { outThFormShareMapper.deleteByFormId(id); } catch (Exception ignore) { /* 表未就绪 */ }
         boolean ok = outThFormMapper.deleteById(id) > 0;
-        if (ok && deleteMaterials && !legacyIds.isEmpty()) {
+        if (ok && !legacyIds.isEmpty()) {
             for (Long legacyId : legacyIds) {
                 try {
                     outThDetailMapper.deleteById(legacyId);
@@ -373,11 +387,7 @@ public class OutThFormOperations {
             }
         }
         if (ok) {
-            writeOpLog(id, formNo, "delete",
-                    deleteMaterials
-                            ? ("删除单据，并删除关联物料 " + touched + " 行")
-                            : ("删除单据，解绑物料 " + touched + " 行（恢复为无表单）"),
-                    actor);
+            writeOpLog(id, formNo, "delete", "删除单据，并删除关联物料 " + touched + " 行", actor);
             notifyDeletedSafe(List.of(formNo), actor);
         }
         return ok;
@@ -732,9 +742,12 @@ public class OutThFormOperations {
         boolean mineOnly = SCOPE_MINE.equals(scopeKey);
         boolean todoOnly = SCOPE_TODO.equals(scopeKey);
         String actor = s(username);
-        List<OutThForm> forms = safeSelectFormsByMonth(normalized[0], normalized[1]);
+        List<OutThForm> forms = safeSelectFormsByMonth(coveringMonth(normalized[0]), coveringMonth(normalized[1]));
+        Set<Long> sharedFormIds = mineOnly ? loadSharedFormIds(actor) : Collections.emptySet();
         if (mineOnly) {
-            forms = forms.stream().filter(f -> actor.equalsIgnoreCase(s(f.getCreatedBy()))).collect(Collectors.toList());
+            forms = forms.stream()
+                    .filter(f -> isMineOrShared(f, actor, sharedFormIds))
+                    .collect(Collectors.toList());
         }
         Map<Long, Long> todoMap = loadFormTodoMap();
         if (todoOnly) {
@@ -760,11 +773,14 @@ public class OutThFormOperations {
             Long todoId = form.getId() == null ? null : todoMap.get(form.getId());
             Map<String, Object> row = OutThFormFields.toLedgerRow(form, line, todoId != null, todoId);
             overlayLegacyDetailFields(row, legacyById.get(line.getLegacyDetailId()));
+            if (!inDateRange(s(row.get("actualSuzhouDate")), s(form.getMonthKey()), normalized[0], normalized[1])) {
+                continue;
+            }
             rows.add(row);
         }
         rows.sort((a, b) -> {
-            String da = s(a.get("actualSuzhouDate"));
-            String db = s(b.get("actualSuzhouDate"));
+            String da = toComparableYmd(s(a.get("actualSuzhouDate")));
+            String db = toComparableYmd(s(b.get("actualSuzhouDate")));
             return db.compareTo(da);
         });
         Map<String, Object> out = new LinkedHashMap<>();
@@ -952,10 +968,11 @@ public class OutThFormOperations {
         target.setPoSample(poSample);
         changedBits.add("PO样=" + poSample);
         String version = meaningful(s(row.get("version")));
-        if (!version.isEmpty()) {
-            target.setVersion(version);
-            changedBits.add("版本=" + version);
+        if (version.isEmpty()) {
+            throw new IllegalArgumentException("请填写必填项：「版本」");
         }
+        target.setVersion(version);
+        changedBits.add("版本=" + version);
         String waybillNo = meaningful(s(row.get("waybillNo")));
         if (!waybillNo.isEmpty()) { target.setWaybillNo(waybillNo); changedBits.add("运单号=" + waybillNo); }
         String qty = meaningful(OutThUnifiedFields.firstNonEmpty(s(row.get("quantityPc")), s(row.get("quantity"))));
@@ -1528,10 +1545,11 @@ public class OutThFormOperations {
         }
     }
 
-    private void notifyCreatedSafe(String formNo, int lineCount, String username) {
+    private void notifyCreatedSafe(String formNo, Long formId, int lineCount, String username,
+                                   List<Map<String, Object>> materialRows, Map<String, Object> formRow) {
         if (outThFormChangeNotifyService == null) return;
         try {
-            outThFormChangeNotifyService.notifyCreated(formNo, lineCount, username);
+            outThFormChangeNotifyService.notifyCreated(formNo, formId, lineCount, username, materialRows, formRow);
         } catch (Exception ignore) {
             /* 飞书失败不阻断 */
         }
@@ -1612,9 +1630,13 @@ public class OutThFormOperations {
             return emptyStatusCounts();
         }
         try {
-            return aggregateStatusCounts(outThFormMapper.countGroupByStatusForCreator(creator));
+            return aggregateStatusCounts(outThFormMapper.countGroupByStatusForUserIncludingShares(creator));
         } catch (Exception e) {
-            return emptyStatusCounts();
+            try {
+                return aggregateStatusCounts(outThFormMapper.countGroupByStatusForCreator(creator));
+            } catch (Exception e2) {
+                return emptyStatusCounts();
+            }
         }
     }
 
@@ -1651,6 +1673,7 @@ public class OutThFormOperations {
             line.setLineNo(no++);
             if (validate) OutThFormFields.applyLine(line, row);
             else OutThFormFields.applyLine(line, row);
+            if (validate) OutThFormFields.assertLineVersionInRevs(row, mtrPartQueryService);
             OutThFormFields.applyCustomsFromRegistry(line, customsModels);
             line.setCreatedAt(now);
             line.setUpdatedAt(now);
@@ -1689,6 +1712,7 @@ public class OutThFormOperations {
             }
             line.setLineNo(no++);
             OutThFormFields.applyLine(line, row);
+            OutThFormFields.assertLineVersionInRevs(row, mtrPartQueryService);
             OutThFormFields.applyCustomsFromRegistry(line, customsModels);
             Long legacyId = parseLongId(row.get("legacyDetailId"));
             if (legacyId != null) line.setLegacyDetailId(legacyId);
@@ -2119,12 +2143,65 @@ public class OutThFormOperations {
     }
 
     private static String[] normalizeRange(String startMonth, String endMonth) {
-        String start = normalizeMonth(startMonth);
-        String end = normalizeMonth(endMonth);
+        String start = normalizeToYmd(startMonth, true);
+        String end = normalizeToYmd(endMonth, false);
         if (start.compareTo(end) > 0) {
             String tmp = start; start = end; end = tmp;
         }
         return new String[]{start, end};
+    }
+
+    private static String normalizeToYmd(String raw, boolean startOfPeriod) {
+        String text = s(raw).replace("/", "-").trim();
+        LocalDate now = LocalDate.now();
+        if (text.isEmpty()) {
+            if (startOfPeriod) return now.minusMonths(3).withDayOfMonth(1).toString();
+            LocalDate end = now.plusMonths(3);
+            return end.withDayOfMonth(end.lengthOfMonth()).toString();
+        }
+        String ymd = toComparableYmd(text);
+        if (!ymd.isEmpty()) return ymd;
+        String[] p = text.split("-");
+        if (p.length >= 2) {
+            int y = toInt(p[0]);
+            int m = toInt(p[1]);
+            if (y > 0 && m >= 1 && m <= 12) {
+                LocalDate first = LocalDate.of(y, m, 1);
+                return startOfPeriod ? first.toString() : first.withDayOfMonth(first.lengthOfMonth()).toString();
+            }
+        }
+        return startOfPeriod ? now.withDayOfMonth(1).toString() : now.toString();
+    }
+
+    private static String coveringMonth(String ymdOrMonth) {
+        String t = s(ymdOrMonth).replace("/", "-");
+        return t.length() >= 7 ? t.substring(0, 7) : normalizeMonth(t);
+    }
+
+    private static boolean inDateRange(String dateText, String monthKeyFallback, String startYmd, String endYmd) {
+        String day = toComparableYmd(dateText);
+        if (day.isEmpty()) {
+            String mk = s(monthKeyFallback).replace("/", "-");
+            if (mk.length() >= 7) day = mk.substring(0, 7) + "-01";
+        }
+        if (day.isEmpty()) return false;
+        return day.compareTo(startYmd) >= 0 && day.compareTo(endYmd) <= 0;
+    }
+
+    private static String toComparableYmd(String dateText) {
+        String t = s(dateText).replace("/", "-").replace(".", "-").trim();
+        if (t.isEmpty()) return "";
+        String[] p = t.split("-");
+        if (p.length < 3) return "";
+        int y = toInt(p[0]);
+        int m = toInt(p[1]);
+        int d = toInt(p[2].replaceAll("[^0-9].*$", ""));
+        if (y <= 0 || m < 1 || m > 12 || d < 1 || d > 31) return "";
+        try {
+            return LocalDate.of(y, m, d).toString();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private static String normalizeMonth(String month) {
@@ -2133,6 +2210,8 @@ public class OutThFormOperations {
             LocalDate now = LocalDate.now();
             return String.format("%04d-%02d", now.getYear(), now.getMonthValue());
         }
+        String ymd = toComparableYmd(text);
+        if (!ymd.isEmpty()) return ymd.substring(0, 7);
         String[] p = text.split("-");
         if (p.length >= 2) {
             int y = toInt(p[0]);
@@ -2192,6 +2271,136 @@ public class OutThFormOperations {
     private static void stampUpdateForm(OutThForm e, String username) {
         e.setUpdatedAt(LocalDateTime.now());
         e.setUpdatedBy(s(username));
+    }
+
+    private static boolean isMineOrShared(OutThForm form, String actor, Set<Long> sharedFormIds) {
+        if (form == null) return false;
+        if (actor.equalsIgnoreCase(s(form.getCreatedBy()))) return true;
+        Long id = form.getId();
+        return id != null && sharedFormIds != null && sharedFormIds.contains(id);
+    }
+
+    private Set<Long> loadSharedFormIds(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) return Collections.emptySet();
+        try {
+            List<Long> ids = outThFormShareMapper.selectFormIdsBySharedTo(actor);
+            if (ids == null || ids.isEmpty()) return Collections.emptySet();
+            return new LinkedHashSet<>(ids);
+        } catch (Exception e) {
+            return Collections.emptySet();
+        }
+    }
+
+    private Map<Long, List<String>> loadSharesByFormIds(Set<Long> formIds) {
+        Map<Long, List<String>> out = new LinkedHashMap<>();
+        if (formIds == null || formIds.isEmpty()) return out;
+        for (Long formId : formIds) {
+            if (formId == null) continue;
+            try {
+                List<OutThFormShare> rows = outThFormShareMapper.selectByFormId(formId);
+                if (rows == null || rows.isEmpty()) {
+                    out.put(formId, Collections.emptyList());
+                    continue;
+                }
+                List<String> names = new ArrayList<>();
+                for (OutThFormShare row : rows) {
+                    String u = s(row.getSharedTo());
+                    if (!u.isEmpty()) names.add(u);
+                }
+                out.put(formId, names);
+            } catch (Exception e) {
+                out.put(formId, Collections.emptyList());
+            }
+        }
+        return out;
+    }
+
+    private static void applyShareFields(Map<String, Object> m, OutThForm form, String actor,
+                                         Map<Long, List<String>> sharesByForm) {
+        if (m == null) return;
+        Long formId = form == null ? null : form.getId();
+        List<String> sharedWith = formId == null || sharesByForm == null
+                ? Collections.emptyList()
+                : sharesByForm.getOrDefault(formId, Collections.emptyList());
+        m.put("sharedWith", sharedWith);
+        boolean sharedToMe = false;
+        if (!s(actor).isEmpty() && sharedWith != null) {
+            for (String u : sharedWith) {
+                if (actor.equalsIgnoreCase(s(u))) {
+                    sharedToMe = true;
+                    break;
+                }
+            }
+        }
+        m.put("sharedToMe", sharedToMe);
+    }
+
+    /** 列出某单分享用户（表不存在时返回空） */
+    public List<String> listFormShareUsernames(Long formId) {
+        if (formId == null || formId <= 0) return Collections.emptyList();
+        try {
+            List<OutThFormShare> rows = outThFormShareMapper.selectByFormId(formId);
+            if (rows == null || rows.isEmpty()) return Collections.emptyList();
+            List<String> out = new ArrayList<>();
+            for (OutThFormShare row : rows) {
+                String u = s(row.getSharedTo());
+                if (!u.isEmpty()) out.add(u);
+            }
+            return out;
+        } catch (Exception e) {
+            return Collections.emptyList();
+        }
+    }
+
+    /** 全量覆盖分享名单；返回最新名单 */
+    @Transactional(rollbackFor = Exception.class)
+    public List<String> replaceFormShares(Long formId, List<String> usernames, String grantedBy) {
+        if (formId == null || formId <= 0) {
+            throw new IllegalArgumentException("单据不存在");
+        }
+        OutThForm form = outThFormMapper.selectById(formId);
+        if (form == null) {
+            throw new IllegalArgumentException("单据不存在");
+        }
+        String actor = s(grantedBy);
+        LinkedHashSet<String> unique = new LinkedHashSet<>();
+        if (usernames != null) {
+            for (String raw : usernames) {
+                String u = s(raw);
+                if (u.isEmpty()) continue;
+                if (u.equalsIgnoreCase(s(form.getCreatedBy()))) continue; // 创建人不必分享给自己
+                unique.add(u);
+            }
+        }
+        try {
+            outThFormShareMapper.deleteByFormId(formId);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("保存失败：请先执行表单分享表 SQL 补丁");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        for (String u : unique) {
+            OutThFormShare row = new OutThFormShare();
+            row.setFormId(formId);
+            row.setSharedTo(u);
+            row.setGrantedBy(actor);
+            row.setCreatedAt(now);
+            try {
+                outThFormShareMapper.insert(row);
+            } catch (Exception e) {
+                throw new IllegalArgumentException("保存分享失败：" + e.getMessage());
+            }
+        }
+        return new ArrayList<>(unique);
+    }
+
+    public boolean isFormSharedTo(Long formId, String username) {
+        if (formId == null || formId <= 0 || s(username).isEmpty()) return false;
+        try {
+            return outThFormShareMapper.countByFormIdAndSharedTo(formId, s(username)) > 0;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static int toInt(String v) {

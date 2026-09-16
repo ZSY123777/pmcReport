@@ -48,6 +48,7 @@ public class OutThController {
         return u == null ? "" : String.valueOf(u);
     }
 
+    /** startMonth/endMonth：支持 YYYY-MM-DD（按日出苏州日期）；兼容 YYYY-MM（扩成月初/月末） */
     @GetMapping("/list")
     public Result<?> list(@RequestParam(value = "startMonth", required = false) String startMonth,
                           @RequestParam(value = "endMonth", required = false) String endMonth,
@@ -78,6 +79,17 @@ public class OutThController {
             return Result.success("查询成功", outThService.statusStats(username(request)));
         } catch (Exception e) {
             log.warn("OutTH 状态统计失败", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    /** 个人首页看板：本人单据状态 + 物料延期 */
+    @GetMapping("/home-board")
+    public Result<?> homeBoard(HttpServletRequest request) {
+        try {
+            return Result.success("查询成功", outThService.homeBoard(username(request)));
+        } catch (Exception e) {
+            log.warn("OutTH 个人看板失败", e);
             return Result.error(ApiMessageUtils.toUserMessage(e));
         }
     }
@@ -138,19 +150,36 @@ public class OutThController {
     }
 
     /**
-     * 新增物料：按料号批量从 MTR 查询库回填项目 / 项目号 / 描述。
-     * body: { "partNoList": ["260-0001", ...] } 或 { "partNos": [...] }
+     * 新增物料自动回填。
+     * body: {
+     *   "partNoList": ["260-0001", ...],      // 可选：按料号取描述/项目/项目号
+     *   "projectNoList": ["500001", ...]      // 可选：按项目号取项目名
+     * }
+     * 至少提供一类列表。
      */
     @PostMapping("/material-autofill")
     public Result<?> materialAutofill(@RequestBody Map<String, Object> body) {
         try {
             List<String> partNos = resolvePartNoList(body);
-            Map<String, MaterialAutofillDTO> byPartNo = mtrPartQueryService.autofillMapByPartNos(partNos);
+            List<String> projectNos = resolveStringList(body, "projectNoList", "projectNos");
+            if (partNos.isEmpty() && projectNos.isEmpty()) {
+                throw new IllegalArgumentException("请先填写料号或项目号");
+            }
+            Map<String, MaterialAutofillDTO> byPartNo = partNos.isEmpty()
+                    ? new LinkedHashMap<>()
+                    : mtrPartQueryService.autofillMapByPartNos(partNos);
+            Map<String, MaterialAutofillDTO> byProjectNo = projectNos.isEmpty()
+                    ? new LinkedHashMap<>()
+                    : mtrPartQueryService.resolveProjectsByProjectNos(projectNos);
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("byPartNo", byPartNo);
+            data.put("byProjectNo", byProjectNo);
             data.put("count", byPartNo.size());
+            data.put("projectCount", byProjectNo.size());
             long found = byPartNo.values().stream().filter(MaterialAutofillDTO::isFound).count();
+            long projectFound = byProjectNo.values().stream().filter(MaterialAutofillDTO::isFound).count();
             data.put("foundCount", found);
+            data.put("projectFoundCount", projectFound);
             return Result.success(data);
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());
@@ -160,14 +189,41 @@ public class OutThController {
         }
     }
 
+    /**
+     * 按料号批量取 Vw_MtrBasicInfo.Rev（同料号可多版本）。
+     * body: { "partNoList": ["260-0001", ...] }
+     */
+    @PostMapping("/material-revs")
+    public Result<?> materialRevs(@RequestBody Map<String, Object> body) {
+        try {
+            List<String> partNos = resolvePartNoList(body);
+            if (partNos.isEmpty()) {
+                throw new IllegalArgumentException("请先填写料号");
+            }
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("byPartNo", mtrPartQueryService.revsByPartNos(partNos));
+            return Result.success(data);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("OutTH 料号版本查询失败", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
     @SuppressWarnings("unchecked")
     private static List<String> resolvePartNoList(Map<String, Object> body) {
+        return resolveStringList(body, "partNoList", "partNos");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> resolveStringList(Map<String, Object> body, String primaryKey, String altKey) {
         if (body == null) {
             return new ArrayList<>();
         }
-        Object raw = body.get("partNoList");
+        Object raw = body.get(primaryKey);
         if (raw == null) {
-            raw = body.get("partNos");
+            raw = body.get(altKey);
         }
         if (raw instanceof List) {
             List<?> list = (List<?>) raw;
@@ -374,6 +430,18 @@ public class OutThController {
         }
     }
 
+    /** 表单分享候选人（登录即可；不含授权元数据） */
+    @GetMapping("/share-candidates")
+    public Result<?> listShareCandidates(HttpServletRequest request) {
+        try {
+            return Result.success("查询成功", outThService.listShareCandidates(username(request)));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
     /** 授权用户管理 OutTH（仅超级管理员） */
     @PostMapping("/page-admins")
     public Result<?> addPageAdmin(@RequestBody Map<String, Object> body, HttpServletRequest request) {
@@ -394,6 +462,31 @@ public class OutThController {
         try {
             outThService.removePageAdmin(username(request), targetUsername);
             return Result.success("已取消授权", null);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    /** 角色权限矩阵（仅超级管理员） */
+    @GetMapping("/role-permissions")
+    public Result<?> getRolePermissions(HttpServletRequest request) {
+        try {
+            return Result.success("查询成功", outThService.getRolePermissions(username(request)));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    /** 保存角色权限矩阵（仅超级管理员） */
+    @PutMapping("/role-permissions")
+    public Result<?> saveRolePermissions(@RequestBody(required = false) Map<String, Object> body,
+                                         HttpServletRequest request) {
+        try {
+            return Result.success("已保存", outThService.saveRolePermissions(username(request), body));
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());
         } catch (Exception e) {
@@ -489,6 +582,20 @@ public class OutThController {
         }
     }
 
+    @GetMapping("/customs-models/pending-count")
+    public Result<?> countCustomsPending(HttpServletRequest request) {
+        try {
+            int count = outThService.countCustomsPendingConfirm(username(request));
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("count", count);
+            return Result.success("查询成功", data);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
     @PostMapping("/customs-models")
     public Result<?> createCustomsModel(@RequestBody Map<String, Object> body, HttpServletRequest request) {
         try {
@@ -542,8 +649,35 @@ public class OutThController {
             Map<String, Object> data = outThService.createCustomsModelsBatch(rows, username(request));
             int created = data.get("createdCount") instanceof Number ? ((Number) data.get("createdCount")).intValue() : 0;
             int skipped = data.get("skippedCount") instanceof Number ? ((Number) data.get("skippedCount")).intValue() : 0;
-            String msg = "已新增 " + created + " 条" + (skipped > 0 ? "，跳过已存在 " + skipped + " 条" : "");
+            String status = data.get("confirmStatus") == null ? "" : String.valueOf(data.get("confirmStatus"));
+            String msg = "已新增 " + created + " 条"
+                    + (skipped > 0 ? "，跳过已存在 " + skipped + " 条" : "")
+                    + ("待确认".equals(status) ? "（待物料管理员确认）" : "");
             return Result.success(msg, data);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PostMapping("/customs-models/confirm")
+    public Result<?> confirmCustomsModels(@RequestBody Map<String, Object> body, HttpServletRequest request) {
+        try {
+            List<Long> ids = new ArrayList<>();
+            Object raw = body == null ? null : body.get("ids");
+            if (raw instanceof List) {
+                for (Object o : (List<?>) raw) {
+                    if (o instanceof Number) {
+                        ids.add(((Number) o).longValue());
+                    } else if (o != null && !String.valueOf(o).trim().isEmpty()) {
+                        ids.add(Long.parseLong(String.valueOf(o).trim()));
+                    }
+                }
+            }
+            Map<String, Object> data = outThService.confirmCustomsModels(ids, username(request));
+            int confirmed = data.get("confirmedCount") instanceof Number ? ((Number) data.get("confirmedCount")).intValue() : 0;
+            return Result.success("已确认 " + confirmed + " 条", data);
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());
         } catch (Exception e) {
@@ -734,6 +868,7 @@ public class OutThController {
     }
 
     // ===== 单据头/明细（整单流程） =====
+    /** startMonth/endMonth：支持 YYYY-MM-DD；兼容 YYYY-MM */
     @GetMapping("/forms")
     public Result<?> listForms(@RequestParam(value = "startMonth", required = false) String startMonth,
                                @RequestParam(value = "endMonth", required = false) String endMonth,
@@ -755,6 +890,41 @@ public class OutThController {
             return Result.success("查询成功", data);
         } catch (Exception e) {
             log.warn("OutTH 单据详情查询失败", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @GetMapping("/forms/{id}/shares")
+    public Result<?> getFormShares(@PathVariable Long id, HttpServletRequest request) {
+        try {
+            return Result.success("查询成功", outThService.getFormShares(id, username(request)));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("OutTH 单据分享查询失败", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PutMapping("/forms/{id}/shares")
+    public Result<?> saveFormShares(@PathVariable Long id,
+                                    @RequestBody Map<String, Object> body,
+                                    HttpServletRequest request) {
+        try {
+            List<String> usernames = new ArrayList<>();
+            Object raw = body == null ? null : body.get("usernames");
+            if (raw instanceof List) {
+                for (Object o : (List<?>) raw) {
+                    if (o != null && !String.valueOf(o).trim().isEmpty()) {
+                        usernames.add(String.valueOf(o).trim());
+                    }
+                }
+            }
+            return Result.success("保存成功", outThService.saveFormShares(id, usernames, username(request)));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("OutTH 单据分享保存失败", e);
             return Result.error(ApiMessageUtils.toUserMessage(e));
         }
     }
@@ -817,35 +987,22 @@ public class OutThController {
     }
 
     @DeleteMapping("/forms/{id}")
-    public Result<?> deleteForm(@PathVariable Long id,
-                                @RequestParam(value = "deleteMaterials", defaultValue = "false") boolean deleteMaterials,
-                                HttpServletRequest request) {
-        return doDeleteForm(id, deleteMaterials, request);
+    public Result<?> deleteForm(@PathVariable Long id, HttpServletRequest request) {
+        return doDeleteForm(id, request);
     }
 
     /** POST 删除：避免部分代理/网关拦截 DELETE 导致前端 Network Error */
     @PostMapping("/forms/{id}/delete")
-    public Result<?> deleteFormByPost(@PathVariable Long id,
-                                      @RequestBody(required = false) Map<String, Object> body,
-                                      @RequestParam(value = "deleteMaterials", required = false) Boolean deleteMaterialsParam,
-                                      HttpServletRequest request) {
-        boolean deleteMaterials = false;
-        if (deleteMaterialsParam != null) {
-            deleteMaterials = deleteMaterialsParam;
-        } else if (body != null && body.get("deleteMaterials") != null) {
-            Object v = body.get("deleteMaterials");
-            if (v instanceof Boolean) deleteMaterials = (Boolean) v;
-            else deleteMaterials = Boolean.parseBoolean(String.valueOf(v));
-        }
-        return doDeleteForm(id, deleteMaterials, request);
+    public Result<?> deleteFormByPost(@PathVariable Long id, HttpServletRequest request) {
+        return doDeleteForm(id, request);
     }
 
-    private Result<?> doDeleteForm(Long id, boolean deleteMaterials, HttpServletRequest request) {
+    private Result<?> doDeleteForm(Long id, HttpServletRequest request) {
         try {
-            if (!outThService.deleteForm(id, username(request), deleteMaterials)) {
+            if (!outThService.deleteForm(id, username(request))) {
                 return Result.error("单据不存在或已删除");
             }
-            return Result.success(deleteMaterials ? "已删除单据及关联物料" : "已删除单据（物料已解绑为无表单）", null);
+            return Result.success("已删除单据及关联物料", null);
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());
         } catch (Exception e) {
@@ -935,6 +1092,7 @@ public class OutThController {
         }
     }
 
+    /** startMonth/endMonth：支持 YYYY-MM-DD；兼容 YYYY-MM */
     @GetMapping("/ledger-readonly")
     public Result<?> ledgerReadonly(@RequestParam(value = "startMonth", required = false) String startMonth,
                                     @RequestParam(value = "endMonth", required = false) String endMonth,

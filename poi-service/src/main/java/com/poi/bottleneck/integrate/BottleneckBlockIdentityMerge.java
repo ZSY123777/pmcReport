@@ -14,6 +14,7 @@ import org.apache.poi.ss.usermodel.VerticalAlignment;
  * 料号块 H（采购）/ I（BOM料号）：
  * 先拆除版式拷来的合并区，把首行值写入块内每一行，再按规则重新合并。
  * 替代组不合并料号列；采购始终取首个料号对应采购名。
+ * {@code mergePnColumn=false} 时单料号不合并 I 列（仅首行保留料号，边框跟邻列）。
  */
 public final class BottleneckBlockIdentityMerge {
 
@@ -21,6 +22,11 @@ public final class BottleneckBlockIdentityMerge {
     }
 
     public static void apply(Sheet wsOut, int mainR, BottleneckOutputColumnMap cols, BottleneckMaterialItem mat) {
+        apply(wsOut, mainR, cols, mat, true);
+    }
+
+    public static void apply(Sheet wsOut, int mainR, BottleneckOutputColumnMap cols,
+                             BottleneckMaterialItem mat, boolean mergePnColumn) {
         if (wsOut == null || cols == null || mainR < 1) {
             return;
         }
@@ -36,9 +42,15 @@ public final class BottleneckBlockIdentityMerge {
 
         boolean altGroup = mat != null && mat.getMembers() != null && mat.getMembers().size() > 1;
         if (!altGroup) {
-            fillColumnFromFirst(wsOut, r1, r2, pnC);
-            BottleneckExcelUtils.addMergedRegionIfAbsent(wsOut, r1, r2, pnC, pnC);
-            centerColumn(wsOut, r1, r2, pnC);
+            if (mergePnColumn) {
+                fillColumnFromFirst(wsOut, r1, r2, pnC);
+                BottleneckExcelUtils.addMergedRegionIfAbsent(wsOut, r1, r2, pnC, pnC);
+                centerColumn(wsOut, r1, r2, pnC);
+            } else {
+                // 不合并：仅保留块首行料号；边框跟 E/F/G 同行样式，避免合并格粗黑横线残留
+                clearColumnExceptFirst(wsOut, r1, r2, pnC);
+                restyleUnmergedPnLikeNeighbor(wsOut, r1, r2, pnC, neighborStyleCol(cols));
+            }
         }
         BottleneckExcelUtils.addMergedRegionIfAbsent(wsOut, r1, r2, buyC, buyC);
         centerColumn(wsOut, r1, r2, buyC);
@@ -66,6 +78,51 @@ public final class BottleneckBlockIdentityMerge {
             if (dest != null && style != null) {
                 dest.setCellStyle(style);
             }
+        }
+    }
+
+    /** 不合并模式下：块内除首行外清空该列，避免料号重复显示。 */
+    private static void clearColumnExceptFirst(Sheet wsOut, int r1, int r2, int col0) {
+        for (int r = r1 + 1; r <= r2; r++) {
+            BottleneckExcelUtils.clearCell(wsOut, r, col0);
+        }
+    }
+
+    /** 优先 G（RD OPR），否则 F/E/版本列——与用户看到的浅灰网格一致。 */
+    private static int neighborStyleCol(BottleneckOutputColumnMap cols) {
+        if (cols.rdOpr() > 0) {
+            return cols.rdOpr() - 1;
+        }
+        if (cols.rdStkM2000() > 0) {
+            return cols.rdStkM2000() - 1;
+        }
+        if (cols.rdStkM5000() > 0) {
+            return cols.rdStkM5000() - 1;
+        }
+        if (cols.ver() > 0) {
+            return cols.ver() - 1;
+        }
+        return -1;
+    }
+
+    private static void restyleUnmergedPnLikeNeighbor(Sheet wsOut, int r1, int r2, int pnC, int neighborC) {
+        if (neighborC < 0) {
+            return;
+        }
+        for (int r = r1; r <= r2; r++) {
+            Row row = wsOut.getRow(r);
+            if (row == null) {
+                row = wsOut.createRow(r);
+            }
+            Cell donor = row.getCell(neighborC);
+            if (donor == null || donor.getCellStyle() == null) {
+                continue;
+            }
+            Cell dest = row.getCell(pnC);
+            if (dest == null) {
+                dest = row.createCell(pnC);
+            }
+            dest.setCellStyle(donor.getCellStyle());
         }
     }
 

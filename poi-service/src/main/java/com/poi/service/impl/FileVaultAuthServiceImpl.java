@@ -46,6 +46,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
   private static final String ACTION_LOGIN_FAIL = "login_fail";
   private static final String ACTION_LOGOUT = "logout";
   private static final String ACTION_PASSWORD_CHANGE = "password_change";
+  private static final String ACTION_PROFILE_CHANGE = "profile_change";
   private static final String ACTION_REGISTER = "register";
   private static final String ACTION_ADMIN_CREATE = "admin_create_user";
   private static final String ACTION_ADMIN_DISABLE = "admin_disable_user";
@@ -255,8 +256,8 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       throw new IllegalArgumentException("请填写密码");
     }
     String realName = username.trim();
-    if (realName.length() < 2) {
-      throw new IllegalArgumentException("姓名至少 2 个字");
+    if (!StringUtils.hasText(realName)) {
+      throw new IllegalArgumentException("请填写姓名");
     }
     if (isReservedUsername(realName)) {
       throw new IllegalArgumentException("该姓名不可注册（系统保留），请换一个");
@@ -355,11 +356,36 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
   public Map<String, Object> currentUser(String token) {
     FileVaultToken row = requireToken(token);
     Map<String, Object> out = new LinkedHashMap<>();
-    out.put("username", row.getUsername());
+
+    if (row.getUserId() != null) {
+      FileVaultUser user = userMapper.selectById(row.getUserId());
+      if (user != null) {
+        out.putAll(toUserView(user));
+      }
+    }
+
+    if (!out.containsKey("username")) {
+      out.put("username", row.getUsername());
+      out.put("isManager", isManager(row.getUsername()));
+      out.put("enabled", true);
+      out.put("remark", isBootstrapAdmin(row.getUsername()) ? "配置型超级管理员" : null);
+      out.put("loginCount", row.getUseCount());
+      out.put("lastLoginAt", row.getLoginAt() != null ? row.getLoginAt().toString() : null);
+      out.put("createdAt", null);
+    } else if (!out.containsKey("isManager")) {
+      out.put("isManager", isManager(row.getUsername()));
+    }
+
     out.put("loginAt", row.getLoginAt() != null ? row.getLoginAt().toString() : null);
     out.put("lastUsedAt", row.getLastUsedAt() != null ? row.getLastUsedAt().toString() : null);
     out.put("useCount", row.getUseCount());
-    out.put("isManager", isManager(row.getUsername()));
+    // 兼容前端：无库内 lastLoginAt 时回退 token 登录时间
+    if (out.get("lastLoginAt") == null && row.getLoginAt() != null) {
+      out.put("lastLoginAt", row.getLoginAt().toString());
+    }
+    if (out.get("loginCount") == null && row.getUseCount() != null) {
+      out.put("loginCount", row.getUseCount());
+    }
     return out;
   }
 
@@ -480,35 +506,110 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
   @Override
   @Transactional(rollbackFor = Exception.class)
   public void changePassword(String token, String oldPassword, String newPassword, HttpServletRequest request) {
-    if (!StringUtils.hasText(oldPassword) || !StringUtils.hasText(newPassword)) {
+    Map<String, Object> result = changeProfile(token, null, oldPassword, newPassword, request);
+    if (!Boolean.TRUE.equals(result.get("passwordChanged"))) {
       throw new IllegalArgumentException("请填写原密码和新密码");
     }
-    if (Objects.equals(oldPassword, newPassword)) {
-      throw new IllegalArgumentException("新密码不能与原密码相同");
-    }
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
+  public Map<String, Object> changeProfile(String token, String username, String oldPassword, String newPassword,
+                                           HttpServletRequest request) {
     FileVaultToken tokenRow = requireToken(token);
     if (isBootstrapAdmin(tokenRow.getUsername())) {
-      throw new IllegalArgumentException("配置型超级管理员请修改配置文件中的密码（file-vault.auth.bootstrap-password）");
+      throw new IllegalArgumentException("配置型超级管理员请修改配置文件中的账号信息（file-vault.auth.bootstrap-*）");
     }
     FileVaultUser user = userMapper.selectById(tokenRow.getUserId());
+    if (user == null) {
+      throw new IllegalArgumentException("用户不存在");
+    }
+
     String ip = HttpRequestUtils.clientIp(request);
     String ua = HttpRequestUtils.userAgent(request);
     String uri = request == null ? null : request.getRequestURI();
 
-    if (user == null) {
-      throw new IllegalArgumentException("用户不存在");
-    }
-    if (!Objects.equals(oldPassword, user.getPassword())) {
-      writeLoginLog(user.getId(), user.getUsername(), ACTION_PASSWORD_CHANGE, false, token, ip, ua, uri, "原密码错误");
-      throw new IllegalArgumentException("原密码错误");
+    String oldName = user.getUsername() == null ? "" : user.getUsername().trim();
+    String newName = StringUtils.hasText(username) ? username.trim() : "";
+    // 姓名未变（含仅空白差异）时不做重名检索，避免只改密码误报「姓名已被使用」
+    boolean wantRename = StringUtils.hasText(newName) && !newName.equals(oldName);
+    boolean wantPwd = StringUtils.hasText(oldPassword) || StringUtils.hasText(newPassword);
+    if (!wantRename && !wantPwd) {
+      throw new IllegalArgumentException("请修改姓名或密码后再保存");
     }
 
-    LocalDateTime now = LocalDateTime.now();
-    user.setPassword(newPassword);
-    user.setUpdatedAt(now);
+    boolean renamed = false;
+    boolean pwdChanged = false;
+
+    if (wantRename) {
+      if (isReservedUsername(oldName)) {
+        throw new IllegalArgumentException("配置中的管理员姓名不可在此修改，请联系运维调整配置");
+      }
+      if (newName.length() > 80) {
+        throw new IllegalArgumentException("姓名过长（最多 80 字）");
+      }
+      if (isReservedUsername(newName)) {
+        throw new IllegalArgumentException("该姓名为系统保留，不可使用");
+      }
+      FileVaultUser clash = userMapper.selectByUsername(newName);
+      if (clash != null && !Objects.equals(clash.getId(), user.getId())) {
+        throw new IllegalArgumentException("该姓名已被其他用户使用");
+      }
+      user.setUsername(newName);
+      renamed = true;
+    }
+
+    if (wantPwd) {
+      if (!StringUtils.hasText(oldPassword) || !StringUtils.hasText(newPassword)) {
+        throw new IllegalArgumentException("请填写原密码和新密码");
+      }
+      if (Objects.equals(oldPassword, newPassword)) {
+        throw new IllegalArgumentException("新密码不能与原密码相同");
+      }
+      if (newPassword.length() < 4) {
+        throw new IllegalArgumentException("新密码至少 4 位");
+      }
+      if (!Objects.equals(oldPassword, user.getPassword())) {
+        writeLoginLog(user.getId(), user.getUsername(), ACTION_PASSWORD_CHANGE, false, token, ip, ua, uri, "原密码错误");
+        throw new IllegalArgumentException("原密码错误");
+      }
+      user.setPassword(newPassword);
+      pwdChanged = true;
+    }
+
+    user.setUpdatedAt(LocalDateTime.now());
     userMapper.updateById(user);
-    revokeTokensForUser(user.getId());
-    writeLoginLog(user.getId(), user.getUsername(), ACTION_PASSWORD_CHANGE, true, token, ip, ua, uri, "修改密码成功");
+
+    if (renamed) {
+      syncUsernameReferences(oldName, user.getUsername());
+      LambdaUpdateWrapper<FileVaultToken> tw = new LambdaUpdateWrapper<>();
+      tw.eq(FileVaultToken::getUserId, user.getId()).set(FileVaultToken::getUsername, user.getUsername());
+      tokenMapper.update(null, tw);
+      warmUpTokenCache();
+    }
+    if (pwdChanged) {
+      revokeTokensForUser(user.getId());
+    }
+
+    StringBuilder detail = new StringBuilder("个人中心更新");
+    if (renamed) {
+      detail.append("：姓名 ").append(oldName).append(" → ").append(user.getUsername());
+    } else {
+      detail.append("：").append(user.getUsername());
+    }
+    if (pwdChanged) {
+      detail.append("（已改密码）");
+    }
+    writeLoginLog(user.getId(), user.getUsername(),
+        pwdChanged ? ACTION_PASSWORD_CHANGE : ACTION_PROFILE_CHANGE,
+        true, token, ip, ua, uri, detail.toString());
+
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("username", user.getUsername());
+    out.put("isManager", isManager(user.getUsername()));
+    out.put("renamed", renamed);
+    out.put("passwordChanged", pwdChanged);
+    return out;
   }
 
   @Override
@@ -529,6 +630,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
   @Override
   public List<String> listPublicUsernames() {
+    // 登录/注册弹窗选人：所有启用账号均可点选（不因超管身份隐藏）
     List<FileVaultUser> users = userMapper.selectList(
         new LambdaQueryWrapper<FileVaultUser>()
             .eq(FileVaultUser::getEnabled, true)
@@ -536,9 +638,6 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     List<String> out = new ArrayList<>();
     for (FileVaultUser u : users) {
       if (u == null || !StringUtils.hasText(u.getUsername())) {
-        continue;
-      }
-      if (isHiddenFromAclPicker(u.getUsername())) {
         continue;
       }
       out.add(u.getUsername().trim());
@@ -648,8 +747,8 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
     if (StringUtils.hasText(username)) {
       String newName = username.trim();
-      if (newName.length() < 2) {
-        throw new IllegalArgumentException("姓名至少 2 个字");
+      if (!StringUtils.hasText(newName)) {
+        throw new IllegalArgumentException("请填写姓名");
       }
       if (isReservedUsername(newName)) {
         throw new IllegalArgumentException("该姓名为系统保留，不可使用");

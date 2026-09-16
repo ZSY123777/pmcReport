@@ -1491,7 +1491,6 @@ import {
   downloadModelProdSalesMasterTemplate,
   downloadModelProdSalesPublicTemplate,
   exportModelProdSalesFinal,
-  getModelProdSalesFinalGenerateStatus,
   getModelProdSalesIntegrateHistory,
   getModelProdSalesRollupHistory,
   getModelProdSalesRollupSources,
@@ -2388,24 +2387,6 @@ async function pollPageRevision() {
   }
 }
 
-async function refreshGenerateStatus() {
-  try {
-    const res = await getModelProdSalesFinalGenerateStatus()
-    const data = res?.data || {}
-    const busy = !!data.busy
-    const holder = String(data.holder_username || '').trim()
-    const me = String(authUsername.value || '').trim()
-    const othersBusy = busy && (!holder || !me || holder.toLowerCase() !== me.toLowerCase())
-    return {
-      busy: othersBusy,
-      holder: othersBusy ? (holder || '其他用户') : '',
-      elapsedSec: othersBusy && data.elapsed_sec != null ? (Number(data.elapsed_sec) || 0) : 0
-    }
-  } catch {
-    return { busy: false, holder: '', elapsedSec: 0 }
-  }
-}
-
 function stopUploadIssuesTimer() {
   if (uploadIssuesTimerId) {
     clearTimeout(uploadIssuesTimerId)
@@ -3059,12 +3040,6 @@ async function exportFinal(mode) {
     mpsTip('error', 'POI 后端未连接')
     return
   }
-  const status = await refreshGenerateStatus()
-  if (status?.busy) {
-    const elapsed = status.elapsedSec > 0 ? `（已开始 ${status.elapsedSec} 秒）` : ''
-    mpsTip('warning', `用户「${status.holder || '其他用户'}」正在点击生成产销表${elapsed}，请稍后再试`)
-    return
-  }
   const selected = await chooseExportFiles(mode)
   if (!selected?.length) {
     return
@@ -3296,12 +3271,6 @@ async function openRollupDialog(mode = 'formula') {
   }
   if (!collectPeriod.value) {
     mpsTip('warning', '请先选择目标月')
-    return
-  }
-  const status = await refreshGenerateStatus()
-  if (status?.busy) {
-    const elapsed = status.elapsedSec > 0 ? `（已开始 ${status.elapsedSec} 秒）` : ''
-    mpsTip('warning', `用户「${status.holder || '其他用户'}」正在生成产销表${elapsed}，请稍后再试`)
     return
   }
   rollupDialogMode.value = mode === 'data' ? 'data' : 'formula'

@@ -66,7 +66,7 @@
                   <span class="outth-flowmap-idx">1</span>
                   <div>
                     <strong>新增物料</strong>
-                    <em>PMC · 粘贴 / Excel 导入</em>
+                    <em>保存即生成单号 · 状态 = 待办</em>
                   </div>
                 </div>
               </div>
@@ -76,22 +76,12 @@
               </div>
 
               <div class="outth-flowmap-stage">
-                <div class="outth-flowmap-stage-title">二、挂单号</div>
-                <div class="outth-flowmap-parallel">
-                  <div class="outth-flowmap-node outth-flowmap-node--pending">
-                    <span class="outth-flowmap-idx">2</span>
-                    <div>
-                      <strong>从物料建单</strong>
-                      <em>状态 = 待办</em>
-                    </div>
-                  </div>
-                  <span class="outth-flowmap-parallel-mark" aria-hidden="true">∥</span>
-                  <div class="outth-flowmap-node outth-flowmap-node--optional">
-                    <span class="outth-flowmap-idx">可选</span>
-                    <div>
-                      <strong>重点待办</strong>
-                      <em>关注标签，非流程状态</em>
-                    </div>
+                <div class="outth-flowmap-stage-title">二、关注</div>
+                <div class="outth-flowmap-node outth-flowmap-node--optional">
+                  <span class="outth-flowmap-idx">可选</span>
+                  <div>
+                    <strong>重点待办</strong>
+                    <em>关注标签，非流程状态</em>
                   </div>
                 </div>
               </div>
@@ -110,7 +100,7 @@
                     <span class="outth-flowmap-idx">3</span>
                     <div>
                       <strong>扩展录入</strong>
-                      <em>运单号、PO&样品必填</em>
+                      <em>运单号、版本、PO&样品必填</em>
                     </div>
                   </div>
                   <span class="outth-flowmap-parallel-mark" aria-hidden="true">∥</span>
@@ -156,7 +146,7 @@
 
         <section id="g-zones" class="guide-sec">
           <h4>页面区块</h4>
-          <p class="guide-lead">侧栏切换视图；顶栏按「出苏州月份」筛表单/物料相关列表。</p>
+          <p class="guide-lead">侧栏切换视图；顶栏按「出苏州日期」筛表单/物料相关列表。</p>
           <table class="guide-table guide-table--compact">
             <thead>
               <tr>
@@ -182,14 +172,24 @@
                 <td class="col-mw">物料管理员</td>
               </tr>
               <tr>
-                <td class="col-item">报关 / 暂时无法出口 / 仓位</td>
-                <td class="col-logic">维护料号清单与仓位；命中后台账报关=有</td>
-                <td class="col-mw">PMC / 管理员可维护</td>
+                <td class="col-item">报关资料</td>
+                <td class="col-logic">查看料号与品名；PMC 新增为待确认，物料管理员确认后计入台账「有」</td>
+                <td class="col-mw">查看：PMC；新增/确认：见角色表</td>
               </tr>
               <tr>
-                <td class="col-item">文件记录 / 导出</td>
-                <td class="col-logic">上传源文件；按月导出多工作表 xlsx</td>
+                <td class="col-item">暂时无法出口 / 仓位</td>
+                <td class="col-logic">查看或维护料号清单与仓位（查看/编辑分开配）</td>
+                <td class="col-mw">默认 PMC / 管理员均可查看与编辑</td>
+              </tr>
+              <tr>
+                <td class="col-item">文件记录</td>
+                <td class="col-logic">上传源文件</td>
                 <td class="col-mw">物料管理员</td>
+              </tr>
+              <tr>
+                <td class="col-item">导出</td>
+                <td class="col-logic">按月导出多工作表 xlsx（默认 PMC/物料管理员；可在权限管控配置）</td>
+                <td class="col-mw">可配置</td>
               </tr>
             </tbody>
           </table>
@@ -197,7 +197,10 @@
 
         <section id="g-role" class="guide-sec">
           <h4>角色权限</h4>
-          <p class="guide-lead">编辑不限「是否本人创建」。超级管理员在「权限管控」里授权，会出现在角色名单。文件库 bootstrap 账号 admin 默认全有。</p>
+          <p class="guide-lead">
+            下表为<strong>默认</strong>能力对照。实际以超级管理员在「权限管控 → 角色权限」中的配置为准（可勾选调整；超管始终全有）。
+            编辑不限「是否本人创建」。文件库 bootstrap 账号 admin 默认全有。
+          </p>
           <table class="guide-table guide-table--compact guide-role-table">
             <thead>
               <tr>
@@ -205,23 +208,27 @@
                 <th class="col-mw">超级管理员</th>
                 <th class="col-mw">PMC</th>
                 <th class="col-mw">物料管理员</th>
+                <th class="col-mw">查看</th>
               </tr>
             </thead>
             <tbody>
-              <tr><td class="col-item">新增物料</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
-              <tr><td class="col-item">从物料建单</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">编辑表单</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">修改紧急程度</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
-              <tr><td class="col-item">编辑无表单物料</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
-              <tr><td class="col-item">查询表单 / 物料</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">拆单 / 合单</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">删除单据 / 物料</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
-              <tr><td class="col-item">更改状态</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">扩展录入</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">重点待办</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">报关 / 暂时无法出口 / 仓位</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">文件记录 / 导出</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td></tr>
-              <tr><td class="col-item">权限管控</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">新增物料</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">编辑表单 / 明细</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">修改紧急程度</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">删除单据 / 物料</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">更改状态</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">拆单 / 合单</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">扩展录入</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">重点待办</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">暂时无法出口 · 查看</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">暂时无法出口 · 编辑</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">报关资料 · 查看</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">报关资料 · 编辑</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">仓位 · 查看</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">仓位 · 编辑</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">文件记录</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">导出</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-yes">✓</td><td class="is-no">—</td></tr>
+              <tr><td class="col-item">权限管控</td><td class="is-yes">✓</td><td class="is-no">—</td><td class="is-no">—</td><td class="is-no">—</td></tr>
             </tbody>
           </table>
         </section>
@@ -238,11 +245,11 @@
             <tbody>
               <tr>
                 <td class="col-item">物料行</td>
-                <td class="col-logic">新增物料写入「物料列表」；可无单号，或已挂某张表单</td>
+                <td class="col-logic">新增物料写入「物料列表」，保存后必须带单号</td>
               </tr>
               <tr>
                 <td class="col-item">表单 / 单号</td>
-                <td class="col-logic">勾选无表单物料建单生成；格式 <code>YYMMDD</code>+三位；拆单后缀 <code>_1</code>…；状态在表单级</td>
+                <td class="col-logic">新增物料保存时自动生成；格式 <code>YYMMDD</code>+三位；拆单后缀 <code>_1</code>…；状态在表单级</td>
               </tr>
               <tr>
                 <td class="col-item">明细行</td>
@@ -270,12 +277,12 @@
               <tr>
                 <td class="col-item">新增物料</td>
                 <td class="col-logic">出苏州、项目、项目号、PO&样品、料号、版本、描述、数量、PMC、备注等</td>
-                <td class="col-mw">出苏州、项目、项目号、PO&样品、料号</td>
+                <td class="col-mw">出苏州、项目、项目号、PO&样品、料号、版本</td>
               </tr>
               <tr>
                 <td class="col-item">扩展录入</td>
                 <td class="col-logic">运单、产品组、箱数、接收人、外发、类型、季度、OA、结案同步 MC、到厂等</td>
-                <td class="col-mw">单号、料号、运单号、PO&样品</td>
+                <td class="col-mw">单号、料号、版本、运单号、PO&样品</td>
               </tr>
               <tr>
                   <td class="col-item">PO&样品规则</td>
@@ -366,8 +373,8 @@
                 <td class="col-mw"><a href="#" class="guide-jump" @click.prevent="jump('status')">去页面 →</a></td>
               </tr>
               <tr>
-                <td class="col-item">新增 + 建单</td>
-                <td class="col-logic">侧栏新增物料保存 → 勾选无表单 → 确认建单</td>
+                <td class="col-item">新增物料</td>
+                <td class="col-logic">侧栏新增物料保存 → 自动生成单号</td>
                 <td class="col-mw"><a href="#" class="guide-jump" @click.prevent="jump('create')">去页面 →</a></td>
               </tr>
               <tr>

@@ -8,6 +8,7 @@ import com.poi.feishu.FeishuPmcNotifyConfigService.BotSaveRequest;
 import com.poi.feishu.FeishuPmcNotifyConfigService.BotUpsertRequest;
 import com.poi.feishu.FeishuPmcNotifyConfigService.ChatUpsertRequest;
 import com.poi.feishu.FeishuPmcNotifyConfigService.NotifyConfig;
+import com.poi.feishu.FeishuPmcNotifyConfigService.PersonUpsertRequest;
 import com.poi.service.FileVaultAuthService;
 import com.poi.util.ApiMessageUtils;
 import lombok.Data;
@@ -29,7 +30,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 飞书机器人全配置管理（数据库）：机器人 / 推送群 / 模板
+ * 飞书机器人全配置管理（数据库）：机器人 / 推送群 / 推送人 / 模板
  */
 @Slf4j
 @RestController
@@ -159,6 +160,20 @@ public class FeishuPmcNotifyController {
         }
     }
 
+    /** 更新推送人 open_id（写入 file_vault_user.userid） */
+    @PutMapping("/persons/{id}")
+    public Result<Map<String, Object>> updatePerson(@PathVariable("id") Long id,
+                                                    @RequestBody PersonUpsertRequest body,
+                                                    HttpServletRequest request) {
+        try {
+            requireManager(request);
+            configService.updatePersonOpenId(id, body);
+            return Result.success("已保存", configService.buildAdminView());
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "更新推送人失败", log);
+        }
+    }
+
     @PostMapping("/test")
     public Result<?> sendTest(@RequestBody(required = false) TestRequest body, HttpServletRequest request) {
         try {
@@ -173,6 +188,25 @@ public class FeishuPmcNotifyController {
             return Result.success("测试消息已发送到 " + sent + " 个群", Map.of("sent", sent));
         } catch (Exception e) {
             return ApiMessageUtils.failResult(e, "发送测试消息失败", log);
+        }
+    }
+
+    /** 仅测私信：不发群，按 openId / 已勾选推送人发 */
+    @PostMapping("/test-dm")
+    public Result<?> sendDmTest(@RequestBody(required = false) TestRequest body, HttpServletRequest request) {
+        try {
+            requireManager(request);
+            String botKey = body == null ? null : body.getBotKey();
+            if (!StringUtils.hasText(botKey) && body != null && body.getBotId() != null) {
+                botKey = String.valueOf(body.getBotId());
+            }
+            String event = body == null ? null : body.getEventKey();
+            List<String> openIds = body == null ? null : body.getOpenIds();
+            Map<String, Object> result = configService.sendDmTest(botKey, event, openIds);
+            int sent = result.get("sent") instanceof Number ? ((Number) result.get("sent")).intValue() : 0;
+            return Result.success("私信测试已发送到 " + sent + " 人", result);
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "私信测试失败", log);
         }
     }
 
@@ -191,5 +225,7 @@ public class FeishuPmcNotifyController {
         private String botKey;
         private String eventKey;
         private List<String> chatIds;
+        /** 私信测试指定收件人 open_id；为空则用机器人已勾选的艾特人 */
+        private List<String> openIds;
     }
 }

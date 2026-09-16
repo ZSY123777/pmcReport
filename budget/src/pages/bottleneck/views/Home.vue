@@ -61,6 +61,15 @@
             {{ isProcessing && processingMode === 'formula' ? '公式版处理中…' : '集成（公式版）' }}
           </el-button>
           <el-button
+            type="primary"
+            plain
+            size="large"
+            :loading="isProcessing && processingMode === 'formula-unmerge'"
+            :disabled="!selectedFile || isProcessing"
+            @click="handleIntegrate('formula-unmerge')">
+            {{ isProcessing && processingMode === 'formula-unmerge' ? '不合并公式处理中…' : '不合并单元格集成公式' }}
+          </el-button>
+          <el-button
             type="success"
             size="large"
             :loading="isProcessing && processingMode === 'value'"
@@ -174,7 +183,7 @@
           stripe
           empty-text="暂无记录，完成一次集成后将显示在此">
           <el-table-column prop="id" label="ID" width="72" />
-          <el-table-column label="方式" width="88">
+          <el-table-column label="方式" width="110">
             <template #default="{ row }">
               <el-tag
                 size="small"
@@ -209,9 +218,15 @@
       width="900px"
       :close-on-click-modal="false"
       :show-close="true"
+      class="split-month-confirm-dialog"
       @closed="clearSplitMonthDialogState"
     >
-      <div class="split-month-dialog-body">
+      <div
+        class="split-month-dialog-body"
+        @pointerdown="bumpSplitMonthConfirmIdle"
+        @wheel="bumpSplitMonthConfirmIdle"
+        @keydown="bumpSplitMonthConfirmIdle"
+      >
         <div v-if="splitMonthHintLines.length" class="split-month-dialog-hint">
           <div class="split-month-hint-lines">
             <div
@@ -231,7 +246,10 @@
           </div>
 
           <div v-if="splitMonthCandidates.length" class="split-month-dialog-checkbox-list">
-            <el-checkbox-group v-model="splitMonthSelectedOutputSheets">
+            <el-checkbox-group
+              v-model="splitMonthSelectedOutputSheets"
+              @change="bumpSplitMonthConfirmIdle"
+            >
               <el-checkbox
                 v-for="c in splitMonthCandidates"
                 :key="c.name"
@@ -251,14 +269,21 @@
       </div>
 
       <template #footer>
-        <el-button @click="splitMonthDialogVisible = false">取消</el-button>
-        <el-button
-          type="warning"
-          :disabled="splitMonthCandidates.length > 0 && !splitMonthSelectedOutputSheets.length"
-          @click="confirmSplitMonth"
-        >
-          确认拆分
-        </el-button>
+        <div class="split-month-dialog-footer">
+          <span v-if="splitMonthConfirmCountdown > 0" class="split-month-idle-hint">
+            {{ splitMonthConfirmCountdown }}s 无操作将自动确认
+          </span>
+          <div class="split-month-dialog-footer-btns">
+            <el-button @click="cancelSplitMonthDialog">取消</el-button>
+            <el-button
+              type="warning"
+              :disabled="splitMonthCandidates.length > 0 && !splitMonthSelectedOutputSheets.length"
+              @click="confirmSplitMonth"
+            >
+              {{ splitMonthConfirmButtonText }}
+            </el-button>
+          </div>
+        </div>
       </template>
     </el-dialog>
 
@@ -317,11 +342,12 @@
 </template>
 
 <script>
-import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getUsername, peekIsFileVaultAdmin } from '@fileVaultAuth'
 import {
   integrateBottleneckFormula,
+  integrateBottleneckFormulaUnmerge,
   integrateBottleneckValue,
   previewBottleneckModels,
   downloadBottleneckTemplate,
@@ -360,6 +386,7 @@ export default {
     const processingNow = ref(0)
     const processingTimer = ref(null)
     const progressPollTimer = ref(null)
+    const progressJobId = ref('')
     const progressState = ref('idle') // idle | running | success | error
     const progressActive = ref(0)
     const progressStatusText = ref('')
@@ -372,6 +399,55 @@ export default {
     const splitMonthHintText = ref('')
     const splitMonthCandidates = ref([])
     const splitMonthSelectedOutputSheets = ref([])
+    /** 无操作倒计时（秒）；>0 时显示，到 0 自动确认拆分 */
+    const SPLIT_CONFIRM_IDLE_SEC = 20
+    const splitMonthConfirmCountdown = ref(0)
+    let splitMonthConfirmTimer = null
+
+    const splitMonthConfirmButtonText = computed(() => {
+      const n = splitMonthConfirmCountdown.value
+      return n > 0 ? `确认拆分（${n}s）` : '确认拆分'
+    })
+
+    const stopSplitMonthConfirmCountdown = () => {
+      if (splitMonthConfirmTimer != null) {
+        clearInterval(splitMonthConfirmTimer)
+        splitMonthConfirmTimer = null
+      }
+      splitMonthConfirmCountdown.value = 0
+    }
+
+    const startSplitMonthConfirmCountdown = () => {
+      stopSplitMonthConfirmCountdown()
+      splitMonthConfirmCountdown.value = SPLIT_CONFIRM_IDLE_SEC
+      splitMonthConfirmTimer = window.setInterval(() => {
+        if (!splitMonthDialogVisible.value) {
+          stopSplitMonthConfirmCountdown()
+          return
+        }
+        if (splitMonthConfirmCountdown.value <= 1) {
+          stopSplitMonthConfirmCountdown()
+          // 无操作到期：自动确认拆分
+          confirmSplitMonth()
+          return
+        }
+        splitMonthConfirmCountdown.value -= 1
+      }, 1000)
+    }
+
+    /** 页面/弹窗有操作则重新倒数 20s */
+    const bumpSplitMonthConfirmIdle = () => {
+      if (!splitMonthDialogVisible.value) return
+      startSplitMonthConfirmCountdown()
+    }
+
+    watch(splitMonthDialogVisible, (visible) => {
+      if (visible) {
+        startSplitMonthConfirmCountdown()
+      } else {
+        stopSplitMonthConfirmCountdown()
+      }
+    })
 
     // 集成前：选择要生成的机种
     const integrateModelDialogVisible = ref(false)
@@ -600,8 +676,15 @@ export default {
 
     const modeTagType = (category) => {
       if (category === 'bottleneck_integrate_value') return 'success'
+      if (category === 'bottleneck_integrate_formula_unmerge') return 'info'
       if (category === 'split_month_week' || category === 'bottleneck_split_month_week') return 'warning'
       return 'primary'
+    }
+
+    const integrateModeTitle = (mode) => {
+      if (mode === 'value') return '数值版'
+      if (mode === 'formula-unmerge') return '不合并单元格公式版'
+      return '公式版'
     }
 
     const formatFoundMonth = (row, key) => {
@@ -762,8 +845,16 @@ export default {
       if (text) progressStatusText.value = text
     }
 
+    const newProgressJobId = () => {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID()
+      }
+      return `${Date.now()}-${Math.random().toString(16).slice(2)}`
+    }
+
     const applyProgressSnapshot = (data) => {
       if (!data || !isProcessing.value) return
+      if (data.job_id && progressJobId.value && data.job_id !== progressJobId.value) return
       // 忽略空闲快照（避免读到上一轮残留或 reset 间隙的 step_index=0）
       if (!data.running && !data.finished) return
 
@@ -797,7 +888,7 @@ export default {
 
     const pollIntegrateProgress = async () => {
       try {
-        const res = await getBottleneckIntegrateProgress()
+        const res = await getBottleneckIntegrateProgress(progressJobId.value)
         if (res && res.code === 200 && res.data) {
           progressPollFailCount.value = 0
           applyProgressSnapshot(res.data)
@@ -899,7 +990,7 @@ export default {
       if (!historyList.value.length) return
       try {
         await ElMessageBox.confirm(
-          '将删除全部公式版、数值版与拆月成周历史文件（数据库记录），并清空服务端集成诊断日志。此操作不可恢复，是否继续？',
+          '将删除全部公式版、不合并公式、数值版与拆月成周历史文件（数据库记录），并清空服务端集成诊断日志。此操作不可恢复，是否继续？',
           '清空历史',
           { type: 'warning', confirmButtonText: '清空', cancelButtonText: '取消' }
         )
@@ -932,6 +1023,7 @@ export default {
     onBeforeUnmount(() => {
       stopProcessingTimer()
       stopProgressPolling()
+      stopSplitMonthConfirmCountdown()
     })
 
     const downloadResultFile = async (result) => {
@@ -975,8 +1067,11 @@ export default {
       return rows.find((row) => {
         const cat = row.file_category || row.fileCategory || row.category
         const isFormula = cat === 'bottleneck_integrate_formula'
+          || cat === 'bottleneck_integrate_formula_unmerge'
         const isValue = cat === 'bottleneck_integrate_value'
         if (wantFormula ? !isFormula : !isValue) return false
+        if (mode === 'formula-unmerge' && cat !== 'bottleneck_integrate_formula_unmerge') return false
+        if (mode === 'formula' && cat !== 'bottleneck_integrate_formula') return false
         const ts = Date.parse(String(row.integrate_time || formatIntegrateTime(row.upload_time ?? row.uploadTime) || '').replace(' ', 'T'))
         return Number.isFinite(ts) && ts >= startedAt - 8000
       }) || null
@@ -1026,7 +1121,9 @@ export default {
       }
 
       isProcessing.value = true
-      processingMode.value = mode === 'value' ? 'integrate-preview-value' : 'integrate-preview-formula'
+      processingMode.value = mode === 'value'
+        ? 'integrate-preview-value'
+        : (mode === 'formula-unmerge' ? 'integrate-preview-formula-unmerge' : 'integrate-preview-formula')
       let preview = null
       try {
         preview = await previewBottleneckModels(selectedFile.value)
@@ -1054,9 +1151,7 @@ export default {
       }
 
       pendingIntegrateMode.value = mode
-      integrateModelDialogTitle.value = mode === 'value'
-        ? '选择要生成的机种（数值版）'
-        : '选择要生成的机种（公式版）'
+      integrateModelDialogTitle.value = `选择要生成的机种（${integrateModeTitle(mode)}）`
       integrateModelHint.value = preview.data.hint || ''
       integrateModelCandidates.value = candidates
       integrateSelectedModels.value = candidates
@@ -1071,6 +1166,7 @@ export default {
 
     const runIntegrate = async (mode, selectedModels) => {
       resetPageState()
+      progressJobId.value = newProgressJobId()
       isProcessing.value = true
       processingMode.value = mode
       startProcessingTimer()
@@ -1082,8 +1178,10 @@ export default {
       let reqErr = null
       try {
         advanceProgress(0, '文件已提交，等待后端接收…')
-        const integrateFn = mode === 'value' ? integrateBottleneckValue : integrateBottleneckFormula
-        res = await integrateFn(selectedFile.value, selectedModels || [])
+        const integrateFn = mode === 'value'
+          ? integrateBottleneckValue
+          : (mode === 'formula-unmerge' ? integrateBottleneckFormulaUnmerge : integrateBottleneckFormula)
+        res = await integrateFn(selectedFile.value, selectedModels || [], progressJobId.value)
       } catch (e) {
         reqErr = e
       } finally {
@@ -1110,7 +1208,7 @@ export default {
         if (!res) {
           const msg = formatIntegrateError(reqErr)
           markProgressFailedAt(progressActive.value || 1, '执行失败：' + msg)
-          ElMessage.error((mode === 'value' ? '数值版' : '公式版') + '集成失败：' + msg)
+          ElMessage.error(integrateModeTitle(mode) + '集成失败：' + msg)
           return
         }
       }
@@ -1125,7 +1223,7 @@ export default {
           elapsed_ms: res.data.elapsed_ms ?? Math.max(0, Date.now() - startedAt)
         }
         finishProgress(true, '已完成，集成耗时：' + elapsedText)
-        const modeTitle = mode === 'value' ? '数值版' : '公式版'
+        const modeTitle = integrateModeTitle(mode)
         const models = res.data.models_done ?? '—'
         const materials = res.data.materials_integrated ?? '—'
         const fileName = res.data.file_name || '—'
@@ -1223,22 +1321,75 @@ export default {
       }
 
       try {
-        await ElMessageBox.confirm(
-          buildSplitMonthPreviewMessage(preview.data.hint),
-          '核对拆月',
-          {
-            type: 'warning',
-            confirmButtonText: '确认拆分',
-            cancelButtonText: '取消',
-            customClass: 'bottleneck-split-month-preview-msg',
-            distinguishCancelAndClose: true
-          }
-        )
+        await confirmSplitMonthMessageBox(preview.data.hint)
       } catch {
         return
       }
 
       await doSplitMonth([])
+    }
+
+    /** 无候选表时的 MessageBox：20s 无操作自动确认 */
+    const confirmSplitMonthMessageBox = async (hint) => {
+      let remaining = SPLIT_CONFIRM_IDLE_SEC
+      let timer = null
+      const clearTimer = () => {
+        if (timer != null) {
+          clearInterval(timer)
+          timer = null
+        }
+      }
+      const label = () => (remaining > 0 ? `确认拆分（${remaining}s）` : '确认拆分')
+      const setBtnText = (text) => {
+        const btn = document.querySelector(
+          '.bottleneck-split-month-preview-msg .el-message-box__btns .el-button--primary'
+        )
+        if (!btn) return
+        const span = btn.querySelector('span') || btn
+        span.textContent = text
+      }
+
+      const boxPromise = ElMessageBox.confirm(
+        buildSplitMonthPreviewMessage(hint),
+        '核对拆月',
+        {
+          type: 'warning',
+          confirmButtonText: label(),
+          cancelButtonText: '取消',
+          customClass: 'bottleneck-split-month-preview-msg',
+          distinguishCancelAndClose: true,
+          closeOnClickModal: false,
+          beforeClose: (action, instance, done) => {
+            clearTimer()
+            done()
+          }
+        }
+      )
+
+      window.setTimeout(() => {
+        setBtnText(label())
+        timer = window.setInterval(() => {
+          remaining -= 1
+          if (remaining > 0) {
+            setBtnText(label())
+            return
+          }
+          clearTimer()
+          setBtnText('确认拆分')
+          const btn = document.querySelector(
+            '.bottleneck-split-month-preview-msg .el-message-box__btns .el-button--primary'
+          )
+          if (btn) btn.click()
+        }, 1000)
+      }, 0)
+
+      try {
+        await boxPromise
+      } catch (e) {
+        clearTimer()
+        throw e
+      }
+      clearTimer()
     }
 
     const doSplitMonth = async (selectedSheets) => {
@@ -1294,11 +1445,25 @@ export default {
     }
 
     const confirmSplitMonth = async () => {
+      if (!splitMonthDialogVisible.value) return
+      if (splitMonthCandidates.value.length > 0 && !splitMonthSelectedOutputSheets.value.length) {
+        ElMessage.warning('请至少勾选一张瓶颈明细生成表')
+        bumpSplitMonthConfirmIdle()
+        return
+      }
+      stopSplitMonthConfirmCountdown()
+      const selected = [...(splitMonthSelectedOutputSheets.value || [])]
       splitMonthDialogVisible.value = false
-      await doSplitMonth(splitMonthSelectedOutputSheets.value || [])
+      await doSplitMonth(selected)
+    }
+
+    const cancelSplitMonthDialog = () => {
+      stopSplitMonthConfirmCountdown()
+      splitMonthDialogVisible.value = false
     }
 
     const clearSplitMonthDialogState = () => {
+      stopSplitMonthConfirmCountdown()
       splitMonthHintText.value = ''
       splitMonthCandidates.value = []
       splitMonthSelectedOutputSheets.value = []
@@ -1353,6 +1518,10 @@ export default {
       splitMonthHintText,
       splitMonthCandidates,
       splitMonthSelectedOutputSheets,
+      splitMonthConfirmCountdown,
+      splitMonthConfirmButtonText,
+      bumpSplitMonthConfirmIdle,
+      cancelSplitMonthDialog,
       integrateModelDialogVisible,
       integrateModelDialogTitle,
       integrateModelHint,
@@ -1824,6 +1993,27 @@ export default {
 .split-month-dialog-body {
   padding-top: 4px;
   padding-bottom: 12px;
+}
+
+.split-month-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.split-month-dialog-footer-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.split-month-idle-hint {
+  font-size: 13px;
+  color: #b45309;
+  white-space: nowrap;
 }
 
 .split-month-dialog-hint {

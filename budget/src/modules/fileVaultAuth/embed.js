@@ -8,6 +8,9 @@ export const FV_PARENT_AUTH_MSG = 'fv-parent-auth'
 /** 子页 → 父页：请求下发登录态 */
 export const FV_REQUEST_PARENT_AUTH_MSG = 'fv-request-parent-auth'
 
+/** 子页 → 父页：鉴权已失效，父页需同步退出并弹登录 */
+export const FV_CHILD_AUTH_EXPIRED_MSG = 'fv-child-auth-expired'
+
 /** URL 是否带 embed=1（从管理中心 iframe 打开） */
 export function isEmbedRequested() {
   if (typeof window === 'undefined') return false
@@ -57,4 +60,14 @@ export function applyParentAuthPayload(auth) {
     token: token || undefined
   })
   return true
+}
+
+/** 通知管理中心：子页鉴权失效 */
+export function notifyParentAuthExpired() {
+  if (!isEmbedInParentFrame()) return
+  try {
+    window.parent.postMessage({ type: FV_CHILD_AUTH_EXPIRED_MSG }, window.location.origin)
+  } catch {
+    /* ignore */
+  }
 }

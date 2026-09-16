@@ -129,6 +129,12 @@ public class BottleneckIntegrateContext {
     private BottleneckWeekColMap weekColMap;
 
     /**
+     * 单料号块是否合并 I 列（BOM料号）。默认 true；
+     * 「不合并单元格集成公式」模式为 false（仍向下填充料号值，H 列采购仍合并）。
+     */
+    private boolean mergePnColumn = true;
+
+    /**
      * 数值版：源表预读仓库（公式版为 null）。
      * 须在写任何料号块之前 {@link BottleneckSourceDataLoader#loadGlobal} /
      * {@link BottleneckSourceDataLoader#loadForModel} 完成加载。

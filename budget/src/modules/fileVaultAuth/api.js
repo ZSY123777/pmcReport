@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { attachAuthRequest, clearAuth, getUsername, saveAuth } from './session'
+import { attachAuthRequest, clearAuth, getToken, getUsername, saveAuth } from './session'
 import { pickServerMessage } from './apiError'
 
 const authAxios = axios.create()
@@ -122,11 +122,48 @@ export async function changePassword(oldPassword, newPassword) {
   )
 }
 
-export async function fetchPublicUsernames() {
-  return callAuthApi(
-    authAxios.get(`${POI_BASE_URL}/file-vault/auth/usernames`),
-    '加载用户名列表失败'
+/** 个人中心：改姓名 / 改密码（至少一项）。改密码后需重新登录。 */
+export async function changeProfile({ username, oldPassword, newPassword } = {}) {
+  const body = {}
+  if (username != null && String(username).trim()) {
+    body.username = String(username).trim()
+  }
+  if (oldPassword != null && oldPassword !== '') {
+    body.oldPassword = oldPassword
+  }
+  if (newPassword != null && newPassword !== '') {
+    body.newPassword = newPassword
+  }
+  const data = await callAuthApi(
+    authAxios.post(`${POI_BASE_URL}/file-vault/auth/change-profile`, body),
+    '修改资料失败'
   )
+  if (data?.passwordChanged) {
+    clearAuth()
+  } else if (data?.username) {
+    saveAuth({
+      username: data.username,
+      isManager: !!data.isManager,
+      token: getToken() || undefined
+    })
+  }
+  return data
+}
+
+export async function fetchPublicUsernames() {
+  // 公开接口：不走鉴权 axios，无需登录
+  try {
+    const res = await axios.get(`${POI_BASE_URL}/file-vault/auth/usernames`, {
+      withCredentials: true
+    })
+    const raw = unwrap(res.data, '加载用户名列表失败')
+    if (Array.isArray(raw)) return raw
+    if (Array.isArray(raw?.usernames)) return raw.usernames
+    if (Array.isArray(raw?.list)) return raw.list
+    return []
+  } catch (e) {
+    throw normalizeTransportError(e, '加载用户名列表失败')
+  }
 }
 
 export async function fetchAdminUsers() {

@@ -63,10 +63,11 @@ public class FileVaultAuthController {
     }
 
     @GetMapping("/me")
-    public Result<Map<String, Object>> me(HttpServletRequest request) {
+    public Result<Map<String, Object>> me(HttpServletRequest request, HttpServletResponse response) {
         try {
             return Result.success("查询成功", fileVaultAuthService.currentUser(resolveTokenPreferringValid(request)));
         } catch (Exception e) {
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             return Result.error(401, ApiMessageUtils.toUserMessage(e));
         }
     }
@@ -92,6 +93,29 @@ public class FileVaultAuthController {
             return Result.success("密码已修改，请重新登录", null);
         } catch (Exception e) {
             return ApiMessageUtils.failResult(e, "文件库修改密码失败", log);
+        }
+    }
+
+    /** 个人中心：改姓名 / 改密码（至少一项） */
+    @PostMapping("/change-profile")
+    public Result<Map<String, Object>> changeProfile(@RequestBody Map<String, String> body,
+                                                     HttpServletRequest request,
+                                                     HttpServletResponse response) {
+        try {
+            String token = resolveTokenPreferringValid(request);
+            String username = body == null ? null : body.get("username");
+            String oldPassword = body == null ? null : body.get("oldPassword");
+            String newPassword = body == null ? null : body.get("newPassword");
+            Map<String, Object> data = fileVaultAuthService.changeProfile(
+                    token, username, oldPassword, newPassword, request);
+            boolean pwdChanged = data != null && Boolean.TRUE.equals(data.get("passwordChanged"));
+            if (pwdChanged) {
+                FileVaultAuthCookies.clearToken(response, FileVaultAuthCookies.resolveSecure(request));
+                return Result.success("资料已更新，密码已修改请重新登录", data);
+            }
+            return Result.success("资料已更新", data);
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "文件库修改资料失败", log);
         }
     }
 
