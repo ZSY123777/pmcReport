@@ -388,7 +388,7 @@ public class OutThFormOperations {
         }
         if (ok) {
             writeOpLog(id, formNo, "delete", "删除单据，并删除关联物料 " + touched + " 行", actor);
-            notifyDeletedSafe(List.of(formNo), actor);
+            notifyDeletedSafe(List.of(formNo), actor, s(form.getCreatedBy()));
         }
         return ok;
     }
@@ -535,7 +535,7 @@ public class OutThFormOperations {
         outThFormStatusLogMapper.insert(logRow);
         writeOpLog(formId, form.getFormNo(), "status", from + " → " + next, actor);
         clearFormTodoAfterStatusChange(formId, form.getFormNo(), actor);
-        notifyStatusSafe(form.getFormNo(), from, next, why, actor);
+        notifyStatusSafe(form.getFormNo(), from, next, why, actor, s(form.getCreatedBy()));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", logRow.getId());
         out.put("formId", formId);
@@ -654,7 +654,7 @@ public class OutThFormOperations {
                 .map(t -> s(t.getFormNo()))
                 .filter(n -> !n.isEmpty())
                 .collect(Collectors.toList());
-        notifySplitSafe(s(source.getFormNo()), newNos, reason, actor);
+        notifySplitSafe(s(source.getFormNo()), newNos, reason, actor, s(source.getCreatedBy()));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("sourceFormId", remain.isEmpty() ? null : formId);
         out.put("sourceDeleted", remain.isEmpty());
@@ -728,7 +728,7 @@ public class OutThFormOperations {
                         : ("合单：" + mergedFrom + " → " + target.getFormNo() + "（原号作废）"),
                 actor);
         List<String> sourceNos = forms.stream().map(f -> s(f.getFormNo())).filter(n -> !n.isEmpty()).collect(Collectors.toList());
-        notifyMergeSafe(sourceNos, s(target.getFormNo()), reason, actor);
+        notifyMergeSafe(sourceNos, s(target.getFormNo()), reason, actor, s(target.getCreatedBy()));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("sourceFormIds", new ArrayList<>(ids));
         out.put("targetFormId", target.getId());
@@ -1536,10 +1536,11 @@ public class OutThFormOperations {
         }
     }
 
-    private void notifyStatusSafe(String formNo, String from, String to, String reason, String username) {
+    private void notifyStatusSafe(String formNo, String from, String to, String reason,
+                                  String username, String createdBy) {
         if (outThFormChangeNotifyService == null) return;
         try {
-            outThFormChangeNotifyService.notifyStatusChange(formNo, from, to, reason, username);
+            outThFormChangeNotifyService.notifyStatusChange(formNo, from, to, reason, username, createdBy);
         } catch (Exception ignore) {
             /* 飞书失败不阻断 */
         }
@@ -1555,28 +1556,30 @@ public class OutThFormOperations {
         }
     }
 
-    private void notifySplitSafe(String sourceNo, List<String> targetNos, String reason, String username) {
+    private void notifySplitSafe(String sourceNo, List<String> targetNos, String reason,
+                                 String username, String createdBy) {
         if (outThFormChangeNotifyService == null) return;
         try {
-            outThFormChangeNotifyService.notifySplit(sourceNo, targetNos, reason, username);
+            outThFormChangeNotifyService.notifySplit(sourceNo, targetNos, reason, username, createdBy);
         } catch (Exception ignore) {
             /* 飞书失败不阻断 */
         }
     }
 
-    private void notifyMergeSafe(List<String> sourceNos, String targetNo, String reason, String username) {
+    private void notifyMergeSafe(List<String> sourceNos, String targetNo, String reason,
+                                 String username, String createdBy) {
         if (outThFormChangeNotifyService == null) return;
         try {
-            outThFormChangeNotifyService.notifyMerge(sourceNos, targetNo, reason, username);
+            outThFormChangeNotifyService.notifyMerge(sourceNos, targetNo, reason, username, createdBy);
         } catch (Exception ignore) {
             /* 飞书失败不阻断 */
         }
     }
 
-    private void notifyDeletedSafe(List<String> formNos, String username) {
+    private void notifyDeletedSafe(List<String> formNos, String username, String createdBy) {
         if (outThFormChangeNotifyService == null) return;
         try {
-            outThFormChangeNotifyService.notifyDeleted(formNos, username);
+            outThFormChangeNotifyService.notifyDeleted(formNos, username, createdBy);
         } catch (Exception ignore) {
             /* 飞书失败不阻断 */
         }

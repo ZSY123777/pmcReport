@@ -47,7 +47,7 @@ public final class ModelProdSalesBorderSupport {
         return edges;
     }
 
-    /** 四边细黑（固定列 / 桥接 /「项」） */
+    /** 四边细黑（固定列 / 桥接 /「类别」） */
     public static void applyAllBlack(XSSFCellStyle st) {
         applySide(st, BorderStyle.THIN, BLACK, true, true, true, true);
     }

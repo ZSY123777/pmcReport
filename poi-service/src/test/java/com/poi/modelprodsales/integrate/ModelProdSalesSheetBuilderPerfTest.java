@@ -1,5 +1,6 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesConstants;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
@@ -16,7 +17,7 @@ class ModelProdSalesSheetBuilderPerfTest {
         List<Integer> years = Arrays.asList(2026, 2027);
         long start = System.currentTimeMillis();
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
-            wb.createSheet("产销汇总");
+            wb.createSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
             ModelProdSalesSheetBuilder.buildSummarySheet(wb, years, true, true);
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             wb.write(bos);

@@ -9,11 +9,15 @@ import com.poi.entity.FeishuBotChat;
 import com.poi.entity.FeishuBotTemplate;
 import com.poi.entity.FeishuChat;
 import com.poi.entity.FileVaultUser;
+import com.poi.entity.OutThForm;
+import com.poi.entity.OutThPageAdmin;
 import com.poi.mapper.FeishuBotChatMapper;
 import com.poi.mapper.FeishuBotMapper;
 import com.poi.mapper.FeishuBotTemplateMapper;
 import com.poi.mapper.FeishuChatMapper;
 import com.poi.mapper.FileVaultUserMapper;
+import com.poi.mapper.OutThFormMapper;
+import com.poi.mapper.OutThPageAdminMapper;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -81,6 +85,10 @@ public class FeishuPmcNotifyConfigService {
     private FeishuBotTemplateMapper templateMapper;
     @Autowired
     private FileVaultUserMapper fileVaultUserMapper;
+    @Autowired
+    private OutThPageAdminMapper outThPageAdminMapper;
+    @Autowired
+    private OutThFormMapper outThFormMapper;
 
     private final Object lock = new Object();
 
@@ -116,6 +124,9 @@ public class FeishuPmcNotifyConfigService {
         out.put("events", eventMeta());
         out.put("placeholders", placeholderMeta(List.of()));
         out.put("dmSender", dmSenderInfo());
+        out.put("dmRecipientMode", "creator_and_material_admin");
+        out.put("dmRecipientHint", "自动私信：单据创建人 + 全部物料管理员（人员库须有 open_id）");
+        out.put("materialAdmins", listMaterialAdminPersonViews());
 
         // 兼容旧前端：摊开 outth 机器人详情
         FeishuBot pmcBot = findByFeature(FEATURE_OUTTH_FORM);
@@ -512,7 +523,7 @@ public class FeishuPmcNotifyConfigService {
         return outthChannelEnabled(CHANNEL_IMAGE);
     }
 
-    /** 该事项是否私信给勾选的推送人 */
+    /** 该事项是否私信给单据创建人 + 物料管理员 */
     public boolean shouldDmEvent(String eventKey) {
         FeishuBot bot = findByFeature(FEATURE_OUTTH_FORM);
         if (bot == null || !Boolean.TRUE.equals(bot.getEnabled())) return false;
@@ -520,14 +531,29 @@ public class FeishuPmcNotifyConfigService {
         if (!parseDmEvents(bot.getDmEventsJson()).contains(eventKey == null ? "" : eventKey.trim())) {
             return false;
         }
-        if (listDmRecipients(bot).isEmpty()) return false;
         return hasOutthTemplate(eventKey);
     }
 
+    /** 按创建人解析业务私信收件人数（创建人 + 物料管理员，去重且须有 open_id） */
+    public int dmRecipientCount(String creatorUsername) {
+        return resolveBizDmRecipients(creatorUsername).size();
+    }
+
+    /** @deprecated 无创建人时仅统计物料管理员 */
     public int dmRecipientCount() {
-        FeishuBot bot = findByFeature(FEATURE_OUTTH_FORM);
-        if (bot == null) return 0;
-        return listDmRecipients(bot).size();
+        return dmRecipientCount(null);
+    }
+
+    /** 按单号查创建人（重试用；单据已删则返回 null） */
+    public String findFormCreator(String formNo) {
+        if (!StringUtils.hasText(formNo)) return null;
+        try {
+            OutThForm form = outThFormMapper.selectByFormNo(formNo.trim());
+            return form == null ? null : trimToNull(form.getCreatedBy());
+        } catch (Exception e) {
+            log.warn("按单号查创建人失败 formNo={}: {}", formNo, e.getMessage());
+            return null;
+        }
     }
 
     private boolean hasOutthTemplate(String eventKey) {
@@ -590,6 +616,17 @@ public class FeishuPmcNotifyConfigService {
         FeishuBot bot = requireOutthBot();
         String text = render(eventKey, vars);
         if (!StringUtils.hasText(text)) return 0;
+        return sendOutthGroupText(text);
+    }
+
+    /** 向外发单据提醒机器人已勾选群发送已渲染文本（失败重试用） */
+    public int sendOutthGroupText(String text) {
+        if (!StringUtils.hasText(text)) return 0;
+        FeishuBot bot = requireOutthBot();
+        if (!StringUtils.hasText(bot.getAppId()) || !StringUtils.hasText(bot.getAppSecret())) {
+            log.warn("外发单据提醒机器人未配置 App，跳过群文本");
+            return 0;
+        }
         int sent = 0;
         for (String chatId : listSelectedChatIds(bot.getId())) {
             if (feishuOpenApiClient.sendTextToChat(bot.getAppId(), bot.getAppSecret(), chatId, text)) {
@@ -599,8 +636,37 @@ public class FeishuPmcNotifyConfigService {
         return sent;
     }
 
-    /** 按模板把该事项私信给勾选的推送人（open_id）；凭证用 feishu.dm（与人员库同源），不是群机器人 */
+    /** 向勾选私信人发送已渲染文本（失败重试用；自动去掉 at 标签） */
+    public int sendOutthDmText(String text) {
+        return sendOutthDmText(text, null);
+    }
+
+    /** 私信文本给创建人 + 物料管理员 */
+    public int sendOutthDmText(String text, String creatorUsername) {
+        if (!StringUtils.hasText(text)) return 0;
+        FeishuBot bot = requireOutthBot();
+        String body = stripAtTagsForDm(text);
+        if (!StringUtils.hasText(body)) return 0;
+        String[] cred = resolveDmCredentials(bot);
+        if (cred == null) {
+            log.warn("私信凭证未配置（feishu.dm / 外发机器人 App），跳过私信重发");
+            return 0;
+        }
+        int sent = 0;
+        for (AtMention m : resolveBizDmRecipients(creatorUsername)) {
+            if (feishuOpenApiClient.sendTextToOpenId(cred[0], cred[1], m.getOpenId(), body)) {
+                sent++;
+            }
+        }
+        return sent;
+    }
+
+    /** 按模板把该事项私信给创建人 + 物料管理员（凭证用 feishu.dm） */
     public int sendRenderedToPersons(String eventKey, Map<String, String> vars) {
+        return sendRenderedToPersons(eventKey, vars, null);
+    }
+
+    public int sendRenderedToPersons(String eventKey, Map<String, String> vars, String creatorUsername) {
         if (!shouldDmEvent(eventKey)) return 0;
         FeishuBot bot = requireOutthBot();
         String text = stripAtTagsForDm(render(eventKey, vars));
@@ -611,7 +677,7 @@ public class FeishuPmcNotifyConfigService {
             return 0;
         }
         int sent = 0;
-        for (AtMention m : listDmRecipients(bot)) {
+        for (AtMention m : resolveBizDmRecipients(creatorUsername)) {
             if (feishuOpenApiClient.sendTextToOpenId(cred[0], cred[1], m.getOpenId(), text)) {
                 sent++;
             }
@@ -682,6 +748,78 @@ public class FeishuPmcNotifyConfigService {
     }
 
     /**
+     * 业务私信收件人：单据创建人 + 全部物料管理员。
+     * 按 open_id 去重；人员库无 open_id 的跳过并打日志。
+     */
+    public List<AtMention> resolveBizDmRecipients(String creatorUsername) {
+        LinkedHashMap<String, AtMention> byOpenId = new LinkedHashMap<>();
+        addRecipientByUsername(byOpenId, creatorUsername, "创建人");
+        try {
+            List<OutThPageAdmin> admins = outThPageAdminMapper.selectMaterialAdmins();
+            if (admins != null) {
+                for (OutThPageAdmin admin : admins) {
+                    if (admin == null) continue;
+                    addRecipientByUsername(byOpenId, admin.getUsername(), "物料管理员");
+                }
+            }
+        } catch (Exception e) {
+            log.warn("加载物料管理员私信收件人失败: {}", e.getMessage());
+        }
+        return new ArrayList<>(byOpenId.values());
+    }
+
+    private void addRecipientByUsername(Map<String, AtMention> byOpenId, String username, String roleHint) {
+        if (!StringUtils.hasText(username) || byOpenId == null) return;
+        String name = username.trim();
+        try {
+            FileVaultUser user = fileVaultUserMapper.selectByUsernameIgnoreCase(name);
+            if (user == null) {
+                user = fileVaultUserMapper.selectByUsername(name);
+            }
+            if (user == null || !StringUtils.hasText(user.getUserid())) {
+                log.warn("飞书私信跳过{}：人员库无 open_id username={}", roleHint, name);
+                return;
+            }
+            String openId = user.getUserid().trim();
+            if (!openId.startsWith("ou_")) {
+                log.warn("飞书私信跳过{}：open_id 非法 username={} oid={}", roleHint, name, openId);
+                return;
+            }
+            if (byOpenId.containsKey(openId)) return;
+            AtMention m = new AtMention();
+            m.setName(StringUtils.hasText(user.getUsername()) ? user.getUsername().trim() : name);
+            m.setOpenId(openId);
+            byOpenId.put(openId, m);
+        } catch (Exception e) {
+            log.warn("解析私信收件人失败 role={} username={}: {}", roleHint, name, e.getMessage());
+        }
+    }
+
+    private List<Map<String, Object>> listMaterialAdminPersonViews() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        try {
+            List<OutThPageAdmin> admins = outThPageAdminMapper.selectMaterialAdmins();
+            if (admins == null) return out;
+            for (OutThPageAdmin admin : admins) {
+                if (admin == null || !StringUtils.hasText(admin.getUsername())) continue;
+                String name = admin.getUsername().trim();
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("username", name);
+                row.put("roleCode", "material_admin");
+                FileVaultUser user = fileVaultUserMapper.selectByUsernameIgnoreCase(name);
+                String openId = user != null && StringUtils.hasText(user.getUserid())
+                        ? user.getUserid().trim() : "";
+                row.put("openId", openId);
+                row.put("hasOpenId", StringUtils.hasText(openId));
+                out.add(row);
+            }
+        } catch (Exception e) {
+            log.warn("列出物料管理员失败: {}", e.getMessage());
+        }
+        return out;
+    }
+
+    /**
      * 向外发单据提醒机器人已勾选群发送 PNG 图片（先上传拿 image_key）。
      * @return 成功发送的群数；未启用/未配置返回 0
      */
@@ -705,6 +843,39 @@ public class FeishuPmcNotifyConfigService {
         int sent = 0;
         for (String chatId : chats) {
             if (feishuOpenApiClient.sendImageToChat(bot.getAppId(), bot.getAppSecret(), chatId, imageKey)) {
+                sent++;
+            }
+        }
+        return sent;
+    }
+
+    /**
+     * 用私信应用上传并私信 PNG 给创建人 + 物料管理员。
+     * @return 成功私信人数
+     */
+    public int sendPngToOutthDmPersons(byte[] pngBytes, String filename, String creatorUsername) {
+        if (pngBytes == null || pngBytes.length == 0) return 0;
+        FeishuBot bot = requireOutthBot();
+        String[] cred = resolveDmCredentials(bot);
+        if (cred == null) {
+            log.warn("私信凭证未配置，跳过建单图片私信");
+            return 0;
+        }
+        List<AtMention> recipients = resolveBizDmRecipients(creatorUsername);
+        if (recipients.isEmpty()) {
+            log.warn("建单图片私信无收件人（创建人/物料管理员缺 open_id）");
+            return 0;
+        }
+        String imageKey = feishuOpenApiClient.uploadImage(
+                cred[0], cred[1], pngBytes,
+                StringUtils.hasText(filename) ? filename : "out-th-form.png");
+        if (!StringUtils.hasText(imageKey)) {
+            log.warn("建单物料表图片上传失败（私信应用），跳过图片私信");
+            return 0;
+        }
+        int sent = 0;
+        for (AtMention m : recipients) {
+            if (feishuOpenApiClient.sendImageToOpenId(cred[0], cred[1], m.getOpenId(), imageKey)) {
                 sent++;
             }
         }

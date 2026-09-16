@@ -1,5 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesPercentSupport;
 import org.apache.poi.ss.usermodel.Cell;
@@ -21,17 +23,8 @@ public final class ModelProdSalesProjectSummaryNumericCoerce {
             return;
         }
         int headerRow0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
-        int fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length;
-        int bizCol = -1;
-        for (int c = 0; c < fixed; c++) {
-            if ("业务分类".equals(ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS[c])) {
-                bizCol = c;
-                break;
-            }
-        }
-        if (bizCol < 0) {
-            bizCol = fixed - 1;
-        }
+        int fixed = ModelProdSalesHeaderCatalog.fillFixedCount();
+        int bizCol = ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
 
         int lastRow = sheet.getLastRowNum();
         for (int r = headerRow0 + 1; r <= lastRow; r++) {

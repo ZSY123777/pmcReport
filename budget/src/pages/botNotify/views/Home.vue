@@ -304,7 +304,8 @@
                     </div>
                     <div class="bn-help" style="margin-top: 4px">
                       独立于群推送；文案复用外发单据消息模板。
-                      私信发信应用：<b>{{ dmSenderLabel }}</b>（与 PVA 库存私聊 / 人员库 open_id 同源，不是群推送的 PMC）。
+                      业务私信自动发给<strong>创建人 + 物料管理员</strong>（文本与建单图片）。
+                      发信应用：<b>{{ dmSenderLabel }}</b>。
                     </div>
                   </div>
                   <el-button type="primary" :loading="dmSaving" @click="saveDmConfig">保存私信配置</el-button>
@@ -340,45 +341,42 @@
                   <div class="bn-form-row">
                     <div class="bn-form-label">
                       <div class="bn-label">私信收件人</div>
-                      <div class="bn-help">可多选人员库中已填 open_id 的人；每人单独私信一条</div>
+                      <div class="bn-help">固定规则，无需手工勾选</div>
                     </div>
                     <div class="bn-form-control">
-                      <div class="bn-dm-actions" style="margin-top: 0; margin-bottom: 10px">
-                        <el-button size="small" :disabled="!personsWithOpenId.length" @click="dmForm.personIds = personsWithOpenId.map((p) => normalizePersonId(p.id))">
-                          全选
-                        </el-button>
-                        <el-button size="small" :disabled="!dmForm.personIds.length" @click="dmForm.personIds = []">
-                          清空
-                        </el-button>
-                        <span class="bn-help">已选 {{ dmForm.personIds.length }} 人</span>
+                      <div class="bn-dm-auto-box">
+                        <p class="bn-dm-auto-title">自动推送给：</p>
+                        <ul class="bn-dm-auto-list">
+                          <li>单据<strong>创建人</strong>（按单号取 created_by）</li>
+                          <li>全部<strong>物料管理员</strong>（out_th_page_admin.role=material_admin）</li>
+                        </ul>
+                        <p class="bn-help" style="margin-top: 8px">
+                          文本与建单物料表图片都会私信；人员库须填好飞书 open_id。发信应用：
+                          <b>{{ dmSenderLabel }}</b>
+                        </p>
+                        <div v-if="materialAdmins.length" class="bn-dm-admin-list">
+                          <div class="bn-help" style="margin-bottom: 6px">
+                            当前物料管理员（{{ materialAdmins.length }}）
+                          </div>
+                          <el-tag
+                            v-for="a in materialAdmins"
+                            :key="'ma-' + a.username"
+                            size="small"
+                            :type="a.hasOpenId ? 'success' : 'warning'"
+                            effect="plain"
+                            style="margin: 0 6px 6px 0"
+                          >
+                            {{ a.username }}{{ a.hasOpenId ? '' : '（缺 open_id）' }}
+                          </el-tag>
+                        </div>
+                        <p v-else class="bn-empty" style="margin-top: 8px">暂无物料管理员角色账号</p>
                       </div>
-                      <el-select
-                        v-model="dmForm.personIds"
-                        multiple
-                        filterable
-                        collapse-tags
-                        collapse-tags-tooltip
-                        :max-collapse-tags="4"
-                        placeholder="从人员库多选收件人"
-                        style="width: 100%"
-                      >
-                        <el-option
-                          v-for="p in personPool"
-                          :key="'dm-opt-' + p.id"
-                          :label="personOptionLabel(p)"
-                          :value="normalizePersonId(p.id)"
-                          :disabled="!String(p.openId || '').trim()"
-                        />
-                      </el-select>
-                      <p v-if="!personsWithOpenId.length" class="bn-empty" style="margin-top: 8px">
-                        尚无已配置 open_id 的人员，请先到「人员库」填写
-                      </p>
                     </div>
                   </div>
                   <div class="bn-form-row">
                     <div class="bn-form-label">
                       <div class="bn-label">私信测试</div>
-                      <div class="bn-help">不发群；可多选测试收件人，不依赖开关</div>
+                      <div class="bn-help">不发群；可临时指定测试收件人做连通性验证</div>
                     </div>
                     <div class="bn-form-control">
                       <div class="bn-dm-actions" style="margin-top: 0">
@@ -390,8 +388,7 @@
                             :value="ev.key"
                           />
                         </el-select>
-                        <el-button size="small" @click="dmTestPersonIds = [...dmForm.personIds]">同步收件人</el-button>
-                        <el-button size="small" @click="dmTestPersonIds = personsWithOpenId.map((p) => normalizePersonId(p.id))">全选</el-button>
+                        <el-button size="small" @click="dmTestPersonIds = personsWithOpenId.map((p) => normalizePersonId(p.id))">全选有 open_id</el-button>
                         <el-button size="small" @click="dmTestPersonIds = []">清空</el-button>
                         <el-button
                           type="primary"
@@ -577,6 +574,7 @@ const placeholders = ref([])
 const dmTestEvent = ref('created')
 const dmTestPersonIds = ref([])
 const dmSender = ref({ name: '', appId: '', source: '' })
+const materialAdmins = ref([])
 const activeBotId = ref(null)
 const activeEvent = ref('created')
 
@@ -753,8 +751,7 @@ function applyDmFromBot(bot) {
   const channels = Array.isArray(bot.pushChannels) ? bot.pushChannels : []
   dmForm.enabled = channels.includes('dm')
   dmForm.events = Array.isArray(bot.dmEvents) ? [...bot.dmEvents] : []
-  dmForm.personIds = resolveSelectedPersonIds(bot.atMentions)
-  dmTestPersonIds.value = [...dmForm.personIds]
+  dmForm.personIds = []
   if (!dmTestEvent.value && events.value.length) {
     dmTestEvent.value = events.value[0].key
   }
@@ -793,6 +790,7 @@ function applyView(data, preferBotId) {
   dmSender.value = data?.dmSender && typeof data.dmSender === 'object'
     ? { name: data.dmSender.name || '', appId: data.dmSender.appId || '', source: data.dmSender.source || '' }
     : { name: '', appId: '', source: '' }
+  materialAdmins.value = Array.isArray(data?.materialAdmins) ? data.materialAdmins : []
 
   const prefer = preferBotId ?? activeBotId.value ?? data?.createdBotId
   if (prefer && bots.value.some((b) => b.id === prefer)) {
@@ -868,8 +866,7 @@ async function saveDmConfig() {
     if (dmForm.enabled) channels.push('dm')
     applyView(await updateBot(dmForm.botId, {
       pushChannels: channels,
-      dmEvents: [...dmForm.events],
-      atMentions: selectedDmMentions.value
+      dmEvents: [...dmForm.events]
     }), activeBotId.value)
     ElMessage.success('私信配置已保存')
   } catch (e) {
@@ -1255,6 +1252,23 @@ async function onAuthReady() {
   align-items: center;
   margin-top: 12px;
 }
+.bn-dm-auto-box {
+  padding: 12px 14px;
+  border: 1px solid var(--bn-line);
+  background: #fbf7f0;
+  line-height: 1.55;
+}
+.bn-dm-auto-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.bn-dm-auto-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+.bn-dm-admin-list { margin-top: 10px; }
 .bn-empty-id { color: var(--bn-muted); font-style: italic; }
 .bn-table { margin: 12px 16px 16px; width: calc(100% - 32px); }
 .bn-tpl-card { min-height: 420px; }

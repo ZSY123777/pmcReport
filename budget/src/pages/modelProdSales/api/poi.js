@@ -187,6 +187,19 @@ export function getModelProdSalesPublicSheets() {
   return poiRequest.get('/model-prod-sales/public/latest')
 }
 
+/** 六步表头弹窗：列号 / 表头 / 分行|合并 / 隐藏|组合（读库） */
+export function getModelProdSalesHeaderMeta(step, period) {
+  const params = new URLSearchParams()
+  params.set('step', step || '')
+  if (period) params.set('period', period)
+  return poiRequest.get(`/model-prod-sales/header-meta?${params.toString()}`)
+}
+
+/** 保存表头配置编辑：分行|合并、隐藏等 */
+export function saveModelProdSalesHeaderMeta(edits) {
+  return poiRequest.post('/model-prod-sales/header-meta/save', { edits: edits || [] })
+}
+
 export function getModelProdSalesMasterLatest() {
   return poiRequest.get('/model-prod-sales/master/latest')
 }
@@ -323,7 +336,7 @@ export function modelProdSalesModeLabel(category) {
   if (category === MPS_CATEGORY_EDITED) return '手改上传'
   if (category === MPS_CATEGORY_ROLLUP) return '产销汇总'
   if (category === MPS_CATEGORY_PUBLIC) return '公共区'
-  if (category === MPS_CATEGORY_MASTER) return '主数据模板'
+  if (category === MPS_CATEGORY_MASTER) return '项目信息模板'
   if (category === MPS_CATEGORY_PERSONAL) return '个人产销数据'
   if (category === MPS_CATEGORY_PERSONAL_BUNDLE) return '月集成'
   return '—'

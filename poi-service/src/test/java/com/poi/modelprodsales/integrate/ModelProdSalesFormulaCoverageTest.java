@@ -69,14 +69,14 @@ class ModelProdSalesFormulaCoverageTest {
             ModelProdSalesDatasetBuilder.build(wb, years, new ModelProdSalesIntegrateLog());
     ModelProdSalesRecord record = dataset.recordsForPlant("1000").get(0);
 
-    ModelProdSalesSheetBuilder.buildOutputSheet(wb, "产销1000", years, false, true,
+    ModelProdSalesSheetBuilder.buildOutputSheet(wb, "1000", years, false, true,
             Arrays.asList(record),
             dataset.salesForecastLayout(), sfSheet, dataset.getSalesForecastIndex(),
             dataset.getPlantMasterLayout(), plantSheet, dataset.getPlantMasterIndex(),
             dataset.getYieldCycleLayout(), yieldSheet, dataset.getYieldCycleIndex(),
             dataset.getYieldProcessIndex());
 
-    XSSFSheet out = wb.getSheet("产销1000");
+    XSSFSheet out = wb.getSheet("1000");
     ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
     int blockStart = ModelProdSalesLayout.ROW_DATA_START - 1;
 

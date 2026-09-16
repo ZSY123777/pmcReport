@@ -302,7 +302,7 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
         int start = header + 1;
         writeBizBlock(sheet, start, 4, 1);
         for (int i = 0; i < ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length; i++) {
-            sheet.getRow(start + i).getCell(0).setCellValue("5000-TL");
+            sheet.getRow(start + i).getCell(2).setCellValue("5000-TL");
         }
         sheet.getRow(start).createCell(firstDyn + 9).setCellValue(1100);
         for (int w = 0; w < weeks.length; w++) {
@@ -425,7 +425,7 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
         int start = header + 1;
         writeBizBlock(sheet, start, 4, 1);
         for (int i = 0; i < ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length; i++) {
-            sheet.getRow(start + i).getCell(0).setCellValue("5000-TL");
+            sheet.getRow(start + i).getCell(2).setCellValue("5000-TL");
         }
         int cSep8 = -1;
         int cOct22 = -1;
@@ -538,7 +538,7 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
         writeBizBlock(sheet, start, 4, 1);
         // 厂区-DP = 5000
         for (int i = 0; i < ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length; i++) {
-            sheet.getRow(start + i).getCell(0).setCellValue("5000-TL");
+            sheet.getRow(start + i).getCell(2).setCellValue("5000-TL");
         }
         // 销售 26/9/8
         sheet.getRow(start).createCell(firstDyn + 9).setCellValue(1100);
@@ -765,19 +765,17 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
             if (row == null) {
                 row = sheet.createRow(startRow0 + i);
             }
-            row.createCell(0).setCellValue("1000-SZ");
-            row.createCell(1).setCellValue("客户A");
-            row.createCell(2).setCellValue("CN");
-            row.createCell(3).setCellValue("系列A");
-            row.createCell(4).setCellValue("机种A");
-            row.createCell(5).setCellValue("V1");
-            row.createCell(6).setCellValue("大机种A");
-            row.createCell(7).setCellValue("P001");
-            row.createCell(8).setCellValue("SM");
-            row.createCell(9).setCellValue("平台A");
+            // 量产PC / 客户 / 机种-DP/MRP / 项目号 / 配置 / PIC版本 / 业务分类
+            row.createCell(2).setCellValue("1000-SZ");
+            row.createCell(9).setCellValue("客户A");
+            row.createCell(8).setCellValue("机种A");
+            row.createCell(7).setCellValue("机种A");
+            row.createCell(3).setCellValue("P001");
             row.createCell(10).setCellValue("配置A");
-            row.createCell(11).setCellValue("PIC");
+            row.createCell(17).setCellValue("PIC");
             row.createCell(bizCol).setCellValue(cats[i]);
+            // 兼容旧测试直接改第 0 列厂区文本
+            row.createCell(0).setCellValue("1000-SZ");
         }
     }
 }

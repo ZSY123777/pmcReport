@@ -1,5 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -87,11 +89,11 @@ public final class ModelProdSalesBundleAlignedLayout {
 
     public static ModelProdSalesBundleAlignedLayout empty() {
         return new ModelProdSalesBundleAlignedLayout(Collections.<DynCol>emptyList(),
-                ModelProdSalesLayout.FIXED_COL_COUNT);
+                ModelProdSalesHeaderCatalog.plantFixedCount());
     }
 
     /**
-     * 从「产销汇总」表头解析动态列，映射到厂别 Sheet（固定列含「项」，动态起点 +1）。
+     * 从「产销汇总」表头解析动态列，映射到厂别 Sheet（固定列含「类别」，动态起点 +1）。
      */
     public static ModelProdSalesBundleAlignedLayout fromBundle(Sheet bundleSheet) {
         if (bundleSheet == null) {
@@ -103,7 +105,7 @@ public final class ModelProdSalesBundleAlignedLayout {
         if (header == null) {
             return empty();
         }
-        int srcFixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length;
+        int srcFixed = ModelProdSalesHeaderCatalog.fillFixedCount();
         short last = header.getLastCellNum();
         if (last <= srcFixed) {
             return empty();
@@ -116,7 +118,7 @@ public final class ModelProdSalesBundleAlignedLayout {
             }
             String t = label.trim();
             String group = ModelProdSalesCellReader.read(bundleSheet, groupRow0, srcCol);
-            int plantCol = ModelProdSalesLayout.FIXED_COL_COUNT + (srcCol - srcFixed);
+            int plantCol = ModelProdSalesHeaderCatalog.plantFixedCount() + (srcCol - srcFixed);
             int[] weekParts = parseWeekLabel(t);
             if (weekParts != null) {
                 out.add(new DynCol(plantCol, t, group, Kind.WEEK,

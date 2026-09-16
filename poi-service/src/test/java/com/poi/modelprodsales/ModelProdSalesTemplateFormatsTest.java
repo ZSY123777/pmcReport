@@ -28,8 +28,8 @@ class ModelProdSalesTemplateFormatsTest {
         byte[] bytes = ModelProdSalesPersonalDateTemplateSupport.buildEmptyMasterTemplate();
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(bytes))) {
             Sheet sheet = wb.getSheet(ModelProdSalesConstants.SHEET_MASTER_DATA);
-            int projectCol = indexOfHeader(sheet, "项目代码");
-            assertTrue(projectCol >= 0, "须有「项目代码」列");
+            int projectCol = indexOfHeader(sheet, "项目号");
+            assertTrue(projectCol >= 0, "须有「项目号」列");
 
             Cell data = sheet.getRow(1).getCell(projectCol);
             assertEquals("@", data.getCellStyle().getDataFormatString());
@@ -69,15 +69,15 @@ class ModelProdSalesTemplateFormatsTest {
             int projectCol = -1;
             for (int i = 0; i < header.getLastCellNum(); i++) {
                 Cell c = header.getCell(i);
-                if (c != null && "项目代码".equals(c.getStringCellValue())) {
+                if (c != null && "项目号".equals(c.getStringCellValue())) {
                     projectCol = i;
                     break;
                 }
             }
-            assertTrue(projectCol >= 0, "产销数据模板须有「项目代码」列");
+            assertTrue(projectCol >= 0, "产销数据模板须有「项目号」列");
             CellStyle colStyle = sheet.getColumnStyle(projectCol);
             assertTrue(colStyle != null && "@".equals(colStyle.getDataFormatString()),
-                    "项目代码列默认样式应为文本 @");
+                    "项目号列默认样式应为文本 @");
         }
     }
 

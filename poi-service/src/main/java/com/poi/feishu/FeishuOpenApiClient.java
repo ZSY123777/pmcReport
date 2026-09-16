@@ -107,11 +107,21 @@ public class FeishuOpenApiClient {
 
     /** 指定应用凭证向群发图片 */
     public boolean sendImageToChat(String appId, String appSecret, String chatId, String imageKey) {
-        if (!StringUtils.hasText(chatId) || !StringUtils.hasText(imageKey)) {
+        return sendImage(appId, appSecret, chatId, "chat_id", imageKey);
+    }
+
+    /** 指定应用凭证向个人发图片（receive_id_type=open_id；image_key 须同应用上传） */
+    public boolean sendImageToOpenId(String appId, String appSecret, String openId, String imageKey) {
+        return sendImage(appId, appSecret, openId, "open_id", imageKey);
+    }
+
+    private boolean sendImage(String appId, String appSecret, String receiveId,
+                              String receiveIdType, String imageKey) {
+        if (!StringUtils.hasText(receiveId) || !StringUtils.hasText(imageKey)) {
             return false;
         }
         if (!StringUtils.hasText(appId) || !StringUtils.hasText(appSecret)) {
-            log.warn("飞书 app 未配置，无法发群图片");
+            log.warn("飞书 app 未配置，无法发图片 type={}", receiveIdType);
             return false;
         }
         String token = getTenantAccessToken(appId, appSecret);
@@ -121,11 +131,11 @@ public class FeishuOpenApiClient {
         JSONObject content = new JSONObject();
         content.put("image_key", imageKey);
         JSONObject req = new JSONObject();
-        req.put("receive_id", chatId);
+        req.put("receive_id", receiveId);
         req.put("msg_type", "image");
         req.put("content", content.toJSONString());
         try {
-            String body = HttpRequest.post(MESSAGES_URL + "?receive_id_type=chat_id")
+            String body = HttpRequest.post(MESSAGES_URL + "?receive_id_type=" + receiveIdType)
                     .header("Authorization", "Bearer " + token)
                     .body(req.toJSONString())
                     .timeout(30000)
@@ -133,13 +143,13 @@ public class FeishuOpenApiClient {
                     .body();
             JSONObject json = JSONObject.parseObject(body);
             if (json == null || json.getIntValue("code") != 0) {
-                log.error("飞书发送图片失败 chatId={}: {}", chatId, body);
+                log.error("飞书发送图片失败 type={} id={}: {}", receiveIdType, receiveId, body);
                 return false;
             }
-            log.info("飞书图片已发送 chatId={}", chatId);
+            log.info("飞书图片已发送 type={} id={}", receiveIdType, receiveId);
             return true;
         } catch (Exception e) {
-            log.error("飞书发送图片异常 chatId={}", chatId, e);
+            log.error("飞书发送图片异常 type={} id={}", receiveIdType, receiveId, e);
             return false;
         }
     }

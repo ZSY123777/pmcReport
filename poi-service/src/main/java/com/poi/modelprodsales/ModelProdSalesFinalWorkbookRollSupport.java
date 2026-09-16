@@ -189,7 +189,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
         }
         String t = name.trim();
         return ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(t)
-                || ModelProdSalesConstants.SUMMARY_SHEET_NAME.equals(t)
+                || ModelProdSalesConstants.isSummarySheetName(t)
                 || ModelProdSalesConstants.isPlantOutputSheetName(t);
     }
 
@@ -242,8 +242,8 @@ final class ModelProdSalesFinalWorkbookRollSupport {
             Integer c = srcLabelToCol.get("业务分类");
             bizOrItem = c == null ? indexOf(srcHeaders, "业务分类") : c;
         } else {
-            Integer c = srcLabelToCol.get("项");
-            bizOrItem = c == null ? indexOf(srcHeaders, "项") : c;
+            Integer c = srcLabelToCol.get(ModelProdSalesLayout.HEADER_CATEGORY);
+            bizOrItem = c == null ? indexOf(srcHeaders, ModelProdSalesLayout.HEADER_CATEGORY) : c;
         }
         return new SheetPlan(kind, hr, srcHeaders, srcLabelToCol, dstHeaders, dstLabelToCol,
                 oldToNew, projectCols, bizOrItem);
@@ -273,7 +273,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
         }
 
         CellStyle headerStyle = styleFrom(srcHeader, 0, destWb, styleMap);
-        String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
+        String[] fixed = ModelProdSalesHeaderCatalog.fillFixedHeaders();
         for (int c = 0; c < cols.fixedCount; c++) {
             Cell hc = destHeader.createCell(c);
             hc.setCellValue(c < fixed.length ? fixed[c] : "");
@@ -432,9 +432,10 @@ final class ModelProdSalesFinalWorkbookRollSupport {
         }
         CellStyle headerStyle = styleFrom(srcHeader, 0, destWb, styleMap);
 
-        for (int c = 0; c < ModelProdSalesLayout.FIXED_HEADERS.length; c++) {
+        String[] plantHeaders = ModelProdSalesHeaderCatalog.plantFixedHeaders();
+        for (int c = 0; c < plantHeaders.length; c++) {
             Cell cell = destHeader.createCell(c);
-            cell.setCellValue(ModelProdSalesLayout.FIXED_HEADERS[c]);
+            cell.setCellValue(plantHeaders[c]);
             if (headerStyle != null) {
                 cell.setCellStyle(headerStyle);
             }
@@ -449,15 +450,19 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                 }
             }
         }
-        destHeader.createCell(cols.spacerLeft());
-        for (int b = 0; b < ModelProdSalesLayout.BRIDGE_HEADERS.length; b++) {
+        if (cols.spacerLeft() >= 0) {
+            destHeader.createCell(cols.spacerLeft());
+        }
+        for (int b = 0; b < ModelProdSalesHeaderCatalog.plantBridgeHeaders().length; b++) {
             Cell bridge = destHeader.createCell(cols.bridgeStart() + b);
-            bridge.setCellValue(ModelProdSalesLayout.BRIDGE_HEADERS[b]);
+            bridge.setCellValue(ModelProdSalesHeaderCatalog.plantBridgeHeaders()[b]);
             if (headerStyle != null) {
                 bridge.setCellStyle(headerStyle);
             }
         }
-        destHeader.createCell(cols.spacerRight());
+        if (cols.spacerRight() >= 0) {
+            destHeader.createCell(cols.spacerRight());
+        }
         for (int year : dstYears) {
             for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
                 int yearIdx = ModelProdSalesLayout.yearIndex(dstYears, year);

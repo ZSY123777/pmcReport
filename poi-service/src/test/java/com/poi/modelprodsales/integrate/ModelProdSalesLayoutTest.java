@@ -12,13 +12,14 @@ class ModelProdSalesLayoutTest {
     @Test
     void totalColCount_twoYears() {
         List<Integer> years = Arrays.asList(2026, 2027);
-        assertEquals(14 + 24 + 6 + 96, ModelProdSalesLayout.totalColCount(years));
+        // 固定19 + 月24 + Total/备注2 + 周96
+        assertEquals(19 + 24 + 2 + 96, ModelProdSalesLayout.totalColCount(years));
     }
 
     @Test
-    void monthHeaderText_janFormat() {
-        assertEquals("Jan-26", ModelProdSalesLayout.monthHeaderText(2026, 1));
-        assertEquals("Dec-27", ModelProdSalesLayout.monthHeaderText(2027, 12));
+    void monthHeaderText_yyyyMmFormat() {
+        assertEquals("2026-01", ModelProdSalesLayout.monthHeaderText(2026, 1));
+        assertEquals("2027-12", ModelProdSalesLayout.monthHeaderText(2027, 12));
     }
 
     @Test
@@ -31,21 +32,33 @@ class ModelProdSalesLayoutTest {
     void columnMap_sections() {
         List<Integer> years = Arrays.asList(2026, 2027);
         ModelProdSalesColumnMap map = ModelProdSalesLayout.columnMap(years);
-        assertEquals(14, map.monthStart());
-        assertEquals(37, map.monthEnd());
-        assertEquals(38, map.spacerLeft());
-        assertEquals(39, map.bridgeStart());
-        assertEquals(42, map.bridgeEnd());
-        assertEquals(43, map.spacerRight());
-        assertEquals(44, map.weekStart());
-        assertEquals(139, map.weekEnd());
-        assertEquals(140, map.totalCols());
+        assertEquals(19, map.monthStart());
+        assertEquals(42, map.monthEnd());
+        assertEquals(-1, map.spacerLeft());
+        assertEquals(43, map.bridgeStart());
+        assertEquals(44, map.bridgeEnd());
+        assertEquals(-1, map.spacerRight());
+        assertEquals(45, map.weekStart());
+        assertEquals(140, map.weekEnd());
+        assertEquals(141, map.totalCols());
     }
 
     @Test
-    void weekColAfterBridgeSpacers() {
+    void weekColAfterBridge() {
         List<Integer> years = Arrays.asList(2026);
         ModelProdSalesColumnMap map = ModelProdSalesLayout.columnMap(years);
-        assertEquals(map.weekCol(0, 1, 0), map.spacerRight() + 1);
+        assertEquals(map.weekCol(0, 1, 0), map.bridgeEnd() + 1);
+    }
+
+    @Test
+    void categoryAtColumnS() {
+        assertEquals(18, ModelProdSalesLayout.COL_ITEM);
+        assertEquals("类别", ModelProdSalesLayout.FIXED_HEADERS[18]);
+        assertEquals("部门", ModelProdSalesLayout.FIXED_HEADERS[0]);
+        assertEquals("PIC版本", ModelProdSalesLayout.FIXED_HEADERS[17]);
+        assertEquals("SM/MM", ModelProdSalesLayout.FIXED_HEADERS[5]);
+        assertEquals("平台", ModelProdSalesLayout.FIXED_HEADERS[6]);
+        assertEquals("大机种", ModelProdSalesLayout.FIXED_HEADERS[7]);
+        assertEquals("机种-DP/MRP", ModelProdSalesLayout.FIXED_HEADERS[8]);
     }
 }

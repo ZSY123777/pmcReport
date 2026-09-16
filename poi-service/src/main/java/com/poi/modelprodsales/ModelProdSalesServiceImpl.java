@@ -31,6 +31,27 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
     @Autowired
     private ModelProdSalesIntegrateEngine integrateEngine;
 
+    @Autowired
+    private ModelProdSalesHeaderMetaSupport headerMetaSupport;
+
+    @Override
+    public Map<String, Object> headerMeta(String stepKey, String period) {
+        java.time.YearMonth ym = null;
+        if (StringUtils.hasText(period)) {
+            try {
+                ym = java.time.YearMonth.parse(period.trim());
+            } catch (Exception e) {
+                throw new IllegalArgumentException("月版本须为 yyyy-MM：" + period);
+            }
+        }
+        return headerMetaSupport.buildStepMeta(stepKey, ym);
+    }
+
+    @Override
+    public Map<String, Object> saveHeaderColEdits(List<Map<String, Object>> edits) {
+        return headerMetaSupport.saveColEdits(edits);
+    }
+
     @Override
     public Map<String, Object> integrateFormulaAndSave(MultipartFile file, String years) throws Exception {
         return integrateAndSave(file, true, years, false);
@@ -736,7 +757,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
 
     private static String[] headersForPublicSlot(String slot) {
         if (ModelProdSalesConstants.SHEET_PCS_DP_DETAIL.equalsIgnoreCase(slot)) {
-            return ModelProdSalesConstants.PCS_DP_DETAIL_HEADERS;
+            return ModelProdSalesHeaderCatalog.publicPcsHeaders();
         }
         return null;
     }

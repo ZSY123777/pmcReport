@@ -402,7 +402,7 @@ public class ModelProdSalesIntegrateEngine {
             outputSheets.clear();
             for (String name : finalSheets) {
                 if (ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name)
-                        || ModelProdSalesConstants.SUMMARY_SHEET_NAME.equals(name)
+                        || ModelProdSalesConstants.isSummarySheetName(name)
                         || ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                     outputSheets.add(name);
                 }

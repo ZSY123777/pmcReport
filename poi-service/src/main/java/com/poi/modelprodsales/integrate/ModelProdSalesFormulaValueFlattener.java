@@ -51,8 +51,8 @@ public final class ModelProdSalesFormulaValueFlattener {
         }
         if (log != null) {
             log.stat("data_mode_flattened_total", total);
-            if (wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME) != null) {
-                log.info("数据版「产销汇总」保留 SUM(产销xxxx) 公式（不固化）");
+            if (ModelProdSalesConstants.findSummarySheet(wb) != null) {
+                log.info("数据版「汇总」保留 SUM(厂别表) 公式（不固化）");
             }
         }
         return total;
@@ -74,7 +74,7 @@ public final class ModelProdSalesFormulaValueFlattener {
                 ordered.add(sheet);
             }
         }
-        Sheet summary = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
+        Sheet summary = ModelProdSalesConstants.findSummarySheet(wb);
         if (summary != null) {
             ordered.add(summary);
         }
@@ -124,7 +124,7 @@ public final class ModelProdSalesFormulaValueFlattener {
             return 0;
         }
         // 数据版产销汇总须保留 SUM(厂别)，禁止误固化
-        if (ModelProdSalesConstants.SUMMARY_SHEET_NAME.equals(sheetName)) {
+        if (ModelProdSalesConstants.isSummarySheetName(sheetName)) {
             if (log != null) {
                 log.info("跳过固化「" + sheetName + "」（保留 SUM 产销xxxx）");
             }

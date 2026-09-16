@@ -1,5 +1,6 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesConstants;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -11,7 +12,9 @@ class ModelProdSalesItemCommentSupportTest {
 
     @Test
     void plantSheetKind_routesSummaryAndPlant() {
+        assertEquals(Boolean.FALSE, ModelProdSalesItemCommentSupport.plantSheetKind(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
         assertEquals(Boolean.FALSE, ModelProdSalesItemCommentSupport.plantSheetKind("产销汇总"));
+        assertEquals(Boolean.TRUE, ModelProdSalesItemCommentSupport.plantSheetKind("1000"));
         assertEquals(Boolean.TRUE, ModelProdSalesItemCommentSupport.plantSheetKind("产销1000"));
         assertNull(ModelProdSalesItemCommentSupport.plantSheetKind("项目汇总"));
         assertNull(ModelProdSalesItemCommentSupport.plantSheetKind("产销数据"));

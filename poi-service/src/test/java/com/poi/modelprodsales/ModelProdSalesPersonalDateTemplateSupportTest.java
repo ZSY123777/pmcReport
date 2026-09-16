@@ -104,13 +104,13 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
             // 大纲重建后列宽仍须保留（机种列约 40 字符，不能回退默认 8）
             int modelCol = -1;
             for (int i = 0; i < ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length; i++) {
-                if ("机种".equals(ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS[i])) {
+                if ("机种-DP/MRP".equals(ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS[i])) {
                     modelCol = i;
                     break;
                 }
             }
             assertTrue(modelCol >= 0);
-            assertEquals(40 * 256, sheet.getColumnWidth(modelCol), "机种列宽应在大纲折叠后仍生效");
+            assertEquals(40 * 256, sheet.getColumnWidth(modelCol), "机种-DP/MRP 列宽应在大纲折叠后仍生效");
             assertEquals(18f, header.getHeightInPoints(), 0.1f);
 
             YearMonth firstWeekMonth = expect.weekOnly.get(0);
@@ -148,7 +148,7 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
     void pickSheetNameForSlot_containsMatch() {
         assertEquals("PCS_DP_DETAIL",
                 ModelProdSalesConstants.pickSheetNameForSlot(
-                        List.of("其它", "PCS_DP_DETAIL", "产销1000"), "PCS_DP_DETAIL"));
+                        List.of("其它", "PCS_DP_DETAIL", "1000"), "PCS_DP_DETAIL"));
         assertEquals("项目_PCS_DP_DETAIL_v2",
                 ModelProdSalesConstants.pickSheetNameForSlot(
                         List.of("封面", "项目_PCS_DP_DETAIL_v2"), "PCS_DP_DETAIL"));
@@ -163,15 +163,14 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
                 h.createCell(i).setCellValue(cols[i]);
             }
             Row r = sheet.createRow(1);
-            r.createCell(0).setCellValue("1000");
-            r.createCell(1).setCellValue("客户A");
-            r.createCell(2).setCellValue("CN");
-            r.createCell(3).setCellValue("系列");
-            r.createCell(4).setCellValue("机种X");
-            r.createCell(5).setCellValue("V1");
-            r.createCell(6).setCellValue(projectCode);
-            r.createCell(7).setCellValue("CFG");
-            r.createCell(8).setCellValue("PIC");
+            // 部门,速率,量产PC,项目号,RD/智禾 PC,机种-DP/MRP,客户,配置,...
+            r.createCell(2).setCellValue("1000");
+            r.createCell(3).setCellValue(projectCode);
+            r.createCell(7).setCellValue("机种X");
+            r.createCell(8).setCellValue("机种X");
+            r.createCell(9).setCellValue("客户A");
+            r.createCell(10).setCellValue("CFG");
+            r.createCell(17).setCellValue("PIC");
             wb.write(bos);
             return bos.toByteArray();
         }

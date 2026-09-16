@@ -49,13 +49,32 @@ class ModelProdSalesColumnGroupingTest {
                 assertFalse(sheet.isColumnHidden(c), "固定列应可见: " + c);
             }
             // 最终表不冻结前置列（见 SheetBuilder.applyColumnWidths）
-            assertHeader(sheet, ModelProdSalesLayout.COL_PLANT_DP, "厂区-DP");
+            assertHeader(sheet, ModelProdSalesLayout.COL_MASS_PC, "量产PC");
             assertHeader(sheet, ModelProdSalesLayout.COL_CUSTOMER, "客户");
-            assertHeader(sheet, ModelProdSalesLayout.COL_MAJOR_MODEL, "大机种");
-            assertHeader(sheet, ModelProdSalesLayout.COL_PIC_CATEGORY, "PIC分类");
-            assertHeader(sheet, ModelProdSalesLayout.COL_ITEM, "项");
-            assertHeader(sheet, cols.monthStart(), "Jan-26");
+            assertHeader(sheet, ModelProdSalesLayout.COL_MODEL, "机种-DP/MRP");
+            assertHeader(sheet, ModelProdSalesLayout.COL_PIC_VERSION, "PIC版本");
+            assertHeader(sheet, ModelProdSalesLayout.COL_ITEM, ModelProdSalesLayout.HEADER_CATEGORY);
+            assertHeader(sheet, cols.monthStart(), "2026-01");
             assertEquals(ModelProdSalesLayout.FIXED_COL_COUNT, ModelProdSalesLayout.COL_ITEM + 1);
+        }
+    }
+
+    @Test
+    void defaultView_hidesBlankRows1to9() throws Exception {
+        try (XSSFWorkbook wb = buildTemplate()) {
+            XSSFSheet sheet = sheet(wb);
+            int lastBlank0 = ModelProdSalesLayout.ROW_WEEK_GROUP - 2;
+            for (int r = 0; r <= lastBlank0; r++) {
+                org.apache.poi.ss.usermodel.Row row = sheet.getRow(r);
+                assertNotNull(row, "第 " + (r + 1) + " 行应存在以便分组");
+                assertTrue(row.getZeroHeight(), "第 " + (r + 1) + " 行应隐藏");
+            }
+            org.apache.poi.ss.usermodel.Row weekGroup = sheet.getRow(ModelProdSalesLayout.ROW_WEEK_GROUP - 1);
+            org.apache.poi.ss.usermodel.Row header = sheet.getRow(ModelProdSalesLayout.ROW_HEADER - 1);
+            assertNotNull(weekGroup);
+            assertNotNull(header);
+            assertFalse(weekGroup.getZeroHeight(), "第 10 行分组标签应可见");
+            assertFalse(header.getZeroHeight(), "表头行应可见");
         }
     }
 
@@ -126,7 +145,7 @@ class ModelProdSalesColumnGroupingTest {
 
             assertWeekColsAllVisible(sheet, cols);
 
-            assertHeader(sheet, cols.monthStart(), "Jan-26");
+            assertHeader(sheet, cols.monthStart(), "2026-01");
 
             assertHeader(sheet, cols.weekStart(), "26/1/1");
 
@@ -147,8 +166,8 @@ class ModelProdSalesColumnGroupingTest {
             assertMonthBridgeVisible(sheet, cols);
             assertMonthColsAllVisible(sheet, cols);
             assertWeekColsAllHidden(sheet, cols);
-            assertHeader(sheet, cols.monthStart(), "Jan-26");
-            assertHeader(sheet, cols.monthEnd(), "Dec-26");
+            assertHeader(sheet, cols.monthStart(), "2026-01");
+            assertHeader(sheet, cols.monthEnd(), "2026-12");
         }
     }
 
@@ -222,7 +241,9 @@ class ModelProdSalesColumnGroupingTest {
 
         assertFalse(cols.isWeekCol(cols.monthStart()));
 
-        assertTrue(cols.isBridgeOrSpacerCol(cols.spacerLeft()));
+        assertTrue(cols.isBridgeOrSpacerCol(cols.bridgeStart()));
+        assertTrue(cols.isBridgeOrSpacerCol(cols.bridgeEnd()));
+        assertEquals(-1, cols.spacerLeft());
 
     }
 
@@ -394,16 +415,16 @@ class ModelProdSalesColumnGroupingTest {
 
 
     private static void assertExtendedHidden(XSSFSheet sheet) {
-        // 新表头固定区全部可见；「项」紧跟 PIC分类，无业务分类列
+        // 新表头固定区全部可见；「类别」在 S 列，无业务分类列
         for (int c = 0; c <= ModelProdSalesLayout.COL_ITEM; c++) {
             assertFalse(sheet.isColumnHidden(c), "固定列应可见: " + c);
         }
 
-        assertEquals("项", sheet.getRow(ModelProdSalesLayout.ROW_HEADER - 1)
+        assertEquals(ModelProdSalesLayout.HEADER_CATEGORY, sheet.getRow(ModelProdSalesLayout.ROW_HEADER - 1)
                 .getCell(ModelProdSalesLayout.COL_ITEM).getStringCellValue());
 
-        assertEquals("PIC分类", sheet.getRow(ModelProdSalesLayout.ROW_HEADER - 1)
-                .getCell(ModelProdSalesLayout.COL_PIC_CATEGORY).getStringCellValue());
+        assertEquals("PIC版本", sheet.getRow(ModelProdSalesLayout.ROW_HEADER - 1)
+                .getCell(ModelProdSalesLayout.COL_PIC_VERSION).getStringCellValue());
     }
 
 
@@ -416,7 +437,8 @@ class ModelProdSalesColumnGroupingTest {
 
     private static void assertMonthBridgeVisible(XSSFSheet sheet, ModelProdSalesColumnMap cols) {
         for (int c = cols.monthBridgeBlockStart(); c <= cols.monthBridgeBlockEnd(); c++) {
-            if (c == cols.spacerLeft() || c == cols.spacerRight()) {
+            if ((cols.spacerLeft() >= 0 && c == cols.spacerLeft())
+                    || (cols.spacerRight() >= 0 && c == cols.spacerRight())) {
                 continue;
             }
             assertFalse(sheet.isColumnHidden(c), "月+桥接应可见: " + c);

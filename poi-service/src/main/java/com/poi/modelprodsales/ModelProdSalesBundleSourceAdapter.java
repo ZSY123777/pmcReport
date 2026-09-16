@@ -469,14 +469,14 @@ public final class ModelProdSalesBundleSourceAdapter {
         if (header == null) {
             throw new IllegalArgumentException("表头不对：产销数据里找不到表头，请用该月模板核对后再试");
         }
-        int majorCol = indexOf(header, "大机种");
-        int modelCol = indexOf(header, "机种");
+        int modelCol = indexOf(header, "机种-DP/MRP");
+        int majorCol = modelCol;
         int customerCol = indexOf(header, "客户");
         int configCol = indexOf(header, "配置");
         int bizCol = indexOf(header, "业务分类");
-        if (majorCol < 0 || modelCol < 0 || customerCol < 0 || configCol < 0 || bizCol < 0) {
+        if (modelCol < 0 || customerCol < 0 || configCol < 0 || bizCol < 0) {
             throw new IllegalArgumentException(
-                    "表头不对：产销数据缺少「大机种 / 机种 / 客户 / 配置 / 业务分类」等必要列");
+                    "表头不对：产销数据缺少「机种-DP/MRP / 客户 / 配置 / 业务分类」等必要列");
         }
         Map<String, Integer> colByLabel = new LinkedHashMap<>();
         short last = header.getLastCellNum();
@@ -514,7 +514,7 @@ public final class ModelProdSalesBundleSourceAdapter {
         ParsedSource parsed = new ParsedSource();
         parsed.sheet = sheet;
         parsed.colByLabel = colByLabel;
-        parsed.fixedColCount = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length;
+        parsed.fixedColCount = ModelProdSalesHeaderCatalog.fillFixedCount();
         parsed.sets = sets;
         return parsed;
     }

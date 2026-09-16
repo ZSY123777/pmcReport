@@ -96,6 +96,12 @@ md:
     # 是否自动创建目录
     auto-create-dir: true
 
+# 飞书：外发泰国「打开单据」必须用生产前端地址（勿用 localhost）
+feishu:
+  notify:
+    outth-form:
+      form-link-base: ${OUTTH_FORM_LINK_BASE:http://10.162.122.141/outTH/}
+
 # 日志配置（生产环境使用info级别；瓶颈过程明细不打控制台）
 logging:
   level:

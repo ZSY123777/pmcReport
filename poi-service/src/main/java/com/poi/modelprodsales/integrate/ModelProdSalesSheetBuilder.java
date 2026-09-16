@@ -1,6 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.Row;
@@ -261,9 +262,10 @@ public final class ModelProdSalesSheetBuilder {
         }
         headerRow.setHeightInPoints(28f);
 
-        for (int c = 0; c < ModelProdSalesLayout.FIXED_HEADERS.length; c++) {
+        String[] fixedHeaders = ModelProdSalesHeaderCatalog.plantFixedHeaders();
+        for (int c = 0; c < fixedHeaders.length; c++) {
             Cell cell = getOrCreateCell(headerRow, c);
-            cell.setCellValue(ModelProdSalesLayout.FIXED_HEADERS[c]);
+            cell.setCellValue(fixedHeaders[c]);
             cell.setCellStyle(styles.fixedHeader());
             getOrCreateCell(groupRow, c).setCellStyle(styles.fixedHeader());
         }
@@ -346,13 +348,15 @@ public final class ModelProdSalesSheetBuilder {
     }
 
     private static void applyAlignedColumnWidths(Sheet sheet, ModelProdSalesBundleAlignedLayout aligned) {
-        String[] fixed = ModelProdSalesLayout.FIXED_HEADERS;
-        for (int c = 0; c < ModelProdSalesLayout.FIXED_COL_COUNT; c++) {
+        String[] fixed = ModelProdSalesHeaderCatalog.plantFixedHeaders();
+        for (int c = 0; c < fixed.length; c++) {
             String h = c < fixed.length ? fixed[c] : "";
             int chars = 14;
-            if ("机种".equals(h) || "大机种".equals(h) || "项目代码".equals(h)) {
+            if ("机种-DP/MRP".equals(h) || "项目号".equals(h)
+                    || "WIP(换算成模块产出)".equals(h)) {
                 chars = 28;
-            } else if ("系列".equals(h) || "配置".equals(h) || "项".equals(h)) {
+            } else if ("配置".equals(h) || "上月未开工单".equals(h)
+                    || ModelProdSalesLayout.isCategoryHeader(h)) {
                 chars = 16;
             }
             sheet.setColumnWidth(c, chars * 256);
@@ -464,7 +468,7 @@ public final class ModelProdSalesSheetBuilder {
             int blockEnd = blockStart + ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
             ModelProdSalesRecord record = (records != null && block < records.size())
                     ? records.get(block) : null;
-            mergeBlockFixedColumns(sheet, blockStart, blockEnd, styles, 0, ModelProdSalesLayout.COL_ITEM - 1);
+            mergeBlockFixedColumnsByConfig(sheet, blockStart, blockEnd, styles);
             fillRecordKeys(sheet, blockStart, record);
             for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
                 int r = blockStart + i;
@@ -474,7 +478,7 @@ public final class ModelProdSalesSheetBuilder {
                     row = sheet.createRow(r);
                 }
                 row.setHeightInPoints(18f);
-                Cell itemCell = getOrCreateCell(row, ModelProdSalesLayout.COL_ITEM);
+                Cell itemCell = getOrCreateCell(row, ModelProdSalesHeaderCatalog.plantCategoryColIndex());
                 itemCell.setCellValue(ModelProdSalesLayout.ITEM_LABELS[i]);
                 itemCell.setCellStyle(styles.itemLabel(accent));
                 ModelProdSalesItemCommentSupport.applyIfApplicable(sheet, itemCell, i);
@@ -482,9 +486,9 @@ public final class ModelProdSalesSheetBuilder {
             ModelProdSalesBlockFormulaWriter.writeBlockAligned(sheet, aligned, blockStart, styles,
                     formulaMode, record, bundleIndex, bundleSheet);
             // 月/周动态列：套缘外黑、内灰（按格位置，不用 RegionUtil）
-            if (lastCol >= ModelProdSalesLayout.FIXED_COL_COUNT) {
+            if (lastCol >= ModelProdSalesHeaderCatalog.plantFixedCount()) {
                 ModelProdSalesPeriodBorderPainter.paint(sheet, styles, blockStart, blockEnd,
-                        ModelProdSalesLayout.FIXED_COL_COUNT, lastCol);
+                        ModelProdSalesHeaderCatalog.plantFixedCount(), lastCol);
             }
             lastRow = blockEnd;
         }
@@ -508,9 +512,10 @@ public final class ModelProdSalesSheetBuilder {
         }
         headerRow.setHeightInPoints(28f);
 
-        for (int c = 0; c < ModelProdSalesLayout.FIXED_HEADERS.length; c++) {
+        String[] fixedHeaders = ModelProdSalesHeaderCatalog.plantFixedHeaders();
+        for (int c = 0; c < fixedHeaders.length; c++) {
             Cell cell = getOrCreateCell(headerRow, c);
-            cell.setCellValue(ModelProdSalesLayout.FIXED_HEADERS[c]);
+            cell.setCellValue(fixedHeaders[c]);
             cell.setCellStyle(styles.fixedHeader());
         }
 
@@ -525,18 +530,18 @@ public final class ModelProdSalesSheetBuilder {
             }
         }
 
-        getOrCreateCell(headerRow, cols.spacerLeft()).setCellStyle(styles.spacerHeader());
-        for (int b = 0; b < ModelProdSalesLayout.BRIDGE_HEADERS.length; b++) {
+        if (cols.spacerLeft() >= 0) {
+            getOrCreateCell(headerRow, cols.spacerLeft()).setCellStyle(styles.spacerHeader());
+        }
+        for (int b = 0; b < ModelProdSalesHeaderCatalog.plantBridgeHeaders().length; b++) {
             int bridgeCol = cols.bridgeStart() + b;
             Cell bridgeCell = getOrCreateCell(headerRow, bridgeCol);
-            bridgeCell.setCellValue(ModelProdSalesLayout.BRIDGE_HEADERS[b]);
-            if (b == 2) {
-                bridgeCell.setCellStyle(styles.bridgeDiffHeader());
-            } else {
-                bridgeCell.setCellStyle(styles.bridgeHeader());
-            }
+            bridgeCell.setCellValue(ModelProdSalesHeaderCatalog.plantBridgeHeaders()[b]);
+            bridgeCell.setCellStyle(styles.bridgeHeader());
         }
-        getOrCreateCell(headerRow, cols.spacerRight()).setCellStyle(styles.spacerHeader());
+        if (cols.spacerRight() >= 0) {
+            getOrCreateCell(headerRow, cols.spacerRight()).setCellStyle(styles.spacerHeader());
+        }
 
         for (int year : years) {
             for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
@@ -691,8 +696,8 @@ public final class ModelProdSalesSheetBuilder {
                                       ModelProdSalesSummarySalesIndex summarySalesIndex) {
         int blockEnd = blockStart + ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
 
-        // 固定列（0～COL_ITEM-1）每套 8 行纵向合并；「项」列不合并
-        mergeBlockFixedColumns(sheet, blockStart, blockEnd, styles, 0, ModelProdSalesLayout.COL_ITEM - 1);
+        // 固定列按库配置决定哪些纵向合并；「类别」等分行列不合并
+        mergeBlockFixedColumnsByConfig(sheet, blockStart, blockEnd, styles);
         fillRecordKeys(sheet, blockStart, record);
 
         for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
@@ -704,7 +709,7 @@ public final class ModelProdSalesSheetBuilder {
             }
             row.setHeightInPoints(18f);
 
-            Cell itemCell = getOrCreateCell(row, ModelProdSalesLayout.COL_ITEM);
+            Cell itemCell = getOrCreateCell(row, ModelProdSalesHeaderCatalog.plantCategoryColIndex());
             itemCell.setCellValue(ModelProdSalesLayout.ITEM_LABELS[i]);
             itemCell.setCellStyle(styles.itemLabel(accent));
             ModelProdSalesItemCommentSupport.applyIfApplicable(sheet, itemCell, i);
@@ -720,33 +725,57 @@ public final class ModelProdSalesSheetBuilder {
         if (record == null) {
             return;
         }
-        // 优先按产销汇总固定列填入（厂区-DP≠厂别号）；最终表无「业务分类」列
+        // 优先按产销汇总固定列填入（新表头 + 旧主数据列名别名）；最终表无「业务分类」列
         if (record.hasFixedFields()) {
-            String[] headers = ModelProdSalesLayout.FIXED_HEADERS;
+            String[] headers = ModelProdSalesHeaderCatalog.plantFixedHeaders();
             for (int i = 0; i < headers.length; i++) {
-                if ("项".equals(headers[i])) {
+                if (headers[i] == null || headers[i].isEmpty()
+                        || ModelProdSalesLayout.isCategoryHeader(headers[i])) {
                     continue;
                 }
-                String v = record.getFixedFields().get(headers[i]);
+                String v = ModelProdSalesLayout.resolveFixedFieldValue(record.getFixedFields(), headers[i]);
                 if (v != null && !v.isEmpty()) {
                     getOrCreateCell(sheet, blockStart, i).setCellValue(v);
                 }
             }
             return;
         }
-        // 旧路径：四键 + 比例（厂别号曾误写入厂区-DP，仅兼容无汇总场景）
-        if (record.hasPlantRatio()) {
+        // 旧路径：四键 + 比例（厂别号曾误写入厂区-DP/量产PC，仅兼容无汇总场景）
+        if (record.hasPlantRatio() && ModelProdSalesLayout.COL_PLANT_DP >= 0) {
             getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_PLANT_DP)
                     .setCellValue(record.getRatio());
         }
         getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_CUSTOMER)
                 .setCellValue(record.getCustomer());
-        getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_MODEL)
-                .setCellValue(record.getModelDpMrp());
-        getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_MAJOR_MODEL)
-                .setCellValue(record.getMajorModel());
+        if (record.getMajorModel() != null && !record.getMajorModel().isEmpty()) {
+            getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_MAJOR_MODEL)
+                    .setCellValue(record.getMajorModel());
+        }
+        String model = record.getModelDpMrp();
+        if (model != null && !model.isEmpty()) {
+            getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_MODEL).setCellValue(model);
+        }
         getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_CONFIG)
                 .setCellValue(record.getConfig());
+    }
+
+    private static void mergeBlockFixedColumnsByConfig(Sheet sheet, int blockStart, int blockEnd,
+                                                       ModelProdSalesStyles styles) {
+        boolean[] merge = ModelProdSalesHeaderCatalog.plantMergeFlags();
+        for (int c = 0; c < merge.length; c++) {
+            if (!merge[c]) {
+                continue;
+            }
+            CellStyle style = styles.blockData(false);
+            for (int r = blockStart; r <= blockEnd; r++) {
+                Cell cell = getOrCreateCell(sheet, r, c);
+                cell.setCellStyle(style);
+                if (r > blockStart) {
+                    cell.setBlank();
+                }
+            }
+            sheet.addMergedRegion(new CellRangeAddress(blockStart, blockEnd, c, c));
+        }
     }
 
     private static void mergeBlockFixedColumns(Sheet sheet, int blockStart, int blockEnd,
@@ -774,7 +803,71 @@ public final class ModelProdSalesSheetBuilder {
 
     private static void applyColumnWidths(Sheet sheet, ModelProdSalesColumnMap cols) {
         ModelProdSalesColumnGrouping.apply(sheet, cols);
+        applyConfigFixedHidden(sheet);
         // 最终表不冻结前置列；仅保留筛选、列宽与大纲。
+    }
+
+    /** 按库配置隐藏固定列；连续隐藏列打成同一大纲组合 */
+    private static void applyConfigFixedHidden(Sheet sheet) {
+        boolean[] hidden = ModelProdSalesHeaderCatalog.plantHiddenFlags();
+        if (hidden == null || hidden.length == 0) {
+            return;
+        }
+        int runStart = -1;
+        for (int c = 0; c <= hidden.length; c++) {
+            boolean isHidden = c < hidden.length && hidden[c];
+            if (isHidden) {
+                sheet.setColumnHidden(c, true);
+                if (runStart < 0) {
+                    runStart = c;
+                }
+            } else if (runStart >= 0) {
+                // runStart .. c-1 连续隐藏
+                if (c - 1 > runStart && sheet instanceof XSSFSheet) {
+                    markOutlineLevel((XSSFSheet) sheet, runStart, c - 1);
+                }
+                runStart = -1;
+            }
+        }
+    }
+
+    private static void markOutlineLevel(XSSFSheet sheet, int fromCol0, int toCol0) {
+        CTWorksheet ct = sheet.getCTWorksheet();
+        if (ct.getSheetFormatPr() == null) {
+            ct.addNewSheetFormatPr();
+        }
+        short level = ct.getSheetFormatPr().getOutlineLevelCol();
+        if (level < 1) {
+            ct.getSheetFormatPr().setOutlineLevelCol((short) 1);
+        }
+        if (ct.sizeOfColsArray() == 0) {
+            ct.addNewCols();
+        }
+        CTCols cols = ct.getColsArray(0);
+        for (int c = fromCol0; c <= toCol0; c++) {
+            CTCol col = null;
+            long excel = c + 1L;
+            for (CTCol existing : cols.getColList()) {
+                if (existing.getMin() <= excel && existing.getMax() >= excel) {
+                    col = existing;
+                    break;
+                }
+            }
+            if (col == null) {
+                col = cols.addNewCol();
+                col.setMin(excel);
+                col.setMax(excel);
+            }
+            col.setOutlineLevel((short) 1);
+            col.setHidden(true);
+            if (c == fromCol0) {
+                col.setCollapsed(true);
+            }
+        }
+        sheet.setColumnHidden(fromCol0, true);
+        for (int c = fromCol0; c <= toCol0; c++) {
+            sheet.setColumnHidden(c, true);
+        }
     }
 
     private static Cell getOrCreateCell(Sheet sheet, int rowIdx, int col) {

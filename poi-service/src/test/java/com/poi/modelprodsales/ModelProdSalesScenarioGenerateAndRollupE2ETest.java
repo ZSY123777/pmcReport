@@ -133,7 +133,7 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
         });
         byte[] out = integrate(bundle, true);
         try (Workbook wb = open(out, "S6")) {
-            Sheet plant = wb.getSheet("产销1000");
+            Sheet plant = wb.getSheet("1000");
             assertNotNull(plant);
             double atTarget = numericAt(plant, ModelProdSalesLayout.ITEM_MODULE_INPUT, "26/9/1", true);
             assertTrue(atTarget > 0, "S6 模块投入应落在 26/9/1，实际=" + atTarget);
@@ -152,7 +152,7 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
         });
         byte[] out = integrate(bundle, true);
         try (Workbook wb = open(out, "S7")) {
-            Sheet plant = wb.getSheet("产销1000");
+            Sheet plant = wb.getSheet("1000");
             assertNotNull(plant);
             double outAt = numericAt(plant, ModelProdSalesLayout.ITEM_MODULE_OUTPUT, "26/9/8", true);
             assertTrue(outAt > 0, "S7 模块产出应落在 26/9/8，实际=" + outAt);
@@ -167,7 +167,7 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
         for (String label : new String[]{"formula", "data"}) {
             byte[] bytes = "formula".equals(label) ? formulaOut : dataOut;
             try (Workbook wb = open(bytes, "S10-" + label)) {
-                Sheet plant = wb.getSheet("产销1000");
+                Sheet plant = wb.getSheet("1000");
                 assertNotNull(plant);
                 boolean eval = "formula".equals(label);
                 double aug1 = numericAt(plant, ModelProdSalesLayout.ITEM_DP_PLAN, "26/8/1", eval);
@@ -200,9 +200,9 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
         }
 
         try (Workbook wb = open(result.getBytes(), "rollup-formula")) {
-            Sheet plant = wb.getSheet("产销1000");
+            Sheet plant = wb.getSheet("1000");
             assertNotNull(plant);
-            assertEquals(Integer.valueOf(2), result.getSetCounts().get("产销1000"));
+            assertEquals(Integer.valueOf(2), result.getSetCounts().get("1000"));
             int firstDpRow = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_DP_PLAN;
             int secondDpRow = firstDpRow + ModelProdSalesLayout.ROWS_PER_BLOCK;
             Cell firstCell = cellAtRow(plant, firstDpRow, c.expectLand);
@@ -238,7 +238,7 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
         }
 
         try (Workbook wb = open(result.getBytes(), "rollup-data")) {
-            Sheet plant = wb.getSheet("产销1000");
+            Sheet plant = wb.getSheet("1000");
             Sheet summary = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
             assertNotNull(plant);
             assertNotNull(summary);
@@ -273,7 +273,7 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
                 ModelProdSalesLayout.clearPeriodAnchor();
             }
             try (Workbook out = open(result.getWorkbookBytes(), "data-public")) {
-                Sheet plant = out.getSheet("产销1000");
+                Sheet plant = out.getSheet("1000");
                 assertNotNull(plant);
                 Cell dp = cellAt(plant, ModelProdSalesLayout.ITEM_DP_PLAN, c.expectLand);
                 assertNotNull(dp);
@@ -360,19 +360,14 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
         List<String[]> rows = new ArrayList<String[]>();
         for (String cat : cats) {
             String[] row = new String[ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length];
-            row[0] = c.plantDp;
-            row[1] = "客户A";
-            row[2] = "CN";
-            row[3] = "系列A";
-            row[4] = "机种A";
-            row[5] = "V1";
-            row[6] = "大机种A";
-            row[7] = "P001";
-            row[8] = "SM";
-            row[9] = "平台A";
+            row[2] = c.plantDp;
+            row[3] = "P001";
+            row[7] = "大机种A";
+            row[8] = "大机种A";
+            row[9] = "客户A";
             row[10] = "配置A";
-            row[11] = "PIC";
-            row[12] = cat;
+            row[17] = "PIC";
+            row[18] = cat;
             rows.add(row);
         }
         byte[] styled = ModelProdSalesPersonalDateTemplateSupport.buildStyledFromDataRows(ANCHOR, rows);

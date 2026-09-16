@@ -61,7 +61,7 @@ final class ModelProdSalesPersonalDateTemplateSupport {
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             Sheet sheet = wb.createSheet(ModelProdSalesConstants.SHEET_MASTER_DATA);
             Row header = sheet.createRow(0);
-            String[] cols = ModelProdSalesConstants.MASTER_DATA_HEADERS;
+            String[] cols = ModelProdSalesHeaderCatalog.masterFixedHeaders();
             CellStyle headerStyle = ModelProdSalesTemplateFormats.emptyTemplateHeader(wb);
             for (int i = 0; i < cols.length; i++) {
                 Cell hc = header.createCell(i);
@@ -77,26 +77,22 @@ final class ModelProdSalesPersonalDateTemplateSupport {
         }
     }
 
-    /** 主数据模板列宽：整体加宽，机种/项目代码等更宽 */
+    /** 项目信息模板列宽：整体加宽，机种/项目号等更宽 */
     private static int masterColWidthChars(String header) {
-        if ("机种".equals(header)) {
+        if ("机种-DP/MRP".equals(header) || "WIP(换算成模块产出)".equals(header) || "大机种".equals(header)) {
             return 40;
         }
-        if ("项目代码".equals(header)) {
+        if ("项目号".equals(header) || "上月未开工单".equals(header) || "RD/智禾 PC".equals(header)) {
             return 22;
         }
-        if ("系列".equals(header) || "配置".equals(header) || "客户".equals(header)) {
+        if ("配置".equals(header) || "客户".equals(header) || "量产PC".equals(header)
+                || "平台".equals(header) || "SM/MM".equals(header)) {
             return 20;
         }
-        if ("厂区-DP".equals(header) || "PIC分类".equals(header)) {
+        if ("PIC版本".equals(header) || "Module 库存".equals(header) || "未清销售PC".equals(header)) {
             return 18;
         }
-        if (ModelProdSalesConstants.HEADER_REGION.equals(header)
-                || ModelProdSalesConstants.HEADER_REGION_LEGACY.equals(header)
-                || "版本".equals(header)) {
-            return 14;
-        }
-        return 18;
+        return 16;
     }
 
     static byte[] buildDateTemplate(byte[] masterBytes, byte[] pcsBytes, String yearsCsv) throws IOException {
@@ -142,9 +138,9 @@ final class ModelProdSalesPersonalDateTemplateSupport {
             writeHeaderRows(sheet, styles, cols);
 
             int rowIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW;
-            String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
+            String[] fixed = ModelProdSalesHeaderCatalog.fillFixedHeaders();
             String[] bizCats = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES;
-            int mergeEnd = ModelProdSalesConstants.DATE_TEMPLATE_MERGE_COL_END;
+            boolean[] mergeFlags = ModelProdSalesHeaderCatalog.fillMergeFlags();
             int bizCol = -1;
             for (int i = 0; i < fixed.length; i++) {
                 if ("业务分类".equals(fixed[i])) {
@@ -183,8 +179,10 @@ final class ModelProdSalesPersonalDateTemplateSupport {
                 }
                 int blockEnd = rowIdx - 1;
                 if (blockEnd > blockStart) {
-                    for (int c = 0; c <= mergeEnd; c++) {
-                        sheet.addMergedRegion(new CellRangeAddress(blockStart, blockEnd, c, c));
+                    for (int c = 0; c < mergeFlags.length; c++) {
+                        if (mergeFlags[c]) {
+                            sheet.addMergedRegion(new CellRangeAddress(blockStart, blockEnd, c, c));
+                        }
                     }
                 }
                 paintDynPeriodBorders(sheet, styles, blockStart, blockEnd, cols, bizCol);
@@ -226,8 +224,8 @@ final class ModelProdSalesPersonalDateTemplateSupport {
     static byte[] buildStyledFromDataRows(java.time.YearMonth periodYm, List<String[]> dataRows)
             throws IOException {
         DateCols cols = DateCols.of(periodYm != null ? periodYm : java.time.YearMonth.now());
-        String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
-        int mergeEnd = ModelProdSalesConstants.DATE_TEMPLATE_MERGE_COL_END;
+        String[] fixed = ModelProdSalesHeaderCatalog.fillFixedHeaders();
+        boolean[] mergeFlags = ModelProdSalesHeaderCatalog.fillMergeFlags();
         int bizCol = -1;
         for (int i = 0; i < fixed.length; i++) {
             if ("业务分类".equals(fixed[i])) {
@@ -273,8 +271,10 @@ final class ModelProdSalesPersonalDateTemplateSupport {
                     }
                     int blockEnd = rowIdx - 1;
                     if (blockEnd > blockStart) {
-                        for (int c = 0; c <= mergeEnd; c++) {
-                            sheet.addMergedRegion(new CellRangeAddress(blockStart, blockEnd, c, c));
+                        for (int c = 0; c < mergeFlags.length; c++) {
+                            if (mergeFlags[c]) {
+                                sheet.addMergedRegion(new CellRangeAddress(blockStart, blockEnd, c, c));
+                            }
                         }
                     }
                     paintDynPeriodBorders(sheet, styles, blockStart, blockEnd, cols, bizCol);
@@ -441,7 +441,7 @@ final class ModelProdSalesPersonalDateTemplateSupport {
                     ? new ArrayList<>()
                     : new ArrayList<>(rollingMonths.subList(NEAR_TERM_WEEK_MONTHS, rollingMonths.size()));
             this.historyWeeks = resolveHistoryMonths(this.anchor);
-            this.fixedCount = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length;
+            this.fixedCount = ModelProdSalesHeaderCatalog.fillFixedHeaders().length;
             this.historyStart = fixedCount;
             this.historyCount = historyWeeks.size() * ModelProdSalesLayout.WEEKS_PER_MONTH;
             this.weekStart = historyStart + historyCount;
@@ -470,7 +470,7 @@ final class ModelProdSalesPersonalDateTemplateSupport {
         /** 第 10 行完整期望表头（固定 + 历史周 + 近窗周 + 月） */
         List<String> expectedHeaderLabels() {
             List<String> out = new ArrayList<>();
-            out.addAll(java.util.Arrays.asList(ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS));
+            out.addAll(java.util.Arrays.asList(ModelProdSalesHeaderCatalog.fillFixedHeaders()));
             for (java.time.YearMonth ym : historyWeeks) {
                 for (int w = 0; w < ModelProdSalesLayout.WEEKS_PER_MONTH; w++) {
                     out.add(ModelProdSalesLayout.weekHeaderText(ym.getYear(), ym.getMonthValue(), w));
@@ -486,7 +486,7 @@ final class ModelProdSalesPersonalDateTemplateSupport {
          */
         List<String> expectedActiveHeaderLabels() {
             List<String> out = new ArrayList<>();
-            out.addAll(java.util.Arrays.asList(ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS));
+            out.addAll(java.util.Arrays.asList(ModelProdSalesHeaderCatalog.fillFixedHeaders()));
             out.addAll(expectedActivePeriodLabels());
             return out;
         }
@@ -544,7 +544,7 @@ final class ModelProdSalesPersonalDateTemplateSupport {
     private static void writeHeaderRows(Sheet sheet, Styles styles, DateCols cols) {
         int headerIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
         int groupIdx = headerIdx - 1;
-        String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
+        String[] fixed = ModelProdSalesHeaderCatalog.fillFixedHeaders();
 
         sheet.setDefaultRowHeightInPoints(15f);
         Row groupRow = sheet.createRow(groupIdx);
@@ -636,8 +636,8 @@ final class ModelProdSalesPersonalDateTemplateSupport {
     private static void applyColumnWidths(Sheet sheet, DateCols cols, int bizCol) {
         int[] widths = new int[cols.totalCols];
         for (int c = 0; c < cols.fixedCount; c++) {
-            String header = c < ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length
-                    ? ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS[c] : "";
+            String header = c < ModelProdSalesHeaderCatalog.fillFixedHeaders().length
+                    ? ModelProdSalesHeaderCatalog.fillFixedHeaders()[c] : "";
             widths[c] = fixedColWidthChars(header, c == bizCol) * 256;
         }
         for (int c = cols.historyStart; c < cols.weekStart; c++) {
@@ -660,22 +660,18 @@ final class ModelProdSalesPersonalDateTemplateSupport {
         if (isBizCol || "业务分类".equals(header)) {
             return 34;
         }
-        if ("机种".equals(header) || "大机种".equals(header)) {
+        if ("机种-DP/MRP".equals(header) || "大机种".equals(header)
+                || "WIP(换算成模块产出)".equals(header)) {
             return 40;
         }
-        if ("项目代码".equals(header)) {
+        if ("项目号".equals(header) || "上月未开工单".equals(header)) {
             return 20;
         }
-        if ("系列".equals(header) || "配置".equals(header)) {
+        if ("配置".equals(header) || "客户".equals(header) || "平台".equals(header)
+                || "量产PC".equals(header) || "RD/智禾 PC".equals(header)) {
             return 18;
         }
-        if ("厂区-DP".equals(header) || "客户".equals(header) || "平台".equals(header)
-                || "PIC分类".equals(header)) {
-            return 16;
-        }
-        if (ModelProdSalesConstants.HEADER_REGION.equals(header)
-                || ModelProdSalesConstants.HEADER_REGION_LEGACY.equals(header)
-                || "版本".equals(header) || "SM/MM".equals(header)) {
+        if ("PIC版本".equals(header) || "SM/MM".equals(header) || "部门".equals(header)) {
             return 12;
         }
         return 14;
@@ -686,11 +682,15 @@ final class ModelProdSalesPersonalDateTemplateSupport {
      * 用 widths[] 写入 CTCol，避免 removeCols 后列宽回退默认值。
      */
     private static void applyHistoryWeekOutlineCollapsed(Sheet sheet, DateCols cols, int[] widths) {
+        boolean hideHistory = ModelProdSalesHeaderCatalog.fillHistoryHidden()
+                && cols.historyCount > 0;
+        boolean[] fixedHidden = ModelProdSalesHeaderCatalog.fillHiddenFlags();
         if (!(sheet instanceof org.apache.poi.xssf.usermodel.XSSFSheet)) {
             for (int c = 0; c < cols.totalCols; c++) {
                 sheet.setColumnWidth(c, widths[c]);
-                sheet.setColumnHidden(c, cols.historyCount > 0
-                        && c >= cols.historyStart && c < cols.weekStart);
+                boolean hide = (c < fixedHidden.length && fixedHidden[c])
+                        || (hideHistory && c >= cols.historyStart && c < cols.weekStart);
+                sheet.setColumnHidden(c, hide);
             }
             return;
         }
@@ -721,7 +721,10 @@ final class ModelProdSalesPersonalDateTemplateSupport {
             int w = (widths != null && c < widths.length) ? widths[c] : 10 * 256;
             col.setWidth(w / 256.0);
             col.setCustomWidth(true);
-            if (cols.historyCount > 0 && c >= cols.historyStart && c < cols.weekStart) {
+            if (c < fixedHidden.length && fixedHidden[c]) {
+                col.setHidden(true);
+            }
+            if (hideHistory && c >= cols.historyStart && c < cols.weekStart) {
                 col.setOutlineLevel((short) 1);
                 col.setHidden(true);
                 if (c == cols.historyStart) {
@@ -730,37 +733,65 @@ final class ModelProdSalesPersonalDateTemplateSupport {
             }
         }
         // 勿再 setColumnWidth：会改写 CTCol，冲掉 outline/hidden；宽度已写在 CTCol 上
-        for (int c = cols.historyStart; c < cols.weekStart && cols.historyCount > 0; c++) {
-            sheet.setColumnHidden(c, true);
+        for (int c = 0; c < Math.min(fixedHidden.length, cols.totalCols); c++) {
+            if (fixedHidden[c]) {
+                sheet.setColumnHidden(c, true);
+            }
+        }
+        if (hideHistory) {
+            for (int c = cols.historyStart; c < cols.weekStart; c++) {
+                sheet.setColumnHidden(c, true);
+            }
         }
     }
 
     private static Map<String, String> enrichFromPcs(Map<String, String> master,
                                                      Map<String, Map<String, String>> pcsByProjectNo) {
         Map<String, String> out = new LinkedHashMap<>();
-        out.put("厂区-DP", master.getOrDefault("厂区-DP", ""));
-        out.put("客户", master.getOrDefault("客户", ""));
-        out.put(ModelProdSalesConstants.HEADER_REGION,
-                ModelProdSalesConstants.fixedFieldValue(master, ModelProdSalesConstants.HEADER_REGION));
-        out.put("系列", master.getOrDefault("系列", ""));
-        out.put("机种", master.getOrDefault("机种", ""));
-        out.put("版本", master.getOrDefault("版本", ""));
-        out.put("配置", master.getOrDefault("配置", ""));
-        out.put("PIC分类", master.getOrDefault("PIC分类", ""));
+        for (String h : ModelProdSalesHeaderCatalog.masterFixedHeaders()) {
+            String v = ModelProdSalesConstants.fixedFieldValue(master, h);
+            out.put(h, v == null ? "" : v);
+        }
 
         String projectCode = masterProjectCode(master);
         Map<String, String> pcs = lookupPcs(pcsByProjectNo, projectCode);
         if (pcs != null) {
-            out.put("大机种", blankToEmpty(pcs.get("项目描述")));
             String projectNo = blankToEmpty(pcs.get("项目号"));
-            out.put("项目代码", projectNo.isEmpty() ? projectCode : projectNo);
-            out.put("SM/MM", blankToEmpty(pcs.get("模块类型")));
-            out.put("平台", blankToEmpty(pcs.get("光源类型")));
-        } else {
-            out.put("大机种", "");
-            out.put("项目代码", projectCode);
-            out.put("SM/MM", "");
-            out.put("平台", "");
+            if (!projectNo.isEmpty() || !projectCode.isEmpty()) {
+                out.put("项目号", projectNo.isEmpty() ? projectCode : projectNo);
+            }
+            if (isBlank(out.get("大机种"))) {
+                String major = blankToEmpty(pcs.get("机种"));
+                if (!major.isEmpty()) {
+                    out.put("大机种", major);
+                }
+            }
+            if (isBlank(out.get("SM/MM"))) {
+                String sm = blankToEmpty(pcs.get("模块类型"));
+                if (!sm.isEmpty()) {
+                    out.put("SM/MM", sm);
+                }
+            }
+            if (isBlank(out.get("平台"))) {
+                String platform = blankToEmpty(pcs.get("系列"));
+                if (platform.isEmpty()) {
+                    platform = blankToEmpty(pcs.get("光源类型"));
+                }
+                if (!platform.isEmpty()) {
+                    out.put("平台", platform);
+                }
+            }
+            if (isBlank(out.get("机种-DP/MRP"))) {
+                String desc = blankToEmpty(pcs.get("项目描述"));
+                if (!desc.isEmpty()) {
+                    out.put("机种-DP/MRP", desc);
+                }
+            }
+            if (isBlank(out.get("客户"))) {
+                out.put("客户", blankToEmpty(pcs.get("客户")));
+            }
+        } else if (!projectCode.isEmpty() && isBlank(out.get("项目号"))) {
+            out.put("项目号", projectCode);
         }
         return out;
     }
@@ -768,10 +799,6 @@ final class ModelProdSalesPersonalDateTemplateSupport {
     private static String masterProjectCode(Map<String, String> master) {
         if (master == null) {
             return "";
-        }
-        String code = blankToEmpty(master.get("项目代码"));
-        if (!code.isEmpty()) {
-            return code;
         }
         return blankToEmpty(master.get("项目号"));
     }
@@ -855,10 +882,10 @@ final class ModelProdSalesPersonalDateTemplateSupport {
             if (sheet == null) {
                 return rows;
             }
-            HeaderLocate header = locateHeader(sheet, "项目代码", "机种", "厂区-DP");
+            HeaderLocate header = locateHeader(sheet, "项目号", "机种-DP/MRP", "项目代码", "机种");
             if (header == null) {
                 throw new IllegalArgumentException(
-                        "主数据未找到表头（需含「项目代码」或「机种」等列）。请使用「下载模板」整理后上传。");
+                        "项目信息未找到表头（需含「项目号」或「机种-DP/MRP」等列）。请使用「下载模板」整理后上传。");
             }
             Map<String, Integer> col = header.colIndex;
             for (int r = header.rowIndex + 1; r <= sheet.getLastRowNum(); r++) {
@@ -867,18 +894,17 @@ final class ModelProdSalesPersonalDateTemplateSupport {
                     continue;
                 }
                 Map<String, String> rec = new LinkedHashMap<>();
-                for (String h : ModelProdSalesConstants.MASTER_DATA_HEADERS) {
+                for (String h : ModelProdSalesHeaderCatalog.masterFixedHeaders()) {
                     Integer idx = firstCol(col, h, aliasOf(h));
                     rec.put(h, idx == null ? "" : cellText(row.getCell(idx)));
                 }
-                // 兼容主数据把项目号写成「项目号」列
-                if (isBlank(rec.get("项目代码"))) {
-                    Integer alt = firstCol(col, "项目号");
+                if (isBlank(rec.get("项目号"))) {
+                    Integer alt = firstCol(col, "项目代码");
                     if (alt != null) {
-                        rec.put("项目代码", cellText(row.getCell(alt)));
+                        rec.put("项目号", cellText(row.getCell(alt)));
                     }
                 }
-                if (isBlank(rec.get("机种")) && isBlank(rec.get("项目代码"))) {
+                if (isBlank(rec.get("机种-DP/MRP")) && isBlank(rec.get("项目号"))) {
                     continue;
                 }
                 rows.add(rec);
@@ -888,14 +914,11 @@ final class ModelProdSalesPersonalDateTemplateSupport {
     }
 
     private static String aliasOf(String header) {
-        if (ModelProdSalesConstants.HEADER_REGION.equals(header)) {
-            return ModelProdSalesConstants.HEADER_REGION_LEGACY;
+        if ("PIC版本".equals(header)) {
+            return "PIC 版本";
         }
-        if ("PIC分类".equals(header)) {
-            return "PIC 分类";
-        }
-        if ("厂区-DP".equals(header)) {
-            return "厂区";
+        if ("机种-DP/MRP".equals(header)) {
+            return "机种";
         }
         return header;
     }

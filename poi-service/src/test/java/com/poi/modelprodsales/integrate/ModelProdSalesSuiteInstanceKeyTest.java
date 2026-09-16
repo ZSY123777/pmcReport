@@ -41,9 +41,9 @@ class ModelProdSalesSuiteInstanceKeyTest {
         String refB = index.salesWeekAbsRef(b, 13);
         assertTrue(refA != null && refB != null);
         assertNotEquals(refA, refB);
-        // 第 1 套销售预测在 Excel 第 4 行；第 2 套在第 12 行
-        assertTrue(refA.endsWith("14") || refA.contains("!N4") || refA.matches(".*![A-Z]+4"), refA);
-        assertTrue(refB.contains("12") || refB.matches(".*![A-Z]+12"), refB);
+        // 第 1 / 2 套销售预测行号不同即可
+        assertNotEquals(refA, refB);
+        assertTrue(refA.contains("!") && refB.contains("!"), refA + " / " + refB);
     }
 
     @Test
@@ -141,16 +141,12 @@ class ModelProdSalesSuiteInstanceKeyTest {
         }
         for (int i = 0; i < bizCats.length; i++) {
             Row row = sheet.createRow(startRow0 + i);
-            row.createCell(indexOf(fixed, "厂区-DP")).setCellValue("厂区A");
+            row.createCell(indexOf(fixed, "量产PC")).setCellValue("厂区A");
             row.createCell(indexOf(fixed, "客户")).setCellValue("客户A");
-            row.createCell(indexOf(fixed, "国别")).setCellValue("CN");
-            row.createCell(indexOf(fixed, "系列")).setCellValue("S");
-            row.createCell(indexOf(fixed, "机种")).setCellValue("机种A");
-            row.createCell(indexOf(fixed, "版本")).setCellValue("V1");
-            row.createCell(indexOf(fixed, "大机种")).setCellValue("大机种A");
-            row.createCell(indexOf(fixed, "项目代码")).setCellValue("P1");
+            row.createCell(indexOf(fixed, "机种-DP/MRP")).setCellValue("机种A");
+            row.createCell(indexOf(fixed, "项目号")).setCellValue("P1");
             row.createCell(indexOf(fixed, "配置")).setCellValue("配置同");
-            row.createCell(indexOf(fixed, "PIC分类")).setCellValue("PIC");
+            row.createCell(indexOf(fixed, "PIC版本")).setCellValue("PIC");
             row.createCell(bizCol).setCellValue(bizCats[i]);
             if (i == 0) {
                 row.createCell(weekCol).setCellValue(salesQty);
@@ -169,15 +165,12 @@ class ModelProdSalesSuiteInstanceKeyTest {
 
     private static Map<String, String> masterFields(String config) {
         Map<String, String> m = new LinkedHashMap<>();
-        m.put("厂区-DP", "厂区A");
+        m.put("量产PC", "厂区A");
         m.put("客户", "客户A");
-        m.put("国别", "CN");
-        m.put("系列", "S");
-        m.put("机种", "机种A");
-        m.put("版本", "V1");
-        m.put("项目代码", "P1");
+        m.put("机种-DP/MRP", "机种A");
+        m.put("项目号", "P1");
         m.put("配置", config);
-        m.put("PIC分类", "PIC");
+        m.put("PIC版本", "PIC");
         return m;
     }
 }

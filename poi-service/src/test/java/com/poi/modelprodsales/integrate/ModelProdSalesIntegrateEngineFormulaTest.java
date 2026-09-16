@@ -35,7 +35,7 @@ class ModelProdSalesIntegrateEngineFormulaTest {
 
         try (XSSFWorkbook out = new XSSFWorkbook(new ByteArrayInputStream(result.getWorkbookBytes()))) {
             XSSFSheet sheet = out.getSheet(ModelProdSalesConstants.plantOutputSheetName("1000"));
-            assertTrue(sheet != null, "应有产销1000");
+            assertTrue(sheet != null, "应有1000");
 
             ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
             int blockStart = ModelProdSalesLayout.ROW_DATA_START - 1;

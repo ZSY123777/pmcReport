@@ -125,7 +125,7 @@ public final class ModelProdSalesRollupEngine {
             for (int i = 0; i < source.workbook.getNumberOfSheets(); i++) {
                 String name = source.workbook.getSheetName(i);
                 project |= ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name);
-                summary |= ModelProdSalesConstants.SUMMARY_SHEET_NAME.equals(name);
+                summary |= ModelProdSalesConstants.isSummarySheetName(name);
                 if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                     plants.add(name);
                 }
@@ -554,7 +554,7 @@ public final class ModelProdSalesRollupEngine {
             if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                 plants.add(name);
             } else if (!ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name)
-                    && !ModelProdSalesConstants.SUMMARY_SHEET_NAME.equals(name)) {
+                    && !ModelProdSalesConstants.isSummarySheetName(name)) {
                 publicNames.add(name);
             }
         }
@@ -566,8 +566,9 @@ public final class ModelProdSalesRollupEngine {
         if (workbook.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME) != null) {
             workbook.setSheetOrder(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME, position++);
         }
-        if (workbook.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME) != null) {
-            workbook.setSheetOrder(ModelProdSalesConstants.SUMMARY_SHEET_NAME, position++);
+        String summaryName = ModelProdSalesConstants.findSummarySheetName(workbook);
+        if (summaryName != null) {
+            workbook.setSheetOrder(summaryName, position++);
         }
         for (String name : plants) {
             workbook.setSheetOrder(name, position++);
@@ -590,7 +591,7 @@ public final class ModelProdSalesRollupEngine {
             for (int i = 0; i < output.getNumberOfSheets(); i++) {
                 String name = output.getSheetName(i);
                 Sheet sheet = output.getSheetAt(i);
-                if (ModelProdSalesConstants.SUMMARY_SHEET_NAME.equals(name)
+                if (ModelProdSalesConstants.isSummarySheetName(name)
                         || ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                     ModelProdSalesSheetBuilder.applyStandardHeaderAndColumnView(sheet, years, sharedStyles);
                 } else if (ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name)) {

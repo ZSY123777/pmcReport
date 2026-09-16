@@ -18,7 +18,7 @@ public interface OutThService {
      */
     Map<String, Object> statusStats(String username);
 
-    /** 个人首页：本人创建单据状态 + 物料出苏州→已外发延期统计 */
+    /** 个人首页：单据状态计数 + 表单出苏州→已外发延期统计（按表单数量） */
     Map<String, Object> homeBoard(String username);
 
     Map<String, Object> saveRemark(String tabName, String startMonth, String endMonth, String remark);

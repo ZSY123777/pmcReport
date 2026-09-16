@@ -1,5 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol;
@@ -11,22 +13,22 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
  */
 public final class ModelProdSalesColumnWidths {
 
-    /** 约 11 个字符 — 月 Jan-26、周 26/1/1 */
+    /** 约 11 个字符 — 月 2026-01、周 26/1/1 */
     private static final int W_PERIOD = 11 * 256;
 
-    /** 约 14 个字符 — 量产PC、客户、国别等 */
+    /** 约 14 个字符 — 部门、客户、量产PC 等 */
     private static final int W_SHORT = 14 * 256;
 
-    /** 约 16 个字符 — 项、配置、系列等 */
+    /** 约 16 个字符 — 类别、配置、上月未开工单等 */
     private static final int W_MEDIUM = 16 * 256;
 
-    /** 约 28 个字符 — 机种 / 大机种 / 项目代码 */
+    /** 约 28 个字符 — 机种-DP/MRP / 项目号 / WIP */
     private static final int W_DP_MRP = 28 * 256;
 
-    /** 约 12 个字符 — Total、产出与回复差异等 */
+    /** 约 12 个字符 — Total */
     private static final int W_BRIDGE = 12 * 256;
 
-    /** 约 20 个字符 — WIP+投产*良率与产出差异 */
+    /** 约 20 个字符 — 历史差异列宽（当前桥接仅 Total+备注） */
     private static final int W_BRIDGE_DIFF = 20 * 256;
 
     /** 备注 */
@@ -78,11 +80,11 @@ public final class ModelProdSalesColumnWidths {
     }
 
     /**
-     * 冻结固定列（含「项」）及表头行，横向滚动时保持可见。
+     * 冻结固定列（含「类别」）及表头行，横向滚动时保持可见。
      */
     public static void applyDefaultFreezePane(Sheet sheet) {
         sheet.createFreezePane(
-                ModelProdSalesLayout.DEFAULT_FREEZE_COL_SPLIT,
+                ModelProdSalesHeaderCatalog.plantFixedCount(),
                 ModelProdSalesLayout.DEFAULT_FREEZE_ROW_SPLIT);
     }
 
@@ -131,33 +133,36 @@ public final class ModelProdSalesColumnWidths {
     }
 
     public static int widthFor(int col0, ModelProdSalesColumnMap cols) {
-        if (col0 == ModelProdSalesLayout.COL_ITEM) {
+        if (col0 == ModelProdSalesHeaderCatalog.plantCategoryColIndex()) {
             return W_MEDIUM;
         }
-        if (col0 >= 0 && col0 < ModelProdSalesLayout.COL_ITEM) {
+        if (col0 >= 0 && col0 < ModelProdSalesHeaderCatalog.plantCategoryColIndex()) {
             if (col0 == ModelProdSalesLayout.COL_MODEL
                     || col0 == ModelProdSalesLayout.COL_MAJOR_MODEL
-                    || col0 == ModelProdSalesLayout.COL_PROJECT_CODE) {
+                    || col0 == ModelProdSalesLayout.COL_PROJECT_NO
+                    || col0 == ModelProdSalesLayout.COL_WIP_MODULE
+                    || col0 == ModelProdSalesLayout.COL_LAST_MONTH_OPEN) {
                 return W_DP_MRP;
             }
             if (col0 == ModelProdSalesLayout.COL_CONFIG
-                    || col0 == ModelProdSalesLayout.COL_SERIES) {
+                    || col0 == ModelProdSalesLayout.COL_RD_PC
+                    || col0 == ModelProdSalesLayout.COL_PLATFORM
+                    || col0 == ModelProdSalesLayout.COL_SM_MM) {
                 return W_MEDIUM;
             }
             return W_SHORT;
         }
-        if (col0 == cols.spacerLeft() || col0 == cols.spacerRight()) {
+        if ((cols.spacerLeft() >= 0 && col0 == cols.spacerLeft())
+                || (cols.spacerRight() >= 0 && col0 == cols.spacerRight())) {
             return W_SPACER;
         }
         if (col0 >= cols.bridgeStart() && col0 <= cols.bridgeEnd()) {
             int bridgeIdx = col0 - cols.bridgeStart();
-            if (bridgeIdx == 2) {
-                return W_BRIDGE_DIFF;
+            if (bridgeIdx == 0) {
+                return W_BRIDGE;
             }
-            if (bridgeIdx == 3) {
-                return W_NARROW;
-            }
-            return W_BRIDGE;
+            // 备注
+            return W_NARROW;
         }
         if (col0 >= cols.monthStart() && col0 <= cols.monthEnd()) {
             return W_PERIOD;

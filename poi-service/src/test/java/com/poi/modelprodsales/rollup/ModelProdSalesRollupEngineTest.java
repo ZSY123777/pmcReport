@@ -31,13 +31,14 @@ class ModelProdSalesRollupEngineTest {
                 PERIOD, null);
 
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
-            Sheet sheet = output.getSheet("产销1000");
-            assertEquals(18, sheet.getLastRowNum()); // 表头 3 行 + 两个 8 行套
-            assertEquals("same-key", sheet.getRow(3).getCell(0).getStringCellValue());
-            assertEquals("same-key", sheet.getRow(11).getCell(0).getStringCellValue());
-            assertEquals("A12+1", sheet.getRow(11).getCell(1).getCellFormula());
+            Sheet sheet = output.getSheet("1000");
+            int data0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+            assertEquals(data0 + 16 - 1, sheet.getLastRowNum()); // 两个 8 行套
+            assertEquals("same-key", sheet.getRow(data0).getCell(0).getStringCellValue());
+            assertEquals("same-key", sheet.getRow(data0 + 8).getCell(0).getStringCellValue());
+            assertEquals("A" + (data0 + 8 + 1) + "+1", sheet.getRow(data0 + 8).getCell(1).getCellFormula());
         }
-        assertEquals(Integer.valueOf(2), result.getSetCounts().get("产销1000"));
+        assertEquals(Integer.valueOf(2), result.getSetCounts().get("1000"));
     }
 
     @Test
@@ -48,9 +49,10 @@ class ModelProdSalesRollupEngineTest {
                 PERIOD, null, false);
 
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
-            Sheet plant = output.getSheet("产销1000");
-            assertTrue(plant.getRow(3).getCell(1).getCellType() != CellType.FORMULA);
-            assertTrue(plant.getRow(11).getCell(1).getCellType() != CellType.FORMULA);
+            Sheet plant = output.getSheet("1000");
+            int data0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+            assertTrue(plant.getRow(data0).getCell(1).getCellType() != CellType.FORMULA);
+            assertTrue(plant.getRow(data0 + 8).getCell(1).getCellType() != CellType.FORMULA);
         }
     }
 
@@ -65,21 +67,22 @@ class ModelProdSalesRollupEngineTest {
                 PERIOD, null);
 
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
-            Sheet plant = output.getSheet("产销1000");
+            Sheet plant = output.getSheet("1000");
             Sheet project = output.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
             int projectSuite = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
             int projectDataStart = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW + 1;
+            int plantData0 = ModelProdSalesLayout.ROW_DATA_START - 1;
             assertEquals(projectDataStart - 1 + projectSuite * 2 - 1, project.getLastRowNum());
-            // 第二套产销表首行 = 4+8 = 12（1-based）→ index 11
-            String plantFormula = plant.getRow(11).getCell(1).getCellFormula().replace("'", "");
+            // 第二套产销表首行
+            String plantFormula = plant.getRow(plantData0 + 8).getCell(1).getCellFormula().replace("'", "");
             assertEquals("项目汇总!A" + (projectDataStart + projectSuite), plantFormula);
             // 反向：项目汇总第二套首行公式指向第二套产销表首行
             int projectSecondStart0 = projectDataStart - 1 + projectSuite;
             String projectFormula = project.getRow(projectSecondStart0).getCell(1).getCellFormula().replace("'", "");
-            assertEquals("产销1000!B12", projectFormula);
+            assertEquals("1000!B" + (plantData0 + 8 + 1), projectFormula);
         }
         assertEquals(Integer.valueOf(2), result.getSetCounts().get("项目汇总"));
-        assertEquals(Integer.valueOf(2), result.getSetCounts().get("产销1000"));
+        assertEquals(Integer.valueOf(2), result.getSetCounts().get("1000"));
     }
 
     @Test
@@ -94,17 +97,18 @@ class ModelProdSalesRollupEngineTest {
 
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
             Sheet summary = output.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
-            assertEquals(18, summary.getLastRowNum());
-            String first = summary.getRow(3).getCell(1).getCellFormula().replace("'", "");
-            assertTrue(first.contains("产销1000!B4"), first);
+            int data0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+            assertEquals(data0 + 16 - 1, summary.getLastRowNum());
+            String first = summary.getRow(data0).getCell(1).getCellFormula().replace("'", "");
+            assertTrue(first.contains("1000!B" + (data0 + 1)), first);
             assertFalse(first.contains("项目汇总"), first);
-            String second = summary.getRow(11).getCell(1).getCellFormula().replace("'", "");
-            assertTrue(second.contains("产销1000!B12"),
+            String second = summary.getRow(data0 + 8).getCell(1).getCellFormula().replace("'", "");
+            assertTrue(second.contains("1000!B" + (data0 + 8 + 1)),
                     "第二套产销汇总 SUM 应平移到厂别第二套: " + second);
-            assertFalse(second.contains("产销1000!B4"), second);
+            assertFalse(second.contains("1000!B" + (data0 + 1)), second);
         }
         assertEquals(Integer.valueOf(2), result.getSetCounts().get(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
-        assertEquals(Integer.valueOf(2), result.getSetCounts().get("产销1000"));
+        assertEquals(Integer.valueOf(2), result.getSetCounts().get("1000"));
     }
 
     @Test
@@ -117,7 +121,7 @@ class ModelProdSalesRollupEngineTest {
         assertFalse(ex.getIssues().isEmpty());
         boolean foundMissingCustomer = false;
         for (ModelProdSalesRollupHeaderIssues issue : ex.getIssues()) {
-            if ("产销1000".equals(issue.getSheetName())
+            if ("1000".equals(issue.getSheetName())
                     && issue.getMissingHeaders().contains("客户")) {
                 foundMissingCustomer = true;
             }
@@ -164,7 +168,7 @@ class ModelProdSalesRollupEngineTest {
                 new ModelProdSalesRollupEngine.NamedBytes("first.xlsx", fullWorkbook("k1", false))),
                 PERIOD, null);
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
-            Sheet plant = output.getSheet("产销1000");
+            Sheet plant = output.getSheet("1000");
             Row header = plant.getRow(ModelProdSalesLayout.ROW_HEADER - 1);
             List<Integer> years = com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport
                     .yearsCoveringRollingWindow(PERIOD);
@@ -190,7 +194,7 @@ class ModelProdSalesRollupEngineTest {
     private static byte[] fullWorkbook(String key, boolean formula) throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             writeProjectSummary(wb, false);
-            writePlantSheet(wb, "产销1000", key, formula, false, false);
+            writePlantSheet(wb, "1000", key, formula, false, false);
             wb.write(out);
             return out.toByteArray();
         }
@@ -199,7 +203,7 @@ class ModelProdSalesRollupEngineTest {
     private static byte[] workbookWithCrossSheetLink(String key, boolean withFormula) throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             writeProjectSummary(wb, withFormula);
-            writePlantSheet(wb, "产销1000", key, false, false, withFormula);
+            writePlantSheet(wb, "1000", key, false, false, withFormula);
             wb.write(out);
             return out.toByteArray();
         }
@@ -208,10 +212,12 @@ class ModelProdSalesRollupEngineTest {
     private static byte[] workbookWithSummarySumOfPlant(String key) throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             writeProjectSummary(wb, false);
-            writePlantSheet(wb, "产销1000", key, false, false, false);
+            writePlantSheet(wb, "1000", key, false, false, false);
             Sheet summary = writePlantSheet(wb, ModelProdSalesConstants.SUMMARY_SHEET_NAME, key, false, false, false);
             // 模拟新口径：产销汇总首项 = SUM(产销xxxx 同格)
-            summary.getRow(3).getCell(1).setCellFormula("IFERROR('产销1000'!B4*1,0)");
+            int data0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+            summary.getRow(data0).getCell(1).setCellFormula(
+                    "IFERROR('1000'!B" + (data0 + 1) + "*1,0)");
             wb.write(out);
             return out.toByteArray();
         }
@@ -220,7 +226,7 @@ class ModelProdSalesRollupEngineTest {
     private static byte[] fullWorkbookWithExtraHeader() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             writeProjectSummary(wb, false);
-            Sheet sheet = writePlantSheet(wb, "产销1000", "k", false, false, false);
+            Sheet sheet = writePlantSheet(wb, "1000", "k", false, false, false);
             Row header = sheet.getRow(ModelProdSalesLayout.ROW_HEADER - 1);
             int col = header.getLastCellNum();
             header.createCell(col).setCellValue("乱改列");
@@ -239,7 +245,7 @@ class ModelProdSalesRollupEngineTest {
 
     private static byte[] plantOnlyWorkbook() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            writePlantSheet(wb, "产销1000", "k", false, false, false);
+            writePlantSheet(wb, "1000", "k", false, false, false);
             wb.write(out);
             return out.toByteArray();
         }
@@ -248,7 +254,7 @@ class ModelProdSalesRollupEngineTest {
     private static byte[] invalidPlantWorkbook() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             writeProjectSummary(wb, false);
-            writePlantSheet(wb, "产销1000", "k", false, true, false);
+            writePlantSheet(wb, "1000", "k", false, true, false);
             wb.write(out);
             return out.toByteArray();
         }
@@ -272,7 +278,7 @@ class ModelProdSalesRollupEngineTest {
             data.createCell(0).setCellValue("p-" + i);
             Cell cell = data.createCell(1);
             if (crossLinkToPlant && i == 0) {
-                cell.setCellFormula("'产销1000'!B4");
+                cell.setCellFormula("'1000'!B" + ModelProdSalesLayout.ROW_DATA_START);
             } else {
                 cell.setCellValue(100 + i);
             }
@@ -283,14 +289,17 @@ class ModelProdSalesRollupEngineTest {
                                          boolean omitCustomer, boolean crossLinkToProject) {
         Sheet sheet = wb.createSheet(name);
         writePlantHeaders(sheet, omitCustomer);
-        for (int row = 3; row < 11; row++) {
+        int dataStart0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+        for (int i = 0; i < 8; i++) {
+            int row = dataStart0 + i;
             Row data = sheet.createRow(row);
             data.createCell(0).setCellValue(key);
             Cell cell = data.createCell(1);
-            if (sameSheetFormula && row == 3) {
-                cell.setCellFormula("A4+1");
-            } else if (crossLinkToProject && row == 3) {
-                cell.setCellFormula("'项目汇总'!A11");
+            int excelRow = row + 1;
+            if (sameSheetFormula && i == 0) {
+                cell.setCellFormula("A" + excelRow + "+1");
+            } else if (crossLinkToProject && i == 0) {
+                cell.setCellFormula("'项目汇总'!A" + (ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW + 1));
             } else {
                 cell.setCellValue(row);
             }
@@ -299,9 +308,13 @@ class ModelProdSalesRollupEngineTest {
     }
 
     private static void writePlantHeaders(Sheet sheet, boolean omitCustomer) {
-        sheet.createRow(0);
-        sheet.createRow(1);
-        Row header = sheet.createRow(2);
+        int headerRow0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        for (int r = 0; r <= headerRow0; r++) {
+            if (sheet.getRow(r) == null) {
+                sheet.createRow(r);
+            }
+        }
+        Row header = sheet.getRow(headerRow0);
         List<String> labels = ModelProdSalesRollupHeaderValidator.expectedPlantHeaders(PERIOD);
         int col = 0;
         for (String label : labels) {

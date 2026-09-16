@@ -17,17 +17,22 @@ public interface OutThFormStatusLogMapper extends BaseMapper<OutThFormStatusLog>
     List<java.util.Map<String, Object>> selectLatestAtByForm();
 
     /**
-     * 个人看板延期样本（全部单据）：
-     * - 已转到「已外发」：出苏州 → 首次已外发
+     * 首页看板延期样本（全部单据，按表单计）：
+     * - 已转到「已外发」：出苏州（首条物料）→ 首次已外发
      * - 仍为「待办」（未外发/未结案）：出苏州 → 今天（延期中）
      */
-    @Select("SELECT l.id AS lineId, f.id AS formId, f.form_no AS formNo, "
+    @Select("SELECT f.id AS formId, f.form_no AS formNo, "
             + "ISNULL(f.status, N'') AS formStatus, "
             + "COALESCE(NULLIF(LTRIM(RTRIM(d.actual_suzhou_date)), N''), NULLIF(LTRIM(RTRIM(f.actual_suzhou_date)), N'')) AS suzhouDate, "
             + "ship.shippedAt AS shippedAt "
             + "FROM out_th_form f "
-            + "INNER JOIN out_th_form_line l ON l.form_id = f.id "
-            + "LEFT JOIN out_th_detail d ON d.id = l.legacy_detail_id "
+            + "OUTER APPLY ( "
+            + "  SELECT TOP 1 l.legacy_detail_id AS legacyDetailId "
+            + "  FROM out_th_form_line l "
+            + "  WHERE l.form_id = f.id "
+            + "  ORDER BY CASE WHEN l.line_no IS NULL THEN 2147483647 ELSE l.line_no END, l.id "
+            + ") firstLine "
+            + "LEFT JOIN out_th_detail d ON d.id = firstLine.legacyDetailId "
             + "LEFT JOIN ( "
             + "  SELECT form_id AS formId, MIN(created_at) AS shippedAt "
             + "  FROM out_th_form_status_log "
@@ -44,17 +49,22 @@ public interface OutThFormStatusLogMapper extends BaseMapper<OutThFormStatusLog>
     List<java.util.Map<String, Object>> selectAllShipDelayRows();
 
     /**
-     * 个人看板延期样本（指定创建人）：
-     * - 已转到「已外发」：出苏州 → 首次已外发
+     * 首页看板延期样本（指定创建人，按表单计）：
+     * - 已转到「已外发」：出苏州（首条物料）→ 首次已外发
      * - 仍为「待办」（未外发/未结案）：出苏州 → 今天（延期中）
      */
-    @Select("SELECT l.id AS lineId, f.id AS formId, f.form_no AS formNo, "
+    @Select("SELECT f.id AS formId, f.form_no AS formNo, "
             + "ISNULL(f.status, N'') AS formStatus, "
             + "COALESCE(NULLIF(LTRIM(RTRIM(d.actual_suzhou_date)), N''), NULLIF(LTRIM(RTRIM(f.actual_suzhou_date)), N'')) AS suzhouDate, "
             + "ship.shippedAt AS shippedAt "
             + "FROM out_th_form f "
-            + "INNER JOIN out_th_form_line l ON l.form_id = f.id "
-            + "LEFT JOIN out_th_detail d ON d.id = l.legacy_detail_id "
+            + "OUTER APPLY ( "
+            + "  SELECT TOP 1 l.legacy_detail_id AS legacyDetailId "
+            + "  FROM out_th_form_line l "
+            + "  WHERE l.form_id = f.id "
+            + "  ORDER BY CASE WHEN l.line_no IS NULL THEN 2147483647 ELSE l.line_no END, l.id "
+            + ") firstLine "
+            + "LEFT JOIN out_th_detail d ON d.id = firstLine.legacyDetailId "
             + "LEFT JOIN ( "
             + "  SELECT form_id AS formId, MIN(created_at) AS shippedAt "
             + "  FROM out_th_form_status_log "

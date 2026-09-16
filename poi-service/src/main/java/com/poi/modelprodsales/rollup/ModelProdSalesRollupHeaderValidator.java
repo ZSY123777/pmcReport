@@ -1,6 +1,7 @@
 package com.poi.modelprodsales.rollup;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import org.apache.poi.ss.usermodel.DataFormatter;
@@ -58,7 +59,7 @@ public final class ModelProdSalesRollupHeaderValidator {
                 expected = expectedProjectActiveHeaders(period);
                 allowedExtras = new LinkedHashSet<String>(expectedProjectHistoryWeekLabels(period));
                 headerRow = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
-            } else if (ModelProdSalesConstants.SUMMARY_SHEET_NAME.equals(name)
+            } else if (ModelProdSalesConstants.isSummarySheetName(name)
                     || ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                 // 有才验；没有不报错、叠表时跳过
                 expected = expectedPlantHeaders(period);
@@ -87,7 +88,7 @@ public final class ModelProdSalesRollupHeaderValidator {
     /** 项目汇总：固定列 + 近窗周 + 远月（与个人日期模板活跃表头一致） */
     static List<String> expectedProjectActiveHeaders(YearMonth period) {
         List<String> headers = new ArrayList<String>(Arrays.asList(
-                ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS));
+                ModelProdSalesHeaderCatalog.fillFixedHeaders()));
         YearMonth anchor = period == null ? YearMonth.now() : period;
         for (int i = 0; i < 3; i++) {
             YearMonth ym = anchor.plusMonths(i);
@@ -114,14 +115,19 @@ public final class ModelProdSalesRollupHeaderValidator {
     }
 
     public static List<String> expectedPlantHeaders(YearMonth period) {
-        List<String> headers = new ArrayList<String>(Arrays.asList(ModelProdSalesLayout.FIXED_HEADERS));
+        List<String> headers = new ArrayList<String>();
+        for (String h : ModelProdSalesHeaderCatalog.plantFixedHeaders()) {
+            if (h != null && !h.isEmpty()) {
+                headers.add(h);
+            }
+        }
         List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(period);
         for (Integer year : years) {
             for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
                 headers.add(ModelProdSalesLayout.monthHeaderText(year, month));
             }
         }
-        headers.addAll(Arrays.asList(ModelProdSalesLayout.BRIDGE_HEADERS));
+        headers.addAll(Arrays.asList(ModelProdSalesHeaderCatalog.plantBridgeHeaders()));
         for (Integer year : years) {
             for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
                 for (int week = 0; week < ModelProdSalesLayout.WEEKS_PER_MONTH; week++) {
@@ -170,10 +176,6 @@ public final class ModelProdSalesRollupHeaderValidator {
 
     private static List<String> missingExpected(List<String> expected, List<String> actual) {
         Set<String> actualSet = new LinkedHashSet<String>(actual);
-        // 国别/国际兼容
-        if (actualSet.contains(ModelProdSalesConstants.HEADER_REGION_LEGACY)) {
-            actualSet.add(ModelProdSalesConstants.HEADER_REGION);
-        }
         List<String> missing = new ArrayList<String>();
         for (String label : expected) {
             if (!actualSet.contains(label)) {
@@ -189,7 +191,6 @@ public final class ModelProdSalesRollupHeaderValidator {
         if (allowedExtras != null) {
             allowed.addAll(allowedExtras);
         }
-        allowed.add(ModelProdSalesConstants.HEADER_REGION_LEGACY);
         List<String> unexpected = new ArrayList<String>();
         for (String label : actual) {
             if (!allowed.contains(label)) {

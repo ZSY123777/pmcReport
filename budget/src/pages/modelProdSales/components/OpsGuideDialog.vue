@@ -48,7 +48,7 @@
       <div ref="contentRef" class="guide-content" @scroll.passive="onContentScroll">
         <section id="g-flow" class="guide-sec">
           <h4>六步总览</h4>
-          <p class="guide-lead">登录后按左栏六步走完：公共与主数据准备 → 生成个人产销表 → 产出区确认 → 多份汇总成终表。</p>
+          <p class="guide-lead">登录后按左栏六步走完：公共与项目信息准备 → 生成个人产销表 → 产出区确认 → 多份汇总成终表。</p>
           <div class="mps-flowmap" aria-label="机种产销六步流程">
             <div class="mps-flowmap-vtrack">
               <div class="mps-flowmap-node mps-flowmap-node--root">
@@ -75,10 +75,10 @@
               </div>
 
               <div class="mps-flowmap-stage">
-                <div class="mps-flowmap-stage-title">二、主数据区</div>
+                <div class="mps-flowmap-stage-title">二、项目信息区</div>
                 <div class="mps-flowmap-node mps-flowmap-node--personal">
                   <div>
-                    <strong>主数据 → 产销填写模板</strong>
+                    <strong>项目信息 → 产销填写模板</strong>
                     <em>选月生成填报 Excel</em>
                   </div>
                 </div>
@@ -206,8 +206,8 @@
                 <td class="col-mw">否</td>
               </tr>
               <tr>
-                <td class="col-item">二、主数据区</td>
-                <td class="col-logic">上传主数据；弹窗选月生成「产销填写」模板（也可空表头/汇总版）。本人可删自己的主数据。</td>
+                <td class="col-item">二、项目信息区</td>
+                <td class="col-logic">上传项目信息；弹窗选月生成「产销填写」模板（也可空表头/汇总版）。本人可删自己的项目信息。</td>
                 <td class="col-mw">生成模板时选</td>
               </tr>
               <tr>
@@ -248,7 +248,7 @@
             <tbody>
               <tr>
                 <td class="col-item">汇总（带公式）</td>
-                <td class="col-logic">按勾选顺序纵向叠「项目汇总 / 产销汇总 / 产销xxxx」。个人表若带公式则保留，并按叠表后的行偏移重写引用。</td>
+                <td class="col-logic">按勾选顺序纵向叠「项目汇总 / 汇总 / 1000…」。个人表若带公式则保留，并按叠表后的行偏移重写引用。</td>
                 <td class="col-mw">要在终表里继续改公式、联动计算</td>
               </tr>
               <tr>
@@ -261,7 +261,7 @@
           <ul class="guide-list">
             <li>同产品键多份各叠各套，不去重合并。</li>
             <li>产出名：<code>产销最终_带公式_M-d.xlsx</code> / <code>产销最终_纯数据_M-d.xlsx</code>。</li>
-            <li>终表历史「类型」列可区分两种汇总；旧文件可能仍显示「产销汇总」。</li>
+            <li>终表历史「类型」列可区分两种汇总；旧文件 Sheet 可能仍叫「产销汇总 / 产销1000」。</li>
           </ul>
         </section>
 
@@ -270,26 +270,26 @@
           <table class="guide-table guide-table--compact">
             <thead>
               <tr>
-                <th class="col-item">项</th>
+                <th class="col-item">类别</th>
                 <th class="col-logic">口径</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td class="col-item">产销xxxx · 销售 / 各项</td>
-                <td class="col-logic">← 项目汇总（含投产计划-DP 所用销售，不经产销汇总，避免环引用）</td>
+                <td class="col-item">1000… · 销售 / 各项</td>
+                <td class="col-logic">← 项目汇总（含投产计划-DP 所用销售，不经汇总表，避免环引用）</td>
               </tr>
               <tr>
-                <td class="col-item">产销xxxx · 良率 / 周期 / 厂别比例</td>
+                <td class="col-item">1000… · 良率 / 周期 / 厂别比例</td>
                 <td class="col-logic">← 项目汇总；良率空=1，比例空/「-」=0</td>
               </tr>
               <tr>
-                <td class="col-item">产销汇总各项</td>
-                <td class="col-logic">= SUM(各产销xxxx)；厂别「-」按 0；手改厂别后汇总公式联动</td>
+                <td class="col-item">汇总各项</td>
+                <td class="col-logic">= SUM(各厂别表)；厂别「-」按 0；手改厂别后汇总公式联动</td>
               </tr>
               <tr>
-                <td class="col-item">厂区-DP（A 列）</td>
-                <td class="col-logic">只约束<strong>销售预测</strong>落厂（A 含本厂号才落值，否则 0）；不决定投产计划-DP 写哪厂</td>
+                <td class="col-item">量产PC</td>
+                <td class="col-logic">只约束<strong>销售预测</strong>落厂（含本厂号才落值，否则 0）；不决定投产计划-DP 写哪厂</td>
               </tr>
               <tr>
                 <td class="col-item">投产计划-DP</td>
@@ -301,7 +301,7 @@
               </tr>
               <tr>
                 <td class="col-item">跨厂 +1</td>
-                <td class="col-logic">同产品 ≥2 个产销xxxx；且本厂光学比例有值，并且（模块比例空 或 光% &lt; 模%）。<strong>不再</strong>因「A 命中但光学在别厂」加周</td>
+                <td class="col-logic">同产品 ≥2 个厂别表；且本厂光学比例有值，并且（模块比例空 或 光% &lt; 模%）。<strong>不再</strong>因「A 命中但光学在别厂」加周</td>
               </tr>
               <tr>
                 <td class="col-item">同格多源</td>
@@ -343,11 +343,11 @@
                 <td class="col-logic"><code>PCS_DP_DETAIL填写模板_M-d.xlsx</code></td>
               </tr>
               <tr>
-                <td class="col-item">主数据 · 空模板</td>
+                <td class="col-item">项目信息 · 空模板</td>
                 <td class="col-logic"><code>项目数据填写模板_M-d.xlsx</code></td>
               </tr>
               <tr>
-                <td class="col-item">主数据 → 产销填写</td>
+                <td class="col-item">项目信息 → 产销填写</td>
                 <td class="col-logic"><code>产销填写_M-d.xlsx</code></td>
               </tr>
               <tr>

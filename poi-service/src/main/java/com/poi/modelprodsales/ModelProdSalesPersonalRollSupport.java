@@ -74,9 +74,10 @@ final class ModelProdSalesPersonalRollSupport {
         ModelProdSalesPersonalDateTemplateSupport.DateCols dstCols =
                 ModelProdSalesPersonalDateTemplateSupport.DateCols.of(dstYm);
 
-        int bizCol = indexOfFixedHeader("业务分类");
+        int bizCol = ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
         int headerRow0Expected = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
-        int mergeEnd = ModelProdSalesConstants.DATE_TEMPLATE_MERGE_COL_END;
+        boolean[] mergeFlags = ModelProdSalesHeaderCatalog.fillMergeFlags();
+        int mergeEnd = Math.max(0, mergeFlags.length - 1);
 
         List<String[]> outRows = new ArrayList<>();
         try (Workbook src = ModelProdSalesPoiBootstrap.openWorkbook(sourceBytes, "滚动生成下月")) {
@@ -110,7 +111,8 @@ final class ModelProdSalesPersonalRollSupport {
                 String[] vals = new String[last];
                 for (int c = 0; c < last; c++) {
                     String v = cellText(srcRow.getCell(c));
-                    if (c <= mergeEnd) {
+                    boolean identity = c < mergeFlags.length ? mergeFlags[c] : c <= mergeEnd;
+                    if (identity) {
                         if (!v.isEmpty()) {
                             if (c < carry.length) {
                                 carry[c] = v;
@@ -260,7 +262,7 @@ final class ModelProdSalesPersonalRollSupport {
     }
 
     private static int indexOfFixedHeader(String name) {
-        String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
+        String[] fixed = ModelProdSalesHeaderCatalog.fillFixedHeaders();
         for (int i = 0; i < fixed.length; i++) {
             if (name.equals(fixed[i])) {
                 return i;
