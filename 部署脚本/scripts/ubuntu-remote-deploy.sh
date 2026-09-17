@@ -34,7 +34,7 @@ load_config() {
     val="${val#"${val%%[![:space:]]*}"}"
     val="${val%"${val##*[![:space:]]}"}"
     case "$key" in
-      REMOTE_DIR|REMOTE_AGENT_DIR|SPRING_PROFILE|JAVA_OPTS|BACKEND_JAR_NAME|POI_SERVICE_PORT|PVA_JAR_NAME|PVA_SERVICE_PORT|PVA_JAVA_OPTS|IPORTAL_PASSWORD|FILEVAULT_PASSWORD|ICORD_USERNAME)
+      REMOTE_DIR|REMOTE_AGENT_DIR|SPRING_PROFILE|JAVA_OPTS|BACKEND_JAR_NAME|POI_SERVICE_PORT|PVA_JAR_NAME|PVA_SERVICE_PORT|PVA_JAVA_OPTS|SKIP_PVA_SERVICE|IPORTAL_PASSWORD|FILEVAULT_PASSWORD|ICORD_USERNAME)
         export "$key=$val"
         ;;
     esac
@@ -68,9 +68,11 @@ PVA_JAR_PATH="$DEPLOY_DIR/jar/$PVA_JAR_NAME"
 PVA_NEW_JAR_PATH="${PVA_JAR_NEW_PATH:-$DEPLOY_DIR/jar/${PVA_JAR_NAME}.new}"
 PVA_PORT="$(strip_cr "${PVA_SERVICE_PORT:-8082}")"
 PVA_JAVA_OPTS="$(strip_cr "${PVA_JAVA_OPTS:--Xms256m -Xmx2g}")"
+SKIP_PVA_SERVICE="$(strip_cr "${SKIP_PVA_SERVICE:-0}")"
 
 log "DEPLOY_DIR=$DEPLOY_DIR"
 log "AGENT_DIR=$AGENT_DIR"
+log "SKIP_PVA_SERVICE=$SKIP_PVA_SERVICE"
 
 # ---------- rollback helpers ----------
 TS="$(date +%Y%m%d%H%M%S)"
@@ -293,7 +295,10 @@ if ! wait_backend_health; then
 else
   log "backend new version healthy OK"
 
-  if [[ -f "$PVA_NEW_JAR_PATH" || -f "$PVA_JAR_PATH" ]]; then
+  if [[ "$SKIP_PVA_SERVICE" == "1" || "$SKIP_PVA_SERVICE" == "true" || "$SKIP_PVA_SERVICE" == "yes" ]]; then
+    log "SKIP_PVA_SERVICE=1: skip pva jar swap/start (leave :${PVA_PORT} as-is)"
+    rm -f "$PVA_NEW_JAR_PATH" 2>/dev/null || true
+  elif [[ -f "$PVA_NEW_JAR_PATH" || -f "$PVA_JAR_PATH" ]]; then
     if [[ -f "$PVA_NEW_JAR_PATH" && "$PVA_NEW_JAR_PATH" != "$PVA_JAR_PATH" ]]; then
       mv -f "$PVA_NEW_JAR_PATH" "$PVA_JAR_PATH"
     fi

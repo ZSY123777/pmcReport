@@ -156,8 +156,21 @@ function Ensure-BackendJar {
     return [string]$jarPath
 }
 
+function Test-SkipPvaService {
+    param($Config)
+    $v = [string]$Config["SKIP_PVA_SERVICE"]
+    if ([string]::IsNullOrWhiteSpace($v)) { return $false }
+    $v = $v.Trim().ToLowerInvariant()
+    return ($v -eq "1" -or $v -eq "true" -or $v -eq "yes")
+}
+
 function Ensure-PvaJar {
     param($Config)
+
+    if (Test-SkipPvaService -Config $Config) {
+        Write-Host "SKIP_PVA_SERVICE=1: skip pva-service mvn package" -ForegroundColor Yellow
+        return ""
+    }
 
     $jarPath = [string]$Config["PVA_JAR_PATH"]
     $pvaDir = $Config["PVA_DIR"]
@@ -192,7 +205,7 @@ function Ensure-PvaJar {
     if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
     Push-Location $pvaDir
     try {
-        cmd.exe /c "mvn package -DskipTests > `"$mvnLog`" 2>&1"
+        cmd.exe /c "mvn -q clean package -DskipTests > `"$mvnLog`" 2>&1"
         if (($LASTEXITCODE -ne 0) -or (-not (Test-Path -LiteralPath $jarPath))) {
             throw "pva-service mvn package failed. See $mvnLog"
         }
@@ -286,11 +299,20 @@ Write-Host "OK backend -> $jarPath" -ForegroundColor Green
 
 # ---------- 2b. pva-service jar ----------
 Write-Step "pva-service jar"
-$pvaJarPath = Ensure-PvaJar -Config $config
-if ([string]::IsNullOrWhiteSpace($pvaJarPath) -or -not (Test-Path -LiteralPath $pvaJarPath)) {
-    throw "pva jar path invalid: '$pvaJarPath'"
+$skipPva = Test-SkipPvaService -Config $config
+$pvaJarPath = ""
+$pvaJarName = if ($config["PVA_JAR_NAME"]) { $config["PVA_JAR_NAME"] } else { "pva-service.jar" }
+$pvaJarSha = ""
+if ($skipPva) {
+    Write-Host "SKIP_PVA_SERVICE=1: skip pva jar build/upload/restart" -ForegroundColor Yellow
+} else {
+    $pvaJarPath = Ensure-PvaJar -Config $config
+    if ([string]::IsNullOrWhiteSpace($pvaJarPath) -or -not (Test-Path -LiteralPath $pvaJarPath)) {
+        throw "pva jar path invalid: '$pvaJarPath'"
+    }
+    Write-Host "OK pva -> $pvaJarPath" -ForegroundColor Green
+    $pvaJarSha = Get-FileSha256Hex -Path $pvaJarPath
 }
-Write-Host "OK pva -> $pvaJarPath" -ForegroundColor Green
 
 # ---------- 3. secrets ----------
 Write-Step "remote secrets.env"
@@ -302,11 +324,9 @@ Write-Host "OK secrets -> $stagingSecrets" -ForegroundColor Green
 $deployVersionId = New-DeployVersionId -RepoRoot $config["_REPO_ROOT"] -ReleasesDir (Join-Path $config["_REPO_ROOT"] ".local-deploy\releases")
 Write-Step "deploy version: $deployVersionId"
 $jarName = if ($config["BACKEND_JAR_NAME"]) { $config["BACKEND_JAR_NAME"] } else { "poi-service.jar" }
-$pvaJarName = if ($config["PVA_JAR_NAME"]) { $config["PVA_JAR_NAME"] } else { "pva-service.jar" }
 $agentSha = ""
 $frontendSha = Get-FileSha256Hex -Path $frontendZip
 $jarSha = Get-FileSha256Hex -Path $jarPath
-$pvaJarSha = Get-FileSha256Hex -Path $pvaJarPath
 
 # ---------- 4. desktop-agent ----------
 Write-Step "pack desktop-agent"
@@ -333,7 +353,7 @@ try {
 $agentSha = Get-FileSha256Hex -Path $agentTgz
 Write-Host "OK agent -> $agentTgz" -ForegroundColor Green
 
-$manifest = New-DeployManifestObject -VersionId $deployVersionId -RepoRoot $config["_REPO_ROOT"] -Components @{
+$manifestComponents = @{
     agent = @{
         file = "desktop-agent.tgz"
         sha256 = $agentSha
@@ -347,11 +367,14 @@ $manifest = New-DeployManifestObject -VersionId $deployVersionId -RepoRoot $conf
         file = $jarName
         sha256 = $jarSha
     }
-    pva = @{
+}
+if (-not $skipPva) {
+    $manifestComponents.pva = @{
         file = $pvaJarName
         sha256 = $pvaJarSha
     }
 }
+$manifest = New-DeployManifestObject -VersionId $deployVersionId -RepoRoot $config["_REPO_ROOT"] -Components $manifestComponents
 $manifestPath = Join-Path $StagingDir "deploy.version.json"
 Write-DeployManifestFile -Path $manifestPath -ManifestObject $manifest
 Write-Host "OK manifest -> $manifestPath" -ForegroundColor Green
@@ -400,12 +423,16 @@ try {
         @{ Local = $frontendZip; Remote = "$remoteDir/releases/$deployVersionId/dist.zip"; Label = "dist.zip (release)" },
         @{ Local = $jarPath; Remote = $remoteJarNew; Label = "backend jar (new)" },
         @{ Local = $jarPath; Remote = "$remoteDir/releases/$deployVersionId/$jarName"; Label = "backend jar (release)" },
-        @{ Local = $pvaJarPath; Remote = $remotePvaJarNew; Label = "pva jar (new)" },
-        @{ Local = $pvaJarPath; Remote = "$remoteDir/releases/$deployVersionId/$pvaJarName"; Label = "pva jar (release)" },
         @{ Local = (Join-Path $ScriptsDir "nginx-ubuntu.conf"); Remote = "$remoteDir/nginx-ubuntu.conf"; Label = "nginx-ubuntu.conf" },
         @{ Local = $agentTgz; Remote = "/tmp/desktop-agent-deploy.tgz"; Label = "desktop-agent.tgz" },
         @{ Local = $agentTgz; Remote = "$remoteDir/releases/$deployVersionId/desktop-agent.tgz"; Label = "desktop-agent.tgz (release)" }
     )
+    if (-not $skipPva) {
+        $uploads += @(
+            @{ Local = $pvaJarPath; Remote = $remotePvaJarNew; Label = "pva jar (new)" },
+            @{ Local = $pvaJarPath; Remote = "$remoteDir/releases/$deployVersionId/$pvaJarName"; Label = "pva jar (release)" }
+        )
+    }
 
     foreach ($item in $uploads) {
         $localPath = [string]$item.Local
@@ -417,6 +444,11 @@ try {
         }
         Write-Host "  upload $($item.Label) ..."
         Copy-ToRemote -Config $config -LocalPath $localPath -RemotePath $item.Remote
+    }
+
+    if ($skipPva) {
+        # 清掉上次失败留下的 .new，避免 deploy.sh 误换上坏 jar
+        Invoke-RemoteCommand -Config $config -Command "rm -f $remotePvaJarNew" | Out-Null
     }
 
     $unpackCmd = @"
@@ -439,7 +471,11 @@ bash -lc 'set -euo pipefail; mkdir -p "$remoteParent"; tar -xzf /tmp/desktop-age
     Write-Host "  agent sha256:   $agentSha" -ForegroundColor Gray
     Write-Host "  frontend sha256: $frontendSha" -ForegroundColor Gray
     Write-Host "  backend sha256:  $jarSha" -ForegroundColor Gray
-    Write-Host "  pva sha256:      $pvaJarSha" -ForegroundColor Gray
+    if ($skipPva) {
+        Write-Host "  pva:            SKIPPED (SKIP_PVA_SERVICE=1)" -ForegroundColor Yellow
+    } else {
+        Write-Host "  pva sha256:      $pvaJarSha" -ForegroundColor Gray
+    }
 
     # ---------- 6. remote deploy ----------
     Invoke-RemoteDeploy -Config $config -RemoteDir $remoteDir -RemoteAgent $remoteAgent -RemoteJarNew $remoteJarNew -DeployVersionId $deployVersionId

@@ -60,7 +60,17 @@ if [[ -f "$REL/$JAR_NAME" ]]; then
 fi
 
 PVA_JAR_NAME="${PVA_JAR_NAME:-pva-service.jar}"
-if [[ -f "$REL/$PVA_JAR_NAME" ]]; then
+SKIP_PVA_SERVICE="${SKIP_PVA_SERVICE:-0}"
+if [[ -f "$DEPLOY_DIR/deploy.config" ]]; then
+  cfg_skip="$(grep -E '^[[:space:]]*SKIP_PVA_SERVICE=' "$DEPLOY_DIR/deploy.config" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' | tr -d ' ' || true)"
+  if [[ -n "$cfg_skip" ]]; then
+    SKIP_PVA_SERVICE="$cfg_skip"
+  fi
+fi
+if [[ "$SKIP_PVA_SERVICE" == "1" || "$SKIP_PVA_SERVICE" == "true" || "$SKIP_PVA_SERVICE" == "yes" ]]; then
+  log "  SKIP_PVA_SERVICE=1: not staging pva jar"
+  rm -f "$DEPLOY_DIR/jar/${PVA_JAR_NAME}.new" 2>/dev/null || true
+elif [[ -f "$REL/$PVA_JAR_NAME" ]]; then
   mkdir -p "$DEPLOY_DIR/jar"
   cp -f "$REL/$PVA_JAR_NAME" "$DEPLOY_DIR/jar/${PVA_JAR_NAME}.new"
   log "  OK $PVA_JAR_NAME -> $DEPLOY_DIR/jar/${PVA_JAR_NAME}.new"

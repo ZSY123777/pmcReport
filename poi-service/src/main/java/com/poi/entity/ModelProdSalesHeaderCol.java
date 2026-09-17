@@ -1,0 +1,56 @@
+package com.poi.entity;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import lombok.Data;
+
+import java.time.LocalDateTime;
+
+/**
+ * 机种产销表头列配置（存库）：列号、表头名、分行/合并、可选动态展开规则。
+ */
+@Data
+@TableName("model_prod_sales_header_col")
+public class ModelProdSalesHeaderCol {
+
+    @TableId(type = IdType.AUTO)
+    private Long id;
+
+    @TableField("scope_key")
+    private String scopeKey;
+
+    @TableField("section_name")
+    private String sectionName;
+
+    @TableField("sort_order")
+    private Integer sortOrder;
+
+    @TableField("col_letter")
+    private String colLetter;
+
+    @TableField("col_index")
+    private Integer colIndex;
+
+    @TableField("header_name")
+    private String headerName;
+
+    /** 分行 / 合并 */
+    @TableField("row_mode")
+    private String rowMode;
+
+    /** 默认是否隐藏列（Excel setColumnHidden；连续同状态进同一组合） */
+    @TableField("is_hidden")
+    private Boolean isHidden;
+
+    @TableField("expand_rule")
+    private String expandRule;
+
+    private Boolean enabled;
+
+    private String remark;
+
+    @TableField("updated_at")
+    private LocalDateTime updatedAt;
+}
