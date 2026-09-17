@@ -212,6 +212,13 @@ const allPages = {
     title: 'SAP库存明细导出',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaInventoryExport']
   },
+  pvaBottleneckDetail: {
+    entry: 'src/pages/pvaBottleneckDetail/main.js',
+    template: 'public/index.html',
+    filename: 'pvaBottleneckDetail/index.html',
+    title: '瓶颈明细',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaBottleneckDetail']
+  },
   agentCommand: {
     entry: 'src/pages/agentCommand/main.js',
     template: 'public/index.html',
@@ -254,6 +261,12 @@ module.exports = defineConfig({
   
   devServer: {
     port: 8091,
+    setupMiddlewares(middlewares, devServer) {
+      devServer.app.get('/', (req, res) => {
+        res.redirect(302, '/main/')
+      })
+      return middlewares
+    },
     onListening(devServer) {
       const addr = devServer.server.address()
       const port = typeof addr === 'object' && addr ? addr.port : 0
@@ -262,8 +275,8 @@ module.exports = defineConfig({
         process.exit(1)
       }
     },
-    // 不自动打开浏览器，避免拉起带 --no-sandbox 的调试 Chrome；请手动在常用浏览器访问 localhost:8091
-    open: false,
+    // npm run dev --open 时直接进管理中心，避免打开裸 / 白屏
+    open: '/main/',
     // 编译错误仍显示；关闭「运行时未捕获」全屏层（含 Element Plus 表格触发的 ResizeObserver 误报，真实异常见控制台）
     client: {
       overlay: {
@@ -274,6 +287,7 @@ module.exports = defineConfig({
     },
     historyApiFallback: {
       rewrites: [
+        { from: /^\/$/, to: '/main/index.html' },
         { from: /^\/main/, to: '/main/index.html' },
         { from: /^\/budget/, to: '/budget/index.html' },
         { from: /^\/materialCost/, to: '/materialCost/index.html' },
@@ -304,6 +318,7 @@ module.exports = defineConfig({
         { from: /^\/pvaProjectList/, to: '/pvaProjectList/index.html' },
         { from: /^\/pvaInventoryEdit/, to: '/pvaInventoryEdit/index.html' },
         { from: /^\/pvaInventoryExport/, to: '/pvaInventoryExport/index.html' },
+        { from: /^\/pvaBottleneckDetail/, to: '/pvaBottleneckDetail/index.html' },
         { from: /^\/agentCommand/, to: '/agentCommand/index.html' }
       ]
     },
