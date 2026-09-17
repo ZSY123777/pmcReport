@@ -62,8 +62,76 @@ function Read-DeployConfig {
     $cfg["REMOTE_FRONTEND_ZIP"] = "$remoteDir/dist.zip"
     $cfg["REMOTE_BACKEND_JAR"] = "$remoteDir/jar/$jarName"
     $cfg["REMOTE_PVA_JAR"] = "$remoteDir/jar/$pvaJarName"
+    $cfg["BACKEND_DEPLOY_JAR_PATH"] = Get-DeploySidecarJarPath -ServiceDir $cfg["BACKEND_DIR"] -JarName $jarName
+    $cfg["PVA_DEPLOY_JAR_PATH"] = Get-DeploySidecarJarPath -ServiceDir $cfg["PVA_DIR"] -JarName $pvaJarName
 
     return $cfg
+}
+
+# win-run 占用 target/poi-service.jar；部署打到 target/deploy-build/，避免 rename 失败
+function Get-DeploySidecarJarPath {
+    param(
+        [string]$ServiceDir,
+        [string]$JarName
+    )
+    return Join-Path $ServiceDir ("target\deploy-build\" + $JarName)
+}
+
+function Test-SpringBootFatJar {
+    param(
+        [string]$JarPath,
+        [long]$MinBytes = 20MB
+    )
+    if (-not (Test-Path -LiteralPath $JarPath)) { return $false }
+    if ((Get-Item -LiteralPath $JarPath).Length -lt $MinBytes) { return $false }
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [System.IO.Compression.ZipFile]::OpenRead(((Resolve-Path -LiteralPath $JarPath).Path))
+        try {
+            foreach ($e in $zip.Entries) {
+                if ($e.FullName.StartsWith("BOOT-INF/")) { return $true }
+            }
+        } finally {
+            $zip.Dispose()
+        }
+    } catch {
+        return $false
+    }
+    return $false
+}
+
+function Invoke-MvnPackageSidecar {
+    param(
+        [string]$ServiceDir,
+        [string]$JarName,
+        [string]$LogPath
+    )
+    $outDir = Join-Path $ServiceDir "target\deploy-build"
+    $outJar = Join-Path $outDir $JarName
+    $logDir = Split-Path $LogPath -Parent
+    if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
+    Write-Host "  output -> $outJar (does not overwrite running $JarName)" -ForegroundColor Gray
+    Push-Location $ServiceDir
+    try {
+        cmd.exe /c "mvn package -DskipTests -Dproject.build.directory=target/deploy-build > `"$LogPath`" 2>&1"
+        if (($LASTEXITCODE -ne 0) -or -not (Test-Path -LiteralPath $outJar)) {
+            $hint = ""
+            if (Test-Path -LiteralPath $LogPath) {
+                $lines = Select-String -LiteralPath $LogPath -Pattern '^\[ERROR\]' | Select-Object -Last 5
+                if ($lines) {
+                    $hint = "`n" + ((($lines | ForEach-Object { $_.Line }) -join "`n"))
+                }
+            }
+            throw "mvn package failed. See $LogPath$hint"
+        }
+    } finally {
+        Pop-Location
+    }
+    if (-not (Test-SpringBootFatJar -JarPath $outJar)) {
+        $mb = [math]::Round((Get-Item -LiteralPath $outJar).Length / 1MB, 1)
+        throw "mvn produced a thin jar ($mb MB, no BOOT-INF). Need spring-boot fat jar. See $LogPath"
+    }
+    return [string]$outJar
 }
 
 function Test-DeployConfigReady {

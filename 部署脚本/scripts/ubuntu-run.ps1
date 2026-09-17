@@ -116,44 +116,34 @@ function Resolve-FrontendZip {
 function Ensure-BackendJar {
     param($Config)
 
-    $jarPath = [string]$Config["BACKEND_JAR_PATH"]
     $backendDir = $Config["BACKEND_DIR"]
+    $jarName = if ($Config["BACKEND_JAR_NAME"]) { $Config["BACKEND_JAR_NAME"] } else { "poi-service.jar" }
+    $jarPath = [string]$Config["BACKEND_DEPLOY_JAR_PATH"]
     $srcDir = Join-Path $backendDir "src\main\java"
     $needBuild = $false
     $reason = ""
 
-    if (-not (Test-Path -LiteralPath $jarPath)) {
+    if (-not (Test-SpringBootFatJar -JarPath $jarPath)) {
         $needBuild = $true
-        $reason = "jar missing"
+        $reason = "deploy fat jar missing (will not upload the running thin/locked poi-service.jar)"
     } elseif (Test-Path $srcDir) {
         $newestSrc = Get-ChildItem -Path $srcDir -Filter *.java -Recurse -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
         if ($newestSrc -and $newestSrc.LastWriteTime -gt (Get-Item -LiteralPath $jarPath).LastWriteTime.AddSeconds(2)) {
             $needBuild = $true
-            $reason = "java newer than jar ($($newestSrc.Name) $($newestSrc.LastWriteTime.ToString('HH:mm:ss')) > jar $((Get-Item -LiteralPath $jarPath).LastWriteTime.ToString('HH:mm:ss')))"
+            $reason = "java newer than deploy jar ($($newestSrc.Name) $($newestSrc.LastWriteTime.ToString('HH:mm:ss')) > jar $((Get-Item -LiteralPath $jarPath).LastWriteTime.ToString('HH:mm:ss')))"
         }
     }
 
     if (-not $needBuild) {
-        Write-Host "jar is newer than Java sources, skip mvn" -ForegroundColor Gray
+        Write-Host "deploy jar is newer than Java sources, skip mvn" -ForegroundColor Gray
         return [string]$jarPath
     }
 
     Write-Host "mvn package ($reason) ..." -ForegroundColor Yellow
     $mvnLog = Join-Path $ScriptsDir "logs\ubuntu-run-mvn.log"
-    $logDir = Split-Path $mvnLog -Parent
-    if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
-    Push-Location $backendDir
-    try {
-        cmd.exe /c "mvn package -DskipTests > `"$mvnLog`" 2>&1"
-        if (($LASTEXITCODE -ne 0) -or -not (Test-Path -LiteralPath $jarPath)) {
-            throw "mvn package failed (jar may be locked by local java -jar). See $mvnLog"
-        }
-    } finally {
-        Pop-Location
-    }
-    return [string]$jarPath
+    return (Invoke-MvnPackageSidecar -ServiceDir $backendDir -JarName $jarName -LogPath $mvnLog)
 }
 
 function Test-SkipPvaService {
@@ -295,7 +285,7 @@ $jarPath = Ensure-BackendJar -Config $config
 if ([string]::IsNullOrWhiteSpace($jarPath) -or -not (Test-Path -LiteralPath $jarPath)) {
     throw "backend jar path invalid: '$jarPath'"
 }
-Write-Host "OK backend -> $jarPath" -ForegroundColor Green
+Write-Host "OK backend -> $jarPath ($([math]::Round((Get-Item -LiteralPath $jarPath).Length/1MB, 1)) MB fat jar)" -ForegroundColor Green
 
 # ---------- 2b. pva-service jar ----------
 Write-Step "pva-service jar"

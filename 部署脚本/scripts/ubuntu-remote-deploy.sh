@@ -147,6 +147,41 @@ wait_pva_health() {
   return 1
 }
 
+skip_pva_now() {
+  [[ "$SKIP_PVA_SERVICE" == "1" || "$SKIP_PVA_SERVICE" == "true" || "$SKIP_PVA_SERVICE" == "yes" ]]
+}
+
+pva_is_healthy() {
+  curl -sf "http://127.0.0.1:${PVA_PORT}/pva-api/health" >/dev/null 2>&1
+}
+
+ensure_pva_running() {
+  if pva_is_healthy; then
+    log "pva-service already healthy on :${PVA_PORT}"
+    return 0
+  fi
+  if [[ -f "$PVA_NEW_JAR_PATH" && "$PVA_NEW_JAR_PATH" != "$PVA_JAR_PATH" ]]; then
+    if skip_pva_now; then
+      log "SKIP_PVA_SERVICE=1: not swapping pva jar, start existing $PVA_JAR_PATH"
+      rm -f "$PVA_NEW_JAR_PATH" 2>/dev/null || true
+    else
+      mv -f "$PVA_NEW_JAR_PATH" "$PVA_JAR_PATH"
+    fi
+  fi
+  if [[ ! -f "$PVA_JAR_PATH" ]]; then
+    log "ERROR: pva-service jar missing ($PVA_JAR_PATH); /pvaDashboard/ will 502"
+    return 1
+  fi
+  log "start pva-service (was down; /pva-api needs :${PVA_PORT}) ..."
+  start_pva "$PVA_JAR_PATH"
+  if ! wait_pva_health; then
+    log "ERROR: pva-service :${PVA_PORT} failed to start, see $DEPLOY_DIR/logs/pva-service.log"
+    tail -n 40 "$DEPLOY_DIR/logs/pva-service.log" 2>/dev/null || true
+    return 1
+  fi
+  return 0
+}
+
 apply_nginx_pva() {
   local conf="$DEPLOY_DIR/nginx-ubuntu.conf"
   if [[ ! -f "$conf" ]]; then
@@ -266,6 +301,13 @@ if [[ ! -f "$NEW_JAR_PATH" ]]; then
   exit 1
 fi
 
+new_jar_size="$(stat -c%s "$NEW_JAR_PATH" 2>/dev/null || echo 0)"
+if [[ "${new_jar_size:-0}" -lt 20000000 ]]; then
+  log "ERROR: new backend jar is ${new_jar_size} bytes (need spring-boot fat jar, typically 40MB+)"
+  log "ERROR: refusing to swap live poi-service. Previous version stays running."
+  exit 1
+fi
+
 if [[ -f "$JAR_PATH" ]]; then
   cp -f "$JAR_PATH" "$JAR_BAK_PATH"
   log "backed up old backend jar: $JAR_BAK_PATH"
@@ -274,7 +316,11 @@ else
 fi
 
 stop_backend
-stop_pva
+if skip_pva_now && pva_is_healthy; then
+  log "SKIP_PVA_SERVICE=1: leave healthy pva-service running"
+else
+  stop_pva
+fi
 
 # only mv when new jar is a .new path; legacy upload may set NEW_JAR_PATH == JAR_PATH
 if [[ "$NEW_JAR_PATH" != "$JAR_PATH" ]]; then
@@ -285,6 +331,7 @@ start_backend "$JAR_PATH"
 
 if ! wait_backend_health; then
   log "ERROR: new backend failed to start, rolling back old backend..."
+  tail -n 80 "$DEPLOY_DIR/logs/poi-service.log" 2>/dev/null || true
   if restore_backend_from_backup; then
     rollback_happened=1
     log "backend rolled back and healthy. frontend kept on old dist (new not committed)."
@@ -294,23 +341,6 @@ if ! wait_backend_health; then
   fi
 else
   log "backend new version healthy OK"
-
-  if [[ "$SKIP_PVA_SERVICE" == "1" || "$SKIP_PVA_SERVICE" == "true" || "$SKIP_PVA_SERVICE" == "yes" ]]; then
-    log "SKIP_PVA_SERVICE=1: skip pva jar swap/start (leave :${PVA_PORT} as-is)"
-    rm -f "$PVA_NEW_JAR_PATH" 2>/dev/null || true
-  elif [[ -f "$PVA_NEW_JAR_PATH" || -f "$PVA_JAR_PATH" ]]; then
-    if [[ -f "$PVA_NEW_JAR_PATH" && "$PVA_NEW_JAR_PATH" != "$PVA_JAR_PATH" ]]; then
-      mv -f "$PVA_NEW_JAR_PATH" "$PVA_JAR_PATH"
-    fi
-    start_pva "$PVA_JAR_PATH"
-    if ! wait_pva_health; then
-      log "ERROR: pva-service :${PVA_PORT} failed to start, see $DEPLOY_DIR/logs/pva-service.log"
-      tail -n 40 "$DEPLOY_DIR/logs/pva-service.log" 2>/dev/null || true
-      exit 1
-    fi
-  else
-    log "warn: pva-service jar not found, skip :8082"
-  fi
 
   apply_nginx_pva || true
 
@@ -331,6 +361,11 @@ else
   else
     log "frontend committed OK: http://127.0.0.1/main/"
   fi
+fi
+
+if ! ensure_pva_running; then
+  log "ERROR: pva-service not up; PVA homepage /pvaDashboard/ will show empty (502 /pva-api)"
+  exit 1
 fi
 
 # ---------- 3. agent credentials ----------
@@ -452,18 +487,19 @@ restart_agent() {
 }
 
 restart_agent
-verify_deploy_version
 if [[ "$rollback_happened" -eq 1 ]]; then
-  log "deploy finished (rolled back to previous frontend/backend)"
-else
-  if [[ -f "$DEPLOY_DIR/scripts/deploy-control.sh" ]]; then
-    bash "$DEPLOY_DIR/scripts/deploy-control.sh" mark-success || true
-  else
-    ver="$(cat "$DEPLOY_DIR/active-version.txt" 2>/dev/null || true)"
-    if [[ -n "$ver" ]]; then
-      printf '%s\n' "$ver" >"$DEPLOY_DIR/last-success-version.txt"
-      log "marked last-success version: $ver"
-    fi
-  fi
-  log "deploy finished"
+  log "skip version sha check: live jar is the previous (rollback) copy"
+  log "ERROR: new backend did not go live; previous frontend/backend still serving"
+  exit 1
 fi
+verify_deploy_version
+if [[ -f "$DEPLOY_DIR/scripts/deploy-control.sh" ]]; then
+  bash "$DEPLOY_DIR/scripts/deploy-control.sh" mark-success || true
+else
+  ver="$(cat "$DEPLOY_DIR/active-version.txt" 2>/dev/null || true)"
+  if [[ -n "$ver" ]]; then
+    printf '%s\n' "$ver" >"$DEPLOY_DIR/last-success-version.txt"
+    log "marked last-success version: $ver"
+  fi
+fi
+log "deploy finished"
