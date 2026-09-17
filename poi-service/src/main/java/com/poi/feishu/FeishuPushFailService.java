@@ -1,5 +1,6 @@
 package com.poi.feishu;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.poi.entity.FeishuBot;
 import com.poi.entity.FeishuPushFailLog;
 import com.poi.entity.FileVaultUser;
@@ -17,13 +18,24 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * 飞书推送失败：落库堆积，并尝试私信通知值班人（默认赖金荣）。
+ * 飞书推送失败：落库后按 1 分钟间隔最多重试 3 次；三次都失败才私信告警（默认赖金荣）。
  */
 @Slf4j
 @Service
 public class FeishuPushFailService {
 
     public static final String BIZ_OUTTH_FORM = "outth_form";
+
+    public static final String CHANNEL_GROUP_TEXT = "group_text";
+    public static final String CHANNEL_DM = "dm";
+    public static final String CHANNEL_IMAGE = "image";
+    public static final String CHANNEL_OTHER = "other";
+
+    public static final String ALERT_PENDING = "pending";
+    public static final String ALERT_RECOVERED = "recovered";
+
+    public static final int MAX_RETRY = 3;
+    public static final long RETRY_INTERVAL_MINUTES = 1L;
 
     private static final List<String> DEFAULT_ALERT_NAMES = List.of("赖金荣");
 
@@ -42,23 +54,151 @@ public class FeishuPushFailService {
     @Autowired
     private FeishuProperties feishuProperties;
 
+    /** 兼容旧调用：通道记为 other，入队后走重试，不立刻告警。 */
     public void recordAndAlert(String eventKey, String formNo, String payloadText, String errorMessage) {
+        recordAndAlert(eventKey, formNo, payloadText, errorMessage, CHANNEL_OTHER);
+    }
+
+    /**
+     * 首次失败：落库并预约 1 分钟后首次重试；此时不私信告警。
+     */
+    public void recordAndAlert(String eventKey, String formNo, String payloadText,
+                               String errorMessage, String channel) {
         FeishuPushFailLog row = new FeishuPushFailLog();
         row.setBizType(BIZ_OUTTH_FORM);
         row.setEventKey(trimTo(eventKey, 64));
         row.setFormNo(trimTo(formNo, 128));
+        row.setChannel(normalizeChannel(channel));
         row.setPayloadText(payloadText);
         row.setErrorMessage(trimTo(errorMessage, 2000));
-        row.setAlertStatus("pending");
+        row.setAlertStatus(ALERT_PENDING);
+        row.setRetryCount(0);
+        row.setNextRetryAt(LocalDateTime.now().plusMinutes(RETRY_INTERVAL_MINUTES));
         row.setCreatedAt(LocalDateTime.now());
         try {
             failLogMapper.insert(row);
-            log.warn("飞书推送失败已落库 id={} event={} formNo={} err={}",
-                    row.getId(), eventKey, formNo, errorMessage);
+            log.warn("飞书推送失败已入队重试 id={} channel={} event={} formNo={} nextRetryAt={} err={}",
+                    row.getId(), row.getChannel(), eventKey, formNo, row.getNextRetryAt(), errorMessage);
         } catch (Exception e) {
             log.error("飞书推送失败落库异常 event={} formNo={}: {}", eventKey, formNo, e.getMessage(), e);
         }
-        tryAlert(row);
+    }
+
+    /**
+     * 扫描到期失败单并重复消费；成功标 recovered，满 3 次仍失败才私信告警。
+     * @return 本次处理条数
+     */
+    public int consumeDueRetries() {
+        LocalDateTime now = LocalDateTime.now();
+        List<FeishuPushFailLog> due;
+        try {
+            due = failLogMapper.selectList(new LambdaQueryWrapper<FeishuPushFailLog>()
+                    .eq(FeishuPushFailLog::getAlertStatus, ALERT_PENDING)
+                    .le(FeishuPushFailLog::getNextRetryAt, now)
+                    .lt(FeishuPushFailLog::getRetryCount, MAX_RETRY)
+                    .orderByAsc(FeishuPushFailLog::getNextRetryAt)
+                    .orderByAsc(FeishuPushFailLog::getId)
+                    .last("OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY"));
+        } catch (Exception e) {
+            log.warn("扫描飞书推送失败重试队列异常: {}", e.getMessage());
+            return 0;
+        }
+        if (due == null || due.isEmpty()) return 0;
+
+        int handled = 0;
+        for (FeishuPushFailLog row : due) {
+            try {
+                consumeOne(row);
+                handled++;
+            } catch (Exception e) {
+                log.warn("飞书失败重试消费异常 id={}: {}", row.getId(), e.getMessage());
+                bumpRetryOrAlert(row, "重试消费异常: " + e.getMessage());
+            }
+        }
+        return handled;
+    }
+
+    private void consumeOne(FeishuPushFailLog row) {
+        int attempt = (row.getRetryCount() == null ? 0 : row.getRetryCount()) + 1;
+        RetryResult result = tryResend(row);
+        if (result.ok) {
+            row.setRetryCount(attempt);
+            row.setErrorMessage(trimTo(result.message, 2000));
+            row.setNextRetryAt(null);
+            updateAlert(row, ALERT_RECOVERED, "第" + attempt + "次重试成功: " + result.message);
+            log.info("飞书推送重试成功 id={} attempt={} channel={} formNo={}",
+                    row.getId(), attempt, row.getChannel(), row.getFormNo());
+            return;
+        }
+        bumpRetryOrAlert(row, result.message);
+    }
+
+    private void bumpRetryOrAlert(FeishuPushFailLog row, String err) {
+        int attempt = (row.getRetryCount() == null ? 0 : row.getRetryCount()) + 1;
+        row.setRetryCount(attempt);
+        row.setErrorMessage(trimTo(err, 2000));
+        if (attempt >= MAX_RETRY) {
+            row.setNextRetryAt(null);
+            failLogMapper.updateById(row);
+            log.warn("飞书推送重试耗尽 id={} attempts={} formNo={} err={}",
+                    row.getId(), attempt, row.getFormNo(), err);
+            tryAlert(row);
+            return;
+        }
+        row.setNextRetryAt(LocalDateTime.now().plusMinutes(RETRY_INTERVAL_MINUTES));
+        row.setAlertStatus(ALERT_PENDING);
+        row.setAlertDetail(trimTo("第" + attempt + "次重试失败，下次=" + row.getNextRetryAt(), 1000));
+        failLogMapper.updateById(row);
+        log.warn("飞书推送重试失败已预约下次 id={} attempt={}/{} next={} err={}",
+                row.getId(), attempt, MAX_RETRY, row.getNextRetryAt(), err);
+    }
+
+    private RetryResult tryResend(FeishuPushFailLog row) {
+        String channel = normalizeChannel(row.getChannel());
+        String payload = row.getPayloadText();
+        if (!StringUtils.hasText(payload)) {
+            return RetryResult.fail("无 payload，无法重发");
+        }
+        if (CHANNEL_IMAGE.equals(channel)) {
+            return RetryResult.fail("图片推送无落库载荷，无法自动重发");
+        }
+        if (CHANNEL_OTHER.equals(channel) && !looksLikeRenderedText(payload)) {
+            return RetryResult.fail("非文本通道/无有效文案，无法自动重发");
+        }
+        if (CHANNEL_DM.equals(channel)) {
+            String creator = configService.findFormCreator(row.getFormNo());
+            int expected = configService.dmRecipientCount(creator);
+            if (expected <= 0) {
+                return RetryResult.fail("无私信接收人（创建人/物料管理员缺 open_id）");
+            }
+            // 图片私信失败单：payload 不是完整文案，无法按文本重发
+            if (StringUtils.hasText(payload) && payload.startsWith("建单物料表图片")) {
+                return RetryResult.fail("图片私信无落库载荷，无法自动重发");
+            }
+            int sent = configService.sendOutthDmText(payload, creator);
+            if (sent >= expected) {
+                return RetryResult.ok("私信重发成功 sent=" + sent + "/" + expected);
+            }
+            return RetryResult.fail("私信重发未全部成功 sent=" + sent + "/" + expected);
+        }
+        // group_text / other 有文案 → 按群文本重发
+        int expected = configService.selectedChatIds().size();
+        if (expected <= 0) {
+            return RetryResult.fail("无勾选推送群");
+        }
+        if (!configService.shouldPushText()) {
+            return RetryResult.fail("群文字通道未启用");
+        }
+        int sent = configService.sendOutthGroupText(payload);
+        if (sent >= expected) {
+            return RetryResult.ok("群文本重发成功 sent=" + sent + "/" + expected);
+        }
+        return RetryResult.fail("群文本重发未全部成功 sent=" + sent + "/" + expected);
+    }
+
+    private static boolean looksLikeRenderedText(String payload) {
+        String t = payload.trim();
+        return t.contains("【") || t.contains("单据") || t.length() > 20;
     }
 
     private void tryAlert(FeishuPushFailLog row) {
@@ -122,6 +262,9 @@ public class FeishuPushFailService {
         sb.append("【飞书推送失败】外发泰国单据提醒\n");
         sb.append("事件：").append(nz(row.getEventKey())).append('\n');
         sb.append("单号：").append(nz(row.getFormNo())).append('\n');
+        sb.append("通道：").append(nz(row.getChannel())).append('\n');
+        sb.append("重试：").append(row.getRetryCount() == null ? 0 : row.getRetryCount())
+                .append('/').append(MAX_RETRY).append(" 均失败\n");
         sb.append("错误：").append(nz(row.getErrorMessage())).append('\n');
         if (row.getId() != null) {
             sb.append("日志ID：").append(row.getId()).append('\n');
@@ -162,6 +305,16 @@ public class FeishuPushFailService {
         }
     }
 
+    private static String normalizeChannel(String channel) {
+        if (!StringUtils.hasText(channel)) return CHANNEL_OTHER;
+        String c = channel.trim().toLowerCase();
+        if (CHANNEL_GROUP_TEXT.equals(c) || CHANNEL_DM.equals(c)
+                || CHANNEL_IMAGE.equals(c) || CHANNEL_OTHER.equals(c)) {
+            return c;
+        }
+        return CHANNEL_OTHER;
+    }
+
     private static String nz(String v) {
         return StringUtils.hasText(v) ? v : "—";
     }
@@ -171,5 +324,23 @@ public class FeishuPushFailService {
         String t = v.trim();
         if (t.length() <= max) return t;
         return t.substring(0, max);
+    }
+
+    private static final class RetryResult {
+        final boolean ok;
+        final String message;
+
+        private RetryResult(boolean ok, String message) {
+            this.ok = ok;
+            this.message = message;
+        }
+
+        static RetryResult ok(String message) {
+            return new RetryResult(true, message);
+        }
+
+        static RetryResult fail(String message) {
+            return new RetryResult(false, message);
+        }
     }
 }

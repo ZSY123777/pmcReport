@@ -87,7 +87,7 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
         int prodIdx = wb.getSheetIndex(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
         // 兼容旧文件已命名为「产销汇总」的月集成
         if (prodIdx < 0) {
-            int legacy = wb.getSheetIndex(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
+            int legacy = wb.getSheetIndex(ModelProdSalesConstants.SUMMARY_SHEET_NAME_LEGACY);
             // 仅当还没有厂别加总表、且存在名为产销汇总、结构像月集成时——无法可靠区分。
             // 写公式前 IntegrateEngine 已改成「项目汇总」；此处只处理仍叫「产销数据」的。
             if (legacy >= 0 && wb.getSheetIndex(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME) < 0) {
@@ -136,7 +136,7 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
             String name = wb.getSheetName(i);
             if (ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name)) {
                 hasProject = true;
-            } else if (ModelProdSalesConstants.SUMMARY_SHEET_NAME.equals(name)) {
+            } else if (ModelProdSalesConstants.isSummarySheetName(name)) {
                 hasPlantRollup = true;
             } else if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                 plantNames.add(name);
@@ -153,8 +153,11 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
         if (hasProject && wb.getSheetIndex(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME) >= 0) {
             wb.setSheetOrder(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME, order++);
         }
-        if (hasPlantRollup && wb.getSheetIndex(ModelProdSalesConstants.SUMMARY_SHEET_NAME) >= 0) {
-            wb.setSheetOrder(ModelProdSalesConstants.SUMMARY_SHEET_NAME, order++);
+        if (hasPlantRollup) {
+            String summaryName = ModelProdSalesConstants.findSummarySheetName(wb);
+            if (summaryName != null) {
+                wb.setSheetOrder(summaryName, order++);
+            }
         }
         for (String name : plantNames) {
             if (wb.getSheetIndex(name) >= 0) {

@@ -11,4 +11,7 @@ public interface FileVaultUserMapper extends BaseMapper<FileVaultUser> {
 
     @Select("SELECT TOP 1 * FROM file_vault_user WHERE username = #{username}")
     FileVaultUser selectByUsername(@Param("username") String username);
+
+    @Select("SELECT TOP 1 * FROM file_vault_user WHERE LOWER(username) = LOWER(#{username}) ORDER BY id ASC")
+    FileVaultUser selectByUsernameIgnoreCase(@Param("username") String username);
 }

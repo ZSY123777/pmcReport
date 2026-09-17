@@ -148,9 +148,10 @@ final class ModelProdSalesPersonalCollectSupport {
         if (singleSheetWorkbooks == null || singleSheetWorkbooks.isEmpty()) {
             throw new IllegalArgumentException("该月版本尚无已上传的产销数据");
         }
-        int mergeEnd = ModelProdSalesConstants.DATE_TEMPLATE_MERGE_COL_END;
+        boolean[] mergeFlags = ModelProdSalesHeaderCatalog.fillMergeFlags();
+        int mergeEnd = Math.max(0, mergeFlags.length - 1);
         String firstBiz = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES[0];
-        int bizCol = indexOfFixedHeader("业务分类");
+        int bizCol = ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
         int headerRow0Expected = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
         YearMonth ym = period != null ? period : YearMonth.now();
         ModelProdSalesPersonalDateTemplateSupport.DateCols dstCols =
@@ -197,7 +198,8 @@ final class ModelProdSalesPersonalCollectSupport {
                     String[] vals = new String[last];
                     for (int c = 0; c < last; c++) {
                         String v = cellText(srcRow.getCell(c));
-                        if (c <= mergeEnd) {
+                        boolean identity = c < mergeFlags.length ? mergeFlags[c] : c <= mergeEnd;
+                        if (identity) {
                             if (!v.isEmpty()) {
                                 if (c < carry.length) {
                                     carry[c] = v;
@@ -248,13 +250,10 @@ final class ModelProdSalesPersonalCollectSupport {
         if (byHeader == null) {
             byHeader = Map.of();
         }
-        String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
+        String[] fixed = ModelProdSalesHeaderCatalog.fillFixedHeaders();
         for (int c = 0; c < dstCols.fixedCount; c++) {
             String h = c < fixed.length ? fixed[c] : "";
             String v = h.isEmpty() ? "" : nullToEmpty(byHeader.get(h));
-            if (v.isEmpty() && ModelProdSalesConstants.HEADER_REGION.equals(h)) {
-                v = nullToEmpty(byHeader.get(ModelProdSalesConstants.HEADER_REGION_LEGACY));
-            }
             if (v.isEmpty()) {
                 v = cellAt(srcVals, c);
             }
@@ -310,7 +309,7 @@ final class ModelProdSalesPersonalCollectSupport {
     }
 
     private static int indexOfFixedHeader(String name) {
-        String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
+        String[] fixed = ModelProdSalesHeaderCatalog.fillFixedHeaders();
         for (int i = 0; i < fixed.length; i++) {
             if (name.equals(fixed[i])) {
                 return i;
@@ -343,11 +342,6 @@ final class ModelProdSalesPersonalCollectSupport {
                 continue;
             }
             if (!actualSet.contains(e.toLowerCase(java.util.Locale.ROOT))) {
-                if (ModelProdSalesConstants.HEADER_REGION.equals(e)
-                        && actualSet.contains(ModelProdSalesConstants.HEADER_REGION_LEGACY
-                        .toLowerCase(java.util.Locale.ROOT))) {
-                    continue;
-                }
                 issues.add("缺列「" + e + "」");
             }
         }

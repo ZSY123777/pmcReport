@@ -59,11 +59,11 @@ class ModelProdSalesPersonalCollectSupportTest {
     void stripHistoryWeekHeaders_dropsBeforeAnchor() {
         YearMonth anchor = YearMonth.of(2026, 7);
         List<String> actual = List.of(
-                "厂区-DP", "客户",
+                "量产PC", "客户",
                 "25/7/1", "26/6/22", "26/7/1", "Oct-26");
         List<String> stripped = ModelProdSalesPersonalCollectSupport.stripHistoryWeekHeaders(
                 actual, anchor, 2);
-        assertEquals(List.of("厂区-DP", "客户", "26/7/1", "Oct-26"), stripped);
+        assertEquals(List.of("量产PC", "客户", "26/7/1", "Oct-26"), stripped);
     }
 
     @Test
@@ -89,12 +89,12 @@ class ModelProdSalesPersonalCollectSupportTest {
     @Test
     void diffHeadersByPresence_onlyReportsMissingLabels() {
         List<String> issues = ModelProdSalesPersonalCollectSupport.diffHeadersByPresence(
-                List.of("厂区-DP", "26/7/1", "Oct-26"),
-                List.of("Oct-26", "额外列", "厂区-DP", "26/7/1"));
+                List.of("量产PC", "26/7/1", "Oct-26"),
+                List.of("Oct-26", "额外列", "量产PC", "26/7/1"));
         assertTrue(issues.isEmpty());
         issues = ModelProdSalesPersonalCollectSupport.diffHeadersByPresence(
-                List.of("厂区-DP", "26/7/1"),
-                List.of("厂区-DP"));
+                List.of("量产PC", "26/7/1"),
+                List.of("量产PC"));
         assertEquals(1, issues.size());
         assertTrue(issues.get(0).contains("26/7/1"));
         assertFalse(issues.get(0).contains("列 "));
@@ -197,7 +197,7 @@ class ModelProdSalesPersonalCollectSupportTest {
     @Test
     void extract_requiresProdSalesSheet_andReportsHeaderIssues() throws Exception {
         YearMonth ym = YearMonth.of(2026, 7);
-        byte[] bad = buildWorkbook("产销数据", List.of("厂区-DP", "客户", "乱序列"));
+        byte[] bad = buildWorkbook("产销数据", List.of("量产PC", "客户", "乱序列"));
         ModelProdSalesPersonalCollectSupport.ExtractResult r =
                 ModelProdSalesPersonalCollectSupport.extractAndValidate(bad, ym);
         assertFalse(r.headerOk());
@@ -216,7 +216,7 @@ class ModelProdSalesPersonalCollectSupportTest {
         try (Workbook wb = new XSSFWorkbook(new java.io.ByteArrayInputStream(stacked))) {
             Sheet sheet = wb.getSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
             int headerIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
-            assertEquals("厂区-DP", sheet.getRow(headerIdx).getCell(0).getStringCellValue());
+            assertEquals("部门", sheet.getRow(headerIdx).getCell(0).getStringCellValue());
             assertEquals("A1", sheet.getRow(headerIdx + 1).getCell(0).getStringCellValue());
             assertEquals("B1", sheet.getRow(headerIdx + 2).getCell(0).getStringCellValue());
             assertTrue(sheet.getLastRowNum() >= headerIdx + 2);

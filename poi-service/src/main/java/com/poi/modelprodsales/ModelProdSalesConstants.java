@@ -12,14 +12,17 @@ public final class ModelProdSalesConstants {
 
     /**
      * 月集成最终名（个人产销数据叠加后的项目级源表）。
-     * 厂别「产销xxxx」公式直链此 Sheet；原名曾误用「产销汇总」。
+     * 厂别 Sheet（如「1000」）公式直链此 Sheet；原名曾误用「产销汇总」。
      */
     public static final String PROJECT_SUMMARY_SHEET_NAME = "项目汇总";
 
     /**
-     * 厂别产销加总表：同产品套去重，月/周 = 各「产销xxxx」对应格相加。
+     * 厂别加总表：同产品套各项 = 各厂别 Sheet（1000/2000…）对应格相加。
      */
-    public static final String SUMMARY_SHEET_NAME = "产销汇总";
+    public static final String SUMMARY_SHEET_NAME = "汇总";
+
+    /** @deprecated 历史 Sheet 名，读取时与 {@link #SUMMARY_SHEET_NAME} 等价 */
+    public static final String SUMMARY_SHEET_NAME_LEGACY = "产销汇总";
 
     /** 投产厂区主数据 Sheet */
     public static final String SHEET_PLANT_MASTER = "投产厂区";
@@ -29,50 +32,54 @@ public final class ModelProdSalesConstants {
 
     public static final String RATIO_HEADER = "比例";
 
-    /** 生成产销 Sheet 名前缀，如 产销1000、产销2000 */
-    public static final String OUTPUT_SHEET_PREFIX = "产销";
+    /**
+     * 历史厂别 Sheet 名前缀（如 产销1000）。
+     * 新生成仅用厂别号本身（1000、5000…），见 {@link #plantOutputSheetName}。
+     */
+    public static final String OUTPUT_SHEET_PREFIX_LEGACY = "产销";
 
     /**
-     * 误用过的合并 Sheet 名（裁剪时删除，最终只保留 产销1000…）。
+     * 误用过的合并 Sheet 名（裁剪时删除，最终只保留厂别号 Sheet）。
      */
     public static final String[] LEGACY_COMBINED_PLANT_SHEETS = {"产销", "产销+厂别"};
 
     /**
-     * 产品唯一键 = 全部主数据列（与 {@link #MASTER_DATA_HEADERS} 一致）。
-     * 仅作身份标识；主数据汇总 / 产销表叠套均<strong>不按此键去重合并</strong>，同键多套并存。
+     * 项目信息列（主数据 / 产品唯一键 / 厂别表 A–R）。
+     * 厂别表随后 S「类别」，月份从 T 起，见 {@link com.poi.modelprodsales.integrate.ModelProdSalesLayout#FIXED_HEADERS}。
      */
-    public static final String[] PRODUCT_UNIQUE_KEY_HEADERS = {
-            "厂区-DP", "客户", "国别", "系列", "机种", "版本",
-            "项目代码", "配置", "PIC分类"
+    public static final String[] PROJECT_INFO_HEADERS = {
+            "部门", "速率", "量产PC", "项目号", "RD/智禾 PC",
+            "SM/MM", "平台", "大机种", "机种-DP/MRP", "客户", "配置",
+            "上月未开工单", "WIP(换算成模块产出)",
+            "Module 库存", "VIM库存", "未清销售PC", "Total良率", "PIC版本"
     };
 
-    /** 固定列「国别」（旧模板表头「国际」仍可读） */
-    public static final String HEADER_REGION = "国别";
-    /** @deprecated 历史表头，读取时归一为 {@link #HEADER_REGION} */
-    public static final String HEADER_REGION_LEGACY = "国际";
+    /**
+     * 产品唯一键 = 全部项目信息列（与 {@link #MASTER_DATA_HEADERS} 一致）。
+     * 仅作身份标识；主数据汇总 / 产销表叠套均<strong>不按此键去重合并</strong>，同键多套并存。
+     */
+    public static final String[] PRODUCT_UNIQUE_KEY_HEADERS = PROJECT_INFO_HEADERS;
 
-    /** 表头归一：国际 → 国别；其余原样 */
+    /** 表头原样返回（不再做旧列名归一） */
     public static String canonicalFixedHeader(String header) {
-        if (HEADER_REGION_LEGACY.equals(header)) {
-            return HEADER_REGION;
-        }
         return header;
     }
 
-    /** 取固定列值：优先规范名「国别」，兼容旧键「国际」 */
+    /** 取固定列值：仅按规范名精确匹配 */
     public static String fixedFieldValue(java.util.Map<String, String> fields, String canonicalHeader) {
         if (fields == null || canonicalHeader == null) {
             return "";
         }
         String v = fields.get(canonicalHeader);
-        if (v != null) {
-            return v;
+        return v == null ? "" : v;
+    }
+
+    /** 在表头列映射中查找列下标：仅精确匹配 */
+    public static Integer findHeaderCol(java.util.Map<String, Integer> colByHeader, String canonicalHeader) {
+        if (colByHeader == null || canonicalHeader == null) {
+            return null;
         }
-        if (HEADER_REGION.equals(canonicalHeader)) {
-            v = fields.get(HEADER_REGION_LEGACY);
-            return v == null ? "" : v;
-        }
-        return "";
+        return colByHeader.get(canonicalHeader);
     }
 
     /** 销售预测源 Sheet（月数据公式引用） */
@@ -99,23 +106,32 @@ public final class ModelProdSalesConstants {
             "应用场景", "备注"
     };
 
-    /** 主数据模板 Sheet（步骤 2） */
+    /** 项目信息模板 Sheet（步骤 2；Sheet 名历史兼容「主数据模板」） */
     public static final String SHEET_MASTER_DATA = "主数据模板";
 
-    /** 主数据上传模板表头（非日期）；同时即产品唯一键列全集 */
-    public static final String[] MASTER_DATA_HEADERS = PRODUCT_UNIQUE_KEY_HEADERS;
+    /** 项目信息上传模板表头（非日期）；同时即产品唯一键列全集 */
+    public static final String[] MASTER_DATA_HEADERS = PROJECT_INFO_HEADERS;
 
-    /** 产销数据模板固定表头（第 10 行）；业务分类 = 原「项」 */
+    /**
+     * 产销数据模板固定表头（第 14 行）：项目信息 + 「业务分类」
+     * （填报表末列；厂别表对应位置为「类别」）。
+     */
     public static final String[] DATE_TEMPLATE_FIXED_HEADERS = {
-            "厂区-DP", "客户", "国别", "系列", "机种", "版本",
-            "大机种", "项目代码", "SM/MM", "平台", "配置", "PIC分类", "业务分类"
+            "部门", "速率", "量产PC", "项目号", "RD/智禾 PC",
+            "SM/MM", "平台", "大机种", "机种-DP/MRP", "客户", "配置",
+            "上月未开工单", "WIP(换算成模块产出)",
+            "Module 库存", "VIM库存", "未清销售PC", "Total良率", "PIC版本",
+            "业务分类"
     };
 
-    /** 日期模板中主数据合并列（不含业务分类） */
-    public static final int DATE_TEMPLATE_MERGE_COL_END = 11;
+    /** 日期模板中项目信息合并列（不含业务分类） */
+    public static final int DATE_TEMPLATE_MERGE_COL_END = PROJECT_INFO_HEADERS.length - 1;
 
-    /** 产销数据模板表头所在 Excel 行号（1-based） */
-    public static final int DATE_TEMPLATE_HEADER_ROW = 10;
+    /**
+     * 产销数据模板表头所在 Excel 行号（1-based）。
+     * 上方留空 12 行，第 13 行为分组行，第 14 行为表头。
+     */
+    public static final int DATE_TEMPLATE_HEADER_ROW = 14;
 
     /**
      * 每套主数据展开的业务分类行。
@@ -241,17 +257,47 @@ public final class ModelProdSalesConstants {
     public static final String COL_OPTICAL_YIELD = "光学良率";
     public static final String COL_MODULE_YIELD = "模块良率";
 
+    /** 厂别结果 Sheet 名：纯厂别号，如 1000、5000 */
     public static String plantOutputSheetName(String plantId) {
-        return OUTPUT_SHEET_PREFIX + plantId;
+        return plantId == null ? "" : plantId.trim();
     }
 
-    /** 「产销1000」等厂别结果 Sheet（不含「项目汇总」「产销汇总」「产销数据」、不含误用的合并名） */
+    /** 是否为加总表 Sheet（「汇总」或历史「产销汇总」） */
+    public static boolean isSummarySheetName(String name) {
+        if (name == null || name.isEmpty()) {
+            return false;
+        }
+        String trimmed = name.trim();
+        return SUMMARY_SHEET_NAME.equals(trimmed) || SUMMARY_SHEET_NAME_LEGACY.equals(trimmed);
+    }
+
+    /** 工作簿中的加总表名（优先新名「汇总」） */
+    public static String findSummarySheetName(org.apache.poi.ss.usermodel.Workbook wb) {
+        if (wb == null) {
+            return null;
+        }
+        if (wb.getSheet(SUMMARY_SHEET_NAME) != null) {
+            return SUMMARY_SHEET_NAME;
+        }
+        if (wb.getSheet(SUMMARY_SHEET_NAME_LEGACY) != null) {
+            return SUMMARY_SHEET_NAME_LEGACY;
+        }
+        return null;
+    }
+
+    /** 工作簿中的加总表 Sheet；没有则 null */
+    public static org.apache.poi.ss.usermodel.Sheet findSummarySheet(org.apache.poi.ss.usermodel.Workbook wb) {
+        String name = findSummarySheetName(wb);
+        return name == null ? null : wb.getSheet(name);
+    }
+
+    /** 「1000」等厂别结果 Sheet（不含「项目汇总」「汇总」「产销数据」、不含误用的合并名） */
     public static boolean isPlantOutputSheetName(String name) {
         if (name == null || name.isEmpty()) {
             return false;
         }
         String trimmed = name.trim();
-        if (SUMMARY_SHEET_NAME.equals(trimmed)
+        if (isSummarySheetName(trimmed)
                 || PROJECT_SUMMARY_SHEET_NAME.equals(trimmed)
                 || SHEET_PROD_SALES_DATA.equals(trimmed)) {
             return false;
@@ -261,22 +307,33 @@ public final class ModelProdSalesConstants {
                 return false;
             }
         }
-        // 产销 + 厂别号（纯数字），如 产销1000
-        if (!trimmed.startsWith(OUTPUT_SHEET_PREFIX)
-                || trimmed.length() <= OUTPUT_SHEET_PREFIX.length()) {
+        // 新名：纯厂别号
+        if (isDigitsOnly(trimmed)) {
+            return true;
+        }
+        // 历史：产销 + 厂别号，如 产销1000
+        if (!trimmed.startsWith(OUTPUT_SHEET_PREFIX_LEGACY)
+                || trimmed.length() <= OUTPUT_SHEET_PREFIX_LEGACY.length()) {
             return false;
         }
-        String suffix = trimmed.substring(OUTPUT_SHEET_PREFIX.length());
-        for (int i = 0; i < suffix.length(); i++) {
-            if (!Character.isDigit(suffix.charAt(i))) {
+        String suffix = trimmed.substring(OUTPUT_SHEET_PREFIX_LEGACY.length());
+        return isDigitsOnly(suffix);
+    }
+
+    private static boolean isDigitsOnly(String s) {
+        if (s == null || s.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            if (!Character.isDigit(s.charAt(i))) {
                 return false;
             }
         }
-        return !suffix.isEmpty();
+        return true;
     }
 
     /**
-     * 集成过程中可清掉的旧结果 Sheet（厂别产销 / 旧引擎产销汇总）。
+     * 集成过程中可清掉的旧结果 Sheet（厂别表 / 加总表）。
      * 个人填报「产销数据」不在此列；最终簿里「项目汇总」= 月集成重命名，在裁剪阶段处理。
      */
     public static boolean isGeneratedOutputSheet(String name) {
@@ -287,8 +344,7 @@ public final class ModelProdSalesConstants {
                 || PROJECT_SUMMARY_SHEET_NAME.equals(name.trim())) {
             return false;
         }
-        return SUMMARY_SHEET_NAME.equals(name)
-                || isPlantOutputSheetName(name);
+        return isSummarySheetName(name) || isPlantOutputSheetName(name);
     }
 
     public static final String MODE_FORMULA = "formula";

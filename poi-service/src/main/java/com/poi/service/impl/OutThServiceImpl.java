@@ -216,7 +216,7 @@ public class OutThServiceImpl implements OutThService {
     }
 
     /**
-     * 物料延期统计：
+     * 表单延期统计（按表单数量，出苏州取首条物料）：
      * - createdBy == null：全部单据（超管/物料管理员）
      * - 否则：仅该创建人
      * - 已外发：出苏州 → 首次「已外发」

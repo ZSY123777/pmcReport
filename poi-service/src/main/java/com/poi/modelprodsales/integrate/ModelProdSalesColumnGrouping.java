@@ -13,17 +13,21 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
  *   <li>组合2 — 看月：月+桥接可见，周列隐藏</li>
  *   <li>组合3 — 看周：仅月+桥接默认折叠，周列始终平铺展开（无周分组）</li>
  * </ol>
- * 「月+桥接」组含：全部月列、Total、产出与回复差异、WIP+投产*良率与产出差异、备注（及左右空列）。
- * 固定区（厂区-DP～PIC分类 + 项）默认全部可见。不用 POI {@code groupColumn}（重叠 CTCol 会导致 Excel +/- 失效），改为重建干净大纲。
+ * 「月+桥接」组含：全部月列、Total、备注（及可选左右空列）。
+ * 固定区（图3 项目信息 A–O + 预留 P–R + 类别 S）默认全部可见。不用 POI {@code groupColumn}（重叠 CTCol 会导致 Excel +/- 失效），改为重建干净大纲。
+ * 同时将表头上方第 1～9 行编成行组并默认折叠（隐藏），左侧 +/- 可展开。
  */
 public final class ModelProdSalesColumnGrouping {
 
     public static final String[] COMBO1_FIXED_HEADERS = {
-            "厂区-DP", "客户", "国别", "系列", "机种", "版本", "大机种",
-            "项目代码", "SM/MM", "平台", "配置", "PIC分类", "项"
+            "部门", "速率", "量产PC", "项目号", "RD/智禾 PC",
+            "SM/MM", "平台", "大机种", "机种-DP/MRP", "客户", "配置",
+            "上月未开工单", "WIP(换算成模块产出)",
+            "Module 库存", "VIM库存", "未清销售PC", "Total良率", "PIC版本",
+            ModelProdSalesLayout.HEADER_CATEGORY
     };
 
-    public static final String COMBO2_DYNAMIC_LABEL = "月+Total/差异/备注";
+    public static final String COMBO2_DYNAMIC_LABEL = "月+Total/备注";
     public static final String COMBO3_DYNAMIC_LABEL = "周数据";
 
     public enum ViewMode {
@@ -48,7 +52,7 @@ public final class ModelProdSalesColumnGrouping {
         applyView(sheet, cols, ViewMode.WEEK_FOCUS);
     }
 
-    /** 组合2：看月（含 Total / 差异 / 备注） */
+    /** 组合2：看月（含 Total / 备注） */
     public static void applyCombo2MonthView(Sheet sheet, ModelProdSalesColumnMap cols) {
         applyView(sheet, cols, ViewMode.MONTH_FOCUS);
     }
@@ -71,6 +75,46 @@ public final class ModelProdSalesColumnGrouping {
         xssf.setDisplayGuts(true);
         ensureOutlinePr(xssf);
         rebuildColumnOutlines(xssf, cols, mode);
+        applyHiddenTopBlankRows(xssf);
+    }
+
+    /**
+     * 第 1～9 行留空区：编成一层行组并默认折叠隐藏。
+     * 摘要行在组下方（第 10 行分组标签），Excel 左侧会出现 +/-。
+     */
+    static void applyHiddenTopBlankRows(XSSFSheet sheet) {
+        int lastBlank0 = ModelProdSalesLayout.ROW_WEEK_GROUP - 2;
+        if (sheet == null || lastBlank0 < 0) {
+            return;
+        }
+        for (int r = 0; r <= lastBlank0; r++) {
+            if (sheet.getRow(r) == null) {
+                sheet.createRow(r);
+            }
+        }
+        try {
+            sheet.ungroupRow(0, lastBlank0);
+        } catch (RuntimeException ignored) {
+            // 尚未分组时部分 POI 版本会抛错
+        }
+        sheet.groupRow(0, lastBlank0);
+        sheet.setRowSumsBelow(true);
+        sheet.setRowGroupCollapsed(lastBlank0, true);
+        for (int r = 0; r <= lastBlank0; r++) {
+            org.apache.poi.ss.usermodel.Row row = sheet.getRow(r);
+            if (row != null) {
+                row.setZeroHeight(true);
+            }
+        }
+        // 折叠组可能波及摘要行；显式保证第 10/11 行可见
+        org.apache.poi.ss.usermodel.Row weekGroup = sheet.getRow(ModelProdSalesLayout.ROW_WEEK_GROUP - 1);
+        if (weekGroup != null) {
+            weekGroup.setZeroHeight(false);
+        }
+        org.apache.poi.ss.usermodel.Row header = sheet.getRow(ModelProdSalesLayout.ROW_HEADER - 1);
+        if (header != null) {
+            header.setZeroHeight(false);
+        }
     }
 
     public static boolean isGroupCollapsed(XSSFSheet sheet, int col0) {
@@ -221,6 +265,9 @@ public final class ModelProdSalesColumnGrouping {
         if (!ct.getSheetFormatPr().isSetOutlineLevelCol()) {
             ct.getSheetFormatPr().setOutlineLevelCol((short) 1);
         }
+        if (!ct.getSheetFormatPr().isSetOutlineLevelRow()) {
+            ct.getSheetFormatPr().setOutlineLevelRow((short) 1);
+        }
         if (ct.getSheetPr() == null) {
             ct.addNewSheetPr();
         }
@@ -228,5 +275,6 @@ public final class ModelProdSalesColumnGrouping {
             ct.getSheetPr().addNewOutlinePr();
         }
         ct.getSheetPr().getOutlinePr().setSummaryRight(false);
+        ct.getSheetPr().getOutlinePr().setSummaryBelow(true);
     }
 }

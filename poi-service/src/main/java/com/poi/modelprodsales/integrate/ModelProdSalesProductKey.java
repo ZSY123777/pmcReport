@@ -5,7 +5,7 @@ import com.poi.modelprodsales.ModelProdSalesConstants;
 import java.util.Map;
 
 /**
- * 产品唯一键：全部主数据列（厂区-DP…PIC分类）。
+ * 产品唯一键：全部项目信息列（图3）。
  * 同键不合并，只用于标识；叠表时各套并存。
  */
 public final class ModelProdSalesProductKey {
@@ -25,24 +25,25 @@ public final class ModelProdSalesProductKey {
         return sb.toString();
     }
 
-    /** @deprecated 缺配置/PIC 时键不完整；请优先 {@link #of(Map)} */
+    /** @deprecated 缺列时键不完整；请优先 {@link #of(Map)} */
     public static String ofParts(String plantDp, String customer, String country, String series,
                                  String model, String version, String projectCode) {
         return ofParts(plantDp, customer, country, series, model, version, projectCode, null, null);
     }
 
+    /** @deprecated 请优先 {@link #of(Map)}；参数按旧列顺序映射到新键 */
     public static String ofParts(String plantDp, String customer, String country, String series,
                                  String model, String version, String projectCode,
                                  String config, String picCategory) {
-        return ModelProdSalesKeyNormalizer.norm(plantDp) + "\u0001"
-                + ModelProdSalesKeyNormalizer.norm(customer) + "\u0001"
-                + ModelProdSalesKeyNormalizer.norm(country) + "\u0001"
-                + ModelProdSalesKeyNormalizer.norm(series) + "\u0001"
-                + ModelProdSalesKeyNormalizer.norm(model) + "\u0001"
-                + ModelProdSalesKeyNormalizer.norm(version) + "\u0001"
-                + ModelProdSalesKeyNormalizer.norm(projectCode) + "\u0001"
-                + ModelProdSalesKeyNormalizer.norm(config) + "\u0001"
-                + ModelProdSalesKeyNormalizer.norm(picCategory);
+        Map<String, String> m = new java.util.LinkedHashMap<String, String>();
+        m.put("量产PC", plantDp);
+        m.put("客户", customer);
+        m.put("机种-DP/MRP", model);
+        m.put("项目号", projectCode);
+        m.put("配置", config);
+        m.put("PIC版本", picCategory);
+        // 旧国别/系列/版本不再计入唯一键
+        return of(m);
     }
 
     public static boolean isBlank(String productKey) {

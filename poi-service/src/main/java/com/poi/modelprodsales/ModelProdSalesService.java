@@ -46,6 +46,16 @@ public interface ModelProdSalesService {
     /** 公式版 / 数据版导出历史（不含二进制） */
     List<Map<String, Object>> listIntegrateHistory();
 
+    /**
+     * 六步「表头」弹窗：从库表读取列号 / 表头名 / 分行|合并，动态列按 period 展开。
+     * @param stepKey public|master|export|output|confirm|rollup
+     * @param period  yyyy-MM，可空（默认当月）
+     */
+    Map<String, Object> headerMeta(String stepKey, String period);
+
+    /** 保存表头配置编辑（分行/合并、隐藏、表头名） */
+    Map<String, Object> saveHeaderColEdits(java.util.List<java.util.Map<String, Object>> edits);
+
     Map<String, Object> uploadPublicWorkbook(MultipartFile file, String sheetName, String username) throws Exception;
 
     /** 上传主数据模板（追加记录） */

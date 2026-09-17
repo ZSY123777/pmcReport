@@ -103,7 +103,7 @@ export default {
         this.scope === 'all' ? '统计范围：全部单据' : '统计范围：本人创建',
         '出苏州→已外发；仍待办未外发/结案的按今天计为延期中'
       ]
-      if (this.sampleCount) parts.push(`样本 ${this.sampleCount} 行`)
+      if (this.sampleCount) parts.push(`样本 ${this.sampleCount} 单`)
       if (this.ongoingCount) parts.push(`延期中 ${this.ongoingCount}`)
       return parts.join('；')
     },

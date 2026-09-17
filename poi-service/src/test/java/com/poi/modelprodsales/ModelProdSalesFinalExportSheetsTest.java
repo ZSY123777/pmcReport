@@ -75,12 +75,11 @@ class ModelProdSalesFinalExportSheetsTest {
 
             Row dataRow = plant.getRow(ModelProdSalesLayout.ROW_DATA_START - 1);
             assertNotNull(dataRow);
-            assertEquals("厂区A", dataRow.getCell(ModelProdSalesLayout.COL_PLANT_DP).getStringCellValue());
+            assertEquals("1000", dataRow.getCell(ModelProdSalesLayout.COL_MASS_PC).getStringCellValue());
             assertEquals("客户A", dataRow.getCell(ModelProdSalesLayout.COL_CUSTOMER).getStringCellValue());
-            assertEquals("机种A", dataRow.getCell(ModelProdSalesLayout.COL_MODEL).getStringCellValue());
             assertEquals("大机种A", dataRow.getCell(ModelProdSalesLayout.COL_MAJOR_MODEL).getStringCellValue());
             assertEquals("配置A", dataRow.getCell(ModelProdSalesLayout.COL_CONFIG).getStringCellValue());
-            assertEquals("CN", dataRow.getCell(ModelProdSalesLayout.COL_COUNTRY).getStringCellValue());
+            assertEquals("P001", dataRow.getCell(ModelProdSalesLayout.COL_PROJECT_NO).getStringCellValue());
 
             Sheet project = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
             assertTrue(project.getNumMergedRegions() > 0);
@@ -91,22 +90,22 @@ class ModelProdSalesFinalExportSheetsTest {
             org.apache.poi.ss.usermodel.Cell rollupBn = rollup.getRow(bnRow).getCell(cols.weekCol(0, 7, 0));
             assertEquals(CellType.FORMULA, rollupBn.getCellType());
             // 产销汇总各项 = SUM(产销xxxx)，不再直链项目汇总
-            assertTrue(rollupBn.getCellFormula().contains("产销1000"),
+            assertTrue(rollupBn.getCellFormula().contains("1000"),
                     "产销汇总瓶颈应 SUM 厂别表: " + rollupBn.getCellFormula());
             assertFalse(rollupBn.getCellFormula().contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME),
                     rollupBn.getCellFormula());
 
             int rollupModIn = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_MODULE_INPUT;
             String rollupModInF = rollup.getRow(rollupModIn).getCell(cols.weekCol(0, 7, 0)).getCellFormula();
-            assertTrue(rollupModInF.contains("产销1000"),
+            assertTrue(rollupModInF.contains("1000"),
                     "产销汇总模块投入应 SUM 厂别表: " + rollupModInF);
             int rollupSales = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_SALES_FORECAST;
             String rollupSalesF = rollup.getRow(rollupSales).getCell(cols.weekCol(0, 7, 0)).getCellFormula();
-            assertTrue(rollupSalesF.contains("产销1000"),
+            assertTrue(rollupSalesF.contains("1000"),
                     "产销汇总销售也应 SUM 厂别表: " + rollupSalesF);
             int rollupDp = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_DP_PLAN;
             String rollupDpF = rollup.getRow(rollupDp).getCell(cols.weekCol(0, 7, 0)).getCellFormula();
-            assertTrue(rollupDpF.contains("产销1000"),
+            assertTrue(rollupDpF.contains("1000"),
                     "产销汇总投产计划-DP 应 SUM 厂别表: " + rollupDpF);
             assertFalse(rollupDpF.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME),
                     "产销汇总 DP 不应再直链项目汇总算式: " + rollupDpF);
@@ -146,7 +145,8 @@ class ModelProdSalesFinalExportSheetsTest {
             // Optics=-4、Module=0 → lead=4；销售 26/7/22 → DP 填入 26/6/22
             String dpJunW3F = plant.getRow(dpRow0).getCell(junW3).getCellFormula();
             // 厂别 DP 销售=项目汇总「销售预测」，再 × 光学厂别比例（不经产销汇总、不用本表已过滤销售）
-            assertFalse(dpJunW3F.contains(ModelProdSalesConstants.SUMMARY_SHEET_NAME),
+            String dpWithoutProject = dpJunW3F.replace(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME, "");
+            assertFalse(dpWithoutProject.contains(ModelProdSalesConstants.SUMMARY_SHEET_NAME),
                     "厂别投产计划-DP 销售不应再链产销汇总: " + dpJunW3F);
             assertTrue(dpJunW3F.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME),
                     "厂别 DP 销售/良率/比例应取自项目汇总: " + dpJunW3F);
@@ -355,7 +355,7 @@ class ModelProdSalesFinalExportSheetsTest {
 
             String rollupF = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME)
                     .getRow(bnRow).getCell(cols.weekCol(0, 7, 0)).getCellFormula();
-            assertTrue(rollupF.contains("产销1000") && rollupF.contains("产销5000"),
+            assertTrue(rollupF.contains("1000") && rollupF.contains("5000"),
                     "产销汇总瓶颈应 SUM 各厂别表: " + rollupF);
             assertFalse(rollupF.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), rollupF);
         }
@@ -488,7 +488,7 @@ class ModelProdSalesFinalExportSheetsTest {
     }
 
     private static byte[] buildBundle(boolean withPlant1000) throws Exception {
-        return buildBundle(withPlant1000, false, "厂区A");
+        return buildBundle(withPlant1000, false, withPlant1000 ? "1000" : "厂区A");
     }
 
     private static byte[] buildBundle(boolean withPlant1000, boolean withPlant5000, String plantDp)
@@ -498,19 +498,15 @@ class ModelProdSalesFinalExportSheetsTest {
         String[] cats = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES;
         for (int i = 0; i < cats.length; i++) {
             String[] row = new String[ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length];
-            row[0] = plantDp;
-            row[1] = "客户A";
-            row[2] = "CN";
-            row[3] = "系列A";
-            row[4] = "机种A";
-            row[5] = "V1";
-            row[6] = "大机种A";
-            row[7] = "P001";
-            row[8] = "SM";
-            row[9] = "平台A";
+            // 图3：部门/速率/量产PC/项目号/RD/机种-DP/MRP/客户/配置/…/PIC版本/业务分类
+            row[2] = plantDp;
+            row[3] = "P001";
+            row[7] = "大机种A";
+            row[8] = "大机种A";
+            row[9] = "客户A";
             row[10] = "配置A";
-            row[11] = "PIC";
-            row[12] = cats[i];
+            row[17] = "PIC";
+            row[18] = cats[i];
             rows[i] = row;
         }
         byte[] styled = ModelProdSalesPersonalDateTemplateSupport.buildStyledFromDataRows(ym, List.of(rows));
@@ -520,33 +516,45 @@ class ModelProdSalesFinalExportSheetsTest {
             int headerRow0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
             Row header = sheet.getRow(headerRow0);
             int firstDyn = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length;
-            String week = ModelProdSalesLayout.weekHeaderText(2026, 7, 0);
-            int weekCol = -1;
+            int weekColJul1 = -1;
+            int weekColJul22 = -1;
             for (int c = firstDyn; c < header.getLastCellNum(); c++) {
-                if (week.equals(header.getCell(c).getStringCellValue())) {
-                    weekCol = c;
-                    break;
+                String h = header.getCell(c).getStringCellValue();
+                if (ModelProdSalesLayout.weekHeaderText(2026, 7, 0).equals(h)) {
+                    weekColJul1 = c;
+                }
+                if (ModelProdSalesLayout.weekHeaderText(2026, 7, 3).equals(h)) {
+                    weekColJul22 = c;
                 }
             }
-            assertTrue(weekCol > 0);
+            assertTrue(weekColJul1 > 0);
+            assertTrue(weekColJul22 > 0);
             int dataStart = headerRow0 + 1;
-            sheet.getRow(dataStart).createCell(weekCol).setCellValue(40);
-            sheet.getRow(dataStart + 1).createCell(weekCol).setCellValue(10);
-            sheet.getRow(dataStart + 2).createCell(weekCol).setCellValue(0.9);
-            sheet.getRow(dataStart + 3).createCell(weekCol).setCellValue(0.95);
-            sheet.getRow(dataStart + 4).createCell(weekCol).setCellValue(-4);
-            // Module 周期 0：DP 总周期 = |−4|+|0|=4，对应「销售 26/7/22 → DP 26/6/22」
-            sheet.getRow(dataStart + 5).createCell(weekCol).setCellValue(0);
-            if (withPlant1000) {
-                sheet.getRow(dataStart + 6).createCell(weekCol).setCellValue(1);
-                sheet.getRow(dataStart + 10).createCell(weekCol).setCellValue(1);
-            }
-            if (withPlant5000) {
-                sheet.getRow(dataStart + 8).createCell(weekCol).setCellValue(1);
-                sheet.getRow(dataStart + 12).createCell(weekCol).setCellValue(1);
-            }
+            // 销量放在 26/7/22，配合 Optics 周期 -4、Module 0 → DP 落在 26/6/22
+            fillWeekFacts(sheet, dataStart, weekColJul22, withPlant1000, withPlant5000);
+            // 近窗其它周也铺良率/周期/比例，避免空窗
+            fillWeekFacts(sheet, dataStart, weekColJul1, withPlant1000, withPlant5000);
+            sheet.getRow(dataStart).getCell(weekColJul1).setCellValue(0);
             wb.write(out);
             return out.toByteArray();
+        }
+    }
+
+    private static void fillWeekFacts(Sheet sheet, int dataStart, int weekCol,
+                                      boolean withPlant1000, boolean withPlant5000) {
+        sheet.getRow(dataStart).createCell(weekCol).setCellValue(40);
+        sheet.getRow(dataStart + 1).createCell(weekCol).setCellValue(10);
+        sheet.getRow(dataStart + 2).createCell(weekCol).setCellValue(0.9);
+        sheet.getRow(dataStart + 3).createCell(weekCol).setCellValue(0.95);
+        sheet.getRow(dataStart + 4).createCell(weekCol).setCellValue(-4);
+        sheet.getRow(dataStart + 5).createCell(weekCol).setCellValue(0);
+        if (withPlant1000) {
+            sheet.getRow(dataStart + 6).createCell(weekCol).setCellValue(1);
+            sheet.getRow(dataStart + 10).createCell(weekCol).setCellValue(1);
+        }
+        if (withPlant5000) {
+            sheet.getRow(dataStart + 8).createCell(weekCol).setCellValue(1);
+            sheet.getRow(dataStart + 12).createCell(weekCol).setCellValue(1);
         }
     }
 }

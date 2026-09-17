@@ -12,8 +12,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.TreeSet;
 
 /**
  * 从「产销数据 / 月集成」Sheet 抽取数据套（每套 14 行业务分类），供产销表表头与数据区使用。
@@ -24,19 +22,13 @@ public final class ModelProdSalesProdSalesDataSupport {
     }
 
     /**
-     * 月版本锚点覆盖的自然年（用于产销表动态列）：
-     * 过期历史（本年优先，1–3 月可含上年）+ 向前滚 {@link ModelProdSalesPersonalDateTemplateSupport#ROLLING_MONTHS} 月。
+     * 产销表动态列覆盖的自然年：月版本所在年 + 下一年（今年、明年）。
+     * 例：2026-09 → 2026、2027。
      */
     public static List<Integer> yearsCoveringRollingWindow(YearMonth periodYm) {
         YearMonth ym = periodYm != null ? periodYm : YearMonth.now();
-        Set<Integer> years = new TreeSet<>();
-        for (YearMonth cur : ModelProdSalesPersonalDateTemplateSupport.resolveHistoryMonths(ym)) {
-            years.add(cur.getYear());
-        }
-        for (YearMonth cur : ModelProdSalesPersonalDateTemplateSupport.resolveRollingMonths(ym)) {
-            years.add(cur.getYear());
-        }
-        return new ArrayList<>(years);
+        int y = ym.getYear();
+        return List.of(y, y + 1);
     }
 
     public static List<ModelProdSalesRecord> extractRecords(Workbook wb) {
@@ -69,7 +61,7 @@ public final class ModelProdSalesProdSalesDataSupport {
     }
 
     /**
-     * 按固定表头行（第 10 行）与每套 14 行业务分类抽取数据套。
+     * 按固定表头行（第 14 行）与每套 14 行业务分类抽取数据套。
      * 不按产品唯一键去重；同键多套并存。机种列映射为汇总「机种-DP/MRP」。
      */
     public static List<ModelProdSalesRecord> extractRecords(Sheet sheet) {
@@ -82,14 +74,14 @@ public final class ModelProdSalesProdSalesDataSupport {
         if (header == null) {
             return out;
         }
-        int majorCol = indexOfHeader(header, "大机种");
-        int modelCol = indexOfHeader(header, "机种");
+        int modelCol = indexOfHeader(header, "机种-DP/MRP");
         int customerCol = indexOfHeader(header, "客户");
         int configCol = indexOfHeader(header, "配置");
         int bizCol = indexOfHeader(header, "业务分类");
-        if (majorCol < 0 || modelCol < 0 || customerCol < 0 || configCol < 0) {
+        if (modelCol < 0 || customerCol < 0 || configCol < 0) {
             return out;
         }
+        int majorCol = modelCol;
         Map<String, Integer> colByHeader = new LinkedHashMap<>();
         short lastCell = header.getLastCellNum();
         for (int c = 0; c < lastCell; c++) {
@@ -117,11 +109,11 @@ public final class ModelProdSalesProdSalesDataSupport {
                 }
             }
             Map<String, String> fixedFields = new LinkedHashMap<>();
-            for (String h : ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS) {
+            for (String h : ModelProdSalesHeaderCatalog.fillFixedHeaders()) {
                 if (ModelProdSalesConstants.COL_BIZ_CATEGORY.equals(h)) {
                     continue;
                 }
-                Integer c = colByHeader.get(h);
+                Integer c = ModelProdSalesConstants.findHeaderCol(colByHeader, h);
                 if (c == null) {
                     continue;
                 }
@@ -135,7 +127,7 @@ public final class ModelProdSalesProdSalesDataSupport {
             if (!record.hasAnyKey() && ModelProdSalesProductKey.isBlank(record.productUniqueKey())) {
                 continue;
             }
-            // 不按产品唯一键去重：同键多套并存（唯一键=全部主数据列，仅标识）
+            // 不按产品唯一键去重：同键多套并存（唯一键=全部项目信息列，仅标识）
             out.add(record);
         }
         return out;

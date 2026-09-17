@@ -32,4 +32,7 @@ public interface OutThFormMapper extends BaseMapper<OutThForm> {
 
     @Select("SELECT form_no FROM out_th_form WHERE form_no LIKE #{prefix} + N'%'")
     List<String> selectFormNosStartingWith(@Param("prefix") String prefix);
+
+    @Select("SELECT TOP 1 * FROM out_th_form WHERE form_no = #{formNo} ORDER BY id DESC")
+    OutThForm selectByFormNo(@Param("formNo") String formNo);
 }

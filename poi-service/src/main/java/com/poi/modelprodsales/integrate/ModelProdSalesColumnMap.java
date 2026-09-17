@@ -1,9 +1,11 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+
 import java.util.List;
 
 /**
- * 动态列区间：月区 | 空 | 桥接 | 空 | 周区。
+ * 动态列区间：月区 | Total | 备注 | 周区（可配置左右空列，当前为 0）。
  * 可选 {@link #periodAnchor()}：表月版本，用于折叠锚点之前的历史周/月列。
  */
 public final class ModelProdSalesColumnMap {
@@ -26,14 +28,21 @@ public final class ModelProdSalesColumnMap {
     public ModelProdSalesColumnMap(List<Integer> years, java.time.YearMonth periodAnchor) {
         this.years = years;
         this.periodAnchor = periodAnchor;
-        this.monthStart = ModelProdSalesLayout.FIXED_COL_COUNT;
+        this.monthStart = ModelProdSalesHeaderCatalog.plantFixedCount();
         this.monthCount = ModelProdSalesLayout.monthCount(years);
-        this.spacerLeft = monthStart + monthCount;
-        this.bridgeStart = spacerLeft + ModelProdSalesLayout.BRIDGE_SPACER_COUNT;
-        this.spacerRight = bridgeStart + ModelProdSalesLayout.BRIDGE_COL_COUNT;
-        this.weekStart = spacerRight + ModelProdSalesLayout.BRIDGE_SPACER_COUNT;
+        if (ModelProdSalesLayout.BRIDGE_SPACER_COUNT <= 0) {
+            this.spacerLeft = -1;
+            this.bridgeStart = monthStart + monthCount;
+            this.spacerRight = -1;
+            this.weekStart = bridgeStart + ModelProdSalesLayout.BRIDGE_COL_COUNT;
+        } else {
+            this.spacerLeft = monthStart + monthCount;
+            this.bridgeStart = spacerLeft + ModelProdSalesLayout.BRIDGE_SPACER_COUNT;
+            this.spacerRight = bridgeStart + ModelProdSalesLayout.BRIDGE_COL_COUNT;
+            this.weekStart = spacerRight + ModelProdSalesLayout.BRIDGE_SPACER_COUNT;
+        }
         this.weekCount = ModelProdSalesLayout.weekCount(years);
-        this.totalCols = ModelProdSalesLayout.totalColCount(years);
+        this.totalCols = weekStart + weekCount;
     }
 
     public List<Integer> getYears() {
@@ -147,22 +156,32 @@ public final class ModelProdSalesColumnMap {
         return weekCol(yearIndex, month, ModelProdSalesLayout.WEEKS_PER_MONTH - 1);
     }
 
-    /** 月列：第 3 行表头为 Jan-26 等 */
+    /** 月列：主表头行为 YYYY-MM */
+
     public boolean isMonthCol(int col0) {
         return col0 >= monthStart() && col0 <= monthEnd();
     }
 
-    /** 周列：第 3 行表头为 26/1/1 等，第 2 行有 Jan-26 分组 */
+    /** 周列：主表头行为 26/1/1 等，上一行有 Jan-26 分组 */
     public boolean isWeekCol(int col0) {
         return col0 >= weekStart() && col0 <= weekEnd();
     }
 
-    /** 桥接四列与左右空列（月区与周区之间） */
+    /** 桥接列与左右空列（月区与周区之间）；无空列时仅桥接 */
     public boolean isBridgeOrSpacerCol(int col0) {
-        return col0 >= spacerLeft() && col0 <= spacerRight();
+        if (col0 < 0) {
+            return false;
+        }
+        if (spacerLeft >= 0 && col0 == spacerLeft) {
+            return true;
+        }
+        if (spacerRight >= 0 && col0 == spacerRight) {
+            return true;
+        }
+        return col0 >= bridgeStart() && col0 <= bridgeEnd();
     }
 
-    /** 月区 + 桥接（Total / 产出与回复差异 / WIP+投产*良率与产出差异 / 备注）同一折叠组 */
+    /** 月区 + Total/备注（及可选空列）同一折叠组 */
     public boolean isMonthBridgeBlockCol(int col0) {
         return isMonthCol(col0) || isBridgeOrSpacerCol(col0);
     }
@@ -172,6 +191,6 @@ public final class ModelProdSalesColumnMap {
     }
 
     public int monthBridgeBlockEnd() {
-        return spacerRight();
+        return bridgeEnd();
     }
 }

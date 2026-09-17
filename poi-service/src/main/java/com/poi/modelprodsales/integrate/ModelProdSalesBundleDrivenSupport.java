@@ -1,5 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -83,7 +85,7 @@ public final class ModelProdSalesBundleDrivenSupport {
         Map<String, Integer> colByHeader = new LinkedHashMap<String, Integer>();
         Map<String, Integer> dynCols = new LinkedHashMap<String, Integer>();
         short last = header.getLastCellNum();
-        int fixedColCount = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length;
+        int fixedColCount = ModelProdSalesHeaderCatalog.fillFixedCount();
         for (int c = 0; c < last; c++) {
             String h = ModelProdSalesCellReader.read(sheet, headerRow0, c);
             if (h == null || h.trim().isEmpty()) {
@@ -101,14 +103,14 @@ public final class ModelProdSalesBundleDrivenSupport {
                 dynCols.putIfAbsent(t, c);
             }
         }
-        Integer majorCol = colByHeader.get("大机种");
-        Integer modelCol = colByHeader.get("机种");
+        Integer modelCol = ModelProdSalesConstants.findHeaderCol(colByHeader, "机种-DP/MRP");
         Integer customerCol = colByHeader.get("客户");
         Integer configCol = colByHeader.get("配置");
         Integer bizCol = colByHeader.get(ModelProdSalesConstants.COL_BIZ_CATEGORY);
-        if (majorCol == null || modelCol == null || customerCol == null || configCol == null || bizCol == null) {
+        if (modelCol == null || customerCol == null || configCol == null || bizCol == null) {
             return empty();
         }
+        Integer majorCol = modelCol;
 
         int setSize = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
         List<ModelProdSalesRecord> records = new ArrayList<ModelProdSalesRecord>();
@@ -170,14 +172,11 @@ public final class ModelProdSalesBundleDrivenSupport {
     private static Map<String, String> readFixedFields(Sheet sheet, int setStartRow0,
                                                        Map<String, Integer> colByHeader) {
         Map<String, String> out = new LinkedHashMap<String, String>();
-        for (String h : ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS) {
+        for (String h : ModelProdSalesHeaderCatalog.fillFixedHeaders()) {
             if (ModelProdSalesConstants.COL_BIZ_CATEGORY.equals(h)) {
                 continue;
             }
             Integer c = colByHeader.get(h);
-            if (c == null && ModelProdSalesConstants.HEADER_REGION.equals(h)) {
-                c = colByHeader.get(ModelProdSalesConstants.HEADER_REGION_LEGACY);
-            }
             if (c == null) {
                 continue;
             }

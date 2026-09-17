@@ -33,20 +33,20 @@ class ModelProdSalesRollupDataModeTest {
     void stacksDataModeSummaryAndPlantWithoutProjectDataSuites() throws Exception {
         ModelProdSalesRollupResult result = ModelProdSalesRollupEngine.rollup(Arrays.asList(
                 new ModelProdSalesRollupEngine.NamedBytes("alice-data.xlsx",
-                        dataWorkbook("Alice-Key", 10.0, "产销1000")),
+                        dataWorkbook("Alice-Key", 10.0, "1000")),
                 new ModelProdSalesRollupEngine.NamedBytes("bob-data.xlsx",
-                        dataWorkbook("Bob-Key", 20.0, "产销1000"))),
+                        dataWorkbook("Bob-Key", 20.0, "1000"))),
                 PERIOD, null, false);
 
         assertTrue(result.getWarnings().isEmpty(), String.valueOf(result.getWarnings()));
         Integer projectSets = result.getSetCounts().get("项目汇总");
         assertTrue(projectSets == null || projectSets == 0, String.valueOf(projectSets));
-        assertEquals(Integer.valueOf(2), result.getSetCounts().get("产销汇总"));
-        assertEquals(Integer.valueOf(2), result.getSetCounts().get("产销1000"));
+        assertEquals(Integer.valueOf(2), result.getSetCounts().get(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+        assertEquals(Integer.valueOf(2), result.getSetCounts().get("1000"));
 
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
             Sheet summary = output.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
-            Sheet plant = output.getSheet("产销1000");
+            Sheet plant = output.getSheet("1000");
             // 表头 3 行 + 两套 × 8
             assertEquals(3 + 16 - 1, summary.getLastRowNum());
             assertEquals(3 + 16 - 1, plant.getLastRowNum());
@@ -65,12 +65,12 @@ class ModelProdSalesRollupDataModeTest {
     @Test
     void keepsSameProductKeyAsSeparateSuites() throws Exception {
         ModelProdSalesRollupResult result = ModelProdSalesRollupEngine.rollup(Arrays.asList(
-                new ModelProdSalesRollupEngine.NamedBytes("a.xlsx", dataWorkbook("same-key", 1.5, "产销1000")),
-                new ModelProdSalesRollupEngine.NamedBytes("b.xlsx", dataWorkbook("same-key", 2.5, "产销1000"))),
+                new ModelProdSalesRollupEngine.NamedBytes("a.xlsx", dataWorkbook("same-key", 1.5, "1000")),
+                new ModelProdSalesRollupEngine.NamedBytes("b.xlsx", dataWorkbook("same-key", 2.5, "1000"))),
                 PERIOD, null, false);
 
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
-            Sheet plant = output.getSheet("产销1000");
+            Sheet plant = output.getSheet("1000");
             assertEquals("same-key", plant.getRow(3).getCell(0).getStringCellValue());
             assertEquals("same-key", plant.getRow(11).getCell(0).getStringCellValue());
             assertEquals(1.5, plant.getRow(3).getCell(13).getNumericCellValue(), 1e-9);
@@ -84,36 +84,36 @@ class ModelProdSalesRollupDataModeTest {
     void mergesDifferentPlantSheetsFromDataFiles() throws Exception {
         ModelProdSalesRollupResult result = ModelProdSalesRollupEngine.rollup(Arrays.asList(
                 new ModelProdSalesRollupEngine.NamedBytes("p1000.xlsx",
-                        dataWorkbook("K1000", 100.0, "产销1000")),
+                        dataWorkbook("K1000", 100.0, "1000")),
                 new ModelProdSalesRollupEngine.NamedBytes("p2000.xlsx",
-                        dataWorkbook("K2000", 200.0, "产销2000"))),
+                        dataWorkbook("K2000", 200.0, "2000"))),
                 PERIOD, null, false);
 
-        assertEquals(Integer.valueOf(2), result.getSetCounts().get("产销汇总"));
-        assertEquals(Integer.valueOf(1), result.getSetCounts().get("产销1000"));
-        assertEquals(Integer.valueOf(1), result.getSetCounts().get("产销2000"));
+        assertEquals(Integer.valueOf(2), result.getSetCounts().get(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+        assertEquals(Integer.valueOf(1), result.getSetCounts().get("1000"));
+        assertEquals(Integer.valueOf(1), result.getSetCounts().get("2000"));
 
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
-            assertSuiteValues(output.getSheet("产销1000"), 3, "K1000", 100.0);
-            assertSuiteValues(output.getSheet("产销2000"), 3, "K2000", 200.0);
-            assertSuiteValues(output.getSheet("产销汇总"), 3, "K1000", 100.0);
-            assertSuiteValues(output.getSheet("产销汇总"), 11, "K2000", 200.0);
+            assertSuiteValues(output.getSheet("1000"), 3, "K1000", 100.0);
+            assertSuiteValues(output.getSheet("2000"), 3, "K2000", 200.0);
+            assertSuiteValues(output.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), 3, "K1000", 100.0);
+            assertSuiteValues(output.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), 11, "K2000", 200.0);
         }
     }
 
     @Test
     void ignoresTrailingEmptyRowsWhenStackingDataSuites() throws Exception {
-        byte[] first = dataWorkbook("first", 3.0, "产销1000");
-        byte[] secondWithGhost = dataWorkbookWithTrailingEmptyRows("second", 4.0, "产销1000", 20);
+        byte[] first = dataWorkbook("first", 3.0, "1000");
+        byte[] secondWithGhost = dataWorkbookWithTrailingEmptyRows("second", 4.0, "1000", 20);
 
         ModelProdSalesRollupResult result = ModelProdSalesRollupEngine.rollup(Arrays.asList(
                 new ModelProdSalesRollupEngine.NamedBytes("first.xlsx", first),
                 new ModelProdSalesRollupEngine.NamedBytes("ghost.xlsx", secondWithGhost)),
                 PERIOD, null, false);
 
-        assertEquals(Integer.valueOf(2), result.getSetCounts().get("产销1000"));
+        assertEquals(Integer.valueOf(2), result.getSetCounts().get("1000"));
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
-            Sheet plant = output.getSheet("产销1000");
+            Sheet plant = output.getSheet("1000");
             assertEquals(18, plant.getLastRowNum());
             assertEquals("second", plant.getRow(11).getCell(0).getStringCellValue());
             assertEquals(4.0, plant.getRow(11).getCell(13).getNumericCellValue(), 1e-9);

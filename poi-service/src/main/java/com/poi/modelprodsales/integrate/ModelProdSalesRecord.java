@@ -6,7 +6,7 @@ import java.util.Map;
 
 /**
  * 数据集中的一套数据。投产厂区模式下为四键 + 比例（厂区号）；并集回退模式仅四键。
- * 产销汇总驱动时附带固定列表头取值（厂区-DP/国别/系列…）。
+ * 产销汇总驱动时附带固定列表头取值（图3 项目信息列）。
  */
 public final class ModelProdSalesRecord {
 
@@ -144,7 +144,7 @@ public final class ModelProdSalesRecord {
                 + customer + "\u0001" + config;
     }
 
-    /** 产品唯一键（全部主数据列：厂区-DP…PIC分类） */
+    /** 产品唯一键（全部项目信息列） */
     public String productUniqueKey() {
         if (hasFixedFields()) {
             return ModelProdSalesProductKey.of(fixedFields);
@@ -176,9 +176,9 @@ public final class ModelProdSalesRecord {
     }
 
     /**
-     * 最终「产销」合并表中，A 列厂区-DP 可能是 1000-SZ / 5000-TL 等文本。
-     * 销售预测、瓶颈物料仅在 A 列模糊命中当前厂别号时才应带值。
-     * <p>A 列空：单厂仍落值；跨厂须 A 列标明厂区，避免各厂重复计入全量销售。</p>
+     * 最终「产销」合并表中，「量产PC」列可能是 1000-SZ / 5000-TL 等文本。
+     * 销售预测、瓶颈物料仅在该列模糊命中当前厂别号时才应带值。
+     * <p>列空：单厂仍落值；跨厂须标明厂区，避免各厂重复计入全量销售。</p>
      */
     public boolean plantDpFuzzyMatchesRatio() {
         if (!hasPlantRatio()) {
@@ -187,7 +187,7 @@ public final class ModelProdSalesRecord {
         if (!hasFixedFields()) {
             return false;
         }
-        String plantDp = fixedFields.get("厂区-DP");
+        String plantDp = fixedFields.get("量产PC");
         if (plantDp == null || plantDp.trim().isEmpty()) {
             return !crossPlant;
         }

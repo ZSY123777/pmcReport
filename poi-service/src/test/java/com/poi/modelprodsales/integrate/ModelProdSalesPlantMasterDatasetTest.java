@@ -179,13 +179,13 @@ class ModelProdSalesPlantMasterDatasetTest {
                 ModelProdSalesDatasetBuilder.build(wb, years, new ModelProdSalesIntegrateLog());
         ModelProdSalesRecord record = dataset.recordsForPlant("1000").get(0);
 
-        ModelProdSalesSheetBuilder.buildOutputSheet(wb, "产销1000", years, false, true,
+        ModelProdSalesSheetBuilder.buildOutputSheet(wb, "1000", years, false, true,
                 Arrays.asList(record),
                 null, null, ModelProdSalesSalesForecastIndex.empty(),
                 dataset.getPlantMasterLayout(), plantSheet, dataset.getPlantMasterIndex(),
                 null, null, ModelProdSalesYieldCycleIndex.empty());
 
-        XSSFSheet out = wb.getSheet("产销1000");
+        XSSFSheet out = wb.getSheet("1000");
         ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
         int materialRow = ModelProdSalesLayout.ROW_DATA_START - 1
                 + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL;

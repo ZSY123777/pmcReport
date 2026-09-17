@@ -29,12 +29,12 @@ class ModelProdSalesExcelFormulaTest {
 
     @Test
     void preferPrimaryOrFallbackUsesFallbackWhenEmpty() {
-        String f = ModelProdSalesExcelFormula.preferPrimaryOrFallback("'产销汇总'!A1", "B1/4");
+        String f = ModelProdSalesExcelFormula.preferPrimaryOrFallback("'汇总'!A1", "B1/4");
         assertTrue(f.contains("=\"\""), f);
         assertTrue(f.contains("=\"-\""), f);
         assertTrue(f.contains("=0"), f);
         assertTrue(f.contains("B1/4"), f);
-        assertTrue(f.contains("'产销汇总'!A1"), f);
+        assertTrue(f.contains("'汇总'!A1"), f);
         assertTrue(f.contains("\n"), f);
     }
 
@@ -49,24 +49,24 @@ class ModelProdSalesExcelFormulaTest {
 
     @Test
     void safeMultiplyByYieldIsMultilineReadable() {
-        String f = ModelProdSalesExcelFormula.safeMultiplyByYield("EK15", "'产销汇总'!BJ27");
+        String f = ModelProdSalesExcelFormula.safeMultiplyByYield("EK15", "'汇总'!BJ27");
         assertTrue(f.contains("\n"), f);
         assertTrue(f.contains("ROUND("), f);
         assertTrue(f.contains("EK15"), f);
         assertTrue(f.contains("IFERROR"), f);
-        assertTrue(f.contains("IF('产销汇总'!BJ27=\"\",1,'产销汇总'!BJ27)"), f);
+        assertTrue(f.contains("IF('汇总'!BJ27=\"\",1,'汇总'!BJ27)"), f);
     }
 
     @Test
     void safeDpPlanWeekIsShortAndMultiline() {
         String f = ModelProdSalesExcelFormula.safeDpPlanWeek(
-                "'产销汇总'!CU4",
+                "'汇总'!CU4",
                 "'项目汇总'!AY13",
                 "'项目汇总'!AY14",
                 "'项目汇总'!AY17");
         assertTrue(f.contains("\n"), f);
         assertTrue(f.contains("ROUND("), f);
-        assertTrue(f.contains("'产销汇总'!CU4"), f);
+        assertTrue(f.contains("'汇总'!CU4"), f);
         assertTrue(f.contains("'项目汇总'!AY13"), f);
         assertTrue(f.contains("'项目汇总'!AY17"), f);
         assertTrue(f.contains("IFERROR"), "仅保留一层 IFERROR: " + f);
@@ -86,9 +86,9 @@ class ModelProdSalesExcelFormulaTest {
 
     @Test
     void sumRefsCoerced_guardsDashTextFromPlantSheets() {
-        String s = ModelProdSalesExcelFormula.sumRefsCoerced("'产销1000'!B10", "'产销2000'!B10");
-        assertTrue(s.contains("IFERROR('产销1000'!B10*1,0)"), s);
-        assertTrue(s.contains("IFERROR('产销2000'!B10*1,0)"), s);
+        String s = ModelProdSalesExcelFormula.sumRefsCoerced("'1000'!B10", "'2000'!B10");
+        assertTrue(s.contains("IFERROR('1000'!B10*1,0)"), s);
+        assertTrue(s.contains("IFERROR('2000'!B10*1,0)"), s);
         assertTrue(s.contains("\"-\""), s);
     }
 

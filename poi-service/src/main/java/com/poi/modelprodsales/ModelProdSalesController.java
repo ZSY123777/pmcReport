@@ -233,6 +233,44 @@ public class ModelProdSalesController {
         }
     }
 
+    /**
+     * GET /poi-api/model-prod-sales/header-meta?step=export&period=2026-09
+     * 表头弹窗：列号 / 表头 / 分行|合并（配置存库）。
+     */
+    @GetMapping("/header-meta")
+    public Result<Map<String, Object>> headerMeta(
+            @RequestParam("step") String step,
+            @RequestParam(value = "period", required = false) String period) {
+        try {
+            return Result.success("查询成功", modelProdSalesService.headerMeta(step, period));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("查询机种产销表头配置失败 step={} period={}", step, period, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /**
+     * POST /poi-api/model-prod-sales/header-meta/save
+     * body: { edits: [ { id, header_name?, row_mode?, is_hidden? }, ... ] }
+     */
+    @PostMapping("/header-meta/save")
+    public Result<Map<String, Object>> saveHeaderMeta(
+            @org.springframework.web.bind.annotation.RequestBody Map<String, Object> body) {
+        try {
+            Object raw = body == null ? null : body.get("edits");
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> edits = raw instanceof List ? (List<Map<String, Object>>) raw : null;
+            return Result.success("已保存", modelProdSalesService.saveHeaderColEdits(edits));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("保存机种产销表头配置失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
     @GetMapping("/public/template")
     public void downloadPublicSlotTemplate(@RequestParam("sheetName") String sheetName,
                                            HttpServletResponse response) {

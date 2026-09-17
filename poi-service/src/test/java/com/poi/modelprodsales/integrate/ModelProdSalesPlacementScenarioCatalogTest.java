@@ -651,19 +651,15 @@ class ModelProdSalesPlacementScenarioCatalogTest {
         }
         for (int i = 0; i < cats.length; i++) {
             Row row = sheet.getRow(startRow0 + i);
-            row.createCell(0).setCellValue(plantDp);
-            row.createCell(1).setCellValue("客户A");
-            row.createCell(2).setCellValue("CN");
-            row.createCell(3).setCellValue("系列A");
-            row.createCell(4).setCellValue("机种A");
-            row.createCell(5).setCellValue("V1");
-            row.createCell(6).setCellValue("大机种A");
-            row.createCell(7).setCellValue("P001");
-            row.createCell(8).setCellValue("SM");
-            row.createCell(9).setCellValue("平台A");
+            row.createCell(2).setCellValue(plantDp);
+            row.createCell(9).setCellValue("客户A");
+            row.createCell(8).setCellValue("机种A");
+            row.createCell(7).setCellValue("机种A");
+            row.createCell(3).setCellValue("P001");
             row.createCell(10).setCellValue("配置A");
-            row.createCell(11).setCellValue("PIC");
+            row.createCell(17).setCellValue("PIC");
             row.createCell(bizCol).setCellValue(cats[i]);
+            row.createCell(0).setCellValue(plantDp);
         }
     }
 

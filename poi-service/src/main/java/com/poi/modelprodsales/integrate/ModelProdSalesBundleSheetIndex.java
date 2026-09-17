@@ -1,5 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import org.apache.poi.ss.usermodel.Row;
@@ -71,7 +73,7 @@ public final class ModelProdSalesBundleSheetIndex {
             if (!canon.equals(t) && !colByHeader.containsKey(canon)) {
                 colByHeader.put(canon, c);
             }
-            if (c >= ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length) {
+            if (c >= ModelProdSalesHeaderCatalog.fillFixedCount()) {
                 String normWeek = ModelProdSalesPlantMasterScanner.normalizeWeekLabel(t, years);
                 java.util.Set<String> expectedMonths = expectedMonthLabels(years);
                 String normMonth = ModelProdSalesPlantMasterScanner.normalizeMonthLabel(
@@ -89,14 +91,14 @@ public final class ModelProdSalesBundleSheetIndex {
                 }
             }
         }
-        Integer majorCol = colByHeader.get("大机种");
-        Integer modelCol = colByHeader.get("机种");
+        Integer modelCol = ModelProdSalesConstants.findHeaderCol(colByHeader, "机种-DP/MRP");
         Integer customerCol = colByHeader.get("客户");
         Integer configCol = colByHeader.get("配置");
         Integer bizCol = colByHeader.get(ModelProdSalesConstants.COL_BIZ_CATEGORY);
-        if (majorCol == null || modelCol == null || customerCol == null || configCol == null || bizCol == null) {
+        if (modelCol == null || customerCol == null || configCol == null || bizCol == null) {
             return empty();
         }
+        Integer majorCol = modelCol;
         int setSize = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
         Map<String, Map<String, Integer>> rowByUnionBiz = new LinkedHashMap<String, Map<String, Integer>>();
         int lastRow = sheet.getLastRowNum();
@@ -134,7 +136,7 @@ public final class ModelProdSalesBundleSheetIndex {
             r += setSize;
         }
         return new ModelProdSalesBundleSheetIndex(sheet.getSheetName(), colByLabel, rowByUnionBiz,
-                ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length);
+                ModelProdSalesHeaderCatalog.fillFixedCount());
     }
 
     public boolean isEmpty() {
@@ -748,14 +750,11 @@ public final class ModelProdSalesBundleSheetIndex {
     private static Map<String, String> readFixedFields(Sheet sheet, int setStartRow0,
                                                        Map<String, Integer> colByHeader) {
         Map<String, String> out = new LinkedHashMap<String, String>();
-        for (String h : ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS) {
+        for (String h : ModelProdSalesHeaderCatalog.fillFixedHeaders()) {
             if (ModelProdSalesConstants.COL_BIZ_CATEGORY.equals(h)) {
                 continue;
             }
-            Integer c = colByHeader.get(h);
-            if (c == null && ModelProdSalesConstants.HEADER_REGION.equals(h)) {
-                c = colByHeader.get(ModelProdSalesConstants.HEADER_REGION_LEGACY);
-            }
+            Integer c = ModelProdSalesConstants.findHeaderCol(colByHeader, h);
             if (c == null) {
                 continue;
             }

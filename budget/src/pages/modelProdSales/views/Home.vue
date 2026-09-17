@@ -6,17 +6,19 @@
     v-model:is-manager="authIsManager"
     title="机种产销数据表"
     login-title="机种产销登录"
+    :show-header="showLocalMpsHeader"
     :show-audit="false"
     :show-permission="false"
     :show-page-admin-grant="false"
     @ready="onAuthReady"
     @logout="onAuthLogout"
   >
-    <template #header-extra>
+    <template #header-leading>
       <button
-        v-if="authenticated"
+        v-if="authenticated && showLocalMpsHeader"
         type="button"
         class="mps-header-guide-btn"
+        title="操作说明书"
         @click="openGuide('g-flow')"
       >
         操作说明书
@@ -44,17 +46,18 @@
                 :class="{
                   'is-done': step.done,
                   'is-current': step.current,
-                  'is-open': isFlowStepOpen(step)
+                  'is-open': activeNavKey === step.key
                 }"
               >
                 <button
                   type="button"
                   class="mps-flow-node"
-                  @click="openFlowDrawer(step)"
+                  @click="scrollToModule(step)"
                 >
                   <span class="mps-flow-no">{{ index + 1 }}</span>
                   <div class="mps-flow-text">
                     <strong>{{ step.title }}</strong>
+                    <span v-if="step.desc">{{ step.desc }}</span>
                   </div>
                 </button>
                 <span v-if="index < flowSteps.length - 1" class="mps-flow-arrow" aria-hidden="true">↓</span>
@@ -62,115 +65,138 @@
             </div>
           </aside>
 
-          <div class="mps-content">
-        <div class="mps-zone mps-zone--system">
-          <div class="mps-zone-title">前期准备</div>
-          <div class="mps-stack">
-          <section class="paper-panel mps-panel">
-            <div class="mps-panel-head mps-panel-head--left">
-              <div class="mps-title-tools">
-                <button
-                  type="button"
-                  class="mps-title-with-detail"
-                  title="打开步骤说明"
-                  @click="openStepDetail('public')"
-                >
-                  <h2 class="mps-panel-title">一、公共数据</h2>
-                  <span class="mps-help-icon" aria-hidden="true">?</span>
-                </button>
-              </div>
-            </div>
-            <input
-              ref="publicInputRef"
-              class="mps-hidden-input"
-              type="file"
-              accept=".xlsx,.xls,.xlsm"
-              @change="onPublicFilePicked"
-            >
-            <el-table border
-              v-loading="publicUploading"
-              class="paper-table"
-              size="small"
-              :max-height="160"
-              :data="publicRows"
-              empty-text="暂无公共坑位"
-            >
-              <el-table-column label="操作" width="320" align="left">
-                <template #default="{ row }">
-                  <div class="mps-row-ops">
+          <div ref="mpsContentRef" class="mps-content">
+            <div class="mps-modules" aria-label="产销六步模块">
+              <!-- 一、公共数据：半宽 -->
+              <section id="mps-mod-public" class="paper-panel mps-panel mps-module mps-module--half">
+                <div class="mps-panel-head mps-panel-head--left">
+                  <div class="mps-title-tools mps-title-tools--with-action">
                     <button
                       type="button"
-                      class="paper-btn paper-btn--primary mps-row-btn"
-                      :disabled="!authenticated || publicUploading || backendOnline === false"
-                      @click="pickPublicSlot(row)"
+                      class="mps-title-with-detail"
+                      title="打开步骤说明"
+                      @click="openStepDetail('public')"
                     >
-                      上传
+                      <h2 class="mps-panel-title">一、公共数据</h2>
+                      <span class="mps-help-icon" aria-hidden="true">?</span>
                     </button>
                     <button
                       type="button"
-                      class="paper-btn paper-btn--ghost mps-row-btn"
-                      :disabled="!authenticated || backendOnline === false"
-                      @click="downloadPublicTemplate(row)"
+                      class="paper-btn paper-btn--soft mps-title-side-btn"
+                      title="查看本步表头"
+                      @click="openStepHeaders('public')"
                     >
-                      下载模板
-                    </button>
-                    <button
-                      v-if="row.file_id"
-                      type="button"
-                      class="paper-btn paper-btn--soft mps-row-btn"
-                      @click="downloadMetaFile(row)"
-                    >
-                      下载
-                    </button>
-                    <button
-                      v-if="row.file_id"
-                      type="button"
-                      class="paper-btn paper-btn--ghost mps-row-btn mps-row-btn--danger"
-                      :disabled="!authenticated || backendOnline === false"
-                      @click="deleteUploadedMeta(row, 'public')"
-                    >
-                      删除
+                      表头
                     </button>
                   </div>
-                </template>
-              </el-table-column>
-              <el-table-column prop="upload_time" label="上传时间" width="176" show-overflow-tooltip>
-                <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
-              </el-table-column>
-              <el-table-column prop="uploader_username" label="上传人" width="110" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.uploader_username || '—' }}</template>
-              </el-table-column>
-              <el-table-column prop="slot_no" label="坑位" width="72" align="center" />
-              <el-table-column prop="sheet_name" label="Sheet" min-width="180" show-overflow-tooltip />
-              <el-table-column label="状态" width="96" align="center">
-                <template #default="{ row }">
-                  <span :class="row.filled ? 'mps-status-on' : 'mps-status-off'">
-                    {{ row.filled ? '已上传' : '空' }}
-                  </span>
-                </template>
-              </el-table-column>
-            </el-table>
-          </section>
-          </div>
-        </div>
-
-        <div class="mps-zone mps-zone--personal">
-          <div class="mps-zone-title">个人数据区</div>
-          <div class="mps-stack">
-          <section class="paper-panel mps-panel mps-panel--master">
-            <div class="mps-panel-head mps-panel-head--left">
-              <div class="mps-title-tools">
-                <button
-                  type="button"
-                  class="mps-title-with-detail"
-                  title="打开步骤说明"
-                  @click="openStepDetail('master')"
+                </div>
+                <input
+                  ref="publicInputRef"
+                  class="mps-hidden-input"
+                  type="file"
+                  accept=".xlsx,.xls,.xlsm"
+                  @change="onPublicFilePicked"
                 >
-                  <h2 class="mps-panel-title">二、主数据区</h2>
-                  <span class="mps-help-icon" aria-hidden="true">?</span>
-                </button>
-              </div>
-              <div class="mps-actions">
+                <div class="mps-table-block">
+                  <el-table
+                    border
+                    v-loading="publicUploading"
+                    class="paper-table"
+                    size="small"
+                    :max-height="160"
+                    :data="publicRows"
+                    empty-text="暂无公共坑位"
+                  >
+                    <el-table-column label="操作" width="280" align="left">
+                      <template #default="{ row }">
+                        <div class="mps-row-ops">
+                          <button
+                            type="button"
+                            class="paper-btn paper-btn--primary mps-row-btn"
+                            :disabled="!authenticated || publicUploading || backendOnline === false"
+                            @click="pickPublicSlot(row)"
+                          >
+                            上传
+                          </button>
+                          <button
+                            type="button"
+                            class="paper-btn paper-btn--ghost mps-row-btn"
+                            :disabled="!authenticated || backendOnline === false"
+                            @click="downloadPublicTemplate(row)"
+                          >
+                            下载模板
+                          </button>
+                          <button
+                            v-if="row.file_id"
+                            type="button"
+                            class="paper-btn paper-btn--soft mps-row-btn"
+                            @click="downloadMetaFile(row)"
+                          >
+                            下载
+                          </button>
+                          <button
+                            v-if="row.file_id"
+                            type="button"
+                            class="paper-btn paper-btn--ghost mps-row-btn mps-row-btn--danger"
+                            :disabled="!authenticated || backendOnline === false"
+                            @click="deleteUploadedMeta(row, 'public')"
+                          >
+                            删除
+                          </button>
+                        </div>
+                      </template>
+                    </el-table-column>
+                    <el-table-column prop="upload_time" label="上传时间" width="156" show-overflow-tooltip>
+                      <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
+                    </el-table-column>
+                    <el-table-column prop="uploader_username" label="上传人" width="90" show-overflow-tooltip>
+                      <template #default="{ row }">{{ row.uploader_username || '—' }}</template>
+                    </el-table-column>
+                    <el-table-column prop="slot_no" label="坑位" width="64" align="center" />
+                    <el-table-column prop="sheet_name" label="Sheet" width="140" show-overflow-tooltip />
+                    <el-table-column label="状态" width="72" align="center">
+                      <template #default="{ row }">
+                        <span :class="row.filled ? 'mps-status-on' : 'mps-status-off'">
+                          {{ row.filled ? '已上传' : '空' }}
+                        </span>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </div>
+              </section>
+
+              <!-- 二、项目信息区：半宽，按钮上下 + 说明 -->
+              <section id="mps-mod-master" class="paper-panel mps-panel mps-module mps-module--half mps-panel--master">
+                <div class="mps-panel-head mps-panel-head--left">
+                  <div class="mps-title-tools mps-title-tools--with-action">
+                    <button
+                      type="button"
+                      class="mps-title-with-detail"
+                      title="打开步骤说明"
+                      @click="openStepDetail('master')"
+                    >
+                      <h2 class="mps-panel-title">二、项目信息区</h2>
+                      <span class="mps-help-icon" aria-hidden="true">?</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--soft mps-title-side-btn"
+                      title="查看本步表头"
+                      @click="openStepHeaders('master')"
+                    >
+                      表头
+                    </button>
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--soft mps-title-side-btn"
+                      :disabled="!authenticated || backendOnline === false"
+                      :title="masterRows.length ? `共 ${masterRows.length} 条历史` : '记录'"
+                      @click="openMasterHistoryDrawer"
+                    >
+                      记录
+                    </button>
+                  </div>
+                </div>
                 <input
                   ref="masterInputRef"
                   class="mps-hidden-input"
@@ -178,523 +204,561 @@
                   accept=".xlsx,.xls,.xlsm"
                   @change="onMasterFilePicked"
                 >
-                <button
-                  type="button"
-                  class="paper-btn paper-btn--ghost mps-head-btn"
-                  :disabled="!authenticated || backendOnline === false"
-                  @click="downloadMasterTemplate"
-                >
-                  下载空模板
-                </button>
-                <button
-                  type="button"
-                  class="paper-btn paper-btn--soft mps-head-btn"
-                  :disabled="!authenticated || backendOnline === false"
-                  :title="masterRows.length ? `共 ${masterRows.length} 条历史` : '历史记录'"
-                  @click="openMasterHistoryDrawer"
-                >
-                  历史记录
-                </button>
-                <button
-                  type="button"
-                  class="paper-btn paper-btn--primary mps-head-btn"
-                  :disabled="!authenticated || masterUploading || backendOnline === false"
-                  @click="pickMasterFile"
-                >
-                  {{ masterUploading ? '上传中...' : '上传主数据' }}
-                </button>
-              </div>
-            </div>
-          </section>
-
-        <div class="mps-bridge" aria-hidden="true">
-          <span class="mps-bridge-arrow">↓</span>
-          <span class="mps-bridge-tag">生成填报模板</span>
-        </div>
-
-        <section class="paper-panel mps-panel mps-panel--bottom mps-bottom mps-panel--generate">
-          <div class="mps-panel-head mps-panel-head--left">
-            <div class="mps-title-tools">
-              <button
-                type="button"
-                class="mps-title-with-detail"
-                title="打开步骤说明"
-                @click="openStepDetail('export')"
-              >
-                <h2 class="mps-panel-title">三、生成产销表</h2>
-                <span class="mps-help-icon" aria-hidden="true">?</span>
-              </button>
-            </div>
-            <div class="mps-actions">
-              <button
-                type="button"
-                class="paper-btn paper-btn--primary mps-head-btn"
-                :disabled="!canExport"
-                @click="exportFinal('formula')"
-              >
-                {{ exportBusyLabel('formula') }}
-              </button>
-              <button
-                type="button"
-                class="paper-btn paper-btn--ghost mps-head-btn"
-                :disabled="!canExport"
-                @click="exportFinal('data')"
-              >
-                {{ exportBusyLabel('data') }}
-              </button>
-            </div>
-          </div>
-
-          <div v-if="exporting || integratingPeriod" class="mps-progress">
-            {{ exportProgressText }} · 已用时
-            <span class="mps-progress-sec">{{ exportElapsedSec }}</span>
-            秒
-          </div>
-        </section>
-
-        <div class="mps-bridge" aria-hidden="true">
-          <span class="mps-bridge-arrow">↓</span>
-          <span class="mps-bridge-tag mps-bridge-tag--accent">写入产出</span>
-        </div>
-
-        <div class="mps-output-stage">
-          <div class="mps-output-stage-head mps-output-stage-head--left">
-            <button
-              type="button"
-              class="mps-title-with-detail mps-title-with-detail--inline"
-              title="打开步骤说明"
-              @click="openStepDetail('output')"
-            >
-              <span class="mps-output-stage-title">四、产销表存储、上传手改产销表</span>
-              <span class="mps-help-icon" aria-hidden="true">?</span>
-            </button>
-            <span class="mps-output-stage-mark" aria-hidden="true">直接生成区 ∥ 手改产销表</span>
-            <div class="mps-period-slot paper-input">
-              <el-date-picker
-                v-model="collectPeriod"
-                type="month"
-                value-format="YYYY-MM"
-                format="YYYY年M月"
-                placeholder="选择月版本"
-                :clearable="false"
-                :disabled="!authenticated || backendOnline === false"
-                class="mps-period-picker"
-                @change="onCollectPeriodChange"
-              />
-            </div>
-            <button
-              type="button"
-              class="paper-btn paper-btn--ghost mps-head-btn"
-              :disabled="!authenticated || panelOutputRefreshing || backendOnline === false"
-              @click="refreshPanelOutput"
-            >
-              {{ panelOutputRefreshing ? '刷新中...' : '刷新' }}
-            </button>
-          </div>
-        <div class="mps-stack mps-stack--parallel mps-stack--output">
-          <section class="paper-panel mps-panel mps-panel--bottom mps-bottom mps-panel--output">
-            <div class="mps-panel-head mps-panel-head--compact">
-              <div class="mps-title-tools">
-                <h2 class="mps-panel-title">直接生成区</h2>
-              </div>
-              <div class="mps-actions"></div>
-            </div>
-            <div class="paper-result mps-result mps-history">
-              <div class="paper-result-bar">
-                <span>生成历史</span>
-                <span v-if="outputHistoryRows.length" class="mps-history-count">{{ outputHistoryRows.length }} 条</span>
-              </div>
-              <div class="mps-result-body mps-result-body--flush">
-                <div class="mps-table-block">
-                  <el-table border
-                    v-loading="historyLoading || panelOutputRefreshing"
-                    class="paper-table mps-history-table"
-                    size="small"
-                    :max-height="220"
-                    :data="pagedHistoryRows"
-                    :row-class-name="historyRowClassName"
-                    empty-text="当前月份暂无生成记录，请点「生成公式版」或「生成数据版」"
-                  >
-                    <el-table-column label="操作" width="300" align="left">
-                      <template #default="{ row }">
-                        <div class="mps-row-ops">
-                          <button
-                            type="button"
-                            class="paper-btn paper-btn--primary mps-row-btn"
-                            :disabled="!canConfirmRow(row)"
-                            :title="confirmRowTitle(row)"
-                            @click="doConfirmRow(row)"
-                          >
-                            {{ confirmingFileId === row.file_id ? '确认中...' : '确认' }}
-                          </button>
-                          <button
-                            type="button"
-                            class="paper-btn paper-btn--soft mps-row-btn"
-                            @click="downloadMetaFile(row)"
-                          >
-                            下载
-                          </button>
-                          <button
-                            type="button"
-                            class="paper-btn paper-btn--soft mps-row-btn"
-                            :disabled="!authenticated || backendOnline === false || finalRollingId === row.file_id"
-                            title="按本条滚动生成下月 Excel 并直接下载（不入库）；项目汇总/产销汇总/产销xxxx 表头与公式列一并漂移"
-                            @click="rollFinalNextMonth(row)"
-                          >
-                            {{ finalRollingId === row.file_id ? '生成中...' : '生成下月' }}
-                          </button>
-                          <button
-                            type="button"
-                            class="paper-btn paper-btn--ghost mps-row-btn mps-row-btn--danger"
-                            :disabled="!canDeleteConfirmedSourceRow(row)"
-                            :title="deleteConfirmedSourceTitle(row)"
-                            @click="deleteUploadedMeta(row, 'history')"
-                          >
-                            删除
-                          </button>
-                        </div>
-                      </template>
-                    </el-table-column>
-                    <el-table-column prop="upload_time" label="生成时间" width="176" show-overflow-tooltip>
-                      <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
-                    </el-table-column>
-                    <el-table-column prop="uploader_username" label="生成人" width="100" show-overflow-tooltip>
-                      <template #default="{ row }">{{ row.uploader_username || '—' }}</template>
-                    </el-table-column>
-                    <el-table-column prop="mode_label" label="类型" width="88" align="center">
-                      <template #default="{ row }">
-                        <span
-                          class="mps-type-chip"
-                          :class="row.mode_label === '数据版' ? 'mps-type-chip--data' : 'mps-type-chip--formula'"
-                        >{{ row.mode_label || '—' }}</span>
-                      </template>
-                    </el-table-column>
-                    <el-table-column prop="file_name" label="文件" min-width="160" show-overflow-tooltip>
-                      <template #default="{ row }">
-                        <div class="mps-file-cell">
-                          <span class="mps-file-cell-name">{{ row.file_name || '—' }}</span>
-                          <span v-if="isLatestHistoryRow(row)" class="mps-file-cell-tag">最近</span>
-                        </div>
-                      </template>
-                    </el-table-column>
-                  </el-table>
-                  <div class="mps-table-pager">
-                    <el-pagination
-                      v-model:current-page="historyTablePage"
-                      v-model:page-size="historyTablePageSize"
-                      :page-sizes="MPS_TABLE_PAGE_SIZES"
-                      :total="outputHistoryRows.length"
-                      layout="total, sizes, prev, pager, next"
-                      small
-                      background
-                    />
+                <div class="mps-action-list">
+                  <div class="mps-action-row">
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--ghost mps-head-btn"
+                      :disabled="!authenticated || backendOnline === false"
+                      @click="downloadMasterTemplate"
+                    >
+                      下载空模板
+                    </button>
+                    <span class="mps-action-hint">下载空白项目信息 Excel，按模板填写后再上传</span>
+                  </div>
+                  <div class="mps-action-row">
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--primary mps-head-btn"
+                      :disabled="!authenticated || masterUploading || backendOnline === false"
+                      @click="pickMasterFile"
+                    >
+                      {{ masterUploading ? '上传中...' : '上传项目信息' }}
+                    </button>
+                    <span class="mps-action-hint">上传后选月，生成并下载「产销填写」模板</span>
                   </div>
                 </div>
-              </div>
-            </div>
-          </section>
+              </section>
 
-          <section class="paper-panel mps-panel mps-panel--bottom mps-bottom mps-panel--output mps-panel--optional">
-            <div class="mps-panel-head mps-panel-head--compact">
-              <div class="mps-title-tools">
-                <h2 class="mps-panel-title">手改产销表</h2>
-                <span class="mps-optional-badge">可选</span>
-              </div>
-              <div class="mps-actions">
-                <label
-                  class="paper-btn paper-btn--ghost mps-head-btn"
-                  :class="{ 'is-disabled': !authenticated || rollupUploading || backendOnline === false || !collectPeriod }"
-                >
-                  {{ rollupUploading ? '上传中...' : '上传手改' }}
-                  <input
-                    type="file"
-                    accept=".xlsx,.xlsm,.xls"
-                    class="mps-hidden-file"
-                    :disabled="!authenticated || rollupUploading || backendOnline === false || !collectPeriod"
-                    @change="onRollupEditedUpload"
-                  >
-                </label>
-              </div>
-            </div>
-            <div class="paper-result mps-result mps-history">
-              <div class="paper-result-bar">
-                <span>手改文件</span>
-                <span v-if="editedSourceRows.length" class="mps-history-count">{{ editedSourceRows.length }} 条</span>
-              </div>
-              <div class="mps-result-body mps-result-body--flush">
-                <div class="mps-table-block">
-                  <el-table border
-                    v-loading="rollupUploading || panelOutputRefreshing"
-                    class="paper-table mps-history-table"
-                    size="small"
-                    :max-height="220"
-                    :data="editedSourceRows"
-                    empty-text="可选：下载生成表后手改，再上传覆盖"
-                  >
-                    <el-table-column label="操作" width="300" align="left">
-                      <template #default="{ row }">
-                        <div class="mps-row-ops">
-                          <button
-                            type="button"
-                            class="paper-btn paper-btn--primary mps-row-btn"
-                            :disabled="!canConfirmRow(row)"
-                            :title="confirmRowTitle(row)"
-                            @click="doConfirmRow(row)"
+              <!-- 三、生成产销表：仿照项目信息 -->
+              <section id="mps-mod-export" class="paper-panel mps-panel mps-module mps-module--half mps-panel--generate">
+                <div class="mps-panel-head mps-panel-head--left">
+                  <div class="mps-title-tools mps-title-tools--with-action">
+                    <button
+                      type="button"
+                      class="mps-title-with-detail"
+                      title="打开步骤说明"
+                      @click="openStepDetail('export')"
+                    >
+                      <h2 class="mps-panel-title">三、生成产销表</h2>
+                      <span class="mps-help-icon" aria-hidden="true">?</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--soft mps-title-side-btn"
+                      title="查看本步表头"
+                      @click="openStepHeaders('export')"
+                    >
+                      表头
+                    </button>
+                  </div>
+                </div>
+                <div class="mps-action-list">
+                  <div class="mps-action-row">
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--primary mps-head-btn"
+                      :disabled="!canExport"
+                      @click="exportFinal('formula')"
+                    >
+                      {{ exportBusyLabel('formula') }}
+                    </button>
+                    <span class="mps-action-hint">生成带公式产销表，结果写入第四步「直接生成区」</span>
+                  </div>
+                  <div class="mps-action-row">
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--ghost mps-head-btn"
+                      :disabled="!canExport"
+                      @click="exportFinal('data')"
+                    >
+                      {{ exportBusyLabel('data') }}
+                    </button>
+                    <span class="mps-action-hint">生成纯数据产销表，结果同样写入第四步</span>
+                  </div>
+                </div>
+                <div v-if="exporting || integratingPeriod" class="mps-progress">
+                  {{ exportProgressText }} · 已用时
+                  <span class="mps-progress-sec">{{ exportElapsedSec }}</span>
+                  秒
+                </div>
+              </section>
+
+              <!-- 四、产销表存储：月在上，左右两区，表格拘束宽 -->
+              <section id="mps-mod-output" class="paper-panel mps-panel mps-module mps-module--output mps-module--full">
+                <div class="mps-panel-head mps-panel-head--stack">
+                  <div class="mps-title-tools mps-title-tools--wide mps-title-tools--with-action">
+                    <button
+                      type="button"
+                      class="mps-title-with-detail"
+                      title="打开步骤说明"
+                      @click="openStepDetail('output')"
+                    >
+                      <h2 class="mps-panel-title">四、产销表存储</h2>
+                      <span class="mps-help-icon" aria-hidden="true">?</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--soft mps-title-side-btn"
+                      title="查看本步表头"
+                      @click="openStepHeaders('output')"
+                    >
+                      表头
+                    </button>
+                  </div>
+                  <div class="mps-module-toolbar">
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--ghost mps-head-btn"
+                      :disabled="!authenticated || panelOutputRefreshing || backendOnline === false"
+                      @click="refreshPanelOutput"
+                    >
+                      {{ panelOutputRefreshing ? '刷新中...' : '刷新' }}
+                    </button>
+                    <div class="mps-period-slot paper-input">
+                      <el-date-picker
+                        v-model="collectPeriod"
+                        type="month"
+                        value-format="YYYY-MM"
+                        format="YYYY年M月"
+                        placeholder="选择月版本"
+                        :clearable="false"
+                        :disabled="!authenticated || backendOnline === false"
+                        class="mps-period-picker"
+                        @change="onCollectPeriodChange"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mps-stack mps-stack--output-split">
+                  <div class="mps-output-block">
+                    <div class="mps-panel-head mps-panel-head--compact">
+                      <div class="mps-title-tools">
+                        <h3 class="mps-panel-subtitle">直接生成区</h3>
+                      </div>
+                    </div>
+                    <div class="paper-result mps-result mps-history">
+                      <div class="paper-result-bar">
+                        <span>生成历史</span>
+                        <span v-if="outputHistoryRows.length" class="mps-history-count">{{ outputHistoryRows.length }} 条</span>
+                      </div>
+                      <div class="mps-result-body mps-result-body--flush">
+                        <div class="mps-table-block mps-table-block--tight">
+                          <el-table
+                            border
+                            v-loading="historyLoading || panelOutputRefreshing"
+                            class="paper-table mps-history-table"
+                            size="small"
+                            :max-height="180"
+                            :data="pagedHistoryRows"
+                            :row-class-name="historyRowClassName"
+                            empty-text="暂无生成记录"
                           >
-                            {{ confirmingFileId === row.file_id ? '确认中...' : '确认' }}
-                          </button>
-                          <button
-                            type="button"
-                            class="paper-btn paper-btn--soft mps-row-btn"
-                            @click="downloadMetaFile(row)"
-                          >
-                            下载
-                          </button>
-                          <button
-                            type="button"
-                            class="paper-btn paper-btn--soft mps-row-btn"
-                            :disabled="!authenticated || backendOnline === false || finalRollingId === row.file_id"
-                            title="按本条手改表滚动生成下月 Excel 并直接下载（不入库）；项目汇总/产销汇总/产销xxxx 表头与公式列一并漂移"
-                            @click="rollFinalNextMonth(row)"
-                          >
-                            {{ finalRollingId === row.file_id ? '生成中...' : '生成下月' }}
-                          </button>
-                          <button
-                            type="button"
-                            class="paper-btn paper-btn--ghost mps-row-btn mps-row-btn--danger"
-                            :disabled="!canDeleteConfirmedSourceRow(row)"
-                            :title="deleteConfirmedSourceTitle(row)"
-                            @click="deleteUploadedMeta(row, 'edited')"
-                          >
-                            删除
-                          </button>
+                            <el-table-column label="操作" width="268" align="left">
+                              <template #default="{ row }">
+                                <div class="mps-row-ops">
+                                  <button
+                                    type="button"
+                                    class="paper-btn paper-btn--primary mps-row-btn"
+                                    :disabled="!canConfirmRow(row)"
+                                    :title="confirmRowTitle(row)"
+                                    @click="doConfirmRow(row)"
+                                  >
+                                    {{ confirmingFileId === row.file_id ? '确认中...' : '确认' }}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="paper-btn paper-btn--soft mps-row-btn"
+                                    @click="downloadMetaFile(row)"
+                                  >
+                                    下载
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="paper-btn paper-btn--soft mps-row-btn"
+                                    :disabled="!authenticated || backendOnline === false || finalRollingId === row.file_id"
+                                    title="滚动生成下月 Excel（仅下载，不入库）"
+                                    @click="rollFinalNextMonth(row)"
+                                  >
+                                    {{ finalRollingId === row.file_id ? '生成中...' : '生成下月' }}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="paper-btn paper-btn--ghost mps-row-btn mps-row-btn--danger"
+                                    :disabled="!canDeleteConfirmedSourceRow(row)"
+                                    :title="deleteConfirmedSourceTitle(row)"
+                                    @click="deleteUploadedMeta(row, 'history')"
+                                  >
+                                    删除
+                                  </button>
+                                </div>
+                              </template>
+                            </el-table-column>
+                            <el-table-column prop="upload_time" label="生成时间" width="148" show-overflow-tooltip>
+                              <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
+                            </el-table-column>
+                            <el-table-column prop="uploader_username" label="生成人" width="80" show-overflow-tooltip>
+                              <template #default="{ row }">{{ row.uploader_username || '—' }}</template>
+                            </el-table-column>
+                            <el-table-column prop="mode_label" label="类型" width="72" align="center">
+                              <template #default="{ row }">
+                                <span
+                                  class="mps-type-chip"
+                                  :class="row.mode_label === '数据版' ? 'mps-type-chip--data' : 'mps-type-chip--formula'"
+                                >{{ row.mode_label || '—' }}</span>
+                              </template>
+                            </el-table-column>
+                            <el-table-column prop="file_name" label="文件" width="140" show-overflow-tooltip>
+                              <template #default="{ row }">
+                                <div class="mps-file-cell">
+                                  <span class="mps-file-cell-name">{{ row.file_name || '—' }}</span>
+                                  <span v-if="isLatestHistoryRow(row)" class="mps-file-cell-tag">最近</span>
+                                </div>
+                              </template>
+                            </el-table-column>
+                          </el-table>
+                          <div class="mps-table-pager">
+                            <el-pagination
+                              v-model:current-page="historyTablePage"
+                              v-model:page-size="historyTablePageSize"
+                              :page-sizes="MPS_TABLE_PAGE_SIZES"
+                              :total="outputHistoryRows.length"
+                              layout="total, sizes, prev, pager, next"
+                              small
+                              background
+                            />
+                          </div>
                         </div>
-                      </template>
-                    </el-table-column>
-                    <el-table-column prop="upload_time" label="上传时间" width="176" show-overflow-tooltip>
-                      <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
-                    </el-table-column>
-                    <el-table-column prop="uploader_username" label="上传人" width="100" show-overflow-tooltip />
-                    <el-table-column prop="file_name" label="文件" min-width="140" show-overflow-tooltip />
-                  </el-table>
-                </div>
-              </div>
-            </div>
-          </section>
-        </div>
-        </div>
-          </div>
-        </div>
-
-        <div class="mps-zone mps-zone--system">
-          <div class="mps-zone-title">确认与汇总</div>
-          <div class="mps-stack">
-        <section class="paper-panel mps-panel mps-panel--bottom mps-bottom">
-          <div class="mps-panel-head mps-panel-head--left">
-            <div class="mps-title-tools">
-              <button
-                type="button"
-                class="mps-title-with-detail"
-                title="打开步骤说明"
-                @click="openStepDetail('confirm')"
-              >
-                <h2 class="mps-panel-title">五、确认产销表</h2>
-                <span class="mps-help-icon" aria-hidden="true">?</span>
-              </button>
-            </div>
-            <button
-              type="button"
-              class="paper-btn paper-btn--ghost mps-head-btn"
-              :disabled="!authenticated || panelConfirmRefreshing || backendOnline === false"
-              @click="refreshPanelConfirm"
-            >
-              {{ panelConfirmRefreshing ? '刷新中...' : '刷新' }}
-            </button>
-            <div class="mps-period-slot paper-input">
-              <el-date-picker
-                v-model="collectPeriod"
-                type="month"
-                value-format="YYYY-MM"
-                format="YYYY年M月"
-                placeholder="选择月版本"
-                :clearable="false"
-                :disabled="!authenticated || backendOnline === false || confirming"
-                class="mps-period-picker"
-                @change="onCollectPeriodChange"
-              />
-            </div>
-            <div class="mps-actions"></div>
-          </div>
-          <div class="paper-result mps-result mps-history">
-            <div class="paper-result-bar">
-              <span>本月已确认（第四步点「确认」后进入；人+月唯一，换表须先取消确认）</span>
-              <span v-if="myConfirmedMeta?.confirmed" class="mps-history-count">
-                本人已确认：{{ myConfirmedMeta.file_name || '—' }}
-              </span>
-            </div>
-            <div class="mps-result-body mps-result-body--flush">
-              <div class="mps-table-block">
-                <el-table
-                  border
-                  v-loading="panelConfirmRefreshing"
-                  class="paper-table mps-history-table"
-                  size="small"
-                  :max-height="200"
-                  :data="confirmedTableRows"
-                  empty-text="本月尚无已确认表，请在第四步行内点「确认」"
-                >
-                  <el-table-column label="操作" width="188" align="left">
-                    <template #default="{ row }">
-                      <div class="mps-row-ops">
-                        <button
-                          v-if="isOwnUploadRow(row)"
-                          type="button"
-                          class="paper-btn paper-btn--ghost mps-row-btn"
-                          :disabled="!canUnconfirmRow(row)"
-                          @click="doUnconfirmRow(row)"
-                        >
-                          {{ unconfirmingFileId === row.file_id ? '取消中...' : '取消确认' }}
-                        </button>
-                        <button
-                          type="button"
-                          class="paper-btn paper-btn--soft mps-row-btn"
-                          @click="downloadMetaFile(row)"
-                        >
-                          下载
-                        </button>
                       </div>
-                    </template>
-                  </el-table-column>
-                  <el-table-column prop="upload_time" label="确认时间" width="168" show-overflow-tooltip>
-                    <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
-                  </el-table-column>
-                  <el-table-column prop="uploader_username" label="确认人" width="100" show-overflow-tooltip />
-                  <el-table-column prop="file_name" label="文件" min-width="220" show-overflow-tooltip />
-                </el-table>
-              </div>
-            </div>
-          </div>
-        </section>
+                    </div>
+                  </div>
 
-        <section class="paper-panel mps-panel mps-panel--bottom mps-bottom">
-          <div class="mps-panel-head mps-panel-head--left">
-            <div class="mps-title-tools">
-              <button
-                type="button"
-                class="mps-title-with-detail"
-                title="打开步骤说明"
-                @click="openStepDetail('rollup')"
-              >
-                <h2 class="mps-panel-title">六、产销汇总</h2>
-                <span class="mps-help-icon" aria-hidden="true">?</span>
-              </button>
-            </div>
-            <button
-              type="button"
-              class="paper-btn paper-btn--ghost mps-head-btn"
-              :disabled="!authenticated || panelRollupRefreshing || backendOnline === false"
-              @click="refreshPanelRollup"
-            >
-              {{ panelRollupRefreshing ? '刷新中...' : '刷新' }}
-            </button>
-            <div class="mps-period-slot paper-input">
-              <el-date-picker
-                v-model="collectPeriod"
-                type="month"
-                value-format="YYYY-MM"
-                format="YYYY年M月"
-                placeholder="选择月版本"
-                :clearable="false"
-                :disabled="!authenticated || backendOnline === false || rollupping"
-                class="mps-period-picker"
-                @change="onCollectPeriodChange"
-              />
-            </div>
-            <div class="mps-actions">
-              <button
-                type="button"
-                class="paper-btn paper-btn--primary mps-head-btn"
-                :disabled="!canRollup"
-                @click="openRollupDialog('formula')"
-              >
-                {{ rollupping && rollupDialogMode === 'formula' ? '汇总中...' : '汇总（带公式）' }}
-              </button>
-              <button
-                type="button"
-                class="paper-btn paper-btn--soft mps-head-btn"
-                :disabled="!canRollup"
-                @click="openRollupDialog('data')"
-              >
-                {{ rollupping && rollupDialogMode === 'data' ? '汇总中...' : '汇总（纯数据）' }}
-              </button>
-            </div>
-          </div>
-
-          <div v-if="rollupping" class="mps-progress">
-            正在{{ rollupDialogMode === 'data' ? '汇总（纯数据）' : '汇总（带公式）' }} · 已用时
-            <span class="mps-progress-sec">{{ rollupElapsedSec }}</span>
-            秒
-          </div>
-          <div class="paper-result mps-result mps-history">
-            <div class="paper-result-bar">
-              <span>终表历史</span>
-              <span v-if="rollupHistoryRows.length" class="mps-history-count">{{ rollupHistoryRows.length }} 条</span>
-            </div>
-            <div class="mps-result-body mps-result-body--flush">
-              <div class="mps-table-block">
-                <el-table border
-                  v-loading="rollupHistoryLoading || panelRollupRefreshing"
-                  class="paper-table mps-history-table"
-                  size="small"
-                  :max-height="220"
-                  :data="pagedRollupHistoryRows"
-                  empty-text="暂无终表记录；请先第五步确认，再汇总"
-                >
-                  <el-table-column label="操作" width="140" align="left">
-                    <template #default="{ row }">
-                      <div class="mps-row-ops mps-row-ops--links">
-                        <button type="button" class="paper-link" @click="downloadMetaFile(row)">下载</button>
-                        <button
-                          type="button"
-                          class="paper-link mps-link-danger"
-                          :disabled="!authenticated || backendOnline === false"
-                          @click="deleteUploadedMeta(row, 'rollup')"
-                        >
-                          删除
-                        </button>
+                  <div class="mps-output-block mps-output-block--optional">
+                    <div class="mps-panel-head mps-panel-head--compact">
+                      <div class="mps-title-tools">
+                        <h3 class="mps-panel-subtitle">手改产销表</h3>
+                        <span class="mps-optional-badge">可选</span>
                       </div>
-                    </template>
-                  </el-table-column>
-                  <el-table-column prop="upload_time" label="生成时间" width="176" show-overflow-tooltip>
-                    <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
-                  </el-table-column>
-                  <el-table-column prop="mode_label" label="类型" width="120" align="center" show-overflow-tooltip>
-                    <template #default="{ row }">{{ row.mode_label || '产销汇总' }}</template>
-                  </el-table-column>
-                  <el-table-column prop="uploader_username" label="生成人" width="120" show-overflow-tooltip>
-                    <template #default="{ row }">{{ row.uploader_username || '—' }}</template>
-                  </el-table-column>
-                  <el-table-column prop="file_name" label="文件" min-width="260" show-overflow-tooltip>
-                    <template #default="{ row }">{{ row.file_name || '—' }}</template>
-                  </el-table-column>
-                </el-table>
-                <div class="mps-table-pager">
-                  <el-pagination
-                    v-model:current-page="rollupTablePage"
-                    v-model:page-size="rollupTablePageSize"
-                    :page-sizes="MPS_TABLE_PAGE_SIZES"
-                    :total="rollupHistoryRows.length"
-                    layout="total, sizes, prev, pager, next"
-                    small
-                    background
-                  />
+                      <div class="mps-actions">
+                        <label
+                          class="paper-btn paper-btn--ghost mps-head-btn"
+                          :class="{ 'is-disabled': !authenticated || rollupUploading || backendOnline === false || !collectPeriod }"
+                        >
+                          {{ rollupUploading ? '上传中...' : '上传手改' }}
+                          <input
+                            type="file"
+                            accept=".xlsx,.xlsm,.xls"
+                            class="mps-hidden-file"
+                            :disabled="!authenticated || rollupUploading || backendOnline === false || !collectPeriod"
+                            @change="onRollupEditedUpload"
+                          >
+                        </label>
+                      </div>
+                    </div>
+                    <div class="paper-result mps-result mps-history">
+                      <div class="paper-result-bar">
+                        <span>手改文件</span>
+                        <span v-if="editedSourceRows.length" class="mps-history-count">{{ editedSourceRows.length }} 条</span>
+                      </div>
+                      <div class="mps-result-body mps-result-body--flush">
+                        <div class="mps-table-block mps-table-block--tight">
+                          <el-table
+                            border
+                            v-loading="rollupUploading || panelOutputRefreshing"
+                            class="paper-table mps-history-table"
+                            size="small"
+                            :max-height="180"
+                            :data="editedSourceRows"
+                            empty-text="可选手改后回传"
+                          >
+                            <el-table-column label="操作" width="268" align="left">
+                              <template #default="{ row }">
+                                <div class="mps-row-ops">
+                                  <button
+                                    type="button"
+                                    class="paper-btn paper-btn--primary mps-row-btn"
+                                    :disabled="!canConfirmRow(row)"
+                                    :title="confirmRowTitle(row)"
+                                    @click="doConfirmRow(row)"
+                                  >
+                                    {{ confirmingFileId === row.file_id ? '确认中...' : '确认' }}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="paper-btn paper-btn--soft mps-row-btn"
+                                    @click="downloadMetaFile(row)"
+                                  >
+                                    下载
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="paper-btn paper-btn--soft mps-row-btn"
+                                    :disabled="!authenticated || backendOnline === false || finalRollingId === row.file_id"
+                                    title="滚动生成下月 Excel（仅下载，不入库）"
+                                    @click="rollFinalNextMonth(row)"
+                                  >
+                                    {{ finalRollingId === row.file_id ? '生成中...' : '生成下月' }}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="paper-btn paper-btn--ghost mps-row-btn mps-row-btn--danger"
+                                    :disabled="!canDeleteConfirmedSourceRow(row)"
+                                    :title="deleteConfirmedSourceTitle(row)"
+                                    @click="deleteUploadedMeta(row, 'edited')"
+                                  >
+                                    删除
+                                  </button>
+                                </div>
+                              </template>
+                            </el-table-column>
+                            <el-table-column prop="upload_time" label="上传时间" width="148" show-overflow-tooltip>
+                              <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
+                            </el-table-column>
+                            <el-table-column prop="uploader_username" label="上传人" width="80" show-overflow-tooltip />
+                            <el-table-column prop="file_name" label="文件" width="140" show-overflow-tooltip />
+                          </el-table>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              </section>
+
+              <!-- 五、确认产销表：布局不变，说明精简 -->
+              <section id="mps-mod-confirm" class="paper-panel mps-panel mps-module mps-module--half">
+                <div class="mps-panel-head mps-panel-head--stack">
+                  <div class="mps-title-tools mps-title-tools--with-action">
+                    <button
+                      type="button"
+                      class="mps-title-with-detail"
+                      title="打开步骤说明"
+                      @click="openStepDetail('confirm')"
+                    >
+                      <h2 class="mps-panel-title">五、确认产销表</h2>
+                      <span class="mps-help-icon" aria-hidden="true">?</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--soft mps-title-side-btn"
+                      title="查看本步表头"
+                      @click="openStepHeaders('confirm')"
+                    >
+                      表头
+                    </button>
+                  </div>
+                  <div class="mps-module-toolbar">
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--ghost mps-head-btn"
+                      :disabled="!authenticated || panelConfirmRefreshing || backendOnline === false"
+                      @click="refreshPanelConfirm"
+                    >
+                      {{ panelConfirmRefreshing ? '刷新中...' : '刷新' }}
+                    </button>
+                    <div class="mps-period-slot paper-input">
+                      <el-date-picker
+                        v-model="collectPeriod"
+                        type="month"
+                        value-format="YYYY-MM"
+                        format="YYYY年M月"
+                        placeholder="选择月版本"
+                        :clearable="false"
+                        :disabled="!authenticated || backendOnline === false || confirming"
+                        class="mps-period-picker"
+                        @change="onCollectPeriodChange"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <div class="paper-result mps-result mps-history">
+                  <div class="paper-result-bar">
+                    <span>本月已确认 · 人+月唯一</span>
+                    <span v-if="myConfirmedMeta?.confirmed" class="mps-history-count">
+                      本人：{{ myConfirmedMeta.file_name || '—' }}
+                    </span>
+                  </div>
+                  <div class="mps-result-body mps-result-body--flush">
+                    <div class="mps-table-block">
+                      <el-table
+                        border
+                        v-loading="panelConfirmRefreshing"
+                        class="paper-table mps-history-table"
+                        size="small"
+                        :max-height="200"
+                        :data="confirmedTableRows"
+                        empty-text="暂无已确认表"
+                      >
+                        <el-table-column label="操作" width="188" align="left">
+                          <template #default="{ row }">
+                            <div class="mps-row-ops">
+                              <button
+                                v-if="isOwnUploadRow(row)"
+                                type="button"
+                                class="paper-btn paper-btn--ghost mps-row-btn"
+                                :disabled="!canUnconfirmRow(row)"
+                                @click="doUnconfirmRow(row)"
+                              >
+                                {{ unconfirmingFileId === row.file_id ? '取消中...' : '取消确认' }}
+                              </button>
+                              <button
+                                type="button"
+                                class="paper-btn paper-btn--soft mps-row-btn"
+                                @click="downloadMetaFile(row)"
+                              >
+                                下载
+                              </button>
+                            </div>
+                          </template>
+                        </el-table-column>
+                        <el-table-column prop="upload_time" label="确认时间" width="168" show-overflow-tooltip>
+                          <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
+                        </el-table-column>
+                        <el-table-column prop="uploader_username" label="确认人" width="100" show-overflow-tooltip />
+                        <el-table-column prop="file_name" label="文件" width="200" show-overflow-tooltip />
+                      </el-table>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- 六、产销汇总：月在上，按钮上下 + 说明 -->
+              <section id="mps-mod-rollup" class="paper-panel mps-panel mps-module mps-module--half">
+                <div class="mps-panel-head mps-panel-head--stack">
+                  <div class="mps-title-tools mps-title-tools--with-action">
+                    <button
+                      type="button"
+                      class="mps-title-with-detail"
+                      title="打开步骤说明"
+                      @click="openStepDetail('rollup')"
+                    >
+                      <h2 class="mps-panel-title">六、产销汇总</h2>
+                      <span class="mps-help-icon" aria-hidden="true">?</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--soft mps-title-side-btn"
+                      title="查看本步表头"
+                      @click="openStepHeaders('rollup')"
+                    >
+                      表头
+                    </button>
+                  </div>
+                  <div class="mps-module-toolbar">
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--ghost mps-head-btn"
+                      :disabled="!authenticated || panelRollupRefreshing || backendOnline === false"
+                      @click="refreshPanelRollup"
+                    >
+                      {{ panelRollupRefreshing ? '刷新中...' : '刷新' }}
+                    </button>
+                    <div class="mps-period-slot paper-input">
+                      <el-date-picker
+                        v-model="collectPeriod"
+                        type="month"
+                        value-format="YYYY-MM"
+                        format="YYYY年M月"
+                        placeholder="选择月版本"
+                        :clearable="false"
+                        :disabled="!authenticated || backendOnline === false || rollupping"
+                        class="mps-period-picker"
+                        @change="onCollectPeriodChange"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mps-action-list">
+                  <div class="mps-action-row">
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--primary mps-head-btn"
+                      :disabled="!canRollup"
+                      @click="openRollupDialog('formula')"
+                    >
+                      {{ rollupping && rollupDialogMode === 'formula' ? '汇总中...' : '汇总（带公式）' }}
+                    </button>
+                    <span class="mps-action-hint">勾选第五步已确认表，合并为带公式终表</span>
+                  </div>
+                  <div class="mps-action-row">
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--soft mps-head-btn"
+                      :disabled="!canRollup"
+                      @click="openRollupDialog('data')"
+                    >
+                      {{ rollupping && rollupDialogMode === 'data' ? '汇总中...' : '汇总（纯数据）' }}
+                    </button>
+                    <span class="mps-action-hint">勾选已确认表，合并为纯数据终表</span>
+                  </div>
+                </div>
+
+                <div v-if="rollupping" class="mps-progress">
+                  正在{{ rollupDialogMode === 'data' ? '汇总（纯数据）' : '汇总（带公式）' }} · 已用时
+                  <span class="mps-progress-sec">{{ rollupElapsedSec }}</span>
+                  秒
+                </div>
+                <div class="paper-result mps-result mps-history">
+                  <div class="paper-result-bar">
+                    <span>终表历史</span>
+                    <span v-if="rollupHistoryRows.length" class="mps-history-count">{{ rollupHistoryRows.length }} 条</span>
+                  </div>
+                  <div class="mps-result-body mps-result-body--flush">
+                    <div class="mps-table-block">
+                      <el-table
+                        border
+                        v-loading="rollupHistoryLoading || panelRollupRefreshing"
+                        class="paper-table mps-history-table"
+                        size="small"
+                        :max-height="220"
+                        :data="pagedRollupHistoryRows"
+                        empty-text="暂无终表"
+                      >
+                        <el-table-column label="操作" width="140" align="left">
+                          <template #default="{ row }">
+                            <div class="mps-row-ops mps-row-ops--links">
+                              <button type="button" class="paper-link" @click="downloadMetaFile(row)">下载</button>
+                              <button
+                                type="button"
+                                class="paper-link mps-link-danger"
+                                :disabled="!authenticated || backendOnline === false"
+                                @click="deleteUploadedMeta(row, 'rollup')"
+                              >
+                                删除
+                              </button>
+                            </div>
+                          </template>
+                        </el-table-column>
+                        <el-table-column prop="upload_time" label="生成时间" width="176" show-overflow-tooltip>
+                          <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
+                        </el-table-column>
+                        <el-table-column prop="mode_label" label="类型" width="120" align="center" show-overflow-tooltip>
+                          <template #default="{ row }">{{ row.mode_label || '产销汇总' }}</template>
+                        </el-table-column>
+                        <el-table-column prop="uploader_username" label="生成人" width="120" show-overflow-tooltip>
+                          <template #default="{ row }">{{ row.uploader_username || '—' }}</template>
+                        </el-table-column>
+                        <el-table-column prop="file_name" label="文件" width="220" show-overflow-tooltip>
+                          <template #default="{ row }">{{ row.file_name || '—' }}</template>
+                        </el-table-column>
+                      </el-table>
+                      <div class="mps-table-pager">
+                        <el-pagination
+                          v-model:current-page="rollupTablePage"
+                          v-model:page-size="rollupTablePageSize"
+                          :page-sizes="MPS_TABLE_PAGE_SIZES"
+                          :total="rollupHistoryRows.length"
+                          layout="total, sizes, prev, pager, next"
+                          small
+                          background
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
             </div>
-          </div>
-        </section>
-          </div>
-        </div>
           </div>
         </div>
       </div>
@@ -806,13 +870,13 @@
             </el-table>
           </template>
 
-          <!-- 步骤 2：主数据工具 + 历史表 -->
+          <!-- 步骤 2：项目信息工具 + 历史表 -->
           <template v-else-if="activeFlowKey === 'master'">
             <p class="mps-drawer-note">
               上传成功后弹出月版本 → 生成并下载「产销填写」模板 → 在 Excel 填周/月数量。
               下方为历史上传：可对单份再生成、下载源文件或删除。
             </p>
-            <div class="mps-drawer-section-title">主数据工具</div>
+            <div class="mps-drawer-section-title">项目信息工具</div>
             <div class="mps-drawer-actions mps-drawer-actions--row">
               <button
                 type="button"
@@ -844,7 +908,7 @@
                 :disabled="!authenticated || masterUploading || backendOnline === false"
                 @click="pickMasterFile"
               >
-                {{ masterUploading ? '上传中...' : '上传主数据' }}
+                {{ masterUploading ? '上传中...' : '上传项目信息' }}
               </button>
             </div>
             <el-table
@@ -854,7 +918,7 @@
               size="small"
               :height="drawerTableHeight"
               :data="masterRows"
-              empty-text="暂无主数据上传记录"
+              empty-text="暂无项目信息上传记录"
             >
               <el-table-column label="操作" width="380" align="left">
                 <template #default="{ row }">
@@ -1049,14 +1113,14 @@
         modal-class="mps-flow-drawer-modal"
         direction="rtl"
         size="56%"
-        title="主数据 · 历史上传"
+        title="项目信息 · 历史上传"
         append-to-body
         destroy-on-close
         :z-index="MPS_DRAWER_Z"
       >
         <div class="mps-drawer-body paper-input">
           <p class="mps-drawer-lead">
-            已上传主数据列表：可对单份再生成「产销填写」模板，或合并全部生成汇总版；下载源文件保留原名。
+            已上传项目信息列表：可对单份再生成「产销填写」模板，或合并全部生成汇总版；下载源文件保留原名。
           </p>
           <div class="mps-drawer-actions mps-drawer-actions--row">
             <button
@@ -1082,7 +1146,7 @@
             size="small"
             :height="drawerTableHeight"
             :data="masterRows"
-            empty-text="暂无主数据上传记录"
+            empty-text="暂无项目信息上传记录"
           >
             <el-table-column label="操作" width="380" align="left">
               <template #default="{ row }">
@@ -1128,6 +1192,155 @@
       <OpsGuideDialog v-model="guideVisible" :section="guideSection" />
 
       <el-dialog
+        v-model="stepHeadersVisible"
+        :title="stepHeadersDialogTitle"
+        width="92%"
+        top="8vh"
+        append-to-body
+        destroy-on-close
+        class="mps-headers-dialog"
+        :z-index="MPS_DIALOG_Z"
+      >
+        <div class="mps-headers-toolbar">
+          <p v-if="stepHeadersDialogNote" class="mps-drawer-lead" style="margin: 0">
+            {{ stepHeadersDialogNote }}
+          </p>
+          <div class="mps-headers-toolbar-right">
+            <el-date-picker
+              v-if="stepHeadersNeedsPeriod"
+              v-model="stepHeadersPeriod"
+              type="month"
+              value-format="YYYY-MM"
+              format="YYYY年M月"
+              placeholder="月版本"
+              :clearable="false"
+              class="mps-period-picker"
+              @change="reloadStepHeaders"
+            />
+            <span class="mps-headers-count">共 {{ stepHeadersColCount }} 列</span>
+            <button
+              type="button"
+              class="paper-btn paper-btn--primary"
+              :disabled="stepHeadersLoading || stepHeadersSaving || !stepHeadersDirtyCount"
+              @click="saveStepHeaders"
+            >
+              {{ stepHeadersSaving ? '保存中…' : (stepHeadersDirtyCount ? `保存(${stepHeadersDirtyCount})` : '保存') }}
+            </button>
+          </div>
+        </div>
+        <div v-if="stepHeadersLoading" class="mps-drawer-lead">加载表头配置中…</div>
+        <div v-else-if="stepHeadersError" class="mps-drawer-lead" style="color:#c45656">
+          {{ stepHeadersError }}
+        </div>
+        <template v-else>
+          <div
+            v-for="(table, idx) in stepHeadersTables"
+            :key="idx"
+            class="mps-headers-section"
+          >
+            <div v-if="table.name" class="mps-headers-section-title">{{ table.name }}</div>
+            <div class="mps-headers-table-wrap">
+              <table class="mps-headers-table">
+                <thead>
+                  <tr>
+                    <th class="mps-headers-row-label">列</th>
+                    <th v-for="(cell, i) in table.cells" :key="'c' + i">{{ cell.col }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="mps-headers-row-label">第几列</td>
+                    <td v-for="(cell, i) in table.cells" :key="'no' + i" class="mps-headers-colno">
+                      {{ cell.col_no }}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="mps-headers-row-label">表头</td>
+                    <td v-for="(cell, i) in table.cells" :key="'n' + i" class="mps-headers-name-cell">
+                      <input
+                        v-if="cell._edit && cell.name_editable !== false"
+                        class="mps-headers-name-input"
+                        type="text"
+                        :value="cell.name"
+                        @change="onStepHeaderName(cell, $event.target.value)"
+                      />
+                      <span v-else>{{ cell.name }}</span>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="mps-headers-row-label">分行/合并</td>
+                    <td
+                      v-for="(cell, i) in table.cells"
+                      :key="'m' + i"
+                      :class="cell.row_mode === '合并' ? 'is-merge' : 'is-split'"
+                    >
+                      <select
+                        v-if="cell._edit"
+                        class="mps-headers-select"
+                        :value="cell.row_mode"
+                        @change="onStepHeaderRowMode(cell, $event.target.value)"
+                      >
+                        <option value="分行">分行</option>
+                        <option value="合并">合并</option>
+                      </select>
+                      <span v-else>{{ cell.row_mode }}</span>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="mps-headers-row-label">显示/隐藏</td>
+                    <td
+                      v-for="(cell, i) in table.cells"
+                      :key="'v' + i"
+                      :class="cell.is_hidden ? 'is-hidden-col' : 'is-visible-col'"
+                    >
+                      <select
+                        v-if="cell._edit"
+                        class="mps-headers-select"
+                        :value="cell.is_hidden ? '隐藏' : '显示'"
+                        @change="onStepHeaderVisibility(cell, $event.target.value)"
+                      >
+                        <option value="显示">显示</option>
+                        <option value="隐藏">隐藏</option>
+                      </select>
+                      <span v-else>{{ cell.is_hidden ? '隐藏' : '显示' }}</span>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="mps-headers-row-label">组合</td>
+                    <td
+                      v-for="(cell, i) in table.cells"
+                      :key="'g' + i"
+                      class="mps-headers-group"
+                    >{{ cell.group_label }}</td>
+                  </tr>
+                  <tr
+                    v-for="(srow, sri) in (table._sampleRows || [])"
+                    :key="'sr' + sri"
+                    class="mps-headers-sample-row"
+                  >
+                    <td class="mps-headers-row-label">
+                      <template v-if="sri === 0">
+                        示例数据<span v-if="(table._sampleRows || []).length > 1">（1套{{ table._sampleRows.length }}行）</span>
+                        <div v-if="table.sample_set && table.sample_set.note" class="mps-headers-sample-note">{{ table.sample_set.note }}</div>
+                      </template>
+                    </td>
+                    <template v-for="(cell, sci) in table.cells" :key="'s' + sri + '-' + sci">
+                      <td
+                        v-if="!table._sampleRowSpan || table._sampleRowSpan[sci] <= 1 || sri === 0"
+                        :rowspan="(table._sampleRowSpan && table._sampleRowSpan[sci]) || 1"
+                        class="mps-headers-sample"
+                        :class="(cell.row_mode === '合并' && (table._sampleRows || []).length > 1) ? 'is-sample-merge' : 'is-sample-split'"
+                      >{{ srow[sci] || '—' }}</td>
+                    </template>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </template>
+      </el-dialog>
+
+      <el-dialog
         v-model="genTemplateVisible"
         :title="genTemplateDialogTitle"
         width="440px"
@@ -1162,7 +1375,7 @@
             style="justify-content: flex-start"
           >
             <span class="mps-field-label">说明</span>
-            <span class="mps-tool-hint" style="margin: 0">仅生成表头，不含主数据行。</span>
+            <span class="mps-tool-hint" style="margin: 0">仅生成表头，不含项目信息行。</span>
           </div>
         </div>
         <template #footer>
@@ -1479,9 +1692,14 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { FileVaultAuthShell } from '@fileVaultAuth'
+import {
+  FileVaultAuthShell,
+  isEmbedInParentFrame,
+  OUT_TH_PARENT_SHELL_MSG,
+  FV_REQUEST_PARENT_AUTH_MSG
+} from '@fileVaultAuth'
 import OpsGuideDialog from '../components/OpsGuideDialog.vue'
 import {
   checkPoiServiceHealth,
@@ -1504,6 +1722,8 @@ import {
   getModelProdSalesPeriodOverview,
   getModelProdSalesPersonalBundles,
   getModelProdSalesPublicSheets,
+  getModelProdSalesHeaderMeta,
+  saveModelProdSalesHeaderMeta,
   integrateModelProdSalesPeriod,
   rollupModelProdSales,
   uploadModelProdSalesRollupSource,
@@ -1566,7 +1786,10 @@ function formatUploadTime(value) {
 }
 
 const MASTER_HEADER_LABELS = [
-  '厂区-DP', '客户', '国别', '系列', '机种', '版本', '项目代码', '配置', 'PIC分类'
+  '部门', '速率', '量产PC', '项目号', 'RD/智禾 PC',
+  'SM/MM', '平台', '大机种', '机种-DP/MRP', '客户', '配置',
+  '上月未开工单', 'WIP(换算成模块产出)',
+  'Module 库存', 'VIM库存', '未清销售PC', 'Total良率', 'PIC版本'
 ]
 
 const PUBLIC_SLOT_HEADERS = {
@@ -1583,6 +1806,213 @@ function publicSlotHeaderText(sheetName) {
   const key = String(sheetName || '').trim()
   const headers = PUBLIC_SLOT_HEADERS[key]
   return headers ? headers.join('、') : '—'
+}
+
+const stepHeadersVisible = ref(false)
+const stepHeadersKey = ref('')
+const stepHeadersPeriod = ref(currentPeriodValue())
+const stepHeadersLoading = ref(false)
+const stepHeadersSaving = ref(false)
+const stepHeadersError = ref('')
+const stepHeadersMeta = ref(null)
+const stepHeadersEdits = ref({})
+const stepHeadersDialogTitle = computed(() => stepHeadersMeta.value?.title || '表头')
+const stepHeadersDialogNote = computed(() => stepHeadersMeta.value?.note || '')
+const stepHeadersNeedsPeriod = computed(() => !!stepHeadersMeta.value?.needs_period)
+const stepHeadersTables = computed(() => stepHeadersMeta.value?.tables || [])
+const stepHeadersColCount = computed(() => Number(stepHeadersMeta.value?.col_count || 0))
+const stepHeadersDirtyCount = computed(() => Object.keys(stepHeadersEdits.value || {}).length)
+
+/** 同一 config_id 展开出的多列只保留首格可编辑，避免上百个重复 select */
+function markHeaderEditCells(table) {
+  const cells = table?.cells
+  if (!Array.isArray(cells)) return
+  const seen = new Set()
+  for (const cell of cells) {
+    const id = cell?.config_id
+    const key = id == null ? `i:${cell.index}` : String(id)
+    if (seen.has(key)) {
+      cell._edit = false
+    } else {
+      seen.add(key)
+      cell._edit = true
+    }
+  }
+}
+
+function buildSampleRowsCached(table) {
+  if (!table) return []
+  const cells = table.cells || []
+  const set = table.sample_set || {}
+  const cats = Array.isArray(set.categories) ? set.categories : []
+  const values = Array.isArray(set.values) ? set.values : []
+  const backendRows = Array.isArray(set.rows) ? set.rows : []
+  const rowCount = cats.length > 0 ? cats.length : Math.max(1, backendRows.length || 1)
+  const rows = []
+  for (let ri = 0; ri < rowCount; ri++) {
+    const row = []
+    for (let ci = 0; ci < cells.length; ci++) {
+      const cell = cells[ci] || {}
+      const name = cell.name || ''
+      const isCat = name === '类别' || name === '业务分类'
+      if (isCat) {
+        row.push(cats[ri] || (backendRows[ri] && backendRows[ri][ci]) || '—')
+      } else if (cell.row_mode === '合并') {
+        row.push((backendRows[0] && backendRows[0][ci]) || values[ci] || cell.sample || '—')
+      } else if (backendRows[ri] && backendRows[ri][ci] != null && backendRows[ri][ci] !== '') {
+        row.push(backendRows[ri][ci])
+      } else {
+        row.push(values[ci] || cell.sample || '—')
+      }
+    }
+    rows.push(row)
+  }
+  return rows
+}
+
+function buildSampleRowSpanCached(table, sampleRows) {
+  const cells = table?.cells || []
+  const n = sampleRows?.length || 0
+  return cells.map((cell) => {
+    if (!cell || n <= 1) return 1
+    if (cell.name === '类别' || cell.name === '业务分类') return 1
+    return cell.row_mode === '合并' ? n : 1
+  })
+}
+
+function recomputeStepHeaderGroups() {
+  const tables = stepHeadersMeta.value?.tables
+  if (!Array.isArray(tables)) return
+  for (const table of tables) {
+    const cells = table?.cells
+    if (!Array.isArray(cells)) continue
+    let groupNo = 0
+    let prevHidden = null
+    for (const cell of cells) {
+      const hidden = !!cell.is_hidden
+      if (prevHidden === null || hidden !== prevHidden) {
+        groupNo += 1
+        prevHidden = hidden
+      }
+      const vis = hidden ? '隐藏' : '显示'
+      cell.visibility = vis
+      cell.group_no = groupNo
+      cell.group_label = `组合${groupNo}(${vis})`
+    }
+    markHeaderEditCells(table)
+    const sampleRows = buildSampleRowsCached(table)
+    table._sampleRows = sampleRows
+    table._sampleRowSpan = buildSampleRowSpanCached(table, sampleRows)
+  }
+}
+
+function patchStepHeaderCells(configId, patch) {
+  if (configId == null) return
+  const tables = stepHeadersMeta.value?.tables
+  if (!Array.isArray(tables)) return
+  for (const table of tables) {
+    const cells = table?.cells
+    if (!Array.isArray(cells)) continue
+    for (const cell of cells) {
+      if (cell.config_id === configId) {
+        Object.assign(cell, patch)
+      }
+    }
+  }
+  recomputeStepHeaderGroups()
+}
+
+function markStepHeaderEdit(configId, fields) {
+  if (configId == null) return
+  const key = String(configId)
+  const cur = { ...(stepHeadersEdits.value[key] || {}), id: configId, ...fields }
+  stepHeadersEdits.value = { ...stepHeadersEdits.value, [key]: cur }
+}
+
+function onStepHeaderName(cell, raw) {
+  if (!cell || cell.config_id == null) return
+  if (cell.name_editable === false) return
+  const name = String(raw == null ? '' : raw).trim()
+  if (!name) {
+    ElMessage.warning('表头名不能为空')
+    return
+  }
+  if (name === cell.name) return
+  patchStepHeaderCells(cell.config_id, { name })
+  markStepHeaderEdit(cell.config_id, { header_name: name })
+}
+
+function onStepHeaderRowMode(cell, mode) {
+  if (!cell || cell.config_id == null) return
+  const rowMode = mode === '合并' ? '合并' : '分行'
+  patchStepHeaderCells(cell.config_id, { row_mode: rowMode })
+  markStepHeaderEdit(cell.config_id, { row_mode: rowMode })
+}
+
+function onStepHeaderVisibility(cell, value) {
+  if (!cell || cell.config_id == null) return
+  const hidden = value === '隐藏'
+  patchStepHeaderCells(cell.config_id, {
+    is_hidden: hidden,
+    visibility: hidden ? '隐藏' : '显示'
+  })
+  markStepHeaderEdit(cell.config_id, { is_hidden: hidden })
+}
+
+async function reloadStepHeaders() {
+  const key = stepHeadersKey.value
+  if (!key) return
+  stepHeadersLoading.value = true
+  stepHeadersError.value = ''
+  try {
+    const needPeriod = ['export', 'output', 'confirm', 'rollup'].includes(key)
+    const res = await getModelProdSalesHeaderMeta(
+      key,
+      needPeriod ? stepHeadersPeriod.value : null
+    )
+    const data = res?.data
+    if (!data || !Array.isArray(data.tables)) {
+      throw new Error(res?.message || '表头配置为空，请先执行 sql/model_prod_sales_header.sql')
+    }
+    stepHeadersEdits.value = {}
+    stepHeadersMeta.value = data
+    recomputeStepHeaderGroups()
+  } catch (e) {
+    stepHeadersMeta.value = null
+    stepHeadersEdits.value = {}
+    stepHeadersError.value = e?.message || String(e)
+  } finally {
+    stepHeadersLoading.value = false
+  }
+}
+
+async function saveStepHeaders() {
+  const edits = Object.values(stepHeadersEdits.value || {})
+  if (!edits.length) return
+  stepHeadersSaving.value = true
+  try {
+    const res = await saveModelProdSalesHeaderMeta(edits)
+    if (res?.code !== undefined && res.code !== 0 && res.code !== 200) {
+      throw new Error(res?.message || '保存失败')
+    }
+    ElMessage.success(res?.message || '表头配置已保存')
+    stepHeadersEdits.value = {}
+    await reloadStepHeaders()
+  } catch (e) {
+    ElMessage.error(e?.message || String(e))
+  } finally {
+    stepHeadersSaving.value = false
+  }
+}
+
+async function openStepHeaders(key) {
+  if (!key) return
+  stepHeadersKey.value = key
+  stepHeadersPeriod.value = collectPeriod.value || genTemplatePeriod.value || currentPeriodValue()
+  stepHeadersMeta.value = null
+  stepHeadersEdits.value = {}
+  stepHeadersVisible.value = true
+  await reloadStepHeaders()
 }
 
 const authenticated = ref(false)
@@ -1630,7 +2060,7 @@ const genTemplatePeriod = ref(currentPeriodValue())
 const genTemplateLoading = ref(false)
 const genTemplateMode = ref('master')
 const genTemplateAggregate = ref(false)
-/** 上传主数据成功后强制选月并生成 */
+/** 上传项目信息成功后强制选月并生成 */
 const genTemplateAfterUpload = ref(false)
 const pendingGenMasterFileId = ref(null)
 const masterHistoryVisible = ref(false)
@@ -1849,15 +2279,15 @@ const genTemplateDialogTitle = computed(() => {
 
 const genTemplateDialogLead = computed(() => {
   if (genTemplateAfterUpload.value) {
-    return '主数据已上传。请选择表头对应的月版本，系统将据此生成并下载产销数据模板。'
+    return '项目信息已上传。请选择表头对应的月版本，系统将据此生成并下载产销数据模板。'
   }
   if (genTemplateAggregate.value) {
-    return '将您已上传的全部主数据原样汇总成一份产销数据模板（全部主数据列为唯一键，同键也不合并、多套并存）。'
+    return '将您已上传的全部项目信息原样汇总成一份产销数据模板（全部项目信息列为唯一键，同键也不合并、多套并存）。'
   }
   if (genTemplateMode.value === 'empty') {
-    return '不依赖主数据行，仅按所选月版本生成表头。'
+    return '不依赖项目信息行，仅按所选月版本生成表头。'
   }
-  return '请选择月版本，基于该份主数据生成并下载产销数据模板。'
+  return '请选择月版本，基于该份项目信息生成并下载产销数据模板。'
 })
 
 const hasPublicFilled = computed(() => publicSheets.value.some(row => row?.filled))
@@ -1967,8 +2397,8 @@ const FLOW_DETAIL_META = {
     guideSection: 'g-steps'
   },
   master: {
-    drawerTitle: '二、主数据区',
-    drawerLead: '上传主数据后选月，生成并下载「产销填写」模板；也可空表头或汇总版。',
+    drawerTitle: '二、项目信息区',
+    drawerLead: '上传项目信息后选月，生成并下载「产销填写」模板；也可空表头或汇总版。',
     guideSection: 'g-steps'
   },
   collect: {
@@ -1988,48 +2418,75 @@ const FLOW_DETAIL_META = {
   },
   confirm: {
     drawerTitle: '五、确认产销表',
-    drawerLead: '本月每人仅一份已确认。已确认源不可删；换表或删源须先取消确认。第六步只勾已确认表。',
+    drawerLead: '本月每人仅一份已确认。换表或删源须先取消确认。',
     guideSection: 'g-steps'
   },
   rollup: {
     drawerTitle: '六、产销汇总',
-    drawerLead: '选同月 →「汇总（带公式）」或「汇总（纯数据）」→ 勾选已确认并调序 → 确认。',
+    drawerLead: '选月 → 汇总（带公式 / 纯数据）→ 勾选已确认并调序 → 确认。',
     guideSection: 'g-rollup'
   }
 }
 
 const flowSteps = computed(() => {
-  const s1 = hasPublicFilled.value
-  const s4 = hasExportHistory.value || !!lastResult.value?.file_id
-  const s5 = hasRollupHistory.value || !!lastRollupResult.value?.file_id
-  const current = !s1 ? 1 : !s4 ? 2 : 3
+  const dPublic = hasPublicFilled.value
+  const dMaster = hasMasterFile.value
+  const dExport = hasExportHistory.value || !!lastResult.value?.file_id
+  const dOutput = (outputHistoryRows.value?.length || 0) > 0 || dExport
+  const dConfirm = (confirmedTableRows.value?.length || 0) > 0
+  const dRollup = hasRollupHistory.value || !!lastRollupResult.value?.file_id
+  const flags = [dPublic, dMaster, dExport, dOutput, dConfirm, dRollup]
+  const currentIdx = flags.findIndex(done => !done)
+  // 全部完成后不再标「当前步」，避免第六步一直像选中
+  const current = currentIdx < 0 ? 0 : currentIdx + 1
   return [
     {
-      key: 'prepare',
-      title: '前期准备',
-      drawerTitle: '步骤 1 · 前期准备',
-      drawerLead: FLOW_DETAIL_META.public.drawerLead,
-      guideSection: 'g-steps',
-      done: s1,
+      key: 'public',
+      title: '公共数据',
+      desc: '上传PCS',
+      moduleId: 'mps-mod-public',
+      done: dPublic,
       current: current === 1
     },
     {
-      key: 'personal',
-      title: '个人数据区',
-      drawerTitle: '步骤 2 · 个人数据区',
-      drawerLead: '主数据 → 填报模板 → 生成产销表 → 产出区选月（直接生成 ∥ 手改）→ 确认。',
-      guideSection: 'g-steps',
-      done: s4,
+      key: 'master',
+      title: '项目信息区',
+      desc: '上传项目信息，生成填报模板',
+      moduleId: 'mps-mod-master',
+      done: dMaster,
       current: current === 2
     },
     {
-      key: 'rollup',
-      title: '系统汇总',
-      drawerTitle: '步骤 3 · 系统汇总',
-      drawerLead: FLOW_DETAIL_META.rollup.drawerLead,
-      guideSection: 'g-rollup',
-      done: s5,
+      key: 'export',
+      title: '生成产销表',
+      desc: '根据个人填报信息生成个人产销数据表',
+      moduleId: 'mps-mod-export',
+      done: dExport,
       current: current === 3
+    },
+    {
+      key: 'output',
+      title: '产销表存储',
+      desc: '上传个人产销数据表',
+      moduleId: 'mps-mod-output',
+      done: dOutput,
+      current: current === 4
+    },
+    {
+      key: 'confirm',
+      title: '确认产销表',
+      desc: '汇总多人的产销数据表。',
+      moduleId: 'mps-mod-confirm',
+      done: dConfirm,
+      current: current === 5
+    },
+    {
+      key: 'rollup',
+      title: '产销汇总',
+      desc: '汇总多人的产销数据表。',
+      moduleId: 'mps-mod-rollup',
+      done: dRollup,
+      current: current === 6
     }
   ]
 })
@@ -2112,12 +2569,20 @@ function openStepDetail(key) {
   }
 }
 
-function isFlowStepOpen(step) {
-  if (!flowDrawerVisible.value || !step?.key) return false
-  if (step.key === 'prepare') return activeFlowKey.value === 'public'
-  if (step.key === 'personal') return ['master', 'export', 'collect', 'output'].includes(activeFlowKey.value)
-  if (step.key === 'rollup') return ['confirm', 'rollup'].includes(activeFlowKey.value)
-  return activeFlowKey.value === step.key
+function scrollToModule(step) {
+  if (!step?.moduleId) return
+  activeNavKey.value = step.key
+  const el = typeof document !== 'undefined' ? document.getElementById(step.moduleId) : null
+  if (!el) return
+  const root = mpsContentRef.value
+  if (root) {
+    const rootRect = root.getBoundingClientRect()
+    const elRect = el.getBoundingClientRect()
+    const nextTop = root.scrollTop + (elRect.top - rootRect.top)
+    root.scrollTo({ top: Math.max(0, nextTop), behavior: 'smooth' })
+    return
+  }
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 /** 抽屉内表格高度：吃满剩余视口，数据多时可滚动 */
@@ -2131,31 +2596,37 @@ function refreshDrawerTableHeight() {
 
 const flowDrawerVisible = ref(false)
 const activeFlowKey = ref('')
+const activeNavKey = ref('public')
+const mpsContentRef = ref(null)
 const guideVisible = ref(false)
 const guideSection = ref('g-flow')
+
+/**
+ * 与外发泰国一致：管理中心 iframe（embed=1）内只用 Main 顶栏，
+ * 不再走「800ms 未确认就回退显示本页顶栏」——那会导致双顶栏。
+ */
+const embedInParent = isEmbedInParentFrame()
+const showLocalMpsHeader = computed(() => !embedInParent)
+
+function onEmbedParentShellMessage(ev) {
+  if (typeof window === 'undefined') return
+  if (ev.origin !== window.location.origin) return
+  // 父页壳声明（与外发泰国同消息）；embed 下本就隐藏本地顶栏，这里只作同步确认
+  if (ev.data?.type === OUT_TH_PARENT_SHELL_MSG) {
+    return
+  }
+  if (ev.data?.type === 'mps-open-guide') {
+    openGuide(ev.data?.section || 'g-flow')
+  }
+}
 
 const activeFlowStep = computed(() => {
   const detail = FLOW_DETAIL_META[activeFlowKey.value]
   if (detail) {
     return { key: activeFlowKey.value, ...detail }
   }
-  return flowSteps.value.find(step => step.key === activeFlowKey.value) || null
+  return null
 })
-
-function openFlowDrawer(step) {
-  if (!step?.key) return
-  if (step.key === 'prepare') {
-    activeFlowKey.value = 'public'
-  } else if (step.key === 'personal') {
-    activeFlowKey.value = !hasMasterFile.value ? 'master' : 'export'
-  } else if (step.key === 'rollup') {
-    activeFlowKey.value = 'rollup'
-  } else {
-    activeFlowKey.value = step.key
-  }
-  refreshDrawerTableHeight()
-  flowDrawerVisible.value = true
-}
 
 function openGuide(section = 'g-flow') {
   guideSection.value = section || 'g-flow'
@@ -2195,11 +2666,22 @@ function stopRollupTimer() {
   rollupElapsedSec.value = 0
 }
 
+onMounted(() => {
+  if (typeof window === 'undefined') return
+  window.addEventListener('message', onEmbedParentShellMessage)
+  if (embedInParent) {
+    window.parent.postMessage({ type: FV_REQUEST_PARENT_AUTH_MSG }, window.location.origin)
+  }
+})
+
 onBeforeUnmount(() => {
   stopExportTimer()
   stopRollupTimer()
   stopUploadIssuesTimer()
   stopPageRevisionPoll()
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('message', onEmbedParentShellMessage)
+  }
 })
 
 function stopPageRevisionPoll() {
@@ -2451,9 +2933,11 @@ async function refreshMetas() {
     confirmingFileId.value = null
     unconfirmingFileId.value = null
     pageRevisionBaseline.value = null
+    seedLocalDemoDataIfNeeded()
     return
   }
   if (!(await probeBackend())) {
+    seedLocalDemoDataIfNeeded()
     return
   }
   historyLoading.value = true
@@ -2487,6 +2971,163 @@ async function refreshMetas() {
   } finally {
     historyLoading.value = false
     rollupHistoryLoading.value = false
+    seedLocalDemoDataIfNeeded()
+  }
+}
+
+/** 仅开发环境：各列表为空时补本地预览样例，方便调布局 */
+function seedLocalDemoDataIfNeeded() {
+  if (process.env.NODE_ENV !== 'development') return
+  const period = collectPeriod.value || currentPeriodValue()
+  const user = String(authUsername.value || '本地测试').trim() || '本地测试'
+  const stamp = '2026-09-16 09:18:00'
+
+  if (!publicSheets.value.length) {
+    publicSheets.value = [
+      {
+        slot_no: 1,
+        sheet_name: 'PCS_DP_DETAIL',
+        label: 'PCS明细',
+        filled: true,
+        file_id: 90001,
+        file_name: '公共_PCS_DP_DETAIL_样例.xlsx',
+        upload_time: stamp,
+        uploader_username: user
+      },
+      {
+        slot_no: 2,
+        sheet_name: '预留坑位',
+        label: '预留',
+        filled: false,
+        file_id: null,
+        file_name: '',
+        upload_time: '',
+        uploader_username: ''
+      }
+    ]
+  } else if (!publicSheets.value.some(row => row?.filled)) {
+    const head = { ...publicSheets.value[0] }
+    publicSheets.value = [
+      {
+        ...head,
+        filled: true,
+        file_id: head.file_id || 90001,
+        file_name: head.file_name || '公共_PCS_样例.xlsx',
+        upload_time: head.upload_time || stamp,
+        uploader_username: head.uploader_username || user
+      },
+      ...publicSheets.value.slice(1)
+    ]
+  }
+
+  if (!masterFiles.value.length) {
+    masterFiles.value = [
+      {
+        file_id: 90011,
+        file_name: '项目信息_样例_A.xlsx',
+        upload_time: stamp,
+        uploader_username: user
+      },
+      {
+        file_id: 90012,
+        file_name: '项目信息_样例_B.xlsx',
+        upload_time: '2026-09-15 16:40:00',
+        uploader_username: user
+      }
+    ]
+  }
+
+  const hasHistoryForPeriod = historyRows.value.some(row => metaPeriodOf(row) === period)
+  if (!hasHistoryForPeriod) {
+    historyRows.value = [
+      ...historyRows.value,
+      {
+        file_id: 90101,
+        file_name: `产销_自动_${user}_${period}_公式版.xlsx`,
+        upload_time: stamp,
+        uploader_username: user,
+        mode_label: '公式版',
+        period,
+        sheet_name: period,
+        file_category: 'model_prod_sales_formula'
+      },
+      {
+        file_id: 90102,
+        file_name: `产销_自动_${user}_${period}_数据版.xlsx`,
+        upload_time: '2026-09-16 10:05:00',
+        uploader_username: user,
+        mode_label: '数据版',
+        period,
+        sheet_name: period,
+        file_category: 'model_prod_sales_data'
+      }
+    ]
+  }
+
+  const hasEdited = (rollupSourceChoices.value || []).some(
+    row => row?.source_type === 'edited_upload' && metaPeriodOf(row) === period
+  )
+  if (!hasEdited) {
+    rollupSourceChoices.value = [
+      ...(rollupSourceChoices.value || []),
+      {
+        file_id: 90111,
+        file_name: `手改产销_${user}_${period}.xlsx`,
+        upload_time: '2026-09-16 11:20:00',
+        uploader_username: user,
+        period,
+        sheet_name: period,
+        source_type: 'edited_upload',
+        file_category: 'model_prod_sales_edited'
+      }
+    ]
+  }
+
+  if (!confirmedTableRows.value.length) {
+    confirmedTableRows.value = [
+      {
+        file_id: 90101,
+        file_name: `产销_自动_${user}_${period}_公式版.xlsx`,
+        upload_time: stamp,
+        uploader_username: user,
+        period,
+        sheet_name: period,
+        source_type: 'confirmed',
+        file_category: 'model_prod_sales_confirmed'
+      }
+    ]
+    myConfirmedMeta.value = {
+      confirmed: true,
+      source_file_id: 90101,
+      file_name: confirmedTableRows.value[0].file_name
+    }
+  }
+
+  const hasRollupForPeriod = rollupHistoryRows.value.some(row => metaPeriodOf(row) === period)
+  if (!hasRollupForPeriod) {
+    rollupHistoryRows.value = [
+      ...rollupHistoryRows.value,
+      {
+        file_id: 90201,
+        file_name: `产销最终_带公式_${period}.xlsx`,
+        upload_time: '2026-09-16 14:02:00',
+        uploader_username: user,
+        mode_label: '汇总（带公式）',
+        period,
+        sheet_name: period,
+        file_category: 'model_prod_sales_rollup'
+      },
+      {
+        file_id: 90202,
+        file_name: `产销最终_纯数据_${period}.xlsx`,
+        upload_time: '2026-09-16 14:18:00',
+        uploader_username: user,
+        mode_label: '汇总（纯数据）',
+        period,
+        sheet_name: period,
+        file_category: 'model_prod_sales_rollup'
+      }
+    ]
   }
 }
 
@@ -2533,6 +3174,9 @@ function onCollectPeriodChange() {
     .then(() => Promise.all([refreshStepRollup(), refreshStepConfirm()]))
     .then(() => syncPageRevisionBaseline())
     .catch(() => {})
+    .finally(() => {
+      seedLocalDemoDataIfNeeded()
+    })
   const requestSeq = ++personalListRequestSeq
   const requestPeriod = collectPeriod.value
   getModelProdSalesMineList(requestPeriod)
@@ -2881,13 +3525,13 @@ async function onMasterFilePicked(event) {
     if (meta?.file_id) {
       masterFiles.value = [meta, ...masterFiles.value.filter(row => row.file_id !== meta.file_id)]
       openGenerateTemplateAfterUpload(meta)
-      mpsTip('success', '主数据上传成功，请选择月版本生成模板')
+      mpsTip('success', '项目信息上传成功，请选择月版本生成模板')
     } else {
       await refreshMetas()
-      mpsTip('success', '主数据上传成功')
+      mpsTip('success', '项目信息上传成功')
     }
   } catch (error) {
-    mpsTip('error', error.message || '主数据上传失败')
+    mpsTip('error', error.message || '项目信息上传失败')
   } finally {
     masterUploading.value = false
   }
@@ -2922,7 +3566,7 @@ async function downloadMasterDateTemplate(row) {
 
 function openAggregateMasterDateTemplate() {
   if (!masterRows.value.length) {
-    mpsTip('warning', '请先上传至少一份主数据')
+    mpsTip('warning', '请先上传至少一份项目信息')
     return
   }
   pendingGenMasterFileId.value = null
@@ -3385,7 +4029,7 @@ async function deleteUploadedMeta(meta, scope = '') {
   const name = meta.file_name || meta.sheet_name || `#${meta.file_id}`
   const scopeLabel = {
     public: '公共坑位文件',
-    master: '主数据模板',
+    master: '项目信息模板',
     personal: '个人产销数据',
     bundle: '中间集成',
     history: '导出历史',
@@ -3455,7 +4099,7 @@ async function downloadPublicTemplate(row) {
 async function downloadMasterTemplate() {
   try {
     await downloadModelProdSalesMasterTemplate()
-    mpsTip('success', '主数据模板已开始下载')
+    mpsTip('success', '项目信息模板已开始下载')
   } catch (error) {
     mpsTip('error', error.message || '下载模板失败')
   }
@@ -3468,11 +4112,11 @@ async function confirmGenerateTemplate() {
     ? null
     : (pendingGenMasterFileId.value || masterMeta.value?.file_id)
   if (!headerOnly && !aggregateAll && !fileId) {
-    mpsTip('warning', '请先上传主数据，或改选「空模板（仅表头）」')
+    mpsTip('warning', '请先上传项目信息，或改选「空模板（仅表头）」')
     return
   }
   if (aggregateAll && !masterRows.value.length) {
-    mpsTip('warning', '请先上传至少一份主数据')
+    mpsTip('warning', '请先上传至少一份项目信息')
     return
   }
   if (!genTemplatePeriod.value) {
@@ -3493,11 +4137,21 @@ async function confirmGenerateTemplate() {
     genTemplateVisible.value = false
     genTemplateAfterUpload.value = false
     const label = periodLabelOf(genTemplatePeriod.value)
-    mpsTip('success', headerOnly
-      ? `空表头产销数据模板（${label}）已生成并开始下载`
+    const kind = headerOnly
+      ? '空表头产销数据模板'
       : aggregateAll
-        ? `汇总版产销数据模板（${label}）已生成并开始下载`
-        : `产销数据模板（${label}）已生成并开始下载`)
+        ? '汇总版产销数据模板'
+        : '产销数据模板'
+    await ElMessageBox.alert(
+      `「${label}」${kind}已生成成功，并且已经下载。`,
+      '已生成成功',
+      {
+        type: 'success',
+        confirmButtonText: '知道了',
+        customClass: 'mps-export-success-box',
+        zIndex: MPS_MSGBOX_Z
+      }
+    )
   } catch (error) {
     mpsTip('error', error.message || '生成产销数据模板失败')
   } finally {
@@ -3542,57 +4196,354 @@ async function confirmGenerateTemplate() {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
   overflow-x: hidden;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
 }
 
-.mps-zone {
+.mps-modules {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 16px;
+  min-width: 0;
+  padding: 2px 0 8px;
 }
 
-.mps-zone-title {
-  margin: 2px 2px 0;
-  color: var(--paper-text);
+.mps-module {
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  width: fit-content;
+  max-width: 100%;
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 14px 14px !important;
+  box-sizing: border-box;
+  background: #f5f6f8 !important;
+  scroll-margin-top: 8px;
+  border-color: #e4e7ec !important;
+}
+
+.mps-module--half {
+  width: fit-content;
+  max-width: min(50%, 100%);
+  overflow-x: auto;
+}
+
+.mps-module--full {
+  width: 100%;
+  max-width: 100%;
+}
+
+.mps-module.mps-module--full {
+  width: 100%;
+  max-width: 100%;
+  align-self: stretch;
+}
+
+.mps-module--output {
+  border-color: #e4e7ec !important;
+  background: #f5f6f8 !important;
+}
+
+.mps-title-tools--wide {
+  width: auto;
+  min-width: var(--mps-title-col-w, 118px);
+  max-width: none;
+}
+
+.mps-title-tools--with-action {
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  gap: 8px;
+}
+
+.mps-title-side-btn {
+  flex: 0 0 auto;
+  height: 26px !important;
+  min-width: 3.2em;
+  padding: 0 10px !important;
+  font-size: 12px !important;
+  line-height: 24px;
+}
+
+.mps-headers-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.mps-headers-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.mps-headers-count {
+  font-size: 12px;
+  color: #909399;
+  white-space: nowrap;
+}
+
+.mps-headers-section {
+  margin-bottom: 16px;
+}
+
+.mps-headers-section:last-child {
+  margin-bottom: 0;
+}
+
+.mps-headers-section-title {
   font-size: 13px;
-  font-weight: 650;
-  letter-spacing: 0.02em;
+  font-weight: 700;
+  color: #1f2329;
+  margin-bottom: 8px;
 }
 
-.mps-zone--personal {
+.mps-headers-table-wrap {
+  overflow-x: auto;
+  border: 1px solid #d9d9d9;
+  background: #fff;
+}
+
+.mps-headers-table {
+  border-collapse: collapse;
+  table-layout: auto;
+  min-width: 100%;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.mps-headers-table th,
+.mps-headers-table td {
+  border: 1px solid #d9d9d9;
+  padding: 6px 10px;
+  white-space: nowrap;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.mps-headers-table th {
+  background: #f5f6f8;
+  color: #606266;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.mps-headers-table td {
+  color: #1f2329;
+  background: #fff;
+}
+
+.mps-headers-row-label {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: #f5f6f8 !important;
+  color: #606266 !important;
+  font-weight: 700;
+  text-align: left !important;
+  min-width: 5.5em;
+}
+
+.mps-headers-colno {
+  font-variant-numeric: tabular-nums;
+  color: #606266 !important;
+  background: #fafafa !important;
+}
+
+.mps-headers-group {
+  color: #5b6b7c !important;
+  background: #f7f9fb !important;
+  font-size: 11px;
+}
+
+.mps-headers-sample-row td {
+  border-top: 2px solid #c5ccd6;
+}
+
+.mps-headers-sample {
+  color: #3d6b40 !important;
+  background: #f3faf3 !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.mps-headers-sample.is-sample-merge {
+  background: #e8f5e9 !important;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.mps-headers-sample.is-sample-split {
+  background: #f3faf3 !important;
+  font-weight: 400;
+}
+
+.mps-headers-sample-note {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 400;
+  color: #6b7280;
+  white-space: normal;
+  line-height: 1.25;
+  max-width: 9em;
+}
+
+.mps-headers-select {
+  min-width: 4.5em;
+  border: 1px solid #d0d5dd;
+  border-radius: 4px;
+  padding: 2px 4px;
+  background: #fff;
+  font-size: 12px;
+}
+
+.mps-headers-name-input {
+  width: 100%;
+  min-width: 4.5em;
+  max-width: 10em;
+  box-sizing: border-box;
+  border: 1px solid #d0d5dd;
+  border-radius: 4px;
+  padding: 2px 6px;
+  background: #fff;
+  font-size: 12px;
+  text-align: center;
+}
+
+.mps-headers-name-cell {
+  background: #fffef5 !important;
+}
+
+.mps-headers-table td.is-hidden-col {
+  background: #f3f4f6;
+}
+
+.mps-headers-table td.is-visible-col {
+  background: #fff;
+}
+
+.mps-headers-table td.is-merge {
+  color: #b88230;
+  background: #fff8e6;
+}
+
+.mps-headers-table td.is-split {
+  color: #2f6b4f;
+  background: #f0faf4;
+}
+
+.mps-panel-subtitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1f2329;
+  letter-spacing: 0.01em;
+}
+
+.mps-action-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.mps-action-row {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+  width: 100%;
+}
+
+.mps-action-row .mps-head-btn,
+.mps-action-row .paper-btn {
+  flex: 0 0 auto;
+  min-width: 7.5em;
+}
+
+.mps-action-hint {
+  flex: 1 1 12em;
+  min-width: 0;
+  color: #8a8276;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.mps-panel-head--stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  margin-bottom: 10px;
+}
+
+.mps-panel-head.mps-panel-head--stack {
+  display: flex !important;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  grid-template-columns: unset;
+}
+
+.mps-module-toolbar {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.mps-module-toolbar .mps-head-btn {
+  flex: 0 0 auto;
+}
+
+.mps-module-toolbar .mps-period-slot {
+  flex: 0 0 auto;
+}
+
+.mps-stack--output-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mps-output-block {
+  min-width: 0;
+  max-width: 100%;
   padding: 8px 10px 10px;
   border-radius: 10px;
-  border: 1px solid #e8dcc8;
-  background: linear-gradient(180deg, #fffdf9 0%, #faf6ee 100%);
+  border: 1px solid #e4e7ec;
+  background: #fafbfc;
+  overflow-x: auto;
 }
 
-.mps-zone--personal .mps-zone-title {
-  color: #6b5a42;
+.mps-output-block--optional {
+  border-style: dashed;
+  background: #f7f8fa;
 }
 
-.mps-zone--manual {
-  padding: 8px 10px 10px;
-  border-radius: 10px;
-  border: 1px solid #e8dcc8;
-  background: linear-gradient(180deg, #fffdf9 0%, #faf6ee 100%);
-}
-
-.mps-zone--manual .mps-zone-title {
-  color: #6b5a42;
-}
-
-.mps-zone--system {
-  padding: 8px 10px 10px;
-  border-radius: 10px;
-  border: 1px solid #e0e6ef;
-  background: linear-gradient(180deg, #fbfcfe 0%, #f4f7fb 100%);
-}
-
-.mps-zone--system .mps-zone-title {
-  color: #4a5568;
+.mps-table-block--tight {
+  width: fit-content;
+  max-width: 100%;
 }
 
 .mps-title-tools {
@@ -3674,6 +4625,23 @@ async function confirmGenerateTemplate() {
   overflow: hidden;
 }
 
+/* 必须写在 .mps-stack 之后，否则会被 flex 列布局覆盖 */
+.mps-stack.mps-stack--output-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  min-width: 0;
+  width: 100%;
+}
+
+.mps-stack.mps-stack--output-split > .mps-output-block {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
 .mps-output-stage {
   padding: 10px 12px 12px;
   border-radius: 12px;
@@ -3713,27 +4681,26 @@ async function confirmGenerateTemplate() {
 }
 
 .mps-stack--output > .mps-panel--output {
-  border-color: #dcc9ad;
-  background: #fffdf8;
-  box-shadow: 0 1px 4px rgba(155, 112, 58, 0.06);
+  border-color: #e4e7ec;
+  background: #fafbfc;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
 }
 
 .mps-panel--output .mps-panel-title {
   font-weight: 700;
-  color: #5c4528;
+  color: #141414;
 }
 
 .mps-panel--output .paper-result-bar {
-  background: #f6efe4;
-  border-color: #e6d9c8;
+  background: #eef0f3;
+  border-color: #e4e7ec;
 }
 
 .mps-panel--generate {
-  border-color: #dcc9ad;
-  background: linear-gradient(180deg, #fffdf9 0%, #faf6ee 100%);
+  border-color: #e4e7ec !important;
+  background: #f5f6f8 !important;
 }
 
-/* 主数据 / 生成产销表：按标题+按钮自适应宽度，勿拉满整列 */
 .mps-panel--master,
 .mps-panel--generate {
   width: fit-content;
@@ -3866,10 +4833,10 @@ label.paper-btn.is-disabled {
 }
 
 .mps-flow {
-  flex: 0 0 176px;
-  width: 176px;
+  flex: 0 0 188px;
+  width: 188px;
   align-self: stretch;
-  padding: 10px 8px !important;
+  padding: 8px 6px !important;
   overflow: auto;
   position: sticky;
   top: 0;
@@ -3880,7 +4847,7 @@ label.paper-btn.is-disabled {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: 0;
 }
 
 .mps-flow-item {
@@ -3898,7 +4865,7 @@ label.paper-btn.is-disabled {
   width: 100%;
   min-width: 0;
   margin: 0;
-  padding: 6px 8px;
+  padding: 5px 7px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
@@ -3940,7 +4907,7 @@ label.paper-btn.is-disabled {
 
 .mps-flow-text strong {
   color: var(--paper-text);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.25;
   white-space: normal;
@@ -3949,13 +4916,17 @@ label.paper-btn.is-disabled {
 .mps-flow-text span {
   color: var(--paper-text-tertiary);
   font-size: 11px;
-  line-height: 1.3;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .mps-flow-arrow {
   margin: 0 0 0 14px;
   color: var(--paper-primary);
-  font-size: 12px;
+  font-size: 11px;
   opacity: 0.55;
   user-select: none;
   line-height: 1;
@@ -3967,14 +4938,28 @@ label.paper-btn.is-disabled {
   color: #fff;
 }
 
-.mps-flow-item.is-current .mps-flow-no {
+/* 进度「当前步」只标序号，不铺选中底色（选中底色仅 is-open） */
+.mps-flow-item.is-current:not(.is-done):not(.is-open) .mps-flow-no {
   border-color: var(--paper-primary-strong);
   box-shadow: 0 0 0 3px rgba(184, 149, 106, 0.18);
   color: var(--paper-primary-strong);
   font-weight: 700;
 }
 
-.mps-flow-item.is-current .mps-flow-text strong {
+.mps-flow-item.is-open .mps-flow-no {
+  border-color: var(--paper-primary-strong);
+  box-shadow: 0 0 0 3px rgba(184, 149, 106, 0.18);
+  color: var(--paper-primary-strong);
+  font-weight: 700;
+  background: var(--paper-input-bg);
+}
+
+.mps-flow-item.is-open.is-done .mps-flow-no {
+  background: linear-gradient(180deg, #d4b896 0%, var(--paper-primary) 100%);
+  color: #fff;
+}
+
+.mps-flow-item.is-open .mps-flow-text strong {
   color: var(--paper-primary-strong);
 }
 
@@ -4105,25 +5090,26 @@ label.paper-btn.is-disabled {
 </style>
 
 <style>
-/* 机种产销：全页/抽屉/弹窗表格表头上下 padding 强制 0（盖过 EP small 默认 4px） */
+/* 机种产销：表头正常内边距、垂直居中 */
 .mps-page .el-table.paper-table .el-table__header th.el-table__cell,
 .mps-page .el-table.mps-history-table .el-table__header th.el-table__cell,
 .mps-flow-drawer .el-table.paper-table .el-table__header th.el-table__cell,
 .mps-gen-dialog .el-table.paper-table .el-table__header th.el-table__cell {
-  padding-top: 0 !important;
-  padding-bottom: 0 !important;
-  height: auto !important;
-  line-height: 1.2 !important;
+  padding: 8px 12px !important;
+  height: 36px !important;
+  line-height: 20px !important;
+  vertical-align: middle !important;
+  background: #eef0f3 !important;
+  color: #3d3d3d !important;
+  font-weight: 650;
 }
 
 .mps-page .el-table.paper-table .el-table__header th.el-table__cell .cell,
 .mps-page .el-table.mps-history-table .el-table__header th.el-table__cell .cell,
 .mps-flow-drawer .el-table.paper-table .el-table__header th.el-table__cell .cell,
 .mps-gen-dialog .el-table.paper-table .el-table__header th.el-table__cell .cell {
-  padding-top: 0 !important;
-  padding-bottom: 0 !important;
   line-height: 20px !important;
-  min-height: 0 !important;
+  min-height: 20px !important;
 }
 
 /* 纸金变量：抽屉 teleport 到 body，脱离 .paper-warm-root */
@@ -4483,7 +5469,7 @@ label.paper-btn.is-disabled {
   align-items: center;
   justify-content: flex-start;
   gap: 10px 14px;
-  width: 100%;
+  width: max-content;
   max-width: 100%;
 }
 
@@ -4612,21 +5598,82 @@ label.paper-btn.is-disabled {
 }
 
 .mps-panel-head--stack {
+  /* 与上方 .mps-panel-head.mps-panel-head--stack 保持一致，避免被 grid 覆盖 */
+  display: flex;
   flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
+  align-items: flex-start;
+  gap: 10px;
 }
 
 .mps-panel-title {
   margin: 0;
   font-size: 14px;
-  font-weight: 600;
-  color: var(--paper-text);
+  font-weight: 700;
+  color: #141414;
   line-height: 1.25;
 }
 
 .mps-title-with-detail .mps-panel-title {
-  color: #3d3428;
+  color: #141414;
+}
+
+.mps-panel-subtitle {
+  color: #1f2329;
+}
+
+/* 标题加深；说明保持；按钮恢复纸金色（勿透出模块灰底） */
+.mps-module :deep(.paper-btn--primary) {
+  background: linear-gradient(135deg, #c4a574, #b8956a) !important;
+  color: #fffdf8 !important;
+  border: 1px solid #a67c52 !important;
+  box-shadow: 0 4px 14px rgba(166, 124, 82, 0.28);
+  font-weight: 700;
+}
+
+.mps-module :deep(.paper-btn--primary:hover:not(:disabled)) {
+  background: linear-gradient(135deg, #d0b486, #c4a574) !important;
+}
+
+.mps-module :deep(.paper-btn--ghost) {
+  background: #fffdf8 !important;
+  color: #6b4e24 !important;
+  border: 1px solid #d4b896 !important;
+  font-weight: 650;
+}
+
+.mps-module :deep(.paper-btn--ghost:hover:not(:disabled)) {
+  background: #f7efe4 !important;
+  border-color: #b8956a !important;
+  color: #5a3f1c !important;
+}
+
+.mps-module :deep(.paper-btn--soft) {
+  background: #f5ebe0 !important;
+  color: #5c4528 !important;
+  border: 1px solid #e0d0bc !important;
+  font-weight: 650;
+}
+
+.mps-module :deep(.paper-btn--soft:hover:not(:disabled)) {
+  background: #efe4d4 !important;
+  color: #4a371f !important;
+  border-color: #c9a87c !important;
+}
+
+.mps-module :deep(.paper-link) {
+  color: #6b4e24;
+  font-weight: 650;
+}
+
+.mps-module :deep(.mps-row-btn--danger),
+.mps-module :deep(.mps-link-danger) {
+  color: #b42318 !important;
+  border-color: #f0b8b0 !important;
+  background: #fffdf8 !important;
+}
+
+.mps-module :deep(.mps-row-btn--danger:hover:not(:disabled)) {
+  background: #fff5f4 !important;
 }
 
 .mps-actions,
@@ -4785,14 +5832,52 @@ label.paper-btn.is-disabled {
 .mps-table-block {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
+  width: fit-content;
+  max-width: 100%;
   min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  box-sizing: border-box;
+  border: 1px solid #d0d5dd;
+  border-radius: 8px;
+  background: #fff;
+}
+
+/* 勿拆开 header/body 各自设宽，否则表头列线错位 */
+.mps-module :deep(.el-table.paper-table),
+.mps-module :deep(.el-table.mps-history-table) {
+  max-width: 100%;
+  --el-table-border-color: #d0d5dd;
+  border: none !important;
+}
+
+.mps-module :deep(.el-table .el-table__header th.el-table__cell),
+.mps-module :deep(.el-table .el-table__body td.el-table__cell) {
+  vertical-align: middle;
+  border-color: #d0d5dd !important;
+}
+
+.mps-module .paper-result,
+.mps-module .mps-result,
+.mps-module .mps-output-block {
+  width: fit-content;
+  max-width: 100%;
+  background: #fafbfc;
+  border-color: #e4e7ec;
+}
+
+.mps-module .paper-result-bar {
+  background: #eef0f3;
+  border-color: #e4e7ec;
 }
 
 .mps-table-pager {
   display: flex;
   justify-content: flex-end;
-  padding: 2px 4px 4px;
+  padding: 8px 10px;
+  border-top: 1px solid #d0d5dd;
+  background: #f7f8fa;
 }
 
 .mps-table-pager :deep(.el-pagination) {
@@ -4811,19 +5896,40 @@ label.paper-btn.is-disabled {
 .mps-history-table :deep(.el-table__header th.el-table__cell) {
   font-size: 12px;
   letter-spacing: 0.02em;
-  background: #f7f1e6 !important;
+  background: #eef0f3 !important;
+}
+
+.mps-module :deep(.paper-table .el-table__header th.el-table__cell) {
+  background: #eef0f3 !important;
 }
 
 .mps-history-table :deep(.el-table__body td.el-table__cell) {
-  padding: 12px 14px;
+  padding: 10px 12px;
 }
 
 .mps-history-table :deep(.el-table__row.mps-history-row--latest td.el-table__cell) {
-  background: #fbf6ee;
+  background: #f3f5f7;
 }
 
+/* 外框交给 .mps-table-block，去掉 el-table 自带伪边线避免双边框 */
+.mps-table-block :deep(.el-table__inner-wrapper::before),
+.mps-table-block :deep(.el-table--border::before),
+.mps-table-block :deep(.el-table--border::after),
+.mps-table-block :deep(.el-table--border .el-table__inner-wrapper::after),
 .mps-history-table :deep(.el-table__inner-wrapper::before) {
-  display: none;
+  display: none !important;
+}
+
+.mps-table-block :deep(.el-table--border .el-table__cell) {
+  border-right: 1px solid #d0d5dd;
+}
+
+.mps-table-block :deep(.el-table--border .el-table__cell:last-child) {
+  border-right: none;
+}
+
+.mps-table-block :deep(.el-table__body tr:last-child td.el-table__cell) {
+  border-bottom: none;
 }
 
 .mps-type-chip {
@@ -5063,6 +6169,12 @@ label.paper-btn.is-disabled {
 }
 
 .mps-panel :deep(.paper-table.el-table--border) {
+  --el-table-border-color: #d0d5dd;
+}
+
+/* 无 .mps-table-block 包裹时，表格自身保留圆角外框 */
+.mps-panel :deep(.paper-table.el-table--border:not(.mps-history-table)) {
+  border: 1px solid #d0d5dd !important;
   border-radius: 8px;
   overflow: hidden;
 }
@@ -5095,6 +6207,11 @@ label.paper-btn.is-disabled {
 }
 
 @media (max-width: 1200px) {
+  .mps-module--half {
+    width: fit-content;
+    max-width: 100%;
+  }
+
   .mps-stack--parallel {
     grid-template-columns: 1fr;
   }
@@ -5105,8 +6222,33 @@ label.paper-btn.is-disabled {
     flex-direction: column;
   }
 
+  .mps-stack.mps-stack--output-split,
   .mps-stack--parallel {
     grid-template-columns: 1fr;
+  }
+
+  .mps-modules {
+    gap: 12px;
+  }
+
+  .mps-module--half,
+  .mps-module.mps-module--full {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .mps-action-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .mps-action-row .mps-head-btn,
+  .mps-action-row .paper-btn {
+    width: 100%;
+  }
+
+  .mps-action-hint {
+    flex-basis: auto;
   }
 
   .mps-flow {
@@ -5162,6 +6304,10 @@ label.paper-btn.is-disabled {
   .mps-body {
     padding: 8px;
     gap: 8px;
+  }
+
+  .mps-modules {
+    gap: 10px;
   }
 
   .mps-panel--master,

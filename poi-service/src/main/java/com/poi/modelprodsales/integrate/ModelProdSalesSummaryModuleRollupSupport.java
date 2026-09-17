@@ -47,7 +47,7 @@ public final class ModelProdSalesSummaryModuleRollupSupport {
                 || plantIds == null || plantIds.isEmpty()) {
             return;
         }
-        Sheet summary = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
+        Sheet summary = ModelProdSalesConstants.findSummarySheet(wb);
         if (summary == null) {
             return;
         }

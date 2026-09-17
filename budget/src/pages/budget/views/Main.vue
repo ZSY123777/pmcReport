@@ -22,6 +22,15 @@
       >
         操作说明书
       </button>
+      <button
+        v-else-if="authenticated && mpsEmbedActive"
+        type="button"
+        class="main-out-th-guide-btn"
+        title="操作说明书"
+        @click="onMpsOpenGuide"
+      >
+        操作说明书
+      </button>
     </template>
     <template #header-extra>
       <div v-if="authenticated && outThEmbedActive" class="main-header-status-center">
@@ -141,7 +150,14 @@
                 :title="currentTitle"
                 @load="onEmbedFrameLoad"
               />
-              <div v-else-if="!embedSrc" class="main-home" v-loading="profileLoading">
+              <!-- iframe 内点击不会冒泡；已聚焦时 window.blur 也不再触发，用遮罩保证点内容能收起侧栏 -->
+              <div
+                v-if="embedSrc && !sideCollapsed"
+                class="main-embed-clickcatch"
+                aria-hidden="true"
+                @pointerdown="onEmbedClickCatch"
+              />
+              <div v-if="!embedSrc" class="main-home" v-loading="profileLoading">
                 <div class="main-cockpit" aria-label="个人中心驾驶舱">
                   <section class="main-cockpit-welcome">
                     <div class="main-cockpit-welcome-main">
@@ -610,6 +626,9 @@ export default {
     outThEmbedActive() {
       return /\/outTH/i.test(String(this.embedSrc || ''))
     },
+    mpsEmbedActive() {
+      return /\/modelProdSales/i.test(String(this.embedSrc || ''))
+    },
     outThStatusBoardCards() {
       return buildStatusBoardCards(this.outThStatusBoardStats?.form || {})
     }
@@ -736,30 +755,53 @@ export default {
       this._hoverExpandedAt = Date.now()
       this.setSideCollapsed(false)
     },
-    /** 点右侧内容区（个人首页等）时收起左侧菜单 */
-    onRightContentPointerDown() {
-      if (!this.authenticated || this.sideCollapsed || this.sideAnimating) return
+    /** 统一收起侧栏；动画中则排队，避免点内容被丢掉 */
+    requestSideCollapse() {
+      if (!this.authenticated || this.sideCollapsed) return
       this._hoverExpandedAt = 0
+      if (this.sideAnimating) {
+        this._pendingSideCollapse = true
+        return
+      }
+      this._pendingSideCollapse = false
       this.setSideCollapsed(true)
     },
-    /** iframe 内点击不会冒泡，靠窗口失焦判断 */
+    /** 点右侧内容区（个人首页等）时收起左侧菜单 */
+    onRightContentPointerDown() {
+      this.requestSideCollapse()
+    },
+    /** iframe 遮罩：侧栏展开时拦截首次点击并收起（不依赖 blur） */
+    onEmbedClickCatch(e) {
+      e.preventDefault()
+      e.stopPropagation()
+      this.requestSideCollapse()
+    },
+    /** iframe 内点击不会冒泡，靠窗口失焦判断（遮罩的兜底） */
     onWindowBlurForIframe() {
       setTimeout(() => {
-        if (!this.authenticated || this.sideCollapsed || this.sideAnimating) return
+        if (!this.authenticated || this.sideCollapsed) return
         const el = document.activeElement
         if (el && el.tagName === 'IFRAME' && el.classList.contains('main-embed')) {
-          this._hoverExpandedAt = 0
-          this.setSideCollapsed(true)
+          this.requestSideCollapse()
         }
       }, 0)
     },
     setSideCollapsed(collapsed) {
       const next = !!collapsed
       if (next === this.sideCollapsed || this.sideAnimating) return
+      if (!next) this._pendingSideCollapse = false
       this.sideAnimMode = next ? 'collapse' : 'expand'
       this.sideAnimating = true
       this.sideCollapsed = next
       this.persistSideCollapsed()
+      // 展开时把焦点拉回父页，便于后续 iframe 点击再次触发 blur 兜底
+      if (!next) {
+        try {
+          window.focus()
+        } catch (_) {
+          /* ignore */
+        }
+      }
       // 兜底：个别环境下 transitionend 可能不触发
       clearTimeout(this._sideAnimTimer)
       const ms = next ? 320 : 850
@@ -778,6 +820,12 @@ export default {
       this._sideAnimTimer = null
       this.sideAnimating = false
       this.sideIconCollapsed = this.sideCollapsed
+      if (this._pendingSideCollapse && !this.sideCollapsed) {
+        this._pendingSideCollapse = false
+        this.setSideCollapsed(true)
+      } else {
+        this._pendingSideCollapse = false
+      }
     },
     onResizeStart(e) {
       this.resizing = true
@@ -856,7 +904,7 @@ export default {
         loggedIn: true
       }
       win.postMessage({ type: FV_PARENT_AUTH_MSG, auth }, window.location.origin)
-      if (this.outThEmbedActive) {
+      if (this.outThEmbedActive || this.mpsEmbedActive) {
         win.postMessage(
           { type: OUT_TH_PARENT_SHELL_MSG, active: true, auth },
           window.location.origin
@@ -878,6 +926,11 @@ export default {
     onEmbedFrameLoad() {
       this.postEmbedAuth()
       this.flushPendingOutThOpen()
+    },
+    onMpsOpenGuide() {
+      const win = this.$refs.embedFrame?.contentWindow
+      if (!win) return
+      win.postMessage({ type: 'mps-open-guide', section: 'g-flow' }, window.location.origin)
     },
     findOutThMenuIndex() {
       for (let gi = 0; gi < this.moduleGroups.length; gi++) {
@@ -1539,6 +1592,14 @@ export default {
   border: 0;
   display: block;
   background: #fff;
+}
+
+.main-embed-clickcatch {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: transparent;
+  cursor: default;
 }
 
 .main-home {

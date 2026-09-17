@@ -111,8 +111,12 @@ public final class ModelProdSalesBlockFormulaWriter {
     }
 
     private static void writeSpacerColumns(Sheet sheet, ModelProdSalesColumnMap cols, int excelRow, ModelProdSalesStyles styles, boolean accent) {
-        ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, cols.spacerLeft()).setCellStyle(styles.blockPlain());
-        ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, cols.spacerRight()).setCellStyle(styles.blockPlain());
+        if (cols.spacerLeft() >= 0) {
+            ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, cols.spacerLeft()).setCellStyle(styles.blockPlain());
+        }
+        if (cols.spacerRight() >= 0) {
+            ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, cols.spacerRight()).setCellStyle(styles.blockPlain());
+        }
     }
 
     private static void writeTotalColumn(Sheet sheet, ModelProdSalesColumnMap cols, int excelRow, ModelProdSalesStyles styles, boolean formulaMode, boolean accent, int itemIdx) {
@@ -131,10 +135,7 @@ public final class ModelProdSalesBlockFormulaWriter {
     private static void writeBridgeOtherColumns(Sheet sheet, ModelProdSalesColumnMap cols, int excelRow, ModelProdSalesStyles styles, boolean accent) {
         for (int c = cols.bridgeStart() + 1; c <= cols.bridgeEnd(); ++c) {
             Cell cell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, c);
-            if (c == cols.bridgeStart() + 2) {
-                cell.setCellStyle(styles.blockNumericAccentDiff());
-                continue;
-            }
+            // 当前桥接仅 Total + 备注：备注列用纯文本样式留空
             if (c == cols.bridgeEnd()) {
                 cell.setCellStyle(styles.blockPlain());
                 continue;

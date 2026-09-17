@@ -17,7 +17,7 @@ public final class ModelProdSalesItemCommentSupport {
     }
 
     /**
-     * 若当前 Sheet 为产销汇总或产销xxxx，给「项」单元格写批注。
+     * 若当前 Sheet 为产销汇总或产销xxxx，给「类别」单元格写批注。
      */
     public static void applyIfApplicable(Sheet sheet, Cell itemCell, int itemIdx) {
         if (sheet == null || itemCell == null || itemIdx < 0
@@ -43,7 +43,7 @@ public final class ModelProdSalesItemCommentSupport {
             return null;
         }
         String name = sheetName.trim();
-        if (ModelProdSalesConstants.SUMMARY_SHEET_NAME.equals(name)) {
+        if (ModelProdSalesConstants.isSummarySheetName(name)) {
             return Boolean.FALSE;
         }
         if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
@@ -56,7 +56,7 @@ public final class ModelProdSalesItemCommentSupport {
         switch (itemIdx) {
             case ModelProdSalesLayout.ITEM_SALES_FORECAST:
                 if (plantSheet) {
-                    return "公式计算方式：项目汇总「销售预测」（按厂区-DP落值）\n"
+                    return "公式计算方式：项目汇总「销售预测」（按量产PC落值）\n"
                             + "制程周期：无";
                 }
                 return "公式计算方式：= SUM(各产销xxxx「销售预测」)\n"
@@ -70,7 +70,7 @@ public final class ModelProdSalesItemCommentSupport {
                         + "制程周期：—";
             case ModelProdSalesLayout.ITEM_DP_PLAN:
                 if (plantSheet) {
-                    return "公式计算方式：销售 ÷ (光学良率 × 模块良率) × 光学投产厂别比例（销售=项目汇总全量；比例空/- 按 0；DP 落在有投产比例的厂，不按 A 列厂区-DP 过滤）\n"
+                    return "公式计算方式：销售 ÷ (光学良率 × 模块良率) × 光学投产厂别比例（销售=项目汇总全量；比例空/- 按 0；DP 落在有投产比例的厂，不按量产PC过滤）\n"
                             + "制程周期：往前（S-总周期）；多厂且（光学有且模块空或光<模）则 +1";
                 }
                 return "公式计算方式：= SUM(各产销xxxx「投产计划-DP」)\n"

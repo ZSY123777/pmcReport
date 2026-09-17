@@ -72,12 +72,12 @@ class ModelProdSalesAggregateMasterTemplateTest {
         for (String h : ModelProdSalesConstants.MASTER_DATA_HEADERS) {
             m.put(h, "");
         }
-        m.put("厂区-DP", plant);
+        m.put("量产PC", plant);
         m.put("客户", customer);
-        m.put("机种", model);
+        m.put("机种-DP/MRP", model);
         m.put("配置", config);
-        m.put("PIC分类", pic);
-        m.put("项目代码", "P1");
+        m.put("PIC版本", pic);
+        m.put("项目号", "P1");
         return m;
     }
 

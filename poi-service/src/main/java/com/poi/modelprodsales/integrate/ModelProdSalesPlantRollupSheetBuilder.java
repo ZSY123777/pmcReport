@@ -1,5 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import org.apache.poi.ss.usermodel.Cell;
@@ -158,7 +160,7 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
                 row = sheet.createRow(r);
             }
             row.setHeightInPoints(18f);
-            Cell itemCell = getOrCreate(row, ModelProdSalesLayout.COL_ITEM);
+            Cell itemCell = getOrCreate(row, ModelProdSalesHeaderCatalog.plantCategoryColIndex());
             itemCell.setCellValue(ModelProdSalesLayout.ITEM_LABELS[i]);
             itemCell.setCellStyle(styles.itemLabel(accent));
 
@@ -175,21 +177,17 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
                 total.setCellFormula(sumPlantCells(refs, i, cols.bridgeTotalCol()));
             }
 
-            // bridge others
+            // bridge others（当前仅备注）
             for (int c = cols.bridgeStart() + 1; c <= cols.bridgeEnd(); c++) {
                 Cell cell = getOrCreate(row, c);
-                if (c == cols.bridgeStart() + 2) {
-                    cell.setCellStyle(styles.blockNumericAccentDiff());
-                } else if (c == cols.bridgeEnd()) {
-                    cell.setCellStyle(styles.blockPlain());
-                } else {
-                    cell.setCellStyle(styles.blockNumeric(accent));
-                    cell.setCellValue("-");
-                }
+                cell.setCellStyle(styles.blockPlain());
             }
-            getOrCreate(row, cols.spacerLeft()).setCellStyle(styles.blockPlain());
-            getOrCreate(row, cols.spacerRight()).setCellStyle(styles.blockPlain());
-
+            if (cols.spacerLeft() >= 0) {
+                getOrCreate(row, cols.spacerLeft()).setCellStyle(styles.blockPlain());
+            }
+            if (cols.spacerRight() >= 0) {
+                getOrCreate(row, cols.spacerRight()).setCellStyle(styles.blockPlain());
+            }
             // months + weeks
             List years = cols.getYears();
             for (int yi = 0; yi < years.size(); yi++) {
@@ -244,12 +242,13 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
             row = sheet.createRow(blockStart);
         }
         if (record.hasFixedFields()) {
-            String[] headers = ModelProdSalesLayout.FIXED_HEADERS;
+            String[] headers = ModelProdSalesHeaderCatalog.plantFixedHeaders();
             for (int i = 0; i < headers.length; i++) {
-                if ("项".equals(headers[i])) {
+                if (headers[i] == null || headers[i].isEmpty()
+                        || ModelProdSalesLayout.isCategoryHeader(headers[i])) {
                     continue;
                 }
-                String v = record.getFixedFields().get(headers[i]);
+                String v = ModelProdSalesLayout.resolveFixedFieldValue(record.getFixedFields(), headers[i]);
                 if (v != null && !v.isEmpty()) {
                     getOrCreate(row, i).setCellValue(v);
                 }
@@ -257,13 +256,18 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
             return;
         }
         getOrCreate(row, ModelProdSalesLayout.COL_CUSTOMER).setCellValue(record.getCustomer());
-        getOrCreate(row, ModelProdSalesLayout.COL_MODEL).setCellValue(record.getModelDpMrp());
-        getOrCreate(row, ModelProdSalesLayout.COL_MAJOR_MODEL).setCellValue(record.getMajorModel());
+        if (record.getMajorModel() != null && !record.getMajorModel().isEmpty()) {
+            getOrCreate(row, ModelProdSalesLayout.COL_MAJOR_MODEL).setCellValue(record.getMajorModel());
+        }
+        String model = record.getModelDpMrp();
+        if (model != null && !model.isEmpty()) {
+            getOrCreate(row, ModelProdSalesLayout.COL_MODEL).setCellValue(model);
+        }
         getOrCreate(row, ModelProdSalesLayout.COL_CONFIG).setCellValue(record.getConfig());
     }
 
     private static void mergeFixed(Sheet sheet, int blockStart, int blockEnd, ModelProdSalesStyles styles) {
-        for (int c = 0; c < ModelProdSalesLayout.COL_ITEM; c++) {
+        for (int c = 0; c < ModelProdSalesHeaderCatalog.plantCategoryColIndex(); c++) {
             CellStyle style = styles.blockData(false);
             for (int r = blockStart; r <= blockEnd; r++) {
                 Row row = sheet.getRow(r);

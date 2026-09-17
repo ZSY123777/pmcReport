@@ -13,7 +13,7 @@ class ModelProdSalesExcelFormulaYieldTest {
 
     @Test
     void safeDivideByYield_isPlainDivide() {
-        String f = ModelProdSalesExcelFormula.safeDivideByYield("'产销汇总'!N11", "'产销汇总'!N13");
+        String f = ModelProdSalesExcelFormula.safeDivideByYield("'汇总'!N11", "'汇总'!N13");
         assertFalse(f.contains("ISNUMBER"), f);
         assertFalse(f.contains("*1"), f);
         assertTrue(f.contains("/ "), f);
@@ -22,18 +22,18 @@ class ModelProdSalesExcelFormulaYieldTest {
 
     @Test
     void yieldDivisorOrOne_blankCellBecomesOne() {
-        String wrapped = ModelProdSalesExcelFormula.yieldDivisorOrOne("'产销汇总'!N13");
+        String wrapped = ModelProdSalesExcelFormula.yieldDivisorOrOne("'汇总'!N13");
         assertTrue(wrapped.contains("IF("), wrapped);
         assertTrue(wrapped.contains("=\"\""), wrapped);
         assertTrue(wrapped.contains(",1,"), wrapped);
-        assertTrue(wrapped.contains("'产销汇总'!N13"), wrapped);
+        assertTrue(wrapped.contains("'汇总'!N13"), wrapped);
         assertEquals("1", ModelProdSalesExcelFormula.yieldDivisorOrOne(null));
         assertEquals("1", ModelProdSalesExcelFormula.yieldDivisorOrOne("1"));
     }
 
     @Test
     void safeMultiplyByYield_isPlainRound() {
-        String f = ModelProdSalesExcelFormula.safeMultiplyByYield("O6", "'产销汇总'!N13");
+        String f = ModelProdSalesExcelFormula.safeMultiplyByYield("O6", "'汇总'!N13");
         assertFalse(f.contains("ISNUMBER"), f);
         assertTrue(f.contains("ROUND("), f);
         assertTrue(f.contains("O6"), f);
