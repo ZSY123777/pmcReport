@@ -33,6 +33,7 @@ public final class PvaPageCatalog {
         add(list, "pvaDashboard", "项目价值分析", "项目价值分析", "/pvaDashboard/");
         add(list, "pvaProjectList", "项目清单维护", "项目价值分析", "/pvaProjectList/");
         add(list, "pvaInventoryEdit", "SAP库存明细", "项目价值分析", "/pvaInventoryEdit/");
+        add(list, "pvaBottleneckDetail", "瓶颈明细", "项目价值分析", "/pvaBottleneckDetail/");
         return Collections.unmodifiableList(list);
     }
 

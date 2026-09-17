@@ -12,6 +12,8 @@ app:
 
 pva:
   public-api-base: http://127.0.0.1:8082/pva-api
+  bottleneck:
+    template-source: "C:/Users/eva.zhan/Downloads/20260906 瓶颈表 新~.xlsx"
   auto-fetch:
     enabled: false
     cron: "0 30 8 * * MON-FRI"

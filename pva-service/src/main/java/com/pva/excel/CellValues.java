@@ -62,6 +62,14 @@ public final class CellValues {
         return BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
     }
 
+    /** 按 Excel 单元格显示格式读取（表头月份 Dec-26、数字 6,000 等）。 */
+    public static String displayCellText(Cell cell) {
+        if (cell == null) {
+            return "";
+        }
+        return FORMATTER.formatCellValue(cell).trim();
+    }
+
     /** 读单元格原始文本；数字列返回完整精度，不用 #,##0 显示值。 */
     public static String rawCellText(Cell cell) {
         if (cell == null) {

@@ -326,6 +326,19 @@ export default {
           ]
         },
         {
+          title: '瓶颈',
+          items: [
+            {
+              pageKey: 'pvaBottleneckDetail',
+              label: '瓶颈明细：上传 Excel 原始表 / 按人替换 / 导出',
+              desc: '瓶颈明细',
+              path: '/pvaBottleneckDetail/',
+              type: 'warning',
+              hint: '大替代组、投产计划、BOM、库存等 9 张原始表'
+            }
+          ]
+        },
+        {
           title: '脚本与工具',
           items: [
             { pageKey: 'bottleneck', label: '6.24 集成数据（公式版）', desc: '瓶颈集成', path: '/bottleneck', type: 'danger' },
@@ -649,6 +662,10 @@ export default {
       if (visible.has(pageKey)) return true
       if (pageKey === 'pvaInventoryEdit' || pageKey === 'pvaInventoryExport') {
         return visible.has('pvaInventoryEdit') || visible.has('pvaReport') || visible.has('pvaDashboard') || visible.has('pvaProjectList')
+      }
+      if (pageKey === 'pvaBottleneckDetail') {
+        return visible.has('pvaBottleneckDetail') || visible.has('pvaReport') || visible.has('pvaDashboard')
+          || visible.has('pvaProjectList') || visible.has('pvaInventoryEdit')
       }
       return false
     },

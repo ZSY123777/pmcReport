@@ -4,6 +4,14 @@
     <!-- 须早于 webpack-dev-server 注入脚本执行：在捕获阶段吞掉 ResizeObserver 无害告警，避免红屏 -->
     <script>
       (function () {
+        var p = location.pathname.replace(/\/+$/, '') || '/'
+        if (p === '/') {
+          location.replace('/main/' + (location.search || '') + (location.hash || ''))
+        }
+      })()
+    </script>
+    <script>
+      (function () {
         function onError(e) {
           var m = String((e && e.message) || (e && e.error && e.error.message) || '')
           if (/ResizeObserver loop/i.test(m)) {

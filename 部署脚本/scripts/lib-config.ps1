@@ -54,7 +54,7 @@ function Read-DeployConfig {
     $cfg["PVA_JAR_NAME"] = $pvaJarName
     $cfg["PVA_JAR_PATH"] = Join-Path $cfg["PVA_DIR"] ("target\" + $pvaJarName)
     if (-not $cfg["PVA_SERVICE_PORT"]) { $cfg["PVA_SERVICE_PORT"] = "8082" }
-    if (-not $cfg["PVA_JAVA_OPTS"]) { $cfg["PVA_JAVA_OPTS"] = "-Xms256m -Xmx2g" }
+    if (-not $cfg["PVA_JAVA_OPTS"]) { $cfg["PVA_JAVA_OPTS"] = "-Xms512m -Xmx6g" }
 
     $remoteDir = if ($cfg["REMOTE_DIR"]) { $cfg["REMOTE_DIR"] } else { "/home/l/local/budget" }
     $remoteDir = $remoteDir.TrimEnd("/")

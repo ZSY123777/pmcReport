@@ -184,6 +184,7 @@
 
 <script>
 import { ElMessage } from 'element-plus'
+import { goMainHome } from '@/shared/mainHome'
 import { fetchPublicUsernames } from '@fileVaultAuth'
 import { currentMc, loadMcScope } from '../../pvaShared/mc'
 import { listPvaViewAllUsers, savePvaViewAllUsers } from '../../../modules/userManage/pvaViewAllApi'
@@ -415,12 +416,7 @@ export default {
   },
   created() {
     if (!this.canUpload) {
-      const home = '/'
-      if (window.top && window.top !== window) {
-        window.top.location.replace(home)
-      } else {
-        window.location.replace(home)
-      }
+      goMainHome()
     }
   },
   mounted() {

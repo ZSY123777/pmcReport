@@ -7,6 +7,7 @@ import com.pva.dto.ImportResult;
 import com.pva.excel.CellValues;
 import com.pva.excel.ColumnDef;
 import com.pva.excel.ColumnType;
+import com.pva.excel.PvaExcelBytes;
 import com.pva.excel.PvaBomCatalogSheetParser;
 import com.pva.excel.PvaBomSheetParser;
 import com.pva.excel.PvaBulkData;
@@ -250,11 +251,11 @@ public class PvaImportService {
             throw new IllegalArgumentException("请选择 Excel 文件");
         }
         String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
-        requireExcelFileName(name);
+        PvaExcelBytes.requireExcelFileName(name);
         File tmp = null;
         try {
-            tmp = createImportTempFile(name);
-            copyUploadToTemp(file, tmp);
+            tmp = PvaExcelBytes.createImportTempFile(name);
+            PvaExcelBytes.copyUploadToTemp(file, tmp);
             return importExcelFromLocalFile(tableKey, tmp, name);
         } catch (IllegalArgumentException e) {
             throw e;
@@ -273,11 +274,11 @@ public class PvaImportService {
             throw new IllegalArgumentException("文件不存在或不可读: " + sourcePath);
         }
         String name = sourcePath.getFileName().toString();
-        requireExcelFileName(name);
+        PvaExcelBytes.requireExcelFileName(name);
         File tmp = null;
         try {
-            byte[] data = loadExcelBytes(sourcePath);
-            tmp = createImportTempFile(name);
+            byte[] data = PvaExcelBytes.loadExcelBytes(sourcePath);
+            tmp = PvaExcelBytes.createImportTempFile(name);
             return importExcelFromLocalFile(tableKey, tmp, name, data);
         } catch (IllegalArgumentException e) {
             throw e;
@@ -288,122 +289,6 @@ public class PvaImportService {
                 tmp.deleteOnExit();
             }
         }
-    }
-
-    private static void requireExcelFileName(String name) {
-        if (!name.toLowerCase().matches(".*\\.(xlsx|xlsm|xls)$")) {
-            throw new IllegalArgumentException("只支持 .xlsx / .xlsm / .xls");
-        }
-    }
-
-    private static void copyUploadToTemp(MultipartFile file, File tmp) throws IOException {
-        try (InputStream in = file.getInputStream()) {
-            Files.copy(in, tmp.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        }
-        long expected = file.getSize();
-        if (expected > 0 && tmp.length() != expected) {
-            throw new IOException("上传文件复制不完整: expected=" + expected + " actual=" + tmp.length());
-        }
-    }
-
-    /**
-     * 读取 Excel 原始字节。企业加密环境下 Java 直读往往是加密包装，需退回 python 助手读取。
-     */
-    private static byte[] loadExcelBytes(Path sourcePath) throws IOException {
-        byte[] data = readAllBytesReliable(sourcePath);
-        if (!hasZipMagic(data)) {
-            log.warn("Java 直读不是 zip，改用 python 读取: {}", sourcePath);
-            data = readBytesViaPython(sourcePath);
-        }
-        if (!hasZipMagic(data)) {
-            log.error("invalid excel zip magic path={} size={} head={}",
-                    sourcePath, data.length, hexHead(data, 8));
-            throw new IOException("Excel 不是有效的 xlsx/xlsm zip 包");
-        }
-        return data;
-    }
-
-    private static byte[] readAllBytesReliable(Path sourcePath) throws IOException {
-        try (InputStream in = new FileInputStream(sourcePath.toFile())) {
-            return in.readAllBytes();
-        } catch (IOException fromFile) {
-            log.warn("FileInputStream read failed for {}, fallback to NIO: {}", sourcePath, fromFile.getMessage());
-            return Files.readAllBytes(sourcePath);
-        }
-    }
-
-    private static byte[] readBytesViaPython(Path sourcePath) throws IOException {
-        Path script = Path.of(System.getProperty("user.dir")).resolve("scripts/read_binary.py");
-        if (!Files.isRegularFile(script)) {
-            throw new IOException("缺少 scripts/read_binary.py，无法读取加密 Excel");
-        }
-        IOException last = null;
-        for (String python : new String[]{"python", "py"}) {
-            try {
-                return runPythonRead(python, script, sourcePath);
-            } catch (IOException ex) {
-                last = ex;
-            }
-        }
-        throw last == null ? new IOException("未找到 python，无法读取加密 Excel") : last;
-    }
-
-    private static byte[] runPythonRead(String python, Path script, Path sourcePath) throws IOException {
-        ProcessBuilder pb = new ProcessBuilder(
-                python,
-                script.toAbsolutePath().toString(),
-                sourcePath.toAbsolutePath().toString());
-        pb.redirectErrorStream(false);
-        Process process = pb.start();
-        byte[] data;
-        String errText = "";
-        try (InputStream out = process.getInputStream();
-             InputStream err = process.getErrorStream()) {
-            data = out.readAllBytes();
-            errText = new String(err.readAllBytes(), StandardCharsets.UTF_8).trim();
-            int code = process.waitFor();
-            if (code != 0) {
-                throw new IOException("python 读取 Excel 失败: " + errText);
-            }
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new IOException("python 读取被中断", ex);
-        }
-        if (data.length == 0) {
-            throw new IOException("python 读取 Excel 为空" + (errText.isEmpty() ? "" : ": " + errText));
-        }
-        return data;
-    }
-
-    private static boolean hasZipMagic(byte[] data) {
-        return data != null && data.length >= 4 && data[0] == 'P' && data[1] == 'K';
-    }
-
-    private static String hexHead(byte[] data, int max) {
-        if (data == null || data.length == 0) {
-            return "";
-        }
-        int limit = Math.min(max, data.length);
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < limit; i++) {
-            if (i > 0) {
-                sb.append(' ');
-            }
-            sb.append(String.format("%02x", data[i]));
-        }
-        return sb.toString();
-    }
-
-    /** 避免 Windows 用户短路径 Temp（如 EVA~1.ZHA）导致 POI 无法读 xlsx zip。 */
-    private static File createImportTempFile(String originalName) throws IOException {
-        String lower = originalName == null ? "" : originalName.toLowerCase();
-        String suffix = lower.endsWith(".xls") && !lower.endsWith(".xlsm") ? ".xls" : ".xlsx";
-        Path dir = Path.of("target", "import-tmp");
-        if (!dir.isAbsolute()) {
-            dir = Path.of(System.getProperty("user.dir")).resolve(dir);
-        }
-        Files.createDirectories(dir);
-        return Files.createTempFile(dir, "pva-import-", suffix).toFile();
     }
 
     private ImportResult importExcelFromLocalFile(String tableKey, File tmp, String name) {

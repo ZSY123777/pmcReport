@@ -18,6 +18,12 @@ public class GlobalExceptionHandler {
         return Result.error(e.getMessage());
     }
 
+    @ExceptionHandler(IllegalStateException.class)
+    public Result<Void> handleIllegalState(IllegalStateException e) {
+        log.error("operation failed", e);
+        return Result.error(e.getMessage() == null ? "操作失败" : e.getMessage());
+    }
+
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public Result<Void> handleMaxUpload(MaxUploadSizeExceededException e) {
         return Result.error("文件过大，请缩小 Excel 后再上传");
@@ -36,6 +42,24 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public Result<Void> handleOther(Exception e) {
         log.error("import failed", e);
+        if (isOutOfMemory(e)) {
+            return Result.error(
+                    "Excel 过大，pva-service 内存不足（Java heap space）。"
+                            + "请用部署脚本重启并将 PVA_JAVA_OPTS 调到 -Xmx6g 以上，或拆分 Excel 后再导入。");
+        }
         return Result.error(e.getMessage() == null ? "导入失败" : e.getMessage());
+    }
+
+    private static boolean isOutOfMemory(Throwable t) {
+        for (Throwable cur = t; cur != null; cur = cur.getCause()) {
+            if (cur instanceof OutOfMemoryError) {
+                return true;
+            }
+            String msg = cur.getMessage();
+            if (msg != null && msg.contains("OutOfMemoryError")) {
+                return true;
+            }
+        }
+        return false;
     }
 }
