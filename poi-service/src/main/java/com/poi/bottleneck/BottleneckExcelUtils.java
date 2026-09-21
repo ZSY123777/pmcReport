@@ -2184,16 +2184,106 @@ public final class BottleneckExcelUtils {
         return last;
     }
 
+    /** 机种比对用：统一全角逗号/空白，压缩连续空格。 */
+    public static String normalizeModelKey(String s) {
+        String t = normalizeText(s);
+        if (t.isEmpty()) {
+            return "";
+        }
+        t = t.replace('，', ',').replace('、', ',');
+        t = t.replaceAll("[ \\t\\u00A0]+", " ").trim();
+        return t;
+    }
+
     public static boolean modelMatches(String a, String b) {
-        a = normalizeText(a);
-        b = normalizeText(b);
+        a = normalizeModelKey(a);
+        b = normalizeModelKey(b);
         if (a.isEmpty() || b.isEmpty()) {
             return false;
         }
         if (a.equalsIgnoreCase(b)) {
             return true;
         }
-        return a.toUpperCase().contains(b.toUpperCase()) || b.toUpperCase().contains(a.toUpperCase());
+        String ua = a.toUpperCase(Locale.ROOT);
+        String ub = b.toUpperCase(Locale.ROOT);
+        return containsModelToken(ua, ub) || containsModelToken(ub, ua);
+    }
+
+    /**
+     * 较长串是否包含较短串，且不是版本号误伤：
+     * 例如 {@code ...GEN1.1...} 不得命中较短的 {@code ...GEN1}
+     *（匹配结束后紧跟 {@code .} 或数字）。
+     */
+    static boolean containsModelToken(String longerUpper, String shorterUpper) {
+        if (longerUpper == null || shorterUpper == null
+                || longerUpper.isEmpty() || shorterUpper.isEmpty()
+                || shorterUpper.length() > longerUpper.length()) {
+            return false;
+        }
+        int from = 0;
+        while (from <= longerUpper.length() - shorterUpper.length()) {
+            int idx = longerUpper.indexOf(shorterUpper, from);
+            if (idx < 0) {
+                return false;
+            }
+            int after = idx + shorterUpper.length();
+            if (after < longerUpper.length()) {
+                char c = longerUpper.charAt(after);
+                // Gen1 vs Gen1.1 / Gen1 vs Gen12
+                if (c == '.' || (c >= '0' && c <= '9')) {
+                    from = idx + 1;
+                    continue;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** 机种精确相等（统一逗号/空白、忽略大小写）。 */
+    public static boolean modelEquals(String a, String b) {
+        a = normalizeModelKey(a);
+        b = normalizeModelKey(b);
+        if (a.isEmpty() || b.isEmpty()) {
+            return false;
+        }
+        return a.equalsIgnoreCase(b);
+    }
+
+    /**
+     * BOM 行归属到投产机种：<strong>精确相等优先</strong>；
+     * 无精确时再双向包含（带 Gen1/Gen1.1 边界），取最长命中。
+     * {@code 504-xxx} 短码仍可模糊挂到计划机种。
+     */
+    public static String resolveBestPlanModelOwner(String bomModel, java.util.List<String> planModels) {
+        if (bomModel == null || planModels == null || planModels.isEmpty()) {
+            return null;
+        }
+        String bom = normalizeModelKey(bomModel);
+        if (bom.isEmpty()) {
+            return null;
+        }
+        for (String planModel : planModels) {
+            if (planModel != null && modelEquals(bom, planModel)) {
+                return planModel.trim();
+            }
+        }
+        String best = null;
+        int bestLen = -1;
+        for (String planModel : planModels) {
+            if (planModel == null) {
+                continue;
+            }
+            String plan = normalizeModelKey(planModel);
+            if (plan.isEmpty() || !modelMatches(bom, plan)) {
+                continue;
+            }
+            if (plan.length() > bestLen) {
+                best = planModel.trim();
+                bestLen = plan.length();
+            }
+        }
+        return best;
     }
 
     public static String formulaLit(String s) {
@@ -2402,5 +2492,82 @@ public final class BottleneckExcelUtils {
             return BottleneckConstants.ITEM_PCBA;
         }
         return bomProc == null ? "" : bomProc.trim();
+    }
+
+    /**
+     * 读取 BOM「制程端/PCBA料号」。
+     * <p>该列常见为按 Parent PN 前缀推导的 LET/IFS 公式；POI 不重算 Excel，
+     * 缓存结果经常是数字 {@code 0}，导致机种被误判为「BOM 无制程」。
+     * 当读到空或 {@code 0} 时，按与表内公式相同的规则从 Parent PN 推导。
+     */
+    public static String cellBomProc(Sheet sheet, int rowIdx, int procCol1Based, int parentCol1Based) {
+        String raw = procCol1Based > 0 ? cellString(sheet, rowIdx, procCol1Based - 1) : "";
+        if (isUsableBomProcDisplay(raw)) {
+            return raw;
+        }
+        if (parentCol1Based < 1) {
+            return raw == null ? "" : raw.trim();
+        }
+        String derived = deriveBomProcFromParentPn(cellString(sheet, rowIdx, parentCol1Based - 1));
+        if (!derived.isEmpty()) {
+            return derived;
+        }
+        return raw == null ? "" : raw.trim();
+    }
+
+    static boolean isUsableBomProcDisplay(String raw) {
+        if (raw == null) {
+            return false;
+        }
+        String t = raw.trim();
+        if (t.isEmpty()) {
+            return false;
+        }
+        // Excel IFS 默认分支为 0；POI 读缓存时常落到这里
+        if ("0".equals(t) || "0.0".equals(t)) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * 对齐 BOM 表「制程端/PCBA料号」列 LET/IFS：按 Parent PN 左 4 位映射制程。
+     * 未匹配时返回空串（对应公式默认 0）。
+     */
+    public static String deriveBomProcFromParentPn(String parentPn) {
+        String p = normalizeText(parentPn);
+        if (p.isEmpty()) {
+            return "";
+        }
+        String prefix = p.length() >= 4 ? p.substring(0, 4) : p;
+        if (prefixEquals(prefix, "502-") || prefixEquals(prefix, "L082")) {
+            return "Module";
+        }
+        if (prefixEquals(prefix, "260-") || prefixEquals(prefix, "211-") || prefixEquals(prefix, "203-")) {
+            return "BOSA";
+        }
+        if (prefixEquals(prefix, "280-") || prefixEquals(prefix, "582-")) {
+            return "CB";
+        }
+        if (prefixEquals(prefix, "263-")) {
+            return "COC";
+        }
+        if (prefixEquals(prefix, "504-") || prefixEquals(prefix, "542-") || prefixEquals(prefix, "541-")) {
+            return p;
+        }
+        if (prefixEquals(prefix, "L081")) {
+            return "封装";
+        }
+        if (prefixEquals(prefix, "L083")) {
+            return "测试";
+        }
+        if (prefixEquals(prefix, "262-")) {
+            return "OE";
+        }
+        return "";
+    }
+
+    private static boolean prefixEquals(String prefix, String expect) {
+        return prefix != null && prefix.equalsIgnoreCase(expect);
     }
 }

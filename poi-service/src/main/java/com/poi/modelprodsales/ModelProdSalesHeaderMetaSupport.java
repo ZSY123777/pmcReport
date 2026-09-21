@@ -631,6 +631,7 @@ public class ModelProdSalesHeaderMetaSupport {
                 return "高";
             case "量产PC":
             case "RD/智禾 PC":
+            case "未清销售PO":
             case "未清销售PC":
                 return "张三";
             case "项目号":

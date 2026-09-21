@@ -9,15 +9,23 @@ import com.poi.entity.FeishuBotChat;
 import com.poi.entity.FeishuBotTemplate;
 import com.poi.entity.FeishuChat;
 import com.poi.entity.FileVaultUser;
+import com.poi.entity.OutThDetail;
 import com.poi.entity.OutThForm;
+import com.poi.entity.OutThFormLine;
+import com.poi.entity.OutThFormTodo;
 import com.poi.entity.OutThPageAdmin;
 import com.poi.mapper.FeishuBotChatMapper;
 import com.poi.mapper.FeishuBotMapper;
 import com.poi.mapper.FeishuBotTemplateMapper;
 import com.poi.mapper.FeishuChatMapper;
 import com.poi.mapper.FileVaultUserMapper;
+import com.poi.mapper.OutThDetailMapper;
+import com.poi.mapper.OutThFormLineMapper;
 import com.poi.mapper.OutThFormMapper;
+import com.poi.mapper.OutThFormTodoMapper;
 import com.poi.mapper.OutThPageAdminMapper;
+import com.poi.outth.OutThFormFields;
+import com.poi.outth.OutThUnifiedFields;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -89,6 +97,12 @@ public class FeishuPmcNotifyConfigService {
     private OutThPageAdminMapper outThPageAdminMapper;
     @Autowired
     private OutThFormMapper outThFormMapper;
+    @Autowired
+    private OutThFormLineMapper outThFormLineMapper;
+    @Autowired
+    private OutThFormTodoMapper outThFormTodoMapper;
+    @Autowired
+    private OutThDetailMapper outThDetailMapper;
 
     private final Object lock = new Object();
 
@@ -854,32 +868,227 @@ public class FeishuPmcNotifyConfigService {
      * @return 成功私信人数
      */
     public int sendPngToOutthDmPersons(byte[] pngBytes, String filename, String creatorUsername) {
-        if (pngBytes == null || pngBytes.length == 0) return 0;
-        FeishuBot bot = requireOutthBot();
+        ImageSendOutcome out = sendPngToOutthDmPersonsDetailed(pngBytes, filename, creatorUsername);
+        return out.sent;
+    }
+
+    /**
+     * 失败重试：按单号从库重渲染建单物料表 PNG，再发群/私信。
+     * 不依赖落库的二进制载荷。
+     */
+    public ImageSendOutcome resendCreatedMaterialImage(String formNo, boolean toGroup, boolean toDm) {
+        if (!StringUtils.hasText(formNo)) {
+            return ImageSendOutcome.fail(0, 0, "单号为空");
+        }
+        if (!toGroup && !toDm) {
+            return ImageSendOutcome.fail(0, 0, "未指定重发通道");
+        }
+        OutThForm form;
+        try {
+            form = outThFormMapper.selectByFormNo(formNo.trim());
+        } catch (Exception e) {
+            return ImageSendOutcome.fail(0, 0, "查单失败: " + e.getMessage());
+        }
+        if (form == null || form.getId() == null) {
+            return ImageSendOutcome.fail(0, 0, "单据不存在或已删除 formNo=" + formNo.trim());
+        }
+        List<OutThFormLine> lines;
+        try {
+            lines = outThFormLineMapper.selectByFormId(form.getId());
+        } catch (Exception e) {
+            return ImageSendOutcome.fail(0, 0, "查明细失败: " + e.getMessage());
+        }
+        if (lines == null) lines = List.of();
+        boolean inTodo = false;
+        try {
+            OutThFormTodo todo = outThFormTodoMapper.selectByFormId(form.getId());
+            inTodo = todo != null;
+        } catch (Exception ignore) {
+            /* ignore */
+        }
+        Map<String, Object> formRow = OutThFormFields.toFormMap(form, lines, inTodo);
+        overlayLegacyFieldsForImage(formRow, lines);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> materialRows = formRow.get("lines") instanceof List
+                ? (List<Map<String, Object>>) formRow.get("lines")
+                : List.of();
+        if (materialRows.isEmpty() && formRow.isEmpty()) {
+            return ImageSendOutcome.fail(0, 0, "单据无表头/明细，无法渲染图片");
+        }
+        byte[] png;
+        try {
+            png = OutThFormMaterialTableImage.renderPng(
+                    form.getFormNo(), form.getCreatedBy(), formRow, materialRows);
+        } catch (Exception e) {
+            return ImageSendOutcome.fail(0, 0, "渲染 PNG 失败: " + e.getMessage());
+        }
+        if (png == null || png.length == 0) {
+            return ImageSendOutcome.fail(0, 0, "物料表 PNG 渲染为空");
+        }
+        String fileName = "out-th-" + formNo.trim().replaceAll("[^A-Za-z0-9_-]", "_") + ".png";
+        String creator = trimToNull(form.getCreatedBy());
+        int expected = 0;
+        int sent = 0;
+        List<String> parts = new ArrayList<>();
+        if (toGroup) {
+            int groupExpected = selectedChatIds().size();
+            expected += groupExpected;
+            if (groupExpected <= 0) {
+                parts.add("群:无勾选推送群");
+            } else if (!shouldPushImage()) {
+                parts.add("群:图片通道未启用");
+            } else {
+                int groupSent = sendPngToOutthChats(png, fileName);
+                sent += groupSent;
+                parts.add("群:" + groupSent + "/" + groupExpected);
+            }
+        }
+        if (toDm) {
+            int dmExpected = dmRecipientCount(creator);
+            expected += dmExpected;
+            if (dmExpected <= 0) {
+                parts.add("私信:无收件人(缺 open_id)");
+            } else {
+                ImageSendOutcome dm = sendPngToOutthDmPersonsDetailed(png, fileName, creator);
+                sent += dm.sent;
+                if (StringUtils.hasText(dm.message) && !dm.ok) {
+                    parts.add("私信:" + dm.message);
+                } else {
+                    parts.add("私信:" + dm.sent + "/" + dmExpected);
+                }
+            }
+        }
+        String summary = String.join("; ", parts);
+        if (expected <= 0) {
+            return ImageSendOutcome.fail(0, 0, "无可发送目标: " + summary);
+        }
+        if (sent >= expected) {
+            return ImageSendOutcome.ok(sent, expected, "图片重发成功 " + summary);
+        }
+        return ImageSendOutcome.fail(sent, expected, "图片重发未全部成功 " + summary);
+    }
+
+    /** 私信发图明细结果（含上传失败原因） */
+    public ImageSendOutcome sendPngToOutthDmPersonsDetailed(byte[] pngBytes, String filename,
+                                                            String creatorUsername) {
+        if (pngBytes == null || pngBytes.length == 0) {
+            return ImageSendOutcome.fail(0, 0, "PNG 为空");
+        }
+        FeishuBot bot;
+        try {
+            bot = requireOutthBot();
+        } catch (Exception e) {
+            return ImageSendOutcome.fail(0, 0, e.getMessage());
+        }
         String[] cred = resolveDmCredentials(bot);
         if (cred == null) {
             log.warn("私信凭证未配置，跳过建单图片私信");
-            return 0;
+            return ImageSendOutcome.fail(0, 0, "私信凭证未配置(feishu.dm)");
         }
         List<AtMention> recipients = resolveBizDmRecipients(creatorUsername);
         if (recipients.isEmpty()) {
             log.warn("建单图片私信无收件人（创建人/物料管理员缺 open_id）");
-            return 0;
+            return ImageSendOutcome.fail(0, 0, "无私信收件人(缺 open_id)");
         }
+        int expected = recipients.size();
         String imageKey = feishuOpenApiClient.uploadImage(
                 cred[0], cred[1], pngBytes,
                 StringUtils.hasText(filename) ? filename : "out-th-form.png");
         if (!StringUtils.hasText(imageKey)) {
             log.warn("建单物料表图片上传失败（私信应用），跳过图片私信");
-            return 0;
+            return ImageSendOutcome.fail(0, expected, "私信应用上传图片失败(检查 im:resource 权限)");
         }
         int sent = 0;
+        List<String> failNames = new ArrayList<>();
         for (AtMention m : recipients) {
             if (feishuOpenApiClient.sendImageToOpenId(cred[0], cred[1], m.getOpenId(), imageKey)) {
                 sent++;
+            } else {
+                failNames.add(StringUtils.hasText(m.getName()) ? m.getName() : m.getOpenId());
             }
         }
-        return sent;
+        if (sent >= expected) {
+            return ImageSendOutcome.ok(sent, expected, "私信图片成功 sent=" + sent);
+        }
+        String failHint = failNames.isEmpty() ? "" : (" 失败人=" + String.join(",", failNames));
+        return ImageSendOutcome.fail(sent, expected,
+                "私信图片未全部成功 sent=" + sent + "/" + expected + failHint);
+    }
+
+    /** 重渲染用：把 legacy 物料的仓位/日期叠到明细行（与台账 overlay 同源字段） */
+    private void overlayLegacyFieldsForImage(Map<String, Object> formRow, List<OutThFormLine> lines) {
+        if (formRow == null || lines == null || lines.isEmpty()) return;
+        Object raw = formRow.get("lines");
+        if (!(raw instanceof List<?>)) return;
+        List<?> rawList = (List<?>) raw;
+        int size = Math.min(lines.size(), rawList.size());
+        for (int i = 0; i < size; i++) {
+            Object item = rawList.get(i);
+            if (!(item instanceof Map<?, ?>)) continue;
+            @SuppressWarnings("unchecked")
+            Map<String, Object> row = (Map<String, Object>) item;
+            OutThFormLine line = lines.get(i);
+            if (line == null || line.getLegacyDetailId() == null || line.getLegacyDetailId() <= 0) continue;
+            OutThDetail detail;
+            try {
+                detail = outThDetailMapper.selectById(line.getLegacyDetailId());
+            } catch (Exception e) {
+                continue;
+            }
+            if (detail == null) continue;
+            String suzhou = OutThUnifiedFields.firstNonEmpty(
+                    OutThUnifiedFields.s(detail.getActualSuzhouDate()),
+                    OutThUnifiedFields.s(detail.getOutSendTime()));
+            String arrive = OutThUnifiedFields.firstNonEmpty(
+                    OutThUnifiedFields.s(detail.getArriveThailandDate()),
+                    OutThUnifiedFields.s(detail.getDemandArriveTime()));
+            if (!suzhou.isEmpty()) row.put("actualSuzhouDate", suzhou);
+            if (!arrive.isEmpty()) row.put("arriveThailandDate", arrive);
+            String remark = OutThUnifiedFields.s(detail.getRemark());
+            if (!remark.isEmpty()) row.put("remark", remark);
+            String sap = OutThUnifiedFields.s(detail.getWarehouseType());
+            if (!sap.isEmpty()) row.put("warehouseLocation", sap);
+        }
+        // 表单头出苏州日期取首条物料
+        Object firstSuzhou = null;
+        for (Object item : rawList) {
+            if (item instanceof Map<?, ?>) {
+                Object v = ((Map<?, ?>) item).get("actualSuzhouDate");
+                if (v != null && StringUtils.hasText(String.valueOf(v))) {
+                    firstSuzhou = v;
+                    break;
+                }
+            }
+        }
+        if (firstSuzhou != null) {
+            formRow.put("actualSuzhouDate", firstSuzhou);
+        }
+    }
+
+    @Data
+    public static class ImageSendOutcome {
+        private boolean ok;
+        private int sent;
+        private int expected;
+        private String message;
+
+        public static ImageSendOutcome ok(int sent, int expected, String message) {
+            ImageSendOutcome o = new ImageSendOutcome();
+            o.ok = true;
+            o.sent = sent;
+            o.expected = expected;
+            o.message = message;
+            return o;
+        }
+
+        public static ImageSendOutcome fail(int sent, int expected, String message) {
+            ImageSendOutcome o = new ImageSendOutcome();
+            o.ok = false;
+            o.sent = sent;
+            o.expected = expected;
+            o.message = message;
+            return o;
+        }
     }
 
     public int sendTest(String botKey, String eventKey, List<String> chatIdsOverride) {

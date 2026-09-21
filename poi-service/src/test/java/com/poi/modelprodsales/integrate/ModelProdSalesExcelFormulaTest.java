@@ -89,6 +89,7 @@ class ModelProdSalesExcelFormulaTest {
         String s = ModelProdSalesExcelFormula.sumRefsCoerced("'1000'!B10", "'2000'!B10");
         assertTrue(s.contains("IFERROR('1000'!B10*1,0)"), s);
         assertTrue(s.contains("IFERROR('2000'!B10*1,0)"), s);
+        assertTrue(s.contains("SUM("), s);
         assertTrue(s.contains("\"-\""), s);
     }
 

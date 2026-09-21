@@ -217,27 +217,29 @@ public final class ModelProdSalesBlockFormulaWriter {
          * </ul>
          */
     private static void writeBundleLinkedMonthWeek(Sheet sheet, int excelRow, int year, int month, int monthCol, int weekColFirst, int weekColLast, ModelProdSalesStyles styles, boolean formulaMode, boolean accent, ModelProdSalesRecord record, ModelProdSalesBundleSheetIndex bundle, String biz) {
+        // 厂别销售预测：按业务分类括号厂别整额落位（不再 × 光学投产厂别比例）
         writeSyncedBundleMonthWeeks(sheet, excelRow, year, month, monthCol, weekColFirst, weekColLast,
-                styles, formulaMode, accent, record, bundle, biz, false);
+                styles, formulaMode, accent, record, bundle, biz, false, true);
     }
 
     /**
-     * ????-???????????????? ? Optics ???????? = SUM(??)?
+     * 瓶颈投产-物料：项目汇总瓶颈 × Optics 投产厂别比例；月 = SUM(周)
      */
     private static void writeBundleBottleneckMonthWeek(Sheet sheet, int excelRow, int year, int month, int monthCol, int weekColFirst, int weekColLast, ModelProdSalesStyles styles, boolean formulaMode, boolean accent, ModelProdSalesRecord record, ModelProdSalesBundleSheetIndex bundle) {
         writeSyncedBundleMonthWeeks(sheet, excelRow, year, month, monthCol, weekColFirst, weekColLast,
-                styles, formulaMode, accent, record, bundle, "\u74f6\u9888\u7269\u6599", true);
+                styles, formulaMode, accent, record, bundle, "\u74f6\u9888\u7269\u6599", true, false);
     }
 
     /**
-     * ???????? SUM ???
-     * @param applyOpticsRatio true=????? Optics ???????false=????? A ???????
+     * 同步月周列；月 = SUM(周)
+     * @param applyOpticsRatio true=再乘 Optics 投产厂别比例
+     * @param filterBySalesPlant true=仅销售预测目标厂落值，其它厂写 0
      */
     private static void writeSyncedBundleMonthWeeks(
             Sheet sheet, int excelRow, int year, int month, int monthCol, int weekColFirst, int weekColLast,
             ModelProdSalesStyles styles, boolean formulaMode, boolean accent,
             ModelProdSalesRecord record, ModelProdSalesBundleSheetIndex bundle, String biz,
-            boolean applyOpticsRatio) {
+            boolean applyOpticsRatio, boolean filterBySalesPlant) {
         Cell monthCell = getOrCreateCell(sheet, excelRow - 1, monthCol);
         monthCell.setCellStyle(styles.periodNumeric(accent));
         ModelProdSalesBundleWeekFactIndex facts = ModelProdSalesBundleWeekFactIndex.of(bundle);
@@ -263,13 +265,12 @@ public final class ModelProdSalesBlockFormulaWriter {
                 weekCore = ModelProdSalesExcelFormula.literalDash();
             } else {
                 anyWeek = true;
+                if (applyOpticsRatio) {
+                    weekCore = applyOpticsPlantRatioFromWeekFact(record, facts, weekLabel, weekCore);
+                }
             }
-            if (applyOpticsRatio) {
-                weekCore = applyOpticsPlantRatioFromWeekFact(record, facts, weekLabel, weekCore);
-            }
-            weekCell.setCellFormula(applyOpticsRatio
-                    ? weekCore
-                    : filterByPlantDpMatch(record, excelRow, weekCore));
+            weekCell.setCellFormula(resolvePlantSalesOrDpFilter(
+                    record, excelRow, weekCore, applyOpticsRatio, filterBySalesPlant));
         }
 
         if (!anyWeek) {
@@ -278,9 +279,22 @@ public final class ModelProdSalesBlockFormulaWriter {
         }
         String monthCore = ModelProdSalesExcelFormula.ifSumZero(
                 ModelProdSalesExcelFormula.sumMonthWeeks(weekColFirst, weekColLast, excelRow));
-        monthCell.setCellFormula(applyOpticsRatio
-                ? monthCore
-                : filterByPlantDpMatch(record, excelRow, monthCore));
+        monthCell.setCellFormula(resolvePlantSalesOrDpFilter(
+                record, excelRow, monthCore, applyOpticsRatio, filterBySalesPlant));
+    }
+
+    private static String resolvePlantSalesOrDpFilter(
+            ModelProdSalesRecord record, int excelRow, String valueFormula,
+            boolean applyOpticsRatio, boolean filterBySalesPlant) {
+        if (filterBySalesPlant) {
+            if (record == null || !record.hasPlantRatio()) {
+                return valueFormula;
+            }
+            return record.salesPlantMatchesRatio() ? valueFormula : "0";
+        }
+        return applyOpticsRatio || record == null || !record.hasPlantRatio()
+                ? valueFormula
+                : filterByPlantDpMatch(record, excelRow, valueFormula);
     }
 
     private static String applyOpticsPlantRatioFromWeekFact(
@@ -311,30 +325,13 @@ public final class ModelProdSalesBlockFormulaWriter {
         if (record == null || !record.hasPlantRatio()) {
             return valueFormula;
         }
-        String ratio = record.getRatio();
-        if (ratio == null || ratio.trim().isEmpty()) {
-            return valueFormula;
+        // 厂别表已按厂拆套：默认落值。
+        // 跨厂且「量产PC」标明厂区却不含本厂号 → 置 0，避免各厂重复计入全量销售。
+        // （量产PC 纵向合并在套首行，不宜再写 Excel SEARCH 指本行）
+        if (record.isCrossPlant() && record.hasFixedFields() && !record.plantDpFuzzyMatchesRatio()) {
+            return "0";
         }
-        String plantDpRef = ModelProdSalesExcelUtils.cellRef(0, excelRow);
-        String escapedRatio = ratio.replace("\"", "\"\"");
-        // 单厂：A 列空/"-" 也落值（缺省本厂）；跨厂：须 A 列含本厂号，避免各厂重复计入
-        if (!record.isCrossPlant()) {
-            return ModelProdSalesExcelFormula.joinLines(
-                    "IF(",
-                    "  OR(" + plantDpRef + "=\"\"," + plantDpRef + "=\"-\",ISNUMBER(SEARCH(\""
-                            + escapedRatio + "\"," + plantDpRef + "))),",
-                    "  " + valueFormula + ",",
-                    "  0",
-                    ")"
-            );
-        }
-        return ModelProdSalesExcelFormula.joinLines(
-                "IF(",
-                "  ISNUMBER(SEARCH(\"" + escapedRatio + "\"," + plantDpRef + ")),",
-                "  " + valueFormula + ",",
-                "  0",
-                ")"
-        );
+        return valueFormula;
     }
 
     private static boolean isEmptyItem(int itemIdx) {
@@ -1131,7 +1128,8 @@ private static String alignedModuleFormula(ModelProdSalesWeekAxis weekAxis, int 
     }
 
     private static void writeDashZero(Cell cell) {
-        cell.setCellValue("-");
+        // 数值 0 + 千分格式 #,##0;-#,##0;"-" → 显示「-」；避免文本「-」被汇总公式相加成 #VALUE!
+        cell.setCellValue(0);
     }
 
     private static Cell getOrCreateCell(Sheet sheet, int rowIdx, int col) {

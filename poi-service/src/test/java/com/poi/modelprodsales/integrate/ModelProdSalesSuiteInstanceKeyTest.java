@@ -14,10 +14,12 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * A–R 唯一键相同的多源套应合并为同一 suiteInstanceId，公式 SUM 同源格。
+ */
 class ModelProdSalesSuiteInstanceKeyTest {
 
     @AfterEach
@@ -26,28 +28,26 @@ class ModelProdSalesSuiteInstanceKeyTest {
     }
 
     @Test
-    void sameUniqueKeyDifferentSourceRowsStaySeparateSuites() {
+    void sameUniqueKeyDifferentSourceRowsMergeToOneSuite() {
         Map<String, String> fields = masterFields("配置同");
         ModelProdSalesRecord a = new ModelProdSalesRecord(
                 "大", "机", "客", "配置同", null, 10, null, null, false, fields);
         ModelProdSalesRecord b = new ModelProdSalesRecord(
                 "大", "机", "客", "配置同", null, 24, null, null, false, fields);
         assertEquals(a.productUniqueKey(), b.productUniqueKey());
-        assertNotEquals(a.suiteInstanceId(), b.suiteInstanceId());
+        assertEquals(a.suiteInstanceId(), b.suiteInstanceId());
 
         ModelProdSalesSummarySalesIndex index =
                 ModelProdSalesSummarySalesIndex.fromProjectRecords(Arrays.asList(a, b));
+        // 汇总索引按 suite 去重后只保留一套销售行
         String refA = index.salesWeekAbsRef(a, 13);
         String refB = index.salesWeekAbsRef(b, 13);
         assertTrue(refA != null && refB != null);
-        assertNotEquals(refA, refB);
-        // 第 1 / 2 套销售预测行号不同即可
-        assertNotEquals(refA, refB);
-        assertTrue(refA.contains("!") && refB.contains("!"), refA + " / " + refB);
+        assertEquals(refA, refB);
     }
 
     @Test
-    void groupBySuiteInstanceKeepsDuplicateProductKeysApart() {
+    void groupBySuiteInstanceMergesDuplicateProductKeys() {
         Map<String, String> fields = masterFields("配置同");
         ModelProdSalesRecord p1000a = new ModelProdSalesRecord(
                 "大", "机", "客", "配置同", "1000", 10, null, null, false, fields);
@@ -60,15 +60,15 @@ class ModelProdSalesSuiteInstanceKeyTest {
                 ModelProdSalesPlantRollupSheetBuilder.groupByProductKey(
                         Arrays.asList("1000", "2000"),
                         Arrays.asList(p1000a, p2000a, p1000b));
-        assertEquals(2, groups.size());
-        assertEquals(2, groups.get(p1000a.suiteInstanceId()).size());
-        assertEquals(1, groups.get(p1000b.suiteInstanceId()).size());
+        assertEquals(1, groups.size());
+        assertEquals(3, groups.get(p1000a.suiteInstanceId()).size());
     }
 
     @Test
-    void bundleIndexAndWeekFactKeepSameUniqueKeySuitesApart() throws Exception {
+    void bundleIndexAndWeekFactSumMergedSuites() throws Exception {
         String[] fixed = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS;
-        String[] bizCats = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES;
+        String[] bizCats = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.clone();
+        bizCats[0] = "销售预测（1000）";
         int headerRow0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
         int weekCol = fixed.length;
         String weekLabel = "26/7/1";
@@ -93,35 +93,29 @@ class ModelProdSalesSuiteInstanceKeyTest {
             Map<String, String> fields = masterFields("配置同");
             ModelProdSalesRecord a = new ModelProdSalesRecord(
                     "大机种A", "机种A", "客户A", "配置同", "1000",
-                    Integer.valueOf(setA), null, null, false, fields);
+                    Integer.valueOf(setA), null, null, false, fields, "1000");
             ModelProdSalesRecord b = new ModelProdSalesRecord(
                     "大机种A", "机种A", "客户A", "配置同", "1000",
-                    Integer.valueOf(setB), null, null, false, fields);
+                    Integer.valueOf(setB), null, null, false, fields, "1000");
             assertEquals(a.productUniqueKey(), b.productUniqueKey());
+            assertEquals(a.suiteInstanceId(), b.suiteInstanceId());
 
             Integer rowA = index.row0(a, ModelProdSalesBundleSheetIndex.BIZ_SALES);
-            Integer rowB = index.row0(b, ModelProdSalesBundleSheetIndex.BIZ_SALES);
             assertNotNull(rowA);
-            assertNotNull(rowB);
-            assertEquals(Integer.valueOf(setA), rowA);
-            assertEquals(Integer.valueOf(setB), rowB);
 
-            // 禁止按唯一键回退到第一套
-            ModelProdSalesRecord noSuite = new ModelProdSalesRecord(
+            ModelProdSalesRecord noSourceRow = new ModelProdSalesRecord(
                     "大机种A", "机种A", "客户A", "配置同", "1000",
-                    null, null, null, false, fields);
-            assertEquals(null, index.row0(noSuite, ModelProdSalesBundleSheetIndex.BIZ_SALES));
+                    null, null, null, false, fields, "1000");
+            assertNotNull(index.row0(noSourceRow, ModelProdSalesBundleSheetIndex.BIZ_SALES));
 
             ModelProdSalesBundleWeekFactIndex facts = ModelProdSalesBundleWeekFactIndex.of(index);
-            String exprA = facts.weekFact(a, ModelProdSalesBundleSheetIndex.BIZ_SALES, weekLabel,
+            String expr = facts.weekFact(a, ModelProdSalesBundleSheetIndex.BIZ_SALES, weekLabel,
                     ModelProdSalesBundleWeekFactIndex.Kind.QUANTITY);
-            String exprB = facts.weekFact(b, ModelProdSalesBundleSheetIndex.BIZ_SALES, weekLabel,
-                    ModelProdSalesBundleWeekFactIndex.Kind.QUANTITY);
-            assertNotNull(exprA);
-            assertNotNull(exprB);
-            assertNotEquals(exprA, exprB);
-            assertTrue(exprA.contains(String.valueOf(setA + 1)), exprA);
-            assertTrue(exprB.contains(String.valueOf(setB + 1)), exprB);
+            assertNotNull(expr);
+            assertTrue(expr.contains(String.valueOf(setA + 1)), expr);
+            assertTrue(expr.contains(String.valueOf(setB + 1)), expr);
+            assertEquals(expr, facts.weekFact(b, ModelProdSalesBundleSheetIndex.BIZ_SALES, weekLabel,
+                    ModelProdSalesBundleWeekFactIndex.Kind.QUANTITY));
         }
     }
 
@@ -144,6 +138,7 @@ class ModelProdSalesSuiteInstanceKeyTest {
             row.createCell(indexOf(fixed, "量产PC")).setCellValue("厂区A");
             row.createCell(indexOf(fixed, "客户")).setCellValue("客户A");
             row.createCell(indexOf(fixed, "机种-DP/MRP")).setCellValue("机种A");
+            row.createCell(indexOf(fixed, "大机种")).setCellValue("大机种A");
             row.createCell(indexOf(fixed, "项目号")).setCellValue("P1");
             row.createCell(indexOf(fixed, "配置")).setCellValue("配置同");
             row.createCell(indexOf(fixed, "PIC版本")).setCellValue("PIC");
@@ -168,6 +163,7 @@ class ModelProdSalesSuiteInstanceKeyTest {
         m.put("量产PC", "厂区A");
         m.put("客户", "客户A");
         m.put("机种-DP/MRP", "机种A");
+        m.put("大机种", "大机种A");
         m.put("项目号", "P1");
         m.put("配置", config);
         m.put("PIC版本", "PIC");

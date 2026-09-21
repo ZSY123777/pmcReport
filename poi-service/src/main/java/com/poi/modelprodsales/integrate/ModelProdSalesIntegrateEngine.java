@@ -1,6 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 import com.poi.modelprodsales.ModelProdSalesIntegrateResult;
 import com.poi.modelprodsales.ModelProdSalesPoiBootstrap;
 import lombok.extern.slf4j.Slf4j;
@@ -33,6 +34,7 @@ public class ModelProdSalesIntegrateEngine {
         } finally {
             ModelProdSalesCellReader.clearCaches();
             ModelProdSalesBundleWeekFactIndex.clearCache();
+            ModelProdSalesLayout.clearPlantColumnBind();
         }
     }
 
@@ -47,6 +49,7 @@ public class ModelProdSalesIntegrateEngine {
         } finally {
             ModelProdSalesCellReader.clearCaches();
             ModelProdSalesBundleWeekFactIndex.clearCache();
+            ModelProdSalesLayout.clearPlantColumnBind();
         }
     }
 
@@ -84,6 +87,11 @@ public class ModelProdSalesIntegrateEngine {
         integrateLog.info("模式：" + modeLabel + "，年份：" + years);
 
         try {
+        // 生成用列下标：从库表头自动绑定（改库无需手改 Layout 常量）
+        ModelProdSalesPlantColBind.Bound cols =
+                ModelProdSalesHeaderCatalog.syncPlantColumnsFromCatalog();
+        integrateLog.info("厂别固定列已自动绑定：" + cols.describe());
+
         if (preloaded != null) {
             wb = preloaded;
             integrateLog.info("使用内存工作簿（跳过二次打开 xlsx）");
@@ -145,6 +153,7 @@ public class ModelProdSalesIntegrateEngine {
             renameMonthlyBundleSheet(wb, integrateLog);
             bundleSheet = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
             if (bundleSheet != null) {
+                ModelProdSalesFilledBundleValidateSupport.validate(bundleSheet);
                 ModelProdSalesProjectSummaryNumericCoerce.apply(bundleSheet);
                 integrateLog.info("项目汇总动态列已数值化（文本数字→数值，\"-\"→空）");
                 bundleIndex = ModelProdSalesBundleSheetIndex.build(bundleSheet, years);
@@ -247,6 +256,7 @@ public class ModelProdSalesIntegrateEngine {
                 renameMonthlyBundleSheet(wb, integrateLog);
                 bundleSheet = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
                 if (bundleSheet != null) {
+                    ModelProdSalesFilledBundleValidateSupport.validate(bundleSheet);
                     ModelProdSalesProjectSummaryNumericCoerce.apply(bundleSheet);
                     integrateLog.info("项目汇总动态列已数值化（文本数字→数值，\"-\"→空）");
                     bundleIndex = ModelProdSalesBundleSheetIndex.build(bundleSheet, years);
@@ -340,6 +350,11 @@ public class ModelProdSalesIntegrateEngine {
                 try {
                     ModelProdSalesCrossPlantModuleInputPlan.install(delayPlan);
                     for (String plantId : plantIds) {
+                        if (ModelProdSalesConstants.isPublicTailSheet(plantId)
+                                || ModelProdSalesConstants.isPublicSheetSlot(plantId)) {
+                            integrateLog.info("厂别 " + plantId + " 为透传公共 Sheet，跳过生成");
+                            continue;
+                        }
                         List<ModelProdSalesRecord> plantRecords = filterRecordsByPlant(records, plantId);
                         if (plantRecords.isEmpty()) {
                             integrateLog.info("厂别 " + plantId + " 无数据套，跳过");
@@ -367,6 +382,9 @@ public class ModelProdSalesIntegrateEngine {
                 ModelProdSalesSummaryModuleRollupSupport.rewriteAllItemRowsFromPlants(
                         wb, years, projectRecords, records, plantIds, true, integrateLog);
                 integrateLog.endStep("产销汇总各项改为 SUM 厂别表");
+                integrateLog.beginStep("生成集团汇总");
+                ModelProdSalesGroupSummarySupport.buildFromSummary(wb, integrateLog);
+                integrateLog.endStep("生成集团汇总");
                 int plantSheetCount = 0;
                 for (String n : outputSheets) {
                     if (ModelProdSalesConstants.isPlantOutputSheetName(n)) {
@@ -383,6 +401,9 @@ public class ModelProdSalesIntegrateEngine {
             } else if (plantIds == null || plantIds.isEmpty()) {
                 integrateLog.section("无厂别数据");
                 integrateLog.info("已生成「产销汇总」；不生成「产销xxxx」");
+                integrateLog.beginStep("生成集团汇总");
+                ModelProdSalesGroupSummarySupport.buildFromSummary(wb, integrateLog);
+                integrateLog.endStep("生成集团汇总");
             }
             } finally {
                 if (dpPlantContextInstalled) {
@@ -409,9 +430,9 @@ public class ModelProdSalesIntegrateEngine {
             }
 
             if (!formulaMode) {
-                integrateLog.beginStep("数据版：厂别表公式算值并固化（产销汇总保留 SUM）");
+                integrateLog.beginStep("数据版：厂别表与汇总公式算值并固化为数值");
                 ModelProdSalesFormulaValueFlattener.flattenOutputSheets(wb, integrateLog);
-                integrateLog.endStep("数据版：厂别表公式算值并固化（产销汇总保留 SUM）");
+                integrateLog.endStep("数据版：厂别表与汇总公式算值并固化为数值");
             }
 
             integrateLog.beginStep("输出 xlsx 文件");

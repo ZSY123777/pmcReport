@@ -108,30 +108,41 @@ public final class ModelProdSalesExcelFormula {
     }
 
     /**
-     * 多 Sheet 同格相加：厂别空周常为文本「-」，{@code A+B} 会 #VALUE!；
-     * 每项 {@code IFERROR(ref*1,0)}，全 0 显示「-」（与厂别加总页一致）。
+     * 多 Sheet 同格相加：厂别空周若为文本「-」，{@code A+B} 会 #VALUE!。
+     * 用 {@code SUM(IFERROR(ref*1,0),…)} 强制各项为数；全 0 显示「-」。
      */
     public static String sumRefsCoerced(String... cellRefs) {
         if (cellRefs == null || cellRefs.length == 0) {
             return literalDash();
         }
-        StringBuilder parts = new StringBuilder();
+        StringBuilder args = new StringBuilder();
         for (int i = 0; i < cellRefs.length; i++) {
-            String coerced = "IFERROR(" + cellRefs[i] + "*1,0)";
-            if (i == 0) {
-                parts.append(coerced);
-            } else {
-                parts.append(NL).append(IND1).append("+ ").append(coerced);
+            if (i > 0) {
+                args.append(',').append(NL).append(IND1);
             }
+            args.append(coerceRefToNumber(cellRefs[i]));
         }
-        String sum = parts.toString();
+        String sum = "SUM(" + NL + IND1 + args + NL + ")";
         return join(
-                "IF(",
-                IND1 + "(" + sum + ")=0,",
-                IND1 + literalDash() + ",",
-                IND1 + sum,
+                "IFERROR(",
+                IND1 + "IF(",
+                IND2 + sum + "=0,",
+                IND2 + literalDash() + ",",
+                IND2 + sum,
+                IND1 + "),",
+                IND1 + literalDash(),
                 ")"
         );
+    }
+
+    /**
+     * 厂别格空 /「-」/ 错误 → 0；数值原样。不用 {@code N()}（POI 数据版求值未实现）。
+     */
+    public static String coerceRefToNumber(String cellRef) {
+        if (cellRef == null || cellRef.trim().isEmpty()) {
+            return "0";
+        }
+        return "IFERROR(" + cellRef + "*1,0)";
     }
 
     /** 两段周公式相加（跨厂延周落入同格时）；任一侧空则返回另一侧。 */

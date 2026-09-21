@@ -166,7 +166,8 @@ public final class BottleneckBomAltGroupRunner {
             String modelVal = BottleneckExcelUtils.normalizeText(BottleneckExcelUtils.cellString(ws, r - 1, colModel - 1));
             String parentVal = BottleneckExcelUtils.normalizeText(BottleneckExcelUtils.cellString(ws, r - 1, colParent - 1));
             String partVal = BottleneckExcelUtils.normalizeText(BottleneckExcelUtils.cellString(ws, r - 1, colPart - 1));
-            String procVal = BottleneckExcelUtils.normalizeText(BottleneckExcelUtils.cellString(ws, r - 1, colProc - 1));
+            String procVal = BottleneckExcelUtils.normalizeText(
+                    BottleneckExcelUtils.cellBomProc(ws, r - 1, colProc, colParent));
             String altVal = BottleneckExcelUtils.normalizeText(BottleneckExcelUtils.cellString(ws, r - 1, colAlt - 1));
             String priorityVal = BottleneckExcelUtils.normalizeText(BottleneckExcelUtils.cellString(ws, r - 1, colPriority - 1));
             if (isEmptyBomRow(modelVal, parentVal, partVal, procVal, altVal, priorityVal)) {

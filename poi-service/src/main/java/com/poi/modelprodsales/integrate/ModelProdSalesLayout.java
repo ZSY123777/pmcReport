@@ -1,5 +1,6 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 
 import java.time.Year;
@@ -30,15 +31,14 @@ public final class ModelProdSalesLayout {
     public static final int ROW_DATA_START = 12;
 
     /**
-     * 固定列数：A–R 项目信息 18 列 + S 类别 = 19。
-     * 月份从 T 列开始。
+     * 固定列数：A–R 项目信息 18 列 + S 类别 = 19（默认契约；运行时以库表头为准，见 {@link #fixedColCount()}）。
      */
     public static final int FIXED_COL_COUNT = 19;
 
     /** 默认视图固定列：至 PIC版本（R）；不含类别 */
     public static final int COL_CORE_END = 17;
 
-    /** 「类别」列（0-based，Excel S 列） */
+    /** 「类别」列（0-based，Excel S 列）默认下标 */
     public static final int COL_ITEM = 18;
 
     /** 产销汇总 / 厂别表的类别列表头 */
@@ -74,6 +74,84 @@ public final class ModelProdSalesLayout {
     public static final int COL_PIC_CATEGORY = COL_PIC_VERSION;
     /** @deprecated 厂区-DP 弱映射到量产PC */
     public static final int COL_PLANT_DP = COL_MASS_PC;
+
+    /** 当前生成会话固定列数（已 install 库表头则跟库） */
+    public static int fixedColCount() {
+        return ModelProdSalesPlantColBind.currentOrDefault().fixedCount;
+    }
+
+    public static int colItem() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colItem;
+    }
+
+    public static int colCoreEnd() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colCoreEnd;
+    }
+
+    public static int colDept() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colDept;
+    }
+
+    public static int colMassPc() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colMassPc;
+    }
+
+    public static int colProjectNo() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colProjectNo;
+    }
+
+    public static int colRdPc() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colRdPc;
+    }
+
+    public static int colSmMm() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colSmMm;
+    }
+
+    public static int colPlatform() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colPlatform;
+    }
+
+    public static int colMajorModel() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colMajorModel;
+    }
+
+    public static int colModel() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colModel;
+    }
+
+    public static int colCustomer() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colCustomer;
+    }
+
+    public static int colConfig() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colConfig;
+    }
+
+    public static int colLastMonthOpen() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colLastMonthOpen;
+    }
+
+    public static int colWipModule() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colWipModule;
+    }
+
+    public static int colPlantDp() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colPlantDp;
+    }
+
+    public static int colPicVersion() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colPicVersion;
+    }
+
+    /** 从库/回退表头自动绑定本线程列下标 */
+    public static ModelProdSalesPlantColBind.Bound bindPlantColumns(String[] plantFixedHeaders) {
+        return ModelProdSalesPlantColBind.install(plantFixedHeaders);
+    }
+
+    public static void clearPlantColumnBind() {
+        ModelProdSalesPlantColBind.clear();
+    }
 
     /** 默认视图不再隐藏固定列 */
     public static final int DEFAULT_HIDDEN_COL_END_ABCD = -1;
@@ -142,7 +220,7 @@ public final class ModelProdSalesLayout {
             "部门", "速率", "量产PC", "项目号", "RD/智禾 PC",
             "SM/MM", "平台", "大机种", "机种-DP/MRP", "客户", "配置",
             "上月未开工单", "WIP(换算成模块产出)",
-            "Module 库存", "VIM库存", "未清销售PC", "Total良率", "PIC版本",
+            "Module 库存", "VIM库存", "未清销售PO", "Total良率", "PIC版本",
             HEADER_CATEGORY
     };
 
@@ -155,6 +233,13 @@ public final class ModelProdSalesLayout {
             "销售预测", "PMC回复出货", "投产计划-DP", "瓶颈投产-物料", "瓶颈投产-光学产能",
             "模块投入", "模块-产能", "模块产出"
     };
+
+    /** 集团汇总新增行（插在产能之后 / 模块产能之后） */
+    public static final String ITEM_LABEL_OPTICAL_DIFF = "投产-光学差异";
+    public static final String ITEM_LABEL_MODULE_DIFF = "投产-模块差异";
+
+    /** 集团汇总每套行数 = 八项 + 光学差异 + 模块差异 */
+    public static final int GROUP_ROWS_PER_BLOCK = ROWS_PER_BLOCK + 2;
 
     private ModelProdSalesLayout() {
     }
@@ -244,13 +329,14 @@ public final class ModelProdSalesLayout {
     }
 
     /**
-     * 产销表固定列取值：仅按新表头精确匹配。
+     * 产销表固定列取值：按规范名；「量产PC」兼容旧键「厂区-DP」。
      */
     public static String resolveFixedFieldValue(java.util.Map<String, String> fields, String header) {
         if (fields == null || header == null || header.isEmpty()) {
             return null;
         }
-        String v = fields.get(header);
+        String canon = ModelProdSalesConstants.canonicalFixedHeader(header);
+        String v = ModelProdSalesConstants.fixedFieldValue(fields, canon);
         return v == null || v.isEmpty() ? null : v;
     }
 

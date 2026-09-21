@@ -210,6 +210,40 @@ public class FeishuPmcNotifyController {
         }
     }
 
+    /**
+     * 按单号补发建单物料表图片（群 / 私信）。
+     * 用于失败告警后人工补发，例如 formNo=260918001。
+     */
+    @PostMapping("/resend-created-image")
+    public Result<?> resendCreatedImage(@RequestBody(required = false) ResendImageRequest body,
+                                        HttpServletRequest request) {
+        try {
+            requireManager(request);
+            if (body == null || !StringUtils.hasText(body.getFormNo())) {
+                throw new IllegalArgumentException("formNo 不能为空");
+            }
+            boolean toGroup = body.getToGroup() == null || Boolean.TRUE.equals(body.getToGroup());
+            boolean toDm = body.getToDm() == null || Boolean.TRUE.equals(body.getToDm());
+            FeishuPmcNotifyConfigService.ImageSendOutcome out =
+                    configService.resendCreatedMaterialImage(body.getFormNo().trim(), toGroup, toDm);
+            Map<String, Object> data = Map.of(
+                    "ok", out.isOk(),
+                    "sent", out.getSent(),
+                    "expected", out.getExpected(),
+                    "message", out.getMessage() == null ? "" : out.getMessage()
+            );
+            if (out.isOk()) {
+                return Result.success(out.getMessage(), data);
+            }
+            Result<Map<String, Object>> fail = Result.error(
+                    out.getMessage() == null ? "图片补发失败" : out.getMessage());
+            fail.setData(data);
+            return fail;
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "补发建单图片失败", log);
+        }
+    }
+
     private void requireManager(HttpServletRequest request) {
         String token = FileVaultAuthController.resolveToken(request);
         Map<String, Object> me = fileVaultAuthService.currentUser(token);
@@ -227,5 +261,14 @@ public class FeishuPmcNotifyController {
         private List<String> chatIds;
         /** 私信测试指定收件人 open_id；为空则用机器人已勾选的艾特人 */
         private List<String> openIds;
+    }
+
+    @Data
+    public static class ResendImageRequest {
+        private String formNo;
+        /** 默认 true */
+        private Boolean toGroup;
+        /** 默认 true */
+        private Boolean toDm;
     }
 }

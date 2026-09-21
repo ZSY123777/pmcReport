@@ -175,10 +175,13 @@ public final class ModelProdSalesRollupHeaderValidator {
     }
 
     private static List<String> missingExpected(List<String> expected, List<String> actual) {
-        Set<String> actualSet = new LinkedHashSet<String>(actual);
+        Set<String> actualSet = new LinkedHashSet<String>();
+        for (String label : actual) {
+            actualSet.add(canonicalHeader(label));
+        }
         List<String> missing = new ArrayList<String>();
         for (String label : expected) {
-            if (!actualSet.contains(label)) {
+            if (!actualSet.contains(canonicalHeader(label))) {
                 missing.add(label);
             }
         }
@@ -187,16 +190,35 @@ public final class ModelProdSalesRollupHeaderValidator {
 
     private static List<String> unexpectedHeaders(List<String> actual, List<String> expected,
                                                    Set<String> allowedExtras) {
-        Set<String> allowed = new LinkedHashSet<String>(expected);
+        Set<String> allowed = new LinkedHashSet<String>();
+        for (String label : expected) {
+            allowed.add(canonicalHeader(label));
+        }
         if (allowedExtras != null) {
-            allowed.addAll(allowedExtras);
+            for (String label : allowedExtras) {
+                allowed.add(canonicalHeader(label));
+            }
         }
         List<String> unexpected = new ArrayList<String>();
         for (String label : actual) {
-            if (!allowed.contains(label)) {
+            if (!allowed.contains(canonicalHeader(label))) {
                 unexpected.add(label);
             }
         }
         return unexpected;
+    }
+
+    /**
+     * 旧表「未清销售PC」与现行「未清销售PO」等价，确认/汇总校验不因更名误杀。
+     */
+    static String canonicalHeader(String header) {
+        if (header == null) {
+            return "";
+        }
+        String t = header.trim();
+        if ("未清销售PC".equals(t)) {
+            return "未清销售PO";
+        }
+        return t;
     }
 }

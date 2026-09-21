@@ -1,5 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesConstants;
+
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -26,21 +28,26 @@ public final class ModelProdSalesRecord {
     private final boolean crossPlant;
     /** 产销汇总固定列（不含业务分类）；可空 */
     private final Map<String, String> fixedFields;
+    /**
+     * 销售预测业务分类括号内解析出的目标厂别（1000/2000/5000/6000）；
+     * 厂别 Sheet 销售预测仅落在 ratio 与此相等的套。
+     */
+    private final String salesPlantId;
 
     public ModelProdSalesRecord(String majorModel, String modelDpMrp, String customer, String config) {
-        this(majorModel, modelDpMrp, customer, config, null, null, null, null, false, null);
+        this(majorModel, modelDpMrp, customer, config, null, null, null, null, false, null, null);
     }
 
     public ModelProdSalesRecord(String majorModel, String modelDpMrp, String customer, String config,
                                 Integer salesForecastSourceRow0) {
-        this(majorModel, modelDpMrp, customer, config, null, salesForecastSourceRow0, null, null, false, null);
+        this(majorModel, modelDpMrp, customer, config, null, salesForecastSourceRow0, null, null, false, null, null);
     }
 
     public ModelProdSalesRecord(String majorModel, String modelDpMrp, String customer, String config,
                                 String ratio, Integer salesForecastSourceRow0,
                                 Integer plantMasterSourceRow0) {
         this(majorModel, modelDpMrp, customer, config, ratio, salesForecastSourceRow0,
-                plantMasterSourceRow0, null, false, null);
+                plantMasterSourceRow0, null, false, null, null);
     }
 
     public ModelProdSalesRecord(String majorModel, String modelDpMrp, String customer, String config,
@@ -48,13 +55,22 @@ public final class ModelProdSalesRecord {
                                 Integer plantMasterSourceRow0, Integer processCycleWeeks,
                                 boolean crossPlant) {
         this(majorModel, modelDpMrp, customer, config, ratio, salesForecastSourceRow0,
-                plantMasterSourceRow0, processCycleWeeks, crossPlant, null);
+                plantMasterSourceRow0, processCycleWeeks, crossPlant, null, null);
     }
 
     public ModelProdSalesRecord(String majorModel, String modelDpMrp, String customer, String config,
                                 String ratio, Integer salesForecastSourceRow0,
                                 Integer plantMasterSourceRow0, Integer processCycleWeeks,
                                 boolean crossPlant, Map<String, String> fixedFields) {
+        this(majorModel, modelDpMrp, customer, config, ratio, salesForecastSourceRow0,
+                plantMasterSourceRow0, processCycleWeeks, crossPlant, fixedFields, null);
+    }
+
+    public ModelProdSalesRecord(String majorModel, String modelDpMrp, String customer, String config,
+                                String ratio, Integer salesForecastSourceRow0,
+                                Integer plantMasterSourceRow0, Integer processCycleWeeks,
+                                boolean crossPlant, Map<String, String> fixedFields,
+                                String salesPlantId) {
         this.majorModel = ModelProdSalesKeyNormalizer.norm(majorModel);
         this.modelDpMrp = ModelProdSalesKeyNormalizer.norm(modelDpMrp);
         this.customer = ModelProdSalesKeyNormalizer.norm(customer);
@@ -69,6 +85,7 @@ public final class ModelProdSalesRecord {
         } else {
             this.fixedFields = Collections.unmodifiableMap(new LinkedHashMap<String, String>(fixedFields));
         }
+        this.salesPlantId = ModelProdSalesKeyNormalizer.norm(salesPlantId);
     }
 
     public String getMajorModel() {
@@ -153,15 +170,18 @@ public final class ModelProdSalesRecord {
                 null, customer, null, null, modelDpMrp, null, null, config, null);
     }
 
-    /** 产品唯一键 + 厂别比例（厂别套身份；同键多套靠 {@link #suiteInstanceId} 区分） */
+    /** 产品唯一键 + 厂别比例（厂别套身份） */
     public String plantRecordKey() {
         return productUniqueKey() + "\u0001" + ratio;
     }
 
     /**
-     * 套实例 ID：优先用个人产销数据源行，保证同唯一键多套互不合并、公式各链各的。
+     * 套实例 ID：按 A–R 产品唯一键合并（同键多源套合并为一套，公式 SUM 同源格）。
      */
     public String suiteInstanceId() {
+        if (hasFixedFields() || (productUniqueKey() != null && !productUniqueKey().isEmpty())) {
+            return "pk:" + productUniqueKey();
+        }
         if (salesForecastSourceRow0 != null) {
             return "sf:" + salesForecastSourceRow0;
         }
@@ -173,6 +193,24 @@ public final class ModelProdSalesRecord {
 
     public boolean hasPlantRatio() {
         return ratio != null && !ratio.isEmpty();
+    }
+
+    public String getSalesPlantId() {
+        return salesPlantId;
+    }
+
+    public boolean hasSalesPlantId() {
+        return salesPlantId != null && !salesPlantId.isEmpty();
+    }
+
+    /**
+     * 厂别销售预测：仅当业务分类解析出的目标厂别与本厂 ratio 一致时落值。
+     */
+    public boolean salesPlantMatchesRatio() {
+        if (!hasPlantRatio()) {
+            return true;
+        }
+        return hasSalesPlantId() && salesPlantId.equals(ratio);
     }
 
     /**
@@ -187,7 +225,7 @@ public final class ModelProdSalesRecord {
         if (!hasFixedFields()) {
             return false;
         }
-        String plantDp = fixedFields.get("量产PC");
+        String plantDp = ModelProdSalesConstants.fixedFieldValue(fixedFields, "量产PC");
         if (plantDp == null || plantDp.trim().isEmpty()) {
             return !crossPlant;
         }

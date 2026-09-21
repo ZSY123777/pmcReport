@@ -277,7 +277,7 @@
               <tr>
                 <td class="col-item">新增物料</td>
                 <td class="col-logic">出苏州、项目、项目号、PO&样品、料号、版本、描述、数量、PMC、备注等</td>
-                <td class="col-mw">出苏州、项目、项目号、PO&样品、料号、版本</td>
+                <td class="col-mw">出苏州、项目、项目号、PO&样品、料号、版本、数量</td>
               </tr>
               <tr>
                 <td class="col-item">扩展录入</td>

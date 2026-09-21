@@ -165,6 +165,9 @@ public interface OutThService {
 
     List<Map<String, Object>> listFormOpLogs(Long formId);
 
+    /** 全局操作记录（新增/修改/删除等） */
+    List<Map<String, Object>> listRecentOpLogs(String keyword, Integer limit);
+
     Map<String, Object> listFormNoTrace(Long formId);
 
     /** 表单分享名单 */

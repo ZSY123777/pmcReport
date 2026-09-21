@@ -65,9 +65,13 @@ class ModelProdSalesColumnGroupingTest {
             XSSFSheet sheet = sheet(wb);
             int lastBlank0 = ModelProdSalesLayout.ROW_WEEK_GROUP - 2;
             for (int r = 0; r <= lastBlank0; r++) {
-                org.apache.poi.ss.usermodel.Row row = sheet.getRow(r);
+                org.apache.poi.xssf.usermodel.XSSFRow row =
+                        (org.apache.poi.xssf.usermodel.XSSFRow) sheet.getRow(r);
                 assertNotNull(row, "第 " + (r + 1) + " 行应存在以便分组");
-                assertTrue(row.getZeroHeight(), "第 " + (r + 1) + " 行应隐藏");
+                assertTrue(row.getCTRow().isSetHidden() && row.getCTRow().getHidden(),
+                        "第 " + (r + 1) + " 行应大纲隐藏");
+                // POI XSSFRow#getZeroHeight 与 CTRow@hidden 同源；折叠靠 outlineLevel+hidden，勿再单独 setZeroHeight(true)
+                assertEquals(1, row.getCTRow().getOutlineLevel());
             }
             org.apache.poi.ss.usermodel.Row weekGroup = sheet.getRow(ModelProdSalesLayout.ROW_WEEK_GROUP - 1);
             org.apache.poi.ss.usermodel.Row header = sheet.getRow(ModelProdSalesLayout.ROW_HEADER - 1);
@@ -75,6 +79,19 @@ class ModelProdSalesColumnGroupingTest {
             assertNotNull(header);
             assertFalse(weekGroup.getZeroHeight(), "第 10 行分组标签应可见");
             assertFalse(header.getZeroHeight(), "表头行应可见");
+            assertEquals(3, sheet.getCTWorksheet().getSheetFormatPr().getOutlineLevelCol(),
+                    "列大纲三层 → 左上角列按钮 1～4");
+            assertEquals(1, sheet.getCTWorksheet().getSheetFormatPr().getOutlineLevelRow(),
+                    "行大纲一层 → 左上角行按钮 1～2");
+            // 固定列组合：部门~量产PC / SM·MM~大机种 / 上月未开工~Total良率
+            for (int[] g : ModelProdSalesColumnGrouping.fixedOutlineGroups()) {
+                for (int c = g[0]; c <= g[1]; c++) {
+                    org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol col = colDef(sheet, c);
+                    assertNotNull(col, "固定组合列应有 CTCol: " + c);
+                    assertEquals(1, col.getOutlineLevel(), "固定组合应为 L1: " + c);
+                    assertFalse(sheet.isColumnHidden(c), "固定组合默认展开可见: " + c);
+                }
+            }
         }
     }
 
@@ -181,7 +198,7 @@ class ModelProdSalesColumnGroupingTest {
             assertTrue(ModelProdSalesColumnGrouping.isGroupCollapsed(sheet, cols.monthStart()),
                     "月+桥接组默认折叠");
             assertMonthBridgeHidden(sheet, cols);
-            assertNoWeekOutline(sheet, cols);
+            assertNearWeekOutlineLevel(sheet, cols, (short) 2);
             assertWeekColsAllVisible(sheet, cols);
             assertHeader(sheet, cols.weekStart(), "26/1/1");
             assertHeader(sheet, cols.bridgeStart(), "Total");
@@ -447,13 +464,21 @@ class ModelProdSalesColumnGroupingTest {
                 .getCell(cols.bridgeStart()).getStringCellValue());
     }
 
-    private static void assertNoWeekOutline(XSSFSheet sheet, ModelProdSalesColumnMap cols) {
+    private static void assertNearWeekOutlineLevel(XSSFSheet sheet, ModelProdSalesColumnMap cols,
+                                                   short expectedLevel) {
         for (int c = cols.weekStart(); c <= cols.weekEnd(); c++) {
-            org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol col = colDef(sheet, c);
-            if (col != null && col.isSetOutlineLevel() && col.getOutlineLevel() > 0) {
-                throw new AssertionError("周列不应有分组大纲: " + c);
+            if (cols.isHistoryBeforeAnchor(c)) {
+                continue;
             }
+            org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol col = colDef(sheet, c);
+            assertNotNull(col, "近窗周列应有 CTCol: " + c);
+            assertEquals(expectedLevel, col.getOutlineLevel(), "近窗周列大纲层级: " + c);
         }
+    }
+
+    /** 近窗周现为 L2 大纲 */
+    private static void assertNoWeekOutline(XSSFSheet sheet, ModelProdSalesColumnMap cols) {
+        assertNearWeekOutlineLevel(sheet, cols, (short) 2);
     }
 
     private static org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol colDef(

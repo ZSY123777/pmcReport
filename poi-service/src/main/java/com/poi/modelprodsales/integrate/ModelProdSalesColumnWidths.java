@@ -137,17 +137,17 @@ public final class ModelProdSalesColumnWidths {
             return W_MEDIUM;
         }
         if (col0 >= 0 && col0 < ModelProdSalesHeaderCatalog.plantCategoryColIndex()) {
-            if (col0 == ModelProdSalesLayout.COL_MODEL
-                    || col0 == ModelProdSalesLayout.COL_MAJOR_MODEL
-                    || col0 == ModelProdSalesLayout.COL_PROJECT_NO
-                    || col0 == ModelProdSalesLayout.COL_WIP_MODULE
-                    || col0 == ModelProdSalesLayout.COL_LAST_MONTH_OPEN) {
+            if (col0 == ModelProdSalesLayout.colModel()
+                    || col0 == ModelProdSalesLayout.colMajorModel()
+                    || col0 == ModelProdSalesLayout.colProjectNo()
+                    || col0 == ModelProdSalesLayout.colWipModule()
+                    || col0 == ModelProdSalesLayout.colLastMonthOpen()) {
                 return W_DP_MRP;
             }
-            if (col0 == ModelProdSalesLayout.COL_CONFIG
-                    || col0 == ModelProdSalesLayout.COL_RD_PC
-                    || col0 == ModelProdSalesLayout.COL_PLATFORM
-                    || col0 == ModelProdSalesLayout.COL_SM_MM) {
+            if (col0 == ModelProdSalesLayout.colConfig()
+                    || col0 == ModelProdSalesLayout.colRdPc()
+                    || col0 == ModelProdSalesLayout.colPlatform()
+                    || col0 == ModelProdSalesLayout.colSmMm()) {
                 return W_MEDIUM;
             }
             return W_SHORT;

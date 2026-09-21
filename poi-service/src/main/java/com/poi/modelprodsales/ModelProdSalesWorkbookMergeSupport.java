@@ -61,13 +61,24 @@ public final class ModelProdSalesWorkbookMergeSupport {
     }
 
     /**
-     * 内存合并公共簿与适配后的月集成簿，避免再写读一轮 byte[]。
-     * 返回的新工作簿由调用方关闭；入参不会被关闭。
+     * 内存合并公共簿与适配后的月集成簿。
+     * 若 {@code publicWb} 已是 {@link XSSFWorkbook}，则在其上追加适配表并<strong>返回同一实例</strong>
+     * （5001 等透传 Sheet 不再二次拷贝，以免主题色丢失）。此时调用方不应再 close publicWb。
      */
     public static XSSFWorkbook mergeWorkbooks(Workbook publicWb, Workbook adaptedBundleWb) throws Exception {
+        Set<String> usedNames = new HashSet<>();
+        if (publicWb instanceof XSSFWorkbook) {
+            XSSFWorkbook dest = (XSSFWorkbook) publicWb;
+            for (int i = 0; i < dest.getNumberOfSheets(); i++) {
+                usedNames.add(dest.getSheetName(i));
+            }
+            if (adaptedBundleWb != null) {
+                copyWorkbookInto(dest, adaptedBundleWb, usedNames, false);
+            }
+            return dest;
+        }
         XSSFWorkbook dest = new XSSFWorkbook();
         try {
-            Set<String> usedNames = new HashSet<>();
             if (publicWb != null) {
                 copyWorkbookInto(dest, publicWb, usedNames, true);
             }
@@ -92,7 +103,7 @@ public final class ModelProdSalesWorkbookMergeSupport {
                 continue;
             }
             Sheet destSheet = dest.createSheet(destName);
-            copySheet(srcSheet, destSheet, dest, styleMap);
+            copySheet(srcSheet, destSheet, dest, styleMap, keepReservedOriginalName);
             usedNames.add(destName);
         }
     }
@@ -122,7 +133,8 @@ public final class ModelProdSalesWorkbookMergeSupport {
         return candidate;
     }
 
-    private static void copySheet(Sheet src, Sheet dest, Workbook destWb, Map<CellStyle, CellStyle> styleMap) {
+    private static void copySheet(Sheet src, Sheet dest, Workbook destWb, Map<CellStyle, CellStyle> styleMap,
+                                  boolean keepMerges) {
         int maxCol = 0;
         for (int r = 0; r <= src.getLastRowNum(); r++) {
             Row srcRow = src.getRow(r);

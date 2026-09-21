@@ -12,8 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 数据版：把「产销xxxx」上的公式算成与 Excel 打开公式版时相同的显示值，再去掉公式。
- * <p>「产销汇总」保留 SUM(产销xxxx) 活公式（与公式版同一口径，随厂别数值联动）；不固化。</p>
+ * 数据版：先按公式版口径求值，再把「产销xxxx / 产销汇总」上的公式固化为数值（或 "-"）。
  * <p>只对项目汇总 / 产销xxxx / 产销汇总求值，跳过公共坑位等无关 Sheet，避免整簿 evaluateAll。</p>
  */
 public final class ModelProdSalesFormulaValueFlattener {
@@ -22,7 +21,7 @@ public final class ModelProdSalesFormulaValueFlattener {
     }
 
     /**
-     * 仅固化「产销xxxx」；「产销汇总」保留 SUM(厂别) 公式。
+     * 固化「产销xxxx」与「产销汇总」上的公式为数值。
      */
     public static int flattenOutputSheets(Workbook wb, ModelProdSalesIntegrateLog log) {
         if (wb == null) {
@@ -44,7 +43,9 @@ public final class ModelProdSalesFormulaValueFlattener {
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             Sheet sheet = wb.getSheetAt(i);
             String name = sheet.getSheetName();
-            if (!ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+            if (!ModelProdSalesConstants.isPlantOutputSheetName(name)
+                    && !ModelProdSalesConstants.isSummarySheetName(name)
+                    && !ModelProdSalesConstants.isGroupSummarySheetName(name)) {
                 continue;
             }
             total += flattenSheetFromCache(sheet, log);
@@ -52,7 +53,7 @@ public final class ModelProdSalesFormulaValueFlattener {
         if (log != null) {
             log.stat("data_mode_flattened_total", total);
             if (ModelProdSalesConstants.findSummarySheet(wb) != null) {
-                log.info("数据版「汇总」保留 SUM(厂别表) 公式（不固化）");
+                log.info("数据版「汇总」已固化为数值（不再保留 SUM 公式）");
             }
         }
         return total;
@@ -77,6 +78,10 @@ public final class ModelProdSalesFormulaValueFlattener {
         Sheet summary = ModelProdSalesConstants.findSummarySheet(wb);
         if (summary != null) {
             ordered.add(summary);
+        }
+        Sheet group = wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+        if (group != null) {
+            ordered.add(group);
         }
         int formulaCells = 0;
         for (Sheet sheet : ordered) {
@@ -121,13 +126,6 @@ public final class ModelProdSalesFormulaValueFlattener {
     /** 固化指定 Sheet。若已对相关表求值，请改用 {@link #flattenOutputSheets}。 */
     public static int flattenNamedSheet(Workbook wb, String sheetName, ModelProdSalesIntegrateLog log) {
         if (wb == null || sheetName == null) {
-            return 0;
-        }
-        // 数据版产销汇总须保留 SUM(厂别)，禁止误固化
-        if (ModelProdSalesConstants.isSummarySheetName(sheetName)) {
-            if (log != null) {
-                log.info("跳过固化「" + sheetName + "」（保留 SUM 产销xxxx）");
-            }
             return 0;
         }
         Sheet sheet = wb.getSheet(sheetName);

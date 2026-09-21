@@ -1,0 +1,1 @@
+{"code":200,"message":"操作成功","data":{"model_candidates":[{"name":"PCIe7 NPO ILS Gen1,Sipho,688","defaultChecked":true},{"name":"6.4T NPO 4DR8 ILS Gen1,Sipho,655","defaultChecked":true},{"name":"1.6T FR4+ 6km,TFLN,Ara A1,666","defaultChecked":true}],"model_count":3,"skip_log":"  · PCIe7 NPO ILS Gen1.1,Sipho,688 → 过滤后 BOM 无归属该机种的料号/制程\n","hint":"识别到 3 个可集成机种，默认全部勾选。"}}

@@ -41,6 +41,28 @@ class ModelProdSalesRollupHeaderValidatorTest {
         }
     }
 
+    @Test
+    void openSalesPcAliasAcceptedAsPo() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet project = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            int headerRow = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+            List<String> headers = new java.util.ArrayList<>(
+                    ModelProdSalesRollupHeaderValidator.expectedProjectActiveHeaders(PERIOD));
+            for (int i = 0; i < headers.size(); i++) {
+                if ("未清销售PO".equals(headers.get(i))) {
+                    headers.set(i, "未清销售PC");
+                }
+            }
+            writeHeaders(project, headerRow, headers);
+
+            List<ModelProdSalesRollupHeaderIssues> issues =
+                    ModelProdSalesRollupHeaderValidator.validate(wb, "旧PC表头.xlsx", PERIOD);
+            assertTrue(issues.isEmpty(), () -> "unexpected: " + issues);
+            assertEquals("未清销售PO",
+                    ModelProdSalesRollupHeaderValidator.canonicalHeader("未清销售PC"));
+        }
+    }
+
     private static void writeHeaders(Sheet sheet, int rowIndex, List<String> headers) {
         Row row = sheet.createRow(rowIndex);
         for (int i = 0; i < headers.size(); i++) {

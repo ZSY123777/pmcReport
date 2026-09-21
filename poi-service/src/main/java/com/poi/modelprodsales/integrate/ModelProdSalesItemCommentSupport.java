@@ -56,10 +56,10 @@ public final class ModelProdSalesItemCommentSupport {
         switch (itemIdx) {
             case ModelProdSalesLayout.ITEM_SALES_FORECAST:
                 if (plantSheet) {
-                    return "公式计算方式：项目汇总「销售预测」（按量产PC落值）\n"
+                    return "公式计算方式：按业务分类「销售预测（厂别）」匹配本厂后，直链项目汇总「销售预测」整额（不匹配写 0）\n"
                             + "制程周期：无";
                 }
-                return "公式计算方式：= SUM(各产销xxxx「销售预测」)\n"
+                return "公式计算方式：直链项目汇总「销售预测」（项目级全量）\n"
                         + "制程周期：无";
             case ModelProdSalesLayout.ITEM_PMC_REPLY:
                 if (plantSheet) {

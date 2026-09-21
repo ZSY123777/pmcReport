@@ -88,12 +88,8 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
             double dp = numericAt(plant, ModelProdSalesLayout.ITEM_DP_PLAN, c.expectLand, true);
             assertEquals(c.expectQty, dp, 0.51, c.id + " DP@" + c.expectLand);
             double sales = numericAt(plant, ModelProdSalesLayout.ITEM_SALES_FORECAST, c.salesWeek, true);
-            if (c.plantDp != null && c.plantDp.startsWith(c.writePlant)) {
-                assertEquals(c.salesQty, sales, 0.51, c.id + " 销售@" + c.salesWeek);
-            } else {
-                // 厂区-DP(A) 不含本厂号时，销售预测落 0；DP 仍可按投产比例写本厂
-                assertEquals(0.0, sales, 0.51, c.id + " A 不命中本厂时销售应为 0");
-            }
+            assertEquals(c.expectedPlantSales(), sales, 0.51,
+                    c.id + " 销售应按括号厂别整额落项目汇总@" + c.salesWeek);
             if (c.checkBottleneckSameWeek) {
                 double bn = numericAt(plant, ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL, c.salesWeek, true);
                 // 瓶颈 = 项目汇总瓶颈×光学比例；夹具瓶颈=销售量，比例=1 → 同量
@@ -380,6 +376,11 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
             int dataStart = headerRow0 + 1;
             WeekBag ctx = new WeekBag(sheet, dataStart, firstDyn, header);
 
+            // 销售预测业务分类填写目标厂别（生成校验要求）
+            String salesPlant = c.writePlant != null && !c.writePlant.isEmpty() ? c.writePlant : "1000";
+            sheet.getRow(dataStart).getCell(ModelProdSalesHeaderCatalog.fillBizCategoryColIndex())
+                    .setCellValue("销售预测（" + salesPlant + "）");
+
             // 在 Jul–Oct 周窗铺满良率/周期/比例，再写销售周销量
             for (int m = 7; m <= 10; m++) {
                 for (int wi = 0; wi < 4; wi++) {
@@ -647,6 +648,15 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
             return new DpCase(id, salesWeek, salesQty, opticsCycle, moduleCycle,
                     opticsYield, moduleYield, o1000, m1000, o5000, m5000,
                     plantDp, crossPlant, writePlant, expectLand, qty, checkBottleneckSameWeek);
+        }
+
+        /** 厂别销售预测 = 业务分类括号匹配本厂时整额落位，否则 0 */
+        double expectedPlantSales() {
+            String salesPlant = writePlant != null && !writePlant.isEmpty() ? writePlant : "1000";
+            if (writePlant == null || !writePlant.equals(salesPlant)) {
+                return 0.0;
+            }
+            return salesQty;
         }
 
         @Override

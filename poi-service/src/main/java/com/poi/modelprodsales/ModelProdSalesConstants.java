@@ -21,6 +21,9 @@ public final class ModelProdSalesConstants {
      */
     public static final String SUMMARY_SHEET_NAME = "汇总";
 
+    /** 集团汇总：在「汇总」基础上多「投产-光学差异」「投产-模块差异」两行 */
+    public static final String GROUP_SUMMARY_SHEET_NAME = "集团汇总";
+
     /** @deprecated 历史 Sheet 名，读取时与 {@link #SUMMARY_SHEET_NAME} 等价 */
     public static final String SUMMARY_SHEET_NAME_LEGACY = "产销汇总";
 
@@ -51,7 +54,7 @@ public final class ModelProdSalesConstants {
             "部门", "速率", "量产PC", "项目号", "RD/智禾 PC",
             "SM/MM", "平台", "大机种", "机种-DP/MRP", "客户", "配置",
             "上月未开工单", "WIP(换算成模块产出)",
-            "Module 库存", "VIM库存", "未清销售PC", "Total良率", "PIC版本"
+            "Module 库存", "VIM库存", "未清销售PO", "Total良率", "PIC版本"
     };
 
     /**
@@ -60,26 +63,64 @@ public final class ModelProdSalesConstants {
      */
     public static final String[] PRODUCT_UNIQUE_KEY_HEADERS = PROJECT_INFO_HEADERS;
 
-    /** 表头原样返回（不再做旧列名归一） */
+    /**
+     * 固定列表头归一：旧「厂区-DP」→「量产PC」；其余原样。
+     * <p>项目信息改版后 A 列已是「部门」，勿再把厂区语义绑死在 A。</p>
+     */
     public static String canonicalFixedHeader(String header) {
-        return header;
+        if (header == null) {
+            return null;
+        }
+        String t = header.trim();
+        if ("厂区-DP".equals(t) || "厂区DP".equals(t)) {
+            return "量产PC";
+        }
+        return t;
     }
 
-    /** 取固定列值：仅按规范名精确匹配 */
+    /** 取固定列值：规范名优先，量产PC 兼容旧键「厂区-DP」 */
     public static String fixedFieldValue(java.util.Map<String, String> fields, String canonicalHeader) {
         if (fields == null || canonicalHeader == null) {
             return "";
         }
         String v = fields.get(canonicalHeader);
+        if ((v == null || v.isEmpty()) && "量产PC".equals(canonicalHeader)) {
+            v = fields.get("厂区-DP");
+            if (v == null || v.isEmpty()) {
+                v = fields.get("厂区DP");
+            }
+        }
         return v == null ? "" : v;
     }
 
-    /** 在表头列映射中查找列下标：仅精确匹配 */
+    /** 在表头列映射中查找列下标：精确名 + 量产PC 旧别名 */
     public static Integer findHeaderCol(java.util.Map<String, Integer> colByHeader, String canonicalHeader) {
         if (colByHeader == null || canonicalHeader == null) {
             return null;
         }
-        return colByHeader.get(canonicalHeader);
+        Integer c = colByHeader.get(canonicalHeader);
+        if (c != null) {
+            return c;
+        }
+        if ("量产PC".equals(canonicalHeader)) {
+            c = colByHeader.get("厂区-DP");
+            if (c == null) {
+                c = colByHeader.get("厂区DP");
+            }
+        }
+        return c;
+    }
+
+    /**
+     * 「大机种」列；旧表无此列时回退到「机种-DP/MRP」（与历史 majorCol=modelCol 兼容）。
+     */
+    public static Integer resolveMajorModelCol(java.util.Map<String, Integer> colByHeader,
+                                               Integer modelColFallback) {
+        Integer major = findHeaderCol(colByHeader, "大机种");
+        if (major != null) {
+            return major;
+        }
+        return modelColFallback;
     }
 
     /** 销售预测源 Sheet（月数据公式引用） */
@@ -93,10 +134,18 @@ public final class ModelProdSalesConstants {
 
     /**
      * 公共区固定坑位（顺序 = 坑位号）。
-     * 当前仅开放坑位 1：PCS_DP_DETAIL；后续在此数组末尾追加即可。
+     * 1=PCS_DP_DETAIL（匹配用）；2=5001（原样透传，汇总时置末尾、无公式联系）。
      */
+    public static final String SHEET_PUBLIC_5001 = "5001";
+
     public static final String[] PUBLIC_SHEET_SLOTS = {
-            SHEET_PCS_DP_DETAIL
+            SHEET_PCS_DP_DETAIL,
+            SHEET_PUBLIC_5001
+    };
+
+    /** 坑位 5001 下载模板占位表头（上传内容不校验、不参与公式） */
+    public static final String[] PUBLIC_5001_HEADERS = {
+            "说明"
     };
 
     /** 坑位 PCS_DP_DETAIL 上传模板表头 */
@@ -120,7 +169,7 @@ public final class ModelProdSalesConstants {
             "部门", "速率", "量产PC", "项目号", "RD/智禾 PC",
             "SM/MM", "平台", "大机种", "机种-DP/MRP", "客户", "配置",
             "上月未开工单", "WIP(换算成模块产出)",
-            "Module 库存", "VIM库存", "未清销售PC", "Total良率", "PIC版本",
+            "Module 库存", "VIM库存", "未清销售PO", "Total良率", "PIC版本",
             "业务分类"
     };
 
@@ -140,7 +189,7 @@ public final class ModelProdSalesConstants {
      * 月→周滚动须原样复制，禁止 ÷4。
      */
     public static final String[] DATE_TEMPLATE_BIZ_CATEGORIES = {
-            "销售预测",
+            "销售预测（需填写厂别）",
             "瓶颈物料",
             "Optics良率",
             "Module 良率",
@@ -156,9 +205,81 @@ public final class ModelProdSalesConstants {
             "Module 投产厂别 (6000)"
     };
 
+    /** 模板占位文案前缀（套起点识别用） */
+    public static final String BIZ_SALES_FORECAST_PREFIX = "销售预测";
+
+    /** 模板默认业务分类：销售预测（需填写厂别） */
+    public static final String BIZ_SALES_FORECAST_TEMPLATE =
+            DATE_TEMPLATE_BIZ_CATEGORIES[0];
+
+    /** 销售预测括号内允许的厂别号（唯一匹配其一） */
+    public static final String[] SALES_FORECAST_PLANT_IDS = {
+            "1000", "2000", "5000", "6000"
+    };
+
     /** 业务分类名是否为投产厂别比例行（Optics/Module × 厂别号） */
     public static boolean isPlantRatioBizCategory(String biz) {
         return biz != null && biz.contains("投产厂别");
+    }
+
+    /** 是否为销售预测业务行（含「销售预测（需填写厂别）」「销售预测（1000）」等） */
+    public static boolean isSalesForecastBizCategory(String biz) {
+        if (biz == null) {
+            return false;
+        }
+        String t = biz.trim();
+        return t.startsWith(BIZ_SALES_FORECAST_PREFIX);
+    }
+
+    /**
+     * 从「销售预测（…）」括号内模糊解析唯一厂别号。
+     * 括号内须恰好命中 {@link #SALES_FORECAST_PLANT_IDS} 中的一个（可夹杂其他字符）；
+     * 0 个或多个命中、或仍为「需填写厂别」时返回 null。
+     */
+    public static String parseExclusiveSalesForecastPlant(String biz) {
+        if (!isSalesForecastBizCategory(biz)) {
+            return null;
+        }
+        String inside = extractBizParenContent(biz.trim());
+        if (inside == null) {
+            return null;
+        }
+        String compact = inside.replace(" ", "").replace("\u3000", "");
+        if (compact.isEmpty() || compact.contains("需填写厂别")) {
+            return null;
+        }
+        String hit = null;
+        for (String plant : SALES_FORECAST_PLANT_IDS) {
+            if (compact.contains(plant)) {
+                if (hit != null) {
+                    return null;
+                }
+                hit = plant;
+            }
+        }
+        return hit;
+    }
+
+    /** 取出业务分类中全角/半角括号内文本；无括号返回 null */
+    public static String extractBizParenContent(String biz) {
+        if (biz == null) {
+            return null;
+        }
+        int start = -1;
+        int end = -1;
+        for (int i = 0; i < biz.length(); i++) {
+            char ch = biz.charAt(i);
+            if (ch == '（' || ch == '(') {
+                start = i + 1;
+            } else if ((ch == '）' || ch == ')') && start >= 0) {
+                end = i;
+                break;
+            }
+        }
+        if (start < 0 || end < start) {
+            return null;
+        }
+        return biz.substring(start, end);
     }
 
     /**
@@ -188,6 +309,16 @@ public final class ModelProdSalesConstants {
             }
         }
         return null;
+    }
+
+    /**
+     * 公共透传坑位：上传后原样进终表末尾，不参与厂别生成 / 公式联系。
+     */
+    public static boolean isPublicTailSheet(String sheetName) {
+        if (sheetName == null || sheetName.isBlank()) {
+            return false;
+        }
+        return SHEET_PUBLIC_5001.equals(sheetName.trim());
     }
 
     /**
@@ -262,13 +393,17 @@ public final class ModelProdSalesConstants {
         return plantId == null ? "" : plantId.trim();
     }
 
-    /** 是否为加总表 Sheet（「汇总」或历史「产销汇总」） */
+    /** 是否为加总表 Sheet（「汇总」或历史「产销汇总」；不含「集团汇总」） */
     public static boolean isSummarySheetName(String name) {
         if (name == null || name.isEmpty()) {
             return false;
         }
         String trimmed = name.trim();
         return SUMMARY_SHEET_NAME.equals(trimmed) || SUMMARY_SHEET_NAME_LEGACY.equals(trimmed);
+    }
+
+    public static boolean isGroupSummarySheetName(String name) {
+        return name != null && GROUP_SUMMARY_SHEET_NAME.equals(name.trim());
     }
 
     /** 工作簿中的加总表名（优先新名「汇总」） */
@@ -291,15 +426,17 @@ public final class ModelProdSalesConstants {
         return name == null ? null : wb.getSheet(name);
     }
 
-    /** 「1000」等厂别结果 Sheet（不含「项目汇总」「汇总」「产销数据」、不含误用的合并名） */
+    /** 「1000」等厂别结果 Sheet（不含「项目汇总」「汇总」「产销数据」、不含公共坑位、不含误用的合并名） */
     public static boolean isPlantOutputSheetName(String name) {
         if (name == null || name.isEmpty()) {
             return false;
         }
         String trimmed = name.trim();
         if (isSummarySheetName(trimmed)
+                || isGroupSummarySheetName(trimmed)
                 || PROJECT_SUMMARY_SHEET_NAME.equals(trimmed)
-                || SHEET_PROD_SALES_DATA.equals(trimmed)) {
+                || SHEET_PROD_SALES_DATA.equals(trimmed)
+                || isPublicSheetSlot(trimmed)) {
             return false;
         }
         for (String legacy : LEGACY_COMBINED_PLANT_SHEETS) {

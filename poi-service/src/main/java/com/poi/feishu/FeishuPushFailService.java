@@ -74,6 +74,7 @@ public class FeishuPushFailService {
         row.setAlertStatus(ALERT_PENDING);
         row.setRetryCount(0);
         row.setNextRetryAt(LocalDateTime.now().plusMinutes(RETRY_INTERVAL_MINUTES));
+        row.setAlertDetail(trimTo("首次失败: " + errorMessage, 1000));
         row.setCreatedAt(LocalDateTime.now());
         try {
             failLogMapper.insert(row);
@@ -135,6 +136,7 @@ public class FeishuPushFailService {
 
     private void bumpRetryOrAlert(FeishuPushFailLog row, String err) {
         int attempt = (row.getRetryCount() == null ? 0 : row.getRetryCount()) + 1;
+        String previousErr = row.getErrorMessage();
         row.setRetryCount(attempt);
         row.setErrorMessage(trimTo(err, 2000));
         if (attempt >= MAX_RETRY) {
@@ -147,7 +149,10 @@ public class FeishuPushFailService {
         }
         row.setNextRetryAt(LocalDateTime.now().plusMinutes(RETRY_INTERVAL_MINUTES));
         row.setAlertStatus(ALERT_PENDING);
-        row.setAlertDetail(trimTo("第" + attempt + "次重试失败，下次=" + row.getNextRetryAt(), 1000));
+        if (!StringUtils.hasText(row.getAlertDetail()) || !row.getAlertDetail().startsWith("首次失败:")) {
+            String first = StringUtils.hasText(previousErr) ? previousErr : err;
+            row.setAlertDetail(trimTo("首次失败: " + first, 1000));
+        }
         failLogMapper.updateById(row);
         log.warn("飞书推送重试失败已预约下次 id={} attempt={}/{} next={} err={}",
                 row.getId(), attempt, MAX_RETRY, row.getNextRetryAt(), err);
@@ -158,6 +163,25 @@ public class FeishuPushFailService {
         String payload = row.getPayloadText();
         if (!StringUtils.hasText(payload)) {
             return RetryResult.fail("无 payload，无法重发");
+        }
+        // 建单物料表图片：按单号从库重渲染后再发（群/私信），不依赖落库二进制
+        if (isCreatedMaterialImageHint(payload)) {
+            boolean toGroup = CHANNEL_IMAGE.equals(channel);
+            boolean toDm = CHANNEL_DM.equals(channel);
+            if (!toGroup && !toDm && CHANNEL_OTHER.equals(channel)) {
+                toGroup = true;
+                toDm = true;
+            }
+            if (!toGroup && !toDm) {
+                return RetryResult.fail("图片通道无法识别: " + channel);
+            }
+            FeishuPmcNotifyConfigService.ImageSendOutcome out =
+                    configService.resendCreatedMaterialImage(row.getFormNo(), toGroup, toDm);
+            if (out.isOk()) {
+                return RetryResult.ok(out.getMessage());
+            }
+            return RetryResult.fail(StringUtils.hasText(out.getMessage())
+                    ? out.getMessage() : "图片重发失败");
         }
         if (CHANNEL_IMAGE.equals(channel)) {
             return RetryResult.fail("图片推送无落库载荷，无法自动重发");
@@ -170,10 +194,6 @@ public class FeishuPushFailService {
             int expected = configService.dmRecipientCount(creator);
             if (expected <= 0) {
                 return RetryResult.fail("无私信接收人（创建人/物料管理员缺 open_id）");
-            }
-            // 图片私信失败单：payload 不是完整文案，无法按文本重发
-            if (StringUtils.hasText(payload) && payload.startsWith("建单物料表图片")) {
-                return RetryResult.fail("图片私信无落库载荷，无法自动重发");
             }
             int sent = configService.sendOutthDmText(payload, creator);
             if (sent >= expected) {
@@ -194,6 +214,10 @@ public class FeishuPushFailService {
             return RetryResult.ok("群文本重发成功 sent=" + sent + "/" + expected);
         }
         return RetryResult.fail("群文本重发未全部成功 sent=" + sent + "/" + expected);
+    }
+
+    private static boolean isCreatedMaterialImageHint(String payload) {
+        return StringUtils.hasText(payload) && payload.trim().startsWith("建单物料表图片");
     }
 
     private static boolean looksLikeRenderedText(String payload) {
@@ -265,7 +289,11 @@ public class FeishuPushFailService {
         sb.append("通道：").append(nz(row.getChannel())).append('\n');
         sb.append("重试：").append(row.getRetryCount() == null ? 0 : row.getRetryCount())
                 .append('/').append(MAX_RETRY).append(" 均失败\n");
-        sb.append("错误：").append(nz(row.getErrorMessage())).append('\n');
+        if (StringUtils.hasText(row.getAlertDetail())
+                && row.getAlertDetail().startsWith("首次失败:")) {
+            sb.append("首次错误：").append(row.getAlertDetail().substring("首次失败:".length()).trim()).append('\n');
+        }
+        sb.append("最近错误：").append(nz(row.getErrorMessage())).append('\n');
         if (row.getId() != null) {
             sb.append("日志ID：").append(row.getId()).append('\n');
         }

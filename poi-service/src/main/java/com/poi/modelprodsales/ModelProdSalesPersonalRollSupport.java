@@ -96,7 +96,6 @@ final class ModelProdSalesPersonalRollSupport {
             List<String> headerLabels = readRowTexts(headerRow);
             String[] carry = new String[Math.max(mergeEnd + 1, 64)];
             java.util.Arrays.fill(carry, "");
-            String firstBiz = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES[0];
 
             for (int r = hr + 1; r <= sheet.getLastRowNum(); r++) {
                 Row srcRow = sheet.getRow(r);
@@ -104,7 +103,7 @@ final class ModelProdSalesPersonalRollSupport {
                     continue;
                 }
                 String biz = bizCol >= 0 ? cellText(srcRow.getCell(bizCol)) : "";
-                if (firstBiz.equals(biz)) {
+                if (ModelProdSalesConstants.isSalesForecastBizCategory(biz)) {
                     java.util.Arrays.fill(carry, "");
                 }
                 int last = Math.max(srcRow.getLastCellNum(), headerLabels.size());

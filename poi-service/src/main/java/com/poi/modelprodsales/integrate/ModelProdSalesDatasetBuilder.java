@@ -231,6 +231,11 @@ public final class ModelProdSalesDatasetBuilder {
             if (ModelProdSalesConstants.isGeneratedOutputSheet(name)) {
                 continue;
             }
+            if (ModelProdSalesConstants.isPublicTailSheet(name)
+                    || ModelProdSalesConstants.isPublicSheetSlot(name)) {
+                skipLog.add("Sheet「" + name + "」透传公共坑位，不参与厂别生成");
+                continue;
+            }
             if (ModelProdSalesConstants.SHEET_PLANT_MASTER.equals(name)) {
                 continue;
             }
@@ -412,7 +417,7 @@ public final class ModelProdSalesDatasetBuilder {
                 out.add(new ModelProdSalesRecord(r.getMajorModel(), r.getModelDpMrp(), r.getCustomer(),
                         r.getConfig(), r.getRatio(), r.getSalesForecastSourceRow0(),
                         r.getPlantMasterSourceRow0(), r.getProcessCycleWeeks(), true,
-                        r.getFixedFields()));
+                        r.getFixedFields(), r.getSalesPlantId()));
             } else {
                 out.add(r);
             }
