@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 公式版：业务行（0–3、5、7）所有月/周格必须有公式；产能行（4、6）为 "-" 常量。
+ * 公式版：业务行（0–3、5、7）所有月/周格必须有公式；产能行（4、6）为数值 0（千分格式显示「-」）。
  */
 class ModelProdSalesFormulaCoverageTest {
 
@@ -98,8 +98,8 @@ class ModelProdSalesFormulaCoverageTest {
     for (int itemIdx : DASH_ITEM_INDICES) {
       int row0 = blockStart + itemIdx;
       Cell c = out.getRow(row0).getCell(cols.monthCol(0, 6));
-      assertEquals(CellType.STRING, c.getCellType());
-      assertEquals("-", c.getStringCellValue());
+      assertEquals(CellType.NUMERIC, c.getCellType());
+      assertEquals(0.0, c.getNumericCellValue(), 0.0);
     }
 
     wb.close();

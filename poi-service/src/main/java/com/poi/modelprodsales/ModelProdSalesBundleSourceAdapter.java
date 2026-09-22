@@ -4,6 +4,7 @@ import com.poi.modelprodsales.integrate.ModelProdSalesBundleDrivenSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesCellReader;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetLayout;
+import com.poi.modelprodsales.integrate.ModelProdSalesVisualGroupSupport;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
@@ -106,7 +107,7 @@ public final class ModelProdSalesBundleSourceAdapter {
 
         int rowIdx = 1;
         for (SetBlock set : parsed.sets) {
-            Integer salesRow = set.bizRows.get(BIZ_SALES);
+            Integer salesRow = findSalesBizRow(set);
             if (salesRow == null) {
                 continue;
             }
@@ -470,7 +471,10 @@ public final class ModelProdSalesBundleSourceAdapter {
             throw new IllegalArgumentException("表头不对：产销数据里找不到表头，请用该月模板核对后再试");
         }
         int modelCol = indexOf(header, "机种-DP/MRP");
-        int majorCol = modelCol;
+        int majorCol = indexOf(header, "大机种");
+        if (majorCol < 0) {
+            majorCol = modelCol;
+        }
         int customerCol = indexOf(header, "客户");
         int configCol = indexOf(header, "配置");
         int bizCol = indexOf(header, "业务分类");
@@ -491,7 +495,7 @@ public final class ModelProdSalesBundleSourceAdapter {
         int lastRow = sheet.getLastRowNum();
         for (int r = headerRow0 + 1; r <= lastRow; ) {
             String biz = ModelProdSalesCellReader.read(sheet, r, bizCol);
-            if (!BIZ_SALES.equals(biz)) {
+            if (!ModelProdSalesConstants.isSalesForecastBizCategory(biz)) {
                 r++;
                 continue;
             }
@@ -506,7 +510,7 @@ public final class ModelProdSalesBundleSourceAdapter {
                     block.bizRows.put(b.trim(), r + i);
                 }
             }
-            if (block.bizRows.containsKey(BIZ_SALES)) {
+            if (blockHasSalesForecast(block)) {
                 sets.add(block);
             }
             r += setSize;
@@ -618,6 +622,26 @@ public final class ModelProdSalesBundleSourceAdapter {
 
     private static String nullToEmpty(String v) {
         return v == null ? "" : v;
+    }
+
+    private static boolean blockHasSalesForecast(SetBlock block) {
+        return findSalesBizRow(block) != null;
+    }
+
+    private static Integer findSalesBizRow(SetBlock block) {
+        if (block == null || block.bizRows == null) {
+            return null;
+        }
+        Integer exact = block.bizRows.get(BIZ_SALES);
+        if (exact != null) {
+            return exact;
+        }
+        for (Map.Entry<String, Integer> e : block.bizRows.entrySet()) {
+            if (ModelProdSalesConstants.isSalesForecastBizCategory(e.getKey())) {
+                return e.getValue();
+            }
+        }
+        return null;
     }
 
     private static final class ParsedSource {

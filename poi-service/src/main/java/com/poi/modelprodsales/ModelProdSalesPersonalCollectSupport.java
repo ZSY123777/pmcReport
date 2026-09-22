@@ -150,7 +150,6 @@ final class ModelProdSalesPersonalCollectSupport {
         }
         boolean[] mergeFlags = ModelProdSalesHeaderCatalog.fillMergeFlags();
         int mergeEnd = Math.max(0, mergeFlags.length - 1);
-        String firstBiz = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES[0];
         int bizCol = ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
         int headerRow0Expected = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
         YearMonth ym = period != null ? period : YearMonth.now();
@@ -191,7 +190,7 @@ final class ModelProdSalesPersonalCollectSupport {
                         continue;
                     }
                     String biz = bizCol >= 0 ? cellText(srcRow.getCell(bizCol)) : "";
-                    if (firstBiz.equals(biz)) {
+                    if (ModelProdSalesConstants.isSalesForecastBizCategory(biz)) {
                         Arrays.fill(carry, "");
                     }
                     int last = Math.max(srcRow.getLastCellNum(), Math.max(lastColHint, mergeEnd + 1));
@@ -230,7 +229,7 @@ final class ModelProdSalesPersonalCollectSupport {
         int setCount = 0;
         for (String[] row : allDataRows) {
             String biz = bizCol >= 0 && row != null && bizCol < row.length ? nullToEmpty(row[bizCol]) : "";
-            if (firstBiz.equals(biz)) {
+            if (ModelProdSalesConstants.isSalesForecastBizCategory(biz)) {
                 setCount++;
             }
         }

@@ -45,6 +45,9 @@ public final class ModelProdSalesSheetBuilder {
         }
         ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
         writeHeaders(sheet, years, cols, styles);
+        int lastDataRow0 = Math.max(sheet.getLastRowNum(), ModelProdSalesLayout.ROW_DATA_START - 1);
+        ModelProdSalesSheetTopTotalSupport.writeTopTotal(
+                sheet, cols, styles, lastDataRow0, sheet.getSheetName());
         applyColumnWidths(sheet, cols);
     }
 
@@ -228,6 +231,11 @@ public final class ModelProdSalesSheetBuilder {
                                         Sheet bundleSheet,
                                         ModelProdSalesSummarySalesIndex summarySalesIndex,
                                         ModelProdSalesStyles sharedStyles) {
+        if (ModelProdSalesConstants.isPublicTailSheet(sheetName)
+                || ModelProdSalesConstants.isPublicSheetSlot(sheetName)) {
+            // 5001 等透传公共 Sheet：原样保留，禁止按厂别表覆写
+            return;
+        }
         Sheet sheet = wb.getSheet(sheetName);
         if (sheet == null) {
             sheet = wb.createSheet(sheetName);
@@ -243,6 +251,8 @@ public final class ModelProdSalesSheetBuilder {
                 yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex,
                 bundleIndex, bundleSheet, summarySalesIndex);
         applyAutoFilter(sheet, lastDataRow0, cols.totalCols() - 1);
+        ModelProdSalesSheetTopTotalSupport.writeTopTotal(
+                sheet, cols, styles, lastDataRow0, sheetName);
         applyColumnWidths(sheet, cols);
     }
 
@@ -287,14 +297,14 @@ public final class ModelProdSalesSheetBuilder {
                     weekBandStart = dc.col0();
                     weekBandLabel = g;
                 } else if (weekBandLabel != null && !weekBandLabel.equals(g)) {
-                    mergeGroupBand(sheet, groupRowIdx, weekBandStart, lastWeekCol);
+                    addMergeQuietly(sheet, groupRowIdx, groupRowIdx, weekBandStart, lastWeekCol);
                     weekBandStart = dc.col0();
                     weekBandLabel = g;
                 }
                 lastWeekCol = dc.col0();
             } else {
                 if (weekBandStart >= 0) {
-                    mergeGroupBand(sheet, groupRowIdx, weekBandStart, lastWeekCol);
+                    addMergeQuietly(sheet, groupRowIdx, groupRowIdx, weekBandStart, lastWeekCol);
                     weekBandStart = -1;
                     weekBandLabel = null;
                     lastWeekCol = -1;
@@ -303,7 +313,7 @@ public final class ModelProdSalesSheetBuilder {
             }
         }
         if (weekBandStart >= 0 && lastWeekCol >= weekBandStart) {
-            mergeGroupBand(sheet, groupRowIdx, weekBandStart, lastWeekCol);
+            addMergeQuietly(sheet, groupRowIdx, groupRowIdx, weekBandStart, lastWeekCol);
         }
 
         // 远月区：同年连续列合并写年份
@@ -325,25 +335,13 @@ public final class ModelProdSalesSheetBuilder {
             Cell yearCell = getOrCreateCell(groupRow, c1);
             yearCell.setCellValue(String.valueOf(year));
             yearCell.setCellStyle(styles.monthHeader(0));
-            if (c2 > c1) {
-                try {
-                    sheet.addMergedRegion(new CellRangeAddress(groupRowIdx, groupRowIdx, c1, c2));
-                } catch (IllegalStateException ignored) {
-                    // overlap with prior merge
-                }
+            for (int c = c1; c <= c2; c++) {
+                Cell cell = getOrCreateCell(groupRow, c);
+                cell.setCellValue(String.valueOf(year));
+                cell.setCellStyle(styles.monthHeader(0));
             }
+            addMergeQuietly(sheet, groupRowIdx, groupRowIdx, c1, c2);
             mi = j;
-        }
-    }
-
-    private static void mergeGroupBand(Sheet sheet, int rowIdx, int c1, int c2) {
-        if (c2 <= c1) {
-            return;
-        }
-        try {
-            sheet.addMergedRegion(new CellRangeAddress(rowIdx, rowIdx, c1, c2));
-        } catch (IllegalStateException ignored) {
-            // already merged
         }
     }
 
@@ -352,7 +350,7 @@ public final class ModelProdSalesSheetBuilder {
         for (int c = 0; c < fixed.length; c++) {
             String h = c < fixed.length ? fixed[c] : "";
             int chars = 14;
-            if ("机种-DP/MRP".equals(h) || "项目号".equals(h)
+            if ("机种-DP/MRP".equals(h) || "大机种".equals(h) || "项目号".equals(h)
                     || "WIP(换算成模块产出)".equals(h)) {
                 chars = 28;
             } else if ("配置".equals(h) || "上月未开工单".equals(h)
@@ -468,8 +466,8 @@ public final class ModelProdSalesSheetBuilder {
             int blockEnd = blockStart + ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
             ModelProdSalesRecord record = (records != null && block < records.size())
                     ? records.get(block) : null;
-            mergeBlockFixedColumnsByConfig(sheet, blockStart, blockEnd, styles);
             fillRecordKeys(sheet, blockStart, record);
+            mergeBlockFixedColumnsByConfig(sheet, blockStart, blockEnd, styles);
             for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
                 int r = blockStart + i;
                 boolean accent = i >= 5;
@@ -558,6 +556,8 @@ public final class ModelProdSalesSheetBuilder {
                     weekCell.setCellValue(ModelProdSalesLayout.weekHeaderText(year, month, w));
                     weekCell.setCellStyle(styles.weekHeader(month));
                 }
+                int weekLast = weekFirst + ModelProdSalesLayout.WEEKS_PER_MONTH - 1;
+                addMergeQuietly(sheet, groupRowIdx, groupRowIdx, weekFirst, weekLast);
             }
         }
     }
@@ -696,9 +696,8 @@ public final class ModelProdSalesSheetBuilder {
                                       ModelProdSalesSummarySalesIndex summarySalesIndex) {
         int blockEnd = blockStart + ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
 
-        // 固定列按库配置决定哪些纵向合并；「类别」等分行列不合并
-        mergeBlockFixedColumnsByConfig(sheet, blockStart, blockEnd, styles);
         fillRecordKeys(sheet, blockStart, record);
+        mergeBlockFixedColumnsByConfig(sheet, blockStart, blockEnd, styles);
 
         for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
             int r = blockStart + i;
@@ -719,6 +718,34 @@ public final class ModelProdSalesSheetBuilder {
                 plantMasterLayout, plantMasterSheet, plantMasterIndex,
                 yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex,
                 bundleIndex, bundleSheet, summarySalesIndex);
+        mergeBlockRemarkColumn(sheet, cols, blockStart, blockEnd, styles);
+    }
+
+    /** 备注列：每个项目套纵向合并为一格，不按类别分行 */
+    static void mergeBlockRemarkColumn(Sheet sheet, ModelProdSalesColumnMap cols,
+                                       int blockStart, int blockEnd,
+                                       ModelProdSalesStyles styles) {
+        if (sheet == null || cols == null || blockEnd <= blockStart) {
+            return;
+        }
+        int remarkCol = cols.bridgeEnd();
+        if (remarkCol < 0 || remarkCol == cols.bridgeTotalCol()) {
+            return;
+        }
+        CellStyle style = styles.blockPlain();
+        String top = com.poi.modelprodsales.integrate.ModelProdSalesCellReader.read(sheet, blockStart, remarkCol);
+        for (int r = blockStart; r <= blockEnd; r++) {
+            Cell cell = getOrCreateCell(sheet, r, remarkCol);
+            cell.setCellStyle(style);
+            if (r > blockStart && top != null && !top.isEmpty()) {
+                String cur = com.poi.modelprodsales.integrate.ModelProdSalesCellReader.read(sheet, r, remarkCol);
+                if (cur == null || cur.isEmpty()) {
+                    cell.setCellValue(top);
+                }
+            }
+        }
+        removeOverlappingMerges(sheet, blockStart, blockEnd, remarkCol, remarkCol);
+        addMergeQuietly(sheet, blockStart, blockEnd, remarkCol, remarkCol);
     }
 
     private static void fillRecordKeys(Sheet sheet, int blockStart, ModelProdSalesRecord record) {
@@ -740,41 +767,70 @@ public final class ModelProdSalesSheetBuilder {
             }
             return;
         }
-        // 旧路径：四键 + 比例（厂别号曾误写入厂区-DP/量产PC，仅兼容无汇总场景）
-        if (record.hasPlantRatio() && ModelProdSalesLayout.COL_PLANT_DP >= 0) {
-            getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_PLANT_DP)
-                    .setCellValue(record.getRatio());
-        }
-        getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_CUSTOMER)
+        // 旧路径：仅写四键，不把厂别号塞进「量产PC」（避免与真实量产PC 文本混淆）
+        getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.colCustomer())
                 .setCellValue(record.getCustomer());
         if (record.getMajorModel() != null && !record.getMajorModel().isEmpty()) {
-            getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_MAJOR_MODEL)
+            getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.colMajorModel())
                     .setCellValue(record.getMajorModel());
         }
         String model = record.getModelDpMrp();
         if (model != null && !model.isEmpty()) {
-            getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_MODEL).setCellValue(model);
+            getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.colModel()).setCellValue(model);
         }
-        getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.COL_CONFIG)
+        getOrCreateCell(sheet, blockStart, ModelProdSalesLayout.colConfig())
                 .setCellValue(record.getConfig());
     }
 
-    private static void mergeBlockFixedColumnsByConfig(Sheet sheet, int blockStart, int blockEnd,
-                                                       ModelProdSalesStyles styles) {
+    /**
+     * 按库「分行/合并」配置纵向合并项目信息列（类别列除外）。
+     * 汇总 / 集团汇总 / 厂别表同一套规则。
+     */
+    static void mergeBlockFixedColumnsByConfig(Sheet sheet, int blockStart, int blockEnd,
+                                               ModelProdSalesStyles styles) {
+        if (sheet == null || blockEnd <= blockStart) {
+            return;
+        }
         boolean[] merge = ModelProdSalesHeaderCatalog.plantMergeFlags();
-        for (int c = 0; c < merge.length; c++) {
+        CellStyle style = styles != null ? styles.blockData(false) : null;
+            for (int c = 0; c < merge.length; c++) {
             if (!merge[c]) {
                 continue;
             }
-            CellStyle style = styles.blockData(false);
+            String top = null;
+            Cell head = getOrCreateCell(sheet, blockStart, c);
+            if (style != null && head.getCellStyle() == null) {
+                head.setCellStyle(style);
+            }
+            top = com.poi.modelprodsales.integrate.ModelProdSalesCellReader.read(sheet, blockStart, c);
             for (int r = blockStart; r <= blockEnd; r++) {
                 Cell cell = getOrCreateCell(sheet, r, c);
-                cell.setCellStyle(style);
-                if (r > blockStart) {
-                    cell.setBlank();
+                if (style != null) {
+                    cell.setCellStyle(style);
+                }
+                if (r > blockStart && top != null && !top.isEmpty()) {
+                    String cur = com.poi.modelprodsales.integrate.ModelProdSalesCellReader.read(sheet, r, c);
+                    if (cur == null || cur.isEmpty()) {
+                        cell.setCellValue(top);
+                    }
                 }
             }
-            sheet.addMergedRegion(new CellRangeAddress(blockStart, blockEnd, c, c));
+            removeOverlappingMerges(sheet, blockStart, blockEnd, c, c);
+            addMergeQuietly(sheet, blockStart, blockEnd, c, c);
+        }
+    }
+
+    static void removeOverlappingMerges(Sheet sheet, int r1, int r2, int c1, int c2) {
+        if (sheet == null) {
+            return;
+        }
+        for (int i = sheet.getNumMergedRegions() - 1; i >= 0; i--) {
+            CellRangeAddress region = sheet.getMergedRegion(i);
+            if (region.getFirstRow() > r2 || region.getLastRow() < r1
+                    || region.getFirstColumn() > c2 || region.getLastColumn() < c1) {
+                continue;
+            }
+            sheet.removeMergedRegion(i);
         }
     }
 
@@ -782,14 +838,30 @@ public final class ModelProdSalesSheetBuilder {
                                                ModelProdSalesStyles styles, int colStart, int colEnd) {
         for (int c = colStart; c <= colEnd; c++) {
             CellStyle style = styles.blockData(false);
+            String top = com.poi.modelprodsales.integrate.ModelProdSalesCellReader.read(sheet, blockStart, c);
             for (int r = blockStart; r <= blockEnd; r++) {
                 Cell cell = getOrCreateCell(sheet, r, c);
                 cell.setCellStyle(style);
-                if (r > blockStart) {
-                    cell.setBlank();
+                if (r > blockStart && top != null && !top.isEmpty()) {
+                    String cur = com.poi.modelprodsales.integrate.ModelProdSalesCellReader.read(sheet, r, c);
+                    if (cur == null || cur.isEmpty()) {
+                        cell.setCellValue(top);
+                    }
                 }
             }
-            sheet.addMergedRegion(new CellRangeAddress(blockStart, blockEnd, c, c));
+            removeOverlappingMerges(sheet, blockStart, blockEnd, c, c);
+            addMergeQuietly(sheet, blockStart, blockEnd, c, c);
+        }
+    }
+
+    static void addMergeQuietly(Sheet sheet, int r1, int r2, int c1, int c2) {
+        if (sheet == null || r2 < r1 || c2 < c1 || (r1 == r2 && c1 == c2)) {
+            return;
+        }
+        try {
+            sheet.addMergedRegion(new CellRangeAddress(r1, r2, c1, c2));
+        } catch (IllegalStateException ignored) {
+            // 与已有区域重叠时跳过
         }
     }
 

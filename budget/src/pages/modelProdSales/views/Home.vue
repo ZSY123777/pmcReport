@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <FileVaultAuthShell
     class="mps-paper-theme"
     v-model:authenticated="authenticated"
@@ -263,7 +263,7 @@
                     >
                       {{ exportBusyLabel('formula') }}
                     </button>
-                    <span class="mps-action-hint">生成带公式产销表，结果写入第四步「直接生成区」</span>
+                    <span class="mps-action-hint">生成带公式产销表（推荐），结果写入第四步；顶汇总 SUMIF 可随项目数据联动</span>
                   </div>
                   <div class="mps-action-row">
                     <button
@@ -274,7 +274,7 @@
                     >
                       {{ exportBusyLabel('data') }}
                     </button>
-                    <span class="mps-action-hint">生成纯数据产销表，结果同样写入第四步</span>
+                    <span class="mps-action-hint">兼容：服务端算好数值写入（无公式，体积小）</span>
                   </div>
                 </div>
                 <div v-if="exporting || integratingPeriod" class="mps-progress">
@@ -355,7 +355,7 @@
                             :row-class-name="historyRowClassName"
                             empty-text="暂无生成记录"
                           >
-                            <el-table-column label="操作" width="268" align="left">
+                            <el-table-column label="操作" width="360" align="left">
                               <template #default="{ row }">
                                 <div class="mps-row-ops">
                                   <button
@@ -370,6 +370,8 @@
                                   <button
                                     type="button"
                                     class="paper-btn paper-btn--soft mps-row-btn"
+                                    :disabled="isRunningHistoryRow(row)"
+                                    :title="isRunningHistoryRow(row) ? '生成中，完成后可下载' : '下载'"
                                     @click="downloadMetaFile(row)"
                                   >
                                     下载
@@ -377,7 +379,7 @@
                                   <button
                                     type="button"
                                     class="paper-btn paper-btn--soft mps-row-btn"
-                                    :disabled="!authenticated || backendOnline === false || finalRollingId === row.file_id"
+                                    :disabled="!authenticated || backendOnline === false || finalRollingId === row.file_id || isRunningHistoryRow(row)"
                                     title="滚动生成下月 Excel（仅下载，不入库）"
                                     @click="rollFinalNextMonth(row)"
                                   >
@@ -401,19 +403,20 @@
                             <el-table-column prop="uploader_username" label="生成人" width="80" show-overflow-tooltip>
                               <template #default="{ row }">{{ row.uploader_username || '—' }}</template>
                             </el-table-column>
-                            <el-table-column prop="mode_label" label="类型" width="72" align="center">
+                            <el-table-column prop="mode_label" label="类型" width="96" align="center">
                               <template #default="{ row }">
                                 <span
                                   class="mps-type-chip"
-                                  :class="row.mode_label === '数据版' ? 'mps-type-chip--data' : 'mps-type-chip--formula'"
-                                >{{ row.mode_label || '—' }}</span>
+                                  :class="historyTypeChipClass(row)"
+                                >{{ historyTypeLabel(row) }}</span>
                               </template>
                             </el-table-column>
                             <el-table-column prop="file_name" label="文件" width="140" show-overflow-tooltip>
                               <template #default="{ row }">
                                 <div class="mps-file-cell">
                                   <span class="mps-file-cell-name">{{ row.file_name || '—' }}</span>
-                                  <span v-if="isLatestHistoryRow(row)" class="mps-file-cell-tag">最近</span>
+                                  <span v-if="isRunningHistoryRow(row)" class="mps-file-cell-tag mps-file-cell-tag--running">生成中</span>
+                                  <span v-else-if="isLatestHistoryRow(row)" class="mps-file-cell-tag">最近</span>
                                 </div>
                               </template>
                             </el-table-column>
@@ -472,7 +475,7 @@
                             :data="editedSourceRows"
                             empty-text="可选手改后回传"
                           >
-                            <el-table-column label="操作" width="268" align="left">
+                            <el-table-column label="操作" width="360" align="left">
                               <template #default="{ row }">
                                 <div class="mps-row-ops">
                                   <button
@@ -679,7 +682,7 @@
                     >
                       {{ rollupping && rollupDialogMode === 'formula' ? '汇总中...' : '汇总（带公式）' }}
                     </button>
-                    <span class="mps-action-hint">勾选第五步已确认表，合并为带公式终表</span>
+                    <span class="mps-action-hint">勾选已确认表，合并为带公式终表（推荐）</span>
                   </div>
                   <div class="mps-action-row">
                     <button
@@ -690,7 +693,7 @@
                     >
                       {{ rollupping && rollupDialogMode === 'data' ? '汇总中...' : '汇总（纯数据）' }}
                     </button>
-                    <span class="mps-action-hint">勾选已确认表，合并为纯数据终表</span>
+                    <span class="mps-action-hint">兼容：勾选第五步已确认表，合并为纯数据终表</span>
                   </div>
                 </div>
 
@@ -713,16 +716,23 @@
                         size="small"
                         :max-height="220"
                         :data="pagedRollupHistoryRows"
+                        :row-class-name="historyRowClassName"
                         empty-text="暂无终表"
                       >
                         <el-table-column label="操作" width="140" align="left">
                           <template #default="{ row }">
                             <div class="mps-row-ops mps-row-ops--links">
-                              <button type="button" class="paper-link" @click="downloadMetaFile(row)">下载</button>
+                              <button
+                                type="button"
+                                class="paper-link"
+                                :disabled="isRunningHistoryRow(row)"
+                                :title="isRunningHistoryRow(row) ? '生成中，完成后可下载' : '下载'"
+                                @click="downloadMetaFile(row)"
+                              >下载</button>
                               <button
                                 type="button"
                                 class="paper-link mps-link-danger"
-                                :disabled="!authenticated || backendOnline === false"
+                                :disabled="!authenticated || backendOnline === false || isRunningHistoryRow(row)"
                                 @click="deleteUploadedMeta(row, 'rollup')"
                               >
                                 删除
@@ -733,14 +743,24 @@
                         <el-table-column prop="upload_time" label="生成时间" width="176" show-overflow-tooltip>
                           <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
                         </el-table-column>
-                        <el-table-column prop="mode_label" label="类型" width="120" align="center" show-overflow-tooltip>
-                          <template #default="{ row }">{{ row.mode_label || '产销汇总' }}</template>
+                        <el-table-column prop="mode_label" label="类型" width="140" align="center" show-overflow-tooltip>
+                          <template #default="{ row }">
+                            <span
+                              class="mps-type-chip"
+                              :class="historyTypeChipClass(row)"
+                            >{{ historyTypeLabel(row) }}</span>
+                          </template>
                         </el-table-column>
                         <el-table-column prop="uploader_username" label="生成人" width="120" show-overflow-tooltip>
                           <template #default="{ row }">{{ row.uploader_username || '—' }}</template>
                         </el-table-column>
                         <el-table-column prop="file_name" label="文件" width="220" show-overflow-tooltip>
-                          <template #default="{ row }">{{ row.file_name || '—' }}</template>
+                          <template #default="{ row }">
+                            <div class="mps-file-cell">
+                              <span class="mps-file-cell-name">{{ row.file_name || '—' }}</span>
+                              <span v-if="isRunningHistoryRow(row)" class="mps-file-cell-tag mps-file-cell-tag--running">生成中</span>
+                            </div>
+                          </template>
                         </el-table-column>
                       </el-table>
                       <div class="mps-table-pager">
@@ -963,7 +983,7 @@
           <div v-else-if="activeFlowKey === 'export' || activeFlowKey === 'collect'" class="mps-drawer-export">
             <p class="mps-drawer-note">
               页面此处<strong>不必先选月</strong>：点下方按钮后在弹窗里选目标月并上传「产销填写」Excel。
-              公式版保留公式；数据版为算好的数值。同时间只允许一人生成。多份合并请到「系统汇总」。
+              默认生成<strong>公式版</strong>（单元格保留公式，顶汇总 SUMIF 可联动）；数据版仅作兼容。同时间只允许一人生成。多份合并请到「系统汇总」。
             </p>
             <div class="mps-drawer-actions mps-drawer-actions--row">
               <button
@@ -1072,7 +1092,7 @@
 
           <div v-else-if="activeFlowKey === 'rollup'" class="mps-drawer-export">
             <p class="mps-drawer-note">
-              选同月 → 汇总（带公式 / 纯数据）→ 勾选已确认表并调序 → 确认生成终表。
+              选同月 → 汇总（带公式 / 纯数据）→ 勾选已确认表并调序 → 确认生成终表。默认推荐带公式。
             </p>
             <div class="mps-drawer-actions mps-drawer-actions--row">
               <el-date-picker
@@ -1709,6 +1729,7 @@ import {
   downloadModelProdSalesMasterTemplate,
   downloadModelProdSalesPublicTemplate,
   exportModelProdSalesFinal,
+  getModelProdSalesFinalGenerateStatus,
   getModelProdSalesIntegrateHistory,
   getModelProdSalesRollupHistory,
   getModelProdSalesRollupSources,
@@ -1789,7 +1810,7 @@ const MASTER_HEADER_LABELS = [
   '部门', '速率', '量产PC', '项目号', 'RD/智禾 PC',
   'SM/MM', '平台', '大机种', '机种-DP/MRP', '客户', '配置',
   '上月未开工单', 'WIP(换算成模块产出)',
-  'Module 库存', 'VIM库存', '未清销售PC', 'Total良率', 'PIC版本'
+  'Module 库存', 'VIM库存', '未清销售PO', 'Total良率', 'PIC版本'
 ]
 
 const PUBLIC_SLOT_HEADERS = {
@@ -2106,11 +2127,13 @@ let rollupTimerId = null
 let uploadIssuesTimerId = null
 let pageRevisionTimerId = null
 let pageRevisionBusy = false
+let runningJobsPollId = null
 let periodOverviewRequestSeq = 0
 let personalListRequestSeq = 0
 /** 上次四步指纹：public / master / collect / export */
 const pageRevisionBaseline = ref(null)
 const PAGE_REVISION_POLL_MS = 10000
+const RUNNING_JOBS_POLL_MS = 4000
 
 const canExport = computed(() => {
   const hasFilledPublic = publicSheets.value.some(row => row?.filled)
@@ -2215,13 +2238,35 @@ async function chooseExportFiles(mode) {
   })
 }
 
+function isRunningHistoryRow(row) {
+  return row?.run_status === 'running'
+    || (!row?.file_id && String(row?.mode_label || '').includes('生成中'))
+}
+
+function historyTypeLabel(row) {
+  if (isRunningHistoryRow(row)) {
+    return row?.mode_label || '生成中'
+  }
+  return row?.mode_label || '—'
+}
+
+function historyTypeChipClass(row) {
+  if (isRunningHistoryRow(row)) return 'mps-type-chip--running'
+  const label = String(row?.mode_label || '')
+  if (label.includes('数据') || label.includes('纯数据')) return 'mps-type-chip--data'
+  if (label.includes('编辑') || label.includes('手改')) return 'mps-type-chip--edited'
+  return 'mps-type-chip--formula'
+}
+
 function isLatestHistoryRow(row) {
-  if (!row?.file_id) return false
+  if (!row?.file_id || isRunningHistoryRow(row)) return false
   if (lastResult.value?.file_id && row.file_id === lastResult.value.file_id) return true
-  return outputHistoryRows.value[0]?.file_id === row.file_id
+  const firstDone = outputHistoryRows.value.find(r => r?.file_id && !isRunningHistoryRow(r))
+  return firstDone?.file_id === row.file_id
 }
 
 function historyRowClassName({ row }) {
+  if (isRunningHistoryRow(row)) return 'mps-history-row--running'
   return isLatestHistoryRow(row) ? 'mps-history-row--latest' : ''
 }
 
@@ -2332,6 +2377,7 @@ function canDeleteConfirmedSourceRow(row) {
   return authenticated.value
     && backendOnline.value !== false
     && !!row?.file_id
+    && !isRunningHistoryRow(row)
     && !isAlreadyConfirmedSource(row)
 }
 
@@ -2347,12 +2393,14 @@ function canConfirmRow(row) {
     && backendOnline.value !== false
     && !!collectPeriod.value
     && !!row?.file_id
+    && !isRunningHistoryRow(row)
     && isOwnUploadRow(row)
     && !isAlreadyConfirmedSource(row)
     && !confirming.value
 }
 
 function confirmRowTitle(row) {
+  if (isRunningHistoryRow(row)) return '生成中，完成后可确认'
   if (!isOwnUploadRow(row)) return '只能确认本人生成或上传的表'
   if (isAlreadyConfirmedSource(row)) return '该文件已确认，不能再次确认'
   if (myConfirmedMeta.value?.confirmed) {
@@ -2393,7 +2441,7 @@ const canRollup = computed(() =>
 const FLOW_DETAIL_META = {
   public: {
     drawerTitle: '一、公共数据',
-    drawerLead: '上传公共 PCS，供填报模板按「项目号」匹配。文件内须有 Sheet「PCS_DP_DETAIL」；同坑位再传覆盖。',
+    drawerLead: '上传公共 PCS（坑位1）供填报按「项目号」匹配；坑位2「5001」可选上传，汇总时原样置末尾。同坑位再传覆盖。',
     guideSection: 'g-steps'
   },
   master: {
@@ -2403,7 +2451,7 @@ const FLOW_DETAIL_META = {
   },
   collect: {
     drawerTitle: '三、生成产销表',
-    drawerLead: '点「公式版 / 数据版」：弹窗选目标月并勾选填写 Excel，确认后写入第四步直接生成区。',
+    drawerLead: '点「公式版 / 数据版」：弹窗选目标月并勾选填写 Excel，确认后写入第四步直接生成区（默认公式版）。',
     guideSection: 'g-steps'
   },
   export: {
@@ -2475,7 +2523,7 @@ const flowSteps = computed(() => {
     {
       key: 'confirm',
       title: '确认产销表',
-      desc: '汇总多人的产销数据表。',
+      desc: '本月确认一份产销表（人+月唯一）',
       moduleId: 'mps-mod-confirm',
       done: dConfirm,
       current: current === 5
@@ -2483,7 +2531,7 @@ const flowSteps = computed(() => {
     {
       key: 'rollup',
       title: '产销汇总',
-      desc: '汇总多人的产销数据表。',
+      desc: '勾选已确认表，合并为终表',
       moduleId: 'mps-mod-rollup',
       done: dRollup,
       current: current === 6
@@ -2679,6 +2727,7 @@ onBeforeUnmount(() => {
   stopRollupTimer()
   stopUploadIssuesTimer()
   stopPageRevisionPoll()
+  stopRunningJobsPoll()
   if (typeof window !== 'undefined') {
     window.removeEventListener('message', onEmbedParentShellMessage)
   }
@@ -2688,6 +2737,54 @@ function stopPageRevisionPoll() {
   if (pageRevisionTimerId) {
     clearInterval(pageRevisionTimerId)
     pageRevisionTimerId = null
+  }
+}
+
+function stopRunningJobsPoll() {
+  if (runningJobsPollId) {
+    clearInterval(runningJobsPollId)
+    runningJobsPollId = null
+  }
+}
+
+function hasServerRunningJobs() {
+  const inHistory = (historyRows.value || []).some(row => isRunningHistoryRow(row))
+  const inRollup = (rollupHistoryRows.value || []).some(row => isRunningHistoryRow(row))
+  return inHistory || inRollup
+}
+
+function syncRunningJobsPoll() {
+  const need = hasServerRunningJobs() || exporting.value || rollupping.value
+  if (need) {
+    if (!runningJobsPollId) {
+      runningJobsPollId = setInterval(() => {
+        refreshRunningJobsQuiet().catch(() => {})
+      }, RUNNING_JOBS_POLL_MS)
+    }
+    return
+  }
+  stopRunningJobsPoll()
+}
+
+async function refreshRunningJobsQuiet() {
+  if (!authenticated.value || backendOnline.value === false) {
+    stopRunningJobsPoll()
+    return
+  }
+  if (typeof document !== 'undefined' && document.hidden) return
+  try {
+    const statusRes = await getModelProdSalesFinalGenerateStatus().catch(() => null)
+    const busy = !!statusRes?.data?.busy
+    await Promise.all([
+      refreshStepExport().catch(() => {}),
+      refreshStepRollup().catch(() => {})
+    ])
+    if (!busy && !hasServerRunningJobs() && !exporting.value && !rollupping.value) {
+      stopRunningJobsPoll()
+      return
+    }
+  } finally {
+    syncRunningJobsPoll()
   }
 }
 
@@ -2761,12 +2858,14 @@ async function refreshStepExport() {
   ])
   historyRows.value = Array.isArray(historyRes?.data) ? historyRes.data : []
   personalBundles.value = Array.isArray(bundleRes?.data) ? bundleRes.data : []
+  syncRunningJobsPoll()
 }
 
 async function refreshStepRollup() {
   if (!collectPeriod.value) {
     rollupHistoryRows.value = []
     rollupSourceChoices.value = []
+    syncRunningJobsPoll()
     return
   }
   const period = collectPeriod.value
@@ -2781,6 +2880,7 @@ async function refreshStepRollup() {
   if (!sourcesRes?.__error) {
     rollupSourceChoices.value = Array.isArray(sourcesRes?.data) ? sourcesRes.data : []
   }
+  syncRunningJobsPoll()
   if (sourcesRes?.__error) throw sourcesRes.__error
   if (historyRes?.__error) throw historyRes.__error
 }
@@ -2996,8 +3096,8 @@ function seedLocalDemoDataIfNeeded() {
       },
       {
         slot_no: 2,
-        sheet_name: '预留坑位',
-        label: '预留',
+        sheet_name: '5001',
+        label: '5001透传',
         filled: false,
         file_id: null,
         file_name: '',
@@ -3194,11 +3294,14 @@ function onAuthReady() {
   startPageRevisionPoll()
   refreshMetas().catch(error => {
     mpsTip('error', error.message || '加载页面数据失败')
+  }).finally(() => {
+    syncRunningJobsPoll()
   })
 }
 
 function onAuthLogout() {
   stopPageRevisionPoll()
+  stopRunningJobsPoll()
   pageRevisionBaseline.value = null
   publicSheets.value = []
   masterFiles.value = []
@@ -3696,6 +3799,8 @@ async function exportFinal(mode) {
       return
     }
     exporting.value = true
+    syncRunningJobsPoll()
+    refreshStepExport().catch(() => {})
     const res = await exportModelProdSalesFinal({
       mode,
       bundleFileId: ensured.bundleId
@@ -3734,6 +3839,7 @@ async function exportFinal(mode) {
     stopExportTimer()
     exporting.value = false
     exportMode.value = ''
+    syncRunningJobsPoll()
   }
 }
 
@@ -3967,6 +4073,8 @@ async function confirmRollup() {
   rollupDialogVisible.value = false
   startRollupTimer()
   rollupping.value = true
+  syncRunningJobsPoll()
+  refreshStepRollup().catch(() => {})
   try {
     const res = await rollupModelProdSales(
       collectPeriod.value,
@@ -3985,6 +4093,7 @@ async function confirmRollup() {
   } finally {
     stopRollupTimer()
     rollupping.value = false
+    syncRunningJobsPoll()
   }
 }
 
@@ -5911,6 +6020,10 @@ label.paper-btn.is-disabled {
   background: #f3f5f7;
 }
 
+.mps-history-table :deep(.el-table__row.mps-history-row--running td.el-table__cell) {
+  background: #fff8eb;
+}
+
 /* 外框交给 .mps-table-block，去掉 el-table 自带伪边线避免双边框 */
 .mps-table-block :deep(.el-table__inner-wrapper::before),
 .mps-table-block :deep(.el-table--border::before),
@@ -5960,7 +6073,14 @@ label.paper-btn.is-disabled {
 .mps-type-chip--edited {
   color: #7a5a2e;
   background: rgba(196, 140, 64, 0.14);
-  border-color: rgba(196, 140, 64, 0.35);
+  border-color: rgba(196, 140, 64, 0.28);
+}
+
+.mps-type-chip--running {
+  color: #9a6700;
+  background: #fff4d6;
+  border-color: #f5d78e;
+  min-width: 72px;
 }
 
 .mps-hidden-file {
@@ -6098,6 +6218,11 @@ label.paper-btn.is-disabled {
   background: rgba(184, 149, 106, 0.14);
 }
 
+.mps-file-cell-tag--running {
+  color: #9a6700;
+  background: #fff4d6;
+}
+
 .mps-row-ops--links {
   gap: 12px;
 }
@@ -6122,11 +6247,12 @@ label.paper-btn.is-disabled {
 
 .mps-row-ops {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: flex-start;
   gap: 4px;
   padding: 0;
+  white-space: nowrap;
 }
 
 .mps-row-btn {

@@ -1,10 +1,13 @@
 package com.poi.config;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 
 /**
@@ -23,5 +26,15 @@ public class FeishuNotifyAsyncConfig {
         executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
         executor.initialize();
         return executor;
+    }
+
+    /** Outbox 消费心跳：续约 claimed_at，避免慢消费被误回收 */
+    @Bean(name = "feishuOutboxHeartbeatScheduler", destroyMethod = "shutdownNow")
+    public ScheduledExecutorService feishuOutboxHeartbeatScheduler() {
+        return Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "feishu-outbox-hb");
+            t.setDaemon(true);
+            return t;
+        });
     }
 }

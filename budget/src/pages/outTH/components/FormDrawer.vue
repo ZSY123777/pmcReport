@@ -80,6 +80,14 @@
           :loading="formNoTraceLoading"
           :current-form-no="form.formNo" />
       </section>
+
+      <section class="fd-section">
+        <div class="fd-section-title">
+          操作记录
+          <em>添加 / 修改 / 删除</em>
+        </div>
+        <FormOpLogPanel :rows="opLogs" :loading="opLogsLoading" />
+      </section>
     </div>
   </el-drawer>
 </template>
@@ -87,6 +95,7 @@
 <script setup>
 import { computed } from 'vue'
 import FormNoTracePanel from './FormNoTracePanel.vue'
+import FormOpLogPanel from './FormOpLogPanel.vue'
 import { formatOutThDateTime } from '../formUtils'
 
 const STATUS_STEPS = ['待办', '已外发', '结案']
@@ -96,6 +105,8 @@ const props = defineProps({
   form: { type: Object, default: null },
   logs: { type: Array, default: () => [] },
   logsLoading: { type: Boolean, default: false },
+  opLogs: { type: Array, default: () => [] },
+  opLogsLoading: { type: Boolean, default: false },
   formNoTrace: { type: Object, default: null },
   formNoTraceLoading: { type: Boolean, default: false },
   normalizeStatus: { type: Function, required: true }

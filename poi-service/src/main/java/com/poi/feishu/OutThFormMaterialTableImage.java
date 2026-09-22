@@ -160,19 +160,29 @@ public final class OutThFormMaterialTableImage {
 
         g.setFont(cellFont);
         FontMetrics cfm = g.getFontMetrics();
+        Font alertFont = resolveFont(Font.BOLD, 11);
+        Color normalColor = new Color(30, 41, 59);
+        Color alertColor = new Color(220, 38, 38);
         for (int r = 0; r < show; r++) {
             int y = tableTop + HEADER_H + r * ROW_H;
             g.setColor(r % 2 == 0 ? new Color(248, 250, 252) : Color.WHITE);
             g.fillRect(x0, y, tableW, ROW_H);
             Map<String, Object> row = rows.get(r);
-            g.setColor(new Color(30, 41, 59));
             int xx = x0;
             for (int i = 0; i < columns.length; i++) {
-                String text = ellipsize(formatCell(row, columns[i][0], formMode), cfm, colW[i] - 8);
-                int ty = y + (ROW_H + cfm.getAscent() - cfm.getDescent()) / 2;
+                String prop = columns[i][0];
+                String raw = formatCell(row, prop, formMode);
+                boolean alertWh = !formMode && "warehouseLocation".equals(prop) && isAlertWarehouse(raw);
+                g.setFont(alertWh ? alertFont : cellFont);
+                FontMetrics fm = alertWh ? g.getFontMetrics() : cfm;
+                g.setColor(alertWh ? alertColor : normalColor);
+                String text = ellipsize(raw, fm, colW[i] - 8);
+                int ty = y + (ROW_H + fm.getAscent() - fm.getDescent()) / 2;
                 g.drawString(text, xx + 4, ty);
                 xx += colW[i];
             }
+            g.setFont(cellFont);
+            g.setColor(normalColor);
         }
 
         if (truncated) {
@@ -264,6 +274,14 @@ public final class OutThFormMaterialTableImage {
             }
         }
         return sb.toString();
+    }
+
+    private static boolean isAlertWarehouse(String raw) {
+        if (!StringUtils.hasText(raw)) return false;
+        String t = raw.trim();
+        // 纯 SAP 或「9036 (名称)」等形式
+        if ("9036".equals(t)) return true;
+        return t.startsWith("9036") && (t.length() == 4 || !Character.isDigit(t.charAt(4)));
     }
 
     private static Font resolveFont(int style, int size) {

@@ -16,6 +16,8 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFColor;
+import org.apache.poi.xssf.usermodel.XSSFFont;
+import org.apache.poi.xssf.usermodel.XSSFRichTextString;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 import java.io.ByteArrayOutputStream;
@@ -89,7 +91,8 @@ final class ModelProdSalesPersonalDateTemplateSupport {
                 || "平台".equals(header) || "SM/MM".equals(header)) {
             return 20;
         }
-        if ("PIC版本".equals(header) || "Module 库存".equals(header) || "未清销售PC".equals(header)) {
+        if ("PIC版本".equals(header) || "Module 库存".equals(header)
+                || "未清销售PO".equals(header) || "未清销售PC".equals(header)) {
             return 18;
         }
         return 16;
@@ -150,6 +153,11 @@ final class ModelProdSalesPersonalDateTemplateSupport {
             }
 
             for (Map<String, String> master : masters) {
+                String projectCode = masterProjectCode(master);
+                // 仅写入与 PCS 项目号匹配到的项目信息；未匹配不进填报模板
+                if (lookupPcs(pcsByProjectNo, projectCode) == null) {
+                    continue;
+                }
                 Map<String, String> enriched = enrichFromPcs(master, pcsByProjectNo);
                 int blockStart = rowIdx;
                 for (String biz : bizCats) {
@@ -158,8 +166,7 @@ final class ModelProdSalesPersonalDateTemplateSupport {
                         String key = fixed[c];
                         Cell cell = row.createCell(c);
                         if ("业务分类".equals(key)) {
-                            cell.setCellValue(biz);
-                            cell.setCellStyle(bizStyle(styles, biz));
+                            writeBizCategoryCell(cell, biz, styles);
                         } else {
                             cell.setCellValue(enriched.getOrDefault(key, ""));
                             cell.setCellStyle(styles.textCenter);
@@ -186,6 +193,11 @@ final class ModelProdSalesPersonalDateTemplateSupport {
                     }
                 }
                 paintDynPeriodBorders(sheet, styles, blockStart, blockEnd, cols, bizCol);
+            }
+
+            if (rowIdx <= ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW) {
+                throw new IllegalArgumentException(
+                        "项目信息无一与 PCS「项目号」匹配，未写入填报行。请核对项目号后重试。");
             }
 
             applyColumnWidths(sheet, cols, bizCol);
@@ -219,7 +231,7 @@ final class ModelProdSalesPersonalDateTemplateSupport {
 
     /**
      * 按与「生成产销数据模板」相同的样式写表头 + 数据行（月集成用）。
-     * 数据行按业务分类「销售预测」识别套起点，每套纵向合并主数据列。
+     * 数据行按业务分类「销售预测」识别套起点，每套纵向合并项目信息列（业务分类不合并）。
      */
     static byte[] buildStyledFromDataRows(java.time.YearMonth periodYm, List<String[]> dataRows)
             throws IOException {
@@ -249,7 +261,7 @@ final class ModelProdSalesPersonalDateTemplateSupport {
                     String biz0 = cellAt(first, bizCol);
                     int blockStart = rowIdx;
                     int take = 1;
-                    if (firstBiz.equals(biz0)) {
+                    if (ModelProdSalesConstants.isSalesForecastBizCategory(biz0)) {
                         take = Math.min(bizPerSet, dataRows.size() - i);
                         // 若后续不足一整套，仍尽量按连续行合并
                         for (int k = 1; k < take; k++) {
@@ -258,7 +270,7 @@ final class ModelProdSalesPersonalDateTemplateSupport {
                                 take = k;
                                 break;
                             }
-                            if (k > 0 && firstBiz.equals(cellAt(next, bizCol))) {
+                            if (k > 0 && ModelProdSalesConstants.isSalesForecastBizCategory(cellAt(next, bizCol))) {
                                 take = k;
                                 break;
                             }
@@ -297,10 +309,7 @@ final class ModelProdSalesPersonalDateTemplateSupport {
             Cell cell = row.createCell(c);
             String v = cellAt(vals, c);
             if (c == bizCol) {
-                if (!v.isEmpty()) {
-                    cell.setCellValue(v);
-                }
-                cell.setCellStyle(bizStyle(styles, v));
+                writeBizCategoryCell(cell, v, styles);
                 continue;
             }
             if (percentRow && c >= cols.fixedCount) {
@@ -590,7 +599,7 @@ final class ModelProdSalesPersonalDateTemplateSupport {
             monthCell.setCellStyle(periodHeader);
             groupRow.createCell(c).setCellStyle(styles.yearBand);
         }
-        // 第 9 行：同一年连续月份合并写年份
+        // 第 13 行：同一年连续月份合并写年份
         int mi = 0;
         while (mi < cols.monthOnly.size()) {
             int year = cols.monthOnly.get(mi).getYear();
@@ -954,17 +963,42 @@ final class ModelProdSalesPersonalDateTemplateSupport {
         return null;
     }
 
+    private static void writeBizCategoryCell(Cell cell, String biz, Styles styles) {
+        cell.setCellStyle(bizStyle(styles, biz));
+        if (biz == null || biz.isEmpty()) {
+            return;
+        }
+        if (ModelProdSalesConstants.BIZ_SALES_FORECAST_TEMPLATE.equals(biz)
+                || (ModelProdSalesConstants.isSalesForecastBizCategory(biz)
+                && biz.contains("需填写厂别"))) {
+            XSSFRichTextString rich = new XSSFRichTextString(biz);
+            Font black = styles.bizDefaultFont;
+            Font red = styles.bizHintRedFont;
+            int split = biz.indexOf('（');
+            if (split < 0) {
+                split = biz.indexOf('(');
+            }
+            if (split > 0 && black != null && red != null) {
+                rich.applyFont(0, split, black);
+                rich.applyFont(split, biz.length(), red);
+                cell.setCellValue(rich);
+                return;
+            }
+        }
+        cell.setCellValue(biz);
+    }
+
     private static CellStyle bizStyle(Styles styles, String biz) {
-        if ("销售预测".equals(biz) || "瓶颈物料".equals(biz)) {
+        if (ModelProdSalesConstants.isSalesForecastBizCategory(biz) || "瓶颈物料".equals(biz)) {
             return styles.bizGreen;
         }
-        if (biz.contains("周期")) {
-            return styles.bizBlueRed; // 同蓝底，红字
+        if (biz != null && biz.contains("周期")) {
+            return styles.bizBlueOrange; // 同蓝底，橙色字（图2）
         }
-        if (biz.contains("良率")) {
+        if (biz != null && biz.contains("良率")) {
             return styles.bizBlue;
         }
-        if (biz.contains("投产厂别")) {
+        if (biz != null && biz.contains("投产厂别")) {
             return styles.bizYellow;
         }
         return styles.center;
@@ -1143,10 +1177,16 @@ final class ModelProdSalesPersonalDateTemplateSupport {
         final CellStyle bizGreen;
         /** Optics/Module 良率：蓝底黑字 */
         final CellStyle bizBlue;
-        /** Optics/Module 周期：蓝底红字 */
+        /** Optics/Module 周期：蓝底橙色字（图2） */
+        final CellStyle bizBlueOrange;
+        /** @deprecated 兼容旧名，等同 {@link #bizBlueOrange} */
         final CellStyle bizBlueRed;
         /** 投产厂别（Optics/Module 共 8 行）：淡黄底黑字 */
         final CellStyle bizYellow;
+        /** 业务分类默认黑字（富文本前缀） */
+        final Font bizDefaultFont;
+        /** 「（需填写厂别）」红字 */
+        final Font bizHintRedFont;
         private final Workbook workbook;
         private final Font boldFont;
         private final Font smallFont;
@@ -1157,7 +1197,8 @@ final class ModelProdSalesPersonalDateTemplateSupport {
         private Styles(Workbook workbook, CellStyle header, CellStyle center, CellStyle textCenter,
                        CellStyle percentCenter,
                        CellStyle cycleCenter, CellStyle yearBand, CellStyle weekGroupLabel,
-                       CellStyle bizGreen, CellStyle bizBlue, CellStyle bizBlueRed, CellStyle bizYellow,
+                       CellStyle bizGreen, CellStyle bizBlue, CellStyle bizBlueOrange, CellStyle bizYellow,
+                       Font bizDefaultFont, Font bizHintRedFont,
                        Font boldFont, Font smallFont) {
             this.workbook = workbook;
             this.header = header;
@@ -1169,8 +1210,11 @@ final class ModelProdSalesPersonalDateTemplateSupport {
             this.weekGroupLabel = weekGroupLabel;
             this.bizGreen = bizGreen;
             this.bizBlue = bizBlue;
-            this.bizBlueRed = bizBlueRed;
+            this.bizBlueOrange = bizBlueOrange;
+            this.bizBlueRed = bizBlueOrange;
             this.bizYellow = bizYellow;
+            this.bizDefaultFont = bizDefaultFont;
+            this.bizHintRedFont = bizHintRedFont;
             this.boldFont = boldFont;
             this.smallFont = smallFont;
         }
@@ -1221,8 +1265,14 @@ final class ModelProdSalesPersonalDateTemplateSupport {
             Font bold = wb.createFont();
             bold.setBold(true);
 
-            Font red = wb.createFont();
-            red.setColor(IndexedColors.RED.getIndex());
+            Font hintRed = wb.createFont();
+            hintRed.setColor(IndexedColors.RED.getIndex());
+
+            Font bizDefault = wb.createFont();
+
+            // 图2：Optics/Module 周期字体色（Excel Accent2 橙 ≈ #ED7D31）
+            XSSFFont cycleOrange = (XSSFFont) wb.createFont();
+            cycleOrange.setColor(new XSSFColor(new byte[]{(byte) 0xED, (byte) 0x7D, (byte) 0x31}, null));
 
             Font small = wb.createFont();
             small.setFontHeightInPoints((short) 8);
@@ -1261,15 +1311,15 @@ final class ModelProdSalesPersonalDateTemplateSupport {
             bizGreen.setDataFormat(textFmt);
             CellStyle bizBlue = solidRgb(wb, (byte) 0xE3, (byte) 0xF2, (byte) 0xFD, null);
             bizBlue.setDataFormat(textFmt);
-            CellStyle bizBlueRed = solidRgb(wb, (byte) 0xE3, (byte) 0xF2, (byte) 0xFD, red);
-            bizBlueRed.setDataFormat(textFmt);
+            CellStyle bizBlueOrange = solidRgb(wb, (byte) 0xE3, (byte) 0xF2, (byte) 0xFD, cycleOrange);
+            bizBlueOrange.setDataFormat(textFmt);
             CellStyle bizYellow = solidRgb(wb, (byte) 0xFF, (byte) 0xF9, (byte) 0xE6, null);
             bizYellow.setDataFormat(textFmt);
-            // 周期动态列：同蓝底，黑字（业务分类格仍用红字）
+            // 周期动态列：同蓝底，黑字（业务分类格用橙色字）
             CellStyle cycleCenter = solidRgb(wb, (byte) 0xE3, (byte) 0xF2, (byte) 0xFD, null);
 
             return new Styles(wb, header, center, textCenter, percentCenter, cycleCenter, yearBand, weekGroupLabel,
-                    bizGreen, bizBlue, bizBlueRed, bizYellow, bold, small);
+                    bizGreen, bizBlue, bizBlueOrange, bizYellow, bizDefault, hintRed, bold, small);
         }
 
         private static CellStyle solidRgb(Workbook wb, byte r, byte g, byte b, Font font) {

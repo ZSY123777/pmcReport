@@ -140,6 +140,11 @@ export function getOutThFormOpLogs(id) {
   return poiRequest.get(`/out-th/forms/${id}/op-logs`)
 }
 
+/** 全局操作记录（添加/修改/删除等） */
+export function getOutThRecentOpLogs(params) {
+  return poiRequest.get('/out-th/op-logs', { params })
+}
+
 export function getOutThFormNoTrace(id) {
   return poiRequest.get(`/out-th/forms/${id}/form-no-trace`)
 }

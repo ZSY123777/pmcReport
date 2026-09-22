@@ -56,7 +56,8 @@ public class BottleneckMaterialItem {
         Member mem = new Member();
         int rowIdx = r - 1;
         mem.setPn(BottleneckExcelUtils.cellStringCol(ws, rowIdx, ctx.getBomColPn()));
-        mem.setProc(BottleneckExcelUtils.cellStringCol(ws, rowIdx, ctx.getBomColProc()));
+        mem.setProc(BottleneckExcelUtils.cellBomProc(
+                ws, rowIdx, ctx.getBomColProc(), ctx.getBomColParent()));
         mem.setQty(BottleneckExcelUtils.nzDbl(BottleneckExcelUtils.cellStringCol(ws, rowIdx, ctx.getBomColQty())));
         mem.setSupp(BottleneckExcelUtils.cellStringCol(ws, rowIdx, ctx.getBomColSupp()));
         mem.setDesc(BottleneckExcelUtils.cellStringCol(ws, rowIdx, ctx.getBomColDesc()));

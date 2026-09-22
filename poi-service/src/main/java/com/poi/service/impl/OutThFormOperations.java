@@ -18,6 +18,7 @@ import com.poi.mapper.OutThFormShareMapper;
 import com.poi.mapper.OutThFormStatusLogMapper;
 import com.poi.mapper.OutThFormTodoMapper;
 import com.poi.outth.OutThFormFields;
+import com.poi.outth.OutThOpChangeDiff;
 import com.poi.outth.OutThUnifiedFields;
 import com.poi.feishu.OutThFormChangeNotifyService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +37,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /** OutTH 单据头/明细领域操作 */
@@ -68,6 +71,11 @@ public class OutThFormOperations {
     private OutThFormChangeNotifyService outThFormChangeNotifyService;
     @Autowired
     private com.poi.mtrpart.MtrPartQueryService mtrPartQueryService;
+
+    private static final int OP_LOG_DETAIL_SOFT_MAX = 20000;
+    /** 支持 【料号 xxx · 第n行】字段：「旧」→「新」；也兼容旧格式无【】 */
+    private static final Pattern CHANGE_BIT_PATTERN =
+            Pattern.compile("(?:【([^】]*)】)?([^；【]+?)：「([^」]*)」→「([^」]*)」");
 
     public Map<String, Object> listForms(String startMonth, String endMonth, String scope, String username, Set<String> customsModels) {
         String[] normalized = normalizeRange(startMonth, endMonth);
@@ -191,8 +199,17 @@ public class OutThFormOperations {
             lineRows.add(row);
         }
         saveLines(form.getId(), lineRows, customsModels, true);
-        writeOpLog(form.getId(), form.getFormNo(), "create",
-                "从物料列表勾选创建，挂接 " + details.size() + " 行", actor);
+        List<String> modelBits = new ArrayList<>();
+        for (OutThDetail d : details) {
+            String model = s(d.getModel());
+            if (!model.isEmpty() && modelBits.size() < 12) modelBits.add(model);
+        }
+        String createDetail = "从物料列表勾选创建，挂接 " + details.size() + " 行";
+        if (!modelBits.isEmpty()) {
+            createDetail += "：" + String.join("、", modelBits);
+            if (details.size() > modelBits.size()) createDetail += " 等";
+        }
+        writeOpLog(form.getId(), form.getFormNo(), "create", createDetail, null, actor);
         Map<String, Object> createdForm = getForm(form.getId(), customsModels);
         // 推送图：表一物料明细（新增物料列）+ 表二表单信息（台账表单表头）
         notifyCreatedSafe(form.getFormNo(), form.getId(), details.size(), actor, lineRows, createdForm);
@@ -207,6 +224,13 @@ public class OutThFormOperations {
         if (form == null) return null;
         String keptCreatedBy = form.getCreatedBy();
         java.time.LocalDateTime keptCreatedAt = form.getCreatedAt();
+        Map<String, Object> headerBefore = headerSnapshot(form);
+        List<OutThFormLine> linesBefore = safeSelectLines(id);
+        Map<Long, Map<String, Object>> lineBeforeById = new LinkedHashMap<>();
+        for (OutThFormLine line : linesBefore) {
+            if (line == null || line.getId() == null) continue;
+            lineBeforeById.put(line.getId(), snapshotLineForDiff(form, line));
+        }
         OutThFormFields.applyHeader(form, payload);
         form.setArriveThailandDate(requireDateYmdOrEmpty(s(form.getArriveThailandDate()), "到泰国厂区日期"));
         String fb = s(fallbackMonth).isEmpty() ? s(form.getMonthKey()) : normalizeMonth(fallbackMonth);
@@ -218,7 +242,6 @@ public class OutThFormOperations {
             if (!"待办".equals(status)) {
                 throw new IllegalArgumentException("仅「待办」状态单据可增删明细行");
             }
-            List<OutThFormLine> linesBefore = safeSelectLines(id);
             upsertLines(id, lineRows, customsModels);
             reconcileLegacyDetailsAfterLineUpsert(id, form, linesBefore, lineRows, actor, customsModels);
         }
@@ -226,7 +249,66 @@ public class OutThFormOperations {
         preserveFormAuditFields(form, keptCreatedBy, keptCreatedAt);
         stampUpdateForm(form, actor);
         outThFormMapper.updateById(form);
-        writeOpLog(id, form.getFormNo(), "update", "保存单据", actor);
+
+        List<String> changeBits = new ArrayList<>();
+        List<Map<String, Object>> changeItems = new ArrayList<>();
+        Map<String, Object> headerAfter = headerSnapshot(form);
+        List<String> headerBits = OutThOpChangeDiff.diffHeader(headerBefore, headerAfter);
+        String headerScope = OutThOpChangeDiff.headerScope();
+        changeBits.addAll(OutThOpChangeDiff.prefixScope(headerScope, headerBits));
+        changeItems.addAll(OutThOpChangeDiff.withScope(
+                OutThOpChangeDiff.diffHeaderItems(headerBefore, headerAfter), headerScope, ""));
+        if (payload.containsKey("lines")) {
+            List<OutThFormLine> linesAfter = safeSelectLines(id);
+            Set<Long> afterIds = new LinkedHashSet<>();
+            for (OutThFormLine line : linesAfter) {
+                if (line == null || line.getId() == null) continue;
+                afterIds.add(line.getId());
+                Map<String, Object> afterSnap = snapshotLineForDiff(form, line);
+                Map<String, Object> beforeSnap = lineBeforeById.get(line.getId());
+                String model = s(line.getModel());
+                String scope = OutThOpChangeDiff.lineScope(model, line.getLineNo());
+                if (beforeSnap == null) {
+                    changeBits.add("【" + scope + "】新增明细：「（空）」→「"
+                            + (model.isEmpty() ? ("#" + line.getId()) : model) + "」");
+                    Map<String, Object> addItem = new LinkedHashMap<>();
+                    addItem.put("label", "新增明细");
+                    addItem.put("before", "");
+                    addItem.put("after", model.isEmpty() ? ("#" + line.getId()) : model);
+                    addItem.put("scope", scope);
+                    addItem.put("model", model);
+                    changeItems.add(addItem);
+                    continue;
+                }
+                List<String> lineBits = OutThOpChangeDiff.diffBusiness(beforeSnap, afterSnap);
+                if (!lineBits.isEmpty()) {
+                    changeBits.addAll(OutThOpChangeDiff.prefixScope(scope, lineBits));
+                    changeItems.addAll(OutThOpChangeDiff.withScope(
+                            OutThOpChangeDiff.diffBusinessItems(beforeSnap, afterSnap), scope, model));
+                }
+            }
+            for (Map.Entry<Long, Map<String, Object>> e : lineBeforeById.entrySet()) {
+                if (afterIds.contains(e.getKey())) continue;
+                String model = OutThUnifiedFields.s(e.getValue().get("model"));
+                Object lineNoRaw = e.getValue().get("lineNo");
+                Integer lineNo = null;
+                if (lineNoRaw instanceof Number) lineNo = ((Number) lineNoRaw).intValue();
+                String scope = OutThOpChangeDiff.lineScope(model, lineNo);
+                changeBits.add("【" + scope + "】删除明细：「"
+                        + (model.isEmpty() ? ("#" + e.getKey()) : model) + "」→「（空）」");
+                Map<String, Object> delItem = new LinkedHashMap<>();
+                delItem.put("label", "删除明细");
+                delItem.put("before", model.isEmpty() ? ("#" + e.getKey()) : model);
+                delItem.put("after", "");
+                delItem.put("scope", scope);
+                delItem.put("model", model);
+                changeItems.add(delItem);
+            }
+        }
+        String logDetail = changeBits.isEmpty()
+                ? "保存单据（无字段变化）"
+                : OutThOpChangeDiff.buildDetail("保存单据", changeBits);
+        writeOpLog(id, form.getFormNo(), "update", logDetail, changeItems, actor);
         return getForm(id, customsModels);
     }
 
@@ -254,6 +336,7 @@ public class OutThFormOperations {
             throw new IllegalArgumentException("单据下未找到关联物料 id=" + legacyDetailId);
         }
 
+        Map<String, Object> beforeSnap = snapshotLineForDiff(form, target);
         Map<String, Object> lineRow = row == null ? Map.of() : new LinkedHashMap<>(row);
         lineRow.put("legacyDetailId", legacyDetailId);
         OutThFormFields.applyLine(target, lineRow);
@@ -301,8 +384,17 @@ public class OutThFormOperations {
             outThFormMapper.updateById(form);
         }
 
-        writeOpLog(formId, form.getFormNo(), "update",
-                "编辑挂表物料：料号 " + s(target.getModel()), actor);
+        Map<String, Object> afterSnap = snapshotLineForDiff(form, target);
+        List<String> changeBits = OutThOpChangeDiff.diffBusiness(beforeSnap, afterSnap);
+        String model = s(target.getModel());
+        String scope = OutThOpChangeDiff.lineScope(model, target.getLineNo());
+        List<Map<String, Object>> changeItems = OutThOpChangeDiff.withScope(
+                OutThOpChangeDiff.diffBusinessItems(beforeSnap, afterSnap), scope, model);
+        String summary = "编辑挂表物料：" + scope;
+        String logDetail = changeBits.isEmpty()
+                ? summary + "（无字段变化）"
+                : OutThOpChangeDiff.buildDetail(summary, OutThOpChangeDiff.prefixScope(scope, changeBits));
+        writeOpLog(formId, form.getFormNo(), "update", logDetail, changeItems, actor);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", legacyDetailId);
@@ -345,8 +437,11 @@ public class OutThFormOperations {
             throw new IllegalArgumentException("删除物料失败 id=" + legacyDetailId);
         }
         renumberLines(form.getId());
-        writeOpLog(form.getId(), s(form.getFormNo()), "update",
-                "删除挂表物料：料号 " + s(targetLine.getModel()), actor);
+        String model = s(targetLine.getModel());
+        writeOpLog(form.getId(), s(form.getFormNo()), "delete",
+                "删除挂表物料：料号 " + (model.isEmpty() ? ("#" + legacyDetailId) : model)
+                        + "（物料id=" + legacyDetailId + "）",
+                null, actor);
         return true;
     }
 
@@ -365,16 +460,19 @@ public class OutThFormOperations {
         }
         List<OutThFormLine> lines = safeSelectLines(id);
         List<Long> legacyIds = new ArrayList<>();
+        List<String> modelBits = new ArrayList<>();
         for (OutThFormLine line : lines) {
             Long legacyId = line == null ? null : line.getLegacyDetailId();
             if (legacyId != null && legacyId > 0) legacyIds.add(legacyId);
+            String model = line == null ? "" : s(line.getModel());
+            if (!model.isEmpty() && modelBits.size() < 12) modelBits.add(model);
         }
         int touched = legacyIds.size();
         String formNo = s(form.getFormNo());
         outThFormLineMapper.deleteByFormId(id);
         outThFormTodoMapper.deleteByFormId(id);
         try { outThFormStatusLogMapper.deleteByFormId(id); } catch (Exception ignore) { /* 表未就绪 */ }
-        try { outThFormOpLogMapper.deleteByFormId(id); } catch (Exception ignore) { /* 表未就绪 */ }
+        // 保留操作日志：删除后仍可按单号追溯新增/修改/删除记录
         try { outThFormShareMapper.deleteByFormId(id); } catch (Exception ignore) { /* 表未就绪 */ }
         boolean ok = outThFormMapper.deleteById(id) > 0;
         if (ok && !legacyIds.isEmpty()) {
@@ -387,7 +485,12 @@ public class OutThFormOperations {
             }
         }
         if (ok) {
-            writeOpLog(id, formNo, "delete", "删除单据，并删除关联物料 " + touched + " 行", actor);
+            String delDetail = "删除单据，并删除关联物料 " + touched + " 行";
+            if (!modelBits.isEmpty()) {
+                delDetail += "：" + String.join("、", modelBits);
+                if (touched > modelBits.size()) delDetail += " 等";
+            }
+            writeOpLog(id, formNo, "delete", delDetail, null, actor);
             notifyDeletedSafe(List.of(formNo), actor, s(form.getCreatedBy()));
         }
         return ok;
@@ -945,6 +1048,7 @@ public class OutThFormOperations {
                     + "（同料号多行时请从「选择单号」重新载入后再保存）");
         }
         if (target.getId() != null) usedLineIds.add(target.getId());
+        Map<String, Object> beforeSnap = snapshotLineForDiff(form, target);
         String suzhou = requireDateYmdOrEmpty(s(row.get("actualSuzhouDate")), "实际出苏州日期");
         String arrive = requireDateYmdOrEmpty(s(row.get("arriveThailandDate")), "到泰国厂区日期");
         boolean formChanged = false;
@@ -959,49 +1063,40 @@ public class OutThFormOperations {
             outThFormMapper.updateById(form);
         }
 
-        List<String> changedBits = new ArrayList<>();
         String poSample = meaningful(s(row.get("poSample")));
         if (poSample.isEmpty()) {
             throw new IllegalArgumentException("请填写必填项：「PO&样品」");
         }
         OutThUnifiedFields.validatePoSample(poSample);
         target.setPoSample(poSample);
-        changedBits.add("PO样=" + poSample);
         String version = meaningful(s(row.get("version")));
         if (version.isEmpty()) {
             throw new IllegalArgumentException("请填写必填项：「版本」");
         }
         target.setVersion(version);
-        changedBits.add("版本=" + version);
         String waybillNo = meaningful(s(row.get("waybillNo")));
-        if (!waybillNo.isEmpty()) { target.setWaybillNo(waybillNo); changedBits.add("运单号=" + waybillNo); }
+        if (!waybillNo.isEmpty()) { target.setWaybillNo(waybillNo); }
         String qty = meaningful(OutThUnifiedFields.firstNonEmpty(s(row.get("quantityPc")), s(row.get("quantity"))));
-        if (!qty.isEmpty()) { target.setQuantityPc(qty); changedBits.add("数量=" + qty); }
+        if (!qty.isEmpty()) { target.setQuantityPc(qty); }
         String boxCount = meaningful(s(row.get("boxCount")));
-        if (!boxCount.isEmpty()) { target.setBoxCount(boxCount); changedBits.add("箱数=" + boxCount); }
+        if (!boxCount.isEmpty()) { target.setBoxCount(boxCount); }
         String receiver = meaningful(s(row.get("receiver")));
-        if (!receiver.isEmpty()) { target.setReceiver(receiver); changedBits.add("接收人=" + receiver); }
+        if (!receiver.isEmpty()) { target.setReceiver(receiver); }
         String outsourceStaff = meaningful(s(row.get("outsourceStaff")));
-        if (!outsourceStaff.isEmpty()) { target.setOutsourceStaff(outsourceStaff); changedBits.add("外发人员=" + outsourceStaff); }
+        if (!outsourceStaff.isEmpty()) { target.setOutsourceStaff(outsourceStaff); }
         String productGroup = meaningful(s(row.get("productGroup")));
-        if (!productGroup.isEmpty()) { target.setProductGroup(productGroup); changedBits.add("产品组=" + productGroup); }
+        if (!productGroup.isEmpty()) { target.setProductGroup(productGroup); }
         String typeName = meaningful(s(row.get("typeName")));
-        if (!typeName.isEmpty()) { target.setTypeName(typeName); changedBits.add("类型=" + typeName); }
+        if (!typeName.isEmpty()) { target.setTypeName(typeName); }
         String quarter = meaningful(s(row.get("quarter")));
-        if (!quarter.isEmpty()) { target.setQuarter(quarter); changedBits.add("季度=" + quarter); }
+        if (!quarter.isEmpty()) { target.setQuarter(quarter); }
         String oaNo = meaningful(s(row.get("oaNo")));
-        if (!oaNo.isEmpty()) { target.setOaNo(oaNo); changedBits.add("OA号=" + oaNo); }
+        if (!oaNo.isEmpty()) { target.setOaNo(oaNo); }
         String mcSync = meaningful(s(row.get("mcSyncNotice")));
-        if (!mcSync.isEmpty()) { target.setMcSyncNotice(mcSync); changedBits.add("结案同步MC=" + mcSync); }
+        if (!mcSync.isEmpty()) { target.setMcSyncNotice(mcSync); }
         String warehouseSap = meaningful(OutThUnifiedFields.firstNonEmpty(
                 s(row.get("warehouseLocation")), s(row.get("sapLocation"))));
         String factoryCode = OutThUnifiedFields.firstNonEmpty(s(row.get("factoryCode")), "1000");
-        if (!warehouseSap.isEmpty()) {
-            changedBits.add("仓位=" + warehouseSap);
-        }
-        if (!suzhou.isEmpty()) changedBits.add("出苏州=" + suzhou);
-        if (!arrive.isEmpty()) changedBits.add("到厂=" + arrive);
-        if (!remark.isEmpty()) changedBits.add("备注=" + remark);
         OutThFormFields.applyCustomsFromRegistry(target, customsModels);
         target.setUpdatedAt(LocalDateTime.now());
         int updatedRows = outThFormLineMapper.updateById(target);
@@ -1012,15 +1107,6 @@ public class OutThFormOperations {
         if (verify != null && !waybillNo.isEmpty() && s(verify.getWaybillNo()).isEmpty()) {
             throw new IllegalArgumentException("运单号未能写入明细行 id=" + target.getId() + "，请检查库表列 waybill_no");
         }
-        String logDetail;
-        if (changedBits.isEmpty()) {
-            logDetail = "扩展录入：料号 " + model + "（仅刷新报关）";
-        } else {
-            logDetail = "扩展录入：料号 " + model + "；" + String.join("；", changedBits);
-        }
-        // 单据级操作记录（录入历史弹窗只记批次 extended_batch，不在此重复刷屏）
-        writeOpLog(form.getId(), form.getFormNo(), "update", logDetail, actor);
-
         if (target.getLegacyDetailId() != null && target.getLegacyDetailId() > 0) {
             try {
                 OutThDetail detail = outThDetailMapper.selectById(target.getLegacyDetailId());
@@ -1068,6 +1154,23 @@ public class OutThFormOperations {
         } else if (!warehouseSap.isEmpty()) {
             throw new IllegalArgumentException("料号 " + model + " 无关联物料行，无法保存仓位");
         }
+
+        Map<String, Object> afterSnap = snapshotLineForDiff(form, target);
+        // 扩展录入可能只改 detail 上的仓位/日期/备注，再叠一次
+        if (!warehouseSap.isEmpty()) afterSnap.put("warehouseLocation", warehouseSap);
+        if (!factoryCode.isEmpty() && !warehouseSap.isEmpty()) afterSnap.put("factoryCode", factoryCode);
+        if (!suzhou.isEmpty()) afterSnap.put("actualSuzhouDate", suzhou);
+        if (!arrive.isEmpty()) afterSnap.put("arriveThailandDate", arrive);
+        if (row.containsKey("remark")) afterSnap.put("remark", remark);
+        List<String> changeBits = OutThOpChangeDiff.diffBusiness(beforeSnap, afterSnap);
+        String scope = OutThOpChangeDiff.lineScope(model, target.getLineNo());
+        List<Map<String, Object>> changeItems = OutThOpChangeDiff.withScope(
+                OutThOpChangeDiff.diffBusinessItems(beforeSnap, afterSnap), scope, model);
+        String summary = "扩展录入：" + scope;
+        String logDetail = changeBits.isEmpty()
+                ? summary + "（仅刷新报关或无字段变化）"
+                : OutThOpChangeDiff.buildDetail(summary, OutThOpChangeDiff.prefixScope(scope, changeBits));
+        writeOpLog(form.getId(), form.getFormNo(), "update", logDetail, changeItems, actor);
         return s(form.getFormNo());
     }
 
@@ -1123,19 +1226,24 @@ public class OutThFormOperations {
         if (formId == null || formId <= 0) return List.of();
         try {
             List<OutThFormOpLog> rows = outThFormOpLogMapper.selectByFormId(formId);
-            List<Map<String, Object>> out = new ArrayList<>();
-            for (OutThFormOpLog row : rows) {
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("id", row.getId());
-                m.put("formId", row.getFormId());
-                m.put("formNo", s(row.getFormNo()));
-                m.put("opType", s(row.getOpType()));
-                m.put("detail", s(row.getDetail()));
-                m.put("username", s(row.getUsername()));
-                m.put("createdAt", OutThUnifiedFields.formatDateTime(row.getCreatedAt()));
-                out.add(m);
+            return toOpLogMaps(rows);
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    /** 全局操作记录：新增/修改/删除等（含已删单据、无单号物料） */
+    public List<Map<String, Object>> listRecentOpLogs(String keyword, Integer limit) {
+        int lim = limit == null ? 200 : Math.min(Math.max(limit, 1), 500);
+        try {
+            QueryWrapper<OutThFormOpLog> qw = new QueryWrapper<>();
+            String kw = s(keyword);
+            if (!kw.isEmpty()) {
+                qw.and(w -> w.like("form_no", kw).or().like("username", kw).or().like("detail", kw)
+                        .or().like("op_type", kw));
             }
-            return out;
+            qw.orderByDesc("id").last("OFFSET 0 ROWS FETCH NEXT " + lim + " ROWS ONLY");
+            return toOpLogMaps(outThFormOpLogMapper.selectList(qw));
         } catch (Exception e) {
             return List.of();
         }
@@ -1152,23 +1260,198 @@ public class OutThFormOperations {
                 qw.and(w -> w.like("form_no", kw).or().like("username", kw).or().like("detail", kw));
             }
             qw.orderByDesc("id").last("OFFSET 0 ROWS FETCH NEXT " + lim + " ROWS ONLY");
-            List<OutThFormOpLog> rows = outThFormOpLogMapper.selectList(qw);
-            List<Map<String, Object>> out = new ArrayList<>();
-            for (OutThFormOpLog row : rows) {
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("id", row.getId());
-                m.put("formId", row.getFormId());
-                m.put("formNo", s(row.getFormNo()));
-                m.put("opType", s(row.getOpType()));
-                m.put("detail", s(row.getDetail()));
-                m.put("username", s(row.getUsername()));
-                m.put("createdAt", OutThUnifiedFields.formatDateTime(row.getCreatedAt()));
-                out.add(m);
-            }
-            return out;
+            return toOpLogMaps(outThFormOpLogMapper.selectList(qw));
         } catch (Exception e) {
             return List.of();
         }
+    }
+
+    private List<Map<String, Object>> toOpLogMaps(List<OutThFormOpLog> rows) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (rows == null) return out;
+        for (OutThFormOpLog row : rows) {
+            if (row == null) continue;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", row.getId());
+            m.put("formId", row.getFormId());
+            m.put("formNo", s(row.getFormNo()));
+            String opType = s(row.getOpType());
+            m.put("opType", opType);
+            m.put("opTypeLabel", opTypeLabel(opType));
+            m.put("detail", s(row.getDetail()));
+            m.put("changes", parseChangesFromDetail(row.getDetail()));
+            m.put("username", s(row.getUsername()));
+            m.put("createdAt", OutThUnifiedFields.formatDateTime(row.getCreatedAt()));
+            out.add(m);
+        }
+        return out;
+    }
+
+    private static String opTypeLabel(String opType) {
+        String t = s(opType);
+        if ("create".equals(t)) return "新增";
+        if ("update".equals(t)) return "修改";
+        if ("delete".equals(t)) return "删除";
+        if ("status".equals(t)) return "状态";
+        if ("split".equals(t)) return "拆单";
+        if ("merge".equals(t)) return "合单";
+        if ("todo_add".equals(t)) return "加待办";
+        if ("todo_remove".equals(t)) return "取消待办";
+        if ("extended_batch".equals(t)) return "扩展录入";
+        return t.isEmpty() ? "操作" : t;
+    }
+
+    /** 从摘要文本解析字段变更；同料号多行拆成多组，绝不按料号合并 */
+    private static List<Map<String, Object>> parseChangesFromDetail(String detail) {
+        String text = s(detail);
+        if (text.isEmpty()) return List.of();
+        List<Map<String, Object>> out = new ArrayList<>();
+        String lastScope = "";
+        Map<String, Integer> modelOccur = new LinkedHashMap<>();
+        Matcher matcher = CHANGE_BIT_PATTERN.matcher(text);
+        while (matcher.find()) {
+            String bracketScope = s(matcher.group(1));
+            String rawLabel = s(matcher.group(2));
+            String before = s(matcher.group(3));
+            String after = s(matcher.group(4));
+            if ("（空）".equals(before)) before = "";
+            if ("（空）".equals(after)) after = "";
+
+            String scope = "";
+            String label = rawLabel;
+
+            if (!bracketScope.isEmpty()) {
+                // 新格式：【料号 xxx · 第n行】字段
+                scope = resolveBracketScope(bracketScope, modelOccur, lastScope);
+                int colon = rawLabel.lastIndexOf('：');
+                if (colon >= 0) {
+                    String tail = rawLabel.substring(colon + 1).trim();
+                    if (!tail.isEmpty()) label = tail;
+                }
+            } else {
+                Matcher legacy = Pattern.compile("^改明细「([^」]*)」(?:：)?(.*)$").matcher(rawLabel);
+                if (legacy.matches()) {
+                    // 旧格式：每个「改明细」开启一组（同料号也拆开）
+                    String model = s(legacy.group(1));
+                    String mk = model.isEmpty() ? "_" : model;
+                    int n = modelOccur.merge(mk, 1, Integer::sum);
+                    scope = (model.isEmpty() ? "未知料号" : ("料号 " + model)) + " · 第" + n + "处";
+                    label = s(legacy.group(2));
+                    if (label.isEmpty()) label = "字段";
+                } else {
+                    int colon = rawLabel.lastIndexOf('：');
+                    if (colon >= 0) {
+                        String tail = rawLabel.substring(colon + 1).trim();
+                        if (!tail.isEmpty()) label = tail;
+                    }
+                    scope = lastScope;
+                }
+            }
+
+            if (scope.isEmpty() && (label.contains("到泰国") || "备注".equals(label) || "月份".equals(label))) {
+                scope = OutThOpChangeDiff.headerScope();
+            }
+            if (scope.isEmpty()) scope = lastScope;
+            if (!scope.isEmpty()) lastScope = scope;
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("label", label.isEmpty() ? "字段" : label);
+            item.put("before", before);
+            item.put("after", after);
+            item.put("scope", scope);
+            item.put("groupKey", scope);
+            String model = modelKeyFromScope(scope);
+            if (!model.isEmpty()) item.put("model", model);
+            out.add(item);
+        }
+        return out;
+    }
+
+    /**
+     * 【归属】解析：已带「第n行/处」则原样使用；纯「料号 X」则与上一条同料号同组，
+     * 若与上一条不同组则新开「第n处」。
+     */
+    private static String resolveBracketScope(String bracketScope, Map<String, Integer> modelOccur, String lastScope) {
+        String scope = s(bracketScope);
+        if (scope.isEmpty()) return "";
+        if ("单头".equals(scope)) return scope;
+        if (scope.contains("第") && (scope.contains("行") || scope.contains("处"))) {
+            String mk = modelKeyFromScope(scope);
+            if (!mk.isEmpty()) {
+                int shown = parseOccurNumber(scope);
+                if (shown > 0) {
+                    Integer cur = modelOccur.get(mk);
+                    if (cur == null || shown > cur) modelOccur.put(mk, shown);
+                }
+            }
+            return scope;
+        }
+        String mk = modelKeyFromScope(scope);
+        if (mk.isEmpty() && scope.startsWith("料号")) {
+            mk = scope.substring(2).trim();
+        }
+        if (mk.isEmpty()) return scope;
+        if (!lastScope.isEmpty() && mk.equals(modelKeyFromScope(lastScope))) {
+            return lastScope;
+        }
+        int n = modelOccur.merge(mk, 1, Integer::sum);
+        return "料号 " + mk + " · 第" + n + "处";
+    }
+
+    private static int parseOccurNumber(String scope) {
+        Matcher m = Pattern.compile("第(\\d+)[行处]").matcher(s(scope));
+        if (m.find()) {
+            try {
+                return Integer.parseInt(m.group(1));
+            } catch (Exception ignore) {
+                return 0;
+            }
+        }
+        return 0;
+    }
+
+    private static String modelKeyFromScope(String scope) {
+        String sc = s(scope);
+        if (!sc.startsWith("料号 ")) return "";
+        String rest = sc.substring("料号 ".length()).trim();
+        int dot = rest.indexOf('·');
+        return (dot >= 0 ? rest.substring(0, dot) : rest).trim();
+    }
+
+    private Map<String, Object> headerSnapshot(OutThForm form) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        if (form == null) return m;
+        m.put("arriveThailandDate", s(form.getArriveThailandDate()));
+        m.put("remark", s(form.getRemark()));
+        m.put("monthKey", s(form.getMonthKey()));
+        return m;
+    }
+
+    private Map<String, Object> snapshotLineForDiff(OutThForm form, OutThFormLine line) {
+        Map<String, Object> m = OutThFormFields.toLineMap(line, form);
+        if (line == null) return m;
+        Long legacyId = line.getLegacyDetailId();
+        if (legacyId == null || legacyId <= 0) return m;
+        try {
+            OutThDetail detail = outThDetailMapper.selectById(legacyId);
+            if (detail == null) return m;
+            Map<String, Object> d = OutThUnifiedFields.toRowMap(detail,
+                    OutThFormFields.normalizeFormStatus(form == null ? null : form.getStatus()));
+            m.put("actualSuzhouDate", d.get("actualSuzhouDate"));
+            m.put("arriveThailandDate", d.get("arriveThailandDate"));
+            m.put("remark", d.get("remark"));
+            m.put("warehouseLocation", d.get("warehouseLocation"));
+            m.put("factoryCode", d.get("factoryCode"));
+            for (String key : List.of("waybillNo", "oaNo", "mcSyncNotice", "productGroup", "boxCount",
+                    "receiver", "outsourceStaff", "typeName", "quarter", "quantityPc", "version", "poSample")) {
+                if (s(m.get(key)).isEmpty() && !s(d.get(key)).isEmpty()) {
+                    m.put(key, d.get(key));
+                }
+            }
+        } catch (Exception ignore) {
+            /* 缺列时用行快照即可 */
+        }
+        return m;
     }
 
     /**
@@ -1519,14 +1802,45 @@ public class OutThFormOperations {
     }
 
     private void writeOpLog(Long formId, String formNo, String opType, String detail, String username) {
+        writeOpLog(formId, formNo, opType, detail, null, username);
+    }
+
+    /** 对外：物料无单号时的增删改也可落操作日志 */
+    public void writeMaterialOpLog(Long formId, String formNo, String opType, String detail,
+                                   List<Map<String, Object>> changes, String username) {
+        writeOpLog(formId, formNo, opType, detail, changes, username);
+    }
+
+    private void writeOpLog(Long formId, String formNo, String opType, String detail,
+                            List<Map<String, Object>> changes, String username) {
         try {
             OutThFormOpLog log = new OutThFormOpLog();
             log.setFormId(formId);
             log.setFormNo(s(formNo));
             log.setOpType(s(opType));
             String d = s(detail);
-            // detail 列基线 NVARCHAR(1000)；过长截断，避免插入失败
-            if (d.length() > 1000) d = d.substring(0, 997) + "…";
+            // 若摘要未含字段级片段，但传入了 changes，则拼进 detail 便于解析展示
+            if ((changes != null && !changes.isEmpty()) && !CHANGE_BIT_PATTERN.matcher(d).find()) {
+                List<String> bits = new ArrayList<>();
+                for (Map<String, Object> c : changes) {
+                    if (c == null) continue;
+                    String label = OutThUnifiedFields.s(c.get("label"));
+                    if (label.isEmpty()) continue;
+                    String bv = OutThUnifiedFields.s(c.get("before"));
+                    String av = OutThUnifiedFields.s(c.get("after"));
+                    String scope = OutThUnifiedFields.s(c.get("scope"));
+                    String bit = label + "：「" + (bv.isEmpty() ? "（空）" : bv) + "」→「"
+                            + (av.isEmpty() ? "（空）" : av) + "」";
+                    if (!scope.isEmpty()) bit = "【" + scope + "】" + bit;
+                    bits.add(bit);
+                }
+                if (!bits.isEmpty()) {
+                    d = OutThOpChangeDiff.buildDetail(d, bits);
+                }
+            }
+            if (d.length() > OP_LOG_DETAIL_SOFT_MAX) {
+                d = d.substring(0, OP_LOG_DETAIL_SOFT_MAX - 1) + "…";
+            }
             log.setDetail(d);
             log.setUsername(s(username));
             log.setCreatedAt(LocalDateTime.now());

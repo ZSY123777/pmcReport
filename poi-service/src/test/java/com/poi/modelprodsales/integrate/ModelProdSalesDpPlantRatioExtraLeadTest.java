@@ -105,7 +105,7 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
             // 产销汇总：任一厂应加周 → 与 1000 同周
             Integer suiteStartRow0 = Integer.valueOf(ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW);
             ModelProdSalesRecord project = new ModelProdSalesRecord(
-                    "大机种A", "机种A", "客户A", "配置A",
+                    "机种A", "机种A", "客户A", "配置A",
                     null, suiteStartRow0, null, -4, true, plants.get(0).getFixedFields());
             assertEquals(1, idx.dpPlanAnyPlantExtraLeadWeeks(sheet, project, WEEK0));
             assertEquals(salesIdx, idx.resolveDpPlanSourceWeekIdx(
@@ -233,17 +233,17 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
             Sheet sheet = wb.getSheetAt(0);
             ModelProdSalesBundleSheetIndex idx = ModelProdSalesBundleSheetIndex.build(sheet, YEARS);
             Map<String, String> fixed = new HashMap<String, String>();
-            fixed.put("厂区-DP", "5000-TL");
+            fixed.put("量产PC", "5000-TL");
             fixed.put("客户", "客户A");
-            fixed.put("国别", "CN");
-            fixed.put("系列", "系列A");
-            fixed.put("机种", "机种A");
-            fixed.put("版本", "V1");
-            fixed.put("项目代码", "P001");
+            fixed.put("机种-DP/MRP", "机种A");
+            fixed.put("大机种", "机种A");
+            fixed.put("项目号", "P001");
+            fixed.put("配置", "配置A");
+            fixed.put("PIC版本", "PIC");
             Integer suiteStart = Integer.valueOf(ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW);
             ModelProdSalesRecord plant1000 = new ModelProdSalesRecord(
-                    "大机种A", "机种A", "客户A", "配置A",
-                    "1000", suiteStart, null, -4, false, fixed);
+                    "机种A", "机种A", "客户A", "配置A",
+                    "1000", suiteStart, null, -4, false, fixed, "1000");
             List<ModelProdSalesRecord> plants = new ArrayList<ModelProdSalesRecord>();
             plants.add(plant1000);
             ModelProdSalesBundleSheetIndex.installDpMultiPlantProducts(plants);
@@ -332,20 +332,20 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
             Sheet sheet = wb.getSheetAt(0);
             ModelProdSalesBundleSheetIndex idx = ModelProdSalesBundleSheetIndex.build(sheet, YEARS);
             Map<String, String> fixed = new HashMap<String, String>();
-            fixed.put("厂区-DP", "5000-TL");
+            fixed.put("量产PC", "5000-TL");
             fixed.put("客户", "客户A");
-            fixed.put("国别", "CN");
-            fixed.put("系列", "系列A");
-            fixed.put("机种", "机种A");
-            fixed.put("版本", "V1");
-            fixed.put("项目代码", "P001");
+            fixed.put("机种-DP/MRP", "机种A");
+            fixed.put("大机种", "机种A");
+            fixed.put("项目号", "P001");
+            fixed.put("配置", "配置A");
+            fixed.put("PIC版本", "PIC");
             Integer suiteStart = Integer.valueOf(ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW);
             List<ModelProdSalesRecord> plants = new ArrayList<ModelProdSalesRecord>();
             plants.add(new ModelProdSalesRecord(
-                    "大机种A", "机种A", "客户A", "配置A",
+                    "机种A", "机种A", "客户A", "配置A",
                     "1000", suiteStart, null, -4, true, fixed));
             plants.add(new ModelProdSalesRecord(
-                    "大机种A", "机种A", "客户A", "配置A",
+                    "机种A", "机种A", "客户A", "配置A",
                     "5000", suiteStart, null, -4, true, fixed));
             ModelProdSalesBundleSheetIndex.installDpMultiPlantProducts(plants);
             ModelProdSalesRecord plant1000 = plants.get(0);
@@ -485,20 +485,20 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
             Sheet sheet = wb.getSheetAt(0);
             ModelProdSalesBundleSheetIndex idx = ModelProdSalesBundleSheetIndex.build(sheet, YEARS);
             Map<String, String> fixed = new HashMap<String, String>();
-            fixed.put("厂区-DP", "5000-TL");
+            fixed.put("量产PC", "5000-TL");
             fixed.put("客户", "客户A");
-            fixed.put("国别", "CN");
-            fixed.put("系列", "系列A");
-            fixed.put("机种", "机种A");
-            fixed.put("版本", "V1");
-            fixed.put("项目代码", "P001");
+            fixed.put("机种-DP/MRP", "机种A");
+            fixed.put("大机种", "机种A");
+            fixed.put("项目号", "P001");
+            fixed.put("配置", "配置A");
+            fixed.put("PIC版本", "PIC");
             Integer suiteStart = Integer.valueOf(ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW);
             List<ModelProdSalesRecord> plants = new ArrayList<ModelProdSalesRecord>();
             plants.add(new ModelProdSalesRecord(
-                    "大机种A", "机种A", "客户A", "配置A",
+                    "机种A", "机种A", "客户A", "配置A",
                     "1000", suiteStart, null, -4, true, fixed));
             plants.add(new ModelProdSalesRecord(
-                    "大机种A", "机种A", "客户A", "配置A",
+                    "机种A", "机种A", "客户A", "配置A",
                     "5000", suiteStart, null, -4, true, fixed));
             ModelProdSalesBundleSheetIndex.installDpMultiPlantProducts(plants);
 
@@ -677,20 +677,19 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
 
     private static List<ModelProdSalesRecord> plantRecords(boolean cross, String... plantIds) {
         Map<String, String> fixed = new HashMap<String, String>();
-        fixed.put("厂区-DP", "1000-SZ");
+        fixed.put("量产PC", "1000-SZ");
         fixed.put("客户", "客户A");
-        fixed.put("国别", "CN");
-        fixed.put("系列", "系列A");
-        fixed.put("机种", "机种A");
-        fixed.put("版本", "V1");
-        fixed.put("项目代码", "P001");
-        // 与 BundleSheetIndex 套起点一致：表头下一行（销售预测）= DATE_TEMPLATE_HEADER_ROW（0-based）
+        fixed.put("机种-DP/MRP", "机种A");
+        fixed.put("大机种", "机种A");
+        fixed.put("项目号", "P001");
+        fixed.put("配置", "配置A");
+        fixed.put("PIC版本", "PIC");
         Integer suiteStartRow0 = Integer.valueOf(ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW);
         List<ModelProdSalesRecord> out = new ArrayList<ModelProdSalesRecord>();
         for (String p : plantIds) {
             out.add(new ModelProdSalesRecord(
-                    "大机种A", "机种A", "客户A", "配置A",
-                    p, suiteStartRow0, null, -4, cross, fixed));
+                    "机种A", "机种A", "客户A", "配置A",
+                    p, suiteStartRow0, null, -4, cross, fixed, p));
         }
         return out;
     }
@@ -773,9 +772,11 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
             row.createCell(3).setCellValue("P001");
             row.createCell(10).setCellValue("配置A");
             row.createCell(17).setCellValue("PIC");
-            row.createCell(bizCol).setCellValue(cats[i]);
-            // 兼容旧测试直接改第 0 列厂区文本
-            row.createCell(0).setCellValue("1000-SZ");
+            if (i == 0) {
+                row.createCell(bizCol).setCellValue("销售预测（1000）");
+            } else {
+                row.createCell(bizCol).setCellValue(cats[i]);
+            }
         }
     }
 }

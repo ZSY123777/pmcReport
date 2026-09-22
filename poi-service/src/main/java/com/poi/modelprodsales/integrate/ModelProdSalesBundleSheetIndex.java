@@ -31,11 +31,12 @@ public final class ModelProdSalesBundleSheetIndex {
 
     private final String sheetName;
     private final Map<String, Integer> colByLabel;
-    private final Map<String, Map<String, Integer>> rowByUnionBiz;
+    /** suiteInstanceId → 同 A–R 合并后的多源套业务行（公式 SUM） */
+    private final Map<String, List<Map<String, Integer>>> rowByUnionBiz;
     private final int fixedColCount;
 
     private ModelProdSalesBundleSheetIndex(String sheetName, Map<String, Integer> colByLabel,
-                                           Map<String, Map<String, Integer>> rowByUnionBiz,
+                                           Map<String, List<Map<String, Integer>>> rowByUnionBiz,
                                            int fixedColCount) {
         this.sheetName = sheetName;
         this.colByLabel = colByLabel;
@@ -45,7 +46,7 @@ public final class ModelProdSalesBundleSheetIndex {
 
     public static ModelProdSalesBundleSheetIndex empty() {
         return new ModelProdSalesBundleSheetIndex("", Collections.<String, Integer>emptyMap(),
-                Collections.<String, Map<String, Integer>>emptyMap(), 0);
+                Collections.<String, List<Map<String, Integer>>>emptyMap(), 0);
     }
 
     public static ModelProdSalesBundleSheetIndex build(Sheet sheet, List<Integer> years) {
@@ -98,14 +99,18 @@ public final class ModelProdSalesBundleSheetIndex {
         if (modelCol == null || customerCol == null || configCol == null || bizCol == null) {
             return empty();
         }
-        Integer majorCol = modelCol;
+        Integer majorCol = ModelProdSalesConstants.resolveMajorModelCol(colByHeader, modelCol);
+        if (majorCol == null) {
+            return empty();
+        }
         int setSize = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
-        Map<String, Map<String, Integer>> rowByUnionBiz = new LinkedHashMap<String, Map<String, Integer>>();
+        Map<String, List<Map<String, Integer>>> rowByUnionBiz =
+                new LinkedHashMap<String, List<Map<String, Integer>>>();
         int lastRow = sheet.getLastRowNum();
-        // 与产销汇总解析一致：以「销售预测」行为套起点，避免错位导致索引为空
+        // 以「销售预测…」行为套起点；同 A–R 多套追加到同一键，公式侧 SUM
         for (int r = headerRow0 + 1; r <= lastRow; ) {
             String firstBiz = ModelProdSalesCellReader.read(sheet, r, bizCol);
-            if (!BIZ_SALES.equals(firstBiz == null ? null : firstBiz.trim())) {
+            if (!ModelProdSalesConstants.isSalesForecastBizCategory(firstBiz)) {
                 r++;
                 continue;
             }
@@ -128,10 +133,15 @@ public final class ModelProdSalesBundleSheetIndex {
                 }
             }
             if (!bizRows.isEmpty()) {
-                // 套实例键：同源行，同唯一键多套并存、互不覆盖（禁止再按 productUniqueKey 旁路）
                 ModelProdSalesRecord keyed = new ModelProdSalesRecord(
                         major, model, customer, config, null, Integer.valueOf(r), null, null, false, fixedFields);
-                rowByUnionBiz.put(keyed.suiteInstanceId(), bizRows);
+                String sid = keyed.suiteInstanceId();
+                List<Map<String, Integer>> list = rowByUnionBiz.get(sid);
+                if (list == null) {
+                    list = new ArrayList<Map<String, Integer>>();
+                    rowByUnionBiz.put(sid, list);
+                }
+                list.add(bizRows);
             }
             r += setSize;
         }
@@ -151,19 +161,25 @@ public final class ModelProdSalesBundleSheetIndex {
         if (record == null || bizCategory == null) {
             return null;
         }
-        Map<String, Integer> bizRows = rowByUnionBiz.get(record.suiteInstanceId());
-        if (bizRows == null) {
+        List<Map<String, Integer>> suites = rowByUnionBiz.get(record.suiteInstanceId());
+        if (suites == null || suites.isEmpty()) {
             return null;
         }
         String want = bizCategory.trim();
-        Integer exact = bizRows.get(want);
-        if (exact != null) {
-            return exact;
+        for (Map<String, Integer> bizRows : suites) {
+            Integer exact = bizRows.get(want);
+            if (exact != null) {
+                return exact;
+            }
+            Integer fuzzy = findBizRowFuzzy(bizRows, want);
+            if (fuzzy != null) {
+                return fuzzy;
+            }
         }
-        return findBizRowFuzzy(bizRows, want);
+        return null;
     }
 
-    /** Optics良率 / Module 良率 等常见写法兼容 */
+    /** Optics良率 / Module 良率 / 销售预测（厂别）等常见写法兼容 */
     private static Integer findBizRowFuzzy(Map<String, Integer> bizRows, String want) {
         String compactWant = compactBiz(want);
         for (Map.Entry<String, Integer> e : bizRows.entrySet()) {
@@ -172,6 +188,14 @@ public final class ModelProdSalesBundleSheetIndex {
             }
             if (compactBiz(e.getKey()).equals(compactWant)) {
                 return e.getValue();
+            }
+        }
+        if (ModelProdSalesConstants.isSalesForecastBizCategory(want)
+                || BIZ_SALES.equals(want)) {
+            for (Map.Entry<String, Integer> e : bizRows.entrySet()) {
+                if (ModelProdSalesConstants.isSalesForecastBizCategory(e.getKey())) {
+                    return e.getValue();
+                }
             }
         }
         // 良率：名称含 Optics+良率 / 光学+良率
@@ -208,14 +232,34 @@ public final class ModelProdSalesBundleSheetIndex {
         return label == null ? null : colByLabel.get(label);
     }
 
-    /** 跨表单元格相对引用（不含 $），如 {@code '项目汇总'!AY13} */
+    /** 跨表单元格相对引用（不含 $），如 {@code '项目汇总'!AY13}；同键多套 SUM */
     public String absoluteCellRef(ModelProdSalesRecord record, String biz, String label) {
-        Integer r = row0(record, biz);
-        Integer c = colOfLabel(label);
-        if (r == null || c == null) {
+        if (record == null || biz == null || label == null) {
             return null;
         }
-        return ModelProdSalesExcelUtils.sheetCellRef(quotedSheetName(), c, r + 1);
+        Integer c = colOfLabel(label);
+        if (c == null) {
+            return null;
+        }
+        List<Map<String, Integer>> suites = rowByUnionBiz.get(record.suiteInstanceId());
+        if (suites == null || suites.isEmpty()) {
+            return null;
+        }
+        List<String> refs = new ArrayList<String>();
+        for (Map<String, Integer> bizRows : suites) {
+            Integer r = bizRows.get(biz.trim());
+            if (r == null) {
+                r = findBizRowFuzzy(bizRows, biz.trim());
+            }
+            if (r == null) {
+                continue;
+            }
+            refs.add(ModelProdSalesExcelUtils.sheetCellRef(quotedSheetName(), c, r + 1));
+        }
+        if (refs.isEmpty()) {
+            return null;
+        }
+        return ModelProdSalesExcelFormula.sumRefs(refs.toArray(new String[0]));
     }
 
     /**
@@ -567,7 +611,7 @@ public final class ModelProdSalesBundleSheetIndex {
 
     /**
      * 厂别套跨厂：同产品多厂；光学有值且（模块空或光学&lt;模块）→ DP 总周期 +1。
-     * <p>投产计划-DP 跟投产厂别比例走，不再因「A 列厂区-DP 命中本厂但光学在别厂」加周
+     * <p>投产计划-DP 跟投产厂别比例走，不再因「量产PC 命中本厂但光学在别厂」加周
      * （那种形态销售在需求厂、DP 仍落在有比例的投产厂，周期只算光+模）。</p>
      * 比例周优先回退月；空/-/缺行/显式 0% 皆当空；比较按百分数一位小数。
      */
@@ -760,7 +804,7 @@ public final class ModelProdSalesBundleSheetIndex {
             }
             String v = ModelProdSalesCellReader.read(sheet, setStartRow0, c);
             if (v != null && !v.trim().isEmpty()) {
-                out.put(h, v.trim());
+                out.put(ModelProdSalesConstants.canonicalFixedHeader(h), v.trim());
             }
         }
         return out;

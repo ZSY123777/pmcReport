@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 在前 10 行、前 10 列内定位四键表头行，并解析整行月列。
+ * 在前 10 行、前 {@link ModelProdSalesSheetLayout#HEADER_SCAN_MAX_KEY_COLS} 列内定位四键表头行，并解析整行月列。
  * 同一表头出现多次时，以<strong>第一次</strong>（最靠左）为准。
  */
 public final class ModelProdSalesSheetHeaderScanner {
@@ -71,13 +71,44 @@ public final class ModelProdSalesSheetHeaderScanner {
         }
         for (int c = 0; c < maxCol; c++) {
             String text = ModelProdSalesCellReader.read(sheet, headerRow0, c);
-            for (String required : ModelProdSalesSheetLayout.REQUIRED_KEY_HEADERS) {
-                if (required.equals(text) && !found.containsKey(required)) {
-                    found.put(required, c);
-                }
-            }
+            mapKeyAlias(found, text, c);
+        }
+        // 缺「大机种」时用机种列补齐，避免旧表/外部源无大机种列时整表扫失败
+        if (!found.containsKey(ModelProdSalesSheetLayout.KEY_MAJOR_MODEL)
+                && found.containsKey(ModelProdSalesSheetLayout.KEY_MODEL_DP_MRP)) {
+            found.put(ModelProdSalesSheetLayout.KEY_MAJOR_MODEL,
+                    found.get(ModelProdSalesSheetLayout.KEY_MODEL_DP_MRP));
         }
         return found;
+    }
+
+    private static void mapKeyAlias(Map<String, Integer> found, String text, int col) {
+        if (text == null || text.isEmpty() || found.containsValue(col)) {
+            return;
+        }
+        if (ModelProdSalesSheetLayout.KEY_MAJOR_MODEL.equals(text)
+                || com.poi.modelprodsales.ModelProdSalesConstants.ALIAS_MAJOR_MODEL.equals(text)) {
+            putIfAbsent(found, ModelProdSalesSheetLayout.KEY_MAJOR_MODEL, col);
+            return;
+        }
+        if (ModelProdSalesSheetLayout.KEY_MODEL_DP_MRP.equals(text)
+                || com.poi.modelprodsales.ModelProdSalesConstants.ALIAS_MODEL_DP_MRP.equals(text)) {
+            putIfAbsent(found, ModelProdSalesSheetLayout.KEY_MODEL_DP_MRP, col);
+            return;
+        }
+        if (ModelProdSalesSheetLayout.KEY_CUSTOMER.equals(text)) {
+            putIfAbsent(found, ModelProdSalesSheetLayout.KEY_CUSTOMER, col);
+            return;
+        }
+        if (ModelProdSalesSheetLayout.KEY_CONFIG.equals(text)) {
+            putIfAbsent(found, ModelProdSalesSheetLayout.KEY_CONFIG, col);
+        }
+    }
+
+    private static void putIfAbsent(Map<String, Integer> found, String key, int col) {
+        if (!found.containsKey(key)) {
+            found.put(key, col);
+        }
     }
 
     private static Map<String, Integer> readMonthColumns(Sheet sheet, int headerRow0, Set<String> expectedMonths) {

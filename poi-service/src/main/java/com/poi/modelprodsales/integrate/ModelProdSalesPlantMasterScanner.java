@@ -73,16 +73,52 @@ public final class ModelProdSalesPlantMasterScanner {
         if (row == null) {
             return found;
         }
-        int maxCol = Math.min((int) row.getLastCellNum(), 30);
+        int maxCol = Math.min(
+                (int) row.getLastCellNum(),
+                ModelProdSalesSheetLayout.HEADER_SCAN_MAX_KEY_COLS);
+        if (maxCol < 0) {
+            return found;
+        }
         for (int c = 0; c < maxCol; c++) {
             String text = ModelProdSalesCellReader.read(sheet, headerRow0, c);
-            for (String required : ModelProdSalesSheetLayout.REQUIRED_KEY_HEADERS) {
-                if (required.equals(text) && !found.containsKey(required)) {
-                    found.put(required, c);
-                }
-            }
+            mapKeyAlias(found, text, c);
+        }
+        // 缺「大机种」时用「机种-DP/MRP」补齐（与 Bundle resolveMajorModelCol 一致）
+        if (!found.containsKey(ModelProdSalesSheetLayout.KEY_MAJOR_MODEL)
+                && found.containsKey(ModelProdSalesSheetLayout.KEY_MODEL_DP_MRP)) {
+            found.put(ModelProdSalesSheetLayout.KEY_MAJOR_MODEL,
+                    found.get(ModelProdSalesSheetLayout.KEY_MODEL_DP_MRP));
         }
         return found;
+    }
+
+    private static void mapKeyAlias(Map<String, Integer> found, String text, int col) {
+        if (text == null || text.isEmpty() || found.containsValue(col)) {
+            return;
+        }
+        if (ModelProdSalesSheetLayout.KEY_MAJOR_MODEL.equals(text)
+                || ModelProdSalesConstants.ALIAS_MAJOR_MODEL.equals(text)) {
+            putIfAbsent(found, ModelProdSalesSheetLayout.KEY_MAJOR_MODEL, col);
+            return;
+        }
+        if (ModelProdSalesSheetLayout.KEY_MODEL_DP_MRP.equals(text)
+                || ModelProdSalesConstants.ALIAS_MODEL_DP_MRP.equals(text)) {
+            putIfAbsent(found, ModelProdSalesSheetLayout.KEY_MODEL_DP_MRP, col);
+            return;
+        }
+        if (ModelProdSalesSheetLayout.KEY_CUSTOMER.equals(text)) {
+            putIfAbsent(found, ModelProdSalesSheetLayout.KEY_CUSTOMER, col);
+            return;
+        }
+        if (ModelProdSalesSheetLayout.KEY_CONFIG.equals(text)) {
+            putIfAbsent(found, ModelProdSalesSheetLayout.KEY_CONFIG, col);
+        }
+    }
+
+    private static void putIfAbsent(Map<String, Integer> found, String key, int col) {
+        if (!found.containsKey(key)) {
+            found.put(key, col);
+        }
     }
 
     private static Integer findRatioColumn(Sheet sheet, int headerRow0) {

@@ -1191,6 +1191,16 @@ public class OutThController {
         }
     }
 
+    @GetMapping("/op-logs")
+    public Result<?> recentOpLogs(@RequestParam(value = "keyword", required = false) String keyword,
+                                  @RequestParam(value = "limit", required = false) Integer limit) {
+        try {
+            return Result.success("查询成功", outThService.listRecentOpLogs(keyword, limit));
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
     @GetMapping("/forms/{id}/form-no-trace")
     public Result<?> formNoTrace(@PathVariable Long id) {
         try {

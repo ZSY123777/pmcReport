@@ -24,8 +24,11 @@ public final class ModelProdSalesSheetLayout {
     /** 表头扫描：前 10 行（1-based 行号 1~10） */
     public static final int HEADER_SCAN_MAX_ROWS = 10;
 
-    /** 四键表头必须在左侧 10 列（1-based A~J） */
-    public static final int HEADER_SCAN_MAX_KEY_COLS = 10;
+    /**
+     * 四键表头扫描列上限。项目信息改版后「配置」已到 K 列（下标 10），
+     * 须覆盖整段固定列，不能再锁死 A~J。
+     */
+    public static final int HEADER_SCAN_MAX_KEY_COLS = 40;
 
     private final String sheetName;
     private final int headerRow0;
@@ -143,10 +146,10 @@ public final class ModelProdSalesSheetLayout {
 
     public static Map<String, Integer> summaryKeyColIndex() {
         Map<String, Integer> map = new LinkedHashMap<>();
-        map.put(KEY_MAJOR_MODEL, ModelProdSalesLayout.COL_MAJOR_MODEL);
-        map.put(KEY_MODEL_DP_MRP, ModelProdSalesLayout.COL_MODEL);
-        map.put(KEY_CUSTOMER, ModelProdSalesLayout.COL_CUSTOMER);
-        map.put(KEY_CONFIG, ModelProdSalesLayout.COL_CONFIG);
+        map.put(KEY_MAJOR_MODEL, ModelProdSalesLayout.colMajorModel());
+        map.put(KEY_MODEL_DP_MRP, ModelProdSalesLayout.colModel());
+        map.put(KEY_CUSTOMER, ModelProdSalesLayout.colCustomer());
+        map.put(KEY_CONFIG, ModelProdSalesLayout.colConfig());
         return map;
     }
 }

@@ -1,11 +1,20 @@
 package com.poi.modelprodsales;
 
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.xssf.usermodel.XSSFCell;
+import org.apache.poi.xssf.usermodel.XSSFCellStyle;
+import org.apache.poi.xssf.usermodel.XSSFColor;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -49,6 +58,43 @@ class ModelProdSalesPublicSheetSupportTest {
                 "PCS_DP_DETAIL", List.of("A", "B"));
         assertTrue(msg.contains("A、B"));
         assertTrue(msg.contains("【缺少必需 Sheet】"));
+    }
+
+    @Test
+    void extract5001_keepsTabColorAndFill() throws Exception {
+        byte[] rgbFill = new byte[] {(byte) 255, 80, 80};
+        byte[] rgbTab = new byte[] {0, 102, (byte) 204};
+        byte[] srcBytes;
+        try (XSSFWorkbook wb = new XSSFWorkbook();
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            XSSFSheet keep = wb.createSheet("5001");
+            wb.createSheet("其它");
+            XSSFCellStyle st = wb.createCellStyle();
+            st.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            st.setFillForegroundColor(new XSSFColor(rgbFill, null));
+            XSSFCell cell = keep.createRow(0).createCell(0);
+            cell.setCellValue("KEEP");
+            cell.setCellStyle(st);
+            keep.setTabColor(new XSSFColor(rgbTab, null));
+            wb.write(bos);
+            srcBytes = bos.toByteArray();
+        }
+        ModelProdSalesPublicSheetSupport.SheetBlob blob =
+                ModelProdSalesPublicSheetSupport.extractSheetForSlot(
+                        srcBytes, ModelProdSalesConstants.SHEET_PUBLIC_5001);
+        assertEquals("5001", blob.getSheetName());
+        try (XSSFWorkbook out = new XSSFWorkbook(new ByteArrayInputStream(blob.getBytes()))) {
+            assertEquals(1, out.getNumberOfSheets());
+            XSSFSheet sheet = out.getSheet("5001");
+            assertNotNull(sheet);
+            assertEquals("KEEP", sheet.getRow(0).getCell(0).getStringCellValue());
+            XSSFColor fill = sheet.getRow(0).getCell(0).getCellStyle().getFillForegroundColorColor();
+            assertNotNull(fill);
+            assertArrayEquals(rgbFill, fill.getRGB());
+            XSSFColor tab = sheet.getTabColor();
+            assertNotNull(tab, "页签色应随原簿保留，不能在抽 Sheet 时丢掉");
+            assertArrayEquals(rgbTab, tab.getRGB());
+        }
     }
 
     private static byte[] workbookWithSheets(String... names) throws Exception {

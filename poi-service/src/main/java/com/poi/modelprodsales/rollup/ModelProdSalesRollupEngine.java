@@ -7,6 +7,7 @@ import com.poi.modelprodsales.integrate.ModelProdSalesHistoryWeekFoldSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetBuilder;
 import com.poi.modelprodsales.integrate.ModelProdSalesStyles;
+import com.poi.modelprodsales.integrate.ModelProdSalesVisualGroupSupport;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
@@ -154,7 +155,7 @@ public final class ModelProdSalesRollupEngine {
             copySheetSettings(first, target);
             copyRows(first, target, 0, dataStart(name) - 2, 0,
                     Collections.<String, Map<Integer, Integer>>emptyMap(), name, new HashMap<CellStyle, CellStyle>());
-            copyMergedRegions(first, target, 0, dataStart(name) - 2, 0);
+            copyMergedRegions(first, target, 0, dataStart(name) - 2, 0, false);
             int next = dataStart(name) - 1;
             for (OpenSource source : sources) {
                 Sheet from = source.workbook.getSheet(name);
@@ -461,11 +462,14 @@ public final class ModelProdSalesRollupEngine {
         }
     }
 
-    private static void copyMergedRegions(Sheet from, Sheet target, int firstRow0, int lastRow0, int delta) {
+    private static void copyMergedRegions(Sheet from, Sheet target, int firstRow0, int lastRow0, int delta,
+                                          boolean keepMerges) {
         for (int i = 0; i < from.getNumMergedRegions(); i++) {
             CellRangeAddress region = from.getMergedRegion(i);
             if (region.getFirstRow() >= firstRow0 && region.getLastRow() <= lastRow0) {
-                target.addMergedRegion(new CellRangeAddress(region.getFirstRow() + delta, region.getLastRow() + delta,
+                int r1 = region.getFirstRow() + delta;
+                int r2 = region.getLastRow() + delta;
+                target.addMergedRegion(new CellRangeAddress(r1, r2,
                         region.getFirstColumn(), region.getLastColumn()));
             }
         }
@@ -503,7 +507,7 @@ public final class ModelProdSalesRollupEngine {
                 copySheetSettings(from, target);
                 copyRows(from, target, 0, from.getLastRowNum(), 0,
                         Collections.<String, Map<Integer, Integer>>emptyMap(), from.getSheetName(), styles);
-                copyMergedRegions(from, target, 0, from.getLastRowNum(), 0);
+                copyMergedRegions(from, target, 0, from.getLastRowNum(), 0, true);
             }
         }
     }
@@ -547,20 +551,24 @@ public final class ModelProdSalesRollupEngine {
     }
 
     private static void orderSheets(Workbook workbook) {
-        List<String> publicNames = new ArrayList<String>();
+        List<String> publicFront = new ArrayList<String>();
+        List<String> publicTail = new ArrayList<String>();
         List<String> plants = new ArrayList<String>();
         for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
             String name = workbook.getSheetName(i);
             if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                 plants.add(name);
+            } else if (ModelProdSalesConstants.isPublicTailSheet(name)) {
+                publicTail.add(name);
             } else if (!ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name)
-                    && !ModelProdSalesConstants.isSummarySheetName(name)) {
-                publicNames.add(name);
+                    && !ModelProdSalesConstants.isSummarySheetName(name)
+                    && !ModelProdSalesConstants.isGroupSummarySheetName(name)) {
+                publicFront.add(name);
             }
         }
         Collections.sort(plants);
         int position = 0;
-        for (String name : publicNames) {
+        for (String name : publicFront) {
             workbook.setSheetOrder(name, position++);
         }
         if (workbook.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME) != null) {
@@ -570,7 +578,13 @@ public final class ModelProdSalesRollupEngine {
         if (summaryName != null) {
             workbook.setSheetOrder(summaryName, position++);
         }
+        if (workbook.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) != null) {
+            workbook.setSheetOrder(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME, position++);
+        }
         for (String name : plants) {
+            workbook.setSheetOrder(name, position++);
+        }
+        for (String name : publicTail) {
             workbook.setSheetOrder(name, position++);
         }
     }

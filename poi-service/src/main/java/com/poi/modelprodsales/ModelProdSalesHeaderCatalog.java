@@ -1,6 +1,7 @@
 package com.poi.modelprodsales;
 
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
+import com.poi.modelprodsales.integrate.ModelProdSalesPlantColBind;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -24,6 +25,19 @@ public class ModelProdSalesHeaderCatalog {
 
     public static String[] plantFixedHeaders() {
         return fixedOrFallback("plant", ModelProdSalesLayout.FIXED_HEADERS);
+    }
+
+    /**
+     * 生成前：用库 plant 固定表头自动绑定列下标（改库列名/顺序无需手改 Layout 常量）。
+     * 库不可用时回退 {@link ModelProdSalesLayout#FIXED_HEADERS}。
+     */
+    public static ModelProdSalesPlantColBind.Bound syncPlantColumnsFromCatalog() {
+        return ModelProdSalesLayout.bindPlantColumns(plantFixedHeaders());
+    }
+
+    /** @deprecated 已改为 {@link #syncPlantColumnsFromCatalog()} 自动绑定，不再因不一致抛错 */
+    public static void assertPlantFixedHeadersMatchLayout() {
+        syncPlantColumnsFromCatalog();
     }
 
     public static int plantFixedCount() {
@@ -77,7 +91,39 @@ public class ModelProdSalesHeaderCatalog {
     }
 
     public static boolean[] fillMergeFlags() {
-        return mergeOrFallback("fill", fillFixedCount(), true);
+        String[] headers = fillFixedHeaders();
+        int len = headers == null ? 0 : headers.length;
+        if (META != null) {
+            try {
+                boolean[] flags = META.fixedMergeFlags("fill");
+                if (flags.length == len) {
+                    return flags;
+                }
+                boolean[] out = defaultFillMergeFlags(headers);
+                System.arraycopy(flags, 0, out, 0, Math.min(flags.length, len));
+                return out;
+            } catch (RuntimeException e) {
+                return defaultFillMergeFlags(headers);
+            }
+        }
+        return defaultFillMergeFlags(headers);
+    }
+
+    /**
+     * 填写模板回退：项目信息列合并，但「PIC版本」「业务分类」分行。
+     */
+    private static boolean[] defaultFillMergeFlags(String[] headers) {
+        if (headers == null) {
+            return new boolean[0];
+        }
+        boolean[] out = new boolean[headers.length];
+        for (int i = 0; i < headers.length; i++) {
+            String h = headers[i] == null ? "" : headers[i].trim();
+            out[i] = !h.isEmpty()
+                    && !"业务分类".equals(h)
+                    && !"PIC版本".equals(h);
+        }
+        return out;
     }
 
     public static boolean[] fillHiddenFlags() {

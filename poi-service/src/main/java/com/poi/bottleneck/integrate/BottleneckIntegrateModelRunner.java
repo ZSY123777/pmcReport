@@ -353,21 +353,7 @@ public class BottleneckIntegrateModelRunner {
     }
 
     private String resolvePlanModelOwner(String bomModel, List<String> planModels) {
-        if (bomModel == null || bomModel.trim().isEmpty() || planModels == null) {
-            return null;
-        }
-        String bom = bomModel.trim();
-        for (String planModel : planModels) {
-            if (bom.equalsIgnoreCase(planModel.trim())) {
-                return planModel;
-            }
-        }
-        for (String planModel : planModels) {
-            if (BottleneckExcelUtils.modelMatches(bom, planModel)) {
-                return planModel;
-            }
-        }
-        return null;
+        return BottleneckExcelUtils.resolveBestPlanModelOwner(bomModel, planModels);
     }
 
     private boolean hasIntegratableBomRowsForPlanModel(BottleneckIntegrateContext ctx, String planModel) {
@@ -378,7 +364,8 @@ public class BottleneckIntegrateModelRunner {
             if (!isBomRowForPlanModel(ctx, wsBom, r, planModel, planModels)) {
                 continue;
             }
-            String bomProc = BottleneckExcelUtils.cellString(wsBom, r - 1, ctx.getBomColProc() - 1);
+            String bomProc = BottleneckExcelUtils.cellBomProc(
+                    wsBom, r - 1, ctx.getBomColProc(), ctx.getBomColParent());
             if (bomProc.isEmpty()) {
                 continue;
             }
@@ -421,7 +408,8 @@ public class BottleneckIntegrateModelRunner {
             if (!isBomRowForPlanModel(ctx, ws, r, modelKey, planModels)) {
                 continue;
             }
-            String bomProc = BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColProc() - 1);
+            String bomProc = BottleneckExcelUtils.cellBomProc(
+                    ws, r - 1, ctx.getBomColProc(), ctx.getBomColParent());
             if (bomProc.isEmpty()) {
                 continue;
             }
@@ -532,8 +520,8 @@ public class BottleneckIntegrateModelRunner {
         if (altVal.isEmpty()) {
             altVal = altMap.getOrDefault(modelKey + "|" + pn, "");
         }
-        String bomProcExact = ctx.getBomColProc() > 0
-                ? BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColProc() - 1) : "";
+        String bomProcExact = BottleneckExcelUtils.cellBomProc(
+                ws, r - 1, ctx.getBomColProc(), ctx.getBomColParent());
         return buildBomMergeKey(groupLabel, bomProcExact, altVal, pn);
     }
 

@@ -76,4 +76,58 @@ class ModelProdSalesPercentSupportTest {
             assertTrue(shown.contains("80"), "应显示百分比，实际=" + shown);
         }
     }
+
+    @Test
+    void projectSummaryCoerceAppliesPercentFormatToYieldAndPlantRatio() throws Exception {
+        YearMonth ym = YearMonth.of(2026, 8);
+        String[] cats = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.clone();
+        cats[0] = "销售预测（1000）";
+        List<String[]> rows = new ArrayList<>();
+        for (String cat : cats) {
+            String[] row = new String[ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length];
+            row[2] = "1000-SZ";
+            row[3] = "P001";
+            row[7] = "大机种A";
+            row[8] = "机种A";
+            row[9] = "客户A";
+            row[10] = "配置A";
+            row[17] = "PIC";
+            row[18] = cat;
+            rows.add(row);
+        }
+        byte[] styled = ModelProdSalesPersonalDateTemplateSupport.buildStyledFromDataRows(ym, rows);
+        try (org.apache.poi.ss.usermodel.Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(styled, "pct")) {
+            Sheet sheet = wb.getSheetAt(0);
+            int headerRow0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+            Row header = sheet.getRow(headerRow0);
+            int firstDyn = ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length;
+            int dataStart = headerRow0 + 1;
+            int weekCol = -1;
+            for (int c = firstDyn; c < header.getLastCellNum(); c++) {
+                if (header.getCell(c) != null
+                        && com.poi.modelprodsales.integrate.ModelProdSalesLayout.weekHeaderText(2026, 9, 0)
+                        .equals(header.getCell(c).getStringCellValue())) {
+                    weekCol = c;
+                    break;
+                }
+            }
+            assertTrue(weekCol > 0);
+            // 故意用不带百分比样式的 createCell 写入小数（模拟粘贴/手填）
+            sheet.getRow(dataStart + 2).createCell(weekCol).setCellValue(0.9);
+            sheet.getRow(dataStart + 3).createCell(weekCol).setCellValue(0.8);
+            sheet.getRow(dataStart + 6).createCell(weekCol).setCellValue(1.0);
+
+            com.poi.modelprodsales.integrate.ModelProdSalesProjectSummaryNumericCoerce.apply(sheet);
+
+            Cell oy = sheet.getRow(dataStart + 2).getCell(weekCol);
+            Cell my = sheet.getRow(dataStart + 3).getCell(weekCol);
+            Cell ratio = sheet.getRow(dataStart + 6).getCell(weekCol);
+            assertEquals(0.9, oy.getNumericCellValue(), 1e-9);
+            assertEquals(0.8, my.getNumericCellValue(), 1e-9);
+            assertEquals(1.0, ratio.getNumericCellValue(), 1e-9);
+            assertTrue(ModelProdSalesPercentSupport.isPercentFormat(oy), "Optics良率应显示为百分比");
+            assertTrue(ModelProdSalesPercentSupport.isPercentFormat(my), "Module良率应显示为百分比");
+            assertTrue(ModelProdSalesPercentSupport.isPercentFormat(ratio), "投产厂别应显示为百分比");
+        }
+    }
 }

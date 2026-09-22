@@ -23,7 +23,8 @@ public final class OutThUnifiedFields {
             {"projectNo", "项目号"},
             {"poSample", "PO&样品"},
             {"model", "料号"},
-            {"version", "版本"}
+            {"version", "版本"},
+            {"quantityPc", "数量（PC）"}
     };
 
     /** 单据明细行必填（出苏州日期在单头，不在行上；产品组等改扩展录入） */
@@ -32,7 +33,8 @@ public final class OutThUnifiedFields {
             {"projectNo", "项目号"},
             {"poSample", "PO&样品"},
             {"model", "料号"},
-            {"version", "版本"}
+            {"version", "版本"},
+            {"quantityPc", "数量（PC）"}
     };
 
     public static final String[] CSV_HEADERS = {
@@ -143,7 +145,12 @@ public final class OutThUnifiedFields {
             throw new IllegalArgumentException("请填写业务数据");
         }
         for (String[] pair : pairs) {
-            if (s(row.get(pair[0])).isEmpty()) {
+            String val = s(row.get(pair[0]));
+            // 数量：兼容旧字段 quantity
+            if (val.isEmpty() && "quantityPc".equals(pair[0])) {
+                val = s(row.get("quantity"));
+            }
+            if (val.isEmpty()) {
                 throw new IllegalArgumentException("请填写必填项：「" + pair[1] + "」");
             }
         }

@@ -14,16 +14,44 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
  *   <li>组合3 — 看周：仅月+桥接默认折叠，周列始终平铺展开（无周分组）</li>
  * </ol>
  * 「月+桥接」组含：全部月列、Total、备注（及可选左右空列）。
- * 固定区（图3 项目信息 A–O + 预留 P–R + 类别 S）默认全部可见。不用 POI {@code groupColumn}（重叠 CTCol 会导致 Excel +/- 失效），改为重建干净大纲。
- * 同时将表头上方第 1～9 行编成行组并默认折叠（隐藏），左侧 +/- 可展开。
+ * 固定区默认全部可见。不用 POI {@code groupColumn}（重叠 CTCol 会导致 Excel +/- 失效），改为重建干净大纲。
+ * <p>左上角层级按钮（与 Excel 大纲一致）：</p>
+ * <ul>
+ *   <li>列 1：仅常显固定列（按表头绑定，非写死字母）</li>
+ *   <li>列 2：+ 固定组合（部门~量产PC / SM·MM~大机种 / 上月未开工~Total良率，默认可单独 +/-）</li>
+ *   <li>列 3：+ 近窗周（锚点月及之后，默认显示）</li>
+ *   <li>列 4：+ 月+桥接与历史</li>
+ *   <li>行 1 / 2：折叠或展开第 1～9 行顶汇总</li>
+ * </ul>
+ * 固定列组合按 {@link #fixedOutlineGroups()} 绑定，勿写死 Excel 列号。
  */
 public final class ModelProdSalesColumnGrouping {
+
+    /**
+     * 固定列大纲组合：按当前表头绑定下标（部门~量产PC / SM·MM~大机种 / 上月未开工~Total良率）。
+     * 勿再写死 Excel 列号，项目信息改序后会漂。
+     */
+    static int[][] fixedOutlineGroups() {
+        ModelProdSalesPlantColBind.Bound b = ModelProdSalesPlantColBind.currentOrDefault();
+        return new int[][]{
+                range(b.colDept, b.colMassPc),
+                range(b.colSmMm, b.colMajorModel),
+                range(b.colLastMonthOpen, b.colTotalYield)
+        };
+    }
+
+    private static int[] range(int a, int b) {
+        if (a < 0 || b < 0) {
+            return new int[]{0, 0};
+        }
+        return a <= b ? new int[]{a, b} : new int[]{b, a};
+    }
 
     public static final String[] COMBO1_FIXED_HEADERS = {
             "部门", "速率", "量产PC", "项目号", "RD/智禾 PC",
             "SM/MM", "平台", "大机种", "机种-DP/MRP", "客户", "配置",
             "上月未开工单", "WIP(换算成模块产出)",
-            "Module 库存", "VIM库存", "未清销售PC", "Total良率", "PIC版本",
+            "Module 库存", "VIM库存", "未清销售PO", "Total良率", "PIC版本",
             ModelProdSalesLayout.HEADER_CATEGORY
     };
 
@@ -75,45 +103,104 @@ public final class ModelProdSalesColumnGrouping {
         xssf.setDisplayGuts(true);
         ensureOutlinePr(xssf);
         rebuildColumnOutlines(xssf, cols, mode);
-        applyHiddenTopBlankRows(xssf);
+        rebuildTopBlankRowOutline(xssf, true);
     }
 
     /**
-     * 第 1～9 行留空区：编成一层行组并默认折叠隐藏。
-     * 摘要行在组下方（第 10 行分组标签），Excel 左侧会出现 +/-。
+     * 第 1～9 行留空区：手动重建一层行大纲（与列大纲同思路，不用 groupRow 以免脏状态）。
+     * 摘要行 = 第 10 行（周分组标签）；项目数据从第 12 行起，永不进入行组。
+     *
+     * @param collapsed 默认 true：折叠留空区，左上角点「2」或行旁 + 可展开
      */
-    static void applyHiddenTopBlankRows(XSSFSheet sheet) {
+    static void rebuildTopBlankRowOutline(XSSFSheet sheet, boolean collapsed) {
         int lastBlank0 = ModelProdSalesLayout.ROW_WEEK_GROUP - 2;
-        if (sheet == null || lastBlank0 < 0) {
+        int summary0 = ModelProdSalesLayout.ROW_WEEK_GROUP - 1;
+        int header0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        rebuildTopBlankRowOutline(sheet, collapsed, lastBlank0, summary0, header0);
+    }
+
+    /**
+     * @param lastBlank0 折叠区最后一行（0-based），含在内
+     * @param summary0   周分组标签行（折叠摘要行）
+     * @param header0    主表头行
+     */
+    static void rebuildTopBlankRowOutline(XSSFSheet sheet, boolean collapsed,
+                                          int lastBlank0, int summary0, int header0) {
+        if (sheet == null) {
             return;
         }
+        int last = Math.max(sheet.getLastRowNum(), header0);
+
+        for (int r = 0; r <= last; r++) {
+            clearRowOutlineState(sheet, r, false);
+        }
+
         for (int r = 0; r <= lastBlank0; r++) {
-            if (sheet.getRow(r) == null) {
-                sheet.createRow(r);
+            org.apache.poi.xssf.usermodel.XSSFRow row = ensureXssfRow(sheet, r);
+            org.openxmlformats.schemas.spreadsheetml.x2006.main.CTRow ct = row.getCTRow();
+            // 须先清 zeroHeight：XSSFRow#setZeroHeight(false) 内部会 setHidden(false)，
+            // 若放在 setHidden(true) 之后会把大纲折叠冲掉。
+            row.setZeroHeight(false);
+            ct.setOutlineLevel((short) 1);
+            ct.setHidden(collapsed);
+        }
+
+        org.apache.poi.xssf.usermodel.XSSFRow summary = ensureXssfRow(sheet, summary0);
+        org.openxmlformats.schemas.spreadsheetml.x2006.main.CTRow summaryCt = summary.getCTRow();
+        if (summaryCt.isSetOutlineLevel()) {
+            summaryCt.unsetOutlineLevel();
+        }
+        if (collapsed) {
+            summaryCt.setCollapsed(true);
+        } else if (summaryCt.isSetCollapsed()) {
+            summaryCt.unsetCollapsed();
+        }
+        if (summaryCt.isSetHidden()) {
+            summaryCt.unsetHidden();
+        }
+        summary.setZeroHeight(false);
+
+        for (int r = header0; r <= last; r++) {
+            clearRowOutlineState(sheet, r, true);
+        }
+
+        CTWorksheet ws = sheet.getCTWorksheet();
+        if (ws.getSheetFormatPr() == null) {
+            ws.addNewSheetFormatPr();
+        }
+        ws.getSheetFormatPr().setOutlineLevelRow((short) 1);
+    }
+
+    private static org.apache.poi.xssf.usermodel.XSSFRow ensureXssfRow(XSSFSheet sheet, int row0) {
+        org.apache.poi.ss.usermodel.Row row = sheet.getRow(row0);
+        if (row == null) {
+            row = sheet.createRow(row0);
+        }
+        return (org.apache.poi.xssf.usermodel.XSSFRow) row;
+    }
+
+    private static void clearRowOutlineState(XSSFSheet sheet, int row0, boolean createIfAbsent) {
+        org.apache.poi.ss.usermodel.Row row = sheet.getRow(row0);
+        if (row == null) {
+            if (!createIfAbsent) {
+                return;
             }
+            row = sheet.createRow(row0);
         }
-        try {
-            sheet.ungroupRow(0, lastBlank0);
-        } catch (RuntimeException ignored) {
-            // 尚未分组时部分 POI 版本会抛错
+        row.setZeroHeight(false);
+        if (!(row instanceof org.apache.poi.xssf.usermodel.XSSFRow)) {
+            return;
         }
-        sheet.groupRow(0, lastBlank0);
-        sheet.setRowSumsBelow(true);
-        sheet.setRowGroupCollapsed(lastBlank0, true);
-        for (int r = 0; r <= lastBlank0; r++) {
-            org.apache.poi.ss.usermodel.Row row = sheet.getRow(r);
-            if (row != null) {
-                row.setZeroHeight(true);
-            }
+        org.openxmlformats.schemas.spreadsheetml.x2006.main.CTRow ct =
+                ((org.apache.poi.xssf.usermodel.XSSFRow) row).getCTRow();
+        if (ct.isSetOutlineLevel()) {
+            ct.unsetOutlineLevel();
         }
-        // 折叠组可能波及摘要行；显式保证第 10/11 行可见
-        org.apache.poi.ss.usermodel.Row weekGroup = sheet.getRow(ModelProdSalesLayout.ROW_WEEK_GROUP - 1);
-        if (weekGroup != null) {
-            weekGroup.setZeroHeight(false);
+        if (ct.isSetCollapsed()) {
+            ct.unsetCollapsed();
         }
-        org.apache.poi.ss.usermodel.Row header = sheet.getRow(ModelProdSalesLayout.ROW_HEADER - 1);
-        if (header != null) {
-            header.setZeroHeight(false);
+        if (ct.isSetHidden()) {
+            ct.unsetHidden();
         }
     }
 
@@ -133,7 +220,15 @@ public final class ModelProdSalesColumnGrouping {
         int firstVisibleMonthCol = firstMonthColOnOrAfterAnchor(cols);
         int firstHistoryWeekCol = firstHistoryWeekCol(cols);
         int firstHistoryMonthCol = firstHistoryMonthCol(cols);
+        int firstNearWeekCol = firstNearWeekCol(cols);
 
+        /*
+         * 列大纲层级（左上角 1～4）：
+         *   L1 固定组合 ABC / FGH / LMNOPQ（互不同组，默认可 +/-，不隐藏）
+         *   L2 近窗周（锚点月及之后，默认看周时显示）
+         *   L3 月+桥接、历史周/月（默认看周时折叠）
+         * 固定组合不可与周同级，否则点「1」会把 ABC 当成隐藏。
+         */
         for (int c = 0; c <= last; c++) {
             CTCol col = ctCols.addNewCol();
             long excelCol = c + 1L;
@@ -150,45 +245,97 @@ public final class ModelProdSalesColumnGrouping {
 
             boolean historyMonth = cols.isMonthCol(c) && cols.isHistoryBeforeAnchor(c);
             boolean historyWeek = cols.isWeekCol(c) && cols.isHistoryBeforeAnchor(c);
+            boolean nearWeek = cols.isWeekCol(c) && !cols.isHistoryBeforeAnchor(c);
+            boolean monthBridge = cols.isMonthBridgeBlockCol(c) && !historyMonth;
+            int fixedGroup = fixedOutlineGroupIndex(c);
 
-            if (historyMonth) {
-                col.setOutlineLevel((short) 2);
-                if (c == firstHistoryMonthCol) {
-                    col.setCollapsed(true);
+            if (historyMonth || historyWeek) {
+                col.setOutlineLevel((short) 3);
+                if (c == firstHistoryMonthCol || c == firstHistoryWeekCol) {
+                    col.setCollapsed(mode != ViewMode.ALL_EXPANDED);
                 }
                 col.setHidden(mode != ViewMode.ALL_EXPANDED);
                 continue;
             }
 
-            if (cols.isMonthBridgeBlockCol(c)) {
-                col.setOutlineLevel((short) 1);
+            if (monthBridge) {
+                col.setOutlineLevel((short) 3);
                 if (c == firstVisibleMonthCol || (firstVisibleMonthCol < 0 && c == cols.monthBridgeBlockStart())) {
                     col.setCollapsed(mode == ViewMode.WEEK_FOCUS);
                 }
-                if (mode == ViewMode.WEEK_FOCUS) {
-                    col.setHidden(true);
-                }
+                col.setHidden(mode == ViewMode.WEEK_FOCUS);
                 continue;
             }
 
-            if (historyWeek) {
+            if (nearWeek) {
+                // 锚点月及之后的周：默认看周时必须显示
+                col.setOutlineLevel((short) 2);
+                if (c == firstNearWeekCol) {
+                    col.setCollapsed(mode == ViewMode.MONTH_FOCUS);
+                }
+                col.setHidden(mode == ViewMode.MONTH_FOCUS);
+                continue;
+            }
+
+            if (fixedGroup >= 0) {
                 col.setOutlineLevel((short) 1);
-                if (c == firstHistoryWeekCol) {
-                    col.setCollapsed(true);
+                col.setHidden(false);
+                if (col.isSetCollapsed()) {
+                    col.unsetCollapsed();
                 }
-                // 默认看周：历史周折叠隐藏；全展开可见；看月时周区整段隐藏
-                col.setHidden(mode != ViewMode.ALL_EXPANDED);
-                continue;
-            }
-
-            if (cols.isWeekCol(c) && mode == ViewMode.MONTH_FOCUS) {
-                col.setHidden(true);
             }
         }
 
         for (int c = 0; c <= last; c++) {
             sheet.setColumnHidden(c, isColumnHiddenInMode(c, cols, mode));
         }
+        // 固定组合强制可见（组合≠隐藏；仅用户点组旁 +/- 才收起）
+        forceFixedOutlineGroupsVisible(sheet);
+
+        if (ct.getSheetFormatPr() == null) {
+            ct.addNewSheetFormatPr();
+        }
+        ct.getSheetFormatPr().setOutlineLevelCol((short) 3);
+    }
+
+    /** 固定组合列一律取消 hidden/collapsed，避免被周/月大纲误伤 */
+    private static void forceFixedOutlineGroupsVisible(XSSFSheet sheet) {
+        for (int[] g : fixedOutlineGroups()) {
+            for (int c = g[0]; c <= g[1]; c++) {
+                sheet.setColumnHidden(c, false);
+                CTCol col = colDefCovering(sheet, c);
+                if (col == null) {
+                    continue;
+                }
+                col.setHidden(false);
+                if (col.isSetCollapsed()) {
+                    col.unsetCollapsed();
+                }
+                if (!col.isSetOutlineLevel() || col.getOutlineLevel() != 1) {
+                    col.setOutlineLevel((short) 1);
+                }
+            }
+        }
+    }
+
+    /** @return 落在哪个固定组合内；-1 表示不参加固定组合 */
+    static int fixedOutlineGroupIndex(int col0) {
+        int[][] groups = fixedOutlineGroups();
+        for (int i = 0; i < groups.length; i++) {
+            if (col0 >= groups[i][0] && col0 <= groups[i][1]) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int firstNearWeekCol(ModelProdSalesColumnMap cols) {
+        for (int c = cols.weekStart(); c <= cols.weekEnd(); c++) {
+            if (!cols.isHistoryBeforeAnchor(c)) {
+                return c;
+            }
+        }
+        return cols.weekStart();
     }
 
     private static int firstMonthColOnOrAfterAnchor(ModelProdSalesColumnMap cols) {
@@ -262,19 +409,31 @@ public final class ModelProdSalesColumnGrouping {
         if (ct.getSheetFormatPr() == null) {
             ct.addNewSheetFormatPr();
         }
-        if (!ct.getSheetFormatPr().isSetOutlineLevelCol()) {
-            ct.getSheetFormatPr().setOutlineLevelCol((short) 1);
-        }
-        if (!ct.getSheetFormatPr().isSetOutlineLevelRow()) {
-            ct.getSheetFormatPr().setOutlineLevelRow((short) 1);
-        }
+        // 列最多三层（近周 L1 / 月 L2 / 历史 L3）→ 左上角列按钮 1～4；行一层 → 行按钮 1～2
+        ct.getSheetFormatPr().setOutlineLevelCol((short) 3);
+        ct.getSheetFormatPr().setOutlineLevelRow((short) 1);
         if (ct.getSheetPr() == null) {
             ct.addNewSheetPr();
         }
         if (ct.getSheetPr().getOutlinePr() == null) {
             ct.getSheetPr().addNewOutlinePr();
         }
-        ct.getSheetPr().getOutlinePr().setSummaryRight(false);
+        // 列摘要在右：ABC 折叠后 +/- 落在 D 列侧（与参考图一致）
+        ct.getSheetPr().getOutlinePr().setSummaryRight(true);
         ct.getSheetPr().getOutlinePr().setSummaryBelow(true);
+
+        // 左上角行/列层级按钮依赖大纲符号可见
+        org.openxmlformats.schemas.spreadsheetml.x2006.main.CTSheetViews views = ct.getSheetViews();
+        if (views == null) {
+            views = ct.addNewSheetViews();
+        }
+        org.openxmlformats.schemas.spreadsheetml.x2006.main.CTSheetView view;
+        if (views.sizeOfSheetViewArray() == 0) {
+            view = views.addNewSheetView();
+            view.setWorkbookViewId(0);
+        } else {
+            view = views.getSheetViewArray(0);
+        }
+        view.setShowOutlineSymbols(true);
     }
 }

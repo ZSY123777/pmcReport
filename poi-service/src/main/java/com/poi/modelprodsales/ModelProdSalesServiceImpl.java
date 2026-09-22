@@ -88,14 +88,19 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
 
     @Override
     public List<Map<String, Object>> listIntegrateHistory() {
-        List<Map<String, Object>> out = new ArrayList<>();
-        appendHistoryCategory(out, FILE_CATEGORY_FORMULA);
-        appendHistoryCategory(out, FILE_CATEGORY_DATA);
-        out.sort((a, b) -> {
+        List<Map<String, Object>> running = ModelProdSalesFinalGenerateGuard.listRunningJobRows(
+                ModelProdSalesFinalGenerateGuard.KIND_EXPORT_FINAL);
+        List<Map<String, Object>> done = new ArrayList<>();
+        appendHistoryCategory(done, FILE_CATEGORY_FORMULA);
+        appendHistoryCategory(done, FILE_CATEGORY_DATA);
+        done.sort((a, b) -> {
             String ta = a.get("upload_time") == null ? "" : String.valueOf(a.get("upload_time"));
             String tb = b.get("upload_time") == null ? "" : String.valueOf(b.get("upload_time"));
             return tb.compareTo(ta);
         });
+        List<Map<String, Object>> out = new ArrayList<>(running.size() + done.size());
+        out.addAll(running);
+        out.addAll(done);
         if (out.size() > 80) {
             return out.subList(0, 80);
         }
@@ -116,6 +121,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             row.put("file_name", file.getFileName());
             row.put("file_category", file.getFileCategory());
             row.put("mode_label", FILE_CATEGORY_DATA.equals(category) ? "数据版" : "公式版");
+            row.put("run_status", "done");
             row.put("upload_time", file.getUploadTime());
             row.put("elapsed_ms", file.getElapsedMs());
             row.put("uploader_username", file.getUploaderUsername());
@@ -425,49 +431,15 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             return meta;
         }
 
-        try (AutoCloseable ignored = ModelProdSalesFinalGenerateGuard.tryEnter(actor)) {
-            ModelProdSalesPersonalCollectSupport.StackResult stacked =
-                    ModelProdSalesPersonalCollectSupport.stackPeriodFiles(blobs, ym);
+        ModelProdSalesPersonalCollectSupport.StackResult stacked =
+                ModelProdSalesPersonalCollectSupport.stackPeriodFiles(blobs, ym);
 
-            ExcelFile latestBundle = findLatestPersonalBundle(periodKey);
-            if (latestBundle != null && latestBundle.getFileData() != null
-                    && java.util.Arrays.equals(latestBundle.getFileData(), stacked.bytes)) {
-                Map<String, Object> meta = toStoredFileMeta(latestBundle,
-                        "「" + periodLabel + "」源数据未变，沿用已有月集成（"
-                                + stacked.setCount + " 套 / " + stacked.sourceFileCount + " 份上传）");
-                meta.put("period", periodKey);
-                meta.put("period_label", periodLabel);
-                meta.put("contributor_count", uniqUsers.size());
-                meta.put("contributors", new ArrayList<>(uniqUsers));
-                meta.put("source_file_count", stacked.sourceFileCount);
-                meta.put("data_row_count", stacked.dataRowCount);
-                meta.put("set_count", stacked.setCount);
-                meta.put("selected_file_ids", new ArrayList<>(selectedIds));
-                meta.put("need_header_confirm", false);
-                meta.put("header_forced", acceptStandardHeader && !headerFileIssues.isEmpty());
-                meta.put("header_file_issues", headerFileIssues);
-                meta.put("reused", true);
-                log.info("机种产销月集成复用 period={} fileId={}（同月源数据未变）",
-                        periodKey, latestBundle.getId());
-                return meta;
-            }
-
-            String outName = ModelProdSalesDownloadFileNames.forAuto(actor);
-            ExcelFile saved = new ExcelFile();
-            saved.setFileName(outName);
-            saved.setContentType(resolveContentType(outName));
-            saved.setFileData(stacked.bytes);
-            saved.setUploadTime(LocalDateTime.now());
-            saved.setFileCategory(FILE_CATEGORY_PERSONAL_BUNDLE);
-            saved.setUploaderUsername(actor);
-            saved.setSheetName(periodKey);
-            excelFileMapper.insert(saved);
-            // 同月版本只保留最近 3 条集成历史
-            prunePersonalBundles(periodKey, 3);
-
-            Map<String, Object> meta = toStoredFileMeta(saved, outName + " 已生成（"
-                    + stacked.setCount + " 套 / " + stacked.dataRowCount + " 行 / "
-                    + stacked.sourceFileCount + " 份上传）");
+        ExcelFile latestBundle = findLatestPersonalBundle(periodKey);
+        if (latestBundle != null && latestBundle.getFileData() != null
+                && java.util.Arrays.equals(latestBundle.getFileData(), stacked.bytes)) {
+            Map<String, Object> meta = toStoredFileMeta(latestBundle,
+                    "「" + periodLabel + "」源数据未变，沿用已有月集成（"
+                            + stacked.setCount + " 套 / " + stacked.sourceFileCount + " 份上传）");
             meta.put("period", periodKey);
             meta.put("period_label", periodLabel);
             meta.put("contributor_count", uniqUsers.size());
@@ -479,12 +451,44 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             meta.put("need_header_confirm", false);
             meta.put("header_forced", acceptStandardHeader && !headerFileIssues.isEmpty());
             meta.put("header_file_issues", headerFileIssues);
-            meta.put("reused", false);
-            log.info("机种产销月集成完成 period={} fileId={} sets={} rows={} files={} headerForced={}",
-                    periodKey, saved.getId(), stacked.setCount, stacked.dataRowCount, stacked.sourceFileCount,
-                    acceptStandardHeader && !headerFileIssues.isEmpty());
+            meta.put("reused", true);
+            log.info("机种产销月集成复用 period={} fileId={}（同月源数据未变）",
+                    periodKey, latestBundle.getId());
             return meta;
         }
+
+        String outName = ModelProdSalesDownloadFileNames.forAuto(actor);
+        ExcelFile saved = new ExcelFile();
+        saved.setFileName(outName);
+        saved.setContentType(resolveContentType(outName));
+        saved.setFileData(stacked.bytes);
+        saved.setUploadTime(LocalDateTime.now());
+        saved.setFileCategory(FILE_CATEGORY_PERSONAL_BUNDLE);
+        saved.setUploaderUsername(actor);
+        saved.setSheetName(periodKey);
+        excelFileMapper.insert(saved);
+        // 同月版本只保留最近 3 条集成历史
+        prunePersonalBundles(periodKey, 3);
+
+        Map<String, Object> meta = toStoredFileMeta(saved, outName + " 已生成（"
+                + stacked.setCount + " 套 / " + stacked.dataRowCount + " 行 / "
+                + stacked.sourceFileCount + " 份上传）");
+        meta.put("period", periodKey);
+        meta.put("period_label", periodLabel);
+        meta.put("contributor_count", uniqUsers.size());
+        meta.put("contributors", new ArrayList<>(uniqUsers));
+        meta.put("source_file_count", stacked.sourceFileCount);
+        meta.put("data_row_count", stacked.dataRowCount);
+        meta.put("set_count", stacked.setCount);
+        meta.put("selected_file_ids", new ArrayList<>(selectedIds));
+        meta.put("need_header_confirm", false);
+        meta.put("header_forced", acceptStandardHeader && !headerFileIssues.isEmpty());
+        meta.put("header_file_issues", headerFileIssues);
+        meta.put("reused", false);
+        log.info("机种产销月集成完成 period={} fileId={} sets={} rows={} files={} headerForced={}",
+                periodKey, saved.getId(), stacked.setCount, stacked.dataRowCount, stacked.sourceFileCount,
+                acceptStandardHeader && !headerFileIssues.isEmpty());
+        return meta;
     }
 
     @Override
@@ -759,6 +763,9 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         if (ModelProdSalesConstants.SHEET_PCS_DP_DETAIL.equalsIgnoreCase(slot)) {
             return ModelProdSalesHeaderCatalog.publicPcsHeaders();
         }
+        if (ModelProdSalesConstants.SHEET_PUBLIC_5001.equalsIgnoreCase(slot)) {
+            return ModelProdSalesConstants.PUBLIC_5001_HEADERS;
+        }
         return null;
     }
 
@@ -936,22 +943,26 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
     public Map<String, Object> exportFinalReportAndSave(String mode, Integer bundleFileId, String username)
             throws Exception {
         String actor = requireUsername(username);
-        try (AutoCloseable ignored = ModelProdSalesFinalGenerateGuard.tryEnter(actor)) {
-            if (bundleFileId == null) {
-                throw new IllegalArgumentException("请选择月集成文件后再生成产销表");
-            }
-            ExcelFile bundle = excelFileMapper.selectWithDataById(bundleFileId);
-            if (bundle == null || bundle.getFileData() == null || bundle.getFileData().length == 0) {
-                throw new IllegalArgumentException("月集成文件不存在或内容为空");
-            }
-            if (!FILE_CATEGORY_PERSONAL_BUNDLE.equals(bundle.getFileCategory())) {
-                throw new IllegalArgumentException("所选文件不是月集成，请从月集成列表中选择");
-            }
-            java.time.YearMonth ym = ModelProdSalesPersonalCollectSupport.parsePeriod(bundle.getSheetName());
-            String periodKey = ModelProdSalesPersonalCollectSupport.periodKey(ym);
-            String periodLabel = ModelProdSalesPersonalCollectSupport.periodVersionLabel(ym);
-            List<Integer> yearList = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(ym);
-
+        if (bundleFileId == null) {
+            throw new IllegalArgumentException("请选择月集成文件后再生成产销表");
+        }
+        ExcelFile bundle = excelFileMapper.selectWithDataById(bundleFileId);
+        if (bundle == null || bundle.getFileData() == null || bundle.getFileData().length == 0) {
+            throw new IllegalArgumentException("月集成文件不存在或内容为空");
+        }
+        if (!FILE_CATEGORY_PERSONAL_BUNDLE.equals(bundle.getFileCategory())) {
+            throw new IllegalArgumentException("所选文件不是月集成，请从月集成列表中选择");
+        }
+        java.time.YearMonth ym = ModelProdSalesPersonalCollectSupport.parsePeriod(bundle.getSheetName());
+        String periodKey = ModelProdSalesPersonalCollectSupport.periodKey(ym);
+        String periodLabel = ModelProdSalesPersonalCollectSupport.periodVersionLabel(ym);
+        List<Integer> yearList = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(ym);
+        boolean formulaMode = !ModelProdSalesConstants.MODE_DATA.equalsIgnoreCase(mode);
+        String modeKey = formulaMode ? "formula" : "data";
+        String runningName = periodKey + (formulaMode ? " 公式版生成中…" : " 数据版生成中…");
+        String jobId = ModelProdSalesFinalGenerateGuard.begin(
+                ModelProdSalesFinalGenerateGuard.KIND_EXPORT_FINAL, actor, modeKey, periodKey, runningName);
+        try {
             List<ExcelFile> publicSheets = excelFileMapper.selectListWithDataByCategory(FILE_CATEGORY_PUBLIC);
             List<byte[]> publicBytes = new ArrayList<>();
             List<String> publicSheetNames = new ArrayList<>();
@@ -970,7 +981,6 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 throw new IllegalStateException("请先上传公共数据 Excel（至少包含一个 Sheet，如 PCS_DP_DETAIL）");
             }
 
-            boolean formulaMode = !ModelProdSalesConstants.MODE_DATA.equalsIgnoreCase(mode);
             XSSFWorkbook publicWb = null;
             XSSFWorkbook adaptedWb = null;
             XSSFWorkbook mergedWb = null;
@@ -979,6 +989,9 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 publicWb = ModelProdSalesPublicSheetSupport.mergePublicSheetsToWorkbook(publicBytes);
                 adaptedWb = ModelProdSalesBundleSourceAdapter.adaptToWorkbook(bundle.getFileData(), yearList);
                 mergedWb = ModelProdSalesWorkbookMergeSupport.mergeWorkbooks(publicWb, adaptedWb);
+                if (mergedWb == publicWb) {
+                    publicWb = null; // 所有权已交给 mergedWb，避免二次 close
+                }
                 ModelProdSalesLayout.setPeriodAnchor(ym);
                 result = integrateEngine.integrate(mergedWb, formulaMode, yearList, false);
                 mergedWb = null; // 所有权已交给 integrate（内部 close）
@@ -1019,6 +1032,8 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             meta.put("period_label", periodLabel);
             meta.put("personal_file_count", 1);
             return meta;
+        } finally {
+            ModelProdSalesFinalGenerateGuard.end(jobId);
         }
     }
 
@@ -1272,10 +1287,14 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         String periodLabel = ModelProdSalesPersonalCollectSupport.periodVersionLabel(ym);
         boolean keepFormulas = !"data".equalsIgnoreCase(mode == null ? "" : mode.trim());
         String modeLabel = keepFormulas ? "汇总（带公式）" : "汇总（纯数据）";
+        String modeKey = keepFormulas ? "formula" : "data";
         if (selectedFileIds == null || selectedFileIds.isEmpty()) {
             throw new IllegalArgumentException("请至少勾选一份产销表");
         }
-        try (AutoCloseable ignored = ModelProdSalesFinalGenerateGuard.tryEnter(actor)) {
+        String runningName = periodKey + " " + modeLabel + "生成中…";
+        String jobId = ModelProdSalesFinalGenerateGuard.begin(
+                ModelProdSalesFinalGenerateGuard.KIND_ROLLUP, actor, modeKey, periodKey, runningName);
+        try {
             List<com.poi.modelprodsales.rollup.ModelProdSalesRollupEngine.NamedBytes> sources = new ArrayList<>();
             List<String> sourceNames = new ArrayList<>();
             for (Integer fileId : selectedFileIds) {
@@ -1354,6 +1373,8 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             return meta;
         } catch (com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderException hex) {
             throw new IllegalArgumentException(formatRollupHeaderMessage(hex), hex);
+        } finally {
+            ModelProdSalesFinalGenerateGuard.end(jobId);
         }
     }
 
@@ -1366,22 +1387,36 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
 
     @Override
     public List<Map<String, Object>> listRollupHistory(String period) {
-        List<Map<String, Object>> out = new ArrayList<>();
+        String periodKey = null;
         if (StringUtils.hasText(period)) {
             java.time.YearMonth ym = ModelProdSalesPersonalCollectSupport.parsePeriod(period);
-            String periodKey = ModelProdSalesPersonalCollectSupport.periodKey(ym);
+            periodKey = ModelProdSalesPersonalCollectSupport.periodKey(ym);
+        }
+        List<Map<String, Object>> running = ModelProdSalesFinalGenerateGuard.listRunningJobRows(
+                ModelProdSalesFinalGenerateGuard.KIND_ROLLUP);
+        if (periodKey != null) {
+            final String pk = periodKey;
+            running = running.stream()
+                    .filter(row -> pk.equals(String.valueOf(row.get("period") == null ? "" : row.get("period"))))
+                    .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+        }
+        List<Map<String, Object>> done = new ArrayList<>();
+        if (periodKey != null) {
             List<ExcelFile> files = excelFileMapper.selectListWithoutFileDataByCategoryAndSheet(
                     FILE_CATEGORY_ROLLUP, periodKey);
-            appendRollupHistoryRows(out, files, periodKey);
+            appendRollupHistoryRows(done, files, periodKey);
         } else {
             List<ExcelFile> files = excelFileMapper.selectListWithoutFileDataByCategory(FILE_CATEGORY_ROLLUP);
-            appendRollupHistoryRows(out, files, null);
+            appendRollupHistoryRows(done, files, null);
         }
-        out.sort((a, b) -> {
+        done.sort((a, b) -> {
             String ta = a.get("upload_time") == null ? "" : String.valueOf(a.get("upload_time"));
             String tb = b.get("upload_time") == null ? "" : String.valueOf(b.get("upload_time"));
             return tb.compareTo(ta);
         });
+        List<Map<String, Object>> out = new ArrayList<>(running.size() + done.size());
+        out.addAll(running);
+        out.addAll(done);
         if (out.size() > 80) {
             return out.subList(0, 80);
         }
@@ -1401,6 +1436,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             row.put("file_name", file.getFileName());
             row.put("file_category", file.getFileCategory());
             row.put("mode_label", rollupModeLabelFromFileName(file.getFileName()));
+            row.put("run_status", "done");
             row.put("period", file.getSheetName() != null ? file.getSheetName() : periodKey);
             row.put("upload_time", file.getUploadTime());
             row.put("uploader_username", file.getUploaderUsername());

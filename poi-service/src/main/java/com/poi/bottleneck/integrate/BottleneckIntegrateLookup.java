@@ -350,7 +350,8 @@ public final class BottleneckIntegrateLookup {
             if (!pn.equals(BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColPn() - 1))) {
                 continue;
             }
-            String bomProc = BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColProc() - 1);
+            String bomProc = BottleneckExcelUtils.cellBomProc(
+                    ws, r - 1, ctx.getBomColProc(), ctx.getBomColParent());
             if (bomProc == null || !bomProc.startsWith(BottleneckConstants.PCBA_PREFIX)) {
                 continue;
             }
@@ -479,16 +480,17 @@ public final class BottleneckIntegrateLookup {
             return false;
         }
         String bomModel = BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColModel() - 1);
-        return BottleneckExcelUtils.modelMatches(bomModel, model);
+        return qtyModelHit(ctx, bomModel, model);
     }
 
     private static boolean rowMatchesBom(BottleneckIntegrateContext ctx, Sheet ws, int r,
                                           String model, String proc, String pn) {
-        if (!BottleneckExcelUtils.modelMatches(
-                BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColModel() - 1), model)) {
+        String bomModel = BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColModel() - 1);
+        if (!qtyModelHit(ctx, bomModel, model)) {
             return false;
         }
-        String p = BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColProc() - 1);
+        String p = BottleneckExcelUtils.cellBomProc(
+                ws, r - 1, ctx.getBomColProc(), ctx.getBomColParent());
         if (proc != null && !proc.isEmpty() && !proc.equalsIgnoreCase(p)) {
             return false;
         }
@@ -501,11 +503,12 @@ public final class BottleneckIntegrateLookup {
             return false;
         }
         String bomModel = BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColModel() - 1);
-        if (!BottleneckExcelUtils.modelMatches(bomModel, model)) {
+        if (!qtyModelHit(ctx, bomModel, model)) {
             return false;
         }
         if (BottleneckConstants.ITEM_PCBA.equalsIgnoreCase(planProc)) {
-            String bomProc = BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColProc() - 1).trim();
+            String bomProc = BottleneckExcelUtils.cellBomProc(
+                    ws, r - 1, ctx.getBomColProc(), ctx.getBomColParent()).trim();
             return bomProc.startsWith(BottleneckConstants.PCBA_PREFIX);
         }
         // 其他制程：制程端必须相同（BOSA 只加 BOSA）
@@ -513,8 +516,24 @@ public final class BottleneckIntegrateLookup {
             return false;
         }
         String bomProc = BottleneckExcelUtils.normalizeText(
-                BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColProc() - 1));
+                BottleneckExcelUtils.cellBomProc(ws, r - 1, ctx.getBomColProc(), ctx.getBomColParent()));
         return planProc.equalsIgnoreCase(bomProc);
+    }
+
+    /**
+     * 用量机种命中：有投产机种集时，以 {@link BottleneckExcelUtils#resolveBestPlanModelOwner} 归属为准
+     *（精确优先、模糊取最长）；无数据集时回退精确或双向包含（兼容单测 / 504 短码）。
+     */
+    private static boolean qtyModelHit(BottleneckIntegrateContext ctx, String bomModel, String model) {
+        if (BottleneckExcelUtils.modelEquals(bomModel, model)) {
+            return true;
+        }
+        java.util.List<String> plans = ctx.getPlanModelDataset();
+        if (plans != null && !plans.isEmpty()) {
+            String owner = BottleneckExcelUtils.resolveBestPlanModelOwner(bomModel, plans);
+            return owner != null && BottleneckExcelUtils.modelEquals(owner, model);
+        }
+        return BottleneckExcelUtils.modelMatches(bomModel, model);
     }
 
     /** 对齐 VBA {@code LookupSharedUsageValue}：专用 / 公用 */

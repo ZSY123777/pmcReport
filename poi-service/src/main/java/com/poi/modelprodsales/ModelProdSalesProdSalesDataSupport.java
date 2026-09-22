@@ -81,7 +81,10 @@ public final class ModelProdSalesProdSalesDataSupport {
         if (modelCol < 0 || customerCol < 0 || configCol < 0) {
             return out;
         }
-        int majorCol = modelCol;
+        int majorCol = indexOfHeader(header, "大机种");
+        if (majorCol < 0) {
+            majorCol = modelCol;
+        }
         Map<String, Integer> colByHeader = new LinkedHashMap<>();
         short lastCell = header.getLastCellNum();
         for (int c = 0; c < lastCell; c++) {
@@ -101,7 +104,7 @@ public final class ModelProdSalesProdSalesDataSupport {
                 // 可能未对齐套边界：若业务分类列像首行则仍尝试
                 if (bizCol >= 0) {
                     String biz = ModelProdSalesCellReader.read(sheet, r, bizCol);
-                    if (!ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES[0].equals(biz)) {
+                    if (!ModelProdSalesConstants.isSalesForecastBizCategory(biz)) {
                         continue;
                     }
                 } else {

@@ -27,8 +27,8 @@ public final class ModelProdSalesExcelUtils {
         return ".xlsx";
     }
 
-    /** 千分位；0 显示为 "-" */
-    public static final String NUM_FORMAT_THOUSAND_DASH = "#,##0_);(#,##0;\"-\"";
+    /** 千分位；正数 70、负数 -70、0 显示为 "-" */
+    public static final String NUM_FORMAT_THOUSAND_DASH = "#,##0;-#,##0;\"-\"";
 
     public static String formatBytes(long bytes) {
         if (bytes < 1024) {

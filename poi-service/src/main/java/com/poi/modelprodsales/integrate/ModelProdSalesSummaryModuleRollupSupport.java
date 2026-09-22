@@ -13,7 +13,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 产销汇总：各项月/周 = SUM(各产销xxxx 同<strong>套实例</strong>同格)，随厂别表公式/数值实时联动。
+ * 产销汇总：除「销售预测」外，各项月/周 = SUM(各产销xxxx 同<strong>套实例</strong>同格)。
+ * 「销售预测」保持直链「项目汇总」（项目级全量，不经厂别量产PC过滤）。
  * 同唯一键多套各 SUM 各的，不合并。产销xxxx 本身直链「项目汇总」。
  * <p>厂别格空常为文本「-」，相加须 {@link ModelProdSalesExcelFormula#sumRefsCoerced}，避免 #VALUE!。</p>
  */
@@ -52,9 +53,14 @@ public final class ModelProdSalesSummaryModuleRollupSupport {
             return;
         }
         ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
-        int[] rollupItems = new int[ModelProdSalesLayout.ITEM_LABELS.length];
+        int[] rollupItems = new int[ModelProdSalesLayout.ITEM_LABELS.length - 1];
+        int n = 0;
         for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
-            rollupItems[i] = i;
+            // 销售预测保持直链「项目汇总」，不 SUM 厂别（厂别常因量产PC过滤为 0）
+            if (i == ModelProdSalesLayout.ITEM_SALES_FORECAST) {
+                continue;
+            }
+            rollupItems[n++] = i;
         }
         Map<Integer, Map<String, Integer>> summaryRowsByItem =
                 new LinkedHashMap<Integer, Map<String, Integer>>();
@@ -67,7 +73,9 @@ public final class ModelProdSalesSummaryModuleRollupSupport {
         }
 
         for (String plantId : plantIds) {
-            if (plantId == null || plantId.trim().isEmpty()) {
+            if (plantId == null || plantId.trim().isEmpty()
+                    || ModelProdSalesConstants.isPublicTailSheet(plantId)
+                    || ModelProdSalesConstants.isPublicSheetSlot(plantId)) {
                 continue;
             }
             String sheetName = ModelProdSalesConstants.plantOutputSheetName(plantId);

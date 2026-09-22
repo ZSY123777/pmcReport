@@ -73,6 +73,10 @@ public final class ModelProdSalesPublicSheetSupport {
             if (matched == null) {
                 throw new IllegalArgumentException(missingSlotSheetMessage(target, names));
             }
+            if (ModelProdSalesConstants.isPublicTailSheet(target) && src instanceof XSSFWorkbook) {
+                // 5001 原样透传：不逐格拷贝（cloneStyleFrom 会丢掉主题色/条件格式/页签色）
+                return new SheetBlob(target, keepOnlySheet(src, matched, target));
+            }
             return new SheetBlob(target, toSingleSheetWorkbook(src, matched, target));
         }
     }
@@ -121,9 +125,10 @@ public final class ModelProdSalesPublicSheetSupport {
 
     /** 同 {@link #mergePublicSheets}，返回工作簿（调用方 close）。 */
     public static XSSFWorkbook mergePublicSheetsToWorkbook(List<byte[]> singleSheetWorkbooks) throws Exception {
-        XSSFWorkbook dest = new XSSFWorkbook();
+        XSSFWorkbook dest = null;
+        List<Workbook> toClose = new ArrayList<>();
         try {
-            Map<String, Boolean> used = new LinkedHashMap<>();
+            List<Workbook> sources = new ArrayList<>();
             if (singleSheetWorkbooks != null) {
                 int idx = 0;
                 for (byte[] bytes : singleSheetWorkbooks) {
@@ -131,18 +136,48 @@ public final class ModelProdSalesPublicSheetSupport {
                         continue;
                     }
                     idx++;
-                    try (Workbook src = ModelProdSalesPoiBootstrap.openWorkbook(bytes, "公共Sheet#" + idx)) {
-                        for (int i = 0; i < src.getNumberOfSheets(); i++) {
-                            Sheet sheet = src.getSheetAt(i);
-                            String name = sheet.getSheetName();
-                            if (name == null || name.isBlank() || used.containsKey(name)) {
-                                continue;
-                            }
-                            Sheet destSheet = dest.createSheet(safeSheetName(name));
-                            copySheet(sheet, destSheet, dest);
-                            used.put(name, Boolean.TRUE);
-                        }
+                    sources.add(ModelProdSalesPoiBootstrap.openWorkbook(bytes, "公共Sheet#" + idx));
+                }
+            }
+            int passIdx = -1;
+            for (int i = 0; i < sources.size(); i++) {
+                Workbook w = sources.get(i);
+                if (!(w instanceof XSSFWorkbook)) {
+                    continue;
+                }
+                for (int s = 0; s < w.getNumberOfSheets(); s++) {
+                    if (ModelProdSalesConstants.isPublicTailSheet(w.getSheetName(s))) {
+                        dest = (XSSFWorkbook) w;
+                        passIdx = i;
+                        break;
                     }
+                }
+                if (dest != null) {
+                    break;
+                }
+            }
+            if (dest == null) {
+                dest = new XSSFWorkbook();
+            }
+            Map<String, Boolean> used = new LinkedHashMap<>();
+            for (int i = 0; i < dest.getNumberOfSheets(); i++) {
+                used.put(dest.getSheetName(i), Boolean.TRUE);
+            }
+            for (int i = 0; i < sources.size(); i++) {
+                Workbook src = sources.get(i);
+                if (i == passIdx) {
+                    continue;
+                }
+                toClose.add(src);
+                for (int s = 0; s < src.getNumberOfSheets(); s++) {
+                    Sheet sheet = src.getSheetAt(s);
+                    String name = sheet.getSheetName();
+                    if (name == null || name.isBlank() || used.containsKey(name)) {
+                        continue;
+                    }
+                    Sheet destSheet = dest.createSheet(safeSheetName(name));
+                    copySheet(sheet, destSheet, dest);
+                    used.put(name, Boolean.TRUE);
                 }
             }
             if (dest.getNumberOfSheets() == 0) {
@@ -150,8 +185,22 @@ public final class ModelProdSalesPublicSheetSupport {
             }
             return dest;
         } catch (Exception ex) {
-            dest.close();
+            if (dest != null) {
+                try {
+                    dest.close();
+                } catch (Exception ignore) {
+                    // ignore
+                }
+            }
             throw ex;
+        } finally {
+            for (Workbook w : toClose) {
+                try {
+                    w.close();
+                } catch (Exception ignore) {
+                    // ignore
+                }
+            }
         }
     }
 
@@ -176,6 +225,36 @@ public final class ModelProdSalesPublicSheetSupport {
             cleaned = "Sheet";
         }
         return cleaned.length() <= 31 ? cleaned : cleaned.substring(0, 31);
+    }
+
+    /**
+     * 在原工作簿内只留目标 Sheet 再写出，保留主题色、条件格式、页签色、绘图。
+     * 会改动 {@code src}（删其它 Sheet）；调用方随后应关闭且不再读其它表。
+     */
+    static byte[] keepOnlySheet(Workbook src, Sheet srcSheet, String destSheetName) throws Exception {
+        if (src == null || srcSheet == null) {
+            throw new IllegalArgumentException("源工作簿/Sheet 不能为空");
+        }
+        int keepIdx = src.getSheetIndex(srcSheet);
+        if (keepIdx < 0) {
+            throw new IllegalStateException("未找到待保留 Sheet");
+        }
+        for (int i = src.getNumberOfSheets() - 1; i >= 0; i--) {
+            if (i != keepIdx) {
+                src.removeSheetAt(i);
+                if (i < keepIdx) {
+                    keepIdx--;
+                }
+            }
+        }
+        String want = safeSheetName(destSheetName);
+        if (!want.equals(src.getSheetName(0))) {
+            src.setSheetName(0, want);
+        }
+        try (ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            src.write(bos);
+            return bos.toByteArray();
+        }
     }
 
     private static void copySheet(Sheet src, Sheet dest, Workbook destWb) {

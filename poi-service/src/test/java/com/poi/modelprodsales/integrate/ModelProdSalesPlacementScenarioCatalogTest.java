@@ -161,18 +161,18 @@ class ModelProdSalesPlacementScenarioCatalogTest {
             Sheet sheet = wb.getSheetAt(0);
             ModelProdSalesBundleSheetIndex idx = ModelProdSalesBundleSheetIndex.build(sheet, YEARS);
             Map<String, String> fixed = new HashMap<String, String>();
-            fixed.put("厂区-DP", "5000-TL");
+            fixed.put("量产PC", "5000-TL");
             fixed.put("客户", "客户A");
-            fixed.put("国别", "CN");
-            fixed.put("系列", "系列A");
-            fixed.put("机种", "机种A");
-            fixed.put("版本", "V1");
-            fixed.put("项目代码", "P001");
+            fixed.put("机种-DP/MRP", "机种A");
+            fixed.put("大机种", "机种A");
+            fixed.put("项目号", "P001");
+            fixed.put("配置", "配置A");
+            fixed.put("PIC版本", "PIC");
             Integer suite = Integer.valueOf(ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW);
             List<ModelProdSalesRecord> plants = new ArrayList<ModelProdSalesRecord>();
-            plants.add(new ModelProdSalesRecord("大机种A", "机种A", "客户A", "配置A",
+            plants.add(new ModelProdSalesRecord("机种A", "机种A", "客户A", "配置A",
                     "1000", suite, null, -4, true, fixed));
-            plants.add(new ModelProdSalesRecord("大机种A", "机种A", "客户A", "配置A",
+            plants.add(new ModelProdSalesRecord("机种A", "机种A", "客户A", "配置A",
                     "5000", suite, null, -4, true, fixed));
             ModelProdSalesBundleSheetIndex.installDpMultiPlantProducts(plants);
             ModelProdSalesRecord plant1000 = plants.get(0);
@@ -435,25 +435,25 @@ class ModelProdSalesPlacementScenarioCatalogTest {
     private static List<ModelProdSalesRecord> buildPlants(Scenario s) {
         Integer suite = Integer.valueOf(ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW);
         Map<String, String> fixed = new HashMap<String, String>();
-        fixed.put("厂区-DP", s.plantDp);
+        fixed.put("量产PC", s.plantDp);
         fixed.put("客户", "客户A");
-        fixed.put("国别", "CN");
-        fixed.put("系列", "系列A");
-        fixed.put("机种", "机种A");
-        fixed.put("版本", "V1");
-        fixed.put("项目代码", "P001");
+        fixed.put("机种-DP/MRP", "机种A");
+        fixed.put("大机种", "机种A");
+        fixed.put("项目号", "P001");
+        fixed.put("配置", "配置A");
+        fixed.put("PIC版本", "PIC");
         List<ModelProdSalesRecord> out = new ArrayList<ModelProdSalesRecord>();
         if (s.crossPlant) {
-            out.add(new ModelProdSalesRecord("大机种A", "机种A", "客户A", "配置A",
+            out.add(new ModelProdSalesRecord("机种A", "机种A", "客户A", "配置A",
                     "1000", suite, null, -4, true, fixed));
-            out.add(new ModelProdSalesRecord("大机种A", "机种A", "客户A", "配置A",
+            out.add(new ModelProdSalesRecord("机种A", "机种A", "客户A", "配置A",
                     "5000", suite, null, -4, true, fixed));
             if (s.o5000 == null && s.m5000 == null && !s.module5000FromSep15) {
-                out.add(new ModelProdSalesRecord("大机种A", "机种A", "客户A", "配置A",
+                out.add(new ModelProdSalesRecord("机种A", "机种A", "客户A", "配置A",
                         "2000", suite, null, -4, true, fixed));
             }
         } else {
-            out.add(new ModelProdSalesRecord("大机种A", "机种A", "客户A", "配置A",
+            out.add(new ModelProdSalesRecord("机种A", "机种A", "客户A", "配置A",
                     s.plantId, suite, null, -4, false, fixed));
         }
         return out;
@@ -473,7 +473,7 @@ class ModelProdSalesPlacementScenarioCatalogTest {
         sb.append("| 投产计划-DP | lead = \\|光周期\\| + \\|模周期\\| [+ 跨厂1]；销售周 S → DP 落在 S − lead |\n");
         sb.append("| 跨厂 +1 | 多厂且：本厂光有值且（模空或光%小于模%） |\n");
         sb.append("| DP 量 | ROUND(销售 / (光良率×模良率) × 光学厂别比例, 0)；比例空/-→0；落在投产比例厂（不按 A 列过滤） |\n");
-        sb.append("| 厂区-DP | 只约束销售预测落厂；投产计划-DP 跟光学/模块投产厂别比例 |\n");
+        sb.append("| 厂区-DP | 销售预测按业务分类括号厂别整额落厂；投产计划-DP 仍跟光学投产厂别比例 |\n");
         sb.append("| 同格多源 | 多销售周 lead 不同落入同一 DP 格时贡献相加；无销量源周不占格（防空周高 lead 挤占） |\n");
         sb.append("| 模块投入 | 写目标周 T 时读瓶颈源周 T − \\|光周期\\| ⇒ 瓶颈在 S → 投入落在 S + \\|光周期\\| |\n");
         sb.append("| 模块产出 | 写目标周 T 时读投入源周 T − \\|模周期\\| ⇒ 投入在 S → 产出落在 S + \\|模周期\\| |\n");
@@ -518,7 +518,7 @@ class ModelProdSalesPlacementScenarioCatalogTest {
 
     private static String formatDpInput(Scenario s) {
         return String.format(Locale.ROOT,
-                "销售周=%s；销量=%.0f；厂区-DP(A)=%s（需求厂）；投产写厂=%s；"
+                "销售周=%s；销量=%.0f；量产PC=%s（需求厂）；投产写厂=%s；"
                         + "Optics投产厂别=%s；Module投产厂别=%s；"
                         + "周期光=%d；周期模=%d；良率光=%.0f%%；良率模=%.0f%%；跨厂=%s；预测lead=%d；DP预测量=%d",
                 s.salesWeek, s.salesQty, s.plantDp, s.plantId,
@@ -658,9 +658,24 @@ class ModelProdSalesPlacementScenarioCatalogTest {
             row.createCell(3).setCellValue("P001");
             row.createCell(10).setCellValue("配置A");
             row.createCell(17).setCellValue("PIC");
-            row.createCell(bizCol).setCellValue(cats[i]);
-            row.createCell(0).setCellValue(plantDp);
+            if (i == 0) {
+                String plant = extractSalesPlantHint(plantDp);
+                row.createCell(bizCol).setCellValue("销售预测（" + plant + "）");
+            } else {
+                row.createCell(bizCol).setCellValue(cats[i]);
+            }
         }
+    }
+
+    private static String extractSalesPlantHint(String plantDp) {
+        if (plantDp != null) {
+            for (String p : ModelProdSalesConstants.SALES_FORECAST_PLANT_IDS) {
+                if (plantDp.contains(p)) {
+                    return p;
+                }
+            }
+        }
+        return "1000";
     }
 
     // ---------- data types ----------

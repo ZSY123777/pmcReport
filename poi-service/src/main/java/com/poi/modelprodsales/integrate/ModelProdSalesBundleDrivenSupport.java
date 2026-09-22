@@ -20,15 +20,15 @@ import java.util.regex.Pattern;
 /**
  * 从「项目汇总」/月集成解析数据套与有数厂别：
  * <ul>
- *   <li>唯一键 = 全部主数据列；同键多套并存，不按键去重合并</li>
+ *   <li>唯一键 = A–R 主数据列；同键合并为一套</li>
  *   <li>厂别套（产销xxxx）：Optics/Module「投产厂别 (xxxx)」有动态列值 → 出该厂别套</li>
- *   <li>项目套（产销汇总）：每个源套各出一套，公式按套实例直链</li>
+ *   <li>销售预测按业务分类括号厂别落位，不按光学投产比例分摊</li>
+ *   <li>项目套（产销汇总）：同 A–R 合并后各出一套</li>
  * </ul>
  */
 public final class ModelProdSalesBundleDrivenSupport {
 
     private static final Pattern PLANT_BIZ = Pattern.compile("投产厂别\\s*\\((\\d+)\\)");
-    private static final String BIZ_SALES = "销售预测";
     private static final String BIZ_OPTICS_CYCLE = "Optics 周期";
 
     private ModelProdSalesBundleDrivenSupport() {
@@ -110,17 +110,20 @@ public final class ModelProdSalesBundleDrivenSupport {
         if (modelCol == null || customerCol == null || configCol == null || bizCol == null) {
             return empty();
         }
-        Integer majorCol = modelCol;
+        Integer majorCol = ModelProdSalesConstants.resolveMajorModelCol(colByHeader, modelCol);
+        if (majorCol == null) {
+            return empty();
+        }
 
         int setSize = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
-        List<ModelProdSalesRecord> records = new ArrayList<ModelProdSalesRecord>();
-        List<ModelProdSalesRecord> projectRecords = new ArrayList<ModelProdSalesRecord>();
+        Map<String, ModelProdSalesRecord> projectByKey = new LinkedHashMap<String, ModelProdSalesRecord>();
+        Map<String, ModelProdSalesRecord> plantByKey = new LinkedHashMap<String, ModelProdSalesRecord>();
         Set<String> plantIdSet = new TreeSet<String>();
         int lastRow = sheet.getLastRowNum();
 
         for (int r = headerRow0 + 1; r <= lastRow; ) {
             String biz = ModelProdSalesCellReader.read(sheet, r, bizCol);
-            if (!BIZ_SALES.equals(biz == null ? null : biz.trim())) {
+            if (!ModelProdSalesConstants.isSalesForecastBizCategory(biz)) {
                 r++;
                 continue;
             }
@@ -142,31 +145,69 @@ public final class ModelProdSalesBundleDrivenSupport {
                 }
             }
             Map<String, String> fixedFields = readFixedFields(sheet, r, colByHeader);
-            Integer cycleWeeks = readCycleWeeks(sheet, bizRows.get(BIZ_OPTICS_CYCLE), dynCols);
+            Integer cycleWeeks = readCycleWeeks(sheet, findBizRow(bizRows, BIZ_OPTICS_CYCLE), dynCols);
             Set<String> plants = detectPlants(sheet, bizRows, dynCols, fixedColCount);
+            String salesPlantId = ModelProdSalesConstants.parseExclusiveSalesForecastPlant(
+                    biz == null ? null : biz.trim());
 
-            // 项目级套：无厂别比例；同唯一键多套并存（不按键去重）
             ModelProdSalesRecord projectRec = new ModelProdSalesRecord(
                     major, model, customer, config, null, Integer.valueOf(r), null, cycleWeeks,
-                    plants.size() > 1, fixedFields);
-            projectRecords.add(projectRec);
+                    plants.size() > 1, fixedFields, salesPlantId);
+            String productKey = projectRec.productUniqueKey();
+            ModelProdSalesRecord existingProject = projectByKey.get(productKey);
+            if (existingProject == null) {
+                projectByKey.put(productKey, projectRec);
+            } else if (!existingProject.hasSalesPlantId() && projectRec.hasSalesPlantId()) {
+                projectByKey.put(productKey, projectRec);
+            }
 
             for (String plantId : plants) {
+                String salesForPlant = plantId.equals(salesPlantId) ? salesPlantId : null;
                 ModelProdSalesRecord record = new ModelProdSalesRecord(
                         major, model, customer, config, plantId, Integer.valueOf(r), null, cycleWeeks,
-                        false, fixedFields);
-                records.add(record);
+                        false, fixedFields, salesForPlant);
+                String plantKey = record.plantRecordKey();
+                ModelProdSalesRecord existing = plantByKey.get(plantKey);
+                if (existing == null) {
+                    plantByKey.put(plantKey, record);
+                } else if (!existing.hasSalesPlantId() && record.hasSalesPlantId()) {
+                    // 同 A–R+厂别合并：保留带销售落位的那套
+                    plantByKey.put(plantKey, record);
+                }
                 plantIdSet.add(plantId);
             }
             r += setSize;
         }
 
-        if (records.isEmpty() && projectRecords.isEmpty()) {
+        if (plantByKey.isEmpty() && projectByKey.isEmpty()) {
             return empty();
         }
-        records = ModelProdSalesDatasetBuilder.applyCrossPlantFlags(records);
-        projectRecords = ModelProdSalesDatasetBuilder.applyCrossPlantFlags(projectRecords);
+        List<ModelProdSalesRecord> records =
+                ModelProdSalesDatasetBuilder.applyCrossPlantFlags(new ArrayList<ModelProdSalesRecord>(plantByKey.values()));
+        List<ModelProdSalesRecord> projectRecords =
+                ModelProdSalesDatasetBuilder.applyCrossPlantFlags(new ArrayList<ModelProdSalesRecord>(projectByKey.values()));
         return new Result(new ArrayList<String>(plantIdSet), records, projectRecords);
+    }
+
+    private static Integer findBizRow(Map<String, Integer> bizRows, String want) {
+        if (bizRows == null || want == null) {
+            return null;
+        }
+        Integer exact = bizRows.get(want);
+        if (exact != null) {
+            return exact;
+        }
+        String compactWant = want.replace(" ", "").replace("\u3000", "").trim().toUpperCase();
+        for (Map.Entry<String, Integer> e : bizRows.entrySet()) {
+            if (e.getKey() == null) {
+                continue;
+            }
+            String c = e.getKey().replace(" ", "").replace("\u3000", "").trim().toUpperCase();
+            if (c.equals(compactWant)) {
+                return e.getValue();
+            }
+        }
+        return null;
     }
 
     private static Map<String, String> readFixedFields(Sheet sheet, int setStartRow0,
@@ -176,13 +217,13 @@ public final class ModelProdSalesBundleDrivenSupport {
             if (ModelProdSalesConstants.COL_BIZ_CATEGORY.equals(h)) {
                 continue;
             }
-            Integer c = colByHeader.get(h);
+            Integer c = ModelProdSalesConstants.findHeaderCol(colByHeader, h);
             if (c == null) {
                 continue;
             }
             String v = ModelProdSalesCellReader.read(sheet, setStartRow0, c);
             if (v != null && !v.trim().isEmpty()) {
-                out.put(h, v.trim());
+                out.put(ModelProdSalesConstants.canonicalFixedHeader(h), v.trim());
             }
         }
         return out;
@@ -201,7 +242,12 @@ public final class ModelProdSalesBundleDrivenSupport {
                 continue;
             }
             if (rowHasAnyDynamicValue(sheet, e.getValue(), dynCols, fixedColCount)) {
-                plants.add(m.group(1));
+                String plantId = m.group(1);
+                if (ModelProdSalesConstants.isPublicTailSheet(plantId)
+                        || ModelProdSalesConstants.isPublicSheetSlot(plantId)) {
+                    continue;
+                }
+                plants.add(plantId);
             }
         }
         return plants;
@@ -247,10 +293,14 @@ public final class ModelProdSalesBundleDrivenSupport {
             if (c == null) {
                 continue;
             }
-            Integer parsed = ModelProdSalesBundleSheetIndex.parseCycleWeeksValue(
-                    ModelProdSalesCellReader.read(sheet, row0, c));
-            if (parsed != null) {
-                return parsed;
+            String text = ModelProdSalesCellReader.read(sheet, row0, c);
+            if (text == null || text.trim().isEmpty() || "-".equals(text.trim())) {
+                continue;
+            }
+            try {
+                return Integer.valueOf((int) Math.round(Double.parseDouble(text.trim())));
+            } catch (NumberFormatException ignored) {
+                // next
             }
         }
         return null;

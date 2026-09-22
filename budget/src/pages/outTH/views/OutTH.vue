@@ -228,6 +228,12 @@
             @click="openSplitForSelectedForm">
             拆单
           </el-button>
+          <el-button
+            plain
+            class="toolbar-btn"
+            @click="openOpHistoryDialog">
+            操作记录
+          </el-button>
       </div>
       <div v-if="currentSlicerFields.length || showFormNoFilter || showWarehouseFilter || showModelFilter" class="slicer-panel-right">
         <span class="slicer-panel-label">筛选</span>
@@ -655,7 +661,11 @@
                     {{ normalizeUrgencyLevel(row.urgencyLevel) || '一般' }}
                   </span>
                 </div>
-                <template v-else-if="col.prop === 'warehouseLocation'">{{ formatWarehouseLocationDisplay(row) || '—' }}</template>
+                <span
+                  v-else-if="col.prop === 'warehouseLocation'"
+                  :class="{ 'warehouse-alert-9036': isAlertWarehouse9036(row) }">
+                  {{ formatWarehouseLocationDisplay(row) || '—' }}
+                </span>
                 <span
                   v-else-if="isOutThDateColumn(col.prop)"
                   class="out-th-date-cell"
@@ -704,6 +714,8 @@
       :form="formDrawerForm"
       :logs="formDrawerLogs"
       :logs-loading="formDrawerLogsLoading"
+      :op-logs="formDrawerOpLogs"
+      :op-logs-loading="formDrawerOpLogsLoading"
       :form-no-trace="formDrawerNoTrace"
       :form-no-trace-loading="formDrawerNoTraceLoading"
       :normalize-status="normalizeOutThStatus" />
@@ -887,14 +899,13 @@
                   <div
                     v-else-if="isFillWarehouseColumn(col.prop)"
                     class="warehouse-cell"
+                    :class="{ 'warehouse-alert-9036': String(row.warehouseLocation || '').trim() === '9036' }"
                     @click.stop
                     @paste.prevent="handleFillPaste">
                     <el-select
                       class="warehouse-select"
                       :model-value="String(row.warehouseLocation || '').trim() || undefined"
                       filterable
-                      allow-create
-                      default-first-option
                       :filter-method="filterWarehouseSelectOptions"
                       placeholder="输入模糊匹配仓位"
                       size="small"
@@ -1062,6 +1073,34 @@
       <p class="eeh-tip">每次点「确认批量保存」记一条；摘要含成功行数与涉及单号。</p>
       <template #footer>
         <el-button type="primary" @click="extendedEntryHistoryVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 全局操作记录：添加 / 修改 / 删除 -->
+    <el-dialog
+      v-model="opHistoryVisible"
+      title="操作记录"
+      width="920px"
+      append-to-body
+      class="extended-entry-history-dialog"
+      @opened="loadOpHistory">
+      <div class="eeh-toolbar">
+        <el-input
+          v-model="opHistoryKeyword"
+          clearable
+          size="small"
+          class="eeh-search"
+          placeholder="搜索单号 / 操作人 / 内容 / 类型"
+          @keyup.enter="loadOpHistory" />
+        <el-button size="small" type="primary" plain :loading="opHistoryLoading" @click="loadOpHistory">
+          查询
+        </el-button>
+        <span class="eeh-meta">最近 {{ opHistoryRows.length }} 条</span>
+      </div>
+      <FormOpLogPanel :rows="opHistoryRows" :loading="opHistoryLoading" show-form-no />
+      <p class="eeh-tip">修改记录会列出字段「旧值 → 新值」；删除单据后仍保留历史。</p>
+      <template #footer>
+        <el-button type="primary" @click="opHistoryVisible = false">关闭</el-button>
       </template>
     </el-dialog>
 
@@ -1250,6 +1289,18 @@
               :current-form-no="detailDrawerRow.formNo" />
             <p v-else class="detail-drawer-status-note">暂无关联单号</p>
           </div>
+        </section>
+
+        <section class="detail-drawer-section">
+          <div class="detail-drawer-section-title">
+            <el-icon><Clock /></el-icon>
+            <span>操作记录</span>
+            <em>添加 / 修改 / 删除</em>
+          </div>
+          <FormOpLogPanel
+            :rows="detailDrawerOpLogs"
+            :loading="detailDrawerOpLogsLoading"
+            :show-form-no="!detailDrawerRow.formId" />
         </section>
       </div>
     </el-drawer>
@@ -2007,6 +2058,7 @@ import { FileVaultAuthShell, clearAuth, formatApiError, isEmbedRequested, OUT_TH
 import { OutThRolesPanel } from '@userManage'
 import FormDrawer from '../components/FormDrawer.vue'
 import FormNoTracePanel from '../components/FormNoTracePanel.vue'
+import FormOpLogPanel from '../components/FormOpLogPanel.vue'
 import FormEditorDialog from '../components/FormEditorDialog.vue'
 import FormGuideDialog from '../components/FormGuideDialog.vue'
 import ExportDialog from '../components/ExportDialog.vue'
@@ -2043,6 +2095,8 @@ import {
   getOutThForm,
   getOutThFormShares,
   getOutThFormStatusLogs,
+  getOutThFormOpLogs,
+  getOutThRecentOpLogs,
   getOutThFormNoTrace,
   getOutThLedger,
   getOutThLedgerReadonly,
@@ -2092,7 +2146,7 @@ const UNIFIED_COLUMNS = [
   { prop: 'version', label: '版本', width: 90, required: true, tip: '必填；须与物料库 Vw_MtrBasicInfo 同料号的 Rev 一致' },
   { prop: 'description', label: '描述（可自动获取）', width: 180, tip: '可手填；有料号时点「自动获取」按料号取描述。自动获取会覆盖已有内容' },
   { prop: 'boxCount', label: '箱数', width: 80 },
-  { prop: 'quantityPc', label: '数量（PC）', width: 80 },
+  { prop: 'quantityPc', label: '数量（PC）', width: 80, required: true, tip: '必填' },
   { prop: 'receiver', label: '接收人', width: 100 },
   { prop: 'pmc', label: 'PMC', width: 100 },
   { prop: 'outsourceStaff', label: '外发人员', width: 100 },
@@ -2173,7 +2227,7 @@ const FORM_LINE_COLUMNS = (() => {
     if (!c) return null
     return {
       ...c,
-      required: ['warehouseLocation', 'project', 'projectNo', 'poSample', 'model', 'version'].includes(c.prop),
+      required: ['warehouseLocation', 'project', 'projectNo', 'poSample', 'model', 'version', 'quantityPc'].includes(c.prop),
       readonly: c.readonly || p === 'customsInfo'
     }
   }).filter(Boolean)
@@ -2577,7 +2631,7 @@ function cloneFillRowsWithNormalizedDates(rows) {
 
 const OUT_TH_STATUS_OPTIONS = ['待办', '已外发', '结案']
 const OUT_TH_CUSTOMS_OPTIONS = ['有', '无']
-const OUT_TH_REQUIRED_PROPS = new Set(['warehouseLocation', 'actualSuzhouDate', 'project', 'projectNo', 'poSample', 'model', 'version'])
+const OUT_TH_REQUIRED_PROPS = new Set(['warehouseLocation', 'actualSuzhouDate', 'project', 'projectNo', 'poSample', 'model', 'version', 'quantityPc'])
 const EXTENDED_REQUIRED_PROPS = new Set(['formNo', 'model', 'version', 'poSample', 'waybillNo'])
 const OUT_TH_URGENCY_OPTIONS = ['高', '中', '一般']
 
@@ -3235,6 +3289,8 @@ const formDrawerVisible = ref(false)
 const formDrawerForm = ref(null)
 const formDrawerLogs = ref([])
 const formDrawerLogsLoading = ref(false)
+const formDrawerOpLogs = ref([])
+const formDrawerOpLogsLoading = ref(false)
 const formDrawerNoTrace = ref(null)
 const formDrawerNoTraceLoading = ref(false)
 const formSplitVisible = ref(false)
@@ -3657,7 +3713,7 @@ const importDialogMeta = computed(() => {
   }
   return {
     title: '导入 - 新增物料',
-    hint: '表头与「新增物料」填写列一致（含顺序）；含紧急程度（仅高/中/一般）；仓位必填（SAP 或仓库名称）；不含产品组/箱数/接收人/外发/类型/季度、运单号/OA/MC（改扩展录入填）。日期规范为 YYYY/MM/DD。',
+    hint: '表头与「新增物料」填写列一致（含顺序）；含紧急程度（仅高/中/一般）；仓位、出苏州日期、项目、项目号、PO&样品、料号、版本、数量（PC）必填；不含产品组/箱数/接收人/外发/类型/季度、运单号/OA/MC（改扩展录入填）。日期规范为 YYYY/MM/DD。',
     columns: toImportColumns(MATERIAL_IMPORT_COLUMNS),
     templateFileName: 'OutTH_新增物料_导入模板.xlsx'
   }
@@ -4269,6 +4325,8 @@ const detailDrawerRow = ref(null)
 const detailDrawerTab = ref('detail')
 const detailDrawerLogs = ref([])
 const detailDrawerLogsLoading = ref(false)
+const detailDrawerOpLogs = ref([])
+const detailDrawerOpLogsLoading = ref(false)
 const detailDrawerNoTrace = ref(null)
 const detailDrawerNoTraceLoading = ref(false)
 
@@ -4297,29 +4355,39 @@ async function openDetailDrawer(row, tab) {
   detailDrawerTab.value = 'detail'
   detailDrawerVisible.value = true
   detailDrawerLogs.value = []
+  detailDrawerOpLogs.value = []
   detailDrawerNoTrace.value = null
   const id = row?.id
   if (id == null || id === '') return
   detailDrawerLogsLoading.value = true
+  detailDrawerOpLogsLoading.value = true
   detailDrawerNoTraceLoading.value = !!row.formId
   try {
     if (row.formId) {
-      const [logsRes, traceRes] = await Promise.all([
+      const [logsRes, opRes, traceRes] = await Promise.all([
         getOutThFormStatusLogs(row.formId),
+        getOutThFormOpLogs(row.formId),
         getOutThFormNoTrace(row.formId)
       ])
       detailDrawerLogs.value = Array.isArray(logsRes?.data) ? logsRes.data : []
+      detailDrawerOpLogs.value = Array.isArray(opRes?.data) ? opRes.data : []
       detailDrawerNoTrace.value = traceRes?.data || null
     } else {
-      const res = await getOutThStatusLogs({ tabName: detailDrawerTab.value, recordId: id })
-      detailDrawerLogs.value = Array.isArray(res?.data) ? res.data : []
+      const [logsRes, opRes] = await Promise.all([
+        getOutThStatusLogs({ tabName: detailDrawerTab.value, recordId: id }),
+        getOutThRecentOpLogs({ keyword: `物料#${id}`, limit: 100 })
+      ])
+      detailDrawerLogs.value = Array.isArray(logsRes?.data) ? logsRes.data : []
+      detailDrawerOpLogs.value = Array.isArray(opRes?.data) ? opRes.data : []
     }
   } catch (error) {
     detailDrawerLogs.value = []
+    detailDrawerOpLogs.value = []
     detailDrawerNoTrace.value = null
     ElMessage.error(formatApiError(error, '加载状态流转失败'))
   } finally {
     detailDrawerLogsLoading.value = false
+    detailDrawerOpLogsLoading.value = false
     detailDrawerNoTraceLoading.value = false
   }
 }
@@ -5035,25 +5103,31 @@ async function openFormDrawer(row) {
   if (!row?.id) return
   formDrawerVisible.value = true
   formDrawerLogs.value = []
+  formDrawerOpLogs.value = []
   formDrawerNoTrace.value = null
   formDrawerLogsLoading.value = true
+  formDrawerOpLogsLoading.value = true
   formDrawerNoTraceLoading.value = true
   try {
-    const [formRes, logsRes, traceRes] = await Promise.all([
+    const [formRes, logsRes, opRes, traceRes] = await Promise.all([
       getOutThForm(row.id),
       getOutThFormStatusLogs(row.id),
+      getOutThFormOpLogs(row.id),
       getOutThFormNoTrace(row.id)
     ])
     formDrawerForm.value = formRes?.data || { ...row }
     formDrawerLogs.value = Array.isArray(logsRes?.data) ? logsRes.data : []
+    formDrawerOpLogs.value = Array.isArray(opRes?.data) ? opRes.data : []
     formDrawerNoTrace.value = traceRes?.data || null
   } catch (error) {
     formDrawerForm.value = { ...row }
     formDrawerLogs.value = []
+    formDrawerOpLogs.value = []
     formDrawerNoTrace.value = null
     ElMessage.error(formatApiError(error, '加载单据详情失败'))
   } finally {
     formDrawerLogsLoading.value = false
+    formDrawerOpLogsLoading.value = false
     formDrawerNoTraceLoading.value = false
   }
 }
@@ -5808,6 +5882,32 @@ async function loadExtendedEntryHistory() {
 
 function openExtendedEntryHistoryDialog() {
   extendedEntryHistoryVisible.value = true
+}
+
+const opHistoryVisible = ref(false)
+const opHistoryLoading = ref(false)
+const opHistoryKeyword = ref('')
+const opHistoryRows = ref([])
+
+async function loadOpHistory() {
+  if (opHistoryLoading.value) return
+  opHistoryLoading.value = true
+  try {
+    const res = await getOutThRecentOpLogs({
+      keyword: String(opHistoryKeyword.value || '').trim() || undefined,
+      limit: 200
+    })
+    opHistoryRows.value = Array.isArray(res?.data) ? res.data : []
+  } catch (error) {
+    opHistoryRows.value = []
+    ElMessage.error(formatApiError(error, '加载操作记录失败'))
+  } finally {
+    opHistoryLoading.value = false
+  }
+}
+
+function openOpHistoryDialog() {
+  opHistoryVisible.value = true
 }
 
 const extendedFormPickVisible = ref(false)
@@ -6959,11 +7059,14 @@ function onFillWarehousePick(row, sapLocation) {
 
 function onFillWarehouseBlur(row) {
   if (!row) return
-  if (String(row.warehouseLocation ?? '').trim()) return
   const idx = fillRows.value.indexOf(row)
   const inputs = document.querySelectorAll('.fill-dialog .warehouse-select input')
   const typed = String(inputs[idx]?.value ?? '').trim()
-  if (typed) onFillWarehousePick(row, typed)
+  if (!typed) return
+  const cur = String(row.warehouseLocation ?? '').trim()
+  // 输入框仍是当前 SAP 时无需再解析；输入模糊名/其它 SAP 时回车或失焦解析
+  if (typed === cur) return
+  onFillWarehousePick(row, typed)
 }
 
 function statusTagType(status) {
@@ -7996,6 +8099,12 @@ function formatWarehouseLocationDisplay(row) {
     if (sap) return sap
   }
   return String(row?.warehouseLocation ?? row?.warehouseType ?? '').trim()
+}
+
+/** 仓位 9036：列表加粗标红 */
+function isAlertWarehouse9036(row) {
+  const sap = formatWarehouseLocationDisplay(row)
+  return String(sap || '').trim() === '9036'
 }
 
 function resolveWarehouseLocationInput(text) {
@@ -11439,6 +11548,14 @@ button.guide-jump:hover {
   border-color: transparent !important;
   border-bottom: 1px solid var(--out-border) !important;
 }
+/* 物料列表：表头列之间加竖线分隔 */
+:deep(.demand-plan-like-table.table-detail-data .el-table__header th) {
+  border-right: 1px solid #d0d7e5 !important;
+  border-bottom: 1px solid var(--out-border) !important;
+}
+:deep(.demand-plan-like-table.table-detail-data .el-table__header th:last-child) {
+  border-right: none !important;
+}
 :deep(.demand-plan-like-table .el-table__body td) {
   font-size: 13px !important;
   font-weight: 400 !important;
@@ -11909,7 +12026,10 @@ button.guide-jump:hover {
   line-height: 18px !important;
   background: #f5f7fa !important;
   color: #8c8c8c !important;
-  border-bottom: 1px solid #e8e8e8;
+  border-top: none !important;
+  border-left: none !important;
+  border-right: 1px solid #d0d7e5 !important;
+  border-bottom: 1px solid #e8e8e8 !important;
   position: relative;
   overflow: hidden;
   box-sizing: border-box;
@@ -12051,6 +12171,11 @@ button.guide-jump:hover {
 }
 .fill-dialog .warehouse-select :deep(.el-select__selected-item) {
   font-size: 12px;
+}
+.fill-dialog .warehouse-cell.warehouse-alert-9036 :deep(.el-select__selected-item),
+.fill-dialog .warehouse-cell.warehouse-alert-9036 :deep(.el-select__input) {
+  color: #dc2626 !important;
+  font-weight: 700 !important;
 }
 .fill-dialog .urgency-cell .urgency-label {
   min-width: 0;
@@ -13036,6 +13161,12 @@ button.guide-jump:hover {
 .form-todo-flag.is-vivid-red.is-on {
   color: #d04444 !important;
   font-weight: 600 !important;
+}
+
+/* 仓位 9036：加粗标红 */
+.warehouse-alert-9036 {
+  color: #dc2626;
+  font-weight: 700;
 }
 
 .out-th-month-wheel-popper.el-popper {

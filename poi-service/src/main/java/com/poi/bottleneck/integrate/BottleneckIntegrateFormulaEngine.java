@@ -17,7 +17,8 @@ import java.io.ByteArrayInputStream;
 import java.util.*;
 
 /**
- * 集成数据（公式版）核心引擎，对齐 IntegrateData_Formula_Entry → IntegrateDataCore。
+ * 集成数据（公式版 / 不合并 I 列公式版）核心引擎。
+ * <p>两按钮共用本引擎；与数值版共用机种归属与 {@link BottleneckCacheSheetWriter#writeGlobal} 用量键逻辑。
  */
 @Component
 @Slf4j
@@ -120,6 +121,7 @@ public class BottleneckIntegrateFormulaEngine {
             opLog.step("init", "可集成机种数=" + models.size() + " → " + String.join(" | ", models));
             BottleneckHeapDiag.mark("FORMULA_MODELS_READY", "models=" + models.size());
 
+            // 与数值版、不合并公式版同一套：预读 + _L1Meta 用量键（同机种料号原地刷新）
             cacheSheetWriter.writeGlobal(ctx);
 
             // 不删除任何原有 Sheet；机种表重名时由 prepareOutputSheet 用「机种名（2）」新建

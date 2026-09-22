@@ -26,6 +26,7 @@ import com.poi.mapper.OutThRemarkMapper;
 import com.poi.mapper.OutThStatusChangeLogMapper;
 import com.poi.mapper.OutThTodoMapper;
 import com.poi.outth.OutThFormFields;
+import com.poi.outth.OutThOpChangeDiff;
 import com.poi.outth.OutThRolePermissionService;
 import com.poi.outth.OutThUnifiedFields;
 import com.poi.service.FileVaultAuthService;
@@ -831,6 +832,12 @@ public class OutThServiceImpl implements OutThService {
         out.put("formId", null);
         out.put("formNo", "");
         out.put("viaForm", false);
+        String model = s(e.getModel());
+        String snap = OutThOpChangeDiff.summarizeSnapshot(out, 10);
+        String createDetail = "新增物料：料号 " + (model.isEmpty() ? ("#" + e.getId()) : model)
+                + "（物料id=" + e.getId() + "）";
+        if (!snap.isEmpty()) createDetail += "；" + snap;
+        outThFormOperations.writeMaterialOpLog(null, "物料#" + e.getId(), "create", createDetail, null, actor);
         return out;
     }
 
@@ -853,6 +860,7 @@ public class OutThServiceImpl implements OutThService {
         String keptStatus = normalizeStatus(existing.getStatus());
         String keptCreatedBy = existing.getCreatedBy();
         java.time.LocalDateTime keptCreatedAt = existing.getCreatedAt();
+        Map<String, Object> beforeSnap = OutThUnifiedFields.toRowMap(existing, keptStatus);
         String fb = s(fallbackMonth).isEmpty() ? s(existing.getMonthKey()) : normalizeMonth(fallbackMonth);
         if (fb.isEmpty()) {
             fb = normalizeMonth(null);
@@ -864,6 +872,17 @@ public class OutThServiceImpl implements OutThService {
         preserveDetailAuditFields(existing, keptCreatedBy, keptCreatedAt);
         stampUpdateDetail(existing, username);
         outThDetailMapper.updateById(existing);
+        Map<String, Object> afterSnap = OutThUnifiedFields.toRowMap(existing, keptStatus);
+        List<String> changeBits = OutThOpChangeDiff.diffBusiness(beforeSnap, afterSnap);
+        List<Map<String, Object>> changeItems = OutThOpChangeDiff.diffBusinessItems(beforeSnap, afterSnap);
+        String model = s(existing.getModel());
+        String scope = OutThOpChangeDiff.lineScope(model, null);
+        changeItems = OutThOpChangeDiff.withScope(changeItems, scope, model);
+        String summary = "修改物料：" + scope + "（物料id=" + id + "）";
+        String logDetail = changeBits.isEmpty()
+                ? summary + "（无字段变化）"
+                : OutThOpChangeDiff.buildDetail(summary, OutThOpChangeDiff.prefixScope(scope, changeBits));
+        outThFormOperations.writeMaterialOpLog(null, "物料#" + id, "update", logDetail, changeItems, username);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", existing.getId());
         out.put("pushedToTodo", false);
@@ -879,7 +898,17 @@ public class OutThServiceImpl implements OutThService {
         if (resolveFormIdByLegacyDetail(id) != null) {
             return outThFormOperations.deleteFormBoundDetail(id, username);
         }
-        return outThDetailMapper.deleteById(id) > 0;
+        OutThDetail existing = outThDetailMapper.selectById(id);
+        if (existing == null) return false;
+        String model = s(existing.getModel());
+        boolean ok = outThDetailMapper.deleteById(id) > 0;
+        if (ok) {
+            outThFormOperations.writeMaterialOpLog(null, "物料#" + id, "delete",
+                    "删除物料：料号 " + (model.isEmpty() ? ("#" + id) : model)
+                            + "（物料id=" + id + "）",
+                    null, username);
+        }
+        return ok;
     }
 
     @Override
@@ -2664,6 +2693,11 @@ public class OutThServiceImpl implements OutThService {
     @Override
     public List<Map<String, Object>> listFormOpLogs(Long formId) {
         return outThFormOperations.listFormOpLogs(formId);
+    }
+
+    @Override
+    public List<Map<String, Object>> listRecentOpLogs(String keyword, Integer limit) {
+        return outThFormOperations.listRecentOpLogs(keyword, limit);
     }
 
     @Override

@@ -4,6 +4,7 @@ import com.poi.modelprodsales.integrate.ModelProdSalesCellReader;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnMap;
 import com.poi.modelprodsales.integrate.ModelProdSalesHistoryWeekFoldSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
+import com.poi.modelprodsales.integrate.ModelProdSalesVisualGroupSupport;
 import com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderValidator;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -97,7 +98,9 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                     String name = srcSheet.getSheetName();
                     SheetPlan plan = plans.get(name);
                     if (plan == null) {
-                        copySheetWithStyles(srcSheet, outWb.createSheet(name), outWb, styleMap);
+                        boolean keepMerges = ModelProdSalesConstants.isPublicSheetSlot(name)
+                                || ModelProdSalesConstants.isPublicTailSheet(name);
+                        copySheetWithStyles(srcSheet, outWb.createSheet(name), outWb, styleMap, keepMerges);
                         continue;
                     }
                     if (plan.kind == SheetKind.PROJECT) {
@@ -105,7 +108,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                     } else if (plantYearsSame) {
                         // 年份窗口不变：原样拷贝后就地改写公式列引用
                         Sheet dest = outWb.createSheet(name);
-                        copySheetWithStyles(srcSheet, dest, outWb, styleMap);
+                        copySheetWithStyles(srcSheet, dest, outWb, styleMap, false);
                         rewriteFormulasInPlace(dest, colMaps);
                     } else {
                         rebuildPlantSheet(srcSheet, outWb.createSheet(name), outWb, plan, dstYears, dstYm,
@@ -190,6 +193,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
         String t = name.trim();
         return ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(t)
                 || ModelProdSalesConstants.isSummarySheetName(t)
+                || ModelProdSalesConstants.isGroupSummarySheetName(t)
                 || ModelProdSalesConstants.isPlantOutputSheetName(t);
     }
 
@@ -600,7 +604,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
     }
 
     private static void copySheetWithStyles(Sheet src, Sheet dest, Workbook destWb,
-                                            Map<CellStyle, CellStyle> styleMap) {
+                                            Map<CellStyle, CellStyle> styleMap, boolean keepMerges) {
         int maxCol = 0;
         for (int r = 0; r <= src.getLastRowNum(); r++) {
             Row srcRow = src.getRow(r);
@@ -741,8 +745,10 @@ final class ModelProdSalesFinalWorkbookRollSupport {
             if (c1 == null || c2 == null) {
                 continue;
             }
+            int left = Math.min(c1, c2);
+            int right = Math.max(c1, c2);
             dest.addMergedRegion(new CellRangeAddress(
-                    region.getFirstRow(), region.getLastRow(), c1, c2));
+                    region.getFirstRow(), region.getLastRow(), left, right));
         }
     }
 

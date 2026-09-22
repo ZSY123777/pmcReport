@@ -55,7 +55,7 @@ class ModelProdSalesBundleSourceAdapterTest {
             assertNotNull(built.getYieldCycleLayout());
             assertFalse(built.getPlantIds().isEmpty());
 
-            // 产销数据应保留模板样式与合并区（最终「产销汇总」同源）
+            // 产销数据应保留模板样式与合并区
             Sheet prod = wb.getSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
             assertTrue(prod.getNumMergedRegions() > 0, "应保留固定列合并区");
             int headerRow0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
@@ -104,6 +104,8 @@ class ModelProdSalesBundleSourceAdapterTest {
             }
             assertTrue(weekCol > 0, "应有近月周列");
             int dataStart = headerRow0 + 1;
+            sheet.getRow(dataStart).getCell(ModelProdSalesHeaderCatalog.fillBizCategoryColIndex())
+                    .setCellValue("销售预测（1000）");
             // 销售预测
             sheet.getRow(dataStart).createCell(weekCol).setCellValue(40);
             // 瓶颈物料

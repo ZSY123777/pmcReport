@@ -51,7 +51,7 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
             finalNames.add(wb.getSheetName(i));
         }
         if (log != null) {
-            log.info("最终 Sheet（公共 + 项目汇总 + 产销汇总 + 产销xxxx）" + finalNames
+            log.info("最终 Sheet（公共 + 项目汇总 + 汇总 + 集团汇总 + 产销xxxx）" + finalNames
                     + (formulaMode ? " [公式版·直链项目汇总]" : " [数据版]"));
         }
         return finalNames;
@@ -128,24 +128,30 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
     }
 
     private static void orderFinalSheets(Workbook wb) {
-        List<String> publicNames = new ArrayList<>();
+        List<String> publicFront = new ArrayList<>();
+        List<String> publicTail = new ArrayList<>();
         List<String> plantNames = new ArrayList<>();
         boolean hasProject = false;
         boolean hasPlantRollup = false;
+        boolean hasGroupSummary = false;
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             String name = wb.getSheetName(i);
             if (ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name)) {
                 hasProject = true;
             } else if (ModelProdSalesConstants.isSummarySheetName(name)) {
                 hasPlantRollup = true;
+            } else if (ModelProdSalesConstants.isGroupSummarySheetName(name)) {
+                hasGroupSummary = true;
             } else if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                 plantNames.add(name);
+            } else if (ModelProdSalesConstants.isPublicTailSheet(name)) {
+                publicTail.add(name);
             } else {
-                publicNames.add(name);
+                publicFront.add(name);
             }
         }
         int order = 0;
-        for (String name : publicNames) {
+        for (String name : publicFront) {
             if (wb.getSheetIndex(name) >= 0) {
                 wb.setSheetOrder(name, order++);
             }
@@ -159,7 +165,17 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
                 wb.setSheetOrder(summaryName, order++);
             }
         }
+        if (hasGroupSummary
+                && wb.getSheetIndex(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) >= 0) {
+            wb.setSheetOrder(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME, order++);
+        }
         for (String name : plantNames) {
+            if (wb.getSheetIndex(name) >= 0) {
+                wb.setSheetOrder(name, order++);
+            }
+        }
+        // 5001 等透传公共 Sheet：始终放末尾，不参与公式
+        for (String name : publicTail) {
             if (wb.getSheetIndex(name) >= 0) {
                 wb.setSheetOrder(name, order++);
             }

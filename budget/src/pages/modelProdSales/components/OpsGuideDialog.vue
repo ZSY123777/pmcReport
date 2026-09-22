@@ -207,12 +207,12 @@
               </tr>
               <tr>
                 <td class="col-item">二、项目信息区</td>
-                <td class="col-logic">上传项目信息；弹窗选月生成「产销填写」模板（也可空表头/汇总版）。本人可删自己的项目信息。</td>
+                <td class="col-logic">上传项目信息；弹窗选月生成「产销填写」模板。首行业务分类为「销售预测（需填写厂别）」，括号红字，填写时改成「销售预测（厂别）」：括号内须唯一出现 1000 / 2000 / 5000 / 6000 之一（可夹其他字，如 1000-SZ，不可同时出现两个厂别号）。良率、投产厂别按百分比填。Optics / Module 周期为橙色字。本人可删自己的项目信息。</td>
                 <td class="col-mw">生成模板时选</td>
               </tr>
               <tr>
                 <td class="col-item">三、生成产销表</td>
-                <td class="col-logic">点「公式版 / 数据版」→ 弹窗选目标月并勾选个人填写 Excel → 系统月集成后写出。页面此处不必先选月。</td>
+                <td class="col-logic">点「公式版 / 数据版」→ 弹窗选目标月并勾选个人填写 Excel。生成前校验：① 销售预测括号厂别须唯一命中四厂之一；② 同项目同列「瓶颈物料」≤ 销售÷(光良率×模良率)。不通过则整单失败并列出原因。通过后按厂别写出。页面此处不必先选月。</td>
                 <td class="col-mw">弹窗内选</td>
               </tr>
               <tr>
@@ -259,72 +259,176 @@
             </tbody>
           </table>
           <ul class="guide-list">
-            <li>同产品键多份各叠各套，不去重合并。</li>
+            <li>第六步是多份已确认表按勾选顺序纵向叠套，不跨文件再按 A–R 合并。同一份表在第三步生成时，A–R 相同的套已经合成一块（见「厂别每一类」）。</li>
             <li>产出名：<code>产销最终_带公式_M-d.xlsx</code> / <code>产销最终_纯数据_M-d.xlsx</code>。</li>
             <li>终表历史「类型」列可区分两种汇总；旧文件 Sheet 可能仍叫「产销汇总 / 产销1000」。</li>
           </ul>
         </section>
 
-        <section id="g-plant" class="guide-sec">
-          <h4>厂别表 · 各项口径</h4>
-          <table class="guide-table guide-table--compact">
+        <section id="g-fill" class="guide-sec">
+          <h4>填写表 · 每一业务行</h4>
+          <p class="guide-lead">第二步模板里，一个项目是连续一组业务行。数量由填写人写入周列或月列。项目信息列按这一套纵向合并，业务分类不合并。第三步校验只覆盖「销售预测」厂别和「瓶颈物料」上限，不通过则整单不生成，最多列出 20 条。</p>
+          <table class="guide-table guide-table--compact mps-row-table">
             <thead>
               <tr>
-                <th class="col-item">类别</th>
-                <th class="col-logic">口径</th>
+                <th class="col-item">业务行</th>
+                <th class="col-src">值从哪来</th>
+                <th class="col-formula">生成后谁用、怎么用</th>
+                <th class="col-check">校验</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td class="col-item">1000… · 销售 / 各项</td>
-                <td class="col-logic">← 项目汇总（含投产计划-DP 所用销售，不经汇总表，避免环引用）</td>
+                <td class="col-item">销售预测（需填写厂别）</td>
+                <td class="col-src">手填销量。业务分类改成「销售预测（厂别）」：括号里只能出现 1000 / 2000 / 5000 / 6000 中的一个，可以夹别的字（如 1000-SZ）。</td>
+                <td class="col-formula">括号命中的厂别表整额引用本行；其它厂写 0。汇总表引用本行全量，不拆厂。投产计划-DP 的销量分子也取本行全量。</td>
+                <td class="col-check">仍是「需填写厂别」、括号里一个厂别号都没有、或同时出现两个厂别号：整单失败。销量为 0 的列不做下面的瓶颈对比。</td>
               </tr>
               <tr>
-                <td class="col-item">1000… · 良率 / 周期 / 厂别比例</td>
-                <td class="col-logic">← 项目汇总；良率空=1，比例空/「-」=0</td>
+                <td class="col-item">瓶颈物料</td>
+                <td class="col-src">手填数量。</td>
+                <td class="col-formula">厂别「瓶颈投产-物料」= 本行 × 该厂 Optics 投产厂别比例。模块投入的原料也取本行（再乘良率和模块比例）。</td>
+                <td class="col-check">同一项目、同一周/月列：瓶颈物料 ≤ 销售 ÷（光学良率 × 模块良率）。超出约 0.5 即整单失败。销量 ≤ 0，或任一良率未填 / ≤ 0，该列跳过。</td>
               </tr>
               <tr>
-                <td class="col-item">汇总各项</td>
-                <td class="col-logic">= SUM(各厂别表)；厂别「-」按 0；手改厂别后汇总公式联动</td>
+                <td class="col-item">Optics良率<br>Module 良率</td>
+                <td class="col-src">手填百分比。填 90% 或 0.9 都可以，生成后显示 90%。</td>
+                <td class="col-formula">投产计划-DP 的除数。模块投入乘光学良率，模块产出乘模块良率。空着按 1。</td>
+                <td class="col-check">参与瓶颈对比时必须有数且大于 0，否则该列不检。</td>
               </tr>
               <tr>
-                <td class="col-item">量产PC</td>
-                <td class="col-logic">只约束<strong>销售预测</strong>落厂（含本厂号才落值，否则 0）；不决定投产计划-DP 写哪厂</td>
+                <td class="col-item">Optics 周期<br>Module 周期</td>
+                <td class="col-src">手填周数。填 4 和 -4 一样，计算时取绝对值。字色为橙色。</td>
+                <td class="col-formula">DP 提前周数 = |光周期| + |模周期|。模块投入按 |光周期| 往前取源周，模块产出按 |模周期| 往前取源周。</td>
+                <td class="col-check">无单独校验。</td>
               </tr>
               <tr>
-                <td class="col-item">投产计划-DP</td>
-                <td class="col-logic">量 = ROUND(销售÷(光×模良率)×光学厂别比例, 0)；写在<strong>投产厂别比例</strong>所在厂；落周 = 销售周 − lead</td>
+                <td class="col-item">Optics 投产厂别<br>(1000 / 2000 / 5000 / 6000)</td>
+                <td class="col-src">手填百分比。哪一厂这一行有数，才会生成哪张厂别表。空或「-」按 0。</td>
+                <td class="col-formula">投产计划-DP、瓶颈投产-物料乘本厂这一行。不决定销售预测落哪一厂。</td>
+                <td class="col-check">无单独校验。比例为 0 的厂，该周 DP / 瓶颈为 0。</td>
               </tr>
               <tr>
-                <td class="col-item">DP · lead</td>
-                <td class="col-logic">lead = |光周期| + |模周期|（4 与 -4 同义）[+ 跨厂 1 周]</td>
-              </tr>
-              <tr>
-                <td class="col-item">跨厂 +1</td>
-                <td class="col-logic">同产品 ≥2 个厂别表；且本厂光学比例有值，并且（模块比例空 或 光% &lt; 模%）。<strong>不再</strong>因「A 命中但光学在别厂」加周</td>
-              </tr>
-              <tr>
-                <td class="col-item">同格多源</td>
-                <td class="col-logic">多个销售周因不同 lead 落入同一 DP 格时，有销量的源周贡献相加；无销量源周不占格</td>
-              </tr>
-              <tr>
-                <td class="col-item">瓶颈投产-物料</td>
-                <td class="col-logic">项目汇总 × Optics 比例；无周期偏移</td>
-              </tr>
-              <tr>
-                <td class="col-item">模块投入</td>
-                <td class="col-logic">瓶颈×光良率×模比例，按|光周期|前移；跨厂缺料可再延 1 周；汇总=SUM厂别</td>
-              </tr>
-              <tr>
-                <td class="col-item">模块产出</td>
-                <td class="col-logic">本表投入×模良率，按|模周期|前移；汇总=SUM厂别</td>
-              </tr>
-              <tr>
-                <td class="col-item">PMC / 光学产能 / 模块产能</td>
-                <td class="col-logic">空（「-」）</td>
+                <td class="col-item">Module 投产厂别<br>(1000 / 2000 / 5000 / 6000)</td>
+                <td class="col-src">手填百分比。空或「-」按 0。</td>
+                <td class="col-formula">模块投入乘本厂这一行。跨厂比较「光学够不够、模块够不够」时也读这一行。</td>
+                <td class="col-check">无单独校验。</td>
               </tr>
             </tbody>
           </table>
+          <ul class="guide-list">
+            <li>量产PC 只是 A–R 身份列之一，不再决定销售预测落厂。</li>
+            <li>A–R（部门到 PIC版本，不含业务分类和周月数量）完全相同的多套，生成厂别表时合成一块：身份值每一行都重复；销售、瓶颈等数量公式把各套对应格相加。良率、投产厂别走同一条相加，两套都填了百分比会被加在一起，同一项目不要重复填相同比例。</li>
+            <li>5001 只原样挂在终表末尾，不生成厂别表，也不套这些公式。</li>
+          </ul>
+        </section>
+
+        <section id="g-plant" class="guide-sec">
+          <h4>厂别表 · 每一类别</h4>
+          <p class="guide-lead">Sheet「1000 / 2000 / 5000 / 6000」。先算周，月 = 该月四周之和。近窗有周列就引用该周，空周不把月摊进来；远窗没有周列时，周 = 源月 ÷ 4。公式版保留活公式，数据版落成数值。类别格上的批注与本表一致。</p>
+          <table class="guide-table guide-table--compact mps-row-table">
+            <thead>
+              <tr>
+                <th class="col-item">类别</th>
+                <th class="col-src">值从哪来</th>
+                <th class="col-formula">公式</th>
+                <th class="col-check">校验</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="col-item">销售预测</td>
+                <td class="col-src">项目汇总「销售预测」整额。只有括号厂别等于本厂才写入，其它厂写 0。不乘光学投产厂别比例，也不看量产PC。</td>
+                <td class="col-formula">周 = 项目汇总对应周（远窗为月÷4）。同 A–R 多套则把各套格子相加。月 = SUM(本月四周)。不匹配的厂整格为 0。无周期偏移。</td>
+                <td class="col-check">生成前校验括号厂别唯一命中。本行不再做大小比较。</td>
+              </tr>
+              <tr>
+                <td class="col-item">PMC回复出货</td>
+                <td class="col-src">暂不取数。</td>
+                <td class="col-formula">不写公式，格子空着。</td>
+                <td class="col-check">无。</td>
+              </tr>
+              <tr>
+                <td class="col-item">投产计划-DP</td>
+                <td class="col-src">销量取项目汇总「销售预测」全量（不是本厂销售行，本厂销售为 0 也不影响）。良率、周期、光学投产厂别比例取项目汇总。</td>
+                <td class="col-formula">周 = ROUND( 销售 ÷ (光学良率 × 模块良率) × 本厂光学投产厂别比例 , 0 )。写在销售周往前 lead 周：lead = |光周期| + |模周期|。同产品至少两个厂，且本厂光学比例有值，并且（模块比例空，或光% &lt; 模%）时 lead 再 +1。多个销售周因不同 lead 落入同一格则相加；销量为 0 的源周不占格。算不出来显示「-」。月 = SUM(四周)。</td>
+                <td class="col-check">生成前用「瓶颈物料 ≤ 销售÷(光×模)」近似检查（不含厂别比例、不含四舍五入）。生成后本行不再拦截。</td>
+              </tr>
+              <tr>
+                <td class="col-item">瓶颈投产-物料</td>
+                <td class="col-src">项目汇总「瓶颈物料」× 本厂 Optics 投产厂别比例。不用周期、不用良率。</td>
+                <td class="col-formula">周 = 源周瓶颈 × 光学比例，与销售同一周，不前移。月 = SUM(四周)。</td>
+                <td class="col-check">见填写行「瓶颈物料」：超上限则第三步整单失败。</td>
+              </tr>
+              <tr>
+                <td class="col-item">瓶颈投产-光学产能</td>
+                <td class="col-src">不取数。</td>
+                <td class="col-formula">周、月都写「-」。</td>
+                <td class="col-check">无。集团汇总用本行做减法，空值按 0。</td>
+              </tr>
+              <tr>
+                <td class="col-item">模块投入</td>
+                <td class="col-src">项目汇总「瓶颈物料」× Optics良率 × 本厂 Module 投产厂别比例。源周按 |Optics 周期| 往前，不读本表瓶颈行。</td>
+                <td class="col-formula">周 = 源周瓶颈 × 光良率 × 模块厂别比例。同一项目有两个及以上厂别时，若有的厂光学产出够、有的厂模块投入不够，不够的厂从当周挪到下一周（只判一次，最后一周无法后移则不挪）。月 = SUM(四周)。</td>
+                <td class="col-check">无单独门槛。</td>
+              </tr>
+              <tr>
+                <td class="col-item">模块-产能</td>
+                <td class="col-src">不取数。</td>
+                <td class="col-formula">周、月都写「-」。</td>
+                <td class="col-check">无。集团汇总用本行做减法，空值按 0。</td>
+              </tr>
+              <tr>
+                <td class="col-item">模块产出</td>
+                <td class="col-src">本表「模块投入」× 项目汇总 Module 良率。源周按 |Module 周期| 往前。</td>
+                <td class="col-formula">周 = 源周模块投入 × 模块良率。月 = SUM(四周)。</td>
+                <td class="col-check">无。</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="guide-note">表头下的 Total 区：部门列纵向合并；部门右侧到类别前整块合并，显示 Total-厂别。类别右侧每个周/月 = SUMIF(本表类别列, 当前类别, 该列数据区)，把所有项目套的同一类别加总。</p>
+        </section>
+
+        <section id="g-sumrows" class="guide-sec">
+          <h4>汇总 / 集团汇总 · 每一类别</h4>
+          <p class="guide-lead">「汇总」是项目级。「集团汇总」在汇总每一套上多插两行差异。手改厂别表后，汇总里的 SUM 会跟着变。</p>
+          <table class="guide-table guide-table--compact mps-row-table">
+            <thead>
+              <tr>
+                <th class="col-item">类别</th>
+                <th class="col-src">值从哪来</th>
+                <th class="col-formula">公式</th>
+                <th class="col-check">校验</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="col-item">汇总 · 销售预测</td>
+                <td class="col-src">项目汇总「销售预测」全量，不按厂别拆开，也不把各厂销售加总（其它厂常为 0）。</td>
+                <td class="col-formula">周直链项目汇总对应格（远窗为月÷4）。月 = SUM(四周)。</td>
+                <td class="col-check">同填写行的厂别括号校验；本行不做大小比较。</td>
+              </tr>
+              <tr>
+                <td class="col-item">汇总 · 其余七类</td>
+                <td class="col-src">各厂别表同一项目、同一类别、同一格。</td>
+                <td class="col-formula">周/月 = SUM(1000、2000、5000、6000 中实际生成的厂别表)。厂别格是空或「-」时按 0 再加，避免 #VALUE!；全 0 显示「-」。PMC、光学产能、模块产能在厂别表是空或「-」，加总公式仍在，结果为「-」。</td>
+                <td class="col-check">无额外校验。投产计划-DP、瓶颈的检查发生在生成前的填写表上。</td>
+              </tr>
+              <tr>
+                <td class="col-item">集团 · 投产-光学差异</td>
+                <td class="col-src">插在「瓶颈投产-光学产能」和「模块投入」之间。</td>
+                <td class="col-formula">= 瓶颈投产-光学产能 − 瓶颈投产-物料。空或「-」先按 0：IFERROR(产能格×1, 0) − IFERROR(物料格×1, 0)。正数=产能富余，负数=产能不足。</td>
+                <td class="col-check">无。</td>
+              </tr>
+              <tr>
+                <td class="col-item">集团 · 投产-模块差异</td>
+                <td class="col-src">插在「模块-产能」和「模块产出」之间。</td>
+                <td class="col-formula">= 模块-产能 − 模块投入。空或「-」同样按 0 相减。正数=产能富余，负数=产能不足。</td>
+                <td class="col-check">无。</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="guide-note">集团汇总顶部 Total 同样插入这两行差异，算法与数据区相同。项目信息列按套纵向合并。</p>
         </section>
 
         <section id="g-names" class="guide-sec">
@@ -474,7 +578,9 @@ const tocItems = [
   { id: 'g-flow', label: '六步总览' },
   { id: 'g-steps', label: '分步要点' },
   { id: 'g-rollup', label: '两种汇总' },
-  { id: 'g-plant', label: '厂别口径' },
+  { id: 'g-fill', label: '填写每一行' },
+  { id: 'g-plant', label: '厂别每一类' },
+  { id: 'g-sumrows', label: '汇总每一类' },
   { id: 'g-names', label: '下载文件名' }
 ]
 
@@ -608,7 +714,7 @@ onBeforeUnmount(() => {
 
 .guide-shell {
   display: grid;
-  grid-template-columns: 132px 1fr;
+  grid-template-columns: 148px 1fr;
   gap: 20px;
   flex: 1 1 auto;
   min-height: 0;
@@ -1275,6 +1381,27 @@ onBeforeUnmount(() => {
 
 .guide-table--compact .col-item {
   width: 7em;
+}
+
+.guide-table.mps-row-table .col-item {
+  width: 8.6em;
+}
+
+.guide-table.mps-row-table .col-src {
+  width: 24%;
+}
+
+.guide-table.mps-row-table .col-formula {
+  width: 38%;
+  color: #2c2820;
+  line-height: 1.55;
+}
+
+.guide-table.mps-row-table .col-check {
+  width: auto;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #5c564c;
 }
 
 .guide-content code {
