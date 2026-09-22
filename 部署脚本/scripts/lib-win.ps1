@@ -1,4 +1,4 @@
-# [Win] 本地部署公共函数
+# [Win] ????????????
 
 function Write-DeployStep([string]$Msg) {
     Write-Host ""
@@ -35,7 +35,7 @@ function Stop-PortListeners {
 function Stop-LocalStack {
     param($Config)
 
-    Write-DeployStep "停止旧进程"
+    Write-DeployStep "???????"
     $port = if ($Config["POI_SERVICE_PORT"]) { [int]$Config["POI_SERVICE_PORT"] } else { 8081 }
     $frontendPort = if ($Config["LOCAL_FRONTEND_PORT"]) { [int]$Config["LOCAL_FRONTEND_PORT"] } else { 8091 }
     Stop-PortListeners -Ports @($port, $frontendPort, 18080, 18081)
@@ -62,7 +62,7 @@ function Stop-LocalStack {
     }
 
     Start-Sleep -Seconds 1
-    Write-Host "[stop] 完成" -ForegroundColor Green
+    Write-Host "[stop] ???" -ForegroundColor Green
 }
 
 function Start-HiddenWithLog {
@@ -115,7 +115,7 @@ function Wait-HttpOk {
 function Sync-LocalCredentials {
     param($Config)
 
-    Write-DeployStep "同步凭证"
+    Write-DeployStep "?????"
     $secrets = Join-Path $Config["AGENT_DIR"] "data\secrets.env"
     Write-AgentSecretsFile -Config $Config -TargetPath $secrets
 
@@ -148,24 +148,50 @@ function Test-PortListenQuiet {
     return (Get-ListeningPidsForPort -Port $Port).Count -gt 0
 }
 
+function Get-AgentVenvPaths {
+    param($Config)
+    $root = [string]$Config["AGENT_DIR"]
+    return [ordered]@{
+        Root = $root
+        ExecutorPy = Join-Path $root "windows-executor\.venv\Scripts\python.exe"
+        AgentPy = Join-Path $root "ubuntu-agent\.venv\Scripts\python.exe"
+        ExecutorDir = Join-Path $root "windows-executor"
+        AgentDir = Join-Path $root "ubuntu-agent"
+    }
+}
+
+function Assert-AgentVenvReady {
+    param($Config)
+    $p = Get-AgentVenvPaths -Config $Config
+    $missing = @()
+    if (-not (Test-Path -LiteralPath $p.ExecutorPy)) { $missing += $p.ExecutorPy }
+    if (-not (Test-Path -LiteralPath $p.AgentPy)) { $missing += $p.AgentPy }
+    if ($missing.Count -eq 0) { return }
+
+    $hint = @(
+        "???? Agent ????? Python ????????AGENT_DIR ????????????$($p.Root)????",
+        "?????????? Agent ???????",
+        "  cd `"$($p.ExecutorDir)`"; python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt; python -m playwright install chromium",
+        "  cd `"$($p.AgentDir)`"; python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt",
+        "??cd `"$($p.Root)`"; .\run.ps1",
+        "????$($missing -join '; ')"
+    ) -join "`n"
+    throw $hint
+}
+
 function Start-AgentProcesses {
     param(
         $Config,
         [string]$LogDir
     )
 
-    $root = $Config["AGENT_DIR"]
-    $executorPy = Join-Path $root "windows-executor\.venv\Scripts\python.exe"
-    $agentPy = Join-Path $root "ubuntu-agent\.venv\Scripts\python.exe"
-    $executorDir = Join-Path $root "windows-executor"
-    $agentDir = Join-Path $root "ubuntu-agent"
-
-    if (-not (Test-Path $executorPy)) {
-        throw "missing venv: $executorPy"
-    }
-    if (-not (Test-Path $agentPy)) {
-        throw "missing venv: $agentPy"
-    }
+    Assert-AgentVenvReady -Config $Config
+    $p = Get-AgentVenvPaths -Config $Config
+    $root = $p.Root
+    $executorPy = $p.ExecutorPy
+    $agentPy = $p.AgentPy
+    $executorDir = $p.ExecutorDir
+    $agentDir = $p.AgentDir
 
     foreach ($d in @("data\staging", "data\downloads", "data\chrome-profile")) {
         New-Item -ItemType Directory -Force -Path (Join-Path $root $d) | Out-Null
@@ -386,7 +412,7 @@ function Invoke-LocalVersionActivate {
 
     $rel = Join-Path $ReleasesDir $Version
     if (-not (Test-Path -LiteralPath $rel)) {
-        throw "版本目录不存在: $rel"
+        throw "???????????: $rel"
     }
 
     $logDir = Join-Path $ScriptsDir "logs"
@@ -395,7 +421,7 @@ function Invoke-LocalVersionActivate {
     }
 
     Write-DeployStep "activate $Version : sync files + restart stack"
-    # 等 Web API 先返回 pending，再停 poi-service（否则浏览器收不到响应）
+    # ?? Web API ????? pending????? poi-service?????????????????????
     Start-Sleep -Seconds 3
 
     $agentVer = Join-Path $rel "agent-version.json"
@@ -449,7 +475,7 @@ function Invoke-LocalVersionActivate {
     if (-not $AgentOnly) {
         $jar = Get-ChildItem $rel -Filter "*.jar" -ErrorAction SilentlyContinue | Select-Object -First 1
         if (-not $jar) {
-            throw "版本 $Version 无后端 jar，无法切换"
+            throw "??? $Version ???? jar?????????"
         }
         Start-BackendJarSilent -Config $config -JarPath $jar.FullName -LogDir $logDir
         Start-FrontendDevSilent -Config $config -LogDir $logDir
@@ -548,6 +574,19 @@ function Write-WinRunSummary {
         Write-Host ("  {0}  {1,-18} {2}" -f $mark, $c.Label, $detail) -ForegroundColor $color
         if (-not $ok -and $c.Log) {
             Write-Host ("       log: {0}" -f $c.Log) -ForegroundColor Yellow
+        }
+    }
+
+    foreach ($name in @("agent", "backend", "frontend")) {
+        $errLog = Join-Path $LogDir ("worker-" + $name + ".log.err")
+        if (-not (Test-Path -LiteralPath $errLog)) { continue }
+        $rawErr = Get-Content -LiteralPath $errLog -Raw -ErrorAction SilentlyContinue
+        if ($null -eq $rawErr) { continue }
+        $errText = $rawErr.Trim()
+        if ($errText) {
+            Write-Host ""
+            Write-Host "  worker-$name error:" -ForegroundColor Red
+            Write-Host $errText -ForegroundColor Yellow
         }
     }
 

@@ -5,7 +5,14 @@
 
 # ---------- 仓库路径（一般不用改）----------
 # 相对「部署脚本/scripts」目录：上两级即 report 根目录
+# 相对路径以 deploy.config 所在 scripts 目录为基准；留空则自动向上找含 poi-service+budget 的目录
 REPO_ROOT=../..
+
+# 拷到别的电脑若探测失败，可改为绝对路径，例如 REPO_ROOT=D:\work\pmcReport
+# 子目录不在默认位置时可单独指定（绝对或相对 REPO_ROOT）：
+# AGENT_DIR=desktop-agent
+# FRONTEND_DIR=budget
+# BACKEND_DIR=poi-service
 
 # ---------- Ubuntu SSH ----------
 REMOTE_IP=10.162.122.141

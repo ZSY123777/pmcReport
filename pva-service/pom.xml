@@ -97,4 +97,13 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <id>deploy-sidecar</id>
+            <build>
+                <directory>${project.basedir}/target/deploy-build</directory>
+            </build>
+        </profile>
+    </profiles>
 </project>

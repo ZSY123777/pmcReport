@@ -18,6 +18,38 @@ function Get-DeployConfigPath {
     return (Resolve-Path $default).Path
 }
 
+# 兼容：仓库拷到任意盘符/目录；优先 REPO_ROOT 配置，否则从 deploy.config 所在 scripts 向上探测
+function Resolve-RepoRootPath {
+    param(
+        [string]$DeployScriptsDir,
+        [string]$RepoRootSetting
+    )
+    $tryPaths = New-Object System.Collections.Generic.List[string]
+    if ($RepoRootSetting) {
+        if ([System.IO.Path]::IsPathRooted($RepoRootSetting)) {
+            [void]$tryPaths.Add($RepoRootSetting)
+        } else {
+            [void]$tryPaths.Add([System.IO.Path]::GetFullPath((Join-Path $DeployScriptsDir $RepoRootSetting)))
+        }
+    }
+    [void]$tryPaths.Add([System.IO.Path]::GetFullPath((Join-Path $DeployScriptsDir "..\..")))
+    [void]$tryPaths.Add([System.IO.Path]::GetFullPath((Join-Path $DeployScriptsDir "..")))
+
+    foreach ($root in $tryPaths) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        $poi = Join-Path $root "poi-service"
+        $budget = Join-Path $root "budget"
+        if ((Test-Path -LiteralPath $poi) -and (Test-Path -LiteralPath $budget)) {
+            return $root
+        }
+    }
+    throw @(
+        "无法定位项目根目录（需同时存在 poi-service 与 budget 子目录）。",
+        "deploy.config 位置: $DeployScriptsDir",
+        "请在该文件中设置 REPO_ROOT（相对 scripts 或绝对路径），例如 REPO_ROOT=D:\work\pmcReport"
+    ) -join "`n"
+}
+
 function Read-DeployConfig {
     param([string]$ConfigPath)
 
@@ -36,17 +68,12 @@ function Read-DeployConfig {
         $cfg[$key] = $val
     }
 
-    $repoRoot = $cfg["REPO_ROOT"]
-    if (-not $repoRoot) { $repoRoot = ".." }
-    if (-not [System.IO.Path]::IsPathRooted($repoRoot)) {
-        $repoRoot = Join-Path $cfg["_DEPLOY_ROOT"] $repoRoot
-    }
-    $cfg["_REPO_ROOT"] = (Resolve-Path $repoRoot).Path
+    $cfg["_REPO_ROOT"] = Resolve-RepoRootPath -DeployScriptsDir $cfg["_DEPLOY_ROOT"] -RepoRootSetting $cfg["REPO_ROOT"]
 
-    $cfg["FRONTEND_DIR"] = if ($cfg["FRONTEND_DIR"]) { $cfg["FRONTEND_DIR"] } else { Join-Path $cfg["_REPO_ROOT"] "budget" }
-    $cfg["BACKEND_DIR"] = if ($cfg["BACKEND_DIR"]) { $cfg["BACKEND_DIR"] } else { Join-Path $cfg["_REPO_ROOT"] "poi-service" }
-    $cfg["PVA_DIR"] = if ($cfg["PVA_DIR"]) { $cfg["PVA_DIR"] } else { Join-Path $cfg["_REPO_ROOT"] "pva-service" }
-    $cfg["AGENT_DIR"] = if ($cfg["AGENT_DIR"]) { $cfg["AGENT_DIR"] } else { Join-Path $cfg["_REPO_ROOT"] "desktop-agent" }
+    $cfg["FRONTEND_DIR"] = Resolve-DeployPath -Base $cfg["_REPO_ROOT"] -Override $cfg["FRONTEND_DIR"] -DefaultSub "budget"
+    $cfg["BACKEND_DIR"] = Resolve-DeployPath -Base $cfg["_REPO_ROOT"] -Override $cfg["BACKEND_DIR"] -DefaultSub "poi-service"
+    $cfg["PVA_DIR"] = Resolve-DeployPath -Base $cfg["_REPO_ROOT"] -Override $cfg["PVA_DIR"] -DefaultSub "pva-service"
+    $cfg["AGENT_DIR"] = Resolve-DeployPath -Base $cfg["_REPO_ROOT"] -Override $cfg["AGENT_DIR"] -DefaultSub "desktop-agent"
     $cfg["FRONTEND_ZIP"] = Join-Path $cfg["FRONTEND_DIR"] "dist.zip"
     $jarName = if ($cfg["BACKEND_JAR_NAME"]) { $cfg["BACKEND_JAR_NAME"] } else { "poi-service.jar" }
     $cfg["BACKEND_JAR_PATH"] = Join-Path $cfg["BACKEND_DIR"] ("target\" + $jarName)
@@ -66,6 +93,21 @@ function Read-DeployConfig {
     $cfg["PVA_DEPLOY_JAR_PATH"] = Get-DeploySidecarJarPath -ServiceDir $cfg["PVA_DIR"] -JarName $pvaJarName
 
     return $cfg
+}
+
+function Resolve-DeployPath {
+    param(
+        [string]$Base,
+        [string]$Override,
+        [string]$DefaultSub
+    )
+    if ($Override) {
+        if ([System.IO.Path]::IsPathRooted($Override)) {
+            return $Override
+        }
+        return [System.IO.Path]::GetFullPath((Join-Path $Base $Override))
+    }
+    return Join-Path $Base $DefaultSub
 }
 
 # win-run 占用 target/poi-service.jar；部署打到 target/deploy-build/，避免 rename 失败
@@ -113,7 +155,7 @@ function Invoke-MvnPackageSidecar {
     Write-Host "  output -> $outJar (does not overwrite running $JarName)" -ForegroundColor Gray
     Push-Location $ServiceDir
     try {
-        cmd.exe /c "mvn package -DskipTests -Dproject.build.directory=target/deploy-build > `"$LogPath`" 2>&1"
+        cmd.exe /c "mvn package -DskipTests -Pdeploy-sidecar > `"$LogPath`" 2>&1"
         if (($LASTEXITCODE -ne 0) -or -not (Test-Path -LiteralPath $outJar)) {
             $hint = ""
             if (Test-Path -LiteralPath $LogPath) {
