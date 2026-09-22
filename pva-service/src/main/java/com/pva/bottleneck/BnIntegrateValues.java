@@ -1,0 +1,692 @@
+package com.pva.bottleneck;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+
+/**
+ * 瓶颈汇?机种表固定列：导出时?DB 取值（不写公式）?
+ */
+public final class BnIntegrateValues {
+
+    private final Map<String, MatRow> matByPn = new HashMap<>();
+    private final Map<String, BomRow> bomByKey = new HashMap<>();
+    private final Map<String, BigDecimal> stockQty = new HashMap<>();
+    /** 料号+工厂：库存数量合计（不区分线?RD/MFG）?*/
+    private final Map<String, BigDecimal> factoryStockQty = new HashMap<>();
+    /** 料号+工厂：禁用库存数量合计?*/
+    private final Map<String, BigDecimal> blockedQty = new HashMap<>();
+    private final Map<String, BigDecimal> invByPnKind = new HashMap<>();
+    private final Map<String, Integer> altGroupSize = new HashMap<>();
+    /** 料号(大写) ?同大替代组全部料号（原始大小写，已排序）?*/
+    private final Map<String, List<String>> altGroupMembersByPn = new HashMap<>();
+    private final Map<String, String> pnToAltGroup = new HashMap<>();
+
+    private BnIntegrateValues() {
+    }
+
+    public static BnIntegrateValues load(JdbcTemplate jdbc, String user) {
+        BnIntegrateValues v = new BnIntegrateValues();
+        CompletableFuture<Void> mat = CompletableFuture.runAsync(() -> v.loadMat(jdbc, user));
+        CompletableFuture<Void> bom = CompletableFuture.runAsync(() -> v.loadBom(jdbc, user));
+        CompletableFuture<Void> stock = CompletableFuture.runAsync(() -> v.loadStock(jdbc, user));
+        CompletableFuture<Void> alt = CompletableFuture.runAsync(() -> v.loadAltGroups(jdbc, user));
+        CompletableFuture.allOf(mat, bom, stock, alt).join();
+        return v;
+    }
+
+    public boolean hasAltGroupSiblings(String pn) {
+        return altGroupMembers(pn).size() > 1;
+    }
+
+    /** 同大替代组全部料号；无组时仅返回自身?*/
+    public List<String> altGroupMembers(String pn) {
+        if (pn == null || pn.isEmpty()) {
+            return List.of();
+        }
+        List<String> members = altGroupMembersByPn.get(pnKey(pn));
+        if (members == null || members.isEmpty()) {
+            return List.of(pn.trim());
+        }
+        return members;
+    }
+
+    /** BOM 料号列：同大替代组料号换行竖排?*/
+    public String stackedAltGroupPn(String pn) {
+        List<String> members = altGroupMembers(pn);
+        if (members.isEmpty()) {
+            return "";
+        }
+        if (members.size() == 1) {
+            return members.get(0);
+        }
+        return String.join("\n", members);
+    }
+
+    /**
+     * 到料计划用料号：?BOM 组号?{@code Priority=1} 为主料；否则退回组内首料?
+     */
+    public String bomMainMaterialNo(String model, String planProc, String pn) {
+        String groupNo = resolveBomGroupNo(model, planProc, pn);
+        if (groupNo.isEmpty()) {
+            return fallbackMainPn(pn);
+        }
+        String mainPn = findMainPnByGroupNo(model, planProc, groupNo, altGroupMembers(pn));
+        return mainPn.isEmpty() ? fallbackMainPn(pn) : mainPn;
+    }
+
+    /** 瓶颈汇总：不限机种/制程，在同组?+ 大替代组范围内找 Priority=1?*/
+    public String bomMainMaterialNo(String pn) {
+        return bomMainMaterialNo("", "", pn);
+    }
+
+    private String fallbackMainPn(String pn) {
+        List<String> members = altGroupMembers(pn);
+        return members.isEmpty() ? (pn == null ? "" : pn.trim()) : members.get(0);
+    }
+
+    private String findMainPnByGroupNo(String model, String planProc, String groupNo, List<String> scope) {
+        for (BomRow row : bomByKey.values()) {
+            if (!groupNo.equals(row.groupNo) || row.priority != 1) {
+                continue;
+            }
+            if (!scope.contains(row.pn)) {
+                continue;
+            }
+            if (!model.isEmpty() && (row.model == null || !row.model.contains(model))) {
+                continue;
+            }
+            if (!planProc.isEmpty() && !procMatchesPlan(row.proc, planProc)) {
+                continue;
+            }
+            return row.pn;
+        }
+        for (BomRow row : bomByKey.values()) {
+            if (!groupNo.equals(row.groupNo) || row.priority != 1 || !scope.contains(row.pn)) {
+                continue;
+            }
+            return row.pn;
+        }
+        return "";
+    }
+
+    private String resolveBomGroupNo(String model, String planProc, String pn) {
+        BomRow row = lookupBomRow(model, planProc, pn);
+        return row == null ? "" : row.groupNo;
+    }
+
+    private BomRow lookupBomRow(String model, String planProc, String pn) {
+        if (!model.isEmpty() && !planProc.isEmpty()) {
+            BomRow byProc = bomByKey.get(bomKey(model, planProc, pn));
+            if (byProc != null && !byProc.groupNo.isEmpty()) {
+                return byProc;
+            }
+        }
+        if (!model.isEmpty()) {
+            for (BomRow row : bomByKey.values()) {
+                if (pn.equals(row.pn) && row.model != null && row.model.contains(model) && !row.groupNo.isEmpty()) {
+                    return row;
+                }
+            }
+        }
+        for (BomRow row : bomByKey.values()) {
+            if (pn.equals(row.pn) && !row.groupNo.isEmpty()) {
+                return row;
+            }
+        }
+        return lookupBomRowAny(model, planProc, pn);
+    }
+
+    private BomRow lookupBomRowAny(String model, String planProc, String pn) {
+        if (!model.isEmpty() && !planProc.isEmpty()) {
+            BomRow byProc = bomByKey.get(bomKey(model, planProc, pn));
+            if (byProc != null) {
+                return byProc;
+            }
+        }
+        if (!model.isEmpty()) {
+            for (BomRow row : bomByKey.values()) {
+                if (pn.equals(row.pn) && row.model != null && row.model.contains(model)) {
+                    return row;
+                }
+            }
+        }
+        for (BomRow row : bomByKey.values()) {
+            if (pn.equals(row.pn)) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    private static boolean procMatchesPlan(String bomProc, String planProc) {
+        if (bomProc == null || planProc == null) {
+            return false;
+        }
+        String resolved = BnOutLayout.resolvePlanProc(bomProc);
+        return bomProc.equals(planProc) || resolved.equals(planProc);
+    }
+
+    /** 导出去重键：同大替代组只占一?一行骨架?*/
+    public String altGroupExportKey(String pn) {
+        if (pn == null || pn.isEmpty()) {
+            return "";
+        }
+        String group = pnToAltGroup.get(pnKey(pn));
+        if (group == null || group.isEmpty()) {
+            return "PN:" + pnKey(pn);
+        }
+        return "AG:" + group;
+    }
+
+    public BigDecimal bomQty(String model, String planProc, String pn) {
+        if (BnOutLayout.isPcbaProcess(planProc)) {
+            BigDecimal sum = BigDecimal.ZERO;
+            for (BomRow row : bomByKey.values()) {
+                if (!pn.equals(row.pn) || row.model == null || !row.model.contains(model)) {
+                    continue;
+                }
+                if (row.proc != null && row.proc.startsWith(BnOutLayout.PCBA_PREFIX)) {
+                    sum = sum.add(nz(row.qty));
+                }
+            }
+            return sum;
+        }
+        BomRow row = bomByKey.get(bomKey(model, planProc, pn));
+        return row == null || row.qty == null ? BigDecimal.ZERO : row.qty;
+    }
+
+    public String bomSupplier(String model, String pn) {
+        BomRow row = bomByKey.get(bomKey(model, "", pn));
+        if (row != null && row.supplier != null && !row.supplier.isEmpty()) {
+            return row.supplier;
+        }
+        for (BomRow r : bomByKey.values()) {
+            if (pn.equals(r.pn) && model != null && r.model != null && r.model.contains(model)) {
+                if (r.supplier != null && !r.supplier.isEmpty()) {
+                    return r.supplier;
+                }
+            }
+        }
+        return "";
+    }
+
+    /** 瓶颈汇总：料号对应 BOM 清单 Suppier（任一条非空即取）?*/
+    public String bomSupplierForPn(String pn) {
+        if (pn == null || pn.isEmpty()) {
+            return "";
+        }
+        for (BomRow r : bomByKey.values()) {
+            if (pn.equals(r.pn) && r.supplier != null && !r.supplier.isEmpty()) {
+                return r.supplier;
+            }
+        }
+        return "";
+    }
+
+    public String matBuy(String pn) {
+        MatRow m = matByPn.get(pn);
+        return m == null ? "" : m.buy;
+    }
+
+    public String matManufacturer(String pn) {
+        MatRow m = matByPn.get(pn);
+        return m == null ? "" : m.manufacturer;
+    }
+
+    public Integer matLtDays(String pn) {
+        MatRow m = matByPn.get(pn);
+        if (m == null) {
+            return null;
+        }
+        int d = m.deliveryDays == null ? 0 : m.deliveryDays;
+        int r = m.receiptDays == null ? 0 : m.receiptDays;
+        int sum = d + r;
+        return sum == 0 ? null : sum;
+    }
+
+    public String scrapDisplay(String pn) {
+        MatRow m = matByPn.get(pn);
+        if (m == null || m.scrap == null || m.scrap.isEmpty()) {
+            return "";
+        }
+        return formatScrap(m.scrap);
+    }
+
+    /** 超领：BOM 报废率；写入数值格?.05），?非法返回 null（公式按 0）?*/
+    public BigDecimal bomScrapNumeric(String model, String planProc, String pn) {
+        BomRow row = bomRow(model, planProc, pn);
+        if (row == null || row.scrap == null || row.scrap.isEmpty()) {
+            return null;
+        }
+        return parseScrapNumeric(row.scrap);
+    }
+
+    /** 物料主数据装配报废率 ?数值因子（0.05）?*/
+    public BigDecimal matScrapNumeric(String pn) {
+        MatRow m = matByPn.get(pn);
+        if (m == null || m.scrap == null || m.scrap.isEmpty()) {
+            return null;
+        }
+        return parseScrapNumeric(m.scrap);
+    }
+
+    /** BOM 报废??物料主数据，?Java ?(1+超领) 计算?*/
+    public BigDecimal resolveScrapNumeric(String model, String planProc, String pn) {
+        BigDecimal scrap = bomScrapNumeric(model, planProc, pn);
+        if (scrap != null) {
+            return scrap;
+        }
+        return matScrapNumeric(pn);
+    }
+
+    public BigDecimal summaryStockQty(String pn) {
+        return nz(invByPnKind.get(invKey(pn, "STK")));
+    }
+
+    /** 瓶颈汇总块：大替代组合并各替代料库?PRPO/PO?*/
+    public BigDecimal summaryStockQtyCombined(String pn) {
+        return sumAltMembers(pn, this::summaryStockQty);
+    }
+
+    public BigDecimal summaryPrPo(String pn) {
+        return nz(invByPnKind.get(invKey(pn, "PR_PO")));
+    }
+
+    public BigDecimal summaryPrPoCombined(String pn) {
+        return sumAltMembers(pn, this::summaryPrPo);
+    }
+
+    public BigDecimal summaryPoExec(String pn) {
+        return nz(invByPnKind.get(invKey(pn, "PO_EXEC")));
+    }
+
+    public BigDecimal summaryPoExecCombined(String pn) {
+        return sumAltMembers(pn, this::summaryPoExec);
+    }
+
+    private BigDecimal sumAltMembers(String pn, java.util.function.Function<String, BigDecimal> perPn) {
+        if (!hasAltGroupSiblings(pn)) {
+            return perPn.apply(pn);
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String member : altGroupMembers(pn)) {
+            sum = sum.add(nz(perPn.apply(member)));
+        }
+        return sum;
+    }
+
+    public BigDecimal parentStockQty(String parentPn) {
+        if (parentPn == null || parentPn.isEmpty()) {
+            return null;
+        }
+        return nz(invByPnKind.get(invKey(parentPn, "STK")));
+    }
+
+    /** RD库存-1000/2000/5000：对应工厂库存数量求和（全线边）?禁用库存；大替代组合计组内各料?*/
+    public BigDecimal stockRdStk(String model, String pn, String factory) {
+        if (!hasAltGroupSiblings(pn)) {
+            return stockRdStkSingle(pn, factory);
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String member : altGroupMembers(pn)) {
+            sum = sum.add(stockRdStkSingle(member, factory));
+        }
+        return sum;
+    }
+
+    /** 可用 RD 库存 = 库存数据合计 ?库存禁用表同厂同料数量?*/
+    private BigDecimal stockRdStkSingle(String pn, String factory) {
+        BigDecimal gross = nz(factoryStockQty.get(factoryStockKey(pn, factory)));
+        BigDecimal blocked = nz(blockedQty.get(blockedKey(pn, factory)));
+        return gross.subtract(blocked);
+    }
+
+    public BigDecimal stockPrPoAll(String model, String pn) {
+        if (!hasAltGroupSiblings(pn)) {
+            return stockPrPoAllSingle(model, pn);
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String member : altGroupMembers(pn)) {
+            sum = sum.add(stockPrPoAllSingle(model, member));
+        }
+        return sum;
+    }
+
+    public BigDecimal stockRdOprAll(String model, String pn) {
+        if (!hasAltGroupSiblings(pn)) {
+            return stockRdOprAllSingle(model, pn);
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String member : altGroupMembers(pn)) {
+            sum = sum.add(stockRdOprAllSingle(model, member));
+        }
+        return sum;
+    }
+
+    private BigDecimal stockPrPoAllSingle(String model, String pn) {
+        return stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_1000, "PR_PO")
+                .add(stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_2000, "PR_PO"))
+                .add(stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_5000, "PR_PO"));
+    }
+
+    private BigDecimal stockRdOprAllSingle(String model, String pn) {
+        return stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_1000, "RD_OPR")
+                .add(stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_2000, "RD_OPR"))
+                .add(stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_5000, "RD_OPR"));
+    }
+
+    private BigDecimal stockRdMfgKind(String model, String pn, String factory, String kind) {
+        BigDecimal rd = nz(stockQty.get(stockKey(pn, factory, "RD", kind)));
+        if (!"是".equals(bomIsDo(model, pn))) {
+            return rd;
+        }
+        return rd.add(nz(stockQty.get(stockKey(pn, factory, "MFG", kind))));
+    }
+
+    private String bomIsDo(String model, String pn) {
+        BomRow row = bomByKey.get(bomKey(model, "", pn));
+        return row == null ? "" : row.isDo;
+    }
+
+    private void loadMat(JdbcTemplate jdbc, String user) {
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
+                "SELECT MaterialNo, PurchaseGroupDesc, Manufacturer, DeliveryDays, ReceiptProcessDays, "
+                        + "AssemblyScrapRate FROM dbo.BN_MaterialMaster WHERE UploadUser=?", user);
+        for (Map<String, Object> row : rows) {
+            String pn = str(row.get("MaterialNo"));
+            if (pn.isEmpty()) {
+                continue;
+            }
+            MatRow m = new MatRow();
+            m.buy = str(row.get("PurchaseGroupDesc"));
+            m.manufacturer = str(row.get("Manufacturer"));
+            m.deliveryDays = intObj(row.get("DeliveryDays"));
+            m.receiptDays = intObj(row.get("ReceiptProcessDays"));
+            m.scrap = str(row.get("AssemblyScrapRate"));
+            matByPn.put(pn, m);
+        }
+    }
+
+    private void loadBom(JdbcTemplate jdbc, String user) {
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
+                "SELECT ModelName, ProcessOrPcba, MaterialNo, SUM(Qty) AS Qty, MAX(Supplier) AS Supplier, "
+                        + "MAX(IsDo) AS IsDo, MAX(ScrapRate) AS ScrapRate, MAX(Priority) AS Priority, "
+                        + "MAX(GroupNo) AS GroupNo FROM dbo.BN_BomList WHERE UploadUser=? "
+                        + "GROUP BY ModelName, ProcessOrPcba, MaterialNo", user);
+        for (Map<String, Object> row : rows) {
+            String model = str(row.get("ModelName"));
+            String proc = str(row.get("ProcessOrPcba"));
+            String pn = str(row.get("MaterialNo"));
+            if (pn.isEmpty()) {
+                continue;
+            }
+            BomRow b = new BomRow();
+            b.model = model;
+            b.proc = proc;
+            b.pn = pn;
+            b.qty = dec(row.get("Qty"));
+            b.supplier = str(row.get("Supplier"));
+            b.isDo = str(row.get("IsDo"));
+            b.scrap = str(row.get("ScrapRate"));
+            b.priority = parsePriority(row.get("Priority"));
+            b.groupNo = str(row.get("GroupNo"));
+            bomByKey.put(bomKey(model, proc, pn), b);
+        }
+    }
+
+    private void loadAltGroups(JdbcTemplate jdbc, String user) {
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
+                "SELECT BomMaterialNo, AltGroup FROM dbo.BN_AltGroup WHERE UploadUser=? AND AltGroup IS NOT NULL",
+                user);
+        Map<String, List<String>> groupToPns = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            String pn = str(row.get("BomMaterialNo"));
+            String g = str(row.get("AltGroup"));
+            if (pn.isEmpty() || g.isEmpty()) {
+                continue;
+            }
+            groupToPns.computeIfAbsent(g, k -> new ArrayList<>()).add(pn);
+            pnToAltGroup.put(pnKey(pn), g);
+        }
+        for (Map.Entry<String, List<String>> e : groupToPns.entrySet()) {
+            List<String> members = e.getValue();
+            Collections.sort(members);
+            int size = members.size();
+            for (String pn : members) {
+                String key = pnKey(pn);
+                altGroupMembersByPn.put(key, members);
+                altGroupSize.put(key, size);
+            }
+        }
+    }
+
+    private static String pnKey(String pn) {
+        return pn == null ? "" : pn.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private void loadStock(JdbcTemplate jdbc, String user) {
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
+                "SELECT MaterialNo, Plant, LineSide, StockQty, PrPoInReview, RdOpr, PoInExecution "
+                        + "FROM dbo.BN_Inventory WHERE UploadUser=?", user);
+        for (Map<String, Object> row : rows) {
+            String pn = str(row.get("MaterialNo"));
+            String plant = str(row.get("Plant"));
+            String ls = str(row.get("LineSide"));
+            if (pn.isEmpty()) {
+                continue;
+            }
+            BigDecimal stk = dec(row.get("StockQty"));
+            addStock(stockKey(pn, plant, ls, "STK"), stk);
+            addStock(stockKey(pn, plant, ls, "PR_PO"), dec(row.get("PrPoInReview")));
+            addStock(stockKey(pn, plant, ls, "RD_OPR"), dec(row.get("RdOpr")));
+            addInv(invKey(pn, "STK"), stk);
+            addInv(invKey(pn, "PR_PO"), dec(row.get("PrPoInReview")));
+            addInv(invKey(pn, "PO_EXEC"), dec(row.get("PoInExecution")));
+            if (stk != null && !plant.isEmpty()) {
+                factoryStockQty.merge(factoryStockKey(pn, plant), stk, BigDecimal::add);
+            }
+        }
+        loadBlocked(jdbc, user);
+    }
+
+    private void loadBlocked(JdbcTemplate jdbc, String user) {
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
+                "SELECT MaterialNo, Plant, Qty, IsBlocked FROM dbo.BN_InventoryBlock WHERE UploadUser=?",
+                user);
+        for (Map<String, Object> row : rows) {
+            if (!countsAsBlockedInventory(row.get("IsBlocked"))) {
+                continue;
+            }
+            String pn = str(row.get("MaterialNo"));
+            String plant = str(row.get("Plant"));
+            if (pn.isEmpty() || plant.isEmpty()) {
+                continue;
+            }
+            BigDecimal qty = dec(row.get("Qty"));
+            if (qty == null) {
+                continue;
+            }
+            blockedQty.merge(blockedKey(pn, plant), qty, BigDecimal::add);
+        }
+    }
+
+    private void addStock(String key, BigDecimal val) {
+        if (val == null) {
+            return;
+        }
+        stockQty.merge(key, val, BigDecimal::add);
+    }
+
+    private void addInv(String key, BigDecimal val) {
+        if (val == null) {
+            return;
+        }
+        invByPnKind.merge(key, val, BigDecimal::add);
+    }
+
+    private BomRow bomRow(String model, String planProc, String pn) {
+        if (BnOutLayout.isPcbaProcess(planProc)) {
+            for (BomRow row : bomByKey.values()) {
+                if (pn.equals(row.pn) && row.model != null && row.model.contains(model)
+                        && row.proc != null && row.proc.startsWith(BnOutLayout.PCBA_PREFIX)) {
+                    return row;
+                }
+            }
+        }
+        BomRow row = bomByKey.get(bomKey(model, planProc, pn));
+        if (row != null) {
+            return row;
+        }
+        return bomByKey.get(bomKey(model, "", pn));
+    }
+
+    private static String formatScrap(String raw) {
+        BigDecimal n = parseScrapNumeric(raw);
+        if (n == null || n.compareTo(BigDecimal.ZERO) == 0) {
+            return "";
+        }
+        return n.multiply(BigDecimal.valueOf(100)).stripTrailingZeros().toPlainString() + "%";
+    }
+
+    private static BigDecimal parseScrapNumeric(String raw) {
+        String s = raw.trim();
+        if (s.isEmpty()) {
+            return null;
+        }
+        if (s.endsWith("%")) {
+            s = s.substring(0, s.length() - 1).trim();
+        }
+        try {
+            BigDecimal n = new BigDecimal(s);
+            if (n.compareTo(BigDecimal.ZERO) == 0) {
+                return null;
+            }
+            if (n.compareTo(BigDecimal.ONE) > 0) {
+                return n.divide(BigDecimal.valueOf(100));
+            }
+            return n;
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private static String invKey(String pn, String kind) {
+        return pnKey(pn) + "\t" + kind;
+    }
+
+    private static String bomKey(String model, String proc, String pn) {
+        return str(model) + "\t" + str(proc) + "\t" + str(pn);
+    }
+
+    private static String stockKey(String pn, String factory, String lineSide, String kind) {
+        return pnKey(pn) + "\t" + (factory == null ? "" : factory.trim())
+                + "\t" + (lineSide == null ? "" : lineSide.trim()) + "\t" + kind;
+    }
+
+    private static String factoryStockKey(String pn, String factory) {
+        return pnKey(pn) + "\t" + (factory == null ? "" : factory.trim());
+    }
+
+    private static String blockedKey(String pn, String factory) {
+        return pnKey(pn) + "\t" + (factory == null ? "" : factory.trim());
+    }
+
+    /** 库存禁用表：非明确「否」的行均参与 RD 库存扣减?*/
+    private static boolean countsAsBlockedInventory(Object raw) {
+        if (raw == null) {
+            return true;
+        }
+        String s = String.valueOf(raw).trim();
+        if (s.isEmpty()) {
+            return true;
+        }
+        return !("是".equals(s) || "N".equalsIgnoreCase(s) || "NO".equalsIgnoreCase(s) || "0".equals(s));
+    }
+
+    private static String str(Object o) {
+        return o == null ? "" : String.valueOf(o).trim();
+    }
+
+    private static Integer intObj(Object o) {
+        if (o == null) {
+            return null;
+        }
+        if (o instanceof Number) {
+            return ((Number) o).intValue();
+        }
+        try {
+            return Integer.parseInt(String.valueOf(o).trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private static BigDecimal dec(Object o) {
+        if (o == null) {
+            return null;
+        }
+        if (o instanceof BigDecimal) {
+            return (BigDecimal) o;
+        }
+        if (o instanceof Number) {
+            return BigDecimal.valueOf(((Number) o).doubleValue());
+        }
+        try {
+            return new BigDecimal(String.valueOf(o).trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private static BigDecimal nz(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO : v;
+    }
+
+    private static int parsePriority(Object raw) {
+        if (raw == null) {
+            return Integer.MAX_VALUE;
+        }
+        String text = String.valueOf(raw).trim();
+        if (text.isEmpty()) {
+            return Integer.MAX_VALUE;
+        }
+        int dot = text.indexOf('.');
+        if (dot > 0) {
+            text = text.substring(0, dot);
+        }
+        try {
+            return Integer.parseInt(text);
+        } catch (NumberFormatException ex) {
+            return Integer.MAX_VALUE;
+        }
+    }
+
+    private static final class MatRow {
+        String buy;
+        String manufacturer;
+        Integer deliveryDays;
+        Integer receiptDays;
+        String scrap;
+    }
+
+    private static final class BomRow {
+        String model;
+        String proc;
+        String pn;
+        BigDecimal qty;
+        String supplier;
+        String isDo;
+        String scrap;
+        int priority = Integer.MAX_VALUE;
+        String groupNo = "";
+    }
+}

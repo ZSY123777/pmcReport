@@ -1,0 +1,460 @@
+package com.pva.bottleneck;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+
+/**
+ * ??????????????????????
+ */
+public final class BnExportContext {
+
+    public static final class MaterialBlock {
+        public final String materialNo;
+        public final String processOrPcba;
+        public final String partType;
+        public final String description;
+        public final String parentPn;
+        public final String versionRev;
+
+        public MaterialBlock(String materialNo, String processOrPcba, String partType,
+                             String description, String parentPn, String versionRev) {
+            this.materialNo = materialNo == null ? "" : materialNo.trim();
+            this.processOrPcba = processOrPcba == null ? "" : processOrPcba.trim();
+            this.partType = partType == null ? "" : partType.trim();
+            this.description = description == null ? "" : description.trim();
+            this.parentPn = parentPn == null ? "" : parentPn.trim();
+            this.versionRev = versionRev == null ? "" : versionRev.trim();
+        }
+    }
+
+    public static final class PlanRow {
+        public final int excelRow;
+        public final String factory;
+        public final String modelName;
+        public final String processStage;
+
+        public PlanRow(int excelRow, String factory, String modelName, String processStage) {
+            this.excelRow = excelRow;
+            this.factory = factory == null ? "" : factory.trim();
+            this.modelName = modelName == null ? "" : modelName.trim();
+            this.processStage = processStage == null ? "" : processStage.trim();
+        }
+    }
+
+    private final String uploadUser;
+    private final BnExportBounds bounds;
+    private final List<String> periodLabels;
+    private final List<String> models;
+    private final Map<String, List<MaterialBlock>> materialsByModel;
+    private final Map<String, Map<String, PlanRow>> planRowByModelProc;
+
+    private BnExportContext(String uploadUser, BnExportBounds bounds, List<String> periodLabels,
+                            List<String> models, Map<String, List<MaterialBlock>> materialsByModel,
+                            Map<String, Map<String, PlanRow>> planRowByModelProc) {
+        this.uploadUser = uploadUser;
+        this.bounds = bounds;
+        this.periodLabels = periodLabels;
+        this.models = models;
+        this.materialsByModel = materialsByModel;
+        this.planRowByModelProc = planRowByModelProc;
+    }
+
+    public static BnExportContext load(JdbcTemplate jdbc, String uploadUser) {
+        CompletableFuture<BnExportBounds> boundsFuture =
+                CompletableFuture.supplyAsync(() -> loadBounds(jdbc, uploadUser));
+        CompletableFuture<List<String>> periodsFuture =
+                CompletableFuture.supplyAsync(() -> loadPeriodLabels(jdbc, uploadUser));
+        CompletableFuture<List<String>> modelsFuture =
+                CompletableFuture.supplyAsync(() -> loadModels(jdbc, uploadUser));
+        CompletableFuture<Map<String, List<MaterialBlock>>> materialsFuture =
+                CompletableFuture.supplyAsync(() -> loadMaterials(jdbc, uploadUser));
+        CompletableFuture<Map<String, Map<String, PlanRow>>> planFuture =
+                CompletableFuture.supplyAsync(() -> loadPlanRows(jdbc, uploadUser));
+        CompletableFuture.allOf(boundsFuture, periodsFuture, modelsFuture, materialsFuture, planFuture).join();
+        return new BnExportContext(uploadUser, boundsFuture.join(), periodsFuture.join(), modelsFuture.join(),
+                materialsFuture.join(), planFuture.join());
+    }
+
+    public String uploadUser() {
+        return uploadUser;
+    }
+
+    public BnExportBounds bounds() {
+        return bounds;
+    }
+
+    public List<String> periodLabels() {
+        return periodLabels;
+    }
+
+    public int weekCount() {
+        return periodLabels.size();
+    }
+
+    public List<String> models() {
+        return models;
+    }
+
+    public List<MaterialBlock> materialsForModel(String model) {
+        List<MaterialBlock> list = materialsByModel.get(model);
+        return list == null ? List.of() : list;
+    }
+
+    /** ???????????????????PCBA/COC/CB????*/
+    public List<String> planProcsInOrder(String model) {
+        Map<String, PlanRow> procMap = planRowByModelProc.get(model);
+        if (procMap == null || procMap.isEmpty()) {
+            return List.of();
+        }
+        List<PlanRow> rows = new ArrayList<>(procMap.values());
+        rows.sort((a, b) -> Integer.compare(a.excelRow, b.excelRow));
+        List<String> out = new ArrayList<>();
+        java.util.Set<String> seen = new LinkedHashSet<>();
+        for (PlanRow row : rows) {
+            String canon = BnOutLayout.resolvePlanProc(row.processStage);
+            if (seen.add(canon)) {
+                out.add(canon);
+            }
+        }
+        return out;
+    }
+
+    public PlanRow planRow(String model, String process) {
+        Map<String, PlanRow> procMap = planRowByModelProc.get(model);
+        if (procMap == null) {
+            return null;
+        }
+        PlanRow row = procMap.get(process);
+        if (row != null) {
+            return row;
+        }
+        if (BnOutLayout.isPcbaProcess(process)) {
+            for (Map.Entry<String, PlanRow> e : procMap.entrySet()) {
+                if (BnOutLayout.isPcbaProcess(e.getKey())) {
+                    return e.getValue();
+                }
+            }
+        }
+        return null;
+    }
+
+    public List<MaterialBlock> allMaterialsDistinct() {
+        Set<String> seen = new LinkedHashSet<>();
+        List<MaterialBlock> out = new ArrayList<>();
+        for (List<MaterialBlock> blocks : materialsByModel.values()) {
+            for (MaterialBlock b : blocks) {
+                if (b.materialNo.isEmpty()) {
+                    continue;
+                }
+                String key = b.materialNo + "\t" + b.processOrPcba;
+                if (seen.add(key)) {
+                    out.add(b);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** ???????????????????*/
+    public List<MaterialBlock> distinctMaterialsByPn() {
+        return distinctMaterialsByPnInModelOrder();
+    }
+
+    /**
+     * ????????????????????? BOM ?????????????
+     */
+    public List<MaterialBlock> distinctMaterialsByPnInModelOrder() {
+        Set<String> seen = new LinkedHashSet<>();
+        List<MaterialBlock> out = new ArrayList<>();
+        for (String model : models) {
+            for (MaterialBlock b : materialsForModel(model)) {
+                if (b.materialNo.isEmpty() || !seen.add(b.materialNo)) {
+                    continue;
+                }
+                out.add(b);
+            }
+        }
+        return out;
+    }
+
+    /** ??????BOM ???????? BOM / RD ?????*/
+    public String versionForModelMaterial(String model, String materialNo) {
+        if (model == null || materialNo == null || materialNo.isEmpty()) {
+            return "";
+        }
+        for (MaterialBlock b : materialsForModel(model)) {
+            if (materialNo.equals(b.materialNo)) {
+                return b.versionRev;
+            }
+        }
+        return "";
+    }
+
+    /** ??????????????BOM / RD ?????*/
+    public List<String> modelsForMaterial(String materialNo) {
+        List<String> out = new ArrayList<>();
+        if (materialNo == null || materialNo.isEmpty()) {
+            return out;
+        }
+        for (String model : models) {
+            for (MaterialBlock b : materialsForModel(model)) {
+                if (materialNo.equals(b.materialNo)) {
+                    out.add(model);
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    private static BnExportBounds loadBounds(JdbcTemplate jdbc, String user) {
+        int bom = countRows(jdbc, "BN_BomList", user, BnSourceCols.BOM_DATA_START);
+        int mat = countRows(jdbc, "BN_MaterialMaster", user, BnSourceCols.MAT_DATA_START);
+        int rd = countRows(jdbc, "BN_RdDemand", user, BnSourceCols.RD_DATA_START);
+        int stk = countRows(jdbc, "BN_Inventory", user, BnSourceCols.STK_DATA_START);
+        int arr = countRows(jdbc, "BN_ArrivalPlan", user, BnSourceCols.ARR_DATA_START);
+        int plan = countRows(jdbc, "BN_ProdPlan", user, BnSourceCols.PLAN_DATA_START);
+        return new BnExportBounds(bom, mat, rd, stk, arr, plan);
+    }
+
+    private static int countRows(JdbcTemplate jdbc, String table, String user, int dataStart) {
+        Integer n = jdbc.queryForObject(
+                "SELECT COUNT(1) FROM dbo." + table + " WHERE " + BnUserDataScope.userWhere(jdbc),
+                Integer.class, BnUserDataScope.bindUser(jdbc, user));
+        int count = n == null ? 0 : n;
+        if (count <= 0) {
+            return dataStart;
+        }
+        return dataStart + count - 1;
+    }
+
+    private static List<String> loadPeriodLabels(JdbcTemplate jdbc, String user) {
+        List<String> labels = loadPeriodLabelsFrom(jdbc, "BN_ProdPlan", user);
+        if (!labels.isEmpty()) {
+            return labels;
+        }
+        labels = loadPeriodLabelsFrom(jdbc, "BN_RdDemand", user);
+        if (!labels.isEmpty()) {
+            return labels;
+        }
+        return loadPeriodLabelsFrom(jdbc, "BN_ArrivalPlan", user);
+    }
+
+    private static List<String> loadPeriodLabelsFrom(JdbcTemplate jdbc, String table, String user) {
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
+                "SELECT DISTINCT PeriodLabel, PeriodColNo FROM dbo." + table
+                        + " WHERE UploadUser=? AND PeriodLabel IS NOT NULL AND LTRIM(RTRIM(PeriodLabel))<>'' "
+                        + "AND PeriodColNo IS NOT NULL AND PeriodColNo > 0 "
+                        + "ORDER BY PeriodColNo, PeriodLabel", user);
+        List<String> labels = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            labels.add(BnPeriodUtil.canonicalPeriodLabel(String.valueOf(row.get("PeriodLabel"))));
+        }
+        return labels;
+    }
+
+    private static List<String> loadModels(JdbcTemplate jdbc, String user) {
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
+                "SELECT DISTINCT ModelName FROM dbo.BN_ProdPlan "
+                        + "WHERE UploadUser=? AND ModelName IS NOT NULL AND LTRIM(RTRIM(ModelName))<>'' "
+                        + "ORDER BY ModelName", user);
+        List<String> models = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            models.add(String.valueOf(row.get("ModelName")).trim());
+        }
+        if (!models.isEmpty()) {
+            return models;
+        }
+        rows = BnUserDataScope.queryForList(jdbc, 
+                "SELECT DISTINCT ModelName FROM dbo.BN_BomList "
+                        + "WHERE UploadUser=? AND ModelName IS NOT NULL AND LTRIM(RTRIM(ModelName))<>'' "
+                        + "ORDER BY ModelName", user);
+        for (Map<String, Object> row : rows) {
+            models.add(String.valueOf(row.get("ModelName")).trim());
+        }
+        if (!models.isEmpty()) {
+            return models;
+        }
+        rows = BnUserDataScope.queryForList(jdbc, 
+                "SELECT DISTINCT ModelName FROM dbo.BN_RdDemand "
+                        + "WHERE UploadUser=? AND ModelName IS NOT NULL AND LTRIM(RTRIM(ModelName))<>'' "
+                        + "ORDER BY ModelName", user);
+        for (Map<String, Object> row : rows) {
+            models.add(String.valueOf(row.get("ModelName")).trim());
+        }
+        return models;
+    }
+
+    private static Map<String, List<MaterialBlock>> loadMaterials(JdbcTemplate jdbc, String user) {
+        Map<String, List<MaterialBlock>> map = new LinkedHashMap<>();
+        List<Map<String, Object>> rdRows = loadRdMaterialRows(jdbc, user);
+        Map<String, RdMaterialMeta> rdMeta = rdMetaFromRows(rdRows);
+        loadMaterialsFromBom(jdbc, user, map, rdMeta);
+        for (Map<String, Object> row : rdRows) {
+            putMaterial(map, row, "BomMaterialNo");
+        }
+        return map;
+    }
+
+    private static List<Map<String, Object>> loadRdMaterialRows(JdbcTemplate jdbc, String user) {
+        return BnUserDataScope.queryForList(jdbc, 
+                "SELECT ModelName, ProcessOrPcba, BomMaterialNo, "
+                        + "MAX(PartType) AS PartType, MAX(Description) AS Description, MAX(ParentPn) AS ParentPn, "
+                        + "MAX(VersionRev) AS VersionRev "
+                        + "FROM dbo.BN_RdDemand "
+                        + "WHERE UploadUser=? AND BomMaterialNo IS NOT NULL AND LTRIM(RTRIM(BomMaterialNo))<>'' "
+                        + "GROUP BY ModelName, ProcessOrPcba, BomMaterialNo "
+                        + "ORDER BY ModelName, ProcessOrPcba, BomMaterialNo", user);
+    }
+
+    private static Map<String, RdMaterialMeta> rdMetaFromRows(List<Map<String, Object>> rows) {
+        Map<String, RdMaterialMeta> map = new HashMap<>();
+        for (Map<String, Object> row : rows) {
+            String model = str(row.get("ModelName"));
+            String pn = str(row.get("BomMaterialNo"));
+            if (model.isEmpty() || pn.isEmpty()) {
+                continue;
+            }
+            String key = model + "\t" + pn;
+            map.putIfAbsent(key, new RdMaterialMeta(
+                    str(row.get("PartType")),
+                    str(row.get("Description")),
+                    str(row.get("ParentPn")),
+                    str(row.get("VersionRev"))));
+        }
+        return map;
+    }
+
+    private static void loadMaterialsFromBom(JdbcTemplate jdbc, String user, Map<String, List<MaterialBlock>> map,
+                                             Map<String, RdMaterialMeta> rdMeta) {
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
+                "SELECT ModelName, ProcessOrPcba, MaterialNo, AlternateGroup, GroupNo, "
+                        + "MAX(PartType) AS PartType, MAX(Description) AS Description, MAX(ParentPn) AS ParentPn, "
+                        + "MAX(NULLIF(LTRIM(RTRIM(MaterialRev)), '')) AS MaterialRev "
+                        + "FROM dbo.BN_BomList "
+                        + "WHERE UploadUser=? AND MaterialNo IS NOT NULL AND LTRIM(RTRIM(MaterialNo))<>'' "
+                        + "GROUP BY ModelName, ProcessOrPcba, MaterialNo, AlternateGroup, GroupNo "
+                        + "ORDER BY ModelName, ProcessOrPcba, MaterialNo", user);
+        Map<String, List<Map<String, Object>>> byMergeKey = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            String model = str(row.get("ModelName"));
+            String proc = str(row.get("ProcessOrPcba"));
+            String mergeKey = model + "\t" + BnOutLayout.resolvePlanProc(proc) + "\t" + bomMergeKey(row);
+            byMergeKey.computeIfAbsent(mergeKey, k -> new ArrayList<>()).add(row);
+        }
+        for (List<Map<String, Object>> group : byMergeKey.values()) {
+            for (Map<String, Object> row : group) {
+                putMaterialFromBom(map, row, rdMeta);
+            }
+        }
+    }
+
+    private static void putMaterialFromBom(Map<String, List<MaterialBlock>> map, Map<String, Object> row,
+                                           Map<String, RdMaterialMeta> rdMeta) {
+        String model = str(row.get("ModelName"));
+        String pn = str(row.get("MaterialNo"));
+        if (model.isEmpty() || pn.isEmpty()) {
+            return;
+        }
+        String proc = str(row.get("ProcessOrPcba"));
+        for (MaterialBlock existing : map.getOrDefault(model, List.of())) {
+            if (existing.materialNo.equals(pn) && existing.processOrPcba.equals(proc)) {
+                return;
+            }
+        }
+        RdMaterialMeta rd = rdMeta.get(model + "\t" + pn);
+        MaterialBlock block = new MaterialBlock(
+                pn, proc,
+                firstNonEmpty(str(row.get("PartType")), rd == null ? "" : rd.partType),
+                firstNonEmpty(str(row.get("Description")), rd == null ? "" : rd.description),
+                firstNonEmpty(str(row.get("ParentPn")), rd == null ? "" : rd.parentPn),
+                firstNonEmpty(str(row.get("MaterialRev")), rd == null ? "" : rd.versionRev));
+        map.computeIfAbsent(model, k -> new ArrayList<>()).add(block);
+    }
+
+    private static String bomMergeKey(Map<String, Object> row) {
+        String groupNo = row.get("GroupNo") == null ? "" : String.valueOf(row.get("GroupNo")).trim();
+        if (!groupNo.isEmpty()) {
+            return "G|" + groupNo;
+        }
+        String alt = row.get("AlternateGroup") == null ? "" : String.valueOf(row.get("AlternateGroup")).trim();
+        if (!alt.isEmpty()) {
+            String proc = row.get("ProcessOrPcba") == null ? "" : String.valueOf(row.get("ProcessOrPcba")).trim();
+            return "G|" + proc + "\u0001" + alt;
+        }
+        String pn = row.get("MaterialNo") == null ? "" : String.valueOf(row.get("MaterialNo")).trim();
+        return "P|" + pn;
+    }
+
+    private static void putMaterial(Map<String, List<MaterialBlock>> map, Map<String, Object> row, String pnCol) {
+        String model = str(row.get("ModelName"));
+        String pn = str(row.get(pnCol));
+        if (model.isEmpty() || pn.isEmpty()) {
+            return;
+        }
+        String proc = str(row.get("ProcessOrPcba"));
+        for (MaterialBlock existing : map.getOrDefault(model, List.of())) {
+            if (existing.materialNo.equals(pn) && existing.processOrPcba.equals(proc)) {
+                return;
+            }
+        }
+        MaterialBlock block = new MaterialBlock(
+                pn, proc,
+                str(row.get("PartType")),
+                str(row.get("Description")),
+                str(row.get("ParentPn")),
+                str(row.get("VersionRev")));
+        map.computeIfAbsent(model, k -> new ArrayList<>()).add(block);
+    }
+
+    private static String str(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
+    }
+
+    private static String firstNonEmpty(String primary, String fallback) {
+        return primary.isEmpty() ? fallback : primary;
+    }
+
+    private static final class RdMaterialMeta {
+        final String partType;
+        final String description;
+        final String parentPn;
+        final String versionRev;
+
+        RdMaterialMeta(String partType, String description, String parentPn, String versionRev) {
+            this.partType = partType;
+            this.description = description;
+            this.parentPn = parentPn;
+            this.versionRev = versionRev;
+        }
+    }
+
+    private static Map<String, Map<String, PlanRow>> loadPlanRows(JdbcTemplate jdbc, String user) {
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
+                "SELECT DISTINCT RowNo, Factory, ModelName, ProcessStage FROM dbo.BN_ProdPlan "
+                        + "WHERE UploadUser=? ORDER BY RowNo", user);
+        Map<String, Map<String, PlanRow>> map = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            int rowNo = ((Number) row.get("RowNo")).intValue();
+            int excelRow = BnSourceCols.PLAN_DATA_START + rowNo - 1;
+            String model = String.valueOf(row.get("ModelName")).trim();
+            String proc = String.valueOf(row.get("ProcessStage")).trim();
+            PlanRow pr = new PlanRow(excelRow,
+                    row.get("Factory") == null ? "" : String.valueOf(row.get("Factory")),
+                    model, proc);
+            Map<String, PlanRow> procMap = map.computeIfAbsent(model, k -> new LinkedHashMap<>());
+            procMap.put(proc, pr);
+            String canon = BnOutLayout.resolvePlanProc(proc);
+            procMap.putIfAbsent(canon, pr);
+        }
+        return map;
+    }
+}

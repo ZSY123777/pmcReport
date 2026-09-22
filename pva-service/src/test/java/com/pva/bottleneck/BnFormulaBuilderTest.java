@@ -1,0 +1,99 @@
+package com.pva.bottleneck;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class BnFormulaBuilderTest {
+
+    @Test
+    void matLookupUsesIndexMatch() {
+        BnExportContext ctx = stubContext();
+        String f = BnFormulaBuilder.matLookup(ctx, BnSourceCols.MAT_BUY, "$I$5", "\"\"");
+        assertTrue(f.contains("INDEX"), f);
+        assertTrue(f.contains("MATCH"), f);
+        assertTrue(f.contains("物料主数据"), f);
+        assertTrue(f.contains("$I$5"), f);
+    }
+
+    @Test
+    void mainWeekQtyReferencesPlanRowAndQty() {
+        String f = BnFormulaBuilder.mainWeekQty(3, 5, 19);
+        assertTrue(f.contains("$S$3"), f);
+        assertTrue(f.contains(BnExcelRef.addrAbs(BnOutLayout.COL_QTY, 5)), f);
+    }
+
+    @Test
+    void rdStockFactorySumsPlantStockMinusBlocked() {
+        BnExportContext ctx = stubContext();
+        String f = BnFormulaBuilder.rdStockFactory(ctx, "$H$5", BnOutLayout.STK_FAC_1000);
+        assertTrue(f.contains("SUMIFS"), f);
+        assertTrue(f.contains("\"1000\""), f);
+        assertTrue(f.contains("库存禁用"), f);
+        assertTrue(f.contains("-"), f);
+    }
+
+    @Test
+    void crossSheetCellMatchesStandardPattern() {
+        String f = BnFormulaBuilder.crossSheetCell("'PCIe Gen1'", 19, 13);
+        assertTrue(f.contains("'PCIe Gen1'!S13"), f);
+        assertTrue(f.contains("IFERROR"), f);
+    }
+
+    @Test
+    void totalDemandAppliesQtyAndOverIssue() {
+        String f = BnSummaryFormulaBuilder.totalDemandWeek(8, 121, 124, 22);
+        assertTrue(f.contains("SUMPRODUCT"), f);
+        assertTrue(f.contains("T8:T121"), f);
+        assertTrue(f.contains("O8:O121"), "must multiply per-row usage: " + f);
+        assertTrue(f.contains("P8:P121"), "must multiply per-row over issue: " + f);
+        assertTrue(f.contains("*(1+"), f);
+        assertTrue(!f.contains("N(T"), "N() on week range breaks SUMPRODUCT: " + f);
+    }
+
+    @Test
+    void sumOtherModelWeeksMultipliesQtyAndOver() {
+        String f = BnSummaryFormulaBuilder.sumOtherModelWeeks(20, 12, 2, true);
+        assertTrue(f.contains("T12*O12*(1+P12)"), f);
+        assertTrue(f.contains("T14*O14*(1+P14)"), f);
+        assertTrue(!f.contains("SUM("), f);
+    }
+
+    @Test
+    void totalGapWeekIsCumulative() {
+        int totalBefore = 20;
+        int totalAfter = 21;
+        int arrival = 22;
+        String f = BnSummaryFormulaBuilder.totalGapWeek(8, 9, totalBefore, totalAfter, arrival, 24, true);
+        assertTrue(f.contains("$T$" + totalBefore + ":$X$" + totalBefore), f);
+        assertTrue(f.contains("$T$" + totalAfter + ":$X$" + arrival), f);
+        assertTrue(!f.contains("$X$9"), "must not use single-column sum: " + f);
+    }
+
+    @Test
+    void weekCumDaysUsesLetAndHdrRow() {
+        String f = BnFormulaBuilder.weekCumDaysUniversalRow(
+                BnSummaryLayout.COL_WEEK_START, BnSummaryLayout.ROW_HDR, BnSummaryLayout.ROW_DAYS);
+        assertTrue(f.contains("LET("), f);
+        assertTrue(f.contains("INDEX($7:$7,COLUMN())"), f);
+        assertTrue(f.contains("ISNUMBER(raw)"), f);
+        assertTrue(f.contains("DAY(EOMONTH(raw,0))"), f);
+        assertTrue(f.contains("COLUMN()=" + BnSummaryLayout.COL_WEEK_START), f);
+        assertTrue(f.contains("p+d"), f);
+    }
+
+    private static BnExportContext stubContext() {
+        BnExportBounds bounds = new BnExportBounds(100, 80, 200, 150, 60, 40);
+        return BnExportContext.load(new org.springframework.jdbc.core.JdbcTemplate() {
+            @Override
+            public <T> T queryForObject(String sql, Class<T> requiredType, Object... args) {
+                return requiredType.cast(Integer.valueOf(10));
+            }
+
+            @Override
+            public java.util.List<java.util.Map<String, Object>> queryForList(String sql, Object... args) {
+                return java.util.List.of();
+            }
+        }, "tester");
+    }
+}

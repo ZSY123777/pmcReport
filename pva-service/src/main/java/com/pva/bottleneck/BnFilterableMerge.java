@@ -1,0 +1,84 @@
+package com.pva.bottleneck;
+
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+
+/**
+ * 合并区筛选：合并前把首行值复制到块内每一行（对齐关键物料/到料计划模板），
+ * 筛选时整块行都会保留。
+ */
+final class BnFilterableMerge {
+
+    private BnFilterableMerge() {
+    }
+
+    static void repeatColumns(Sheet sheet, int blockFirst, int blockEnd, int colStart, int colEnd) {
+        if (sheet == null || blockEnd <= blockFirst) {
+            return;
+        }
+        Row srcRow = sheet.getRow(blockFirst - 1);
+        if (srcRow == null) {
+            return;
+        }
+        for (int r = blockFirst + 1; r <= blockEnd; r++) {
+            Row dstRow = sheet.getRow(r - 1);
+            if (dstRow == null) {
+                dstRow = sheet.createRow(r - 1);
+            }
+            for (int c = colStart; c <= colEnd; c++) {
+                copyCell(sheet, srcRow, dstRow, blockFirst, r, c - 1);
+            }
+        }
+    }
+
+    private static void copyCell(Sheet sheet, Row srcRow, Row dstRow, int srcRow1, int dstRow1, int col0) {
+        Cell from = srcRow.getCell(col0);
+        Cell to = dstRow.getCell(col0);
+        if (to == null) {
+            to = dstRow.createCell(col0);
+        }
+        if (from == null) {
+            to.setBlank();
+            return;
+        }
+        BnFormulaRegistry registry = BnExportSession.registry();
+        if (registry != null) {
+            String registered = registry.formulaAt(sheet, srcRow1, col0 + 1);
+            if (registered != null) {
+                BnExportCells.formula(sheet, dstRow1, col0 + 1, registered,
+                        from.getCellStyle() != null ? from.getCellStyle() : to.getCellStyle());
+                return;
+            }
+        }
+        CellType type = from.getCellType();
+        if (type == CellType.FORMULA) {
+            to.setCellFormula(from.getCellFormula());
+            if (from.getCellStyle() != null) {
+                to.setCellStyle(from.getCellStyle());
+            }
+            return;
+        }
+        switch (type) {
+            case STRING:
+                to.setCellValue(from.getStringCellValue());
+                break;
+            case NUMERIC:
+                to.setCellValue(from.getNumericCellValue());
+                break;
+            case BOOLEAN:
+                to.setCellValue(from.getBooleanCellValue());
+                break;
+            case BLANK:
+                to.setBlank();
+                break;
+            default:
+                to.setBlank();
+                break;
+        }
+        if (from.getCellStyle() != null) {
+            to.setCellStyle(from.getCellStyle());
+        }
+    }
+}
