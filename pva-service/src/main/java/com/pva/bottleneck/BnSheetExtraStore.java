@@ -20,6 +20,8 @@ public final class BnSheetExtraStore {
 
     static final String TABLE = "BN_SheetExtra";
     static final int OUTLINE_ROW = 0;
+    /** 集成中间表，不是机种备注区，不参与 SheetExtra 导入 */
+    static final String SHEET_L1_META = "_L1Meta";
 
     /** Sheet + LayoutRow + MaterialNo */
     private final Map<String, RowExtra> fullByKey = new HashMap<>();
@@ -85,13 +87,13 @@ public final class BnSheetExtraStore {
             return;
         }
         Timestamp now = Timestamp.valueOf(LocalDateTime.now());
-        if (!batchImport) {
-            BnUploadUserCleaner.deleteByUploadUser(jdbc, TABLE, user);
-        }
+        // 唯一键不含 ImportBatchId；批次/非批次均先清该用户旧行，再写入本次 Excel
+        BnUploadUserCleaner.deleteByUploadUser(jdbc, TABLE, user);
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             Sheet sheet = wb.getSheetAt(i);
             String sheetName = normalizeSheetName(sheet.getSheetName());
-            if (BnSheetNames.rawSheets().contains(sheetName) || BnSummaryLayout.SHEET.equals(sheetName)) {
+            if (BnSheetNames.rawSheets().contains(sheetName) || BnSummaryLayout.SHEET.equals(sheetName)
+                    || SHEET_L1_META.equals(sheetName)) {
                 continue;
             }
             importSheetRows(jdbc, sheet, sheetName, user, now, batchId, batchImport);
