@@ -53,9 +53,11 @@ spring:
       initial-size: 3
       min-idle: 3
       max-active: 20
-      max-wait: 60000
+      max-wait: 120000
       test-while-idle: true
       validation-query: SELECT 1
+      remove-abandoned: false
+      query-timeout: 0
   servlet:
     multipart:
       enabled: true

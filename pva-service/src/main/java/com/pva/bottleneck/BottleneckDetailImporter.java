@@ -40,6 +40,8 @@ public class BottleneckDetailImporter {
     public Map<String, Object> importWorkbook(InputStream in, String uploadUser) throws Exception {
         Map<String, Object> summary = new LinkedHashMap<String, Object>();
         Timestamp now = Timestamp.valueOf(LocalDateTime.now());
+        long batchId = BnImportBatch.newBatchId();
+        boolean batchImport = BnImportBatch.isEnabled(jdbcTemplate);
         try (Workbook wb = WorkbookFactory.create(in)) {
             // 不全局 evaluate 公式：大表极慢且会把日期表头读成序列值；用 DataFormatter 读缓存显示值即可。
             for (String sheetName : BnSheetNames.rawSheets()) {
@@ -48,63 +50,75 @@ public class BottleneckDetailImporter {
                     summary.put(sheetName, 0);
                     continue;
                 }
-                int rows = importSheet(sheet, sheetName, uploadUser, now, null);
+                int rows = importSheet(sheet, sheetName, uploadUser, now, null, batchId, batchImport);
                 summary.put(sheetName, rows);
                 jdbcTemplate.update(
                         "INSERT INTO dbo.BN_UploadLog(UploadUser, SheetName, ImportedRows, UploadTime) VALUES (?,?,?,?)",
                         uploadUser, sheetName, rows, now);
             }
+            BnSheetExtraStore.replaceFromWorkbook(jdbcTemplate, wb, uploadUser, batchId, batchImport);
+            if (batchImport) {
+                BnImportBatch.activate(jdbcTemplate, uploadUser, batchId);
+                BnImportBatch.purgeStaleAsync(jdbcTemplate, uploadUser, batchId);
+            }
+        } catch (Exception ex) {
+            if (batchImport) {
+                BnImportBatch.discardFailedBatch(jdbcTemplate, uploadUser, batchId);
+            }
+            throw ex;
         }
         return summary;
     }
 
     private int importSheet(Sheet sheet, String sheetName, String uploadUser, Timestamp now,
-                            FormulaEvaluator evaluator) {
+                            FormulaEvaluator evaluator, long batchId, boolean batchImport) {
         String table = BnSheetNames.tableForSheet(sheetName);
-        jdbcTemplate.update("DELETE FROM dbo." + table + " WHERE UploadUser = ?", uploadUser);
+        if (!batchImport) {
+            BnUploadUserCleaner.deleteByUploadUser(jdbcTemplate, table, uploadUser);
+        }
         try {
-            return importSheetData(sheet, sheetName, uploadUser, now, evaluator);
+            return importSheetData(sheet, sheetName, uploadUser, now, evaluator, batchId);
         } catch (RuntimeException ex) {
             throw new IllegalStateException("导入 " + sheetName + " (" + table + ") 失败: " + ex.getMessage(), ex);
         }
     }
 
     private int importSheetData(Sheet sheet, String sheetName, String uploadUser, Timestamp now,
-                                FormulaEvaluator evaluator) {
+                                FormulaEvaluator evaluator, long batchId) {
         if (BnSheetNames.ALT_GROUP.equals(sheetName)) {
-            return importAltGroup(sheet, uploadUser, now, evaluator);
+            return importAltGroup(sheet, uploadUser, now, evaluator, batchId);
         }
         if (BnSheetNames.PROD_PLAN.equals(sheetName)) {
-            return importProdPlan(sheet, uploadUser, now, evaluator);
+            return importProdPlan(sheet, uploadUser, now, evaluator, batchId);
         }
         if (BnSheetNames.BOM_LIST.equals(sheetName)) {
-            return importBomList(sheet, uploadUser, now, evaluator);
+            return importBomList(sheet, uploadUser, now, evaluator, batchId);
         }
         if (BnSheetNames.MATERIAL_MASTER.equals(sheetName)) {
-            return importMaterialMaster(sheet, uploadUser, now, evaluator);
+            return importMaterialMaster(sheet, uploadUser, now, evaluator, batchId);
         }
         if (BnSheetNames.RD_DEMAND.equals(sheetName)) {
-            return importRdDemand(sheet, uploadUser, now, evaluator);
+            return importRdDemand(sheet, uploadUser, now, evaluator, batchId);
         }
         if (BnSheetNames.INVENTORY.equals(sheetName)) {
-            return importInventory(sheet, uploadUser, now, evaluator);
+            return importInventory(sheet, uploadUser, now, evaluator, batchId);
         }
         if (BnSheetNames.INVENTORY_BLOCK.equals(sheetName)) {
-            return importInventoryBlock(sheet, uploadUser, now, evaluator);
+            return importInventoryBlock(sheet, uploadUser, now, evaluator, batchId);
         }
         if (BnSheetNames.ARRIVAL_PLAN.equals(sheetName)) {
-            return importArrivalPlan(sheet, uploadUser, now, evaluator);
+            return importArrivalPlan(sheet, uploadUser, now, evaluator, batchId);
         }
         if (BnSheetNames.LOCATION_OWNER.equals(sheetName)) {
-            return importLocationOwner(sheet, uploadUser, now, evaluator);
+            return importLocationOwner(sheet, uploadUser, now, evaluator, batchId);
         }
         return 0;
     }
 
-    private int importAltGroup(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev) {
-        BnBulkInserter bulk = new BnBulkInserter(jdbcTemplate, "BN_AltGroup",
+    private int importAltGroup(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {
+        BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "BN_AltGroup",
                 new String[]{"BomMaterialNo", "Category", "Supplier", "AltGroup", "Remark", "UploadUser"},
-                BnBulkInserter.mix(NV, NV, NV, NV, NV, NV));
+                BnBulkInserter.mix(NV, NV, NV, NV, NV, NV), batchId);
         int count = 0;
         for (int r = 2; r <= sheet.getLastRowNum() + 1; r++) {
             Row row = sheet.getRow(r - 1);
@@ -118,14 +132,14 @@ public class BottleneckDetailImporter {
         return count;
     }
 
-    private int importProdPlan(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev) {
+    private int importProdPlan(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {
         int headerRow = findHeaderRow(sheet, "制程端", 4, 1, 10);
         Row header = sheet.getRow(headerRow - 1);
         List<PeriodCol> periods = readPeriodHeaders(header, 5, 80, ev);
-        BnBulkInserter bulk = new BnBulkInserter(jdbcTemplate, "BN_ProdPlan",
+        BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "BN_ProdPlan",
                 new String[]{"Factory", "ModelName", "ProcessStage", "PeriodLabel", "PeriodColNo",
                         "QtyValue", "RowNo", "UploadUser"},
-                BnBulkInserter.mix(NV, NV, NV, NV, INT, DEC, INT, NV));
+                BnBulkInserter.mix(NV, NV, NV, NV, INT, DEC, INT, NV), batchId);
         int count = 0;
         int rowNo = 0;
         for (int r = headerRow + 1; r <= sheet.getLastRowNum() + 1; r++) {
@@ -150,14 +164,14 @@ public class BottleneckDetailImporter {
         return count;
     }
 
-    private int importBomList(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev) {
+    private int importBomList(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {
         int headerRow = findHeaderRow(sheet, "机种", 1, 1, 8);
-        BnBulkInserter bulk = new BnBulkInserter(jdbcTemplate, "BN_BomList",
+        BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "BN_BomList",
                 new String[]{"ModelName", "ProjectCode", "ProcessOrPcba", "PcbaEvbVer", "TopPn", "ParentPn",
                         "MaterialNo", "MaterialRev", "OwnerName", "PartType", "Description", "Qty", "ScrapRate",
                         "Supplier", "Remark", "AlternateGroup", "Priority", "MaterialPhase", "CocItem", "BmType",
                         "IsDo", "GroupNo", "UploadUser"},
-                BnBulkInserter.mix(NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, DEC, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV));
+                BnBulkInserter.mix(NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, DEC, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV), batchId);
         int count = 0;
         for (int r = headerRow + 1; r <= sheet.getLastRowNum() + 1; r++) {
             Row row = sheet.getRow(r - 1);
@@ -166,7 +180,8 @@ public class BottleneckDetailImporter {
             }
             bulk.add(text(row, 1, ev), text(row, 2, ev), text(row, 3, ev), text(row, 4, ev), text(row, 5, ev),
                     text(row, 6, ev), text(row, 7, ev), text(row, 8, ev), text(row, 9, ev), text(row, 10, ev),
-                    text(row, 11, ev), decimal(row, 12, ev), text(row, 13, ev), text(row, 14, ev), text(row, 15, ev),
+                    text(row, 11, ev), decimal(row, 12, ev), scrapText(row, 13, ev), text(row, 14, ev),
+                    text(row, 15, ev),
                     text(row, 16, ev), text(row, 17, ev), text(row, 18, ev), text(row, 19, ev), text(row, 20, ev),
                     text(row, 21, ev), text(row, 22, ev), user);
             count++;
@@ -175,14 +190,14 @@ public class BottleneckDetailImporter {
         return count;
     }
 
-    private int importMaterialMaster(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev) {
-        BnBulkInserter bulk = new BnBulkInserter(jdbcTemplate, "BN_MaterialMaster",
+    private int importMaterialMaster(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {
+        BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "BN_MaterialMaster",
                 new String[]{"CreateDate", "MaterialNo", "MaterialRev", "MaterialDesc", "PurchaseGroupDesc",
                         "MrpControllerName", "Manufacturer", "BaseUnit", "EvalScope", "MinOrderQty", "MinPackQty",
                         "DeliveryDays", "ReceiptProcessDays", "MaterialGroup", "CategoryL1", "CategoryL2", "CategoryL3",
                         "MaterialAttrDesc", "AssemblyScrapRate", "InHouseMake", "PlantStatus", "PriceControl",
                         "LeadTimeDays", "UploadUser"},
-                BnBulkInserter.mix(NV, NV, NV, NV, NV, NV, NV, NV, NV, DEC, DEC, INT, INT, NV, NV, NV, NV, NV, DEC, NV, NV, NV, INT, NV));
+                BnBulkInserter.mix(NV, NV, NV, NV, NV, NV, NV, NV, NV, DEC, DEC, INT, INT, NV, NV, NV, NV, NV, DEC, NV, NV, NV, INT, NV), batchId);
         int count = 0;
         for (int r = 2; r <= sheet.getLastRowNum() + 1; r++) {
             Row row = sheet.getRow(r - 1);
@@ -200,17 +215,17 @@ public class BottleneckDetailImporter {
         return count;
     }
 
-    private int importRdDemand(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev) {
+    private int importRdDemand(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {
         int headerRow = findHeaderRow(sheet, "BOM料号", 8, 1, 5);
         Row header = sheet.getRow(headerRow - 1);
-        List<PeriodCol> periods = readPeriodHeaders(header, 22, 120, ev);
-        BnBulkInserter bulk = new BnBulkInserter(jdbcTemplate, "BN_RdDemand",
+        List<PeriodCol> periods = readPeriodHeaders(header, BnSheetLayout.RdDemand.FIRST_PERIOD_COL, 120, ev);
+        BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "BN_RdDemand",
                 new String[]{"ModelName", "ProjectCode", "ProcessOrPcba", "PcbaEvbVer", "TopPn", "ParentPn",
                         "BomMaterialNo", "VersionRev", "OwnerName", "PartType", "Description", "QtyBom", "ScrapRate",
                         "Supplier", "Remark", "AltGroup", "Priority", "MaterialPhase", "AltGroupLarge",
                         "PeriodLabel", "PeriodColNo", "QtyValue", "RowNo", "UploadUser"},
                 BnBulkInserter.mix(NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, DEC, NV, NV, NV, NV, NV, NV, NV, NV,
-                        INT, DEC, INT, NV));
+                        INT, DEC, INT, NV), batchId);
         int count = 0;
         int rowNo = 0;
         for (int r = headerRow + 1; r <= sheet.getLastRowNum() + 1; r++) {
@@ -222,7 +237,8 @@ public class BottleneckDetailImporter {
             Object[] fixed = new Object[]{
                     text(row, 2, ev), text(row, 3, ev), text(row, 4, ev), text(row, 5, ev), text(row, 6, ev),
                     text(row, 7, ev), text(row, 8, ev), text(row, 9, ev), text(row, 10, ev), text(row, 11, ev),
-                    text(row, 12, ev), decimal(row, 13, ev), text(row, 14, ev), text(row, 15, ev), text(row, 16, ev),
+                    text(row, 12, ev), decimal(row, 13, ev), scrapText(row, 14, ev), text(row, 15, ev),
+                    text(row, 16, ev),
                     text(row, 17, ev), text(row, 18, ev), text(row, 19, ev), text(row, 20, ev)
             };
             for (PeriodCol pc : periods) {
@@ -240,13 +256,13 @@ public class BottleneckDetailImporter {
         return count;
     }
 
-    private int importInventory(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev) {
-        BnBulkInserter bulk = new BnBulkInserter(jdbcTemplate, "BN_Inventory",
+    private int importInventory(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {
+        BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "BN_Inventory",
                 new String[]{"Plant", "MaterialNo", "MaterialRev", "MaterialDesc", "ModelName", "StorageLocation",
                         "StorageDesc", "MesQcStock", "StockQty", "ReservedQty", "StockTotal", "ExternalOrder",
                         "PrPoInReview", "RdOpr", "PoInExecution", "UnitPrice", "ShippedQty", "InTransitQty", "SoOpen",
                         "LineSide", "Site", "OpoTotal", "AuxKey", "UploadUser"},
-                BnBulkInserter.mix(NV, NV, NV, NV, NV, NV, NV, DEC, DEC, DEC, DEC, DEC, DEC, DEC, DEC, DEC, DEC, DEC, DEC, NV, NV, DEC, NV, NV));
+                BnBulkInserter.mix(NV, NV, NV, NV, NV, NV, NV, DEC, DEC, DEC, DEC, DEC, DEC, DEC, DEC, DEC, DEC, DEC, DEC, NV, NV, DEC, NV, NV), batchId);
         int count = 0;
         for (int r = 2; r <= sheet.getLastRowNum() + 1; r++) {
             Row row = sheet.getRow(r - 1);
@@ -265,13 +281,13 @@ public class BottleneckDetailImporter {
         return count;
     }
 
-    private int importInventoryBlock(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev) {
-        BnBulkInserter bulk = new BnBulkInserter(jdbcTemplate, "BN_InventoryBlock",
+    private int importInventoryBlock(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {
+        BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "BN_InventoryBlock",
                 new String[]{"Plant", "StockInTime", "MaterialNo", "MaterialRev", "Barcode", "StorageLocation",
                         "ShortDesc", "Qty", "VendorCode", "VendorName", "BatchNo", "IncomingDate", "StrLocation",
                         "ValidityDate", "OriginalFactory", "OriginalFactoryName", "MfrPn", "MaterialMpn", "IsBlocked",
                         "UploadUser"},
-                BnBulkInserter.mix(NV, NV, NV, NV, NV, NV, NV, DEC, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV));
+                BnBulkInserter.mix(NV, NV, NV, NV, NV, NV, NV, DEC, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV), batchId);
         int count = 0;
         for (int r = 2; r <= sheet.getLastRowNum() + 1; r++) {
             Row row = sheet.getRow(r - 1);
@@ -289,12 +305,12 @@ public class BottleneckDetailImporter {
         return count;
     }
 
-    private int importArrivalPlan(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev) {
+    private int importArrivalPlan(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {
         Row header = sheet.getRow(0);
         List<PeriodCol> periods = readPeriodHeaders(header, 2, 80, ev);
-        BnBulkInserter bulk = new BnBulkInserter(jdbcTemplate, "BN_ArrivalPlan",
+        BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "BN_ArrivalPlan",
                 new String[]{"MaterialNo", "PeriodLabel", "PeriodColNo", "QtyValue", "RowNo", "UploadUser"},
-                BnBulkInserter.mix(NV, NV, INT, DEC, INT, NV));
+                BnBulkInserter.mix(NV, NV, INT, DEC, INT, NV), batchId);
         int count = 0;
         int rowNo = 0;
         for (int r = 2; r <= sheet.getLastRowNum() + 1; r++) {
@@ -317,11 +333,11 @@ public class BottleneckDetailImporter {
         return count;
     }
 
-    private int importLocationOwner(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev) {
-        BnBulkInserter bulk = new BnBulkInserter(jdbcTemplate, "BN_LocationOwner",
+    private int importLocationOwner(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {
+        BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "BN_LocationOwner",
                 new String[]{"Plant", "StorageLocation", "StorageDesc", "AuxKey", "Department",
                         "CampusOwnership", "UploadUser"},
-                BnBulkInserter.mix(NV, NV, NV, NV, NV, NV, NV));
+                BnBulkInserter.mix(NV, NV, NV, NV, NV, NV, NV), batchId);
         int count = 0;
         for (int r = 2; r <= sheet.getLastRowNum() + 1; r++) {
             Row row = sheet.getRow(r - 1);
@@ -344,9 +360,9 @@ public class BottleneckDetailImporter {
         int colNo = 0;
         for (int c = fromCol; c <= toCol; c++) {
             Cell cell = header.getCell(c - 1);
-            String label = BnPeriodUtil.importLabel(cell);
+            String label = BnPeriodUtil.importPeriodHeaderLabel(cell);
             if (label.isEmpty()) {
-                label = BnPeriodUtil.normalizeRangeLabel(text(header, c, ev));
+                label = BnPeriodUtil.importRangeLabel(text(header, c, ev));
             }
             if (!label.isEmpty()) {
                 colNo++;
@@ -407,6 +423,37 @@ public class BottleneckDetailImporter {
             } catch (RuntimeException ignored) {
                 // fall through
             }
+        }
+        return CellValues.rawCellText(cell).trim();
+    }
+
+    /** 报废率：保留 Excel 显示值（0.05 / 5% 等），不按数量格式四舍五入成 0.00。 */
+    private static String scrapText(Row row, int col, FormulaEvaluator ev) {
+        if (row == null) {
+            return "";
+        }
+        Cell cell = row.getCell(col - 1);
+        if (cell == null) {
+            return "";
+        }
+        if (ev != null && cell.getCellType() == CellType.FORMULA) {
+            try {
+                CellValue cv = ev.evaluate(cell);
+                if (cv != null) {
+                    if (cv.getCellType() == CellType.NUMERIC) {
+                        return BigDecimal.valueOf(cv.getNumberValue()).stripTrailingZeros().toPlainString();
+                    }
+                    if (cv.getCellType() == CellType.STRING) {
+                        return cv.getStringValue() == null ? "" : cv.getStringValue().trim();
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // fall through
+            }
+        }
+        String display = CellValues.displayCellText(cell);
+        if (!display.isEmpty()) {
+            return display;
         }
         return CellValues.rawCellText(cell).trim();
     }

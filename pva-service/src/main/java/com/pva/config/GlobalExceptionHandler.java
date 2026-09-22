@@ -28,7 +28,14 @@ public class GlobalExceptionHandler {
         log.error("SQL error", e);
         String msg = e.getMessage() == null ? "" : e.getMessage();
         if (msg.contains("Invalid object name") || msg.contains("对象名") || msg.contains("不存在")) {
-            return Result.error("数据库表不存在，请确认已在 ProjMTR 建表 PVA_DoWip / PVA_Opo / PVA_RdInventory / PVA_Wip");
+            String table = extractMissingTable(msg);
+            if (table != null && table.startsWith("BN_")) {
+                return Result.error("瓶颈明细表不存在：" + table + "，请重启 pva-service 或执行 sql/BottleneckDetail.sql");
+            }
+            if (table != null && table.startsWith("PVA_")) {
+                return Result.error("数据库表不存在：" + table + "，请确认已在 ProjMTR 执行对应建表脚本");
+            }
+            return Result.error("数据库表不存在，请确认已在 ProjMTR 建表（瓶颈明细执行 BottleneckDetail.sql）");
         }
         return Result.error("数据库执行失败：" + e.getSQLException().getMessage());
     }
@@ -37,5 +44,35 @@ public class GlobalExceptionHandler {
     public Result<Void> handleOther(Exception e) {
         log.error("import failed", e);
         return Result.error(e.getMessage() == null ? "导入失败" : e.getMessage());
+    }
+
+    private static String extractMissingTable(String msg) {
+        if (msg == null) {
+            return null;
+        }
+        int i = msg.indexOf("dbo.");
+        if (i < 0) {
+            i = msg.indexOf("'");
+        }
+        if (i < 0) {
+            return null;
+        }
+        int start = msg.indexOf("BN_", i);
+        if (start < 0) {
+            start = msg.indexOf("PVA_", i);
+        }
+        if (start < 0) {
+            return null;
+        }
+        int end = start;
+        while (end < msg.length()) {
+            char c = msg.charAt(end);
+            if (Character.isLetterOrDigit(c) || c == '_') {
+                end++;
+            } else {
+                break;
+            }
+        }
+        return msg.substring(start, end);
     }
 }

@@ -825,13 +825,21 @@ public final class BottleneckFormulaBuilder {
     }
 
     public static String tailReplenQty(String projReplAddr, String totalReplAddr, String moqAddr, String projLtAddr) {
-        String ceilBoth = moqCeiling("ABS(ROUNDUP(MAX(" + projReplAddr + "," + totalReplAddr + "),0))", moqAddr);
-        String ceilLt = moqCeiling(projLtAddr, moqAddr);
-        return "IFS(AND(" + projReplAddr + "<0," + totalReplAddr + "<0)," + ceilBoth + "," + NL
-                + "AND(" + projReplAddr + ">0," + totalReplAddr + "<0),IF(-" + totalReplAddr + "<" + projLtAddr + ",\"总需求差异较大\"," + ceilLt + ")," + NL
-                + "AND(" + projReplAddr + ">0," + totalReplAddr + ">0),\"ok\"," + NL
-                + projReplAddr + "=0,IF(" + totalReplAddr + "=0,\"缺料/待料/待确认\",\"无\")," + NL
-                + "TRUE,0)";
+        return "LET("
+                + "av," + projReplAddr + ","
+                + "aw," + totalReplAddr + ","
+                + "at," + projLtAddr + ","
+                + "step," + moqAddr + ","
+                + "valNeg,ABS(ROUNDUP(MAX(av,aw),0)),"
+                + "rndNeg,IF(step>0,CEILING(valNeg,step),ROUNDUP(valNeg,0)),"
+                + "rndAt,IF(step>0,CEILING(at,step),ROUNDUP(at,0)),"
+                + "IFS("
+                + "AND(av<0,aw<0),rndNeg,"
+                + "AND(av>0,aw<0),IF(-aw<at,\"总需求差异较大\",rndAt),"
+                + "AND(av>0,aw>0),\"ok\","
+                + "av=0,IF(aw=0,\"缺料/待料/待确认\",\"无\"),"
+                + "TRUE,\"ok\""
+                + "))";
     }
 
     public static String tailStockKitQty(BottleneckOutputColumnMap cols, int mainR, int ordR) {

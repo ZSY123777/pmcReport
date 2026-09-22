@@ -42,7 +42,9 @@ public final class BnSheetLayout {
         public static final int COL_BOM_MATERIAL = 8;
         public static final int FIRST_FIXED_COL = 2;
         public static final int LAST_FIXED_COL = 20;
-        public static final int FIRST_PERIOD_COL = 22;
+        public static final int COL_SIX_MONTH = 21;
+        public static final int COL_TOTAL_DEMAND = 22;
+        public static final int FIRST_PERIOD_COL = 23;
         public static final int MAX_PERIOD_COL = 120;
     }
 

@@ -1,4 +1,4 @@
-﻿-- 鐡堕鏄庣粏鍘熷琛紙鎸?UploadUser 鎵归噺鏇挎崲锛沘dmin 鍙湅鍏ㄩ儴锛?
+-- 鐡堕鏄庣粏鍘熷琛紙鎸?UploadUser 鎵归噺鏇挎崲锛沘dmin 鍙湅鍏ㄩ儴锛?
 -- 鎵ц涓€娆″嵆鍙紱搴旂敤鍚姩鏃朵篃浼?ensure銆?
 
 IF OBJECT_ID(N'dbo.BN_UploadLog', N'U') IS NULL
@@ -387,5 +387,46 @@ IF COL_LENGTH('dbo.BN_BomList', 'ScrapRate') IS NOT NULL
 IF COL_LENGTH('dbo.BN_RdDemand', 'ScrapRate') IS NOT NULL
    AND COL_LENGTH('dbo.BN_RdDemand', 'ScrapRate') < 1000
     ALTER TABLE dbo.BN_RdDemand ALTER COLUMN ScrapRate NVARCHAR(500) NULL;
+GO
+
+-- 机种 Sheet 备注/折叠：请手动执行 sql/BN_SheetExtra.sql
+GO
+
+-- 导出/列表按 UploadUser + RowNo 排序（投产计划、RD 需求）
+IF OBJECT_ID(N'dbo.BN_ProdPlan', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_BN_ProdPlan_User_RowNo' AND object_id = OBJECT_ID(N'dbo.BN_ProdPlan'))
+    CREATE NONCLUSTERED INDEX IX_BN_ProdPlan_User_RowNo
+        ON dbo.BN_ProdPlan (UploadUser, RowNo) INCLUDE (Factory, ModelName, ProcessStage, PeriodLabel, QtyValue);
+IF OBJECT_ID(N'dbo.BN_RdDemand', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_BN_RdDemand_User_RowNo' AND object_id = OBJECT_ID(N'dbo.BN_RdDemand'))
+    CREATE NONCLUSTERED INDEX IX_BN_RdDemand_User_RowNo
+        ON dbo.BN_RdDemand (UploadUser, RowNo) INCLUDE (PeriodLabel, QtyValue);
+GO
+
+-- 周期列索引（拆月 / 按月份查删）：详见 sql/BN_PeriodColumn_indexes.sql，也可单独执行该脚本
+IF OBJECT_ID(N'dbo.BN_ProdPlan', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_BN_ProdPlan_User_PeriodLabel' AND object_id = OBJECT_ID(N'dbo.BN_ProdPlan'))
+    CREATE NONCLUSTERED INDEX IX_BN_ProdPlan_User_PeriodLabel
+        ON dbo.BN_ProdPlan (UploadUser, PeriodLabel) INCLUDE (RowNo, PeriodColNo, QtyValue);
+IF OBJECT_ID(N'dbo.BN_ProdPlan', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_BN_ProdPlan_User_PeriodColNo' AND object_id = OBJECT_ID(N'dbo.BN_ProdPlan'))
+    CREATE NONCLUSTERED INDEX IX_BN_ProdPlan_User_PeriodColNo
+        ON dbo.BN_ProdPlan (UploadUser, PeriodColNo) INCLUDE (PeriodLabel, RowNo, QtyValue);
+IF OBJECT_ID(N'dbo.BN_RdDemand', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_BN_RdDemand_User_PeriodLabel' AND object_id = OBJECT_ID(N'dbo.BN_RdDemand'))
+    CREATE NONCLUSTERED INDEX IX_BN_RdDemand_User_PeriodLabel
+        ON dbo.BN_RdDemand (UploadUser, PeriodLabel) INCLUDE (RowNo, PeriodColNo, QtyValue);
+IF OBJECT_ID(N'dbo.BN_RdDemand', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_BN_RdDemand_User_PeriodColNo' AND object_id = OBJECT_ID(N'dbo.BN_RdDemand'))
+    CREATE NONCLUSTERED INDEX IX_BN_RdDemand_User_PeriodColNo
+        ON dbo.BN_RdDemand (UploadUser, PeriodColNo) INCLUDE (PeriodLabel, RowNo, QtyValue);
+IF OBJECT_ID(N'dbo.BN_ArrivalPlan', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_BN_ArrivalPlan_User_PeriodLabel' AND object_id = OBJECT_ID(N'dbo.BN_ArrivalPlan'))
+    CREATE NONCLUSTERED INDEX IX_BN_ArrivalPlan_User_PeriodLabel
+        ON dbo.BN_ArrivalPlan (UploadUser, PeriodLabel) INCLUDE (RowNo, PeriodColNo, QtyValue);
+IF OBJECT_ID(N'dbo.BN_ArrivalPlan', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_BN_ArrivalPlan_User_PeriodColNo' AND object_id = OBJECT_ID(N'dbo.BN_ArrivalPlan'))
+    CREATE NONCLUSTERED INDEX IX_BN_ArrivalPlan_User_PeriodColNo
+        ON dbo.BN_ArrivalPlan (UploadUser, PeriodColNo) INCLUDE (PeriodLabel, RowNo, QtyValue);
 GO
 

@@ -74,6 +74,14 @@ public final class CellValues {
         return rawString(cell).trim();
     }
 
+    /** 单元格显示文本（与 Excel 格子一致，含数字/日期格式）。 */
+    public static String displayCellText(Cell cell) {
+        if (cell == null) {
+            return "";
+        }
+        return FORMATTER.formatCellValue(cell).trim();
+    }
+
     public static String headerText(Cell cell) {
         if (cell == null) {
             return "";

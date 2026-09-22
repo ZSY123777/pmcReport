@@ -92,7 +92,7 @@ public class BnBulkInserter {
                 return null;
             }
             int scale = sc > 0 ? sc : 6;
-            d = d.setScale(scale, RoundingMode.HALF_UP);
+            d = d.setScale(scale, RoundingMode.HALF_UP).stripTrailingZeros();
             if (d.compareTo(DECIMAL_MAX) > 0) {
                 return DECIMAL_MAX;
             }
@@ -108,12 +108,15 @@ public class BnBulkInserter {
         if (val instanceof BigDecimal) {
             return (BigDecimal) val;
         }
+        if (val instanceof Long || val instanceof Integer || val instanceof Short || val instanceof Byte) {
+            return BigDecimal.valueOf(((Number) val).longValue());
+        }
         if (val instanceof Number) {
             double n = ((Number) val).doubleValue();
             if (Double.isNaN(n) || Double.isInfinite(n)) {
                 return null;
             }
-            return BigDecimal.valueOf(n);
+            return new BigDecimal(Double.toString(n));
         }
         if (val instanceof String) {
             String s = ((String) val).trim().replace(",", "");

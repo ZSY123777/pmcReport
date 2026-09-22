@@ -22,12 +22,16 @@ export function checkPvaHealth() {
   return pvaRequest.get('/health')
 }
 
-export function getBnStats() {
-  return pvaRequest.get('/bottleneck-detail/stats', { params: withMc() })
+export function getBnProdPlan() {
+  return pvaRequest.get('/bottleneck-detail/prod-plan', { params: withMc() })
 }
 
 export function getBnScope() {
   return pvaRequest.get('/bottleneck-detail/scope', { params: withMc() })
+}
+
+export function getBnExportWarnings() {
+  return pvaRequest.get('/bottleneck-detail/export-warnings', { params: withMc() })
 }
 
 export function importBnExcel(file) {
@@ -62,12 +66,68 @@ async function readBlobError(blob) {
   }
 }
 
+export function formatBnDuration(ms) {
+  const n = Number(ms)
+  if (!Number.isFinite(n) || n < 0) return ''
+  if (n < 1000) return `${Math.round(n)} 毫秒`
+  const sec = n / 1000
+  if (sec < 60) return `${sec.toFixed(1)} 秒`
+  const min = Math.floor(sec / 60)
+  const rem = Math.round(sec % 60)
+  return rem > 0 ? `${min} 分 ${rem} 秒` : `${min} 分`
+}
+
+export function getBnSplitMonthMonths() {
+  return pvaRequest.get('/bottleneck-detail/split-month/months', { params: withMc() })
+}
+
+export function applyBnSplitMonth(month) {
+  return pvaRequest.post('/bottleneck-detail/split-month/apply', null, {
+    params: withMc({ month }),
+    timeout: 60000
+  })
+}
+
+export function getBnSplitMonthJobStatus() {
+  return pvaRequest.get('/bottleneck-detail/split-month/job-status', {
+    params: withMc(),
+    timeout: 30000
+  })
+}
+
+/** 轮询后台拆月任务，直到 done / failed / 超时。 */
+export async function waitBnSplitMonthDone(maxWaitMs = 600000, intervalMs = 3000) {
+  const deadline = Date.now() + maxWaitMs
+  while (Date.now() < deadline) {
+    const res = await getBnSplitMonthJobStatus()
+    if (res.data?.code !== 200) {
+      throw new Error(readPvaError(res))
+    }
+    const job = res.data?.data || {}
+    if (job.status === 'done') {
+      return job.summary || '拆月成周完成'
+    }
+    if (job.status === 'failed') {
+      throw new Error(job.error || '拆月成周失败')
+    }
+    if (job.status !== 'running') {
+      return job.summary || '拆月成周完成'
+    }
+    await new Promise((r) => setTimeout(r, intervalMs))
+  }
+  throw new Error('拆月任务超时，请稍后点击「刷新投产计划」查看结果')
+}
+
 export async function exportBnExcel() {
+  const clientT0 = Date.now()
   const res = await pvaRequest.get('/bottleneck-detail/export', {
     params: withMc(),
     responseType: 'blob',
     timeout: 600000
   })
+  const clientMs = Date.now() - clientT0
+  const serverHeader = res.headers?.['x-bn-export-ms']
+  const serverMs = serverHeader != null && serverHeader !== '' ? Number(serverHeader) : null
   const blob = res.data
   const contentType = String(res.headers?.['content-type'] || blob?.type || '')
   if (contentType.includes('application/json')) {
@@ -80,4 +140,8 @@ export async function exportBnExcel() {
     }
   }
   saveBlob(blob, '瓶颈明细导出.xlsx')
+  return {
+    clientMs,
+    serverMs: Number.isFinite(serverMs) ? serverMs : null
+  }
 }

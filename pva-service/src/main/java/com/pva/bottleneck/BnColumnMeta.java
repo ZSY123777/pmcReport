@@ -54,7 +54,8 @@ final class BnColumnMeta {
         put("PlantStatus", 40);
         put("PriceControl", 20);
         put("VersionRev", 40);
-        put("AltGroupLarge", 80);
+        put("AltGroupLarge", 120);
+        put("AltGroupLargePriority", 40);
         put("Plant", 20);
         put("StorageLocation", 40);
         put("StorageDesc", 200);
@@ -77,6 +78,15 @@ final class BnColumnMeta {
         put("IsBlocked", 10);
         put("Department", 80);
         put("CampusOwnership", 80);
+        put("AuxFormula", 80);
+        put("ProjectListName", 300);
+        put("ProjectGroup", 80);
+        put("MaterialType", 80);
+        put("PeriodGroup", 80);
+        put("Mc", 80);
+        put("QtyBom", 40);
+        put("DemandUsage", 40);
+        put("QtyValue", 40);
     }
 
     private BnColumnMeta() {
@@ -88,9 +98,12 @@ final class BnColumnMeta {
     }
 
     static int decimalScale(String column) {
-        if ("Qty".equals(column) || "QtyBom".equals(column) || "UnitPrice".equals(column)
-                || "AssemblyScrapRate".equals(column)) {
+        if ("Qty".equals(column) || "QtyBom".equals(column) || "DemandUsage".equals(column)
+                || "UnitPrice".equals(column) || "AssemblyScrapRate".equals(column)) {
             return 6;
+        }
+        if ("QtyValue".equals(column)) {
+            return 4;
         }
         return 4;
     }

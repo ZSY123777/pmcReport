@@ -54,7 +54,7 @@ public class BottleneckTemplateExporter {
         if (sheet == null) {
             return;
         }
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT BomMaterialNo,Category,Supplier,AltGroup,Remark FROM dbo.BN_AltGroup "
                         + "WHERE UploadUser=? ORDER BY Id", user);
         int dataStart = BnSheetLayout.AltGroup.DATA_START_ROW;
@@ -79,7 +79,7 @@ public class BottleneckTemplateExporter {
         int firstPeriodCol = BnSheetLayout.ProdPlan.FIRST_PERIOD_COL;
         List<PeriodCol> periods = loadPeriodCols(sheet, headerRow, firstPeriodCol,
                 BnSheetLayout.ProdPlan.MAX_PERIOD_COL, "BN_ProdPlan", user);
-        List<Map<String, Object>> baseRows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> baseRows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT DISTINCT RowNo, Factory, ModelName, ProcessStage FROM dbo.BN_ProdPlan "
                         + "WHERE UploadUser=? ORDER BY RowNo", user);
         Map<String, BigDecimal> qtyMap = loadQtyMap(
@@ -106,7 +106,7 @@ public class BottleneckTemplateExporter {
         if (sheet == null) {
             return;
         }
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT ModelName,ProjectCode,ProcessOrPcba,PcbaEvbVer,TopPn,ParentPn,MaterialNo,MaterialRev,"
                         + "OwnerName,PartType,Description,Qty,ScrapRate,Supplier,Remark,AlternateGroup,Priority,"
                         + "MaterialPhase,CocItem,BmType,IsDo,GroupNo FROM dbo.BN_BomList WHERE UploadUser=? ORDER BY Id",
@@ -124,7 +124,7 @@ public class BottleneckTemplateExporter {
         if (sheet == null) {
             return;
         }
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT CreateDate,MaterialNo,MaterialRev,MaterialDesc,PurchaseGroupDesc,MrpControllerName,"
                         + "Manufacturer,BaseUnit,EvalScope,MinOrderQty,MinPackQty,DeliveryDays,ReceiptProcessDays,"
                         + "MaterialGroup,CategoryL1,CategoryL2,CategoryL3,MaterialAttrDesc,AssemblyScrapRate,"
@@ -155,7 +155,7 @@ public class BottleneckTemplateExporter {
         int firstPeriodCol = BnSheetLayout.RdDemand.FIRST_PERIOD_COL;
         List<PeriodCol> periods = loadPeriodCols(sheet, headerRow, firstPeriodCol,
                 BnSheetLayout.RdDemand.MAX_PERIOD_COL, "BN_RdDemand", user);
-        List<Map<String, Object>> baseRows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> baseRows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT DISTINCT RowNo, ModelName, ProjectCode, ProcessOrPcba, PcbaEvbVer, TopPn, ParentPn, "
                         + "BomMaterialNo, VersionRev, OwnerName, PartType, Description, QtyBom, ScrapRate, Supplier, "
                         + "Remark, AltGroup, Priority, MaterialPhase, AltGroupLarge "
@@ -187,7 +187,7 @@ public class BottleneckTemplateExporter {
         if (sheet == null) {
             return;
         }
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT Plant,MaterialNo,MaterialRev,MaterialDesc,ModelName,StorageLocation,StorageDesc,"
                         + "MesQcStock,StockQty,ReservedQty,StockTotal,ExternalOrder,PrPoInReview,RdOpr,"
                         + "PoInExecution,UnitPrice,ShippedQty,InTransitQty,SoOpen,LineSide,Site,OpoTotal,AuxKey "
@@ -206,7 +206,7 @@ public class BottleneckTemplateExporter {
         if (sheet == null) {
             return;
         }
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT Plant,StockInTime,MaterialNo,MaterialRev,Barcode,StorageLocation,ShortDesc,Qty,"
                         + "VendorCode,VendorName,BatchNo,IncomingDate,StrLocation,ValidityDate,OriginalFactory,"
                         + "OriginalFactoryName,MfrPn,MaterialMpn,IsBlocked FROM dbo.BN_InventoryBlock "
@@ -228,7 +228,7 @@ public class BottleneckTemplateExporter {
         int firstPeriodCol = BnSheetLayout.ArrivalPlan.FIRST_PERIOD_COL;
         List<PeriodCol> periods = loadPeriodCols(sheet, headerRow, firstPeriodCol,
                 BnSheetLayout.ArrivalPlan.MAX_PERIOD_COL, "BN_ArrivalPlan", user);
-        List<Map<String, Object>> baseRows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> baseRows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT DISTINCT RowNo, MaterialNo FROM dbo.BN_ArrivalPlan WHERE UploadUser=? ORDER BY RowNo", user);
         Map<String, BigDecimal> qtyMap = loadQtyMap(
                 "SELECT RowNo, PeriodLabel, QtyValue FROM dbo.BN_ArrivalPlan WHERE UploadUser=?", user);
@@ -252,7 +252,7 @@ public class BottleneckTemplateExporter {
         if (sheet == null) {
             return;
         }
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT Plant,StorageLocation,StorageDesc,AuxKey,Department,CampusOwnership "
                         + "FROM dbo.BN_LocationOwner WHERE UploadUser=? ORDER BY Id", user);
         int dataStart = BnSheetLayout.LocationOwner.DATA_START_ROW;
@@ -264,7 +264,7 @@ public class BottleneckTemplateExporter {
     /** 从库内按 Excel 列号 PeriodColNo 定位时间列；表头保留模板原样式，不覆盖。 */
     private List<PeriodCol> loadPeriodCols(Sheet sheet, int headerRow1, int firstCol1, int maxCol1, String table,
                                            String user) {
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT DISTINCT PeriodLabel, PeriodColNo FROM dbo." + table
                         + " WHERE UploadUser=? AND PeriodLabel IS NOT NULL AND LTRIM(RTRIM(PeriodLabel))<>'' "
                         + " AND PeriodColNo IS NOT NULL AND PeriodColNo > 0 "
@@ -306,7 +306,7 @@ public class BottleneckTemplateExporter {
     }
 
     private Map<String, BigDecimal> loadQtyMap(String sql, String user) {
-        List<Map<String, Object>> list = jdbcTemplate.queryForList(sql, user);
+        List<Map<String, Object>> list = BnUserDataScope.queryForList(jdbcTemplate,sql, user);
         Map<String, BigDecimal> map = new LinkedHashMap<String, BigDecimal>();
         for (Map<String, Object> row : list) {
             String key = row.get("RowNo") + "\t" + row.get("PeriodLabel");

@@ -23,7 +23,8 @@ class BnPeriodHeaderExportTest {
         try (SXSSFWorkbook wb = new SXSSFWorkbook()) {
             BnExportStyles styles = BnExportStyles.create(wb);
             Sheet sheet = wb.createSheet("到料计划");
-            BnExportCells.periodHeader(sheet, 1, 15, "１２月－26", styles);
+            BnExportCells.periodHeader(sheet, 1, 15, "１２月－26", styles,
+                    styles.arrivalPeriodHeader, styles.arrivalPeriodMonthHeader);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             wb.write(out);
             wb.dispose();
@@ -45,7 +46,8 @@ class BnPeriodHeaderExportTest {
         try (SXSSFWorkbook wb = new SXSSFWorkbook()) {
             BnExportStyles styles = BnExportStyles.create(wb);
             Sheet sheet = wb.createSheet("到料计划");
-            BnExportCells.periodHeader(sheet, 1, 15, "12月-26", styles);
+            BnExportCells.periodHeader(sheet, 1, 15, "12月-26", styles,
+                    styles.periodHeader, styles.periodMonthHeader);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             wb.write(out);
             wb.dispose();

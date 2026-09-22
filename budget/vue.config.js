@@ -219,6 +219,13 @@ const allPages = {
     title: '瓶颈明细',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaBottleneckDetail']
   },
+  pvaDemandSummary: {
+    entry: 'src/pages/pvaDemandSummary/main.js',
+    template: 'public/index.html',
+    filename: 'pvaDemandSummary/index.html',
+    title: '需求汇总',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaDemandSummary']
+  },
   agentCommand: {
     entry: 'src/pages/agentCommand/main.js',
     template: 'public/index.html',
@@ -319,6 +326,7 @@ module.exports = defineConfig({
         { from: /^\/pvaInventoryEdit/, to: '/pvaInventoryEdit/index.html' },
         { from: /^\/pvaInventoryExport/, to: '/pvaInventoryExport/index.html' },
         { from: /^\/pvaBottleneckDetail/, to: '/pvaBottleneckDetail/index.html' },
+        { from: /^\/pvaDemandSummary/, to: '/pvaDemandSummary/index.html' },
         { from: /^\/agentCommand/, to: '/agentCommand/index.html' }
       ]
     },

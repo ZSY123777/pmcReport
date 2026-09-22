@@ -43,7 +43,9 @@ public class MtrDbConfig {
     @Bean(name = "jdbcTemplate")
     @Primary
     public JdbcTemplate jdbcTemplate(@Qualifier("dataSource") DataSource dataSource) {
-        return new JdbcTemplate(dataSource);
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        jdbc.setQueryTimeout(0);
+        return jdbc;
     }
 
     @Bean(name = "mtrDbJdbcTemplate")

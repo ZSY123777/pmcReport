@@ -19,6 +19,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class BottleneckStyledExporterTest {
 
     @Test
+    void textValueUsesExcelTextFormat() throws Exception {
+        try (SXSSFWorkbook wb = new SXSSFWorkbook()) {
+            BnExportStyles styles = BnExportStyles.create(wb);
+            Sheet sheet = wb.createSheet("t");
+            BnExportCells.textValue(sheet, 1, 1, "1000", styles, styles.dengxianData);
+            Cell cell = sheet.getRow(0).getCell(0);
+            assertEquals("1000", cell.getStringCellValue());
+            assertEquals("@", cell.getCellStyle().getDataFormatString());
+        }
+    }
+
+    @Test
     void styledWorkbookContainsOnlyNineRawSheetsWithHeaders() throws Exception {
         byte[] bytes;
         try (SXSSFWorkbook wb = new SXSSFWorkbook()) {
@@ -26,7 +38,7 @@ class BottleneckStyledExporterTest {
             for (String sheetName : BnSheetNames.rawSheets()) {
                 Sheet sheet = wb.createSheet(sheetName);
                 if (BnSheetNames.ALT_GROUP.equals(sheetName)) {
-                    BnExportCells.headers(sheet, 1, 1, BnSheetHeaders.ALT_GROUP, styles.fixedHeader);
+                    BnExportCells.headers(sheet, 1, 1, BnSheetHeaders.ALT_GROUP, styles.altGroupHeader);
                 }
             }
             ByteArrayOutputStream out = new ByteArrayOutputStream();

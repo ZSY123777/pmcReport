@@ -44,7 +44,7 @@ public class BottleneckLayoutExporter {
 
     private void exportAltGroup(SXSSFWorkbook wb, String user) {
         Sheet sheet = wb.createSheet(BnSheetNames.ALT_GROUP);
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT BomMaterialNo,Category,Supplier,AltGroup,Remark FROM dbo.BN_AltGroup "
                         + "WHERE UploadUser=? ORDER BY Id", user);
         int r = 2;
@@ -65,7 +65,7 @@ public class BottleneckLayoutExporter {
         }
         Map<String, BigDecimal> qtyMap = loadQtyMap(
                 "SELECT RowNo, PeriodLabel, QtyValue FROM dbo.BN_ProdPlan WHERE UploadUser=?", user);
-        List<Map<String, Object>> baseRows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> baseRows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT DISTINCT RowNo, Factory, ModelName, ProcessStage FROM dbo.BN_ProdPlan "
                         + "WHERE UploadUser=? ORDER BY RowNo", user);
         int dataStart = headerRow + 1;
@@ -85,7 +85,7 @@ public class BottleneckLayoutExporter {
         writeRow(sheet, headerRow, "机种", "项目代码", "制程端/PCBA料号", "PCBA/EVB版本", "Top PN", "Parent PN", "料号",
                 "Rev.", "Owner", "Part Type", "Description", "Qty", "报废率", "Suppier", "Remark",
                 "AlternateGroup", "Priority", "Material Phase", "COC Item", "BMType", "是否DO", "组号");
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT ModelName,ProjectCode,ProcessOrPcba,PcbaEvbVer,TopPn,ParentPn,MaterialNo,MaterialRev,"
                         + "OwnerName,PartType,Description,Qty,ScrapRate,Supplier,Remark,AlternateGroup,Priority,"
                         + "MaterialPhase,CocItem,BmType,IsDo,GroupNo FROM dbo.BN_BomList WHERE UploadUser=? ORDER BY Id",
@@ -103,7 +103,7 @@ public class BottleneckLayoutExporter {
 
     private void exportMaterialMaster(SXSSFWorkbook wb, String user) {
         Sheet sheet = wb.createSheet(BnSheetNames.MATERIAL_MASTER);
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT CreateDate,MaterialNo,MaterialRev,MaterialDesc,PurchaseGroupDesc,MrpControllerName,"
                         + "Manufacturer,BaseUnit,EvalScope,MinOrderQty,MinPackQty,DeliveryDays,ReceiptProcessDays,"
                         + "MaterialGroup,CategoryL1,CategoryL2,CategoryL3,MaterialAttrDesc,AssemblyScrapRate,"
@@ -134,7 +134,7 @@ public class BottleneckLayoutExporter {
         }
         Map<String, BigDecimal> qtyMap = loadQtyMap(
                 "SELECT RowNo, PeriodLabel, QtyValue FROM dbo.BN_RdDemand WHERE UploadUser=?", user);
-        List<Map<String, Object>> baseRows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> baseRows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT DISTINCT RowNo, ModelName, ProjectCode, ProcessOrPcba, PcbaEvbVer, TopPn, ParentPn, "
                         + "BomMaterialNo, VersionRev, OwnerName, PartType, Description, QtyBom, ScrapRate, Supplier, "
                         + "Remark, AltGroup, Priority, MaterialPhase, AltGroupLarge "
@@ -156,7 +156,7 @@ public class BottleneckLayoutExporter {
 
     private void exportInventory(SXSSFWorkbook wb, String user) {
         Sheet sheet = wb.createSheet(BnSheetNames.INVENTORY);
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT Plant,MaterialNo,MaterialRev,MaterialDesc,ModelName,StorageLocation,StorageDesc,"
                         + "MesQcStock,StockQty,ReservedQty,StockTotal,ExternalOrder,PrPoInReview,RdOpr,"
                         + "PoInExecution,UnitPrice,ShippedQty,InTransitQty,SoOpen,LineSide,Site,OpoTotal,AuxKey "
@@ -174,7 +174,7 @@ public class BottleneckLayoutExporter {
 
     private void exportInventoryBlock(SXSSFWorkbook wb, String user) {
         Sheet sheet = wb.createSheet(BnSheetNames.INVENTORY_BLOCK);
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT Plant,StockInTime,MaterialNo,MaterialRev,Barcode,StorageLocation,ShortDesc,Qty,"
                         + "VendorCode,VendorName,BatchNo,IncomingDate,StrLocation,ValidityDate,OriginalFactory,"
                         + "OriginalFactoryName,MfrPn,MaterialMpn,IsBlocked FROM dbo.BN_InventoryBlock "
@@ -200,7 +200,7 @@ public class BottleneckLayoutExporter {
         }
         Map<String, BigDecimal> qtyMap = loadQtyMap(
                 "SELECT RowNo, PeriodLabel, QtyValue FROM dbo.BN_ArrivalPlan WHERE UploadUser=?", user);
-        List<Map<String, Object>> baseRows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> baseRows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT DISTINCT RowNo, MaterialNo FROM dbo.BN_ArrivalPlan WHERE UploadUser=? ORDER BY RowNo", user);
         int dataStart = 2;
         for (Map<String, Object> base : baseRows) {
@@ -215,7 +215,7 @@ public class BottleneckLayoutExporter {
 
     private void exportLocationOwner(SXSSFWorkbook wb, String user) {
         Sheet sheet = wb.createSheet(BnSheetNames.LOCATION_OWNER);
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT Plant,StorageLocation,StorageDesc,AuxKey,Department,CampusOwnership "
                         + "FROM dbo.BN_LocationOwner WHERE UploadUser=? ORDER BY Id", user);
         int r = 2;
@@ -226,7 +226,7 @@ public class BottleneckLayoutExporter {
     }
 
     private List<String> loadPeriodLabels(String table, String user) {
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT DISTINCT PeriodLabel, PeriodColNo FROM dbo." + table
                         + " WHERE UploadUser=? AND PeriodLabel IS NOT NULL AND LTRIM(RTRIM(PeriodLabel))<>'' "
                         + "ORDER BY PeriodColNo, PeriodLabel", user);
@@ -238,7 +238,7 @@ public class BottleneckLayoutExporter {
     }
 
     private Map<String, BigDecimal> loadQtyMap(String sql, String user) {
-        List<Map<String, Object>> list = jdbcTemplate.queryForList(sql, user);
+        List<Map<String, Object>> list = BnUserDataScope.queryForList(jdbcTemplate,sql, user);
         Map<String, BigDecimal> map = new LinkedHashMap<String, BigDecimal>();
         for (Map<String, Object> row : list) {
             String key = row.get("RowNo") + "\t" + row.get("PeriodLabel");

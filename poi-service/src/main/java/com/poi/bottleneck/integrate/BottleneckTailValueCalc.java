@@ -75,7 +75,7 @@ public final class BottleneckTailValueCalc {
             }
             return "无";
         }
-        return 0d;
+        return "ok";
     }
 
     /**

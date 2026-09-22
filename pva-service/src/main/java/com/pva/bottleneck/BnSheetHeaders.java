@@ -32,6 +32,10 @@ public final class BnSheetHeaders {
 
     public static final String RD_GROUP = "精准分配";
 
+    public static final String RD_SIX_MONTH = "六个月总需求";
+
+    public static final String RD_TOTAL_DEMAND = "总需求";
+
     public static final String[] RD_DEMAND_FIXED = {
             "机种", "项目代码", "制程端/PCBA料号", "PCBA/EVB版本", "Top PN", "Parent PN", "BOM料号",
             "版本version", "Owner", "Part Type", "描述\nDescription", "Qty-BOM", "报废率", "Suppier",

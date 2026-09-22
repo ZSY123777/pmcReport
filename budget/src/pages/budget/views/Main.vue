@@ -351,6 +351,14 @@ export default {
               path: '/pvaBottleneckDetail/',
               type: 'warning',
               hint: '大替代组、投产计划、BOM、库存等 9 张原始表'
+            },
+            {
+              pageKey: 'pvaDemandSummary',
+              label: '需求汇总：上传 RD SMT 模版 / 全表替换',
+              desc: '需求汇总',
+              path: '/pvaDemandSummary/',
+              type: 'warning',
+              hint: 'Sheet「需求汇总」；月份/周列展开；TRUNCATE 后全量导入'
             }
           ]
         },
@@ -516,7 +524,9 @@ export default {
                 )
               }
               if (item.pageKey === 'pvaUpload' && !this.canOpenPvaUpload) return false
-              if (visible && item.pageKey && !this.canShowPortalItem(item.pageKey, visible)) {
+              // 超级管理员：菜单与 POI 门户一致，不因 pva-api 未返回 pageKeys 而整组消失
+              if (!this.authIsManager && visible && item.pageKey
+                  && !this.canShowPortalItem(item.pageKey, visible)) {
                 return false
               }
               if (!kw) return true
@@ -682,9 +692,9 @@ export default {
       if (pageKey === 'pvaInventoryEdit' || pageKey === 'pvaInventoryExport') {
         return visible.has('pvaInventoryEdit') || visible.has('pvaReport') || visible.has('pvaDashboard') || visible.has('pvaProjectList')
       }
-      if (pageKey === 'pvaBottleneckDetail') {
-        return visible.has('pvaBottleneckDetail') || visible.has('pvaReport') || visible.has('pvaDashboard')
-          || visible.has('pvaProjectList') || visible.has('pvaInventoryEdit')
+      if (pageKey === 'pvaBottleneckDetail' || pageKey === 'pvaDemandSummary') {
+        return visible.has(pageKey) || visible.has('pvaBottleneckDetail') || visible.has('pvaReport')
+          || visible.has('pvaDashboard') || visible.has('pvaProjectList') || visible.has('pvaInventoryEdit')
       }
       return false
     },
@@ -1090,6 +1100,9 @@ export default {
       try {
         const data = await fetchMyVisiblePages()
         const keys = Array.isArray(data?.pageKeys) ? data.pageKeys : []
+        if (data?.isManager) {
+          this.authIsManager = true
+        }
         this.visiblePageKeys = new Set(keys)
       } catch (_) {
         // 接口失败时不拦菜单，避免整站不可用

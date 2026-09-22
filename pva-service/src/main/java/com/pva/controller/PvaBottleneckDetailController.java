@@ -27,10 +27,10 @@ public class PvaBottleneckDetailController {
         this.service = service;
     }
 
-    @GetMapping("/stats")
-    public Result<List<Map<String, Object>>> stats(
+    @GetMapping("/prod-plan")
+    public Result<Map<String, Object>> prodPlan(
             @RequestParam(value = "mc", required = false) String mc) {
-        return Result.success(service.stats(mc));
+        return Result.success(service.prodPlan(mc));
     }
 
     @GetMapping("/scope")
@@ -46,14 +46,43 @@ public class PvaBottleneckDetailController {
         return Result.success("导入完成", service.importExcel(mc, file));
     }
 
+    @GetMapping("/export-warnings")
+    public Result<List<String>> exportWarnings(
+            @RequestParam(value = "mc", required = false) String mc) {
+        return Result.success(service.exportWarnings(mc));
+    }
+
+    @GetMapping("/split-month/months")
+    public Result<Map<String, Object>> splitMonthMonths(
+            @RequestParam(value = "mc", required = false) String mc) {
+        return Result.success(service.splitMonthMonths(mc));
+    }
+
+    @PostMapping("/split-month/apply")
+    public Result<Map<String, Object>> applySplitMonth(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam("month") String month) {
+        return Result.success("拆月已提交后台执行", service.applySplitMonth(mc, month));
+    }
+
+    @GetMapping("/split-month/job-status")
+    public Result<Map<String, Object>> splitMonthJobStatus(
+            @RequestParam(value = "mc", required = false) String mc) {
+        return Result.success(service.splitMonthJobStatus(mc));
+    }
+
     @GetMapping("/export")
     public ResponseEntity<byte[]> exportExcel(
             @RequestParam(value = "mc", required = false) String mc) throws Exception {
+        long t0 = System.currentTimeMillis();
         byte[] bytes = service.exportExcel(mc);
+        long elapsedMs = System.currentTimeMillis() - t0;
         String filename = URLEncoder.encode("瓶颈明细导出.xlsx", StandardCharsets.UTF_8.name())
                 .replace("+", "%20");
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + filename)
+                .header("X-Bn-Export-Ms", String.valueOf(elapsedMs))
+                .header(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, "X-Bn-Export-Ms")
                 .contentType(MediaType.parseMediaType(
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
                 .body(bytes);
