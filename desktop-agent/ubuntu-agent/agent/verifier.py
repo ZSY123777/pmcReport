@@ -13,6 +13,8 @@ class Verifier:
     def verify(self, step: ActionStep, result: dict[str, Any], ocr_elements: list[dict[str, Any]] | None = None) -> tuple[bool, str]:
         if result.get("success") is False:
             return False, str(result.get("error") or "action failed")
+        if result.get("earlyComplete"):
+            return True, str(result.get("reason") or "early complete")
         text_blob = " ".join(str(el.get("text") or "") for el in (ocr_elements or []))
         for hint in HUMAN_REQUIRED_HINTS:
             if hint.lower() in text_blob.lower():

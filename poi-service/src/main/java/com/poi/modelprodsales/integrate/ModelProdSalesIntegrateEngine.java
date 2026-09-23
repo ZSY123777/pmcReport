@@ -61,6 +61,7 @@ public class ModelProdSalesIntegrateEngine {
         ModelProdSalesIntegrateFileLog.beginSession("机种产销集成(" + modeLabel + ")");
         ModelProdSalesIntegrateLog integrateLog = new ModelProdSalesIntegrateLog();
         List<String> skipLog = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
         List<String> sourceSheets = new ArrayList<>();
         XSSFWorkbook wb;
         List<ModelProdSalesRecord> records = null;
@@ -429,6 +430,14 @@ public class ModelProdSalesIntegrateEngine {
                 }
             }
 
+            integrateLog.beginStep("检查厂别/汇总：瓶颈投产-物料 ≤ 投产计划-DP（超限标红）");
+            List<String> bnDpWarnings =
+                    ModelProdSalesPlantBottleneckDpValidateSupport.validateAfterEvaluate(wb, integrateLog);
+            if (bnDpWarnings != null && !bnDpWarnings.isEmpty()) {
+                warnings.addAll(bnDpWarnings);
+            }
+            integrateLog.endStep("检查厂别/汇总：瓶颈投产-物料 ≤ 投产计划-DP（超限标红）");
+
             if (!formulaMode) {
                 integrateLog.beginStep("数据版：厂别表与汇总公式算值并固化为数值");
                 ModelProdSalesFormulaValueFlattener.flattenOutputSheets(wb, integrateLog);
@@ -455,6 +464,7 @@ public class ModelProdSalesIntegrateEngine {
         result.setSourceSheetNames(sourceSheets);
         result.setOutputSheetNames(outputSheets);
         result.setSkipLog(skipLog);
+        result.setWarnings(warnings);
         result.setIntegrateLog(integrateLog.getLines());
         result.setIntegrateStats(integrateLog.getStats());
         String summaryDetail = !outputSheets.isEmpty()

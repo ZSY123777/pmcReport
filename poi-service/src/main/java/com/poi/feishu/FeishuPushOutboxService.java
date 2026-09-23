@@ -60,9 +60,9 @@ public class FeishuPushOutboxService {
      * 无心跳续约超过此时长才回收 sending。
      * 正常消费者每 {@link #HEARTBEAT_SECONDS} 秒刷新 claimed_at，不会被误杀。
      */
-    public static final long CLAIM_LEASE_MINUTES = 5L;
+    public static final long CLAIM_LEASE_MINUTES = 3L;
     /** 持有租约期间的心跳间隔（秒） */
-    public static final long HEARTBEAT_SECONDS = 30L;
+    public static final long HEARTBEAT_SECONDS = 10L;
 
     private static final List<String> DEFAULT_ALERT_NAMES = List.of("赖金荣");
 

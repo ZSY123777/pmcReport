@@ -26,9 +26,9 @@ class Settings(BaseSettings):
     windows_executor_url: str = "http://127.0.0.1:18080"
     agent_host: str = "0.0.0.0"
     agent_port: int = 18081
-    wait_after_action: float = 1.0
-    action_max_retry: int = 3
-    screenshot_stability_seconds: float = 0.8
+    wait_after_action: float = 0.2
+    action_max_retry: int = 2
+    screenshot_stability_seconds: float = 0.25
     file_wait_timeout: float = 90
     ocr_engine: str = "auto"
     vision_api_base: str = ""
@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     llm_api_base: str = ""
     llm_api_key: str = ""
     llm_model: str = "gpt-4o-mini"
-    request_timeout: float = 60
+    request_timeout: float = 90
     data_dir: str = str(ROOT / "data")
     db_backend: str = "mssql"
     db_path: str = str(ROOT / "data" / "agent.db")

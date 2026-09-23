@@ -43,6 +43,14 @@ desktop-agent/                 # D:\report\desktop-agent
 └── windows-executor/          # 手脚：截图、键鼠、窗口、文件、浏览器（18080）
 ```
 
+## 业务交接文档
+
+| 文档 | 内容 |
+|---|---|
+| [`AGENT_PORTAL_ICORD_STEPS.md`](./AGENT_PORTAL_ICORD_STEPS.md) | iCoRD 工单导出步骤 |
+| [`AGENT_SAP_ZPPR041_STEPS.md`](./AGENT_SAP_ZPPR041_STEPS.md) | **SAP ZPPR041 物料库存综合查询**（骨架+关键词+推送逻辑，待接力实现 skill） |
+| [`docs/BACKEND_HOOK.md`](./docs/BACKEND_HOOK.md) | poi-service / businessType 对接契约 |
+
 ## 环境
 
 建议 **Python 3.12 或 3.13**。不要用 3.14：`pywin32` / `playwright` 可能没有对应轮子。

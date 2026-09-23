@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import re
 
@@ -11,7 +11,7 @@ def build_baidu_search_plan(query: str) -> TaskPlan:
         steps=[
             ActionStep(action="ensure_app", name="chrome", description="打开或激活 Chrome"),
             ActionStep(action="open_url", url="https://www.baidu.com", description="打开百度"),
-            ActionStep(action="wait", seconds=1.2, description="等待首页稳定"),
+            ActionStep(action="wait", seconds=0.4, description="等待首页稳定"),
             ActionStep(action="screenshot", description="截取百度首页"),
             ActionStep(
                 action="type",
@@ -20,7 +20,7 @@ def build_baidu_search_plan(query: str) -> TaskPlan:
                 description="定位搜索框并输入关键词（DOM 优先）",
             ),
             ActionStep(action="press", key="ENTER", description="提交搜索"),
-            ActionStep(action="wait", seconds=1.5, description="等待搜索结果"),
+            ActionStep(action="wait", seconds=0.4, description="等待搜索结果"),
             ActionStep(action="screenshot", description="截取搜索结果"),
             ActionStep(
                 action="verify_screen",

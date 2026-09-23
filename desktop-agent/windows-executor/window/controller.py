@@ -48,14 +48,12 @@ def _match(item: dict[str, Any], title: str | None, process: str | None, hwnd: i
     if hwnd is not None and int(item["hwnd"]) == int(hwnd):
         return True
     if process:
-        if item["process"].lower() != process.lower().removesuffix(".exe") + (
-            "" if item["process"].lower().endswith(".exe") else ""
-        ):
-            wanted = process.lower()
-            if not wanted.endswith(".exe"):
-                wanted += ".exe"
-            if item["process"].lower() != wanted and item["process"].lower() != process.lower():
-                return False
+        wanted = process.lower()
+        if not wanted.endswith(".exe"):
+            wanted += ".exe"
+        proc = item["process"].lower()
+        if proc != wanted and proc != process.lower() and proc != wanted.removesuffix(".exe"):
+            return False
     if title and title.lower() not in item["title"].lower():
         return False
     return bool(title or process or hwnd is not None)
@@ -63,6 +61,16 @@ def _match(item: dict[str, Any], title: str | None, process: str | None, hwnd: i
 
 def find_window(title: str | None = None, process: str | None = None, hwnd: int | None = None) -> dict[str, Any]:
     windows = list_windows()
+    # 精确标题优先（避免 title=SAP 误匹配到「SAP Logon 740」）
+    if title and hwnd is None:
+        exact = [w for w in windows if _match(w, None, process, None) and str(w.get("title") or "") == title]
+        if exact:
+            return exact[0]
+        # 再退回子串，但若 process 已限定 saplogon，优先最短标题
+        soft = [w for w in windows if _match(w, title, process, None)]
+        if soft:
+            soft.sort(key=lambda w: len(str(w.get("title") or "")))
+            return soft[0]
     for item in windows:
         if _match(item, title, process, hwnd):
             return item
@@ -70,14 +78,31 @@ def find_window(title: str | None = None, process: str | None = None, hwnd: int 
 
 
 def _foreground(hwnd: int) -> None:
+    """尽量抢前台；多显示器下 SetForegroundWindow 常被拒，辅以 Alt 键技巧。"""
+    try:
+        user32.AllowSetForegroundWindow(-1)
+    except Exception:
+        pass
     fg = user32.GetForegroundWindow()
     current = user32.GetWindowThreadProcessId(fg, None)
     target = user32.GetWindowThreadProcessId(hwnd, None)
     user32.AttachThreadInput(current, target, True)
     try:
         win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-        win32gui.SetForegroundWindow(hwnd)
+        # Alt 按下可绕过部分前台锁定
+        try:
+            import win32api
+
+            win32api.keybd_event(win32con.VK_MENU, 0, 0, 0)
+            win32gui.SetForegroundWindow(hwnd)
+            win32api.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
+        except Exception:
+            win32gui.SetForegroundWindow(hwnd)
         user32.BringWindowToTop(hwnd)
+        try:
+            win32gui.SetActiveWindow(hwnd)
+        except Exception:
+            pass
     finally:
         user32.AttachThreadInput(current, target, False)
 

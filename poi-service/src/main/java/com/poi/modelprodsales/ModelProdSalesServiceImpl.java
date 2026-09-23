@@ -1624,6 +1624,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         meta.put("years", years);
         meta.put("summary", result.getSummary());
         meta.put("skip_log", result.getSkipLog());
+        meta.put("warnings", result.getWarnings());
         meta.put("integrate_log", result.getIntegrateLog());
         meta.put("integrate_stats", result.getIntegrateStats());
         meta.put("source_sheets", result.getSourceSheetNames());

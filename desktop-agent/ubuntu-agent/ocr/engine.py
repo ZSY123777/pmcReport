@@ -23,12 +23,14 @@ logger = logging.getLogger(__name__)
 class OcrEngine:
     def __init__(self) -> None:
         self._impl = None
-        self._backend = "none"
+        self._backend = "pending"
         self._warned = False
 
     def _load(self):
-        if self._impl is not None or self._backend == "none":
+        if self._impl is not None:
             return self._impl
+        if self._backend == "unavailable":
+            return None
         engine = settings.ocr_engine.lower()
         candidates = [engine] if engine != "auto" else ["rapidocr"]
         for name in candidates:
@@ -44,14 +46,17 @@ class OcrEngine:
                 if not self._warned:
                     logger.warning("RapidOCR unavailable (%s); fallback to browser DOM text only", exc)
                     self._warned = True
-        self._backend = "none"
+        self._backend = "unavailable"
         return None
 
     def run_image(self, image: Image.Image) -> list[dict[str, Any]]:
         engine = self._load()
         if engine is None:
             return []
-        result, _ = engine(image)
+        import numpy as np
+
+        arr = np.array(image.convert("RGB"))
+        result, _ = engine(arr)
         elements: list[dict[str, Any]] = []
         if not result:
             return elements

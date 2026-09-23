@@ -3,8 +3,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from keyboard.controller import type_text
-
 __all__ = ["get_secret", "type_credential", "has_credential", "fill_credential", "CredentialError"]
 
 SERVICE = "desktop-agent"
@@ -64,8 +62,10 @@ def get_secret(credential_id: str) -> str:
 
 
 def type_credential(credential_id: str) -> dict:
+    from keyboard.controller import paste_text
+
     secret = get_secret(credential_id)
-    result = type_text(secret)
+    result = paste_text(secret)
     return {"success": True, "credential_id": credential_id, "method": result.get("method")}
 
 

@@ -16,6 +16,28 @@ def _default_description(step: ActionStep) -> str:
         return f"打开网址 {step.url or ''}"
     if action == "login_if_needed":
         return "检测登录状态，必要时自动登录"
+    if action == "wms_login":
+        return f"WMS 登录（厂区 {step.name or '苏州'} / 用户 {step.text or ''}）"
+    if action == "flux_open_wms_entry":
+        return "打开 WMS(新) 或直开 FLUX"
+    if action == "flux_wms_login":
+        return f"FLUX 登录（用户 {step.text or ''}）"
+    if action == "flux_open_pmc_query":
+        return "打开 PMC 材料库存查询(新-PMC)"
+    if action == "flux_query_plants":
+        return f"勾选厂区并查询：{step.text or ''}"
+    if action == "flux_wait_inventory":
+        return "等待库存数据加载"
+    if action == "flux_export_and_stage":
+        return "全选导出并暂存"
+    if action == "ensure_select":
+        return f"下拉「{step.name or ''}」选中「{step.text or ''}」（已是则跳过）"
+    if action == "click_search":
+        return "点击筛选区搜索图标"
+    if action == "click_total_link":
+        return "点击 Total 列下的库存链接"
+    if action == "require_results_or_finish":
+        return "检查查询结果；无结果则结束"
     if action == "click_text":
         return f"点击页面上的「{step.text or ''}」"
     if action == "navigate_menu":
@@ -36,6 +58,12 @@ def _default_description(step: ActionStep) -> str:
         return "截取当前页面"
     if action == "verify_screen":
         return "校验页面内容"
+    if action == "sap_login_failover":
+        return "SAP 登录（主账号失败/占用则切换备用账号）"
+    if action == "sap_open_zppr041":
+        return "打开生产综合报表查询 → ZPPR041"
+    if action == "double_click":
+        return f"双击「{(step.target.value if step.target else None) or step.text or ''}」"
     return action or "执行步骤"
 
 
@@ -46,12 +74,16 @@ def result_messages(step: ActionStep, result: dict | None) -> list[str]:
     logs: list[str] = list(result.get("logs") or [])
 
     if action == "ensure_app":
+        app = step.name or result.get("name") or "应用"
         if result.get("skippedActivate"):
-            logs.append("Chrome 已在运行（未抢占你的工作台浏览器）")
+            logs.append(f"{app} 已在运行（未额外抢焦点）")
         elif result.get("alreadyOpen"):
-            logs.append(f"Chrome 已在运行，已激活窗口")
+            logs.append(f"{app} 已在运行，已激活窗口")
         else:
-            logs.append("已启动 Chrome 浏览器")
+            logs.append(f"已启动 {app}")
+    elif action == "sap_open_connection":
+        if result.get("method"):
+            logs.append(f"连接项定位方式：{result.get('method')}")
     elif action == "open_url":
         title = result.get("title") or ""
         url = result.get("url") or step.url or ""
@@ -59,6 +91,15 @@ def result_messages(step: ActionStep, result: dict | None) -> list[str]:
     elif action == "login_if_needed":
         if result.get("skipped") and not logs:
             logs.append("检测到已登录，跳过登录")
+    elif action == "wms_login":
+        if result.get("skipped") and not any("跳过" in line for line in logs):
+            logs.append("已在系统内，跳过登录")
+    elif action == "ensure_select":
+        if result.get("skipped") and not any("跳过" in line for line in logs):
+            logs.append(f"「{result.get('label') or step.name}」已是目标值，跳过")
+    elif action == "require_results_or_finish":
+        if result.get("earlyComplete"):
+            logs.append(str(result.get("reason") or "无结果，提前结束"))
     elif action == "click_text":
         if result.get("newTab") and not any("标签页" in line for line in logs):
             logs.append(f"已打开新标签页：{result.get('title') or result.get('url') or ''}")

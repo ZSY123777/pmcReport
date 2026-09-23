@@ -123,6 +123,8 @@ class TaskManager:
         self.logger.event(task, "task", "CANCELLED", manager=self)
         self.logger.info(task, "收到停止指令，任务已取消", manager=self)
         self.logger.save_task(task, manager=self)
+        # 不在停止时同步/异步占 Playwright：否则下一次执行会卡在「排队中」。
+        # 浏览器脏状态由下次 open_url → prepare_initial 清理。
         return task
 
     def is_cancel_requested(self, task_id: str) -> bool:

@@ -17,7 +17,7 @@
         <header class="bn-topbar">
           <div class="bn-topbar-left">
             <h2 class="bn-title">飞书机器人配置</h2>
-            <span class="bn-subtitle">机器人 · 推送群 · 私信推送 · 人员库，全部存数据库</span>
+            <span class="bn-subtitle">机器人 · Agent推送 · 推送群 · 私信推送 · 人员库</span>
           </div>
           <div class="bn-topbar-right">
             <el-button :loading="loading" @click="load">刷新</el-button>
@@ -35,6 +35,14 @@
               @click="mainTab = 'bots'"
             >
               机器人
+            </button>
+            <button
+              type="button"
+              class="bn-tab"
+              :class="{ active: mainTab === 'agentPush' }"
+              @click="mainTab = 'agentPush'"
+            >
+              Agent推送
             </button>
             <button
               type="button"
@@ -256,6 +264,95 @@
               </div>
             </main>
             <div v-else class="bn-empty-main">请选择或新增机器人</div>
+          </div>
+
+          <!-- Agent 导出文件推送（独立于外发泰国） -->
+          <div v-show="mainTab === 'agentPush'" class="bn-pane bn-pane-chats">
+            <div class="bn-card" style="width: 100%">
+              <div class="bn-card-head">
+                <div>
+                  <div class="bn-card-title" style="padding: 0; border: none; background: transparent">
+                    Agent 导出推送
+                  </div>
+                  <div class="bn-help" style="margin-top: 4px">
+                    {{ agentPush.hint || 'Agent 导出成功后是否把文件推到飞书群；与外发泰国单据提醒完全独立。' }}
+                  </div>
+                </div>
+                <el-button type="primary" :loading="agentPushSaving" @click="saveAgentPush">保存</el-button>
+              </div>
+              <div v-if="!agentPush.configBotId" class="bn-empty" style="padding: 16px">
+                尚未绑定「Agent 导出推文件」用途的机器人。请先到「机器人」页，给某个机器人选用途
+                <b>Agent 导出推文件</b>（配置落库用），本页再选实际发消息的凭证机器人（推荐 PMC）。
+              </div>
+              <div v-else class="bn-form">
+                <div class="bn-form-row">
+                  <div class="bn-form-label">
+                    <div class="bn-label">是否推送</div>
+                    <div class="bn-help">关闭后 Agent 成功也不发群文件</div>
+                  </div>
+                  <div class="bn-form-control">
+                    <el-switch v-model="agentPush.enabled" active-text="开启" inactive-text="关闭" />
+                  </div>
+                </div>
+                <div class="bn-form-row">
+                  <div class="bn-form-label">
+                    <div class="bn-label">推送机器人（凭证）</div>
+                    <div class="bn-help">用哪套 App ID/Secret 发文件；默认 PMC，与外发泰国开关无关</div>
+                  </div>
+                  <div class="bn-form-control">
+                    <el-select v-model="agentPush.senderBotKey" style="width: 320px" placeholder="选择机器人">
+                      <el-option
+                        v-for="b in agentPush.botOptions"
+                        :key="b.botKey"
+                        :label="agentBotOptionLabel(b)"
+                        :value="b.botKey"
+                      />
+                    </el-select>
+                    <p class="bn-help" style="margin-top: 6px">
+                      配置载体：{{ agentPush.configBotName || agentPush.configBotKey }}
+                      （feature=agent_export）
+                    </p>
+                  </div>
+                </div>
+                <div class="bn-form-row">
+                  <div class="bn-form-label">
+                    <div class="bn-label">推送群</div>
+                    <div class="bn-help">勾选后 Agent 文件发到这些群；请确保所选机器人已入群</div>
+                  </div>
+                  <div class="bn-form-control">
+                    <el-checkbox-group v-model="agentPush.selectedChatIds" class="bn-chat-grid">
+                      <el-checkbox
+                        v-for="c in chatPool"
+                        :key="'ap-' + c.chatId"
+                        :label="c.chatId"
+                        border
+                        class="bn-chat-check"
+                      >
+                        <span class="bn-chat-name">{{ c.name || '未命名群' }}</span>
+                        <span class="bn-chat-id">{{ c.chatId }}</span>
+                      </el-checkbox>
+                    </el-checkbox-group>
+                    <p v-if="!chatPool.length" class="bn-empty">群库为空，请先到「推送群库」添加</p>
+                  </div>
+                </div>
+                <div class="bn-form-row">
+                  <div class="bn-form-label">
+                    <div class="bn-label">群连通性测试</div>
+                    <div class="bn-help">用上方所选凭证机器人，只发到已勾选群</div>
+                  </div>
+                  <div class="bn-form-control">
+                    <el-button
+                      type="warning"
+                      :loading="agentPushTesting"
+                      :disabled="!agentPush.selectedChatIds.length || !agentPush.senderBotKey"
+                      @click="sendAgentPushTest"
+                    >
+                      发送群测试
+                    </el-button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- 推送群库 -->
@@ -546,6 +643,7 @@ import {
   deleteChat,
   fetchBotAdminConfig,
   refreshChatName,
+  saveAgentPushConfig,
   testBotNotify,
   testBotDmNotify,
   updateBot,
@@ -562,6 +660,8 @@ const deleting = ref(false)
 const testing = ref(false)
 const dmTesting = ref(false)
 const dmSaving = ref(false)
+const agentPushSaving = ref(false)
+const agentPushTesting = ref(false)
 const refreshingId = ref(null)
 
 const mainTab = ref('bots')
@@ -577,6 +677,18 @@ const dmSender = ref({ name: '', appId: '', source: '' })
 const materialAdmins = ref([])
 const activeBotId = ref(null)
 const activeEvent = ref('created')
+
+const agentPush = reactive({
+  enabled: false,
+  configBotId: null,
+  configBotKey: '',
+  configBotName: '',
+  senderBotKey: 'pmc',
+  senderBotName: '',
+  selectedChatIds: [],
+  botOptions: [],
+  hint: ''
+})
 
 const botDialog = ref(false)
 const chatDialog = ref(false)
@@ -791,6 +903,7 @@ function applyView(data, preferBotId) {
     ? { name: data.dmSender.name || '', appId: data.dmSender.appId || '', source: data.dmSender.source || '' }
     : { name: '', appId: '', source: '' }
   materialAdmins.value = Array.isArray(data?.materialAdmins) ? data.materialAdmins : []
+  applyAgentPush(data?.agentPush)
 
   const prefer = preferBotId ?? activeBotId.value ?? data?.createdBotId
   if (prefer && bots.value.some((b) => b.id === prefer)) {
@@ -801,6 +914,27 @@ function applyView(data, preferBotId) {
   applyBot(bots.value.find((b) => b.id === activeBotId.value))
   const outth = bots.value.find((b) => b.featureCode === 'outth_form')
   applyDmFromBot(outth || null)
+}
+
+function applyAgentPush(view) {
+  const v = view && typeof view === 'object' ? view : {}
+  agentPush.enabled = v.enabled === true
+  agentPush.configBotId = v.configBotId ?? null
+  agentPush.configBotKey = v.configBotKey || ''
+  agentPush.configBotName = v.configBotName || ''
+  agentPush.senderBotKey = v.senderBotKey || 'pmc'
+  agentPush.senderBotName = v.senderBotName || ''
+  agentPush.selectedChatIds = Array.isArray(v.selectedChatIds) ? [...v.selectedChatIds] : []
+  agentPush.botOptions = Array.isArray(v.botOptions) ? v.botOptions : []
+  agentPush.hint = v.hint || ''
+}
+
+function agentBotOptionLabel(b) {
+  if (!b) return ''
+  const name = b.name || b.botKey || ''
+  const feat = b.featureCode ? ` · ${featureLabel(b.featureCode)}` : ''
+  const cred = b.hasSecret ? '' : ' · 缺 Secret'
+  return `${name}（${b.botKey}${feat}${cred}）`
 }
 
 function selectBot(id) {
@@ -934,6 +1068,55 @@ async function sendTest() {
     ElMessage.error(e.message || '测试失败')
   } finally {
     testing.value = false
+  }
+}
+
+async function saveAgentPush() {
+  if (!agentPush.configBotId) {
+    ElMessage.warning('请先配置 Agent 导出推文件用途的机器人')
+    return
+  }
+  agentPushSaving.value = true
+  try {
+    applyView(await saveAgentPushConfig({
+      enabled: agentPush.enabled,
+      senderBotKey: agentPush.senderBotKey || 'pmc',
+      selectedChatIds: agentPush.selectedChatIds
+    }))
+    ElMessage.success('Agent推送已保存')
+  } catch (e) {
+    ElMessage.error(e.message || '保存失败')
+  } finally {
+    agentPushSaving.value = false
+  }
+}
+
+async function sendAgentPushTest() {
+  if (!agentPush.senderBotKey) {
+    ElMessage.warning('请选择推送机器人')
+    return
+  }
+  if (!agentPush.selectedChatIds.length) {
+    ElMessage.warning('请先勾选推送群')
+    return
+  }
+  agentPushTesting.value = true
+  try {
+    await saveAgentPushConfig({
+      enabled: agentPush.enabled,
+      senderBotKey: agentPush.senderBotKey,
+      selectedChatIds: agentPush.selectedChatIds
+    })
+    const data = await testBotNotify({
+      botKey: agentPush.senderBotKey,
+      chatIds: agentPush.selectedChatIds
+    })
+    ElMessage.success(`群测试已发送（${data?.sent ?? 0} 个群）`)
+    await load()
+  } catch (e) {
+    ElMessage.error(e.message || '测试失败')
+  } finally {
+    agentPushTesting.value = false
   }
 }
 

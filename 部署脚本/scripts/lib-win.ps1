@@ -167,6 +167,10 @@ function Start-AgentProcesses {
         throw "missing venv: $agentPy"
     }
 
+    # 先清端口，避免旧进程占坑导致新代码起不来
+    Stop-PortListeners -Ports @(18080, 18081)
+    Start-Sleep -Seconds 1
+
     foreach ($d in @("data\staging", "data\downloads", "data\chrome-profile")) {
         New-Item -ItemType Directory -Force -Path (Join-Path $root $d) | Out-Null
     }

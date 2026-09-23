@@ -11,14 +11,22 @@ from api.deps import new_ids, run_action
 from api.schemas import (
     AppBody,
     BrowserGotoBody,
+    BrowserPrepareBody,
     BrowserLoginBody,
+    BrowserFluxPlantsBody,
+    BrowserFluxWaitBody,
     BrowserFetchIcordCookiesBody,
     BrowserClickTextBody,
     BrowserFillCredentialBody,
     BrowserMenuBody,
+    BrowserNearLabelBody,
+    BrowserSelectBody,
     BrowserSwitchTabBody,
+    BrowserFrameGotoBody,
     BrowserDownloadBody,
     BrowserSelectorBody,
+    BrowserTextListBody,
+    BrowserJsClickBody,
     CredentialBody,
     DragBody,
     FileCopyBody,
@@ -45,7 +53,7 @@ from mouse import controller as mouse
 from screenshot.capture import capture, capture_after_stable
 from security.credentials import fill_credential, has_credential, type_credential
 from security.guard import SafetyError
-from ui.automation import dump_foreground, find_element
+from ui.automation import dump_foreground, find_element, find_element_contains
 from window import controller as window
 
 
@@ -114,6 +122,17 @@ def create_app() -> FastAPI:
     def keyboard_type(body: TypeBody):
         rid, aid = _ids(body)
         return run_action(aid, rid, lambda: keyboard.type_text(body.text))
+
+    @app.post("/keyboard/paste")
+    def keyboard_paste(body: TypeBody):
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: keyboard.paste_text(body.text or ""))
+
+    @app.post("/keyboard/ensure_english")
+    def keyboard_ensure_english(body: IdsBody | None = None):
+        body = body or IdsBody()
+        rid, aid = _ids(body)
+        return run_action(aid, rid, keyboard.ensure_english_input)
 
     @app.post("/keyboard/press")
     def keyboard_press(body: KeyBody):
@@ -192,6 +211,12 @@ def create_app() -> FastAPI:
     @app.post("/ui/find")
     def ui_find(body: UiFindBody):
         rid, aid = _ids(body)
+        if getattr(body, "nameContains", None):
+            return run_action(
+                aid,
+                rid,
+                lambda: find_element_contains(body.nameContains, body.controlType, body.timeout),
+            )
         return run_action(aid, rid, lambda: find_element(body.name, body.automationId, body.controlType, body.timeout))
 
     @app.get("/ui/foreground")
@@ -208,6 +233,19 @@ def create_app() -> FastAPI:
     def browser_goto(body: BrowserGotoBody):
         rid, aid = _ids(body)
         return run_action(aid, rid, lambda: browser.goto(body.url, body.force))
+
+    @app.post("/browser/open_url")
+    def browser_open_url(body: BrowserGotoBody):
+        """开页：软恢复初始标签后 goto（停止后重跑不杀 CDP Chrome）。"""
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.open_url(body.url))
+
+    @app.post("/browser/prepare_initial")
+    def browser_prepare_initial(body: BrowserPrepareBody | None = None):
+        """停止/重跑：关闭导出/黄页标签，恢复可重新登录的初始状态。"""
+        body = body or BrowserPrepareBody()
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.prepare_initial_state(body.url))
 
     @app.post("/browser/fill")
     def browser_fill(body: BrowserSelectorBody):
@@ -237,6 +275,90 @@ def create_app() -> FastAPI:
     def browser_login_if_needed(body: BrowserLoginBody):
         rid, aid = _ids(body)
         return run_action(aid, rid, lambda: browser.login_if_needed(body.username, body.password_credential_id))
+
+    @app.post("/browser/wms_login")
+    def browser_wms_login(body: BrowserLoginBody):
+        rid, aid = _ids(body)
+        return run_action(
+            aid,
+            rid,
+            lambda: browser.wms_login(
+                body.username,
+                body.password_credential_id,
+                body.plant or "苏州",
+            ),
+        )
+
+    @app.post("/browser/flux_open_wms_entry")
+    def browser_flux_open_wms_entry(body: IdsBody | None = None):
+        body = body or IdsBody()
+        rid, aid = _ids(body)
+        return run_action(aid, rid, browser.flux_open_wms_entry)
+
+    @app.post("/browser/flux_wms_login")
+    def browser_flux_wms_login(body: BrowserLoginBody):
+        rid, aid = _ids(body)
+        return run_action(
+            aid,
+            rid,
+            lambda: browser.flux_wms_login(body.username, body.password_credential_id),
+        )
+
+    @app.post("/browser/flux_open_pmc_query")
+    def browser_flux_open_pmc_query(body: IdsBody | None = None):
+        body = body or IdsBody()
+        rid, aid = _ids(body)
+        return run_action(aid, rid, browser.flux_open_pmc_query)
+
+    @app.post("/browser/flux_query_plants")
+    def browser_flux_query_plants(body: BrowserFluxPlantsBody):
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.flux_query_plants(body.plants))
+
+    @app.post("/browser/flux_wait_inventory")
+    def browser_flux_wait_inventory(body: BrowserFluxWaitBody):
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.flux_wait_inventory(body.timeout))
+
+    @app.post("/browser/flux_export_selected")
+    def browser_flux_export_selected(body: BrowserDownloadBody):
+        rid, aid = _ids(body)
+        return run_action(
+            aid,
+            rid,
+            lambda: browser.flux_export_selected(body.directory, body.pattern or "*", body.timeout or 120.0),
+        )
+
+    @app.post("/browser/ensure_select")
+    def browser_ensure_select(body: BrowserSelectBody):
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.ensure_select_option(body.label, body.option))
+
+    @app.post("/browser/has_any_text")
+    def browser_has_any_text(body: BrowserTextListBody):
+        rid, aid = _ids(body)
+        return run_action(
+            aid,
+            rid,
+            lambda: browser.page_has_any_text(body.texts or [], exact=bool(body.exact)),
+        )
+
+    @app.post("/browser/js_click")
+    def browser_js_click(body: BrowserJsClickBody):
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.js_click(body.selector, body.frame or "main"))
+
+    @app.post("/browser/click_search")
+    def browser_click_search(body: BrowserNearLabelBody | None = None):
+        body = body or BrowserNearLabelBody()
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.click_search_near_label(body.label or "每页显示"))
+
+    @app.post("/browser/click_total_link")
+    def browser_click_total_link(body: IdsBody | None = None):
+        body = body or IdsBody()
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.click_total_link())
 
     @app.post("/browser/fetch_icord_cookies")
     def browser_fetch_icord_cookies(body: BrowserFetchIcordCookiesBody | None = None):
@@ -290,6 +412,15 @@ def create_app() -> FastAPI:
     def browser_fill_credential(body: BrowserFillCredentialBody):
         rid, aid = _ids(body)
         return run_action(aid, rid, lambda: fill_credential(body.selector, body.credential_id))
+
+    @app.post("/browser/frame_goto")
+    def browser_frame_goto(body: BrowserFrameGotoBody):
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.frame_goto(body.frame or "main", body.url))
+
+    @app.get("/browser/frames")
+    def browser_frames():
+        return browser.list_frames()
 
     @app.get("/browser/snapshot")
     def browser_snapshot():

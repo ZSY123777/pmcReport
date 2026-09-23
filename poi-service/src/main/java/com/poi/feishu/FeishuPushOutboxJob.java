@@ -16,8 +16,8 @@ public class FeishuPushOutboxJob {
     @Autowired
     private FeishuPushOutboxService outboxService;
 
-    /** 约每 20 秒扫一次 */
-    @Scheduled(fixedDelay = 20000L, initialDelay = 12000L)
+    /** 约每 8 秒扫一次 */
+    @Scheduled(fixedDelay = 8000L, initialDelay = 5000L)
     public void scanOutbox() {
         try {
             int n = outboxService.consumeDue();

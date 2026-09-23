@@ -73,6 +73,19 @@ public class FeishuPmcNotifyController {
         }
     }
 
+    /** Agent 导出文件推送（独立于外发泰国） */
+    @PutMapping("/agent-push")
+    public Result<Map<String, Object>> saveAgentPush(
+            @RequestBody FeishuPmcNotifyConfigService.AgentPushSaveRequest body,
+            HttpServletRequest request) {
+        try {
+            requireManager(request);
+            return Result.success("Agent推送已保存", configService.saveAgentPushConfig(body));
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "保存 Agent 推送配置失败", log);
+        }
+    }
+
     @PostMapping("/bots")
     public Result<Map<String, Object>> createBot(@RequestBody BotUpsertRequest body, HttpServletRequest request) {
         try {

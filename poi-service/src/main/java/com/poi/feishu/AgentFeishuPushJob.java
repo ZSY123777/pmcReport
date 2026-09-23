@@ -39,8 +39,8 @@ public class AgentFeishuPushJob {
         }
     }
 
-    /** 兜底扫描：Agent 写库 SUCCESS 后约 20 秒内推飞书，不依赖重启。 */
-    @Scheduled(fixedDelay = 20000L)
+    /** 兜底扫描：Agent 写库 SUCCESS 后约 8 秒内推飞书。 */
+    @Scheduled(fixedDelay = 8000L, initialDelay = 4000L)
     public void pushExportedFiles() {
         if (feishuProperties == null
                 || feishuProperties.getAgentPush() == null

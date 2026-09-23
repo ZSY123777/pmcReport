@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import fnmatch
 import os
+import re
+import shutil
 import sys
 import threading
 import time
@@ -29,6 +32,7 @@ _browser = None
 _context = None
 _page = None
 _download_dir: Path | None = None
+_cdp_mode = False
 
 # Playwright sync API 只能在同一线程使用；FastAPI 同步路由会换线程，必须串到单线程
 _pw_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="playwright-owner")
@@ -74,28 +78,150 @@ def _default_download_dir() -> Path:
     return Path(base) / "Downloads"
 
 
-def _reset_session() -> None:
-    global _playwright, _browser, _context, _page, _download_dir
+def _chrome_user_downloads() -> Path:
+    base = os.environ.get("USERPROFILE") or os.path.expanduser("~")
+    return Path(base) / "Downloads"
+
+
+def _watch_download_dirs(primary: Path) -> list[Path]:
+    """监控目录：任务目录 + Chrome 默认 Downloads（CDP 常落到这里）。"""
+    out: list[Path] = []
+    for p in (primary, _download_dir, _default_download_dir(), _chrome_user_downloads()):
+        if p is None:
+            continue
+        try:
+            path = Path(p)
+            path.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            continue
+        key = str(path.resolve()).lower()
+        if any(str(x.resolve()).lower() == key for x in out):
+            continue
+        out.append(path)
+    return out
+
+
+def _enable_cdp_downloads(page, download_dir: Path, logs: list[str] | None = None) -> None:
+    """CDP 模式下必须显式允许下载并指定目录，否则文件进用户 Downloads 且 Playwright 捕不到。"""
+    try:
+        download_dir = Path(download_dir)
+        download_dir.mkdir(parents=True, exist_ok=True)
+        abs_path = str(download_dir.resolve())
+        client = page.context.new_cdp_session(page)
+        try:
+            client.send(
+                "Browser.setDownloadBehavior",
+                {
+                    "behavior": "allow",
+                    "downloadPath": abs_path,
+                    "eventsEnabled": True,
+                },
+            )
+        except Exception:
+            client.send(
+                "Page.setDownloadBehavior",
+                {"behavior": "allow", "downloadPath": abs_path},
+            )
+        if logs is not None:
+            logs.append(f"CDP downloadPath={abs_path}")
+    except Exception as exc:
+        if logs is not None:
+            logs.append(f"CDP setDownloadBehavior 失败（将回退轮询用户Downloads）：{exc}")
+
+
+def _normalize_downloaded_file(path: Path, preferred_dir: Path) -> Path:
+    """无扩展名 UUID 文件补 .xlsx，并复制到任务下载目录便于暂存。"""
+    src = Path(path)
+    if not src.is_file():
+        return src
+    name = src.name
+    target = src
+    if "." not in name:
+        # xlsx 是 zip；xls 老格式也可能无扩展名
+        suffix = ".bin"
+        try:
+            head = src.read_bytes()[:8]
+            if head.startswith(b"PK"):
+                suffix = ".xlsx"
+            elif head[:2] in (b"\xd0\xcf", b"\x09\x08"):
+                suffix = ".xls"
+            else:
+                suffix = ".xlsx"
+        except Exception:
+            suffix = ".xlsx"
+        renamed = src.with_name(f"{name}{suffix}")
+        if not renamed.exists():
+            try:
+                src.rename(renamed)
+                target = renamed
+            except Exception:
+                target = src
+        else:
+            target = renamed if renamed.is_file() else src
+    try:
+        preferred_dir = Path(preferred_dir)
+        preferred_dir.mkdir(parents=True, exist_ok=True)
+        if target.resolve().parent != preferred_dir.resolve():
+            dest = preferred_dir / target.name
+            if not dest.exists() or dest.stat().st_size != target.stat().st_size:
+                shutil.copy2(str(target), str(dest))
+            return dest
+    except Exception:
+        pass
+    return target
+
+
+def _cdp_port_open(timeout: float = 1.0) -> bool:
+    import socket
+
+    try:
+        with socket.create_connection(("127.0.0.1", int(settings.chrome_cdp_port)), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _detach_session(*, kill_browser: bool = False) -> None:
+    """断开 Playwright 会话。
+
+    CDP 模式下默认绝不 browser.close()（会杀掉调试 Chrome，导致 9222 ECONNREFUSED）。
+    """
+    global _playwright, _browser, _context, _page, _download_dir, _cdp_mode
+    page = _page
+    context = _context
+    browser = _browser
+    pw = _playwright
+    was_cdp = _cdp_mode
     _page = None
-    if _context is not None:
-        try:
-            _context.close()
-        except Exception:
-            pass
     _context = None
-    if _browser is not None:
-        try:
-            _browser.close()
-        except Exception:
-            pass
     _browser = None
+    _playwright = None
     _download_dir = None
-    if _playwright is not None:
+    _cdp_mode = False
+    _ = page  # 仅清空引用
+    should_kill = bool(kill_browser) and not was_cdp
+    if should_kill:
         try:
-            _playwright.stop()
+            if context is not None:
+                context.close()
         except Exception:
             pass
-    _playwright = None
+        try:
+            if browser is not None:
+                browser.close()
+        except Exception:
+            pass
+    # CDP：只停本地 Playwright，保留 Chrome + 9222
+    try:
+        if pw is not None:
+            pw.stop()
+    except Exception:
+        pass
+
+
+def _reset_session() -> None:
+    # 兼容旧调用：软断开，不杀 CDP Chrome
+    _detach_session(kill_browser=False)
 
 
 def _page_alive() -> bool:
@@ -107,6 +233,215 @@ def _page_alive() -> bool:
     except Exception:
         return False
 
+
+def _url_looks_like_query_or_home(url: str) -> bool:
+    u = (url or "").lower()
+    return any(
+        x in u
+        for x in (
+            "default.aspx",
+            "qmcslogin",
+            "whpartstorequery",
+            "warehouse management",
+        )
+    )
+
+
+def _url_looks_like_export_tab(url: str) -> bool:
+    u = (url or "").lower()
+    return any(
+        x in u
+        for x in (
+            "partstraceability",
+            "parts_traceability",
+            "traceability",
+            "shopfloormanage",
+            "shopfloor",
+            "materialdetail",
+            "partstoreinfo",
+        )
+    )
+
+
+def _page_has_export_button(candidate) -> bool:
+    try:
+        selectors = [
+            "#btnExportSpecial",
+            "input#btnExportSpecial",
+            "input[name='btnExportSpecial']",
+            "input[value='导出All库存']",
+            "input[value*='导出'][value*='库存']",
+            "xpath=//input[@value='导出All库存']",
+            "xpath=//input[contains(@value,'导出') and contains(@value,'库存')]",
+            "xpath=//*[normalize-space()='导出All库存']",
+        ]
+        for root in [candidate] + list(getattr(candidate, "frames", []) or []):
+            for sel in selectors:
+                try:
+                    loc = root.locator(sel).first
+                    if loc.count() > 0 and loc.is_visible(timeout=350):
+                        return True
+                except Exception:
+                    continue
+    except Exception:
+        return False
+    return False
+
+
+def _page_looks_like_aspnet_error(candidate) -> bool:
+    """WMS 导出失败时常整页变成 ASP.NET 黄页，此时已无导出按钮。"""
+    try:
+        title = ""
+        try:
+            title = (candidate.title() or "").lower()
+        except Exception:
+            pass
+        if "server error" in title or "runtime error" in title:
+            return True
+        body = ""
+        try:
+            body = (candidate.locator("body").inner_text(timeout=1500) or "")[:4000]
+        except Exception:
+            try:
+                body = (candidate.content() or "")[:6000]
+            except Exception:
+                body = ""
+        blob = body.lower()
+        markers = (
+            "server error in '/' application",
+            "server error in '/'",
+            "runtime error",
+            "system.io.ioexception",
+            "正由另一进程使用",
+            "无法访问该文件",
+            "btnexportspecial_click",
+        )
+        return any(m in blob for m in markers)
+    except Exception:
+        return False
+
+
+def _recover_export_tab_from_error(page, logs: list[str] | None = None) -> Any:
+    """黄页时回退/刷新，恢复到带「导出All库存」的物料追溯页。"""
+    if page is None or not _page_looks_like_aspnet_error(page):
+        return page
+    if logs is not None:
+        logs.append("检测到 ASP.NET 黄页（上次导出可能文件占用），尝试恢复")
+    for action in ("back", "reload"):
+        try:
+            if action == "back":
+                page.go_back(wait_until="domcontentloaded", timeout=15000)
+            else:
+                page.reload(wait_until="domcontentloaded", timeout=15000)
+            time.sleep(0.8)
+            if _page_has_export_button(page) and not _page_looks_like_aspnet_error(page):
+                if logs is not None:
+                    logs.append(f"黄页已恢复（{action}），导出按钮可见")
+                return page
+        except Exception as exc:
+            if logs is not None:
+                logs.append(f"黄页恢复 {action} 失败：{exc}")
+    # 仍失败则换其它标签再认一次
+    picked = _pick_export_or_newest_tab(page, exclude={page}, logs=logs)
+    if picked is not None and picked != page and _page_has_export_button(picked):
+        return _focus_browser_page(picked, logs)
+    return page
+
+
+def _focus_browser_page(candidate, logs: list[str] | None = None) -> Any:
+    """把全局 _page 切到指定标签，并置前。"""
+    global _page
+    if candidate is None:
+        raise RuntimeError("target page is None")
+    try:
+        candidate.bring_to_front()
+    except Exception:
+        pass
+    _page = candidate
+    if logs is not None:
+        try:
+            logs.append(f"已聚焦标签：{candidate.url}")
+        except Exception:
+            logs.append("已聚焦标签")
+    return candidate
+
+
+def _pick_export_or_newest_tab(anchor_page, *, exclude=None, logs: list[str] | None = None):
+    """优先：含导出按钮 → URL 像物料追溯/ShopFloor → 最新非查询页。"""
+    exclude = exclude or set()
+    try:
+        pages = list(anchor_page.context.pages)
+    except Exception:
+        pages = []
+    if not pages and _page is not None:
+        try:
+            pages = list(_page.context.pages)
+        except Exception:
+            pages = []
+
+    scored: list[tuple[int, Any]] = []
+    for cand in pages:
+        if cand in exclude:
+            continue
+        try:
+            url = cand.url or ""
+        except Exception:
+            continue
+        score = 0
+        if _page_has_export_button(cand):
+            score += 100
+        if _url_looks_like_export_tab(url):
+            score += 50
+        if not _url_looks_like_query_or_home(url):
+            score += 10
+        if "about:blank" in (url or "").lower():
+            score -= 20
+        scored.append((score, cand))
+
+    if not scored:
+        return None
+    scored.sort(key=lambda x: x[0], reverse=True)
+    best_score, best = scored[0]
+    if best_score <= 0:
+        # 退而求其次：取最后打开的、且不是查询页的标签
+        for cand in reversed(pages):
+            if cand in exclude:
+                continue
+            try:
+                url = cand.url or ""
+            except Exception:
+                continue
+            if not _url_looks_like_query_or_home(url):
+                best = cand
+                break
+        else:
+            best = pages[-1]
+    if logs is not None:
+        try:
+            logs.append(f"选中标签 score={best_score} url={best.url}")
+        except Exception:
+            pass
+    return best
+
+
+def _ensure_on_export_tab(logs: list[str] | None = None) -> Any:
+    """下载前确保停在「导出All库存」所在标签，绝不退回查询页。"""
+    page = _require_page()
+    # 黄页上没有按钮：先恢复
+    if _page_looks_like_aspnet_error(page):
+        page = _recover_export_tab_from_error(page, logs)
+    # 当前页已有导出按钮则不动
+    if _page_has_export_button(page):
+        if logs is not None:
+            logs.append("当前标签已有「导出All库存」，保持不动")
+        return page
+    picked = _pick_export_or_newest_tab(page, logs=logs)
+    if picked is None:
+        return page
+    page = _focus_browser_page(picked, logs)
+    if _page_looks_like_aspnet_error(page):
+        page = _recover_export_tab_from_error(page, logs)
+    return page
 
 def _viewport() -> dict[str, int]:
     return dict(settings.viewport)
@@ -392,11 +727,22 @@ def _ensure_viewport(page) -> None:
 
 
 def _ensure_chrome_debug() -> None:
-    running = is_running("chrome")
-    if running.get("running"):
+    """确保 9222 可连；不能只看 chrome 进程（普通 Chrome 无调试端口）。"""
+    if _cdp_port_open():
         return
+    profile = Path(
+        getattr(settings, "chrome_profile_dir", "")
+        or str(Path(__file__).resolve().parents[2] / "data" / "chrome-profile")
+    )
+    try:
+        profile.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
     exe_args = [
         f"--remote-debugging-port={settings.chrome_cdp_port}",
+        f"--user-data-dir={profile}",
+        "--no-first-run",
+        "--no-default-browser-check",
         "--ignore-certificate-errors",
         "--disable-web-security",
         "--start-maximized",
@@ -404,7 +750,11 @@ def _ensure_chrome_debug() -> None:
         _window_size_arg(),
     ]
     start_app("chrome", exe_args)
-    time.sleep(1.5)
+    deadline = time.time() + 12.0
+    while time.time() < deadline:
+        if _cdp_port_open():
+            return
+        time.sleep(0.3)
 
 
 def _new_context(browser):
@@ -415,6 +765,7 @@ def _new_context(browser):
     return browser.new_context(
         ignore_https_errors=True,
         accept_downloads=True,
+        downloads_path=str(_download_dir),
         no_viewport=True,
     )
 
@@ -425,12 +776,13 @@ def connect_or_launch(force: bool = False) -> dict[str, Any]:
 
 @_on_pw_thread
 def _connect_or_launch_impl(force: bool = False) -> dict[str, Any]:
-    global _playwright, _browser, _context, _page
+    global _playwright, _browser, _context, _page, _cdp_mode
     if not available():
         _ensure_chrome_debug()
         return {"success": True, "mode": "os-launch", "playwright": False}
     if force or not _page_alive():
-        _reset_session()
+        # 软断开：保留 CDP Chrome
+        _detach_session(kill_browser=False)
     pw_cls = _import_playwright()
     if _page is not None:
         _ensure_maximized_and_zoom(_page)
@@ -441,6 +793,7 @@ def _connect_or_launch_impl(force: bool = False) -> dict[str, Any]:
             "url": _page.url,
             "zoom": settings.zoom,
             "maximized": True,
+            "cdp": _cdp_mode,
         }
     _playwright = pw_cls().start()
     try:
@@ -457,6 +810,7 @@ def _connect_or_launch_impl(force: bool = False) -> dict[str, Any]:
                 "--disable-features=PasswordLeakDetection,PasswordManagerOnboarding,PasswordCheck,AutofillServerCommunication",
             ],
         )
+        _cdp_mode = False
         _context = _new_context(_browser)
         _page = _context.new_page()
         _ensure_maximized_and_zoom(_page)
@@ -466,19 +820,45 @@ def _connect_or_launch_impl(force: bool = False) -> dict[str, Any]:
             "playwright": True,
             "zoom": settings.zoom,
             "maximized": True,
+            "cdp": False,
         }
     except Exception:
         _ensure_chrome_debug()
+        if not _cdp_port_open():
+            raise RuntimeError(
+                f"Chrome CDP {settings.chrome_cdp_port} 不可用：停止后请勿关闭调试 Chrome，"
+                "或等待自动拉起带 --remote-debugging-port 的实例"
+            )
         cdp = f"http://127.0.0.1:{settings.chrome_cdp_port}"
         _browser = _playwright.chromium.connect_over_cdp(cdp)
+        _cdp_mode = True
         # 复用已有 context，避免再套一层固定 viewport
         if _browser.contexts:
             _context = _browser.contexts[0]
-            _page = _context.pages[0] if _context.pages else _context.new_page()
+            pages = list(_context.pages)
+            # 开页/重跑：优先登录/主页标签，不要停在导出黄页
+            picked = None
+            for cand in pages:
+                try:
+                    url = cand.url or ""
+                except Exception:
+                    continue
+                if _page_looks_like_aspnet_error(cand):
+                    continue
+                if _url_looks_like_query_or_home(url) or "login" in url.lower():
+                    picked = cand
+                    break
+            if picked is None and pages:
+                picked = pages[0]
+            _page = picked if picked is not None else (_context.new_page())
         else:
             _context = _new_context(_browser)
             _page = _context.new_page()
         _ensure_maximized_and_zoom(_page)
+        try:
+            _enable_cdp_downloads(_page, _download_dir or _default_download_dir())
+        except Exception:
+            pass
         return {
             "success": True,
             "mode": "cdp",
@@ -486,6 +866,7 @@ def _connect_or_launch_impl(force: bool = False) -> dict[str, Any]:
             "url": _page.url,
             "zoom": settings.zoom,
             "maximized": True,
+            "cdp": True,
         }
 
 
@@ -504,10 +885,39 @@ def _require_page_impl(force: bool = False):
 
 
 def _roots(page) -> Iterator[Any]:
+    # 业务内容优先：main 框架放前面，避免点到左侧 MENU 搜索框
+    frames = list(page.frames)
+    mainish = [f for f in frames if (f.name or "").lower() == "main"]
+    others = [f for f in frames if f not in mainish and f != page.main_frame]
+    for fr in mainish:
+        yield fr
     yield page
-    for frame in page.frames:
-        if frame != page.main_frame:
-            yield frame
+    for frame in others:
+        yield frame
+
+
+def _first_locator_in_roots(page, selector: str, *, timeout: float = 10000):
+    """在顶层页与各 iframe 中找第一个可见 locator（优先 main）。"""
+    last_exc: Exception | None = None
+    for root in _roots(page):
+        try:
+            root_name = (getattr(root, "name", None) or "").lower()
+            if root_name == "menu" and any(k in selector for k in ("Part", "料号", "Item", "fac", "Fac")):
+                continue
+            loc = root.locator(selector).first
+            loc.wait_for(state="visible", timeout=timeout)
+            try:
+                el_id = (loc.get_attribute("id") or "").lower()
+                el_name = (loc.get_attribute("name") or "").lower()
+                if el_id == "txtsearch" or el_name == "txtsearch":
+                    continue
+            except Exception:
+                pass
+            return loc, getattr(root, "name", None) or getattr(root, "url", "") or "page"
+        except Exception as exc:
+            last_exc = exc
+            continue
+    raise LookupError(f"selector not visible in page/frames: {selector}") from last_exc
 
 
 def _find_text_locator(root: Any, text: str, exact: bool = False, fuzzy: bool = True):
@@ -706,20 +1116,55 @@ def _reveal_sidebar_text(page, text: str, exact: bool = False, sidebar_only: boo
 def _click_text_in_roots(page, text: str, exact: bool = False, sidebar_only: bool = False) -> dict[str, Any]:
     last_error: Exception | None = None
 
+    def _do_click(loc, root) -> dict[str, Any]:
+        try:
+            loc.scroll_into_view_if_needed(timeout=4000)
+        except Exception:
+            pass
+        box = None
+        try:
+            box = loc.bounding_box(timeout=5000)
+        except Exception:
+            pass
+        if sidebar_only and box and box["x"] > 500:
+            raise LookupError("outside sidebar")
+        try:
+            loc.click(timeout=10000)
+        except Exception:
+            # ASP.NET 树/frameset 常被兄弟节点挡住：强制点，或按 target=main 进 iframe
+            try:
+                loc.click(timeout=5000, force=True)
+            except Exception:
+                href = ""
+                target = ""
+                try:
+                    href = (loc.get_attribute("href") or "").strip()
+                    target = (loc.get_attribute("target") or "").strip()
+                except Exception:
+                    pass
+                if href and target.lower() == "main":
+                    frame = None
+                    try:
+                        frame = page.frame(name="main") or page.frame(name="Main")
+                    except Exception:
+                        frame = None
+                    if frame is None:
+                        raise
+                    frame.goto(href, wait_until="domcontentloaded", timeout=30000)
+                else:
+                    loc.evaluate("el => el.click()")
+        return {
+            "success": True,
+            "text": text,
+            "bbox": [box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"]] if box else None,
+            "frame": getattr(root, "url", page.url),
+        }
+
     if sidebar_only:
         revealed = _reveal_sidebar_text(page, text, exact=exact, sidebar_only=True)
         if revealed is not None:
             try:
-                revealed.scroll_into_view_if_needed(timeout=3000)
-                box = revealed.bounding_box(timeout=3000)
-                revealed.click(timeout=10000)
-                return {
-                    "success": True,
-                    "text": text,
-                    "bbox": [box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"]] if box else None,
-                    "frame": page.url,
-                    "scrolled": True,
-                }
+                return _do_click(revealed, page)
             except Exception as exc:
                 last_error = exc
 
@@ -728,21 +1173,8 @@ def _click_text_in_roots(page, text: str, exact: bool = False, sidebar_only: boo
         if loc is None:
             continue
         try:
-            try:
-                loc.scroll_into_view_if_needed(timeout=4000)
-            except Exception:
-                pass
             loc.wait_for(state="visible", timeout=5000)
-            box = loc.bounding_box(timeout=5000)
-            if sidebar_only and box and box["x"] > 500:
-                continue
-            loc.click(timeout=10000)
-            return {
-                "success": True,
-                "text": text,
-                "bbox": [box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"]] if box else None,
-                "frame": getattr(root, "url", page.url),
-            }
+            return _do_click(loc, root)
         except Exception as exc:
             last_error = exc
             continue
@@ -751,40 +1183,173 @@ def _click_text_in_roots(page, text: str, exact: bool = False, sidebar_only: boo
 
 @_on_pw_thread
 def goto(url: str, force: bool = False) -> dict[str, Any]:
-    page = _require_page(force=force)
-    page.goto(url, wait_until="domcontentloaded", timeout=45000)
+    """打开 URL；页面失效时软重连 CDP，绝不因 force 杀掉调试 Chrome。"""
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            # force 仅表示允许软重连，不再 browser.close()
+            need_reconnect = bool(force) and attempt == 0 and not _page_alive()
+            if need_reconnect or not _page_alive():
+                _connect_or_launch_impl(force=True)
+            page = _require_page_impl(force=False)
+            if page is None:
+                raise RuntimeError("browser page is not available")
+            try:
+                _ = page.url
+            except Exception:
+                _detach_session(kill_browser=False)
+                _connect_or_launch_impl(force=True)
+                page = _require_page_impl(force=False)
+            page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            try:
+                page.wait_for_load_state("networkidle", timeout=5000)
+            except Exception:
+                pass
+            return {
+                "success": True,
+                "url": page.url,
+                "title": page.title(),
+                "recovered": attempt > 0,
+                "attempt": attempt + 1,
+                "cdpPortOpen": _cdp_port_open(0.3),
+            }
+        except Exception as exc:
+            last_error = exc
+            msg = str(exc).lower()
+            closed = any(
+                x in msg
+                for x in (
+                    "has been closed",
+                    "target closed",
+                    "browser has been closed",
+                    "context or browser",
+                    "connection closed",
+                    "not available",
+                    "econnrefused",
+                )
+            )
+            try:
+                _detach_session(kill_browser=False)
+            except Exception:
+                pass
+            if closed:
+                _ensure_chrome_debug()
+            if attempt >= 2:
+                break
+            time.sleep(0.5)
+            continue
+    raise RuntimeError(f"goto failed after retries: {last_error}")
+
+
+@_on_pw_thread
+def prepare_initial_state(home_url: str | None = None) -> dict[str, Any]:
+    """停止/重跑前恢复初始浏览器状态：关掉导出/黄页标签，保留一页，可选打开登录页。"""
+    logs: list[str] = []
+    _ensure_chrome_debug()
+    if not _page_alive():
+        _connect_or_launch_impl(force=True)
+    page = _require_page_impl(force=False)
+    closed = 0
     try:
-        page.wait_for_load_state("networkidle", timeout=10000)
+        pages = list(page.context.pages)
+    except Exception:
+        pages = [page]
+    keep = None
+    for cand in pages:
+        try:
+            url = cand.url or ""
+        except Exception:
+            url = ""
+        bad = (
+            _page_looks_like_aspnet_error(cand)
+            or _url_looks_like_export_tab(url)
+            or "about:blank" in url.lower()
+        )
+        if bad and len(pages) - closed > 1:
+            try:
+                cand.close()
+                closed += 1
+                logs.append(f"已关闭标签：{url[:120]}")
+            except Exception as exc:
+                logs.append(f"关闭标签失败：{exc}")
+            continue
+        if keep is None and not _page_looks_like_aspnet_error(cand):
+            keep = cand
+    if keep is None:
+        try:
+            keep = page.context.new_page()
+            logs.append("新建空白标签作为起始页")
+        except Exception:
+            keep = _require_page_impl(force=True)
+    _focus_browser_page(keep, logs)
+    target = (home_url or "").strip()
+    if target:
+        try:
+            keep.goto(target, wait_until="domcontentloaded", timeout=45000)
+            logs.append(f"已打开起始页：{keep.url}")
+        except Exception as exc:
+            logs.append(f"打开起始页失败：{exc}")
+    try:
+        _enable_cdp_downloads(keep, _download_dir or _default_download_dir(), logs)
     except Exception:
         pass
-    return {"success": True, "url": page.url, "title": page.title()}
+    return {
+        "success": True,
+        "closedTabs": closed,
+        "url": getattr(keep, "url", ""),
+        "cdpPortOpen": _cdp_port_open(0.3),
+        "logs": logs,
+    }
+
+
+@_on_pw_thread
+def open_url(url: str) -> dict[str, Any]:
+    """开页：先恢复初始标签状态，再 goto。停止后重跑走这里，不再杀掉 CDP Chrome。"""
+    prep = prepare_initial_state(None)
+    result = goto(url, force=False)
+    result["prepared"] = prep
+    result["logs"] = list(prep.get("logs") or []) + list(result.get("logs") or [])
+    return result
 
 
 @_on_pw_thread
 def fill(selector: str, text: str) -> dict[str, Any]:
     page = _require_page()
-    loc = page.locator(selector).first
-    loc.wait_for(state="visible", timeout=10000)
-    loc.fill(text, timeout=10000)
-    return {"success": True, "selector": selector}
+    loc, where = _first_locator_in_roots(page, selector, timeout=8000)
+    try:
+        loc.fill(text, timeout=10000)
+    except Exception:
+        loc.click(timeout=5000)
+        loc.fill(text, timeout=10000)
+    return {"success": True, "selector": selector, "frame": str(where)}
 
 
 @_on_pw_thread
 def fill_credential(selector: str, credential_id: str) -> dict[str, Any]:
     secret = get_secret(credential_id)
-    return fill(selector, secret)
+    page = _require_page()
+    loc, where = _first_locator_in_roots(page, selector, timeout=8000)
+    loc.fill(secret, timeout=10000)
+    return {"success": True, "selector": selector, "frame": str(where), "credential_id": credential_id}
 
 
 @_on_pw_thread
 def click_selector(selector: str) -> dict[str, Any]:
     page = _require_page()
-    loc = page.locator(selector).first
-    loc.wait_for(state="visible", timeout=10000)
-    box = loc.bounding_box(timeout=10000)
-    loc.click(timeout=10000)
+    loc, where = _first_locator_in_roots(page, selector, timeout=8000)
+    box = None
+    try:
+        box = loc.bounding_box(timeout=5000)
+    except Exception:
+        pass
+    try:
+        loc.click(timeout=10000)
+    except Exception:
+        loc.click(timeout=10000, force=True)
     return {
         "success": True,
         "selector": selector,
+        "frame": str(where),
         "bbox": [box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"]] if box else None,
     }
 
@@ -857,6 +1422,86 @@ def _collect_snapshot(page) -> list[dict[str, Any]]:
 
 
 @_on_pw_thread
+def frame_goto(frame_name: str, url: str) -> dict[str, Any]:
+    """在指定 iframe（如 main）内打开 URL，保持 frameset 登录态。"""
+    page = _require_page()
+    name = (frame_name or "").strip() or "main"
+    target = (url or "").strip()
+    if not target:
+        raise ValueError("url required")
+    frame = page.frame(name=name)
+    if frame is None:
+        # 兼容大小写
+        for fr in page.frames:
+            if (fr.name or "").lower() == name.lower():
+                frame = fr
+                break
+    if frame is None:
+        raise LookupError(f"frame not found: {name}; frames={[f.name for f in page.frames]}")
+    frame.goto(target, wait_until="domcontentloaded", timeout=45000)
+    try:
+        frame.wait_for_load_state("networkidle", timeout=8000)
+    except Exception:
+        pass
+    time.sleep(0.5)
+    return {
+        "success": True,
+        "frame": name,
+        "url": frame.url,
+        "logs": [f"已在 frame「{name}」打开 {frame.url}"],
+    }
+
+
+@_on_pw_thread
+def list_frames() -> dict[str, Any]:
+    page = _require_page()
+    frames = []
+    for fr in page.frames:
+        info: dict[str, Any] = {
+            "name": fr.name,
+            "url": fr.url,
+            "isMain": fr == page.main_frame,
+        }
+        try:
+            info["inputs"] = fr.evaluate(
+                """() => Array.from(document.querySelectorAll('input,select,textarea,button,a'))
+                  .slice(0, 80)
+                  .map(el => ({
+                    tag: el.tagName.toLowerCase(),
+                    type: el.getAttribute('type') || '',
+                    name: el.getAttribute('name') || '',
+                    id: el.id || '',
+                    value: (el.value || '').toString().slice(0, 40),
+                    text: ((el.innerText || el.textContent || el.value || '') + '').trim().slice(0, 60),
+                    href: el.getAttribute('href') || ''
+                  }))"""
+            )
+        except Exception as exc:
+            info["inputsError"] = str(exc)
+        try:
+            info["links"] = fr.evaluate(
+                """() => Array.from(document.querySelectorAll('a'))
+                  .map(a => ({
+                    text: ((a.innerText || a.textContent || '') + '').replace(/\\s+/g,' ').trim().slice(0, 80),
+                    href: a.getAttribute('href') || '',
+                    id: a.id || ''
+                  }))
+                  .filter(x => x.text || x.href)
+                  .slice(0, 200)"""
+            )
+        except Exception as exc:
+            info["linksError"] = str(exc)
+        try:
+            info["bodyText"] = fr.evaluate(
+                "() => (document.body && (document.body.innerText || '')) ? document.body.innerText.slice(0, 2500) : ''"
+            )
+        except Exception as exc:
+            info["bodyTextError"] = str(exc)
+        frames.append(info)
+    return {"success": True, "url": page.url, "title": page.title(), "frames": frames}
+
+
+@_on_pw_thread
 def snapshot() -> dict[str, Any]:
     page = _require_page()
     items = _collect_snapshot(page)
@@ -868,7 +1513,20 @@ def current() -> dict[str, Any]:
     if not _page_alive():
         return {"success": True, "open": False}
     page = _require_page()
-    return {"success": True, "open": True, "url": page.url, "title": page.title()}
+    pages = []
+    try:
+        for p in page.context.pages:
+            pages.append({"url": p.url, "title": p.title()})
+    except Exception:
+        pass
+    return {
+        "success": True,
+        "open": True,
+        "url": page.url,
+        "title": page.title(),
+        "pages": pages,
+        "pageCount": len(pages),
+    }
 
 
 @_on_pw_thread
@@ -2027,27 +2685,68 @@ def navigate_sidebar_menu(parent_text: str, child_text: str) -> dict[str, Any]:
 
 @_on_pw_thread
 def switch_tab_by_url(url_fragment: str) -> dict[str, Any]:
-    global _page
     page = _require_page()
     logs: list[str] = []
     fragment = (url_fragment or "").strip().lower()
     if not fragment:
         raise ValueError("url fragment required")
-    matched = None
-    for candidate in page.context.pages:
-        current = (candidate.url or "").lower()
-        if fragment in current:
-            matched = candidate
-            break
+    frags = [f.strip() for f in fragment.replace("|", ",").split(",") if f.strip()]
+
+    def _match_by_frag() -> Any | None:
+        # 从后往前：更可能是新开标签；不要排除当前页（可能已在目标页）
+        for candidate in reversed(list(page.context.pages)):
+            try:
+                current = (candidate.url or "").lower()
+            except Exception:
+                continue
+            if any(f in current for f in frags):
+                return candidate
+            if _page_has_export_button(candidate):
+                return candidate
+        return None
+
+    matched = _match_by_frag()
+    # 新标签可能还在 about:blank / 跳转中：短轮询，禁止回落到查询页
+    if matched is None:
+        deadline = time.time() + 10.0
+        while time.time() < deadline and matched is None:
+            matched = _match_by_frag()
+            if matched is not None:
+                break
+            picked = _pick_export_or_newest_tab(page, logs=logs)
+            if picked is not None:
+                try:
+                    purl = (picked.url or "").lower()
+                except Exception:
+                    purl = ""
+                # 绝不要选回查询/主页标签
+                if not _url_looks_like_query_or_home(purl) or _page_has_export_button(picked):
+                    matched = picked
+                    break
+            time.sleep(0.35)
+
     if matched is None:
         raise LookupError(f"no browser tab contains: {url_fragment}")
-    _page = matched
+    # 若误匹配到查询页且另有导出页，强制改选
     try:
-        matched.bring_to_front()
+        murl = (matched.url or "").lower()
+    except Exception:
+        murl = ""
+    if _url_looks_like_query_or_home(murl) and not _page_has_export_button(matched):
+        better = _pick_export_or_newest_tab(page, exclude={matched}, logs=logs)
+        if better is not None and better != matched:
+            logs.append("拒绝切回查询页，改选导出/新标签")
+            matched = better
+
+    _focus_browser_page(matched, logs)
+    try:
+        matched.wait_for_load_state("domcontentloaded", timeout=10000)
     except Exception:
         pass
-    # 切到业务页后恢复 100%，避免菜单 50% 缩放带到登录/导出页
-    _reset_chrome_zoom_100(matched, logs)
+    try:
+        _reset_chrome_zoom_100(matched, logs)
+    except Exception:
+        pass
     logs.append(f"已切换到标签页：{matched.title() or matched.url}")
     return {"success": True, "url": matched.url, "title": matched.title(), "fragment": url_fragment, "logs": logs}
 
@@ -2055,45 +2754,722 @@ def switch_tab_by_url(url_fragment: str) -> dict[str, Any]:
 
 @_on_pw_thread
 def click_and_download(text: str, directory: str | None = None, pattern: str = "*.xlsx", timeout: float = 90.0) -> dict[str, Any]:
-    page = _require_page()
+    """点击导出并拿文件。
+
+    WMS「导出All库存」常走 ASP.NET postback：Playwright 的 download 事件可能不触发，
+    但文件会落到 Chrome 用户 Downloads（常为 UUID 无扩展名）。因此：
+    1) CDP 强制 downloadPath 到任务目录；
+    2) 只点一次按钮；
+    3) 短等 download 事件；
+    4) 同时轮询任务目录 + 用户 Downloads（不依赖扩展名）。
+    """
+    logs: list[str] = []
+    # 关键：导出按钮在 Total 新开的标签页，禁止停在查询页
+    page = _ensure_on_export_tab(logs)
     download_dir = Path(directory) if directory else (_download_dir or _default_download_dir())
     download_dir.mkdir(parents=True, exist_ok=True)
     assert_safe_path(download_dir)
+    watch_dirs = _watch_download_dirs(download_dir)
+    _enable_cdp_downloads(page, download_dir, logs)
+    logs.append("watch_dirs=" + ";".join(str(d) for d in watch_dirs))
 
-    before = {p.name for p in download_dir.glob(pattern)}
-    clicked = False
-    last_error: Exception | None = None
-
-    for root in _roots(page):
-        loc = _find_text_locator(root, text, exact=False)
-        if loc is None:
-            continue
+    def _file_key(p: Path) -> str:
         try:
-            with page.expect_download(timeout=int(timeout * 1000)) as download_info:
-                loc.click(timeout=10000)
-            download = download_info.value
-            suggested = download.suggested_filename or f"export_{int(time.time())}.xlsx"
-            target = download_dir / suggested
-            download.save_as(str(target))
-            return {"success": True, "path": str(target.resolve()), "filename": suggested, "method": "download_event"}
-        except Exception as exc:
-            last_error = exc
+            return str(p.resolve()).lower()
+        except Exception:
+            return str(p).lower()
+
+    def _snapshot() -> dict[str, tuple[float, int]]:
+        out: dict[str, tuple[float, int]] = {}
+        for root in watch_dirs:
             try:
-                loc.click(timeout=10000)
-                clicked = True
+                it = root.iterdir()
             except Exception:
                 continue
+            for p in it:
+                if not p.is_file():
+                    continue
+                name = p.name
+                if name.endswith(".crdownload") or name.endswith(".tmp") or name.endswith(".partial"):
+                    continue
+                try:
+                    st = p.stat()
+                    out[_file_key(p)] = (st.st_mtime, st.st_size)
+                except OSError:
+                    continue
+        return out
 
-    if clicked:
-        deadline = time.time() + timeout
+    def _pick_new(before: dict[str, tuple[float, int]]) -> Path | None:
+        candidates: list[Path] = []
+        for root in watch_dirs:
+            try:
+                it = root.iterdir()
+            except Exception:
+                continue
+            for p in it:
+                if not p.is_file():
+                    continue
+                name = p.name
+                if name.endswith(".crdownload") or name.endswith(".tmp") or name.endswith(".partial"):
+                    continue
+                try:
+                    st = p.stat()
+                except OSError:
+                    continue
+                if st.st_size <= 0:
+                    continue
+                # 导出 All 库存通常数 MB；过小更像误匹配
+                key = _file_key(p)
+                prev = before.get(key)
+                if prev is None or st.st_mtime > prev[0] + 0.05 or st.st_size != prev[1]:
+                    candidates.append(p)
+        if not candidates:
+            return None
+        pat = (pattern or "*").lower()
+        matched = [p for p in candidates if fnmatch.fnmatch(p.name.lower(), pat)]
+        # pattern=*.xlsx 时也接受无扩展名 UUID / Store_*.xlsx
+        if not matched and pat not in {"*", "*.*"}:
+            matched = [
+                p
+                for p in candidates
+                if ("." not in p.name)
+                or p.name.lower().startswith("store_")
+                or p.suffix.lower() in {".xlsx", ".xls", ".csv", ".bin"}
+            ]
+        pool = matched or candidates
+        # 优先更大的新文件（All 库存约 7~8MB）
+        return max(pool, key=lambda p: (p.stat().st_mtime, p.stat().st_size))
+
+    def _wait_new_file(before: dict[str, tuple[float, int]], wait_s: float) -> Path | None:
+        deadline = time.time() + max(wait_s, 1.0)
+        stable: Path | None = None
+        stable_size = -1
+        stable_hits = 0
         while time.time() < deadline:
-            files = [p for p in download_dir.glob(pattern) if p.name not in before]
-            if files:
-                newest = max(files, key=lambda p: p.stat().st_mtime)
-                return {"success": True, "path": str(newest.resolve()), "filename": newest.name, "method": "directory_poll"}
-            time.sleep(0.5)
+            hit = _pick_new(before)
+            if hit is not None:
+                try:
+                    size = hit.stat().st_size
+                except OSError:
+                    size = -1
+                if hit == stable and size == stable_size and size > 0:
+                    stable_hits += 1
+                    # 大文件写完需要多等一会
+                    need = 2 if size < 1_000_000 else 3
+                    if stable_hits >= need:
+                        return hit
+                else:
+                    stable = hit
+                    stable_size = size
+                    stable_hits = 0
+            time.sleep(0.4)
+        return _pick_new(before)
 
-    raise RuntimeError(f"download failed for button {text}: {last_error}")
+    needle = (text or "").strip()
+    logs.append(f"download_dir={download_dir}")
+    logs.append(f"pattern={pattern}")
+    try:
+        logs.append(f"export_tab={page.url}")
+    except Exception:
+        pass
+
+    # 定位导出按钮：优先 id（与文案 All/ll 无关），再兼容 value 模糊
+    loc = None
+    used_selector = ""
+    preferred_selectors = [
+        "#btnExportSpecial",
+        "input#btnExportSpecial",
+        "input[name='btnExportSpecial']",
+        "input[value='导出All库存']",
+        "input[value*='导出'][value*='库存']",
+        "xpath=//input[@id='btnExportSpecial' or @name='btnExportSpecial']",
+        f"xpath=//input[@value='{needle}']",
+        "xpath=//input[contains(@value,'导出') and contains(@value,'库存')]",
+        f"xpath=//button[normalize-space()='{needle}']",
+        f"xpath=//a[normalize-space()='{needle}']",
+        f"xpath=//*[normalize-space()='{needle}']",
+    ]
+    # 给按钮渲染一点时间
+    find_deadline = time.time() + 8.0
+    while time.time() < find_deadline and loc is None:
+        if _page_looks_like_aspnet_error(page):
+            page = _recover_export_tab_from_error(page, logs)
+        for root in _roots(page):
+            for sel in preferred_selectors:
+                try:
+                    cand = root.locator(sel).first
+                    if cand.count() > 0 and cand.is_visible(timeout=500):
+                        loc = cand
+                        used_selector = sel
+                        break
+                except Exception:
+                    continue
+            if loc is not None:
+                break
+            if needle:
+                try:
+                    exact = root.get_by_text(needle, exact=True)
+                    if exact.count() > 0:
+                        loc = exact.first
+                        used_selector = f"get_by_text:{needle}"
+                        break
+                except Exception:
+                    pass
+        if loc is None:
+            time.sleep(0.4)
+    if loc is None:
+        for root in _roots(page):
+            loc = _find_text_locator(root, needle, exact=False, fuzzy=False)
+            if loc is not None:
+                used_selector = "fuzzy_text"
+                break
+    if loc is None:
+        if _page_looks_like_aspnet_error(page):
+            raise RuntimeError(
+                "找不到导出按钮：当前是 ASP.NET 黄页（服务端 Temp xlsx 被占用），"
+                "请关闭占用后重试；与 OCR/「All」无关"
+            )
+        raise RuntimeError(f"找不到导出按钮：{text}")
+    logs.append(f"定位导出按钮：{used_selector or needle}")
+
+    before = _snapshot()
+    # 短等 download 事件；超时只轮询目录，绝不再点一次（避免重复导出）
+    event_timeout_ms = int(min(max(8.0, min(float(timeout), 12.0)), 12.0) * 1000)
+    last_error: Exception | None = None
+    clicked = False
+
+    try:
+        with page.expect_download(timeout=event_timeout_ms) as download_info:
+            loc.click(timeout=8000)
+            clicked = True
+        download = download_info.value
+        suggested = download.suggested_filename or f"export_{int(time.time())}.xls"
+        target = download_dir / suggested
+        download.save_as(str(target))
+        logs.append(f"download_event -> {target.name}")
+        return {
+            "success": True,
+            "path": str(target.resolve()),
+            "filename": suggested,
+            "method": "download_event",
+            "logs": logs,
+        }
+    except Exception as exc:
+        last_error = exc
+        logs.append(f"download_event 未捕获（仅目录轮询，不再点击）：{exc}")
+        if not clicked:
+            # 仅当 click 根本没执行时才点一次
+            try:
+                loc.click(timeout=8000)
+                clicked = True
+                logs.append("首次补点导出按钮")
+            except Exception as exc2:
+                last_error = exc2
+                logs.append(f"首次点击失败：{exc2}")
+
+    poll_wait = min(max(float(timeout) - 8.0, 20.0), 60.0)
+    newest = _wait_new_file(before, poll_wait)
+    if newest is not None:
+        final = _normalize_downloaded_file(newest, download_dir)
+        logs.append(
+            f"directory_poll -> {newest} ({newest.stat().st_size} bytes) => {final}"
+        )
+        return {
+            "success": True,
+            "path": str(final.resolve()),
+            "filename": final.name,
+            "method": "directory_poll",
+            "logs": logs,
+        }
+
+    if _page_looks_like_aspnet_error(page):
+        raise RuntimeError(
+            "导出后出现 ASP.NET 黄页：服务端 Temp xlsx 正被另一进程占用"
+            f"（请勿并发点导出）。logs={logs}"
+        )
+    raise RuntimeError(
+        f"download failed for button {text}: 已点击但未在监控目录发现新文件"
+        f"（请检查 Chrome 下载栏是否需点「保留」）；{last_error}; logs={logs}"
+    )
+
+
+def _find_select_near_label(page, label: str):
+    """Locate a <select> near a Chinese/English label (厂区 / fac / …)."""
+    label = (label or "").strip()
+    if not label:
+        return None, ""
+    selectors = [
+        f"xpath=//*[normalize-space()='{label}' or normalize-space()='{label}：' or normalize-space()='{label}:']"
+        f"/following::select[1]",
+        f"xpath=//*[contains(normalize-space(),'{label}')]/following::select[1]",
+        f"xpath=//td[contains(normalize-space(),'{label}')]/following-sibling::td[1]//select",
+        f"xpath=//label[contains(normalize-space(),'{label}')]/following::select[1]",
+        f"select[name*='{label}' i]",
+        f"select[id*='{label}' i]",
+    ]
+    # fac / Top 等短字段：优先 name/id
+    if label.lower() in {"fac", "factory", "plant"}:
+        selectors = [
+            "select[name*='fac' i]",
+            "select[id*='fac' i]",
+            "xpath=//*[normalize-space()='fac' or normalize-space()='Fac' or normalize-space()='FAC']"
+            "/following::select[1]",
+        ] + selectors
+    for root in _roots(page):
+        for selector in selectors:
+            try:
+                loc = root.locator(selector).first
+                if loc.count() > 0 and loc.is_visible(timeout=600):
+                    return loc, selector
+            except Exception:
+                continue
+    return None, ""
+
+
+def _select_current_text(loc) -> str:
+    try:
+        return (loc.evaluate(
+            """(el) => {
+              if (!el || el.tagName !== 'SELECT') return '';
+              const opt = el.options[el.selectedIndex];
+              return ((opt && (opt.text || opt.label || opt.value)) || '').trim();
+            }"""
+        ) or "").strip()
+    except Exception:
+        return ""
+
+
+@_on_pw_thread
+def ensure_select_option(label: str, option: str) -> dict[str, Any]:
+    """若下拉当前值已是目标则跳过，否则按可见文本/value 选中。"""
+    page = _require_page()
+    label = (label or "").strip()
+    option = (option or "").strip()
+    if not label or not option:
+        raise ValueError("label/option required for ensure_select_option")
+    logs: list[str] = []
+    loc, selector = _find_select_near_label(page, label)
+    if loc is None:
+        raise LookupError(f"找不到「{label}」旁的下拉框")
+    current = _select_current_text(loc)
+    logs.append(f"「{label}」当前值：{current or '(空)'}")
+    if current == option or option in current or current in option:
+        logs.append(f"已是「{option}」，跳过选择")
+        return {
+            "success": True,
+            "skipped": True,
+            "label": label,
+            "option": option,
+            "current": current,
+            "selector": selector,
+            "logs": logs,
+        }
+    try:
+        loc.select_option(label=option, timeout=5000)
+    except Exception:
+        try:
+            loc.select_option(value=option, timeout=5000)
+        except Exception:
+            loc.select_option(label=re.compile(re.escape(option), re.I), timeout=8000)
+    after = _select_current_text(loc)
+    logs.append(f"已选择「{option}」，当前：{after or option}")
+    return {
+        "success": True,
+        "skipped": False,
+        "label": label,
+        "option": option,
+        "current": after,
+        "selector": selector,
+        "logs": logs,
+    }
+
+
+@_on_pw_thread
+def wms_login(username: str, password_credential_id: str, plant: str = "苏州") -> dict[str, Any]:
+    """
+    server21 WMS 登录页：厂区下拉（已是目标则跳过）→ 用户名 → 密码 → 登录。
+    """
+    page = _require_page()
+    logs: list[str] = []
+    username = (username or "").strip()
+    plant = (plant or "苏州").strip()
+    if not username:
+        raise ValueError("username required")
+    password = get_secret(password_credential_id)
+    _dismiss_chrome_password_ui(page, logs)
+
+    # 已离开登录页则跳过
+    try:
+        pwd_count = _visible_password_count(page)
+        if pwd_count <= 0 and (
+            _is_visible_text(page, "原料仓管理")
+            or _is_visible_text(page, "材料库存查询")
+            or _is_visible_text(page, "Warehouse")
+        ):
+            logs.append("已在系统内，跳过登录")
+            return {"success": True, "skipped": True, "logs": logs}
+    except Exception:
+        pass
+
+    # 厂区（已是目标则跳过）
+    loc, _sel = _find_select_near_label(page, "厂区")
+    if loc is not None:
+        current = _select_current_text(loc)
+        if plant and (plant == current or plant in current or current in plant):
+            logs.append(f"厂区已是「{current}」，跳过")
+        else:
+            try:
+                loc.select_option(label=plant, timeout=5000)
+            except Exception:
+                try:
+                    loc.select_option(value=plant, timeout=5000)
+                except Exception:
+                    loc.select_option(label=re.compile(re.escape(plant), re.I), timeout=8000)
+            logs.append(f"厂区已选「{plant}」")
+    else:
+        logs.append("未找到厂区下拉，继续填账密")
+
+    user_selectors = [
+        "xpath=//*[normalize-space()='用户名' or normalize-space()='用户名：' or contains(normalize-space(),'用户名')]/following::input[1]",
+        "xpath=//td[contains(normalize-space(),'用户名')]/following-sibling::td[1]//input",
+        "input[name*='user' i]",
+        "input[id*='user' i]",
+        "input[type='text']",
+    ]
+    pass_selectors = [
+        "input[type='password']",
+        "xpath=//*[normalize-space()='密码' or normalize-space()='密码：' or contains(normalize-space(),'密码')]/following::input[1]",
+    ]
+    user_loc, user_sel = _first_visible(page, user_selectors)
+    pass_loc, pass_sel = _first_visible(page, pass_selectors)
+    if user_loc is None or pass_loc is None:
+        raise LookupError("找不到用户名或密码输入框")
+    _fill_login_field(user_loc, username, "用户名", logs)
+    _fill_login_field(pass_loc, password, "密码", logs)
+    _dismiss_chrome_password_ui(page, logs)
+
+    submit_selectors = [
+        "xpath=//input[@type='submit' and (contains(@value,'登录') or contains(@value,'Login'))]",
+        "xpath=//button[normalize-space()='登录' or contains(normalize-space(),'登录')]",
+        "xpath=//input[@type='button' and (contains(@value,'登录') or contains(@value,'Login'))]",
+        "xpath=//a[normalize-space()='登录']",
+        "input[type='submit']",
+    ]
+    submit_loc, submit_sel = _first_visible(page, submit_selectors)
+    if submit_loc is None:
+        raise LookupError("找不到「登录」按钮")
+    submit_loc.click(timeout=10000)
+    logs.append("已点击登录")
+    try:
+        page.wait_for_load_state("networkidle", timeout=8000)
+    except Exception:
+        pass
+    time.sleep(1.0)
+    return {
+        "success": True,
+        "skipped": False,
+        "username": username,
+        "plant": plant,
+        "usernameSelector": user_sel,
+        "passwordSelector": pass_sel,
+        "submitSelector": submit_sel,
+        "logs": logs,
+    }
+
+
+@_on_pw_thread
+def page_has_any_text(needles: list[str], exact: bool = True) -> dict[str, Any]:
+    page = _require_page()
+    found = []
+    for needle in needles or []:
+        n = str(needle or "").strip()
+        if not n:
+            continue
+        # 结果校验默认精确，避免「1070000」误匹配下拉选项
+        if _is_visible_text(page, n, fuzzy=not exact):
+            found.append(n)
+    return {"success": True, "found": found, "hasAny": bool(found), "exact": exact}
+
+
+@_on_pw_thread
+def js_click(selector: str, frame_name: str = "main") -> dict[str, Any]:
+    """在指定 frame 内用 DOM click 触发（适合 ASP.NET ImageButton 回发）。"""
+    page = _require_page()
+    name = (frame_name or "main").strip() or "main"
+    frame = page.frame(name=name)
+    if frame is None:
+        for fr in page.frames:
+            if (fr.name or "").lower() == name.lower():
+                frame = fr
+                break
+    if frame is None:
+        raise LookupError(f"frame not found: {name}")
+    ok = frame.evaluate(
+        """(sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return false;
+          el.focus();
+          el.click();
+          return true;
+        }""",
+        selector,
+    )
+    if not ok:
+        raise LookupError(f"js_click element not found: {selector}")
+    try:
+        frame.wait_for_load_state("networkidle", timeout=15000)
+    except Exception:
+        pass
+    time.sleep(0.8)
+    return {"success": True, "selector": selector, "frame": name, "method": "js_click"}
+
+
+@_on_pw_thread
+def click_search_near_label(label: str = "每页显示") -> dict[str, Any]:
+    """点击筛选区搜索图标（放大镜），优先 #imgSearch（WMS）。"""
+    page = _require_page()
+    label = (label or "每页显示").strip()
+    logs: list[str] = []
+    # WMS 材料库存：固定 id，优先 JS click（ASP.NET ImageButton 回发）
+    for preferred in ("#imgSearch", "input#imgSearch", "input[name='imgSearch']"):
+        try:
+            frame = page.frame(name="main")
+            if frame is not None:
+                ok = frame.evaluate(
+                    """(sel) => { const el = document.querySelector(sel); if (!el) return false; el.focus(); el.click(); return true; }""",
+                    preferred,
+                )
+                if ok:
+                    logs.append(f"JS 已点击搜索控件：{preferred}")
+                    try:
+                        frame.wait_for_load_state("networkidle", timeout=15000)
+                    except Exception:
+                        pass
+                    time.sleep(0.8)
+                    return {"success": True, "selector": preferred, "logs": logs, "method": "js"}
+            loc, where = _first_locator_in_roots(page, preferred, timeout=2000)
+            loc.click(timeout=8000)
+            logs.append(f"已点击搜索控件：{preferred} @ {where}")
+            try:
+                page.wait_for_load_state("networkidle", timeout=12000)
+            except Exception:
+                pass
+            time.sleep(0.8)
+            return {"success": True, "selector": preferred, "logs": logs}
+        except Exception as exc:
+            logs.append(f"优先选择器 {preferred} 失败：{exc}")
+    selectors = [
+        f"xpath=//*[contains(normalize-space(),'{label}')]/following::input[@type='image'][1]",
+        f"xpath=//*[contains(normalize-space(),'{label}')]/following::img[1]",
+        f"xpath=//*[contains(normalize-space(),'{label}')]/following::a[1]",
+        "xpath=//img[contains(@src,'search') or contains(@src,'Search') or contains(@title,'查询') or contains(@alt,'Search') or contains(@alt,'查询')]",
+        "xpath=//input[@type='image' and (contains(@src,'search') or contains(@title,'查询') or contains(@id,'Search') or contains(@name,'Search'))]",
+        "xpath=//a[contains(@href,'Search') or contains(@onclick,'Search') or contains(@title,'查询')]",
+    ]
+    for root in _roots(page):
+        for selector in selectors:
+            try:
+                loc = root.locator(selector).first
+                if loc.count() <= 0 or not loc.is_visible(timeout=800):
+                    continue
+                loc.click(timeout=8000)
+                logs.append(f"已点击搜索控件：{selector}")
+                try:
+                    page.wait_for_load_state("networkidle", timeout=12000)
+                except Exception:
+                    pass
+                time.sleep(0.8)
+                return {"success": True, "selector": selector, "logs": logs}
+            except Exception as exc:
+                logs.append(f"尝试 {selector} 失败：{exc}")
+                continue
+    raise LookupError(f"找不到「{label}」旁的搜索图标：" + " | ".join(logs[-5:]))
+
+
+@_on_pw_thread
+def click_total_link() -> dict[str, Any]:
+    """点击结果表 Total 数量链接，并切到新开的物料追溯/ShopFloor 标签（不退回查询页）。"""
+    page = _require_page()
+    origin = page
+    logs: list[str] = []
+    selectors = [
+        "a[id*='lnkMaterialDetail' i]",
+        "xpath=//a[contains(@id,'lnkMaterialDetail')]",
+        "xpath=//a[contains(@href,'lnkMaterialDetail')]",
+        "xpath=//th[normalize-space()='Total' or contains(normalize-space(),'Total')]/ancestor::table[1]//tr[td]//a[contains(@id,'lnkMaterialDetail') or contains(@href,'MaterialDetail')]",
+        "xpath=(//table[contains(@id,'gvQueryResult')]//tr[td]//a[contains(@id,'lnk') or number(translate(normalize-space(),',',''))=number(translate(normalize-space(),',',''))])[1]",
+        "xpath=(//a[translate(normalize-space(),'0123456789,','')='' and string-length(normalize-space())>0])[1]",
+    ]
+
+    def _wait_and_focus_new_tab() -> bool:
+        deadline = time.time() + 12.0
+        while time.time() < deadline:
+            picked = _pick_export_or_newest_tab(origin, exclude={origin}, logs=logs)
+            if picked is not None and picked != origin:
+                _focus_browser_page(picked, logs)
+                try:
+                    picked.wait_for_load_state("domcontentloaded", timeout=8000)
+                except Exception:
+                    pass
+                # 再等导出按钮出现
+                wait_btn = time.time() + 6.0
+                while time.time() < wait_btn:
+                    if _page_has_export_button(picked):
+                        logs.append("新标签已出现「导出All库存」")
+                        return True
+                    time.sleep(0.35)
+                logs.append("已切到新标签（暂未看到导出按钮，后续步骤再认）")
+                return True
+            time.sleep(0.35)
+        logs.append("未检测到新标签，仍停留在查询页")
+        return False
+
+    # 优先在 main 框架 JS 点击 ASP.NET 回发链接
+    frame = page.frame(name="main")
+    if frame is not None:
+        try:
+            clicked = frame.evaluate(
+                """() => {
+                  const a = document.querySelector(\"a[id*='lnkMaterialDetail']\")
+                    || document.querySelector(\"a[href*='lnkMaterialDetail']\");
+                  if (!a) return null;
+                  const text = (a.innerText || a.textContent || '').trim();
+                  a.click();
+                  return { id: a.id || '', text, href: a.getAttribute('href') || '' };
+                }"""
+            )
+            if clicked:
+                logs.append(f"JS 已点击 Total 链接 id={clicked.get('id')} text={clicked.get('text')}")
+                switched = _wait_and_focus_new_tab()
+                return {
+                    "success": True,
+                    "selector": "a[id*='lnkMaterialDetail']",
+                    "text": clicked.get("text"),
+                    "logs": logs,
+                    "method": "js",
+                    "switched": switched,
+                    "url": (_page.url if _page is not None else ""),
+                }
+        except Exception as exc:
+            logs.append(f"JS Total 点击失败：{exc}")
+
+    for root in _roots(page):
+        for selector in selectors:
+            try:
+                loc = root.locator(selector).first
+                if loc.count() <= 0 or not loc.is_visible(timeout=800):
+                    continue
+                text = ""
+                try:
+                    text = (loc.inner_text(timeout=1000) or "").strip()
+                except Exception:
+                    pass
+                try:
+                    loc.click(timeout=10000)
+                except Exception:
+                    loc.click(timeout=5000, force=True)
+                logs.append(f"已点击 Total 链接「{text or selector}」")
+                switched = _wait_and_focus_new_tab()
+                return {
+                    "success": True,
+                    "selector": selector,
+                    "text": text,
+                    "logs": logs,
+                    "method": "locator",
+                    "switched": switched,
+                    "url": (_page.url if _page is not None else ""),
+                }
+            except Exception as exc:
+                logs.append(f"尝试 Total 链接失败：{exc}")
+                continue
+    raise LookupError("找不到 Total 列下的链接（可能无查询结果）")
+
+
+@_on_pw_thread
+def flux_open_wms_entry() -> dict[str, Any]:
+    from browser.flux_wms import open_wms_new_or_direct
+
+    global _page
+    page = _require_page()
+    logs: list[str] = []
+    result = open_wms_new_or_direct(page, logs)
+    new_page = result.pop("page", None)
+    if new_page is not None:
+        _page = new_page
+        try:
+            _enable_cdp_downloads(_page, _download_dir or _default_download_dir(), logs)
+        except Exception:
+            pass
+    result["logs"] = logs
+    result["url"] = getattr(_page, "url", "") if _page is not None else result.get("url")
+    return result
+
+
+@_on_pw_thread
+def flux_wms_login(username: str, credential_id: str) -> dict[str, Any]:
+    from browser.flux_wms import flux_login
+
+    page = _require_page()
+    password = get_secret(credential_id)
+    logs: list[str] = []
+    return flux_login(page, username, password, logs)
+
+
+@_on_pw_thread
+def flux_open_pmc_query() -> dict[str, Any]:
+    from browser.flux_wms import flux_open_pmc_material_query
+
+    page = _require_page()
+    logs: list[str] = []
+    return flux_open_pmc_material_query(page, logs)
+
+
+@_on_pw_thread
+def flux_query_plants(plants: str | None = None) -> dict[str, Any]:
+    from browser.flux_wms import flux_select_plants_and_query
+
+    page = _require_page()
+    logs: list[str] = []
+    wanted = [p.strip() for p in (plants or "1000,2000,5000,5001").split(",") if p.strip()]
+    return flux_select_plants_and_query(page, wanted, logs)
+
+
+@_on_pw_thread
+def flux_wait_inventory(timeout: float = 300.0) -> dict[str, Any]:
+    from browser.flux_wms import flux_wait_table_ready
+
+    page = _require_page()
+    logs: list[str] = []
+    return flux_wait_table_ready(page, timeout=timeout, logs=logs)
+
+
+@_on_pw_thread
+def flux_export_selected(
+    directory: str | None = None,
+    pattern: str = "*",
+    timeout: float = 120.0,
+) -> dict[str, Any]:
+    from browser.flux_wms import flux_select_all_and_export_download
+
+    page = _require_page()
+    logs: list[str] = []
+    download_dir = Path(directory) if directory else (_download_dir or _default_download_dir())
+    download_dir.mkdir(parents=True, exist_ok=True)
+    assert_safe_path(download_dir)
+    try:
+        _enable_cdp_downloads(page, download_dir, logs)
+    except Exception:
+        pass
+    raw = flux_select_all_and_export_download(page, download_dir, pattern=pattern, timeout=timeout, logs=logs)
+    path = Path(raw["path"])
+    final = _normalize_downloaded_file(path, download_dir)
+    return {
+        "success": True,
+        "path": str(final.resolve()),
+        "filename": final.name,
+        "logs": logs + list(raw.get("logs") or []),
+        "method": "flux_export_selected",
+    }
 
 
 @_on_pw_thread

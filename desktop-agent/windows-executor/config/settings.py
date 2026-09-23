@@ -21,7 +21,14 @@ class Settings(BaseSettings):
     chrome_profile_dir: str = str(PROJECT_ROOT / "data" / "chrome-profile")
     browser_download_dir: str = str(PROJECT_ROOT / "data" / "downloads")
     staging_dir: str = str(PROJECT_ROOT / "data" / "staging")
-    allowed_file_roots: str = r"D:\Download;C:\Users\Public\Downloads"
+    allowed_file_roots: str = (
+        rf"{PROJECT_ROOT / 'data' / 'staging'};"
+        rf"{PROJECT_ROOT / 'data' / 'downloads'};"
+        r"D:\Download;"
+        r"C:\Users\Public\Downloads;"
+        rf"{Path.home() / 'Downloads'}"
+    )
+
     allowed_apps: str = "chrome,msedge,excel,saplogon,notepad"
     chrome_cdp_port: int = 9222
     action_ttl_seconds: int = 3600

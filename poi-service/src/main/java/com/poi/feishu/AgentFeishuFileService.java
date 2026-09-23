@@ -102,7 +102,7 @@ public class AgentFeishuFileService {
         FeishuPmcNotifyConfigService.BotRuntime exportBot = null;
         try {
             exportBot = botNotifyConfigService == null ? null
-                    : botNotifyConfigService.resolveFeatureBot(FeishuPmcNotifyConfigService.FEATURE_AGENT_EXPORT);
+                    : botNotifyConfigService.resolveAgentExportBot();
         } catch (Exception ignored) {
             // 表未建时回退 yml
         }
@@ -112,9 +112,16 @@ public class AgentFeishuFileService {
             appId = exportBot.getAppId();
             appSecret = exportBot.getAppSecret();
         } else {
-            FeishuProperties.App app = feishuProperties.getApp();
-            appId = app == null ? null : app.getId();
-            appSecret = app == null ? null : app.getSecret();
+            // 回退：yml 里的 PMC，再不行用 app
+            FeishuProperties.Pmc pmc = feishuProperties.getPmc();
+            if (pmc != null && StringUtils.hasText(pmc.getId()) && StringUtils.hasText(pmc.getSecret())) {
+                appId = pmc.getId();
+                appSecret = pmc.getSecret();
+            } else {
+                FeishuProperties.App app = feishuProperties.getApp();
+                appId = app == null ? null : app.getId();
+                appSecret = app == null ? null : app.getSecret();
+            }
         }
         if (!StringUtils.hasText(appId) || !StringUtils.hasText(appSecret)) {
             log.warn("飞书导出机器人未配置 App ID/Secret，暂不推送 commandId={}", command.getCommandId());
@@ -134,14 +141,12 @@ public class AgentFeishuFileService {
             if (!StringUtils.hasText(fileKey)) {
                 throw new IllegalStateException("飞书 uploadFile 失败，请确认 App ID/Secret 与 im:file 权限");
             }
-            List<String> chatIds = botNotifyConfigService != null
-                    ? botNotifyConfigService.selectedAppChatIds()
-                    : feishuOpenApiClient.listChatIds();
+            List<String> chatIds = resolvePushChatIds(command, exportBot);
             if (chatIds == null || chatIds.isEmpty()) {
                 chatIds = feishuOpenApiClient.listChatIds();
             }
             if (chatIds.isEmpty()) {
-                throw new IllegalStateException("listChatIds 为空。请把应用拉进目标群，或在机器人配置页添加推送群");
+                throw new IllegalStateException("listChatIds 为空。请把应用拉进目标群，或在机器人配置页「Agent推送」添加推送群");
             }
             int sent = 0;
             for (String chatId : chatIds) {
@@ -343,12 +348,71 @@ public class AgentFeishuFileService {
             title = "【Agent 外发泰国导出】";
         } else if ("portal_icord".equalsIgnoreCase(biz)) {
             title = "【Agent 工单导出】";
+        } else if ("wms_material_stock".equalsIgnoreCase(biz)) {
+            title = "【Agent WMS材料库存导出(旧)】";
+        } else if ("wms_flux_material_stock".equalsIgnoreCase(biz)) {
+            title = "【Agent WMS材料库存导出(新)】";
         } else {
             title = "【Agent 导出】" + (biz.isEmpty() ? "" : biz + " ");
         }
         return title + command.getCommandId()
                 + "\n文件：" + filename
                 + "\n大小：" + (bytesLen / 1024) + " KB";
+    }
+
+    /**
+     * 推送群优先级：指令 params.chatIds/chatId → 业务默认群 → Agent推送勾选群 → 应用可见群。
+     */
+    @SuppressWarnings("unchecked")
+    private List<String> resolvePushChatIds(AgentCommand command,
+                                            FeishuPmcNotifyConfigService.BotRuntime exportBot) {
+        List<String> fromParams = new java.util.ArrayList<String>();
+        String paramsJson = command == null ? null : command.getParamsJson();
+        if (StringUtils.hasText(paramsJson)) {
+            try {
+                com.fasterxml.jackson.databind.ObjectMapper mapper =
+                        new com.fasterxml.jackson.databind.ObjectMapper();
+                java.util.Map<String, Object> map = mapper.readValue(paramsJson, java.util.Map.class);
+                Object chatIds = map.get("chatIds");
+                if (chatIds instanceof List) {
+                    for (Object item : (List<?>) chatIds) {
+                        if (item != null && StringUtils.hasText(String.valueOf(item))) {
+                            fromParams.add(String.valueOf(item).trim());
+                        }
+                    }
+                }
+                Object chatId = map.get("chatId");
+                if (chatId != null && StringUtils.hasText(String.valueOf(chatId))) {
+                    String one = String.valueOf(chatId).trim();
+                    if (!fromParams.contains(one)) {
+                        fromParams.add(one);
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("解析 Agent paramsJson 推送群失败 commandId={}", command.getCommandId(), e);
+            }
+        }
+        if (!fromParams.isEmpty()) {
+            return fromParams;
+        }
+        String biz = command == null || command.getBusinessType() == null
+                ? "" : command.getBusinessType().trim();
+        if ("wms_material_stock".equalsIgnoreCase(biz)
+                || "wms_flux_material_stock".equalsIgnoreCase(biz)) {
+            // 业务约定：PMC 导出机器人默认推此群
+            return java.util.Collections.singletonList("oc_359ce8d4f71deb6b4c41f7368c3cc3f3");
+        }
+        if (exportBot != null && exportBot.getSelectedChatIds() != null
+                && !exportBot.getSelectedChatIds().isEmpty()) {
+            return exportBot.getSelectedChatIds();
+        }
+        if (botNotifyConfigService != null) {
+            List<String> selected = botNotifyConfigService.selectedAppChatIds();
+            if (selected != null && !selected.isEmpty()) {
+                return selected;
+            }
+        }
+        return java.util.Collections.emptyList();
     }
 
     private static String firstPath(String staged, String file) {

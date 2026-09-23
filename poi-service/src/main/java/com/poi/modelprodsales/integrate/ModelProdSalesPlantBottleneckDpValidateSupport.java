@@ -1,0 +1,260 @@
+package com.poi.modelprodsales.integrate;
+
+import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.FormulaEvaluator;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.DefaultIndexedColorMap;
+import org.apache.poi.xssf.usermodel.XSSFCellStyle;
+import org.apache.poi.xssf.usermodel.XSSFColor;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 第三步「生成产销表」：厂别表（或无厂别时「汇总」）写出并求值后，
+ * 同套同列若「瓶颈投产-物料 &gt; 投产计划-DP」，相关格标红底，并返回提醒文案（不中断生成）。
+ * 仅周列（表头如 26/9/8）；月列、Total、备注不比。
+ */
+public final class ModelProdSalesPlantBottleneckDpValidateSupport {
+
+    /** 与 ROUND 及浮点误差对齐的容差。 */
+    private static final double TOLERANCE = 0.51;
+
+    /** Excel 常见「错误」浅红底 */
+    private static final byte[] RED_FILL = {(byte) 255, (byte) 199, (byte) 206};
+
+    private ModelProdSalesPlantBottleneckDpValidateSupport() {
+    }
+
+    /**
+     * 先对相关表求值，再检查厂别表；若无厂别表则检查「汇总」。
+     * 超限时标红相关格，返回提醒列表（不抛错）。
+     */
+    public static List<String> validateAfterEvaluate(Workbook wb, ModelProdSalesIntegrateLog log) {
+        if (wb == null) {
+            return Collections.emptyList();
+        }
+        FormulaEvaluator evaluator = wb.getCreationHelper().createFormulaEvaluator();
+        ModelProdSalesFormulaValueFlattener.evaluateRelevantSheets(wb, evaluator, log);
+
+        List<Sheet> targets = new ArrayList<Sheet>();
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet sheet = wb.getSheetAt(i);
+            if (ModelProdSalesConstants.isPlantOutputSheetName(sheet.getSheetName())) {
+                targets.add(sheet);
+            }
+        }
+        if (targets.isEmpty()) {
+            Sheet summary = ModelProdSalesConstants.findSummarySheet(wb);
+            if (summary != null) {
+                targets.add(summary);
+            }
+        }
+        if (targets.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<String> warnings = new ArrayList<String>();
+        Map<CellStyle, CellStyle> redStyleCache = new IdentityHashMap<CellStyle, CellStyle>();
+        for (Sheet sheet : targets) {
+            collectAndMark(sheet, warnings, redStyleCache);
+        }
+        if (log != null && !warnings.isEmpty()) {
+            log.info("瓶颈投产-物料 > 投产计划-DP：共 " + warnings.size()
+                    + " 处，已在 Excel 标红（不中断生成）");
+            log.stat("bn_gt_dp_warnings", warnings.size());
+        }
+        return warnings;
+    }
+
+    private static void collectAndMark(Sheet sheet, List<String> warnings,
+                                       Map<CellStyle, CellStyle> redStyleCache) {
+        int catCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
+        if (catCol < 0) {
+            catCol = ModelProdSalesLayout.colItem();
+        }
+        int projectCol = ModelProdSalesLayout.colProjectNo();
+        int modelCol = ModelProdSalesLayout.colModel();
+        int customerCol = ModelProdSalesLayout.colCustomer();
+        int headerRow0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        int dataStart0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int lastRow = sheet.getLastRowNum();
+        int dynStart = catCol + 1;
+        Row header = sheet.getRow(headerRow0);
+        int lastCol = header == null ? dynStart : Math.max(dynStart, header.getLastCellNum());
+
+        for (int blockStart = dataStart0; blockStart <= lastRow; blockStart += ModelProdSalesLayout.ROWS_PER_BLOCK) {
+            int dpRow = blockStart + ModelProdSalesLayout.ITEM_DP_PLAN;
+            int bnRow = blockStart + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL;
+            if (bnRow > lastRow) {
+                break;
+            }
+            String catDp = ModelProdSalesCellReader.read(sheet, dpRow, catCol);
+            String catBn = ModelProdSalesCellReader.read(sheet, bnRow, catCol);
+            if (!isItem(catDp, ModelProdSalesLayout.ITEM_LABELS[ModelProdSalesLayout.ITEM_DP_PLAN])
+                    || !isItem(catBn, ModelProdSalesLayout.ITEM_LABELS[ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL])) {
+                continue;
+            }
+            String hint = projectHint(sheet, blockStart, projectCol, modelCol, customerCol)
+                    + "「" + sheet.getSheetName() + "」";
+            for (int c = dynStart; c < lastCol; c++) {
+                String label = ModelProdSalesCellReader.read(sheet, headerRow0, c);
+                if (ModelProdSalesBundleAlignedLayout.parseWeekLabel(label) == null) {
+                    continue;
+                }
+                Double bn = readNumeric(sheet, bnRow, c);
+                Double dp = readNumeric(sheet, dpRow, c);
+                if (bn == null || dp == null) {
+                    continue;
+                }
+                if (bn.doubleValue() > dp.doubleValue() + TOLERANCE) {
+                    markRed(sheet, bnRow, c, redStyleCache);
+                    markRed(sheet, dpRow, c, redStyleCache);
+                    warnings.add(hint + "列「" + label.trim()
+                            + "」：瓶颈投产-物料(" + formatNum(bn) + ") > 投产计划-DP("
+                            + formatNum(dp) + ")");
+                }
+            }
+        }
+    }
+
+    private static void markRed(Sheet sheet, int row0, int col,
+                                Map<CellStyle, CellStyle> redStyleCache) {
+        Row row = sheet.getRow(row0);
+        if (row == null) {
+            row = sheet.createRow(row0);
+        }
+        Cell cell = row.getCell(col);
+        if (cell == null) {
+            cell = row.createCell(col);
+        }
+        CellStyle base = cell.getCellStyle();
+        CellStyle red = redStyleCache.get(base);
+        if (red == null) {
+            Workbook wb = sheet.getWorkbook();
+            red = wb.createCellStyle();
+            if (base != null) {
+                red.cloneStyleFrom(base);
+            }
+            if (red instanceof XSSFCellStyle) {
+                XSSFCellStyle xs = (XSSFCellStyle) red;
+                xs.setFillForegroundColor(new XSSFColor(RED_FILL, new DefaultIndexedColorMap()));
+            } else {
+                red.setFillForegroundColor(org.apache.poi.ss.usermodel.IndexedColors.ROSE.getIndex());
+            }
+            red.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            redStyleCache.put(base, red);
+        }
+        cell.setCellStyle(red);
+    }
+
+    private static boolean isItem(String actual, String want) {
+        if (actual == null || want == null) {
+            return false;
+        }
+        String a = actual.replace(" ", "").replace("\u3000", "").trim();
+        String w = want.replace(" ", "").replace("\u3000", "").trim();
+        return a.equalsIgnoreCase(w);
+    }
+
+    private static String projectHint(Sheet sheet, int blockStart0,
+                                      int projectCol, int modelCol, int customerCol) {
+        StringBuilder sb = new StringBuilder();
+        String project = safeRead(sheet, blockStart0, projectCol);
+        String model = safeRead(sheet, blockStart0, modelCol);
+        String customer = safeRead(sheet, blockStart0, customerCol);
+        if (!project.isEmpty()) {
+            sb.append("项目号 ").append(project).append(' ');
+        }
+        if (!model.isEmpty()) {
+            sb.append("机种 ").append(model).append(' ');
+        }
+        if (!customer.isEmpty()) {
+            sb.append("客户 ").append(customer).append(' ');
+        }
+        if (sb.length() == 0) {
+            sb.append("第 ").append(blockStart0 + 1).append(" 行 ");
+        }
+        return sb.toString();
+    }
+
+    private static String safeRead(Sheet sheet, int row0, int col) {
+        if (col < 0) {
+            return "";
+        }
+        String v = ModelProdSalesCellReader.read(sheet, row0, col);
+        return v == null ? "" : v.trim();
+    }
+
+    private static Double readNumeric(Sheet sheet, int row0, int col) {
+        Row row = sheet.getRow(row0);
+        if (row == null) {
+            return null;
+        }
+        Cell cell = row.getCell(col);
+        if (cell == null) {
+            return null;
+        }
+        CellType type = cell.getCellType();
+        if (type == CellType.FORMULA) {
+            type = cell.getCachedFormulaResultType();
+            if (type == CellType.NUMERIC) {
+                double v = cell.getNumericCellValue();
+                return Double.isNaN(v) ? null : Double.valueOf(v);
+            }
+            if (type == CellType.STRING) {
+                return parseNumberText(cell.getStringCellValue());
+            }
+            return null;
+        }
+        if (type == CellType.NUMERIC) {
+            double v = cell.getNumericCellValue();
+            return Double.isNaN(v) ? null : Double.valueOf(v);
+        }
+        if (type == CellType.STRING) {
+            return parseNumberText(cell.getStringCellValue());
+        }
+        return null;
+    }
+
+    private static Double parseNumberText(String text) {
+        if (text == null) {
+            return null;
+        }
+        String t = text.trim();
+        if (t.isEmpty() || "-".equals(t) || "—".equals(t) || "－".equals(t)) {
+            return null;
+        }
+        String compact = t.replace("%", "").replace(",", "").trim();
+        try {
+            double v = Double.parseDouble(compact);
+            if (Double.isNaN(v)) {
+                return null;
+            }
+            return Double.valueOf(v);
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private static String formatNum(Double v) {
+        if (v == null) {
+            return "-";
+        }
+        double d = v.doubleValue();
+        if (Math.rint(d) == d) {
+            return String.valueOf((long) d);
+        }
+        return String.format(java.util.Locale.ROOT, "%.4f", d);
+    }
+}

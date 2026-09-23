@@ -10,7 +10,7 @@ class Recovery:
     def recover(self, client: WindowsClient, step: ActionStep, reason: str) -> None:
         if reason.startswith("HUMAN_REQUIRED"):
             return
-        time.sleep(0.6)
+        time.sleep(0.25)
         try:
             client.press("ESC")
         except Exception:

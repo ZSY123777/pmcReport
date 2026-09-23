@@ -19,7 +19,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class AgentCommandService {
@@ -27,15 +26,13 @@ public class AgentCommandService {
     private static final int DISPATCH_DB_RETRY = 5;
     private static final long DISPATCH_DB_RETRY_MS = 200L;
 
-    /** 同业务视为「在跑」的状态：终态 SUCCESS/FAILED/CANCELLED 不拦截；不同业务可并行。 */
+    /** 视为「在跑」的状态（用于停止/僵尸回收；终态 SUCCESS/FAILED/CANCELLED 除外）。 */
     private static final List<String> ACTIVE_STATUSES = Collections.unmodifiableList(Arrays.asList(
             "CREATED", "PLANNING", "EXECUTING", "WAITING", "VERIFYING", "RETRY", "HUMAN_REQUIRED"
     ));
 
-    /** 活跃状态超过该分钟数无推进，视为僵尸任务并自动释放占用。 */
-    private static final long STALE_ACTIVE_MINUTES = 15L;
-
-    private static final String BUSY_MESSAGE = "已有在执行，请勿重复触发";
+    /** 活跃状态超过该分钟数无推进，视为僵尸任务（列表/停止时自动释放）。 */
+    private static final long STALE_ACTIVE_MINUTES = 5L;
 
     @Autowired
     private AgentCommandMapper commandMapper;
@@ -52,65 +49,52 @@ public class AgentCommandService {
     @Autowired
     private ObjectMapper objectMapper;
 
-    /** 同业务串行下发，避免并发请求同时通过校验。 */
-    private final ConcurrentHashMap<String, Object> businessDispatchLocks = new ConcurrentHashMap<String, Object>();
-
     /**
-     * 业务指令下发：校验 → 转发 desktop-agent → 从同库读取落库结果。
-     * 同 businessType 已有在跑任务时直接拒绝；不同业务互不影响。查询接口不拦截。
+     * 业务指令下发：转发 desktop-agent → 从同库读取落库结果。
+     * 允许多实例并行（多人可同时下发同一 businessType）；查询接口不拦截。
+     * 每次建议使用唯一 commandId，避免互相覆盖。
      */
     public AgentCommandView dispatch(AgentCommandDispatchRequest request) {
         if (request == null || isBlank(request.getBusinessType())) {
             throw new IllegalArgumentException("businessType 不能为空");
         }
-        String businessType = request.getBusinessType().trim();
-        Object lock = businessDispatchLocks.computeIfAbsent(businessType.toLowerCase(), k -> new Object());
-        synchronized (lock) {
-            AgentCommand running = findActiveByBusinessType(businessType);
-            if (running != null) {
-                throw new IllegalStateException(BUSY_MESSAGE
-                        + "（businessType=" + businessType
-                        + ", commandId=" + running.getCommandId()
-                        + ", status=" + running.getStatus() + "）");
-            }
-            Map<String, Object> dispatched = desktopAgentClient.dispatch(request);
-            String commandId = stringVal(dispatched.get("commandId"));
-            if (isBlank(commandId)) {
-                commandId = request.getCommandId();
-            }
-            if (isBlank(commandId)) {
-                throw new IllegalStateException("desktop-agent 未返回 commandId");
-            }
-            AgentCommand saved = waitForCommandRecord(commandId.trim());
-            if (saved != null) {
-                return toView(saved, true);
-            }
-            return buildFallbackView(commandId.trim(), request, dispatched);
+        // 顺带回收超时僵尸，避免历史宕机任务长期占着「在跑」展示
+        releaseStaleActives(request.getBusinessType().trim());
+
+        Map<String, Object> dispatched = desktopAgentClient.dispatch(request);
+        String commandId = stringVal(dispatched.get("commandId"));
+        if (isBlank(commandId)) {
+            commandId = request.getCommandId();
         }
+        if (isBlank(commandId)) {
+            throw new IllegalStateException("desktop-agent 未返回 commandId");
+        }
+        AgentCommand saved = waitForCommandRecord(commandId.trim());
+        if (saved != null) {
+            return toView(saved, true);
+        }
+        return buildFallbackView(commandId.trim(), request, dispatched);
     }
 
-    /** 同业务是否已有未结束任务（含 HUMAN_REQUIRED）。僵尸 CREATED/卡住任务会自动释放。 */
-    private AgentCommand findActiveByBusinessType(String businessType) {
+    /** 回收指定业务下超时未推进的活跃任务。 */
+    private void releaseStaleActives(String businessType) {
         if (isBlank(businessType)) {
-            return null;
+            return;
         }
         List<AgentCommand> rows = commandMapper.selectList(
                 new LambdaQueryWrapper<AgentCommand>()
                         .eq(AgentCommand::getBusinessType, businessType.trim())
                         .in(AgentCommand::getStatus, ACTIVE_STATUSES)
                         .orderByDesc(AgentCommand::getUpdatedAt)
-                        .last("OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY"));
+                        .last("OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY"));
         if (rows == null || rows.isEmpty()) {
-            return null;
+            return;
         }
         for (AgentCommand row : rows) {
             if (isStaleActive(row)) {
                 markStaleFailed(row);
-                continue;
             }
-            return row;
         }
-        return null;
     }
 
     private boolean isStaleActive(AgentCommand row) {
@@ -361,12 +345,17 @@ public class AgentCommandService {
         view.setProgressCurrent(command.getProgressCurrent());
         view.setProgressTotal(command.getProgressTotal());
         view.setProgressCurrentDescription(command.getProgressCurrentDescription());
-        view.setProgressStepsJson(command.getProgressStepsJson());
+        // 去掉步骤里的大图 base64，避免轮询响应数 MB 导致前端 120s 超时连环弹窗
+        view.setProgressStepsJson(stripStepScreenshots(command.getProgressStepsJson()));
         view.setFilePath(command.getFilePath());
         view.setStagedPath(command.getStagedPath());
         view.setError(command.getError());
         view.setReason(command.getReason());
-        fillErrorScreenshot(view, command.getSnapshotJson());
+        // 仅失败时带失败截图；执行中轮询不带图
+        String status = command.getStatus() == null ? "" : command.getStatus().trim();
+        if ("FAILED".equalsIgnoreCase(status) || "HUMAN_REQUIRED".equalsIgnoreCase(status)) {
+            fillErrorScreenshot(view, command.getSnapshotJson());
+        }
         view.setCreatedAt(command.getCreatedAt());
         view.setUpdatedAt(command.getUpdatedAt());
         AgentCommandProgressView progress = buildProgress(command);
@@ -386,7 +375,7 @@ public class AgentCommandService {
                     new LambdaQueryWrapper<AgentCommandEvent>()
                             .eq(AgentCommandEvent::getCommandId, command.getCommandId())
                             .orderByDesc(AgentCommandEvent::getId)
-                            .last("OFFSET 0 ROWS FETCH NEXT 50 ROWS ONLY"));
+                            .last("OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY"));
             List<AgentCommandEventView> eventViews = new ArrayList<AgentCommandEventView>();
             for (int i = events.size() - 1; i >= 0; i--) {
                 eventViews.add(toEventView(events.get(i)));
@@ -396,6 +385,30 @@ public class AgentCommandService {
             view.setFeishuPushMessage(agentFeishuFileService.latestPushMessage(command.getCommandId()));
         }
         return view;
+    }
+
+    /** 轮询用：去掉 progress 步骤中的 screenshot 字段，显著缩小响应。 */
+    @SuppressWarnings("unchecked")
+    private String stripStepScreenshots(String stepsJson) {
+        if (isBlank(stepsJson)) {
+            return stepsJson;
+        }
+        try {
+            List<Map<String, Object>> raw = objectMapper.readValue(
+                    stepsJson, new TypeReference<List<Map<String, Object>>>() {});
+            for (Map<String, Object> item : raw) {
+                if (item == null) {
+                    continue;
+                }
+                item.remove("screenshot");
+                item.remove("screenshotFormat");
+                item.remove("screenshotAt");
+                item.remove("errorScreenshot");
+            }
+            return objectMapper.writeValueAsString(raw);
+        } catch (Exception e) {
+            return stepsJson;
+        }
     }
 
     private void fillErrorScreenshot(AgentCommandView view, String snapshotJson) {
