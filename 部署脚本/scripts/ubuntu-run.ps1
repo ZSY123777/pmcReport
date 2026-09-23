@@ -2,13 +2,18 @@
 # 不停本地 Win 服务。win-run 只起 npm run dev，不会更新 dist/，所以这里必须 build:prod。
 #
 # 用法:
-#   .\ubuntu-run.ps1                    # 打包新版本并部署（latest）
+#   .\ubuntu-run.ps1                    # 全量：前端 + poi + pva + agent（本地 win-run 可继续跑）
+#   .\ubuntu-run.ps1 -PvaOnly           # 仅 PVA：前端 + pva.jar + 只重启 :8082（等同原 deploy-pva + 前端）
+#   .\ubuntu-run.ps1 -PvaOnly -SkipFrontend -SkipBuild   # 仅更 pva jar（原 deploy-pva.ps1）
 #   .\ubuntu-run.ps1 -Version 20260831-132045-a1b2c3d  # 仅切换已上传版本
 #   .\ubuntu-run.ps1 -ListVersions      # 查看远端版本列表
 
 param(
     [string]$Version = "",
-    [switch]$ListVersions
+    [switch]$ListVersions,
+    [switch]$PvaOnly,
+    [switch]$SkipFrontend,
+    [switch]$SkipBuild
 )
 
 $ErrorActionPreference = "Stop"
@@ -22,6 +27,14 @@ $StagingDir = Join-Path $ScriptsDir "staging"
 
 if ($ListVersions) {
     & (Join-Path $ScriptsDir "ubuntu-list-versions.ps1")
+    return
+}
+
+if ($PvaOnly) {
+    if ($Version) {
+        throw "-PvaOnly 不能与 -Version 同用；全量版本切换请去掉 -PvaOnly"
+    }
+    & (Join-Path $ScriptsDir "ubuntu-run-pva.ps1") -SkipFrontend:$SkipFrontend -SkipBuild:$SkipBuild
     return
 }
 
@@ -162,8 +175,9 @@ function Ensure-PvaJar {
         return ""
     }
 
-    $jarPath = [string]$Config["PVA_JAR_PATH"]
     $pvaDir = $Config["PVA_DIR"]
+    $pvaJarName = if ($Config["PVA_JAR_NAME"]) { $Config["PVA_JAR_NAME"] } else { "pva-service.jar" }
+    $jarPath = [string]$Config["PVA_DEPLOY_JAR_PATH"]
     $srcDir = Join-Path $pvaDir "src\main\java"
     $needBuild = $false
     $reason = ""
@@ -171,38 +185,27 @@ function Ensure-PvaJar {
     if (-not (Test-Path -LiteralPath $pvaDir)) {
         throw "pva-service not found: $pvaDir"
     }
-    if (-not (Test-Path -LiteralPath $jarPath)) {
+    if (-not (Test-SpringBootFatJar -JarPath $jarPath)) {
         $needBuild = $true
-        $reason = "jar missing"
+        $reason = "deploy fat jar missing (will not overwrite running pva-service.jar)"
     } elseif (Test-Path $srcDir) {
         $newestSrc = Get-ChildItem -Path $srcDir -Filter *.java -Recurse -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
         if ($newestSrc -and $newestSrc.LastWriteTime -gt (Get-Item -LiteralPath $jarPath).LastWriteTime.AddSeconds(2)) {
             $needBuild = $true
-            $reason = "java newer than jar ($($newestSrc.Name) $($newestSrc.LastWriteTime.ToString('HH:mm:ss')) > jar $((Get-Item -LiteralPath $jarPath).LastWriteTime.ToString('HH:mm:ss')))"
+            $reason = "java newer than deploy jar ($($newestSrc.Name) $($newestSrc.LastWriteTime.ToString('HH:mm:ss')) > jar $((Get-Item -LiteralPath $jarPath).LastWriteTime.ToString('HH:mm:ss')))"
         }
     }
 
     if (-not $needBuild) {
-        Write-Host "pva jar is newer than Java sources, skip mvn" -ForegroundColor Gray
+        Write-Host "pva deploy jar is newer than Java sources, skip mvn" -ForegroundColor Gray
         return [string]$jarPath
     }
 
     Write-Host "mvn package pva-service ($reason) ..." -ForegroundColor Yellow
     $mvnLog = Join-Path $ScriptsDir "logs\ubuntu-run-mvn-pva.log"
-    $logDir = Split-Path $mvnLog -Parent
-    if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
-    Push-Location $pvaDir
-    try {
-        cmd.exe /c "mvn -q clean package -DskipTests > `"$mvnLog`" 2>&1"
-        if (($LASTEXITCODE -ne 0) -or (-not (Test-Path -LiteralPath $jarPath))) {
-            throw "pva-service mvn package failed. See $mvnLog"
-        }
-    } finally {
-        Pop-Location
-    }
-    return [string]$jarPath
+    return (Invoke-MvnPackageSidecar -ServiceDir $pvaDir -JarName $pvaJarName -LogPath $mvnLog)
 }
 
 function Write-UnixTextFile {
@@ -261,6 +264,7 @@ if ($versionPlan.mode -eq "activate") {
 }
 
 Write-Step "ubuntu-run (build prod frontend, then upload; local services keep running)"
+Write-Host "  本地 win-run / poi-service.jar 占用无妨：mvn 使用 -Pdeploy-sidecar -> target/deploy-build/" -ForegroundColor Gray
 Write-Host "  win-run = localhost:8091 npm run dev  |  this script = npm run build:prod -> 141" -ForegroundColor Gray
 
 if (-not (Get-Command tar -ErrorAction SilentlyContinue)) {

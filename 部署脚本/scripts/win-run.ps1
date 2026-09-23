@@ -9,6 +9,8 @@ $LogDir = Join-Path $ScriptsDir "logs"
 
 $config = Read-DeployConfig
 Test-DeployConfigReady -Config $config -RequireSsh:$false
+Write-Host ("  repo:   {0}" -f $config["_REPO_ROOT"]) -ForegroundColor Gray
+Write-Host ("  agent:  {0}" -f $config["AGENT_DIR"]) -ForegroundColor Gray
 
 if (-not (Test-Path $LogDir)) {
     New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
@@ -20,6 +22,12 @@ Stop-LocalStack -Config $config
 Sync-LocalCredentials -Config $config
 
 Write-DeployStep "parallel start: agent + backend + frontend"
+try {
+    Assert-AgentVenvReady -Config $config
+} catch {
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    exit 1
+}
 Start-WinRunWorker -WorkerScript (Join-Path $ScriptsDir "win-run-worker-agent.ps1") -ScriptsDir $ScriptsDir -LogDir $LogDir -Name "agent"
 Start-WinRunWorker -WorkerScript (Join-Path $ScriptsDir "win-run-worker-backend.ps1") -ScriptsDir $ScriptsDir -LogDir $LogDir -Name "backend"
 Start-WinRunWorker -WorkerScript (Join-Path $ScriptsDir "win-run-worker-frontend.ps1") -ScriptsDir $ScriptsDir -LogDir $LogDir -Name "frontend"

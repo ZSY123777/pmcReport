@@ -124,5 +124,15 @@
             </plugin>
         </plugins>
     </build>
+
+    <!-- deploy-sidecar：mvn -Pdeploy-sidecar 输出到 target/deploy-build/，本地 win-run 占用 target/*.jar 时仍可打包上传 -->
+    <profiles>
+        <profile>
+            <id>deploy-sidecar</id>
+            <build>
+                <directory>${project.basedir}/target/deploy-build</directory>
+            </build>
+        </profile>
+    </profiles>
 </project>
 
