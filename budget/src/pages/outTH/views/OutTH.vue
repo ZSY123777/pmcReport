@@ -501,9 +501,9 @@
                 type="button"
                 class="form-no-link"
                 :class="{ 'is-empty': !String(row.formNo || '').trim() }"
-                :title="row.formNo ? '查看该单物料列表' : ''"
+                :title="row.formNo ? '查看该单物料明细' : ''"
                 :disabled="!String(row.formNo || '').trim()"
-                @click.stop="jumpToDetailByFormNo(row.formNo)">
+                @click.stop="openFormMaterialPreview(row.formNo)">
                 {{ row.formNo || '—' }}
                 <span v-if="row.sharedToMe" class="form-share-badge">分享给我</span>
               </button>
@@ -725,6 +725,24 @@
       :form="formSplitForm"
       :saving="formSplitSaving"
       @confirm="onFormSplitConfirm" />
+
+    <FormMaterialPreviewDialog
+      v-model="formMaterialPreviewVisible"
+      :form-no="formMaterialPreviewFormNo"
+      :rows="formMaterialPreviewRows"
+      :columns="DETAIL_COLUMNS"
+      :normalize-status="normalizeOutThStatus"
+      :status-modifier="statusBtnModifier"
+      :normalize-urgency="normalizeUrgencyLevel"
+      :urgency-modifier="urgencyBtnModifier"
+      :format-warehouse="formatWarehouseLocationDisplay"
+      :is-alert9036="isAlertWarehouse9036"
+      :is-date-column="isOutThDateColumn"
+      :display-date="displayOutThDate"
+      :is-invalid-date="isInvalidOutThDate"
+      :date-title="outThDateTitle"
+      :column-width="getDetailListColumnWidth"
+      :format-cell-for-copy="formatDetailLedgerCellForCopy" />
 
     <FormMergeDialog
       v-model="formMergeVisible"
@@ -2066,6 +2084,7 @@ import ImportExcelDialog from '../components/ImportExcelDialog.vue'
 import { EXPORT_SHEET_OPTIONS } from '../exportSheetOptions'
 import FormMergeDialog from '../components/FormMergeDialog.vue'
 import FormSplitDialog from '../components/FormSplitDialog.vue'
+import FormMaterialPreviewDialog from '../components/FormMaterialPreviewDialog.vue'
 import OutThStatusBoard from '../components/OutThStatusBoard.vue'
 import { buildStatusBoardCards, emptyStatusBoardCounts } from '../constants/statusBoard.js'
 import { FORM_TABLE_COLUMNS as FORM_TABLE_COLUMN_DEFS, FORM_STATUS_HINT, OUT_TH_DATETIME_PROPS, formatOutThDateTime, summarizeFormCustoms, customsSummaryTone, isValidPoSample, poSampleErrorMessage, PO_SAMPLE_TIP } from '../formUtils'
@@ -4989,19 +5008,38 @@ function onFormRowClick(row, column) {
   if (type === 'selection' || type === 'index') return
   const className = String(column?.className || column?.property || '')
   if (className.includes('col-row-actions') || column?.label === '操作') return
-  // 单号→物料列表；状态→下拉改状态；其余列（含紧急程度）→抽屉
+  // 单号→弹窗物料明细；状态→下拉改状态；其余列（含紧急程度）→抽屉
   const prop = String(column?.property || '')
   if (prop === 'formNo' || column?.label === '单号') return
   if (prop === 'status' || column?.label === '状态') return
   openFormDrawer(row)
 }
 
-/** 表单单号链接：跳转物料列表并按单号筛选（仅此时写入 formNoKeyword） */
-function jumpToDetailByFormNo(formNo) {
+/** 表单单号：弹窗预览该单物料明细（列与复制逻辑同物料列表，无操作列） */
+const formMaterialPreviewVisible = ref(false)
+const formMaterialPreviewFormNo = ref('')
+
+const formMaterialPreviewRows = computed(() => {
+  const no = String(formMaterialPreviewFormNo.value || '').trim()
+  if (!no) return []
+  let rows = (detailRows.value || []).filter(
+    row => String(row?.formNo || '').trim() === no
+  )
+  if (isPmc.value) {
+    rows = rows.filter(isDetailRowViewableForPmc)
+  }
+  return applyDetailHeaderFilterAndSort(rows, {}, { prop: 'formNo', order: 'desc' })
+})
+
+function openFormMaterialPreview(formNo) {
   const no = String(formNo || '').trim()
   if (!no) return
-  formNoKeyword.value = no
-  setViewTab(activeTab.value === 'formClosed' ? 'detailClosed' : 'detail')
+  formMaterialPreviewFormNo.value = no
+  formMaterialPreviewVisible.value = true
+}
+
+function jumpToDetailByFormNo(formNo) {
+  openFormMaterialPreview(formNo)
 }
 
 function onFormActionCommand(cmd, row) {
