@@ -23,16 +23,22 @@ public class BottleneckStyledExporter {
     }
 
     public byte[] export(String uploadUser) throws Exception {
-        java.util.Set<String> splitWeeks = BnSplitMonthMeta.weekLabels(jdbcTemplate, uploadUser);
+        CompletableFuture<java.util.Set<String>> splitWeeksFuture = BnExportPrefetch.supplyAsync(
+                () -> BnSplitMonthMeta.weekLabels(jdbcTemplate, uploadUser));
+        CompletableFuture<BnStyledRawPrefetch> rawFuture =
+                BnExportPrefetch.supplyAsync(() -> BnStyledRawPrefetch.load(jdbcTemplate, uploadUser));
+        CompletableFuture<BnIntegrateExportData> integrateFuture =
+                BnExportPrefetch.supplyAsync(() -> BnIntegrateExportData.load(jdbcTemplate, uploadUser));
+        java.util.Set<String> splitWeeks = splitWeeksFuture.join();
         BnExportSession.open(splitWeeks);
-        try (SXSSFWorkbook wb = new SXSSFWorkbook(2000)) {
+        long tFill = System.currentTimeMillis();
+        try (SXSSFWorkbook wb = new SXSSFWorkbook(5000)) {
             wb.setCompressTempFiles(true);
             BnExportStyles styles = BnExportStyles.create(wb);
-            CompletableFuture<BnStyledRawPrefetch> rawFuture =
-                    CompletableFuture.supplyAsync(() -> BnStyledRawPrefetch.load(jdbcTemplate, uploadUser));
-            CompletableFuture<BnIntegrateExportData> integrateFuture =
-                    CompletableFuture.supplyAsync(() -> BnIntegrateExportData.load(jdbcTemplate, uploadUser));
+            long tRawWait = System.currentTimeMillis();
             BnStyledRawPrefetch raw = rawFuture.join();
+            BnExportSession.recordRawPrefetchWaitMs(System.currentTimeMillis() - tRawWait);
+            long tRawWrite = System.currentTimeMillis();
             exportAltGroup(wb, styles, raw.altGroupRows);
             exportProdPlan(wb, styles, raw);
             exportBomList(wb, styles, raw.bomRows);
@@ -42,11 +48,19 @@ public class BottleneckStyledExporter {
             exportInventoryBlock(wb, styles, raw.inventoryBlockRows);
             exportArrivalPlan(wb, styles, raw);
             exportLocationOwner(wb, styles, raw.locationRows);
-            int weekCount = new BnIntegrateExporter(jdbcTemplate).export(wb, styles, integrateFuture.join());
+            BnExportSession.recordRawSheetsMs(System.currentTimeMillis() - tRawWrite);
+            long tIntegrateWait = System.currentTimeMillis();
+            BnIntegrateExportData integrateData = integrateFuture.join();
+            BnExportSession.recordIntegratePrefetchWaitMs(System.currentTimeMillis() - tIntegrateWait);
+            long tIntegrateWrite = System.currentTimeMillis();
+            int weekCount = new BnIntegrateExporter(jdbcTemplate).export(wb, styles, integrateData);
+            BnExportSession.recordIntegrateWriteMs(System.currentTimeMillis() - tIntegrateWrite);
+            BnExportSession.recordFillMs(System.currentTimeMillis() - tFill);
             byte[] bytes = BnWorkbookFinish.finishExport(wb, weekCount, BnExportSession.registry());
             wb.dispose();
             return bytes;
         } finally {
+            BnExportSession.publishFinishTimings();
             BnExportSession.close();
         }
     }
@@ -79,6 +93,16 @@ public class BottleneckStyledExporter {
         writePeriodGroupRow(sheet, 1, classified, styles.groupLabelPlain);
         BnExportCells.header(sheet, 2, BnSheetLayout.ProdPlan.COL_PROCESS, "PCBA", styles.groupLabelPlain);
         BnExportCells.header(sheet, 3, BnSheetLayout.ProdPlan.COL_PROCESS, "光学", styles.groupLabelPlain);
+        for (BnPeriodCol pc : periods) {
+            BnProdPlanPeriodCaption cap = raw.prodPeriodCaptions.getOrDefault(pc.col,
+                    BnProdPlanPeriodCaption.EMPTY);
+            if (!cap.row2.isEmpty()) {
+                BnExportCells.header(sheet, 2, pc.col, cap.row2, styles.groupLabelPlain);
+            }
+            if (!cap.row3.isEmpty()) {
+                BnExportCells.header(sheet, 3, pc.col, cap.row3, styles.groupLabelPlain);
+            }
+        }
         BnExportCells.headers(sheet, headerRow, 1, BnSheetHeaders.PROD_PLAN_FIXED, styles.prodFixedHeader);
         for (BnPeriodLayout.ClassifiedPeriod pc : classified) {
             writeProdPeriodHeader(sheet, headerRow, pc, styles);
@@ -89,22 +113,42 @@ public class BottleneckStyledExporter {
         Map<String, BigDecimal> qtyMap = raw.prodQty;
         List<Map<String, Object>> baseRows = raw.prodBaseRows;
         int dataStart = BnSheetLayout.ProdPlan.DATA_START_ROW;
+        int r = dataStart;
+        String prevModel = null;
+        String sheetTitleForModel = "";
         for (int i = 0; i < baseRows.size(); i++) {
             Map<String, Object> base = baseRows.get(i);
             int rowNo = ((Number) base.get("RowNo")).intValue();
-            int r = dataStart + rowNo - 1;
-            boolean lastInGroup = isLastRowInModelGroup(baseRows, i);
-            CellStyle textStyle = lastInGroup ? styles.dengxianDataGroupEnd : styles.dengxianData;
-            CellStyle qtyStyle = lastInGroup ? styles.qtyGroupEnd : styles.qty;
+            CellStyle textStyle = styles.dengxianData;
+            CellStyle qtyStyle = styles.qty;
             BnSheetTheme.setRowHeight(sheet, r, BnSheetTheme.ProdPlan.DATA_HEIGHT);
             int groupIndex = rowIndexInModelGroup(baseRows, i);
-            CellStyle formulaStyle = lastInGroup ? styles.formulaGroupEnd : styles.formula;
-            if (groupIndex == 0) {
-                BnExportCells.poiFormula(sheet, r, 1, "C" + r + "&\"光学投产-DP\"", formulaStyle);
-            } else if (groupIndex == 1) {
-                BnExportCells.poiFormula(sheet, r, 1, "C" + r + "&\"瓶颈分配-物料\"", formulaStyle);
+            CellStyle formulaStyle = styles.formula;
+            String model = str(base.get("ModelName"));
+            if (!model.equals(prevModel)) {
+                prevModel = model;
+                sheetTitleForModel = str(base.get("SheetTitle"));
+            }
+            if (sheetTitleForModel.isEmpty()) {
+                sheetTitleForModel = str(base.get("SheetTitle"));
+            }
+            String projectAuxFormula = str(base.get("ProjectAux"));
+            if (!projectAuxFormula.isEmpty()) {
+                BnExportCells.poiFormula(sheet, r, 1, stripFormulaEquals(projectAuxFormula), formulaStyle);
             } else {
-                BnExportCells.value(sheet, r, 1, null, textStyle, qtyStyle);
+                String def = defaultProjectAuxFormula(r, groupIndex);
+                if (def.isEmpty()) {
+                    BnExportCells.value(sheet, r, 1, null, textStyle, qtyStyle);
+                } else {
+                    BnExportCells.poiFormula(sheet, r, 1, def, formulaStyle);
+                }
+            }
+            String remark = str(base.get("Remark"));
+            BnExportCells.textValue(sheet, r, BnSheetLayout.ProdPlan.COL_REMARK,
+                    remark.isEmpty() ? null : remark, styles, textStyle);
+            if (!sheetTitleForModel.isEmpty()) {
+                BnExportCells.textValue(sheet, r, BnSheetLayout.ProdPlan.COL_SHEET_TITLE, sheetTitleForModel,
+                        styles, textStyle);
             }
             BnExportCells.textValue(sheet, r, BnSheetLayout.ProdPlan.COL_FACTORY, base.get("Factory"),
                     styles, textStyle);
@@ -116,46 +160,15 @@ public class BottleneckStyledExporter {
                 BnExportCells.value(sheet, r, pc.col, qtyMap.get(rowNo + "\t" + pc.label),
                         textStyle, qtyStyle);
             }
+            r++;
         }
         int lastCol = periods.isEmpty()
                 ? BnSheetLayout.ProdPlan.COL_PROCESS
                 : periods.get(periods.size() - 1).col;
-        int lastDataRow = baseRows.isEmpty()
-                ? headerRow
-                : dataStart + ((Number) baseRows.get(baseRows.size() - 1).get("RowNo")).intValue() - 1;
+        int lastDataRow = baseRows.isEmpty() ? headerRow : r - 1;
         BnExportAutoFilter.apply(sheet, headerRow, lastDataRow, 1, lastCol);
         BnExportFreeze.belowHeaderRow(sheet, headerRow);
-        applyProdPlanModelOutlines(sheet, baseRows, dataStart);
-    }
-
-    /** 按机种折叠制程行：首行可见，同机种其余制程默认收起（对齐页面投产计划树形展示）。 */
-    private static void applyProdPlanModelOutlines(Sheet sheet, List<Map<String, Object>> baseRows, int dataStart) {
-        if (baseRows == null || baseRows.size() < 2) {
-            return;
-        }
-        sheet.setRowSumsBelow(false);
-        int groupStart0 = -1;
-        String prevModel = null;
-        for (int i = 0; i < baseRows.size(); i++) {
-            int row0 = dataStart + ((Number) baseRows.get(i).get("RowNo")).intValue() - 1;
-            String model = String.valueOf(baseRows.get(i).get("ModelName"));
-            if (!model.equals(prevModel)) {
-                if (groupStart0 >= 0 && row0 - 1 > groupStart0) {
-                    int hideFrom0 = groupStart0 + 1;
-                    sheet.groupRow(hideFrom0, row0 - 1);
-                    sheet.setRowGroupCollapsed(hideFrom0, true);
-                }
-                groupStart0 = row0;
-                prevModel = model;
-            }
-        }
-        int lastRow0 = dataStart
-                + ((Number) baseRows.get(baseRows.size() - 1).get("RowNo")).intValue() - 1;
-        if (groupStart0 >= 0 && lastRow0 > groupStart0) {
-            int hideFrom0 = groupStart0 + 1;
-            sheet.groupRow(hideFrom0, lastRow0);
-            sheet.setRowGroupCollapsed(hideFrom0, true);
-        }
+        BnSummaryOutlineHelper.expandAllRows(sheet);
     }
 
     private void exportBomList(SXSSFWorkbook wb, BnExportStyles styles, List<Map<String, Object>> rows) {
@@ -348,7 +361,15 @@ public class BottleneckStyledExporter {
                     styles, styles.yaheiData9);
             for (BnPeriodCol pc : periods) {
                 Object qty = qtyMap.get(rowNo + "\t" + pc.label);
-                BnExportCells.value(sheet, r, pc.col, qty, styles.yaheiData9, styles.yaheiData9);
+                if (qty instanceof BigDecimal || qty instanceof Number) {
+                    BnExportCells.qty(sheet, r, pc.col,
+                            qty instanceof BigDecimal ? (BigDecimal) qty : BigDecimal.valueOf(((Number) qty).doubleValue()),
+                            styles.qty);
+                } else if (qty != null && !String.valueOf(qty).trim().isEmpty()) {
+                    BnExportCells.value(sheet, r, pc.col, qty, styles.dengxianData, styles.qty);
+                } else {
+                    BnExportCells.qty(sheet, r, pc.col, null, styles.qty);
+                }
                 if (qty != null) {
                     BnExportCells.autoSizePeriodColumn(sheet, pc.col, pc.label);
                 }
@@ -504,6 +525,29 @@ public class BottleneckStyledExporter {
         String model = String.valueOf(rows.get(index).get("ModelName"));
         String next = String.valueOf(rows.get(index + 1).get("ModelName"));
         return !model.equals(next);
+    }
+
+    private static String stripFormulaEquals(String formula) {
+        if (formula == null || formula.isEmpty()) {
+            return "";
+        }
+        return formula.startsWith("=") ? formula.substring(1) : formula;
+    }
+
+    /** 模板默认：机种列 & 后缀（对齐导出样例 =E5&"光学投产-DP"）。 */
+    private static String defaultProjectAuxFormula(int row1, int groupIndex) {
+        String modelCol = BnExcelRef.colLetter(BnSheetLayout.ProdPlan.COL_MODEL);
+        if (groupIndex == 0) {
+            return modelCol + row1 + "&\"光学投产-DP\"";
+        }
+        if (groupIndex == 1) {
+            return modelCol + row1 + "&\"瓶颈分配-物料\"";
+        }
+        return "";
+    }
+
+    private static String str(Object o) {
+        return o == null ? "" : String.valueOf(o).trim();
     }
 
     private static int rowIndexInModelGroup(List<Map<String, Object>> rows, int index) {

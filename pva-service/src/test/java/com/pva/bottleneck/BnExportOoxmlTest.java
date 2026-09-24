@@ -69,7 +69,7 @@ class BnExportOoxmlTest {
         Cell gapDays = row.getCell(tailStart - 1);
         assertTrue(gapDays != null && gapDays.getCellType() == CellType.FORMULA,
                 "gap days formula missing at col " + tailStart);
-        assertTrue(gapDays.getCellFormula().contains("AGGREGATE")
+        assertTrue(gapDays.getCellFormula().contains("MIN(IF(")
                 || gapDays.getCellFormula().contains("COUNTIF"), gapDays.getCellFormula());
         String gapFmt = gapDays.getCellStyle().getDataFormatString();
         assertTrue(gapFmt.contains("Red"), "gap days should use red negative format: " + gapFmt);

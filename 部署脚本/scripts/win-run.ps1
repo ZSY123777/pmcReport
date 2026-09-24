@@ -1,4 +1,4 @@
-﻿# win-run: stop -> sync -> parallel start (agent + backend + frontend) -> summary
+# win-run: stop -> sync -> parallel start (agent + backend + frontend) -> summary
 
 $ErrorActionPreference = "Stop"
 $ScriptsDir = $PSScriptRoot

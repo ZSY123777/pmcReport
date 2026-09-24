@@ -17,9 +17,11 @@ import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class BottleneckDetailImporter {
 
@@ -43,6 +45,7 @@ public class BottleneckDetailImporter {
         long batchId = BnImportBatch.newBatchId();
         boolean batchImport = BnImportBatch.isEnabled(jdbcTemplate);
         try (Workbook wb = WorkbookFactory.create(in)) {
+            requireProdPlanSheet(wb);
             // 不全局 evaluate 公式：大表极慢且会把日期表头读成序列值；用 DataFormatter 读缓存显示值即可。
             for (String sheetName : BnSheetNames.rawSheets()) {
                 Sheet sheet = wb.getSheet(sheetName);
@@ -68,6 +71,13 @@ public class BottleneckDetailImporter {
             throw ex;
         }
         return summary;
+    }
+
+    private static void requireProdPlanSheet(Workbook wb) {
+        if (wb.getSheet(BnSheetNames.PROD_PLAN) == null) {
+            throw new IllegalArgumentException(
+                    "缺少标准模板工作表「" + BnSheetNames.PROD_PLAN + "」，请使用系统导出的瓶颈明细 Excel 再导入");
+        }
     }
 
     private int importSheet(Sheet sheet, String sheetName, String uploadUser, Timestamp now,
@@ -133,35 +143,167 @@ public class BottleneckDetailImporter {
     }
 
     private int importProdPlan(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {
-        int headerRow = findHeaderRow(sheet, "制程端", 4, 1, 10);
+        int headerRow = findProdPlanHeaderRow(sheet);
         Row header = sheet.getRow(headerRow - 1);
-        List<PeriodCol> periods = readPeriodHeaders(header, 5, 80, ev);
+        ProdPlanCols cols = resolveProdPlanCols(header);
+        List<PeriodCol> periods = readPeriodHeaders(header, cols.firstPeriodCol, 80, ev,
+                skipPeriodCol(cols.remarkCol), skipPeriodCol(cols.sheetTitleCol));
+        Map<Integer, BnProdPlanPeriodCaption> periodCaptions = captureProdPlanPeriodCaptions(sheet, periods, ev);
         BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "BN_ProdPlan",
                 new String[]{"Factory", "ModelName", "ProcessStage", "PeriodLabel", "PeriodColNo",
-                        "QtyValue", "RowNo", "UploadUser"},
-                BnBulkInserter.mix(NV, NV, NV, NV, INT, DEC, INT, NV), batchId);
+                        "QtyValue", "RowNo", "UploadUser", "SheetTitle", "Remark", "ProjectAux",
+                        "PeriodRow2Caption", "PeriodRow3Caption"},
+                BnBulkInserter.mix(NV, NV, NV, NV, INT, DEC, INT, NV, NV, NV, NV, NV, NV), batchId);
         int count = 0;
         int rowNo = 0;
+        String prevModel = null;
+        Map<String, String> sheetTitleByModel = new LinkedHashMap<>();
+        Set<String> writtenPeriodLabels = new HashSet<>();
+        String padFactory = null;
+        String padModel = null;
+        String padProcess = null;
+        String padSheetTitle = "";
+        String padRemark = null;
+        String padProjectAux = null;
         for (int r = headerRow + 1; r <= sheet.getLastRowNum() + 1; r++) {
             Row row = sheet.getRow(r - 1);
-            if (isEmptyRow(row, 2, 4)) {
+            if (isEmptyRow(row, cols.factoryCol, cols.processCol)) {
                 continue;
             }
             rowNo++;
-            String factory = text(row, 2, ev);
-            String model = text(row, 3, ev);
-            String process = text(row, 4, ev);
+            String projectAuxFormula = cellFormula(row, BnSheetLayout.ProdPlan.COL_PROJECT_AUX);
+            String factory = text(row, cols.factoryCol, ev);
+            String model = text(row, cols.modelCol, ev);
+            String process = text(row, cols.processCol, ev);
+            if (padFactory == null && (!factory.isEmpty() || !model.isEmpty() || !process.isEmpty())) {
+                padFactory = factory;
+                padModel = model;
+                padProcess = process;
+            }
+            String remark = cols.remarkCol > 0 ? text(row, cols.remarkCol, ev) : "";
+            if (!model.equals(prevModel)) {
+                prevModel = model;
+            }
+            if (cols.sheetTitleCol > 0) {
+                String st = truncateSheetTitle(text(row, cols.sheetTitleCol, ev));
+                if (!st.isEmpty()) {
+                    sheetTitleByModel.put(model, st);
+                }
+            }
+            String sheetTitle = sheetTitleByModel.getOrDefault(model, "");
+            boolean wrote = false;
             for (PeriodCol pc : periods) {
                 BigDecimal val = decimal(row, pc.col, ev);
                 if (val == null) {
                     continue;
                 }
-                bulk.add(factory, model, process, pc.label, pc.col, val, rowNo, user);
+                BnProdPlanPeriodCaption cap = periodCaptions.getOrDefault(pc.col, BnProdPlanPeriodCaption.EMPTY);
+                bulk.add(factory, model, process, pc.label, pc.col, val, rowNo, user,
+                        emptyToNull(sheetTitle), emptyToNull(remark), emptyToNull(projectAuxFormula),
+                        emptyToNull(cap.row2), emptyToNull(cap.row3));
+                writtenPeriodLabels.add(pc.label);
+                wrote = true;
+                count++;
+            }
+            if (!wrote && hasProdPlanRowMeta(sheetTitle, remark, projectAuxFormula) && !periods.isEmpty()) {
+                PeriodCol pc = periods.get(0);
+                BnProdPlanPeriodCaption cap = periodCaptions.getOrDefault(pc.col, BnProdPlanPeriodCaption.EMPTY);
+                bulk.add(factory, model, process, pc.label, pc.col, null, rowNo, user,
+                        emptyToNull(sheetTitle), emptyToNull(remark), emptyToNull(projectAuxFormula),
+                        emptyToNull(cap.row2), emptyToNull(cap.row3));
+                writtenPeriodLabels.add(pc.label);
+                count++;
+            }
+            if (rowNo == 1) {
+                padSheetTitle = sheetTitle;
+                padRemark = emptyToNull(remark);
+                padProjectAux = emptyToNull(projectAuxFormula);
+            }
+        }
+        if (padFactory != null) {
+            for (PeriodCol pc : periods) {
+                if (writtenPeriodLabels.contains(pc.label)) {
+                    continue;
+                }
+                BnProdPlanPeriodCaption cap = periodCaptions.getOrDefault(pc.col, BnProdPlanPeriodCaption.EMPTY);
+                bulk.add(padFactory, padModel, padProcess, pc.label, pc.col, null, 1, user,
+                        emptyToNull(padSheetTitle), padRemark, padProjectAux,
+                        emptyToNull(cap.row2), emptyToNull(cap.row3));
                 count++;
             }
         }
         bulk.finish();
         return count;
+    }
+
+    private static boolean hasProdPlanRowMeta(String sheetTitle, String remark, String projectAux) {
+        return !sheetTitle.isEmpty() || !remark.isEmpty() || !projectAux.isEmpty();
+    }
+
+    private static String emptyToNull(String s) {
+        return s == null || s.isEmpty() ? null : s;
+    }
+
+    private static Map<Integer, BnProdPlanPeriodCaption> captureProdPlanPeriodCaptions(Sheet sheet,
+                                                                                       List<PeriodCol> periods,
+                                                                                       FormulaEvaluator ev) {
+        Map<Integer, BnProdPlanPeriodCaption> map = new LinkedHashMap<>();
+        Row row2 = sheet.getRow(1);
+        Row row3 = sheet.getRow(2);
+        for (PeriodCol pc : periods) {
+            String r2 = text(row2, pc.col, ev);
+            String r3 = text(row3, pc.col, ev);
+            if (r2.isEmpty() && r3.isEmpty()) {
+                continue;
+            }
+            map.put(pc.col, new BnProdPlanPeriodCaption(r2, r3));
+        }
+        return map;
+    }
+
+    private static String truncateSheetTitle(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        String s = raw.trim();
+        if (s.length() > 31) {
+            s = s.substring(0, 31);
+        }
+        return s;
+    }
+
+    /** 项目辅助列：只存 Excel 公式本体，导出时公式回写；非公式格不存（导出走默认逻辑）。 */
+    private static String cellFormula(Row row, int col) {
+        if (row == null) {
+            return "";
+        }
+        Cell cell = row.getCell(col - 1);
+        if (cell == null || cell.getCellType() != CellType.FORMULA) {
+            return "";
+        }
+        try {
+            String f = cell.getCellFormula();
+            return f == null ? "" : f.trim();
+        } catch (RuntimeException ex) {
+            return "";
+        }
+    }
+
+    private static int findHeaderColumn(Row header, String keyword) {
+        if (header == null || keyword == null || keyword.isEmpty()) {
+            return 0;
+        }
+        short last = header.getLastCellNum();
+        if (last < 0) {
+            return 0;
+        }
+        for (int c = 1; c <= last; c++) {
+            String t = text(header, c, null);
+            if (keyword.equals(t) || t.contains(keyword)) {
+                return c;
+            }
+        }
+        return 0;
     }
 
     private int importBomList(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {
@@ -353,12 +495,28 @@ public class BottleneckDetailImporter {
     }
 
     private List<PeriodCol> readPeriodHeaders(Row header, int fromCol, int toCol, FormulaEvaluator ev) {
+        return readPeriodHeaders(header, fromCol, toCol, ev, 0, 0);
+    }
+
+    private List<PeriodCol> readPeriodHeaders(Row header, int fromCol, int toCol, FormulaEvaluator ev,
+                                              int skipCol) {
+        return readPeriodHeaders(header, fromCol, toCol, ev, skipCol, 0);
+    }
+
+    private List<PeriodCol> readPeriodHeaders(Row header, int fromCol, int toCol, FormulaEvaluator ev,
+                                              int skipCol, int skipCol2) {
         List<PeriodCol> list = new ArrayList<PeriodCol>();
         if (header == null) {
             return list;
         }
         int colNo = 0;
         for (int c = fromCol; c <= toCol; c++) {
+            if (skipCol > 0 && c == skipCol) {
+                continue;
+            }
+            if (skipCol2 > 0 && c == skipCol2) {
+                continue;
+            }
             Cell cell = header.getCell(c - 1);
             String label = BnPeriodUtil.importPeriodHeaderLabel(cell);
             if (label.isEmpty()) {
@@ -370,6 +528,58 @@ public class BottleneckDetailImporter {
             }
         }
         return list;
+    }
+
+    private static int findProdPlanHeaderRow(Sheet sheet) {
+        for (int r = 1; r <= 10; r++) {
+            Row row = sheet.getRow(r - 1);
+            if (row != null && findHeaderColumn(row, "制程端") > 0) {
+                return r;
+            }
+        }
+        return BnSheetLayout.ProdPlan.HEADER_ROW;
+    }
+
+    private static ProdPlanCols resolveProdPlanCols(Row header) {
+        int processCol = findHeaderColumn(header, "制程端");
+        if (processCol == BnSheetLayout.ProdPlan.COL_PROCESS) {
+            return new ProdPlanCols(
+                    BnSheetLayout.ProdPlan.COL_FACTORY,
+                    BnSheetLayout.ProdPlan.COL_MODEL,
+                    BnSheetLayout.ProdPlan.COL_PROCESS,
+                    BnSheetLayout.ProdPlan.COL_REMARK,
+                    BnSheetLayout.ProdPlan.COL_SHEET_TITLE,
+                    BnSheetLayout.ProdPlan.FIRST_PERIOD_COL);
+        }
+        int remark = findHeaderColumn(header, "备注");
+        int sheetTitle = findHeaderColumn(header, "Sheet名称");
+        if (sheetTitle == 0) {
+            sheetTitle = findHeaderColumn(header, "SHEET");
+        }
+        return new ProdPlanCols(2, 3, 4, remark, sheetTitle, 5);
+    }
+
+    private static int skipPeriodCol(int col) {
+        return col > 0 ? col : 0;
+    }
+
+    private static final class ProdPlanCols {
+        final int factoryCol;
+        final int modelCol;
+        final int processCol;
+        final int remarkCol;
+        final int sheetTitleCol;
+        final int firstPeriodCol;
+
+        ProdPlanCols(int factoryCol, int modelCol, int processCol, int remarkCol, int sheetTitleCol,
+                     int firstPeriodCol) {
+            this.factoryCol = factoryCol;
+            this.modelCol = modelCol;
+            this.processCol = processCol;
+            this.remarkCol = remarkCol;
+            this.sheetTitleCol = sheetTitleCol;
+            this.firstPeriodCol = firstPeriodCol;
+        }
     }
 
     private int findHeaderRow(Sheet sheet, String keyword, int col, int fromRow, int toRow) {

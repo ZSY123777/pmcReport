@@ -23,17 +23,18 @@ class BnPeriodUtilTest {
     }
 
     @Test
-    void importRangeLabelPreservesSeparator() {
+    void importRangeLabelUsesBacktickOnly() {
         assertEquals("9/1`9/7", BnPeriodUtil.importRangeLabel("9/1`9/7"));
-        assertEquals("9/15~9/21", BnPeriodUtil.importRangeLabel("9/15~9/21"));
-        assertEquals("11/22~11/30", BnPeriodUtil.importRangeLabel("11/22~11/30"));
+        assertEquals("9/15`9/21", BnPeriodUtil.importRangeLabel("9/15~9/21"));
+        assertEquals("11/22`11/30", BnPeriodUtil.importRangeLabel("11/22~11/30"));
         assertNull(BnPeriodUtil.parseStoredMonthLabel("9/1`9/7"));
     }
 
     @Test
-    void exportRangeLabelMatchesStored() {
+    void exportRangeLabelNormalizesWeekSeparatorToBacktick() {
         assertEquals("9/1`9/7", BnPeriodUtil.exportRangeLabel("9/1`9/7"));
-        assertEquals("9/15~9/21", BnPeriodUtil.exportRangeLabel("9/15~9/21"));
+        assertEquals("9/15`9/21", BnPeriodUtil.exportRangeLabel("9/15~9/21"));
+        assertEquals("9/15`9/21", BnPeriodUtil.canonicalPeriodLabel("9/15~9/21"));
     }
 
     @Test
@@ -44,13 +45,13 @@ class BnPeriodUtilTest {
     }
 
     @Test
-    void importLabelPreservesWeekRangeSeparator() throws Exception {
+    void importLabelNormalizesWeekSeparatorToBacktick() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             Cell cell = wb.createSheet().createRow(0).createCell(0);
             cell.setCellValue("9/15`9/21");
             assertEquals("9/15`9/21", BnPeriodUtil.importLabel(cell));
             cell.setCellValue("9/15~9/21");
-            assertEquals("9/15~9/21", BnPeriodUtil.importLabel(cell));
+            assertEquals("9/15`9/21", BnPeriodUtil.importLabel(cell));
         }
     }
 

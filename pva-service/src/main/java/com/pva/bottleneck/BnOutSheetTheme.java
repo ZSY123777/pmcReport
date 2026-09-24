@@ -133,13 +133,13 @@ public final class BnOutSheetTheme {
                         VerticalAlignment.CENTER),
                 cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, null, BorderStyle.THIN,
                         VerticalAlignment.TOP),
-                cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.RIGHT, FMT_STOCK, BorderStyle.THIN,
+                cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
                         VerticalAlignment.TOP),
-                cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.RIGHT, FMT_STOCK, BorderStyle.THIN,
+                cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
                         VerticalAlignment.TOP),
-                cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.RIGHT, FMT_LT_RATIO, BorderStyle.THIN,
+                cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, FMT_LT_RATIO, BorderStyle.THIN,
                         VerticalAlignment.TOP),
-                cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.RIGHT, FMT_PERCENT, BorderStyle.THIN,
+                cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, FMT_PERCENT, BorderStyle.THIN,
                         VerticalAlignment.TOP),
                 mergeTopBorderCell(xssf, yahei10, 255, 255, 255, null),
                 mergeTopBorderCell(xssf, yahei10, 255, 255, 255, FMT_STOCK),
@@ -157,8 +157,8 @@ public final class BnOutSheetTheme {
                 cell(xssf, yahei10, BnOrdGapWeekStyle.BEYOND_LT_GRAY, BnOrdGapWeekStyle.BEYOND_LT_GRAY,
                         BnOrdGapWeekStyle.BEYOND_LT_GRAY, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
                         VerticalAlignment.CENTER),
-                cell(xssf, yahei10Bold, 255, 255, 0, HorizontalAlignment.LEFT, null, BorderStyle.THIN,
-                        VerticalAlignment.TOP));
+                cell(xssf, yahei10Bold, 255, 255, 0, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
+                        VerticalAlignment.CENTER));
     }
 
     public static void applyLayout(Sheet sheet, int weekCount) {

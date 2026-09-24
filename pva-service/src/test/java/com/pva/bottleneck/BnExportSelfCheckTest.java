@@ -33,8 +33,15 @@ class BnExportSelfCheckTest {
 
     @Test
     void exportSelfCheckWritesValidWorkbook() throws Exception {
+        BnTestImportBatchReset.clearCachedEnabledFlag();
+        BnExportPrefetch.setSyncPrefetch(true);
         long t0 = System.nanoTime();
-        byte[] bytes = new BottleneckStyledExporter(stubJdbc()).export("self-check");
+        byte[] bytes;
+        try {
+            bytes = new BottleneckStyledExporter(stubJdbc()).export("self-check");
+        } finally {
+            BnExportPrefetch.setSyncPrefetch(false);
+        }
         long ms = (System.nanoTime() - t0) / 1_000_000L;
 
         Path out = Path.of("target", "bn-self-check.xlsx");
@@ -72,6 +79,9 @@ class BnExportSelfCheckTest {
             assertEquals(CellType.FORMULA, totalF.getCellType());
             String totalFormula = totalF.getCellFormula();
             assertTrue(totalFormula.contains("SUMPRODUCT"), totalFormula);
+            assertFalse(totalFormula.contains(
+                            BnExcelRef.colLetter(BnSummaryLayout.COL_QTY) + BnSummaryLayout.ROW_DATA_START + ":"),
+                    "total demand must not multiply 用量: " + totalFormula);
             int demandEnd = BnSummaryLayout.totalDemandModelEndRow(
                     BnSummaryLayout.ROW_DATA_START, 0, planCount, otherCount);
             assertTrue(totalFormula.contains("S" + BnSummaryLayout.ROW_DATA_START + ":S" + demandEnd),

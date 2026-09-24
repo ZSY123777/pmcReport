@@ -17,6 +17,9 @@ final class BnRdDemandSum {
     }
 
     static String sixMonthFormula(int layoutRow, int startCol, int endCol) {
+        int firstData = BnSheetLayout.RdDemand.FIRST_PERIOD_COL;
+        startCol = Math.max(startCol, firstData);
+        endCol = Math.max(endCol, startCol);
         if (startCol <= 0 || endCol < startCol) {
             return "0";
         }
@@ -31,6 +34,9 @@ final class BnRdDemandSum {
     }
 
     static String totalFormula(int layoutRow, int firstCol, int lastCol) {
+        int firstData = BnSheetLayout.RdDemand.FIRST_PERIOD_COL;
+        firstCol = Math.max(firstCol, firstData);
+        lastCol = Math.max(lastCol, firstCol);
         if (firstCol <= 0 || lastCol < firstCol) {
             return "0";
         }

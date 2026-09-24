@@ -100,9 +100,9 @@ final class BnOoxmlFormulaSanitizer {
         return changed;
     }
 
-    /** 单 sheet XML：仅当含 {@code @} 时清洗单元格公式。 */
+    /** 单 sheet XML：仅当公式含 {@code @} 时清洗（避免对每个含 &lt;f&gt; 的大 sheet 全量扫描）。 */
     static byte[] sanitizeSheetXml(byte[] xml) {
-        if (xml == null || xml.length == 0 || !needsZipFormulaSanitize(xml)) {
+        if (xml == null || xml.length == 0 || indexOfAscii(xml, "@") < 0) {
             return xml;
         }
         return sanitizeWorksheetXml(xml);

@@ -20,7 +20,7 @@ public final class BnIntegrateValues {
     private final Map<String, MatRow> matByPn = new HashMap<>();
     private final Map<String, BomRow> bomByKey = new HashMap<>();
     private final Map<String, BigDecimal> stockQty = new HashMap<>();
-    /** 料号+工厂：库存数量合计（不区分线?RD/MFG）?*/
+    /** 料号+工厂：线边=RD 的库存数量合计（不含 RD-成都 等）。 */
     private final Map<String, BigDecimal> factoryStockQty = new HashMap<>();
     /** 料号+工厂：禁用库存数量合计?*/
     private final Map<String, BigDecimal> blockedQty = new HashMap<>();
@@ -35,10 +35,10 @@ public final class BnIntegrateValues {
 
     public static BnIntegrateValues load(JdbcTemplate jdbc, String user) {
         BnIntegrateValues v = new BnIntegrateValues();
-        CompletableFuture<Void> mat = CompletableFuture.runAsync(() -> v.loadMat(jdbc, user));
-        CompletableFuture<Void> bom = CompletableFuture.runAsync(() -> v.loadBom(jdbc, user));
-        CompletableFuture<Void> stock = CompletableFuture.runAsync(() -> v.loadStock(jdbc, user));
-        CompletableFuture<Void> alt = CompletableFuture.runAsync(() -> v.loadAltGroups(jdbc, user));
+        CompletableFuture<Void> mat = BnExportPrefetch.runAsync(() -> v.loadMat(jdbc, user));
+        CompletableFuture<Void> bom = BnExportPrefetch.runAsync(() -> v.loadBom(jdbc, user));
+        CompletableFuture<Void> stock = BnExportPrefetch.runAsync(() -> v.loadStock(jdbc, user));
+        CompletableFuture<Void> alt = BnExportPrefetch.runAsync(() -> v.loadAltGroups(jdbc, user));
         CompletableFuture.allOf(mat, bom, stock, alt).join();
         return v;
     }
@@ -188,35 +188,72 @@ public final class BnIntegrateValues {
     }
 
     public BigDecimal bomQty(String model, String planProc, String pn) {
-        if (BnOutLayout.isPcbaProcess(planProc)) {
-            BigDecimal sum = BigDecimal.ZERO;
-            for (BomRow row : bomByKey.values()) {
-                if (!pn.equals(row.pn) || row.model == null || !row.model.contains(model)) {
-                    continue;
-                }
-                if (row.proc != null && row.proc.startsWith(BnOutLayout.PCBA_PREFIX)) {
-                    sum = sum.add(nz(row.qty));
-                }
+        if (model == null || planProc == null || pn == null || pn.isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        boolean any = false;
+        for (BomRow row : bomByKey.values()) {
+            if (!pn.equals(row.pn) || !modelMatches(row.model, model)) {
+                continue;
             }
+            if (!bomRowMatchesPlanProc(row.proc, planProc)) {
+                continue;
+            }
+            sum = sum.add(nz(row.qty));
+            any = true;
+        }
+        if (any) {
             return sum;
         }
-        BomRow row = bomByKey.get(bomKey(model, planProc, pn));
-        return row == null || row.qty == null ? BigDecimal.ZERO : row.qty;
+        BomRow fallback = bomRow(model, planProc, pn);
+        return fallback == null || fallback.qty == null ? BigDecimal.ZERO : fallback.qty;
     }
 
-    public String bomSupplier(String model, String pn) {
-        BomRow row = bomByKey.get(bomKey(model, "", pn));
+    private static boolean modelMatches(String bomModel, String exportModel) {
+        if (bomModel == null || exportModel == null) {
+            return false;
+        }
+        String b = bomModel.trim();
+        String e = exportModel.trim();
+        if (b.isEmpty() || e.isEmpty()) {
+            return false;
+        }
+        return b.equals(e) || b.contains(e) || e.contains(b);
+    }
+
+    private static boolean bomRowMatchesPlanProc(String bomProc, String planProc) {
+        if (planProc == null || planProc.isEmpty()) {
+            return true;
+        }
+        if (BnOutLayout.isPcbaProcess(planProc)) {
+            return bomProc != null && bomProc.startsWith(BnOutLayout.PCBA_PREFIX);
+        }
+        return procMatchesPlan(bomProc, planProc);
+    }
+
+    /** BOM 清单 Suppier 列（按机种+制程+料号）。 */
+    public String bomSupplier(String model, String planProc, String pn) {
+        BomRow row = bomRow(model, planProc, pn);
         if (row != null && row.supplier != null && !row.supplier.isEmpty()) {
             return row.supplier;
         }
-        for (BomRow r : bomByKey.values()) {
-            if (pn.equals(r.pn) && model != null && r.model != null && r.model.contains(model)) {
-                if (r.supplier != null && !r.supplier.isEmpty()) {
-                    return r.supplier;
-                }
-            }
-        }
-        return "";
+        return bomSupplierForPn(pn);
+    }
+
+    public String bomDescription(String model, String planProc, String pn) {
+        BomRow row = bomRow(model, planProc, pn);
+        return row == null ? "" : row.description;
+    }
+
+    public String bomPartType(String model, String planProc, String pn) {
+        BomRow row = bomRow(model, planProc, pn);
+        return row == null ? "" : row.partType;
+    }
+
+    public String bomVersionRev(String model, String planProc, String pn) {
+        BomRow row = bomRow(model, planProc, pn);
+        return row == null ? "" : row.versionRev;
     }
 
     /** 瓶颈汇总：料号对应 BOM 清单 Suppier（任一条非空即取）?*/
@@ -331,6 +368,19 @@ public final class BnIntegrateValues {
         return nz(invByPnKind.get(invKey(parentPn, "STK")));
     }
 
+    /** 分机种替代料各行：仅该料号线边库存，不合并大替代组。 */
+    public BigDecimal stockRdStkLine(String pn, String factory) {
+        return stockRdStkSingle(pn, factory);
+    }
+
+    public BigDecimal stockRdOprLine(String model, String pn) {
+        return stockRdOprAllSingle(model, pn);
+    }
+
+    public BigDecimal stockOpoLine(String model, String pn) {
+        return stockOpoAllSingle(model, pn);
+    }
+
     /** RD库存-1000/2000/5000：对应工厂库存数量求和（全线边）?禁用库存；大替代组合计组内各料?*/
     public BigDecimal stockRdStk(String model, String pn, String factory) {
         if (!hasAltGroupSiblings(pn)) {
@@ -378,18 +428,33 @@ public final class BnIntegrateValues {
                 .add(stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_5000, "PR_PO"));
     }
 
+    /** RD未清-总：OPO 汇总，线边 RD（DO 时含 MFG）。 */
+    private BigDecimal stockOpoAllSingle(String model, String pn) {
+        return stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_1000, "OPO")
+                .add(stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_2000, "OPO"))
+                .add(stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_5000, "OPO"));
+    }
+
+    public BigDecimal stockOpoAll(String model, String pn) {
+        if (!hasAltGroupSiblings(pn)) {
+            return stockOpoAllSingle(model, pn);
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String member : altGroupMembers(pn)) {
+            sum = sum.add(stockOpoAllSingle(model, member));
+        }
+        return sum;
+    }
+
     private BigDecimal stockRdOprAllSingle(String model, String pn) {
         return stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_1000, "RD_OPR")
                 .add(stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_2000, "RD_OPR"))
                 .add(stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_5000, "RD_OPR"));
     }
 
+    /** 线边精确为 RD（不含 RD-成都、MFG 等）。 */
     private BigDecimal stockRdMfgKind(String model, String pn, String factory, String kind) {
-        BigDecimal rd = nz(stockQty.get(stockKey(pn, factory, "RD", kind)));
-        if (!"是".equals(bomIsDo(model, pn))) {
-            return rd;
-        }
-        return rd.add(nz(stockQty.get(stockKey(pn, factory, "MFG", kind))));
+        return nz(stockQty.get(stockKey(pn, factory, "RD", kind)));
     }
 
     private String bomIsDo(String model, String pn) {
@@ -420,7 +485,8 @@ public final class BnIntegrateValues {
         List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
                 "SELECT ModelName, ProcessOrPcba, MaterialNo, SUM(Qty) AS Qty, MAX(Supplier) AS Supplier, "
                         + "MAX(IsDo) AS IsDo, MAX(ScrapRate) AS ScrapRate, MAX(Priority) AS Priority, "
-                        + "MAX(GroupNo) AS GroupNo FROM dbo.BN_BomList WHERE UploadUser=? "
+                        + "MAX(GroupNo) AS GroupNo, MAX(Description) AS Description, MAX(PartType) AS PartType, "
+                        + "MAX(MaterialRev) AS MaterialRev FROM dbo.BN_BomList WHERE UploadUser=? "
                         + "GROUP BY ModelName, ProcessOrPcba, MaterialNo", user);
         for (Map<String, Object> row : rows) {
             String model = str(row.get("ModelName"));
@@ -439,6 +505,9 @@ public final class BnIntegrateValues {
             b.scrap = str(row.get("ScrapRate"));
             b.priority = parsePriority(row.get("Priority"));
             b.groupNo = str(row.get("GroupNo"));
+            b.description = str(row.get("Description"));
+            b.partType = str(row.get("PartType"));
+            b.versionRev = str(row.get("MaterialRev"));
             bomByKey.put(bomKey(model, proc, pn), b);
         }
     }
@@ -488,10 +557,11 @@ public final class BnIntegrateValues {
             addStock(stockKey(pn, plant, ls, "STK"), stk);
             addStock(stockKey(pn, plant, ls, "PR_PO"), dec(row.get("PrPoInReview")));
             addStock(stockKey(pn, plant, ls, "RD_OPR"), dec(row.get("RdOpr")));
+            addStock(stockKey(pn, plant, ls, "OPO"), dec(row.get("OpoTotal")));
             addInv(invKey(pn, "STK"), stk);
             addInv(invKey(pn, "PR_PO"), dec(row.get("PrPoInReview")));
             addInv(invKey(pn, "PO_EXEC"), dec(row.get("PoInExecution")));
-            if (stk != null && !plant.isEmpty()) {
+            if (stk != null && !plant.isEmpty() && isExactRdLineSide(ls)) {
                 factoryStockQty.merge(factoryStockKey(pn, plant), stk, BigDecimal::add);
             }
         }
@@ -596,6 +666,11 @@ public final class BnIntegrateValues {
         return pnKey(pn) + "\t" + (factory == null ? "" : factory.trim());
     }
 
+    /** 线边列精确为 RD，排除 RD-成都 等。 */
+    private static boolean isExactRdLineSide(String lineSide) {
+        return "RD".equalsIgnoreCase(str(lineSide));
+    }
+
     private static String blockedKey(String pn, String factory) {
         return pnKey(pn) + "\t" + (factory == null ? "" : factory.trim());
     }
@@ -686,6 +761,9 @@ public final class BnIntegrateValues {
         String supplier;
         String isDo;
         String scrap;
+        String description = "";
+        String partType = "";
+        String versionRev = "";
         int priority = Integer.MAX_VALUE;
         String groupNo = "";
     }

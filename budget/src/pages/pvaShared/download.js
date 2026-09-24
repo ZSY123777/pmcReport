@@ -26,3 +26,12 @@ export function inventoryXlsmFallbackName() {
 export function inventoryXlsxFallbackName() {
   return inventoryXlsmFallbackName().replace(/\.xlsm$/i, '.xlsx')
 }
+
+/** 瓶颈明细页导出：瓶颈汇总 + yyyyMMddHHmmss.xlsx */
+export function bottleneckExportFallbackName(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0')
+  const stamp =
+    `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}` +
+    `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
+  return `瓶颈汇总${stamp}.xlsx`
+}

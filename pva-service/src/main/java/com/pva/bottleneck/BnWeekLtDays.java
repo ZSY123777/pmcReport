@@ -51,7 +51,7 @@ public final class BnWeekLtDays {
         if (hdr == null || hdr.isEmpty()) {
             return false;
         }
-        if (hdr.contains("`") || hdr.contains("~")) {
+        if (hdr.indexOf('`') >= 0) {
             return true;
         }
         return BnPeriodUtil.isMonthLabel(hdr) || BnPeriodUtil.parseStoredMonthLabel(hdr) != null;
@@ -61,17 +61,14 @@ public final class BnWeekLtDays {
         if (hdr == null || hdr.isEmpty()) {
             return 0;
         }
-        String sep = hdr.contains("`") ? "`" : (hdr.contains("~") ? "~" : null);
-        if (sep != null) {
-            int p = hdr.indexOf(sep);
-            if (p > 0) {
-                String a = hdr.substring(0, p).trim();
-                String b = hdr.substring(p + sep.length()).trim();
-                LocalDate d1 = parseMd(a);
-                LocalDate d2 = parseMd(b);
-                if (d1 != null && d2 != null && !d2.isBefore(d1)) {
-                    return ChronoUnit.DAYS.between(d1, d2) + 1;
-                }
+        int p = hdr.indexOf('`');
+        if (p > 0) {
+            String a = hdr.substring(0, p).trim();
+            String b = hdr.substring(p + 1).trim();
+            LocalDate d1 = parseMd(a);
+            LocalDate d2 = parseMd(b);
+            if (d1 != null && d2 != null && !d2.isBefore(d1)) {
+                return ChronoUnit.DAYS.between(d1, d2) + 1;
             }
             return 0;
         }

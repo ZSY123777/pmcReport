@@ -53,7 +53,7 @@ public final class BnOutLayout {
     public static final String ITEM_CB = "CB";
 
     private static final String[] CANON_PLAN_PROCS = {
-            ITEM_PCBA, ITEM_COC, ITEM_CB, "OE", "BOSA", "Module"
+            ITEM_PCBA, ITEM_COC, ITEM_CB, "BOSA", "MODULE"
     };
 
     public static final String STK_FAC_1000 = "1000";
@@ -90,6 +90,9 @@ public final class BnOutLayout {
         if (ITEM_CB.equalsIgnoreCase(p) || p.toUpperCase().startsWith("CB")) {
             return ITEM_CB;
         }
+        if ("Module".equalsIgnoreCase(p) || "MODULE".equalsIgnoreCase(p)) {
+            return "MODULE";
+        }
         for (String canon : CANON_PLAN_PROCS) {
             if (canon.equalsIgnoreCase(p)) {
                 return canon;
@@ -100,6 +103,17 @@ public final class BnOutLayout {
 
     public static String[] canonPlanProcs() {
         return CANON_PLAN_PROCS;
+    }
+
+    /** 投产/分 Sheet 制程组头排序：PCBA → COC → CB → BOSA → MODULE。 */
+    public static int planProcOrderIndex(String planProc) {
+        String canon = resolvePlanProc(planProc);
+        for (int i = 0; i < CANON_PLAN_PROCS.length; i++) {
+            if (CANON_PLAN_PROCS[i].equalsIgnoreCase(canon)) {
+                return i;
+            }
+        }
+        return CANON_PLAN_PROCS.length + 1;
     }
 
     /** 机种 Sheet 制程组头行（PCBA / COC / CB / BOSA / Module …）统一黄底。 */

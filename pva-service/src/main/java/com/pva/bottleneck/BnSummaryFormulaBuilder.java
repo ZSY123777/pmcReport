@@ -14,23 +14,21 @@ public final class BnSummaryFormulaBuilder {
         return BnExcelRef.addr(col, fromRow);
     }
 
-    /** 「其他机种」汇总行：各明细机种周量 × 用量 × (1+超领) 后求和。 */
+    /** 「其他机种」汇总：同分配类型「周量×(1+超领)」求和（周量已含用量，不乘用量列）。 */
     public static String sumOtherModelWeeks(int weekCol, int detailStartRow, int otherCount, boolean before) {
         if (otherCount <= 0) {
             return "0";
         }
-        String w = BnExcelRef.colLetter(weekCol);
-        String q = BnExcelRef.colLetter(BnSummaryLayout.COL_QTY);
-        String o = BnExcelRef.colLetter(BnSummaryLayout.COL_OVER);
-        StringBuilder terms = new StringBuilder();
-        for (int i = 0; i < otherCount; i++) {
-            int row = detailStartRow + i * 2 + (before ? 0 : 1);
-            if (i > 0) {
-                terms.append('+');
-            }
-            terms.append(w).append(row).append('*').append(q).append(row).append("*(1+").append(o).append(row).append(')');
-        }
-        return terms.toString();
+        int detailEnd = detailStartRow + otherCount * 2 - 1;
+        String alloc = before ? BnSummaryLayout.ALLOC_BEFORE : BnSummaryLayout.ALLOC_AFTER;
+        String typeCol = BnExcelRef.colLetter(BnSummaryLayout.COL_ROW_TYPE);
+        String wCol = BnExcelRef.colLetter(weekCol);
+        String oCol = BnExcelRef.colLetter(BnSummaryLayout.COL_OVER);
+        String typeRng = typeCol + detailStartRow + ":" + typeCol + detailEnd;
+        String weekRng = wCol + detailStartRow + ":" + wCol + detailEnd;
+        String overRng = oCol + detailStartRow + ":" + oCol + detailEnd;
+        return "IFERROR(SUMPRODUCT((" + typeRng + "=\"" + alloc + "\")*" + weekRng + "*(1+"
+                + overRng + ")),0)";
     }
 
     /** RD 总需求报废率 → 数值因子（0.05），供 (1+超领) 使用。 */
@@ -50,7 +48,7 @@ public final class BnSummaryFormulaBuilder {
         return "IF(" + rd + "=0," + mat + "," + rd + ")";
     }
 
-    /** 机种行-分配前：投产计划周量（用量/超领由总需求行 SUMPRODUCT 乘算）。 */
+    /** 机种行-分配前：需求汇总周量（已含用量；总需求行只乘 (1+超领)）。 */
     public static String modelAllocBeforeWeek(BnExportContext ctx, int weekIndex, String modelAddr, int blockFirst) {
         int planCol = BnSourceCols.PLAN_WEEK_START + weekIndex - 1;
         String weekR = BnExcelRef.colRange(BnExcelRef.sheet(BnSheetNames.PROD_PLAN), planCol,
@@ -82,19 +80,17 @@ public final class BnSummaryFormulaBuilder {
     }
 
     /**
-     * 总需求周量：同分配类型下，对各机种行「周量 × 用量 × (1+超领)」求和（不含「其他机种」汇总行）。
+     * 总需求周量：同分配类型下对各机种行「周量×(1+超领)」求和（周量已含用量，不乘用量列；不含「其他机种」汇总行）。
      */
     public static String totalDemandWeek(int modelStart, int modelEnd, int row, int weekCol) {
         String sCol = BnExcelRef.colLetter(BnSummaryLayout.COL_ROW_TYPE);
         String wCol = BnExcelRef.colLetter(weekCol);
-        String qtyCol = BnExcelRef.colLetter(BnSummaryLayout.COL_QTY);
         String overCol = BnExcelRef.colLetter(BnSummaryLayout.COL_OVER);
         String rowType = BnExcelRef.addr(BnSummaryLayout.COL_ROW_TYPE, row);
         String typeRng = sCol + modelStart + ":" + sCol + modelEnd;
         String weekRng = wCol + modelStart + ":" + wCol + modelEnd;
-        String qtyRng = qtyCol + modelStart + ":" + qtyCol + modelEnd;
         String overRng = overCol + modelStart + ":" + overCol + modelEnd;
-        return "IFERROR(SUMPRODUCT((" + typeRng + "=" + rowType + ")*" + weekRng + "*" + qtyRng + "*(1+"
+        return "IFERROR(SUMPRODUCT((" + typeRng + "=" + rowType + ")*" + weekRng + "*(1+"
                 + overRng + ")),0)";
     }
 
@@ -109,7 +105,8 @@ public final class BnSummaryFormulaBuilder {
         String stock = "N($" + iCol + blockFirst + ")";
         if (before) {
             String sub = "SUM($" + firstW + "$" + totalBeforeRow + ":$" + endW + "$" + totalBeforeRow + ")";
-            String add = "SUM($" + firstW + "$" + totalAfterRow + ":$" + endW + "$" + arrivalRow + ")";
+            // 分配前总缺口：+累计到料（不含分配后总需求，避免与订单/总缺口重复放大）
+            String add = sumRowWeeks(firstW, endW, arrivalRow);
             return "IFERROR(" + stock + "-" + sub + "+" + add + ",0)";
         }
         String sub = "SUM($" + firstW + "$" + totalAfterRow + ":$" + endW + "$" + totalAfterRow + ")";
@@ -117,27 +114,33 @@ public final class BnSummaryFormulaBuilder {
         return "IFERROR(" + stock + "-" + sub + "+" + add + ",0)";
     }
 
-    /** 订单缺口：库存+PRPO+PO − 从首周至当周的累计总需求。 */
+    /** 订单缺口：库存+PRPO+PO − 累计总需求 + 累计到料（对齐机种表 gapOrdCumulative 到料项）。 */
     public static String orderGapWeek(int blockFirst, int modelAfterFirst, int totalBeforeRow, int totalAfterRow,
-                                       int weekCol, boolean before) {
+                                       int arrivalRow, int weekCol, boolean before) {
         String firstW = BnExcelRef.colLetter(BnSummaryLayout.COL_WEEK_START);
         String endW = BnExcelRef.colLetter(weekCol);
         String iCol = BnExcelRef.colLetter(BnSummaryLayout.COL_STK);
         String jCol = BnExcelRef.colLetter(BnSummaryLayout.COL_PRPO);
         String kCol = BnExcelRef.colLetter(BnSummaryLayout.COL_PO);
         String stock = "N($" + iCol + blockFirst + ")+N($" + jCol + blockFirst + ")+N($" + kCol + blockFirst + ")";
+        String add = sumRowWeeks(firstW, endW, arrivalRow);
         if (before) {
             String sub = "SUM($" + firstW + "$" + totalBeforeRow + ":$" + endW + "$" + totalBeforeRow + ")";
-            return "IFERROR(" + stock + "-" + sub + ",0)";
+            return "IFERROR(" + stock + "-" + sub + "+" + add + ",0)";
         }
         String sub = "SUM($" + firstW + "$" + totalAfterRow + ":$" + endW + "$" + totalAfterRow + ")";
-        return "IFERROR(" + stock + "-" + sub + ",0)";
+        return "IFERROR(" + stock + "-" + sub + "+" + add + ",0)";
     }
 
-    public static String riskRemarkFormula(int blockFirst, int gapBeforeRow, int lastWeekCol) {
-        return BnRiskFormulaLogic.riskLevel(blockFirst, BnSummaryLayout.COL_LT, gapBeforeRow,
+    /** 风险按「分配前订单缺口」行判定，与图例及 A 列预填一致（非总缺口/投产缺口行）。 */
+    public static String riskRemarkFormula(int blockFirst, int orderGapBeforeRow, int lastWeekCol) {
+        return BnRiskFormulaLogic.riskLevel(blockFirst, BnSummaryLayout.COL_LT, orderGapBeforeRow,
                 BnSummaryLayout.ROW_DAYS, BnSummaryLayout.ROW_HDR,
                 BnSummaryLayout.COL_WEEK_START, lastWeekCol);
+    }
+
+    private static String sumRowWeeks(String firstW, String endW, int row) {
+        return "SUM($" + firstW + "$" + row + ":$" + endW + "$" + row + ")";
     }
 
     private static String rdCol(BnExportContext ctx, int col) {

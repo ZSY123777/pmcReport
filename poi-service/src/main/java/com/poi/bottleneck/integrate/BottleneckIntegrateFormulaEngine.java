@@ -693,7 +693,7 @@ public class BottleneckIntegrateFormulaEngine {
                 BottleneckExcelUtils.setFormula(wsOut, prodR - 1, col - 1,
                         "=" + BottleneckFormulaBuilder.gapProdCumulative(cols, mainR, otherR, arrR, ordR, cLet, factory));
                 BottleneckExcelUtils.setFormula(wsOut, ordR - 1, col - 1,
-                        "=" + BottleneckFormulaBuilder.gapOrdCumulative(cols, mainR, otherR, ordR, cLet, factory));
+                        "=" + BottleneckFormulaBuilder.gapOrdCumulative(cols, mainR, otherR, arrR, ordR, cLet, factory));
             }
         }
 

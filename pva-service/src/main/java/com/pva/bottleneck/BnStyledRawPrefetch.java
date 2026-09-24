@@ -54,6 +54,8 @@ final class BnStyledRawPrefetch {
 
     final List<Map<String, Object>> locationRows;
 
+    final Map<Integer, BnProdPlanPeriodCaption> prodPeriodCaptions;
+
 
 
     private BnStyledRawPrefetch(List<Map<String, Object>> altGroupRows,
@@ -76,7 +78,9 @@ final class BnStyledRawPrefetch {
 
                                 List<Map<String, Object>> arrivalBaseRows,
 
-                                List<Map<String, Object>> locationRows) {
+                                List<Map<String, Object>> locationRows,
+
+                                Map<Integer, BnProdPlanPeriodCaption> prodPeriodCaptions) {
 
         this.altGroupRows = altGroupRows;
 
@@ -108,13 +112,15 @@ final class BnStyledRawPrefetch {
 
         this.locationRows = locationRows;
 
+        this.prodPeriodCaptions = prodPeriodCaptions;
+
     }
 
 
 
     static BnStyledRawPrefetch load(JdbcTemplate jdbc, String user) {
 
-        CompletableFuture<List<Map<String, Object>>> altFuture = CompletableFuture.supplyAsync(() ->
+        CompletableFuture<List<Map<String, Object>>> altFuture = BnExportPrefetch.supplyAsync(() ->
 
                 BnUserDataScope.queryForList(jdbc,
 
@@ -122,23 +128,28 @@ final class BnStyledRawPrefetch {
 
                                 + "WHERE UploadUser=? ORDER BY Id", user));
 
-        CompletableFuture<List<BnPeriodCol>> prodPeriodFuture = CompletableFuture.supplyAsync(() ->
+        CompletableFuture<List<BnPeriodCol>> prodPeriodFuture = BnExportPrefetch.supplyAsync(() ->
 
                 BnPeriodCol.load(jdbc, "BN_ProdPlan", user, BnSheetLayout.ProdPlan.FIRST_PERIOD_COL));
 
-        CompletableFuture<Map<String, BigDecimal>> prodQtyFuture = CompletableFuture.supplyAsync(() ->
+        CompletableFuture<Map<String, BigDecimal>> prodQtyFuture = BnExportPrefetch.supplyAsync(() ->
 
                 loadQtyMap(jdbc, "SELECT RowNo, PeriodLabel, QtyValue FROM dbo.BN_ProdPlan WHERE UploadUser=?", user));
 
-        CompletableFuture<List<Map<String, Object>>> prodBaseFuture = CompletableFuture.supplyAsync(() ->
+        CompletableFuture<List<Map<String, Object>>> prodBaseFuture = BnExportPrefetch.supplyAsync(() ->
 
                 BnUserDataScope.queryForList(jdbc,
 
-                        "SELECT DISTINCT RowNo, Factory, ModelName, ProcessStage FROM dbo.BN_ProdPlan "
+                        "SELECT RowNo, Factory, ModelName, ProcessStage, MAX(Remark) AS Remark, "
+                                + "MAX(ProjectAux) AS ProjectAux, MAX(SheetTitle) AS SheetTitle "
+                                + "FROM dbo.BN_ProdPlan WHERE UploadUser=? "
+                                + "GROUP BY RowNo, Factory, ModelName, ProcessStage ORDER BY RowNo", user));
 
-                                + "WHERE UploadUser=? ORDER BY RowNo", user));
+        CompletableFuture<Map<Integer, BnProdPlanPeriodCaption>> prodCapFuture = BnExportPrefetch.supplyAsync(
 
-        CompletableFuture<List<Map<String, Object>>> bomFuture = CompletableFuture.supplyAsync(() ->
+                () -> loadProdPeriodCaptions(jdbc, user));
+
+        CompletableFuture<List<Map<String, Object>>> bomFuture = BnExportPrefetch.supplyAsync(() ->
 
                 BnUserDataScope.queryForList(jdbc,
 
@@ -150,7 +161,7 @@ final class BnStyledRawPrefetch {
 
                                 + "WHERE UploadUser=? ORDER BY Id", user));
 
-        CompletableFuture<List<Map<String, Object>>> matFuture = CompletableFuture.supplyAsync(() ->
+        CompletableFuture<List<Map<String, Object>>> matFuture = BnExportPrefetch.supplyAsync(() ->
 
                 BnUserDataScope.queryForList(jdbc,
 
@@ -164,15 +175,15 @@ final class BnStyledRawPrefetch {
 
                                 + "WHERE UploadUser=? ORDER BY Id", user));
 
-        CompletableFuture<List<BnPeriodCol>> rdPeriodFuture = CompletableFuture.supplyAsync(() ->
+        CompletableFuture<List<BnPeriodCol>> rdPeriodFuture = BnExportPrefetch.supplyAsync(() ->
 
                 BnPeriodCol.load(jdbc, "BN_RdDemand", user, BnSheetLayout.RdDemand.FIRST_PERIOD_COL));
 
-        CompletableFuture<Map<String, BigDecimal>> rdQtyFuture = CompletableFuture.supplyAsync(() ->
+        CompletableFuture<Map<String, BigDecimal>> rdQtyFuture = BnExportPrefetch.supplyAsync(() ->
 
                 loadQtyMap(jdbc, "SELECT RowNo, PeriodLabel, QtyValue FROM dbo.BN_RdDemand WHERE UploadUser=?", user));
 
-        CompletableFuture<List<Map<String, Object>>> rdBaseFuture = CompletableFuture.supplyAsync(() ->
+        CompletableFuture<List<Map<String, Object>>> rdBaseFuture = BnExportPrefetch.supplyAsync(() ->
 
                 BnUserDataScope.queryForList(jdbc,
 
@@ -184,7 +195,7 @@ final class BnStyledRawPrefetch {
 
                                 + "FROM dbo.BN_RdDemand WHERE UploadUser=? ORDER BY RowNo", user));
 
-        CompletableFuture<List<Map<String, Object>>> invFuture = CompletableFuture.supplyAsync(() ->
+        CompletableFuture<List<Map<String, Object>>> invFuture = BnExportPrefetch.supplyAsync(() ->
 
                 BnUserDataScope.queryForList(jdbc,
 
@@ -196,7 +207,7 @@ final class BnStyledRawPrefetch {
 
                                 + "FROM dbo.BN_Inventory WHERE UploadUser=? ORDER BY Id", user));
 
-        CompletableFuture<List<Map<String, Object>>> invBlockFuture = CompletableFuture.supplyAsync(() ->
+        CompletableFuture<List<Map<String, Object>>> invBlockFuture = BnExportPrefetch.supplyAsync(() ->
 
                 BnUserDataScope.queryForList(jdbc,
 
@@ -208,15 +219,19 @@ final class BnStyledRawPrefetch {
 
                                 + "WHERE UploadUser=? ORDER BY Id", user));
 
-        CompletableFuture<List<BnPeriodCol>> arrPeriodFuture = CompletableFuture.supplyAsync(() ->
+        CompletableFuture<List<BnPeriodCol>> arrPeriodFuture = BnExportPrefetch.supplyAsync(() ->
 
                 BnPeriodCol.load(jdbc, "BN_ArrivalPlan", user, BnSheetLayout.ArrivalPlan.FIRST_PERIOD_COL));
 
-        CompletableFuture<Map<String, BigDecimal>> arrQtyFuture = CompletableFuture.supplyAsync(() ->
+        CompletableFuture<List<BnPeriodCol>> arrOrphanLabelFuture = BnExportPrefetch.supplyAsync(() ->
+
+                BnPeriodCol.loadLabelsWithoutColNo(jdbc, "BN_ArrivalPlan", user));
+
+        CompletableFuture<Map<String, BigDecimal>> arrQtyFuture = BnExportPrefetch.supplyAsync(() ->
 
                 loadQtyMap(jdbc, "SELECT RowNo, PeriodLabel, QtyValue FROM dbo.BN_ArrivalPlan WHERE UploadUser=?", user));
 
-        CompletableFuture<List<Map<String, Object>>> arrBaseFuture = CompletableFuture.supplyAsync(() ->
+        CompletableFuture<List<Map<String, Object>>> arrBaseFuture = BnExportPrefetch.supplyAsync(() ->
 
                 BnUserDataScope.queryForList(jdbc,
 
@@ -224,7 +239,7 @@ final class BnStyledRawPrefetch {
 
                                 + "ORDER BY MaterialNo, RowNo", user));
 
-        CompletableFuture<List<Map<String, Object>>> locFuture = CompletableFuture.supplyAsync(() ->
+        CompletableFuture<List<Map<String, Object>>> locFuture = BnExportPrefetch.supplyAsync(() ->
 
                 BnUserDataScope.queryForList(jdbc,
 
@@ -232,25 +247,49 @@ final class BnStyledRawPrefetch {
 
                                 + "FROM dbo.BN_LocationOwner WHERE UploadUser=? ORDER BY Id", user));
 
-        CompletableFuture.allOf(altFuture, prodPeriodFuture, prodQtyFuture, prodBaseFuture, bomFuture, matFuture,
+        CompletableFuture.allOf(altFuture, prodPeriodFuture, prodQtyFuture, prodBaseFuture, prodCapFuture, bomFuture,
+                matFuture, rdPeriodFuture, rdQtyFuture, rdBaseFuture, invFuture, invBlockFuture, arrPeriodFuture,
+                arrOrphanLabelFuture, arrQtyFuture, arrBaseFuture, locFuture).join();
 
-                rdPeriodFuture, rdQtyFuture, rdBaseFuture, invFuture, invBlockFuture, arrPeriodFuture, arrQtyFuture,
-
-                arrBaseFuture, locFuture).join();
+        List<BnPeriodCol> prodPeriods = prodPeriodFuture.join();
+        List<BnPeriodCol> rdPeriods = rdPeriodFuture.join();
+        List<BnPeriodCol> arrivalPeriods = BnPeriodCol.arrivalExportPeriods(
+                arrPeriodFuture.join(), prodPeriods, rdPeriods, arrOrphanLabelFuture.join());
 
         return new BnStyledRawPrefetch(
 
-                altFuture.join(), prodPeriodFuture.join(), prodQtyFuture.join(), prodBaseFuture.join(),
+                altFuture.join(), prodPeriods, prodQtyFuture.join(), prodBaseFuture.join(),
 
-                bomFuture.join(), matFuture.join(), rdPeriodFuture.join(), rdQtyFuture.join(), rdBaseFuture.join(),
+                bomFuture.join(), matFuture.join(), rdPeriods, rdQtyFuture.join(), rdBaseFuture.join(),
 
-                invFuture.join(), invBlockFuture.join(), arrPeriodFuture.join(), arrQtyFuture.join(),
+                invFuture.join(), invBlockFuture.join(), arrivalPeriods, arrQtyFuture.join(),
 
-                arrBaseFuture.join(), locFuture.join());
+                arrBaseFuture.join(), locFuture.join(), prodCapFuture.join());
 
     }
 
 
+
+    private static Map<Integer, BnProdPlanPeriodCaption> loadProdPeriodCaptions(JdbcTemplate jdbc, String user) {
+        List<Map<String, Object>> list = BnUserDataScope.queryForList(jdbc,
+                "SELECT PeriodColNo, MAX(PeriodRow2Caption) AS Row2, MAX(PeriodRow3Caption) AS Row3 "
+                        + "FROM dbo.BN_ProdPlan WHERE UploadUser=? AND PeriodColNo IS NOT NULL "
+                        + "GROUP BY PeriodColNo", user);
+        Map<Integer, BnProdPlanPeriodCaption> map = new HashMap<>();
+        for (Map<String, Object> row : list) {
+            Object col = row.get("PeriodColNo");
+            if (col == null) {
+                continue;
+            }
+            int periodCol = ((Number) col).intValue();
+            map.put(periodCol, new BnProdPlanPeriodCaption(str(row.get("Row2")), str(row.get("Row3"))));
+        }
+        return map;
+    }
+
+    private static String str(Object o) {
+        return o == null ? "" : String.valueOf(o).trim();
+    }
 
     private static Map<String, BigDecimal> loadQtyMap(JdbcTemplate jdbc, String sql, String user) {
 

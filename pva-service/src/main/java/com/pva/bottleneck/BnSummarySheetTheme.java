@@ -148,13 +148,13 @@ public final class BnSummarySheetTheme {
                 gridCell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, null, VerticalAlignment.TOP),
                 cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
                 cell(xssf, yahei10, 242, 242, 204, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
+                cell(xssf, yahei10, 252, 228, 214, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
+                cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
+                cell(xssf, yahei10, 255, 242, 204, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
                 cell(xssf, yahei10, BnOrdGapWeekStyle.LT_GREEN_R, BnOrdGapWeekStyle.LT_GREEN_G,
                         BnOrdGapWeekStyle.LT_GREEN_B, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
                 cell(xssf, yahei10, BnOrdGapWeekStyle.BEYOND_LT_GRAY, BnOrdGapWeekStyle.BEYOND_LT_GRAY,
                         BnOrdGapWeekStyle.BEYOND_LT_GRAY, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
-                cell(xssf, yahei10, 252, 228, 214, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
-                cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
-                cell(xssf, yahei10, 255, 192, 0, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
                 cell(xssf, yahei10, 242, 242, 204, HorizontalAlignment.LEFT, null, BorderMode.ALL),
                 cell(xssf, yahei10, 252, 228, 214, HorizontalAlignment.LEFT, null, BorderMode.ALL),
                 cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, null, BorderMode.ALL),
@@ -262,14 +262,18 @@ public final class BnSummarySheetTheme {
     }
 
     public static void fitModelColumn(Sheet sheet, int firstRow, int lastRow) {
-        int col0 = BnSummaryLayout.COL_MODEL - 1;
+        int modelCol0 = BnSummaryLayout.COL_MODEL - 1;
+        int typeCol0 = BnSummaryLayout.COL_ROW_TYPE - 1;
         int maxChars = 8;
         for (int r = firstRow - 1; r <= lastRow - 1; r++) {
             Row row = sheet.getRow(r);
             if (row == null) {
                 continue;
             }
-            Cell cell = row.getCell(col0);
+            if (!isPlanModelRow(row, typeCol0)) {
+                continue;
+            }
+            Cell cell = row.getCell(modelCol0);
             if (cell == null) {
                 continue;
             }
@@ -278,8 +282,22 @@ public final class BnSummarySheetTheme {
                 maxChars = Math.max(maxChars, text.length());
             }
         }
-        int width = Math.min(22000, Math.max(MODEL_COL_MIN_WIDTH, maxChars * 256 + 512));
-        sheet.setColumnWidth(col0, width);
+        int width = Math.min(14000, Math.max(MODEL_COL_MIN_WIDTH, maxChars * 256 + 512));
+        sheet.setColumnWidth(modelCol0, width);
+    }
+
+    /** 仅投产计划机种行（分配前/后），不含总需求/缺口等汇总标签。 */
+    private static boolean isPlanModelRow(Row row, int typeCol0) {
+        Cell typeCell = row.getCell(typeCol0);
+        if (typeCell == null || typeCell.getCellType() != org.apache.poi.ss.usermodel.CellType.STRING) {
+            return false;
+        }
+        String t = typeCell.getStringCellValue();
+        if (t == null) {
+            return false;
+        }
+        t = t.trim();
+        return BnSummaryLayout.ALLOC_BEFORE.equals(t) || BnSummaryLayout.ALLOC_AFTER.equals(t);
     }
 
     public static void setRowHeight(Sheet sheet, int layoutRow, int twips) {

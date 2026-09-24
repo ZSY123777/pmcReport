@@ -41,11 +41,7 @@ public final class BnSummaryExporter {
         writeRiskLegend(sheet, theme);
         writeHeaders(sheet, ctx, theme);
         int row = BnSummaryLayout.ROW_DATA_START;
-        Set<String> seenAltGroup = new java.util.HashSet<>();
-        for (BnExportContext.MaterialBlock mat : ctx.distinctMaterialsByPn()) {
-            if (!seenAltGroup.add(values.altGroupExportKey(mat.materialNo))) {
-                continue;
-            }
+        for (BnExportContext.MaterialBlock mat : ctx.distinctMaterialsByAltGroupInModelOrder(values)) {
             BnSummaryModelPartition partition = BnSummaryModelPartition.partition(ctx, demandSummary, mat.materialNo);
             if (partition.isEmpty()) {
                 continue;
@@ -57,9 +53,6 @@ public final class BnSummaryExporter {
         BnSummarySheetTheme.fitModelColumn(sheet, BnSummaryLayout.ROW_DATA_START, lastDataRow);
         applyHeaderAutoFilter(sheet, ctx.weekCount(), lastDataRow);
         BnExportSession.summaryLastRow(lastDataRow);
-        if (wb.getSheetIndex(BnSummaryLayout.SHEET) >= 0) {
-            wb.setSheetOrder(BnSummaryLayout.SHEET, RAW_SHEET_COUNT);
-        }
         BnExportFreeze.summary(sheet);
     }
 
@@ -170,8 +163,7 @@ public final class BnSummaryExporter {
 
         writeAggregateLabelRows(sheet, theme, blockFirst, 0, planCount, otherCount, pn);
 
-        Integer matLt = values.matLtDays(pn);
-        int ltDays = matLt == null ? 0 : Math.max(0, matLt);
+        int ltDays = BnMaterialLt.resolveDays(values, pn, altMembers);
         java.util.List<String> periodLabels = ctx.periodLabels();
         for (int w = 1; w <= ctx.weekCount(); w++) {
             int outCol = BnSummaryLayout.COL_WEEK_START + w - 1;
@@ -181,31 +173,33 @@ public final class BnSummaryExporter {
             BnExportCells.formula(sheet, totalAfter, outCol,
                     BnSummaryFormulaBuilder.totalDemandWeek(modelStart, totalDemandEnd, totalAfter, outCol),
                     theme.weekTotalDemand);
-            BnExportCells.formula(sheet, arrival, outCol,
-                    BnFormulaBuilder.arrivalWeekForPn(values.bomMainMaterialNo(pn), outCol, ctx.weekCount()),
-                    theme.weekArrival);
+            String arrivalWeek = altMembers.size() <= 1
+                    ? BnFormulaBuilder.arrivalWeekIndexed(blockFirst, outCol, ctx.weekCount(),
+                    BnSummaryLayout.COL_PN, BnSummaryLayout.ROW_HDR)
+                    : BnFormulaBuilder.arrivalWeekSumForMembers(altMembers, outCol, ctx.weekCount());
+            BnExportCells.formula(sheet, arrival, outCol, arrivalWeek, theme.weekArrival);
             BnExportCells.formula(sheet, gapBefore, outCol,
                     BnSummaryFormulaBuilder.totalGapWeek(blockFirst, modelAfterFirst, totalBefore, totalAfter,
                             arrival, outCol, true), theme.weekGap);
             BnExportCells.formula(sheet, gapAfter, outCol,
                     BnSummaryFormulaBuilder.totalGapWeek(blockFirst, modelAfterFirst, totalBefore, totalAfter,
                             arrival, outCol, false), theme.weekGap);
-            CellStyle ordGapStyle = theme.weekOrderGapWeekCell(w - 1, ltDays, periodLabels);
             BnExportCells.formula(sheet, ordBefore, outCol,
                     BnSummaryFormulaBuilder.orderGapWeek(blockFirst, modelAfterFirst, totalBefore, totalAfter,
-                            outCol, true), ordGapStyle);
+                            arrival, outCol, true),
+                    theme.weekOrderGapWeekCell(w - 1, ltDays, periodLabels));
             BnExportCells.formula(sheet, ordAfter, outCol,
                     BnSummaryFormulaBuilder.orderGapWeek(blockFirst, modelAfterFirst, totalBefore, totalAfter,
-                            outCol, false), ordGapStyle);
+                            arrival, outCol, false),
+                    theme.weekOrderGapWeekCell(w - 1, ltDays, periodLabels));
         }
 
-        // 缺口行仍写 Excel 公式；备注风险等级导出时在 Java 先算后写死文本
-        Map<String, BigDecimal> gapByPeriod = BnSummaryGapCalculator.gapBeforeByPeriod(
-                values, demandSummary, periodQty, pn, proc, partition.allModels(), ctx.periodLabels());
-        String risk = BnRiskEvaluator.evaluate(ctx.periodLabels(), gapByPeriod, matLt);
+        Map<String, BigDecimal> gapByPeriod = BnSummaryOrderGapCalculator.orderGapBeforeByPeriod(
+                values, demandSummary, periodQty, pn, proc, partition.allModels(), periodLabels);
+        String risk = BnRiskEvaluator.evaluate(periodLabels, gapByPeriod, ltDays);
 
         // 合并列每行写同值，筛选时整块保留；大替代组跳过料号列，避免覆盖各替代料行
-        repeatIdentityColumnsForMerge(sheet, blockFirst, blockEnd, altGroupSiblings, altMembers, theme,
+        repeatIdentityColumnsForMerge(sheet, values, blockFirst, blockEnd, altGroupSiblings, altMembers, theme,
                 planCount, otherCount);
         // ① 再合并居上：仅 A~K，备注/机种类型列不合并
         mergeIdentityColumns(sheet, blockFirst, blockEnd, !altGroupSiblings);
@@ -216,6 +210,8 @@ public final class BnSummaryExporter {
                     gapBefore, gapAfter, ordBefore, ordAfter));
             BnSummarySheetTheme.setRowHeight(sheet, r, 360);
         }
+        paintAggregateWeekColumns(sheet, theme, ctx, ltDays, totalBefore, totalAfter, arrival,
+                gapBefore, gapAfter, ordBefore, ordAfter);
         // ② 框线：A~K 块外框；L/M 组内无横线，备注风险仅首行填色
         BnSummaryBorderPainter.paintBlock(sheet, blockFirst, blockEnd, theme, risk);
         lastDataRow = Math.max(lastDataRow, blockEnd);
@@ -387,31 +383,35 @@ public final class BnSummaryExporter {
     /**
      * 筛选合并前复制首行身份列；大替代组跳过料号列合并，并在业务行竖排各替代料号。
      */
-    private static void repeatIdentityColumnsForMerge(Sheet sheet, int blockFirst, int blockEnd,
-                                                    boolean altGroupSiblings, List<String> altMembers,
+    private static void repeatIdentityColumnsForMerge(Sheet sheet, BnIntegrateValues values, int blockFirst,
+                                                    int blockEnd, boolean altGroupSiblings, List<String> altMembers,
                                                     BnSummarySheetTheme theme, int planCount, int otherCount) {
         if (altGroupSiblings) {
             BnFilterableMerge.repeatColumns(sheet, blockFirst, blockEnd,
                     BnSummaryLayout.COL_TYPE, BnSummaryLayout.COL_PROC);
             BnFilterableMerge.repeatColumns(sheet, blockFirst, blockEnd,
-                    BnSummaryLayout.COL_VER, BnSummaryLayout.COL_PO);
-            placeAltGroupPns(sheet, blockFirst, planCount, otherCount, altMembers, theme);
+                    BnSummaryLayout.COL_VER, BnSummaryLayout.COL_LT);
+            placeAltGroupPns(sheet, values, blockFirst, planCount, otherCount, altMembers, theme);
             return;
         }
         BnFilterableMerge.repeatColumns(sheet, blockFirst, blockEnd,
                 BnSummaryLayout.COL_TYPE, BnSummaryLayout.COL_PO);
     }
 
-    /** 料号写在首机种分配前/后、其他机种分配前/后等行，与分机种 Sheet 对齐。 */
-    private static void placeAltGroupPns(Sheet sheet, int blockFirst, int planCount, int otherDetailCount,
-                                         List<String> altMembers, BnSummarySheetTheme theme) {
+    /** 料号与库存/PRPO/PO 写在 slot 行，与分机种 Sheet 对齐。 */
+    private static void placeAltGroupPns(Sheet sheet, BnIntegrateValues values, int blockFirst, int planCount,
+                                         int otherDetailCount, List<String> altMembers, BnSummarySheetTheme theme) {
         if (altMembers == null || altMembers.isEmpty()) {
             return;
         }
         List<Integer> slots = BnSummaryLayout.altPnRowSlots(blockFirst, planCount, otherDetailCount);
         for (int i = 0; i < altMembers.size() && i < slots.size(); i++) {
-            BnExportCells.value(sheet, slots.get(i), BnSummaryLayout.COL_PN, altMembers.get(i),
-                    theme.bodyMergeTop, theme.bodyQty);
+            String pn = altMembers.get(i);
+            int row = slots.get(i);
+            BnExportCells.value(sheet, row, BnSummaryLayout.COL_PN, pn, theme.bodyMergeTop, theme.bodyQty);
+            putQty(sheet, row, BnSummaryLayout.COL_STK, values.summaryStockQty(pn), theme);
+            putQty(sheet, row, BnSummaryLayout.COL_PRPO, values.summaryPrPo(pn), theme);
+            putQty(sheet, row, BnSummaryLayout.COL_PO, values.summaryPoExec(pn), theme);
         }
     }
 
@@ -422,7 +422,7 @@ public final class BnSummaryExporter {
         mergeIdentityColumnRange(sheet, first0, last0, BnSummaryLayout.COL_TYPE,
                 mergePn ? BnSummaryLayout.COL_PO : BnSummaryLayout.COL_PROC);
         if (!mergePn) {
-            mergeIdentityColumnRange(sheet, first0, last0, BnSummaryLayout.COL_VER, BnSummaryLayout.COL_PO);
+            mergeIdentityColumnRange(sheet, first0, last0, BnSummaryLayout.COL_VER, BnSummaryLayout.COL_LT);
         }
     }
 
@@ -469,6 +469,28 @@ public final class BnSummaryExporter {
             return AggRowKind.TOTAL_GAP;
         }
         return AggRowKind.ORDER_GAP;
+    }
+
+    /** 汇总块周列底色（合并/注入公式后重刷，避免到料行被染成订单缺口绿等）。 */
+    private static void paintAggregateWeekColumns(Sheet sheet, BnSummarySheetTheme theme, BnExportContext ctx,
+                                                  int ltDays, int totalBefore, int totalAfter, int arrival,
+                                                  int gapBefore, int gapAfter, int ordBefore, int ordAfter) {
+        java.util.List<String> periodLabels = ctx.periodLabels();
+        for (int w = 1; w <= ctx.weekCount(); w++) {
+            int col = BnSummaryLayout.COL_WEEK_START + w - 1;
+            applyWeekCellStyle(sheet, totalBefore, col, theme.weekTotalDemand);
+            applyWeekCellStyle(sheet, totalAfter, col, theme.weekTotalDemand);
+            applyWeekCellStyle(sheet, arrival, col, theme.weekArrival);
+            applyWeekCellStyle(sheet, gapBefore, col, theme.weekGap);
+            applyWeekCellStyle(sheet, gapAfter, col, theme.weekGap);
+            CellStyle ordWeek = theme.weekOrderGapWeekCell(w - 1, ltDays, periodLabels);
+            applyWeekCellStyle(sheet, ordBefore, col, ordWeek);
+            applyWeekCellStyle(sheet, ordAfter, col, ordWeek);
+        }
+    }
+
+    private static void applyWeekCellStyle(Sheet sheet, int row, int col, CellStyle style) {
+        ensureCell(sheet, row, col).setCellStyle(style);
     }
 
     /** 汇总行底色从机种列起；用量~外协品不合并，仅留空+同色底。 */

@@ -39,11 +39,21 @@ final class BnFilterableMerge {
         if (to == null) {
             to = dstRow.createCell(col0);
         }
+        BnFormulaRegistry registry = BnExportSession.registry();
+        if (registry != null && srcRow1 != dstRow1) {
+            String dstRegistered = registry.formulaAt(sheet, dstRow1, col0 + 1);
+            String srcRegistered = registry.formulaAt(sheet, srcRow1, col0 + 1);
+            if (dstRegistered != null && srcRegistered == null) {
+                return;
+            }
+        }
         if (from == null) {
+            if (registry != null && registry.formulaAt(sheet, dstRow1, col0 + 1) != null) {
+                return;
+            }
             to.setBlank();
             return;
         }
-        BnFormulaRegistry registry = BnExportSession.registry();
         if (registry != null) {
             String registered = registry.formulaAt(sheet, srcRow1, col0 + 1);
             if (registered != null) {
@@ -54,10 +64,7 @@ final class BnFilterableMerge {
         }
         CellType type = from.getCellType();
         if (type == CellType.FORMULA) {
-            to.setCellFormula(from.getCellFormula());
-            if (from.getCellStyle() != null) {
-                to.setCellStyle(from.getCellStyle());
-            }
+            // 瓶颈导出公式只走登记簿注入，禁止 POI 复制公式格
             return;
         }
         switch (type) {

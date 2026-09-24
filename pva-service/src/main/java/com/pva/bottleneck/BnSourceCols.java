@@ -26,7 +26,8 @@ public final class BnSourceCols {
     public static final int MAT_DESC = BnSheetLayout.MaterialMaster.FIRST_COL + 3;
     public static final int MAT_BUY = BnSheetLayout.MaterialMaster.FIRST_COL + 4;
     public static final int MAT_MFG = BnSheetLayout.MaterialMaster.FIRST_COL + 6;
-    public static final int MAT_MOQ = BnSheetLayout.MaterialMaster.FIRST_COL + 9;
+    /** 最小包装量（物料主数据第 11 列；「最小起订量」为前一列，尾部指标取包装量）。 */
+    public static final int MAT_MIN_PACK = BnSheetLayout.MaterialMaster.FIRST_COL + 10;
     public static final int MAT_DELIVERY = BnSheetLayout.MaterialMaster.FIRST_COL + 11;
     public static final int MAT_RECEIPT = BnSheetLayout.MaterialMaster.FIRST_COL + 12;
     public static final int MAT_CATEGORY = BnSheetLayout.MaterialMaster.FIRST_COL + 16;

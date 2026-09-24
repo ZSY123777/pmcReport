@@ -15,7 +15,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 瓶颈时间列：周区间原样保留（9/1`9/7 或 9/1~9/7 不互转）；月份入库为中文（12月-26），导出为 Excel 日期 + Dec-26 显示。
+ * 瓶颈时间列：周区间统一 {@code 9/1`9/7}；月份入库为中文（12月-26），导出为 Excel 日期 + Dec-26 显示。
  */
 public final class BnPeriodUtil {
 
@@ -33,12 +33,12 @@ public final class BnPeriodUtil {
     private BnPeriodUtil() {
     }
 
-    /** 导入：写入数据库的 PeriodLabel（周区间读原始值，不用显示格式里的 ~）。 */
+    /** 导入：写入数据库的 PeriodLabel（周区间规范为 ` 分隔）。 */
     public static String importLabel(Cell cell) {
         return importPeriodHeaderLabel(cell);
     }
 
-    /** 期间列表头：月份走日期格；周区间用 rawCellText 保留 ` / ~ 原样。 */
+    /** 期间列表头：月份走日期格；周区间读 rawCellText 后规范为 `。 */
     public static String importPeriodHeaderLabel(Cell cell) {
         if (cell == null) {
             return "";
@@ -58,12 +58,16 @@ public final class BnPeriodUtil {
         return importRangeLabel(text);
     }
 
-    /** 周区间：只去空白/全角数字，不改 ` ~ 等分隔符。 */
+    /** 周区间：去空白/全角数字，分隔符一律规范为 `。 */
     public static String importRangeLabel(String text) {
         if (text == null) {
             return "";
         }
-        return normalizeStoredLabel(text.replace('\u00A0', ' ').trim());
+        String t = normalizeStoredLabel(text.replace('\u00A0', ' ').trim());
+        if (t.isEmpty() || !looksLikeRange(t)) {
+            return t;
+        }
+        return t.replace('~', '`').replace('～', '`');
     }
 
     /** 兼容旧调用：表头读取统一走 importLabel。 */
@@ -136,26 +140,19 @@ public final class BnPeriodUtil {
         return importRangeLabel(text);
     }
 
-    /** 导出周区间列：与库内 PeriodLabel 一致，不转换分隔符。 */
+    /** 导出表头 / 公式 / L/T 判断（周区间仅 `）。 */
     public static String exportRangeLabel(String text) {
         return importRangeLabel(text);
     }
 
-    /** 从库读出后的统一形式（各 BN_* 表 qty 映射、表头导出共用，不改编译符）。 */
+    /** 从库读出后的统一形式（与 {@link #importRangeLabel} 相同）。 */
     public static String canonicalPeriodLabel(String label) {
         return importRangeLabel(label);
     }
 
-    /**
-     * 跨表匹配用：周区间仅把 ~ ～ 视为与 ` 等价（不写库、不改导出）。
-     * 瓶颈汇总公式 MATCH 亦用类似 SUBSTITUTE 兜底。
-     */
+    /** 跨表匹配键（周区间仅 `）。 */
     public static String rangeMatchKey(String label) {
-        String t = canonicalPeriodLabel(label);
-        if (!isWeekRangeLabel(t)) {
-            return t;
-        }
-        return t.replace('~', '`').replace('～', '`');
+        return importRangeLabel(label);
     }
 
     public static boolean rangeLabelsMatch(String a, String b) {
@@ -163,16 +160,7 @@ public final class BnPeriodUtil {
     }
 
     public static int indexOfRangeSeparator(String text) {
-        if (text == null) {
-            return -1;
-        }
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c == '`' || c == '~' || c == '～') {
-                return i;
-            }
-        }
-        return -1;
+        return text == null ? -1 : text.indexOf('`');
     }
 
     /**
@@ -261,7 +249,7 @@ public final class BnPeriodUtil {
     }
 
     private static boolean looksLikeRange(String text) {
-        return text.contains("~") || text.contains("`") || text.contains("～")
+        return text.indexOf('`') >= 0 || text.indexOf('~') >= 0 || text.indexOf('～') >= 0
                 || (text.contains("/") && text.indexOf('/') != text.lastIndexOf('/'));
     }
 

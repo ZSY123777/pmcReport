@@ -8,10 +8,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 投产计划 / 到料计划 / RD 需求周量（导出期算缺口用）?*/
+/** 投产计划 / 到料计划 / RD 需求周量（导出期算缺口用） */
 public final class BnPeriodQtyValues {
 
     private final Map<String, BigDecimal> planByKey = new HashMap<>();
+    /** 与组头 {@link BnFormulaBuilder#planWeekRef} 一致：按投产计划 RowNo，不按机种+制程累加。 */
+    private final Map<String, BigDecimal> planByRowPeriod = new HashMap<>();
     private final Map<String, BigDecimal> arrivalByKey = new HashMap<>();
     private final Map<String, List<RdQtyRow>> rdRowsByPnPeriod = new HashMap<>();
 
@@ -27,30 +29,74 @@ public final class BnPeriodQtyValues {
     }
 
     public BigDecimal planWeek(String model, String process, String periodLabel) {
-        return nz(planByKey.get(planKey(model, process, periodLabel)));
+        BigDecimal v = lookupPlan(model, process, periodLabel);
+        if (v != null) {
+            return v;
+        }
+        String resolved = BnOutLayout.resolvePlanProc(process);
+        if (!resolved.equals(process)) {
+            v = lookupPlan(model, resolved, periodLabel);
+            if (v != null) {
+                return v;
+            }
+        }
+        return BigDecimal.ZERO;
+    }
+
+    /** 组头引用的单行投产计划周量；无 RowNo 数据时返回 null。 */
+    public BigDecimal planWeekAtRow(int planExcelRow, String periodLabel) {
+        if (planExcelRow <= 0) {
+            return null;
+        }
+        for (String periodKey : periodKeys(periodLabel)) {
+            BigDecimal v = planByRowPeriod.get(rowPeriodKey(planExcelRow, periodKey));
+            if (v != null) {
+                return v;
+            }
+        }
+        return null;
     }
 
     public BigDecimal arrival(String materialNo, String periodLabel) {
-        return nz(arrivalByKey.get(arrivalKey(materialNo, periodLabel)));
+        for (String periodKey : periodKeys(periodLabel)) {
+            BigDecimal v = arrivalByKey.get(arrivalKey(materialNo, periodKey));
+            if (v != null) {
+                return v;
+            }
+        }
+        return BigDecimal.ZERO;
     }
 
     public BigDecimal rdOther(String materialNo, String excludeModel, String periodLabel) {
-        List<RdQtyRow> rows = rdRowsByPnPeriod.get(pnPeriodKey(materialNo, periodLabel));
-        if (rows == null || rows.isEmpty()) {
-            return BigDecimal.ZERO;
+        for (String periodKey : periodKeys(periodLabel)) {
+            List<RdQtyRow> rows = rdRowsByPnPeriod.get(pnPeriodKey(materialNo, periodKey));
+            if (rows == null || rows.isEmpty()) {
+                continue;
+            }
+            BigDecimal sum = BigDecimal.ZERO;
+            for (RdQtyRow row : rows) {
+                if (!str(excludeModel).equals(row.model)) {
+                    sum = sum.add(row.qty);
+                }
+            }
+            return sum;
         }
-        BigDecimal sum = BigDecimal.ZERO;
-        for (RdQtyRow row : rows) {
-            if (!str(excludeModel).equals(row.model)) {
-                sum = sum.add(row.qty);
+        return BigDecimal.ZERO;
+    }
+
+    private BigDecimal lookupPlan(String model, String process, String periodLabel) {
+        for (String periodKey : periodKeys(periodLabel)) {
+            BigDecimal v = planByKey.get(planKey(model, process, periodKey));
+            if (v != null) {
+                return v;
             }
         }
-        return sum;
+        return null;
     }
 
     private void loadPlan(JdbcTemplate jdbc, String user) {
-        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
-                "SELECT ModelName, ProcessStage, PeriodLabel, QtyValue FROM dbo.BN_ProdPlan "
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc,
+                "SELECT RowNo, ModelName, ProcessStage, PeriodLabel, QtyValue FROM dbo.BN_ProdPlan "
                         + "WHERE UploadUser=? AND PeriodLabel IS NOT NULL", user);
         for (Map<String, Object> row : rows) {
             String model = str(row.get("ModelName"));
@@ -60,12 +106,17 @@ public final class BnPeriodQtyValues {
             if (label.isEmpty()) {
                 continue;
             }
-            planByKey.put(planKey(model, proc, label), qty);
+            putPlanAliases(model, proc, label, qty);
+            int rowNo = intVal(row.get("RowNo"));
+            if (rowNo > 0) {
+                int excelRow = BnSourceCols.PLAN_DATA_START + rowNo - 1;
+                putPlanRowAliases(excelRow, label, qty);
+            }
         }
     }
 
     private void loadArrival(JdbcTemplate jdbc, String user) {
-        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc,
                 "SELECT MaterialNo, PeriodLabel, QtyValue FROM dbo.BN_ArrivalPlan "
                         + "WHERE UploadUser=? AND PeriodLabel IS NOT NULL", user);
         for (Map<String, Object> row : rows) {
@@ -74,12 +125,12 @@ public final class BnPeriodQtyValues {
             if (pn.isEmpty() || label.isEmpty()) {
                 continue;
             }
-            arrivalByKey.merge(arrivalKey(pn, label), dec(row.get("QtyValue")), BigDecimal::add);
+            putArrivalAliases(pn, label, dec(row.get("QtyValue")));
         }
     }
 
     private void loadRdOther(JdbcTemplate jdbc, String user) {
-        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc,
                 "SELECT ModelName, BomMaterialNo, PeriodLabel, QtyValue FROM dbo.BN_RdDemand "
                         + "WHERE UploadUser=? AND PeriodLabel IS NOT NULL", user);
         for (Map<String, Object> row : rows) {
@@ -89,9 +140,46 @@ public final class BnPeriodQtyValues {
             if (pn.isEmpty() || label.isEmpty()) {
                 continue;
             }
-            rdRowsByPnPeriod.computeIfAbsent(pnPeriodKey(pn, label), k -> new ArrayList<>())
-                    .add(new RdQtyRow(model, dec(row.get("QtyValue"))));
+            for (String periodKey : periodKeys(label)) {
+                rdRowsByPnPeriod.computeIfAbsent(pnPeriodKey(pn, periodKey), k -> new ArrayList<>())
+                        .add(new RdQtyRow(model, dec(row.get("QtyValue"))));
+            }
         }
+    }
+
+    private void putPlanAliases(String model, String proc, String label, BigDecimal qty) {
+        for (String periodKey : periodKeys(label)) {
+            planByKey.merge(planKey(model, proc, periodKey), qty, BigDecimal::add);
+        }
+    }
+
+    private void putPlanRowAliases(int rowNo, String label, BigDecimal qty) {
+        for (String periodKey : periodKeys(label)) {
+            planByRowPeriod.put(rowPeriodKey(rowNo, periodKey), qty);
+        }
+    }
+
+    private static String rowPeriodKey(int rowNo, String periodLabel) {
+        return rowNo + "\t" + periodLabel;
+    }
+
+    private void putArrivalAliases(String pn, String label, BigDecimal qty) {
+        for (String periodKey : periodKeys(label)) {
+            arrivalByKey.merge(arrivalKey(pn, periodKey), qty, BigDecimal::add);
+        }
+    }
+
+    static List<String> periodKeys(String periodLabel) {
+        String canon = BnPeriodUtil.canonicalPeriodLabel(str(periodLabel));
+        String match = BnPeriodUtil.rangeMatchKey(periodLabel);
+        List<String> keys = new ArrayList<>(2);
+        if (!canon.isEmpty()) {
+            keys.add(canon);
+        }
+        if (!match.isEmpty() && !match.equals(canon)) {
+            keys.add(match);
+        }
+        return keys;
     }
 
     private static String pnPeriodKey(String materialNo, String periodLabel) {
@@ -104,10 +192,6 @@ public final class BnPeriodQtyValues {
 
     private static String arrivalKey(String materialNo, String periodLabel) {
         return str(materialNo) + "\t" + periodLabel;
-    }
-
-    private static BigDecimal nz(BigDecimal val) {
-        return val == null ? BigDecimal.ZERO : val;
     }
 
     private static BigDecimal dec(Object o) {
@@ -129,6 +213,17 @@ public final class BnPeriodQtyValues {
 
     private static String str(Object o) {
         return o == null ? "" : String.valueOf(o).trim();
+    }
+
+    private static int intVal(Object o) {
+        if (o instanceof Number) {
+            return ((Number) o).intValue();
+        }
+        try {
+            return Integer.parseInt(String.valueOf(o).trim());
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
     }
 
     private static final class RdQtyRow {

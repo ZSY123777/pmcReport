@@ -1,10 +1,12 @@
 package com.pva.bottleneck;
 
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -12,14 +14,19 @@ import java.util.Map;
 public final class BnFormulaRegistry {
 
     public static final class Entry {
+        public final String sheetName;
         public final int row1;
         public final int col1;
         public final String formula;
+        /** 单格数组公式 {@code <f t="array">}（对齐参考 xlsm 尾部列）。 */
+        public final boolean arrayFormula;
 
-        Entry(int row1, int col1, String formula) {
+        Entry(String sheetName, int row1, int col1, String formula, boolean arrayFormula) {
+            this.sheetName = sheetName == null ? "" : sheetName;
             this.row1 = row1;
             this.col1 = col1;
             this.formula = formula;
+            this.arrayFormula = arrayFormula;
         }
 
         String cellAddr() {
@@ -28,8 +35,14 @@ public final class BnFormulaRegistry {
     }
 
     private final Map<Integer, List<Entry>> bySheetIndex = new HashMap<>();
+    private final Map<String, List<Entry>> bySheetName = new LinkedHashMap<>();
+    private final Map<String, String> formulaByCellKey = new HashMap<>();
 
     public void add(Sheet sheet, int row1, int col1, String formula) {
+        add(sheet, row1, col1, formula, false);
+    }
+
+    public void add(Sheet sheet, int row1, int col1, String formula, boolean arrayFormula) {
         if (sheet == null || formula == null) {
             return;
         }
@@ -37,8 +50,31 @@ public final class BnFormulaRegistry {
         if (f.isEmpty()) {
             return;
         }
+        String sheetName = sheet.getSheetName();
+        Entry entry = new Entry(sheetName, row1, col1, f, arrayFormula);
+        bySheetName.computeIfAbsent(sheetName, k -> new ArrayList<>()).add(entry);
+        formulaByCellKey.put(cellKey(sheetName, row1, col1), f);
         int idx = sheet.getWorkbook().getSheetIndex(sheet);
-        bySheetIndex.computeIfAbsent(idx, k -> new ArrayList<>()).add(new Entry(row1, col1, f));
+        bySheetIndex.computeIfAbsent(idx, k -> new ArrayList<>()).add(entry);
+    }
+
+    /** 落盘前按当前工作簿 sheet 顺序重映射索引（避免 setSheetOrder 后 zip 注入错位）。 */
+    public void alignToWorkbook(Workbook wb) {
+        if (wb == null) {
+            return;
+        }
+        bySheetIndex.clear();
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            String name = wb.getSheetName(i);
+            List<Entry> list = bySheetName.get(name);
+            if (list != null && !list.isEmpty()) {
+                bySheetIndex.put(i, list);
+            }
+        }
+    }
+
+    private static String cellKey(String sheetName, int row1, int col1) {
+        return sheetName + '\t' + row1 + '\t' + col1;
     }
 
     public List<Entry> entriesForSheetIndex(int sheetIndex) {
@@ -63,12 +99,6 @@ public final class BnFormulaRegistry {
         if (sheet == null) {
             return null;
         }
-        int idx = sheet.getWorkbook().getSheetIndex(sheet);
-        for (Entry entry : entriesForSheetIndex(idx)) {
-            if (entry.row1 == row1 && entry.col1 == col1) {
-                return entry.formula;
-            }
-        }
-        return null;
+        return formulaByCellKey.get(cellKey(sheet.getSheetName(), row1, col1));
     }
 }

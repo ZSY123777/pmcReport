@@ -16,10 +16,13 @@ final class BnTestExport {
     }
 
     static void open() {
+        BnTestImportBatchReset.clearCachedEnabledFlag();
+        BnExportPrefetch.setSyncPrefetch(true);
         BnExportSession.open();
     }
 
     static void close() {
         BnExportSession.close();
+        BnExportPrefetch.setSyncPrefetch(false);
     }
 }

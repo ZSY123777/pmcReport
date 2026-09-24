@@ -1,7 +1,8 @@
 package com.pva.bottleneck;
 
 /**
- * 机种 Sheet 尾部列公式（缺料天数、L/T 需求、补单核算等）。
+ * 分机种 Sheet 尾部列公式（对齐参考 xlsm {@code docs/samples/bn-summary-ref-tail.xlsm}）。
+ * 导出时在 {@link BnIntegrateExporter} 写入，不经 poi-service。
  */
 public final class BnTailFormulaBuilder {
 
@@ -9,92 +10,103 @@ public final class BnTailFormulaBuilder {
     }
 
     /**
-     * 缺料天数：订单缺口首次为负对应「天数」行 − L/T；无缺口时用最大天数 − L/T（可为负，格式标红）。
+     * 缺料天数（数组公式，对齐 666/100-0021）：
+     * {@code MIN(IF(订单缺口<0,天数行,MAX(天数行,0)))-L/T}。
      */
     public static String gapDays(int mainRow, int ordRow, int weekCount) {
+        PeriodRange pr = periodRange(weekCount);
+        String ltDaysRng = pr.ltDaysAbs();
+        String ordRng = pr.weekRowAbs(ordRow);
+        String ltAddr = BnExcelRef.addr(BnOutLayout.COL_LT, mainRow);
+        return "MIN(IF(" + ordRng + "<0," + ltDaysRng + ",MAX(" + ltDaysRng + ",0)))-" + ltAddr;
+    }
+
+    /** 项目需求 L/T（数组公式）。 */
+    public static String projLtDemand(int mainRow, int otherRow, int weekCount) {
+        PeriodRange pr = periodRange(weekCount);
+        String ltAddr = BnExcelRef.addr(BnOutLayout.COL_LT, mainRow);
+        String mainRng = pr.weekRowRel(mainRow);
+        return "SUMPRODUCT((" + pr.ltDaysAbs() + "<=" + ltAddr + ")*(" + mainRng + "))";
+    }
+
+    /** 总需求 L/T（数组公式）：机型行 + 其他机种行。 */
+    public static String totalLtDemand(int mainRow, int otherRow, int weekCount) {
+        PeriodRange pr = periodRange(weekCount);
+        String ltAddr = BnExcelRef.addr(BnOutLayout.COL_LT, mainRow);
+        String bothRng = pr.weekRowsRel(mainRow, otherRow);
+        return "SUMPRODUCT((" + pr.ltDaysAbs() + "<=" + ltAddr + ")*(" + bothRng + "))";
+    }
+
+    /** 项目/总需求补单核算：{@code SUM(RD未清+RD库存 块) − L/T 需求}（不含 OPR，对齐 666/100-0021）。 */
+    public static String replCalc(int mainRow, int ordRow, String ltDemandAddr) {
+        return stkOpenBlockSum(mainRow, ordRow) + "-" + ltDemandAddr;
+    }
+
+    /** 补单数量（数组公式，IFS）。 */
+    public static String replenQty(String projReplAddr, String totalReplAddr, String moqAddr, String projLtAddr) {
+        return "_xlfn.IFS("
+                + "AND(" + projReplAddr + "<0," + totalReplAddr + "<0),"
+                + "CEILING(ABS(ROUNDUP(MAX(" + projReplAddr + "," + totalReplAddr + "),0))," + moqAddr + "),"
+                + "AND(" + projReplAddr + ">0," + totalReplAddr + "<0),"
+                + "IF(-" + totalReplAddr + "<" + projLtAddr + ",\"总需求差异待看\",CEILING(" + projLtAddr + "," + moqAddr + ")),"
+                + "AND(" + projReplAddr + ">0," + totalReplAddr + ">0),\"ok\","
+                + projReplAddr + "=0,IF(" + totalReplAddr + "=0,\"取消/新增/替代\",\"无\"),"
+                + "TRUE,0)";
+    }
+
+    /** 库存齐套数量：{@code SUM(RD库存-1000 块)/用量}（对齐 666/100-0021）。 */
+    public static String stockKitQty(int mainRow, int ordRow) {
+        String stk = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK);
+        String qtyAddr = BnExcelRef.addr(BnOutLayout.COL_QTY, mainRow);
+        return "(SUM(" + stk + mainRow + ":" + stk + ordRow + "))/" + qtyAddr;
+    }
+
+    public static String ltRatio(String projLtAddr, String totalLtAddr) {
+        return projLtAddr + "/" + totalLtAddr;
+    }
+
+    /** 尾部列中需按 xlsm 落盘为单格数组公式的列（缺料天数…补单数量，共 7 列）。 */
+    public static boolean isArrayTailColumn(int tailOffset) {
+        return tailOffset >= 0 && tailOffset <= 6;
+    }
+
+    private static String stkOpenBlockSum(int mainRow, int ordRow) {
+        String stk = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK);
+        String open = BnExcelRef.colLetter(BnOutLayout.COL_RD_OPEN);
+        return "SUM(" + open + mainRow + ":" + open + ordRow + "," + stk + mainRow + ":" + stk + ordRow + ")";
+    }
+
+    private static PeriodRange periodRange(int weekCount) {
         int periodEndCol = BnOutLayout.periodEndCol(weekCount);
         if (periodEndCol < BnOutLayout.COL_WEEK_START) {
             periodEndCol = BnOutLayout.COL_WEEK_START;
         }
-        String firstWC = BnExcelRef.colLetter(BnOutLayout.COL_WEEK_START);
-        String lastWC = BnExcelRef.colLetter(periodEndCol);
-        String ltAddr = BnExcelRef.addrAbs(BnOutLayout.COL_LT, mainRow);
-        String ordRng = "$" + firstWC + ordRow + ":$" + lastWC + ordRow;
-        String ltDaysRng = "$" + firstWC + "$" + BnOutLayout.ROW_LT_DAYS + ":$" + lastWC + "$" + BnOutLayout.ROW_LT_DAYS;
-        String negBranch = "LET(neg,_xlfn.FILTER(" + ltDaysRng + "," + ordRng + "<0),ret,IFERROR(MIN(neg)-N("
-                + ltAddr + "),0),ret)";
-        String posBranch = "IFERROR(MAX(" + ltDaysRng + ")-N(" + ltAddr + "),0)";
-        return "IF(COUNTIF(" + ordRng + ",\"<0\")>0," + negBranch + "," + posBranch + ")";
+        return new PeriodRange(BnOutLayout.COL_WEEK_START, periodEndCol);
     }
 
-    /** 项目需求 L/T：仅汇总本机种「机型」行（mainRow）在 L/T 窗口内的周量。 */
-    public static String projLtDemand(int mainRow, int otherRow, int weekCount) {
-        return ltDemand(mainRow, otherRow, weekCount, false);
-    }
+    private static final class PeriodRange {
+        private final String firstWC;
+        private final String lastWC;
 
-    /** 总需求 L/T：本机种「机型」行 + 「其他机种」行（mainRow + otherRow）在 L/T 窗口内的周量之和。 */
-    public static String totalLtDemand(int mainRow, int otherRow, int weekCount) {
-        return ltDemand(mainRow, otherRow, weekCount, true);
-    }
-
-    private static String ltDemand(int mainRow, int otherRow, int weekCount, boolean includeOther) {
-        int periodEndCol = BnOutLayout.periodEndCol(weekCount);
-        String firstWC = BnExcelRef.colLetter(BnOutLayout.COL_WEEK_START);
-        String lastWC = BnExcelRef.colLetter(periodEndCol);
-        String ltAddr = BnExcelRef.addr(BnOutLayout.COL_LT, mainRow);
-        String ltDaysRng = "$" + firstWC + "$" + BnOutLayout.ROW_LT_DAYS + ":$" + lastWC + "$" + BnOutLayout.ROW_LT_DAYS;
-        String mainRng = "$" + firstWC + mainRow + ":$" + lastWC + mainRow;
-        String firstLt = firstLtDays(ltAddr);
-        if (includeOther) {
-            String otherRng = "$" + firstWC + otherRow + ":$" + lastWC + otherRow;
-            return "SUMPRODUCT((" + ltDaysRng + "<" + firstLt + ")*(" + mainRng + "+" + otherRng + "))";
+        PeriodRange(int startCol, int endCol) {
+            this.firstWC = BnExcelRef.colLetter(startCol);
+            this.lastWC = BnExcelRef.colLetter(endCol);
         }
-        return "SUMPRODUCT((" + ltDaysRng + "<" + firstLt + ")*" + mainRng + ")";
-    }
 
-    public static String replCalc(int mainRow, int ordRow, String ltDemandAddr) {
-        String stk = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK);
-        String open = BnExcelRef.colLetter(BnOutLayout.COL_RD_OPEN);
-        String opr = BnExcelRef.colLetter(BnOutLayout.COL_RD_OPR);
-        String sum = "SUM($" + stk + mainRow + ":$" + stk + ordRow + ")+SUM($" + open + mainRow + ":$" + open + ordRow
-                + ")+SUM($" + opr + mainRow + ":$" + opr + ordRow + ")";
-        return sum + "-" + ltDemandAddr;
-    }
+        String ltDaysAbs() {
+            return "$" + firstWC + "$" + BnOutLayout.ROW_LT_DAYS + ":$" + lastWC + "$" + BnOutLayout.ROW_LT_DAYS;
+        }
 
-    public static String replenQty(String projReplAddr, String totalReplAddr, String moqAddr, String projLtAddr) {
-        return "LET("
-                + "av," + projReplAddr + ","
-                + "aw," + totalReplAddr + ","
-                + "at," + projLtAddr + ","
-                + "step," + moqAddr + ","
-                + "valNeg,ABS(ROUNDUP(MAX(av,aw),0)),"
-                + "rndNeg,IF(step>0,CEILING(valNeg,step),ROUNDUP(valNeg,0)),"
-                + "rndAt,IF(step>0,CEILING(at,step),ROUNDUP(at,0)),"
-                + "IFS("
-                + "AND(av<0,aw<0),rndNeg,"
-                + "AND(av>0,aw<0),IF(-aw<at,\"总需求差异较大\",rndAt),"
-                + "AND(av>0,aw>0),\"ok\","
-                + "av=0,IF(aw=0,\"缺料/待料/待确认\",\"无\"),"
-                + "TRUE,\"ok\""
-                + "))";
-    }
+        String weekRowAbs(int row) {
+            return "$" + firstWC + row + ":$" + lastWC + row;
+        }
 
-    public static String stockKitQty(int mainRow, int ordRow) {
-        String stk = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK);
-        String qtyAddr = BnExcelRef.addr(BnOutLayout.COL_QTY, mainRow);
-        String overAddr = BnExcelRef.addr(BnOutLayout.COL_OVER_ISSUE, mainRow);
-        String effQty = qtyAddr + "*(1+N(" + overAddr + "))";
-        return "IF(" + effQty + "=0,\"\",SUM($" + stk + mainRow + ":$" + stk + ordRow + ")/(" + effQty + "))";
-    }
+        String weekRowRel(int row) {
+            return "$" + firstWC + row + ":$" + lastWC + row;
+        }
 
-    public static String ltRatio(String projLtAddr, String totalLtAddr) {
-        return "IF(" + totalLtAddr + "=0,\"\"," + projLtAddr + "/" + totalLtAddr + ")";
+        String weekRowsRel(int mainRow, int otherRow) {
+            return "$" + firstWC + mainRow + ":$" + lastWC + otherRow;
+        }
     }
-
-    /** 大替代组合并格：取 L/T 首行数值。 */
-    private static String firstLtDays(String ltAddr) {
-        return "IFERROR(VALUE(TRIM(LEFT(" + ltAddr + "&CHAR(10),FIND(CHAR(10)," + ltAddr + "&CHAR(10))-1))),0)";
-    }
-
-    private static final String NL = ",";
 }

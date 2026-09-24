@@ -55,32 +55,52 @@ public final class BnExportContext {
     private final List<String> models;
     private final Map<String, List<MaterialBlock>> materialsByModel;
     private final Map<String, Map<String, PlanRow>> planRowByModelProc;
+    private final Map<String, String> sheetTitleByModel;
 
     private BnExportContext(String uploadUser, BnExportBounds bounds, List<String> periodLabels,
                             List<String> models, Map<String, List<MaterialBlock>> materialsByModel,
-                            Map<String, Map<String, PlanRow>> planRowByModelProc) {
+                            Map<String, Map<String, PlanRow>> planRowByModelProc,
+                            Map<String, String> sheetTitleByModel) {
         this.uploadUser = uploadUser;
         this.bounds = bounds;
         this.periodLabels = periodLabels;
         this.models = models;
         this.materialsByModel = materialsByModel;
         this.planRowByModelProc = planRowByModelProc;
+        this.sheetTitleByModel = sheetTitleByModel;
+    }
+
+    /** 单测：构造最小导出上下文。 */
+    static BnExportContext testInstance(BnExportBounds bounds, List<String> periodLabels) {
+        return new BnExportContext("test", bounds, periodLabels, List.of(), Map.of(), Map.of(), Map.of());
     }
 
     public static BnExportContext load(JdbcTemplate jdbc, String uploadUser) {
         CompletableFuture<BnExportBounds> boundsFuture =
-                CompletableFuture.supplyAsync(() -> loadBounds(jdbc, uploadUser));
+                BnExportPrefetch.supplyAsync(() -> loadBounds(jdbc, uploadUser));
         CompletableFuture<List<String>> periodsFuture =
-                CompletableFuture.supplyAsync(() -> loadPeriodLabels(jdbc, uploadUser));
+                BnExportPrefetch.supplyAsync(() -> loadPeriodLabels(jdbc, uploadUser));
         CompletableFuture<List<String>> modelsFuture =
-                CompletableFuture.supplyAsync(() -> loadModels(jdbc, uploadUser));
+                BnExportPrefetch.supplyAsync(() -> loadModels(jdbc, uploadUser));
         CompletableFuture<Map<String, List<MaterialBlock>>> materialsFuture =
-                CompletableFuture.supplyAsync(() -> loadMaterials(jdbc, uploadUser));
+                BnExportPrefetch.supplyAsync(() -> loadMaterials(jdbc, uploadUser));
         CompletableFuture<Map<String, Map<String, PlanRow>>> planFuture =
-                CompletableFuture.supplyAsync(() -> loadPlanRows(jdbc, uploadUser));
-        CompletableFuture.allOf(boundsFuture, periodsFuture, modelsFuture, materialsFuture, planFuture).join();
+                BnExportPrefetch.supplyAsync(() -> loadPlanRows(jdbc, uploadUser));
+        CompletableFuture<Map<String, String>> sheetTitleFuture =
+                BnExportPrefetch.supplyAsync(() -> loadSheetTitlesByModel(jdbc, uploadUser));
+        CompletableFuture.allOf(boundsFuture, periodsFuture, modelsFuture, materialsFuture, planFuture,
+                sheetTitleFuture).join();
         return new BnExportContext(uploadUser, boundsFuture.join(), periodsFuture.join(), modelsFuture.join(),
-                materialsFuture.join(), planFuture.join());
+                materialsFuture.join(), planFuture.join(), sheetTitleFuture.join());
+    }
+
+    /** 分机种 Sheet 名（BN_ProdPlan.SheetTitle，≤31 字）。 */
+    public String sheetTitleForModel(String model) {
+        if (model == null) {
+            return "";
+        }
+        String t = sheetTitleByModel.get(model.trim());
+        return t == null ? "" : t;
     }
 
     public String uploadUser() {
@@ -115,7 +135,14 @@ public final class BnExportContext {
             return List.of();
         }
         List<PlanRow> rows = new ArrayList<>(procMap.values());
-        rows.sort((a, b) -> Integer.compare(a.excelRow, b.excelRow));
+        rows.sort((a, b) -> {
+            int oa = BnOutLayout.planProcOrderIndex(a.processStage);
+            int ob = BnOutLayout.planProcOrderIndex(b.processStage);
+            if (oa != ob) {
+                return Integer.compare(oa, ob);
+            }
+            return Integer.compare(a.excelRow, b.excelRow);
+        });
         List<String> out = new ArrayList<>();
         java.util.Set<String> seen = new LinkedHashSet<>();
         for (PlanRow row : rows) {
@@ -177,6 +204,24 @@ public final class BnExportContext {
         for (String model : models) {
             for (MaterialBlock b : materialsForModel(model)) {
                 if (b.materialNo.isEmpty() || !seen.add(b.materialNo)) {
+                    continue;
+                }
+                out.add(b);
+            }
+        }
+        return out;
+    }
+
+    /** 按投产计划机种顺序、大替代组只保留一组（首见料号代表）。 */
+    public List<MaterialBlock> distinctMaterialsByAltGroupInModelOrder(BnIntegrateValues values) {
+        Set<String> seenGroup = new LinkedHashSet<>();
+        List<MaterialBlock> out = new ArrayList<>();
+        for (String model : models) {
+            for (MaterialBlock b : materialsForModel(model)) {
+                if (b.materialNo.isEmpty()) {
+                    continue;
+                }
+                if (!seenGroup.add(values.altGroupExportKey(b.materialNo))) {
                     continue;
                 }
                 out.add(b);
@@ -435,6 +480,18 @@ public final class BnExportContext {
             this.parentPn = parentPn;
             this.versionRev = versionRev;
         }
+    }
+
+    private static Map<String, String> loadSheetTitlesByModel(JdbcTemplate jdbc, String user) {
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc,
+                "SELECT ModelName, MAX(SheetTitle) AS SheetTitle FROM dbo.BN_ProdPlan "
+                        + "WHERE UploadUser=? AND SheetTitle IS NOT NULL AND LTRIM(RTRIM(SheetTitle))<>'' "
+                        + "GROUP BY ModelName", user);
+        Map<String, String> map = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            map.put(String.valueOf(row.get("ModelName")).trim(), String.valueOf(row.get("SheetTitle")).trim());
+        }
+        return map;
     }
 
     private static Map<String, Map<String, PlanRow>> loadPlanRows(JdbcTemplate jdbc, String user) {

@@ -1,5 +1,5 @@
--- 瓶颈明细：分机种 Sheet 备注/折叠（按 Sheet 名 + 行号 + 料号回写）
--- LayoutRow=0 存 SheetOutline(JSON)；其余行存 Remark / SupplierRemark / MaterialNo
+-- 瓶颈明细：分机种 Sheet 备注/折叠（按 Sheet 名 + 料号 + 块内行 1~5 回写）
+-- LayoutRow=0 存 SheetOutline(JSON)；LayoutRow 1~5 为料号块内行号（非 Excel 绝对行）
 
 SET QUOTED_IDENTIFIER ON;
 GO
@@ -23,8 +23,9 @@ CREATE TABLE dbo.BN_SheetExtra
 );
 GO
 
-CREATE UNIQUE NONCLUSTERED INDEX UX_BN_SheetExtra_User_Sheet_Row
-    ON dbo.BN_SheetExtra (UploadUser, SheetName, LayoutRow);
+CREATE UNIQUE NONCLUSTERED INDEX UX_BN_SheetExtra_User_Sheet_Pn_Line
+    ON dbo.BN_SheetExtra (UploadUser, SheetName, MaterialNo, LayoutRow)
+    WHERE LayoutRow >= 1 AND LayoutRow <= 5 AND MaterialNo IS NOT NULL;
 GO
 
 CREATE NONCLUSTERED INDEX IX_BN_SheetExtra_User_Sheet

@@ -1,4 +1,5 @@
 -- 拆月成周：按 UploadUser 隔离；UPDATE 月列→第4周 + INSERT 前三周空
+-- 投产计划/需求汇总须在 Excel 中先拆周并上传；Java 校验通过后本过程主要拆 RD/到料（投产无月列时自动跳过）
 -- @Week1~@Week4 由 Java BnMonthWeekSplitter 传入（含反引号 `，如 7/1`7/7）；与此前验证通过的 6 参数版本一致
 -- BN_WeekLabelsForMonth 仅作 sqlcmd 手测/校验，正常拆月走 Java 传参
 -- 升级请手动执行本脚本（CREATE OR ALTER）；服务启动不会自动重跑
@@ -138,12 +139,37 @@ BEGIN
             WHERE UploadUser = @UploadUser AND ImportBatchId = @ActiveBatchId
               AND (PeriodLabel = @MonthLabel OR PeriodColNo > @Col);
 
-            INSERT INTO dbo.BN_ProdPlan (UploadUser, RowNo, PeriodLabel, PeriodColNo, QtyValue, Factory, ModelName, ProcessStage, ImportBatchId)
-            SELECT @UploadUser, RowNo, @Week1, @Col, NULL, Factory, ModelName, ProcessStage, @ActiveBatchId FROM #bn_split_pp
+            INSERT INTO dbo.BN_ProdPlan (UploadUser, RowNo, PeriodLabel, PeriodColNo, QtyValue, Factory, ModelName,
+                    ProcessStage, ImportBatchId, SheetTitle, Remark, ProjectAux, PeriodRow2Caption, PeriodRow3Caption)
+            SELECT @UploadUser, pp.RowNo, @Week1, @Col, NULL, pp.Factory, pp.ModelName, pp.ProcessStage, @ActiveBatchId,
+                    m.SheetTitle, m.Remark, m.ProjectAux, m.PeriodRow2Caption, m.PeriodRow3Caption
+            FROM #bn_split_pp pp
+            OUTER APPLY (
+                SELECT TOP 1 SheetTitle, Remark, ProjectAux, PeriodRow2Caption, PeriodRow3Caption
+                FROM dbo.BN_ProdPlan p
+                WHERE p.UploadUser = @UploadUser AND p.ImportBatchId = @ActiveBatchId AND p.RowNo = pp.RowNo
+                ORDER BY p.Id
+            ) m
             UNION ALL
-            SELECT @UploadUser, RowNo, @Week2, @Col + 1, NULL, Factory, ModelName, ProcessStage, @ActiveBatchId FROM #bn_split_pp
+            SELECT @UploadUser, pp.RowNo, @Week2, @Col + 1, NULL, pp.Factory, pp.ModelName, pp.ProcessStage, @ActiveBatchId,
+                    m.SheetTitle, m.Remark, m.ProjectAux, m.PeriodRow2Caption, m.PeriodRow3Caption
+            FROM #bn_split_pp pp
+            OUTER APPLY (
+                SELECT TOP 1 SheetTitle, Remark, ProjectAux, PeriodRow2Caption, PeriodRow3Caption
+                FROM dbo.BN_ProdPlan p
+                WHERE p.UploadUser = @UploadUser AND p.ImportBatchId = @ActiveBatchId AND p.RowNo = pp.RowNo
+                ORDER BY p.Id
+            ) m
             UNION ALL
-            SELECT @UploadUser, RowNo, @Week3, @Col + 2, NULL, Factory, ModelName, ProcessStage, @ActiveBatchId FROM #bn_split_pp;
+            SELECT @UploadUser, pp.RowNo, @Week3, @Col + 2, NULL, pp.Factory, pp.ModelName, pp.ProcessStage, @ActiveBatchId,
+                    m.SheetTitle, m.Remark, m.ProjectAux, m.PeriodRow2Caption, m.PeriodRow3Caption
+            FROM #bn_split_pp pp
+            OUTER APPLY (
+                SELECT TOP 1 SheetTitle, Remark, ProjectAux, PeriodRow2Caption, PeriodRow3Caption
+                FROM dbo.BN_ProdPlan p
+                WHERE p.UploadUser = @UploadUser AND p.ImportBatchId = @ActiveBatchId AND p.RowNo = pp.RowNo
+                ORDER BY p.Id
+            ) m;
 
             DROP TABLE #bn_split_pp;
         END;

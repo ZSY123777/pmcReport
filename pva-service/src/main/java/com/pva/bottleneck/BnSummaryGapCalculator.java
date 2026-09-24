@@ -26,56 +26,21 @@ final class BnSummaryGapCalculator {
         BigDecimal demandCum = BigDecimal.ZERO;
         BigDecimal addCum = BigDecimal.ZERO;
         for (String period : periodLabels) {
-            demandCum = demandCum.add(totalDemandBefore(models, pn, proc, period, demandSummary, values));
-            addCum = addCum.add(totalDemandAfter(models, pn, proc, period, demandSummary, values))
-                    .add(periodQty.arrival(pn, period));
+            demandCum = demandCum.add(
+                    BnSummaryPeriodDemand.opticalDpPeriod(models, pn, proc, period, demandSummary, values));
+            addCum = addCum.add(arrivalForAltGroup(periodQty, values, pn, period));
             gaps.put(period, stock.subtract(demandCum).add(addCum));
         }
         return gaps;
     }
 
-    private static BigDecimal totalDemandBefore(List<String> models, String pn, String proc, String period,
-                                                BnDemandSummaryValues demandSummary, BnIntegrateValues values) {
-        BigDecimal usageSum = BigDecimal.ZERO;
-        for (String model : models) {
-            String ver = version(demandSummary, model, pn);
-            BigDecimal week = demandSummary.qty(BnDemandSummaryValues.GROUP_OPTICAL_DP, model, pn, ver, period);
-            BigDecimal usage = usageQty(values, demandSummary, model, proc, pn);
-            usageSum = usageSum.add(week.multiply(usage));
+    private static BigDecimal arrivalForAltGroup(BnPeriodQtyValues periodQty, BnIntegrateValues values,
+                                               String anchorPn, String period) {
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String member : values.altGroupMembers(anchorPn)) {
+            sum = sum.add(periodQty.arrival(member, period));
         }
-        return usageSum.multiply(BigDecimal.ONE.add(scrapFactor(values, models.get(0), proc, pn)));
-    }
-
-    private static BigDecimal totalDemandAfter(List<String> models, String pn, String proc, String period,
-                                               BnDemandSummaryValues demandSummary, BnIntegrateValues values) {
-        BigDecimal usageSum = BigDecimal.ZERO;
-        for (String model : models) {
-            String ver = version(demandSummary, model, pn);
-            BigDecimal week = demandSummary.qty(BnDemandSummaryValues.GROUP_BN_ALLOC, model, pn, ver, period);
-            BigDecimal usage = usageQty(values, demandSummary, model, proc, pn);
-            usageSum = usageSum.add(week.multiply(usage));
-        }
-        return usageSum.multiply(BigDecimal.ONE.add(scrapFactor(values, models.get(0), proc, pn)));
-    }
-
-    private static BigDecimal usageQty(BnIntegrateValues values, BnDemandSummaryValues demandSummary,
-                                       String model, String proc, String pn) {
-        BigDecimal qty = values.bomQty(model, proc, pn);
-        if (qty != null && qty.compareTo(BigDecimal.ZERO) != 0) {
-            return qty;
-        }
-        BigDecimal dsQty = demandSummary.qtyBomFor(model, pn);
-        return dsQty == null ? BigDecimal.ZERO : dsQty;
-    }
-
-    private static BigDecimal scrapFactor(BnIntegrateValues values, String model, String proc, String pn) {
-        BigDecimal scrap = values.resolveScrapNumeric(model, proc, pn);
-        return scrap == null ? BigDecimal.ZERO : scrap;
-    }
-
-    private static String version(BnDemandSummaryValues demandSummary, String model, String pn) {
-        String ver = demandSummary.versionFor(model, pn);
-        return ver == null ? "" : ver;
+        return sum;
     }
 
     private static BigDecimal nz(BigDecimal val) {

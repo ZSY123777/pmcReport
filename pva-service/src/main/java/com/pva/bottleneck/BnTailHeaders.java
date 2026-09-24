@@ -1,10 +1,10 @@
 package com.pva.bottleneck;
 
-/** 输出表尾部列表头（对齐 poi {@link com.poi.bottleneck.integrate.BottleneckTailHeaders}）。 */
+/** 分机种 Sheet 尾部列表头（对齐参考 xlsm / {@link BnTailFormulaBuilder}）。 */
 public final class BnTailHeaders {
 
     public static final String GAP_DAYS = "缺料天数";
-    public static final String MOQ = "最小起订量";
+    public static final String MOQ = "最小包装量";
     public static final String PROJ_LT = "项目需求 L/T";
     public static final String TOTAL_LT = "总需求 L/T";
     public static final String PROJ_REPL = "项目补单核算";

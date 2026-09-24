@@ -28,12 +28,10 @@ class BnOoxmlFormulaSanitizerTest {
     }
 
     @Test
-    void prepareForStoragePrefixesFilterForGapDays() {
+    void prepareForStorageLeavesGapDaysMinIfIntact() {
         String raw = BnTailFormulaBuilder.gapDays(4, 8, 10);
         String stored = BnOoxmlFormulaSanitizer.prepareForStorage(raw);
-        assertTrue(stored.contains("_xlfn.FILTER"), stored);
-        assertTrue(stored.contains("_xlfn.LET"), stored);
-        assertFalse(stored.contains("FILTER(") && !stored.contains("_xlfn.FILTER"), stored);
+        assertTrue(stored.contains("MIN(IF("), stored);
     }
 
     @Test

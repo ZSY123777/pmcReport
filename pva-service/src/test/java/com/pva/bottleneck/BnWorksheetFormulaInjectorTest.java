@@ -24,7 +24,7 @@ class BnWorksheetFormulaInjectorTest {
         List<BnFormulaRegistry.Entry> formulas = new java.util.ArrayList<>();
         for (int r = 1; r <= 500; r++) {
             for (int c = 1; c <= 20; c++) {
-                formulas.add(new BnFormulaRegistry.Entry(r, c, "SUM(A1:" + BnExcelRef.addr(c, r) + ")"));
+                formulas.add(new BnFormulaRegistry.Entry(null, r, c, "SUM(A1:" + BnExcelRef.addr(c, r) + ")", false));
             }
         }
         long t0 = System.nanoTime();
@@ -43,9 +43,9 @@ class BnWorksheetFormulaInjectorTest {
                 + "<row r=\"8\"><c r=\"D8\" s=\"2\"><v>100-0024</v></c></row>"
                 + "</sheetData></worksheet>";
         List<BnFormulaRegistry.Entry> formulas = List.of(
-                new BnFormulaRegistry.Entry(6, 20, "LET(x,1,x+1)"),
-                new BnFormulaRegistry.Entry(6, 21, "LET(x,1,x+1)"),
-                new BnFormulaRegistry.Entry(8, 20, "SUM(T8:U8)")
+                new BnFormulaRegistry.Entry(null, 6, 20, "LET(x,1,x+1)", false),
+                new BnFormulaRegistry.Entry(null, 6, 21, "LET(x,1,x+1)", false),
+                new BnFormulaRegistry.Entry(null, 8, 20, "SUM(T8:U8)", false)
         );
         String result = new String(BnWorksheetFormulaInjector.inject(
                 xml.getBytes(StandardCharsets.UTF_8), formulas), StandardCharsets.UTF_8);
@@ -53,5 +53,15 @@ class BnWorksheetFormulaInjectorTest {
         assertTrue(result.contains("<c r=\"U6\"><f t=\"normal\">"), result);
         assertTrue(result.contains("<c r=\"T8\"><f t=\"normal\">SUM(T8:U8)</f></c>"), result);
         assertTrue(result.contains("<v>100-0024</v>"), result);
+    }
+
+    @Test
+    void injectArrayFormulaUsesRefAttribute() {
+        String xml = "<worksheet><sheetData><row r=\"4\"><c r=\"AV4\" s=\"1\"/></row></sheetData></worksheet>";
+        List<BnFormulaRegistry.Entry> formulas = List.of(
+                new BnFormulaRegistry.Entry(null, 4, 48, "MIN(IF(S8:S8<0,1,0))", true));
+        String result = new String(BnWorksheetFormulaInjector.inject(
+                xml.getBytes(StandardCharsets.UTF_8), formulas), StandardCharsets.UTF_8);
+        assertTrue(result.contains("<f t=\"array\" ref=\"AV4\">"), result);
     }
 }

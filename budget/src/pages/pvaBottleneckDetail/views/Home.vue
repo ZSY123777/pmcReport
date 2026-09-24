@@ -2,12 +2,10 @@
   <div class="pva-page">
     <div class="pva-shell">
       <header class="pva-header">
-        <div>
+        <div class="pva-header-main">
           <h1 class="pva-title">瓶颈明细</h1>
           <p class="pva-sub">
-            上传时只入库 9 张源表（替代组、投产计划、BOM…）；文件里其他 Sheet（如 6.4T、瓶颈汇总格式）仅作版式参考，不会导入。
-            导出时由系统重新生成「瓶颈汇总」+ 各机种 Sheet（版式对齐参考表），并附带 9 张源表。
-            瓶颈汇总按 BOM 料号分块；每个料号展开需求汇总中该料号的全部机种（不限于投产计划机种），周量写原始值；总需求/缺口等行仍写公式。请先上传需求汇总。
+            本页用于导入瓶颈源数据，并生成带「瓶颈汇总」与各机种 Sheet 的完整 Excel；拆基准表后会自动生成拆周。
           </p>
         </div>
         <div class="header-tags">
@@ -18,45 +16,76 @@
         </div>
       </header>
 
+      <section class="sop" aria-label="操作流程">
+        <header class="sop-head">
+          <h2 class="sop-title">操作流程</h2>
+          <span class="sop-badge">拆基准表后会自动生成拆周</span>
+        </header>
+        <ol class="sop-steps">
+          <li v-for="step in sopSteps" :key="step.num" class="sop-step">
+            <div class="sop-step-index" aria-hidden="true">{{ step.num }}</div>
+            <div class="sop-step-card">
+              <h3 class="sop-step-name">{{ step.title }}</h3>
+              <p class="sop-step-action">{{ step.action }}</p>
+              <ul v-if="step.tags?.length" class="sop-tags">
+                <li v-for="tag in step.tags" :key="tag">{{ tag }}</li>
+              </ul>
+              <p v-if="step.note" class="sop-step-note">{{ step.note }}</p>
+            </div>
+            <div v-if="step.num < sopSteps.length" class="sop-arrow" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                <path
+                  d="M9 6l6 6-6 6"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </div>
+          </li>
+        </ol>
+        <aside class="sop-aside">
+          <h3 class="sop-aside-title">备注与 Sheet 名称</h3>
+          <p class="sop-aside-text">
+            分机种工作表上的<strong>备注 / 下单备注</strong>，其工作表标签名须与「投产计划」中的
+            <strong>Sheet名称</strong> 一致（与导出后各机种 Sheet 标签相同，≤31 字）。
+            名称不一致时，上传不会写入这些备注，再次导出也不会带回。
+          </p>
+        </aside>
+        <p class="sop-foot">投产计划为库内预览；变更后请「刷新投产计划」或重新上传。</p>
+      </section>
+
       <section class="toolbar">
         <el-upload
+          :key="uploadKey"
+          ref="uploadRef"
           :auto-upload="false"
           :show-file-list="true"
           :limit="1"
           accept=".xlsx,.xls"
+          :disabled="importing || exporting"
           :on-change="onFileChange"
           :on-remove="onFileRemove"
+          :on-exceed="onUploadExceed"
         >
           <el-button type="primary">选择 Excel</el-button>
         </el-upload>
-        <el-button type="success" :loading="importing" :disabled="!selectedFile" @click="doImport">
+        <el-button
+          type="success"
+          :loading="importing"
+          :disabled="!selectedFile || exporting"
+          @click="doImport"
+        >
           {{ importing ? '导入中…' : '上传并替换我的数据' }}
         </el-button>
-        <el-button :loading="exporting" @click="doExport">
+        <el-button :loading="exporting" :disabled="importing" @click="doExport">
           {{ exporting ? '生成中…' : '生成瓶颈并导出' }}
-        </el-button>
-        <el-select
-          v-model="splitMonth"
-          placeholder="拆月月份"
-          clearable
-          filterable
-          style="width: 160px"
-          :disabled="!splitMonthOptions.length && !prodPlanRows.length"
-        >
-          <el-option
-            v-for="m in splitMonthOptions"
-            :key="m"
-            :label="m"
-            :value="m"
-          />
-        </el-select>
-        <el-button :loading="splitting" :disabled="!splitMonth" @click="doSplitMonth">
-          {{ splitting ? '拆月中…' : '拆月成周' }}
         </el-button>
         <el-button text @click="loadProdPlan">刷新投产计划</el-button>
       </section>
 
-      <h2 class="section-title">投产计划</h2>
+      <h2 class="section-title">投产计划（库内预览）</h2>
       <div class="prod-plan-wrap">
         <el-table
           :data="prodPlanRows"
@@ -69,6 +98,8 @@
           <el-table-column prop="factory" label="工厂" min-width="80" />
           <el-table-column prop="model" label="机种" min-width="220" show-overflow-tooltip />
           <el-table-column prop="processStage" label="制程" min-width="100" />
+          <el-table-column prop="sheetTitle" label="Sheet名称" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="remark" label="备注" min-width="160" show-overflow-tooltip />
           <el-table-column v-if="viewAll" prop="uploadUser" label="提交人" min-width="100" />
           <el-table-column
             v-for="(period, idx) in prodPlanPeriods"
@@ -101,29 +132,44 @@
 <script>
 import { ElLoading, ElMessage, ElMessageBox } from 'element-plus'
 import {
-  applyBnSplitMonth,
   checkPvaHealth,
   exportBnExcel,
   formatBnDuration,
   getBnExportWarnings,
   getBnScope,
   getBnProdPlan,
-  getBnSplitMonthMonths,
   importBnExcel,
-  readPvaError,
-  waitBnSplitMonthDone
+  readPvaError
 } from '../api/pva'
-
-function isBnMonthLabel(label) {
-  if (!label) return false
-  const t = String(label).trim()
-  return /^\d{1,2}月-\d{2}$/.test(t) || /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2}$/i.test(t)
-}
 
 export default {
   name: 'PvaBottleneckDetailHome',
   data() {
     return {
+      sopSteps: [
+        {
+          num: 1,
+          title: '上传瓶颈表',
+          action: '选择 Excel →「上传并替换我的数据」（含分机种 Sheet 备注回写）',
+          tags: [
+            '大替代组',
+            '投产计划',
+            'BOM清单',
+            '物料主数据',
+            'RD总需求',
+            '库存数据',
+            '库存禁用',
+            '到料计划',
+            '库位归属'
+          ]
+        },
+        {
+          num: 2,
+          title: '生成并导出',
+          action: '点击「生成瓶颈并导出」',
+          note: '输出瓶颈汇总与各机种 Sheet；Sheet 标签与投产计划「Sheet名称」对齐方可保留备注'
+        }
+      ],
       backendOk: false,
       scopeLabel: '加载中…',
       prodPlanRows: [],
@@ -132,11 +178,9 @@ export default {
       selectedFile: null,
       importing: false,
       exporting: false,
-      splitting: false,
-      splitMonthOptions: [],
-      splitMonth: '',
       lastImport: '',
-      lastError: ''
+      lastError: '',
+      uploadKey: 0
     }
   },
   async mounted() {
@@ -158,41 +202,6 @@ export default {
         this.scopeLabel = '未登录'
       }
       await this.loadProdPlan()
-      await this.loadSplitMonthOptions()
-    },
-    syncSplitMonthOptions(apiMonths, defaultMonth) {
-      const merged = []
-      const seen = new Set()
-      const add = (m) => {
-        if (!m || seen.has(m)) return
-        seen.add(m)
-        merged.push(m)
-      }
-      for (const m of apiMonths || []) add(m)
-      for (const p of this.prodPlanPeriods || []) {
-        if (isBnMonthLabel(p)) add(p)
-      }
-      this.splitMonthOptions = merged
-      if (!this.splitMonth && defaultMonth) {
-        this.splitMonth = defaultMonth
-      } else if (!this.splitMonth && merged.length) {
-        this.splitMonth = merged[0]
-      } else if (this.splitMonth && merged.length && !merged.includes(this.splitMonth)) {
-        this.splitMonth = merged[0]
-      }
-    },
-    async loadSplitMonthOptions() {
-      try {
-        const res = await getBnSplitMonthMonths()
-        if (res.data?.code !== 200) {
-          this.syncSplitMonthOptions([], '')
-          return
-        }
-        const data = res.data?.data || {}
-        this.syncSplitMonthOptions(data.months, data.defaultMonth)
-      } catch (e) {
-        this.syncSplitMonthOptions([], '')
-      }
     },
     prodPlanRowClass({ row }) {
       return row?.groupEnd ? 'group-end' : ''
@@ -213,7 +222,6 @@ export default {
         this.viewAll = Boolean(data.viewAll)
         this.prodPlanPeriods = data.periods || []
         this.prodPlanRows = data.rows || []
-        this.syncSplitMonthOptions(this.splitMonthOptions, this.splitMonth)
       } catch (e) {
         this.prodPlanRows = []
         this.prodPlanPeriods = []
@@ -225,6 +233,18 @@ export default {
     },
     onFileRemove() {
       this.selectedFile = null
+    },
+    onUploadExceed(files) {
+      const upload = this.$refs.uploadRef
+      if (!upload || !files?.length) return
+      upload.clearFiles()
+      const raw = files[0]
+      upload.handleStart(raw)
+      this.selectedFile = raw
+    },
+    resetUpload() {
+      this.selectedFile = null
+      this.uploadKey += 1
     },
     showErrorDialog(title, message) {
       const text = message || '操作失败'
@@ -276,47 +296,21 @@ export default {
           .join('\n')
         this.lastImport = detail.replace(/\n/g, '；')
         await this.loadProdPlan()
-        await this.loadSplitMonthOptions()
         loading.close()
         loading = null
-        await this.showSuccessDialog('上传成功', detail ? `数据已替换完成。\n\n${detail}` : '数据已替换完成。')
+        await this.showSuccessDialog(
+          '上传成功',
+          detail
+            ? `数据已替换完成；下方投产计划预览已刷新。\n\n${detail}`
+            : '数据已替换完成；下方投产计划预览已刷新。'
+        )
+        this.resetUpload()
       } catch (e) {
         const msg = readPvaError(e)
         this.showErrorDialog('导入失败', msg)
       } finally {
         if (loading) loading.close()
         this.importing = false
-      }
-    },
-    async doSplitMonth() {
-      if (!this.splitMonth) return
-      this.splitting = true
-      this.lastError = ''
-      let loading = ElLoading.service({
-        lock: true,
-        fullscreen: true,
-        text: '正在拆月成周并写入数据库，数据量大时可能需要 1～3 分钟，请勿关闭页面…'
-      })
-      try {
-        const res = await applyBnSplitMonth(this.splitMonth)
-        if (res.data?.code !== 200) {
-          throw new Error(readPvaError(res))
-        }
-        loading.setText('拆月已在后台执行，正在等待完成…')
-        const summary = await waitBnSplitMonthDone()
-        await this.loadProdPlan()
-        await this.loadSplitMonthOptions()
-        loading.close()
-        loading = null
-        await this.showSuccessDialog(
-          '拆月成周成功',
-          `${summary}\n\n数据库已按周更新，可直接点「生成瓶颈并导出」。`
-        )
-      } catch (e) {
-        this.showErrorDialog('拆月成周失败', readPvaError(e))
-      } finally {
-        if (loading) loading.close()
-        this.splitting = false
       }
     },
     async doExport() {
@@ -346,6 +340,8 @@ export default {
           '导出成功',
           `Excel 已生成并开始下载。${timingText}\n\n若浏览器未弹出保存，请检查下载栏或是否被拦截。`
         )
+        this.resetUpload()
+        await this.loadProdPlan()
       } catch (e) {
         const msg = readPvaError(e)
         this.showErrorDialog('导出失败', msg)
@@ -383,10 +379,213 @@ export default {
   margin-bottom: 8px;
 }
 
+.pva-header-main {
+  flex: 1;
+  min-width: 0;
+}
+
 .pva-sub {
   color: #64748b;
   line-height: 1.6;
   max-width: 960px;
+  margin: 0;
+}
+
+.sop {
+  margin-bottom: 18px;
+  padding: 18px 20px 14px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 6%);
+}
+
+.sop-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 16px;
+}
+
+.sop-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #0f172a;
+  letter-spacing: 0.02em;
+}
+
+.sop-badge {
+  font-size: 12px;
+  font-weight: 500;
+  color: #1d4ed8;
+  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+  border: 1px solid #bfdbfe;
+  padding: 4px 12px;
+  border-radius: 999px;
+  line-height: 1.4;
+}
+
+.sop-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0;
+}
+
+.sop-step {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  gap: 12px;
+}
+
+.sop-step-index {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(145deg, #3b82f6 0%, #2563eb 100%);
+  border-radius: 10px;
+  box-shadow: 0 2px 6px rgb(37 99 235 / 35%);
+}
+
+.sop-step:nth-child(2) .sop-step-index {
+  background: linear-gradient(145deg, #10b981 0%, #059669 100%);
+  box-shadow: 0 2px 6px rgb(5 150 105 / 35%);
+}
+
+.sop-step-card {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.sop-step-name {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.35;
+}
+
+.sop-step-action {
+  margin: 0;
+  font-size: 13px;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.sop-step-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.4;
+}
+
+.sop-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sop-tags li {
+  font-size: 11px;
+  color: #334155;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 2px 8px;
+  line-height: 1.5;
+}
+
+.sop-arrow {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  color: #94a3b8;
+  margin: 0 4px;
+}
+
+.sop-aside {
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+}
+
+.sop-aside-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #92400e;
+}
+
+.sop-aside-text {
+  margin: 0;
+  font-size: 12px;
+  color: #78350f;
+  line-height: 1.55;
+}
+
+.sop-aside-text strong {
+  font-weight: 600;
+  color: #92400e;
+}
+
+.sop-foot {
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid #f1f5f9;
+  font-size: 12px;
+  color: #94a3b8;
+  line-height: 1.5;
+}
+
+@media (max-width: 900px) {
+  .sop-steps {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .sop-step {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .sop-arrow {
+    display: none;
+  }
+
+  .sop-step:not(:last-child)::after {
+    content: '';
+    display: block;
+    width: 2px;
+    height: 12px;
+    margin: 4px auto 0 17px;
+    background: #cbd5e1;
+    border-radius: 1px;
+  }
 }
 
 .header-tags {
@@ -407,11 +606,12 @@ export default {
 .section-title {
   font-size: 16px;
   font-weight: 600;
-  margin: 0 0 10px;
+  margin: 0 0 6px;
   color: #334155;
 }
 
 .prod-plan-wrap {
+  margin-top: 8px;
   overflow-x: auto;
 }
 

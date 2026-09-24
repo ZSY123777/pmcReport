@@ -266,7 +266,7 @@ public final class BnSummaryLayout {
 
     /**
      * 大替代组料号竖排目标行：首机种分配前/后、其他机种分配前/后、到料、总需求、总缺口、订单缺口…
-     * {@code pnHeaderRows} 恒为 0，料号写在块内业务行而非额外表头行。
+     * 超过 2 颗料时 D 列用块首单元格换行竖排，库存仍写在对应 slot 行。
      */
     public static java.util.List<Integer> altPnRowSlots(int blockFirst, int planCount, int otherDetailCount) {
         java.util.List<Integer> slots = new java.util.ArrayList<>();

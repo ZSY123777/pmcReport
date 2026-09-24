@@ -25,11 +25,8 @@ class BnSummaryGapCalculatorTest {
         Map<String, BigDecimal> gaps = BnSummaryGapCalculator.gapBeforeByPeriod(
                 values, demand, periodQty, "140-1748", "PCBA", models, periods);
 
-        BigDecimal totalBefore = BigDecimal.valueOf(150).multiply(BigDecimal.valueOf(2))
-                .multiply(BigDecimal.valueOf(1.05));
-        BigDecimal totalAfter = BigDecimal.valueOf(90).multiply(BigDecimal.valueOf(2))
-                .multiply(BigDecimal.valueOf(1.05));
-        BigDecimal expected = BigDecimal.valueOf(100).subtract(totalBefore).add(totalAfter).add(BigDecimal.TEN);
+        BigDecimal totalBefore = BigDecimal.valueOf(150).multiply(BigDecimal.valueOf(1.05));
+        BigDecimal expected = BigDecimal.valueOf(100).subtract(totalBefore).add(BigDecimal.TEN);
         assertEquals(0, expected.compareTo(gaps.get("9/1~9/7")));
     }
 

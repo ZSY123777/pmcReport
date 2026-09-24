@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { withMc } from '../../pvaShared/mc'
+import { bottleneckExportFallbackName, filenameFromResponse } from '../../pvaShared/download'
 
 const pvaRequest = axios.create({
   baseURL: process.env.VUE_APP_PVA_API_BASE_URL || '/pva-api',
@@ -14,7 +15,12 @@ export function readPvaError(errOrRes) {
   }
   const res = errOrRes.response
   if (res?.data?.message) return res.data.message
-  if (typeof errOrRes.message === 'string' && errOrRes.message) return errOrRes.message
+  const code = errOrRes.code
+  const msg = typeof errOrRes.message === 'string' ? errOrRes.message : ''
+  if (code === 'ERR_NETWORK' || /network error/i.test(msg)) {
+    return '网络连接中断（常见于大文件导出后立刻再上传）。请稍等几秒后重选文件，或刷新页面再试。'
+  }
+  if (msg) return msg
   return '操作失败'
 }
 
@@ -34,17 +40,29 @@ export function getBnExportWarnings() {
   return pvaRequest.get('/bottleneck-detail/export-warnings', { params: withMc() })
 }
 
-export function importBnExcel(file) {
-  const formData = new FormData()
-  formData.append('file', file)
-  return pvaRequest.post('/bottleneck-detail/import', formData, {
-    params: withMc(),
-    timeout: 600000,
-    transformRequest: [(data, headers) => {
-      delete headers['Content-Type']
-      return data
-    }]
-  })
+export async function importBnExcel(file) {
+  const postOnce = () => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return pvaRequest.post('/bottleneck-detail/import', formData, {
+      params: withMc(),
+      timeout: 600000,
+      responseType: 'json',
+      transformRequest: [(data, headers) => {
+        delete headers['Content-Type']
+        return data
+      }]
+    })
+  }
+  try {
+    return await postOnce()
+  } catch (err) {
+    if (err?.code === 'ERR_NETWORK') {
+      await new Promise((r) => setTimeout(r, 800))
+      return postOnce()
+    }
+    throw err
+  }
 }
 
 function saveBlob(data, filename) {
@@ -84,14 +102,15 @@ export function getBnSplitMonthMonths() {
 export function applyBnSplitMonth(month) {
   return pvaRequest.post('/bottleneck-detail/split-month/apply', null, {
     params: withMc({ month }),
-    timeout: 60000
+    // 同步校验 + 大库 COUNT 可能较慢，与导入/导出一致用 10 分钟
+    timeout: 600000
   })
 }
 
 export function getBnSplitMonthJobStatus() {
   return pvaRequest.get('/bottleneck-detail/split-month/job-status', {
     params: withMc(),
-    timeout: 30000
+    timeout: 120000
   })
 }
 
@@ -139,7 +158,8 @@ export async function exportBnExcel() {
       throw new Error(await readBlobError(blob))
     }
   }
-  saveBlob(blob, '瓶颈明细导出.xlsx')
+  const downloadName = filenameFromResponse(res, bottleneckExportFallbackName())
+  saveBlob(blob, downloadName)
   return {
     clientMs,
     serverMs: Number.isFinite(serverMs) ? serverMs : null

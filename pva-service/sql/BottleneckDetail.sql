@@ -295,6 +295,16 @@ GO
 -- PATCH: 已有库迁移为文本时间列 + PeriodColNo 排序
 IF COL_LENGTH('dbo.BN_ProdPlan', 'PeriodColNo') IS NULL
     ALTER TABLE dbo.BN_ProdPlan ADD PeriodColNo INT NULL;
+IF COL_LENGTH('dbo.BN_ProdPlan', 'SheetTitle') IS NULL
+    ALTER TABLE dbo.BN_ProdPlan ADD SheetTitle NVARCHAR(31) NULL;
+IF COL_LENGTH('dbo.BN_ProdPlan', 'Remark') IS NULL
+    ALTER TABLE dbo.BN_ProdPlan ADD Remark NVARCHAR(2000) NULL;
+IF COL_LENGTH('dbo.BN_ProdPlan', 'ProjectAux') IS NULL
+    ALTER TABLE dbo.BN_ProdPlan ADD ProjectAux NVARCHAR(500) NULL;
+IF COL_LENGTH('dbo.BN_ProdPlan', 'PeriodRow2Caption') IS NULL
+    ALTER TABLE dbo.BN_ProdPlan ADD PeriodRow2Caption NVARCHAR(80) NULL;
+IF COL_LENGTH('dbo.BN_ProdPlan', 'PeriodRow3Caption') IS NULL
+    ALTER TABLE dbo.BN_ProdPlan ADD PeriodRow3Caption NVARCHAR(80) NULL;
 IF COL_LENGTH('dbo.BN_RdDemand', 'PeriodColNo') IS NULL
     ALTER TABLE dbo.BN_RdDemand ADD PeriodColNo INT NULL;
 IF COL_LENGTH('dbo.BN_ArrivalPlan', 'PeriodColNo') IS NULL

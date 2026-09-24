@@ -10,7 +10,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * 导出落盘：POI 写值/样式 → zip 内直写公式（不经 POI 公式引擎）。
+ * 导出落盘两阶段（与「整本 POI 写 xlsx」的关系见 {@link BnZipXlsxFinisher}）：
+ * <ol>
+ *   <li>POI {@code wb.write}：把单元格值/样式/合并等写成标准 xlsx（zip），公式格在 POI 里多为空壳</li>
+ *   <li>{@link BnZipXlsxFinisher}：只 patch 登记簿里的 worksheet.xml，写入 {@code <f>}，不经 POI 公式引擎</li>
+ * </ol>
  */
 final class BnWorkbookFinish {
 
@@ -18,13 +22,26 @@ final class BnWorkbookFinish {
     }
 
     static byte[] finishExport(SXSSFWorkbook wb, int weekCount, BnFormulaRegistry registry) throws IOException {
+        int summarySlot = BnSheetNames.rawSheets().size();
+        if (wb.getSheetIndex(BnSummaryLayout.SHEET) >= 0) {
+            wb.setSheetOrder(BnSummaryLayout.SHEET, summarySlot);
+        }
+        if (registry != null) {
+            registry.alignToWorkbook(wb);
+        }
         flushAll(wb);
+        BnModelColumnOutline.applyAllModelSheets(wb, weekCount);
         Path tmp = Files.createTempFile("bn-wb-", ".xlsx");
         try {
+            long tWrite = System.currentTimeMillis();
             try (OutputStream out = Files.newOutputStream(tmp)) {
                 wb.write(out);
             }
-            return BnZipXlsxFinisher.finish(tmp, registry);
+            BnExportSession.finishPoiWriteMs(System.currentTimeMillis() - tWrite);
+            long tZip = System.currentTimeMillis();
+            byte[] out = BnZipXlsxFinisher.finish(tmp, registry);
+            BnExportSession.finishZipInjectMs(System.currentTimeMillis() - tZip);
+            return out;
         } finally {
             Files.deleteIfExists(tmp);
         }

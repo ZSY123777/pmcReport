@@ -7,6 +7,7 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -21,6 +22,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class BnSummaryAltGroupExporterTest {
 
+    @BeforeEach
+    void resetImportBatchCache() {
+        BnTestImportBatchReset.clearCachedEnabledFlag();
+    }
+
     @Test
     void summaryKeepsDistinctAltGroupPnsOnHeaderRows() throws Exception {
         byte[] bytes;
@@ -30,7 +36,12 @@ class BnSummaryAltGroupExporterTest {
             for (String name : BnSheetNames.rawSheets()) {
                 wb.createSheet(name);
             }
-            new BnIntegrateExporter(altGroupJdbc()).export(wb, styles, "tester");
+            JdbcTemplate jdbc = altGroupJdbc();
+            BnExportContext ctx = BnExportContext.load(jdbc, "tester");
+            BnIntegrateValues values = BnIntegrateValues.load(jdbc, "tester");
+            BnDemandSummaryValues demandSummary = BnDemandSummaryValues.load(jdbc);
+            BnPeriodQtyValues periodQty = BnPeriodQtyValues.load(jdbc, "tester");
+            new BnSummaryExporter().export(wb, ctx, values, demandSummary, periodQty);
             bytes = BnTestExport.finish(wb, 2);
             wb.dispose();
         } finally {
@@ -47,8 +58,13 @@ class BnSummaryAltGroupExporterTest {
             assertEquals("140-1319", cellText(summary, modelBefore, BnSummaryLayout.COL_PN));
             assertEquals("140-1473", cellText(summary, modelAfter, BnSummaryLayout.COL_PN));
             assertEquals("140-1694", cellText(summary, arrival, BnSummaryLayout.COL_PN));
+            assertEquals(40.0, cellNum(summary, modelBefore, BnSummaryLayout.COL_STK), 0.001);
+            assertEquals(25.0, cellNum(summary, modelAfter, BnSummaryLayout.COL_STK), 0.001);
+            assertEquals(15.0, cellNum(summary, arrival, BnSummaryLayout.COL_STK), 0.001);
             assertEquals(BnSummaryLayout.blockSize(1, 0, 0),
                     BnSummaryLayout.blockSize(1, 0));
+            assertEquals("800G OSFP CDGR4+ Gen2",
+                    cellText(summary, modelBefore, BnSummaryLayout.COL_MODEL));
             assertEquals(79.0, summary.getRow(blockFirst - 1).getCell(BnSummaryLayout.COL_STK - 1).getNumericCellValue(),
                     0.001);
 
@@ -60,7 +76,19 @@ class BnSummaryAltGroupExporterTest {
         }
     }
 
-    private static String cellText(Sheet sheet, int row1, int col1) {
+    static double cellNum(Sheet sheet, int row1, int col1) {
+        Row row = sheet.getRow(row1 - 1);
+        if (row == null) {
+            return 0;
+        }
+        Cell cell = row.getCell(col1 - 1);
+        if (cell == null) {
+            return 0;
+        }
+        return cell.getNumericCellValue();
+    }
+
+    static String cellText(Sheet sheet, int row1, int col1) {
         Row row = sheet.getRow(row1 - 1);
         if (row == null) {
             return "";
@@ -79,7 +107,13 @@ class BnSummaryAltGroupExporterTest {
         return new JdbcTemplate() {
             @Override
             public <T> T queryForObject(String sql, Class<T> requiredType, Object... args) {
-                if (sql.contains("INFORMATION_SCHEMA.TABLES") || sql.contains("COUNT(1)")) {
+                if (sql.contains("sys.columns") || sql.contains("BN_ImportActive")) {
+                    return requiredType.cast(Integer.valueOf(0));
+                }
+                if (sql.contains("INFORMATION_SCHEMA.TABLES")) {
+                    return requiredType.cast(Integer.valueOf(1));
+                }
+                if (sql.contains("COUNT(1)")) {
                     return requiredType.cast(Integer.valueOf(1));
                 }
                 return requiredType.cast(Integer.valueOf(0));

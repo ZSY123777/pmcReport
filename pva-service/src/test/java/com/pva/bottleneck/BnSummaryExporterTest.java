@@ -103,6 +103,10 @@ class BnSummaryExporterTest {
             assertTrue(totalF.contains("SUMPRODUCT"), totalF);
             assertFalse(totalF.contains("N(T"), "N() on week range zeros total demand: " + totalF);
             assertTrue(totalF.contains("*(1+"), totalF);
+            String usageCol = BnExcelRef.colLetter(BnSummaryLayout.COL_QTY);
+            assertFalse(totalF.contains(usageCol + BnSummaryLayout.modelStartRow(BnSummaryLayout.ROW_DATA_START, 0, 0)
+                            + ":" + usageCol),
+                    "total demand must not multiply 用量列: " + totalF);
             int demandEnd = BnSummaryLayout.totalDemandModelEndRow(
                     BnSummaryLayout.ROW_DATA_START, 0, planCount, otherCount);
             int otherSummary = BnSummaryLayout.otherSummaryBeforeRow(

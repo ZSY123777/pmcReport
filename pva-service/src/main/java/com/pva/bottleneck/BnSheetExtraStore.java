@@ -10,11 +10,13 @@ import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * 分机种 Sheet 用户填写内容：按 Sheet 名 + 行号 + 料号 回写备注。
+ * 分机种 Sheet 用户填写内容：按 Sheet 名 + 料号 + 块内行号(1~5) 回写备注（不绑 Excel 绝对行）。
  */
 public final class BnSheetExtraStore {
 
@@ -23,10 +25,14 @@ public final class BnSheetExtraStore {
     /** 集成中间表，不是机种备注区，不参与 SheetExtra 导入 */
     static final String SHEET_L1_META = "_L1Meta";
 
-    /** Sheet + LayoutRow + MaterialNo */
-    private final Map<String, RowExtra> fullByKey = new HashMap<>();
-    /** 旧数据兼容：未存料号时按 Sheet + 行号 */
-    private final Map<String, RowExtra> rowByKey = new HashMap<>();
+    private static final String[] BLOCK_ROW_LABELS = {"其他机种", "到料计划", "投产缺口", "订单缺口"};
+
+    /** Sheet + BlockLine(1~5) + MaterialNo */
+    private final Map<String, RowExtra> blockByKey = new HashMap<>();
+    /** 旧版：Sheet + Excel LayoutRow + MaterialNo */
+    private final Map<String, RowExtra> legacyFullByKey = new HashMap<>();
+    /** 旧版：Sheet + Excel 行号 */
+    private final Map<String, RowExtra> legacyRowByKey = new HashMap<>();
     private final Map<String, List<OutlineGroup>> outlinesBySheet = new HashMap<>();
 
     private BnSheetExtraStore() {
@@ -51,30 +57,50 @@ public final class BnSheetExtraStore {
             }
             String pn = normalizePn(str(row.get("MaterialNo")));
             RowExtra extra = new RowExtra(str(row.get("Remark")), str(row.get("SupplierRemark")));
-            store.fullByKey.put(fullKey(sheet, layoutRow, pn), extra);
-            store.rowByKey.put(rowKey(sheet, layoutRow), extra);
+            if (layoutRow >= 1 && layoutRow <= BnOutLayout.BLOCK_SIZE) {
+                store.blockByKey.put(blockKey(sheet, pn, layoutRow), extra);
+            } else {
+                store.legacyFullByKey.put(legacyFullKey(sheet, layoutRow, pn), extra);
+                store.legacyRowByKey.put(legacyRowKey(sheet, layoutRow), extra);
+            }
         }
         return store;
     }
 
-    /** Sheet 名 + 行号 + 料号；旧数据无料号时回退 Sheet + 行号。 */
-    public String remark(String sheetName, String materialNo, int layoutRow) {
-        RowExtra extra = lookup(sheetName, materialNo, layoutRow);
+    /** Sheet + 块内行 1~5 + 料号；{@code legacyExcelRow} 仅兼容旧库绝对行号。 */
+    public String remark(String sheetName, String materialNo, int blockLine, int legacyExcelRow) {
+        RowExtra extra = lookup(sheetName, materialNo, blockLine, legacyExcelRow);
         return extra == null ? "" : extra.remark;
     }
 
-    public String supplierRemark(String sheetName, String materialNo, int layoutRow) {
-        RowExtra extra = lookup(sheetName, materialNo, layoutRow);
+    public String supplierRemark(String sheetName, String materialNo, int blockLine, int legacyExcelRow) {
+        RowExtra extra = lookup(sheetName, materialNo, blockLine, legacyExcelRow);
         return extra == null ? "" : extra.supplierRemark;
     }
 
-    private RowExtra lookup(String sheetName, String materialNo, int layoutRow) {
+    private RowExtra lookup(String sheetName, String materialNo, int blockLine, int legacyExcelRow) {
         String sheet = normalizeSheetName(sheetName);
-        RowExtra extra = fullByKey.get(fullKey(sheet, layoutRow, materialNo));
-        if (extra != null) {
-            return extra;
+        String pn = normalizePn(materialNo);
+        if (blockLine >= 1 && blockLine <= BnOutLayout.BLOCK_SIZE) {
+            RowExtra extra = blockByKey.get(blockKey(sheet, pn, blockLine));
+            if (extra != null) {
+                return extra;
+            }
         }
-        return rowByKey.get(rowKey(sheet, layoutRow));
+        if (legacyExcelRow >= BnOutLayout.ROW_DATA_START) {
+            RowExtra extra = legacyFullByKey.get(legacyFullKey(sheet, legacyExcelRow, pn));
+            if (extra != null) {
+                return extra;
+            }
+            if (!pn.isEmpty()) {
+                extra = legacyFullByKey.get(legacyFullKey(sheet, legacyExcelRow, ""));
+                if (extra != null) {
+                    return extra;
+                }
+            }
+            return legacyRowByKey.get(legacyRowKey(sheet, legacyExcelRow));
+        }
+        return null;
     }
 
     public List<OutlineGroup> outlines(String sheetName) {
@@ -89,11 +115,15 @@ public final class BnSheetExtraStore {
         Timestamp now = Timestamp.valueOf(LocalDateTime.now());
         // 唯一键不含 ImportBatchId；批次/非批次均先清该用户旧行，再写入本次 Excel
         BnUploadUserCleaner.deleteByUploadUser(jdbc, TABLE, user);
+        Set<String> allowedModelSheets = BnModelOutputSheetNames.allowedFromProdPlan(jdbc, user);
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             Sheet sheet = wb.getSheetAt(i);
             String sheetName = normalizeSheetName(sheet.getSheetName());
             if (BnSheetNames.rawSheets().contains(sheetName) || BnSummaryLayout.SHEET.equals(sheetName)
                     || SHEET_L1_META.equals(sheetName)) {
+                continue;
+            }
+            if (!allowedModelSheets.contains(sheetName)) {
                 continue;
             }
             importSheetRows(jdbc, sheet, sheetName, user, now, batchId, batchImport);
@@ -103,39 +133,117 @@ public final class BnSheetExtraStore {
 
     private static void importSheetRows(JdbcTemplate jdbc, Sheet sheet, String sheetName, String user, Timestamp now,
                                         long batchId, boolean batchImport) {
-        int orderNoteCol = findHeaderCol(sheet, BnOutLayout.ROW_HDR, BnTailHeaders.ORDER_NOTE);
+        BnModelSheetColumns cols = BnModelSheetColumns.fromHeaderRow(sheet);
+        int remarkCol = cols.remarkCol;
+        int orderNoteCol = cols.orderNoteCol;
+        int pnCol = cols.bomPnCol;
         int last = sheet.getLastRowNum();
-        for (int r = BnOutLayout.ROW_DATA_START - 1; r <= last; r++) {
-            Row row = sheet.getRow(r);
-            if (row == null) {
+        Map<String, PendingImportRow> dedupe = new LinkedHashMap<>();
+        int r = BnOutLayout.ROW_DATA_START - 1;
+        while (r <= last) {
+            if (isProcGroupHeaderRow(sheet, r, pnCol)) {
+                r++;
                 continue;
             }
-            String remark = cellText(row, BnOutLayout.COL_REMARK - 1);
-            String supplier = orderNoteCol > 0 ? cellText(row, orderNoteCol - 1) : "";
-            String materialNo = normalizePn(cellText(row, BnOutLayout.COL_PN - 1));
-            if (remark.isEmpty() && supplier.isEmpty()) {
+            int base = r;
+            String mainPn = mainPnAtBlockStart(sheet, base, pnCol);
+            if (mainPn.isEmpty()) {
+                r++;
                 continue;
             }
-            insertRow(jdbc, user, sheetName, r + 1, materialNo, remark, supplier, null, now, batchId, batchImport);
+            for (int line = 1; line <= BnOutLayout.BLOCK_SIZE; line++) {
+                int row0 = base + line - 1;
+                if (row0 > last) {
+                    break;
+                }
+                Row row = sheet.getRow(row0);
+                if (row == null) {
+                    continue;
+                }
+                String remark = cellText(row, remarkCol - 1);
+                String supplier = orderNoteCol > 0 ? cellText(row, orderNoteCol - 1) : "";
+                if (remark.isEmpty() && supplier.isEmpty()) {
+                    continue;
+                }
+                String key = blockKey(sheetName, mainPn, line);
+                dedupe.put(key, new PendingImportRow(line, mainPn, remark, supplier));
+            }
+            r = base + BnOutLayout.BLOCK_SIZE;
+        }
+        for (PendingImportRow pending : dedupe.values()) {
+            insertRow(jdbc, user, sheetName, pending.blockLine, pending.materialNo, pending.remark,
+                    pending.supplier, null, now, batchId, batchImport);
         }
     }
 
-    private static int findHeaderCol(Sheet sheet, int headerRow, String label) {
-        if (sheet == null || label == null || label.isEmpty()) {
-            return -1;
-        }
-        Row row = sheet.getRow(headerRow - 1);
+    /** 块首行 BOM 料号列上的主料（替代组块内第 2~5 行可能是其他料号，备注仍挂主料）。 */
+    static String mainPnAtBlockStart(Sheet sheet, int blockStartRow0, int pnCol) {
+        Row row = sheet.getRow(blockStartRow0);
         if (row == null) {
-            return -1;
+            return "";
         }
-        short last = row.getLastCellNum();
-        for (int c = 0; c < last; c++) {
-            String text = cellText(row, c);
-            if (label.equals(text) || label.equals(text.replace("\n", ""))) {
-                return c + 1;
+        return normalizePn(cellText(row, pnCol - 1));
+    }
+
+    static boolean looksLikeBomPn(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return false;
+        }
+        return raw.trim().matches("\\d{3}-\\S+");
+    }
+
+    private static String normalizeItemLabel(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        return raw.replace('\n', ' ').replace('\r', ' ').trim();
+    }
+
+    private static boolean itemLabelEquals(String cell, String label) {
+        if (cell.isEmpty() || label.isEmpty()) {
+            return false;
+        }
+        return label.equals(cell) || cell.startsWith(label) || cell.contains(label);
+    }
+
+    private static boolean isProcGroupHeaderRow(Sheet sheet, int row0, int pnCol) {
+        Row row = sheet.getRow(row0);
+        if (row == null) {
+            return false;
+        }
+        if (looksLikeBomPn(cellText(row, pnCol - 1))) {
+            return false;
+        }
+        String item = normalizeItemLabel(cellItemText(sheet, row0));
+        if (item.isEmpty()) {
+            return false;
+        }
+        if (isBlockInnerItemLabel(item)) {
+            return false;
+        }
+        if (BnOutLayout.isPcbaProcess(item) || item.startsWith(BnOutLayout.PCBA_PREFIX)) {
+            return true;
+        }
+        for (String canon : BnOutLayout.canonPlanProcs()) {
+            if (canon.equalsIgnoreCase(item)) {
+                return true;
             }
         }
-        return -1;
+        return false;
+    }
+
+    private static boolean isBlockInnerItemLabel(String item) {
+        for (String label : BLOCK_ROW_LABELS) {
+            if (itemLabelEquals(item, label)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String cellItemText(Sheet sheet, int row0) {
+        Row row = sheet.getRow(row0);
+        return row == null ? "" : cellText(row, BnOutLayout.COL_ITEM - 1);
     }
 
     private static void importSheetOutline(JdbcTemplate jdbc, Sheet sheet, String sheetName, String user, Timestamp now,
@@ -192,12 +300,16 @@ public final class BnSheetExtraStore {
         return s == null || s.isEmpty() ? null : s;
     }
 
-    private static String rowKey(String sheetName, int layoutRow) {
-        return normalizeSheetName(sheetName) + "\t" + layoutRow;
+    private static String blockKey(String sheetName, String materialNo, int blockLine) {
+        return normalizeSheetName(sheetName) + '\t' + normalizePn(materialNo) + '\t' + blockLine;
     }
 
-    private static String fullKey(String sheetName, int layoutRow, String materialNo) {
-        return rowKey(sheetName, layoutRow) + "\t" + normalizePn(materialNo);
+    private static String legacyRowKey(String sheetName, int excelRow) {
+        return normalizeSheetName(sheetName) + "\t" + excelRow;
+    }
+
+    private static String legacyFullKey(String sheetName, int excelRow, String materialNo) {
+        return legacyRowKey(sheetName, excelRow) + '\t' + normalizePn(materialNo);
     }
 
     static String normalizeSheetName(String sheetName) {
@@ -313,6 +425,20 @@ public final class BnSheetExtraStore {
             return Integer.parseInt(String.valueOf(o));
         } catch (NumberFormatException ex) {
             return 0;
+        }
+    }
+
+    private static final class PendingImportRow {
+        final int blockLine;
+        final String materialNo;
+        final String remark;
+        final String supplier;
+
+        PendingImportRow(int blockLine, String materialNo, String remark, String supplier) {
+            this.blockLine = blockLine;
+            this.materialNo = materialNo;
+            this.remark = remark;
+            this.supplier = supplier;
         }
     }
 

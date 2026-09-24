@@ -56,6 +56,41 @@ public final class BnDemandSummaryValues {
     }
 
     /**
+     * 分机种「其他机种」行：需求汇总「瓶颈分配-物料」列，除当前 Sheet 机种外、同料号（含大替代组各成员）周量之和。
+     * 数值已是需求汇总单元格原值，不再乘 BOM 用量。
+     */
+    public BigDecimal otherModelsAllocAfter(String excludeModel, java.util.List<String> materialNos,
+                                            String periodLabel) {
+        if (!hasData() || materialNos == null || materialNos.isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        String exclude = str(excludeModel);
+        java.util.LinkedHashSet<String> models = new java.util.LinkedHashSet<>();
+        for (String pn : materialNos) {
+            if (pn == null || pn.isEmpty()) {
+                continue;
+            }
+            models.addAll(modelsForBomPn(pn));
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String model : models) {
+            if (exclude.equals(model)) {
+                continue;
+            }
+            for (String pn : materialNos) {
+                if (pn == null || pn.isEmpty() || !modelsForBomPn(pn).contains(model)) {
+                    continue;
+                }
+                String ver = versionFor(model, pn);
+                sum = sum.add(qty(GROUP_BN_ALLOC, model, pn, ver, periodLabel));
+            }
+        }
+        return sum;
+    }
+
+    /**
+     * 期间列数值为料号需求量（与 RD 总需求一致，上传时已含用量）；汇总总需求另乘 (1+报废率)，不乘 BOM。
+     *
      * @param periodGroup {@link #GROUP_OPTICAL_DP} 或 {@link #GROUP_BN_ALLOC}
      */
     public BigDecimal qty(String periodGroup, String model, String bomPn, String versionRev, String periodLabel) {

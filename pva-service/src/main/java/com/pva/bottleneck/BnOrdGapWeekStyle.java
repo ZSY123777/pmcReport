@@ -4,7 +4,8 @@ import java.time.LocalDate;
 import java.util.List;
 
 /**
- * 订单缺口周列底色：从今天所在区间起，至 today+L/T 覆盖到的区间标浅绿，其余灰。
+ * 订单缺口周列底色：与第 1 行累计「天数」及 L/T 列一致——
+ * 自表头首列起，累计天数 ≤ L/T 的列为浅绿（含 today 之前已过去的周，如 9/1~9/7）。
  */
 public final class BnOrdGapWeekStyle {
 
@@ -20,33 +21,25 @@ public final class BnOrdGapWeekStyle {
     }
 
     /**
-     * 列区间与 [today, today+ltDays] 有交集则绿；不含表头起点之前的历史周/月。
-     * 若 today 落在某列，该列及其之前已过期但仍在 L/T 终点之前的列不标绿（仅从 today 列起）。
+     * 是否与导出表第 1 行累计天数 + L/T 窗口一致（LT 内浅绿列）。
+     * 仅看累计天数，不因列结束日早于 today 而改灰。
      */
     public static boolean withinLt(int weekIndex, int ltDays, List<String> periodLabels, LocalDate today) {
         if (ltDays <= 0 || periodLabels == null || weekIndex < 0 || weekIndex >= periodLabels.size()) {
             return false;
         }
+        double[] cum = BnWeekLtDays.cumulativeDays(periodLabels);
+        if (weekIndex >= cum.length) {
+            return false;
+        }
+        return cum[weekIndex] <= ltDays;
+    }
+
+    /** 第一个结束日不在 today 之前的区间列（辅助/测试用，不参与底色）。 */
+    static int todayColumnIndex(List<String> periodLabels, LocalDate today) {
         if (today == null) {
             today = LocalDate.now();
         }
-        LocalDate ltEnd = today.plusDays(ltDays);
-        int todayCol = todayColumnIndex(periodLabels, today);
-        if (todayCol < 0) {
-            return false;
-        }
-        if (weekIndex < todayCol) {
-            return false;
-        }
-        BnPeriodRange range = BnPeriodRange.ofLabel(periodLabels.get(weekIndex), today);
-        if (range == null) {
-            return false;
-        }
-        return range.overlaps(today, ltEnd);
-    }
-
-    /** 第一个包含 today 或结束日在 today 之后的区间列。 */
-    static int todayColumnIndex(List<String> periodLabels, LocalDate today) {
         for (int i = 0; i < periodLabels.size(); i++) {
             BnPeriodRange range = BnPeriodRange.ofLabel(periodLabels.get(i), today);
             if (range == null) {

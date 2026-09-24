@@ -16,17 +16,13 @@ final class BnModelBlockMerger {
         mergeCol(sheet, r1, r2, BnOutLayout.COL_RISK - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_SHARED - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_CATEGORY - 1);
-        mergeCol(sheet, r1, r2, BnOutLayout.COL_RD_STK_M5000 - 1);
-        mergeCol(sheet, r1, r2, BnOutLayout.COL_RD_STK_M2000 - 1);
-        mergeCol(sheet, r1, r2, BnOutLayout.COL_RD_OPR - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_BUY - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_VER - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_DESC - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_SUPP - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_LT - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_OVER_ISSUE - 1);
-        mergeCol(sheet, r1, r2, BnOutLayout.COL_RD_STK - 1);
-        mergeCol(sheet, r1, r2, BnOutLayout.COL_RD_OPEN - 1);
+        // E/F/G/O/P 参与 gapOrd/gapProd 块内 SUM，不合并；大替代各料号行自填库存/OPR
         if (!altGroupSiblings) {
             mergeCol(sheet, r1, r2, BnOutLayout.COL_PN - 1);
         }

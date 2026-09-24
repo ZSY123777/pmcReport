@@ -47,13 +47,19 @@ class BnIntegrateValuesStockTest {
     }
 
     private static Map<String, Object> invRow(String pn, String plant, String lineSide, int qty) {
+        return invRow(pn, plant, lineSide, qty, 0, 0);
+    }
+
+    private static Map<String, Object> invRow(String pn, String plant, String lineSide, int qty, int rdOpr,
+                                              int opo) {
         Map<String, Object> m = new HashMap<>();
         m.put("MaterialNo", pn);
         m.put("Plant", plant);
         m.put("LineSide", lineSide);
         m.put("StockQty", BigDecimal.valueOf(qty));
         m.put("PrPoInReview", BigDecimal.ZERO);
-        m.put("RdOpr", BigDecimal.ZERO);
+        m.put("RdOpr", BigDecimal.valueOf(rdOpr));
+        m.put("OpoTotal", BigDecimal.valueOf(opo));
         m.put("PoInExecution", BigDecimal.ZERO);
         return m;
     }
@@ -64,6 +70,17 @@ class BnIntegrateValuesStockTest {
                 List.of(invRow("100-0024", "1000", "RD", 620)),
                 List.of(blockRow("100-0024", "1000", 38, null)));
         assertEquals(BigDecimal.valueOf(582), values.stockRdStk("", "100-0024", BnOutLayout.STK_FAC_1000));
+    }
+
+    @Test
+    void stockRdOprIgnoresMfgLineSide() {
+        BnIntegrateValues values = load(
+                List.of(
+                        invRow("100-0024", "1000", "RD", 100, 50, 0),
+                        invRow("100-0024", "1000", "MFG", 200, 80, 0),
+                        invRow("100-0024", "1000", "RD-成都", 999, 999, 999)),
+                List.of());
+        assertEquals(BigDecimal.valueOf(50), values.stockRdOprAll("", "100-0024"));
     }
 
     @Test

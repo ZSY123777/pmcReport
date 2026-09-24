@@ -95,13 +95,17 @@ final class BnExportCells {
      * 公式格：只写样式+占位，公式字符串登记后由 {@link BnZipXlsxFinisher} 直写 OOXML。
      */
     static void formula(Sheet sheet, int row1, int col1, String formula, CellStyle style) {
+        formula(sheet, row1, col1, formula, style, false);
+    }
+
+    static void formula(Sheet sheet, int row1, int col1, String formula, CellStyle style, boolean arrayFormula) {
         Cell cell = cell(sheet, row1, col1);
         // 仅占位样式；公式由 zip 注入 <f>（不写 <v>，避免 Excel 修复删公式）
         cell.setBlank();
         cell.setCellStyle(style);
         BnFormulaRegistry registry = BnExportSession.registry();
         if (registry != null) {
-            registry.add(sheet, row1, col1, formula);
+            registry.add(sheet, row1, col1, formula, arrayFormula);
         } else {
             BnExcelFormula.write(sheet, row1, col1, formula);
         }

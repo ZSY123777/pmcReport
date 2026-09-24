@@ -13,64 +13,116 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class BnRiskEvaluatorTest {
 
     @Test
-    void emergencyWhenNegativeGapInEmergencyWeek() {
-        LocalDate today = LocalDate.of(2026, 9, 20);
-        List<String> periods = List.of("9/15~9/21", "10/22~10/28");
+    void emergencyWhenFirstNegativeInLtOverlapsNext30Days() {
+        LocalDate today = LocalDate.of(2026, 9, 23);
+        List<String> periods = List.of("9/15~9/21", "10/20~10/26");
         Map<String, BigDecimal> gaps = new LinkedHashMap<>();
-        gaps.put("9/15~9/21", BigDecimal.valueOf(-1));
-        gaps.put("10/22~10/28", BigDecimal.valueOf(-2));
+        gaps.put("9/15~9/21", BigDecimal.valueOf(100));
+        gaps.put("10/20~10/26", BigDecimal.valueOf(-1));
 
-        String risk = evaluateAt(today, periods, gaps, 20);
-        assertEquals("紧急停线风险", risk);
+        assertEquals("紧急停线风险", BnRiskEvaluator.evaluate(periods, gaps, 120, today));
     }
 
     @Test
-    void highWhenNegativeGapInLaterWeekOnly() {
-        LocalDate today = LocalDate.of(2026, 9, 20);
-        List<String> periods = List.of("10/22~10/28");
+    void highWhenFirstNegativeInLtIsSplitWeekAfterEmergency() {
+        LocalDate today = LocalDate.of(2026, 9, 23);
+        List<String> periods = List.of("9/15~9/21", "11/1~11/7");
         Map<String, BigDecimal> gaps = new LinkedHashMap<>();
-        gaps.put("10/22~10/28", BigDecimal.valueOf(-1));
+        gaps.put("9/15~9/21", BigDecimal.valueOf(100));
+        gaps.put("11/1~11/7", BigDecimal.valueOf(-1));
 
-        assertEquals("高风险预警", evaluateAt(today, periods, gaps, 20));
+        assertEquals("高风险预警", BnRiskEvaluator.evaluate(periods, gaps, 281, today));
     }
 
-    private static String evaluateAt(LocalDate today, List<String> periods, Map<String, BigDecimal> gaps, int lt) {
-        LocalDate emergencyEnd = today.plusDays(30);
-        boolean emergency = false;
-        boolean high = false;
-        boolean potential = false;
-        LocalDate ltDate = today.plusDays(lt);
-        for (String period : periods) {
-            BigDecimal gap = gaps.get(period);
-            if (gap == null || gap.compareTo(BigDecimal.ZERO) >= 0) {
-                continue;
-            }
-            String hdr = BnPeriodUtil.exportRangeLabel(BnPeriodUtil.normalizeStoredLabel(period));
-            int kind = BnRiskPeriodFlags.classify(hdr, today, emergencyEnd);
-            if (kind == BnRiskPeriodFlags.KIND_EMERGENCY_WEEK) {
-                emergency = true;
-            } else if (kind == BnRiskPeriodFlags.KIND_HIGH_WEEK) {
-                high = true;
-            } else if (kind == BnRiskPeriodFlags.KIND_MONTH) {
-                LocalDate month = BnPeriodUtil.parseStoredMonthLabel(hdr);
-                if (month != null) {
-                    LocalDate monthStart = month.withDayOfMonth(1);
-                    LocalDate monthEnd = month.withDayOfMonth(month.lengthOfMonth());
-                    if (!ltDate.isBefore(monthStart) && !ltDate.isAfter(monthEnd)) {
-                        potential = true;
-                    }
-                }
-            }
-        }
-        if (emergency) {
-            return "紧急停线风险";
-        }
-        if (high) {
-            return "高风险预警";
-        }
-        if (potential) {
-            return "潜在风险监控";
-        }
-        return "";
+    @Test
+    void emptyWhenFirstNegativeOnlyBeyondLtGrayColumn() {
+        LocalDate today = LocalDate.of(2026, 9, 23);
+        List<String> periods = List.of("9/15~9/21", "Nov-27");
+        Map<String, BigDecimal> gaps = new LinkedHashMap<>();
+        gaps.put("9/15~9/21", BigDecimal.valueOf(100));
+        gaps.put("Nov-27", BigDecimal.valueOf(-1));
+
+        assertEquals("", BnRiskEvaluator.evaluate(periods, gaps, 120, today));
+    }
+
+    @Test
+    void emergencyWhenAnyEmergencyWeekNegativeEvenIfEarlierHighWeekAlsoNegative() {
+        LocalDate today = LocalDate.of(2026, 9, 22);
+        List<String> periods = List.of("8/1`8/7", "9/22`9/28");
+        Map<String, BigDecimal> gaps = new LinkedHashMap<>();
+        gaps.put("8/1`8/7", BigDecimal.valueOf(-1));
+        gaps.put("9/22`9/28", BigDecimal.valueOf(-2));
+
+        assertEquals("紧急停线风险", BnRiskEvaluator.evaluate(periods, gaps, 30, today));
+    }
+
+    @Test
+    void highWhenSplitWeek1115NegativeAndEarlierLtColumnsOk() {
+        LocalDate today = LocalDate.of(2026, 9, 23);
+        List<String> periods = List.of("9/22~9/28", "10/20~10/26", "11/15`11/21");
+        Map<String, BigDecimal> gaps = new LinkedHashMap<>();
+        gaps.put("9/22~9/28", BigDecimal.valueOf(100));
+        gaps.put("10/20~10/26", BigDecimal.valueOf(50));
+        gaps.put("11/15`11/21", BigDecimal.valueOf(-3));
+
+        assertEquals("高风险预警", BnRiskEvaluator.evaluate(periods, gaps, 281, today));
+    }
+
+    @Test
+    void potentialWhenFirstNegativeInLtIsMonth() {
+        LocalDate today = LocalDate.of(2026, 9, 20);
+        List<String> periods = List.of("9/15~9/21", "Jan-27", "Feb-27");
+        Map<String, BigDecimal> gaps = new LinkedHashMap<>();
+        gaps.put("9/15~9/21", BigDecimal.valueOf(100));
+        gaps.put("Jan-27", BigDecimal.valueOf(50));
+        gaps.put("Feb-27", BigDecimal.valueOf(-1));
+
+        assertEquals("潜在风险监控", BnRiskEvaluator.evaluate(periods, gaps, 281, today));
+    }
+
+    @Test
+    void notEmergencyWhenFirstNegativeInLtIsMonthLike1000024() {
+        LocalDate today = LocalDate.of(2026, 9, 23);
+        List<String> periods = List.of("9/22~9/28", "10/20~10/26", "Feb-27");
+        Map<String, BigDecimal> gaps = new LinkedHashMap<>();
+        gaps.put("9/22~9/28", BigDecimal.valueOf(1000));
+        gaps.put("10/20~10/26", BigDecimal.valueOf(500));
+        gaps.put("Feb-27", BigDecimal.valueOf(-1));
+
+        assertEquals("潜在风险监控", BnRiskEvaluator.evaluate(periods, gaps, 281, today));
+    }
+
+    @Test
+    void like1000086OnlyNovNegativeInLtIsHighNotEmergency() {
+        LocalDate today = LocalDate.of(2026, 9, 23);
+        List<String> periods = List.of("9/22~9/28", "10/20~10/26", "11/1~11/7");
+        Map<String, BigDecimal> gaps = new LinkedHashMap<>();
+        gaps.put("9/22~9/28", BigDecimal.valueOf(5000));
+        gaps.put("10/20~10/26", BigDecimal.valueOf(2000));
+        gaps.put("11/1~11/7", BigDecimal.valueOf(-100));
+
+        assertEquals("高风险预警", BnRiskEvaluator.evaluate(periods, gaps, 281, today));
+    }
+
+    @Test
+    void emergencyRequiresNegativeInEmergencyWeekNotOnlyHighWeek() {
+        LocalDate today = LocalDate.of(2026, 9, 23);
+        List<String> periods = List.of("9/22~9/28", "11/1~11/7");
+        Map<String, BigDecimal> gaps = new LinkedHashMap<>();
+        gaps.put("9/22~9/28", BigDecimal.valueOf(-1));
+        gaps.put("11/1~11/7", BigDecimal.valueOf(-1));
+
+        assertEquals("紧急停线风险", BnRiskEvaluator.evaluate(periods, gaps, 281, today));
+    }
+
+    @Test
+    void march2027WeekFirstNegativeInLtIsHighRisk() {
+        LocalDate today = LocalDate.of(2026, 9, 22);
+        List<String> periods = List.of("9/15~9/21", "3/1~3/7");
+        Map<String, BigDecimal> gaps = new LinkedHashMap<>();
+        gaps.put("9/15~9/21", BigDecimal.valueOf(100));
+        gaps.put("3/1~3/7", BigDecimal.valueOf(-1));
+
+        assertEquals("高风险预警", BnRiskEvaluator.evaluate(periods, gaps, 281, today));
     }
 }

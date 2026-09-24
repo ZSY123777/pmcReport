@@ -25,17 +25,18 @@ public final class BnIntegrateExportData {
 
     public static BnIntegrateExportData load(JdbcTemplate jdbc, String uploadUser) {
         CompletableFuture<BnExportContext> ctxFuture =
-                CompletableFuture.supplyAsync(() -> BnExportContext.load(jdbc, uploadUser));
+                BnExportPrefetch.supplyAsync(() -> BnExportContext.load(jdbc, uploadUser));
         CompletableFuture<BnIntegrateValues> valuesFuture =
-                CompletableFuture.supplyAsync(() -> BnIntegrateValues.load(jdbc, uploadUser));
+                BnExportPrefetch.supplyAsync(() -> BnIntegrateValues.load(jdbc, uploadUser));
         CompletableFuture<BnDemandSummaryValues> demandFuture =
-                CompletableFuture.supplyAsync(() -> BnDemandSummaryValues.load(jdbc));
+                BnExportPrefetch.supplyAsync(() -> BnDemandSummaryValues.load(jdbc));
         CompletableFuture<BnPeriodQtyValues> periodFuture =
-                CompletableFuture.supplyAsync(() -> BnPeriodQtyValues.load(jdbc, uploadUser));
+                BnExportPrefetch.supplyAsync(() -> BnPeriodQtyValues.load(jdbc, uploadUser));
         CompletableFuture<BnSheetExtraStore> extrasFuture =
-                CompletableFuture.supplyAsync(() -> BnSheetExtraStore.load(jdbc, uploadUser));
+                BnExportPrefetch.supplyAsync(() -> BnSheetExtraStore.load(jdbc, uploadUser));
         CompletableFuture.allOf(ctxFuture, valuesFuture, demandFuture, periodFuture, extrasFuture).join();
         return new BnIntegrateExportData(
-                ctxFuture.join(), valuesFuture.join(), demandFuture.join(), periodFuture.join(), extrasFuture.join());
+                ctxFuture.join(), valuesFuture.join(), demandFuture.join(), periodFuture.join(),
+                extrasFuture.join());
     }
 }

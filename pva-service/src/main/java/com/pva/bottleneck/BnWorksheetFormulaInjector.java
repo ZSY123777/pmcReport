@@ -25,7 +25,11 @@ final class BnWorksheetFormulaInjector {
         Map<String, String> fTags = new HashMap<>(formulas.size() * 2);
         for (BnFormulaRegistry.Entry entry : formulas) {
             String prepared = BnOoxmlFormulaSanitizer.prepareForStorage(entry.formula);
-            fTags.put(entry.cellAddr(), "<f t=\"normal\">" + escapeXml(prepared) + "</f>");
+            String addr = entry.cellAddr();
+            String fOpen = entry.arrayFormula
+                    ? "<f t=\"array\" ref=\"" + addr + "\">"
+                    : "<f t=\"normal\">";
+            fTags.put(addr, fOpen + escapeXml(prepared) + "</f>");
         }
         String s = new String(xml, StandardCharsets.UTF_8);
         StringBuilder out = new StringBuilder(s.length() + formulas.size() * 128);

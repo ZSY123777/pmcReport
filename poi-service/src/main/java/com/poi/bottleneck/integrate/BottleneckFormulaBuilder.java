@@ -547,13 +547,14 @@ public final class BottleneckFormulaBuilder {
                 + "+" + weekArriveCumRect(arrR, firstWC, endColLet);
     }
 
-    public static String gapOrdCumulative(BottleneckOutputColumnMap cols, int mainR, int otherR, int ordR,
+    public static String gapOrdCumulative(BottleneckOutputColumnMap cols, int mainR, int otherR, int arrR, int ordR,
                                            String endColLet, String factory) {
         String firstWC = BottleneckExcelUtils.colLetter(cols.weekStart());
         String rdOprLet = BottleneckExcelUtils.colLetter(cols.rdOpr());
         return gapOrdStockSum(cols, mainR, ordR, factory) + NL
                 + "-" + weekDemandCumRect(mainR, otherR, firstWC, endColLet) + NL
-                + "+" + rdOprColSum(mainR, ordR, rdOprLet);
+                + "+" + rdOprColSum(mainR, ordR, rdOprLet) + NL
+                + "+" + weekArriveCumRect(arrR, firstWC, endColLet);
     }
 
     public static String weekCumDays(int outCol) {

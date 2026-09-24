@@ -189,11 +189,7 @@ public final class BnFormulaBuilder {
     private static String arrivalPeriodColMatch(String hdrAddr, String periodHdrRange) {
         String exact = "MATCH(" + hdrAddr + "," + periodHdrRange + ",0)";
         String mmmYy = "MATCH(TEXT(" + hdrAddr + ",\"mmm-yy\")," + periodHdrRange + ",0)";
-        String tilde = "MATCH(SUBSTITUTE(SUBSTITUTE(" + hdrAddr + ",\"~\",\"`\"),\"-\",\"`\"),"
-                + periodHdrRange + ",0)";
-        String dash = "MATCH(SUBSTITUTE(SUBSTITUTE(" + hdrAddr + ",\"`\",\"-\"),\"~\",\"-\"),"
-                + periodHdrRange + ",0)";
-        return "IFERROR(" + exact + ",IFERROR(" + mmmYy + ",IFERROR(" + tilde + ",IFERROR(" + dash + ",0))))";
+        return "IFERROR(" + exact + ",IFERROR(" + mmmYy + ",0))";
     }
 
     private static String letWrap(String body) {
@@ -222,9 +218,9 @@ public final class BnFormulaBuilder {
         return BnExcelRef.sheet(BnSheetNames.INVENTORY_BLOCK);
     }
 
-    /** RD库存-1000/2000/5000：对应工厂库存数量求和 − 禁用库存。 */
+    /** RD库存-1000/2000/5000：对应工厂、线边=RD 的库存求和 − 禁用库存。 */
     public static String rdStockFactory(BnExportContext ctx, String pnAddr, String factory) {
-        return stockSum(ctx, BnSourceCols.STK_QTY, pnAddr, factory, null)
+        return stockSum(ctx, BnSourceCols.STK_QTY, pnAddr, factory, "RD")
                 + "-" + blockedStock(ctx, pnAddr, factory);
     }
 
@@ -232,27 +228,82 @@ public final class BnFormulaBuilder {
         return rdStockFactory(ctx, pnAddr, BnOutLayout.STK_FAC_1000);
     }
 
-    public static String rdOtherWeek(BnExportContext ctx, int weekIndex, String pnAddr, String modelExcludeAddr) {
-        int rdCol = BnSourceCols.RD_WEEK_START + weekIndex - 1;
-        return "IFERROR(SUMIFS(" + rdCol(ctx, rdCol) + "," + rdCol(ctx, BnSourceCols.RD_PN) + ","
-                + pnAddr + "," + rdCol(ctx, BnSourceCols.RD_MODEL) + ",\"<>\"&" + modelExcludeAddr + "),0)";
+    /**
+     * 其他机种周需求：按分机种表头与 RD 总需求表头 MATCH 定位列，再 SUMIFS（已含用量）。
+     */
+    public static String rdOtherWeek(BnExportContext ctx, int outCol, String pnExpr, String modelExcludeAddr) {
+        if (outCol < BnOutLayout.COL_WEEK_START || ctx.weekCount() <= 0) {
+            return "0";
+        }
+        String sh = shRd(ctx);
+        int rdHdrRow = BnSheetLayout.RdDemand.HEADER_ROW;
+        int dataStart = BnSourceCols.RD_DATA_START;
+        int rdEnd = ctx.bounds().rdEnd;
+        int firstPeriod = BnSourceCols.RD_WEEK_START;
+        int lastPeriod = Math.max(firstPeriod + ctx.weekCount() + 24, BnSheetLayout.RdDemand.MAX_PERIOD_COL);
+
+        String hdrAddr = BnExcelRef.addrAbsCol(outCol, BnOutLayout.ROW_HDR);
+        String hdrRange = sh + "!$" + BnExcelRef.colLetter(firstPeriod) + "$" + rdHdrRow
+                + ":$" + BnExcelRef.colLetter(lastPeriod) + "$" + rdHdrRow;
+        String colIdx = arrivalPeriodColMatch(hdrAddr, hdrRange);
+
+        String cFirst = BnExcelRef.colLetter(firstPeriod);
+        String cLast = BnExcelRef.colLetter(lastPeriod);
+        String qtyRange = sh + "!$" + cFirst + "$" + dataStart + ":$" + cLast + "$" + rdEnd;
+        String qtyCol = "INDEX(" + qtyRange + ",0," + colIdx + ")";
+
+        String pnR = rdCol(ctx, BnSourceCols.RD_PN);
+        String modelR = rdCol(ctx, BnSourceCols.RD_MODEL);
+        return "IFERROR(SUMIFS(" + qtyCol + "," + pnR + "," + pnExpr + "," + modelR + ",\"<>\"&"
+                + modelExcludeAddr + "),0)";
+    }
+
+    private static String scrapTimesOver(int mainRow) {
+        String over = BnExcelRef.addr(BnOutLayout.COL_OVER_ISSUE, mainRow);
+        return "(1+N(" + over + "))";
     }
 
     /**
-     * 其他机种周需求：RD总需求表该周列 SUMIFS（已含用量，不再乘用量列）。
-     * 大替代组只查 BOM 主料号，避免组内互替料重复累加。
+     * 其他机种周需求：对齐 xlsm {@code SUMIFS(...,$H,$I4,$C,"<>"&$Q4)}；大替代组按块内各行 I 列料号各 SUMIFS 再相加。
      */
-    public static String rdOtherWeekForMaterial(BnExportContext ctx, BnIntegrateValues values, int weekIndex,
-                                                String modelKey, String planProc, String pn,
-                                                String modelExcludeAddr) {
-        if (pn == null || pn.isEmpty()) {
+    public static String rdOtherWeekForMaterial(BnExportContext ctx, int outCol, int mainRow,
+                                                String modelExcludeAddr, boolean altGroupSiblings,
+                                                java.util.List<String> altMembers) {
+        if (altMembers == null || altMembers.isEmpty()) {
             return "0";
         }
-        String mainPn = values.bomMainMaterialNo(modelKey, planProc, pn);
-        if (mainPn.isEmpty()) {
-            mainPn = pn;
+        if (altMembers.size() == 1) {
+            return rdOtherWeek(ctx, outCol, BnExcelRef.addr(BnOutLayout.COL_PN, mainRow), modelExcludeAddr);
         }
-        return rdOtherWeek(ctx, weekIndex, formulaLit(mainPn), modelExcludeAddr);
+        if (altGroupSiblings) {
+            StringBuilder sum = new StringBuilder();
+            int limit = Math.min(altMembers.size(), BnOutLayout.BLOCK_SIZE);
+            for (int i = 0; i < limit; i++) {
+                if (i > 0) {
+                    sum.append('+');
+                }
+                int row = mainRow + i;
+                sum.append('(').append(rdOtherWeek(ctx, outCol, BnExcelRef.addr(BnOutLayout.COL_PN, row),
+                        modelExcludeAddr)).append(')');
+            }
+            return sum.length() == 0 ? "0" : sum.toString();
+        }
+        return rdOtherWeekSumForMembers(ctx, outCol, altMembers, modelExcludeAddr);
+    }
+
+    private static String rdOtherWeekSumForMembers(BnExportContext ctx, int outCol,
+                                                   java.util.List<String> members, String modelExcludeAddr) {
+        StringBuilder sum = new StringBuilder();
+        for (String member : members) {
+            if (member == null || member.isEmpty()) {
+                continue;
+            }
+            if (sum.length() > 0) {
+                sum.append('+');
+            }
+            sum.append('(').append(rdOtherWeek(ctx, outCol, formulaLit(member.trim()), modelExcludeAddr)).append(')');
+        }
+        return sum.length() == 0 ? "0" : sum.toString();
     }
 
     /** 到料计划周量：按 BOM 同组号 Priority=1 主料 literal 查表。 */
@@ -261,6 +312,50 @@ public final class BnFormulaBuilder {
             return "0";
         }
         return arrivalWeekForPnLiteral(pn, weekCol, weekCount);
+    }
+
+    /**
+     * 分机种到料行：单料号 {@code INDEX+MATCH($I行)}；大替代组块内竖排时对各 I 行求和，否则对组内各料号 literal 求和。
+     */
+    public static String arrivalWeekForModelBlock(int mainRow, int weekCol, int weekCount, int pnCol, int hdrRow,
+                                                  boolean altGroupSiblings, java.util.List<String> altMembers) {
+        if (altMembers == null || altMembers.size() <= 1) {
+            return arrivalWeekIndexed(mainRow, weekCol, weekCount, pnCol, hdrRow);
+        }
+        if (altGroupSiblings) {
+            StringBuilder sum = new StringBuilder();
+            int limit = Math.min(altMembers.size(), BnOutLayout.BLOCK_SIZE);
+            for (int i = 0; i < limit; i++) {
+                if (i > 0) {
+                    sum.append('+');
+                }
+                int row = mainRow + i;
+                sum.append('(').append(arrivalWeekIndexed(row, weekCol, weekCount, pnCol, hdrRow)).append(')');
+            }
+            return sum.length() == 0 ? "0" : sum.toString();
+        }
+        return arrivalWeekSumForMembers(altMembers, weekCol, weekCount);
+    }
+
+    /** 瓶颈汇总到料行：大替代组各替代料到料周量相加（料号竖排不在连续行时用 literal）。 */
+    public static String arrivalWeekSumForMembers(java.util.List<String> members, int weekCol, int weekCount) {
+        if (members == null || members.isEmpty()) {
+            return "0";
+        }
+        if (members.size() == 1) {
+            return arrivalWeekForPnLiteral(members.get(0), weekCol, weekCount);
+        }
+        StringBuilder sum = new StringBuilder();
+        for (String member : members) {
+            if (member == null || member.isEmpty()) {
+                continue;
+            }
+            if (sum.length() > 0) {
+                sum.append('+');
+            }
+            sum.append('(').append(arrivalWeekForPnLiteral(member.trim(), weekCol, weekCount)).append(')');
+        }
+        return sum.length() == 0 ? "0" : sum.toString();
     }
 
     private static String arrivalWeekForPnLiteral(String pn, int weekCol, int weekCount) {
@@ -289,31 +384,42 @@ public final class BnFormulaBuilder {
 
     public static String qtyTimesOver(int mainRow) {
         String q = BnExcelRef.addrAbs(BnOutLayout.COL_QTY, mainRow);
-        String over = BnExcelRef.addr(BnOutLayout.COL_OVER_ISSUE, mainRow);
-        return q + "*(1+N(" + over + "))";
+        return q + "*" + scrapTimesOver(mainRow);
     }
 
-    /** 机型周量 = 制程组头同行周列 × 用量 × (1+超领)，对齐标准表 {@code =$S$3*$R4*(1+N($N4))}。 */
+    /**
+     * 制程组头×用量×(1+超领)：仅用于<strong>非</strong> RD/需求汇总数据源（如纯投产计划产量）。
+     */
     public static String mainWeekQty(int groupHdrRow, int mainRow, int outCol) {
         return BnExcelRef.addrAbs(outCol, groupHdrRow) + "*" + qtyTimesOver(mainRow);
     }
 
+    /**
+     * 投产缺口（如 S12）：{@code SUM(O)+SUM(F)+SUM(E) − SUM(机型:其他机种周累加) + SUM(到料周累加)}，
+     * 块内行 mainRow..ordRow；E/F/O 为 RD 库存 5000/2000/1000。
+     */
     public static String gapProdCumulative(int mainRow, int otherRow, int arrRow, int ordRow,
                                            int endCol, String factory) {
         String endLet = BnExcelRef.colLetter(endCol);
         String firstWC = BnExcelRef.colLetter(BnOutLayout.COL_WEEK_START);
-        return gapProdStockSum(mainRow, ordRow, factory)
+        return gapProdStockSum(mainRow, ordRow)
                 + "-" + weekDemandCum(mainRow, otherRow, firstWC, endLet)
                 + "+" + weekArriveCum(arrRow, firstWC, endLet);
     }
 
-    public static String gapOrdCumulative(int mainRow, int otherRow, int ordRow, int endCol, String factory) {
+    /**
+     * 订单缺口：{@code SUM(O:P)+SUM(F)+SUM(E) − 周需求累加 + SUM(G) + SUM(到料周累加)}，
+     * G 为块内 RD OPR；到料行与 {@link #gapProdCumulative} 相同。
+     */
+    public static String gapOrdCumulative(int mainRow, int otherRow, int arrRow, int ordRow,
+                                          int endCol, String factory) {
         String endLet = BnExcelRef.colLetter(endCol);
         String firstWC = BnExcelRef.colLetter(BnOutLayout.COL_WEEK_START);
         String rdOpr = BnExcelRef.colLetter(BnOutLayout.COL_RD_OPR);
-        return gapOrdStockSum(mainRow, ordRow, factory)
+        return gapOrdStockSum(mainRow, ordRow)
                 + "-" + weekDemandCum(mainRow, otherRow, firstWC, endLet)
-                + "+" + rdOprColSum(mainRow, ordRow, rdOpr);
+                + "+" + rdOprColSum(mainRow, ordRow, rdOpr)
+                + "+" + weekArriveCum(arrRow, firstWC, endLet);
     }
 
     /** 汇总表引用机种表同格（比 INDEX+元数据更稳）。 */
@@ -321,32 +427,38 @@ public final class BnFormulaBuilder {
         return "IFERROR(" + sheetQuoted + "!" + BnExcelRef.addr(outCol, row) + ",0)";
     }
 
-    private static String gapProdStockSum(int mainRow, int ordRow, String factory) {
-        String s1000 = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK);
-        String s2000 = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK_M2000);
-        String s5000 = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK_M5000);
-        if (BnOutLayout.STK_FAC_5000.equalsIgnoreCase(factory)) {
-            return rdStkColSum(mainRow, ordRow, s5000);
-        }
-        return rdStkColSum(mainRow, ordRow, s1000) + "+" + rdStkColSum(mainRow, ordRow, s2000);
+    /** {@code SUM($O:$O)+SUM($F:$F)+SUM($E:$E)} 块内五行。 */
+    private static String gapProdStockSum(int mainRow, int ordRow) {
+        String o = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK);
+        String f = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK_M2000);
+        String e = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK_M5000);
+        return rdStkColSum(mainRow, ordRow, o)
+                + "+SUM($" + f + mainRow + ":$" + f + ordRow + ")"
+                + "+SUM($" + e + mainRow + ":$" + e + ordRow + ")";
     }
 
-    private static String gapOrdStockSum(int mainRow, int ordRow, String factory) {
-        String rdStk = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK);
-        String rdOpen = BnExcelRef.colLetter(BnOutLayout.COL_RD_OPEN);
-        if (BnOutLayout.STK_FAC_5000.equalsIgnoreCase(factory)) {
-            return rdStkColSum(mainRow, ordRow, rdStk) + "+" + rdStkColSum(mainRow, ordRow, rdOpen);
-        }
-        return rdStkColSum(mainRow, ordRow, rdStk) + "+" + rdStkColSum(mainRow, ordRow, rdOpen);
+    /** {@code SUM($O:$P)+SUM($F:$F)+SUM($E:$E)}。 */
+    private static String gapOrdStockSum(int mainRow, int ordRow) {
+        String o = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK);
+        String p = BnExcelRef.colLetter(BnOutLayout.COL_RD_OPEN);
+        String f = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK_M2000);
+        String e = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK_M5000);
+        return stkBlockSum(mainRow, ordRow, o, p)
+                + "+SUM($" + f + mainRow + ":$" + f + ordRow + ")"
+                + "+SUM($" + e + mainRow + ":$" + e + ordRow + ")";
+    }
+
+    private static String stkBlockSum(int mainRow, int ordRow, String rdStkLet, String rdOpenLet) {
+        return "SUM($" + rdStkLet + mainRow + ":$" + rdOpenLet + ordRow + ")";
     }
 
     private static String rdStkColSum(int mainRow, int ordRow, String colLet) {
         return "SUM($" + colLet + mainRow + ":$" + colLet + ordRow + ")";
     }
 
+    /** 机型+其他机种周需求矩形累加：{@code SUM($S4:T5)}。 */
     private static String weekDemandCum(int mainRow, int otherRow, String firstWC, String endColLet) {
-        return "SUM($" + firstWC + mainRow + ":" + endColLet + mainRow + ")+SUM($"
-                + firstWC + otherRow + ":" + endColLet + otherRow + ")";
+        return "SUM($" + firstWC + mainRow + ":" + endColLet + otherRow + ")";
     }
 
     private static String weekArriveCum(int arrRow, String firstWC, String endColLet) {

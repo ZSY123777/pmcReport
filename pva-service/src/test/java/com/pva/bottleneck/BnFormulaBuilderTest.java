@@ -41,22 +41,23 @@ class BnFormulaBuilderTest {
     }
 
     @Test
-    void totalDemandAppliesQtyAndOverIssue() {
+    void totalDemandAppliesScrapNotBomQty() {
         String f = BnSummaryFormulaBuilder.totalDemandWeek(8, 121, 124, 22);
         assertTrue(f.contains("SUMPRODUCT"), f);
         assertTrue(f.contains("T8:T121"), f);
-        assertTrue(f.contains("O8:O121"), "must multiply per-row usage: " + f);
-        assertTrue(f.contains("P8:P121"), "must multiply per-row over issue: " + f);
+        assertTrue(f.contains("P8:P121"), "must apply (1+超领): " + f);
         assertTrue(f.contains("*(1+"), f);
-        assertTrue(!f.contains("N(T"), "N() on week range breaks SUMPRODUCT: " + f);
+        assertTrue(!f.contains("O8:O121"), "周量已含用量，不应再乘用量列: " + f);
     }
 
     @Test
-    void sumOtherModelWeeksMultipliesQtyAndOver() {
+    void sumOtherModelWeeksAppliesScrapNotBomQty() {
         String f = BnSummaryFormulaBuilder.sumOtherModelWeeks(20, 12, 2, true);
-        assertTrue(f.contains("T12*O12*(1+P12)"), f);
-        assertTrue(f.contains("T14*O14*(1+P14)"), f);
-        assertTrue(!f.contains("SUM("), f);
+        assertTrue(f.contains("SUMPRODUCT"), f);
+        assertTrue(f.contains("分配前"), f);
+        assertTrue(f.contains("T12:T15"), f);
+        assertTrue(f.contains("*(1+"), f);
+        assertTrue(!f.contains("*O12:O15"), f);
     }
 
     @Test
@@ -66,7 +67,9 @@ class BnFormulaBuilderTest {
         int arrival = 22;
         String f = BnSummaryFormulaBuilder.totalGapWeek(8, 9, totalBefore, totalAfter, arrival, 24, true);
         assertTrue(f.contains("$T$" + totalBefore + ":$X$" + totalBefore), f);
-        assertTrue(f.contains("$T$" + totalAfter + ":$X$" + arrival), f);
+        assertTrue(f.contains("$T$" + arrival + ":$X$" + arrival), f);
+        assertTrue(!f.contains("$T$" + totalAfter + ":$X$" + totalAfter), f);
+        assertTrue(!f.contains("$T$" + totalAfter + ":$X$" + arrival), "must not use 2-row rectangle sum: " + f);
         assertTrue(!f.contains("$X$9"), "must not use single-column sum: " + f);
     }
 
