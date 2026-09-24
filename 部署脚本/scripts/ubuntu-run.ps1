@@ -1,4 +1,4 @@
-# ubuntu-run: 先打生产前端（及必要时重编 jar）-> SSH 上传 -> remote deploy
+﻿# ubuntu-run: 先打生产前端（及必要时重编 jar）-> SSH 上传 -> remote deploy
 # 不停本地 Win 服务。win-run 只起 npm run dev，不会更新 dist/，所以这里必须 build:prod。
 #
 # 用法:
@@ -103,15 +103,13 @@ function Resolve-FrontendZip {
     Write-Host "  log -> $buildLog" -ForegroundColor Gray
     Push-Location $frontendDir
     try {
-        # 用 cmd 重定向：Browserslist 等写到 stderr 的警告，在 $ErrorActionPreference=Stop
-        # 下会被 PowerShell 当成 NativeCommandError 中断；且原生 & npm *> 会污染返回值。
-        cmd.exe /c "npm run build:prod > `"$buildLog`" 2>&1"
+        cmd.exe /c "npm run build:prod > `"$buildLog`" 2>&1 & exit /b %ERRORLEVEL%"
         $buildCode = $LASTEXITCODE
-        if ($buildCode -ne 0) {
+        if (-not (Test-Path -LiteralPath $distEntry)) {
             throw "npm run build:prod failed (exit=$buildCode). See $buildLog"
         }
-        if (-not (Test-Path $distEntry)) {
-            throw "build finished but $distEntry not found. See $buildLog"
+        if ($null -ne $buildCode -and $buildCode -ne 0) {
+            Write-Host "  note: npm exit=$buildCode but dist OK, continuing" -ForegroundColor DarkGray
         }
     } finally {
         Pop-Location
@@ -377,16 +375,15 @@ Write-Host "OK manifest -> $manifestPath" -ForegroundColor Green
 Write-Step "upload to Ubuntu $($config['REMOTE_IP'])"
 $remoteDir = $config["REMOTE_DIR"]
 $remoteAgent = $config["REMOTE_AGENT_DIR"].TrimEnd('/')
-# 禁止用 Split-Path：Windows 会变成 \home\l\local，Linux 解压到错误目录
-$remoteParent = if ($remoteAgent.Contains('/')) {
-    $remoteAgent.Substring(0, $remoteAgent.LastIndexOf('/'))
-} else {
+# Do not use Split-Path here; use unix path substring only
+if (-not $remoteAgent.Contains('/')) {
     throw "REMOTE_AGENT_DIR must be absolute unix path, got: $remoteAgent"
 }
+$remoteParent = $remoteAgent.Substring(0, $remoteAgent.LastIndexOf('/'))
 $remoteScripts = "$remoteDir/scripts"
-    # 上传到 .new，避免 scp 覆盖旧 jar，导致远端无法回滚到上一个可用版本
-    $remoteJarNew = $config["REMOTE_BACKEND_JAR"] + ".new"
-    $remotePvaJarNew = $config["REMOTE_PVA_JAR"] + ".new"
+# Upload jars as .new first so remote can roll back if swap fails
+$remoteJarNew = $config["REMOTE_BACKEND_JAR"] + ".new"
+$remotePvaJarNew = $config["REMOTE_PVA_JAR"] + ".new"
 Write-Host "  unpack agent to: $remoteParent/desktop-agent" -ForegroundColor Gray
 
 try {

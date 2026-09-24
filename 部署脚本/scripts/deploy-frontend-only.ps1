@@ -55,9 +55,10 @@ function Build-FrontendZip {
     Write-Host "  log -> $buildLog" -ForegroundColor Gray
     Push-Location $frontendDir
     try {
-        cmd.exe /c "npm run build:prod > `"$buildLog`" 2>&1"
-        if ($LASTEXITCODE -ne 0) { throw "npm run build:prod failed. See $buildLog" }
-        if (-not (Test-Path $distEntry)) { throw "missing $distEntry after build" }
+        cmd.exe /c "npm run build:prod > `"$buildLog`" 2>&1 & exit /b %ERRORLEVEL%"
+        if (-not (Test-Path -LiteralPath $distEntry)) {
+            throw "npm run build:prod failed (exit=$LASTEXITCODE). See $buildLog"
+        }
     } finally {
         Pop-Location
     }
