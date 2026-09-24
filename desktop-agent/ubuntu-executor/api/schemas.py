@@ -89,6 +89,12 @@ class BrowserGotoBody(BaseModel):
     force: bool = False
 
 
+class BrowserPrepareBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    url: str | None = None
+
+
 class BrowserSelectorBody(BaseModel):
     requestId: str | None = None
     actionId: str | None = None
@@ -103,6 +109,41 @@ class BrowserLoginBody(BaseModel):
     actionId: str | None = None
     username: str
     password_credential_id: str = "IPORTAL_PASSWORD"
+    plant: str | None = None
+
+
+class BrowserSelectBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    label: str
+    option: str
+
+
+class BrowserTextListBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    texts: list[str] = Field(default_factory=list)
+    exact: bool = True
+
+
+class BrowserJsClickBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    selector: str
+    frame: str = "main"
+
+
+class BrowserNearLabelBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    label: str = "每页显示"
+
+
+class BrowserFrameGotoBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    frame: str = "main"
+    url: str
 
 
 class BrowserFetchIcordCookiesBody(BaseModel):

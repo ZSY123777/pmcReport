@@ -143,6 +143,8 @@ Content-Type: application/json
 |----|------|
 | `portal_icord` | iPortal → iCoRD → 工单 Excel 导出 |
 | `out_th_export` | Report 管理中心 → 外发泰国 → 扩展导出 xlsx |
+| `wms_material_stock` | WMS(旧) server21 → 材料库存 → 导出All库存 → PMC 飞书（Ubuntu Scheme B 可跑） |
+| `wms_flux_material_stock` | WMS(新) FLUX → PMC材料库存 → 全选导出 → PMC 飞书（目前依赖 windows-executor） |
 | `baidu_search` | 百度搜索 Demo |
 | `sap` | SAP 导出**旧占位**骨架（勿当正式业务） |
 | `sap_zppr041` | ZPPR041 物料库存综合查询 Phase1（登录→打开报表）；文档 [`../AGENT_SAP_ZPPR041_STEPS.md`](../AGENT_SAP_ZPPR041_STEPS.md) |
@@ -171,6 +173,19 @@ Content-Type: application/json
 ```
 
 流程：iPortal 登录（1–6）→ 进入 iCoRD（7–9，与工单导出相同）→ 在 iCoRD 内 **物料** / **外发泰国** → 切换到 `http://10.162.122.141/outTH/` 标签页 → 文件库登录 → 侧栏 **扩展** / **导出** → **开始导出** → 暂存 xlsx → 飞书推送。
+
+### 示例：WMS 材料库存导出（旧 / server21）
+
+```json
+{
+  "commandId": "WMS-MATERIAL-STOCK-001",
+  "businessType": "wms_material_stock",
+  "source": "debug_console",
+  "params": { "materialNo": "100-0002", "chatId": "oc_359ce8d4f71deb6b4c41f7368c3cc3f3", "botKey": "pmc" }
+}
+```
+
+流程：server21 登录（厂区苏州）→ frameset 内打开材料库存查询 → 料号/fac → Total 新标签 → 导出All库存 → 暂存 → PMC 飞书。详见 [`../AGENT_WMS_MATERIAL_STOCK_STEPS.md`](../AGENT_WMS_MATERIAL_STOCK_STEPS.md)。Ubuntu 生产与外发泰国同为 Scheme B（本机无头 Playwright）。
 
 ### 示例：百度搜索
 

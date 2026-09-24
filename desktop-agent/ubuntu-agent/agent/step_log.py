@@ -87,6 +87,8 @@ def result_messages(step: ActionStep, result: dict | None) -> list[str]:
     elif action == "open_url":
         title = result.get("title") or ""
         url = result.get("url") or step.url or ""
+        if result.get("fallback") == "alt_url":
+            logs.append(f"B 方案已直开备选登录页：{result.get('fallbackUrl') or url}")
         logs.append(f"已打开页面：{title or url}")
     elif action == "login_if_needed":
         if result.get("skipped") and not logs:

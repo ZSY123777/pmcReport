@@ -131,7 +131,51 @@ class ActionExecutor:
         if action == "ensure_app":
             return self._ensure_app(step.name or "chrome", action_id)
         if action == "open_url":
-            return self.client.open_url(step.url or "", action_id=action_id)
+            # 支持逗号分隔多 URL：主地址失败 / ASP.NET 黄页则依次试备选（旧 WMS 登录页等）
+            raw = (step.url or "").strip()
+            urls = [u.strip() for u in raw.split(",") if u.strip()] or [raw]
+            if len(urls) == 1:
+                opened = self.client.open_url(urls[0], action_id=action_id)
+                if opened.get("aspnetError") or opened.get("success") is False:
+                    title = str(opened.get("title") or "")
+                    raise RuntimeError(
+                        "打开 URL 后仍是 ASP.NET 黄页（Ubuntu 无会话时 Default.aspx 也可能黄页）："
+                        f"{title or urls[0]} | logs={opened.get('logs')}"
+                    )
+                return opened
+            last_exc: Exception | None = None
+            logs: list[str] = []
+            for i, candidate in enumerate(urls):
+                try:
+                    opened = self.client.open_url(
+                        candidate,
+                        action_id=f"{action_id}-u{i}" if i else action_id,
+                    )
+                    # HTTP 通了但 ASP.NET 黄页：视为失败，试下一个
+                    if opened.get("aspnetError") or opened.get("success") is False:
+                        title = str(opened.get("title") or "")
+                        msg = f"打开后黄页 ({candidate}) title={title!r}"
+                        logs.append(msg)
+                        logs.extend(list(opened.get("logs") or [])[-4:])
+                        last_exc = RuntimeError(msg)
+                        if i < len(urls) - 1:
+                            self._live(f"黄页，试备选 {i + 2}/{len(urls)}：{urls[i + 1]}")
+                        continue
+                    if i > 0:
+                        logs.append(f"主地址失败后已用备选打开：{candidate}")
+                    return {
+                        **opened,
+                        "fallback": "alt_url" if i > 0 else None,
+                        "fallbackUrl": candidate if i > 0 else None,
+                        "logs": list(opened.get("logs") or []) + logs,
+                    }
+                except Exception as exc:
+                    last_exc = exc
+                    logs.append(f"打开失败 ({candidate})：{exc}")
+                    if i < len(urls) - 1:
+                        self._live(f"打开失败，试备选 {i + 2}/{len(urls)}：{urls[i + 1]}")
+            assert last_exc is not None
+            raise RuntimeError(str(last_exc) + " | " + "；".join(logs[-8:])) from last_exc
         if action == "activate_window":
             t = step.target
             return self.client.activate_window(
@@ -226,7 +270,7 @@ class ActionExecutor:
             round_i = 0
             loading_hits = 0
             timeout_retries = 0
-            self._live(f"开始等待库存出数（成功：底栏「总数/总共 N」且 N>0；最长 {max_total:.0f}s；超时弹窗会重查并重置计时）")
+            self._live(f"开始等待库存出数（底栏近义：总数/总共/合计 N>0；最长 {max_total:.0f}s；超时弹窗会重查并重置计时）")
             while time.time() < deadline:
                 round_i += 1
                 chunk = self.client.browser_flux_wait_inventory(0.01, action_id=f"{action_id}-r{round_i}")
@@ -359,26 +403,94 @@ class ActionExecutor:
         if action == "click_total_link":
             return self.client.browser_click_total_link(action_id=action_id)
         if action == "require_results_or_finish":
+            # 旧 WMS：点搜索后结果常异步出来；短等会误判「无结果」并标成功
             needles = []
             if step.verify and isinstance(step.verify.get("contains_any"), list):
                 needles = [str(x) for x in step.verify["contains_any"]]
             if step.text:
                 needles.extend([p.strip() for p in step.text.split(",") if p.strip()])
-            if not needles:
-                needles = ["Total"]
-            checked = self.client.browser_has_any_text(needles, action_id=action_id)
-            if checked.get("hasAny"):
-                return {
-                    "success": True,
-                    "found": checked.get("found") or [],
-                    "logs": [f"已检测到结果：{', '.join(checked.get('found') or needles[:1])}"],
-                }
+            # 近义/宽松：列名、合计、常见结果特征
+            needles.extend(
+                [
+                    "StoreID",
+                    "storloc",
+                    "品名",
+                    "料号",
+                    "Total",
+                    "total",
+                    "总数",
+                    "总共",
+                    "库存",
+                    "数量",
+                    "电容",
+                    "原料仓",
+                    "规格",
+                ]
+            )
+            # 去重保序
+            seen = set()
+            uniq: list[str] = []
+            for n in needles:
+                if n and n not in seen:
+                    seen.add(n)
+                    uniq.append(n)
+            needles = uniq
+            empty_needles = ["暂无数据", "没有数据", "无记录", "查询无结果", "0 条", "共 0"]
+            max_total = min(90.0, float(step.seconds or 60.0))
+            slice_s = float(getattr(settings, "max_wait_seconds", 2.0) or 2.0)
+            deadline = time.time() + max_total
+            round_i = 0
+            self._live(f"等待查询结果出现（近义匹配表格特征；最长 {max_total:.0f}s）")
+            last = {}
+            while time.time() < deadline:
+                round_i += 1
+                checked = self.client.browser_has_any_text(
+                    needles,
+                    action_id=f"{action_id}-has-{round_i}",
+                    exact=False,
+                )
+                last = checked
+                if checked.get("hasAny"):
+                    found = checked.get("found") or needles[:1]
+                    self._live(f"已检测到结果：{', '.join(found)}")
+                    return {
+                        "success": True,
+                        "found": found,
+                        "logs": [f"已检测到结果：{', '.join(found)}"],
+                    }
+                empty = self.client.browser_has_any_text(
+                    empty_needles,
+                    action_id=f"{action_id}-empty-{round_i}",
+                    exact=False,
+                )
+                if empty.get("hasAny"):
+                    reason = step.name or "表格无查询结果，任务结束"
+                    self._live(f"确认空结果：{', '.join(empty.get('found') or [])}")
+                    return {
+                        "success": True,
+                        "earlyComplete": True,
+                        "reason": reason,
+                        "logs": [reason, f"空结果特征：{', '.join(empty.get('found') or [])}"],
+                    }
+                remain = deadline - time.time()
+                if remain <= 0.05:
+                    break
+                self._live(
+                    f"结果未出现，继续等… round={round_i} 已等 {max_total - remain:.0f}/{max_total:.0f}s",
+                    replace_last=True,
+                )
+                time.sleep(min(slice_s, remain))
             reason = step.name or "表格无查询结果，任务结束"
+            self._live(f"等待 {max_total:.0f}s 仍未见结果特征，按无结果结束")
             return {
                 "success": True,
                 "earlyComplete": True,
                 "reason": reason,
-                "logs": [reason],
+                "logs": [
+                    reason,
+                    f"轮询 {round_i} 次未见：{', '.join(needles[:6])}…",
+                    f"最后检测：hasAny={last.get('hasAny')} found={last.get('found')}",
+                ],
             }
         if action == "click_text":
             needle = step.text or (step.target.value if step.target else "") or ""

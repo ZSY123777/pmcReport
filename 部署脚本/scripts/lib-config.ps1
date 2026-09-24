@@ -213,6 +213,13 @@ function Write-AgentSecretsFile {
         $lines += "FILEVAULT_PASSWORD=$($Config['FILEVAULT_PASSWORD'])"
     }
     $lines += "ICORD_USERNAME=$($Config['ICORD_USERNAME'])"
+    # WMS 旧版 server21 / 新版 FLUX（有则写入，避免 Ubuntu 报 credential not found）
+    if ($Config["WMS_SERVER21_PASSWORD"]) {
+        $lines += "WMS_SERVER21_PASSWORD=$($Config['WMS_SERVER21_PASSWORD'])"
+    }
+    if ($Config["WMS_FLUX_PASSWORD"]) {
+        $lines += "WMS_FLUX_PASSWORD=$($Config['WMS_FLUX_PASSWORD'])"
+    }
     $text = ($lines -join "`n") + "`n"
     $utf8 = New-Object System.Text.UTF8Encoding $false
     [IO.File]::WriteAllText($TargetPath, $text, $utf8)

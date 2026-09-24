@@ -64,7 +64,7 @@ def build_wms_flux_material_stock_plan() -> TaskPlan:
             _step(
                 8,
                 total,
-                "等待库存加载出数据（底栏「总数/总共 N」且 N>0；约1~5分钟，最长300s）",
+                "等待库存加载出数据（表格底栏近义匹配「总数/总共/合计 N」且 N>0；约1~5分钟）",
                 action="flux_wait_inventory",
                 seconds=QUERY_WAIT_SEC,
             ),

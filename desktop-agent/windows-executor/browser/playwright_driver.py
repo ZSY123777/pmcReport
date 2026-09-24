@@ -1183,9 +1183,15 @@ def _click_text_in_roots(page, text: str, exact: bool = False, sidebar_only: boo
 
 @_on_pw_thread
 def goto(url: str, force: bool = False) -> dict[str, Any]:
-    """打开 URL；页面失效时软重连 CDP，绝不因 force 杀掉调试 Chrome。"""
+    """打开 URL；页面失效时软重连 CDP，绝不因 force 杀掉调试 Chrome。
+
+    单次 goto 上限约 20s×2 次，避免 prepare+goto 超过 ubuntu-agent 的 90s 读超时
+    （此前 45s×3 会把 open_url 卡死成「步骤2 执行中」假象）。
+    """
     last_error: Exception | None = None
-    for attempt in range(3):
+    max_attempts = 2
+    goto_timeout_ms = 20000
+    for attempt in range(max_attempts):
         try:
             # force 仅表示允许软重连，不再 browser.close()
             need_reconnect = bool(force) and attempt == 0 and not _page_alive()
@@ -1200,9 +1206,9 @@ def goto(url: str, force: bool = False) -> dict[str, Any]:
                 _detach_session(kill_browser=False)
                 _connect_or_launch_impl(force=True)
                 page = _require_page_impl(force=False)
-            page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            page.goto(url, wait_until="domcontentloaded", timeout=goto_timeout_ms)
             try:
-                page.wait_for_load_state("networkidle", timeout=5000)
+                page.wait_for_load_state("networkidle", timeout=2000)
             except Exception:
                 pass
             return {
@@ -1234,9 +1240,9 @@ def goto(url: str, force: bool = False) -> dict[str, Any]:
                 pass
             if closed:
                 _ensure_chrome_debug()
-            if attempt >= 2:
+            if attempt >= max_attempts - 1:
                 break
-            time.sleep(0.5)
+            time.sleep(0.3)
             continue
     raise RuntimeError(f"goto failed after retries: {last_error}")
 
@@ -3206,7 +3212,71 @@ def page_has_any_text(needles: list[str], exact: bool = True) -> dict[str, Any]:
         # 结果校验默认精确，避免「1070000」误匹配下拉选项
         if _is_visible_text(page, n, fuzzy=not exact):
             found.append(n)
-    return {"success": True, "found": found, "hasAny": bool(found), "exact": exact}
+    # 额外：main 框结果表特征（旧 WMS 材料库存查询）
+    table_hit = _wms_main_table_result_signal(page)
+    if table_hit.get("ok") and "table" not in found:
+        found.append(str(table_hit.get("signal") or "table"))
+    return {
+        "success": True,
+        "found": found,
+        "hasAny": bool(found),
+        "exact": exact,
+        "table": table_hit,
+    }
+
+
+def _wms_main_table_result_signal(page) -> dict[str, Any]:
+    """旧 WMS 材料库存：结果在 frame=main 的表格里（品名/料号/total/storloc）。"""
+    try:
+        frame = page.frame(name="main") or page.frame(name="Main")
+        root = frame if frame is not None else page
+        return dict(
+            root.evaluate(
+                """() => {
+                  const text = (el) => ((el && (el.innerText || el.textContent)) || '').replace(/\\s+/g, ' ').trim();
+                  // 空结果近义
+                  const body = text(document.body).slice(0, 4000);
+                  if (/(暂无数据|没有数据|无记录|查询无结果|未找到)/.test(body) && !/\\b(品名|料号|total|storloc)\\b/i.test(body)) {
+                    return {ok:false, empty:true, signal:'empty'};
+                  }
+                  const tables = Array.from(document.querySelectorAll('table'));
+                  for (const tb of tables) {
+                    const head = text(tb.querySelector('tr') || tb).slice(0, 200);
+                    // 近义表头：品名/料号/total/storloc/名称/规格
+                    const headOk = /(品名|料号|名称|规格|total|storloc|StoreID|库存)/i.test(head);
+                    if (!headOk) continue;
+                    const rows = tb.querySelectorAll('tr');
+                    let dataRows = 0;
+                    for (const tr of rows) {
+                      const tds = tr.querySelectorAll('td');
+                      if (tds.length < 2) continue;
+                      const rowText = text(tr);
+                      if (!rowText || rowText.length < 4) continue;
+                      if (/(暂无|没有数据|无记录)/.test(rowText)) continue;
+                      // 像结果行：含料号形态或数字总量或仓位
+                      if (/\\d{2,4}-\\d{3,5}/.test(rowText) || /\\b\\d{4,}\\b/.test(rowText) || /storloc|原料仓|电容/i.test(rowText)) {
+                        dataRows += 1;
+                      }
+                    }
+                    if (dataRows >= 1) {
+                      return {ok:true, empty:false, signal:'table-rows', rows:dataRows, head:head.slice(0,60)};
+                    }
+                  }
+                  // 蓝色 Total 数量链接（常见 lnkMaterialDetail）
+                  const links = document.querySelectorAll(\"a[id*='lnkMaterialDetail' i], a[href*='MaterialDetail' i]\");
+                  for (const a of links) {
+                    const t = text(a);
+                    if (/^[\\d,]+$/.test(t) && parseInt(t.replace(/,/g,''),10) > 0) {
+                      return {ok:true, empty:false, signal:'total-link', text:t};
+                    }
+                  }
+                  return {ok:false, empty:false, signal:''};
+                }"""
+            )
+            or {"ok": False}
+        )
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:120]}
 
 
 @_on_pw_thread

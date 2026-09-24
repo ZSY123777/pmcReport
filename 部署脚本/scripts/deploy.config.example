@@ -44,6 +44,10 @@ PVA_JAVA_OPTS=-Xms256m -Xmx2g
 ICORD_USERNAME=jinrong.lai
 IPORTAL_PASSWORD=请填写iPortal登录密码
 FILEVAULT_PASSWORD=
+# WMS 旧版 server21（材料库存导出旧）
+WMS_SERVER21_PASSWORD=
+# WMS 新版 FLUX（可选）
+# WMS_FLUX_PASSWORD=
 
 # ---------- 本地开发（win 脚本用，可留空自动推断）----------
 POI_SERVICE_PORT=8081
