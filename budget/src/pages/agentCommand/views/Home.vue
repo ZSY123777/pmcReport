@@ -909,7 +909,7 @@ export default {
           const pending = st === 'pending' || st === 'skipped'
           items.push({
             title: `${step.index}/${p.total || steps.length} ${step.description || step.action || ''}`,
-            detail: (step.logs || []).join('\n'),
+            detail: [...(step.logs || [])].reverse().join('\n'),
             tone: failed ? 'fail' : ok ? 'ok' : running ? 'run' : 'muted',
             time: pending ? '待执行' : running ? '执行中' : ok ? '成功' : failed ? '失败' : st
           })
@@ -945,7 +945,7 @@ export default {
           statusLabel: meta.label,
           badge: meta.badge,
           tone: meta.tone,
-          logs: (step.logs || []).join('\n')
+          logs: [...(step.logs || [])].reverse().join('\n')
         }
       })
     },

@@ -326,7 +326,13 @@ def create_app() -> FastAPI:
         return run_action(
             aid,
             rid,
-            lambda: browser.flux_export_selected(body.directory, body.pattern or "*", body.timeout or 120.0),
+            lambda: browser.flux_export_selected(
+                body.directory,
+                body.pattern or "*",
+                body.timeout or 120.0,
+                click_only=bool(body.clickOnly),
+                poll_only=bool(body.pollOnly),
+            ),
         )
 
     @app.post("/browser/ensure_select")
@@ -425,6 +431,11 @@ def create_app() -> FastAPI:
     @app.get("/browser/snapshot")
     def browser_snapshot():
         return browser.snapshot()
+
+    @app.post("/browser/page_screenshot")
+    def browser_page_screenshot(body: IdsBody | None = None):
+        rid, aid = _ids(body or IdsBody())
+        return run_action(aid, rid, lambda: browser.page_screenshot("png"))
 
     @app.get("/browser/current")
     def browser_current():

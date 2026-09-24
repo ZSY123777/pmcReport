@@ -123,6 +123,9 @@ class WindowsClient:
     def browser_snapshot(self) -> dict[str, Any]:
         return self.get("/browser/snapshot")
 
+    def browser_page_screenshot(self, action_id: str | None = None) -> dict[str, Any]:
+        return self.post("/browser/page_screenshot", {}, action_id=action_id, timeout=max(float(self.timeout), 30.0))
+
     def browser_page_state(self) -> dict[str, Any]:
         return self.get("/browser/state")
 
@@ -177,12 +180,12 @@ class WindowsClient:
             timeout=max(float(self.timeout), 60.0),
         )
 
-    def browser_flux_wait_inventory(self, timeout: float = 300.0, action_id: str | None = None) -> dict[str, Any]:
+    def browser_flux_wait_inventory(self, timeout: float = 2.0, action_id: str | None = None) -> dict[str, Any]:
         return self.post(
             "/browser/flux_wait_inventory",
-            {"timeout": timeout},
+            {"timeout": min(2.0, float(timeout or 2.0))},
             action_id=action_id,
-            timeout=max(float(self.timeout), float(timeout) + 30.0),
+            timeout=max(float(self.timeout), 30.0),
         )
 
     def browser_flux_export_selected(
@@ -191,12 +194,21 @@ class WindowsClient:
         pattern: str = "*",
         timeout: float = 120.0,
         action_id: str | None = None,
+        *,
+        click_only: bool = False,
+        poll_only: bool = False,
     ) -> dict[str, Any]:
         return self.post(
             "/browser/flux_export_selected",
-            {"directory": directory, "pattern": pattern, "timeout": timeout},
+            {
+                "directory": directory,
+                "pattern": pattern,
+                "timeout": timeout,
+                "clickOnly": click_only,
+                "pollOnly": poll_only,
+            },
             action_id=action_id,
-            timeout=max(float(self.timeout), float(timeout) + 30.0),
+            timeout=max(float(self.timeout), min(float(timeout) + 30.0, 90.0)),
         )
 
     def browser_ensure_select(self, label: str, option: str, action_id: str | None = None) -> dict[str, Any]:

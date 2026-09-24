@@ -169,6 +169,15 @@
       <div class="toolbar-buttons">
           <el-button type="primary" plain class="toolbar-btn" :loading="loading" :disabled="loading" @click="queryData">查询</el-button>
           <el-button
+            v-if="activeTab === 'form' || activeTab === 'todo'"
+            type="primary"
+            plain
+            class="toolbar-btn"
+            :disabled="!selectedFormRows.length || loading"
+            @click="openSelectedFormsMaterialPreview">
+            查看{{ selectedFormRows.length ? `（${selectedFormRows.length}）` : '' }}
+          </el-button>
+          <el-button
             v-if="canAccessTodo && activeTab === 'form'"
             type="primary"
             plain
@@ -536,7 +545,7 @@
           </el-table-column>
         </el-table>
         </div>
-        <div class="table-pagination pagination-container">
+        <div ref="formPaginationRef" class="table-pagination pagination-container">
           <el-pagination v-model:current-page="formPage.pageNum" v-model:page-size="formPage.pageSize" :page-sizes="[20, 50, 100]" :layout="tablePaginationLayout" :total="finalFormRows.length" />
         </div>
       </div>
@@ -728,7 +737,7 @@
 
     <FormMaterialPreviewDialog
       v-model="formMaterialPreviewVisible"
-      :form-no="formMaterialPreviewFormNo"
+      :form-nos="formMaterialPreviewFormNos"
       :rows="formMaterialPreviewRows"
       :columns="DETAIL_COLUMNS"
       :normalize-status="normalizeOutThStatus"
@@ -2745,11 +2754,30 @@ let outThResizeTimer = null
 let outThTableWrapObserver = null
 const observedTableWraps = new Set()
 
+function resolveOutThLedgerLayoutTargets() {
+  const tab = String(activeTab.value || '')
+  const onForm = tab === 'form' || tab === 'formClosed' || tab === 'todo'
+  if (onForm) {
+    return {
+      container: formTableContainerRef.value,
+      wrap: formTableWrapRef.value,
+      pagination: formPaginationRef.value,
+      tableRef: formTableRef.value
+    }
+  }
+  return {
+    container: detailTableContainerRef.value,
+    wrap: detailTableWrapRef.value,
+    pagination: detailPaginationRef.value,
+    tableRef: detailTableRef.value
+  }
+}
+
 function updateOutThTableLayout() {
-  const container = detailTableContainerRef.value
-  const wrap = detailTableWrapRef.value
-  const pagination = detailPaginationRef.value
+  const { container, wrap, pagination, tableRef } = resolveOutThLedgerLayoutTargets()
   if (!container) return
+  // v-show 隐藏时 clientHeight 为 0，勿用其 rect 回退成整窗高度（会裁掉横向滚动条）
+  if (container.clientHeight <= 0) return
 
   if (wrap) {
     const wrapW = wrap.clientWidth
@@ -2778,7 +2806,7 @@ function updateOutThTableLayout() {
   }
   nextTick(() => {
     nextTick(() => {
-      detailTableRef.value?.doLayout?.()
+      tableRef?.doLayout?.()
     })
   })
 }
@@ -2791,6 +2819,9 @@ function observeOutThTableWraps() {
     })
   }
   ;[
+    formTableContainerRef.value,
+    formTableWrapRef.value,
+    formPaginationRef.value,
     detailTableContainerRef.value,
     detailTableWrapRef.value,
     detailPaginationRef.value
@@ -2824,6 +2855,9 @@ const OUT_TH_DETAIL_SLICER_FIELDS = [
 
 /** 表格 body 高度：容器高度 − 底部分页栏，并与视口底部对齐 */
 const outThTableHeight = ref(400)
+const formTableContainerRef = ref(null)
+const formTableWrapRef = ref(null)
+const formPaginationRef = ref(null)
 const detailTableContainerRef = ref(null)
 const detailTableWrapRef = ref(null)
 const detailPaginationRef = ref(null)
@@ -5015,15 +5049,18 @@ function onFormRowClick(row, column) {
   openFormDrawer(row)
 }
 
-/** 表单单号：弹窗预览该单物料明细（列与复制逻辑同物料列表，无操作列） */
+/** 表单单号 / 工具栏「查看」：弹窗预览物料明细（支持多单合并） */
 const formMaterialPreviewVisible = ref(false)
-const formMaterialPreviewFormNo = ref('')
+const formMaterialPreviewFormNos = ref([])
 
 const formMaterialPreviewRows = computed(() => {
-  const no = String(formMaterialPreviewFormNo.value || '').trim()
-  if (!no) return []
+  const nos = (formMaterialPreviewFormNos.value || [])
+    .map(n => String(n || '').trim())
+    .filter(Boolean)
+  if (!nos.length) return []
+  const set = new Set(nos)
   let rows = (detailRows.value || []).filter(
-    row => String(row?.formNo || '').trim() === no
+    row => set.has(String(row?.formNo || '').trim())
   )
   if (isPmc.value) {
     rows = rows.filter(isDetailRowViewableForPmc)
@@ -5034,7 +5071,21 @@ const formMaterialPreviewRows = computed(() => {
 function openFormMaterialPreview(formNo) {
   const no = String(formNo || '').trim()
   if (!no) return
-  formMaterialPreviewFormNo.value = no
+  formMaterialPreviewFormNos.value = [no]
+  formMaterialPreviewVisible.value = true
+}
+
+function openSelectedFormsMaterialPreview() {
+  const nos = Array.from(new Set(
+    (selectedFormRows.value || [])
+      .map(r => String(r?.formNo || '').trim())
+      .filter(Boolean)
+  ))
+  if (!nos.length) {
+    ElMessage.warning('请先勾选要查看的单据')
+    return
+  }
+  formMaterialPreviewFormNos.value = nos
   formMaterialPreviewVisible.value = true
 }
 
@@ -11540,11 +11591,21 @@ button.guide-jump:hover {
   overflow-y: auto !important;
 }
 :deep(.demand-plan-like-table .el-scrollbar__bar.is-horizontal) {
-  height: 8px !important;
+  height: 10px !important;
+  display: block !important;
+  opacity: 1 !important;
+  bottom: 2px !important;
+}
+:deep(.demand-plan-like-table .el-scrollbar__bar.is-vertical) {
+  width: 10px !important;
+  opacity: 1 !important;
 }
 :deep(.demand-plan-like-table .el-scrollbar__thumb) {
-  background: #c0c4cc;
+  background: rgba(100, 116, 139, 0.55);
   border-radius: 4px;
+}
+:deep(.demand-plan-like-table .el-scrollbar__thumb:hover) {
+  background: rgba(100, 116, 139, 0.75);
 }
 :deep(.demand-plan-like-table .el-table__header-wrapper) {
   overflow: hidden;

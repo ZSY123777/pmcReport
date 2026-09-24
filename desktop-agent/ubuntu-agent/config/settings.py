@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     wait_after_action: float = 0.2
     action_max_retry: int = 2
     screenshot_stability_seconds: float = 0.25
+    # 任意硬等/轮询间隙上限（秒）；长操作靠短轮询+实时日志，禁止闷等
+    max_wait_seconds: float = 2.0
     file_wait_timeout: float = 90
     ocr_engine: str = "auto"
     vision_api_base: str = ""

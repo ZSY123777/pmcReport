@@ -21,6 +21,21 @@ class ActionExecutor:
         self.last_screenshot: dict[str, Any] | None = None
         self.last_ocr: list[dict[str, Any]] = []
         self.task_id: str | None = None
+        self._export_clicked_once = False
+        self._live_log = None
+
+    def set_live_log(self, callback) -> None:
+        """实时进度回调：str -> None，步骤内刷前端日志。"""
+        self._live_log = callback
+
+    def _live(self, message: str, *, replace_last: bool = False) -> None:
+        text = str(message or "").strip()
+        if not text or not self._live_log:
+            return
+        try:
+            self._live_log(text, replace_last=replace_last)
+        except TypeError:
+            self._live_log(text)
 
     def observe(self) -> dict[str, Any]:
         shot = self.client.screenshot(wait_stable=True)
@@ -43,6 +58,21 @@ class ActionExecutor:
         }
 
     def capture_failure_screenshot(self) -> dict[str, Any] | None:
+        # 优先截 Playwright 当前标签，避免桌面抓到用户正在看的联调页
+        try:
+            shot = self.client.browser_page_screenshot()
+            if shot.get("image"):
+                self.last_screenshot = shot
+                return {
+                    "image": shot.get("image"),
+                    "format": shot.get("format") or "png",
+                    "timestamp": shot.get("timestamp"),
+                    "width": shot.get("width"),
+                    "height": shot.get("height"),
+                    "url": shot.get("url"),
+                }
+        except Exception:
+            pass
         try:
             shot = self.client.screenshot(wait_stable=False)
         except Exception:
@@ -93,8 +123,11 @@ class ActionExecutor:
         if action == "screenshot":
             return self.observe()
         if action == "wait":
-            time.sleep(float(step.seconds or settings.wait_after_action))
-            return {"success": True, "waited": step.seconds or settings.wait_after_action}
+            # 任意硬等上限 2 秒
+            waited = min(float(getattr(settings, "max_wait_seconds", 2.0) or 2.0), float(step.seconds or settings.wait_after_action))
+            self._live(f"等待 {waited:.1f}s")
+            time.sleep(waited)
+            return {"success": True, "waited": waited, "logs": [f"已等待 {waited:.1f}s"]}
         if action == "ensure_app":
             return self._ensure_app(step.name or "chrome", action_id)
         if action == "open_url":
@@ -156,44 +189,142 @@ class ActionExecutor:
                 action_id=action_id,
             )
         if action == "flux_open_wms_entry":
-            return self.client.browser_flux_open_wms_entry(action_id=action_id)
+            self._live("开始：打开 WMS(新) / 直开 FLUX")
+            result = self.client.browser_flux_open_wms_entry(action_id=action_id)
+            for line in result.get("logs") or []:
+                self._live(str(line))
+            return result
         if action == "flux_wms_login":
-            return self.client.browser_flux_wms_login(
+            self._live(f"开始：FLUX 登录 {step.text or 'E265P4'}")
+            result = self.client.browser_flux_wms_login(
                 step.text or "E265P4",
                 step.credential_id or "WMS_FLUX_PASSWORD",
                 action_id=action_id,
             )
+            for line in result.get("logs") or []:
+                self._live(str(line))
+            return result
         if action == "flux_open_pmc_query":
-            return self.client.browser_flux_open_pmc_query(action_id=action_id)
+            self._live("开始：打开 PMC 材料库存查询")
+            result = self.client.browser_flux_open_pmc_query(action_id=action_id)
+            for line in result.get("logs") or []:
+                self._live(str(line))
+            return result
         if action == "flux_query_plants":
-            return self.client.browser_flux_query_plants(
-                step.text or "1000,2000,5000,5001",
-                action_id=action_id,
-            )
+            plants = step.text or "1000,2000,5000,5001"
+            self._live(f"开始：勾选厂区并查询 {plants}")
+            result = self.client.browser_flux_query_plants(plants, action_id=action_id)
+            for line in result.get("logs") or []:
+                self._live(str(line))
+            return result
         if action == "flux_wait_inventory":
-            return self.client.browser_flux_wait_inventory(
-                float(step.seconds or 300.0),
-                action_id=action_id,
+            # 第8步：加载中继续等；「查询超时」→确认→再查→重置5分钟计时；成功=总共N条且N>0
+            max_total = min(300.0, float(step.seconds or 300.0))
+            slice_s = float(getattr(settings, "max_wait_seconds", 2.0) or 2.0)
+            deadline = time.time() + max_total
+            all_logs: list[str] = []
+            round_i = 0
+            loading_hits = 0
+            timeout_retries = 0
+            self._live(f"开始等待库存出数（成功：底栏「总数/总共 N」且 N>0；最长 {max_total:.0f}s；超时弹窗会重查并重置计时）")
+            while time.time() < deadline:
+                round_i += 1
+                chunk = self.client.browser_flux_wait_inventory(0.01, action_id=f"{action_id}-r{round_i}")
+                for line in chunk.get("logs") or []:
+                    text = str(line)
+                    all_logs.append(text)
+                    # 轮询态不刷前端堆栈；关键事件才落一条
+                    if any(k in text for k in ("查询超时", "已重新点击", "数据已加载成功")):
+                        self._live(text)
+                if chunk.get("timeoutRetry"):
+                    timeout_retries += 1
+                    deadline = time.time() + max_total
+                    self._live(
+                        f"已处理「查询超时」并重新查询，等待计时已重置（第 {timeout_retries} 次，再等 {max_total:.0f}s）"
+                    )
+                    time.sleep(min(slice_s, 1.0))
+                    continue
+                if chunk.get("ready") and not chunk.get("loading"):
+                    total = chunk.get("total") or chunk.get("footer") or "-"
+                    self._live(f"库存数据已加载成功（{total}，round={round_i}）")
+                    return {
+                        "success": True,
+                        "ready": True,
+                        "rounds": round_i,
+                        "timeoutRetries": timeout_retries,
+                        "logs": all_logs,
+                        **{k: v for k, v in chunk.items() if k != "logs"},
+                    }
+                if chunk.get("loading"):
+                    loading_hits += 1
+                    self._live(f"查询仍在加载中，继续等待… round={round_i}", replace_last=True)
+                else:
+                    remain = deadline - time.time()
+                    elapsed = max_total - max(0.0, remain)
+                    self._live(
+                        f"未就绪（等待底栏「总数 N」）本轮已等 {elapsed:.0f}/{max_total:.0f}s round={round_i}",
+                        replace_last=True,
+                    )
+                remain = deadline - time.time()
+                if remain <= 0.05:
+                    break
+                time.sleep(min(slice_s, remain))
+            raise TimeoutError(
+                f"等待库存数据超时（本轮 {max_total:.0f}s，查询超时重试 {timeout_retries} 次，加载中 {loading_hits} 次）；"
+                "最近日志：" + " | ".join(all_logs[-8:])
             )
         if action == "flux_export_and_stage":
             download_dir = step.directory or settings.browser_download_dir
             pattern = step.pattern or "*"
-            wait_s = min(float(settings.file_wait_timeout) * 2, 180.0)
-            downloaded = self.client.browser_flux_export_selected(
+            max_wait = min(float(settings.file_wait_timeout) * 2, 180.0)
+            slice_s = float(getattr(settings, "max_wait_seconds", 2.0) or 2.0)
+            self._live("开始：全选并点击导出（不等待下载落地）")
+            clicked = self.client.browser_flux_export_selected(
                 download_dir,
                 pattern,
-                wait_s,
-                action_id=f"{action_id}-export",
+                0.5,  # 仅点击，下载由下方短轮询
+                action_id=f"{action_id}-export-click",
+                click_only=True,
             )
+            for line in clicked.get("logs") or []:
+                self._live(str(line))
             self._export_clicked_once = True
-            path = downloaded.get("path")
+            path = clicked.get("path")
+            all_logs = list(clicked.get("logs") or [])
             if not path:
-                raise RuntimeError("FLUX 导出未返回文件路径")
-            filename = downloaded.get("filename") or Path(path).name
+                self._live(f"导出已点击，开始轮询下载目录（间隙≤{slice_s:.1f}s，最长 {max_wait:.0f}s）")
+                deadline = time.time() + max_wait
+                round_i = 0
+                while time.time() < deadline and not path:
+                    round_i += 1
+                    polled = self.client.browser_flux_export_selected(
+                        download_dir,
+                        pattern,
+                        0.01,  # 瞬时检查；间隙在 Agent 侧 ≤2s
+                        action_id=f"{action_id}-export-poll-{round_i}",
+                        poll_only=True,
+                    )
+                    for line in polled.get("logs") or []:
+                        self._live(str(line))
+                        all_logs.append(str(line))
+                    path = polled.get("path")
+                    if path:
+                        clicked = {**clicked, **polled}
+                        break
+                    remain = deadline - time.time()
+                    if remain <= 0.05:
+                        break
+                    wait_now = min(slice_s, remain)
+                    self._live(f"下载未落地，{wait_now:.1f}s 后再查 round={round_i}")
+                    time.sleep(wait_now)
+            if not path:
+                raise RuntimeError("FLUX 导出未返回文件路径；" + " | ".join(all_logs[-8:]))
+            filename = clicked.get("filename") or Path(path).name
             if "." not in filename:
                 filename = f"{filename}.xlsx"
             prefix = self.task_id or "TASK"
             staged_name = f"{prefix}_{filename}"
+            self._live(f"复制到暂存：{staged_name}")
             staged = self.client.copy_file(
                 path,
                 settings.staging_dir,
@@ -204,8 +335,9 @@ class ActionExecutor:
             if not staged_path:
                 raise RuntimeError("staging copy did not return file path")
             info = self.client.file_info(staged_path, action_id=f"{action_id}-info")
-            logs = list(downloaded.get("logs") or []) + list(staged.get("logs") or [])
+            logs = all_logs + list(staged.get("logs") or [])
             logs.append(f"暂存文件校验通过：{info.get('size', 0)} 字节")
+            self._live(logs[-1])
             return {
                 "success": True,
                 "path": staged_path,

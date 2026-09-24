@@ -2,33 +2,38 @@
   <el-dialog
     :model-value="modelValue"
     :title="dialogTitle"
-    width="92vw"
-    top="4vh"
+    width="95vw"
+    top="3vh"
     append-to-body
     destroy-on-close
     class="out-th-form-material-preview-dialog"
     :close-on-click-modal="false"
     @update:model-value="emit('update:modelValue', $event)"
     @closed="onClosed">
-    <p class="fmp-hint">拖选单元格松开后自动复制（制表符分隔，可贴 Excel）；本弹窗不含操作列。</p>
+    <p class="fmp-hint">
+      拖选单元格松开后自动复制（制表符分隔，可贴 Excel）；本弹窗不含操作列。
+      <template v-if="formNoList.length > 1">多单合并展示，单号列已固定便于对照。</template>
+    </p>
     <div ref="tableWrapRef" class="fmp-table-wrap" v-loading="loading">
       <el-table
         ref="tableRef"
         :data="rows"
-        class="out-th-table demand-plan-like-table table-detail-data table-list ledger-table fmp-table"
+        class="out-th-table demand-plan-like-table table-detail-data table-list ledger-table fmp-table is-dense"
         border
+        size="small"
         :height="tableHeight"
         :fit="false"
         scrollbar-always-on
         table-layout="fixed"
         style="width: 100%"
         :show-overflow-tooltip="true"
-        empty-text="该单暂无物料明细">
+        :empty-text="emptyText">
         <el-table-column
           v-for="(col, colIndex) in columns"
           :key="col.prop"
           :prop="col.prop"
-          :width="columnWidth(col)"
+          :width="resolvedColumnWidth(col, colIndex)"
+          :fixed="col.prop === 'formNo' && formNoList.length > 1 ? 'left' : false"
           :resizable="true"
           show-overflow-tooltip>
           <template #header>
@@ -76,7 +81,10 @@
       </el-table>
     </div>
     <template #footer>
-      <span class="fmp-footer-meta">共 {{ rows.length }} 行</span>
+      <span class="fmp-footer-meta">
+        <template v-if="formNoList.length > 1">{{ formNoList.length }} 单 · </template>
+        共 {{ rows.length }} 行
+      </span>
       <el-button type="primary" @click="emit('update:modelValue', false)">关闭</el-button>
     </template>
   </el-dialog>
@@ -88,7 +96,7 @@ import { ElMessage } from 'element-plus'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
-  formNo: { type: String, default: '' },
+  formNos: { type: Array, default: () => [] },
   rows: { type: Array, default: () => [] },
   columns: { type: Array, default: () => [] },
   loading: { type: Boolean, default: false },
@@ -110,12 +118,58 @@ const emit = defineEmits(['update:modelValue'])
 
 const tableRef = ref(null)
 const tableWrapRef = ref(null)
-const tableHeight = ref(560)
+const tableHeight = ref(620)
+
+const formNoList = computed(() =>
+  Array.from(new Set(
+    (props.formNos || []).map(n => String(n || '').trim()).filter(Boolean)
+  ))
+)
 
 const dialogTitle = computed(() => {
-  const no = String(props.formNo || '').trim()
-  return no ? `物料列表 · ${no}` : '物料列表'
+  const list = formNoList.value
+  if (list.length === 1) return `物料列表 · ${list[0]}`
+  if (list.length > 1) return `物料列表 · 已选 ${list.length} 单`
+  return '物料列表'
 })
+
+const emptyText = computed(() =>
+  formNoList.value.length > 1 ? '所选单据暂无物料明细' : '该单暂无物料明细'
+)
+
+/** 前 8 列整体略收窄；下列字段再额外收窄 */
+const PREVIEW_NARROW_COL_COUNT = 8
+const PREVIEW_NARROW_SCALE = 0.68
+const PREVIEW_EXTRA_NARROW_PROPS = new Set([
+  'status',
+  'urgencyLevel',
+  'warehouseLocation',
+  'customsInfo',
+  'projectNo',
+  'poSample',
+  'version'
+])
+const PREVIEW_EXTRA_NARROW_SCALE = 0.72
+
+function resolvedColumnWidth(col, colIndex) {
+  const prop = String(col?.prop || '')
+  let w = Number(props.columnWidth?.(col)) || Number(col?.width) || 100
+  if (colIndex < PREVIEW_NARROW_COL_COUNT) {
+    w = Math.round(w * PREVIEW_NARROW_SCALE)
+  }
+  if (PREVIEW_EXTRA_NARROW_PROPS.has(prop)) {
+    w = Math.round(w * PREVIEW_EXTRA_NARROW_SCALE)
+  }
+  // 状态 / 紧急程度 / 报关 / 版本可再压一点
+  if (prop === 'status' || prop === 'urgencyLevel' || prop === 'customsInfo' || prop === 'version') {
+    w = Math.min(w, prop === 'version' ? 56 : 64)
+  } else if (prop === 'warehouseLocation' || prop === 'poSample') {
+    w = Math.min(w, 72)
+  } else if (prop === 'projectNo') {
+    w = Math.min(w, 88)
+  }
+  return Math.max(48, w)
+}
 
 const copyAnchor = ref(null)
 const copyFocus = ref(null)
@@ -362,7 +416,8 @@ function onWindowMouseUp() {
 
 function measureTableHeight() {
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800
-  tableHeight.value = Math.max(320, Math.min(640, Math.round(vh * 0.68)))
+  // 密行模式下尽量占满视口，方便一次多看
+  tableHeight.value = Math.max(380, Math.min(760, Math.round(vh * 0.76)))
 }
 
 function onClosed() {
@@ -403,10 +458,10 @@ onUnmounted(() => {
 
 <style scoped>
 .fmp-hint {
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   font-size: 12px;
   color: #6b6458;
-  line-height: 1.5;
+  line-height: 1.45;
 }
 
 .fmp-table-wrap {
@@ -416,6 +471,7 @@ onUnmounted(() => {
 .fmp-th-label {
   display: inline-block;
   font-weight: 600;
+  font-size: 12px;
 }
 
 .fmp-footer-meta {
@@ -428,12 +484,14 @@ onUnmounted(() => {
 .ledger-copy-cell {
   display: block;
   width: 100%;
-  min-height: 1.2em;
-  margin: -4px -8px;
-  padding: 4px 8px;
+  min-height: 1em;
+  margin: -1px -3px;
+  padding: 1px 3px;
   cursor: cell;
   user-select: none;
-  border-radius: 3px;
+  border-radius: 2px;
+  line-height: 1.25;
+  font-size: 12px;
 }
 
 .ledger-copy-cell.is-selected {
@@ -450,19 +508,18 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  min-width: 48px;
-  height: 20px;
-  padding: 0 9px;
+  gap: 2px;
+  min-width: 40px;
+  height: 16px;
+  padding: 0 6px;
   border-radius: 999px;
   border: none;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
   cursor: default;
   user-select: none;
-  letter-spacing: 0.01em;
 }
 
 .status-label-pending {
@@ -489,13 +546,13 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  min-width: 40px;
-  height: 20px;
-  padding: 0 9px;
+  gap: 2px;
+  min-width: 32px;
+  height: 16px;
+  padding: 0 6px;
   border-radius: 999px;
   border: none;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -521,7 +578,7 @@ onUnmounted(() => {
 .out-th-date-cell {
   color: #9a9286;
   font-weight: 400;
-  font-size: 14px;
+  font-size: 12px;
 }
 
 .out-th-date-cell.is-invalid {
@@ -538,12 +595,13 @@ onUnmounted(() => {
 
 <style>
 .out-th-form-material-preview-dialog.el-dialog {
-  max-width: 1600px;
-  margin-bottom: 4vh;
+  width: 95vw !important;
+  max-width: 95vw;
+  margin-bottom: 3vh;
 }
 
 .out-th-form-material-preview-dialog .el-dialog__body {
-  padding: 8px 16px 12px;
+  padding: 6px 16px 8px;
 }
 
 .out-th-form-material-preview-dialog .fmp-table {
@@ -551,14 +609,28 @@ onUnmounted(() => {
   border: 1px solid #b8a990;
 }
 
+.out-th-form-material-preview-dialog .fmp-table.is-dense .el-table__cell {
+  padding: 1px 4px !important;
+}
+
+.out-th-form-material-preview-dialog .fmp-table.is-dense .el-table__header .cell,
+.out-th-form-material-preview-dialog .fmp-table.is-dense .el-table__body .cell {
+  line-height: 1.25 !important;
+  font-size: 12px !important;
+  padding-left: 2px !important;
+  padding-right: 2px !important;
+}
+
 .out-th-form-material-preview-dialog .fmp-table .el-table__header th {
   background: #f5f0e6;
   border-color: #c4b8a4 !important;
   border-bottom: 1px solid #b8a990 !important;
+  height: 28px !important;
 }
 
 .out-th-form-material-preview-dialog .fmp-table .el-table__body td {
   border-color: #c4b8a4 !important;
+  height: 24px !important;
 }
 
 .out-th-form-material-preview-dialog .fmp-table .el-table__inner-wrapper::before,

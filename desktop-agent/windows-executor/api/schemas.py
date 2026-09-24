@@ -121,7 +121,7 @@ class BrowserFluxPlantsBody(BaseModel):
 class BrowserFluxWaitBody(BaseModel):
     requestId: str | None = None
     actionId: str | None = None
-    timeout: float = 300.0
+    timeout: float = 2.0
 
 
 class BrowserSelectBody(BaseModel):
@@ -189,10 +189,12 @@ class BrowserFrameGotoBody(BaseModel):
 class BrowserDownloadBody(BaseModel):
     requestId: str | None = None
     actionId: str | None = None
-    text: str
+    text: str = ""
     directory: str | None = None
     pattern: str = "*.xlsx"
     timeout: float = 90.0
+    clickOnly: bool = False
+    pollOnly: bool = False
 
 
 class FileOpenBody(BaseModel):

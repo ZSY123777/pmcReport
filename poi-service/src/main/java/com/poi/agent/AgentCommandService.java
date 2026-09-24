@@ -1,6 +1,7 @@
 package com.poi.agent;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -9,6 +10,8 @@ import com.poi.entity.AgentCommandEvent;
 import com.poi.feishu.AgentFeishuFileService;
 import com.poi.mapper.AgentCommandEventMapper;
 import com.poi.mapper.AgentCommandMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +25,8 @@ import java.util.Map;
 
 @Service
 public class AgentCommandService {
+
+    private static final Logger log = LoggerFactory.getLogger(AgentCommandService.class);
 
     private static final int DISPATCH_DB_RETRY = 5;
     private static final long DISPATCH_DB_RETRY_MS = 200L;
@@ -58,8 +63,12 @@ public class AgentCommandService {
         if (request == null || isBlank(request.getBusinessType())) {
             throw new IllegalArgumentException("businessType 不能为空");
         }
-        // 顺带回收超时僵尸，避免历史宕机任务长期占着「在跑」展示
-        releaseStaleActives(request.getBusinessType().trim());
+        // 顺带回收超时僵尸；失败不阻断下发（避免大字段 UPDATE 超时拖垮新任务）
+        try {
+            releaseStaleActives(request.getBusinessType().trim());
+        } catch (Exception e) {
+            log.warn("回收僵尸任务失败，继续下发: {}", e.getMessage());
+        }
 
         Map<String, Object> dispatched = desktopAgentClient.dispatch(request);
         String commandId = stringVal(dispatched.get("commandId"));
@@ -81,8 +90,12 @@ public class AgentCommandService {
         if (isBlank(businessType)) {
             return;
         }
+        // 只查判断僵尸所需列，避免拉回 snapshot_json / progress_steps_json 等大字段
         List<AgentCommand> rows = commandMapper.selectList(
                 new LambdaQueryWrapper<AgentCommand>()
+                        .select(AgentCommand::getId, AgentCommand::getCommandId,
+                                AgentCommand::getStatus, AgentCommand::getError,
+                                AgentCommand::getCreatedAt, AgentCommand::getUpdatedAt)
                         .eq(AgentCommand::getBusinessType, businessType.trim())
                         .in(AgentCommand::getStatus, ACTIVE_STATUSES)
                         .orderByDesc(AgentCommand::getUpdatedAt)
@@ -108,17 +121,23 @@ public class AgentCommandService {
         return anchor.isBefore(LocalDateTime.now().minusMinutes(STALE_ACTIVE_MINUTES));
     }
 
+    /**
+     * 仅更新状态相关小字段，禁止 updateById 整行回写（会带上数 MB 的 snapshot/截图导致 Read timed out）。
+     */
     private void markStaleFailed(AgentCommand row) {
+        if (row == null || row.getId() == null) {
+            return;
+        }
         String oldStatus = row.getStatus();
-        row.setStatus("FAILED");
         String reason = "超时未推进，自动释放占用（原 status=" + oldStatus
                 + ", commandId=" + row.getCommandId() + "）";
-        if (isBlank(row.getError())) {
-            row.setError(reason);
-        }
-        row.setReason(reason);
-        row.setUpdatedAt(LocalDateTime.now());
-        commandMapper.updateById(row);
+        String error = isBlank(row.getError()) ? reason : row.getError();
+        commandMapper.update(null, new LambdaUpdateWrapper<AgentCommand>()
+                .eq(AgentCommand::getId, row.getId())
+                .set(AgentCommand::getStatus, "FAILED")
+                .set(AgentCommand::getError, error)
+                .set(AgentCommand::getReason, reason)
+                .set(AgentCommand::getUpdatedAt, LocalDateTime.now()));
     }
 
     /**
@@ -166,23 +185,25 @@ public class AgentCommandService {
         if (request == null) {
             return toView(command, true);
         }
+        LambdaUpdateWrapper<AgentCommand> uw = new LambdaUpdateWrapper<AgentCommand>()
+                .eq(AgentCommand::getCommandId, commandId.trim())
+                .set(AgentCommand::getUpdatedAt, LocalDateTime.now());
         if (!isBlank(request.getInstruction())) {
-            command.setInstruction(request.getInstruction().trim());
+            uw.set(AgentCommand::getInstruction, request.getInstruction().trim());
         }
         if (!isBlank(request.getStatus())) {
-            command.setStatus(request.getStatus().trim());
+            uw.set(AgentCommand::getStatus, request.getStatus().trim());
         }
         if (request.getError() != null) {
-            command.setError(request.getError());
+            uw.set(AgentCommand::getError, request.getError());
         }
         if (request.getReason() != null) {
-            command.setReason(request.getReason());
+            uw.set(AgentCommand::getReason, request.getReason());
         }
         if (request.getExternalRef() != null) {
-            command.setExternalRef(request.getExternalRef());
+            uw.set(AgentCommand::getExternalRef, request.getExternalRef());
         }
-        command.setUpdatedAt(LocalDateTime.now());
-        commandMapper.updateById(command);
+        commandMapper.update(null, uw);
         return toView(requireCommand(commandId), true);
     }
 
@@ -204,10 +225,11 @@ public class AgentCommandService {
         if (!"SUCCESS".equalsIgnoreCase(status)
                 && !"FAILED".equalsIgnoreCase(status)
                 && !"CANCELLED".equalsIgnoreCase(status)) {
-            latest.setStatus("CANCELLED");
-            latest.setReason("手动取消，释放业务占用");
-            latest.setUpdatedAt(LocalDateTime.now());
-            commandMapper.updateById(latest);
+            commandMapper.update(null, new LambdaUpdateWrapper<AgentCommand>()
+                    .eq(AgentCommand::getCommandId, commandId.trim())
+                    .set(AgentCommand::getStatus, "CANCELLED")
+                    .set(AgentCommand::getReason, "手动取消，释放业务占用")
+                    .set(AgentCommand::getUpdatedAt, LocalDateTime.now()));
             latest = findByCommandId(commandId);
         }
         return toView(latest != null ? latest : command, true);
@@ -244,6 +266,9 @@ public class AgentCommandService {
 
     private List<AgentCommand> findAllActive(String businessType) {
         LambdaQueryWrapper<AgentCommand> wrapper = new LambdaQueryWrapper<AgentCommand>()
+                .select(AgentCommand::getId, AgentCommand::getCommandId,
+                        AgentCommand::getBusinessType, AgentCommand::getStatus,
+                        AgentCommand::getError, AgentCommand::getCreatedAt, AgentCommand::getUpdatedAt)
                 .in(AgentCommand::getStatus, ACTIVE_STATUSES)
                 .orderByDesc(AgentCommand::getUpdatedAt)
                 .last("OFFSET 0 ROWS FETCH NEXT 50 ROWS ONLY");

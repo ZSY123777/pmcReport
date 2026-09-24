@@ -1509,6 +1509,24 @@ def snapshot() -> dict[str, Any]:
 
 
 @_on_pw_thread
+def page_screenshot(image_format: str = "png") -> dict[str, Any]:
+    """截取当前 Playwright 标签页（不是桌面），用于失败现场。"""
+    import base64
+
+    page = _require_page()
+    fmt = "jpeg" if str(image_format or "").lower() in {"jpg", "jpeg"} else "png"
+    raw = page.screenshot(type=fmt, full_page=False)
+    return {
+        "success": True,
+        "image": base64.b64encode(raw).decode("ascii"),
+        "format": fmt,
+        "url": page.url,
+        "title": page.title(),
+        "timestamp": int(time.time() * 1000),
+    }
+
+
+@_on_pw_thread
 def current() -> dict[str, Any]:
     if not _page_alive():
         return {"success": True, "open": False}
@@ -3409,38 +3427,163 @@ def flux_open_wms_entry() -> dict[str, Any]:
 def flux_wms_login(username: str, credential_id: str) -> dict[str, Any]:
     from browser.flux_wms import flux_login
 
-    page = _require_page()
-    password = get_secret(credential_id)
     logs: list[str] = []
-    return flux_login(page, username, password, logs)
+    page = _ensure_flux_workplace_page(logs)
+    password = get_secret(credential_id)
+    result = flux_login(page, username, password, logs)
+    result["logs"] = logs + list(result.get("logs") or [])
+    return result
+
+
+def _ensure_flux_workplace_page(logs: list[str] | None = None):
+    """切到 FLUX WMS 工作台标签；没有则新建/跳转，避免操作落到门户/本机联调页。"""
+    page = _require_page()
+    prefer = (
+        "c0104_asn_invpmc",
+        "wms_workplace",
+        "wms.apps.innolight.com",
+        "ssoclient=wms",
+    )
+    avoid = ("localhost", "127.0.0.1", "agentcommand", ":8091", ":8081")
+
+    def _score(url: str) -> int:
+        u = (url or "").lower()
+        if any(a in u for a in avoid):
+            return -1000
+        if "portal.innolight.com" in u:
+            return -50
+        # 登录页即使用 hash 带 C0104 也不能当工作台
+        if "logincenter" in u or "/wmslogin" in u or (
+            "login" in u and "wms" in u and "workplace" not in u
+        ):
+            return -1000
+        score = 0
+        for i, frag in enumerate(prefer):
+            if frag in u:
+                score += 100 - i * 10
+        return score
+
+    best = None
+    best_score = -10_000
+    try:
+        pages = list(page.context.pages)
+    except Exception:
+        pages = [page]
+    for cand in pages:
+        try:
+            url = cand.url or ""
+        except Exception:
+            continue
+        sc = _score(url)
+        if sc > best_score:
+            best_score = sc
+            best = cand
+
+    if best is not None and best_score > 0:
+        if best is not page:
+            _focus_browser_page(best, logs)
+        else:
+            try:
+                best.bring_to_front()
+            except Exception:
+                pass
+        return best
+
+    # 没有可用 FLUX 标签：在非 localhost 页跳转，或新开标签
+    target = "https://wms.apps.innolight.com:18888/wms_workplace#/C0104_ASN_INVPMC"
+    try:
+        cur = (page.url or "").lower()
+    except Exception:
+        cur = ""
+    use_page = page
+    if any(a in cur for a in avoid) or not cur or cur.startswith("about:"):
+        try:
+            use_page = page.context.new_page()
+            if logs is not None:
+                logs.append("新建标签打开 FLUX 工作台")
+        except Exception:
+            use_page = page
+            if logs is not None:
+                logs.append("无法新建标签，复用当前页打开 FLUX")
+    else:
+        if logs is not None:
+            logs.append(f"当前无 FLUX 标签，从本页跳转：{page.url}")
+    try:
+        use_page.goto(target, wait_until="domcontentloaded", timeout=25000)
+    except Exception as exc:
+        if logs is not None:
+            logs.append(f"打开 FLUX 失败：{exc}")
+    _focus_browser_page(use_page, logs)
+    return use_page
 
 
 @_on_pw_thread
 def flux_open_pmc_query() -> dict[str, Any]:
     from browser.flux_wms import flux_open_pmc_material_query
 
-    page = _require_page()
     logs: list[str] = []
+    page = _ensure_flux_workplace_page(logs)
     return flux_open_pmc_material_query(page, logs)
 
 
 @_on_pw_thread
 def flux_query_plants(plants: str | None = None) -> dict[str, Any]:
-    from browser.flux_wms import flux_select_plants_and_query
+    from browser.flux_wms import flux_select_plants_and_query, _open_pmc_via_hash, _is_pmc_inv_page
 
-    page = _require_page()
     logs: list[str] = []
+    page = _ensure_flux_workplace_page(logs)
+    try:
+        _reset_chrome_zoom_100(page, logs)
+    except Exception:
+        pass
+    url = (page.url or "").lower()
+    logs.append(f"厂区勾选前页面：{page.url}")
+    if "c0104_asn_invpmc" not in url or not _is_pmc_inv_page(page, require_url=False):
+        if not _open_pmc_via_hash(page, logs):
+            page = _ensure_flux_workplace_page(logs)
+            _open_pmc_via_hash(page, logs)
+        page = _require_page()
+        try:
+            _reset_chrome_zoom_100(page, logs)
+        except Exception:
+            pass
+    url2 = (page.url or "").lower()
+    if "logincenter" in url2 or ("login" in url2 and "workplace" not in url2):
+        raise RuntimeError(f"FLUX 未登录，无法勾选厂区：{page.url}")
+    if "c0104_asn_invpmc" not in url2 and not _is_pmc_inv_page(page, require_url=False):
+        raise RuntimeError(f"不在材料库存查询页，无法勾选厂区：{page.url}")
     wanted = [p.strip() for p in (plants or "1000,2000,5000,5001").split(",") if p.strip()]
-    return flux_select_plants_and_query(page, wanted, logs)
+    try:
+        result = flux_select_plants_and_query(page, wanted, logs)
+        result["logs"] = logs + list(result.get("logs") or [])
+        return result
+    except LookupError as exc:
+        # 再补一张失败截图（select 内通常已拍过）
+        shot = None
+        try:
+            from browser.flux_wms import _save_page_shot
+
+            shot = _save_page_shot(page, "query_plants_fail", logs)
+        except Exception:
+            pass
+        return {
+            "success": False,
+            "error": str(exc),
+            "selected": [],
+            "display": "",
+            "screenshot": shot,
+            "logs": logs,
+        }
 
 
 @_on_pw_thread
-def flux_wait_inventory(timeout: float = 300.0) -> dict[str, Any]:
-    from browser.flux_wms import flux_wait_table_ready
+def flux_wait_inventory(timeout: float = 2.0) -> dict[str, Any]:
+    from browser.flux_wms import flux_check_table_ready
 
-    page = _require_page()
     logs: list[str] = []
-    return flux_wait_table_ready(page, timeout=timeout, logs=logs)
+    page = _ensure_flux_workplace_page(logs)
+    # 瞬时检查，由 Agent 上层按 ≤2s 间隙循环并刷实时日志
+    return flux_check_table_ready(page, logs=logs)
 
 
 @_on_pw_thread
@@ -3448,19 +3591,51 @@ def flux_export_selected(
     directory: str | None = None,
     pattern: str = "*",
     timeout: float = 120.0,
+    *,
+    click_only: bool = False,
+    poll_only: bool = False,
 ) -> dict[str, Any]:
-    from browser.flux_wms import flux_select_all_and_export_download
+    from browser.flux_wms import flux_select_all_and_export_download, flux_poll_export_download
 
-    page = _require_page()
     logs: list[str] = []
+    page = _ensure_flux_workplace_page(logs)
     download_dir = Path(directory) if directory else (_download_dir or _default_download_dir())
     download_dir.mkdir(parents=True, exist_ok=True)
     assert_safe_path(download_dir)
+    if poll_only:
+        raw = flux_poll_export_download(page, download_dir, pattern=pattern, timeout=min(2.0, float(timeout or 2.0)), logs=logs)
+        if not raw.get("path"):
+            return {"success": True, "path": None, "filename": None, "logs": logs, "method": "flux_export_poll"}
+        path = Path(raw["path"])
+        final = _normalize_downloaded_file(path, download_dir)
+        return {
+            "success": True,
+            "path": str(final.resolve()),
+            "filename": final.name,
+            "logs": logs + list(raw.get("logs") or []),
+            "method": "flux_export_poll",
+        }
     try:
         _enable_cdp_downloads(page, download_dir, logs)
     except Exception:
         pass
-    raw = flux_select_all_and_export_download(page, download_dir, pattern=pattern, timeout=timeout, logs=logs)
+    raw = flux_select_all_and_export_download(
+        page,
+        download_dir,
+        pattern=pattern,
+        timeout=timeout,
+        logs=logs,
+        click_only=click_only,
+    )
+    if click_only or not raw.get("path"):
+        return {
+            "success": True,
+            "path": raw.get("path"),
+            "filename": raw.get("filename"),
+            "logs": logs + list(raw.get("logs") or []),
+            "method": "flux_export_click",
+            "clicked": True,
+        }
     path = Path(raw["path"])
     final = _normalize_downloaded_file(path, download_dir)
     return {

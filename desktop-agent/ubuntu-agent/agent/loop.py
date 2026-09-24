@@ -93,6 +93,35 @@ class AgentLoop:
             ok = False
             last_reason = ""
             step_logs: list[str] = []
+
+            def _live_progress(message: str, *, replace_last: bool = False, _idx: int = index, _logs: list[str] = step_logs) -> None:
+                """步骤内实时刷日志；轮询状态 replace_last 覆盖最新一条，避免无限追加。"""
+                from datetime import datetime
+
+                text = str(message or "").strip()
+                if not text:
+                    return
+                if not text.startswith("["):
+                    text = f"[{datetime.now().strftime('%H:%M:%S')}] {text}"
+                if replace_last and _logs:
+                    _logs[-1] = text
+                    if task.progress and 1 <= _idx <= len(task.progress.steps):
+                        item = task.progress.steps[_idx - 1]
+                        if item.logs:
+                            item.logs[-1] = text
+                        else:
+                            item.logs.append(text)
+                        item.status = "running"  # type: ignore[assignment]
+                        task.progress.current = _idx
+                        task.progress.currentDescription = item.description
+                else:
+                    if text not in _logs:
+                        _logs.append(text)
+                    mark_step(task, _idx, "running", logs=[text])
+                logger.info(task, text, step=_idx, manager=manager)
+                logger.save_task(task, manager=manager)
+
+            self.executor.set_live_log(_live_progress)
             mark_step(task, index, "running")
             logger.step_begin(task, index, total, step.description or step.action, manager=manager)
             logger.save_task(task, manager=manager)
