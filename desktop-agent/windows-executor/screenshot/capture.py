@@ -19,7 +19,12 @@ def _grab(monitor: int = 1) -> Image.Image:
 
 
 def capture(monitor: int = 1, image_format: str = "png") -> dict[str, Any]:
-    image = _grab(monitor)
+    with mss.mss() as sct:
+        monitors = sct.monitors
+        idx = monitor if 0 <= monitor < len(monitors) else 1
+        mon = monitors[idx]
+        raw = sct.grab(mon)
+        image = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
     buf = io.BytesIO()
     fmt = "JPEG" if image_format.lower() in {"jpg", "jpeg"} else "PNG"
     if fmt == "JPEG":
@@ -32,6 +37,8 @@ def capture(monitor: int = 1, image_format: str = "png") -> dict[str, Any]:
         "success": True,
         "width": image.width,
         "height": image.height,
+        "left": int(mon.get("left") or 0),
+        "top": int(mon.get("top") or 0),
         "image": base64.b64encode(buf.getvalue()).decode("ascii"),
         "format": fmt.lower(),
         "timestamp": int(time.time() * 1000),

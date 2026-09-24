@@ -18,7 +18,34 @@ from vision.locator import Locator
 if TYPE_CHECKING:
     from task.manager import TaskManager
 
-from typing import TYPE_CHECKING
+# 网页/本机确定性动作不需要每步截图 OCR，否则每步多耗数秒
+_SKIP_OBSERVE_ACTIONS = {
+    "wait",
+    "screenshot",
+    "ensure_app",
+    "open_url",
+    "wms_login",
+    "flux_open_wms_entry",
+    "flux_wms_login",
+    "flux_open_pmc_query",
+    "flux_query_plants",
+    "flux_wait_inventory",
+    "flux_export_and_stage",
+    "frame_goto",
+    "type",
+    "fill",
+    "ensure_select",
+    "click_search",
+    "click_total_link",
+    "switch_tab",
+    "download_and_stage",
+    "download_and_open",
+    "js_click",
+    "click",
+    "require_results_or_finish",
+    "navigate_menu",
+    "login_if_needed",
+}
 
 
 class AgentLoop:
@@ -48,9 +75,12 @@ class AgentLoop:
         logger.info(task, f"共 {len(task.plan.steps)} 个步骤，开始执行", manager=manager)
         init_progress(task, task.plan)
         self.executor.task_id = task.taskId
+        self.executor._export_clicked_once = False
         if manager:
             manager.clear_cancel(task.taskId)
+        # 立刻标为执行中并落库，避免 prepare/首步阻塞时前端一直显示「排队中」
         task.status = TaskStatus.EXECUTING
+        logger.save_task(task, manager=manager)
         total = len(task.plan.steps)
         for index, step in enumerate(task.plan.steps, start=1):
             if manager and manager.is_cancel_requested(task.taskId):
@@ -63,6 +93,35 @@ class AgentLoop:
             ok = False
             last_reason = ""
             step_logs: list[str] = []
+
+            def _live_progress(message: str, *, replace_last: bool = False, _idx: int = index, _logs: list[str] = step_logs) -> None:
+                """步骤内实时刷日志；轮询状态 replace_last 覆盖最新一条，避免无限追加。"""
+                from datetime import datetime
+
+                text = str(message or "").strip()
+                if not text:
+                    return
+                if not text.startswith("["):
+                    text = f"[{datetime.now().strftime('%H:%M:%S')}] {text}"
+                if replace_last and _logs:
+                    _logs[-1] = text
+                    if task.progress and 1 <= _idx <= len(task.progress.steps):
+                        item = task.progress.steps[_idx - 1]
+                        if item.logs:
+                            item.logs[-1] = text
+                        else:
+                            item.logs.append(text)
+                        item.status = "running"  # type: ignore[assignment]
+                        task.progress.current = _idx
+                        task.progress.currentDescription = item.description
+                else:
+                    if text not in _logs:
+                        _logs.append(text)
+                    mark_step(task, _idx, "running", logs=[text])
+                logger.info(task, text, step=_idx, manager=manager)
+                logger.save_task(task, manager=manager)
+
+            self.executor.set_live_log(_live_progress)
             mark_step(task, index, "running")
             logger.step_begin(task, index, total, step.description or step.action, manager=manager)
             logger.save_task(task, manager=manager)
@@ -85,7 +144,7 @@ class AgentLoop:
                         manager=manager,
                     )
                 try:
-                    if step.action not in {"screenshot", "wait"}:
+                    if step.action not in _SKIP_OBSERVE_ACTIONS:
                         observe = self.executor.observe()
                         logger.event(
                             task,
@@ -126,7 +185,24 @@ class AgentLoop:
                     )
                     if ok:
                         mark_step(task, index, "success", logs=step_logs)
+                        logger.info(
+                            task,
+                            f"✓ 步骤 {index}/{total} 成功：{step.description or step.action}",
+                            step=index,
+                            manager=manager,
+                        )
                         logger.save_task(task, manager=manager)
+                        if result.get("earlyComplete"):
+                            reason = str(result.get("reason") or "提前结束")
+                            task.reason = reason
+                            for rest in range(index + 1, total + 1):
+                                mark_step(task, rest, "skipped", logs=["因无结果跳过"])
+                            task.status = TaskStatus.SUCCESS
+                            logger.info(task, reason, step=index, manager=manager)
+                            logger.event(task, "task", "SUCCESS", reason=reason, manager=manager)
+                            logger.info(task, "任务成功（无结果提前结束）", manager=manager)
+                            logger.save_task(task, manager=manager)
+                            return task
                         break
                     if last_reason.startswith("HUMAN_REQUIRED"):
                         task.status = TaskStatus.HUMAN_REQUIRED
@@ -163,6 +239,12 @@ class AgentLoop:
                 mark_step(task, index, "failed", logs=step_logs + [last_reason or "retry exceeded"])
                 task.status = TaskStatus.FAILED
                 task.error = last_reason or "retry exceeded"
+                logger.info(
+                    task,
+                    f"× 步骤 {index}/{total} 失败：{task.error}",
+                    step=index,
+                    manager=manager,
+                )
                 logger.info(task, f"任务失败：{task.error}", manager=manager)
                 logger.save_task(task, manager=manager)
                 return task

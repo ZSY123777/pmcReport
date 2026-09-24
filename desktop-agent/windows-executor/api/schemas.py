@@ -89,6 +89,12 @@ class BrowserGotoBody(BaseModel):
     force: bool = False
 
 
+class BrowserPrepareBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    url: str | None = None
+
+
 class BrowserSelectorBody(BaseModel):
     requestId: str | None = None
     actionId: str | None = None
@@ -103,6 +109,46 @@ class BrowserLoginBody(BaseModel):
     actionId: str | None = None
     username: str
     password_credential_id: str = "IPORTAL_PASSWORD"
+    plant: str | None = None
+
+
+class BrowserFluxPlantsBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    plants: str = "1000,2000,5000,5001"
+
+
+class BrowserFluxWaitBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    timeout: float = 2.0
+
+
+class BrowserSelectBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    label: str
+    option: str
+
+
+class BrowserTextListBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    texts: list[str] = Field(default_factory=list)
+    exact: bool = True
+
+
+class BrowserJsClickBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    selector: str
+    frame: str = "main"
+
+
+class BrowserNearLabelBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    label: str = "每页显示"
 
 
 class BrowserFetchIcordCookiesBody(BaseModel):
@@ -133,13 +179,22 @@ class BrowserSwitchTabBody(BaseModel):
     url: str
 
 
+class BrowserFrameGotoBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    frame: str = "main"
+    url: str
+
+
 class BrowserDownloadBody(BaseModel):
     requestId: str | None = None
     actionId: str | None = None
-    text: str
+    text: str = ""
     directory: str | None = None
     pattern: str = "*.xlsx"
     timeout: float = 90.0
+    clickOnly: bool = False
+    pollOnly: bool = False
 
 
 class FileOpenBody(BaseModel):
@@ -174,6 +229,7 @@ class UiFindBody(BaseModel):
     requestId: str | None = None
     actionId: str | None = None
     name: str | None = None
+    nameContains: str | None = None
     automationId: str | None = None
     controlType: str | None = None
     timeout: float = 5.0

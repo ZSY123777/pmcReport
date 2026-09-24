@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from models.actions import ActionStep, TaskPlan
 
@@ -22,7 +22,7 @@ def build_portal_icord_plan() -> TaskPlan:
         steps=[
             _step(1, total, "打开或激活 Chrome", action="ensure_app", name="chrome"),
             _step(2, total, "打开 iPortal 门户", action="open_url", url=PORTAL_URL),
-            _step(3, total, "等待门户页面加载", action="wait", seconds=2.0),
+            _step(3, total, "等待门户页面加载", action="wait", seconds=0.2),
             _step(4, total, "观察门户首页", action="screenshot"),
             _step(
                 5,
@@ -32,9 +32,9 @@ def build_portal_icord_plan() -> TaskPlan:
                 text=PORTAL_USERNAME,
                 credential_id=PORTAL_PASSWORD_CREDENTIAL,
             ),
-            _step(6, total, "等待登录完成", action="wait", seconds=2.0),
+            _step(6, total, "等待登录完成", action="wait", seconds=0.2),
             _step(7, total, "识别并点击 iCoRD 入口", action="click_text", text="iCoRD"),
-            _step(8, total, "等待 iCoRD 新标签页加载", action="wait", seconds=4.0),
+            _step(8, total, "等待 iCoRD 新标签页加载", action="wait", seconds=0.4),
             _step(
                 9,
                 total,
@@ -49,7 +49,7 @@ def build_portal_icord_plan() -> TaskPlan:
                 name=MENU_PARENT,
                 text=MENU_CHILD,
             ),
-            _step(11, total, "等待工单列表页面加载", action="wait", seconds=2.0),
+            _step(11, total, "等待工单列表页面加载", action="wait", seconds=0.2),
             _step(12, total, "观察工单页面", action="screenshot"),
             _step(
                 13,
@@ -78,7 +78,7 @@ def build_portal_icord_plan() -> TaskPlan:
                     ),
                 },
             ),
-            _step(15, total, "等待工单查询加载完成", action="wait", seconds=2.0),
+            _step(15, total, "等待工单查询加载完成", action="wait", seconds=0.2),
             _step(
                 16,
                 total,

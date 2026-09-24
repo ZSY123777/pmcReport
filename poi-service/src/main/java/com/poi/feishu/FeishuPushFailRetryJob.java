@@ -16,8 +16,8 @@ public class FeishuPushFailRetryJob {
     @Autowired
     private FeishuPushFailService pushFailService;
 
-    /** 约每 20 秒扫一次到期重试单（旧表） */
-    @Scheduled(fixedDelay = 20000L, initialDelay = 25000L)
+    /** 约每 10 秒扫一次到期重试单（旧表） */
+    @Scheduled(fixedDelay = 10000L, initialDelay = 15000L)
     public void consumeRetries() {
         try {
             int n = pushFailService.consumeDueRetries();

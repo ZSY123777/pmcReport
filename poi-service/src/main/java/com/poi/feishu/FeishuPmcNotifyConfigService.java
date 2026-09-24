@@ -62,6 +62,9 @@ public class FeishuPmcNotifyConfigService {
     public static final String FEATURE_AGENT_EXPORT = "agent_export";
     public static final String FEATURE_OUTTH_FORM = "outth_form";
 
+    /** Agent 推送模块：选用哪套机器人凭证（存在 agent_export 机器人的模板表，不占用业务事件） */
+    public static final String META_AGENT_SENDER_BOT_KEY = "__agent_sender_bot_key__";
+
     public static final String EVENT_CREATED = "created";
     public static final String EVENT_STATUS = "status";
     public static final String EVENT_SPLIT = "split";
@@ -141,6 +144,7 @@ public class FeishuPmcNotifyConfigService {
         out.put("dmRecipientMode", "creator_and_material_admin");
         out.put("dmRecipientHint", "自动私信：单据创建人 + 全部物料管理员（人员库须有 open_id）");
         out.put("materialAdmins", listMaterialAdminPersonViews());
+        out.put("agentPush", buildAgentPushView(bots, chats, bindsByBot, tplByBot));
 
         // 兼容旧前端：摊开 outth 机器人详情
         FeishuBot pmcBot = findByFeature(FEATURE_OUTTH_FORM);
@@ -610,8 +614,85 @@ public class FeishuPmcNotifyConfigService {
         return FeishuOpenApiClient.splitChatIds(a == null ? "" : a.getChatId());
     }
 
+    /**
+     * Agent 导出推文件运行时凭证：
+     * 开关与推送群取自 feature=agent_export 配置；
+     * App 凭证优先用「Agent推送」模块选定的机器人（默认 PMC），与外发泰国开关互不干扰。
+     */
+    public BotRuntime resolveAgentExportBot() {
+        if (!isAppPushEnabled()) {
+            return null;
+        }
+        FeishuBot cfg = findByFeature(FEATURE_AGENT_EXPORT);
+        List<String> chatIds = selectedAppChatIds();
+        String senderKey = resolveAgentSenderBotKey(cfg);
+        FeishuBot sender = StringUtils.hasText(senderKey) ? findByKey(senderKey) : null;
+        if (sender == null || !StringUtils.hasText(sender.getAppId()) || !StringUtils.hasText(sender.getAppSecret())) {
+            // 回退：配置机器人自身凭证
+            sender = cfg;
+        }
+        if (sender == null || !StringUtils.hasText(sender.getAppId()) || !StringUtils.hasText(sender.getAppSecret())) {
+            return null;
+        }
+        BotRuntime rt = new BotRuntime();
+        rt.setId(sender.getId());
+        rt.setBotKey(sender.getBotKey());
+        rt.setName(sender.getName());
+        rt.setAppId(sender.getAppId());
+        rt.setAppSecret(sender.getAppSecret());
+        rt.setSelectedChatIds(chatIds == null ? List.of() : chatIds);
+        return rt;
+    }
+
+    /** 保存「Agent推送」独立模块：是否推送 / 凭证机器人 / 推送群 */
+    public Map<String, Object> saveAgentPushConfig(AgentPushSaveRequest req) {
+        if (req == null) {
+            throw new IllegalArgumentException("参数不能为空");
+        }
+        ensureSeeded();
+        synchronized (lock) {
+            FeishuBot cfg = findByFeature(FEATURE_AGENT_EXPORT);
+            if (cfg == null) {
+                cfg = findByKey(BOT_APP);
+            }
+            if (cfg == null) {
+                throw new IllegalStateException("未找到 Agent 推送配置机器人，请先在「机器人」页新增并绑定用途「Agent 导出推文件」");
+            }
+            String senderKey = normalizeKey(req.getSenderBotKey());
+            if (!StringUtils.hasText(senderKey)) {
+                senderKey = BOT_PMC;
+            }
+            FeishuBot sender = findByKey(senderKey);
+            if (sender == null) {
+                throw new IllegalArgumentException("推送机器人不存在: " + senderKey);
+            }
+            if (!StringUtils.hasText(sender.getAppId()) || !StringUtils.hasText(sender.getAppSecret())) {
+                throw new IllegalArgumentException("所选机器人未配置 App ID/Secret: " + sender.getName());
+            }
+            cfg.setEnabled(req.getEnabled() == null || Boolean.TRUE.equals(req.getEnabled()));
+            // 确保用途仍是 agent_export（避免被误改）
+            if (!FEATURE_AGENT_EXPORT.equals(cfg.getFeatureCode())) {
+                clearFeature(FEATURE_AGENT_EXPORT, cfg.getId());
+                cfg.setFeatureCode(FEATURE_AGENT_EXPORT);
+            }
+            cfg.setUpdatedAt(LocalDateTime.now());
+            botMapper.updateById(cfg);
+            saveBindings(cfg.getId(), req.getSelectedChatIds(), req.getSelectedChatIds());
+            Map<String, String> meta = new LinkedHashMap<>();
+            meta.put(META_AGENT_SENDER_BOT_KEY, senderKey);
+            saveTemplates(cfg.getId(), meta);
+            log.info("Agent推送配置已保存 enabled={} sender={} chats={}",
+                    cfg.getEnabled(), senderKey,
+                    req.getSelectedChatIds() == null ? 0 : req.getSelectedChatIds().size());
+            return buildAdminView();
+        }
+    }
+
     /** 运行时凭证：按功能码取启用中的机器人 */
     public BotRuntime resolveFeatureBot(String featureCode) {
+        if (FEATURE_AGENT_EXPORT.equals(featureCode)) {
+            return resolveAgentExportBot();
+        }
         FeishuBot bot = findByFeature(featureCode);
         if (bot == null || !Boolean.TRUE.equals(bot.getEnabled())) return null;
         if (!StringUtils.hasText(bot.getAppId()) || !StringUtils.hasText(bot.getAppSecret())) return null;
@@ -1287,7 +1368,7 @@ public class FeishuPmcNotifyConfigService {
         FeishuBot appBot = new FeishuBot();
         appBot.setBotKey(BOT_APP);
         appBot.setName(app != null && StringUtils.hasText(app.getName()) ? app.getName().trim() : "导出推送机器人");
-        appBot.setPurpose("Agent 导出成功后，把文件推到飞书群");
+        appBot.setPurpose("Agent 导出成功后推飞书的配置载体（是否推送/群 在「Agent推送」模块；凭证默认可选 PMC）");
         appBot.setAppId(app == null ? "" : nz(app.getId()));
         appBot.setAppSecret(app == null ? "" : nz(app.getSecret()));
         appBot.setFeatureCode(FEATURE_AGENT_EXPORT);
@@ -1670,9 +1751,96 @@ public class FeishuPmcNotifyConfigService {
         return m;
     }
 
+    private Map<String, Object> buildAgentPushView(List<FeishuBot> bots,
+                                                   List<FeishuChat> chats,
+                                                   Map<Long, List<FeishuBotChat>> bindsByBot,
+                                                   Map<Long, Map<String, String>> tplByBot) {
+        FeishuBot cfg = null;
+        for (FeishuBot b : bots) {
+            if (FEATURE_AGENT_EXPORT.equals(b.getFeatureCode())) {
+                cfg = b;
+                break;
+            }
+        }
+        if (cfg == null) {
+            for (FeishuBot b : bots) {
+                if (BOT_APP.equals(b.getBotKey())) {
+                    cfg = b;
+                    break;
+                }
+            }
+        }
+        String senderKey = resolveAgentSenderBotKey(cfg, tplByBot);
+        FeishuBot sender = null;
+        for (FeishuBot b : bots) {
+            if (senderKey.equals(b.getBotKey())) {
+                sender = b;
+                break;
+            }
+        }
+        List<String> selected = cfg == null
+                ? List.of()
+                : listSelectedFromBinds(bindsByBot.getOrDefault(cfg.getId(), List.of()), chats);
+
+        List<Map<String, Object>> botOptions = new ArrayList<>();
+        for (FeishuBot b : bots) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", b.getId());
+            row.put("botKey", b.getBotKey());
+            row.put("name", b.getName());
+            row.put("featureCode", b.getFeatureCode() == null ? "" : b.getFeatureCode());
+            row.put("hasSecret", StringUtils.hasText(b.getAppSecret()));
+            row.put("enabled", Boolean.TRUE.equals(b.getEnabled()));
+            botOptions.add(row);
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("enabled", cfg != null && Boolean.TRUE.equals(cfg.getEnabled()));
+        out.put("configBotId", cfg == null ? null : cfg.getId());
+        out.put("configBotKey", cfg == null ? "" : cfg.getBotKey());
+        out.put("configBotName", cfg == null ? "" : cfg.getName());
+        out.put("senderBotKey", senderKey);
+        out.put("senderBotId", sender == null ? null : sender.getId());
+        out.put("senderBotName", sender == null ? senderKey : sender.getName());
+        out.put("selectedChatIds", selected);
+        out.put("botOptions", botOptions);
+        out.put("hint", "Agent 导出成功后的文件推送（工单/外发泰国/SAP 等共用）。开关与外发泰国单据提醒互不影响；默认凭证用 PMC 机器人。");
+        return out;
+    }
+
+    private List<String> listSelectedFromBinds(List<FeishuBotChat> binds, List<FeishuChat> chats) {
+        if (binds == null || binds.isEmpty() || chats == null || chats.isEmpty()) return List.of();
+        Map<Long, String> idToOc = chats.stream()
+                .collect(Collectors.toMap(FeishuChat::getId, FeishuChat::getChatId, (a, b) -> a));
+        List<String> selected = new ArrayList<>();
+        for (FeishuBotChat bind : binds) {
+            if (bind == null || !Boolean.TRUE.equals(bind.getSelected())) continue;
+            String oc = idToOc.get(bind.getChatPk());
+            if (StringUtils.hasText(oc)) selected.add(oc);
+        }
+        return selected;
+    }
+
+    private String resolveAgentSenderBotKey(FeishuBot cfg) {
+        return resolveAgentSenderBotKey(cfg, null);
+    }
+
+    private String resolveAgentSenderBotKey(FeishuBot cfg, Map<Long, Map<String, String>> tplByBot) {
+        if (cfg == null) return BOT_PMC;
+        Map<String, String> tpl = tplByBot != null
+                ? tplByBot.getOrDefault(cfg.getId(), Map.of())
+                : loadAllTemplates().getOrDefault(cfg.getId(), Map.of());
+        String key = tpl.get(META_AGENT_SENDER_BOT_KEY);
+        if (StringUtils.hasText(key)) {
+            return normalizeKey(key);
+        }
+        // 历史默认：未配置时优先 PMC
+        return BOT_PMC;
+    }
+
     private List<Map<String, String>> featureOptions() {
         List<Map<String, String>> list = new ArrayList<>();
-        list.add(opt(FEATURE_AGENT_EXPORT, "Agent 导出推文件"));
+        list.add(opt(FEATURE_AGENT_EXPORT, "Agent 导出推文件（见「Agent推送」模块）"));
         list.add(opt(FEATURE_OUTTH_FORM, "外发泰国单据提醒"));
         list.add(opt("", "无（自定义机器人）"));
         return list;
@@ -1945,5 +2113,15 @@ public class FeishuPmcNotifyConfigService {
         private boolean enabled = true;
         private List<String> selectedChatIds = new ArrayList<>();
         private Map<String, String> templates = new LinkedHashMap<>();
+    }
+
+    @Data
+    public static class AgentPushSaveRequest {
+        /** 是否推送 Agent 导出文件 */
+        private Boolean enabled;
+        /** 用哪套机器人 App 凭证发文件，默认 pmc */
+        private String senderBotKey;
+        /** 推送到哪些群（chat_id 列表） */
+        private List<String> selectedChatIds;
     }
 }

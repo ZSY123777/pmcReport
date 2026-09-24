@@ -144,7 +144,8 @@ Content-Type: application/json
 | `portal_icord` | iPortal → iCoRD → 工单 Excel 导出 |
 | `out_th_export` | Report 管理中心 → 外发泰国 → 扩展导出 xlsx |
 | `baidu_search` | 百度搜索 Demo |
-| `sap` | SAP 导出骨架 |
+| `sap` | SAP 导出**旧占位**骨架（勿当正式业务） |
+| `sap_zppr041` | ZPPR041 物料库存综合查询 Phase1（登录→打开报表）；文档 [`../AGENT_SAP_ZPPR041_STEPS.md`](../AGENT_SAP_ZPPR041_STEPS.md) |
 | `custom` | 自定义自然语言（需配置 LLM） |
 
 ### 示例：iPortal 工单导出

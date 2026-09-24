@@ -75,6 +75,11 @@ export function testBotDmNotify(payload) {
   return call(authAxios.post(`${BASE}/test-dm`, payload || {}), '私信测试失败')
 }
 
+/** Agent 导出文件推送（独立模块，与外发泰国无关） */
+export function saveAgentPushConfig(payload) {
+  return call(authAxios.put(`${BASE}/agent-push`, payload), '保存 Agent 推送失败')
+}
+
 // 兼容旧名
 export const fetchPmcNotifyConfig = fetchBotAdminConfig
 export const testPmcNotify = testBotNotify

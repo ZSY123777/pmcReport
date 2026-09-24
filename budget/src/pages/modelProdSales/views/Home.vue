@@ -3819,20 +3819,41 @@ async function exportFinal(mode) {
     const detail = fileName
       ? `文件「${fileName}」已开始下载，也可在「产销表产出 · 直接生成区」再次下载。`
       : '生成完成，请到「产销表产出 · 直接生成区」查看。'
+    const warnings = Array.isArray(lastResult.value?.warnings) ? lastResult.value.warnings : []
     // 先停表、关进度条，再弹成功框（避免弹窗期间计时仍在走）
     stopExportTimer()
     exporting.value = false
     exportMode.value = ''
-    await ElMessageBox.alert(
-      `「${periodLabel}」${modeLabel}已生成成功。\n${detail}`,
-      '生成成功',
-      {
-        type: 'success',
-        confirmButtonText: '知道了',
-        customClass: 'mps-export-success-box',
-        zIndex: MPS_MSGBOX_Z
-      }
-    )
+    if (warnings.length > 0) {
+      const maxShow = 12
+      const lines = warnings.slice(0, maxShow).map((w, i) => `${i + 1}. ${w}`)
+      const more = warnings.length > maxShow
+        ? `\n…其余 ${warnings.length - maxShow} 条见 Excel 标红格`
+        : ''
+      await ElMessageBox.alert(
+        `「${periodLabel}」${modeLabel}已生成成功。\n${detail}\n\n` +
+          `提醒：有 ${warnings.length} 处「瓶颈投产-物料」大于「投产计划-DP」，已在 Excel 对应格子标红：\n` +
+          `${lines.join('\n')}${more}`,
+        '生成完成（有提醒）',
+        {
+          type: 'warning',
+          confirmButtonText: '知道了',
+          customClass: 'mps-export-success-box',
+          zIndex: MPS_MSGBOX_Z
+        }
+      )
+    } else {
+      await ElMessageBox.alert(
+        `「${periodLabel}」${modeLabel}已生成成功。\n${detail}`,
+        '生成成功',
+        {
+          type: 'success',
+          confirmButtonText: '知道了',
+          customClass: 'mps-export-success-box',
+          zIndex: MPS_MSGBOX_Z
+        }
+      )
+    }
   } catch (error) {
     mpsTip('error', error.message || '导出失败')
   } finally {

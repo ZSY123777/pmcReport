@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from config.settings import settings
 from models.actions import ActionStep, TaskPlan
@@ -31,7 +31,7 @@ def build_out_th_export_plan() -> TaskPlan:
             # 1–6：与 iPortal 工单导出相同
             _step(1, total, "打开或激活 Chrome", action="ensure_app", name="chrome"),
             _step(2, total, "打开 iPortal 门户", action="open_url", url=PORTAL_URL),
-            _step(3, total, "等待门户页面加载", action="wait", seconds=2.0),
+            _step(3, total, "等待门户页面加载", action="wait", seconds=0.2),
             _step(4, total, "观察门户首页", action="screenshot"),
             _step(
                 5,
@@ -41,10 +41,10 @@ def build_out_th_export_plan() -> TaskPlan:
                 text=PORTAL_USERNAME,
                 credential_id=PORTAL_PASSWORD_CREDENTIAL,
             ),
-            _step(6, total, "等待 iPortal 登录完成", action="wait", seconds=2.0),
+            _step(6, total, "等待 iPortal 登录完成", action="wait", seconds=0.2),
             # 7–9：与工单导出相同，先进入 iCoRD
             _step(7, total, "识别并点击 iCoRD 入口", action="click_text", text="iCoRD"),
-            _step(8, total, "等待 iCoRD 新标签页加载", action="wait", seconds=4.0),
+            _step(8, total, "等待 iCoRD 新标签页加载", action="wait", seconds=0.4),
             _step(
                 9,
                 total,
@@ -61,7 +61,7 @@ def build_out_th_export_plan() -> TaskPlan:
                 text=MENU_CHILD,
                 url=OUT_TH_DIRECT_URL,
             ),
-            _step(11, total, "等待外发泰国页加载", action="wait", seconds=3.0),
+            _step(11, total, "等待外发泰国页加载", action="wait", seconds=0.3),
             _step(
                 12,
                 total,
@@ -69,7 +69,7 @@ def build_out_th_export_plan() -> TaskPlan:
                 action="switch_tab",
                 url=OUT_TH_URL_FRAGMENT,
             ),
-            _step(13, total, "等待外发泰国页稳定", action="wait", seconds=2.0),
+            _step(13, total, "等待外发泰国页稳定", action="wait", seconds=0.2),
             _step(14, total, "观察外发泰国台账页", action="screenshot"),
             _step(
                 15,
@@ -79,7 +79,7 @@ def build_out_th_export_plan() -> TaskPlan:
                 text=FILEVAULT_USERNAME,
                 credential_id=FILEVAULT_PASSWORD_CREDENTIAL,
             ),
-            _step(16, total, "等待管理中心登录完成", action="wait", seconds=3.0),
+            _step(16, total, "等待管理中心登录完成", action="wait", seconds=0.3),
             _step(
                 17,
                 total,
@@ -109,7 +109,7 @@ def build_out_th_export_plan() -> TaskPlan:
                 name=SIDEBAR_PARENT,
                 text=SIDEBAR_CHILD,
             ),
-            _step(20, total, "等待导出弹窗出现", action="wait", seconds=1.5),
+            _step(20, total, "等待导出弹窗出现", action="wait", seconds=0.4),
             _step(
                 21,
                 total,

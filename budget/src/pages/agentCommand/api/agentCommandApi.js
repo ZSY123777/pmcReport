@@ -18,7 +18,12 @@ function resolveApiBase() {
 
 const client = axios.create({
   baseURL: resolveApiBase(),
-  timeout: 120000
+  timeout: 60000
+})
+
+const pollClient = axios.create({
+  baseURL: resolveApiBase(),
+  timeout: 15000
 })
 
 export function getApiBase() {
@@ -42,7 +47,7 @@ export async function dispatchCommandGet(params) {
 }
 
 export async function getCommandDetail(commandId) {
-  const { data } = await client.get(`/agent/commands/${encodeURIComponent(commandId)}`)
+  const { data } = await pollClient.get(`/agent/commands/${encodeURIComponent(commandId)}`)
   if (data.code !== 200) {
     throw new Error(data.message || '查询失败')
   }

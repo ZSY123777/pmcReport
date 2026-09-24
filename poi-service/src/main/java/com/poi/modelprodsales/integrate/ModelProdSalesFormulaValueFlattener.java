@@ -61,9 +61,10 @@ public final class ModelProdSalesFormulaValueFlattener {
 
     /**
      * 按依赖顺序求值：项目汇总 → 产销xxxx → 产销汇总；跳过 PCS 等公共表。
+     * <p>供数据版固化、以及生成后「瓶颈投产-物料 ≤ 投产计划-DP」校验共用。</p>
      */
-    private static void evaluateRelevantSheets(Workbook wb, FormulaEvaluator evaluator,
-                                               ModelProdSalesIntegrateLog log) {
+    public static void evaluateRelevantSheets(Workbook wb, FormulaEvaluator evaluator,
+                                              ModelProdSalesIntegrateLog log) {
         List<Sheet> ordered = new ArrayList<Sheet>();
         Sheet project = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
         if (project != null) {

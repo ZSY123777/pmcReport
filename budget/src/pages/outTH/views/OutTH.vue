@@ -169,6 +169,15 @@
       <div class="toolbar-buttons">
           <el-button type="primary" plain class="toolbar-btn" :loading="loading" :disabled="loading" @click="queryData">查询</el-button>
           <el-button
+            v-if="activeTab === 'form' || activeTab === 'todo'"
+            type="primary"
+            plain
+            class="toolbar-btn"
+            :disabled="!selectedFormRows.length || loading"
+            @click="openSelectedFormsMaterialPreview">
+            查看{{ selectedFormRows.length ? `（${selectedFormRows.length}）` : '' }}
+          </el-button>
+          <el-button
             v-if="canAccessTodo && activeTab === 'form'"
             type="primary"
             plain
@@ -501,9 +510,9 @@
                 type="button"
                 class="form-no-link"
                 :class="{ 'is-empty': !String(row.formNo || '').trim() }"
-                :title="row.formNo ? '查看该单物料列表' : ''"
+                :title="row.formNo ? '查看该单物料明细' : ''"
                 :disabled="!String(row.formNo || '').trim()"
-                @click.stop="jumpToDetailByFormNo(row.formNo)">
+                @click.stop="openFormMaterialPreview(row.formNo)">
                 {{ row.formNo || '—' }}
                 <span v-if="row.sharedToMe" class="form-share-badge">分享给我</span>
               </button>
@@ -536,7 +545,7 @@
           </el-table-column>
         </el-table>
         </div>
-        <div class="table-pagination pagination-container">
+        <div ref="formPaginationRef" class="table-pagination pagination-container">
           <el-pagination v-model:current-page="formPage.pageNum" v-model:page-size="formPage.pageSize" :page-sizes="[20, 50, 100]" :layout="tablePaginationLayout" :total="finalFormRows.length" />
         </div>
       </div>
@@ -725,6 +734,24 @@
       :form="formSplitForm"
       :saving="formSplitSaving"
       @confirm="onFormSplitConfirm" />
+
+    <FormMaterialPreviewDialog
+      v-model="formMaterialPreviewVisible"
+      :form-nos="formMaterialPreviewFormNos"
+      :rows="formMaterialPreviewRows"
+      :columns="DETAIL_COLUMNS"
+      :normalize-status="normalizeOutThStatus"
+      :status-modifier="statusBtnModifier"
+      :normalize-urgency="normalizeUrgencyLevel"
+      :urgency-modifier="urgencyBtnModifier"
+      :format-warehouse="formatWarehouseLocationDisplay"
+      :is-alert9036="isAlertWarehouse9036"
+      :is-date-column="isOutThDateColumn"
+      :display-date="displayOutThDate"
+      :is-invalid-date="isInvalidOutThDate"
+      :date-title="outThDateTitle"
+      :column-width="getDetailListColumnWidth"
+      :format-cell-for-copy="formatDetailLedgerCellForCopy" />
 
     <FormMergeDialog
       v-model="formMergeVisible"
@@ -2066,6 +2093,7 @@ import ImportExcelDialog from '../components/ImportExcelDialog.vue'
 import { EXPORT_SHEET_OPTIONS } from '../exportSheetOptions'
 import FormMergeDialog from '../components/FormMergeDialog.vue'
 import FormSplitDialog from '../components/FormSplitDialog.vue'
+import FormMaterialPreviewDialog from '../components/FormMaterialPreviewDialog.vue'
 import OutThStatusBoard from '../components/OutThStatusBoard.vue'
 import { buildStatusBoardCards, emptyStatusBoardCounts } from '../constants/statusBoard.js'
 import { FORM_TABLE_COLUMNS as FORM_TABLE_COLUMN_DEFS, FORM_STATUS_HINT, OUT_TH_DATETIME_PROPS, formatOutThDateTime, summarizeFormCustoms, customsSummaryTone, isValidPoSample, poSampleErrorMessage, PO_SAMPLE_TIP } from '../formUtils'
@@ -2726,11 +2754,30 @@ let outThResizeTimer = null
 let outThTableWrapObserver = null
 const observedTableWraps = new Set()
 
+function resolveOutThLedgerLayoutTargets() {
+  const tab = String(activeTab.value || '')
+  const onForm = tab === 'form' || tab === 'formClosed' || tab === 'todo'
+  if (onForm) {
+    return {
+      container: formTableContainerRef.value,
+      wrap: formTableWrapRef.value,
+      pagination: formPaginationRef.value,
+      tableRef: formTableRef.value
+    }
+  }
+  return {
+    container: detailTableContainerRef.value,
+    wrap: detailTableWrapRef.value,
+    pagination: detailPaginationRef.value,
+    tableRef: detailTableRef.value
+  }
+}
+
 function updateOutThTableLayout() {
-  const container = detailTableContainerRef.value
-  const wrap = detailTableWrapRef.value
-  const pagination = detailPaginationRef.value
+  const { container, wrap, pagination, tableRef } = resolveOutThLedgerLayoutTargets()
   if (!container) return
+  // v-show 隐藏时 clientHeight 为 0，勿用其 rect 回退成整窗高度（会裁掉横向滚动条）
+  if (container.clientHeight <= 0) return
 
   if (wrap) {
     const wrapW = wrap.clientWidth
@@ -2759,7 +2806,7 @@ function updateOutThTableLayout() {
   }
   nextTick(() => {
     nextTick(() => {
-      detailTableRef.value?.doLayout?.()
+      tableRef?.doLayout?.()
     })
   })
 }
@@ -2772,6 +2819,9 @@ function observeOutThTableWraps() {
     })
   }
   ;[
+    formTableContainerRef.value,
+    formTableWrapRef.value,
+    formPaginationRef.value,
     detailTableContainerRef.value,
     detailTableWrapRef.value,
     detailPaginationRef.value
@@ -2805,6 +2855,9 @@ const OUT_TH_DETAIL_SLICER_FIELDS = [
 
 /** 表格 body 高度：容器高度 − 底部分页栏，并与视口底部对齐 */
 const outThTableHeight = ref(400)
+const formTableContainerRef = ref(null)
+const formTableWrapRef = ref(null)
+const formPaginationRef = ref(null)
 const detailTableContainerRef = ref(null)
 const detailTableWrapRef = ref(null)
 const detailPaginationRef = ref(null)
@@ -4989,19 +5042,55 @@ function onFormRowClick(row, column) {
   if (type === 'selection' || type === 'index') return
   const className = String(column?.className || column?.property || '')
   if (className.includes('col-row-actions') || column?.label === '操作') return
-  // 单号→物料列表；状态→下拉改状态；其余列（含紧急程度）→抽屉
+  // 单号→弹窗物料明细；状态→下拉改状态；其余列（含紧急程度）→抽屉
   const prop = String(column?.property || '')
   if (prop === 'formNo' || column?.label === '单号') return
   if (prop === 'status' || column?.label === '状态') return
   openFormDrawer(row)
 }
 
-/** 表单单号链接：跳转物料列表并按单号筛选（仅此时写入 formNoKeyword） */
-function jumpToDetailByFormNo(formNo) {
+/** 表单单号 / 工具栏「查看」：弹窗预览物料明细（支持多单合并） */
+const formMaterialPreviewVisible = ref(false)
+const formMaterialPreviewFormNos = ref([])
+
+const formMaterialPreviewRows = computed(() => {
+  const nos = (formMaterialPreviewFormNos.value || [])
+    .map(n => String(n || '').trim())
+    .filter(Boolean)
+  if (!nos.length) return []
+  const set = new Set(nos)
+  let rows = (detailRows.value || []).filter(
+    row => set.has(String(row?.formNo || '').trim())
+  )
+  if (isPmc.value) {
+    rows = rows.filter(isDetailRowViewableForPmc)
+  }
+  return applyDetailHeaderFilterAndSort(rows, {}, { prop: 'formNo', order: 'desc' })
+})
+
+function openFormMaterialPreview(formNo) {
   const no = String(formNo || '').trim()
   if (!no) return
-  formNoKeyword.value = no
-  setViewTab(activeTab.value === 'formClosed' ? 'detailClosed' : 'detail')
+  formMaterialPreviewFormNos.value = [no]
+  formMaterialPreviewVisible.value = true
+}
+
+function openSelectedFormsMaterialPreview() {
+  const nos = Array.from(new Set(
+    (selectedFormRows.value || [])
+      .map(r => String(r?.formNo || '').trim())
+      .filter(Boolean)
+  ))
+  if (!nos.length) {
+    ElMessage.warning('请先勾选要查看的单据')
+    return
+  }
+  formMaterialPreviewFormNos.value = nos
+  formMaterialPreviewVisible.value = true
+}
+
+function jumpToDetailByFormNo(formNo) {
+  openFormMaterialPreview(formNo)
 }
 
 function onFormActionCommand(cmd, row) {
@@ -11502,11 +11591,21 @@ button.guide-jump:hover {
   overflow-y: auto !important;
 }
 :deep(.demand-plan-like-table .el-scrollbar__bar.is-horizontal) {
-  height: 8px !important;
+  height: 10px !important;
+  display: block !important;
+  opacity: 1 !important;
+  bottom: 2px !important;
+}
+:deep(.demand-plan-like-table .el-scrollbar__bar.is-vertical) {
+  width: 10px !important;
+  opacity: 1 !important;
 }
 :deep(.demand-plan-like-table .el-scrollbar__thumb) {
-  background: #c0c4cc;
+  background: rgba(100, 116, 139, 0.55);
   border-radius: 4px;
+}
+:deep(.demand-plan-like-table .el-scrollbar__thumb:hover) {
+  background: rgba(100, 116, 139, 0.75);
 }
 :deep(.demand-plan-like-table .el-table__header-wrapper) {
   overflow: hidden;

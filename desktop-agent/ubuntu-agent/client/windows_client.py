@@ -63,6 +63,12 @@ class WindowsClient:
     def type_text(self, text: str, action_id: str | None = None) -> dict[str, Any]:
         return self.post("/keyboard/type", {"text": text}, action_id=action_id)
 
+    def paste_text(self, text: str, action_id: str | None = None) -> dict[str, Any]:
+        return self.post("/keyboard/paste", {"text": text}, action_id=action_id)
+
+    def ensure_english_input(self, action_id: str | None = None) -> dict[str, Any]:
+        return self.post("/keyboard/ensure_english", {}, action_id=action_id)
+
     def press(self, key: str, action_id: str | None = None) -> dict[str, Any]:
         return self.post("/keyboard/press", {"key": key}, action_id=action_id)
 
@@ -85,9 +91,22 @@ class WindowsClient:
         return self.post("/app/running", {"name": name})
 
     def open_url(self, url: str, action_id: str | None = None) -> dict[str, Any]:
-        self.post("/browser/start", {})
-        force = "login" in (url or "").lower() or url.endswith("/")
-        return self.post("/browser/goto", {"url": url, "force": force}, action_id=action_id)
+        # 软恢复初始状态后开页，避免 force 杀掉 CDP Chrome
+        wait = max(float(self.timeout), 90.0)
+        return self.post(
+            "/browser/open_url",
+            {"url": url, "force": False},
+            action_id=action_id,
+            timeout=wait,
+        )
+
+    def browser_prepare_initial(self, url: str | None = None, action_id: str | None = None) -> dict[str, Any]:
+        return self.post(
+            "/browser/prepare_initial",
+            {"url": url},
+            action_id=action_id,
+            timeout=max(float(self.timeout), 60.0),
+        )
 
     def browser_fill(self, selector: str, text: str, action_id: str | None = None) -> dict[str, Any]:
         return self.post("/browser/fill", {"selector": selector, "text": text}, action_id=action_id)
@@ -104,6 +123,9 @@ class WindowsClient:
     def browser_snapshot(self) -> dict[str, Any]:
         return self.get("/browser/snapshot")
 
+    def browser_page_screenshot(self, action_id: str | None = None) -> dict[str, Any]:
+        return self.post("/browser/page_screenshot", {}, action_id=action_id, timeout=max(float(self.timeout), 30.0))
+
     def browser_page_state(self) -> dict[str, Any]:
         return self.get("/browser/state")
 
@@ -113,6 +135,97 @@ class WindowsClient:
             {"username": username, "password_credential_id": password_credential_id},
             action_id=action_id,
         )
+
+    def browser_wms_login(
+        self,
+        username: str,
+        password_credential_id: str,
+        plant: str = "苏州",
+        action_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self.post(
+            "/browser/wms_login",
+            {
+                "username": username,
+                "password_credential_id": password_credential_id,
+                "plant": plant,
+            },
+            action_id=action_id,
+        )
+
+    def browser_flux_open_wms_entry(self, action_id: str | None = None) -> dict[str, Any]:
+        return self.post("/browser/flux_open_wms_entry", {}, action_id=action_id, timeout=max(float(self.timeout), 60.0))
+
+    def browser_flux_wms_login(
+        self,
+        username: str,
+        password_credential_id: str,
+        action_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self.post(
+            "/browser/flux_wms_login",
+            {"username": username, "password_credential_id": password_credential_id},
+            action_id=action_id,
+            timeout=max(float(self.timeout), 60.0),
+        )
+
+    def browser_flux_open_pmc_query(self, action_id: str | None = None) -> dict[str, Any]:
+        return self.post("/browser/flux_open_pmc_query", {}, action_id=action_id, timeout=max(float(self.timeout), 60.0))
+
+    def browser_flux_query_plants(self, plants: str = "1000,2000,5000,5001", action_id: str | None = None) -> dict[str, Any]:
+        return self.post(
+            "/browser/flux_query_plants",
+            {"plants": plants},
+            action_id=action_id,
+            timeout=max(float(self.timeout), 60.0),
+        )
+
+    def browser_flux_wait_inventory(self, timeout: float = 2.0, action_id: str | None = None) -> dict[str, Any]:
+        return self.post(
+            "/browser/flux_wait_inventory",
+            {"timeout": min(2.0, float(timeout or 2.0))},
+            action_id=action_id,
+            timeout=max(float(self.timeout), 30.0),
+        )
+
+    def browser_flux_export_selected(
+        self,
+        directory: str | None = None,
+        pattern: str = "*",
+        timeout: float = 120.0,
+        action_id: str | None = None,
+        *,
+        click_only: bool = False,
+        poll_only: bool = False,
+    ) -> dict[str, Any]:
+        return self.post(
+            "/browser/flux_export_selected",
+            {
+                "directory": directory,
+                "pattern": pattern,
+                "timeout": timeout,
+                "clickOnly": click_only,
+                "pollOnly": poll_only,
+            },
+            action_id=action_id,
+            timeout=max(float(self.timeout), min(float(timeout) + 30.0, 90.0)),
+        )
+
+    def browser_ensure_select(self, label: str, option: str, action_id: str | None = None) -> dict[str, Any]:
+        return self.post(
+            "/browser/ensure_select",
+            {"label": label, "option": option},
+            action_id=action_id,
+        )
+
+    def browser_has_any_text(self, texts: list[str], action_id: str | None = None) -> dict[str, Any]:
+        return self.post("/browser/has_any_text", {"texts": texts}, action_id=action_id)
+
+    def browser_click_search(self, label: str = "每页显示", action_id: str | None = None) -> dict[str, Any]:
+        return self.post("/browser/click_search", {"label": label}, action_id=action_id)
+
+    def browser_click_total_link(self, action_id: str | None = None) -> dict[str, Any]:
+        return self.post("/browser/click_total_link", {}, action_id=action_id)
 
     def browser_fetch_icord_cookies(
         self,
@@ -153,6 +266,9 @@ class WindowsClient:
     def browser_switch_tab(self, url_fragment: str, action_id: str | None = None) -> dict[str, Any]:
         return self.post("/browser/switch_tab", {"url": url_fragment}, action_id=action_id)
 
+    def browser_frame_goto(self, frame: str, url: str, action_id: str | None = None) -> dict[str, Any]:
+        return self.post("/browser/frame_goto", {"frame": frame, "url": url}, action_id=action_id)
+
     def browser_download_click(
         self,
         text: str,
@@ -161,7 +277,8 @@ class WindowsClient:
         timeout: float = 90,
         action_id: str | None = None,
     ) -> dict[str, Any]:
-        wait = max(self.timeout, float(timeout) + 30.0)
+        # 目录轮询 + ASP.NET 大文件，HTTP 读超时要比文件等待更长
+        wait = max(float(self.timeout), float(timeout) + 60.0, 180.0)
         return self.post(
             "/browser/download_click",
             {"text": text, "directory": directory, "pattern": pattern, "timeout": timeout},
@@ -182,9 +299,24 @@ class WindowsClient:
     def file_info(self, path: str, action_id: str | None = None) -> dict[str, Any]:
         return self.post("/file/info", {"path": path}, action_id=action_id)
 
-    def ui_find(self, name: str | None = None, automation_id: str | None = None, control_type: str | None = None) -> dict[str, Any]:
-        return self.post("/ui/find", {"name": name, "automationId": automation_id, "controlType": control_type})
-
+    def ui_find(
+        self,
+        name: str | None = None,
+        automation_id: str | None = None,
+        control_type: str | None = None,
+        name_contains: str | None = None,
+        timeout: float = 5.0,
+    ) -> dict[str, Any]:
+        return self.post(
+            "/ui/find",
+            {
+                "name": name,
+                "nameContains": name_contains,
+                "automationId": automation_id,
+                "controlType": control_type,
+                "timeout": timeout,
+            },
+        )
     def file_exists(self, path: str, action_id: str | None = None) -> dict[str, Any]:
         return self.post("/file/exists", {"path": path}, action_id=action_id)
 
