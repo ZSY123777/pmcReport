@@ -1,5 +1,6 @@
 package com.pva.bottleneck;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -9,12 +10,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class BnDemandSummaryOtherModelsTest {
 
+    @BeforeEach
+    void resetImportBatchCache() {
+        BnTestImportBatchReset.clearCachedEnabledFlag();
+    }
+
     @Test
     void otherModelsAllocAfterSumsBnAllocExcludingCurrentModel() {
         JdbcTemplate jdbc = new JdbcTemplate() {
             @Override
             public <T> T queryForObject(String sql, Class<T> requiredType, Object... args) {
-                if (sql.contains("INFORMATION_SCHEMA")) {
+                if (sql.contains("INFORMATION_SCHEMA") || sql.contains("TABLE_NAME") || sql.contains("sys.columns")) {
+                    return requiredType.cast(Integer.valueOf(1));
+                }
+                if (sql.contains("COUNT(1)")) {
                     return requiredType.cast(Integer.valueOf(1));
                 }
                 throw new UnsupportedOperationException(sql);

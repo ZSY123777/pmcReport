@@ -99,13 +99,23 @@ public final class BnSummaryFormulaBuilder {
      */
     public static String totalGapWeek(int blockFirst, int modelAfterFirst, int totalBeforeRow, int totalAfterRow,
                                        int arrivalRow, int weekCol, boolean before) {
+        return totalGapWeek(blockFirst, modelAfterFirst, totalBeforeRow, totalAfterRow, arrivalRow, weekCol, before,
+                false, blockFirst);
+    }
+
+    /**
+     * 总缺口：单料号用块首 I；大替代组用 SUM(I块首:I块末)，块末一般为分配后订单缺口行。
+     */
+    public static String totalGapWeek(int blockFirst, int modelAfterFirst, int totalBeforeRow, int totalAfterRow,
+                                       int arrivalRow, int weekCol, boolean before, boolean altGroup,
+                                       int inventorySumEndRow) {
         String firstW = BnExcelRef.colLetter(BnSummaryLayout.COL_WEEK_START);
         String endW = BnExcelRef.colLetter(weekCol);
-        String iCol = BnExcelRef.colLetter(BnSummaryLayout.COL_STK);
-        String stock = "N($" + iCol + blockFirst + ")";
+        String stock = altGroup
+                ? sumColumnInBlock(BnSummaryLayout.COL_STK, blockFirst, inventorySumEndRow)
+                : singleStockI(blockFirst);
         if (before) {
             String sub = "SUM($" + firstW + "$" + totalBeforeRow + ":$" + endW + "$" + totalBeforeRow + ")";
-            // 分配前总缺口：+累计到料（不含分配后总需求，避免与订单/总缺口重复放大）
             String add = sumRowWeeks(firstW, endW, arrivalRow);
             return "IFERROR(" + stock + "-" + sub + "+" + add + ",0)";
         }
@@ -117,12 +127,19 @@ public final class BnSummaryFormulaBuilder {
     /** 订单缺口：库存+PRPO+PO − 累计总需求 + 累计到料（对齐机种表 gapOrdCumulative 到料项）。 */
     public static String orderGapWeek(int blockFirst, int modelAfterFirst, int totalBeforeRow, int totalAfterRow,
                                        int arrivalRow, int weekCol, boolean before) {
+        return orderGapWeek(blockFirst, modelAfterFirst, totalBeforeRow, totalAfterRow, arrivalRow, weekCol, before,
+                false, blockFirst);
+    }
+
+    /** 大替代组：供应 = SUM(I)+SUM(J)+SUM(K)（块首至块末各料号行已填的 I/J/K）。 */
+    public static String orderGapWeek(int blockFirst, int modelAfterFirst, int totalBeforeRow, int totalAfterRow,
+                                       int arrivalRow, int weekCol, boolean before, boolean altGroup,
+                                       int inventorySumEndRow) {
         String firstW = BnExcelRef.colLetter(BnSummaryLayout.COL_WEEK_START);
         String endW = BnExcelRef.colLetter(weekCol);
-        String iCol = BnExcelRef.colLetter(BnSummaryLayout.COL_STK);
-        String jCol = BnExcelRef.colLetter(BnSummaryLayout.COL_PRPO);
-        String kCol = BnExcelRef.colLetter(BnSummaryLayout.COL_PO);
-        String stock = "N($" + iCol + blockFirst + ")+N($" + jCol + blockFirst + ")+N($" + kCol + blockFirst + ")";
+        String stock = altGroup
+                ? blockSupplyIjkSum(blockFirst, inventorySumEndRow)
+                : rowSupplyIjk(blockFirst);
         String add = sumRowWeeks(firstW, endW, arrivalRow);
         if (before) {
             String sub = "SUM($" + firstW + "$" + totalBeforeRow + ":$" + endW + "$" + totalBeforeRow + ")";
@@ -132,10 +149,33 @@ public final class BnSummaryFormulaBuilder {
         return "IFERROR(" + stock + "-" + sub + "+" + add + ",0)";
     }
 
+    private static String singleStockI(int row) {
+        String iCol = BnExcelRef.colLetter(BnSummaryLayout.COL_STK);
+        return "N($" + iCol + row + ")";
+    }
+
+    private static String rowSupplyIjk(int row) {
+        String iCol = BnExcelRef.colLetter(BnSummaryLayout.COL_STK);
+        String jCol = BnExcelRef.colLetter(BnSummaryLayout.COL_PRPO);
+        String kCol = BnExcelRef.colLetter(BnSummaryLayout.COL_PO);
+        return "N($" + iCol + row + ")+N($" + jCol + row + ")+N($" + kCol + row + ")";
+    }
+
+    private static String sumColumnInBlock(int col, int fromRow, int toRow) {
+        String c = BnExcelRef.colLetter(col);
+        return "SUM($" + c + fromRow + ":$" + c + toRow + ")";
+    }
+
+    private static String blockSupplyIjkSum(int fromRow, int toRow) {
+        return sumColumnInBlock(BnSummaryLayout.COL_STK, fromRow, toRow)
+                + "+" + sumColumnInBlock(BnSummaryLayout.COL_PRPO, fromRow, toRow)
+                + "+" + sumColumnInBlock(BnSummaryLayout.COL_PO, fromRow, toRow);
+    }
+
     /** 风险按「分配前订单缺口」行判定，与图例及 A 列预填一致（非总缺口/投产缺口行）。 */
     public static String riskRemarkFormula(int blockFirst, int orderGapBeforeRow, int lastWeekCol) {
         return BnRiskFormulaLogic.riskLevel(blockFirst, BnSummaryLayout.COL_LT, orderGapBeforeRow,
-                BnSummaryLayout.ROW_DAYS, BnSummaryLayout.ROW_HDR,
+                BnSummaryLayout.ROW_RISK_KIND, BnSummaryLayout.ROW_HDR,
                 BnSummaryLayout.COL_WEEK_START, lastWeekCol);
     }
 

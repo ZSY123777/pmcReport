@@ -5,6 +5,10 @@ package com.pva.bottleneck;
  */
 public final class BnOutLayout {
 
+    /** 按料号块展开的分配前/后明细（原「瓶颈汇总」全量表）。 */
+    /** 瓶颈全量导出内 Sheet 名（与历史模板一致，勿与上传页「RD需求汇总」混淆）。 */
+    public static final String DEMAND_DETAIL_SHEET = "需求汇总";
+    /** 仅含紧急停线 / 高风险 / 潜在风险料号的汇总表。 */
     public static final String SUMMARY_SHEET = "瓶颈汇总";
 
     public static final int ROW_LT_DAYS = 1;

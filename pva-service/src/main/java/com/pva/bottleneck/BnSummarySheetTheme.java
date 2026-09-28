@@ -34,6 +34,8 @@ public final class BnSummarySheetTheme {
     public final CellStyle bodyPct;
     /** 合并区 A~H：靠上、仅外框线。 */
     public final CellStyle bodyMergeTop;
+    /** 采购列块内重复值：白字白底，供筛选、视觉上仍像合并。 */
+    public final CellStyle bodyBuyFilterGhost;
     /** 机种列之前合并区：纯白，仅左右列竖线（无横线）；靠上左。 */
     public final CellStyle colBorderOnly;
     public final CellStyle colBorderOnlyQty;
@@ -67,10 +69,12 @@ public final class BnSummarySheetTheme {
     private final CellStyle[][] identityBorderCache = new CellStyle[2][16];
     private final CellStyle[] remarkBorderCache = new CellStyle[16];
     private final CellStyle[][] riskRemarkBorderCache = new CellStyle[4][16];
+    private final java.util.Map<Long, CellStyle> blockBorderFromBaseCache = new java.util.HashMap<>();
 
     private BnSummarySheetTheme(XSSFWorkbook workbook, XSSFFont yahei10, CellStyle header, CellStyle monthHeader,
                                   CellStyle legend, CellStyle body,
                                   CellStyle bodyQty, CellStyle bodyPct, CellStyle bodyMergeTop,
+                                  CellStyle bodyBuyFilterGhost,
                                   CellStyle colBorderOnly, CellStyle colBorderOnlyQty,
                                   CellStyle colBorderOnlyTop, CellStyle colBorderOnlyQtyTop,
                                   CellStyle preModelGrid, CellStyle remark, CellStyle weekPlain,
@@ -89,6 +93,7 @@ public final class BnSummarySheetTheme {
         this.bodyQty = bodyQty;
         this.bodyPct = bodyPct;
         this.bodyMergeTop = bodyMergeTop;
+        this.bodyBuyFilterGhost = bodyBuyFilterGhost;
         this.colBorderOnly = colBorderOnly;
         this.colBorderOnlyQty = colBorderOnlyQty;
         this.colBorderOnlyTop = colBorderOnlyTop;
@@ -130,6 +135,10 @@ public final class BnSummarySheetTheme {
         XSSFFont yahei10Bold = font(xssf, "微软雅黑", 10, true);
         XSSFFont yahei10Red = font(xssf, "微软雅黑", 10, false);
         yahei10Red.setColor(IndexedColors.RED.getIndex());
+        XSSFFont yahei10White = font(xssf, "微软雅黑", 10, false);
+        yahei10White.setColor(IndexedColors.WHITE.getIndex());
+        CellStyle bodyBuyFilterGhost = verticalBorderCell(xssf, yahei10White, 255, 255, 255,
+                HorizontalAlignment.LEFT, null, VerticalAlignment.TOP, false, false);
         return new BnSummarySheetTheme(
                 xssf,
                 yahei10,
@@ -140,6 +149,7 @@ public final class BnSummarySheetTheme {
                 cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
                 cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, FMT_PERCENT, BorderMode.ALL),
                 mergeTopCell(xssf, yahei10),
+                bodyBuyFilterGhost,
                 verticalBorderCell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, null, VerticalAlignment.TOP, false, false),
                 verticalBorderCell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, FMT_STOCK, VerticalAlignment.TOP, false, false),
                 verticalBorderTopCell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, null),
@@ -227,6 +237,23 @@ public final class BnSummarySheetTheme {
             default:
                 return new int[]{0, 176, 240};
         }
+    }
+
+    /** 机种/周列：保留底色与格式，块内行无内横线。 */
+    CellStyle cellWithBlockBorder(CellStyle base, int edges) {
+        if (!(base instanceof XSSFCellStyle)) {
+            return base;
+        }
+        XSSFCellStyle xbase = (XSSFCellStyle) base;
+        int idx = edges & 0xF;
+        long key = ((long) xbase.getIndex() << 4) | idx;
+        CellStyle cached = blockBorderFromBaseCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        CellStyle st = BnSummaryBorderSupport.cellWithVerticalBlockBorders(workbook, xbase, edges);
+        blockBorderFromBaseCache.put(key, st);
+        return st;
     }
 
     /** 合并区 A~K：按块内行位置返回独立框线样式（不共享、不经 RegionUtil）。 */

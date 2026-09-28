@@ -5,7 +5,8 @@
         <div class="pva-header-main">
           <h1 class="pva-title">瓶颈明细</h1>
           <p class="pva-sub">
-            本页用于导入瓶颈源数据，并生成带「瓶颈汇总」与各机种 Sheet 的完整 Excel；拆基准表后会自动生成拆周。
+            本页用于导入瓶颈源数据，并生成「需求汇总」「瓶颈汇总（风险料号）」与各机种 Sheet 的完整 Excel（Sheet 名与模板一致）；
+            周量请在「RD需求汇总」页上传。拆基准表后会自动生成拆周。
           </p>
         </div>
         <div class="header-tags">
@@ -46,12 +47,16 @@
           </li>
         </ol>
         <aside class="sop-aside">
-          <h3 class="sop-aside-title">备注与 Sheet 名称</h3>
-          <p class="sop-aside-text">
-            分机种工作表上的<strong>备注 / 下单备注</strong>，其工作表标签名须与「投产计划」中的
-            <strong>Sheet名称</strong> 一致（与导出后各机种 Sheet 标签相同，≤31 字）。
-            名称不一致时，上传不会写入这些备注，再次导出也不会带回。
-          </p>
+          <ul class="sop-aside-list">
+            <li>
+              <strong>备注</strong>：请按投产计划里的 <strong>SHEET 名称</strong>（C 列）与导出后各机种
+              <strong>页签名称</strong> 一一对应上传；不一致则备注无法写入，再次导出也不会带回。
+            </li>
+            <li>
+              <strong>投产计划首行</strong>：周期列区域第 1 行请按 RD需求汇总 填写
+              <code>瓶颈分配-物料</code> 或 <code>光学投产-DP</code>（与 RD需求汇总 该列分组一致），否则分机种「机型」行周/月量可能对不上。
+            </li>
+          </ul>
         </aside>
         <p class="sop-foot">投产计划为库内预览；变更后请「刷新投产计划」或重新上传。</p>
       </section>
@@ -156,7 +161,6 @@ export default {
             '投产计划',
             'BOM清单',
             '物料主数据',
-            'RD总需求',
             '库存数据',
             '库存禁用',
             '到料计划',
@@ -167,7 +171,8 @@ export default {
           num: 2,
           title: '生成并导出',
           action: '点击「生成瓶颈并导出」',
-          note: '输出瓶颈汇总与各机种 Sheet；Sheet 标签与投产计划「Sheet名称」对齐方可保留备注'
+          note:
+            '输出需求汇总、瓶颈汇总与各机种 Sheet；周量来自 RD需求汇总 页；备注须按投产计划 SHEET 名称对应页签上传'
         }
       ],
       backendOk: false,
@@ -267,8 +272,8 @@ export default {
     },
     async showUnmatchedModelsDialog(models) {
       if (!models?.length) return
-      const text = models.map((m) => `机种 ${m} 未匹配到需求汇总`).join('\n')
-      await ElMessageBox.alert(text, '需求汇总匹配提示', {
+      const text = models.map((m) => `机种 ${m} 未匹配到 RD需求汇总`).join('\n')
+      await ElMessageBox.alert(text, 'RD需求汇总匹配提示', {
         type: 'warning',
         confirmButtonText: '知道了',
         customClass: 'bn-warning-dialog',
@@ -319,7 +324,7 @@ export default {
       let loading = ElLoading.service({
         lock: true,
         fullscreen: true,
-        text: '正在生成瓶颈汇总与各机种 Sheet，数据量大时可能需要 1～3 分钟，请勿关闭页面…'
+        text: '正在生成需求汇总/瓶颈汇总与各机种 Sheet，数据量大时可能需要 1～3 分钟，请勿关闭页面…'
       })
       try {
         const warnRes = await getBnExportWarnings()
@@ -328,17 +333,11 @@ export default {
         loading.close()
         loading = null
         await this.showUnmatchedModelsDialog(unmatched)
-        const timingLines = []
-        if (timing?.serverMs != null) {
-          timingLines.push(`服务端生成：${formatBnDuration(timing.serverMs)}`)
-        }
-        if (timing?.clientMs != null) {
-          timingLines.push(`总耗时（含下载）：${formatBnDuration(timing.clientMs)}`)
-        }
-        const timingText = timingLines.length ? `\n\n${timingLines.join('\n')}` : ''
+        const serverTiming =
+          timing?.serverMs != null ? `\n\n服务端生成：${formatBnDuration(timing.serverMs)}。` : ''
         await this.showSuccessDialog(
           '导出成功',
-          `Excel 已生成并开始下载。${timingText}\n\n若浏览器未弹出保存，请检查下载栏或是否被拦截。`
+          `Excel 已生成并开始下载。${serverTiming}\n\n若浏览器未弹出保存，请检查下载栏或是否被拦截。`
         )
         this.resetUpload()
         await this.loadProdPlan()
@@ -533,22 +532,29 @@ export default {
   border-radius: 10px;
 }
 
-.sop-aside-title {
-  margin: 0 0 6px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #92400e;
-}
-
-.sop-aside-text {
+.sop-aside-list {
   margin: 0;
+  padding-left: 1.15em;
   font-size: 12px;
   color: #78350f;
   line-height: 1.55;
 }
 
-.sop-aside-text strong {
+.sop-aside-list li + li {
+  margin-top: 8px;
+}
+
+.sop-aside-list strong {
   font-weight: 600;
+  color: #92400e;
+}
+
+.sop-aside-list code {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 11px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(251, 191, 36, 0.25);
   color: #92400e;
 }
 

@@ -29,17 +29,32 @@ public final class BnIntegrateValues {
     /** 料号(大写) ?同大替代组全部料号（原始大小写，已排序）?*/
     private final Map<String, List<String>> altGroupMembersByPn = new HashMap<>();
     private final Map<String, String> pnToAltGroup = new HashMap<>();
+    /** 需求汇总 Priority 取同料号最小值，用于汇总竖排顺序（与 BOM 优先级互补）。 */
+    private final Map<String, Integer> demandMinPriorityByPn = new HashMap<>();
 
     private BnIntegrateValues() {
     }
 
     public static BnIntegrateValues load(JdbcTemplate jdbc, String user) {
+        return load(jdbc, user, null);
+    }
+
+    /** 瓶颈全量导出：与 {@link BnStyledRawPrefetch} 并行，避免整合段重复查 9 张源表。 */
+    public static BnIntegrateValues load(JdbcTemplate jdbc, String user, BnStyledRawPrefetch raw) {
+        if (raw != null) {
+            BnIntegrateValues v = new BnIntegrateValues();
+            v.loadMatFromRows(raw.materialRows);
+            v.loadBomFromRows(raw.bomRows);
+            v.loadStockFromRows(raw.inventoryRows, raw.inventoryBlockRows);
+            v.loadAltGroupsFromRows(raw.altGroupRows);
+            return v;
+        }
         BnIntegrateValues v = new BnIntegrateValues();
-        CompletableFuture<Void> mat = BnExportPrefetch.runAsync(() -> v.loadMat(jdbc, user));
-        CompletableFuture<Void> bom = BnExportPrefetch.runAsync(() -> v.loadBom(jdbc, user));
-        CompletableFuture<Void> stock = BnExportPrefetch.runAsync(() -> v.loadStock(jdbc, user));
-        CompletableFuture<Void> alt = BnExportPrefetch.runAsync(() -> v.loadAltGroups(jdbc, user));
-        CompletableFuture.allOf(mat, bom, stock, alt).join();
+        v.loadMat(jdbc, user);
+        v.loadBom(jdbc, user);
+        v.loadStock(jdbc, user);
+        v.loadAltGroups(jdbc, user);
+        v.loadDemandMinPriority(jdbc);
         return v;
     }
 
@@ -57,6 +72,69 @@ public final class BnIntegrateValues {
             return List.of(pn.trim());
         }
         return members;
+    }
+
+    /**
+     * 瓶颈汇总竖排顺序：BOM 主料（Priority=1 / {@link #bomMainMaterialNo}）在最上，再按 BOM 优先级、料号。
+     */
+    public List<String> altGroupMembersForSummary(String pn) {
+        List<String> members = new ArrayList<>(altGroupMembers(pn));
+        if (members.size() <= 1) {
+            return members;
+        }
+        members.sort((a, b) -> {
+            int pa = summarySortPriority(a);
+            int pb = summarySortPriority(b);
+            if (pa != pb) {
+                return Integer.compare(pa, pb);
+            }
+            boolean aBuy = hasMatBuy(a);
+            boolean bBuy = hasMatBuy(b);
+            if (aBuy != bBuy) {
+                return aBuy ? -1 : 1;
+            }
+            return a.compareToIgnoreCase(b);
+        });
+        return members;
+    }
+
+    private boolean hasMatBuy(String pn) {
+        String buy = matBuy(pn);
+        return buy != null && !buy.isEmpty();
+    }
+
+    private int summarySortPriority(String pn) {
+        int bom = minBomPriority(pn);
+        int demand = demandMinPriorityByPn.getOrDefault(pnKey(pn), Integer.MAX_VALUE);
+        return Math.min(bom, demand);
+    }
+
+    private void loadDemandMinPriority(JdbcTemplate jdbc) {
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT BomMaterialNo, Priority FROM dbo.BN_DemandSummary WHERE BomMaterialNo IS NOT NULL");
+            for (Map<String, Object> row : rows) {
+                String pn = str(row.get("BomMaterialNo"));
+                if (pn.isEmpty()) {
+                    continue;
+                }
+                int p = parsePriority(row.get("Priority"));
+                demandMinPriorityByPn.merge(pnKey(pn), p, Math::min);
+            }
+        } catch (RuntimeException ignored) {
+            // 未上传需求汇总时忽略
+        }
+    }
+
+    private int minBomPriority(String pn) {
+        int best = Integer.MAX_VALUE;
+        String key = pnKey(pn);
+        for (BomRow row : bomByKey.values()) {
+            if (key.equals(pnKey(row.pn))) {
+                best = Math.min(best, row.priority);
+            }
+        }
+        return best;
     }
 
     /** BOM 料号列：同大替代组料号换行竖排?*/
@@ -270,17 +348,17 @@ public final class BnIntegrateValues {
     }
 
     public String matBuy(String pn) {
-        MatRow m = matByPn.get(pn);
+        MatRow m = matByPn.get(pnKey(pn));
         return m == null ? "" : m.buy;
     }
 
     public String matManufacturer(String pn) {
-        MatRow m = matByPn.get(pn);
+        MatRow m = matByPn.get(pnKey(pn));
         return m == null ? "" : m.manufacturer;
     }
 
     public Integer matLtDays(String pn) {
-        MatRow m = matByPn.get(pn);
+        MatRow m = matByPn.get(pnKey(pn));
         if (m == null) {
             return null;
         }
@@ -291,7 +369,7 @@ public final class BnIntegrateValues {
     }
 
     public String scrapDisplay(String pn) {
-        MatRow m = matByPn.get(pn);
+        MatRow m = matByPn.get(pnKey(pn));
         if (m == null || m.scrap == null || m.scrap.isEmpty()) {
             return "";
         }
@@ -309,7 +387,7 @@ public final class BnIntegrateValues {
 
     /** 物料主数据装配报废率 ?数值因子（0.05）?*/
     public BigDecimal matScrapNumeric(String pn) {
-        MatRow m = matByPn.get(pn);
+        MatRow m = matByPn.get(pnKey(pn));
         if (m == null || m.scrap == null || m.scrap.isEmpty()) {
             return null;
         }
@@ -325,15 +403,17 @@ public final class BnIntegrateValues {
         return matScrapNumeric(pn);
     }
 
+    /** 瓶颈汇总 I 列「量产+RD库存」：库存表同料号各行 {@link #ingestInventoryRow} 累加。 */
     public BigDecimal summaryStockQty(String pn) {
         return nz(invByPnKind.get(invKey(pn, "STK")));
     }
 
-    /** 瓶颈汇总块：大替代组合并各替代料库?PRPO/PO?*/
+    /** 大替代组：组内各料号 I 列相加（块首合并格 / 订单缺口供应）。 */
     public BigDecimal summaryStockQtyCombined(String pn) {
         return sumAltMembers(pn, this::summaryStockQty);
     }
 
+    /** 瓶颈汇总 J 列「量产+RD审核中 PRPO」。 */
     public BigDecimal summaryPrPo(String pn) {
         return nz(invByPnKind.get(invKey(pn, "PR_PO")));
     }
@@ -342,6 +422,7 @@ public final class BnIntegrateValues {
         return sumAltMembers(pn, this::summaryPrPo);
     }
 
+    /** 瓶颈汇总 K 列「量产+RD执行中 PO」。 */
     public BigDecimal summaryPoExec(String pn) {
         return nz(invByPnKind.get(invKey(pn, "PO_EXEC")));
     }
@@ -379,6 +460,18 @@ public final class BnIntegrateValues {
 
     public BigDecimal stockOpoLine(String model, String pn) {
         return stockOpoAllSingle(model, pn);
+    }
+
+    /** 分机种 RD未清-总：OPO 汇总，线边 RD，三厂合计（单行料号）。 */
+    public BigDecimal stockOpoInventory(String pn) {
+        if (pn == null || pn.isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        return stockOpoAllSingle("", pn);
+    }
+
+    public BigDecimal stockOpoInventoryAltGroup(String pn) {
+        return stockOpoAll("", pn);
     }
 
     /** RD库存-1000/2000/5000：对应工厂库存数量求和（全线边）?禁用库存；大替代组合计组内各料?*/
@@ -463,9 +556,15 @@ public final class BnIntegrateValues {
     }
 
     private void loadMat(JdbcTemplate jdbc, String user) {
-        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
+        loadMatFromRows(BnUserDataScope.queryForList(jdbc,
                 "SELECT MaterialNo, PurchaseGroupDesc, Manufacturer, DeliveryDays, ReceiptProcessDays, "
-                        + "AssemblyScrapRate FROM dbo.BN_MaterialMaster WHERE UploadUser=?", user);
+                        + "AssemblyScrapRate FROM dbo.BN_MaterialMaster WHERE UploadUser=?", user));
+    }
+
+    private void loadMatFromRows(List<Map<String, Object>> rows) {
+        if (rows == null) {
+            return;
+        }
         for (Map<String, Object> row : rows) {
             String pn = str(row.get("MaterialNo"));
             if (pn.isEmpty()) {
@@ -477,17 +576,23 @@ public final class BnIntegrateValues {
             m.deliveryDays = intObj(row.get("DeliveryDays"));
             m.receiptDays = intObj(row.get("ReceiptProcessDays"));
             m.scrap = str(row.get("AssemblyScrapRate"));
-            matByPn.put(pn, m);
+            matByPn.put(pnKey(pn), m);
         }
     }
 
     private void loadBom(JdbcTemplate jdbc, String user) {
-        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
+        loadBomFromRows(BnUserDataScope.queryForList(jdbc,
                 "SELECT ModelName, ProcessOrPcba, MaterialNo, SUM(Qty) AS Qty, MAX(Supplier) AS Supplier, "
                         + "MAX(IsDo) AS IsDo, MAX(ScrapRate) AS ScrapRate, MAX(Priority) AS Priority, "
                         + "MAX(GroupNo) AS GroupNo, MAX(Description) AS Description, MAX(PartType) AS PartType, "
                         + "MAX(MaterialRev) AS MaterialRev FROM dbo.BN_BomList WHERE UploadUser=? "
-                        + "GROUP BY ModelName, ProcessOrPcba, MaterialNo", user);
+                        + "GROUP BY ModelName, ProcessOrPcba, MaterialNo", user));
+    }
+
+    private void loadBomFromRows(List<Map<String, Object>> rows) {
+        if (rows == null) {
+            return;
+        }
         for (Map<String, Object> row : rows) {
             String model = str(row.get("ModelName"));
             String proc = str(row.get("ProcessOrPcba"));
@@ -513,9 +618,15 @@ public final class BnIntegrateValues {
     }
 
     private void loadAltGroups(JdbcTemplate jdbc, String user) {
-        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
+        loadAltGroupsFromRows(BnUserDataScope.queryForList(jdbc,
                 "SELECT BomMaterialNo, AltGroup FROM dbo.BN_AltGroup WHERE UploadUser=? AND AltGroup IS NOT NULL",
-                user);
+                user));
+    }
+
+    private void loadAltGroupsFromRows(List<Map<String, Object>> rows) {
+        if (rows == null) {
+            return;
+        }
         Map<String, List<String>> groupToPns = new LinkedHashMap<>();
         for (Map<String, Object> row : rows) {
             String pn = str(row.get("BomMaterialNo"));
@@ -539,54 +650,73 @@ public final class BnIntegrateValues {
     }
 
     private static String pnKey(String pn) {
-        return pn == null ? "" : pn.trim().toUpperCase(Locale.ROOT);
+        if (pn == null) {
+            return "";
+        }
+        String s = pn.trim().toUpperCase(Locale.ROOT);
+        s = s.replace('－', '-');
+        return s.replace(" ", "");
     }
 
     private void loadStock(JdbcTemplate jdbc, String user) {
-        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
-                "SELECT MaterialNo, Plant, LineSide, StockQty, PrPoInReview, RdOpr, PoInExecution "
-                        + "FROM dbo.BN_Inventory WHERE UploadUser=?", user);
-        for (Map<String, Object> row : rows) {
-            String pn = str(row.get("MaterialNo"));
-            String plant = str(row.get("Plant"));
-            String ls = str(row.get("LineSide"));
-            if (pn.isEmpty()) {
-                continue;
-            }
-            BigDecimal stk = dec(row.get("StockQty"));
-            addStock(stockKey(pn, plant, ls, "STK"), stk);
-            addStock(stockKey(pn, plant, ls, "PR_PO"), dec(row.get("PrPoInReview")));
-            addStock(stockKey(pn, plant, ls, "RD_OPR"), dec(row.get("RdOpr")));
-            addStock(stockKey(pn, plant, ls, "OPO"), dec(row.get("OpoTotal")));
-            addInv(invKey(pn, "STK"), stk);
-            addInv(invKey(pn, "PR_PO"), dec(row.get("PrPoInReview")));
-            addInv(invKey(pn, "PO_EXEC"), dec(row.get("PoInExecution")));
-            if (stk != null && !plant.isEmpty() && isExactRdLineSide(ls)) {
-                factoryStockQty.merge(factoryStockKey(pn, plant), stk, BigDecimal::add);
-            }
-        }
-        loadBlocked(jdbc, user);
+        loadStockFromRows(
+                BnUserDataScope.queryForList(jdbc,
+                        "SELECT MaterialNo, Plant, LineSide, StockQty, PrPoInReview, RdOpr, PoInExecution, OpoTotal "
+                                + "FROM dbo.BN_Inventory WHERE UploadUser=?", user),
+                BnUserDataScope.queryForList(jdbc,
+                        "SELECT MaterialNo, Plant, Qty, IsBlocked FROM dbo.BN_InventoryBlock WHERE UploadUser=?",
+                        user));
     }
 
-    private void loadBlocked(JdbcTemplate jdbc, String user) {
-        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc, 
-                "SELECT MaterialNo, Plant, Qty, IsBlocked FROM dbo.BN_InventoryBlock WHERE UploadUser=?",
-                user);
-        for (Map<String, Object> row : rows) {
-            if (!countsAsBlockedInventory(row.get("IsBlocked"))) {
-                continue;
+    private void loadStockFromRows(List<Map<String, Object>> inventoryRows,
+                                   List<Map<String, Object>> blockRows) {
+        if (inventoryRows != null) {
+            for (Map<String, Object> row : inventoryRows) {
+                ingestInventoryRow(row);
             }
-            String pn = str(row.get("MaterialNo"));
-            String plant = str(row.get("Plant"));
-            if (pn.isEmpty() || plant.isEmpty()) {
-                continue;
-            }
-            BigDecimal qty = dec(row.get("Qty"));
-            if (qty == null) {
-                continue;
-            }
-            blockedQty.merge(blockedKey(pn, plant), qty, BigDecimal::add);
         }
+        if (blockRows != null) {
+            for (Map<String, Object> row : blockRows) {
+                ingestBlockedRow(row);
+            }
+        }
+    }
+
+    private void ingestInventoryRow(Map<String, Object> row) {
+        String pn = str(row.get("MaterialNo"));
+        String plant = str(row.get("Plant"));
+        String ls = str(row.get("LineSide"));
+        if (pn.isEmpty()) {
+            return;
+        }
+        BigDecimal stk = dec(row.get("StockQty"));
+        addStock(stockKey(pn, plant, ls, "STK"), stk);
+        addStock(stockKey(pn, plant, ls, "PR_PO"), dec(row.get("PrPoInReview")));
+        addStock(stockKey(pn, plant, ls, "RD_OPR"), dec(row.get("RdOpr")));
+        addStock(stockKey(pn, plant, ls, "OPO"), dec(row.get("OpoTotal")));
+        // 需求汇总/瓶颈汇总 I~K：同料号库存表全行合计（RD + 量产/MFG + 各线边），非分机种「仅 RD 线边」列
+        addInv(invKey(pn, "STK"), stk);
+        addInv(invKey(pn, "PR_PO"), dec(row.get("PrPoInReview")));
+        addInv(invKey(pn, "PO_EXEC"), dec(row.get("PoInExecution")));
+        if (stk != null && !plant.isEmpty() && isExactRdLineSide(ls)) {
+            factoryStockQty.merge(factoryStockKey(pn, plant), stk, BigDecimal::add);
+        }
+    }
+
+    private void ingestBlockedRow(Map<String, Object> row) {
+        if (!countsAsBlockedInventory(row.get("IsBlocked"))) {
+            return;
+        }
+        String pn = str(row.get("MaterialNo"));
+        String plant = str(row.get("Plant"));
+        if (pn.isEmpty() || plant.isEmpty()) {
+            return;
+        }
+        BigDecimal qty = dec(row.get("Qty"));
+        if (qty == null) {
+            return;
+        }
+        blockedQty.merge(blockedKey(pn, plant), qty, BigDecimal::add);
     }
 
     private void addStock(String key, BigDecimal val) {
@@ -675,7 +805,7 @@ public final class BnIntegrateValues {
         return pnKey(pn) + "\t" + (factory == null ? "" : factory.trim());
     }
 
-    /** 库存禁用表：非明确「否」的行均参与 RD 库存扣减?*/
+    /** 库存禁用表：「是否禁用」为否/N/0 的不扣；其余（含「是」、空）均参与 RD 库存扣减。 */
     private static boolean countsAsBlockedInventory(Object raw) {
         if (raw == null) {
             return true;
@@ -684,7 +814,7 @@ public final class BnIntegrateValues {
         if (s.isEmpty()) {
             return true;
         }
-        return !("是".equals(s) || "N".equalsIgnoreCase(s) || "NO".equalsIgnoreCase(s) || "0".equals(s));
+        return !("否".equals(s) || "N".equalsIgnoreCase(s) || "NO".equalsIgnoreCase(s) || "0".equals(s));
     }
 
     private static String str(Object o) {

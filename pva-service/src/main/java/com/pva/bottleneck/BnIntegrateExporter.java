@@ -4,6 +4,7 @@ import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.streaming.SXSSFSheet;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -48,10 +49,12 @@ public final class BnIntegrateExporter {
 
         new BnSummaryExporter().export(wb, ctx, values, demandSummary, periodQty);
 
+        long tModels = System.currentTimeMillis();
         for (String model : ctx.models()) {
             String sheetName = modelSheetNames.get(model);
             writeModelSheet(wb, ctx, values, demandSummary, periodQty, extras, theme, model, sheetName);
         }
+        BnExportSession.recordModelSheetsWriteMs(System.currentTimeMillis() - tModels);
         return ctx.weekCount();
     }
 
@@ -97,6 +100,17 @@ public final class BnIntegrateExporter {
         applyOutlines(sheet, extras.outlines(sheetName));
         BnExportAutoFilter.apply(sheet, BnOutLayout.ROW_HDR, baseRow - 1,
                 BnOutLayout.COL_RISK, BnOutLayout.periodEndCol(ctx.weekCount()));
+        flushModelSheet(sheet);
+    }
+
+    private static void flushModelSheet(Sheet sheet) {
+        if (sheet instanceof SXSSFSheet) {
+            try {
+                ((SXSSFSheet) sheet).flushRows();
+            } catch (java.io.IOException ignored) {
+                // flush 失败不阻断导出
+            }
+        }
     }
 
     private void writeProcGroupHeader(Sheet sheet, BnExportContext ctx, BnOutSheetTheme theme,
@@ -170,15 +184,30 @@ public final class BnIntegrateExporter {
 
         int ltDays = BnMaterialLt.resolveDays(values, mat.materialNo, altMembers);
         java.util.List<String> periodLabels = ctx.periodLabels();
-        for (int w = 1; w <= ctx.weekCount(); w++) {
+        int weekCount = ctx.weekCount();
+        boolean demandFromSummary = demandSummary.hasData();
+        String mainVersion = demandSummary.versionFor(modelKey, mat.materialNo);
+        for (int w = 1; w <= weekCount; w++) {
             int outCol = BnOutLayout.COL_WEEK_START + w - 1;
-            BnExportCells.formula(sheet, mainRow, outCol,
-                    BnFormulaBuilder.mainWeekQty(groupHdrRow, mainRow, outCol), theme.weekFormula);
-            BnExportCells.formula(sheet, otherRow, outCol,
-                    BnFormulaBuilder.rdOtherWeekForMaterial(ctx, outCol, mainRow, modelAddr, altGroupSiblings,
-                            altMembers), theme.weekFormula);
+            String periodLabel = periodLabels.get(w - 1);
+            String demandGroup = ctx.planDemandGroupForPeriod(periodLabel);
+            if (demandFromSummary && !demandGroup.isEmpty()) {
+                BigDecimal dq = demandSummary.qty(demandGroup, modelKey, mat.materialNo, mainVersion, periodLabel);
+                BnExportCells.qty(sheet, mainRow, outCol, dq, theme.weekFormula);
+                java.util.List<String> pnScope = altGroupSiblings && altMembers.size() > 1
+                        ? altMembers
+                        : java.util.List.of(mat.materialNo);
+                BigDecimal otherQty = demandSummary.otherModelsQty(demandGroup, modelKey, pnScope, periodLabel);
+                BnExportCells.qty(sheet, otherRow, outCol, otherQty, theme.weekFormula);
+            } else {
+                BnExportCells.formula(sheet, mainRow, outCol,
+                        BnFormulaBuilder.mainWeekQty(groupHdrRow, mainRow, outCol), theme.weekFormula);
+                BnExportCells.formula(sheet, otherRow, outCol,
+                        BnFormulaBuilder.rdOtherWeekForMaterial(ctx, outCol, mainRow, modelAddr, altGroupSiblings,
+                                altMembers), theme.weekFormula);
+            }
             BnExportCells.formula(sheet, arrRow, outCol,
-                    BnFormulaBuilder.arrivalWeekForModelBlock(mainRow, outCol, ctx.weekCount(), BnOutLayout.COL_PN,
+                    BnFormulaBuilder.arrivalWeekForModelBlock(mainRow, outCol, weekCount, BnOutLayout.COL_PN,
                             BnOutLayout.ROW_HDR, altGroupSiblings, altMembers),
                     theme.weekFormula);
             BnExportCells.formula(sheet, prodRow, outCol,
@@ -198,11 +227,11 @@ public final class BnIntegrateExporter {
         int planExcelRow = plan == null ? 0 : plan.excelRow;
         // A 列风险：Java 预计算（BnModelGapCalculator），与订单缺口公式同构，不 POI evaluate
         Map<String, BigDecimal> gapByPeriod = BnModelGapCalculator.orderGapByPeriod(
-                values, periodQty, demandSummary, modelKey, planStage, planExcelRow, factory, mat.materialNo,
+                ctx, values, periodQty, demandSummary, modelKey, planStage, planExcelRow, factory, mat.materialNo,
                 bomQty, overIssue, periodLabels, altMembers, altGroupSiblings);
         String risk = BnRiskEvaluator.evaluate(periodLabels, gapByPeriod, ltDays);
         repeatMetaColumnsForMerge(sheet, baseRow, blockEnd, altGroupSiblings);
-        BnFilterableMerge.repeatColumns(sheet, baseRow, blockEnd, tailStart, tailStart + 8);
+        // 尾部列在 {@link BnModelBlockMerger} 竖合并，公式只写在 mainRow，无需 repeat（曾导致公式登记与 zip 注入约 5 倍）。
         writeBlockUserExtras(sheet, extras, theme, sheetName, baseRow, mat.materialNo, userCols);
         if (altGroupSiblings) {
             writeAltGroupPns(sheet, baseRow, arrRow, altMembers, theme);
@@ -213,8 +242,6 @@ public final class BnIntegrateExporter {
         if (risk != null && !risk.isEmpty()) {
             BnFilterableMerge.repeatColumns(sheet, baseRow, blockEnd, BnOutLayout.COL_RISK, BnOutLayout.COL_RISK);
         }
-        reapplyTailFormulaStyles(sheet, mainRow, tailStart, theme);
-        reapplyOrderGapWeekStyles(sheet, theme, ordRow, ctx.weekCount(), ltDays, periodLabels);
     }
 
     /** 料号块固定 5 行：备注/下单备注按 Sheet+料号+块内行 1~5 回写。 */
@@ -245,22 +272,6 @@ public final class BnIntegrateExporter {
             return altMembers.get(idx);
         }
         return defaultPn;
-    }
-
-    /** 边框绘制会覆盖尾部列样式，公式格再套回缺料天数/L/T 比例等专用格式。 */
-    private static void reapplyOrderGapWeekStyles(Sheet sheet, BnOutSheetTheme theme, int ordRow, int weekCount,
-                                                  int ltDays, java.util.List<String> periodLabels) {
-        for (int w = 1; w <= weekCount; w++) {
-            int outCol = BnOutLayout.COL_WEEK_START + w - 1;
-            ensureCell(sheet, ordRow, outCol)
-                    .setCellStyle(theme.weekOrdGapWeekCell(w - 1, ltDays, periodLabels));
-        }
-    }
-
-    private static void reapplyTailFormulaStyles(Sheet sheet, int mainRow, int tailStart, BnOutSheetTheme theme) {
-        BnExportCells.cellAt(sheet, mainRow, tailStart).setCellStyle(theme.metaMergeTopGapDays);
-        BnExportCells.cellAt(sheet, mainRow, tailStart + 6).setCellStyle(theme.metaMergeTop);
-        BnExportCells.cellAt(sheet, mainRow, tailStart + 8).setCellStyle(theme.metaMergeTopLtRatio);
     }
 
     private static void writeBlockTailFormulas(Sheet sheet, BnExportContext ctx, BnOutSheetTheme theme,
@@ -331,7 +342,7 @@ public final class BnIntegrateExporter {
                     values.stockRdStk(modelKey, pn, BnOutLayout.STK_FAC_2000), theme);
             putStock(sheet, row, BnOutLayout.COL_RD_STK_M5000,
                     values.stockRdStk(modelKey, pn, BnOutLayout.STK_FAC_5000), theme);
-            putStock(sheet, row, BnOutLayout.COL_RD_OPEN, values.stockOpoAll(modelKey, pn), theme);
+            putStock(sheet, row, BnOutLayout.COL_RD_OPEN, values.stockOpoInventoryAltGroup(pn), theme);
             putStock(sheet, row, BnOutLayout.COL_RD_OPR, values.stockRdOprAll(modelKey, pn), theme);
             return;
         }
@@ -459,34 +470,11 @@ public final class BnIntegrateExporter {
         }
     }
 
+    /** 行高 + 订单缺口行标签样式；周列/库存列由写格与 {@link BnModelBlockBorderPainter} 负责。 */
     private static void paintMaterialBlock(Sheet sheet, BnOutSheetTheme theme, int baseRow, int weekCount) {
         int blockEnd = baseRow + BnOutLayout.BLOCK_SIZE - 1;
-        int tailEnd = BnOutLayout.tailEndCol(weekCount);
-        for (int r = baseRow; r <= blockEnd; r++) {
-            CellStyle rowStyle = r == blockEnd ? theme.weekOrdGapBeyondLt : theme.data;
-            paintRowStyle(sheet, r, BnOutLayout.COL_RISK, BnOutLayout.COL_ITEM - 1, rowStyle);
-            paintRowStyle(sheet, r, BnOutLayout.COL_QTY + 1, tailEnd, rowStyle);
-            if (r == blockEnd) {
-                ensureCell(sheet, r, BnOutLayout.COL_ITEM).setCellStyle(theme.weekOrdGap);
-            }
-        }
-        paintStockCols(sheet, theme, baseRow, blockEnd);
+        ensureCell(sheet, blockEnd, BnOutLayout.COL_ITEM).setCellStyle(theme.weekOrdGap);
         BnOutSheetTheme.setBlockRowHeights(sheet, baseRow);
-    }
-
-    private static void paintStockCols(Sheet sheet, BnOutSheetTheme theme, int row1, int row2) {
-        int[] cols = {
-                BnOutLayout.COL_RD_STK_M5000,
-                BnOutLayout.COL_RD_STK_M2000,
-                BnOutLayout.COL_RD_OPR,
-                BnOutLayout.COL_RD_STK,
-                BnOutLayout.COL_RD_OPEN
-        };
-        for (int r = row1; r <= row2; r++) {
-            for (int c : cols) {
-                ensureCell(sheet, r, c).setCellStyle(theme.metaQty);
-            }
-        }
     }
 
     private static void stampModelSheet(Sheet sheet, String modelKey, BnOutSheetTheme theme) {
@@ -548,9 +536,12 @@ public final class BnIntegrateExporter {
     }
 
     private static void applyOutlines(Sheet sheet, List<BnSheetExtraStore.OutlineGroup> groups) {
+        sheet.setRowSumsBelow(false);
         for (BnSheetExtraStore.OutlineGroup g : groups) {
             if (g.endRow > g.startRow) {
-                sheet.groupRow(g.startRow - 1, g.endRow - 1);
+                int start0 = g.startRow - 1;
+                sheet.groupRow(start0, g.endRow - 1);
+                sheet.setRowGroupCollapsed(start0, true);
             }
         }
     }

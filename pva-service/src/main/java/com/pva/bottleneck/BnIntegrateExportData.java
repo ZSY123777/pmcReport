@@ -24,6 +24,25 @@ public final class BnIntegrateExportData {
     }
 
     public static BnIntegrateExportData load(JdbcTemplate jdbc, String uploadUser) {
+        return loadParallel(jdbc, uploadUser);
+    }
+
+    public static BnIntegrateExportData assemble(BnExportContext ctx, BnIntegrateValues values,
+                                                 BnDemandSummaryValues demandSummary,
+                                                 BnPeriodQtyValues periodQty, BnSheetExtraStore extras) {
+        return new BnIntegrateExportData(ctx, values, demandSummary, periodQty, extras);
+    }
+
+    /** 单测 / 非全量导出：并行预取（不含 9 张源表 raw 复用）。 */
+    public static BnIntegrateExportData loadParallel(JdbcTemplate jdbc, String uploadUser) {
+        if (jdbc.getDataSource() == null) {
+            return new BnIntegrateExportData(
+                    BnExportContext.load(jdbc, uploadUser),
+                    BnIntegrateValues.load(jdbc, uploadUser),
+                    BnDemandSummaryValues.load(jdbc),
+                    BnPeriodQtyValues.load(jdbc, uploadUser),
+                    BnSheetExtraStore.load(jdbc, uploadUser));
+        }
         CompletableFuture<BnExportContext> ctxFuture =
                 BnExportPrefetch.supplyAsync(() -> BnExportContext.load(jdbc, uploadUser));
         CompletableFuture<BnIntegrateValues> valuesFuture =

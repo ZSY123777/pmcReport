@@ -49,8 +49,11 @@ class BnSummaryExporterTest {
 
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(bytes))) {
             Sheet summary = wb.getSheet(BnSummaryLayout.SHEET);
-            assertNotNull(summary, "missing 瓶颈汇总");
+            assertNotNull(summary, "missing 需求汇总");
+            Sheet risk = wb.getSheet(BnSummaryLayout.SHEET_RISK);
+            assertNotNull(risk, "missing 瓶颈汇总");
             assertEquals(9, wb.getSheetIndex(BnSummaryLayout.SHEET));
+            assertEquals(10, wb.getSheetIndex(BnSummaryLayout.SHEET_RISK));
 
             Row hdr = summary.getRow(BnSummaryLayout.ROW_HDR - 1);
             Cell monthCell = hdr.getCell(BnSummaryLayout.COL_WEEK_START);
@@ -147,6 +150,8 @@ class BnSummaryExporterTest {
 
             Cell remark = first.getCell(BnSummaryLayout.COL_REMARK - 1);
             assertNotNull(remark);
+            assertEquals(CellType.STRING, remark.getCellType(), "remark risk level as text");
+            assertTrue(remark.getStringCellValue().contains("风险"), remark.getStringCellValue());
 
             int blockEnd = BnSummaryLayout.orderGapAfterRow(
                     BnSummaryLayout.ROW_DATA_START, 0, planCount, otherCount);
@@ -308,10 +313,10 @@ class BnSummaryExporterTest {
                             "MaterialNo", "140-1748",
                             "Plant", "1000",
                             "LineSide", "RD",
-                            "StockQty", BigDecimal.valueOf(95),
+                            "StockQty", BigDecimal.ZERO,
                             "PrPoInReview", BigDecimal.ZERO,
                             "RdOpr", BigDecimal.ZERO,
-                            "PoInExecution", BigDecimal.valueOf(197900)
+                            "PoInExecution", BigDecimal.ZERO
                     ));
                 }
                 if (sql.contains("BN_ProdPlan") && sql.contains("RowNo")) {

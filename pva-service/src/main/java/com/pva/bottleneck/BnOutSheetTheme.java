@@ -17,13 +17,18 @@ import org.apache.poi.xssf.usermodel.XSSFColor;
 import org.apache.poi.xssf.usermodel.XSSFFont;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
 /** 瓶颈汇总/机种输出表版式（对齐用户端模板灰底表头、橙底订单缺口行）。 */
 public final class BnOutSheetTheme {
 
     /** 负数用减号并标红，不用会计括号。 */
     static final String FMT_STOCK = "#,##0;[Red]-#,##0;\"-\"";
     static final String FMT_PERCENT = "0%";
-    static final String FMT_LT_RATIO = "0%";
+    /** 项目需求/总需求 L/T：百分号后保留两位（如 0.04%）。 */
+    static final String FMT_LT_RATIO = "0.00%";
 
     public final CellStyle header;
     public final CellStyle monthHeader;
@@ -52,6 +57,7 @@ public final class BnOutSheetTheme {
     private final XSSFWorkbook workbook;
     private final XSSFFont yahei10;
     private final CellStyle[][] identityBorderCache = new CellStyle[2][16];
+    private final Map<Long, CellStyle> blockBorderFromBaseCache = new HashMap<>();
 
     private BnOutSheetTheme(XSSFWorkbook workbook, XSSFFont yahei10, BnRiskTheme riskTheme,
                             CellStyle header, CellStyle monthHeader, CellStyle label, CellStyle data,
@@ -96,6 +102,37 @@ public final class BnOutSheetTheme {
 
     CellStyle riskRemarkBorder(String risk, int edges) {
         return riskTheme.riskRemarkBorder(risk, edges);
+    }
+
+    /** 周列/项目列：保留原单元格底色与格式，块内行无内横线。 */
+    CellStyle cellWithBlockBorder(CellStyle base, int edges) {
+        if (!(base instanceof XSSFCellStyle)) {
+            return base;
+        }
+        XSSFCellStyle xbase = (XSSFCellStyle) base;
+        int idx = edges & 0xF;
+        long key = ((long) xbase.getIndex() << 4) | idx;
+        CellStyle cached = blockBorderFromBaseCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        CellStyle st = BnSummaryBorderSupport.cellWithVerticalBlockBorders(workbook, xbase, edges);
+        blockBorderFromBaseCache.put(key, st);
+        return st;
+    }
+
+    CellStyle weekBlockBorder(int blockLine, int weekOneBased, int edges, int ltDays, List<String> periodLabels) {
+        CellStyle base = weekFormula;
+        if (blockLine == 3) {
+            base = weekGap;
+        } else if (blockLine == 4) {
+            base = weekOrdGapWeekCell(weekOneBased - 1, ltDays, periodLabels);
+        }
+        return cellWithBlockBorder(base, edges);
+    }
+
+    CellStyle labelBlockBorder(int edges) {
+        return cellWithBlockBorder(label, edges);
     }
 
     CellStyle identityBorder(boolean qty, int edges) {
@@ -162,6 +199,7 @@ public final class BnOutSheetTheme {
     }
 
     public static void applyLayout(Sheet sheet, int weekCount) {
+        sheet.setDisplayGridlines(false);
         int[] widths = {2800, 3200, 3200, 3200, 3600, 3600, 3600, 2800, 4200, 2800, 5200, 3600, 2800, 2800,
                 3600, 3600, 3200, 2800};
         for (int i = 0; i < widths.length; i++) {

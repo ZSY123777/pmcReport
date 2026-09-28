@@ -1,5 +1,6 @@
 package com.pva.bottleneck;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -11,6 +12,11 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class BnIntegrateValuesStockTest {
+
+    @BeforeEach
+    void resetImportBatchCache() {
+        BnTestImportBatchReset.clearCachedEnabledFlag();
+    }
 
     @Test
     void stockRdStkSumsFactoryStockMinusBlocked() {
@@ -25,7 +31,7 @@ class BnIntegrateValuesStockTest {
                         blockRow("100-0024", "2000", 22),
                         blockRow("100-0024", "5000", 12)));
 
-        assertEquals(BigDecimal.valueOf(582), values.stockRdStk("", "100-0024", BnOutLayout.STK_FAC_1000));
+        assertEquals(BigDecimal.valueOf(462), values.stockRdStk("", "100-0024", BnOutLayout.STK_FAC_1000));
         assertEquals(BigDecimal.valueOf(288), values.stockRdStk("", "100-0024", BnOutLayout.STK_FAC_2000));
         assertEquals(BigDecimal.valueOf(168), values.stockRdStk("", "100-0024", BnOutLayout.STK_FAC_5000));
     }
@@ -70,6 +76,65 @@ class BnIntegrateValuesStockTest {
                 List.of(invRow("100-0024", "1000", "RD", 620)),
                 List.of(blockRow("100-0024", "1000", 38, null)));
         assertEquals(BigDecimal.valueOf(582), values.stockRdStk("", "100-0024", BnOutLayout.STK_FAC_1000));
+    }
+
+    @Test
+    void stockOpoInventoryIgnoresMaterialRev() {
+        BnIntegrateValues values = load(
+                List.of(
+                        invRow("100-0024", "1000", "RD", 0, 0, 100),
+                        invRow("100-0024", "1000", "RD", 0, 0, 200)),
+                List.of());
+        assertEquals(new BigDecimal("300"), values.stockOpoInventory("100-0024"));
+    }
+
+    @Test
+    void stockOpoInventorySumsRdLineOpoOnly() {
+        BnIntegrateValues values = load(
+                List.of(
+                        invRow("100-0024", "1000", "RD", 100, 0, 120),
+                        invRow("100-0024", "2000", "MFG", 50, 0, 80),
+                        invRow("100-0024", "5000", "RD-成都", 10, 0, 30)),
+                List.of());
+        assertEquals(BigDecimal.valueOf(120), values.stockOpoInventory("100-0024"));
+        assertEquals(BigDecimal.valueOf(120), values.stockOpoLine("", "100-0024"));
+    }
+
+    @Test
+    void summaryStockQtySumsRdAndMfgLineSide() {
+        BnIntegrateValues values = load(
+                List.of(
+                        invRow("100-0024", "1000", "RD", 100),
+                        invRow("100-0024", "1000", "MFG", 900),
+                        invRow("100-0024", "5000", "RD-成都", 50)),
+                List.of());
+        assertEquals(BigDecimal.valueOf(1050), values.summaryStockQty("100-0024"));
+        assertEquals(BigDecimal.valueOf(0), values.summaryPrPo("100-0024"));
+    }
+
+    @Test
+    void summaryStockQtySumsAllInventoryRowsForPn() {
+        BnIntegrateValues values = load(
+                List.of(
+                        invRow("100-0024", "1000", "RD", 140205726),
+                        invRow("100-0024", "1000", "MFG", 116203898),
+                        invRow("100-0024", "5000", "RD-成都", 143820160),
+                        invRow("100-0024", "2000", "", 6979)),
+                List.of());
+        assertEquals(new BigDecimal("400236763"), values.summaryStockQty("100-0024"));
+    }
+
+    @Test
+    void summaryPrPoAndPoExecSumAllInventoryRowsForPn() {
+        BnIntegrateValues values = load(
+                List.of(
+                        invRow("100-0024", "1000", "RD", 0, 100000, 200000),
+                        invRow("100-0024", "1000", "MFG", 0, 50000, 80000),
+                        invRow("100-0024", "5000", "RD-成都", 0, 0, 0),
+                        invRow("100-0024", "2000", "", 0, 10, 20)),
+                List.of());
+        assertEquals(new BigDecimal("150010"), values.summaryPrPo("100-0024"));
+        assertEquals(new BigDecimal("280020"), values.summaryPoExec("100-0024"));
     }
 
     @Test

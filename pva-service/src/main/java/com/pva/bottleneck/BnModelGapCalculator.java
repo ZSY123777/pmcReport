@@ -9,7 +9,7 @@ import java.util.Map;
  * 分机种订单/投产缺口：PVA 原生算法，与导出 Excel 公式 {@link BnFormulaBuilder#gapOrdCumulative} /
  * {@link BnFormulaBuilder#gapProdCumulative} 同构（读库表算数，不用 POI 重算公式）。
  * <ul>
- *   <li>订单：{@code SUM(O:P)+SUM(F)+SUM(E) − SUM(机型行:其他机种行周累加) + SUM(G) + SUM(到料周累加)}</li>
+ *   <li>订单：{@code SUM(O:P)+SUM(F)+SUM(E) − SUM(机型行:其他机种行周累加) + SUM(G)}（不含到料累加）</li>
  *   <li>机型周需求：组头 {@link BnPeriodQtyValues#planWeekAtRow} × 用量 × (1+超领)</li>
  *   <li>其他机种：{@link BnFormulaBuilder#rdOtherWeekForMaterial} → {@link BnPeriodQtyValues#rdOther}</li>
  * </ul>
@@ -19,8 +19,9 @@ final class BnModelGapCalculator {
     private BnModelGapCalculator() {
     }
 
-    /** 订单缺口行：库存+未清+OPR − 累计需求 + 累计 OPR 列 + 累计到料。 */
-    static Map<String, BigDecimal> orderGapByPeriod(BnIntegrateValues values,
+    /** 订单缺口行：库存+未清+OPR − 累计需求 + 块内 G 列 OPR 合计。 */
+    static Map<String, BigDecimal> orderGapByPeriod(BnExportContext ctx,
+                                                   BnIntegrateValues values,
                                                    BnPeriodQtyValues periodQty,
                                                    BnDemandSummaryValues demandSummary,
                                                    String model,
@@ -41,20 +42,20 @@ final class BnModelGapCalculator {
         BigDecimal demandCum = BigDecimal.ZERO;
         BigDecimal qtyFactor = nz(bomQty).multiply(BigDecimal.ONE.add(nz(overIssue)));
         BigDecimal opr = orderOprBlock(values, model, pn, altMembers, altGroupSiblings);
-        BigDecimal arriveCum = BigDecimal.ZERO;
         for (String period : periodLabels) {
-            BigDecimal planWeek = resolvePlanWeek(periodQty, model, planProcessStage, planExcelRow, period);
-            BigDecimal main = nz(planWeek).multiply(qtyFactor);
+            String periodGroup = ctx == null ? "" : ctx.planDemandGroupForPeriod(period);
+            BigDecimal main = mainRowDemand(demandSummary, periodQty, model, pn, planProcessStage, planExcelRow,
+                    qtyFactor, period, periodGroup);
             BigDecimal other = otherRowDemand(values, periodQty, demandSummary, model, pn, altMembers,
-                    altGroupSiblings, period);
+                    altGroupSiblings, period, periodGroup);
             demandCum = demandCum.add(main).add(other);
-            arriveCum = arriveCum.add(arrivalForAltGroup(periodQty, values, pn, period));
-            gaps.put(period, stock.subtract(demandCum).add(opr).add(arriveCum));
+            gaps.put(period, stock.subtract(demandCum).add(opr));
         }
         return gaps;
     }
 
-    static Map<String, BigDecimal> prodGapByPeriod(BnIntegrateValues values,
+    static Map<String, BigDecimal> prodGapByPeriod(BnExportContext ctx,
+                                                    BnIntegrateValues values,
                                                     BnPeriodQtyValues periodQty,
                                                     BnDemandSummaryValues demandSummary,
                                                     String model,
@@ -73,18 +74,27 @@ final class BnModelGapCalculator {
         }
         BigDecimal stock = prodStockBlock(values, pn, altMembers, altGroupSiblings);
         BigDecimal demandCum = BigDecimal.ZERO;
-        BigDecimal arriveCum = BigDecimal.ZERO;
         BigDecimal qtyFactor = nz(bomQty).multiply(BigDecimal.ONE.add(nz(overIssue)));
         for (String period : periodLabels) {
-            BigDecimal planWeek = resolvePlanWeek(periodQty, model, planProc, planExcelRow, period);
-            BigDecimal main = nz(planWeek).multiply(qtyFactor);
+            String periodGroup = ctx == null ? "" : ctx.planDemandGroupForPeriod(period);
+            BigDecimal main = mainRowDemand(demandSummary, periodQty, model, pn, planProc, planExcelRow,
+                    qtyFactor, period, periodGroup);
             BigDecimal other = otherRowDemand(values, periodQty, demandSummary, model, pn, altMembers,
-                    altGroupSiblings, period);
+                    altGroupSiblings, period, periodGroup);
             demandCum = demandCum.add(main).add(other);
-            arriveCum = arriveCum.add(arrivalForAltGroup(periodQty, values, pn, period));
-            gaps.put(period, stock.subtract(demandCum).add(arriveCum));
+            gaps.put(period, stock.subtract(demandCum));
         }
         return gaps;
+    }
+
+    private static BigDecimal mainRowDemand(BnDemandSummaryValues demandSummary, BnPeriodQtyValues periodQty,
+                                            String model, String pn, String planProc, int planExcelRow,
+                                            BigDecimal qtyFactor, String period, String periodGroup) {
+        if (demandSummary != null && demandSummary.hasData() && periodGroup != null && !periodGroup.isEmpty()) {
+            return demandSummary.qty(periodGroup, model, pn, demandSummary.versionFor(model, pn), period);
+        }
+        BigDecimal planWeek = resolvePlanWeek(periodQty, model, planProc, planExcelRow, period);
+        return nz(planWeek).multiply(qtyFactor);
     }
 
     private static BigDecimal resolvePlanWeek(BnPeriodQtyValues periodQty, String model, String planProc,
@@ -106,7 +116,17 @@ final class BnModelGapCalculator {
     /** 其他机种行当周：大替代竖排 = 块内前 {@link BnOutLayout#BLOCK_SIZE} 颗料 RD SUMIFS 相加。 */
     private static BigDecimal otherRowDemand(BnIntegrateValues values, BnPeriodQtyValues periodQty,
                                              BnDemandSummaryValues demandSummary, String model, String anchorPn,
-                                             List<String> altMembers, boolean altGroupSiblings, String period) {
+                                             List<String> altMembers, boolean altGroupSiblings, String period,
+                                             String periodGroup) {
+        if (demandSummary != null && demandSummary.hasData() && periodGroup != null && !periodGroup.isEmpty()) {
+            java.util.List<String> pns = new java.util.ArrayList<>();
+            if (altMembers != null && !altMembers.isEmpty()) {
+                pns.addAll(altMembers);
+            } else if (anchorPn != null && !anchorPn.isEmpty()) {
+                pns.add(anchorPn);
+            }
+            return demandSummary.otherModelsQty(periodGroup, model, pns, period);
+        }
         if (altGroupSiblings && altMembers != null && altMembers.size() > 1) {
             int rowsInBlock = Math.min(altMembers.size(), BnOutLayout.BLOCK_SIZE);
             BigDecimal sum = BigDecimal.ZERO;
@@ -154,7 +174,7 @@ final class BnModelGapCalculator {
         return nz(values.stockRdStkLine(pn, BnOutLayout.STK_FAC_1000))
                 .add(nz(values.stockRdStkLine(pn, BnOutLayout.STK_FAC_2000)))
                 .add(nz(values.stockRdStkLine(pn, BnOutLayout.STK_FAC_5000)))
-                .add(nz(values.stockOpoLine(model, pn)));
+                .add(nz(values.stockOpoInventory(pn)));
     }
 
     private static BigDecimal orderOprBlock(BnIntegrateValues values, String model, String anchorPn,

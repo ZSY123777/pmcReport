@@ -3,11 +3,10 @@
     <div class="pva-shell">
       <header class="pva-header">
         <div>
-          <h1 class="pva-title">需求汇总</h1>
+          <h1 class="pva-title">RD需求汇总</h1>
           <p class="pva-sub">
-            上传 RD SMT 总需求模版中的 Sheet「需求汇总」。固定列 B~Y 原样入库，月份/周区间列按 RD 总需求方式展开；
-            第 1 行分配类型（光学投产-DP、瓶颈分配-物料）与 MC 一并保存。跳过 6个月总需求、总需求、NA 等列。
-            每次导入会清空整表后重新写入。导出时月份列显示 Sep-26，点开为当月 1 日（如 2026/9/1）。
+            上传 Excel 中的 Sheet「RD需求汇总」。固定列 B~Y 原样入库，保存第 1 行分配类型（光学投产-DP、瓶颈分配-物料）。
+            每次导入会清空整表后重新写入。
           </p>
         </div>
         <el-tag :type="backendOk ? 'success' : 'danger'" effect="plain" size="small">
@@ -145,12 +144,12 @@ export default {
         }
         const data = res.data?.data || {}
         const rows = data.importedRows ?? 0
-        const sheet = data.sheet || '需求汇总'
+        const sheet = data.sheet || 'RD需求汇总'
         this.lastImport = `已导入 ${rows} 行（${sheet}）`
         await this.loadStats()
         loading.close()
         loading = null
-        await this.showSuccessDialog('上传成功', `需求汇总已全表替换完成。\n\nSheet：${sheet}\n导入行数：${rows}`)
+        await this.showSuccessDialog('上传成功', `RD需求汇总已全表替换完成。\n\nSheet：${sheet}\n导入行数：${rows}`)
       } catch (e) {
         this.showErrorDialog('导入失败', readPvaError(e))
       } finally {

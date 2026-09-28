@@ -50,7 +50,7 @@ export async function exportDemandSummaryExcel() {
       throw new Error(text || '导出失败')
     }
   }
-  saveBlob(blob, '需求汇总导出.xlsx')
+  saveBlob(blob, 'RD需求汇总导出.xlsx')
 }
 
 export function importDemandSummaryExcel(file) {

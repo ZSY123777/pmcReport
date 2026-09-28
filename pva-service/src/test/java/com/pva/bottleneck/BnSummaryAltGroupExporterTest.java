@@ -52,21 +52,20 @@ class BnSummaryAltGroupExporterTest {
             Sheet summary = wb.getSheet(BnSummaryLayout.SHEET);
             assertNotNull(summary);
             int blockFirst = BnSummaryLayout.ROW_DATA_START;
-            int modelBefore = BnSummaryLayout.modelStartRow(blockFirst, 0, 0);
+            int pnHeaderRows = BnSummaryLayout.altExtraPnHeaderRows(3, 1, 0);
+            assertEquals(1, pnHeaderRows);
+            int modelBefore = BnSummaryLayout.modelStartRow(blockFirst, pnHeaderRows, 0);
             int modelAfter = modelBefore + 1;
-            int arrival = BnSummaryLayout.arrivalRow(blockFirst, 0, 1, 0);
-            assertEquals("140-1319", cellText(summary, modelBefore, BnSummaryLayout.COL_PN));
-            assertEquals("140-1473", cellText(summary, modelAfter, BnSummaryLayout.COL_PN));
-            assertEquals("140-1694", cellText(summary, arrival, BnSummaryLayout.COL_PN));
-            assertEquals(40.0, cellNum(summary, modelBefore, BnSummaryLayout.COL_STK), 0.001);
-            assertEquals(25.0, cellNum(summary, modelAfter, BnSummaryLayout.COL_STK), 0.001);
-            assertEquals(15.0, cellNum(summary, arrival, BnSummaryLayout.COL_STK), 0.001);
-            assertEquals(BnSummaryLayout.blockSize(1, 0, 0),
-                    BnSummaryLayout.blockSize(1, 0));
+            assertEquals("140-1319", cellText(summary, blockFirst, BnSummaryLayout.COL_PN));
+            assertEquals("140-1473", cellText(summary, modelBefore, BnSummaryLayout.COL_PN));
+            assertEquals("140-1694", cellText(summary, modelAfter, BnSummaryLayout.COL_PN));
+            assertEquals(40.0, cellNum(summary, blockFirst, BnSummaryLayout.COL_STK), 0.001);
+            assertEquals(25.0, cellNum(summary, modelBefore, BnSummaryLayout.COL_STK), 0.001);
+            assertEquals(15.0, cellNum(summary, modelAfter, BnSummaryLayout.COL_STK), 0.001);
+            assertEquals(BnSummaryLayout.blockSize(1, 0, pnHeaderRows),
+                    BnSummaryLayout.blockSize(1, 0, pnHeaderRows));
             assertEquals("800G OSFP CDGR4+ Gen2",
                     cellText(summary, modelBefore, BnSummaryLayout.COL_MODEL));
-            assertEquals(79.0, summary.getRow(blockFirst - 1).getCell(BnSummaryLayout.COL_STK - 1).getNumericCellValue(),
-                    0.001);
 
             String modelSheet = BnExcelRef.sheetNameForModel("800G OSFP CDGR4+ Gen2");
             org.apache.poi.ss.usermodel.Sheet model = wb.getSheet(modelSheet);

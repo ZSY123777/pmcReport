@@ -10,6 +10,8 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * 纯代码生成 9 张原始表导出：表头/列宽/行高/颜色与标准瓶颈表一致（写死在 {@link BnSheetTheme} / {@link BnExportStyles}）。
@@ -27,8 +29,16 @@ public class BottleneckStyledExporter {
                 () -> BnSplitMonthMeta.weekLabels(jdbcTemplate, uploadUser));
         CompletableFuture<BnStyledRawPrefetch> rawFuture =
                 BnExportPrefetch.supplyAsync(() -> BnStyledRawPrefetch.load(jdbcTemplate, uploadUser));
-        CompletableFuture<BnIntegrateExportData> integrateFuture =
-                BnExportPrefetch.supplyAsync(() -> BnIntegrateExportData.load(jdbcTemplate, uploadUser));
+        CompletableFuture<BnExportContext> ctxFuture =
+                BnExportPrefetch.supplyAsync(() -> BnExportContext.load(jdbcTemplate, uploadUser));
+        CompletableFuture<BnDemandSummaryValues> demandFuture =
+                BnExportPrefetch.supplyAsync(() -> BnDemandSummaryValues.load(jdbcTemplate));
+        CompletableFuture<BnPeriodQtyValues> periodFuture =
+                BnExportPrefetch.supplyAsync(() -> BnPeriodQtyValues.load(jdbcTemplate, uploadUser));
+        CompletableFuture<BnSheetExtraStore> extrasFuture =
+                BnExportPrefetch.supplyAsync(() -> BnSheetExtraStore.load(jdbcTemplate, uploadUser));
+        CompletableFuture<DemandSummaryExporter.ExportPayload> demandRdFuture =
+                BnExportPrefetch.supplyAsync(() -> new DemandSummaryExporter(jdbcTemplate).tryLoadRdPayload(uploadUser));
         java.util.Set<String> splitWeeks = splitWeeksFuture.join();
         BnExportSession.open(splitWeeks);
         long tFill = System.currentTimeMillis();
@@ -43,14 +53,20 @@ public class BottleneckStyledExporter {
             exportProdPlan(wb, styles, raw);
             exportBomList(wb, styles, raw.bomRows);
             exportMaterialMaster(wb, styles, raw.materialRows);
-            exportRdDemand(wb, styles, raw);
+            exportRdFromDemandSummary(wb, styles, raw, awaitRdPayload(demandRdFuture));
             exportInventory(wb, styles, raw.inventoryRows);
             exportInventoryBlock(wb, styles, raw.inventoryBlockRows);
             exportArrivalPlan(wb, styles, raw);
             exportLocationOwner(wb, styles, raw.locationRows);
             BnExportSession.recordRawSheetsMs(System.currentTimeMillis() - tRawWrite);
             long tIntegrateWait = System.currentTimeMillis();
-            BnIntegrateExportData integrateData = integrateFuture.join();
+            BnIntegrateValues values = BnIntegrateValues.load(jdbcTemplate, uploadUser, raw);
+            BnIntegrateExportData integrateData = BnIntegrateExportData.assemble(
+                    ctxFuture.join(),
+                    values,
+                    demandFuture.join(),
+                    periodFuture.join(),
+                    extrasFuture.join());
             BnExportSession.recordIntegratePrefetchWaitMs(System.currentTimeMillis() - tIntegrateWait);
             long tIntegrateWrite = System.currentTimeMillis();
             int weekCount = new BnIntegrateExporter(jdbcTemplate).export(wb, styles, integrateData);
@@ -90,17 +106,18 @@ public class BottleneckStyledExporter {
         BnSheetTheme.applyColWidths(sheet, BnSheetTheme.ProdPlan.COLS, BnSheetTheme.ProdPlan.WIDTHS);
         List<BnPeriodCol> periods = raw.prodPeriods;
         List<BnPeriodLayout.ClassifiedPeriod> classified = BnPeriodLayout.classify(periods);
-        writePeriodGroupRow(sheet, 1, classified, styles.groupLabelPlain);
         BnExportCells.header(sheet, 2, BnSheetLayout.ProdPlan.COL_PROCESS, "PCBA", styles.groupLabelPlain);
         BnExportCells.header(sheet, 3, BnSheetLayout.ProdPlan.COL_PROCESS, "光学", styles.groupLabelPlain);
-        for (BnPeriodCol pc : periods) {
-            BnProdPlanPeriodCaption cap = raw.prodPeriodCaptions.getOrDefault(pc.col,
+        for (BnPeriodLayout.ClassifiedPeriod cp : classified) {
+            BnProdPlanPeriodCaption cap = raw.prodPeriodCaptions.getOrDefault(cp.col,
                     BnProdPlanPeriodCaption.EMPTY);
+            String row1 = cap.row1.isEmpty() ? BnPeriodLayout.groupLabel(cp.band) : cap.row1;
+            BnExportCells.header(sheet, 1, cp.col, row1, styles.groupLabelPlain);
             if (!cap.row2.isEmpty()) {
-                BnExportCells.header(sheet, 2, pc.col, cap.row2, styles.groupLabelPlain);
+                BnExportCells.header(sheet, 2, cp.col, cap.row2, styles.groupLabelPlain);
             }
             if (!cap.row3.isEmpty()) {
-                BnExportCells.header(sheet, 3, pc.col, cap.row3, styles.groupLabelPlain);
+                BnExportCells.header(sheet, 3, cp.col, cap.row3, styles.groupLabelPlain);
             }
         }
         BnExportCells.headers(sheet, headerRow, 1, BnSheetHeaders.PROD_PLAN_FIXED, styles.prodFixedHeader);
@@ -132,15 +149,18 @@ public class BottleneckStyledExporter {
             if (sheetTitleForModel.isEmpty()) {
                 sheetTitleForModel = str(base.get("SheetTitle"));
             }
-            String projectAuxFormula = str(base.get("ProjectAux"));
-            if (!projectAuxFormula.isEmpty()) {
-                BnExportCells.poiFormula(sheet, r, 1, stripFormulaEquals(projectAuxFormula), formulaStyle);
+            if (groupIndex > 1) {
+                BnExportCells.value(sheet, r, 1, null, textStyle, qtyStyle);
             } else {
-                String def = defaultProjectAuxFormula(r, groupIndex);
-                if (def.isEmpty()) {
+                String projectAuxSuffix = normalizeProjectAuxLabel(str(base.get("ProjectAux")));
+                if (projectAuxSuffix.isEmpty()) {
+                    projectAuxSuffix = defaultProjectAuxSuffix(groupIndex);
+                }
+                if (projectAuxSuffix.isEmpty()) {
                     BnExportCells.value(sheet, r, 1, null, textStyle, qtyStyle);
                 } else {
-                    BnExportCells.poiFormula(sheet, r, 1, def, formulaStyle);
+                    BnExportCells.poiFormula(sheet, r, BnSheetLayout.ProdPlan.COL_PROJECT_AUX,
+                            projectAuxConcatFormula(r, projectAuxSuffix), formulaStyle);
                 }
             }
             String remark = str(base.get("Remark"));
@@ -233,7 +253,33 @@ public class BottleneckStyledExporter {
         BnExportFreeze.belowHeaderRow(sheet, 1);
     }
 
-    private void exportRdDemand(SXSSFWorkbook wb, BnExportStyles styles, BnStyledRawPrefetch raw) {
+    private static DemandSummaryExporter.ExportPayload awaitRdPayload(
+            CompletableFuture<DemandSummaryExporter.ExportPayload> future) {
+        try {
+            return future.get(90, TimeUnit.SECONDS);
+        } catch (TimeoutException ex) {
+            future.cancel(true);
+            return null;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private void exportRdFromDemandSummary(SXSSFWorkbook wb, BnExportStyles styles, BnStyledRawPrefetch raw,
+                                           DemandSummaryExporter.ExportPayload rdPayload) {
+        try {
+            if (rdPayload != null
+                    && new DemandSummaryExporter(jdbcTemplate).writeRdSheetForBottleneck(wb, styles, rdPayload)) {
+                return;
+            }
+        } catch (Exception ex) {
+            throw new IllegalStateException("RD总需求写入失败: " + ex.getMessage(), ex);
+        }
+        exportRdDemandLegacy(wb, styles, raw, null);
+    }
+
+    private void exportRdDemandLegacy(SXSSFWorkbook wb, BnExportStyles styles, BnStyledRawPrefetch raw,
+                                      String uploadUser) {
         Sheet sheet = wb.createSheet(BnSheetNames.RD_DEMAND);
         int headerRow = BnSheetLayout.RdDemand.HEADER_ROW;
         BnSheetTheme.setRowHeight(sheet, headerRow, BnSheetTheme.RdDemand.HEADER_HEIGHT);
@@ -527,21 +573,68 @@ public class BottleneckStyledExporter {
         return !model.equals(next);
     }
 
-    private static String stripFormulaEquals(String formula) {
-        if (formula == null || formula.isEmpty()) {
+    /** 库内只存后缀；Excel 显示 {@code =E5&"光学投产-DP"}（机种列 E 同行拼接）。 */
+    static String normalizeProjectAuxLabel(String raw) {
+        if (raw == null || raw.isEmpty()) {
             return "";
         }
-        return formula.startsWith("=") ? formula.substring(1) : formula;
+        String s = raw.trim();
+        if (s.startsWith("=")) {
+            s = s.substring(1).trim();
+        }
+        int amp = s.indexOf('&');
+        if (amp >= 0) {
+            int q1 = s.indexOf('"', amp);
+            int q2 = q1 >= 0 ? s.indexOf('"', q1 + 1) : -1;
+            if (q1 >= 0 && q2 > q1) {
+                return knownSuffixOrEmpty(s.substring(q1 + 1, q2));
+            }
+        }
+        if (s.contains("&") || s.matches("(?i)[A-Z]+\\d+.*")) {
+            return "";
+        }
+        if (s.contains(BnDemandSummaryValues.GROUP_BN_ALLOC)) {
+            return BnDemandSummaryValues.GROUP_BN_ALLOC;
+        }
+        if (s.contains(BnDemandSummaryValues.GROUP_OPTICAL_DP)) {
+            return BnDemandSummaryValues.GROUP_OPTICAL_DP;
+        }
+        if (s.contains("瓶颈分配")) {
+            return BnDemandSummaryValues.GROUP_BN_ALLOC;
+        }
+        if (s.contains("光学投产")) {
+            return BnDemandSummaryValues.GROUP_OPTICAL_DP;
+        }
+        return knownSuffixOrEmpty(s);
     }
 
-    /** 模板默认：机种列 & 后缀（对齐导出样例 =E5&"光学投产-DP"）。 */
-    private static String defaultProjectAuxFormula(int row1, int groupIndex) {
-        String modelCol = BnExcelRef.colLetter(BnSheetLayout.ProdPlan.COL_MODEL);
+    static String projectAuxConcatFormula(int excelRow1, String suffix) {
+        if (suffix == null || suffix.isEmpty()) {
+            return "";
+        }
+        String esc = suffix.replace("\"", "\"\"");
+        return "E" + excelRow1 + "&\"" + esc + "\"";
+    }
+
+    private static String knownSuffixOrEmpty(String s) {
+        if (s == null) {
+            return "";
+        }
+        String t = s.trim();
+        if (BnDemandSummaryValues.GROUP_OPTICAL_DP.equals(t)
+                || BnDemandSummaryValues.GROUP_BN_ALLOC.equals(t)) {
+            return t;
+        }
+        return "";
+    }
+
+    /** 同一机种多行制程：第 1 行光学投产-DP，第 2 行瓶颈分配-物料。 */
+    static String defaultProjectAuxSuffix(int groupIndex) {
         if (groupIndex == 0) {
-            return modelCol + row1 + "&\"光学投产-DP\"";
+            return BnDemandSummaryValues.GROUP_OPTICAL_DP;
         }
         if (groupIndex == 1) {
-            return modelCol + row1 + "&\"瓶颈分配-物料\"";
+            return BnDemandSummaryValues.GROUP_BN_ALLOC;
         }
         return "";
     }

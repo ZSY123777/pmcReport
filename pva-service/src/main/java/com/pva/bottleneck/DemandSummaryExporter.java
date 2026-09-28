@@ -17,8 +17,10 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 需求汇总导出：表头配色对齐 RD 总需求；月份列写 Excel 日期 + mmm-yy（Sep-26）。
@@ -30,6 +32,24 @@ public class DemandSummaryExporter {
 
     public DemandSummaryExporter(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
+    }
+
+    /** 瓶颈导出并行预取：投产 BOM 相关需求汇总行（失败时返回 null，回退 legacy RD）。 */
+    public ExportPayload tryLoadRdPayload(String uploadUser) {
+        try {
+            return loadRdPayload(uploadUser);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    public boolean writeRdSheetForBottleneck(SXSSFWorkbook wb, BnExportStyles styles, ExportPayload rdPayload)
+            throws Exception {
+        if (rdPayload == null || rdPayload.baseRows.isEmpty()) {
+            return false;
+        }
+        appendToWorkbook(wb, BnSheetNames.RD_DEMAND, styles, rdPayload, rdPayload.baseRows, true);
+        return true;
     }
 
     public byte[] export() throws Exception {
@@ -348,6 +368,199 @@ public class DemandSummaryExporter {
 
     private static String string(Object value) {
         return value == null ? "" : String.valueOf(value).trim();
+    }
+
+    private static final String BASE_ROW_SELECT =
+            "SELECT DISTINCT RowNo, AuxFormula, ProjectListName, ProjectGroup, MaterialType, ModelName, "
+                    + "ProjectCode, ProcessOrPcba, PcbaEvbVer, TopPn, ParentPn, BomMaterialNo, VersionRev, "
+                    + "OwnerName, PartType, Description, QtyBom, ScrapRate, Supplier, Remark, AltGroup, "
+                    + "Priority, MaterialPhase, AltGroupLargePriority, AltGroupLarge, DemandUsage "
+                    + "FROM dbo.BN_DemandSummary ";
+
+    ExportPayload loadPayload() {
+        List<Map<String, Object>> columns = jdbcTemplate.queryForList(
+                "SELECT PeriodColNo, PeriodGroup, PeriodLabel, ColKind FROM dbo.BN_DemandSummary_Column "
+                        + "WHERE ColKind<>'FIXED' ORDER BY PeriodColNo");
+        if (columns.isEmpty()) {
+            throw new IllegalStateException("无列结构元数据，请先导入需求汇总 Excel");
+        }
+        List<Map<String, Object>> fixedColumnRows = jdbcTemplate.queryForList(
+                "SELECT PeriodColNo, PeriodGroup, PeriodLabel FROM dbo.BN_DemandSummary_Column "
+                        + "WHERE ColKind='FIXED' ORDER BY PeriodColNo");
+        List<DemandSummaryFixedColumns.FixedCol> fixedCols =
+                DemandSummaryFixedColumns.fromDbRows(fixedColumnRows);
+        int lastFixedCol = DemandSummaryFixedColumns.lastCol(fixedCols);
+        List<Map<String, Object>> baseRows = jdbcTemplate.queryForList(BASE_ROW_SELECT + "ORDER BY RowNo");
+        List<DemandSummaryExportLayout.ExportCol> layout = DemandSummaryExportLayout.build(columns);
+        Map<Integer, BnPeriodLayout.ClassifiedPeriod> classifiedByCol = classifyPeriodColumns(layout);
+        return new ExportPayload(baseRows, layout, fixedCols, lastFixedCol, classifiedByCol,
+                loadQtyMap(), loadMcMap());
+    }
+
+    private ExportPayload loadRdPayload(String uploadUser) {
+        ExportPayload meta = loadPayload();
+        Set<String> planModels = BnProdPlanDemandScope.planModelNames(jdbcTemplate, uploadUser);
+        Set<String> bomPns = BnProdPlanDemandScope.bomMaterialNosForPlanModels(jdbcTemplate, uploadUser, planModels);
+        if (bomPns.isEmpty()) {
+            throw new IllegalStateException("无投产 BOM 料号");
+        }
+        List<Map<String, Object>> index = jdbcTemplate.queryForList(
+                "SELECT DISTINCT RowNo, BomMaterialNo FROM dbo.BN_DemandSummary ORDER BY RowNo");
+        Set<Integer> rowNos = new LinkedHashSet<>();
+        for (Map<String, Object> row : index) {
+            String pn = string(row.get("BomMaterialNo"));
+            if (bomPns.contains(BnProdPlanDemandScope.pnKey(pn))) {
+                Object rn = row.get("RowNo");
+                if (rn instanceof Number) {
+                    rowNos.add(((Number) rn).intValue());
+                }
+            }
+        }
+        if (rowNos.isEmpty()) {
+            throw new IllegalStateException("需求汇总无匹配 BOM 行");
+        }
+        List<Map<String, Object>> baseRows = loadBaseRowsByRowNos(rowNos);
+        Map<String, BigDecimal> qty = loadQtyMapForRowNos(rowNos);
+        Map<String, String> mc = loadMcMapForRowNos(rowNos);
+        return new ExportPayload(baseRows, meta.layout, meta.fixedCols, meta.lastFixedCol, meta.classifiedByCol, qty, mc);
+    }
+
+    private List<Map<String, Object>> loadBaseRowsByRowNos(Set<Integer> rowNos) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        List<Integer> keys = new ArrayList<>(rowNos);
+        final int batch = 400;
+        for (int i = 0; i < keys.size(); i += batch) {
+            int end = Math.min(i + batch, keys.size());
+            List<Integer> slice = keys.subList(i, end);
+            String placeholders = String.join(",", java.util.Collections.nCopies(slice.size(), "?"));
+            out.addAll(jdbcTemplate.queryForList(
+                    BASE_ROW_SELECT + "WHERE RowNo IN (" + placeholders + ") ORDER BY RowNo",
+                    slice.toArray()));
+        }
+        return out;
+    }
+
+    private Map<String, BigDecimal> loadQtyMapForRowNos(Set<Integer> rowNos) {
+        Map<String, BigDecimal> map = new HashMap<>();
+        List<Integer> keys = new ArrayList<>(rowNos);
+        final int batch = 400;
+        for (int i = 0; i < keys.size(); i += batch) {
+            int end = Math.min(i + batch, keys.size());
+            List<Integer> slice = keys.subList(i, end);
+            String placeholders = String.join(",", java.util.Collections.nCopies(slice.size(), "?"));
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                    "SELECT RowNo, PeriodColNo, QtyValue FROM dbo.BN_DemandSummary "
+                            + "WHERE QtyValue IS NOT NULL AND RowNo IN (" + placeholders + ")",
+                    slice.toArray());
+            for (Map<String, Object> row : rows) {
+                map.put(row.get("RowNo") + "\t" + row.get("PeriodColNo"),
+                        DemandSummaryQty.fromDb(row.get("QtyValue")));
+            }
+        }
+        return map;
+    }
+
+    private Map<String, String> loadMcMapForRowNos(Set<Integer> rowNos) {
+        Map<String, String> map = new LinkedHashMap<>();
+        List<Integer> keys = new ArrayList<>(rowNos);
+        final int batch = 400;
+        for (int i = 0; i < keys.size(); i += batch) {
+            int end = Math.min(i + batch, keys.size());
+            List<Integer> slice = keys.subList(i, end);
+            String placeholders = String.join(",", java.util.Collections.nCopies(slice.size(), "?"));
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                    "SELECT DISTINCT RowNo, PeriodGroup, Mc FROM dbo.BN_DemandSummary "
+                            + "WHERE Mc IS NOT NULL AND LTRIM(RTRIM(Mc))<>'' AND RowNo IN (" + placeholders + ")",
+                    slice.toArray());
+            for (Map<String, Object> row : rows) {
+                map.put(row.get("RowNo") + "\t" + string(row.get("PeriodGroup")), string(row.get("Mc")));
+            }
+        }
+        return map;
+    }
+
+    void appendToWorkbook(SXSSFWorkbook wb, String sheetName, BnExportStyles styles,
+                          ExportPayload payload, List<Map<String, Object>> baseRowsOverride,
+                          boolean fastHeaderLayout) throws Exception {
+        List<Map<String, Object>> rows = baseRowsOverride != null ? baseRowsOverride : payload.baseRows;
+        Sheet sheet = wb.getSheet(sheetName);
+        if (sheet != null) {
+            wb.removeSheetAt(wb.getSheetIndex(sheet));
+        }
+        sheet = wb.createSheet(sheetName);
+        int lastDataRow = DemandSummaryLayout.DATA_START_ROW - 1;
+        if (fastHeaderLayout) {
+            paintHeadersOnSheet(sheet, payload, styles);
+        }
+        int dataRow = DemandSummaryLayout.DATA_START_ROW;
+        for (Map<String, Object> base : rows) {
+            int rowNo = ((Number) base.get("RowNo")).intValue();
+            BnSheetTheme.setRowHeight(sheet, dataRow, BnSheetTheme.RdDemand.DATA_HEIGHT);
+            writeFixedRow(sheet, dataRow, base, payload.fixedCols, styles);
+            writePeriodRow(sheet, dataRow, rowNo, payload.layout, payload.qtyByRowCol, payload.mcByRowGroup, styles);
+            dataRow++;
+            lastDataRow = dataRow - 1;
+        }
+        if (!fastHeaderLayout) {
+            paintHeaders(wb, payload.layout, payload.fixedCols, payload.lastFixedCol,
+                    payload.classifiedByCol, styles, lastDataRow);
+        }
+    }
+
+    private static void paintHeadersOnSheet(Sheet sheet, ExportPayload payload, BnExportStyles styles) {
+        BnSheetTheme.setRowHeight(sheet, DemandSummaryLayout.GROUP_ROW, BnSheetTheme.RdDemand.HEADER_HEIGHT);
+        BnSheetTheme.setRowHeight(sheet, DemandSummaryLayout.HEADER_ROW, BnSheetTheme.RdDemand.HEADER_HEIGHT);
+        for (DemandSummaryFixedColumns.FixedCol fc : payload.fixedCols) {
+            BnExportCells.header(sheet, DemandSummaryLayout.GROUP_ROW, fc.col, "", styles.rdFixedHeader);
+            BnExportCells.header(sheet, DemandSummaryLayout.HEADER_ROW, fc.col, fc.headerLabel,
+                    styles.rdFixedHeader);
+        }
+        writeGroupRow(sheet, payload.layout, styles.groupHeader);
+        for (DemandSummaryExportLayout.ExportCol ec : payload.layout) {
+            if (ec.isGap()) {
+                BnExportCells.header(sheet, DemandSummaryLayout.GROUP_ROW, ec.exportCol, "", styles.groupHeader);
+                BnExportCells.header(sheet, DemandSummaryLayout.HEADER_ROW, ec.exportCol, "", styles.rdFixedHeader);
+                continue;
+            }
+            if ("MONTH".equals(ec.kind)) {
+                BnPeriodLayout.ClassifiedPeriod pc = payload.classifiedByCol.get(ec.exportCol);
+                if (pc != null) {
+                    writeMonthHeader(sheet, DemandSummaryLayout.HEADER_ROW, pc, styles);
+                }
+            } else if ("WEEK".equals(ec.kind)) {
+                writeWeekHeader(sheet, DemandSummaryLayout.HEADER_ROW, ec.exportCol, ec.label, styles);
+            } else if ("MC".equals(ec.kind) || "SKIP".equals(ec.kind)) {
+                BnExportCells.header(sheet, DemandSummaryLayout.HEADER_ROW, ec.exportCol, ec.label,
+                        styles.rdFixedHeader);
+            }
+        }
+        applyDefaultFixedWidths(sheet, payload.lastFixedCol);
+    }
+
+    public static final class ExportPayload {
+        public final List<Map<String, Object>> baseRows;
+        public final List<DemandSummaryExportLayout.ExportCol> layout;
+        public final List<DemandSummaryFixedColumns.FixedCol> fixedCols;
+        public final int lastFixedCol;
+        public final Map<Integer, BnPeriodLayout.ClassifiedPeriod> classifiedByCol;
+        public final Map<String, BigDecimal> qtyByRowCol;
+        public final Map<String, String> mcByRowGroup;
+
+        ExportPayload(List<Map<String, Object>> baseRows,
+                      List<DemandSummaryExportLayout.ExportCol> layout,
+                      List<DemandSummaryFixedColumns.FixedCol> fixedCols,
+                      int lastFixedCol,
+                      Map<Integer, BnPeriodLayout.ClassifiedPeriod> classifiedByCol,
+                      Map<String, BigDecimal> qtyByRowCol,
+                      Map<String, String> mcByRowGroup) {
+            this.baseRows = baseRows;
+            this.layout = layout;
+            this.fixedCols = fixedCols;
+            this.lastFixedCol = lastFixedCol;
+            this.classifiedByCol = classifiedByCol;
+            this.qtyByRowCol = qtyByRowCol;
+            this.mcByRowGroup = mcByRowGroup;
+        }
     }
 
     private static final class PeriodColLabel implements BnPeriodLayout.ColLabel {

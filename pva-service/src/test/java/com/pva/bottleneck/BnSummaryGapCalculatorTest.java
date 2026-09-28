@@ -1,5 +1,6 @@
 package com.pva.bottleneck;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -12,6 +13,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BnSummaryGapCalculatorTest {
+
+    @BeforeEach
+    void resetImportBatchCache() {
+        BnTestImportBatchReset.clearCachedEnabledFlag();
+    }
 
     @Test
     void gapMatchesTotalGapWeekStructure() {
@@ -42,7 +48,12 @@ class BnSummaryGapCalculatorTest {
         Map<String, BigDecimal> gaps = BnSummaryGapCalculator.gapBeforeByPeriod(
                 values, demand, periodQty, "140-1748", "PCBA", models, periods);
         assertTrue(gaps.get("10/22~10/28").compareTo(BigDecimal.ZERO) < 0);
-        assertEquals("高风险预警", BnRiskEvaluator.evaluate(periods, gaps, 20));
+        Map<String, BigDecimal> orderGaps = BnSummaryOrderGapCalculator.orderGapBeforeByPeriod(
+                values, demand, periodQty, "140-1748", "PCBA", models, periods);
+        assertTrue(orderGaps.get("10/22~10/28").compareTo(BigDecimal.ZERO) < 0);
+        assertEquals("高风险预警",
+                BnSummaryRiskSupport.evaluateOrderGapRisk(
+                        values, demand, periodQty, "140-1748", "PCBA", models, periods, 20));
     }
 
     private static JdbcTemplate gapJdbc() {
@@ -50,7 +61,13 @@ class BnSummaryGapCalculatorTest {
             @Override
             public <T> T queryForObject(String sql, Class<T> requiredType, Object... args) {
                 if (sql.contains("INFORMATION_SCHEMA.TABLES")) {
-                    return requiredType.cast(Integer.valueOf(1));
+                    if (args.length > 0 && "BN_DemandSummary".equals(String.valueOf(args[0]))) {
+                        return requiredType.cast(Integer.valueOf(1));
+                    }
+                    return requiredType.cast(Integer.valueOf(0));
+                }
+                if (sql.contains("sys.columns")) {
+                    return requiredType.cast(Integer.valueOf(0));
                 }
                 return requiredType.cast(Integer.valueOf(0));
             }
@@ -92,7 +109,13 @@ class BnSummaryGapCalculatorTest {
             @Override
             public <T> T queryForObject(String sql, Class<T> requiredType, Object... args) {
                 if (sql.contains("INFORMATION_SCHEMA.TABLES")) {
-                    return requiredType.cast(Integer.valueOf(1));
+                    if (args.length > 0 && "BN_DemandSummary".equals(String.valueOf(args[0]))) {
+                        return requiredType.cast(Integer.valueOf(1));
+                    }
+                    return requiredType.cast(Integer.valueOf(0));
+                }
+                if (sql.contains("sys.columns")) {
+                    return requiredType.cast(Integer.valueOf(0));
                 }
                 return requiredType.cast(Integer.valueOf(0));
             }

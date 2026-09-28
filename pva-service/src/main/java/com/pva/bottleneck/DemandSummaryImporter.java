@@ -76,13 +76,12 @@ public class DemandSummaryImporter {
 
         try (Workbook wb = WorkbookFactory.create(in)) {
 
-            Sheet sheet = wb.getSheet(DemandSummaryLayout.SHEET_NAME);
-
+            Sheet sheet = resolveDemandSummarySheet(wb);
             if (sheet == null) {
-
-                throw new IllegalArgumentException("未找到 Sheet「" + DemandSummaryLayout.SHEET_NAME + "」");
-
+                throw new IllegalArgumentException("未找到 Sheet「" + DemandSummaryLayout.SHEET_NAME + "」"
+                        + "（或旧名「" + DemandSummaryLayout.LEGACY_SHEET_NAME + "」）");
             }
+            String sheetLabel = sheet.getSheetName();
 
             FormulaEvaluator ev = wb.getCreationHelper().createFormulaEvaluator();
 
@@ -94,7 +93,7 @@ public class DemandSummaryImporter {
 
             Map<String, Object> out = new LinkedHashMap<String, Object>();
 
-            out.put("sheet", DemandSummaryLayout.SHEET_NAME);
+            out.put("sheet", sheetLabel);
 
             out.put("table", "BN_DemandSummary");
 
@@ -616,6 +615,14 @@ public class DemandSummaryImporter {
 
         }
 
+    }
+
+    private static Sheet resolveDemandSummarySheet(Workbook wb) {
+        Sheet sheet = wb.getSheet(DemandSummaryLayout.SHEET_NAME);
+        if (sheet == null) {
+            sheet = wb.getSheet(DemandSummaryLayout.LEGACY_SHEET_NAME);
+        }
+        return sheet;
     }
 
 }

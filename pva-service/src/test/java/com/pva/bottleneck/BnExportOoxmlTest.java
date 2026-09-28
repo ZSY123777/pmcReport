@@ -57,6 +57,10 @@ class BnExportOoxmlTest {
                     "export should not use conditional formatting (styles via CellStyle)");
             assertPreModelGridBorders(summary);
             assertSummaryMergedColumnBorders(summary);
+            assertModelBlockDetailRowGrid(model);
+            assertSummaryModelColumnGrid(summary);
+            assertSummaryRiskKindRow(summary, 2);
+            assertSummaryRiskRemarkFormula(summary, 2);
             assertModelTailFormulas(model, 2);
         }
     }
@@ -81,8 +85,9 @@ class BnExportOoxmlTest {
         assertTrue(replen.getCellFormula().contains("\"ok\""), replen.getCellFormula());
         Cell ltRatio = row.getCell(tailStart + 7);
         assertTrue(ltRatio != null && ltRatio.getCellType() == CellType.FORMULA, "lt ratio formula missing");
-        assertTrue(ltRatio.getCellStyle().getDataFormatString().contains("%"),
-                "lt ratio should use percent format: " + ltRatio.getCellStyle().getDataFormatString());
+        String fmt = ltRatio.getCellStyle().getDataFormatString();
+        assertTrue(fmt.contains("0.00%") || fmt.contains("0.00\\%"),
+                "lt ratio should use two-decimal percent format: " + fmt);
         Cell rdStk = row.getCell(BnOutLayout.COL_RD_STK - 1);
         assertTrue(rdStk != null && rdStk.getCellType() == CellType.NUMERIC, "RD stock should be numeric value");
     }
@@ -189,8 +194,9 @@ class BnExportOoxmlTest {
     }
 
     private static void assertPreModelGridBorders(Sheet summary) {
-        int last = Math.max(BnSummaryLayout.ROW_DATA_START, summary.getLastRowNum() + 1);
-        for (int r = BnSummaryLayout.ROW_DATA_START; r <= last; r++) {
+        int blockFirst = BnSummaryLayout.ROW_DATA_START;
+        int blockEnd = BnSummaryLayout.orderGapAfterRow(blockFirst, 0, 1, 0);
+        for (int r = blockFirst + 1; r < blockEnd; r++) {
             for (int c = BnSummaryLayout.COL_REMARK; c <= BnSummaryLayout.COL_MODEL_TYPE; c++) {
                 Row row = summary.getRow(r - 1);
                 if (row == null) {
@@ -200,12 +206,57 @@ class BnExportOoxmlTest {
                 if (cell == null) {
                     continue;
                 }
-                assertEquals(BorderStyle.THIN, cell.getCellStyle().getBorderTop(),
-                        "top border r=" + r + " c=" + c);
-                assertEquals(BorderStyle.THIN, cell.getCellStyle().getBorderBottom(),
-                        "bottom border r=" + r + " c=" + c);
+                assertEquals(BorderStyle.NONE, cell.getCellStyle().getBorderTop(),
+                        "no inner top border r=" + r + " c=" + c);
+                assertEquals(BorderStyle.NONE, cell.getCellStyle().getBorderBottom(),
+                        "no inner bottom border r=" + r + " c=" + c);
+                assertEquals(BorderStyle.THIN, cell.getCellStyle().getBorderLeft(),
+                        "vertical left r=" + r + " c=" + c);
+                assertEquals(BorderStyle.THIN, cell.getCellStyle().getBorderRight(),
+                        "vertical right r=" + r + " c=" + c);
             }
         }
+    }
+
+    private static void assertModelBlockDetailRowGrid(Sheet model) {
+        int baseRow = BnOutLayout.ROW_DATA_START + BnOutLayout.GROUP_HDR_ROWS;
+        int midRow = baseRow + 1;
+        Cell item = model.getRow(midRow - 1).getCell(BnOutLayout.COL_ITEM - 1);
+        Cell week = model.getRow(midRow - 1).getCell(BnOutLayout.COL_WEEK_START - 1);
+        assertEquals(BorderStyle.THIN, item.getCellStyle().getBorderTop(),
+                "item col row grid top");
+        assertEquals(BorderStyle.THIN, item.getCellStyle().getBorderBottom(),
+                "item col row grid bottom");
+        assertEquals(BorderStyle.THIN, week.getCellStyle().getBorderTop(),
+                "week col row grid top");
+        assertEquals(BorderStyle.THIN, week.getCellStyle().getBorderBottom(),
+                "week col row grid bottom");
+    }
+
+    private static void assertSummaryRiskKindRow(Sheet summary, int weekCount) {
+        org.apache.poi.ss.usermodel.Row kind = summary.getRow(BnSummaryLayout.ROW_RISK_KIND - 1);
+        assertTrue(kind != null, "missing risk kind row");
+        double k = kind.getCell(BnSummaryLayout.COL_WEEK_START - 1).getNumericCellValue();
+        assertTrue(k >= 1 && k <= 3, "week col kind flag expected 1..3, got " + k);
+    }
+
+    private static void assertSummaryRiskRemarkFormula(Sheet summary, int weekCount) {
+        int blockFirst = BnSummaryLayout.ROW_DATA_START;
+        Cell remark = summary.getRow(blockFirst - 1).getCell(BnSummaryLayout.COL_REMARK - 1);
+        assertTrue(remark != null && remark.getCellType() == CellType.STRING,
+                "remark must be exported risk text");
+        String text = remark.getStringCellValue();
+        assertTrue(text.contains("风险"), "remark text: " + text);
+    }
+
+    private static void assertSummaryModelColumnGrid(Sheet summary) {
+        int blockFirst = BnSummaryLayout.ROW_DATA_START;
+        int midRow = blockFirst + 1;
+        Cell model = summary.getRow(midRow - 1).getCell(BnSummaryLayout.COL_MODEL - 1);
+        assertEquals(BorderStyle.THIN, model.getCellStyle().getBorderTop(),
+                "model col inner horizontal");
+        assertEquals(BorderStyle.THIN, model.getCellStyle().getBorderBottom(),
+                "model col inner horizontal");
     }
 
     private static void assertNoSharedFormulaSlaves(Workbook wb) {

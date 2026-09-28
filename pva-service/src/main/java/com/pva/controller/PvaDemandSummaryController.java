@@ -41,7 +41,7 @@ public class PvaDemandSummaryController {
     @GetMapping("/export")
     public ResponseEntity<byte[]> exportExcel() throws Exception {
         byte[] bytes = service.exportExcel();
-        String filename = URLEncoder.encode("需求汇总导出.xlsx", StandardCharsets.UTF_8.name())
+        String filename = URLEncoder.encode("RD需求汇总导出.xlsx", StandardCharsets.UTF_8.name())
                 .replace("+", "%20");
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + filename)

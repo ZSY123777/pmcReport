@@ -52,6 +52,8 @@ public final class BnSourceCols {
     public static final int STK_RD_OPR = 14;
     public static final int STK_PO_EXEC = 15;
     public static final int STK_LINE_SIDE = 20;
+    /** 库存数据「OPO汇总」列（{@link BnSheetHeaders#INVENTORY} 第 22 列）。 */
+    public static final int STK_OPO = 22;
 
     public static final int ARR_DATA_START = BnSheetLayout.ArrivalPlan.DATA_START_ROW;
     public static final int ARR_PN = BnSheetLayout.ArrivalPlan.COL_MATERIAL;

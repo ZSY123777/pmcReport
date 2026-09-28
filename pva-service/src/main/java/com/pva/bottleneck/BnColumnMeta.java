@@ -20,6 +20,11 @@ final class BnColumnMeta {
         put("Supplier", 500);
         put("AltGroup", 80);
         put("Remark", 500);
+        put("SheetTitle", 31);
+        put("ProjectAux", 500);
+        put("PeriodRow1Caption", 80);
+        put("PeriodRow2Caption", 80);
+        put("PeriodRow3Caption", 80);
         put("ProjectCode", 80);
         put("ProcessOrPcba", 120);
         put("PcbaEvbVer", 80);

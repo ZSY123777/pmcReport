@@ -25,6 +25,7 @@ final class BnModelBlockBorderPainter {
             }
             paintMergedIdentityColumn(sheet, blockFirst, blockEnd, c, theme);
         }
+        // 项目列及以右（周列/尾部）：保持写格时的完整网格，不在此重刷块框线。
         paintTailColumns(sheet, blockFirst, blockEnd, tailStart, theme);
         applyMergeTopAlign(sheet, blockFirst, theme, mergePn, tailStart);
     }
@@ -47,8 +48,7 @@ final class BnModelBlockBorderPainter {
     private static void paintRemarkColumn(Sheet sheet, int blockFirst, int blockEnd, BnOutSheetTheme theme) {
         for (int r = blockFirst; r <= blockEnd; r++) {
             int edges = BnSummaryBorderSupport.blockEdges(r, blockFirst, blockEnd);
-            Cell cell = ensureCell(sheet, r, BnOutLayout.COL_REMARK);
-            cell.setCellStyle(theme.remarkBorder(edges));
+            ensureCell(sheet, r, BnOutLayout.COL_REMARK).setCellStyle(theme.remarkBorder(edges));
         }
     }
 
@@ -57,21 +57,20 @@ final class BnModelBlockBorderPainter {
         boolean qty = isQtyCol(col);
         for (int r = blockFirst; r <= blockEnd; r++) {
             int edges = BnSummaryBorderSupport.blockEdges(r, blockFirst, blockEnd);
-            Cell cell = ensureCell(sheet, r, col);
-            cell.setCellStyle(theme.identityBorder(qty, edges));
+            ensureCell(sheet, r, col).setCellStyle(theme.identityBorder(qty, edges));
         }
     }
 
+    /** 大替代组料号列：组内无横线（与备注列一致）。 */
     private static void paintPnUnmerged(Sheet sheet, int blockFirst, int blockEnd, BnOutSheetTheme theme) {
         for (int r = blockFirst; r <= blockEnd; r++) {
             int edges = BnSummaryBorderSupport.blockEdges(r, blockFirst, blockEnd);
-            Cell cell = ensureCell(sheet, r, BnOutLayout.COL_PN);
-            cell.setCellStyle(theme.identityBorder(false, edges));
+            ensureCell(sheet, r, BnOutLayout.COL_PN).setCellStyle(theme.remarkBorder(edges));
         }
     }
 
     private static void paintTailColumns(Sheet sheet, int blockFirst, int blockEnd, int tailStart,
-                                       BnOutSheetTheme theme) {
+                                         BnOutSheetTheme theme) {
         for (int off = 0; off <= 8; off++) {
             int c = tailStart + off;
             for (int r = blockFirst; r <= blockEnd; r++) {

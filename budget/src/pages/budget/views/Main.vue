@@ -354,11 +354,11 @@ export default {
             },
             {
               pageKey: 'pvaDemandSummary',
-              label: '需求汇总：上传 RD SMT 模版 / 全表替换',
-              desc: '需求汇总',
+              label: 'RD需求汇总：上传 RD SMT 模版 / 全表替换',
+              desc: 'RD需求汇总',
               path: '/pvaDemandSummary/',
               type: 'warning',
-              hint: 'Sheet「需求汇总」；月份/周列展开；TRUNCATE 后全量导入'
+              hint: '页签「RD需求汇总」（兼容旧名「需求汇总」）；TRUNCATE 后全量导入'
             }
           ]
         },

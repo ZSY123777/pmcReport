@@ -1,6 +1,7 @@
 package com.pva.bottleneck;
 
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 
@@ -13,23 +14,26 @@ final class BnSummaryBorderPainter {
     private BnSummaryBorderPainter() {
     }
 
-    static void paintBlock(Sheet sheet, int blockFirst, int blockEnd, BnSummarySheetTheme theme, String risk) {
+    static void paintBlock(Sheet sheet, int blockFirst, int blockEnd, BnSummarySheetTheme theme,
+                           String risk, boolean mergePn) {
         if (sheet == null || theme == null || blockEnd < blockFirst) {
             return;
         }
-        paintMergedIdentityGrid(sheet, blockFirst, blockEnd, theme);
+        paintMergedIdentityGrid(sheet, blockFirst, blockEnd, theme, mergePn);
         paintRemarkModelTypeGrid(sheet, blockFirst, blockEnd, theme, risk);
     }
 
-    /** A~K：合并区框线（列间竖线 + 块顶/块底横线）。 */
+    /** A~K：合并区框线（列间竖线 + 块顶/块底横线；块内行无内横线）。 */
     private static void paintMergedIdentityGrid(Sheet sheet, int blockFirst, int blockEnd,
-                                                BnSummarySheetTheme theme) {
+                                                BnSummarySheetTheme theme, boolean mergePn) {
         for (int c = BnSummaryLayout.COL_TYPE; c <= BnSummaryLayout.COL_PO; c++) {
             boolean qty = c >= BnSummaryLayout.COL_STK;
             for (int r = blockFirst; r <= blockEnd; r++) {
-                Cell cell = ensureCell(sheet, r, c);
                 int edges = BnSummaryBorderSupport.blockEdges(r, blockFirst, blockEnd);
-                cell.setCellStyle(theme.identityBorder(qty, edges));
+                CellStyle style = c == BnSummaryLayout.COL_PN && !mergePn
+                        ? theme.remarkBorder(edges)
+                        : theme.identityBorder(qty, edges);
+                ensureCell(sheet, r, c).setCellStyle(style);
             }
         }
     }

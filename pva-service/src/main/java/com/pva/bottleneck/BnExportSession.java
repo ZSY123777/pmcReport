@@ -10,7 +10,7 @@ public final class BnExportSession {
     private static final ThreadLocal<java.util.Set<String>> MODEL_OUTPUT_SHEETS = new ThreadLocal<>();
     /** finish 阶段：0=poiWriteMs 1=zipInjectMs */
     private static final ThreadLocal<long[]> FINISH_MS = new ThreadLocal<>();
-    /** fill 阶段：0=fillMs 1=rawPrefetchWait 2=rawSheets 3=integratePrefetchWait 4=integrateWrite */
+    /** fill 阶段：0=fillMs 1=rawPrefetchWait 2=rawSheets 3=integratePrefetchWait 4=integrateWrite 5=modelSheetsWrite */
     private static final ThreadLocal<long[]> FILL_MS = new ThreadLocal<>();
     private static volatile long lastPoiWriteMs;
     private static volatile long lastZipInjectMs;
@@ -19,6 +19,8 @@ public final class BnExportSession {
     private static volatile long lastRawSheetsMs;
     private static volatile long lastIntegratePrefetchWaitMs;
     private static volatile long lastIntegrateWriteMs;
+    private static volatile int lastFormulaCount;
+    private static volatile long lastModelSheetsWriteMs;
     private BnExportSession() {
     }
 
@@ -31,7 +33,7 @@ public final class BnExportSession {
         SPLIT_WEEK_LABELS.set(splitWeekLabels == null ? java.util.Set.of() : splitWeekLabels);
         MODEL_OUTPUT_SHEETS.set(new java.util.LinkedHashSet<String>());
         FINISH_MS.set(new long[2]);
-        FILL_MS.set(new long[5]);
+        FILL_MS.set(new long[6]);
     }
 
     static void finishPoiWriteMs(long ms) {
@@ -71,7 +73,17 @@ public final class BnExportSession {
             lastRawSheetsMs = f[2];
             lastIntegratePrefetchWaitMs = f[3];
             lastIntegrateWriteMs = f[4];
+            lastModelSheetsWriteMs = f[5];
         }
+        BnFormulaRegistry reg = REGISTRY.get();
+        if (reg != null) {
+            lastFormulaCount = reg.totalCount();
+        }
+    }
+
+    public static int lastFormulaCount() {
+        BnFormulaRegistry reg = REGISTRY.get();
+        return reg != null ? reg.totalCount() : lastFormulaCount;
     }
 
     static void recordFillMs(long ms) {
@@ -88,9 +100,14 @@ public final class BnExportSession {
         }
     }
 
-    static long rawPrefetchWaitMs() {
+    public static long rawPrefetchWaitMs() {
         long[] f = FILL_MS.get();
         return f == null ? lastRawPrefetchWaitMs : f[1];
+    }
+
+    public static long integratePrefetchWaitMs() {
+        long[] f = FILL_MS.get();
+        return f == null ? lastIntegratePrefetchWaitMs : f[3];
     }
 
     static void recordRawSheetsMs(long ms) {
@@ -127,6 +144,18 @@ public final class BnExportSession {
     public static long integrateWriteMs() {
         long[] f = FILL_MS.get();
         return f == null ? lastIntegrateWriteMs : f[4];
+    }
+
+    static void recordModelSheetsWriteMs(long ms) {
+        long[] f = FILL_MS.get();
+        if (f != null) {
+            f[5] = ms;
+        }
+    }
+
+    public static long modelSheetsWriteMs() {
+        long[] f = FILL_MS.get();
+        return f == null ? lastModelSheetsWriteMs : f[5];
     }
 
     public static void registerModelOutputSheet(String sheetName) {

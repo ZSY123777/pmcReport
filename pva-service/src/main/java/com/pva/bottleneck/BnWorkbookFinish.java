@@ -23,8 +23,14 @@ final class BnWorkbookFinish {
 
     static byte[] finishExport(SXSSFWorkbook wb, int weekCount, BnFormulaRegistry registry) throws IOException {
         int summarySlot = BnSheetNames.rawSheets().size();
-        if (wb.getSheetIndex(BnSummaryLayout.SHEET) >= 0) {
+        boolean fullBottleneckWorkbook = wb.getSheetIndex(BnSheetNames.ALT_GROUP) >= 0
+                && wb.getNumberOfSheets() > summarySlot;
+        if (fullBottleneckWorkbook && wb.getSheetIndex(BnSummaryLayout.SHEET) >= 0) {
             wb.setSheetOrder(BnSummaryLayout.SHEET, summarySlot);
+            summarySlot++;
+        }
+        if (fullBottleneckWorkbook && wb.getSheetIndex(BnSummaryLayout.SHEET_RISK) >= 0) {
+            wb.setSheetOrder(BnSummaryLayout.SHEET_RISK, summarySlot);
         }
         if (registry != null) {
             registry.alignToWorkbook(wb);

@@ -26,7 +26,7 @@ class BnModelGapCalculatorTest {
 
         List<String> altMembers = List.of("MAIN", "ALT1");
         Map<String, BigDecimal> gaps = BnModelGapCalculator.prodGapByPeriod(
-                values, periodQty, demand, "M1", "PCBA", 0, BnOutLayout.STK_FAC_1000, "MAIN",
+                null, values, periodQty, demand, "M1", "PCBA", 0, BnOutLayout.STK_FAC_1000, "MAIN",
                 BigDecimal.ONE, BigDecimal.ZERO, List.of("W1"), altMembers, true);
 
         assertEquals(0, BigDecimal.valueOf(18).compareTo(gaps.get("W1")));
@@ -38,7 +38,7 @@ class BnModelGapCalculatorTest {
         BnPeriodQtyValues periodQty = loadPeriodQty(
                 List.of(row("MaterialNo", "MAIN", "PeriodLabel", "W1", "QtyValue", 7)));
         Map<String, BigDecimal> gaps = BnModelGapCalculator.orderGapByPeriod(
-                values, periodQty, BnDemandSummaryValues.load(emptyJdbc()), "M1", "PCBA", 0,
+                null, values, periodQty, BnDemandSummaryValues.load(emptyJdbc()), "M1", "PCBA", 0,
                 BnOutLayout.STK_FAC_1000, "MAIN", BigDecimal.ZERO, BigDecimal.ZERO, List.of("W1"),
                 List.of("MAIN"), false);
         assertEquals(0, BigDecimal.valueOf(7).compareTo(gaps.get("W1")));
@@ -53,7 +53,7 @@ class BnModelGapCalculatorTest {
                 List.of(row("ModelName", "OTHER", "BomMaterialNo", "MAIN", "PeriodLabel", "W1", "QtyValue", 50),
                         row("ModelName", "OTHER", "BomMaterialNo", "ALT1", "PeriodLabel", "W1", "QtyValue", 80)));
         Map<String, BigDecimal> gaps = BnModelGapCalculator.orderGapByPeriod(
-                values, periodQty, BnDemandSummaryValues.load(emptyJdbc()), "M1", "PCBA", 0,
+                null, values, periodQty, BnDemandSummaryValues.load(emptyJdbc()), "M1", "PCBA", 0,
                 BnOutLayout.STK_FAC_1000, "MAIN", BigDecimal.ONE, BigDecimal.ZERO, List.of("W1"),
                 List.of("MAIN", "ALT1"), true);
         // 库存 200；其他机种行公式对大替代组各 I 列料号 RD 相加 → 50+80

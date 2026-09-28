@@ -137,6 +137,31 @@ public final class BnFormulaBuilder {
         return rd + "+IF(" + vDo + "=\"是\"," + mfg + ",0)";
     }
 
+    /** 分机种 RD未清-总：库存 OPO汇总，线边 RD，三厂合计。 */
+    public static String stockOpoTotalByPn(BnExportContext ctx, String pnAddr) {
+        return stockOpoRdAllFactories(ctx, pnAddr);
+    }
+
+    public static String stockOpoTotalAltGroup(BnExportContext ctx, java.util.List<String> members) {
+        if (members == null || members.isEmpty()) {
+            return "0";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < members.size(); i++) {
+            if (i > 0) {
+                sb.append('+');
+            }
+            sb.append(stockOpoRdAllFactories(ctx, BnExcelRef.lit(members.get(i))));
+        }
+        return sb.toString();
+    }
+
+    private static String stockOpoRdAllFactories(BnExportContext ctx, String pnAddr) {
+        return stockSum(ctx, BnSourceCols.STK_OPO, pnAddr, BnOutLayout.STK_FAC_1000, "RD")
+                + "+" + stockSum(ctx, BnSourceCols.STK_OPO, pnAddr, BnOutLayout.STK_FAC_2000, "RD")
+                + "+" + stockSum(ctx, BnSourceCols.STK_OPO, pnAddr, BnOutLayout.STK_FAC_5000, "RD");
+    }
+
     public static String stockAllFactories(BnExportContext ctx, int valueCol, String pnAddr,
                                            String modelAddr, String planProc) {
         return stockRdMfg(ctx, valueCol, pnAddr, BnOutLayout.STK_FAC_1000, modelAddr, planProc)
@@ -235,12 +260,13 @@ public final class BnFormulaBuilder {
         if (outCol < BnOutLayout.COL_WEEK_START || ctx.weekCount() <= 0) {
             return "0";
         }
+        BnRdDemandSheetLayout rd = ctx.rdSheetLayout();
         String sh = shRd(ctx);
-        int rdHdrRow = BnSheetLayout.RdDemand.HEADER_ROW;
-        int dataStart = BnSourceCols.RD_DATA_START;
-        int rdEnd = ctx.bounds().rdEnd;
-        int firstPeriod = BnSourceCols.RD_WEEK_START;
-        int lastPeriod = Math.max(firstPeriod + ctx.weekCount() + 24, BnSheetLayout.RdDemand.MAX_PERIOD_COL);
+        int rdHdrRow = rd.headerRow;
+        int dataStart = rd.dataStartRow;
+        int rdEnd = rd.rdEndRow;
+        int firstPeriod = rd.firstPeriodCol;
+        int lastPeriod = Math.max(rd.lastPeriodCol, firstPeriod + ctx.weekCount() + 24);
 
         String hdrAddr = BnExcelRef.addrAbsCol(outCol, BnOutLayout.ROW_HDR);
         String hdrRange = sh + "!$" + BnExcelRef.colLetter(firstPeriod) + "$" + rdHdrRow
@@ -252,10 +278,14 @@ public final class BnFormulaBuilder {
         String qtyRange = sh + "!$" + cFirst + "$" + dataStart + ":$" + cLast + "$" + rdEnd;
         String qtyCol = "INDEX(" + qtyRange + ",0," + colIdx + ")";
 
-        String pnR = rdCol(ctx, BnSourceCols.RD_PN);
-        String modelR = rdCol(ctx, BnSourceCols.RD_MODEL);
+        String pnR = rdColRange(ctx, rd.pnCol, dataStart, rdEnd);
+        String modelR = rdColRange(ctx, rd.modelCol, dataStart, rdEnd);
         return "IFERROR(SUMIFS(" + qtyCol + "," + pnR + "," + pnExpr + "," + modelR + ",\"<>\"&"
                 + modelExcludeAddr + "),0)";
+    }
+
+    private static String rdColRange(BnExportContext ctx, int col, int dataStart, int dataEnd) {
+        return BnExcelRef.colRange(shRd(ctx), col, dataStart, dataEnd);
     }
 
     private static String scrapTimesOver(int mainRow) {
@@ -403,13 +433,11 @@ public final class BnFormulaBuilder {
         String endLet = BnExcelRef.colLetter(endCol);
         String firstWC = BnExcelRef.colLetter(BnOutLayout.COL_WEEK_START);
         return gapProdStockSum(mainRow, ordRow)
-                + "-" + weekDemandCum(mainRow, otherRow, firstWC, endLet)
-                + "+" + weekArriveCum(arrRow, firstWC, endLet);
+                + "-" + weekDemandCum(mainRow, otherRow, firstWC, endLet);
     }
 
     /**
-     * 订单缺口：{@code SUM(O:P)+SUM(F)+SUM(E) − 周需求累加 + SUM(G) + SUM(到料周累加)}，
-     * G 为块内 RD OPR；到料行与 {@link #gapProdCumulative} 相同。
+     * 订单缺口：{@code SUM(O:P)+SUM(F)+SUM(E) − 周需求累加 + SUM(G)}（不含到料计划行/表）。
      */
     public static String gapOrdCumulative(int mainRow, int otherRow, int arrRow, int ordRow,
                                           int endCol, String factory) {
@@ -418,8 +446,7 @@ public final class BnFormulaBuilder {
         String rdOpr = BnExcelRef.colLetter(BnOutLayout.COL_RD_OPR);
         return gapOrdStockSum(mainRow, ordRow)
                 + "-" + weekDemandCum(mainRow, otherRow, firstWC, endLet)
-                + "+" + rdOprColSum(mainRow, ordRow, rdOpr)
-                + "+" + weekArriveCum(arrRow, firstWC, endLet);
+                + "+" + rdOprColSum(mainRow, ordRow, rdOpr);
     }
 
     /** 汇总表引用机种表同格（比 INDEX+元数据更稳）。 */

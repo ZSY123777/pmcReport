@@ -145,8 +145,23 @@ export async function exportBnExcel() {
     timeout: 600000
   })
   const clientMs = Date.now() - clientT0
-  const serverHeader = res.headers?.['x-bn-export-ms']
-  const serverMs = serverHeader != null && serverHeader !== '' ? Number(serverHeader) : null
+  const numHeader = (key) => {
+    const v = res.headers?.[key]
+    if (v == null || v === '') return null
+    const n = Number(v)
+    return Number.isFinite(n) ? n : null
+  }
+  const serverMs = numHeader('x-bn-export-ms')
+  const fillMs = numHeader('x-bn-export-fill-ms')
+  const rawSheetsMs = numHeader('x-bn-export-rawsheets-ms')
+  const integrateWriteMs = numHeader('x-bn-export-integratewrite-ms')
+  const poiWriteMs = numHeader('x-bn-export-poiwrite-ms')
+  const zipMs = numHeader('x-bn-export-zip-ms')
+  const exportBuild = res.headers?.['x-bn-export-build'] || null
+  const integratePrefetchMs = numHeader('x-bn-export-integrateprefetch-ms')
+  const rawPrefetchMs = numHeader('x-bn-export-rawprefetch-ms')
+  const formulaCount = numHeader('x-bn-export-formula-count')
+  const modelSheetsMs = numHeader('x-bn-export-modelsheets-ms')
   const blob = res.data
   const contentType = String(res.headers?.['content-type'] || blob?.type || '')
   if (contentType.includes('application/json')) {
@@ -162,6 +177,16 @@ export async function exportBnExcel() {
   saveBlob(blob, downloadName)
   return {
     clientMs,
-    serverMs: Number.isFinite(serverMs) ? serverMs : null
+    serverMs,
+    fillMs,
+    rawSheetsMs,
+    integrateWriteMs,
+    poiWriteMs,
+    zipMs,
+    exportBuild,
+    integratePrefetchMs,
+    rawPrefetchMs,
+    formulaCount,
+    modelSheetsMs
   }
 }

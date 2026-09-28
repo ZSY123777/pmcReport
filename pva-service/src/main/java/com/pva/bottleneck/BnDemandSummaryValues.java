@@ -61,7 +61,14 @@ public final class BnDemandSummaryValues {
      */
     public BigDecimal otherModelsAllocAfter(String excludeModel, java.util.List<String> materialNos,
                                             String periodLabel) {
-        if (!hasData() || materialNos == null || materialNos.isEmpty()) {
+        return otherModelsQty(GROUP_BN_ALLOC, excludeModel, materialNos, periodLabel);
+    }
+
+    /** 除当前机种外，同料号（可多个替代料）在指定分配类型下的周量合计。 */
+    public BigDecimal otherModelsQty(String periodGroup, String excludeModel, java.util.List<String> materialNos,
+                                     String periodLabel) {
+        if (!hasData() || periodGroup == null || periodGroup.isEmpty()
+                || materialNos == null || materialNos.isEmpty()) {
             return BigDecimal.ZERO;
         }
         String exclude = str(excludeModel);
@@ -82,7 +89,7 @@ public final class BnDemandSummaryValues {
                     continue;
                 }
                 String ver = versionFor(model, pn);
-                sum = sum.add(qty(GROUP_BN_ALLOC, model, pn, ver, periodLabel));
+                sum = sum.add(qty(periodGroup, model, pn, ver, periodLabel));
             }
         }
         return sum;

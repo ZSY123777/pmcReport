@@ -103,11 +103,16 @@ public class PvaBottleneckDetailController {
                 .header("X-Bn-Export-Fill-Ms", String.valueOf(BnExportSession.fillMs()))
                 .header("X-Bn-Export-RawSheets-Ms", String.valueOf(BnExportSession.rawSheetsMs()))
                 .header("X-Bn-Export-IntegrateWrite-Ms", String.valueOf(BnExportSession.integrateWriteMs()))
-                .header("X-Bn-Export-Build", "zip-raw-v17")
+                .header("X-Bn-Export-ModelSheets-Ms", String.valueOf(BnExportSession.modelSheetsWriteMs()))
+                .header("X-Bn-Export-IntegratePrefetch-Ms", String.valueOf(BnExportSession.integratePrefetchWaitMs()))
+                .header("X-Bn-Export-RawPrefetch-Ms", String.valueOf(BnExportSession.rawPrefetchWaitMs()))
+                .header("X-Bn-Export-Formula-Count", String.valueOf(BnExportSession.lastFormulaCount()))
+                .header("X-Bn-Export-Build", "zip-raw-v21")
                 .header(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS,
                         "X-Bn-Export-Ms,X-Bn-Export-PoiWrite-Ms,X-Bn-Export-Zip-Ms,"
                                 + "X-Bn-Export-Fill-Ms,X-Bn-Export-RawSheets-Ms,X-Bn-Export-IntegrateWrite-Ms,"
-                                + "X-Bn-Export-Build")
+                                + "X-Bn-Export-IntegratePrefetch-Ms,X-Bn-Export-RawPrefetch-Ms,"
+                                + "X-Bn-Export-ModelSheets-Ms,X-Bn-Export-Formula-Count,X-Bn-Export-Build")
                 .contentType(MediaType.parseMediaType(
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
                 .body(bytes);

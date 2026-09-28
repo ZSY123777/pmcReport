@@ -211,9 +211,9 @@ public final class BnSplitMonthService {
     private static final String ERR_PROD_PLAN_WEEKS =
             "未拆分投产计划 禁止拆月！ 请确认投产计划已含该月对应的四周列后再试。";
     private static final String ERR_DEMAND_SUMMARY =
-            "未拆分需求汇总 禁止拆月！ 请重新上传拆好的需求汇总。";
+            "未拆分 RD需求汇总 禁止拆月！ 请重新上传拆好的 RD需求汇总。";
     private static final String ERR_DEMAND_SUMMARY_WEEKS =
-            "未拆分需求汇总 禁止拆月！ 请确认需求汇总已含该月对应的四周列后再试。";
+            "未拆分 RD需求汇总 禁止拆月！ 请确认 RD需求汇总 已含该月对应的四周列后再试。";
 
     private void validatePreSplitSources(String uploadUser, String month, List<String> weeks) {
         requirePreSplitProdPlan(uploadUser, month, weeks);

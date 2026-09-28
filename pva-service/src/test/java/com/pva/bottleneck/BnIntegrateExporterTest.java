@@ -34,10 +34,11 @@ class BnIntegrateExporterTest {
             for (int i = 0; i < wb.getNumberOfSheets(); i++) {
                 names.add(wb.getSheetName(i));
             }
-            assertTrue(names.contains(BnOutLayout.SUMMARY_SHEET), "missing summary sheet: " + names);
-            assertTrue(wb.getNumberOfSheets() >= 10, "sheet count=" + wb.getNumberOfSheets());
-            assertTrue(wb.getSheetIndex(BnOutLayout.SUMMARY_SHEET) == 9,
-                    "summary must follow 9 raw sheets, index=" + wb.getSheetIndex(BnOutLayout.SUMMARY_SHEET));
+            assertTrue(names.contains(BnOutLayout.DEMAND_DETAIL_SHEET), "missing demand detail: " + names);
+            assertTrue(names.contains(BnOutLayout.SUMMARY_SHEET), "missing risk summary: " + names);
+            assertTrue(wb.getNumberOfSheets() >= 11, "sheet count=" + wb.getNumberOfSheets());
+            assertTrue(wb.getSheetIndex(BnOutLayout.DEMAND_DETAIL_SHEET) == 9);
+            assertTrue(wb.getSheetIndex(BnOutLayout.SUMMARY_SHEET) == 10);
         }
     }
 

@@ -12,7 +12,7 @@ final class BnExportPrefetch {
 
     private static final AtomicInteger SEQ = new AtomicInteger();
 
-    static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(12, new ThreadFactory() {
+    static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(24, new ThreadFactory() {
         @Override
         public Thread newThread(Runnable r) {
             Thread t = new Thread(r, "bn-export-prefetch-" + SEQ.incrementAndGet());

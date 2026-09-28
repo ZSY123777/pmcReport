@@ -44,8 +44,12 @@ public final class BnImportBatch {
             if (enabled != null) {
                 return enabled;
             }
-            enabled = tableExists(jdbc, "BN_ImportActive")
-                    && columnExists(jdbc, "BN_RdDemand", "ImportBatchId");
+            try {
+                enabled = tableExists(jdbc, "BN_ImportActive")
+                        && columnExists(jdbc, "BN_RdDemand", "ImportBatchId");
+            } catch (Exception ex) {
+                enabled = Boolean.FALSE;
+            }
             return enabled;
         }
     }

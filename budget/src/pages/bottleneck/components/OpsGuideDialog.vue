@@ -71,6 +71,38 @@
         </table>
       </section>
 
+      <section id="g-upload-sop" class="guide-sec">
+        <h4>上传 SOP</h4>
+        <p class="guide-hint">
+          导入瓶颈包前请核对以下两项，否则备注无法回写、分机种周需求可能对不上RD需求汇总。
+        </p>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th style="width: 8em">项</th>
+              <th>要求</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>备注</td>
+              <td>
+                分机种页签上的<strong>备注 / 下单备注</strong>，请按<strong>投产计划「SHEET 名称」列（C 列）</strong>与导出后的分机种
+                <strong>页签名称</strong>一一对应填写后再上传；页签名须与 C 列一致（不要用机种代号或其它别名）。
+              </td>
+            </tr>
+            <tr>
+              <td>投产计划首行</td>
+              <td>
+                周期列区域<strong>第 1 行</strong>（周/月表头上方的分组行）须与<strong>RD需求汇总</strong>一致，按列填写
+                <code>瓶颈分配-物料</code> 或 <code>光学投产-DP</code>（与RD需求汇总该列分组名相同）。
+                分机种「机型」行周量按此匹配RD需求汇总，填错会导致该周取不到数或取错分配类型。
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
       <section id="g-models" class="guide-sec">
         <h4>具体生成哪些机种</h4>
         <p class="guide-hint">生成谁 = <strong>可集成名单</strong> ∩ <strong>弹窗勾选</strong>。</p>
@@ -492,6 +524,16 @@
               </td>
             </tr>
             <tr>
+              <td>周期第 1 行</td>
+              <td>
+                各周期列上方第 1 行填 <code>瓶颈分配-物料</code> 或 <code>光学投产-DP</code>，与RD需求汇总分组一致（见「上传 SOP」）。
+              </td>
+            </tr>
+            <tr>
+              <td>SHEET 名称</td>
+              <td>C 列：导出分机种页签名；备注回写按此名称识别 Sheet（见「上传 SOP」）。</td>
+            </tr>
+            <tr>
               <td>周列</td>
               <td>输出周序与计划表非空周/月头按序对齐；组头周量读该行该列</td>
             </tr>
@@ -662,7 +704,7 @@
           </tbody>
         </table>
 
-        <h5 class="guide-subh">⑤ RD总需求</h5>
+        <h5 class="guide-subh">⑤ RD需求汇总（门户单独上传）</h5>
         <table class="guide-table">
           <thead>
             <tr>
@@ -672,25 +714,27 @@
           </thead>
           <tbody>
             <tr>
-              <td>识别</td>
-              <td>Sheet 名精确「RD总需求」或名称含 <code>RD</code></td>
+              <td>上传入口</td>
+              <td>
+                瓶颈源表 Excel <strong>无需</strong> 含「RD总需求」Sheet；请在 PVA 门户
+                <strong>「RD需求汇总」</strong> 页上传（Sheet「RD需求汇总」，兼容旧名「需求汇总」）。
+              </td>
+            </tr>
+            <tr>
+              <td>导出</td>
+              <td>全量导出时由库内 RD 数据生成输出簿「RD总需求」「需求汇总」等，公式仍引用 RD总需求</td>
             </tr>
             <tr>
               <td>其他机种周</td>
               <td>
-                料号匹配 + 机种 <strong>≠</strong> 当前机种 → 周列<strong>求和</strong>。
-                公式：块内各料号各一条 <code>SUMIFS</code> 再相加；数值：全机种合计 − 本机种
+                料号匹配 + 机种 <strong>≠</strong> 当前机种 → 周列<strong>求和</strong>（数据来自 RD 导入库）
               </td>
             </tr>
             <tr>
               <td>公用/专用</td>
               <td>
-                先从 BOM 取项目代码（机种+制程规则+料号）；RD 同料号若存在<strong>不同项目</strong>→「公用」，否则「专用」
+                先从 BOM 取项目代码；RD 同料号若存在<strong>不同项目</strong>→「公用」，否则「专用」
               </td>
-            </tr>
-            <tr>
-              <td>周列</td>
-              <td>与输出周头模糊对齐（去空白/区间/包含）</td>
             </tr>
           </tbody>
         </table>
@@ -816,6 +860,7 @@ const emit = defineEmits(['update:modelValue'])
 
 const tocItems = [
   { id: 'g-biz', label: '业务逻辑' },
+  { id: 'g-upload-sop', label: '上传 SOP' },
   { id: 'g-models', label: '生成哪些机种' },
   { id: 'g-values', label: '生成表怎么取值' },
   { id: 'g-source-match', label: '源表匹配逻辑' }

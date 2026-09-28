@@ -301,6 +301,8 @@ IF COL_LENGTH('dbo.BN_ProdPlan', 'Remark') IS NULL
     ALTER TABLE dbo.BN_ProdPlan ADD Remark NVARCHAR(2000) NULL;
 IF COL_LENGTH('dbo.BN_ProdPlan', 'ProjectAux') IS NULL
     ALTER TABLE dbo.BN_ProdPlan ADD ProjectAux NVARCHAR(500) NULL;
+IF COL_LENGTH('dbo.BN_ProdPlan', 'PeriodRow1Caption') IS NULL
+    ALTER TABLE dbo.BN_ProdPlan ADD PeriodRow1Caption NVARCHAR(80) NULL;
 IF COL_LENGTH('dbo.BN_ProdPlan', 'PeriodRow2Caption') IS NULL
     ALTER TABLE dbo.BN_ProdPlan ADD PeriodRow2Caption NVARCHAR(80) NULL;
 IF COL_LENGTH('dbo.BN_ProdPlan', 'PeriodRow3Caption') IS NULL

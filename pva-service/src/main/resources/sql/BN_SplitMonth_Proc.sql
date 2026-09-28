@@ -140,32 +140,32 @@ BEGIN
               AND (PeriodLabel = @MonthLabel OR PeriodColNo > @Col);
 
             INSERT INTO dbo.BN_ProdPlan (UploadUser, RowNo, PeriodLabel, PeriodColNo, QtyValue, Factory, ModelName,
-                    ProcessStage, ImportBatchId, SheetTitle, Remark, ProjectAux, PeriodRow2Caption, PeriodRow3Caption)
+                    ProcessStage, ImportBatchId, SheetTitle, Remark, ProjectAux, PeriodRow1Caption, PeriodRow2Caption, PeriodRow3Caption)
             SELECT @UploadUser, pp.RowNo, @Week1, @Col, NULL, pp.Factory, pp.ModelName, pp.ProcessStage, @ActiveBatchId,
-                    m.SheetTitle, m.Remark, m.ProjectAux, m.PeriodRow2Caption, m.PeriodRow3Caption
+                    m.SheetTitle, m.Remark, m.ProjectAux, m.PeriodRow1Caption, m.PeriodRow2Caption, m.PeriodRow3Caption
             FROM #bn_split_pp pp
             OUTER APPLY (
-                SELECT TOP 1 SheetTitle, Remark, ProjectAux, PeriodRow2Caption, PeriodRow3Caption
+                SELECT TOP 1 SheetTitle, Remark, ProjectAux, PeriodRow1Caption, PeriodRow2Caption, PeriodRow3Caption
                 FROM dbo.BN_ProdPlan p
                 WHERE p.UploadUser = @UploadUser AND p.ImportBatchId = @ActiveBatchId AND p.RowNo = pp.RowNo
                 ORDER BY p.Id
             ) m
             UNION ALL
             SELECT @UploadUser, pp.RowNo, @Week2, @Col + 1, NULL, pp.Factory, pp.ModelName, pp.ProcessStage, @ActiveBatchId,
-                    m.SheetTitle, m.Remark, m.ProjectAux, m.PeriodRow2Caption, m.PeriodRow3Caption
+                    m.SheetTitle, m.Remark, m.ProjectAux, m.PeriodRow1Caption, m.PeriodRow2Caption, m.PeriodRow3Caption
             FROM #bn_split_pp pp
             OUTER APPLY (
-                SELECT TOP 1 SheetTitle, Remark, ProjectAux, PeriodRow2Caption, PeriodRow3Caption
+                SELECT TOP 1 SheetTitle, Remark, ProjectAux, PeriodRow1Caption, PeriodRow2Caption, PeriodRow3Caption
                 FROM dbo.BN_ProdPlan p
                 WHERE p.UploadUser = @UploadUser AND p.ImportBatchId = @ActiveBatchId AND p.RowNo = pp.RowNo
                 ORDER BY p.Id
             ) m
             UNION ALL
             SELECT @UploadUser, pp.RowNo, @Week3, @Col + 2, NULL, pp.Factory, pp.ModelName, pp.ProcessStage, @ActiveBatchId,
-                    m.SheetTitle, m.Remark, m.ProjectAux, m.PeriodRow2Caption, m.PeriodRow3Caption
+                    m.SheetTitle, m.Remark, m.ProjectAux, m.PeriodRow1Caption, m.PeriodRow2Caption, m.PeriodRow3Caption
             FROM #bn_split_pp pp
             OUTER APPLY (
-                SELECT TOP 1 SheetTitle, Remark, ProjectAux, PeriodRow2Caption, PeriodRow3Caption
+                SELECT TOP 1 SheetTitle, Remark, ProjectAux, PeriodRow1Caption, PeriodRow2Caption, PeriodRow3Caption
                 FROM dbo.BN_ProdPlan p
                 WHERE p.UploadUser = @UploadUser AND p.ImportBatchId = @ActiveBatchId AND p.RowNo = pp.RowNo
                 ORDER BY p.Id

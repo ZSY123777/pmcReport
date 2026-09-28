@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class BnDemandSummaryValuesTest {
 
     @Test
-    void lookupMatchesModelPnVersionAndPeriodGroup() {
+    void lookupMatchesModelPnAndPeriodGroupIgnoringVersion() {
         BnDemandSummaryValues v = BnDemandSummaryValues.load(stubJdbc(
                 row("ModelName", "M1", "BomMaterialNo", "PN-1", "VersionRev", "1A",
                         "PeriodGroup", BnDemandSummaryValues.GROUP_OPTICAL_DP,
@@ -27,9 +27,9 @@ class BnDemandSummaryValuesTest {
                         "PeriodLabel", "9/1`9/7", "QtyValue", 999)
         ));
         assertTrue(v.hasData());
-        assertEquals(new BigDecimal("120"), v.qty(BnDemandSummaryValues.GROUP_OPTICAL_DP, "M1", "PN-1", "1A", "9/1~9/7"));
+        assertEquals(new BigDecimal("1119"), v.qty(BnDemandSummaryValues.GROUP_OPTICAL_DP, "M1", "PN-1", "1A", "9/1~9/7"));
         assertEquals(new BigDecimal("80"), v.qty(BnDemandSummaryValues.GROUP_BN_ALLOC, "M1", "PN-1", "1A", "9/1`9/7"));
-        assertEquals(BigDecimal.ZERO, v.qty(BnDemandSummaryValues.GROUP_OPTICAL_DP, "M1", "PN-1", "2B", "9/1~9/7"));
+        assertEquals(new BigDecimal("1119"), v.qty(BnDemandSummaryValues.GROUP_OPTICAL_DP, "M1", "PN-1", "2B", "9/1~9/7"));
         assertEquals(BigDecimal.ZERO, v.qty(BnDemandSummaryValues.GROUP_OPTICAL_DP, "M2", "PN-1", "1A", "9/1~9/7"));
     }
 

@@ -79,6 +79,11 @@ class DemandSummaryExporterTest {
             }
 
             @Override
+            public List<Map<String, Object>> queryForList(String sql, Object... args) {
+                return queryForList(sql);
+            }
+
+            @Override
             public List<Map<String, Object>> queryForList(String sql) {
                 if (sql.contains("BN_DemandSummary_Column") && sql.contains("ColKind='FIXED'")) {
                     List<Map<String, Object>> cols = new ArrayList<Map<String, Object>>();
@@ -97,6 +102,12 @@ class DemandSummaryExporterTest {
                     return cols;
                 }
                 if (sql.contains("QtyValue")) {
+                    return new ArrayList<Map<String, Object>>();
+                }
+                if (sql.contains("RowNo IN")) {
+                    return new ArrayList<Map<String, Object>>();
+                }
+                if (sql.contains("Mc IS NOT NULL") && sql.contains("RowNo IN")) {
                     return new ArrayList<Map<String, Object>>();
                 }
                 if (sql.contains("Mc")) {

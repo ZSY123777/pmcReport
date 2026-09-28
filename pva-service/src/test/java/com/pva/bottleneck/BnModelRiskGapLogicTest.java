@@ -57,7 +57,7 @@ class BnModelRiskGapLogicTest {
 
     private static Map<String, BigDecimal> gaps(BnIntegrateExportData data, BlockCtx ctx) {
         return BnModelGapCalculator.orderGapByPeriod(
-                data.values, data.periodQty, data.demandSummary, ctx.model, ctx.planStage, ctx.planExcelRow,
+                data.ctx, data.values, data.periodQty, data.demandSummary, ctx.model, ctx.planStage, ctx.planExcelRow,
                 ctx.factory, ctx.anchorPn, ctx.bomQty, ctx.scrap, data.ctx.periodLabels(), ctx.altMembers,
                 ctx.altSiblings);
     }

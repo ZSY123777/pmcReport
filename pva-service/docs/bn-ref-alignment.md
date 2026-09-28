@@ -1,5 +1,11 @@
 # 瓶颈参考文件对齐说明
 
+## 上传 SOP（业务）
+
+1. **备注**：分机种 Sheet 上的备注/下单备注，请按**投产计划「SHEET 名称」列（C 列）**与导出后的**页签名称**对应填写后再上传；页签名须与 C 列一致，否则 `BN_SheetExtra` 无法回写。
+2. **投产计划周期第 1 行**：各周/月列上方第 1 行须与 **RD需求汇总页**上传数据的分组一致，填写 **`瓶颈分配-物料`** 或 **`光学投产-DP`**（`PeriodRow1Caption`）；分机种机型行周量从库表取值。
+3. **命名**：门户页「RD需求汇总」= 单独上传入口；瓶颈全量导出 Excel 内 Sheet 仍名 **「需求汇总」**（`BnOutLayout.DEMAND_DETAIL_SHEET`），勿改。
+
 参考样例（仓库内）：
 
 - `docs/samples/bn-export-ref-prodplan.xlsx` ← 瓶颈明细导出(1).xlsx
@@ -10,8 +16,9 @@
 | 行/列 | 参考模板 | PVA |
 |--------|-----------|-----|
 | 第 4 行表头 | A 项目辅助、B 备注、C SHEET 名称、D 工厂、E 机种、F 制程端、G+ 周期 | `BnSheetHeaders.PROD_PLAN_FIXED` + 周期列 |
-| 第 2/3 行 | F 列 PCBA/光学，周期列 captioned | `PeriodRow2Caption` / `PeriodRow3Caption` 存 `BN_ProdPlan` |
-| 第 5 行项目辅助 | `=E5&"光学投产-DP"` | 默认 `=E{row}&"光学投产-DP"` / 瓶颈分配-物料；导入公式可回写 |
+| 第 1 行 | 瓶颈分配-物料 / 光学投产-DP | `PeriodRow1Caption`；分机种需求按此匹配RD需求汇总 PeriodGroup |
+| 第 2/3 行 | F 列 PCBA/光学，周期列序号/ID | `PeriodRow2Caption` / `PeriodRow3Caption` |
+| 第 5 行起 A 列 | 每组前两行 `=E{row}&"光学投产-DP"` / 瓶颈分配-物料 | 库内只存后缀；第 3 行起制程行 A 列空 |
 | 分机种 Sheet 名 | C 列 | `BN_ProdPlan.SheetTitle` → 导出瓶颈 |
 
 旧四列模板（工厂 B 列起）导入仍兼容。
@@ -54,7 +61,7 @@
 
 1. **RD总需求**：「六个月总需求 / 总需求」列若 `SUM` 扫到了 U/V 公式列本身（列号错位时）。代码已对周列起点 clamp 到第 23 列起。
 2. **瓶颈汇总·总缺口（分配前）**：周列加项只加「分配后总需求行 + 到料行」两行，不用跨多行矩形 `SUM`（避免误含中间汇总行）。
-3. **需求汇总**：月列求和用逐列 `SUM(A1,C1,…)`，不用 `SUM(A:Z)` 扫过汇总列（见 `DemandSummarySum`）。
+3. **RD需求汇总**：月列求和用逐列 `SUM(A1,C1,…)`，不用 `SUM(A:Z)` 扫过汇总列（见 `DemandSummarySum`）。
 4. **手工改公式 / 旧模板残留**：导入备注或复制公式到导出文件也可能形成环。
 
 **怎么定位**
@@ -72,10 +79,10 @@
 
 线边精确 `RD`；RD 库存按 1000/2000/5000 厂；RD OPR / 未清不含 MFG、RD-成都 等。
 
-## 瓶颈汇总 / 分机种 · RD 与需求汇总周量
+## 瓶颈汇总 / 分机种 · RD 与RD需求汇总周量
 
-仅对**来自 RD 总需求、需求汇总**的周量：上传值已含用量 → **只乘 (1+报废/超领)**，不再乘「用量」列（见 `BnSummaryFormulaBuilder`、`BnSummaryPeriodDemand`）。
+仅对**来自 RD 总需求、RD需求汇总**的周量：上传值已含用量 → **只乘 (1+报废/超领)**，不再乘「用量」列（见 `BnSummaryFormulaBuilder`、`BnSummaryPeriodDemand`）。
 
-- **瓶颈汇总**：机种行周列直读需求汇总；总需求 `SUMPRODUCT(周列×(1+超领))`。
+- **瓶颈汇总**：机种行周列直读RD需求汇总；总需求 `SUMPRODUCT(周列×(1+超领))`。
 - **分机种**：**其他机种**行直读 RD（`rdOtherWeek`）；**机型**行仍为组头×用量（投产计划）。
 - 投产计划驱动的机型行、库存/缺口累加等其余公式不变（`BnMaterialDemandQty.fromPlanWeek`）。

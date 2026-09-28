@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 /** 投产计划 / 到料计划 / RD 需求周量（导出期算缺口用） */
 public final class BnPeriodQtyValues {
@@ -22,9 +23,16 @@ public final class BnPeriodQtyValues {
 
     public static BnPeriodQtyValues load(JdbcTemplate jdbc, String user) {
         BnPeriodQtyValues v = new BnPeriodQtyValues();
-        v.loadPlan(jdbc, user);
-        v.loadArrival(jdbc, user);
-        v.loadRdOther(jdbc, user);
+        if (jdbc.getDataSource() == null) {
+            v.loadPlan(jdbc, user);
+            v.loadArrival(jdbc, user);
+            v.loadRdOther(jdbc, user);
+            return v;
+        }
+        CompletableFuture<Void> plan = BnExportPrefetch.runAsync(() -> v.loadPlan(jdbc, user));
+        CompletableFuture<Void> arrival = BnExportPrefetch.runAsync(() -> v.loadArrival(jdbc, user));
+        CompletableFuture<Void> rd = BnExportPrefetch.runAsync(() -> v.loadRdOther(jdbc, user));
+        CompletableFuture.allOf(plan, arrival, rd).join();
         return v;
     }
 

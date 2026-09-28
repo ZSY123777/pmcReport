@@ -152,8 +152,8 @@ public class BottleneckDetailImporter {
         BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "BN_ProdPlan",
                 new String[]{"Factory", "ModelName", "ProcessStage", "PeriodLabel", "PeriodColNo",
                         "QtyValue", "RowNo", "UploadUser", "SheetTitle", "Remark", "ProjectAux",
-                        "PeriodRow2Caption", "PeriodRow3Caption"},
-                BnBulkInserter.mix(NV, NV, NV, NV, INT, DEC, INT, NV, NV, NV, NV, NV, NV), batchId);
+                        "PeriodRow1Caption", "PeriodRow2Caption", "PeriodRow3Caption"},
+                BnBulkInserter.mix(NV, NV, NV, NV, INT, DEC, INT, NV, NV, NV, NV, NV, NV, NV), batchId);
         int count = 0;
         int rowNo = 0;
         String prevModel = null;
@@ -165,16 +165,26 @@ public class BottleneckDetailImporter {
         String padSheetTitle = "";
         String padRemark = null;
         String padProjectAux = null;
+        String auxGroupModel = null;
+        int auxGroupIndex = 0;
         for (int r = headerRow + 1; r <= sheet.getLastRowNum() + 1; r++) {
             Row row = sheet.getRow(r - 1);
             if (isEmptyRow(row, cols.factoryCol, cols.processCol)) {
                 continue;
             }
             rowNo++;
-            String projectAuxFormula = cellFormula(row, BnSheetLayout.ProdPlan.COL_PROJECT_AUX);
             String factory = text(row, cols.factoryCol, ev);
             String model = text(row, cols.modelCol, ev);
             String process = text(row, cols.processCol, ev);
+            if (!model.equals(auxGroupModel)) {
+                auxGroupModel = model;
+                auxGroupIndex = 0;
+            } else {
+                auxGroupIndex++;
+            }
+            String projectAuxFormula = auxGroupIndex <= 1
+                    ? cellProjectAux(row, BnSheetLayout.ProdPlan.COL_PROJECT_AUX, ev, auxGroupIndex)
+                    : "";
             if (padFactory == null && (!factory.isEmpty() || !model.isEmpty() || !process.isEmpty())) {
                 padFactory = factory;
                 padModel = model;
@@ -200,7 +210,7 @@ public class BottleneckDetailImporter {
                 BnProdPlanPeriodCaption cap = periodCaptions.getOrDefault(pc.col, BnProdPlanPeriodCaption.EMPTY);
                 bulk.add(factory, model, process, pc.label, pc.col, val, rowNo, user,
                         emptyToNull(sheetTitle), emptyToNull(remark), emptyToNull(projectAuxFormula),
-                        emptyToNull(cap.row2), emptyToNull(cap.row3));
+                        emptyToNull(cap.row1), emptyToNull(cap.row2), emptyToNull(cap.row3));
                 writtenPeriodLabels.add(pc.label);
                 wrote = true;
                 count++;
@@ -210,7 +220,7 @@ public class BottleneckDetailImporter {
                 BnProdPlanPeriodCaption cap = periodCaptions.getOrDefault(pc.col, BnProdPlanPeriodCaption.EMPTY);
                 bulk.add(factory, model, process, pc.label, pc.col, null, rowNo, user,
                         emptyToNull(sheetTitle), emptyToNull(remark), emptyToNull(projectAuxFormula),
-                        emptyToNull(cap.row2), emptyToNull(cap.row3));
+                        emptyToNull(cap.row1), emptyToNull(cap.row2), emptyToNull(cap.row3));
                 writtenPeriodLabels.add(pc.label);
                 count++;
             }
@@ -228,7 +238,7 @@ public class BottleneckDetailImporter {
                 BnProdPlanPeriodCaption cap = periodCaptions.getOrDefault(pc.col, BnProdPlanPeriodCaption.EMPTY);
                 bulk.add(padFactory, padModel, padProcess, pc.label, pc.col, null, 1, user,
                         emptyToNull(padSheetTitle), padRemark, padProjectAux,
-                        emptyToNull(cap.row2), emptyToNull(cap.row3));
+                        emptyToNull(cap.row1), emptyToNull(cap.row2), emptyToNull(cap.row3));
                 count++;
             }
         }
@@ -248,15 +258,17 @@ public class BottleneckDetailImporter {
                                                                                        List<PeriodCol> periods,
                                                                                        FormulaEvaluator ev) {
         Map<Integer, BnProdPlanPeriodCaption> map = new LinkedHashMap<>();
+        Row row1 = sheet.getRow(0);
         Row row2 = sheet.getRow(1);
         Row row3 = sheet.getRow(2);
         for (PeriodCol pc : periods) {
+            String r1 = text(row1, pc.col, ev);
             String r2 = text(row2, pc.col, ev);
             String r3 = text(row3, pc.col, ev);
-            if (r2.isEmpty() && r3.isEmpty()) {
+            if (r1.isEmpty() && r2.isEmpty() && r3.isEmpty()) {
                 continue;
             }
-            map.put(pc.col, new BnProdPlanPeriodCaption(r2, r3));
+            map.put(pc.col, new BnProdPlanPeriodCaption(r1, r2, r3));
         }
         return map;
     }
@@ -272,7 +284,19 @@ public class BottleneckDetailImporter {
         return s;
     }
 
-    /** 项目辅助列：只存 Excel 公式本体，导出时公式回写；非公式格不存（导出走默认逻辑）。 */
+    /** 项目辅助：库内只存分配类型后缀（光学投产-DP / 瓶颈分配-物料），导出再拼 {@code =E行&"后缀"}。 */
+    private static String cellProjectAux(Row row, int col, FormulaEvaluator ev, int modelGroupIndex) {
+        String fromFormula = BottleneckStyledExporter.normalizeProjectAuxLabel(cellFormula(row, col));
+        if (!fromFormula.isEmpty()) {
+            return fromFormula;
+        }
+        String fromDisplay = BottleneckStyledExporter.normalizeProjectAuxLabel(text(row, col, ev));
+        if (!fromDisplay.isEmpty()) {
+            return fromDisplay;
+        }
+        return BottleneckStyledExporter.defaultProjectAuxSuffix(modelGroupIndex);
+    }
+
     private static String cellFormula(Row row, int col) {
         if (row == null) {
             return "";
@@ -399,6 +423,9 @@ public class BottleneckDetailImporter {
     }
 
     private int importInventory(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {
+        int headerRow = findInventoryHeaderRow(sheet);
+        Row header = sheet.getRow(headerRow - 1);
+        InventoryCols cols = resolveInventoryCols(header);
         BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "BN_Inventory",
                 new String[]{"Plant", "MaterialNo", "MaterialRev", "MaterialDesc", "ModelName", "StorageLocation",
                         "StorageDesc", "MesQcStock", "StockQty", "ReservedQty", "StockTotal", "ExternalOrder",
@@ -406,21 +433,102 @@ public class BottleneckDetailImporter {
                         "LineSide", "Site", "OpoTotal", "AuxKey", "UploadUser"},
                 BnBulkInserter.mix(NV, NV, NV, NV, NV, NV, NV, DEC, DEC, DEC, DEC, DEC, DEC, DEC, DEC, DEC, DEC, DEC, DEC, NV, NV, DEC, NV, NV), batchId);
         int count = 0;
-        for (int r = 2; r <= sheet.getLastRowNum() + 1; r++) {
+        for (int r = headerRow + 1; r <= sheet.getLastRowNum() + 1; r++) {
             Row row = sheet.getRow(r - 1);
-            if (isEmptyRow(row, 2, 2)) {
+            if (isEmptyRow(row, cols.materialCol, cols.materialCol)) {
                 continue;
             }
-            bulk.add(text(row, 1, ev), text(row, 2, ev), text(row, 3, ev), text(row, 4, ev), text(row, 5, ev),
-                    text(row, 6, ev), text(row, 7, ev), decimal(row, 8, ev), decimal(row, 9, ev), decimal(row, 10, ev),
-                    decimal(row, 11, ev), decimal(row, 12, ev), decimal(row, 13, ev), decimal(row, 14, ev),
-                    decimal(row, 15, ev), decimal(row, 16, ev), decimal(row, 17, ev), decimal(row, 18, ev),
-                    decimal(row, 19, ev), text(row, 20, ev), text(row, 21, ev), decimal(row, 22, ev),
-                    text(row, 23, ev), user);
+            bulk.add(text(row, cols.plantCol, ev), text(row, cols.materialCol, ev), text(row, cols.materialRevCol, ev),
+                    text(row, cols.materialDescCol, ev), text(row, cols.modelCol, ev),
+                    text(row, cols.storageLocationCol, ev), text(row, cols.storageDescCol, ev),
+                    decimal(row, cols.mesQcStockCol, ev), decimal(row, cols.stockQtyCol, ev),
+                    decimal(row, cols.reservedQtyCol, ev), decimal(row, cols.stockTotalCol, ev),
+                    decimal(row, cols.externalOrderCol, ev), decimal(row, cols.prPoCol, ev),
+                    decimal(row, cols.rdOprCol, ev), decimal(row, cols.poExecCol, ev),
+                    decimal(row, cols.unitPriceCol, ev), decimal(row, cols.shippedCol, ev),
+                    decimal(row, cols.inTransitCol, ev), decimal(row, cols.soOpenCol, ev),
+                    text(row, cols.lineSideCol, ev), text(row, cols.siteCol, ev),
+                    decimal(row, cols.opoTotalCol, ev), text(row, cols.auxKeyCol, ev), user);
             count++;
         }
         bulk.finish();
         return count;
+    }
+
+    private static int findInventoryHeaderRow(Sheet sheet) {
+        for (int r = 1; r <= 15; r++) {
+            Row row = sheet.getRow(r - 1);
+            if (row == null) {
+                continue;
+            }
+            if (findHeaderColumn(row, "物料号") > 0) {
+                return r;
+            }
+        }
+        return BnSheetLayout.Inventory.DATA_START_ROW - 1;
+    }
+
+    private static InventoryCols resolveInventoryCols(Row header) {
+        InventoryCols c = new InventoryCols();
+        c.plantCol = colOrDefault(header, "工厂", 1);
+        c.materialCol = colOrDefault(header, "物料号", 2);
+        c.materialRevCol = colOrDefault(header, "版次", 3);
+        c.materialDescCol = colOrDefault(header, "物料描述", 4);
+        c.modelCol = colOrDefault(header, "机种", 5);
+        c.storageLocationCol = colOrDefault(header, "库位", 6);
+        c.storageDescCol = colOrDefault(header, "库位描述", 7);
+        c.mesQcStockCol = colOrDefault(header, "MES质检库存", 8);
+        c.stockQtyCol = colOrDefault(header, "库存数量", 9);
+        c.reservedQtyCol = colOrDefault(header, "预留数量", 10);
+        c.stockTotalCol = colOrDefault(header, "库存汇总", 11);
+        c.externalOrderCol = colOrDefault(header, "在外订单", 12);
+        c.prPoCol = colOrDefault(header, "审核中的PRPO", 13);
+        c.rdOprCol = colOrDefault(header, "RD OPR", 14);
+        c.poExecCol = colOrDefault(header, "执行中的PO", 15);
+        c.unitPriceCol = colOrDefault(header, "单价", 16);
+        c.shippedCol = colOrDefault(header, "已发货数量", 17);
+        c.inTransitCol = colOrDefault(header, "在途数量", 18);
+        c.soOpenCol = colOrDefault(header, "SO未清", 19);
+        c.lineSideCol = colOrDefault(header, "线边", 20);
+        c.siteCol = colOrDefault(header, "地点", 21);
+        int opo = findHeaderColumn(header, "OPO汇总");
+        if (opo <= 0) {
+            opo = findHeaderColumn(header, "OPO");
+        }
+        c.opoTotalCol = opo > 0 ? opo : 22;
+        c.auxKeyCol = colOrDefault(header, "辅助列", 23);
+        return c;
+    }
+
+    private static int colOrDefault(Row header, String keyword, int defaultCol) {
+        int col = findHeaderColumn(header, keyword);
+        return col > 0 ? col : defaultCol;
+    }
+
+    private static final class InventoryCols {
+        int plantCol;
+        int materialCol;
+        int materialRevCol;
+        int materialDescCol;
+        int modelCol;
+        int storageLocationCol;
+        int storageDescCol;
+        int mesQcStockCol;
+        int stockQtyCol;
+        int reservedQtyCol;
+        int stockTotalCol;
+        int externalOrderCol;
+        int prPoCol;
+        int rdOprCol;
+        int poExecCol;
+        int unitPriceCol;
+        int shippedCol;
+        int inTransitCol;
+        int soOpenCol;
+        int lineSideCol;
+        int siteCol;
+        int opoTotalCol;
+        int auxKeyCol;
     }
 
     private int importInventoryBlock(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {

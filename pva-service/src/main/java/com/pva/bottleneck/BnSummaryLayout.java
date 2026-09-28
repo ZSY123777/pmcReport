@@ -12,11 +12,17 @@ public final class BnSummaryLayout {
 
 
 
-    public static final String SHEET = BnOutLayout.SUMMARY_SHEET;
+    /** 全量料号块明细（分配前/后）。 */
+    public static final String SHEET = BnOutLayout.DEMAND_DETAIL_SHEET;
+    /** 风险料号子集。 */
+    public static final String SHEET_RISK = BnOutLayout.SUMMARY_SHEET;
 
 
 
     public static final int ROW_RISK_LEGEND_START = 1;
+
+    /** 周列风险类型辅助行（1/2/3），与 {@link BnRiskFormulaLogic} 一致。 */
+    public static final int ROW_RISK_KIND = 5;
 
     public static final int ROW_DAYS = 6;
 
@@ -264,30 +270,72 @@ public final class BnSummaryLayout {
         return orderGapBeforeRow(blockFirst, pnHeaderRows, planCount, otherDetailCount) + 1;
     }
 
+    /** 块内可写各替代料 I~K 的行数：投产机种分配前/后 + 其他机种汇总（不含折叠内的其他机种明细）。 */
+    public static int altInventorySlotCount(int planCount, int otherDetailCount) {
+        int n = Math.max(0, planCount) * 2;
+        if (otherDetailCount > 0) {
+            n += 2;
+        }
+        return n;
+    }
+
+    /** 替代料数超过机种行容量时，在块顶增加的纯料号表头行数（如 q224 共 9 颗料）。 */
+    public static int altExtraPnHeaderRows(int altMemberCount, int planCount, int otherDetailCount) {
+        if (altMemberCount <= 1) {
+            return 0;
+        }
+        return Math.max(0, altMemberCount - altInventorySlotCount(planCount, otherDetailCount));
+    }
+
+    /** 大替代组各料号 I~K 写入行：块顶表头 + 机种分配前/后 + 其他机种汇总（不写进默认折叠的其他机种明细）。 */
+    public static java.util.List<Integer> altInventoryRowSlots(int blockFirst, int pnHeaderRows, int planCount,
+                                                                int otherDetailCount) {
+        java.util.List<Integer> slots = new java.util.ArrayList<>();
+        for (int h = 0; h < pnHeaderRows; h++) {
+            slots.add(blockFirst + h);
+        }
+        for (int i = 0; i < planCount; i++) {
+            int before = modelStartRow(blockFirst, pnHeaderRows, i);
+            slots.add(before);
+            slots.add(before + 1);
+        }
+        if (otherDetailCount > 0) {
+            int otherBefore = otherSummaryBeforeRow(blockFirst, pnHeaderRows, planCount, otherDetailCount);
+            slots.add(otherBefore);
+            slots.add(otherBefore + 1);
+        }
+        return slots;
+    }
+
     /**
      * 大替代组料号竖排目标行：首机种分配前/后、其他机种分配前/后、到料、总需求、总缺口、订单缺口…
      * 超过 2 颗料时 D 列用块首单元格换行竖排，库存仍写在对应 slot 行。
      */
     public static java.util.List<Integer> altPnRowSlots(int blockFirst, int planCount, int otherDetailCount) {
+        return altPnRowSlots(blockFirst, 0, planCount, otherDetailCount);
+    }
+
+    public static java.util.List<Integer> altPnRowSlots(int blockFirst, int pnHeaderRows, int planCount,
+                                                         int otherDetailCount) {
         java.util.List<Integer> slots = new java.util.ArrayList<>();
         if (planCount > 0) {
-            int firstBefore = modelStartRow(blockFirst, 0, 0);
+            int firstBefore = modelStartRow(blockFirst, pnHeaderRows, 0);
             slots.add(firstBefore);
             slots.add(firstBefore + 1);
         }
         if (otherDetailCount > 0) {
-            int otherBefore = otherSummaryBeforeRow(blockFirst, 0, planCount, otherDetailCount);
+            int otherBefore = otherSummaryBeforeRow(blockFirst, pnHeaderRows, planCount, otherDetailCount);
             slots.add(otherBefore);
             slots.add(otherBefore + 1);
         }
-        slots.add(arrivalRow(blockFirst, 0, planCount, otherDetailCount));
-        int totalBefore = totalDemandBeforeRow(blockFirst, 0, planCount, otherDetailCount);
+        slots.add(arrivalRow(blockFirst, pnHeaderRows, planCount, otherDetailCount));
+        int totalBefore = totalDemandBeforeRow(blockFirst, pnHeaderRows, planCount, otherDetailCount);
         slots.add(totalBefore);
         slots.add(totalBefore + 1);
-        int gapBefore = totalGapBeforeRow(blockFirst, 0, planCount, otherDetailCount);
+        int gapBefore = totalGapBeforeRow(blockFirst, pnHeaderRows, planCount, otherDetailCount);
         slots.add(gapBefore);
         slots.add(gapBefore + 1);
-        int ordBefore = orderGapBeforeRow(blockFirst, 0, planCount, otherDetailCount);
+        int ordBefore = orderGapBeforeRow(blockFirst, pnHeaderRows, planCount, otherDetailCount);
         slots.add(ordBefore);
         slots.add(ordBefore + 1);
         return slots;

@@ -272,9 +272,9 @@ final class BnStyledRawPrefetch {
 
     private static Map<Integer, BnProdPlanPeriodCaption> loadProdPeriodCaptions(JdbcTemplate jdbc, String user) {
         List<Map<String, Object>> list = BnUserDataScope.queryForList(jdbc,
-                "SELECT PeriodColNo, MAX(PeriodRow2Caption) AS Row2, MAX(PeriodRow3Caption) AS Row3 "
-                        + "FROM dbo.BN_ProdPlan WHERE UploadUser=? AND PeriodColNo IS NOT NULL "
-                        + "GROUP BY PeriodColNo", user);
+                "SELECT PeriodColNo, MAX(PeriodRow1Caption) AS Row1, MAX(PeriodRow2Caption) AS Row2, "
+                        + "MAX(PeriodRow3Caption) AS Row3 FROM dbo.BN_ProdPlan WHERE UploadUser=? "
+                        + "AND PeriodColNo IS NOT NULL GROUP BY PeriodColNo", user);
         Map<Integer, BnProdPlanPeriodCaption> map = new HashMap<>();
         for (Map<String, Object> row : list) {
             Object col = row.get("PeriodColNo");
@@ -282,7 +282,8 @@ final class BnStyledRawPrefetch {
                 continue;
             }
             int periodCol = ((Number) col).intValue();
-            map.put(periodCol, new BnProdPlanPeriodCaption(str(row.get("Row2")), str(row.get("Row3"))));
+            map.put(periodCol, new BnProdPlanPeriodCaption(str(row.get("Row1")), str(row.get("Row2")),
+                    str(row.get("Row3"))));
         }
         return map;
     }

@@ -56,11 +56,16 @@ public final class BnExportContext {
     private final Map<String, List<MaterialBlock>> materialsByModel;
     private final Map<String, Map<String, PlanRow>> planRowByModelProc;
     private final Map<String, String> sheetTitleByModel;
+    /** 投产计划周期列 → 需求汇总 PeriodGroup（第 1 行表头 / 列 band，不用 A 列项目辅助）。 */
+    private final Map<String, String> planDemandGroupByPeriod;
+    private final BnRdDemandSheetLayout rdSheetLayout;
 
     private BnExportContext(String uploadUser, BnExportBounds bounds, List<String> periodLabels,
                             List<String> models, Map<String, List<MaterialBlock>> materialsByModel,
                             Map<String, Map<String, PlanRow>> planRowByModelProc,
-                            Map<String, String> sheetTitleByModel) {
+                            Map<String, String> sheetTitleByModel,
+                            Map<String, String> planDemandGroupByPeriod,
+                            BnRdDemandSheetLayout rdSheetLayout) {
         this.uploadUser = uploadUser;
         this.bounds = bounds;
         this.periodLabels = periodLabels;
@@ -68,16 +73,35 @@ public final class BnExportContext {
         this.materialsByModel = materialsByModel;
         this.planRowByModelProc = planRowByModelProc;
         this.sheetTitleByModel = sheetTitleByModel;
+        this.planDemandGroupByPeriod = planDemandGroupByPeriod;
+        this.rdSheetLayout = rdSheetLayout == null
+                ? BnRdDemandSheetLayout.legacy(null, uploadUser)
+                : rdSheetLayout;
     }
 
     /** 单测：构造最小导出上下文。 */
     static BnExportContext testInstance(BnExportBounds bounds, List<String> periodLabels) {
-        return new BnExportContext("test", bounds, periodLabels, List.of(), Map.of(), Map.of(), Map.of());
+        return new BnExportContext("test", bounds, periodLabels, List.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+                BnRdDemandSheetLayout.legacy(null, "test"));
+    }
+
+    public BnRdDemandSheetLayout rdSheetLayout() {
+        return rdSheetLayout;
     }
 
     public static BnExportContext load(JdbcTemplate jdbc, String uploadUser) {
+        if (jdbc.getDataSource() == null) {
+            BnRdDemandSheetLayout rdLayout = BnRdDemandSheetLayout.load(jdbc, uploadUser);
+            return new BnExportContext(uploadUser, loadBounds(jdbc, uploadUser, rdLayout),
+                    loadPeriodLabels(jdbc, uploadUser), loadModels(jdbc, uploadUser),
+                    loadMaterials(jdbc, uploadUser), loadPlanRows(jdbc, uploadUser),
+                    loadSheetTitlesByModel(jdbc, uploadUser), loadPlanDemandGroupByPeriod(jdbc, uploadUser),
+                    rdLayout);
+        }
+        CompletableFuture<BnRdDemandSheetLayout> rdLayoutFuture =
+                BnExportPrefetch.supplyAsync(() -> BnRdDemandSheetLayout.load(jdbc, uploadUser));
         CompletableFuture<BnExportBounds> boundsFuture =
-                BnExportPrefetch.supplyAsync(() -> loadBounds(jdbc, uploadUser));
+                BnExportPrefetch.supplyAsync(() -> loadBounds(jdbc, uploadUser, rdLayoutFuture.join()));
         CompletableFuture<List<String>> periodsFuture =
                 BnExportPrefetch.supplyAsync(() -> loadPeriodLabels(jdbc, uploadUser));
         CompletableFuture<List<String>> modelsFuture =
@@ -88,10 +112,23 @@ public final class BnExportContext {
                 BnExportPrefetch.supplyAsync(() -> loadPlanRows(jdbc, uploadUser));
         CompletableFuture<Map<String, String>> sheetTitleFuture =
                 BnExportPrefetch.supplyAsync(() -> loadSheetTitlesByModel(jdbc, uploadUser));
+        CompletableFuture<Map<String, String>> planGroupFuture =
+                BnExportPrefetch.supplyAsync(() -> loadPlanDemandGroupByPeriod(jdbc, uploadUser));
         CompletableFuture.allOf(boundsFuture, periodsFuture, modelsFuture, materialsFuture, planFuture,
-                sheetTitleFuture).join();
+                sheetTitleFuture, planGroupFuture, rdLayoutFuture).join();
         return new BnExportContext(uploadUser, boundsFuture.join(), periodsFuture.join(), modelsFuture.join(),
-                materialsFuture.join(), planFuture.join(), sheetTitleFuture.join());
+                materialsFuture.join(), planFuture.join(), sheetTitleFuture.join(), planGroupFuture.join(),
+                rdLayoutFuture.join());
+    }
+
+    /** 分机种「机型」行：按投产计划表头匹配需求汇总分配类型（如 瓶颈分配-物料、光学投产-DP）。 */
+    public String planDemandGroupForPeriod(String periodLabel) {
+        if (periodLabel == null || periodLabel.isEmpty()) {
+            return "";
+        }
+        String key = BnDemandSummaryValues.periodKey(periodLabel);
+        String g = planDemandGroupByPeriod.get(key);
+        return g == null ? "" : g;
     }
 
     /** 分机种 Sheet 名（BN_ProdPlan.SheetTitle，≤31 字）。 */
@@ -224,10 +261,30 @@ public final class BnExportContext {
                 if (!seenGroup.add(values.altGroupExportKey(b.materialNo))) {
                     continue;
                 }
-                out.add(b);
+                out.add(representativeAltGroupBlock(values, b, materialsForModel(model)));
             }
         }
         return out;
+    }
+
+    /** 大替代组块元数据用汇总竖排首行料号（主料优先），避免首见料号无采购/描述。 */
+    private static MaterialBlock representativeAltGroupBlock(BnIntegrateValues values, MaterialBlock seen,
+                                                             List<MaterialBlock> modelMaterials) {
+        if (!values.hasAltGroupSiblings(seen.materialNo)) {
+            return seen;
+        }
+        List<String> order = values.altGroupMembersForSummary(seen.materialNo);
+        if (order.isEmpty()) {
+            return seen;
+        }
+        for (String pn : order) {
+            for (MaterialBlock b : modelMaterials) {
+                if (pn.equalsIgnoreCase(b.materialNo)) {
+                    return b;
+                }
+            }
+        }
+        return seen;
     }
 
     /** ??????BOM ???????? BOM / RD ?????*/
@@ -260,14 +317,29 @@ public final class BnExportContext {
         return out;
     }
 
-    private static BnExportBounds loadBounds(JdbcTemplate jdbc, String user) {
-        int bom = countRows(jdbc, "BN_BomList", user, BnSourceCols.BOM_DATA_START);
-        int mat = countRows(jdbc, "BN_MaterialMaster", user, BnSourceCols.MAT_DATA_START);
-        int rd = countRows(jdbc, "BN_RdDemand", user, BnSourceCols.RD_DATA_START);
-        int stk = countRows(jdbc, "BN_Inventory", user, BnSourceCols.STK_DATA_START);
-        int arr = countRows(jdbc, "BN_ArrivalPlan", user, BnSourceCols.ARR_DATA_START);
-        int plan = countRows(jdbc, "BN_ProdPlan", user, BnSourceCols.PLAN_DATA_START);
-        return new BnExportBounds(bom, mat, rd, stk, arr, plan);
+    private static BnExportBounds loadBounds(JdbcTemplate jdbc, String user, BnRdDemandSheetLayout rdLayout) {
+        int rd = rdLayout.rdEndRow;
+        if (jdbc.getDataSource() == null) {
+            return new BnExportBounds(
+                    countRows(jdbc, "BN_BomList", user, BnSourceCols.BOM_DATA_START),
+                    countRows(jdbc, "BN_MaterialMaster", user, BnSourceCols.MAT_DATA_START),
+                    rd,
+                    countRows(jdbc, "BN_Inventory", user, BnSourceCols.STK_DATA_START),
+                    countRows(jdbc, "BN_ArrivalPlan", user, BnSourceCols.ARR_DATA_START),
+                    countRows(jdbc, "BN_ProdPlan", user, BnSourceCols.PLAN_DATA_START));
+        }
+        CompletableFuture<Integer> bom = BnExportPrefetch.supplyAsync(
+                () -> countRows(jdbc, "BN_BomList", user, BnSourceCols.BOM_DATA_START));
+        CompletableFuture<Integer> mat = BnExportPrefetch.supplyAsync(
+                () -> countRows(jdbc, "BN_MaterialMaster", user, BnSourceCols.MAT_DATA_START));
+        CompletableFuture<Integer> stk = BnExportPrefetch.supplyAsync(
+                () -> countRows(jdbc, "BN_Inventory", user, BnSourceCols.STK_DATA_START));
+        CompletableFuture<Integer> arr = BnExportPrefetch.supplyAsync(
+                () -> countRows(jdbc, "BN_ArrivalPlan", user, BnSourceCols.ARR_DATA_START));
+        CompletableFuture<Integer> plan = BnExportPrefetch.supplyAsync(
+                () -> countRows(jdbc, "BN_ProdPlan", user, BnSourceCols.PLAN_DATA_START));
+        CompletableFuture.allOf(bom, mat, stk, arr, plan).join();
+        return new BnExportBounds(bom.join(), mat.join(), rd, stk.join(), arr.join(), plan.join());
     }
 
     private static int countRows(JdbcTemplate jdbc, String table, String user, int dataStart) {
@@ -480,6 +552,34 @@ public final class BnExportContext {
             this.parentPn = parentPn;
             this.versionRev = versionRev;
         }
+    }
+
+    private static Map<String, String> loadPlanDemandGroupByPeriod(JdbcTemplate jdbc, String user) {
+        List<BnPeriodCol> cols = BnPeriodCol.load(jdbc, "BN_ProdPlan", user, BnSheetLayout.ProdPlan.FIRST_PERIOD_COL);
+        if (cols.isEmpty()) {
+            return Map.of();
+        }
+        List<Map<String, Object>> capRows = BnUserDataScope.queryForList(jdbc,
+                "SELECT PeriodColNo, MAX(PeriodRow1Caption) AS Row1 FROM dbo.BN_ProdPlan "
+                        + "WHERE UploadUser=? AND PeriodColNo IS NOT NULL GROUP BY PeriodColNo", user);
+        Map<Integer, String> row1ByCol = new HashMap<>();
+        for (Map<String, Object> row : capRows) {
+            Object col = row.get("PeriodColNo");
+            if (col == null) {
+                continue;
+            }
+            row1ByCol.put(((Number) col).intValue(), str(row.get("Row1")));
+        }
+        List<BnPeriodLayout.ClassifiedPeriod> classified = BnPeriodLayout.classify(cols);
+        Map<String, String> map = new LinkedHashMap<>();
+        for (BnPeriodLayout.ClassifiedPeriod cp : classified) {
+            String group = BnPeriodLayout.normalizePeriodGroupCaption(row1ByCol.get(cp.col));
+            if (group.isEmpty()) {
+                group = BnPeriodLayout.demandSummaryGroup(cp.band);
+            }
+            map.put(BnDemandSummaryValues.periodKey(cp.label), group);
+        }
+        return map;
     }
 
     private static Map<String, String> loadSheetTitlesByModel(JdbcTemplate jdbc, String user) {

@@ -57,8 +57,11 @@ final class BnFilterableMerge {
         if (registry != null) {
             String registered = registry.formulaAt(sheet, srcRow1, col0 + 1);
             if (registered != null) {
-                BnExportCells.formula(sheet, dstRow1, col0 + 1, registered,
-                        from.getCellStyle() != null ? from.getCellStyle() : to.getCellStyle());
+                // 块内合并列（L/T、尾部指标等）仅首行登记公式；复制行只保留样式供筛选/合并，避免 zip 五倍注入。
+                if (from.getCellStyle() != null) {
+                    to.setCellStyle(from.getCellStyle());
+                }
+                to.setBlank();
                 return;
             }
         }

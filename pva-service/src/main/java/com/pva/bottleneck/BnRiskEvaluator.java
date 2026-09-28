@@ -30,11 +30,8 @@ public final class BnRiskEvaluator {
             return "";
         }
         int lt = ltDays == null ? 0 : Math.max(0, ltDays);
-        if (lt <= 0) {
-            return "";
-        }
         LocalDate emergencyEnd = today.plusDays(30);
-        LocalDate ltHorizon = today.plusDays(lt);
+        LocalDate ltHorizon = lt > 0 ? today.plusDays(lt) : today;
 
         for (int i = 0; i < periodLabels.size(); i++) {
             if (!isNegative(gapByPeriod.get(periodLabels.get(i)))) {
@@ -54,14 +51,16 @@ public final class BnRiskEvaluator {
                 return "高风险预警";
             }
         }
-        for (int i = 0; i < periodLabels.size(); i++) {
-            if (!isNegative(gapByPeriod.get(periodLabels.get(i)))) {
-                continue;
-            }
-            String hdr = exportHdr(periodLabels.get(i));
-            if (BnRiskPeriodFlags.classify(hdr, today, emergencyEnd) == BnRiskPeriodFlags.KIND_MONTH
-                    && monthContainsLtHorizon(hdr, ltHorizon, today)) {
-                return "潜在风险监控";
+        if (lt > 0) {
+            for (int i = 0; i < periodLabels.size(); i++) {
+                if (!isNegative(gapByPeriod.get(periodLabels.get(i)))) {
+                    continue;
+                }
+                String hdr = exportHdr(periodLabels.get(i));
+                if (BnRiskPeriodFlags.classify(hdr, today, emergencyEnd) == BnRiskPeriodFlags.KIND_MONTH
+                        && monthContainsLtHorizon(hdr, ltHorizon, today)) {
+                    return "潜在风险监控";
+                }
             }
         }
         return "";

@@ -74,6 +74,14 @@ class BnFormulaBuilderTest {
     }
 
     @Test
+    void altGroupTotalGapSumsInventoryColumnInBlock() {
+        String iCol = BnExcelRef.colLetter(BnSummaryLayout.COL_STK);
+        String f = BnSummaryFormulaBuilder.totalGapWeek(8, 9, 20, 21, 22, 24, true, true, 128);
+        assertTrue(f.contains("SUM($" + iCol + "8:$" + iCol + "128)"), f);
+        assertTrue(!f.contains("N($" + iCol), f);
+    }
+
+    @Test
     void weekCumDaysUsesLetAndHdrRow() {
         String f = BnFormulaBuilder.weekCumDaysUniversalRow(
                 BnSummaryLayout.COL_WEEK_START, BnSummaryLayout.ROW_HDR, BnSummaryLayout.ROW_DAYS);

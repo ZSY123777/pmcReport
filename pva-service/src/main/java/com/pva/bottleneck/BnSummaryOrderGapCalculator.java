@@ -5,7 +5,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 瓶颈汇总：分配前订单缺口（与 {@link BnSummaryFormulaBuilder#orderGapWeek} before=true 同结构）。 */
+/**
+ * 瓶颈汇总：分配前订单缺口（与 {@link BnSummaryFormulaBuilder#orderGapWeek} before=true 同结构）。
+ * 供应 = 块首 I+J+K（量产+RD 库存 / PRPO / 执行中 PO，库存表同料号各行合计；大替代组为组内相加）。
+ */
 final class BnSummaryOrderGapCalculator {
 
     private BnSummaryOrderGapCalculator() {
@@ -22,9 +25,7 @@ final class BnSummaryOrderGapCalculator {
         if (models == null || models.isEmpty() || periodLabels == null) {
             return gaps;
         }
-        BigDecimal supply = nz(values.summaryStockQtyCombined(pn))
-                .add(nz(values.summaryPrPoCombined(pn)))
-                .add(nz(values.summaryPoExecCombined(pn)));
+        BigDecimal supply = summarySupplyCombined(values, pn);
         BigDecimal demandCum = BigDecimal.ZERO;
         BigDecimal arriveCum = BigDecimal.ZERO;
         for (String period : periodLabels) {
@@ -34,6 +35,13 @@ final class BnSummaryOrderGapCalculator {
             gaps.put(period, supply.subtract(demandCum).add(arriveCum));
         }
         return gaps;
+    }
+
+    /** 对齐汇总块首 {@code N(I)+N(J)+N(K)}（大替代组为组内各料合计）。 */
+    static BigDecimal summarySupplyCombined(BnIntegrateValues values, String pn) {
+        return nz(values.summaryStockQtyCombined(pn))
+                .add(nz(values.summaryPrPoCombined(pn)))
+                .add(nz(values.summaryPoExecCombined(pn)));
     }
 
     private static BigDecimal arrivalForAltGroup(BnPeriodQtyValues periodQty, BnIntegrateValues values,

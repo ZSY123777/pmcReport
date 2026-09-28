@@ -223,7 +223,7 @@ const allPages = {
     entry: 'src/pages/pvaDemandSummary/main.js',
     template: 'public/index.html',
     filename: 'pvaDemandSummary/index.html',
-    title: '需求汇总',
+    title: 'RD需求汇总',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaDemandSummary']
   },
   agentCommand: {

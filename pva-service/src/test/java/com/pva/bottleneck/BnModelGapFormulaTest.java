@@ -16,10 +16,10 @@ class BnModelGapFormulaTest {
         int colS = BnOutLayout.COL_WEEK_START;
         int colT = colS + 1;
         assertEquals(
-                "SUM($O9:$O13)+SUM($F9:$F13)+SUM($E9:$E13)-SUM($S9:S10)+SUM($S11:S11)",
+                "SUM($O9:$O13)+SUM($F9:$F13)+SUM($E9:$E13)-SUM($S9:S10)",
                 BnFormulaBuilder.gapProdCumulative(main, other, arr, ord, colS, BnOutLayout.STK_FAC_1000));
         assertEquals(
-                "SUM($O9:$O13)+SUM($F9:$F13)+SUM($E9:$E13)-SUM($S9:T10)+SUM($S11:T11)",
+                "SUM($O9:$O13)+SUM($F9:$F13)+SUM($E9:$E13)-SUM($S9:T10)",
                 BnFormulaBuilder.gapProdCumulative(main, other, arr, ord, colT, BnOutLayout.STK_FAC_1000));
     }
 
@@ -32,10 +32,10 @@ class BnModelGapFormulaTest {
         int colS = BnOutLayout.COL_WEEK_START;
         int colT = colS + 1;
         assertEquals(
-                "SUM($O9:$P13)+SUM($F9:$F13)+SUM($E9:$E13)-SUM($S9:S10)+SUM($G9:$G13)+SUM($S11:S11)",
+                "SUM($O9:$P13)+SUM($F9:$F13)+SUM($E9:$E13)-SUM($S9:S10)+SUM($G9:$G13)",
                 BnFormulaBuilder.gapOrdCumulative(main, other, arr, ord, colS, BnOutLayout.STK_FAC_1000));
         assertEquals(
-                "SUM($O9:$P13)+SUM($F9:$F13)+SUM($E9:$E13)-SUM($S9:T10)+SUM($G9:$G13)+SUM($S11:T11)",
+                "SUM($O9:$P13)+SUM($F9:$F13)+SUM($E9:$E13)-SUM($S9:T10)+SUM($G9:$G13)",
                 BnFormulaBuilder.gapOrdCumulative(main, other, arr, ord, colT, BnOutLayout.STK_FAC_1000));
     }
 }

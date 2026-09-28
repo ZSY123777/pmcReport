@@ -1,9 +1,11 @@
 package com.pva.bottleneck;
 
 import org.apache.poi.ss.usermodel.BorderStyle;
+import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.xssf.usermodel.DefaultIndexedColorMap;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFColor;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 /** 瓶颈汇总框线：按格位置单独样式，禁止 RegionUtil（会串改共享 CellStyle）。 */
 final class BnSummaryBorderSupport {
@@ -52,6 +54,14 @@ final class BnSummaryBorderSupport {
         if (bottom) {
             st.setBottomBorderColor(color);
         }
+    }
+
+    /** 保留底色/字体/格式，仅按块位置重画列竖线与块顶/块底横线。 */
+    static CellStyle cellWithVerticalBlockBorders(XSSFWorkbook wb, XSSFCellStyle base, int edges) {
+        XSSFCellStyle st = wb.createCellStyle();
+        st.cloneStyleFrom(base);
+        applyVerticalColumnBorders(st, edges);
+        return st;
     }
 
     private static void applySide(XSSFCellStyle st, boolean top, boolean bottom, boolean left, boolean right) {

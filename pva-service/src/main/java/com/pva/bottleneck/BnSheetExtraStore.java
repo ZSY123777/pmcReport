@@ -120,6 +120,7 @@ public final class BnSheetExtraStore {
             Sheet sheet = wb.getSheetAt(i);
             String sheetName = normalizeSheetName(sheet.getSheetName());
             if (BnSheetNames.rawSheets().contains(sheetName) || BnSummaryLayout.SHEET.equals(sheetName)
+                    || BnSummaryLayout.SHEET_RISK.equals(sheetName)
                     || SHEET_L1_META.equals(sheetName)) {
                 continue;
             }
@@ -321,10 +322,14 @@ public final class BnSheetExtraStore {
     }
 
     private static boolean tableExists(JdbcTemplate jdbc, String table) {
-        Integer n = jdbc.queryForObject(
-                "SELECT COUNT(1) FROM sys.tables WHERE name=? AND schema_id=SCHEMA_ID('dbo')",
-                Integer.class, table);
-        return n != null && n > 0;
+        try {
+            Integer n = jdbc.queryForObject(
+                    "SELECT COUNT(1) FROM sys.tables WHERE name=? AND schema_id=SCHEMA_ID('dbo')",
+                    Integer.class, table);
+            return n != null && n > 0;
+        } catch (Exception ex) {
+            return false;
+        }
     }
 
     private static String cellText(Row row, int col0) {
