@@ -48,6 +48,10 @@ public class BottleneckDetailImporter {
             requireProdPlanSheet(wb);
             // 不全局 evaluate 公式：大表极慢且会把日期表头读成序列值；用 DataFormatter 读缓存显示值即可。
             for (String sheetName : BnSheetNames.rawSheets()) {
+                if (!BnSheetNames.isBottleneckImportSheet(sheetName)) {
+                    summary.put(sheetName, 0);
+                    continue;
+                }
                 Sheet sheet = wb.getSheet(sheetName);
                 if (sheet == null) {
                     summary.put(sheetName, 0);
@@ -106,9 +110,6 @@ public class BottleneckDetailImporter {
         }
         if (BnSheetNames.MATERIAL_MASTER.equals(sheetName)) {
             return importMaterialMaster(sheet, uploadUser, now, evaluator, batchId);
-        }
-        if (BnSheetNames.RD_DEMAND.equals(sheetName)) {
-            return importRdDemand(sheet, uploadUser, now, evaluator, batchId);
         }
         if (BnSheetNames.INVENTORY.equals(sheetName)) {
             return importInventory(sheet, uploadUser, now, evaluator, batchId);

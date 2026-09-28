@@ -22,6 +22,11 @@ public final class BnSheetNames {
             ALT_GROUP, PROD_PLAN, BOM_LIST, MATERIAL_MASTER, RD_DEMAND,
             INVENTORY, INVENTORY_BLOCK, ARRIVAL_PLAN, LOCATION_OWNER));
 
+    /** 瓶颈页上传可落库的源表（不含 RD总需求：周量走「RD需求汇总」页 BN_DemandSummary）。 */
+    private static final List<String> IMPORT_SHEETS = Collections.unmodifiableList(Arrays.asList(
+            ALT_GROUP, PROD_PLAN, BOM_LIST, MATERIAL_MASTER,
+            INVENTORY, INVENTORY_BLOCK, ARRIVAL_PLAN, LOCATION_OWNER));
+
     private static final Map<String, String> TABLE_BY_SHEET = new LinkedHashMap<String, String>();
 
     static {
@@ -41,6 +46,14 @@ public final class BnSheetNames {
 
     public static List<String> rawSheets() {
         return RAW_SHEETS;
+    }
+
+    public static List<String> bottleneckImportSheets() {
+        return IMPORT_SHEETS;
+    }
+
+    public static boolean isBottleneckImportSheet(String sheetName) {
+        return IMPORT_SHEETS.contains(sheetName);
     }
 
     public static String tableForSheet(String sheetName) {
