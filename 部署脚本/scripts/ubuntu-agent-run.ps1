@@ -154,7 +154,7 @@ bash -lc 'set -euo pipefail; mkdir -p "$remoteParent" "$remoteAgent/data"; tar -
 "@
         Invoke-RemoteCommand -Config $config -Command (($unpackCmd -replace "`r", "").Trim())
         Copy-ToRemote -Config $config -LocalPath $stagingSecrets -RemotePath "$remoteAgent/data/secrets.env"
-        printf '%s\n' $deployVersionId | Out-Null
+        # PowerShell 无 printf；版本号写入远程 active-version.txt
         Invoke-RemoteCommand -Config $config -Command "printf '%s\n' '$deployVersionId' > '$remoteDir/active-version.txt'"
         $activeVersionId = $deployVersionId
     }

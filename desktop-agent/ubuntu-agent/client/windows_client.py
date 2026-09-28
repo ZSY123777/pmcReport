@@ -92,7 +92,8 @@ class WindowsClient:
 
     def open_url(self, url: str, action_id: str | None = None) -> dict[str, Any]:
         # 软恢复初始状态后开页，避免 force 杀掉 CDP Chrome
-        wait = max(float(self.timeout), 90.0)
+        # prepare + goto(20s×2) 仍可能接近 60s，给足余量避免假超时
+        wait = max(float(self.timeout), 120.0)
         return self.post(
             "/browser/open_url",
             {"url": url, "force": False},
@@ -218,8 +219,18 @@ class WindowsClient:
             action_id=action_id,
         )
 
-    def browser_has_any_text(self, texts: list[str], action_id: str | None = None) -> dict[str, Any]:
-        return self.post("/browser/has_any_text", {"texts": texts}, action_id=action_id)
+    def browser_has_any_text(
+        self,
+        texts: list[str],
+        action_id: str | None = None,
+        *,
+        exact: bool = True,
+    ) -> dict[str, Any]:
+        return self.post(
+            "/browser/has_any_text",
+            {"texts": texts, "exact": bool(exact)},
+            action_id=action_id,
+        )
 
     def browser_click_search(self, label: str = "每页显示", action_id: str | None = None) -> dict[str, Any]:
         return self.post("/browser/click_search", {"label": label}, action_id=action_id)

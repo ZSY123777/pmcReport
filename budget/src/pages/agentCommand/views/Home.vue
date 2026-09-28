@@ -219,7 +219,8 @@
 
                   <div v-if="statusText === 'SUCCESS'" class="result-ok">
                     <div v-if="filePath" class="file-line">文件：{{ filePath }}</div>
-                    <p class="ok-text">执行成功。文件将推送到飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3。</p>
+                    <p v-if="filePath" class="ok-text">执行成功。文件将推送到飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3。</p>
+                    <p v-else class="ok-text">{{ earlySuccessText }}</p>
                   </div>
                   <div v-if="statusText === 'FAILED' || phase === 'trigger-error'" class="result-fail">
                     <div class="fail-title">执行失败</div>
@@ -528,10 +529,10 @@ const COMMANDS = [
       '点击「导出All库存」并暂存',
       '推送飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3'
     ],
-    runtimeNote: '网页执行（旧 server21）：Total 会新开标签，「导出All库存」在新标签；若弹出「保留」下载提示，可能需人工点一次。',
+    runtimeNote: 'Ubuntu/Windows 均可：Scheme B 无头 Playwright（旧 server21）；Total 会新开标签，「导出All库存」在新标签；有头 Chrome 若弹出「保留」下载提示，可能需人工点一次。',
     shortDesc: 'WMS(旧) → 材料库存查询 → Total新标签导出 → PMC 飞书群',
     description:
-      '完整链路（旧）：打开 server21 → 厂区苏州登录 → 材料库存查询 → 料号/fac 搜索 → 点 Total 新开标签 → 在新标签点导出All库存 → 暂存后推飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3。'
+      '完整链路（旧）：打开 server21 → 厂区苏州登录 → 材料库存查询 → 料号/fac 搜索 → 点 Total 新开标签 → 在新标签点导出All库存 → 暂存后推飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3。生产 Ubuntu 与外发泰国同为本机 Playwright。'
   },
   {
     commandCode: 'sap_zppr041_stock_query',
@@ -603,6 +604,7 @@ export default {
       stopping: false,
       commandId: '',
       statusText: '',
+      taskReason: '',
       progressLines: [],
       timelineItems: [],
       planStepRows: [],
@@ -772,6 +774,14 @@ export default {
       if (this.statusText === 'FAILED') return this.errorText || '执行失败'
       if (this.statusText === 'HUMAN_REQUIRED') return '需要人工介入'
       return this.statusText || '处理中…'
+    },
+    earlySuccessText() {
+      const reason = String(this.taskReason || this.errorText || '').trim()
+      if (reason && /无结果|无查询|提前结束|表格无/.test(reason)) {
+        return `任务已结束：${reason}（未导出文件，不会推飞书文件）。`
+      }
+      if (reason) return `执行完成：${reason}`
+      return '执行完成（无导出文件）。'
     },
     errorScreenshotSrc() {
       if (!this.errorScreenshot) return ''
@@ -960,6 +970,7 @@ export default {
     },
     renderDetail(data) {
       this.statusText = data.status || ''
+      this.taskReason = data.reason || ''
       this.filePath = data.stagedPath || data.filePath || ''
       this.errorText = data.error || ''
       this.errorScreenshot = data.errorScreenshot || ''
@@ -974,7 +985,10 @@ export default {
       }
     },
     shouldKeepPollingForFeishu(data) {
-      return !!(data && data.status === 'SUCCESS' && !data.feishuPushed && !data.feishuPushMessage && this.feishuWaitCount < FEISHU_WAIT_POLLS)
+      // 无结果提前结束 / 无文件：不必等飞书推送
+      if (!data || data.status !== 'SUCCESS') return false
+      if (!(data.stagedPath || data.filePath)) return false
+      return !data.feishuPushed && !data.feishuPushMessage && this.feishuWaitCount < FEISHU_WAIT_POLLS
     },
     async pollOnce() {
       if (!this.commandId || this.pollingInFlight) return

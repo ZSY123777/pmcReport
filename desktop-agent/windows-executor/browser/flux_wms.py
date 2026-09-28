@@ -761,7 +761,7 @@ def flux_select_plants_and_query(
 
 
 def _flux_loading_state(page) -> dict[str, Any]:
-    """识别「数据加载中，请稍等」等加载态；加载中绝不能当就绪。"""
+    """识别加载态（近义即可）：加载中 / 请稍等 / Loading；只认可见遮罩或表格区文案。"""
     try:
         return dict(
             page.evaluate(
@@ -774,38 +774,39 @@ def _flux_loading_state(page) -> dict[str, Any]:
                     const st = window.getComputedStyle(el);
                     return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) !== 0;
                   };
-                  // 1) Element / FLUX loading mask（优先，快）
+                  const looksLoad = (s) => {
+                    const t = String(s || '');
+                    return /数据加载中|加载中|请稍等|正在加载|Loading|loading\\.\\.\\./i.test(t);
+                  };
+                  // 1) loading 遮罩 / spinner（表格区域优先）
                   const masks = document.querySelectorAll(
-                    '.el-loading-mask, .el-loading-spinner, .el-loading-text, [class*=\"el-loading\"]'
+                    '.el-loading-mask, .el-loading-spinner, .el-loading-text, [class*=\"el-loading\"], [class*=\"loading\"]'
                   );
                   for (const m of masks) {
                     if (!vis(m)) continue;
+                    const r = m.getBoundingClientRect();
+                    // 偏主内容区（避开左侧查询栏窄条）
+                    if (r.x < 80 && r.width < 120) continue;
                     const t = ((m.innerText || '') + '').trim();
                     out.loading = true;
                     out.reason = 'mask';
-                    out.text = (t || String(m.className || '')).slice(0, 40);
+                    out.text = (t || 'loading-mask').slice(0, 40);
                     return out;
                   }
-                  // 2) XPath 精确找「数据加载中」文案（不做全 DOM * 扫描）
-                  const xp = document.evaluate(
-                    \"//*[contains(normalize-space(),'数据加载中')]\",
-                    document,
-                    null,
-                    XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
-                    null
+                  // 2) 表格/主区域可见近义「加载中」
+                  const zones = document.querySelectorAll(
+                    '.el-table, [class*=\"table\"], [class*=\"grid\"], [class*=\"list\"], main, .main'
                   );
-                  for (let i = 0; i < Math.min(xp.snapshotLength, 12); i++) {
-                    const el = xp.snapshotItem(i);
-                    if (!vis(el)) continue;
-                    const t = ((el.innerText || el.textContent || '') + '').replace(/\\s+/g, '');
-                    if (t.includes('数据加载中')) {
+                  for (const z of zones) {
+                    if (!vis(z)) continue;
+                    const t = (z.innerText || '').slice(0, 800);
+                    if (looksLoad(t)) {
                       out.loading = true;
-                      out.reason = 'text';
-                      out.text = t.slice(0, 40);
+                      out.reason = 'zone';
+                      out.text = (t.match(/数据加载中[^\\n]{0,12}|加载中[^\\n]{0,8}|请稍等|Loading/i) || ['加载中'])[0];
                       return out;
                     }
                   }
-                  // 3) 不再用 body 全文兜底：隐藏模板里残留「数据加载中」会误判
                   return out;
                 }"""
             )
@@ -816,7 +817,7 @@ def _flux_loading_state(page) -> dict[str, Any]:
 
 
 def _flux_handle_query_timeout(page, logs: list[str] | None = None) -> bool:
-    """图1：出现「查询超时」→点确认→再点查询。返回 True 表示已处理并需重置等待计时。"""
+    """图1：超时弹窗（近义：查询超时/超时/timeout）→ 确认/确定 → 再查。"""
     try:
         hit = page.evaluate(
             """() => {
@@ -827,31 +828,23 @@ def _flux_handle_query_timeout(page, logs: list[str] | None = None) -> bool:
                 const st = window.getComputedStyle(el);
                 return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) !== 0;
               };
-              // 找含「查询超时」的可见对话框
+              const isTimeout = (s) => /查询超时|请求超时|超时|timeout/i.test(String(s || ''));
+              const isConfirm = (s) => {
+                const t = String(s || '').replace(/\\s+/g, '');
+                return /^(确认|确定|知道了|关闭|OK|Ok|Yes)$/i.test(t) || t === '确认' || t === '确定';
+              };
               let dialog = null;
               for (const el of document.querySelectorAll(
                 '.el-message-box, .el-dialog, [class*=\"message-box\"], [class*=\"dialog\"], [role=\"dialog\"]'
               )) {
                 if (!vis(el)) continue;
-                const t = (el.innerText || el.textContent || '');
-                if (t.includes('查询超时')) { dialog = el; break; }
+                if (isTimeout(el.innerText || el.textContent || '')) { dialog = el; break; }
               }
-              if (!dialog) {
-                // 退化：页面任意可见「查询超时」
-                const xp = document.evaluate(
-                  \"//*[contains(normalize-space(),'查询超时')]\",
-                  document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null
-                ).singleNodeValue;
-                if (!xp || !vis(xp)) return {ok:false, reason:'no_timeout_dialog'};
-                dialog = xp.closest('.el-message-box, .el-dialog, [class*=\"message-box\"], [class*=\"dialog\"]')
-                  || xp.parentElement;
-              }
-              if (!dialog) return {ok:false, reason:'no_dialog_root'};
-              // 点对话框内「确认」
+              if (!dialog) return {ok:false, reason:'no_timeout_dialog'};
               let btn = null;
-              for (const b of dialog.querySelectorAll('button, .el-button, a')) {
-                const t = ((b.innerText || b.textContent || '') + '').replace(/\\s+/g, '');
-                if (t === '确认' || t === '确定' || t === 'OK') { btn = b; break; }
+              for (const b of dialog.querySelectorAll('button, .el-button, a, span')) {
+                if (!vis(b)) continue;
+                if (isConfirm(b.innerText || b.textContent || '')) { btn = b; break; }
               }
               if (!btn) return {ok:false, reason:'no_confirm'};
               btn.click();
@@ -865,15 +858,15 @@ def _flux_handle_query_timeout(page, logs: list[str] | None = None) -> bool:
     if not (hit or {}).get("ok"):
         return False
 
-    _log(logs, "检测到「查询超时」，已点确认")
+    _log(logs, "检测到超时弹窗，已点确认")
     _sleep(0.35, logs, "关闭超时弹窗")
 
-    # 再点「查询」重新发起
     clicked_query = False
     for sel in (
         "xpath=(//*[normalize-space()='查询条件']/following::button[normalize-space()='查询'])[1]",
         "xpath=//button[normalize-space()='查询']",
         "button:has-text('查询')",
+        "button:has-text('搜索')",
     ):
         try:
             loc = page.locator(sel).first
@@ -884,22 +877,23 @@ def _flux_handle_query_timeout(page, logs: list[str] | None = None) -> bool:
         except Exception:
             continue
     if not clicked_query:
-        clicked_query = bool(_click_text(page, "查询", exact=True, timeout=2000))
+        clicked_query = bool(_click_text(page, "查询", exact=True, timeout=2000)) or bool(
+            _click_text(page, "搜索", exact=True, timeout=1500)
+        )
     if clicked_query:
-        _log(logs, "已重新点击「查询」，重置等待计时")
+        _log(logs, "已重新点击查询，重置等待计时")
     else:
-        _log(logs, "超时确认后未找到「查询」按钮，仍重置等待计时")
+        _log(logs, "超时确认后未找到查询按钮，仍重置等待计时")
     return True
 
 
 def flux_check_table_ready(page, logs: list[str] | None = None) -> dict[str, Any]:
-    """第8步就绪：未在加载，且底栏出现「总共 N 条记录」(N>0)。约需 1~5 分钟。
+    """第8步就绪：未在加载，且**表格底栏/分页区**出现近义「总数/总共/合计 N」(N>0)。
 
-    若出现图1「查询超时」：点确认→再查询，并返回 timeoutRetry=True 供上层重置计时。
+    只在底栏区域找，文案宽松近义匹配，不要求「总共 N 条」完全一致。
     """
     logs = logs if logs is not None else []
 
-    # 图1：查询超时优先处理
     if _flux_handle_query_timeout(page, logs):
         return {
             "success": True,
@@ -912,45 +906,86 @@ def flux_check_table_ready(page, logs: list[str] | None = None) -> dict[str, Any
 
     loading = _flux_loading_state(page)
     if loading.get("loading"):
-        msg = f"仍在加载：{loading.get('text') or loading.get('reason') or '数据加载中'}"
+        msg = f"仍在加载：{loading.get('text') or loading.get('reason') or '加载中'}"
         _log(logs, msg)
         return {"success": True, "ready": False, "loading": True, "logs": logs, "detail": msg}
 
     try:
-        # 主信号：底栏「总共 N 条」或「总数 N」（图：已选中 1 总数 276838）
+        # 只扫底栏/分页区域；近义：总数/总共/合计/共/记录/条/Total
         total_info = page.evaluate(
             """() => {
+              const vis = (el) => {
+                if (!el || !el.getBoundingClientRect) return false;
+                const r = el.getBoundingClientRect();
+                if (r.width < 2 || r.height < 2) return false;
+                const st = window.getComputedStyle(el);
+                return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) !== 0;
+              };
+              const h = window.innerHeight || 800;
+              const w = window.innerWidth || 1200;
+              // 底栏区域：页面下半偏下（分页条通常在表格下方）
+              const inFooterBand = (el) => {
+                const r = el.getBoundingClientRect();
+                return r.bottom > h * 0.55 && r.top < h + 40 && r.left < w * 0.95;
+              };
+              const roots = [];
+              const push = (el) => {
+                if (!el || !vis(el) || !inFooterBand(el)) return;
+                if (!roots.includes(el)) roots.push(el);
+              };
+              document.querySelectorAll(
+                '.el-pagination, [class*=\"pagination\"], [class*=\"pager\"], [class*=\"page-bar\"],'
+                + '[class*=\"footer\"], [class*=\"status\"], [class*=\"toolbar\"], [class*=\"page\"]'
+              ).forEach(push);
+              // 表格容器下方的兄弟/父级短文案块
+              document.querySelectorAll('.el-table, [class*=\"dhx_grid\"], [class*=\"grid\"]').forEach((tb) => {
+                let p = tb.parentElement;
+                for (let i = 0; i < 4 && p; i++) {
+                  push(p);
+                  p = p.parentElement;
+                }
+              });
+              // 近义合计：总数/总共/合计/共…条/记录 / Total / Records
               const patterns = [
-                /总共\\s*([\\d,]+)\\s*条/,
-                /总数\\s*([\\d,]+)\\s*条/,
-                /总数\\s*([\\d,]+)/,
-                /Total\\s*([\\d,]+)/i,
+                /(?:总数|总共|合计|共计|共)\\s*[:：]?\\s*([\\d,]+)\\s*(?:条|记录|笔|行)?/i,
+                /(?:total|records?)\\s*[:：]?\\s*([\\d,]+)/i,
+                /([\\d,]+)\\s*(?:条记录|条数据|条|记录)/,
               ];
-              const roots = [
-                ...document.querySelectorAll(
-                  '.el-pagination, [class*=\"pagination\"], [class*=\"pager\"], [class*=\"footer\"], [class*=\"status\"], [class*=\"page\"]'
-                ),
-                document.body,
-              ];
+              let best = {ok:false, total:0, text:'', where:''};
               for (const root of roots) {
-                if (!root) continue;
                 const text = (root.innerText || root.textContent || '').replace(/\\u00a0/g, ' ');
+                if (!text || text.length > 2000) continue;
                 for (const re of patterns) {
                   const m = text.match(re);
                   if (!m) continue;
                   const n = parseInt(String(m[1]).replace(/,/g, ''), 10);
-                  if (!Number.isFinite(n)) continue;
-                  return {ok: true, total: n, text: m[0]};
+                  if (!Number.isFinite(n) || n <= 0) continue;
+                  // 取更大的总数（避免「已选中 1」被当成总数）
+                  if (n > best.total) {
+                    best = {ok:true, total:n, text:m[0].trim().slice(0, 40), where:(root.className||'').toString().slice(0,40)};
+                  }
                 }
               }
-              return {ok: false, total: 0, text: ''};
+              // 防误伤：若只命中很小的「已选中 N」而同区还有更大数，上面已取 max
+              // 若唯一命中是已选中且很小，再扫一遍排除「已选」前缀
+              if (best.ok && best.total < 10) {
+                for (const root of roots) {
+                  const text = (root.innerText || '').replace(/\\u00a0/g, ' ');
+                  const m2 = text.match(/(?:总数|总共|合计)\\s*[:：]?\\s*([\\d,]+)/);
+                  if (!m2) continue;
+                  const n2 = parseInt(String(m2[1]).replace(/,/g, ''), 10);
+                  if (Number.isFinite(n2) && n2 > best.total) {
+                    best = {ok:true, total:n2, text:m2[0].trim(), where:'prefer-total'};
+                  }
+                }
+              }
+              return best;
             }"""
         )
         total_n = int((total_info or {}).get("total") or 0)
         total_text = str((total_info or {}).get("text") or "")
         if total_n > 0:
-            # 底栏「总数 N」已出数即视为查询完成（图：已选中 1 总数 276838）
-            _log(logs, f"数据已加载成功：{total_text or f'总数 {total_n}'}")
+            _log(logs, f"数据已加载成功：{total_text or f'总数 {total_n}'}（底栏近义匹配）")
             return {
                 "success": True,
                 "ready": True,
@@ -960,10 +995,7 @@ def flux_check_table_ready(page, logs: list[str] | None = None) -> dict[str, Any
                 "logs": logs,
             }
 
-        if total_text or total_n == 0:
-            _log(logs, f"底栏合计尚未出数：{total_text or '未见「总数/总共 N」'}")
-        else:
-            _log(logs, "未在加载，但尚未看到「总数/总共 N」")
+        _log(logs, f"底栏尚未出数：{total_text or '未见总数/总共/合计等近义文案'}")
     except Exception as exc:
         _log(logs, f"检查表格异常：{exc}")
     return {"success": True, "ready": False, "loading": False, "logs": logs}

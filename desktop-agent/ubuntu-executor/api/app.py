@@ -17,11 +17,17 @@ from api.schemas import (
     BrowserFetchIcordCookiesBody,
     BrowserClickTextBody,
     BrowserFillCredentialBody,
+    BrowserFrameGotoBody,
+    BrowserJsClickBody,
     BrowserMenuBody,
+    BrowserNearLabelBody,
+    BrowserPrepareBody,
+    BrowserSelectBody,
     BrowserSwitchTabBody,
     BrowserDownloadBody,
     BrowserSelectorBody,
     BrowserStartBody,
+    BrowserTextListBody,
     CredentialBody,
     DragBody,
     FileCopyBody,
@@ -227,6 +233,19 @@ def create_app() -> FastAPI:
         rid, aid = _ids(body)
         return run_action(aid, rid, lambda: browser.goto(body.url, body.force))
 
+    @app.post("/browser/open_url")
+    def browser_open_url(body: BrowserGotoBody):
+        """与 Windows 对齐：软恢复初始标签后 goto（停止后重跑不杀浏览器）。"""
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.open_url(body.url))
+
+    @app.post("/browser/prepare_initial")
+    def browser_prepare_initial(body: BrowserPrepareBody | None = None):
+        """停止/重跑：关闭导出/黄页标签，恢复可重新登录的初始状态。"""
+        body = body or BrowserPrepareBody()
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.prepare_initial_state(body.url))
+
     @app.post("/browser/fill")
     def browser_fill(body: BrowserSelectorBody):
         rid, aid = _ids(body)
@@ -255,6 +274,65 @@ def create_app() -> FastAPI:
     def browser_login_if_needed(body: BrowserLoginBody):
         rid, aid = _ids(body)
         return run_action(aid, rid, lambda: browser.login_if_needed(body.username, body.password_credential_id))
+
+    @app.post("/browser/wms_login")
+    def browser_wms_login(body: BrowserLoginBody):
+        rid, aid = _ids(body)
+        return run_action(
+            aid,
+            rid,
+            lambda: browser.wms_login(
+                body.username,
+                body.password_credential_id,
+                body.plant or "苏州",
+            ),
+        )
+
+    @app.post("/browser/ensure_select")
+    def browser_ensure_select(body: BrowserSelectBody):
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.ensure_select_option(body.label, body.option))
+
+    @app.post("/browser/has_any_text")
+    def browser_has_any_text(body: BrowserTextListBody):
+        rid, aid = _ids(body)
+        return run_action(
+            aid,
+            rid,
+            lambda: browser.page_has_any_text(body.texts or [], exact=bool(body.exact)),
+        )
+
+    @app.post("/browser/js_click")
+    def browser_js_click(body: BrowserJsClickBody):
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.js_click(body.selector, body.frame or "main"))
+
+    @app.post("/browser/click_search")
+    def browser_click_search(body: BrowserNearLabelBody | None = None):
+        body = body or BrowserNearLabelBody()
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.click_search_near_label(body.label or "每页显示"))
+
+    @app.post("/browser/click_total_link")
+    def browser_click_total_link(body: IdsBody | None = None):
+        body = body or IdsBody()
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.click_total_link())
+
+    @app.post("/browser/frame_goto")
+    def browser_frame_goto(body: BrowserFrameGotoBody):
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.frame_goto(body.frame or "main", body.url))
+
+    @app.get("/browser/frames")
+    def browser_frames():
+        return browser.list_frames()
+
+    @app.post("/browser/page_screenshot")
+    def browser_page_screenshot(body: IdsBody | None = None):
+        body = body or IdsBody()
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.page_screenshot("png"))
 
     @app.post("/browser/fetch_icord_cookies")
     def browser_fetch_icord_cookies(body: BrowserFetchIcordCookiesBody | None = None):
