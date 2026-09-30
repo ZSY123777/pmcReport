@@ -333,6 +333,22 @@ public class PvaImportController {
         return Result.success("导入完成", inventoryEditService.importJsonRows(mc, versionNo, rows));
     }
 
+    @PostMapping("/inventory-export/import-project-list-json")
+    public Result<Map<String, Object>> inventoryExportImportProjectListJson(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestBody(required = false) List<Map<String, Object>> rows
+    ) {
+        return Result.success("项目清单已同步", inventoryEditService.importProjectListJsonRows(mc, rows));
+    }
+
+    @PostMapping("/inventory-edit/import-project-list-json")
+    public Result<Map<String, Object>> inventoryEditImportProjectListJson(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestBody(required = false) List<Map<String, Object>> rows
+    ) {
+        return Result.success("项目清单已同步", inventoryEditService.importProjectListJsonRows(mc, rows));
+    }
+
     @PutMapping("/inventory-export/mark-all")
     public Result<Map<String, Object>> inventoryExportMarkAll(
             @RequestParam(value = "mc", required = false) String mc,

@@ -6,7 +6,7 @@
         <span class="inv-title-sub">SAP 库存明细</span>
       </h1>
       <p class="inv-desc">
-        支持在线维护或导出 Excel 维护；仅当月黄色列可修改。保存单条更新，提交全部全表更新。项目清单见第二 Tab / 导出 Excel 第二 Sheet（只读参考）。
+        支持在线维护或导出 Excel 维护；仅当月黄色列可修改。保存单条更新，提交全部全表更新。每人只见本人 MC/PC 相关库存与项目清单；仅管理员可在 Excel「项目清单」改黄列并随库存提交（不可新增项目行）。
       </p>
     </div>
     <div class="inv-hero-tags">

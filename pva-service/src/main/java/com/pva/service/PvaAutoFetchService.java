@@ -420,8 +420,5 @@ public class PvaAutoFetchService {
                         + "AND object_id = OBJECT_ID(N'dbo.PVA_AutoFetchLog')) "
                         + "CREATE NONCLUSTERED INDEX IX_PVA_AutoFetchLog_SourceKey "
                         + "ON dbo.PVA_AutoFetchLog (SourceKey, Id DESC)");
-        jdbcTemplate.execute(
-                "IF COL_LENGTH(N'dbo.PVA_AutoFetchLog', N'TriggerUser') IS NULL "
-                        + "ALTER TABLE dbo.PVA_AutoFetchLog ADD TriggerUser NVARCHAR(80) NULL");
     }
 }

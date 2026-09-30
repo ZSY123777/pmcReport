@@ -29,6 +29,9 @@ public class GlobalExceptionHandler {
         String msg = e.getMessage() == null ? "" : e.getMessage();
         if (msg.contains("Invalid object name") || msg.contains("对象名") || msg.contains("不存在")) {
             String table = extractMissingTable(msg);
+            if (table != null && table.startsWith("PP_")) {
+                return Result.error("投产需求计划表不存在：" + table + "，请在 ProjMTR 执行 sql/PP_ProdDemandPlan.sql");
+            }
             if (table != null && table.startsWith("BN_")) {
                 return Result.error("瓶颈明细表不存在：" + table + "，请重启 pva-service 或执行 sql/BottleneckDetail.sql");
             }

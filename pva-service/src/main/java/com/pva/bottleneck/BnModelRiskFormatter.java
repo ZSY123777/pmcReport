@@ -9,7 +9,6 @@ import org.apache.poi.xssf.usermodel.DefaultIndexedColorMap;
 import org.apache.poi.xssf.usermodel.XSSFColor;
 import org.apache.poi.xssf.usermodel.XSSFConditionalFormattingRule;
 import org.apache.poi.xssf.usermodel.XSSFPatternFormatting;
-import org.apache.poi.xssf.usermodel.XSSFSheet;
 
 /** 机种 Sheet 风险列着色（与瓶颈汇总图例一致）。 */
 final class BnModelRiskFormatter {
@@ -29,7 +28,7 @@ final class BnModelRiskFormatter {
     }
 
     static void apply(Sheet sheet, int firstRow, int lastRow) {
-        if (!(sheet instanceof XSSFSheet) || lastRow < firstRow) {
+        if (sheet == null || lastRow < firstRow) {
             return;
         }
         CellRangeAddress region = new CellRangeAddress(firstRow - 1, lastRow - 1,

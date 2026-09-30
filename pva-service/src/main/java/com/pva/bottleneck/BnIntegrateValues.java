@@ -265,6 +265,72 @@ public final class BnIntegrateValues {
         return "AG:" + group;
     }
 
+    /**
+     * 分机种去重：同一机种、同一制程下，BOM AlternateGroup 相同只出一块。
+     * 没有 AlternateGroup 的料号各自一块。
+     */
+    public String modelSheetAltKey(String model, String planProc, String pn) {
+        String alt = bomAlternateGroup(model, planProc, pn);
+        if (alt.isEmpty()) {
+            return "PN:" + pnKey(pn);
+        }
+        return "ALT:" + pnKey(model) + "\t" + BnOutLayout.resolvePlanProc(planProc) + "\t" + alt;
+    }
+
+    /**
+     * 分机种替代料：只取 BOM 清单里、与主料同一个 AlternateGroup、且同一机种同一制程的料号。
+     * Priority=1 排在最前；没有替代组时只返回本料号。
+     */
+    public List<String> bomSameAlternateGroupMembers(String model, String planProc, String pn) {
+        String self = pn == null ? "" : pn.trim();
+        String alt = bomAlternateGroup(model, planProc, self);
+        if (alt.isEmpty()) {
+            return self.isEmpty() ? List.of() : List.of(self);
+        }
+        Map<String, Integer> priorityByPn = new LinkedHashMap<>();
+        for (BomRow row : bomByKey.values()) {
+            if (row.pn == null || row.pn.isEmpty() || !alt.equals(row.alternateGroup)) {
+                continue;
+            }
+            if (!modelMatches(row.model, model) || !bomRowMatchesPlanProc(row.proc, planProc)) {
+                continue;
+            }
+            priorityByPn.merge(row.pn, row.priority, Math::min);
+        }
+        if (priorityByPn.isEmpty()) {
+            return self.isEmpty() ? List.of() : List.of(self);
+        }
+        List<String> members = new ArrayList<>(priorityByPn.keySet());
+        members.sort((a, b) -> {
+            int byPri = Integer.compare(priorityByPn.get(a), priorityByPn.get(b));
+            if (byPri != 0) {
+                return byPri;
+            }
+            return a.compareTo(b);
+        });
+        return members;
+    }
+
+    private String bomAlternateGroup(String model, String planProc, String pn) {
+        if (pn == null || pn.isEmpty()) {
+            return "";
+        }
+        String found = "";
+        for (BomRow row : bomByKey.values()) {
+            if (!pn.equals(row.pn) || row.alternateGroup == null || row.alternateGroup.isEmpty()) {
+                continue;
+            }
+            if (model != null && !model.isEmpty() && !modelMatches(row.model, model)) {
+                continue;
+            }
+            if (planProc != null && !planProc.isEmpty() && !bomRowMatchesPlanProc(row.proc, planProc)) {
+                continue;
+            }
+            return row.alternateGroup;
+        }
+        return found;
+    }
+
     public BigDecimal bomQty(String model, String planProc, String pn) {
         if (model == null || planProc == null || pn == null || pn.isEmpty()) {
             return BigDecimal.ZERO;
@@ -584,7 +650,8 @@ public final class BnIntegrateValues {
         loadBomFromRows(BnUserDataScope.queryForList(jdbc,
                 "SELECT ModelName, ProcessOrPcba, MaterialNo, SUM(Qty) AS Qty, MAX(Supplier) AS Supplier, "
                         + "MAX(IsDo) AS IsDo, MAX(ScrapRate) AS ScrapRate, MAX(Priority) AS Priority, "
-                        + "MAX(GroupNo) AS GroupNo, MAX(Description) AS Description, MAX(PartType) AS PartType, "
+                        + "MAX(GroupNo) AS GroupNo, MAX(AlternateGroup) AS AlternateGroup, "
+                        + "MAX(Description) AS Description, MAX(PartType) AS PartType, "
                         + "MAX(MaterialRev) AS MaterialRev FROM dbo.BN_BomList WHERE UploadUser=? "
                         + "GROUP BY ModelName, ProcessOrPcba, MaterialNo", user));
     }
@@ -610,6 +677,7 @@ public final class BnIntegrateValues {
             b.scrap = str(row.get("ScrapRate"));
             b.priority = parsePriority(row.get("Priority"));
             b.groupNo = str(row.get("GroupNo"));
+            b.alternateGroup = str(row.get("AlternateGroup"));
             b.description = str(row.get("Description"));
             b.partType = str(row.get("PartType"));
             b.versionRev = str(row.get("MaterialRev"));
@@ -896,5 +964,6 @@ public final class BnIntegrateValues {
         String versionRev = "";
         int priority = Integer.MAX_VALUE;
         String groupNo = "";
+        String alternateGroup = "";
     }
 }

@@ -74,6 +74,17 @@ public final class PvaMcScope {
         return value == null ? "" : String.valueOf(value).trim();
     }
 
+    public static String rowPc(Map<String, Object> row) {
+        if (row == null) {
+            return "";
+        }
+        Object value = row.get("PC");
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            value = row.get("Pc");
+        }
+        return value == null ? "" : String.valueOf(value).trim();
+    }
+
     /** 提交人与行上 MC（项目所属 MC）不一致，表示他人把项目改到了本 MC 范围。 */
     public static boolean isForeignSubmit(String lastSubmitUser, String rowMc) {
         String submit = lastSubmitUser == null ? "" : lastSubmitUser.trim();
@@ -93,6 +104,12 @@ public final class PvaMcScope {
      */
     public static boolean viewerHoldsProjectMc(String restrictMc, String projectNo, String projectName,
                                                String projectMc) {
+        return viewerHoldsProjectMcOrPc(restrictMc, projectNo, projectName, projectMc, "");
+    }
+
+    /** 项目清单上的 MC 或 PC 与登录名一致即可改该项目库存。 */
+    public static boolean viewerHoldsProjectMcOrPc(String restrictMc, String projectNo, String projectName,
+                                                   String projectMc, String projectPc) {
         if (restrictMc == null) {
             return true;
         }
@@ -102,11 +119,10 @@ public final class PvaMcScope {
         if (isBlankProject(projectNo) && isBlankProject(projectName)) {
             return true;
         }
-        String mc = projectMc == null ? "" : projectMc.trim();
-        if (mc.isEmpty() || "NA".equalsIgnoreCase(mc)) {
-            return false;
+        if (matches(projectMc, restrictMc) || matches(projectPc, restrictMc)) {
+            return true;
         }
-        return matches(mc, restrictMc);
+        return false;
     }
 
     private static boolean isBlankProject(String value) {
@@ -125,13 +141,26 @@ public final class PvaMcScope {
             return false;
         }
         String mc = rowMc(row);
-        if (!mc.isEmpty() && !"NA".equalsIgnoreCase(mc)) {
-            return matches(mc, restrictMc);
+        if (!mc.isEmpty() && !"NA".equalsIgnoreCase(mc) && matches(mc, restrictMc)) {
+            return true;
+        }
+        String pc = rowPc(row);
+        if (!pc.isEmpty() && !"NA".equalsIgnoreCase(pc) && matches(pc, restrictMc)) {
+            return true;
         }
         if (projectKeys == null || projectKeys.isEmpty()) {
             return false;
         }
         return containsProjectKey(row, projectKeys);
+    }
+
+    /** 登录名与行上 MC 或 PC 一致即可维护该行（看全部账号不在此判断）。 */
+    public static boolean viewerOwnsRow(String viewer, Map<String, Object> row) {
+        String name = viewer == null ? "" : viewer.trim();
+        if (name.isEmpty() || row == null) {
+            return false;
+        }
+        return matches(rowMc(row), name) || matches(rowPc(row), name);
     }
 
     private static boolean containsProjectKey(Map<String, Object> row, Set<String> projectKeys) {

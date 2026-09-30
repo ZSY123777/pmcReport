@@ -181,8 +181,9 @@ final class BnWorksheetFormulaFixer {
             if (body == null || body.isEmpty()) {
                 body = "\"\"";
             }
-            body = BnOoxmlFormulaSanitizer.prepareForStorage(body);
-            cell.append("<f t=\"normal\">").append(escapeXml(body)).append("</f>");
+            cell.append("<f t=\"normal\">")
+                    .append(BnOoxmlFormulaSanitizer.formatFormulaBodyForXmlStorage(body))
+                    .append("</f>");
             pos = pf.endIndex;
         }
         return cell.toString();
@@ -241,10 +242,6 @@ final class BnWorksheetFormulaFixer {
             idx = p + 2;
         }
         return -1;
-    }
-
-    private static String escapeXml(String text) {
-        return text.replace("&", "&amp;").replace("<", "&lt;");
     }
 
     private static final class SharedMaster {

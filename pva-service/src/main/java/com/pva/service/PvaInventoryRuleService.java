@@ -248,11 +248,6 @@ public class PvaInventoryRuleService {
         if (versionNo == null || !tableExists("PVA_BomCatalog")) {
             return;
         }
-        jdbcTemplate.execute(
-                "IF COL_LENGTH(N'dbo.PVA_BomCatalog', N'SixMonthDemand') IS NULL "
-                        + "ALTER TABLE dbo.PVA_BomCatalog ADD SixMonthDemand DECIMAL(18,4) NULL; "
-                        + "IF COL_LENGTH(N'dbo.PVA_BomCatalog', N'VersionNo') IS NULL "
-                        + "ALTER TABLE dbo.PVA_BomCatalog ADD VersionNo CHAR(6) NULL");
         jdbcTemplate.query(
                 "SELECT MaterialNo, ROUND(SUM(ISNULL(SixMonthDemand, 0)), 0) AS Qty "
                         + "FROM dbo.PVA_BomCatalog WHERE VersionNo = ? GROUP BY MaterialNo",

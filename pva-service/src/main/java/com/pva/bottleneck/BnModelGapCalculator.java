@@ -90,9 +90,6 @@ final class BnModelGapCalculator {
     private static BigDecimal mainRowDemand(BnDemandSummaryValues demandSummary, BnPeriodQtyValues periodQty,
                                             String model, String pn, String planProc, int planExcelRow,
                                             BigDecimal qtyFactor, String period, String periodGroup) {
-        if (demandSummary != null && demandSummary.hasData() && periodGroup != null && !periodGroup.isEmpty()) {
-            return demandSummary.qty(periodGroup, model, pn, demandSummary.versionFor(model, pn), period);
-        }
         BigDecimal planWeek = resolvePlanWeek(periodQty, model, planProc, planExcelRow, period);
         return nz(planWeek).multiply(qtyFactor);
     }

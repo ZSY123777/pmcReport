@@ -1,6 +1,7 @@
 package com.pva.service;
 
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.DataValidation;
 import org.apache.poi.ss.usermodel.DataValidationConstraint;
@@ -53,7 +54,7 @@ public class PvaInventoryXlsmExporter {
 
     private static final String TEMPLATE = "/templates/PVA_InventorySubmit.zip";
     /** 与 scripts/PvaSubmitInventory.bas 中 PVA_MACRO_VERSION 保持一致 */
-    public static final String MACRO_VERSION = "submit-v51";
+    public static final String MACRO_VERSION = "submit-v66";
     /** 0-based：第 1 行按钮、第 2 行英文字段名、第 3 行中文表头、第 4 行起数据 */
     private static final int DB_FIELD_ROW_IDX = 1;
     private static final int HEADER_ROW_IDX = 2;
@@ -430,8 +431,15 @@ public class PvaInventoryXlsmExporter {
                     PvaInventoryEditService.inventoryEditExportExcludedHeaders(),
                     preloadedRows, reservedTopRows);
             workbook.createSheet(PROJECT_LIST_SHEET);
-            // 参考清单必须全量；库存数据行仍按 viewer/MC 在 writeInventoryEditExportSheet 内过滤
-            reportService.writeProjectListReferenceSheet(workbook, PROJECT_LIST_SHEET, versionNo);
+            Set<String> projectListHighlight = java.util.Collections.emptySet();
+            if (includeSubmit && viewAllService.canEditInventoryData(viewer)) {
+                projectListHighlight = PvaProjectListService.editableSheetHeaders();
+            }
+            reportService.writeProjectListReferenceSheet(workbook, PROJECT_LIST_SHEET, versionNo, viewer,
+                    projectListHighlight);
+            if (includeSubmit && viewAllService.canEditInventoryData(viewer)) {
+                writeProjectListSubmitSnapshot(workbook);
+            }
             Map<String, Integer> fieldToCol;
             if (includeSubmit) {
                 fieldToCol = addSubmitLinkBanner(workbook, viewer, versionNo);
@@ -705,8 +713,6 @@ public class PvaInventoryXlsmExporter {
             return;
         }
         DataValidationHelper helper = sheet.getDataValidationHelper();
-        addListValidation(sheet, helper, fieldToCol.get("SharedType"), DATA_START_ROW_IDX, lastRow0,
-                new String[] { "公用", "专用" });
         addListValidation(sheet, helper, fieldToCol.get("ConsumeRule"), DATA_START_ROW_IDX, lastRow0,
                 new String[] { "正常消耗", "缓慢消耗", "无法消耗" });
     }
@@ -744,12 +750,6 @@ public class PvaInventoryXlsmExporter {
             xml = xml.replaceAll("<dataValidations[^>]*>[\\s\\S]*?</dataValidations>", "");
             StringBuilder inner = new StringBuilder();
             int count = 0;
-            Integer sharedCol = fieldToCol.get("SharedType");
-            if (sharedCol != null) {
-                appendListValidationXml(inner, sharedCol.intValue(), firstExcelRow, lastDataExcelRow,
-                        new String[]{"公用", "专用"});
-                count++;
-            }
             Integer consumeCol = fieldToCol.get("ConsumeRule");
             if (consumeCol != null) {
                 appendListValidationXml(inner, consumeCol.intValue(), firstExcelRow, lastDataExcelRow,
@@ -880,9 +880,16 @@ public class PvaInventoryXlsmExporter {
         setCell(cfg, 2, 0, "VersionNo");
         setCell(cfg, 2, 1, versionNo == null ? "" : versionNo.trim());
         setCell(cfg, 3, 0, "CanEdit");
-        setCell(cfg, 3, 1, viewAllService.canEditMcData(viewer) ? "Y" : "N");
+        setCell(cfg, 3, 1, viewAllService.canEditInventoryData(viewer) ? "Y" : "N");
         setCell(cfg, 4, 0, "MacroVersion");
         setCell(cfg, 4, 1, MACRO_VERSION);
+        setCell(cfg, 5, 0, "CanEditProjectList");
+        setCell(cfg, 5, 1, viewAllService.canEditInventoryData(viewer) ? "Y" : "N");
+        setCell(cfg, 6, 0, "ProjectListSheet");
+        setCell(cfg, 6, 1, PROJECT_LIST_SHEET);
+        setCell(cfg, 7, 0, "ProjectListHeaderRow");
+        setCell(cfg, 8, 0, "ProjectListOrigStartCol");
+        setCell(cfg, 9, 0, "ProjectListKeyCol");
         setCell(cfg, 18, 0, "MsgNewRow");
         setCell(cfg, 18, 1, "禁止新增行");
         setCell(cfg, 19, 0, "MsgSourceEdit");
@@ -964,7 +971,8 @@ public class PvaInventoryXlsmExporter {
         }
         String mc = viewer == null ? "" : viewer.trim();
         String version = versionNo == null ? "" : versionNo.trim();
-        String canEdit = viewAllService.canEditMcData(viewer) ? "Y" : "N";
+        String canEdit = viewAllService.canEditInventoryData(viewer) ? "Y" : "N";
+        String canEditProjectList = viewAllService.canEditInventoryData(viewer) ? "Y" : "N";
         setCell(sheet, 0, 25, publicApiBase);
         setCell(sheet, 0, 26, mc);
         setCell(sheet, 0, 27, version);
@@ -976,12 +984,15 @@ public class PvaInventoryXlsmExporter {
             int origStart0 = maxDataCol;
             int origFullStart0 = origStart0 + ORIG_FIELD_COUNT;
             writeOriginSnapshot(workbook, sheet, fieldToCol, origStart0);
-            writeFullOriginSnapshot(workbook, sheet, headerRow, origFullStart0);
+            // 非黄列防篡改由服务端 import 校验；不再为每个可见列写 Full 快照（否则 BD~DP 整段隐藏列）
             writeMacroConfig(workbook, sheet, lastDataRow, fieldToCol, maxDataCol, origStart0, origFullStart0, headerRow);
+            hideInventoryMetaColumns(sheet, origStart0);
         } else {
             writeMacroConfig(workbook, sheet, lastDataRow, fieldToCol, 0, 0, 0, headerRow);
         }
-        setCell(sheet, 0, 40, String.valueOf(lastDataRow));
+        writeSubmitColumnMapRow(sheet, fieldToCol);
+        setCell(sheet, 0, 30, canEditProjectList);
+        setCell(sheet, 0, 41, String.valueOf(lastDataRow));
         styleMacroConfigCells(workbook, sheet);
         fixInventoryAutoFilter(sheet);
         defineConfigNames(workbook);
@@ -999,6 +1010,170 @@ public class PvaInventoryXlsmExporter {
             Cell cell = row.getCell(c);
             if (cell != null) {
                 cell.setCellStyle(style);
+            }
+        }
+    }
+
+    /** 仅隐藏 10 列提交快照（工厂/物料/仓库 + 7 个黄列），供宏对比改动。 */
+    private void hideInventoryMetaColumns(Sheet sheet, int origStart0) {
+        if (sheet == null || origStart0 <= 0) {
+            return;
+        }
+        int lastSnapCol0 = origStart0 + SUBMIT_LABEL_TO_FIELD.length - 1;
+        hideColumnRange(sheet, origStart0, lastSnapCol0);
+    }
+
+    /** 项目清单：隐藏列存导出快照，宏只提交黄列相对快照有改动的行/字段。 */
+    private static void writeProjectListSubmitSnapshot(Workbook workbook) {
+        Sheet pl = workbook.getSheet(PROJECT_LIST_SHEET);
+        Sheet cfg = workbook.getSheet(CONFIG_SHEET);
+        if (pl == null || cfg == null) {
+            return;
+        }
+        int headerRow0 = findProjectListHeaderRow0(pl);
+        if (headerRow0 < 0) {
+            return;
+        }
+        Row header = pl.getRow(headerRow0);
+        if (header == null) {
+            return;
+        }
+        int lastCol0 = -1;
+        int keyCol0 = -1;
+        for (Cell cell : header) {
+            if (cell == null) {
+                continue;
+            }
+            String text = projectListHeaderText(cell);
+            if (!text.isEmpty()) {
+                lastCol0 = Math.max(lastCol0, cell.getColumnIndex());
+                if (keyCol0 < 0 && isProjectListKeyHeader(text)) {
+                    keyCol0 = cell.getColumnIndex();
+                }
+            }
+        }
+        if (lastCol0 < 0 || keyCol0 < 0) {
+            return;
+        }
+        int origStart0 = CellReference.convertColStringToIndex("IE");
+        CellStyle snapStyle = whiteInvisibleStyle(workbook);
+        int lastRow = pl.getLastRowNum();
+        for (int r = headerRow0 + 1; r <= lastRow; r++) {
+            Row row = pl.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            if (isBlankRowKey(row, header, lastCol0)) {
+                continue;
+            }
+            for (int c = 0; c <= lastCol0; c++) {
+                Cell src = row.getCell(c);
+                Cell dst = row.getCell(origStart0 + c);
+                if (dst == null) {
+                    dst = row.createCell(origStart0 + c);
+                }
+                copyCellValueForSnapshot(src, dst);
+                dst.setCellStyle(snapStyle);
+            }
+        }
+        hideColumnRange(pl, origStart0, origStart0 + lastCol0);
+        setCell(cfg, 7, 1, String.valueOf(headerRow0 + 1));
+        setCell(cfg, 8, 1, String.valueOf(origStart0 + 1));
+        setCell(cfg, 9, 1, String.valueOf(keyCol0 + 1));
+    }
+
+    private static final DataFormatter PROJECT_LIST_FMT = new DataFormatter();
+
+    private static String projectListHeaderText(Cell cell) {
+        if (cell == null) {
+            return "";
+        }
+        String text = PROJECT_LIST_FMT.formatCellValue(cell);
+        return text == null ? "" : text.trim();
+    }
+
+    private static boolean isProjectListKeyHeader(String h) {
+        if (h == null || h.isEmpty()) {
+            return false;
+        }
+        return "代码".equals(h) || "PROJECTCODE".equalsIgnoreCase(h) || "项目代码".equals(h);
+    }
+
+    private static int findProjectListHeaderRow0(Sheet sheet) {
+        for (int r = 0; r <= Math.min(4, sheet.getLastRowNum()); r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            for (Cell cell : row) {
+                if (cell == null) {
+                    continue;
+                }
+                if (isProjectListKeyHeader(projectListHeaderText(cell))) {
+                    return r;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static boolean isBlankRowKey(Row row, Row header, int lastCol0) {
+        for (int c = 0; c <= lastCol0; c++) {
+            Cell h = header.getCell(c);
+            if (h == null) {
+                continue;
+            }
+            String t = projectListHeaderText(h);
+            if (isProjectListKeyHeader(t)) {
+                Cell key = row.getCell(c);
+                if (key != null && key.getCellType() != org.apache.poi.ss.usermodel.CellType.BLANK) {
+                    String v = key.toString().trim();
+                    if (!v.isEmpty()) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private static void copyCellValueForSnapshot(Cell src, Cell dst) {
+        if (src == null) {
+            dst.setBlank();
+            return;
+        }
+        switch (src.getCellType()) {
+            case STRING:
+                dst.setCellValue(src.getStringCellValue());
+                break;
+            case NUMERIC:
+                dst.setCellValue(src.getNumericCellValue());
+                break;
+            case BOOLEAN:
+                dst.setCellValue(src.getBooleanCellValue());
+                break;
+            case FORMULA:
+                try {
+                    dst.setCellValue(src.getNumericCellValue());
+                } catch (Exception ex) {
+                    dst.setCellValue(src.getStringCellValue());
+                }
+                break;
+            default:
+                dst.setBlank();
+                break;
+        }
+    }
+
+    private static void hideColumnRange(Sheet sheet, int firstCol0, int lastCol0) {
+        if (sheet == null || lastCol0 < firstCol0) {
+            return;
+        }
+        for (int c = firstCol0; c <= lastCol0; c++) {
+            try {
+                sheet.setColumnHidden(c, true);
+            } catch (Exception ignored) {
+                /* POI / 列宽极限 */
             }
         }
     }
@@ -1088,13 +1263,21 @@ public class PvaInventoryXlsmExporter {
             }
             fieldToCol.put(dbField, Integer.valueOf(col1));
         }
+        writeSubmitColumnMapRow(sheet, fieldToCol);
+        return fieldToCol;
+    }
+
+    /** 列映射写在 AF~AO（1-based 32~41），勿占用 AE 的 CanEditProjectList。 */
+    private static void writeSubmitColumnMapRow(Sheet sheet, Map<String, Integer> fieldToCol) {
+        if (sheet == null || fieldToCol == null) {
+            return;
+        }
         for (int i = 0; i < SUBMIT_LABEL_TO_FIELD.length; i++) {
             Integer col = fieldToCol.get(SUBMIT_LABEL_TO_FIELD[i][1]);
             if (col != null) {
-                setCell(sheet, 0, 30 + i, String.valueOf(col.intValue()));
+                setCell(sheet, 0, 31 + i, String.valueOf(col.intValue()));
             }
         }
-        return fieldToCol;
     }
 
     private static int maxHeaderColumn(Row headerRow) {
@@ -1143,44 +1326,6 @@ public class PvaInventoryXlsmExporter {
                     val = readRowCell(dataRow, col.intValue());
                 }
                 int snapCol = origStart0 + i;
-                setCell(dataSheet, r, snapCol, val);
-                Cell snap = dataSheet.getRow(r).getCell(snapCol);
-                if (snap != null) {
-                    snap.setCellStyle(invisible);
-                }
-            }
-        }
-    }
-
-    /** 非黄色列快照：紧接黄列快照之后，按源列索引对齐。 */
-    private void writeFullOriginSnapshot(Workbook workbook, Sheet dataSheet, Row headerRow, int origFullStart0) {
-        if (headerRow == null) {
-            return;
-        }
-        CellStyle invisible = whiteInvisibleStyle(workbook);
-        Set<String> editableLabels = PvaInventoryEditService.editableExportHeaders();
-        List<int[]> frozenCols = new ArrayList<int[]>();
-        for (Cell headerCell : headerRow) {
-            if (headerCell == null) {
-                continue;
-            }
-            String label = readCellText(headerCell);
-            if (label.isEmpty() || editableLabels.contains(label) || IDENTITY_EXPORT_HEADERS.contains(label)
-                    || AUDIT_EXPORT_HEADERS.contains(label)) {
-                continue;
-            }
-            frozenCols.add(new int[]{headerCell.getColumnIndex()});
-        }
-        if (frozenCols.isEmpty()) {
-            return;
-        }
-        int lastRow = dataSheet.getLastRowNum();
-        for (int r = DATA_START_ROW_IDX; r <= lastRow; r++) {
-            Row dataRow = dataSheet.getRow(r);
-            for (int[] frozen : frozenCols) {
-                int col0 = frozen[0];
-                String val = readRowCell(dataRow, col0 + 1);
-                int snapCol = origFullStart0 + col0;
                 setCell(dataSheet, r, snapCol, val);
                 Cell snap = dataSheet.getRow(r).getCell(snapCol);
                 if (snap != null) {
@@ -1251,6 +1396,7 @@ public class PvaInventoryXlsmExporter {
         createName(workbook, "PVA_Mc", "PVA_Inventory!$AA$1");
         createName(workbook, "PVA_VersionNo", "PVA_Inventory!$AB$1");
         createName(workbook, "PVA_CanEdit", "PVA_Inventory!$AC$1");
+        createName(workbook, "PVA_CanEditProjectList", "PVA_Inventory!$AE$1");
         createName(workbook, "PVA_FrozenCols", "_PVA!$B$21");
         createName(workbook, "PVA_OrigStart", "_PVA!$B$22");
         createName(workbook, "PVA_OrigFullStart", "_PVA!$B$18");

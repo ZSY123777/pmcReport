@@ -8,6 +8,7 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 
 import java.io.InputStream;
+import java.util.Collections;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,9 +23,33 @@ public final class PvaInventoryImportExcelParser {
     private PvaInventoryImportExcelParser() {
     }
 
-    public static List<Map<String, String>> parseRows(InputStream input) throws Exception {
-        DataFormatter formatter = new DataFormatter();
+    public static final class ParsedWorkbook {
+        public final List<Map<String, String>> inventoryRows;
+        public final List<Map<String, String>> projectListRows;
+
+        public ParsedWorkbook(List<Map<String, String>> inventoryRows,
+                                List<Map<String, String>> projectListRows) {
+            this.inventoryRows = inventoryRows == null
+                    ? Collections.<Map<String, String>>emptyList() : inventoryRows;
+            this.projectListRows = projectListRows == null
+                    ? Collections.<Map<String, String>>emptyList() : projectListRows;
+        }
+    }
+
+    public static ParsedWorkbook parseWorkbook(InputStream input) throws Exception {
         try (Workbook workbook = WorkbookFactory.create(input)) {
+            List<Map<String, String>> inventory = parseInventorySheet(workbook);
+            List<Map<String, String>> projectList = PvaProjectListSheetParser.parseRows(workbook);
+            return new ParsedWorkbook(inventory, projectList);
+        }
+    }
+
+    public static List<Map<String, String>> parseRows(InputStream input) throws Exception {
+        return parseWorkbook(input).inventoryRows;
+    }
+
+    private static List<Map<String, String>> parseInventorySheet(Workbook workbook) throws Exception {
+        DataFormatter formatter = new DataFormatter();
             Sheet sheet = resolveSheet(workbook);
             if (sheet == null) {
                 throw new IllegalArgumentException("Excel 中没有工作表");
@@ -70,7 +95,6 @@ public final class PvaInventoryImportExcelParser {
                 throw new IllegalArgumentException("Excel 中未读到有效数据行，请确认文件来自 SAP 库存明细导出且未删改表头");
             }
             return rows;
-        }
     }
 
     private static Sheet resolveSheet(Workbook workbook) {

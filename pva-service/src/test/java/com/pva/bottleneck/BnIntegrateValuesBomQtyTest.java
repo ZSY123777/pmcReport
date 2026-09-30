@@ -29,6 +29,28 @@ class BnIntegrateValuesBomQtyTest {
                 values.bomQty("M1", BnOutLayout.ITEM_PCBA, "350-0016")));
     }
 
+    @Test
+    void modelSheetAltsStayInsideBomAlternateGroup() {
+        BnIntegrateValues values = loadBom(List.of(
+                bomAlt("M1", "COC", "100-0001", "AG-1", 1),
+                bomAlt("M1", "COC", "100-0002", "AG-1", 2),
+                bomAlt("M1", "COC", "100-0009", "AG-2", 1),
+                bomAlt("M1", "504-SMT", "100-0003", "AG-1", 1)));
+        assertEquals(List.of("100-0001", "100-0002"),
+                values.bomSameAlternateGroupMembers("M1", "COC", "100-0002"));
+        assertEquals("ALT:" + "M1".toUpperCase() + "\tCOC\tAG-1",
+                values.modelSheetAltKey("M1", "COC", "100-0002"));
+        assertEquals(List.of("100-0009"),
+                values.bomSameAlternateGroupMembers("M1", "COC", "100-0009"));
+    }
+
+    private static Map<String, Object> bomAlt(String model, String proc, String pn, String alt, int priority) {
+        Map<String, Object> m = bomRow(model, proc, pn, "1");
+        m.put("AlternateGroup", alt);
+        m.put("Priority", priority);
+        return m;
+    }
+
     private static BnIntegrateValues loadBom(List<Map<String, Object>> bomRows) {
         JdbcTemplate jdbc = new JdbcTemplate() {
             @Override

@@ -5,8 +5,8 @@
         <div>
           <h1>项目价值分析 · SAP 库存明细导出</h1>
           <p>
-            导出内容与「数据查询 → SAP库存值明细」一致（含项目匹配、消耗规则、是否策略、项目阶段、PM/PDM/MC 等），
-            并按当前 MC 过滤。修改 Excel 后在此导入，仅更新可编辑列。
+            导出内容与「数据查询 → SAP库存值明细」一致（含项目匹配、消耗规则、是否策略、PM/MC/PC 等），
+            并按当前登录 MC/PC 过滤。修改 Excel 后在此导入，仅更新可编辑列。
             <strong>仅当月 VersionNo 可导入/提交</strong>，上月及更早版本只读导出（无提交按钮）。
           </p>
         </div>
@@ -34,13 +34,13 @@
         <div class="exp-rules">
           <h3>可修改列（其余列导入时忽略）</h3>
           <ul>
-            <li><strong>项目</strong> — 修改后自动带出项目号、项目阶段、PM、PDM、MC</li>
+            <li><strong>项目</strong> — 修改后自动带出项目号、PM、MC、PC</li>
             <li><strong>物料归属、处理建议、公用/专用、备注、消耗规则、消耗原因备注</strong></li>
           </ul>
           <h3>只读（系统自动计算，请勿在 Excel 中改）</h3>
           <ul>
             <li><strong>是否策略</strong> — 库位 = 9039 时为「是」，否则「否」</li>
-            <li><strong>项目阶段、PM、PDM、MC、项目号</strong> — 随项目从项目清单带出</li>
+            <li><strong>PM、MC、PC、项目号</strong> — 随项目从项目清单带出</li>
           </ul>
           <p class="hint">
             当月导出为 .xlsm，表头含 <strong>提交改动 / 全部提交</strong> 按钮（需启用宏；看全部账号只读）。
@@ -161,7 +161,7 @@ export default {
         const res = await importInventoryReport(this.versionNo, file)
         const data = res.data?.data || {}
         this.lastImport = data
-        ElMessage.success(`导入完成：更新 ${data.updated || 0} 行`)
+        ElMessage.success(`${res.data?.message || '导入完成'}：更新 ${data.updated || 0} 行`)
         if (data.errors && data.errors.length) {
           ElMessage.warning(data.errors.slice(0, 3).join('；'))
         }

@@ -21,7 +21,8 @@ public final class PvaPageCatalog {
             "pvaProjectList",
             "pvaInventoryEdit",
             "pvaBottleneckDetail",
-            "pvaDemandSummary"
+            "pvaDemandSummary",
+            "pvaProdDemandPlan"
     ));
 
     private PvaPageCatalog() {
@@ -37,6 +38,7 @@ public final class PvaPageCatalog {
         add(list, "pvaInventoryEdit", "SAP库存明细", "项目价值分析", "/pvaInventoryEdit/");
         add(list, "pvaBottleneckDetail", "瓶颈明细", "瓶颈", "/pvaBottleneckDetail/");
         add(list, "pvaDemandSummary", "RD需求汇总", "瓶颈", "/pvaDemandSummary/");
+        add(list, "pvaProdDemandPlan", "投产需求计划", "瓶颈", "/pvaProdDemandPlan/");
         return Collections.unmodifiableList(list);
     }
 

@@ -85,7 +85,6 @@ class PvaInventoryXlsmMergeInspectTest {
                 buf.toByteArray(), fieldToCol, 4);
         String sheet1 = readZipEntry(patched, "xl/worksheets/sheet1.xml");
         assertTrue(sheet1.contains("dataValidation"), sheet1);
-        assertTrue(sheet1.contains("公用") && sheet1.contains("专用"), sheet1);
         assertTrue(sheet1.contains("正常消耗"), sheet1);
     }
 

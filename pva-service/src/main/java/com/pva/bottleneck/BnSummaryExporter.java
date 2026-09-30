@@ -42,6 +42,7 @@ public final class BnSummaryExporter {
         Sheet detailSheet = wb.createSheet(BnSummaryLayout.SHEET);
         Sheet riskSheet = wb.createSheet(BnSummaryLayout.SHEET_RISK);
         initSummarySheet(detailSheet, ctx, theme);
+        writeDemandScopeLabel(detailSheet, theme);
         initSummarySheet(riskSheet, ctx, theme);
         int rowDetail = BnSummaryLayout.ROW_DATA_START;
         int rowRisk = BnSummaryLayout.ROW_DATA_START;
@@ -134,6 +135,11 @@ public final class BnSummaryExporter {
                 BnSummaryLayout.COL_TYPE - 1, lastCol - 1));
     }
 
+    private static void writeDemandScopeLabel(Sheet sheet, BnSummarySheetTheme theme) {
+        BnExportCells.header(sheet, BnSummaryLayout.ROW_DEMAND_SCOPE_LABEL, BnSummaryLayout.COL_MODEL,
+                BnSummaryLayout.DEMAND_SCOPE_LABEL, theme.legend);
+    }
+
     private void writeRiskLegend(Sheet sheet, BnSummarySheetTheme theme) {
         CellStyle[] typeStyles = {theme.legend, theme.riskEmergency, theme.riskHigh, theme.riskPotential, theme.riskNew};
         for (int i = 0; i < RISK_LEGEND.length; i++) {
@@ -202,12 +208,11 @@ public final class BnSummaryExporter {
         int ordBefore = BnSummaryLayout.orderGapBeforeRow(blockFirst, pnHeaderRows, planCount, otherCount);
         int ordAfter = BnSummaryLayout.orderGapAfterRow(blockFirst, pnHeaderRows, planCount, otherCount);
         int blockEnd = blockFirst + BnSummaryLayout.blockSize(planCount, otherCount, pnHeaderRows) - 1;
-        int lastWeekCol = BnSummaryLayout.COL_WEEK_START + ctx.weekCount() - 1;
 
         String proc = mat.processOrPcba;
         String pn = mat.materialNo;
         if (!altGroupSiblings) {
-            writeIdentityRow(sheet, values, theme, mat, blockFirst, mat.materialNo);
+            writeIdentityRow(sheet, ctx, values, theme, mat, blockFirst, mat.materialNo);
         }
 
         for (int i = 0; i < planCount; i++) {
@@ -264,12 +269,9 @@ public final class BnSummaryExporter {
                     theme.weekOrderGapWeekCell(w - 1, ltDays, periodLabels));
         }
 
-        String risk = BnSummaryRiskSupport.evaluateOrderGapRisk(
-                values, demandSummary, periodQty, pn, proc, partition.allModels(), periodLabels, ltDays);
-
         // 合并列每行写同值，筛选时整块保留；大替代组跳过料号列，避免覆盖各替代料行
-        repeatIdentityColumnsForMerge(sheet, values, blockFirst, blockEnd, altGroupSiblings, altMembers, mat, theme,
-                planCount, otherCount, pnHeaderRows);
+        repeatIdentityColumnsForMerge(sheet, ctx, values, blockFirst, blockEnd, altGroupSiblings, altMembers, mat,
+                theme, planCount, otherCount, pnHeaderRows);
         // ① 再合并居上：仅 A~K，备注/机种类型列不合并
         mergeIdentityColumns(sheet, blockFirst, blockEnd, !altGroupSiblings);
         applyMergeTopAlign(sheet, blockFirst, theme);
@@ -285,7 +287,9 @@ public final class BnSummaryExporter {
         }
         paintAggregateWeekColumns(sheet, theme, ctx, ltDays, totalBefore, totalAfter, arrival,
                 gapBefore, gapAfter, ordBefore, ordAfter);
-        // ② 框线：A~K 块外框；L/M 组内无横线，备注风险仅首行填色
+        // ② 框线：A~K 块外框；L/M 组内无横线，备注风险仅首行填色。
+        String risk = BnSummaryRiskSupport.evaluateOrderGapRisk(
+                values, demandSummary, periodQty, pn, proc, partition.allModels(), periodLabels, ltDays);
         BnSummaryBorderPainter.paintBlock(sheet, blockFirst, blockEnd, theme, risk, !altGroupSiblings);
         lastDataRow = Math.max(lastDataRow, blockEnd);
     }
@@ -300,11 +304,13 @@ public final class BnSummaryExporter {
     }
 
     /** 块首 I~K：仅当前行料号（大替代组不在此合并组内合计）。 */
-    private void writeIdentityRow(Sheet sheet, BnIntegrateValues values, BnSummarySheetTheme theme,
+    private void writeIdentityRow(Sheet sheet, BnExportContext ctx, BnIntegrateValues values, BnSummarySheetTheme theme,
                                   BnExportContext.MaterialBlock mat, int row, String pn) {
         BnExportCells.value(sheet, row, BnSummaryLayout.COL_TYPE,
                 mat.partType.isEmpty() ? null : mat.partType, theme.bodyMergeTop, theme.bodyQty);
-        BnExportCells.value(sheet, row, BnSummaryLayout.COL_BUY, values.matBuy(pn), theme.bodyMergeTop, theme.bodyQty);
+        String pnAddr = BnExcelRef.addr(BnSummaryLayout.COL_PN, row);
+        BnExportCells.formula(sheet, row, BnSummaryLayout.COL_BUY,
+                BnFormulaBuilder.matVlookup(ctx, BnSourceCols.MAT_BUY, pnAddr, "\"\""), theme.bodyMergeTop);
         BnExportCells.value(sheet, row, BnSummaryLayout.COL_PROC,
                 BnOutLayout.processDisplay(mat.processOrPcba), theme.bodyMergeTop, theme.bodyQty);
         BnExportCells.value(sheet, row, BnSummaryLayout.COL_PN, pn, theme.bodyMergeTop, theme.bodyQty);
@@ -312,24 +318,42 @@ public final class BnSummaryExporter {
                 mat.versionRev.isEmpty() ? null : mat.versionRev, theme.bodyMergeTop, theme.bodyQty);
         BnExportCells.value(sheet, row, BnSummaryLayout.COL_DESC,
                 mat.description.isEmpty() ? null : mat.description, theme.bodyMergeTop, theme.bodyQty);
-        String supp = values.bomSupplierForPn(pn);
-        if (supp.isEmpty()) {
-            supp = values.matManufacturer(pn);
-        }
-        BnExportCells.value(sheet, row, BnSummaryLayout.COL_SUPP, supp.isEmpty() ? null : supp,
-                theme.bodyMergeTop, theme.bodyQty);
-        BnExportCells.value(sheet, row, BnSummaryLayout.COL_LT, values.matLtDays(pn), theme.bodyMergeTop, theme.bodyQty);
-        putQty(sheet, row, BnSummaryLayout.COL_STK, values.summaryStockQty(pn), theme);
-        putQty(sheet, row, BnSummaryLayout.COL_PRPO, values.summaryPrPo(pn), theme);
-        putQty(sheet, row, BnSummaryLayout.COL_PO, values.summaryPoExec(pn), theme);
+        String bomSupp = BnFormulaBuilder.bomSupplierVlookup(ctx, pnAddr);
+        String matMfg = BnFormulaBuilder.matVlookup(ctx, BnSourceCols.MAT_MFG, pnAddr, "\"\"");
+        BnExportCells.formula(sheet, row, BnSummaryLayout.COL_SUPP,
+                "IF(" + bomSupp + "=\"\"," + matMfg + "," + bomSupp + ")", theme.bodyMergeTop);
+        BnExportCells.formula(sheet, row, BnSummaryLayout.COL_LT,
+                BnFormulaBuilder.matLtVlookup(ctx, pnAddr), theme.bodyQty);
+        putInventoryFormula(sheet, row, BnSummaryLayout.COL_STK,
+                BnFormulaBuilder.summaryStockQty(ctx, pnAddr), theme);
+        putInventoryFormula(sheet, row, BnSummaryLayout.COL_PRPO,
+                BnFormulaBuilder.summaryPrPo(ctx, pnAddr), theme);
+        putInventoryFormula(sheet, row, BnSummaryLayout.COL_PO,
+                BnFormulaBuilder.summaryPoExec(ctx, pnAddr), theme);
     }
 
-    private static void writeModelParentCols(Sheet sheet, BnSummarySheetTheme theme, BnExportContext.MaterialBlock mat,
-                                             BnIntegrateValues values, int row) {
+    private static void putInventoryFormula(Sheet sheet, int row, int col, String formula, BnSummarySheetTheme theme) {
+        BnExportCells.formula(sheet, row, col, formula, theme.colBorderOnlyQtyTop);
+    }
+
+    private static void writeModelParentCols(Sheet sheet, BnExportContext ctx, BnSummarySheetTheme theme,
+                                             BnExportContext.MaterialBlock mat, int row) {
         BnExportCells.value(sheet, row, BnSummaryLayout.COL_PARENT,
                 mat.parentPn.isEmpty() ? null : mat.parentPn, theme.body, theme.bodyQty);
-        BnExportCells.value(sheet, row, BnSummaryLayout.COL_PARENT_STK,
-                values.parentStockQty(mat.parentPn), theme.body, theme.bodyQty);
+        String parentAddr = BnExcelRef.addr(BnSummaryLayout.COL_PARENT, row);
+        BnExportCells.formula(sheet, row, BnSummaryLayout.COL_PARENT_STK,
+                "IF(" + parentAddr + "=\"\",\"\"," + BnFormulaBuilder.parentStockQty(ctx, parentAddr) + ")",
+                theme.bodyQty);
+    }
+
+    private static void writeDemandWeekCell(Sheet sheet, BnExportContext ctx, BnDemandSummaryValues demandSummary,
+                                            BnSummarySheetTheme theme, int row, int outCol, String modelAddr,
+                                            String pnAddr, String periodGroup, String periodLabel, String model,
+                                            String pn, String version) {
+        BnExportCells.formula(sheet, row, outCol,
+                BnFormulaBuilder.summaryDemandWeek(ctx, demandSummary, outCol, BnSummaryLayout.ROW_HDR, modelAddr,
+                        pnAddr, periodGroup, periodLabel),
+                theme.weekPlain);
     }
 
     private void writeModelPair(Sheet sheet, BnExportContext ctx, BnIntegrateValues values,
@@ -337,37 +361,46 @@ public final class BnSummaryExporter {
                                 BnExportContext.MaterialBlock mat, String model, String proc, String pn,
                                 int blockFirst, int beforeRow) {
         int afterRow = beforeRow + 1;
-        BigDecimal usageQty = resolveUsageQty(values, demandSummary, model, proc, pn);
         String version = resolveVersion(demandSummary, ctx, model, pn);
         String pnAddr = BnExcelRef.addr(BnSummaryLayout.COL_PN, blockFirst);
         String modelBeforeAddr = BnExcelRef.addr(BnSummaryLayout.COL_MODEL, beforeRow);
         String modelAfterAddr = BnExcelRef.addr(BnSummaryLayout.COL_MODEL, afterRow);
 
         BnExportCells.value(sheet, beforeRow, BnSummaryLayout.COL_MODEL, model, theme.body, theme.bodyQty);
-        BnExportCells.qty(sheet, beforeRow, BnSummaryLayout.COL_QTY, usageQty, theme.bodyQty);
+        BnExportCells.formula(sheet, beforeRow, BnSummaryLayout.COL_QTY,
+                BnFormulaBuilder.bomQtySum(ctx, modelBeforeAddr, proc, pnAddr), theme.bodyQty);
         BnExportCells.value(sheet, beforeRow, BnSummaryLayout.COL_ROW_TYPE,
                 BnSummaryLayout.ALLOC_BEFORE, theme.body, theme.bodyQty);
         BnExportCells.formula(sheet, beforeRow, BnSummaryLayout.COL_OVER,
                 BnSummaryFormulaBuilder.modelScrapFactor(ctx, modelBeforeAddr, pnAddr), theme.bodyPct);
-        writeModelParentCols(sheet, theme, mat, values, beforeRow);
+        writeModelParentCols(sheet, ctx, theme, mat, beforeRow);
 
         BnExportCells.value(sheet, afterRow, BnSummaryLayout.COL_MODEL, model, theme.body, theme.bodyQty);
         BnExportCells.formula(sheet, afterRow, BnSummaryLayout.COL_OVER,
                 BnSummaryFormulaBuilder.modelScrapFactor(ctx, modelAfterAddr, pnAddr), theme.bodyPct);
-        BnExportCells.qty(sheet, afterRow, BnSummaryLayout.COL_QTY, usageQty, theme.bodyQty);
+        BnExportCells.formula(sheet, afterRow, BnSummaryLayout.COL_QTY,
+                BnFormulaBuilder.bomQtySum(ctx, modelAfterAddr, proc, pnAddr), theme.bodyQty);
         BnExportCells.value(sheet, afterRow, BnSummaryLayout.COL_ROW_TYPE,
                 BnSummaryLayout.ALLOC_AFTER, theme.body, theme.bodyQty);
-        writeModelParentCols(sheet, theme, mat, values, afterRow);
+        writeModelParentCols(sheet, ctx, theme, mat, afterRow);
 
+        boolean rdFormulas = demandSummary.hasData() && ctx.rdSheetLayout().demandSummaryFormat;
         for (int w = 1; w <= ctx.weekCount(); w++) {
             int outCol = BnSummaryLayout.COL_WEEK_START + w - 1;
             String periodLabel = ctx.periodLabels().get(w - 1);
-            BigDecimal beforeQty = demandSummary.qty(
-                    BnDemandSummaryValues.GROUP_OPTICAL_DP, model, pn, version, periodLabel);
-            BigDecimal afterQty = demandSummary.qty(
-                    BnDemandSummaryValues.GROUP_BN_ALLOC, model, pn, version, periodLabel);
-            BnExportCells.qty(sheet, beforeRow, outCol, beforeQty, theme.weekPlain);
-            BnExportCells.qty(sheet, afterRow, outCol, afterQty, theme.weekPlain);
+            if (rdFormulas) {
+                writeDemandWeekCell(sheet, ctx, demandSummary, theme, beforeRow, outCol, modelBeforeAddr, pnAddr,
+                        BnDemandSummaryValues.GROUP_OPTICAL_DP, periodLabel, model, pn, version);
+                writeDemandWeekCell(sheet, ctx, demandSummary, theme, afterRow, outCol, modelAfterAddr, pnAddr,
+                        BnDemandSummaryValues.GROUP_BN_ALLOC, periodLabel, model, pn, version);
+            } else {
+                BnExportCells.formula(sheet, beforeRow, outCol,
+                        BnSummaryFormulaBuilder.modelAllocBeforeWeek(ctx, w, modelBeforeAddr, blockFirst),
+                        theme.weekPlain);
+                BnExportCells.formula(sheet, afterRow, outCol,
+                        BnSummaryFormulaBuilder.modelAllocAfterWeek(ctx, w, modelAfterAddr, pnAddr),
+                        theme.weekPlain);
+            }
         }
         paintModelDetailRow(sheet, theme, beforeRow);
         paintModelDetailRow(sheet, theme, afterRow);
@@ -460,13 +493,13 @@ public final class BnSummaryExporter {
     /**
      * 筛选合并前复制首行身份列；大替代组跳过料号列合并，并在业务行竖排各替代料号。
      */
-    private void repeatIdentityColumnsForMerge(Sheet sheet, BnIntegrateValues values, int blockFirst,
+    private void repeatIdentityColumnsForMerge(Sheet sheet, BnExportContext ctx, BnIntegrateValues values, int blockFirst,
                                              int blockEnd, boolean altGroupSiblings, List<String> altMembers,
                                              BnExportContext.MaterialBlock mat, BnSummarySheetTheme theme,
                                              int planCount, int otherCount, int pnHeaderRows) {
         if (altGroupSiblings) {
-            writeAltGroupInventoryOneToOne(sheet, values, theme, mat, blockFirst, pnHeaderRows, planCount, otherCount,
-                    altMembers);
+            writeAltGroupInventoryOneToOne(sheet, ctx, values, theme, mat, blockFirst, pnHeaderRows, planCount,
+                    otherCount, altMembers);
             BnFilterableMerge.repeatColumns(sheet, blockFirst, blockEnd,
                     BnSummaryLayout.COL_TYPE, BnSummaryLayout.COL_TYPE);
             BnFilterableMerge.repeatColumns(sheet, blockFirst, blockEnd,
@@ -492,9 +525,10 @@ public final class BnSummaryExporter {
      * 大替代组：替代料表顺序与库存槽位行一一对应（第 i 颗料 → 第 i 个槽位行），
      * 不再按 BOM 锚点料号与块首强行对齐。
      */
-    private void writeAltGroupInventoryOneToOne(Sheet sheet, BnIntegrateValues values, BnSummarySheetTheme theme,
-                                                BnExportContext.MaterialBlock mat, int blockFirst, int pnHeaderRows,
-                                                int planCount, int otherDetailCount, List<String> altMembers) {
+    private void writeAltGroupInventoryOneToOne(Sheet sheet, BnExportContext ctx, BnIntegrateValues values,
+                                                BnSummarySheetTheme theme, BnExportContext.MaterialBlock mat,
+                                                int blockFirst, int pnHeaderRows, int planCount, int otherDetailCount,
+                                                List<String> altMembers) {
         if (altMembers == null || altMembers.isEmpty()) {
             return;
         }
@@ -505,12 +539,16 @@ public final class BnSummaryExporter {
             int row = invSlots.get(i);
             boolean fullIdentity = (pnHeaderRows > 0 && i < pnHeaderRows) || (pnHeaderRows == 0 && i == 0);
             if (fullIdentity) {
-                writeIdentityRow(sheet, values, theme, mat, row, memberPn);
+                writeIdentityRow(sheet, ctx, values, theme, mat, row, memberPn);
             } else {
                 BnExportCells.value(sheet, row, BnSummaryLayout.COL_PN, memberPn, theme.bodyMergeTop, theme.bodyQty);
-                putQty(sheet, row, BnSummaryLayout.COL_STK, values.summaryStockQty(memberPn), theme);
-                putQty(sheet, row, BnSummaryLayout.COL_PRPO, values.summaryPrPo(memberPn), theme);
-                putQty(sheet, row, BnSummaryLayout.COL_PO, values.summaryPoExec(memberPn), theme);
+                String pnAddr = BnExcelRef.addr(BnSummaryLayout.COL_PN, row);
+                putInventoryFormula(sheet, row, BnSummaryLayout.COL_STK,
+                        BnFormulaBuilder.summaryStockQty(ctx, pnAddr), theme);
+                putInventoryFormula(sheet, row, BnSummaryLayout.COL_PRPO,
+                        BnFormulaBuilder.summaryPrPo(ctx, pnAddr), theme);
+                putInventoryFormula(sheet, row, BnSummaryLayout.COL_PO,
+                        BnFormulaBuilder.summaryPoExec(ctx, pnAddr), theme);
             }
         }
     }

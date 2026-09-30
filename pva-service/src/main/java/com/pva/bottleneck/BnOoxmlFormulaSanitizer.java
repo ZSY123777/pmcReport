@@ -42,7 +42,89 @@ final class BnOoxmlFormulaSanitizer {
     private BnOoxmlFormulaSanitizer() {
     }
 
+    /** 从 worksheet.xml 读出或内存中的公式 → 落盘 {@code <f>} 内文本（先逻辑清洗再 XML 转义，可重复调用）。 */
+    static String formatFormulaBodyForXmlStorage(String xmlOrLogicalBody) {
+        if (xmlOrLogicalBody == null || xmlOrLogicalBody.isEmpty()) {
+            return xmlOrLogicalBody;
+        }
+        String logical = decodeFormulaBodyFromXml(xmlOrLogicalBody);
+        String prepared = prepareForStorage(logical);
+        return escapeFormulaBodyForXml(prepared);
+    }
+
+    static String decodeFormulaBodyFromXml(String xmlBody) {
+        if (xmlBody == null || xmlBody.isEmpty()) {
+            return xmlBody;
+        }
+        StringBuilder sb = new StringBuilder(xmlBody.length());
+        for (int i = 0; i < xmlBody.length(); i++) {
+            if (xmlBody.startsWith("&amp;", i)) {
+                sb.append('&');
+                i += 4;
+                continue;
+            }
+            if (xmlBody.startsWith("&lt;", i)) {
+                sb.append('<');
+                i += 3;
+                continue;
+            }
+            if (xmlBody.startsWith("&gt;", i)) {
+                sb.append('>');
+                // &gt; 是 4 个字符；for 循环还会 i++，这里只前进 3，否则会留下分号（>= 变成 >;=）。
+                i += 3;
+                continue;
+            }
+            if (xmlBody.startsWith("&quot;", i)) {
+                sb.append('"');
+                i += 5;
+                continue;
+            }
+            if (xmlBody.startsWith("&apos;", i)) {
+                sb.append('\'');
+                i += 5;
+                continue;
+            }
+            sb.append(xmlBody.charAt(i));
+        }
+        return sb.toString();
+    }
+
+    static String escapeFormulaBodyForXml(String logicalFormula) {
+        if (logicalFormula == null || logicalFormula.isEmpty()) {
+            return logicalFormula;
+        }
+        return logicalFormula.replace("&", "&amp;").replace("<", "&lt;");
+    }
+
     static String prepareForStorage(String formula) {
+        if (formula == null || formula.isEmpty()) {
+            return formula;
+        }
+        String f = stripFormulaAtPrefixes(formula);
+        f = f.replace("_xlfn._xlfn.", "_xlfn.");
+        f = XLFN_FUNC_PATTERN.matcher(f).replaceAll(
+                mr -> "_xlfn." + mr.group(1).toUpperCase(Locale.ROOT));
+        f = BnLetFormulaTransform.transformLetXlpm(f);
+        f = f.replace("_xlpm._xlpm.", "_xlpm.");
+        f = f.replace("_xlfn._xlfn.", "_xlfn.");
+        return f;
+    }
+
+    /**
+     * 登记公式注入后 worksheet 会再扫一遍 {@code <f>}；已带 {@code _xlpm.} 的不得再跑 LET 变换
+     * （否则会二次拆 {@code {"1000","2000","5000"}} 并写出 {@code _xlpm."2000"}）。
+     */
+    static String prepareFormulaBodyForResanitize(String formula) {
+        if (formula == null || formula.isEmpty()) {
+            return formula;
+        }
+        if (formula.contains("_xlpm.")) {
+            return stripFormulaAtPrefixes(formula);
+        }
+        return prepareForStorage(formula);
+    }
+
+    static String stripFormulaAtPrefixes(String formula) {
         if (formula == null || formula.isEmpty()) {
             return formula;
         }
@@ -52,12 +134,6 @@ final class BnOoxmlFormulaSanitizer {
         f = AT_BEFORE_DOLLAR_REF.matcher(f).replaceAll("");
         f = AT_BEFORE_FUNC.matcher(f).replaceAll("");
         f = AT_LET_VAR.matcher(f).replaceAll("$1");
-        f = f.replace("_xlfn._xlfn.", "_xlfn.");
-        f = XLFN_FUNC_PATTERN.matcher(f).replaceAll(
-                mr -> "_xlfn." + mr.group(1).toUpperCase(Locale.ROOT));
-        f = BnLetFormulaTransform.transformLetXlpm(f);
-        f = f.replace("_xlpm._xlpm.", "_xlpm.");
-        f = f.replace("_xlfn._xlfn.", "_xlfn.");
         return f;
     }
 
@@ -100,44 +176,12 @@ final class BnOoxmlFormulaSanitizer {
         return changed;
     }
 
-    /** 单 sheet XML：仅当公式含 {@code @} 时清洗（避免对每个含 &lt;f&gt; 的大 sheet 全量扫描）。 */
+    /** 单 sheet XML：规范化所有单元格 {@code <f>} 文本并剥公式格缓存 {@code <v>}。 */
     static byte[] sanitizeSheetXml(byte[] xml) {
-        if (xml == null || xml.length == 0 || indexOfAscii(xml, "@") < 0) {
+        if (xml == null || xml.length == 0) {
             return xml;
         }
-        return sanitizeWorksheetXml(xml);
-    }
-
-    /**
-     * zip 兜底清洗：仅处理单元格 {@code <f>}，跳过条件格式 {@code <formula>}。
-     * 失败时返回原字节，避免阻断导出。
-     */
-    static byte[] sanitizeZipFormulas(byte[] zipBytes) {
-        if (zipBytes == null || zipBytes.length < 4) {
-            return zipBytes;
-        }
-        try {
-            Map<String, byte[]> entries = BnZipBytes.readAllEntries(zipBytes);
-            boolean anyChanged = false;
-            for (Map.Entry<String, byte[]> en : entries.entrySet()) {
-                String name = en.getKey();
-                byte[] data = en.getValue();
-                if (name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")
-                        && needsZipFormulaSanitize(data)) {
-                    byte[] cleaned = sanitizeWorksheetXml(data);
-                    if (cleaned != data) {
-                        anyChanged = true;
-                        en.setValue(cleaned);
-                    }
-                }
-            }
-            if (!anyChanged) {
-                return zipBytes;
-            }
-            return BnZipBytes.writeAllEntries(entries);
-        } catch (Exception ex) {
-            return zipBytes;
-        }
+        return patchFormulaWorksheetXml(xml);
     }
 
     static boolean zipContainsEntry(byte[] zipBytes, String entryName) {
@@ -154,11 +198,45 @@ final class BnOoxmlFormulaSanitizer {
         return false;
     }
 
-    private static boolean needsZipFormulaSanitize(byte[] xml) {
-        if (indexOfAscii(xml, "@") >= 0) {
-            return true;
+    /** 登记公式 sheet：公式 OOXML 规范化 + 去缓存值 + dimension。 */
+    static byte[] patchFormulaWorksheetXml(byte[] xml) {
+        if (xml == null || xml.length == 0) {
+            return xml;
         }
-        return indexOfAscii(xml, "<f") >= 0;
+        byte[] fixed = BnWorksheetFormulaFixer.fix(xml);
+        byte[] sanitized = indexOfAscii(fixed, "<f") >= 0
+                ? sanitizeWorksheetXml(fixed)
+                : fixed;
+        byte[] cols = BnWorksheetColsFixer.fix(sanitized);
+        return BnWorksheetDimensionFixer.fix(cols);
+    }
+
+    /** 公式已在 {@link BnWorksheetFormulaInjector} 内 {@link #formatFormulaBodyForXmlStorage}，勿再全表 LET 变换。 */
+    static byte[] patchInjectedFormulaWorksheetXml(byte[] xml) {
+        if (xml == null || xml.length == 0) {
+            return xml;
+        }
+        byte[] fixed = BnWorksheetFormulaFixer.fix(xml);
+        byte[] cols = BnWorksheetColsFixer.fix(fixed);
+        return BnWorksheetDimensionFixer.fix(cols);
+    }
+
+    /** 原始数据 sheet（POI 直写公式）：去缓存值 + 公式 OOXML 规范化 + dimension。 */
+    static byte[] patchLightWorksheetXml(byte[] xml) {
+        if (xml == null || xml.length == 0) {
+            return xml;
+        }
+        byte[] fixed = BnWorksheetFormulaFixer.fix(xml);
+        byte[] sanitized = indexOfAscii(fixed, "<f") >= 0
+                ? sanitizeWorksheetXml(fixed)
+                : fixed;
+        byte[] cols = BnWorksheetColsFixer.fix(sanitized);
+        return BnWorksheetDimensionFixer.fix(cols);
+    }
+
+    /** @deprecated 内部统一走 {@link #patchFormulaWorksheetXml} / {@link #patchLightWorksheetXml} */
+    private static byte[] patchWorksheetXml(byte[] xml) {
+        return patchFormulaWorksheetXml(xml);
     }
 
     private static int indexOfAscii(byte[] data, String needle) {
@@ -211,9 +289,11 @@ final class BnOoxmlFormulaSanitizer {
             if (body.isEmpty()) {
                 out.append(s, fStart, fEnd + 4);
             } else {
-                String clean = prepareForStorage(body);
-                if (!clean.equals(body)) {
-                    out.append(prefix).append(clean).append("</f>");
+                String logical = decodeFormulaBodyFromXml(body);
+                String prepared = prepareFormulaBodyForResanitize(logical);
+                String encoded = escapeFormulaBodyForXml(prepared);
+                if (!encoded.equals(body)) {
+                    out.append(prefix).append(encoded).append("</f>");
                     changed = true;
                 } else {
                     out.append(s, fStart, fEnd + 4);

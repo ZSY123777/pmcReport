@@ -25,6 +25,7 @@ class BnPeriodUtilTest {
     @Test
     void importRangeLabelUsesBacktickOnly() {
         assertEquals("9/1`9/7", BnPeriodUtil.importRangeLabel("9/1`9/7"));
+        assertEquals("9/1-9/7", BnPeriodUtil.importRangeLabel("9/1-9/7"));
         assertEquals("9/15`9/21", BnPeriodUtil.importRangeLabel("9/15~9/21"));
         assertEquals("11/22`11/30", BnPeriodUtil.importRangeLabel("11/22~11/30"));
         assertNull(BnPeriodUtil.parseStoredMonthLabel("9/1`9/7"));

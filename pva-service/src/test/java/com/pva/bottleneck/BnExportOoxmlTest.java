@@ -39,6 +39,7 @@ class BnExportOoxmlTest {
         assertEquals('K', bytes[1]);
 
         scanWorksheetXml(bytes);
+        assertThemeAndCalcPr(bytes);
 
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(bytes))) {
             assertNoBrokenFormulas(wb);
@@ -108,6 +109,25 @@ class BnExportOoxmlTest {
         }
     }
 
+    private static void assertThemeAndCalcPr(byte[] zipBytes) throws Exception {
+        boolean theme = false;
+        boolean calcPr = false;
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                if (BnOfficeOpenXmlPackaging.THEME_ENTRY.equals(entry.getName())) {
+                    theme = zis.readAllBytes().length > 100;
+                }
+                if ("xl/workbook.xml".equals(entry.getName())) {
+                    String wb = new String(zis.readAllBytes(), StandardCharsets.UTF_8);
+                    calcPr = wb.contains("calcMode=\"manual\"") && wb.contains("fullCalcOnLoad=\"0\"");
+                }
+            }
+        }
+        assertTrue(theme, "missing theme part");
+        assertTrue(calcPr, "missing manual calcPr");
+    }
+
     private static void scanWorksheetXml(byte[] zipBytes) throws Exception {
         try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
             ZipEntry entry;
@@ -125,8 +145,26 @@ class BnExportOoxmlTest {
                 assertFalse(xml.contains("<f></f>"), "empty formula body in " + name);
                 assertFalse(hasFormulaCellWithCachedValue(xml),
                         "formula cell must not keep cached <v> in " + name);
+                assertFalse(hasStaleA1OnlyDimension(xml, name),
+                        "SXSSF dimension must cover used cells in " + name);
             }
         }
+    }
+
+    /** {@code dimension ref="A1"} 但 sheet 有数据时 Excel 会报内容损坏。 */
+    private static boolean hasStaleA1OnlyDimension(String xml, String sheetPath) {
+        if (!xml.contains("<c ")) {
+            return false;
+        }
+        if (!xml.contains("<dimension ref=\"A1\"")) {
+            return false;
+        }
+        int cStart = xml.indexOf("<c r=\"");
+        if (cStart < 0) {
+            return false;
+        }
+        String addr = xml.substring(cStart + 6, xml.indexOf('"', cStart + 6));
+        return addr.length() > 2 || !addr.equals("A1");
     }
 
     private static boolean hasFormulaCellWithCachedValue(String xml) {

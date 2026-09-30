@@ -21,6 +21,11 @@ public final class BnSummaryLayout {
 
     public static final int ROW_RISK_LEGEND_START = 1;
 
+    /** 需求汇总右上角图例下：机种列固定说明（与模板 N6 一致）。 */
+    public static final int ROW_DEMAND_SCOPE_LABEL = 6;
+
+    public static final String DEMAND_SCOPE_LABEL = "瓶颈机种所有物料";
+
     /** 周列风险类型辅助行（1/2/3），与 {@link BnRiskFormulaLogic} 一致。 */
     public static final int ROW_RISK_KIND = 5;
 

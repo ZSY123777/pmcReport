@@ -24,12 +24,12 @@ final class BnWorksheetFormulaInjector {
         }
         Map<String, String> fTags = new HashMap<>(formulas.size() * 2);
         for (BnFormulaRegistry.Entry entry : formulas) {
-            String prepared = BnOoxmlFormulaSanitizer.prepareForStorage(entry.formula);
             String addr = entry.cellAddr();
             String fOpen = entry.arrayFormula
                     ? "<f t=\"array\" ref=\"" + addr + "\">"
                     : "<f t=\"normal\">";
-            fTags.put(addr, fOpen + escapeXml(prepared) + "</f>");
+            String body = BnOoxmlFormulaSanitizer.formatFormulaBodyForXmlStorage(entry.formula);
+            fTags.put(addr, fOpen + body + "</f>");
         }
         String s = new String(xml, StandardCharsets.UTF_8);
         StringBuilder out = new StringBuilder(s.length() + formulas.size() * 128);
@@ -195,7 +195,4 @@ final class BnWorksheetFormulaInjector {
         }
     }
 
-    private static String escapeXml(String text) {
-        return text.replace("&", "&amp;").replace("<", "&lt;");
-    }
 }

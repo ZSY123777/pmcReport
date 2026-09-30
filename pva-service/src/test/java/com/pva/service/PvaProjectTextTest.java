@@ -29,6 +29,12 @@ class PvaProjectTextTest {
     }
 
     @Test
+    void canonicalProjectNoFallsBackToProjectCode() {
+        assertEquals("500012345", PvaProjectText.canonicalProjectNo("", "500012345"));
+        assertEquals("500631-2", PvaProjectText.canonicalProjectNo("500631-2", "500012345"));
+    }
+
+    @Test
     void normalizeProductGroupMapsChengYanToOther() {
         assertEquals("其他", PvaProjectText.normalizeProductGroup("成研"));
         assertEquals("其他", PvaProjectText.normalizeProductGroup("成研 汇总"));

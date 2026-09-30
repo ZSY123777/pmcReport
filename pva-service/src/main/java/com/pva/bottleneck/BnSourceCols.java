@@ -19,6 +19,8 @@ public final class BnSourceCols {
     public static final int BOM_QTY = 12;
     public static final int BOM_SCRAP = 13;
     public static final int BOM_SUPP = 14;
+    /** BOM 清单 AlternateGroup（表头第 16 列）。 */
+    public static final int BOM_ALT_GROUP = 16;
     public static final int BOM_IS_DO = 21;
 
     public static final int MAT_DATA_START = BnSheetLayout.MaterialMaster.DATA_START_ROW;
@@ -52,8 +54,10 @@ public final class BnSourceCols {
     public static final int STK_RD_OPR = 14;
     public static final int STK_PO_EXEC = 15;
     public static final int STK_LINE_SIDE = 20;
+    public static final int STK_SITE = 21;
     /** 库存数据「OPO汇总」列（{@link BnSheetHeaders#INVENTORY} 第 22 列）。 */
     public static final int STK_OPO = 22;
+    public static final int STK_AUX = 23;
 
     public static final int ARR_DATA_START = BnSheetLayout.ArrivalPlan.DATA_START_ROW;
     public static final int ARR_PN = BnSheetLayout.ArrivalPlan.COL_MATERIAL;

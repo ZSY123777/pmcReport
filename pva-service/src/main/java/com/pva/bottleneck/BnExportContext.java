@@ -81,8 +81,11 @@ public final class BnExportContext {
 
     /** 单测：构造最小导出上下文。 */
     static BnExportContext testInstance(BnExportBounds bounds, List<String> periodLabels) {
-        return new BnExportContext("test", bounds, periodLabels, List.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-                BnRdDemandSheetLayout.legacy(null, "test"));
+        return testInstance(bounds, periodLabels, BnRdDemandSheetLayout.legacy(null, "test"));
+    }
+
+    static BnExportContext testInstance(BnExportBounds bounds, List<String> periodLabels, BnRdDemandSheetLayout rd) {
+        return new BnExportContext("test", bounds, periodLabels, List.of(), Map.of(), Map.of(), Map.of(), Map.of(), rd);
     }
 
     public BnRdDemandSheetLayout rdSheetLayout() {
@@ -129,6 +132,50 @@ public final class BnExportContext {
         String key = BnDemandSummaryValues.periodKey(periodLabel);
         String g = planDemandGroupByPeriod.get(key);
         return g == null ? "" : g;
+    }
+
+    /**
+     * 投产计划第 1 行分配类型 → 需求汇总/RD 列组；键未命中时按周区间/月份带 fallback（与导入 classify 一致）。
+     */
+    public String resolveDemandGroupForPeriod(String periodLabel) {
+        String g = planDemandGroupForPeriod(periodLabel);
+        if (!g.isEmpty()) {
+            return g;
+        }
+        for (Map.Entry<String, String> e : planDemandGroupByPeriod.entrySet()) {
+            if (BnPeriodUtil.rangeLabelsMatch(e.getKey(), periodLabel)) {
+                return e.getValue();
+            }
+        }
+        return demandGroupByBandFallback(periodLabel);
+    }
+
+    private String demandGroupByBandFallback(String periodLabel) {
+        List<String> labels = periodLabels;
+        if (labels == null || labels.isEmpty() || periodLabel == null || periodLabel.isEmpty()) {
+            return "";
+        }
+        List<BnPeriodLayout.ColLabel> cols = new ArrayList<>();
+        for (int i = 0; i < labels.size(); i++) {
+            final int idx = i;
+            cols.add(new BnPeriodLayout.ColLabel() {
+                @Override
+                public int getCol() {
+                    return BnSourceCols.PLAN_WEEK_START + idx;
+                }
+
+                @Override
+                public String getLabel() {
+                    return labels.get(idx);
+                }
+            });
+        }
+        for (BnPeriodLayout.ClassifiedPeriod cp : BnPeriodLayout.classify(cols)) {
+            if (cp.label.equals(periodLabel) || BnPeriodUtil.rangeLabelsMatch(cp.label, periodLabel)) {
+                return BnPeriodLayout.demandSummaryGroup(cp.band);
+            }
+        }
+        return "";
     }
 
     /** 分机种 Sheet 名（BN_ProdPlan.SheetTitle，≤31 字）。 */
@@ -577,7 +624,8 @@ public final class BnExportContext {
             if (group.isEmpty()) {
                 group = BnPeriodLayout.demandSummaryGroup(cp.band);
             }
-            map.put(BnDemandSummaryValues.periodKey(cp.label), group);
+            // 同一日期在投产计划里可能有两列（光学投产-DP / 瓶颈分配-物料）。Excel MATCH 取第一列，这里也保留第一列。
+            map.putIfAbsent(BnDemandSummaryValues.periodKey(cp.label), group);
         }
         return map;
     }

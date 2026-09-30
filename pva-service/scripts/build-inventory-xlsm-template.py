@@ -35,7 +35,9 @@ def prepare_workbook(xlsm_path: Path) -> None:
     cfg["A4"] = "CanEdit"
     cfg["B4"] = "Y"
     cfg["A5"] = "MacroVersion"
-    cfg["B5"] = "submit-v51"
+    cfg["B5"] = "submit-v66"
+    cfg["A7"] = "ProjectListSheet"
+    cfg["B7"] = "项目清单"
     cfg["A19"] = "MsgNewRow"
     cfg["B19"] = "禁止新增行"
     cfg["A20"] = "MsgSourceEdit"
@@ -172,4 +174,15 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    code = main()
+    if code == 0 and sys.platform == "win32":
+        import subprocess
+
+        smoke = ROOT / "test_macro_http_wininet.py"
+        if smoke.is_file():
+            print("Running WinINet smoke test (same API as Excel macro)...")
+            r = subprocess.run([sys.executable, str(smoke)], cwd=str(ROOT))
+            if r.returncode != 0:
+                print("WinINet smoke test FAILED — fix before shipping macro template", file=sys.stderr)
+                raise SystemExit(r.returncode)
+    raise SystemExit(code)

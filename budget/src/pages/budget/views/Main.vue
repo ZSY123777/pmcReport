@@ -359,6 +359,14 @@ export default {
               path: '/pvaDemandSummary/',
               type: 'warning',
               hint: '页签「RD需求汇总」（兼容旧名「需求汇总」）；TRUNCATE 后全量导入'
+            },
+            {
+              pageKey: 'pvaProdDemandPlan',
+              label: '投产需求计划：Beta~Ramp / 良率 / 投产明细 上传导出',
+              desc: '投产需求计划',
+              path: '/pvaProdDemandPlan/',
+              type: 'warning',
+              hint: '版本 yyyyMMWn；导入跳过中文月份列，导出按周汇总 1月~12月'
             }
           ]
         },

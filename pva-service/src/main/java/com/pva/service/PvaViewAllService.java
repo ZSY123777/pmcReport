@@ -18,8 +18,10 @@ public class PvaViewAllService {
     static final List<String> SEED = Arrays.asList(
             "李敏", "刘贺西", "孙静", "赵永晓", "admin");
 
-    /** 未匹配项目库存由这些人认领、维护并一键提交。 */
+    /** 可看全部且可对全表维护、提交（含 Excel 宏提交 / 提交全部）。 */
     static final List<String> INVENTORY_REVIEWERS = Arrays.asList("孙静", "赵永晓", "admin");
+
+    static final List<String> INVENTORY_SUBMIT_SEED = INVENTORY_REVIEWERS;
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -43,6 +45,25 @@ public class PvaViewAllService {
                         "INSERT INTO dbo.PVA_ViewAllUser(Username, GrantedBy) VALUES (?, ?)",
                         name, "seed");
             }
+        }
+        ensureInventorySubmitUsers();
+    }
+
+    /** 库存全量提交白名单（可与登录名不一致时在库中补别名）。 */
+    public synchronized void ensureInventorySubmitUsers() {
+        jdbcTemplate.execute(
+                "IF OBJECT_ID(N'dbo.PVA_InventoryFullSubmitUser', N'U') IS NULL "
+                        + "CREATE TABLE dbo.PVA_InventoryFullSubmitUser ("
+                        + "Username NVARCHAR(80) NOT NULL CONSTRAINT PK_PVA_InventoryFullSubmitUser PRIMARY KEY, "
+                        + "GrantedBy NVARCHAR(80) NULL, "
+                        + "CreatedAt DATETIME NOT NULL CONSTRAINT DF_PVA_InvFullSubmit_CreatedAt DEFAULT (GETDATE())"
+                        + ");");
+        for (String name : INVENTORY_SUBMIT_SEED) {
+            jdbcTemplate.update(
+                    "IF NOT EXISTS (SELECT 1 FROM dbo.PVA_InventoryFullSubmitUser "
+                            + "WHERE LOWER(LTRIM(RTRIM(Username))) = LOWER(LTRIM(RTRIM(?)))) "
+                            + "INSERT INTO dbo.PVA_InventoryFullSubmitUser(Username, GrantedBy) VALUES (?, ?)",
+                    name, name, "seed");
         }
     }
 
@@ -77,8 +98,9 @@ public class PvaViewAllService {
         out.put("mc", name);
         out.put("viewAll", Boolean.valueOf(viewAll));
         out.put("canEdit", Boolean.valueOf(canEditInventoryData(name)));
-        out.put("inventoryReviewer", Boolean.valueOf(isInventoryReviewer(name)));
-        out.put("label", scopeLabel(name, viewAll));
+        boolean inventoryFullSubmit = isInventoryFullSubmitUser(name);
+        out.put("inventoryReviewer", Boolean.valueOf(inventoryFullSubmit));
+        out.put("label", scopeLabel(name, viewAll, inventoryFullSubmit));
         return out;
     }
 
@@ -88,12 +110,21 @@ public class PvaViewAllService {
         return restrictMc != null && !restrictMc.isEmpty();
     }
 
-    /** 普通 MC 或未匹配项目审核人（孙静/赵永晓/admin）可改库存。 */
+    /** 普通 MC 或库存全量提交白名单（孙静/赵永晓/admin 等）可改、提交全表。 */
     public boolean canEditInventoryData(String viewer) {
-        return canEditMcData(viewer) || isInventoryReviewer(viewer);
+        return canEditMcData(viewer) || isInventoryFullSubmitUser(viewer);
+    }
+
+    /** 仅 admin / 赵永晓 / 孙静等全量账号可改 Excel「项目清单」Sheet 与维护页。 */
+    public boolean canEditProjectListSheet(String viewer) {
+        return isInventoryFullSubmitUser(viewer);
     }
 
     public boolean isInventoryReviewer(String viewer) {
+        return isInventoryFullSubmitUser(viewer);
+    }
+
+    public boolean isInventoryFullSubmitUser(String viewer) {
         String name = viewer == null ? "" : viewer.trim();
         if (name.isEmpty()) {
             return false;
@@ -103,29 +134,28 @@ public class PvaViewAllService {
                 return true;
             }
         }
-        return false;
+        ensureInventorySubmitUsers();
+        Integer hit = jdbcTemplate.queryForObject(
+                "SELECT COUNT(1) FROM dbo.PVA_InventoryFullSubmitUser "
+                        + "WHERE LOWER(LTRIM(RTRIM(Username))) = ?",
+                Integer.class, name.toLowerCase(Locale.ROOT));
+        return hit != null && hit.intValue() > 0;
     }
 
-    private static String scopeLabel(String name, boolean viewAll) {
+    private static String scopeLabel(String name, boolean viewAll, boolean inventoryFullSubmit) {
         if (name.isEmpty()) {
             return "未登录，看不到项目数据";
         }
-        if (isInventoryReviewerName(name)) {
-            return name + " · 可看全部，未匹配项目可维护";
+        if (inventoryFullSubmit && viewAll) {
+            return name + " · 可看全部，可维护并提交全部库存";
+        }
+        if (inventoryFullSubmit) {
+            return name + " · 可维护并提交全部库存";
         }
         if (viewAll) {
             return name + " · 可看全部（只读）";
         }
         return name + " · 仅本人可改";
-    }
-
-    private static boolean isInventoryReviewerName(String name) {
-        for (String reviewer : INVENTORY_REVIEWERS) {
-            if (reviewer.equalsIgnoreCase(name)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     public List<String> list() {

@@ -20,6 +20,8 @@ public final class BnDemandSummaryValues {
 
     private final Map<String, BigDecimal> qtyByKey = new HashMap<>();
     private final Map<String, BigDecimal> qtyByKeyNoVer = new HashMap<>();
+    /** PeriodGroup + 规范化 PeriodLabel → RD总需求 Sheet 列号（与 BN_DemandSummary_Column.PeriodColNo 一致）。 */
+    private final Map<String, Integer> rdExportColByGroupPeriod = new HashMap<>();
     private final Map<String, List<String>> modelsByBomPn = new LinkedHashMap<>();
     private final Map<String, String> versionByModelPn = new HashMap<>();
     private final Map<String, BigDecimal> qtyBomByModelPn = new HashMap<>();
@@ -30,8 +32,40 @@ public final class BnDemandSummaryValues {
     public static BnDemandSummaryValues load(JdbcTemplate jdbc) {
         BnDemandSummaryValues v = new BnDemandSummaryValues();
         v.loadModelIndex(jdbc);
+        v.loadPeriodColumnIndex(jdbc);
         v.loadRows(jdbc);
         return v;
+    }
+
+    /**
+     * RD总需求（需求汇总导出版）上对应分配类型+期间的列号；无元数据时返回 0。
+     */
+    public int rdExportColFor(String periodGroup, String exportHeaderLabel) {
+        if (periodGroup == null || periodGroup.isEmpty() || exportHeaderLabel == null || exportHeaderLabel.isEmpty()) {
+            return 0;
+        }
+        String exportCanon = BnPeriodUtil.exportRangeLabel(
+                BnPeriodUtil.normalizeStoredLabel(exportHeaderLabel));
+        for (String key : new String[] {
+                exportCanon,
+                periodKey(exportHeaderLabel),
+                BnPeriodUtil.repairCorruptedWeekRangeLabel(exportCanon)
+        }) {
+            Integer col = rdExportColByGroupPeriod.get(periodGroup + "\t" + key);
+            if (col != null && col > 0) {
+                return col;
+            }
+        }
+        for (Map.Entry<String, Integer> e : rdExportColByGroupPeriod.entrySet()) {
+            if (!e.getKey().startsWith(periodGroup + "\t")) {
+                continue;
+            }
+            String dbLabel = e.getKey().substring(periodGroup.length() + 1);
+            if (BnPeriodUtil.rangeLabelsMatch(dbLabel, exportCanon)) {
+                return e.getValue();
+            }
+        }
+        return 0;
     }
 
     /** 需求汇总中该 BOM 料号关联的全部机种（按需求汇总行序，非仅投产计划机种）。 */
@@ -145,6 +179,39 @@ public final class BnDemandSummaryValues {
             }
             modelsByBomPn.computeIfAbsent(pn, k -> new ArrayList<>()).add(model);
         }
+    }
+
+    private void loadPeriodColumnIndex(JdbcTemplate jdbc) {
+        if (!tableExists(jdbc, "BN_DemandSummary_Column")) {
+            return;
+        }
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT PeriodColNo, PeriodGroup, PeriodLabel, ColKind FROM dbo.BN_DemandSummary_Column "
+                        + "WHERE ColKind<>'FIXED' ORDER BY PeriodColNo");
+        for (DemandSummaryExportLayout.ExportCol ec : DemandSummaryExportLayout.build(rows)) {
+            if (ec.isGap() || ec.group.isEmpty() || ec.label.isEmpty()) {
+                continue;
+            }
+            if ("MC".equals(ec.kind) || "SKIP".equals(ec.kind)) {
+                continue;
+            }
+            indexRdExportCol(ec.group, ec.label, ec.exportCol);
+        }
+    }
+
+    private void indexRdExportCol(String periodGroup, String dbLabel, int colNo) {
+        String canon = BnPeriodUtil.canonicalPeriodLabel(dbLabel);
+        putRdColAlias(periodGroup, canon, colNo);
+        putRdColAlias(periodGroup, BnPeriodUtil.exportRangeLabel(dbLabel), colNo);
+        putRdColAlias(periodGroup, BnPeriodUtil.repairCorruptedWeekRangeLabel(canon), colNo);
+        putRdColAlias(periodGroup, periodKey(dbLabel), colNo);
+    }
+
+    private void putRdColAlias(String periodGroup, String labelKey, int colNo) {
+        if (labelKey == null || labelKey.isEmpty()) {
+            return;
+        }
+        rdExportColByGroupPeriod.put(periodGroup + "\t" + labelKey, colNo);
     }
 
     private void loadRows(JdbcTemplate jdbc) {

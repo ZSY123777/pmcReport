@@ -1,0 +1,84 @@
+﻿
+========================================================================
+27年测算 Laser&DSP分配版本 0903--比对_一键合并.xlsm
+
+  [modMergeLaserDsp.bas]  24868 字节, 34 过程
+  过程: 一键合并LaserDSP, 初始化合并界面, MergeLaserDsp, MergeLaserDspQuiet, AddUiButton, FindSheetByHint, FindHeaderRow, LastUsedRow, RebuildOutputSheet, CollectGroups, BuildGroupDict, IsSalesH, GroupKey, MergeOneGroup, FillMinRow, HighlightMinHeader, 标记差异, HighlightDiffsOnSheet, HighlightPairRows, CellNum, ApplyGroupLook, CopyRowSameSheet, CopyRowFormats, CopyRowValues, CopyRemappedFormulas
+
+========================================================================
+COC_CB_Tool.xlsm
+
+  [modCocCbFormula.bas]  16650 字节, 28 过程
+  过程: BtnUpdateCocFormulas, ControlSheetReady, SetupCocControlPanel, GetOrCreateControlSheet, CreateMainButton, UpdateCocDpFormulas, UpdateCocDpFormulasCore, WriteControlPanelContent, FindHeaderRow, FindPeriodStartCol, IsGroupAnchorRow, UpdateAllGroups, GetDataWorksheet, LastHeaderCol, LastFormulaColInRow, ClearFormulaTimeRange, ApplyFormulaRow, TryParsePeriodHeader, LoadPeriods, ParseWeekHeader, ParseMonthHeader, WillHaveFormula, EfSuffix, FourWeeksAreValid, FindFirstMonthIndex
+
+========================================================================
+RD  SMT总需求模版 9.11(1).xlsm
+
+  [modRDChipSummary.bas]  63002 字节, 55 过程
+  过程: LogStage, 生成芯片汇总静默, InitRDChipUI, GenerateRDChipSummary, 生成芯片汇总, 初始化芯片汇总界面, 识别日期列, 找同名列, 文本含有, 是日期头, 是月头, 月头真实日期, 执行汇总, 填固定列, 读取旧备注, 取旧备注, 缺口公式, EmptyInv, 重建结果表, 写入结果表, 应用负数红色格式, 格式合并保留原值, 同组同值, 替代组身份, 安全UBound
+
+  [modKeyMaterial.bas]  65749 字节, 61 过程
+  过程: KMLog, 生成关键物料静默, GenerateKeyMaterial, 生成关键物料, 初始化关键物料按钮, 执行生成关键物料, 读取日期轴, 读取清单分组, 映射需求日期列, 汇总清单需求, KM加量, 回填库存, 写入关键物料表, 填机种行, KM取量, 落地关键物料, KM清理表下残留, KM冻结表头, KM填组筛选列, KM格式合并筛选三列, KM清区内框线, KM去组内框线, 读取物料主数据, KM解析报废, KM是否周列
+
+========================================================================
+RD_chip8.28.xlsm
+
+  [modRDChipSummary.bas]  59063 字节, 51 过程
+  过程: LogStage, 生成芯片汇总静默, InitRDChipUI, GenerateRDChipSummary, 生成芯片汇总, 初始化芯片汇总界面, 识别日期列, 找同名列, 文本含有, 是日期头, 是月头, 月头真实日期, 执行汇总, 填固定列, 缺口公式, EmptyInv, 重建结果表, 写入结果表, 应用负数红色格式, 格式合并保留原值, 同组同值, 替代组身份, 安全UBound, 最大列号, 迁移替代组成员
+
+========================================================================
+RD物料库存数据模板2026_一键版.xlsm
+
+  [modRDInventory.bas]  74562 字节, 101 过程
+  过程: OneClickRun, TryImportOne, RebuildStructureNow, GenerateOnly, ImportSAP, ImportMES, ImportIcord, ImportTempPO, ImportPIC, ImportLocation, SelectSAPFile, SelectMESFile, SelectIcordFile, SelectTempPOFile, SelectPICFile, SelectLocationFile, SelectCardFile, EnsureFileMap, StoreCardFile, GetCardFile, ShortFileName, SetCardFileLabel, RunSingleImport, SetupXinsheet, WriteFeatureHelp
+
+========================================================================
+SMT下单核算模板26.8.31_一键执行.xlsm
+
+  [mod一键生成.bas]  19284 字节, 5 过程
+  过程: RunOrderGeneration, FormulaForColumn, ColName, WriteOrderRows, WriteOneIcordRow
+
+========================================================================
+SMT瓶颈订单看板_RD+量产到料模板---_一键执行.xlsm
+
+  [ThisWorkbook.cls]  609 字节, 1 过程
+  过程: Workbook_Open
+
+  [modRDArrival.bas]  71148 字节, 59 过程
+  过程: LogReset, LogMsg, ProbeCompile, OneClickQuiet, 初始化到料界面, 选择看板文件, 选择看板历史, 选择PCB到料, 清空PCB路径, 一键执行, ImportUploadedToHistory, DeleteSheetByName, AppendRdNewGroups, CopyGroupFormat, MergeFColumn, DeletePrevRdAppends, WriteBlockChunked, BuildArrivalResult, SortResultInMemory, QuickSortIdx, CompareRows, LoadPcbAgg, LoadPcbAggFromSheet, PcbAggFromArray, WritePcbRows
+
+========================================================================
+SmallIC 策略备料 RD26.8.26_最终版5.xlsm
+
+  [modRDTop3.bas]  17520 字节, 9 过程
+  过程: 更新研发TOP3, FindHeaderColumn, HeaderMatches, HeaderAliasMatches, NormalizeHeader, NormalizeBomKey, RebuildGapAllocation, ApplyRdGroupColors, 创建TOP3说明页
+
+========================================================================
+关键性物料明细.xlsm
+
+  [FillArrivalPlan.bas]  57372 字节, 73 过程
+  过程: FillArrivalPlanQuiet, LastFillMessage, GenerateQuiet, UploadFromPathQuiet, 选择文件, 上传瓶颈表, 一键生成, 一键填入到料计划, AddFillButton, 添加填入按钮, AddUiButton, SetUploadPath, GetUploadPath, RefreshPathBox, OpenBottleneckWorkbook, GenerateFromProductSheets, HarvestProductSheet, WriteArrivalSheet, WriteDaoPnRow, ReadPnOrder, CollectSortedDateKeys, SortKeysByDate, DateKeySortNum, UnifiedDateLabel, EnglishMonthLabel
+
+========================================================================
+填充.xlsm
+
+  [ModFillNA.bas]  6475 字节, 6 过程
+  过程: GenerateResult, EnsureButton, 填充黄行绿列, 确保按钮, CopyCell, CellText
+
+========================================================================
+瓶颈表_一键导入.xlsm
+
+  [modImportArrival.bas]  25474 字节, 28 过程
+  过程: SelectArrivalSource, OneClickImportArrival, EnsureControlSheet, BuildControlLayout, SetStatus, ImportOneProductSheet, ExtractPnFromDaoLabel, DetectProductHeaders, LastDateCol, ShouldSkipSheet, LoadArrivalQty, BuildPeriodsEx, MapSrcToDestPeriods, FindMonthPeriodExact, FindRangePeriod, FindMonthPeriod, FindMonthPeriodAnyYear, FindTbdPeriod, HeaderToDate, ParseRangeLabel, ParseMonthLabel, ParseYearMonthLabel, IsTbdLabel, FindSheet, LastHeaderCol
+
+========================================================================
+相干瓶颈汇总模板.xlsm
+
+  [GenBottleneck.bas]  117476 字节, 141 过程
+  过程: LogStage, GenerateBottleneckSummary, AddGenerateButton, RestoreFoldLayout, SyncListFromSummary, 标记计算结果, 生成瓶颈汇总, 从现有汇总生成清单, 添加生成按钮, EnsureSheetsExist, EnsureSumSheet, SheetByName, ActualSheetName, EnsureListSheet, ListIsEmpty, Nz, IsSectionLabel, IsKeywordModel, ParseSummaryToList, FindGroupEnd, WriteGroupToList, LastDataRow, SheetNameFromFormula, BuildSummaryFromList, GroupListRows
+
+========================================================================
+项目BOM导出数据模板.xlsm
+
+  [模块1.bas]  14059 字节, 13 过程
+  过程: 清理列号, 一键生成展BOM, 一键生成展BOM去重版, 在当前Sheet添加按钮, 执行生成展BOM, 清理逗号后内容, 整行去重, 行去重键, 真正合并单元格, 同层级组, 单元格文本, 找到最后一行, 确保按钮存在

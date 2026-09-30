@@ -134,7 +134,7 @@ public final class BnImportBatch {
         }
 
         @Override
-        void add(Object... row) {
+        public void add(Object... row) {
             Object[] tagged = Arrays.copyOf(row, row.length + 1);
             tagged[row.length] = batchId;
             super.add(tagged);

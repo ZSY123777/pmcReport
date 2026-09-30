@@ -61,7 +61,7 @@ public class BnBulkInserter {
         }
     }
 
-    void add(Object... row) {
+    public void add(Object... row) {
         if (row.length != columns.size()) {
             throw new IllegalStateException(table + " 列数不匹配：期望 " + columns.size() + "，实际 " + row.length);
         }
@@ -132,7 +132,7 @@ public class BnBulkInserter {
         return null;
     }
 
-    int finish() {
+    public int finish() {
         flush(true);
         return written;
     }
@@ -180,7 +180,7 @@ public class BnBulkInserter {
         return out;
     }
 
-    static int[] mix(int... types) {
+    public static int[] mix(int... types) {
         return types;
     }
 }

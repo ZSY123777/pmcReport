@@ -172,11 +172,10 @@ public final class BnSummaryFormulaBuilder {
                 + "+" + sumColumnInBlock(BnSummaryLayout.COL_PO, fromRow, toRow);
     }
 
-    /** 风险按「分配前订单缺口」行判定，与图例及 A 列预填一致（非总缺口/投产缺口行）。 */
+    /** 风险按「分配前订单缺口」行判定，与该行公式结果一致（非总缺口行，也不用 Java 预写文字）。 */
     public static String riskRemarkFormula(int blockFirst, int orderGapBeforeRow, int lastWeekCol) {
         return BnRiskFormulaLogic.riskLevel(blockFirst, BnSummaryLayout.COL_LT, orderGapBeforeRow,
-                BnSummaryLayout.ROW_RISK_KIND, BnSummaryLayout.ROW_HDR,
-                BnSummaryLayout.COL_WEEK_START, lastWeekCol);
+                BnSummaryLayout.ROW_HDR, BnSummaryLayout.COL_WEEK_START, lastWeekCol);
     }
 
     private static String sumRowWeeks(String firstW, String endW, int row) {

@@ -5,7 +5,7 @@
     LastUpdateUser  最后更新人
     UpdatedFlag     已更新（Y）
 
-  服务启动后打开维护页也会自动补列；这份脚本方便在库里先改好。
+  请在库中手工执行；服务不会自动 ALTER。
   库：ProjMTR
 ==============================================================================*/
 
@@ -14,4 +14,7 @@ IF COL_LENGTH(N'dbo.PVA_ProjectList', N'LastUpdateUser') IS NULL
 
 IF COL_LENGTH(N'dbo.PVA_ProjectList', N'UpdatedFlag') IS NULL
     ALTER TABLE dbo.PVA_ProjectList ADD UpdatedFlag NVARCHAR(2) NULL;
+
+IF COL_LENGTH(N'dbo.PVA_ProjectList', N'Pc') IS NULL
+    ALTER TABLE dbo.PVA_ProjectList ADD Pc NVARCHAR(80) NULL;
 GO

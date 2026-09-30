@@ -92,6 +92,23 @@ final class BnColumnMeta {
         put("QtyBom", 40);
         put("DemandUsage", 40);
         put("QtyValue", 40);
+        put("VersionNo", 20);
+        put("Item", 40);
+        put("PeriodKind", 20);
+        put("ProjectType", 80);
+        put("PC", 80);
+        put("ProductFamily", 120);
+        put("PM", 80);
+        put("ProjectName", 300);
+        put("BatchQty", 40);
+        put("LineType", 80);
+        put("ProcessSub", 80);
+        put("JoinColA", 500);
+        put("JoinColB", 500);
+        put("JoinColC", 500);
+        put("JoinColD", 500);
+        put("PriorityLevel", 40);
+        put("YieldValue", 40);
     }
 
     private BnColumnMeta() {
@@ -105,6 +122,9 @@ final class BnColumnMeta {
     static int decimalScale(String column) {
         if ("Qty".equals(column) || "QtyBom".equals(column) || "DemandUsage".equals(column)
                 || "UnitPrice".equals(column) || "AssemblyScrapRate".equals(column)) {
+            return 6;
+        }
+        if ("YieldValue".equals(column)) {
             return 6;
         }
         if ("QtyValue".equals(column)) {

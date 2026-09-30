@@ -130,7 +130,8 @@ final class BnLetFormulaTransform {
 
     private static List<String> splitTopLevelComma(String s) {
         List<String> parts = new ArrayList<>();
-        int depth = 0;
+        int paren = 0;
+        int brace = 0;
         boolean inStr = false;
         StringBuilder cur = new StringBuilder();
         for (int i = 0; i < s.length(); i++) {
@@ -147,10 +148,14 @@ final class BnLetFormulaTransform {
             }
             if (!inStr) {
                 if (ch == '(') {
-                    depth++;
+                    paren++;
                 } else if (ch == ')') {
-                    depth--;
-                } else if (ch == ',' && depth == 0) {
+                    paren--;
+                } else if (ch == '{') {
+                    brace++;
+                } else if (ch == '}') {
+                    brace--;
+                } else if (ch == ',' && paren == 0 && brace == 0) {
                     parts.add(cur.toString().trim());
                     cur.setLength(0);
                     continue;
@@ -170,14 +175,48 @@ final class BnLetFormulaTransform {
         }
         List<String> sorted = new ArrayList<>(names);
         sorted.sort(Comparator.comparingInt(String::length).reversed());
-        String result = expr;
-        for (String n : sorted) {
-            if (n == null || n.isEmpty()) {
+        StringBuilder out = new StringBuilder(expr.length() + 32);
+        int i = 0;
+        while (i < expr.length()) {
+            char ch = expr.charAt(i);
+            if (ch == '"') {
+                int end = readExcelString(expr, i);
+                out.append(expr, i, end);
+                i = end;
                 continue;
             }
-            Pattern p = Pattern.compile("(?<![A-Za-z0-9_.])" + Pattern.quote(n) + "(?![A-Za-z0-9_])");
-            result = p.matcher(result).replaceAll("_xlpm." + n);
+            int nextQuote = expr.indexOf('"', i);
+            int segmentEnd = nextQuote < 0 ? expr.length() : nextQuote;
+            String segment = expr.substring(i, segmentEnd);
+            for (String n : sorted) {
+                if (n == null || n.isEmpty()) {
+                    continue;
+                }
+                Pattern p = Pattern.compile("(?<![A-Za-z0-9_.])" + Pattern.quote(n) + "(?![A-Za-z0-9_])");
+                segment = p.matcher(segment).replaceAll("_xlpm." + n);
+            }
+            out.append(segment);
+            i = segmentEnd;
         }
-        return result.replace("_xlpm._xlpm.", "_xlpm.");
+        return out.toString().replace("_xlpm._xlpm.", "_xlpm.");
+    }
+
+    /** @return index after closing quote (handles "" escape) */
+    private static int readExcelString(String s, int start) {
+        if (start >= s.length() || s.charAt(start) != '"') {
+            return start;
+        }
+        int i = start + 1;
+        while (i < s.length()) {
+            if (s.charAt(i) == '"') {
+                if (i + 1 < s.length() && s.charAt(i + 1) == '"') {
+                    i += 2;
+                    continue;
+                }
+                return i + 1;
+            }
+            i++;
+        }
+        return s.length();
     }
 }

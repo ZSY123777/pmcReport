@@ -33,8 +33,11 @@ $mvnLog = Join-Path $LogDir "restart-pva-mvn.log"
 Push-Location $pvaDir
 try {
     cmd.exe /c "mvn package -DskipTests > `"$mvnLog`" 2>&1"
+    if ($LASTEXITCODE -ne 0) {
+        throw "pva mvn package failed (exit $LASTEXITCODE), see $mvnLog"
+    }
     if ((-not (Test-Path -LiteralPath $pvaJar))) {
-        throw "pva mvn package failed, see $mvnLog"
+        throw "pva mvn package failed, jar missing, see $mvnLog"
     }
 } finally {
     Pop-Location

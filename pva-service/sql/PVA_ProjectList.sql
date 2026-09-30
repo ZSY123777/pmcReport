@@ -45,13 +45,14 @@ CREATE TABLE dbo.PVA_ProjectList
     ProjectTeam             NVARCHAR(100)   NULL,   -- 项目团队
     Gen                     NVARCHAR(50)    NULL,   -- Gen
     Mc                      NVARCHAR(50)    NULL,   -- MC
+    Pc                      NVARCHAR(80)    NULL,   -- PC（Excel 项目清单/库存明细展示）
     Pdm2                    NVARCHAR(50)    NULL,   -- PDM2
     Pm2                     NVARCHAR(50)    NULL,   -- PM2
     TransferStatus          NVARCHAR(50)    NULL,   -- 转产状态
     Status2                 NVARCHAR(50)    NULL,   -- 状态2
     ListInOut               NVARCHAR(20)    NULL,   -- 清单内/外
     ProjectNo               NVARCHAR(50)    NULL,   -- 项目号
-    ProductGroup4           NVARCHAR(50)    NULL,   -- 产品组4
+    ProductGroup4           NVARCHAR(255)   NULL,   -- 产品组4
     ProjectNameMerged       NVARCHAR(255)   NULL,   -- 项目名称合并
     UploadTime              DATETIME        NOT NULL CONSTRAINT DF_PVA_ProjectList_UploadTime DEFAULT (GETDATE()),
     LastUpdateUser          NVARCHAR(80)    NULL,   -- 维护页：最后更新人（Excel 原表没有）

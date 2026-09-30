@@ -54,6 +54,11 @@ final class BnRdDemandSheetLayout {
                 Math.max(lastPeriod, DemandSummaryLayout.FIRST_PERIOD_COL));
     }
 
+    static BnRdDemandSheetLayout demandSummarySample() {
+        return new BnRdDemandSheetLayout(true, DemandSummaryLayout.GROUP_ROW, DemandSummaryLayout.HEADER_ROW,
+                DemandSummaryLayout.DATA_START_ROW, 6, 12, 100, DemandSummaryLayout.FIRST_PERIOD_COL, 80);
+    }
+
     static BnRdDemandSheetLayout legacy(JdbcTemplate jdbc, String uploadUser) {
         int rd = jdbc == null
                 ? BnSourceCols.RD_DATA_START

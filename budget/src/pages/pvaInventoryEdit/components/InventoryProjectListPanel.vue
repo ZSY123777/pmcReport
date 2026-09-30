@@ -1,12 +1,14 @@
 <template>
   <div class="pl-panel">
-    <p class="pl-hint">项目清单仅供查阅与导出参考，本页修改不会保存；维护请通过原始表上传导入项目清单。</p>
+    <p class="pl-hint">
+      仅显示本人 MC/PC 相关项目。Excel 第二 Sheet「项目清单」除管理员（赵永晓、孙静等）外均为只读；管理员可在导出文件中改黄列并随库存一并提交。
+    </p>
     <div class="pl-toolbar">
       <el-input
         v-model="keyword"
         clearable
         size="default"
-        placeholder="搜索项目号 / 名称 / MC"
+        placeholder="搜索项目号 / 名称 / MC / PC"
         class="pl-search"
         :prefix-icon="Search"
       />
@@ -64,7 +66,7 @@ export default {
   },
   computed: {
     displayColumns() {
-      const order = ['ProjectNo', 'ProjectName', 'Mc', 'Pm', 'Pdm', 'ProductGroup', 'Phase', 'TransferStatus']
+      const order = ['ProjectNo', 'ProjectName', 'Mc', 'Pc', 'Pm2', 'ProductGroup4', 'Phase', 'TransferStatus']
       const rank = (field) => {
         const i = order.indexOf(field)
         return i === -1 ? order.length : i
@@ -117,7 +119,7 @@ export default {
         this.rows = (data.rows || []).map((row, idx) => ({
           ...row,
           _key: `${row.ProjectNo || ''}-${row.Mc || ''}-${idx}`,
-          _search: [row.ProjectNo, row.ProjectName, row.Mc, row.Pm, row.Pdm, row.ProductGroup]
+          _search: [row.ProjectNo, row.ProjectName, row.Mc, row.Pc, row.Pm2, row.ProductGroup4]
             .map((v) => String(v || '').toLowerCase())
             .join(' ')
         }))

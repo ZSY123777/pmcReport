@@ -1,10 +1,11 @@
 Attribute VB_Name = "PvaSubmit"
 Option Explicit
 
-Public Const PVA_MACRO_VERSION As String = "submit-v51"
+Public Const PVA_MACRO_VERSION As String = "submit-v66"
 
 Private Const CFG_SHEET As String = "_PVA"
 Private Const DATA_SHEET As String = "PVA_Inventory"
+Private Const PROJECT_LIST_SHEET As String = "项目清单"
 Private Const DB_FIELD_ROW As Long = 2
 Private Const DATA_START_ROW As Long = 4
 
@@ -97,8 +98,9 @@ Private Const CFG_COL_API As Long = 26
 Private Const CFG_COL_MC As Long = 27
 Private Const CFG_COL_VER As Long = 28
 Private Const CFG_COL_EDIT As Long = 29
-Private Const CFG_COL_MAP_START As Long = 31
-Private Const CFG_COL_LAST_ROW As Long = 41
+Private Const CFG_COL_PL_EDIT As Long = 31
+Private Const CFG_COL_MAP_START As Long = 32
+Private Const CFG_COL_LAST_ROW As Long = 42
 Private Const CFG_COL_ORIG_START As Long = 42
 Private Const CFG_COL_ORIG_FULL_START As Long = 52
 Private Const CFG_PVA_COL_MAP_ROW As Long = 6
@@ -116,6 +118,9 @@ Private colIndexCache(0 To 9) As Long
 Private colIndexCacheReady As Boolean
 Private cachedOrigStartCol As Long
 Private cachedOrigFullStartCol As Long
+Private cachedPlOrigStartCol As Long
+Private cachedPlHeaderRow As Long
+Private cachedPlKeyCol As Long
 Private cachedLastDataRow As Long
 Private cachedLastDataRowReady As Boolean
 
@@ -200,8 +205,8 @@ Private Function ExecuteSubmit(ByVal markAll As Boolean) As String
     End If
     If canEdit = "N" Then
         ExecuteSubmit = "WARN:Account [" & mc & "] is view-only and cannot submit." & vbCrLf _
-            & "View-all users (e.g. admin) can export but not upload." & vbCrLf _
-            & "Please use your MC account export, or ask admin."
+            & "View-all users without inventory submit rights can export but not upload." & vbCrLf _
+            & "Please use your MC account export, or ask admin to add you to inventory full-submit."
         GoTo CleanUp
     End If
 
@@ -215,6 +220,13 @@ Private Function ExecuteSubmit(ByVal markAll As Boolean) As String
     Dim batchErr As String
     Dim importUrl As String
     Dim markUrl As String
+    Dim plOut As String
+    Dim plErr As String
+    Dim plBody As String
+    Dim plSyncedEarly As Boolean
+    plSyncedEarly = False
+    plOut = ""
+    plBody = "[]"
 
     stepName = "validate"
     Application.StatusBar = "PVA: validating rows..."
@@ -243,36 +255,105 @@ Private Function ExecuteSubmit(ByVal markAll As Boolean) As String
         stepName = "build-json"
         Application.StatusBar = "PVA: building payload..."
         jsonBody = BuildInventoryJson()
-        If jsonBody = "[]" Then
-            ExecuteSubmit = "WARN:No changed cells to submit." & vbCrLf _
-                & "Edit yellow columns first, then submit. Re-export if this is an old file."
+        plBody = "[]"
+        If UCase$(Trim$(ConfigVal(CFG_COL_PL_EDIT))) = "Y" Then
+            plBody = BuildProjectListJson()
+        End If
+        If jsonBody = "[]" And plBody = "[]" Then
+            If UCase$(Trim$(ConfigVal(CFG_COL_PL_EDIT))) = "Y" Then
+                Dim plHint As String
+                plHint = DiagnoseProjectListPayload()
+                ExecuteSubmit = "WARN:No changed cells to submit." & vbCrLf _
+                    & "Edit yellow columns on inventory or project list sheet, then submit." & vbCrLf _
+                    & plHint
+            Else
+                ExecuteSubmit = "WARN:No inventory changes to submit." & vbCrLf _
+                    & "Project list sheet is read-only for your account."
+            End If
             GoTo CleanUp
         End If
 
+        If UCase$(Trim$(ConfigVal(CFG_COL_PL_EDIT))) = "Y" And plBody <> "[]" Then
+            stepName = "project-list"
+            Application.StatusBar = "PVA: syncing project list sheet..."
+            plOut = PostProjectListChangesWithBody(apiBase, mc, plBody)
+            plSyncedEarly = True
+            If Left$(plOut, 6) = "ERROR:" Then
+                ExecuteSubmit = "ERROR: Project list sync failed:" & vbCrLf & Mid$(plOut, 7)
+                GoTo CleanUp
+            End If
+            plErr = ValidateProjectListApiResponse(plOut)
+            If Len(plErr) > 0 Then
+                ExecuteSubmit = "ERROR: " & plErr
+                GoTo CleanUp
+            End If
+        End If
+
         stepName = "post"
-        Application.StatusBar = "PVA: posting to server..."
-        url = apiBase & "/inventory-export/import-json?versionNo=" & UrlEncodeUtf8(versionNo) & "&mc=" & UrlEncodeUtf8(mc)
-        out = HttpPostUtf8(url, jsonBody)
+        If jsonBody = "[]" Then
+            out = "{""data"":{""updated"":0}}"
+        Else
+            Application.StatusBar = "PVA: posting to server..."
+            url = apiBase & "/inventory-export/import-json?versionNo=" & UrlEncodeUtf8(versionNo) & "&mc=" & UrlEncodeUtf8(mc)
+            out = HttpPostUtf8(url, jsonBody)
+        End If
     End If
 
     If Left$(out, 6) = "ERROR:" Then
-        ExecuteSubmit = "ERROR: Submit failed:" & vbCrLf & Mid$(out, 7)
+        If Not markAll And plSyncedEarly Then
+            ExecuteSubmit = "ERROR: Inventory submit failed (project list was saved):" & vbCrLf & Mid$(out, 7) _
+                & vbCrLf & vbCrLf & FormatProjectListSummary(plOut) _
+                & vbCrLf & "Tip: re-export submit-v65+ xlsm if you only edited project list."
+        Else
+            ExecuteSubmit = "ERROR: Submit failed:" & vbCrLf & Mid$(out, 7)
+        End If
         GoTo CleanUp
     End If
 
     Dim apiErr As String
-    apiErr = ValidateApiResponse(out, markAll)
+    If Not markAll And jsonBody = "[]" Then
+        apiErr = ""
+    Else
+        apiErr = ValidateApiResponse(out, markAll)
+    End If
     If Len(apiErr) > 0 Then
-        ExecuteSubmit = "ERROR: " & apiErr
+        If Not markAll And plSyncedEarly Then
+            ExecuteSubmit = "ERROR: Inventory submit failed (project list was saved):" & vbCrLf & apiErr _
+                & vbCrLf & vbCrLf & FormatProjectListSummary(plOut) _
+                & vbCrLf & "Tip: re-export submit-v65+ xlsm if you only edited project list."
+        Else
+            ExecuteSubmit = "ERROR: " & apiErr
+        End If
         GoTo CleanUp
+    End If
+
+    If Not markAll And Not plSyncedEarly Then
+        stepName = "project-list"
+        If UCase$(Trim$(ConfigVal(CFG_COL_PL_EDIT))) = "Y" Then
+            Application.StatusBar = "PVA: syncing project list sheet..."
+            plOut = PostProjectListChanges(apiBase, mc)
+        Else
+            plOut = ""
+        End If
+        If Left$(plOut, 6) = "ERROR:" Then
+            ExecuteSubmit = "ERROR: Project list sync failed:" & vbCrLf & Mid$(plOut, 7)
+            GoTo CleanUp
+        End If
+        plErr = ValidateProjectListApiResponse(plOut)
+        If Len(plErr) > 0 Then
+            ExecuteSubmit = "ERROR: " & plErr
+            GoTo CleanUp
+        End If
     End If
 
     If markAll Then
         RefreshSubmittedOrigins
-        ExecuteSubmit = "INFOA:" & FormatMarkAllSummary(out)
+        RefreshProjectListOrigins
+        ExecuteSubmit = "INFOA:" & FormatMarkAllSummary(out) & FormatProjectListSummary(plOut)
     Else
         RefreshSubmittedOrigins
-        ExecuteSubmit = "INFO: " & FormatSubmitSummary(out)
+        RefreshProjectListOrigins
+        ExecuteSubmit = "INFO: " & FormatSubmitSummary(out) & FormatProjectListSummary(plOut) & FormatProjectListNoSaveHint(plOut, plBody)
     End If
     GoTo CleanUp
 
@@ -296,6 +377,13 @@ Private Function ConfigVal(ByVal colIdx As Long) As String
         Case CFG_COL_MC: ConfigVal = FirstNonEmpty(DataCell(CFG_ROW, colIdx), NamedCfgVal("PVA_Mc"), NamedVal("PVA_Mc"))
         Case CFG_COL_VER: ConfigVal = FirstNonEmpty(DataCell(CFG_ROW, colIdx), NamedCfgVal("PVA_VersionNo"), NamedVal("PVA_VersionNo"))
         Case CFG_COL_EDIT: ConfigVal = FirstNonEmpty(DataCell(CFG_ROW, colIdx), NamedCfgVal("PVA_CanEdit"), NamedVal("PVA_CanEdit"))
+        Case CFG_COL_PL_EDIT
+            Dim plFlag As String
+            plFlag = FirstNonEmpty(NamedCfgVal("PVA_CanEditProjectList"), NamedVal("PVA_CanEditProjectList"), DataCell(CFG_ROW, colIdx))
+            If UCase$(Trim$(plFlag)) <> "Y" And UCase$(Trim$(plFlag)) <> "N" Then
+                plFlag = ReadCfgSheetCell(6, 2)
+            End If
+            ConfigVal = plFlag
         Case Else: ConfigVal = DataCell(CFG_ROW, colIdx)
     End Select
 End Function
@@ -366,6 +454,9 @@ Private Sub ResetSubmitCache()
     cachedLastDataRowReady = False
     cachedOrigStartCol = 0
     cachedOrigFullStartCol = 0
+    cachedPlOrigStartCol = 0
+    cachedPlHeaderRow = 0
+    cachedPlKeyCol = 0
 End Sub
 
 Private Sub EnsureColIndexCache()
@@ -643,6 +734,21 @@ Private Function OrigText(ByVal rowIdx As Long, ByVal fieldIdx As Long) As Strin
     OrigText = SnapText(rowIdx, ResolveOrigStartCol() + fieldIdx)
 End Function
 
+Private Function SubmitIdentityUnchanged(ByVal rowIdx As Long, cols() As Long) As Boolean
+    Dim i As Long
+    For i = 0 To 2
+        If cols(i) <= 0 Then
+            SubmitIdentityUnchanged = False
+            Exit Function
+        End If
+        If ValuesDiffer(CellValue2(DATA_SHEET, rowIdx, cols(i)), OrigText(rowIdx, i)) Then
+            SubmitIdentityUnchanged = False
+            Exit Function
+        End If
+    Next i
+    SubmitIdentityUnchanged = True
+End Function
+
 Private Function RowHasChanges(ByVal rowIdx As Long, cols() As Long) As Boolean
     Dim i As Long
     Dim cur As String
@@ -755,6 +861,7 @@ Private Function BuildInventoryJson() As String
     For r = DATA_START_ROW To lastRow
         If Len(CellValue2(DATA_SHEET, r, cols(1))) = 0 Then GoTo NextRow
         If Len(OrigText(r, 1)) = 0 Then GoTo NextRow
+        If Not SubmitIdentityUnchanged(r, cols) Then GoTo NextRow
         If Not RowHasChanges(r, cols) Then GoTo NextRow
         If Not first Then json = json & ","
         json = json & RowToJsonChanged(r, fieldKeys, cols)
@@ -803,6 +910,7 @@ Private Function PostInventoryJsonBatched(ByVal url As String) As String
             Application.StatusBar = "PVA: scanning row " & r & "..."
             DoEvents
         End If
+        If Not SubmitIdentityUnchanged(r, cols) Then GoTo NextBatchRow
         If Not RowHasChanges(r, cols) Then GoTo NextBatchRow
 
         rowJson = RowToJsonChanged(r, fieldKeys, cols)
@@ -1066,13 +1174,21 @@ Private Function HttpRequestUtf8(ByVal verb As String, ByVal url As String, ByVa
         & "Content-Length: " & CStr(bodyLen) & vbCrLf _
         & "Accept: application/json" & vbCrLf
 
+    Dim hdrAdded As Long
+    hdrAdded = HttpAddRequestHeadersA(hRequest, headers, HTTP_ADDREQ_TYPE_ADD Or &H80000000, -1)
+
     Dim sentOk As Boolean
     sentOk = False
-    If bodyLen <= HTTP_BODY_EX_THRESHOLD Then
+    If hdrAdded <> 0 Then
+        sentOk = HttpSendRequestDirect(hRequest, vbNullString, body, bodyLen)
+        If Not sentOk Then
+            sentOk = HttpSendRequestExBody(hRequest, body, bodyLen)
+        End If
+    Else
         sentOk = HttpSendRequestDirect(hRequest, headers, body, bodyLen)
-    End If
-    If Not sentOk Then
-        sentOk = HttpSendRequestExBody(hRequest, headers, body, bodyLen)
+        If Not sentOk Then
+            sentOk = HttpSendRequestExBodyLegacy(hRequest, headers, body, bodyLen)
+        End If
     End If
     If Not sentOk Then
         InternetCloseHandle hRequest
@@ -1108,10 +1224,16 @@ Private Function HttpSendRequestDirect(ByVal hRequest As Long, ByVal headers As 
     On Error GoTo Fail
 
     Dim sent As Long
-    If bodyLen > 0 Then
-        sent = HttpSendRequestA(hRequest, headers, Len(headers), VarPtrByte(body), bodyLen)
+    Dim hdrLen As Long
+    If Len(headers) > 0 Then
+        hdrLen = Len(headers)
     Else
-        sent = HttpSendRequestA(hRequest, headers, Len(headers), 0, 0)
+        hdrLen = 0
+    End If
+    If bodyLen > 0 Then
+        sent = HttpSendRequestA(hRequest, headers, hdrLen, VarPtrByte(body), bodyLen)
+    Else
+        sent = HttpSendRequestA(hRequest, headers, hdrLen, 0, 0)
     End If
     HttpSendRequestDirect = (sent <> 0)
     Exit Function
@@ -1120,20 +1242,25 @@ Fail:
 End Function
 
 #If VBA7 Then
-Private Function HttpSendRequestExBody(ByVal hRequest As LongPtr, ByVal headers As String, body() As Byte, ByVal bodyLen As Long) As Boolean
+Private Function HttpSendRequestExBody(ByVal hRequest As LongPtr, body() As Byte, ByVal bodyLen As Long) As Boolean
 #Else
-Private Function HttpSendRequestExBody(ByVal hRequest As Long, ByVal headers As String, body() As Byte, ByVal bodyLen As Long) As Boolean
+Private Function HttpSendRequestExBody(ByVal hRequest As Long, body() As Byte, ByVal bodyLen As Long) As Boolean
 #End If
     On Error GoTo Fail
 
     Dim ib As INTERNET_BUFFERS
-    ib.dwStructSize = INTERNET_BUFFERS_SIZE
+    ib.dwStructSize = LenB(ib)
 #If Win64 Then
     ib.padding0 = 0
 #End If
-    ib.lpcszHeader = StrPtr(headers)
-    ib.dwHeadersLength = Len(headers)
+    ib.lpcszHeader = 0
+    ib.dwHeadersLength = 0
+    ib.dwHeadersTotal = 0
+    ib.lpvBuffer = 0
+    ib.dwBufferLength = 0
     ib.dwBufferTotal = bodyLen
+    ib.dwOffsetLow = 0
+    ib.dwOffsetHigh = 0
 
     If HttpSendRequestExA(hRequest, VarPtr(ib), 0, 0, 0) = 0 Then
         Exit Function
@@ -1156,6 +1283,50 @@ Private Function HttpSendRequestExBody(ByVal hRequest As Long, ByVal headers As 
     Exit Function
 Fail:
     HttpSendRequestExBody = False
+End Function
+
+#If VBA7 Then
+Private Function HttpSendRequestExBodyLegacy(ByVal hRequest As LongPtr, ByVal headers As String, body() As Byte, ByVal bodyLen As Long) As Boolean
+#Else
+Private Function HttpSendRequestExBodyLegacy(ByVal hRequest As Long, ByVal headers As String, body() As Byte, ByVal bodyLen As Long) As Boolean
+#End If
+    On Error GoTo Fail
+
+    Dim ib As INTERNET_BUFFERS
+    ib.dwStructSize = LenB(ib)
+#If Win64 Then
+    ib.padding0 = 0
+#End If
+    ib.lpcszHeader = StrPtr(headers)
+    ib.dwHeadersLength = Len(headers)
+    ib.dwHeadersTotal = 0
+    ib.lpvBuffer = 0
+    ib.dwBufferLength = 0
+    ib.dwBufferTotal = bodyLen
+    ib.dwOffsetLow = 0
+    ib.dwOffsetHigh = 0
+
+    If HttpSendRequestExA(hRequest, VarPtr(ib), 0, 0, 0) = 0 Then
+        Exit Function
+    End If
+
+    If bodyLen > 0 Then
+        Dim written As Long
+        written = 0
+        If InternetWriteFile(hRequest, VarPtrByte(body), bodyLen, written) = 0 Then
+            HttpEndRequestA hRequest, 0, 0, 0
+            Exit Function
+        End If
+        If written <> bodyLen Then
+            HttpEndRequestA hRequest, 0, 0, 0
+            Exit Function
+        End If
+    End If
+
+    HttpSendRequestExBodyLegacy = (HttpEndRequestA(hRequest, 0, 0, 0) <> 0)
+    Exit Function
+Fail:
+    HttpSendRequestExBodyLegacy = False
 End Function
 
 Private Sub ParseHttpUrl(ByVal fullUrl As String, ByRef host As String, ByRef port As Integer, ByRef resource As String, ByRef secure As Boolean)
@@ -1320,6 +1491,664 @@ Private Function Win32Error() As Long
     e = Err.LastDllError
     If e = 0 Then e = GetLastError()
     Win32Error = e
+End Function
+
+Private Function PostProjectListChanges(ByVal apiBase As String, ByVal mc As String) As String
+    PostProjectListChanges = PostProjectListChangesWithBody(apiBase, mc, BuildProjectListJson())
+End Function
+
+Private Function PostProjectListChangesWithBody(ByVal apiBase As String, ByVal mc As String, ByVal body As String) As String
+    If UCase$(Trim$(ConfigVal(CFG_COL_PL_EDIT))) <> "Y" Then
+        PostProjectListChangesWithBody = ""
+        Exit Function
+    End If
+    Dim url As String
+    If body = "[]" Then
+        PostProjectListChangesWithBody = ""
+        Exit Function
+    End If
+    url = apiBase & "/inventory-export/import-project-list-json?mc=" & UrlEncodeUtf8(mc)
+    If Len(body) > HTTP_BATCH_MAX_CHARS Then
+        PostProjectListChangesWithBody = PostProjectListJsonBatched(apiBase, mc)
+    Else
+        PostProjectListChangesWithBody = HttpPostUtf8(url, body)
+    End If
+End Function
+
+Private Function PostProjectListJsonBatched(ByVal apiBase As String, ByVal mc As String) As String
+    Dim ws As Worksheet
+    Dim plSheet As String
+    Dim headerRow As Long
+    Dim lastRow As Long
+    Dim lastCol As Long
+    Dim headers() As String
+    Dim keyCol As Long
+    Dim r As Long
+    Dim c As Long
+    Dim hdr As String
+    Dim val As String
+    Dim url As String
+    Dim batch As String
+    Dim batchFirst As Boolean
+    Dim rowJson As String
+    Dim out As String
+    Dim plErr As String
+    Dim savedTotal As Long
+
+    Set ws = ResolveProjectListWs()
+    If ws Is Nothing Then
+        PostProjectListJsonBatched = ""
+        Exit Function
+    End If
+    plSheet = ws.Name
+    If ResolveProjectListOrigStartCol() <= 0 Then
+        PostProjectListJsonBatched = ""
+        Exit Function
+    End If
+    headerRow = ResolveProjectListHeaderRow(plSheet)
+    If headerRow <= 0 Then
+        PostProjectListJsonBatched = ""
+        Exit Function
+    End If
+
+    lastCol = ProjectListLastHeaderCol(plSheet, headerRow)
+    keyCol = ResolveProjectListKeyCol(plSheet, headerRow)
+    If keyCol <= 0 Or lastCol <= 0 Then
+        PostProjectListJsonBatched = ""
+        Exit Function
+    End If
+
+    ReDim headers(1 To lastCol)
+    For c = 1 To lastCol
+        headers(c) = Trim$(CellValue2(plSheet, headerRow, c))
+    Next c
+
+    lastRow = FindProjectListLastRow(plSheet, headerRow, keyCol)
+    url = apiBase & "/inventory-export/import-project-list-json?mc=" & UrlEncodeUtf8(mc)
+    batch = "["
+    batchFirst = True
+    savedTotal = 0
+
+    For r = headerRow + 1 To lastRow
+        If Len(CellValue2(plSheet, r, keyCol)) = 0 Then GoTo NextPlBatchRow
+        If Not ProjectListRowHasChanges(plSheet, headerRow, lastCol, headers, r) Then GoTo NextPlBatchRow
+        rowJson = ProjectListRowToJson(plSheet, lastCol, headers, r)
+        If Len(rowJson) <= 2 Then GoTo NextPlBatchRow
+
+        If Not batchFirst Then
+            If Len(batch) + Len(rowJson) + 2 > HTTP_BATCH_MAX_CHARS Then
+                out = HttpPostUtf8(url, batch & "]")
+                If Left$(out, 6) = "ERROR:" Then
+                    PostProjectListJsonBatched = out
+                    Exit Function
+                End If
+                plErr = ValidateProjectListApiResponse(out)
+                If Len(plErr) > 0 Then
+                    PostProjectListJsonBatched = "ERROR:" & plErr
+                    Exit Function
+                End If
+                savedTotal = savedTotal + ParseJsonInt(out, "saved")
+                batch = "["
+                batchFirst = True
+            Else
+                batch = batch & ","
+            End If
+        End If
+        batch = batch & rowJson
+        batchFirst = False
+NextPlBatchRow:
+    Next r
+
+    If Not batchFirst Then
+        out = HttpPostUtf8(url, batch & "]")
+        If Left$(out, 6) = "ERROR:" Then
+            PostProjectListJsonBatched = out
+            Exit Function
+        End If
+        plErr = ValidateProjectListApiResponse(out)
+        If Len(plErr) > 0 Then
+            PostProjectListJsonBatched = "ERROR:" & plErr
+            Exit Function
+        End If
+        savedTotal = savedTotal + ParseJsonInt(out, "saved")
+    End If
+
+    PostProjectListJsonBatched = "{""code"":200,""data"":{""saved"":" & CStr(savedTotal) & "}}"
+End Function
+
+Private Function ProjectListSheetName() As String
+    Dim nm As String
+    nm = Trim$(ReadCfgSheetCell(7, 2))
+    If Len(nm) > 0 Then
+        ProjectListSheetName = nm
+        Exit Function
+    End If
+    ProjectListSheetName = ChrW(39033) & ChrW(30446) & ChrW(28165) & ChrW(21333)
+End Function
+
+Private Function ResolveProjectListWs() As Worksheet
+    Dim ws As Worksheet
+    Dim sh As Worksheet
+    Dim nm As String
+    On Error Resume Next
+    nm = ProjectListSheetName()
+    If Len(nm) > 0 Then Set ws = ActiveWorkbook.Worksheets(nm)
+    If ws Is Nothing Then Set ws = ActiveWorkbook.Worksheets(PROJECT_LIST_SHEET)
+    If ws Is Nothing Then
+        For Each sh In ActiveWorkbook.Worksheets
+            If sh.Name <> DATA_SHEET And sh.Name <> CFG_SHEET Then
+                If FindProjectListHeaderRowByName(sh.Name) > 0 Then
+                    Set ws = sh
+                    Exit For
+                End If
+            End If
+        Next sh
+    End If
+    On Error GoTo 0
+    Set ResolveProjectListWs = ws
+End Function
+
+Private Function IsProjectListKeyHeader(ByVal hdr As String) As Boolean
+    Dim h As String
+    h = Trim$(hdr)
+    If Len(h) = 0 Then
+        IsProjectListKeyHeader = False
+        Exit Function
+    End If
+    If h = ChrW(20195) & ChrW(30721) Or UCase$(h) = "PROJECTCODE" Then
+        IsProjectListKeyHeader = True
+        Exit Function
+    End If
+    If h = ChrW(39033) & ChrW(30446) & ChrW(20195) & ChrW(30721) Then
+        IsProjectListKeyHeader = True
+        Exit Function
+    End If
+    IsProjectListKeyHeader = False
+End Function
+
+Private Function IsProjectListNameHeader(ByVal hdr As String) As Boolean
+    Dim h As String
+    h = Trim$(hdr)
+    If Len(h) = 0 Then
+        IsProjectListNameHeader = False
+        Exit Function
+    End If
+    If h = ChrW(21517) & ChrW(31216) Or UCase$(h) = "PROJECTNAME" Then
+        IsProjectListNameHeader = True
+        Exit Function
+    End If
+    IsProjectListNameHeader = False
+End Function
+
+Private Function ProjectListFindNameCol(headers() As String, ByVal lastCol As Long) As Long
+    Dim c As Long
+    For c = 1 To lastCol
+        If IsProjectListNameHeader(headers(c)) Then
+            ProjectListFindNameCol = c
+            Exit Function
+        End If
+    Next c
+    ProjectListFindNameCol = 0
+End Function
+
+Private Function ProjectListFindMcCol(headers() As String, ByVal lastCol As Long) As Long
+    Dim c As Long
+    Dim h As String
+    For c = 1 To lastCol
+        h = Trim$(headers(c))
+        If UCase$(h) = "MC" Then
+            ProjectListFindMcCol = c
+            Exit Function
+        End If
+    Next c
+    ProjectListFindMcCol = 0
+End Function
+
+Private Function ProjectListLastHeaderCol(ByVal plSheet As String, ByVal headerRow As Long) As Long
+    Dim c As Long
+    Dim hdr As String
+    Dim lastCol As Long
+    lastCol = 0
+    For c = 1 To 120
+        hdr = Trim$(CellValue2(plSheet, headerRow, c))
+        If Len(hdr) > 0 Then lastCol = c
+    Next c
+    ProjectListLastHeaderCol = lastCol
+End Function
+
+Private Function FindProjectListKeyCol(ByVal plSheet As String, ByVal headerRow As Long) As Long
+    Dim c As Long
+    Dim hdr As String
+    If headerRow <= 0 Then
+        FindProjectListKeyCol = 0
+        Exit Function
+    End If
+    For c = 1 To 120
+        hdr = Trim$(CellValue2(plSheet, headerRow, c))
+        If IsProjectListKeyHeader(hdr) Then
+            FindProjectListKeyCol = c
+            Exit Function
+        End If
+    Next c
+    FindProjectListKeyCol = 0
+End Function
+
+Private Function ResolveProjectListKeyCol(ByVal plSheet As String, ByVal headerRow As Long) As Long
+    Dim v As String
+    Dim hdr As String
+    Dim scanned As Long
+    If headerRow <= 0 Then
+        ResolveProjectListKeyCol = 0
+        Exit Function
+    End If
+    scanned = FindProjectListKeyCol(plSheet, headerRow)
+    If scanned > 0 Then
+        cachedPlKeyCol = scanned
+        ResolveProjectListKeyCol = scanned
+        Exit Function
+    End If
+    v = Trim$(ReadCfgSheetCell(10, 2))
+    If Len(v) > 0 And IsNumeric(v) Then
+        hdr = Trim$(CellValue2(plSheet, headerRow, CLng(v)))
+        If IsProjectListKeyHeader(hdr) Then
+            cachedPlKeyCol = CLng(v)
+            ResolveProjectListKeyCol = cachedPlKeyCol
+            Exit Function
+        End If
+    End If
+    ResolveProjectListKeyCol = 0
+End Function
+
+Private Function ResolveProjectListHeaderRow(ByVal plSheet As String) As Long
+    Dim v As String
+    Dim hr As Long
+    Dim scanned As Long
+    scanned = FindProjectListHeaderRowByName(plSheet)
+    If scanned > 0 Then
+        cachedPlHeaderRow = scanned
+        ResolveProjectListHeaderRow = scanned
+        Exit Function
+    End If
+    If cachedPlHeaderRow > 0 Then
+        If FindProjectListKeyCol(plSheet, cachedPlHeaderRow) > 0 Then
+            ResolveProjectListHeaderRow = cachedPlHeaderRow
+            Exit Function
+        End If
+        cachedPlHeaderRow = 0
+    End If
+    v = Trim$(ReadCfgSheetCell(8, 2))
+    If Len(v) > 0 And IsNumeric(v) Then
+        hr = CLng(v)
+        If hr > 0 And FindProjectListKeyCol(plSheet, hr) > 0 Then
+            cachedPlHeaderRow = hr
+            ResolveProjectListHeaderRow = cachedPlHeaderRow
+            Exit Function
+        End If
+    End If
+    ResolveProjectListHeaderRow = 0
+End Function
+
+Private Function ResolveProjectListOrigStartCol() As Long
+    Dim v As String
+    If cachedPlOrigStartCol > 0 Then
+        ResolveProjectListOrigStartCol = cachedPlOrigStartCol
+        Exit Function
+    End If
+    v = Trim$(ReadCfgSheetCell(9, 2))
+    If Len(v) > 0 And IsNumeric(v) Then
+        cachedPlOrigStartCol = CLng(v)
+    Else
+        cachedPlOrigStartCol = 0
+    End If
+    ResolveProjectListOrigStartCol = cachedPlOrigStartCol
+End Function
+
+Private Function ProjectListOrigText(ByVal plSheet As String, ByVal rowIdx As Long, ByVal dataCol As Long) As String
+    Dim origCol As Long
+    origCol = ResolveProjectListOrigStartCol()
+    If origCol <= 0 Then
+        ProjectListOrigText = ""
+        Exit Function
+    End If
+    ProjectListOrigText = CellValue2(plSheet, rowIdx, origCol + dataCol - 1)
+End Function
+
+Private Function ProjectListIsIdentityColumn(ByVal hdr As String) As Boolean
+    Dim h As String
+    h = Trim$(hdr)
+    If h = ChrW(20195) & ChrW(30721) Or UCase$(h) = "PROJECTCODE" Then
+        ProjectListIsIdentityColumn = True
+        Exit Function
+    End If
+    If h = ChrW(39033) & ChrW(30446) & ChrW(20195) & ChrW(30721) Then
+        ProjectListIsIdentityColumn = True
+        Exit Function
+    End If
+    ProjectListIsIdentityColumn = False
+End Function
+
+Private Function ProjectListHeaderEditable(ByVal hdr As String) As Boolean
+    Dim h As String
+    h = Trim$(hdr)
+    If Len(h) = 0 Then
+        ProjectListHeaderEditable = False
+        Exit Function
+    End If
+    If h = ChrW(20195) & ChrW(30721) Or UCase$(h) = "PROJECTCODE" Then GoTo NotEd
+    If h = ChrW(39033) & ChrW(30446) & ChrW(21495) Or UCase$(h) = "PROJECTNO" Then GoTo NotEd
+    If h = "MatchProjectName" Or h = ChrW(23450) & ChrW(20301) & ChrW(21517) & ChrW(31216) Then GoTo NotEd
+    If h = "MatchMc" Or h = ChrW(23450) & ChrW(20301) & "MC" Then GoTo NotEd
+    If h = ChrW(24050) & ChrW(26356) & ChrW(26032) Or h = ChrW(26368) & ChrW(21518) & ChrW(26356) & ChrW(26032) Then GoTo NotEd
+    If h = ChrW(24050) & ChrW(26356) & ChrW(26032) Or UCase$(h) = "UPDATEDFLAG" Then GoTo NotEd
+    If h = ChrW(26368) & ChrW(21518) & ChrW(26356) & ChrW(26032) Or UCase$(h) = "LASTUPDATEUSER" Then GoTo NotEd
+    If h = ChrW(26356) & ChrW(26032) & ChrW(26102) & ChrW(38388) Or UCase$(h) = "UPLOADTIME" Then GoTo NotEd
+    ProjectListHeaderEditable = True
+    Exit Function
+NotEd:
+    ProjectListHeaderEditable = False
+End Function
+
+Private Function ProjectListRowHasChanges(ByVal plSheet As String, ByVal headerRow As Long, ByVal lastCol As Long, headers() As String, ByVal rowIdx As Long) As Boolean
+    Dim c As Long
+    Dim hdr As String
+    Dim cur As String
+    Dim orig As String
+    If ResolveProjectListOrigStartCol() <= 0 Then
+        ProjectListRowHasChanges = False
+        Exit Function
+    End If
+    For c = 1 To lastCol
+        hdr = headers(c)
+        If Not ProjectListHeaderEditable(hdr) Then GoTo NextPlChgCol
+        cur = CellValue2(plSheet, rowIdx, c)
+        orig = ProjectListOrigText(plSheet, rowIdx, c)
+        If Len(NormVal(orig)) = 0 And Len(NormVal(cur)) = 0 Then GoTo NextPlChgCol
+        If Len(NormVal(orig)) = 0 And Len(NormVal(cur)) > 0 Then
+            ProjectListRowHasChanges = True
+            Exit Function
+        End If
+        If ValuesDiffer(cur, orig) Then
+            ProjectListRowHasChanges = True
+            Exit Function
+        End If
+NextPlChgCol:
+    Next c
+End Function
+
+Private Function ProjectListRowToJson(ByVal plSheet As String, ByVal lastCol As Long, headers() As String, ByVal rowIdx As Long) As String
+    Dim c As Long
+    Dim hdr As String
+    Dim cur As String
+    Dim orig As String
+    Dim json As String
+    Dim firstField As Boolean
+    Dim nameCol As Long
+    Dim mcCol As Long
+    Dim matchName As String
+    Dim matchMc As String
+    json = "{"
+    firstField = True
+    For c = 1 To lastCol
+        hdr = headers(c)
+        If Len(hdr) = 0 Then GoTo NextPlJsonCol
+        If ProjectListIsIdentityColumn(hdr) Then
+            cur = CellValue2(plSheet, rowIdx, c)
+            If Not firstField Then json = json & ","
+            json = json & """" & JsonEscape(hdr) & """:""" & JsonEscape(cur) & """"
+            firstField = False
+            GoTo NextPlJsonCol
+        End If
+        If Not ProjectListHeaderEditable(hdr) Then GoTo NextPlJsonCol
+        cur = CellValue2(plSheet, rowIdx, c)
+        orig = ProjectListOrigText(plSheet, rowIdx, c)
+        If Len(NormVal(orig)) = 0 And Len(NormVal(cur)) = 0 Then GoTo NextPlJsonCol
+        If Len(NormVal(orig)) > 0 And Not ValuesDiffer(cur, orig) Then GoTo NextPlJsonCol
+        If Not firstField Then json = json & ","
+        json = json & """" & JsonEscape(hdr) & """:""" & JsonEscape(cur) & """"
+        firstField = False
+NextPlJsonCol:
+    Next c
+    nameCol = ProjectListFindNameCol(headers, lastCol)
+    If nameCol > 0 Then
+        matchName = ProjectListOrigText(plSheet, rowIdx, nameCol)
+        If Len(NormVal(matchName)) = 0 Then matchName = CellValue2(plSheet, rowIdx, nameCol)
+        If Len(NormVal(matchName)) > 0 Then
+            If Not firstField Then json = json & ","
+            json = json & """MatchProjectName"":""" & JsonEscape(matchName) & """"
+            firstField = False
+        End If
+    End If
+    mcCol = ProjectListFindMcCol(headers, lastCol)
+    If mcCol > 0 Then
+        matchMc = ProjectListOrigText(plSheet, rowIdx, mcCol)
+        If Len(NormVal(matchMc)) = 0 Then matchMc = CellValue2(plSheet, rowIdx, mcCol)
+        If Len(NormVal(matchMc)) > 0 Then
+            If Not firstField Then json = json & ","
+            json = json & """MatchMc"":""" & JsonEscape(matchMc) & """"
+            firstField = False
+        End If
+    End If
+    json = json & "}"
+    ProjectListRowToJson = json
+End Function
+
+Private Sub RefreshProjectListOrigins()
+    Dim ws As Worksheet
+    Dim plSheet As String
+    Dim headerRow As Long
+    Dim lastCol As Long
+    Dim lastRow As Long
+    Dim headers() As String
+    Dim keyCol As Long
+    Dim origStart As Long
+    Dim r As Long
+    Dim c As Long
+    Dim hdr As String
+    If UCase$(Trim$(ConfigVal(CFG_COL_PL_EDIT))) <> "Y" Then Exit Sub
+    origStart = ResolveProjectListOrigStartCol()
+    If origStart <= 0 Then Exit Sub
+    Set ws = ResolveProjectListWs()
+    If ws Is Nothing Then Exit Sub
+    plSheet = ws.Name
+    headerRow = ResolveProjectListHeaderRow(plSheet)
+    If headerRow <= 0 Then Exit Sub
+    lastCol = ProjectListLastHeaderCol(plSheet, headerRow)
+    keyCol = ResolveProjectListKeyCol(plSheet, headerRow)
+    If keyCol <= 0 Or lastCol <= 0 Then Exit Sub
+    ReDim headers(1 To lastCol)
+    For c = 1 To lastCol
+        headers(c) = Trim$(CellValue2(plSheet, headerRow, c))
+    Next c
+    lastRow = FindProjectListLastRow(plSheet, headerRow, keyCol)
+    For r = headerRow + 1 To lastRow
+        If Len(CellValue2(plSheet, r, keyCol)) = 0 Then GoTo NextPlOrigRow
+        If Not ProjectListRowHasChanges(plSheet, headerRow, lastCol, headers, r) Then GoTo NextPlOrigRow
+        For c = 1 To lastCol
+            ws.Cells(r, origStart + c - 1).Value2 = CellValue2(plSheet, r, c)
+        Next c
+NextPlOrigRow:
+    Next r
+End Sub
+
+Private Function BuildProjectListJson() As String
+    If UCase$(Trim$(ConfigVal(CFG_COL_PL_EDIT))) <> "Y" Then
+        BuildProjectListJson = "[]"
+        Exit Function
+    End If
+    Dim ws As Worksheet
+    Dim plSheet As String
+    Dim headerRow As Long
+    Dim lastRow As Long
+    Dim lastCol As Long
+    Dim headers() As String
+    Dim colCount As Long
+    Dim keyCol As Long
+    Dim r As Long
+    Dim c As Long
+    Dim json As String
+    Dim firstRow As Boolean
+    Dim firstField As Boolean
+    Dim val As String
+    Dim hdr As String
+
+    Set ws = ResolveProjectListWs()
+    If ws Is Nothing Then
+        BuildProjectListJson = "[]"
+        Exit Function
+    End If
+    plSheet = ws.Name
+
+    If ResolveProjectListOrigStartCol() <= 0 Then
+        BuildProjectListJson = "[]"
+        Exit Function
+    End If
+
+    headerRow = ResolveProjectListHeaderRow(plSheet)
+    If headerRow <= 0 Then
+        BuildProjectListJson = "[]"
+        Exit Function
+    End If
+
+    lastCol = ProjectListLastHeaderCol(plSheet, headerRow)
+    keyCol = ResolveProjectListKeyCol(plSheet, headerRow)
+    If keyCol <= 0 Or lastCol <= 0 Then
+        BuildProjectListJson = "[]"
+        Exit Function
+    End If
+
+    ReDim headers(1 To lastCol)
+    For c = 1 To lastCol
+        headers(c) = Trim$(CellValue2(plSheet, headerRow, c))
+    Next c
+
+    lastRow = FindProjectListLastRow(plSheet, headerRow, keyCol)
+    json = "["
+    firstRow = True
+    For r = headerRow + 1 To lastRow
+        If Len(CellValue2(plSheet, r, keyCol)) = 0 Then GoTo NextPlRow
+        If Not ProjectListRowHasChanges(plSheet, headerRow, lastCol, headers, r) Then GoTo NextPlRow
+        If Not firstRow Then json = json & ","
+        json = json & ProjectListRowToJson(plSheet, lastCol, headers, r)
+        firstRow = False
+NextPlRow:
+    Next r
+    json = json & "]"
+    If json = "[]" Then
+        BuildProjectListJson = "[]"
+    Else
+        BuildProjectListJson = json
+    End If
+End Function
+
+Private Function DiagnoseProjectListPayload() As String
+    Dim ws As Worksheet
+    Dim plSheet As String
+    Dim headerRow As Long
+    Dim keyCol As Long
+    Dim hdr As String
+    Dim c As Long
+    Set ws = ResolveProjectListWs()
+    If ws Is Nothing Then
+        DiagnoseProjectListPayload = "Project list sheet not found. Re-export xlsm (submit-v65+)."
+        Exit Function
+    End If
+    If ResolveProjectListOrigStartCol() <= 0 Then
+        DiagnoseProjectListPayload = "Project list: missing export snapshot (_PVA B9). Re-export submit-v65+ xlsm, then edit yellow columns."
+        Exit Function
+    End If
+    plSheet = ws.Name
+    headerRow = ResolveProjectListHeaderRow(plSheet)
+    If headerRow <= 0 Then
+        DiagnoseProjectListPayload = "Project list: no header row with column """ & ChrW(20195) & ChrW(30721) & """ (code). Re-export submit-v65+."
+        Exit Function
+    End If
+    keyCol = ResolveProjectListKeyCol(plSheet, headerRow)
+    If keyCol <= 0 Then
+        DiagnoseProjectListPayload = "Project list: missing key column (" & ChrW(20195) & ChrW(30721) & "). Re-export submit-v65+."
+        Exit Function
+    End If
+    DiagnoseProjectListPayload = "Project list: no yellow-column changes vs export snapshot (edit 名称/阶段等黄列后再提交)."
+End Function
+
+Private Function FindProjectListHeaderRowByName(ByVal sheetName As String) As Long
+    Dim r As Long
+    Dim c As Long
+    Dim hdr As String
+    For r = 1 To 5
+        For c = 1 To 40
+            hdr = Trim$(CellValue2(sheetName, r, c))
+            If IsProjectListKeyHeader(hdr) Then
+                FindProjectListHeaderRowByName = r
+                Exit Function
+            End If
+        Next c
+    Next r
+    FindProjectListHeaderRowByName = 0
+End Function
+
+Private Function FindProjectListLastRow(ByVal sheetName As String, ByVal headerRow As Long, ByVal keyCol As Long) As Long
+    Dim r As Long
+    Dim emptyRun As Long
+    Dim last As Long
+    last = headerRow
+    emptyRun = 0
+    For r = headerRow + 1 To headerRow + 8000
+        If Len(CellValue2(sheetName, r, keyCol)) = 0 Then
+            emptyRun = emptyRun + 1
+            If emptyRun >= 12 Then Exit For
+        Else
+            last = r
+            emptyRun = 0
+        End If
+    Next r
+    FindProjectListLastRow = last
+End Function
+
+Private Function ValidateProjectListApiResponse(ByVal body As String) As String
+    If Len(body) = 0 Then
+        ValidateProjectListApiResponse = ""
+        Exit Function
+    End If
+    If InStr(1, body, """code"":500", vbTextCompare) > 0 Or InStr(1, body, """code"": 500", vbTextCompare) > 0 Then
+        ValidateProjectListApiResponse = "Project list sync failed:" & vbCrLf & body
+        Exit Function
+    End If
+    If InStr(1, body, """errors""", vbTextCompare) > 0 And InStr(1, body, """saved"":0", vbTextCompare) > 0 Then
+        ValidateProjectListApiResponse = "Project list sync had errors:" & vbCrLf & body
+        Exit Function
+    End If
+    ValidateProjectListApiResponse = ""
+End Function
+
+Private Function FormatProjectListNoSaveHint(ByVal body As String, ByVal sentJson As String) As String
+    If Len(sentJson) = 0 Or sentJson = "[]" Then
+        FormatProjectListNoSaveHint = ""
+        Exit Function
+    End If
+    If Len(body) = 0 Then
+        FormatProjectListNoSaveHint = ""
+        Exit Function
+    End If
+    If ParseJsonInt(body, "saved") > 0 Then
+        FormatProjectListNoSaveHint = ""
+        Exit Function
+    End If
+    FormatProjectListNoSaveHint = vbCrLf & "Project list: 0 rows saved on server (check " & ChrW(20195) & ChrW(30721) _
+        & " matches DB, or re-export submit-v65+ after editing yellow columns)."
+End Function
+
+Private Function FormatProjectListSummary(ByVal body As String) As String
+    Dim saved As Long
+    If Len(body) = 0 Then
+        FormatProjectListSummary = ""
+        Exit Function
+    End If
+    saved = ParseJsonInt(body, "saved")
+    If saved <= 0 Then
+        FormatProjectListSummary = ""
+        Exit Function
+    End If
+    FormatProjectListSummary = vbCrLf & ChrW(39033) & ChrW(30446) & ChrW(28165) & ChrW(21333) & ChrW(24050) & ChrW(21516) & ChrW(27493) & " " & CStr(saved) & " " & ChrW(34892) & "."
 End Function
 
 Private Function FormatSubmitSummary(ByVal body As String) As String

@@ -226,6 +226,13 @@ const allPages = {
     title: 'RD需求汇总',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaDemandSummary']
   },
+  pvaProdDemandPlan: {
+    entry: 'src/pages/pvaProdDemandPlan/main.js',
+    template: 'public/index.html',
+    filename: 'pvaProdDemandPlan/index.html',
+    title: '投产需求计划',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaProdDemandPlan']
+  },
   agentCommand: {
     entry: 'src/pages/agentCommand/main.js',
     template: 'public/index.html',

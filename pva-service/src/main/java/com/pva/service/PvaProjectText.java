@@ -57,6 +57,15 @@ public final class PvaProjectText {
         return clean(value);
     }
 
+    /** 清单展示/落库用项目号：ProjectNo 为空时用 ProjectCode。 */
+    public static String canonicalProjectNo(String projectNo, String projectCode) {
+        String no = clean(projectNo);
+        if (!no.isEmpty()) {
+            return no;
+        }
+        return clean(projectCode);
+    }
+
     private static boolean looksBracketProject(String text) {
         if (text == null || text.isEmpty() || text.charAt(0) != '[') {
             return false;

@@ -28,4 +28,16 @@ class BnModelSheetColumnsTest {
         assertTrue(BnModelSheetColumns.headerMatches("备注", "备注"));
         assertTrue(BnModelSheetColumns.findColumn(null, 2, "x") <= 0);
     }
+
+    @Test
+    void orderNoteColumnFallsBackToTailLayoutWhenHeaderMissing() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            XSSFSheet sheet = wb.createSheet("S");
+            sheet.createRow(BnOutLayout.ROW_HDR - 1).createCell(0).setCellValue("风险");
+            int weekCount = 12;
+            BnModelSheetColumns cols = BnModelSheetColumns.fromHeaderRow(sheet, weekCount);
+            assertEquals(BnOutLayout.tailStartCol(weekCount) + BnOutLayout.TAIL_COLUMN_COUNT - 1,
+                    cols.orderNoteCol);
+        }
+    }
 }

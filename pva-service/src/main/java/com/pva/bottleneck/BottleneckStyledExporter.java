@@ -347,12 +347,13 @@ public class BottleneckStyledExporter {
         }
         String[] keys = {"Plant", "MaterialNo", "MaterialRev", "MaterialDesc", "ModelName", "StorageLocation",
                 "StorageDesc", "MesQcStock", "StockQty", "ReservedQty", "StockTotal", "ExternalOrder",
-                "PrPoInReview", "RdOpr", "PoInExecution", "UnitPrice", "ShippedQty", "InTransitQty", "SoOpen",
-                "LineSide", "Site", "OpoTotal", "AuxKey"};
+                "PrPoInReview", "RdOpr", "PoInExecution", "UnitPrice", "ShippedQty", "InTransitQty", "SoOpen"};
         int r = BnSheetLayout.Inventory.DATA_START_ROW;
         for (Map<String, Object> row : rows) {
-            writeKeyedRow(sheet, r++, 1, keys, row, styles, styles.dengxianData, styles.qty,
-                    "Plant", "MaterialNo", "StorageLocation", "AuxKey");
+            writeKeyedRow(sheet, r, 1, keys, row, styles, styles.dengxianData, styles.qty,
+                    "Plant", "MaterialNo", "StorageLocation");
+            writeInventoryDerivedFormulas(sheet, r, styles.dengxianData, styles.qty);
+            r++;
         }
         int invLastRow = rows.isEmpty() ? 1 : r - 1;
         BnExportAutoFilter.apply(sheet, 1, invLastRow, 1, BnSheetLayout.Inventory.LAST_COL);
@@ -366,15 +367,19 @@ public class BottleneckStyledExporter {
         BnSheetTheme.applyColWidthRange(sheet, 1, BnSheetLayout.InventoryBlock.LAST_COL,
                 BnSheetTheme.InventoryBlock.DEFAULT_COL_WIDTH);
         BnExportCells.headers(sheet, 1, 1, BnSheetHeaders.INVENTORY_BLOCK, styles.inventoryBlockGrayHeader);
+        BnExportCells.header(sheet, 1, BnInventoryBlockFormulas.COL_LINE, "线边", styles.inventoryBlockGrayHeader);
         String[] keys = {"Plant", "StockInTime", "MaterialNo", "MaterialRev", "Barcode", "StorageLocation",
                 "ShortDesc", "Qty", "VendorCode", "VendorName", "BatchNo", "IncomingDate", "StrLocation",
                 "ValidityDate", "OriginalFactory", "OriginalFactoryName", "MfrPn", "MaterialMpn", "IsBlocked"};
         int r = BnSheetLayout.InventoryBlock.DATA_START_ROW;
         for (Map<String, Object> row : rows) {
-            writeKeyedRow(sheet, r++, 1, keys, row, styles, styles.yaheiData10, styles.yaheiData10,
+            writeKeyedRow(sheet, r, 1, keys, row, styles, styles.yaheiData10, styles.yaheiData10,
                     "Plant", "StockInTime", "MaterialNo", "MaterialRev", "Barcode", "StorageLocation",
                     "VendorCode", "BatchNo", "IncomingDate", "StrLocation", "ValidityDate",
                     "OriginalFactory", "OriginalFactoryName", "MfrPn", "MaterialMpn", "IsBlocked");
+            BnExportCells.poiFormula(sheet, r, BnInventoryBlockFormulas.COL_LINE,
+                    BnInventoryBlockFormulas.lineSide(r), styles.yaheiData10);
+            r++;
         }
         int blockLastRow = rows.isEmpty() ? 1 : r - 1;
         BnExportAutoFilter.apply(sheet, 1, blockLastRow, 1, BnSheetLayout.InventoryBlock.LAST_COL);
@@ -457,12 +462,17 @@ public class BottleneckStyledExporter {
         BnSheetTheme.applyColWidthRange(sheet, 1, BnSheetLayout.LocationOwner.LAST_COL,
                 BnSheetTheme.LocationOwner.DEFAULT_COL_WIDTH);
         BnExportCells.headers(sheet, 1, 1, BnSheetHeaders.LOCATION_OWNER, styles.yaheiHeader10);
-        String[] keys = {"Plant", "StorageLocation", "StorageDesc", "AuxKey", "Department", "CampusOwnership"};
         int r = BnSheetLayout.LocationOwner.DATA_START_ROW;
         for (Map<String, Object> row : rows) {
             BnSheetTheme.setRowHeight(sheet, r, BnSheetTheme.LocationOwner.DATA_HEIGHT);
-            writeKeyedRow(sheet, r++, 1, keys, row, styles, styles.yaheiData10, styles.yaheiData10,
-                    "Plant", "StorageLocation", "AuxKey");
+            BnExportCells.textValue(sheet, r, 1, row.get("Plant"), styles, styles.yaheiData10);
+            BnExportCells.textValue(sheet, r, 2, row.get("StorageLocation"), styles, styles.yaheiData10);
+            BnExportCells.textValue(sheet, r, 3, row.get("StorageDesc"), styles, styles.yaheiData10);
+            BnExportCells.poiFormula(sheet, r, BnLocationOwnerFormulas.COL_AUX,
+                    BnLocationOwnerFormulas.auxKey(r), styles.yaheiData10);
+            BnExportCells.textValue(sheet, r, 5, row.get("Department"), styles, styles.yaheiData10);
+            BnExportCells.textValue(sheet, r, 6, row.get("CampusOwnership"), styles, styles.yaheiData10);
+            r++;
         }
         int locLastRow = rows.isEmpty() ? 1 : r - 1;
         BnExportAutoFilter.apply(sheet, 1, locLastRow, 1, BnSheetLayout.LocationOwner.LAST_COL);
@@ -496,6 +506,17 @@ public class BottleneckStyledExporter {
             }
             BnExportCells.header(sheet, row1, pc.col, BnPeriodLayout.groupLabel(band), style);
         }
+    }
+
+    private static void writeInventoryDerivedFormulas(Sheet sheet, int row, CellStyle textStyle, CellStyle qtyStyle) {
+        BnExportCells.poiFormula(sheet, row, BnInventoryExportFormulas.COL_AUX,
+                BnInventoryExportFormulas.auxKey(row), textStyle);
+        BnExportCells.poiFormula(sheet, row, BnInventoryExportFormulas.COL_LINE_SIDE,
+                BnInventoryExportFormulas.lineSide(row), textStyle);
+        BnExportCells.poiFormula(sheet, row, BnInventoryExportFormulas.COL_SITE,
+                BnInventoryExportFormulas.site(row), textStyle);
+        BnExportCells.poiFormula(sheet, row, BnInventoryExportFormulas.COL_OPO,
+                BnInventoryExportFormulas.opoTotal(row), qtyStyle);
     }
 
     private static void writeKeyedRow(Sheet sheet, int row1, int startCol1, String[] keys,

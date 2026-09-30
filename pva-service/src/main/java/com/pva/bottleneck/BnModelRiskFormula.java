@@ -8,7 +8,6 @@ final class BnModelRiskFormula {
 
     static String riskFormula(int blockMainRow, int orderGapRow, int lastWeekCol) {
         return BnRiskFormulaLogic.riskLevel(blockMainRow, BnOutLayout.COL_LT, orderGapRow,
-                BnOutLayout.ROW_RISK_KIND, BnOutLayout.ROW_HDR,
-                BnOutLayout.COL_WEEK_START, lastWeekCol);
+                BnOutLayout.ROW_HDR, BnOutLayout.COL_WEEK_START, lastWeekCol);
     }
 }

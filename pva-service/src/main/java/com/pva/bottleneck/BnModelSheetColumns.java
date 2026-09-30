@@ -18,6 +18,11 @@ public final class BnModelSheetColumns {
     }
 
     public static BnModelSheetColumns fromHeaderRow(Sheet sheet) {
+        return fromHeaderRow(sheet, -1);
+    }
+
+    /** @param weekCount 导出周数；≥0 时在表头未扫到「下单备注」时按尾部列布局回退 */
+    public static BnModelSheetColumns fromHeaderRow(Sheet sheet, int weekCount) {
         int hdr = BnOutLayout.ROW_HDR;
         int bom = findColumn(sheet, hdr, "BOM料号");
         if (bom <= 0) {
@@ -31,6 +36,9 @@ public final class BnModelSheetColumns {
             remark = BnOutLayout.COL_REMARK;
         }
         int orderNote = findColumn(sheet, hdr, BnTailHeaders.ORDER_NOTE);
+        if (orderNote <= 0 && weekCount >= 0) {
+            orderNote = BnOutLayout.tailStartCol(weekCount) + BnOutLayout.TAIL_COLUMN_COUNT - 1;
+        }
         return new BnModelSheetColumns(remark, orderNote, bom);
     }
 

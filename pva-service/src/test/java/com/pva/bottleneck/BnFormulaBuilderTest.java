@@ -2,6 +2,7 @@ package com.pva.bottleneck;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BnFormulaBuilderTest {
@@ -24,13 +25,50 @@ class BnFormulaBuilderTest {
     }
 
     @Test
+    void modelSheetQtyFiltersProcess() {
+        BnExportContext ctx = stubContext();
+        String coc = BnFormulaBuilder.bomQtySumForProcess(ctx, "$Q$5", "COC", "$I$5");
+        assertTrue(coc.contains("\"COC\""), coc);
+        assertTrue(coc.contains("SUMIFS"), coc);
+        String pcba = BnFormulaBuilder.bomQtySumForProcess(ctx, "$Q$5", "PCBA", "$I$5");
+        assertTrue(pcba.contains("504-*"), pcba);
+        String summary = BnFormulaBuilder.bomQtySum(ctx, "$Q$5", "COC", "$I$5");
+        assertFalse(summary.contains("\"COC\""), summary);
+    }
+
+    @Test
+    void stockAllFactoriesUsesLetAndPlantArray() {
+        BnExportContext ctx = stubContext();
+        String f = BnFormulaBuilder.stockAllFactories(ctx, BnSourceCols.STK_RD_OPR, "$I$5", "$Q$5", "PCBA");
+        assertTrue(f.startsWith("LET("), f);
+        assertTrue(f.contains("{\"1000\",\"2000\",\"5000\"}"), f);
+        assertTrue(f.contains("plants"), f);
+        assertTrue(f.contains("rd+mfg"), f);
+        int bomHits = f.split("BOM清单", -1).length - 1;
+        assertTrue(bomHits <= 2, "BOM 匹配应只出现一次: " + f);
+    }
+
+    @Test
+    void stockOpoTotalUsesPlantArraySum() {
+        BnExportContext ctx = stubContext();
+        String f = BnFormulaBuilder.stockOpoTotalByPn(ctx, "$I$5");
+        assertTrue(f.contains("SUM(IFERROR(SUMIFS"), f);
+        assertTrue(f.contains("{\"1000\",\"2000\",\"5000\"}"), f);
+        assertTrue(f.contains("\"RD\""), f);
+    }
+
+    @Test
     void rdStockFactorySumsPlantStockMinusBlocked() {
         BnExportContext ctx = stubContext();
         String f = BnFormulaBuilder.rdStockFactory(ctx, "$H$5", BnOutLayout.STK_FAC_1000);
         assertTrue(f.contains("SUMIFS"), f);
         assertTrue(f.contains("\"1000\""), f);
         assertTrue(f.contains("库存禁用"), f);
+        assertTrue(f.contains("库存禁用!$T$2:$T$10000,\"RD\""), f);
         assertTrue(f.contains("-"), f);
+        String summary = BnFormulaBuilder.summaryStockQty(ctx, "$D$8");
+        assertTrue(summary.contains("库存禁用"), summary);
+        assertFalse(summary.contains("库存禁用!$T$"), summary);
     }
 
     @Test
@@ -89,6 +127,8 @@ class BnFormulaBuilderTest {
         assertTrue(f.contains("INDEX($7:$7,COLUMN())"), f);
         assertTrue(f.contains("ISNUMBER(raw)"), f);
         assertTrue(f.contains("DAY(EOMONTH(raw,0))"), f);
+        assertTrue(f.contains("FIND(CHAR(96),h)"), f);
+        assertFalse(f.contains("LEN(TRIM(raw))"), f);
         assertTrue(f.contains("COLUMN()=" + BnSummaryLayout.COL_WEEK_START), f);
         assertTrue(f.contains("p+d"), f);
     }

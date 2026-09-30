@@ -40,11 +40,15 @@ class BnAdminExportScanTest {
                 siTotal += si;
                 sharedTotal += shared;
                 emptyFTotal += emptyF;
+                assertFalse(staleA1DimensionWithCells(xml),
+                        "dimension ref=A1 but sheet has data: " + name);
                 if (name.compareTo("xl/worksheets/sheet10.xml") >= 0
                         && name.compareTo("xl/worksheets/sheet20.xml") <= 0) {
                     assertFalse(xml.contains("<f/>"), "empty formula in " + name);
                     assertFalse(xml.contains("t=\"shared\""), "shared in " + name);
                     assertTrue(xml.contains("<f"), "no formulas in " + name);
+                    assertFalse(xml.contains("_xlpm.&quot;"), "broken LET string in " + name);
+                    assertFalse(xml.contains("_xlpm.\"2"), "broken LET plant array in " + name);
                     System.out.println(name + " formulas=" + count(xml, "<f") + " si=" + si + " @=" + count(xml, "@"));
                 }
             }
@@ -53,6 +57,65 @@ class BnAdminExportScanTest {
         assertEquals(0, sharedTotal, "shared formulas remain");
         assertEquals(0, emptyFTotal, "empty <f/> remains");
         assertFalse(BnZipXlsxFinisher.containsCalcChain(bytes));
+        assertTrue(hasThemePart(bytes), "export must include xl/theme for indexed colors");
+        assertTrue(hasManualCalcPr(bytes), "workbook calcPr manual/fullCalcOnLoad=0");
+        assertTrue(hasCellStyles(bytes), "styles.xml must include default cellStyles for Excel");
+    }
+
+    private static boolean hasCellStyles(byte[] zipBytes) throws Exception {
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
+            ZipEntry e;
+            while ((e = zis.getNextEntry()) != null) {
+                if (!"xl/styles.xml".equals(e.getName())) {
+                    continue;
+                }
+                String xml = new String(zis.readAllBytes(), StandardCharsets.UTF_8);
+                return xml.contains("<cellStyles") && xml.contains("name=\"Normal\"");
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasThemePart(byte[] zipBytes) throws Exception {
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
+            ZipEntry e;
+            while ((e = zis.getNextEntry()) != null) {
+                if (BnOfficeOpenXmlPackaging.THEME_ENTRY.equals(e.getName())) {
+                    return zis.readAllBytes().length > 100;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasManualCalcPr(byte[] zipBytes) throws Exception {
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
+            ZipEntry e;
+            while ((e = zis.getNextEntry()) != null) {
+                if (!"xl/workbook.xml".equals(e.getName())) {
+                    continue;
+                }
+                String xml = new String(zis.readAllBytes(), StandardCharsets.UTF_8);
+                return xml.contains("calcMode=\"manual\"") && xml.contains("fullCalcOnLoad=\"0\"");
+            }
+        }
+        return false;
+    }
+
+    private static boolean staleA1DimensionWithCells(String xml) {
+        if (!xml.contains("<c ") || !xml.contains("<dimension ref=\"A1\"")) {
+            return false;
+        }
+        int cStart = xml.indexOf("<c r=\"");
+        if (cStart < 0) {
+            return false;
+        }
+        int q = xml.indexOf('"', cStart + 6);
+        if (q <= cStart + 6) {
+            return false;
+        }
+        String addr = xml.substring(cStart + 6, q);
+        return !"A1".equals(addr);
     }
 
     private static int count(String s, String needle) {

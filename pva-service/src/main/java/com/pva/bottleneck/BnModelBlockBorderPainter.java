@@ -71,7 +71,7 @@ final class BnModelBlockBorderPainter {
 
     private static void paintTailColumns(Sheet sheet, int blockFirst, int blockEnd, int tailStart,
                                          BnOutSheetTheme theme) {
-        for (int off = 0; off <= 8; off++) {
+        for (int off = 0; off < BnOutLayout.TAIL_COLUMN_COUNT; off++) {
             int c = tailStart + off;
             for (int r = blockFirst; r <= blockEnd; r++) {
                 int edges = BnSummaryBorderSupport.blockEdges(r, blockFirst, blockEnd);
@@ -89,7 +89,7 @@ final class BnModelBlockBorderPainter {
         if (tailOffset == 0) {
             return theme.metaMergeTopGapDays;
         }
-        if (tailOffset == 6) {
+        if (tailOffset == 6 || tailOffset == 9) {
             return theme.metaMergeTop;
         }
         if (tailOffset == 8) {
@@ -102,7 +102,7 @@ final class BnModelBlockBorderPainter {
         if (tailOffset == 0) {
             return theme.identityBorder(true, edges);
         }
-        if (tailOffset == 6) {
+        if (tailOffset == 6 || tailOffset == 9) {
             return theme.identityBorder(false, edges);
         }
         if (tailOffset == 8) {

@@ -329,7 +329,7 @@ export default {
               row.Mc,
               row.LastSubmitUser,
               row.Pm,
-              row.Pdm
+              row.Pc
             ]
               .map((v) => String(v || '').toLowerCase())
               .join(' ')
@@ -387,10 +387,9 @@ export default {
     applyDerived(row, data) {
       if (data.projectName != null) row.ProjectName = data.projectName
       if (data.projectNo != null) row.ProjectNo = data.projectNo
-      if (data.projectPhase != null) row.ProjectPhase = data.projectPhase
       if (data.pm != null) row.Pm = data.pm
-      if (data.pdm != null) row.Pdm = data.pdm
       if (data.mc != null) row.Mc = data.mc
+      if (data.pc != null) row.Pc = data.pc
       if (data.strategyFlag != null) row.StrategyFlag = data.strategyFlag
       if (data.lastSubmitUser != null) row.LastSubmitUser = data.lastSubmitUser
       if (data.lastSubmitTime != null) row.LastSubmitTime = data.lastSubmitTime
@@ -428,19 +427,41 @@ export default {
       }
       this.markingAll = true
       try {
-        const dirtyRows = this.rows.filter(
-          (row) => row._dirty || Object.keys(this.buildChangedFields(row)).length > 0
+        const changedRows = this.rows.filter(
+          (row) => Object.keys(this.buildChangedFields(row)).length > 0
         )
-        const payload = dirtyRows.map((row) => this.buildMarkAllRow(row))
+        const dirtyOnly = this.rows.filter(
+          (row) => row._dirty && Object.keys(this.buildChangedFields(row)).length === 0
+        )
+        if (dirtyOnly.length && !changedRows.length) {
+          ElMessage.warning(
+            `有 ${dirtyOnly.length} 行界面仍标黄，但没有可提交的字段变更（黄列与加载时一致）。请重新改「项目」等黄列后再提交。`
+          )
+          return
+        }
+        const payload = changedRows.map((row) => this.buildMarkAllRow(row))
         const res = await markAllInventoryEdit(this.versionNo, payload.length ? payload : null)
         const data = res.data?.data || {}
         const importN = data.import?.updated ?? 0
+        const importUnchanged = data.import?.unchanged ?? 0
+        const updatedRows = data.import?.updatedRows || []
         const markN = data.updated ?? 0
         const importErrs = data.import?.errors || []
+        const updatedHint = updatedRows.length
+          ? `（${updatedRows.slice(0, 8).join('、')}${updatedRows.length > 8 ? '…' : ''}）`
+          : ''
         if (importErrs.length) {
           ElMessage.warning(importErrs.slice(0, 3).join('；') + (importErrs.length > 3 ? '…' : ''))
         }
-        ElMessage.success(`已更新 ${importN} 行改动，${markN} 条标为已更新`)
+        const tip = res.data?.message || '提交全部完成'
+        if (payload.length > 0 && importN === 0) {
+          ElMessage.warning(
+            `${tip}：改动 0 行（${importUnchanged || payload.length} 行与数据库一致，项目可能已在库里）。` +
+              `标已更新 ${markN} 条。若项目不对，请确认黄列「项目」已改且您仍是原项目 MC。`
+          )
+        } else {
+          ElMessage.success(`${tip}：改动 ${importN} 行${updatedHint}，标已更新 ${markN} 条`)
+        }
         await this.load()
       } catch (e) {
         ElMessage.error(e.response?.data?.message || e.message || '提交全部失败')
@@ -455,8 +476,10 @@ export default {
       }
       row._saving = true
       try {
-        await saveInventoryEdit(this.versionNo, row._rowKey, this.buildSaveFields(row))
-        ElMessage.success('已保存')
+        const res = await saveInventoryEdit(this.versionNo, row._rowKey, this.buildSaveFields(row))
+        this.applyDerived(row, res.data?.data || {})
+        this.syncRowBaseline(row)
+        ElMessage.success(res.data?.message || '已保存')
         await this.load()
       } catch (e) {
         ElMessage.error(e.response?.data?.message || e.message || '保存失败')

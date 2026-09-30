@@ -1,0 +1,9 @@
+﻿Sheets: ['项目投产汇总-月度', '参考的', 'Sheet2', 'Sheet3', 'Beta~Ramp 项目', '良率', '投产明细（填写）', '总结', '投产汇总-周', '项目投产汇总-月度  ', 'LAB 投产', '样品需求汇总 (合并)', 'ModuleOutput 25Year', 'ModuleOutput 26Year', 'Sheet11']
+Beta~Ramp: 24 rows with Item, last at row 25
+  row 2: PC='月娟', Item='Plan Input', O=720000.0
+  row 3: PC='月娟', Item='Real Input', O=730000.0
+  row 4: PC='月娟', Item='Plan Input', O=67620.0
+  row 5: PC='月娟', Item='Real Input', O=0.0
+  row 6: PC='月娟', Item='Plan Input', O=572636.0
+  row 7: PC='月娟', Item='Real Input', O=495600.0
+  row 8: PC='左洪芹', Item='Plan Input', O=7360.0

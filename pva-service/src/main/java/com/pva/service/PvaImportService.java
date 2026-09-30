@@ -66,16 +66,19 @@ public class PvaImportService {
     private final PvaReportService reportService;
     private final PvaInventoryRuleService inventoryRuleService;
     private final PvaMtrProjectRepository mtrProjectRepository;
+    private final PvaProjectListService projectListService;
     private final TransactionTemplate transactionTemplate;
 
     public PvaImportService(JdbcTemplate jdbcTemplate, PvaReportService reportService,
                             PvaInventoryRuleService inventoryRuleService,
                             PvaMtrProjectRepository mtrProjectRepository,
+                            PvaProjectListService projectListService,
                             PlatformTransactionManager transactionManager) {
         this.jdbcTemplate = jdbcTemplate;
         this.reportService = reportService;
         this.inventoryRuleService = inventoryRuleService;
         this.mtrProjectRepository = mtrProjectRepository;
+        this.projectListService = projectListService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.transactionTemplate.setTimeout(600);
     }
@@ -114,15 +117,6 @@ public class PvaImportService {
                         + "MatchType NVARCHAR(50) NULL, "
                         + "UploadTime DATETIME NOT NULL "
                         + "CONSTRAINT DF_PVA_MaterialProject_UploadTime DEFAULT (GETDATE()))");
-        jdbcTemplate.execute(
-                "IF COL_LENGTH(N'dbo.PVA_MaterialProject', N'VersionNo') IS NOT NULL "
-                        + "ALTER TABLE dbo.PVA_MaterialProject DROP COLUMN VersionNo");
-        jdbcTemplate.execute(
-                "IF COL_LENGTH(N'dbo.PVA_MaterialProject', N'ProjectName') IS NOT NULL "
-                        + "ALTER TABLE dbo.PVA_MaterialProject DROP COLUMN ProjectName");
-        jdbcTemplate.execute(
-                "IF COL_LENGTH(N'dbo.PVA_MaterialProject', N'MatchType') IS NULL "
-                        + "ALTER TABLE dbo.PVA_MaterialProject ADD MatchType NVARCHAR(50) NULL");
     }
 
     private void ensureOpoProjectTable() {
@@ -134,12 +128,6 @@ public class PvaImportService {
                         + "ProjectNo NVARCHAR(50) NULL, "
                         + "UploadTime DATETIME NOT NULL "
                         + "CONSTRAINT DF_PVA_OpoProject_UploadTime DEFAULT (GETDATE()))");
-        jdbcTemplate.execute(
-                "IF COL_LENGTH(N'dbo.PVA_OpoProject', N'ProjectName') IS NULL "
-                        + "ALTER TABLE dbo.PVA_OpoProject ADD ProjectName NVARCHAR(255) NULL");
-        jdbcTemplate.execute(
-                "IF COL_LENGTH(N'dbo.PVA_OpoProject', N'ProjectNo') IS NULL "
-                        + "ALTER TABLE dbo.PVA_OpoProject ADD ProjectNo NVARCHAR(50) NULL");
         jdbcTemplate.execute(
                 "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PVA_OpoProject_Material' "
                         + "AND object_id = OBJECT_ID(N'dbo.PVA_OpoProject')) "
@@ -223,21 +211,6 @@ public class PvaImportService {
                         + "PendingGoodQty DECIMAL(18,3) NULL, PendingGoodAmt DECIMAL(18,4) NULL, "
                         + "UploadTime DATETIME NOT NULL CONSTRAINT DF_PVA_Wip_UploadTime DEFAULT (GETDATE()), "
                         + "VersionNo CHAR(6) NOT NULL)");
-        jdbcTemplate.execute(
-                "IF COL_LENGTH(N'dbo.PVA_Wip', N'ProjectCode') IS NULL "
-                        + "ALTER TABLE dbo.PVA_Wip ADD ProjectCode NVARCHAR(50) NULL; "
-                        + "IF COL_LENGTH(N'dbo.PVA_Wip', N'WipTotalAmt') IS NULL "
-                        + "ALTER TABLE dbo.PVA_Wip ADD WipTotalAmt DECIMAL(18,4) NULL; "
-                        + "IF COL_LENGTH(N'dbo.PVA_Wip', N'WipQty') IS NULL "
-                        + "ALTER TABLE dbo.PVA_Wip ADD WipQty DECIMAL(18,3) NULL; "
-                        + "IF COL_LENGTH(N'dbo.PVA_Wip', N'ProjectName') IS NULL "
-                        + "ALTER TABLE dbo.PVA_Wip ADD ProjectName NVARCHAR(255) NULL; "
-                        + "IF COL_LENGTH(N'dbo.PVA_Wip', N'Plant') IS NULL "
-                        + "ALTER TABLE dbo.PVA_Wip ADD Plant NVARCHAR(20) NULL; "
-                        + "IF COL_LENGTH(N'dbo.PVA_Wip', N'WoNo') IS NULL "
-                        + "ALTER TABLE dbo.PVA_Wip ADD WoNo NVARCHAR(50) NULL; "
-                        + "IF COL_LENGTH(N'dbo.PVA_Wip', N'MaterialNo') IS NULL "
-                        + "ALTER TABLE dbo.PVA_Wip ADD MaterialNo NVARCHAR(50) NULL");
         jdbcTemplate.execute(
                 "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PVA_Wip_Version_Project' "
                         + "AND object_id = OBJECT_ID(N'dbo.PVA_Wip')) "
@@ -436,9 +409,6 @@ public class PvaImportService {
         if ("wip".equals(spec.getKey())) {
             ensureWipTable();
         }
-        if ("rdInventory".equals(spec.getKey()) || "opo".equals(spec.getKey())) {
-            ensureInventoryOpoProjectColumns();
-        }
         String version = isVersionPartitioned(spec) ? currentMonthVersion() : null;
         long start = System.currentTimeMillis();
 
@@ -517,6 +487,9 @@ public class PvaImportService {
         if (isVersionPartitioned(spec)) {
             ensureVersionIndex(spec.getTableName());
         }
+        if ("projectList".equals(spec.getKey())) {
+            projectListService.ensureColumns();
+        }
         transactionTemplate.executeWithoutResult(status -> {
             int deletedNow;
             if (isVersionPartitioned(spec)) {
@@ -534,6 +507,9 @@ public class PvaImportService {
             }
             counts[0] = deletedNow;
             counts[1] = insertRows(spec, rowsToInsert, version);
+            if ("projectList".equals(spec.getKey())) {
+                syncProjectListProjectNoFromCode();
+            }
         });
         int deleted = counts[0];
         int inserted = counts[1];
@@ -635,42 +611,6 @@ public class PvaImportService {
             list.add(item);
         }
         return list;
-    }
-
-    private void ensureInventoryOpoProjectColumns() {
-        addColumnIfMissing("PVA_RdInventory", "ProjectName", "NVARCHAR(255) NULL");
-        addColumnIfMissing("PVA_RdInventory", "ProjectNo", "NVARCHAR(50) NULL");
-        addColumnIfMissing("PVA_RdInventory", "AuxKey", "NVARCHAR(100) NULL");
-        addBitColumnIfMissing("PVA_RdInventory", "ProjectManual", "DF_PVA_RdInventory_ProjectManual");
-        addColumnIfMissing("PVA_RdInventory", "MaterialBelong", "NVARCHAR(50) NULL");
-        addColumnIfMissing("PVA_RdInventory", "Advice", "NVARCHAR(50) NULL");
-        addColumnIfMissing("PVA_RdInventory", "SharedType", "NVARCHAR(50) NULL");
-        addColumnIfMissing("PVA_RdInventory", "Remark", "NVARCHAR(500) NULL");
-        addColumnIfMissing("PVA_RdInventory", "ConsumeRule", "NVARCHAR(50) NULL");
-        addColumnIfMissing("PVA_RdInventory", "ConsumeRemark", "NVARCHAR(500) NULL");
-        addColumnIfMissing("PVA_RdInventory", "PrevConsumeRule", "NVARCHAR(50) NULL");
-        addBitColumnIfMissing("PVA_RdInventory", "ConsumeManual", "DF_PVA_RdInventory_ConsumeManual");
-        addColumnIfMissing("PVA_RdInventory", "LastSubmitUser", "NVARCHAR(80) NULL");
-        addColumnIfMissing("PVA_RdInventory", "LastSubmitTime", "DATETIME NULL");
-        addColumnIfMissing("PVA_RdInventory", "UpdatedFlag", "NVARCHAR(2) NULL");
-        addColumnIfMissing("PVA_Opo", "ProjectName", "NVARCHAR(255) NULL");
-        addColumnIfMissing("PVA_Opo", "ProjectNo", "NVARCHAR(50) NULL");
-        addColumnIfMissing("PVA_Opo", "AuxKeyB", "NVARCHAR(100) NULL");
-        addColumnIfMissing("PVA_Opo", "AuxKeyC", "NVARCHAR(100) NULL");
-        addBitColumnIfMissing("PVA_Opo", "ProjectManual", "DF_PVA_Opo_ProjectManual");
-    }
-
-    private void addColumnIfMissing(String table, String column, String definition) {
-        jdbcTemplate.execute(
-                "IF COL_LENGTH(N'dbo." + table + "', N'" + column + "') IS NULL "
-                        + "ALTER TABLE dbo." + table + " ADD " + column + " " + definition);
-    }
-
-    private void addBitColumnIfMissing(String table, String column, String constraint) {
-        jdbcTemplate.execute(
-                "IF COL_LENGTH(N'dbo." + table + "', N'" + column + "') IS NULL "
-                        + "ALTER TABLE dbo." + table + " ADD " + column + " BIT NOT NULL "
-                        + "CONSTRAINT " + constraint + " DEFAULT (0)");
     }
 
     /**
@@ -1478,10 +1418,6 @@ public class PvaImportService {
                         + "DemandQty DECIMAL(18,4) NULL, SixMonthDemand DECIMAL(18,4) NULL, "
                         + "VersionNo CHAR(6) NULL, "
                         + "UploadTime DATETIME NOT NULL CONSTRAINT DF_PVA_BomCatalog_UploadTime DEFAULT (GETDATE()))");
-        dropObsoleteBomCatalogColumns();
-        addColumnIfMissing("PVA_BomCatalog", "DemandQty", "DECIMAL(18,4) NULL");
-        addColumnIfMissing("PVA_BomCatalog", "SixMonthDemand", "DECIMAL(18,4) NULL");
-        addColumnIfMissing("PVA_BomCatalog", "VersionNo", "CHAR(6) NULL");
         jdbcTemplate.execute(
                 "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PVA_BomCatalog_MaterialNo' "
                         + "AND object_id = OBJECT_ID(N'dbo.PVA_BomCatalog')) "
@@ -1497,24 +1433,6 @@ public class PvaImportService {
                 "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PVA_EvbBom_VersionNo' "
                         + "AND object_id = OBJECT_ID(N'dbo.PVA_EvbBom')) "
                         + "CREATE NONCLUSTERED INDEX IX_PVA_EvbBom_VersionNo ON dbo.PVA_EvbBom(VersionNo)");
-    }
-
-    /** 旧版 BOM 清册废弃列；上传时自动删掉，避免表结构被旧迁移逻辑污染。 */
-    /** 旧版 BOM 清册废弃列；上传时自动删掉，避免表结构被旧迁移逻辑污染。 */
-    private void dropObsoleteBomCatalogColumns() {
-        if (!tableExists("PVA_BomCatalog")) {
-            return;
-        }
-        String[] obsolete = {"ProjectListName", "ProjectGroup", "MaterialType", "TotalDemand"};
-        for (String column : obsolete) {
-            try {
-                jdbcTemplate.execute(
-                        "IF COL_LENGTH(N'dbo.PVA_BomCatalog', N'" + column + "') IS NOT NULL "
-                                + "ALTER TABLE dbo.PVA_BomCatalog DROP COLUMN [" + column + "]");
-            } catch (Exception e) {
-                log.warn("drop obsolete PVA_BomCatalog.{} failed: {}", column, e.getMessage());
-            }
-        }
     }
 
     private void normalizeBomCatalogRows(List<Object[]> rows, String versionNo) {
@@ -1897,6 +1815,13 @@ public class PvaImportService {
         return -1;
     }
 
+    /** 项目清单 Excel 无「项目号」列；入库后 ProjectNo = 代码，供库存/OPO 等沿用 ProjectNo 匹配。 */
+    private void syncProjectListProjectNoFromCode() {
+        jdbcTemplate.update(
+                "UPDATE dbo.PVA_ProjectList SET ProjectNo = LTRIM(RTRIM(ISNULL(ProjectCode, N''))) "
+                        + "WHERE NULLIF(LTRIM(RTRIM(ISNULL(ProjectCode, N''))), N'') IS NOT NULL");
+    }
+
     private static String cellText(Object[] row, int idx) {
         if (idx < 0 || idx >= row.length || row[idx] == null) {
             return "";
@@ -2193,7 +2118,11 @@ public class PvaImportService {
             String name = exportText(firstMap(row, "ProjectName", "项目"));
             String no = exportText(firstMap(row, "ProjectNo", "项目号"));
             if (isProjectManualRow(row) && !isEmptyProject(name, no)) {
-                completeInventoryProject(row, name, no, projectList, "库内");
+                String storedDisplayName = name;
+                completeInventoryProject(row, name, no, projectList, "库内", true);
+                // 网页/Excel 手工改项：列表「项目」与库内 ProjectName 一致（如 TEST），不换成清单长名
+                row.put("ProjectName", storedDisplayName);
+                row.put("项目", storedDisplayName);
                 continue;
             }
             // 仅跳过本轮已匹配行；库内 ProjectName 可能是导入 PR 残留，不能挡住 ①上月A列
@@ -2695,20 +2624,33 @@ public class PvaImportService {
                 "SELECT ProjectNo, ProjectName, ProjectCode, ProjectAlias FROM dbo.PVA_ProjectList WITH (NOLOCK)",
                 rs -> {
                     String no = exportText(rs.getString("ProjectNo"));
+                    String code = exportText(rs.getString("ProjectCode"));
                     String name = exportText(rs.getString("ProjectName"));
-                    if (no.isEmpty() && name.isEmpty()) {
+                    String canonical = PvaProjectText.canonicalProjectNo(no, code);
+                    if (canonical.isEmpty() && name.isEmpty()) {
                         return;
                     }
-                    String[] val = new String[]{name, no};
-                    putIfKey(result, no, val);
+                    String[] val = new String[]{name, canonical};
                     putIfKey(result, name, val);
-                    putIfKey(result, exportText(rs.getString("ProjectCode")), val);
+                    putIfKey(result, canonical, val);
+                    putIfKey(result, code, val);
                     putIfKey(result, exportText(rs.getString("ProjectAlias")), val);
+                    if (!no.isEmpty() && !no.equals(canonical)) {
+                        putIfKey(result, no, val);
+                    }
                 });
         return result;
     }
 
     private static String[] lookupProjectList(Map<String, String[]> lookup, String no, String name) {
+        return lookupProjectList(lookup, no, name, false);
+    }
+
+    private static String[] lookupProjectList(Map<String, String[]> lookup, String no, String name,
+                                              boolean preferName) {
+        if (preferName && !exportText(name).isEmpty() && lookup.containsKey(name)) {
+            return lookup.get(name);
+        }
         if (!exportText(no).isEmpty() && lookup.containsKey(no)) {
             return lookup.get(no);
         }
@@ -2781,12 +2723,18 @@ public class PvaImportService {
 
     private static void completeInventoryProject(Map<String, Object> row, String name, String no,
                                                  Map<String, String[]> projectList, String source) {
+        completeInventoryProject(row, name, no, projectList, source, false);
+    }
+
+    private static void completeInventoryProject(Map<String, Object> row, String name, String no,
+                                                 Map<String, String[]> projectList, String source,
+                                                 boolean preferNameLookup) {
         String[] tokens = PvaProjectText.normalizeProjectNameNo(exportText(name), exportText(no));
         String outName = tokens[0];
         String outNo = tokens[1];
-        String[] official = lookupProjectList(projectList, outNo, outName);
+        String[] official = lookupProjectList(projectList, outNo, outName, preferNameLookup);
         if (official == null && !outNo.isEmpty()) {
-            official = lookupProjectList(projectList, outNo, outNo);
+            official = lookupProjectList(projectList, outNo, outNo, false);
         }
         if (official != null) {
             outName = firstNonEmpty(official[0], outName);

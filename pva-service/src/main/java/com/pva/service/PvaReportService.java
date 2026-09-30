@@ -298,8 +298,9 @@ public class PvaReportService {
         try {
             List<Map<String, Object>> rows = jdbcTemplate.queryForList(
                     "SELECT ProjectNo, ProjectName, ProjectNameMerged, ProjectCode, ProjectAlias "
-                            + "FROM dbo.PVA_ProjectList WHERE LTRIM(RTRIM(Mc)) = ?",
-                    mc);
+                            + "FROM dbo.PVA_ProjectList WHERE LTRIM(RTRIM(Mc)) = ? "
+                            + "OR LTRIM(RTRIM(ISNULL(Pc, N''))) = ?",
+                    mc, mc);
             for (Map<String, Object> row : rows) {
                 addProjectKey(keys, row.get("ProjectNo"));
                 addProjectKey(keys, row.get("ProjectName"));
@@ -509,17 +510,35 @@ public class PvaReportService {
     }
 
     /**
-     * 库存导出「项目清单」只读参考 Sheet：始终全量，不按当前 MC 过滤。
-     * 普通 MC 导出库存明细仍只见本人行，但参考清单要能看到全部项目以便选/对。
+     * 库存导出「项目清单」参考 Sheet：全量；可编辑库存账号导出黄表头。
      */
     public void writeProjectListReferenceSheet(Workbook workbook, String sheetName, String versionNo)
             throws Exception {
-        ReportData data = queryInternal("projectList", versionNo, true, null, true);
+        writeProjectListReferenceSheet(workbook, sheetName, versionNo, null, null);
+    }
+
+    public void writeProjectListReferenceSheet(Workbook workbook, String sheetName, String versionNo,
+                                                 Set<String> highlightHeaders)
+            throws Exception {
+        writeProjectListReferenceSheet(workbook, sheetName, versionNo, null, highlightHeaders);
+    }
+
+    public void writeProjectListReferenceSheet(Workbook workbook, String sheetName, String versionNo,
+                                                 String viewer, Set<String> highlightHeaders)
+            throws Exception {
+        Set<String> effectiveHighlight = highlightHeaders;
+        if (viewer != null && !viewAllService.canEditInventoryData(viewer)) {
+            effectiveHighlight = java.util.Collections.emptySet();
+        }
+        ReportData data = queryInternal("projectList", versionNo, true, viewer, false);
+        List<Map<String, Object>> rows = PvaProjectListService.distinctExportRows(data.rows);
+        ReportData exportData = new ReportData(data.reportKey, data.label, data.columns, rows);
         Sheet sheet = workbook.getSheet(sheetName);
         if (sheet == null) {
             throw new IllegalArgumentException("缺少 sheet: " + sheetName);
         }
-        writeSheet(workbook, sheet, data, versionNo, PvaExportStyles.create(workbook), null, null);
+        writeSheet(workbook, sheet, exportData, versionNo, PvaExportStyles.create(workbook), effectiveHighlight,
+                PvaProjectListService.exportExcludeHeaders());
     }
 
     private List<Map<String, Object>> preFilterInventoryByMc(List<Map<String, Object>> rows,
@@ -554,6 +573,8 @@ public class PvaReportService {
         Map<String, String> info = projectInfo(projectInfos, firstNonEmpty(storedNo, storedName));
         probe.put("Mc", info.get("mc"));
         probe.put("MC", info.get("mc"));
+        probe.put("Pc", info.get("pc"));
+        probe.put("PC", info.get("pc"));
         return PvaMcScope.rowAllowed(probe, restrictMc, projectKeys);
     }
 
@@ -2346,12 +2367,14 @@ public class PvaReportService {
             } else {
                 projectNo = "";
             }
-            Map<String, String> info = isBlankOrNa(projectNo)
-                    ? emptyProjectInfo()
-                    : projectInfo(projectInfos, projectNo);
+            Map<String, String> info = resolveRowProjectInfo(projectInfos, reportKey, row,
+                    storedName, storedNo, projectNo);
             String projectName = stored
                     ? firstNonEmpty(info.get("projectName"), firstNonEmpty(storedName, projectNo))
                     : "";
+            if ("inventory".equals(reportKey) && isInventoryProjectManual(row) && !isBlankOrNa(storedName)) {
+                projectName = storedName;
+            }
             String resolvedNo = stored
                     ? firstNonEmpty(info.get("projectNo"), firstNonEmpty(storedNo, projectNo))
                     : "";
@@ -2359,12 +2382,21 @@ public class PvaReportService {
             row.put("匹配项目号", mappedNos == null || mappedNos.isEmpty()
                     ? "" : String.join(",", mappedNos));
             row.put("项目", projectName);
+            if ("inventory".equals(reportKey)) {
+                row.put("ProjectName", projectName);
+                row.put("ProjectNo", resolvedNo);
+            }
                 row.put("周别", weekLabel(row.get("UploadTime")));
             row.put("物料号", partNo);
             row.put("项目组", naIfEmpty(PvaProjectText.normalizeProductGroup(info.get("productGroup4"))));
             row.put("PDM", naIfEmpty(info.get("pdm")));
             row.put("PM", naIfEmpty(info.get("pm")));
             row.put("MC", naIfEmpty(info.get("mc")));
+            row.put("Mc", naIfEmpty(info.get("mc")));
+            if ("inventory".equals(reportKey)) {
+                row.put("PC", naIfEmpty(info.get("pc")));
+                row.put("Pc", naIfEmpty(info.get("pc")));
+            }
             if ("opo".equals(reportKey)) {
                 row.put("项目号", firstNonEmpty(resolvedNo, isBlankOrNa(storedNo) ? "" : storedNo));
             } else {
@@ -2590,25 +2622,31 @@ public class PvaReportService {
         Map<String, Map<String, String>> result = new HashMap<String, Map<String, String>>();
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
                 "SELECT ProjectCode, ProjectName, ProjectNo, ProjectNameMerged, MfgProjectName, "
-                        + "ProjectAlias, Pdm, Pdm2, Pm2, Mc, ProductGroup4, "
+                        + "ProjectAlias, Pdm, Pdm2, Pm2, Mc, Pc, ProductGroup4, "
                         + "Phase, TransferStatus, Status2 FROM dbo.PVA_ProjectList");
         for (Map<String, Object> row : rows) {
             Map<String, String> info = new HashMap<String, String>();
             info.put("productGroup4", stringValue(row.get("ProductGroup4")));
             info.put("mc", stringValue(row.get("Mc")));
+            info.put("pc", stringValue(row.get("Pc")));
             info.put("pm", stringValue(row.get("Pm2")));
             info.put("pdm", firstNonEmpty(stringValue(row.get("Pdm2")), stringValue(row.get("Pdm"))));
-            info.put("projectNo", stringValue(row.get("ProjectNo")));
+            info.put("projectNo", PvaProjectText.canonicalProjectNo(
+                    stringValue(row.get("ProjectNo")), stringValue(row.get("ProjectCode"))));
             info.put("projectName", stringValue(row.get("ProjectName")));
             info.put("phase", stringValue(row.get("Phase")));
             info.put("transferStatus", stringValue(row.get("TransferStatus")));
             info.put("status2", stringValue(row.get("Status2")));
             String code = stringValue(row.get("ProjectCode")).trim();
             String name = stringValue(row.get("ProjectName")).trim();
+            String projectNo = stringValue(info.get("projectNo")).trim();
             putProjectInfoKey(result, code, info);
             putProjectInfoKey(result, name, info);
-            String projectNo = stringValue(row.get("ProjectNo")).trim();
             putProjectInfoKey(result, projectNo, info);
+            String legacyNo = stringValue(row.get("ProjectNo")).trim();
+            if (!legacyNo.isEmpty() && !legacyNo.equals(projectNo)) {
+                putProjectInfoKey(result, legacyNo, info);
+            }
             String merged = stringValue(row.get("ProjectNameMerged")).trim();
             putProjectInfoKey(result, merged, info);
             String mfg = stringValue(row.get("MfgProjectName")).trim();
@@ -2696,6 +2734,61 @@ public class PvaReportService {
 
     private static String normalizePartNo(String value) {
         return value == null ? "" : value.trim().replace(" ", "").replace("\u00A0", "");
+    }
+
+    /** 库存行：手工改项优先用库内项目名（如 TEST）查清单，避免陈旧 ProjectNo 指错 MC/PC。 */
+    private Map<String, String> resolveRowProjectInfo(Map<String, Map<String, String>> projectInfos,
+                                                      String reportKey, Map<String, Object> row,
+                                                      String storedName, String storedNo, String projectNo) {
+        if (isBlankOrNa(projectNo) && isBlankOrNa(storedName)) {
+            return emptyProjectInfo();
+        }
+        if ("inventory".equals(reportKey) && !isBlankOrNa(storedName)) {
+            Map<String, String> byName = projectInfo(projectInfos, storedName);
+            if (!projectInfoEmpty(byName)) {
+                return byName;
+            }
+        }
+        Map<String, String> info = projectInfo(projectInfos, projectNo);
+        if (!projectInfoEmpty(info)) {
+            return info;
+        }
+        if (!isBlankOrNa(storedName)) {
+            info = projectInfo(projectInfos, storedName);
+            if (!projectInfoEmpty(info)) {
+                return info;
+            }
+        }
+        if (!isBlankOrNa(storedNo) && !storedNo.equals(projectNo)) {
+            info = projectInfo(projectInfos, storedNo);
+            if (!projectInfoEmpty(info)) {
+                return info;
+            }
+        }
+        return emptyProjectInfo();
+    }
+
+    private static boolean projectInfoEmpty(Map<String, String> info) {
+        if (info == null || info.isEmpty()) {
+            return true;
+        }
+        return isBlankOrNa(info.get("mc")) && isBlankOrNa(info.get("pc"))
+                && isBlankOrNa(info.get("projectName")) && isBlankOrNa(info.get("projectNo"));
+    }
+
+    private boolean isInventoryProjectManual(Map<String, Object> row) {
+        if (row == null) {
+            return false;
+        }
+        Object flag = row.get("ProjectManual");
+        if (flag instanceof Number) {
+            return ((Number) flag).intValue() != 0;
+        }
+        if (flag instanceof Boolean) {
+            return (Boolean) flag;
+        }
+        String text = stringValue(flag).trim();
+        return "1".equals(text) || "true".equalsIgnoreCase(text) || "Y".equalsIgnoreCase(text);
     }
 
     private static boolean isBlankOrNa(String value) {
