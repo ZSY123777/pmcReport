@@ -19,7 +19,7 @@
         type="button"
         class="mps-header-guide-btn"
         title="操作说明书"
-        @click="openGuide('g-flow')"
+        @click="openGuide('g-swim')"
       >
         操作说明书
       </button>
@@ -1707,6 +1707,11 @@
           </div>
         </template>
       </el-dialog>
+
+      <OpsGuideDialog
+        v-model="guideVisible"
+        :section="guideSection"
+      />
     </div>
   </FileVaultAuthShell>
 </template>
@@ -1720,6 +1725,7 @@ import {
   OUT_TH_PARENT_SHELL_MSG,
   FV_REQUEST_PARENT_AUTH_MSG
 } from '@fileVaultAuth'
+import OpsGuideDialog from '../components/OpsGuideDialog.vue'
 import {
   checkPoiServiceHealth,
   deleteModelProdSalesFile,
@@ -2755,12 +2761,13 @@ const activeFlowStep = computed(() => {
   return null
 })
 
-/** 操作说明书：新标签页全屏打开，便于放大阅读 */
-function openGuide(section = 'g-flow') {
-  const base = String(process.env.BASE_URL || '/').replace(/\/?$/, '/')
-  const id = section || 'g-flow'
-  const url = `${base}modelProdSales/guide?section=${encodeURIComponent(id)}`
-  window.open(url, '_blank', 'noopener,noreferrer')
+/** 操作说明书：页内弹窗；泳道图才新开标签 */
+const guideVisible = ref(false)
+const guideSection = ref('g-swim')
+
+function openGuide(section = 'g-swim') {
+  guideSection.value = section || 'g-swim'
+  guideVisible.value = true
 }
 
 
