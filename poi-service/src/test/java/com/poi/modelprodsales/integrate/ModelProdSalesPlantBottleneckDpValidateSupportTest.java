@@ -7,6 +7,7 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
+import java.time.YearMonth;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -18,13 +19,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ModelProdSalesPlantBottleneckDpValidateSupportTest {
 
+    private static final YearMonth SEP = YearMonth.of(2026, 9);
+    private static final YearMonth OCT = YearMonth.of(2026, 10);
+
     @Test
     void marksRedAndWarnsWhenBottleneckExceedsDp() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             Sheet sheet = wb.createSheet("1000");
             writeMinimalPlantBlock(sheet, 100, 50);
             List<String> warnings = assertDoesNotThrow(
-                    () -> ModelProdSalesPlantBottleneckDpValidateSupport.validateAfterEvaluate(wb, null));
+                    () -> ModelProdSalesPlantBottleneckDpValidateSupport
+                            .validateAfterEvaluate(wb, null, SEP));
             assertEquals(1, warnings.size());
             assertTrue(warnings.get(0).contains("瓶颈投产-物料"));
             int dataStart = ModelProdSalesLayout.ROW_DATA_START - 1;
@@ -38,12 +43,24 @@ class ModelProdSalesPlantBottleneckDpValidateSupportTest {
     }
 
     @Test
+    void skipsWeeksBeforeSelectedPeriodMonth() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet sheet = wb.createSheet("1000");
+            // 周列 26/9/8：10 月版本不应比对 9 月周
+            writeMinimalPlantBlock(sheet, 1000, 0);
+            List<String> warnings = ModelProdSalesPlantBottleneckDpValidateSupport
+                    .validateAfterEvaluate(wb, null, OCT);
+            assertTrue(warnings.isEmpty(), "已选月之前的周不应告警: " + warnings);
+        }
+    }
+
+    @Test
     void noWarningWhenBottleneckWithinDp() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             Sheet sheet = wb.createSheet("1000");
             writeMinimalPlantBlock(sheet, 50, 100);
             List<String> warnings =
-                    ModelProdSalesPlantBottleneckDpValidateSupport.validateAfterEvaluate(wb, null);
+                    ModelProdSalesPlantBottleneckDpValidateSupport.validateAfterEvaluate(wb, null, SEP);
             assertTrue(warnings.isEmpty());
         }
     }
@@ -69,7 +86,7 @@ class ModelProdSalesPlantBottleneckDpValidateSupportTest {
             sheet.getRow(dataStart + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL)
                     .createCell(totalCol).setCellValue(999);
             List<String> warnings =
-                    ModelProdSalesPlantBottleneckDpValidateSupport.validateAfterEvaluate(wb, null);
+                    ModelProdSalesPlantBottleneckDpValidateSupport.validateAfterEvaluate(wb, null, SEP);
             assertTrue(warnings.isEmpty(), "月列/Total 不应计入: " + warnings);
         }
     }
@@ -80,13 +97,46 @@ class ModelProdSalesPlantBottleneckDpValidateSupportTest {
             Sheet sheet = wb.createSheet("汇总");
             writeMinimalPlantBlock(sheet, 200, 10);
             List<String> warnings =
-                    ModelProdSalesPlantBottleneckDpValidateSupport.validateAfterEvaluate(wb, null);
+                    ModelProdSalesPlantBottleneckDpValidateSupport.validateAfterEvaluate(wb, null, SEP);
             assertEquals(1, warnings.size());
             assertTrue(warnings.get(0).contains("汇总"));
         }
     }
 
+    @Test
+    void treatsEmptyBottleneckAsZeroAndStillCompares() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet sheet = wb.createSheet("1000");
+            writeMinimalPlantBlockOptional(sheet, null, null);
+            assertTrue(ModelProdSalesPlantBottleneckDpValidateSupport
+                    .validateAfterEvaluate(wb, null, SEP).isEmpty());
+        }
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet sheet = wb.createSheet("1000");
+            writeMinimalPlantBlockOptional(sheet, 80.0, null);
+            List<String> warnings =
+                    ModelProdSalesPlantBottleneckDpValidateSupport.validateAfterEvaluate(wb, null, SEP);
+            assertEquals(1, warnings.size());
+            assertTrue(warnings.get(0).contains("空→0"));
+        }
+    }
+
+    @Test
+    void zeroBottleneckStillComparedAndDoesNotExceedPositiveDp() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet sheet = wb.createSheet("1000");
+            writeMinimalPlantBlock(sheet, 0, 100);
+            List<String> warnings =
+                    ModelProdSalesPlantBottleneckDpValidateSupport.validateAfterEvaluate(wb, null, SEP);
+            assertTrue(warnings.isEmpty(), "0 ≤ DP 不应标红: " + warnings);
+        }
+    }
+
     private static void writeMinimalPlantBlock(Sheet sheet, double bn, double dp) {
+        writeMinimalPlantBlockOptional(sheet, bn, dp);
+    }
+
+    private static void writeMinimalPlantBlockOptional(Sheet sheet, Double bn, Double dp) {
         int header0 = ModelProdSalesLayout.ROW_HEADER - 1;
         int catCol = ModelProdSalesLayout.colItem();
         int dynCol = catCol + 1;
@@ -101,9 +151,13 @@ class ModelProdSalesPlantBottleneckDpValidateSupportTest {
             row.createCell(0).setCellValue("P1");
             row.createCell(catCol).setCellValue(ModelProdSalesLayout.ITEM_LABELS[i]);
             if (i == ModelProdSalesLayout.ITEM_DP_PLAN) {
-                row.createCell(dynCol).setCellValue(dp);
+                if (dp != null) {
+                    row.createCell(dynCol).setCellValue(dp);
+                }
             } else if (i == ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL) {
-                row.createCell(dynCol).setCellValue(bn);
+                if (bn != null) {
+                    row.createCell(dynCol).setCellValue(bn);
+                }
             }
         }
     }

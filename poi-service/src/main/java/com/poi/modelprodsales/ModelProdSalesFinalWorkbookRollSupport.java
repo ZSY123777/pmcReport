@@ -1,9 +1,12 @@
 package com.poi.modelprodsales;
 
 import com.poi.modelprodsales.integrate.ModelProdSalesCellReader;
+import com.poi.modelprodsales.integrate.ModelProdSalesColumnGrouping;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnMap;
 import com.poi.modelprodsales.integrate.ModelProdSalesHistoryWeekFoldSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
+import com.poi.modelprodsales.integrate.ModelProdSalesSheetTopTotalSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesStyles;
 import com.poi.modelprodsales.integrate.ModelProdSalesVisualGroupSupport;
 import com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderValidator;
 import org.apache.poi.ss.usermodel.Cell;
@@ -31,7 +34,8 @@ import java.util.Map;
  *   <li>按标准表头标签对齐列（不绑死列号）</li>
  *   <li>项目汇总：近窗平移；新进近窗的月列拆四周（数量÷4；良率/周期/厂别比例原样）</li>
  *   <li>公式：按各 Sheet「旧列→新列」重写列字母（含跨表引用），行号不变</li>
- *   <li>产销表年份窗口不变时保留原 Sheet 结构，只改写指向项目汇总的列引用并刷新历史周折叠</li>
+ *   <li>厂别表年份窗口随源表保留（生成下月不扩到「再下一年」）；结构原样拷贝，只改写跨表公式列引用并刷新历史周折叠</li>
+ *   <li>若源/目标年份窗口确有不同（异常源表），才重建厂别表头/数据并重写顶部 Total 区</li>
  * </ul>
  */
 final class ModelProdSalesFinalWorkbookRollSupport {
@@ -53,14 +57,18 @@ final class ModelProdSalesFinalWorkbookRollSupport {
         }
     }
 
+    /** 生成下月落库/下载名：与三四步一致，按目标月 + 公式/数据 */
+    static String rolledFileName(YearMonth targetPeriod, boolean formulaMode) {
+        YearMonth dst = targetPeriod != null ? targetPeriod : YearMonth.now().plusMonths(1);
+        return ModelProdSalesDownloadFileNames.forFormulaOrData(dst, formulaMode);
+    }
+
+    /** @deprecated 请用 {@link #rolledFileName(YearMonth, boolean)} */
+    @Deprecated
     static String rolledFileName(YearMonth sourcePeriod, YearMonth targetPeriod, int sourceFileId) {
-        YearMonth src = sourcePeriod != null ? sourcePeriod : YearMonth.now();
-        YearMonth dst = targetPeriod != null ? targetPeriod : src.plusMonths(1);
-        return "产销表_"
-                + dst.getYear() + "年" + dst.getMonthValue() + "月"
-                + "_自" + src.getYear() + "年" + src.getMonthValue() + "月滚动"
-                + "_源" + sourceFileId
-                + ".xlsx";
+        YearMonth dst = targetPeriod != null ? targetPeriod
+                : (sourcePeriod != null ? sourcePeriod.plusMonths(1) : YearMonth.now().plusMonths(1));
+        return ModelProdSalesDownloadFileNames.forFormula(dst);
     }
 
     static RollResult rollForwardOneMonth(byte[] sourceBytes, YearMonth sourcePeriod) throws Exception {
@@ -74,7 +82,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
              ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             List<String> rollable = listRollableSheets(srcWb);
             if (rollable.isEmpty()) {
-                throw new IllegalArgumentException("源文件缺少「项目汇总」「产销汇总」或「产销xxxx」，无法生成下月");
+                throw new IllegalArgumentException("源文件缺少「项目」「汇总」或厂别产销表，无法生成下月");
             }
 
             Map<String, SheetPlan> plans = new LinkedHashMap<>();
@@ -85,11 +93,17 @@ final class ModelProdSalesFinalWorkbookRollSupport {
             Map<String, Map<Integer, Integer>> colMaps = new HashMap<>();
             for (Map.Entry<String, SheetPlan> e : plans.entrySet()) {
                 colMaps.put(e.getKey(), e.getValue().oldColToNewCol);
+                // 项目 Sheet 落盘名为「项目」：旧名「项目汇总」的列映射也挂到新名上
+                if (ModelProdSalesConstants.isProjectSummarySheetName(e.getKey())) {
+                    colMaps.put(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME,
+                            e.getValue().oldColToNewCol);
+                }
             }
 
+            // 厂别动态列年份窗口：生成下月保持与源表一致（如 2026+2027），不随跨年变成 2027+2028
             List<Integer> srcYears = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(srcYm);
-            List<Integer> dstYears = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(dstYm);
-            boolean plantYearsSame = srcYears.equals(dstYears);
+            List<Integer> dstYears = srcYears;
+            boolean plantYearsSame = true;
 
             try (Workbook outWb = new XSSFWorkbook()) {
                 Map<CellStyle, CellStyle> styleMap = new HashMap<>();
@@ -104,7 +118,9 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                         continue;
                     }
                     if (plan.kind == SheetKind.PROJECT) {
-                        rebuildProjectSheet(srcSheet, outWb.createSheet(name), outWb, plan, colMaps, styleMap);
+                        String destName = ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME;
+                        rebuildProjectSheet(srcSheet, outWb.createSheet(destName), outWb, plan, colMaps,
+                                styleMap);
                     } else if (plantYearsSame) {
                         // 年份窗口不变：原样拷贝后就地改写公式列引用
                         Sheet dest = outWb.createSheet(name);
@@ -118,17 +134,35 @@ final class ModelProdSalesFinalWorkbookRollSupport {
 
                 ModelProdSalesLayout.setPeriodAnchor(dstYm);
                 try {
+                    ModelProdSalesColumnMap plantCols = new ModelProdSalesColumnMap(dstYears, dstYm);
                     for (String name : rollable) {
                         Sheet sheet = outWb.getSheet(name);
+                        if (sheet == null && ModelProdSalesConstants.isProjectSummarySheetName(name)) {
+                            sheet = ModelProdSalesConstants.findProjectSummarySheet(outWb);
+                        }
                         if (sheet == null) {
                             continue;
                         }
-                        int hr = headerRow0(name);
-                        ModelProdSalesHistoryWeekFoldSupport.collapseWeekColumnsBeforeAnchor(sheet, hr);
+                        String sheetName = sheet.getSheetName();
+                        int hr = headerRow0(sheetName);
                         // 新进历史的周列隐藏；离开历史区的由 collapse 只处理「之前」——先解除再折叠
                         unhideWeekColumnsFromAnchor(sheet, hr, dstYm);
+                        // copySheet 不带列大纲：按目标月锚点重建组合（近窗周随「生成下月」前移）
+                        if (ModelProdSalesConstants.isProjectSummarySheetName(sheetName)) {
+                            // 与产销数据同一套填写模板大纲（含当月前历史周）
+                            ModelProdSalesPersonalDateTemplateSupport.ensureProjectSheetMatchesFill(
+                                    sheet, dstYm);
+                            continue;
+                        }
                         ModelProdSalesHistoryWeekFoldSupport.collapseWeekColumnsBeforeAnchor(sheet, hr);
+                        if (ModelProdSalesConstants.isGroupSummarySheetName(sheetName)) {
+                            ModelProdSalesColumnGrouping.applyForGroupSummary(sheet, plantCols);
+                        } else if (ModelProdSalesConstants.isSummarySheetName(sheetName)
+                                || ModelProdSalesConstants.isPlantOutputSheetName(sheetName)) {
+                            ModelProdSalesColumnGrouping.apply(sheet, plantCols);
+                        }
                     }
+                    rewriteLegacyProjectSheetNameInFormulas(outWb);
                 } finally {
                     ModelProdSalesLayout.clearPeriodAnchor();
                 }
@@ -191,21 +225,25 @@ final class ModelProdSalesFinalWorkbookRollSupport {
             return false;
         }
         String t = name.trim();
-        return ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(t)
+        return ModelProdSalesConstants.isProjectSummarySheetName(t)
                 || ModelProdSalesConstants.isSummarySheetName(t)
                 || ModelProdSalesConstants.isGroupSummarySheetName(t)
                 || ModelProdSalesConstants.isPlantOutputSheetName(t);
     }
 
     private static int headerRow0(String sheetName) {
-        if (ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(sheetName)) {
+        if (ModelProdSalesConstants.isProjectSummarySheetName(sheetName)) {
             return ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+        }
+        // 集团汇总顶部 Total 多 2 行差异，主表头下移
+        if (ModelProdSalesConstants.isGroupSummarySheetName(sheetName)) {
+            return ModelProdSalesLayout.groupSummaryHeaderRow0();
         }
         return ModelProdSalesLayout.ROW_HEADER - 1;
     }
 
     private static SheetPlan buildPlan(Sheet sheet, String name, YearMonth srcYm, YearMonth dstYm) {
-        SheetKind kind = ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name)
+        SheetKind kind = ModelProdSalesConstants.isProjectSummarySheetName(name)
                 ? SheetKind.PROJECT : SheetKind.PLANT;
         int hr = headerRow0(name);
         List<String> srcHeaders = readHeaders(sheet, hr);
@@ -217,7 +255,8 @@ final class ModelProdSalesFinalWorkbookRollSupport {
             projectCols = ModelProdSalesPersonalDateTemplateSupport.DateCols.of(dstYm);
             dstHeaders = projectCols.expectedHeaderLabels();
         } else {
-            dstHeaders = ModelProdSalesRollupHeaderValidator.expectedPlantHeaders(dstYm);
+            // 厂别：目标表头与源一致（年份窗口不换），列映射恒等；跨表引用靠「项目汇总」colMap 改写
+            dstHeaders = new ArrayList<>(srcHeaders);
         }
         Map<String, Integer> dstLabelToCol = labelIndex(dstHeaders);
 
@@ -420,9 +459,8 @@ final class ModelProdSalesFinalWorkbookRollSupport {
         int hr = plan.headerRow0;
         int groupRow = ModelProdSalesLayout.ROW_WEEK_GROUP - 1;
 
-        for (int r = 0; r < groupRow; r++) {
-            copyRowShallow(src.getRow(r), dest.createRow(r), destWb, styleMap, null, colMaps, src.getSheetName());
-        }
+        // 顶部 1～9 行是 Total 区（含第 1 行主表头副本）。年份窗口变化后列标签整体平移，
+        // 不能浅拷贝旧区（会残留旧年表头、Total 合并丢失）；数据写完后用 writeTopTotal 重建。
 
         Row srcGroup = src.getRow(groupRow);
         Row srcHeader = src.getRow(hr);
@@ -490,6 +528,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
 
         // 刷新 plan 的 dst 映射（重建后列位与 expectedPlantHeaders 一致）
         Map<String, Integer> dstLabelToCol = labelIndex(readHeaders(dest, hr));
+        int lastDataRow0 = ModelProdSalesLayout.ROW_DATA_START - 2;
         for (int r = hr + 1; r <= src.getLastRowNum(); r++) {
             Row srcRow = src.getRow(r);
             if (srcRow == null || isBlankRow(srcRow)) {
@@ -509,9 +548,49 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                 Cell destCell = destRow.createCell(dstCol);
                 writeRolledCell(srcCell, destCell, src.getSheetName(), colMaps, false, destWb, styleMap);
             }
+            lastDataRow0 = Math.max(lastDataRow0, r);
         }
         copyColumnWidths(src, dest, cols.totalCols());
         copyFreeze(src, dest);
+        remapMergedRegions(src, dest, plan.oldColToNewCol, hr + 1);
+
+        ModelProdSalesStyles styles = new ModelProdSalesStyles((XSSFWorkbook) destWb);
+        ModelProdSalesSheetTopTotalSupport.writeTopTotal(
+                dest, cols, styles, lastDataRow0, dest.getSheetName());
+    }
+
+    /** 厂别公式里若仍写『项目汇总』，改为『项目』以匹配落盘 Sheet 名。 */
+    private static void rewriteLegacyProjectSheetNameInFormulas(Workbook wb) {
+        String legacy = ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME_LEGACY;
+        String modern = ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME;
+        if (wb == null || legacy.equals(modern)) {
+            return;
+        }
+        String fromQuoted = "'" + legacy + "'!";
+        String toQuoted = "'" + modern + "'!";
+        String fromPlain = legacy + "!";
+        String toPlain = modern + "!";
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet sheet = wb.getSheetAt(i);
+            for (int r = 0; r <= sheet.getLastRowNum(); r++) {
+                Row row = sheet.getRow(r);
+                if (row == null) {
+                    continue;
+                }
+                short last = row.getLastCellNum();
+                for (int c = 0; c < last; c++) {
+                    Cell cell = row.getCell(c);
+                    if (cell == null || cell.getCellType() != CellType.FORMULA) {
+                        continue;
+                    }
+                    String f = cell.getCellFormula();
+                    if (f == null || (!f.contains(legacy))) {
+                        continue;
+                    }
+                    cell.setCellFormula(f.replace(fromQuoted, toQuoted).replace(fromPlain, toPlain));
+                }
+            }
+        }
     }
 
     private static void rewriteFormulasInPlace(Sheet sheet, Map<String, Map<Integer, Integer>> colMaps) {

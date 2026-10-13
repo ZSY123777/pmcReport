@@ -248,7 +248,7 @@
             <tbody>
               <tr>
                 <td class="col-item">汇总（带公式）</td>
-                <td class="col-logic">按勾选顺序纵向叠「项目汇总 / 汇总 / 1000…」。个人表若带公式则保留，并按叠表后的行偏移重写引用。</td>
+                <td class="col-logic">按勾选顺序纵向叠「项目 / 汇总 / 1000…」。个人表若带公式则保留，并按叠表后的行偏移重写引用。</td>
                 <td class="col-mw">要在终表里继续改公式、联动计算</td>
               </tr>
               <tr>
@@ -338,8 +338,8 @@
             <tbody>
               <tr>
                 <td class="col-item">销售预测</td>
-                <td class="col-src">项目汇总「销售预测」整额。只有括号厂别等于本厂才写入，其它厂写 0。不乘光学投产厂别比例，也不看量产PC。</td>
-                <td class="col-formula">周 = 项目汇总对应周（远窗为月÷4）。同 A–R 多套则把各套格子相加。月 = SUM(本月四周)。不匹配的厂整格为 0。无周期偏移。</td>
+                <td class="col-src">项目「销售预测」整额。只有括号厂别等于本厂才写入，其它厂写 0。不乘光学投产厂别比例，也不看量产PC。</td>
+                <td class="col-formula">周 = 项目对应周（远窗为月÷4）。同 A–R 多套则把各套格子相加。月 = SUM(本月四周)。不匹配的厂整格为 0。无周期偏移。</td>
                 <td class="col-check">生成前校验括号厂别唯一命中。本行不再做大小比较。</td>
               </tr>
               <tr>
@@ -350,13 +350,13 @@
               </tr>
               <tr>
                 <td class="col-item">投产计划-DP</td>
-                <td class="col-src">销量取项目汇总「销售预测」全量（不是本厂销售行，本厂销售为 0 也不影响）。良率、周期、光学投产厂别比例取项目汇总。</td>
+                <td class="col-src">销量取项目「销售预测」全量（不是本厂销售行，本厂销售为 0 也不影响）。良率、周期、光学投产厂别比例取项目。</td>
                 <td class="col-formula">周 = ROUND( 销售 ÷ (光学良率 × 模块良率) × 本厂光学投产厂别比例 , 0 )。写在销售周往前 lead 周：lead = |光周期| + |模周期|。同产品至少两个厂，且本厂光学比例有值，并且（模块比例空，或光% &lt; 模%）时 lead 再 +1。多个销售周因不同 lead 落入同一格则相加；销量为 0 的源周不占格。算不出来显示「-」。月 = SUM(四周)。</td>
                 <td class="col-check">厂别表写出求值后：仅周列，同套若「瓶颈投产-物料 &gt; 投产计划-DP」则两行对应格标红，生成结束提醒（不中断）。月列/Total 不比。</td>
               </tr>
               <tr>
                 <td class="col-item">瓶颈投产-物料</td>
-                <td class="col-src">项目汇总「瓶颈物料」× 本厂 Optics 投产厂别比例。不用周期、不用良率。</td>
+                <td class="col-src">项目「瓶颈物料」× 本厂 Optics 投产厂别比例。不用周期、不用良率。</td>
                 <td class="col-formula">周 = 源周瓶颈 × 光学比例，与销售同一周，不前移。月 = SUM(四周)。</td>
                 <td class="col-check">写出求值后与「投产计划-DP」同列比较：若更大则两行对应格标红，生成结束提醒。</td>
               </tr>
@@ -368,7 +368,7 @@
               </tr>
               <tr>
                 <td class="col-item">模块投入</td>
-                <td class="col-src">项目汇总「瓶颈物料」× Optics良率 × 本厂 Module 投产厂别比例。源周按 |Optics 周期| 往前，不读本表瓶颈行。</td>
+                <td class="col-src">项目「瓶颈物料」× Optics良率 × 本厂 Module 投产厂别比例。源周按 |Optics 周期| 往前，不读本表瓶颈行。</td>
                 <td class="col-formula">周 = 源周瓶颈 × 光良率 × 模块厂别比例。同一项目有两个及以上厂别时，若有的厂光学产出够、有的厂模块投入不够，不够的厂从当周挪到下一周（只判一次，最后一周无法后移则不挪）。月 = SUM(四周)。</td>
                 <td class="col-check">无单独门槛。</td>
               </tr>
@@ -380,7 +380,7 @@
               </tr>
               <tr>
                 <td class="col-item">模块产出</td>
-                <td class="col-src">本表「模块投入」× 项目汇总 Module 良率。源周按 |Module 周期| 往前。</td>
+                <td class="col-src">本表「模块投入」× 项目 Module 良率。源周按 |Module 周期| 往前。</td>
                 <td class="col-formula">周 = 源周模块投入 × 模块良率。月 = SUM(四周)。</td>
                 <td class="col-check">无。</td>
               </tr>
@@ -404,8 +404,8 @@
             <tbody>
               <tr>
                 <td class="col-item">汇总 · 销售预测</td>
-                <td class="col-src">项目汇总「销售预测」全量，不按厂别拆开，也不把各厂销售加总（其它厂常为 0）。</td>
-                <td class="col-formula">周直链项目汇总对应格（远窗为月÷4）。月 = SUM(四周)。</td>
+                <td class="col-src">项目「销售预测」全量，不按厂别拆开，也不把各厂销售加总（其它厂常为 0）。</td>
+                <td class="col-formula">周直链项目对应格（远窗为月÷4）。月 = SUM(四周)。</td>
                 <td class="col-check">同填写行的厂别括号校验；本行不做大小比较。</td>
               </tr>
               <tr>

@@ -262,15 +262,19 @@ class ActionExecutor:
                 self._live(str(line))
             return result
         if action == "flux_wait_inventory":
-            # 第8步：加载中继续等；「查询超时」→确认→再查→重置5分钟计时；成功=总共N条且N>0
-            max_total = min(300.0, float(step.seconds or 300.0))
-            slice_s = float(getattr(settings, "max_wait_seconds", 2.0) or 2.0)
+            # 第8步：本地约10分钟 / 生产约20分钟（由 skill 按 REPORT_PROFILE 写入 step.seconds）；
+            # 每20秒截图识别；「查询超时」→确认→再查→重置计时；成功=总数N且N>0立刻下一步
+            max_total = min(1200.0, float(step.seconds or 600.0))
+            slice_s = 20.0
             deadline = time.time() + max_total
             all_logs: list[str] = []
             round_i = 0
             loading_hits = 0
             timeout_retries = 0
-            self._live(f"开始等待库存出数（底栏近义：总数/总共/合计 N>0；最长 {max_total:.0f}s；超时弹窗会重查并重置计时）")
+            self._live(
+                f"开始耐心等待库存出数（每 {slice_s:.0f}s 截图识别底栏「总数/总共/合计 N>0」，"
+                f"有数据立刻下一步；最长 {max_total:.0f}s；仅超时弹窗会重查并重置计时）"
+            )
             while time.time() < deadline:
                 round_i += 1
                 chunk = self.client.browser_flux_wait_inventory(0.01, action_id=f"{action_id}-r{round_i}")
@@ -278,7 +282,19 @@ class ActionExecutor:
                     text = str(line)
                     all_logs.append(text)
                     # 轮询态不刷前端堆栈；关键事件才落一条
-                    if any(k in text for k in ("查询超时", "已重新点击", "数据已加载成功")):
+                    if any(
+                        k in text
+                        for k in (
+                            "查询超时",
+                            "已重新点击",
+                            "数据已加载成功",
+                            "已关闭多余",
+                            "等待模式不新建",
+                            "等待轮询截图",
+                            "当前模块",
+                            "已点取消",
+                        )
+                    ):
                         self._live(text)
                 if chunk.get("timeoutRetry"):
                     timeout_retries += 1
@@ -286,11 +302,12 @@ class ActionExecutor:
                     self._live(
                         f"已处理「查询超时」并重新查询，等待计时已重置（第 {timeout_retries} 次，再等 {max_total:.0f}s）"
                     )
-                    time.sleep(min(slice_s, 1.0))
+                    # 重查后稍等再截图，避免立刻误判
+                    time.sleep(min(2.0, max(0.0, deadline - time.time())))
                     continue
                 if chunk.get("ready") and not chunk.get("loading"):
                     total = chunk.get("total") or chunk.get("footer") or "-"
-                    self._live(f"库存数据已加载成功（{total}，round={round_i}）")
+                    self._live(f"库存数据已加载成功（{total}，round={round_i}），立刻进入下一步")
                     return {
                         "success": True,
                         "ready": True,
@@ -299,17 +316,21 @@ class ActionExecutor:
                         "logs": all_logs,
                         **{k: v for k, v in chunk.items() if k != "logs"},
                     }
+                remain = deadline - time.time()
+                elapsed = max_total - max(0.0, remain)
                 if chunk.get("loading"):
                     loading_hits += 1
-                    self._live(f"查询仍在加载中，继续等待… round={round_i}", replace_last=True)
-                else:
-                    remain = deadline - time.time()
-                    elapsed = max_total - max(0.0, remain)
                     self._live(
-                        f"未就绪（等待底栏「总数 N」）本轮已等 {elapsed:.0f}/{max_total:.0f}s round={round_i}",
+                        f"查询仍在加载中，{slice_s:.0f}s 后再截图识别…"
+                        f" 已等 {elapsed:.0f}/{max_total:.0f}s round={round_i}",
                         replace_last=True,
                     )
-                remain = deadline - time.time()
+                else:
+                    self._live(
+                        f"未就绪（底栏未见总数>0），{slice_s:.0f}s 后再截图识别…"
+                        f" 已等 {elapsed:.0f}/{max_total:.0f}s round={round_i}",
+                        replace_last=True,
+                    )
                 if remain <= 0.05:
                     break
                 time.sleep(min(slice_s, remain))
@@ -320,13 +341,16 @@ class ActionExecutor:
         if action == "flux_export_and_stage":
             download_dir = step.directory or settings.browser_download_dir
             pattern = step.pattern or "*"
-            max_wait = min(float(settings.file_wait_timeout) * 2, 180.0)
+            # 后台下载数据量大，本地点链 + 轮询落地可到 10 分钟
+            max_wait = max(float(settings.file_wait_timeout) * 4, 600.0)
             slice_s = float(getattr(settings, "max_wait_seconds", 2.0) or 2.0)
-            self._live("开始：全选并点击导出（不等待下载落地）")
+            self._live(
+                "开始：表头全选 → 导出 → 导出所选 → 确认所有页 → 导出配置 → 后台下载（正常尺寸）"
+            )
             clicked = self.client.browser_flux_export_selected(
                 download_dir,
                 pattern,
-                0.5,  # 仅点击，下载由下方短轮询
+                max_wait,  # 后台下载等待也放在 executor/click 链路里
                 action_id=f"{action_id}-export-click",
                 click_only=True,
             )

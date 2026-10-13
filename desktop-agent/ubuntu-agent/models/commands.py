@@ -43,7 +43,7 @@ DEFAULT_INSTRUCTIONS: dict[BusinessType, str] = {
         "打开 https://portal.innolight.com:50001/ ，点击 WMS(新)（失败则直开 "
         "https://wms.apps.innolight.com:18888/?culture=zh&ssoclient=WMS ），"
         "FLUX 账号 E265P4 登录，强制登录/选择仓库确认后，打开 PMC操作→材料库存查询(新-PMC)，"
-        "当前厂区勾选 1000/2000/5000/5001 查询，全选后导出并暂存推群"
+        "当前厂区勾选（本地仅 2000，生产 1000/2000/5000/5001）查询，全选后导出并暂存推群"
     ),
     BusinessType.CUSTOM: "",
 }

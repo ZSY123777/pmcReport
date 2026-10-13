@@ -2,63 +2,45 @@ package com.poi.modelprodsales;
 
 import org.junit.jupiter.api.Test;
 
-import java.util.regex.Pattern;
+import java.time.YearMonth;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ModelProdSalesDownloadFileNamesTest {
 
-    /** 例：8-6、12-31 */
-    private static final Pattern MD = Pattern.compile("\\d{1,2}-\\d{1,2}");
-
-    @Test
-    void forPublicUsesSlotAndMdStamp() {
-        String name = ModelProdSalesDownloadFileNames.forPublic("PCS_DP_DETAIL");
-        assertTrue(name.startsWith("PCS_DP_DETAIL填写模板_"));
-        assertTrue(name.endsWith(".xlsx"));
-        assertTrue(MD.matcher(name).find());
-    }
-
     @Test
     void forMasterBlankTemplate() {
-        String name = ModelProdSalesDownloadFileNames.forMasterBlankTemplate();
-        assertTrue(name.startsWith("项目数据填写模板_"));
-        assertTrue(name.endsWith(".xlsx"));
-        assertTrue(MD.matcher(name).find());
+        assertEquals("空模板.xlsx", ModelProdSalesDownloadFileNames.forMasterBlankTemplate());
     }
 
     @Test
-    void forProdFillTemplate() {
-        String name = ModelProdSalesDownloadFileNames.forProdFillTemplate();
-        assertTrue(name.startsWith("产销填写_"));
-        assertTrue(name.endsWith(".xlsx"));
-        assertTrue(MD.matcher(name).find());
+    void forProdFillTemplate_usesMonthOnly() {
+        assertEquals("产销填写_11月.xlsx",
+                ModelProdSalesDownloadFileNames.forProdFillTemplate(YearMonth.of(2026, 11)));
     }
 
     @Test
-    void forAutoIncludesUploader() {
-        String name = ModelProdSalesDownloadFileNames.forAuto("jinrong.lai");
-        assertTrue(name.startsWith("产销_自动_jinrong.lai_"));
-        assertTrue(name.endsWith(".xlsx"));
-        assertTrue(MD.matcher(name).find());
+    void forFormulaAndData() {
+        YearMonth ym = YearMonth.of(2026, 12);
+        assertEquals("产销_公式_12月.xlsx", ModelProdSalesDownloadFileNames.forFormula(ym));
+        assertEquals("产销_数据_12月.xlsx", ModelProdSalesDownloadFileNames.forData(ym));
+        assertEquals("产销_公式_12月.xlsx",
+                ModelProdSalesDownloadFileNames.forFormulaOrData(ym, true));
+        assertEquals("产销_数据_12月.xlsx",
+                ModelProdSalesDownloadFileNames.forFormulaOrData(ym, false));
     }
 
     @Test
-    void forHandEditIncludesUploader() {
-        String name = ModelProdSalesDownloadFileNames.forHandEdit("a/b:c");
-        assertTrue(name.startsWith("产销_手改_a_b_c_"));
-        assertTrue(name.endsWith(".xlsx"));
+    void forRollupAndBundle() {
+        YearMonth ym = YearMonth.of(2027, 1);
+        assertEquals("产销汇总_1月.xlsx", ModelProdSalesDownloadFileNames.forRollup(ym));
+        assertEquals("月集成_1月.xlsx", ModelProdSalesDownloadFileNames.forBundle(ym));
     }
 
     @Test
-    void forFinal() {
-        String name = ModelProdSalesDownloadFileNames.forFinal();
-        assertTrue(name.startsWith("产销最终_带公式_"));
-        assertTrue(name.endsWith(".xlsx"));
-        assertTrue(MD.matcher(name).find());
-        String data = ModelProdSalesDownloadFileNames.forFinal(false);
-        assertTrue(data.startsWith("产销最终_纯数据_"));
+    void forPublicUsesSlot() {
+        assertEquals("PCS_DP_DETAIL填写模板.xlsx",
+                ModelProdSalesDownloadFileNames.forPublic("PCS_DP_DETAIL"));
     }
 
     @Test
@@ -69,37 +51,36 @@ class ModelProdSalesDownloadFileNamesTest {
                 ModelProdSalesService.FILE_CATEGORY_PUBLIC, "u", "PCS_DP_DETAIL", "pcs.xlsx"));
         assertEquals("填报.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
                 ModelProdSalesService.FILE_CATEGORY_PERSONAL, "alice", "2026-07", "填报.xlsx"));
-        assertEquals("旧版.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
-                ModelProdSalesService.FILE_CATEGORY_PERSONAL_HIST, "bob", "2026-07|c:1", "旧版.xlsx"));
         assertEquals("手改回传.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
                 ModelProdSalesService.FILE_CATEGORY_EDITED, "alice", "2026-07", "手改回传.xlsx"));
     }
 
     @Test
     void forStoredFile_generatedCategories() {
-        assertTrue(ModelProdSalesDownloadFileNames.forStoredFile(
-                ModelProdSalesService.FILE_CATEGORY_DATA, "u", null, "x.xlsx")
-                .startsWith("产销_自动_u_"));
-        assertTrue(ModelProdSalesDownloadFileNames.forStoredFile(
-                ModelProdSalesService.FILE_CATEGORY_FORMULA, "u", null, "x.xlsx")
-                .startsWith("产销_自动_u_"));
-        assertTrue(ModelProdSalesDownloadFileNames.forStoredFile(
-                ModelProdSalesService.FILE_CATEGORY_PERSONAL_BUNDLE, "u", "2026-07", "x.xlsx")
-                .startsWith("产销_自动_u_"));
-        assertTrue(ModelProdSalesDownloadFileNames.forStoredFile(
-                ModelProdSalesService.FILE_CATEGORY_ROLLUP, "u", "2026-07", "x.xlsx")
-                .startsWith("产销最终_"));
+        assertEquals("产销_数据_7月.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
+                ModelProdSalesService.FILE_CATEGORY_DATA, "u", "2026-07", "x.xlsx"));
+        assertEquals("产销_公式_7月.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
+                ModelProdSalesService.FILE_CATEGORY_FORMULA, "u", "2026-07", "x.xlsx"));
+        assertEquals("月集成_7月.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
+                ModelProdSalesService.FILE_CATEGORY_PERSONAL_BUNDLE, "u", "2026-07", "x.xlsx"));
+        assertEquals("产销汇总_7月.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
+                ModelProdSalesService.FILE_CATEGORY_ROLLUP, "u", "2026-07", "x.xlsx"));
+        assertEquals("产销_公式_8月.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
+                ModelProdSalesService.FILE_CATEGORY_CONFIRMED, "u", "2026-08",
+                "产销_公式_8月.xlsx"));
+    }
+
+    @Test
+    void periodFromSheetName() {
+        assertEquals(YearMonth.of(2026, 11),
+                ModelProdSalesDownloadFileNames.periodFromSheetName("2026-11"));
+        assertEquals(YearMonth.of(2026, 7),
+                ModelProdSalesDownloadFileNames.periodFromSheetName("2026-07|c:1"));
     }
 
     @Test
     void sanitizeUploaderBlankBecomesUnknown() {
         assertEquals("未知", ModelProdSalesDownloadFileNames.sanitizeUploader("  "));
-    }
-
-    @Test
-    void stampMdIsMonthDashDay() {
-        String stamp = ModelProdSalesDownloadFileNames.stampMdNow();
-        assertTrue(MD.matcher(stamp).matches(), () -> "unexpected stamp: " + stamp);
     }
 
     @Test

@@ -1,7 +1,9 @@
 package com.poi.modelprodsales;
 
 import com.poi.modelprodsales.integrate.ModelProdSalesCellReader;
+import com.poi.modelprodsales.integrate.ModelProdSalesFilledBundleValidateSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
+import com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderValidator;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -18,7 +20,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 个人数据区：抽取「产销数据」Sheet、按月版本校验表头、多人叠加成月集成。
+ * 个人数据区（第三步）：取上传簿<strong>第一个 Sheet</strong>（不校验 Sheet 名），
+ * 强校验表头与数据行后，落成单 Sheet「产销数据」；再按月叠加成月集成。
  */
 final class ModelProdSalesPersonalCollectSupport {
 
@@ -70,13 +73,21 @@ final class ModelProdSalesPersonalCollectSupport {
         final List<String> headerIssues;
         final List<String> actualHeaders;
         final int dataRowCount;
+        /** 按文件表头反推的建议月版本；反推失败为 null */
+        final YearMonth suggestedPeriod;
 
         ExtractResult(byte[] singleSheetBytes, List<String> headerIssues,
                       List<String> actualHeaders, int dataRowCount) {
+            this(singleSheetBytes, headerIssues, actualHeaders, dataRowCount, null);
+        }
+
+        ExtractResult(byte[] singleSheetBytes, List<String> headerIssues,
+                      List<String> actualHeaders, int dataRowCount, YearMonth suggestedPeriod) {
             this.singleSheetBytes = singleSheetBytes;
             this.headerIssues = headerIssues;
             this.actualHeaders = actualHeaders;
             this.dataRowCount = dataRowCount;
+            this.suggestedPeriod = suggestedPeriod;
         }
 
         boolean headerOk() {
@@ -85,20 +96,39 @@ final class ModelProdSalesPersonalCollectSupport {
     }
 
     /**
-     * 从上传工作簿抽出「产销数据」Sheet（名包含亦可），校验表头，落成单 Sheet 工作簿。
+     * 表头不符提示：能反推则「选错月 + 建议月」；反推失败则「该文件的表头不对」。
+     * 不罗列缺列/多余列。
+     */
+    static String formatHeaderMismatchMessage(YearMonth selectedPeriod, YearMonth suggestedPeriod) {
+        String selectedLabel = periodVersionLabel(
+                selectedPeriod != null ? selectedPeriod : YearMonth.now());
+        if (suggestedPeriod != null
+                && (selectedPeriod == null || !suggestedPeriod.equals(selectedPeriod))) {
+            return "目标月选错了。当前选择的是「" + selectedLabel
+                    + "」，根据文件表头反推，建议改选「"
+                    + periodVersionLabel(suggestedPeriod) + "」后再上传。";
+        }
+        return "该文件的表头不对。当前选择的是「" + selectedLabel
+                + "」，请改用系统下载的该月模板填写后再传。";
+    }
+
+    /**
+     * 取上传工作簿<strong>第一个 Sheet</strong>（不校验名称），强校验表头与数据行，
+     * 落成单 Sheet「产销数据」工作簿。
      */
     static ExtractResult extractAndValidate(byte[] workbookBytes, YearMonth period) throws Exception {
         if (workbookBytes == null || workbookBytes.length == 0) {
             throw new IllegalArgumentException("上传文件为空");
         }
         String slot = ModelProdSalesConstants.SHEET_PROD_SALES_DATA;
-        ModelProdSalesPublicSheetSupport.SheetBlob blob =
-                ModelProdSalesPublicSheetSupport.extractSheetForSlot(workbookBytes, slot);
-        byte[] bytes = blob.getBytes();
-        try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(bytes, "个人产销数据校验")) {
-            Sheet sheet = wb.getNumberOfSheets() > 0 ? wb.getSheetAt(0) : null;
+        try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(workbookBytes, "个人产销数据校验")) {
+            if (wb.getNumberOfSheets() <= 0) {
+                throw new IllegalArgumentException("上传文件没有任何工作表");
+            }
+            // 不校验 Sheet 名：一律用第一个
+            Sheet sheet = wb.getSheetAt(0);
             if (sheet == null) {
-                throw new IllegalArgumentException("抽出的「" + slot + "」Sheet 为空");
+                throw new IllegalArgumentException("第一个工作表为空，无法校验");
             }
             int headerRow0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
             Row headerRow = sheet.getRow(headerRow0);
@@ -114,16 +144,140 @@ final class ModelProdSalesPersonalCollectSupport {
             }
             if (headerRow == null || isBlankHeader(actual)) {
                 throw new IllegalArgumentException(
-                        "表头不对：在「" + slot + "」里找不到可用的表头。\n"
+                        "表头不对：在第一个工作表里找不到可用的表头。\n"
                                 + "请用系统下载的该月「产销数据」模板填写后再上传，不要删改表头行。");
             }
             ModelProdSalesPersonalDateTemplateSupport.DateCols cols =
                     ModelProdSalesPersonalDateTemplateSupport.DateCols.of(period);
-            // 只校验有效表头是否出现（固定+近窗周+远月），不绑定列位；过期历史周不要求
+            // 表头：有效标签须出现（固定+近窗周+远月），不绑定列位；过期历史周不要求
             List<String> issues = diffHeadersByPresence(cols.expectedActiveHeaderLabels(), actual);
+            YearMonth suggested = null;
+            if (!issues.isEmpty()) {
+                // 与项目汇总同一套反推（远月首列 −3 / 近窗周末尾连续段）
+                suggested = ModelProdSalesRollupHeaderValidator.inferPeriodFromHeaders(actual);
+                if (suggested != null && suggested.equals(period)) {
+                    suggested = null;
+                }
+            }
+            // 行：销售预测厂别等业务强校验（不通过直接抛错，不可跳过）
+            ModelProdSalesFilledBundleValidateSupport.validate(sheet);
+            validateDataSuiteRows(sheet, headerRow0, actual);
             int dataRows = countDataRows(sheet, headerRow0);
-            return new ExtractResult(bytes, issues, actual, dataRows);
+            byte[] bytes = ModelProdSalesPublicSheetSupport.keepOnlySheet(wb, sheet, slot);
+            return new ExtractResult(bytes, issues, actual, dataRows, suggested);
         }
+    }
+
+    /**
+     * 数据行强校验：非空数据须按每套业务分类行数对齐；套内「业务分类」须与模板顺序一致（允许销售预测带厂别后缀）。
+     */
+    static void validateDataSuiteRows(Sheet sheet, int headerRow0, List<String> headerLabels) {
+        if (sheet == null || headerRow0 < 0) {
+            return;
+        }
+        int bizCol = -1;
+        if (headerLabels != null) {
+            for (int c = 0; c < headerLabels.size(); c++) {
+                String h = headerLabels.get(c);
+                if (h != null && ModelProdSalesConstants.COL_BIZ_CATEGORY.equals(h.trim())) {
+                    bizCol = c;
+                    break;
+                }
+            }
+        }
+        if (bizCol < 0) {
+            bizCol = ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
+        }
+        if (bizCol < 0) {
+            return;
+        }
+        String[] expectedBiz = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES;
+        int setSize = expectedBiz.length;
+        int last = sheet.getLastRowNum();
+        int firstData = headerRow0 + 1;
+        int dataEnd = firstData - 1;
+        for (int r = last; r >= firstData; r--) {
+            Row row = sheet.getRow(r);
+            if (row != null && !isBlankRow(row)) {
+                dataEnd = r;
+                break;
+            }
+        }
+        if (dataEnd < firstData) {
+            return;
+        }
+        int dataCount = dataEnd - firstData + 1;
+        if (dataCount % setSize != 0) {
+            throw new IllegalArgumentException(
+                    "数据行强校验未通过：从第 " + (firstData + 1) + " 行到第 " + (dataEnd + 1)
+                            + " 行共 " + dataCount + " 行，须为每套 " + setSize
+                            + " 行（业务分类）的整数倍；请按模板套结构填写，不要删漏行。");
+        }
+        List<String> errors = new ArrayList<>();
+        for (int setStart = firstData; setStart <= dataEnd; setStart += setSize) {
+            for (int i = 0; i < setSize; i++) {
+                int r = setStart + i;
+                String biz = ModelProdSalesCellReader.read(sheet, r, bizCol);
+                String want = expectedBiz[i];
+                if (!bizCategoryMatchesTemplate(biz, want)) {
+                    errors.add("第 " + (r + 1) + " 行业务分类应为「" + want
+                            + "」（销售预测可写「销售预测（厂别）」），实际为「"
+                            + (biz == null || biz.trim().isEmpty() ? "空" : biz.trim()) + "」");
+                    if (errors.size() >= 20) {
+                        break;
+                    }
+                }
+            }
+            if (errors.size() >= 20) {
+                break;
+            }
+        }
+        if (!errors.isEmpty()) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("数据行强校验未通过（共 ").append(errors.size()).append(" 条）：\n");
+            for (int i = 0; i < errors.size(); i++) {
+                sb.append(i + 1).append(". ").append(errors.get(i)).append('\n');
+            }
+            if (errors.size() >= 20) {
+                sb.append("…仅列出前 20 条");
+            }
+            throw new IllegalArgumentException(sb.toString().trim());
+        }
+    }
+
+    /** 模板业务分类匹配：销售预测行允许括号内带厂别；其余须规范化后相等。 */
+    private static boolean bizCategoryMatchesTemplate(String actual, String template) {
+        if (template == null) {
+            return false;
+        }
+        String want = template.replace(" ", "").replace("\u3000", "").trim();
+        String got = actual == null ? "" : actual.replace(" ", "").replace("\u3000", "").trim();
+        if (got.isEmpty()) {
+            return false;
+        }
+        if (ModelProdSalesConstants.isSalesForecastBizCategory(template)
+                || want.startsWith("销售预测")) {
+            return ModelProdSalesConstants.isSalesForecastBizCategory(actual);
+        }
+        // 模板「需填写厂别」等提示文案：比对时去掉括号及其中内容再比前缀
+        String wantCore = stripBizParen(want);
+        String gotCore = stripBizParen(got);
+        return wantCore.equalsIgnoreCase(gotCore) || got.equalsIgnoreCase(want)
+                || gotCore.equalsIgnoreCase(want);
+    }
+
+    private static String stripBizParen(String s) {
+        if (s == null) {
+            return "";
+        }
+        int l = s.indexOf('（');
+        if (l < 0) {
+            l = s.indexOf('(');
+        }
+        if (l < 0) {
+            return s;
+        }
+        return s.substring(0, l).trim();
     }
 
     static final class StackResult {

@@ -24,7 +24,7 @@
         操作说明书
       </button>
     </template>
-    <div class="paper-warm-root mps-page">
+    <div ref="mpsPageRef" class="paper-warm-root mps-page">
       <div class="mps-body">
         <el-alert
           v-if="backendOnline === false"
@@ -103,7 +103,7 @@
                     v-loading="publicUploading"
                     class="paper-table"
                     size="small"
-                    :max-height="160"
+                    :max-height="120"
                     :data="publicRows"
                     empty-text="暂无公共坑位"
                   >
@@ -152,7 +152,7 @@
                     <el-table-column prop="uploader_username" label="上传人" width="90" show-overflow-tooltip>
                       <template #default="{ row }">{{ row.uploader_username || '—' }}</template>
                     </el-table-column>
-                    <el-table-column prop="slot_no" label="坑位" width="64" align="center" />
+                    <el-table-column prop="slot_no" label="坑位" width="88" align="center" />
                     <el-table-column prop="sheet_name" label="Sheet" width="140" show-overflow-tooltip />
                     <el-table-column label="状态" width="72" align="center">
                       <template #default="{ row }">
@@ -350,7 +350,7 @@
                             v-loading="historyLoading || panelOutputRefreshing"
                             class="paper-table mps-history-table"
                             size="small"
-                            :max-height="180"
+                            :max-height="140"
                             :data="pagedHistoryRows"
                             :row-class-name="historyRowClassName"
                             empty-text="暂无生成记录"
@@ -380,10 +380,10 @@
                                     type="button"
                                     class="paper-btn paper-btn--soft mps-row-btn"
                                     :disabled="!authenticated || backendOnline === false || finalRollingId === row.file_id || isRunningHistoryRow(row)"
-                                    title="滚动生成下月 Excel（仅下载，不入库）"
+                                    title="滚动生成下月并写入对应月列表"
                                     @click="rollFinalNextMonth(row)"
                                   >
-                                    {{ finalRollingId === row.file_id ? '生成中...' : '生成下月' }}
+                                    {{ finalRollingId === row.file_id || isRunningHistoryRow(row) ? '生成中...' : '生成下月' }}
                                   </button>
                                   <button
                                     type="button"
@@ -471,7 +471,7 @@
                             v-loading="rollupUploading || panelOutputRefreshing"
                             class="paper-table mps-history-table"
                             size="small"
-                            :max-height="180"
+                            :max-height="140"
                             :data="editedSourceRows"
                             empty-text="可选手改后回传"
                           >
@@ -490,6 +490,8 @@
                                   <button
                                     type="button"
                                     class="paper-btn paper-btn--soft mps-row-btn"
+                                    :disabled="isRunningHistoryRow(row)"
+                                    :title="isRunningHistoryRow(row) ? '生成中，完成后可下载' : '下载'"
                                     @click="downloadMetaFile(row)"
                                   >
                                     下载
@@ -497,16 +499,16 @@
                                   <button
                                     type="button"
                                     class="paper-btn paper-btn--soft mps-row-btn"
-                                    :disabled="!authenticated || backendOnline === false || finalRollingId === row.file_id"
-                                    title="滚动生成下月 Excel（仅下载，不入库）"
+                                    :disabled="!authenticated || backendOnline === false || finalRollingId === row.file_id || isRunningHistoryRow(row)"
+                                    title="滚动生成下月并写入对应月列表"
                                     @click="rollFinalNextMonth(row)"
                                   >
-                                    {{ finalRollingId === row.file_id ? '生成中...' : '生成下月' }}
+                                    {{ finalRollingId === row.file_id || isRunningHistoryRow(row) ? '生成中...' : '生成下月' }}
                                   </button>
                                   <button
                                     type="button"
                                     class="paper-btn paper-btn--ghost mps-row-btn mps-row-btn--danger"
-                                    :disabled="!canDeleteConfirmedSourceRow(row)"
+                                    :disabled="!canDeleteConfirmedSourceRow(row) || isRunningHistoryRow(row)"
                                     :title="deleteConfirmedSourceTitle(row)"
                                     @click="deleteUploadedMeta(row, 'edited')"
                                   >
@@ -588,7 +590,7 @@
                         v-loading="panelConfirmRefreshing"
                         class="paper-table mps-history-table"
                         size="small"
-                        :max-height="200"
+                        :max-height="150"
                         :data="confirmedTableRows"
                         empty-text="暂无已确认表"
                       >
@@ -672,7 +674,7 @@
                   </div>
                 </div>
 
-                <div class="mps-action-list">
+                <div v-if="mpsIsPageManager" class="mps-action-list">
                   <div class="mps-action-row">
                     <button
                       type="button"
@@ -696,6 +698,9 @@
                     <span class="mps-action-hint">兼容：勾选第五步已确认表，合并为纯数据终表</span>
                   </div>
                 </div>
+                <p v-else class="mps-action-hint mps-action-hint--solo">
+                  普通用户可查看终表历史；产销汇总由管理用户执行。
+                </p>
 
                 <div v-if="rollupping" class="mps-progress">
                   正在{{ rollupDialogMode === 'data' ? '汇总（纯数据）' : '汇总（带公式）' }} · 已用时
@@ -714,7 +719,7 @@
                         v-loading="rollupHistoryLoading || panelRollupRefreshing"
                         class="paper-table mps-history-table"
                         size="small"
-                        :max-height="220"
+                        :max-height="160"
                         :data="pagedRollupHistoryRows"
                         :row-class-name="historyRowClassName"
                         empty-text="暂无终表"
@@ -732,7 +737,8 @@
                               <button
                                 type="button"
                                 class="paper-link mps-link-danger"
-                                :disabled="!authenticated || backendOnline === false || isRunningHistoryRow(row)"
+                                :disabled="!canDeleteRollupHistoryRow(row)"
+                                :title="canDeleteRollupHistoryRow(row) ? '删除' : '只能删除本人生成的终表'"
                                 @click="deleteUploadedMeta(row, 'rollup')"
                               >
                                 删除
@@ -801,7 +807,7 @@
             class="mps-guide-inline"
             @click="openGuide(activeFlowStep.guideSection || 'g-flow')"
           >
-            打开详细说明书 →
+            新标签页打开说明书 →
           </button>
 
           <!-- 步骤 1：公共坑位明细表 -->
@@ -864,7 +870,7 @@
               <el-table-column prop="uploader_username" label="上传人" width="110" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.uploader_username || '—' }}</template>
               </el-table-column>
-              <el-table-column prop="slot_no" label="坑位" width="72" align="center" />
+              <el-table-column prop="slot_no" label="坑位" width="88" align="center" />
               <el-table-column prop="sheet_name" label="Sheet" min-width="160" show-overflow-tooltip />
               <el-table-column prop="label" label="坑位说明" min-width="140" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.label || row.sheet_name || '—' }}</template>
@@ -1053,12 +1059,12 @@
           <div v-else-if="activeFlowKey === 'output'" class="mps-drawer-export">
             <p class="mps-drawer-note">
               本区按<strong>目标月</strong>过滤列表；生成成功后会自动切到对应月。
-              「生成下月」仅下载、不入库。系统汇总请选与本区相同的目标月。
+              「生成下月」会写入下一月列表并切换目标月；系统汇总请选与本区相同的目标月。
             </p>
             <div class="mps-drawer-section-title">本步怎么做</div>
             <ol class="mps-drawer-ol">
               <li>在页面顶栏选好目标月（与下方系统汇总同月）。</li>
-              <li><strong>直接生成区</strong>：查看本月公式版 / 数据版；可确认、下载、生成下月；已确认源不可删。</li>
+              <li><strong>直接生成区</strong>：查看本月公式版 / 数据版；可确认、下载、生成下月（入库到下一月）；已确认源不可删。</li>
               <li><strong>手改产销表</strong>（可选）：下载生成表手改后「上传手改」；行内亦可「确认」。</li>
               <li>点「确认」后进入第五步；已确认源须先取消确认才能删除或换表。</li>
             </ol>
@@ -1092,7 +1098,9 @@
 
           <div v-else-if="activeFlowKey === 'rollup'" class="mps-drawer-export">
             <p class="mps-drawer-note">
-              选同月 → 汇总（带公式 / 纯数据）→ 勾选已确认表并调序 → 确认生成终表。默认推荐带公式。
+              {{ mpsIsPageManager
+                ? '选同月 → 汇总（带公式 / 纯数据）→ 勾选已确认表并调序 → 确认生成终表。默认推荐带公式。'
+                : '普通用户可查看终表历史；产销汇总由管理用户执行。' }}
             </p>
             <div class="mps-drawer-actions mps-drawer-actions--row">
               <el-date-picker
@@ -1106,22 +1114,24 @@
                 teleported
                 @change="onCollectPeriodChange"
               />
-              <button
-                type="button"
-                class="paper-btn paper-btn--primary"
-                :disabled="!canRollup"
-                @click="openRollupDialog('formula')"
-              >
-                {{ rollupping && rollupDialogMode === 'formula' ? '汇总中...' : '汇总（带公式）' }}
-              </button>
-              <button
-                type="button"
-                class="paper-btn paper-btn--soft"
-                :disabled="!canRollup"
-                @click="openRollupDialog('data')"
-              >
-                {{ rollupping && rollupDialogMode === 'data' ? '汇总中...' : '汇总（纯数据）' }}
-              </button>
+              <template v-if="mpsIsPageManager">
+                <button
+                  type="button"
+                  class="paper-btn paper-btn--primary"
+                  :disabled="!canRollup"
+                  @click="openRollupDialog('formula')"
+                >
+                  {{ rollupping && rollupDialogMode === 'formula' ? '汇总中...' : '汇总（带公式）' }}
+                </button>
+                <button
+                  type="button"
+                  class="paper-btn paper-btn--soft"
+                  :disabled="!canRollup"
+                  @click="openRollupDialog('data')"
+                >
+                  {{ rollupping && rollupDialogMode === 'data' ? '汇总中...' : '汇总（纯数据）' }}
+                </button>
+              </template>
             </div>
           </div>
         </div>
@@ -1209,7 +1219,6 @@
         </div>
       </el-drawer>
 
-      <OpsGuideDialog v-model="guideVisible" :section="guideSection" />
 
       <el-dialog
         v-model="stepHeadersVisible"
@@ -1498,19 +1507,10 @@
               取消
             </button>
             <button
-              v-if="genDialogForceUploadPending"
-              type="button"
-              class="paper-btn paper-btn--ghost"
-              :disabled="!genDialogPeriod || !genDialogFile || mineUploading || exporting"
-              @click="confirmGenExport(true)"
-            >
-              {{ mineUploading ? '上传中...' : '仍上传到该月' }}
-            </button>
-            <button
               type="button"
               class="paper-btn paper-btn--primary"
               :disabled="!canConfirmGenExport"
-              @click="confirmGenExport(false)"
+              @click="confirmGenExport()"
             >
               {{ genExportConfirmLabel }}
             </button>
@@ -1544,7 +1544,7 @@
                   type="button"
                   class="paper-btn paper-btn--ghost mps-row-btn"
                   :disabled="!authenticated || backendOnline === false || mineRollingId === row.file_id"
-                  title="按该历史版本滚动生成下月 Excel 并直接下载（不入库）"
+                  title="按该历史版本滚动生成下月 Excel（个人数据区仍仅下载）"
                   @click="rollPersonalNextMonth(row)"
                 >
                   {{ mineRollingId === row.file_id ? '生成中...' : '生成下月' }}
@@ -1583,7 +1583,7 @@
             纯数据：按勾选顺序纵向叠表，所有公式落成数值/文本，不保留活公式。
           </template>
           <template v-else>
-            带公式：保留个人表中的公式，并按叠表行偏移重写项目汇总 / 产销汇总 / 产销xxxx 的引用。
+            带公式：保留个人表中的公式，并按叠表行偏移重写项目 / 汇总 / 产销xxxx 的引用。
           </template>
           仅勾选第五步「已确认」的产销表；下方可调合并顺序后确认。
         </p>
@@ -1712,7 +1712,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   FileVaultAuthShell,
@@ -1720,7 +1720,6 @@ import {
   OUT_TH_PARENT_SHELL_MSG,
   FV_REQUEST_PARENT_AUTH_MSG
 } from '@fileVaultAuth'
-import OpsGuideDialog from '../components/OpsGuideDialog.vue'
 import {
   checkPoiServiceHealth,
   deleteModelProdSalesFile,
@@ -1729,11 +1728,11 @@ import {
   downloadModelProdSalesMasterTemplate,
   downloadModelProdSalesPublicTemplate,
   exportModelProdSalesFinal,
-  getModelProdSalesFinalGenerateStatus,
   getModelProdSalesIntegrateHistory,
   getModelProdSalesRollupHistory,
   getModelProdSalesRollupSources,
   getModelProdSalesConfirmedMe,
+  getModelProdSalesPageManagerMe,
   confirmModelProdSales,
   unconfirmModelProdSales,
   getModelProdSalesMasterList,
@@ -2039,6 +2038,8 @@ async function openStepHeaders(key) {
 const authenticated = ref(false)
 const authUsername = ref('')
 const authIsManager = ref(false)
+/** 机种产销页管理用户（权限管理配置；含全局超管） */
+const mpsIsPageManager = ref(false)
 const backendOnline = ref(null)
 
 const publicSheets = ref([])
@@ -2091,7 +2092,6 @@ const genDialogFile = ref(null)
 const genDialogFileName = ref('')
 const genDialogTip = ref('')
 const genDialogTipType = ref('error')
-const genDialogForceUploadPending = ref(false)
 const mineHistoryVisible = ref(false)
 const mineHistoryLoading = ref(false)
 const mineHistoryRows = ref([])
@@ -2127,13 +2127,11 @@ let rollupTimerId = null
 let uploadIssuesTimerId = null
 let pageRevisionTimerId = null
 let pageRevisionBusy = false
-let runningJobsPollId = null
 let periodOverviewRequestSeq = 0
 let personalListRequestSeq = 0
 /** 上次四步指纹：public / master / collect / export */
 const pageRevisionBaseline = ref(null)
 const PAGE_REVISION_POLL_MS = 10000
-const RUNNING_JOBS_POLL_MS = 4000
 
 const canExport = computed(() => {
   const hasFilledPublic = publicSheets.value.some(row => row?.filled)
@@ -2189,7 +2187,6 @@ function resetGenExportDialog() {
   genDialogFileName.value = ''
   genDialogTip.value = ''
   genDialogTipType.value = 'error'
-  genDialogForceUploadPending.value = false
   clearUploadIssues()
   resetInput(genDialogInputRef.value)
 }
@@ -2218,7 +2215,6 @@ function onGenDialogFilePicked(event) {
   if (!file) return
   clearUploadIssues()
   genDialogTip.value = ''
-  genDialogForceUploadPending.value = false
   genDialogFile.value = file
   genDialogFileName.value = file.name || ''
 }
@@ -2373,12 +2369,25 @@ function isAlreadyConfirmedSource(row) {
   return Number(srcId) === Number(row.file_id)
 }
 
+function canManageOthersRow(row) {
+  return mpsIsPageManager.value || isOwnUploadRow(row)
+}
+
 function canDeleteConfirmedSourceRow(row) {
   return authenticated.value
     && backendOnline.value !== false
     && !!row?.file_id
     && !isRunningHistoryRow(row)
     && !isAlreadyConfirmedSource(row)
+    && canManageOthersRow(row)
+}
+
+function canDeleteRollupHistoryRow(row) {
+  return authenticated.value
+    && backendOnline.value !== false
+    && !!row?.file_id
+    && !isRunningHistoryRow(row)
+    && canManageOthersRow(row)
 }
 
 function deleteConfirmedSourceTitle(row) {
@@ -2431,6 +2440,7 @@ const rollupOrderedSelectedRows = computed(() => {
 
 const canRollup = computed(() =>
   authenticated.value
+    && mpsIsPageManager.value
     && backendOnline.value !== false
     && !!collectPeriod.value
     && !rollupping.value
@@ -2451,18 +2461,18 @@ const FLOW_DETAIL_META = {
   },
   collect: {
     drawerTitle: '三、生成产销表',
-    drawerLead: '点「公式版 / 数据版」：弹窗选目标月并勾选填写 Excel，确认后写入第四步直接生成区（默认公式版）。',
-    guideSection: 'g-steps'
+    drawerLead: '点「公式版 / 数据版」：弹窗选目标月并勾选填写 Excel，确认后写入第四步直接生成区（默认公式版）。瓶颈>DP 会标红提醒。',
+    guideSection: 'g-bn-dp'
   },
   export: {
     drawerTitle: '三、生成产销表',
     drawerLead: '点「公式版 / 数据版」弹窗选月并上传 → 写出进入第四步。确认在第五步，多份合并在第六步。',
-    guideSection: 'g-steps'
+    guideSection: 'g-bn-dp'
   },
   output: {
     drawerTitle: '四、产销表存储、上传手改产销表',
-    drawerLead: '先选目标月：左看自动表，右可选手改回传；行内「确认」后进入第五步（人+月唯一）。',
-    guideSection: 'g-steps'
+    drawerLead: '先选目标月：左看自动表，右可选手改回传；行内「确认」后进入第五步（人+月唯一）。上传手改若瓶颈超限会弹确认框。',
+    guideSection: 'g-bn-dp'
   },
   confirm: {
     drawerTitle: '五、确认产销表',
@@ -2471,7 +2481,7 @@ const FLOW_DETAIL_META = {
   },
   rollup: {
     drawerTitle: '六、产销汇总',
-    drawerLead: '选月 → 汇总（带公式 / 纯数据）→ 勾选已确认并调序 → 确认。',
+    drawerLead: '管理用户：选月 → 汇总（带公式 / 纯数据）→ 勾选已确认并调序。普通用户可查看终表历史。',
     guideSection: 'g-rollup'
   }
 }
@@ -2645,10 +2655,79 @@ function refreshDrawerTableHeight() {
 const flowDrawerVisible = ref(false)
 const activeFlowKey = ref('')
 const activeNavKey = ref('public')
+const mpsPageRef = ref(null)
 const mpsContentRef = ref(null)
-const guideVisible = ref(false)
-const guideSection = ref('g-flow')
 
+/** 在 root 内找可纵向滚动的祖先（不含 root 本身） */
+function findNestedVerticalScroller(startEl, root) {
+  let node = startEl
+  while (node && node !== root) {
+    if (node.nodeType === 1) {
+      const style = window.getComputedStyle(node)
+      const oy = style.overflowY
+      if (
+        (oy === 'auto' || oy === 'scroll' || oy === 'overlay')
+        && node.scrollHeight > node.clientHeight + 1
+      ) {
+        return node
+      }
+    }
+    node = node.parentElement
+  }
+  return null
+}
+
+/**
+ * 鼠标在表格/左栏等区域时，滚轮常被内部容器吃掉。
+ * 内部还能滚则放行；到顶/到底或无内部滚动时，改滚右侧主内容区。
+ */
+function onMpsPageWheel(e) {
+  const root = mpsContentRef.value
+  const page = mpsPageRef.value
+  if (!root || !page || e.ctrlKey || e.defaultPrevented) return
+  if (!(e.target instanceof Node) || !page.contains(e.target)) return
+  if (root.scrollHeight <= root.clientHeight + 1) return
+
+  const searchRoot = root.contains(e.target) ? root : page
+  const nested = findNestedVerticalScroller(e.target, searchRoot)
+  if (nested && nested !== root) {
+    const atTop = nested.scrollTop <= 0
+    const atBottom = nested.scrollTop + nested.clientHeight >= nested.scrollHeight - 1
+    if ((e.deltaY > 0 && !atBottom) || (e.deltaY < 0 && !atTop)) {
+      return
+    }
+  }
+
+  e.preventDefault()
+  root.scrollTop += e.deltaY
+}
+
+let resizeLayoutTimer = null
+
+/** 窗口尺寸稳定 0.5s 后重算布局（连续变化只触发一次） */
+function refreshPageLayout() {
+  refreshDrawerTableHeight()
+  nextTick(() => {
+    const page = mpsPageRef.value
+    if (!page) return
+    page.querySelectorAll('.el-table').forEach((el) => {
+      const exposed = el.__vueParentComponent?.exposed
+      if (exposed && typeof exposed.doLayout === 'function') {
+        exposed.doLayout()
+      }
+    })
+  })
+}
+
+function onWindowResizeForLayout() {
+  if (resizeLayoutTimer) {
+    clearTimeout(resizeLayoutTimer)
+  }
+  resizeLayoutTimer = setTimeout(() => {
+    resizeLayoutTimer = null
+    refreshPageLayout()
+  }, 500)
+}
 /**
  * 与外发泰国一致：管理中心 iframe（embed=1）内只用 Main 顶栏，
  * 不再走「800ms 未确认就回退显示本页顶栏」——那会导致双顶栏。
@@ -2676,9 +2755,12 @@ const activeFlowStep = computed(() => {
   return null
 })
 
+/** 操作说明书：新标签页全屏打开，便于放大阅读 */
 function openGuide(section = 'g-flow') {
-  guideSection.value = section || 'g-flow'
-  guideVisible.value = true
+  const base = String(process.env.BASE_URL || '/').replace(/\/?$/, '/')
+  const id = section || 'g-flow'
+  const url = `${base}modelProdSales/guide?section=${encodeURIComponent(id)}`
+  window.open(url, '_blank', 'noopener,noreferrer')
 }
 
 
@@ -2717,6 +2799,12 @@ function stopRollupTimer() {
 onMounted(() => {
   if (typeof window === 'undefined') return
   window.addEventListener('message', onEmbedParentShellMessage)
+  window.addEventListener('resize', onWindowResizeForLayout)
+  const page = mpsPageRef.value
+  if (page) {
+    page.addEventListener('wheel', onMpsPageWheel, { passive: false })
+  }
+  refreshDrawerTableHeight()
   if (embedInParent) {
     window.parent.postMessage({ type: FV_REQUEST_PARENT_AUTH_MSG }, window.location.origin)
   }
@@ -2727,9 +2815,17 @@ onBeforeUnmount(() => {
   stopRollupTimer()
   stopUploadIssuesTimer()
   stopPageRevisionPoll()
-  stopRunningJobsPoll()
+  if (resizeLayoutTimer) {
+    clearTimeout(resizeLayoutTimer)
+    resizeLayoutTimer = null
+  }
   if (typeof window !== 'undefined') {
     window.removeEventListener('message', onEmbedParentShellMessage)
+    window.removeEventListener('resize', onWindowResizeForLayout)
+  }
+  const page = mpsPageRef.value
+  if (page) {
+    page.removeEventListener('wheel', onMpsPageWheel)
   }
 })
 
@@ -2737,54 +2833,6 @@ function stopPageRevisionPoll() {
   if (pageRevisionTimerId) {
     clearInterval(pageRevisionTimerId)
     pageRevisionTimerId = null
-  }
-}
-
-function stopRunningJobsPoll() {
-  if (runningJobsPollId) {
-    clearInterval(runningJobsPollId)
-    runningJobsPollId = null
-  }
-}
-
-function hasServerRunningJobs() {
-  const inHistory = (historyRows.value || []).some(row => isRunningHistoryRow(row))
-  const inRollup = (rollupHistoryRows.value || []).some(row => isRunningHistoryRow(row))
-  return inHistory || inRollup
-}
-
-function syncRunningJobsPoll() {
-  const need = hasServerRunningJobs() || exporting.value || rollupping.value
-  if (need) {
-    if (!runningJobsPollId) {
-      runningJobsPollId = setInterval(() => {
-        refreshRunningJobsQuiet().catch(() => {})
-      }, RUNNING_JOBS_POLL_MS)
-    }
-    return
-  }
-  stopRunningJobsPoll()
-}
-
-async function refreshRunningJobsQuiet() {
-  if (!authenticated.value || backendOnline.value === false) {
-    stopRunningJobsPoll()
-    return
-  }
-  if (typeof document !== 'undefined' && document.hidden) return
-  try {
-    const statusRes = await getModelProdSalesFinalGenerateStatus().catch(() => null)
-    const busy = !!statusRes?.data?.busy
-    await Promise.all([
-      refreshStepExport().catch(() => {}),
-      refreshStepRollup().catch(() => {})
-    ])
-    if (!busy && !hasServerRunningJobs() && !exporting.value && !rollupping.value) {
-      stopRunningJobsPoll()
-      return
-    }
-  } finally {
-    syncRunningJobsPoll()
   }
 }
 
@@ -2858,14 +2906,12 @@ async function refreshStepExport() {
   ])
   historyRows.value = Array.isArray(historyRes?.data) ? historyRes.data : []
   personalBundles.value = Array.isArray(bundleRes?.data) ? bundleRes.data : []
-  syncRunningJobsPoll()
 }
 
 async function refreshStepRollup() {
   if (!collectPeriod.value) {
     rollupHistoryRows.value = []
     rollupSourceChoices.value = []
-    syncRunningJobsPoll()
     return
   }
   const period = collectPeriod.value
@@ -2880,7 +2926,6 @@ async function refreshStepRollup() {
   if (!sourcesRes?.__error) {
     rollupSourceChoices.value = Array.isArray(sourcesRes?.data) ? sourcesRes.data : []
   }
-  syncRunningJobsPoll()
   if (sourcesRes?.__error) throw sourcesRes.__error
   if (historyRes?.__error) throw historyRes.__error
 }
@@ -3033,11 +3078,9 @@ async function refreshMetas() {
     confirmingFileId.value = null
     unconfirmingFileId.value = null
     pageRevisionBaseline.value = null
-    seedLocalDemoDataIfNeeded()
     return
   }
   if (!(await probeBackend())) {
-    seedLocalDemoDataIfNeeded()
     return
   }
   historyLoading.value = true
@@ -3071,163 +3114,6 @@ async function refreshMetas() {
   } finally {
     historyLoading.value = false
     rollupHistoryLoading.value = false
-    seedLocalDemoDataIfNeeded()
-  }
-}
-
-/** 仅开发环境：各列表为空时补本地预览样例，方便调布局 */
-function seedLocalDemoDataIfNeeded() {
-  if (process.env.NODE_ENV !== 'development') return
-  const period = collectPeriod.value || currentPeriodValue()
-  const user = String(authUsername.value || '本地测试').trim() || '本地测试'
-  const stamp = '2026-09-16 09:18:00'
-
-  if (!publicSheets.value.length) {
-    publicSheets.value = [
-      {
-        slot_no: 1,
-        sheet_name: 'PCS_DP_DETAIL',
-        label: 'PCS明细',
-        filled: true,
-        file_id: 90001,
-        file_name: '公共_PCS_DP_DETAIL_样例.xlsx',
-        upload_time: stamp,
-        uploader_username: user
-      },
-      {
-        slot_no: 2,
-        sheet_name: '5001',
-        label: '5001透传',
-        filled: false,
-        file_id: null,
-        file_name: '',
-        upload_time: '',
-        uploader_username: ''
-      }
-    ]
-  } else if (!publicSheets.value.some(row => row?.filled)) {
-    const head = { ...publicSheets.value[0] }
-    publicSheets.value = [
-      {
-        ...head,
-        filled: true,
-        file_id: head.file_id || 90001,
-        file_name: head.file_name || '公共_PCS_样例.xlsx',
-        upload_time: head.upload_time || stamp,
-        uploader_username: head.uploader_username || user
-      },
-      ...publicSheets.value.slice(1)
-    ]
-  }
-
-  if (!masterFiles.value.length) {
-    masterFiles.value = [
-      {
-        file_id: 90011,
-        file_name: '项目信息_样例_A.xlsx',
-        upload_time: stamp,
-        uploader_username: user
-      },
-      {
-        file_id: 90012,
-        file_name: '项目信息_样例_B.xlsx',
-        upload_time: '2026-09-15 16:40:00',
-        uploader_username: user
-      }
-    ]
-  }
-
-  const hasHistoryForPeriod = historyRows.value.some(row => metaPeriodOf(row) === period)
-  if (!hasHistoryForPeriod) {
-    historyRows.value = [
-      ...historyRows.value,
-      {
-        file_id: 90101,
-        file_name: `产销_自动_${user}_${period}_公式版.xlsx`,
-        upload_time: stamp,
-        uploader_username: user,
-        mode_label: '公式版',
-        period,
-        sheet_name: period,
-        file_category: 'model_prod_sales_formula'
-      },
-      {
-        file_id: 90102,
-        file_name: `产销_自动_${user}_${period}_数据版.xlsx`,
-        upload_time: '2026-09-16 10:05:00',
-        uploader_username: user,
-        mode_label: '数据版',
-        period,
-        sheet_name: period,
-        file_category: 'model_prod_sales_data'
-      }
-    ]
-  }
-
-  const hasEdited = (rollupSourceChoices.value || []).some(
-    row => row?.source_type === 'edited_upload' && metaPeriodOf(row) === period
-  )
-  if (!hasEdited) {
-    rollupSourceChoices.value = [
-      ...(rollupSourceChoices.value || []),
-      {
-        file_id: 90111,
-        file_name: `手改产销_${user}_${period}.xlsx`,
-        upload_time: '2026-09-16 11:20:00',
-        uploader_username: user,
-        period,
-        sheet_name: period,
-        source_type: 'edited_upload',
-        file_category: 'model_prod_sales_edited'
-      }
-    ]
-  }
-
-  if (!confirmedTableRows.value.length) {
-    confirmedTableRows.value = [
-      {
-        file_id: 90101,
-        file_name: `产销_自动_${user}_${period}_公式版.xlsx`,
-        upload_time: stamp,
-        uploader_username: user,
-        period,
-        sheet_name: period,
-        source_type: 'confirmed',
-        file_category: 'model_prod_sales_confirmed'
-      }
-    ]
-    myConfirmedMeta.value = {
-      confirmed: true,
-      source_file_id: 90101,
-      file_name: confirmedTableRows.value[0].file_name
-    }
-  }
-
-  const hasRollupForPeriod = rollupHistoryRows.value.some(row => metaPeriodOf(row) === period)
-  if (!hasRollupForPeriod) {
-    rollupHistoryRows.value = [
-      ...rollupHistoryRows.value,
-      {
-        file_id: 90201,
-        file_name: `产销最终_带公式_${period}.xlsx`,
-        upload_time: '2026-09-16 14:02:00',
-        uploader_username: user,
-        mode_label: '汇总（带公式）',
-        period,
-        sheet_name: period,
-        file_category: 'model_prod_sales_rollup'
-      },
-      {
-        file_id: 90202,
-        file_name: `产销最终_纯数据_${period}.xlsx`,
-        upload_time: '2026-09-16 14:18:00',
-        uploader_username: user,
-        mode_label: '汇总（纯数据）',
-        period,
-        sheet_name: period,
-        file_category: 'model_prod_sales_rollup'
-      }
-    ]
   }
 }
 
@@ -3274,9 +3160,6 @@ function onCollectPeriodChange() {
     .then(() => Promise.all([refreshStepRollup(), refreshStepConfirm()]))
     .then(() => syncPageRevisionBaseline())
     .catch(() => {})
-    .finally(() => {
-      seedLocalDemoDataIfNeeded()
-    })
   const requestSeq = ++personalListRequestSeq
   const requestPeriod = collectPeriod.value
   getModelProdSalesMineList(requestPeriod)
@@ -3290,19 +3173,32 @@ function onCollectPeriodChange() {
     })
 }
 
+async function refreshMpsPageRole() {
+  if (!authenticated.value) {
+    mpsIsPageManager.value = false
+    return
+  }
+  try {
+    const res = await getModelProdSalesPageManagerMe()
+    mpsIsPageManager.value = !!(res?.data?.isPageManager)
+  } catch {
+    // 接口失败时回退全局超管，避免误挡管理账号
+    mpsIsPageManager.value = !!authIsManager.value
+  }
+}
+
 function onAuthReady() {
   startPageRevisionPoll()
+  refreshMpsPageRole().catch(() => {})
   refreshMetas().catch(error => {
     mpsTip('error', error.message || '加载页面数据失败')
-  }).finally(() => {
-    syncRunningJobsPoll()
   })
 }
 
 function onAuthLogout() {
   stopPageRevisionPoll()
-  stopRunningJobsPoll()
   pageRevisionBaseline.value = null
+  mpsIsPageManager.value = false
   publicSheets.value = []
   masterFiles.value = []
   personalFiles.value = []
@@ -3379,14 +3275,14 @@ async function uploadMineFileCore(file, period, acceptHeaderMismatch, overwriteF
   )
   const meta = res?.data
   if (meta?.need_header_confirm) {
-    const detail = formatUploadHeaderIssues(meta.header_issues)
-    const tipText = `表头不对：与「${meta.period_label || periodLabelOf(period)}」模板不一致。\n${detail}\n\n可改目标月或换文件后重试；确认无误可点「仍上传到该月」。`
-    genDialogForceUploadPending.value = true
+    const tipText = meta.message
+      || (meta.suggested_period_label
+        ? `目标月选错了。当前选择的是「${meta.period_label || periodLabelOf(period)}」，根据文件表头反推，建议改选「${meta.suggested_period_label}」后再上传。`
+        : `该文件的表头不对。当前选择的是「${meta.period_label || periodLabelOf(period)}」，请改用系统下载的该月模板填写后再传。`)
     setGenDialogTip('error', tipText)
-    showUploadIssues(meta.header_issues)
+    clearUploadIssues()
     return 'NEED_CONFIRM'
   }
-  genDialogForceUploadPending.value = false
   const issues = Array.isArray(meta?.header_issues) ? meta.header_issues : []
   showUploadIssues(issues)
   if (meta?.file_id) {
@@ -3403,7 +3299,7 @@ async function uploadMineFileCore(file, period, acceptHeaderMismatch, overwriteF
   return meta?.file_id ? meta : null
 }
 
-async function confirmGenExport(acceptHeaderMismatch = false) {
+async function confirmGenExport() {
   genDialogTip.value = ''
   const period = genDialogPeriod.value
   if (!period) {
@@ -3419,7 +3315,7 @@ async function confirmGenExport(acceptHeaderMismatch = false) {
     const meta = await uploadMineFileCore(
       genDialogFile.value,
       period,
-      acceptHeaderMismatch,
+      false,
       null
     )
     if (meta === 'NEED_CONFIRM') return
@@ -3429,7 +3325,6 @@ async function confirmGenExport(acceptHeaderMismatch = false) {
     collectPeriod.value = period
     closeExportFileDialog(true, [meta.file_id])
   } catch (error) {
-    genDialogForceUploadPending.value = false
     await showHeaderOrGenericError(error, '产销数据上传失败')
   } finally {
     mineUploading.value = false
@@ -3515,8 +3410,8 @@ async function rollPersonalNextMonth(row) {
   mineRollingId.value = fileId
   try {
     const fallbackName = nextPeriod
-      ? `产销数据_${nextLabel}_自${sourceLabel}滚动_源${fileId}.xlsx`
-      : `产销数据_下月_源${fileId}.xlsx`
+      ? `产销填写_${Number(String(nextPeriod).split('-')[1])}月.xlsx`
+      : `产销填写_下月.xlsx`
     await rollModelProdSalesMineNextMonth(fileId, fallbackName)
     mpsTip('success', `已生成「${nextLabel}」并开始下载`)
   } catch (error) {
@@ -3545,16 +3440,19 @@ async function rollFinalNextMonth(row) {
     nextPeriod = `${next.y}-${String(next.m).padStart(2, '0')}`
   }
   const kind = row.source_label || row.mode_label || '产销表'
+  const isEdited = row.source_type === 'edited_upload'
+    || row.file_category === 'model_prod_sales_edited'
+  const destHint = isEdited ? '手改区' : '直接生成区'
   try {
     await ElMessageBox.confirm(
-      `将根据「${sourceLabel}」这份${kind}，滚动生成「${nextLabel}」版本并直接下载（不入库）。\n\n`
-        + '漂移范围：项目汇总、产销汇总、各产销xxxx。\n'
-        + '规则：按标准表头标签对齐列；项目汇总近窗平移，新进近窗月列数量÷4 拆四周（良率/周期/厂别比例原样）；'
+      `将根据「${sourceLabel}」这份${kind}，滚动生成「${nextLabel}」并写入${destHint}（同时下载）。\n\n`
+        + '漂移范围：项目、汇总、各产销xxxx。\n'
+        + '规则：按标准表头标签对齐列；项目近窗平移，新进近窗月列数量÷4 拆四周（良率/周期/厂别比例原样）；'
         + '公式按旧列→新列重写列引用（含跨表），行号不变；历史周列按新月版本默认折叠。\n\n'
         + '是否继续？',
       '生成下月产销表',
       {
-        confirmButtonText: '生成并下载',
+        confirmButtonText: '生成',
         cancelButtonText: '取消',
         type: 'info',
         customClass: 'mps-header-confirm-box',
@@ -3566,13 +3464,48 @@ async function rollFinalNextMonth(row) {
   }
   finalRollingId.value = fileId
   try {
-    const fallbackName = nextPeriod
-      ? `产销表_${nextLabel}_自${sourceLabel}滚动_源${fileId}.xlsx`
-      : `产销表_下月_源${fileId}.xlsx`
-    await rollModelProdSalesFinalNextMonth(fileId, fallbackName)
-    mpsTip('success', `已生成「${nextLabel}」并开始下载`)
+    // 后端 DeferredResult：挂起到真正入库完成才返回；刷新中断等待不影响后台任务
+    const res = await rollModelProdSalesFinalNextMonth(fileId)
+    const meta = res?.data || {}
+    const savedPeriod = meta.period || nextPeriod
+    const savedLabel = meta.period_label || nextLabel
+    if (savedPeriod) {
+      collectPeriod.value = savedPeriod
+    }
+    await Promise.all([
+      refreshStepExport(),
+      refreshStepRollup().catch(() => {}),
+      refreshStepConfirm().catch(() => {})
+    ])
+    if (meta.file_id) {
+      await downloadMetaFile(meta, { silent: true }).catch(() => {})
+    }
+    const warnings = Array.isArray(meta.warnings) ? meta.warnings : []
+    if (warnings.length > 0) {
+      await ElMessageBox.alert(
+        buildBnDpAlertHtml(warnings, { lead: '请核对' }),
+        '存在[瓶颈投产-物料 > 投产计划-DP]',
+        {
+          type: 'error',
+          dangerouslyUseHTMLString: true,
+          confirmButtonText: '知道了',
+          confirmButtonClass: 'mps-bn-dp-confirm-ok',
+          customClass: 'mps-bn-dp-confirm-box',
+          zIndex: MPS_MSGBOX_Z
+        }
+      )
+    } else {
+      mpsTip('success', meta.message || `已生成「${savedLabel}」并写入${destHint}`)
+    }
   } catch (error) {
-    mpsTip('error', error.message || '生成下月失败')
+    const msg = String(error?.message || '')
+    const aborted = error?.code === 'ECONNABORTED'
+      || /timeout|超时|network|abort|取消|中断/i.test(msg)
+    if (aborted) {
+      mpsTip('info', '请求已中断，生成下月仍在后台继续，请稍后刷新列表查看')
+    } else {
+      mpsTip('error', msg || '生成下月失败')
+    }
   } finally {
     finalRollingId.value = null
   }
@@ -3799,7 +3732,6 @@ async function exportFinal(mode) {
       return
     }
     exporting.value = true
-    syncRunningJobsPoll()
     refreshStepExport().catch(() => {})
     const res = await exportModelProdSalesFinal({
       mode,
@@ -3825,20 +3757,15 @@ async function exportFinal(mode) {
     exporting.value = false
     exportMode.value = ''
     if (warnings.length > 0) {
-      const maxShow = 12
-      const lines = warnings.slice(0, maxShow).map((w, i) => `${i + 1}. ${w}`)
-      const more = warnings.length > maxShow
-        ? `\n…其余 ${warnings.length - maxShow} 条见 Excel 标红格`
-        : ''
       await ElMessageBox.alert(
-        `「${periodLabel}」${modeLabel}已生成成功。\n${detail}\n\n` +
-          `提醒：有 ${warnings.length} 处「瓶颈投产-物料」大于「投产计划-DP」，已在 Excel 对应格子标红：\n` +
-          `${lines.join('\n')}${more}`,
-        '生成完成（有提醒）',
+        buildBnDpAlertHtml(warnings, { lead: '请核对' }),
+        '存在[瓶颈投产-物料 > 投产计划-DP]',
         {
-          type: 'warning',
+          type: 'error',
+          dangerouslyUseHTMLString: true,
           confirmButtonText: '知道了',
-          customClass: 'mps-export-success-box',
+          confirmButtonClass: 'mps-bn-dp-confirm-ok',
+          customClass: 'mps-bn-dp-confirm-box',
           zIndex: MPS_MSGBOX_Z
         }
       )
@@ -3860,7 +3787,6 @@ async function exportFinal(mode) {
     stopExportTimer()
     exporting.value = false
     exportMode.value = ''
-    syncRunningJobsPoll()
   }
 }
 
@@ -4036,6 +3962,10 @@ function onRollupDialogClosed() {
 }
 
 async function openRollupDialog(mode = 'formula') {
+  if (!mpsIsPageManager.value) {
+    mpsTip('warning', '仅管理用户可执行产销汇总')
+    return
+  }
   if (!(await probeBackend())) {
     mpsTip('error', 'POI 后端未连接')
     return
@@ -4058,6 +3988,75 @@ async function openRollupDialog(mode = 'formula') {
   }
 }
 
+function escapeMpsHtml(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+/** 与手改上传共用的瓶颈超限标红弹窗正文（文案保持简洁） */
+function buildBnDpAlertHtml(warnings, opts = {}) {
+  const list = Array.isArray(warnings) ? warnings : []
+  const maxShow = 10
+  const lead = opts.lead || '请核对'
+  const items = list.slice(0, maxShow).map((w, i) =>
+    `<li><span class="mps-bn-dp-idx">${i + 1}</span>${escapeMpsHtml(w)}</li>`
+  ).join('')
+  const more = list.length > maxShow
+    ? `<p class="mps-bn-dp-more">另有 ${list.length - maxShow} 处未列出</p>`
+    : ''
+  return (
+    `<div class="mps-bn-dp-confirm-body">` +
+      `<div class="mps-bn-dp-banner">` +
+        `<div class="mps-bn-dp-banner-title">瓶颈投产超限 · ${list.length} 处</div>` +
+      `</div>` +
+      `<p class="mps-bn-dp-lead">${escapeMpsHtml(lead)}</p>` +
+      `<ol class="mps-bn-dp-list">${items}</ol>` +
+      more +
+    `</div>`
+  )
+}
+
+function buildBnDpConfirmHtml(warnings) {
+  return buildBnDpAlertHtml(warnings, { lead: '请核对' })
+}
+
+async function confirmBnDpUploadOrCancel(meta) {
+  const warnings = Array.isArray(meta?.warnings) ? meta.warnings : []
+  try {
+    await ElMessageBox.confirm(
+      buildBnDpConfirmHtml(warnings),
+      '存在[瓶颈投产-物料 > 投产计划-DP]',
+      {
+        type: 'error',
+        dangerouslyUseHTMLString: true,
+        distinguishCancelAndClose: true,
+        confirmButtonText: '仍要上传',
+        cancelButtonText: '取消上传',
+        confirmButtonClass: 'mps-bn-dp-confirm-ok',
+        cancelButtonClass: 'mps-bn-dp-confirm-cancel',
+        customClass: 'mps-bn-dp-confirm-box',
+        zIndex: MPS_MSGBOX_Z
+      }
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function finishRollupEditedUpload(meta) {
+  setActiveDialogTip('success', meta?.message || '手改产销表已上传')
+  const refreshed = await getModelProdSalesRollupSources(collectPeriod.value)
+  rollupSourceChoices.value = Array.isArray(refreshed?.data) ? refreshed.data : []
+  if (meta?.file_id && !rollupSelectedFileIds.value.includes(meta.file_id)) {
+    rollupSelectedFileIds.value = [...rollupSelectedFileIds.value, meta.file_id]
+  }
+  await patchPageRevisionBaseline(['rollup'])
+}
+
 async function onRollupEditedUpload(event) {
   const input = event?.target
   const file = input?.files?.[0]
@@ -4070,15 +4069,20 @@ async function onRollupEditedUpload(event) {
   rollupUploading.value = true
   rollupDialogTip.value = ''
   try {
-    const res = await uploadModelProdSalesRollupSource(file, collectPeriod.value)
-    setActiveDialogTip('success', res?.message || '手改产销表已上传')
-    const meta = res?.data
-    const refreshed = await getModelProdSalesRollupSources(collectPeriod.value)
-    rollupSourceChoices.value = Array.isArray(refreshed?.data) ? refreshed.data : []
-    if (meta?.file_id && !rollupSelectedFileIds.value.includes(meta.file_id)) {
-      rollupSelectedFileIds.value = [...rollupSelectedFileIds.value, meta.file_id]
+    let res = await uploadModelProdSalesRollupSource(file, collectPeriod.value, false)
+    let meta = res?.data
+    if (meta?.need_bn_dp_confirm) {
+      rollupUploading.value = false
+      const ok = await confirmBnDpUploadOrCancel(meta)
+      if (!ok) {
+        setActiveDialogTip('warning', '已取消上传（存在瓶颈投产超限）')
+        return
+      }
+      rollupUploading.value = true
+      res = await uploadModelProdSalesRollupSource(file, collectPeriod.value, true)
+      meta = res?.data
     }
-    await patchPageRevisionBaseline(['rollup'])
+    await finishRollupEditedUpload(meta)
   } catch (error) {
     await showRollupHeaderOrError(error, '上传手改产销表失败')
   } finally {
@@ -4094,7 +4098,6 @@ async function confirmRollup() {
   rollupDialogVisible.value = false
   startRollupTimer()
   rollupping.value = true
-  syncRunningJobsPoll()
   refreshStepRollup().catch(() => {})
   try {
     const res = await rollupModelProdSales(
@@ -4114,7 +4117,6 @@ async function confirmRollup() {
   } finally {
     stopRollupTimer()
     rollupping.value = false
-    syncRunningJobsPoll()
   }
 }
 
@@ -4125,9 +4127,14 @@ async function showRollupHeaderOrError(error, fallback) {
 /** 表头/业务错误：弹窗打开时写在弹窗内 tip；否则整页 tip（抬高层级） */
 async function showHeaderOrGenericError(error, fallback) {
   const raw = String(error?.message || fallback || '操作失败')
-  const isHeader = /表头|缺列|多了不该有|Sheet|标准模板|产销数据模板/.test(raw)
-  const msg = isHeader && !raw.startsWith('表头不对')
-    ? `表头不对：${raw}`
+  // 已是「目标月选错了… / 该文件的表头不对」等完整文案时不再加前缀
+  if (/目标月选错|建议改选|该文件的表头不对/.test(raw)) {
+    setActiveDialogTip('error', raw)
+    return
+  }
+  const isHeader = /表头|缺列|多了不该有|Sheet|标准模板|产销数据模板|缺少「项目」|缺少「项目汇总」/.test(raw)
+  const msg = isHeader && !raw.startsWith('表头不对') && !raw.startsWith('该文件的表头不对')
+    ? `该文件的表头不对：${raw}`
     : raw
   setActiveDialogTip('error', msg)
 }
@@ -4291,7 +4298,20 @@ async function confirmGenerateTemplate() {
 </script>
 
 <style scoped>
+/* 整体密度对齐截图：12px 字号 + 紧间距 */
 .mps-page {
+  --mps-fs: 12px;
+  --mps-fs-sm: 11px;
+  --mps-fs-title: 13px;
+  --mps-gap: 6px;
+  --mps-pad: 6px 8px;
+  --mps-btn-h: 24px;
+  --mps-ctrl-h: 24px;
+  --mps-radius: 8px;
+  --paper-radius-lg: 10px;
+  --paper-radius-md: 8px;
+  --paper-radius-sm: 6px;
+  --paper-shadow: 0 2px 8px rgba(80, 60, 30, 0.06);
   flex: 1;
   min-height: 0;
   display: flex;
@@ -4299,6 +4319,55 @@ async function confirmGenerateTemplate() {
   width: 100%;
   max-width: 100%;
   overflow: hidden;
+  font-size: var(--mps-fs);
+  line-height: 1.4;
+}
+
+.mps-page :deep(.paper-btn),
+.mps-page .paper-btn {
+  padding: 0 10px !important;
+  height: var(--mps-btn-h);
+  min-height: var(--mps-btn-h);
+  font-size: var(--mps-fs) !important;
+  line-height: calc(var(--mps-btn-h) - 2px);
+  border-radius: var(--mps-radius);
+  box-shadow: none;
+}
+
+.mps-page :deep(.paper-btn--primary:hover:not(:disabled)),
+.mps-page .paper-btn--primary:hover:not(:disabled) {
+  transform: none;
+}
+
+.mps-page :deep(.paper-link),
+.mps-page .paper-link {
+  font-size: var(--mps-fs);
+}
+
+.mps-page :deep(.paper-result),
+.mps-page .paper-result {
+  margin-top: 6px;
+  border-radius: var(--mps-radius);
+  box-shadow: none;
+}
+
+.mps-page :deep(.paper-result-bar),
+.mps-page .paper-result-bar {
+  padding: 4px 8px;
+  font-size: var(--mps-fs-sm);
+}
+
+.mps-page :deep(.el-input__wrapper),
+.mps-page :deep(.el-date-editor .el-input__wrapper) {
+  min-height: var(--mps-ctrl-h) !important;
+  height: var(--mps-ctrl-h);
+  padding: 0 8px;
+}
+
+.mps-page :deep(.el-input__inner) {
+  height: var(--mps-ctrl-h);
+  line-height: var(--mps-ctrl-h);
+  font-size: var(--mps-fs);
 }
 
 .mps-body {
@@ -4306,8 +4375,8 @@ async function confirmGenerateTemplate() {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px 10px 10px;
+  gap: 4px;
+  padding: 4px 6px 6px;
   box-sizing: border-box;
   overflow: hidden;
 }
@@ -4317,7 +4386,7 @@ async function confirmGenerateTemplate() {
   min-height: 0;
   display: flex;
   align-items: stretch;
-  gap: 10px;
+  gap: 6px;
 }
 
 .mps-content {
@@ -4326,7 +4395,7 @@ async function confirmGenerateTemplate() {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 8px;
   overflow-x: hidden;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
@@ -4335,9 +4404,9 @@ async function confirmGenerateTemplate() {
 .mps-modules {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 8px;
   min-width: 0;
-  padding: 2px 0 8px;
+  padding: 0 0 4px;
 }
 
 .mps-module {
@@ -4349,16 +4418,22 @@ async function confirmGenerateTemplate() {
   align-self: flex-start;
   display: flex;
   flex-direction: column;
-  padding: 12px 14px 14px !important;
+  padding: 6px 8px 8px !important;
   box-sizing: border-box;
   background: #f5f6f8 !important;
-  scroll-margin-top: 8px;
+  scroll-margin-top: 4px;
   border-color: #e4e7ec !important;
+  border-radius: var(--mps-radius) !important;
+  box-shadow: none !important;
 }
 
+/* 前三步（及同用 --half 的卡片）统一宽度，避免随内容一宽一窄 */
 .mps-module--half {
-  width: fit-content;
-  max-width: min(50%, 100%);
+  --mps-half-card-w: min(900px, 100%);
+  width: var(--mps-half-card-w);
+  max-width: 100%;
+  box-sizing: border-box;
+  align-self: flex-start;
   overflow-x: auto;
 }
 
@@ -4388,16 +4463,16 @@ async function confirmGenerateTemplate() {
   width: auto;
   min-width: 0;
   max-width: none;
-  gap: 8px;
+  gap: 4px;
 }
 
 .mps-title-side-btn {
   flex: 0 0 auto;
-  height: 26px !important;
-  min-width: 3.2em;
-  padding: 0 10px !important;
-  font-size: 12px !important;
-  line-height: 24px;
+  height: 22px !important;
+  min-width: 2.8em;
+  padding: 0 8px !important;
+  font-size: var(--mps-fs-sm) !important;
+  line-height: 20px;
 }
 
 .mps-headers-toolbar {
@@ -4572,7 +4647,7 @@ async function confirmGenerateTemplate() {
 
 .mps-panel-subtitle {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--mps-fs);
   font-weight: 700;
   color: #1f2329;
   letter-spacing: 0.01em;
@@ -4581,15 +4656,15 @@ async function confirmGenerateTemplate() {
 .mps-action-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 4px;
+  gap: 4px;
+  margin-top: 2px;
 }
 
 .mps-action-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: 4px 8px;
   min-width: 0;
   width: 100%;
 }
@@ -4597,25 +4672,30 @@ async function confirmGenerateTemplate() {
 .mps-action-row .mps-head-btn,
 .mps-action-row .paper-btn {
   flex: 0 0 auto;
-  min-width: 7.5em;
+  min-width: 6.5em;
 }
 
 .mps-action-hint {
   flex: 1 1 12em;
   min-width: 0;
   color: #8a8276;
-  font-size: 12px;
-  line-height: 1.4;
+  font-size: var(--mps-fs-sm);
+  line-height: 1.35;
+}
+
+.mps-action-hint--solo {
+  margin: 2px 0 6px;
+  flex: none;
 }
 
 .mps-panel-head--stack {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
+  gap: 4px;
   width: 100%;
   max-width: 100%;
-  margin-bottom: 10px;
+  margin-bottom: 4px;
 }
 
 .mps-panel-head.mps-panel-head--stack {
@@ -4623,7 +4703,7 @@ async function confirmGenerateTemplate() {
   flex-direction: column;
   align-items: flex-start;
   justify-content: flex-start;
-  gap: 10px;
+  gap: 4px;
   width: 100%;
   max-width: 100%;
   grid-template-columns: unset;
@@ -4634,7 +4714,7 @@ async function confirmGenerateTemplate() {
   flex-direction: row;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   width: max-content;
   max-width: 100%;
   min-width: 0;
@@ -4651,7 +4731,7 @@ async function confirmGenerateTemplate() {
 .mps-stack--output-inner {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 6px;
   min-width: 0;
   flex: 1;
 }
@@ -4659,8 +4739,8 @@ async function confirmGenerateTemplate() {
 .mps-output-block {
   min-width: 0;
   max-width: 100%;
-  padding: 8px 10px 10px;
-  border-radius: 10px;
+  padding: 4px 6px 6px;
+  border-radius: var(--mps-radius);
   border: 1px solid #e4e7ec;
   background: #fafbfc;
   overflow-x: auto;
@@ -4685,8 +4765,8 @@ async function confirmGenerateTemplate() {
 }
 
 .mps-refresh-slot {
-  width: var(--mps-refresh-col-w, 6.2em);
-  min-width: var(--mps-refresh-col-w, 6.2em);
+  width: var(--mps-refresh-col-w, 4.8em);
+  min-width: var(--mps-refresh-col-w, 4.8em);
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -4698,10 +4778,10 @@ async function confirmGenerateTemplate() {
 }
 
 .mps-period-slot {
-  width: var(--mps-period-slot-w, 156px);
-  min-width: var(--mps-period-slot-w, 156px);
-  max-width: var(--mps-period-slot-w, 156px);
-  height: 32px;
+  width: var(--mps-period-slot-w, 132px);
+  min-width: var(--mps-period-slot-w, 132px);
+  max-width: var(--mps-period-slot-w, 132px);
+  height: var(--mps-ctrl-h);
   display: flex;
   align-items: center;
   box-sizing: border-box;
@@ -4722,11 +4802,11 @@ async function confirmGenerateTemplate() {
 .mps-head-btn {
   box-sizing: border-box;
   flex: 0 0 auto;
-  min-width: 6.2em;
-  height: 32px;
-  padding: 0 10px;
-  font-size: 13px;
-  line-height: 30px;
+  min-width: 5.5em;
+  height: var(--mps-btn-h);
+  padding: 0 8px;
+  font-size: var(--mps-fs);
+  line-height: calc(var(--mps-btn-h) - 2px);
   text-align: center;
   white-space: nowrap;
 }
@@ -4734,18 +4814,18 @@ async function confirmGenerateTemplate() {
 .mps-stack {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
 }
 
 .mps-stack--tight {
-  gap: 8px;
+  gap: 4px;
 }
 
 .mps-stack--parallel {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 8px;
+  gap: 6px;
   align-items: stretch;
   min-width: 0;
 }
@@ -4759,7 +4839,7 @@ async function confirmGenerateTemplate() {
 .mps-stack.mps-stack--output-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
+  gap: 6px;
   align-items: start;
   min-width: 0;
   width: 100%;
@@ -4833,21 +4913,22 @@ async function confirmGenerateTemplate() {
 
 .mps-panel--master,
 .mps-panel--generate {
-  width: fit-content;
+  width: var(--mps-half-card-w, min(900px, 100%));
   max-width: 100%;
   align-self: flex-start;
   flex: 0 0 auto;
   min-height: 0;
+  box-sizing: border-box;
 }
 
 .mps-panel--master .mps-panel-head--left,
 .mps-panel--generate .mps-panel-head--left {
-  width: max-content;
+  width: 100%;
   max-width: 100%;
 }
 
 .mps-panel--generate .mps-progress {
-  width: max-content;
+  width: 100%;
   max-width: 100%;
 }
 
@@ -4963,14 +5044,16 @@ label.paper-btn.is-disabled {
 }
 
 .mps-flow {
-  flex: 0 0 188px;
-  width: 188px;
+  flex: 0 0 148px;
+  width: 148px;
   align-self: stretch;
-  padding: 8px 6px !important;
+  padding: 4px 4px !important;
   overflow: auto;
   position: sticky;
   top: 0;
   max-height: 100%;
+  border-radius: var(--mps-radius) !important;
+  box-shadow: none !important;
 }
 
 .mps-flow-track {
@@ -4991,13 +5074,13 @@ label.paper-btn.is-disabled {
 .mps-flow-node {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   min-width: 0;
   margin: 0;
-  padding: 5px 7px;
+  padding: 3px 5px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 6px;
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -5015,38 +5098,38 @@ label.paper-btn.is-disabled {
 }
 
 .mps-flow-no {
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   border: 1px solid var(--paper-border);
   background: var(--paper-input-bg);
   color: var(--paper-text-secondary);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
-  line-height: 20px;
+  line-height: 16px;
   text-align: center;
 }
 
 .mps-flow-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
 }
 
 .mps-flow-text strong {
   color: var(--paper-text);
-  font-size: 12px;
+  font-size: var(--mps-fs);
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.2;
   white-space: normal;
 }
 
 .mps-flow-text span {
   color: var(--paper-text-tertiary);
-  font-size: 11px;
-  line-height: 1.35;
+  font-size: 10px;
+  line-height: 1.3;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -5054,9 +5137,9 @@ label.paper-btn.is-disabled {
 }
 
 .mps-flow-arrow {
-  margin: 0 0 0 14px;
+  margin: 0 0 0 10px;
   color: var(--paper-primary);
-  font-size: 11px;
+  font-size: 10px;
   opacity: 0.55;
   user-select: none;
   line-height: 1;
@@ -5220,26 +5303,50 @@ label.paper-btn.is-disabled {
 </style>
 
 <style>
-/* 机种产销：表头正常内边距、垂直居中 */
+/* 机种产销：表头/单元格收紧，行内不换行 */
 .mps-page .el-table.paper-table .el-table__header th.el-table__cell,
 .mps-page .el-table.mps-history-table .el-table__header th.el-table__cell,
 .mps-flow-drawer .el-table.paper-table .el-table__header th.el-table__cell,
 .mps-gen-dialog .el-table.paper-table .el-table__header th.el-table__cell {
-  padding: 8px 12px !important;
-  height: 36px !important;
-  line-height: 20px !important;
+  padding: 1px 5px !important;
+  height: 22px !important;
+  line-height: 16px !important;
   vertical-align: middle !important;
   background: #eef0f3 !important;
   color: #3d3d3d !important;
+  font-size: 11px !important;
   font-weight: 650;
+  white-space: nowrap !important;
 }
 
 .mps-page .el-table.paper-table .el-table__header th.el-table__cell .cell,
 .mps-page .el-table.mps-history-table .el-table__header th.el-table__cell .cell,
 .mps-flow-drawer .el-table.paper-table .el-table__header th.el-table__cell .cell,
 .mps-gen-dialog .el-table.paper-table .el-table__header th.el-table__cell .cell {
-  line-height: 20px !important;
-  min-height: 20px !important;
+  line-height: 16px !important;
+  min-height: 16px !important;
+  white-space: nowrap !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mps-page .el-table.paper-table .el-table__body td.el-table__cell,
+.mps-page .el-table.mps-history-table .el-table__body td.el-table__cell,
+.mps-flow-drawer .el-table.paper-table .el-table__body td.el-table__cell,
+.mps-gen-dialog .el-table.paper-table .el-table__body td.el-table__cell {
+  padding: 1px 5px !important;
+  height: 24px !important;
+  line-height: 16px !important;
+  font-size: 12px !important;
+  white-space: nowrap !important;
+}
+
+.mps-page .el-table.paper-table .el-table__body td.el-table__cell .cell,
+.mps-page .el-table.mps-history-table .el-table__body td.el-table__cell .cell,
+.mps-flow-drawer .el-table.paper-table .el-table__body td.el-table__cell .cell,
+.mps-gen-dialog .el-table.paper-table .el-table__body td.el-table__cell .cell {
+  line-height: 16px !important;
+  white-space: nowrap !important;
 }
 
 /* 纸金变量：抽屉 teleport 到 body，脱离 .paper-warm-root */
@@ -5348,7 +5455,7 @@ label.paper-btn.is-disabled {
 
 .mps-flow-drawer .paper-table .el-table__body td.el-table__cell {
   border-color: var(--paper-border);
-  padding: 8px 12px;
+  padding: 2px 6px;
 }
 
 .mps-flow-drawer .paper-input :is(.el-input__wrapper, .el-textarea__inner) {
@@ -5414,6 +5521,116 @@ label.paper-btn.is-disabled {
 .mps-header-confirm-box .el-message-box__message {
   white-space: pre-line;
   line-height: 1.65;
+}
+
+.mps-bn-dp-confirm-box {
+  --el-color-primary: #c62828;
+  width: min(640px, 94vw);
+  max-width: 94vw;
+  padding-bottom: 8px;
+  border: 2px solid #e53935;
+  box-shadow: 0 12px 40px rgba(198, 40, 40, 0.22);
+}
+
+.mps-bn-dp-confirm-box .el-message-box__header {
+  padding-bottom: 6px;
+}
+
+.mps-bn-dp-confirm-box .el-message-box__title {
+  color: #b71c1c;
+  font-weight: 800;
+  font-size: 18px;
+  letter-spacing: 0.02em;
+}
+
+.mps-bn-dp-confirm-box .el-message-box__status {
+  color: #e53935 !important;
+}
+
+.mps-bn-dp-confirm-box .el-message-box__message {
+  padding-left: 0;
+  max-height: min(52vh, 420px);
+  overflow: auto;
+}
+
+.mps-bn-dp-confirm-body {
+  font-size: 13px;
+  line-height: 1.55;
+  color: #3d2c2c;
+}
+
+.mps-bn-dp-banner {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #ffebee 0%, #ffcdd2 55%, #ef9a9a 100%);
+  border: 1px solid #e57373;
+}
+
+.mps-bn-dp-banner-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: #b71c1c;
+}
+
+.mps-bn-dp-banner-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #7f1d1d;
+}
+
+.mps-bn-dp-lead {
+  margin: 0 0 10px;
+  font-weight: 600;
+  color: #5c2121;
+}
+
+.mps-bn-dp-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid #f0b4b4;
+  border-radius: 8px;
+  background: #fff8f8;
+  overflow: hidden;
+}
+
+.mps-bn-dp-list li {
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid #f5d0d0;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.mps-bn-dp-list li:last-child {
+  border-bottom: 0;
+}
+
+.mps-bn-dp-idx {
+  flex: 0 0 auto;
+  min-width: 1.4em;
+  font-weight: 800;
+  color: #c62828;
+}
+
+.mps-bn-dp-more {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: #8a4a4a;
+}
+
+.mps-bn-dp-confirm-box .mps-bn-dp-confirm-ok {
+  background: #c62828 !important;
+  border-color: #b71c1c !important;
+  font-weight: 700;
+}
+
+.mps-bn-dp-confirm-box .mps-bn-dp-confirm-cancel {
+  color: #5c2121;
+  font-weight: 600;
+  border-color: #e57373;
 }
 
 .mps-export-success-box {
@@ -5563,7 +5780,7 @@ label.paper-btn.is-disabled {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  padding: 10px 12px !important;
+  padding: 6px 8px !important;
 }
 
 .mps-panel--collect,
@@ -5580,16 +5797,17 @@ label.paper-btn.is-disabled {
 
 .mps-panel--master,
 .mps-panel--generate {
-  width: fit-content;
+  width: var(--mps-half-card-w, min(900px, 100%));
   max-width: 100%;
   align-self: flex-start;
   flex: 0 0 auto;
   min-height: 0;
+  box-sizing: border-box;
 }
 
 .mps-panel--master .mps-panel-head--left,
 .mps-panel--generate .mps-panel-head--left {
-  width: max-content;
+  width: 100%;
   max-width: 100%;
 }
 
@@ -5598,8 +5816,8 @@ label.paper-btn.is-disabled {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
-  gap: 10px 14px;
-  width: max-content;
+  gap: 4px 8px;
+  width: 100%;
   max-width: 100%;
 }
 
@@ -5699,22 +5917,23 @@ label.paper-btn.is-disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   border: 1px solid #c4b5a0;
   background: #fffdf8;
   color: #6b4f2e;
-  font-size: 12px;
+  font-size: 10px;
   font-weight: 700;
   line-height: 1;
 }
 
 .mps-detail-btn {
   flex-shrink: 0;
-  padding: 2px 10px !important;
-  font-size: 12px !important;
-  min-height: 26px !important;
+  padding: 0 8px !important;
+  font-size: var(--mps-fs-sm) !important;
+  min-height: 22px !important;
+  height: 22px !important;
 }
 
 .mps-file-name {
@@ -5732,15 +5951,15 @@ label.paper-btn.is-disabled {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
+  gap: 4px;
 }
 
 .mps-panel-title {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--mps-fs-title);
   font-weight: 700;
   color: #141414;
-  line-height: 1.25;
+  line-height: 1.2;
 }
 
 .mps-title-with-detail .mps-panel-title {
@@ -5748,7 +5967,11 @@ label.paper-btn.is-disabled {
 }
 
 .mps-panel-subtitle {
+  margin: 0 0 2px;
   color: #1f2329;
+  font-size: var(--mps-fs);
+  font-weight: 700;
+  line-height: 1.2;
 }
 
 /* 标题加深；说明保持；按钮恢复纸金色（勿透出模块灰底） */
@@ -5756,7 +5979,7 @@ label.paper-btn.is-disabled {
   background: linear-gradient(135deg, #c4a574, #b8956a) !important;
   color: #fffdf8 !important;
   border: 1px solid #a67c52 !important;
-  box-shadow: 0 4px 14px rgba(166, 124, 82, 0.28);
+  box-shadow: none;
   font-weight: 700;
 }
 
@@ -5813,7 +6036,7 @@ label.paper-btn.is-disabled {
   justify-content: flex-start;
   justify-self: start;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   width: max-content;
   max-width: 100%;
   min-width: 0;
@@ -5824,7 +6047,7 @@ label.paper-btn.is-disabled {
 }
 
 .mps-period-picker {
-  width: 156px;
+  width: 132px;
   max-width: 100%;
 }
 
@@ -5931,28 +6154,28 @@ label.paper-btn.is-disabled {
 }
 
 .mps-result {
-  margin-top: 14px;
+  margin-top: 6px;
 }
 
 .mps-history {
-  margin-top: 12px;
+  margin-top: 4px;
 }
 
 .mps-history .paper-result-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
 }
 
 .mps-history-count {
   color: var(--paper-text-tertiary);
-  font-size: 12px;
+  font-size: var(--mps-fs-sm);
   font-variant-numeric: tabular-nums;
 }
 
 .mps-result-body {
-  padding: 10px;
+  padding: 4px;
 }
 
 .mps-result-body--flush {
@@ -5970,7 +6193,7 @@ label.paper-btn.is-disabled {
   overflow-y: hidden;
   box-sizing: border-box;
   border: 1px solid #d0d5dd;
-  border-radius: 8px;
+  border-radius: 6px;
   background: #fff;
 }
 
@@ -6005,18 +6228,18 @@ label.paper-btn.is-disabled {
 .mps-table-pager {
   display: flex;
   justify-content: flex-end;
-  padding: 8px 10px;
+  padding: 2px 6px;
   border-top: 1px solid #d0d5dd;
   background: #f7f8fa;
 }
 
 .mps-table-pager :deep(.el-pagination) {
-  --el-pagination-button-height: 26px;
-  --el-pagination-button-width: 26px;
-  --el-pagination-font-size: 12px;
+  --el-pagination-button-height: 22px;
+  --el-pagination-button-width: 22px;
+  --el-pagination-font-size: 11px;
   flex-wrap: wrap;
   justify-content: flex-end;
-  row-gap: 4px;
+  row-gap: 2px;
 }
 
 .mps-table-pager :deep(.el-pagination .el-select) {
@@ -6024,8 +6247,8 @@ label.paper-btn.is-disabled {
 }
 
 .mps-history-table :deep(.el-table__header th.el-table__cell) {
-  font-size: 12px;
-  letter-spacing: 0.02em;
+  font-size: var(--mps-fs-sm);
+  letter-spacing: 0.01em;
   background: #eef0f3 !important;
 }
 
@@ -6034,7 +6257,7 @@ label.paper-btn.is-disabled {
 }
 
 .mps-history-table :deep(.el-table__body td.el-table__cell) {
-  padding: 10px 12px;
+  padding: 2px 6px;
 }
 
 .mps-history-table :deep(.el-table__row.mps-history-row--latest td.el-table__cell) {
@@ -6070,11 +6293,11 @@ label.paper-btn.is-disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 52px;
-  height: 22px;
-  padding: 0 8px;
+  min-width: 40px;
+  height: 16px;
+  padding: 0 5px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 10px;
   line-height: 1;
   border: 1px solid transparent;
 }
@@ -6277,11 +6500,11 @@ label.paper-btn.is-disabled {
 }
 
 .mps-row-btn {
-  height: 24px;
-  padding: 0 8px;
-  font-size: 12px;
-  line-height: 22px;
-  border-radius: 6px;
+  height: 20px !important;
+  padding: 0 5px !important;
+  font-size: var(--mps-fs-sm) !important;
+  line-height: 18px !important;
+  border-radius: 4px;
   white-space: nowrap;
 }
 
@@ -6312,7 +6535,7 @@ label.paper-btn.is-disabled {
 }
 
 .mps-panel :deep(.paper-table .el-table__body td.el-table__cell) {
-  padding: 8px 12px;
+  padding: 1px 5px;
 }
 
 .mps-panel :deep(.paper-table.el-table--border) {
@@ -6322,14 +6545,16 @@ label.paper-btn.is-disabled {
 /* 无 .mps-table-block 包裹时，表格自身保留圆角外框 */
 .mps-panel :deep(.paper-table.el-table--border:not(.mps-history-table)) {
   border: 1px solid #d0d5dd !important;
-  border-radius: 8px;
+  border-radius: 6px;
   overflow: hidden;
 }
 
 .mps-panel :deep(.paper-btn) {
-  height: 30px;
-  padding: 0 12px;
-  font-size: 12px;
+  height: var(--mps-btn-h) !important;
+  min-height: var(--mps-btn-h) !important;
+  padding: 0 8px !important;
+  font-size: var(--mps-fs) !important;
+  line-height: calc(var(--mps-btn-h) - 2px) !important;
 }
 
 /* Element 控件暖色对齐（日期/下拉） */
@@ -6497,26 +6722,26 @@ label.paper-btn.is-disabled {
   background: #fffdf8;
   border-bottom: 1px solid #e6ddd0;
   box-shadow: none;
-  padding: 4px 12px;
+  padding: 2px 8px;
   min-height: 0;
-  gap: 8px;
+  gap: 6px;
 }
 .mps-paper-theme .page-header .header-extra {
   justify-content: flex-end;
-  padding: 0 4px 0 0;
+  padding: 0 2px 0 0;
 }
 .mps-header-guide-btn {
-  height: 30px;
-  padding: 0 14px;
+  height: 24px;
+  padding: 0 10px;
   border: 1px solid #a67c52;
-  border-radius: 8px;
+  border-radius: 6px;
   background: linear-gradient(180deg, #c9a87c 0%, #b8956a 100%);
   color: #fff;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 650;
   letter-spacing: 0.02em;
   cursor: pointer;
-  box-shadow: 0 1px 2px rgba(140, 100, 50, 0.25);
+  box-shadow: none;
 }
 .mps-header-guide-btn:hover {
   background: linear-gradient(180deg, #d4b48a 0%, #c9a87c 100%);
@@ -6542,15 +6767,15 @@ label.paper-btn.is-disabled {
 .mps-paper-theme .page-header .title {
   color: #2c2820;
   border-left-color: #b8956a;
-  font-size: 15px;
-  padding-left: 8px;
+  font-size: 13px;
+  padding-left: 6px;
   line-height: 1.2;
 }
 .mps-paper-theme .user-avatar {
   background: linear-gradient(135deg, #b8956a, #c9a87c) !important;
-  width: 24px;
-  height: 24px;
-  font-size: 11px;
+  width: 20px;
+  height: 20px;
+  font-size: 10px;
 }
 .mps-paper-theme .user-name {
   color: #6b6458;

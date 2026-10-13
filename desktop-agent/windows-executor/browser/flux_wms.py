@@ -179,6 +179,73 @@ def _open_pmc_via_hash(page, logs: list[str] | None = None) -> bool:
     return ok
 
 
+def _is_flux_url(url: str) -> bool:
+    u = (url or "").lower()
+    return "wms.apps.innolight.com" in u or "ssoclient=wms" in u
+
+
+def _score_flux_tab(url: str) -> int:
+    """工作台/查询页优先；登录页也可复用（分低但不丢弃）。"""
+    u = (url or "").lower()
+    if not _is_flux_url(u):
+        return -10_000
+    score = 10
+    if "c0104_asn_invpmc" in u and "login" not in u and "logincenter" not in u:
+        score += 200
+    if "wms_workplace" in u and "login" not in u and "logincenter" not in u:
+        score += 120
+    if "logincenter" in u or "/wmslogin" in u:
+        score += 30  # 登录页可复用，但低于已登录工作台
+    return score
+
+
+def _pick_flux_tab(page) -> Any | None:
+    try:
+        pages = list(page.context.pages)
+    except Exception:
+        return None
+    best = None
+    best_score = -10_000
+    for cand in pages:
+        try:
+            url = cand.url or ""
+        except Exception:
+            continue
+        sc = _score_flux_tab(url)
+        if sc > best_score:
+            best_score = sc
+            best = cand
+    return best if best_score > -10_000 else None
+
+
+def _close_other_flux_tabs(keep_page, logs: list[str] | None = None) -> int:
+    """只保留一个 FLUX 标签，关掉其余登录/工作台页。"""
+    if keep_page is None:
+        return 0
+    try:
+        pages = list(keep_page.context.pages)
+    except Exception:
+        return 0
+    closed = 0
+    for cand in pages:
+        if cand is keep_page:
+            continue
+        try:
+            url = cand.url or ""
+        except Exception:
+            continue
+        if not _is_flux_url(url):
+            continue
+        try:
+            cand.close()
+            closed += 1
+        except Exception:
+            continue
+    if closed:
+        _log(logs, f"已关闭多余 FLUX 标签 {closed} 个（只保留 1 个）")
+    return closed
+
+
 def open_wms_new_or_direct(page, logs: list[str] | None = None) -> dict[str, Any]:
     logs = logs if logs is not None else []
     origin = page
@@ -186,6 +253,23 @@ def open_wms_new_or_direct(page, logs: list[str] | None = None) -> dict[str, Any
         before = set(page.context.pages)
     except Exception:
         before = {page}
+
+    # 只要已有任意 FLUX 标签（含登录页）就复用，绝不因「不是工作台」再点门户开新标签
+    best_existing = _pick_flux_tab(page)
+    if best_existing is not None:
+        _close_other_flux_tabs(best_existing, logs)
+        try:
+            best_existing.bring_to_front()
+        except Exception:
+            pass
+        _log(logs, f"已有 FLUX 标签，复用并只保留一个：{best_existing.url}")
+        return {
+            "success": True,
+            "method": "reuse_tab",
+            "url": best_existing.url,
+            "page": best_existing,
+            "logs": logs,
+        }
 
     _log(logs, "尝试点击门户「WMS(新)」")
     clicked = _click_text(page, PORTAL_APP_TEXT, exact=False, timeout=5000)
@@ -206,28 +290,44 @@ def open_wms_new_or_direct(page, logs: list[str] | None = None) -> dict[str, Any
                     url = (cand.url or "").lower()
                 except Exception:
                     continue
-                if "wms.apps.innolight.com" in url or "ssoclient=wms" in url:
+                if _is_flux_url(url):
+                    _close_other_flux_tabs(cand, logs)
                     try:
                         cand.bring_to_front()
                     except Exception:
                         pass
-                    _log(logs, f"已切到 FLUX 新标签：{cand.url}")
+                    _log(logs, f"已切到 FLUX 标签并去重：{cand.url}")
                     return {"success": True, "method": "portal_click", "url": cand.url, "page": cand, "logs": logs}
+            # 门户有时不新开标签，而是刷新已有 FLUX 页
+            reused = _pick_flux_tab(page)
+            if reused is not None:
+                _close_other_flux_tabs(reused, logs)
+                try:
+                    reused.bring_to_front()
+                except Exception:
+                    pass
+                _log(logs, f"门户未新开标签，复用已有 FLUX：{reused.url}")
+                return {"success": True, "method": "portal_reuse", "url": reused.url, "page": reused, "logs": logs}
             _sleep(MAX_WAIT, logs, f"等新标签 round={round_i}")
 
     _log(logs, "门户入口未开新页，改为直开 FLUX URL")
-    try:
-        target = page.context.new_page()
-        _log(logs, "已新建标签页")
-    except Exception:
-        target = origin
-        _log(logs, "无法新建标签，复用当前页")
+    target = _pick_flux_tab(page)
+    if target is None:
+        try:
+            target = page.context.new_page()
+            _log(logs, "已新建唯一 FLUX 标签页")
+        except Exception:
+            target = origin
+            _log(logs, "无法新建标签，复用当前页")
+    else:
+        _log(logs, f"复用已有 FLUX 标签直开：{target.url}")
     target.goto(FLUX_URL, wait_until="domcontentloaded", timeout=45000)
+    _close_other_flux_tabs(target, logs)
     try:
         target.bring_to_front()
     except Exception:
         pass
-    _log(logs, f"已直开：{target.url}")
+    _log(logs, f"已直开（单标签）：{target.url}")
     return {"success": True, "method": "direct_url", "url": target.url, "page": target, "logs": logs}
 
 
@@ -310,12 +410,14 @@ def flux_login(page, username: str, password: str, logs: list[str] | None = None
             break
         _sleep(MAX_WAIT, logs, f"等仓库/主界面 round={round_i}")
 
+    _flux_dismiss_current_module_dialog(page, logs)
     _log(logs, f"登录完成 url={page.url}")
     return {"success": True, "url": page.url, "logs": logs}
 
 
 def flux_open_pmc_material_query(page, logs: list[str] | None = None) -> dict[str, Any]:
     logs = logs if logs is not None else []
+    _flux_dismiss_current_module_dialog(page, logs)
     if _is_pmc_inv_page(page, require_url=True):
         _log(logs, f"已在材料库存查询页，跳过菜单 url={page.url}")
         return {"success": True, "already": True, "logs": logs, "url": page.url}
@@ -391,6 +493,7 @@ def flux_open_pmc_material_query(page, logs: list[str] | None = None) -> dict[st
     )
     if menu_ok:
         _sleep(MAX_WAIT, logs, "菜单打开后")
+        _flux_dismiss_current_module_dialog(page, logs)
         if _is_pmc_inv_page(page):
             _log(logs, "已进入材料库存查询页（菜单）")
             return {"success": True, "method": "menu", "logs": logs, "url": page.url}
@@ -400,6 +503,7 @@ def flux_open_pmc_material_query(page, logs: list[str] | None = None) -> dict[st
 
     # 3) 路由直开兜底
     if _open_pmc_via_hash(page, logs):
+        _flux_dismiss_current_module_dialog(page, logs)
         _log(logs, "已直开材料库存查询页")
         return {"success": True, "method": "hash", "logs": logs, "url": page.url}
 
@@ -423,6 +527,19 @@ def _save_page_shot(page, tag: str, logs: list[str] | None = None) -> str | None
         return None
 
 
+def _save_wait_shot(page, logs: list[str] | None = None) -> str | None:
+    """第8步等待：每轮覆盖同一张最新截图，只观察不操作页面。"""
+    try:
+        SHOT_DIR.mkdir(parents=True, exist_ok=True)
+        path = SHOT_DIR / "wait_latest.png"
+        page.screenshot(path=str(path), full_page=False)
+        _log(logs, f"等待轮询截图：{path}")
+        return str(path)
+    except Exception as exc:
+        _log(logs, f"等待截图失败：{exc}")
+        return None
+
+
 def _display_set(display: str) -> set[str]:
     return {p.strip() for p in str(display or "").split(",") if p.strip()}
 
@@ -439,6 +556,7 @@ def flux_select_plants_and_query(
     logs = logs if logs is not None else []
     wanted = [str(p).strip() for p in (plants or list(DEFAULT_PLANTS)) if str(p).strip()]
     wanted_set = set(wanted)
+    _flux_dismiss_current_module_dialog(page, logs)
     _log(logs, f"打开查询条件下「当前厂区」多选，目标：{','.join(wanted)}")
 
     js_tick = (Path(__file__).with_name("_flux_plant_select.js")).read_text(encoding="utf-8")
@@ -816,6 +934,50 @@ def _flux_loading_state(page) -> dict[str, Any]:
         return {"loading": False, "reason": "check_error", "text": str(exc)[:80]}
 
 
+def _flux_dismiss_current_module_dialog(page, logs: list[str] | None = None) -> bool:
+    """「信息」弹窗「确认是否当前模块?」必须点「取消」，点确认会打断查询加载。"""
+    try:
+        hit = page.evaluate(
+            """() => {
+              const vis = (el) => {
+                if (!el || !el.getBoundingClientRect) return false;
+                const r = el.getBoundingClientRect();
+                if (r.width < 2 || r.height < 2) return false;
+                const st = window.getComputedStyle(el);
+                return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) !== 0;
+              };
+              const txt = (el) => String((el && (el.innerText || el.textContent)) || '').replace(/\\s+/g, '');
+              const isModuleAsk = (s) => /当前模块|是否当前模块/.test(s) && !/查询超时|请求超时/.test(s);
+              const isCancel = (s) => /^(取消|Cancel|否)$/i.test(String(s || '').replace(/\\s+/g, ''));
+              let dialog = null;
+              for (const el of document.querySelectorAll(
+                '.el-message-box, .el-dialog, [class*=\"message-box\"], [class*=\"dialog\"], [role=\"dialog\"]'
+              )) {
+                if (!vis(el)) continue;
+                if (isModuleAsk(txt(el))) { dialog = el; break; }
+              }
+              if (!dialog) return {ok:false, reason:'no_module_dialog'};
+              let btn = null;
+              for (const b of dialog.querySelectorAll('button, .el-button, a, span')) {
+                if (!vis(b)) continue;
+                if (isCancel(b.innerText || b.textContent || '')) { btn = b; break; }
+              }
+              if (!btn) return {ok:false, reason:'no_cancel'};
+              btn.click();
+              return {ok:true, clicked:'cancel', text: txt(dialog).slice(0, 40)};
+            }"""
+        )
+    except Exception as exc:
+        _log(logs, f"检查「当前模块」弹窗异常：{exc}")
+        return False
+
+    if not (hit or {}).get("ok"):
+        return False
+    _log(logs, f"检测到「确认是否当前模块」弹窗，已点取消（{hit.get('text') or ''}）")
+    _sleep(0.2, logs, "关闭当前模块弹窗")
+    return True
+
+
 def _flux_handle_query_timeout(page, logs: list[str] | None = None) -> bool:
     """图1：超时弹窗（近义：查询超时/超时/timeout）→ 确认/确定 → 再查。"""
     try:
@@ -887,14 +1049,23 @@ def _flux_handle_query_timeout(page, logs: list[str] | None = None) -> bool:
     return True
 
 
-def flux_check_table_ready(page, logs: list[str] | None = None) -> dict[str, Any]:
+def flux_check_table_ready(
+    page,
+    logs: list[str] | None = None,
+    *,
+    interact: bool = True,
+) -> dict[str, Any]:
     """第8步就绪：未在加载，且**表格底栏/分页区**出现近义「总数/总共/合计 N」(N>0)。
 
     只在底栏区域找，文案宽松近义匹配，不要求「总共 N 条」完全一致。
+    interact=True 时才处理「查询超时」弹窗并重点查询；日常等待应少动页面。
     """
     logs = logs if logs is not None else []
 
-    if _flux_handle_query_timeout(page, logs):
+    if interact:
+        _flux_dismiss_current_module_dialog(page, logs)
+
+    if interact and _flux_handle_query_timeout(page, logs):
         return {
             "success": True,
             "ready": False,
@@ -945,9 +1116,10 @@ def flux_check_table_ready(page, logs: list[str] | None = None) -> dict[str, Any
                   p = p.parentElement;
                 }
               });
-              // 近义合计：总数/总共/合计/共…条/记录 / Total / Records
+              // 近义合计：兼容「已选 0 | 总数 271949 | 每页数 100」等底栏
               const patterns = [
-                /(?:总数|总共|合计|共计|共)\\s*[:：]?\\s*([\\d,]+)\\s*(?:条|记录|笔|行)?/i,
+                /(?:总数|总共|合计|共计)\\s*[:：|]?\\s*([\\d,]+)\\s*(?:条|记录|笔|行)?/i,
+                /(?:^|[\\|\\s])共\\s*[:：]?\\s*([\\d,]+)\\s*(?:条|记录|笔|行)/i,
                 /(?:total|records?)\\s*[:：]?\\s*([\\d,]+)/i,
                 /([\\d,]+)\\s*(?:条记录|条数据|条|记录)/,
               ];
@@ -1082,6 +1254,109 @@ def _pick_new_download(
     return max(pool, key=lambda p: (p.stat().st_mtime, p.stat().st_size))
 
 
+def _flux_click_header_select_all(page, logs: list[str] | None = None) -> bool:
+    """DHTMLX 表头第一列勾选格（收料厂区左侧），不是 el-table checkbox。"""
+    try:
+        hit = page.evaluate(
+            """() => {
+              const vis = (el) => {
+                if (!el || !el.getBoundingClientRect) return false;
+                const r = el.getBoundingClientRect();
+                if (r.width < 4 || r.height < 4) return false;
+                const st = window.getComputedStyle(el);
+                return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) !== 0;
+              };
+              const isCheckish = (el) => {
+                const tag = (el.tagName || '').toLowerCase();
+                const cls = (el.className || '').toString().toLowerCase();
+                const role = (el.getAttribute && (el.getAttribute('role') || '')) || '';
+                if (tag === 'input' && (el.type || '').toLowerCase() === 'checkbox') return true;
+                if (role === 'checkbox') return true;
+                if (/chbx|checkbox|dhx_cell_chbx|dhxcombo_checkbox/.test(cls)) return true;
+                return false;
+              };
+              const boxOf = (el) => {
+                const r = el.getBoundingClientRect();
+                return {x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height, cls: (el.className||'').toString().slice(0,60)};
+              };
+
+              // 1) 找含「收料厂区」的表头行，取其左侧第一个勾选格
+              const all = Array.from(document.querySelectorAll('td, th, div, span, label'));
+              let plantHdr = null;
+              for (const el of all) {
+                if (!vis(el)) continue;
+                const t = (el.innerText || el.textContent || '').replace(/\\s+/g, '');
+                if (t === '收料厂区' || t.startsWith('收料厂区') || t === '当前厂区' || t.startsWith('当前厂区')) {
+                  plantHdr = el; break;
+                }
+              }
+              if (plantHdr) {
+                let row = plantHdr.parentElement;
+                for (let i = 0; i < 4 && row; i++) {
+                  const cands = Array.from(row.querySelectorAll('input[type=checkbox], [class*=chbx], [class*=checkbox], [role=checkbox]'));
+                  const visCands = cands.filter(vis);
+                  if (visCands.length) {
+                    const first = visCands.sort((a,b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0];
+                    first.click();
+                    return {ok:true, how:'header-row', ...boxOf(first)};
+                  }
+                  row = row.parentElement;
+                }
+                // 收料厂区单元格左侧邻近格子
+                const pr = plantHdr.getBoundingClientRect();
+                let best = null;
+                let bestDx = 80;
+                for (const el of document.querySelectorAll('td, th, div, span')) {
+                  if (!vis(el) || el === plantHdr) continue;
+                  const r = el.getBoundingClientRect();
+                  if (Math.abs(r.top - pr.top) > 18) continue;
+                  if (r.right > pr.left + 2) continue;
+                  const dx = pr.left - r.right;
+                  if (dx >= -4 && dx < bestDx && (isCheckish(el) || r.width <= 36)) {
+                    best = el; bestDx = dx;
+                  }
+                }
+                if (best) {
+                  const inner = best.querySelector('input[type=checkbox], [class*=chbx], [class*=checkbox]') || best;
+                  inner.click();
+                  return {ok:true, how:'left-of-plant', ...boxOf(inner)};
+                }
+              }
+
+              // 2) 网格表头区域最左侧勾选
+              const hdrRoots = Array.from(document.querySelectorAll(
+                '.dhx_grid_hdr, .hdr, [class*=\"grid_hdr\"], [class*=\"dhx_sshdr\"], thead'
+              )).filter(vis);
+              for (const root of hdrRoots) {
+                const cands = Array.from(root.querySelectorAll(
+                  'input[type=checkbox], [class*=chbx], [class*=checkbox], [role=checkbox]'
+                )).filter(vis);
+                if (!cands.length) continue;
+                const first = cands.sort((a,b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0];
+                first.click();
+                return {ok:true, how:'grid-hdr', ...boxOf(first)};
+              }
+              return {ok:false, reason:'no_header_checkbox'};
+            }"""
+        )
+    except Exception as exc:
+        _log(logs, f"表头全选脚本异常：{exc}")
+        return False
+
+    if (hit or {}).get("ok"):
+        _log(logs, f"已点表头全选（{hit.get('how')} cls={hit.get('cls') or ''}）")
+        return True
+
+    # 坐标兜底：表头第一列常见位置（相对工作台内容区左侧）
+    try:
+        page.mouse.click(268, 118)
+        _log(logs, "已点表头全选（坐标兜底 268,118）")
+        return True
+    except Exception as exc:
+        _log(logs, f"表头全选失败：{(hit or {}).get('reason') or exc}")
+        return False
+
+
 def flux_poll_export_download(
     page,
     download_dir: Path,
@@ -1115,6 +1390,217 @@ def flux_poll_export_download(
     return {"success": True, "path": str(hit.resolve()), "filename": hit.name, "logs": logs}
 
 
+def _flux_click_confirm_all_pages(page, logs: list[str] | None = None) -> bool:
+    """图4：信息弹窗「确认对所有页进行此项操作？」→ 点确认。"""
+    try:
+        hit = page.evaluate(
+            """() => {
+              const vis = (el) => {
+                if (!el || !el.getBoundingClientRect) return false;
+                const r = el.getBoundingClientRect();
+                if (r.width < 2 || r.height < 2) return false;
+                const st = window.getComputedStyle(el);
+                return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) !== 0;
+              };
+              const txt = (el) => String((el && (el.innerText || el.textContent)) || '').replace(/\\s+/g, '');
+              const isAsk = (s) => /所有页|此项操作/.test(s);
+              const isConfirm = (s) => /^(确认|确定|OK|Yes)$/i.test(String(s || '').replace(/\\s+/g, ''));
+              let dialog = null;
+              for (const el of document.querySelectorAll(
+                '.el-message-box, .el-dialog, [class*=\"message-box\"], [class*=\"dialog\"], [role=\"dialog\"]'
+              )) {
+                if (!vis(el)) continue;
+                if (isAsk(txt(el))) { dialog = el; break; }
+              }
+              if (!dialog) return {ok:false, reason:'no_all_pages_dialog'};
+              let btn = null;
+              for (const b of dialog.querySelectorAll('button, .el-button')) {
+                if (!vis(b)) continue;
+                if (isConfirm(b.innerText || b.textContent || '')) { btn = b; break; }
+              }
+              if (!btn) return {ok:false, reason:'no_confirm'};
+              btn.click();
+              return {ok:true, text: txt(dialog).slice(0, 40)};
+            }"""
+        )
+    except Exception as exc:
+        _log(logs, f"检查「所有页」确认弹窗异常：{exc}")
+        return False
+    if not (hit or {}).get("ok"):
+        return False
+    _log(logs, f"已确认对所有页操作（{hit.get('text') or ''}）")
+    _sleep(0.4, logs, "关闭所有页确认弹窗")
+    return True
+
+
+def _flux_click_export_dialog_export(page, logs: list[str] | None = None) -> bool:
+    """图5：导出配置弹窗右下角蓝色「导出」。"""
+    for sel in (
+        "xpath=//*[contains(@class,'el-dialog') or contains(@class,'dialog')][.//*[contains(normalize-space(),'导出格式') or contains(normalize-space(),'导出列')]]//button[normalize-space()='导出']",
+        "xpath=//div[contains(@class,'el-dialog')]//button[normalize-space()='导出']",
+        "xpath=//*[contains(@class,'dialog')]//button[normalize-space()='导出']",
+    ):
+        try:
+            loc = page.locator(sel)
+            n = min(int(loc.count() or 0), 8)
+            for i in range(n - 1, -1, -1):
+                item = loc.nth(i)
+                if item.is_visible(timeout=400):
+                    item.click(timeout=2500)
+                    _log(logs, f"已点导出配置弹窗「导出」（{sel}#{i}）")
+                    return True
+        except Exception:
+            continue
+    return False
+
+
+def _flux_click_bg_download_start(page, logs: list[str] | None = None) -> bool:
+    """图6：后台下载提示弹窗 → 点红色「下载」启动后台任务。"""
+    try:
+        hit = page.evaluate(
+            """() => {
+              const vis = (el) => {
+                if (!el || !el.getBoundingClientRect) return false;
+                const r = el.getBoundingClientRect();
+                if (r.width < 2 || r.height < 2) return false;
+                const st = window.getComputedStyle(el);
+                return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) !== 0;
+              };
+              const txt = (el) => String((el && (el.innerText || el.textContent)) || '');
+              let dialog = null;
+              for (const el of document.querySelectorAll(
+                '.el-dialog, .el-message-box, [class*=\"dialog\"], [role=\"dialog\"]'
+              )) {
+                if (!vis(el)) continue;
+                const t = txt(el);
+                if (/后台下载|转为后台|并行下载|文件名称/.test(t)) { dialog = el; break; }
+              }
+              if (!dialog) return {ok:false, reason:'no_bg_dialog'};
+              let btn = null;
+              for (const b of dialog.querySelectorAll('button, .el-button, a')) {
+                if (!vis(b)) continue;
+                const t = String(b.innerText || b.textContent || '').replace(/\\s+/g, '');
+                if (t === '下载' || t === 'Download') { btn = b; break; }
+              }
+              if (!btn) return {ok:false, reason:'no_download_btn'};
+              btn.click();
+              return {ok:true, text: txt(dialog).replace(/\\s+/g,' ').slice(0, 50)};
+            }"""
+        )
+    except Exception as exc:
+        _log(logs, f"检查后台下载启动弹窗异常：{exc}")
+        return False
+    if not (hit or {}).get("ok"):
+        return False
+    _log(logs, f"已点后台下载「下载」启动（{hit.get('text') or ''}）")
+    _sleep(0.5, logs, "启动后台下载")
+    return True
+
+
+def _flux_wait_bg_download_and_click_file(
+    page,
+    timeout: float = 600.0,
+    logs: list[str] | None = None,
+    on_progress: Callable[[str], None] | None = None,
+) -> bool:
+    """图7：等待后台下载进度完成，再点文件旁的「下载」。"""
+    deadline = time.time() + max(60.0, float(timeout))
+    round_i = 0
+    while time.time() < deadline:
+        round_i += 1
+        try:
+            hit = page.evaluate(
+                """() => {
+                  const vis = (el) => {
+                    if (!el || !el.getBoundingClientRect) return false;
+                    const r = el.getBoundingClientRect();
+                    if (r.width < 2 || r.height < 2) return false;
+                    const st = window.getComputedStyle(el);
+                    return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) !== 0;
+                  };
+                  const roots = [];
+                  for (const el of document.querySelectorAll(
+                    '.el-dialog, [class*=\"download\"], [class*=\"Download\"], [class*=\"progress\"], [role=\"dialog\"]'
+                  )) {
+                    if (!vis(el)) continue;
+                    const t = (el.innerText || el.textContent || '');
+                    if (/后台下载|\\.xlsx|材料库存|%/.test(t)) roots.push(el);
+                  }
+                  if (!roots.length) {
+                    // 右下角浮动面板
+                    for (const el of document.querySelectorAll('div, section')) {
+                      if (!vis(el)) continue;
+                      const r = el.getBoundingClientRect();
+                      if (r.bottom < window.innerHeight - 280 || r.right < window.innerWidth - 420) continue;
+                      const t = (el.innerText || '');
+                      if (/后台下载|\\.xlsx|材料库存/.test(t)) roots.push(el);
+                    }
+                  }
+                  let bestPct = -1;
+                  let readyBtn = null;
+                  let status = '';
+                  for (const root of roots) {
+                    const t = (root.innerText || root.textContent || '').replace(/\\u00a0/g, ' ');
+                    const m = t.match(/(\\d{1,3})\\s*%/);
+                    if (m) bestPct = Math.max(bestPct, parseInt(m[1], 10));
+                    if (/完成|成功|100\\s*%/.test(t)) bestPct = Math.max(bestPct, 100);
+                    status = t.replace(/\\s+/g, ' ').slice(0, 80);
+                    for (const b of root.querySelectorAll('button, .el-button, a, span, i')) {
+                      if (!vis(b)) continue;
+                      const bt = String(b.innerText || b.textContent || b.getAttribute('title') || '').replace(/\\s+/g, '');
+                      const cls = (b.className || '').toString().toLowerCase();
+                      const looksDownload = bt === '下载' || /download|下载/.test(cls) || /download/.test(bt.toLowerCase());
+                      if (!looksDownload) continue;
+                      // 进度未完成时，启动下载按钮可能仍在；优先点带文件名附近、或进度已完的
+                      if (bestPct >= 100 || /完成|成功/.test(t) || /\\.xlsx/.test(t)) {
+                        readyBtn = b;
+                      } else if (!readyBtn) {
+                        readyBtn = b;
+                      }
+                    }
+                  }
+                  // 进度完成，或已出现 xlsx 且无进行中百分比时，点文件下载
+                  const done = bestPct >= 100 || (/完成|成功/.test(status) && bestPct < 0);
+                  const idleFile = bestPct < 0 && /\\.xlsx/.test(status) && !/\\d+%/.test(status);
+                  if (readyBtn && (done || idleFile)) {
+                    readyBtn.click();
+                    return {ok:true, clicked:true, pct: bestPct, status};
+                  }
+                  return {ok:false, pct: bestPct, status, hasBtn: !!readyBtn};
+                }"""
+            )
+        except Exception as exc:
+            _log(logs, f"轮询后台下载异常：{exc}")
+            hit = {"ok": False}
+
+        pct = (hit or {}).get("pct")
+        status = (hit or {}).get("status") or ""
+        msg = f"后台下载等待… pct={pct if pct is not None else '-'} round={round_i}"
+        if status:
+            msg += f" | {status[:60]}"
+        _log(logs, msg)
+        if on_progress:
+            on_progress(logs[-1])
+        if (hit or {}).get("ok") and (hit or {}).get("clicked"):
+            _log(logs, f"已点后台下载文件按钮（pct={pct}）")
+            _sleep(0.5, logs, "触发文件下载")
+            return True
+
+        # 进度到 100% 但脚本未点到：再试文本点击
+        if isinstance(pct, int) and pct >= 100:
+            if _click_text(page, "下载", exact=True, timeout=1500):
+                _log(logs, "已点「下载」（文本兜底，进度100%）")
+                return True
+
+        remain = deadline - time.time()
+        if remain <= 0.05:
+            break
+        _sleep(min(2.0, remain), logs, "等后台下载进度")
+
+    _log(logs, "后台下载等待超时，未点到文件下载按钮")
+    return False
+
+
 def flux_select_all_and_export_download(
     page,
     download_dir: Path,
@@ -1125,6 +1611,11 @@ def flux_select_all_and_export_download(
     *,
     click_only: bool = False,
 ) -> dict[str, Any]:
+    """数据加载后导出链路（对应操作图）：
+
+    2.1 表头全选 → 2.2 导出 → 2.4 导出所选数据 → 2.5 确认所有页
+    → 2.7 导出配置弹窗「导出」→ 2.9 后台下载「下载」→ 3.1 等待完成后点文件下载
+    """
     global _export_before
     logs = logs if logs is not None else []
     download_dir = Path(download_dir)
@@ -1135,8 +1626,19 @@ def flux_select_all_and_export_download(
         if on_progress:
             on_progress(logs[-1])
 
-    _emit("点击表头全选（收料厂区左侧）")
-    # 若仍在加载，先短等（第8步应已拦住；此处再防一次误进）
+    # 正常尺寸：导出前强制 100% 缩放，避免点错控件
+    try:
+        page.evaluate(
+            """() => {
+              try { document.documentElement.style.zoom = '1'; } catch (e) {}
+              try { if (document.body) document.body.style.zoom = '1'; } catch (e) {}
+            }"""
+        )
+        _emit("页面缩放已恢复为正常尺寸（100%）")
+    except Exception as exc:
+        _emit(f"恢复缩放失败（继续）：{exc}")
+
+    _flux_dismiss_current_module_dialog(page, logs)
     for _ in range(8):
         st = _flux_loading_state(page)
         if not st.get("loading"):
@@ -1146,65 +1648,75 @@ def flux_select_all_and_export_download(
     else:
         raise LookupError("表格仍在「数据加载中」，不能全选导出")
 
-    selected = False
-    try:
-        cb = page.locator(
-            "xpath=//th[contains(normalize-space(),'收料厂区')]/ancestor::tr[1]//input[@type='checkbox'] | "
-            "//*[contains(@class,'el-table__header')]//th[1]//input[@type='checkbox'] | "
-            "//*[contains(@class,'el-table__header')]//label[contains(@class,'el-checkbox')][1]"
-        ).first
-        if cb.count() > 0:
-            cb.click(timeout=8000)
-            selected = True
-            _emit("已全选")
-    except Exception as exc:
-        _emit(f"全选定位异常：{exc}")
+    # 2.1 表头全选
+    _emit("2.1 勾选表头行全选框")
+    selected = _flux_click_header_select_all(page, logs)
     if not selected:
-        page.locator(
-            ".el-table__header input[type='checkbox'], .el-table__header .el-checkbox"
-        ).first.click(timeout=8000)
-        _emit("已全选（兜底）")
-    _sleep(0.35, logs, "全选后")
+        # Element UI 表头兜底（部分主题仍是 el-table）
+        try:
+            page.locator(
+                ".el-table__header input[type='checkbox'], "
+                ".el-table__header .el-checkbox, "
+                "thead input[type='checkbox']"
+            ).first.click(timeout=3000)
+            selected = True
+            _emit("已全选（el-table 表头兜底）")
+        except Exception:
+            pass
+    if not selected:
+        raise LookupError("找不到表头全选勾选框")
+    _sleep(0.4, logs, "全选后")
 
-    _emit("点击工具栏「导出」")
-    if not _click_text(page, "导出", exact=True, timeout=2000):
+    # 2.2 工具栏导出
+    _emit("2.2 点击工具栏「导出」")
+    if not _click_text(page, "导出", exact=True, timeout=2500):
         raise LookupError("找不到工具栏「导出」")
-    _sleep(0.35, logs, "导出菜单")
-    _emit("点击「导出所选数据」")
-    if not _click_text(page, "导出所选数据", exact=False, timeout=2000):
-        raise LookupError("找不到「导出所选数据」")
-    _sleep(0.5, logs, "导出弹窗")
+    _sleep(0.45, logs, "导出下拉菜单")
 
+    # 2.4 导出所选数据
+    _emit("2.4 点击「导出所选数据」")
+    if not _click_text(page, "导出所选数据", exact=False, timeout=2500):
+        raise LookupError("找不到「导出所选数据」")
+    _sleep(0.6, logs, "导出所选后等确认弹窗")
+
+    # 2.5 确认对所有页操作
+    _emit("2.5 确认「对所有页进行此项操作」")
+    if not _flux_click_confirm_all_pages(page, logs):
+        # 有时确认很快/偶发未弹出，再等一轮
+        _sleep(0.8, logs, "再等所有页确认弹窗")
+        if not _flux_click_confirm_all_pages(page, logs):
+            _emit("未出现「所有页」确认弹窗，继续尝试导出配置窗")
+    _sleep(0.6, logs, "等导出配置弹窗")
+
+    # 2.7 导出配置弹窗右下角「导出」
     _export_before = _download_snapshot(download_dir)
     before = _export_before
-    _emit("点击弹窗右下角「导出」")
-    exported = False
-    for sel in (
-        "xpath=//*[contains(@class,'dialog') or contains(@class,'el-dialog')]//button[normalize-space()='导出']",
-        "xpath=//button[normalize-space()='导出']",
-        "button:has-text('导出')",
-    ):
-        try:
-            loc = page.locator(sel)
-            for i in range(loc.count() - 1, -1, -1):
-                item = loc.nth(i)
-                if item.is_visible(timeout=500):
-                    item.click(timeout=2000)
-                    exported = True
-                    _emit(f"已点弹窗导出（{sel}#{i}）")
-                    break
-            if exported:
-                break
-        except Exception:
-            continue
-    if not exported:
-        raise LookupError("导出弹窗中找不到「导出」按钮")
+    _emit("2.7 点击导出配置弹窗右下角「导出」")
+    if not _flux_click_export_dialog_export(page, logs):
+        raise LookupError("导出配置弹窗中找不到「导出」按钮")
+    _sleep(0.8, logs, "等后台下载提示弹窗")
+
+    # 2.9 后台下载弹窗点「下载」启动
+    _emit("2.9 点击后台下载提示弹窗「下载」")
+    if not _flux_click_bg_download_start(page, logs):
+        _sleep(1.0, logs, "再等后台下载弹窗")
+        if not _flux_click_bg_download_start(page, logs):
+            _emit("未识别后台下载启动弹窗，继续轮询进度/文件")
+
+    # 3.1 等待后台完成并点文件下载
+    bg_wait = max(180.0, float(timeout))
+    _emit(f"3.1 等待后台下载完成并点击文件「下载」（最长 {bg_wait:.0f}s）")
+    clicked_file = _flux_wait_bg_download_and_click_file(
+        page, timeout=bg_wait, logs=logs, on_progress=on_progress
+    )
+    if not clicked_file:
+        _emit("未点到后台文件下载按钮，仍轮询本机下载目录")
 
     if click_only:
-        _emit("导出已点击，下载由上层按≤2s 轮询")
+        _emit("导出链路已点完，下载由上层轮询落地文件")
         return {"success": True, "path": None, "filename": None, "logs": logs, "clicked": True}
 
-    deadline = time.time() + max(20.0, float(timeout))
+    deadline = time.time() + max(60.0, float(timeout))
     stable = None
     hits = 0
     round_i = 0

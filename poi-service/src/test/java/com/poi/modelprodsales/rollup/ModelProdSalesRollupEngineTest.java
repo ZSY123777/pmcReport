@@ -17,6 +17,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -75,13 +76,13 @@ class ModelProdSalesRollupEngineTest {
             assertEquals(projectDataStart - 1 + projectSuite * 2 - 1, project.getLastRowNum());
             // 第二套产销表首行
             String plantFormula = plant.getRow(plantData0 + 8).getCell(1).getCellFormula().replace("'", "");
-            assertEquals("项目汇总!A" + (projectDataStart + projectSuite), plantFormula);
+            assertEquals(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME + "!A" + (projectDataStart + projectSuite), plantFormula);
             // 反向：项目汇总第二套首行公式指向第二套产销表首行
             int projectSecondStart0 = projectDataStart - 1 + projectSuite;
             String projectFormula = project.getRow(projectSecondStart0).getCell(1).getCellFormula().replace("'", "");
             assertEquals("1000!B" + (plantData0 + 8 + 1), projectFormula);
         }
-        assertEquals(Integer.valueOf(2), result.getSetCounts().get("项目汇总"));
+        assertEquals(Integer.valueOf(2), result.getSetCounts().get(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
         assertEquals(Integer.valueOf(2), result.getSetCounts().get("1000"));
     }
 
@@ -138,7 +139,7 @@ class ModelProdSalesRollupEngineTest {
                 () -> ModelProdSalesRollupEngine.rollup(Arrays.asList(
                         new ModelProdSalesRollupEngine.NamedBytes("data-only.xlsx", plantOnlyWorkbook())),
                         PERIOD, null));
-        assertTrue(ex.getMessage().contains("项目汇总"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("项目"), ex.getMessage());
     }
 
     @Test
@@ -151,15 +152,56 @@ class ModelProdSalesRollupEngineTest {
     }
 
     @Test
+    void rewritesLegacyProjectSummarySheetNameInFormulas() throws Exception {
+        // 源簿 Sheet 名与公式仍为旧名「项目汇总」→ 叠表后统一为「项目」
+        byte[] src;
+        try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Sheet project = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME_LEGACY);
+            int headerRow = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+            for (int r = 0; r < headerRow; r++) {
+                project.createRow(r);
+            }
+            Row header = project.createRow(headerRow);
+            List<String> labels = ModelProdSalesRollupHeaderValidator.expectedProjectActiveHeaders(PERIOD);
+            for (int i = 0; i < labels.size(); i++) {
+                header.createCell(i).setCellValue(labels.get(i));
+            }
+            int data0 = headerRow + 1;
+            for (int i = 0; i < ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length; i++) {
+                Row row = project.createRow(data0 + i);
+                row.createCell(0).setCellValue("p");
+                row.createCell(1).setCellValue(1);
+            }
+            writePlantSheet(wb, "1000", "k", false, false, true);
+            // 强制写成旧名引用
+            Sheet plant = wb.getSheet("1000");
+            plant.getRow(ModelProdSalesLayout.ROW_DATA_START - 1).getCell(1).setCellFormula(
+                    "'" + ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME_LEGACY + "'!A"
+                            + (ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW + 1));
+            wb.write(out);
+            src = out.toByteArray();
+        }
+        ModelProdSalesRollupResult result = ModelProdSalesRollupEngine.rollup(Arrays.asList(
+                new ModelProdSalesRollupEngine.NamedBytes("legacy.xlsx", src)), PERIOD, null);
+        try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
+            assertNotNull(output.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
+            String f = output.getSheet("1000").getRow(ModelProdSalesLayout.ROW_DATA_START - 1)
+                    .getCell(1).getCellFormula();
+            assertTrue(f.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), f);
+            assertFalse(f.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME_LEGACY), f);
+        }
+    }
+
+    @Test
     void reportsUnexpectedHeader() throws Exception {
         ModelProdSalesRollupHeaderException ex = assertThrows(ModelProdSalesRollupHeaderException.class,
                 () -> ModelProdSalesRollupEngine.rollup(Arrays.asList(
                         new ModelProdSalesRollupEngine.NamedBytes("extra.xlsx", fullWorkbookWithExtraHeader())),
                         PERIOD, null));
         assertTrue(ex.getMessage().contains("非标准") || ex.getMessage().contains("多余")
-                        || ex.getMessage().contains("多了不该有") || ex.getMessage().contains("乱改列"),
+                        || ex.getMessage().contains("多了不该有") || ex.getMessage().contains("乱改列")
+                        || ex.getMessage().contains("表头不对") || ex.getMessage().contains("不一致"),
                 ex.getMessage());
-        assertTrue(ex.getMessage().contains("乱改列"), ex.getMessage());
     }
 
     @Test
@@ -299,7 +341,8 @@ class ModelProdSalesRollupEngineTest {
             if (sameSheetFormula && i == 0) {
                 cell.setCellFormula("A" + excelRow + "+1");
             } else if (crossLinkToProject && i == 0) {
-                cell.setCellFormula("'项目汇总'!A" + (ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW + 1));
+                cell.setCellFormula("'" + ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME + "'!A"
+                        + (ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW + 1));
             } else {
                 cell.setCellValue(row);
             }

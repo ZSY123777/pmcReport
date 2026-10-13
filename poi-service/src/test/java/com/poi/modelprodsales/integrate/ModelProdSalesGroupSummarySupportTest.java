@@ -55,9 +55,13 @@ class ModelProdSalesGroupSummarySupportTest {
             Sheet group = wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
             assertNotNull(group);
 
-            // 顶部插入 2 行后，数据起点 +2
-            int groupDataStart = ModelProdSalesLayout.ROW_DATA_START - 1 + 2;
+            // 顶部插入 2 行后，数据起点下移
+            int groupDataStart = ModelProdSalesLayout.groupSummaryDataStartRow0();
             int cat = ModelProdSalesLayout.COL_ITEM;
+            int header0 = ModelProdSalesLayout.groupSummaryHeaderRow0();
+            int weekGroup0 = ModelProdSalesLayout.groupSummaryWeekGroupRow0();
+            assertNotNull(group.getRow(header0), "集团汇总主表头应在下移后的行");
+            assertNotNull(group.getRow(weekGroup0), "集团汇总周分组行应在下移后的行");
 
             assertEquals("销售预测", text(group, groupDataStart, cat));
             assertEquals("瓶颈投产-物料", text(group, groupDataStart + 3, cat));

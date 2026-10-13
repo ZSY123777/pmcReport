@@ -152,13 +152,13 @@ public class ModelProdSalesIntegrateEngine {
                         + " 较大，可能影响性能；请检查源 Sheet 是否含大量空行或冗余数据");
             }
             renameMonthlyBundleSheet(wb, integrateLog);
-            bundleSheet = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            bundleSheet = ModelProdSalesConstants.findProjectSummarySheet(wb);
             if (bundleSheet != null) {
                 ModelProdSalesFilledBundleValidateSupport.validate(bundleSheet);
                 ModelProdSalesProjectSummaryNumericCoerce.apply(bundleSheet);
-                integrateLog.info("项目汇总动态列已数值化（文本数字→数值，\"-\"→空）");
+                integrateLog.info("项目动态列已数值化（文本数字→数值，\"-\"→空）");
                 bundleIndex = ModelProdSalesBundleSheetIndex.build(bundleSheet, years);
-                integrateLog.info("已建月集成「项目汇总」索引，套数键 "
+                integrateLog.info("已建月集成「项目」索引，套数键 "
                         + (bundleIndex.isEmpty() ? 0 : "已就绪") + "，公式将直链此 Sheet");
                 ModelProdSalesBundleDrivenSupport.Result driven =
                         ModelProdSalesBundleDrivenSupport.build(bundleSheet, years);
@@ -166,11 +166,11 @@ public class ModelProdSalesIntegrateEngine {
                 if (driven.hasPlants()) {
                     plantIds = driven.getPlantIds();
                     records = driven.getRecords();
-                    integrateLog.info("产销xxxx 按「项目汇总」驱动：厂别 " + plantIds
+                    integrateLog.info("产销xxxx 按「项目」驱动：厂别 " + plantIds
                             + "，厂别套 " + records.size()
                             + "；产销汇总项目套 " + projectRecords.size());
                 } else {
-                    integrateLog.info("项目汇总无投产厂别有数行，不生成产销xxxx；项目套 "
+                    integrateLog.info("项目无投产厂别有数行，不生成产销xxxx；项目套 "
                             + projectRecords.size());
                     plantIds = Collections.emptyList();
                     if (records == null) {
@@ -178,7 +178,7 @@ public class ModelProdSalesIntegrateEngine {
                     }
                 }
             } else {
-                integrateLog.info("未找到月集成 Sheet，公式无法直链项目汇总");
+                integrateLog.info("未找到月集成 Sheet，公式无法直链项目");
             }
         } else if (input != null && input.length > 0) {
             integrateLog.stat("input_bytes", input.length);
@@ -254,41 +254,41 @@ public class ModelProdSalesIntegrateEngine {
                             + " 较大，可能影响性能；请检查源 Sheet 是否含大量空行或冗余数据");
                 }
                 // 月集成「产销数据」提前更名为「项目汇总」，供产销xxxx 公式直链，并驱动厂别套数
-                renameMonthlyBundleSheet(wb, integrateLog);
-                bundleSheet = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
-                if (bundleSheet != null) {
-                    ModelProdSalesFilledBundleValidateSupport.validate(bundleSheet);
-                    ModelProdSalesProjectSummaryNumericCoerce.apply(bundleSheet);
-                    integrateLog.info("项目汇总动态列已数值化（文本数字→数值，\"-\"→空）");
-                    bundleIndex = ModelProdSalesBundleSheetIndex.build(bundleSheet, years);
-                    integrateLog.info("已建月集成「项目汇总」索引，套数键 "
-                            + (bundleIndex.isEmpty() ? 0 : "已就绪") + "，公式将直链此 Sheet");
-                    ModelProdSalesBundleDrivenSupport.Result driven =
-                            ModelProdSalesBundleDrivenSupport.build(bundleSheet, years);
-                    projectRecords = driven.getProjectRecords();
-                    if (driven.hasPlants()) {
-                        plantIds = driven.getPlantIds();
-                        records = driven.getRecords();
-                        integrateLog.info("产销xxxx 按「项目汇总」驱动：厂别 " + plantIds
-                                + "，厂别套 " + records.size()
-                                + "；产销汇总项目套 " + projectRecords.size());
-                    } else {
-                        integrateLog.info("项目汇总无投产厂别有数行，不生成产销xxxx；项目套 "
-                                + projectRecords.size());
-                        plantIds = Collections.emptyList();
-                        if (records == null) {
-                            records = Collections.emptyList();
-                        }
-                    }
+            renameMonthlyBundleSheet(wb, integrateLog);
+            bundleSheet = ModelProdSalesConstants.findProjectSummarySheet(wb);
+            if (bundleSheet != null) {
+                ModelProdSalesFilledBundleValidateSupport.validate(bundleSheet);
+                ModelProdSalesProjectSummaryNumericCoerce.apply(bundleSheet);
+                integrateLog.info("项目动态列已数值化（文本数字→数值，\"-\"→空）");
+                bundleIndex = ModelProdSalesBundleSheetIndex.build(bundleSheet, years);
+                integrateLog.info("已建月集成「项目」索引，套数键 "
+                        + (bundleIndex.isEmpty() ? 0 : "已就绪") + "，公式将直链此 Sheet");
+                ModelProdSalesBundleDrivenSupport.Result driven =
+                        ModelProdSalesBundleDrivenSupport.build(bundleSheet, years);
+                projectRecords = driven.getProjectRecords();
+                if (driven.hasPlants()) {
+                    plantIds = driven.getPlantIds();
+                    records = driven.getRecords();
+                    integrateLog.info("产销xxxx 按「项目」驱动：厂别 " + plantIds
+                            + "，厂别套 " + records.size()
+                            + "；产销汇总项目套 " + projectRecords.size());
                 } else {
-                    integrateLog.info("未找到月集成 Sheet，公式无法直链项目汇总");
+                    integrateLog.info("项目无投产厂别有数行，不生成产销xxxx；项目套 "
+                            + projectRecords.size());
+                    plantIds = Collections.emptyList();
+                    if (records == null) {
+                        records = Collections.emptyList();
+                    }
                 }
             } else {
-                loaded.close();
-                wb = new XSSFWorkbook();
-                skipLog.add("源文件为 .xls 格式，无法保留原 Sheet，已新建 xlsx 并仅生成汇总 Sheet");
-                integrateLog.info("源文件为 .xls，无法保留原 Sheet");
+                integrateLog.info("未找到月集成 Sheet，公式无法直链项目");
             }
+        } else {
+            loaded.close();
+            wb = new XSSFWorkbook();
+            skipLog.add("源文件为 .xls 格式，无法保留原 Sheet，已新建 xlsx 并仅生成汇总 Sheet");
+            integrateLog.info("源文件为 .xls，无法保留原 Sheet");
+        }
         } else {
             wb = new XSSFWorkbook();
             skipLog.add("未上传源文件，已生成空白工作簿");
@@ -420,10 +420,10 @@ public class ModelProdSalesIntegrateEngine {
                     wb, formulaMode, integrateLog);
             integrateLog.endStep("裁剪最终工作簿 Sheet");
             integrateLog.stat("final_sheet_count", wb.getNumberOfSheets());
-            // 结果名以裁剪后为准（含「项目汇总」「产销汇总」）
+            // 结果名以裁剪后为准（含「项目」「汇总」）
             outputSheets.clear();
             for (String name : finalSheets) {
-                if (ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name)
+                if (ModelProdSalesConstants.isProjectSummarySheetName(name)
                         || ModelProdSalesConstants.isSummarySheetName(name)
                         || ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                     outputSheets.add(name);
@@ -486,9 +486,20 @@ public class ModelProdSalesIntegrateEngine {
     private static void renameMonthlyBundleSheet(XSSFWorkbook wb, ModelProdSalesIntegrateLog log) {
         int prodIdx = wb.getSheetIndex(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
         if (prodIdx < 0) {
+            // 已是「项目汇总」等旧名：统一为「项目」
+            int legacyIdx = wb.getSheetIndex(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME_LEGACY);
+            if (legacyIdx >= 0
+                    && wb.getSheetIndex(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME) < 0) {
+                wb.setSheetName(legacyIdx, ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+                if (log != null) {
+                    log.info("月集成「"
+                            + ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME_LEGACY + "」→「"
+                            + ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME + "」（供公式直链）");
+                }
+            }
             return;
         }
-        int projectIdx = wb.getSheetIndex(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+        int projectIdx = ModelProdSalesConstants.findProjectSummarySheetIndex(wb);
         if (projectIdx >= 0 && projectIdx != prodIdx) {
             wb.removeSheetAt(projectIdx);
             prodIdx = wb.getSheetIndex(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);

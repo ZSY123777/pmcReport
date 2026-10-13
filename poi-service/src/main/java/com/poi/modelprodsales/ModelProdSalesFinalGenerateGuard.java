@@ -18,6 +18,8 @@ public final class ModelProdSalesFinalGenerateGuard {
 
     public static final String KIND_EXPORT_FINAL = "export_final";
     public static final String KIND_ROLLUP = "rollup";
+    /** 生成下月（滚动入库） */
+    public static final String KIND_ROLL_NEXT = "roll_next";
 
     private static final ConcurrentHashMap<String, Job> JOBS = new ConcurrentHashMap<>();
     private static final DateTimeFormatter TIME_FMT =
@@ -121,10 +123,24 @@ public final class ModelProdSalesFinalGenerateGuard {
         row.put("period", job.period.isEmpty() ? null : job.period);
         row.put("sheet_name", job.period.isEmpty() ? null : job.period);
         row.put("kind", job.kind);
+        row.put("mode", job.mode.isEmpty() ? null : job.mode);
         if (KIND_ROLLUP.equals(job.kind)) {
             boolean data = "data".equalsIgnoreCase(job.mode);
             row.put("mode_label", data ? "汇总（纯数据）·生成中" : "汇总（带公式）·生成中");
             row.put("file_category", "model_prod_sales_rollup_running");
+        } else if (KIND_ROLL_NEXT.equals(job.kind)) {
+            if ("edited".equalsIgnoreCase(job.mode)) {
+                row.put("mode_label", "生成下月·手改·生成中");
+                row.put("file_category", ModelProdSalesService.FILE_CATEGORY_EDITED);
+                row.put("source_type", "edited_upload");
+                row.put("source_label", "手改上传");
+            } else if ("data".equalsIgnoreCase(job.mode)) {
+                row.put("mode_label", "生成下月·数据版·生成中");
+                row.put("file_category", ModelProdSalesService.FILE_CATEGORY_DATA);
+            } else {
+                row.put("mode_label", "生成下月·公式版·生成中");
+                row.put("file_category", ModelProdSalesService.FILE_CATEGORY_FORMULA);
+            }
         } else {
             boolean data = "data".equalsIgnoreCase(job.mode);
             row.put("mode_label", data ? "数据版·生成中" : "公式版·生成中");
@@ -142,6 +158,9 @@ public final class ModelProdSalesFinalGenerateGuard {
         String period = job.period.isEmpty() ? "" : (job.period + " ");
         if (KIND_ROLLUP.equals(job.kind)) {
             return period + "汇总生成中…";
+        }
+        if (KIND_ROLL_NEXT.equals(job.kind)) {
+            return period + "生成下月中…";
         }
         return period + "产销表生成中…";
     }

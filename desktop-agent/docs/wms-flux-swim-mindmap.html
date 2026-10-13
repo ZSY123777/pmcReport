@@ -1,0 +1,1156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>新仓库系统 · 材料库存导出说明</title>
+  <style>
+    :root {
+      --bg: #f6f7f8;
+      --panel: #ffffff;
+      --text: #1a1a1a;
+      --muted: #6b7280;
+      --border: #d8dce3;
+      --accent: #2563eb;
+      --on-accent: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header { padding: 10px 20px 0; }
+    .sub { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      padding: 8px 20px 12px;
+    }
+    .toolbar label { font-size: 12px; color: var(--muted); }
+    button {
+      border: 1px solid var(--border); background: var(--panel); color: var(--text);
+      border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer;
+    }
+    button.active {
+      background: var(--accent); border-color: var(--accent); color: var(--on-accent);
+    }
+    .layout {
+      display: flex; gap: 12px; align-items: stretch;
+      padding: 0 12px 12px;
+      height: calc(100vh - 96px);
+      min-height: 520px;
+    }
+    .stage {
+      flex: 1 1 auto; min-width: 0;
+      border: 1px solid var(--border); border-radius: 8px;
+      background: var(--panel); overflow: auto;
+    }
+    svg {
+      display: block;
+      width: auto;
+      max-width: 100%;
+      height: auto;
+      /* 用 viewBox 等比缩放，避免浏览器放大缩小时被拉扁/顶上一小条 */
+    }
+    .detail {
+      flex: 0 0 clamp(300px, 22vw, 420px);
+      width: clamp(300px, 22vw, 420px);
+      border: 1px solid var(--border); border-radius: 8px;
+      background: var(--panel); padding: 14px 16px;
+      overflow: auto; height: 100%;
+    }
+    .detail h2 {
+      margin: 0 0 10px; font-size: 20px; font-weight: 600;
+    }
+    .detail .lane-tag {
+      display: inline-block; font-size: 13px; color: var(--muted);
+      margin-bottom: 12px;
+    }
+    .detail ul {
+      margin: 0; padding-left: 20px; font-size: 16px; line-height: 1.75; color: var(--text);
+    }
+    .detail li { margin-bottom: 10px; }
+    .detail .empty {
+      color: var(--muted); font-size: 15px; line-height: 1.7; margin: 0;
+    }
+    .hint {
+      padding: 0 20px 24px; font-size: 12px; color: var(--muted); line-height: 1.6;
+    }
+    @media (max-width: 900px) {
+      .layout { flex-direction: column; }
+      .detail { flex: none; width: 100%; max-height: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <p class="sub" id="page-sub">正式环境：四厂区、约二十分钟。表头 A→J 是阶段推进；泳道内可上下连，跨泳道可左右连。点步骤看白话说明。</p>
+  </header>
+  <div class="toolbar">
+    <button type="button" id="btn-clear">清除高亮</button>
+  </div>
+  <div class="layout">
+    <div class="stage" id="stage"></div>
+    <aside class="detail" id="detail" aria-live="polite">
+      <p class="empty">请点击左侧任意步骤，这里会用白话说明这一步在干什么、成功长什么样、失败会怎样。</p>
+    </aside>
+  </div>
+  <div class="hint">
+    表头蓝色箭头= 泳道阶段推进（A→J）。节点淡灰箭头=步骤流转（泳道内上下 / 跨泳道左右）。实线=前进，虚线=回跳。<br />
+    文件位置：<code>desktop-agent/docs/wms-flux-swim-mindmap.html</code>
+  </div>
+
+  <script>
+    const LANES = [
+      { key: "A", letter: "A", date: "10/10", title: "接到任务" },
+      { key: "B", letter: "B", date: "10/11", title: "正式查询范围" },
+      { key: "C", letter: "C", date: "10/12", title: "打开公司门户" },
+      { key: "D", letter: "D", date: "10/13", title: "进入新仓库" },
+      { key: "E", letter: "E", date: "10/14", title: "登录仓库" },
+      { key: "F", letter: "F", date: "10/15", title: "打开库存查询" },
+      { key: "G", letter: "G", date: "10/16", title: "勾选厂区查询" },
+      { key: "H", letter: "H", date: "10/17", title: "等待库存出来" },
+      { key: "I", letter: "I", date: "10/18", title: "导出库存表" },
+      { key: "J", letter: "J", date: "10/19", title: "发送与收尾" },
+    ];
+
+    const NODES = [
+      {
+        "id": "start",
+        "label": "开始",
+        "kind": "start",
+        "lane": "A",
+        "detail": [
+          "正式环境「材料库存自动导出」流程从这里开始。",
+          "目标：从新仓库系统导出四个厂区的材料库存表，并推到 PMC 飞书群。",
+          "四个厂区固定为：1000、2000、5000、5001。"
+        ]
+      },
+      {
+        "id": "recv",
+        "label": "收到导出请求",
+        "kind": "action",
+        "lane": "A",
+        "detail": [
+          "系统收到一条导出请求，例如页面上的「WMS材料库存导出（新）」或同类指令。",
+          "此时只确认「要跑正式库存导出」，还没有打开网页。",
+          "后续一律按正式环境规则执行（四厂区、最长约二十分钟）。"
+        ]
+      },
+      {
+        "id": "kw",
+        "label": "是不是库存导出任务?",
+        "kind": "decision",
+        "lane": "A",
+        "detail": [
+          "核对请求里是否出现这类说法，例如：「WMS材料库存导出（新）」「材料库存查询（新-PMC）」「WMS(新)」。",
+          "对上了：按本流程图继续。",
+          "对不上：不是这项任务，不进入新仓库系统。"
+        ]
+      },
+      {
+        "id": "skip",
+        "label": "不是这项任务",
+        "kind": "fail",
+        "lane": "A",
+        "detail": [
+          "请求与「材料库存导出（新）」无关，助手不会去点新仓库。",
+          "不会勾厂区、不会导出、也不会往 PMC 飞书群发文件。",
+          "流程在此结束。"
+        ]
+      },
+      {
+        "id": "plan",
+        "label": "排好导出步骤",
+        "kind": "ok",
+        "lane": "A",
+        "detail": [
+          "确认任务后，按正式环境排好步骤：公司门户 → 点「WMS(新)」→ 仓库账号登录 → 打开「材料库存查询（新-PMC）」→ 勾厂区 1000/2000/5000/5001 → 查询 → 等出数 → 全选导出 → 暂存并推 PMC 飞书群。",
+          "仓库登录账号使用导出专用账号 E265P4（密码不在本图展示）。",
+          "可以理解为：已经接单，按正式清单开工。"
+        ]
+      },
+      {
+        "id": "plants",
+        "label": "确定查四个厂区",
+        "kind": "action",
+        "lane": "B",
+        "detail": [
+          "正式环境「当前厂区」必须勾选这四个（缺一不可）：",
+          "① 1000",
+          "② 2000",
+          "③ 5000",
+          "④ 5001",
+          "四个都勾上，导出才是完整库存；少勾任何一个都不算成功。"
+        ]
+      },
+      {
+        "id": "waitcap",
+        "label": "最长等待约二十分钟",
+        "kind": "action",
+        "lane": "B",
+        "detail": [
+          "正式环境查询等待上限：约 20 分钟（1200 秒）。",
+          "等待期间大约每 20 秒看一次页面底部：是否出现「总数 / 总共 / 合计」，且数字大于 0。",
+          "中途一旦总数大于 0，马上进入导出，不必干等满 20 分钟。",
+          "满 20 分钟仍无数：本任务失败，需人工打开同一查询页核对。"
+        ]
+      },
+      {
+        "id": "chrome",
+        "label": "打开浏览器",
+        "kind": "action",
+        "lane": "C",
+        "detail": [
+          "使用电脑上的 Chrome 浏览器完成后续全部网页操作。",
+          "浏览器打不开，则门户、新仓库都进不去。",
+          "建议不要中途关掉浏览器窗口。"
+        ]
+      },
+      {
+        "id": "portal",
+        "label": "打开公司门户网站",
+        "kind": "action",
+        "lane": "C",
+        "detail": [
+          "打开公司门户地址：https://portal.innolight.com:50001/",
+          "这是进入各业务系统（含「WMS(新)」）的统一入口。",
+          "本步只负责把门户首页打开。"
+        ]
+      },
+      {
+        "id": "plogin",
+        "label": "登录公司门户",
+        "kind": "action",
+        "lane": "C",
+        "detail": [
+          "若门户显示登录页：用本人门户账号登录（密码由公司凭证保管，图中不写明文）。",
+          "若已经登录：跳过，不重复输密码。",
+          "门户登录成功后，才能在应用列表里点到「WMS(新)」。"
+        ]
+      },
+      {
+        "id": "has_tab",
+        "label": "仓库窗口是不是已经开着?",
+        "kind": "decision",
+        "lane": "D",
+        "detail": [
+          "检查浏览器里是否已有「新仓库系统」页面（地址一般带 wms.apps.innolight.com）。",
+          "有：沿用该窗口，少开重复页。",
+          "没有：去点门户上的「WMS(新)」；再不行就直接打开仓库网址。"
+        ]
+      },
+      {
+        "id": "reuse",
+        "label": "沿用已开的仓库窗口",
+        "kind": "ok",
+        "lane": "D",
+        "detail": [
+          "已发现打开中的新仓库窗口，直接切过去继续。",
+          "同时关掉其它重复的仓库/登录页，避免点错。",
+          "业务效果：不用再从门户点一次「WMS(新)」。"
+        ]
+      },
+      {
+        "id": "click",
+        "label": "在门户点「WMS(新)」",
+        "kind": "action",
+        "lane": "D",
+        "detail": [
+          "在门户应用列表中找到并点击名称恰好为「WMS(新)」的入口（不要点旧版 WMS）。",
+          "成功时会打开或刷新新仓库系统页面。",
+          "点不到或没反应：走「直接打开仓库网址」兜底。"
+        ]
+      },
+      {
+        "id": "pclick",
+        "label": "成功弹出仓库页",
+        "kind": "ok",
+        "lane": "D",
+        "detail": [
+          "点击「WMS(新)」后，浏览器出现新仓库系统页面。",
+          "页面可能是登录页，也可能已是登录后的主界面。",
+          "随后只保留这一个仓库窗口继续操作。"
+        ]
+      },
+      {
+        "id": "preuse",
+        "label": "门户刷新了已有仓库页",
+        "kind": "ok",
+        "lane": "D",
+        "detail": [
+          "有时点「WMS(新)」不会新开标签，而是刷新原来的仓库窗口。",
+          "这也算进入成功，继续用该窗口即可。",
+          "业务效果与新开窗口相同：已经进到新仓库系统。"
+        ]
+      },
+      {
+        "id": "direct",
+        "label": "直接打开仓库网址",
+        "kind": "ok",
+        "lane": "D",
+        "detail": [
+          "门户入口异常时，直接打开新仓库系统地址：",
+          "https://wms.apps.innolight.com:18888/?culture=zh&ssoclient=WMS",
+          "打开后同样只保留一个仓库窗口，再去做登录或进查询页。"
+        ]
+      },
+      {
+        "id": "one",
+        "label": "只留一个仓库窗口",
+        "kind": "action",
+        "lane": "D",
+        "detail": [
+          "清理浏览器：只留下当前要用的那一个新仓库窗口。",
+          "多余的登录页、重复工作台关掉，降低点错风险。",
+          "之后登录、打开「材料库存查询（新-PMC）」都在这个窗口完成。"
+        ]
+      },
+      {
+        "id": "in_sys",
+        "label": "是不是已经进到系统里了?",
+        "kind": "decision",
+        "lane": "E",
+        "detail": [
+          "看页面上是否已出现主界面特征，例如：「功能检索」「PMC操作」「材料库存查询」。",
+          "有：说明已登录，可跳过输账号。",
+          "没有：需要在登录页填写仓库账号并点「进入系统」。"
+        ]
+      },
+      {
+        "id": "lskip",
+        "label": "已登录，不用再登",
+        "kind": "ok",
+        "lane": "E",
+        "detail": [
+          "当前已在新仓库主界面，无需再输入账号密码。",
+          "下一步直接去打开「材料库存查询（新-PMC）」。"
+        ]
+      },
+      {
+        "id": "fill",
+        "label": "填写仓库账号密码",
+        "kind": "action",
+        "lane": "E",
+        "detail": [
+          "在登录页填写：",
+          "· 用户编号：E265P4（导出专用账号）",
+          "· 用户密码：从公司保管的凭证读取（本图不写明文）",
+          "两栏都填好后，才能点「进入系统」。"
+        ]
+      },
+      {
+        "id": "enter",
+        "label": "点「进入系统」",
+        "kind": "action",
+        "lane": "E",
+        "detail": [
+          "点击登录页上的主按钮「进入系统」。",
+          "之后可能出现：① 直接进主界面；②「强制登录」提示；③「选择仓库 / 可用业务仓库」弹窗。",
+          "按页面实际提示继续处理。"
+        ]
+      },
+      {
+        "id": "force",
+        "label": "提示别处已登录?",
+        "kind": "decision",
+        "lane": "E",
+        "detail": [
+          "若页面出现类似文案：「强制登录」「其他终端登录」「未正常退出」。",
+          "是：需要点「强制登录」，把本次导出会话顶上去。",
+          "否：跳过，继续看是否要「选择仓库」确认。"
+        ]
+      },
+      {
+        "id": "force_y",
+        "label": "确认强制登录",
+        "kind": "action",
+        "lane": "E",
+        "detail": [
+          "点击按钮「强制登录」。",
+          "同一账号在别处的登录可能被踢下线，这是系统正常机制。",
+          "建议导出用专用账号 E265P4，不要和日常操作账号混用。"
+        ]
+      },
+      {
+        "id": "wh",
+        "label": "确认业务仓库",
+        "kind": "action",
+        "lane": "E",
+        "detail": [
+          "若弹出「选择仓库」或「可用业务仓库」窗口：按现场约定选好后点「确认」。",
+          "不点确认，通常进不去后面的「PMC操作 / 材料库存查询」。",
+          "若没有该弹窗且已能看到「功能检索」，视为已进入主界面。"
+        ]
+      },
+      {
+        "id": "ldone",
+        "label": "登录完成",
+        "kind": "ok",
+        "lane": "E",
+        "detail": [
+          "已进入新仓库主界面，可使用「功能检索」或左侧菜单。",
+          "若弹出「当前模块」之类挡路提示，先点「取消/关闭」去掉。",
+          "下一步目标页：材料库存查询（新-PMC）。"
+        ]
+      },
+      {
+        "id": "pmc_url",
+        "label": "是不是已经在库存查询页?",
+        "kind": "decision",
+        "lane": "F",
+        "detail": [
+          "判断标准（满足即可视为已在页）：",
+          "· 页面为「材料库存查询（新-PMC）」；或",
+          "· 页面上同时能看到「查询条件」「当前厂区」「收料厂区」。",
+          "已在页：直接去勾四个厂区。",
+          "不在：先用功能检索；不行再走菜单；再不行直接打开该功能页。"
+        ]
+      },
+      {
+        "id": "already",
+        "label": "本来就在查询页",
+        "kind": "ok",
+        "lane": "F",
+        "detail": [
+          "当前已是「材料库存查询（新-PMC）」页面。",
+          "跳过检索/菜单，直接进入勾选厂区：1000、2000、5000、5001。"
+        ]
+      },
+      {
+        "id": "search",
+        "label": "用功能检索找查询页",
+        "kind": "action",
+        "lane": "F",
+        "detail": [
+          "在页面顶部「功能检索」输入框中输入关键字：材料库存查询",
+          "在下拉结果里点选这一项（名称必须对上）：材料库存查询(新-PMC)",
+          "注意：不要点到其它「材料库存」旧菜单；要带「新-PMC」的那一项。",
+          "点中后应进入带「当前厂区」「收料厂区」的查询页。"
+        ]
+      },
+      {
+        "id": "menu",
+        "label": "从菜单点 PMC → 库存查询",
+        "kind": "action",
+        "lane": "F",
+        "detail": [
+          "功能检索不好使时，按菜单路径进入：",
+          "① 点左上角菜单（汉堡）图标",
+          "② 点一级菜单「PMC操作」",
+          "③ 点二级菜单「材料库存查询(新-PMC)」",
+          "进入后页面应出现「查询条件 / 当前厂区 / 收料厂区」。"
+        ]
+      },
+      {
+        "id": "hash",
+        "label": "直接打开库存查询页",
+        "kind": "action",
+        "lane": "F",
+        "detail": [
+          "检索和菜单都失败时，直接打开该功能页固定入口：",
+          "https://wms.apps.innolight.com:18888/wms_workplace#/C0104_ASN_INVPMC",
+          "打开后仍要确认页面上有「当前厂区」「收料厂区」等查询区。",
+          "若仍进不去：多半是账号无权限或页面改版，任务失败转人工。"
+        ]
+      },
+      {
+        "id": "pmc_ok",
+        "label": "库存查询页已打开",
+        "kind": "ok",
+        "lane": "F",
+        "detail": [
+          "确认页面名称：材料库存查询（新-PMC）。",
+          "确认可见区域：查询条件、当前厂区、收料厂区（以及结果表格区域）。",
+          "下一步：在「当前厂区」勾选 1000、2000、5000、5001 并点「查询」。"
+        ]
+      },
+      {
+        "id": "pmc_fail",
+        "label": "打不开库存查询页",
+        "kind": "fail",
+        "lane": "F",
+        "detail": [
+          "三种进入方式都失败：① 功能检索「材料库存查询」→「材料库存查询(新-PMC)」；② 菜单 PMC操作 → 材料库存查询(新-PMC)；③ 直接打开功能页。",
+          "请人工核对：账号 E265P4 是否有该菜单权限、页面名称是否改版、网络是否正常。",
+          "本任务结束，不会继续勾厂区或导出。"
+        ]
+      },
+      {
+        "id": "dd",
+        "label": "打开「当前厂区」下拉",
+        "kind": "action",
+        "lane": "G",
+        "detail": [
+          "位置：查询条件区域中的「当前厂区」多选框（不是「收料厂区」列）。",
+          "动作：点击打开下拉，准备勾选四个厂区编码。",
+          "打不开下拉则无法保证厂区勾全，需要重试或人工协助。"
+        ]
+      },
+      {
+        "id": "tick",
+        "label": "勾上四个厂区",
+        "kind": "action",
+        "lane": "G",
+        "detail": [
+          "在「当前厂区」下拉中逐一勾选（正式环境固定这四个）：",
+          "· 1000",
+          "· 2000",
+          "· 5000",
+          "· 5001",
+          "勾完后，展示区应能看到这四个编码都已选中（顺序可以不同）。"
+        ]
+      },
+      {
+        "id": "full",
+        "label": "厂区是不是都勾齐了?",
+        "kind": "decision",
+        "lane": "G",
+        "detail": [
+          "核对已勾集合是否等于：1000、2000、5000、5001（四个都要有）。",
+          "齐了：点击查询按钮「查询」。",
+          "缺任何一个：进入补勾（最多再试 3 轮）。",
+          "例如只勾了 1000、2000，缺少 5000、5001 → 不算齐。"
+        ]
+      },
+      {
+        "id": "retry",
+        "label": "补勾厂区（最多三轮）",
+        "kind": "action",
+        "lane": "G",
+        "detail": [
+          "把缺失的厂区补上，目标仍是：1000、2000、5000、5001 全部勾上。",
+          "最多补勾 3 轮；仍勾不齐则任务失败。",
+          "常见原因：下拉没打开全、选项被遮挡、页面改版。"
+        ]
+      },
+      {
+        "id": "query",
+        "label": "点「查询」",
+        "kind": "ok",
+        "lane": "G",
+        "detail": [
+          "四个厂区勾齐后，点击查询条件上的「查询」按钮。",
+          "系统开始按 1000+2000+5000+5001 拉材料库存。",
+          "正式数据量大，可能长时间显示「数据加载中」，属正常；进入等待出数阶段。"
+        ]
+      },
+      {
+        "id": "shot",
+        "label": "看页面有没有出数",
+        "kind": "action",
+        "lane": "H",
+        "detail": [
+          "大约每 20 秒查看一次结果区（并截图留痕）。",
+          "重点看页面底部状态栏，是否出现以下任一且数字大于 0：",
+          "· 「总数 xxx」",
+          "· 「总共 xxx」",
+          "· 「合计 xxx」",
+          "数字大于 0：立刻进入导出，不必等满 20 分钟。"
+        ]
+      },
+      {
+        "id": "to",
+        "label": "弹出「查询超时」了吗?",
+        "kind": "decision",
+        "lane": "H",
+        "detail": [
+          "若弹出含「查询超时」的提示框：先点「确认 / 确定 / 知道了」一类按钮关掉。",
+          "关掉后必须再点一次「查询」，并且把 20 分钟等待重新开始计时。",
+          "若没有超时弹窗：继续判断是否「数据加载中」、底部总数是否大于 0。"
+        ]
+      },
+      {
+        "id": "load",
+        "label": "还在「数据加载中」?",
+        "kind": "decision",
+        "lane": "H",
+        "detail": [
+          "页面出现「数据加载中 / 加载中 / 请稍等 / 正在加载」等提示时：继续等待，不要点导出。",
+          "加载结束后，再看底部「总数/总共/合计」是否大于 0。",
+          "仍在加载且未满 20 分钟：继续每约 20 秒检查一次。"
+        ]
+      },
+      {
+        "id": "requery",
+        "label": "确认超时并重新查询",
+        "kind": "action",
+        "lane": "H",
+        "detail": [
+          "处理顺序：① 点掉超时提示；② 再点「查询」；③ 等待计时清零重算（再给最多约 20 分钟）。",
+          "厂区条件不变，仍是 1000、2000、5000、5001。",
+          "业务理解：超时了就再查一遍，不要直接放弃。"
+        ]
+      },
+      {
+        "id": "total",
+        "label": "底部总数大于 0 了吗?",
+        "kind": "decision",
+        "lane": "H",
+        "detail": [
+          "成功标准（正式环境）：底部「总数」或「总共」或「合计」的数字 N，满足 N 大于 0。",
+          "例如：总数 12836 → 成功，可以导出。",
+          "总数为 0、或看不到这些字样：继续等，最长约 20 分钟。",
+          "满 20 分钟仍不满足：失败结束。"
+        ]
+      },
+      {
+        "id": "ready",
+        "label": "库存已经出来了",
+        "kind": "ok",
+        "lane": "H",
+        "detail": [
+          "已确认底部总数大于 0，表格里有材料库存行。",
+          "厂区范围应为已查询的 1000、2000、5000、5001。",
+          "立刻进入：表头全选 → 导出 → 导出所选数据 → 下载文件。"
+        ]
+      },
+      {
+        "id": "wto",
+        "label": "等太久仍无数据",
+        "kind": "fail",
+        "lane": "H",
+        "detail": [
+          "在约 20 分钟内始终没有「总数/总共/合计」大于 0。",
+          "请人工打开「材料库存查询（新-PMC）」核对：当前厂区是否仍是 1000、2000、5000、5001；账号是否有数；系统是否异常慢。",
+          "本任务失败，不会导出空表，也不会发到飞书群。"
+        ]
+      },
+      {
+        "id": "sel",
+        "label": "全选查询结果",
+        "kind": "action",
+        "lane": "I",
+        "detail": [
+          "在结果表表头勾选：位于「收料厂区」列左侧的全选勾选格。",
+          "目的：选中当前查询出的全部库存行，供「导出所选数据」使用。",
+          "若仍显示「数据加载中」，先等加载结束再全选。"
+        ]
+      },
+      {
+        "id": "ebar",
+        "label": "点工具栏「导出」",
+        "kind": "action",
+        "lane": "I",
+        "detail": [
+          "在查询结果工具栏点击按钮「导出」。",
+          "会展开导出菜单。",
+          "下一步必须选「导出所选数据」（不要选错成其它导出项）。"
+        ]
+      },
+      {
+        "id": "esel",
+        "label": "选择「导出所选数据」",
+        "kind": "action",
+        "lane": "I",
+        "detail": [
+          "在导出菜单中点击：「导出所选数据」。",
+          "若弹出「确认对所有页进行此项操作？」→ 点「确认」。",
+          "随后进入导出配置窗口（可见「导出格式 / 导出列」一类内容）。"
+        ]
+      },
+      {
+        "id": "edlg",
+        "label": "在弹窗里确认导出",
+        "kind": "action",
+        "lane": "I",
+        "detail": [
+          "在导出配置弹窗右下角点击蓝色「导出」。",
+          "若出现「后台下载」提示窗：先点红色「下载」启动后台任务。",
+          "待后台进度完成后，再点文件旁的「下载」，把表格落到本机下载目录。",
+          "文件一般是 Excel（.xlsx），名称常含「材料库存」字样。"
+        ]
+      },
+      {
+        "id": "poll",
+        "label": "下载文件到了吗?",
+        "kind": "decision",
+        "lane": "I",
+        "detail": [
+          "在本机下载目录检查：是否出现新的、大小稳定且大于 0 的表格文件。",
+          "到了：复制到统一暂存目录，准备推 PMC 飞书群。",
+          "长时间没有文件：检查浏览器是否拦截下载、磁盘是否已满、后台下载是否未点「下载」。"
+        ]
+      },
+      {
+        "id": "stage",
+        "label": "把表格放到暂存目录",
+        "kind": "ok",
+        "lane": "I",
+        "detail": [
+          "把下载好的库存表复制到约定暂存目录，文件名带上任务编号便于查找。",
+          "校验文件字节数大于 0，避免拷到空文件。",
+          "暂存成功后，才进入截图与推送 PMC 飞书群。"
+        ]
+      },
+      {
+        "id": "efail",
+        "label": "导出或下载失败",
+        "kind": "fail",
+        "lane": "I",
+        "detail": [
+          "已点导出相关按钮，但未得到可用的库存表文件。",
+          "请核对：是否点了「导出所选数据」、是否确认了「所有页」、是否在后台下载里点了「下载」。",
+          "失败则不发飞书，避免群里收到空文件或旧文件。"
+        ]
+      },
+      {
+        "id": "ss",
+        "label": "截一张完成截图",
+        "kind": "action",
+        "lane": "J",
+        "detail": [
+          "导出成功后截一张当时页面图，便于事后核对。",
+          "可对照：厂区是否为 1000/2000/5000/5001、底部总数是否大于 0。"
+        ]
+      },
+      {
+        "id": "fs",
+        "label": "发到 PMC 飞书群",
+        "kind": "action",
+        "lane": "J",
+        "detail": [
+          "把暂存目录里的材料库存表推送到约定的「PMC 飞书群」。",
+          "群里同事可直接下载使用，无需再进新仓库系统手工导出。",
+          "推送开关以现场配置为准；成功推送后本流程收尾。"
+        ]
+      },
+      {
+        "id": "end",
+        "label": "结束",
+        "kind": "end",
+        "lane": "J",
+        "detail": [
+          "正式环境成功标准：已导出含厂区 1000、2000、5000、5001 的材料库存表，并按配置推到 PMC 飞书群。",
+          "失败时：不会假装成功；按失败步骤（进不去页 / 厂区勾不齐 / 等不到总数 / 下载失败）人工排查。"
+        ]
+      }
+    ];
+
+    const EDGES = [
+      // A 泳道内
+      { from: "start", to: "recv" },
+      { from: "recv", to: "kw" },
+      { from: "kw", to: "skip", label: "否" },
+      { from: "kw", to: "plan", label: "是" },
+      // B 泳道内
+      { from: "plants", to: "waitcap" },
+      // C 泳道内
+      { from: "chrome", to: "portal" },
+      { from: "portal", to: "plogin" },
+      // D 泳道内
+      { from: "has_tab", to: "reuse", label: "有" },
+      { from: "has_tab", to: "click", label: "无" },
+      { from: "click", to: "pclick", label: "新开" },
+      { from: "click", to: "preuse", label: "刷新" },
+      { from: "click", to: "direct", label: "失败" },
+      { from: "reuse", to: "one" },
+      { from: "pclick", to: "one" },
+      { from: "preuse", to: "one" },
+      { from: "direct", to: "one" },
+      // E 泳道内
+      { from: "in_sys", to: "lskip", label: "是" },
+      { from: "in_sys", to: "fill", label: "否" },
+      { from: "fill", to: "enter" },
+      { from: "enter", to: "force" },
+      { from: "force", to: "force_y", label: "是" },
+      { from: "force", to: "wh", label: "否" },
+      { from: "force_y", to: "wh" },
+      { from: "lskip", to: "ldone" },
+      { from: "wh", to: "ldone" },
+      // F 泳道内
+      { from: "pmc_url", to: "already", label: "是" },
+      { from: "pmc_url", to: "search", label: "否" },
+      { from: "search", to: "menu", label: "未命中" },
+      { from: "menu", to: "hash", label: "失败" },
+      { from: "already", to: "pmc_ok" },
+      { from: "search", to: "pmc_ok", label: "命中" },
+      { from: "menu", to: "pmc_ok", label: "OK" },
+      { from: "hash", to: "pmc_ok", label: "OK" },
+      { from: "hash", to: "pmc_fail", label: "失败" },
+      // G 泳道内
+      { from: "dd", to: "tick" },
+      { from: "tick", to: "full" },
+      { from: "full", to: "query", label: "齐" },
+      { from: "full", to: "retry", label: "缺" },
+      { from: "retry", to: "dd", label: "再试" },
+      // H 泳道内
+      { from: "shot", to: "to" },
+      { from: "shot", to: "load" },
+      { from: "to", to: "requery", label: "是" },
+      { from: "load", to: "total", label: "否" },
+      { from: "requery", to: "shot", label: "重置" },
+      { from: "load", to: "shot", label: "20s" },
+      { from: "total", to: "ready", label: "有数" },
+      { from: "total", to: "wto", label: "超时" },
+      { from: "total", to: "shot", label: "无数" },
+      // I 泳道内
+      { from: "sel", to: "ebar" },
+      { from: "ebar", to: "esel" },
+      { from: "esel", to: "edlg" },
+      { from: "edlg", to: "poll" },
+      { from: "poll", to: "stage", label: "到了" },
+      { from: "poll", to: "efail", label: "未到" },
+      // J 泳道内
+      { from: "ss", to: "fs" },
+      { from: "fs", to: "end" },
+      // 跨泳道推进
+      { from: "plan", to: "plants" },
+      { from: "skip", to: "end", label: "退出" },
+      { from: "waitcap", to: "chrome" },
+      { from: "plogin", to: "has_tab" },
+      { from: "one", to: "in_sys" },
+      { from: "ldone", to: "pmc_url" },
+      { from: "pmc_ok", to: "dd" },
+      { from: "pmc_fail", to: "end" },
+      { from: "query", to: "shot" },
+      { from: "retry", to: "end", label: "勾不齐" },
+      { from: "ready", to: "sel" },
+      { from: "wto", to: "end" },
+      { from: "stage", to: "ss" },
+      { from: "efail", to: "end" },
+    ];
+
+    const state = { focus: null };
+    const byId = Object.fromEntries(NODES.map((n) => [n.id, n]));
+    const laneIndex = Object.fromEntries(LANES.map((l, i) => [l.key, i]));
+    const laneByKey = Object.fromEntries(LANES.map((l) => [l.key, l]));
+
+    function metrics() {
+      const stage = document.getElementById("stage");
+      const vw = window.innerWidth || 1400;
+      // 用舞台实际宽度；不够则横向滚动，避免硬塞扁泳道
+      const stageW = stage && stage.clientWidth > 80 ? stage.clientWidth : Math.max(720, vw - 360);
+      const minLane = 168;
+      const fitLane = Math.floor((stageW - 24) / Math.max(1, LANES.length));
+      const laneW = Math.max(minLane, Math.min(230, fitLane > 0 ? fitLane : minLane));
+      const padX = Math.max(12, Math.round(laneW * 0.05));
+      const nodeW = Math.min(laneW - 20, Math.max(150, Math.round(laneW * 0.88)));
+      const headerH = Math.max(44, Math.min(56, Math.round(laneW * 0.24)));
+      const nodeH = Math.max(44, Math.round(nodeW * 0.3));
+      const padY = Math.max(18, Math.round(nodeH * 0.4));
+      // 行距跟节点走，不跟视口高度硬撑——放大缩小后不再挤成顶上一小条
+      const rowGap = Math.max(58, Math.round(nodeH + 18));
+      return {
+        laneW, headerH, nodeW, nodeH, rowGap, padX, padY,
+        fontHead: Math.max(13, Math.min(16, Math.round(laneW * 0.08))),
+        fontSub: Math.max(11, Math.min(14, Math.round(laneW * 0.06))),
+        fontNode: Math.max(12, Math.min(15, Math.round(nodeW * 0.084))),
+        fontEdge: Math.max(11, Math.min(13, Math.round(laneW * 0.055))),
+      };
+    }
+
+    function kindFill(kind) {
+      if (kind === "start" || kind === "end") return "#2563eb";
+      if (kind === "decision") return "#e5e7eb";
+      if (kind === "fail") return "#f3f4f6";
+      if (kind === "ok") return "#dbeafe";
+      return "#ffffff";
+    }
+    function kindText(kind) {
+      return kind === "start" || kind === "end" ? "#ffffff" : "#1a1a1a";
+    }
+
+    function positions(m) {
+      const rowOf = {};
+      const counters = {};
+      for (const n of NODES) {
+        const r = counters[n.lane] || 0;
+        counters[n.lane] = r + 1;
+        rowOf[n.id] = r;
+      }
+      const pos = {};
+      for (const n of NODES) {
+        const li = laneIndex[n.lane];
+        const laneLeft = m.padX + li * m.laneW;
+        const cx = laneLeft + m.laneW / 2;
+        const x = cx - m.nodeW / 2;
+        const y = m.headerH + m.padY + rowOf[n.id] * m.rowGap;
+        pos[n.id] = { x, y, cx, cy: y + m.nodeH / 2 };
+      }
+      pos.__maxRow = Math.max(0, ...Object.values(counters)) - 1;
+      return pos;
+    }
+
+    /** 同泳道画上下；跨泳道画左右 */
+    function edgePath(pa, pb, sameLane, span, m) {
+      if (sameLane) {
+        const aCx = pa.x + m.nodeW / 2;
+        const bCx = pb.x + m.nodeW / 2;
+        const goingDown = pa.y + m.nodeH / 2 <= pb.y + m.nodeH / 2;
+        const y1 = goingDown ? pa.y + m.nodeH : pa.y;
+        const y2 = goingDown ? pb.y : pb.y + m.nodeH;
+        const midY = (y1 + y2) / 2;
+        return {
+          d: "M " + aCx + " " + y1 + " C " + aCx + " " + midY + ", " + bCx + " " + midY + ", " + bCx + " " + y2,
+          lx: (aCx + bCx) / 2 + 14,
+          ly: midY,
+        };
+      }
+      const aCy = pa.y + m.nodeH / 2;
+      const bCy = pb.y + m.nodeH / 2;
+      const goingRight = pa.x + m.nodeW / 2 <= pb.x + m.nodeW / 2;
+      const x1 = goingRight ? pa.x + m.nodeW : pa.x;
+      const x2 = goingRight ? pb.x : pb.x + m.nodeW;
+      const spread = Math.max(40, Math.min(160, 32 + Math.abs(span) * 22));
+      const c1x = goingRight ? x1 + spread : x1 - spread;
+      const c2x = goingRight ? x2 - spread : x2 + spread;
+      return {
+        d: "M " + x1 + " " + aCy + " C " + c1x + " " + aCy + ", " + c2x + " " + bCy + ", " + x2 + " " + bCy,
+        lx: (x1 + x2) / 2,
+        ly: (aCy + bCy) / 2 - 4,
+      };
+    }
+
+    function relatedSet() {
+      if (!state.focus) return null;
+      const s = new Set([state.focus]);
+      for (const e of EDGES) {
+        if (e.from === state.focus || e.to === state.focus) {
+          s.add(e.from);
+          s.add(e.to);
+        }
+      }
+      return s;
+    }
+
+    function renderDetail() {
+      const box = document.getElementById("detail");
+      const n = state.focus ? byId[state.focus] : null;
+      if (!n) {
+        box.innerHTML =
+          '<p class="empty">请点击左侧任意步骤，这里会用白话说明这一步在干什么、成功长什么样、失败会怎样。</p>';
+        return;
+      }
+      const lane = laneByKey[n.lane];
+      const head = lane.letter + " · " + lane.title;
+      const lis = (n.detail || []).map((t) => "<li>" + t + "</li>").join("");
+      box.innerHTML =
+        "<h2>" +
+        n.label +
+        '</h2><div class="lane-tag">所属阶段：' +
+        head +
+        "</div><ul>" +
+        lis +
+        "</ul>";
+    }
+
+    function render() {
+      const m = metrics();
+      const pos = positions(m);
+      const maxOrder = pos.__maxRow;
+      const contentH =
+        m.headerH + m.padY + maxOrder * m.rowGap + m.nodeH + m.padY;
+      const bodyH = contentH;
+      const width = m.padX * 2 + LANES.length * m.laneW;
+      const related = relatedSet();
+      const NS = "http://www.w3.org/2000/svg";
+      const stage = document.getElementById("stage");
+      stage.replaceChildren();
+
+      const edges = EDGES.filter((e) => byId[e.from] && byId[e.to]).map((e) => {
+        const a = byId[e.from], b = byId[e.to];
+        const span = laneIndex[b.lane] - laneIndex[a.lane];
+        const sameLane = a.lane === b.lane;
+        const back = sameLane
+          ? pos[e.to].y < pos[e.from].y
+          : span < 0;
+        return Object.assign(
+          {
+            span: span,
+            sameLane: sameLane,
+            back: back,
+            far: !sameLane && Math.abs(span) >= 2,
+          },
+          e,
+          edgePath(pos[e.from], pos[e.to], sameLane, span, m),
+        );
+      });
+
+      const svg = document.createElementNS(NS, "svg");
+      svg.setAttribute("viewBox", "0 0 " + width + " " + bodyH);
+      svg.setAttribute("width", String(width));
+      svg.setAttribute("height", String(bodyH));
+      svg.setAttribute("preserveAspectRatio", "xMinYMin meet");
+      svg.style.width = width + "px";
+      svg.style.maxWidth = "100%";
+      svg.style.height = "auto";
+
+      const defs = document.createElementNS(NS, "defs");
+      function addMarker(id, fill) {
+        const marker = document.createElementNS(NS, "marker");
+        marker.setAttribute("id", id);
+        marker.setAttribute("viewBox", "0 0 10 10");
+        marker.setAttribute("refX", "9");
+        marker.setAttribute("refY", "5");
+        marker.setAttribute("markerWidth", "8");
+        marker.setAttribute("markerHeight", "8");
+        marker.setAttribute("orient", "auto-start-reverse");
+        const mpath = document.createElementNS(NS, "path");
+        mpath.setAttribute("d", "M 0 0 L 10 5 L 0 10 z");
+        mpath.setAttribute("fill", fill);
+        marker.appendChild(mpath);
+        defs.appendChild(marker);
+      }
+      addMarker("arr", "#c4c9d2");
+      addMarker("arr-stage", "#2563eb");
+      svg.appendChild(defs);
+
+      LANES.forEach((lane, i) => {
+        const x = m.padX + i * m.laneW;
+        // 表头单行：D · 生成产销表
+        const head = lane.letter + " · " + lane.title;
+        const laneFill = i % 2 === 0 ? "#f0f2f5" : "#ffffff";
+
+        [
+          [0, bodyH, laneFill],
+          [0, m.headerH, "#e8ebf0"],
+        ].forEach(function (cfg) {
+          const r = document.createElementNS(NS, "rect");
+          r.setAttribute("x", String(x));
+          r.setAttribute("y", String(cfg[0]));
+          r.setAttribute("width", String(m.laneW));
+          r.setAttribute("height", String(cfg[1]));
+          r.setAttribute("fill", cfg[2]);
+          r.setAttribute("stroke", "#d8dce3");
+          svg.appendChild(r);
+        });
+
+        const t1 = document.createElementNS(NS, "text");
+        t1.setAttribute("x", String(x + m.laneW / 2));
+        t1.setAttribute("y", String(Math.round(m.headerH * 0.55)));
+        t1.setAttribute("text-anchor", "middle");
+        t1.setAttribute("fill", "#1a1a1a");
+        t1.setAttribute("font-size", String(m.fontHead));
+        t1.setAttribute("font-weight", "600");
+        t1.textContent = head;
+        svg.appendChild(t1);
+      });
+
+      // 泳道表头推进：A→B→C…→J（只保留箭头）
+      for (let i = 0; i < LANES.length - 1; i++) {
+        const x1 = m.padX + i * m.laneW + m.laneW * 0.78;
+        const x2 = m.padX + (i + 1) * m.laneW + m.laneW * 0.22;
+        const y = Math.round(m.headerH * 0.78);
+        const path = document.createElementNS(NS, "path");
+        path.setAttribute("d", "M " + x1 + " " + y + " L " + x2 + " " + y);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", "#2563eb");
+        path.setAttribute("stroke-width", "2.2");
+        path.setAttribute("marker-end", "url(#arr-stage)");
+        svg.appendChild(path);
+      }
+
+      edges.forEach((e) => {
+        // 选中时：连到焦点的边突出；无关边压淡
+        const touchesFocus =
+          related && (e.from === state.focus || e.to === state.focus);
+        const bothRelated =
+          related && related.has(e.from) && related.has(e.to);
+        let opacity = "1";
+        let stroke = e.back ? "#d1d5db" : e.far ? "#c5cdd8" : "#c4c9d2";
+        let strokeWidth = e.far || e.back ? "2" : "1.7";
+        if (related) {
+          if (touchesFocus) {
+            opacity = "1";
+            stroke = e.back ? "#93c5fd" : "#60a5fa";
+            strokeWidth = "2.4";
+          } else if (bothRelated) {
+            opacity = "0.8";
+          } else {
+            opacity = "0.18";
+          }
+        }
+        const g = document.createElementNS(NS, "g");
+        g.setAttribute("opacity", opacity);
+        const path = document.createElementNS(NS, "path");
+        path.setAttribute("d", e.d);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", stroke);
+        path.setAttribute("stroke-width", strokeWidth);
+        if (e.back) path.setAttribute("stroke-dasharray", "6 5");
+        path.setAttribute("marker-end", "url(#arr)");
+        g.appendChild(path);
+        if (e.label) {
+          const lt = document.createElementNS(NS, "text");
+          lt.setAttribute("x", String(e.lx));
+          lt.setAttribute("y", String(e.ly));
+          lt.setAttribute("text-anchor", "middle");
+          lt.setAttribute("fill", touchesFocus ? "#3b82f6" : "#6b7280");
+          lt.setAttribute("font-size", String(m.fontEdge));
+          lt.textContent = e.label;
+          g.appendChild(lt);
+        }
+        svg.appendChild(g);
+      });
+
+      NODES.forEach((n) => {
+        const p = pos[n.id];
+        const active = state.focus === n.id;
+        const linked = !!(related && related.has(n.id) && !active);
+        const dim = !!(related && !related.has(n.id));
+        const g = document.createElementNS(NS, "g");
+        g.setAttribute("transform", "translate(" + p.x + "," + p.y + ")");
+        // 选中=1；前后相连≈1；其他压淡（仍可读）
+        g.setAttribute("opacity", dim ? "0.28" : "1");
+        g.style.cursor = "pointer";
+        g.addEventListener("click", () => {
+          state.focus = state.focus === n.id ? null : n.id;
+          render();
+        });
+
+        const rect = document.createElementNS(NS, "rect");
+        rect.setAttribute("width", String(m.nodeW));
+        rect.setAttribute("height", String(m.nodeH));
+        rect.setAttribute("rx", "8");
+        rect.setAttribute("fill", kindFill(n.kind));
+        rect.setAttribute(
+          "stroke",
+          active ? "#2563eb" : linked ? "#93c5fd" : "#d8dce3",
+        );
+        rect.setAttribute(
+          "stroke-width",
+          active ? "2.5" : linked ? "2.1" : "1.2",
+        );
+        g.appendChild(rect);
+
+        const tx = document.createElementNS(NS, "text");
+        tx.setAttribute("x", String(m.nodeW / 2));
+        tx.setAttribute("y", String(m.nodeH / 2 + Math.round(m.fontNode * 0.35)));
+        tx.setAttribute("text-anchor", "middle");
+        tx.setAttribute("fill", kindText(n.kind));
+        tx.setAttribute("font-size", String(m.fontNode));
+        tx.setAttribute(
+          "font-weight",
+          n.kind === "start" || n.kind === "end" ? "600" : "400",
+        );
+        tx.style.pointerEvents = "none";
+        tx.textContent = n.label;
+        g.appendChild(tx);
+        svg.appendChild(g);
+      });
+
+      stage.appendChild(svg);
+      renderDetail();
+    }
+
+    document.getElementById("btn-clear").onclick = () => {
+      state.focus = null;
+      render();
+    };
+
+    let resizeTimer = 0;
+    function scheduleRender() {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(render, 120);
+    }
+    window.addEventListener("resize", scheduleRender);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", scheduleRender);
+    }
+
+    render();
+  </script>
+</body>
+</html>

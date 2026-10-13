@@ -21,14 +21,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ModelProdSalesPersonalRollSupportTest {
 
     @Test
-    void rolledFileName_andSourceMarker() {
+    void rolledFileName_usesProdFillTargetMonth() {
         YearMonth jul = YearMonth.of(2026, 7);
         YearMonth aug = YearMonth.of(2026, 8);
-        String name = ModelProdSalesPersonalRollSupport.rolledFileName(jul, aug, 42);
-        assertEquals("产销数据_2026年8月_自2026年7月滚动_源42.xlsx", name);
-        assertTrue(ModelProdSalesPersonalRollSupport.isRolledFromSource(name, 42));
-        assertTrue(!ModelProdSalesPersonalRollSupport.isRolledFromSource(name, 41));
-        assertTrue(!ModelProdSalesPersonalRollSupport.isRolledFromSource("手工上传.xlsx", 42));
+        assertEquals("产销填写_8月.xlsx",
+                ModelProdSalesPersonalRollSupport.rolledFileName(jul, aug, 42));
     }
 
     @Test

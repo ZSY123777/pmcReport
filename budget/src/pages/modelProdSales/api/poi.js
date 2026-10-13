@@ -154,33 +154,13 @@ export async function rollModelProdSalesMineNextMonth(fileId, fallbackName) {
   return triggerBlobDownload(response.data, fallback, response.headers)
 }
 
-/** 生成产销表 / 手改 Excel：滚动下月仅下载 */
-export async function rollModelProdSalesFinalNextMonth(fileId, fallbackName) {
+/** 生成产销表 / 手改 Excel：滚动下月异步入库（公式/数据→直接生成区，手改→手改区；挂起到真正完成） */
+export function rollModelProdSalesFinalNextMonth(fileId) {
   const params = new URLSearchParams()
   params.set('fileId', String(fileId))
-  const fallback = (fallbackName && String(fallbackName).trim()) || `产销表_下月.xlsx`
-  const response = await axios.post(
-    `${POI_BASE_URL.replace(/\/$/, '')}/model-prod-sales/export/roll-next-month?${params.toString()}`,
-    null,
-    {
-      responseType: 'blob',
-      timeout: POI_INTEGRATE_TIMEOUT_MS,
-      withCredentials: true,
-      validateStatus: () => true
-    }
-  )
-  if (response.status === 401) {
-    clearAuth()
-    throw new Error('登录已失效，请重新登录')
-  }
-  if (response.status < 200 || response.status >= 300) {
-    throw new Error(await readBlobError(response.data, `生成下月失败(${response.status})`))
-  }
-  const ct = String(response.headers?.['content-type'] || '')
-  if (ct.includes('application/json')) {
-    throw new Error(await readBlobError(response.data, '生成下月失败'))
-  }
-  return triggerBlobDownload(response.data, fallback, response.headers)
+  return poiRequest.post(`/model-prod-sales/export/roll-next-month?${params.toString()}`, null, {
+    timeout: POI_INTEGRATE_TIMEOUT_MS
+  })
 }
 
 export function getModelProdSalesPublicSheets() {
@@ -301,10 +281,13 @@ export function unconfirmModelProdSales(period) {
   return poiRequest.post(`/model-prod-sales/unconfirm?${params.toString()}`)
 }
 
-export function uploadModelProdSalesRollupSource(file, period) {
+export function uploadModelProdSalesRollupSource(file, period, acceptBnDpWarning = false) {
   const form = new FormData()
   form.append('file', file)
   form.append('period', period || '')
+  if (acceptBnDpWarning) {
+    form.append('acceptBnDpWarning', 'true')
+  }
   return poiRequest.post('/model-prod-sales/upload-rollup-source', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: POI_INTEGRATE_TIMEOUT_MS
@@ -321,6 +304,11 @@ export function rollupModelProdSales(period, fileIds = [], mode = 'formula') {
   return poiRequest.post(`/model-prod-sales/rollup?${params.toString()}`, null, {
     timeout: POI_INTEGRATE_TIMEOUT_MS
   })
+}
+
+/** 当前用户是否机种产销管理用户（门户「产销汇总（管理）」pageKey；超管恒 true） */
+export function getModelProdSalesPageManagerMe() {
+  return poiRequest.get('/model-prod-sales/managers/me')
 }
 
 export function getModelProdSalesRollupHistory(period) {

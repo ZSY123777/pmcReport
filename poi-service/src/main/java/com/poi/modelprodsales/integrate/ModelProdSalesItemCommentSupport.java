@@ -56,10 +56,10 @@ public final class ModelProdSalesItemCommentSupport {
         switch (itemIdx) {
             case ModelProdSalesLayout.ITEM_SALES_FORECAST:
                 if (plantSheet) {
-                    return "公式计算方式：按业务分类「销售预测（厂别）」匹配本厂后，直链项目汇总「销售预测」整额（不匹配写 0）\n"
+                    return "公式计算方式：按业务分类「销售预测（厂别）」匹配本厂后，直链项目「销售预测」整额（不匹配写 0）\n"
                             + "制程周期：无";
                 }
-                return "公式计算方式：直链项目汇总「销售预测」（项目级全量）\n"
+                return "公式计算方式：直链项目「销售预测」（项目级全量）\n"
                         + "制程周期：无";
             case ModelProdSalesLayout.ITEM_PMC_REPLY:
                 if (plantSheet) {
@@ -70,14 +70,14 @@ public final class ModelProdSalesItemCommentSupport {
                         + "制程周期：—";
             case ModelProdSalesLayout.ITEM_DP_PLAN:
                 if (plantSheet) {
-                    return "公式计算方式：销售 ÷ (光学良率 × 模块良率) × 光学投产厂别比例（销售=项目汇总全量；比例空/- 按 0；DP 落在有投产比例的厂，不按量产PC过滤）\n"
+                    return "公式计算方式：销售 ÷ (光学良率 × 模块良率) × 光学投产厂别比例（销售=项目全量；比例空/- 按 0；DP 落在有投产比例的厂，不按量产PC过滤）\n"
                             + "制程周期：往前（S-总周期）；多厂且（光学有且模块空或光<模）则 +1";
                 }
                 return "公式计算方式：= SUM(各产销xxxx「投产计划-DP」)\n"
                         + "制程周期：汇总（无额外偏移；厂别已含加周落位）";
             case ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL:
                 if (plantSheet) {
-                    return "公式计算方式：项目汇总「瓶颈物料」 × Optics投产厂别比例\n"
+                    return "公式计算方式：项目「瓶颈物料」 × Optics投产厂别比例\n"
                             + "制程周期：无";
                 }
                 return "公式计算方式：= SUM(各产销xxxx「瓶颈投产-物料」)\n"

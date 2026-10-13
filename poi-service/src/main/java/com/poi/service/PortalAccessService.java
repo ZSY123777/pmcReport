@@ -25,4 +25,7 @@ public interface PortalAccessService {
 
     /** 当前登录用户可见 pageKey 列表；超级管理员返回全部 */
     Map<String, Object> myVisiblePages(String username);
+
+    /** 用户是否拥有指定 pageKey（超级管理员恒为 true） */
+    boolean userHasPageKey(String username, String pageKey);
 }

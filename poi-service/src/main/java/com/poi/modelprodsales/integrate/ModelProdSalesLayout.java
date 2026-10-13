@@ -234,6 +234,27 @@ public final class ModelProdSalesLayout {
             "模块投入", "模块-产能", "模块产出"
     };
 
+    /**
+     * 集团汇总相对标准厂别布局：顶部 Total 多插 2 行差异后，
+     * 周分组 / 主表头 / 数据区整体下移的行数。
+     */
+    public static final int GROUP_SUMMARY_TOP_EXTRA_ROWS = 2;
+
+    /** 集团汇总周分组行（0-based） */
+    public static int groupSummaryWeekGroupRow0() {
+        return ROW_WEEK_GROUP - 1 + GROUP_SUMMARY_TOP_EXTRA_ROWS;
+    }
+
+    /** 集团汇总主表头行（0-based） */
+    public static int groupSummaryHeaderRow0() {
+        return ROW_HEADER - 1 + GROUP_SUMMARY_TOP_EXTRA_ROWS;
+    }
+
+    /** 集团汇总数据区起始行（0-based） */
+    public static int groupSummaryDataStartRow0() {
+        return ROW_DATA_START - 1 + GROUP_SUMMARY_TOP_EXTRA_ROWS;
+    }
+
     /** 集团汇总新增行（插在产能之后 / 模块产能之后） */
     public static final String ITEM_LABEL_OPTICAL_DIFF = "投产-光学差异";
     public static final String ITEM_LABEL_MODULE_DIFF = "投产-模块差异";

@@ -1,9 +1,11 @@
 package com.poi.modelprodsales.rollup;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesPersonalDateTemplateSupport;
 import com.poi.modelprodsales.ModelProdSalesPoiBootstrap;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
-import com.poi.modelprodsales.integrate.ModelProdSalesHistoryWeekFoldSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesColumnGrouping;
+import com.poi.modelprodsales.integrate.ModelProdSalesColumnMap;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetBuilder;
 import com.poi.modelprodsales.integrate.ModelProdSalesStyles;
@@ -69,9 +71,9 @@ public final class ModelProdSalesRollupEngine {
             boolean keepFormulas) throws Exception {
         List<OpenSource> opened = openSources(sources);
         try {
-            List<ModelProdSalesRollupHeaderIssues> issues = validate(opened, period);
-            if (!issues.isEmpty()) {
-                throw new ModelProdSalesRollupHeaderException(issues);
+            ValidateBundle vb = validateBundle(opened, period);
+            if (!vb.issues.isEmpty()) {
+                throw new ModelProdSalesRollupHeaderException(vb.issues, period, vb.suggestedPeriod);
             }
             try (XSSFWorkbook output = new XSSFWorkbook();
                  ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
@@ -110,12 +112,29 @@ public final class ModelProdSalesRollupEngine {
         return opened;
     }
 
-    private static List<ModelProdSalesRollupHeaderIssues> validate(List<OpenSource> sources, YearMonth period) {
-        List<ModelProdSalesRollupHeaderIssues> issues = new ArrayList<ModelProdSalesRollupHeaderIssues>();
-        for (OpenSource source : sources) {
-            issues.addAll(ModelProdSalesRollupHeaderValidator.validate(source.workbook, source.fileLabel, period));
+    private static final class ValidateBundle {
+        final List<ModelProdSalesRollupHeaderIssues> issues;
+        final YearMonth suggestedPeriod;
+
+        ValidateBundle(List<ModelProdSalesRollupHeaderIssues> issues, YearMonth suggestedPeriod) {
+            this.issues = issues;
+            this.suggestedPeriod = suggestedPeriod;
         }
-        return issues;
+    }
+
+    private static ValidateBundle validateBundle(List<OpenSource> sources, YearMonth period) {
+        List<ModelProdSalesRollupHeaderIssues> issues = new ArrayList<ModelProdSalesRollupHeaderIssues>();
+        YearMonth suggested = null;
+        for (OpenSource source : sources) {
+            ModelProdSalesRollupHeaderValidator.ValidateResult vr =
+                    ModelProdSalesRollupHeaderValidator.validateDetailed(
+                            source.workbook, source.fileLabel, period);
+            issues.addAll(vr.issues);
+            if (suggested == null && vr.suggestedPeriod != null) {
+                suggested = vr.suggestedPeriod;
+            }
+        }
+        return new ValidateBundle(issues, suggested);
     }
 
     private static List<String> targetSheetNames(List<OpenSource> sources) {
@@ -125,7 +144,7 @@ public final class ModelProdSalesRollupEngine {
         for (OpenSource source : sources) {
             for (int i = 0; i < source.workbook.getNumberOfSheets(); i++) {
                 String name = source.workbook.getSheetName(i);
-                project |= ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name);
+                project |= ModelProdSalesConstants.isProjectSummarySheetName(name);
                 summary |= ModelProdSalesConstants.isSummarySheetName(name);
                 if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                     plants.add(name);
@@ -158,7 +177,7 @@ public final class ModelProdSalesRollupEngine {
             copyMergedRegions(first, target, 0, dataStart(name) - 2, 0, false);
             int next = dataStart(name) - 1;
             for (OpenSource source : sources) {
-                Sheet from = source.workbook.getSheet(name);
+                Sheet from = resolveSourceSheet(source.workbook, name);
                 if (from == null) {
                     continue;
                 }
@@ -191,7 +210,7 @@ public final class ModelProdSalesRollupEngine {
         for (String name : names) {
             Sheet target = output.getSheet(name);
             for (OpenSource source : sources) {
-                Sheet from = source.workbook.getSheet(name);
+                Sheet from = resolveSourceSheet(source.workbook, name);
                 Map<String, Map<Integer, Integer>> sourceMaps = rowMaps.get(source.sourceIndex);
                 if (from == null || sourceMaps == null || sourceMaps.get(name) == null) {
                     continue;
@@ -515,7 +534,7 @@ public final class ModelProdSalesRollupEngine {
     private static Map<String, Integer> countSets(Workbook workbook, List<String> names) {
         Map<String, Integer> result = new LinkedHashMap<String, Integer>();
         for (String name : names) {
-            Sheet sheet = workbook.getSheet(name);
+            Sheet sheet = resolveSourceSheet(workbook, name);
             if (sheet == null) {
                 result.put(name, 0);
                 continue;
@@ -534,12 +553,27 @@ public final class ModelProdSalesRollupEngine {
 
     private static Sheet firstSheet(List<OpenSource> sources, String name) {
         for (OpenSource source : sources) {
-            Sheet sheet = source.workbook.getSheet(name);
+            Sheet sheet = resolveSourceSheet(source.workbook, name);
             if (sheet != null) {
                 return sheet;
             }
         }
         throw new IllegalStateException("未找到待叠加 Sheet：" + name);
+    }
+
+    /** 目标名「项目」时兼容源簿「项目汇总」。 */
+    private static Sheet resolveSourceSheet(Workbook workbook, String name) {
+        if (workbook == null || name == null) {
+            return null;
+        }
+        Sheet sheet = workbook.getSheet(name);
+        if (sheet != null) {
+            return sheet;
+        }
+        if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
+            return ModelProdSalesConstants.findProjectSummarySheet(workbook);
+        }
+        return null;
     }
 
     private static List<String> sheetNames(Workbook workbook) {
@@ -560,7 +594,7 @@ public final class ModelProdSalesRollupEngine {
                 plants.add(name);
             } else if (ModelProdSalesConstants.isPublicTailSheet(name)) {
                 publicTail.add(name);
-            } else if (!ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name)
+            } else if (!ModelProdSalesConstants.isProjectSummarySheetName(name)
                     && !ModelProdSalesConstants.isSummarySheetName(name)
                     && !ModelProdSalesConstants.isGroupSummarySheetName(name)) {
                 publicFront.add(name);
@@ -571,8 +605,9 @@ public final class ModelProdSalesRollupEngine {
         for (String name : publicFront) {
             workbook.setSheetOrder(name, position++);
         }
-        if (workbook.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME) != null) {
-            workbook.setSheetOrder(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME, position++);
+        int projectIdx = ModelProdSalesConstants.findProjectSummarySheetIndex(workbook);
+        if (projectIdx >= 0) {
+            workbook.setSheetOrder(workbook.getSheetName(projectIdx), position++);
         }
         String summaryName = ModelProdSalesConstants.findSummarySheetName(workbook);
         if (summaryName != null) {
@@ -608,9 +643,13 @@ public final class ModelProdSalesRollupEngine {
                 if (ModelProdSalesConstants.isSummarySheetName(name)
                         || ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                     ModelProdSalesSheetBuilder.applyStandardHeaderAndColumnView(sheet, years, sharedStyles);
-                } else if (ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name)) {
-                    ModelProdSalesHistoryWeekFoldSupport.collapseWeekColumnsBeforeAnchor(
-                            sheet, ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1);
+                } else if (ModelProdSalesConstants.isGroupSummarySheetName(name)) {
+                    // 集团汇总行布局已下移，只刷列组合，勿重写表头/TopTotal
+                    ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
+                    ModelProdSalesColumnGrouping.applyForGroupSummary(sheet, cols);
+                } else if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
+                    // 叠表可能保留跨表公式：只重刷列大纲，禁止 realign 重写数据格（会冲掉公式）
+                    ModelProdSalesPersonalDateTemplateSupport.reapplyFillColumnOutline(sheet, period);
                 }
             }
         } finally {

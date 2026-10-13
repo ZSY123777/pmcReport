@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.async.DeferredResult;
 import org.springframework.web.multipart.MultipartFile;
 
 import javax.servlet.http.HttpServletRequest;
@@ -98,9 +99,9 @@ public class ModelProdSalesController {
      * DELETE /poi-api/model-prod-sales/history
      */
     @DeleteMapping("/history")
-    public Result<Map<String, Object>> clearHistory() {
+    public Result<Map<String, Object>> clearHistory(HttpServletRequest request) {
         try {
-            Map<String, Object> meta = modelProdSalesService.clearIntegrateHistory();
+            Map<String, Object> meta = modelProdSalesService.clearIntegrateHistory(username(request));
             int total = meta.get("deleted_total") instanceof Number
                     ? ((Number) meta.get("deleted_total")).intValue() : 0;
             return Result.success("已清空 " + total + " 条历史记录", meta);
@@ -111,9 +112,9 @@ public class ModelProdSalesController {
     }
 
     @GetMapping("/history")
-    public Result<List<Map<String, Object>>> listHistory() {
+    public Result<List<Map<String, Object>>> listHistory(HttpServletRequest request) {
         try {
-            return Result.success("查询成功", modelProdSalesService.listIntegrateHistory());
+            return Result.success("查询成功", modelProdSalesService.listIntegrateHistory(username(request)));
         } catch (Exception e) {
             log.error("查询机种产销导出历史失败", e);
             return Result.error(e.getMessage());
@@ -205,22 +206,49 @@ public class ModelProdSalesController {
         }
     }
 
-    /** 生成产销表（公式/数据）与手改 Excel：滚动下月仅下载 */
+    /**
+     * 生成产销表（公式/数据）与手改 Excel：滚动下月并入库。
+     * 后台线程执行；HTTP 挂起至真正完成才返回（非刚受理即完成）。
+     * 客户端刷新中断等待不影响后台任务；列表仍可见「生成中」。
+     */
     @PostMapping("/export/roll-next-month")
-    public void downloadFinalNextMonth(@RequestParam("fileId") Integer fileId,
-                                       HttpServletRequest request,
-                                       HttpServletResponse response) {
+    public DeferredResult<Result<Map<String, Object>>> rollFinalNextMonth(
+            @RequestParam("fileId") Integer fileId,
+            HttpServletRequest request) {
+        DeferredResult<Result<Map<String, Object>>> deferred = new DeferredResult<>(600_000L);
+        deferred.onTimeout(() -> {
+            log.warn("机种产销生成下月等待超时（任务可能仍在后台） fileId={}", fileId);
+            if (!deferred.isSetOrExpired()) {
+                deferred.setResult(Result.error("等待超时：生成仍在后台继续，请稍后刷新列表查看"));
+            }
+        });
         try {
-            ModelProdSalesService.ExcelFileWithAccess file =
-                    modelProdSalesService.buildFinalNextMonthWorkbook(fileId, username(request));
-            writeBinaryDownload(response, file);
+            modelProdSalesService.enqueueRollFinalNextMonth(
+                    fileId,
+                    username(request),
+                    meta -> {
+                        if (deferred.isSetOrExpired()) {
+                            return;
+                        }
+                        String label = meta.get("period_label") == null
+                                ? "下月" : String.valueOf(meta.get("period_label"));
+                        String msg = meta.get("message") == null
+                                ? ("已生成「" + label + "」并写入列表")
+                                : String.valueOf(meta.get("message"));
+                        deferred.setResult(Result.success(msg, meta));
+                    },
+                    err -> {
+                        if (!deferred.isSetOrExpired()) {
+                            deferred.setResult(Result.error(err == null || err.isBlank() ? "生成下月失败" : err));
+                        }
+                    });
         } catch (IllegalArgumentException e) {
-            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+            deferred.setResult(Result.error(e.getMessage()));
         } catch (Exception e) {
-            log.error("机种产销表滚动生成下月失败 fileId={}", fileId, e);
-            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-                    e.getMessage() == null ? "生成下月失败" : e.getMessage());
+            log.error("机种产销表滚动生成下月入队失败 fileId={}", fileId, e);
+            deferred.setResult(Result.error(e.getMessage() == null ? "生成下月失败" : e.getMessage()));
         }
+        return deferred;
     }
 
     @GetMapping("/public/latest")
@@ -383,9 +411,11 @@ public class ModelProdSalesController {
 
     @GetMapping("/mine/period-overview")
     public Result<List<Map<String, Object>>> listPersonalFilesByPeriod(
-            @RequestParam("period") String period) {
+            @RequestParam("period") String period,
+            HttpServletRequest request) {
         try {
-            return Result.success("查询成功", modelProdSalesService.listPersonalFilesByPeriod(period));
+            return Result.success("查询成功",
+                    modelProdSalesService.listPersonalFilesByPeriod(period, username(request)));
         } catch (Exception e) {
             log.error("查询机种产销月版本收集进度失败 period={}", period, e);
             return Result.error(e.getMessage());
@@ -409,9 +439,9 @@ public class ModelProdSalesController {
     }
 
     @GetMapping("/mine/bundles")
-    public Result<List<Map<String, Object>>> listPersonalBundles() {
+    public Result<List<Map<String, Object>>> listPersonalBundles(HttpServletRequest request) {
         try {
-            return Result.success("查询成功", modelProdSalesService.listPersonalBundles());
+            return Result.success("查询成功", modelProdSalesService.listPersonalBundles(username(request)));
         } catch (Exception e) {
             log.error("查询机种产销月集成列表失败", e);
             return Result.error(e.getMessage());
@@ -451,9 +481,12 @@ public class ModelProdSalesController {
     }
 
     @GetMapping("/rollup-sources")
-    public Result<List<Map<String, Object>>> listRollupSources(@RequestParam("period") String period) {
+    public Result<List<Map<String, Object>>> listRollupSources(
+            @RequestParam("period") String period,
+            HttpServletRequest request) {
         try {
-            return Result.success("查询成功", modelProdSalesService.listRollupSources(period));
+            return Result.success("查询成功",
+                    modelProdSalesService.listRollupSources(period, username(request)));
         } catch (Exception e) {
             log.error("查询产销汇总可选源失败 period={}", period, e);
             return Result.error(e.getMessage());
@@ -512,10 +545,14 @@ public class ModelProdSalesController {
     public Result<Map<String, Object>> uploadRollupSource(
             @RequestParam("file") MultipartFile file,
             @RequestParam("period") String period,
+            @RequestParam(value = "acceptBnDpWarning", defaultValue = "false") boolean acceptBnDpWarning,
             HttpServletRequest request) {
         try {
             Map<String, Object> meta = modelProdSalesService.uploadRollupEditedWorkbook(
-                    file, username(request), period);
+                    file, username(request), period, acceptBnDpWarning);
+            if (Boolean.TRUE.equals(meta.get("need_bn_dp_confirm"))) {
+                return Result.success(String.valueOf(meta.get("message")), meta);
+            }
             return Result.success("手改产销表上传成功", meta);
         } catch (Exception e) {
             log.error("上传手改产销表失败 period={}", period, e);
@@ -548,6 +585,17 @@ public class ModelProdSalesController {
             return Result.success("查询成功", modelProdSalesService.listRollupHistory(period));
         } catch (Exception e) {
             log.error("查询产销汇总历史失败 period={}", period, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 当前用户在机种产销页是否为管理用户（门户 pageKey；超管恒 true） */
+    @GetMapping("/managers/me")
+    public Result<Map<String, Object>> getPageManagerMe(HttpServletRequest request) {
+        try {
+            return Result.success("查询成功", modelProdSalesService.getPageManagerMe(username(request)));
+        } catch (Exception e) {
+            log.error("查询机种产销页角色失败", e);
             return Result.error(e.getMessage());
         }
     }

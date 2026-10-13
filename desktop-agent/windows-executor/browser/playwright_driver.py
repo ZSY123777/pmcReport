@@ -3475,7 +3475,7 @@ def click_total_link() -> dict[str, Any]:
 
 @_on_pw_thread
 def flux_open_wms_entry() -> dict[str, Any]:
-    from browser.flux_wms import open_wms_new_or_direct
+    from browser.flux_wms import open_wms_new_or_direct, _close_other_flux_tabs
 
     global _page
     page = _require_page()
@@ -3484,6 +3484,10 @@ def flux_open_wms_entry() -> dict[str, Any]:
     new_page = result.pop("page", None)
     if new_page is not None:
         _page = new_page
+        try:
+            _close_other_flux_tabs(_page, logs)
+        except Exception:
+            pass
         try:
             _enable_cdp_downloads(_page, _download_dir or _default_download_dir(), logs)
         except Exception:
@@ -3495,78 +3499,179 @@ def flux_open_wms_entry() -> dict[str, Any]:
 
 @_on_pw_thread
 def flux_wms_login(username: str, credential_id: str) -> dict[str, Any]:
-    from browser.flux_wms import flux_login
+    from browser.flux_wms import flux_login, _pick_flux_tab, _close_other_flux_tabs
 
+    global _page
     logs: list[str] = []
-    page = _ensure_flux_workplace_page(logs)
+    # 登录步：只复用已有 FLUX 标签（含 logincenter），禁止 _ensure 再 new_page/goto 堆登录页
+    page = _require_page()
+    picked = _pick_flux_tab(page)
+    if picked is not None:
+        page = picked
+        _page = page
+        try:
+            page.bring_to_front()
+        except Exception:
+            pass
+        logs.append(f"登录使用已有 FLUX 标签：{getattr(page, 'url', '')}")
+    else:
+        # 极端情况：入口步未留下 FLUX 标签，才允许打开一次
+        page = _ensure_flux_workplace_page(logs, create_if_missing=True, focus=True)
+    try:
+        _close_other_flux_tabs(page, logs)
+    except Exception as exc:
+        logs.append(f"登录前清理多余标签失败：{exc}")
     password = get_secret(credential_id)
     result = flux_login(page, username, password, logs)
+    # 登录过程中若又弹出标签，再收一次
+    try:
+        keep = _pick_flux_tab(page) or page
+        _page = keep
+        _close_other_flux_tabs(keep, logs)
+    except Exception:
+        pass
     result["logs"] = logs + list(result.get("logs") or [])
     return result
 
 
-def _ensure_flux_workplace_page(logs: list[str] | None = None):
-    """切到 FLUX WMS 工作台标签；没有则新建/跳转，避免操作落到门户/本机联调页。"""
-    page = _require_page()
-    prefer = (
-        "c0104_asn_invpmc",
-        "wms_workplace",
-        "wms.apps.innolight.com",
-        "ssoclient=wms",
-    )
+def _score_flux_page_url(url: str) -> int:
+    """给 FLUX 标签打分：材料库存查询/工作台优先；纯登录入口与本机页打负分。"""
+    u = (url or "").lower()
     avoid = ("localhost", "127.0.0.1", "agentcommand", ":8091", ":8081")
+    if any(a in u for a in avoid):
+        return -1000
+    if "portal.innolight.com" in u:
+        return -50
+    # 明确登录页：不能当工作台
+    if "logincenter" in u or "/wmslogin" in u or (
+        "login" in u and "wms" in u and "workplace" not in u
+    ):
+        return -800
+    score = 0
+    if "c0104_asn_invpmc" in u:
+        score += 200
+    if "wms_workplace" in u:
+        score += 120
+    if "wms.apps.innolight.com" in u:
+        score += 40
+    # 仅有 ssoclient=wms、没有 workplace：多半是登录入口，不要压过工作台，也不要反复新建
+    if "ssoclient=wms" in u and "wms_workplace" not in u and "c0104" not in u:
+        score -= 60
+    elif "ssoclient=wms" in u:
+        score += 20
+    return score
 
-    def _score(url: str) -> int:
-        u = (url or "").lower()
-        if any(a in u for a in avoid):
-            return -1000
-        if "portal.innolight.com" in u:
-            return -50
-        # 登录页即使用 hash 带 C0104 也不能当工作台
-        if "logincenter" in u or "/wmslogin" in u or (
-            "login" in u and "wms" in u and "workplace" not in u
-        ):
-            return -1000
-        score = 0
-        for i, frag in enumerate(prefer):
-            if frag in u:
-                score += 100 - i * 10
-        return score
 
+def _pick_existing_flux_page(anchor_page, logs: list[str] | None = None):
+    """只在已有标签里选最优 FLUX 页，绝不新建/跳转。"""
+    try:
+        pages = list(anchor_page.context.pages)
+    except Exception:
+        pages = [anchor_page] if anchor_page is not None else []
     best = None
     best_score = -10_000
-    try:
-        pages = list(page.context.pages)
-    except Exception:
-        pages = [page]
     for cand in pages:
         try:
             url = cand.url or ""
         except Exception:
             continue
-        sc = _score(url)
+        sc = _score_flux_page_url(url)
         if sc > best_score:
             best_score = sc
             best = cand
+    if best is not None and logs is not None:
+        try:
+            logs.append(f"选用已有 FLUX 标签 score={best_score} url={best.url}")
+        except Exception:
+            logs.append(f"选用已有 FLUX 标签 score={best_score}")
+    return best, best_score
+
+
+def _close_extra_flux_tabs(keep_page, logs: list[str] | None = None) -> int:
+    """等待阶段：只保留当前查询标签，关掉其余 FLUX 标签（登录页/重复工作台）。"""
+    if keep_page is None:
+        return 0
+    try:
+        pages = list(keep_page.context.pages)
+    except Exception:
+        return 0
+    closed = 0
+    for cand in pages:
+        if cand is keep_page:
+            continue
+        try:
+            url = (cand.url or "").lower()
+        except Exception:
+            continue
+        is_flux = "wms.apps.innolight.com" in url or "ssoclient=wms" in url
+        if not is_flux:
+            continue
+        try:
+            cand.close()
+            closed += 1
+        except Exception:
+            continue
+    if closed and logs is not None:
+        logs.append(f"已关闭多余 FLUX 标签 {closed} 个（只保留当前查询页）")
+    return closed
+
+
+def _ensure_flux_workplace_page(
+    logs: list[str] | None = None,
+    *,
+    create_if_missing: bool = True,
+    focus: bool = True,
+):
+    """切到 FLUX WMS 工作台标签。
+
+    create_if_missing=False：只复用已有标签，绝不 new_page/goto（等待库存时必须如此，
+    否则会每轮新开登录页）。
+    focus=False：只切换内部 _page，不 bring_to_front，避免等待时浏览器来回抢焦点。
+    """
+    global _page
+    page = _require_page()
+    best, best_score = _pick_existing_flux_page(page, logs)
 
     if best is not None and best_score > 0:
-        if best is not page:
-            _focus_browser_page(best, logs)
+        if focus:
+            if best is not page:
+                _focus_browser_page(best, logs)
+            else:
+                try:
+                    best.bring_to_front()
+                except Exception:
+                    pass
+                _page = best
         else:
-            try:
-                best.bring_to_front()
-            except Exception:
-                pass
+            _page = best
+        try:
+            _close_extra_flux_tabs(best, logs)
+        except Exception:
+            pass
         return best
 
-    # 没有可用 FLUX 标签：在非 localhost 页跳转，或新开标签
+    # 等待阶段：即使只有登录入口/低分页，也死守已有标签，禁止再开
+    if not create_if_missing:
+        fallback = best if best is not None else page
+        if logs is not None:
+            try:
+                logs.append(
+                    f"等待模式不新建标签，沿用当前页 score={best_score} url={getattr(fallback, 'url', '')}"
+                )
+            except Exception:
+                logs.append("等待模式不新建标签，沿用当前页")
+        _page = fallback
+        return fallback
+
+    # 没有可用工作台：优先复用任意已有 FLUX 标签再跳转，避免堆登录页
     target = "https://wms.apps.innolight.com:18888/wms_workplace#/C0104_ASN_INVPMC"
+    avoid = ("localhost", "127.0.0.1", "agentcommand", ":8091", ":8081")
     try:
         cur = (page.url or "").lower()
     except Exception:
         cur = ""
-    use_page = page
-    if any(a in cur for a in avoid) or not cur or cur.startswith("about:"):
+    use_page = best if best is not None else page
+    if best is None and (any(a in cur for a in avoid) or not cur or cur.startswith("about:")):
         try:
             use_page = page.context.new_page()
             if logs is not None:
@@ -3577,13 +3682,23 @@ def _ensure_flux_workplace_page(logs: list[str] | None = None):
                 logs.append("无法新建标签，复用当前页打开 FLUX")
     else:
         if logs is not None:
-            logs.append(f"当前无 FLUX 标签，从本页跳转：{page.url}")
+            if best is not None:
+                logs.append(f"复用已有 FLUX 标签跳转工作台：{getattr(best, 'url', '')}")
+            else:
+                logs.append(f"当前无 FLUX 工作台，从本页跳转：{page.url}")
     try:
         use_page.goto(target, wait_until="domcontentloaded", timeout=25000)
     except Exception as exc:
         if logs is not None:
             logs.append(f"打开 FLUX 失败：{exc}")
-    _focus_browser_page(use_page, logs)
+    try:
+        _close_extra_flux_tabs(use_page, logs)
+    except Exception:
+        pass
+    if focus:
+        _focus_browser_page(use_page, logs)
+    else:
+        _page = use_page
     return use_page
 
 
@@ -3648,12 +3763,27 @@ def flux_query_plants(plants: str | None = None) -> dict[str, Any]:
 
 @_on_pw_thread
 def flux_wait_inventory(timeout: float = 2.0) -> dict[str, Any]:
-    from browser.flux_wms import flux_check_table_ready
+    from browser.flux_wms import flux_check_table_ready, _save_wait_shot
 
     logs: list[str] = []
-    page = _ensure_flux_workplace_page(logs)
-    # 瞬时检查，由 Agent 上层按 ≤2s 间隙循环并刷实时日志
-    return flux_check_table_ready(page, logs=logs)
+    # 查询等待：只复用已有标签 + 截图检查，禁止 new_page/goto/抢焦点（否则登录页会越开越多）
+    page = _ensure_flux_workplace_page(logs, create_if_missing=False, focus=False)
+    try:
+        # 等待阶段保持正常尺寸，避免后续表头勾选/导出点偏
+        _reset_chrome_zoom_100(page, logs)
+    except Exception:
+        pass
+    try:
+        # 每轮都扫一遍：只关一次后 closed=0，开销很小
+        _close_extra_flux_tabs(page, logs)
+    except Exception as exc:
+        logs.append(f"清理多余 FLUX 标签失败：{exc}")
+    shot = _save_wait_shot(page, logs)
+    # 仅在出现「查询超时」弹窗时点确认重查；平时只读底栏，不动页面
+    result = flux_check_table_ready(page, logs=logs, interact=True)
+    if shot:
+        result["screenshot"] = shot
+    return result
 
 
 @_on_pw_thread
@@ -3668,7 +3798,13 @@ def flux_export_selected(
     from browser.flux_wms import flux_select_all_and_export_download, flux_poll_export_download
 
     logs: list[str] = []
-    page = _ensure_flux_workplace_page(logs)
+    # 导出轮询同样禁止新建登录标签
+    page = _ensure_flux_workplace_page(logs, create_if_missing=not poll_only, focus=not poll_only)
+    if not poll_only:
+        try:
+            _reset_chrome_zoom_100(page, logs)
+        except Exception:
+            pass
     download_dir = Path(directory) if directory else (_download_dir or _default_download_dir())
     download_dir.mkdir(parents=True, exist_ok=True)
     assert_safe_path(download_dir)

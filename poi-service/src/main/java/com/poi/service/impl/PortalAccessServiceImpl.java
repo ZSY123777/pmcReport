@@ -90,7 +90,7 @@ public class PortalAccessServiceImpl implements PortalAccessService {
     }
 
     private static List<String> defaultRolePageKeys() {
-        return new ArrayList<String>(PortalPageCatalog.allPageKeys());
+        return PortalPageCatalog.defaultRolePageKeys();
     }
 
     private PortalRole findRoleByKey(String roleKey) {
@@ -263,21 +263,38 @@ public class PortalAccessServiceImpl implements PortalAccessService {
             out.put("mode", "manager_all");
             return out;
         }
+        List<String> keys = resolveUserPageKeys(name);
+        out.put("pageKeys", keys);
+        out.put("mode", getUserRoleIds(name).isEmpty() ? "default_role" : "assigned_roles");
+        return out;
+    }
+
+    @Override
+    public boolean userHasPageKey(String username, String pageKey) {
+        if (!StringUtils.hasText(pageKey)) {
+            return false;
+        }
+        String name = String.valueOf(username == null ? "" : username).trim();
+        if (!StringUtils.hasText(name)) {
+            return false;
+        }
+        if (fileVaultAuthService.isManager(name)) {
+            return true;
+        }
+        ensurePortalRolesSeeded();
+        return resolveUserPageKeys(name).contains(pageKey.trim());
+    }
+
+    private List<String> resolveUserPageKeys(String name) {
         List<Long> roleIds = getUserRoleIds(name);
         if (roleIds.isEmpty()) {
-            // 未分配角色：走 default 角色（全员默认）
             PortalRole def = findRoleByKey("default");
-            List<String> keys = def == null ? defaultRolePageKeys() : getRolePageKeys(def.getId());
-            out.put("pageKeys", keys);
-            out.put("mode", "default_role");
-            return out;
+            return def == null ? defaultRolePageKeys() : getRolePageKeys(def.getId());
         }
         LinkedHashSet<String> keys = new LinkedHashSet<>();
         for (Long roleId : roleIds) {
             keys.addAll(getRolePageKeys(roleId));
         }
-        out.put("pageKeys", new ArrayList<>(keys));
-        out.put("mode", "assigned_roles");
-        return out;
+        return new ArrayList<>(keys);
     }
 }

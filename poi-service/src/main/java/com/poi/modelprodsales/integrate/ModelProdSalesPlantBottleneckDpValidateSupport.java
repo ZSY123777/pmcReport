@@ -14,6 +14,7 @@ import org.apache.poi.xssf.usermodel.DefaultIndexedColorMap;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFColor;
 
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -21,9 +22,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 第三步「生成产销表」：厂别表（或无厂别时「汇总」）写出并求值后，
- * 同套同列若「瓶颈投产-物料 &gt; 投产计划-DP」，相关格标红底，并返回提醒文案（不中断生成）。
+ * 第三步「生成产销表」/ 第四步「上传手改」：厂别表（或无厂别时「汇总」）写出并求值后，
+ * 同套同列若「瓶颈投产-物料 &gt; 投产计划-DP」，相关格标红底，并返回提醒文案（不中断）。
+ * 瓶颈投产-物料为空或 0 仍参与对比（空按 0）；投产计划-DP 为空亦按 0。
  * 仅周列（表头如 26/9/8）；月列、Total、备注不比。
+ * <p>按<strong>已选月版本</strong>限制：只比对该月及之后的周（如 10 月版本不比对 9 月及更早周）。</p>
  */
 public final class ModelProdSalesPlantBottleneckDpValidateSupport {
 
@@ -37,10 +40,17 @@ public final class ModelProdSalesPlantBottleneckDpValidateSupport {
     }
 
     /**
-     * 先对相关表求值，再检查厂别表；若无厂别表则检查「汇总」。
-     * 超限时标红相关格，返回提醒列表（不抛错）。
+     * 使用 {@link ModelProdSalesLayout#periodAnchor()} 作为月版本（无锚点则比对全部周列）。
      */
     public static List<String> validateAfterEvaluate(Workbook wb, ModelProdSalesIntegrateLog log) {
+        return validateAfterEvaluate(wb, log, ModelProdSalesLayout.periodAnchor());
+    }
+
+    /**
+     * @param periodYm 已选月版本；该月之前的周列跳过；null 则比对全部周列
+     */
+    public static List<String> validateAfterEvaluate(Workbook wb, ModelProdSalesIntegrateLog log,
+                                                     YearMonth periodYm) {
         if (wb == null) {
             return Collections.emptyList();
         }
@@ -67,18 +77,20 @@ public final class ModelProdSalesPlantBottleneckDpValidateSupport {
         List<String> warnings = new ArrayList<String>();
         Map<CellStyle, CellStyle> redStyleCache = new IdentityHashMap<CellStyle, CellStyle>();
         for (Sheet sheet : targets) {
-            collectAndMark(sheet, warnings, redStyleCache);
+            collectAndMark(sheet, warnings, redStyleCache, periodYm);
         }
         if (log != null && !warnings.isEmpty()) {
             log.info("瓶颈投产-物料 > 投产计划-DP：共 " + warnings.size()
-                    + " 处，已在 Excel 标红（不中断生成）");
+                    + " 处（仅 " + (periodYm == null ? "全部周" : periodYm + " 及之后周")
+                    + "），已在 Excel 标红（不中断）");
             log.stat("bn_gt_dp_warnings", warnings.size());
         }
         return warnings;
     }
 
     private static void collectAndMark(Sheet sheet, List<String> warnings,
-                                       Map<CellStyle, CellStyle> redStyleCache) {
+                                       Map<CellStyle, CellStyle> redStyleCache,
+                                       YearMonth periodYm) {
         int catCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
         if (catCol < 0) {
             catCol = ModelProdSalesLayout.colItem();
@@ -109,20 +121,27 @@ public final class ModelProdSalesPlantBottleneckDpValidateSupport {
                     + "「" + sheet.getSheetName() + "」";
             for (int c = dynStart; c < lastCol; c++) {
                 String label = ModelProdSalesCellReader.read(sheet, headerRow0, c);
-                if (ModelProdSalesBundleAlignedLayout.parseWeekLabel(label) == null) {
+                int[] week = ModelProdSalesBundleAlignedLayout.parseWeekLabel(label);
+                if (week == null) {
                     continue;
                 }
-                Double bn = readNumeric(sheet, bnRow, c);
-                Double dp = readNumeric(sheet, dpRow, c);
-                if (bn == null || dp == null) {
-                    continue;
+                // 已选月之前的周不做比对（如 10 月版本跳过 9 月及更早）
+                if (periodYm != null) {
+                    YearMonth weekYm = YearMonth.of(week[0], week[1]);
+                    if (weekYm.isBefore(periodYm)) {
+                        continue;
+                    }
                 }
-                if (bn.doubleValue() > dp.doubleValue() + TOLERANCE) {
+                Double bnRaw = readNumeric(sheet, bnRow, c);
+                Double dpRaw = readNumeric(sheet, dpRow, c);
+                double bn = bnRaw == null ? 0.0 : bnRaw.doubleValue();
+                double dp = dpRaw == null ? 0.0 : dpRaw.doubleValue();
+                if (bn > dp + TOLERANCE) {
                     markRed(sheet, bnRow, c, redStyleCache);
                     markRed(sheet, dpRow, c, redStyleCache);
                     warnings.add(hint + "列「" + label.trim()
-                            + "」：瓶颈投产-物料(" + formatNum(bn) + ") > 投产计划-DP("
-                            + formatNum(dp) + ")");
+                            + "」：瓶颈投产-物料(" + formatNum(bnRaw) + ") > 投产计划-DP("
+                            + formatNum(dpRaw) + ")");
                 }
             }
         }
@@ -249,7 +268,7 @@ public final class ModelProdSalesPlantBottleneckDpValidateSupport {
 
     private static String formatNum(Double v) {
         if (v == null) {
-            return "-";
+            return "空→0";
         }
         double d = v.doubleValue();
         if (Math.rint(d) == d) {
