@@ -54,12 +54,35 @@ export async function getCommandDetail(commandId) {
   return data.data
 }
 
+/** 测试 Agent 页面的业务目录（数据库）。返回与页面 COMMANDS 同构的数组。 */
+export async function listBusinesses() {
+  const { data } = await client.get('/agent/businesses')
+  if (data.code !== 200) {
+    throw new Error(data.message || '查询业务目录失败')
+  }
+  return data.data || []
+}
+
 export async function listCommands(params = {}) {
   const { data } = await client.get('/agent/commands', { params })
   if (data.code !== 200) {
     throw new Error(data.message || '查询列表失败')
   }
   return data.data || []
+}
+
+export async function listCommandFiles(commandId) {
+  const { data } = await pollClient.get(`/agent/commands/${encodeURIComponent(commandId)}/files`)
+  if (data.code !== 200) {
+    throw new Error(data.message || '查询导出文件失败')
+  }
+  return data.data || []
+}
+
+/** 导出入库文件下载地址（后端以 Content-Disposition: attachment 返回原始字节）。 */
+export function getFileDownloadUrl(commandId, fileId) {
+  const seg = fileId ? `/file/${fileId}` : '/file'
+  return `${getApiBase()}/agent/commands/${encodeURIComponent(commandId)}${seg}`
 }
 
 /** 统一停止执行：可不传 commandId，自动停当前在跑任务 */

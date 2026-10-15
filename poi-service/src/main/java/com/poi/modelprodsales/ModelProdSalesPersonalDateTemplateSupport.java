@@ -32,7 +32,8 @@ import java.util.Map;
 /**
  * 步骤 2：主数据 → 日期模板（现生成）。
  * <p>
- * 用主数据行匹配公共 PCS_DP_DETAIL（项目代码↔项目号），展开业务分类行。
+ * 用主数据行匹配公共 PCS_DP_DETAIL（项目代码↔项目号）做字段补全，展开业务分类行。
+ * 匹配不上的项目号仍写入模板，仅在结果中带提醒文案（不阻断生成）。
  * <b>日期模板</b>动态列（与产销表不同，无桥接 Total/差异/备注）：
  * <ul>
  *   <li>历史周（过期区，默认折叠）：本年锚点之前；不足 {@link #MIN_HISTORY_MONTHS} 时补上年（如 1 月 → 上年 10–12）</li>
@@ -42,6 +43,49 @@ import java.util.Map;
  * 产销表仍是：月列 → 空 → Total/差异/备注 → 空 → 周列（见 {@link ModelProdSalesLayout}）。
  */
 public final class ModelProdSalesPersonalDateTemplateSupport {
+
+    /** 生成产销填写模板的结果：文件字节 + 可选 PCS 未匹配提醒 */
+    public static final class DateTemplateBuildResult {
+        private final byte[] bytes;
+        private final List<String> unmatchedProjectCodes;
+
+        DateTemplateBuildResult(byte[] bytes, List<String> unmatchedProjectCodes) {
+            this.bytes = bytes == null ? new byte[0] : bytes;
+            this.unmatchedProjectCodes = unmatchedProjectCodes == null
+                    ? List.of()
+                    : List.copyOf(unmatchedProjectCodes);
+        }
+
+        public byte[] getBytes() {
+            return bytes;
+        }
+
+        public List<String> getUnmatchedProjectCodes() {
+            return unmatchedProjectCodes;
+        }
+
+        /** 无可提醒时返回 null */
+        public String getWarningMessage() {
+            if (unmatchedProjectCodes.isEmpty()) {
+                return null;
+            }
+            int maxShow = 15;
+            StringBuilder sb = new StringBuilder();
+            sb.append("以下项目号未在公共区 PCS_DP_DETAIL 中匹配到（模板已生成，相关字段需自行填写）：");
+            int n = unmatchedProjectCodes.size();
+            int show = Math.min(n, maxShow);
+            for (int i = 0; i < show; i++) {
+                if (i > 0) {
+                    sb.append('、');
+                }
+                sb.append(unmatchedProjectCodes.get(i));
+            }
+            if (n > maxShow) {
+                sb.append(" 等共 ").append(n).append(" 个");
+            }
+            return sb.toString();
+        }
+    }
 
     /** 自当月起向前滚动覆盖的月数（可跨年） */
     static final int ROLLING_MONTHS = 24;
@@ -98,7 +142,8 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         return 16;
     }
 
-    static byte[] buildDateTemplate(byte[] masterBytes, byte[] pcsBytes, String yearsCsv) throws IOException {
+    static DateTemplateBuildResult buildDateTemplate(byte[] masterBytes, byte[] pcsBytes, String yearsCsv)
+            throws IOException {
         return buildDateTemplate(masterBytes, pcsBytes, yearsCsv, java.time.YearMonth.now());
     }
 
@@ -108,17 +153,20 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
      * @param yearsCsv    保留兼容，忽略
      * @param periodYm    月版本锚点；空则当月
      */
-    static byte[] buildDateTemplate(byte[] masterBytes, byte[] pcsBytes, String yearsCsv,
-                                    java.time.YearMonth periodYm) throws IOException {
+    static DateTemplateBuildResult buildDateTemplate(byte[] masterBytes, byte[] pcsBytes, String yearsCsv,
+                                                     java.time.YearMonth periodYm) throws IOException {
         List<Map<String, String>> masters = readMasterRows(masterBytes);
         return buildDateTemplateFromMasterRows(masters, pcsBytes, yearsCsv, periodYm);
     }
 
     /**
      * 多份主数据行汇总生成产销数据模板（同表头纵向叠加）。
+     * 项目号匹配不上 PCS 时仍写入模板，并在 {@link DateTemplateBuildResult#getWarningMessage()} 中提醒。
      */
-    static byte[] buildDateTemplateFromMasterRows(List<Map<String, String>> masters, byte[] pcsBytes,
-                                                  String yearsCsv, java.time.YearMonth periodYm)
+    static DateTemplateBuildResult buildDateTemplateFromMasterRows(List<Map<String, String>> masters,
+                                                                   byte[] pcsBytes,
+                                                                   String yearsCsv,
+                                                                   java.time.YearMonth periodYm)
             throws IOException {
         if (pcsBytes == null || pcsBytes.length == 0) {
             throw new IllegalArgumentException("请先在公共数据区上传 PCS_DP_DETAIL，再生成日期模板");
@@ -132,7 +180,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                     "公共区 PCS_DP_DETAIL 未解析到「项目号」数据。请确认表头含「项目号」列，且有有效数据行。");
         }
         DateCols cols = DateCols.of(periodYm != null ? periodYm : java.time.YearMonth.now());
-        // 匹配不到 PCS 时对应列留空，不阻断生成
+        // 匹配不到 PCS：仍写入套行；补全列留空；收集项目号供前端提醒
 
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             Sheet sheet = wb.createSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
@@ -152,11 +200,16 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                 }
             }
 
+            List<String> unmatched = new ArrayList<>();
+            java.util.LinkedHashSet<String> unmatchedSeen = new java.util.LinkedHashSet<>();
+
             for (Map<String, String> master : masters) {
                 String projectCode = masterProjectCode(master);
-                // 仅写入与 PCS 项目号匹配到的项目信息；未匹配不进填报模板
                 if (lookupPcs(pcsByProjectNo, projectCode) == null) {
-                    continue;
+                    String label = isBlank(projectCode) ? "（空项目号）" : projectCode.trim();
+                    if (unmatchedSeen.add(label)) {
+                        unmatched.add(label);
+                    }
                 }
                 Map<String, String> enriched = enrichFromPcs(master, pcsByProjectNo);
                 int blockStart = rowIdx;
@@ -196,15 +249,14 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             }
 
             if (rowIdx <= ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW) {
-                throw new IllegalArgumentException(
-                        "项目信息无一与 PCS「项目号」匹配，未写入填报行。请核对项目号后重试。");
+                throw new IllegalArgumentException("主数据无有效行，未写入填报行。请核对项目信息后重试。");
             }
 
             applyColumnWidths(sheet, cols, bizCol);
             ModelProdSalesTemplateFormats.applyTextColumnDefaults(sheet, 0, cols.fixedCount);
 
             wb.write(bos);
-            return bos.toByteArray();
+            return new DateTemplateBuildResult(bos.toByteArray(), unmatched);
         }
     }
 

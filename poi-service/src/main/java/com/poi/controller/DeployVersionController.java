@@ -1,6 +1,7 @@
 package com.poi.controller;
 
 import com.poi.common.Result;
+import com.poi.schema.SysBizAuditService;
 import com.poi.service.DeployVersionService;
 import com.poi.service.FileVaultAuthService;
 import com.poi.util.ApiMessageUtils;
@@ -31,6 +32,9 @@ public class DeployVersionController {
     @Autowired
     private FileVaultAuthService fileVaultAuthService;
 
+    @Autowired(required = false)
+    private SysBizAuditService bizAuditService;
+
     @GetMapping("/overview")
     public Result<Map<String, Object>> overview(HttpServletRequest request) {
         try {
@@ -58,8 +62,13 @@ public class DeployVersionController {
             if (body == null || !StringUtils.hasText(body.getVersion())) {
                 throw new IllegalArgumentException("version 不能为空");
             }
-            return Result.success("版本切换已提交",
-                    deployVersionService.activate(body.getVersion().trim(), body.isAgentOnly(), operator));
+            Map<String, Object> data = deployVersionService.activate(
+                    body.getVersion().trim(), body.isAgentOnly(), operator);
+            if (bizAuditService != null) {
+                bizAuditService.ok(SysBizAuditService.MOD_DEPLOY, "activate", operator, "version",
+                        body.getVersion().trim(), "切换版本 " + body.getVersion().trim(), data);
+            }
+            return Result.success("版本切换已提交", data);
         } catch (Exception e) {
             return ApiMessageUtils.failResult(e, "切换版本失败", log);
         }
@@ -69,7 +78,12 @@ public class DeployVersionController {
     public Result<Map<String, Object>> rollback(HttpServletRequest request) {
         try {
             String operator = requireManager(request);
-            return Result.success("已回滚到上次成功版本", deployVersionService.rollbackLastSuccess(operator));
+            Map<String, Object> data = deployVersionService.rollbackLastSuccess(operator);
+            if (bizAuditService != null) {
+                bizAuditService.ok(SysBizAuditService.MOD_DEPLOY, "rollback", operator, "version",
+                        null, "回滚到上次成功版本", data);
+            }
+            return Result.success("已回滚到上次成功版本", data);
         } catch (Exception e) {
             return ApiMessageUtils.failResult(e, "回滚失败", log);
         }
@@ -124,8 +138,12 @@ public class DeployVersionController {
             if (body == null || !StringUtils.hasText(body.getVersion())) {
                 throw new IllegalArgumentException("version 不能为空");
             }
-            return Result.success("版本已删除",
-                    deployVersionService.deleteVersion(body.getVersion().trim(), operator));
+            Map<String, Object> data = deployVersionService.deleteVersion(body.getVersion().trim(), operator);
+            if (bizAuditService != null) {
+                bizAuditService.ok(SysBizAuditService.MOD_DEPLOY, "delete", operator, "version",
+                        body.getVersion().trim(), "删除版本 " + body.getVersion().trim(), data);
+            }
+            return Result.success("版本已删除", data);
         } catch (Exception e) {
             return ApiMessageUtils.failResult(e, "删除版本失败", log);
         }

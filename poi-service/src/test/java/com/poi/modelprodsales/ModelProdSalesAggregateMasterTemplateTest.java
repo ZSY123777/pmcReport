@@ -34,7 +34,7 @@ class ModelProdSalesAggregateMasterTemplateTest {
 
         byte[] pcs = minimalPcs("P1", "大机种X");
         byte[] out = ModelProdSalesPersonalDateTemplateSupport.buildDateTemplateFromMasterRows(
-                aggregated, pcs, null, YearMonth.of(2026, 8));
+                aggregated, pcs, null, YearMonth.of(2026, 8)).getBytes();
         try (Workbook wb = new XSSFWorkbook(new ByteArrayInputStream(out))) {
             Sheet sheet = wb.getSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
             int headerRow0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;

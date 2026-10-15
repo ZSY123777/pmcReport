@@ -2,6 +2,7 @@
 # 部署版本中控：list / status / activate / rollback / register
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY_DIR="${DEPLOY_DIR:-/home/l/local/budget}"
 AGENT_DIR="${AGENT_DIR:-/home/l/local/desktop-agent}"
 RELEASES_DIR="$DEPLOY_DIR/releases"
@@ -325,35 +326,24 @@ cmd_activate() {
   fi
   local job_id
   job_id="$(append_job "activate" "$version" "running" "$operator" "")"
-  log "开始激活版本 $version (agent_only=$agent_only) job=$job_id"
+  log "开始激活版本 $version (agent_only=$agent_only) job=$job_id（精确激活）"
 
-  local remote_parent
-  remote_parent="$(dirname "$AGENT_DIR")"
-  if [[ -f "$rel/desktop-agent.tgz" ]]; then
-    mkdir -p "$remote_parent" "$AGENT_DIR/data"
-    tar -xzf "$rel/desktop-agent.tgz" -C "$remote_parent"
-    chmod +x "$AGENT_DIR/run.py" "$AGENT_DIR/scripts/ubuntu/"*.sh 2>/dev/null || true
-    log "agent 已解压"
+  # 统一走 activate-exact-version.sh：强制版本号、按名取 jar、tgz 后写标记并校验
+  local exact=""
+  for candidate in \
+    "$SCRIPT_DIR/activate-exact-version.sh" \
+    "$DEPLOY_DIR/scripts/activate-exact-version.sh"
+  do
+    [[ -f "$candidate" ]] && { exact="$candidate"; break; }
+  done
+  if [[ -z "$exact" ]]; then
+    log "ERROR: 缺少 activate-exact-version.sh"
+    exit 1
   fi
 
-  if [[ "$agent_only" == "1" ]]; then
-    if [[ -f "$AGENT_DIR/scripts/ubuntu/start.sh" ]]; then
-      cd "$AGENT_DIR"
-      python3 "$AGENT_DIR/run.py" stop || true
-      bash "$AGENT_DIR/scripts/ubuntu/start.sh"
-    fi
-  else
-    [[ -f "$rel/dist.zip" ]] && cp -f "$rel/dist.zip" "$DEPLOY_DIR/dist.zip"
-    local jar_name="${BACKEND_JAR_NAME:-poi-service.jar}"
-    if [[ -f "$rel/$jar_name" ]]; then
-      mkdir -p "$DEPLOY_DIR/jar"
-      cp -f "$rel/$jar_name" "$DEPLOY_DIR/jar/${jar_name}.new"
-    fi
-    [[ -f "$rel/manifest.json" ]] && cp -f "$rel/manifest.json" "$MANIFEST_LIVE"
-    DEPLOY_DIR="$DEPLOY_DIR" AGENT_DIR="$AGENT_DIR" DEPLOY_VERSION="$version" \
-      BACKEND_JAR_NEW_PATH="$DEPLOY_DIR/jar/${jar_name}.new" \
-      bash "$DEPLOY_DIR/deploy.sh"
-  fi
+  local args=("$version")
+  [[ "$agent_only" == "1" ]] && args+=(--agent-only)
+  DEPLOY_DIR="$DEPLOY_DIR" AGENT_DIR="$AGENT_DIR" bash "$exact" "${args[@]}"
 
   printf '%s\n' "$version" >"$ACTIVE_FILE"
   append_job "activate" "$version" "ok" "$operator" "completed"

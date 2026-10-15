@@ -9,6 +9,7 @@ import com.poi.feishu.FeishuPmcNotifyConfigService.BotUpsertRequest;
 import com.poi.feishu.FeishuPmcNotifyConfigService.ChatUpsertRequest;
 import com.poi.feishu.FeishuPmcNotifyConfigService.NotifyConfig;
 import com.poi.feishu.FeishuPmcNotifyConfigService.PersonUpsertRequest;
+import com.poi.feishu.FeishuPushOutboxService;
 import com.poi.service.FileVaultAuthService;
 import com.poi.util.ApiMessageUtils;
 import lombok.Data;
@@ -41,7 +42,29 @@ public class FeishuPmcNotifyController {
     private FeishuPmcNotifyConfigService configService;
 
     @Autowired
+    private FeishuPushOutboxService outboxService;
+
+    @Autowired
     private FileVaultAuthService fileVaultAuthService;
+
+    /** 私信 / 群通知推送记录（Outbox 审计） */
+    @GetMapping("/outbox")
+    public Result<Map<String, Object>> listOutbox(
+            @RequestParam(value = "channel", required = false) String channel,
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "formNo", required = false) String formNo,
+            @RequestParam(value = "eventKey", required = false) String eventKey,
+            @RequestParam(value = "page", defaultValue = "1") int page,
+            @RequestParam(value = "size", defaultValue = "20") int size,
+            HttpServletRequest request) {
+        try {
+            requireManager(request);
+            return Result.success("查询成功",
+                    outboxService.listHistory(channel, status, formNo, eventKey, page, size));
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "加载推送记录失败", log);
+        }
+    }
 
     @GetMapping("/config")
     public Result<Map<String, Object>> getConfig(HttpServletRequest request) {
@@ -198,6 +221,22 @@ public class FeishuPmcNotifyController {
             String event = body == null ? null : body.getEventKey();
             List<String> chats = body == null ? null : body.getChatIds();
             int sent = configService.sendTest(botKey, event, chats);
+            int total = chats != null && !chats.isEmpty()
+                    ? chats.size()
+                    : configService.selectedChatIds().size();
+            String recipients = configService.describeGroupRecipients();
+            boolean ok = sent > 0 && (total <= 0 || sent >= total);
+            outboxService.recordDirect(
+                    FeishuPushOutboxService.BIZ_OUTTH_FORM,
+                    StringUtils.hasText(event) ? event : "test",
+                    null,
+                    FeishuPushOutboxService.CHANNEL_GROUP_TEXT,
+                    FeishuPushOutboxService.MSG_TEXT,
+                    "【群测试】sent=" + sent + (total > 0 ? "/" + total : ""),
+                    null,
+                    recipients,
+                    ok,
+                    "群测试 sent=" + sent + (total > 0 ? "/" + total : ""));
             return Result.success("测试消息已发送到 " + sent + " 个群", Map.of("sent", sent));
         } catch (Exception e) {
             return ApiMessageUtils.failResult(e, "发送测试消息失败", log);
@@ -217,6 +256,31 @@ public class FeishuPmcNotifyController {
             List<String> openIds = body == null ? null : body.getOpenIds();
             Map<String, Object> result = configService.sendDmTest(botKey, event, openIds);
             int sent = result.get("sent") instanceof Number ? ((Number) result.get("sent")).intValue() : 0;
+            int total = result.get("total") instanceof Number ? ((Number) result.get("total")).intValue() : 0;
+            @SuppressWarnings("unchecked")
+            List<String> okNames = result.get("ok") instanceof List
+                    ? (List<String>) result.get("ok")
+                    : java.util.Collections.emptyList();
+            String recipients = okNames.isEmpty() ? "" : String.join("、", okNames);
+            Object failObj = result.get("fail");
+            if (failObj instanceof List && !((List<?>) failObj).isEmpty()) {
+                String failPart = ((List<?>) failObj).stream()
+                        .map(String::valueOf)
+                        .collect(java.util.stream.Collectors.joining("、"));
+                recipients = (StringUtils.hasText(recipients) ? recipients + "；失败：" : "失败：") + failPart;
+            }
+            boolean ok = sent > 0 && sent >= total;
+            outboxService.recordDirect(
+                    FeishuPushOutboxService.BIZ_OUTTH_FORM,
+                    StringUtils.hasText(event) ? event : "test",
+                    null,
+                    FeishuPushOutboxService.CHANNEL_DM,
+                    FeishuPushOutboxService.MSG_TEXT,
+                    "【私信测试】sent=" + sent + "/" + total,
+                    null,
+                    recipients,
+                    ok,
+                    "私信测试 sent=" + sent + "/" + total);
             return Result.success("私信测试已发送到 " + sent + " 人", result);
         } catch (Exception e) {
             return ApiMessageUtils.failResult(e, "私信测试失败", log);

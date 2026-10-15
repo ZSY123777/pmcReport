@@ -1,0 +1,24 @@
+ZIP ENTRIES (count=9):
+  [Content_Types].xml  (1052 bytes)
+  _rels/.rels  (585 bytes)
+  docProps/app.xml  (183 bytes)
+  docProps/core.xml  (432 bytes)
+  xl/sharedStrings.xml  (137 bytes)
+  xl/styles.xml  (1178 bytes)
+  xl/workbook.xml  (375 bytes)
+  xl/_rels/workbook.xml.rels  (563 bytes)
+  xl/worksheets/sheet1.xml  (540313435 bytes)
+---- xl/workbook.xml (first 2000 chars) ----
+<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><workbookPr date1904="false"/><bookViews><workbookView activeTab="0"/></bookViews><sheets><sheet name="材料库存查询(新-PMC)_PMC)" r:id="rId3" sheetId="1"/></sheets></workbook>
+---- sharedStrings.xml size=137, first 1500 chars ----
+<?xml version="1.0" encoding="UTF-8"?>
+<sst count="0" uniqueCount="0" xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>
+WS FILES: ['xl/worksheets/sheet1.xml']
+---- xl/worksheets/sheet1.xml size=529934850 first 3000 chars ----
+<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1"/><sheetViews><sheetView workbookViewId="0" tabSelected="true"/></sheetViews><sheetFormatPr defaultRowHeight="15.0" baseColWidth="20"/><sheetData>
+<row r="1">
+<c r="A1" s="1" t="inlineStr"><is><t>收料厂区</t></is></c><c r="B1" s="1" t="inlineStr"><is><t>当前厂区</t></is></c><c r="C1" s="1" t="inlineStr"><is><t>区域</t></is></c><c r="D1" s="1" t="inlineStr"><is><t>PO</t></is></c><c r="E1" s="1" t="inlineStr"><is><t>料号</t></is></c><c r="F1" s="1" t="inlineStr"><is><t>SN</t></is></c><c r="G1" s="1" t="inlineStr"><is><t>母SN</t></is></c><c r="H1" s="1" t="inlineStr"><is><t>储位</t></is></c><c r="I1" s="1" t="inlineStr"><is><t>容器号</t></is></c><c r="J1" s="1" t="inlineStr"><is><t>供应商</t></is></c><c r="K1" s="1" t="inlineStr"><is><t>供应商描述</t></is></c><c r="L1" s="1" t="inlineStr"><is><t>版本</t></is></c><c r="M1" s="1" t="inlineStr"><is><t>品名</t></is></c><c r="N1" s="1" t="inlineStr"><is><t>规格</t></is></c><c r="O1" s="1" t="inlineStr"><is><t>品类</t></is></c><c r="P1" s="1" t="inlineStr"><is><t>LineNum</t></is></c><c r="Q1" s="1" t="inlineStr"><is><t>原始接收数量</t></is></c><c r="R1" s="1" t="inlineStr"><is><t>数量</t></is></c><c r="S1" s="1" t="inlineStr"><is><t>供应商批次</t></is></c><c r="T1" s="1" t="inlineStr"><is><t>质量状态</t></is></c><c r="U1" s="1" t="inlineStr"><is><t>DateCode</t></is></c><c r="V1" s="1" t="inlineStr"><is><t>有效期</t></is></c><c r="W1" s="1" t="inlineStr"><is><t>收料时间</t></is></c><c r="X1" s="1" t="inlineStr"><is><t>来料日期</t></is></c><c r="Y1" s="1" t="inlineStr"><is><t>收料人</t></is></c><c r="Z1" s="1" t="inlineStr"><is><t>仓别</t></is></c><c r="AA1" s="1" t="inlineStr"><is><t>包装方式</t></is></c><c r="AB1" s="1" t="inlineStr"><is><t>重检次数</t></is></c><c r="AC1" s="1" t="inlineStr"><is><t>原物料条码</t></is></c><c r="AD1" s="1" t="inlineStr"><is><t>SAP批次</t></is></c><c r="AE1" s="1" t="inlineStr"><is><t>禁用</t></is></c><c r="AF1" s="1" t="inlineStr"><is><t>HOLD原因</t></is></c><c r="AG1" s="1" t="inlineStr"><is><t>HOLD类型</t></is></c><c r="AH1" s="1" t="inlineStr"><is><t>HOLD人</t></is></c><c r="AI1" s="1" t="inlineStr"><is><t>HOLD时间</t></is></c></row>
+<row r="2">
+<c r="A2" t="inlineStr"><is><t>1000</t></is></c><c r="B2" t="inlineStr"><is><t>1000</t></is></c><c r="C2" t="inlineStr"><is><t></t></is></c><c r="D2" t="inlineStr"><is><t>7200001871</t></is></c><c r="E2" t="inlineStr"><is><t>283-0142-31</t></is></c><c r="F2" t="inlineStr"><is><t>XCS26A1502EF</t></is></c><c r="G2" t="inlineStr"><is><t></t></is></c><c r="H2" t="inlineStr"><is><t></t></is></c><c r="I2" t="inlineStr"><is><t></t></is></c><c r="J2" t="inlineStr"><is><t>200080</t></is></c><c r="K2" t="inlineStr"><is><t>PHOTONTECK COMPANY LIMITED</t></is></c><c r="L2" t="inlineStr"><is><t>1A</t></is></c><c r="M2" t="inlineStr"><is><t>EML</t></is></c><c r="N2" t="inlineStr"><is><t>Chip,1311nm,cooled EML</t></is></c><c r="O2" t="inlineStr"><is><t>光有源</t></is></c><c r="P2" t="inlineStr"><is><t>10<

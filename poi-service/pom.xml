@@ -101,6 +101,19 @@
 
     <build>
         <finalName>poi-service</finalName>
+        <!-- sql/ 随 jar 打包到 classpath:db/patches/，供启动/缺表时自动补齐 -->
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <resource>
+                <directory>sql</directory>
+                <targetPath>db/patches</targetPath>
+                <includes>
+                    <include>**/*.sql</include>
+                </includes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RPA Studio · 轻量级流程自动化平台</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">⚡</div>
+        <div>
+          <div class="brand-name">RPA Studio</div>
+          <div class="brand-sub">轻量级流程自动化</div>
+        </div>
+      </div>
+      <nav class="nav">
+        <button class="nav-item" data-view="designer" data-active>
+          <span class="nav-icon">🧩</span><span>任务配置</span>
+        </button>
+        <button class="nav-item" data-view="run">
+          <span class="nav-icon">▶️</span><span>执行中心</span>
+        </button>
+        <button class="nav-item" data-view="admin">
+          <span class="nav-icon">📊</span><span>管理台</span>
+        </button>
+      </nav>
+      <div class="sidebar-foot">
+        <a class="demo-link" href="/demo" target="_blank">🧪 打开示例页面</a>
+        <div class="health" id="health">服务：检测中…</div>
+      </div>
+    </aside>
+    <main class="content">
+      <div class="view" id="view-designer"></div>
+      <div class="view" id="view-run" hidden></div>
+      <div class="view" id="view-admin" hidden></div>
+    </main>
+  </div>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

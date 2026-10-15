@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     )
 
     windows_executor_url: str = "http://127.0.0.1:18080"
+    # MaaFramework 引擎（Node，图像识别 RPA）。out_th_export / wms_flux_material_stock 由此承载。
+    maa_rpa_url: str = "http://127.0.0.1:18082"
+    maa_rpa_poll_seconds: float = 3.0
+    # FLUX 多厂区查询最长 15 分钟，整体超时留足余量
+    maa_rpa_timeout_seconds: float = 1800.0
     agent_host: str = "0.0.0.0"
     agent_port: int = 18081
     wait_after_action: float = 0.2

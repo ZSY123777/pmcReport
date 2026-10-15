@@ -557,6 +557,34 @@ public class FeishuPmcNotifyConfigService {
         return resolveBizDmRecipients(creatorUsername).size();
     }
 
+    /** 推送记录用：私信收件人姓名摘要 */
+    public String describeDmRecipients(String creatorUsername) {
+        List<AtMention> list = resolveBizDmRecipients(creatorUsername);
+        if (list.isEmpty()) return "";
+        return list.stream()
+                .map(m -> StringUtils.hasText(m.getName()) ? m.getName().trim() : m.getOpenId())
+                .filter(StringUtils::hasText)
+                .collect(Collectors.joining("、"));
+    }
+
+    /** 推送记录用：已勾选推送群名称摘要 */
+    public String describeGroupRecipients() {
+        FeishuBot bot = findByFeature(FEATURE_OUTTH_FORM);
+        if (bot == null) bot = findByKey(BOT_PMC);
+        if (bot == null) return "";
+        List<String> names = new ArrayList<>();
+        for (String chatId : listSelectedChatIds(bot.getId())) {
+            if (!StringUtils.hasText(chatId)) continue;
+            FeishuChat chat = findChatByOcId(chatId.trim());
+            if (chat != null && StringUtils.hasText(chat.getName())) {
+                names.add(chat.getName().trim());
+            } else {
+                names.add(chatId.trim());
+            }
+        }
+        return String.join("、", names);
+    }
+
     /** @deprecated 无创建人时仅统计物料管理员 */
     public int dmRecipientCount() {
         return dmRecipientCount(null);
@@ -954,30 +982,27 @@ public class FeishuPmcNotifyConfigService {
     }
 
     /**
-     * 失败重试：按单号从库重渲染建单物料表 PNG，再发群/私信。
-     * 不依赖落库的二进制载荷。
+     * 按单号从库重渲染建单物料表 PNG（预览/重发共用，不依赖落库二进制）。
+     * @return PNG 字节；失败抛 IllegalArgumentException / IllegalStateException
      */
-    public ImageSendOutcome resendCreatedMaterialImage(String formNo, boolean toGroup, boolean toDm) {
+    public byte[] renderCreatedMaterialImagePng(String formNo) {
         if (!StringUtils.hasText(formNo)) {
-            return ImageSendOutcome.fail(0, 0, "单号为空");
-        }
-        if (!toGroup && !toDm) {
-            return ImageSendOutcome.fail(0, 0, "未指定重发通道");
+            throw new IllegalArgumentException("单号为空");
         }
         OutThForm form;
         try {
             form = outThFormMapper.selectByFormNo(formNo.trim());
         } catch (Exception e) {
-            return ImageSendOutcome.fail(0, 0, "查单失败: " + e.getMessage());
+            throw new IllegalStateException("查单失败: " + e.getMessage(), e);
         }
         if (form == null || form.getId() == null) {
-            return ImageSendOutcome.fail(0, 0, "单据不存在或已删除 formNo=" + formNo.trim());
+            throw new IllegalArgumentException("单据不存在或已删除 formNo=" + formNo.trim());
         }
         List<OutThFormLine> lines;
         try {
             lines = outThFormLineMapper.selectByFormId(form.getId());
         } catch (Exception e) {
-            return ImageSendOutcome.fail(0, 0, "查明细失败: " + e.getMessage());
+            throw new IllegalStateException("查明细失败: " + e.getMessage(), e);
         }
         if (lines == null) lines = List.of();
         boolean inTodo = false;
@@ -994,20 +1019,47 @@ public class FeishuPmcNotifyConfigService {
                 ? (List<Map<String, Object>>) formRow.get("lines")
                 : List.of();
         if (materialRows.isEmpty() && formRow.isEmpty()) {
-            return ImageSendOutcome.fail(0, 0, "单据无表头/明细，无法渲染图片");
+            throw new IllegalStateException("单据无表头/明细，无法渲染图片");
         }
         byte[] png;
         try {
             png = OutThFormMaterialTableImage.renderPng(
                     form.getFormNo(), form.getCreatedBy(), formRow, materialRows);
         } catch (Exception e) {
-            return ImageSendOutcome.fail(0, 0, "渲染 PNG 失败: " + e.getMessage());
+            throw new IllegalStateException("渲染 PNG 失败: " + e.getMessage(), e);
         }
         if (png == null || png.length == 0) {
-            return ImageSendOutcome.fail(0, 0, "物料表 PNG 渲染为空");
+            throw new IllegalStateException("物料表 PNG 渲染为空");
+        }
+        return png;
+    }
+
+    /**
+     * 失败重试：按单号从库重渲染建单物料表 PNG，再发群/私信。
+     * 不依赖落库的二进制载荷。
+     */
+    public ImageSendOutcome resendCreatedMaterialImage(String formNo, boolean toGroup, boolean toDm) {
+        if (!StringUtils.hasText(formNo)) {
+            return ImageSendOutcome.fail(0, 0, "单号为空");
+        }
+        if (!toGroup && !toDm) {
+            return ImageSendOutcome.fail(0, 0, "未指定重发通道");
+        }
+        byte[] png;
+        String creator;
+        try {
+            OutThForm form = outThFormMapper.selectByFormNo(formNo.trim());
+            if (form == null || form.getId() == null) {
+                return ImageSendOutcome.fail(0, 0, "单据不存在或已删除 formNo=" + formNo.trim());
+            }
+            creator = trimToNull(form.getCreatedBy());
+            png = renderCreatedMaterialImagePng(formNo);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ImageSendOutcome.fail(0, 0, e.getMessage());
+        } catch (Exception e) {
+            return ImageSendOutcome.fail(0, 0, "渲染失败: " + e.getMessage());
         }
         String fileName = "out-th-" + formNo.trim().replaceAll("[^A-Za-z0-9_-]", "_") + ".png";
-        String creator = trimToNull(form.getCreatedBy());
         int expected = 0;
         int sent = 0;
         List<String> parts = new ArrayList<>();

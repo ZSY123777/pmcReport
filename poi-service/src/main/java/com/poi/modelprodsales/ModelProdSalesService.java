@@ -221,11 +221,19 @@ public interface ModelProdSalesService {
         private final byte[] fileData;
         private final String fileName;
         private final String contentType;
+        /** 非阻断提醒（如 PCS 未匹配）；无则 null */
+        private final String warningMessage;
 
         public ExcelFileWithAccess(byte[] fileData, String fileName, String contentType) {
+            this(fileData, fileName, contentType, null);
+        }
+
+        public ExcelFileWithAccess(byte[] fileData, String fileName, String contentType,
+                                   String warningMessage) {
             this.fileData = fileData;
             this.fileName = fileName;
             this.contentType = contentType;
+            this.warningMessage = warningMessage;
         }
 
         public byte[] getFileData() {
@@ -238,6 +246,10 @@ public interface ModelProdSalesService {
 
         public String getContentType() {
             return contentType;
+        }
+
+        public String getWarningMessage() {
+            return warningMessage;
         }
     }
 }

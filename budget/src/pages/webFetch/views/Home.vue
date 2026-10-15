@@ -39,9 +39,6 @@
           <el-button type="primary" :loading="loading" @click="handleFetch">
             {{ loadingLabel }}
           </el-button>
-          <el-button type="success" :disabled="selectedOrderNos.length === 0" @click="handleExportSelected">
-            导出汇总（勾选）
-          </el-button>
         </div>
       </el-form>
     </el-card>
@@ -50,15 +47,12 @@
       <el-table
         v-if="displayRows.length"
         :data="displayRows"
-        ref="orderTableRef"
         row-key="orderNo"
-        @selection-change="handleOrderSelectionChange"
         border
         stripe
         size="small"
         max-height="360"
       >
-        <el-table-column type="selection" width="55" align="center" />
         <el-table-column type="index" label="#" width="48" align="center" />
         <el-table-column prop="orderNo" label="工单号" width="150" show-overflow-tooltip />
         <el-table-column prop="formId" label="FormID" width="100" align="center">
@@ -131,10 +125,15 @@
         </el-table-column>
         <el-table-column label="工单数" width="90" align="center">
           <template #default="{ row }">
-            {{ row.totalOrders || 0 }}
+            {{ historyOrderCount(row) }}
           </template>
         </el-table-column>
-        <el-table-column label="成功/失败" min-width="140" align="center">
+        <el-table-column label="上传清单" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ historyOrderPreview(row) }}
+          </template>
+        </el-table-column>
+        <el-table-column label="成功/失败" min-width="120" align="center">
           <template #default="{ row }">
             {{ `${row.successCount || 0}/${row.failCount || 0}` }}
           </template>
@@ -144,9 +143,12 @@
             <el-tag :type="historyStatusType(row.status)" size="small">{{ historyStatusLabel(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="statusMessage" label="说明" min-width="240" show-overflow-tooltip />
-        <el-table-column label="操作" width="240" align="center" fixed="right">
+        <el-table-column prop="statusMessage" label="说明" min-width="200" show-overflow-tooltip />
+        <el-table-column label="操作" width="280" align="center" fixed="right">
           <template #default="{ row }">
+            <el-button size="small" @click="handleViewUploadList(row)">
+              查看上传
+            </el-button>
             <el-button
               size="small"
               type="primary"
@@ -161,6 +163,21 @@
 
       <div v-else class="history-empty">暂无历史记录</div>
     </el-card>
+
+    <el-dialog
+      v-model="uploadListDialogVisible"
+      title="上传工单清单（留档）"
+      width="520px"
+      destroy-on-close
+    >
+      <div class="upload-list-meta">共 {{ uploadListDialogOrders.length }} 个工单</div>
+      <el-input
+        type="textarea"
+        :model-value="uploadListDialogOrders.join('\n')"
+        :rows="14"
+        readonly
+      />
+    </el-dialog>
   </div>
 </template>
 
@@ -188,11 +205,12 @@ export default {
       batchResults: [],
       progress: { done: 0, total: 0 },
 
-      selectedOrderNos: [],
       templateImporting: false,
       importedFileName: '',
       historyRecords: [],
       historyExportingId: null,
+      uploadListDialogVisible: false,
+      uploadListDialogOrders: [],
       batchMeta: {
         currentBatch: 0,
         totalBatches: 0,
@@ -394,15 +412,35 @@ export default {
         this.templateImporting = false
       }
     },
-    handleOrderSelectionChange(selectedRows) {
-      this.selectedOrderNos = (selectedRows || []).map((r) => r.orderNo)
-    },
     formatHistoryTime(iso) {
       try {
         return new Date(iso).toLocaleString()
       } catch {
         return iso || ''
       }
+    },
+    historyOrderNos(row) {
+      const list = Array.isArray(row?.orderNos) ? row.orderNos : []
+      return list.map((x) => String(x || '').trim()).filter(Boolean)
+    },
+    historyOrderCount(row) {
+      const list = this.historyOrderNos(row)
+      return list.length || Number(row?.totalOrders || 0)
+    },
+    historyOrderPreview(row) {
+      const list = this.historyOrderNos(row)
+      if (!list.length) return '—'
+      if (list.length <= 3) return list.join('、')
+      return `${list.slice(0, 3).join('、')} 等 ${list.length} 个`
+    },
+    handleViewUploadList(row) {
+      const list = this.historyOrderNos(row)
+      if (!list.length) {
+        ElMessage.warning('该任务没有上传工单留档')
+        return
+      }
+      this.uploadListDialogOrders = list
+      this.uploadListDialogVisible = true
     },
     historyStatusLabel(status) {
       if (status === 'DONE') return '成功'
@@ -455,7 +493,6 @@ export default {
         })
         this.batchResults = []
         this.listRows = []
-        this.selectedOrderNos = []
         this.progress = { done: 0, total: orderNos.length }
         this.loading = true
         this.loadingPhase = 'resolve'
@@ -469,23 +506,6 @@ export default {
         ElMessage.success('后台任务已提交，关闭页面后服务端会继续执行')
       } catch (e) {
         ElMessage.error(e.message || '提交后台任务失败')
-      }
-    },
-    async handleExportSelected() {
-      if (this.selectedOrderNos.length === 0) {
-        ElMessage.warning('请先勾选要导出的工单')
-        return
-      }
-      if (!this.currentJobId) {
-        ElMessage.warning('当前没有可导出的后台任务')
-        return
-      }
-      const stamp = new Date().toISOString().slice(0, 10)
-      try {
-        await downloadWorkOrderExcel(`工单汇总_PitTime_Outbound_${stamp}.xlsx`, this.currentJobId, this.selectedOrderNos)
-        ElMessage.success('汇总 Excel 已下载')
-      } catch (e) {
-        ElMessage.error(e.message || '导出失败')
       }
     }
   }
@@ -532,6 +552,7 @@ export default {
 }
 .history-title { font-weight: 650; color: #2c2820; }
 .history-empty { padding: 14px; text-align: center; color: #9a9286; }
+.upload-list-meta { margin-bottom: 8px; color: #6b6458; font-size: 13px; }
 .order-import-toolbar {
   display: flex;
   align-items: center;

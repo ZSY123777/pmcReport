@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>iPortal 统一登录</title>
+  <style>
+    body { font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; background: #eef1f8; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; }
+    .card { background: #fff; padding: 40px 44px; border-radius: 16px; box-shadow: 0 12px 32px rgba(0,0,0,.1); width: 380px; }
+    h1 { margin: 0 0 6px; font-size: 22px; color: #1f2742; }
+    .sub { margin: 0 0 24px; color: #8a93a8; font-size: 14px; }
+    input { width: 100%; box-sizing: border-box; padding: 11px 14px; border: 1px solid #dde2ee; border-radius: 9px; font-size: 15px; margin-bottom: 12px; }
+    button { width: 100%; padding: 12px; border: 0; border-radius: 9px; background: #4f6ef2; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="login-box" class="card">
+    <h1>iPortal 统一登录</h1>
+    <p class="sub">公司统一门户认证</p>
+    <input id="username" type="text" placeholder="用户名">
+    <input id="password" type="password" placeholder="密码">
+    <button onclick="doLogin()">登录</button>
+  </div>
+  <div id="portal-home" class="card" style="display:none">
+    <h1>iPortal 门户首页</h1>
+    <p class="sub">欢迎回来，jinrong.lai</p>
+    <div><a id="icord-entry" target="_blank" href="icord.html" style="font-size:18px;font-weight:600;color:#4f6ef2">进入 iCoRD 研发协同平台 →</a></div>
+  </div>
+  <script>
+    function doLogin() {
+      var u = document.getElementById('username').value;
+      var p = document.getElementById('password').value;
+      if (u && p) {
+        document.getElementById('login-box').style.display = 'none';
+        document.getElementById('portal-home').style.display = 'block';
+      }
+    }
+  </script>
+</body>
+</html>

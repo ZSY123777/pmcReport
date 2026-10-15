@@ -1,0 +1,8 @@
+﻿remain_excel_nova 0
+excel_ytt 10
+remain_portal_nova 0
+portal_ytt 2
+remain_oth_nova 0
+token_active_nova 0
+token_active_uid9 0
+audit 运维修复：姓名 nova.yi → 易婷婷（同步 excel_files/portal/out_th 并吊销旧 token）

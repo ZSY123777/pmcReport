@@ -1,14 +1,15 @@
 package com.poi.feishu;
 
+import com.poi.agent.FluxMaterialStockAgentImportService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.PostConstruct;
 
 /**
- * Agent 导出成功后由 poi-service 自动推飞书，不依赖前端轮询。
+ * Agent 导出成功后由 poi-service 自动推飞书，不依赖前端轮询；
+ * 同调度顺带把 WMS材料库存导出（新）导入材料库存库。
  */
 @Slf4j
 @Component
@@ -22,6 +23,9 @@ public class AgentFeishuPushJob {
 
     @Autowired
     private FeishuProperties feishuProperties;
+
+    @Autowired(required = false)
+    private FluxMaterialStockAgentImportService fluxMaterialStockAgentImportService;
 
     @PostConstruct
     public void logStatus() {
@@ -39,9 +43,15 @@ public class AgentFeishuPushJob {
         }
     }
 
-    /** 兜底扫描：Agent 写库 SUCCESS 后约 8 秒内推飞书。 */
-    @Scheduled(fixedDelay = 8000L, initialDelay = 4000L)
+    /** 兜底扫描：Agent 写库 SUCCESS 后约 8 秒内推飞书；并联动导入材料库存。 */
     public void pushExportedFiles() {
+        if (fluxMaterialStockAgentImportService != null) {
+            try {
+                fluxMaterialStockAgentImportService.importPendingSuccessCommands();
+            } catch (Exception e) {
+                log.warn("材料库存联动扫描失败: {}", e.getMessage());
+            }
+        }
         if (feishuProperties == null
                 || feishuProperties.getAgentPush() == null
                 || !feishuProperties.getAgentPush().isEnabled()) {

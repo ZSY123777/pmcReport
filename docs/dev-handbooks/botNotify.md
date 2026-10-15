@@ -36,7 +36,9 @@
 
 > 在此追加本页会话中确认的规则（权限、空值语义、禁假数据、异步等）。有约定必须写进本节，勿只留在聊天记录。
 
-- （暂无额外条目时保留本行，改代码前先扫一眼）
+- **推送记录**：外发泰国群通知（`group_text` / `image`）与私信（`dm` / `dm_image`）一律先入 `feishu_push_outbox`；发送结果写 `result_detail`、收件人写 `recipients`。页面「推送记录」Tab 调 `GET /feishu/pmc-notify/outbox` 分页查询。群/私信测试发送也直写一条记录。
+- 库表补丁：`poi-service/sql/feishu_push_outbox_result_patch.sql`（`result_detail`、`recipients` 列）；已纳入 **schema-patch 自动执行**（见 `poi-service/sql/README-auto-patch.md`），部署后不必再手工先跑 SQL。
+- 系统级记录盘点：`docs/dev-handbooks/_system-recording-inventory.md`
 
 ---
 
@@ -61,4 +63,5 @@
 
 | 日期 | 说明 |
 |------|------|
+| 2026-10-14 | 推送记录：Outbox 落库字段 + 查询 API + botNotify「推送记录」Tab |
 | 2026-10-12 | 建档（骨架）；细则随改页会话回写 |

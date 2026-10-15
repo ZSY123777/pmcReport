@@ -26,6 +26,8 @@ public final class PortalPageCatalog {
         add(list, "outTH", "外发泰国", "数据与计划", "/outTH");
         add(list, "materialCost", "月度物耗", "数据与计划", "/materialCost");
         add(list, "mtrPartQuery", "料号查询", "数据与计划", "/mtrPartQuery/");
+        add(list, "materialStockExport", "材料库存", "MRP数据源", "/materialStockExport/");
+        add(list, "rdDemandShare", "RD需求共享", "MRP数据源", "/rdDemandShare/");
         add(list, "bottleneck", "瓶颈集成", "脚本与工具", "/bottleneck");
         add(list, PAGE_MODEL_PROD_SALES, "产销汇总（普通）", "脚本与工具", "/modelProdSales");
         add(list, PAGE_MODEL_PROD_SALES_MANAGER, "产销汇总（管理）", "脚本与工具", "/modelProdSales");
@@ -44,6 +46,8 @@ public final class PortalPageCatalog {
         add(list, "userManage", "用户管理", "系统与权限", "/userManage/");
         add(list, "botNotify", "机器人配置", "系统与权限", "/botNotify/");
         add(list, "deployVersion", "版本中控", "系统与权限", "/deployVersion/");
+        add(list, "sysRecords", "系统记录中心", "系统与权限", "/sysRecords/");
+        add(list, "scheduledTasks", "定时任务", "系统与权限", "/scheduledTasks/");
         return Collections.unmodifiableList(list);
     }
 

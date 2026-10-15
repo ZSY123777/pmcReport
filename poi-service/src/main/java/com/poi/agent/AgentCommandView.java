@@ -28,6 +28,10 @@ public class AgentCommandView {
     private String errorScreenshot;
     private String errorScreenshotFormat;
     private Long errorScreenshotAt;
+    /** 轮询用：仅最新一张截图（执行中/失败均可），避免整包步骤大图 */
+    private String latestScreenshot;
+    private String latestScreenshotFormat;
+    private Long latestScreenshotAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     /** 结构化进度（与 desktop-agent GET /commands 对齐） */

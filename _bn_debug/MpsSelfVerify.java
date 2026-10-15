@@ -53,7 +53,7 @@ public class MpsSelfVerify {
             pcs = bos.toByteArray();
         }
         byte[] tpl = ModelProdSalesPersonalDateTemplateSupport.buildDateTemplateFromMasterRows(
-                Collections.singletonList(master), pcs, YM);
+                Collections.singletonList(master), pcs, null, YM).getBytes();
         Files.write(OUT.resolve("01_template.xlsx"), tpl);
 
         try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(tpl, "tpl")) {

@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import os
+import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from client.maa_rpa_client import MaaRpaClient, MAA_BUSINESS_TYPES
 from client.windows_client import WindowsClient
 from config.settings import settings
 from models.actions import TaskRecord, TaskStatus
@@ -110,7 +114,197 @@ class AgentLoop:
         logger.save_task(task, manager=manager)
         return True
 
+    def _run_maa(
+        self,
+        task: TaskRecord,
+        logger: TaskLogger,
+        manager: TaskManager | None = None,
+    ) -> TaskRecord:
+        """MaaFramework 业务：透传 maa-rpa（18082）执行，轮询映射进度/暂存文件落库。"""
+        from models.actions import ActionStep, TaskPlan
+
+        task.status = TaskStatus.PLANNING
+        logger.event(task, "plan", "start", instruction=task.instruction, manager=manager)
+        logger.info(task, "路由到 MaaFramework 引擎（maa-rpa 18082）执行", manager=manager)
+
+        client = MaaRpaClient()
+        try:
+            run = client.dispatch(task.businessType, task.taskId)
+        except Exception as exc:
+            task.status = TaskStatus.FAILED
+            task.error = f"Maa RPA 下发失败：{exc}"
+            logger.event(task, "plan", "FAILED", error=task.error, manager=manager)
+            logger.save_task(task, manager=manager)
+            return task
+        run_id = run.get("id")
+        if not run_id:
+            task.status = TaskStatus.FAILED
+            task.error = "Maa RPA 未返回 run id"
+            logger.event(task, "plan", "FAILED", error=task.error, manager=manager)
+            logger.save_task(task, manager=manager)
+            return task
+        if run.get("reused"):
+            logger.info(task, "Maa RPA 已存在同名成功记录，结果复用", manager=manager)
+
+        steps = [
+            ActionStep(
+                action=str(s.get("type") or "maa"),
+                description=(str(s.get("title") or s.get("type") or "步骤")).strip(),
+            )
+            for s in (run.get("steps") or [])
+        ]
+        task.plan = TaskPlan(summary=str(run.get("taskName") or task.instruction), steps=steps)
+        logger.event(task, "plan", "SUCCESS", summary=task.plan.summary, steps=len(steps), manager=manager)
+        init_progress(task, task.plan)
+        task.status = TaskStatus.EXECUTING
+        logger.save_task(task, manager=manager)
+        if manager:
+            manager.clear_cancel(task.taskId)
+
+        deadline = time.time() + settings.maa_rpa_timeout_seconds
+        seen: set[tuple[int, str]] = set()
+        last_status = str(run.get("status") or "running")
+        while True:
+            if manager and manager.is_cancel_requested(task.taskId):
+                task.status = TaskStatus.CANCELLED
+                logger.info(task, "任务已停止", manager=manager)
+                logger.event(task, "task", "CANCELLED", manager=manager)
+                logger.save_task(task, manager=manager)
+                return task
+            try:
+                run = client.get_run(run_id)
+            except Exception as exc:
+                if time.time() >= deadline:
+                    task.status = TaskStatus.FAILED
+                    task.error = f"Maa RPA 轮询失败：{exc}"
+                    logger.event(task, "task", "FAILED", error=task.error, manager=manager)
+                    logger.save_task(task, manager=manager)
+                    return task
+                logger.info(task, f"Maa RPA 轮询异常（继续等待）：{exc}", manager=manager)
+                time.sleep(settings.maa_rpa_poll_seconds)
+                continue
+
+            last_status = str(run.get("status") or last_status)
+            self._apply_maa_progress(task, run, seen, logger, manager)
+            if last_status in ("success", "failed"):
+                break
+            if time.time() >= deadline:
+                task.status = TaskStatus.FAILED
+                task.error = "Maa RPA 执行超时（仍在 running）"
+                logger.event(task, "task", "FAILED", error=task.error, manager=manager)
+                logger.save_task(task, manager=manager)
+                return task
+            time.sleep(settings.maa_rpa_poll_seconds)
+
+        if last_status == "failed":
+            task.status = TaskStatus.FAILED
+            task.error = str(run.get("error") or "Maa RPA 执行失败")
+            logger.event(task, "task", "FAILED", error=task.error, manager=manager)
+            logger.info(task, f"任务失败：{task.error}", manager=manager)
+        else:
+            task.status = TaskStatus.SUCCESS
+            staged_path = self._stage_maa_files(task, run, logger, manager)
+            if staged_path:
+                task.stagedPath = staged_path
+                task.filePath = task.stagedPath if not task.filePath else task.filePath
+            logger.event(task, "task", "SUCCESS", manager=manager)
+            logger.info(task, "MaaFramework 任务执行成功", manager=manager)
+
+        self._finalize_maa_progress(task, last_status, task.error or "")
+        if task.stagedPath:
+            logger.info(task, f"暂存文件路径（供后续上传/入库）：{task.stagedPath}", manager=manager)
+        logger.save_task(task, manager=manager)
+        return task
+
+    def _apply_maa_progress(
+        self,
+        task: TaskRecord,
+        run: dict,
+        seen: set[tuple[int, str]],
+        logger: TaskLogger,
+        manager: TaskManager | None,
+    ) -> None:
+        if not task.progress or not task.progress.steps:
+            return
+        items = task.progress.steps
+        n = len(items)
+        max_step = 0
+        for entry in run.get("logs") or []:
+            sidx = int(entry.get("step") or 0)
+            msg = str(entry.get("message") or "").strip()
+            key = (sidx, msg)
+            if key in seen:
+                continue
+            seen.add(key)
+            if 1 <= sidx <= n:
+                item = items[sidx - 1]
+                if msg and msg not in item.logs:
+                    item.logs.append(msg)
+                item.status = "running"  # type: ignore[assignment]
+            max_step = max(max_step, sidx)
+            # 错误/警告/步骤标题同步到事件流，便于执行记录定位
+            lvl = str(entry.get("level") or "").lower()
+            if lvl in ("error", "warn") or (sidx >= 1 and msg.startswith("[")):
+                logger.info(task, msg, step=sidx, manager=manager)
+        if max_step >= 1:
+            for i in range(0, max_step - 1):
+                if items[i].status in ("pending", "running"):
+                    items[i].status = "success"  # type: ignore[assignment]
+            task.progress.current = max_step
+            task.progress.currentDescription = items[max_step - 1].description
+        logger.save_task(task, manager=manager)
+
+    def _finalize_maa_progress(self, task: TaskRecord, status: str, error: str) -> None:
+        if not task.progress or not task.progress.steps:
+            return
+        items = task.progress.steps
+        n = len(items)
+        if status == "success":
+            for item in items:
+                if item.status in ("pending", "running"):
+                    item.status = "success"  # type: ignore[assignment]
+            task.progress.current = n
+        else:
+            target = task.progress.current if 1 <= task.progress.current <= n else 1
+            item = items[target - 1]
+            item.status = "failed"  # type: ignore[assignment]
+            if error and error not in item.logs:
+                item.logs.append(error)
+            task.progress.current = target
+        if 1 <= task.progress.current <= n:
+            task.progress.currentDescription = items[task.progress.current - 1].description
+
+    def _stage_maa_files(
+        self,
+        task: TaskRecord,
+        run: dict,
+        logger: TaskLogger,
+        manager: TaskManager | None,
+    ) -> str | None:
+        import shutil
+
+        staging_dir = Path(settings.staging_dir)
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        primary: str | None = None
+        for entry in run.get("staged") or []:
+            src = entry.get("absPath") or entry.get("path")
+            if not src or not os.path.isabs(str(src)) or not os.path.isfile(str(src)):
+                continue
+            name = os.path.basename(str(src))
+            dest = staging_dir / name
+            try:
+                shutil.copyfile(str(src), str(dest))
+                logger.info(task, f"暂存文件已复制：{dest}", manager=manager)
+                if primary is None:
+                    primary = str(dest)
+            except Exception as exc:
+                logger.info(task, f"复制暂存文件失败({name})：{exc}", manager=manager)
+        return primary
+
     def run(self, task: TaskRecord, logger: TaskLogger, manager: TaskManager | None = None) -> TaskRecord:
+        # MaaFramework 业务：透传到 maa-rpa（18082），不再走 Playwright 计划/执行
+        if (task.businessType or "") in MAA_BUSINESS_TYPES:
+            return self._run_maa(task, logger, manager)
         task.status = TaskStatus.PLANNING
         logger.event(task, "plan", "start", instruction=task.instruction, manager=manager)
         try:

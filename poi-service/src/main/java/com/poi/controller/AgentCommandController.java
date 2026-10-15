@@ -1,12 +1,18 @@
 package com.poi.controller;
 
 import com.poi.agent.AgentCommandDispatchRequest;
+import com.poi.agent.AgentCommandFileService;
 import com.poi.agent.AgentCommandService;
 import com.poi.agent.AgentCommandUpdateRequest;
 import com.poi.agent.AgentCommandView;
 import com.poi.common.Result;
+import com.poi.entity.AgentCommandFile;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -17,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 @Slf4j
@@ -26,6 +33,9 @@ public class AgentCommandController {
 
     @Autowired
     private AgentCommandService agentCommandService;
+
+    @Autowired
+    private AgentCommandFileService agentCommandFileService;
 
     /** 业务指令下发（飞书妙搭 → poi-service → desktop-agent） */
     @PostMapping
@@ -167,5 +177,55 @@ public class AgentCommandController {
             log.error("删除 Agent 指令失败, commandId={}", commandId, e);
             return Result.error("删除指令失败: " + e.getMessage());
         }
+    }
+
+    /** 执行记录 → 导出文件的元数据列表（不含二进制）。 */
+    @GetMapping("/{commandId}/files")
+    public Result<List<AgentCommandFile>> files(@PathVariable String commandId) {
+        try {
+            agentCommandFileService.persistIfNeeded(commandId);
+            return Result.success(agentCommandFileService.list(commandId));
+        } catch (Exception e) {
+            log.error("查询导出文件列表失败, commandId={}", commandId, e);
+            return Result.error("查询导出文件失败: " + e.getMessage());
+        }
+    }
+
+    /** 下载该指令最新的导出文件（解压后的内层文件）。 */
+    @GetMapping("/{commandId}/file")
+    public ResponseEntity<byte[]> downloadLatest(@PathVariable String commandId) {
+        agentCommandFileService.persistIfNeeded(commandId);
+        AgentCommandFile file = agentCommandFileService.get(commandId, null);
+        return toFileResponse(file);
+    }
+
+    /** 按文件 id 下载（id 取自 /files 列表）。 */
+    @GetMapping("/{commandId}/file/{fileId}")
+    public ResponseEntity<byte[]> download(@PathVariable String commandId, @PathVariable Long fileId) {
+        agentCommandFileService.persistIfNeeded(commandId);
+        AgentCommandFile file = agentCommandFileService.get(commandId, fileId);
+        return toFileResponse(file);
+    }
+
+    private ResponseEntity<byte[]> toFileResponse(AgentCommandFile file) {
+        if (file == null || file.getFileData() == null) {
+            return ResponseEntity.notFound().build();
+        }
+        String name = file.getFileName() == null ? "export-" + (file.getId() == null ? "" : file.getId()) : file.getFileName();
+        name = name.replaceAll("[\\\\/]", "_");
+        MediaType mediaType = MediaType.APPLICATION_OCTET_STREAM;
+        try {
+            mediaType = MediaType.parseMediaType(
+                    file.getContentType() == null || file.getContentType().trim().isEmpty()
+                            ? "application/octet-stream" : file.getContentType());
+        } catch (Exception ignored) {
+            // 非法 content-type 时回落默认
+        }
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .contentLength(file.getFileData().length)
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(name, StandardCharsets.UTF_8).build().toString())
+                .body(file.getFileData());
     }
 }

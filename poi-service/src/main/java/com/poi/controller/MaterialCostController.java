@@ -2,6 +2,7 @@ package com.poi.controller;
 
 import com.poi.common.Result;
 import com.poi.entity.MaterialCostImportMaster;
+import com.poi.schema.SysBizAuditService;
 import com.poi.service.MaterialCostService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +23,9 @@ public class MaterialCostController {
     
     @Autowired
     private MaterialCostService materialCostService;
+
+    @Autowired(required = false)
+    private SysBizAuditService bizAuditService;
     
     /**
      * 导入Excel物耗数据（生成HTML日志并保存导入记录）
@@ -54,7 +58,10 @@ public class MaterialCostController {
             
             // 导入物耗数据（版本号会自动生成）
             Map<String, Object> result = materialCostService.importMaterialCost(file, year, month, remarks);
-            
+            if (bizAuditService != null) {
+                bizAuditService.ok(SysBizAuditService.MOD_MATERIAL_COST, "import", null, "period",
+                        year + "-" + month, "导入物耗 " + year + "-" + month + " " + fileName, result);
+            }
             return Result.success("导入成功", result);
             
         } catch (Exception e) {

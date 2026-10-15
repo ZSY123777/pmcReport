@@ -1,0 +1,20 @@
+﻿1_user 9 易婷婷 
+2_token_by_status expired nova.yi 1
+2_token_by_status revoked nova.yi 2
+3_excel_uploader 易婷婷 10 
+4_portal 易婷婷 1 165
+4_portal 易婷婷 2 166
+5_out_th 易婷婷 pmc 22
+9_remain_nova_any excel 0 
+9_remain_nova_any portal 0 
+9_remain_nova_any user 0 
+9_remain_nova_any token_active 0 
+9_remain_nova_any out_th 0 
+9_remain_nova_any fv_cat 0 
+9_remain_nova_any fv_item 0 
+9_remain_nova_any fv_acl 0 
+10_recent_mps 1512 易婷婷 model_prod_sales_formula|2026-10
+10_recent_mps 1511 易婷婷 model_prod_sales_personal_bundle|2026-10
+10_recent_mps 1510 易婷婷 model_prod_sales_personal|2026-10
+10_recent_mps 1509 易婷婷 model_prod_sales_formula|2026-10
+10_recent_mps 1508 易婷婷 model_prod_sales_personal_bundle|2026-10

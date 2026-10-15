@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "skills": {
+    "dashboard-builder": {
+      "source": "walnut1024/dashboard-builder",
+      "sourceType": "github",
+      "skillPath": "dashboard-builder/SKILL.md",
+      "computedHash": "50757dedeb6d0b7fe5ff2dc9f2ad9065f50e18e119782866e3b704793cd34d5b"
+    },
+    "design-principles": {
+      "source": "basicalex/agent-ops-cockpit",
+      "sourceType": "github",
+      "skillPath": "claude/skills/design-principles/SKILL.md",
+      "computedHash": "f24b28d509f8be834fbc7f8e9237c522d15cce53eb9588d48fff64fb1d72aee4"
+    },
+    "echarts-bigscreen": {
+      "source": "xiaofuqing13/echarts-bigscreen-skill",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "023c19562a389b89bab048bb88492fd02d3354b3fd215fa0db603720100d88a2"
+    },
+    "frontend-design": {
+      "source": "anthropics/skills",
+      "sourceType": "github",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "computedHash": "106acf230014cbb43ca34e6410371321b56ca742f9ee0442e8ec05bf02eb0384"
+    },
+    "ui-styling": {
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/ui-styling/SKILL.md",
+      "computedHash": "fa6d85097b0c131fb8708a6e7e08aff2af12fd2966cfe0a73bd258dcac99ea5b"
+    }
+  }
+}

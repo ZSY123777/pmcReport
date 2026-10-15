@@ -128,6 +128,20 @@ const allPages = {
     title: '版本中控',
     chunks: ['chunk-vendors', 'chunk-common', 'deployVersion']
   },
+  sysRecords: {
+    entry: 'src/pages/sysRecords/main.js',
+    template: 'public/index.html',
+    filename: 'sysRecords/index.html',
+    title: '系统记录中心',
+    chunks: ['chunk-vendors', 'chunk-common', 'sysRecords']
+  },
+  scheduledTasks: {
+    entry: 'src/pages/scheduledTasks/main.js',
+    template: 'public/index.html',
+    filename: 'scheduledTasks/index.html',
+    title: '定时任务',
+    chunks: ['chunk-vendors', 'chunk-common', 'scheduledTasks']
+  },
   webFetch: {
     entry: 'src/pages/webFetch/main.js',
     template: 'public/index.html',
@@ -239,6 +253,20 @@ const allPages = {
     filename: 'agentCommand/index.html',
     title: 'Agent 调试',
     chunks: ['chunk-vendors', 'chunk-common', 'agentCommand']
+  },
+  materialStockExport: {
+    entry: 'src/pages/materialStockExport/main.js',
+    template: 'public/index.html',
+    filename: 'materialStockExport/index.html',
+    title: '材料库存导出',
+    chunks: ['chunk-vendors', 'chunk-common', 'materialStockExport']
+  },
+  rdDemandShare: {
+    entry: 'src/pages/rdDemandShare/main.js',
+    template: 'public/index.html',
+    filename: 'rdDemandShare/index.html',
+    title: 'RD需求汇总',
+    chunks: ['chunk-vendors', 'chunk-common', 'rdDemandShare']
   }
 }
 
@@ -320,6 +348,9 @@ module.exports = defineConfig({
         { from: /^\/fileVault/, to: '/fileVault/index.html' },
         { from: /^\/userManage/, to: '/userManage/index.html' },
         { from: /^\/botNotify/, to: '/botNotify/index.html' },
+        { from: /^\/deployVersion/, to: '/deployVersion/index.html' },
+        { from: /^\/sysRecords/, to: '/sysRecords/index.html' },
+        { from: /^\/scheduledTasks/, to: '/scheduledTasks/index.html' },
         { from: /^\/webFetch2/, to: '/webFetch2/index.html' },
         { from: /^\/webFetch/, to: '/webFetch/index.html' },
         { from: /^\/workOrderFetch/, to: '/workOrderFetch/index.html' },
@@ -334,7 +365,9 @@ module.exports = defineConfig({
         { from: /^\/pvaInventoryExport/, to: '/pvaInventoryExport/index.html' },
         { from: /^\/pvaBottleneckDetail/, to: '/pvaBottleneckDetail/index.html' },
         { from: /^\/pvaDemandSummary/, to: '/pvaDemandSummary/index.html' },
-        { from: /^\/agentCommand/, to: '/agentCommand/index.html' }
+        { from: /^\/agentCommand/, to: '/agentCommand/index.html' },
+        { from: /^\/materialStockExport/, to: '/materialStockExport/index.html' },
+        { from: /^\/rdDemandShare/, to: '/rdDemandShare/index.html' }
       ]
     },
     proxy: {
@@ -359,6 +392,8 @@ module.exports = defineConfig({
             || req.url.includes('/model-prod-sales/public/template')
             || req.url.includes('/model-prod-sales/mine/template')
             || req.url.includes('/model-prod-sales/mine/date-template')
+            || req.url.includes('/materialStockExport/export')
+            || req.url.includes('/rdDemandShare/original')
           )) {
             proxyReq.setHeader('Accept-Encoding', 'identity')
           }

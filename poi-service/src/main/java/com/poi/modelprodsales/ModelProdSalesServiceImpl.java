@@ -853,10 +853,12 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 if (merged.isEmpty()) {
                     throw new IllegalArgumentException("请先上传至少一份有效主数据");
                 }
-                byte[] bytes = ModelProdSalesPersonalDateTemplateSupport.buildDateTemplateFromMasterRows(
-                        merged, pcsBytes, years, ym);
+                ModelProdSalesPersonalDateTemplateSupport.DateTemplateBuildResult built =
+                        ModelProdSalesPersonalDateTemplateSupport.buildDateTemplateFromMasterRows(
+                                merged, pcsBytes, years, ym);
                 String fileName = ModelProdSalesDownloadFileNames.forProdFillTemplate(ym);
-                return new ExcelFileWithAccess(bytes, fileName, resolveContentType(fileName));
+                return new ExcelFileWithAccess(built.getBytes(), fileName, resolveContentType(fileName),
+                        built.getWarningMessage());
             }
             ExcelFile master;
             if (fileId != null) {
@@ -873,10 +875,12 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             if (master == null || master.getFileData() == null || master.getFileData().length == 0) {
                 throw new IllegalArgumentException("请先上传主数据，或选择「空模板（仅表头）」");
             }
-            byte[] bytes = ModelProdSalesPersonalDateTemplateSupport.buildDateTemplate(
-                    master.getFileData(), pcsBytes, years, ym);
+            ModelProdSalesPersonalDateTemplateSupport.DateTemplateBuildResult built =
+                    ModelProdSalesPersonalDateTemplateSupport.buildDateTemplate(
+                            master.getFileData(), pcsBytes, years, ym);
             String fileName = ModelProdSalesDownloadFileNames.forProdFillTemplate(ym);
-            return new ExcelFileWithAccess(bytes, fileName, resolveContentType(fileName));
+            return new ExcelFileWithAccess(built.getBytes(), fileName, resolveContentType(fileName),
+                    built.getWarningMessage());
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {

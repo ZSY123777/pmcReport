@@ -449,7 +449,23 @@ export async function downloadModelProdSalesMasterDateTemplate(
   if (ct.includes('application/json')) {
     throw new Error(await readBlobError(response.data, '生成产销数据模板失败'))
   }
-  return triggerBlobDownload(response.data, fallback, response.headers)
+  const downloaded = triggerBlobDownload(response.data, fallback, response.headers)
+  return {
+    ...downloaded,
+    warning: parseMpsWarningHeader(response.headers)
+  }
+}
+
+/** 后端 X-Mps-Warning（UTF-8 percent-encoded）；无则空串 */
+function parseMpsWarningHeader(headers) {
+  if (!headers) return ''
+  const raw = headers['x-mps-warning'] || headers['X-Mps-Warning'] || ''
+  if (!raw) return ''
+  try {
+    return decodeURIComponent(String(raw).trim())
+  } catch {
+    return String(raw).trim()
+  }
 }
 
 async function readBlobError(data, fallback) {
