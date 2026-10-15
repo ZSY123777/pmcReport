@@ -7,7 +7,8 @@ import java.util.Set;
 
 /**
  * 库存物料分类：按 PVA_RdInventory.MaterialField（Excel「物料字段」）。
- * 成品 500/501/503/506/562/563；半成品 260/262/263/264/280；其余原材料。
+ * 成品 500/501/503/506/562/563；半成品 260/262/263/264。
+ * 物料字段 203/280/564 或料号对应前缀：依 SAP「物料分类描述」判定，不一律半成品。
  * Q 开头物料组号对应的也是 MaterialField=500/562，不能用组号前缀。
  */
 public final class PvaStockKind {
@@ -19,7 +20,7 @@ public final class PvaStockKind {
     private static final Set<String> FINISHED_CODES = new HashSet<String>(
             Arrays.asList("500", "501", "503", "506", "562", "563"));
     private static final Set<String> SEMI_CODES = new HashSet<String>(
-            Arrays.asList("260", "262", "263", "264", "280"));
+            Arrays.asList("260", "262", "263", "264"));
 
     private PvaStockKind() {
     }
@@ -28,11 +29,63 @@ public final class PvaStockKind {
         if (row == null) {
             return RAW;
         }
+        if (inDescriptionScope(row)) {
+            return ofDescriptionScope(row);
+        }
         String fromCode = fromCode(first(row, "MaterialField", "物料字段", "类"));
         if (fromCode != null) {
             return fromCode;
         }
         return RAW;
+    }
+
+    private static final Set<String> DESCRIPTION_FIELD_CODES = new HashSet<String>(
+            Arrays.asList("203", "280", "564"));
+
+    /** 203/280/564 物料字段或料号前缀：优先物料分类描述，否则原材料。 */
+    static String ofDescriptionScope(Map<String, Object> row) {
+        for (String text : descriptionCandidates(row)) {
+            String kind = fromDescriptionText(text);
+            if (kind != null) {
+                return kind;
+            }
+        }
+        return RAW;
+    }
+
+    /** @deprecated 测试兼容别名 */
+    static String of280ByDescription(Map<String, Object> row) {
+        return ofDescriptionScope(row);
+    }
+
+    static boolean inDescriptionScope(Map<String, Object> row) {
+        if (row == null) {
+            return false;
+        }
+        String field = groupPrefix(first(row, "MaterialField", "物料字段", "类"));
+        if (DESCRIPTION_FIELD_CODES.contains(field)) {
+            return true;
+        }
+        String part = first(row, "MaterialNo", "物料号");
+        return partPrefixInScope(part);
+    }
+
+    /** @deprecated 测试兼容别名 */
+    static boolean in280Scope(Map<String, Object> row) {
+        return inDescriptionScope(row);
+    }
+
+    static boolean partPrefixInScope(String part) {
+        if (part == null || part.length() < 4) {
+            return false;
+        }
+        for (String code : DESCRIPTION_FIELD_CODES) {
+            String prefix = code + "-";
+            if (part.regionMatches(true, 0, prefix, 0, prefix.length())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static String fromCode(String raw) {
@@ -51,13 +104,40 @@ public final class PvaStockKind {
         if (fromCode != null) {
             return fromCode;
         }
-        if (category != null && category.contains("半成品")) {
-            return SEMI;
-        }
-        if (category != null && category.contains("成品") && !category.contains("半")) {
-            return FINISHED;
+        String fromDesc = fromDescriptionText(category);
+        if (fromDesc != null) {
+            return fromDesc;
         }
         return RAW;
+    }
+
+    /** 自描述文本识别；无法识别时返回 null（调用方决定默认）。 */
+    static String fromDescriptionText(String category) {
+        if (category == null) {
+            return null;
+        }
+        String text = category.trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+        if (text.contains("半成品")) {
+            return SEMI;
+        }
+        if (text.contains("成品") && !text.contains("半")) {
+            return FINISHED;
+        }
+        if (text.contains("原材料") || text.contains("原料")) {
+            return RAW;
+        }
+        return null;
+    }
+
+    static String[] descriptionCandidates(Map<String, Object> row) {
+        return new String[]{
+                first(row, "MaterialCategoryDesc", "物料分类描述"),
+                first(row, "MaterialCategory", "物料分类"),
+                first(row, "MaterialCategory2", "物料分类2")
+        };
     }
 
     static String groupPrefix(String raw) {

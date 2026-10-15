@@ -1,7 +1,7 @@
 Attribute VB_Name = "PvaSubmit"
 Option Explicit
 
-Public Const PVA_MACRO_VERSION As String = "submit-v66"
+Public Const PVA_MACRO_VERSION As String = "submit-v77"
 
 Private Const CFG_SHEET As String = "_PVA"
 Private Const DATA_SHEET As String = "PVA_Inventory"
@@ -111,8 +111,13 @@ Private Const CFG_PVA_MSG_SOURCE As Long = 20
 Private Const CFG_PVA_FROZEN_COLS_ROW As Long = 21
 Private Const CFG_PVA_ORIG_FULL_ROW As Long = 18
 Private Const CFG_PVA_ORIG_START_ROW As Long = 22
+Private Const CFG_PVA_ORIG_SHEET_ROW As Long = 24
 Private Const CFG_PVA_EXPORTED_ROWS As Long = 23
 Private Const VALIDATE_TAIL_ROWS As Long = 30
+Private Const JSON_BODY_BATCHED As String = "BATCHED"
+' 相对快照比对：黄列字段下标（库存 3~9；OPO 在 regen 里改为 4~7）
+Private Const SUBMIT_YELLOW_IDX_FIRST As Long = 3
+Private Const SUBMIT_YELLOW_IDX_LAST As Long = 9
 
 Private colIndexCache(0 To 9) As Long
 Private colIndexCacheReady As Boolean
@@ -121,8 +126,12 @@ Private cachedOrigFullStartCol As Long
 Private cachedPlOrigStartCol As Long
 Private cachedPlHeaderRow As Long
 Private cachedPlKeyCol As Long
+Private cachedOrigSnapSheet As String
+Private cachedOrigSnapSheetReady As Boolean
 Private cachedLastDataRow As Long
 Private cachedLastDataRowReady As Boolean
+Private cachedDataWs As Worksheet
+Private cachedSnapWs As Worksheet
 
 Public Function PvaDebugValidateResult() As String
     ResetSubmitCache
@@ -141,11 +150,7 @@ End Function
 Public Function PvaDebugCfgSnapshot() As String
     ResetSubmitCache
     EnsureColIndexCache
-    PvaDebugCfgSnapshot = "twb=" & ThisWorkbook.Name & ";awb=" & ActiveWorkbook.Name _
-        & ";api=" & DataCell(CFG_ROW, CFG_COL_API) _
-        & ";mc=" & DataCell(CFG_ROW, CFG_COL_MC) _
-        & ";matCol=" & CStr(colIndexCache(1)) _
-        & ";lastRow=" & DataCell(CFG_ROW, CFG_COL_LAST_ROW)
+    PvaDebugCfgSnapshot = "twb=" & ThisWorkbook.Name & ";awb=" & ActiveWorkbook.Name & ";api=" & DataCell(CFG_ROW, CFG_COL_API) & ";mc=" & DataCell(CFG_ROW, CFG_COL_MC) & ";matCol=" & CStr(colIndexCache(1)) & ";lastRow=" & DataCell(CFG_ROW, CFG_COL_LAST_ROW)
 End Function
 
 Public Function PvaDebugSubmitResult() As String
@@ -181,38 +186,10 @@ End Sub
 Private Function ExecuteSubmit(ByVal markAll As Boolean) As String
     Dim stepName As String
     Dim calcMode As XlCalculation
-    stepName = "read-config"
-    Application.ScreenUpdating = False
-    Application.EnableEvents = False
-    calcMode = Application.Calculation
-    Application.Calculation = xlCalculationManual
-    Application.StatusBar = "PVA: preparing submit..."
-    ResetSubmitCache
-    On Error GoTo Fail
-
     Dim apiBase As String
     Dim mc As String
     Dim versionNo As String
     Dim canEdit As String
-    apiBase = NormalizeApiBase(ConfigVal(CFG_COL_API))
-    mc = ConfigVal(CFG_COL_MC)
-    versionNo = ConfigVal(CFG_COL_VER)
-    canEdit = UCase$(Trim$(ConfigVal(CFG_COL_EDIT)))
-
-    If Len(apiBase) = 0 Or Len(mc) = 0 Or Len(versionNo) = 0 Then
-        ExecuteSubmit = "WARN:Missing API config. Please re-export from SAP inventory page."
-        GoTo CleanUp
-    End If
-    If canEdit = "N" Then
-        ExecuteSubmit = "WARN:Account [" & mc & "] is view-only and cannot submit." & vbCrLf _
-            & "View-all users without inventory submit rights can export but not upload." & vbCrLf _
-            & "Please use your MC account export, or ask admin to add you to inventory full-submit."
-        GoTo CleanUp
-    End If
-
-    stepName = "confirm"
-    ' 直接执行，不弹确认框（避免打断且减少未响应感）
-
     Dim url As String
     Dim out As String
     Dim validateErr As String
@@ -224,12 +201,45 @@ Private Function ExecuteSubmit(ByVal markAll As Boolean) As String
     Dim plErr As String
     Dim plBody As String
     Dim plSyncedEarly As Boolean
+    Dim markHad As Boolean
+    Dim markUpd As Long
+    Dim hadInvChanges As Boolean
+    Dim invUpdated As Long
+    Dim invBatchErr As String
+    Dim plHint As String
+    Dim apiErr As String
+    Dim hint As String
+
+    stepName = "read-config"
+    Application.ScreenUpdating = False
+    Application.EnableEvents = False
+    calcMode = Application.Calculation
+    Application.Calculation = xlCalculationManual
+    Application.StatusBar = "PVA: preparing submit..."
+    ResetSubmitCache
+    On Error GoTo Fail
+
+    apiBase = NormalizeApiBase(ConfigVal(CFG_COL_API))
+    mc = ConfigVal(CFG_COL_MC)
+    versionNo = ConfigVal(CFG_COL_VER)
+    canEdit = UCase$(Trim$(ConfigVal(CFG_COL_EDIT)))
+
+    If Len(apiBase) = 0 Or Len(mc) = 0 Or Len(versionNo) = 0 Then
+        ExecuteSubmit = "WARN:Missing API config. Please re-export from SAP inventory page."
+        GoTo CleanUp
+    End If
+    If canEdit = "N" Then
+        ExecuteSubmit = "WARN:Account [" & mc & "] is view-only. Re-export with your MC account to submit."
+        GoTo CleanUp
+    End If
+
+    stepName = "confirm"
     plSyncedEarly = False
     plOut = ""
     plBody = "[]"
 
     stepName = "validate"
-    Application.StatusBar = "PVA: validating rows..."
+    Application.StatusBar = "PVA " & PVA_MACRO_VERSION & ": quick validate..."
     validateErr = ValidateBeforeSubmit(markAll)
     If Len(validateErr) > 0 Then
         ExecuteSubmit = "ERROR: " & validateErr
@@ -240,8 +250,8 @@ Private Function ExecuteSubmit(ByVal markAll As Boolean) As String
         importUrl = apiBase & "/inventory-export/import-json?versionNo=" & UrlEncodeUtf8(versionNo) & "&mc=" & UrlEncodeUtf8(mc)
         markUrl = apiBase & "/inventory-export/mark-all?versionNo=" & UrlEncodeUtf8(versionNo) & "&mc=" & UrlEncodeUtf8(mc)
         stepName = "mark-all-import"
-        Application.StatusBar = "PVA: submitting changes..."
-        batchErr = PostInventoryJsonBatched(importUrl)
+        Application.StatusBar = "PVA: scan and batch submit..."
+        batchErr = PostInventoryJsonBatched(importUrl, markHad, markUpd)
         If Left$(batchErr, 6) = "ERROR:" Then
             out = batchErr
         ElseIf Len(batchErr) > 0 Then
@@ -253,25 +263,32 @@ Private Function ExecuteSubmit(ByVal markAll As Boolean) As String
         End If
     Else
         stepName = "build-json"
-        Application.StatusBar = "PVA: building payload..."
-        jsonBody = BuildInventoryJson()
         plBody = "[]"
         If UCase$(Trim$(ConfigVal(CFG_COL_PL_EDIT))) = "Y" Then
             plBody = BuildProjectListJson()
         End If
-        If jsonBody = "[]" And plBody = "[]" Then
+        importUrl = apiBase & "/inventory-export/import-json?versionNo=" & UrlEncodeUtf8(versionNo) & "&mc=" & UrlEncodeUtf8(mc)
+        Application.StatusBar = "PVA: scan changed rows..."
+        invBatchErr = PostInventoryJsonBatched(importUrl, hadInvChanges, invUpdated)
+        If invBatchErr = "EMPTY" And plBody = "[]" Then
             If UCase$(Trim$(ConfigVal(CFG_COL_PL_EDIT))) = "Y" Then
-                Dim plHint As String
                 plHint = DiagnoseProjectListPayload()
-                ExecuteSubmit = "WARN:No changed cells to submit." & vbCrLf _
-                    & "Edit yellow columns on inventory or project list sheet, then submit." & vbCrLf _
-                    & plHint
+                ExecuteSubmit = "WARN:No changed cells to submit." & vbCrLf & "Edit yellow columns on sheet, then submit." & vbCrLf & plHint
             Else
-                ExecuteSubmit = "WARN:No inventory changes to submit." & vbCrLf _
-                    & "Project list sheet is read-only for your account."
+                ExecuteSubmit = "WARN:No inventory changes to submit. Project list is read-only for your account."
             End If
             GoTo CleanUp
         End If
+        If Len(invBatchErr) > 0 And invBatchErr <> "EMPTY" Then
+            ExecuteSubmit = "ERROR: Submit failed:" & vbCrLf & invBatchErr
+            GoTo CleanUp
+        End If
+        If hadInvChanges Then
+            jsonBody = JSON_BODY_BATCHED
+        Else
+            jsonBody = "[]"
+        End If
+        out = "{""code"":200,""data"":{""updated"":" & CStr(invUpdated) & "}}"
 
         If UCase$(Trim$(ConfigVal(CFG_COL_PL_EDIT))) = "Y" And plBody <> "[]" Then
             stepName = "project-list"
@@ -288,39 +305,25 @@ Private Function ExecuteSubmit(ByVal markAll As Boolean) As String
                 GoTo CleanUp
             End If
         End If
-
-        stepName = "post"
-        If jsonBody = "[]" Then
-            out = "{""data"":{""updated"":0}}"
-        Else
-            Application.StatusBar = "PVA: posting to server..."
-            url = apiBase & "/inventory-export/import-json?versionNo=" & UrlEncodeUtf8(versionNo) & "&mc=" & UrlEncodeUtf8(mc)
-            out = HttpPostUtf8(url, jsonBody)
-        End If
     End If
 
     If Left$(out, 6) = "ERROR:" Then
         If Not markAll And plSyncedEarly Then
-            ExecuteSubmit = "ERROR: Inventory submit failed (project list was saved):" & vbCrLf & Mid$(out, 7) _
-                & vbCrLf & vbCrLf & FormatProjectListSummary(plOut) _
-                & vbCrLf & "Tip: re-export submit-v65+ xlsm if you only edited project list."
+            ExecuteSubmit = "ERROR: Inventory submit failed (project list was saved):" & vbCrLf & Mid$(out, 7) & vbCrLf & vbCrLf & FormatProjectListSummary(plOut) & vbCrLf & "Tip: re-export submit-v65+ xlsm if you only edited project list."
         Else
             ExecuteSubmit = "ERROR: Submit failed:" & vbCrLf & Mid$(out, 7)
         End If
         GoTo CleanUp
     End If
 
-    Dim apiErr As String
-    If Not markAll And jsonBody = "[]" Then
+    If Not markAll Then
         apiErr = ""
     Else
         apiErr = ValidateApiResponse(out, markAll)
     End If
     If Len(apiErr) > 0 Then
         If Not markAll And plSyncedEarly Then
-            ExecuteSubmit = "ERROR: Inventory submit failed (project list was saved):" & vbCrLf & apiErr _
-                & vbCrLf & vbCrLf & FormatProjectListSummary(plOut) _
-                & vbCrLf & "Tip: re-export submit-v65+ xlsm if you only edited project list."
+            ExecuteSubmit = "ERROR: Inventory submit failed (project list was saved):" & vbCrLf & apiErr & vbCrLf & vbCrLf & FormatProjectListSummary(plOut) & vbCrLf & "Tip: re-export submit-v65+ xlsm if you only edited project list."
         Else
             ExecuteSubmit = "ERROR: " & apiErr
         End If
@@ -358,7 +361,6 @@ Private Function ExecuteSubmit(ByVal markAll As Boolean) As String
     GoTo CleanUp
 
 Fail:
-    Dim hint As String
     hint = "Submit error at [" & stepName & "] " & Err.Number & ": " & Err.Description
     hint = hint & vbCrLf & vbCrLf & "If blocked by company policy, use the blue link on row 1 or web import."
     ExecuteSubmit = "ERROR: " & hint
@@ -457,6 +459,10 @@ Private Sub ResetSubmitCache()
     cachedPlOrigStartCol = 0
     cachedPlHeaderRow = 0
     cachedPlKeyCol = 0
+    cachedOrigSnapSheet = ""
+    cachedOrigSnapSheetReady = False
+    Set cachedDataWs = Nothing
+    Set cachedSnapWs = Nothing
 End Sub
 
 Private Sub EnsureColIndexCache()
@@ -474,8 +480,84 @@ Private Sub EnsureColIndexCache()
             colIndexCache(i) = 0
         End If
     Next i
+    Dim c As Long
+    Dim txt As String
+    Dim names As Variant
+    Dim fi As Long
+    names = Array("Plant", "MaterialNo", "StorageLocation", "ProjectName", "MaterialBelong", "Advice", "SharedType", "Remark", "ConsumeRule", "ConsumeRemark")
+    For c = 1 To 120
+        txt = UCase$(Trim$(DataCell(DB_FIELD_ROW, c)))
+        If Len(txt) = 0 Then GoTo NextDbCol
+        For fi = 0 To 9
+            If colIndexCache(fi) = 0 Then
+                If UCase$(Trim$(CStr(names(fi)))) = txt Then
+                    colIndexCache(fi) = c
+                    Exit For
+                End If
+            End If
+        Next fi
+NextDbCol:
+    Next c
     colIndexCacheReady = True
 End Sub
+
+Private Function MainWs() As Worksheet
+    On Error GoTo Fail
+    If cachedDataWs Is Nothing Then
+        Set cachedDataWs = ActiveWorkbook.Worksheets(DATA_SHEET)
+    End If
+    Set MainWs = cachedDataWs
+    Exit Function
+Fail:
+    Set MainWs = Nothing
+End Function
+
+Private Function SnapWs() As Worksheet
+    On Error GoTo Fail
+    If cachedSnapWs Is Nothing Then
+        Set cachedSnapWs = ActiveWorkbook.Worksheets(ResolveOrigSnapSheet())
+    End If
+    Set SnapWs = cachedSnapWs
+    Exit Function
+Fail:
+    Set SnapWs = Nothing
+End Function
+
+Private Function MainCellText(ByVal rowIdx As Long, ByVal colIdx As Long) As String
+    Dim v As Variant
+    On Error GoTo Fail
+    If colIdx <= 0 Then
+        MainCellText = ""
+        Exit Function
+    End If
+    v = MainWs().Cells(rowIdx, colIdx).Value2
+    If IsError(v) Or IsEmpty(v) Or IsNull(v) Then
+        MainCellText = ""
+    Else
+        MainCellText = Trim$(CStr(v))
+    End If
+    Exit Function
+Fail:
+    MainCellText = ""
+End Function
+
+Private Function SnapCellText(ByVal rowIdx As Long, ByVal colIdx As Long) As String
+    Dim v As Variant
+    On Error GoTo Fail
+    If colIdx <= 0 Then
+        SnapCellText = ""
+        Exit Function
+    End If
+    v = SnapWs().Cells(rowIdx, colIdx).Value2
+    If IsError(v) Or IsEmpty(v) Or IsNull(v) Then
+        SnapCellText = ""
+    Else
+        SnapCellText = Trim$(CStr(v))
+    End If
+    Exit Function
+Fail:
+    SnapCellText = ""
+End Function
 
 Private Function NamedVal(ByVal name As String) As String
     On Error Resume Next
@@ -549,6 +631,17 @@ Private Function CellValue2(ByVal sheetName As String, ByVal rowIdx As Long, ByV
     On Error GoTo 0
 End Function
 
+Private Function ApiResponseCodeOk(ByVal body As String) As Boolean
+    ApiResponseCodeOk = False
+    If InStr(1, body, """code"":200", vbTextCompare) > 0 Then
+        ApiResponseCodeOk = True
+        Exit Function
+    End If
+    If InStr(1, body, """code"": 200", vbTextCompare) > 0 Then
+        ApiResponseCodeOk = True
+    End If
+End Function
+
 Private Function ValidateApiResponse(ByVal body As String, ByVal markAll As Boolean) As String
     If InStr(1, body, """code"":500", vbTextCompare) > 0 Or InStr(1, body, """code"": 500", vbTextCompare) > 0 Then
         ValidateApiResponse = "Submit failed:" & vbCrLf & body
@@ -561,11 +654,15 @@ Private Function ValidateApiResponse(ByVal body As String, ByVal markAll As Bool
         updated = ParseJsonInt(body, "updated")
     End If
     If updated <= 0 Then
+        ' mark-all：服务端 code=200 时 updated=0 表示范围内无行或已全部标记，import-json 可能已落库
+        If markAll And ApiResponseCodeOk(body) Then
+            ValidateApiResponse = ""
+            Exit Function
+        End If
         If markAll Then
             ValidateApiResponse = "Mark-all did not update any rows (updated=0)." & vbCrLf & body
         Else
-            ValidateApiResponse = "No rows updated (updated=0)." & vbCrLf _
-                & "Excel may not have read your edited cell. Save the file and retry, or use web import." & vbCrLf & body
+            ValidateApiResponse = "No rows updated (updated=0)." & vbCrLf & "Excel may not have read your edited cell. Save the file and retry, or use web import." & vbCrLf & body
         End If
         Exit Function
     End If
@@ -624,7 +721,7 @@ Private Sub RefreshSubmittedOrigins()
     If cols(1) <= 0 Then Exit Sub
 
     Dim ws As Worksheet
-    Set ws = ActiveWorkbook.Worksheets(DATA_SHEET)
+    Set ws = ActiveWorkbook.Worksheets(ResolveOrigSnapSheet())
     Dim lastRow As Long
     Dim r As Long
     lastRow = ResolveLastDataRow(cols(1))
@@ -651,7 +748,7 @@ Private Sub RefreshAllOrigins()
     If cols(1) <= 0 Then Exit Sub
 
     Dim ws As Worksheet
-    Set ws = ActiveWorkbook.Worksheets(DATA_SHEET)
+    Set ws = ActiveWorkbook.Worksheets(ResolveOrigSnapSheet())
     Dim lastRow As Long
     Dim r As Long
     lastRow = ResolveLastDataRow(cols(1))
@@ -718,6 +815,22 @@ Private Function ResolveOrigFullStartCol() As Long
     ResolveOrigFullStartCol = cachedOrigFullStartCol
 End Function
 
+Private Function ResolveOrigSnapSheet() As String
+    Dim s As String
+    If cachedOrigSnapSheetReady Then
+        ResolveOrigSnapSheet = cachedOrigSnapSheet
+        Exit Function
+    End If
+    s = Trim$(ReadCfgSheetCell(CFG_PVA_ORIG_SHEET_ROW, 2))
+    If Len(s) = 0 Then
+        cachedOrigSnapSheet = DATA_SHEET
+    Else
+        cachedOrigSnapSheet = s
+    End If
+    cachedOrigSnapSheetReady = True
+    ResolveOrigSnapSheet = cachedOrigSnapSheet
+End Function
+
 Private Function GuardedValuesDiffer(ByVal cur As String, ByVal orig As String, ByVal rowIdx As Long, ByVal lastExportRow As Long) As Boolean
     If Len(NormVal(orig)) = 0 And rowIdx <= lastExportRow Then
         GuardedValuesDiffer = False
@@ -727,7 +840,7 @@ Private Function GuardedValuesDiffer(ByVal cur As String, ByVal orig As String, 
 End Function
 
 Private Function SnapText(ByVal rowIdx As Long, ByVal colIdx As Long) As String
-    SnapText = CellValue2(DATA_SHEET, rowIdx, colIdx)
+    SnapText = SnapCellText(rowIdx, colIdx)
 End Function
 
 Private Function OrigText(ByVal rowIdx As Long, ByVal fieldIdx As Long) As String
@@ -736,7 +849,7 @@ End Function
 
 Private Function SubmitIdentityUnchanged(ByVal rowIdx As Long, cols() As Long) As Boolean
     Dim i As Long
-    For i = 0 To 2
+    For i = 0 To SUBMIT_YELLOW_IDX_FIRST - 1
         If cols(i) <= 0 Then
             SubmitIdentityUnchanged = False
             Exit Function
@@ -753,7 +866,7 @@ Private Function RowHasChanges(ByVal rowIdx As Long, cols() As Long) As Boolean
     Dim i As Long
     Dim cur As String
     Dim orig As String
-    For i = 3 To 9
+    For i = SUBMIT_YELLOW_IDX_FIRST To SUBMIT_YELLOW_IDX_LAST
         If cols(i) > 0 Then
             cur = CellValue2(DATA_SHEET, rowIdx, cols(i))
             orig = OrigText(rowIdx, i)
@@ -766,30 +879,33 @@ Private Function RowHasChanges(ByVal rowIdx As Long, cols() As Long) As Boolean
 End Function
 
 Private Function ValidateBeforeSubmit(ByVal markAll As Boolean) As String
-    ' 轻量校验：只拦「粘贴的新行」。禁止改非黄列、重复行等由 API import-json 校验。
-    Dim cols(0 To 9) As Long
-    Dim fieldKeys As Variant
-    Dim i As Long
-    fieldKeys = Array("Plant", "MaterialNo", "StorageLocation", "ProjectName", "MaterialBelong", "Advice", "SharedType", "Remark", "ConsumeRule", "ConsumeRemark")
-    For i = 0 To 9
-        cols(i) = ResolveColIndex(CStr(fieldKeys(i)))
-    Next i
-    If cols(1) <= 0 Then
-        ValidateBeforeSubmit = "Missing MaterialNo column map. Please re-export (submit-v22+)."
-        Exit Function
-    End If
-
+    ' 只检查导出范围以下是否粘贴了新行（最多 VALIDATE_TAIL_ROWS 行），不扫全表。
+    Dim matCol As Long
     Dim lastExportRow As Long
     Dim scanLastRow As Long
     Dim r As Long
     Dim mat As String
-    lastExportRow = ResolveLastDataRow(cols(1))
+    Dim snapMat As String
+
+    EnsureColIndexCache
+    matCol = ResolveColIndex("MaterialNo")
+    If matCol <= 0 Then
+        ValidateBeforeSubmit = "Missing MaterialNo column map. Please re-export (submit-v22+)."
+        Exit Function
+    End If
+
+    lastExportRow = ReadConfiguredLastDataRow()
+    If lastExportRow < DATA_START_ROW Then
+        ValidateBeforeSubmit = ""
+        Exit Function
+    End If
     scanLastRow = lastExportRow + VALIDATE_TAIL_ROWS
 
-    For r = DATA_START_ROW To scanLastRow
-        mat = CellValue2(DATA_SHEET, r, cols(1))
+    For r = lastExportRow + 1 To scanLastRow
+        mat = MainCellText(r, matCol)
         If Len(mat) = 0 Then GoTo NextRow
-        If Len(OrigText(r, 1)) = 0 Then
+        snapMat = SnapCellText(r, ResolveOrigStartCol() + 3)
+        If Len(snapMat) = 0 Then
             ValidateBeforeSubmit = ValidationPrefix(r) & ValidationMsg(CFG_PVA_MSG_NEW_ROW)
             Exit Function
         End If
@@ -873,50 +989,160 @@ NextRow:
     BuildInventoryJson = json
 End Function
 
-Private Function PostInventoryJsonBatched(ByVal url As String) As String
+Private Function ColArrText(ByVal colArr As Variant, ByVal relRow As Long) As String
+    Dim v As Variant
+    If IsArray(colArr) Then
+        On Error Resume Next
+        If UBound(colArr, 2) >= 1 Then
+            v = colArr(relRow, 1)
+        Else
+            v = colArr(relRow)
+        End If
+        On Error GoTo 0
+    Else
+        If relRow = 1 Then v = colArr
+    End If
+    If IsError(v) Or IsEmpty(v) Or IsNull(v) Then
+        ColArrText = ""
+    Else
+        ColArrText = Trim$(CStr(v))
+    End If
+End Function
+
+Private Function RowToJsonFromArrays(ByVal excelRow As Long, fieldKeys As Variant, cols() As Long, curCols() As Variant, snapCols() As Variant, ByVal relRow As Long) As String
+    Dim json As String
+    Dim i As Long
+    Dim first As Boolean
+    Dim cur As String
+    Dim orig As String
+    Dim include As Boolean
+
+    json = "{"
+    first = True
+    For i = 0 To 9
+        If cols(i) <= 0 Then GoTo NextField
+        cur = ColArrText(curCols(i), relRow)
+        orig = ColArrText(snapCols(i), relRow)
+        include = False
+        If i < SUBMIT_YELLOW_IDX_FIRST Then
+            include = True
+        ElseIf ValuesDiffer(cur, orig) Then
+            include = True
+        End If
+        If include Then
+            If Not first Then json = json & ","
+            json = json & """" & JsonEscape(CStr(fieldKeys(i))) & """:""" & JsonEscape(cur) & """"
+            first = False
+        End If
+NextField:
+    Next i
+    Dim projIdx As Long
+    projIdx = FieldIndex("ProjectName")
+    If projIdx >= 0 And cols(projIdx) > 0 Then
+        cur = ColArrText(curCols(projIdx), relRow)
+        orig = ColArrText(snapCols(projIdx), relRow)
+        If ValuesDiffer(cur, orig) Then
+            If Not first Then json = json & ","
+            json = json & """OriginProjectName"":""" & JsonEscape(orig) & """"
+            first = False
+        End If
+    End If
+    json = json & "}"
+    RowToJsonFromArrays = json
+End Function
+
+Private Function PostInventoryJsonBatched(ByVal url As String, ByRef hadRows As Boolean, ByRef totalUpdated As Long) As String
     Dim fieldKeys As Variant
     Dim cols(0 To 9) As Long
+    Dim curCols(0 To 9) As Variant
+    Dim snapCols(0 To 9) As Variant
     Dim i As Long
     Dim lastRow As Long
-    Dim r As Long
+    Dim nRows As Long
+    Dim rel As Long
+    Dim excelRow As Long
     Dim batch As String
     Dim batchFirst As Boolean
     Dim rowJson As String
     Dim out As String
     Dim apiErr As String
+    Dim batchCount As Long
+    Dim matIdx As Long
+    Dim orig0 As Long
+    Dim hasChange As Boolean
+    Dim cur As String
+    Dim orig As String
+    Dim changedCount As Long
+
+    hadRows = False
+    totalUpdated = 0
+    batchCount = 0
+    changedCount = 0
 
     fieldKeys = Array("Plant", "MaterialNo", "StorageLocation", "ProjectName", "MaterialBelong", "Advice", "SharedType", "Remark", "ConsumeRule", "ConsumeRemark")
+    EnsureColIndexCache
     For i = 0 To 9
         cols(i) = ResolveColIndex(CStr(fieldKeys(i)))
     Next i
-    If cols(1) <= 0 Then
+    matIdx = FieldIndex("MaterialNo")
+    If matIdx < 0 Or cols(matIdx) <= 0 Then
         PostInventoryJsonBatched = "ERROR:Missing MaterialNo column map. Please re-export."
         Exit Function
     End If
 
-    lastRow = ResolveLastDataRow(cols(1))
+    lastRow = ResolveLastDataRow(cols(matIdx))
     If lastRow < DATA_START_ROW Then
-        PostInventoryJsonBatched = ""
+        PostInventoryJsonBatched = "EMPTY"
         Exit Function
     End If
 
+    nRows = lastRow - DATA_START_ROW + 1
+    orig0 = ResolveOrigStartCol()
+    Application.StatusBar = "PVA " & PVA_MACRO_VERSION & ": load columns..."
+    DoEvents
+    For i = 0 To 9
+        If cols(i) > 0 Then
+            curCols(i) = MainWs().Range(MainWs().Cells(DATA_START_ROW, cols(i)), MainWs().Cells(lastRow, cols(i))).Value2
+            snapCols(i) = SnapWs().Range(SnapWs().Cells(DATA_START_ROW, orig0 + i), SnapWs().Cells(lastRow, orig0 + i)).Value2
+        End If
+    Next i
+
     batch = "["
     batchFirst = True
+    Application.StatusBar = "PVA " & PVA_MACRO_VERSION & ": find changes in " & nRows & " rows..."
+    DoEvents
 
-    For r = DATA_START_ROW To lastRow
-        If Len(CellValue2(DATA_SHEET, r, cols(1))) = 0 Then GoTo NextBatchRow
-        If Len(OrigText(r, 1)) = 0 Then GoTo NextBatchRow
-        If (r - DATA_START_ROW) Mod 200 = 0 Then
-            Application.StatusBar = "PVA: scanning row " & r & "..."
-            DoEvents
-        End If
-        If Not SubmitIdentityUnchanged(r, cols) Then GoTo NextBatchRow
-        If Not RowHasChanges(r, cols) Then GoTo NextBatchRow
+    For rel = 1 To nRows
+        If Len(ColArrText(curCols(matIdx), rel)) = 0 Then GoTo NextBatchRow
+        If Len(ColArrText(snapCols(matIdx), rel)) = 0 Then GoTo NextBatchRow
+        For i = 0 To SUBMIT_YELLOW_IDX_FIRST - 1
+            If cols(i) > 0 Then
+                If ValuesDiffer(ColArrText(curCols(i), rel), ColArrText(snapCols(i), rel)) Then GoTo NextBatchRow
+            End If
+        Next i
+        hasChange = False
+        For i = SUBMIT_YELLOW_IDX_FIRST To SUBMIT_YELLOW_IDX_LAST
+            If cols(i) > 0 Then
+                cur = ColArrText(curCols(i), rel)
+                orig = ColArrText(snapCols(i), rel)
+                If ValuesDiffer(cur, orig) Then
+                    hasChange = True
+                    Exit For
+                End If
+            End If
+        Next i
+        If Not hasChange Then GoTo NextBatchRow
 
-        rowJson = RowToJsonChanged(r, fieldKeys, cols)
+        hadRows = True
+        changedCount = changedCount + 1
+        excelRow = DATA_START_ROW + rel - 1
+        rowJson = RowToJsonFromArrays(excelRow, fieldKeys, cols, curCols, snapCols, rel)
 
         If Not batchFirst Then
             If Len(batch) + Len(rowJson) + 2 > HTTP_BATCH_MAX_CHARS Then
+                batchCount = batchCount + 1
+                Application.StatusBar = "PVA: post batch " & batchCount & " (" & changedCount & " changed)..."
+                DoEvents
                 out = HttpPostUtf8(url, batch & "]")
                 If Left$(out, 6) = "ERROR:" Then
                     PostInventoryJsonBatched = out
@@ -927,6 +1153,7 @@ Private Function PostInventoryJsonBatched(ByVal url As String) As String
                     PostInventoryJsonBatched = apiErr
                     Exit Function
                 End If
+                totalUpdated = totalUpdated + ParseJsonInt(out, "updated")
                 batch = "["
                 batchFirst = True
             Else
@@ -937,9 +1164,12 @@ Private Function PostInventoryJsonBatched(ByVal url As String) As String
         batch = batch & rowJson
         batchFirst = False
 NextBatchRow:
-    Next r
+    Next rel
 
     If Not batchFirst Then
+        batchCount = batchCount + 1
+        Application.StatusBar = "PVA: post batch " & batchCount & "..."
+        DoEvents
         out = HttpPostUtf8(url, batch & "]")
         If Left$(out, 6) = "ERROR:" Then
             PostInventoryJsonBatched = out
@@ -950,20 +1180,32 @@ NextBatchRow:
             PostInventoryJsonBatched = apiErr
             Exit Function
         End If
+        totalUpdated = totalUpdated + ParseJsonInt(out, "updated")
     End If
 
+    If Not hadRows Then
+        PostInventoryJsonBatched = "EMPTY"
+        Exit Function
+    End If
     PostInventoryJsonBatched = ""
 End Function
 
 Private Function ResolveColIndex(ByVal fieldName As String) As Long
     Dim fieldIdx As Long
+    Dim fromDbRow As Long
     EnsureColIndexCache
     fieldIdx = FieldIndex(fieldName)
     If fieldIdx >= 0 And colIndexCache(fieldIdx) > 0 Then
         ResolveColIndex = colIndexCache(fieldIdx)
         Exit Function
     End If
-    ResolveColIndex = FindFieldColOnRow3(fieldName)
+    fromDbRow = FindFieldColOnRow3(fieldName)
+    If fromDbRow > 0 Then
+        If fieldIdx >= 0 Then colIndexCache(fieldIdx) = fromDbRow
+        ResolveColIndex = fromDbRow
+        Exit Function
+    End If
+    ResolveColIndex = 0
 End Function
 
 Private Function FieldIndex(ByVal fieldName As String) As Long
@@ -984,7 +1226,7 @@ Private Function FindFieldColOnRow3(ByVal fieldName As String) As Long
     Dim txt As String
     Dim want As String
     want = UCase$(Trim$(fieldName))
-    For c = 1 To 55
+    For c = 1 To 120
         txt = UCase$(Trim$(CellValue2(DATA_SHEET, DB_FIELD_ROW, c)))
         If Len(txt) > 0 And txt = want Then
             FindFieldColOnRow3 = c
@@ -1009,7 +1251,7 @@ Private Function RowToJsonChanged(ByVal rowIdx As Long, fieldKeys As Variant, co
         cur = CellValue2(DATA_SHEET, rowIdx, cols(i))
         orig = OrigText(rowIdx, i)
         include = False
-        If i <= 2 Then
+        If i < SUBMIT_YELLOW_IDX_FIRST Then
             include = True
         ElseIf ValuesDiffer(cur, orig) Then
             include = True
@@ -1034,21 +1276,25 @@ NextField:
     RowToJsonChanged = json
 End Function
 
-Private Function ResolveLastDataRow(ByVal matCol As Long) As Long
+Private Function ReadConfiguredLastDataRow() As Long
     Dim v As String
-    If cachedLastDataRowReady Then
-        ResolveLastDataRow = cachedLastDataRow
-        Exit Function
-    End If
     v = Trim$(DataCell(CFG_ROW, CFG_COL_LAST_ROW))
     If Len(v) = 0 Or Not IsNumeric(v) Then
         v = Trim$(PvaCfgCell(CFG_PVA_LAST_ROW))
     End If
     If Len(v) > 0 And IsNumeric(v) Then
-        cachedLastDataRow = CLng(v)
+        ReadConfiguredLastDataRow = CLng(v)
     Else
-        cachedLastDataRow = FindLastDataRowFast(matCol)
+        ReadConfiguredLastDataRow = DATA_START_ROW - 1
     End If
+End Function
+
+Private Function ResolveLastDataRow(ByVal matCol As Long) As Long
+    If cachedLastDataRowReady Then
+        ResolveLastDataRow = cachedLastDataRow
+        Exit Function
+    End If
+    cachedLastDataRow = ReadConfiguredLastDataRow()
     cachedLastDataRowReady = True
     ResolveLastDataRow = cachedLastDataRow
 End Function
@@ -1170,9 +1416,7 @@ Private Function HttpRequestUtf8(ByVal verb As String, ByVal url As String, ByVa
     ApplyHttpTimeouts hRequest
 
     Dim headers As String
-    headers = "Content-Type: " & contentType & vbCrLf _
-        & "Content-Length: " & CStr(bodyLen) & vbCrLf _
-        & "Accept: application/json" & vbCrLf
+    headers = "Content-Type: " & contentType & vbCrLf & "Content-Length: " & CStr(bodyLen) & vbCrLf & "Accept: application/json" & vbCrLf
 
     Dim hdrAdded As Long
     hdrAdded = HttpAddRequestHeadersA(hRequest, headers, HTTP_ADDREQ_TYPE_ADD Or &H80000000, -1)
@@ -2133,8 +2377,7 @@ Private Function FormatProjectListNoSaveHint(ByVal body As String, ByVal sentJso
         FormatProjectListNoSaveHint = ""
         Exit Function
     End If
-    FormatProjectListNoSaveHint = vbCrLf & "Project list: 0 rows saved on server (check " & ChrW(20195) & ChrW(30721) _
-        & " matches DB, or re-export submit-v65+ after editing yellow columns)."
+    FormatProjectListNoSaveHint = vbCrLf & "Project list: 0 rows saved on server (check code matches DB, or re-export after editing yellow columns)."
 End Function
 
 Private Function FormatProjectListSummary(ByVal body As String) As String
@@ -2162,8 +2405,12 @@ Private Function FormatMarkAllSummary(ByVal body As String) As String
     Dim total As Long
     updated = ParseJsonIntLast(body, "updated")
     total = ParseJsonIntLast(body, "total")
-    FormatMarkAllSummary = ChrW(20840) & ChrW(37096) & ChrW(25552) & ChrW(20132) & ChrW(23436) & ChrW(25104) & "。" & vbCrLf _
-        & ChrW(24050) & ChrW(26631) & ChrW(35760) & ChrW(25552) & ChrW(20132) & ChrW(65306) & CStr(updated) & " / " & CStr(total)
+    FormatMarkAllSummary = "Mark-all done. updated=" & CStr(updated) & " / " & CStr(total)
+    If total = 0 Then
+        FormatMarkAllSummary = FormatMarkAllSummary & vbCrLf & "No rows in scope, or edits were imported in the previous step."
+    ElseIf updated = 0 And total > 0 Then
+        FormatMarkAllSummary = FormatMarkAllSummary & vbCrLf & "Rows already marked submitted."
+    End If
 End Function
 
 Private Function NormalizeApiBase(ByVal apiBase As String) As String
@@ -2205,10 +2452,34 @@ Private Function UrlEncodeUtf8(ByVal s As String) As String
 End Function
 
 Private Function IsUrlSafeAscii(ByVal code As Long) As Boolean
-    IsUrlSafeAscii = (code >= 48 And code <= 57) _
-        Or (code >= 65 And code <= 90) _
-        Or (code >= 97 And code <= 122) _
-        Or code = 45 Or code = 95 Or code = 46 Or code = 126
+    IsUrlSafeAscii = False
+    If code >= 48 And code <= 57 Then
+        IsUrlSafeAscii = True
+        Exit Function
+    End If
+    If code >= 65 And code <= 90 Then
+        IsUrlSafeAscii = True
+        Exit Function
+    End If
+    If code >= 97 And code <= 122 Then
+        IsUrlSafeAscii = True
+        Exit Function
+    End If
+    If code = 45 Then
+        IsUrlSafeAscii = True
+        Exit Function
+    End If
+    If code = 95 Then
+        IsUrlSafeAscii = True
+        Exit Function
+    End If
+    If code = 46 Then
+        IsUrlSafeAscii = True
+        Exit Function
+    End If
+    If code = 126 Then
+        IsUrlSafeAscii = True
+    End If
 End Function
 
 Private Function Utf8Bytes(ByVal code As Long) As Byte()

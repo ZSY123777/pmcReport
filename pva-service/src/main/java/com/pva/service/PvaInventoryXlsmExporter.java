@@ -54,7 +54,7 @@ public class PvaInventoryXlsmExporter {
 
     private static final String TEMPLATE = "/templates/PVA_InventorySubmit.zip";
     /** 与 scripts/PvaSubmitInventory.bas 中 PVA_MACRO_VERSION 保持一致 */
-    public static final String MACRO_VERSION = "submit-v66";
+    public static final String MACRO_VERSION = "submit-v68";
     /** 0-based：第 1 行按钮、第 2 行英文字段名、第 3 行中文表头、第 4 行起数据 */
     private static final int DB_FIELD_ROW_IDX = 1;
     private static final int HEADER_ROW_IDX = 2;
@@ -62,6 +62,8 @@ public class PvaInventoryXlsmExporter {
     private static final String DATA_SHEET = "PVA_Inventory";
     private static final String PROJECT_LIST_SHEET = "项目清单";
     private static final String CONFIG_SHEET = "_PVA";
+    /** 导出快照（宏比对用），与主表同行号；主表加列不影响此表。 */
+    private static final String ORIG_SNAP_SHEET = "_PVA_Snap";
     private static final int ORIG_FIELD_COUNT = 10;
     private static final Set<String> IDENTITY_EXPORT_HEADERS = new LinkedHashSet<String>(
             Arrays.asList("工厂", "物料号", "仓库"));
@@ -152,6 +154,398 @@ public class PvaInventoryXlsmExporter {
         return col0 + ", 20, 0, 3, " + col0 + ", 1004, 0, 45";
     }
 
+    /** 投产需求计划 PC 导出：单按钮 + 正确宏名（勿用库存 PvaSubmitInventory）。 */
+    static byte[] patchPpProdDemandSubmitButton(byte[] xlsm, int projectCol0) throws IOException {
+        Map<String, byte[]> zip = readZip(xlsm);
+        String anchor = singleColumnButtonAnchor(projectCol0);
+        String vml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+                + "<xml xmlns:v=\"urn:schemas-microsoft-com:vml\"\n"
+                + "     xmlns:o=\"urn:schemas-microsoft-com:office:office\"\n"
+                + "     xmlns:x=\"urn:schemas-microsoft-com:office:excel\">\n"
+                + "  <o:shapelayout v:ext=\"edit\"><o:idmap v:ext=\"edit\" data=\"1\"/></o:shapelayout>\n"
+                + "  <v:shapetype id=\"_x0000_t201\" coordsize=\"21600,21600\" o:spt=\"201\""
+                + " path=\"m,l,21600r21600,l21600,xe\">\n"
+                + "    <v:stroke joinstyle=\"miter\"/>\n"
+                + "    <v:path shadowok=\"f\" o:extrusionok=\"f\" strokeok=\"f\" fillok=\"f\" o:connecttype=\"rect\"/>\n"
+                + "    <o:lock v:ext=\"edit\" shapetype=\"t\"/>\n"
+                + "  </v:shapetype>\n"
+                + "  <v:shape id=\"SubmitBtn\" type=\"#_x0000_t201\"\n"
+                + "           style=\"position:absolute;width:88pt;height:24pt;z-index:1\"\n"
+                + "           fillcolor=\"#D9E8F7\" strokecolor=\"#2F5597\" o:button=\"t\">\n"
+                + "    <v:textbox inset=\"0.5pt,0.5pt,0.5pt,0.5pt\">\n"
+                + "      <div style=\"text-align:center\"><font face=\"Microsoft YaHei\" size=\"240\""
+                + " color=\"#1F3864\">提交改动(JSON)</font></div>\n"
+                + "    </v:textbox>\n"
+                + "    <x:ClientData ObjectType=\"Button\">\n"
+                + "      <x:Anchor>" + anchor + "</x:Anchor>\n"
+                + "      <x:AutoFill>False</x:AutoFill>\n"
+                + "      <x:FmlaMacro>PvaSubmitProdDemand</x:FmlaMacro>\n"
+                + "      <x:TextHAlign>Center</x:TextHAlign>\n"
+                + "      <x:TextVAlign>Center</x:TextVAlign>\n"
+                + "    </x:ClientData>\n"
+                + "  </v:shape>\n"
+                + "</xml>\n";
+        zip.put("xl/drawings/vmlDrawing1.vml", vml.getBytes(StandardCharsets.UTF_8));
+        return writeZip(zip);
+    }
+
+    /**
+     * 投产 PC 导出：与库存一致在 POI xlsx 上注入模板 VBA + VML 按钮（zip 级，禁止整包 POI save）。
+     */
+    static byte[] injectPpProdDemandSubmit(byte[] dataXlsx, byte[] vbaProjectBin, int projectCol0)
+            throws IOException {
+        return injectPpProdDemandSubmit(dataXlsx, vbaProjectBin, projectCol0, null);
+    }
+
+    static byte[] injectPpProdDemandSubmit(byte[] dataXlsx, byte[] vbaProjectBin, int projectCol0,
+                                           String detailSheetName) throws IOException {
+        if (dataXlsx == null || dataXlsx.length == 0) {
+            throw new IOException("empty workbook");
+        }
+        if (vbaProjectBin == null || vbaProjectBin.length == 0) {
+            throw new IOException("missing xl/vbaProject.bin");
+        }
+        Map<String, byte[]> zip = readZip(dataXlsx);
+        stripSharedFormulas(zip);
+        zip.put("xl/vbaProject.bin", vbaProjectBin);
+
+        String sheetPart = resolveWorksheetPartPath(zip, detailSheetName);
+        String sheetRelsPath = worksheetRelsPath(sheetPart);
+        String relsXml = relsXmlOrEmpty(zip.get(sheetRelsPath));
+        byte[] sheetXml = zip.get(sheetPart);
+        String sheetText = sheetXml == null ? "" : new String(sheetXml, StandardCharsets.UTF_8);
+        String existingVmlId = legacyDrawingRelId(sheetText);
+        String existingVmlPart = existingVmlId == null ? null : vmlPartFromRels(relsXml, existingVmlId);
+        if (existingVmlPart != null && zip.containsKey(existingVmlPart)) {
+            // 原 VML 是批注，锚在隐藏列和很靠后的行上。整份换成按钮，避免按钮宽度为 0、空行被批注撑开。
+            zip.put(existingVmlPart, ppSubmitButtonVml(projectCol0));
+            relsXml = relsXml.replaceAll("(?s)<Relationship\\b[^>]*relationships/comments\"[^>]*/>", "");
+            zip.put(sheetRelsPath, relsXml.getBytes(StandardCharsets.UTF_8));
+        } else {
+            String vmlRelId = nextRelationshipId(relsXml);
+            relsXml = relsXml.replace("</Relationships>",
+                    "<Relationship Id=\"" + vmlRelId
+                            + "\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing\""
+                            + " Target=\"../drawings/vmlDrawing1.vml\"/></Relationships>");
+            zip.put(sheetRelsPath, relsXml.getBytes(StandardCharsets.UTF_8));
+            zip.put("xl/drawings/vmlDrawing1.vml", ppSubmitButtonVml(projectCol0));
+            if (sheetXml != null) {
+                zip.put(sheetPart, attachLegacyDrawing(sheetXml, vmlRelId));
+            }
+        }
+
+        zip.put("xl/_rels/workbook.xml.rels",
+                mergeWorkbookRels(zip.get("xl/_rels/workbook.xml.rels"), null));
+
+        byte[] ct = zip.get("[Content_Types].xml");
+        if (ct != null) {
+            zip.put("[Content_Types].xml", ensureMacroContentTypes(ct));
+        }
+
+        byte[] merged = writeZip(zip);
+        return sanitizeXlsmPackage(merged);
+    }
+
+    private static String legacyDrawingRelId(String sheetXml) {
+        Matcher matcher = Pattern.compile("<legacyDrawing\\b([^>]*)/?>", Pattern.CASE_INSENSITIVE).matcher(sheetXml);
+        if (!matcher.find()) {
+            return null;
+        }
+        String id = attr(matcher.group(1), "r:id");
+        return id.isEmpty() ? null : id;
+    }
+
+    private static String vmlPartFromRels(String relsXml, String relId) {
+        Matcher matcher = Pattern.compile("<Relationship\\b([^>]*)/?>", Pattern.CASE_INSENSITIVE).matcher(relsXml);
+        while (matcher.find()) {
+            String attrs = matcher.group(1);
+            if (!relId.equals(attr(attrs, "Id"))) {
+                continue;
+            }
+            String target = attr(attrs, "Target").replace('\\', '/');
+            int slash = target.lastIndexOf('/');
+            String file = slash >= 0 ? target.substring(slash + 1) : target;
+            if (!file.endsWith(".vml")) {
+                return null;
+            }
+            return "xl/drawings/" + file;
+        }
+        return null;
+    }
+
+    private static byte[] mergeSubmitButtonIntoVml(byte[] vmlBytes, int projectCol0) {
+        String vml = new String(vmlBytes, StandardCharsets.UTF_8);
+        vml = vml.replaceAll("(?s)<v:shape\\b[^>]*id=\"SubmitBtn\".*?</v:shape>", "");
+        if (!vml.contains("id=\"_x0000_t201\"")) {
+            int at = vml.indexOf("</xml>");
+            if (at < 0) {
+                return ppSubmitButtonVml(projectCol0);
+            }
+            String shapetype = "<v:shapetype id=\"_x0000_t201\" coordsize=\"21600,21600\" o:spt=\"201\""
+                    + " path=\"m,l,21600r21600,l21600,xe\">"
+                    + "<v:stroke joinstyle=\"miter\"/>"
+                    + "<v:path shadowok=\"f\" o:extrusionok=\"f\" strokeok=\"f\" fillok=\"f\" o:connecttype=\"rect\"/>"
+                    + "<o:lock v:ext=\"edit\" shapetype=\"t\"/></v:shapetype>";
+            vml = vml.substring(0, at) + shapetype + submitButtonShape(projectCol0) + vml.substring(at);
+            return vml.getBytes(StandardCharsets.UTF_8);
+        }
+        int at = vml.lastIndexOf("</xml>");
+        if (at < 0) {
+            return ppSubmitButtonVml(projectCol0);
+        }
+        vml = vml.substring(0, at) + submitButtonShape(projectCol0) + vml.substring(at);
+        return vml.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static boolean hasSubmitButtonDrawing(Map<String, byte[]> zip) {
+        if (zip.containsKey("xl/drawings/vmlDrawing1.vml")) {
+            return true;
+        }
+        for (Map.Entry<String, byte[]> entry : zip.entrySet()) {
+            String name = entry.getKey();
+            if (name != null && name.contains("vmlDrawing")) {
+                String vml = new String(entry.getValue(), StandardCharsets.UTF_8);
+                if (vml.contains("PvaSubmitProdDemand") || vml.contains("PvaSubmitInventory")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static byte[] ppSubmitButtonVml(int projectCol0) {
+        String vml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+                + "<xml xmlns:v=\"urn:schemas-microsoft-com:vml\"\n"
+                + "     xmlns:o=\"urn:schemas-microsoft-com:office:office\"\n"
+                + "     xmlns:x=\"urn:schemas-microsoft-com:office:excel\">\n"
+                + "  <o:shapelayout v:ext=\"edit\"><o:idmap v:ext=\"edit\" data=\"1\"/></o:shapelayout>\n"
+                + "  <v:shapetype id=\"_x0000_t201\" coordsize=\"21600,21600\" o:spt=\"201\""
+                + " path=\"m,l,21600r21600,l21600,xe\">\n"
+                + "    <v:stroke joinstyle=\"miter\"/>\n"
+                + "    <v:path shadowok=\"f\" o:extrusionok=\"f\" strokeok=\"f\" fillok=\"f\" o:connecttype=\"rect\"/>\n"
+                + "    <o:lock v:ext=\"edit\" shapetype=\"t\"/>\n"
+                + "  </v:shapetype>\n"
+                + submitButtonShape(projectCol0)
+                + "</xml>\n";
+        return vml.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static String submitButtonShape(int projectCol0) {
+        int col = Math.max(projectCol0, 0);
+        // A–D 在投产明细里是隐藏列，按钮必须落在可见列上，并跨过冻结的前两行
+        String anchor = col + ", 10, 0, 2, " + (col + 4) + ", 10, 1, 160";
+        return "  <v:shape id=\"SubmitBtn\" type=\"#_x0000_t201\"\n"
+                + "           style=\"position:absolute;width:120pt;height:28pt;z-index:100\"\n"
+                + "           fillcolor=\"#D9E8F7\" strokecolor=\"#2F5597\" o:button=\"t\">\n"
+                + "    <v:textbox inset=\"0.5pt,0.5pt,0.5pt,0.5pt\">\n"
+                + "      <div style=\"text-align:center\"><font face=\"Microsoft YaHei\" size=\"240\""
+                + " color=\"#1F3864\">提交改动(JSON)</font></div>\n"
+                + "    </v:textbox>\n"
+                + "    <x:ClientData ObjectType=\"Button\">\n"
+                + "      <x:Anchor>" + anchor + "</x:Anchor>\n"
+                + "      <x:AutoFill>False</x:AutoFill>\n"
+                + "      <x:FmlaMacro>PvaSubmitProdDemand</x:FmlaMacro>\n"
+                + "      <x:TextHAlign>Center</x:TextHAlign>\n"
+                + "      <x:TextVAlign>Center</x:TextVAlign>\n"
+                + "    </x:ClientData>\n"
+                + "  </v:shape>\n";
+    }
+
+    /** OPO / 其他维护页：POI 数据 xlsx + 带 VBA 的模板 zip 合并为 xlsm。 */
+    public static byte[] finishSubmitWorkbookFromTemplate(byte[] dataXlsx, byte[] templateZip,
+                                                          Map<String, Integer> fieldToCol, int lastDataExcelRow)
+            throws Exception {
+        byte[] merged = mergeIntoTemplate(templateZip, dataXlsx);
+        byte[] out = sanitizeXlsmPackage(patchListValidationsInZip(
+                repairForExcel(merged, fieldToCol), fieldToCol, lastDataExcelRow));
+        assertValidXlsmPackage(out);
+        return out;
+    }
+
+    /** 与库存 {@link #mergeIntoTemplate} 相同收尾：自检 + 消毒。 */
+    static byte[] finishPpProdDemandSubmitWorkbook(byte[] dataXlsx, byte[] templateZip, int projectCol0,
+                                                   String detailSheetName) throws IOException {
+        byte[] vba = extractZipEntry(templateZip, "xl/vbaProject.bin");
+        if (vba == null || vba.length == 0) {
+            throw new IOException("PP submit template missing xl/vbaProject.bin");
+        }
+        byte[] xlsm = injectPpProdDemandSubmit(dataXlsx, vba, projectCol0, detailSheetName);
+        assertValidXlsmPackage(xlsm);
+        return xlsm;
+    }
+
+    private static byte[] extractZipEntry(byte[] zipBytes, String entryName) throws IOException {
+        if (zipBytes == null || zipBytes.length == 0) {
+            return null;
+        }
+        Map<String, byte[]> zip = readZip(zipBytes);
+        return zip.get(entryName);
+    }
+
+    private static String worksheetRelsPath(String sheetPart) {
+        if (sheetPart == null || !sheetPart.startsWith("xl/worksheets/sheet") || !sheetPart.endsWith(".xml")) {
+            return "xl/worksheets/_rels/sheet1.xml.rels";
+        }
+        String base = sheetPart.substring("xl/worksheets/".length(), sheetPart.length() - ".xml".length());
+        return "xl/worksheets/_rels/" + base + ".xml.rels";
+    }
+
+    /** 按 Sheet 名定位 worksheet 部件（投产明细不一定在 sheet1）。 */
+    public static String resolveWorksheetPartPath(Map<String, byte[]> zip, String detailSheetName) {
+        byte[] wbBytes = zip.get("xl/workbook.xml");
+        byte[] relsBytes = zip.get("xl/_rels/workbook.xml.rels");
+        if (wbBytes == null || relsBytes == null) {
+            return "xl/worksheets/sheet1.xml";
+        }
+        String wb = new String(wbBytes, StandardCharsets.UTF_8);
+        String rels = new String(relsBytes, StandardCharsets.UTF_8);
+        Map<String, String> relIdToTarget = new LinkedHashMap<>();
+        Matcher relMatcher = Pattern.compile("<Relationship\\b([^>]*)/?>", Pattern.CASE_INSENSITIVE).matcher(rels);
+        while (relMatcher.find()) {
+            String attrs = relMatcher.group(1);
+            String id = attr(attrs, "Id");
+            String target = attr(attrs, "Target");
+            if (!id.isEmpty() && !target.isEmpty()) {
+                relIdToTarget.put(id, target);
+            }
+        }
+        String hint = detailSheetName == null ? "" : detailSheetName.trim();
+        String fallback = null;
+        Matcher sheetMatcher = Pattern.compile("<sheet\\b([^>]*)/?>", Pattern.CASE_INSENSITIVE).matcher(wb);
+        while (sheetMatcher.find()) {
+            String attrs = sheetMatcher.group(1);
+            String name = attr(attrs, "name");
+            String relId = attr(attrs, "r:id");
+            if (name.isEmpty() || relId.isEmpty()) {
+                continue;
+            }
+            String target = relIdToTarget.get(relId);
+            if (target == null) {
+                continue;
+            }
+            int slash = target.lastIndexOf('/');
+            String file = slash >= 0 ? target.substring(slash + 1) : target;
+            if (!file.startsWith("sheet") || !file.endsWith(".xml")) {
+                continue;
+            }
+            String part = "xl/worksheets/" + file;
+            if (!hint.isEmpty() && hint.equals(name)) {
+                return part;
+            }
+            if (name.contains("投产明细")) {
+                fallback = part;
+            }
+        }
+        if (fallback != null) {
+            return fallback;
+        }
+        return "xl/worksheets/sheet1.xml";
+    }
+
+    private static String relsXmlOrEmpty(byte[] rels) {
+        if (rels == null || rels.length == 0) {
+            return "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                    + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                    + "</Relationships>";
+        }
+        return new String(rels, StandardCharsets.UTF_8);
+    }
+
+    private static String attr(String attrs, String key) {
+        Matcher matcher = Pattern.compile("(?:^|\\s)" + Pattern.quote(key) + "=\"([^\"]*)\"",
+                Pattern.CASE_INSENSITIVE).matcher(attrs);
+        return matcher.find() ? matcher.group(1) : "";
+    }
+
+    private static byte[] attachLegacyDrawing(byte[] sheetXml, String relId) {
+        if (sheetXml == null) {
+            return sheetXml;
+        }
+        String data = new String(sheetXml, StandardCharsets.UTF_8);
+        if (data.contains("legacyDrawing")) {
+            return sheetXml;
+        }
+        String tag = "<legacyDrawing r:id=\"" + relId
+                + "\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"/>";
+        int insertAt = indexBeforeLaterWorksheetParts(data);
+        if (insertAt < 0) {
+            insertAt = data.lastIndexOf("</worksheet>");
+        }
+        if (insertAt < 0) {
+            return sheetXml;
+        }
+        String merged = data.substring(0, insertAt) + tag + data.substring(insertAt);
+        return merged.getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** POI 写出的共享公式组在改过单元格后不完整，Excel 会删掉并弹出修复。 */
+    private static void stripSharedFormulas(Map<String, byte[]> zip) {
+        for (Map.Entry<String, byte[]> entry : new ArrayList<>(zip.entrySet())) {
+            String name = entry.getKey();
+            if (name == null || !name.startsWith("xl/worksheets/sheet") || !name.endsWith(".xml")) {
+                continue;
+            }
+            String xml = new String(entry.getValue(), StandardCharsets.UTF_8);
+            if (!xml.contains("t=\"shared\"")) {
+                continue;
+            }
+            String stripped = xml.replaceAll("<f\\b(?=[^>]*t=\"shared\")[^>]*/>", "");
+            stripped = stripped.replaceAll("<f\\b(?=[^>]*t=\"shared\")[^>]*>", "<f>");
+            stripped = stripped.replace("<f></f>", "").replace("<f/>", "");
+            zip.put(name, stripped.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    /** legacyDrawing 必须在 tableParts / extLst 之前，否则 Excel 打开时丢掉按钮。 */
+    private static int indexBeforeLaterWorksheetParts(String data) {
+        String[] later = {"<tableParts", "<extLst", "<picture", "<oleObjects", "<controls", "<webPublishItems"};
+        int at = -1;
+        for (String token : later) {
+            int i = data.indexOf(token);
+            if (i >= 0 && (at < 0 || i < at)) {
+                at = i;
+            }
+        }
+        return at;
+    }
+
+    private static byte[] ensureMacroContentTypes(byte[] ctBytes) {
+        String merged = new String(ctBytes, StandardCharsets.UTF_8);
+        merged = merged.replace(
+                "PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"",
+                "PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.ms-excel.sheet.macroEnabled.main+xml\"");
+        if (!merged.contains("macroEnabled.main+xml")) {
+            merged = merged.replaceAll(
+                    "(<Override\\s+[^>]*PartName=\"/xl/workbook\\.xml\"[^>]*ContentType=\")"
+                            + "application/vnd\\.openxmlformats-officedocument\\.spreadsheetml\\.sheet\\.main\\+xml(\")",
+                    "$1application/vnd.ms-excel.sheet.macroEnabled.main+xml$2");
+            merged = merged.replaceAll(
+                    "(<Override\\s+[^>]*ContentType=\")"
+                            + "application/vnd\\.openxmlformats-officedocument\\.spreadsheetml\\.sheet\\.main\\+xml"
+                            + "(\"[^>]*PartName=\"/xl/workbook\\.xml\"[^>]*/>)",
+                    "$1application/vnd.ms-excel.sheet.macroEnabled.main+xml$2");
+        }
+        if (!merged.contains("PartName=\"/xl/vbaProject.bin\"")) {
+            if (!merged.contains("Extension=\"bin\"")) {
+                merged = merged.replace("</Types>", VBA_BIN_DEFAULT + "</Types>");
+            }
+            merged = merged.replace("</Types>", VBA_BIN_OVERRIDE + "</Types>");
+        }
+        if (!merged.contains("vmlDrawing1.vml")) {
+            if (!merged.contains("Extension=\"vml\"")) {
+                merged = merged.replace("</Types>",
+                        "<Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/>"
+                                + "</Types>");
+            }
+            merged = merged.replace("</Types>",
+                    "<Override PartName=\"/xl/drawings/vmlDrawing1.vml\" "
+                            + "ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/>"
+                            + "</Types>");
+        }
+        merged = dedupeContentTypeDefaults(merged, "bin");
+        return merged.getBytes(StandardCharsets.UTF_8);
+    }
+
     static String buildVmlDrawing(int projectCol0, int consumeCol0) {
         String anchor1 = singleColumnButtonAnchor(projectCol0);
         String anchor2 = singleColumnButtonAnchor(consumeCol0);
@@ -240,7 +634,7 @@ public class PvaInventoryXlsmExporter {
         if (!zip.containsKey("xl/vbaProject.bin")) {
             throw new IOException("xlsm export missing xl/vbaProject.bin");
         }
-        if (!zip.containsKey("xl/drawings/vmlDrawing1.vml")) {
+        if (!hasSubmitButtonDrawing(zip)) {
             throw new IOException("xlsm export missing submit button drawing");
         }
         byte[] contentTypes = zip.get("[Content_Types].xml");
@@ -896,18 +1290,49 @@ public class PvaInventoryXlsmExporter {
         setCell(cfg, 19, 1, "禁止对源数据进行改动");
     }
 
+    private Sheet ensureOriginSnapSheet(Workbook workbook) {
+        Sheet snap = workbook.getSheet(ORIG_SNAP_SHEET);
+        if (snap == null) {
+            snap = workbook.createSheet(ORIG_SNAP_SHEET);
+            int idx = workbook.getSheetIndex(snap);
+            workbook.setSheetHidden(idx, true);
+        }
+        return snap;
+    }
+
     /** 列映射与末行写入 _PVA，宏优先从此读取（比第 1 行 AE 列更可靠）。 */
     private void writeMacroConfig(Workbook workbook, Sheet dataSheet, int lastDataExcelRow, Map<String, Integer> fieldToCol,
                                   int maxDataCol, int origStart0, int origFullStart0, Row headerRow) {
+        writeMacroConfig(workbook, dataSheet, lastDataExcelRow, fieldToCol, maxDataCol, origStart0, origFullStart0,
+                headerRow, null);
+    }
+
+    private void writeMacroConfig(Workbook workbook, Sheet dataSheet, int lastDataExcelRow, Map<String, Integer> fieldToCol,
+                                  int maxDataCol, int origStart0, int origFullStart0, Row headerRow,
+                                  String[] orderedDbFieldsForMacro) {
         Sheet cfg = workbook.getSheet(CONFIG_SHEET);
         if (cfg == null) {
             return;
         }
-        for (int i = 0; i < SUBMIT_LABEL_TO_FIELD.length; i++) {
-            setCell(cfg, 5 + i, 0, "Col_" + SUBMIT_LABEL_TO_FIELD[i][1]);
-            Integer col = fieldToCol.get(SUBMIT_LABEL_TO_FIELD[i][1]);
-            if (col != null) {
-                setCell(cfg, 5 + i, 1, String.valueOf(col.intValue()));
+        if (orderedDbFieldsForMacro != null && orderedDbFieldsForMacro.length > 0) {
+            for (int i = 0; i < orderedDbFieldsForMacro.length && i < 10; i++) {
+                String dbField = orderedDbFieldsForMacro[i];
+                if (dbField == null || dbField.isEmpty()) {
+                    continue;
+                }
+                setCell(cfg, 5 + i, 0, "Col_" + dbField);
+                Integer col = fieldToCol.get(dbField);
+                if (col != null) {
+                    setCell(cfg, 5 + i, 1, String.valueOf(col.intValue()));
+                }
+            }
+        } else {
+            for (int i = 0; i < SUBMIT_LABEL_TO_FIELD.length; i++) {
+                setCell(cfg, 5 + i, 0, "Col_" + SUBMIT_LABEL_TO_FIELD[i][1]);
+                Integer col = fieldToCol.get(SUBMIT_LABEL_TO_FIELD[i][1]);
+                if (col != null) {
+                    setCell(cfg, 5 + i, 1, String.valueOf(col.intValue()));
+                }
             }
         }
         setCell(cfg, 15, 0, "LastDataRow");
@@ -920,20 +1345,22 @@ public class PvaInventoryXlsmExporter {
         setCell(cfg, 21, 1, String.valueOf(origStart0 + 1));
         setCell(cfg, 22, 0, "ExportedRows");
         setCell(cfg, 22, 1, String.valueOf(countExportedDataRows(dataSheet)));
+        setCell(cfg, 23, 0, "OrigSnapSheet");
+        setCell(cfg, 23, 1, ORIG_SNAP_SHEET);
         setCell(cfg, 18, 0, "MsgNewRow");
         setCell(cfg, 18, 1, "禁止新增行");
         setCell(cfg, 19, 0, "MsgSourceEdit");
         setCell(cfg, 19, 1, "禁止对源数据进行改动");
         if (headerRow != null) {
             Set<String> editableLabels = PvaInventoryEditService.editableExportHeaders();
-            int origStart1 = origStart0 + 1;
+            int snapBarrier1 = maxDataCol > 0 ? maxDataCol + 1 : (origStart0 > 0 ? origStart0 + 1 : Integer.MAX_VALUE);
             StringBuilder frozenCols = new StringBuilder();
             for (Cell headerCell : headerRow) {
                 if (headerCell == null) {
                     continue;
                 }
                 int col1 = headerCell.getColumnIndex() + 1;
-                if (col1 >= origStart1) {
+                if (col1 >= snapBarrier1) {
                     continue;
                 }
                 String label = readCellText(headerCell);
@@ -981,12 +1408,10 @@ public class PvaInventoryXlsmExporter {
         int lastDataRow = sheet.getLastRowNum() + 1;
         int maxDataCol = resolveMaxDataCol(sheet, headerRow);
         if (maxDataCol > 0) {
-            int origStart0 = maxDataCol;
-            int origFullStart0 = origStart0 + ORIG_FIELD_COUNT;
-            writeOriginSnapshot(workbook, sheet, fieldToCol, origStart0);
-            // 非黄列防篡改由服务端 import 校验；不再为每个可见列写 Full 快照（否则 BD~DP 整段隐藏列）
-            writeMacroConfig(workbook, sheet, lastDataRow, fieldToCol, maxDataCol, origStart0, origFullStart0, headerRow);
-            hideInventoryMetaColumns(sheet, origStart0);
+            Sheet snapSheet = ensureOriginSnapSheet(workbook);
+            writeOriginSnapshot(workbook, sheet, snapSheet, fieldToCol);
+            // 非黄列防篡改由服务端 import 校验；不再为每个可见列写 Full 快照
+            writeMacroConfig(workbook, sheet, lastDataRow, fieldToCol, maxDataCol, 0, 0, headerRow);
         } else {
             writeMacroConfig(workbook, sheet, lastDataRow, fieldToCol, 0, 0, 0, headerRow);
         }
@@ -1219,17 +1644,37 @@ public class PvaInventoryXlsmExporter {
         sheet.createFreezePane(0, dataStartRowIdx);
     }
 
+    /** OPO 等维护页：写入第 2 行英文字段名并返回列映射（供宏 JSON 提交）。 */
+    public Map<String, Integer> mapSubmitFieldsForMaintenanceSheet(Sheet sheet, String[][] labelToFieldPairs) {
+        if (sheet == null) {
+            return new LinkedHashMap<String, Integer>();
+        }
+        Workbook workbook = sheet.getWorkbook();
+        Map<String, String> labelToField = new LinkedHashMap<String, String>();
+        if (labelToFieldPairs != null) {
+            for (String[] pair : labelToFieldPairs) {
+                labelToField.put(pair[0], pair[1]);
+            }
+        }
+        return writeHiddenDbNameRow(workbook, sheet, labelToField);
+    }
+
     /** 在中文表头上一行写入英文字段名；列号映射 AE 起 + _PVA；快照列用白字保留不折叠。 */
     private Map<String, Integer> writeHiddenDbNameRow(Workbook workbook, Sheet sheet) {
+        Map<String, String> labelToField = new LinkedHashMap<String, String>();
+        for (String[] pair : SUBMIT_LABEL_TO_FIELD) {
+            labelToField.put(pair[0], pair[1]);
+        }
+        return writeHiddenDbNameRow(workbook, sheet, labelToField);
+    }
+
+    private Map<String, Integer> writeHiddenDbNameRow(Workbook workbook, Sheet sheet,
+                                                      Map<String, String> labelToField) {
         Map<String, Integer> fieldToCol = new LinkedHashMap<String, Integer>();
         Row headerRow = sheet.getRow(HEADER_ROW_IDX);
         if (headerRow == null) {
             sheet.createFreezePane(0, HEADER_ROW_IDX);
             return fieldToCol;
-        }
-        Map<String, String> labelToField = new LinkedHashMap<String, String>();
-        for (String[] pair : SUBMIT_LABEL_TO_FIELD) {
-            labelToField.put(pair[0], pair[1]);
         }
         List<int[]> headerCols = new ArrayList<int[]>();
         for (Cell headerCell : headerRow) {
@@ -1311,10 +1756,9 @@ public class PvaInventoryXlsmExporter {
         return last > 0 ? last : 0;
     }
 
-    /** 黄列快照写在数据列之后，避免覆盖 PDM/MC 等可见列。 */
-    private void writeOriginSnapshot(Workbook workbook, Sheet dataSheet, Map<String, Integer> fieldToCol,
-                                     int origStart0) {
-        CellStyle invisible = whiteInvisibleStyle(workbook);
+    /** 提交比对快照写在隐藏表 _PVA_Snap，列 A 起固定 10 列，与主表同行号。 */
+    private void writeOriginSnapshot(Workbook workbook, Sheet dataSheet, Sheet snapSheet,
+                                     Map<String, Integer> fieldToCol) {
         int lastRow = dataSheet.getLastRowNum();
         for (int r = DATA_START_ROW_IDX; r <= lastRow; r++) {
             Row dataRow = dataSheet.getRow(r);
@@ -1325,12 +1769,7 @@ public class PvaInventoryXlsmExporter {
                 if (col != null && dataRow != null) {
                     val = readRowCell(dataRow, col.intValue());
                 }
-                int snapCol = origStart0 + i;
-                setCell(dataSheet, r, snapCol, val);
-                Cell snap = dataSheet.getRow(r).getCell(snapCol);
-                if (snap != null) {
-                    snap.setCellStyle(invisible);
-                }
+                setCell(snapSheet, r, i, val);
             }
         }
     }
@@ -1391,12 +1830,112 @@ public class PvaInventoryXlsmExporter {
         }
     }
 
+    /**
+     * OPO 等维护页：写入第 1 行 Z~AP 宏配置 + 命名区域（与库存导出一致，供 VBA ConfigVal 读取）。
+     */
+    public Map<String, Integer> prepareMaintenanceSubmitSheet(Workbook workbook, String dataSheetName,
+                                                              String viewer, String versionNo,
+                                                              String macroVersion,
+                                                              Map<String, Integer> fieldToCol) {
+        return prepareMaintenanceSubmitSheet(workbook, dataSheetName, viewer, versionNo, macroVersion,
+                fieldToCol, null);
+    }
+
+    public Map<String, Integer> prepareMaintenanceSubmitSheet(Workbook workbook, String dataSheetName,
+                                                              String viewer, String versionNo,
+                                                              String macroVersion,
+                                                              Map<String, Integer> fieldToCol,
+                                                              String[] orderedDbFieldsForMacro) {
+        Sheet sheet = workbook.getSheet(dataSheetName);
+        if (sheet == null) {
+            return fieldToCol == null ? new LinkedHashMap<String, Integer>() : fieldToCol;
+        }
+        Row banner = sheet.getRow(0);
+        if (banner == null) {
+            banner = sheet.createRow(0);
+            banner.setHeightInPoints(34f);
+        }
+        Map<String, Integer> cols = fieldToCol == null ? new LinkedHashMap<String, Integer>() : fieldToCol;
+        Row headerRow = sheet.getRow(HEADER_ROW_IDX);
+        String mc = viewer == null ? "" : viewer.trim();
+        String version = versionNo == null ? "" : versionNo.trim();
+        String canEdit = viewAllService.canEditInventoryData(viewer) ? "Y" : "N";
+        setCell(sheet, 0, 25, publicApiBase);
+        setCell(sheet, 0, 26, mc);
+        setCell(sheet, 0, 27, version);
+        setCell(sheet, 0, 28, canEdit);
+        setCell(sheet, 0, 29, macroVersion == null ? "" : macroVersion.trim());
+        String plEdit = macroVersion != null && macroVersion.contains("opo") ? "N" : canEdit;
+        setCell(sheet, 0, 30, plEdit);
+        int lastDataRow = sheet.getLastRowNum() + 1;
+        setCell(sheet, 0, 41, String.valueOf(lastDataRow));
+        if (headerRow != null) {
+            if (orderedDbFieldsForMacro != null && orderedDbFieldsForMacro.length > 0) {
+                int maxDataCol = resolveMaxDataCol(sheet, headerRow);
+                Sheet snapSheet = ensureOriginSnapSheet(workbook);
+                writeOriginSnapshotForFields(workbook, sheet, snapSheet, cols, orderedDbFieldsForMacro);
+                writeMacroConfig(workbook, sheet, lastDataRow, cols, maxDataCol, 0, 0, headerRow,
+                        orderedDbFieldsForMacro);
+                writeMaintenanceColumnMapRow(sheet, cols, orderedDbFieldsForMacro);
+            } else {
+                writeMacroConfig(workbook, sheet, lastDataRow, cols, 0, 0, 0, headerRow);
+            }
+        }
+        styleMacroConfigCells(workbook, sheet);
+        defineConfigNames(workbook, dataSheetName);
+        return cols;
+    }
+
+    private void writeOriginSnapshotForFields(Workbook workbook, Sheet dataSheet, Sheet snapSheet,
+                                              Map<String, Integer> fieldToCol,
+                                              String[] orderedDbFields) {
+        int lastRow = dataSheet.getLastRowNum();
+        for (int r = DATA_START_ROW_IDX; r <= lastRow; r++) {
+            Row dataRow = dataSheet.getRow(r);
+            for (int i = 0; i < orderedDbFields.length && i < 10; i++) {
+                String dbField = orderedDbFields[i];
+                if (dbField == null || dbField.isEmpty()) {
+                    continue;
+                }
+                Integer col = fieldToCol.get(dbField);
+                String val = "";
+                if (col != null && dataRow != null) {
+                    val = readRowCell(dataRow, col.intValue());
+                }
+                setCell(snapSheet, r, i, val);
+            }
+        }
+    }
+
+    private static void writeMaintenanceColumnMapRow(Sheet sheet, Map<String, Integer> fieldToCol,
+                                                     String[] orderedDbFields) {
+        if (sheet == null || fieldToCol == null || orderedDbFields == null) {
+            return;
+        }
+        for (int i = 0; i < orderedDbFields.length && i < 10; i++) {
+            String dbField = orderedDbFields[i];
+            if (dbField == null || dbField.isEmpty()) {
+                continue;
+            }
+            Integer col = fieldToCol.get(dbField);
+            if (col != null) {
+                setCell(sheet, 0, 31 + i, String.valueOf(col.intValue()));
+            }
+        }
+    }
+
     private void defineConfigNames(Workbook workbook) {
-        createName(workbook, "PVA_ApiBase", "PVA_Inventory!$Z$1");
-        createName(workbook, "PVA_Mc", "PVA_Inventory!$AA$1");
-        createName(workbook, "PVA_VersionNo", "PVA_Inventory!$AB$1");
-        createName(workbook, "PVA_CanEdit", "PVA_Inventory!$AC$1");
-        createName(workbook, "PVA_CanEditProjectList", "PVA_Inventory!$AE$1");
+        defineConfigNames(workbook, DATA_SHEET);
+    }
+
+    private void defineConfigNames(Workbook workbook, String dataSheetName) {
+        String sheet = dataSheetName == null || dataSheetName.isEmpty() ? DATA_SHEET : dataSheetName;
+        String q = "'" + sheet.replace("'", "''") + "'";
+        createName(workbook, "PVA_ApiBase", q + "!$Z$1");
+        createName(workbook, "PVA_Mc", q + "!$AA$1");
+        createName(workbook, "PVA_VersionNo", q + "!$AB$1");
+        createName(workbook, "PVA_CanEdit", q + "!$AC$1");
+        createName(workbook, "PVA_CanEditProjectList", q + "!$AE$1");
         createName(workbook, "PVA_FrozenCols", "_PVA!$B$21");
         createName(workbook, "PVA_OrigStart", "_PVA!$B$22");
         createName(workbook, "PVA_OrigFullStart", "_PVA!$B$18");

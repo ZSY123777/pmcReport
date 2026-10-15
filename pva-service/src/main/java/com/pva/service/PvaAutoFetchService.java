@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 @Service
@@ -27,6 +28,8 @@ public class PvaAutoFetchService {
 
     private static final Logger log = LoggerFactory.getLogger(PvaAutoFetchService.class);
     private static final int HISTORY_LIMIT = 50;
+    /** Linux 上 sznas 共享常见挂载点，与 Windows UNC PMC（物控组&RD物料组) 等价 */
+    private static final String LINUX_PMC_MOUNT = "/mnt/pmc_rd";
 
     private final PvaAutoFetchProperties properties;
     private final PvaImportService importService;
@@ -219,18 +222,56 @@ public class PvaAutoFetchService {
     }
 
     private Path resolveWatchDir(PvaAutoFetchProperties.Source source) {
+        List<String> candidates = watchDirCandidates(source);
+        IOException lastIo = null;
+        for (String raw : candidates) {
+            Path path = Paths.get(raw);
+            if (Files.isDirectory(path)) {
+                if (candidates.indexOf(raw) > 0) {
+                    log.info("BOM auto-fetch using watch dir {} (configured path unavailable)", path);
+                }
+                return path;
+            }
+            lastIo = new IOException("目录不可访问: " + path);
+        }
         String envKey = source.getEnvDirKey();
+        throw new IllegalStateException("BOM 共享目录不可访问，已尝试: " + String.join(" → ", candidates)
+                + (envKey == null || envKey.trim().isEmpty() ? "" : "；也可设置环境变量 " + envKey.trim())
+                + (lastIo == null ? "" : "（" + lastIo.getMessage() + "）"));
+    }
+
+    static List<String> watchDirCandidates(PvaAutoFetchProperties.Source source) {
+        List<String> candidates = new ArrayList<String>();
+        String envKey = source == null ? null : source.getEnvDirKey();
         if (envKey != null && !envKey.trim().isEmpty()) {
             String fromEnv = System.getenv(envKey.trim());
             if (fromEnv != null && !fromEnv.trim().isEmpty()) {
-                return Paths.get(fromEnv.trim());
+                candidates.add(fromEnv.trim());
             }
         }
-        String configured = source.getWatchDir();
-        if (configured == null || configured.trim().isEmpty()) {
-            throw new IllegalStateException("未配置 watchDir，可设置环境变量 " + envKey);
+        if (source != null && source.getWatchDir() != null && !source.getWatchDir().trim().isEmpty()) {
+            addCandidate(candidates, source.getWatchDir().trim());
         }
-        return Paths.get(configured.trim());
+        if (!isWindows()) {
+            addCandidate(candidates, LINUX_PMC_MOUNT);
+        }
+        return candidates;
+    }
+
+    private static void addCandidate(List<String> candidates, String path) {
+        if (path == null || path.isEmpty()) {
+            return;
+        }
+        for (String existing : candidates) {
+            if (existing.equalsIgnoreCase(path)) {
+                return;
+            }
+        }
+        candidates.add(path);
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
     }
 
     static Path findLatestMatch(Path watchDir, String filePattern, List<String> excludeFilePatterns) throws IOException {

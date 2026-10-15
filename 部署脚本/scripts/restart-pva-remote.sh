@@ -106,6 +106,7 @@ stop_pva_processes "$PVA_PORT"
 wait_port_free "$PVA_PORT"
 
 log "start $JAR_PATH"
+export PVA_AUTO_FETCH_BOM_WATCH_DIR="${PVA_AUTO_FETCH_BOM_WATCH_DIR:-/mnt/pmc_rd}"
 nohup java $PVA_JAVA_OPTS -jar "$JAR_PATH" --spring.profiles.active="$SPRING_PROFILE" >"$LOG_FILE" 2>&1 &
 started_pid=$!
 echo "$started_pid" >"$PID_FILE"

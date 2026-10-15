@@ -2,6 +2,7 @@ package com.pva.proddemand;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 
 /** 上传版本：yyyyMM + W1~W4（当月 1~7 / 8~14 / 15~21 / 其余为 W4）。 */
@@ -33,5 +34,32 @@ public final class PpUploadVersion {
             return 3;
         }
         return 4;
+    }
+
+    /** 上一上传周次：同月 W4→W3…W1→上月 W4。 */
+    public static String previous(String versionNo) {
+        if (versionNo == null || versionNo.length() < 8) {
+            return null;
+        }
+        int wIdx = versionNo.lastIndexOf('W');
+        if (wIdx < 0) {
+            return null;
+        }
+        int w;
+        try {
+            w = Integer.parseInt(versionNo.substring(wIdx + 1));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        String ym = versionNo.substring(0, wIdx);
+        if (w > 1) {
+            return ym + "W" + (w - 1);
+        }
+        try {
+            YearMonth prev = YearMonth.parse(ym, YM).minusMonths(1);
+            return prev.format(YM) + "W4";
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

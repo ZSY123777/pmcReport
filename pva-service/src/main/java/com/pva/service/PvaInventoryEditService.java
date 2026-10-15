@@ -130,7 +130,7 @@ public class PvaInventoryEditService {
 
     public Map<String, Object> list(String viewer, String versionNo) {
         String version = normalizeVersion(versionNo);
-        String restrictMc = viewAllService.restrictMc(viewer);
+        String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
         boolean roleCanEdit = viewAllService.canEditInventoryData(viewer);
         boolean versionEditable = isEditableVersion(version);
         boolean canEdit = roleCanEdit && versionEditable;
@@ -175,7 +175,7 @@ public class PvaInventoryEditService {
         String version = normalizeVersion(versionNo);
         assertCanEdit(viewer);
         assertEditableVersion(version);
-        String restrictMc = viewAllService.restrictMc(viewer);
+        String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
         Identity id = parseRowKey(rowKey);
         id = reloadIdentityFromDb(version, id);
         if (id == null) {
@@ -424,7 +424,7 @@ public class PvaInventoryEditService {
         List<String> updatedRowLabels = new ArrayList<String>();
         List<PendingMcTransfer> mcTransfers = new ArrayList<PendingMcTransfer>();
         if (webExcelImport) {
-            String restrictMc = viewAllService.restrictMc(viewer);
+            String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
             Map<String, String[]> projectLookup = loadProjectListLookupCached();
             for (Map<String, Object> pending : pendingUpdates) {
                 int index = ((Integer) pending.get("index")).intValue();
@@ -598,7 +598,7 @@ public class PvaInventoryEditService {
     }
 
     private Map<String, Identity> scopedIdentitiesAsMapForWebImport(String viewer, String version) {
-        String restrictMc = viewAllService.restrictMc(viewer);
+        String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
         Map<String, Identity> all = loadIdentities(version);
         return filterIdentitiesByMc(viewer, version, all, restrictMc);
     }
@@ -913,7 +913,7 @@ public class PvaInventoryEditService {
             }
             checkId = fresh;
         }
-        String restrictMc = viewAllService.restrictMc(viewer);
+        String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
         try {
             assertRowAllowed(viewer, version, checkId, restrictMc);
         } catch (IllegalArgumentException ex) {
@@ -1054,7 +1054,7 @@ public class PvaInventoryEditService {
         String version = normalizeVersion(versionNo);
         assertEditableVersion(version);
         if (rows == null || rows.isEmpty()) {
-            String restrictMc = viewAllService.restrictMc(viewer);
+            String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
             if (restrictMc == null) {
                 return markAllSubmittedByVersion(viewer, version);
             }
@@ -1149,7 +1149,7 @@ public class PvaInventoryEditService {
     private Map<String, Object> markAllSubmittedFlags(String viewer, String version, List<Identity> targets,
                                                       boolean clearCache) {
         assertCanEdit(viewer);
-        String restrictMc = viewAllService.restrictMc(viewer);
+        String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
         if (restrictMc == null && !viewAllService.isInventoryReviewer(viewer)) {
             throw new IllegalArgumentException("当前账号仅可查看，不能上传或修改");
         }
@@ -1325,7 +1325,7 @@ public class PvaInventoryEditService {
     }
 
     private void assertCanEdit(String viewer) {
-        String restrictMc = viewAllService.restrictMc(viewer);
+        String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
         if (restrictMc != null && restrictMc.isEmpty()) {
             throw new IllegalArgumentException("未登录，无法更新库存明细");
         }
@@ -1623,7 +1623,7 @@ public class PvaInventoryEditService {
     }
 
     private boolean viewerHoldsCurrentProjectMc(String viewer, Identity id) {
-        String restrictMc = viewAllService.restrictMc(viewer);
+        String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
         if (restrictMc == null) {
             return true;
         }

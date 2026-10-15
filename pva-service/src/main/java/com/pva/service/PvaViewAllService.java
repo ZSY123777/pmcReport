@@ -78,6 +78,21 @@ public class PvaViewAllService {
         return name;
     }
 
+    /**
+     * 库存维护 / Excel 提交用的 MC 范围：看全部或「全量提交」白名单与 admin 一样不限制；
+     * 普通 MC 仍只限本人项目。避免白名单能批量提交却不能改项目（仍卡在原项目 MC/PC）。
+     */
+    public String inventoryEditRestrictMc(String viewer) {
+        String name = viewer == null ? "" : viewer.trim();
+        if (name.isEmpty()) {
+            return "";
+        }
+        if (isViewAll(name) || isInventoryFullSubmitUser(name)) {
+            return null;
+        }
+        return name;
+    }
+
     public boolean isViewAll(String viewer) {
         ensure();
         String name = viewer == null ? "" : viewer.trim();

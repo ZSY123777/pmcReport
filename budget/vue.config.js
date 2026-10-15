@@ -205,6 +205,13 @@ const allPages = {
     title: 'SAP库存明细维护',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaInventoryEdit']
   },
+  pvaOpoEdit: {
+    entry: 'src/pages/pvaOpoEdit/main.js',
+    template: 'public/index.html',
+    filename: 'pvaOpoEdit/index.html',
+    title: 'OPO明细维护',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaOpoEdit']
+  },
   pvaInventoryExport: {
     entry: 'src/pages/pvaInventoryExport/main.js',
     template: 'public/index.html',
@@ -331,6 +338,7 @@ module.exports = defineConfig({
         { from: /^\/pvaDashboard/, to: '/pvaDashboard/index.html' },
         { from: /^\/pvaProjectList/, to: '/pvaProjectList/index.html' },
         { from: /^\/pvaInventoryEdit/, to: '/pvaInventoryEdit/index.html' },
+        { from: /^\/pvaOpoEdit/, to: '/pvaOpoEdit/index.html' },
         { from: /^\/pvaInventoryExport/, to: '/pvaInventoryExport/index.html' },
         { from: /^\/pvaBottleneckDetail/, to: '/pvaBottleneckDetail/index.html' },
         { from: /^\/pvaDemandSummary/, to: '/pvaDemandSummary/index.html' },
@@ -359,6 +367,7 @@ module.exports = defineConfig({
             || req.url.includes('/model-prod-sales/public/template')
             || req.url.includes('/model-prod-sales/mine/template')
             || req.url.includes('/model-prod-sales/mine/date-template')
+            || req.url.includes('/prod-demand-plan/export')
           )) {
             proxyReq.setHeader('Accept-Encoding', 'identity')
           }

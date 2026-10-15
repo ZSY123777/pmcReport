@@ -1,155 +1,286 @@
 <template>
-  <div class="pva-page">
-    <div class="pva-shell">
-      <header class="pva-header">
-        <div>
-          <h1 class="pva-title">投产需求计划</h1>
-          <p class="pva-sub">
-            上传桌面模版「2026投产需求计划」中的
-            <strong>Beta~Ramp 项目</strong>、<strong>良率</strong>、<strong>投产明细（填写）</strong>
-            三个 Sheet。版本号按上传日自动生成（如 {{ currentVersion }}），同一自然周重复上传会覆盖该版本。
-          </p>
-        </div>
-        <el-tag :type="backendOk ? 'success' : 'danger'" effect="plain" size="small">
-          {{ backendOk ? 'pva-service 已连接' : 'pva-service 未启动' }}
-        </el-tag>
-      </header>
-
-      <section class="toolbar">
-        <span class="label">版本</span>
-        <el-select v-model="versionNo" filterable class="ver" placeholder="选择版本" @change="loadPreview">
+  <div class="pp-page">
+    <header class="pp-header">
+      <div class="pp-header-main">
+        <h1 class="pp-title">投产需求计划</h1>
+        <p class="pp-subtitle">{{ scopeLabel || '未登录' }} · 示例 {{ currentVersion }}</p>
+      </div>
+      <div class="pp-header-actions">
+        <span class="pp-label">版本</span>
+        <el-select v-model="versionNo" filterable class="pp-version-select" @change="onVersionChange">
           <el-option v-for="v in versionOptions" :key="v.value" :label="v.label" :value="v.value" />
         </el-select>
-        <span class="label">项目类型</span>
-        <el-select v-model="projectType" filterable clearable class="ver" placeholder="全部项目类型" @change="onProjectTypeChange">
-          <el-option label="全部（含良率+投产明细）" value="" />
-          <el-option v-for="pt in projectTypes" :key="pt" :label="pt" :value="pt" />
-        </el-select>
-        <el-upload
-          :key="uploadKey"
-          ref="uploadRef"
-          :auto-upload="false"
-          :show-file-list="true"
-          :limit="1"
-          accept=".xlsx,.xls"
-          :disabled="importing || exporting"
-          :on-change="onFileChange"
-          :on-remove="onFileRemove"
-          :on-exceed="onUploadExceed"
+        <el-button
+          v-if="canFullExport"
+          type="primary"
+          :loading="exporting"
+          :disabled="!versionNo"
+          @click="doExportWorkbook"
         >
-          <el-button type="primary">选择 Excel</el-button>
+          导出 Excel
+        </el-button>
+        <el-button
+          v-else-if="canPcSubmit"
+          type="primary"
+          :loading="exportingPc"
+          :disabled="!versionNo"
+          @click="doExportWorkbook"
+        >
+          导出 Excel
+        </el-button>
+        <el-button
+          v-if="sheetGridEditable && pendingChangeCount"
+          type="warning"
+          :loading="gridSubmitting"
+          :disabled="!versionNo"
+          @click="submitGridChanges"
+        >
+          保存提交（{{ pendingChangeCount }}）
+        </el-button>
+        <el-upload
+          v-if="canPcSubmit"
+          :show-file-list="false"
+          accept=".xlsx,.xlsm,.xls"
+          :auto-upload="false"
+          :disabled="submitting || !versionNo"
+          :on-change="onSubmitFile"
+        >
+          <el-button type="warning" plain :loading="submitting" :disabled="!versionNo">Excel 导入提交</el-button>
         </el-upload>
-        <el-button type="success" :loading="importing" :disabled="!selectedFile || exporting" @click="doImport">
-          {{ importing ? '导入中…' : '上传并写入' }}
-        </el-button>
-        <el-button :loading="exporting" :disabled="importing || !versionNo" @click="doExport">
-          {{ exporting ? '导出中…' : '导出 Excel' }}
-        </el-button>
-      </section>
-
-      <el-card v-if="preview" class="preview" shadow="never">
-        <p>
-          <strong>{{ preview.versionNo }}</strong>
-          <span v-if="preview.uploadTime"> · 提交时间 {{ preview.uploadTime }}</span>
-        </p>
-        <ul>
-          <li v-for="pt in preview.projectTypes" :key="pt.ProjectType">
-            {{ pt.ProjectType }}：{{ pt.Rows }} 行 / {{ pt.Cells }} 个有值周期格
-          </li>
-          <li>良率：{{ preview.yieldRows }} 行</li>
-          <li>投产明细（填写）：{{ preview.detailRows }} 行</li>
-        </ul>
-      </el-card>
-
-      <div class="rules">
-        <h3>导入规则摘要</h3>
-        <ul>
-          <li>
-            <strong>项目类型 Sheet</strong>：除「良率 / 投产明细（填写） / 总结 / 投产汇总-周 / 项目投产汇总-月度 / 参考代码 / Sheet* / ModuleOutput」外，
-            其余 Sheet（如 Beta~Ramp 项目、LAB 投产）只要第 1 行 N 列为 Item 即按项目类型导入，加 ProjectType 列区分。
-          </li>
-          <li>项目类型 Sheet：第 1 行表头，E~N 固定字段 + Item；只读入日期列与年度 Total，<strong>1月、2月</strong> 等中文月份列不入库。</li>
-          <li>Item 排序：导出时先 Plan Input，后 Real Input。</li>
-          <li>良率：第 3 行表头；<strong>AVG 是公式不入库</strong>，只读后面的周良率，导出时保留 AVG 公式自动重算。</li>
-          <li>投产明细：A~D 联结列、E~O 固定表头、P 起为 Total/日期；<strong>忽略 Excel 筛选，全行导入</strong>。</li>
-          <li>
-            导出会<strong>保留你上传那份 Excel 的表头样式、颜色、框线与合并单元格</strong>，并<strong>清除自动筛选</strong>（避免打开只看到筛选后的行）。
-            可按项目类型单独导出，或选"全部"导出整本。
-          </li>
-        </ul>
-      </div>
-
-      <p v-if="lastImport" class="result">{{ lastImport }}</p>
-      <el-alert v-if="lastError" type="error" :title="lastError" show-icon closable @close="lastError = ''" />
-
-      <el-tabs v-model="activeTab" class="pp-tabs">
-        <el-tab-pane label="上传 / 导出" name="upload">
-          <p class="tab-hint">选择 Excel 上传或按版本/项目类型导出（见上方操作区）。</p>
-        </el-tab-pane>
-        <el-tab-pane label="投产明细差异对比" name="diff">
-          <div class="diff-toolbar">
-            <span class="label">当前版本</span>
-            <el-select v-model="versionNo" filterable class="ver" @change="loadDiff">
-              <el-option v-for="v in versionOptions" :key="v.value" :label="v.label" :value="v.value" />
-            </el-select>
-            <span class="label">对比版本</span>
-            <el-select v-model="compareVersionNo" filterable clearable class="ver" placeholder="自动取上一版" @change="loadDiff">
-              <el-option v-for="v in versionOptions" :key="v.value" :label="v.label" :value="v.value" />
-            </el-select>
-            <el-checkbox v-model="onlyChanged">只看有变动行</el-checkbox>
-          </div>
-
-          <div v-if="diff" class="diff-summary">
-            <div class="diff-card">
-              <span class="diff-card-label">当前版本</span>
-              <strong>{{ diff.currentVersion }}</strong>
-            </div>
-            <div class="diff-card">
-              <span class="diff-card-label">对比版本</span>
-              <strong>{{ diff.compareVersion }}</strong>
-            </div>
-            <div class="diff-card">
-              <span class="diff-card-label">变动项目</span>
-              <strong>{{ diff.totalChanged }}</strong>
-            </div>
-            <div class="diff-card" :class="netClass(diff.totalNet)">
-              <span class="diff-card-label">净增减</span>
-              <strong>{{ formatNum(diff.totalNet) }}</strong>
-            </div>
-          </div>
-
-          <el-table
-            v-if="diffRows.length"
-            :data="diffRows"
-            border
-            size="small"
-            max-height="560"
-            class="diff-table"
+        <template v-if="canFullUpload">
+          <el-upload
+            :key="uploadKey"
+            ref="uploadRef"
+            :auto-upload="false"
+            :show-file-list="false"
+            :limit="1"
+            accept=".xlsx,.xls"
+            :disabled="importing"
+            :on-change="onFileChange"
+            :on-exceed="onUploadExceed"
           >
-            <el-table-column prop="PM" label="PM" width="80" />
-            <el-table-column prop="ProjectName" label="项目名称" min-width="200" show-overflow-tooltip />
-            <el-table-column prop="Item" label="Item" width="110" />
-            <el-table-column
-              v-for="(w, i) in diffWeeks"
-              :key="w"
-              :label="w"
-              width="100"
-              align="right"
-            >
-              <template #default="{ row }">
-                <span :class="cellClass(row.weeks[diffWeekKeys[i]])">{{ formatNum(row.weeks[diffWeekKeys[i]]) }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column prop="netDiff" label="净差异" width="110" align="right" fixed="right">
-              <template #default="{ row }">
-                <span :class="netClass(row.netDiff)">{{ formatNum(row.netDiff) }}</span>
-              </template>
-            </el-table-column>
-          </el-table>
-          <p v-else-if="diff" class="empty">无差异</p>
-        </el-tab-pane>
-      </el-tabs>
-    </div>
+            <el-button :disabled="importing">选文件</el-button>
+          </el-upload>
+          <el-button type="success" :loading="importing" :disabled="!selectedFile" @click="doImport">上传</el-button>
+        </template>
+        <el-button link type="primary" @click="diffDrawer = true">周次差异</el-button>
+        <el-tag :type="backendOk ? 'success' : 'danger'" effect="light" round size="small">
+          {{ backendOk ? 'API' : '8082' }}
+        </el-tag>
+      </div>
+    </header>
+
+    <el-alert
+      v-if="lastImport || lastSubmit"
+      type="success"
+      :title="lastImport || lastSubmit"
+      show-icon
+      closable
+      class="pp-flash"
+      @close="lastImport = ''; lastSubmit = ''"
+    />
+    <el-alert v-if="lastError" type="error" :title="lastError" show-icon closable class="pp-flash" @close="lastError = ''" />
+    <el-alert
+      v-if="canPcSubmit"
+      type="info"
+      show-icon
+      :closable="false"
+      class="pp-flash"
+      title="PC 导出为 .xlsm：在「投产明细（填写）」改周次数量后，点表头「提交改动(JSON)」宏按钮（需启用宏）；也可网页保存提交或 Excel 导入提交。"
+    />
+
+    <section class="pp-workbook">
+      <nav v-if="sheetTabs.length" class="pp-sheet-bar" aria-label="工作表">
+        <button
+          v-for="tab in sheetTabs"
+          :key="tab.key"
+          type="button"
+          class="pp-sheet-tab"
+          :class="{ 'pp-sheet-tab--active': tab.key === activeSheetKey }"
+          :disabled="sheetLoading && tab.key !== activeSheetKey"
+          @click="selectSheet(tab.key)"
+        >
+          {{ tab.name }}
+        </button>
+      </nav>
+      <div v-if="activeSheetName" class="pp-sheet-title">
+        <span class="pp-sheet-title-name">{{ activeSheetName }}</span>
+        <div class="pp-sheet-title-meta">
+          <span v-if="sheetUsesPaging && sheetTotalRows" class="pp-meta-chip">
+            已加载 {{ sheetLineOffset }} / {{ sheetTotalRows }} 行
+            <template v-if="sheetHasMore"> · 可滚动加载</template>
+          </span>
+          <span v-if="pastPeriodColumns.length" class="pp-meta-chip">
+            查询日 {{ queryDateLabel }} 起 · 折叠 {{ pastFoldRangeLabel }}
+          </span>
+          <span v-if="sheetGridEditable" class="pp-meta-chip pp-meta-chip--edit">
+            WEEK 可编辑 · 提交 {{ submitterName }}
+          </span>
+          <span v-else-if="activeSheetKind === 'yield' || activeSheetKind === 'detail'" class="pp-meta-chip">
+            仅绑定 PC 的账号可网页编辑提交
+          </span>
+          <el-button
+            v-if="sheetGridEditable"
+            type="warning"
+            size="small"
+            class="pp-sheet-submit-btn"
+            :loading="gridSubmitting"
+            :disabled="!pendingChangeCount || !versionNo"
+            @click="submitGridChanges"
+          >
+            一键提交<template v-if="pendingChangeCount">（{{ pendingChangeCount }}）</template>
+          </el-button>
+        </div>
+      </div>
+      <div class="pp-grid-wrap">
+        <el-table
+          ref="sheetTable"
+          :key="activeSheetKey || 'empty'"
+          v-loading="sheetLoading"
+          :data="sheetRows"
+          border
+          stripe
+          size="small"
+          height="100%"
+          class="pp-grid"
+          empty-text="当前 Sheet 无数据"
+          :header-cell-class-name="gridHeaderCellClass"
+          :span-method="mergeGrid ? sheetSpanMethod : undefined"
+        >
+          <el-table-column
+            v-for="col in fixedColumns"
+            :key="col.key"
+            :prop="col.key"
+            :label="col.label"
+            :min-width="col.width"
+            fixed="left"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            v-for="col in periodPrefixColumns"
+            :key="'pre-' + col.key"
+            :prop="col.key"
+            :label="col.label"
+            :min-width="periodColWidth(col)"
+            align="right"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">
+              <input
+                v-if="canEditPeriodCell(row, col)"
+                class="pp-cell-input"
+                :value="periodCellDraft(row, col)"
+                @input="onPeriodCellChange(row, col, $event.target.value)"
+              >
+              <span v-else>{{ formatPeriodCell(row, col) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-if="pastPeriodColumns.length"
+            key="past-fold"
+            :min-width="pastFoldWidth"
+            align="center"
+            header-align="center"
+            class-name="pp-fold-anchor-cell"
+          >
+            <template #header>
+              <span class="outline-cell col-outline pp-fold-head">
+                <button type="button" class="outline-btn" @mousedown.prevent @click.prevent="togglePastPeriods">
+                  {{ expandPastPeriods ? '−' : '+' }}
+                </button>
+                <span class="pp-fold-head-label" :title="pastFoldRangeLabel">{{ pastFoldRangeLabel }}</span>
+              </span>
+            </template>
+            <template #default>
+              <span v-if="!expandPastPeriods" class="pp-past-stub">…</span>
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-for="col in displayPeriodDataColumns"
+            :key="'pd-' + col.key"
+            :prop="col.key"
+            :label="col.label"
+            :min-width="periodColWidth(col)"
+            align="right"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">
+              <input
+                v-if="canEditPeriodCell(row, col)"
+                class="pp-cell-input"
+                :value="periodCellDraft(row, col)"
+                @input="onPeriodCellChange(row, col, $event.target.value)"
+              >
+              <span v-else>{{ formatPeriodCell(row, col) }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <div
+        v-if="sheetUsesPaging && sheetHasMore"
+        ref="loadSentinel"
+        class="pp-load-more"
+      >
+        <el-button type="primary" link :loading="sheetLoadingMore" @click="loadMoreSheetRows">
+          加载更多（{{ sheetLineOffset }} / {{ sheetTotalRows }} 行）
+        </el-button>
+      </div>
+      <p v-if="!sheetTabs.length && !sheetLoading && versionNo" class="pp-empty">暂无 Sheet，请先上传全量 Excel</p>
+    </section>
+
+    <el-drawer v-model="diffDrawer" title="投产明细 · 周次差异" size="88%" direction="rtl">
+      <div class="pp-diff-drawer">
+        <div class="pp-diff-control">
+          <span class="pp-label">对比上一版</span>
+          <el-select
+            v-model="compareVersionNo"
+            filterable
+            clearable
+            class="pp-version-select"
+            placeholder="默认上一周次"
+            @change="loadDiff"
+          >
+            <el-option v-for="v in versionOptions" :key="v.value" :label="v.label" :value="v.value" />
+          </el-select>
+        </div>
+        <p v-if="diff && !diff.message" class="pp-diff-hint">
+          与导出「较上一版变动差异」一致：全量 {{ diffRows.length }} 行（非网页 Sheet 分页）；Admin 全量导出含全部 PC，PC 导出仅本人。
+        </p>
+        <div v-if="diff" class="pp-summary">
+          <div class="pp-summary-item pp-summary-cur">
+            <span class="pp-summary-label">现版</span>
+            <strong>{{ diff.currentVersion }}</strong>
+          </div>
+          <div class="pp-summary-item pp-summary-prev">
+            <span class="pp-summary-label">上一版</span>
+            <strong>{{ diff.compareVersion || diff.expectedCompareVersion || '—' }}</strong>
+          </div>
+          <div class="pp-summary-item">
+            <span class="pp-summary-label">变动</span>
+            <strong>{{ diff.totalChanged }}</strong>
+          </div>
+        </div>
+        <p v-if="diff?.message" class="pp-empty">{{ diff.message }}</p>
+        <el-table v-if="diffRows.length" :data="diffRows" border size="small" :max-height="520" class="pp-diff-table">
+          <el-table-column
+            v-for="mf in ppMetaFields"
+            :key="mf.key"
+            :prop="'meta.' + mf.key"
+            :label="mf.label"
+            :min-width="mf.key === 'ProjectName' ? 140 : 80"
+            show-overflow-tooltip
+            fixed="left"
+          >
+            <template #default="{ row }">{{ formatMetaVal(row.meta?.[mf.key], mf.numeric) }}</template>
+          </el-table-column>
+          <el-table-column prop="netDiff" label="净差值" width="100" align="right" fixed="right">
+            <template #default="{ row }">
+              <span :class="netClass(row.netDiff)">{{ formatNum(row.netDiff) }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -161,14 +292,89 @@ import {
   getPpDiff,
   getPpMeta,
   getPpPreview,
+  getPpSheetData,
+  getPpSheetTabs,
   importPpExcel,
-  readPvaError
+  readPvaError,
+  submitPpExcel,
+  submitPpGrid
 } from '../api/pva'
+import { PP_DIFF_META_FIELDS } from '../ppDiffMeta'
+
+/** 良率 / 投产明细：首屏分页 + 滚动加载。 */
+const PAGED_SHEET_ROW_LIMIT = 60
+
+/** 与 Excel 导出一致：同一项目块纵向合并到「线别」列（不含 Item / 周期列）。 */
+const MERGE_COLUMN_KEYS = [
+  'PC',
+  'ProductFamily',
+  'PM',
+  'ProjectName',
+  'ProjectCode',
+  'BatchQty',
+  'LineType'
+]
+
+function projectBlockKey(row) {
+  const code = String(row.ProjectCode || '').trim()
+  if (code) return code
+  return String(row.ProjectName || '').trim()
+}
+
+function carryDownRows(rows) {
+  const keys = [
+    ...MERGE_COLUMN_KEYS,
+    'ProcessStage',
+    'ProcessSub',
+    'PriorityLevel'
+  ]
+  const carry = {}
+  return rows.map((row) => {
+    const out = { ...row }
+    for (const k of keys) {
+      const v = out[k]
+      if (v != null && String(v).trim() !== '') {
+        carry[k] = out[k]
+      } else if (carry[k] !== undefined) {
+        out[k] = carry[k]
+      }
+    }
+    return out
+  })
+}
+
+function buildMergeSpans(rows, keys) {
+  const map = {}
+  for (const key of keys) {
+    const spans = new Array(rows.length).fill(1)
+    let i = 0
+    while (i < rows.length) {
+      const block = projectBlockKey(rows[i])
+      if (!block) {
+        i += 1
+        continue
+      }
+      let j = i + 1
+      while (j < rows.length && projectBlockKey(rows[j]) === block) {
+        j += 1
+      }
+      const len = j - i
+      spans[i] = len
+      for (let k = i + 1; k < j; k++) {
+        spans[k] = 0
+      }
+      i = j
+    }
+    map[key] = spans
+  }
+  return map
+}
 
 export default {
   name: 'PvaProdDemandPlanHome',
   data() {
     return {
+      ppMetaFields: PP_DIFF_META_FIELDS,
       backendOk: false,
       currentVersion: '—',
       versionNo: '',
@@ -176,32 +382,149 @@ export default {
       projectTypes: [],
       projectType: '',
       preview: null,
+      sheetTabs: [],
+      activeSheetKey: '',
+      activeSheetKind: '',
+      activeSheetName: '',
+      sheetLoadSeq: 0,
+      fixedColumns: [],
+      periodColumns: [],
+      expandPastPeriods: false,
+      sheetRows: [],
+      mergeSpans: {},
+      sheetTotalRows: 0,
+      sheetLineOffset: 0,
+      sheetHasMore: false,
+      sheetLoadingMore: false,
+      sheetLoading: false,
       selectedFile: null,
+      canFullUpload: false,
+      canFullExport: false,
+      canPcSubmit: false,
+      restrictPc: '',
+      submitterName: '',
+      scopeLabel: '',
+      pendingChanges: {},
+      gridSubmitting: false,
       importing: false,
       exporting: false,
+      exportingPc: false,
+      submitting: false,
       lastImport: '',
+      lastSubmit: '',
       lastError: '',
       uploadKey: 0,
-      activeTab: 'upload',
       compareVersionNo: '',
-      onlyChanged: true,
-      diff: null
+      diff: null,
+      diffDrawer: false,
+      onlyChanged: true
     }
   },
   computed: {
     diffRows() {
-      if (!this.diff?.rows) return []
-      if (this.onlyChanged) return this.diff.rows
-      return this.diff.rows
+      return this.diff?.rows || []
     },
-    diffWeeks() {
-      return this.diff?.weeks || []
+    mergeGrid() {
+      return this.activeSheetKind === 'beta' || this.activeSheetKind === 'detail'
     },
-    diffWeekKeys() {
-      return this.diffWeeks.map((w) => {
-        const d = new Date(w)
-        return 'W' + d.toISOString().slice(0, 10)
-      })
+    sheetUsesPaging() {
+      return this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail'
+    },
+    sheetGridEditable() {
+      return this.canPcSubmit && (this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail')
+    },
+    displayPeriodDataColumns() {
+      const cols = []
+      if (this.expandPastPeriods) {
+        cols.push(...this.pastPeriodColumns)
+      }
+      cols.push(...this.periodSuffixColumns)
+      return cols
+    },
+    pendingChangeCount() {
+      return Object.keys(this.pendingChanges).length
+    },
+    queryAnchorMs() {
+      const d = new Date()
+      return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+    },
+    queryDateLabel() {
+      const d = new Date(this.queryAnchorMs)
+      const pad = (n) => String(n).padStart(2, '0')
+      return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
+    },
+    periodDisplaySplit() {
+      const cols = this.periodColumns
+      const prefix = []
+      const pastWeeks = []
+      const suffix = []
+      let phase = 'prefix'
+      for (const col of cols) {
+        if (phase === 'prefix') {
+          if (isWeekPeriodCol(col) && this.isPastPeriodCol(col)) {
+            phase = 'past'
+            pastWeeks.push(col)
+          } else {
+            prefix.push(col)
+          }
+        } else if (phase === 'past') {
+          if (isWeekPeriodCol(col) && this.isPastPeriodCol(col)) {
+            pastWeeks.push(col)
+          } else {
+            phase = 'suffix'
+            suffix.push(col)
+          }
+        } else {
+          suffix.push(col)
+        }
+      }
+      // 无「查询日之前」的周列时，周列会全部落在 prefix；prefix 区曾只读会导致无法编辑
+      if (!pastWeeks.length && prefix.length) {
+        const pre = []
+        const suf = [...suffix]
+        for (const col of prefix) {
+          if (isWeekPeriodCol(col)) {
+            suf.push(col)
+          } else {
+            pre.push(col)
+          }
+        }
+        return { prefix: pre, pastWeeks, suffix: suf }
+      }
+      return { prefix, pastWeeks, suffix }
+    },
+    periodPrefixColumns() {
+      return this.periodDisplaySplit.prefix
+    },
+    pastPeriodColumns() {
+      return this.periodDisplaySplit.pastWeeks
+    },
+    periodSuffixColumns() {
+      return this.periodDisplaySplit.suffix
+    },
+    pastFoldStartLabel() {
+      const cols = this.pastPeriodColumns
+      return cols.length ? periodColDateLabel(cols[0]) : ''
+    },
+    pastFoldEndLabel() {
+      const cols = this.pastPeriodColumns
+      return cols.length ? periodColDateLabel(cols[cols.length - 1]) : ''
+    },
+    pastFoldRangeLabel() {
+      const s = this.pastFoldStartLabel
+      const e = this.pastFoldEndLabel
+      if (!s && !e) return ''
+      if (s === e) return s
+      return `${s}～${e}`
+    },
+    pastFoldWidth() {
+      const w = 38 + String(this.pastFoldRangeLabel).length * 7
+      return Math.min(168, Math.max(96, w))
+    }
+  },
+  watch: {
+    diffDrawer(open) {
+      if (open && this.versionNo) this.loadDiff()
     }
   },
   async mounted() {
@@ -213,6 +536,9 @@ export default {
     }
     await this.loadMeta()
   },
+  beforeUnmount() {
+    this.detachGridScroll()
+  },
   methods: {
     async loadMeta() {
       try {
@@ -220,36 +546,30 @@ export default {
         if (res.data?.code !== 200) throw new Error(readPvaError(res))
         const data = res.data?.data || {}
         this.currentVersion = data.currentVersion || '—'
-        const versions = data.versions || []
-        this.versionOptions = versions.map((v) => ({
+        this.versionOptions = (data.versions || []).map((v) => ({
           value: v.VersionNo,
           label: `${v.VersionNo} · ${formatTime(v.UploadTime)}`
         }))
         this.projectTypes = data.projectTypes || []
+        this.canFullUpload = !!data.canFullUpload
+        this.canFullExport = !!data.canFullExport
+        this.canPcSubmit = !!data.canPcSubmit
+        this.restrictPc = data.restrictPc || ''
+        this.submitterName = data.submitterName || data.scopeLabel || ''
+        this.scopeLabel = data.scopeLabel || ''
         if (!this.versionNo && this.versionOptions.length) {
           this.versionNo = this.versionOptions[0].value
         }
         await this.loadPreview()
-        if (this.activeTab === 'diff') {
-          await this.loadDiff()
-        }
+        await this.loadSheetTabs(true)
       } catch (e) {
         this.lastError = readPvaError(e)
       }
     },
-    async loadDiff() {
-      if (!this.versionNo) {
-        this.diff = null
-        return
-      }
-      try {
-        const res = await getPpDiff(this.versionNo, this.compareVersionNo)
-        if (res.data?.code !== 200) throw new Error(readPvaError(res))
-        this.diff = res.data?.data || null
-      } catch (e) {
-        this.diff = null
-        this.lastError = readPvaError(e)
-      }
+    onVersionChange() {
+      this.compareVersionNo = ''
+      this.loadPreview()
+      this.loadSheetTabs(true)
     },
     async loadPreview() {
       if (!this.versionNo) {
@@ -258,54 +578,364 @@ export default {
       }
       try {
         const res = await getPpPreview(this.versionNo)
-        if (res.data?.code !== 200) throw new Error(readPvaError(res))
-        this.preview = res.data?.data || null
-      } catch (e) {
+        if (res.data?.code === 200) this.preview = res.data?.data || null
+      } catch {
         this.preview = null
       }
     },
+    async loadSheetTabs(pickFirst) {
+      if (!this.versionNo) {
+        this.sheetTabs = []
+        this.clearSheetGrid()
+        return
+      }
+      try {
+        const res = await getPpSheetTabs(this.versionNo)
+        if (res.data?.code !== 200) throw new Error(readPvaError(res))
+        this.sheetTabs = res.data?.data || []
+        if (pickFirst && this.sheetTabs.length) {
+          const keep = this.sheetTabs.some((t) => t.key === this.activeSheetKey)
+          await this.selectSheet(keep ? this.activeSheetKey : this.sheetTabs[0].key)
+        } else if (!this.sheetTabs.length) {
+          this.clearSheetGrid()
+        }
+      } catch (e) {
+        this.sheetTabs = []
+        this.clearSheetGrid()
+        this.lastError = readPvaError(e)
+      }
+    },
+    isPastPeriodCol(col) {
+      if (!isWeekPeriodCol(col)) return false
+      const d = parsePeriodColDate(col)
+      if (!d) return false
+      return d.getTime() < this.queryAnchorMs
+    },
+    periodColWidth(col) {
+      const label = String(col?.label || '')
+      return label.length > 8 ? 108 : 96
+    },
+    gridHeaderCellClass({ column }) {
+      const prop = column?.property
+      if (!prop) return 'pp-th-fold'
+      if (this.fixedColumns.some((c) => c.key === prop)) return 'pp-th-fixed'
+      return 'pp-th-period'
+    },
+    isWeekEditableCol(col) {
+      return isWeekPeriodCol(col)
+    },
+    pcMatchesRow(row) {
+      if (!this.restrictPc) return false
+      const pc = String(row?.PC ?? '').trim()
+      if (!pc) return false
+      const mine = this.restrictPc.trim()
+      return (
+        mine.localeCompare(pc, undefined, { sensitivity: 'accent' }) === 0
+        || normalizePcName(mine) === normalizePcName(pc)
+      )
+    },
+    canEditPeriodCell(row, col) {
+      if (!this.sheetGridEditable || !this.isWeekEditableCol(col)) return false
+      if (this.activeSheetKind === 'detail') return true
+      if (this.activeSheetKind === 'yield') return this.pcMatchesRow(row)
+      return false
+    },
+    buildRowKey(row) {
+      const o = {}
+      for (const c of this.fixedColumns) {
+        o[c.key] = row[c.key] ?? ''
+      }
+      return o
+    },
+    periodChangeKey(row, col) {
+      return `${this.rowIdentityKey(row)}\u0001${col.key}`
+    },
+    rowIdentityKey(row) {
+      return this.fixedColumns.map((c) => String(row[c.key] ?? '').trim()).join('\u0001')
+    },
+    periodCellDraft(row, col) {
+      const k = this.periodChangeKey(row, col)
+      if (Object.prototype.hasOwnProperty.call(this.pendingChanges, k)) {
+        return this.pendingChanges[k].value
+      }
+      return this.formatPeriodCell(row, col)
+    },
+    formatPeriodCell(row, col) {
+      const v = row[col.key]
+      if (v == null || v === '') return ''
+      return String(v)
+    },
+    onPeriodCellChange(row, col, raw) {
+      const k = this.periodChangeKey(row, col)
+      const trimmed = String(raw ?? '').trim()
+      const orig = this.formatPeriodCell(row, col)
+      if (trimmed === orig) {
+        const next = { ...this.pendingChanges }
+        delete next[k]
+        this.pendingChanges = next
+        return
+      }
+      this.pendingChanges = {
+        ...this.pendingChanges,
+        [k]: {
+          rowKey: this.buildRowKey(row),
+          periodKey: col.key,
+          value: trimmed
+        }
+      }
+      row[col.key] = trimmed
+    },
+    async submitGridChanges() {
+      if (!this.pendingChangeCount || !this.versionNo) return
+      this.gridSubmitting = true
+      const changes = Object.values(this.pendingChanges)
+      try {
+        const res = await submitPpGrid(this.versionNo, this.activeSheetKind, changes)
+        if (res.data?.code !== 200) throw new Error(readPvaError(res))
+        const d = res.data?.data || {}
+        this.lastSubmit = `网页提交：${d.submitter || this.submitterName} · 更新 ${d.cellsPatched || changes.length} 格`
+        ElMessage.success('提交成功')
+        this.pendingChanges = {}
+        await this.selectSheet(this.activeSheetKey)
+      } catch (e) {
+        this.lastError = readPvaError(e)
+        ElMessage.error(this.lastError)
+      } finally {
+        this.gridSubmitting = false
+      }
+    },
+    togglePastPeriods() {
+      const next = !this.expandPastPeriods
+      this.expandPastPeriods = next
+      this.$nextTick(() => {
+        this.$refs.sheetTable?.doLayout?.()
+        if (!next) {
+          const wrap = this.tableScrollWrap()
+          if (wrap) wrap.scrollLeft = 0
+        }
+      })
+    },
+    sheetPagingParams(kind, rowOffset) {
+      if (kind !== 'yield' && kind !== 'detail') return undefined
+      return { rowOffset: rowOffset || 0, rowLimit: PAGED_SHEET_ROW_LIMIT }
+    },
+    applySheetPayload(data, kind, append) {
+      const k = kind || data.sheetKind || ''
+      if (!append) {
+        this.fixedColumns = data.fixedColumns || []
+        this.periodColumns = data.periodColumns || []
+        this.expandPastPeriods = false
+        this.pendingChanges = {}
+      }
+      this.sheetTotalRows = data.totalRowCount != null ? data.totalRowCount : (data.rowCount || 0)
+      this.sheetHasMore = !!data.hasMoreRows
+      const raw = data.rows || []
+      const pageLines = data.rowCount != null ? data.rowCount : raw.length
+      if (append) {
+        this.sheetLineOffset += pageLines
+      } else {
+        this.sheetLineOffset = pageLines
+      }
+      if (k === 'beta') {
+        const filled = carryDownRows(raw)
+        this.sheetRows = filled
+        this.mergeSpans = buildMergeSpans(filled, MERGE_COLUMN_KEYS)
+      } else if (k === 'detail') {
+        this.sheetRows = append ? this.sheetRows.concat(raw) : raw
+        const filled = carryDownRows(this.sheetRows)
+        this.sheetRows = filled
+        this.mergeSpans = buildMergeSpans(filled, MERGE_COLUMN_KEYS)
+      } else if (append) {
+        this.sheetRows = this.sheetRows.concat(raw)
+      } else {
+        this.sheetRows = raw
+      }
+    },
+    tableScrollWrap() {
+      const table = this.$refs.sheetTable
+      if (!table) return null
+      const bw = table.$refs && table.$refs.bodyWrapper
+      if (bw) return bw
+      const sb = table.$refs && table.$refs.scrollBarRef
+      if (sb && sb.wrapRef) return sb.wrapRef
+      return table.$el ? table.$el.querySelector('.el-scrollbar__wrap') : null
+    },
+    attachGridScroll() {
+      this.detachGridScroll()
+      if (!this.sheetUsesPaging) return
+      this.$nextTick(() => {
+        const wrap = this.tableScrollWrap()
+        if (wrap) {
+          this._gridScrollEl = wrap
+          wrap.addEventListener('scroll', this.onGridScroll, { passive: true })
+        }
+      })
+    },
+    detachGridScroll() {
+      if (this._gridScrollEl) {
+        this._gridScrollEl.removeEventListener('scroll', this.onGridScroll)
+        this._gridScrollEl = null
+      }
+    },
+    onGridScroll(e) {
+      if (!this.sheetHasMore || this.sheetLoadingMore || this.sheetLoading) return
+      const el = e.target
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 160) {
+        this.loadMoreSheetRows()
+      }
+    },
+    async loadMoreSheetRows() {
+      if (!this.sheetHasMore || !this.sheetUsesPaging || !this.versionNo) return
+      this.sheetLoadingMore = true
+      const seq = this.sheetLoadSeq
+      const kind = this.activeSheetKind
+      try {
+        const res = await getPpSheetData(
+          this.versionNo,
+          this.activeSheetKey,
+          this.sheetPagingParams(kind, this.sheetLineOffset)
+        )
+        if (seq !== this.sheetLoadSeq) return
+        if (res.data?.code !== 200) throw new Error(readPvaError(res))
+        this.applySheetPayload(res.data?.data || {}, kind, true)
+        this.$nextTick(() => this.attachGridScroll())
+      } catch (e) {
+        this.lastError = readPvaError(e)
+      } finally {
+        if (seq === this.sheetLoadSeq) this.sheetLoadingMore = false
+      }
+    },
+    async selectSheet(key) {
+      if (!key || !this.versionNo) return
+      if (key === this.activeSheetKey && this.sheetRows.length && !this.sheetLoading) return
+      const seq = ++this.sheetLoadSeq
+      this.detachGridScroll()
+      this.activeSheetKey = key
+      const tab = this.sheetTabs.find((t) => t.key === key)
+      this.activeSheetName = tab ? tab.name : key
+      this.activeSheetKind = tab?.kind || sheetKindFromKey(key)
+      this.sheetLoading = true
+      this.sheetRows = []
+      this.mergeSpans = {}
+      this.sheetHasMore = false
+      this.sheetTotalRows = 0
+      this.sheetLineOffset = 0
+      try {
+        const kind = this.activeSheetKind
+        const res = await getPpSheetData(this.versionNo, key, this.sheetPagingParams(kind, 0))
+        if (seq !== this.sheetLoadSeq) return
+        if (res.data?.code !== 200) throw new Error(readPvaError(res))
+        const data = res.data?.data || {}
+        this.activeSheetKind = data.sheetKind || kind
+        this.applySheetPayload(data, this.activeSheetKind, false)
+        this.attachGridScroll()
+      } catch (e) {
+        if (seq !== this.sheetLoadSeq) return
+        this.clearSheetGrid()
+        this.lastError = readPvaError(e)
+      } finally {
+        if (seq === this.sheetLoadSeq) this.sheetLoading = false
+      }
+    },
+    clearSheetGrid() {
+      this.detachGridScroll()
+      this.activeSheetKey = ''
+      this.activeSheetKind = ''
+      this.activeSheetName = ''
+      this.fixedColumns = []
+      this.periodColumns = []
+      this.sheetRows = []
+      this.mergeSpans = {}
+      this.sheetHasMore = false
+      this.sheetTotalRows = 0
+      this.sheetLineOffset = 0
+    },
+    sheetSpanMethod({ column, rowIndex }) {
+      const prop = column.property
+      if (!prop || !this.mergeSpans[prop]) {
+        return { rowspan: 1, colspan: 1 }
+      }
+      const rowspan = this.mergeSpans[prop][rowIndex]
+      if (rowspan === 0) {
+        return { rowspan: 0, colspan: 0 }
+      }
+      return { rowspan: rowspan || 1, colspan: 1 }
+    },
+    async loadDiff() {
+      if (!this.versionNo) {
+        this.diff = null
+        return
+      }
+      try {
+        const res = await getPpDiff(this.versionNo, this.compareVersionNo || undefined)
+        if (res.data?.code !== 200) throw new Error(readPvaError(res))
+        this.diff = res.data?.data || null
+        if (this.diff?.compareVersion && !this.compareVersionNo) {
+          const has = this.versionOptions.some((o) => o.value === this.diff.compareVersion)
+          if (has) this.compareVersionNo = this.diff.compareVersion
+        }
+      } catch (e) {
+        this.diff = null
+      }
+    },
+    async doExportWorkbook() {
+      if (this.canFullExport) {
+        this.exporting = true
+        const loading = ElLoading.service({ lock: true, text: '正在生成 Excel（全量约 1～3 分钟）…' })
+        try {
+          await exportPpExcel(this.versionNo, this.projectType, 'full')
+          ElMessage.success('已开始下载')
+        } catch (e) {
+          this.lastError = readPvaError(e)
+          ElMessage.error(this.lastError)
+        } finally {
+          loading.close()
+          this.exporting = false
+        }
+      } else if (this.canPcSubmit) {
+        this.exportingPc = true
+        const loading = ElLoading.service({ lock: true, text: '正在生成 Excel（含宏 .xlsm，约 1～2 分钟）…' })
+        try {
+          await exportPpExcel(this.versionNo, '', 'pc')
+          ElMessage.success('已开始下载')
+        } catch (e) {
+          this.lastError = readPvaError(e)
+          ElMessage.error(this.lastError)
+        } finally {
+          loading.close()
+          this.exportingPc = false
+        }
+      }
+    },
+    formatMetaVal(val, numeric) {
+      if (numeric) return this.formatNum(val)
+      return val == null || val === '' ? '' : String(val)
+    },
     onFileChange(file) {
       this.selectedFile = file?.raw || null
-    },
-    onFileRemove() {
-      this.selectedFile = null
     },
     onUploadExceed(files) {
       const upload = this.$refs.uploadRef
       if (!upload || !files?.length) return
       upload.clearFiles()
-      const raw = files[0]
-      upload.handleStart(raw)
-      this.selectedFile = raw
+      upload.handleStart(files[0])
+      this.selectedFile = files[0]
     },
     resetUpload() {
       this.selectedFile = null
       this.uploadKey += 1
     },
-    onProjectTypeChange() {
-      // 仅影响导出，预览不变
-    },
     async doImport() {
       if (!this.selectedFile) return
       this.importing = true
       this.lastError = ''
-      this.lastImport = ''
-      const loading = ElLoading.service({
-        lock: true,
-        text: '正在解析 Excel（约 1300 行投产明细）并 BulkCopy 写入，通常 10～40 秒…'
-      })
+      const loading = ElLoading.service({ lock: true, text: '正在导入…' })
       try {
         const res = await importPpExcel(this.selectedFile)
         if (res.data?.code !== 200) throw new Error(readPvaError(res))
         const data = res.data?.data || {}
         this.versionNo = data.versionNo || this.versionNo
-        const sec =
-          data.elapsedMs != null ? `，耗时 ${(Number(data.elapsedMs) / 1000).toFixed(1)} 秒` : ''
-        const types = (data.projectTypes || [])
-          .map((p) => `${p.projectType}:${p.cells}`)
-          .join('，')
-        this.lastImport = `版本 ${data.versionNo}：项目 ${data.PP_BetaRamp} 格（${types}）+ 良率 ${data.PP_Yield} + 投产明细 ${data.PP_ProdDetail}${sec}`
-        ElMessage.success('上传成功')
+        this.lastImport = `已写入版本 ${data.versionNo}`
         this.resetUpload()
         await this.loadMeta()
       } catch (e) {
@@ -316,24 +946,23 @@ export default {
         this.importing = false
       }
     },
-    async doExport() {
-      this.exporting = true
-      this.lastError = ''
-      const loading = ElLoading.service({
-        lock: true,
-        text: this.projectType
-          ? `正在生成 ${this.projectType} Excel…`
-          : '正在生成 Excel（含全部项目类型 + 良率 + 投产明细）…'
-      })
+    async onSubmitFile(file) {
+      const raw = file?.raw
+      if (!raw || !this.versionNo) return
+      this.submitting = true
       try {
-        await exportPpExcel(this.versionNo, this.projectType)
-        ElMessage.success('导出已开始下载')
+        const res = await submitPpExcel(raw, this.versionNo)
+        if (res.data?.code !== 200) throw new Error(readPvaError(res))
+        const d = res.data?.data || {}
+        this.lastSubmit = `提交：更新 ${d.updated} 行，${d.cellsPatched} 格`
+        ElMessage.success('提交成功')
+        await this.selectSheet(this.activeSheetKey)
+        if (this.diffDrawer) await this.loadDiff()
       } catch (e) {
         this.lastError = readPvaError(e)
         ElMessage.error(this.lastError)
       } finally {
-        loading.close()
-        this.exporting = false
+        this.submitting = false
       }
     },
     formatNum(val) {
@@ -342,10 +971,6 @@ export default {
       if (!Number.isFinite(n)) return String(val)
       return Number.isInteger(n) ? String(n) : n.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
     },
-    cellClass(val) {
-      if (val == null || val === '' || Number(val) === 0) return 'diff-zero'
-      return Number(val) > 0 ? 'diff-up' : 'diff-down'
-    },
     netClass(val) {
       if (val == null || Number(val) === 0) return ''
       return Number(val) > 0 ? 'diff-up' : 'diff-down'
@@ -353,140 +978,416 @@ export default {
   }
 }
 
+function normalizePcName(s) {
+  return String(s || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '')
+}
+
 function formatTime(t) {
   if (!t) return ''
   const s = String(t)
   return s.length >= 19 ? s.slice(0, 19).replace('T', ' ') : s
 }
+
+function sheetKindFromKey(key) {
+  if (key === 'yield' || key === 'detail') return key
+  if (key && String(key).startsWith('beta:')) return 'beta'
+  return ''
+}
+
+function isWeekPeriodCol(col) {
+  if (!col) return false
+  const kind = col.kind || ''
+  if (kind === 'WEEK') return true
+  if (kind && kind !== 'WEEK') return false
+  return !!parsePeriodColDate(col)
+}
+
+function periodColDateLabel(col) {
+  if (!col) return ''
+  const d = parsePeriodColDate(col)
+  if (!d) return String(col.label || '').trim()
+  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
+}
+
+/** 周列：查询日之前的折叠；无 periodDate 时从 label 如 2026/1/8 解析。 */
+function parsePeriodColDate(col) {
+  if (col.periodDate) {
+    const p = String(col.periodDate).slice(0, 10)
+    const t = Date.parse(p)
+    if (!Number.isNaN(t)) return new Date(t)
+  }
+  const label = String(col.label || '').trim()
+  const m = label.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})/)
+  if (!m) return null
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+}
 </script>
 
 <style scoped>
-.pva-page {
+.pp-page {
+  --pp-primary: #6b9fd4;
+  --pp-primary-dark: #5a8fc4;
+  --pp-primary-mid: #8eb5d9;
+  --pp-primary-soft: #eef4fa;
+  --pp-accent: #4a8fd4;
+  --pp-border: #dce6f0;
+  --pp-text: #3d5a73;
+  --pp-title: #2f6fad;
+  --pp-muted: #6b7f92;
   min-height: 100vh;
-  background: linear-gradient(180deg, #f0f6fb 0%, #f8fafc 40%);
-  padding: 24px 16px 48px;
-}
-.pva-shell {
-  max-width: 1100px;
-  margin: 0 auto;
-}
-.pva-header {
+  width: 100%;
+  max-width: 100%;
+  background: #f3f6fa;
+  padding: 16px 20px 20px;
+  box-sizing: border-box;
   display: flex;
+  flex-direction: column;
+  gap: 12px;
+  --el-table-header-bg-color: var(--pp-primary);
+  --el-table-header-text-color: #fff;
+  --el-table-row-hover-bg-color: var(--pp-primary-soft);
+  --el-table-border-color: #d8e2ec;
+}
+.pp-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
   justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  margin-bottom: 20px;
+  gap: 14px 20px;
+  padding: 0;
+  background: #fff;
+  border: 1px solid var(--pp-border);
+  border-radius: 12px;
+  box-shadow: 0 2px 10px rgb(107 159 212 / 10%);
+  overflow: hidden;
 }
-.pva-title {
-  font-size: 1.5rem;
-  color: #1a3a4a;
-  margin-bottom: 8px;
+.pp-header-main {
+  flex: 1;
+  min-width: 200px;
+  padding: 16px 20px 18px;
+  background: linear-gradient(105deg, #eef5fc 0%, #f8fbfe 48%, #fff 100%);
+  border-bottom: 3px solid rgb(107 159 212 / 35%);
 }
-.pva-sub {
-  color: #5b7384;
-  line-height: 1.55;
-  font-size: 14px;
+.pp-title {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: var(--pp-title);
 }
-.toolbar {
+.pp-subtitle {
+  margin: 0;
+  font-size: 13px;
+  color: var(--pp-muted);
+  line-height: 1.45;
+}
+.pp-header-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-.label {
-  color: #5b7384;
-  font-size: 14px;
-}
-.ver {
-  width: 220px;
-}
-.preview {
-  margin-bottom: 16px;
+  gap: 8px 10px;
+  padding: 12px 16px 14px;
+  margin: 0;
   background: #fff;
+  border-top: 1px solid #eef2f7;
 }
-.preview ul {
-  margin-top: 8px;
-  padding-left: 20px;
-  color: #334155;
+@media (min-width: 900px) {
+  .pp-header {
+    flex-wrap: nowrap;
+    align-items: stretch;
+  }
+  .pp-header-actions {
+    flex: 0 1 auto;
+    align-self: center;
+    border-top: none;
+    border-left: 1px solid #eef2f7;
+    padding: 18px 18px 18px 16px;
+  }
 }
-.rules {
-  background: #fff;
-  border: 1px solid #e2e8f0;
+.pp-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pp-muted);
+}
+.pp-version-select {
+  width: 248px;
+}
+.pp-flash {
+  flex-shrink: 0;
   border-radius: 8px;
-  padding: 16px 20px;
-  margin-bottom: 16px;
 }
-.rules h3 {
-  font-size: 15px;
-  margin-bottom: 8px;
-  color: #1e293b;
-}
-.rules ul {
-  padding-left: 20px;
-  color: #475569;
-  font-size: 13px;
-  line-height: 1.6;
-}
-.result {
-  color: #047857;
-  font-size: 14px;
-  margin-top: 12px;
-}
-.pp-tabs {
-  margin-top: 16px;
-}
-.tab-hint {
-  color: #64748b;
-  font-size: 13px;
-  padding: 12px 0;
-}
-.diff-toolbar {
+.pp-workbook {
+  flex: 1;
+  min-height: calc(100vh - 132px);
   display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid var(--pp-border);
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgb(31 78 121 / 6%);
+  overflow: hidden;
+}
+.pp-sheet-title {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 16px;
-}
-.diff-summary {
-  display: flex;
-  gap: 12px;
-  margin-bottom: 16px;
-  flex-wrap: wrap;
-}
-.diff-card {
-  background: #fff;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
+  justify-content: space-between;
+  gap: 8px 12px;
   padding: 10px 16px;
-  min-width: 120px;
+  background: linear-gradient(90deg, #e8f2fa 0%, #f2f7fc 100%);
+  border-bottom: 1px solid var(--pp-border);
 }
-.diff-card-label {
-  display: block;
+.pp-sheet-title-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--pp-title);
+  letter-spacing: 0.2px;
+}
+.pp-sheet-title-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 8px;
+  flex: 1;
+  min-width: 0;
+}
+.pp-meta-chip {
+  display: inline-block;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--pp-text);
+  background: rgb(255 255 255 / 75%);
+  border: 1px solid rgb(107 159 212 / 28%);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.pp-meta-chip--edit {
+  background: #fff8ef;
+  border-color: #f0d9b8;
+  color: #8a5a28;
+}
+.pp-sheet-submit-btn {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+.outline-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  cursor: pointer;
+}
+.outline-btn {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid #8aa0b8;
+  border-radius: 3px;
+  background: #fff;
+  color: #1b3c6b;
   font-size: 12px;
-  color: #64748b;
-  margin-bottom: 4px;
+  line-height: 16px;
+  cursor: pointer;
 }
-.diff-card.diff-up strong {
-  color: #047857;
+.col-outline {
+  justify-content: center;
 }
-.diff-card.diff-down strong {
-  color: #dc2626;
+.pp-page :deep(.pp-grid th .outline-btn) {
+  border-color: rgb(255 255 255 / 70%);
+  background: #fff;
+  color: var(--pp-accent);
 }
-.diff-table :deep(.diff-up) {
-  color: #047857;
+.pp-past-stub {
+  color: #9aa0a6;
+  user-select: none;
+}
+.pp-fold-head {
+  flex-wrap: nowrap;
+  justify-content: center;
+}
+.pp-fold-head-label {
+  font-size: 11px;
   font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
 }
-.diff-table :deep(.diff-down) {
-  color: #dc2626;
-  font-weight: 600;
+.pp-page :deep(.pp-fold-anchor-cell) {
+  background: #f0f5fb !important;
 }
-.diff-table :deep(.diff-zero) {
-  color: #94a3b8;
+.pp-grid-wrap {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 12px 12px;
+  overflow: hidden;
+  background: #fafbfc;
 }
-.empty {
-  color: #64748b;
-  padding: 24px;
+.pp-load-more {
+  flex-shrink: 0;
   text-align: center;
+  padding: 8px 12px 12px;
+  border-top: 1px solid #e4ebf2;
+  background: #f4f7fb;
+}
+.pp-grid {
+  width: 100%;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.pp-page :deep(.pp-grid.el-table) {
+  font-size: 12px;
+  --el-table-header-bg-color: var(--pp-primary);
+}
+.pp-page :deep(.pp-grid th.el-table__cell) {
+  font-weight: 600;
+  height: 36px;
+  padding: 6px 8px;
+}
+.pp-page :deep(.pp-grid th.el-table__cell.pp-th-fixed) {
+  background: #7aa3cc !important;
+  color: #fff !important;
+}
+.pp-page :deep(.pp-grid th.el-table__cell.pp-th-period) {
+  background: var(--pp-primary) !important;
+  color: #fff !important;
+}
+.pp-page :deep(.pp-grid th.el-table__cell.pp-th-fold) {
+  background: var(--pp-primary-mid) !important;
+  color: #fff !important;
+}
+.pp-page :deep(.pp-grid td.el-table__cell) {
+  padding: 4px 8px;
+  height: 30px;
+}
+.pp-page :deep(.pp-grid .el-table__body tr.el-table__row--striped td.el-table__cell) {
+  background: #f7fafd;
+}
+.pp-cell-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--pp-primary-mid);
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 12px;
+  text-align: right;
+  background: #fff;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.pp-cell-input:focus {
+  outline: none;
+  border-color: var(--pp-primary);
+  box-shadow: 0 0 0 2px rgb(31 78 121 / 15%);
+}
+.pp-grid :deep(.el-table__cell) {
+  vertical-align: middle;
+}
+.pp-sheet-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 2px;
+  background: #f0f4f9;
+  border-bottom: 1px solid var(--pp-border);
+  padding: 6px 8px 0;
+  min-height: 38px;
+  align-items: flex-end;
+  flex-shrink: 0;
+}
+.pp-sheet-tab {
+  flex-shrink: 0;
+  border: 1px solid #d4e0ec;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: #e6eef6;
+  color: var(--pp-muted);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 7px 16px 8px;
+  cursor: pointer;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+.pp-sheet-tab:hover {
+  background: #eef4fa;
+  color: var(--pp-text);
+}
+.pp-sheet-tab--active {
+  background: #fff;
+  color: var(--pp-title);
+  font-weight: 700;
+  border-color: var(--pp-border);
+  box-shadow: 0 -1px 0 #fff;
+  margin-bottom: -1px;
+  padding-bottom: 9px;
+}
+.pp-sheet-tab:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.pp-empty {
+  padding: 32px;
+  text-align: center;
+  color: #5f6368;
+}
+.pp-diff-drawer {
+  padding: 0 4px;
+}
+.pp-diff-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.pp-diff-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: #5f6368;
+  line-height: 1.45;
+}
+.pp-summary {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.pp-summary-item {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #f4f7fb;
+  border: 1px solid #e4ebf2;
+}
+.pp-summary-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--pp-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.pp-summary-cur {
+  background: #e8f5ee;
+  border-color: #b8dfc8;
+}
+.pp-summary-prev {
+  background: #fef7e0;
+  border-color: #f0dfa8;
+}
+.pp-diff-table :deep(.diff-up) {
+  color: #137333;
+  font-weight: 600;
+}
+.pp-diff-table :deep(.diff-down) {
+  color: #c5221f;
+  font-weight: 600;
 }
 </style>

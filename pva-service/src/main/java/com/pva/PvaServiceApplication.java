@@ -1,5 +1,6 @@
 package com.pva;
 
+import org.apache.poi.openxml4j.util.ZipSecureFile;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -19,6 +20,10 @@ public class PvaServiceApplication {
 
     @Value("${app.startup.host:localhost}")
     private String host;
+
+    static {
+        ZipSecureFile.setMinInflateRatio(0.001);
+    }
 
     public static void main(String[] args) {
         SpringApplication.run(PvaServiceApplication.class, args);

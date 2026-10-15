@@ -1,0 +1,39 @@
+import axios from 'axios'
+import { withMc } from '../../pvaShared/mc'
+
+const request = axios.create({
+  baseURL: process.env.VUE_APP_PVA_API_BASE_URL || '/pva-api',
+  timeout: 600000
+})
+
+export function listOpoEdit(versionNo) {
+  return request.get('/opo-edit', { params: withMc({ versionNo }) })
+}
+
+export function saveOpoEdit(versionNo, rowKey, fields) {
+  return request.put('/opo-edit', { rowKey, ...fields }, { params: withMc({ versionNo }) })
+}
+
+export function importOpoEdit(versionNo, file) {
+  const form = new FormData()
+  form.append('file', file)
+  return request.post('/opo-edit/import', form, {
+    params: withMc({ versionNo }),
+    headers: { 'Content-Type': 'multipart/form-data' }
+  })
+}
+
+export function exportOpoEdit(versionNo) {
+  return request.get('/opo-edit/export', {
+    params: withMc({ versionNo }),
+    responseType: 'blob'
+  })
+}
+
+export function markAllOpoEdit(versionNo, rows) {
+  return request.put('/opo-edit/mark-all', rows || null, { params: withMc({ versionNo }) })
+}
+
+export function getPvaStats() {
+  return request.get('/stats')
+}

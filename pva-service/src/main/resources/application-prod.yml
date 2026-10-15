@@ -22,7 +22,8 @@ pva:
         enabled: true
         table-key: bomCatalog
         label: BOM清册
-        watch-dir: "\\\\sznas01\\MFGOA\\PMC\\PMC（物控组&RD物料组)"
+        # Linux 服务器挂载点（与 Windows \\sznas01\...\PMC（物控组&RD物料组) 同一目录）
+        watch-dir: /mnt/pmc_rd
         file-pattern: "RD需求汇总*.xlsx"
         exclude-file-patterns:
           - "*- DP*.xlsx"

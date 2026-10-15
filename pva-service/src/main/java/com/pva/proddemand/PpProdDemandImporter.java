@@ -121,8 +121,15 @@ public class PpProdDemandImporter {
         }
     }
 
+    /** 全量上传：整版替换，清掉该 VersionNo 下三表数据后再导入。 */
     private void purgeVersion(String user, String versionNo) {
-        // 不清旧数据：同版本重复上传时保留历史批次，导出用最新 UploadTime，差异对比最新两批
+        if (versionNo == null || versionNo.trim().isEmpty()) {
+            return;
+        }
+        String ver = versionNo.trim();
+        jdbcTemplate.update("DELETE FROM dbo.PP_BetaRamp WHERE VersionNo=?", ver);
+        jdbcTemplate.update("DELETE FROM dbo.PP_Yield WHERE VersionNo=?", ver);
+        jdbcTemplate.update("DELETE FROM dbo.PP_ProdDetail WHERE VersionNo=?", ver);
     }
 
     /** 识别"项目类型" Sheet：第 1 行 N 列(0-based 13)为 Item，且不是良率/投产明细/总结/投产汇总等。 */
@@ -340,6 +347,16 @@ public class PpProdDemandImporter {
         int written = 0;
         int rowNo = 0;
         int lastRow = effectiveLastRow(sheet, itemCol);
+        String carryPc = "";
+        String carryProductFamily = "";
+        String carryPm = "";
+        String carryProjectName = "";
+        String carryProjectCode = "";
+        BigDecimal carryBatchQty = null;
+        String carryLineType = "";
+        String carryProcessStage = "";
+        String carryProcessSub = "";
+        String carryPriority = "";
         for (int r = 3; r <= lastRow; r++) {
             Row row = sheet.getRow(r);
             if (row == null) {
@@ -354,16 +371,53 @@ public class PpProdDemandImporter {
             String joinB = text(row, COL_JOIN_A + 1, ev);
             String joinC = text(row, COL_JOIN_A + 2, ev);
             String joinD = text(row, COL_JOIN_A + 3, ev);
-            String pc = text(row, COL_PC, ev);
-            String productFamily = text(row, COL_PC + 1, ev);
-            String pm = text(row, COL_PC + 2, ev);
-            String projectName = text(row, COL_PC + 3, ev);
-            String projectCode = text(row, COL_PC + 4, ev);
+            String rawCode = text(row, COL_PC + 4, ev);
+            String rawName = text(row, COL_PC + 3, ev);
+            if (!rawCode.isEmpty() && !rawCode.equals(carryProjectCode)) {
+                carryProjectCode = rawCode;
+                carryPc = text(row, COL_PC, ev);
+                carryProductFamily = text(row, COL_PC + 1, ev);
+                carryPm = text(row, COL_PC + 2, ev);
+                carryProjectName = rawName;
+                carryBatchQty = decimal(row, COL_PC + 5, ev);
+                carryLineType = text(row, COL_PC + 6, ev);
+                carryProcessStage = text(row, COL_PC + 7, ev);
+                carryProcessSub = text(row, COL_PC + 8, ev);
+                carryPriority = text(row, COL_PRIORITY_DETAIL, ev);
+            } else if (carryProjectCode.isEmpty() && !rawName.isEmpty() && !rawName.equals(carryProjectName)) {
+                carryProjectName = rawName;
+                carryPc = text(row, COL_PC, ev);
+                carryProductFamily = text(row, COL_PC + 1, ev);
+                carryPm = text(row, COL_PC + 2, ev);
+                carryBatchQty = decimal(row, COL_PC + 5, ev);
+                carryLineType = text(row, COL_PC + 6, ev);
+                carryProcessStage = text(row, COL_PC + 7, ev);
+                carryProcessSub = text(row, COL_PC + 8, ev);
+                carryPriority = text(row, COL_PRIORITY_DETAIL, ev);
+            }
+            String pc = carryIfBlank(text(row, COL_PC, ev), carryPc);
+            String productFamily = carryIfBlank(text(row, COL_PC + 1, ev), carryProductFamily);
+            String pm = carryIfBlank(text(row, COL_PC + 2, ev), carryPm);
+            String projectName = carryIfBlank(rawName, carryProjectName);
+            String projectCode = carryIfBlank(rawCode, carryProjectCode);
             BigDecimal batchQty = decimal(row, COL_PC + 5, ev);
-            String lineType = text(row, COL_PC + 6, ev);
-            String processStage = text(row, COL_PC + 7, ev);
-            String processSub = text(row, COL_PC + 8, ev);
-            String priority = text(row, COL_PRIORITY_DETAIL, ev);
+            if (batchQty == null) {
+                batchQty = carryBatchQty;
+            }
+            String lineType = carryIfBlank(text(row, COL_PC + 6, ev), carryLineType);
+            String processStage = carryIfBlank(text(row, COL_PC + 7, ev), carryProcessStage);
+            String processSub = carryIfBlank(text(row, COL_PC + 8, ev), carryProcessSub);
+            String priority = carryIfBlank(text(row, COL_PRIORITY_DETAIL, ev), carryPriority);
+            carryPc = pc;
+            carryProductFamily = productFamily;
+            carryPm = pm;
+            carryProjectName = projectName;
+            carryProjectCode = projectCode;
+            carryBatchQty = batchQty;
+            carryLineType = lineType;
+            carryProcessStage = processStage;
+            carryProcessSub = processSub;
+            carryPriority = priority;
             int rowCells = 0;
             for (PpPeriodHeader ph : periods) {
                 BigDecimal qty = decimal(row, ph.colNo - 1, ev);
@@ -535,6 +589,10 @@ public class PpProdDemandImporter {
         }
     }
 
+    private static String carryIfBlank(String value, String carried) {
+        return value == null || value.isEmpty() ? carried : value;
+    }
+
     /** 合并单元格：空格回退到合并区左上角取值。 */
     private Cell resolveCell(Row row, int col0) {
         if (row == null) {
@@ -542,10 +600,17 @@ public class PpProdDemandImporter {
         }
         Cell cell = row.getCell(col0);
         if (cell != null && cell.getCellType() != CellType.BLANK) {
-            return cell;
+            if (cell.getCellType() == CellType.STRING && cell.getStringCellValue().trim().isEmpty()) {
+                // 合并区非首行常为空串，继续回退到 merge 左上角
+            } else {
+                return cell;
+            }
         }
         if (mergeResolver != null) {
-            return mergeResolver.resolve(row, col0);
+            Cell merged = mergeResolver.resolve(row, col0);
+            if (merged != null) {
+                return merged;
+            }
         }
         return cell;
     }
@@ -584,5 +649,30 @@ public class PpProdDemandImporter {
         private static long key(int row, int col) {
             return ((long) row << 20) | col;
         }
+    }
+
+    /** 供 PC 提交回导：解析合并单元格。 */
+    public void bindMergeResolver(Sheet sheet) {
+        this.mergeResolver = sheet == null ? null : new MergeResolver(sheet);
+    }
+
+    public int findColumnPublic(Row header, String name, int fallback) {
+        return findColumn(header, name, fallback);
+    }
+
+    public List<PpPeriodHeader> readPeriodsPublic(Row header, int startCol0) {
+        return readPeriods(header, startCol0);
+    }
+
+    public String textPublic(Row row, int col0, FormulaEvaluator ev) {
+        return text(row, col0, ev);
+    }
+
+    public BigDecimal decimalPublic(Row row, int col0, FormulaEvaluator ev) {
+        return decimal(row, col0, ev);
+    }
+
+    public boolean isRowBlankPublic(Row row, int fromCol0, int toCol0, FormulaEvaluator ev) {
+        return isRowBlank(row, fromCol0, toCol0, ev);
     }
 }

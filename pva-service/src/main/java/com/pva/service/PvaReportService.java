@@ -1,6 +1,7 @@
 package com.pva.service;
 
 import com.pva.PvaMcScope;
+import com.pva.excel.CellValues;
 import com.pva.excel.ColumnDef;
 import com.pva.excel.PvaExportStyles;
 import com.pva.excel.PvaOriginalLayout;
@@ -17,6 +18,7 @@ import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
@@ -110,6 +112,37 @@ public class PvaReportService {
     private volatile Map<String, MaterialFieldRef> cachedCategoryByField;
     private volatile Map<String, String> cachedCategoryDescByFieldCat;
     private volatile Map<String, String> cachedOwnershipByPlantWh;
+    private volatile Map<String, String> cachedCategoryByGroupCode;
+    private volatile Map<String, String> cachedCategoryByGroupDesc;
+
+    private static final class OpoMasterCategoryRef {
+        final String categoryL3;
+        final String materialGroup1;
+        final String purchaseGroup;
+
+        OpoMasterCategoryRef(String categoryL3, String materialGroup1, String purchaseGroup) {
+            this.categoryL3 = categoryL3 == null ? "" : categoryL3.trim();
+            this.materialGroup1 = materialGroup1 == null ? "" : materialGroup1.trim();
+            this.purchaseGroup = purchaseGroup == null ? "" : purchaseGroup.trim();
+        }
+    }
+
+    private static final class OpoCategoryContext {
+        final Map<String, String> prevCategoryByMat;
+        final Map<String, OpoMasterCategoryRef> masterByMat;
+        final Map<String, String> categoryByGroupCode;
+        final Map<String, String> categoryByGroupDesc;
+
+        OpoCategoryContext(Map<String, String> prevCategoryByMat,
+                           Map<String, OpoMasterCategoryRef> masterByMat,
+                           Map<String, String> categoryByGroupCode,
+                           Map<String, String> categoryByGroupDesc) {
+            this.prevCategoryByMat = prevCategoryByMat;
+            this.masterByMat = masterByMat;
+            this.categoryByGroupCode = categoryByGroupCode;
+            this.categoryByGroupDesc = categoryByGroupDesc;
+        }
+    }
 
     private static final class MaterialFieldRef {
         final String categoryName;
@@ -199,6 +232,7 @@ public class PvaReportService {
             int rowLimit = isSummary(spec) || forExport
                     ? allRows.size() : Math.min(DISPLAY_LIMIT, allRows.size());
             List<Map<String, Object>> limited = new ArrayList<Map<String, Object>>(allRows.subList(0, rowLimit));
+            enrichDetailRows(spec.key, limited, versionNo, forExport);
             LocalizedTable localized = localize(spec.key, columns, limited);
             return new ReportData(spec.key, spec.label, localized.columns,
                     filterRowsByMc(localized.rows, restrictMc));
@@ -363,6 +397,8 @@ public class PvaReportService {
     public void clearReferenceDataCache() {
         cachedCategoryByField = null;
         cachedCategoryDescByFieldCat = null;
+        cachedCategoryByGroupCode = null;
+        cachedCategoryByGroupDesc = null;
         cachedOwnershipByPlantWh = null;
     }
 
@@ -378,7 +414,7 @@ public class PvaReportService {
      * 库存维护页专用：读库后补项目/规则，再按 MC 过滤。导出与列表共用，保证一致。
      */
     public List<Map<String, Object>> queryInventoryEditRows(String mc, String versionNo, boolean forExport) {
-        String restrictMc = viewAllService.restrictMc(mc);
+        String restrictMc = viewAllService.inventoryEditRestrictMc(mc);
         List<Map<String, Object>> rows = loadInventoryRowsRaw(versionNo, restrictMc);
         if (restrictMc != null) {
             Set<String> projectKeys = projectKeysOfMc(restrictMc);
@@ -397,6 +433,104 @@ public class PvaReportService {
         rows = filterRowsByMc(rows, restrictMc);
         PvaInventoryEditService.sortForeignSubmitFirst(rows);
         return rows;
+    }
+
+    /**
+     * OPO MC 维护页：读库后补项目，再按 MC/PC 过滤（逻辑与库存维护一致）。
+     */
+    public List<Map<String, Object>> queryOpoEditRows(String mc, String versionNo, boolean forExport) {
+        String restrictMc = viewAllService.inventoryEditRestrictMc(mc);
+        List<Map<String, Object>> rows = loadOpoRowsRaw(versionNo, restrictMc);
+        if (restrictMc != null) {
+            Set<String> projectKeys = projectKeysOfMc(restrictMc);
+            rows = preFilterInventoryByMc(rows, restrictMc, projectKeys);
+        }
+        enrichDetailRows("opo", rows, versionNo, forExport);
+        if (restrictMc == null && !viewAllService.isInventoryReviewer(mc)) {
+            List<Map<String, Object>> matchedOnly = new ArrayList<Map<String, Object>>();
+            for (Map<String, Object> row : rows) {
+                if (hasAssignedProject(row)) {
+                    matchedOnly.add(row);
+                }
+            }
+            rows = matchedOnly;
+        }
+        rows = filterRowsByMc(rows, restrictMc);
+        PvaOpoEditService.sortForeignSubmitFirst(rows);
+        return rows;
+    }
+
+    private List<Map<String, Object>> loadOpoRowsRaw(String versionNo, String restrictMc) {
+        String version = normalizeVersionNo(versionNo);
+        if (restrictMc != null && restrictMc.isEmpty()) {
+            return new ArrayList<Map<String, Object>>();
+        }
+        if (restrictMc == null) {
+            return jdbcTemplate.queryForList(
+                    "SELECT * FROM dbo.PVA_Opo WITH (NOLOCK) "
+                            + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ?",
+                    version);
+        }
+        Set<String> projectKeys = projectKeysOfMc(restrictMc);
+        StringBuilder sql = new StringBuilder(
+                "SELECT * FROM dbo.PVA_Opo WITH (NOLOCK) "
+                        + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ? "
+                        + "AND ((NULLIF(LTRIM(RTRIM(ISNULL(ProjectName, N''))), N'') IS NULL "
+                        + "AND NULLIF(LTRIM(RTRIM(ISNULL(ProjectNo, N''))), N'') IS NULL)");
+        List<Object> args = new ArrayList<Object>();
+        args.add(version);
+        if (!projectKeys.isEmpty()) {
+            sql.append(" OR UPPER(LTRIM(RTRIM(ISNULL(ProjectNo, N'')))) IN (");
+            appendSqlInPlaceholders(sql, projectKeys.size());
+            sql.append(") OR UPPER(LTRIM(RTRIM(ISNULL(ProjectName, N'')))) IN (");
+            appendSqlInPlaceholders(sql, projectKeys.size());
+            sql.append(")");
+            for (String key : projectKeys) {
+                args.add(key);
+            }
+            for (String key : projectKeys) {
+                args.add(key);
+            }
+        }
+        sql.append(")");
+        return jdbcTemplate.queryForList(sql.toString(), args.toArray());
+    }
+
+    private volatile List<String> opoEditColumnNames;
+
+    private List<String> cachedOpoEditColumnNames() {
+        List<String> cached = opoEditColumnNames;
+        if (cached != null) {
+            return cached;
+        }
+        List<String> columns = jdbcTemplate.queryForList(
+                "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.PVA_Opo') "
+                        + "ORDER BY column_id", String.class);
+        hideInternalColumns(columns);
+        opoEditColumnNames = columns;
+        return columns;
+    }
+
+    public ReportData queryOpoEditReport(String mc, String versionNo, boolean forExport,
+                                         List<Map<String, Object>> preloadedRows) {
+        List<Map<String, Object>> rows = preloadedRows != null
+                ? preloadedRows
+                : queryOpoEditRows(mc, versionNo, forExport);
+        LocalizedTable localized = localize("opo", cachedOpoEditColumnNames(), rows);
+        return new ReportData("opo", "OPO明细", localized.columns, localized.rows);
+    }
+
+    public void writeOpoEditExportSheet(Workbook workbook, String sheetName, String mc, String versionNo,
+                                        Set<String> highlightHeaders, Set<String> excludeHeaders,
+                                        List<Map<String, Object>> preloadedRows, int reservedTopRows)
+            throws Exception {
+        ReportData data = queryOpoEditReport(mc, versionNo, false, preloadedRows);
+        Sheet sheet = workbook.getSheet(sheetName);
+        if (sheet == null) {
+            throw new IllegalArgumentException("缺少 sheet: " + sheetName);
+        }
+        writeSheet(workbook, sheet, data, versionNo, PvaExportStyles.create(workbook),
+                highlightHeaders, excludeHeaders, reservedTopRows);
     }
 
     private boolean hasAssignedProject(Map<String, Object> row) {
@@ -618,9 +752,7 @@ public class PvaReportService {
             if (stringValue(row.get("品类")).isEmpty()) {
                 row.put("品类", partCategory.get(part));
             }
-            if (stringValue(row.get("物料组描述")).isEmpty()) {
-                row.put("物料组描述", partGroupDesc.get(part));
-            }
+            // 物料组描述仅来自 SAP 主数据 CategoryL3（品类三），不用库存/OPO 物料组字段
         }
         return new PvaWorkbookLogic.Facts(inventory, opo, wip, projects, consume, workOrders, budgets, versionNo);
     }
@@ -870,7 +1002,7 @@ public class PvaReportService {
         return "SELECT COALESCE(pl.ProjectNo, w.ProjectCode, N'NA') AS [产品组], "
                 + "COALESCE(w.ProjectGroup, N'NA') AS [项目组], "
                 + "w.ProjectName AS [项目名称], w.WoType AS [工单类型], "
-                + "CASE WHEN NULLIF(LTRIM(RTRIM(w.ProjectName)), N'') IS NULL "
+                + "CASE WHEN NULLIF(LTRIM(RTRIM(w.WoType)), N'') IS NULL "
                 + "THEN N'' ELSE N'正常WIP' END AS [工单归类], "
                 + "w.WipTotalAmt AS [value], w.WipQty AS [quantity] "
                 + "FROM dbo.PVA_Wip w "
@@ -1593,23 +1725,16 @@ public class PvaReportService {
             cell.setCellStyle(highlight ? styles.editableText : styles.text(band));
             return;
         }
-        if (value instanceof Timestamp) {
-            cell.setCellValue(new java.util.Date(((Timestamp) value).getTime()));
-            cell.setCellStyle(styles.date(band));
-            noteWidth(widths, col, "yyyy-mm-dd hh:mm");
-            return;
-        }
-        if (value instanceof java.sql.Date) {
-            cell.setCellValue(new java.util.Date(((java.sql.Date) value).getTime()));
-            cell.setCellStyle(styles.date(band));
-            noteWidth(widths, col, "yyyy-mm-dd");
-            return;
-        }
-        if (value instanceof java.util.Date) {
-            cell.setCellValue((java.util.Date) value);
-            cell.setCellStyle(styles.date(band));
-            noteWidth(widths, col, "yyyy-mm-dd hh:mm");
-            return;
+        if (value instanceof Timestamp || value instanceof java.sql.Date
+                || value instanceof java.util.Date
+                || value instanceof LocalDate || value instanceof java.time.LocalDateTime) {
+            java.util.Date excelDate = com.pva.excel.PvaExportDates.toExcelDate(value);
+            if (excelDate != null) {
+                cell.setCellValue(excelDate);
+                cell.setCellStyle(styles.date(band));
+                noteWidth(widths, col, com.pva.excel.PvaExportDates.formatDisplay(value));
+                return;
+            }
         }
         if (isPercentColumn(header, dbColumn)) {
             Number number = toNumber(value);
@@ -1627,7 +1752,7 @@ public class PvaReportService {
         }
         if (isAmountOrQtyColumn(header, dbColumn)) {
             Number number = toNumber(value);
-            if (number != null && number.doubleValue() == 0d) {
+            if (number != null && number.doubleValue() == 0d && !exportKeepZero(header, dbColumn)) {
                 cell.setBlank();
                 cell.setCellStyle(highlight ? styles.editableText : styles.text(band));
                 return;
@@ -1683,7 +1808,17 @@ public class PvaReportService {
         if (dbColumn != null && dbColumn.matches("(?i).*(Qty\\d|QtyOver|QtyWithin|StockQty|OpenQty|WipQty|Amt\\w+).*")) {
             return true;
         }
-        return key.matches("(?i).*(金额|数量|价值|总额|本位币|未清|单价|预算|物耗|损耗|发料|领料|报废|待入库|原材料|半成品|成品|总计|消耗|生产交付类|实验类|TLL|Amt|Qty).*");
+        return key.matches("(?i).*(金额|数量|价值|总额|本位币|未清|单价|成本|预算|物耗|损耗|发料|领料|报废|待入库|原材料|半成品|成品|总计|消耗|生产交付类|实验类|TLL|Amt|Qty|Cost).*");
+    }
+
+    private static boolean exportKeepZero(String header, String dbColumn) {
+        if ("实际输出数量".equals(header) || "ActualOutputQty".equalsIgnoreCase(dbColumn)) {
+            return true;
+        }
+        if ("计划的输出数量".equals(header) || "PlannedOutputQty".equalsIgnoreCase(dbColumn)) {
+            return true;
+        }
+        return false;
     }
 
     /** 库存账龄数量/金额桶（30天内、31-60天、30天内金额 等），工厂/物料号等仍走文本。 */
@@ -1810,7 +1945,9 @@ public class PvaReportService {
             }
             return String.valueOf(number);
         }
-        return String.valueOf(value).trim();
+        String text = String.valueOf(value).trim();
+        String dateOnly = com.pva.excel.PvaExportDates.normalizeDateString(text);
+        return dateOnly != null ? dateOnly : text;
     }
 
     private static String formatAmountHint(Number number) {
@@ -1934,7 +2071,7 @@ public class PvaReportService {
                 continue;
             }
             Object value = row.get(source);
-            if (value != null) {
+            if (value != null && !String.valueOf(value).trim().isEmpty()) {
                 return value;
             }
         }
@@ -2330,6 +2467,12 @@ public class PvaReportService {
                                   String versionNo, boolean forExport) {
         if ("wip".equals(reportKey)) {
             enrichWipRows(rows);
+            filterWipDetailRows(rows);
+            return;
+        }
+        if ("doWip".equals(reportKey)) {
+            enrichDoWipRows(rows);
+            filterDoWipDetailRows(rows);
             return;
         }
         if (!"opo".equals(reportKey) && !"inventory".equals(reportKey)) {
@@ -2337,8 +2480,10 @@ public class PvaReportService {
         }
         if ("inventory".equals(reportKey)) {
             importService.fillInventoryProjectsInMemory(rows, versionNo);
+            importService.fillInventoryCarryFieldsFromPrev(rows, versionNo);
         } else {
             importService.fillOpoProjectsInMemory(rows, versionNo);
+            importService.fillOpoCarryFieldsFromPrev(rows, versionNo);
         }
         List<String> partNos = PvaMtrProjectRepository.distinctPartNos(rows);
         resolveMaterialProjectNamesToNos();
@@ -2352,6 +2497,8 @@ public class PvaReportService {
                 ? loadBomTop1Lookup(versionNo, partNos) : null;
         Map<String, Set<String>> distinctProjectsByMaterial = "inventory".equals(reportKey)
                 ? loadDistinctProjectsByMaterial(versionNo, partNos, uploadedProjects, rows) : Collections.emptyMap();
+        OpoCategoryContext opoCategoryCtx = "opo".equals(reportKey)
+                ? loadOpoCategoryContext(versionNo, rows) : null;
         for (Map<String, Object> row : rows) {
             String partNo = stringValue(row.get("MaterialNo")).trim();
             Set<String> mappedNos = uploadedProjects.get(normalizePartNo(partNo));
@@ -2386,6 +2533,10 @@ public class PvaReportService {
                 row.put("ProjectName", projectName);
                 row.put("ProjectNo", resolvedNo);
             }
+            if ("opo".equals(reportKey)) {
+                row.put("ProjectName", projectName);
+                row.put("ProjectNo", resolvedNo);
+            }
                 row.put("周别", weekLabel(row.get("UploadTime")));
             row.put("物料号", partNo);
             row.put("项目组", naIfEmpty(PvaProjectText.normalizeProductGroup(info.get("productGroup4"))));
@@ -2393,12 +2544,19 @@ public class PvaReportService {
             row.put("PM", naIfEmpty(info.get("pm")));
             row.put("MC", naIfEmpty(info.get("mc")));
             row.put("Mc", naIfEmpty(info.get("mc")));
-            if ("inventory".equals(reportKey)) {
+            if ("inventory".equals(reportKey) || "opo".equals(reportKey)) {
                 row.put("PC", naIfEmpty(info.get("pc")));
                 row.put("Pc", naIfEmpty(info.get("pc")));
             }
             if ("opo".equals(reportKey)) {
                 row.put("项目号", firstNonEmpty(resolvedNo, isBlankOrNa(storedNo) ? "" : storedNo));
+                row.put("是否取消", firstNonEmpty(row.get("CancelFlag"), row.get("是否取消")));
+                row.put("备注", firstNonEmpty(row.get("McRemark"),
+                        firstNonEmpty(row.get("Remark"), row.get("备注"))));
+                row.put("采购回复", firstNonEmpty(row.get("PurchaseReply"), row.get("采购回复")));
+                row.put("LastSubmitUser", row.get("LastSubmitUser"));
+                row.put("LastSubmitTime", row.get("LastSubmitTime"));
+                row.put("UpdatedFlag", row.get("UpdatedFlag"));
             } else {
                 row.put("项目号", resolvedNo);
             }
@@ -2411,12 +2569,16 @@ public class PvaReportService {
                 row.put("归属", stringValue(row.get("CompanyCode")));
                 applyOpoValue(row);
                 row.put("状态", info.get("status2"));
+                String purchaseOrder = stringValue(
+                        firstNonEmpty(row.get("PurchaseOrder"), row.get("采购订单"))).trim();
+                row.put("是否策略", opoStrategyFlag(purchaseOrder));
+                applyOpoCategoryFields(row, opoCategoryCtx);
             } else {
                 String plant = stringValue(row.get("Plant")).trim();
                 String warehouse = stringValue(row.get("StorageLocation")).trim();
                 row.put("辅助列", plant + partNo);
-                row.put("物料分类", PvaStockKind.of(row));
                 applyMaterialCategoryReference(row, categoryByField, categoryDescByFieldCat);
+                row.put("物料分类", PvaStockKind.of(row));
                 row.put("归属", resolvePlantOwnership(plant, warehouse, ownershipByPlantWh));
                 BigDecimal qty = decimalValue(row.get("StockQty"));
                 BigDecimal amt = decimalValue(row.get("GroupTotalAmt"));
@@ -2652,7 +2814,7 @@ public class PvaReportService {
             String mfg = stringValue(row.get("MfgProjectName")).trim();
             putProjectInfoKey(result, mfg, info);
             String alias = stringValue(row.get("ProjectAlias")).trim();
-            putProjectInfoKey(result, alias, info);
+            putProjectInfoAliasKey(result, alias, info, projectNo, legacyNo);
         }
         return result;
     }
@@ -2663,6 +2825,115 @@ public class PvaReportService {
             return;
         }
         result.putIfAbsent(key, info);
+    }
+
+    /** 与 OPO completeOpoProject 一致：alias 键优先归 ProjectNo=alias 的主项目行。 */
+    private static void putProjectInfoAliasKey(Map<String, Map<String, String>> result, String alias,
+                                               Map<String, String> info, String canonicalNo,
+                                               String rawNo) {
+        if (alias.isEmpty()) {
+            return;
+        }
+        if (alias.equals(canonicalNo) || alias.equals(rawNo)) {
+            result.put(alias, info);
+        } else {
+            result.putIfAbsent(alias, info);
+        }
+    }
+
+    private static final Set<String> WIP_DETAIL_PLANTS = new HashSet<String>(
+            Arrays.asList("1000", "5000"));
+
+    /** WIP 明细：仅按工厂 1000/5000 过滤；工单类型空时工单归类为空，行仍保留。 */
+    private void filterWipDetailRows(List<Map<String, Object>> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        rows.removeIf(row -> {
+            if (row == null) {
+                return true;
+            }
+            String plant = normalizeWipPlant(stringValue(row.get("Plant")));
+            return !WIP_DETAIL_PLANTS.contains(plant);
+        });
+    }
+
+    /** 工单归类 = IF(工单类型="", "", "正常WIP")，L4 即 WoType。 */
+    private static String wipKindFromWoType(Object woType) {
+        if (woType == null) {
+            return "";
+        }
+        return String.valueOf(woType).trim().isEmpty() ? "" : "正常WIP";
+    }
+
+    private static String normalizeWipPlant(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String text = raw.trim().replace(".", "");
+        return text.length() >= 4 ? text.substring(0, 4) : text;
+    }
+
+    private void filterDoWipDetailRows(List<Map<String, Object>> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        rows.removeIf(row -> row != null && isDoWipSummaryRow(row));
+    }
+
+    private static boolean isDoWipSummaryRow(Map<String, Object> row) {
+        String order = plainText(firstMapValue(row, "OrderNo", "订单"));
+        String desc = plainText(firstMapValue(row, "Description", "描述"));
+        return order.isEmpty() || order.contains("合计") || desc.contains("合计");
+    }
+
+    private static String plainText(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
+    }
+
+    private void enrichDoWipRows(List<Map<String, Object>> rows) {
+        if (rows == null) {
+            return;
+        }
+        for (Map<String, Object> row : rows) {
+            coerceDoWipDate(row, "CreateDate", "创建日期");
+            coerceDoWipDate(row, "ActualReleaseDate", "实际下达日期");
+            coerceDoWipDecimal(row, "TotalActualCost", "总实际成本");
+            coerceDoWipDecimal(row, "ActualCostDebit", "实际成本借方");
+            coerceDoWipDecimal(row, "ActualCostCredit", "实际成本贷方");
+            coerceDoWipDecimal(row, "PlannedOutputQty", "计划的输出数量");
+            coerceDoWipDecimal(row, "ActualOutputQty", "实际输出数量");
+        }
+    }
+
+    private static void coerceDoWipDecimal(Map<String, Object> row, String dbKey, String displayKey) {
+        Object raw = firstMapValue(row, dbKey, displayKey);
+        if (raw instanceof Number) {
+            return;
+        }
+        Number parsed = toNumber(raw);
+        if (parsed == null) {
+            return;
+        }
+        BigDecimal value = parsed instanceof BigDecimal ? (BigDecimal) parsed
+                : BigDecimal.valueOf(parsed.doubleValue());
+        row.put(dbKey, value);
+        row.put(displayKey, value);
+    }
+
+    private void coerceDoWipDate(Map<String, Object> row, String dbKey, String displayKey) {
+        Object raw = firstMapValue(row, dbKey, displayKey);
+        if (raw instanceof java.util.Date || raw instanceof Timestamp || raw instanceof java.sql.Date) {
+            return;
+        }
+        if (raw == null || stringValue(raw).trim().isEmpty()) {
+            return;
+        }
+        Object parsed = com.pva.excel.CellValues.fromText(stringValue(raw), com.pva.excel.ColumnType.DATE);
+        if (parsed != null) {
+            row.put(dbKey, parsed);
+            row.put(displayKey, parsed);
+        }
     }
 
     private void enrichWipRows(List<Map<String, Object>> rows) {
@@ -2681,11 +2952,12 @@ public class PvaReportService {
             row.put("周别", weekLabel(row.get("UploadTime")));
             row.put("产品组", naIfEmpty(project.get("productGroup4")));
             row.put("PDM", naIfEmpty(project.get("pdm")));
-            row.put("工单归类", projectName.isEmpty() ? "" : "正常WIP");
+            Object woType = firstNonEmpty(row.get("WoType"), row.get("工单类型"));
+            row.put("工单类型", woType);
+            row.put("工单归类", wipKindFromWoType(woType));
             row.put("项目号", projectNo);
             row.put("项目代码", projectCode);
             row.put("项目名称", firstNonEmpty(projectName, project.get("projectName")));
-            row.put("工单类型", row.get("WoType"));
             if (stringValue(row.get("ProjectGroup")).trim().isEmpty()) {
                 row.put("项目组", naIfEmpty(project.get("mc")));
             }
@@ -2801,6 +3073,355 @@ public class PvaReportService {
             return a;
         }
         return second == null ? "" : String.valueOf(second).trim();
+    }
+
+    /**
+     * OPO：物料组描述=主数据三级品类；品类=①上月 ②品类表 MaterialGroupCode 或 MaterialGroupDesc（多行取首条）。
+     */
+    private void applyOpoCategoryFields(Map<String, Object> row, OpoCategoryContext ctx) {
+        if (ctx == null) {
+            return;
+        }
+        String partNo = opoMaterialNoFromRow(row);
+        String matKey = CellValues.partMatchKey(partNo);
+        OpoMasterCategoryRef master = resolveOpoMasterRef(ctx, partNo);
+        applyOpoMaterialGroupDescFromMaster(row, master);
+        String category = stringValue(row.get("品类")).trim();
+        if (category.isEmpty() && !matKey.isEmpty()) {
+            category = stringValue(ctx.prevCategoryByMat.get(matKey)).trim();
+        }
+        if (category.isEmpty()) {
+            category = lookupOpoCategoryFromTable(ctx, row, master);
+        }
+        if (!category.isEmpty()) {
+            row.put("品类", category);
+        }
+    }
+
+    /** OPO「物料组描述」= 主数据三级品类（CategoryL3）；无则不改列，不用 OPO MaterialGroup。 */
+    private static void applyOpoMaterialGroupDescFromMaster(Map<String, Object> row,
+                                                            OpoMasterCategoryRef master) {
+        if (master == null || master.categoryL3.isEmpty()) {
+            return;
+        }
+        row.put("MaterialGroupDesc", master.categoryL3);
+        row.put("物料组描述", master.categoryL3);
+    }
+
+    /** OPO 行料号：采购订单/明细里的物料号，规整后与主数据 MaterialNo 对齐。 */
+    private static String opoMaterialNoFromRow(Map<String, Object> row) {
+        if (row == null) {
+            return "";
+        }
+        Object raw = row.get("MaterialNo");
+        if (raw == null || String.valueOf(raw).trim().isEmpty()) {
+            raw = row.get("物料号");
+        }
+        String text = CellValues.normalizePartNo(raw == null ? null : String.valueOf(raw));
+        if (!text.isEmpty()) {
+            return text;
+        }
+        return raw == null ? "" : String.valueOf(raw).trim();
+    }
+
+    private static OpoMasterCategoryRef resolveOpoMasterRef(OpoCategoryContext ctx, String materialNo) {
+        if (ctx == null || ctx.masterByMat == null || materialNo == null) {
+            return null;
+        }
+        String raw = materialNo.trim();
+        if (raw.isEmpty()) {
+            return null;
+        }
+        String[] keys = new String[]{
+                CellValues.partMatchKey(raw),
+                CellValues.partMatchKeyKeepRevision(raw),
+                raw.toUpperCase(java.util.Locale.ROOT),
+                raw
+        };
+        for (String key : keys) {
+            if (key == null || key.isEmpty()) {
+                continue;
+            }
+            OpoMasterCategoryRef hit = ctx.masterByMat.get(key);
+            if (hit != null) {
+                return hit;
+            }
+        }
+        return null;
+    }
+
+    private String lookupOpoCategoryFromTable(OpoCategoryContext ctx, Map<String, Object> row,
+                                              OpoMasterCategoryRef master) {
+        if (ctx == null) {
+            return "";
+        }
+        LinkedHashSet<String> groupCodes = new LinkedHashSet<String>();
+        if (master != null) {
+            addIfNotEmpty(groupCodes, master.materialGroup1);
+            addIfNotEmpty(groupCodes, master.purchaseGroup);
+        }
+        addIfNotEmpty(groupCodes, stringValue(firstNonEmpty(row.get("MaterialGroup"), row.get("物料组"))));
+        for (String code : groupCodes) {
+            String hit = lookupCategoryByGroupCode(ctx.categoryByGroupCode, code);
+            if (!hit.isEmpty()) {
+                return hit;
+            }
+        }
+        if (master != null && !master.categoryL3.isEmpty()) {
+            String hit = lookupCategoryByGroupDesc(ctx.categoryByGroupDesc, master.categoryL3);
+            if (!hit.isEmpty()) {
+                return hit;
+            }
+        }
+        String desc = stringValue(firstNonEmpty(row.get("物料组描述"), row.get("MaterialGroupDesc"))).trim();
+        return lookupCategoryByGroupDesc(ctx.categoryByGroupDesc, desc);
+    }
+
+    private static void addIfNotEmpty(Set<String> target, String value) {
+        if (value == null) {
+            return;
+        }
+        String trimmed = value.trim();
+        if (!trimmed.isEmpty()) {
+            target.add(trimmed);
+        }
+    }
+
+    private static String lookupCategoryByGroupCode(Map<String, String> map, String groupCode) {
+        if (map == null || map.isEmpty() || groupCode == null || groupCode.trim().isEmpty()) {
+            return "";
+        }
+        String hit = map.get(normalizeCategoryLookupKey(groupCode));
+        return hit == null ? "" : hit.trim();
+    }
+
+    private static String lookupCategoryByGroupDesc(Map<String, String> map, String groupDesc) {
+        if (map == null || map.isEmpty() || groupDesc == null || groupDesc.trim().isEmpty()) {
+            return "";
+        }
+        String hit = map.get(normalizeCategoryLookupKey(groupDesc));
+        return hit == null ? "" : hit.trim();
+    }
+
+    private static String normalizeCategoryLookupKey(String raw) {
+        return raw == null ? "" : raw.trim().toUpperCase(java.util.Locale.ROOT);
+    }
+
+    private OpoCategoryContext loadOpoCategoryContext(String versionNo, List<Map<String, Object>> rows) {
+        Set<String> materials = collectMaterialNos(rows);
+        Map<String, String> prevCategory = buildOpoPrevCategoryByMaterial(versionNo, materials);
+        Map<String, OpoMasterCategoryRef> masterByMat = loadMaterialMasterForOpoCategory(versionNo);
+        return new OpoCategoryContext(prevCategory, masterByMat,
+                loadCategoryByMaterialGroupCode(), loadCategoryByMaterialGroupDescForOpo());
+    }
+
+    private Set<String> collectMaterialNos(List<Map<String, Object>> rows) {
+        Set<String> materials = new LinkedHashSet<String>();
+        if (rows == null) {
+            return materials;
+        }
+        for (Map<String, Object> row : rows) {
+            String mat = stringValue(row.get("MaterialNo")).trim();
+            if (!mat.isEmpty()) {
+                materials.add(mat);
+            }
+        }
+        return materials;
+    }
+
+    private Map<String, String> buildOpoPrevCategoryByMaterial(String versionNo, Set<String> materials) {
+        String prev = PvaInventoryRuleService.previousVersion(versionNo);
+        if (prev == null || !tableExists("PVA_Opo") || materials == null || materials.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<Map<String, Object>> prevRows = queryOpoRowsByMaterials(prev, materials);
+        if (prevRows.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> prevPrev = buildOpoPrevCategoryByMaterial(prev, materials);
+        OpoCategoryContext bundle = new OpoCategoryContext(
+                prevPrev,
+                loadMaterialMasterForOpoCategory(prev),
+                loadCategoryByMaterialGroupCode(),
+                loadCategoryByMaterialGroupDescForOpo());
+        Map<String, String> index = new HashMap<String, String>();
+        for (Map<String, Object> row : prevRows) {
+            if (stringValue(row.get("归属")).isEmpty()) {
+                row.put("归属", stringValue(row.get("CompanyCode")));
+            }
+            applyOpoCategoryFields(row, bundle);
+            String matKey = CellValues.partMatchKey(stringValue(row.get("MaterialNo")));
+            String cat = stringValue(row.get("品类")).trim();
+            if (!matKey.isEmpty() && !cat.isEmpty()) {
+                index.put(matKey, cat);
+            }
+        }
+        return index;
+    }
+
+    private List<Map<String, Object>> queryOpoRowsByMaterials(String version, Set<String> materials) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        List<String> mats = new ArrayList<String>(materials);
+        int batch = 400;
+        for (int i = 0; i < mats.size(); i += batch) {
+            int end = Math.min(i + batch, mats.size());
+            StringBuilder sql = new StringBuilder(
+                    "SELECT MaterialNo, CompanyCode, MaterialGroup, Category FROM dbo.PVA_Opo WITH (NOLOCK) "
+                            + "WHERE VersionNo = ? AND MaterialNo IN (");
+            for (int j = i; j < end; j++) {
+                if (j > i) {
+                    sql.append(", ");
+                }
+                sql.append("?");
+            }
+            sql.append(")");
+            List<Object> args = new ArrayList<Object>();
+            args.add(version);
+            for (int j = i; j < end; j++) {
+                args.add(mats.get(j));
+            }
+            out.addAll(jdbcTemplate.queryForList(sql.toString(), args.toArray()));
+        }
+        return out;
+    }
+
+    private Map<String, OpoMasterCategoryRef> loadMaterialMasterForOpoCategory(String versionNo) {
+        Map<String, OpoMasterCategoryRef> out = new HashMap<String, OpoMasterCategoryRef>();
+        String ver = resolveMaterialMasterVersion(versionNo);
+        if (ver == null) {
+            return out;
+        }
+        String version = normalizeVersionNo(ver);
+        if (version == null) {
+            return out;
+        }
+        if (!tableExists("SAP_MAINMATERIAL")) {
+            return out;
+        }
+        // 按版本整表索引（partMatchKey），避免 OPO 料号与主数据 MaterialNo 字面不一致时 IN 查不到
+        RowCallbackHandler handler = rs -> putMaterialMasterForOpo(out, rs.getString("MaterialNo"),
+                rs.getString("CategoryL3"), rs.getString("MaterialGroup1"), rs.getString("PurchaseGroup"));
+        jdbcTemplate.query(
+                "SELECT MaterialNo, CategoryL3, MaterialGroup1, PurchaseGroup "
+                        + "FROM dbo.SAP_MAINMATERIAL WITH (NOLOCK) "
+                        + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ?",
+                new Object[]{version}, handler);
+        return out;
+    }
+
+    private static void putMaterialMasterForOpo(Map<String, OpoMasterCategoryRef> out, String materialNo,
+                                                String categoryL3, String materialGroup1, String purchaseGroup) {
+        String raw = materialNo == null ? "" : materialNo.trim();
+        if (raw.isEmpty()) {
+            return;
+        }
+        String normalized = CellValues.normalizePartNo(raw);
+        if (normalized.isEmpty()) {
+            normalized = raw;
+        }
+        OpoMasterCategoryRef ref = new OpoMasterCategoryRef(categoryL3, materialGroup1, purchaseGroup);
+        putMasterRefKey(out, CellValues.partMatchKey(normalized), ref);
+        putMasterRefKey(out, CellValues.partMatchKeyKeepRevision(normalized), ref);
+        putMasterRefKey(out, normalized.toUpperCase(java.util.Locale.ROOT), ref);
+        putMasterRefKey(out, normalized, ref);
+        putMasterRefKey(out, CellValues.partMatchKey(raw), ref);
+        putMasterRefKey(out, raw.toUpperCase(java.util.Locale.ROOT), ref);
+        putMasterRefKey(out, raw, ref);
+    }
+
+    private static void putMasterRefKey(Map<String, OpoMasterCategoryRef> out, String key,
+                                        OpoMasterCategoryRef ref) {
+        if (key == null || key.isEmpty() || ref == null) {
+            return;
+        }
+        OpoMasterCategoryRef existing = out.get(key);
+        if (existing == null) {
+            out.put(key, ref);
+            return;
+        }
+        if (existing.categoryL3.isEmpty() && !ref.categoryL3.isEmpty()) {
+            out.put(key, ref);
+        }
+    }
+
+    /** 物料主数据与 OPO/库存查询同月：查几月就用几月的 VersionNo，不回退最新版。 */
+    private static String resolveMaterialMasterVersion(String versionNo) {
+        if (versionNo == null || versionNo.trim().isEmpty()) {
+            return null;
+        }
+        return versionNo.trim();
+    }
+
+    /** 品类维护表：仅 MaterialGroupCode → CategoryName；同编号多行保留第一条。 */
+    private Map<String, String> loadCategoryByMaterialGroupCode() {
+        Map<String, String> cached = cachedCategoryByGroupCode;
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (this) {
+            if (cachedCategoryByGroupCode != null) {
+                return cachedCategoryByGroupCode;
+            }
+            Map<String, String> out = new LinkedHashMap<String, String>();
+            if (tableExists("PVA_MaterialCategory")) {
+                jdbcTemplate.query(
+                        "SELECT LTRIM(RTRIM(MaterialGroupCode)) AS MaterialGroupCode, "
+                                + "LTRIM(RTRIM(CategoryName)) AS CategoryName "
+                                + "FROM dbo.PVA_MaterialCategory "
+                                + "WHERE NULLIF(LTRIM(RTRIM(MaterialGroupCode)), N'') IS NOT NULL "
+                                + "AND NULLIF(LTRIM(RTRIM(CategoryName)), N'') IS NOT NULL "
+                                + "ORDER BY MaterialGroupCode, CategoryName",
+                        rs -> {
+                            String mg = stringValue(rs.getString("MaterialGroupCode")).trim();
+                            String cat = stringValue(rs.getString("CategoryName")).trim();
+                            if (mg.isEmpty() || cat.isEmpty()) {
+                                return;
+                            }
+                            String key = normalizeCategoryLookupKey(mg);
+                            if (!out.containsKey(key)) {
+                                out.put(key, cat);
+                            }
+                        });
+            }
+            cachedCategoryByGroupCode = out;
+            return out;
+        }
+    }
+
+    /** 主数据三级品类 → 品类表 MaterialGroupDesc；同描述多行保留第一条。 */
+    private Map<String, String> loadCategoryByMaterialGroupDescForOpo() {
+        Map<String, String> cached = cachedCategoryByGroupDesc;
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (this) {
+            if (cachedCategoryByGroupDesc != null) {
+                return cachedCategoryByGroupDesc;
+            }
+            Map<String, String> out = new LinkedHashMap<String, String>();
+            if (tableExists("PVA_MaterialCategory")) {
+                jdbcTemplate.query(
+                        "SELECT LTRIM(RTRIM(MaterialGroupDesc)) AS MaterialGroupDesc, "
+                                + "LTRIM(RTRIM(CategoryName)) AS CategoryName "
+                                + "FROM dbo.PVA_MaterialCategory "
+                                + "WHERE NULLIF(LTRIM(RTRIM(MaterialGroupDesc)), N'') IS NOT NULL "
+                                + "AND NULLIF(LTRIM(RTRIM(CategoryName)), N'') IS NOT NULL "
+                                + "ORDER BY MaterialGroupDesc, CategoryName",
+                        rs -> {
+                            String desc = stringValue(rs.getString("MaterialGroupDesc")).trim();
+                            String cat = stringValue(rs.getString("CategoryName")).trim();
+                            if (desc.isEmpty() || cat.isEmpty()) {
+                                return;
+                            }
+                            String key = normalizeCategoryLookupKey(desc);
+                            if (!out.containsKey(key)) {
+                                out.put(key, cat);
+                            }
+                        });
+            }
+            cachedCategoryByGroupDesc = out;
+            return out;
+        }
     }
 
     private void applyMaterialCategoryReference(Map<String, Object> row,
@@ -3002,6 +3623,14 @@ public class PvaReportService {
         } catch (NumberFormatException ex) {
             return null;
         }
+    }
+
+    /** OPO 是否策略：与 Excel `=IF(LEFT(采购订单,2)="73","是","否")` 一致。 */
+    private static String opoStrategyFlag(String purchaseOrder) {
+        if (purchaseOrder == null || purchaseOrder.length() < 2) {
+            return "否";
+        }
+        return "73".equals(purchaseOrder.substring(0, 2)) ? "是" : "否";
     }
 
     /** 最终版 OPO：价值-本月 = 未清数量 × 净价 × 本位币汇率。 */
@@ -3214,5 +3843,26 @@ public class PvaReportService {
             this.columns = columns;
             this.rows = rows;
         }
+    }
+
+    /** 同包单测入口（「二、数据输出」回归）。 */
+    static boolean isDoWipSummaryRowForTest(Map<String, Object> row) {
+        return isDoWipSummaryRow(row);
+    }
+
+    static String normalizeWipPlantForTest(String raw) {
+        return normalizeWipPlant(raw);
+    }
+
+    static boolean exportKeepZeroForTest(String header, String dbColumn) {
+        return exportKeepZero(header, dbColumn);
+    }
+
+    static boolean isAmountOrQtyColumnForTest(String header, String dbColumn) {
+        return isAmountOrQtyColumn(header, dbColumn);
+    }
+
+    static void coerceDoWipDecimalForTest(Map<String, Object> row, String dbKey, String displayKey) {
+        coerceDoWipDecimal(row, dbKey, displayKey);
     }
 }

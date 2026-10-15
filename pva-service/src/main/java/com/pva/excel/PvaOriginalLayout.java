@@ -96,6 +96,7 @@ public final class PvaOriginalLayout {
                 c("PM", "PM"),
                 c("PDM", "PDM"),
                 c("MC", "MC"),
+                c("PC", "PC", "Pc"),
                 c("项目号", "项目号", "ProjectNo"),
                 c("物料分类", "MaterialCategory"),
                 c("物料分类描述", "MaterialCategoryDesc"),
@@ -230,12 +231,13 @@ public final class PvaOriginalLayout {
                 c("是否策略", "是否策略"),
                 c("PM", "PM"),
                 c("MC", "MC"),
+                c("PC", "PC"),
                 c("是否转产", "是否转产"),
                 c("是否取消 (MC选序列)", "是否取消"),
                 c("备注（MC手动填写备注）", "备注"),
                 c("采购回复", "采购回复"),
                 c("品类", "品类"),
-                c("物料组描述", "物料组描述")
+                c("物料组描述", "物料组描述", "MaterialGroupDesc")
         );
     }
 

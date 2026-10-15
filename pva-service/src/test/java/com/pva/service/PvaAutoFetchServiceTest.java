@@ -1,5 +1,6 @@
 package com.pva.service;
 
+import com.pva.config.PvaAutoFetchProperties;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -9,6 +10,7 @@ import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -53,5 +55,17 @@ class PvaAutoFetchServiceTest {
                 "RD需求汇总*.xlsx",
                 Arrays.asList("*- DP*.xlsx", "*-DP*.xlsx", "* DP*.xlsx"));
         assertEquals("RD需求汇总 26.9.07.xlsx", picked.getFileName().toString());
+    }
+
+    @Test
+    void watchDirCandidatesPreferConfiguredThenLinuxMount() {
+        PvaAutoFetchProperties.Source source = new PvaAutoFetchProperties.Source();
+        source.setWatchDir("\\\\sznas01\\MFGOA\\PMC\\PMC（物控组&RD物料组)");
+        source.setEnvDirKey("PVA_AUTO_FETCH_BOM_WATCH_DIR");
+        List<String> candidates = PvaAutoFetchService.watchDirCandidates(source);
+        assertTrue(candidates.get(0).contains("sznas01"));
+        if (!System.getProperty("os.name", "").toLowerCase().contains("win")) {
+            assertTrue(candidates.contains("/mnt/pmc_rd"));
+        }
     }
 }

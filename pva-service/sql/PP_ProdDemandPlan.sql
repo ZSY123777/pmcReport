@@ -1,5 +1,6 @@
 -- 2026 投产需求计划：Beta~Ramp 项目 / 良率 / 投产明细（填写）
--- 三张业务表 + 版本号（yyyyMMWn，n=当月第几周）与上传时间
+-- VersionNo=周次(yyyyMMWn)；全量上传先 DELETE 该 VersionNo 再导入；PC 回导只 UPDATE 数量。
+-- UploadTime 仅记录时间，浏览/导出/差异按 VersionNo，不按 UploadTime 筛批次。
 
 SET QUOTED_IDENTIFIER ON;
 GO
@@ -39,6 +40,10 @@ BEGIN
         ON dbo.PP_BetaRamp (ImportBatchId);
     CREATE NONCLUSTERED INDEX IX_PP_BetaRamp_Type
         ON dbo.PP_BetaRamp (UploadUser, VersionNo, ProjectType) INCLUDE (RowNo);
+    CREATE NONCLUSTERED INDEX IX_PP_BetaRamp_SheetRead
+        ON dbo.PP_BetaRamp (UploadUser, VersionNo, UploadTime, ProjectType)
+        INCLUDE (RowNo, Item, ItemSort, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType,
+                 ProcessStage, ProcessSub, PeriodColNo, PeriodKind, PeriodLabel, PeriodDate, QtyValue);
 END
 GO
 
@@ -49,6 +54,16 @@ BEGIN
     ALTER TABLE dbo.PP_BetaRamp ADD ProjectType NVARCHAR(80) NOT NULL CONSTRAINT DF_PP_BetaRamp_Type DEFAULT ('Beta~Ramp');
     CREATE NONCLUSTERED INDEX IX_PP_BetaRamp_Type
         ON dbo.PP_BetaRamp (UploadUser, VersionNo, ProjectType) INCLUDE (RowNo);
+END
+GO
+
+IF OBJECT_ID(N'dbo.PP_BetaRamp', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PP_BetaRamp_SheetRead' AND object_id = OBJECT_ID(N'dbo.PP_BetaRamp'))
+BEGIN
+    CREATE NONCLUSTERED INDEX IX_PP_BetaRamp_SheetRead
+        ON dbo.PP_BetaRamp (UploadUser, VersionNo, UploadTime, ProjectType)
+        INCLUDE (RowNo, Item, ItemSort, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType,
+                 ProcessStage, ProcessSub, PeriodColNo, PeriodKind, PeriodLabel, PeriodDate, QtyValue);
 END
 GO
 
@@ -85,8 +100,23 @@ BEGIN
     );
     CREATE NONCLUSTERED INDEX IX_PP_Yield_User_Version
         ON dbo.PP_Yield (UploadUser, VersionNo) INCLUDE (RowNo, PeriodColNo);
+    CREATE NONCLUSTERED INDEX IX_PP_Yield_SheetRead
+        ON dbo.PP_Yield (UploadUser, VersionNo, UploadTime)
+        INCLUDE (RowNo, Item, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType, ProcessStage,
+                 ProcessSub, PeriodColNo, PeriodKind, PeriodLabel, PeriodDate, YieldValue);
     CREATE NONCLUSTERED INDEX IX_PP_Yield_Batch
         ON dbo.PP_Yield (ImportBatchId);
+END
+GO
+
+-- 已建表：补 Sheet 浏览索引（UploadTime 在键上，避免 MAX 子查询扫全表）
+IF OBJECT_ID(N'dbo.PP_Yield', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PP_Yield_SheetRead' AND object_id = OBJECT_ID(N'dbo.PP_Yield'))
+BEGIN
+    CREATE NONCLUSTERED INDEX IX_PP_Yield_SheetRead
+        ON dbo.PP_Yield (UploadUser, VersionNo, UploadTime)
+        INCLUDE (RowNo, Item, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType, ProcessStage,
+                 ProcessSub, PeriodColNo, PeriodKind, PeriodLabel, PeriodDate, YieldValue);
 END
 GO
 
@@ -126,5 +156,31 @@ BEGIN
         ON dbo.PP_ProdDetail (UploadUser, VersionNo) INCLUDE (RowNo, PeriodColNo);
     CREATE NONCLUSTERED INDEX IX_PP_ProdDetail_Batch
         ON dbo.PP_ProdDetail (ImportBatchId);
+    CREATE NONCLUSTERED INDEX IX_PP_ProdDetail_SheetRead
+        ON dbo.PP_ProdDetail (UploadUser, VersionNo, UploadTime)
+        INCLUDE (RowNo, Item, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType, ProcessStage,
+                 ProcessSub, PriorityLevel, PeriodColNo, PeriodKind, PeriodLabel, PeriodDate, QtyValue);
+END
+GO
+
+IF OBJECT_ID(N'dbo.PP_ProdDetail', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PP_ProdDetail_SheetRead' AND object_id = OBJECT_ID(N'dbo.PP_ProdDetail'))
+BEGIN
+    CREATE NONCLUSTERED INDEX IX_PP_ProdDetail_SheetRead
+        ON dbo.PP_ProdDetail (UploadUser, VersionNo, UploadTime)
+        INCLUDE (RowNo, Item, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType, ProcessStage,
+                 ProcessSub, PriorityLevel, PeriodColNo, PeriodKind, PeriodLabel, PeriodDate, QtyValue);
+END
+GO
+
+IF OBJECT_ID(N'dbo.PP_Yield', N'U') IS NOT NULL AND COL_LENGTH('dbo.PP_Yield', 'SubmitBy') IS NULL
+BEGIN
+    ALTER TABLE dbo.PP_Yield ADD SubmitBy NVARCHAR(80) NULL, SubmitTime DATETIME NULL;
+END
+GO
+
+IF OBJECT_ID(N'dbo.PP_ProdDetail', N'U') IS NOT NULL AND COL_LENGTH('dbo.PP_ProdDetail', 'SubmitBy') IS NULL
+BEGIN
+    ALTER TABLE dbo.PP_ProdDetail ADD SubmitBy NVARCHAR(80) NULL, SubmitTime DATETIME NULL;
 END
 GO

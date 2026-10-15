@@ -127,6 +127,7 @@ stop_pva() {
 start_pva() {
   local jar_file="$1"
   mkdir -p "$DEPLOY_DIR/logs"
+  export PVA_AUTO_FETCH_BOM_WATCH_DIR="${PVA_AUTO_FETCH_BOM_WATCH_DIR:-/mnt/pmc_rd}"
   # shellcheck disable=SC2086
   nohup java $PVA_JAVA_OPTS -jar "$jar_file" --spring.profiles.active="$SPRING_PROFILE" \
     >"$DEPLOY_DIR/logs/pva-service.log" 2>&1 &
@@ -503,3 +504,9 @@ else
   fi
 fi
 log "deploy finished"
+
+
+
+
+
+

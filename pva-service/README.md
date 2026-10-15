@@ -4,7 +4,7 @@
 
 | 页面上传位 | Excel 来源 | 表名 |
 |---|---|---|
-| DO工单WIP | DO工单wip*.xlsx | `PVA_DoWip` |
+| DO工单明细 | DO工单wip*.xlsx | `PVA_DoWip` |
 | OPO | OPO *.XLSX（各年度 sheet 一并导入） | `PVA_Opo` |
 | RD库存 | RD库存*.xlsx | `PVA_RdInventory` |
 | 工单WIP | WIP导出_*.xlsx（Sheet「工单WIP信息汇总」） | `PVA_Wip` |

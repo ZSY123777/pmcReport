@@ -135,7 +135,12 @@ public class PvaXlsxStreamParser {
                 if (colIndex[c] < 0) {
                     continue;
                 }
-                Object v = CellValues.fromText(current.get(colIndex[c]), spec.getColumns().get(c).getType());
+                ColumnDef col = spec.getColumns().get(c);
+                String cellText = current.get(colIndex[c]);
+                Object v = ("opo".equals(spec.getKey()) || "materialMaster".equals(spec.getKey()))
+                        && col.getType() == ColumnType.DATE
+                        ? OpoExcelDates.parse(cellText)
+                        : CellValues.fromText(cellText, col.getType());
                 values[c] = v;
                 if (v != null) {
                     any = true;
