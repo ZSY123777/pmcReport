@@ -17,6 +17,11 @@ public class PvaAutoFetchProperties {
     private String cron = "0 30 8 * * MON-FRI";
     /** 定时任务写入执行记录的提交人（视为 admin 登录触发） */
     private String defaultTriggerUser = "admin";
+    /**
+     * 一台常开的 Windows 解密地址，例如 http://10.x.x.x:18765/latest。
+     * 任意用户点抓取都由 Linux 来问这台机器，不要求每个同事本机装助手。
+     */
+    private String windowsDecryptUrl = "";
     private Map<String, Source> sources = new LinkedHashMap<String, Source>();
 
     public boolean isEnabled() {
@@ -41,6 +46,14 @@ public class PvaAutoFetchProperties {
 
     public void setDefaultTriggerUser(String defaultTriggerUser) {
         this.defaultTriggerUser = defaultTriggerUser;
+    }
+
+    public String getWindowsDecryptUrl() {
+        return windowsDecryptUrl;
+    }
+
+    public void setWindowsDecryptUrl(String windowsDecryptUrl) {
+        this.windowsDecryptUrl = windowsDecryptUrl == null ? "" : windowsDecryptUrl;
     }
 
     public Map<String, Source> getSources() {

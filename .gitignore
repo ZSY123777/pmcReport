@@ -55,3 +55,4 @@
 /pva-service/scripts/__pycache__
 /pva-service/scripts/_*.py
 /pva-service/scripts/test_*.py
+!/pva-service/scripts/read_binary.py

@@ -23,7 +23,7 @@ if [[ -f "$CONFIG_FILE" ]]; then
     key="$(strip_cr "${line%%=*}")"
     val="$(strip_cr "${line#*=}")"
     case "$key" in
-      REMOTE_DIR|SPRING_PROFILE|PVA_JAR_NAME|PVA_SERVICE_PORT|PVA_JAVA_OPTS)
+      REMOTE_DIR|SPRING_PROFILE|PVA_JAR_NAME|PVA_SERVICE_PORT|PVA_JAVA_OPTS|PVA_BOM_DECRYPT_URL|PVA_BOM_HELPER_TOKEN)
         export "$key=$val"
         ;;
     esac
@@ -107,6 +107,15 @@ wait_port_free "$PVA_PORT"
 
 log "start $JAR_PATH"
 export PVA_AUTO_FETCH_BOM_WATCH_DIR="${PVA_AUTO_FETCH_BOM_WATCH_DIR:-/mnt/pmc_rd}"
+export PVA_AUTO_FETCH_BOM_PLAIN_DIR="${PVA_AUTO_FETCH_BOM_PLAIN_DIR:-$DEPLOY_DIR/autofetch-inbox}"
+export PVA_SCRIPTS_DIR="$DEPLOY_DIR/scripts"
+if [[ -n "${PVA_BOM_DECRYPT_URL:-}" ]]; then
+  export PVA_BOM_DECRYPT_URL
+fi
+if [[ -n "${PVA_BOM_HELPER_TOKEN:-}" ]]; then
+  export PVA_BOM_HELPER_TOKEN
+fi
+cd "$DEPLOY_DIR"
 nohup java $PVA_JAVA_OPTS -jar "$JAR_PATH" --spring.profiles.active="$SPRING_PROFILE" >"$LOG_FILE" 2>&1 &
 started_pid=$!
 echo "$started_pid" >"$PID_FILE"

@@ -13,6 +13,7 @@ import com.pva.excel.PvaBomSheetParser;
 import com.pva.excel.PvaExportDates;
 import com.pva.excel.PvaEvbBomSheetParser;
 import com.pva.excel.PvaBulkData;
+import com.pva.excel.PvaExcelBytes;
 import com.pva.excel.PvaTableRegistry;
 import com.pva.excel.PvaXlsxStreamParser;
 import com.pva.excel.TableSpec;
@@ -289,7 +290,14 @@ public class PvaImportService {
         requireExcelFileName(name);
         File tmp = null;
         try {
-            byte[] data = loadExcelBytes(sourcePath);
+            if (name.toLowerCase().endsWith(".xlsx") || name.toLowerCase().endsWith(".xlsm")) {
+                if (PvaExcelBytes.hasZipMagicOnDisk(sourcePath)) {
+                    tmp = PvaExcelBytes.createImportTempFile(name);
+                    Files.copy(sourcePath, tmp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    return importExcelFromLocalFile(tableKey, tmp, name, null);
+                }
+            }
+            byte[] data = PvaExcelBytes.loadExcelBytes(sourcePath);
             tmp = createImportTempFile(name);
             Files.write(tmp.toPath(), data);
             return importExcelFromLocalFile(tableKey, tmp, name, data);
@@ -320,94 +328,6 @@ public class PvaImportService {
         }
     }
 
-    /**
-     * 读取 Excel 原始字节。企业加密环境下 Java 直读往往是加密包装，需退回 python 助手读取。
-     */
-    private static byte[] loadExcelBytes(Path sourcePath) throws IOException {
-        byte[] data = readAllBytesReliable(sourcePath);
-        if (!hasZipMagic(data)) {
-            log.warn("Java 直读不是 zip，改用 python 读取: {}", sourcePath);
-            data = readBytesViaPython(sourcePath);
-        }
-        if (!hasZipMagic(data)) {
-            log.error("invalid excel zip magic path={} size={} head={}",
-                    sourcePath, data.length, hexHead(data, 8));
-            throw new IOException("Excel 不是有效的 xlsx/xlsm zip 包");
-        }
-        return data;
-    }
-
-    private static byte[] readAllBytesReliable(Path sourcePath) throws IOException {
-        try (InputStream in = new FileInputStream(sourcePath.toFile())) {
-            return in.readAllBytes();
-        } catch (IOException fromFile) {
-            log.warn("FileInputStream read failed for {}, fallback to NIO: {}", sourcePath, fromFile.getMessage());
-            return Files.readAllBytes(sourcePath);
-        }
-    }
-
-    private static byte[] readBytesViaPython(Path sourcePath) throws IOException {
-        Path script = Path.of(System.getProperty("user.dir")).resolve("scripts/read_binary.py");
-        if (!Files.isRegularFile(script)) {
-            throw new IOException("缺少 scripts/read_binary.py，无法读取加密 Excel");
-        }
-        IOException last = null;
-        for (String python : new String[]{"python", "py"}) {
-            try {
-                return runPythonRead(python, script, sourcePath);
-            } catch (IOException ex) {
-                last = ex;
-            }
-        }
-        throw last == null ? new IOException("未找到 python，无法读取加密 Excel") : last;
-    }
-
-    private static byte[] runPythonRead(String python, Path script, Path sourcePath) throws IOException {
-        ProcessBuilder pb = new ProcessBuilder(
-                python,
-                script.toAbsolutePath().toString(),
-                sourcePath.toAbsolutePath().toString());
-        pb.redirectErrorStream(false);
-        Process process = pb.start();
-        byte[] data;
-        String errText = "";
-        try (InputStream out = process.getInputStream();
-             InputStream err = process.getErrorStream()) {
-            data = out.readAllBytes();
-            errText = new String(err.readAllBytes(), StandardCharsets.UTF_8).trim();
-            int code = process.waitFor();
-            if (code != 0) {
-                throw new IOException("python 读取 Excel 失败: " + errText);
-            }
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new IOException("python 读取被中断", ex);
-        }
-        if (data.length == 0) {
-            throw new IOException("python 读取 Excel 为空" + (errText.isEmpty() ? "" : ": " + errText));
-        }
-        return data;
-    }
-
-    private static boolean hasZipMagic(byte[] data) {
-        return data != null && data.length >= 4 && data[0] == 'P' && data[1] == 'K';
-    }
-
-    private static String hexHead(byte[] data, int max) {
-        if (data == null || data.length == 0) {
-            return "";
-        }
-        int limit = Math.min(max, data.length);
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < limit; i++) {
-            if (i > 0) {
-                sb.append(' ');
-            }
-            sb.append(String.format("%02x", data[i]));
-        }
-        return sb.toString();
-    }
-
     /** 避免 Windows 用户短路径 Temp（如 EVA~1.ZHA）导致 POI 无法读 xlsx zip。 */
     private static File createImportTempFile(String originalName) throws IOException {
         String lower = originalName == null ? "" : originalName.toLowerCase();
@@ -431,23 +351,8 @@ public class PvaImportService {
         } catch (Exception openErr) {
             log.info("EVB xlsx POI open failed ({}), try openpyxl repair", openErr.getMessage());
         }
-        java.nio.file.Path script = java.nio.file.Paths.get("scripts", "repair_xlsx_openpyxl.py");
-        if (!java.nio.file.Files.isRegularFile(script)) {
-            script = java.nio.file.Paths.get("pva-service", "scripts", "repair_xlsx_openpyxl.py");
-        }
-        if (!java.nio.file.Files.isRegularFile(script)) {
-            throw new IllegalArgumentException("无法读取 EVB BOM Excel（POI），且未找到 repair 脚本：" + script);
-        }
         try {
-            File out = File.createTempFile("pva-evb-repair-", ".xlsx");
-            ProcessBuilder pb = new ProcessBuilder(
-                    "python", script.toAbsolutePath().toString(), src.getAbsolutePath(), out.getAbsolutePath());
-            pb.redirectErrorStream(true);
-            Process proc = pb.start();
-            int code = proc.waitFor();
-            if (code != 0 || !out.isFile() || out.length() < 100) {
-                throw new IllegalArgumentException("EVB BOM Excel 修复失败（openpyxl exit " + code + "）");
-            }
+            File out = PvaExcelBytes.repairXlsxViaOpenpyxlFile(src.toPath());
             try (OPCPackage ignored = OPCPackage.open(out, PackageAccess.READ)) {
                 return out;
             }

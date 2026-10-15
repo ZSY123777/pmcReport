@@ -17,6 +17,8 @@ pva:
     enabled: true
     cron: "0 30 8 * * MON-FRI"
     default-trigger-user: admin
+    # 一台能解密 NAS 的 Windows：http://该机IP:18765/latest 。全体用户点抓取都走这里。
+    windows-decrypt-url: ${PVA_BOM_DECRYPT_URL:}
     sources:
       bom-catalog:
         enabled: true

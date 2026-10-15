@@ -9,9 +9,14 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.net.URI;
+import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 读取 Excel 原始字节。企业 DLP 环境下 Java 直读可能是加密包装，退回 python 助手读取。
@@ -53,17 +58,61 @@ public final class PvaExcelBytes {
     }
 
     public static byte[] loadExcelBytes(Path sourcePath) throws IOException {
+        if (hasZipMagicOnDisk(sourcePath)) {
+            byte[] fromDisk = readAllBytesReliable(sourcePath);
+            if (hasZipMagic(fromDisk)) {
+                return fromDisk;
+            }
+            log.warn("文件头为 PK 但整文件读入非 zip，改用 NIO 重读: {}", sourcePath);
+            fromDisk = Files.readAllBytes(sourcePath);
+            if (hasZipMagic(fromDisk)) {
+                return fromDisk;
+            }
+        }
         byte[] data = readAllBytesReliable(sourcePath);
+        if (!isWindows()) {
+            // Linux 上 python 读到的字节与 Java 相同，不能解开 Windows DLP。
+            // 网页上传能成功，是因为浏览器在 Windows 上打开文件时已经被解密，传到服务器的是明文 zip。
+            throw new IOException(buildInvalidZipMessage(sourcePath, data));
+        }
         if (!hasZipMagic(data)) {
-            log.warn("Java 直读不是 zip，改用 python 读取: {}", sourcePath);
+            log.warn("Java 直读不是 zip，改用 python read_binary: {}", sourcePath);
             data = readBytesViaPython(sourcePath);
+        }
+        if (!hasZipMagic(data)) {
+            log.warn("read_binary 仍非 zip，尝试 openpyxl 重写: {}", sourcePath);
+            data = repairExcelBytesViaOpenpyxl(sourcePath);
         }
         if (!hasZipMagic(data)) {
             log.error("invalid excel zip magic path={} size={} head={}",
                     sourcePath, data.length, hexHead(data, 8));
-            throw new IOException("Excel 不是有效的 xlsx/xlsm zip 包");
+            throw new IOException(buildInvalidZipMessage(sourcePath, data));
         }
         return data;
+    }
+
+    private static String buildInvalidZipMessage(Path sourcePath, byte[] data) {
+        String os = System.getProperty("os.name", "");
+        String head = hexHead(data, 8);
+        long size = Files.exists(sourcePath) ? safeSize(sourcePath) : -1;
+        StringBuilder msg = new StringBuilder("Excel 不是有效的 xlsx/xlsm zip 包");
+        if (size >= 0) {
+            msg.append("（大小 ").append(size).append(" 字节，文件头 ").append(head).append("）");
+        }
+        if (!os.toLowerCase().contains("win")) {
+            msg.append("。网页上传可以，是因为文件在 Windows 上打开时已被解密，传到服务器的是明文；")
+                    .append("自动抓取是服务器直接读挂载，读到的仍是加密包，Linux 上的 python 不能解密。")
+                    .append("请在 Windows 运行 部署脚本/scripts/publish-rd-bom-for-autofetch.ps1 同步明文后再抓取");
+        }
+        return msg.toString();
+    }
+
+    private static long safeSize(Path path) {
+        try {
+            return Files.size(path);
+        } catch (IOException ex) {
+            return -1;
+        }
     }
 
     private static byte[] readAllBytesReliable(Path sourcePath) throws IOException {
@@ -76,24 +125,151 @@ public final class PvaExcelBytes {
     }
 
     private static byte[] readBytesViaPython(Path sourcePath) throws IOException {
-        Path script = Path.of(System.getProperty("user.dir")).resolve("scripts/read_binary.py");
-        if (!Files.isRegularFile(script)) {
-            throw new IOException("缺少 scripts/read_binary.py，无法读取加密 Excel");
-        }
+        Path script = resolveReadBinaryScript();
         IOException last = null;
-        for (String python : new String[]{"python", "py", "python3"}) {
+        for (String python : pythonCommands()) {
             try {
                 return runPythonRead(python, script, sourcePath);
             } catch (IOException ex) {
                 last = ex;
             }
         }
-        throw last == null ? new IOException("未找到 python，无法读取加密 Excel") : last;
+        throw last == null ? new IOException("未找到 python3/python，无法读取加密 Excel") : last;
+    }
+
+    /**
+     * 解析 read_binary.py：部署目录 scripts、jar 旁、开发目录 pva-service/scripts，或从 jar 内资源解压。
+     */
+    public static Path resolveReadBinaryScript() throws IOException {
+        List<Path> candidates = new ArrayList<Path>();
+        String envDir = System.getenv("PVA_SCRIPTS_DIR");
+        if (envDir != null && !envDir.trim().isEmpty()) {
+            candidates.add(Paths.get(envDir.trim()).resolve("read_binary.py"));
+        }
+        candidates.add(Paths.get(System.getProperty("user.dir")).resolve("scripts/read_binary.py"));
+        Path jarDir = codeSourceDirectory();
+        if (jarDir != null) {
+            candidates.add(jarDir.resolve("scripts/read_binary.py"));
+            Path parent = jarDir.getParent();
+            if (parent != null) {
+                candidates.add(parent.resolve("scripts/read_binary.py"));
+            }
+        }
+        candidates.add(Paths.get("scripts/read_binary.py").toAbsolutePath());
+        candidates.add(Paths.get("pva-service/scripts/read_binary.py").toAbsolutePath());
+        for (Path candidate : candidates) {
+            if (candidate != null && Files.isRegularFile(candidate)) {
+                return candidate.toAbsolutePath().normalize();
+            }
+        }
+        return materializeBundledScript("read_binary.py");
+    }
+
+    private static Path codeSourceDirectory() {
+        try {
+            URL location = PvaExcelBytes.class.getProtectionDomain().getCodeSource().getLocation();
+            if (location == null) {
+                return null;
+            }
+            URI uri = location.toURI();
+            Path path = Paths.get(uri);
+            if (Files.isDirectory(path)) {
+                return path.toAbsolutePath().normalize();
+            }
+            Path parent = path.getParent();
+            return parent == null ? null : parent.toAbsolutePath().normalize();
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    /** openpyxl 重写 xlsx（中央目录异常等）；也用于 EVB BOM 导入。 */
+    public static File repairXlsxViaOpenpyxlFile(Path sourcePath) throws IOException {
+        Path script = resolveBundledScript("repair_xlsx_openpyxl.py");
+        File out = File.createTempFile("pva-xlsx-repair-", ".xlsx");
+        IOException last = null;
+        for (String python : pythonCommands()) {
+            try {
+                ProcessBuilder pb = new ProcessBuilder(
+                        python,
+                        "-u",
+                        script.toAbsolutePath().toString(),
+                        sourcePath.toAbsolutePath().toString(),
+                        out.getAbsolutePath());
+                pb.redirectErrorStream(true);
+                Process proc = pb.start();
+                String err = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+                int code = proc.waitFor();
+                if (code == 0 && out.isFile() && out.length() > 100 && hasZipMagicOnDisk(out.toPath())) {
+                    return out;
+                }
+                last = new IOException("openpyxl repair exit " + code + (err.isEmpty() ? "" : ": " + err));
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                last = new IOException("openpyxl repair interrupted", ex);
+            } catch (IOException ex) {
+                last = ex;
+            }
+        }
+        if (out.exists() && !out.delete()) {
+            out.deleteOnExit();
+        }
+        throw last == null ? new IOException("未找到 python3/python，无法 openpyxl 修复") : last;
+    }
+
+    private static byte[] repairExcelBytesViaOpenpyxl(Path sourcePath) throws IOException {
+        File repaired = repairXlsxViaOpenpyxlFile(sourcePath);
+        try {
+            return Files.readAllBytes(repaired.toPath());
+        } finally {
+            if (!repaired.delete()) {
+                repaired.deleteOnExit();
+            }
+        }
+    }
+
+    public static Path resolveBundledScript(String scriptName) throws IOException {
+        List<Path> candidates = new ArrayList<Path>();
+        String envDir = System.getenv("PVA_SCRIPTS_DIR");
+        if (envDir != null && !envDir.trim().isEmpty()) {
+            candidates.add(Paths.get(envDir.trim()).resolve(scriptName));
+        }
+        candidates.add(Paths.get(System.getProperty("user.dir")).resolve("scripts").resolve(scriptName));
+        Path jarDir = codeSourceDirectory();
+        if (jarDir != null) {
+            candidates.add(jarDir.resolve("scripts").resolve(scriptName));
+            Path parent = jarDir.getParent();
+            if (parent != null) {
+                candidates.add(parent.resolve("scripts").resolve(scriptName));
+            }
+        }
+        candidates.add(Paths.get("pva-service/scripts").resolve(scriptName).toAbsolutePath());
+        for (Path candidate : candidates) {
+            if (Files.isRegularFile(candidate)) {
+                return candidate.toAbsolutePath().normalize();
+            }
+        }
+        return materializeBundledScript(scriptName);
+    }
+
+    private static Path materializeBundledScript(String scriptName) throws IOException {
+        String resource = "scripts/" + scriptName;
+        try (InputStream in = PvaExcelBytes.class.getClassLoader().getResourceAsStream(resource)) {
+            if (in == null) {
+                throw new IOException("缺少 scripts/" + scriptName);
+            }
+            Path dir = Paths.get(System.getProperty("java.io.tmpdir"), "pva-scripts");
+            Files.createDirectories(dir);
+            Path script = dir.resolve(scriptName);
+            Files.copy(in, script, StandardCopyOption.REPLACE_EXISTING);
+            return script.toAbsolutePath().normalize();
+        }
     }
 
     private static byte[] runPythonRead(String python, Path script, Path sourcePath) throws IOException {
         ProcessBuilder pb = new ProcessBuilder(
                 python,
+                "-u",
                 script.toAbsolutePath().toString(),
                 sourcePath.toAbsolutePath().toString());
         pb.redirectErrorStream(false);
@@ -116,6 +292,18 @@ public final class PvaExcelBytes {
             throw new IOException("python 读取 Excel 为空" + (errText.isEmpty() ? "" : ": " + errText));
         }
         return data;
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+    }
+
+    /** Windows 用 python/py（DLP 透明解密）；Linux 只有 python3/python，且不能解密 DLP。 */
+    private static String[] pythonCommands() {
+        if (isWindows()) {
+            return new String[]{"python", "py", "python3"};
+        }
+        return new String[]{"python3", "python"};
     }
 
     public static boolean hasZipMagic(byte[] data) {
