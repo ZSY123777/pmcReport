@@ -1,5 +1,7 @@
 /.cursor
 /.vscode
+/.claude
+/.agents
 /budget/node_modules
 /budget/node_modules/.cache
 ./poi-service/target
