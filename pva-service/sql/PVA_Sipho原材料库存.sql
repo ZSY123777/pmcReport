@@ -41,6 +41,7 @@ inv AS (
         ISNULL(i.StockQty, 0) AS StockQty,
         ISNULL(i.GroupTotalAmt, 0) AS Amt,
         LEFT(SUBSTRING(i.MaterialField, NULLIF(PATINDEX(N'%[0-9]%', i.MaterialField), 0), 20), 3) AS FieldCode,
+        i.MaterialCategoryDesc,
         ROW_NUMBER() OVER (
             PARTITION BY REPLACE(REPLACE(LTRIM(RTRIM(i.MaterialNo)), N' ', N''), NCHAR(160), N'')
             ORDER BY LEFT(REPLACE(ISNULL(i.Plant, N''), N'.', N''), 4),
@@ -84,7 +85,16 @@ INNER JOIN proj AS p
        )
 WHERE ISNULL(i.FieldCode, N'') NOT IN (
         N'500', N'501', N'503', N'506', N'562', N'563',
-        N'260', N'262', N'263', N'264', N'280'
+        N'260', N'262', N'263', N'264'
+      )
+  AND NOT (
+        (i.FieldCode = N'280'
+         OR i.MaterialNo LIKE N'280-%')
+        AND (
+            ISNULL(i.MaterialCategoryDesc, N'') LIKE N'%半成品%'
+            OR (ISNULL(i.MaterialCategoryDesc, N'') LIKE N'%成品%'
+                AND ISNULL(i.MaterialCategoryDesc, N'') NOT LIKE N'%半%')
+        )
       )
   AND p.ProjectName = @ProjectName
 ORDER BY i.MaterialNo, i.Plant, i.StorageLocation;

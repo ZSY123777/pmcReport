@@ -4,11 +4,23 @@ import com.microsoft.sqlserver.jdbc.ISQLServerBulkData;
 
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
 public class PvaBulkData implements ISQLServerBulkData {
+
+    private static final Set<String> DECIMAL_SCALE_3 = set(
+            "PoQty", "DeliveredQty", "OpenQty", "PlannedOutputQty", "ActualOutputQty",
+            "ReservedQty", "StockQty", "Qty0To30Days", "Qty31To60Days", "Qty61To90Days",
+            "Qty91To180Days", "Qty181To360Days", "Qty361To540Days", "QtyOver541Days",
+            "IssueQty", "GoodOutputQty", "DefectOutputQty", "ScrapQty", "WipQty", "WoQty",
+            "PendingGoodQty", "OrderQty", "ApplyWoQty", "Qty");
+
+    private static final Set<String> DECIMAL_SCALE_5 = set("LocalCurrencyRate", "UsdRate");
+
+    private static final Set<String> DECIMAL_SCALE_6 = set("FxRate", "QtyBom", "ScrapRate");
 
     private final List<String> names;
     private final int[] jdbcTypes;
@@ -113,17 +125,35 @@ public class PvaBulkData implements ISQLServerBulkData {
         }
     }
 
-    private static int decimalScale(String dbColumn) {
-        if ("DemandQty".equals(dbColumn)) {
+    /** 与 dbo.PVA_* 建表脚本 DECIMAL 标度一致，BulkCopy 元数据错误会触发「超出 decimal 范围」。 */
+    public static int decimalScale(String dbColumn) {
+        if (dbColumn == null || dbColumn.isEmpty()) {
             return 4;
         }
         if ("SixMonthDemand".equals(dbColumn)) {
             return 0;
         }
-        return 6;
+        if (DECIMAL_SCALE_3.contains(dbColumn)) {
+            return 3;
+        }
+        if (DECIMAL_SCALE_5.contains(dbColumn)) {
+            return 5;
+        }
+        if (DECIMAL_SCALE_6.contains(dbColumn)) {
+            return 6;
+        }
+        return 4;
     }
 
     public static int decimalScaleForColumn(String dbColumn) {
         return decimalScale(dbColumn);
+    }
+
+    private static Set<String> set(String... items) {
+        Set<String> out = new HashSet<String>();
+        for (String item : items) {
+            out.add(item);
+        }
+        return out;
     }
 }

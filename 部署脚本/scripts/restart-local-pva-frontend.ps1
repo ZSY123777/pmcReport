@@ -1,4 +1,4 @@
-# 本地重启 pva-service(:8082) + 前端 dev(http://127.0.0.1:8091/main/)，不碰生产
+# 本地重启 poi-service(:8081) + pva-service(:8082) + 前端 dev(http://127.0.0.1:8091/main/)，不碰生产
 $ErrorActionPreference = "Stop"
 $ScriptsDir = $PSScriptRoot
 $LogDir = Join-Path $ScriptsDir "logs"
@@ -8,6 +8,11 @@ if (-not (Test-Path $LogDir)) { New-Item -ItemType Directory -Force -Path $LogDi
 . (Join-Path $ScriptsDir "lib-win.ps1")
 
 $cfg = Read-DeployConfig
+$poiPort = if ($cfg["POI_SERVICE_PORT"]) { [int]$cfg["POI_SERVICE_PORT"] } else { 8081 }
+
+Write-Host "== poi-service (login /poi-api) :$poiPort ==" -ForegroundColor Cyan
+& (Join-Path $ScriptsDir "restart-local-poi.ps1")
+Write-Host ""
 $pvaDir = $cfg["PVA_DIR"]
 $pvaJar = $cfg["PVA_JAR_PATH"]
 $pvaPort = [int]$cfg["PVA_SERVICE_PORT"]
@@ -58,4 +63,5 @@ Start-FrontendDevSilent -Config $cfg -LogDir $LogDir
 Write-Host ""
 Write-Host "OK restarted" -ForegroundColor Green
 Write-Host "  frontend: http://127.0.0.1:$fePort/main/" -ForegroundColor Cyan
+Write-Host "  poi-api:  http://127.0.0.1:$poiPort/poi-api/test/health" -ForegroundColor Cyan
 Write-Host "  pva-api:  http://127.0.0.1:$pvaPort/pva-api/health" -ForegroundColor Cyan

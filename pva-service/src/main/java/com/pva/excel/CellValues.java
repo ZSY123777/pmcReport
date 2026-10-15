@@ -20,7 +20,12 @@ public final class CellValues {
             DateTimeFormatter.ofPattern("yyyy-MM-dd"),
             DateTimeFormatter.ofPattern("yyyy/M/d"),
             DateTimeFormatter.ofPattern("yyyy.M.d"),
-            DateTimeFormatter.ofPattern("yyyyMMdd")
+            DateTimeFormatter.ofPattern("yyyyMMdd"),
+            // Excel 内置日期格式 mm-dd-yy（流式导入常见，如 DO 工单创建日期）
+            DateTimeFormatter.ofPattern("MM-dd-yy"),
+            DateTimeFormatter.ofPattern("M-d-yy"),
+            DateTimeFormatter.ofPattern("MM/dd/yy"),
+            DateTimeFormatter.ofPattern("M/d/yy")
     };
 
     private CellValues() {

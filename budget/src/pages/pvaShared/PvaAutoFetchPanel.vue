@@ -5,8 +5,7 @@
         <div class="section-kicker">AUTO FETCH</div>
         <h2>共享目录自动抓取</h2>
         <p>
-          从 NAS 读取 <code>RD需求汇总*.xlsx</code> 并导入 BOM清册（自动排除含 <code>DP</code> 的文件，如 <code>RD需求汇总 26.9.07- DP.xlsx</code>）。
-          定时任务提交人默认为 <b>{{ status.defaultTriggerUser || 'admin' }}</b>；手动触发记当前登录用户。
+          任何人点「立即抓取」都由服务器去读。若 NAS 文件是加密包，服务器会向一台固定的 Windows 解密机要明文再导入，不要求每个同事本机安装。
         </p>
       </div>
       <el-tag :type="status.enabled ? 'success' : 'info'" effect="plain" size="small">

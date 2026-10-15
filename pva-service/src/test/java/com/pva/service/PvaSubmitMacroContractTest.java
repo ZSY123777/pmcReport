@@ -52,6 +52,8 @@ class PvaSubmitMacroContractTest {
         assertTrue(basText.contains("HttpPutUtf8(markUrl, \"\")"),
                 "Excel mark-all must PUT an empty body after batched import-json");
         assertTrue(basText.contains("MatchMc"), "MC edits must locate the row via hidden MatchMc snapshot");
+        assertTrue(basText.contains("markAll And ApiResponseCodeOk(body)"),
+                "mark-all with HTTP code 200 and updated=0 must not show as error");
     }
 
     @Test

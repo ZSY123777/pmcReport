@@ -333,20 +333,20 @@ export default {
               hint: '按 VersionNo 看分类汇总'
             },
             {
-              pageKey: 'pvaProjectList',
-              label: '项目清单维护：按 MC 改产品组 / 转产等',
-              desc: '项目清单',
-              path: '/pvaProjectList/',
-              type: 'warning',
-              hint: '项目号主键，保存后标记已更新'
-            },
-            {
               pageKey: 'pvaInventoryEdit',
               label: 'SAP 库存明细：在线维护 / 导出 Excel 提交',
               desc: '库存明细',
               path: '/pvaInventoryEdit/',
               type: 'warning',
               hint: '网格编辑或导出 .xlsm，改完可导入或点一键提交'
+            },
+            {
+              pageKey: 'pvaOpoEdit',
+              label: 'OPO 明细：MC 维护 / 导出 Excel 提交',
+              desc: 'OPO明细',
+              path: '/pvaOpoEdit/',
+              type: 'warning',
+              hint: '项目、是否取消、备注、采购回复；含 PC 列'
             }
           ]
         },
@@ -727,6 +727,9 @@ export default {
       }
       if (pageKey === 'pvaInventoryEdit' || pageKey === 'pvaInventoryExport') {
         return visible.has('pvaInventoryEdit') || visible.has('pvaReport') || visible.has('pvaDashboard') || visible.has('pvaProjectList')
+      }
+      if (pageKey === 'pvaOpoEdit') {
+        return visible.has('pvaOpoEdit') || visible.has('pvaReport') || visible.has('pvaDashboard') || visible.has('pvaInventoryEdit')
       }
       if (pageKey === 'pvaBottleneckDetail' || pageKey === 'pvaDemandSummary') {
         return visible.has(pageKey) || visible.has('pvaBottleneckDetail') || visible.has('pvaReport')

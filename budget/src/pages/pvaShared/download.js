@@ -27,6 +27,14 @@ export function inventoryXlsxFallbackName() {
   return inventoryXlsmFallbackName().replace(/\.xlsm$/i, '.xlsx')
 }
 
+/** OPO 维护导出：OPO + yyyyMMddHHmm（与后端 opoOfficeNames 一致） */
+export function opoExportFallbackName(macro = true) {
+  const d = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}`
+  return macro ? `OPO${stamp}.xlsm` : `OPO${stamp}.xlsx`
+}
+
 /** 瓶颈明细页导出：瓶颈汇总 + yyyyMMddHHmmss.xlsx */
 export function bottleneckExportFallbackName(date = new Date()) {
   const pad = (n) => String(n).padStart(2, '0')

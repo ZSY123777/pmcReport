@@ -245,6 +245,21 @@ try {
         Write-Host "OK frontend swapped -> $remoteDir/dist" -ForegroundColor Green
     }
 
+    $readBinary = Join-Path ($config["PVA_DIR"]) "scripts\read_binary.py"
+    if (-not (Test-Path -LiteralPath $readBinary)) {
+        $readBinary = Join-Path ($config["PVA_DIR"]) "src\main\resources\scripts\read_binary.py"
+    }
+    foreach ($scriptName in @("read_binary.py", "repair_xlsx_openpyxl.py")) {
+        $localScript = Join-Path ($config["PVA_DIR"]) "scripts\$scriptName"
+        if (-not (Test-Path -LiteralPath $localScript)) {
+            $localScript = Join-Path ($config["PVA_DIR"]) "src\main\resources\scripts\$scriptName"
+        }
+        if (Test-Path -LiteralPath $localScript) {
+            Write-Host "  upload $scriptName ..."
+            Copy-ToRemote -Config $config -LocalPath $localScript -RemotePath "$remoteScripts/$scriptName"
+        }
+    }
+
     Write-Host "  upload pva-service.jar ..."
     Copy-ToRemote -Config $config -LocalPath $jarPath -RemotePath $remoteJar
     Copy-ToRemote -Config $config -LocalPath $restartSh -RemotePath "$remoteScripts/restart-pva-remote.sh"

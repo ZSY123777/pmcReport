@@ -1,5 +1,6 @@
 package com.pva.proddemand;
 
+import com.pva.service.PpProdDemandXlsmExporter;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.nio.file.Files;
@@ -27,6 +28,22 @@ public class PpProdDemandExporter {
         Path copy = templateStore.openWritableCopy(uploadUser, versionNo, bundledTemplate);
         try {
             return new PpTemplateExporter(jdbcTemplate).fill(copy, uploadUser, versionNo, projectType);
+        } finally {
+            Files.deleteIfExists(copy);
+        }
+    }
+
+    public byte[] exportPcDetail(String uploadUser, String versionNo, String restrictPc, String exportStamp,
+                                 String viewerMc, PpProdDemandXlsmExporter xlsmExporter) throws Exception {
+        Path copy = templateStore.openWritableCopy(uploadUser, versionNo, bundledTemplate);
+        try {
+            String apiBase = xlsmExporter == null ? "" : xlsmExporter.apiBaseForExport();
+            PpTemplateExporter.PcExportWorkbook filled = new PpTemplateExporter(jdbcTemplate).fillPcDetailWorkbook(
+                    copy, uploadUser, versionNo, restrictPc, exportStamp, apiBase, viewerMc);
+            if (xlsmExporter != null) {
+                return xlsmExporter.wrapSubmitWorkbookOrPlain(filled.bytes, 7, filled.detailSheetName);
+            }
+            return filled.bytes;
         } finally {
             Files.deleteIfExists(copy);
         }

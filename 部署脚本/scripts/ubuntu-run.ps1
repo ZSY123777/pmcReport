@@ -419,10 +419,19 @@ try {
         @{ Local = $agentTgz; Remote = "$remoteDir/releases/$deployVersionId/desktop-agent.tgz"; Label = "desktop-agent.tgz (release)" }
     )
     if (-not $skipPva) {
+        $readBinary = Join-Path ($config["PVA_DIR"]) "scripts\read_binary.py"
+        if (-not (Test-Path -LiteralPath $readBinary)) {
+            $readBinary = Join-Path ($config["PVA_DIR"]) "src\main\resources\scripts\read_binary.py"
+        }
         $uploads += @(
             @{ Local = $pvaJarPath; Remote = $remotePvaJarNew; Label = "pva jar (new)" },
             @{ Local = $pvaJarPath; Remote = "$remoteDir/releases/$deployVersionId/$pvaJarName"; Label = "pva jar (release)" }
         )
+        if (Test-Path -LiteralPath $readBinary) {
+            $uploads += @(
+                @{ Local = $readBinary; Remote = "$remoteScripts/read_binary.py"; Label = "read_binary.py" }
+            )
+        }
     }
 
     foreach ($item in $uploads) {

@@ -7,7 +7,8 @@
     3. 项目按项目号排序；库存行按 工厂 → 库位 → 价值从大到小
     4. 第 i 行给第 i 个项目，多出来的行轮询，不重复加
     5. 行数 < 项目数时，该行金额在组内项目间平分
-    6. 原材料：MaterialField 前三位不是成品 500/501/503/506/562/563、半成品 260/262/263/264/280
+    6. 原材料：MaterialField 前三位不是成品 500/501/503/506/562/563、半成品 260/262/263/264；
+       280 字段或 280- 料号依 MaterialCategoryDesc 判定（与 PvaStockKind 一致）
 
   110-0771 / 202608 应对上原表：
     1000 / 9036 / 366997 → 8x200G OSFP224 2xDR4 Gen2,Sipho
@@ -73,6 +74,7 @@ inv0 AS (
         REPLACE(REPLACE(LTRIM(RTRIM(i.MaterialNo)), N' ', N''), NCHAR(160), N'') AS MaterialNo,
         i.MaterialDesc,
         i.MaterialField,
+        i.MaterialCategoryDesc,
         LEFT(SUBSTRING(i.MaterialField, NULLIF(PATINDEX(N'%[0-9]%', i.MaterialField), 0), 20), 3) AS FieldCode,
         ISNULL(i.StockQty, 0)      AS StockQty,
         ISNULL(i.GroupTotalAmt, 0) AS Amt,
@@ -92,7 +94,17 @@ inv AS (
         i.*,
         CASE
             WHEN i.FieldCode IN (N'500', N'501', N'503', N'506', N'562', N'563') THEN N'成品'
-            WHEN i.FieldCode IN (N'260', N'262', N'263', N'264', N'280') THEN N'半成品'
+            WHEN i.FieldCode IN (N'260', N'262', N'263', N'264') THEN N'半成品'
+            WHEN i.FieldCode IN (N'203', N'280', N'564')
+                 OR i.MaterialNo LIKE N'203-%'
+                 OR i.MaterialNo LIKE N'280-%'
+                 OR i.MaterialNo LIKE N'564-%' THEN
+                CASE
+                    WHEN ISNULL(i.MaterialCategoryDesc, N'') LIKE N'%半成品%' THEN N'半成品'
+                    WHEN ISNULL(i.MaterialCategoryDesc, N'') LIKE N'%成品%'
+                         AND ISNULL(i.MaterialCategoryDesc, N'') NOT LIKE N'%半%' THEN N'成品'
+                    ELSE N'原材料'
+                END
             ELSE N'原材料'
         END AS 物料分类
     FROM inv0 AS i

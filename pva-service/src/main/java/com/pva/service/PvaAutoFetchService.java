@@ -2,16 +2,21 @@ package com.pva.service;
 
 import com.pva.config.PvaAutoFetchProperties;
 import com.pva.dto.ImportResult;
+import com.pva.excel.PvaExcelBytes;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -20,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 @Service
@@ -27,6 +33,8 @@ public class PvaAutoFetchService {
 
     private static final Logger log = LoggerFactory.getLogger(PvaAutoFetchService.class);
     private static final int HISTORY_LIMIT = 50;
+    /** Linux 上 sznas 共享常见挂载点，与 Windows UNC PMC（物控组&RD物料组) 等价 */
+    private static final String LINUX_PMC_MOUNT = "/mnt/pmc_rd";
 
     private final PvaAutoFetchProperties properties;
     private final PvaImportService importService;
@@ -122,8 +130,8 @@ public class PvaAutoFetchService {
         FileTime modified = null;
         try {
             PvaAutoFetchProperties.Source source = requireSource(sourceKey);
-            Path watchDir = resolveWatchDir(source);
-            picked = findLatestMatch(watchDir, source.getFilePattern(), source.getExcludeFilePatterns());
+            picked = pickImportFile(source);
+            Path watchDir = picked.getParent() == null ? picked : picked.getParent();
             String fileName = picked.getFileName().toString();
             modified = readModified(picked);
             Map<String, Object> result = new LinkedHashMap<String, Object>();
@@ -134,14 +142,34 @@ public class PvaAutoFetchService {
             result.put("fileName", fileName);
             result.put("filePath", picked.toString());
             result.put("fileModifiedAt", modified == null ? null : modified.toInstant().toString());
-            if (isUnchanged(sourceKey, picked, modified)) {
+            if (isUnchanged(sourceKey, picked, modified) && PvaExcelBytes.hasZipMagicOnDisk(picked)) {
                 result.put("status", "SKIPPED");
                 result.put("message", "文件未变化，跳过导入");
                 writeLog(sourceKey, triggerType, triggerUser, picked, modified, "SKIPPED",
                         result.get("message").toString(), 0, null, started, System.currentTimeMillis());
                 return result;
             }
-            ImportResult imported = importService.importExcelFromPath(source.getTableKey(), picked);
+            Path importPath = picked;
+            Path downloaded = null;
+            if (!PvaExcelBytes.hasZipMagicOnDisk(picked)) {
+                downloaded = downloadDecryptedBom();
+                importPath = downloaded;
+                fileName = downloaded.getFileName().toString();
+                if (fileName.startsWith("bom-plain-")) {
+                    fileName = picked.getFileName().toString();
+                }
+                result.put("fileName", fileName);
+                result.put("filePath", "windows-decrypt:" + decryptUrl());
+                result.put("watchDir", "Windows解密机");
+            }
+            ImportResult imported;
+            try {
+                imported = importService.importExcelFromPath(source.getTableKey(), importPath);
+            } finally {
+                if (downloaded != null) {
+                    Files.deleteIfExists(downloaded);
+                }
+            }
             result.put("status", "SUCCESS");
             result.put("message", "导入成功");
             result.put("insertedRows", imported.getInsertedRows());
@@ -218,19 +246,165 @@ public class PvaAutoFetchService {
         }
     }
 
+    private String decryptUrl() {
+        String env = System.getenv("PVA_BOM_DECRYPT_URL");
+        if (env != null && !env.trim().isEmpty()) {
+            return env.trim();
+        }
+        String configured = properties.getWindowsDecryptUrl();
+        return configured == null ? "" : configured.trim();
+    }
+
+    /** 挂载上是密文时，向唯一一台 Windows 解密机要明文。所有用户的点击都走这里。 */
+    private Path downloadDecryptedBom() throws IOException {
+        String url = decryptUrl();
+        if (url.isEmpty()) {
+            throw new IOException("共享目录在服务器上是加密文件，Linux 不能解密。"
+                    + "请在一台常开、且能打开 \\\\sznas01\\...\\PMC（物控组&RD物料组) 的 Windows 上运行"
+                    + " start-bom-decrypt-helper.ps1 -Lan，并把环境变量 PVA_BOM_DECRYPT_URL 设为 http://该机IP:18765/latest 。"
+                    + "设置之后，任何同事在网页上点抓取，都由服务器去问这台机器，不用每人安装。");
+        }
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(180000);
+        String token = System.getenv("PVA_BOM_HELPER_TOKEN");
+        if (token != null && !token.trim().isEmpty()) {
+            conn.setRequestProperty("X-Bom-Token", token.trim());
+        }
+        int code = conn.getResponseCode();
+        if (code != 200) {
+            throw new IOException("Windows 解密机返回 HTTP " + code + " " + readLimited(conn.getErrorStream()));
+        }
+        Path tmp = Files.createTempFile("bom-plain-", ".xlsx");
+        try (InputStream in = conn.getInputStream()) {
+            Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
+        }
+        if (!PvaExcelBytes.hasZipMagicOnDisk(tmp)) {
+            Files.deleteIfExists(tmp);
+            throw new IOException("解密机返回的内容不是 xlsx");
+        }
+        log.info("BOM auto-fetch decrypted via {}", url);
+        return tmp;
+    }
+
+    private static String readLimited(InputStream in) {
+        if (in == null) {
+            return "";
+        }
+        try (InputStream stream = in) {
+            byte[] buf = stream.readNBytes(300);
+            return new String(buf, java.nio.charset.StandardCharsets.UTF_8).trim();
+        } catch (IOException ex) {
+            return "";
+        }
+    }
+
+    /**
+     * 多个目录里选「能当 xlsx 打开」的最新文件。
+     * Linux 上 /mnt/pmc_rd 常是 DLP 密文（无 PK 头）；若 autofetch-inbox 里有 Windows 解密后的同名文件，用那一份。
+     * Windows 上密文仍可选，交给 read_binary（本机 DLP 会透明解密）。
+     */
+    private Path pickImportFile(PvaAutoFetchProperties.Source source) throws IOException {
+        IOException last = null;
+        Path encrypted = null;
+        for (String raw : watchDirCandidates(source)) {
+            Path dir = Paths.get(raw);
+            if (!Files.isDirectory(dir)) {
+                continue;
+            }
+            Path match;
+            try {
+                match = findLatestMatch(dir, source.getFilePattern(), source.getExcludeFilePatterns());
+            } catch (IOException ex) {
+                last = ex;
+                continue;
+            }
+            if (PvaExcelBytes.hasZipMagicOnDisk(match)) {
+                if (encrypted != null) {
+                    log.info("BOM auto-fetch skip encrypted {}, use plaintext {}", encrypted, match);
+                }
+                return match;
+            }
+            log.warn("BOM auto-fetch file is not xlsx zip (DLP ciphertext on this OS?): {}", match);
+            if (encrypted == null) {
+                encrypted = match;
+            }
+        }
+        if (encrypted != null && isWindows()) {
+            return encrypted;
+        }
+        if (encrypted != null) {
+            return encrypted;
+        }
+        if (last != null) {
+            throw last;
+        }
+        throw new IOException("没有可访问的 BOM 目录");
+    }
+
     private Path resolveWatchDir(PvaAutoFetchProperties.Source source) {
+        List<String> candidates = watchDirCandidates(source);
+        IOException lastIo = null;
+        for (String raw : candidates) {
+            Path path = Paths.get(raw);
+            if (Files.isDirectory(path)) {
+                if (candidates.indexOf(raw) > 0) {
+                    log.info("BOM auto-fetch using watch dir {} (configured path unavailable)", path);
+                }
+                return path;
+            }
+            lastIo = new IOException("目录不可访问: " + path);
+        }
         String envKey = source.getEnvDirKey();
+        throw new IllegalStateException("BOM 共享目录不可访问，已尝试: " + String.join(" → ", candidates)
+                + (envKey == null || envKey.trim().isEmpty() ? "" : "；也可设置环境变量 " + envKey.trim())
+                + (lastIo == null ? "" : "（" + lastIo.getMessage() + "）"));
+    }
+
+    static List<String> watchDirCandidates(PvaAutoFetchProperties.Source source) {
+        List<String> candidates = new ArrayList<String>();
+        // Linux：优先 Windows publish 写入的明文 inbox，再试 NAS 挂载（常为 DLP 加密包）
+        if (!isWindows()) {
+            String plain = System.getenv("PVA_AUTO_FETCH_BOM_PLAIN_DIR");
+            if (plain != null && !plain.trim().isEmpty()) {
+                addCandidate(candidates, plain.trim());
+            }
+            String scriptsDir = System.getenv("PVA_SCRIPTS_DIR");
+            if (scriptsDir != null && !scriptsDir.trim().isEmpty()) {
+                addCandidate(candidates, Paths.get(scriptsDir.trim()).resolve("..")
+                        .resolve("autofetch-inbox").normalize().toString());
+            }
+        }
+        String envKey = source == null ? null : source.getEnvDirKey();
         if (envKey != null && !envKey.trim().isEmpty()) {
             String fromEnv = System.getenv(envKey.trim());
             if (fromEnv != null && !fromEnv.trim().isEmpty()) {
-                return Paths.get(fromEnv.trim());
+                addCandidate(candidates, fromEnv.trim());
             }
         }
-        String configured = source.getWatchDir();
-        if (configured == null || configured.trim().isEmpty()) {
-            throw new IllegalStateException("未配置 watchDir，可设置环境变量 " + envKey);
+        if (source != null && source.getWatchDir() != null && !source.getWatchDir().trim().isEmpty()) {
+            addCandidate(candidates, source.getWatchDir().trim());
         }
-        return Paths.get(configured.trim());
+        if (!isWindows()) {
+            addCandidate(candidates, LINUX_PMC_MOUNT);
+        }
+        return candidates;
+    }
+
+    private static void addCandidate(List<String> candidates, String path) {
+        if (path == null || path.isEmpty()) {
+            return;
+        }
+        for (String existing : candidates) {
+            if (existing.equalsIgnoreCase(path)) {
+                return;
+            }
+        }
+        candidates.add(path);
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
     }
 
     static Path findLatestMatch(Path watchDir, String filePattern, List<String> excludeFilePatterns) throws IOException {

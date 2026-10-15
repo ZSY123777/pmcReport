@@ -26,6 +26,8 @@ public final class PvaTableRegistry {
         map.put("projectList", projectList());
         map.put("projectBudget", projectBudget());
         map.put("bomCatalog", bomCatalog());
+        map.put("evbBom", evbBom());
+        map.put("materialMaster", materialMaster());
         map.put("materialProject", materialProject());
         map.put("opoProject", opoProject());
         map.put("materialCategory", materialCategory());
@@ -77,6 +79,9 @@ public final class PvaTableRegistry {
                 return "项目号".equals(normalized) || "项目编号".equals(normalized);
             }
         }
+        if ("materialMaster".equals(spec.getKey())) {
+            return matchesMaterialMasterHeader(db, normalized);
+        }
         if ("rdInventory".equals(spec.getKey())) {
             return matchesInventoryHeader(db, normalized);
         }
@@ -119,6 +124,24 @@ public final class PvaTableRegistry {
                     || "抓取".equals(normalized) || "类型".equals(normalized)
                     || "库存".equals(normalized) || "OPO".equals(upper)
                     || upper.contains("OPO") || normalized.contains("库存");
+        }
+        return false;
+    }
+
+    private static boolean matchesMaterialMasterHeader(String db, String n) {
+        if ("MaterialNo".equals(db)) {
+            return "物料".equals(n) || "物料号".equals(n) || "料号".equals(n)
+                    || "物料编号".equals(n) || "SAP料号".equals(n);
+        }
+        if ("CategoryL3".equals(db)) {
+            return "三级品类".equals(n) || "3级品类".equals(n) || "品类三".equals(n)
+                    || "三级分类".equals(n);
+        }
+        if ("CategoryL1".equals(db)) {
+            return "一级品类".equals(n) || "1级品类".equals(n);
+        }
+        if ("CategoryL2".equals(db)) {
+            return "二级品类".equals(n) || "2级品类".equals(n);
         }
         return false;
     }
@@ -662,6 +685,38 @@ public final class PvaTableRegistry {
         );
     }
 
+    private static TableSpec evbBom() {
+        return TableSpec.of("evbBom", "PVA_EvbBom", "EVB BOM", true,
+                col("源行号", "SourceRowNo", INT),
+                col("项目号", "ProjectNo", STRING),
+                col("PCBA", "Pcba", STRING),
+                col("PCBA 版本", "PcbaVersion", STRING),
+                col("Top PN", "TopPn", STRING),
+                col("Parent PN", "ParentPn", STRING),
+                col("Innolight P/N", "MaterialNo", STRING),
+                col("Rev.", "Rev", STRING),
+                col("Owner", "OwnerName", STRING),
+                col("Part Type", "PartType", STRING),
+                col("Description", "Description", STRING),
+                col("Qty", "QtyBom", DECIMAL),
+                col("报废率", "ScrapRate", DECIMAL),
+                col("Suppier", "Supplier", STRING),
+                col("Remark", "Remark", STRING),
+                col("AlternateGroup", "AlternateGroup", STRING),
+                col("Priority", "Priority", STRING),
+                col("Material Phase", "MaterialPhase", STRING),
+                col("需求用量", "DemandQty", DECIMAL),
+                col("月份序", "MonthSort", INT),
+                col("月份", "MonthLabel", STRING),
+                col("月需求", "MonthQty", DECIMAL),
+                col("Total", "SixMonthDemand", DECIMAL),
+                col("项目名称", "UploadProjectName", STRING),
+                col("MC", "UploadMc", STRING),
+                col("项目名称(清单)", "ProjectName", STRING),
+                col("MC(清单)", "Mc", STRING)
+        );
+    }
+
     private static TableSpec bomCatalog() {
         return TableSpec.ofNamedSheetNoVersion("bomCatalog", "PVA_BomCatalog", "BOM清册", "物料需求",
                 col("机种", "Model", STRING),
@@ -687,6 +742,39 @@ public final class PvaTableRegistry {
                 col("6个月总需求", "SixMonthDemand", DECIMAL),
                 col("版本", "VersionNo", STRING)
         );
+    }
+
+    private static TableSpec materialMaster() {
+        return TableSpec.of("materialMaster", "SAP_MAINMATERIAL", "物料主数据", true,
+                col("创建日期", "CreateDate", DATE),
+                col("物料号", "MaterialNo", STRING),
+                col("版次", "MaterialRevision", STRING),
+                col("物料描述（长文本）", "MaterialDesc", STRING),
+                col("采购组描述", "PurchaseGroupDesc", STRING),
+                col("MRP控制者名称", "MrpControllerName", STRING),
+                col("制造商", "Manufacturer", STRING),
+                col("基本单位", "BaseUnit", STRING),
+                col("评估范围", "ValuationArea", STRING),
+                col("最小起订量", "MinOrderQty", DECIMAL),
+                col("最小包装量", "MinPackQty", DECIMAL),
+                col("交货时间", "DeliveryLeadTime", INT),
+                col("收货处理时间", "GrProcessingTime", INT),
+                col("一级品类", "CategoryL1", STRING),
+                col("二级品类", "CategoryL2", STRING),
+                col("三级品类", "CategoryL3", STRING),
+                col("物料属性描述", "MaterialAttrDesc", STRING),
+                col("装配报废率", "AssemblyScrapRate", DECIMAL),
+                col("厂内自制", "InHouseProd", STRING),
+                col("自制时间", "InHouseTime", DECIMAL),
+                col("价格控制", "PriceControl", STRING),
+                col("物料类型", "MaterialType", STRING),
+                col("制程", "ProcessName", STRING),
+                col("采购组", "PurchaseGroup", STRING),
+                col("计划类型", "PlanningType", STRING),
+                col("最后更改时间", "LastChangeTime", DATE),
+                col("工厂状态", "PlantStatus", STRING),
+                col("物料组1", "MaterialGroup1", STRING),
+                col("机种", "ModelName", STRING));
     }
 
     private static TableSpec materialProject() {

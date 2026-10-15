@@ -3,21 +3,27 @@ package com.pva.service;
 import com.pva.PvaUploadAccess;
 import com.pva.excel.PvaExcelBytes;
 import com.pva.proddemand.PpBundledTemplate;
+import com.pva.proddemand.PpPlanScope;
 import com.pva.proddemand.PpProdDemandExporter;
 import com.pva.proddemand.PpProdDemandImporter;
+import com.pva.proddemand.PpGridSubmit;
 import com.pva.proddemand.PpProdDetailDiff;
+import com.pva.proddemand.PpProdDetailJsonSubmit;
+import com.pva.proddemand.PpProdDetailSubmitImporter;
+import com.pva.proddemand.PpSheetBrowser;
 import com.pva.proddemand.PpUploadTemplateStore;
 import com.pva.proddemand.PpUploadVersion;
+import com.pva.proddemand.PpVersionCompare;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.File;
 import java.io.InputStream;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -27,13 +33,16 @@ public class PvaProdDemandPlanService {
     private final PvaViewAllService viewAllService;
     private final PpUploadTemplateStore templateStore;
     private final PpBundledTemplate bundledTemplate;
+    private final PpProdDemandXlsmExporter xlsmExporter;
 
     public PvaProdDemandPlanService(JdbcTemplate jdbcTemplate, PvaViewAllService viewAllService,
-                                    PpUploadTemplateStore templateStore, PpBundledTemplate bundledTemplate) {
+                                    PpUploadTemplateStore templateStore, PpBundledTemplate bundledTemplate,
+                                    PpProdDemandXlsmExporter xlsmExporter) {
         this.jdbcTemplate = jdbcTemplate;
         this.viewAllService = viewAllService;
         this.templateStore = templateStore;
         this.bundledTemplate = bundledTemplate;
+        this.xlsmExporter = xlsmExporter;
     }
 
     public Map<String, Object> importExcel(String viewer, MultipartFile file) throws Exception {
@@ -62,83 +71,163 @@ public class PvaProdDemandPlanService {
         }
     }
 
-    public byte[] exportExcel(String viewer, String versionNo, String projectType) throws Exception {
-        String user = requireUser(viewer);
-        String ver = resolveVersion(user, versionNo);
-        return new PpProdDemandExporter(jdbcTemplate, templateStore, bundledTemplate).export(user, ver, projectType);
+    public byte[] exportExcel(String viewer, String versionNo, String projectType, String scope) throws Exception {
+        requireUser(viewer);
+        String ver = resolveVersion(versionNo);
+        String uploadUser = requireUploadUser(ver);
+        String mode = scope == null ? "full" : scope.trim().toLowerCase(Locale.ROOT);
+        if ("pc".equals(mode) || "mine".equals(mode)) {
+            String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
+            if (restrictPc == null || restrictPc.isEmpty()) {
+                throw new IllegalArgumentException("看全部/上传账号请使用「全量导出」");
+            }
+            String stamp = PpPlanScope.exportStamp(viewer, ver);
+            return new PpProdDemandExporter(jdbcTemplate, templateStore, bundledTemplate)
+                    .exportPcDetail(uploadUser, ver, restrictPc, stamp, viewer, xlsmExporter);
+        }
+        if (!PpPlanScope.canFullExport(viewAllService, viewer)) {
+            throw new IllegalArgumentException("全量导出仅对上传账号或看全部账号开放，请使用「我的导出」");
+        }
+        return new PpProdDemandExporter(jdbcTemplate, templateStore, bundledTemplate)
+                .export(uploadUser, ver, projectType);
     }
 
-    /** 投产明细差异对比：current vs compare，按 (项目+Item+周) 匹配算差值。 */
+    public Map<String, Object> submitImportExcel(String viewer, String versionNo, MultipartFile file)
+            throws Exception {
+        String user = requireUser(viewer);
+        if (!PpPlanScope.canPcSubmit(viewAllService, viewer)) {
+            throw new IllegalArgumentException("看全部账号不能通过 PC 提交回导，请使用全量上传");
+        }
+        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
+        if (restrictPc == null || restrictPc.isEmpty()) {
+            throw new IllegalArgumentException("当前账号无法 PC 提交");
+        }
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("请选择 Excel 文件");
+        }
+        try (InputStream in = file.getInputStream()) {
+            return new PpProdDetailSubmitImporter(jdbcTemplate)
+                    .importWorkbook(user, restrictPc, versionNo, in, false);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> submitJson(String viewer, String versionNo, Map<String, Object> body) {
+        String user = requireUser(viewer);
+        if (!PpPlanScope.canPcSubmit(viewAllService, viewer)) {
+            throw new IllegalArgumentException("看全部账号不能 Excel 宏提交，请使用全量上传");
+        }
+        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
+        if (restrictPc == null || restrictPc.isEmpty()) {
+            throw new IllegalArgumentException("当前账号无法 PC 提交");
+        }
+        String ver = versionNo;
+        if (ver == null || ver.trim().isEmpty()) {
+            Object vn = body == null ? null : body.get("versionNo");
+            ver = vn == null ? "" : String.valueOf(vn);
+        }
+        List<Map<String, Object>> changes = body == null ? List.of()
+                : (List<Map<String, Object>>) body.get("changes");
+        return new PpProdDetailJsonSubmit(jdbcTemplate).submit(user, restrictPc, ver, changes);
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> submitGrid(String viewer, Map<String, Object> body) {
+        String user = requireUser(viewer);
+        if (!PpPlanScope.canPcSubmit(viewAllService, viewer)) {
+            throw new IllegalArgumentException("看全部账号不能网页提交，请使用全量上传");
+        }
+        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
+        if (restrictPc == null || restrictPc.isEmpty()) {
+            throw new IllegalArgumentException("当前账号无法提交");
+        }
+        String versionNo = body == null ? null : String.valueOf(body.getOrDefault("versionNo", "")).trim();
+        String sheetKind = body == null ? null : String.valueOf(body.getOrDefault("sheetKind", "")).trim();
+        List<Map<String, Object>> changes = body == null ? null
+                : (List<Map<String, Object>>) body.get("changes");
+        return new PpGridSubmit(jdbcTemplate).submit(user, restrictPc, versionNo, sheetKind, changes);
+    }
+
+    /** 与导出 Excel 一致的 Sheet 标签列表。 */
+    public List<Map<String, Object>> sheetTabs(String viewer, String versionNo) {
+        requireUser(viewer);
+        String ver = resolveVersion(versionNo);
+        String uploadUser = requireUploadUser(ver);
+        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
+        return new PpSheetBrowser(jdbcTemplate).listTabs(uploadUser, ver, restrictPc);
+    }
+
+    /** 当前 Sheet 表格数据（固定列 + 周期列）。 */
+    public Map<String, Object> sheetData(String viewer, String versionNo, String sheetKey, Integer rowOffset,
+                                         Integer rowLimit) {
+        requireUser(viewer);
+        String ver = resolveVersion(versionNo);
+        String uploadUser = requireUploadUser(ver);
+        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
+        Map<String, Object> data = new PpSheetBrowser(jdbcTemplate).loadSheet(uploadUser, ver, sheetKey, restrictPc,
+                rowOffset, rowLimit);
+        data.put("sheetKey", sheetKey);
+        data.put("versionNo", ver);
+        return data;
+    }
+
     public Map<String, Object> diff(String viewer, String versionNo, String compareVersionNo) {
-        String user = requireUser(viewer);
-        String cur = resolveVersion(user, versionNo);
-        String prev = compareVersionNo;
-        // 不传对比版本时，同版本内对比最新两批（cur == prev）
-        if (prev == null || prev.trim().isEmpty()) {
-            prev = cur;
-        }
-        return new PpProdDetailDiff(jdbcTemplate).compute(user, cur, prev);
-    }
-
-    private String autoPrevVersion(String user, String currentVersion) {
-        List<String> versions = new ArrayList<>();
-        try {
-            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                    "SELECT DISTINCT VersionNo FROM dbo.PP_ProdDetail WHERE UploadUser=? ORDER BY VersionNo DESC",
-                    user);
-            for (Map<String, Object> r : rows) {
-                versions.add(String.valueOf(r.get("VersionNo")));
-            }
-        } catch (Exception ignored) {
-            // table may not exist
-        }
-        // 同月内取前一周，跨月取上月最后一版
-        String month = currentVersion.substring(0, 6);
-        String prevSameMonth = null;
-        String prevOther = null;
-        for (String v : versions) {
-            if (v.equals(currentVersion)) continue;
-            if (v.startsWith(month)) {
-                if (prevSameMonth == null || v.compareTo(prevSameMonth) > 0) {
-                    if (v.compareTo(currentVersion) < 0) {
-                        prevSameMonth = v;
-                    }
-                }
-            } else if (v.compareTo(currentVersion) < 0) {
-                if (prevOther == null || v.compareTo(prevOther) > 0) {
-                    prevOther = v;
-                }
-            }
-        }
-        return prevSameMonth != null ? prevSameMonth : prevOther;
+        requireUser(viewer);
+        String uploadUser = requireUploadUser(resolveVersion(versionNo));
+        String cur = resolveVersion(versionNo);
+        String prev = PpVersionCompare.resolve(jdbcTemplate, uploadUser, cur, compareVersionNo);
+        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
+        return new PpProdDetailDiff(jdbcTemplate).compute(uploadUser, cur, prev, restrictPc);
     }
 
     public Map<String, Object> meta(String viewer) {
-        String user = requireUser(viewer);
+        requireUser(viewer);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("currentVersion", PpUploadVersion.now());
-        out.put("versions", listVersions(user));
-        out.put("projectTypes", listProjectTypes(user));
-        out.put("viewAll", Boolean.valueOf(viewAllService.canEditMcData(viewer)));
+        out.put("versions", listVersions());
+        out.put("projectTypes", projectTypesForLatestVersion());
+        PpPlanScope.putScopeMeta(out, viewAllService, viewer);
         return out;
     }
 
     public Map<String, Object> preview(String viewer, String versionNo) {
-        String user = requireUser(viewer);
-        String ver = resolveVersion(user, versionNo);
+        requireUser(viewer);
+        String ver = resolveVersion(versionNo);
+        String uploadUser = requireUploadUser(ver);
+        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("versionNo", ver);
-        out.put("projectTypes", listProjectTypesWithCount(user, ver));
-        out.put("yieldRows", countDistinct("PP_Yield", user, ver));
-        out.put("detailRows", countDistinct("PP_ProdDetail", user, ver));
-        out.put("uploadTime", latestUploadTime(user, ver));
+        out.put("uploadUser", uploadUser);
+        out.put("projectTypes", listProjectTypesWithCount(uploadUser, ver, null));
+        out.put("yieldRows", countDistinct("PP_Yield", uploadUser, ver, null));
+        out.put("detailRows", countDistinct("PP_ProdDetail", uploadUser, ver, restrictPc));
+        out.put("uploadTime", latestUploadTime(uploadUser, ver));
         return out;
     }
 
-    private List<String> listProjectTypes(String user) {
+    private String latestUploadUser() {
+        return PpPlanScope.resolveUploadUser(jdbcTemplate, null);
+    }
+
+    private List<String> projectTypesForLatestVersion() {
+        List<Map<String, Object>> versions = listVersions();
+        if (versions.isEmpty()) {
+            return new ArrayList<>();
+        }
+        String ver = String.valueOf(versions.get(0).get("VersionNo"));
+        String uploadUser = PpPlanScope.uploadUserForVersion(jdbcTemplate, ver);
+        if (uploadUser == null || uploadUser.isEmpty()) {
+            return new ArrayList<>();
+        }
+        return listProjectTypesForVersion(uploadUser, ver);
+    }
+
+    private List<String> listProjectTypesForVersion(String uploadUser, String versionNo) {
         try {
             List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                    "SELECT DISTINCT ProjectType FROM dbo.PP_BetaRamp WHERE UploadUser=? ORDER BY ProjectType", user);
+                    "SELECT DISTINCT ProjectType FROM dbo.PP_BetaRamp WHERE UploadUser=? AND VersionNo=? "
+                            + " ORDER BY ProjectType",
+                    uploadUser, versionNo);
             List<String> out = new ArrayList<>();
             for (Map<String, Object> r : rows) {
                 Object v = r.get("ProjectType");
@@ -152,19 +241,25 @@ public class PvaProdDemandPlanService {
         }
     }
 
-    private List<Map<String, Object>> listProjectTypesWithCount(String user, String versionNo) {
+    private List<Map<String, Object>> listProjectTypesWithCount(String uploadUser, String versionNo,
+                                                                String restrictPc) {
         try {
+            String pcSql = pcFilterSql(restrictPc, "AND ");
+            List<Object> args = new ArrayList<>();
+            args.add(uploadUser);
+            args.add(versionNo);
+            addPcArg(args, restrictPc);
             return jdbcTemplate.queryForList(
                     "SELECT ProjectType, COUNT(DISTINCT RowNo) AS Rows, COUNT(1) AS Cells "
-                            + "FROM dbo.PP_BetaRamp WHERE UploadUser=? AND VersionNo=? "
+                            + "FROM dbo.PP_BetaRamp WHERE UploadUser=? AND VersionNo=? " + pcSql
                             + "GROUP BY ProjectType ORDER BY ProjectType",
-                    user, versionNo);
+                    args.toArray());
         } catch (Exception ignored) {
             return new ArrayList<>();
         }
     }
 
-    private List<Map<String, Object>> listVersions(String user) {
+    private List<Map<String, Object>> listVersions() {
         List<Map<String, Object>> list = new ArrayList<>();
         try {
             list = jdbcTemplate.queryForList(
@@ -173,33 +268,51 @@ public class PvaProdDemandPlanService {
                             + "SUM(CASE WHEN src='yield' THEN cnt ELSE 0 END) AS yieldCells, "
                             + "SUM(CASE WHEN src='detail' THEN cnt ELSE 0 END) AS detailCells "
                             + "FROM ("
-                            + " SELECT VersionNo, UploadTime, COUNT(1) AS cnt, 'beta' AS src FROM dbo.PP_BetaRamp "
-                            + " WHERE UploadUser=? GROUP BY VersionNo, UploadTime "
+                            + " SELECT VersionNo, MAX(UploadTime) AS UploadTime, COUNT(1) AS cnt, 'beta' AS src "
+                            + "FROM dbo.PP_BetaRamp GROUP BY VersionNo "
                             + " UNION ALL "
-                            + " SELECT VersionNo, UploadTime, COUNT(1), 'yield' FROM dbo.PP_Yield "
-                            + " WHERE UploadUser=? GROUP BY VersionNo, UploadTime "
+                            + " SELECT VersionNo, MAX(UploadTime), COUNT(1), 'yield' FROM dbo.PP_Yield GROUP BY VersionNo "
                             + " UNION ALL "
-                            + " SELECT VersionNo, UploadTime, COUNT(1), 'detail' FROM dbo.PP_ProdDetail "
-                            + " WHERE UploadUser=? GROUP BY VersionNo, UploadTime"
-                            + ") t GROUP BY VersionNo ORDER BY MAX(UploadTime) DESC",
-                    user, user, user);
+                            + " SELECT VersionNo, MAX(UploadTime), COUNT(1), 'detail' FROM dbo.PP_ProdDetail GROUP BY VersionNo "
+                            + ") t GROUP BY VersionNo ORDER BY VersionNo DESC");
         } catch (Exception ignored) {
             // tables may not exist yet
         }
         return list;
     }
 
-    private int countDistinct(String table, String user, String versionNo) {
+    private int countDistinct(String table, String uploadUser, String versionNo, String restrictPc) {
+        String pcSql = pcFilterSql(restrictPc, "AND ");
+        List<Object> args = new ArrayList<>();
+        args.add(uploadUser);
+        args.add(versionNo);
+        addPcArg(args, restrictPc);
         Integer n = jdbcTemplate.queryForObject(
-                "SELECT COUNT(DISTINCT RowNo) FROM dbo." + table + " WHERE UploadUser=? AND VersionNo=?",
-                Integer.class, user, versionNo);
+                "SELECT COUNT(DISTINCT RowNo) FROM dbo." + table + " WHERE UploadUser=? AND VersionNo=? " + pcSql,
+                Integer.class, args.toArray());
         return n == null ? 0 : n;
     }
 
-    private String latestUploadTime(String user, String versionNo) {
+    private static String pcFilterSql(String restrictPc, String prefix) {
+        if (restrictPc == null) {
+            return "";
+        }
+        if (restrictPc.isEmpty()) {
+            return prefix + "1=0 ";
+        }
+        return prefix + "LOWER(LTRIM(RTRIM(ISNULL(PC, N'')))) = ? ";
+    }
+
+    private static void addPcArg(List<Object> args, String restrictPc) {
+        if (restrictPc != null && !restrictPc.isEmpty()) {
+            args.add(restrictPc.trim().toLowerCase(Locale.ROOT));
+        }
+    }
+
+    private String latestUploadTime(String uploadUser, String versionNo) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
                 "SELECT TOP 1 UploadTime FROM dbo.PP_BetaRamp WHERE UploadUser=? AND VersionNo=? ORDER BY UploadTime DESC",
-                user, versionNo);
+                uploadUser, versionNo);
         if (rows.isEmpty()) {
             return null;
         }
@@ -207,15 +320,23 @@ public class PvaProdDemandPlanService {
         return t == null ? null : String.valueOf(t);
     }
 
-    private String resolveVersion(String user, String versionNo) {
+    private String resolveVersion(String versionNo) {
         if (versionNo != null && !versionNo.trim().isEmpty()) {
             return versionNo.trim();
         }
-        List<Map<String, Object>> versions = listVersions(user);
+        List<Map<String, Object>> versions = listVersions();
         if (versions.isEmpty()) {
             throw new IllegalArgumentException("暂无已上传版本，请先上传 Excel");
         }
         return String.valueOf(versions.get(0).get("VersionNo"));
+    }
+
+    private String requireUploadUser(String versionNo) {
+        String user = PpPlanScope.uploadUserForVersion(jdbcTemplate, versionNo);
+        if (user == null || user.isEmpty()) {
+            throw new IllegalArgumentException("版本 " + versionNo + " 尚无投产明细数据");
+        }
+        return user;
     }
 
     private String requireUser(String viewer) {

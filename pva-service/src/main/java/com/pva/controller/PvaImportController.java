@@ -7,6 +7,7 @@ import com.pva.excel.PvaTableRegistry;
 import com.pva.excel.TableSpec;
 import com.pva.service.PvaImportService;
 import com.pva.service.PvaInventoryEditService;
+import com.pva.service.PvaOpoEditService;
 import com.pva.service.PvaPortalService;
 import com.pva.service.PvaProjectListService;
 import com.pva.service.PvaReportService;
@@ -39,18 +40,21 @@ public class PvaImportController {
     private final PvaReportService reportService;
     private final PvaProjectListService projectListService;
     private final PvaInventoryEditService inventoryEditService;
+    private final PvaOpoEditService opoEditService;
     private final PvaViewAllService viewAllService;
     private final PvaPortalService portalService;
 
     public PvaImportController(PvaImportService importService, PvaReportService reportService,
                                PvaProjectListService projectListService,
                                PvaInventoryEditService inventoryEditService,
+                               PvaOpoEditService opoEditService,
                                PvaViewAllService viewAllService,
                                PvaPortalService portalService) {
         this.importService = importService;
         this.reportService = reportService;
         this.projectListService = projectListService;
         this.inventoryEditService = inventoryEditService;
+        this.opoEditService = opoEditService;
         this.viewAllService = viewAllService;
         this.portalService = portalService;
     }
@@ -365,6 +369,88 @@ public class PvaImportController {
             @RequestBody(required = false) List<Map<String, Object>> rows
     ) {
         return Result.success("已全部标记提交", inventoryEditService.markAllSubmitted(mc, versionNo, rows));
+    }
+
+    @GetMapping("/opo-edit")
+    public Result<Map<String, Object>> opoEditList(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo
+    ) {
+        return Result.success(opoEditService.list(mc, versionNo));
+    }
+
+    @PutMapping("/opo-edit")
+    public Result<Map<String, Object>> opoEditUpdate(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestBody(required = false) Map<String, Object> body
+    ) {
+        Map<String, Object> payload = body == null ? new LinkedHashMap<String, Object>() : body;
+        Object rowKey = payload.remove("rowKey");
+        if (rowKey == null) {
+            rowKey = payload.remove("_rowKey");
+        }
+        return Result.success("已更新",
+                opoEditService.update(mc, versionNo, rowKey == null ? "" : String.valueOf(rowKey), payload));
+    }
+
+    @PostMapping("/opo-edit/import")
+    public Result<Map<String, Object>> opoEditImport(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestParam("file") MultipartFile file
+    ) throws Exception {
+        return Result.success("导入完成", opoEditService.importExcel(mc, versionNo, file));
+    }
+
+    @GetMapping("/opo-edit/export")
+    public ResponseEntity<byte[]> opoEditExport(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo
+    ) throws Exception {
+        String version = versionNo == null || versionNo.trim().isEmpty()
+                ? importService.currentMonthVersion() : versionNo.trim();
+        boolean macro = opoEditService.isEditableVersion(version);
+        String[] names = opoOfficeNames(version, macro);
+        byte[] bytes = opoEditService.exportExcel(mc, version);
+        return macro ? xlsmFile(bytes, names[0], names[1]) : xlsxFile(bytes, names[0], names[1]);
+    }
+
+    @PutMapping("/opo-edit/mark-all")
+    public Result<Map<String, Object>> opoEditMarkAll(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestBody(required = false) List<Map<String, Object>> rows
+    ) {
+        return Result.success("已全部标记提交", opoEditService.markAllSubmitted(mc, versionNo, rows));
+    }
+
+    @PostMapping("/opo-export/import-json")
+    public Result<Map<String, Object>> opoExportImportJson(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestBody List<Map<String, Object>> rows
+    ) {
+        return Result.success("导入完成", opoEditService.importJsonRows(mc, versionNo, rows));
+    }
+
+    @PostMapping("/opo-export/mark-all")
+    public Result<Map<String, Object>> opoExportMarkAllPost(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestBody(required = false) List<Map<String, Object>> rows
+    ) {
+        return Result.success("已全部标记提交", opoEditService.markAllSubmitted(mc, versionNo, rows));
+    }
+
+    private static String[] opoOfficeNames(String versionNo, boolean macro) {
+        String version = versionNo == null ? "" : versionNo.trim();
+        String stamp = com.pva.util.PvaDateTimes.nowExportStamp();
+        String ext = macro ? ".xlsm" : ".xlsx";
+        return new String[]{
+                "OPO_" + version + "_" + stamp + ext,
+                "OPO" + stamp + ext
+        };
     }
 
     @GetMapping("/reports/{reportKey}")

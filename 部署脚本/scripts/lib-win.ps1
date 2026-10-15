@@ -193,7 +193,7 @@ function Start-AgentProcesses {
     $executorDir = $p.ExecutorDir
     $agentDir = $p.AgentDir
 
-    # 先清端口，避免旧进程占坑导致新代码起不来
+    # 锟斤拷锟斤拷丝冢锟斤拷锟斤拷锟缴斤拷锟斤拷占锟接碉拷锟斤拷锟铰达拷锟斤拷锟斤拷锟斤拷
     Stop-PortListeners -Ports @(18080, 18081)
     Start-Sleep -Seconds 1
 

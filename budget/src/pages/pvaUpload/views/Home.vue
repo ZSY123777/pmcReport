@@ -199,13 +199,12 @@ function hiddenStatsRow(row) {
   const key = String(row?.tableKey || '')
   const table = String(row?.tableName || '')
   return (
-    key === 'evbBom' || table === 'PVA_EvbBom'
-    || key === 'materialProject' || table === 'PVA_MaterialProject'
+    key === 'materialProject' || table === 'PVA_MaterialProject'
     || key === 'opoProject' || table === 'PVA_OpoProject'
   )
 }
 
-const MAINTAIN_MONTHLY = ['doWip', 'opo', 'rdInventory', 'rdConsume', 'rdWorkOrder', 'wip', 'pr', 'bomCatalog']
+const MAINTAIN_MONTHLY = ['doWip', 'opo', 'rdInventory', 'rdConsume', 'rdWorkOrder', 'wip', 'pr', 'bomCatalog', 'evbBom', 'materialMaster']
 const MAINTAIN_YEARLY = ['projectBudget']
 const MAINTAIN_ONCE = ['doWipProject', 'projectList', 'materialCategory', 'plantWarehouse']
 const STATS_ORDER = [...MAINTAIN_MONTHLY, ...MAINTAIN_YEARLY, ...MAINTAIN_ONCE]
@@ -232,9 +231,9 @@ export default {
       slots: [
         {
           key: 'doWip',
-          label: 'DO工单WIP',
+          label: 'DO工单明细',
           tableName: 'PVA_DoWip',
-          hint: 'DO工单wip*.xlsx',
+          hint: 'DO工单明细 / DO工单wip*.xlsx',
           file: null,
           loading: false,
           result: '',
@@ -244,7 +243,7 @@ export default {
           key: 'opo',
           label: 'OPO',
           tableName: 'PVA_Opo',
-          hint: 'OPO *.xlsx。当月可不带项目：①B列（公司+物料）对上月 ②C列对PR ③物料号对PR ④物料号对料号vs项目。已填或手改的不覆盖',
+          hint: 'OPO *.xlsx。项目（查询内存）：①B列上月 ②PO+料号+行项目 ③PR申请单号+料号 ④料号PR ⑤MTR。MC三列空则上月同PO行带出。已填或手改的不覆盖',
           file: null,
           loading: false,
           result: '',
@@ -254,7 +253,7 @@ export default {
           key: 'rdInventory',
           label: 'RD库存',
           tableName: 'PVA_RdInventory',
-          hint: 'RD库存*.xlsx。当月可不带项目名：①A列（工厂+物料）对上月 ②物料号对PR ③物料号对料号vs项目。归属/建议/消耗规则按上月+BOM/EVB口径自动填',
+          hint: 'RD库存*.xlsx。当月可不带项目名：①料号在BOM清册+EVB BOM取近六月需求最大项目 ②同料号对上月库存 ③PR ④MTR料号。归属/建议/消耗规则按上月+BOM/EVB口径自动填',
           file: null,
           loading: false,
           result: '',
@@ -268,6 +267,26 @@ export default {
           file: null,
           loading: false,
           templateLoading: false,
+          result: '',
+          error: ''
+        },
+        {
+          key: 'evbBom',
+          label: 'EVB BOM',
+          tableName: 'PVA_EvbBom',
+          hint: 'EVBBOM.xlsx：固定列原样入库；月份列按从左到右 1,2,3… 竖存（MonthSort/MonthLabel/MonthQty）；Total→SixMonthDemand；项目名称与 MC 按项目号从项目清单带出。版本 YYYYMM，只替换当月',
+          file: null,
+          loading: false,
+          result: '',
+          error: ''
+        },
+        {
+          key: 'materialMaster',
+          label: '物料主数据',
+          tableName: 'SAP_MAINMATERIAL',
+          hint: 'export*.XLSX（29列）：创建日期、物料号、版次、描述、一/二/三级品类等原样入库。三级品类供 OPO「物料组描述」；版本 YYYYMM，只替换当月',
+          file: null,
+          loading: false,
           result: '',
           error: ''
         },
@@ -390,7 +409,7 @@ export default {
           kicker: 'MONTHLY',
           title: '按月维护',
           description: '每月更新业务数据，导入后只替换当前版本。库存 / OPO 空白项目跟上月数据，再按 BOM清册补。',
-          keys: ['doWip', 'opo', 'rdInventory', 'rdConsume', 'rdWorkOrder', 'wip', 'pr', 'bomCatalog']
+          keys: ['doWip', 'opo', 'rdInventory', 'rdConsume', 'rdWorkOrder', 'wip', 'pr', 'bomCatalog', 'evbBom', 'materialMaster']
         },
         {
           key: 'yearly',

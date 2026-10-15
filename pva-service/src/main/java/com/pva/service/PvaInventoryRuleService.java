@@ -260,11 +260,37 @@ public class PvaInventoryRuleService {
         if (versionNo == null || !tableExists(tableName)) {
             return;
         }
+        if ("PVA_EvbBom".equals(tableName)) {
+            loadEvbBomDemand(demand, present, versionNo);
+            return;
+        }
         jdbcTemplate.query(
                 "SELECT MaterialNo, SUM(ISNULL(DemandQty, 0)) AS Qty "
                         + "FROM dbo." + tableName + " WHERE VersionNo = ? GROUP BY MaterialNo",
                 new Object[]{versionNo},
                 (RowCallbackHandler) rs -> addDemand(demand, present, rs.getString("MaterialNo"), rs.getBigDecimal("Qty")));
+    }
+
+    /** EVB BOM 竖存：同一 SourceRowNo 的 Total 只计一次，再按料号汇总。 */
+    private void loadEvbBomDemand(Map<String, BigDecimal> demand, Set<String> present, String versionNo) {
+        jdbcTemplate.query(
+                "SELECT MaterialNo, SUM(PartTotal) AS Qty FROM ("
+                        + "  SELECT MaterialNo, SourceRowNo, "
+                        + "         MAX(COALESCE(SixMonthDemand, DemandQty, 0)) AS PartTotal "
+                        + "  FROM dbo.PVA_EvbBom WHERE VersionNo = ? "
+                        + "  GROUP BY MaterialNo, SourceRowNo"
+                        + ") x GROUP BY MaterialNo",
+                new Object[]{versionNo},
+                (RowCallbackHandler) rs -> addDemand(demand, present, rs.getString("MaterialNo"), rs.getBigDecimal("Qty")));
+        jdbcTemplate.query(
+                "SELECT DISTINCT MaterialNo FROM dbo.PVA_EvbBom WHERE VersionNo = ?",
+                new Object[]{versionNo},
+                (RowCallbackHandler) rs -> {
+                    String part = partKey(rs.getString("MaterialNo"));
+                    if (!part.isEmpty()) {
+                        present.add(part);
+                    }
+                });
     }
 
     private static void addDemand(Map<String, BigDecimal> demand, Set<String> present,

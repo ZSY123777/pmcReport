@@ -34,6 +34,7 @@ CREATE TABLE dbo.PVA_EvbBom (
     UploadTime DATETIME NOT NULL CONSTRAINT DF_PVA_EvbBom_UploadTime DEFAULT (GETDATE()),
     VersionNo  CHAR(6) NOT NULL
 );
+-- 扩列见 sql/PVA_EvbBom.sql（单表 ALTER，含 MonthDemandJson / SixMonthDemand）
 
 IF OBJECT_ID(N'dbo.PVA_InventoryRule', N'U') IS NULL
 CREATE TABLE dbo.PVA_InventoryRule (
