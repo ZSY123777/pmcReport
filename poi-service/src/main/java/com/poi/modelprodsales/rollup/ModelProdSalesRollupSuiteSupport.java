@@ -12,7 +12,7 @@ public final class ModelProdSalesRollupSuiteSupport {
     }
 
     public static int rowsPerSuite(String sheetName) {
-        if (ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(sheetName)) {
+        if (ModelProdSalesConstants.isProjectSummarySheetName(sheetName)) {
             return ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
         }
         return ModelProdSalesLayout.ROWS_PER_BLOCK;
@@ -20,7 +20,7 @@ public final class ModelProdSalesRollupSuiteSupport {
 
     /** 数据区起始行（1-based Excel） */
     public static int dataStartRow1(String sheetName) {
-        if (ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(sheetName)) {
+        if (ModelProdSalesConstants.isProjectSummarySheetName(sheetName)) {
             return ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW + 1;
         }
         return ModelProdSalesLayout.ROW_DATA_START;

@@ -28,15 +28,11 @@ final class ModelProdSalesPersonalRollSupport {
     private ModelProdSalesPersonalRollSupport() {
     }
 
-    /** 滚动生成文件名：含目标月、来源月、源文件 ID，便于覆盖识别 */
+    /** 个人产销数据滚动下载名：产销填写_{目标月}.xlsx */
     static String rolledFileName(YearMonth sourcePeriod, YearMonth targetPeriod, int sourceFileId) {
         YearMonth src = sourcePeriod != null ? sourcePeriod : YearMonth.now();
         YearMonth dst = targetPeriod != null ? targetPeriod : src.plusMonths(1);
-        return "产销数据_"
-                + dst.getYear() + "年" + dst.getMonthValue() + "月"
-                + "_自" + src.getYear() + "年" + src.getMonthValue() + "月滚动"
-                + "_源" + sourceFileId
-                + ".xlsx";
+        return ModelProdSalesDownloadFileNames.forProdFillTemplate(dst);
     }
 
     /** 是否为由指定源文件滚动生成的下月文件（按文件名末尾源 ID 识别） */

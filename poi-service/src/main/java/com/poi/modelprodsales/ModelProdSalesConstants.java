@@ -11,10 +11,40 @@ public final class ModelProdSalesConstants {
     }
 
     /**
-     * 月集成最终名（个人产销数据叠加后的项目级源表）。
-     * 厂别 Sheet（如「1000」）公式直链此 Sheet；原名曾误用「产销汇总」。
+     * 月集成最终名（个人产销数据叠加后的项目级源表，表头/组合同「产销数据」）。
+     * 厂别 Sheet（如「1000」）公式直链此 Sheet。
      */
-    public static final String PROJECT_SUMMARY_SHEET_NAME = "项目汇总";
+    public static final String PROJECT_SUMMARY_SHEET_NAME = "项目";
+
+    /** 历史名；读旧文件时与 {@link #PROJECT_SUMMARY_SHEET_NAME} 等价 */
+    public static final String PROJECT_SUMMARY_SHEET_NAME_LEGACY = "项目汇总";
+
+    /** 是否为项目级源表（含历史名「项目汇总」） */
+    public static boolean isProjectSummarySheetName(String name) {
+        if (name == null) {
+            return false;
+        }
+        String t = name.trim();
+        return PROJECT_SUMMARY_SHEET_NAME.equals(t) || PROJECT_SUMMARY_SHEET_NAME_LEGACY.equals(t);
+    }
+
+    /** 查找项目级源表（优先「项目」，兼容「项目汇总」） */
+    public static org.apache.poi.ss.usermodel.Sheet findProjectSummarySheet(
+            org.apache.poi.ss.usermodel.Workbook wb) {
+        if (wb == null) {
+            return null;
+        }
+        org.apache.poi.ss.usermodel.Sheet s = wb.getSheet(PROJECT_SUMMARY_SHEET_NAME);
+        return s != null ? s : wb.getSheet(PROJECT_SUMMARY_SHEET_NAME_LEGACY);
+    }
+
+    public static int findProjectSummarySheetIndex(org.apache.poi.ss.usermodel.Workbook wb) {
+        if (wb == null) {
+            return -1;
+        }
+        int i = wb.getSheetIndex(PROJECT_SUMMARY_SHEET_NAME);
+        return i >= 0 ? i : wb.getSheetIndex(PROJECT_SUMMARY_SHEET_NAME_LEGACY);
+    }
 
     /**
      * 厂别加总表：同产品套各项 = 各厂别 Sheet（1000/2000…）对应格相加。
@@ -426,7 +456,7 @@ public final class ModelProdSalesConstants {
         return name == null ? null : wb.getSheet(name);
     }
 
-    /** 「1000」等厂别结果 Sheet（不含「项目汇总」「汇总」「产销数据」、不含公共坑位、不含误用的合并名） */
+    /** 「1000」等厂别结果 Sheet（不含「项目」「汇总」「产销数据」、不含公共坑位、不含误用的合并名） */
     public static boolean isPlantOutputSheetName(String name) {
         if (name == null || name.isEmpty()) {
             return false;
@@ -434,7 +464,7 @@ public final class ModelProdSalesConstants {
         String trimmed = name.trim();
         if (isSummarySheetName(trimmed)
                 || isGroupSummarySheetName(trimmed)
-                || PROJECT_SUMMARY_SHEET_NAME.equals(trimmed)
+                || isProjectSummarySheetName(trimmed)
                 || SHEET_PROD_SALES_DATA.equals(trimmed)
                 || isPublicSheetSlot(trimmed)) {
             return false;
@@ -471,14 +501,14 @@ public final class ModelProdSalesConstants {
 
     /**
      * 集成过程中可清掉的旧结果 Sheet（厂别表 / 加总表）。
-     * 个人填报「产销数据」不在此列；最终簿里「项目汇总」= 月集成重命名，在裁剪阶段处理。
+     * 个人填报「产销数据」不在此列；最终簿里「项目」= 月集成重命名，在裁剪阶段处理。
      */
     public static boolean isGeneratedOutputSheet(String name) {
         if (name == null || name.isEmpty()) {
             return false;
         }
-        if (SHEET_PROD_SALES_DATA.equals(name.trim())
-                || PROJECT_SUMMARY_SHEET_NAME.equals(name.trim())) {
+        String trimmed = name.trim();
+        if (SHEET_PROD_SALES_DATA.equals(trimmed) || isProjectSummarySheetName(trimmed)) {
             return false;
         }
         return isSummarySheetName(name) || isPlantOutputSheetName(name);

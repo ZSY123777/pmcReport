@@ -3,6 +3,7 @@ package com.poi.modelprodsales.rollup;
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesBundleAlignedLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Row;
@@ -12,6 +13,7 @@ import org.apache.poi.ss.usermodel.Workbook;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -32,21 +34,37 @@ public final class ModelProdSalesRollupHeaderValidator {
 
     public static List<ModelProdSalesRollupHeaderIssues> validate(
             Workbook workbook, String fileLabel, YearMonth period) {
+        return validateDetailed(workbook, fileLabel, period).issues;
+    }
+
+    /** 校验结果：问题列表 + 按表头反推的建议月版本 */
+    public static final class ValidateResult {
+        public final List<ModelProdSalesRollupHeaderIssues> issues;
+        public final YearMonth suggestedPeriod;
+
+        ValidateResult(List<ModelProdSalesRollupHeaderIssues> issues, YearMonth suggestedPeriod) {
+            this.issues = issues;
+            this.suggestedPeriod = suggestedPeriod;
+        }
+    }
+
+    public static ValidateResult validateDetailed(Workbook workbook, String fileLabel, YearMonth period) {
         List<ModelProdSalesRollupHeaderIssues> issues = new ArrayList<ModelProdSalesRollupHeaderIssues>();
+        YearMonth suggested = null;
         if (workbook == null) {
             issues.add(ModelProdSalesRollupHeaderIssues.workbookNote(fileLabel, "工作簿为空，无法校验表头"));
-            return issues;
+            return new ValidateResult(issues, null);
         }
         boolean hasProjectSummary = false;
         for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
-            if (ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(workbook.getSheetName(i))) {
+            if (ModelProdSalesConstants.isProjectSummarySheetName(workbook.getSheetName(i))) {
                 hasProjectSummary = true;
                 break;
             }
         }
         if (!hasProjectSummary) {
             issues.add(ModelProdSalesRollupHeaderIssues.workbookNote(fileLabel,
-                    "表头不对：缺少「项目汇总」工作表"));
+                    "缺少「项目」工作表，请上传完整的产销表"));
         }
 
         for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
@@ -55,10 +73,12 @@ public final class ModelProdSalesRollupHeaderValidator {
             List<String> expected;
             Set<String> allowedExtras;
             int headerRow;
-            if (ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(name)) {
+            boolean preferForSuggest = false;
+            if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
                 expected = expectedProjectActiveHeaders(period);
                 allowedExtras = new LinkedHashSet<String>(expectedProjectHistoryWeekLabels(period));
                 headerRow = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+                preferForSuggest = true;
             } else if (ModelProdSalesConstants.isSummarySheetName(name)
                     || ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                 // 有才验；没有不报错、叠表时跳过
@@ -71,7 +91,7 @@ public final class ModelProdSalesRollupHeaderValidator {
             Row row = sheet.getRow(headerRow);
             if (row == null || readNonEmptyHeaders(row).isEmpty()) {
                 issues.add(ModelProdSalesRollupHeaderIssues.sheetNote(fileLabel, name,
-                        "表头不对：找不到可用的表头，请用该月标准模板核对后再传"));
+                        "找不到可用的表头，请确认文件是否为产销表"));
                 continue;
             }
             List<String> actual = readNonEmptyHeaders(row);
@@ -80,9 +100,107 @@ public final class ModelProdSalesRollupHeaderValidator {
             if (!missing.isEmpty() || !unexpected.isEmpty()) {
                 issues.add(new ModelProdSalesRollupHeaderIssues(
                         fileLabel, name, missing, unexpected, null));
+                // 只按「项目汇总」反推版本月；厂别表含全年周列，最早周月会误判成 1 月
+                if (preferForSuggest) {
+                    YearMonth inferred = inferPeriodFromHeaders(actual);
+                    if (inferred != null) {
+                        suggested = inferred;
+                    }
+                }
             }
         }
-        return issues;
+        return new ValidateResult(issues, suggested);
+    }
+
+    /**
+     * 按「项目汇总」表头反推月版本锚点（勿用于厂别表）。
+     * <ol>
+     *   <li>从左到右第一个 {@code yyyy-MM} 远月列 − 3 个月（远月从锚点+3 起）</li>
+     *   <li>否则取周列月份中，末尾连续段的最后 3 个月之首（跳过历史周，避免误判成 1 月）</li>
+     * </ol>
+     */
+    public static YearMonth inferPeriodFromHeaders(List<String> actualHeaders) {
+        if (actualHeaders == null || actualHeaders.isEmpty()) {
+            return null;
+        }
+        List<YearMonth> weekMonthsInOrder = new ArrayList<YearMonth>();
+        Set<YearMonth> weekSeen = new LinkedHashSet<YearMonth>();
+        YearMonth firstFarMonthLtr = null;
+        for (String raw : actualHeaders) {
+            if (raw == null || raw.trim().isEmpty()) {
+                continue;
+            }
+            String label = raw.trim();
+            int[] week = ModelProdSalesBundleAlignedLayout.parseWeekLabel(label);
+            if (week != null) {
+                YearMonth ym = YearMonth.of(week[0], week[1]);
+                if (weekSeen.add(ym)) {
+                    weekMonthsInOrder.add(ym);
+                }
+                continue;
+            }
+            if (firstFarMonthLtr == null) {
+                YearMonth monthYm = parseMonthHeader(label);
+                if (monthYm != null) {
+                    firstFarMonthLtr = monthYm;
+                }
+            }
+        }
+        if (firstFarMonthLtr != null) {
+            return firstFarMonthLtr.minusMonths(3);
+        }
+        List<YearMonth> suffix = consecutiveYearMonthSuffix(weekMonthsInOrder);
+        if (suffix.size() >= 3) {
+            return suffix.get(suffix.size() - 3);
+        }
+        if (!suffix.isEmpty()) {
+            return suffix.get(0);
+        }
+        return null;
+    }
+
+    /** 取列表末尾一段「逐月连续」的 YearMonth（如 …8,9,10,11,12 → 8..12）。 */
+    static List<YearMonth> consecutiveYearMonthSuffix(List<YearMonth> monthsInOrder) {
+        if (monthsInOrder == null || monthsInOrder.isEmpty()) {
+            return Collections.emptyList();
+        }
+        int end = monthsInOrder.size() - 1;
+        int start = end;
+        while (start > 0) {
+            YearMonth prev = monthsInOrder.get(start - 1);
+            YearMonth cur = monthsInOrder.get(start);
+            if (prev.plusMonths(1).equals(cur)) {
+                start--;
+            } else {
+                break;
+            }
+        }
+        return new ArrayList<YearMonth>(monthsInOrder.subList(start, end + 1));
+    }
+
+    /** {@code 2027-02} / {@code 2027/02} */
+    static YearMonth parseMonthHeader(String label) {
+        if (label == null || label.trim().isEmpty()) {
+            return null;
+        }
+        String t = label.trim().replace('/', '-');
+        String[] p = t.split("-");
+        if (p.length < 2) {
+            return null;
+        }
+        try {
+            int y = Integer.parseInt(p[0].trim());
+            int m = Integer.parseInt(p[1].trim());
+            if (y < 100) {
+                y += 2000;
+            }
+            if (m < 1 || m > 12) {
+                return null;
+            }
+            return YearMonth.of(y, m);
+        } catch (Exception ex) {
+            return null;
+        }
     }
 
     /** 项目汇总：固定列 + 近窗周 + 远月（与个人日期模板活跃表头一致） */

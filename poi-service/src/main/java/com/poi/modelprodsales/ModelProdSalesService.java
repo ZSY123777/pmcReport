@@ -41,10 +41,14 @@ public interface ModelProdSalesService {
     Map<String, Object> generateTemplateAndSave(boolean formulaMode, String years, boolean includeSampleBlock)
             throws Exception;
 
-    Map<String, Object> clearIntegrateHistory();
+    /** 清空公式/数据版导出历史（仅管理用户） */
+    Map<String, Object> clearIntegrateHistory(String username);
 
-    /** 公式版 / 数据版导出历史（不含二进制） */
-    List<Map<String, Object>> listIntegrateHistory();
+    /**
+     * 公式版 / 数据版导出历史（不含二进制）。
+     * 普通用户仅本人；管理用户看全部。
+     */
+    List<Map<String, Object>> listIntegrateHistory(String username);
 
     /**
      * 六步「表头」弹窗：从库表读取列号 / 表头名 / 分行|合并，动态列按 period 展开。
@@ -62,7 +66,7 @@ public interface ModelProdSalesService {
     Map<String, Object> uploadMasterWorkbook(MultipartFile file, String username) throws Exception;
 
     /**
-     * 上传个人产销数据：抽取 Sheet「产销数据」，校验表头，按月版本落库。
+     * 上传个人产销数据：取第一个 Sheet（不校验名），强校验表头与数据行，按月版本落库。
      * @param period 月版本 yyyy-MM
      * @param overwriteFileId 非空时覆盖该条当前记录（旧内容写入历史分类），不新增主列表行
      */
@@ -79,14 +83,23 @@ public interface ModelProdSalesService {
     /** 当前用户主数据模板文件记录（新→旧） */
     List<Map<String, Object>> listMasterFiles(String username);
 
-    /** 当前用户个人产销数据（可按 period 过滤；period 空=全部） */
+    /**
+     * 个人产销数据（可按 period 过滤；period 空=可见范围内全部）。
+     * 普通用户仅本人；管理用户看全部。
+     */
     List<Map<String, Object>> listPersonalFiles(String username, String period);
 
-    /** 某月版本下全员个人上传概览（管理员视角收集进度） */
-    List<Map<String, Object>> listPersonalFilesByPeriod(String period);
+    /**
+     * 某月版本下个人上传列表。
+     * 普通用户仅本人；管理用户看全员（收集进度）。
+     */
+    List<Map<String, Object>> listPersonalFilesByPeriod(String period, String username);
 
-    /** 按月集成结果列表 */
-    List<Map<String, Object>> listPersonalBundles();
+    /**
+     * 按月集成结果列表。
+     * 普通用户仅本人；管理用户看全部。
+     */
+    List<Map<String, Object>> listPersonalBundles(String username);
 
     /**
      * 四步轻量修订指纹（不含 file_data）：用于前端轮询比对，有变化再刷新对应步骤。
@@ -127,6 +140,17 @@ public interface ModelProdSalesService {
      */
     ExcelFileWithAccess buildFinalNextMonthWorkbook(Integer fileId, String username) throws Exception;
 
+    /**
+     * 异步滚动生成下一月：校验通过后立即入队，真正入库完成后回调。
+     * 刷新页面不中断；列表 Guard 可见「生成中」。公式/数据→直接生成区，手改→手改区。
+     *
+     * @param onSuccess 入库成功（含 file_id）；在后台线程调用
+     * @param onError   失败信息；在后台线程调用（校验失败则本方法直接抛）
+     */
+    void enqueueRollFinalNextMonth(Integer fileId, String username,
+                                   java.util.function.Consumer<Map<String, Object>> onSuccess,
+                                   java.util.function.Consumer<String> onError);
+
     /** @deprecated 请用 {@link #listMasterFiles(String)} */
     Map<String, Object> getLatestMasterWorkbookMeta(String username);
 
@@ -135,8 +159,11 @@ public interface ModelProdSalesService {
 
     Map<String, Object> exportFinalReportAndSave(String mode, Integer bundleFileId, String username) throws Exception;
 
-    /** 当月已确认产销表（第 6 步汇总勾选源；每人每月一份） */
-    List<Map<String, Object>> listRollupSources(String period);
+    /**
+     * 当月已确认 + 手改源（第五步确认表 / 第四步手改 / 第六步勾选）。
+     * 普通用户仅本人；管理用户看全部（汇总时需看所有已确认）。
+     */
+    List<Map<String, Object>> listRollupSources(String period, String username);
 
     /** 当前用户在该月可确认的候选（直接生成 + 手改） */
     List<Map<String, Object>> listConfirmCandidates(String period, String username);
@@ -153,21 +180,38 @@ public interface ModelProdSalesService {
     /** 取消确认（回退）：删除本人该月确认记录 */
     Map<String, Object> unconfirmProdSales(String period, String username);
 
-    /** 上传手改产销表（按月入库，校验同月标准表头） */
-    Map<String, Object> uploadRollupEditedWorkbook(MultipartFile file, String username, String period)
+    /**
+     * 上传手改产销表（按月入库，校验同月标准表头）。
+     * 若「瓶颈投产-物料 &gt; 投产计划-DP」且未 {@code acceptBnDpWarning}，返回
+     * {@code need_bn_dp_confirm=true} 与 warnings，不入库；确认后带 true 再传。
+     */
+    Map<String, Object> uploadRollupEditedWorkbook(MultipartFile file, String username, String period,
+                                                   boolean acceptBnDpWarning)
             throws Exception;
 
-    /** 勾选「已确认」产销表生成第 6 步产销汇总；mode=formula|data */
+    /**
+     * 勾选「已确认」产销表生成第 6 步产销汇总；mode=formula|data。
+     * 仅管理用户可执行。
+     */
     Map<String, Object> rollupProdSalesAndSave(String period, List<Integer> selectedFileIds, String username,
                                                String mode)
             throws Exception;
 
-    /** 产销汇总结果历史 */
+    /**
+     * 产销汇总结果历史（普通用户与管理用户均可看全部）。
+     */
     List<Map<String, Object>> listRollupHistory(String period);
 
     /**
-     * 删除已上传文件（公共坑位 / 主数据 / 个人数据区）。
-     * 主数据与个人数据仅本人可删；公共坑位登录用户可删。
+     * 当前用户在机种产销页的角色：普通 / 管理。
+     * 判定来自门户 pageKey（modelProdSales / modelProdSalesManager）；超级管理员恒为管理且无限制。
+     * keys: isPageManager, roleLabel, isGlobalManager
+     */
+    Map<String, Object> getPageManagerMe(String username);
+
+    /**
+     * 删除已上传文件。
+     * 公共/主数据：登录用户可删；个人相关与终表：本人或管理用户可删。
      */
     Map<String, Object> deleteUploadedFile(Integer fileId, String username);
 

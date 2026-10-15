@@ -150,12 +150,14 @@
                 :title="currentTitle"
                 @load="onEmbedFrameLoad"
               />
-              <!-- iframe 内点击不会冒泡；已聚焦时 window.blur 也不再触发，用遮罩保证点内容能收起侧栏 -->
+              <!-- iframe 内点击不会冒泡；已聚焦时 window.blur 也不再触发，用遮罩保证点内容能收起侧栏。
+                   遮罩会挡住滚轮，故在此把 wheel 转发给 iframe 内滚动容器，侧栏展开时也能滑页面。 -->
               <div
                 v-if="embedSrc && !sideCollapsed"
                 class="main-embed-clickcatch"
                 aria-hidden="true"
                 @pointerdown="onEmbedClickCatch"
+                @wheel="onEmbedWheelCatch"
               />
               <div v-if="!embedSrc" class="main-home" v-loading="profileLoading">
                 <div class="main-cockpit" aria-label="个人中心驾驶舱">
@@ -379,7 +381,8 @@ export default {
               label: '机种产销数据表 · 公式版/数据版',
               desc: '产销汇总',
               path: '/modelProdSales',
-              type: 'danger'
+              type: 'danger',
+              hint: '页面授权分「普通 / 管理」；管理可看全部并汇总'
             },
             {
               pageKey: 'webFetch',
@@ -697,6 +700,10 @@ export default {
     canShowPortalItem(pageKey, visible) {
       if (!pageKey || !visible) return true
       if (visible.has(pageKey)) return true
+      // 产销汇总：普通或管理任一授权即可进页（页内能力由后端按管理 pageKey 区分）
+      if (pageKey === 'modelProdSales') {
+        return visible.has('modelProdSales') || visible.has('modelProdSalesManager')
+      }
       if (pageKey === 'pvaInventoryEdit' || pageKey === 'pvaInventoryExport') {
         return visible.has('pvaInventoryEdit') || visible.has('pvaReport') || visible.has('pvaDashboard') || visible.has('pvaProjectList')
       }
@@ -796,6 +803,63 @@ export default {
       e.preventDefault()
       e.stopPropagation()
       this.requestSideCollapse()
+    },
+    /**
+     * 侧栏展开时遮罩盖住 iframe，滚轮到不了子页。
+     * 把 delta 转给 iframe 内主滚动区（如产销 .mps-content），不收起侧栏。
+     */
+    onEmbedWheelCatch(e) {
+      if (e.ctrlKey) return
+      const frame = this.$refs.embedFrame
+      if (!frame) return
+      let doc
+      let win
+      try {
+        doc = frame.contentDocument
+        win = frame.contentWindow
+      } catch (_) {
+        return
+      }
+      if (!doc || !win) return
+
+      const canScrollY = (el) =>
+        !!el && el.scrollHeight > el.clientHeight + 1
+
+      const preferred =
+        doc.querySelector('.mps-content')
+        || doc.querySelector('.paper-warm-root [class$="-content"]')
+        || doc.querySelector('.main-scroll, .page-scroll, .content-scroll')
+
+      let scroller = canScrollY(preferred) ? preferred : null
+      if (!scroller) {
+        const nodes = doc.querySelectorAll('div, main, section, article')
+        for (let i = 0; i < nodes.length; i++) {
+          const el = nodes[i]
+          let oy = ''
+          try {
+            oy = win.getComputedStyle(el).overflowY
+          } catch (_) {
+            continue
+          }
+          if (
+            (oy === 'auto' || oy === 'scroll' || oy === 'overlay')
+            && canScrollY(el)
+            && el.clientHeight > 120
+          ) {
+            scroller = el
+            break
+          }
+        }
+      }
+      if (!scroller) {
+        const se = doc.scrollingElement || doc.documentElement
+        if (canScrollY(se)) scroller = se
+      }
+      if (!scroller) return
+
+      e.preventDefault()
+      e.stopPropagation()
+      scroller.scrollTop += e.deltaY
     },
     /** iframe 内点击不会冒泡，靠窗口失焦判断（遮罩的兜底） */
     onWindowBlurForIframe() {

@@ -12,6 +12,11 @@ import java.util.Map;
  */
 public final class PortalPageCatalog {
 
+    /** 机种产销 · 普通用户（仅本人数据；可看终表历史） */
+    public static final String PAGE_MODEL_PROD_SALES = "modelProdSales";
+    /** 机种产销 · 管理用户（看全部 + 可产销汇总） */
+    public static final String PAGE_MODEL_PROD_SALES_MANAGER = "modelProdSalesManager";
+
     private PortalPageCatalog() {
     }
 
@@ -22,7 +27,8 @@ public final class PortalPageCatalog {
         add(list, "materialCost", "月度物耗", "数据与计划", "/materialCost");
         add(list, "mtrPartQuery", "料号查询", "数据与计划", "/mtrPartQuery/");
         add(list, "bottleneck", "瓶颈集成", "脚本与工具", "/bottleneck");
-        add(list, "modelProdSales", "产销汇总", "脚本与工具", "/modelProdSales");
+        add(list, PAGE_MODEL_PROD_SALES, "产销汇总（普通）", "脚本与工具", "/modelProdSales");
+        add(list, PAGE_MODEL_PROD_SALES_MANAGER, "产销汇总（管理）", "脚本与工具", "/modelProdSales");
         add(list, "webFetch", "工单统计批量", "脚本与工具", "/webFetch/");
         add(list, "webFetch2", "工单制程批量", "脚本与工具", "/webFetch2/");
         add(list, "agentCommand", "测试 Agent", "测试页面", "/agentCommand/");
@@ -47,6 +53,18 @@ public final class PortalPageCatalog {
             keys.add(String.valueOf(p.get("pageKey")));
         }
         return keys;
+    }
+
+    /** 全员默认角色：含产销汇总普通，不含管理（避免默认人人可汇总） */
+    public static List<String> defaultRolePageKeys() {
+        List<String> keys = new ArrayList<>(allPageKeys());
+        keys.remove(PAGE_MODEL_PROD_SALES_MANAGER);
+        return keys;
+    }
+
+    public static boolean isModelProdSalesAccessKey(String pageKey) {
+        return PAGE_MODEL_PROD_SALES.equals(pageKey)
+                || PAGE_MODEL_PROD_SALES_MANAGER.equals(pageKey);
     }
 
     private static void add(List<Map<String, Object>> list, String pageKey, String title, String groupName, String path) {

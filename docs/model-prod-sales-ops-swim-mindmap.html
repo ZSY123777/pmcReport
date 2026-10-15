@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>机种产销 · 操作泳道图</title>
+  <style>
+    :root {
+      --bg: #f6f7f8;
+      --panel: #ffffff;
+      --text: #1a1a1a;
+      --muted: #6b7280;
+      --border: #d8dce3;
+      --accent: #2563eb;
+      --on-accent: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header { padding: 10px 20px 0; }
+    .sub { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      padding: 8px 20px 12px;
+    }
+    .toolbar label { font-size: 12px; color: var(--muted); }
+    button {
+      border: 1px solid var(--border); background: var(--panel); color: var(--text);
+      border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer;
+    }
+    button.active {
+      background: var(--accent); border-color: var(--accent); color: var(--on-accent);
+    }
+    .layout {
+      display: flex; gap: 12px; align-items: stretch;
+      padding: 0 12px 12px;
+      height: calc(100vh - 96px);
+      min-height: 520px;
+    }
+    .stage {
+      flex: 1 1 auto; min-width: 0;
+      border: 1px solid var(--border); border-radius: 8px;
+      background: var(--panel); overflow: auto;
+    }
+    svg {
+      display: block;
+      width: auto;
+      max-width: 100%;
+      height: auto;
+      /* 用 viewBox 等比缩放，避免浏览器放大缩小时被拉扁/顶上一小条 */
+    }
+    .detail {
+      flex: 0 0 clamp(300px, 22vw, 420px);
+      width: clamp(300px, 22vw, 420px);
+      border: 1px solid var(--border); border-radius: 8px;
+      background: var(--panel); padding: 14px 16px;
+      overflow: auto; height: 100%;
+    }
+    .detail h2 {
+      margin: 0 0 10px; font-size: 20px; font-weight: 600;
+    }
+    .detail .lane-tag {
+      display: inline-block; font-size: 13px; color: var(--muted);
+      margin-bottom: 12px;
+    }
+    .detail ul {
+      margin: 0; padding-left: 20px; font-size: 16px; line-height: 1.75; color: var(--text);
+    }
+    .detail li { margin-bottom: 10px; }
+    .detail .empty {
+      color: var(--muted); font-size: 15px; line-height: 1.7; margin: 0;
+    }
+    .hint {
+      padding: 0 20px 24px; font-size: 12px; color: var(--muted); line-height: 1.6;
+    }
+    @media (max-width: 900px) {
+      .layout { flex-direction: column; }
+      .detail { flex: none; width: 100%; max-height: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <p class="sub" id="page-sub">表头蓝箭头=阶段推进；泳道内可上下连，跨泳道可左右连；节点淡灰箭头不抢眼。点步骤看白话说明。</p>
+  </header>
+  <div class="toolbar">
+    <button type="button" id="btn-clear">清除高亮</button>
+  </div>
+  <div class="layout">
+    <div class="stage" id="stage"></div>
+    <aside class="detail" id="detail" aria-live="polite">
+      <p class="empty">请点击左侧任意步骤，这里会用白话说明这一步在干什么、成功长什么样、失败会怎样。</p>
+    </aside>
+  </div>
+  <div class="hint" id="page-hint">
+    表头蓝色箭头= 阶段推进。节点淡灰箭头=步骤流转（泳道内上下 / 跨泳道左右）。实线=前进，虚线=回跳。<br />
+    用法：复制本文件，只改下方 META / LANES / NODES / EDGES。
+  </div>
+
+  <script>
+
+
+    // ========== 只改这一段数据 ==========
+    const META = {
+      title: "机种产销 · 操作泳道图",
+      sub: "按说明书六步：谁做什么、点哪里、何时选月。表头蓝箭头=阶段推进；泳道内可上下连，跨泳道可左右连；节点淡灰箭头不抢眼。点步骤看白话说明。",
+      hint: "本图只讲操作路径。填写行 / 厂别公式 / 校验规则见「规则逻辑泳道图」。<br />细则以页面「机种产销数据表 · 操作说明」为准。",
+    };
+
+    const LANES = [
+      { key: "A", letter: "A", date: "登录", title: "进入页面" },
+      { key: "B", letter: "B", date: "第一步", title: "公共数据" },
+      { key: "C", letter: "C", date: "第二步", title: "项目信息与填写" },
+      { key: "D", letter: "D", date: "第三步", title: "生成产销表" },
+      { key: "E", letter: "E", date: "第四步", title: "存储 · 手改" },
+      { key: "F", letter: "F", date: "第五步", title: "确认" },
+      { key: "G", letter: "G", date: "第六步", title: "产销汇总" },
+      { key: "H", letter: "H", date: "终表", title: "下载终表" },
+    ];
+
+    const NODES = [
+      {
+        id: "start",
+        label: "登录并打开机种产销",
+        kind: "start",
+        lane: "A",
+        detail: [
+          "需登录后进入「机种产销数据表」。",
+          "成功：左栏可见六步。失败：未登录或无权限。",
+        ],
+      },
+      {
+        id: "open_guide",
+        label: "可打开操作说明书",
+        kind: "action",
+        lane: "A",
+        detail: [
+          "点「操作说明书」看全文；其中有本操作泳道图与规则逻辑泳道图链接。",
+        ],
+      },
+      {
+        id: "pcs_up",
+        label: "上传公共数据 PCS",
+        kind: "action",
+        lane: "B",
+        detail: [
+          "上传 PCS；须含 Sheet「PCS_DP_DETAIL」（名称包含亦可）。",
+          "同坑位再传覆盖。不必选月。",
+        ],
+      },
+      {
+        id: "pcs_ok",
+        label: "公共数据是否可用？",
+        kind: "decision",
+        lane: "B",
+        detail: ["有 PCS_DP_DETAIL → 继续；没有 → 换文件重传。"],
+      },
+      {
+        id: "pcs_fail",
+        label: "重传公共数据",
+        kind: "fail",
+        lane: "B",
+        detail: ["缺少 PCS_DP_DETAIL 时后续生成无依据，请修正后重传。"],
+      },
+      {
+        id: "proj_up",
+        label: "上传项目信息",
+        kind: "action",
+        lane: "C",
+        detail: ["上传项目信息；本人可删自己的。"],
+      },
+      {
+        id: "tpl",
+        label: "选月 · 生成填写模板",
+        kind: "action",
+        lane: "C",
+        detail: [
+          "弹窗选月，下载「产销填写」Excel。",
+          "按说明书改「销售预测（厂别）」并填数量/比例后回传。",
+        ],
+      },
+      {
+        id: "fill_up",
+        label: "上传填写表",
+        kind: "action",
+        lane: "C",
+        detail: ["填完后上传，供第三步勾选生成。"],
+      },
+      {
+        id: "gen_click",
+        label: "点公式版或数据版",
+        kind: "action",
+        lane: "D",
+        detail: [
+          "弹窗内选目标月并勾选个人填写 Excel。",
+          "页面此处不必先选月。生成较久时勿重复连点。",
+        ],
+      },
+      {
+        id: "gen_pass",
+        label: "生成是否成功？",
+        kind: "decision",
+        lane: "D",
+        detail: [
+          "厂别不合规会失败（见规则图）。",
+          "瓶颈>DP 标红提醒（空/0 按 0；只比已选月及之后周），不中断。成功写入直接生成区。",
+        ],
+      },
+      {
+        id: "gen_fail",
+        label: "失败 · 回改填写表",
+        kind: "fail",
+        lane: "D",
+        detail: ["回到第二步改填写表并重传，再生成。"],
+      },
+      {
+        id: "gen_ok",
+        label: "进入存储区",
+        kind: "ok",
+        lane: "D",
+        detail: ["个人产销表已在第四步「直接生成区」（产销_公式/数据_{M月}.xlsx）。"],
+      },
+      {
+        id: "store_month",
+        label: "选目标月看产出",
+        kind: "action",
+        lane: "E",
+        detail: [
+          "必须先选月。左=直接生成区；右=可选手改回传（表头须当月）。",
+          "行内可「生成下月」：入库到下一月并切月（刷新不断任务）。",
+        ],
+      },
+      {
+        id: "hand",
+        label: "要手改回传吗？",
+        kind: "decision",
+        lane: "E",
+        detail: ["可选。不手改则直接对生成区文件点确认。"],
+      },
+      {
+        id: "hand_up",
+        label: "手改后回传",
+        kind: "action",
+        lane: "E",
+        detail: [
+          "表头须对应当月，否则后续确认会不对（能反推则提示建议月）。",
+          "上传前校验瓶颈>DP：空/0 按 0；只比已选月及之后周；有超限则确认框：取消不上传，或仍上传并标红入库。",
+        ],
+      },
+      {
+        id: "click_confirm",
+        label: "行内点「确认」",
+        kind: "action",
+        lane: "E",
+        detail: ["进入第五步：人+月唯一确认。"],
+      },
+      {
+        id: "uniq",
+        label: "本月能否确认？",
+        kind: "decision",
+        lane: "F",
+        detail: [
+          "每人每月仅一份已确认生效；他人已确认则你不能占位。",
+          "换表须先「取消确认」。",
+        ],
+      },
+      {
+        id: "cancel",
+        label: "取消确认再换表",
+        kind: "action",
+        lane: "F",
+        detail: ["取消后可对另一份表再确认。"],
+      },
+      {
+        id: "confirmed",
+        label: "已确认生效",
+        kind: "ok",
+        lane: "F",
+        detail: ["可被第六步勾选。确认后沿用公式/数据文件名：产销_公式_{M月}.xlsx / 产销_数据_{M月}.xlsx。"],
+      },
+      {
+        id: "pick",
+        label: "勾选已确认表并调序",
+        kind: "action",
+        lane: "G",
+        detail: [
+          "仅管理用户可汇总。只勾已确认表；顺序=终表纵向叠套顺序。",
+          "必须选月，且与确认同月。普通用户可看终表历史。",
+        ],
+      },
+      {
+        id: "mode",
+        label: "带公式 / 纯数据？",
+        kind: "decision",
+        lane: "G",
+        detail: [
+          "带公式：保留并重写行偏移，适合继续改公式。",
+          "纯数据：落成数值，适合定稿。",
+        ],
+      },
+      {
+        id: "rollup_f",
+        label: "跑汇总（带公式）",
+        kind: "action",
+        lane: "G",
+        detail: ["按序叠「项目 / 汇总 / 1000…」，保留活公式；跨表引用旧名「项目汇总」会改写。"],
+      },
+      {
+        id: "rollup_d",
+        label: "跑汇总（纯数据）",
+        kind: "action",
+        lane: "G",
+        detail: ["按序叠表，公式全部落成数值/文本。"],
+      },
+      {
+        id: "final",
+        label: "下载产销汇总表",
+        kind: "end",
+        lane: "H",
+        detail: [
+          "产出：产销汇总_{M月}.xlsx（如 产销汇总_11月.xlsx）。",
+          "成功：终表可打开且叠套顺序正确。仅管理用户可执行汇总。",
+        ],
+      },
+    ];
+
+    const EDGES = [
+      { from: "start", to: "open_guide" },
+      { from: "open_guide", to: "pcs_up" },
+      { from: "pcs_up", to: "pcs_ok" },
+      { from: "pcs_ok", to: "pcs_fail", label: "无" },
+      { from: "pcs_ok", to: "proj_up", label: "有" },
+      { from: "pcs_fail", to: "pcs_up", label: "重传" },
+      { from: "proj_up", to: "tpl" },
+      { from: "tpl", to: "fill_up" },
+      { from: "fill_up", to: "gen_click" },
+      { from: "gen_click", to: "gen_pass" },
+      { from: "gen_pass", to: "gen_fail", label: "失败" },
+      { from: "gen_pass", to: "gen_ok", label: "成功" },
+      { from: "gen_fail", to: "fill_up", label: "回改" },
+      { from: "gen_ok", to: "store_month" },
+      { from: "store_month", to: "hand" },
+      { from: "hand", to: "hand_up", label: "是" },
+      { from: "hand", to: "click_confirm", label: "否" },
+      { from: "hand_up", to: "click_confirm" },
+      { from: "click_confirm", to: "uniq" },
+      { from: "uniq", to: "cancel", label: "需换表" },
+      { from: "uniq", to: "confirmed", label: "可确认" },
+      { from: "cancel", to: "click_confirm", label: "再确认" },
+      { from: "confirmed", to: "pick" },
+      { from: "pick", to: "mode" },
+      { from: "mode", to: "rollup_f", label: "带公式" },
+      { from: "mode", to: "rollup_d", label: "纯数据" },
+      { from: "rollup_f", to: "final" },
+      { from: "rollup_d", to: "final" },
+    ];
+    // ========== 数据结束 ==========
+
+    document.getElementById("page-sub").textContent = META.sub;
+    document.getElementById("page-hint").innerHTML = META.hint;
+    document.title = META.title;
+
+
+
+    const state = { focus: null };
+    const byId = Object.fromEntries(NODES.map((n) => [n.id, n]));
+    const laneIndex = Object.fromEntries(LANES.map((l, i) => [l.key, i]));
+    const laneByKey = Object.fromEntries(LANES.map((l) => [l.key, l]));
+
+    function metrics() {
+      const stage = document.getElementById("stage");
+      const vw = window.innerWidth || 1400;
+      // 用舞台实际宽度；不够则横向滚动，避免硬塞扁泳道
+      const stageW = stage && stage.clientWidth > 80 ? stage.clientWidth : Math.max(720, vw - 360);
+      const minLane = 168;
+      const fitLane = Math.floor((stageW - 24) / Math.max(1, LANES.length));
+      const laneW = Math.max(minLane, Math.min(230, fitLane > 0 ? fitLane : minLane));
+      const padX = Math.max(12, Math.round(laneW * 0.05));
+      const nodeW = Math.min(laneW - 20, Math.max(150, Math.round(laneW * 0.88)));
+      const headerH = Math.max(44, Math.min(56, Math.round(laneW * 0.24)));
+      const nodeH = Math.max(44, Math.round(nodeW * 0.3));
+      const padY = Math.max(18, Math.round(nodeH * 0.4));
+      // 行距跟节点走，不跟视口高度硬撑——放大缩小后不再挤成顶上一小条
+      const rowGap = Math.max(58, Math.round(nodeH + 18));
+      return {
+        laneW, headerH, nodeW, nodeH, rowGap, padX, padY,
+        fontHead: Math.max(13, Math.min(16, Math.round(laneW * 0.08))),
+        fontSub: Math.max(11, Math.min(14, Math.round(laneW * 0.06))),
+        fontNode: Math.max(12, Math.min(15, Math.round(nodeW * 0.084))),
+        fontEdge: Math.max(11, Math.min(13, Math.round(laneW * 0.055))),
+      };
+    }
+
+    function kindFill(kind) {
+      if (kind === "start" || kind === "end") return "#2563eb";
+      if (kind === "decision") return "#e5e7eb";
+      if (kind === "fail") return "#f3f4f6";
+      if (kind === "ok") return "#dbeafe";
+      return "#ffffff";
+    }
+    function kindText(kind) {
+      return kind === "start" || kind === "end" ? "#ffffff" : "#1a1a1a";
+    }
+
+    function positions(m) {
+      const rowOf = {};
+      const counters = {};
+      for (const n of NODES) {
+        const r = counters[n.lane] || 0;
+        counters[n.lane] = r + 1;
+        rowOf[n.id] = r;
+      }
+      const pos = {};
+      for (const n of NODES) {
+        const li = laneIndex[n.lane];
+        const laneLeft = m.padX + li * m.laneW;
+        const cx = laneLeft + m.laneW / 2;
+        const x = cx - m.nodeW / 2;
+        const y = m.headerH + m.padY + rowOf[n.id] * m.rowGap;
+        pos[n.id] = { x, y, cx, cy: y + m.nodeH / 2 };
+      }
+      pos.__maxRow = Math.max(0, ...Object.values(counters)) - 1;
+      return pos;
+    }
+
+    /** 同泳道画上下；跨泳道画左右 */
+    function edgePath(pa, pb, sameLane, span, m) {
+      if (sameLane) {
+        const aCx = pa.x + m.nodeW / 2;
+        const bCx = pb.x + m.nodeW / 2;
+        const goingDown = pa.y + m.nodeH / 2 <= pb.y + m.nodeH / 2;
+        const y1 = goingDown ? pa.y + m.nodeH : pa.y;
+        const y2 = goingDown ? pb.y : pb.y + m.nodeH;
+        const midY = (y1 + y2) / 2;
+        return {
+          d: "M " + aCx + " " + y1 + " C " + aCx + " " + midY + ", " + bCx + " " + midY + ", " + bCx + " " + y2,
+          lx: (aCx + bCx) / 2 + 14,
+          ly: midY,
+        };
+      }
+      const aCy = pa.y + m.nodeH / 2;
+      const bCy = pb.y + m.nodeH / 2;
+      const goingRight = pa.x + m.nodeW / 2 <= pb.x + m.nodeW / 2;
+      const x1 = goingRight ? pa.x + m.nodeW : pa.x;
+      const x2 = goingRight ? pb.x : pb.x + m.nodeW;
+      const spread = Math.max(40, Math.min(160, 32 + Math.abs(span) * 22));
+      const c1x = goingRight ? x1 + spread : x1 - spread;
+      const c2x = goingRight ? x2 - spread : x2 + spread;
+      return {
+        d: "M " + x1 + " " + aCy + " C " + c1x + " " + aCy + ", " + c2x + " " + bCy + ", " + x2 + " " + bCy,
+        lx: (x1 + x2) / 2,
+        ly: (aCy + bCy) / 2 - 4,
+      };
+    }
+
+    function relatedSet() {
+      if (!state.focus) return null;
+      const s = new Set([state.focus]);
+      for (const e of EDGES) {
+        if (e.from === state.focus || e.to === state.focus) {
+          s.add(e.from);
+          s.add(e.to);
+        }
+      }
+      return s;
+    }
+
+    function renderDetail() {
+      const box = document.getElementById("detail");
+      const n = state.focus ? byId[state.focus] : null;
+      if (!n) {
+        box.innerHTML =
+          '<p class="empty">请点击左侧任意步骤，这里会用白话说明这一步在干什么、成功长什么样、失败会怎样。</p>';
+        return;
+      }
+      const lane = laneByKey[n.lane];
+      const head = lane.letter + " · " + lane.title;
+      const lis = (n.detail || []).map((t) => "<li>" + t + "</li>").join("");
+      box.innerHTML =
+        "<h2>" +
+        n.label +
+        '</h2><div class="lane-tag">所属阶段：' +
+        head +
+        "</div><ul>" +
+        lis +
+        "</ul>";
+    }
+
+    function render() {
+      const m = metrics();
+      const pos = positions(m);
+      const maxOrder = pos.__maxRow;
+      const contentH =
+        m.headerH + m.padY + maxOrder * m.rowGap + m.nodeH + m.padY;
+      const bodyH = contentH;
+      const width = m.padX * 2 + LANES.length * m.laneW;
+      const related = relatedSet();
+      const NS = "http://www.w3.org/2000/svg";
+      const stage = document.getElementById("stage");
+      stage.replaceChildren();
+
+      const edges = EDGES.filter((e) => byId[e.from] && byId[e.to]).map((e) => {
+        const a = byId[e.from], b = byId[e.to];
+        const span = laneIndex[b.lane] - laneIndex[a.lane];
+        const sameLane = a.lane === b.lane;
+        const back = sameLane
+          ? pos[e.to].y < pos[e.from].y
+          : span < 0;
+        return Object.assign(
+          {
+            span: span,
+            sameLane: sameLane,
+            back: back,
+            far: !sameLane && Math.abs(span) >= 2,
+          },
+          e,
+          edgePath(pos[e.from], pos[e.to], sameLane, span, m),
+        );
+      });
+
+      const svg = document.createElementNS(NS, "svg");
+      svg.setAttribute("viewBox", "0 0 " + width + " " + bodyH);
+      svg.setAttribute("width", String(width));
+      svg.setAttribute("height", String(bodyH));
+      svg.setAttribute("preserveAspectRatio", "xMinYMin meet");
+      svg.style.width = width + "px";
+      svg.style.maxWidth = "100%";
+      svg.style.height = "auto";
+
+      const defs = document.createElementNS(NS, "defs");
+      function addMarker(id, fill) {
+        const marker = document.createElementNS(NS, "marker");
+        marker.setAttribute("id", id);
+        marker.setAttribute("viewBox", "0 0 10 10");
+        marker.setAttribute("refX", "9");
+        marker.setAttribute("refY", "5");
+        marker.setAttribute("markerWidth", "8");
+        marker.setAttribute("markerHeight", "8");
+        marker.setAttribute("orient", "auto-start-reverse");
+        const mpath = document.createElementNS(NS, "path");
+        mpath.setAttribute("d", "M 0 0 L 10 5 L 0 10 z");
+        mpath.setAttribute("fill", fill);
+        marker.appendChild(mpath);
+        defs.appendChild(marker);
+      }
+      addMarker("arr", "#c4c9d2");
+      addMarker("arr-stage", "#2563eb");
+      svg.appendChild(defs);
+
+      LANES.forEach((lane, i) => {
+        const x = m.padX + i * m.laneW;
+        // 表头单行：D · 生成产销表
+        const head = lane.letter + " · " + lane.title;
+        const laneFill = i % 2 === 0 ? "#f0f2f5" : "#ffffff";
+
+        [
+          [0, bodyH, laneFill],
+          [0, m.headerH, "#e8ebf0"],
+        ].forEach(function (cfg) {
+          const r = document.createElementNS(NS, "rect");
+          r.setAttribute("x", String(x));
+          r.setAttribute("y", String(cfg[0]));
+          r.setAttribute("width", String(m.laneW));
+          r.setAttribute("height", String(cfg[1]));
+          r.setAttribute("fill", cfg[2]);
+          r.setAttribute("stroke", "#d8dce3");
+          svg.appendChild(r);
+        });
+
+        const t1 = document.createElementNS(NS, "text");
+        t1.setAttribute("x", String(x + m.laneW / 2));
+        t1.setAttribute("y", String(Math.round(m.headerH * 0.55)));
+        t1.setAttribute("text-anchor", "middle");
+        t1.setAttribute("fill", "#1a1a1a");
+        t1.setAttribute("font-size", String(m.fontHead));
+        t1.setAttribute("font-weight", "600");
+        t1.textContent = head;
+        svg.appendChild(t1);
+      });
+
+      // 泳道表头推进：A→B→C…→J（只保留箭头）
+      for (let i = 0; i < LANES.length - 1; i++) {
+        const x1 = m.padX + i * m.laneW + m.laneW * 0.78;
+        const x2 = m.padX + (i + 1) * m.laneW + m.laneW * 0.22;
+        const y = Math.round(m.headerH * 0.78);
+        const path = document.createElementNS(NS, "path");
+        path.setAttribute("d", "M " + x1 + " " + y + " L " + x2 + " " + y);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", "#2563eb");
+        path.setAttribute("stroke-width", "2.2");
+        path.setAttribute("marker-end", "url(#arr-stage)");
+        svg.appendChild(path);
+      }
+
+      edges.forEach((e) => {
+        // 选中时：连到焦点的边突出；无关边压淡
+        const touchesFocus =
+          related && (e.from === state.focus || e.to === state.focus);
+        const bothRelated =
+          related && related.has(e.from) && related.has(e.to);
+        let opacity = "1";
+        let stroke = e.back ? "#d1d5db" : e.far ? "#c5cdd8" : "#c4c9d2";
+        let strokeWidth = e.far || e.back ? "2" : "1.7";
+        if (related) {
+          if (touchesFocus) {
+            opacity = "1";
+            stroke = e.back ? "#93c5fd" : "#60a5fa";
+            strokeWidth = "2.4";
+          } else if (bothRelated) {
+            opacity = "0.8";
+          } else {
+            opacity = "0.18";
+          }
+        }
+        const g = document.createElementNS(NS, "g");
+        g.setAttribute("opacity", opacity);
+        const path = document.createElementNS(NS, "path");
+        path.setAttribute("d", e.d);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", stroke);
+        path.setAttribute("stroke-width", strokeWidth);
+        if (e.back) path.setAttribute("stroke-dasharray", "6 5");
+        path.setAttribute("marker-end", "url(#arr)");
+        g.appendChild(path);
+        if (e.label) {
+          const lt = document.createElementNS(NS, "text");
+          lt.setAttribute("x", String(e.lx));
+          lt.setAttribute("y", String(e.ly));
+          lt.setAttribute("text-anchor", "middle");
+          lt.setAttribute("fill", touchesFocus ? "#3b82f6" : "#6b7280");
+          lt.setAttribute("font-size", String(m.fontEdge));
+          lt.textContent = e.label;
+          g.appendChild(lt);
+        }
+        svg.appendChild(g);
+      });
+
+      NODES.forEach((n) => {
+        const p = pos[n.id];
+        const active = state.focus === n.id;
+        const linked = !!(related && related.has(n.id) && !active);
+        const dim = !!(related && !related.has(n.id));
+        const g = document.createElementNS(NS, "g");
+        g.setAttribute("transform", "translate(" + p.x + "," + p.y + ")");
+        // 选中=1；前后相连≈1；其他压淡（仍可读）
+        g.setAttribute("opacity", dim ? "0.28" : "1");
+        g.style.cursor = "pointer";
+        g.addEventListener("click", () => {
+          state.focus = state.focus === n.id ? null : n.id;
+          render();
+        });
+
+        const rect = document.createElementNS(NS, "rect");
+        rect.setAttribute("width", String(m.nodeW));
+        rect.setAttribute("height", String(m.nodeH));
+        rect.setAttribute("rx", "8");
+        rect.setAttribute("fill", kindFill(n.kind));
+        rect.setAttribute(
+          "stroke",
+          active ? "#2563eb" : linked ? "#93c5fd" : "#d8dce3",
+        );
+        rect.setAttribute(
+          "stroke-width",
+          active ? "2.5" : linked ? "2.1" : "1.2",
+        );
+        g.appendChild(rect);
+
+        const tx = document.createElementNS(NS, "text");
+        tx.setAttribute("x", String(m.nodeW / 2));
+        tx.setAttribute("y", String(m.nodeH / 2 + Math.round(m.fontNode * 0.35)));
+        tx.setAttribute("text-anchor", "middle");
+        tx.setAttribute("fill", kindText(n.kind));
+        tx.setAttribute("font-size", String(m.fontNode));
+        tx.setAttribute(
+          "font-weight",
+          n.kind === "start" || n.kind === "end" ? "600" : "400",
+        );
+        tx.style.pointerEvents = "none";
+        tx.textContent = n.label;
+        g.appendChild(tx);
+        svg.appendChild(g);
+      });
+
+      stage.appendChild(svg);
+      renderDetail();
+    }
+
+    document.getElementById("btn-clear").onclick = () => {
+      state.focus = null;
+      render();
+    };
+
+    let resizeTimer = 0;
+    function scheduleRender() {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(render, 120);
+    }
+    window.addEventListener("resize", scheduleRender);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", scheduleRender);
+    }
+
+    render();
+  </script>
+</body>
+</html>

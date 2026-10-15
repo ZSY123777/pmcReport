@@ -10,6 +10,11 @@ const routes = [
     path: '/modelProdSales/',
     name: 'ModelProdSalesSlash',
     component: () => import('../views/Home.vue')
+  },
+  {
+    path: '/modelProdSales/guide',
+    name: 'ModelProdSalesGuide',
+    component: () => import('../views/Guide.vue')
   }
 ]
 

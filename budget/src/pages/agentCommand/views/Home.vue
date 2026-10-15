@@ -225,16 +225,13 @@
                   <div v-if="statusText === 'FAILED' || phase === 'trigger-error'" class="result-fail">
                     <div class="fail-title">执行失败</div>
                     <div class="fail-body">{{ errorText || '未知错误' }}</div>
-                    <div v-if="errorScreenshotSrc" class="fail-shot">
-                      <div class="fail-shot-title">失败现场截图</div>
-                      <img :src="errorScreenshotSrc" alt="失败现场截图" class="fail-shot-img">
-                      <div v-if="errorScreenshotTimeText" class="fail-shot-time">截图时间：{{ errorScreenshotTimeText }}</div>
-                    </div>
                   </div>
 
+                  <!-- 执行细节靠前展示，避免被失败截图顶出可视区 -->
                   <div class="merged-steps">
                     <div class="merged-steps-title">
-                      步骤清单（倒序 · 共 {{ displayStepRows.length }}）
+                      执行细节（倒序 · 共 {{ displayStepRows.length }} 步
+                      <template v-if="phase === 'idle'"> · 预览</template>）
                     </div>
                     <div
                       v-for="row in displayStepRows"
@@ -249,12 +246,25 @@
                           <span class="merged-desc">{{ row.description }}</span>
                           <span class="merged-status">{{ row.statusLabel }}</span>
                         </div>
-                        <pre v-if="row.logs && !row.isCurrent" class="merged-logs">{{ row.logs }}</pre>
+                        <pre v-if="row.logs" class="merged-logs" :class="{ fat: row.tone === 'fail' || row.isCurrent }">{{ row.logs }}</pre>
+                        <p v-else-if="row.tone === 'ok' || row.tone === 'fail' || row.isCurrent" class="merged-logs-empty">暂无步骤日志</p>
                       </div>
                     </div>
                   </div>
 
-                  <p v-if="selectedCommand.description && phase === 'idle'" class="biz-detail-desc">{{ selectedCommand.description }}</p>
+                  <div v-if="(statusText === 'FAILED' || phase === 'trigger-error') && errorScreenshotSrc" class="fail-shot result-fail-shot">
+                    <div class="fail-shot-title">失败现场截图</div>
+                    <img :src="errorScreenshotSrc" alt="失败现场截图" class="fail-shot-img">
+                    <div v-if="errorScreenshotTimeText" class="fail-shot-time">截图时间：{{ errorScreenshotTimeText }}</div>
+                  </div>
+
+                  <div v-if="selectedCommand && phase === 'idle' && selectedDetailSteps.length" class="plan-detail-box">
+                    <div class="plan-detail-title">执行细节（规划）</div>
+                    <ol class="plan-detail-list">
+                      <li v-for="(s, i) in selectedDetailSteps" :key="'pd-' + i">{{ s }}</li>
+                    </ol>
+                    <p v-if="selectedCommand.description" class="biz-detail-desc">{{ selectedCommand.description }}</p>
+                  </div>
 
                   <el-collapse v-if="rawJson" class="raw-wrap">
                     <el-collapse-item title="查看原始 JSON" name="raw">
@@ -381,7 +391,8 @@
 
     <footer class="wb-footer">项目运营部 · 自动化操作工作台</footer>
 
-    <el-dialog v-model="detailVisible" title="执行详情" width="720px" destroy-on-close>
+    <el-dialog v-model="detailVisible" title="执行详情（原始 JSON）" width="720px" destroy-on-close>
+      <p class="detail-dialog-hint">步骤日志与失败截图已同步到上方「执行记录 / 执行细节」；此处为完整原始数据。</p>
       <pre class="json">{{ detailJson }}</pre>
     </el-dialog>
   </div>
@@ -483,15 +494,15 @@ const COMMANDS = [
       '点击 WMS(新)，失败则直开 FLUX URL',
       '账号 E265P4 登录（强制登录/选择仓库确认）',
       '菜单 → PMC操作 → 材料库存查询(新-PMC)',
-      '当前厂区勾选 1000/2000/5000/5001 并查询',
-      '等待数据加载（最长约5分钟）',
-      '全选 → 导出 → 导出所选数据 → 弹窗导出并暂存',
+      '当前厂区勾选：本地仅 2000，生产 1000/2000/5000/5001 并查询',
+      '耐心等待数据加载（每20秒截图识别「总数 N>0」；本地最长10分钟 / 生产最长20分钟；出数立刻下一步）',
+      '正常尺寸：表头全选→导出→导出所选→确认所有页→导出配置「导出」→后台下载「下载」→等完成再下文件并暂存',
       '推送飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3'
     ],
-    runtimeNote: '网页执行：FLUX WMS；查询加载可能 1~5 分钟；下载若弹出「保留」需人工点一次。',
+    runtimeNote: '网页执行：FLUX WMS；查询加载本地最长10分钟、生产最长20分钟，每20秒截图识别，出数后立刻下一步；下载若弹出「保留」需人工点一次。',
     shortDesc: 'iPortal → FLUX WMS → PMC材料库存 → 导出 → PMC 飞书群',
     description:
-      '完整链路：打开门户 → WMS(新)/直开 FLUX → E265P4 登录 → PMC材料库存查询(新-PMC) → 厂区 1000/2000/5000/5001 查询 → 全选导出 → 暂存后推飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3。'
+      '完整链路：打开门户 → WMS(新)/直开 FLUX → E265P4 登录 → PMC材料库存查询(新-PMC) → 厂区（本地仅 2000，生产 1000/2000/5000/5001）查询 → 全选导出 → 暂存后推飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3。'
   },
   {
     commandCode: 'wms_material_stock_export',
@@ -1157,9 +1168,32 @@ export default {
         this.historyLoading = false
       }
     },
-    openHistoryDetail(row) {
-      this.detailJson = JSON.stringify(row, null, 2)
+    async openHistoryDetail(row) {
+      const id = row && row.commandId
+      this.detailJson = '加载中…'
       this.detailVisible = true
+      if (!id) {
+        this.detailJson = JSON.stringify(row, null, 2)
+        return
+      }
+      try {
+        const data = await getCommandDetail(id)
+        // 同步到右侧执行区，展示步骤日志与失败截图
+        this.commandId = id
+        this.selectedCode =
+          (this.commands.find((c) => c.businessType === data.businessType) || {}).commandCode ||
+          this.selectedCode
+        this.phase = 'terminal'
+        this.executing = false
+        this.renderDetail(data)
+        this.detailJson = JSON.stringify(data, null, 2)
+        this.$nextTick(() => {
+          const el = this.$refs.stepScroll
+          if (el && typeof el.scrollTo === 'function') el.scrollTo({ top: 0 })
+        })
+      } catch (e) {
+        this.detailJson = JSON.stringify(row, null, 2) + '\n\n// 拉取完整详情失败：' + ((e && e.message) || e)
+      }
     },
     copyGuide() {
       const text = this.guideText
@@ -1628,7 +1662,7 @@ export default {
   font-size: 11px;
   color: var(--muted);
   white-space: pre-wrap;
-  max-height: 80px;
+  max-height: 160px;
   overflow: auto;
 }
 
@@ -1731,8 +1765,51 @@ export default {
   font-size: 11px;
   color: var(--muted);
   white-space: pre-wrap;
-  max-height: 64px;
+  max-height: 96px;
   overflow: auto;
+}
+
+.merged-logs.fat {
+  max-height: 220px;
+  color: #3d4f5f;
+  background: #f3f6fa;
+}
+
+.merged-logs-empty {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: #a0aab4;
+}
+
+.plan-detail-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: #fafbfc;
+}
+
+.plan-detail-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.plan-detail-list {
+  margin: 0 0 6px 18px;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--fg);
+}
+
+.result-fail-shot {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #f0c2c2;
+  border-radius: var(--radius);
+  background: #fdf6f6;
 }
 
 .biz-detail-emoji {
@@ -2497,6 +2574,7 @@ export default {
 .fail-shot-title { color: var(--fg); font-size: 12px; font-weight: 600; margin-bottom: 8px; }
 .fail-shot-img { display: block; max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; }
 .fail-shot-time { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.detail-dialog-hint { margin: 0 0 10px; font-size: 12px; color: var(--muted); line-height: 1.45; }
 .file-line { font-size: 12px; word-break: break-all; }
 
 .filters {

@@ -107,7 +107,9 @@
             删除当前角色
           </el-button>
           <el-button native-type="button" :loading="loading" @click="reload">刷新</el-button>
-          <span class="toolbar-hint">左侧点选角色 → 中间配页面 · 右侧看成员</span>
+          <span class="toolbar-hint">
+            左侧点选角色 → 中间配页面 · 右侧看成员。产销汇总请分别授权「普通」或「管理」（管理可看全部并汇总；超管不受限）。
+          </span>
         </div>
 
         <div v-loading="loading" class="roles-layout">
@@ -276,6 +278,7 @@
           </el-table>
         </div>
       </el-tab-pane>
+
     </el-tabs>
 
     <el-dialog v-model="createVisible" title="新建角色" width="400px" destroy-on-close append-to-body>

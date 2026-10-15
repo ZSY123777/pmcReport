@@ -1,5 +1,7 @@
 package com.poi.modelprodsales.rollup;
 
+import com.poi.modelprodsales.ModelProdSalesConstants;
+
 import java.util.Collections;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -8,8 +10,9 @@ import java.util.regex.Pattern;
 /**
  * 叠加后重定位公式中的行引用。
  * <p>
- * 同来源内「项目汇总 ↔ 产销汇总/产销xxxx」：优先用每套建好的 oldRow→newRow；
+ * 同来源内「项目 ↔ 汇总/产销xxxx」：优先用每套建好的 oldRow→newRow；
  * 直接命中失败时按「套序号 + 套内偏移」在目标 Sheet 映射表上兜底。
+ * 源公式若仍写「项目汇总」，一并改成「项目」。
  */
 public final class ModelProdSalesRollupFormulaRewriter {
     private static final Pattern CELL_REF = Pattern.compile(
@@ -56,20 +59,38 @@ public final class ModelProdSalesRollupFormulaRewriter {
                 incomplete = true;
                 newRow = oldRow;
             }
-            String prefix = matcher.group(0).substring(0,
-                    matcher.group(0).length() - matcher.group(5).length()).replace("$", "");
-            String replacement = prefix + newRow;
+            String colPart = matcher.group(3).replace("$", "") + matcher.group(4).replace("$", "");
+            String sheetPrefix = sheetPrefixForOutput(quotedSheet, plainSheet, sheetName);
+            String replacement = sheetPrefix + colPart + newRow;
             matcher.appendReplacement(out, Matcher.quoteReplacement(replacement));
         }
         matcher.appendTail(out);
         return new RewriteResult(out.toString(), incomplete);
     }
 
+    /** 输出 Sheet 前缀；「项目汇总」统一为「项目」。 */
+    private static String sheetPrefixForOutput(String quotedSheet, String plainSheet, String sheetName) {
+        if (sheetName == null) {
+            return "";
+        }
+        String outName = ModelProdSalesConstants.isProjectSummarySheetName(sheetName)
+                ? ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME
+                : sheetName;
+        if (quotedSheet != null || ModelProdSalesConstants.isProjectSummarySheetName(sheetName)
+                || outName.contains(" ") || outName.contains("-")) {
+            return "'" + outName.replace("'", "''") + "'!";
+        }
+        if (plainSheet != null) {
+            return outName + "!";
+        }
+        return "";
+    }
+
     private static Integer resolveNewRow(String refSheetName, int oldRow, String currentSheetName,
                                          int sameSheetRowDelta,
                                          Map<String, Map<Integer, Integer>> maps) {
         String targetSheet = refSheetName != null ? refSheetName : currentSheetName;
-        Map<Integer, Integer> direct = maps.get(targetSheet);
+        Map<Integer, Integer> direct = rowMapForSheet(targetSheet, maps);
         if (direct != null && direct.containsKey(oldRow)) {
             return direct.get(oldRow);
         }
@@ -83,13 +104,32 @@ public final class ModelProdSalesRollupFormulaRewriter {
         return null;
     }
 
+    private static Map<Integer, Integer> rowMapForSheet(String sheetName,
+                                                        Map<String, Map<Integer, Integer>> maps) {
+        if (sheetName == null || maps == null) {
+            return null;
+        }
+        Map<Integer, Integer> direct = maps.get(sheetName);
+        if (direct != null) {
+            return direct;
+        }
+        if (ModelProdSalesConstants.isProjectSummarySheetName(sheetName)) {
+            Map<Integer, Integer> modern = maps.get(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            if (modern != null) {
+                return modern;
+            }
+            return maps.get(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME_LEGACY);
+        }
+        return null;
+    }
+
     /**
      * 目标 Sheet 上：旧行属于第 k 套第 o 行时，用「该套起始旧行」的映射 + 偏移还原新行。
      * 用于 map 缺个别行、或行号刚好落在套边界附近的兜底。
      */
     private static Integer mapBySuiteOnSheet(String sheetName, int oldRow,
                                             Map<String, Map<Integer, Integer>> maps) {
-        Map<Integer, Integer> map = maps.get(sheetName);
+        Map<Integer, Integer> map = rowMapForSheet(sheetName, maps);
         if (map == null || map.isEmpty()) {
             return null;
         }

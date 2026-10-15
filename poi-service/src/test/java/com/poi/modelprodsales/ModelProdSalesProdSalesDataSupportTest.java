@@ -17,10 +17,12 @@ class ModelProdSalesProdSalesDataSupportTest {
     }
 
     @Test
-    void yearsCoveringRollingWindowFromJanuary() {
-        List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(
-                YearMonth.of(2026, 1));
-        assertEquals(List.of(2026, 2027), years);
+    void yearsCoveringRollingWindowFromJanuaryKeepsPriorPair() {
+        // 1 月沿用上年窗口，避免 12→1 后变成当年+再下一年
+        assertEquals(List.of(2025, 2026),
+                ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(YearMonth.of(2026, 1)));
+        assertEquals(List.of(2026, 2027),
+                ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(YearMonth.of(2027, 1)));
     }
 
     @Test
@@ -28,5 +30,12 @@ class ModelProdSalesProdSalesDataSupportTest {
         List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(
                 YearMonth.of(2026, 11));
         assertEquals(List.of(2026, 2027), years);
+    }
+
+    @Test
+    void yearsCoveringRollingWindowDecemberMatchesJanuaryNext() {
+        assertEquals(
+                ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(YearMonth.of(2026, 12)),
+                ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(YearMonth.of(2027, 1)));
     }
 }

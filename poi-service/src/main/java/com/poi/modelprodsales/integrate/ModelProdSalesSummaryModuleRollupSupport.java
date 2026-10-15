@@ -2,6 +2,7 @@ package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesExcelUtils;
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -52,26 +53,54 @@ public final class ModelProdSalesSummaryModuleRollupSupport {
         if (summary == null) {
             return;
         }
+        Map<String, Integer> summaryBlockStarts = new LinkedHashMap<String, Integer>();
+        int start = ModelProdSalesLayout.ROW_DATA_START - 1;
+        for (int i = 0; i < projectRecords.size(); i++) {
+            ModelProdSalesRecord r = projectRecords.get(i);
+            if (r == null) {
+                continue;
+            }
+            String sid = r.suiteInstanceId();
+            if (sid == null || sid.isEmpty()) {
+                continue;
+            }
+            summaryBlockStarts.put(sid, Integer.valueOf(start + i * ModelProdSalesLayout.ROWS_PER_BLOCK));
+        }
+        rewriteBlocksFromPlants(wb, years, summaryBlockStarts, plantIds, formulaMode, integrateLog);
+    }
+
+    /**
+     * 仅重写指定汇总块（按 suiteId → 块起始行）为 SUM(厂别同套)；不碰未列出的旧块。
+     * 厂别行号从各厂别 Sheet 实际扫描，适配「末尾追加」后的布局。
+     */
+    public static void rewriteBlocksFromPlants(
+            XSSFWorkbook wb,
+            List<Integer> years,
+            Map<String, Integer> summaryBlockStartsBySuite,
+            List<String> plantIds,
+            boolean formulaMode,
+            ModelProdSalesIntegrateLog integrateLog) {
+        if (wb == null || !formulaMode
+                || summaryBlockStartsBySuite == null || summaryBlockStartsBySuite.isEmpty()
+                || plantIds == null || plantIds.isEmpty()) {
+            return;
+        }
+        Sheet summary = ModelProdSalesConstants.findSummarySheet(wb);
+        if (summary == null) {
+            return;
+        }
         ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
         int[] rollupItems = new int[ModelProdSalesLayout.ITEM_LABELS.length - 1];
         int n = 0;
         for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
-            // 销售预测保持直链「项目汇总」，不 SUM 厂别（厂别常因量产PC过滤为 0）
             if (i == ModelProdSalesLayout.ITEM_SALES_FORECAST) {
                 continue;
             }
             rollupItems[n++] = i;
         }
-        Map<Integer, Map<String, Integer>> summaryRowsByItem =
-                new LinkedHashMap<Integer, Map<String, Integer>>();
-        Map<Integer, Map<String, List<SheetRowRef>>> plantRefsByItem =
-                new LinkedHashMap<Integer, Map<String, List<SheetRowRef>>>();
-        for (int itemIdx : rollupItems) {
-            summaryRowsByItem.put(Integer.valueOf(itemIdx), blockItemRows(projectRecords, itemIdx));
-            plantRefsByItem.put(Integer.valueOf(itemIdx),
-                    new LinkedHashMap<String, List<SheetRowRef>>());
-        }
 
+        Map<String, List<SheetRowRef>> plantBlockStartsBySuite =
+                new LinkedHashMap<String, List<SheetRowRef>>();
         for (String plantId : plantIds) {
             if (plantId == null || plantId.trim().isEmpty()
                     || ModelProdSalesConstants.isPublicTailSheet(plantId)
@@ -81,30 +110,100 @@ public final class ModelProdSalesSummaryModuleRollupSupport {
             String sheetName = ModelProdSalesConstants.plantOutputSheetName(plantId);
             Sheet plantSheet = wb.getSheet(sheetName);
             if (plantSheet == null) {
-                continue;
-            }
-            List<ModelProdSalesRecord> ofPlant = filterByPlant(plantRecords, plantId);
-            for (int itemIdx : rollupItems) {
-                Map<String, Integer> rows = blockItemRows(ofPlant, itemIdx);
-                Map<String, List<SheetRowRef>> plantRefs =
-                        plantRefsByItem.get(Integer.valueOf(itemIdx));
-                for (Map.Entry<String, Integer> e : rows.entrySet()) {
-                    addRef(plantRefs, e.getKey(), sheetName, e.getValue().intValue());
+                // 兼容历史「产销1000」
+                plantSheet = wb.getSheet(ModelProdSalesConstants.OUTPUT_SHEET_PREFIX_LEGACY + plantId.trim());
+                if (plantSheet != null) {
+                    sheetName = plantSheet.getSheetName();
                 }
             }
+            if (plantSheet == null) {
+                continue;
+            }
+            Map<String, Integer> onPlant = scanSuiteBlockStarts(plantSheet);
+            for (Map.Entry<String, Integer> e : onPlant.entrySet()) {
+                if (!summaryBlockStartsBySuite.containsKey(e.getKey())) {
+                    continue;
+                }
+                addRef(plantBlockStartsBySuite, e.getKey(), sheetName, e.getValue().intValue());
+            }
         }
+
         int rewritten = 0;
-        for (int itemIdx : rollupItems) {
-            Map<String, Integer> summaryRows = summaryRowsByItem.get(Integer.valueOf(itemIdx));
-            Map<String, List<SheetRowRef>> plantRefs = plantRefsByItem.get(Integer.valueOf(itemIdx));
-            for (Map.Entry<String, Integer> e : summaryRows.entrySet()) {
-                rewritten += rewriteRow(summary, e.getValue().intValue(), cols,
-                        plantRefs.get(e.getKey()));
+        for (Map.Entry<String, Integer> e : summaryBlockStartsBySuite.entrySet()) {
+            String sid = e.getKey();
+            int blockStart = e.getValue().intValue();
+            List<SheetRowRef> plantBlocks = plantBlockStartsBySuite.get(sid);
+            if (plantBlocks == null || plantBlocks.isEmpty()) {
+                continue;
+            }
+            for (int itemIdx : rollupItems) {
+                List<SheetRowRef> itemRefs = new ArrayList<SheetRowRef>();
+                for (SheetRowRef b : plantBlocks) {
+                    itemRefs.add(new SheetRowRef(b.sheetName, b.row0 + itemIdx));
+                }
+                rewritten += rewriteRow(summary, blockStart + itemIdx, cols, itemRefs);
             }
         }
         if (integrateLog != null && rewritten > 0) {
-            integrateLog.info("产销汇总各项已改为 SUM(产销xxxx)，重写格数约 " + rewritten);
+            integrateLog.info("产销汇总新增套已改为 SUM(产销xxxx)，重写格数约 " + rewritten);
         }
+    }
+
+    /** 扫描 Sheet 上各套块起始行（suiteInstanceId → blockStart0） */
+    public static Map<String, Integer> scanSuiteBlockStarts(Sheet sheet) {
+        Map<String, Integer> out = new LinkedHashMap<String, Integer>();
+        if (sheet == null) {
+            return out;
+        }
+        int catCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
+        String[] fixedHeaders = ModelProdSalesHeaderCatalog.plantFixedHeaders();
+        int start = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int last = sheet.getLastRowNum();
+        for (int block = start; block <= last; block += ModelProdSalesLayout.ROWS_PER_BLOCK) {
+            String cat = ModelProdSalesCellReader.read(sheet, block, catCol);
+            boolean looksLikeBlock = false;
+            if (cat != null && !cat.isEmpty()) {
+                String t = cat.trim();
+                for (String label : ModelProdSalesLayout.ITEM_LABELS) {
+                    if (label != null && label.equals(t)) {
+                        looksLikeBlock = true;
+                        break;
+                    }
+                }
+            }
+            if (!looksLikeBlock) {
+                for (int c = 0; c < fixedHeaders.length; c++) {
+                    String h = fixedHeaders[c];
+                    if (h == null || h.isEmpty() || ModelProdSalesLayout.isCategoryHeader(h)) {
+                        continue;
+                    }
+                    String v = ModelProdSalesCellReader.read(sheet, block, c);
+                    if (v != null && !v.isEmpty()) {
+                        looksLikeBlock = true;
+                        break;
+                    }
+                }
+            }
+            if (!looksLikeBlock) {
+                break;
+            }
+            Map<String, String> fixed = new LinkedHashMap<String, String>();
+            for (int c = 0; c < fixedHeaders.length; c++) {
+                String h = fixedHeaders[c];
+                if (h == null || h.isEmpty() || ModelProdSalesLayout.isCategoryHeader(h)) {
+                    continue;
+                }
+                String v = ModelProdSalesCellReader.read(sheet, block, c);
+                if (v != null && !v.isEmpty()) {
+                    fixed.put(h, v);
+                }
+            }
+            String productKey = ModelProdSalesProductKey.of(fixed);
+            if (!ModelProdSalesProductKey.isBlank(productKey)) {
+                out.put("pk:" + productKey, Integer.valueOf(block));
+            }
+        }
+        return out;
     }
 
     private static int rewriteRow(Sheet summary, int row0, ModelProdSalesColumnMap cols,

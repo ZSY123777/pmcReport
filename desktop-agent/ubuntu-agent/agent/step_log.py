@@ -27,7 +27,7 @@ def _default_description(step: ActionStep) -> str:
     if action == "flux_query_plants":
         return f"勾选厂区并查询：{step.text or ''}"
     if action == "flux_wait_inventory":
-        return "等待库存数据加载"
+        return "耐心等待库存加载（每20秒截图；本地最长10分钟/生产最长20分钟）"
     if action == "flux_export_and_stage":
         return "全选导出并暂存"
     if action == "ensure_select":

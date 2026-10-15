@@ -3,6 +3,7 @@ package com.poi.modelprodsales.integrate;
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
@@ -11,6 +12,9 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+
+import java.time.YearMonth;
+import java.util.List;
 
 /**
  * 「集团汇总」：完整复制「汇总」后，每套插入两行差异类别。
@@ -77,16 +81,19 @@ public final class ModelProdSalesGroupSummarySupport {
         // 顶部 Total：同样插入两行差异类别（会把周分组/表头/数据整体下移 2 行）
         expandTopTotal((XSSFSheet) dest, catCol, lastCol);
 
-        int newWeekGroup0 = ModelProdSalesLayout.ROW_WEEK_GROUP - 1 + 2;
-        int newHeader0 = ModelProdSalesLayout.ROW_HEADER - 1 + 2;
+        int newWeekGroup0 = ModelProdSalesLayout.groupSummaryWeekGroupRow0();
+        int newHeader0 = ModelProdSalesLayout.groupSummaryHeaderRow0();
         int newLast = dest.getLastRowNum();
 
         dest.setAutoFilter(new CellRangeAddress(newHeader0, Math.max(newHeader0, newLast), 0, lastCol));
 
         remMergeAfterExpand((XSSFSheet) dest, nBlocks, catCol);
 
-        ModelProdSalesColumnGrouping.rebuildTopBlankRowOutline(
-                (XSSFSheet) dest, true, newWeekGroup0 - 1, newWeekGroup0, newHeader0);
+        // clone + 插行后列大纲会丢/脏：按当前锚点重建组合（近窗周随月版本折叠）
+        YearMonth anchor = ModelProdSalesLayout.periodAnchor();
+        List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(anchor);
+        ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
+        ModelProdSalesColumnGrouping.applyForGroupSummary(dest, cols);
 
         if (log != null) {
             log.info("已生成「" + ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME + "」：套数 "
@@ -130,7 +137,7 @@ public final class ModelProdSalesGroupSummarySupport {
     private static void remMergeAfterExpand(XSSFSheet sheet, int nBlocks, int catCol) {
         ModelProdSalesStyles styles = new ModelProdSalesStyles(sheet.getWorkbook());
         int groupRows = ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
-        int dataStart = ModelProdSalesLayout.ROW_DATA_START - 1 + 2;
+        int dataStart = ModelProdSalesLayout.groupSummaryDataStartRow0();
         for (int b = 0; b < nBlocks; b++) {
             int start = dataStart + b * groupRows;
             int end = start + groupRows - 1;
@@ -142,7 +149,7 @@ public final class ModelProdSalesGroupSummarySupport {
 
     private static void remMergeRemark(XSSFSheet sheet, int blockStart, int blockEnd,
                                        ModelProdSalesStyles styles) {
-        int header0 = ModelProdSalesLayout.ROW_HEADER - 1 + 2;
+        int header0 = ModelProdSalesLayout.groupSummaryHeaderRow0();
         int remarkCol = findHeaderCol(sheet, header0, "备注");
         if (remarkCol < 0 || blockEnd <= blockStart) {
             return;

@@ -80,6 +80,19 @@ public final class ModelProdSalesColumnGrouping {
         applyView(sheet, cols, ViewMode.WEEK_FOCUS);
     }
 
+    /**
+     * 「集团汇总」列组合 + 行大纲（顶部 Total 多 2 行后周分组/表头下移）。
+     */
+    public static void applyForGroupSummary(Sheet sheet, ModelProdSalesColumnMap cols) {
+        applyView(sheet, cols, ViewMode.WEEK_FOCUS);
+        if (!(sheet instanceof XSSFSheet)) {
+            return;
+        }
+        int weekGroup0 = ModelProdSalesLayout.groupSummaryWeekGroupRow0();
+        int header0 = ModelProdSalesLayout.groupSummaryHeaderRow0();
+        rebuildTopBlankRowOutline((XSSFSheet) sheet, true, weekGroup0 - 1, weekGroup0, header0);
+    }
+
     /** 组合2：看月（含 Total / 备注） */
     public static void applyCombo2MonthView(Sheet sheet, ModelProdSalesColumnMap cols) {
         applyView(sheet, cols, ViewMode.MONTH_FOCUS);
@@ -124,7 +137,7 @@ public final class ModelProdSalesColumnGrouping {
      * @param summary0   周分组标签行（折叠摘要行）
      * @param header0    主表头行
      */
-    static void rebuildTopBlankRowOutline(XSSFSheet sheet, boolean collapsed,
+    public static void rebuildTopBlankRowOutline(XSSFSheet sheet, boolean collapsed,
                                           int lastBlank0, int summary0, int header0) {
         if (sheet == null) {
             return;

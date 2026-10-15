@@ -17,7 +17,7 @@
       <template v-else>
         <header class="um-main-header">
           <h2 class="um-main-title">用户管理</h2>
-          <p class="um-main-desc">三个模块：账号 · 外发泰国权限 · 页面权限；用户一律列表明示</p>
+          <p class="um-main-desc">三个模块：账号 · 外发泰国权限 · 权限管理；产销汇总在「角色可见页面」分普通/管理</p>
         </header>
 
         <div v-if="forbidden" class="um-panel um-forbidden">

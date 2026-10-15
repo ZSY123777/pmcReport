@@ -41,7 +41,7 @@ import java.util.Map;
  * </ul>
  * 产销表仍是：月列 → 空 → Total/差异/备注 → 空 → 周列（见 {@link ModelProdSalesLayout}）。
  */
-final class ModelProdSalesPersonalDateTemplateSupport {
+public final class ModelProdSalesPersonalDateTemplateSupport {
 
     /** 自当月起向前滚动覆盖的月数（可跨年） */
     static final int ROLLING_MONTHS = 24;
@@ -227,6 +227,174 @@ final class ModelProdSalesPersonalDateTemplateSupport {
     /** 仅表头的产销数据模板（无主数据行） */
     static byte[] buildHeaderOnlyDateTemplate(java.time.YearMonth periodYm) throws IOException {
         return buildStyledFromDataRows(periodYm, java.util.Collections.emptyList());
+    }
+
+    /**
+     * 将「项目」Sheet 对齐产销数据填写模板：缺历史周则按标签重映射补齐表头/数据，
+     * 并按填写模板同一套 CTCol 大纲折叠历史周。
+     *
+     * @return true 若补齐了缺失的历史周表头
+     */
+    public static boolean ensureProjectSheetMatchesFill(Sheet sheet, java.time.YearMonth periodYm) {
+        if (sheet == null) {
+            return false;
+        }
+        java.time.YearMonth ym = periodYm != null ? periodYm : ModelProdSalesLayout.periodAnchor();
+        if (ym == null) {
+            ym = java.time.YearMonth.now();
+        }
+        DateCols cols = DateCols.of(ym);
+        boolean realigned = false;
+        if (!hasFillHistoryHeaders(sheet, cols)) {
+            realignSheetToFillCols(sheet, cols);
+            realigned = true;
+        }
+        reapplyFillColumnOutline(sheet, cols);
+        return realigned;
+    }
+
+    /** 仅按产销数据模板重刷历史周大纲（不改表头/数据）。 */
+    public static void reapplyFillColumnOutline(Sheet sheet, java.time.YearMonth periodYm) {
+        if (sheet == null) {
+            return;
+        }
+        java.time.YearMonth ym = periodYm != null ? periodYm : ModelProdSalesLayout.periodAnchor();
+        if (ym == null) {
+            ym = java.time.YearMonth.now();
+        }
+        reapplyFillColumnOutline(sheet, DateCols.of(ym));
+    }
+
+    static void reapplyFillColumnOutline(Sheet sheet, DateCols cols) {
+        if (sheet == null || cols == null) {
+            return;
+        }
+        int bizCol = ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
+        applyColumnWidths(sheet, cols, bizCol);
+    }
+
+    private static boolean hasFillHistoryHeaders(Sheet sheet, DateCols cols) {
+        if (cols.historyCount <= 0) {
+            return true;
+        }
+        int hr = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+        Row header = sheet.getRow(hr);
+        if (header == null) {
+            return false;
+        }
+        String firstHistory = ModelProdSalesLayout.weekHeaderText(
+                cols.historyWeeks.get(0).getYear(),
+                cols.historyWeeks.get(0).getMonthValue(),
+                0);
+        for (int c = cols.fixedCount; c < cols.fixedCount + cols.historyCount + 4; c++) {
+            Cell cell = header.getCell(c);
+            if (cell == null) {
+                continue;
+            }
+            String v = com.poi.modelprodsales.integrate.ModelProdSalesCellReader.read(sheet, hr, c);
+            if (firstHistory.equals(v != null ? v.trim() : "")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void realignSheetToFillCols(Sheet sheet, DateCols cols) {
+        int hr = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+        int groupIdx = hr - 1;
+        List<String> srcHeaders = readHeaderLabels(sheet, hr);
+        List<String[]> dataRows = new ArrayList<>();
+        int last = sheet.getLastRowNum();
+        for (int r = hr + 1; r <= last; r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            String[] vals = readRowValues(sheet, r, Math.max(srcHeaders.size(), row.getLastCellNum()));
+            if (isEmptyRow(vals)) {
+                continue;
+            }
+            Map<String, String> byHeader = ModelProdSalesPersonalCollectSupport.valuesByHeader(srcHeaders, vals);
+            dataRows.add(ModelProdSalesPersonalCollectSupport.mapRowToStandardPeriodCols(vals, byHeader, cols));
+        }
+
+        while (sheet.getNumMergedRegions() > 0) {
+            sheet.removeMergedRegion(0);
+        }
+        for (int r = sheet.getLastRowNum(); r >= groupIdx; r--) {
+            Row row = sheet.getRow(r);
+            if (row != null) {
+                sheet.removeRow(row);
+            }
+        }
+
+        Styles styles = Styles.create(sheet.getWorkbook());
+        writeHeaderRows(sheet, styles, cols);
+        boolean[] mergeFlags = ModelProdSalesHeaderCatalog.fillMergeFlags();
+        int bizCol = ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
+        int bizPerSet = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
+        int rowIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW;
+        int i = 0;
+        while (i < dataRows.size()) {
+            String[] first = dataRows.get(i);
+            String biz0 = cellAt(first, bizCol);
+            int blockStart = rowIdx;
+            int take = 1;
+            if (ModelProdSalesConstants.isSalesForecastBizCategory(biz0)) {
+                take = Math.min(bizPerSet, dataRows.size() - i);
+                for (int k = 1; k < take; k++) {
+                    String[] next = dataRows.get(i + k);
+                    if (next == null || isEmptyRow(next)) {
+                        take = k;
+                        break;
+                    }
+                    if (ModelProdSalesConstants.isSalesForecastBizCategory(cellAt(next, bizCol))) {
+                        take = k;
+                        break;
+                    }
+                }
+            }
+            for (int k = 0; k < take; k++) {
+                Row row = sheet.createRow(rowIdx++);
+                writeStyledDataRow(row, dataRows.get(i + k), cols, styles, bizCol);
+            }
+            int blockEnd = rowIdx - 1;
+            if (blockEnd > blockStart) {
+                for (int c = 0; c < mergeFlags.length; c++) {
+                    if (mergeFlags[c]) {
+                        sheet.addMergedRegion(new CellRangeAddress(blockStart, blockEnd, c, c));
+                    }
+                }
+            }
+            paintDynPeriodBorders(sheet, styles, blockStart, blockEnd, cols, bizCol);
+            i += take;
+        }
+        applyColumnWidths(sheet, cols, bizCol);
+        ModelProdSalesTemplateFormats.applyTextColumnDefaults(sheet, 0, cols.fixedCount);
+    }
+
+    private static List<String> readHeaderLabels(Sheet sheet, int headerRow0) {
+        List<String> out = new ArrayList<>();
+        Row header = sheet.getRow(headerRow0);
+        if (header == null) {
+            return out;
+        }
+        short last = header.getLastCellNum();
+        for (int c = 0; c < last; c++) {
+            String v = com.poi.modelprodsales.integrate.ModelProdSalesCellReader.read(sheet, headerRow0, c);
+            out.add(v == null ? "" : v.trim());
+        }
+        return out;
+    }
+
+    private static String[] readRowValues(Sheet sheet, int row0, int colCount) {
+        int n = Math.max(colCount, 0);
+        String[] vals = new String[n];
+        for (int c = 0; c < n; c++) {
+            String v = com.poi.modelprodsales.integrate.ModelProdSalesCellReader.read(sheet, row0, c);
+            vals[c] = v == null ? "" : v;
+        }
+        return vals;
     }
 
     /**

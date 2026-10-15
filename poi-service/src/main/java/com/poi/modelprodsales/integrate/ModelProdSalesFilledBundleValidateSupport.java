@@ -28,6 +28,14 @@ public final class ModelProdSalesFilledBundleValidateSupport {
         }
         int headerRow0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
         Row header = sheet.getRow(headerRow0);
+        if (header == null || !rowHasBizCategory(header)) {
+            int found = findBizCategoryHeaderRow(sheet);
+            if (found < 0) {
+                return;
+            }
+            headerRow0 = found;
+            header = sheet.getRow(headerRow0);
+        }
         if (header == null) {
             return;
         }
@@ -79,6 +87,31 @@ public final class ModelProdSalesFilledBundleValidateSupport {
             }
             throw new IllegalArgumentException(sb.toString().trim());
         }
+    }
+
+    private static boolean rowHasBizCategory(Row header) {
+        if (header == null) {
+            return false;
+        }
+        short last = header.getLastCellNum();
+        for (int c = 0; c < last; c++) {
+            String h = ModelProdSalesCellReader.read(header.getSheet(), header.getRowNum(), c);
+            if (h != null && ModelProdSalesConstants.COL_BIZ_CATEGORY.equals(h.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int findBizCategoryHeaderRow(Sheet sheet) {
+        int max = Math.min(sheet.getLastRowNum(), 40);
+        for (int r = 0; r <= max; r++) {
+            Row row = sheet.getRow(r);
+            if (rowHasBizCategory(row)) {
+                return r;
+            }
+        }
+        return -1;
     }
 
     private static String projectHint(Sheet sheet, int row0,

@@ -12,6 +12,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ModelProdSalesPersonalCollectSupportTest {
@@ -195,13 +196,46 @@ class ModelProdSalesPersonalCollectSupportTest {
     }
 
     @Test
-    void extract_requiresProdSalesSheet_andReportsHeaderIssues() throws Exception {
+    void extract_usesFirstSheet_ignoresSheetName_andReportsHeaderIssues() throws Exception {
         YearMonth ym = YearMonth.of(2026, 7);
-        byte[] bad = buildWorkbook("产销数据", List.of("量产PC", "客户", "乱序列"));
+        // Sheet 名任意，只要是第一个
+        byte[] bad = buildWorkbook("随便起名", List.of("量产PC", "客户", "乱序列"));
         ModelProdSalesPersonalCollectSupport.ExtractResult r =
                 ModelProdSalesPersonalCollectSupport.extractAndValidate(bad, ym);
         assertFalse(r.headerOk());
         assertFalse(r.headerIssues.isEmpty());
+        assertNull(r.suggestedPeriod);
+        assertTrue(ModelProdSalesPersonalCollectSupport.formatHeaderMismatchMessage(ym, null)
+                .startsWith("该文件的表头不对"));
+    }
+
+    @Test
+    void extract_wrongPeriod_suggestsInferredMonth() throws Exception {
+        YearMonth filePeriod = YearMonth.of(2026, 10);
+        YearMonth selected = YearMonth.of(2026, 11);
+        ModelProdSalesPersonalDateTemplateSupport.DateCols cols =
+                ModelProdSalesPersonalDateTemplateSupport.DateCols.of(filePeriod);
+        byte[] bytes = buildWorkbook("Sheet1", cols.expectedActiveHeaderLabels());
+        ModelProdSalesPersonalCollectSupport.ExtractResult r =
+                ModelProdSalesPersonalCollectSupport.extractAndValidate(bytes, selected);
+        assertFalse(r.headerOk());
+        assertEquals(filePeriod, r.suggestedPeriod);
+        String msg = ModelProdSalesPersonalCollectSupport.formatHeaderMismatchMessage(
+                selected, r.suggestedPeriod);
+        assertTrue(msg.contains("目标月选错了"), msg);
+        assertTrue(msg.contains("2026年10月版本"), msg);
+        assertFalse(msg.contains("缺列"), msg);
+    }
+
+    @Test
+    void extract_acceptsNonStandardSheetNameWhenHeadersOk() throws Exception {
+        YearMonth ym = YearMonth.of(2026, 7);
+        ModelProdSalesPersonalDateTemplateSupport.DateCols cols =
+                ModelProdSalesPersonalDateTemplateSupport.DateCols.of(ym);
+        byte[] bytes = buildWorkbook("Sheet1", cols.expectedActiveHeaderLabels());
+        ModelProdSalesPersonalCollectSupport.ExtractResult r =
+                ModelProdSalesPersonalCollectSupport.extractAndValidate(bytes, ym);
+        assertTrue(r.headerOk(), () -> String.join("; ", r.headerIssues));
     }
 
     @Test

@@ -22,12 +22,19 @@ public final class ModelProdSalesProdSalesDataSupport {
     }
 
     /**
-     * 产销表动态列覆盖的自然年：月版本所在年 + 下一年（今年、明年）。
-     * 例：2026-09 → 2026、2027。
+     * 产销表（厂别）动态列覆盖的两个自然年。
+     * <ul>
+     *   <li>2～12 月：版本月所在年 + 次年（例：2026-09 → 2026、2027）</li>
+     *   <li>1 月：上年 + 当年（例：2027-01 → 2026、2027），与 12 月滚动结果一致，不突然扩到再下一年</li>
+     * </ul>
+     * 「生成下月」本身会固定沿用源表年份窗口，不因跨年改列年。
      */
     public static List<Integer> yearsCoveringRollingWindow(YearMonth periodYm) {
         YearMonth ym = periodYm != null ? periodYm : YearMonth.now();
         int y = ym.getYear();
+        if (ym.getMonthValue() == 1) {
+            return List.of(y - 1, y);
+        }
         return List.of(y, y + 1);
     }
 

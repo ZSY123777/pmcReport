@@ -66,7 +66,7 @@ public final class ModelProdSalesFormulaValueFlattener {
     public static void evaluateRelevantSheets(Workbook wb, FormulaEvaluator evaluator,
                                               ModelProdSalesIntegrateLog log) {
         List<Sheet> ordered = new ArrayList<Sheet>();
-        Sheet project = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+        Sheet project = ModelProdSalesConstants.findProjectSummarySheet(wb);
         if (project != null) {
             ordered.add(project);
         }

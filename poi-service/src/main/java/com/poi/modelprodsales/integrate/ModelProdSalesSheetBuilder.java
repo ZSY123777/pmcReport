@@ -562,6 +562,94 @@ public final class ModelProdSalesSheetBuilder {
         }
     }
 
+    /**
+     * 在已有厂别/汇总 Sheet 末尾追加数据块（不改写既有块、不重建表头）。
+     *
+     * @return 本次追加首块起始行（0-based）；无记录则返回下一空块起始行
+     */
+    public static int appendRecords(Sheet sheet, List<Integer> years,
+                                    List<ModelProdSalesRecord> records,
+                                    ModelProdSalesBundleSheetIndex bundleIndex,
+                                    Sheet bundleSheet,
+                                    ModelProdSalesStyles styles,
+                                    boolean formulaMode) {
+        if (sheet == null) {
+            throw new IllegalArgumentException("Sheet 为空");
+        }
+        int start = nextDataBlockStart0(sheet);
+        if (records == null || records.isEmpty()) {
+            return start;
+        }
+        ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
+        ModelProdSalesStyles st = styles != null ? styles
+                : new ModelProdSalesStyles((org.apache.poi.xssf.usermodel.XSSFWorkbook) sheet.getWorkbook());
+        boolean paintWeekBorders = records.size() <= 48;
+        int lastRow = start - 1;
+        for (int i = 0; i < records.size(); i++) {
+            int blockStart = start + i * ModelProdSalesLayout.ROWS_PER_BLOCK;
+            int blockEnd = blockStart + ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
+            writeOneBlock(sheet, cols, st, formulaMode, blockStart, records.get(i),
+                    null, null, null, null, null, null, null, null, null,
+                    ModelProdSalesYieldCycleProcessIndex.empty(),
+                    bundleIndex, bundleSheet, null);
+            if (cols.monthCount() > 0) {
+                ModelProdSalesPeriodBorderPainter.paint(sheet, st, blockStart, blockEnd,
+                        cols.monthStart(), cols.monthEnd());
+            }
+            if (paintWeekBorders && cols.weekCount() > 0) {
+                ModelProdSalesPeriodBorderPainter.paint(sheet, st, blockStart, blockEnd,
+                        cols.weekStart(), cols.weekEnd());
+            }
+            lastRow = blockEnd;
+        }
+        applyAutoFilter(sheet, lastRow, cols.totalCols() - 1);
+        ModelProdSalesSheetTopTotalSupport.writeTopTotal(
+                sheet, cols, st, lastRow, sheet.getSheetName());
+        return start;
+    }
+
+    /** 数据区下一空块起始行（0-based）；按 8 行一块扫描。 */
+    public static int nextDataBlockStart0(Sheet sheet) {
+        if (sheet == null) {
+            return ModelProdSalesLayout.ROW_DATA_START - 1;
+        }
+        int catCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
+        String[] fixedHeaders = ModelProdSalesHeaderCatalog.plantFixedHeaders();
+        int block = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int last = sheet.getLastRowNum();
+        while (block <= last) {
+            String cat = ModelProdSalesCellReader.read(sheet, block, catCol);
+            boolean looksLikeBlock = false;
+            if (cat != null && !cat.isEmpty()) {
+                String t = cat.trim();
+                for (String label : ModelProdSalesLayout.ITEM_LABELS) {
+                    if (label != null && label.equals(t)) {
+                        looksLikeBlock = true;
+                        break;
+                    }
+                }
+            }
+            if (!looksLikeBlock) {
+                for (int c = 0; c < fixedHeaders.length; c++) {
+                    String h = fixedHeaders[c];
+                    if (h == null || h.isEmpty() || ModelProdSalesLayout.isCategoryHeader(h)) {
+                        continue;
+                    }
+                    String v = ModelProdSalesCellReader.read(sheet, block, c);
+                    if (v != null && !v.isEmpty()) {
+                        looksLikeBlock = true;
+                        break;
+                    }
+                }
+            }
+            if (!looksLikeBlock) {
+                return block;
+            }
+            block += ModelProdSalesLayout.ROWS_PER_BLOCK;
+        }
+        return block;
+    }
+
     private static int writeDataBlocks(Sheet sheet, ModelProdSalesColumnMap cols,
                                        ModelProdSalesStyles styles, boolean formulaMode,
                                        List<ModelProdSalesRecord> records, boolean includeSampleBlock,

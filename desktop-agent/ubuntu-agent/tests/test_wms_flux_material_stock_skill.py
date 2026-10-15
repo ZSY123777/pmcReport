@@ -21,8 +21,11 @@ class TestWmsFluxMaterialStockSkill(unittest.TestCase):
         self.assertEqual(login.text, "E265P4")
         self.assertEqual(login.credential_id, "WMS_FLUX_PASSWORD")
         plants = next(s for s in plan.steps if s.action == "flux_query_plants")
-        self.assertIn("1000", plants.text or "")
-        self.assertIn("5001", plants.text or "")
+        # 单测默认 REPORT_PROFILE=dev → 本地只查 2000
+        self.assertEqual(plants.text, "2000")
+        wait = next(s for s in plan.steps if s.action == "flux_wait_inventory")
+        # 单测默认 REPORT_PROFILE=dev → 本地 10 分钟
+        self.assertEqual(wait.seconds, 600.0)
 
 
 if __name__ == "__main__":
