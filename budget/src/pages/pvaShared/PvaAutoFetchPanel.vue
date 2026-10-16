@@ -32,9 +32,11 @@
     </div>
 
     <div v-if="activeSource" class="meta-grid">
-      <div><span class="meta-label">目录</span>{{ activeSource.resolvedWatchDir || activeSource.watchDir || '—' }}</div>
+      <div><span class="meta-label">将使用目录</span>{{ activeSource.resolvedWatchDir || activeSource.watchDir || '—' }}</div>
+      <div v-if="watchDirHint" class="meta-hint">{{ watchDirHint }}</div>
       <div><span class="meta-label">最新文件</span>{{ activeSource.latestFile || '—' }}</div>
       <div><span class="meta-label">定时</span>{{ activeSource.cron || status.defaultCron || '—' }}</div>
+      <div v-if="activeSource.dirWarning" class="meta-warn">{{ activeSource.dirWarning }}</div>
       <div v-if="activeSource.dirError" class="meta-error">{{ activeSource.dirError }}</div>
     </div>
 
@@ -86,6 +88,13 @@ export default {
     },
     activeSource() {
       return this.sources.find((item) => item.sourceKey === this.manualSourceKey) || this.sources[0] || null
+    },
+    watchDirHint() {
+      const s = this.activeSource
+      if (!s || !Array.isArray(s.watchDirCandidates) || s.watchDirCandidates.length < 2) {
+        return ''
+      }
+      return `候选顺序：${s.watchDirCandidates.join(' → ')}（inbox 无文件时会继续下一目录，与「立即抓取」一致）`
     }
   },
   mounted() {
@@ -204,6 +213,16 @@ export default {
   display: inline-block;
   width: 72px;
   color: #9ca3af;
+}
+.meta-hint {
+  font-size: 12px;
+  color: #6b7280;
+  line-height: 1.5;
+  padding-left: 72px;
+}
+.meta-warn {
+  font-size: 12px;
+  color: #b45309;
 }
 .meta-error {
   color: #dc2626;

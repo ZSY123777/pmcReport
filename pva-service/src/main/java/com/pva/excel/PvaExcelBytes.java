@@ -330,6 +330,27 @@ public final class PvaExcelBytes {
         return new java.io.ByteArrayInputStream(loadExcelBytes(sourcePath));
     }
 
+    /**
+     * 上传/缓存的模版若是 DLP 包装，解成标准 xlsx 再落盘，避免每次导出重复走 python。
+     */
+    public static void ensurePlainXlsxOnDisk(Path path) throws IOException {
+        if (path == null || !Files.isRegularFile(path)) {
+            return;
+        }
+        if (hasZipMagicOnDisk(path)) {
+            return;
+        }
+        log.info("模版落盘标准化 xlsx: {}", path);
+        byte[] plain = loadExcelBytes(path);
+        if (!hasZipMagic(plain)) {
+            throw new IOException("无法将模版解为标准 xlsx: " + path);
+        }
+        Files.write(path, plain);
+        if (!hasZipMagicOnDisk(path)) {
+            throw new IOException("模版标准化后仍非 zip: " + path);
+        }
+    }
+
     private static String hexHead(byte[] data, int max) {
         if (data == null || data.length == 0) {
             return "";

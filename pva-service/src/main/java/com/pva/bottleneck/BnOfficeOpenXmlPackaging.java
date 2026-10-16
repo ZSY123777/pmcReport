@@ -9,12 +9,12 @@ import java.util.regex.Pattern;
 /**
  * SXSSF 从零建簿时常缺 theme；删 calcChain 须同步改 rels / [Content_Types]，否则 Excel 直接报「工作簿已损坏」。
  */
-final class BnOfficeOpenXmlPackaging {
+public final class BnOfficeOpenXmlPackaging {
 
-    static final String THEME_ENTRY = "xl/theme/theme1.xml";
-    static final String CALC_CHAIN_ENTRY = "xl/calcChain.xml";
-    static final String CONTENT_TYPES = "[Content_Types].xml";
-    static final String WORKBOOK_RELS = "xl/_rels/workbook.xml.rels";
+    public static final String THEME_ENTRY = "xl/theme/theme1.xml";
+    public static final String CALC_CHAIN_ENTRY = "xl/calcChain.xml";
+    public static final String CONTENT_TYPES = "[Content_Types].xml";
+    public static final String WORKBOOK_RELS = "xl/_rels/workbook.xml.rels";
 
     private static final String THEME_CLASSPATH = "bottleneck/ooxml/theme1.xml";
     private static final String THEME_REL =
@@ -49,7 +49,7 @@ final class BnOfficeOpenXmlPackaging {
         }
     }
 
-    static byte[] patchContentTypes(byte[] xml, boolean injectTheme, boolean dropCalcChain) {
+    public static byte[] patchContentTypes(byte[] xml, boolean injectTheme, boolean dropCalcChain) {
         if (xml == null || xml.length == 0 || (!injectTheme && !dropCalcChain)) {
             return null;
         }
@@ -68,7 +68,7 @@ final class BnOfficeOpenXmlPackaging {
         return out.equals(s) ? null : out.getBytes(StandardCharsets.UTF_8);
     }
 
-    static byte[] patchWorkbookRels(byte[] xml, boolean injectTheme, boolean dropCalcChain) {
+    public static byte[] patchWorkbookRels(byte[] xml, boolean injectTheme, boolean dropCalcChain) {
         if (xml == null || xml.length == 0 || (!injectTheme && !dropCalcChain)) {
             return null;
         }

@@ -86,4 +86,29 @@ class PvaSubmitMacroContractTest {
             assertTrue(zip.length > 10_000, "template zip too small — run build-inventory-xlsm-template.py");
         }
     }
+
+    @Test
+    void opoBasUsesPutMarkAllOnExportPath() throws Exception {
+        Path bas = Path.of("scripts", "PvaSubmitOpo.bas");
+        if (!Files.isRegularFile(bas)) {
+            bas = Path.of("..", "scripts", "PvaSubmitOpo.bas").normalize();
+        }
+        assertTrue(Files.isRegularFile(bas), "missing " + bas);
+        String basText = Files.readString(bas, StandardCharsets.UTF_8);
+        assertTrue(basText.contains("/opo-export/mark-all"), "OPO macro must call opo-export/mark-all");
+        assertTrue(basText.contains("HttpPutUtf8(markUrl, \"\")"),
+                "OPO Excel mark-all must PUT empty body after batched import-json");
+    }
+
+    @Test
+    void opoExportMarkAllPutMappingPresent() throws Exception {
+        Path java = Path.of("src", "main", "java", "com", "pva", "controller", "PvaImportController.java");
+        if (!Files.isRegularFile(java)) {
+            java = Path.of("..", "src", "main", "java", "com", "pva", "controller", "PvaImportController.java")
+                    .normalize();
+        }
+        String text = Files.readString(java, StandardCharsets.UTF_8);
+        assertTrue(text.contains("@PutMapping(\"/opo-export/mark-all\")"),
+                "controller must accept PUT for Excel 全部提交");
+    }
 }

@@ -76,8 +76,8 @@
                 :prop="column"
                 :label="column"
                   :min-width="columnWidth(column, block.rows)"
-                  :align="isNumericColumn(column) ? 'right' : 'left'"
-                  header-align="center"
+                  :align="cellAlign(column)"
+                  :header-align="columnHeaderAlign(column)"
                   :formatter="formatCell"
                 show-overflow-tooltip
               />
@@ -163,8 +163,8 @@
                     :prop="col.prop"
                     :label="col.label"
                     :min-width="columnWidth(col.label, rows)"
-                    :align="isNumericColumn(col.prop) ? 'right' : 'left'"
-                    header-align="center"
+                    :align="cellAlign(col.prop)"
+                    :header-align="columnHeaderAlign(col.prop)"
                     show-overflow-tooltip
                   >
                     <template #default="{ row }">
@@ -196,8 +196,8 @@
                       :prop="child.prop"
                       :label="child.label"
                       :min-width="columnWidth(child.label, rows)"
-                      :align="isNumericColumn(child.prop) ? 'right' : 'left'"
-                      header-align="center"
+                      :align="cellAlign(child.prop)"
+                      :header-align="columnHeaderAlign(child.prop)"
                       show-overflow-tooltip
                     >
                       <template #default="{ row }">
@@ -214,8 +214,8 @@
                 :prop="node.prop"
                 :label="node.label"
                 :min-width="columnWidth(node.prop, rows)"
-                :align="isNumericColumn(node.prop) ? 'right' : 'left'"
-                header-align="center"
+                :align="cellAlign(node.prop)"
+                :header-align="columnHeaderAlign(node.prop)"
             show-overflow-tooltip
               >
                 <template #default="{ row }">
@@ -551,6 +551,24 @@ export default {
     isPercentColumn(column) {
       return String(column || '').includes('使用率')
     },
+    /** 分析/分类汇总：行标签列，左对齐；其余金额与费用明细列右对齐 */
+    isDimensionColumn(column) {
+      const name = String(column || '').trim()
+      if (!name || name.startsWith('_')) return true
+      return /^(产品组|转产状态|项目清单|项目2-合并|项目号|项目|MC|PM|PDM)$/.test(name)
+    },
+    cellAlign(column) {
+      if (this.isOutlineReport) {
+        return this.isDimensionColumn(column) ? 'left' : 'right'
+      }
+      return this.isNumericColumn(column) ? 'right' : 'left'
+    },
+    columnHeaderAlign(column) {
+      if (this.isOutlineReport) {
+        return this.isDimensionColumn(column) ? 'center' : 'right'
+      }
+      return this.isNumericColumn(column) ? 'right' : 'center'
+    },
     isHeaderChildColumn(column) {
       const prop = String(column || '')
       if (!prop || PARENT_HEADER_LABELS.has(prop)) return false
@@ -563,10 +581,14 @@ export default {
     },
     cellClassName({ row, column }) {
       const prop = column && column.property
-      if (!prop || !this.isNumericColumn(prop)) return ''
+      if (!prop) return ''
       const value = row ? row[prop] : null
       if (value === null || value === undefined || value === '') return ''
-      const num = Number(value)
+      const numeric = this.isOutlineReport
+        ? this.isLikelyNumericValue(value)
+        : this.isNumericColumn(prop)
+      if (!numeric) return ''
+      const num = Number(String(value).replace(/,/g, ''))
       return !Number.isNaN(num) && num < 0 ? 'is-negative' : ''
     },
     columnWidth(column, rows) {
@@ -633,6 +655,13 @@ export default {
     clearTableFilters() {
       this.tableFilters = {}
     },
+    /** 纯数字单元格（费用明细列名不含「价值/物耗」等关键字，也需格式化） */
+    isLikelyNumericValue(cellValue) {
+      if (typeof cellValue === 'number') return Number.isFinite(cellValue)
+      const s = String(cellValue ?? '').trim().replace(/,/g, '')
+      if (!s) return false
+      return /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(s)
+    },
     formatCell(row, column, cellValue) {
       if (cellValue === null || cellValue === undefined || cellValue === '') return ''
       const prop = column && column.property
@@ -644,8 +673,14 @@ export default {
           maximumFractionDigits: 1
         })}%`
       }
-      if (this.isNumericColumn(prop) && !Number.isNaN(Number(cellValue))) {
-        const num = Number(cellValue)
+      const numeric = this.isLikelyNumericValue(cellValue)
+      if (this.isOutlineReport && numeric && !this.isPercentColumn(prop)) {
+        const num = Number(String(cellValue).replace(/,/g, ''))
+        if (num === 0) return ''
+        return Math.round(num).toLocaleString('zh-CN')
+      }
+      if (this.isNumericColumn(prop) && numeric) {
+        const num = Number(String(cellValue).replace(/,/g, ''))
         if (num === 0) return ''
         if (Math.abs(num - Math.round(num)) < 1e-9) {
           return Math.round(num).toLocaleString('zh-CN')

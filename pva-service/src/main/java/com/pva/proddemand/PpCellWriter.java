@@ -2,6 +2,7 @@ package com.pva.proddemand;
 
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 
@@ -23,13 +24,30 @@ final class PpCellWriter {
             row = sheet.createRow(row1 - 1);
         }
         Cell cell = row.getCell(col1 - 1);
+        boolean empty = value == null || (value instanceof String && ((String) value).isEmpty());
         if (cell == null) {
+            if (empty) {
+                return;
+            }
             cell = row.createCell(col1 - 1);
             copyStyleFromNeighbor(sheet, row1, col1, cell);
         }
+        CellType type = cell.getCellType();
+        if (type == CellType.FORMULA) {
+            PpExcelCellOps.prepareForValueWrite(cell);
+            type = cell.getCellType();
+        }
         CellStyle style = cell.getCellStyle();
         if (value == null || (value instanceof String && ((String) value).isEmpty())) {
-            cell.setBlank();
+            if (cell.getCellType() == CellType.BLANK) {
+                return;
+            }
+            PpExcelCellOps.clearContent(cell);
+            cell = row.getCell(col1 - 1);
+            if (cell == null) {
+                return;
+            }
+            style = cell.getCellStyle();
             if (style != null) {
                 cell.setCellStyle(style);
             }
@@ -64,7 +82,7 @@ final class PpCellWriter {
             for (int c = fromCol1; c <= toCol1; c++) {
                 Cell cell = row.getCell(c - 1);
                 if (cell != null) {
-                    cell.setBlank();
+                    PpExcelCellOps.clearContent(cell);
                 }
             }
         }

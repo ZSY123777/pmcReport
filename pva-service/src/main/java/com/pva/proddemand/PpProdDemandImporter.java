@@ -14,6 +14,7 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.math.BigDecimal;
@@ -52,11 +53,13 @@ public class PpProdDemandImporter {
     }
 
     public Map<String, Object> importWorkbook(InputStream in, String uploadUser) throws Exception {
-        return importWorkbook(WorkbookFactory.create(in), uploadUser);
+        byte[] raw = PpExportTemplateTrim.stripEmptyCells(in.readAllBytes());
+        return importWorkbook(WorkbookFactory.create(new ByteArrayInputStream(raw)), uploadUser);
     }
 
     public Map<String, Object> importWorkbook(File file, String uploadUser) throws Exception {
-        return importWorkbook(WorkbookFactory.create(file), uploadUser);
+        byte[] raw = PpExportTemplateTrim.stripEmptyCells(com.pva.excel.PvaExcelBytes.loadExcelBytes(file.toPath()));
+        return importWorkbook(WorkbookFactory.create(new ByteArrayInputStream(raw)), uploadUser);
     }
 
     private Map<String, Object> importWorkbook(Workbook wb, String uploadUser) throws Exception {

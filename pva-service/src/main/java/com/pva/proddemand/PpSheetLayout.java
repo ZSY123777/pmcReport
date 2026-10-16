@@ -50,8 +50,9 @@ public final class PpSheetLayout {
         return resolve(header, 4, 15, true);
     }
 
+    /** 与模版一致：产品线 Join 列不合并，从 PC 列起合并到优先级。 */
     public int metaMergeColStart0() {
-        return joinColStart;
+        return pcCol;
     }
 
     /** 合并区：Join ~ 优先级（不含 Item 与周期列）。 */
@@ -76,12 +77,12 @@ public final class PpSheetLayout {
         }
         int itemCol = findColumn(header, "Item", fallbackItem);
         int pcCol = findColumn(header, "PC", fallbackPc);
-        int productFamilyCol = findAnyColumn(header, new String[]{"产品组", "ProductFamily"}, pcCol + 1);
+        int productFamilyCol = findAnyColumn(header, new String[]{"产品组", "产品族", "ProductFamily"}, pcCol + 1);
         int pmCol = findColumn(header, "PM", productFamilyCol + 1);
         int projectNameCol = findAnyColumn(header, new String[]{"项目名称", "ProjectName"}, pmCol + 1);
         int projectCodeCol = findAnyColumn(header, new String[]{"项目代码", "ProjectCode"}, projectNameCol + 1);
-        int batchQtyCol = findAnyColumn(header, new String[]{"批量", "厂区", "BatchQty"}, projectCodeCol + 1);
-        int lineTypeCol = findAnyColumn(header, new String[]{"线别", "LineType"}, batchQtyCol + 1);
+        int batchQtyCol = findAnyColumn(header, new String[]{"批量", "厂区", "厂别", "BatchQty"}, projectCodeCol + 1);
+        int lineTypeCol = findAnyColumn(header, new String[]{"线别", "组织", "LineType"}, batchQtyCol + 1);
         int processStageCol = findAnyColumn(header, new String[]{"制程", "ProcessStage"}, lineTypeCol + 1);
         int processSubCol = findAnyColumn(header, new String[]{"制程细分", "制程周期", "ProcessSub"}, processStageCol + 1);
         int priorityCol = withPriority ? findAnyColumn(header, new String[]{"优先级", "PriorityLevel"}, processSubCol + 1)
@@ -90,6 +91,39 @@ public final class PpSheetLayout {
         int joinColEnd = Math.max(0, pcCol - 1);
         return new PpSheetLayout(joinColStart, joinColEnd, pcCol, productFamilyCol, pmCol, projectNameCol,
                 projectCodeCol, batchQtyCol, lineTypeCol, processStageCol, processSubCol, priorityCol, itemCol);
+    }
+
+    /** 表头文字 → 0-based 列号，给不经过 POI 的导出用。 */
+    static PpSheetLayout forNameMap(java.util.Map<String, Integer> cols, boolean withPriority) {
+        int itemCol = nameOf(cols, new String[]{"Item"}, withPriority ? 15 : 13);
+        int pcCol = nameOf(cols, new String[]{"PC"}, 4);
+        int productFamilyCol = nameOf(cols, new String[]{"产品组", "产品族", "ProductFamily"}, pcCol + 1);
+        int pmCol = nameOf(cols, new String[]{"PM"}, productFamilyCol + 1);
+        int projectNameCol = nameOf(cols, new String[]{"项目名称", "ProjectName"}, pmCol + 1);
+        int projectCodeCol = nameOf(cols, new String[]{"项目代码", "ProjectCode"}, projectNameCol + 1);
+        int batchQtyCol = nameOf(cols, new String[]{"批量", "厂区", "厂别", "BatchQty"}, projectCodeCol + 1);
+        int lineTypeCol = nameOf(cols, new String[]{"线别", "组织", "LineType"}, batchQtyCol + 1);
+        int processStageCol = nameOf(cols, new String[]{"制程", "ProcessStage"}, lineTypeCol + 1);
+        int processSubCol = nameOf(cols, new String[]{"制程细分", "制程周期", "ProcessSub"}, processStageCol + 1);
+        int priorityCol = withPriority ? nameOf(cols, new String[]{"优先级", "PriorityLevel"}, processSubCol + 1) : -1;
+        int joinColEnd = Math.max(0, pcCol - 1);
+        return new PpSheetLayout(0, joinColEnd, pcCol, productFamilyCol, pmCol, projectNameCol, projectCodeCol,
+                batchQtyCol, lineTypeCol, processStageCol, processSubCol, priorityCol, itemCol);
+    }
+
+    private static int nameOf(java.util.Map<String, Integer> cols, String[] names, int fallback) {
+        if (cols == null) {
+            return fallback;
+        }
+        for (java.util.Map.Entry<String, Integer> e : cols.entrySet()) {
+            String t = e.getKey() == null ? "" : e.getKey().trim();
+            for (String name : names) {
+                if (name.equalsIgnoreCase(t) || name.equals(t)) {
+                    return e.getValue();
+                }
+            }
+        }
+        return fallback;
     }
 
     private static int findColumn(Row header, String name, int fallback) {

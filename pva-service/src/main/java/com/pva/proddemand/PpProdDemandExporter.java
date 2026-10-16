@@ -3,10 +3,9 @@ package com.pva.proddemand;
 import com.pva.service.PpProdDemandXlsmExporter;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** 导出：复制上传模版（或内置模版）后回填，保留表头样式。 */
+/** 导出：在上传/内置模版上内存回填，保留表头样式。 */
 public class PpProdDemandExporter {
 
     private final JdbcTemplate jdbcTemplate;
@@ -25,27 +24,21 @@ public class PpProdDemandExporter {
     }
 
     public byte[] export(String uploadUser, String versionNo, String projectType) throws Exception {
-        Path copy = templateStore.openWritableCopy(uploadUser, versionNo, bundledTemplate);
-        try {
-            return new PpTemplateExporter(jdbcTemplate).fill(copy, uploadUser, versionNo, projectType);
-        } finally {
-            Files.deleteIfExists(copy);
-        }
+        templateStore.trimStoredTemplate(uploadUser, versionNo, jdbcTemplate);
+        Path template = templateStore.exportTemplatePath(uploadUser, versionNo, bundledTemplate);
+        return new PpTemplateExporter(jdbcTemplate).fill(template, uploadUser, versionNo, projectType);
     }
 
     public byte[] exportPcDetail(String uploadUser, String versionNo, String restrictPc, String exportStamp,
                                  String viewerMc, PpProdDemandXlsmExporter xlsmExporter) throws Exception {
-        Path copy = templateStore.openWritableCopy(uploadUser, versionNo, bundledTemplate);
-        try {
-            String apiBase = xlsmExporter == null ? "" : xlsmExporter.apiBaseForExport();
-            PpTemplateExporter.PcExportWorkbook filled = new PpTemplateExporter(jdbcTemplate).fillPcDetailWorkbook(
-                    copy, uploadUser, versionNo, restrictPc, exportStamp, apiBase, viewerMc);
-            if (xlsmExporter != null) {
-                return xlsmExporter.wrapSubmitWorkbookOrPlain(filled.bytes, 7, filled.detailSheetName);
-            }
-            return filled.bytes;
-        } finally {
-            Files.deleteIfExists(copy);
+        templateStore.trimStoredTemplate(uploadUser, versionNo, jdbcTemplate);
+        Path template = templateStore.exportTemplatePath(uploadUser, versionNo, bundledTemplate);
+        String apiBase = xlsmExporter == null ? "" : xlsmExporter.apiBaseForExport();
+        PpTemplateExporter.PcExportWorkbook filled = new PpTemplateExporter(jdbcTemplate).fillPcDetailWorkbook(
+                template, uploadUser, versionNo, restrictPc, exportStamp, apiBase, viewerMc);
+        if (xlsmExporter != null) {
+            return xlsmExporter.wrapSubmitWorkbookOrPlain(filled.bytes, 7, filled.detailSheetName);
         }
+        return filled.bytes;
     }
 }

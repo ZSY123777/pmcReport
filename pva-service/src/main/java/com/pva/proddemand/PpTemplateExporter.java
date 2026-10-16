@@ -17,6 +17,8 @@ import org.apache.poi.xssf.usermodel.XSSFCell;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFColor;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTMergeCells;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTPane;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTRow;
@@ -28,9 +30,11 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.STCellFormulaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.awt.Color;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Date;
 import java.time.LocalDate;
@@ -39,15 +43,19 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
  * 在用户上传模版（或内置模版）上回填 DB 数据，保留表头颜色、框线、合并单元格与数字格式。
  */
 public class PpTemplateExporter {
+
+    private static final Logger log = LoggerFactory.getLogger(PpTemplateExporter.class);
 
     private static final String DIFF_SHEET_NAME = "较上一版变动差异";
 
@@ -95,8 +103,11 @@ public class PpTemplateExporter {
     public PcExportWorkbook fillPcDetailWorkbook(Path templateFile, String uploadUser, String versionNo,
                                                  String restrictPc, String exportStamp, String apiBase, String mc)
             throws Exception {
-        try (InputStream in = PvaExcelBytes.openExcelStream(templateFile);
-             Workbook wb = WorkbookFactory.create(in);
+        long t0 = System.currentTimeMillis();
+        byte[] tplBytes = PvaExcelBytes.loadExcelBytes(templateFile);
+        long loadMs = System.currentTimeMillis() - t0;
+        tplBytes = PpExportTemplateTrim.trimDataSheets(tplBytes, jdbc, uploadUser, versionNo);
+        try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(tplBytes));
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             List<Sheet> projectSheets = detectProjectSheets(wb);
             Sheet yield = findSheet(wb, "良率", null);
@@ -120,8 +131,15 @@ public class PpTemplateExporter {
             wb.setFirstVisibleTab(detailIdx);
             removeAllAutoFilters(wb);
             wb.setForceFormulaRecalculation(false);
+            long tWrite0 = System.currentTimeMillis();
             wb.write(out);
+            long writeMs = System.currentTimeMillis() - tWrite0;
             byte[] bytes = dropRowsAfterInZip(out.toByteArray(), detailSheetName, lastDetailRow);
+            long tZip0 = System.currentTimeMillis();
+            bytes = PpExportZipPost.finish(bytes);
+            long zipMs = System.currentTimeMillis() - tZip0;
+            log.info("pp export pc-detail loadMs={} writeMs={} zipPostMs={} totalMs={}",
+                    loadMs, writeMs, zipMs, System.currentTimeMillis() - t0);
             return new PcExportWorkbook(bytes, detailSheetName, lastDetailRow);
         }
     }
@@ -133,37 +151,78 @@ public class PpTemplateExporter {
 
     public byte[] fill(Path templateFile, String uploadUser, String versionNo, String projectType)
             throws Exception {
-        try (InputStream in = PvaExcelBytes.openExcelStream(templateFile);
-             Workbook wb = WorkbookFactory.create(in);
-             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            List<Sheet> projectSheets = detectProjectSheets(wb);
-            Sheet yield = findSheet(wb, "良率", null);
-            Sheet detail = findSheet(wb, "投产明细", "填写");
-            for (Sheet ps : projectSheets) {
-                String pt = cleanProjectType(ps.getSheetName());
-                if (projectType != null && !projectType.isEmpty() && !projectType.equals(pt)) {
-                    continue;
-                }
-                patchProjectSheet(ps, pt, uploadUser, versionNo);
+        long t0 = System.currentTimeMillis();
+        byte[] tplBytes = PvaExcelBytes.loadExcelBytes(templateFile);
+        long loadMs = System.currentTimeMillis() - t0;
+        long tTrim0 = System.currentTimeMillis();
+        int bytesBeforeTrim = tplBytes.length;
+        tplBytes = PpExportTemplateTrim.trimDataSheets(tplBytes, jdbc, uploadUser, versionNo);
+        long trimMs = System.currentTimeMillis() - tTrim0;
+        log.info("pp export trimmed bytes {} -> {} trimMs={}", bytesBeforeTrim, tplBytes.length, trimMs);
+        if (templateFile != null && Files.isRegularFile(templateFile)) {
+            PpExportTemplateTrim.persistIfSmaller(templateFile, tplBytes);
+        }
+        long tPatch0 = System.currentTimeMillis();
+        byte[] bytes = PpExportXmlFill.fill(tplBytes, jdbc, uploadUser, versionNo, projectType);
+        long patchMs = System.currentTimeMillis() - tPatch0;
+        long tZip0 = System.currentTimeMillis();
+        bytes = PpExportZipPost.finish(bytes);
+        long zipMs = System.currentTimeMillis() - tZip0;
+        log.info("pp export full loadMs={} trimMs={} patchMs={} writeMs=0 zipPostMs={} totalMs={}",
+                loadMs, trimMs, patchMs, zipMs, System.currentTimeMillis() - t0);
+        return bytes;
+    }
+
+    /**
+     * 旧的 POI 对比摘要。全量导出已改由 {@link PpExportXmlFill} 写入真实周差异。
+     */
+    private void addDiffSheetExportSummary(Workbook wb, Map<String, Object> diff, String restrictPc) {
+        if (diff == null) {
+            return;
+        }
+        String curVersion = String.valueOf(diff.getOrDefault("currentVersion", ""));
+        String prevVersion = diff.get("compareVersion") == null ? null : String.valueOf(diff.get("compareVersion"));
+        removeExistingDiffSheets(wb);
+        Sheet sheet = wb.createSheet(DIFF_SHEET_NAME);
+        org.apache.poi.ss.usermodel.CellStyle titleStyle = borderedHeaderStyle(wb);
+        titleStyle.setWrapText(true);
+        Row r0 = sheet.createRow(0);
+        org.apache.poi.ss.usermodel.Cell c0 = r0.createCell(0);
+        String compareVer = prevVersion == null || prevVersion.isEmpty() ? "—" : prevVersion;
+        c0.setCellValue("投产明细变动摘要：现版 " + curVersion + "  vs  上一版 " + compareVer
+                + "  ·  变动行 " + diff.get("totalChanged") + "  ·  净增减 " + diff.get("totalNet"));
+        c0.setCellStyle(titleStyle);
+        Row r1 = sheet.createRow(1);
+        r1.createCell(0).setCellValue(PpProdDetailDiff.DIFF_RULE);
+        Row r2 = sheet.createRow(2);
+        Object msg = diff.get("message");
+        if (prevVersion == null || prevVersion.isEmpty()) {
+            r2.createCell(0).setCellValue(msg == null ? "库内暂无可对比的上一版" : String.valueOf(msg));
+        } else {
+            r2.createCell(0).setCellValue("完整变动明细（全周列）请在网页「投产明细 · 周次差异」查看；导出文件不再展开大表以缩短生成时间。");
+        }
+        sheet.setColumnWidth(0, 24000);
+    }
+
+    private static void removeExistingDiffSheets(Workbook wb) {
+        for (int i = wb.getNumberOfSheets() - 1; i >= 0; i--) {
+            String n = wb.getSheetName(i);
+            if (n == null) {
+                continue;
             }
-            if (yield != null && (projectType == null || projectType.isEmpty())) {
-                patchYield(yield, uploadUser, versionNo);
+            if (n.contains("较上一版") || n.contains("变动对比") || n.contains("变动差异")) {
+                wb.removeSheetAt(i);
             }
-            if (detail != null && (projectType == null || projectType.isEmpty())) {
-                patchDetail(detail, uploadUser, versionNo);
-            }
-            // 差异 sheet 仅网页「周次差异」查看；导出默认不含（否则全量 patch + diff 极慢）
-            removeAllAutoFilters(wb);
-            wb.setForceFormulaRecalculation(false);
-            wb.write(out);
-            return out.toByteArray();
         }
     }
 
-    /** 在导出 Excel 末尾加「较上一版变动差异」sheet（全库对比，与网页分页无关；restrictPc=null 为全部 PC）。 */
-    private void addDiffSheet(Workbook wb, String user, String curVersion, String restrictPc) {
-        String prevVersion = PpVersionCompare.resolve(jdbc, user, curVersion, null);
-        Map<String, Object> diff = new PpProdDetailDiff(jdbc).compute(user, curVersion, prevVersion, restrictPc);
+    /** 网页/API 用：完整对比 sheet（restrictPc=null 为全部 PC）。 */
+    private void addDiffSheet(Workbook wb, Map<String, Object> diff, String restrictPc) {
+        if (diff == null) {
+            return;
+        }
+        String curVersion = String.valueOf(diff.getOrDefault("currentVersion", ""));
+        String prevVersion = diff.get("compareVersion") == null ? null : String.valueOf(diff.get("compareVersion"));
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> rows = (List<Map<String, Object>>) diff.get("rows");
         @SuppressWarnings("unchecked")
@@ -172,10 +231,7 @@ public class PpTemplateExporter {
         List<String> weekKeys = (List<String>) diff.get("weekKeys");
 
         String sheetName = DIFF_SHEET_NAME;
-        int idx = wb.getSheetIndex(sheetName);
-        if (idx >= 0) {
-            wb.removeSheetAt(idx);
-        }
+        removeExistingDiffSheets(wb);
         Sheet sheet = wb.createSheet(sheetName);
 
         org.apache.poi.ss.usermodel.CellStyle headerStyle = borderedHeaderStyle(wb);
@@ -397,13 +453,20 @@ public class PpTemplateExporter {
         }
     }
 
-    /** 连续相同项目（至项目代码）合并单元格，便于对照 Item 行。 */
+    /** 连续相同制程块合并项目信息列（不含 Item），与投产明细 sheet 一致。 */
     private static void mergeDiffMetaBlocks(Sheet sheet, int dataStartRow, int dataEndRow,
                                             List<Map<String, Object>> rows) {
         if (rows == null || rows.isEmpty() || dataEndRow <= dataStartRow) {
             return;
         }
-        int mergeFields = 7;
+        int metaGroups = PpProdDetailDiffMeta.FIELDS.size();
+        int itemCol = -1;
+        for (int i = 0; i < metaGroups; i++) {
+            if ("Item".equals(PpProdDetailDiffMeta.FIELDS.get(i).key())) {
+                itemCol = i;
+                break;
+            }
+        }
         int blockStart = 0;
         while (blockStart < rows.size()) {
             String key = mergeBlockKey(rows.get(blockStart));
@@ -414,9 +477,11 @@ public class PpTemplateExporter {
             if (blockEnd - blockStart > 1) {
                 int r0 = dataStartRow + blockStart;
                 int r1 = dataStartRow + blockEnd - 1;
-                for (int f = 0; f < mergeFields; f++) {
-                        int col = f;
-                    CellRangeAddress region = new CellRangeAddress(r0, r1, col, col);
+                for (int f = 0; f < metaGroups; f++) {
+                    if (f == itemCol) {
+                        continue;
+                    }
+                    CellRangeAddress region = new CellRangeAddress(r0, r1, f, f);
                     sheet.addMergedRegion(region);
                     applyRegionBorder(sheet, region);
                 }
@@ -431,8 +496,7 @@ public class PpTemplateExporter {
         if (meta == null) {
             return "";
         }
-        StringBuilder sb = new StringBuilder();
-        return PpProdDetailDiffMeta.projectBlockKey(meta);
+        return PpProdDetailDiffMeta.excelMergeBlockKey(meta);
     }
 
     private static org.apache.poi.ss.usermodel.CellStyle borderedHeaderStyle(Workbook wb) {
@@ -709,15 +773,12 @@ public class PpTemplateExporter {
             writeProjectFields(sheet, excelRow, layout, m, false);
             for (Map.Entry<Integer, BigDecimal> pe : byCol.getOrDefault(rowNo,
                     Collections.<Integer, BigDecimal>emptyMap()).entrySet()) {
-                if (!isFormulaCell(sheet, excelRow, pe.getKey())) {
-                    PpCellWriter.set(sheet, excelRow, pe.getKey(), pe.getValue());
-                }
+                PpCellWriter.set(sheet, excelRow, pe.getKey(), pe.getValue());
             }
         }
         int lastExcelRow = YIELD_DATA_START + maxRowNo - 1;
         clearTrailingRows(sheet, lastExcelRow, layout.joinColStart + 1, lastUsedCol(sheet, YIELD_HEADER_ROW));
-        PpExportProjectMerge.apply(sheet, YIELD_DATA_START, lastExcelRow, layout,
-                orderedMetaRows(meta, maxRowNo));
+        PpExportProjectMerge.clearMetaMerges(sheet, YIELD_DATA_START, lastExcelRow, layout);
     }
 
     /** @return [隐藏列 1-based, 最后数据行 1-based] */
@@ -776,8 +837,10 @@ public class PpTemplateExporter {
             writeProjectFields(sheet, excelRow, layout, m, true);
             mergeMeta.add(PpExportProjectMerge.metaFromDbRow(m));
             Map<Integer, BigDecimal> cols = byCol.getOrDefault(rowNo, Collections.<Integer, BigDecimal>emptyMap());
-            for (int c = layout.itemCol + 1; c < hiddenBase; c++) {
-                PpCellWriter.set(sheet, excelRow, c, cols.get(c));
+            for (Map.Entry<Integer, BigDecimal> pe : cols.entrySet()) {
+                if (pe.getValue() != null && pe.getKey() < hiddenBase) {
+                    PpCellWriter.set(sheet, excelRow, pe.getKey(), pe.getValue());
+                }
             }
             writeMonthAndYearTotals(sheet, excelRow, weeks.get(rowNo), headerCols, true);
             PpCellWriter.set(sheet, excelRow, hiddenBase, rowNo);
@@ -837,7 +900,7 @@ public class PpTemplateExporter {
         return bos.toByteArray();
     }
 
-    private static String dropRowElementsAfter(String xml, int lastExcelRow1) {
+    static String dropRowElementsAfter(String xml, int lastExcelRow1) {
         StringBuilder out = new StringBuilder(xml.length());
         int i = 0;
         while (i < xml.length()) {
@@ -873,7 +936,7 @@ public class PpTemplateExporter {
         return out.toString();
     }
 
-    private static String trimMergeRefs(String xml, int lastExcelRow1) {
+    static String trimMergeRefs(String xml, int lastExcelRow1) {
         java.util.regex.Matcher matcher = java.util.regex.Pattern
                 .compile("<mergeCell ref=\"([A-Z]+)(\\d+):([A-Z]+)(\\d+)\"/>").matcher(xml);
         StringBuffer sb = new StringBuffer();
@@ -1025,14 +1088,15 @@ public class PpTemplateExporter {
         wb.setSheetHidden(wb.getSheetIndex(cfg), true);
     }
 
-    private void patchDetail(Sheet sheet, String user, String versionNo) {
+    /** @return 最后数据行 Excel 1-based，无数据时 0 */
+    private int patchDetail(Sheet sheet, String user, String versionNo) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT RowNo, JoinColA, JoinColB, JoinColC, JoinColD, PC, ProductFamily, PM, ProjectName, "
                         + "ProjectCode, BatchQty, LineType, ProcessStage, ProcessSub, PriorityLevel, Item, PeriodColNo, "
                         + "PeriodKind, PeriodDate, QtyValue FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=? "
                         + "ORDER BY RowNo, PeriodColNo", user, versionNo);
         if (rows.isEmpty()) {
-            return;
+            return 0;
         }
         Map<Integer, Map<String, Object>> meta = new LinkedHashMap<>();
         Map<Integer, Map<Integer, BigDecimal>> byCol = new LinkedHashMap<>();
@@ -1061,9 +1125,11 @@ public class PpTemplateExporter {
             int excelRow = DETAIL_DATA_START + rowNo - 1;
             Map<String, Object> m = e.getValue();
             writeProjectFields(sheet, excelRow, layout, m, true);
-            for (Map.Entry<Integer, BigDecimal> pe : byCol.getOrDefault(rowNo,
-                    Collections.<Integer, BigDecimal>emptyMap()).entrySet()) {
-                PpCellWriter.set(sheet, excelRow, pe.getKey(), pe.getValue());
+            Map<Integer, BigDecimal> rowQty = byCol.getOrDefault(rowNo, Collections.<Integer, BigDecimal>emptyMap());
+            for (Map.Entry<Integer, BigDecimal> pe : rowQty.entrySet()) {
+                if (pe.getValue() != null) {
+                    PpCellWriter.set(sheet, excelRow, pe.getKey(), pe.getValue());
+                }
             }
             writeMonthAndYearTotals(sheet, excelRow, weeks.get(rowNo), headerCols, false);
         }
@@ -1071,6 +1137,7 @@ public class PpTemplateExporter {
         clearTrailingRows(sheet, lastExcelRow, layout.joinColStart + 1, lastUsedCol(sheet, YIELD_HEADER_ROW));
         PpExportProjectMerge.apply(sheet, DETAIL_DATA_START, lastExcelRow, layout,
                 orderedMetaRows(meta, maxRowNo));
+        return lastExcelRow;
     }
 
     private static PpSheetLayout layoutFromSheet(Sheet sheet, int headerRow1) {
@@ -1161,6 +1228,23 @@ public class PpTemplateExporter {
         }
     }
 
+    /** 表头上的周次列（日期）。每个 Item 行都写自己的数量，没有数的周清空，不留模版里的「-」。 */
+    private static List<Integer> weekColumns(Sheet sheet, int headerRow1, int fromCol1) {
+        List<Integer> cols = new ArrayList<>();
+        Row header = sheet.getRow(headerRow1 - 1);
+        if (header == null) {
+            return cols;
+        }
+        int last = Math.min(header.getLastCellNum(), 220);
+        for (int c = fromCol1 - 1; c < last; c++) {
+            PpPeriodHeader ph = PpPeriodHeader.parse(header.getCell(c), c + 1);
+            if (ph != null && PpPeriodHeader.KIND_WEEK.equals(ph.kind)) {
+                cols.add(ph.colNo);
+            }
+        }
+        return cols;
+    }
+
     private static Map<String, Integer> scanHeaderColumns(Sheet sheet, int headerRow1, int fromCol1) {
         Map<String, Integer> map = new LinkedHashMap<>();
         Row row = sheet.getRow(headerRow1 - 1);
@@ -1199,15 +1283,6 @@ public class PpTemplateExporter {
             return 120;
         }
         return Math.max(row.getLastCellNum(), 80);
-    }
-
-    private static boolean isFormulaCell(Sheet sheet, int row1, int col1) {
-        Row row = sheet.getRow(row1 - 1);
-        if (row == null) {
-            return false;
-        }
-        Cell cell = row.getCell(col1 - 1);
-        return cell != null && cell.getCellType() == CellType.FORMULA;
     }
 
     private static BigDecimal sumMonth(Map<LocalDate, BigDecimal> weeks, int month) {

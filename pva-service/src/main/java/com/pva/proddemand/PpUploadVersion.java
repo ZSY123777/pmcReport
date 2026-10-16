@@ -36,6 +36,24 @@ public final class PpUploadVersion {
         return 4;
     }
 
+    /** 排序键：越大表示周次越新（同 yyyyMM 下 W1<W4）。 */
+    public static long sortKey(String versionNo) {
+        if (versionNo == null || versionNo.isEmpty()) {
+            return Long.MIN_VALUE;
+        }
+        int wIdx = versionNo.lastIndexOf('W');
+        if (wIdx < 1) {
+            return Long.MIN_VALUE;
+        }
+        try {
+            long ym = Long.parseLong(versionNo.substring(0, wIdx));
+            int w = Integer.parseInt(versionNo.substring(wIdx + 1));
+            return ym * 10L + w;
+        } catch (NumberFormatException e) {
+            return Long.MIN_VALUE;
+        }
+    }
+
     /** 上一上传周次：同月 W4→W3…W1→上月 W4。 */
     public static String previous(String versionNo) {
         if (versionNo == null || versionNo.length() < 8) {

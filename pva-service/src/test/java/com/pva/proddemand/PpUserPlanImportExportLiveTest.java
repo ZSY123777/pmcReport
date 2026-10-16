@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -77,6 +78,9 @@ class PpUserPlanImportExportLiveTest {
                 .export(UPLOAD_USER, versionNo);
         long exportMs = System.currentTimeMillis() - tExport0;
         System.out.println("export bytes=" + exported.length + " exportMs=" + exportMs);
+        assertTrue(exportMs < 120_000, "export should finish within 2 minutes, was " + exportMs + "ms");
+        assertFalse(PpExportZipPost.containsSharedFormulaRef(exported),
+                "exported xlsx must not leave broken shared formula si= refs (Excel repair dialog)");
 
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(exported))) {
             Sheet detail = findSheet(wb, "投产明细", "填写");
@@ -102,12 +106,42 @@ class PpUserPlanImportExportLiveTest {
                 }
             }
             System.out.println("detail data-area vertical meta merges=" + mergesInData);
-            assertTrue(mergesInData > 0, "export should apply project block merges");
+            assertEquals(0, mergesInData, "detail data rows stay unmerged so autofilter keeps the whole group");
+            if (detail instanceof org.apache.poi.xssf.usermodel.XSSFSheet) {
+                assertNotNull(((org.apache.poi.xssf.usermodel.XSSFSheet) detail).getCTWorksheet().getAutoFilter(),
+                        "detail header keeps an autofilter");
+            }
         }
 
         jdbcTemplate.update("DELETE FROM dbo.PP_BetaRamp WHERE UploadUser=?", UPLOAD_USER);
         jdbcTemplate.update("DELETE FROM dbo.PP_Yield WHERE UploadUser=?", UPLOAD_USER);
         jdbcTemplate.update("DELETE FROM dbo.PP_ProdDetail WHERE UploadUser=?", UPLOAD_USER);
+    }
+
+    /** 库内已有 pp-live-test 数据时只测导出耗时（模版已标准化后应明显快于首次）。 */
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.MINUTES)
+    void exportOnly_timingWhenDataExists() throws Exception {
+        List<String> versions = jdbcTemplate.queryForList(
+                "SELECT DISTINCT TOP 1 VersionNo FROM dbo.PP_ProdDetail WHERE UploadUser=? ORDER BY VersionNo DESC",
+                String.class, UPLOAD_USER);
+        assumeTrue(versions != null && !versions.isEmpty(), "no pp-live-test data; run import test first");
+        String versionNo = versions.get(0);
+        assumeTrue(PvaExcelBytes.hasZipMagicOnDisk(
+                templateStore.exportTemplatePath(UPLOAD_USER, versionNo, bundledTemplate)),
+                "upload template must be plain zip on disk");
+        templateStore.trimStoredTemplate(UPLOAD_USER, versionNo, jdbcTemplate);
+
+        long t0 = System.currentTimeMillis();
+        byte[] exported = new PpProdDemandExporter(jdbcTemplate, templateStore, bundledTemplate)
+                .export(UPLOAD_USER, versionNo);
+        long exportMs = System.currentTimeMillis() - t0;
+        System.out.println("exportOnly version=" + versionNo + " bytes=" + exported.length + " exportMs=" + exportMs);
+        assertTrue(exportMs < 120_000, "export should finish within 2 minutes, was " + exportMs + "ms");
+        assertFalse(PpExportZipPost.containsSharedFormulaRef(exported));
+        try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(exported))) {
+            assertNotNull(findSheet(wb, "投产明细", "填写"));
+        }
     }
 
     private static Sheet findSheet(Workbook wb, String must, String also) {

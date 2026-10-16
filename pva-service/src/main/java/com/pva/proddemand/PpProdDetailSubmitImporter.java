@@ -8,6 +8,7 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
@@ -45,7 +46,8 @@ public class PpProdDetailSubmitImporter {
         }
         String submitBy = submitter.trim();
         restrictPc = restrictPc.trim();
-        try (Workbook wb = WorkbookFactory.create(in)) {
+        byte[] raw = PpExportTemplateTrim.stripEmptyCells(in.readAllBytes());
+        try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(raw))) {
             Sheet detail = findDetailSheet(wb);
             if (detail == null) {
                 throw new IllegalArgumentException("未找到 Sheet「投产明细（填写）」");
@@ -80,7 +82,7 @@ public class PpProdDetailSubmitImporter {
                 throw new IllegalArgumentException("投产明细：第 3 行表头为空");
             }
             int itemCol = importer.findColumnPublic(header, "Item", COL_ITEM_DETAIL);
-            List<PpPeriodHeader> periods = importer.readPeriodsPublic(header, itemCol + 1);
+            List<PpPeriodHeader> periods = weekPeriodsOnly(importer.readPeriodsPublic(header, itemCol + 1));
             if (periods.isEmpty()) {
                 throw new IllegalArgumentException("投产明细：未识别到日期列");
             }
@@ -167,6 +169,19 @@ public class PpProdDetailSubmitImporter {
             out.put("submitter", submitBy);
             return out;
         }
+    }
+
+    private static List<PpPeriodHeader> weekPeriodsOnly(List<PpPeriodHeader> periods) {
+        List<PpPeriodHeader> weeks = new ArrayList<>();
+        if (periods == null) {
+            return weeks;
+        }
+        for (PpPeriodHeader ph : periods) {
+            if (ph != null && PpPeriodHeader.KIND_WEEK.equals(ph.kind)) {
+                weeks.add(ph);
+            }
+        }
+        return weeks;
     }
 
     private static boolean sameQty(BigDecimal a, BigDecimal b) {

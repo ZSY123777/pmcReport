@@ -217,21 +217,28 @@ public class PvaAutoFetchService {
         item.put("tableKey", source.getTableKey());
         item.put("label", source.getLabel());
         item.put("watchDir", source.getWatchDir());
-        item.put("resolvedWatchDir", resolveWatchDirSafe(source));
         item.put("filePattern", source.getFilePattern());
         item.put("excludeFilePatterns", source.getExcludeFilePatterns());
         item.put("cron", source.getCron() == null || source.getCron().trim().isEmpty()
                 ? properties.getCron() : source.getCron());
         item.put("envDirKey", source.getEnvDirKey());
+        item.put("watchDirCandidates", watchDirCandidates(source));
         Map<String, Object> last = loadLastLog(sourceKey);
         item.put("lastRun", last);
         try {
-            Path dir = resolveWatchDir(source);
-            Path latest = findLatestMatch(dir, source.getFilePattern(), source.getExcludeFilePatterns());
-            item.put("latestFile", latest.getFileName().toString());
-            FileTime modified = readModified(latest);
+            // 与 run 一致：按候选目录顺序找最新匹配（inbox 空则继续 /mnt/pmc_rd 等）
+            Path picked = pickImportFile(source);
+            Path parent = picked.getParent();
+            item.put("resolvedWatchDir", parent == null ? null : parent.toString());
+            item.put("latestFile", picked.getFileName().toString());
+            FileTime modified = readModified(picked);
             item.put("latestModifiedAt", modified == null ? null : modified.toInstant().toString());
+            if (!PvaExcelBytes.hasZipMagicOnDisk(picked)) {
+                item.put("dirWarning",
+                        "当前选中文件在服务器上可能为 DLP 密文；抓取时将走解密机或 read_binary（与立即抓取相同）");
+            }
         } catch (Exception ex) {
+            item.put("resolvedWatchDir", resolveWatchDirSafe(source));
             item.put("latestFile", null);
             item.put("dirError", ex.getMessage());
         }

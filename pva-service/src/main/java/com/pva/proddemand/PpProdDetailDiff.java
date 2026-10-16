@@ -28,18 +28,41 @@ public class PpProdDetailDiff {
         this.jdbc = jdbc;
     }
 
+    /** 导出对比 sheet：每行只展开该行现/上版出现的周列，避免整库周历上百列拖慢 POI。 */
+    public enum WeekColumns {
+        CALENDAR,
+        ROW_WEEKS
+    }
+
     public Map<String, Object> compute(String user, String curVersion, String compareVersion) {
-        return compute(user, curVersion, compareVersion, null);
+        return compute(user, curVersion, compareVersion, null, WeekColumns.CALENDAR);
     }
 
     public Map<String, Object> compute(String user, String curVersion, String compareVersion, String restrictPc) {
+        return compute(user, curVersion, compareVersion, restrictPc, WeekColumns.CALENDAR);
+    }
+
+    /** 导出 Excel 对比摘要（不算全量 diff 行，避免拖慢导出）。 */
+    public static Map<String, Object> exportSummary(String curVersion, String compareVersion) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("currentVersion", curVersion);
+        out.put("compareVersion", compareVersion);
+        out.put("totalChanged", "—");
+        out.put("totalNet", BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP));
+        if (compareVersion == null || compareVersion.isEmpty()) {
+            out.put("expectedCompareVersion", PpVersionCompare.expectedPrevious(curVersion));
+            out.put("message", "库内暂无可对比的上一版投产明细（已尝试推算周次及最近已上传版本）");
+        }
+        return out;
+    }
+
+    public Map<String, Object> compute(String user, String curVersion, String compareVersion, String restrictPc,
+                                       WeekColumns weekColumns) {
         Map<String, Object> empty = emptyResult(curVersion, compareVersion);
         if (compareVersion == null || compareVersion.isEmpty()) {
             String expect = PpVersionCompare.expectedPrevious(curVersion);
             empty.put("expectedCompareVersion", expect);
-            empty.put("message", expect == null
-                    ? "无法推算上一周次版本号"
-                    : "库内尚无对比版本 " + expect + " 的投产明细，请先上传该周次 Excel");
+            empty.put("message", "库内暂无可对比的上一版投产明细（已尝试推算周次及最近已上传版本）");
             return empty;
         }
 
@@ -48,7 +71,13 @@ public class PpProdDetailDiff {
         Map<String, Map<String, Object>> prevMeta = new HashMap<>();
         Map<String, Map<String, BigDecimal>> prevPeriods = new HashMap<>();
         loadVersion(user, curVersion, curMeta, curPeriods, restrictPc);
-        loadVersion(user, compareVersion, prevMeta, prevPeriods, restrictPc);
+        String compareUploadUser = resolveUploadUserForVersion(compareVersion, user);
+        loadVersion(compareUploadUser, compareVersion, prevMeta, prevPeriods, restrictPc);
+
+        WeekColumns cols = weekColumns == null ? WeekColumns.CALENDAR : weekColumns;
+        List<LocalDate> allWeekOrder = cols == WeekColumns.CALENDAR
+                ? loadAllWeekDates(user, curVersion, compareUploadUser, compareVersion, restrictPc)
+                : List.of();
 
         TreeSet<String> allKeys = new TreeSet<>();
         allKeys.addAll(curMeta.keySet());
@@ -104,6 +133,20 @@ public class PpProdDetailDiff {
             if (!hasDiff) {
                 continue;
             }
+            Iterable<LocalDate> padWeeks = cols == WeekColumns.CALENDAR ? allWeekOrder : rowWeeks;
+            for (LocalDate w : padWeeks) {
+                String wk = "W" + w;
+                if (weekCells.containsKey(wk)) {
+                    continue;
+                }
+                BigDecimal c = curP.get(wk);
+                BigDecimal p = prevP.get(wk);
+                Map<String, BigDecimal> cell = new LinkedHashMap<>();
+                cell.put("prev", scale(p));
+                cell.put("cur", scale(c));
+                cell.put("diff", scale((c == null ? BigDecimal.ZERO : c).subtract(p == null ? BigDecimal.ZERO : p)));
+                weekCells.put(wk, cell);
+            }
             totalChanged++;
             totalNet = totalNet.add(netDiff);
 
@@ -119,8 +162,30 @@ public class PpProdDetailDiff {
         diffRows.sort((a, b) -> Integer.compare(rowNoOf(a), rowNoOf(b)));
         PpProdDetailDiffMeta.fillDownProjectMeta(diffRows);
 
-        List<LocalDate> weekOrder = new ArrayList<>(changedWeeks);
-        weekOrder.sort(LocalDate::compareTo);
+        List<LocalDate> weekOrder;
+        if (cols == WeekColumns.CALENDAR) {
+            weekOrder = allWeekOrder.isEmpty() ? new ArrayList<>(changedWeeks) : allWeekOrder;
+            if (weekOrder.isEmpty()) {
+                weekOrder = new ArrayList<>(changedWeeks);
+                weekOrder.sort(LocalDate::compareTo);
+            }
+        } else {
+            TreeSet<LocalDate> exportWeeks = new TreeSet<>(changedWeeks);
+            for (Map<String, Object> row : diffRows) {
+                @SuppressWarnings("unchecked")
+                Map<String, Map<String, BigDecimal>> wc =
+                        (Map<String, Map<String, BigDecimal>>) row.get("weekCells");
+                if (wc == null) {
+                    continue;
+                }
+                for (String wk : wc.keySet()) {
+                    if (wk != null && wk.startsWith("W")) {
+                        exportWeeks.add(LocalDate.parse(wk.substring(1)));
+                    }
+                }
+            }
+            weekOrder = new ArrayList<>(exportWeeks);
+        }
         List<String> weekKeys = new ArrayList<>();
         List<String> weekLabels = new ArrayList<>();
         for (LocalDate w : weekOrder) {
@@ -139,6 +204,43 @@ public class PpProdDetailDiff {
         out.put("weeks", weekLabels);
         out.put("rows", diffRows);
         return out;
+    }
+
+    /** 两版投产明细出现的全部周列（导出对比 sheet 全列展示）。 */
+    private List<LocalDate> loadAllWeekDates(String curUser, String curVersion, String compareUser,
+                                             String compareVersion, String restrictPc) {
+        TreeSet<LocalDate> weeks = new TreeSet<>();
+        addWeekDatesForVersion(weeks, curUser, curVersion, restrictPc);
+        addWeekDatesForVersion(weeks, compareUser, compareVersion, restrictPc);
+        return new ArrayList<>(weeks);
+    }
+
+    private void addWeekDatesForVersion(TreeSet<LocalDate> weeks, String user, String ver, String restrictPc) {
+        if (ver == null || ver.isEmpty() || user == null || user.isEmpty()) {
+            return;
+        }
+        List<Object> args = new ArrayList<>();
+        args.add(user);
+        args.add(ver);
+        addPcArg(args, restrictPc);
+        List<java.sql.Date> dates = jdbc.queryForList(
+                "SELECT DISTINCT PeriodDate FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=? "
+                        + "AND PeriodKind='WEEK' AND PeriodDate IS NOT NULL " + pcFilterSql(restrictPc)
+                        + " ORDER BY PeriodDate",
+                java.sql.Date.class, args.toArray());
+        for (java.sql.Date d : dates) {
+            if (d != null) {
+                weeks.add(d.toLocalDate());
+            }
+        }
+    }
+
+    private String resolveUploadUserForVersion(String versionNo, String fallbackUser) {
+        String u = PpPlanScope.uploadUserForVersion(jdbc, versionNo);
+        if (u != null && !u.isEmpty()) {
+            return u;
+        }
+        return fallbackUser;
     }
 
     private void loadVersion(String user, String version,

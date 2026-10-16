@@ -62,6 +62,9 @@
             <el-button :disabled="importing">选文件</el-button>
           </el-upload>
           <el-button type="success" :loading="importing" :disabled="!selectedFile" @click="doImport">上传</el-button>
+          <span v-if="selectedFileName" class="pp-selected-file" :title="selectedFileName">
+            已选：{{ selectedFileName }}
+          </span>
         </template>
         <el-button link type="primary" @click="diffDrawer = true">周次差异</el-button>
         <el-tag :type="backendOk ? 'success' : 'danger'" effect="light" round size="small">
@@ -304,39 +307,37 @@ import { PP_DIFF_META_FIELDS } from '../ppDiffMeta'
 /** 良率 / 投产明细：首屏分页 + 滚动加载。 */
 const PAGED_SHEET_ROW_LIMIT = 60
 
-/** 与 Excel 导出一致：同一项目块纵向合并到「线别」列（不含 Item / 周期列）。 */
-const MERGE_COLUMN_KEYS = [
-  'PC',
-  'ProductFamily',
-  'PM',
-  'ProjectName',
-  'ProjectCode',
-  'BatchQty',
-  'LineType'
-]
+/** 与 Excel 导出一致：PC～优先级竖向合并，不含 Item（同一制程块内 Plan/Real/Output 三行）。 */
+const MERGE_COLUMN_KEYS = PP_DIFF_META_FIELDS.filter((f) => f.key !== 'Item').map((f) => f.key)
 
-function projectBlockKey(row) {
-  const code = String(row.ProjectCode || '').trim()
-  if (code) return code
-  return String(row.ProjectName || '').trim()
+function excelMergeBlockKey(row) {
+  return MERGE_COLUMN_KEYS.map((k) => String(row[k] ?? '').trim()).join('\u0001')
 }
 
 function carryDownRows(rows) {
-  const keys = [
-    ...MERGE_COLUMN_KEYS,
-    'ProcessStage',
-    'ProcessSub',
-    'PriorityLevel'
-  ]
   const carry = {}
   return rows.map((row) => {
     const out = { ...row }
-    for (const k of keys) {
+    for (const k of MERGE_COLUMN_KEYS) {
       const v = out[k]
       if (v != null && String(v).trim() !== '') {
         carry[k] = out[k]
       } else if (carry[k] !== undefined) {
         out[k] = carry[k]
+      }
+    }
+    return out
+  })
+}
+
+/** 合并列只在块首行展示，避免三行重复同一项目信息。 */
+function rowsForMergeDisplay(rows) {
+  const spans = buildMergeSpans(rows, MERGE_COLUMN_KEYS)
+  return rows.map((row, idx) => {
+    const out = { ...row }
+    for (const k of MERGE_COLUMN_KEYS) {
+      if (spans[k] && spans[k][idx] === 0) {
+        out[k] = ''
       }
     }
     return out
@@ -349,13 +350,13 @@ function buildMergeSpans(rows, keys) {
     const spans = new Array(rows.length).fill(1)
     let i = 0
     while (i < rows.length) {
-      const block = projectBlockKey(rows[i])
-      if (!block) {
+      const block = excelMergeBlockKey(rows[i])
+      if (!block || !block.replace(/\u0001/g, '')) {
         i += 1
         continue
       }
       let j = i + 1
-      while (j < rows.length && projectBlockKey(rows[j]) === block) {
+      while (j < rows.length && excelMergeBlockKey(rows[j]) === block) {
         j += 1
       }
       const len = j - i
@@ -398,6 +399,7 @@ export default {
       sheetLoadingMore: false,
       sheetLoading: false,
       selectedFile: null,
+      selectedFileName: '',
       canFullUpload: false,
       canFullExport: false,
       canPcSubmit: false,
@@ -738,13 +740,16 @@ export default {
       }
       if (k === 'beta') {
         const filled = carryDownRows(raw)
-        this.sheetRows = filled
         this.mergeSpans = buildMergeSpans(filled, MERGE_COLUMN_KEYS)
+        this.sheetRows = rowsForMergeDisplay(filled)
       } else if (k === 'detail') {
         this.sheetRows = append ? this.sheetRows.concat(raw) : raw
         const filled = carryDownRows(this.sheetRows)
-        this.sheetRows = filled
         this.mergeSpans = buildMergeSpans(filled, MERGE_COLUMN_KEYS)
+        this.sheetRows = rowsForMergeDisplay(filled)
+      } else if (k === 'yield') {
+        this.sheetRows = append ? this.sheetRows.concat(raw) : raw
+        this.mergeSpans = {}
       } else if (append) {
         this.sheetRows = this.sheetRows.concat(raw)
       } else {
@@ -913,6 +918,7 @@ export default {
     },
     onFileChange(file) {
       this.selectedFile = file?.raw || null
+      this.selectedFileName = file?.name || (this.selectedFile && this.selectedFile.name) || ''
     },
     onUploadExceed(files) {
       const upload = this.$refs.uploadRef
@@ -920,9 +926,11 @@ export default {
       upload.clearFiles()
       upload.handleStart(files[0])
       this.selectedFile = files[0]
+      this.selectedFileName = files[0]?.name || ''
     },
     resetUpload() {
       this.selectedFile = null
+      this.selectedFileName = ''
       this.uploadKey += 1
     },
     async doImport() {
@@ -1106,6 +1114,14 @@ function parsePeriodColDate(col) {
     border-left: 1px solid #eef2f7;
     padding: 18px 18px 18px 16px;
   }
+}
+.pp-selected-file {
+  max-width: 220px;
+  font-size: 12px;
+  color: var(--pp-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .pp-label {
   font-size: 13px;
