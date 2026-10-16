@@ -41,9 +41,11 @@ try {
     $pva = (curl.exe -s -o NUL -w "%{http_code}" "http://${hostName}/pva-api/health")
     if ($pva -ne "200") {
         Write-Host "WARN: pva-api health=$pva after poi restart; bringing pva back ..." -ForegroundColor Yellow
-        $pvaSh = Join-Path $PSScriptRoot "restart-pva-remote.sh"
-        $stagingPva = Write-UnixTextFile -SourcePath $pvaSh -DestPath (Join-Path $stagingDir "restart-pva-remote.sh")
-        Copy-ToRemote -Config $cfg -LocalPath $stagingPva -RemotePath "$remoteDir/scripts/restart-pva-remote.sh"
+        foreach ($name in @("lib-pva-autofetch-env.sh", "restart-pva-remote.sh")) {
+            $pvaSh = Join-Path $PSScriptRoot $name
+            $stagingPva = Write-UnixTextFile -SourcePath $pvaSh -DestPath (Join-Path $stagingDir $name)
+            Copy-ToRemote -Config $cfg -LocalPath $stagingPva -RemotePath "$remoteDir/scripts/$name"
+        }
         Invoke-RemoteCommand -Config $cfg -Command "chmod +x $remoteDir/scripts/restart-pva-remote.sh && DEPLOY_DIR=$remoteDir bash $remoteDir/scripts/restart-pva-remote.sh"
         $pva = (curl.exe -s -o NUL -w "%{http_code}" "http://${hostName}/pva-api/health")
         if ($pva -ne "200") { throw "pva-api still down after auto-restart: HTTP $pva" }

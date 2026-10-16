@@ -397,6 +397,7 @@ try {
     $compatDeploySh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "deploy.sh") -DestPath (Join-Path $StagingDir "deploy.sh")
     $cleanupSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "cleanup-old-backups.sh") -DestPath (Join-Path $StagingDir "cleanup-old-backups.sh")
     $deployControlSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "deploy-control.sh") -DestPath (Join-Path $StagingDir "deploy-control.sh")
+    $pvaAutofetchLibSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "lib-pva-autofetch-env.sh") -DestPath (Join-Path $StagingDir "lib-pva-autofetch-env.sh")
 
     $uploads = @(
         @{ Local = $remoteDeploySh; Remote = "$remoteDir/deploy.sh"; Label = "deploy.sh" },
@@ -407,6 +408,7 @@ try {
         @{ Local = $compatDeploySh; Remote = "$remoteScripts/deploy.sh"; Label = "scripts/deploy.sh" },
         @{ Local = $cleanupSh; Remote = "$remoteScripts/cleanup-old-backups.sh"; Label = "scripts/cleanup-old-backups.sh" },
         @{ Local = $deployControlSh; Remote = "$remoteScripts/deploy-control.sh"; Label = "scripts/deploy-control.sh" },
+        @{ Local = $pvaAutofetchLibSh; Remote = "$remoteScripts/lib-pva-autofetch-env.sh"; Label = "scripts/lib-pva-autofetch-env.sh" },
         @{ Local = $stagingSecrets; Remote = "$remoteAgent/data/secrets.env"; Label = "agent secrets.env" },
         @{ Local = $manifestPath; Remote = "$remoteDir/deploy.version.json"; Label = "deploy.version.json (live)" },
         @{ Local = $manifestPath; Remote = "$remoteDir/releases/$deployVersionId/manifest.json"; Label = "manifest (release)" },

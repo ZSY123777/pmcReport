@@ -23,12 +23,27 @@ PVA 页授权
 
 ---
 
-## 3. 业务边界（待补全）
+## 3. 业务边界
 
-- [ ] 主流程步骤（用户怎么用）
-- [ ] 关键校验 / 红规则
-- [ ] 异步任务：是否 DeferredResult / Guard；**禁止前端轮询完成态**（除非本页文档明确例外）
-- [ ] 列表过滤：本人 vs 管理
+### 选文件（Windows dev / Linux prod 同一套 Java 规则）
+
+- 目录内匹配 `RD需求汇总*.xlsx`，排除 `*- DP*` / `*-DP*` / `* DP*`
+- 取**修改时间最新**的一份 → `importExcelFromPath(bomCatalog)`（Sheet「物料需求(RD)」）
+- 与上次 SUCCESS 同名且同修改时间 → **SKIPPED**
+
+### Linux 纯服务器部署（读目录顺序）
+
+1. **`PVA_AUTO_FETCH_BOM_PLAIN_DIR`**（默认 `$REMOTE_DIR/autofetch-inbox`）— 由 Windows 跑 `publish-rd-bom-for-autofetch.ps1` 上传明文
+2. **`PVA_AUTO_FETCH_BOM_WATCH_DIR`** / yml `watch-dir`（如 `/mnt/pmc_rd`）
+3. 文件非 xlsx zip → **`PVA_BOM_DECRYPT_URL`**（Windows `start-bom-decrypt-helper.ps1 -Lan`）
+
+环境变量由 `部署脚本/scripts/lib-pva-autofetch-env.sh` 在 `restart-pva-remote.sh` / `ubuntu-remote-deploy.sh` 启动 pva 时注入；键写在服务器 `deploy.config`（见 `deploy.config.example`）。
+
+### 触发
+
+- 网页：`/pvaAutoFetch/` 或原始表上传面板「立即抓取」（`mc=admin|赵永晓`）
+- API：`POST /pva-api/auto-fetch/run?sourceKey=bom-catalog&mc=admin`
+- 定时：prod `pva.auto-fetch.enabled=true`，工作日 08:30
 
 ---
 
@@ -62,3 +77,4 @@ PVA 页授权
 | 日期 | 说明 |
 |------|------|
 | 2026-10-12 | 建档（骨架）；细则随改页会话回写 |
+| 2026-10-16 | Linux 部署与 dev 选文件规则对齐；lib-pva-autofetch-env.sh |

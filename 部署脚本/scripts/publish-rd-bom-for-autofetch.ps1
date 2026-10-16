@@ -78,8 +78,9 @@ try {
     $remotePath = "$remoteInbox/$($pick.Name)"
     Write-Host "upload -> $remotePath" -ForegroundColor Yellow
     Copy-ToRemote -Config $config -LocalPath $localOut -RemotePath $remotePath
-    Write-Host "OK. 服务器设置: export PVA_AUTO_FETCH_BOM_PLAIN_DIR=$remoteInbox" -ForegroundColor Green
-    Write-Host "或在 deploy.config / restart-pva-remote 中 export 该变量后重启 pva。" -ForegroundColor Green
+    Write-Host "OK. 明文已写入: $remotePath" -ForegroundColor Green
+    Write-Host "服务器 deploy.config 建议: PVA_AUTO_FETCH_BOM_PLAIN_DIR=$remoteInbox" -ForegroundColor Green
+    Write-Host "然后 restart-pva-prod.ps1 或全量 ubuntu-run 重启 pva；网页/定时抓取会优先读 inbox。" -ForegroundColor Green
 } finally {
     Disconnect-RemoteSession
 }

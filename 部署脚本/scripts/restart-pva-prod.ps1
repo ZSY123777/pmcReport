@@ -23,14 +23,16 @@ $hostName = $cfg["REMOTE_IP"]
 $stagingDir = Join-Path $PSScriptRoot "staging"
 if (-not (Test-Path $stagingDir)) { New-Item -ItemType Directory -Force -Path $stagingDir | Out-Null }
 
-$localSh = Join-Path $PSScriptRoot "restart-pva-remote.sh"
-$stagingSh = Write-UnixTextFile -SourcePath $localSh -DestPath (Join-Path $stagingDir "restart-pva-remote.sh")
 $remoteDir = $cfg["REMOTE_DIR"]
-$remoteSh = "$remoteDir/scripts/restart-pva-remote.sh"
-
+$remoteScripts = "$remoteDir/scripts"
 Connect-RemoteSession -Config $cfg
 try {
-    Copy-ToRemote -Config $cfg -LocalPath $stagingSh -RemotePath $remoteSh
+    foreach ($name in @("lib-pva-autofetch-env.sh", "restart-pva-remote.sh")) {
+        $localSh = Join-Path $PSScriptRoot $name
+        $stagingSh = Write-UnixTextFile -SourcePath $localSh -DestPath (Join-Path $stagingDir $name)
+        Copy-ToRemote -Config $cfg -LocalPath $stagingSh -RemotePath "$remoteScripts/$name"
+    }
+    $remoteSh = "$remoteScripts/restart-pva-remote.sh"
     Invoke-RemoteCommand -Config $cfg -Command "chmod +x $remoteSh && DEPLOY_DIR=$remoteDir bash $remoteSh"
 
     $poi = (curl.exe -s -o NUL -w "%{http_code}" "http://${hostName}/poi-api/test/health")
