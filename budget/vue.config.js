@@ -167,7 +167,7 @@ const allPages = {
     entry: 'src/pages/pvaUpload/main.js',
     template: 'public/index.html',
     filename: 'pvaUpload/index.html',
-    title: '项目价值分析原始表上传',
+    title: '基础表数据维护',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaUpload']
   },
   pvaAutoFetch: {
@@ -181,14 +181,14 @@ const allPages = {
     entry: 'src/pages/pvaReport/main.js',
     template: 'public/index.html',
     filename: 'pvaReport/index.html',
-    title: '项目价值分析数据库查询',
+    title: '分析汇总查询',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaReport']
   },
   pvaDashboard: {
     entry: 'src/pages/pvaDashboard/main.js',
     template: 'public/index.html',
     filename: 'pvaDashboard/index.html',
-    title: '项目价值分析',
+    title: '分析看板',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaDashboard']
   },
   pvaProjectList: {

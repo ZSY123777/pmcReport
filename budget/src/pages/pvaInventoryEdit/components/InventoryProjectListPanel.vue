@@ -1,7 +1,7 @@
 <template>
   <div class="pl-panel">
     <p class="pl-hint">
-      仅显示本人 MC/PC 相关项目。Excel 第二 Sheet「项目清单」除管理员（赵永晓、孙静等）外均为只读；管理员可在导出文件中改黄列并随库存一并提交。
+      显示全部项目（全员可见，只读）。导出 Excel 第二 Sheet「项目清单」内容一致，仅供参考，不随库存提交。
     </p>
     <div class="pl-toolbar">
       <el-input

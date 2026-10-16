@@ -26,9 +26,9 @@ export async function loadMcScope() {
       mc: data.mc || mc,
       viewAll: !!data.viewAll,
       canEdit: !!data.canEdit,
-      label: data.label || (data.viewAll ? `${mc} · 可看全部（只读）` : `${mc} · 仅本人可改`)
+      label: data.label || (data.viewAll ? `${mc} · 可看全部（只读）` : `${mc} · MC/PC 本人范围可改`)
     }
   } catch (e) {
-    return { mc, viewAll: false, canEdit: true, label: `${mc} · 仅本人可改` }
+    return { mc, viewAll: false, canEdit: true, label: `${mc} · MC/PC 本人范围可改` }
   }
 }

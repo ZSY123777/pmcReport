@@ -29,16 +29,15 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 库存消耗 / 归属 / 处理建议：
- * 归属：①上月同一辅助列；②NA 时成品/半成品不处理；原材料对 BOM 清册→BOM内，再 EVB→EVB，否则 BOM外。
- * 处理建议：①上月；②NA 且 BOM内/EVB→继续使用，其余由人判定。
+ * 库存消耗 / 归属 / 处理建议。判定口径不变，只是先对当月 BOM 清册和 EVB BOM，没有再查上月。
+ * 归属：①BOM 清册→BOM内；②EVB BOM→EVB；③上月；④清册已加载仍没有→BOM外。成品/半成品不按 BOM 改归属。
+ * 处理建议：①已在当月 BOM/EVB→继续使用；②否则上月；③仍没有则空着。
  * 消耗规则：
- * ①半成品/成品依上月，比对不到不处理；
- * ②原材料 + BOM内：BOM 清册 DC 列 6 月总需求 + EVB AA 列总需求 vs 库存加和，≥ 正常，否则缓慢；
- * ③原材料 + EVB：EVB AA 列 vs 库存加和，≥ 正常，否则缓慢；
- * ④原材料 + BOM外 → 无法消耗。
- * 上期消耗规则落在最后一列，仅供对照。
- * 展示/导出：库内为空才按规则计算；库内已有值（含用户提交）原样保留。
+ * ①半成品/成品仍只依上月，对不上不处理；
+ * ②原材料在当月 BOM 清册：BOM 6 个月总需求 + EVB Total vs 库存加和，≥ 正常，否则缓慢；
+ * ③原材料只在 EVB：只比 EVB Total vs 库存加和；
+ * ④原材料两边都没有：用上月消耗规则；上月也没有→无法消耗。
+ * 上期消耗规则落在最后一列，仅供对照。手工改过（ConsumeManual）的不覆盖。
  */
 @Service
 public class PvaInventoryRuleService {
@@ -105,8 +104,11 @@ public class PvaInventoryRuleService {
             String storedConsume = text(firstNonEmpty(row.get("ConsumeRule"), row.get("消耗规则")));
             String storedAdvice = text(firstNonEmpty(row.get("Advice"), row.get("处理建议")));
 
+            boolean raw = "原材料".equals(category);
             String belong = storedBelong;
-            if (isBlankOrNa(belong)) {
+            if (consumeManual && !isBlankOrNa(storedBelong)) {
+                belong = storedBelong;
+            } else if (raw || isBlankOrNa(storedBelong)) {
                 belong = belongOf(ctx, part, category);
             }
             putBoth(row, "MaterialBelong", "物料归属", belong);
@@ -123,9 +125,7 @@ public class PvaInventoryRuleService {
                 if (trackConsumeSource) {
                     row.put("消耗规则来源", "库内");
                 }
-            } else if (trackConsumeSource && isKnownConsume(consume)) {
-                row.put("消耗规则来源", "库内");
-            } else if (isBlankOrNa(consume)) {
+            } else if (raw || isBlankOrNa(consume)) {
                 consume = consumeRule(ctx, part, category, belong);
                 if (trackConsumeSource) {
                     row.put("消耗规则来源", consume.isEmpty() ? "规则未判定" : "规则计算");
@@ -138,7 +138,7 @@ public class PvaInventoryRuleService {
             String advice = storedAdvice;
             if (consumeManual && !isBlankOrNa(storedAdvice)) {
                 advice = storedAdvice;
-            } else if (isBlankOrNa(advice)) {
+            } else if (raw || isBlankOrNa(advice)) {
                 advice = adviceOf(ctx, part, belong);
             }
             putBoth(row, "Advice", "处理建议", advice);
@@ -271,12 +271,12 @@ public class PvaInventoryRuleService {
                 (RowCallbackHandler) rs -> addDemand(demand, present, rs.getString("MaterialNo"), rs.getBigDecimal("Qty")));
     }
 
-    /** EVB BOM 竖存：同一 SourceRowNo 的 Total 只计一次，再按料号汇总。 */
+    /** EVB BOM 竖存：Total 列（SixMonthDemand，当月六个月需求）同一 SourceRowNo 只计一次，再按料号汇总。 */
     private void loadEvbBomDemand(Map<String, BigDecimal> demand, Set<String> present, String versionNo) {
         jdbcTemplate.query(
-                "SELECT MaterialNo, SUM(PartTotal) AS Qty FROM ("
+                "SELECT MaterialNo, ROUND(SUM(PartTotal), 0) AS Qty FROM ("
                         + "  SELECT MaterialNo, SourceRowNo, "
-                        + "         MAX(COALESCE(SixMonthDemand, DemandQty, 0)) AS PartTotal "
+                        + "         MAX(ISNULL(SixMonthDemand, 0)) AS PartTotal "
                         + "  FROM dbo.PVA_EvbBom WHERE VersionNo = ? "
                         + "  GROUP BY MaterialNo, SourceRowNo"
                         + ") x GROUP BY MaterialNo",
@@ -313,19 +313,20 @@ public class PvaInventoryRuleService {
         if (key.isEmpty()) {
             return "";
         }
-        Prev hist = historyOf(ctx, key);
-        if (hist != null && !isBlankOrNa(hist.belong)) {
-            return hist.belong;
-        }
         String kind = stockKind(category);
         if ("半成品".equals(kind) || "成品".equals(kind)) {
-            return "";
+            Prev hist = historyOf(ctx, key);
+            return hist == null || isBlankOrNa(hist.belong) ? "" : hist.belong;
         }
         if (ctx.inBom.contains(key) || ctx.bomDemand.containsKey(key)) {
             return BELONG_BOM;
         }
         if (ctx.inEvb.contains(key) || ctx.evbDemand.containsKey(key)) {
             return BELONG_EVB;
+        }
+        Prev hist = historyOf(ctx, key);
+        if (hist != null && !isBlankOrNa(hist.belong)) {
+            return hist.belong;
         }
         if (ctx.catalogReady) {
             return BELONG_OUT;
@@ -340,30 +341,34 @@ public class PvaInventoryRuleService {
     static String consumeRule(Context ctx, String part, String category, String belong) {
         String kind = stockKind(category);
         String key = partKey(part);
-        Prev hist = historyOf(ctx, key);
         if ("半成品".equals(kind) || "成品".equals(kind)) {
+            Prev hist = historyOf(ctx, key);
             return hist == null ? "" : nvl(hist.consume);
+        }
+        if (inCurrentBom(ctx, key)) {
+            return compareDemand(ctx, key, nvlAmt(ctx.bomDemand.get(key)).add(nvlAmt(ctx.evbDemand.get(key))));
+        }
+        if (inCurrentEvb(ctx, key)) {
+            return compareDemand(ctx, key, nvlAmt(ctx.evbDemand.get(key)));
+        }
+        Prev hist = historyOf(ctx, key);
+        if (hist != null && !isBlankOrNa(hist.consume)) {
+            return hist.consume;
         }
         if (isBlankOrNa(belong)) {
             belong = belongOf(ctx, part, category);
         }
-        if (isBlankOrNa(belong)) {
-            return "";
-        }
-        if (BELONG_OUT.equals(belong)) {
+        if (BELONG_OUT.equals(belong) || ctx.catalogReady) {
             return RULE_NONE;
         }
-        BigDecimal stock = nvlAmt(ctx.stockByPart.get(key));
-        BigDecimal demand;
-        if (BELONG_BOM.equals(belong)) {
-            demand = nvlAmt(ctx.bomDemand.get(key)).add(nvlAmt(ctx.evbDemand.get(key)));
-        } else {
-            demand = nvlAmt(ctx.evbDemand.get(key));
-        }
-        return demand.compareTo(stock) >= 0 ? RULE_NORMAL : RULE_SLOW;
+        return "";
     }
 
     static String adviceOf(Context ctx, String part, String belong) {
+        String key = partKey(part);
+        if (inCurrentBom(ctx, key) || inCurrentEvb(ctx, key)) {
+            return ADVICE_KEEP;
+        }
         Prev hist = historyOf(ctx, part);
         if (hist != null && !isBlankOrNa(hist.advice)) {
             return hist.advice;
@@ -372,6 +377,19 @@ public class PvaInventoryRuleService {
             return ADVICE_KEEP;
         }
         return "";
+    }
+
+    private static boolean inCurrentBom(Context ctx, String key) {
+        return ctx.inBom.contains(key) || ctx.bomDemand.containsKey(key);
+    }
+
+    private static boolean inCurrentEvb(Context ctx, String key) {
+        return ctx.inEvb.contains(key) || ctx.evbDemand.containsKey(key);
+    }
+
+    private static String compareDemand(Context ctx, String key, BigDecimal demand) {
+        BigDecimal stock = nvlAmt(ctx.stockByPart.get(key));
+        return nvlAmt(demand).compareTo(stock) >= 0 ? RULE_NORMAL : RULE_SLOW;
     }
 
     static String adviceOf(Context ctx, String part, String project, String belong) {

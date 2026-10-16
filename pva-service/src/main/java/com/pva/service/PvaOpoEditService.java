@@ -479,16 +479,70 @@ public class PvaOpoEditService {
     private void assertRowAllowed(String viewer, String version, Identity id) {
         String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
         if (restrictMc == null) {
+            if (!viewAllService.isInventoryReviewer(viewer)) {
+                throw new IllegalArgumentException("当前账号仅可查看，不能上传或修改");
+            }
             return;
         }
+        if (restrictMc.isEmpty()) {
+            throw new IllegalArgumentException("未登录，不能上传或修改");
+        }
         List<Map<String, Object>> probe = reportService.queryOpoEditRows(viewer, version, false);
+        Identity match = null;
         for (Map<String, Object> row : probe) {
             Identity rid = identityFromRow(row);
             if (rid.rowKey.equals(id.rowKey)) {
-                return;
+                match = rid;
+                break;
             }
         }
-        throw new IllegalArgumentException("无权修改该行");
+        if (match == null) {
+            throw new IllegalArgumentException("无权修改该行");
+        }
+        if (!isEmptyProject(match.projectNo, match.projectName)
+                && !viewerHoldsCurrentProjectMcOrPc(viewer, match)) {
+            throw new IllegalArgumentException("仅该项目当前所属 MC 或 PC 可修改，请重新导出后再提交");
+        }
+    }
+
+    private static boolean isEmptyProject(String projectNo, String projectName) {
+        return text(projectNo).isEmpty() && text(projectName).isEmpty();
+    }
+
+    private boolean viewerHoldsCurrentProjectMcOrPc(String viewer, Identity id) {
+        String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
+        if (restrictMc == null) {
+            return true;
+        }
+        if (restrictMc.isEmpty() || id == null) {
+            return false;
+        }
+        Map<String, String> info = loadProjectInfo(id.projectNo, id.projectName);
+        return PvaMcScope.viewerHoldsProjectMcOrPc(restrictMc, id.projectNo, id.projectName,
+                info.get("mc"), info.get("pc"));
+    }
+
+    private Map<String, String> loadProjectInfo(String projectNo, String projectName) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT TOP 1 ProjectNo, ProjectName, Mc, Pc FROM dbo.PVA_ProjectList "
+                        + "WHERE (? <> N'' AND LTRIM(RTRIM(ProjectNo)) = ?) "
+                        + "   OR (? <> N'' AND LTRIM(RTRIM(ProjectName)) = ?) "
+                        + "   OR (? <> N'' AND LTRIM(RTRIM(ProjectNameMerged)) = ?) "
+                        + "ORDER BY CASE WHEN ? <> N'' AND LTRIM(RTRIM(ProjectNo)) = ? THEN 0 ELSE 1 END",
+                text(projectNo), text(projectNo),
+                text(projectName), text(projectName),
+                text(projectName), text(projectName),
+                text(projectNo), text(projectNo));
+        Map<String, String> out = new LinkedHashMap<String, String>();
+        if (rows.isEmpty()) {
+            out.put("mc", "");
+            out.put("pc", "");
+            return out;
+        }
+        Map<String, Object> row = rows.get(0);
+        out.put("mc", text(row.get("Mc")));
+        out.put("pc", text(row.get("Pc")));
+        return out;
     }
 
     private Map<String, String> normalizeEditable(Map<String, Object> fields) {

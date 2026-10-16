@@ -119,7 +119,7 @@ public class PvaViewAllService {
         return out;
     }
 
-    /** 看全部账号只读；普通 MC 可维护本人数据。 */
+    /** 看全部账号只读；登录名与项目清单 MC/PC 一致时可维护本人范围数据。 */
     public boolean canEditMcData(String viewer) {
         String restrictMc = restrictMc(viewer);
         return restrictMc != null && !restrictMc.isEmpty();
@@ -162,15 +162,15 @@ public class PvaViewAllService {
             return "未登录，看不到项目数据";
         }
         if (inventoryFullSubmit && viewAll) {
-            return name + " · 可看全部，可维护并提交全部库存";
+            return name + " · 可看全部，可维护并提交全部明细";
         }
         if (inventoryFullSubmit) {
-            return name + " · 可维护并提交全部库存";
+            return name + " · 可维护并提交全部明细";
         }
         if (viewAll) {
             return name + " · 可看全部（只读）";
         }
-        return name + " · 仅本人可改";
+        return name + " · MC/PC 本人范围可改";
     }
 
     public List<String> list() {

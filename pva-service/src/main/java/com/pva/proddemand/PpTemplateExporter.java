@@ -36,6 +36,7 @@ import java.sql.Date;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -658,21 +659,13 @@ public class PpTemplateExporter {
                 }
             }
         }
-        Map<String, Integer> headerCols = scanHeaderColumns(sheet, BETA_HEADER_ROW, COL_ITEM_BETA + 1);
+        PpSheetLayout layout = layoutFromSheet(sheet, BETA_HEADER_ROW);
+        Map<String, Integer> headerCols = scanHeaderColumns(sheet, BETA_HEADER_ROW, layout.itemCol + 1);
         for (Map.Entry<Integer, Map<String, Object>> e : meta.entrySet()) {
             int rowNo = e.getKey();
             int excelRow = BETA_DATA_START + rowNo - 1;
             Map<String, Object> m = e.getValue();
-            PpCellWriter.set(sheet, excelRow, COL_PC, m.get("PC"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 1, m.get("ProductFamily"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 2, m.get("PM"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 3, m.get("ProjectName"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 4, m.get("ProjectCode"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 5, m.get("BatchQty"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 6, m.get("LineType"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 7, m.get("ProcessStage"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 8, m.get("ProcessSub"));
-            PpCellWriter.set(sheet, excelRow, COL_ITEM_BETA, m.get("Item"));
+            writeProjectFields(sheet, excelRow, layout, m, false);
             Map<Integer, BigDecimal> cols = byCol.getOrDefault(rowNo, Collections.<Integer, BigDecimal>emptyMap());
             for (Map.Entry<Integer, BigDecimal> pe : cols.entrySet()) {
                 PpCellWriter.set(sheet, excelRow, pe.getKey(), pe.getValue());
@@ -681,7 +674,9 @@ public class PpTemplateExporter {
         }
         int lastExcelRow = BETA_DATA_START + maxRowNo - 1;
         int lastCol = lastUsedCol(sheet, BETA_HEADER_ROW);
-        clearTrailingRows(sheet, lastExcelRow, COL_PC, lastCol);
+        clearTrailingRows(sheet, lastExcelRow, layout.pcCol + 1, lastCol);
+        PpExportProjectMerge.apply(sheet, BETA_DATA_START, lastExcelRow, layout,
+                orderedMetaRows(meta, maxRowNo));
     }
 
     private void patchYield(Sheet sheet, String user, String versionNo) {
@@ -706,24 +701,12 @@ public class PpTemplateExporter {
             }
             byCol.computeIfAbsent(rowNo, k -> new HashMap<>()).put(intVal(r.get("PeriodColNo")), y);
         }
+        PpSheetLayout layout = layoutFromSheet(sheet, YIELD_HEADER_ROW);
         for (Map.Entry<Integer, Map<String, Object>> e : meta.entrySet()) {
             int rowNo = e.getKey();
             int excelRow = YIELD_DATA_START + rowNo - 1;
             Map<String, Object> m = e.getValue();
-            PpCellWriter.set(sheet, excelRow, 1, m.get("JoinColA"));
-            PpCellWriter.set(sheet, excelRow, 2, m.get("JoinColB"));
-            PpCellWriter.set(sheet, excelRow, 3, m.get("JoinColC"));
-            PpCellWriter.set(sheet, excelRow, 4, m.get("JoinColD"));
-            PpCellWriter.set(sheet, excelRow, COL_PC, m.get("PC"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 1, m.get("ProductFamily"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 2, m.get("PM"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 3, m.get("ProjectName"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 4, m.get("ProjectCode"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 5, m.get("BatchQty"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 6, m.get("LineType"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 7, m.get("ProcessStage"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 8, m.get("ProcessSub"));
-            PpCellWriter.set(sheet, excelRow, COL_ITEM_YIELD, m.get("Item"));
+            writeProjectFields(sheet, excelRow, layout, m, false);
             for (Map.Entry<Integer, BigDecimal> pe : byCol.getOrDefault(rowNo,
                     Collections.<Integer, BigDecimal>emptyMap()).entrySet()) {
                 if (!isFormulaCell(sheet, excelRow, pe.getKey())) {
@@ -732,7 +715,9 @@ public class PpTemplateExporter {
             }
         }
         int lastExcelRow = YIELD_DATA_START + maxRowNo - 1;
-        clearTrailingRows(sheet, lastExcelRow, 1, lastUsedCol(sheet, YIELD_HEADER_ROW));
+        clearTrailingRows(sheet, lastExcelRow, layout.joinColStart + 1, lastUsedCol(sheet, YIELD_HEADER_ROW));
+        PpExportProjectMerge.apply(sheet, YIELD_DATA_START, lastExcelRow, layout,
+                orderedMetaRows(meta, maxRowNo));
     }
 
     /** @return [隐藏列 1-based, 最后数据行 1-based] */
@@ -769,7 +754,8 @@ public class PpTemplateExporter {
         if (meta.isEmpty()) {
             throw new IllegalArgumentException("当前版本下没有 PC「" + restrictPc + "」的投产明细行");
         }
-        Map<String, Integer> headerCols = scanHeaderColumns(sheet, YIELD_HEADER_ROW, COL_ITEM_DETAIL + 1);
+        PpSheetLayout layout = layoutFromSheet(sheet, YIELD_HEADER_ROW);
+        Map<String, Integer> headerCols = scanHeaderColumns(sheet, YIELD_HEADER_ROW, layout.itemCol + 1);
         int hiddenBase = lastUsedCol(sheet, YIELD_HEADER_ROW) + 1;
         Row header = sheet.getRow(YIELD_HEADER_ROW - 1);
         if (header != null) {
@@ -781,28 +767,16 @@ public class PpTemplateExporter {
         int clearEnd = Math.min(DETAIL_DATA_START + meta.size() + 120, DETAIL_DATA_START + 4000);
         PpCellWriter.clearRange(sheet, DETAIL_DATA_START, clearEnd, 1, lastCol);
         int seq = 0;
+        List<Map<String, Object>> mergeMeta = new ArrayList<>();
         for (Map.Entry<Integer, Map<String, Object>> e : meta.entrySet()) {
             seq++;
             int rowNo = e.getKey();
             int excelRow = DETAIL_DATA_START + seq - 1;
             Map<String, Object> m = e.getValue();
-            PpCellWriter.set(sheet, excelRow, 1, m.get("JoinColA"));
-            PpCellWriter.set(sheet, excelRow, 2, m.get("JoinColB"));
-            PpCellWriter.set(sheet, excelRow, 3, m.get("JoinColC"));
-            PpCellWriter.set(sheet, excelRow, 4, m.get("JoinColD"));
-            PpCellWriter.set(sheet, excelRow, COL_PC, m.get("PC"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 1, m.get("ProductFamily"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 2, m.get("PM"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 3, m.get("ProjectName"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 4, m.get("ProjectCode"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 5, m.get("BatchQty"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 6, m.get("LineType"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 7, m.get("ProcessStage"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 8, m.get("ProcessSub"));
-            PpCellWriter.set(sheet, excelRow, COL_PRIORITY_DETAIL, m.get("PriorityLevel"));
-            PpCellWriter.set(sheet, excelRow, COL_ITEM_DETAIL, m.get("Item"));
+            writeProjectFields(sheet, excelRow, layout, m, true);
+            mergeMeta.add(PpExportProjectMerge.metaFromDbRow(m));
             Map<Integer, BigDecimal> cols = byCol.getOrDefault(rowNo, Collections.<Integer, BigDecimal>emptyMap());
-            for (int c = COL_ITEM_DETAIL + 1; c < hiddenBase; c++) {
+            for (int c = layout.itemCol + 1; c < hiddenBase; c++) {
                 PpCellWriter.set(sheet, excelRow, c, cols.get(c));
             }
             writeMonthAndYearTotals(sheet, excelRow, weeks.get(rowNo), headerCols, true);
@@ -811,6 +785,9 @@ public class PpTemplateExporter {
             PpCellWriter.set(sheet, excelRow, hiddenBase + 2, exportStamp == null ? "" : exportStamp);
         }
         int lastExcelRow = DETAIL_DATA_START + seq - 1;
+        if (seq > 0) {
+            PpExportProjectMerge.apply(sheet, DETAIL_DATA_START, lastExcelRow, layout, mergeMeta);
+        }
         Row banner = sheet.getRow(0);
         if (banner == null) {
             banner = sheet.createRow(0);
@@ -1077,26 +1054,13 @@ public class PpTemplateExporter {
                 }
             }
         }
-        Map<String, Integer> headerCols = scanHeaderColumns(sheet, YIELD_HEADER_ROW, COL_ITEM_DETAIL + 1);
+        PpSheetLayout layout = layoutFromSheet(sheet, YIELD_HEADER_ROW);
+        Map<String, Integer> headerCols = scanHeaderColumns(sheet, YIELD_HEADER_ROW, layout.itemCol + 1);
         for (Map.Entry<Integer, Map<String, Object>> e : meta.entrySet()) {
             int rowNo = e.getKey();
             int excelRow = DETAIL_DATA_START + rowNo - 1;
             Map<String, Object> m = e.getValue();
-            PpCellWriter.set(sheet, excelRow, 1, m.get("JoinColA"));
-            PpCellWriter.set(sheet, excelRow, 2, m.get("JoinColB"));
-            PpCellWriter.set(sheet, excelRow, 3, m.get("JoinColC"));
-            PpCellWriter.set(sheet, excelRow, 4, m.get("JoinColD"));
-            PpCellWriter.set(sheet, excelRow, COL_PC, m.get("PC"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 1, m.get("ProductFamily"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 2, m.get("PM"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 3, m.get("ProjectName"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 4, m.get("ProjectCode"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 5, m.get("BatchQty"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 6, m.get("LineType"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 7, m.get("ProcessStage"));
-            PpCellWriter.set(sheet, excelRow, COL_PC + 8, m.get("ProcessSub"));
-            PpCellWriter.set(sheet, excelRow, COL_PRIORITY_DETAIL, m.get("PriorityLevel"));
-            PpCellWriter.set(sheet, excelRow, COL_ITEM_DETAIL, m.get("Item"));
+            writeProjectFields(sheet, excelRow, layout, m, true);
             for (Map.Entry<Integer, BigDecimal> pe : byCol.getOrDefault(rowNo,
                     Collections.<Integer, BigDecimal>emptyMap()).entrySet()) {
                 PpCellWriter.set(sheet, excelRow, pe.getKey(), pe.getValue());
@@ -1104,7 +1068,54 @@ public class PpTemplateExporter {
             writeMonthAndYearTotals(sheet, excelRow, weeks.get(rowNo), headerCols, false);
         }
         int lastExcelRow = DETAIL_DATA_START + maxRowNo - 1;
-        clearTrailingRows(sheet, lastExcelRow, 1, lastUsedCol(sheet, YIELD_HEADER_ROW));
+        clearTrailingRows(sheet, lastExcelRow, layout.joinColStart + 1, lastUsedCol(sheet, YIELD_HEADER_ROW));
+        PpExportProjectMerge.apply(sheet, DETAIL_DATA_START, lastExcelRow, layout,
+                orderedMetaRows(meta, maxRowNo));
+    }
+
+    private static PpSheetLayout layoutFromSheet(Sheet sheet, int headerRow1) {
+        Row header = sheet.getRow(headerRow1 - 1);
+        if (headerRow1 == BETA_HEADER_ROW) {
+            return PpSheetLayout.forBetaHeader(header);
+        }
+        return PpSheetLayout.forYieldOrDetailHeader(header);
+    }
+
+    private static void writeProjectFields(Sheet sheet, int excelRow1, PpSheetLayout layout, Map<String, Object> m,
+                                           boolean withPriority) {
+        if (layout.joinColEnd >= layout.joinColStart) {
+            String[] joins = {str(m.get("JoinColA")), str(m.get("JoinColB")), str(m.get("JoinColC")),
+                    str(m.get("JoinColD"))};
+            for (int c = layout.joinColStart; c <= layout.joinColEnd; c++) {
+                int off = c - layout.joinColStart;
+                String v = off < joins.length ? joins[off] : "";
+                PpCellWriter.set(sheet, excelRow1, c + 1, v);
+            }
+        }
+        PpCellWriter.set(sheet, excelRow1, layout.pcCol + 1, m.get("PC"));
+        PpCellWriter.set(sheet, excelRow1, layout.productFamilyCol + 1, m.get("ProductFamily"));
+        PpCellWriter.set(sheet, excelRow1, layout.pmCol + 1, m.get("PM"));
+        PpCellWriter.set(sheet, excelRow1, layout.projectNameCol + 1, m.get("ProjectName"));
+        PpCellWriter.set(sheet, excelRow1, layout.projectCodeCol + 1, m.get("ProjectCode"));
+        PpCellWriter.set(sheet, excelRow1, layout.batchQtyCol + 1, m.get("BatchQty"));
+        PpCellWriter.set(sheet, excelRow1, layout.lineTypeCol + 1, m.get("LineType"));
+        PpCellWriter.set(sheet, excelRow1, layout.processStageCol + 1, m.get("ProcessStage"));
+        PpCellWriter.set(sheet, excelRow1, layout.processSubCol + 1, m.get("ProcessSub"));
+        if (withPriority && layout.priorityCol >= 0) {
+            PpCellWriter.set(sheet, excelRow1, layout.priorityCol + 1, m.get("PriorityLevel"));
+        }
+        PpCellWriter.set(sheet, excelRow1, layout.itemCol + 1, m.get("Item"));
+    }
+
+    private static List<Map<String, Object>> orderedMetaRows(Map<Integer, Map<String, Object>> meta, int maxRowNo) {
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (int rowNo = 1; rowNo <= maxRowNo; rowNo++) {
+            Map<String, Object> m = meta.get(rowNo);
+            if (m != null) {
+                list.add(PpExportProjectMerge.metaFromDbRow(m));
+            }
+        }
+        return list;
     }
 
     private static void writeMonthAndYearTotals(Sheet sheet, int excelRow, Map<LocalDate, BigDecimal> weekMap,

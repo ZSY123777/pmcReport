@@ -191,7 +191,8 @@ public class PvaReportService {
     }
 
     public ReportData query(String reportKey, String versionNo, int limit, String mc) {
-        return queryInternal(reportKey, versionNo, false, mc);
+        boolean allProjects = "projectList".equals(reportKey);
+        return queryInternal(reportKey, versionNo, false, mc, allProjects);
     }
 
     private ReportData queryInternal(String reportKey, String versionNo, boolean forExport) {
@@ -660,11 +661,21 @@ public class PvaReportService {
     public void writeProjectListReferenceSheet(Workbook workbook, String sheetName, String versionNo,
                                                  String viewer, Set<String> highlightHeaders)
             throws Exception {
+        writeProjectListReferenceSheet(workbook, sheetName, versionNo, viewer, highlightHeaders, false);
+    }
+
+    /**
+     * @param allProjects true 时参考表带出全部项目清单，不按当前 MC/PC 过滤
+     */
+    public void writeProjectListReferenceSheet(Workbook workbook, String sheetName, String versionNo,
+                                                 String viewer, Set<String> highlightHeaders,
+                                                 boolean allProjects)
+            throws Exception {
         Set<String> effectiveHighlight = highlightHeaders;
         if (viewer != null && !viewAllService.canEditInventoryData(viewer)) {
             effectiveHighlight = java.util.Collections.emptySet();
         }
-        ReportData data = queryInternal("projectList", versionNo, true, viewer, false);
+        ReportData data = queryInternal("projectList", versionNo, true, viewer, allProjects);
         List<Map<String, Object>> rows = PvaProjectListService.distinctExportRows(data.rows);
         ReportData exportData = new ReportData(data.reportKey, data.label, data.columns, rows);
         Sheet sheet = workbook.getSheet(sheetName);
@@ -1007,7 +1018,8 @@ public class PvaReportService {
                 + "w.WipTotalAmt AS [value], w.WipQty AS [quantity] "
                 + "FROM dbo.PVA_Wip w "
                 + WIP_PROJECT_APPLY
-                + "WHERE w.VersionNo = ?";
+                + "WHERE w.VersionNo = ? "
+                + "AND NULLIF(LTRIM(RTRIM(w.WoType)), N'') IS NOT NULL";
     }
 
     private void writeSheet(Workbook workbook, ReportData data, String versionNo, PvaExportStyles styles) {
@@ -1801,6 +1813,10 @@ public class PvaReportService {
         if (key.matches(".*?(工厂|序号|代码|编号|单号|物料号|料号).*")
                 && !key.matches(".*?(金额|数量|价值|总额).*")) {
             return false;
+        }
+        if ("净价".equals(header) || "NetPrice".equalsIgnoreCase(dbColumn)
+                || "USD汇率".equals(header) || "UsdRate".equalsIgnoreCase(dbColumn)) {
+            return true;
         }
         if (isInventoryAgingNumericHeader(header)) {
             return true;
@@ -2844,7 +2860,7 @@ public class PvaReportService {
     private static final Set<String> WIP_DETAIL_PLANTS = new HashSet<String>(
             Arrays.asList("1000", "5000"));
 
-    /** WIP 明细：仅按工厂 1000/5000 过滤；工单类型空时工单归类为空，行仍保留。 */
+    /** WIP 明细：工厂 1000/5000，且只保留工单归类为正常 WIP 的行。 */
     private void filterWipDetailRows(List<Map<String, Object>> rows) {
         if (rows == null || rows.isEmpty()) {
             return;
@@ -2854,7 +2870,14 @@ public class PvaReportService {
                 return true;
             }
             String plant = normalizeWipPlant(stringValue(row.get("Plant")));
-            return !WIP_DETAIL_PLANTS.contains(plant);
+            if (!WIP_DETAIL_PLANTS.contains(plant)) {
+                return true;
+            }
+            String kind = stringValue(row.get("工单归类")).trim();
+            if (kind.isEmpty()) {
+                kind = wipKindFromWoType(firstNonEmpty(row.get("WoType"), row.get("工单类型")));
+            }
+            return !"正常WIP".equals(kind);
         });
     }
 

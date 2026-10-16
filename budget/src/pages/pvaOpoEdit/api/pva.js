@@ -37,3 +37,7 @@ export function markAllOpoEdit(versionNo, rows) {
 export function getPvaStats() {
   return request.get('/stats')
 }
+
+export function listProjectList() {
+  return request.get('/project-list', { params: withMc() })
+}
