@@ -1,0 +1,91 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/**
+ * Tailwind / shadcn-style tokens — 与 ops-workbench 门户主色对齐
+ * 规范：docs/dev-handbooks/ops-workbench-ui.md
+ * #2e74a8 ≈ hsl(206 57% 42%)
+ */
+:root {
+  --background: 210 20% 96%;
+  --foreground: 215 25% 12%;
+  --card: 0 0% 100%;
+  --card-foreground: 215 25% 12%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 215 25% 12%;
+  --primary: 206 57% 42%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 210 16% 94%;
+  --secondary-foreground: 215 25% 18%;
+  --muted: 210 16% 94%;
+  --muted-foreground: 215 12% 40%;
+  --accent: 210 18% 93%;
+  --accent-foreground: 215 25% 18%;
+  --destructive: 6 68% 46%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 152 60% 30%;
+  --success-foreground: 0 0% 100%;
+  --border: 214 22% 88%;
+  --input: 214 22% 88%;
+  --ring: 206 57% 42%;
+  --radius: 0.5rem;
+}
+
+@layer components {
+  .shad-card {
+    @apply rounded-lg border border-border bg-card text-card-foreground;
+  }
+  .shad-card-header {
+    @apply flex flex-col gap-1 border-b border-border px-4 py-3.5;
+  }
+  .shad-card-title {
+    @apply text-sm font-semibold tracking-tight text-foreground;
+  }
+  .shad-card-desc {
+    @apply text-xs text-muted-foreground;
+  }
+  .shad-card-body {
+    @apply p-4;
+  }
+  .shad-badge {
+    @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium;
+  }
+  .shad-badge-secondary {
+    @apply bg-secondary text-secondary-foreground;
+  }
+  .shad-badge-primary {
+    @apply bg-primary/10 text-primary;
+  }
+  .shad-badge-muted {
+    @apply bg-muted text-muted-foreground;
+  }
+  .shad-badge-success {
+    @apply bg-success/10 text-success;
+  }
+  .shad-badge-danger {
+    @apply bg-destructive/10 text-destructive;
+  }
+  .shad-btn {
+    @apply inline-flex h-9 items-center justify-center gap-2 rounded-md px-4 text-sm font-medium transition-colors
+      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2
+      disabled:pointer-events-none disabled:opacity-50;
+  }
+  .shad-btn-primary {
+    @apply bg-primary text-primary-foreground hover:bg-primary/90;
+  }
+  .shad-btn-outline {
+    @apply border border-input bg-background hover:bg-accent hover:text-accent-foreground;
+  }
+  .shad-btn-destructive {
+    @apply border border-destructive/30 bg-background text-destructive hover:bg-destructive/10;
+  }
+  .shad-cmd-card {
+    @apply flex flex-col gap-2 rounded-lg border border-border bg-card p-3 text-left transition-colors
+      hover:border-primary/40 hover:bg-accent
+      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2;
+  }
+  .shad-cmd-card-selected {
+    @apply border-primary bg-primary/10 hover:bg-primary/10;
+  }
+}

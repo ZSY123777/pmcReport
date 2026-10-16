@@ -1,6 +1,7 @@
 package com.poi.controller;
 
 import com.poi.common.Result;
+import com.poi.schema.SysBizAuditService;
 import com.poi.service.BudgetService;
 import com.poi.service.ExcelAnalysisService;
 import com.poi.service.ExcelFileService;
@@ -30,6 +31,9 @@ public class BudgetController {
     
     @Autowired
     private ExcelFileService excelFileService;
+
+    @Autowired(required = false)
+    private SysBizAuditService bizAuditService;
     
     /**
      * 接收Budget前端上传的Excel文件，分析并返回MD文档
@@ -51,6 +55,13 @@ public class BudgetController {
             
             // 分析Excel并生成MD文档
             String mdContent = excelAnalysisService.analyzeExcelAndGenerateMd(file, time, remark);
+            if (bizAuditService != null) {
+                Map<String, Object> detail = new HashMap<>();
+                detail.put("time", time == null ? "" : time);
+                detail.put("remark", remark == null ? "" : remark);
+                bizAuditService.ok(SysBizAuditService.MOD_BUDGET, "analyze", null, "file",
+                        fileName, "预算分析 " + fileName, detail);
+            }
             return Result.success("分析成功", mdContent);
             
         } catch (Exception e) {

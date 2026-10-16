@@ -6,6 +6,8 @@ server:
   tomcat:
     uri-encoding: UTF-8
     connection-timeout: 600000
+    max-http-form-post-size: 512MB
+    max-swallow-size: 512MB
 
 # 应用启动信息配置
 app:
@@ -60,6 +62,12 @@ mtrdb:
   password: fmhPJgb1
   max-active: 10
 
+# FLUX 材料库存：RPA 暂存目录 + 上传原文件归档（全量导出用）
+flux:
+  stock:
+    source-dir: D:/report/desktop-agent/data/staging
+    archive-dir: D:/report/data/flux-material-stock
+
 # 需求计划页面说明书文件目录（相对进程工作目录）
 demand-plan:
   page-manual:
@@ -75,6 +83,7 @@ file-vault:
     token-ttl-days: 30
     manager-usernames:
       - admin
+      - 赖金荣
 
 # MD文档保存配置
 md:
@@ -114,6 +123,14 @@ feishu:
       form-link-base: ${OUTTH_FORM_LINK_BASE:http://localhost:8091/outTH/}
       fail-alert-names: ${FEISHU_OUTTH_FAIL_ALERT_NAMES:赖金荣}
 
+# RD需求汇总：本地写入 BudgetDB 后，把同一批复制到生产 ProjMTR。生产进程里关闭。
+rd-demand:
+  prod-copy:
+    enabled: true
+    url: jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true
+    username: ProjmtrUser
+    password: ProjmtrUser2025
+
 # 本地开发：版本中控只管理本机 agent（不连生产 Ubuntu）
 deploy:
   version:
@@ -140,6 +157,7 @@ logging:
     com.poi.controller.TuvFormulaResetController: info
     com.poi.service.impl.TuvFormulaResetServiceImpl: info
     com.poi.service.tuv: info
+    com.poi.rddemand: info
     com.poi.mapper: warn        # 只显示警告和错误，不显示SQL查询日志
     org.apache.ibatis: warn     # MyBatis框架日志只显示警告和错误
     java.sql: warn              # JDBC日志只显示警告和错误

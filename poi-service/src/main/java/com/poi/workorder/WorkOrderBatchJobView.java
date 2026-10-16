@@ -26,5 +26,7 @@ public class WorkOrderBatchJobView {
     private LocalDateTime updatedAt;
     private LocalDateTime startedAt;
     private LocalDateTime finishedAt;
+    /** 提交时上传的工单号清单（留档） */
+    private List<String> orderNos = new ArrayList<>();
     private List<WorkOrderBatchJobItemView> items = new ArrayList<>();
 }

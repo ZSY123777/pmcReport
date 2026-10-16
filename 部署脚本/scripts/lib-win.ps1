@@ -410,82 +410,20 @@ function Invoke-LocalVersionActivate {
         [switch]$AgentOnly
     )
 
-    . (Join-Path $ScriptsDir "lib-config.ps1")
-    $config = Read-DeployConfig
-    if ($AgentDir) { $config["AGENT_DIR"] = $AgentDir }
-
-    $rel = Join-Path $ReleasesDir $Version
-    if (-not (Test-Path -LiteralPath $rel)) {
-        throw "???????????: $rel"
+    # 统一走精确激活脚本：禁止隐式 latest、禁止随便拿第一个 jar、tgz 后强制写版本标记
+    $exact = Join-Path $ScriptsDir "activate-exact-version.ps1"
+    if (-not (Test-Path -LiteralPath $exact)) {
+        throw "缺少精确激活脚本: $exact"
     }
-
-    $logDir = Join-Path $ScriptsDir "logs"
-    if (-not (Test-Path $logDir)) {
-        New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+    & $exact `
+        -Version $Version `
+        -DeployDir $DeployDir `
+        -AgentDir $AgentDir `
+        -ScriptsDir $ScriptsDir `
+        -AgentOnly:$AgentOnly
+    if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) {
+        throw "activate-exact-version 失败 exit=$LASTEXITCODE version=$Version"
     }
-
-    Write-DeployStep "activate $Version : sync files + restart stack"
-    # ?? Web API ????? pending????? poi-service?????????????????????
-    Start-Sleep -Seconds 3
-
-    $agentVer = Join-Path $rel "agent-version.json"
-    if (Test-Path -LiteralPath $agentVer) {
-        Copy-Item -LiteralPath $agentVer -Destination (Join-Path $AgentDir "DEPLOY_VERSION.json") -Force
-        Write-Host "[sync] agent DEPLOY_VERSION.json" -ForegroundColor Gray
-    }
-
-    $agentTgz = Join-Path $rel "desktop-agent.tgz"
-    if (Test-Path -LiteralPath $agentTgz) {
-        $parent = Split-Path $AgentDir -Parent
-        if (-not (Test-Path $parent)) {
-            New-Item -ItemType Directory -Force -Path $parent | Out-Null
-        }
-        & tar -xzf $agentTgz -C $parent
-        Write-Host "[sync] desktop-agent.tgz extracted" -ForegroundColor Gray
-    }
-
-    if (-not $AgentOnly) {
-        $mf = Join-Path $rel "manifest.json"
-        if (Test-Path -LiteralPath $mf) {
-            Copy-Item -LiteralPath $mf -Destination (Join-Path $DeployDir "deploy.version.json") -Force
-            Write-Host "[sync] deploy.version.json" -ForegroundColor Gray
-        }
-
-        $dist = Join-Path $rel "dist.zip"
-        if (Test-Path -LiteralPath $dist) {
-            $feDist = Join-Path $config["FRONTEND_DIR"] "dist"
-            if (Test-Path $feDist) { Remove-Item $feDist -Recurse -Force }
-            Expand-Archive -Path $dist -DestinationPath $feDist -Force
-            Write-Host "[sync] frontend dist.zip -> $feDist" -ForegroundColor Gray
-        }
-
-        $jar = Get-ChildItem $rel -Filter "*.jar" -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($jar) {
-            $jarStore = Join-Path $DeployDir "jar"
-            New-Item -ItemType Directory -Force -Path $jarStore | Out-Null
-            Copy-Item $jar.FullName (Join-Path $jarStore "poi-service.jar") -Force
-            Write-Host "[sync] backend jar -> $jarStore" -ForegroundColor Gray
-        }
-    }
-
-    Stop-LocalStack -Config $config
-
-    Write-Host "[restart] agent ..." -ForegroundColor Cyan
-    Start-AgentProcesses -Config $config -LogDir $logDir
-    Start-Sleep -Seconds 2
-    Wait-HttpOk -Url "http://127.0.0.1:18080/health" -Name "executor :18080" -TimeoutSec 90
-    Wait-HttpOk -Url "http://127.0.0.1:18081/health" -Name "agent :18081" -TimeoutSec 90
-
-    if (-not $AgentOnly) {
-        $jar = Get-ChildItem $rel -Filter "*.jar" -ErrorAction SilentlyContinue | Select-Object -First 1
-        if (-not $jar) {
-            throw "??? $Version ???? jar?????????"
-        }
-        Start-BackendJarSilent -Config $config -JarPath $jar.FullName -LogDir $logDir
-        Start-FrontendDevSilent -Config $config -LogDir $logDir
-    }
-
-    Write-Host "[ok] version $Version is now running" -ForegroundColor Green
 }
 
 function Start-WinRunWorker {

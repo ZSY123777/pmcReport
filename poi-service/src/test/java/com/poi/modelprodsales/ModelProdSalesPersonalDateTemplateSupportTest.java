@@ -11,6 +11,7 @@ import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Method;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -87,7 +88,8 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
         ModelProdSalesPersonalDateTemplateSupport.DateCols expect =
                 ModelProdSalesPersonalDateTemplateSupport.DateCols.of(anchor);
 
-        byte[] out = (byte[]) build.invoke(null, master, pcs, "ignored", anchor);
+        Object result = build.invoke(null, master, pcs, "ignored", anchor);
+        byte[] out = (byte[]) result.getClass().getMethod("getBytes").invoke(result);
         try (Workbook wb = new XSSFWorkbook(new java.io.ByteArrayInputStream(out))) {
             Sheet sheet = wb.getSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
             int headerIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
@@ -141,6 +143,32 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
             }
             assertTrue(header.getLastCellNum() >= expect.totalCols);
             assertNull(header.getCell(expect.totalCols));
+        }
+    }
+
+    @Test
+    void unmatchedPcsProjectStillWrittenWithWarning() throws Exception {
+        byte[] masterMatched = buildMaster("P001");
+        byte[] masterMiss = buildMaster("P999");
+        // 合并两行主数据
+        List<Map<String, String>> rows = new java.util.ArrayList<>();
+        rows.addAll(ModelProdSalesPersonalDateTemplateSupport.readMasterRows(masterMatched));
+        rows.addAll(ModelProdSalesPersonalDateTemplateSupport.readMasterRows(masterMiss));
+        byte[] pcs = buildPcs("PCS_DP_DETAIL", "P001");
+
+        ModelProdSalesPersonalDateTemplateSupport.DateTemplateBuildResult built =
+                ModelProdSalesPersonalDateTemplateSupport.buildDateTemplateFromMasterRows(
+                        rows, pcs, null, YearMonth.of(2026, 7));
+
+        assertEquals(List.of("P999"), built.getUnmatchedProjectCodes());
+        assertTrue(built.getWarningMessage().contains("P999"));
+        assertTrue(built.getWarningMessage().contains("模板已生成"));
+
+        int setSize = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
+        try (Workbook wb = new XSSFWorkbook(new java.io.ByteArrayInputStream(built.getBytes()))) {
+            Sheet sheet = wb.getSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
+            int dataRows = sheet.getLastRowNum() - (ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1);
+            assertEquals(2 * setSize, dataRows, "匹配与未匹配各应展开一套");
         }
     }
 

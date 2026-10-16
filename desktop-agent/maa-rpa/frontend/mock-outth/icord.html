@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>iCoRD 研发协同平台</title>
+  <style>
+    body { font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; background: #f4f6fb; }
+    .topbar { background: #1f2742; color: #fff; padding: 14px 20px; font-size: 18px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+    .topbar button { background: #4f6ef2; color: #fff; border: 0; border-radius: 7px; padding: 7px 14px; cursor: pointer; }
+    .wrap { display: flex; }
+    .menu { width: 220px; background: #fff; padding: 16px 12px; min-height: 420px; }
+    .menu-item { font-size: 16px; font-weight: 600; padding: 12px 14px; cursor: pointer; border-radius: 8px; }
+    .menu-item:hover { background: #f3f6ff; }
+    .submenu { padding: 6px 0 6px 20px; display: none; }
+    .submenu a { display: block; padding: 9px 12px; font-size: 14px; font-weight: 500; color: #2f3b66; text-decoration: none; border-radius: 7px; }
+    .submenu a:hover { background: #eef2ff; }
+    .content { flex: 1; padding: 24px; }
+    .content h2 { color: #1f2742; }
+  </style>
+</head>
+<body>
+  <div class="topbar">iCoRD 研发协同平台<span></span></div>
+  <div class="wrap">
+    <div class="menu" id="left-menu">
+      <div class="menu-item" id="menu-material" onclick="toggleSub()">📦 物料
+        <div class="submenu" id="sub-material">
+          <a target="_blank" href="outTH/">外发泰国</a>
+          <a target="_blank" href="outTH/">外发越南</a>
+        </div>
+      </div>
+      <div class="menu-item">📋 工单</div>
+      <div class="menu-item">📈 报表</div>
+      <div style="margin-top:20px"><button id="collapse" title="折叠" onclick="collapseMenu()" style="background:#eef1f8;border:0;border-radius:7px;padding:7px 14px;cursor:pointer">折叠菜单</button></div>
+    </div>
+    <div class="content"><h2>iCoRD 工作台</h2><p>请从左侧「物料 → 外发泰国」进入台账</p></div>
+  </div>
+  <script>
+    function toggleSub() { document.getElementById('sub-material').style.display = 'block'; }
+    function collapseMenu() { document.getElementById('left-menu').style.width = '80px'; }
+  </script>
+</body>
+</html>

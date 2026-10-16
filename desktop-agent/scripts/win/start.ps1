@@ -45,6 +45,8 @@ $executorPy = Join-Path $ROOT "windows-executor\.venv\Scripts\python.exe"
 $agentPy = Join-Path $ROOT "ubuntu-agent\.venv\Scripts\python.exe"
 $executorDir = Join-Path $ROOT "windows-executor"
 $agentDir = Join-Path $ROOT "ubuntu-agent"
+$maaRpaDir = Join-Path $ROOT "maa-rpa"
+$nodeExe = (Get-Command node -ErrorAction Stop).Source
 
 if (!(Test-Path $executorPy)) {
   throw "Missing venv: $executorPy`nRun: cd $executorDir; python -m venv .venv; pip install -r requirements.txt"
@@ -78,6 +80,14 @@ $exec = Wait-Health -Url "http://127.0.0.1:18080/health" -Name "Windows Executor
 $agent = Wait-Health -Url "http://127.0.0.1:18081/health" -Name "Ubuntu Agent" -TimeoutSec 30
 Write-Host "Executor ok=$($exec.ok) playwright=$($exec.playwright)"
 Write-Host "Agent ok=$($agent.ok) windows=$($agent.windows.ok)"
+
+Write-Host "[3/3] Starting Maa RPA engine on :18082 ..."
+Stop-Port 18082
+Start-Process -FilePath $nodeExe -ArgumentList "backend/server.js" -WorkingDirectory $maaRpaDir -WindowStyle Minimized
+Start-Sleep -Seconds 2
+$maa = Wait-Health -Url "http://127.0.0.1:18082/api/health" -Name "Maa RPA" -TimeoutSec 30
+Write-Host "MaaRpa ok=$($maa.ok)"
+
 Write-Host ""
 Write-Host "========================================"
 Write-Host " Agent ready. Waiting for commands."

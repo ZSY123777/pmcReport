@@ -122,7 +122,7 @@ export async function changePassword(oldPassword, newPassword) {
   )
 }
 
-/** 个人中心：改姓名 / 改密码（至少一项）。改密码后需重新登录。 */
+/** 个人中心：改姓名 / 改密码（至少一项）。改名或改密码后均需重新登录（后端会吊销 token）。 */
 export async function changeProfile({ username, oldPassword, newPassword } = {}) {
   const body = {}
   if (username != null && String(username).trim()) {
@@ -138,7 +138,8 @@ export async function changeProfile({ username, oldPassword, newPassword } = {})
     authAxios.post(`${POI_BASE_URL}/file-vault/auth/change-profile`, body),
     '修改资料失败'
   )
-  if (data?.passwordChanged) {
+  // 改名/改密后端都会吊销会话，本地登录态必须清掉，避免旧 token 继续写文件
+  if (data?.passwordChanged || data?.renamed) {
     clearAuth()
   } else if (data?.username) {
     saveAuth({

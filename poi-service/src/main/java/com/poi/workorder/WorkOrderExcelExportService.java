@@ -43,20 +43,30 @@ public class WorkOrderExcelExportService {
             "1st Yield", "Final Yield", "Online", "IPR", "NG Offline", "Exc OutPut"
     };
     private static final String[] WEBFETCH_HEADERS = {
-            "页面URL", "工单号", "FormID", "Process", "Type", "Sub process",
+            "工单号", "Process", "Type", "Sub process",
             "Pit Time", "Outbound", "Input", "Final OutPut", "1st Yield", "Final Yield"
     };
-    private static final String[] ORDER_LIST_HEADERS = {"工单号", "FormID", "状态", "错误信息", "页面URL"};
-    private static final String[] SUMMARY_HEADERS = {"工单号", "FormID", "状态", "数据行数", "错误信息", "页面URL"};
+    private static final String[] UPLOAD_LIST_HEADERS = {"序号", "工单号", "状态", "错误信息"};
 
     public ResponseEntity<byte[]> export(String pageType, List<WorkOrderBatchJobItemView> items,
-                                         List<String> orderNos, String fileName) throws Exception {
-        List<WorkOrderBatchJobItemView> selected = filterItems(items, orderNos);
-        if (selected.isEmpty()) {
+                                         List<String> selectedOrderNos, String fileName) throws Exception {
+        return export(pageType, items, selectedOrderNos, null, fileName);
+    }
+
+    /**
+     * @param selectedOrderNos 勾选导出时的工单号；空则导出全部结果行
+     * @param uploadedOrderNos 提交时上传的完整工单清单（「上传工单列表」sheet 留档）
+     */
+    public ResponseEntity<byte[]> export(String pageType, List<WorkOrderBatchJobItemView> items,
+                                         List<String> selectedOrderNos, List<String> uploadedOrderNos,
+                                         String fileName) throws Exception {
+        List<WorkOrderBatchJobItemView> selected = filterItems(items, selectedOrderNos);
+        List<String> uploadList = normalizeUploadedOrderNos(uploadedOrderNos, selected, items);
+        if (selected.isEmpty() && uploadList.isEmpty()) {
             throw new IllegalArgumentException("没有可导出的内容");
         }
         boolean webFetch2 = "webFetch2".equalsIgnoreCase(pageType);
-        int orderCol = webFetch2 ? 0 : 1;
+        int orderCol = 0;
         String name = StringUtils.hasText(fileName) ? fileName.trim() : "工单导出.xlsx";
         if (!name.toLowerCase(Locale.ROOT).endsWith(".xlsx")) {
             name = name + ".xlsx";
@@ -67,16 +77,43 @@ public class WorkOrderExcelExportService {
             CellStyle centerStyle = createCenterStyle(workbook);
             CellStyle pctStyle = createPercentStyle(workbook);
 
-            writeOrderListSheet(workbook, headerStyle, selected);
-            XSSFSheet dataSheet = workbook.createSheet("导出内容");
-            writeDataSheet(dataSheet, headerStyle, pctStyle, selected, webFetch2, orderCol);
-            mergeFormatSourceColumn(dataSheet, centerStyle, orderCol);
-            formatPaintFromM(dataSheet, orderCol);
-            applyWidthsAndHeader(dataSheet, headerStyle, webFetch2, orderCol);
-            writeSummarySheet(workbook, headerStyle, selected);
+            writeUploadListSheet(workbook, headerStyle, uploadList, items);
+            if (!selected.isEmpty()) {
+                XSSFSheet dataSheet = workbook.createSheet("导出内容");
+                writeDataSheet(dataSheet, headerStyle, pctStyle, selected, webFetch2, orderCol);
+                mergeFormatSourceColumn(dataSheet, centerStyle, orderCol);
+                formatPaintFromM(dataSheet, orderCol);
+                applyWidthsAndHeader(dataSheet, headerStyle, webFetch2, orderCol);
+            }
 
             return buildExcelResponse(workbook, name);
         }
+    }
+
+    private List<String> normalizeUploadedOrderNos(List<String> uploadedOrderNos,
+                                                   List<WorkOrderBatchJobItemView> selected,
+                                                   List<WorkOrderBatchJobItemView> allItems) {
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        if (uploadedOrderNos != null) {
+            for (String orderNo : uploadedOrderNos) {
+                if (StringUtils.hasText(orderNo)) {
+                    set.add(orderNo.trim());
+                }
+            }
+        }
+        if (!set.isEmpty()) {
+            return new ArrayList<>(set);
+        }
+        // 旧任务无 orderNos 时，退回结果行工单号，保证至少能留档
+        List<WorkOrderBatchJobItemView> source = (allItems != null && !allItems.isEmpty()) ? allItems : selected;
+        if (source != null) {
+            for (WorkOrderBatchJobItemView item : source) {
+                if (item != null && StringUtils.hasText(item.getOrderNo())) {
+                    set.add(item.getOrderNo().trim());
+                }
+            }
+        }
+        return new ArrayList<>(set);
     }
 
     private List<WorkOrderBatchJobItemView> filterItems(List<WorkOrderBatchJobItemView> items, List<String> orderNos) {
@@ -101,33 +138,42 @@ public class WorkOrderExcelExportService {
         return selected;
     }
 
-    private void writeOrderListSheet(XSSFWorkbook workbook, CellStyle headerStyle,
-                                     List<WorkOrderBatchJobItemView> items) {
-        XSSFSheet sheet = workbook.createSheet("工单号列表");
+    private void writeUploadListSheet(XSSFWorkbook workbook, CellStyle headerStyle,
+                                      List<String> uploadedOrderNos, List<WorkOrderBatchJobItemView> items) {
+        XSSFSheet sheet = workbook.createSheet("上传工单列表");
         Row header = sheet.createRow(0);
-        for (int i = 0; i < ORDER_LIST_HEADERS.length; i++) {
+        for (int i = 0; i < UPLOAD_LIST_HEADERS.length; i++) {
             Cell cell = header.createCell(i);
-            cell.setCellValue(ORDER_LIST_HEADERS[i]);
+            cell.setCellValue(UPLOAD_LIST_HEADERS[i]);
             cell.setCellStyle(headerStyle);
         }
-        int r = 1;
-        for (WorkOrderBatchJobItemView item : items) {
-            Row row = sheet.createRow(r++);
-            row.createCell(0).setCellValue(nullToEmpty(item.getOrderNo()));
-            if (item.getFormId() != null) {
-                row.createCell(1).setCellValue(item.getFormId());
-            } else {
-                row.createCell(1).setCellValue("");
+        Map<String, WorkOrderBatchJobItemView> byOrder = new java.util.HashMap<>();
+        if (items != null) {
+            for (WorkOrderBatchJobItemView item : items) {
+                if (item != null && StringUtils.hasText(item.getOrderNo())) {
+                    byOrder.putIfAbsent(item.getOrderNo().trim(), item);
+                }
             }
-            row.createCell(2).setCellValue(Boolean.TRUE.equals(item.getSuccess()) ? "成功" : "失败");
-            row.createCell(3).setCellValue(nullToEmpty(item.getErrorMessage()));
-            row.createCell(4).setCellValue(nullToEmpty(item.getPageUrl()));
         }
-        sheet.setColumnWidth(0, 16 * 256);
-        sheet.setColumnWidth(1, 12 * 256);
+        int r = 1;
+        for (String orderNo : uploadedOrderNos) {
+            Row row = sheet.createRow(r);
+            row.createCell(0).setCellValue(r);
+            row.createCell(1).setCellValue(nullToEmpty(orderNo));
+            WorkOrderBatchJobItemView item = byOrder.get(orderNo);
+            if (item == null) {
+                row.createCell(2).setCellValue("未执行");
+                row.createCell(3).setCellValue("");
+            } else {
+                row.createCell(2).setCellValue(Boolean.TRUE.equals(item.getSuccess()) ? "成功" : "失败");
+                row.createCell(3).setCellValue(nullToEmpty(item.getErrorMessage()));
+            }
+            r++;
+        }
+        sheet.setColumnWidth(0, 8 * 256);
+        sheet.setColumnWidth(1, 16 * 256);
         sheet.setColumnWidth(2, 10 * 256);
         sheet.setColumnWidth(3, 48 * 256);
-        sheet.setColumnWidth(4, 40 * 256);
         sheet.createFreezePane(0, 1);
     }
 
@@ -161,22 +207,16 @@ public class WorkOrderExcelExportService {
                     setNumeric(row.createCell(9), data.get("ngOffline"));
                     setNumeric(row.createCell(10), data.get("excOutput"));
                 } else {
-                    row.createCell(0).setCellValue(nullToEmpty(item.getPageUrl()));
-                    row.createCell(1).setCellValue(nullToEmpty(item.getOrderNo()));
-                    if (item.getFormId() != null) {
-                        row.createCell(2).setCellValue(item.getFormId());
-                    } else {
-                        row.createCell(2).setCellValue("");
-                    }
-                    row.createCell(3).setCellValue(text(data, "process"));
-                    row.createCell(4).setCellValue(text(data, "type"));
-                    row.createCell(5).setCellValue(text(data, "subProcess"));
-                    setNumeric(row.createCell(6), data.get("pitTime"));
-                    setNumeric(row.createCell(7), data.get("outbound"));
-                    setNumeric(row.createCell(8), data.get("input"));
-                    setNumeric(row.createCell(9), data.get("finalOutPut"));
-                    setPercent(row.createCell(10), data.get("firstYield"), pctStyle);
-                    setPercent(row.createCell(11), data.get("finalYield"), pctStyle);
+                    row.createCell(0).setCellValue(nullToEmpty(item.getOrderNo()));
+                    row.createCell(1).setCellValue(text(data, "process"));
+                    row.createCell(2).setCellValue(text(data, "type"));
+                    row.createCell(3).setCellValue(text(data, "subProcess"));
+                    setNumeric(row.createCell(4), data.get("pitTime"));
+                    setNumeric(row.createCell(5), data.get("outbound"));
+                    setNumeric(row.createCell(6), data.get("input"));
+                    setNumeric(row.createCell(7), data.get("finalOutPut"));
+                    setPercent(row.createCell(8), data.get("firstYield"), pctStyle);
+                    setPercent(row.createCell(9), data.get("finalYield"), pctStyle);
                 }
                 ensureOrderValue(row, orderCol, item.getOrderNo());
             }
@@ -278,7 +318,7 @@ public class WorkOrderExcelExportService {
                 sheet.setColumnWidth(i, widths[i] * 256);
             }
         } else {
-            int[] widths = {48, 16, 12, 18, 10, 18, 10, 10, 10, 14, 12, 12};
+            int[] widths = {16, 18, 10, 18, 10, 10, 10, 14, 12, 12};
             for (int i = 0; i < widths.length; i++) {
                 sheet.setColumnWidth(i, widths[i] * 256);
             }
@@ -294,39 +334,6 @@ public class WorkOrderExcelExportService {
                 }
             }
         }
-    }
-
-    private void writeSummarySheet(XSSFWorkbook workbook, CellStyle headerStyle,
-                                   List<WorkOrderBatchJobItemView> items) {
-        XSSFSheet sheet = workbook.createSheet("执行汇总");
-        Row header = sheet.createRow(0);
-        for (int i = 0; i < SUMMARY_HEADERS.length; i++) {
-            Cell cell = header.createCell(i);
-            cell.setCellValue(SUMMARY_HEADERS[i]);
-            cell.setCellStyle(headerStyle);
-        }
-        int r = 1;
-        for (WorkOrderBatchJobItemView item : items) {
-            Row row = sheet.createRow(r++);
-            row.createCell(0).setCellValue(nullToEmpty(item.getOrderNo()));
-            if (item.getFormId() != null) {
-                row.createCell(1).setCellValue(item.getFormId());
-            } else {
-                row.createCell(1).setCellValue("");
-            }
-            row.createCell(2).setCellValue(Boolean.TRUE.equals(item.getSuccess()) ? "成功" : "失败");
-            int rowCount = item.getRows() == null ? 0 : item.getRows().size();
-            row.createCell(3).setCellValue(rowCount);
-            row.createCell(4).setCellValue(nullToEmpty(item.getErrorMessage()));
-            row.createCell(5).setCellValue(nullToEmpty(item.getPageUrl()));
-        }
-        sheet.setColumnWidth(0, 16 * 256);
-        sheet.setColumnWidth(1, 12 * 256);
-        sheet.setColumnWidth(2, 10 * 256);
-        sheet.setColumnWidth(3, 10 * 256);
-        sheet.setColumnWidth(4, 40 * 256);
-        sheet.setColumnWidth(5, 48 * 256);
-        sheet.createFreezePane(0, 1);
     }
 
     private CellStyle createHeaderStyle(XSSFWorkbook workbook) {

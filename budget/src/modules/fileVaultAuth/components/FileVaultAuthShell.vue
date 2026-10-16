@@ -652,8 +652,13 @@ async function submitProfile() {
       newPassword: wantPwd ? newPwd : undefined
     })
     profileVisible.value = false
-    if (data?.passwordChanged) {
-      ElMessage.success('资料已更新，密码已修改请重新登录')
+    if (data?.passwordChanged || data?.renamed) {
+      const tip = data?.passwordChanged && data?.renamed
+        ? '姓名与密码已更新，请重新登录'
+        : data?.passwordChanged
+          ? '资料已更新，密码已修改请重新登录'
+          : '姓名已更新，请重新登录'
+      ElMessage.success(tip)
       clearAuth()
       clearModels()
       authenticated.value = false
@@ -662,7 +667,7 @@ async function submitProfile() {
       authIsManager.value = !!(data?.isManager ?? authIsManager.value)
       syncModelsFromAuth()
       usernamesLoaded = false
-      ElMessage.success(data?.renamed ? '姓名已更新' : '资料已更新')
+      ElMessage.success('资料已更新')
       emitReady()
     }
     resetProfileForm()

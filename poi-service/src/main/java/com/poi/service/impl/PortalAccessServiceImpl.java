@@ -8,6 +8,7 @@ import com.poi.mapper.PortalRoleMapper;
 import com.poi.mapper.PortalRolePageMapper;
 import com.poi.mapper.PortalUserRoleMapper;
 import com.poi.portal.PortalPageCatalog;
+import com.poi.schema.SysBizAuditService;
 import com.poi.service.FileVaultAuthService;
 import com.poi.service.PortalAccessService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +38,9 @@ public class PortalAccessServiceImpl implements PortalAccessService {
     private PortalUserRoleMapper userRoleMapper;
     @Autowired
     private FileVaultAuthService fileVaultAuthService;
+
+    @Autowired(required = false)
+    private SysBizAuditService bizAuditService;
 
     private void requireManager(String actor) {
         if (!StringUtils.hasText(actor) || !fileVaultAuthService.isManager(actor.trim())) {
@@ -132,6 +136,8 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         r.setIsSystem(false);
         r.setCreatedAt(LocalDateTime.now());
         roleMapper.insert(r);
+        audit(actor, "create_role", "role", String.valueOf(r.getId()),
+                "新建角色 " + r.getRoleName() + " (" + r.getRoleKey() + ")", r);
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", r.getId());
         m.put("roleKey", r.getRoleKey());
@@ -156,6 +162,8 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         rolePageMapper.delete(new LambdaQueryWrapper<PortalRolePage>().eq(PortalRolePage::getRoleId, roleId));
         userRoleMapper.delete(new LambdaQueryWrapper<PortalUserRole>().eq(PortalUserRole::getRoleId, roleId));
         roleMapper.deleteById(roleId);
+        audit(actor, "delete_role", "role", String.valueOf(roleId),
+                "删除角色 " + r.getRoleName() + " (" + r.getRoleKey() + ")", r);
     }
 
     @Override
@@ -175,6 +183,9 @@ public class PortalAccessServiceImpl implements PortalAccessService {
             throw new IllegalArgumentException("角色不存在");
         }
         saveRolePagesInternal(roleId, pageKeys);
+        audit(actor, "save_role_pages", "role", String.valueOf(roleId),
+                "更新角色页面权限 " + r.getRoleName() + " → " + (pageKeys == null ? 0 : pageKeys.size()) + " 页",
+                pageKeys);
     }
 
     private void saveRolePagesInternal(Long roleId, List<String> pageKeys) {
@@ -236,6 +247,7 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         }
         userRoleMapper.delete(new LambdaQueryWrapper<PortalUserRole>().eq(PortalUserRole::getUsername, name));
         if (roleIds == null || roleIds.isEmpty()) {
+            audit(actor, "save_user_roles", "user", name, "清空用户角色 " + name, Collections.emptyList());
             return;
         }
         LinkedHashSet<Long> uniq = new LinkedHashSet<>(roleIds);
@@ -247,6 +259,19 @@ public class PortalAccessServiceImpl implements PortalAccessService {
             ur.setGrantedBy(actor);
             ur.setCreatedAt(LocalDateTime.now());
             userRoleMapper.insert(ur);
+        }
+        audit(actor, "save_user_roles", "user", name,
+                "分配用户角色 " + name + " → " + uniq.size() + " 个角色", uniq);
+    }
+
+    private void audit(String actor, String action, String targetType, String targetId,
+                       String summary, Object detail) {
+        if (bizAuditService == null) return;
+        try {
+            bizAuditService.ok(SysBizAuditService.MOD_PORTAL_RBAC, action, actor,
+                    targetType, targetId, summary, detail);
+        } catch (Exception ignore) {
+            /* never break RBAC */
         }
     }
 

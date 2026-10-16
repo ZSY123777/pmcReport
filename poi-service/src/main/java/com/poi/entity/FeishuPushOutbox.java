@@ -63,6 +63,14 @@ public class FeishuPushOutbox {
     @TableField("last_error")
     private String lastError;
 
+    /** 发送结果摘要（成功/部分失败均可写，供推送记录展示） */
+    @TableField("result_detail")
+    private String resultDetail;
+
+    /** 收件人摘要：群名/人名，逗号分隔 */
+    @TableField("recipients")
+    private String recipients;
+
     @TableField("alert_status")
     private String alertStatus;
 

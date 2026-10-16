@@ -14,6 +14,7 @@
 | 前端 | budget/src/pages/agentCommand/ |
 | 后端 | poi-service agent_command；desktop-agent |
 | 一句话 | 桌面 Agent 指令调试 |
+| UI 规范 | [ops-workbench-ui.md](./ops-workbench-ui.md)（与定时任务页统一） |
 
 ---
 

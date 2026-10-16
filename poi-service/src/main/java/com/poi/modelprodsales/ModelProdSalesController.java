@@ -1,6 +1,7 @@
 package com.poi.modelprodsales;
 
 import com.poi.common.Result;
+import com.poi.schema.SysBizAuditService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -34,9 +35,23 @@ public class ModelProdSalesController {
     @Autowired
     private ModelProdSalesService modelProdSalesService;
 
+    @Autowired(required = false)
+    private SysBizAuditService bizAuditService;
+
     private static String username(HttpServletRequest request) {
         Object u = request == null ? null : request.getAttribute("fileVaultUsername");
         return u == null ? "" : String.valueOf(u);
+    }
+
+    private void auditOk(HttpServletRequest request, String action, String targetType, String targetId,
+                         String summary, Object detail) {
+        if (bizAuditService == null) return;
+        try {
+            bizAuditService.ok(SysBizAuditService.MOD_MODEL_PROD_SALES, action, username(request),
+                    targetType, targetId, summary, detail);
+        } catch (Exception ignore) {
+            /* never break business */
+        }
     }
 
     /**
@@ -50,6 +65,8 @@ public class ModelProdSalesController {
                 file.getOriginalFilename(), file.getSize(), years);
         try {
             Map<String, Object> meta = modelProdSalesService.integrateFormulaAndSave(file, years);
+            auditOk(null, "integrate_formula", "file", file.getOriginalFilename(),
+                    "公式版集成 " + file.getOriginalFilename(), meta);
             return Result.success("公式版生成完成", meta);
         } catch (Exception e) {
             log.error("机种产销(公式版)失败", e);
@@ -68,6 +85,8 @@ public class ModelProdSalesController {
                 file.getOriginalFilename(), file.getSize(), years);
         try {
             Map<String, Object> meta = modelProdSalesService.integrateDataAndSave(file, years);
+            auditOk(null, "integrate_data", "file", file.getOriginalFilename(),
+                    "数据版集成 " + file.getOriginalFilename(), meta);
             return Result.success("数据版生成完成", meta);
         } catch (Exception e) {
             log.error("机种产销(数据版)失败", e);
@@ -104,6 +123,7 @@ public class ModelProdSalesController {
             Map<String, Object> meta = modelProdSalesService.clearIntegrateHistory(username(request));
             int total = meta.get("deleted_total") instanceof Number
                     ? ((Number) meta.get("deleted_total")).intValue() : 0;
+            auditOk(request, "clear_history", "history", null, "清空集成历史 " + total + " 条", meta);
             return Result.success("已清空 " + total + " 条历史记录", meta);
         } catch (Exception e) {
             log.error("清空机种产销历史失败", e);
@@ -128,6 +148,8 @@ public class ModelProdSalesController {
         try {
             Map<String, Object> meta = modelProdSalesService.uploadPublicWorkbook(
                     file, sheetName, username(request));
+            auditOk(request, "upload_public", "sheet", sheetName,
+                    "上传公共坑位 " + sheetName, meta);
             return Result.success("公共坑位上传成功", meta);
         } catch (Exception e) {
             log.error("上传机种产销公共坑位失败 sheet={}", sheetName, e);
@@ -522,6 +544,7 @@ public class ModelProdSalesController {
             @RequestParam("fileId") Integer fileId, HttpServletRequest request) {
         try {
             Map<String, Object> meta = modelProdSalesService.confirmProdSales(fileId, username(request));
+            auditOk(request, "confirm", "file", String.valueOf(fileId), "确认产销表 fileId=" + fileId, meta);
             return Result.success("确认成功", meta);
         } catch (Exception e) {
             log.error("确认产销表失败 fileId={}", fileId, e);
@@ -534,6 +557,7 @@ public class ModelProdSalesController {
             @RequestParam("period") String period, HttpServletRequest request) {
         try {
             Map<String, Object> meta = modelProdSalesService.unconfirmProdSales(period, username(request));
+            auditOk(request, "unconfirm", "period", period, "取消确认 period=" + period, meta);
             return Result.success(String.valueOf(meta.get("message")), meta);
         } catch (Exception e) {
             log.error("取消确认失败 period={}", period, e);
@@ -571,6 +595,7 @@ public class ModelProdSalesController {
                     period, fileIds, username(request), mode);
             String label = meta != null && meta.get("mode_label") != null
                     ? String.valueOf(meta.get("mode_label")) : "产销汇总";
+            auditOk(request, "rollup", "period", period, label + " period=" + period, meta);
             return Result.success(label + "完成", meta);
         } catch (Exception e) {
             log.error("产销汇总失败 period={} fileIds={} mode={}", period, fileIds, mode, e);
@@ -605,6 +630,7 @@ public class ModelProdSalesController {
                                                           HttpServletRequest request) {
         try {
             Map<String, Object> meta = modelProdSalesService.deleteUploadedFile(fileId, username(request));
+            auditOk(request, "delete_file", "file", String.valueOf(fileId), "删除文件 fileId=" + fileId, meta);
             return Result.success("删除成功", meta);
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());
@@ -661,6 +687,12 @@ public class ModelProdSalesController {
         response.setContentType(contentType);
         response.setContentLength(fileData.length);
         response.setHeader("Content-Disposition", buildAttachmentDisposition(file.getFileName()));
+        String warning = file.getWarningMessage();
+        if (warning != null && !warning.isBlank()) {
+            String encoded = URLEncoder.encode(warning, StandardCharsets.UTF_8).replace("+", "%20");
+            response.setHeader("X-Mps-Warning", encoded);
+            response.setHeader("Access-Control-Expose-Headers", "Content-Disposition, X-Mps-Warning");
+        }
         OutputStream out = response.getOutputStream();
         for (int offset = 0; offset < fileData.length; offset += DOWNLOAD_CHUNK_SIZE) {
             int len = Math.min(DOWNLOAD_CHUNK_SIZE, fileData.length - offset);

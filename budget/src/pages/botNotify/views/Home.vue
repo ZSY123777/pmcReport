@@ -17,7 +17,7 @@
         <header class="bn-topbar">
           <div class="bn-topbar-left">
             <h2 class="bn-title">飞书机器人配置</h2>
-            <span class="bn-subtitle">机器人 · Agent推送 · 推送群 · 私信推送 · 人员库</span>
+            <span class="bn-subtitle">机器人 · Agent推送 · 推送群 · 私信推送 · 推送记录 · 人员库</span>
           </div>
           <div class="bn-topbar-right">
             <el-button :loading="loading" @click="load">刷新</el-button>
@@ -59,6 +59,14 @@
               @click="mainTab = 'dm'"
             >
               私信推送
+            </button>
+            <button
+              type="button"
+              class="bn-tab"
+              :class="{ active: mainTab === 'records' }"
+              @click="openRecordsTab"
+            >
+              推送记录
             </button>
             <button
               type="button"
@@ -521,6 +529,88 @@
             </template>
           </div>
 
+          <!-- 推送记录：私信 / 群通知 Outbox 审计 -->
+          <div v-show="mainTab === 'records'" class="bn-pane bn-pane-chats">
+            <div class="bn-card" style="width: 100%">
+              <div class="bn-card-head">
+                <div>
+                  <div class="bn-card-title" style="padding: 0; border: none; background: transparent">
+                    推送记录
+                  </div>
+                  <div class="bn-help" style="margin-top: 4px">
+                    外发泰国单据的群文本 / 群图片 / 私信文本 / 私信图片，以及测试发送，均落库可查。
+                  </div>
+                </div>
+                <el-button :loading="recordsLoading" @click="loadRecords()">刷新</el-button>
+              </div>
+              <div class="bn-records-filters">
+                <el-select v-model="recordsQuery.channel" clearable placeholder="通道" style="width: 140px">
+                  <el-option label="群文本" value="group_text" />
+                  <el-option label="群图片" value="image" />
+                  <el-option label="私信文本" value="dm" />
+                  <el-option label="私信图片" value="dm_image" />
+                </el-select>
+                <el-select v-model="recordsQuery.status" clearable placeholder="状态" style="width: 120px">
+                  <el-option label="待发送" value="pending" />
+                  <el-option label="发送中" value="sending" />
+                  <el-option label="成功" value="sent" />
+                  <el-option label="失败" value="failed" />
+                </el-select>
+                <el-input
+                  v-model="recordsQuery.formNo"
+                  clearable
+                  placeholder="单号"
+                  style="width: 160px"
+                  @keyup.enter="loadRecords(1)"
+                />
+                <el-button type="primary" :loading="recordsLoading" @click="loadRecords(1)">查询</el-button>
+              </div>
+              <el-table
+                v-loading="recordsLoading"
+                :data="recordsList"
+                size="small"
+                border
+                stripe
+                class="bn-table"
+              >
+                <el-table-column prop="id" label="ID" width="70" />
+                <el-table-column prop="createdAt" label="入队时间" width="160" />
+                <el-table-column prop="channelLabel" label="通道" width="90" />
+                <el-table-column prop="eventKey" label="事项" width="90" />
+                <el-table-column prop="formNo" label="单号" min-width="110" show-overflow-tooltip />
+                <el-table-column prop="recipients" label="收件人" min-width="140" show-overflow-tooltip />
+                <el-table-column prop="status" label="状态" width="80">
+                  <template #default="{ row }">
+                    <el-tag size="small" :type="recordStatusType(row.status)">
+                      {{ recordStatusLabel(row.status) }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="resultDetail" label="结果" min-width="160" show-overflow-tooltip>
+                  <template #default="{ row }">
+                    {{ row.resultDetail || row.lastError || '—' }}
+                  </template>
+                </el-table-column>
+                <el-table-column prop="sentAt" label="发送时间" width="160" />
+                <el-table-column label="内容" width="80" fixed="right">
+                  <template #default="{ row }">
+                    <el-button link type="primary" size="small" @click="openRecordPayload(row)">查看</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <div class="bn-records-pager">
+                <el-pagination
+                  background
+                  layout="total, prev, pager, next"
+                  :total="recordsTotal"
+                  :page-size="recordsQuery.size"
+                  :current-page="recordsQuery.page"
+                  @current-change="loadRecords"
+                />
+              </div>
+            </div>
+          </div>
+
           <!-- 人员库（独立） -->
           <div v-show="mainTab === 'persons'" class="bn-pane bn-pane-chats">
             <div class="bn-card" style="width: 100%">
@@ -642,6 +732,7 @@ import {
   deleteBot,
   deleteChat,
   fetchBotAdminConfig,
+  fetchPushOutbox,
   refreshChatName,
   saveAgentPushConfig,
   testBotNotify,
@@ -677,6 +768,17 @@ const dmSender = ref({ name: '', appId: '', source: '' })
 const materialAdmins = ref([])
 const activeBotId = ref(null)
 const activeEvent = ref('created')
+
+const recordsLoading = ref(false)
+const recordsList = ref([])
+const recordsTotal = ref(0)
+const recordsQuery = reactive({
+  channel: '',
+  status: '',
+  formNo: '',
+  page: 1,
+  size: 20
+})
 
 const agentPush = reactive({
   enabled: false,
@@ -1286,6 +1388,54 @@ function insertToken(token) {
 async function onAuthReady() {
   if (authIsManager.value) await load()
 }
+
+function openRecordsTab() {
+  mainTab.value = 'records'
+  loadRecords()
+}
+
+async function loadRecords(page) {
+  if (typeof page === 'number' && page > 0) {
+    recordsQuery.page = page
+  }
+  recordsLoading.value = true
+  try {
+    const data = await fetchPushOutbox({
+      channel: recordsQuery.channel || undefined,
+      status: recordsQuery.status || undefined,
+      formNo: recordsQuery.formNo || undefined,
+      page: recordsQuery.page,
+      size: recordsQuery.size
+    })
+    recordsList.value = Array.isArray(data?.list) ? data.list : []
+    recordsTotal.value = Number(data?.total) || 0
+    if (data?.page) recordsQuery.page = Number(data.page) || recordsQuery.page
+  } catch (e) {
+    ElMessage.error(e.message || '加载推送记录失败')
+  } finally {
+    recordsLoading.value = false
+  }
+}
+
+function recordStatusLabel(status) {
+  const map = { pending: '待发送', sending: '发送中', sent: '成功', failed: '失败' }
+  return map[status] || status || '—'
+}
+
+function recordStatusType(status) {
+  if (status === 'sent') return 'success'
+  if (status === 'failed') return 'danger'
+  if (status === 'sending') return 'warning'
+  return 'info'
+}
+
+function openRecordPayload(row) {
+  const text = row?.payloadText || '（无正文）'
+  ElMessageBox.alert(text, `推送内容 #${row?.id || ''}`, {
+    confirmButtonText: '关闭',
+    customClass: 'bn-payload-box'
+  })
+}
 </script>
 
 <style scoped>
@@ -1454,6 +1604,18 @@ async function onAuthReady() {
 .bn-dm-admin-list { margin-top: 10px; }
 .bn-empty-id { color: var(--bn-muted); font-style: italic; }
 .bn-table { margin: 12px 16px 16px; width: calc(100% - 32px); }
+.bn-records-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 12px 16px 0;
+}
+.bn-records-pager {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 16px 16px;
+}
 .bn-tpl-card { min-height: 420px; }
 .bn-tpl-layout { display: grid; grid-template-columns: 160px minmax(0, 1fr); min-height: 400px; }
 .bn-event-list {

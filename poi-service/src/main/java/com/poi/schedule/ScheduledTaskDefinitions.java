@@ -1,0 +1,119 @@
+package com.poi.schedule;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+public final class ScheduledTaskDefinitions {
+
+    private ScheduledTaskDefinitions() {
+    }
+
+    public static List<ScheduledTaskDefinition> all() {
+        List<ScheduledTaskDefinition> list = new ArrayList<>();
+
+        list.add(ScheduledTaskDefinition.cron(
+                "LogWaterMarkJob#run",
+                "日志水位归档",
+                "超期系统日志迁入 *_archive，热表只保留近期",
+                "poi-service",
+                "com.poi.schema.LogWaterMarkJob",
+                "run",
+                "运维",
+                "log-watermark.cron",
+                "0 20 3 * * ?",
+                "log-watermark.enabled",
+                true,
+                true));
+
+        list.add(ScheduledTaskDefinition.cron(
+                "BudgetNotifyJob#sendBudgetDigestOnSchedule",
+                "预算飞书定时通知",
+                "工作日定时推送预算摘要到飞书",
+                "poi-service",
+                "com.poi.feishu.BudgetNotifyJob",
+                "sendBudgetDigestOnSchedule",
+                "飞书",
+                "feishu.notify.budget.cron",
+                "0 0 9 * * MON-FRI",
+                "feishu.notify.budget.enabled",
+                false,
+                true));
+
+        list.add(ScheduledTaskDefinition.fixedDelay(
+                "AgentFeishuPushJob#pushExportedFiles",
+                "Agent 导出推飞书",
+                "扫描 Agent 导出 SUCCESS 并推送到飞书群",
+                "poi-service",
+                "com.poi.feishu.AgentFeishuPushJob",
+                "pushExportedFiles",
+                "飞书",
+                8000L,
+                4000L,
+                "feishu.agent-push.enabled",
+                true,
+                true));
+
+        list.add(ScheduledTaskDefinition.fixedDelay(
+                "FeishuPushOutboxJob#scanOutbox",
+                "飞书 Outbox 扫描",
+                "消费 pending / 租约过期的飞书推送 outbox",
+                "poi-service",
+                "com.poi.feishu.FeishuPushOutboxJob",
+                "scanOutbox",
+                "飞书",
+                8000L,
+                5000L,
+                null,
+                true,
+                true));
+
+        list.add(ScheduledTaskDefinition.fixedDelay(
+                "FeishuPushFailRetryJob#consumeRetries",
+                "飞书失败重试（旧表）",
+                "消化历史 feishu_push_fail_log 到期重试",
+                "poi-service",
+                "com.poi.feishu.FeishuPushFailRetryJob",
+                "consumeRetries",
+                "飞书",
+                10000L,
+                15000L,
+                null,
+                true,
+                true));
+
+        list.add(ScheduledTaskDefinition.cron(
+                "PvaAutoFetchScheduler#scheduledFetch",
+                "PVA 原始表自动抓取",
+                "从共享目录读取 Excel 写入 PVA 库（跑在 pva-service；此处仅改元数据）",
+                "pva-service",
+                "com.pva.service.PvaAutoFetchScheduler",
+                "scheduledFetch",
+                "PVA",
+                "pva.auto-fetch.cron",
+                "0 30 8 * * MON-FRI",
+                "pva.auto-fetch.enabled",
+                true,
+                false));
+
+        return Collections.unmodifiableList(list);
+    }
+
+    public static Map<String, ScheduledTaskDefinition> byId() {
+        Map<String, ScheduledTaskDefinition> map = new LinkedHashMap<>();
+        for (ScheduledTaskDefinition d : all()) {
+            map.put(d.id, d);
+        }
+        return Collections.unmodifiableMap(map);
+    }
+
+    public static ScheduledTaskDefinition require(String id) {
+        ScheduledTaskDefinition d = byId().get(id);
+        if (d == null) {
+            throw new IllegalArgumentException("未知定时任务: " + id);
+        }
+        return d;
+    }
+}

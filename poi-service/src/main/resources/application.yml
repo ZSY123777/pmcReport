@@ -9,6 +9,36 @@ spring:
   profiles:
     active: dev
 
+# 数据库补丁：sql/ 打进 jar 后启动自动执行；缺表/缺列报错时再尝试一次（均幂等）
+schema-patch:
+  enabled: ${SCHEMA_PATCH_ENABLED:true}
+  on-error-retry: ${SCHEMA_PATCH_ON_ERROR:true}
+  # 报错触发自动补丁的最小间隔（秒），避免打爆库
+  on-error-cooldown-seconds: 60
+
+# 运行态势监控：慢 SQL / HTTP / JVM 告警阈值
+sys-monitor:
+  slow-sql-ms: ${SYS_MONITOR_SLOW_SQL_MS:2000}
+  heap-warn-pct: ${SYS_MONITOR_HEAP_WARN_PCT:85}
+  thread-warn: ${SYS_MONITOR_THREAD_WARN:300}
+  http-window-seconds: ${SYS_MONITOR_HTTP_WINDOW_SECONDS:60}
+
+# 日志水位治理：热表只留近期；超过 archive-days（默认 30 天）迁入 *_archive（不丢数据）
+log-watermark:
+  enabled: ${LOG_WATERMARK_ENABLED:true}
+  cron: ${LOG_WATERMARK_CRON:0 20 3 * * ?}
+  batch-size: 2000
+  max-batches-per-table: 50
+  archive-days: ${LOG_WATERMARK_ARCHIVE_DAYS:30}
+  biz-audit:
+    enabled: true
+  exceptions:
+    enabled: true
+  schema-patches:
+    enabled: true
+  feishu-outbox:
+    enabled: true
+
 # 需求计划「页面说明书」首图与 pptx 存储目录（可各环境覆盖）
 demand-plan:
   page-manual:

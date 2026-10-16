@@ -5,6 +5,7 @@ import com.poi.entity.FeishuPushOutbox;
 import com.poi.entity.FileVaultUser;
 import com.poi.mapper.FeishuPushOutboxMapper;
 import com.poi.mapper.FileVaultUserMapper;
+import com.poi.schema.LogQuerySupport;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -12,10 +13,14 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import javax.sql.DataSource;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
@@ -68,6 +73,9 @@ public class FeishuPushOutboxService {
 
     @Autowired
     private FeishuPushOutboxMapper outboxMapper;
+
+    @Autowired
+    private DataSource dataSource;
 
     @Autowired
     private FeishuPmcNotifyConfigService configService;
@@ -287,10 +295,14 @@ public class FeishuPushOutboxService {
             return true;
         }
 
+        String recipients = trimTo(result.recipients, 2000);
+        String detail = trimTo(result.message, 2000);
+
         if (result.ok) {
-            int updated = outboxMapper.markSent(id, token, LocalDateTime.now());
+            int updated = outboxMapper.markSent(id, token, LocalDateTime.now(), detail, recipients);
             if (updated > 0) {
-                log.info("飞书 outbox 发送成功 id={} channel={} formNo={}", id, row.getChannel(), row.getFormNo());
+                log.info("飞书 outbox 发送成功 id={} channel={} formNo={} detail={}",
+                        id, row.getChannel(), row.getFormNo(), detail);
             } else {
                 log.warn("飞书 outbox markSent 未生效 id={}（token 已失效）", id);
             }
@@ -300,13 +312,14 @@ public class FeishuPushOutboxService {
         int retried = outboxMapper.markRetry(
                 id, token,
                 LocalDateTime.now().plusMinutes(RETRY_INTERVAL_MINUTES),
-                trimTo(result.message, 2000),
+                detail,
+                recipients,
                 LocalDateTime.now());
         if (retried > 0) {
             log.warn("飞书 outbox 将重试 id={} err={}", id, result.message);
             return true;
         }
-        int failed = outboxMapper.markFailed(id, token, trimTo(result.message, 2000), LocalDateTime.now());
+        int failed = outboxMapper.markFailed(id, token, detail, recipients, LocalDateTime.now());
         if (failed > 0) {
             log.warn("飞书 outbox 重试耗尽 id={} err={}", id, result.message);
             FeishuPushOutbox latest = outboxMapper.selectById(id);
@@ -357,18 +370,30 @@ public class FeishuPushOutboxService {
         if (CHANNEL_DM_IMAGE.equals(channel) || CHANNEL_IMAGE.equals(channel)) {
             boolean toGroup = CHANNEL_IMAGE.equals(channel);
             boolean toDm = CHANNEL_DM_IMAGE.equals(channel);
+            String recipients = toDm
+                    ? configService.describeDmRecipients(creator)
+                    : configService.describeGroupRecipients();
             FeishuPmcNotifyConfigService.ImageSendOutcome out =
                     configService.resendCreatedMaterialImage(row.getFormNo(), toGroup, toDm);
-            if (out.isOk()) return SendResult.ok(out.getMessage());
-            return SendResult.fail(StringUtils.hasText(out.getMessage()) ? out.getMessage() : "图片发送失败");
+            if (out.isOk()) {
+                return SendResult.ok(out.getMessage(), recipients);
+            }
+            return SendResult.fail(
+                    StringUtils.hasText(out.getMessage()) ? out.getMessage() : "图片发送失败",
+                    recipients);
         }
 
         // 兼容旧 hint：dm 通道但 payload 是图片提示
         if (CHANNEL_DM.equals(channel) && isCreatedMaterialImageHint(payload)) {
+            String recipients = configService.describeDmRecipients(creator);
             FeishuPmcNotifyConfigService.ImageSendOutcome out =
                     configService.resendCreatedMaterialImage(row.getFormNo(), false, true);
-            if (out.isOk()) return SendResult.ok(out.getMessage());
-            return SendResult.fail(StringUtils.hasText(out.getMessage()) ? out.getMessage() : "图片私信失败");
+            if (out.isOk()) {
+                return SendResult.ok(out.getMessage(), recipients);
+            }
+            return SendResult.fail(
+                    StringUtils.hasText(out.getMessage()) ? out.getMessage() : "图片私信失败",
+                    recipients);
         }
 
         if (!StringUtils.hasText(payload)) {
@@ -376,30 +401,207 @@ public class FeishuPushOutboxService {
         }
 
         if (CHANNEL_DM.equals(channel)) {
+            String recipients = configService.describeDmRecipients(creator);
             int expected = configService.dmRecipientCount(creator);
             if (expected <= 0) {
-                return SendResult.fail("无私信接收人（创建人/物料管理员缺 open_id）");
+                return SendResult.fail("无私信接收人（创建人/物料管理员缺 open_id）", recipients);
             }
             int sent = configService.sendOutthDmText(payload, creator);
             if (sent >= expected) {
-                return SendResult.ok("私信成功 sent=" + sent + "/" + expected);
+                return SendResult.ok("私信成功 sent=" + sent + "/" + expected, recipients);
             }
-            return SendResult.fail("私信未全部成功 sent=" + sent + "/" + expected);
+            return SendResult.fail("私信未全部成功 sent=" + sent + "/" + expected, recipients);
         }
 
         // group_text / 其它文本
+        String recipients = configService.describeGroupRecipients();
         int expected = configService.selectedChatIds().size();
         if (expected <= 0) {
-            return SendResult.fail("无勾选推送群");
+            return SendResult.fail("无勾选推送群", recipients);
         }
         if (!configService.shouldPushText()) {
-            return SendResult.fail("群文字通道未启用");
+            return SendResult.fail("群文字通道未启用", recipients);
         }
         int sent = configService.sendOutthGroupText(payload);
         if (sent >= expected) {
-            return SendResult.ok("群文本成功 sent=" + sent + "/" + expected);
+            return SendResult.ok("群文本成功 sent=" + sent + "/" + expected, recipients);
         }
-        return SendResult.fail("群文本未全部成功 sent=" + sent + "/" + expected);
+        return SendResult.fail("群文本未全部成功 sent=" + sent + "/" + expected, recipients);
+    }
+
+    /**
+     * 推送记录分页（&lt;3s）：不返回 payload_text；有界 COUNT；OFFSET/FETCH。
+     */
+    public Map<String, Object> listHistory(String channel, String status, String formNo,
+                                           String eventKey, int page, int size) {
+        int pageNo = LogQuerySupport.pageNo(page);
+        int pageSize = LogQuerySupport.pageSize(size);
+        long offset = LogQuerySupport.offset(pageNo, pageSize);
+
+        StringBuilder where = new StringBuilder(" WHERE 1=1 ");
+        List<Object> args = new ArrayList<>();
+        if (StringUtils.hasText(channel)) {
+            where.append(" AND channel = ? ");
+            args.add(channel.trim());
+        }
+        if (StringUtils.hasText(status)) {
+            where.append(" AND status = ? ");
+            args.add(status.trim());
+        }
+        if (StringUtils.hasText(formNo)) {
+            where.append(" AND form_no LIKE ? ");
+            args.add(formNo.trim() + "%");
+        }
+        if (StringUtils.hasText(eventKey)) {
+            where.append(" AND event_key = ? ");
+            args.add(eventKey.trim());
+        }
+
+        boolean noFilter = args.isEmpty();
+        long total;
+        boolean truncated;
+        if (noFilter) {
+            total = LogQuerySupport.approxRows(dataSource, "feishu_push_outbox");
+            truncated = true;
+        } else {
+            long[] capped = LogQuerySupport.countCapped(
+                    dataSource, "dbo.feishu_push_outbox t" + where, args.toArray());
+            total = capped[0];
+            truncated = capped[1] == 1L;
+        }
+
+        String cols = "id, biz_type, event_key, form_no, channel, msg_type, creator_username, "
+                + "recipients, status, retry_count, last_error, result_detail, sent_at, created_at";
+        List<Map<String, Object>> rows = LogQuerySupport.pageByIdDesc(
+                dataSource, "feishu_push_outbox", cols, where.toString(),
+                offset, pageSize, args.toArray());
+
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", row.get("id"));
+            m.put("bizType", row.get("biz_type"));
+            m.put("eventKey", row.get("event_key"));
+            m.put("formNo", row.get("form_no"));
+            String ch = row.get("channel") == null ? null : String.valueOf(row.get("channel"));
+            m.put("channel", ch);
+            m.put("channelLabel", channelLabel(ch));
+            m.put("msgType", row.get("msg_type"));
+            m.put("creatorUsername", row.get("creator_username"));
+            m.put("recipients", row.get("recipients"));
+            m.put("status", row.get("status"));
+            m.put("retryCount", row.get("retry_count"));
+            m.put("lastError", row.get("last_error"));
+            m.put("resultDetail", row.get("result_detail"));
+            m.put("sentAt", row.get("sent_at"));
+            m.put("createdAt", row.get("created_at"));
+            list.add(m);
+        }
+        return LogQuerySupport.pageResult(pageNo, pageSize, total, truncated, list);
+    }
+
+    /** 推送正文按需加载（图片通道仅存 hint，预览走重渲染接口） */
+    public Map<String, Object> getHistoryDetail(long id) {
+        List<Map<String, Object>> rows = LogQuerySupport.queryMaps(dataSource,
+                "SELECT TOP 1 id, channel, event_key, form_no, status, recipients, result_detail, "
+                        + "last_error, payload_text, created_at, sent_at "
+                        + "FROM dbo.feishu_push_outbox WHERE id = ?",
+                id);
+        if (rows.isEmpty()) return null;
+        Map<String, Object> row = rows.get(0);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", row.get("id"));
+        String ch = row.get("channel") == null ? null : String.valueOf(row.get("channel"));
+        m.put("channel", ch);
+        m.put("channelLabel", channelLabel(ch));
+        m.put("eventKey", row.get("event_key"));
+        m.put("formNo", row.get("form_no"));
+        m.put("status", row.get("status"));
+        m.put("recipients", row.get("recipients"));
+        m.put("resultDetail", row.get("result_detail"));
+        m.put("lastError", row.get("last_error"));
+        String payload = row.get("payload_text") == null ? null : String.valueOf(row.get("payload_text"));
+        m.put("payloadText", payload);
+        m.put("createdAt", row.get("created_at"));
+        m.put("sentAt", row.get("sent_at"));
+        boolean imageChannel = CHANNEL_IMAGE.equalsIgnoreCase(ch) || CHANNEL_DM_IMAGE.equalsIgnoreCase(ch);
+        boolean imageHint = isCreatedMaterialImageHint(payload);
+        boolean canPreview = (imageChannel || imageHint)
+                && row.get("form_no") != null
+                && StringUtils.hasText(String.valueOf(row.get("form_no")));
+        m.put("payloadKind", canPreview ? "image" : "text");
+        m.put("canPreviewImage", canPreview);
+        return m;
+    }
+
+    /**
+     * 按 outbox 记录重渲染物料表 PNG；非图片类记录返回 null。
+     */
+    public byte[] renderHistoryPreviewPng(long id) {
+        Map<String, Object> detail = getHistoryDetail(id);
+        if (detail == null) {
+            throw new IllegalArgumentException("记录不存在");
+        }
+        if (!Boolean.TRUE.equals(detail.get("canPreviewImage"))) {
+            return null;
+        }
+        Object formNo = detail.get("formNo");
+        return configService.renderCreatedMaterialImagePng(
+                formNo == null ? null : String.valueOf(formNo));
+    }
+
+    /**
+     * 直写一条已完成记录（测试发送等不经消费者的场景）。
+     */
+    public Long recordDirect(String bizType, String eventKey, String formNo, String channel,
+                             String msgType, String payloadText, String creatorUsername,
+                             String recipients, boolean ok, String detail) {
+        try {
+            FeishuPushOutbox row = new FeishuPushOutbox();
+            row.setBizType(StringUtils.hasText(bizType) ? bizType.trim() : BIZ_OUTTH_FORM);
+            row.setEventKey(eventKey);
+            row.setFormNo(formNo);
+            row.setChannel(normalizeChannel(channel));
+            row.setMsgType(StringUtils.hasText(msgType) ? msgType.trim() : MSG_TEXT);
+            row.setPayloadText(payloadText);
+            row.setCreatorUsername(creatorUsername);
+            row.setRecipients(trimTo(recipients, 2000));
+            row.setResultDetail(trimTo(detail, 2000));
+            if (!ok) {
+                row.setLastError(trimTo(detail, 2000));
+            }
+            row.setStatus(ok ? STATUS_SENT : STATUS_FAILED);
+            row.setRetryCount(0);
+            row.setMaxRetry(MAX_RETRY);
+            row.setDedupeKey("direct|" + UUID.randomUUID().toString().replace("-", ""));
+            LocalDateTime now = LocalDateTime.now();
+            row.setCreatedAt(now);
+            row.setUpdatedAt(now);
+            if (ok) {
+                row.setSentAt(now);
+            }
+            outboxMapper.insert(row);
+            return row.getId();
+        } catch (Exception e) {
+            log.warn("飞书推送直写记录失败 channel={} event={}: {}", channel, eventKey, e.getMessage());
+            return null;
+        }
+    }
+
+    private static String channelLabel(String channel) {
+        if (!StringUtils.hasText(channel)) return "—";
+        switch (channel.trim().toLowerCase()) {
+            case CHANNEL_DM:
+                return "私信文本";
+            case CHANNEL_DM_IMAGE:
+                return "私信图片";
+            case CHANNEL_GROUP_TEXT:
+                return "群文本";
+            case CHANNEL_IMAGE:
+                return "群图片";
+            default:
+                return channel;
+        }
     }
 
     private void alertExhausted(FeishuPushOutbox row) {
@@ -551,18 +753,28 @@ public class FeishuPushOutboxService {
     private static final class SendResult {
         final boolean ok;
         final String message;
+        final String recipients;
 
-        private SendResult(boolean ok, String message) {
+        private SendResult(boolean ok, String message, String recipients) {
             this.ok = ok;
             this.message = message;
+            this.recipients = recipients;
         }
 
         static SendResult ok(String message) {
-            return new SendResult(true, message);
+            return new SendResult(true, message, null);
+        }
+
+        static SendResult ok(String message, String recipients) {
+            return new SendResult(true, message, recipients);
         }
 
         static SendResult fail(String message) {
-            return new SendResult(false, message);
+            return new SendResult(false, message, null);
+        }
+
+        static SendResult fail(String message, String recipients) {
+            return new SendResult(false, message, recipients);
         }
     }
 }

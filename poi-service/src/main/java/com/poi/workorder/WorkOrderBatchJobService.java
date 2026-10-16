@@ -92,9 +92,14 @@ public class WorkOrderBatchJobService {
 
     public org.springframework.http.ResponseEntity<byte[]> exportExcel(String jobId, WorkOrderExcelExportRequest request) throws Exception {
         WorkOrderBatchJobView detail = getJobDetail(jobId);
-        List<String> orderNos = request == null ? null : request.getOrderNos();
+        List<String> selectedOrderNos = request == null ? null : request.getOrderNos();
         String fileName = request == null ? null : request.getFileName();
-        return excelExportService.export(detail.getPageType(), detail.getItems(), orderNos, fileName);
+        return excelExportService.export(
+                detail.getPageType(),
+                detail.getItems(),
+                selectedOrderNos,
+                detail.getOrderNos(),
+                fileName);
     }
 
     public List<WorkOrderBatchJobView> listJobs(String pageType, Integer limit) {
@@ -257,6 +262,7 @@ public class WorkOrderBatchJobService {
         view.setUpdatedAt(job.getUpdatedAt());
         view.setStartedAt(job.getStartedAt());
         view.setFinishedAt(job.getFinishedAt());
+        view.setOrderNos(readOrderNosSafe(job.getOrderNosJson()));
         if (includeItems) {
             List<WorkOrderBatchJobItem> items = itemMapper.selectList(new LambdaQueryWrapper<WorkOrderBatchJobItem>()
                     .eq(WorkOrderBatchJobItem::getJobId, job.getJobId())
@@ -324,6 +330,18 @@ public class WorkOrderBatchJobService {
             return objectMapper.readValue(json, new TypeReference<List<String>>() {});
         } catch (Exception e) {
             throw new IllegalStateException("解析工单列表失败: " + e.getMessage(), e);
+        }
+    }
+
+    private List<String> readOrderNosSafe(String json) {
+        if (!StringUtils.hasText(json)) {
+            return new ArrayList<>();
+        }
+        try {
+            List<String> list = objectMapper.readValue(json, new TypeReference<List<String>>() {});
+            return list == null ? new ArrayList<>() : list;
+        } catch (Exception e) {
+            return new ArrayList<>();
         }
     }
 

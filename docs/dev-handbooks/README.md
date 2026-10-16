@@ -24,6 +24,8 @@ docs/dev-handbooks/<pageKey>.md
 | userManage | [userManage.md](./userManage.md) | 用户 / 页面授权 |
 | botNotify | [botNotify.md](./botNotify.md) | 机器人配置 |
 | deployVersion | [deployVersion.md](./deployVersion.md) | 版本中控 |
+| sysRecords | [sysRecords.md](./sysRecords.md) | 系统记录中心 |
+| scheduledTasks | [scheduledTasks.md](./scheduledTasks.md) | 定时任务一览 |
 | fileVault | [fileVault.md](./fileVault.md) | 文件库登录与库 |
 | scriptVault | [scriptVault.md](./scriptVault.md) | 宏 Excel 版本库 |
 | agentCommand | [agentCommand.md](./agentCommand.md) | Agent 调试 |
@@ -35,6 +37,7 @@ docs/dev-handbooks/<pageKey>.md
 | budget | [budget.md](./budget.md) | 预算总览 |
 | materialCost | [materialCost.md](./materialCost.md) | 月度物耗 |
 | mtrPartQuery | [mtrPartQuery.md](./mtrPartQuery.md) | 料号查询 |
+| rdDemandShare | [rdDemandShare.md](./rdDemandShare.md) | RD 需求汇总（共享目录） |
 | lplan | [lplan.md](./lplan.md) | 物料总需求 |
 | demandPlan | [demandPlan.md](./demandPlan.md) | 产销表（线上） |
 | outTH | [outTH.md](./outTH.md) | 外发泰国 |

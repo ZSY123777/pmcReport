@@ -299,6 +299,13 @@ export default {
           ]
         },
         {
+          title: 'MRP数据源',
+          items: [
+            { pageKey: 'materialStockExport', label: '材料库存导出', desc: '材料库存', path: '/materialStockExport/', type: 'primary', hint: 'FLUX 材料库存按天快照解析与查询' },
+            { pageKey: 'rdDemandShare', label: 'RD需求汇总：共享目录 xlsx，按导入日留档', desc: 'RD需求共享', path: '/rdDemandShare/', type: 'primary', hint: '共享目录 xlsx 按文件大小变化入库，sheet 为标签' }
+          ]
+        },
+        {
           title: '项目价值分析',
           items: [
             {
@@ -494,6 +501,20 @@ export default {
               label: 'Ubuntu 部署版本：查看 / 切换 / 回滚',
               desc: '版本中控',
               path: '/deployVersion/',
+              type: 'warning'
+            },
+            {
+              pageKey: 'sysRecords',
+              label: '业务审计 / 异常 / SQL补丁 / 飞书推送',
+              desc: '系统记录中心',
+              path: '/sysRecords/',
+              type: 'warning'
+            },
+            {
+              pageKey: 'scheduledTasks',
+              label: 'Cron / 间隔任务一览 · 运行态',
+              desc: '定时任务',
+              path: '/scheduledTasks/',
               type: 'warning'
             }
           ]
@@ -1624,7 +1645,8 @@ export default {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 8px 10px 10px;
+  /* 全屏工作区：内边距收紧，避免 iframe 两侧再吃空白 */
+  padding: 0;
   box-sizing: border-box;
   overflow: hidden;
 }
@@ -1635,7 +1657,8 @@ export default {
 
 .main-main-header {
   flex-shrink: 0;
-  margin-bottom: 8px;
+  margin: 0;
+  padding: 10px 14px 8px;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -1661,11 +1684,12 @@ export default {
 .main-panel {
   position: relative;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   background: #fff;
-  border: 1px solid var(--main-border);
+  border: 0;
   overflow: hidden;
 }
 

@@ -23,12 +23,13 @@
 
 ---
 
-## 3. 业务边界（待补全）
+## 3. 业务边界
 
-- [ ] 主流程步骤（用户怎么用）
-- [ ] 关键校验 / 红规则
-- [ ] 异步任务：是否 DeferredResult / Guard；**禁止前端轮询完成态**（除非本页文档明确例外）
-- [ ] 列表过滤：本人 vs 管理
+- **切换**：UI 点某行「切换」→ `POST /deploy/version/activate { version }` → Windows 后台跑精确激活脚本。
+- **精确激活**：必须传入列表里的版本号（`MddNNN`）。禁止 `latest` / `new` / 隐式 last-success。
+- **回滚按钮**：仍走 `last-success-version.txt`；若要回到列表某一行，请用该行「切换」，不要点顶栏「回滚到上次成功」。
+- 本地 Windows：release 常无 `dist.zip`，前端可能仍是当前源码 `npm run dev`；**后端 jar + Agent 标记**必须与所选 version 一致。
+- 异步：本地 activate 返回 `pending:true`，前端可轮询 overview.activeVersion（本页例外）。
 
 ---
 
@@ -36,7 +37,13 @@
 
 > 在此追加本页会话中确认的规则（权限、空值语义、禁假数据、异步等）。有约定必须写进本节，勿只留在聊天记录。
 
-- （暂无额外条目时保留本行，改代码前先扫一眼）
+- 切换版本必须精确命中所选 `version`：jar 按名取 `poi-service.jar`；`desktop-agent.tgz` 解压后再写 `DEPLOY_VERSION.json`；成功后校验 Agent health.deployVersion。
+- **Ubuntu 第三方 Agent 精确激活脚本（主用）**：
+  - `desktop-agent/scripts/activate_exact_version.sh <version>`
+  - 核心：`部署脚本/scripts/activate-exact-version.sh`（同步到 `$DEPLOY_DIR/scripts/`）
+  - `deploy-control.sh activate <version>` 已委托该脚本
+  - 例：`bash /home/l/local/desktop-agent/scripts/activate_exact_version.sh 1014003 --mark-success`
+- **Windows 本地**：`lib-win.ps1` → `activate-exact-version.ps1`；**该 ps1 必须 UTF-8 BOM**（Windows PowerShell 5.1 无 BOM 会把中文 throw 解析炸，切换直接失败）。
 
 ---
 
@@ -61,4 +68,6 @@
 
 | 日期 | 说明 |
 |------|------|
+| 2026-10-15 | 修复 activate-exact-version.ps1 无 BOM 导致切换 ParseException |
+| 2026-10-14 | 精确激活脚本；修复切换错位（jar 选取 / Agent 版本标记） |
 | 2026-10-12 | 建档（骨架）；细则随改页会话回写 |

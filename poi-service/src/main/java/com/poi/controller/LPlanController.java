@@ -1,6 +1,7 @@
 package com.poi.controller;
 
 import com.poi.common.Result;
+import com.poi.schema.SysBizAuditService;
 import com.poi.service.LPlanService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +23,9 @@ public class LPlanController {
     
     @Autowired
     private LPlanService lPlanService;
+
+    @Autowired(required = false)
+    private SysBizAuditService bizAuditService;
     
     /**
      * 导入Excel LPlan数据
@@ -53,6 +57,10 @@ public class LPlanController {
             }
             
             Map<String, Object> result = lPlanService.importLPlan(file, year, month, remarks);
+            if (bizAuditService != null) {
+                bizAuditService.ok(SysBizAuditService.MOD_LPLAN, "import", null, "period",
+                        year + "-" + month, "导入 LPlan " + year + "-" + month + " " + fileName, result);
+            }
             return Result.success("导入成功", result);
             
         } catch (Exception e) {

@@ -52,6 +52,12 @@ public class AgentCommandService {
     private AgentFeishuFileService agentFeishuFileService;
 
     @Autowired
+    private FluxMaterialStockAgentImportService fluxMaterialStockAgentImportService;
+
+    @Autowired
+    private AgentCommandFileService agentCommandFileService;
+
+    @Autowired
     private ObjectMapper objectMapper;
 
     /**
@@ -145,9 +151,12 @@ public class AgentCommandService {
      */
     public AgentCommandView getByCommandId(String commandId) {
         AgentCommand command = requireCommand(commandId);
-        // 查询反馈时顺带触发推送，不必等定时任务（仍约秒级，无需重启后端）
+        // 查询反馈时顺带触发推送与文件入库，不必等定时任务（仍约秒级，无需重启后端）
         if (command != null && "SUCCESS".equalsIgnoreCase(command.getStatus())) {
             agentFeishuFileService.pushIfNeeded(command, false);
+            agentCommandFileService.persistIfNeeded(command.getCommandId());
+            // WMS材料库存导出（新）→ 自动解析入库「材料库存」
+            fluxMaterialStockAgentImportService.importIfNeeded(command);
         }
         return toView(command, true);
     }
@@ -370,16 +379,22 @@ public class AgentCommandService {
         view.setProgressCurrent(command.getProgressCurrent());
         view.setProgressTotal(command.getProgressTotal());
         view.setProgressCurrentDescription(command.getProgressCurrentDescription());
-        // 去掉步骤里的大图 base64，避免轮询响应数 MB 导致前端 120s 超时连环弹窗
+        // 先抽出最新一张截图，再去掉步骤里其余大图，避免轮询响应过大
+        fillLatestScreenshot(view, command.getProgressStepsJson(), command.getSnapshotJson());
         view.setProgressStepsJson(stripStepScreenshots(command.getProgressStepsJson()));
         view.setFilePath(command.getFilePath());
         view.setStagedPath(command.getStagedPath());
         view.setError(command.getError());
         view.setReason(command.getReason());
-        // 仅失败时带失败截图；执行中轮询不带图
+        // 失败时额外填充 errorScreenshot（与 latest 可同源）
         String status = command.getStatus() == null ? "" : command.getStatus().trim();
         if ("FAILED".equalsIgnoreCase(status) || "HUMAN_REQUIRED".equalsIgnoreCase(status)) {
             fillErrorScreenshot(view, command.getSnapshotJson());
+            if (isBlank(view.getLatestScreenshot()) && !isBlank(view.getErrorScreenshot())) {
+                view.setLatestScreenshot(view.getErrorScreenshot());
+                view.setLatestScreenshotFormat(view.getErrorScreenshotFormat());
+                view.setLatestScreenshotAt(view.getErrorScreenshotAt());
+            }
         }
         view.setCreatedAt(command.getCreatedAt());
         view.setUpdatedAt(command.getUpdatedAt());
@@ -433,6 +448,88 @@ public class AgentCommandService {
             return objectMapper.writeValueAsString(raw);
         } catch (Exception e) {
             return stepsJson;
+        }
+    }
+
+    /**
+     * 从步骤（倒序优先当前/最近）或 snapshot 中取最新一张截图，供执行页实时预览。
+     * 只带一张，避免把全部步骤大图塞进轮询响应。
+     */
+    @SuppressWarnings("unchecked")
+    private void fillLatestScreenshot(AgentCommandView view, String stepsJson, String snapshotJson) {
+        if (view == null) {
+            return;
+        }
+        if (!isBlank(stepsJson)) {
+            try {
+                List<Map<String, Object>> raw = objectMapper.readValue(
+                        stepsJson, new TypeReference<List<Map<String, Object>>>() {});
+                for (int i = raw.size() - 1; i >= 0; i--) {
+                    Map<String, Object> item = raw.get(i);
+                    if (item == null) {
+                        continue;
+                    }
+                    String shot = stringVal(item.get("screenshot"));
+                    if (isBlank(shot)) {
+                        shot = stringVal(item.get("errorScreenshot"));
+                    }
+                    if (isBlank(shot)) {
+                        continue;
+                    }
+                    view.setLatestScreenshot(shot);
+                    String fmt = stringVal(item.get("screenshotFormat"));
+                    if (isBlank(fmt)) {
+                        fmt = stringVal(item.get("errorScreenshotFormat"));
+                    }
+                    view.setLatestScreenshotFormat(isBlank(fmt) ? "png" : fmt);
+                    Object at = item.get("screenshotAt");
+                    if (at == null) {
+                        at = item.get("errorScreenshotAt");
+                    }
+                    Integer atInt = intVal(at);
+                    if (atInt != null) {
+                        view.setLatestScreenshotAt(atInt.longValue());
+                    } else if (at instanceof Number) {
+                        view.setLatestScreenshotAt(((Number) at).longValue());
+                    }
+                    return;
+                }
+            } catch (Exception ignored) {
+                // 步骤截图解析失败时继续尝试 snapshot
+            }
+        }
+        if (isBlank(snapshotJson)) {
+            return;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(snapshotJson);
+            String shot = null;
+            String fmt = "png";
+            Long at = null;
+            if (root.hasNonNull("latestScreenshot")) {
+                shot = root.get("latestScreenshot").asText();
+                if (root.hasNonNull("latestScreenshotFormat")) {
+                    fmt = root.get("latestScreenshotFormat").asText();
+                }
+                if (root.has("latestScreenshotAt") && root.get("latestScreenshotAt").canConvertToLong()) {
+                    at = root.get("latestScreenshotAt").asLong();
+                }
+            } else if (root.hasNonNull("errorScreenshot")) {
+                shot = root.get("errorScreenshot").asText();
+                if (root.hasNonNull("errorScreenshotFormat")) {
+                    fmt = root.get("errorScreenshotFormat").asText();
+                }
+                if (root.has("errorScreenshotAt") && root.get("errorScreenshotAt").canConvertToLong()) {
+                    at = root.get("errorScreenshotAt").asLong();
+                }
+            }
+            if (!isBlank(shot)) {
+                view.setLatestScreenshot(shot);
+                view.setLatestScreenshotFormat(fmt);
+                view.setLatestScreenshotAt(at);
+            }
+        } catch (Exception ignored) {
+            // 截图字段解析失败时不影响主流程
         }
     }
 

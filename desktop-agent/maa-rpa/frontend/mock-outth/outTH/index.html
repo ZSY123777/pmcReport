@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>外发泰国台账</title>
+  <style>
+    body { font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; background: #f4f6fb; }
+    #login-overlay { position: fixed; inset: 0; background: rgba(20,26,48,.72); display: flex; justify-content: center; align-items: center; z-index: 99; }
+    .box { background: #fff; padding: 34px 38px; border-radius: 14px; width: 360px; }
+    .box h2 { margin: 0 0 6px; font-size: 20px; color: #1f2742; }
+    .hint { color: #b0b8cf; font-size: 13px; margin: 4px 0 18px; }
+    .box input { width: 100%; box-sizing: border-box; padding: 11px 14px; border: 1px solid #dde2ee; border-radius: 9px; font-size: 15px; margin-bottom: 12px; }
+    .box button { width: 100%; padding: 12px; border: 0; border-radius: 9px; background: #4f6ef2; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; }
+    .foot { color: #8a93a8; font-size: 12px; margin-top: 14px; text-align: center; }
+    #main { display: none; padding: 20px 24px; }
+    .topbar { display: flex; align-items: center; gap: 18px; padding: 12px 16px; background: #fff; border-radius: 10px; margin-bottom: 16px; }
+    .topbar h1 { margin: 0; font-size: 22px; color: #1f2742; }
+    .side { display: inline-block; position: relative; }
+    .side button { background: #eef1f8; border: 0; border-radius: 8px; padding: 9px 16px; cursor: pointer; font-size: 14px; }
+    #ext-menu { display: none; position: absolute; top: 40px; left: 0; background: #fff; border: 1px solid #e5e9f2; border-radius: 8px; box-shadow: 0 8px 20px rgba(0,0,0,.1); }
+    #ext-menu button { display: block; width: 120px; text-align: left; padding: 10px 16px; background: #fff; border: 0; cursor: pointer; }
+    table { border-collapse: collapse; width: 100%; background: #fff; border-radius: 10px; overflow: hidden; }
+    th, td { padding: 11px 16px; text-align: left; border-bottom: 1px solid #eef1f6; font-size: 14px; }
+    th { background: #fafbfe; color: #8a93a8; }
+    #export-modal { position: fixed; inset: 0; background: rgba(20,26,48,.5); display: none; justify-content: center; align-items: center; z-index: 98; }
+    .modal { background: #fff; padding: 30px 34px; border-radius: 14px; width: 400px; }
+    .modal h3 { margin: 0 0 14px; }
+  </style>
+</head>
+<body>
+  <div id="login-overlay">
+    <div class="box">
+      <h2>管理中心登录</h2>
+      <div class="hint">请输入真实姓名与密码</div>
+      <input id="username" type="text" placeholder="账号">
+      <input id="password" type="password" placeholder="密码">
+      <button onclick="doAdminLogin()">登录</button>
+      <div class="foot">已注册用户 · 没有账号？注册</div>
+    </div>
+  </div>
+
+  <div id="main">
+    <div class="topbar">
+      <h1>外发泰国 · OutTH 台账</h1>
+      <div class="side">
+        <button id="ext-btn" onclick="toggleExt()">扩展</button>
+        <div id="ext-menu"><button onclick="toggleExportModal(true)">导出</button></div>
+      </div>
+    </div>
+    <div style="color:#8a93a8;margin-bottom:12px">物料操作 · 外发泰国</div>
+    <table>
+      <thead><tr><th>物料编码</th><th>物料名称</th><th>数量</th><th>目的工厂</th></tr></thead>
+      <tbody>
+        <tr><td>MAT-001</td><td>光模块</td><td>1000</td><td>泰国</td></tr>
+        <tr><td>MAT-002</td><td>连接器</td><td>2500</td><td>泰国</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div id="export-modal">
+    <div class="modal">
+      <h3>导出外发泰国台账</h3>
+      <div>日期范围：2026-01-01 ~ 2026-12-31</div>
+      <div style="margin:8px 0 18px">工作表：外发泰国台账</div>
+      <button id="start-export" onclick="doExport()" style="width:100%;padding:12px;border:0;border-radius:9px;background:#4f6ef2;color:#fff;font-size:15px;font-weight:600;cursor:pointer">开始导出</button>
+    </div>
+  </div>
+
+  <script>
+    function doAdminLogin() {
+      var u = document.getElementById('username').value;
+      var p = document.getElementById('password').value;
+      if (u && p) {
+        document.getElementById('login-overlay').style.display = 'none';
+        document.getElementById('main').style.display = 'block';
+      }
+    }
+    function toggleExt() { document.getElementById('ext-menu').style.display = 'block'; }
+    function toggleExportModal(on) { document.getElementById('export-modal').style.display = on ? 'flex' : 'none'; }
+    function doExport() { window.location.href = '/mock-outth/export.xlsx'; }
+  </script>
+</body>
+</html>

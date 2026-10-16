@@ -48,19 +48,25 @@ public interface FeishuPushOutboxMapper extends BaseMapper<FeishuPushOutbox> {
             + " status = N'sent', "
             + " sent_at = #{now}, "
             + " last_error = NULL, "
+            + " result_detail = #{detail}, "
+            + " recipients = #{recipients}, "
             + " claim_token = NULL, "
             + " claimed_at = NULL, "
             + " updated_at = #{now} "
             + "WHERE id = #{id} AND claim_token = #{token} AND status = N'sending'")
     int markSent(@Param("id") Long id,
                  @Param("token") String token,
-                 @Param("now") LocalDateTime now);
+                 @Param("now") LocalDateTime now,
+                 @Param("detail") String detail,
+                 @Param("recipients") String recipients);
 
     @Update("UPDATE dbo.feishu_push_outbox SET "
             + " status = N'pending', "
             + " retry_count = retry_count + 1, "
             + " next_retry_at = #{nextRetryAt}, "
             + " last_error = #{error}, "
+            + " result_detail = #{error}, "
+            + " recipients = #{recipients}, "
             + " claim_token = NULL, "
             + " claimed_at = NULL, "
             + " updated_at = #{now} "
@@ -70,6 +76,7 @@ public interface FeishuPushOutboxMapper extends BaseMapper<FeishuPushOutbox> {
                   @Param("token") String token,
                   @Param("nextRetryAt") LocalDateTime nextRetryAt,
                   @Param("error") String error,
+                  @Param("recipients") String recipients,
                   @Param("now") LocalDateTime now);
 
     @Update("UPDATE dbo.feishu_push_outbox SET "
@@ -77,6 +84,8 @@ public interface FeishuPushOutboxMapper extends BaseMapper<FeishuPushOutbox> {
             + " retry_count = CASE WHEN retry_count + 1 > max_retry THEN max_retry ELSE retry_count + 1 END, "
             + " next_retry_at = NULL, "
             + " last_error = #{error}, "
+            + " result_detail = #{error}, "
+            + " recipients = #{recipients}, "
             + " claim_token = NULL, "
             + " claimed_at = NULL, "
             + " updated_at = #{now} "
@@ -84,6 +93,7 @@ public interface FeishuPushOutboxMapper extends BaseMapper<FeishuPushOutbox> {
     int markFailed(@Param("id") Long id,
                    @Param("token") String token,
                    @Param("error") String error,
+                   @Param("recipients") String recipients,
                    @Param("now") LocalDateTime now);
 
     @Update("UPDATE dbo.feishu_push_outbox SET "
@@ -114,4 +124,34 @@ public interface FeishuPushOutboxMapper extends BaseMapper<FeishuPushOutbox> {
 
     @Select("SELECT TOP 1 * FROM dbo.feishu_push_outbox WHERE dedupe_key = #{dedupeKey}")
     FeishuPushOutbox selectByDedupeKey(@Param("dedupeKey") String dedupeKey);
+
+    @Select("<script>"
+            + "SELECT COUNT(1) FROM dbo.feishu_push_outbox WHERE 1=1 "
+            + "<if test='channel != null and channel != \"\"'> AND channel = #{channel}</if> "
+            + "<if test='status != null and status != \"\"'> AND status = #{status}</if> "
+            + "<if test='formNo != null and formNo != \"\"'> AND form_no LIKE '%' + #{formNo} + '%'</if> "
+            + "<if test='eventKey != null and eventKey != \"\"'> AND event_key = #{eventKey}</if> "
+            + "</script>")
+    long countHistory(@Param("channel") String channel,
+                      @Param("status") String status,
+                      @Param("formNo") String formNo,
+                      @Param("eventKey") String eventKey);
+
+    @Select("<script>"
+            + "SELECT * FROM ("
+            + "  SELECT ROW_NUMBER() OVER (ORDER BY created_at DESC, id DESC) AS rn, t.* "
+            + "  FROM dbo.feishu_push_outbox t WHERE 1=1 "
+            + "  <if test='channel != null and channel != \"\"'> AND channel = #{channel}</if> "
+            + "  <if test='status != null and status != \"\"'> AND status = #{status}</if> "
+            + "  <if test='formNo != null and formNo != \"\"'> AND form_no LIKE '%' + #{formNo} + '%'</if> "
+            + "  <if test='eventKey != null and eventKey != \"\"'> AND event_key = #{eventKey}</if> "
+            + ") x WHERE rn &gt; #{offset} AND rn &lt;= #{offset} + #{limit} "
+            + "ORDER BY rn"
+            + "</script>")
+    List<FeishuPushOutbox> selectHistory(@Param("channel") String channel,
+                                         @Param("status") String status,
+                                         @Param("formNo") String formNo,
+                                         @Param("eventKey") String eventKey,
+                                         @Param("offset") long offset,
+                                         @Param("limit") int limit);
 }

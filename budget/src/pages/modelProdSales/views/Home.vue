@@ -4269,7 +4269,7 @@ async function confirmGenerateTemplate() {
   }
   genTemplateLoading.value = true
   try {
-    await downloadModelProdSalesMasterDateTemplate(
+    const dl = await downloadModelProdSalesMasterDateTemplate(
       yearsParam(),
       fileId,
       genTemplatePeriod.value,
@@ -4286,16 +4286,30 @@ async function confirmGenerateTemplate() {
       : aggregateAll
         ? '汇总版产销数据模板'
         : '产销数据模板'
-    await ElMessageBox.alert(
-      `「${label}」${kind}已生成成功，并且已经下载。`,
-      '已生成成功',
-      {
-        type: 'success',
-        confirmButtonText: '知道了',
-        customClass: 'mps-export-success-box',
-        zIndex: MPS_MSGBOX_Z
-      }
-    )
+    const warn = dl && typeof dl.warning === 'string' ? dl.warning.trim() : ''
+    if (warn) {
+      await ElMessageBox.alert(
+        `「${label}」${kind}已生成并下载。\n\n${warn}`,
+        '已生成（有提醒）',
+        {
+          type: 'warning',
+          confirmButtonText: '知道了',
+          customClass: 'mps-export-success-box',
+          zIndex: MPS_MSGBOX_Z
+        }
+      )
+    } else {
+      await ElMessageBox.alert(
+        `「${label}」${kind}已生成成功，并且已经下载。`,
+        '已生成成功',
+        {
+          type: 'success',
+          confirmButtonText: '知道了',
+          customClass: 'mps-export-success-box',
+          zIndex: MPS_MSGBOX_Z
+        }
+      )
+    }
   } catch (error) {
     mpsTip('error', error.message || '生成产销数据模板失败')
   } finally {

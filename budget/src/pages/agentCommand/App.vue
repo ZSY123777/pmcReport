@@ -4,23 +4,22 @@
 
 <script>
 export default {
-  name: 'AgentCommandApp'
+  name: 'AgentCommandApp',
+  mounted() {
+    document.documentElement.classList.add('ops-embed-root')
+  },
+  unmounted() {
+    document.documentElement.classList.remove('ops-embed-root')
+  }
 }
 </script>
 
 <style>
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-}
-
-body {
-  font-family: "Microsoft YaHei", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
-  background: #f5f7fa;
-}
-
+html,
+body,
 #app {
-  min-height: 100vh;
+  width: 100%;
+  height: 100%;
+  margin: 0;
 }
 </style>

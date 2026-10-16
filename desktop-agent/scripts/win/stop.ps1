@@ -36,6 +36,7 @@ function Stop-AgentLocal {
   Write-Host "Stopping Agent services ..."
   Stop-AgentPort 18080
   Stop-AgentPort 18081
+  Stop-AgentPort 18082
   Stop-AgentPython
   if ($IncludeChrome) {
     Stop-AgentChrome

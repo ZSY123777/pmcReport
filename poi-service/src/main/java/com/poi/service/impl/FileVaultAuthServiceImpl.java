@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.poi.auth.FileVaultLoginRateLimiter;
 import com.poi.auth.FileVaultTokenRuntimeCache;
 import com.poi.config.FileVaultAuthProperties;
+import com.poi.entity.ExcelFile;
 import com.poi.entity.FileVaultCategory;
 import com.poi.entity.FileVaultCategoryAcl;
 import com.poi.entity.FileVaultItem;
@@ -12,6 +13,8 @@ import com.poi.entity.FileVaultLoginLog;
 import com.poi.entity.FileVaultToken;
 import com.poi.entity.FileVaultUser;
 import com.poi.entity.OutThPageAdmin;
+import com.poi.entity.PortalUserRole;
+import com.poi.mapper.ExcelFileMapper;
 import com.poi.mapper.FileVaultCategoryAclMapper;
 import com.poi.mapper.FileVaultCategoryMapper;
 import com.poi.mapper.FileVaultItemMapper;
@@ -19,6 +22,7 @@ import com.poi.mapper.FileVaultLoginLogMapper;
 import com.poi.mapper.FileVaultTokenMapper;
 import com.poi.mapper.FileVaultUserMapper;
 import com.poi.mapper.OutThPageAdminMapper;
+import com.poi.mapper.PortalUserRoleMapper;
 import com.poi.service.FileVaultAuthService;
 import com.poi.util.HttpRequestUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -31,10 +35,12 @@ import javax.annotation.PostConstruct;
 import javax.servlet.http.HttpServletRequest;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 @Slf4j
@@ -74,6 +80,12 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
   @Autowired
   private OutThPageAdminMapper outThPageAdminMapper;
+
+  @Autowired
+  private ExcelFileMapper excelFileMapper;
+
+  @Autowired
+  private PortalUserRoleMapper portalUserRoleMapper;
 
   @Autowired
   private FileVaultTokenRuntimeCache tokenRuntimeCache;
@@ -582,18 +594,16 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
     if (renamed) {
       syncUsernameReferences(oldName, user.getUsername());
-      LambdaUpdateWrapper<FileVaultToken> tw = new LambdaUpdateWrapper<>();
-      tw.eq(FileVaultToken::getUserId, user.getId()).set(FileVaultToken::getUsername, user.getUsername());
-      tokenMapper.update(null, tw);
-      warmUpTokenCache();
     }
-    if (pwdChanged) {
+    // 改名或改密后一律吊销会话，避免 token.username 与 user 表分裂
+    if (renamed || pwdChanged) {
       revokeTokensForUser(user.getId());
     }
 
     StringBuilder detail = new StringBuilder("个人中心更新");
     if (renamed) {
       detail.append("：姓名 ").append(oldName).append(" → ").append(user.getUsername());
+      detail.append("（已吊销旧登录态）");
     } else {
       detail.append("：").append(user.getUsername());
     }
@@ -782,19 +792,16 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
     if (renamed) {
       syncUsernameReferences(oldName, user.getUsername());
-      // 活动 token 上的 username 一并改掉，避免会话显示旧名
-      LambdaUpdateWrapper<FileVaultToken> tw = new LambdaUpdateWrapper<>();
-      tw.eq(FileVaultToken::getUserId, userId).set(FileVaultToken::getUsername, user.getUsername());
-      tokenMapper.update(null, tw);
-      warmUpTokenCache();
     }
-    if (pwdChanged) {
+    // 改名或改密后一律吊销会话，避免 token.username 与 user 表分裂
+    if (renamed || pwdChanged) {
       revokeTokensForUser(userId);
     }
 
     StringBuilder detail = new StringBuilder("更新用户");
     if (renamed) {
       detail.append("：姓名 ").append(oldName).append(" → ").append(user.getUsername());
+      detail.append("（已吊销旧登录态）");
     } else {
       detail.append("：").append(user.getUsername());
     }
@@ -805,7 +812,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     return toUserView(user);
   }
 
-  /** 姓名变更时同步业务表中的冗余 username */
+  /** 姓名变更时同步业务表中的冗余 username（含产销 excel_files、门户角色） */
   private void syncUsernameReferences(String oldName, String newName) {
     if (!StringUtils.hasText(oldName) || !StringUtils.hasText(newName) || oldName.equals(newName)) {
       return;
@@ -822,9 +829,51 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     aw.eq(FileVaultCategoryAcl::getUsername, oldName).set(FileVaultCategoryAcl::getUsername, newName);
     categoryAclMapper.update(null, aw);
 
-    LambdaUpdateWrapper<OutThPageAdmin> ow = new LambdaUpdateWrapper<>();
-    ow.eq(OutThPageAdmin::getUsername, oldName).set(OutThPageAdmin::getUsername, newName);
-    outThPageAdminMapper.update(null, ow);
+    // 外发泰国管理员：新名已有则删旧，避免重复
+    List<OutThPageAdmin> newOutTh = outThPageAdminMapper.selectList(
+        new LambdaQueryWrapper<OutThPageAdmin>().eq(OutThPageAdmin::getUsername, newName));
+    if (newOutTh != null && !newOutTh.isEmpty()) {
+      outThPageAdminMapper.delete(
+          new LambdaQueryWrapper<OutThPageAdmin>().eq(OutThPageAdmin::getUsername, oldName));
+    } else {
+      LambdaUpdateWrapper<OutThPageAdmin> ow = new LambdaUpdateWrapper<>();
+      ow.eq(OutThPageAdmin::getUsername, oldName).set(OutThPageAdmin::getUsername, newName);
+      outThPageAdminMapper.update(null, ow);
+    }
+
+    // 产销等业务文件归属
+    LambdaUpdateWrapper<ExcelFile> ew = new LambdaUpdateWrapper<>();
+    ew.eq(ExcelFile::getUploaderUsername, oldName).set(ExcelFile::getUploaderUsername, newName);
+    excelFileMapper.update(null, ew);
+
+    // 门户角色：同 role_id 已挂新名则删旧，其余改名
+    List<PortalUserRole> newRoles = portalUserRoleMapper.selectList(
+        new LambdaQueryWrapper<PortalUserRole>().eq(PortalUserRole::getUsername, newName));
+    Set<Long> newRoleIds = new HashSet<>();
+    if (newRoles != null) {
+      for (PortalUserRole r : newRoles) {
+        if (r != null && r.getRoleId() != null) {
+          newRoleIds.add(r.getRoleId());
+        }
+      }
+    }
+    List<PortalUserRole> oldRoles = portalUserRoleMapper.selectList(
+        new LambdaQueryWrapper<PortalUserRole>().eq(PortalUserRole::getUsername, oldName));
+    if (oldRoles != null) {
+      for (PortalUserRole r : oldRoles) {
+        if (r == null) {
+          continue;
+        }
+        if (r.getRoleId() != null && newRoleIds.contains(r.getRoleId())) {
+          portalUserRoleMapper.deleteById(r.getId());
+        } else {
+          r.setUsername(newName);
+          portalUserRoleMapper.updateById(r);
+        }
+      }
+    }
+
+    log.info("已同步姓名冗余引用 {} → {}", oldName, newName);
   }
 
   private FileVaultToken requireManager(String token) {

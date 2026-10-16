@@ -229,7 +229,7 @@
               </tr>
               <tr>
                 <td class="col-item">二、项目信息区</td>
-                <td class="col-logic">上传项目信息；弹窗选月生成「产销填写」模板（<code>产销填写_{M月}.xlsx</code>）。首行业务分类为「销售预测（需填写厂别）」，括号红字，填写时改成「销售预测（厂别）」：括号内须唯一出现 1000 / 2000 / 5000 / 6000 之一（可夹其他字，如 1000-SZ）。良率、投产厂别按百分比填。Optics / Module 周期为橙色字。本人可删自己的项目信息。</td>
+                <td class="col-logic">上传项目信息；弹窗选月生成「产销填写」模板（<code>产销填写_{M月}.xlsx</code>）。与公共 PCS「项目号」匹配则补全字段；匹配不上仍生成整套，弹窗提醒（不阻断）。首行业务分类为「销售预测（需填写厂别）」，括号红字，填写时改成「销售预测（厂别）」：括号内须唯一出现 1000 / 2000 / 5000 / 6000 之一（可夹其他字，如 1000-SZ）。良率、投产厂别按百分比填。Optics / Module 周期为橙色字。本人可删自己的项目信息。</td>
                 <td class="col-mw">生成模板时选</td>
               </tr>
               <tr>
@@ -671,11 +671,11 @@ const tocItems = [
 ]
 
 function openSwim(kind) {
-  const base = String(process.env.BASE_URL || '/').replace(/\/?$/, '/')
+  // public/docs 构建后在 dist 根下 /docs/，勿拼 BASE_URL（生产常为 /budget/，会变成 /budget/docs/ 404）
   const file = kind === 'rules'
-    ? 'docs/model-prod-sales-rules-swim-mindmap.html'
-    : 'docs/model-prod-sales-ops-swim-mindmap.html'
-  window.open(base + file, '_blank', 'noopener,noreferrer')
+    ? '/docs/model-prod-sales-rules-swim-mindmap.html'
+    : '/docs/model-prod-sales-ops-swim-mindmap.html'
+  window.open(file, '_blank', 'noopener,noreferrer')
 }
 
 const contentRef = ref(null)

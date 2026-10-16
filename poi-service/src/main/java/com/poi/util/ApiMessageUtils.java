@@ -1,8 +1,9 @@
 package com.poi.util;
 
+import com.poi.common.Result;
+import com.poi.schema.SchemaErrorBridge;
 import org.slf4j.Logger;
 import org.springframework.dao.DataAccessException;
-import com.poi.common.Result;
 
 /**
  * 将异常转为可展示给前端的简短中文提示，避免泄露 SQL / 堆栈。
@@ -17,6 +18,7 @@ public final class ApiMessageUtils {
 
     /**
      * 控制器统一失败响应：预期业务错误只记一行日志，不打堆栈；系统异常才 warn + 堆栈。
+     * 缺表/缺列时会异步触发 schema 自动补丁，并把异常写入 sys_exception_log。
      */
     public static <T> Result<T> failResult(Throwable e, String logTopic, Logger log) {
         String msg = toUserMessage(e);
@@ -28,6 +30,14 @@ public final class ApiMessageUtils {
         }
         if (log != null) {
             log.warn(logTopic, e);
+        }
+        try {
+            SchemaErrorBridge.onFailure(e, logTopic);
+        } catch (Exception ignore) {
+            /* bridge 不可用时不影响接口 */
+        }
+        if (SchemaErrorBridge.wasSchemaError(e)) {
+            msg = msg + "（若刚部署，系统已尝试自动补齐脚本，请再试一次）";
         }
         return Result.error(msg);
     }
@@ -62,28 +72,26 @@ public final class ApiMessageUtils {
         if (msg == null || msg.isBlank()) {
             return "操作失败，请稍后重试";
         }
-        if (msg.contains("对象名") && msg.contains("无效")) {
+        if (msg.contains("对象名") && msg.contains("无效")
+                || msg.contains("Invalid object name")) {
             if (containsAny(msg, "file_vault")) {
-                return "文件库表尚未创建或字段不完整，请在 BudgetDB 执行 sql/file_vault_prod_release.sql 后重启后端";
+                return "文件库表/字段不完整，系统将尝试自动补齐，请稍后重试";
             }
             if (containsAny(msg, "out_th")) {
-                return "OutTH 表尚未创建或字段不完整，请在 BudgetDB 执行 sql/out_th_prod_release.sql 后重启后端";
+                return "外发泰国表/字段不完整，系统将尝试自动补齐，请稍后重试";
             }
-            return "数据库表不存在，请联系管理员执行建表脚本";
+            if (containsAny(msg, "feishu_")) {
+                return "飞书推送相关表不完整，系统将尝试自动补齐，请稍后重试";
+            }
+            return "数据库表不存在，系统将尝试自动补齐，请稍后重试";
         }
-        if (msg.contains("列名") && msg.contains("无效")) {
+        if (msg.contains("列名") && msg.contains("无效")
+                || msg.contains("Invalid column name")) {
             String col = extractSqlColumnName(msg);
-            if (col != null && containsAny(msg, "out_th")) {
-                return "OutTH 表缺少字段「" + col + "」，请在 BudgetDB 执行 sql/out_th_prod_release.sql 后重启后端";
-            }
-            // SQL Server 常只报列名、不含表名；按已知 OutTH 字段路由到正确脚本
-            if (col != null && isOutThColumn(col)) {
-                return "OutTH 表缺少字段「" + col + "」，请在 BudgetDB 执行 sql/out_th_prod_release.sql（PATCH 2026-08-04-A）后重试";
-            }
             if (col != null) {
-                return "数据库表缺少字段「" + col + "」，请在 BudgetDB 执行 sql/file_vault_prod_release.sql 后重启后端";
+                return "数据库缺少字段「" + col + "」，系统将尝试自动补齐，请稍后重试";
             }
-            return "数据库字段不完整，请在 BudgetDB 执行 sql/file_vault_prod_release.sql 后重启后端";
+            return "数据库字段不完整，系统将尝试自动补齐，请稍后重试";
         }
         if (msg.contains("SQLServerException")
                 || msg.contains("### Error")

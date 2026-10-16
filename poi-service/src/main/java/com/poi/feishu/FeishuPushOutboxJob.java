@@ -2,12 +2,12 @@ package com.poi.feishu;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
  * 飞书推送 Outbox 扫描：到期 pending + 租约过期的 sending。
  * 与入队后的「立即消费」互补，保证宕机/瞬时失败可恢复。
+ * 调度由 {@link com.poi.schedule.ScheduledTaskSchedulerService} 接管。
  */
 @Slf4j
 @Component
@@ -16,8 +16,7 @@ public class FeishuPushOutboxJob {
     @Autowired
     private FeishuPushOutboxService outboxService;
 
-    /** 约每 8 秒扫一次 */
-    @Scheduled(fixedDelay = 8000L, initialDelay = 5000L)
+    /** 约每 8 秒扫一次（可在定时任务页修改间隔） */
     public void scanOutbox() {
         try {
             int n = outboxService.consumeDue();
