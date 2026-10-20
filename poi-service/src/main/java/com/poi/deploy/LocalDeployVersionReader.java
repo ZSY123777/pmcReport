@@ -215,6 +215,13 @@ public class LocalDeployVersionReader {
             log.warn("读取 releases 目录失败: {}", e.getMessage());
             return Collections.emptyList();
         }
+        dirs.sort((a, b) -> DeployReleaseOrder.compareNewestFirst(
+                readManifestMeta(a.resolve("manifest.json")).get("builtAt"),
+                lastModifiedMillis(a),
+                a.getFileName().toString(),
+                readManifestMeta(b.resolve("manifest.json")).get("builtAt"),
+                lastModifiedMillis(b),
+                b.getFileName().toString()));
         List<Map<String, Object>> items = new ArrayList<>();
         for (Path dir : dirs) {
             String ver = dir.getFileName().toString();
@@ -237,16 +244,15 @@ public class LocalDeployVersionReader {
             row.put("markStatus", markStatus);
             items.add(row);
         }
-        items.sort((a, b) -> {
-            String ba = String.valueOf(a.getOrDefault("builtAt", ""));
-            String bb = String.valueOf(b.getOrDefault("builtAt", ""));
-            int cmp = bb.compareTo(ba);
-            if (cmp != 0) {
-                return cmp;
-            }
-            return String.valueOf(b.get("version")).compareTo(String.valueOf(a.get("version")));
-        });
         return items;
+    }
+
+    private static long lastModifiedMillis(Path path) {
+        try {
+            return Files.getLastModifiedTime(path).toMillis();
+        } catch (IOException e) {
+            return 0L;
+        }
     }
 
     private static boolean hasJar(Path dir) {

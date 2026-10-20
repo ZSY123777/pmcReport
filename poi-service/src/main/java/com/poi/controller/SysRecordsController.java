@@ -256,6 +256,33 @@ public class SysRecordsController {
         }
     }
 
+    @GetMapping("/tokens")
+    public Result<Map<String, Object>> tokens(
+            @RequestParam(value = "username", required = false) String username,
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "page", defaultValue = "1") int page,
+            @RequestParam(value = "size", defaultValue = "30") int size,
+            HttpServletRequest request) {
+        try {
+            requireManager(request);
+            return Result.success("查询成功", fileVaultAuthService.pageManagedTokens(username, status, page, size));
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "加载登录 Token 失败", log);
+        }
+    }
+
+    @PostMapping("/tokens/{id}/revoke")
+    public Result<Void> revokeToken(@PathVariable("id") Long id, HttpServletRequest request) {
+        try {
+            Map<String, Object> me = requireManager(request);
+            String actor = me.get("username") == null ? "" : String.valueOf(me.get("username"));
+            fileVaultAuthService.revokeManagedToken(id, actor, request);
+            return Result.success("已吊销", null);
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "吊销登录失败", log);
+        }
+    }
+
     @GetMapping("/overview")
     public Result<Map<String, Object>> overview(HttpServletRequest request) {
         try {
@@ -266,6 +293,7 @@ public class SysRecordsController {
             out.put("exceptions", LogQuerySupport.approxRows(dataSource, "sys_exception_log"));
             out.put("schemaPatches", LogQuerySupport.approxRows(dataSource, "schema_patch_log"));
             out.put("feishuOutbox", LogQuerySupport.approxRows(dataSource, "feishu_push_outbox"));
+            out.put("tokens", fileVaultAuthService.countActiveTokens());
             out.put("approx", true);
             return Result.success("查询成功", out);
         } catch (Exception e) {
@@ -298,12 +326,13 @@ public class SysRecordsController {
         return m;
     }
 
-    private void requireManager(HttpServletRequest request) {
+    private Map<String, Object> requireManager(HttpServletRequest request) {
         String token = FileVaultAuthController.resolveToken(request);
         Map<String, Object> me = fileVaultAuthService.currentUser(token);
         Object mgr = me == null ? null : me.get("isManager");
         if (!(mgr instanceof Boolean) || !((Boolean) mgr)) {
             throw new IllegalArgumentException("无权访问，仅超级管理员可查看系统记录");
         }
+        return me;
     }
 }

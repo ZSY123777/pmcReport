@@ -4,6 +4,7 @@ import {
   notifyAuthExpired,
   formatApiError,
   attachAuthRequest,
+  watchAuthAlign,
   isEmbedRequested,
   notifyParentAuthExpired
 } from '@fileVaultAuth'
@@ -29,6 +30,7 @@ function isAuthExpiredPayload(data) {
 }
 
 poiRequest.interceptors.request.use(config => attachAuthRequest(config))
+watchAuthAlign(poiRequest)
 
 poiRequest.interceptors.response.use(
   response => {
@@ -93,6 +95,10 @@ export function createOutThFormFromDetails(payload, fallbackMonth) {
   return poiRequest.post('/out-th/forms/from-details', payload, {
     params: fallbackMonth ? { fallbackMonth } : {}
   })
+}
+
+export function saveOutThAdminRemarks(id, payload) {
+  return poiRequest.put(`/out-th/forms/${id}/admin-remarks`, payload || {})
 }
 
 export function updateOutThForm(id, body, fallbackMonth) {

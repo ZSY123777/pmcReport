@@ -232,6 +232,7 @@ import {
   FV_PARENT_AUTH_MSG,
   FV_REQUEST_PARENT_AUTH_MSG,
   FV_CHILD_AUTH_EXPIRED_MSG,
+  FV_AUTH_ALIGNED_EVENT,
   OUT_TH_PARENT_SHELL_MSG,
   buildParentAuthPayload
 } from '@fileVaultAuth'
@@ -703,6 +704,7 @@ export default {
     document.addEventListener('mousemove', this.onToggleMouseMove, { passive: true })
     window.addEventListener('blur', this.onWindowBlurForIframe)
     window.addEventListener('message', this.onEmbedMessage)
+    window.addEventListener(FV_AUTH_ALIGNED_EVENT, this.onAuthAligned)
   },
   beforeUnmount() {
     this.stopResize()
@@ -710,6 +712,7 @@ export default {
     document.removeEventListener('mousemove', this.onToggleMouseMove)
     window.removeEventListener('blur', this.onWindowBlurForIframe)
     window.removeEventListener('message', this.onEmbedMessage)
+    window.removeEventListener(FV_AUTH_ALIGNED_EVENT, this.onAuthAligned)
   },
   methods: {
     groupKey(gi) {
@@ -958,6 +961,12 @@ export default {
       document.removeEventListener('mouseup', this.onResizeEnd)
       document.body.style.cursor = ''
       document.body.style.userSelect = ''
+    },
+    onAuthAligned(ev) {
+      const data = ev?.detail || {}
+      if (data.username) this.authUsername = data.username
+      if (typeof data.isManager === 'boolean') this.authIsManager = data.isManager
+      this.loadVisiblePages()
     },
     async onAuthReady(payload) {
       const name = String(payload?.username || this.authUsername || getUsername() || '').trim()

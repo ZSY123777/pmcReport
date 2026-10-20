@@ -32,7 +32,7 @@ public final class OutThOpChangeDiff {
             {"receiver", "接收人"},
             {"pmc", "PMC"},
             {"outsourceStaff", "外发人员"},
-            {"remark", "备注"},
+            {"remark", "物料备注"},
             {"typeName", "类型"},
             {"quarter", "季度"},
             {"warehouseLocation", "仓位"},
@@ -42,7 +42,7 @@ public final class OutThOpChangeDiff {
     /** 单据头可改字段 */
     public static final String[][] HEADER_LABELS = {
             {"arriveThailandDate", "到泰国厂区日期"},
-            {"remark", "备注"},
+            {"remark", "表单备注"},
             {"monthKey", "月份"}
     };
 

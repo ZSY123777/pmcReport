@@ -1,8 +1,9 @@
 import axios from 'axios'
-import { attachAuthRequest } from '@fileVaultAuth'
+import { attachAuthRequest, watchAuthAlign } from '@fileVaultAuth'
 
 const authAxios = axios.create()
 authAxios.interceptors.request.use(attachAuthRequest)
+watchAuthAlign(authAxios)
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 const BASE = `${POI_BASE_URL}/deploy/version`

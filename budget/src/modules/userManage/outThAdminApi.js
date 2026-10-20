@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { attachAuthRequest, clearAuth, formatApiError } from '@fileVaultAuth'
+import { attachAuthRequest, clearAuth, formatApiError, watchAuthAlign } from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 
@@ -10,6 +10,7 @@ const poiRequest = axios.create({
 })
 
 poiRequest.interceptors.request.use((config) => attachAuthRequest(config))
+watchAuthAlign(poiRequest)
 
 poiRequest.interceptors.response.use(
   (response) => {

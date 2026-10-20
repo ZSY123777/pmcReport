@@ -4,20 +4,26 @@ export const FORM_HEADER_REQUIRED = ['actualSuzhouDate']
 
 export const FORM_LINE_REQUIRED = ['project', 'projectNo', 'poSample', 'model', 'version', 'quantityPc']
 
-/** PO&样品：必填；仅允许「样品」或纯数字/字母 */
-export const PO_SAMPLE_TIP = '必填：填「样品」，或仅数字/字母（如 PO123）'
+/** PO&样品：必填；只能是「PO」或「样品」 */
+export const PO_SAMPLE_OPTIONS = ['PO', '样品']
+export const PO_SAMPLE_TIP = '必填：只能选「PO」或「样品」'
+
+export function normalizePoSample(value) {
+  const t = String(value ?? '').trim()
+  if (!t) return ''
+  if (t.toUpperCase() === 'PO') return 'PO'
+  return t
+}
 
 export function isValidPoSample(value) {
-  const t = String(value ?? '').trim()
-  if (!t) return false
-  if (t === '样品') return true
-  return /^[A-Za-z0-9]+$/.test(t)
+  const t = normalizePoSample(value)
+  return t === 'PO' || t === '样品'
 }
 
 export function poSampleErrorMessage(value) {
-  const t = String(value ?? '').trim()
+  const t = normalizePoSample(value)
   if (!t) return '请填写必填项「PO&样品」'
-  return '「PO&样品」只能填「样品」或数字/字母'
+  return '「PO&样品」只能填「PO」或「样品」'
 }
 
 export const FORM_STATUS_HINT = {
@@ -59,7 +65,7 @@ export const FORM_TABLE_COLUMNS = [
   { prop: 'customsSummary', label: '报关资料', tip: '整单汇总：全有 / 部分有 / 全无（按明细行报关有无）' },
   { prop: 'lineCount', label: '明细行数' },
   { prop: 'lastStatusAt', label: '最近状态变更' },
-  { prop: 'remark', label: '备注', tip: null },
+  { prop: 'remark', label: '表单备注', width: 180, tip: '物料管理员对整张表单的评论，可在表单列表直接填写' },
   { prop: 'createdBy', label: '创建人', width: 108, align: 'center' },
   { prop: 'createdAt', label: '创建时间', tip: '默认按此列倒序' }
 ].map(col => ({

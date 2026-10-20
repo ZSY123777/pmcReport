@@ -49,11 +49,35 @@ final class RdDemandSchema {
                     + "CREATE INDEX idx_rd_demand_sheet_import ON dbo.rd_demand_sheet(import_id, sheet_index)"
     };
 
+    /** 监视日志只留在本地库，不建到生产库。 */
+    private static final String[] LOCAL_LOG_STATEMENTS = new String[] {
+            "IF OBJECT_ID(N'dbo.rd_demand_watch_log', N'U') IS NULL "
+                    + "BEGIN "
+                    + "CREATE TABLE dbo.rd_demand_watch_log ("
+                    + "id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,"
+                    + "logged_at DATETIME2 NOT NULL,"
+                    + "event_kind NVARCHAR(20) NOT NULL,"
+                    + "message NVARCHAR(2000) NOT NULL,"
+                    + "msg_hash CHAR(64) NOT NULL"
+                    + "); "
+                    + "END",
+            "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_rd_demand_watch_log_hash' AND object_id = OBJECT_ID(N'dbo.rd_demand_watch_log')) "
+                    + "CREATE UNIQUE INDEX ux_rd_demand_watch_log_hash ON dbo.rd_demand_watch_log(msg_hash)",
+            "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'idx_rd_demand_watch_log_time' AND object_id = OBJECT_ID(N'dbo.rd_demand_watch_log')) "
+                    + "CREATE INDEX idx_rd_demand_watch_log_time ON dbo.rd_demand_watch_log(logged_at DESC, id DESC)"
+    };
+
     private RdDemandSchema() {
     }
 
     static void ensure(JdbcTemplate jdbc) {
         for (String sql : STATEMENTS) {
+            jdbc.execute(sql);
+        }
+    }
+
+    static void ensureWatchLog(JdbcTemplate jdbc) {
+        for (String sql : LOCAL_LOG_STATEMENTS) {
             jdbc.execute(sql);
         }
     }

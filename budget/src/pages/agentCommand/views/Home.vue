@@ -205,19 +205,26 @@
                     <template v-else-if="liveScreenshotSrc && (statusText === 'FAILED' || phase === 'trigger-error')">失败截图</template>
                     <template v-else>截图预览</template>
                   </div>
-                  <div class="eq-shot-frame">
+                  <button
+                    type="button"
+                    class="eq-shot-frame"
+                    :class="{ 'is-zoomable': !!liveScreenshotSrc }"
+                    @click="openShot"
+                  >
                     <img
                       v-if="liveScreenshotSrc"
                       :src="liveScreenshotSrc"
                       alt="执行截图"
                       class="eq-shot-img"
+                      draggable="false"
                     />
                     <p v-else class="eq-shot-placeholder">
                       <template v-if="executing || phase === 'polling'">执行中，等待最新截图…</template>
                       <template v-else>暂无截图</template>
                     </p>
-                  </div>
-                  <div v-if="liveScreenshotTimeText" class="eq-shot-meta ops-mono">{{ liveScreenshotTimeText }}</div>
+                  </button>
+                  <div v-if="liveScreenshotSrc" class="eq-shot-meta">点击放大 · 滚轮缩放，拖动查看</div>
+                  <div v-else-if="liveScreenshotTimeText" class="eq-shot-meta ops-mono">{{ liveScreenshotTimeText }}</div>
                 </aside>
               </div>
             </template>
@@ -339,6 +346,37 @@
       </section>
     </main>
 
+    <div
+      v-if="shotOpen"
+      class="eq-shot-viewer"
+      @click.self="closeShot"
+      @wheel.prevent="onShotWheel"
+    >
+      <div class="eq-shot-viewer__bar" @click.stop @wheel.stop>
+        <button type="button" @click="shotZoom(1.25)">放大</button>
+        <button type="button" @click="shotZoom(0.8)">缩小</button>
+        <button type="button" @click="shotReset">还原</button>
+        <span class="ops-mono">{{ Math.round(shotScale * 100) }}%</span>
+        <button type="button" @click="pinLatestShot">看最新</button>
+        <button type="button" @click="closeShot">关闭</button>
+      </div>
+      <div
+        class="eq-shot-viewer__stage"
+        @mousedown.prevent="onShotDown"
+        @mousemove="onShotMove"
+        @mouseup="onShotUp"
+        @mouseleave="onShotUp"
+      >
+        <img
+          v-if="shotPinnedSrc"
+          :src="shotPinnedSrc"
+          alt="放大截图"
+          draggable="false"
+          :style="shotImageStyle"
+        />
+      </div>
+    </div>
+
     <footer class="ops-footer">项目运营部 · Agent 执行与查询</footer>
 
     <el-dialog v-model="detailVisible" title="执行详情（原始 JSON）" width="720px" destroy-on-close>
@@ -409,7 +447,7 @@ const COMMANDS = [
       '点击开始导出',
       '文件暂存 → 推送飞书'
     ],
-    runtimeNote: '网页执行：主要在 Chrome / iCoRD 页面内完成。',
+    runtimeNote: '正式环境在 Ubuntu 本机打开浏览器执行（iPortal → iCoRD → 外发泰国 → 导出）。本地 Windows 仍走 Maa。',
     shortDesc: 'iPortal → iCoRD → 外发泰国 → 扩展导出 → 飞书',
     description: '完整链路：下发 out_th_export → Agent 登录 iPortal → 进 iCoRD → 物料/外发泰国 → 切 /outTH/ → 文件库登录 → 扩展/导出 → 开始导出 → 暂存 → poi-service 推飞书。查询反馈用同一 commandId=OUTTH-EXPORT-001。'
   },
@@ -450,7 +488,7 @@ const COMMANDS = [
       'poi 自动解析入库「材料库存」',
       '推送飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3'
     ],
-    runtimeNote: '网页执行：FLUX WMS；查询加载本地最长10分钟、生产最长20分钟，每20秒截图识别，出数后立刻下一步；下载若弹出「保留」需人工点一次；SUCCESS 后自动导入材料库存页。',
+    runtimeNote: '正式环境在 Ubuntu 本机打开浏览器执行 FLUX（查询加载最长20分钟，每20秒识别，出数后立刻下一步）。本地 Windows 仍走 Maa。SUCCESS 后自动导入材料库存页。',
     shortDesc: 'iPortal → FLUX → 导出 → 入库材料库存 → PMC 飞书',
     description:
       '完整链路：打开门户 → WMS(新)/直开 FLUX → E265P4 登录 → PMC材料库存查询(新-PMC) → 厂区（本地仅 2000，生产 1000/2000/5000/5001）查询 → 全选导出 → 暂存 → poi-service 自动解析入库「材料库存」并推飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3。'
@@ -491,7 +529,7 @@ const COMMANDS = [
       '点击「导出All库存」并暂存',
       '推送飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3'
     ],
-    runtimeNote: 'Ubuntu/Windows 均可：Scheme B 无头 Playwright（旧 server21）；Total 会新开标签，「导出All库存」在新标签；有头 Chrome 若弹出「保留」下载提示，可能需人工点一次。',
+    runtimeNote: '正式环境在 Ubuntu 本机打开浏览器执行旧 server21（Total 新开标签后点「导出All库存」）。本地 Windows 仍走 Maa。',
     shortDesc: 'WMS(旧) → 材料库存查询 → Total新标签导出 → PMC 飞书群',
     description:
       '完整链路（旧）：打开 server21 → 厂区苏州登录 → 材料库存查询 → 料号/fac 搜索 → 点 Total 新开标签 → 在新标签点导出All库存 → 暂存后推飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3。生产 Ubuntu 与外发泰国同为本机 Playwright。'
@@ -594,7 +632,13 @@ export default {
       histFilter: { businessType: '', status: '' },
       detailVisible: false,
       detailJson: '',
-      lastStatusByBiz: {}
+      lastStatusByBiz: {},
+      shotOpen: false,
+      shotPinnedSrc: '',
+      shotScale: 1,
+      shotX: 0,
+      shotY: 0,
+      shotDrag: null
     }
   },
   computed: {
@@ -781,6 +825,11 @@ export default {
       }
       return this.errorScreenshotTimeText
     },
+    shotImageStyle() {
+      return {
+        transform: `translate(${this.shotX}px, ${this.shotY}px) scale(${this.shotScale})`
+      }
+    },
     planStepDone() {
       return this.planStepRows.filter((r) => r.tone === 'ok' || r.tone === 'fail').length
     },
@@ -803,9 +852,14 @@ export default {
   mounted() {
     this.loadHistory()
     this.loadBusinesses()
+    this._onShotKey = (e) => {
+      if (e.key === 'Escape' && this.shotOpen) this.closeShot()
+    }
+    window.addEventListener('keydown', this._onShotKey)
   },
   beforeUnmount() {
     this.stopPoll()
+    if (this._onShotKey) window.removeEventListener('keydown', this._onShotKey)
   },
   methods: {
 
@@ -830,6 +884,45 @@ export default {
     },
     openDiagramGuideInTab() {
       window.open('/main/agent_diagrams.html', '_blank')
+    },
+    openShot() {
+      if (!this.liveScreenshotSrc) return
+      this.shotPinnedSrc = this.liveScreenshotSrc
+      this.shotScale = 1
+      this.shotX = 0
+      this.shotY = 0
+      this.shotDrag = null
+      this.shotOpen = true
+    },
+    closeShot() {
+      this.shotOpen = false
+      this.shotDrag = null
+    },
+    pinLatestShot() {
+      if (this.liveScreenshotSrc) this.shotPinnedSrc = this.liveScreenshotSrc
+    },
+    shotReset() {
+      this.shotScale = 1
+      this.shotX = 0
+      this.shotY = 0
+    },
+    shotZoom(factor) {
+      const next = Math.min(8, Math.max(0.4, this.shotScale * factor))
+      this.shotScale = Math.round(next * 100) / 100
+    },
+    onShotWheel(e) {
+      this.shotZoom(e.deltaY < 0 ? 1.12 : 0.9)
+    },
+    onShotDown(e) {
+      this.shotDrag = { x: e.clientX, y: e.clientY, ox: this.shotX, oy: this.shotY }
+    },
+    onShotMove(e) {
+      if (!this.shotDrag) return
+      this.shotX = this.shotDrag.ox + (e.clientX - this.shotDrag.x)
+      this.shotY = this.shotDrag.oy + (e.clientY - this.shotDrag.y)
+    },
+    onShotUp() {
+      this.shotDrag = null
     },
     nodeState(key) {
       const st = this.statusText
@@ -987,6 +1080,8 @@ export default {
       return []
     },
     renderDetail(data) {
+      const box = this.$refs.stepScroll
+      const keepTop = box ? box.scrollTop : 0
       this.statusText = data.status || ''
       this.taskReason = data.reason || ''
       this.filePath = data.stagedPath || data.filePath || ''
@@ -994,15 +1089,17 @@ export default {
       this.errorScreenshot = data.errorScreenshot || ''
       this.errorScreenshotFormat = data.errorScreenshotFormat || 'png'
       this.errorScreenshotAt = data.errorScreenshotAt || null
-      this.latestScreenshot = data.latestScreenshot || ''
-      this.latestScreenshotFormat = data.latestScreenshotFormat || 'png'
-      this.latestScreenshotAt = data.latestScreenshotAt || null
+      const nextShot = data.latestScreenshot || ''
+      if (nextShot !== this.latestScreenshot) {
+        this.latestScreenshot = nextShot
+        this.latestScreenshotFormat = data.latestScreenshotFormat || 'png'
+        this.latestScreenshotAt = data.latestScreenshotAt || null
+      }
       this.rawJson = JSON.stringify(data, null, 2)
       this.$nextTick(() => {
         const el = this.$refs.stepScroll
-        if (el && this.executing && typeof el.scrollTo === 'function') {
-          el.scrollTo({ top: 0 })
-        }
+        if (el && this.shotOpen) el.scrollTop = keepTop
+        else if (el && keepTop > 0) el.scrollTop = keepTop
       })
       this.progressLines = this.buildProgressLines(data)
       this.timelineItems = this.buildTimeline(data)
@@ -1459,6 +1556,7 @@ export default {
 .eq-shot-frame {
   flex: 1;
   min-height: 180px;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1466,11 +1564,56 @@ export default {
   border: 1px dashed #c5d0dc;
   background: #fff;
   overflow: hidden;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: default;
 }
+.eq-shot-frame.is-zoomable { cursor: zoom-in; }
 .eq-shot-img {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
+  pointer-events: none;
+}
+.eq-shot-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  background: rgba(15, 23, 42, 0.72);
+  display: flex;
+  flex-direction: column;
+}
+.eq-shot-viewer__bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 14px;
+  background: #152033;
+  color: #fff;
+}
+.eq-shot-viewer__bar button {
+  border: 1px solid rgba(255,255,255,0.35);
+  background: transparent;
+  color: #fff;
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.eq-shot-viewer__stage {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+}
+.eq-shot-viewer__stage img {
+  max-width: 92vw;
+  max-height: 84vh;
+  transform-origin: center center;
+  user-select: none;
 }
 .eq-shot-placeholder {
   margin: 0;

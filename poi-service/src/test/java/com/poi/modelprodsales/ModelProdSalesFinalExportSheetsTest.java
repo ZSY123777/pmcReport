@@ -12,6 +12,7 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.junit.jupiter.api.Test;
 
 import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -51,7 +52,10 @@ class ModelProdSalesFinalExportSheetsTest {
             assertTrue(result.getOutputSheetNames().contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
             assertTrue(result.getOutputSheetNames().contains(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
             assertNotNull(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
-            assertEquals(4, wb.getNumberOfSheets());
+            assertNotNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("2000")));
+            assertNotNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("5000")));
+            assertNotNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("6000")));
+            assertEquals(7, wb.getNumberOfSheets());
 
             Sheet plant = wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("1000"));
             boolean linked = false;
@@ -138,8 +142,8 @@ class ModelProdSalesFinalExportSheetsTest {
             assertTrue(julSalesMonthF.contains("SUM("), julSalesMonthF);
             assertTrue(octSalesMonthF.contains("SUM("), "远窗月=SUM(四周): " + octSalesMonthF);
             assertTrue(octSalesWeek0F.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), octSalesWeek0F);
-            assertTrue(octSalesWeek0F.contains("/4") || octSalesWeek0F.contains("/ 4"),
-                    "远窗周事实=源月/4: " + octSalesWeek0F);
+            assertFalse(octSalesWeek0F.contains("/4") || octSalesWeek0F.contains("/ 4"),
+                    "项目表全是周列，周事实应直引周格: " + octSalesWeek0F);
             assertFalse(octSalesWeek0F.contains("*1"),
                     "数值源表后远窗不必 *1: " + octSalesWeek0F);
 
@@ -238,8 +242,8 @@ class ModelProdSalesFinalExportSheetsTest {
     }
 
     @Test
-    void remoteMonthModuleInputFallsBackToMonthDividedWeeks() throws Exception {
-        byte[] bundle = buildBundleWithOctMonthBottleneckOnly(80);
+    void remoteWeekModuleInputUsesProjectWeekNotMonthSplit() throws Exception {
+        byte[] bundle = buildBundleWithOctWeekBottleneck(80);
         List<Integer> years = List.of(2026, 2027);
         byte[] adapted = ModelProdSalesBundleSourceAdapter.adapt(bundle, years);
 
@@ -252,15 +256,32 @@ class ModelProdSalesFinalExportSheetsTest {
 
             int octMonthCol = findHeaderCol(plant, ModelProdSalesLayout.ROW_HEADER - 1,
                     ModelProdSalesLayout.monthHeaderText(2026, 10));
+            int octWeekCol = findHeaderCol(plant, ModelProdSalesLayout.ROW_HEADER - 1,
+                    ModelProdSalesLayout.weekHeaderText(2026, 10, 0));
             assertTrue(octMonthCol >= 0, "产销xxxx 应含 10 月月列");
+            assertTrue(octWeekCol >= 0, "产销xxxx 应含 10 月周列");
             int moduleInputRow0 = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_MODULE_INPUT;
-            org.apache.poi.ss.usermodel.Cell moduleInputCell = plant.getRow(moduleInputRow0).getCell(octMonthCol);
-            String moduleInputF = moduleInputCell.getCellFormula();
-            double moduleInputV = wb.getCreationHelper().createFormulaEvaluator()
-                    .evaluate(moduleInputCell).getNumberValue();
+            int plantBnRow = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL;
+            org.apache.poi.ss.usermodel.Cell moduleInputMonth = plant.getRow(moduleInputRow0).getCell(octMonthCol);
+            org.apache.poi.ss.usermodel.Cell moduleInputWeek = plant.getRow(moduleInputRow0).getCell(octWeekCol);
+            org.apache.poi.ss.usermodel.Cell plantBn = plant.getRow(plantBnRow).getCell(octWeekCol);
+            String monthF = moduleInputMonth.getCellFormula();
+            String weekF = moduleInputWeek.getCellFormula();
+            assertEquals(CellType.NUMERIC, plantBn.getCellType());
+            assertEquals(80.0, plantBn.getNumericCellValue(), 0.01, "分厂瓶颈投产-物料应为填写值×光学比例");
+            assertTrue(monthF.contains("SUM("), monthF);
+            assertFalse(weekF.contains("/4") || weekF.contains("/ 4"), weekF);
+            assertTrue(weekF.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), weekF);
 
-            assertEquals(76.0, moduleInputV, 0.0001, "value=" + moduleInputV + ", formula=" + moduleInputF);
-            assertFalse(moduleInputF.equals(ModelProdSalesExcelFormula.unlinkedDashFormula()), moduleInputF);
+            Sheet project = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            int projOct = findHeaderCol(project, ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1,
+                    ModelProdSalesLayout.weekHeaderText(2026, 10, 0));
+            org.apache.poi.ss.usermodel.Cell projBn = project.getRow(
+                    ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW + 1).getCell(projOct);
+            assertEquals(CellType.FORMULA, projBn.getCellType());
+            String projF = projBn.getCellFormula();
+            assertTrue(projF.contains("1000"), projF);
+            assertFalse(projF.contains("/4") || projF.contains("/ 4"), projF);
         }
     }
 
@@ -281,16 +302,18 @@ class ModelProdSalesFinalExportSheetsTest {
         }
     }
 
-    /** 远窗（10 月）仅填月瓶颈物料，模块投入周公式应回退到该月 ÷ 4。 */
-    private static byte[] buildBundleWithOctMonthBottleneckOnly(double octMonthBottleneck) throws Exception {
+    /** 远窗（10 月）瓶颈写在周列，模块投入引用该周，不再月÷4。 */
+    private static byte[] buildBundleWithOctWeekBottleneck(double octWeekBottleneck) throws Exception {
         byte[] base = buildBundle(true);
-        try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(base, "oct-month");
+        try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(base, "oct-week");
              java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
             Sheet sheet = wb.getSheetAt(0);
             int headerRow0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
             int octMonthCol = findHeaderCol(sheet, headerRow0,
-                    ModelProdSalesLayout.monthHeaderText(2026, 10));
-            assertTrue(octMonthCol >= 0, "个人模板应含 10 月月列");
+                    ModelProdSalesLayout.weekHeaderText(2026, 10, 0));
+            assertTrue(octMonthCol >= 0, "个人模板应含 10 月周列");
+            assertTrue(findHeaderCol(sheet, headerRow0, ModelProdSalesLayout.monthHeaderText(2026, 10)) < 0,
+                    "个人模板不应再有 10 月月列");
             int dataStart = headerRow0 + 1;
             // 清掉近窗周里的 Optics 周期（基座是 -4），避免远窗周回溯后落到空近窗周
             Row cycleRow = sheet.getRow(dataStart + 4);
@@ -303,8 +326,10 @@ class ModelProdSalesFinalExportSheetsTest {
                     }
                 }
             }
-            sheet.getRow(dataStart + 1).createCell(octMonthCol).setCellValue(octMonthBottleneck);
+            sheet.getRow(dataStart + 1).createCell(octMonthCol).setCellValue(octWeekBottleneck);
             sheet.getRow(dataStart + 2).createCell(octMonthCol).setCellValue(0.95);
+            // 分厂瓶颈投产-物料 = 项目瓶颈 × 光学厂别比例；比例空则按 0，项目汇总后模块投入也会变成 0
+            sheet.getRow(dataStart + 6).createCell(octMonthCol).setCellValue(1);
             sheet.getRow(dataStart + 10).createCell(octMonthCol).setCellValue(1);
             wb.write(out);
             return out.toByteArray();
@@ -350,13 +375,16 @@ class ModelProdSalesFinalExportSheetsTest {
             assertNotNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
             ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
             int bnRow = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL;
-            String bottleneck1000 = wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("1000"))
-                    .getRow(bnRow).getCell(cols.weekCol(0, 7, 0)).getCellFormula();
-            String bottleneck5000 = wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("5000"))
-                    .getRow(bnRow).getCell(cols.weekCol(0, 7, 0)).getCellFormula();
-            assertTrue(bottleneck1000.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), bottleneck1000);
-            assertTrue(bottleneck5000.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), bottleneck5000);
-            assertFalse(bottleneck1000.equals(bottleneck5000));
+            org.apache.poi.ss.usermodel.Cell bottleneck1000 = wb.getSheet(
+                    ModelProdSalesConstants.plantOutputSheetName("1000"))
+                    .getRow(bnRow).getCell(cols.weekCol(0, 7, 0));
+            org.apache.poi.ss.usermodel.Cell bottleneck5000 = wb.getSheet(
+                    ModelProdSalesConstants.plantOutputSheetName("5000"))
+                    .getRow(bnRow).getCell(cols.weekCol(0, 7, 0));
+            assertEquals(CellType.NUMERIC, bottleneck1000.getCellType());
+            assertEquals(CellType.NUMERIC, bottleneck5000.getCellType());
+            assertTrue(bottleneck1000.getNumericCellValue() > 0);
+            assertTrue(bottleneck5000.getNumericCellValue() > 0);
 
             String rollupF = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME)
                     .getRow(bnRow).getCell(cols.weekCol(0, 7, 0)).getCellFormula();
@@ -404,21 +432,41 @@ class ModelProdSalesFinalExportSheetsTest {
                     assertEquals(displayOf(fCell, ev), displayOf(dCell, null));
                 }
             }
-            // 数据版产销汇总亦固化为数值（与厂别表同口径，无活公式）
+            // 数据版只固化厂别表；汇总 / 集团汇总与公式版同一套活公式
             Sheet dataSummary = dataWb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
             assertNotNull(dataSummary);
             int salesRow = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_SALES_FORECAST;
             org.apache.poi.ss.usermodel.Cell sumCell = dataSummary.getRow(salesRow).getCell(weekCol);
-            assertTrue(sumCell.getCellType() != CellType.FORMULA,
-                    "数据版汇总不应保留 SUM 公式");
             Sheet formulaSummary = formulaWb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
             org.apache.poi.ss.usermodel.Cell formulaSumCell =
                     formulaSummary.getRow(salesRow).getCell(weekCol);
             assertEquals(CellType.FORMULA, formulaSumCell.getCellType());
+            assertEquals(CellType.FORMULA, sumCell.getCellType(), "数据版汇总应保留公式");
             String sumF = formulaSumCell.getCellFormula();
+            assertEquals(sumF, sumCell.getCellFormula());
             assertTrue(sumF.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), sumF);
             assertFalse(sumF.contains(ModelProdSalesConstants.plantOutputSheetName("1000") + "!"), sumF);
-            assertEquals(displayOf(formulaSumCell, ev), displayOf(sumCell, null));
+            org.apache.poi.ss.usermodel.FormulaEvaluator dataEv =
+                    dataWb.getCreationHelper().createFormulaEvaluator();
+            assertEquals(displayOf(formulaSumCell, ev), displayOf(sumCell, dataEv));
+
+            int dpRow = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_DP_PLAN;
+            org.apache.poi.ss.usermodel.Cell dataDp = dataSummary.getRow(dpRow).getCell(weekCol);
+            org.apache.poi.ss.usermodel.Cell formulaDp = formulaSummary.getRow(dpRow).getCell(weekCol);
+            assertEquals(CellType.FORMULA, dataDp.getCellType(), "数据版汇总投产计划-DP 应保留 SUM");
+            assertEquals(formulaDp.getCellFormula(), dataDp.getCellFormula());
+            assertTrue(dataDp.getCellFormula().contains("1000"), dataDp.getCellFormula());
+
+            Sheet dataGroup = dataWb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+            Sheet formulaGroup = formulaWb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+            assertNotNull(dataGroup);
+            assertNotNull(formulaGroup);
+            int optRow = ModelProdSalesLayout.groupSummaryDataStartRow0() + 5;
+            org.apache.poi.ss.usermodel.Cell dataOpt = dataGroup.getRow(optRow).getCell(weekCol);
+            org.apache.poi.ss.usermodel.Cell formulaOpt = formulaGroup.getRow(optRow).getCell(weekCol);
+            assertEquals(CellType.FORMULA, dataOpt.getCellType(), "数据版集团汇总差异行应保留公式");
+            assertEquals(formulaOpt.getCellFormula(), dataOpt.getCellFormula());
+            assertTrue(dataOpt.getCellFormula().contains("IFERROR"), dataOpt.getCellFormula());
         }
     }
 
@@ -431,7 +479,14 @@ class ModelProdSalesFinalExportSheetsTest {
         ModelProdSalesIntegrateResult result = engine.integrate(adapted, true, years, false);
         try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(result.getWorkbookBytes(), "final")) {
             assertNotNull(wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
-            assertNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("1000")));
+            Sheet emptyPlant = wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("1000"));
+            assertNotNull(emptyPlant, "无数据厂别仍应有空表");
+            assertTrue(emptyPlant.getLastRowNum() < ModelProdSalesLayout.ROW_DATA_START,
+                    "空厂别表不应有项目数据行");
+            org.apache.poi.ss.usermodel.Cell topSales = emptyPlant.getRow(1).getCell(
+                    ModelProdSalesHeaderCatalog.plantFixedCount());
+            assertEquals(CellType.FORMULA, topSales.getCellType(), "空厂别顶部汇总仍应是 SUMIF");
+            assertTrue(topSales.getCellFormula().contains("SUMIF"), topSales.getCellFormula());
             // 无厂别套仍生成产销汇总（直链项目汇总）
             Sheet rollup = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
             assertNotNull(rollup);
@@ -440,12 +495,17 @@ class ModelProdSalesFinalExportSheetsTest {
             String f = rollup.getRow(salesRow).getCell(cols.weekCol(0, 7, 0)).getCellFormula();
             assertTrue(f.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), f);
             assertNotNull(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
-            assertEquals(3, wb.getNumberOfSheets());
+            assertNotNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("2000")));
+            assertNotNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("6000")));
+            assertEquals(7, wb.getNumberOfSheets());
         }
     }
 
     private static String displayOf(org.apache.poi.ss.usermodel.Cell cell,
                                    org.apache.poi.ss.usermodel.FormulaEvaluator ev) {
+        if (cell == null) {
+            return "-";
+        }
         CellType type = cell.getCellType();
         if (type == CellType.FORMULA && ev != null) {
             org.apache.poi.ss.usermodel.CellValue cv = ev.evaluate(cell);
@@ -489,6 +549,122 @@ class ModelProdSalesFinalExportSheetsTest {
             return String.valueOf((long) Math.rint(v));
         }
         return String.valueOf(v);
+    }
+
+    @Test
+    void dataAndFormulaSummarySheetsMatchCellForCell() throws Exception {
+        byte[] onePlant = buildMinimalBundle();
+        byte[] twoPlants = buildBundle(true, true, "1000");
+        assertSummaryPairIdentical(onePlant, "单厂 1000");
+        assertSummaryPairIdentical(twoPlants, "双厂 1000+5000");
+    }
+
+    private static void assertSummaryPairIdentical(byte[] bundle, String label) throws Exception {
+        List<Integer> years = List.of(2026, 2027);
+        byte[] adapted = ModelProdSalesBundleSourceAdapter.adapt(bundle, years);
+        ModelProdSalesIntegrateEngine engine = new ModelProdSalesIntegrateEngine();
+        ModelProdSalesIntegrateResult formulaResult = engine.integrate(adapted, true, years, false);
+        ModelProdSalesIntegrateResult dataResult = engine.integrate(adapted, false, years, false);
+        try (Workbook formulaWb = ModelProdSalesPoiBootstrap.openWorkbook(formulaResult.getWorkbookBytes(), "f");
+             Workbook dataWb = ModelProdSalesPoiBootstrap.openWorkbook(dataResult.getWorkbookBytes(), "d")) {
+            org.apache.poi.ss.usermodel.FormulaEvaluator formulaEv =
+                    formulaWb.getCreationHelper().createFormulaEvaluator();
+            org.apache.poi.ss.usermodel.FormulaEvaluator dataEv =
+                    dataWb.getCreationHelper().createFormulaEvaluator();
+            compareLogicSheet(formulaWb, dataWb, formulaEv, dataEv,
+                    ModelProdSalesConstants.SUMMARY_SHEET_NAME, label);
+            compareLogicSheet(formulaWb, dataWb, formulaEv, dataEv,
+                    ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME, label);
+        }
+    }
+
+    private static void compareLogicSheet(Workbook formulaWb, Workbook dataWb,
+                                          org.apache.poi.ss.usermodel.FormulaEvaluator formulaEv,
+                                          org.apache.poi.ss.usermodel.FormulaEvaluator dataEv,
+                                          String sheetName, String label) {
+        Sheet formulaSheet = formulaWb.getSheet(sheetName);
+        Sheet dataSheet = dataWb.getSheet(sheetName);
+        assertNotNull(formulaSheet, label + " 公式版缺 " + sheetName);
+        assertNotNull(dataSheet, label + " 数据版缺 " + sheetName);
+        assertEquals(mergeKeys(formulaSheet), mergeKeys(dataSheet),
+                label + "「" + sheetName + "」合并区不一致");
+
+        int lastRow = Math.max(formulaSheet.getLastRowNum(), dataSheet.getLastRowNum());
+        int formulaCells = 0;
+        int literalCells = 0;
+        List<String> diffs = new ArrayList<String>();
+        for (int r = 0; r <= lastRow; r++) {
+            Row formulaRow = formulaSheet.getRow(r);
+            Row dataRow = dataSheet.getRow(r);
+            int lastCol = Math.max(lastCell(formulaRow), lastCell(dataRow));
+            for (int c = 0; c <= lastCol; c++) {
+                org.apache.poi.ss.usermodel.Cell formulaCell = formulaRow == null ? null : formulaRow.getCell(c);
+                org.apache.poi.ss.usermodel.Cell dataCell = dataRow == null ? null : dataRow.getCell(c);
+                String formulaLogic = logicOf(formulaCell);
+                String dataLogic = logicOf(dataCell);
+                if ("FORMULA".equals(kindOf(formulaCell))) {
+                    formulaCells++;
+                } else if (!formulaLogic.isEmpty()) {
+                    literalCells++;
+                }
+                if (!formulaLogic.equals(dataLogic)) {
+                    if (diffs.size() < 12) {
+                        diffs.add(sheetName + " " + cellRef(r, c)
+                                + " 公式版=[" + formulaLogic + "] 数据版=[" + dataLogic + "]");
+                    }
+                    continue;
+                }
+                String formulaValue = displayOf(formulaCell, formulaEv);
+                String dataValue = displayOf(dataCell, dataEv);
+                if (!formulaValue.equals(dataValue) && diffs.size() < 12) {
+                    diffs.add(sheetName + " " + cellRef(r, c)
+                            + " 公式相同但求值不同 公式版=" + formulaValue + " 数据版=" + dataValue
+                            + " 式=" + formulaLogic);
+                }
+            }
+        }
+        assertTrue(formulaCells > 0, label + "「" + sheetName + "」应有公式格");
+        assertTrue(diffs.isEmpty(),
+                label + "「" + sheetName + "」不一致，公式格 " + formulaCells
+                        + "，字面格 " + literalCells + "\n" + String.join("\n", diffs));
+    }
+
+    private static String kindOf(org.apache.poi.ss.usermodel.Cell cell) {
+        if (cell == null || cell.getCellType() == CellType.BLANK) {
+            return "BLANK";
+        }
+        return cell.getCellType().name();
+    }
+
+    /** 公式格记公式文本，其余格记显示值。空白记空串。 */
+    private static String logicOf(org.apache.poi.ss.usermodel.Cell cell) {
+        if (cell == null || cell.getCellType() == CellType.BLANK) {
+            return "";
+        }
+        if (cell.getCellType() == CellType.FORMULA) {
+            return cell.getCellFormula();
+        }
+        return displayOf(cell, null);
+    }
+
+    private static int lastCell(Row row) {
+        if (row == null || row.getLastCellNum() < 0) {
+            return -1;
+        }
+        return row.getLastCellNum() - 1;
+    }
+
+    private static String cellRef(int row0, int col0) {
+        return org.apache.poi.ss.util.CellReference.convertNumToColString(col0) + (row0 + 1);
+    }
+
+    private static java.util.Set<String> mergeKeys(Sheet sheet) {
+        java.util.Set<String> keys = new java.util.TreeSet<String>();
+        for (int i = 0; i < sheet.getNumMergedRegions(); i++) {
+            org.apache.poi.ss.util.CellRangeAddress region = sheet.getMergedRegion(i);
+            keys.add(region.formatAsString());
+        }
+        return keys;
     }
 
     private static byte[] buildMinimalBundle() throws Exception {

@@ -1010,6 +1010,19 @@ public class OutThController {
         }
     }
 
+    @PutMapping("/forms/{id}/admin-remarks")
+    public Result<?> saveAdminRemarks(@PathVariable Long id, @RequestBody Map<String, Object> body, HttpServletRequest request) {
+        try {
+            Map<String, Object> data = outThService.saveAdminRemarks(id, body, username(request));
+            if (data == null) return Result.error("单据不存在");
+            return Result.success("备注已保存", data);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
     @PutMapping("/forms/{id}/status")
     public Result<?> changeFormStatus(@PathVariable Long id, @RequestBody Map<String, Object> body, HttpServletRequest request) {
         try {

@@ -65,6 +65,56 @@
         </div>
       </section>
 
+      <section class="ops-panel rds-log-panel">
+        <div class="ops-panel__head">
+          <h2>监视日志</h2>
+          <span class="rds-head-meta">本机扫描记录 · {{ logTotal }} 条</span>
+        </div>
+        <div class="ops-panel__body rds-log-body">
+          <div class="rds-log-filters">
+            <el-date-picker
+              v-model="logDate"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="日志日期"
+              size="small"
+              :clearable="false"
+              @change="onLogFilterChange"
+            />
+            <el-select v-model="logKind" size="small" class="rds-log-kind" @change="onLogFilterChange">
+              <el-option label="全部" value="all" />
+              <el-option label="未入库与失败" value="problem" />
+              <el-option label="已上传" value="uploaded" />
+              <el-option label="扫描开始/结束" value="scan" />
+            </el-select>
+            <el-input
+              v-model="logKeyword"
+              size="small"
+              clearable
+              placeholder="关键字"
+              class="rds-log-keyword"
+              @keyup.enter="onLogFilterChange"
+              @clear="onLogFilterChange"
+            />
+            <el-button size="small" :loading="logLoading" @click="loadWatchLogs">查询</el-button>
+          </div>
+          <el-table
+            v-loading="logLoading"
+            :data="logRows"
+            border
+            stripe
+            size="small"
+            height="220"
+            class="rds-log-table"
+            empty-text="这一天没有监视日志"
+            :row-class-name="logRowClass"
+          >
+            <el-table-column prop="loggedAt" label="时间" width="170" />
+            <el-table-column prop="message" label="记录" min-width="280" show-overflow-tooltip />
+          </el-table>
+        </div>
+      </section>
+
       <section class="ops-panel rds-table-panel">
         <div class="ops-panel__body rds-table-body">
           <el-tabs v-if="sheets.length" v-model="sheetId" class="rds-tabs" @tab-change="onSheetChange">
@@ -157,6 +207,7 @@ import {
   listDates,
   listFiles,
   listSheets,
+  listWatchLogs,
   queryRows
 } from '../api/poi'
 
@@ -183,7 +234,13 @@ export default {
       downloading: false,
       importVisible: false,
       importFile: null,
-      fileList: []
+      fileList: [],
+      logDate: '',
+      logKind: 'all',
+      logKeyword: '',
+      logRows: [],
+      logTotal: 0,
+      logLoading: false
     }
   },
   mounted() {
@@ -196,9 +253,11 @@ export default {
     } catch (e) {
       /* ignore */
     }
+    this.logDate = this.todayText()
     this.reloadAll().finally(() => {
       this.bootstrapping = false
     })
+    this.loadWatchLogs()
   },
   beforeUnmount() {
     document.documentElement.classList.remove('ops-embed-root')
@@ -218,6 +277,45 @@ export default {
     },
     sheetLabel(s) {
       return `${s.sheetName}（${s.rowCount}）`
+    },
+    todayText() {
+      const d = new Date()
+      const m = String(d.getMonth() + 1).padStart(2, '0')
+      const day = String(d.getDate()).padStart(2, '0')
+      return `${d.getFullYear()}-${m}-${day}`
+    },
+    logRowClass({ row }) {
+      if (!row) return ''
+      if (row.eventKind === 'failed' || row.eventKind === 'rejected') return 'is-log-bad'
+      if (row.eventKind === 'uploaded') return 'is-log-ok'
+      return ''
+    },
+    onLogFilterChange() {
+      this.loadWatchLogs()
+    },
+    async loadWatchLogs() {
+      if (!this.logDate) this.logDate = this.todayText()
+      this.logLoading = true
+      try {
+        const res = await listWatchLogs({
+          date: this.logDate,
+          keyword: this.logKeyword || undefined,
+          eventKind: this.logKind || undefined,
+          page: 1,
+          pageSize: 200
+        })
+        if (res && res.code === 200 && res.data) {
+          this.logRows = res.data.rows || []
+          this.logTotal = Number(res.data.total) || 0
+        } else {
+          this.logRows = []
+          this.logTotal = 0
+        }
+      } catch (e) {
+        ElMessage.error(e.message || '监视日志加载失败')
+      } finally {
+        this.logLoading = false
+      }
     },
     formatSize(n) {
       const v = Number(n) || 0
@@ -440,6 +538,33 @@ export default {
 }
 .rds-file__warn {
   color: #a15c12;
+}
+.rds-log-panel {
+  flex-shrink: 0;
+}
+.rds-log-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px !important;
+}
+.rds-log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.rds-log-kind {
+  width: 150px;
+}
+.rds-log-keyword {
+  width: min(240px, 40vw);
+}
+.rds-log-table :deep(.is-log-bad) {
+  --el-table-tr-bg-color: #fff6f0;
+}
+.rds-log-table :deep(.is-log-ok) {
+  --el-table-tr-bg-color: #f3faf4;
 }
 .rds-table-panel {
   flex: 1;

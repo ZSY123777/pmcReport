@@ -972,13 +972,17 @@ public class OutThFormOperations {
         List<String> errors = new ArrayList<>();
         LinkedHashSet<String> okFormNos = new LinkedHashSet<>();
         List<String> okLineBits = new ArrayList<>();
+        Map<String, List<String>> extendedBitsByForm = new LinkedHashMap<>();
         Set<Long> usedLineIds = new LinkedHashSet<>();
         for (int i = 0; i < rows.size(); i++) {
             Map<String, Object> row = rows.get(i);
             try {
                 String formNo = saveSingleExtendedEntry(row, actor, customsModels, usedLineIds);
                 updated++;
-                if (!formNo.isEmpty()) okFormNos.add(formNo);
+                if (!formNo.isEmpty()) {
+                    okFormNos.add(formNo);
+                    extendedBitsByForm.computeIfAbsent(formNo, k -> new ArrayList<>()).add(extendedContentLine(row));
+                }
                 String model = s(row.get("model"));
                 if (!model.isEmpty() && okLineBits.size() < 8) {
                     okLineBits.add(formNo + "/" + model);
@@ -1013,7 +1017,73 @@ public class OutThFormOperations {
         out.put("errorCount", errors.size());
         out.put("errors", errors);
         out.put("formNos", new ArrayList<>(okFormNos));
+        promoteSavedFormsToSent(okFormNos, extendedBitsByForm, actor, customsModels, out);
         return out;
+    }
+
+    /** 扩展录入保存成功的单据：待办且扩展录入已齐则自动转为已外发，并私信创建人录入内容。 */
+    private void promoteSavedFormsToSent(Set<String> formNos, Map<String, List<String>> contentByForm,
+                                         String actor, Set<String> customsModels, Map<String, Object> out) {
+        List<String> changed = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        List<Map<String, Object>> failed = new ArrayList<>();
+        if (formNos != null) {
+            for (String formNo : formNos) {
+                if (s(formNo).isEmpty()) continue;
+                OutThForm form = outThFormMapper.selectOne(new QueryWrapper<OutThForm>()
+                        .eq("form_no", formNo)
+                        .orderByDesc("id")
+                        .last("OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"));
+                if (form == null || form.getId() == null) continue;
+                String status = OutThFormFields.normalizeFormStatus(form.getStatus());
+                String statusNote;
+                if ("结案".equals(status)) {
+                    skipped.add(formNo);
+                    statusNote = "单据已结案，未改状态";
+                } else if ("已外发".equals(status)) {
+                    skipped.add(formNo);
+                    statusNote = "单据已是已外发";
+                } else {
+                    try {
+                        changeFormStatus(form.getId(), "已外发", "扩展录入保存后自动转为已外发",
+                                null, actor, customsModels);
+                        changed.add(formNo);
+                        statusNote = "已自动转为已外发";
+                    } catch (IllegalArgumentException ex) {
+                        Map<String, Object> fail = new LinkedHashMap<>();
+                        fail.put("formNo", formNo);
+                        fail.put("message", ex.getMessage());
+                        failed.add(fail);
+                        statusNote = "未转为已外发：" + ex.getMessage();
+                    }
+                }
+                List<String> bits = contentByForm == null ? List.of() : contentByForm.getOrDefault(formNo, List.of());
+                notifyExtendedSafe(formNo, bits, statusNote, actor, s(form.getCreatedBy()));
+            }
+        }
+        out.put("statusChanged", changed);
+        out.put("statusSkipped", skipped);
+        out.put("statusFailed", failed);
+    }
+
+    private static String extendedContentLine(Map<String, Object> row) {
+        String model = s(row == null ? null : row.get("model"));
+        List<String> parts = new ArrayList<>();
+        appendNamed(parts, "运单号", row == null ? null : row.get("waybillNo"));
+        appendNamed(parts, "PO&样品", row == null ? null : row.get("poSample"));
+        appendNamed(parts, "版本", row == null ? null : row.get("version"));
+        appendNamed(parts, "仓位", row == null ? null : row.get("warehouseLocation"));
+        appendNamed(parts, "数量（PC）", row == null ? null : row.get("quantityPc"));
+        appendNamed(parts, "物料备注", row == null ? null : row.get("remark"));
+        appendNamed(parts, "OA号", row == null ? null : row.get("oaNo"));
+        String head = model.isEmpty() ? "明细" : ("料号 " + model);
+        return parts.isEmpty() ? head : head + "：" + String.join("，", parts);
+    }
+
+    private static void appendNamed(List<String> parts, String label, Object raw) {
+        String v = s(raw);
+        if (v.isEmpty() || parts == null) return;
+        parts.add(label + " " + v);
     }
 
     /** @return 实际保存的单号 */
@@ -1063,7 +1133,7 @@ public class OutThFormOperations {
             outThFormMapper.updateById(form);
         }
 
-        String poSample = meaningful(s(row.get("poSample")));
+        String poSample = meaningful(OutThUnifiedFields.normalizePoSample(row.get("poSample")));
         if (poSample.isEmpty()) {
             throw new IllegalArgumentException("请填写必填项：「PO&样品」");
         }
@@ -1858,6 +1928,106 @@ public class OutThFormOperations {
         } catch (Exception ignore) {
             /* 飞书失败不阻断 */
         }
+    }
+
+    private void notifyExtendedSafe(String formNo, List<String> lines, String statusNote,
+                                    String username, String createdBy) {
+        if (outThFormChangeNotifyService == null) return;
+        try {
+            outThFormChangeNotifyService.notifyExtendedEntry(formNo, lines, statusNote, username, createdBy);
+        } catch (Exception ignore) {
+            /* 飞书失败不阻断 */
+        }
+    }
+
+    private void notifyAdminRemarkSafe(String formNo, String formRemark, List<String> lineBits,
+                                       String username, String createdBy) {
+        if (outThFormChangeNotifyService == null) return;
+        try {
+            outThFormChangeNotifyService.notifyAdminRemark(formNo, formRemark, lineBits, username, createdBy);
+        } catch (Exception ignore) {
+            /* 飞书失败不阻断 */
+        }
+    }
+
+    /**
+     * 物料管理员备注：表单备注写单头，物料备注写对应物料行。
+     * formRemark 键缺省则不改单头；lines 缺省则不改行备注。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> saveAdminRemarks(Long formId, Map<String, Object> payload, String username, Set<String> customsModels) {
+        String actor = s(username);
+        if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
+        if (formId == null || formId <= 0) throw new IllegalArgumentException("单据 ID 无效");
+        if (payload == null) throw new IllegalArgumentException("请填写备注");
+        OutThForm form = outThFormMapper.selectById(formId);
+        if (form == null) throw new IllegalArgumentException("单据不存在");
+
+        List<String> bits = new ArrayList<>();
+        boolean any = false;
+        if (payload.containsKey("formRemark")) {
+            String before = s(form.getRemark());
+            String next = s(payload.get("formRemark"));
+            if (next.length() > 2000) throw new IllegalArgumentException("表单备注不能超过 2000 字");
+            if (!before.equals(next)) {
+                form.setRemark(next);
+                stampUpdateForm(form, actor);
+                outThFormMapper.updateById(form);
+                bits.add("表单备注：「" + (before.isEmpty() ? "（空）" : before) + "」→「"
+                        + (next.isEmpty() ? "（空）" : next) + "」");
+                any = true;
+            }
+        }
+        if (payload.containsKey("lines")) {
+            Object raw = payload.get("lines");
+            if (!(raw instanceof List<?>)) throw new IllegalArgumentException("物料备注格式无效");
+            List<OutThFormLine> lines = safeSelectLines(formId);
+            Map<Long, OutThFormLine> byId = new LinkedHashMap<>();
+            for (OutThFormLine line : lines) {
+                if (line != null && line.getId() != null) byId.put(line.getId(), line);
+            }
+            for (Object item : (List<?>) raw) {
+                if (!(item instanceof Map<?, ?>)) continue;
+                Map<?, ?> row = (Map<?, ?>) item;
+                Long lineId = parseLongId(row.get("id"));
+                if (lineId == null) lineId = parseLongId(row.get("lineId"));
+                if (lineId == null) throw new IllegalArgumentException("物料备注缺少明细行 id");
+                OutThFormLine line = byId.get(lineId);
+                if (line == null) throw new IllegalArgumentException("单据下未找到明细行 id=" + lineId);
+                String next = s(row.get("remark"));
+                if (next.length() > 2000) throw new IllegalArgumentException("物料备注不能超过 2000 字");
+                Long legacyId = line.getLegacyDetailId();
+                if (legacyId == null || legacyId <= 0) {
+                    throw new IllegalArgumentException("料号 " + s(line.getModel()) + " 无关联物料行，无法保存物料备注");
+                }
+                OutThDetail detail = outThDetailMapper.selectById(legacyId);
+                if (detail == null) {
+                    throw new IllegalArgumentException("料号 " + s(line.getModel()) + " 的物料行不存在");
+                }
+                String before = s(detail.getRemark());
+                if (before.equals(next)) continue;
+                String keptCreatedBy = detail.getCreatedBy();
+                LocalDateTime keptCreatedAt = detail.getCreatedAt();
+                detail.setRemark(next);
+                preserveDetailAuditFields(detail, keptCreatedBy, keptCreatedAt);
+                detail.setUpdatedAt(LocalDateTime.now());
+                detail.setUpdatedBy(actor);
+                outThDetailMapper.updateById(detail);
+                String model = s(line.getModel());
+                String scope = model.isEmpty() ? ("行" + line.getLineNo()) : model;
+                bits.add("物料备注 " + scope + "：「" + (before.isEmpty() ? "（空）" : before) + "」→「"
+                        + (next.isEmpty() ? "（空）" : next) + "」");
+                any = true;
+            }
+        }
+        if (any) {
+            String detail = OutThOpChangeDiff.buildDetail("物料管理员备注", bits);
+            writeOpLog(formId, form.getFormNo(), "update", detail, actor);
+            notifyAdminRemarkSafe(form.getFormNo(), s(form.getRemark()), bits, actor, s(form.getCreatedBy()));
+        }
+        Map<String, Object> result = getForm(formId, customsModels);
+        if (result != null) result.put("adminRemarkChanged", any);
+        return result;
     }
 
     private void notifyCreatedSafe(String formNo, Long formId, int lineCount, String username,

@@ -14,6 +14,8 @@ import org.springframework.web.multipart.MultipartFile;
 import javax.sql.DataSource;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.Date;
 import java.sql.PreparedStatement;
@@ -254,15 +256,27 @@ public class RdDemandShareService {
         Map<String, Object> raw = found.get(0);
         List<String> columns = objectMapper.readValue(String.valueOf(raw.get("columnsJson")), COLUMNS_TYPE);
         List<Map<String, String>> rows = objectMapper.readValue(String.valueOf(raw.get("rowsJson")), ROWS_TYPE);
+        Map<String, String> monthLabels = RdDemandExcelParser.monthSerialHeaderRenames(columns);
+        if (!monthLabels.isEmpty()) {
+            List<String> labeled = new ArrayList<>();
+            for (String column : columns) {
+                labeled.add(monthLabels.getOrDefault(column, column));
+            }
+            columns = labeled;
+        }
         int total = rows.size();
         int from = Math.min((p - 1) * size, total);
         int to = Math.min(from + size, total);
+        List<Map<String, String>> pageRows = new ArrayList<>();
+        for (Map<String, String> row : rows.subList(from, to)) {
+            pageRows.add(RdDemandExcelParser.renameRowKeys(row, monthLabels));
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("sheetId", sheetId);
         result.put("sheetName", raw.get("sheetName"));
         result.put("headerRow", raw.get("headerRow"));
         result.put("columns", columns);
-        result.put("rows", rows.subList(from, to));
+        result.put("rows", pageRows);
         result.put("total", total);
         result.put("page", p);
         result.put("pageSize", size);
@@ -537,6 +551,167 @@ public class RdDemandShareService {
         return row;
     }
 
+    /**
+     * 监视程序日志只写本地库。同一时刻、同一句话不重复插入。
+     * body 可以是单条 {loggedAt, message}，或 {lines:[...]}。
+     */
+    public Map<String, Object> appendWatchLogs(Map<String, Object> body) {
+        ensureLocal();
+        List<Map<String, String>> lines = new ArrayList<>();
+        if (body != null && body.get("lines") instanceof List) {
+            for (Object item : (List<?>) body.get("lines")) {
+                if (item instanceof Map) {
+                    lines.add(readLogLine((Map<?, ?>) item));
+                }
+            }
+        } else if (body != null) {
+            lines.add(readLogLine(body));
+        }
+        if (lines.isEmpty()) {
+            throw new RdDemandRejectException("没有要记录的日志");
+        }
+        if (lines.size() > 500) {
+            throw new RdDemandRejectException("一次最多记录 500 条");
+        }
+        JdbcTemplate jdbc = localJdbc();
+        int inserted = 0;
+        for (Map<String, String> line : lines) {
+            String message = line.get("message");
+            if (message == null || message.trim().isEmpty()) {
+                continue;
+            }
+            message = message.trim();
+            if (message.length() > 2000) {
+                message = message.substring(0, 2000);
+            }
+            LocalDateTime at = parseLogTime(line.get("loggedAt"));
+            String kind = watchEventKind(message);
+            String hash = sha256(TS.format(at) + "\n" + message);
+            int n = jdbc.update(
+                    "IF NOT EXISTS (SELECT 1 FROM dbo.rd_demand_watch_log WHERE msg_hash = ?) "
+                            + "INSERT INTO dbo.rd_demand_watch_log (logged_at, event_kind, message, msg_hash) VALUES (?, ?, ?, ?)",
+                    hash, Timestamp.valueOf(at), kind, message, hash);
+            inserted += n;
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("received", lines.size());
+        out.put("inserted", inserted);
+        return out;
+    }
+
+    public Map<String, Object> pageWatchLogs(String date, String keyword, String eventKind, Integer page, Integer pageSize) {
+        ensureLocal();
+        LocalDate day = (date == null || date.trim().isEmpty()) ? LocalDate.now() : parseDate(date.trim());
+        int size = pageSize == null || pageSize < 1 ? 100 : Math.min(pageSize, 200);
+        int pageNo = page == null || page < 1 ? 1 : page;
+        int offset = (pageNo - 1) * size;
+        String word = keyword == null ? "" : keyword.trim();
+        String kind = eventKind == null ? "" : eventKind.trim();
+        List<Object> args = new ArrayList<>();
+        StringBuilder where = new StringBuilder(" WHERE logged_at >= ? AND logged_at < ?");
+        args.add(Timestamp.valueOf(day.atStartOfDay()));
+        args.add(Timestamp.valueOf(day.plusDays(1).atStartOfDay()));
+        if (!word.isEmpty()) {
+            where.append(" AND message LIKE ? ESCAPE '\\'");
+            args.add("%" + escapeLike(word) + "%");
+        }
+        if ("problem".equals(kind)) {
+            where.append(" AND event_kind IN ('failed', 'rejected')");
+        } else if ("scan".equals(kind)) {
+            where.append(" AND event_kind IN ('start', 'end')");
+        } else if (!kind.isEmpty() && !"all".equals(kind)) {
+            where.append(" AND event_kind = ?");
+            args.add(kind);
+        }
+        JdbcTemplate jdbc = localJdbc();
+        Integer total = jdbc.queryForObject(
+                "SELECT COUNT(1) FROM dbo.rd_demand_watch_log" + where, Integer.class, args.toArray());
+        List<Object> pageArgs = new ArrayList<>(args);
+        pageArgs.add(offset);
+        pageArgs.add(size);
+        List<Map<String, Object>> rows = jdbc.query(
+                "SELECT id, logged_at, event_kind, message FROM dbo.rd_demand_watch_log"
+                        + where + " ORDER BY logged_at DESC, id DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
+                (rs, i) -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("id", rs.getLong("id"));
+                    row.put("loggedAt", formatTs(rs.getTimestamp("logged_at")));
+                    row.put("eventKind", rs.getString("event_kind"));
+                    row.put("message", rs.getString("message"));
+                    return row;
+                },
+                pageArgs.toArray());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("date", day.toString());
+        out.put("total", total == null ? 0 : total);
+        out.put("page", pageNo);
+        out.put("pageSize", size);
+        out.put("rows", rows);
+        return out;
+    }
+
+    private static Map<String, String> readLogLine(Map<?, ?> raw) {
+        Map<String, String> line = new LinkedHashMap<>();
+        Object at = raw.get("loggedAt");
+        Object message = raw.get("message");
+        line.put("loggedAt", at == null ? "" : String.valueOf(at));
+        line.put("message", message == null ? "" : String.valueOf(message));
+        return line;
+    }
+
+    private static LocalDateTime parseLogTime(String text) {
+        if (text == null || text.trim().isEmpty()) {
+            return LocalDateTime.now();
+        }
+        String value = text.trim().replace('T', ' ');
+        if (value.length() >= 19) {
+            value = value.substring(0, 19);
+        }
+        try {
+            return LocalDateTime.parse(value, TS);
+        } catch (Exception e) {
+            return LocalDateTime.now();
+        }
+    }
+
+    static String watchEventKind(String message) {
+        String text = message == null ? "" : message;
+        if (text.contains("开始扫描")) {
+            return "start";
+        }
+        if (text.contains("扫描结束")) {
+            return "end";
+        }
+        if (text.contains("已上传")) {
+            return "uploaded";
+        }
+        if (text.contains("未入库")) {
+            return "rejected";
+        }
+        if (text.contains("失败") || text.contains("不可用") || text.contains("无响应")) {
+            return "failed";
+        }
+        return "info";
+    }
+
+    private static String escapeLike(String word) {
+        return word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
+    private static String sha256(String raw) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] dig = md.digest(raw.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(dig.length * 2);
+            for (byte b : dig) {
+                sb.append(String.format("%02x", b & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return Integer.toHexString(raw.hashCode());
+        }
+    }
+
     private JdbcTemplate localJdbc() {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         jdbc.setQueryTimeout(600);
@@ -551,7 +726,9 @@ public class RdDemandShareService {
             if (localReady) {
                 return;
             }
-            RdDemandSchema.ensure(localJdbc());
+            JdbcTemplate local = localJdbc();
+            RdDemandSchema.ensure(local);
+            RdDemandSchema.ensureWatchLog(local);
             localReady = true;
         }
     }

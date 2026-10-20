@@ -107,9 +107,11 @@ feishu:
     outth-form:
       form-link-base: ${OUTTH_FORM_LINK_BASE:http://10.162.122.141/outTH/}
 
-# 生产进程只读本库。共享目录入库由本地 Windows 写入后再复制过来，这里不要反向复制。
+# 生产进程只读本库。共享目录入库由本地 Windows 写入后再复制过来，这里不要反向复制/盯盘。
 rd-demand:
   prod-copy:
+    enabled: false
+  watch:
     enabled: false
 
 # 日志配置（生产环境使用info级别；瓶颈过程明细不打控制台）

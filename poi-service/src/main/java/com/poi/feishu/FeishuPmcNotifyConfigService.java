@@ -541,6 +541,48 @@ public class FeishuPmcNotifyConfigService {
         return outthChannelEnabled(CHANNEL_IMAGE);
     }
 
+    /** 外发单据提醒机器人已启用（创建人单独私信不依赖「私信事项」勾选） */
+    public boolean isOutthBotEnabled() {
+        try {
+            FeishuBot bot = findByFeature(FEATURE_OUTTH_FORM);
+            if (bot == null) bot = findByKey(BOT_PMC);
+            return bot != null && Boolean.TRUE.equals(bot.getEnabled());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 只解析单据创建人（须有 open_id） */
+    public AtMention resolveCreatorMention(String creatorUsername) {
+        LinkedHashMap<String, AtMention> byOpenId = new LinkedHashMap<>();
+        addRecipientByUsername(byOpenId, creatorUsername, "创建人");
+        if (byOpenId.isEmpty()) return null;
+        return byOpenId.values().iterator().next();
+    }
+
+    public String describeCreatorRecipient(String creatorUsername) {
+        AtMention m = resolveCreatorMention(creatorUsername);
+        if (m == null) return "";
+        return StringUtils.hasText(m.getName()) ? m.getName().trim() : m.getOpenId();
+    }
+
+    /** 私信文本只发给单据创建人 */
+    public int sendTextToCreatorOnly(String text, String creatorUsername) {
+        if (!StringUtils.hasText(text) || !isOutthBotEnabled()) return 0;
+        FeishuBot bot = findByFeature(FEATURE_OUTTH_FORM);
+        if (bot == null) bot = findByKey(BOT_PMC);
+        String body = stripAtTagsForDm(text);
+        if (!StringUtils.hasText(body)) return 0;
+        String[] cred = resolveDmCredentials(bot);
+        if (cred == null) {
+            log.warn("私信凭证未配置，跳过创建人私信");
+            return 0;
+        }
+        AtMention m = resolveCreatorMention(creatorUsername);
+        if (m == null || !StringUtils.hasText(m.getOpenId())) return 0;
+        return feishuOpenApiClient.sendTextToOpenId(cred[0], cred[1], m.getOpenId(), body) ? 1 : 0;
+    }
+
     /** 该事项是否私信给单据创建人 + 物料管理员 */
     public boolean shouldDmEvent(String eventKey) {
         FeishuBot bot = findByFeature(FEATURE_OUTTH_FORM);

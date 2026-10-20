@@ -522,6 +522,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
     }
 
     private static void writeStyledDataRow(Row row, String[] vals, DateCols cols, Styles styles, int bizCol) {
+        row.setHeightInPoints(14f);
         String biz = cellAt(vals, bizCol);
         boolean percentRow = ModelProdSalesPercentSupport.isPercentBiz(biz);
         int n = Math.max(cols.totalCols, vals == null ? 0 : vals.length);
@@ -643,7 +644,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
 
     /**
      * 日期模板动态列（无桥接）：
-     * 历史周（过期、本年优先）→ 近 N 月周列 → 其后滚动月列（可跨年）。
+     * 历史周 → 锚点起全部滚动月都展开为周列（不再有月列）。
      */
     static final class DateCols {
         final java.time.YearMonth anchor;
@@ -664,11 +665,9 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         private DateCols(java.time.YearMonth anchor) {
             this.anchor = anchor == null ? java.time.YearMonth.now() : anchor;
             this.rollingMonths = resolveRollingMonths(this.anchor);
-            this.weekOnly = new ArrayList<>(rollingMonths.subList(0,
-                    Math.min(NEAR_TERM_WEEK_MONTHS, rollingMonths.size())));
-            this.monthOnly = rollingMonths.size() <= NEAR_TERM_WEEK_MONTHS
-                    ? new ArrayList<>()
-                    : new ArrayList<>(rollingMonths.subList(NEAR_TERM_WEEK_MONTHS, rollingMonths.size()));
+            // 项目/填写表动态列全部是周，不再单列远窗月
+            this.weekOnly = new ArrayList<>(rollingMonths);
+            this.monthOnly = new ArrayList<>();
             this.historyWeeks = resolveHistoryMonths(this.anchor);
             this.fixedCount = ModelProdSalesHeaderCatalog.fillFixedHeaders().length;
             this.historyStart = fixedCount;
@@ -887,23 +886,23 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
      */
     private static int fixedColWidthChars(String header, boolean isBizCol) {
         if (isBizCol || "业务分类".equals(header)) {
-            return 34;
+            return 21;
         }
         if ("机种-DP/MRP".equals(header) || "大机种".equals(header)
                 || "WIP(换算成模块产出)".equals(header)) {
-            return 40;
+            return 18;
         }
         if ("项目号".equals(header) || "上月未开工单".equals(header)) {
-            return 20;
+            return 14;
         }
         if ("配置".equals(header) || "客户".equals(header) || "平台".equals(header)
                 || "量产PC".equals(header) || "RD/智禾 PC".equals(header)) {
-            return 18;
-        }
-        if ("PIC版本".equals(header) || "SM/MM".equals(header) || "部门".equals(header)) {
             return 12;
         }
-        return 14;
+        if ("PIC版本".equals(header) || "SM/MM".equals(header) || "部门".equals(header)) {
+            return 10;
+        }
+        return 11;
     }
 
     /**
@@ -1514,6 +1513,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             XSSFCellStyle textCenter = (XSSFCellStyle) wb.createCellStyle();
             textCenter.cloneStyleFrom(center);
             textCenter.setDataFormat(wb.createDataFormat().getFormat("@"));
+            textCenter.setWrapText(true);
 
             XSSFCellStyle percentCenter = (XSSFCellStyle) wb.createCellStyle();
             percentCenter.cloneStyleFrom(center);
@@ -1529,12 +1529,16 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             short textFmt = wb.createDataFormat().getFormat("@");
             CellStyle bizGreen = solidRgb(wb, (byte) 0xE8, (byte) 0xF5, (byte) 0xE9, null);
             bizGreen.setDataFormat(textFmt);
+            bizGreen.setWrapText(false);
             CellStyle bizBlue = solidRgb(wb, (byte) 0xE3, (byte) 0xF2, (byte) 0xFD, null);
             bizBlue.setDataFormat(textFmt);
+            bizBlue.setWrapText(false);
             CellStyle bizBlueOrange = solidRgb(wb, (byte) 0xE3, (byte) 0xF2, (byte) 0xFD, cycleOrange);
             bizBlueOrange.setDataFormat(textFmt);
+            bizBlueOrange.setWrapText(false);
             CellStyle bizYellow = solidRgb(wb, (byte) 0xFF, (byte) 0xF9, (byte) 0xE6, null);
             bizYellow.setDataFormat(textFmt);
+            bizYellow.setWrapText(false);
             // 周期动态列：同蓝底，黑字（业务分类格用橙色字）
             CellStyle cycleCenter = solidRgb(wb, (byte) 0xE3, (byte) 0xF2, (byte) 0xFD, null);
 

@@ -43,7 +43,63 @@ public class OutThFormChangeNotifyService {
         vars.put("状态后", nz(toStatus));
         vars.put("原因", reason == null ? "" : reason.trim());
         vars.put("链接", buildFormLink(null, formNo));
-        enqueueText(FeishuPmcNotifyConfigService.EVENT_STATUS, vars, createdBy);
+        enqueueText(FeishuPmcNotifyConfigService.EVENT_STATUS, vars, createdBy, false);
+        String payload = "";
+        try {
+            payload = configService.render(FeishuPmcNotifyConfigService.EVENT_STATUS, vars);
+        } catch (Exception ignore) {
+            payload = "";
+        }
+        if (!StringUtils.hasText(payload)) {
+            payload = "【外发泰国】状态变更\n单据号：" + nz(formNo)
+                    + "\n状态：" + nz(fromStatus) + " → " + nz(toStatus)
+                    + "\n原因：" + (reason == null || reason.trim().isEmpty() ? "—" : reason.trim())
+                    + "\n操作人：" + nz(username)
+                    + "\n打开单据：" + vars.get("链接");
+        }
+        enqueueCreatorOnly(FeishuPmcNotifyConfigService.EVENT_STATUS, formNo, payload, createdBy);
+    }
+
+    /**
+     * 扩展录入内容单独私信单据创建人。
+     */
+    @Async("feishuNotifyExecutor")
+    public void notifyExtendedEntry(String formNo, List<String> lines, String statusNote,
+                                    String username, String createdBy) {
+        String body = joinLines(lines);
+        StringBuilder sb = new StringBuilder();
+        sb.append("【外发泰国】扩展录入\n");
+        sb.append("单据号：").append(nz(formNo)).append('\n');
+        sb.append("操作人：").append(nz(username)).append('\n');
+        sb.append("状态：").append(StringUtils.hasText(statusNote) ? statusNote.trim() : "—").append('\n');
+        sb.append("内容：\n").append(body);
+        String link = buildFormLink(null, formNo);
+        if (StringUtils.hasText(link)) {
+            sb.append("\n打开单据：").append(link);
+        }
+        enqueueCreatorOnly("extended", formNo, sb.toString(), createdBy);
+    }
+
+    /**
+     * 物料管理员备注单独私信单据创建人。
+     */
+    @Async("feishuNotifyExecutor")
+    public void notifyAdminRemark(String formNo, String formRemark, List<String> lineBits,
+                                  String username, String createdBy) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("【外发泰国】物料管理员备注\n");
+        sb.append("单据号：").append(nz(formNo)).append('\n');
+        sb.append("操作人：").append(nz(username)).append('\n');
+        sb.append("表单备注：").append(StringUtils.hasText(formRemark) ? formRemark.trim() : "（空）").append('\n');
+        String bits = joinLines(lineBits);
+        if (StringUtils.hasText(bits) && !"—".equals(bits)) {
+            sb.append("本次变更：\n").append(bits);
+        }
+        String link = buildFormLink(null, formNo);
+        if (StringUtils.hasText(link)) {
+            sb.append("\n打开单据：").append(link);
+        }
+        enqueueCreatorOnly("admin_remark", formNo, sb.toString(), createdBy);
     }
 
     /**
@@ -152,12 +208,57 @@ public class OutThFormChangeNotifyService {
         }
     }
 
+    private void enqueueCreatorOnly(String eventKey, String formNo, String payload, String creatorUsername) {
+        if (!StringUtils.hasText(payload)) return;
+        try {
+            if (!configService.isOutthBotEnabled()) return;
+            outboxService.enqueueFresh(
+                    eventKey,
+                    formNo,
+                    FeishuPushOutboxService.CHANNEL_DM_CREATOR,
+                    FeishuPushOutboxService.MSG_TEXT,
+                    payload.trim(),
+                    creatorUsername);
+        } catch (Exception e) {
+            log.warn("飞书创建人私信入队失败 event={} formNo={}: {}", eventKey, formNo, e.getMessage());
+        }
+    }
+
+    private static String joinLines(List<String> lines) {
+        if (lines == null || lines.isEmpty()) return "—";
+        StringBuilder sb = new StringBuilder();
+        int n = 0;
+        for (String line : lines) {
+            if (!StringUtils.hasText(line)) continue;
+            if (n >= 40) {
+                sb.append("…");
+                break;
+            }
+            if (sb.length() > 0) sb.append('\n');
+            sb.append("- ").append(line.trim());
+            n++;
+            if (sb.length() > 1500) {
+                sb.append("…");
+                break;
+            }
+        }
+        return sb.length() == 0 ? "—" : sb.toString();
+    }
+
     private void enqueueText(String eventKey, Map<String, String> vars, String creatorUsername) {
+        enqueueText(eventKey, vars, creatorUsername, true);
+    }
+
+    /**
+     * @param includeDm false 时不走「创建人+物料管理员」私信，只保留群消息。
+     *                  状态变更改由 {@link #enqueueCreatorOnly} 单独私信创建人。
+     */
+    private void enqueueText(String eventKey, Map<String, String> vars, String creatorUsername, boolean includeDm) {
         String formNo = vars == null ? null : vars.get("单号");
         String creator = StringUtils.hasText(creatorUsername) ? creatorUsername.trim() : null;
         try {
             boolean group = configService.shouldPushText();
-            boolean dm = configService.shouldDmEvent(eventKey);
+            boolean dm = includeDm && configService.shouldDmEvent(eventKey);
             if (!group && !dm) return;
             String payload = configService.render(eventKey, vars);
             if (!StringUtils.hasText(payload)) {

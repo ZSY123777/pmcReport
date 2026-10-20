@@ -341,7 +341,7 @@
         <section id="g-fill" class="guide-sec">
           <h4>填写表 · 每一业务行</h4>
           <p class="guide-lead">
-            第二步模板里，一个项目是连续一组业务行。数量由填写人写入周列或月列。项目信息列按这一套<strong>真实纵向合并</strong>，业务分类不合并。
+            第二步模板里，一个项目是连续一组业务行。数量写入周列（表头全是周，没有月列）。项目信息列按这一套<strong>真实纵向合并</strong>，业务分类不合并。
             第三步：生成前校验销售预测厂别（不通过则失败）；写出求值后若「瓶颈投产-物料 &gt; 投产计划-DP」则标红并提醒，不中断。
           </p>
           <table class="guide-table guide-table--compact mps-row-table">
@@ -362,8 +362,8 @@
               </tr>
               <tr>
                 <td class="col-item">瓶颈物料</td>
-                <td class="col-src">手填数量。</td>
-                <td class="col-formula">厂别「瓶颈投产-物料」= 本行 × 该厂 Optics 投产厂别比例。模块投入的原料也取本行（再乘良率和模块比例）。</td>
+                <td class="col-src">生成前可手填。生成后本行改成公式，不再保留填写数值。</td>
+                <td class="col-formula">= SUM(1000 / 2000 / 5000 / 6000 上同一项目的「瓶颈投产-物料」)。模块投入仍读本行（此时已是各厂之和）。</td>
                 <td class="col-check">无单独上限。相对「投产计划-DP」的对比见生成后厂别表（空/0 按 0）。</td>
               </tr>
               <tr>
@@ -403,7 +403,7 @@
           <h4>厂别表 · 每一类别</h4>
           <p class="guide-lead">
             Sheet「1000 / 2000 / 5000 / 6000」。数量源来自 Sheet「项目」（旧文件可能仍叫「项目汇总」）。
-            先算周，月 = 该月四周之和。近窗有周列就引用该周，空周不把月摊进来；远窗没有周列时，周 = 源月 ÷ 4。公式版保留活公式，数据版落成数值。
+            先算周，月 = 该月四周之和。「项目」表头全是周，公式直接引用对应周，不再把月均分成四周。1000 / 2000 / 5000 / 6000 都会生成，没有数据的厂只留表头。公式版厂别表保留活公式，数据版厂别表落成数值。「汇总」和「集团汇总」两种版本都保留公式。
           </p>
           <table class="guide-table guide-table--compact mps-row-table">
             <thead>
@@ -418,7 +418,7 @@
               <tr>
                 <td class="col-item">销售预测</td>
                 <td class="col-src">「项目」销售预测整额。只有括号厂别等于本厂才写入，其它厂写 0。不乘光学投产厂别比例，也不看量产PC。</td>
-                <td class="col-formula">周 = 「项目」对应周（远窗为月÷4）。同 A–R 多套则把各套格子相加。月 = SUM(本月四周)。不匹配的厂整格为 0。无周期偏移。</td>
+                <td class="col-formula">周 = 「项目」对应周。同 A–R 多套则把各套格子相加。月 = SUM(本月四周)。不匹配的厂整格为 0。无周期偏移。</td>
                 <td class="col-check">生成前校验括号厂别唯一命中。本行不再做大小比较。</td>
               </tr>
               <tr>
@@ -435,8 +435,8 @@
               </tr>
               <tr>
                 <td class="col-item">瓶颈投产-物料</td>
-                <td class="col-src">「项目」瓶颈物料 × 本厂 Optics 投产厂别比例。不用周期、不用良率。</td>
-                <td class="col-formula">周 = 源周瓶颈 × 光学比例，与销售同一周，不前移。月 = SUM(四周)。</td>
+                <td class="col-src">直接填写的数值。生成时按当时「项目」瓶颈 × 本厂 Optics 投产厂别比例落成数，之后可手改。不用周期、不用良率。</td>
+                <td class="col-formula">周、月都是数值，不是公式。月 = 生成时该月四周之和。</td>
                 <td class="col-check">写出求值后与「投产计划-DP」同列比较：若更大则两行对应格标红，生成结束提醒。</td>
               </tr>
               <tr>
@@ -470,7 +470,7 @@
 
         <section id="g-sumrows" class="guide-sec">
           <h4>汇总 / 集团汇总 · 每一类别</h4>
-          <p class="guide-lead">「汇总」是项目级。「集团汇总」在汇总每一套上多插两行差异。手改厂别表后，汇总里的 SUM 会跟着变。</p>
+          <p class="guide-lead">「汇总」是项目级。「集团汇总」在汇总每一套上多插两行差异。公式版和数据版都保留这些公式。手改厂别表后，汇总里的 SUM、集团差异行会跟着变。</p>
           <table class="guide-table guide-table--compact mps-row-table">
             <thead>
               <tr>
@@ -484,7 +484,7 @@
               <tr>
                 <td class="col-item">汇总 · 销售预测</td>
                 <td class="col-src">「项目」销售预测全量，不按厂别拆开，也不把各厂销售加总（其它厂常为 0）。</td>
-                <td class="col-formula">周直链「项目」对应格（远窗为月÷4）。月 = SUM(四周)。</td>
+                <td class="col-formula">周直链「项目」对应周。月 = SUM(四周)。</td>
                 <td class="col-check">同填写行的厂别括号校验；本行不做大小比较。</td>
               </tr>
               <tr>

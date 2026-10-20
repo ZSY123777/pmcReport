@@ -13,7 +13,7 @@
 | 路由 | `/sysRecords/` |
 | 前端 | `budget/src/pages/sysRecords/` |
 | 后端 | `poi-service` `/sys-records/*` |
-| 一句话 | 超管查看统一业务审计、异常、SQL 补丁、飞书推送记录 |
+| 一句话 | 超管查看统一业务审计、异常、SQL 补丁、飞书推送，以及登录 Token |
 
 ---
 
@@ -25,8 +25,9 @@
 
 ## 3. 业务边界
 
-- Tab：业务审计 / 系统异常 / SQL补丁 / 飞书推送
-- 数据表：`sys_biz_audit_log`、`sys_exception_log`、`schema_patch_log`、`feishu_push_outbox`
+- Tab：业务审计 / 系统异常 / SQL补丁 / 飞书推送 / 登录 Token
+- 数据表：`sys_biz_audit_log`、`sys_exception_log`、`schema_patch_log`、`feishu_push_outbox`、`file_vault_token`
+- **登录 Token**：`GET /sys-records/tokens` 分页（用户名、状态），列表不返回 token 原文；`POST /sys-records/tokens/{id}/revoke` 吊销一条有效登录并清缓存，下次请求即失效。不进水位归档。概览 `tokens` 为当前有效条数（精确计数，表很小）
 - 写入一律异步，失败不影响主业务
 - **查询 &lt; 3 秒**：`LogQuerySupport` 语句超时 3s；列表 `OFFSET/FETCH`；有界/估算 COUNT；列表不拉 `detail_json` / `stack_trace` / `payload_text`（点「看」再取详情）；索引见 `sql/sys_log_query_perf_patch.sql`
 - **插入**：业务侧异步写入，单行 INSERT + 自增主键，正常不拖慢主业务；非聚集索引会略增写成本，可接受
@@ -62,5 +63,6 @@
 
 | 日期 | 说明 |
 |------|------|
+| 2026-10-16 | 登录 Token 管理：列表（不回原文）与单条吊销 |
 | 2026-10-15 | 运行态势 P0/P1：慢 SQL、HTTP、DB 池、JVM 阈值、任务/飞书/端口 |
 | 2026-10-14 | 首版：统一记录中心 + 业务审计落库 |

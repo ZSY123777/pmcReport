@@ -98,6 +98,20 @@ public final class ScheduledTaskDefinitions {
                 true,
                 false));
 
+        list.add(ScheduledTaskDefinition.cron(
+                "RdDemandWatchJob#scanOnce",
+                "RD共享目录盯盘",
+                "扫描共享盘 PMC（物控组&RD物料组) 下 *.xlsx：新文件或大小变化则入库本地并复制生产；密文走 Excel",
+                "poi-service",
+                "com.poi.rddemand.RdDemandWatchJob",
+                "scanOnce",
+                "RD",
+                "rd-demand.watch.cron",
+                "0 0 0/2 * * ?",
+                "rd-demand.watch.enabled",
+                true,
+                true));
+
         return Collections.unmodifiableList(list);
     }
 

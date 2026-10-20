@@ -85,6 +85,16 @@ class ModelProdSalesExcelFormulaTest {
     }
 
     @Test
+    void safeMultiplyCoercingDash_turnsDashTextIntoZero() {
+        String f = ModelProdSalesExcelFormula.safeMultiplyCoercingDash(
+                "IFERROR(ROUND(('项目'!BD16)*1,0),\"-\")", "'项目'!BD25");
+        assertTrue(f.contains("IFERROR(("), f);
+        assertTrue(f.contains("*1,0)"), f);
+        assertTrue(f.contains("'项目'!BD25"), f);
+        assertFalse(f.endsWith("\"-\")"), f);
+    }
+
+    @Test
     void sumRefsCoerced_guardsDashTextFromPlantSheets() {
         String s = ModelProdSalesExcelFormula.sumRefsCoerced("'1000'!B10", "'2000'!B10");
         assertTrue(s.contains("IFERROR('1000'!B10*1,0)"), s);

@@ -44,4 +44,12 @@ public class FileVaultToken {
 
     @TableField("created_at")
     private LocalDateTime createdAt;
+
+    /** 最近一次对齐时的用户资料与权限摘要；为空表示尚未对齐 */
+    @TableField("align_digest")
+    private String alignDigest;
+
+    /** 最近一次对齐成功时间；有效期从此顺延 */
+    @TableField("aligned_at")
+    private LocalDateTime alignedAt;
 }

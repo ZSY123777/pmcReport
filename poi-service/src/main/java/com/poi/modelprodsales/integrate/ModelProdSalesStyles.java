@@ -83,6 +83,9 @@ public final class ModelProdSalesStyles {
 
         this.blockData = fixedBlock(WHITE_FILL, HorizontalAlignment.CENTER, (short) 0, false);
         this.blockDataAccent = fixedBlock(WHITE_FILL, HorizontalAlignment.CENTER, (short) 0, false);
+        // 类别 / 业务分类左侧的项目信息列自动换行
+        ((XSSFCellStyle) this.blockData).setWrapText(true);
+        ((XSSFCellStyle) this.blockDataAccent).setWrapText(true);
         this.blockItem = fixedBlock(WHITE_FILL, HorizontalAlignment.LEFT, (short) 0, true);
         this.blockItemAccent = fixedBlock(ACCENT_MODULE_FILL, HorizontalAlignment.LEFT, (short) 0, true);
         this.blockPlain = fixedBlock(WHITE_FILL, HorizontalAlignment.GENERAL, (short) 0, false);

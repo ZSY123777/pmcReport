@@ -181,7 +181,7 @@ public final class ModelProdSalesBlockFormulaWriter {
                 }
                 if (itemIdx == 3) {
                     if (useBundle) {
-                        ModelProdSalesBlockFormulaWriter.writeBundleBottleneckMonthWeek(sheet, excelRow, year, month, monthCol, weekColFirst, weekColLast, styles, formulaMode, accent, record, bundleIndex);
+                        ModelProdSalesBlockFormulaWriter.writeBundleBottleneckMonthWeek(sheet, excelRow, year, month, monthCol, weekColFirst, weekColLast, styles, formulaMode, accent, record, bundleIndex, bundleSheet);
                         continue;
                     }
                     ModelProdSalesBlockFormulaWriter.writeBottleneckMaterialFromPlant(sheet, excelRow, year, month, monthCol, weekColFirst, weekColLast, styles, formulaMode, accent, record, plantMasterLayout, plantMasterSheet, plantMasterIndex);
@@ -223,11 +223,39 @@ public final class ModelProdSalesBlockFormulaWriter {
     }
 
     /**
-     * 瓶颈投产-物料：项目汇总瓶颈 × Optics 投产厂别比例；月 = SUM(周)
+     * 分厂「瓶颈投产-物料」：按项目原瓶颈 × 本厂光学比例落成数值，不再写跨表公式。
+     * 月 = SUM(本行四周)。
      */
-    private static void writeBundleBottleneckMonthWeek(Sheet sheet, int excelRow, int year, int month, int monthCol, int weekColFirst, int weekColLast, ModelProdSalesStyles styles, boolean formulaMode, boolean accent, ModelProdSalesRecord record, ModelProdSalesBundleSheetIndex bundle) {
-        writeSyncedBundleMonthWeeks(sheet, excelRow, year, month, monthCol, weekColFirst, weekColLast,
-                styles, formulaMode, accent, record, bundle, "\u74f6\u9888\u7269\u6599", true, false);
+    private static void writeBundleBottleneckMonthWeek(Sheet sheet, int excelRow, int year, int month,
+                                                       int monthCol, int weekColFirst, int weekColLast,
+                                                       ModelProdSalesStyles styles, boolean formulaMode,
+                                                       boolean accent, ModelProdSalesRecord record,
+                                                       ModelProdSalesBundleSheetIndex bundle, Sheet bundleSheet) {
+        Cell monthCell = getOrCreateCell(sheet, excelRow - 1, monthCol);
+        monthCell.setCellStyle(styles.periodNumeric(accent));
+        ModelProdSalesBundleWeekNumericFacts facts =
+                ModelProdSalesBundleWeekNumericFacts.of(bundle, bundleSheet);
+        String ratioBiz = null;
+        if (record != null && record.hasPlantRatio() && record.getRatio() != null
+                && !record.getRatio().trim().isEmpty()) {
+            ratioBiz = "Optics \u6295\u4ea7\u5382\u522b (" + record.getRatio().trim() + ")";
+        }
+        double monthSum = 0;
+        for (int w = 0; w < 4; w++) {
+            Cell weekCell = getOrCreateCell(sheet, excelRow - 1, weekColFirst + w);
+            weekCell.setCellStyle(styles.periodNumeric(accent));
+            if (bundle == null || bundleSheet == null || record == null) {
+                writeDashZero(weekCell);
+                continue;
+            }
+            String weekLabel = ModelProdSalesLayout.weekHeaderText(year, month, w);
+            double qty = facts.quantity(record, "\u74f6\u9888\u7269\u6599", weekLabel);
+            double ratio = ratioBiz == null ? 1.0 : facts.ratio(record, ratioBiz, weekLabel, 0);
+            double value = qty * ratio;
+            writeNumericOrDash(weekCell, value);
+            monthSum += value;
+        }
+        writeNumericOrDash(monthCell, monthSum);
     }
 
     /**
@@ -451,7 +479,7 @@ public final class ModelProdSalesBlockFormulaWriter {
         if (ratioRef == null) {
             return "0";
         }
-        return ModelProdSalesExcelFormula.safeMultiplyWithZero("(" + mid + ")", ratioRef);
+        return ModelProdSalesExcelFormula.safeMultiplyCoercingDash("(" + mid + ")", ratioRef);
     }
 
     /**
@@ -687,19 +715,8 @@ public final class ModelProdSalesBlockFormulaWriter {
         if (srcWeekCol < 0) {
             return null;
         }
-        String weekRef = ModelProdSalesExcelUtils.cellRef(srcWeekCol, materialExcelRow);
-        if (cols == null) {
-            return ModelProdSalesExcelFormula.ifEmptyOrZero(weekRef);
-        }
-        String srcWeekLabel = axis.weekLabelAt(srcWeekIndex);
-        int monthCol = monthColByWeekLabel(cols, srcWeekLabel);
-        if (monthCol < 0) {
-            return ModelProdSalesExcelFormula.ifEmptyOrZero(weekRef);
-        }
-        String monthRef = ModelProdSalesExcelUtils.cellRef(monthCol, materialExcelRow);
-        return ModelProdSalesExcelFormula.preferPrimaryOrFallback(
-                weekRef,
-                ModelProdSalesExcelFormula.divideMonthToWeek(monthRef));
+        return ModelProdSalesExcelFormula.ifEmptyOrZero(
+                ModelProdSalesExcelUtils.cellRef(srcWeekCol, materialExcelRow));
     }
 
     private static int monthColByWeekLabel(ModelProdSalesColumnMap cols, String weekLabel) {
@@ -983,7 +1000,7 @@ public final class ModelProdSalesBlockFormulaWriter {
         if (ratioRef == null) {
             return "0";
         }
-        return ModelProdSalesExcelFormula.safeMultiplyWithZero("(" + mid + ")", ratioRef);
+        return ModelProdSalesExcelFormula.safeMultiplyCoercingDash("(" + mid + ")", ratioRef);
     }
 
     private static String shiftWeekLabel(String weekLabel, int shiftWeeks) {

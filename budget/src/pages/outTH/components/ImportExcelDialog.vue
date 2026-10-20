@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <el-dialog
     :model-value="modelValue"
     :title="title"
@@ -259,8 +259,65 @@ async function downloadTemplateWithExcelJs() {
   URL.revokeObjectURL(url)
 }
 
+/** 导出已有行，并对下拉列（PO&样品、紧急程度）写入 Excel 选项限制 */
+async function downloadDataRowsWithExcelJs(dataRows, fileName) {
+  const wb = new ExcelJS.Workbook()
+  const ws = wb.addWorksheet('导入模板')
+  const rows = Array.isArray(dataRows) ? dataRows : []
+  ws.addRow(props.columns.map(col => col.label))
+  rows.forEach(row => {
+    const excelRow = ws.addRow(props.columns.map(col => {
+      const raw = row?.[col.key]
+      if (raw == null) return ''
+      if (isDateColumn(col)) return normalizeImportDate(raw) || String(raw).trim()
+      return String(raw).trim()
+    }))
+    props.columns.forEach((col, idx) => {
+      if (!isDateColumn(col)) return
+      const parts = parseYmdText(excelRow.getCell(idx + 1).value)
+      if (!parts) return
+      const cell = excelRow.getCell(idx + 1)
+      cell.value = new Date(Date.UTC(parts.year, parts.month - 1, parts.day))
+      cell.numFmt = 'yyyy/mm/dd'
+    })
+  })
+  const lastRow = Math.max(rows.length + 1, 2)
+  props.columns.forEach((col, idx) => {
+    const colNo = idx + 1
+    ws.getColumn(colNo).width = Math.max(12, Math.min(28, Math.ceil((String(col.label || '').length + 2) * 1.6)))
+    const options = Array.isArray(col.listOptions) ? col.listOptions.filter(Boolean) : []
+    if (!options.length) return
+    const end = Math.max(lastRow, 200)
+    for (let r = 2; r <= end; r++) {
+      ws.getCell(r, colNo).dataValidation = {
+        type: 'list',
+        allowBlank: true,
+        formulae: [`"${options.join(',')}"`],
+        showErrorMessage: true,
+        errorTitle: '输入无效',
+        error: `只能填写：${options.join('、')}`
+      }
+    }
+  })
+  const buf = await wb.xlsx.writeBuffer()
+  const blob = new Blob([buf], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = fileName || props.templateFileName || '导入模板.xlsx'
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 /** 按当前列定义导出已有数据行（扩展录入：选单号后带出明细） */
-function downloadDataRows(dataRows, fileName) {
+async function downloadDataRows(dataRows, fileName) {
+  const hasList = props.columns.some(col => Array.isArray(col.listOptions) && col.listOptions.length)
+  if (hasList) {
+    await downloadDataRowsWithExcelJs(dataRows, fileName)
+    return
+  }
   const header = props.columns.map(col => col.label)
   const body = (Array.isArray(dataRows) ? dataRows : []).map(row =>
     props.columns.map(col => {

@@ -72,6 +72,34 @@ public class FileVaultAuthController {
         }
     }
 
+    /**
+     * 会话对齐：无差异则续期；有差异则换发 token 并写回 Cookie。用户保持登录。
+     * reason=logout 时按注销处理。
+     */
+    @PostMapping("/align")
+    public Result<Map<String, Object>> align(@RequestBody(required = false) Map<String, String> body,
+                                             HttpServletRequest request,
+                                             HttpServletResponse response) {
+        try {
+            String reason = body == null ? null : body.get("reason");
+            Map<String, Object> data = fileVaultAuthService.alignSession(
+                    resolveTokenPreferringValid(request), reason, request);
+            if (data != null && Boolean.TRUE.equals(data.get("loggedOut"))) {
+                FileVaultAuthCookies.clearToken(response, FileVaultAuthCookies.resolveSecure(request));
+                return Result.success("已退出", data);
+            }
+            attachAuthCookie(request, response, data);
+            boolean replaced = data != null && Boolean.TRUE.equals(data.get("replaced"));
+            return Result.success(replaced ? "会话已对齐" : "会话有效", data);
+        } catch (Exception e) {
+            if (isAuthFailure(e)) {
+                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                return Result.error(401, ApiMessageUtils.toUserMessage(e));
+            }
+            return ApiMessageUtils.failResult(e, "会话对齐失败", log);
+        }
+    }
+
     @PostMapping("/logout")
     public Result<Void> logout(HttpServletRequest request, HttpServletResponse response) {
         String token = resolveTokenPreferringValid(request);
@@ -113,7 +141,9 @@ public class FileVaultAuthController {
                 FileVaultAuthCookies.clearToken(response, FileVaultAuthCookies.resolveSecure(request));
                 return Result.success("资料已更新，密码已修改请重新登录", data);
             }
-            return Result.success("资料已更新", data);
+            attachAuthCookie(request, response, data);
+            boolean renamed = data != null && Boolean.TRUE.equals(data.get("renamed"));
+            return Result.success(renamed ? "姓名已更新，登录保持有效" : "资料已更新", data);
         } catch (Exception e) {
             return ApiMessageUtils.failResult(e, "文件库修改资料失败", log);
         }
@@ -176,5 +206,14 @@ public class FileVaultAuthController {
             }
         }
         return primary;
+    }
+
+    private static boolean isAuthFailure(Exception e) {
+        String msg = e == null ? "" : String.valueOf(e.getMessage());
+        return msg.contains("未登录")
+                || msg.contains("登录已失")
+                || msg.contains("登录已过")
+                || msg.contains("账号已禁用")
+                || msg.contains("请重新登录");
     }
 }

@@ -989,7 +989,7 @@
           <div v-else-if="activeFlowKey === 'export' || activeFlowKey === 'collect'" class="mps-drawer-export">
             <p class="mps-drawer-note">
               页面此处<strong>不必先选月</strong>：点下方按钮后在弹窗里选目标月并上传「产销填写」Excel。
-              默认生成<strong>公式版</strong>（单元格保留公式，顶汇总 SUMIF 可联动）；数据版仅作兼容。同时间只允许一人生成。多份合并请到「系统汇总」。
+              默认生成<strong>公式版</strong>（厂别表、汇总、集团汇总都保留公式）。数据版把厂别表落成数值，汇总和集团汇总仍是公式，手改厂别后会重算。同时间只允许一人生成。多份合并请到「系统汇总」。
             </p>
             <div class="mps-drawer-actions mps-drawer-actions--row">
               <button
@@ -1723,7 +1723,8 @@ import {
   FileVaultAuthShell,
   isEmbedInParentFrame,
   OUT_TH_PARENT_SHELL_MSG,
-  FV_REQUEST_PARENT_AUTH_MSG
+  FV_REQUEST_PARENT_AUTH_MSG,
+  FV_AUTH_ALIGNED_EVENT
 } from '@fileVaultAuth'
 import OpsGuideDialog from '../components/OpsGuideDialog.vue'
 import {
@@ -2803,8 +2804,13 @@ function stopRollupTimer() {
   rollupElapsedSec.value = 0
 }
 
+function onAuthAlignedRefreshRole() {
+  refreshMpsPageRole().catch(() => {})
+}
+
 onMounted(() => {
   if (typeof window === 'undefined') return
+  window.addEventListener(FV_AUTH_ALIGNED_EVENT, onAuthAlignedRefreshRole)
   window.addEventListener('message', onEmbedParentShellMessage)
   window.addEventListener('resize', onWindowResizeForLayout)
   const page = mpsPageRef.value
@@ -2827,6 +2833,7 @@ onBeforeUnmount(() => {
     resizeLayoutTimer = null
   }
   if (typeof window !== 'undefined') {
+    window.removeEventListener(FV_AUTH_ALIGNED_EVENT, onAuthAlignedRefreshRole)
     window.removeEventListener('message', onEmbedParentShellMessage)
     window.removeEventListener('resize', onWindowResizeForLayout)
   }

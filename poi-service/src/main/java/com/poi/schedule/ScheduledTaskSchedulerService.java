@@ -4,6 +4,7 @@ import com.poi.feishu.AgentFeishuPushJob;
 import com.poi.feishu.BudgetNotifyJob;
 import com.poi.feishu.FeishuPushFailRetryJob;
 import com.poi.feishu.FeishuPushOutboxJob;
+import com.poi.rddemand.RdDemandWatchJob;
 import com.poi.schema.LogWaterMarkJob;
 import com.poi.schedule.ScheduledTaskConfigRepository.ScheduledTaskConfig;
 import lombok.extern.slf4j.Slf4j;
@@ -19,9 +20,11 @@ import org.springframework.util.StringUtils;
 
 import javax.annotation.PreDestroy;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 按库表配置动态调度 poi-service 内置任务（替代各 Job 上的 {@code @Scheduled}）。
@@ -33,9 +36,13 @@ public class ScheduledTaskSchedulerService implements ApplicationRunner {
 
     private final ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
     private final Map<String, ScheduledFuture<?>> futures = new ConcurrentHashMap<>();
+    private final Map<String, AtomicBoolean> manualRunning = new ConcurrentHashMap<>();
 
     @Autowired
     private ScheduledTaskConfigRepository repository;
+
+    @Autowired
+    private ScheduledTaskRunRepository runRepository;
 
     @Autowired
     private Environment environment;
@@ -55,11 +62,49 @@ public class ScheduledTaskSchedulerService implements ApplicationRunner {
     @Autowired(required = false)
     private FeishuPushFailRetryJob feishuPushFailRetryJob;
 
+    @Autowired(required = false)
+    private RdDemandWatchJob rdDemandWatchJob;
+
     public ScheduledTaskSchedulerService() {
         scheduler.setPoolSize(4);
         scheduler.setThreadNamePrefix("sys-sched-");
         scheduler.setRemoveOnCancelPolicy(true);
         scheduler.initialize();
+    }
+
+    /**
+     * 立刻异步执行一次（不改启停状态）。仅本进程可调度的任务。
+     */
+    public Map<String, Object> runNow(String taskId, String operator) {
+        ScheduledTaskDefinition def = ScheduledTaskDefinitions.byId().get(taskId);
+        if (def == null) {
+            throw new IllegalArgumentException("未知定时任务: " + taskId);
+        }
+        if (!def.locallySchedulable) {
+            throw new IllegalArgumentException("跨服务任务不能在本页立刻执行，请到对应服务触发");
+        }
+        Runnable runnable = resolveRunnable(taskId);
+        if (runnable == null) {
+            throw new IllegalStateException("任务 Bean 不可用，无法执行");
+        }
+        AtomicBoolean flag = manualRunning.computeIfAbsent(taskId, k -> new AtomicBoolean(false));
+        if (!flag.compareAndSet(false, true)) {
+            throw new IllegalStateException("该任务正在执行中，请稍后再试");
+        }
+        String by = StringUtils.hasText(operator) ? operator.trim() : "manual";
+        scheduler.execute(() -> {
+            try {
+                wrap(taskId, runnable, "manual", by).run();
+            } finally {
+                flag.set(false);
+            }
+        });
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("taskId", taskId);
+        out.put("name", def.defaultName);
+        out.put("triggered", true);
+        out.put("message", "已触发立刻执行（后台运行，可在「运行日志」查看结果）");
+        return out;
     }
 
     @Override
@@ -112,16 +157,16 @@ public class ScheduledTaskSchedulerService implements ApplicationRunner {
             ScheduledFuture<?> future;
             if ("cron".equals(cfg.scheduleType)) {
                 String expr = StringUtils.hasText(cfg.cronExpression) ? cfg.cronExpression : resolveDefaultCron(def);
-                future = scheduler.schedule(wrap(taskId, runnable), new CronTrigger(expr));
+                future = scheduler.schedule(wrap(taskId, runnable, "schedule", "scheduler"), new CronTrigger(expr));
             } else {
                 long interval = cfg.intervalMs != null ? cfg.intervalMs : (def.defaultIntervalMs != null ? def.defaultIntervalMs : 8000L);
                 long initial = cfg.initialDelayMs != null ? cfg.initialDelayMs
                         : (def.defaultInitialDelayMs != null ? def.defaultInitialDelayMs : 0L);
                 Date start = new Date(System.currentTimeMillis() + Math.max(0L, initial));
                 if ("fixedRate".equals(cfg.scheduleType)) {
-                    future = scheduler.scheduleAtFixedRate(wrap(taskId, runnable), start, interval);
+                    future = scheduler.scheduleAtFixedRate(wrap(taskId, runnable, "schedule", "scheduler"), start, interval);
                 } else {
-                    future = scheduler.scheduleWithFixedDelay(wrap(taskId, runnable), start, interval);
+                    future = scheduler.scheduleWithFixedDelay(wrap(taskId, runnable, "schedule", "scheduler"), start, interval);
                 }
             }
             futures.put(taskId, future);
@@ -132,14 +177,69 @@ public class ScheduledTaskSchedulerService implements ApplicationRunner {
         }
     }
 
-    private Runnable wrap(String taskId, Runnable runnable) {
+    private Runnable wrap(String taskId, Runnable runnable, String triggerType, String triggeredBy) {
         return () -> {
+            ScheduledTaskDefinition def = ScheduledTaskDefinitions.byId().get(taskId);
+            String taskName = def == null ? taskId : def.defaultName;
+            ScheduledTaskConfig cfg = repository.findById(taskId);
+            if (cfg != null && StringUtils.hasText(cfg.displayName)) {
+                taskName = cfg.displayName;
+            }
+            boolean highFreq = def != null && ("fixedDelay".equals(def.scheduleType) || "fixedRate".equals(def.scheduleType));
+            boolean manual = "manual".equals(triggerType);
+            long started = System.currentTimeMillis();
+            long runId = -1L;
+            // 高频成功日志会刷库：调度触发的短成功默认不写；手动 / 失败 / 慢任务必写
+            boolean startLogged = false;
             try {
+                if (manual || !highFreq) {
+                    runId = runRepository.insertRunning(taskId, taskName, triggerType, triggeredBy);
+                    startLogged = runId > 0;
+                }
                 runnable.run();
+                long ms = System.currentTimeMillis() - started;
+                if (startLogged) {
+                    runRepository.finish(runId, "success", "执行成功", null, ms);
+                } else if (ms >= 5000L) {
+                    runRepository.insertFinished(
+                            taskId, taskName, triggerType, triggeredBy,
+                            "success", "执行成功（耗时偏长）", null, ms);
+                }
             } catch (Exception e) {
-                log.warn("定时任务执行异常 {}: {}", taskId, e.getMessage());
+                long ms = System.currentTimeMillis() - started;
+                String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                log.warn("定时任务执行异常 {}: {}", taskId, msg);
+                String detail = stackOf(e);
+                if (startLogged && runId > 0) {
+                    runRepository.finish(runId, "failed", msg, detail, ms);
+                } else {
+                    runRepository.insertFinished(
+                            taskId, taskName, triggerType, triggeredBy,
+                            "failed", msg, detail, ms);
+                }
             }
         };
+    }
+
+    private static String stackOf(Throwable e) {
+        StringBuilder sb = new StringBuilder();
+        Throwable cur = e;
+        int depth = 0;
+        while (cur != null && depth < 6) {
+            sb.append(cur.getClass().getName()).append(": ").append(cur.getMessage()).append('\n');
+            StackTraceElement[] st = cur.getStackTrace();
+            int n = Math.min(st.length, 20);
+            for (int i = 0; i < n; i++) {
+                sb.append("  at ").append(st[i]).append('\n');
+            }
+            cur = cur.getCause();
+            depth++;
+            if (cur != null) {
+                sb.append("Caused by:\n");
+            }
+        }
+        String s = sb.toString();
+        return s.length() > 20000 ? s.substring(0, 20000) : s;
     }
 
     private void cancel(String taskId) {
@@ -161,6 +261,8 @@ public class ScheduledTaskSchedulerService implements ApplicationRunner {
                 return feishuPushOutboxJob == null ? null : feishuPushOutboxJob::scanOutbox;
             case "FeishuPushFailRetryJob#consumeRetries":
                 return feishuPushFailRetryJob == null ? null : feishuPushFailRetryJob::consumeRetries;
+            case "RdDemandWatchJob#scanOnce":
+                return rdDemandWatchJob == null ? null : rdDemandWatchJob::scanOnce;
             default:
                 return null;
         }

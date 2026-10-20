@@ -116,7 +116,7 @@ public final class ModelProdSalesRollupHeaderValidator {
      * 按「项目汇总」表头反推月版本锚点（勿用于厂别表）。
      * <ol>
      *   <li>从左到右第一个 {@code yyyy-MM} 远月列 − 3 个月（远月从锚点+3 起）</li>
-     *   <li>否则取周列月份中，末尾连续段的最后 3 个月之首（跳过历史周，避免误判成 1 月）</li>
+     *   <li>否则最后一周所在月减去滚动窗 23 个月（锚点起连续 24 个月全是周）</li>
      * </ol>
      */
     public static YearMonth inferPeriodFromHeaders(List<String> actualHeaders) {
@@ -149,12 +149,8 @@ public final class ModelProdSalesRollupHeaderValidator {
         if (firstFarMonthLtr != null) {
             return firstFarMonthLtr.minusMonths(3);
         }
-        List<YearMonth> suffix = consecutiveYearMonthSuffix(weekMonthsInOrder);
-        if (suffix.size() >= 3) {
-            return suffix.get(suffix.size() - 3);
-        }
-        if (!suffix.isEmpty()) {
-            return suffix.get(0);
+        if (!weekMonthsInOrder.isEmpty()) {
+            return weekMonthsInOrder.get(weekMonthsInOrder.size() - 1).minusMonths(23);
         }
         return null;
     }
@@ -203,20 +199,16 @@ public final class ModelProdSalesRollupHeaderValidator {
         }
     }
 
-    /** 项目汇总：固定列 + 近窗周 + 远月（与个人日期模板活跃表头一致） */
+    /** 项目：固定列 + 锚点起 24 个月的周列（不再有远月列）。 */
     static List<String> expectedProjectActiveHeaders(YearMonth period) {
         List<String> headers = new ArrayList<String>(Arrays.asList(
                 ModelProdSalesHeaderCatalog.fillFixedHeaders()));
         YearMonth anchor = period == null ? YearMonth.now() : period;
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 24; i++) {
             YearMonth ym = anchor.plusMonths(i);
             for (int week = 0; week < ModelProdSalesLayout.WEEKS_PER_MONTH; week++) {
                 headers.add(ModelProdSalesLayout.weekHeaderText(ym.getYear(), ym.getMonthValue(), week));
             }
-        }
-        for (int i = 3; i < 24; i++) {
-            YearMonth ym = anchor.plusMonths(i);
-            headers.add(ModelProdSalesLayout.monthHeaderText(ym.getYear(), ym.getMonthValue()));
         }
         return headers;
     }

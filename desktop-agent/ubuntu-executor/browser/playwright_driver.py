@@ -1077,6 +1077,21 @@ def _blocking_login_ui(page) -> bool:
     return False
 
 
+def _outth_business_ready(page) -> bool:
+    """外发泰国台账已经打开、没有登录框时，登录步骤应直接通过。"""
+    url = (page.url or "").lower()
+    if "/outth" not in url:
+        return False
+    if _has_mgmt_auth_panel(page):
+        return False
+    try:
+        if _visible_password_count(page) > 0 and _is_visible_text(page, "请输入密码"):
+            return False
+    except Exception:
+        pass
+    return True
+
+
 def _has_mgmt_auth_panel(page) -> bool:
     for selector in (".auth-panel", ".auth-mask", ".fv-auth-shell .auth-panel-main"):
         try:
@@ -1221,16 +1236,44 @@ def _username_field_matches(user_loc, expected_names: list[str]) -> bool:
     return False
 
 
+def _auth_panel_error(page) -> str:
+    try:
+        loc = page.locator(".auth-panel-main .auth-error").first
+        if loc.count() > 0 and loc.is_visible(timeout=400):
+            return (loc.inner_text(timeout=800) or "").strip()
+    except Exception:
+        return ""
+    return ""
+
+
+def _fill_el_input(loc, value: str) -> None:
+    """写入 Element Plus 输入框，并触发 input/change，让 v-model 跟上。"""
+    text = value or ""
+    loc.click(timeout=3000)
+    try:
+        loc.fill("", timeout=2000)
+    except Exception:
+        pass
+    loc.fill(text, timeout=8000)
+    loc.evaluate(
+        """(el, v) => {
+          el.focus();
+          const proto = Object.getPrototypeOf(el);
+          const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+          if (desc && desc.set) desc.set.call(el, v);
+          else el.value = v;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        }""",
+        text,
+    )
+
+
 def _fill_login_field_simple(loc, value: str, label: str, logs: list[str]) -> None:
     text = (value or "").strip()
     if not text:
         raise ValueError(f"{label} 为空，无法登录")
-    loc.click(timeout=5000)
-    try:
-        loc.fill("", timeout=3000)
-    except Exception:
-        pass
-    loc.fill(text, timeout=10000)
+    _fill_el_input(loc, text)
     time.sleep(0.15)
     got = _read_username_field(loc) if label != "密码" else text
     if label != "密码":
@@ -1398,25 +1441,25 @@ def login_if_needed(username: str, password_credential_id: str) -> dict[str, Any
         return {"success": True, "skipped": True, "reason": "portal home after restore", "logs": logs, **state}
 
     state = page_state()
-    if state.get("loggedIn") and not state.get("loginRequired"):
-        logs.append("检测到已登录（无登录遮罩），跳过登录")
+    if _outth_business_ready(page) or (state.get("loggedIn") and not state.get("loginRequired")):
+        logs.append("检测到已登录（台账已打开或无登录遮罩），跳过登录")
         return {"success": True, "skipped": True, "reason": "already logged in", "logs": logs, **state}
 
     mgmt = _has_mgmt_auth_panel(page)
     logs.append("检测到需要登录（" + ("管理中心/文件库遮罩" if mgmt else "传统登录表单") + "）")
     if mgmt:
+        try:
+            _reset_chrome_zoom_100(page, logs)
+        except Exception:
+            pass
+        # 只认左侧姓名/密码。右侧搜索框文案含「姓名」，不能用宽选择器，否则会把账号填进用户列表。
         user_selectors = [
-            ".auth-panel-main input[placeholder*='姓名']",
-            ".auth-panel input[placeholder*='姓名']",
-            "input[placeholder*='姓名']",
-            "input[placeholder='姓名']",
-            "input[placeholder*='真实姓名']",
+            ".auth-panel-main input[placeholder='姓名']",
+            ".auth-panel-main input[placeholder*='真实姓名']",
         ]
         pass_selectors = [
+            ".auth-panel-main input[placeholder='请输入密码']",
             ".auth-panel-main input[type='password']",
-            ".auth-panel input[type='password']",
-            "input[placeholder*='请输入密码']",
-            "input[type='password']",
         ]
     else:
         user_selectors = [
@@ -1449,52 +1492,36 @@ def login_if_needed(username: str, password_credential_id: str) -> dict[str, Any
             return {"success": True, "skipped": True, "reason": "already logged in", "logs": logs, **refreshed}
         time.sleep(0.35)
     if user_loc is None or pass_loc is None:
-        if _looks_like_portal_home(page) or (page_state().get("loggedIn") and not page_state().get("loginRequired")):
-            refreshed = page_state()
-            logs.append("未找到登录表单且页面已登录，跳过")
+        refreshed = page_state()
+        if _looks_like_portal_home(page) or _outth_business_ready(page) or (refreshed.get("loggedIn") and not refreshed.get("loginRequired")):
+            logs.append("未找到登录表单，但页面已是业务页，跳过登录")
             return {"success": True, "skipped": True, "reason": "no form but logged in", "logs": logs, **refreshed}
         raise LookupError("login form not found")
 
     password = get_secret(password_credential_id)
 
     if mgmt:
-        fixed_user = (username or "").strip() or "admin"
-        if fixed_user.lower() in {"admin", "administrator"}:
-            fixed_user = "admin"
-        logs.append(f"管理中心/文件库登录：固定手填账号「{fixed_user}」，禁止点选右侧列表")
-        try:
-            _set_side_filter(page, "", None)
-        except Exception:
-            pass
+        fixed_user = (username or "").strip() or "赖金荣"
+        logs.append(f"管理中心登录：只填左侧姓名「{fixed_user}」，不点右侧用户列表")
         _fill_login_field_simple(user_loc, fixed_user, "姓名/账号", logs)
         got = _read_username_field(user_loc)
         if got != fixed_user:
             logs.append(f"姓名框被改成「{got}」，强制改回「{fixed_user}」")
             _fill_login_field_simple(user_loc, fixed_user, "姓名/账号", logs)
         _fill_login_field_simple(pass_loc, password, "密码", logs)
-        submit_loc, submit_sel = _first_visible(
-            page,
-            [
-                ".auth-panel-main button.auth-btn",
-                ".auth-panel-main button:has-text('登录')",
-                "button.auth-btn",
-                "button[type='submit']",
-                "input[type='submit']",
-            ],
-        )
-        if submit_loc is None:
-            try:
-                submit_loc = page.locator(".auth-panel-main .auth-btn, .auth-panel-main button.el-button--primary").first
-                if submit_loc.count() <= 0:
-                    submit_loc = None
-            except Exception:
+        submit_loc = page.locator(".auth-panel-main button.auth-btn").first
+        submit_sel = ".auth-panel-main button.auth-btn"
+        try:
+            if submit_loc.count() <= 0:
                 submit_loc = None
+        except Exception:
+            submit_loc = None
         if submit_loc is not None:
-            logs.append("点击「登录」提交（固定账号）")
-            submit_loc.click(timeout=10000)
+            logs.append("点击左侧「登录」（脚本点击，避免点到右侧用户）")
+            submit_loc.evaluate("el => el.click()")
         else:
-            logs.append("未找到登录按钮，回退 Enter")
-            page.keyboard.press("Enter")
+            logs.append("未找到左侧登录按钮，回退 Enter")
+            pass_loc.press("Enter")
         try:
             page.wait_for_load_state("networkidle", timeout=12000)
         except Exception:
@@ -1503,18 +1530,23 @@ def login_if_needed(username: str, password_credential_id: str) -> dict[str, Any
         _dismiss_chrome_password_ui(page, logs)
         if _blocking_login_ui(page):
             again = _read_username_field(user_loc)
+            panel_error = _auth_panel_error(page)
             if again != fixed_user:
-                logs.append(f"提交后姓名变成「{again}」，再次强制「{fixed_user}」+密码重试一次")
+                logs.append(f"提交后姓名变成「{again}」，再次只填左侧「{fixed_user}」")
                 _fill_login_field_simple(user_loc, fixed_user, "姓名/账号", logs)
                 _fill_login_field_simple(pass_loc, password, "密码", logs)
                 if submit_loc is not None:
-                    submit_loc.click(timeout=10000)
+                    submit_loc.evaluate("el => el.click()")
                 time.sleep(1.0)
+                panel_error = _auth_panel_error(page) or panel_error
             if _blocking_login_ui(page):
-                raise RuntimeError(f"固定账号登录失败 user={fixed_user}")
+                detail = f"：{panel_error}" if panel_error else ""
+                raise RuntimeError(f"管理中心登录失败 user={fixed_user}{detail}")
         after = page_state()
         if _blocking_login_ui(page):
-            raise RuntimeError(f"固定账号登录后仍见登录遮罩 user={fixed_user}")
+            panel_error = _auth_panel_error(page)
+            detail = f"：{panel_error}" if panel_error else ""
+            raise RuntimeError(f"管理中心登录后仍见登录遮罩 user={fixed_user}{detail}")
         logs.append(f"登录成功（固定账号「{fixed_user}」）")
         return {
             "success": True,
@@ -2942,3 +2974,387 @@ def click_total_link() -> dict[str, Any]:
                 logs.append(f"尝试 Total 链接失败：{exc}")
                 continue
     raise LookupError("找不到 Total 列下的链接（可能无查询结果）")
+
+
+def _reset_chrome_zoom_100(page, logs: list[str] | None = None) -> dict[str, Any]:
+    """FLUX 勾选/导出前恢复 100%，避免缩放导致点击偏移。"""
+    try:
+        page.evaluate(
+            """() => {
+              try { document.documentElement.style.zoom = '1'; } catch (e) {}
+              try { document.body.style.zoom = '1'; } catch (e) {}
+            }"""
+        )
+    except Exception:
+        pass
+    try:
+        session = page.context.new_cdp_session(page)
+        session.send("Emulation.setPageScaleFactor", {"pageScaleFactor": 1})
+    except Exception:
+        pass
+    if logs is not None:
+        logs.append("已恢复页面缩放 100%")
+    return {"success": True, "zoom": 1}
+
+
+def _score_flux_page_url(url: str) -> int:
+    """给 FLUX 标签打分：材料库存查询/工作台优先；纯登录入口与本机页打负分。"""
+    u = (url or "").lower()
+    avoid = ("localhost", "127.0.0.1", "agentcommand", ":8091", ":8081")
+    if any(a in u for a in avoid):
+        return -1000
+    if "portal.innolight.com" in u:
+        return -50
+    if "logincenter" in u or "/wmslogin" in u or (
+        "login" in u and "wms" in u and "workplace" not in u
+    ):
+        return -800
+    score = 0
+    if "c0104_asn_invpmc" in u:
+        score += 200
+    if "wms_workplace" in u:
+        score += 120
+    if "wms.apps.innolight.com" in u:
+        score += 40
+    if "ssoclient=wms" in u and "wms_workplace" not in u and "c0104" not in u:
+        score -= 60
+    elif "ssoclient=wms" in u:
+        score += 20
+    return score
+
+
+def _pick_existing_flux_page(anchor_page, logs: list[str] | None = None):
+    """只在已有标签里选最优 FLUX 页，绝不新建/跳转。"""
+    try:
+        pages = list(anchor_page.context.pages)
+    except Exception:
+        pages = [anchor_page] if anchor_page is not None else []
+    best = None
+    best_score = -10_000
+    for cand in pages:
+        try:
+            url = cand.url or ""
+        except Exception:
+            continue
+        sc = _score_flux_page_url(url)
+        if sc > best_score:
+            best_score = sc
+            best = cand
+    if best is not None and logs is not None:
+        try:
+            logs.append(f"选用已有 FLUX 标签 score={best_score} url={best.url}")
+        except Exception:
+            logs.append(f"选用已有 FLUX 标签 score={best_score}")
+    return best, best_score
+
+
+def _close_extra_flux_tabs(keep_page, logs: list[str] | None = None) -> int:
+    """只保留当前查询标签，关掉其余 FLUX 标签。"""
+    if keep_page is None:
+        return 0
+    try:
+        pages = list(keep_page.context.pages)
+    except Exception:
+        return 0
+    closed = 0
+    for cand in pages:
+        if cand is keep_page:
+            continue
+        try:
+            url = (cand.url or "").lower()
+        except Exception:
+            continue
+        is_flux = "wms.apps.innolight.com" in url or "ssoclient=wms" in url
+        if not is_flux:
+            continue
+        try:
+            cand.close()
+            closed += 1
+        except Exception:
+            continue
+    if closed and logs is not None:
+        logs.append(f"已关闭多余 FLUX 标签 {closed} 个（只保留当前查询页）")
+    return closed
+
+
+def _ensure_flux_workplace_page(
+    logs: list[str] | None = None,
+    *,
+    create_if_missing: bool = True,
+    focus: bool = True,
+):
+    """切到 FLUX WMS 工作台标签。等待库存时禁止再开登录页。"""
+    global _page
+    page = _require_page()
+    best, best_score = _pick_existing_flux_page(page, logs)
+
+    if best is not None and best_score > 0:
+        if focus:
+            if best is not page:
+                _focus_browser_page(best, logs)
+            else:
+                try:
+                    best.bring_to_front()
+                except Exception:
+                    pass
+                _page = best
+        else:
+            _page = best
+        try:
+            _close_extra_flux_tabs(best, logs)
+        except Exception:
+            pass
+        return best
+
+    if not create_if_missing:
+        fallback = best if best is not None else page
+        if logs is not None:
+            try:
+                logs.append(
+                    f"等待模式不新建标签，沿用当前页 score={best_score} url={getattr(fallback, 'url', '')}"
+                )
+            except Exception:
+                logs.append("等待模式不新建标签，沿用当前页")
+        _page = fallback
+        return fallback
+
+    target = "https://wms.apps.innolight.com:18888/wms_workplace#/C0104_ASN_INVPMC"
+    avoid = ("localhost", "127.0.0.1", "agentcommand", ":8091", ":8081")
+    try:
+        cur = (page.url or "").lower()
+    except Exception:
+        cur = ""
+    use_page = best if best is not None else page
+    if best is None and (any(a in cur for a in avoid) or not cur or cur.startswith("about:")):
+        try:
+            use_page = page.context.new_page()
+            if logs is not None:
+                logs.append("新建标签打开 FLUX 工作台")
+        except Exception:
+            use_page = page
+            if logs is not None:
+                logs.append("无法新建标签，复用当前页打开 FLUX")
+    else:
+        if logs is not None:
+            if best is not None:
+                logs.append(f"复用已有 FLUX 标签跳转工作台：{getattr(best, 'url', '')}")
+            else:
+                logs.append(f"当前无 FLUX 工作台，从本页跳转：{page.url}")
+    try:
+        use_page.goto(target, wait_until="domcontentloaded", timeout=25000)
+    except Exception as exc:
+        if logs is not None:
+            logs.append(f"打开 FLUX 失败：{exc}")
+    try:
+        _close_extra_flux_tabs(use_page, logs)
+    except Exception:
+        pass
+    if focus:
+        _focus_browser_page(use_page, logs)
+    else:
+        _page = use_page
+    return use_page
+
+
+def flux_open_wms_entry() -> dict[str, Any]:
+    from browser.flux_wms import open_wms_new_or_direct, _close_other_flux_tabs
+
+    global _page
+    page = _require_page()
+    logs: list[str] = []
+    result = open_wms_new_or_direct(page, logs)
+    new_page = result.pop("page", None)
+    if new_page is not None:
+        _page = new_page
+        try:
+            _close_other_flux_tabs(_page, logs)
+        except Exception:
+            pass
+        try:
+            _enable_cdp_downloads(_page, _download_dir or _default_download_dir(), logs)
+        except Exception:
+            pass
+    result["logs"] = logs
+    result["url"] = getattr(_page, "url", "") if _page is not None else result.get("url")
+    return result
+
+
+def flux_wms_login(username: str, credential_id: str) -> dict[str, Any]:
+    from browser.flux_wms import flux_login, _pick_flux_tab, _close_other_flux_tabs
+
+    global _page
+    logs: list[str] = []
+    page = _require_page()
+    picked = _pick_flux_tab(page)
+    if picked is not None:
+        page = picked
+        _page = page
+        try:
+            page.bring_to_front()
+        except Exception:
+            pass
+        logs.append(f"登录使用已有 FLUX 标签：{getattr(page, 'url', '')}")
+    else:
+        page = _ensure_flux_workplace_page(logs, create_if_missing=True, focus=True)
+    try:
+        _close_other_flux_tabs(page, logs)
+    except Exception as exc:
+        logs.append(f"登录前清理多余标签失败：{exc}")
+    password = get_secret(credential_id)
+    result = flux_login(page, username, password, logs)
+    try:
+        keep = _pick_flux_tab(page) or page
+        _page = keep
+        _close_other_flux_tabs(keep, logs)
+    except Exception:
+        pass
+    result["logs"] = logs + list(result.get("logs") or [])
+    return result
+
+
+def flux_open_pmc_query() -> dict[str, Any]:
+    from browser.flux_wms import flux_open_pmc_material_query
+
+    logs: list[str] = []
+    page = _ensure_flux_workplace_page(logs)
+    return flux_open_pmc_material_query(page, logs)
+
+
+def flux_query_plants(plants: str | None = None) -> dict[str, Any]:
+    from browser.flux_wms import flux_select_plants_and_query, _open_pmc_via_hash, _is_pmc_inv_page
+
+    logs: list[str] = []
+    page = _ensure_flux_workplace_page(logs)
+    try:
+        _reset_chrome_zoom_100(page, logs)
+    except Exception:
+        pass
+    url = (page.url or "").lower()
+    logs.append(f"厂区勾选前页面：{page.url}")
+    if "c0104_asn_invpmc" not in url or not _is_pmc_inv_page(page, require_url=False):
+        if not _open_pmc_via_hash(page, logs):
+            page = _ensure_flux_workplace_page(logs)
+            _open_pmc_via_hash(page, logs)
+        page = _require_page()
+        try:
+            _reset_chrome_zoom_100(page, logs)
+        except Exception:
+            pass
+    url2 = (page.url or "").lower()
+    if "logincenter" in url2 or ("login" in url2 and "workplace" not in url2):
+        raise RuntimeError(f"FLUX 未登录，无法勾选厂区：{page.url}")
+    if "c0104_asn_invpmc" not in url2 and not _is_pmc_inv_page(page, require_url=False):
+        raise RuntimeError(f"不在材料库存查询页，无法勾选厂区：{page.url}")
+    wanted = [p.strip() for p in (plants or "1000,2000,5000,5001").split(",") if p.strip()]
+    try:
+        result = flux_select_plants_and_query(page, wanted, logs)
+        result["logs"] = logs + list(result.get("logs") or [])
+        return result
+    except LookupError as exc:
+        shot = None
+        try:
+            from browser.flux_wms import _save_page_shot
+
+            shot = _save_page_shot(page, "query_plants_fail", logs)
+        except Exception:
+            pass
+        return {
+            "success": False,
+            "error": str(exc),
+            "selected": [],
+            "display": "",
+            "screenshot": shot,
+            "logs": logs,
+        }
+
+
+def flux_wait_inventory(timeout: float = 2.0) -> dict[str, Any]:
+    from browser.flux_wms import flux_check_table_ready, _save_wait_shot
+
+    del timeout  # 单次只做一次截图识别，等待节奏由 Agent 控制
+    logs: list[str] = []
+    page = _ensure_flux_workplace_page(logs, create_if_missing=False, focus=False)
+    try:
+        _reset_chrome_zoom_100(page, logs)
+    except Exception:
+        pass
+    try:
+        _close_extra_flux_tabs(page, logs)
+    except Exception as exc:
+        logs.append(f"清理多余 FLUX 标签失败：{exc}")
+    shot = _save_wait_shot(page, logs)
+    result = flux_check_table_ready(page, logs=logs, interact=True)
+    if shot:
+        result["screenshot"] = shot
+    return result
+
+
+def flux_export_selected(
+    directory: str | None = None,
+    pattern: str = "*",
+    timeout: float = 120.0,
+    *,
+    click_only: bool = False,
+    poll_only: bool = False,
+) -> dict[str, Any]:
+    from browser.flux_wms import flux_select_all_and_export_download, flux_poll_export_download
+
+    logs: list[str] = []
+    page = _ensure_flux_workplace_page(logs, create_if_missing=not poll_only, focus=not poll_only)
+    if not poll_only:
+        try:
+            _reset_chrome_zoom_100(page, logs)
+        except Exception:
+            pass
+    download_dir = Path(directory) if directory else (_download_dir or _default_download_dir())
+    download_dir.mkdir(parents=True, exist_ok=True)
+    assert_safe_path(download_dir)
+    if poll_only:
+        raw = flux_poll_export_download(
+            page,
+            download_dir,
+            pattern=pattern,
+            timeout=min(2.0, float(timeout or 2.0)),
+            logs=logs,
+        )
+        if not raw.get("path"):
+            return {"success": True, "path": None, "filename": None, "logs": logs, "method": "flux_export_poll"}
+        path = Path(raw["path"])
+        final = _normalize_downloaded_file(path, download_dir)
+        return {
+            "success": True,
+            "path": str(final.resolve()),
+            "filename": final.name,
+            "logs": logs + list(raw.get("logs") or []),
+            "method": "flux_export_poll",
+        }
+    try:
+        _enable_cdp_downloads(page, download_dir, logs)
+    except Exception:
+        pass
+    raw = flux_select_all_and_export_download(
+        page,
+        download_dir,
+        pattern=pattern,
+        timeout=timeout,
+        logs=logs,
+        click_only=click_only,
+    )
+    if click_only or not raw.get("path"):
+        return {
+            "success": True,
+            "path": raw.get("path"),
+            "filename": raw.get("filename"),
+            "logs": logs + list(raw.get("logs") or []),
+            "method": "flux_export_click",
+            "clicked": True,
+        }
+    path = Path(raw["path"])
+    final = _normalize_downloaded_file(path, download_dir)
+    return {
+        "success": True,
+        "path": str(final.resolve()),
+        "filename": final.name,
+        "logs": logs + list(raw.get("logs") or []),
+        "method": "flux_export_selected",
+    }

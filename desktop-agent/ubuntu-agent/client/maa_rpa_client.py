@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import platform
 import uuid
 from typing import Any
 
@@ -7,11 +8,15 @@ import requests
 
 from config.settings import settings
 
-# 由 maa-rpa（MaaFramework 引擎 @ 18082）承载的图像识别/直连业务集合。
-# 命中即透传，不再走 ubuntu-agent 的 Playwright 计划/执行链。
-# 注：out_th_export 主业务已在 maa-rpa 侧指向直连 API 预设；wms_material_stock（旧 server21）
-#     已在 maa-rpa 侧重定向到 Maa 版 FLUX 材料库存导出。
+# 这几类在 Windows 上走本机 Maa（18082）。Ubuntu 上 18082 没有这条服务，必须走本机浏览器步骤。
 MAA_BUSINESS_TYPES = {"out_th_export", "out_th_export_direct", "wms_flux_material_stock", "wms_material_stock"}
+
+
+def use_maa_engine(business_type: str | None, platform_name: str | None = None) -> bool:
+    name = platform_name or platform.system()
+    if name != "Windows":
+        return False
+    return str(business_type or "").strip() in MAA_BUSINESS_TYPES
 
 
 class MaaRpaClient:

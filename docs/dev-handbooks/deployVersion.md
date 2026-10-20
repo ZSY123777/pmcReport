@@ -44,6 +44,7 @@
   - `deploy-control.sh activate <version>` 已委托该脚本
   - 例：`bash /home/l/local/desktop-agent/scripts/activate_exact_version.sh 1014003 --mark-success`
 - **Windows 本地**：`lib-win.ps1` → `activate-exact-version.ps1`；**该 ps1 必须 UTF-8 BOM**（Windows PowerShell 5.1 无 BOM 会把中文 throw 解析炸，切换直接失败）。
+- **版本列表按构建时间倒序**（新的在上）。版本号是「月+日+序号」（如 `1012001`、`923001`），禁止按版本号字符串倒序，否则 9 月会排在 10 月前面。构建时间缺失时再按月、日、序号。
 
 ---
 
@@ -68,6 +69,7 @@
 
 | 日期 | 说明 |
 |------|------|
+| 2026-10-15 | 版本列表按构建时间倒序；版本号不再按字符串排序 |
 | 2026-10-15 | 修复 activate-exact-version.ps1 无 BOM 导致切换 ParseException |
 | 2026-10-14 | 精确激活脚本；修复切换错位（jar 选取 / Agent 版本标记） |
 | 2026-10-12 | 建档（骨架）；细则随改页会话回写 |

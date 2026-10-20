@@ -400,15 +400,7 @@ public final class ModelProdSalesBundleSheetIndex {
         if (direct != null) {
             return direct;
         }
-        // 周列缺失 → 用月列/4
-        String monthLabel = monthLabelOfWeek(label);
-        if (monthLabel != null) {
-            String monthRef = absoluteCellRef(record, biz, monthLabel);
-            if (monthRef != null) {
-                return "(" + monthRef + "/4)";
-            }
-        }
-        // 月列缺失 → 四周求和
+        // 项目表不再有月列，周列缺失时不把月÷4。月标签本身则改为四周之和。
         List<String> weekRefs = new ArrayList<String>();
         for (int w = 0; w < ModelProdSalesLayout.WEEKS_PER_MONTH; w++) {
             String weekLabel = weekLabelOfMonth(label, w);

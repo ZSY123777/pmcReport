@@ -15,6 +15,8 @@ from api.schemas import (
     BrowserGotoBody,
     BrowserLoginBody,
     BrowserFetchIcordCookiesBody,
+    BrowserFluxPlantsBody,
+    BrowserFluxWaitBody,
     BrowserClickTextBody,
     BrowserFillCredentialBody,
     BrowserFrameGotoBody,
@@ -285,6 +287,52 @@ def create_app() -> FastAPI:
                 body.username,
                 body.password_credential_id,
                 body.plant or "苏州",
+            ),
+        )
+
+    @app.post("/browser/flux_open_wms_entry")
+    def browser_flux_open_wms_entry(body: IdsBody | None = None):
+        body = body or IdsBody()
+        rid, aid = _ids(body)
+        return run_action(aid, rid, browser.flux_open_wms_entry)
+
+    @app.post("/browser/flux_wms_login")
+    def browser_flux_wms_login(body: BrowserLoginBody):
+        rid, aid = _ids(body)
+        return run_action(
+            aid,
+            rid,
+            lambda: browser.flux_wms_login(body.username, body.password_credential_id),
+        )
+
+    @app.post("/browser/flux_open_pmc_query")
+    def browser_flux_open_pmc_query(body: IdsBody | None = None):
+        body = body or IdsBody()
+        rid, aid = _ids(body)
+        return run_action(aid, rid, browser.flux_open_pmc_query)
+
+    @app.post("/browser/flux_query_plants")
+    def browser_flux_query_plants(body: BrowserFluxPlantsBody):
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.flux_query_plants(body.plants))
+
+    @app.post("/browser/flux_wait_inventory")
+    def browser_flux_wait_inventory(body: BrowserFluxWaitBody):
+        rid, aid = _ids(body)
+        return run_action(aid, rid, lambda: browser.flux_wait_inventory(body.timeout))
+
+    @app.post("/browser/flux_export_selected")
+    def browser_flux_export_selected(body: BrowserDownloadBody):
+        rid, aid = _ids(body)
+        return run_action(
+            aid,
+            rid,
+            lambda: browser.flux_export_selected(
+                body.directory,
+                body.pattern or "*",
+                body.timeout or 120.0,
+                click_only=bool(body.clickOnly),
+                poll_only=bool(body.pollOnly),
             ),
         )
 

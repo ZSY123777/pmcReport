@@ -77,7 +77,7 @@ public final class ModelProdSalesItemCommentSupport {
                         + "制程周期：汇总（无额外偏移；厂别已含加周落位）";
             case ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL:
                 if (plantSheet) {
-                    return "公式计算方式：项目「瓶颈物料」 × Optics投产厂别比例\n"
+                    return "直接填写数值（生成时按项目原瓶颈 × Optics投产厂别比例落下，不是公式）\n"
                             + "制程周期：无";
                 }
                 return "公式计算方式：= SUM(各产销xxxx「瓶颈投产-物料」)\n"

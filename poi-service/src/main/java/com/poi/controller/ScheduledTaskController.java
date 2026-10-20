@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.servlet.http.HttpServletRequest;
@@ -79,6 +80,48 @@ public class ScheduledTaskController {
             return Result.success("已恢复运行", adminService.setEnabled(decodeId(taskId), true, op));
         } catch (Exception e) {
             return ApiMessageUtils.failResult(e, "恢复失败", log);
+        }
+    }
+
+    /** 立刻异步执行一次（不改变暂停/运行状态）。 */
+    @PostMapping("/{taskId}/run-now")
+    public Result<Map<String, Object>> runNow(
+            @PathVariable("taskId") String taskId,
+            HttpServletRequest request) {
+        try {
+            Map<String, Object> me = requireManager(request);
+            String op = me == null ? null : String.valueOf(me.get("username"));
+            return Result.success("已触发立刻执行", adminService.runNow(decodeId(taskId), op));
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "立刻执行失败", log);
+        }
+    }
+
+    /** 运行日志列表（可按 taskId 过滤）。 */
+    @GetMapping("/runs")
+    public Result<Map<String, Object>> listRuns(
+            @RequestParam(value = "taskId", required = false) String taskId,
+            @RequestParam(value = "page", required = false) Integer page,
+            @RequestParam(value = "pageSize", required = false) Integer pageSize,
+            HttpServletRequest request) {
+        try {
+            requireManager(request);
+            return Result.success("查询成功", adminService.listRuns(taskId, page, pageSize));
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "加载运行日志失败", log);
+        }
+    }
+
+    /** 单次运行详情。 */
+    @GetMapping("/runs/{runId}")
+    public Result<Map<String, Object>> getRun(
+            @PathVariable("runId") long runId,
+            HttpServletRequest request) {
+        try {
+            requireManager(request);
+            return Result.success("查询成功", adminService.getRun(runId));
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "加载运行详情失败", log);
         }
     }
 

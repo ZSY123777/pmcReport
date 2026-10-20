@@ -44,6 +44,10 @@ export function queryRows(params) {
   return poiRequest.get('/rdDemandShare/rows', { params })
 }
 
+export function listWatchLogs(params) {
+  return poiRequest.get('/rdDemandShare/watchLogs', { params })
+}
+
 export async function downloadOriginal(importId) {
   const res = await axios.get(`${POI_BASE_URL}/rdDemandShare/original`, {
     params: { importId },

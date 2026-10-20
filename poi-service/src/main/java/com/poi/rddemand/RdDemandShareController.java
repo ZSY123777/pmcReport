@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -130,6 +131,35 @@ public class RdDemandShareController {
         } catch (Exception e) {
             log.error("RD需求汇总原文件下载失败", e);
             writeJsonError(response, "下载失败");
+        }
+    }
+
+    /** 监视程序把扫描日志写入本地库。同一句话同一时刻重复提交会被丢掉。 */
+    @PostMapping("/watchLog")
+    public Result<Map<String, Object>> watchLog(@RequestBody(required = false) Map<String, Object> body) {
+        try {
+            return Result.success("已记录", service.appendWatchLogs(body));
+        } catch (RdDemandRejectException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("RD需求汇总写入监视日志失败", e);
+            return Result.error("写入日志失败: " + e.getMessage());
+        }
+    }
+
+    @GetMapping("/watchLogs")
+    public Result<Map<String, Object>> watchLogs(@RequestParam(value = "date", required = false) String date,
+                                                 @RequestParam(value = "keyword", required = false) String keyword,
+                                                 @RequestParam(value = "eventKind", required = false) String eventKind,
+                                                 @RequestParam(value = "page", required = false) Integer page,
+                                                 @RequestParam(value = "pageSize", required = false) Integer pageSize) {
+        try {
+            return Result.success("查询成功", service.pageWatchLogs(date, keyword, eventKind, page, pageSize));
+        } catch (RdDemandRejectException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("RD需求汇总监视日志查询失败", e);
+            return Result.error("查询失败: " + e.getMessage());
         }
     }
 

@@ -172,6 +172,7 @@ stop_port() {
 
 stop_port 18080
 stop_port 18081
+stop_port 18082
 
 echo "[3/3] Starting services ..."
 # shellcheck disable=SC1091
@@ -191,5 +192,26 @@ curl -sS "http://127.0.0.1:18080/health" || true
 echo
 curl -sS "http://127.0.0.1:18081/health" || true
 echo
-echo "Agent ready on :18081 (executor :18080)"
+if command -v node >/dev/null 2>&1; then
+  echo "[4/4] Starting maa-rpa MFA on :18082 ..."
+  missing=""
+  for bin in xdotool import xclip; do
+    command -v "$bin" >/dev/null 2>&1 || missing="$missing $bin"
+  done
+  if [[ -n "$missing" ]]; then
+    echo "[warn] 缺少${missing}。Ubuntu MFA 只截 Chrome 窗口再点击，请安装 xdotool imagemagick xclip"
+  fi
+  if [[ -z "${DISPLAY:-}${MAA_DISPLAY:-}" ]] && ! command -v Xvfb >/dev/null 2>&1; then
+    echo "[warn] 没有图形桌面，也没有 Xvfb。截图点击需要 xvfb"
+  fi
+  if [[ ! -d "$ROOT/maa-rpa/node_modules" ]]; then
+    (cd "$ROOT/maa-rpa" && npm install --omit=dev)
+  fi
+  PORT=18082 nohup node "$ROOT/maa-rpa/backend/server.js" >"$ROOT/data/maa-rpa.log" 2>&1 &
+  echo $! >"$ROOT/data/maa-rpa.pid"
+else
+  echo "[warn] 未找到 node，MFA（18082）未启动"
+fi
+
+echo "Agent ready on :18081 (executor :18080, MFA :18082)"
 echo "Stop: bash $ROOT/stop.sh  or  python3 $ROOT/run.py stop"

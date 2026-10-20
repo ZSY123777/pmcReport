@@ -242,9 +242,12 @@ import {
   getUsername,
   isLoggedIn,
   isManager as readIsManager,
+  AUTH_ALIGN_INTERVAL_MS,
+  FV_AUTH_ALIGNED_EVENT,
   FV_AUTH_EXPIRED_EVENT
 } from '../session'
 import {
+  alignSession,
   changeProfile,
   fetchCurrentUser,
   fetchPublicUsernames,
@@ -293,6 +296,7 @@ const embedInParent = isEmbedInParentFrame()
 /** @type {Array<(ok: boolean) => void>} */
 let parentAuthWaiters = []
 let parentAuthListening = false
+let alignTimer = null
 
 function settleParentAuthWaiters(ok) {
   const list = parentAuthWaiters
@@ -652,12 +656,10 @@ async function submitProfile() {
       newPassword: wantPwd ? newPwd : undefined
     })
     profileVisible.value = false
-    if (data?.passwordChanged || data?.renamed) {
-      const tip = data?.passwordChanged && data?.renamed
+    if (data?.passwordChanged) {
+      const tip = data?.renamed
         ? '姓名与密码已更新，请重新登录'
-        : data?.passwordChanged
-          ? '资料已更新，密码已修改请重新登录'
-          : '姓名已更新，请重新登录'
+        : '资料已更新，密码已修改请重新登录'
       ElMessage.success(tip)
       clearAuth()
       clearModels()
@@ -667,7 +669,8 @@ async function submitProfile() {
       authIsManager.value = !!(data?.isManager ?? authIsManager.value)
       syncModelsFromAuth()
       usernamesLoaded = false
-      ElMessage.success('资料已更新')
+      ElMessage.success(data?.renamed ? '姓名已更新，当前登录仍然有效' : '资料已更新')
+      lastReadyKey = ''
       emitReady()
     }
     resetProfileForm()
@@ -748,10 +751,37 @@ async function tryRestoreSession() {
   }
 }
 
+function stopAlignLoop() {
+  if (alignTimer != null) {
+    clearInterval(alignTimer)
+    alignTimer = null
+  }
+}
+
+function startAlignLoop() {
+  stopAlignLoop()
+  alignSession('interval').catch(() => {})
+  alignTimer = setInterval(() => {
+    if (!authenticated.value) return
+    alignSession('interval').catch(() => {})
+  }, AUTH_ALIGN_INTERVAL_MS)
+}
+
+function onAuthAligned(ev) {
+  if (!authenticated.value) return
+  const data = ev?.detail || {}
+  if (data.username) authUsername.value = data.username
+  if (typeof data.isManager === 'boolean') authIsManager.value = !!data.isManager
+  if (authenticated.value) syncModelsFromAuth()
+}
+
 watch(authenticated, (ok) => {
   if (!ok) {
+    stopAlignLoop()
     loadUsernames(true)
+    return
   }
+  startAlignLoop()
 })
 
 // 登录遮罩真正展示时再拉一次（避免恢复会话期间的失败把列表卡在空状态）
@@ -777,6 +807,7 @@ onMounted(() => {
   }
   if (typeof window !== 'undefined') {
     window.addEventListener(FV_AUTH_EXPIRED_EVENT, onAuthExpiredFromApi)
+    window.addEventListener(FV_AUTH_ALIGNED_EVENT, onAuthAligned)
   }
   // 有本地会话时先转圈校验 /me，成功则进页；失败再弹登录并拉用户列表
   tryRestoreSession()
@@ -789,7 +820,9 @@ onUnmounted(() => {
   }
   if (typeof window !== 'undefined') {
     window.removeEventListener(FV_AUTH_EXPIRED_EVENT, onAuthExpiredFromApi)
+    window.removeEventListener(FV_AUTH_ALIGNED_EVENT, onAuthAligned)
   }
+  stopAlignLoop()
   settleParentAuthWaiters(false)
 })
 

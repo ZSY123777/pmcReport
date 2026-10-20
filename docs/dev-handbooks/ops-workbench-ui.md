@@ -83,7 +83,7 @@ ops-page（全宽，禁止 narrow 居中）
 
 | 区域 | 约定 |
 |------|------|
-| 按钮 | 主操作 `type="primary"` / `.ops-btn-primary`；危险操作用 outline danger；圆角 6–8px |
+| 按钮 | 主操作 `type="primary"` / `.ops-btn-primary`；危险操作用 outline danger；圆角 6–8px。实心主色只覆盖非 plain；`plain` 必须浅底 + 主色字，禁止蓝字蓝底 |
 | 筛选条 | 白底 + 边框 + 内边距 10–12px；控件一排，窄屏换行 |
 | 表格 | `border` + `stripe`；空态文案中文；加载用 `v-loading` |
 | 状态徽标 | `.ops-badge--ok|off|run|fail`，圆角胶囊，有文字 |

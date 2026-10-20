@@ -189,6 +189,14 @@ public class FeishuPushFailService {
         if (CHANNEL_OTHER.equals(channel) && !looksLikeRenderedText(payload)) {
             return RetryResult.fail("非文本通道/无有效文案，无法自动重发");
         }
+        if ("dm_creator".equals(channel)) {
+            String creator = configService.findFormCreator(row.getFormNo());
+            int sent = configService.sendTextToCreatorOnly(payload, creator);
+            if (sent > 0) {
+                return RetryResult.ok("创建人私信重发成功");
+            }
+            return RetryResult.fail("创建人私信重发失败（缺 open_id 或发送未成功）");
+        }
         if (CHANNEL_DM.equals(channel)) {
             String creator = configService.findFormCreator(row.getFormNo());
             int expected = configService.dmRecipientCount(creator);
@@ -336,7 +344,7 @@ public class FeishuPushFailService {
     private static String normalizeChannel(String channel) {
         if (!StringUtils.hasText(channel)) return CHANNEL_OTHER;
         String c = channel.trim().toLowerCase();
-        if (CHANNEL_GROUP_TEXT.equals(c) || CHANNEL_DM.equals(c)
+        if (CHANNEL_GROUP_TEXT.equals(c) || CHANNEL_DM.equals(c) || "dm_creator".equals(c)
                 || CHANNEL_IMAGE.equals(c) || CHANNEL_OTHER.equals(c)) {
             return c;
         }

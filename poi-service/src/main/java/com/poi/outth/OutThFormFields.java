@@ -143,7 +143,7 @@ public final class OutThFormFields {
         OutThUnifiedFields.validateLineRequired(row);
         line.setProject(s(row.get("project")));
         line.setProjectNo(s(row.get("projectNo")));
-        line.setPoSample(s(row.get("poSample")));
+        line.setPoSample(OutThUnifiedFields.normalizePoSample(row.get("poSample")));
         line.setModel(s(row.get("model")));
         line.setVersion(s(row.get("version")));
         line.setDescription(s(row.get("description")));

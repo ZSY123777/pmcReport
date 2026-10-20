@@ -10,9 +10,7 @@ import java.util.Map;
  * 近/远窗只在这一步处理；产销xxxx 写公式时只取周事实，月列一律 SUM(四周)。
  * </p>
  * <ul>
- *   <li>{@link Kind#QUANTITY}（销售预测、瓶颈）：近窗有周列 → 直引该周；
- *       远窗（或无周有月）→ 月/4</li>
- *   <li>{@link Kind#RATIO}（良率、投产厂别比例）：周优先，空回退月本值；无周列 → 月本值</li>
+ *   <li>数量和比例都只引用周列。项目表不再有月列，不做月÷4。</li>
  * </ul>
  * <p>源表动态列已数值化，返回直引/简单运算，不再包空值防护。</p>
  * <p>同一次集成内按<strong>套实例</strong>+业务+周缓存公式串，同唯一键多套互不串用。</p>
@@ -72,77 +70,10 @@ public final class ModelProdSalesBundleWeekFactIndex {
 
     private String computeWeekFact(ModelProdSalesRecord record, String biz, String weekLabel, Kind use) {
         String weekRef = bundle.absoluteCellRef(record, biz, weekLabel);
-        String monthLabel = monthLabelOfWeek(weekLabel);
-        String monthRef = monthLabel == null ? null : bundle.absoluteCellRef(record, biz, monthLabel);
-        YearMonth ym = yearMonthOfWeek(weekLabel);
-        YearMonth anchor = ModelProdSalesLayout.periodAnchor();
-        boolean far = ym != null && anchor != null
-                && ModelProdSalesPeriodWindow.isFarMonthWindow(ym, anchor);
-        boolean near = ym != null && anchor != null
-                && ModelProdSalesPeriodWindow.isNearWeekWindow(ym, anchor);
-
-        // 远窗数量：周格有有效数则直引周（避免只填周、月空时被月/4 吃掉）；否则月÷4
-        if (far && monthRef != null) {
-            if (use == Kind.QUANTITY) {
-                if (weekRef != null) {
-                    return ModelProdSalesExcelFormula.preferPrimaryOrFallback(
-                            weekRef,
-                            ModelProdSalesExcelFormula.divideMonthToWeek(monthRef));
-                }
-                return ModelProdSalesExcelFormula.divideMonthToWeek(monthRef);
-            }
-            if (weekRef != null) {
-                return ModelProdSalesExcelFormula.preferPrimaryOrFallback(
-                        weekRef,
-                        ModelProdSalesExcelFormula.ifEmptyOrZero(monthRef));
-            }
-            return ModelProdSalesExcelFormula.ifEmptyOrZero(monthRef);
-        }
-
-        // 近窗：只取周（空不摊到月）
-        if (near) {
-            if (weekRef != null) {
-                if (use == Kind.RATIO && monthRef != null) {
-                    return ModelProdSalesExcelFormula.preferPrimaryOrFallback(
-                            weekRef,
-                            ModelProdSalesExcelFormula.ifEmptyOrZero(monthRef));
-                }
-                return ModelProdSalesExcelFormula.ifEmptyOrZero(weekRef);
-            }
-            // 近窗无周列（异常）时数量才回退月/4
-            if (monthRef != null) {
-                if (use == Kind.QUANTITY) {
-                    return ModelProdSalesExcelFormula.divideMonthToWeek(monthRef);
-                }
-                return ModelProdSalesExcelFormula.ifEmptyOrZero(monthRef);
-            }
+        if (weekRef == null) {
             return null;
         }
-
-        // 无锚点 / 历史月：按列存在性
-        if (weekRef != null) {
-            if (use == Kind.RATIO && monthRef != null) {
-                return ModelProdSalesExcelFormula.preferPrimaryOrFallback(
-                        weekRef,
-                        ModelProdSalesExcelFormula.ifEmptyOrZero(monthRef));
-            }
-            // 有周无月：直取引周；有周也有月且非远窗 → 仍周优先（历史周）
-            if (monthRef == null || use == Kind.RATIO) {
-                return ModelProdSalesExcelFormula.ifEmptyOrZero(weekRef);
-            }
-            // 同时有周+月且无锚点：数量保守为「空周回退月/4」，避免远窗漏摊
-            return ModelProdSalesExcelFormula.preferPrimaryOrFallback(
-                    weekRef,
-                    ModelProdSalesExcelFormula.divideMonthToWeek(monthRef));
-        }
-
-        if (monthRef != null) {
-            if (use == Kind.QUANTITY) {
-                return ModelProdSalesExcelFormula.divideMonthToWeek(monthRef);
-            }
-            return ModelProdSalesExcelFormula.ifEmptyOrZero(monthRef);
-        }
-        return null;
+        return ModelProdSalesExcelFormula.ifEmptyOrZero(weekRef);
     }
 
     public String weekFactOr(ModelProdSalesRecord record, String biz, String weekLabel,

@@ -4,6 +4,7 @@ import org.apache.poi.EncryptedDocumentException;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.DateUtil;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
@@ -12,11 +13,15 @@ import org.apache.poi.ss.util.CellRangeAddress;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 把 xlsx 读成「每个 sheet 一份表头 + 行对象」。
@@ -28,6 +33,12 @@ final class RdDemandExcelParser {
     private static final int DETECT_SCAN_ROWS = 12;
     private static final int MAX_COLUMNS = 512;
     private static final int MAX_CELL_CHARS = 8000;
+    /** 约 1954–2118，避开数量 0 和普通整数表头。 */
+    private static final double EXCEL_DATE_SERIAL_MIN = 20000d;
+    private static final double EXCEL_DATE_SERIAL_MAX = 80000d;
+    private static final Pattern LOCALE_ID = Pattern.compile("\\[\\$-([0-9A-Fa-f]+)\\]");
+    private static final Pattern BARE_SERIAL = Pattern.compile("\\d{4,6}");
+    private static final DateTimeFormatter MONTH_YEAR = DateTimeFormatter.ofPattern("MMM-yy", Locale.US);
 
     private RdDemandExcelParser() {
     }
@@ -228,16 +239,259 @@ final class RdDemandExcelParser {
         try {
             text = formatter.formatCellValue(cell);
         } catch (Exception e) {
-            return "";
+            text = "";
         }
         if (text == null) {
-            return "";
+            text = "";
         }
         text = text.replace('\r', ' ').replace('\n', ' ').trim();
+        String dated = excelDateLabel(cell, text);
+        if (dated != null) {
+            text = dated;
+        }
         if (text.length() > MAX_CELL_CHARS) {
             text = text.substring(0, MAX_CELL_CHARS);
         }
         return text;
+    }
+
+    /**
+     * 格式 {@code [$-409]mmm\-yy} 这类日期，POI 认不出时会把 2027-02-01 印成 46419。
+     * 只有格式本身是日期、且显示文本仍是序列号时才改写。
+     */
+    static String excelDateLabel(Cell cell, String formatted) {
+        CellType type = cell.getCellType();
+        if (type == CellType.FORMULA) {
+            type = cell.getCachedFormulaResultType();
+        }
+        if (type != CellType.NUMERIC) {
+            return null;
+        }
+        String format = null;
+        try {
+            if (cell.getCellStyle() != null) {
+                format = cell.getCellStyle().getDataFormatString();
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
+        if (!isDateLikeFormat(format)) {
+            return null;
+        }
+        double serial = cell.getNumericCellValue();
+        if (serial < EXCEL_DATE_SERIAL_MIN || serial > EXCEL_DATE_SERIAL_MAX) {
+            return null;
+        }
+        if (!isBareSerial(formatted, serial) && !forcesEnglishMonth(format)) {
+            return null;
+        }
+        try {
+            LocalDate date = cell.getLocalDateTimeCellValue().toLocalDate();
+            return date.format(displayPattern(format, localeOf(format)));
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * 已入库的表头若仍是连续的月初序列号（46419、46447…），读出来时改成 Feb-27 这种月份。
+     * 单独一个整数表头不动。
+     */
+    static Map<String, String> monthSerialHeaderRenames(List<String> columns) {
+        Map<String, String> rename = new LinkedHashMap<>();
+        if (columns == null || columns.isEmpty()) {
+            return rename;
+        }
+        LocalDate[] dates = new LocalDate[columns.size()];
+        for (int i = 0; i < columns.size(); i++) {
+            dates[i] = firstOfMonth(columns.get(i));
+        }
+        boolean[] relabel = new boolean[columns.size()];
+        int i = 0;
+        while (i < dates.length) {
+            if (dates[i] == null) {
+                i++;
+                continue;
+            }
+            int j = i;
+            while (j < dates.length && dates[j] != null) {
+                j++;
+            }
+            if (j - i >= 2) {
+                for (int k = i; k < j; k++) {
+                    relabel[k] = true;
+                }
+            }
+            i = j;
+        }
+        List<String> used = new ArrayList<>(columns);
+        for (int k = 0; k < columns.size(); k++) {
+            if (!relabel[k]) {
+                continue;
+            }
+            String label = dates[k].format(MONTH_YEAR);
+            String unique = label;
+            int n = 2;
+            while (used.contains(unique)) {
+                unique = label + " (" + n + ")";
+                n++;
+            }
+            used.add(unique);
+            if (!unique.equals(columns.get(k))) {
+                rename.put(columns.get(k), unique);
+            }
+        }
+        return rename;
+    }
+
+    static Map<String, String> renameRowKeys(Map<String, String> row, Map<String, String> rename) {
+        if (row == null || rename == null || rename.isEmpty()) {
+            return row;
+        }
+        Map<String, String> copy = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : row.entrySet()) {
+            String key = rename.getOrDefault(entry.getKey(), entry.getKey());
+            copy.put(key, entry.getValue());
+        }
+        return copy;
+    }
+
+    private static LocalDate firstOfMonth(String token) {
+        if (token == null || !BARE_SERIAL.matcher(token.trim()).matches()) {
+            return null;
+        }
+        double serial;
+        try {
+            serial = Double.parseDouble(token.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        if (serial < EXCEL_DATE_SERIAL_MIN || serial > EXCEL_DATE_SERIAL_MAX) {
+            return null;
+        }
+        LocalDate date = DateUtil.getLocalDateTime(serial).toLocalDate();
+        if (date.getDayOfMonth() != 1) {
+            return null;
+        }
+        return date;
+    }
+
+    /** `[$-409]mmm-yy` 在中文系统上会被格式成「2月-27」，Excel 实际显示 Feb-27。 */
+    private static boolean forcesEnglishMonth(String format) {
+        if (format == null) {
+            return false;
+        }
+        Matcher matcher = LOCALE_ID.matcher(format);
+        if (!matcher.find()) {
+            return false;
+        }
+        try {
+            int lang = Integer.parseInt(matcher.group(1), 16) & 0xFFFF;
+            return lang == 0x409 || lang == 0x809 || lang == 0xC09;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    private static boolean isBareSerial(String formatted, double serial) {
+        if (formatted == null || formatted.isEmpty()) {
+            return true;
+        }
+        String compact = formatted.replace(",", "").trim();
+        if (!compact.matches("-?\\d+(\\.0+)?")) {
+            return false;
+        }
+        try {
+            return Math.abs(Double.parseDouble(compact) - serial) < 0.001d;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    static boolean isDateLikeFormat(String format) {
+        if (format == null || format.isEmpty()) {
+            return false;
+        }
+        String stripped = stripExcelFormat(format).toLowerCase(Locale.ROOT);
+        if (stripped.isEmpty() || "general".equals(stripped)) {
+            return false;
+        }
+        if (stripped.indexOf('#') >= 0 || stripped.indexOf('0') >= 0) {
+            return false;
+        }
+        boolean year = stripped.indexOf('y') >= 0 || stripped.contains("年");
+        boolean month = stripped.indexOf('m') >= 0 || stripped.contains("月");
+        boolean day = stripped.indexOf('d') >= 0 || stripped.contains("日");
+        return (year && month) || (year && day) || (month && day);
+    }
+
+    private static String stripExcelFormat(String format) {
+        String section = format;
+        int semi = section.indexOf(';');
+        if (semi >= 0) {
+            section = section.substring(0, semi);
+        }
+        StringBuilder sb = new StringBuilder(section.length());
+        for (int i = 0; i < section.length(); i++) {
+            char c = section.charAt(i);
+            if (c == '[') {
+                int end = section.indexOf(']', i);
+                if (end > i) {
+                    i = end;
+                    continue;
+                }
+            }
+            if (c == '\\' || c == '"') {
+                continue;
+            }
+            sb.append(c);
+        }
+        return sb.toString().trim();
+    }
+
+    private static Locale localeOf(String format) {
+        if (format == null) {
+            return Locale.US;
+        }
+        Matcher matcher = LOCALE_ID.matcher(format);
+        if (matcher.find()) {
+            try {
+                int lang = Integer.parseInt(matcher.group(1), 16) & 0xFFFF;
+                if (lang == 0x804 || lang == 0x404) {
+                    return Locale.CHINA;
+                }
+            } catch (NumberFormatException ignored) {
+                // 用英文月份缩写
+            }
+        }
+        if (format.contains("年") || format.contains("月")) {
+            return Locale.CHINA;
+        }
+        return Locale.US;
+    }
+
+    private static DateTimeFormatter displayPattern(String format, Locale locale) {
+        String stripped = stripExcelFormat(format == null ? "" : format).toLowerCase(Locale.ROOT);
+        String pattern;
+        if (stripped.contains("年") || stripped.contains("月")) {
+            pattern = "yyyy年M月";
+            locale = Locale.CHINA;
+        } else if (stripped.contains("mmmm")) {
+            pattern = stripped.contains("yyyy") ? "MMMM yyyy" : "MMMM-yy";
+        } else if (stripped.contains("mmm")) {
+            pattern = stripped.contains("yyyy") ? "MMM yyyy" : "MMM-yy";
+        } else if (stripped.contains("yyyy") && stripped.contains("d")) {
+            pattern = "yyyy-MM-dd";
+        } else if (stripped.contains("yy") && stripped.contains("d")) {
+            pattern = "yy-MM-dd";
+        } else if (stripped.contains("yyyy")) {
+            pattern = "yyyy-MM";
+        } else if (stripped.contains("yy")) {
+            pattern = "MMM-yy";
+        } else {
+            pattern = "yyyy-MM-dd";
+        }
+        return DateTimeFormatter.ofPattern(pattern, locale);
     }
 
     private static String compactSheetName(String name) {

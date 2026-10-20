@@ -215,6 +215,18 @@ function Get-AgentDeployVersion {
     return @{}
 }
 
+function Get-DeployVersionChronologyRank([string]$Version) {
+    if ($Version -match '^(\d{1,2})(\d{2})(\d{3})$') {
+        $month = [int]$Matches[1]
+        $day = [int]$Matches[2]
+        $seq = [int]$Matches[3]
+        if ($month -ge 1 -and $month -le 12 -and $day -ge 1 -and $day -le 31) {
+            return ('{0:D2}{1:D2}{2:D3}' -f $month, $day, $seq)
+        }
+    }
+    return '0000000'
+}
+
 function Invoke-CmdList {
     Ensure-Dirs
     $active = Read-TextFile $ActiveFile
@@ -257,9 +269,15 @@ function Invoke-CmdList {
     $out = [ordered]@{
         activeVersion = $active
         lastSuccessVersion = $lastOk
-        releases = @($items | Sort-Object {
-                if ($_.builtAt) { $_.builtAt } else { $_.version }
-            } -Descending)
+        releases = @(
+            $items | Sort-Object @{
+                Expression = { if ($_.builtAt) { [string]$_.builtAt } else { '' } }
+                Descending = $true
+            }, @{
+                Expression = { Get-DeployVersionChronologyRank ([string]$_.version) }
+                Descending = $true
+            }
+        )
         recentJobs = @($jobs | Select-Object -First 20)
         agentDeployVersion = Get-AgentDeployVersion
         environment = "local-windows"

@@ -225,6 +225,11 @@ public class OutThRolePermissionService {
             configMapper.updateById(existing);
         }
         cachedMatrix.set(deepCopy(normalized));
+        try {
+            fileVaultAuthService.markAuthAlignDirty(null);
+        } catch (Exception e) {
+            log.warn("外发泰国权限保存后标记会话对齐失败: {}", e.getMessage());
+        }
         return getConfigView();
     }
 

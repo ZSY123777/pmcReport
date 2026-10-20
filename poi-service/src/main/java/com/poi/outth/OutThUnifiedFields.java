@@ -129,15 +129,22 @@ public final class OutThUnifiedFields {
         validatePoSample(row == null ? null : row.get("poSample"));
     }
 
-    /** PO&样品：必填；仅「样品」或纯数字/字母 */
-    public static void validatePoSample(Object raw) {
+    /** 大小写 po 规范成 PO，其余原样（校验只接受 PO / 样品） */
+    public static String normalizePoSample(Object raw) {
         String t = s(raw);
+        if (t.isEmpty()) return "";
+        if ("po".equalsIgnoreCase(t)) return "PO";
+        return t;
+    }
+
+    /** PO&样品：必填；只能是「PO」或「样品」 */
+    public static void validatePoSample(Object raw) {
+        String t = normalizePoSample(raw);
         if (t.isEmpty()) {
             throw new IllegalArgumentException("请填写必填项：「PO&样品」");
         }
-        if ("样品".equals(t)) return;
-        if (t.matches("^[A-Za-z0-9]+$")) return;
-        throw new IllegalArgumentException("「PO&样品」只能填「样品」或数字/字母");
+        if ("PO".equals(t) || "样品".equals(t)) return;
+        throw new IllegalArgumentException("「PO&样品」只能填「PO」或「样品」");
     }
 
     private static void validateRequiredPairs(Map<String, Object> row, String[][] pairs) {

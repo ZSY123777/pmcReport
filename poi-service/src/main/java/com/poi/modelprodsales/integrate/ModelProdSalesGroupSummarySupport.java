@@ -4,17 +4,21 @@ import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
+import com.poi.modelprodsales.ModelProdSalesBorderSupport;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 import java.time.YearMonth;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 「集团汇总」：完整复制「汇总」后，每套插入两行差异类别。
@@ -94,11 +98,75 @@ public final class ModelProdSalesGroupSummarySupport {
         List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(anchor);
         ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
         ModelProdSalesColumnGrouping.applyForGroupSummary(dest, cols);
+        repaintBordersLikeSummary((XSSFSheet) dest, cols, nBlocks, catCol);
 
         if (log != null) {
             log.info("已生成「" + ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME + "」：套数 "
                     + nBlocks + "（每套 +" + ModelProdSalesLayout.ITEM_LABEL_OPTICAL_DIFF
                     + " / " + ModelProdSalesLayout.ITEM_LABEL_MODULE_DIFF + "）");
+        }
+    }
+
+    /**
+     * 插行会打乱套缘边框。按「汇总」同一套规则重刷：固定列/类别/桥接四边细黑，月周区内灰外黑。
+     */
+    private static void repaintBordersLikeSummary(XSSFSheet sheet, ModelProdSalesColumnMap cols,
+                                                  int nBlocks, int catCol) {
+        if (sheet == null || cols == null) {
+            return;
+        }
+        ModelProdSalesStyles styles = new ModelProdSalesStyles(sheet.getWorkbook());
+        int groupRows = ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
+        paintOneBlockBorders(sheet, styles, cols, 1, groupRows, catCol);
+        int dataStart = ModelProdSalesLayout.groupSummaryDataStartRow0();
+        for (int b = 0; b < nBlocks; b++) {
+            int start = dataStart + b * groupRows;
+            paintOneBlockBorders(sheet, styles, cols, start, start + groupRows - 1, catCol);
+        }
+    }
+
+    private static void paintOneBlockBorders(XSSFSheet sheet, ModelProdSalesStyles styles,
+                                             ModelProdSalesColumnMap cols,
+                                             int blockStart, int blockEnd, int catCol) {
+        Map<Short, CellStyle> blackBySrc = new HashMap<Short, CellStyle>();
+        int lastCol = Math.max(catCol, cols.totalCols() - 1);
+        for (int r = blockStart; r <= blockEnd; r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            for (int c = 0; c <= lastCol; c++) {
+                boolean period = (c >= cols.monthStart() && c <= cols.monthEnd())
+                        || (c >= cols.weekStart() && c <= cols.weekEnd());
+                if (period) {
+                    continue;
+                }
+                Cell cell = row.getCell(c);
+                if (cell == null) {
+                    cell = row.createCell(c);
+                }
+                CellStyle src = cell.getCellStyle();
+                short key = src == null ? -1 : src.getIndex();
+                CellStyle black = blackBySrc.get(Short.valueOf(key));
+                if (black == null) {
+                    XSSFCellStyle copy = sheet.getWorkbook().createCellStyle();
+                    if (src != null) {
+                        copy.cloneStyleFrom(src);
+                    }
+                    ModelProdSalesBorderSupport.applyAllBlack(copy);
+                    black = copy;
+                    blackBySrc.put(Short.valueOf(key), black);
+                }
+                cell.setCellStyle(black);
+            }
+        }
+        if (cols.monthCount() > 0) {
+            ModelProdSalesPeriodBorderPainter.paint(sheet, styles, blockStart, blockEnd,
+                    cols.monthStart(), cols.monthEnd());
+        }
+        if (cols.weekCount() > 0) {
+            ModelProdSalesPeriodBorderPainter.paint(sheet, styles, blockStart, blockEnd,
+                    cols.weekStart(), cols.weekEnd());
         }
     }
 

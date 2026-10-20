@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <el-dialog
     :model-value="modelValue"
     :title="dialogTitle"
@@ -50,8 +50,8 @@
                 placeholder="YYYY/MM/DD"
                 @blur="onHeaderDateBlur('arriveThailandDate')" />
             </el-form-item>
-            <el-form-item label="备注" class="fe-span-2">
-              <el-input v-model="header.remark" placeholder="整单备注" />
+            <el-form-item label="表单备注" class="fe-span-2">
+              <el-input v-model="header.remark" placeholder="物料管理员对整张表单的评论" />
             </el-form-item>
           </div>
         </el-form>
@@ -145,6 +145,15 @@
                   @change="pushHistory">
                   <el-option v-for="opt in urgencyOptions" :key="opt" :label="opt" :value="opt" />
                 </el-select>
+                <el-select
+                  v-else-if="col.prop === 'poSample'"
+                  v-model="selectedLine[col.prop]"
+                  size="small"
+                  placeholder="PO / 样品"
+                  @change="pushHistory">
+                  <el-option label="PO" value="PO" />
+                  <el-option label="样品" value="样品" />
+                </el-select>
                 <el-input
                   v-else
                   v-model="selectedLine[col.prop]"
@@ -176,6 +185,7 @@ import {
   isEmptyFormLine,
   isValidPoSample,
   linePayload,
+  normalizePoSample,
   poSampleErrorMessage,
   sumNumericField
 } from '../formUtils'
@@ -372,7 +382,8 @@ function onPaste(event) {
     const row = lines.value[targetIdx]
     const cells = line.split('\t')
     cols.forEach((col, ci) => {
-      if (cells[ci] != null) row[col.prop] = cells[ci]
+      if (cells[ci] == null) return
+      row[col.prop] = col.prop === 'poSample' ? normalizePoSample(cells[ci]) : cells[ci]
     })
     props.syncCustoms(row)
   })
