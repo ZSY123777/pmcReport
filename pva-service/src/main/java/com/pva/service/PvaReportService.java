@@ -191,7 +191,8 @@ public class PvaReportService {
     }
 
     public ReportData query(String reportKey, String versionNo, int limit, String mc) {
-        return queryInternal(reportKey, versionNo, false, mc);
+        boolean allProjects = "projectList".equals(reportKey);
+        return queryInternal(reportKey, versionNo, false, mc, allProjects);
     }
 
     private ReportData queryInternal(String reportKey, String versionNo, boolean forExport) {
@@ -660,11 +661,21 @@ public class PvaReportService {
     public void writeProjectListReferenceSheet(Workbook workbook, String sheetName, String versionNo,
                                                  String viewer, Set<String> highlightHeaders)
             throws Exception {
+        writeProjectListReferenceSheet(workbook, sheetName, versionNo, viewer, highlightHeaders, false);
+    }
+
+    /**
+     * @param allProjects true 时参考表带出全部项目清单，不按当前 MC/PC 过滤
+     */
+    public void writeProjectListReferenceSheet(Workbook workbook, String sheetName, String versionNo,
+                                                 String viewer, Set<String> highlightHeaders,
+                                                 boolean allProjects)
+            throws Exception {
         Set<String> effectiveHighlight = highlightHeaders;
         if (viewer != null && !viewAllService.canEditInventoryData(viewer)) {
             effectiveHighlight = java.util.Collections.emptySet();
         }
-        ReportData data = queryInternal("projectList", versionNo, true, viewer, false);
+        ReportData data = queryInternal("projectList", versionNo, true, viewer, allProjects);
         List<Map<String, Object>> rows = PvaProjectListService.distinctExportRows(data.rows);
         ReportData exportData = new ReportData(data.reportKey, data.label, data.columns, rows);
         Sheet sheet = workbook.getSheet(sheetName);
@@ -1007,7 +1018,8 @@ public class PvaReportService {
                 + "w.WipTotalAmt AS [value], w.WipQty AS [quantity] "
                 + "FROM dbo.PVA_Wip w "
                 + WIP_PROJECT_APPLY
-                + "WHERE w.VersionNo = ?";
+                + "WHERE w.VersionNo = ? "
+                + "AND NULLIF(LTRIM(RTRIM(w.WoType)), N'') IS NOT NULL";
     }
 
     private void writeSheet(Workbook workbook, ReportData data, String versionNo, PvaExportStyles styles) {
@@ -1095,6 +1107,7 @@ public class PvaReportService {
             addExportColumn(headers, valueKeys, column, column);
         }
         boolean outline = isOutlineReport(data.reportKey);
+        boolean outlineIntegerAmounts = outline;
         List<ExportColGroup> colGroups = outline
                 ? buildExportColGroups(data.reportKey, headers) : Collections.<ExportColGroup>emptyList();
         if (!colGroups.isEmpty()) {
@@ -1157,7 +1170,8 @@ public class PvaReportService {
                 boolean highlight = isHighlightColumn(highlightHeaders, headers.get(c));
                 writeOutlineCell(row.createCell(c), values.get(valueColumn), styles, band, widths, c,
                         headers.get(c), valueColumn, outline, summary, excelRow,
-                        firstChildExcel, lastChildExcel, headers, budgetCol, consumeCol, highlight);
+                        firstChildExcel, lastChildExcel, headers, budgetCol, consumeCol, highlight,
+                        outlineIntegerAmounts);
             }
         }
         applyColumnWidths(sheet, colCount, widths);
@@ -1511,7 +1525,7 @@ public class PvaReportService {
                                   boolean outline, boolean summary, int excelRow,
                                   int firstChildExcel, int lastChildExcel,
                                   List<String> headers, int budgetCol, int consumeCol,
-                                  boolean highlight) {
+                                  boolean highlight, boolean outlineIntegerAmounts) {
         if (outline && isPercentColumn(header, dbColumn) && budgetCol >= 0 && consumeCol >= 0) {
             String budgetRef = excelColumn(budgetCol) + excelRow;
             String consumeRef = excelColumn(consumeCol) + excelRow;
@@ -1526,9 +1540,9 @@ public class PvaReportService {
             // SUBTOTAL 会忽略子范围内已经是 SUBTOTAL 的中间汇总行，避免重复累计。
             cell.setCellFormula("SUBTOTAL(9," + letter + firstChildExcel + ":" + letter + lastChildExcel + ")");
             Number number = toNumber(value);
-            cell.setCellStyle(number != null && isWholeNumber(number)
-                    ? styles.integer(band) : styles.number(band));
-            noteWidth(widths, col, number == null ? "000,000,000.00" : formatAmountHint(number));
+            cell.setCellStyle(amountExportStyle(styles, band, false, number, outlineIntegerAmounts));
+            noteWidth(widths, col, number == null ? amountWidthHint(outlineIntegerAmounts)
+                    : formatAmountHint(number, outlineIntegerAmounts));
             return;
         }
         if (outline && !summary) {
@@ -1536,19 +1550,19 @@ public class PvaReportService {
             if (formula != null) {
                 cell.setCellFormula(formula);
                 Number number = toNumber(value);
-                cell.setCellStyle(number != null && isWholeNumber(number)
-                        ? styles.integer(band) : styles.number(band));
-                noteWidth(widths, col, number == null ? "000,000,000.00" : formatAmountHint(number));
+                cell.setCellStyle(amountExportStyle(styles, band, false, number, outlineIntegerAmounts));
+                noteWidth(widths, col, number == null ? amountWidthHint(outlineIntegerAmounts)
+                        : formatAmountHint(number, outlineIntegerAmounts));
                 return;
             }
         }
-        writeTypedCell(cell, value, styles, band, widths, col, header, dbColumn, highlight);
+        writeTypedCell(cell, value, styles, band, widths, col, header, dbColumn, highlight, outlineIntegerAmounts);
     }
 
     private void writeTypedCell(Cell cell, Object value, PvaExportStyles styles,
                                 int band, int[] widths, int col,
                                 String header, String dbColumn) {
-        writeTypedCell(cell, value, styles, band, widths, col, header, dbColumn, false);
+        writeTypedCell(cell, value, styles, band, widths, col, header, dbColumn, false, false);
     }
 
     private static String leafTotalFormula(String header, List<String> headers, int excelRow) {
@@ -1719,7 +1733,8 @@ public class PvaReportService {
 
     private void writeTypedCell(Cell cell, Object value, PvaExportStyles styles,
                                 int band, int[] widths, int col,
-                                String header, String dbColumn, boolean highlight) {
+                                String header, String dbColumn, boolean highlight,
+                                boolean outlineIntegerAmounts) {
         if (value == null) {
             cell.setBlank();
             cell.setCellStyle(highlight ? styles.editableText : styles.text(band));
@@ -1750,7 +1765,9 @@ public class PvaReportService {
                 return;
             }
         }
-        if (isAmountOrQtyColumn(header, dbColumn)) {
+        boolean treatAsAmount = isAmountOrQtyColumn(header, dbColumn)
+                || (outlineIntegerAmounts && !isOutlineTextColumn(header));
+        if (treatAsAmount) {
             Number number = toNumber(value);
             if (number != null && number.doubleValue() == 0d && !exportKeepZero(header, dbColumn)) {
                 cell.setBlank();
@@ -1758,13 +1775,10 @@ public class PvaReportService {
                 return;
             }
             if (number != null) {
+                // 分析/分类汇总：单元格保留原值，仅用 #,##0 格式显示为整数（等同 Excel「减少小数位数」）
                 cell.setCellValue(number.doubleValue());
-                if (highlight) {
-                    cell.setCellStyle(isWholeNumber(number) ? styles.editableInteger : styles.editableNumber);
-                } else {
-                    cell.setCellStyle(isWholeNumber(number) ? styles.integer(band) : styles.number(band));
-                }
-                noteWidth(widths, col, formatAmountHint(number));
+                cell.setCellStyle(amountExportStyle(styles, band, highlight, number, outlineIntegerAmounts));
+                noteWidth(widths, col, formatAmountHint(number, outlineIntegerAmounts));
                 return;
             }
         }
@@ -1801,6 +1815,10 @@ public class PvaReportService {
         if (key.matches(".*?(工厂|序号|代码|编号|单号|物料号|料号).*")
                 && !key.matches(".*?(金额|数量|价值|总额).*")) {
             return false;
+        }
+        if ("净价".equals(header) || "NetPrice".equalsIgnoreCase(dbColumn)
+                || "USD汇率".equals(header) || "UsdRate".equalsIgnoreCase(dbColumn)) {
+            return true;
         }
         if (isInventoryAgingNumericHeader(header)) {
             return true;
@@ -1951,10 +1969,32 @@ public class PvaReportService {
     }
 
     private static String formatAmountHint(Number number) {
-        if (isWholeNumber(number)) {
-            return String.format("%,d", number.longValue());
+        return formatAmountHint(number, false);
+    }
+
+    private static String formatAmountHint(Number number, boolean outlineIntegerAmounts) {
+        if (number == null) {
+            return "";
+        }
+        if (outlineIntegerAmounts || isWholeNumber(number)) {
+            return String.format("%,d", Math.round(number.doubleValue()));
         }
         return String.format("%,.2f", number.doubleValue());
+    }
+
+    private static String amountWidthHint(boolean outlineIntegerAmounts) {
+        return outlineIntegerAmounts ? "000,000,000" : "000,000,000.00";
+    }
+
+    private static CellStyle amountExportStyle(PvaExportStyles styles, int band, boolean highlight,
+                                               Number number, boolean outlineIntegerAmounts) {
+        if (outlineIntegerAmounts) {
+            return highlight ? styles.editableInteger : styles.integer(band);
+        }
+        if (isWholeNumber(number)) {
+            return highlight ? styles.editableInteger : styles.integer(band);
+        }
+        return highlight ? styles.editableNumber : styles.number(band);
     }
 
     private static boolean isWholeNumber(Number number) {
@@ -2844,7 +2884,7 @@ public class PvaReportService {
     private static final Set<String> WIP_DETAIL_PLANTS = new HashSet<String>(
             Arrays.asList("1000", "5000"));
 
-    /** WIP 明细：仅按工厂 1000/5000 过滤；工单类型空时工单归类为空，行仍保留。 */
+    /** WIP 明细：工厂 1000/5000，且只保留工单归类为正常 WIP 的行。 */
     private void filterWipDetailRows(List<Map<String, Object>> rows) {
         if (rows == null || rows.isEmpty()) {
             return;
@@ -2854,7 +2894,14 @@ public class PvaReportService {
                 return true;
             }
             String plant = normalizeWipPlant(stringValue(row.get("Plant")));
-            return !WIP_DETAIL_PLANTS.contains(plant);
+            if (!WIP_DETAIL_PLANTS.contains(plant)) {
+                return true;
+            }
+            String kind = stringValue(row.get("工单归类")).trim();
+            if (kind.isEmpty()) {
+                kind = wipKindFromWoType(firstNonEmpty(row.get("WoType"), row.get("工单类型")));
+            }
+            return !"正常WIP".equals(kind);
         });
     }
 

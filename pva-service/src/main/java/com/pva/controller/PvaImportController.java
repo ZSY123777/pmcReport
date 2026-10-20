@@ -434,6 +434,16 @@ public class PvaImportController {
         return Result.success("导入完成", opoEditService.importJsonRows(mc, versionNo, rows));
     }
 
+    /** Excel 宏「全部提交」在 batched import-json 后 PUT 空 body（与 inventory-export 一致） */
+    @PutMapping("/opo-export/mark-all")
+    public Result<Map<String, Object>> opoExportMarkAllPut(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestBody(required = false) List<Map<String, Object>> rows
+    ) {
+        return Result.success("已全部标记提交", opoEditService.markAllSubmitted(mc, versionNo, rows));
+    }
+
     @PostMapping("/opo-export/mark-all")
     public Result<Map<String, Object>> opoExportMarkAllPost(
             @RequestParam(value = "mc", required = false) String mc,

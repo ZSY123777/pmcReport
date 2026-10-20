@@ -92,7 +92,7 @@ public final class PvaOriginalLayout {
                 c("是否策略", "是否策略"),
                 c("项目阶段", "项目阶段"),
                 c("是否转产", "是否转产"),
-                c("状态1", "状态1"),
+                c("状态2", "状态2"),
                 c("PM", "PM"),
                 c("PDM", "PDM"),
                 c("MC", "MC"),

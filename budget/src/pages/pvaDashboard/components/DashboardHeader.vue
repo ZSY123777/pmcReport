@@ -8,7 +8,7 @@
       </div>
       <h1 class="dash-title">
         <span class="title-wing" aria-hidden="true"></span>
-        <span class="title-plaque">项目价值分析</span>
+        <span class="title-plaque">分析看板</span>
         <span class="title-wing title-wing-r" aria-hidden="true"></span>
       </h1>
       <div class="head-side head-right">

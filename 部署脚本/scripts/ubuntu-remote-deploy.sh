@@ -34,7 +34,7 @@ load_config() {
     val="${val#"${val%%[![:space:]]*}"}"
     val="${val%"${val##*[![:space:]]}"}"
     case "$key" in
-      REMOTE_DIR|REMOTE_AGENT_DIR|SPRING_PROFILE|JAVA_OPTS|BACKEND_JAR_NAME|POI_SERVICE_PORT|PVA_JAR_NAME|PVA_SERVICE_PORT|PVA_JAVA_OPTS|SKIP_PVA_SERVICE|IPORTAL_PASSWORD|FILEVAULT_PASSWORD|ICORD_USERNAME)
+      REMOTE_DIR|REMOTE_AGENT_DIR|SPRING_PROFILE|JAVA_OPTS|BACKEND_JAR_NAME|POI_SERVICE_PORT|PVA_JAR_NAME|PVA_SERVICE_PORT|PVA_JAVA_OPTS|SKIP_PVA_SERVICE|IPORTAL_PASSWORD|FILEVAULT_PASSWORD|ICORD_USERNAME|PVA_AUTO_FETCH_BOM_WATCH_DIR|PVA_AUTO_FETCH_BOM_PLAIN_DIR|PVA_BOM_DECRYPT_URL|PVA_BOM_HELPER_TOKEN)
         export "$key=$val"
         ;;
     esac
@@ -126,10 +126,20 @@ stop_pva() {
 
 start_pva() {
   local jar_file="$1"
-  mkdir -p "$DEPLOY_DIR/logs" "$DEPLOY_DIR/scripts"
-  export PVA_AUTO_FETCH_BOM_WATCH_DIR="${PVA_AUTO_FETCH_BOM_WATCH_DIR:-/mnt/pmc_rd}"
-  export PVA_AUTO_FETCH_BOM_PLAIN_DIR="${PVA_AUTO_FETCH_BOM_PLAIN_DIR:-$DEPLOY_DIR/autofetch-inbox}"
-  export PVA_SCRIPTS_DIR="$DEPLOY_DIR/scripts"
+  local script_dir="$DEPLOY_DIR/scripts"
+  mkdir -p "$DEPLOY_DIR/logs" "$script_dir"
+  if [[ -f "$script_dir/lib-pva-autofetch-env.sh" ]]; then
+    # shellcheck source=lib-pva-autofetch-env.sh
+    source "$script_dir/lib-pva-autofetch-env.sh"
+    load_pva_autofetch_config_vars "$CONFIG_FILE"
+    apply_pva_autofetch_env "$DEPLOY_DIR"
+    log_pva_autofetch_env "deploy"
+  else
+    export PVA_AUTO_FETCH_BOM_WATCH_DIR="${PVA_AUTO_FETCH_BOM_WATCH_DIR:-/mnt/pmc_rd}"
+    export PVA_AUTO_FETCH_BOM_PLAIN_DIR="${PVA_AUTO_FETCH_BOM_PLAIN_DIR:-$DEPLOY_DIR/autofetch-inbox}"
+    export PVA_SCRIPTS_DIR="$script_dir"
+    mkdir -p "$PVA_AUTO_FETCH_BOM_PLAIN_DIR"
+  fi
   cd "$DEPLOY_DIR"
   # shellcheck disable=SC2086
   nohup java $PVA_JAVA_OPTS -jar "$jar_file" --spring.profiles.active="$SPRING_PROFILE" \

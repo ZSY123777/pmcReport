@@ -17,14 +17,15 @@ pva:
     enabled: true
     cron: "0 30 8 * * MON-FRI"
     default-trigger-user: admin
-    # 一台能解密 NAS 的 Windows：http://该机IP:18765/latest 。全体用户点抓取都走这里。
+    # Linux 无 inbox 且 /mnt/pmc_rd 为 DLP 密文时：PVA_BOM_DECRYPT_URL=http://WindowsIP:18765/latest
     windows-decrypt-url: ${PVA_BOM_DECRYPT_URL:}
     sources:
       bom-catalog:
         enabled: true
         table-key: bomCatalog
         label: BOM清册
-        # Linux 服务器挂载点（与 Windows \\sznas01\...\PMC（物控组&RD物料组) 同一目录）
+        # 与 application-dev.yml 相同选文件规则；Linux 实际路径由部署脚本注入：
+        # PVA_AUTO_FETCH_BOM_PLAIN_DIR（优先）→ PVA_AUTO_FETCH_BOM_WATCH_DIR → watch-dir
         watch-dir: /mnt/pmc_rd
         file-pattern: "RD需求汇总*.xlsx"
         exclude-file-patterns:

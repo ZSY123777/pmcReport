@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 /**
  * 直接改 worksheet.xml：展开共享公式、清洗公式 OOXML（不经 POI 读回工作簿）。
  */
-final class BnWorksheetFormulaFixer {
+public final class BnWorksheetFormulaFixer {
 
     private static final Pattern SI_ATTR = Pattern.compile("\\ssi=\"(\\d+)\"");
     private static final Pattern REF_ATTR = Pattern.compile("\\sref=\"([^\"]+)\"");
@@ -17,7 +17,7 @@ final class BnWorksheetFormulaFixer {
     private BnWorksheetFormulaFixer() {
     }
 
-    static byte[] fix(byte[] xml) {
+    public static byte[] fix(byte[] xml) {
         if (xml == null || xml.length == 0) {
             return xml;
         }

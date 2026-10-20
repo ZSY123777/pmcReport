@@ -63,6 +63,7 @@ public class PvaProdDemandPlanService {
             }
             String versionNo = String.valueOf(result.get("versionNo"));
             templateStore.save(tmp, user, versionNo);
+            templateStore.trimStoredTemplate(user, versionNo, jdbcTemplate);
             return result;
         } finally {
             if (tmp != null && tmp.exists() && !tmp.delete()) {

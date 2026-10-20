@@ -311,8 +311,8 @@ export default {
           items: [
             {
               pageKey: 'pvaUpload',
-              label: '原始表上传：库存 / OPO / WIP / 物耗等',
-              desc: '原始表上传',
+              label: '基础表数据维护：库存 / OPO / WIP / 物耗等',
+              desc: '基础表数据维护',
               path: '/pvaUpload/',
               type: 'warning',
               hint: '按表上传 Excel，整表替换'
@@ -320,7 +320,7 @@ export default {
             {
               pageKey: 'pvaReport',
               label: '按 VersionNo 查询分类汇总、分析汇总并导出',
-              desc: '数据查询',
+              desc: '分析汇总查询',
               path: '/pvaReport/',
               type: 'success',
               hint: '分类汇总 / 分析汇总 / 明细导出'
@@ -328,7 +328,7 @@ export default {
             {
               pageKey: 'pvaDashboard',
               label: '库存 / WIP / OPO / 消耗结构可视化',
-              desc: '项目价值分析',
+              desc: '分析看板',
               path: '/pvaDashboard/',
               type: 'primary',
               hint: '按 VersionNo 看分类汇总'
@@ -343,7 +343,7 @@ export default {
             },
             {
               pageKey: 'pvaOpoEdit',
-              label: 'OPO 明细：MC 维护 / 导出 Excel 提交',
+              label: 'OPO 明细：MC/PC 维护 / 导出 Excel 提交',
               desc: 'OPO明细',
               path: '/pvaOpoEdit/',
               type: 'warning',

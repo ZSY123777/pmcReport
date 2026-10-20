@@ -1,0 +1,164 @@
+package com.pva.proddemand;
+
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.ss.util.RegionUtil;
+import org.apache.poi.ss.usermodel.BorderStyle;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** 导出：先按行写满项目字段，再统一竖向合并（与线上下载模版视觉一致）。 */
+final class PpExportProjectMerge {
+
+    private PpExportProjectMerge() {
+    }
+
+    /** 良率等 sheet：去掉数据区竖向合并，一行一格。 */
+    static void clearMetaMerges(Sheet sheet, int dataStartRow1, int dataEndRow1, PpSheetLayout layout) {
+        if (sheet == null || layout == null || dataEndRow1 <= dataStartRow1) {
+            return;
+        }
+        clearDataMergesInColumns(sheet, dataStartRow1 - 1, dataEndRow1 - 1, layout.metaMergeColStart0(),
+                layout.metaMergeColEnd0());
+    }
+
+    static void apply(Sheet sheet, int dataStartRow1, int dataEndRow1, PpSheetLayout layout,
+                        List<Map<String, Object>> rowMetaInOrder) {
+        if (sheet == null || layout == null || rowMetaInOrder == null || rowMetaInOrder.isEmpty()) {
+            return;
+        }
+        if (dataEndRow1 <= dataStartRow1) {
+            return;
+        }
+        clearDataMergesInColumns(sheet, dataStartRow1 - 1, dataEndRow1 - 1, layout.metaMergeColStart0(),
+                layout.metaMergeColEnd0());
+
+        int blockStart = 0;
+        while (blockStart < rowMetaInOrder.size()) {
+            String key = projectGroupKey(rowMetaInOrder.get(blockStart));
+            int blockEnd = blockStart + 1;
+            while (blockEnd < rowMetaInOrder.size()
+                    && key.equals(projectGroupKey(rowMetaInOrder.get(blockEnd)))) {
+                blockEnd++;
+            }
+            if (blockEnd - blockStart > 1) {
+                int r0 = dataStartRow1 + blockStart;
+                int r1 = dataStartRow1 + blockEnd - 1;
+                for (int c = layout.metaMergeColStart0(); c <= layout.metaMergeColEnd0(); c++) {
+                    if (!columnUniform(rowMetaInOrder, blockStart, blockEnd, c, layout)) {
+                        continue;
+                    }
+                    CellRangeAddress region = new CellRangeAddress(r0 - 1, r1 - 1, c, c);
+                    sheet.addMergedRegion(region);
+                    applyRegionBorder(sheet, region);
+                    for (int r = r0 + 1; r <= r1; r++) {
+                        PpCellWriter.set(sheet, r, c + 1, null);
+                    }
+                }
+            }
+            blockStart = blockEnd;
+        }
+    }
+
+    /** 同一项目组（不含 Item）。组内相同的前列合并成一个值。 */
+    private static String projectGroupKey(Map<String, Object> meta) {
+        return str(meta.get("PC")) + '\u0001'
+                + str(meta.get("ProductFamily")) + '\u0001'
+                + str(meta.get("PM")) + '\u0001'
+                + str(meta.get("ProjectName")) + '\u0001'
+                + str(meta.get("ProjectCode")) + '\u0001'
+                + str(meta.get("BatchQty")) + '\u0001'
+                + str(meta.get("LineType")) + '\u0001'
+                + str(meta.get("ProcessStage"));
+    }
+
+    private static boolean columnUniform(List<Map<String, Object>> rows, int from, int to, int col0,
+                                         PpSheetLayout layout) {
+        String first = null;
+        for (int i = from; i < to; i++) {
+            String v = valueAt(rows.get(i), col0, layout);
+            if (first == null) {
+                first = v;
+            } else if (!first.equals(v)) {
+                return false;
+            }
+        }
+        return first != null && !first.isEmpty();
+    }
+
+    private static String valueAt(Map<String, Object> meta, int col0, PpSheetLayout layout) {
+        if (col0 == layout.pcCol) {
+            return str(meta.get("PC"));
+        }
+        if (col0 == layout.productFamilyCol) {
+            return str(meta.get("ProductFamily"));
+        }
+        if (col0 == layout.pmCol) {
+            return str(meta.get("PM"));
+        }
+        if (col0 == layout.projectNameCol) {
+            return str(meta.get("ProjectName"));
+        }
+        if (col0 == layout.projectCodeCol) {
+            return str(meta.get("ProjectCode"));
+        }
+        if (col0 == layout.batchQtyCol) {
+            return str(meta.get("BatchQty"));
+        }
+        if (col0 == layout.lineTypeCol) {
+            return str(meta.get("LineType"));
+        }
+        if (col0 == layout.processStageCol) {
+            return str(meta.get("ProcessStage"));
+        }
+        if (col0 == layout.processSubCol) {
+            return str(meta.get("ProcessSub"));
+        }
+        if (layout.priorityCol >= 0 && col0 == layout.priorityCol) {
+            return str(meta.get("PriorityLevel"));
+        }
+        return "";
+    }
+
+    private static void clearDataMergesInColumns(Sheet sheet, int dataStartRow0, int dataEndRow0, int colStart0,
+                                                 int colEnd0) {
+        for (int i = sheet.getNumMergedRegions() - 1; i >= 0; i--) {
+            CellRangeAddress region = sheet.getMergedRegion(i);
+            if (region.getLastRow() < dataStartRow0 || region.getFirstRow() > dataEndRow0) {
+                continue;
+            }
+            if (region.getLastColumn() < colStart0 || region.getFirstColumn() > colEnd0) {
+                continue;
+            }
+            sheet.removeMergedRegion(i);
+        }
+    }
+
+    private static void applyRegionBorder(Sheet sheet, CellRangeAddress region) {
+        RegionUtil.setBorderTop(BorderStyle.THIN, region, sheet);
+        RegionUtil.setBorderBottom(BorderStyle.THIN, region, sheet);
+        RegionUtil.setBorderLeft(BorderStyle.THIN, region, sheet);
+        RegionUtil.setBorderRight(BorderStyle.THIN, region, sheet);
+    }
+
+    static Map<String, Object> metaFromDbRow(Map<String, Object> dbRow) {
+        Map<String, Object> meta = new LinkedHashMap<>();
+        if (dbRow == null) {
+            return meta;
+        }
+        meta.put("JoinColA", dbRow.get("JoinColA"));
+        meta.put("JoinColB", dbRow.get("JoinColB"));
+        meta.put("JoinColC", dbRow.get("JoinColC"));
+        meta.put("JoinColD", dbRow.get("JoinColD"));
+        for (PpProdDetailDiffMeta.Field f : PpProdDetailDiffMeta.FIELDS) {
+            meta.put(f.key(), dbRow.get(f.key()));
+        }
+        return meta;
+    }
+
+    private static String str(Object o) {
+        return o == null ? "" : String.valueOf(o).trim();
+    }
+}

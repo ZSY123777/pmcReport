@@ -4,6 +4,12 @@ set -euo pipefail
 
 DEPLOY_DIR="${DEPLOY_DIR:-/home/l/local/budget}"
 CONFIG_FILE="${CONFIG_FILE:-$DEPLOY_DIR/deploy.config}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib-pva-autofetch-env.sh
+if [[ -f "$SCRIPT_DIR/lib-pva-autofetch-env.sh" ]]; then
+  # shellcheck disable=SC1091
+  source "$SCRIPT_DIR/lib-pva-autofetch-env.sh"
+fi
 PVA_JAR_NAME="${PVA_JAR_NAME:-pva-service.jar}"
 PVA_JAVA_OPTS="${PVA_JAVA_OPTS:--Xms256m -Xmx2g}"
 SPRING_PROFILE="${SPRING_PROFILE:-prod}"
@@ -23,7 +29,7 @@ if [[ -f "$CONFIG_FILE" ]]; then
     key="$(strip_cr "${line%%=*}")"
     val="$(strip_cr "${line#*=}")"
     case "$key" in
-      REMOTE_DIR|SPRING_PROFILE|PVA_JAR_NAME|PVA_SERVICE_PORT|PVA_JAVA_OPTS|PVA_BOM_DECRYPT_URL|PVA_BOM_HELPER_TOKEN)
+      REMOTE_DIR|SPRING_PROFILE|PVA_JAR_NAME|PVA_SERVICE_PORT|PVA_JAVA_OPTS)
         export "$key=$val"
         ;;
     esac
@@ -31,6 +37,9 @@ if [[ -f "$CONFIG_FILE" ]]; then
 fi
 
 DEPLOY_DIR="$(strip_cr "${REMOTE_DIR:-$DEPLOY_DIR}")"
+if declare -F load_pva_autofetch_config_vars >/dev/null 2>&1; then
+  load_pva_autofetch_config_vars "$CONFIG_FILE"
+fi
 JAR_PATH="$DEPLOY_DIR/jar/$(strip_cr "${PVA_JAR_NAME:-pva-service.jar}")"
 LOG_FILE="$DEPLOY_DIR/logs/pva-service.log"
 PID_FILE="$DEPLOY_DIR/pva-service.pid"
@@ -106,14 +115,14 @@ stop_pva_processes "$PVA_PORT"
 wait_port_free "$PVA_PORT"
 
 log "start $JAR_PATH"
-export PVA_AUTO_FETCH_BOM_WATCH_DIR="${PVA_AUTO_FETCH_BOM_WATCH_DIR:-/mnt/pmc_rd}"
-export PVA_AUTO_FETCH_BOM_PLAIN_DIR="${PVA_AUTO_FETCH_BOM_PLAIN_DIR:-$DEPLOY_DIR/autofetch-inbox}"
-export PVA_SCRIPTS_DIR="$DEPLOY_DIR/scripts"
-if [[ -n "${PVA_BOM_DECRYPT_URL:-}" ]]; then
-  export PVA_BOM_DECRYPT_URL
-fi
-if [[ -n "${PVA_BOM_HELPER_TOKEN:-}" ]]; then
-  export PVA_BOM_HELPER_TOKEN
+if declare -F apply_pva_autofetch_env >/dev/null 2>&1; then
+  apply_pva_autofetch_env "$DEPLOY_DIR"
+  log_pva_autofetch_env "restart-pva"
+else
+  export PVA_AUTO_FETCH_BOM_WATCH_DIR="${PVA_AUTO_FETCH_BOM_WATCH_DIR:-/mnt/pmc_rd}"
+  export PVA_AUTO_FETCH_BOM_PLAIN_DIR="${PVA_AUTO_FETCH_BOM_PLAIN_DIR:-$DEPLOY_DIR/autofetch-inbox}"
+  export PVA_SCRIPTS_DIR="$DEPLOY_DIR/scripts"
+  mkdir -p "$PVA_AUTO_FETCH_BOM_PLAIN_DIR" "$PVA_SCRIPTS_DIR"
 fi
 cd "$DEPLOY_DIR"
 nohup java $PVA_JAVA_OPTS -jar "$JAR_PATH" --spring.profiles.active="$SPRING_PROFILE" >"$LOG_FILE" 2>&1 &

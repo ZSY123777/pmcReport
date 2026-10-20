@@ -70,11 +70,13 @@
           </div>
 
           <div class="meta-list">
-            <div><span class="meta-label">监控目录</span>{{ source.resolvedWatchDir || source.watchDir || '—' }}</div>
+            <div><span class="meta-label">将使用目录</span>{{ source.resolvedWatchDir || source.watchDir || '—' }}</div>
+            <div v-if="watchDirHint(source)" class="meta-hint">{{ watchDirHint(source) }}</div>
             <div v-if="source.envDirKey"><span class="meta-label">环境变量</span>{{ source.envDirKey }}</div>
             <div><span class="meta-label">定时</span>{{ source.cron || status.defaultCron }}</div>
             <div><span class="meta-label">最新文件</span>{{ source.latestFile || '—' }}</div>
             <div v-if="source.latestModifiedAt"><span class="meta-label">文件时间</span>{{ formatTime(source.latestModifiedAt) }}</div>
+            <div v-if="source.dirWarning" class="meta-warn">{{ source.dirWarning }}</div>
             <div v-if="source.dirError" class="meta-error">目录不可用：{{ source.dirError }}</div>
           </div>
 
@@ -179,6 +181,12 @@ export default {
     this.refreshAll()
   },
   methods: {
+    watchDirHint(source) {
+      if (!source || !Array.isArray(source.watchDirCandidates) || source.watchDirCandidates.length < 2) {
+        return ''
+      }
+      return `候选：${source.watchDirCandidates.join(' → ')}（inbox 无文件时继续下一目录）`
+    },
     async refreshAll() {
       this.loading = true
       try {
@@ -350,6 +358,15 @@ export default {
   display: inline-block;
   width: 72px;
   color: #9ca3af;
+}
+.meta-hint {
+  font-size: 12px;
+  color: #6b7280;
+  line-height: 1.5;
+}
+.meta-warn {
+  font-size: 12px;
+  color: #b45309;
 }
 .meta-error {
   color: #dc2626;

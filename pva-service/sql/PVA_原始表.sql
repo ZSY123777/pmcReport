@@ -79,7 +79,7 @@ CREATE TABLE dbo.PVA_Opo
     [Month]                         CHAR(2)         NULL,   -- 月, e.g. 01
     PurchaseOrder                   NVARCHAR(20)    NULL,   -- 采购订单
     VendorName                      NVARCHAR(200)   NULL,   -- 供应商名称
-    LocalCurrencyMaterialAmt        DECIMAL(18, 4)  NULL,   -- 本位币材料总额
+    LocalCurrencyMaterialAmt        DECIMAL(38, 16)  NULL,   -- 本位币材料总额
     MaterialGroup                   NVARCHAR(50)    NULL,   -- 物料组
     PurchasingGroup                 NVARCHAR(20)    NULL,   -- 采购组
     Category                        NVARCHAR(50)    NULL,   -- 类别
@@ -87,22 +87,22 @@ CREATE TABLE dbo.PVA_Opo
     MaterialVersion                 NVARCHAR(20)    NULL,   -- 版本号 (material, e.g. 1A)
     VendorCode                      NVARCHAR(20)    NULL,   -- 供应商代码 (keep leading zeros)
     MaterialDesc                    NVARCHAR(500)   NULL,   -- 物料描述
-    PoQty                           DECIMAL(18, 3)  NULL,   -- 采购订单数量
+    PoQty                           DECIMAL(38, 16)  NULL,   -- 采购订单数量
     Uom                             NVARCHAR(20)    NULL,   -- 计量单位
-    DeliveredQty                    DECIMAL(18, 3)  NULL,   -- 已交货数量
-    DeliveredAmt                    DECIMAL(18, 4)  NULL,   -- 已交货金额
-    OpenQty                         DECIMAL(18, 3)  NULL,   -- 未清数量
-    NetPrice                        DECIMAL(18, 4)  NULL,   -- 净价
+    DeliveredQty                    DECIMAL(38, 16)  NULL,   -- 已交货数量
+    DeliveredAmt                    DECIMAL(38, 16)  NULL,   -- 已交货金额
+    OpenQty                         DECIMAL(38, 16)  NULL,   -- 未清数量
+    NetPrice                        DECIMAL(38, 16)  NULL,   -- 净价
     Currency                        NVARCHAR(10)    NULL,   -- 货币
-    LocalCurrencyRate               DECIMAL(18, 5)  NULL,   -- 本位币汇率
-    UsdRate                         DECIMAL(18, 5)  NULL,   -- USD汇率
-    MaterialAmt                     DECIMAL(18, 4)  NULL,   -- 材料总额
-    EngineeringFeeAmt               DECIMAL(18, 4)  NULL,   -- 工程费等总额
-    UsdMaterialAmt                  DECIMAL(18, 4)  NULL,   -- USD材料总额
-    LocalCurrencyEngineeringFeeAmt  DECIMAL(18, 4)  NULL,   -- 本位币工程费等总额
-    UsdEngineeringFeeAmt            DECIMAL(18, 4)  NULL,   -- USD工程费等总额
-    LocalCurrencyTotalAmt           DECIMAL(18, 4)  NULL,   -- 本位币总额
-    UsdTotalAmt                     DECIMAL(18, 4)  NULL,   -- USD总额
+    LocalCurrencyRate               DECIMAL(38, 16)  NULL,   -- 本位币汇率
+    UsdRate                         DECIMAL(38, 16)  NULL,   -- USD汇率
+    MaterialAmt                     DECIMAL(38, 16)  NULL,   -- 材料总额
+    EngineeringFeeAmt               DECIMAL(38, 16)  NULL,   -- 工程费等总额
+    UsdMaterialAmt                  DECIMAL(38, 16)  NULL,   -- USD材料总额
+    LocalCurrencyEngineeringFeeAmt  DECIMAL(38, 16)  NULL,   -- 本位币工程费等总额
+    UsdEngineeringFeeAmt            DECIMAL(38, 16)  NULL,   -- USD工程费等总额
+    LocalCurrencyTotalAmt           DECIMAL(38, 16)  NULL,   -- 本位币总额
+    UsdTotalAmt                     DECIMAL(38, 16)  NULL,   -- USD总额
     CreatorName                     NVARCHAR(100)   NULL,   -- 创建人员名称
     PrNo                            NVARCHAR(20)    NULL,   -- 采购申请单号
     PrItemNo                        NVARCHAR(20)    NULL,   -- PR行项目号 (keep leading zeros)

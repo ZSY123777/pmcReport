@@ -12,15 +12,20 @@ import java.util.Set;
 public class PvaBulkData implements ISQLServerBulkData {
 
     private static final Set<String> DECIMAL_SCALE_3 = set(
-            "PoQty", "DeliveredQty", "OpenQty", "PlannedOutputQty", "ActualOutputQty",
+            "PlannedOutputQty", "ActualOutputQty",
             "ReservedQty", "StockQty", "Qty0To30Days", "Qty31To60Days", "Qty61To90Days",
             "Qty91To180Days", "Qty181To360Days", "Qty361To540Days", "QtyOver541Days",
             "IssueQty", "GoodOutputQty", "DefectOutputQty", "ScrapQty", "WipQty", "WoQty",
             "PendingGoodQty", "OrderQty", "ApplyWoQty", "Qty");
 
-    private static final Set<String> DECIMAL_SCALE_5 = set("LocalCurrencyRate", "UsdRate");
-
     private static final Set<String> DECIMAL_SCALE_6 = set("FxRate", "QtyBom", "ScrapRate");
+
+    /** OPO 小数按原始值入库，列用 DECIMAL(38, 16)，不再收成 3/4/5/6 位。 */
+    private static final Set<String> OPO_DECIMAL = set(
+            "LocalCurrencyMaterialAmt", "PoQty", "DeliveredQty", "DeliveredAmt", "OpenQty",
+            "NetPrice", "LocalCurrencyRate", "UsdRate", "MaterialAmt", "EngineeringFeeAmt",
+            "UsdMaterialAmt", "LocalCurrencyEngineeringFeeAmt", "UsdEngineeringFeeAmt",
+            "LocalCurrencyTotalAmt", "UsdTotalAmt");
 
     private final List<String> names;
     private final int[] jdbcTypes;
@@ -98,7 +103,7 @@ public class PvaBulkData implements ISQLServerBulkData {
                     break;
                 case DECIMAL:
                     types[i] = Types.DECIMAL;
-                    precision[i] = 18;
+                    precision[i] = decimalPrecision(db);
                     scale[i] = decimalScale(db);
                     break;
                 case INT:
@@ -133,16 +138,23 @@ public class PvaBulkData implements ISQLServerBulkData {
         if ("SixMonthDemand".equals(dbColumn)) {
             return 0;
         }
+        if (OPO_DECIMAL.contains(dbColumn)) {
+            return 16;
+        }
         if (DECIMAL_SCALE_3.contains(dbColumn)) {
             return 3;
-        }
-        if (DECIMAL_SCALE_5.contains(dbColumn)) {
-            return 5;
         }
         if (DECIMAL_SCALE_6.contains(dbColumn)) {
             return 6;
         }
         return 4;
+    }
+
+    public static int decimalPrecision(String dbColumn) {
+        if (dbColumn != null && OPO_DECIMAL.contains(dbColumn)) {
+            return 38;
+        }
+        return 18;
     }
 
     public static int decimalScaleForColumn(String dbColumn) {

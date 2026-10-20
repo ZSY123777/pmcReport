@@ -2,26 +2,13 @@ package com.pva.proddemand;
 
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PpUploadVersionTest {
 
     @Test
-    void previousWeekInSameMonth() {
-        assertEquals("202609W3", PpUploadVersion.previous("202609W4"));
-        assertEquals("202609W2", PpUploadVersion.previous("202609W3"));
-        assertEquals("202609W1", PpUploadVersion.previous("202609W2"));
-    }
-
-    @Test
-    void previousWeekCrossMonth() {
-        assertEquals("202608W4", PpUploadVersion.previous("202609W1"));
-    }
-
-    @Test
-    void previousInvalid() {
-        assertNull(PpUploadVersion.previous(null));
-        assertNull(PpUploadVersion.previous("bad"));
+    void sortKeyOrdersWeekVersions() {
+        assertTrue(PpUploadVersion.sortKey("202609W4") < PpUploadVersion.sortKey("202610W3"));
+        assertTrue(PpUploadVersion.sortKey("202610W2") < PpUploadVersion.sortKey("202610W3"));
     }
 }

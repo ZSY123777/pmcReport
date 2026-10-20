@@ -91,12 +91,8 @@ public class PvaOpoXlsmExporter {
                     PvaOpoEditService.opoEditExportExcludedHeaders(),
                     preloadedRows, reservedTopRows);
             workbook.createSheet(PROJECT_LIST_SHEET);
-            Set<String> projectListHighlight = java.util.Collections.emptySet();
-            if (includeSubmit && viewAllService.canEditInventoryData(viewer)) {
-                projectListHighlight = PvaProjectListService.editableSheetHeaders();
-            }
             reportService.writeProjectListReferenceSheet(workbook, PROJECT_LIST_SHEET, versionNo, viewer,
-                    projectListHighlight);
+                    java.util.Collections.<String>emptySet(), true);
             Map<String, Integer> fieldToCol = new LinkedHashMap<String, Integer>();
             if (includeSubmit) {
                 fillConfigSheet(workbook, viewer, versionNo);

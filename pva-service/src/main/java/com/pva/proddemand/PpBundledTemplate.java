@@ -19,12 +19,12 @@ public class PpBundledTemplate {
 
     private volatile Path ready;
 
+    public Path exportTemplatePath() throws IOException {
+        return ensureCached().toAbsolutePath().normalize();
+    }
+
     public Path openWritableCopy() throws IOException {
-        Path base = ensureCached();
-        Files.createDirectories(CACHE_DIR);
-        Path copy = Files.createTempFile(CACHE_DIR, "pp-export-", ".xlsx");
-        Files.copy(base, copy, StandardCopyOption.REPLACE_EXISTING);
-        return copy;
+        return exportTemplatePath();
     }
 
     private Path ensureCached() throws IOException {

@@ -825,15 +825,8 @@ public class PvaInventoryXlsmExporter {
                     PvaInventoryEditService.inventoryEditExportExcludedHeaders(),
                     preloadedRows, reservedTopRows);
             workbook.createSheet(PROJECT_LIST_SHEET);
-            Set<String> projectListHighlight = java.util.Collections.emptySet();
-            if (includeSubmit && viewAllService.canEditInventoryData(viewer)) {
-                projectListHighlight = PvaProjectListService.editableSheetHeaders();
-            }
             reportService.writeProjectListReferenceSheet(workbook, PROJECT_LIST_SHEET, versionNo, viewer,
-                    projectListHighlight);
-            if (includeSubmit && viewAllService.canEditInventoryData(viewer)) {
-                writeProjectListSubmitSnapshot(workbook);
-            }
+                    java.util.Collections.<String>emptySet(), true);
             Map<String, Integer> fieldToCol;
             if (includeSubmit) {
                 fieldToCol = addSubmitLinkBanner(workbook, viewer, versionNo);
@@ -1278,7 +1271,7 @@ public class PvaInventoryXlsmExporter {
         setCell(cfg, 4, 0, "MacroVersion");
         setCell(cfg, 4, 1, MACRO_VERSION);
         setCell(cfg, 5, 0, "CanEditProjectList");
-        setCell(cfg, 5, 1, viewAllService.canEditInventoryData(viewer) ? "Y" : "N");
+        setCell(cfg, 5, 1, "N");
         setCell(cfg, 6, 0, "ProjectListSheet");
         setCell(cfg, 6, 1, PROJECT_LIST_SHEET);
         setCell(cfg, 7, 0, "ProjectListHeaderRow");
@@ -1399,7 +1392,7 @@ public class PvaInventoryXlsmExporter {
         String mc = viewer == null ? "" : viewer.trim();
         String version = versionNo == null ? "" : versionNo.trim();
         String canEdit = viewAllService.canEditInventoryData(viewer) ? "Y" : "N";
-        String canEditProjectList = viewAllService.canEditInventoryData(viewer) ? "Y" : "N";
+        String canEditProjectList = "N";
         setCell(sheet, 0, 25, publicApiBase);
         setCell(sheet, 0, 26, mc);
         setCell(sheet, 0, 27, version);
@@ -1865,8 +1858,7 @@ public class PvaInventoryXlsmExporter {
         setCell(sheet, 0, 27, version);
         setCell(sheet, 0, 28, canEdit);
         setCell(sheet, 0, 29, macroVersion == null ? "" : macroVersion.trim());
-        String plEdit = macroVersion != null && macroVersion.contains("opo") ? "N" : canEdit;
-        setCell(sheet, 0, 30, plEdit);
+        setCell(sheet, 0, 30, "N");
         int lastDataRow = sheet.getLastRowNum() + 1;
         setCell(sheet, 0, 41, String.valueOf(lastDataRow));
         if (headerRow != null) {

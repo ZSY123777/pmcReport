@@ -1297,8 +1297,9 @@ public class PvaImportService {
                         + "  WHERE u.PrNo = LTRIM(RTRIM(ISNULL(t.PrNo, N''))) "
                         + "    AND (u.MatKey = " + tMatFull + " OR u.MatKey = " + tMatStrip + ") "
                         + "  ORDER BY CASE WHEN ISNULL(u.OrderQty, -1) = ISNULL(t.PoQty, -2) THEN 0 ELSE 1 END, "
-                        + "           ABS(ISNULL(CAST(u.OrderQty AS float), 0) - ISNULL(CAST(t.PoQty AS float), 0)), "
-                        + "           u.OrderTime DESC "
+                        + "           CASE WHEN u.OrderTime IS NULL THEN 1 ELSE 0 END, "
+                        + "           u.OrderTime DESC, "
+                        + "           ISNULL(u.OrderQty, -1) DESC "
                         + ") x "
                         + "WHERE t.VersionNo = ? AND t.ProjectManual = 0 AND " + EMPTY_PROJECT
                         + " AND x.ProjectName IS NOT NULL",
@@ -1641,9 +1642,30 @@ public class PvaImportService {
                     continue;
                 }
                 int scale = PvaBulkData.decimalScaleForColumn(col.getDbColumn());
-                row[i] = fitDecimal((BigDecimal) row[i], 18, scale);
+                int precision = PvaBulkData.decimalPrecision(col.getDbColumn());
+                if ("opo".equals(spec.getKey())) {
+                    row[i] = keepDecimal((BigDecimal) row[i], precision, scale);
+                } else {
+                    row[i] = fitDecimal((BigDecimal) row[i], precision, scale);
+                }
             }
         }
+    }
+
+    /** 小数位不超过列标度时原样保留，不补零、不四舍五入。 */
+    static BigDecimal keepDecimal(BigDecimal value, int precision, int scale) {
+        if (value == null) {
+            return null;
+        }
+        BigDecimal normalized = value;
+        if (normalized.scale() > scale) {
+            normalized = normalized.setScale(scale, RoundingMode.HALF_UP);
+        }
+        int maxIntDigits = precision - scale;
+        if (normalized.abs().compareTo(BigDecimal.TEN.pow(maxIntDigits)) >= 0) {
+            return null;
+        }
+        return normalized;
     }
 
     static BigDecimal fitDecimal(BigDecimal value, int precision, int scale) {
@@ -3037,10 +3059,12 @@ public class PvaImportService {
 
     private static final class PrLineCandidate {
         final BigDecimal orderQty;
+        final Timestamp orderTime;
         final String[] project;
 
-        PrLineCandidate(BigDecimal orderQty, String[] project) {
+        PrLineCandidate(BigDecimal orderQty, Timestamp orderTime, String[] project) {
             this.orderQty = orderQty;
+            this.orderTime = orderTime;
             this.project = project;
         }
     }
@@ -3053,7 +3077,7 @@ public class PvaImportService {
         StringBuilder sql = new StringBuilder(
                 "SELECT LTRIM(RTRIM(PrNo)) AS PrNo, LTRIM(RTRIM(MaterialNo)) AS MaterialNo, "
                         + "LTRIM(RTRIM(MainMtrCode)) AS MainMtrCode, "
-                        + "LTRIM(RTRIM(ProjectName)) AS ProjectName, OrderQty "
+                        + "LTRIM(RTRIM(ProjectName)) AS ProjectName, OrderQty, OrderTime "
                         + "FROM dbo.PVA_Pr WITH (NOLOCK) "
                         + "WHERE NULLIF(LTRIM(RTRIM(PrNo)), N'') IS NOT NULL "
                         + "AND (NULLIF(LTRIM(RTRIM(MaterialNo)), N'') IS NOT NULL "
@@ -3070,9 +3094,10 @@ public class PvaImportService {
             String[] parsed = parsePrProject(rs.getString("ProjectName"));
             if (!exportText(parsed[0]).isEmpty() || !exportText(parsed[1]).isEmpty()) {
                 BigDecimal qty = rs.getBigDecimal("OrderQty");
-                putPrLineProjectKey(result, rs.getString("PrNo"), rs.getString("MaterialNo"), qty, parsed);
+                Timestamp orderTime = rs.getTimestamp("OrderTime");
+                putPrLineProjectKey(result, rs.getString("PrNo"), rs.getString("MaterialNo"), qty, orderTime, parsed);
                 // MainMtrCode 通常无 #A，与 OPO 料号直接对齐
-                putPrLineProjectKey(result, rs.getString("PrNo"), rs.getString("MainMtrCode"), qty, parsed);
+                putPrLineProjectKey(result, rs.getString("PrNo"), rs.getString("MainMtrCode"), qty, orderTime, parsed);
             }
         });
         return result;
@@ -3080,7 +3105,8 @@ public class PvaImportService {
 
     /** PR 申请单+料号：OPO 常无 #A，PR MaterialNo 带 #；MainMtrCode 也可作键。 */
     private static void putPrLineProjectKey(Map<String, List<PrLineCandidate>> result, String prNo,
-                                            String materialNo, BigDecimal orderQty, String[] parsed) {
+                                            String materialNo, BigDecimal orderQty, Timestamp orderTime,
+                                            String[] parsed) {
         String pr = exportText(prNo);
         if (pr.isEmpty()) {
             return;
@@ -3099,7 +3125,7 @@ public class PvaImportService {
         if (!stripped.isEmpty()) {
             mats.add(stripped);
         }
-        PrLineCandidate candidate = new PrLineCandidate(orderQty, parsed);
+        PrLineCandidate candidate = new PrLineCandidate(orderQty, orderTime, parsed);
         for (String m : mats) {
             String key = pr + "|" + m;
             List<PrLineCandidate> list = result.computeIfAbsent(key, k -> new ArrayList<PrLineCandidate>());
@@ -3120,7 +3146,8 @@ public class PvaImportService {
 
     private static String prLineCandidateSig(PrLineCandidate c) {
         String qty = c.orderQty == null ? "" : c.orderQty.stripTrailingZeros().toPlainString();
-        return exportText(c.project[1]) + "|" + exportText(c.project[0]) + "|" + qty;
+        String time = c.orderTime == null ? "" : String.valueOf(c.orderTime.getTime());
+        return exportText(c.project[1]) + "|" + exportText(c.project[0]) + "|" + qty + "|" + time;
     }
 
     private static String[] lookupPrProjectByPrLine(Map<String, List<PrLineCandidate>> prByPrLine,
@@ -3158,7 +3185,7 @@ public class PvaImportService {
         return pickPrLineProject(merged, opoQty);
     }
 
-    /** 同一 PrNo+料号仅一条 PR 行时直接取；多条时用 OPO 数量与 OrderQty 对齐。 */
+    /** 同一 PrNo+料号：数量相同优先；没有相同数量则取下单日期最新；日期相同取下单数量最大。 */
     private static String[] pickPrLineProject(List<PrLineCandidate> lines, BigDecimal opoQty) {
         if (lines == null || lines.isEmpty()) {
             return null;
@@ -3166,48 +3193,37 @@ public class PvaImportService {
         if (lines.size() == 1) {
             return lines.get(0).project;
         }
+        List<PrLineCandidate> pool = lines;
         if (opoQty != null) {
-            PrLineCandidate exact = null;
-            PrLineCandidate nearest = null;
-            BigDecimal nearestDiff = null;
+            List<PrLineCandidate> exact = new ArrayList<PrLineCandidate>();
             for (PrLineCandidate c : lines) {
-                if (c.orderQty == null) {
-                    continue;
-                }
-                if (c.orderQty.compareTo(opoQty) == 0) {
-                    exact = c;
-                    break;
-                }
-                BigDecimal diff = c.orderQty.subtract(opoQty).abs();
-                if (nearest == null || diff.compareTo(nearestDiff) < 0) {
-                    nearest = c;
-                    nearestDiff = diff;
+                if (c.orderQty != null && c.orderQty.compareTo(opoQty) == 0) {
+                    exact.add(c);
                 }
             }
-            if (exact != null) {
-                return exact.project;
-            }
-            if (nearest != null) {
-                return nearest.project;
+            if (!exact.isEmpty()) {
+                pool = exact;
             }
         }
-        String[] first = lines.get(0).project;
-        boolean sameProject = true;
-        for (int i = 1; i < lines.size(); i++) {
-            if (!samePrLineProject(lines.get(i).project, first)) {
-                sameProject = false;
-                break;
+        PrLineCandidate best = null;
+        for (PrLineCandidate c : pool) {
+            if (best == null || preferPrLine(c, best) < 0) {
+                best = c;
             }
         }
-        if (sameProject) {
-            return first;
-        }
-        return lines.get(lines.size() - 1).project;
+        return best == null ? null : best.project;
     }
 
-    private static boolean samePrLineProject(String[] a, String[] b) {
-        return exportText(a[0]).equals(exportText(b[0]))
-                && exportText(a[1]).equals(exportText(b[1]));
+    /** 负数表示 a 更优：下单日期更新，日期相同则数量更大。 */
+    private static int preferPrLine(PrLineCandidate a, PrLineCandidate b) {
+        long ta = a.orderTime == null ? Long.MIN_VALUE : a.orderTime.getTime();
+        long tb = b.orderTime == null ? Long.MIN_VALUE : b.orderTime.getTime();
+        if (ta != tb) {
+            return ta > tb ? -1 : 1;
+        }
+        BigDecimal qa = a.orderQty == null ? BigDecimal.valueOf(-1) : a.orderQty;
+        BigDecimal qb = b.orderQty == null ? BigDecimal.valueOf(-1) : b.orderQty;
+        return qb.compareTo(qa);
     }
 
     /** OPO 项目匹配用数量：优先采购订单数量 PoQty。 */
@@ -3445,7 +3461,7 @@ public class PvaImportService {
             jdbcTemplate.query(
                     "SELECT MaterialNo, ProjectNo, ProjectName, SUM(PartTotal) AS Qty FROM ("
                             + "  SELECT MaterialNo, ProjectNo, ProjectName, SourceRowNo, "
-                            + "         MAX(COALESCE(SixMonthDemand, DemandQty, 0)) AS PartTotal "
+                            + "         MAX(ISNULL(SixMonthDemand, 0)) AS PartTotal "
                             + "  FROM dbo.PVA_EvbBom WITH (NOLOCK) WHERE VersionNo = ? "
                             + "  GROUP BY MaterialNo, ProjectNo, ProjectName, SourceRowNo"
                             + ") x GROUP BY MaterialNo, ProjectNo, ProjectName",

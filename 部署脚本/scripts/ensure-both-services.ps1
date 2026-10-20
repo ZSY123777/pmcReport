@@ -27,6 +27,7 @@ $remoteScriptDir = "$remoteDir/scripts"
 $scripts = @(
     "restart-poi-remote.sh",
     "restart-pva-remote.sh",
+    "lib-pva-autofetch-env.sh",
     "ensure-both-services-remote.sh"
 )
 

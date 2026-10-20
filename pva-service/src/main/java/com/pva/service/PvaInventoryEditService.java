@@ -308,21 +308,12 @@ public class PvaInventoryEditService {
         PvaInventoryImportExcelParser.ParsedWorkbook parsed =
                 PvaInventoryImportExcelParser.parseWorkbook(file.getInputStream());
         Map<String, Object> out = importParsedRows(viewer, version, parsed.inventoryRows, false, false);
-        mergeProjectListImport(out, projectListService.importSheetRows(viewer, parsed.projectListRows));
         mcNotifyDebouncer.flushPending(viewer, version);
         return out;
     }
 
     public Map<String, Object> importProjectListJsonRows(String viewer, List<Map<String, Object>> rows) {
-        assertCanEdit(viewer);
-        return projectListService.importSheetRowsFromJson(viewer, rows);
-    }
-
-    private static void mergeProjectListImport(Map<String, Object> inventoryOut, Map<String, Object> projectListOut) {
-        if (inventoryOut == null || projectListOut == null) {
-            return;
-        }
-        inventoryOut.put("projectList", projectListOut);
+        throw new IllegalArgumentException("项目清单仅供参考，XLSM 暂不提交项目清单");
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -1383,14 +1374,23 @@ public class PvaInventoryEditService {
         return out;
     }
 
-    /** 提交人与项目 MC 不一致：他人把项目改到了当前 MC 名下。 */
+    /** 提交人与行上 MC/PC 均不一致：他人改到了当前可见范围。 */
     public static boolean isForeignSubmitRow(Map<String, Object> row) {
         if (row == null) {
             return false;
         }
         String submit = text(first(row, "提交人", "LastSubmitUser"));
+        if (submit.isEmpty()) {
+            return false;
+        }
+        if (PvaMcScope.matches(PvaMcScope.rowMc(row), submit)
+                || PvaMcScope.matches(PvaMcScope.rowPc(row), submit)) {
+            return false;
+        }
         String mc = PvaMcScope.rowMc(row);
-        return PvaMcScope.isForeignSubmit(submit, mc);
+        String pc = PvaMcScope.rowPc(row);
+        return (!mc.isEmpty() && !"NA".equalsIgnoreCase(mc))
+                || (!pc.isEmpty() && !"NA".equalsIgnoreCase(pc));
     }
 
     public static void sortForeignSubmitFirst(List<Map<String, Object>> rows) {

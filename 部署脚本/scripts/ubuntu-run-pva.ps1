@@ -262,6 +262,10 @@ try {
 
     Write-Host "  upload pva-service.jar ..."
     Copy-ToRemote -Config $config -LocalPath $jarPath -RemotePath $remoteJar
+    $libSh = Write-UnixTextFile `
+        -SourcePath (Join-Path $ScriptsDir "lib-pva-autofetch-env.sh") `
+        -DestPath (Join-Path $StagingDir "lib-pva-autofetch-env.sh")
+    Copy-ToRemote -Config $config -LocalPath $libSh -RemotePath "$remoteScripts/lib-pva-autofetch-env.sh"
     Copy-ToRemote -Config $config -LocalPath $restartSh -RemotePath "$remoteScripts/restart-pva-remote.sh"
     Write-Host "restart pva-service (port 8082 only) ..." -ForegroundColor Yellow
     $out = Invoke-RemoteCommand -Config $config -Command "chmod +x $remoteScripts/restart-pva-remote.sh && DEPLOY_DIR=$remoteDir bash $remoteScripts/restart-pva-remote.sh"

@@ -202,6 +202,24 @@ public final class PpProdDetailDiffMeta {
         return "N|" + str(meta.get("ProjectName")) + "|" + str(meta.get("PC"));
     }
 
+    /** Excel 竖向合并：同一制程块（含厂区/线别/制程顺序等），不含 Item。 */
+    static String excelMergeBlockKey(Map<String, Object> meta) {
+        if (meta == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Field f : FIELDS) {
+            if ("Item".equals(f.key())) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append('\u0001');
+            }
+            sb.append(str(meta.get(f.key())));
+        }
+        return sb.toString();
+    }
+
     private static Map<String, Object> copyMeta(Map<String, Object> meta) {
         Map<String, Object> copy = new LinkedHashMap<>();
         for (Field f : FIELDS) {

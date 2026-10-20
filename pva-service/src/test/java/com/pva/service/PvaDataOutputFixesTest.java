@@ -56,6 +56,8 @@ class PvaDataOutputFixesTest {
     void amountColumnRecognizesCostHeaders() {
         assertTrue(PvaReportService.isAmountOrQtyColumnForTest("总实际成本", "TotalActualCost"));
         assertTrue(PvaReportService.isAmountOrQtyColumnForTest("实际成本借方", "ActualCostDebit"));
+        assertTrue(PvaReportService.isAmountOrQtyColumnForTest("净价", "净价"));
+        assertTrue(PvaReportService.isAmountOrQtyColumnForTest("USD汇率", "USD汇率"));
     }
 
     @Test

@@ -189,7 +189,7 @@ export default {
       return 'info'
     },
     pageBusy() {
-      return this.loading || this.exporting || this.savingBeforeExport || this.importing || this.markingAll
+      return this.exporting || this.savingBeforeExport || this.importing || this.markingAll
     },
     busyText() {
       if (this.savingBeforeExport) {
@@ -221,8 +221,7 @@ export default {
   mounted() {
     const tab = new URLSearchParams(window.location.search).get('tab')
     if (tab === 'projects') this.activeTab = 'projects'
-    this.refreshMcScope()
-    this.loadVersions().then(() => this.load())
+    Promise.all([this.refreshMcScope(), this.loadVersions()]).then(() => this.load())
   },
   beforeUnmount() {
     clearTimeout(this._searchTimer)
