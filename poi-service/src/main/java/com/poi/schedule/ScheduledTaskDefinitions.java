@@ -98,6 +98,20 @@ public final class ScheduledTaskDefinitions {
                 true,
                 false));
 
+        list.add(ScheduledTaskDefinition.cron(
+                "PpWeeklySnapshotScheduler#scheduledSnapshot",
+                "投产需求周快照",
+                "每周一 03:00 按 yyyyMMWn 区间将上一最新版克隆为新版本（跑在 pva-service）",
+                "pva-service",
+                "com.pva.service.PpWeeklySnapshotScheduler",
+                "scheduledSnapshot",
+                "PVA",
+                "pva.pp-weekly-snapshot.cron",
+                "0 0 3 * * MON",
+                "pva.pp-weekly-snapshot.enabled",
+                true,
+                false));
+
         return Collections.unmodifiableList(list);
     }
 

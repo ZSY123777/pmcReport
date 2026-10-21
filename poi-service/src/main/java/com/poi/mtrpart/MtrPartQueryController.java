@@ -3,10 +3,13 @@ package com.poi.mtrpart;
 import com.poi.common.Result;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 @Slf4j
@@ -55,11 +58,21 @@ public class MtrPartQueryController {
             return mtrPartQueryService.importAndExport(file);
         } catch (IllegalArgumentException e) {
             log.warn("料号导入失败: {}", e.getMessage());
-            return ResponseEntity.badRequest().build();
+            return jsonError(400, e.getMessage());
         } catch (Exception e) {
             log.error("料号导入导出失败", e);
-            return ResponseEntity.internalServerError().build();
+            String msg = e.getMessage() == null ? "处理 Excel 失败" : e.getMessage();
+            return jsonError(500, msg);
         }
+    }
+
+    private static ResponseEntity<byte[]> jsonError(int status, String message) {
+        String safe = message == null ? "操作失败" : message.replace("\\", "\\\\").replace("\"", "\\\"");
+        byte[] body = ("{\"code\":" + status + ",\"message\":\"" + safe + "\"}")
+                .getBytes(StandardCharsets.UTF_8);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        return ResponseEntity.status(status).headers(headers).body(body);
     }
 
     /**

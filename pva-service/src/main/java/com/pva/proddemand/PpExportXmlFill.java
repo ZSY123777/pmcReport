@@ -29,6 +29,9 @@ final class PpExportXmlFill {
 
     private static final int HEADER_DETAIL = 3;
     private static final int DATA_DETAIL = 4;
+    /** 良率「填写规则」合并区 E~N、第 1~2 行（与 2026 投产需求计划模版一致）。 */
+    private static final int YIELD_RULE_COL_START = 5;
+    private static final int YIELD_RULE_COL_END = 14;
     private static final int HEADER_BETA = 1;
     private static final int DATA_BETA = 2;
     private static final Pattern MONTH = Pattern.compile("^(\\d{1,2})\\s*月\\s*$");
@@ -41,12 +44,11 @@ final class PpExportXmlFill {
             throws IOException {
         Map<String, byte[]> zip = readZip(xlsx);
         String[] shared = sharedStrings(zip.get("xl/sharedStrings.xml"));
-        StyleQuiet quiet = new StyleQuiet(zip.get("xl/styles.xml"));
         boolean full = projectType == null || projectType.isEmpty();
         for (SheetRef sheet : listSheets(zip)) {
             String name = sheet.name;
             if (name.contains("投产明细") && name.contains("填写") && full) {
-                patchDetail(zip, sheet, shared, jdbc, uploadUser, versionNo, quiet);
+                patchDetail(zip, sheet, shared, jdbc, uploadUser, versionNo);
             } else if (name.contains("良率") && full) {
                 patchYield(zip, sheet, shared, jdbc, uploadUser, versionNo);
             } else if (!excluded(name) && isProjectSheet(zip, sheet, shared)) {
@@ -55,18 +57,61 @@ final class PpExportXmlFill {
                     continue;
                 }
                 patchProject(zip, sheet, shared, jdbc, uploadUser, versionNo, pt);
-            } else if (full && (name.contains("较上一版") || name.contains("变动"))) {
-                writeDiff(zip, sheet, shared, jdbc, uploadUser, versionNo);
+            } else if (full && name.contains("总结")) {
+                patchSummaryBanner(zip, sheet, shared, versionNo);
             }
-        }
-        if (quiet.dirty()) {
-            zip.put("xl/styles.xml", quiet.bytes());
         }
         return writeZip(zip);
     }
 
+    private static void moveDiffSheetLast(Map<String, byte[]> zip) {
+        byte[] wbBytes = zip.get("xl/workbook.xml");
+        if (wbBytes == null) {
+            return;
+        }
+        String wb = new String(wbBytes, StandardCharsets.UTF_8);
+        Matcher m = Pattern.compile("<sheet\\b[^>]*/>").matcher(wb);
+        List<String> sheets = new ArrayList<>();
+        List<String> diff = new ArrayList<>();
+        while (m.find()) {
+            String tag = m.group();
+            if (tag.contains("较上一版") || tag.contains("变动差异")) {
+                diff.add(tag);
+            } else {
+                sheets.add(tag);
+            }
+        }
+        if (diff.isEmpty()) {
+            return;
+        }
+        sheets.addAll(diff);
+        int open = wb.indexOf("<sheets");
+        int close = wb.indexOf("</sheets>");
+        if (open < 0 || close < 0) {
+            return;
+        }
+        int gt = wb.indexOf('>', open);
+        if (gt < 0) {
+            return;
+        }
+        String rebuilt = wb.substring(0, gt + 1) + String.join("", sheets) + wb.substring(close);
+        zip.put("xl/workbook.xml", rebuilt.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void patchSummaryBanner(Map<String, byte[]> zip, SheetRef sheet, String[] shared, String version) {
+        SheetXml xml = SheetXml.parse(new String(zip.get(sheet.path), StandardCharsets.UTF_8), shared);
+        String stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+        String title = "版本 " + version + "  ·  导出 " + stamp;
+        if (xml.hasCell(1, 2)) {
+            xml.setTextPreserve(1, 2, title);
+        } else {
+            xml.setText(1, 1, title);
+        }
+        zip.put(sheet.path, xml.toXml().getBytes(StandardCharsets.UTF_8));
+    }
+
     private static void patchDetail(Map<String, byte[]> zip, SheetRef sheet, String[] shared, JdbcTemplate jdbc,
-                                    String user, String version, StyleQuiet quiet) {
+                                    String user, String version) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT RowNo, JoinColA, JoinColB, JoinColC, JoinColD, PC, ProductFamily, PM, ProjectName, "
                         + "ProjectCode, BatchQty, LineType, ProcessStage, ProcessSub, PriorityLevel, Item, PeriodColNo, "
@@ -80,23 +125,51 @@ final class PpExportXmlFill {
         Grouped grouped = group(rows, true);
         List<Integer> weekCols = xml.weekColumns(HEADER_DETAIL, layout.itemCol + 1);
         Map<String, Integer> headers = xml.headerNames(HEADER_DETAIL);
-        for (Map.Entry<Integer, Map<String, Object>> e : grouped.meta.entrySet()) {
-            int rowNo = e.getKey();
-            int excelRow = DATA_DETAIL + rowNo - 1;
-            writeMeta(xml, excelRow, layout, e.getValue(), true);
+        int firstCol = layout.joinColStart + 1;
+        int lastCol = detailLastCol(layout, weekCols, headers);
+        for (Map<Integer, BigDecimal> qtyMap : grouped.byCol.values()) {
+            for (int c : qtyMap.keySet()) {
+                if (c > lastCol) {
+                    lastCol = c;
+                }
+            }
+        }
+        List<Integer> order = PpDetailExportOrder.sortRowNosByPcThenRowNo(grouped.meta);
+        List<Map<String, Object>> metaOrder = new ArrayList<>();
+        int seq = 0;
+        for (int rowNo : order) {
+            Map<String, Object> meta = grouped.meta.get(rowNo);
+            if (meta == null || str(meta.get("PC")).isEmpty()) {
+                continue;
+            }
+            seq++;
+            int excelRow = DATA_DETAIL + seq - 1;
+            metaOrder.add(meta);
+            xml.clearRowColumns(excelRow, firstCol, lastCol);
+            writeMeta(xml, excelRow, layout, meta, true);
             Map<Integer, BigDecimal> qty = grouped.byCol.getOrDefault(rowNo, Map.of());
-            for (int col : weekCols) {
-                BigDecimal v = qty.get(col);
+            int periodStartCol = layout.itemCol + 2;
+            for (Map.Entry<Integer, BigDecimal> pe : qty.entrySet()) {
+                int col = pe.getKey();
+                if (col < periodStartCol) {
+                    continue;
+                }
+                BigDecimal v = pe.getValue();
                 if (v != null) {
-                    xml.setNumber(excelRow, col, v);
+                    xml.setNumberPreserve(excelRow, col, v);
                 } else {
                     xml.clearDash(excelRow, col);
                 }
             }
-            writeMonthYear(xml, excelRow, grouped.weeks.get(rowNo), headers);
+            for (int col : weekCols) {
+                if (!qty.containsKey(col)) {
+                    xml.clearDash(excelRow, col);
+                }
+            }
+            writeMonthYear(xml, excelRow, grouped.weeks.get(rowNo), headers, qty);
         }
-        mergeFront(xml, DATA_DETAIL, layout, ordered(grouped.meta), true, quiet);
-        xml.prepareFilter(HEADER_DETAIL);
+        xml.dropDataVerticalMerges(DATA_DETAIL);
+        mergeFrontSequential(xml, DATA_DETAIL, layout, metaOrder);
         zip.put(sheet.path, xml.toXml().getBytes(StandardCharsets.UTF_8));
     }
 
@@ -118,11 +191,11 @@ final class PpExportXmlFill {
             writeMeta(xml, excelRow, layout, e.getValue(), false);
             for (Map.Entry<Integer, BigDecimal> pe : grouped.byCol.getOrDefault(e.getKey(), Map.of()).entrySet()) {
                 if (pe.getValue() != null) {
-                    xml.setNumber(excelRow, pe.getKey(), pe.getValue());
+                    xml.setNumberPreserve(excelRow, pe.getKey(), pe.getValue());
                 }
             }
         }
-        xml.prepareFilter(HEADER_DETAIL);
+        xml.ensureYieldHeaderLayout();
         zip.put(sheet.path, xml.toXml().getBytes(StandardCharsets.UTF_8));
     }
 
@@ -148,52 +221,50 @@ final class PpExportXmlFill {
             for (int col : weekCols) {
                 BigDecimal v = qty.get(col);
                 if (v != null) {
-                    xml.setNumber(excelRow, col, v);
+                    xml.setNumberPreserve(excelRow, col, v);
                 } else {
                     xml.clearDash(excelRow, col);
                 }
             }
             for (Map.Entry<Integer, BigDecimal> pe : qty.entrySet()) {
                 if (pe.getValue() != null && !weekCols.contains(pe.getKey())) {
-                    xml.setNumber(excelRow, pe.getKey(), pe.getValue());
+                    xml.setNumberPreserve(excelRow, pe.getKey(), pe.getValue());
                 }
             }
-            writeMonthYear(xml, excelRow, grouped.weeks.get(e.getKey()), headers);
+            writeMonthYear(xml, excelRow, grouped.weeks.get(e.getKey()), headers, qty);
         }
-        mergeFront(xml, DATA_BETA, layout, ordered(grouped.meta), false, null);
-        xml.unifyGrid(HEADER_BETA, DATA_BETA);
+        mergeFront(xml, DATA_BETA, layout, ordered(grouped.meta));
         xml.prepareFilter(HEADER_BETA);
         zip.put(sheet.path, xml.toXml().getBytes(StandardCharsets.UTF_8));
     }
+
+    private static final int DIFF_TITLE_ROW = 1;
+    private static final int DIFF_DATE_ROW = 2;
+    private static final int DIFF_VER_ROW = 3;
+    private static final int DIFF_DATA_ROW = 4;
 
     @SuppressWarnings("unchecked")
     private static void writeDiff(Map<String, byte[]> zip, SheetRef sheet, String[] shared, JdbcTemplate jdbc,
                                   String user, String version) {
         String prev = PpVersionCompare.resolve(jdbc, user, version, null);
+        LocalDate minWeek = PpUploadVersion.weekPeriodStart(version);
         Map<String, Object> diff = new PpProdDetailDiff(jdbc).compute(
-                user, version, prev, null, PpProdDetailDiff.WeekColumns.ROW_WEEKS);
+                user, version, prev, null, PpProdDetailDiff.WeekColumns.ROW_WEEKS, minWeek);
         List<Map<String, Object>> diffRows = diff.get("rows") instanceof List
                 ? (List<Map<String, Object>>) diff.get("rows") : List.of();
         List<String> allKeys = diff.get("weekKeys") instanceof List
                 ? (List<String>) diff.get("weekKeys") : List.of();
         List<String> allLabels = diff.get("weeks") instanceof List
                 ? (List<String>) diff.get("weeks") : List.of();
-        List<String> weekKeys = new ArrayList<>();
-        List<String> weekLabels = new ArrayList<>();
-        for (int i = 0; i < allKeys.size(); i++) {
-            String key = allKeys.get(i);
-            if (!weekHasDiff(diffRows, key)) {
-                continue;
-            }
-            weekKeys.add(key);
-            weekLabels.add(i < allLabels.size() ? allLabels.get(i) : key);
-        }
+        PpExportDiffWeekFilter.Filtered weeksFiltered = PpExportDiffWeekFilter.filter(
+                allKeys, allLabels, diffRows, minWeek);
+        List<String> weekKeys = weeksFiltered.weekKeys;
+        List<String> weekLabels = weeksFiltered.weekLabels;
         SheetXml xml = SheetXml.parse(new String(zip.get(sheet.path), StandardCharsets.UTF_8), shared);
         xml.clearFrom(1);
         xml.clearMerges();
         xml.showAllRows();
         xml.showGrid();
-        xml.stripColStyles();
         xml.stripDrawings();
         String compare = diff.get("compareVersion") == null ? "" : String.valueOf(diff.get("compareVersion"));
         String title;
@@ -206,16 +277,29 @@ final class PpExportXmlFill {
             title = "现版 " + version + " 对比上一版 " + compare + "，变动 " + diff.get("totalChanged")
                     + " 行，净增减 " + diff.get("totalNet") + "。差值 = 现版 − 上一版（只列出有变动的周）。";
         }
-        xml.setText(1, 1, title);
+        if (minWeek != null) {
+            title = title + "；仅展示 " + minWeek + " 及之后的周列";
+        }
+        xml.setText(DIFF_TITLE_ROW, 1, title);
         int col = 1;
         for (PpProdDetailDiffMeta.Field field : PpProdDetailDiffMeta.FIELDS) {
-            xml.setText(2, col++, field.label());
+            xml.setText(DIFF_DATE_ROW, col, field.label());
+            xml.addMergeRect(col, DIFF_DATE_ROW, col, DIFF_VER_ROW);
+            col++;
         }
-        xml.setText(2, col++, "净增减");
+        xml.setText(DIFF_DATE_ROW, col, "净增减");
+        xml.addMergeRect(col, DIFF_DATE_ROW, col, DIFF_VER_ROW);
+        col++;
+        String prevTag = compare.isEmpty() || "null".equals(compare) ? "—" : compare;
         for (String label : weekLabels) {
-            xml.setText(2, col++, label);
+            xml.setText(DIFF_DATE_ROW, col, label);
+            xml.addMergeRect(col, DIFF_DATE_ROW, col + 2, DIFF_DATE_ROW);
+            xml.setText(DIFF_VER_ROW, col, "上一版(" + prevTag + ")");
+            xml.setText(DIFF_VER_ROW, col + 1, "现版(" + version + ")");
+            xml.setText(DIFF_VER_ROW, col + 2, "差值(现−上)");
+            col += 3;
         }
-        int excelRow = 3;
+        int excelRow = DIFF_DATA_ROW;
         for (Map<String, Object> row : diffRows) {
             Map<String, Object> meta = row.get("meta") instanceof Map
                     ? (Map<String, Object>) row.get("meta") : Map.of();
@@ -232,36 +316,22 @@ final class PpExportXmlFill {
                     ? (Map<String, Map<String, BigDecimal>>) row.get("weekCells") : Map.of();
             for (String key : weekKeys) {
                 Map<String, BigDecimal> cell = weeks.get(key);
-                BigDecimal delta = cell == null ? null : cell.get("diff");
-                if (delta != null && delta.signum() != 0) {
-                    xml.setNumber(excelRow, c, delta);
-                }
-                c++;
+                setNumMaybe(xml, excelRow, c++, cell == null ? null : cell.get("prev"));
+                setNumMaybe(xml, excelRow, c++, cell == null ? null : cell.get("cur"));
+                setNumMaybe(xml, excelRow, c++, cell == null ? null : cell.get("diff"));
             }
             excelRow++;
         }
         if (diffRows.isEmpty()) {
-            xml.setText(3, 1, title);
+            xml.setText(DIFF_DATA_ROW, 1, title);
         }
         zip.put(sheet.path, xml.toXml().getBytes(StandardCharsets.UTF_8));
     }
 
-    @SuppressWarnings("unchecked")
-    private static boolean weekHasDiff(List<Map<String, Object>> rows, String weekKey) {
-        for (Map<String, Object> row : rows) {
-            if (!(row.get("weekCells") instanceof Map)) {
-                continue;
-            }
-            Object cell = ((Map<String, Object>) row.get("weekCells")).get(weekKey);
-            if (!(cell instanceof Map)) {
-                continue;
-            }
-            Object delta = ((Map<String, Object>) cell).get("diff");
-            if (delta instanceof BigDecimal && ((BigDecimal) delta).signum() != 0) {
-                return true;
-            }
+    private static void setNumMaybe(SheetXml xml, int row, int col, BigDecimal v) {
+        if (v != null) {
+            xml.setNumber(row, col, v);
         }
-        return false;
     }
 
     private static void writeMeta(SheetXml xml, int excelRow, PpSheetLayout layout, Map<String, Object> meta,
@@ -302,18 +372,21 @@ final class PpExportXmlFill {
     }
 
     private static void writeMonthYear(SheetXml xml, int excelRow, Map<LocalDate, BigDecimal> weeks,
-                                       Map<String, Integer> headers) {
+                                       Map<String, Integer> headers, Map<Integer, BigDecimal> fromDb) {
         if (weeks == null || weeks.isEmpty() || headers == null) {
             return;
         }
         for (Map.Entry<String, Integer> h : headers.entrySet()) {
             String label = h.getKey();
             int col = h.getValue() + 1;
+            if (fromDb != null && fromDb.containsKey(col)) {
+                continue;
+            }
             Matcher mm = MONTH.matcher(label);
             if (mm.matches()) {
                 BigDecimal sum = sumMonth(weeks, Integer.parseInt(mm.group(1)));
                 if (sum != null) {
-                    xml.setNumber(excelRow, col, sum);
+                    xml.setNumberPreserve(excelRow, col, sum);
                 }
                 continue;
             }
@@ -322,20 +395,16 @@ final class PpExportXmlFill {
                 if (year != null) {
                     BigDecimal sum = sumYear(weeks, year);
                     if (sum != null) {
-                        xml.setNumber(excelRow, col, sum);
+                        xml.setNumberPreserve(excelRow, col, sum);
                     }
                 }
             }
         }
     }
 
-    /**
-     * 同一组前面的项目列：Beta 仍合并成一块。
-     * 投产明细要能筛选整组，不能合并——Excel 合并后只认第一行，一筛选下面几行就没了。
-     * 组内每一行都保留相同的字，从第二行起改成白字，看起来仍是一组一个名称。
-     */
+    /** PC～优先级（不含 Item）：同制程块内竖向合并为一个格；Item 与周列不合并。 */
     private static void mergeFront(SheetXml xml, int dataStart, PpSheetLayout layout,
-                                   List<Map<String, Object>> metas, boolean filterSafe, StyleQuiet quiet) {
+                                   List<Map<String, Object>> metas) {
         int i = 0;
         while (i < metas.size()) {
             String key = groupKey(metas.get(i));
@@ -346,25 +415,52 @@ final class PpExportXmlFill {
             if (j - i > 1) {
                 int r0 = dataStart + intVal(metas.get(i).get("RowNo")) - 1;
                 int r1 = dataStart + intVal(metas.get(j - 1).get("RowNo")) - 1;
-                for (int c = layout.metaMergeColStart0(); c <= layout.metaMergeColEnd0(); c++) {
-                    if (!uniform(metas, i, j, c, layout)) {
-                        continue;
-                    }
-                    if (filterSafe) {
-                        for (int k = i + 1; k < j; k++) {
-                            int excel = dataStart + intVal(metas.get(k).get("RowNo")) - 1;
-                            xml.quietCell(c + 1, excel, r0, quiet);
+                if (r1 > r0) {
+                    for (int c = layout.metaMergeColStart0(); c <= layout.metaMergeColEnd0(); c++) {
+                        if (uniform(metas, i, j, c, layout)) {
+                            xml.addMerge(c + 1, r0, r1);
                         }
-                    } else if (r1 > r0) {
+                    }
+                }
+            }
+            i = j;
+        }
+    }
+
+    /** 明细已按 PC 重排为连续行时使用。 */
+    private static void mergeFrontSequential(SheetXml xml, int dataStart, PpSheetLayout layout,
+                                             List<Map<String, Object>> metas) {
+        int i = 0;
+        while (i < metas.size()) {
+            String key = groupKey(metas.get(i));
+            int j = i + 1;
+            while (j < metas.size() && key.equals(groupKey(metas.get(j)))) {
+                j++;
+            }
+            if (j - i > 1) {
+                int r0 = dataStart + i;
+                int r1 = dataStart + j - 1;
+                for (int c = layout.metaMergeColStart0(); c <= layout.metaMergeColEnd0(); c++) {
+                    if (uniform(metas, i, j, c, layout)) {
                         xml.addMerge(c + 1, r0, r1);
                     }
                 }
             }
             i = j;
         }
-        if (filterSafe) {
-            xml.dropDataVerticalMerges(dataStart);
+    }
+
+    private static int detailLastCol(PpSheetLayout layout, List<Integer> weekCols, Map<String, Integer> headers) {
+        int max = layout.itemCol + 1;
+        for (int c : weekCols) {
+            max = Math.max(max, c);
         }
+        if (headers != null) {
+            for (int col0 : headers.values()) {
+                max = Math.max(max, col0 + 1);
+            }
+        }
+        return max;
     }
 
     private static String groupKey(Map<String, Object> meta) {
@@ -572,6 +668,8 @@ final class PpExportXmlFill {
         private final String[] shared;
         private final Map<Integer, String> columnStyles = new LinkedHashMap<>();
         private String forceStyle = "";
+        private String exportTextAttr = "";
+        private String exportNumAttr = "";
 
         private SheetXml(String before, String after, TreeMap<Integer, RowEdit> rows, String[] shared) {
             this.before = before;
@@ -665,12 +763,25 @@ final class PpExportXmlFill {
             return cols;
         }
 
+        void bindExportStyles(int textXf, int numXf) {
+            exportTextAttr = " s=\"" + textXf + "\"";
+            exportNumAttr = " s=\"" + numXf + "\"";
+        }
+
+        void clearRowColumns(int row1, int fromCol1, int toCol1) {
+            RowEdit row = rows.get(row1);
+            if (row == null) {
+                return;
+            }
+            row.cells.keySet().removeIf(c -> c >= fromCol1 && c <= toCol1);
+        }
+
         void setNumber(int row1, int col1, BigDecimal value) {
             if (value == null) {
                 return;
             }
             RowEdit row = ensure(row1);
-            String style = pickStyle(row.cells.get(col1), col1);
+            String style = exportNumAttr.isEmpty() ? pickStyle(row.cells.get(col1), col1, false) : exportNumAttr;
             String ref = PpExportTemplateTrim.columnName(col1) + row1;
             row.cells.put(col1, "<c r=\"" + ref + "\"" + style + "><v>"
                     + value.stripTrailingZeros().toPlainString() + "</v></c>");
@@ -681,10 +792,53 @@ final class PpExportXmlFill {
                 return;
             }
             RowEdit row = ensure(row1);
-            String style = pickStyle(row.cells.get(col1), col1);
+            String style = exportTextAttr.isEmpty() ? pickStyle(row.cells.get(col1), col1, true) : exportTextAttr;
             String ref = PpExportTemplateTrim.columnName(col1) + row1;
             row.cells.put(col1, "<c r=\"" + ref + "\" t=\"inlineStr\"" + style + "><is><t>"
                     + xmlEscape(text) + "</t></is></c>");
+        }
+
+        boolean hasCell(int row1, int col1) {
+            RowEdit row = rows.get(row1);
+            return row != null && row.cells.containsKey(col1);
+        }
+
+        void setTextPreserve(int row1, int col1, String text) {
+            if (text == null || text.isEmpty()) {
+                return;
+            }
+            RowEdit row = rows.get(row1);
+            String cell = row == null ? null : row.cells.get(col1);
+            if (cell != null && (cell.contains("<is>") || cell.contains("t=\"s\""))) {
+                if (cell.contains("<is>")) {
+                    row.cells.put(col1, cell.replaceFirst("<t[^>]*>[^<]*</t>",
+                            "<t>" + xmlEscape(text) + "</t>"));
+                } else {
+                    setText(row1, col1, text);
+                }
+                return;
+            }
+            setText(row1, col1, text);
+        }
+
+        void setNumberPreserve(int row1, int col1, BigDecimal value) {
+            if (value == null) {
+                return;
+            }
+            String plain = value.stripTrailingZeros().toPlainString();
+            RowEdit row = rows.get(row1);
+            String cell = row == null ? null : row.cells.get(col1);
+            if (cell != null && cell.contains("<v>") && !cell.contains("<f>")) {
+                row.cells.put(col1, cell.replaceFirst("<v>[^<]*</v>", "<v>" + plain + "</v>"));
+                return;
+            }
+            if (cell != null && cell.contains("<f>")) {
+                String style = styleOf(cell);
+                String ref = PpExportTemplateTrim.columnName(col1) + row1;
+                row.cells.put(col1, "<c r=\"" + ref + "\"" + style + "><v>" + plain + "</v></c>");
+                return;
+            }
+            setNumber(row1, col1, value);
         }
 
         void clearDash(int row1, int col1) {
@@ -699,6 +853,12 @@ final class PpExportXmlFill {
         }
 
         void addMerge(int col1, int rowStart1, int rowEnd1) {
+            for (int r = rowStart1 + 1; r <= rowEnd1; r++) {
+                RowEdit row = rows.get(r);
+                if (row != null) {
+                    row.cells.remove(col1);
+                }
+            }
             String a = PpExportTemplateTrim.columnName(col1);
             String ref = a + rowStart1 + ":" + a + rowEnd1;
             Matcher old = Pattern.compile("<mergeCell ref=\"" + a + "(\\d+):" + a + "(\\d+)\"/>").matcher(after);
@@ -734,28 +894,48 @@ final class PpExportXmlFill {
             }
         }
 
-        /** 同组下面几行保留原值，只把字体改成白色，筛选仍能匹配到每一行。 */
-        void quietCell(int col1, int row1, int anchorRow, StyleQuiet quiet) {
-            if (quiet == null) {
-                return;
+        void addMergeRect(int colStart1, int rowStart1, int colEnd1, int rowEnd1) {
+            if (colEnd1 < colStart1) {
+                int t = colStart1;
+                colStart1 = colEnd1;
+                colEnd1 = t;
             }
-            RowEdit anchor = rows.get(anchorRow);
-            RowEdit row = ensure(row1);
-            String cell = row.cells.get(col1);
-            if ((cell == null || cell.isEmpty()) && anchor != null) {
-                String src = anchor.cells.get(col1);
-                if (src == null) {
-                    return;
+            if (rowEnd1 < rowStart1) {
+                int t = rowStart1;
+                rowStart1 = rowEnd1;
+                rowEnd1 = t;
+            }
+            for (int r = rowStart1; r <= rowEnd1; r++) {
+                for (int c = colStart1; c <= colEnd1; c++) {
+                    if (r == rowStart1 && c == colStart1) {
+                        continue;
+                    }
+                    RowEdit row = rows.get(r);
+                    if (row != null) {
+                        row.cells.remove(c);
+                    }
                 }
-                String from = PpExportTemplateTrim.columnName(col1) + anchorRow;
-                String to = PpExportTemplateTrim.columnName(col1) + row1;
-                cell = src.replace(" r=\"" + from + "\"", " r=\"" + to + "\"");
             }
-            if (cell == null) {
-                return;
+            String ref = PpExportTemplateTrim.columnName(colStart1) + rowStart1 + ":"
+                    + PpExportTemplateTrim.columnName(colEnd1) + rowEnd1;
+            String tag = "<mergeCell ref=\"" + ref + "\"/>";
+            int close = after.indexOf("</mergeCells>");
+            if (close >= 0) {
+                after = after.substring(0, close) + tag + after.substring(close);
+            } else {
+                int sheetClose = after.lastIndexOf("</worksheet>");
+                String block = "<mergeCells count=\"1\">" + tag + "</mergeCells>";
+                if (sheetClose >= 0) {
+                    after = after.substring(0, sheetClose) + block + after.substring(sheetClose);
+                } else {
+                    after = after + block;
+                }
             }
-            int neu = quiet.quiet(styleIndex(cell));
-            row.cells.put(col1, withStyle(cell, " s=\"" + neu + "\""));
+            Matcher count = Pattern.compile("(<mergeCells[^>]*count=\")\\d+(\")").matcher(after);
+            int n = countTags(after, "<mergeCell ");
+            if (count.find()) {
+                after = count.replaceFirst("$1" + n + "$2");
+            }
         }
 
         void dropDataVerticalMerges(int dataStart) {
@@ -800,6 +980,20 @@ final class PpExportXmlFill {
         void showGrid() {
             before = before.replace(" showGridLines=\"0\"", "");
             before = before.replaceAll("topLeftCell=\"[A-Z]+\\d+\"", "topLeftCell=\"A1\"");
+        }
+
+        /** 恢复良率表头：填写规则 E1:N2 横合并（居左由模版 xf 决定），月份带合并不被数据区裁剪误伤。 */
+        void ensureYieldHeaderLayout() {
+            ensureMergeRect(YIELD_RULE_COL_START, 1, YIELD_RULE_COL_END, 2);
+        }
+
+        private void ensureMergeRect(int colStart1, int rowStart1, int colEnd1, int rowEnd1) {
+            String ref = PpExportTemplateTrim.columnName(colStart1) + rowStart1 + ":"
+                    + PpExportTemplateTrim.columnName(colEnd1) + rowEnd1;
+            if (after.contains("ref=\"" + ref + "\"")) {
+                return;
+            }
+            addMergeRect(colStart1, rowStart1, colEnd1, rowEnd1);
         }
 
         void prepareFilter(int headerRow) {
@@ -973,9 +1167,15 @@ final class PpExportXmlFill {
             return v.trim();
         }
 
-        private String pickStyle(String existingCell, int col1) {
+        private String pickStyle(String existingCell, int col1, boolean text) {
             if (forceStyle != null && !forceStyle.isEmpty()) {
                 return forceStyle;
+            }
+            if (text && !exportTextAttr.isEmpty()) {
+                return exportTextAttr;
+            }
+            if (!text && !exportNumAttr.isEmpty()) {
+                return exportNumAttr;
             }
             String style = styleOf(existingCell);
             return style.isEmpty() ? columnStyle(col1) : style;
@@ -1018,11 +1218,6 @@ final class PpExportXmlFill {
             }
             Matcher m = Pattern.compile(" s=\"(\\d+)\"").matcher(cellXml);
             return m.find() ? " s=\"" + m.group(1) + "\"" : "";
-        }
-
-        private static int styleIndex(String cellXml) {
-            Matcher m = Pattern.compile(" s=\"(\\d+)\"").matcher(cellXml == null ? "" : cellXml);
-            return m.find() ? Integer.parseInt(m.group(1)) : 0;
         }
 
         private static String withStyle(String cell, String styleAttr) {
@@ -1242,115 +1437,5 @@ final class PpExportXmlFill {
         final Map<Integer, Map<String, Object>> meta = new LinkedHashMap<>();
         final Map<Integer, Map<Integer, BigDecimal>> byCol = new LinkedHashMap<>();
         final Map<Integer, Map<LocalDate, BigDecimal>> weeks = new LinkedHashMap<>();
-    }
-
-    /** 复制一份单元格样式，只把字体改成白色，供同组从属行使用。 */
-    static final class StyleQuiet {
-        private String styles;
-        private int whiteFont = -1;
-        private boolean dirty;
-        private final Map<Integer, Integer> cloned = new LinkedHashMap<>();
-
-        StyleQuiet(byte[] stylesBytes) {
-            styles = stylesBytes == null ? "" : new String(stylesBytes, StandardCharsets.UTF_8);
-        }
-
-        boolean dirty() {
-            return dirty;
-        }
-
-        byte[] bytes() {
-            return styles.getBytes(StandardCharsets.UTF_8);
-        }
-
-        int quiet(int srcXf) {
-            if (styles.isEmpty()) {
-                return srcXf;
-            }
-            Integer hit = cloned.get(srcXf);
-            if (hit != null) {
-                return hit;
-            }
-            ensureWhiteFont();
-            String xf = xfElement(srcXf);
-            if (xf == null) {
-                xf = "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyFont=\"1\"/>";
-            }
-            if (xf.contains("fontId=\"")) {
-                xf = xf.replaceFirst("fontId=\"\\d+\"", "fontId=\"" + whiteFont + "\"");
-            } else {
-                xf = xf.replaceFirst("<xf\\b", "<xf fontId=\"" + whiteFont + "\"");
-            }
-            if (!xf.contains("applyFont=\"")) {
-                xf = xf.replaceFirst("<xf\\b", "<xf applyFont=\"1\"");
-            }
-            int close = styles.lastIndexOf("</cellXfs>");
-            int count = countAttr("cellXfs");
-            if (close < 0) {
-                return srcXf;
-            }
-            styles = styles.substring(0, close) + xf + styles.substring(close);
-            styles = replaceCount("cellXfs", count + 1);
-            dirty = true;
-            cloned.put(srcXf, count);
-            return count;
-        }
-
-        private void ensureWhiteFont() {
-            if (whiteFont >= 0) {
-                return;
-            }
-            int count = countAttr("fonts");
-            int close = styles.indexOf("</fonts>");
-            if (close < 0) {
-                whiteFont = 0;
-                return;
-            }
-            String font = "<font><sz val=\"10\"/><color rgb=\"FFFFFFFF\"/><name val=\"Calibri\"/><family val=\"2\"/></font>";
-            styles = styles.substring(0, close) + font + styles.substring(close);
-            styles = replaceCount("fonts", count + 1);
-            whiteFont = count;
-            dirty = true;
-        }
-
-        private String xfElement(int index) {
-            int start = styles.indexOf("<cellXfs");
-            int end = styles.indexOf("</cellXfs>", start);
-            if (start < 0 || end < 0) {
-                return null;
-            }
-            int i = styles.indexOf("<xf", start);
-            int n = 0;
-            while (i >= 0 && i < end) {
-                int close = endOfXf(i);
-                if (n == index) {
-                    return styles.substring(i, close);
-                }
-                n++;
-                i = styles.indexOf("<xf", close);
-            }
-            return null;
-        }
-
-        private int endOfXf(int i) {
-            int gt = styles.indexOf('>', i);
-            if (gt < 0) {
-                return i;
-            }
-            if (styles.charAt(gt - 1) == '/') {
-                return gt + 1;
-            }
-            int close = styles.indexOf("</xf>", gt);
-            return close < 0 ? gt + 1 : close + "</xf>".length();
-        }
-
-        private int countAttr(String tag) {
-            Matcher m = Pattern.compile("<" + tag + "\\b[^>]*count=\"(\\d+)\"").matcher(styles);
-            return m.find() ? Integer.parseInt(m.group(1)) : 0;
-        }
-
-        private String replaceCount(String tag, int count) {
-            return styles.replaceFirst("(<" + tag + "\\b[^>]*count=\")\\d+(\")", "$1" + count + "$2");
-        }
     }
 }

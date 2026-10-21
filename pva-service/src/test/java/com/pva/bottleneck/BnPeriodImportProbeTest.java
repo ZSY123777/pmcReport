@@ -11,9 +11,27 @@ import org.junit.jupiter.api.Test;
 import java.io.InputStream;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class BnPeriodImportProbeTest {
+
+    private static final Path USER_BOTTLENECK_EXPORT =
+            Path.of("C:/Users/eva.zhan/Downloads/瓶颈汇总20261019093231.xlsx");
+
+    /** 回归：18MB 磁盘体积但「瓶颈汇总明细」sheet 解压约 117MB，须能打开再导入。 */
+    @Test
+    void openUserBottleneckExport20261019093231() throws Exception {
+        assumeTrue(java.nio.file.Files.isRegularFile(USER_BOTTLENECK_EXPORT), "missing export xlsx");
+        try (InputStream in = PvaExcelBytes.openExcelStream(USER_BOTTLENECK_EXPORT);
+             Workbook wb = WorkbookFactory.create(in)) {
+            Sheet prodPlan = wb.getSheet(BnSheetNames.PROD_PLAN);
+            assertNotNull(prodPlan);
+            assertNotNull(wb.getSheet(BnOutLayout.SUMMARY_SHEET));
+            System.out.println("sheets=" + wb.getNumberOfSheets()
+                    + " prodPlanLastRow=" + prodPlan.getLastRowNum());
+        }
+    }
 
     @Test
     void probeStandardWorkbookMonthHeaders() throws Exception {

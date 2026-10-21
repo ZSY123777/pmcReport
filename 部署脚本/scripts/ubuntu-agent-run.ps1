@@ -126,6 +126,7 @@ try {
         } finally {
             if (Test-Path $agentVersionFile) { Remove-Item $agentVersionFile -Force }
         }
+        Test-LocalGzipTar -Path $agentTgz
         $agentSha = Get-FileSha256Hex -Path $agentTgz
         $manifest = New-DeployManifestObject -VersionId $deployVersionId -RepoRoot $config["_REPO_ROOT"] -Components @{
             agent = @{ file = "desktop-agent.tgz"; sha256 = $agentSha; marker = "desktop-agent/DEPLOY_VERSION.json" }
@@ -134,11 +135,11 @@ try {
         Write-DeployManifestFile -Path $manifestPath -ManifestObject $manifest
         Write-Host "  agent sha256: $agentSha" -ForegroundColor Gray
 
-        Copy-ToRemote -Config $config -LocalPath $agentTgz -RemotePath "/tmp/desktop-agent-deploy.tgz"
+        Copy-ToRemoteVerified -Config $config -LocalPath $agentTgz -RemotePath "/tmp/desktop-agent-deploy.tgz" -TestGzip
         Copy-ToRemote -Config $config -LocalPath $manifestPath -RemotePath "$remoteDir/deploy.version.json"
         Invoke-RemoteCommand -Config $config -Command "mkdir -p $remoteDir/releases/$deployVersionId"
         Copy-ToRemote -Config $config -LocalPath $manifestPath -RemotePath "$remoteDir/releases/$deployVersionId/manifest.json"
-        Copy-ToRemote -Config $config -LocalPath $agentTgz -RemotePath "$remoteDir/releases/$deployVersionId/desktop-agent.tgz"
+        Copy-ToRemoteVerified -Config $config -LocalPath $agentTgz -RemotePath "$remoteDir/releases/$deployVersionId/desktop-agent.tgz" -TestGzip
 
         $winUser = if ($env:USERNAME) { $env:USERNAME } else { "windows" }
         $regCmd = "DEPLOY_DIR=$remoteDir AGENT_DIR=$remoteAgent bash $remoteScripts/deploy-control.sh register $deployVersionId $winUser agent-uploaded"
@@ -150,7 +151,7 @@ try {
         }
 
         $unpackCmd = @"
-bash -lc 'set -euo pipefail; mkdir -p "$remoteParent" "$remoteAgent/data"; tar -xzf /tmp/desktop-agent-deploy.tgz -C "$remoteParent"; test -f "$remoteAgent/run.py"; rm -f /tmp/desktop-agent-deploy.tgz; chmod +x "$remoteAgent/run.py" "$remoteAgent/scripts/ubuntu/"*.sh 2>/dev/null || true; echo AGENT_OK'
+bash -lc 'set -euo pipefail; mkdir -p "$remoteParent" "$remoteAgent/data"; gzip -t /tmp/desktop-agent-deploy.tgz; tar -xzf /tmp/desktop-agent-deploy.tgz -C "$remoteParent"; test -f "$remoteAgent/run.py"; rm -f /tmp/desktop-agent-deploy.tgz; chmod +x "$remoteAgent/run.py" "$remoteAgent/scripts/ubuntu/"*.sh 2>/dev/null || true; echo AGENT_OK'
 "@
         Invoke-RemoteCommand -Config $config -Command (($unpackCmd -replace "`r", "").Trim())
         Copy-ToRemote -Config $config -LocalPath $stagingSecrets -RemotePath "$remoteAgent/data/secrets.env"

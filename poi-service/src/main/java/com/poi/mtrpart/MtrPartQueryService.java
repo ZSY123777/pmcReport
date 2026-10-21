@@ -217,8 +217,14 @@ public class MtrPartQueryService {
             throw new IllegalArgumentException("只支持 Excel 文件（.xlsx / .xls）");
         }
 
+        byte[] raw = file.getBytes();
+        if (raw.length < 4) {
+            throw new IllegalArgumentException("文件内容为空或已损坏，请重新选择 .xlsx 文件");
+        }
+
         List<String> partNos = new java.util.ArrayList<>();
-        try (Workbook workbook = WorkbookFactory.create(new ByteArrayInputStream(file.getBytes()))) {
+        DataFormatter formatter = new DataFormatter();
+        try (Workbook workbook = openWorkbook(raw, originalName)) {
             Sheet sheet = workbook.getSheetAt(0);
             if (sheet == null) {
                 throw new IllegalArgumentException("Excel 中没有工作表");
@@ -232,18 +238,49 @@ public class MtrPartQueryService {
                 if (row == null) {
                     continue;
                 }
-                String value = readCellAsString(row.getCell(partNoColumn));
+                String value = readCellAsString(row.getCell(partNoColumn), formatter);
                 if (!value.isEmpty()) {
                     partNos.add(value);
                 }
             }
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException(formatParseError(originalName, e), e);
         }
 
         List<String> normalized = MaterialBasicInfoAggregator.normalizePartNoList(partNos);
         if (normalized.isEmpty()) {
-            throw new IllegalArgumentException("Excel 中未找到有效料号");
+            throw new IllegalArgumentException(
+                    "Excel 中未找到有效料号：请在「料号」列（或 A 列）表头下至少填写一行料号后再选文件");
         }
         return normalized;
+    }
+
+    private static Workbook openWorkbook(byte[] raw, String originalName) throws Exception {
+        if (raw[0] == 'P' && raw[1] == 'K') {
+            try (ByteArrayInputStream in = new ByteArrayInputStream(raw)) {
+                return WorkbookFactory.create(in);
+            }
+        }
+        String lower = originalName == null ? "" : originalName.toLowerCase();
+        if (lower.endsWith(".xlsx")) {
+            try (ByteArrayInputStream in = new ByteArrayInputStream(raw)) {
+                return new XSSFWorkbook(in);
+            }
+        }
+        try (ByteArrayInputStream in = new ByteArrayInputStream(raw)) {
+            return WorkbookFactory.create(in);
+        }
+    }
+
+    private static String formatParseError(String originalName, Exception e) {
+        String detail = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        if (detail.contains("UNKNOWN") || detail.contains("unsupported file type")) {
+            return "无法识别 Excel 格式（" + nullToEmpty(originalName)
+                    + "）。请使用本页「模板」下载的 .xlsx，或另存为 Excel 工作簿 (*.xlsx) 后再上传";
+        }
+        return "读取 Excel 失败：" + detail;
     }
 
     private int resolvePartNoColumn(Sheet sheet) {
@@ -251,7 +288,7 @@ public class MtrPartQueryService {
         if (headerRow != null) {
             short lastCell = headerRow.getLastCellNum();
             for (int c = 0; c < lastCell; c++) {
-                String text = readCellAsString(headerRow.getCell(c));
+                String text = readCellAsString(headerRow.getCell(c), new DataFormatter());
                 if (PART_NO_HEADER.equals(text) || "PartNo".equalsIgnoreCase(text)) {
                     return c;
                 }
@@ -299,41 +336,15 @@ public class MtrPartQueryService {
         return ResponseEntity.ok().headers(headers).body(bytes);
     }
 
-    private static String readCellAsString(Cell cell) {
+    private static String readCellAsString(Cell cell, DataFormatter formatter) {
         if (cell == null) {
             return "";
         }
-        if (cell.getCellType() == CellType.STRING) {
-            return cell.getStringCellValue().trim();
+        try {
+            String text = formatter.formatCellValue(cell);
+            return text == null ? "" : text.trim();
+        } catch (Exception e) {
+            return "";
         }
-        if (cell.getCellType() == CellType.NUMERIC) {
-            if (DateUtil.isCellDateFormatted(cell)) {
-                return cell.getLocalDateTimeCellValue().toString();
-            }
-            double num = cell.getNumericCellValue();
-            if (num == Math.floor(num)) {
-                return String.valueOf((long) num);
-            }
-            return String.valueOf(num);
-        }
-        if (cell.getCellType() == CellType.BOOLEAN) {
-            return String.valueOf(cell.getBooleanCellValue());
-        }
-        if (cell.getCellType() == CellType.FORMULA) {
-            try {
-                return cell.getStringCellValue().trim();
-            } catch (Exception ignored) {
-                try {
-                    double num = cell.getNumericCellValue();
-                    if (num == Math.floor(num)) {
-                        return String.valueOf((long) num);
-                    }
-                    return String.valueOf(num);
-                } catch (Exception e) {
-                    return "";
-                }
-            }
-        }
-        return "";
     }
 }

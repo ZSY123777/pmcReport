@@ -150,21 +150,21 @@ public class PvaProdDemandPlanService {
     }
 
     /** 与导出 Excel 一致的 Sheet 标签列表。 */
-    public List<Map<String, Object>> sheetTabs(String viewer, String versionNo) {
+    public List<Map<String, Object>> sheetTabs(String viewer, String versionNo, boolean browseAll) {
         requireUser(viewer);
         String ver = resolveVersion(versionNo);
         String uploadUser = requireUploadUser(ver);
-        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
+        String restrictPc = browseRestrictPc(viewer, browseAll);
         return new PpSheetBrowser(jdbcTemplate).listTabs(uploadUser, ver, restrictPc);
     }
 
     /** 当前 Sheet 表格数据（固定列 + 周期列）。 */
     public Map<String, Object> sheetData(String viewer, String versionNo, String sheetKey, Integer rowOffset,
-                                         Integer rowLimit) {
+                                         Integer rowLimit, boolean browseAll) {
         requireUser(viewer);
         String ver = resolveVersion(versionNo);
         String uploadUser = requireUploadUser(ver);
-        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
+        String restrictPc = browseRestrictPc(viewer, browseAll);
         Map<String, Object> data = new PpSheetBrowser(jdbcTemplate).loadSheet(uploadUser, ver, sheetKey, restrictPc,
                 rowOffset, rowLimit);
         data.put("sheetKey", sheetKey);
@@ -172,12 +172,12 @@ public class PvaProdDemandPlanService {
         return data;
     }
 
-    public Map<String, Object> diff(String viewer, String versionNo, String compareVersionNo) {
+    public Map<String, Object> diff(String viewer, String versionNo, String compareVersionNo, boolean browseAll) {
         requireUser(viewer);
         String uploadUser = requireUploadUser(resolveVersion(versionNo));
         String cur = resolveVersion(versionNo);
         String prev = PpVersionCompare.resolve(jdbcTemplate, uploadUser, cur, compareVersionNo);
-        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
+        String restrictPc = browseRestrictPc(viewer, browseAll);
         return new PpProdDetailDiff(jdbcTemplate).compute(uploadUser, cur, prev, restrictPc);
     }
 
@@ -191,17 +191,18 @@ public class PvaProdDemandPlanService {
         return out;
     }
 
-    public Map<String, Object> preview(String viewer, String versionNo) {
+    public Map<String, Object> preview(String viewer, String versionNo, boolean browseAll) {
         requireUser(viewer);
         String ver = resolveVersion(versionNo);
         String uploadUser = requireUploadUser(ver);
-        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
+        String restrictPc = browseRestrictPc(viewer, browseAll);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("versionNo", ver);
         out.put("uploadUser", uploadUser);
         out.put("projectTypes", listProjectTypesWithCount(uploadUser, ver, null));
         out.put("yieldRows", countDistinct("PP_Yield", uploadUser, ver, null));
         out.put("detailRows", countDistinct("PP_ProdDetail", uploadUser, ver, restrictPc));
+        out.put("browseAll", Boolean.valueOf(browseAll));
         out.put("uploadTime", latestUploadTime(uploadUser, ver));
         return out;
     }
@@ -346,5 +347,13 @@ public class PvaProdDemandPlanService {
             throw new IllegalArgumentException("未登录，无法操作投产需求计划");
         }
         return user;
+    }
+
+    /** 汇总页 browse=all：全版本只读浏览，不按 PC 裁剪。 */
+    private String browseRestrictPc(String viewer, boolean browseAll) {
+        if (browseAll) {
+            return null;
+        }
+        return PpPlanScope.restrictPc(viewAllService, viewer);
     }
 }

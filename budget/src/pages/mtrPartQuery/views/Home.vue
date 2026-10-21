@@ -2,7 +2,7 @@
   <div class="mtr-paper-page">
     <div class="mtr-shell">
       <header class="mtr-header">
-        <h1 class="mtr-title">料号查询</h1>
+        <h1 class="mtr-title">料号对应项目查询</h1>
       </header>
 
       <section class="mtr-panel">
@@ -175,7 +175,8 @@ export default {
           this.$refs.uploadRef.clearFiles()
         }
       } catch (e) {
-        ElMessage.error(e.message || '导入失败')
+        const msg = e?.response?.data?.message || e.message || '导入失败'
+        ElMessage.error(msg)
       } finally {
         this.importing = false
       }

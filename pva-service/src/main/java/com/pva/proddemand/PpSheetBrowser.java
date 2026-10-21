@@ -47,7 +47,7 @@ public class PpSheetBrowser {
         if (hasRows(KIND_DETAIL, uploadUser, versionNo, restrictPc, null)) {
             Map<String, Object> d = new LinkedHashMap<>();
             d.put("key", KIND_DETAIL);
-            d.put("name", "投产明细（填写）");
+            d.put("name", "计划输入");
             d.put("kind", KIND_DETAIL);
             tabs.add(d);
         }
@@ -156,7 +156,7 @@ public class PpSheetBrowser {
         List<Object> args = new ArrayList<>();
         args.add(uploadUser);
         args.add(versionNo);
-        appendPcFilterForKind(sql, args, kind, restrictPc);
+        appendPcFilterForKind(sql, args, kind, restrictPc, uploadUser, versionNo);
         if (KIND_BETA.equals(kind) && projectType != null) {
             sql.append(" AND ProjectType=?");
             args.add(projectType);
@@ -297,7 +297,7 @@ public class PpSheetBrowser {
         List<Object> args = new ArrayList<>();
         args.add(uploadUser);
         args.add(versionNo);
-        appendPcFilterForKind(sql, args, kind, restrictPc);
+        appendPcFilterForKind(sql, args, kind, restrictPc, uploadUser, versionNo);
         if (KIND_BETA.equals(kind) && projectType != null) {
             sql.append(" AND ProjectType=?");
             args.add(projectType);
@@ -314,7 +314,7 @@ public class PpSheetBrowser {
         List<Object> args = new ArrayList<>();
         args.add(uploadUser);
         args.add(versionNo);
-        appendScopeFilters(kind, sql, args, restrictPc, projectType);
+        appendScopeFilters(kind, sql, args, uploadUser, versionNo, restrictPc, projectType);
         sql.append(") d");
         Integer n = jdbc.queryForObject(sql.toString(), Integer.class, args.toArray());
         return n == null ? 0 : n;
@@ -331,7 +331,7 @@ public class PpSheetBrowser {
         List<Object> args = new ArrayList<>();
         args.add(uploadUser);
         args.add(versionNo);
-        appendScopeFilters(kind, sql, args, restrictPc, projectType);
+        appendScopeFilters(kind, sql, args, uploadUser, versionNo, restrictPc, projectType);
         sql.append(") d ORDER BY RowNo, Item OFFSET ? ROWS FETCH NEXT ? ROWS ONLY");
         args.add(offset);
         args.add(limit);
@@ -352,7 +352,7 @@ public class PpSheetBrowser {
         List<Object> args = new ArrayList<>();
         args.add(uploadUser);
         args.add(versionNo);
-        appendScopeFilters(kind, sql, args, restrictPc, projectType);
+        appendScopeFilters(kind, sql, args, uploadUser, versionNo, restrictPc, projectType);
         sql.append(" ORDER BY PeriodColNo");
         List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), args.toArray());
         List<Map<String, Object>> cols = new ArrayList<>();
@@ -373,9 +373,9 @@ public class PpSheetBrowser {
         return col;
     }
 
-    private static void appendScopeFilters(String kind, StringBuilder sql, List<Object> args, String restrictPc,
-                                           String projectType) {
-        appendPcFilterForKind(sql, args, kind, restrictPc);
+    private static void appendScopeFilters(String kind, StringBuilder sql, List<Object> args, String uploadUser,
+                                           String versionNo, String restrictPc, String projectType) {
+        appendPcFilterForKind(sql, args, kind, restrictPc, uploadUser, versionNo);
         if (KIND_BETA.equals(kind) && projectType != null) {
             sql.append(" AND ProjectType=?");
             args.add(projectType);
@@ -412,11 +412,15 @@ public class PpSheetBrowser {
         return "PP_ProdDetail";
     }
 
-    private static void appendPcFilterForKind(StringBuilder sql, List<Object> args, String kind, String restrictPc) {
-        if (!KIND_DETAIL.equals(kind)) {
+    private static void appendPcFilterForKind(StringBuilder sql, List<Object> args, String kind, String restrictPc,
+                                              String uploadUser, String versionNo) {
+        if (KIND_DETAIL.equals(kind)) {
+            appendPcFilter(sql, args, restrictPc);
             return;
         }
-        appendPcFilter(sql, args, restrictPc);
+        if (KIND_YIELD.equals(kind)) {
+            PpPlanScope.appendYieldPcScope(sql, args, uploadUser, versionNo, restrictPc);
+        }
     }
 
     private static void appendPcFilter(StringBuilder sql, List<Object> args, String restrictPc) {

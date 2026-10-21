@@ -29,14 +29,20 @@ async function readBlobError(blob) {
   }
 }
 
-function ppExportFallbackName(scope) {
+function ppExportFallbackName(versionNo, projectType, scope) {
   const d = new Date()
   const pad = (n) => String(n).padStart(2, '0')
-  const stamp =
-    `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}` +
+  const timeSuffix =
+    `${pad(d.getMonth() + 1)}${pad(d.getDate())}` +
     `${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
   const pc = scope === 'pc' || scope === 'mine'
-  return pc ? `投产需求计划_我的投产明细_${stamp}.xlsm` : `投产需求计划_${stamp}.xlsx`
+  if (pc) {
+    return `投产需求个人填写_我的投产明细_${timeSuffix}.xlsm`
+  }
+  const ver = (versionNo || '').trim() || '版本'
+  const project = (projectType || '').trim()
+  const mid = project ? `_${project}` : ''
+  return `投产明细汇总_${ver}${mid}_${timeSuffix}.xlsx`
 }
 
 export function checkPvaHealth() {
@@ -47,18 +53,24 @@ export function getPpMeta() {
   return request.get('/prod-demand-plan/meta', { params: withMc() })
 }
 
-export function getPpPreview(versionNo) {
-  return request.get('/prod-demand-plan/preview', { params: withMc({ versionNo }) })
+function withBrowse(params, browseAll) {
+  const p = { ...(params || {}) }
+  if (browseAll) p.browse = 'all'
+  return p
 }
 
-export function getPpSheetTabs(versionNo) {
-  return request.get('/prod-demand-plan/sheet-tabs', { params: withMc({ versionNo }) })
+export function getPpPreview(versionNo, browseAll = false) {
+  return request.get('/prod-demand-plan/preview', { params: withMc(withBrowse({ versionNo }, browseAll)) })
 }
 
-export function getPpSheetData(versionNo, sheetKey, paging) {
+export function getPpSheetTabs(versionNo, browseAll = false) {
+  return request.get('/prod-demand-plan/sheet-tabs', { params: withMc(withBrowse({ versionNo }, browseAll)) })
+}
+
+export function getPpSheetData(versionNo, sheetKey, paging, browseAll = false) {
   const extra = paging && typeof paging === 'object' ? paging : {}
   return request.get('/prod-demand-plan/sheet-data', {
-    params: withMc({ versionNo, sheetKey, ...extra })
+    params: withMc(withBrowse({ versionNo, sheetKey, ...extra }, browseAll))
   })
 }
 
@@ -87,7 +99,7 @@ export async function exportPpExcel(versionNo, projectType, scope = 'full') {
       throw new Error(await readBlobError(blob))
     }
   }
-  const name = filenameFromResponse(res, ppExportFallbackName(scope))
+  const name = filenameFromResponse(res, ppExportFallbackName(versionNo, projectType, scope))
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -97,8 +109,10 @@ export async function exportPpExcel(versionNo, projectType, scope = 'full') {
   return res
 }
 
-export function getPpDiff(versionNo, compareVersionNo) {
-  return request.get('/prod-demand-plan/diff', { params: withMc({ versionNo, compareVersionNo }) })
+export function getPpDiff(versionNo, compareVersionNo, browseAll = false) {
+  return request.get('/prod-demand-plan/diff', {
+    params: withMc(withBrowse({ versionNo, compareVersionNo }, browseAll))
+  })
 }
 
 export function submitPpExcel(file, versionNo) {

@@ -4,9 +4,11 @@ import com.pva.PvaUploadAccess;
 import com.pva.service.PvaViewAllService;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** 投产需求计划：全量上传 vs PC；浏览时 Beta/良率全版本，仅投产明细按 PC。 */
 public final class PpPlanScope {
@@ -111,8 +113,100 @@ public final class PpPlanScope {
             return "全量上传 · " + viewer;
         }
         if (restrictPc != null && !restrictPc.isEmpty()) {
-            return "PC · " + restrictPc + "（明细）· Beta/良率全版";
+            return "PC · " + restrictPc + " · 计划输入 / 良率";
         }
         return viewer == null ? "" : viewer.trim();
+    }
+
+    /** 计划输入（投产明细）行上 PC 列关联的项目名（trim 后原样，大小写按 equalsIgnoreCase 匹配）。 */
+    public static Set<String> detailProjectNamesForPc(JdbcTemplate jdbc, String uploadUser, String versionNo,
+                                                     String restrictPc) {
+        Set<String> out = new HashSet<>();
+        if (jdbc == null || uploadUser == null || versionNo == null || restrictPc == null
+                || restrictPc.trim().isEmpty()) {
+            return out;
+        }
+        List<String> names = jdbc.queryForList(
+                "SELECT DISTINCT LTRIM(RTRIM(ProjectName)) FROM dbo.PP_ProdDetail "
+                        + "WHERE UploadUser=? AND VersionNo=? "
+                        + "AND LOWER(LTRIM(RTRIM(ISNULL(PC, N'')))) = ? "
+                        + "AND LTRIM(RTRIM(ISNULL(ProjectName, N''))) <> N''",
+                String.class, uploadUser, versionNo.trim(), restrictPc.trim().toLowerCase(Locale.ROOT));
+        for (String n : names) {
+            if (n != null && !n.trim().isEmpty()) {
+                out.add(n.trim());
+            }
+        }
+        return out;
+    }
+
+    public static boolean projectNameLinked(String projectName, Set<String> detailProjects) {
+        if (detailProjects == null || detailProjects.isEmpty()) {
+            return false;
+        }
+        String pn = projectName == null ? "" : projectName.trim();
+        if (pn.isEmpty()) {
+            return false;
+        }
+        for (String d : detailProjects) {
+            if (pn.equalsIgnoreCase(d) || normalizeName(pn).equals(normalizeName(d))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 良率行：PC 匹配，或 PC 为空且项目属于本人计划输入中的项目。 */
+    public static boolean yieldRowVisible(String restrictPc, Object rowPc, Object projectName,
+                                          Set<String> detailProjects) {
+        if (restrictPc == null) {
+            return true;
+        }
+        if (restrictPc.isEmpty()) {
+            return false;
+        }
+        if (pcMatches(restrictPc, rowPc)) {
+            return true;
+        }
+        String pc = rowPc == null ? "" : String.valueOf(rowPc).trim();
+        if (!pc.isEmpty()) {
+            return false;
+        }
+        return projectNameLinked(projectName == null ? "" : String.valueOf(projectName), detailProjects);
+    }
+
+    public static void appendYieldPcScope(StringBuilder sql, List<Object> args, String uploadUser, String versionNo,
+                                            String restrictPc) {
+        if (restrictPc == null) {
+            return;
+        }
+        if (restrictPc.isEmpty()) {
+            sql.append(" AND 1=0");
+            return;
+        }
+        String pcNorm = restrictPc.trim().toLowerCase(Locale.ROOT);
+        sql.append(" AND (LOWER(LTRIM(RTRIM(ISNULL(PC, N'')))) = ? OR (LTRIM(RTRIM(ISNULL(PC, N''))) = N'' "
+                + "AND LTRIM(RTRIM(ISNULL(ProjectName, N''))) IN ("
+                + "SELECT DISTINCT LTRIM(RTRIM(ProjectName)) FROM dbo.PP_ProdDetail "
+                + "WHERE UploadUser=? AND VersionNo=? AND LOWER(LTRIM(RTRIM(ISNULL(PC, N'')))) = ? "
+                + "AND LTRIM(RTRIM(ISNULL(ProjectName, N''))) <> N'')))");
+        args.add(pcNorm);
+        args.add(uploadUser);
+        args.add(versionNo);
+        args.add(pcNorm);
+    }
+
+    public static boolean canPcEditRow(String kind, String restrictPc, String rowPc, String projectName,
+                                       Set<String> detailProjects) {
+        if (restrictPc == null || restrictPc.isEmpty()) {
+            return false;
+        }
+        if ("detail".equals(kind)) {
+            return pcMatches(restrictPc, rowPc);
+        }
+        if ("yield".equals(kind)) {
+            return yieldRowVisible(restrictPc, rowPc, projectName, detailProjects);
+        }
+        return false;
     }
 }

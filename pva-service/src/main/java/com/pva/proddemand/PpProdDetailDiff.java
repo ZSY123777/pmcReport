@@ -58,7 +58,15 @@ public class PpProdDetailDiff {
 
     public Map<String, Object> compute(String user, String curVersion, String compareVersion, String restrictPc,
                                        WeekColumns weekColumns) {
+        return compute(user, curVersion, compareVersion, restrictPc, weekColumns, null);
+    }
+
+    public Map<String, Object> compute(String user, String curVersion, String compareVersion, String restrictPc,
+                                       WeekColumns weekColumns, LocalDate minWeekInclusive) {
         Map<String, Object> empty = emptyResult(curVersion, compareVersion);
+        if (minWeekInclusive != null) {
+            empty.put("minWeekStart", minWeekInclusive.toString());
+        }
         if (compareVersion == null || compareVersion.isEmpty()) {
             String expect = PpVersionCompare.expectedPrevious(curVersion);
             empty.put("expectedCompareVersion", expect);
@@ -76,8 +84,11 @@ public class PpProdDetailDiff {
 
         WeekColumns cols = weekColumns == null ? WeekColumns.CALENDAR : weekColumns;
         List<LocalDate> allWeekOrder = cols == WeekColumns.CALENDAR
-                ? loadAllWeekDates(user, curVersion, compareUploadUser, compareVersion, restrictPc)
-                : List.of();
+                ? new ArrayList<>(loadAllWeekDates(user, curVersion, compareUploadUser, compareVersion, restrictPc))
+                : new ArrayList<>();
+        if (minWeekInclusive != null) {
+            allWeekOrder.removeIf(d -> d.isBefore(minWeekInclusive));
+        }
 
         TreeSet<String> allKeys = new TreeSet<>();
         allKeys.addAll(curMeta.keySet());
@@ -113,6 +124,9 @@ public class PpProdDetailDiff {
             }
 
             for (LocalDate w : rowWeeks) {
+                if (minWeekInclusive != null && w.isBefore(minWeekInclusive)) {
+                    continue;
+                }
                 String wk = "W" + w;
                 BigDecimal c = curP.get(wk);
                 BigDecimal p = prevP.get(wk);
@@ -135,6 +149,9 @@ public class PpProdDetailDiff {
             }
             Iterable<LocalDate> padWeeks = cols == WeekColumns.CALENDAR ? allWeekOrder : rowWeeks;
             for (LocalDate w : padWeeks) {
+                if (minWeekInclusive != null && w.isBefore(minWeekInclusive)) {
+                    continue;
+                }
                 String wk = "W" + w;
                 if (weekCells.containsKey(wk)) {
                     continue;
@@ -188,6 +205,9 @@ public class PpProdDetailDiff {
         }
         List<String> weekKeys = new ArrayList<>();
         List<String> weekLabels = new ArrayList<>();
+        if (minWeekInclusive != null) {
+            weekOrder.removeIf(d -> d.isBefore(minWeekInclusive));
+        }
         for (LocalDate w : weekOrder) {
             weekKeys.add("W" + w);
             weekLabels.add(PpPeriodHeader.formatWeekLabel(w));
@@ -195,6 +215,9 @@ public class PpProdDetailDiff {
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("currentVersion", curVersion);
+        if (minWeekInclusive != null) {
+            out.put("minWeekStart", minWeekInclusive.toString());
+        }
         out.put("compareVersion", compareVersion);
         out.put("expectedCompareVersion", PpVersionCompare.expectedPrevious(curVersion));
         out.put("diffRule", DIFF_RULE);

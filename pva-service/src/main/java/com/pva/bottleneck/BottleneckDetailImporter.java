@@ -146,9 +146,9 @@ public class BottleneckDetailImporter {
     private int importProdPlan(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {
         int headerRow = findProdPlanHeaderRow(sheet);
         Row header = sheet.getRow(headerRow - 1);
-        ProdPlanCols cols = resolveProdPlanCols(header);
-        List<PeriodCol> periods = readPeriodHeaders(header, cols.firstPeriodCol, 80, ev,
-                skipPeriodCol(cols.remarkCol), skipPeriodCol(cols.sheetTitleCol));
+        BnProdPlanImportLayout.ColumnMap cols = BnProdPlanImportLayout.fromHeader(header, ev);
+        List<PeriodCol> periods = readPeriodHeaders(header, cols.firstPeriodCol(), 80, ev,
+                skipPeriodCol(cols.remarkCol()), skipPeriodCol(cols.sheetTitleCol()));
         Map<Integer, BnProdPlanPeriodCaption> periodCaptions = captureProdPlanPeriodCaptions(sheet, periods, ev);
         BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "BN_ProdPlan",
                 new String[]{"Factory", "ModelName", "ProcessStage", "PeriodLabel", "PeriodColNo",
@@ -170,13 +170,13 @@ public class BottleneckDetailImporter {
         int auxGroupIndex = 0;
         for (int r = headerRow + 1; r <= sheet.getLastRowNum() + 1; r++) {
             Row row = sheet.getRow(r - 1);
-            if (isEmptyRow(row, cols.factoryCol, cols.processCol)) {
+            if (isEmptyRow(row, cols.factoryCol(), cols.processCol())) {
                 continue;
             }
             rowNo++;
-            String factory = text(row, cols.factoryCol, ev);
-            String model = text(row, cols.modelCol, ev);
-            String process = text(row, cols.processCol, ev);
+            String factory = text(row, cols.factoryCol(), ev);
+            String model = text(row, cols.modelCol(), ev);
+            String process = text(row, cols.processCol(), ev);
             if (!model.equals(auxGroupModel)) {
                 auxGroupModel = model;
                 auxGroupIndex = 0;
@@ -184,19 +184,19 @@ public class BottleneckDetailImporter {
                 auxGroupIndex++;
             }
             String projectAuxFormula = auxGroupIndex <= 1
-                    ? cellProjectAux(row, BnSheetLayout.ProdPlan.COL_PROJECT_AUX, ev, auxGroupIndex)
+                    ? cellProjectAux(row, cols.projectAuxCol(), ev, auxGroupIndex)
                     : "";
             if (padFactory == null && (!factory.isEmpty() || !model.isEmpty() || !process.isEmpty())) {
                 padFactory = factory;
                 padModel = model;
                 padProcess = process;
             }
-            String remark = cols.remarkCol > 0 ? text(row, cols.remarkCol, ev) : "";
+            String remark = cols.remarkCol() > 0 ? text(row, cols.remarkCol(), ev) : "";
             if (!model.equals(prevModel)) {
                 prevModel = model;
             }
-            if (cols.sheetTitleCol > 0) {
-                String st = truncateSheetTitle(text(row, cols.sheetTitleCol, ev));
+            if (cols.sheetTitleCol() > 0) {
+                String st = truncateSheetTitle(text(row, cols.sheetTitleCol(), ev));
                 if (!st.isEmpty()) {
                     sheetTitleByModel.put(model, st);
                 }
@@ -649,46 +649,8 @@ public class BottleneckDetailImporter {
         return BnSheetLayout.ProdPlan.HEADER_ROW;
     }
 
-    private static ProdPlanCols resolveProdPlanCols(Row header) {
-        int processCol = findHeaderColumn(header, "制程端");
-        if (processCol == BnSheetLayout.ProdPlan.COL_PROCESS) {
-            return new ProdPlanCols(
-                    BnSheetLayout.ProdPlan.COL_FACTORY,
-                    BnSheetLayout.ProdPlan.COL_MODEL,
-                    BnSheetLayout.ProdPlan.COL_PROCESS,
-                    BnSheetLayout.ProdPlan.COL_REMARK,
-                    BnSheetLayout.ProdPlan.COL_SHEET_TITLE,
-                    BnSheetLayout.ProdPlan.FIRST_PERIOD_COL);
-        }
-        int remark = findHeaderColumn(header, "备注");
-        int sheetTitle = findHeaderColumn(header, "Sheet名称");
-        if (sheetTitle == 0) {
-            sheetTitle = findHeaderColumn(header, "SHEET");
-        }
-        return new ProdPlanCols(2, 3, 4, remark, sheetTitle, 5);
-    }
-
     private static int skipPeriodCol(int col) {
         return col > 0 ? col : 0;
-    }
-
-    private static final class ProdPlanCols {
-        final int factoryCol;
-        final int modelCol;
-        final int processCol;
-        final int remarkCol;
-        final int sheetTitleCol;
-        final int firstPeriodCol;
-
-        ProdPlanCols(int factoryCol, int modelCol, int processCol, int remarkCol, int sheetTitleCol,
-                     int firstPeriodCol) {
-            this.factoryCol = factoryCol;
-            this.modelCol = modelCol;
-            this.processCol = processCol;
-            this.remarkCol = remarkCol;
-            this.sheetTitleCol = sheetTitleCol;
-            this.firstPeriodCol = firstPeriodCol;
-        }
     }
 
     private int findHeaderRow(Sheet sheet, String keyword, int col, int fromRow, int toRow) {

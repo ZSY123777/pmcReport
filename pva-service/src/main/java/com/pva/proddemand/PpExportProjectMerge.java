@@ -52,7 +52,6 @@ final class PpExportProjectMerge {
                     }
                     CellRangeAddress region = new CellRangeAddress(r0 - 1, r1 - 1, c, c);
                     sheet.addMergedRegion(region);
-                    applyRegionBorder(sheet, region);
                     for (int r = r0 + 1; r <= r1; r++) {
                         PpCellWriter.set(sheet, r, c + 1, null);
                     }
@@ -124,7 +123,13 @@ final class PpExportProjectMerge {
 
     private static void clearDataMergesInColumns(Sheet sheet, int dataStartRow0, int dataEndRow0, int colStart0,
                                                  int colEnd0) {
-        for (int i = sheet.getNumMergedRegions() - 1; i >= 0; i--) {
+        int n = sheet.getNumMergedRegions();
+        if (n == 0) {
+            return;
+        }
+        int[] drop = new int[n];
+        int dropCount = 0;
+        for (int i = 0; i < n; i++) {
             CellRangeAddress region = sheet.getMergedRegion(i);
             if (region.getLastRow() < dataStartRow0 || region.getFirstRow() > dataEndRow0) {
                 continue;
@@ -132,7 +137,10 @@ final class PpExportProjectMerge {
             if (region.getLastColumn() < colStart0 || region.getFirstColumn() > colEnd0) {
                 continue;
             }
-            sheet.removeMergedRegion(i);
+            drop[dropCount++] = i;
+        }
+        for (int k = dropCount - 1; k >= 0; k--) {
+            sheet.removeMergedRegion(drop[k]);
         }
     }
 

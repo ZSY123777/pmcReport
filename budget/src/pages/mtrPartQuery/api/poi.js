@@ -15,13 +15,33 @@ export function downloadMtrPartTemplate() {
   return poiRequest.get('/mtr-part/template', { responseType: 'blob' })
 }
 
-export function importMtrPartExcel(file) {
+async function readBlobError(blob) {
+  try {
+    const text = await blob.text()
+    const json = JSON.parse(text)
+    return json.message || json.msg || text
+  } catch {
+    return '导入失败，请确认使用 .xlsx 且在「料号」列填写了数据'
+  }
+}
+
+export async function importMtrPartExcel(file) {
   const formData = new FormData()
   formData.append('file', file)
-  return poiRequest.post('/mtr-part/import-export', formData, {
+  const res = await poiRequest.post('/mtr-part/import-export', formData, {
     responseType: 'blob',
-    timeout: 300000
+    timeout: 300000,
+    validateStatus: () => true
   })
+  const blob = res.data
+  const contentType = String(res.headers?.['content-type'] || blob?.type || '')
+  if (res.status >= 400 || contentType.includes('application/json')) {
+    throw new Error(await readBlobError(blob))
+  }
+  if (!blob || blob.size < 32) {
+    throw new Error(await readBlobError(blob))
+  }
+  return res
 }
 
 export function exportMtrPartResults(items) {

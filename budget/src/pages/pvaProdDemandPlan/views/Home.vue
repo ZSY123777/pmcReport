@@ -2,7 +2,7 @@
   <div class="pp-page">
     <header class="pp-header">
       <div class="pp-header-main">
-        <h1 class="pp-title">投产需求计划</h1>
+        <h1 class="pp-title">{{ pageTitle }}</h1>
         <p class="pp-subtitle">{{ scopeLabel || '未登录' }} · 示例 {{ currentVersion }}</p>
       </div>
       <div class="pp-header-actions">
@@ -11,7 +11,7 @@
           <el-option v-for="v in versionOptions" :key="v.value" :label="v.label" :value="v.value" />
         </el-select>
         <el-button
-          v-if="canFullExport"
+          v-if="isSummaryPage && canFullExport"
           type="primary"
           :loading="exporting"
           :disabled="!versionNo"
@@ -20,16 +20,16 @@
           导出 Excel
         </el-button>
         <el-button
-          v-else-if="canPcSubmit"
+          v-if="isPersonalPage && canPcSubmit"
           type="primary"
           :loading="exportingPc"
           :disabled="!versionNo"
           @click="doExportWorkbook"
         >
-          导出 Excel
+          导出 Excel（含宏）
         </el-button>
         <el-button
-          v-if="sheetGridEditable && pendingChangeCount"
+          v-if="isPersonalPage && sheetGridEditable && pendingChangeCount"
           type="warning"
           :loading="gridSubmitting"
           :disabled="!versionNo"
@@ -38,7 +38,7 @@
           保存提交（{{ pendingChangeCount }}）
         </el-button>
         <el-upload
-          v-if="canPcSubmit"
+          v-if="isPersonalPage && canPcSubmit"
           :show-file-list="false"
           accept=".xlsx,.xlsm,.xls"
           :auto-upload="false"
@@ -47,7 +47,7 @@
         >
           <el-button type="warning" plain :loading="submitting" :disabled="!versionNo">Excel 导入提交</el-button>
         </el-upload>
-        <template v-if="canFullUpload">
+        <template v-if="isSummaryPage && canFullUpload">
           <el-upload
             :key="uploadKey"
             ref="uploadRef"
@@ -84,12 +84,28 @@
     />
     <el-alert v-if="lastError" type="error" :title="lastError" show-icon closable class="pp-flash" @close="lastError = ''" />
     <el-alert
-      v-if="canPcSubmit"
+      v-if="isPersonalPage && !canPcSubmit"
+      type="warning"
+      show-icon
+      :closable="false"
+      class="pp-flash"
+      title="当前账号无 PC 权限，无法个人填写；请联系管理员在角色中配置 PC。"
+    />
+    <el-alert
+      v-if="isPersonalPage && canPcSubmit"
       type="info"
       show-icon
       :closable="false"
       class="pp-flash"
-      title="PC 导出为 .xlsm：在「投产明细（填写）」改周次数量后，点表头「提交改动(JSON)」宏按钮（需启用宏）；也可网页保存提交或 Excel 导入提交。"
+      title="导出 .xlsm 后仅在「计划输入」「良率」改 WEEK 数量；点表头「提交改动(JSON)」宏（需启用宏）。也可网页保存或 Excel 导入提交。无 PC 的良率行按计划输入中本人项目带出。"
+    />
+    <el-alert
+      v-if="isSummaryPage"
+      type="info"
+      show-icon
+      :closable="false"
+      class="pp-flash"
+      title="全员可浏览全版本数据（只读）；全量导出/整表上传仍仅上传或看全部账号。"
     />
 
     <section class="pp-workbook">
@@ -373,6 +389,9 @@ function buildMergeSpans(rows, keys) {
 
 export default {
   name: 'PvaProdDemandPlanHome',
+  inject: {
+    ppPageMode: { default: 'summary' }
+  },
   data() {
     return {
       ppMetaFields: PP_DIFF_META_FIELDS,
@@ -423,6 +442,18 @@ export default {
     }
   },
   computed: {
+    pageMode() {
+      return this.ppPageMode === 'personal' ? 'personal' : 'summary'
+    },
+    isSummaryPage() {
+      return this.pageMode === 'summary'
+    },
+    isPersonalPage() {
+      return this.pageMode === 'personal'
+    },
+    pageTitle() {
+      return this.isPersonalPage ? '投产需求个人填写' : '投产需求汇总'
+    },
     diffRows() {
       return this.diff?.rows || []
     },
@@ -433,7 +464,8 @@ export default {
       return this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail'
     },
     sheetGridEditable() {
-      return this.canPcSubmit && (this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail')
+      return this.isPersonalPage && this.canPcSubmit
+        && (this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail')
     },
     displayPeriodDataColumns() {
       const cols = []
@@ -579,7 +611,7 @@ export default {
         return
       }
       try {
-        const res = await getPpPreview(this.versionNo)
+        const res = await getPpPreview(this.versionNo, this.isSummaryPage)
         if (res.data?.code === 200) this.preview = res.data?.data || null
       } catch {
         this.preview = null
@@ -592,7 +624,7 @@ export default {
         return
       }
       try {
-        const res = await getPpSheetTabs(this.versionNo)
+        const res = await getPpSheetTabs(this.versionNo, this.isSummaryPage)
         if (res.data?.code !== 200) throw new Error(readPvaError(res))
         this.sheetTabs = res.data?.data || []
         if (pickFirst && this.sheetTabs.length) {
@@ -798,7 +830,8 @@ export default {
         const res = await getPpSheetData(
           this.versionNo,
           this.activeSheetKey,
-          this.sheetPagingParams(kind, this.sheetLineOffset)
+          this.sheetPagingParams(kind, this.sheetLineOffset),
+          this.isSummaryPage
         )
         if (seq !== this.sheetLoadSeq) return
         if (res.data?.code !== 200) throw new Error(readPvaError(res))
@@ -827,7 +860,7 @@ export default {
       this.sheetLineOffset = 0
       try {
         const kind = this.activeSheetKind
-        const res = await getPpSheetData(this.versionNo, key, this.sheetPagingParams(kind, 0))
+        const res = await getPpSheetData(this.versionNo, key, this.sheetPagingParams(kind, 0), this.isSummaryPage)
         if (seq !== this.sheetLoadSeq) return
         if (res.data?.code !== 200) throw new Error(readPvaError(res))
         const data = res.data?.data || {}
@@ -872,7 +905,7 @@ export default {
         return
       }
       try {
-        const res = await getPpDiff(this.versionNo, this.compareVersionNo || undefined)
+        const res = await getPpDiff(this.versionNo, this.compareVersionNo || undefined, this.isSummaryPage)
         if (res.data?.code !== 200) throw new Error(readPvaError(res))
         this.diff = res.data?.data || null
         if (this.diff?.compareVersion && !this.compareVersionNo) {
@@ -884,7 +917,7 @@ export default {
       }
     },
     async doExportWorkbook() {
-      if (this.canFullExport) {
+      if (this.isSummaryPage && this.canFullExport) {
         this.exporting = true
         const loading = ElLoading.service({ lock: true, text: '正在生成 Excel（全量约 1～3 分钟）…' })
         try {
@@ -897,7 +930,7 @@ export default {
           loading.close()
           this.exporting = false
         }
-      } else if (this.canPcSubmit) {
+      } else if (this.isPersonalPage && this.canPcSubmit) {
         this.exportingPc = true
         const loading = ElLoading.service({ lock: true, text: '正在生成 Excel（含宏 .xlsm，约 1～2 分钟）…' })
         try {

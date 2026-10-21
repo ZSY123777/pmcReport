@@ -24,14 +24,12 @@ public class PpProdDemandExporter {
     }
 
     public byte[] export(String uploadUser, String versionNo, String projectType) throws Exception {
-        templateStore.trimStoredTemplate(uploadUser, versionNo, jdbcTemplate);
         Path template = templateStore.exportTemplatePath(uploadUser, versionNo, bundledTemplate);
         return new PpTemplateExporter(jdbcTemplate).fill(template, uploadUser, versionNo, projectType);
     }
 
     public byte[] exportPcDetail(String uploadUser, String versionNo, String restrictPc, String exportStamp,
                                  String viewerMc, PpProdDemandXlsmExporter xlsmExporter) throws Exception {
-        templateStore.trimStoredTemplate(uploadUser, versionNo, jdbcTemplate);
         Path template = templateStore.exportTemplatePath(uploadUser, versionNo, bundledTemplate);
         String apiBase = xlsmExporter == null ? "" : xlsmExporter.apiBaseForExport();
         PpTemplateExporter.PcExportWorkbook filled = new PpTemplateExporter(jdbcTemplate).fillPcDetailWorkbook(

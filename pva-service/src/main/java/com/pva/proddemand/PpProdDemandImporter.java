@@ -370,6 +370,10 @@ public class PpProdDemandImporter {
             if (row.getZeroHeight()) {
                 row.setZeroHeight(false);
             }
+            String pc = text(row, layout.pcCol, ev);
+            if (pc.isEmpty()) {
+                break;
+            }
             String item = text(row, layout.itemCol, ev);
             if (item.isEmpty() && isRowBlank(row, layout.blankScanFromCol0(), layout.blankScanToCol0(), ev)) {
                 continue;
@@ -379,7 +383,6 @@ public class PpProdDemandImporter {
             String joinB = joinCol(row, layout, 1, ev);
             String joinC = joinCol(row, layout, 2, ev);
             String joinD = joinCol(row, layout, 3, ev);
-            String pc = text(row, layout.pcCol, ev);
             String productFamily = text(row, layout.productFamilyCol, ev);
             String pm = text(row, layout.pmCol, ev);
             String projectName = text(row, layout.projectNameCol, ev);

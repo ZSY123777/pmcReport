@@ -26,7 +26,8 @@ import java.util.Map;
 @RequestMapping("/prod-demand-plan")
 public class PvaProdDemandPlanController {
 
-    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+    /** 导出文件名时间后缀：月日时分秒，如 10201542 */
+    private static final DateTimeFormatter EXPORT_MMDD_TIME = DateTimeFormatter.ofPattern("MMddHHmmss");
 
     private final PvaProdDemandPlanService service;
 
@@ -42,8 +43,9 @@ public class PvaProdDemandPlanController {
     @GetMapping("/sheet-tabs")
     public Result<List<Map<String, Object>>> sheetTabs(
             @RequestParam(value = "mc", required = false) String mc,
-            @RequestParam(value = "versionNo", required = false) String versionNo) {
-        return Result.success(service.sheetTabs(mc, versionNo));
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestParam(value = "browse", required = false) String browse) {
+        return Result.success(service.sheetTabs(mc, versionNo, isBrowseAll(browse)));
     }
 
     @GetMapping("/sheet-data")
@@ -52,15 +54,17 @@ public class PvaProdDemandPlanController {
             @RequestParam(value = "versionNo", required = false) String versionNo,
             @RequestParam("sheetKey") String sheetKey,
             @RequestParam(value = "rowOffset", required = false) Integer rowOffset,
-            @RequestParam(value = "rowLimit", required = false) Integer rowLimit) {
-        return Result.success(service.sheetData(mc, versionNo, sheetKey, rowOffset, rowLimit));
+            @RequestParam(value = "rowLimit", required = false) Integer rowLimit,
+            @RequestParam(value = "browse", required = false) String browse) {
+        return Result.success(service.sheetData(mc, versionNo, sheetKey, rowOffset, rowLimit, isBrowseAll(browse)));
     }
 
     @GetMapping("/preview")
     public Result<Map<String, Object>> preview(
             @RequestParam(value = "mc", required = false) String mc,
-            @RequestParam(value = "versionNo", required = false) String versionNo) {
-        return Result.success(service.preview(mc, versionNo));
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestParam(value = "browse", required = false) String browse) {
+        return Result.success(service.preview(mc, versionNo, isBrowseAll(browse)));
     }
 
     @PostMapping("/import")
@@ -78,9 +82,19 @@ public class PvaProdDemandPlanController {
             @RequestParam(value = "scope", required = false, defaultValue = "full") String scope) throws Exception {
         byte[] bytes = service.exportExcel(mc, versionNo, projectType, scope);
         boolean pc = "pc".equalsIgnoreCase(scope) || "mine".equalsIgnoreCase(scope);
-        String suffix = pc ? "_我的投产明细" : ((projectType == null || projectType.isEmpty()) ? "" : "_" + projectType);
         String ext = pc && PpProdDemandXlsmExporter.isMacroEnabledWorkbook(bytes) ? ".xlsm" : ".xlsx";
-        String name = "投产需求计划" + suffix + "_" + LocalDateTime.now().format(STAMP) + ext;
+        String timeSuffix = LocalDateTime.now().format(EXPORT_MMDD_TIME);
+        String name;
+        if (pc) {
+            name = "投产需求个人填写_我的投产明细_" + timeSuffix + ext;
+        } else {
+            String ver = versionNo == null ? "" : versionNo.trim();
+            if (ver.isEmpty()) {
+                ver = "版本";
+            }
+            String project = (projectType == null || projectType.isEmpty()) ? "" : "_" + projectType.trim();
+            name = "投产明细汇总_" + ver + project + "_" + timeSuffix + ext;
+        }
         String filename = URLEncoder.encode(name, StandardCharsets.UTF_8.name()).replace("+", "%20");
         MediaType media = ext.equals(".xlsm")
                 ? MediaType.parseMediaType("application/vnd.ms-excel.sheet.macroEnabled.12")
@@ -118,7 +132,12 @@ public class PvaProdDemandPlanController {
     public Result<Map<String, Object>> diff(
             @RequestParam(value = "mc", required = false) String mc,
             @RequestParam(value = "versionNo", required = false) String versionNo,
-            @RequestParam(value = "compareVersionNo", required = false) String compareVersionNo) {
-        return Result.success(service.diff(mc, versionNo, compareVersionNo));
+            @RequestParam(value = "compareVersionNo", required = false) String compareVersionNo,
+            @RequestParam(value = "browse", required = false) String browse) {
+        return Result.success(service.diff(mc, versionNo, compareVersionNo, isBrowseAll(browse)));
+    }
+
+    private static boolean isBrowseAll(String browse) {
+        return browse != null && "all".equalsIgnoreCase(browse.trim());
     }
 }

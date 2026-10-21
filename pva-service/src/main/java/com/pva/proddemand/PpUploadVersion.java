@@ -23,6 +23,28 @@ public final class PpUploadVersion {
         return from(LocalDateTime.now());
     }
 
+    /** 版本号对应自然周区间起点（W1=1 日…W4=22 日），用于导出差异只保留该日及之后的 WEEK 列。 */
+    public static LocalDate weekPeriodStart(String versionNo) {
+        if (versionNo == null || versionNo.isEmpty()) {
+            return null;
+        }
+        int wIdx = versionNo.lastIndexOf('W');
+        if (wIdx < 1) {
+            return null;
+        }
+        try {
+            YearMonth ym = YearMonth.parse(versionNo.substring(0, wIdx), YM);
+            int w = Integer.parseInt(versionNo.substring(wIdx + 1));
+            int day = w <= 1 ? 1 : w == 2 ? 8 : w == 3 ? 15 : 22;
+            if (day > ym.lengthOfMonth()) {
+                day = ym.lengthOfMonth();
+            }
+            return ym.atDay(day);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     static int weekOfMonth(int dayOfMonth) {
         if (dayOfMonth <= 7) {
             return 1;

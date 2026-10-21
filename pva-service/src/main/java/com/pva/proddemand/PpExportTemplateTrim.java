@@ -25,6 +25,9 @@ final class PpExportTemplateTrim {
     private static final int DETAIL_DATA_START = 4;
     private static final int YIELD_DATA_START = 4;
     private static final int BETA_DATA_START = 2;
+    /** 良率 / 投产明细：第 1~3 行为填写规则、月份带、列名，导出裁剪时整行保留（含公式与合并占位格）。 */
+    private static final int YIELD_DETAIL_HEADER_ROWS = 3;
+    private static final int BETA_HEADER_ROWS = 1;
 
     private PpExportTemplateTrim() {
     }
@@ -41,12 +44,15 @@ final class PpExportTemplateTrim {
         List<SheetRef> sheets = listSheets(zip);
         boolean changed = false;
         for (SheetRef ref : sheets) {
+            if (!shouldTrimSheet(ref.name)) {
+                continue;
+            }
             int lastRow1 = lastRowForSheet(ref.name, maxDetail, maxYield, maxBeta);
             byte[] part = zip.get(ref.partPath);
             if (part == null) {
                 continue;
             }
-            byte[] trimmed = shrinkSheetXml(part, lastRow1);
+            byte[] trimmed = shrinkSheetXml(part, Math.max(lastRow1, 0), ref.name);
             if (trimmed != part) {
                 zip.put(ref.partPath, trimmed);
                 changed = true;
@@ -86,6 +92,33 @@ final class PpExportTemplateTrim {
         }
     }
 
+    /** 总结、透视汇总、差异对比等只保留上传模版原样，不做空白格裁剪。 */
+    static boolean shouldTrimSheet(String sheetName) {
+        if (sheetName == null) {
+            return false;
+        }
+        String n = sheetName;
+        if (n.contains("总结") || n.contains("投产汇总") || n.contains("项目投产汇总")) {
+            return false;
+        }
+        if (n.contains("较上一版") || n.contains("变动对比") || n.contains("变动差异")) {
+            return false;
+        }
+        if (n.contains("参考代码") || n.toLowerCase().contains("moduleoutput")) {
+            return false;
+        }
+        if (n.contains("投产明细") && n.contains("填写")) {
+            return true;
+        }
+        if (n.contains("良率")) {
+            return true;
+        }
+        if (n.contains("Beta") || n.contains("Ramp")) {
+            return true;
+        }
+        return !n.contains("汇总");
+    }
+
     private static int lastRowForSheet(String sheetName, int maxDetail, int maxYield, int maxBeta) {
         if (sheetName == null) {
             return 0;
@@ -97,11 +130,8 @@ final class PpExportTemplateTrim {
         if (n.contains("良率")) {
             return maxYield <= 0 ? 0 : YIELD_DATA_START + maxYield - 1 + SLACK_ROWS;
         }
-        if (n.contains("Beta") || n.contains("Ramp") || n.contains("项目")) {
+        if (n.contains("Beta") || n.contains("Ramp")) {
             return maxBeta <= 0 ? 0 : BETA_DATA_START + maxBeta - 1 + SLACK_ROWS;
-        }
-        if (n.contains("较上一版") || n.contains("变动对比") || n.contains("变动差异")) {
-            return 8;
         }
         return 0;
     }
@@ -129,16 +159,18 @@ final class PpExportTemplateTrim {
         return xlsx != null && xlsx.length >= 4 && xlsx[0] == 'P' && xlsx[1] == 'K';
     }
 
-    private static byte[] shrinkSheetXml(byte[] sheetXml, int lastExcelRow1) {
+    private static byte[] shrinkSheetXml(byte[] sheetXml, int lastExcelRow1, String sheetName) {
         String xml = new String(sheetXml, StandardCharsets.UTF_8);
-        String out = dropCellsWithoutValue(xml);
+        int preserveHeaderRows = preserveHeaderRowsForSheet(sheetName);
+        String out = dropCellsWithoutValue(xml, preserveHeaderRows);
         out = dropRowsWithoutCells(out);
         if (lastExcelRow1 > 0) {
             out = PpTemplateExporter.dropRowElementsAfter(out, lastExcelRow1);
             out = PpTemplateExporter.trimMergeRefs(out, lastExcelRow1);
         }
         int[] bounds = contentBounds(out);
-        int maxCol = Math.max(bounds[0], 1);
+        int[] head = preserveHeaderRows > 0 ? contentBoundsThroughRow(out, preserveHeaderRows) : bounds;
+        int maxCol = Math.max(Math.max(bounds[0], head[0]), 1);
         int rowCap = lastExcelRow1 > 0 ? lastExcelRow1 : bounds[1];
         out = clampMergeColumns(out, maxCol);
         out = clampDimension(out, rowCap, maxCol);
@@ -152,6 +184,13 @@ final class PpExportTemplateTrim {
 
     /** 没有 &lt;v&gt;/公式/内联字符串的格子不导入、不导出（良率表里铺到 XFD 的空样式格）。 */
     static String dropCellsWithoutValue(String xml) {
+        return dropCellsWithoutValue(xml, 0);
+    }
+
+    /**
+     * @param preserveThroughRow1 表头行（含）：不删格、不去公式，保留合并区占位与月份带公式。
+     */
+    static String dropCellsWithoutValue(String xml, int preserveThroughRow1) {
         if (xml.indexOf("<c ") < 0) {
             return xml;
         }
@@ -183,6 +222,12 @@ final class PpExportTemplateTrim {
                 end = close + 4;
             }
             String cell = xml.substring(at, end);
+            int row = cellRowFromRef(cell);
+            if (preserveThroughRow1 > 0 && row > 0 && row <= preserveThroughRow1) {
+                out.append(cell);
+                i = end;
+                continue;
+            }
             if (cell.indexOf("<f") >= 0) {
                 cell = stripFormulaMarkup(cell);
                 dropped = true;
@@ -196,6 +241,75 @@ final class PpExportTemplateTrim {
             i = end;
         }
         return dropped ? out.toString() : xml;
+    }
+
+    private static int preserveHeaderRowsForSheet(String sheetName) {
+        if (sheetName == null) {
+            return 0;
+        }
+        String n = sheetName;
+        if (n.contains("良率") || (n.contains("投产明细") && n.contains("填写"))) {
+            return YIELD_DETAIL_HEADER_ROWS;
+        }
+        if (n.contains("Beta") || n.contains("Ramp") || n.contains("项目")) {
+            return BETA_HEADER_ROWS;
+        }
+        return 0;
+    }
+
+    private static int cellRowFromRef(String cell) {
+        Matcher m = Pattern.compile(" r=\"([A-Z]+)(\\d+)\"").matcher(cell);
+        if (!m.find()) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(m.group(2));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private static int[] contentBoundsThroughRow(String xml, int maxRow1) {
+        int maxCol = 1;
+        int maxRow = 1;
+        int i = 0;
+        while (i < xml.length()) {
+            int at = xml.indexOf(" r=\"", i);
+            if (at < 0) {
+                break;
+            }
+            int start = at + 4;
+            int end = start;
+            while (end < xml.length()) {
+                char ch = xml.charAt(end);
+                if (ch < 'A' || ch > 'Z') {
+                    break;
+                }
+                end++;
+            }
+            if (end == start) {
+                i = start;
+                continue;
+            }
+            int col = columnIndex(xml.substring(start, end));
+            int rowEnd = end;
+            while (rowEnd < xml.length() && Character.isDigit(xml.charAt(rowEnd))) {
+                rowEnd++;
+            }
+            if (rowEnd > end) {
+                int row = Integer.parseInt(xml.substring(end, rowEnd));
+                if (row <= maxRow1) {
+                    if (col > maxCol) {
+                        maxCol = col;
+                    }
+                    if (row > maxRow) {
+                        maxRow = row;
+                    }
+                }
+            }
+            i = rowEnd;
+        }
+        return new int[] {maxCol, maxRow};
     }
 
     /** 去掉公式，只留缓存值。没有缓存值的公式格直接丢弃，导出时再按月/年规则重算。 */

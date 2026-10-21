@@ -45,6 +45,7 @@ public class PpGridSubmit {
         }
 
         Map<String, RowHit> rowIndex = loadRowIndex(uploadUser, ver, kind);
+        java.util.Set<String> detailProjects = PpPlanScope.detailProjectNamesForPc(jdbc, uploadUser, ver, restrictPc);
         Timestamp touch = Timestamp.from(Instant.now());
         int cells = 0;
         int rowsTouched = 0;
@@ -62,8 +63,9 @@ public class PpGridSubmit {
                 errors.add("未找到行：" + rowKey.get("ProjectName") + " / " + rowKey.get("Item"));
                 continue;
             }
-            if (!PpPlanScope.pcMatches(restrictPc, hit.pc)) {
-                errors.add("无权修改 PC「" + hit.pc + "」行");
+            String proj = hit.meta == null ? "" : String.valueOf(hit.meta.getOrDefault("ProjectName", "")).trim();
+            if (!PpPlanScope.canPcEditRow(kind, restrictPc, hit.pc, proj, detailProjects)) {
+                errors.add("无权修改行：" + proj + " / PC「" + hit.pc + "」");
                 continue;
             }
             int colNo = periodColNo(ch);

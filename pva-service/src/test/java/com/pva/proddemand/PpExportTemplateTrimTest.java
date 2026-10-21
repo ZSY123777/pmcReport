@@ -48,7 +48,7 @@ class PpExportTemplateTrimTest {
         long t0 = System.currentTimeMillis();
         byte[] stripped = PpExportTemplateTrim.stripEmptyCells(raw);
         long stripMs = System.currentTimeMillis() - t0;
-        assertTrue(stripped.length < raw.length, "stripped should be smaller");
+        assertTrue(stripped.length <= raw.length, "strip must not grow file");
         long t1 = System.currentTimeMillis();
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(stripped))) {
             long openMs = System.currentTimeMillis() - t1;

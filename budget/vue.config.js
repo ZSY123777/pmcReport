@@ -251,8 +251,15 @@ const allPages = {
     entry: 'src/pages/pvaProdDemandPlan/main.js',
     template: 'public/index.html',
     filename: 'pvaProdDemandPlan/index.html',
-    title: '投产需求计划',
+    title: '投产需求汇总',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaProdDemandPlan']
+  },
+  pvaProdDemandPlanPersonal: {
+    entry: 'src/pages/pvaProdDemandPlanPersonal/main.js',
+    template: 'public/index.html',
+    filename: 'pvaProdDemandPlanPersonal/index.html',
+    title: '投产需求个人填写',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaProdDemandPlanPersonal']
   },
   agentCommand: {
     entry: 'src/pages/agentCommand/main.js',

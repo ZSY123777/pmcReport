@@ -40,6 +40,13 @@ final class PpExportZipPost {
                 }
             }
         }
+        byte[] styles = zip.get("xl/styles.xml");
+        if (styles != null) {
+            byte[] normalized = normalizeStylesXml(styles);
+            if (normalized != styles) {
+                zip.put("xl/styles.xml", normalized);
+            }
+        }
         if (zip.remove(BnOfficeOpenXmlPackaging.CALC_CHAIN_ENTRY) != null) {
             byte[] ct = zip.get(BnOfficeOpenXmlPackaging.CONTENT_TYPES);
             if (ct != null) {
@@ -82,6 +89,25 @@ final class PpExportZipPost {
             }
         }
         return false;
+    }
+
+    private static byte[] normalizeStylesXml(byte[] xml) {
+        if (xml == null || xml.length == 0) {
+            return xml;
+        }
+        String s = new String(xml, StandardCharsets.UTF_8);
+        if (s.contains("pivotButton")) {
+            return xml;
+        }
+        String out = s.replace(
+                "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>",
+                "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" "
+                        + "pivotButton=\"0\" quotePrefix=\"0\" xfId=\"0\"/>");
+        out = out.replace(
+                "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/>",
+                "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" "
+                        + "pivotButton=\"0\" quotePrefix=\"0\"/>");
+        return out.equals(s) ? xml : out.getBytes(StandardCharsets.UTF_8);
     }
 
     /** 无公式的工作表跳过 OOXML 扫描，大文件导出可省数秒～数十秒。 */
