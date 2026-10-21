@@ -286,7 +286,7 @@
               </tr>
               <tr>
                   <td class="col-item">PO&样品规则</td>
-                <td class="col-logic">只能填「样品」，或纯数字/字母（如 <code>PO123</code>）</td>
+                <td class="col-logic">只能选「PO」或「样品」；粘贴、Excel 导入同样只接受这两项</td>
                 <td class="col-mw">新增 / 扩展均校验</td>
               </tr>
               <tr>

@@ -16,14 +16,14 @@ public final class ModelProdSalesColumnWidths {
     /** 约 11 个字符 — 月 2026-01、周 26/1/1 */
     private static final int W_PERIOD = 11 * 256;
 
-    /** 约 14 个字符 — 部门、客户、量产PC 等 */
-    private static final int W_SHORT = 14 * 256;
+    /** 约 11 个字符 — 部门、客户、量产PC 等 */
+    private static final int W_SHORT = 11 * 256;
 
-    /** 约 16 个字符 — 类别、配置、上月未开工单等 */
-    private static final int W_MEDIUM = 16 * 256;
+    /** 约 12 个字符 — 类别、配置、上月未开工单等 */
+    private static final int W_MEDIUM = 12 * 256;
 
-    /** 约 28 个字符 — 机种-DP/MRP / 项目号 / WIP */
-    private static final int W_DP_MRP = 28 * 256;
+    /** 约 16 个字符 — 机种-DP/MRP / 项目号 / WIP */
+    private static final int W_DP_MRP = 16 * 256;
 
     /** 约 12 个字符 — Total */
     private static final int W_BRIDGE = 12 * 256;
@@ -134,7 +134,7 @@ public final class ModelProdSalesColumnWidths {
 
     public static int widthFor(int col0, ModelProdSalesColumnMap cols) {
         if (col0 == ModelProdSalesHeaderCatalog.plantCategoryColIndex()) {
-            return W_MEDIUM;
+            return 21 * 256;
         }
         if (col0 >= 0 && col0 < ModelProdSalesHeaderCatalog.plantCategoryColIndex()) {
             if (col0 == ModelProdSalesLayout.colModel()

@@ -25,6 +25,9 @@ public class ScheduledTaskAdminService {
     @Autowired(required = false)
     private ScheduledTaskSchedulerService schedulerService;
 
+    @Autowired
+    private ScheduledTaskRunRepository runRepository;
+
     public Map<String, Object> list() {
         ensureDefaults();
         Map<String, ScheduledTaskConfig> saved = repository.findAllMap();
@@ -148,6 +151,32 @@ public class ScheduledTaskAdminService {
         return update(taskId, body, operator);
     }
 
+    /** 立刻执行一次；仅本进程可调度的任务。 */
+    public Map<String, Object> runNow(String taskId, String operator) {
+        ScheduledTaskDefinition def = ScheduledTaskDefinitions.require(taskId);
+        if (!def.locallySchedulable) {
+            throw new IllegalArgumentException("跨服务任务不能在本页立刻执行");
+        }
+        if (schedulerService == null) {
+            throw new IllegalStateException("调度服务不可用");
+        }
+        Map<String, Object> out = schedulerService.runNow(taskId, operator);
+        out.put("operator", operator);
+        return out;
+    }
+
+    public Map<String, Object> listRuns(String taskId, Integer page, Integer pageSize) {
+        return runRepository.list(taskId, page == null ? 1 : page, pageSize == null ? 50 : pageSize);
+    }
+
+    public Map<String, Object> getRun(long runId) {
+        Map<String, Object> row = runRepository.findById(runId);
+        if (row == null) {
+            throw new IllegalArgumentException("运行记录不存在");
+        }
+        return row;
+    }
+
     private void ensureDefaults() {
         if (!repository.tableReady()) {
             return;
@@ -211,6 +240,22 @@ public class ScheduledTaskAdminService {
         row.put("updatedBy", cfg.updatedBy);
         row.put("updatedAt", cfg.updatedAt == null ? null : cfg.updatedAt.toString());
         row.put("source", "config");
+        Map<String, Object> last = runRepository.findLatestByTaskId(def.id);
+        if (last != null) {
+            row.put("lastRunId", last.get("id"));
+            row.put("lastRunStatus", last.get("status"));
+            row.put("lastRunAt", last.get("startedAt"));
+            row.put("lastRunDurationMs", last.get("durationMs"));
+            row.put("lastRunMessage", last.get("message"));
+            row.put("lastRunTriggerType", last.get("triggerType"));
+        } else {
+            row.put("lastRunId", null);
+            row.put("lastRunStatus", null);
+            row.put("lastRunAt", null);
+            row.put("lastRunDurationMs", null);
+            row.put("lastRunMessage", null);
+            row.put("lastRunTriggerType", null);
+        }
         return row;
     }
 

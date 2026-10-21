@@ -1,6 +1,5 @@
 ﻿from __future__ import annotations
 
-from config.settings import settings
 from models.actions import ActionStep, TaskPlan
 
 PORTAL_URL = "https://portal.innolight.com:50001/"
@@ -11,12 +10,12 @@ OUT_TH_URL_FRAGMENT = "/outTH/"
 OUT_TH_DIRECT_URL = "http://10.162.122.141/outTH/"
 MENU_PARENT = "物料"
 MENU_CHILD = "外发泰国"
-SIDEBAR_PARENT = "扩展"
-SIDEBAR_CHILD = "导出"
+EXPORT_MENU = "导出"
 EXPORT_BUTTON = "开始导出"
-# 管理中心超级管理员：永远用配置里的账号密码（默认 admin / FILEVAULT_PASSWORD）
-FILEVAULT_USERNAME = settings.filevault_username or "admin"
-FILEVAULT_PASSWORD_CREDENTIAL = settings.filevault_password_credential_id or "FILEVAULT_PASSWORD"
+# 外发泰国页面登录写死页面配置，不读 FILEVAULT_USERNAME。
+# 正式机 .env 里那组是文件库超管 admin/admin123，拿来登这个页面会失败。
+FILEVAULT_USERNAME = "赖金荣"
+FILEVAULT_PASSWORD_CREDENTIAL = "OUTTH_PAGE_PASSWORD"
 
 
 def _step(index: int, total: int, description: str, **kwargs) -> ActionStep:
@@ -74,7 +73,7 @@ def build_out_th_export_plan() -> TaskPlan:
             _step(
                 15,
                 total,
-                "管理中心/文件库登录：只填 admin + FILEVAULT_PASSWORD，不点右侧用户列表",
+                "管理中心登录：只在左侧填写赖金荣和页面口令，不点右侧已注册用户列表",
                 action="login_if_needed",
                 text=FILEVAULT_USERNAME,
                 credential_id=FILEVAULT_PASSWORD_CREDENTIAL,
@@ -104,10 +103,9 @@ def build_out_th_export_plan() -> TaskPlan:
             _step(
                 19,
                 total,
-                "展开「扩展」菜单并点击「导出」",
-                action="navigate_menu",
-                name=SIDEBAR_PARENT,
-                text=SIDEBAR_CHILD,
+                "点击侧栏「导出」（不点「扩展」；点不到但已出现「开始导出」则继续）",
+                action="click_text",
+                text=EXPORT_MENU,
             ),
             _step(20, total, "等待导出弹窗出现", action="wait", seconds=0.4),
             _step(

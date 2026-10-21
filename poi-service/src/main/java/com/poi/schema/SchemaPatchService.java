@@ -72,6 +72,7 @@ public class SchemaPatchService {
             new PatchDef("feishu_push_fail_retry", "feishu_push_fail_retry_patch.sql"),
             new PatchDef("portal_page_rbac", "portal_page_rbac.sql"),
             new PatchDef("file_vault_prod_release", "file_vault_prod_release.sql"),
+            new PatchDef("file_vault_token_align", "file_vault_token_align.sql"),
             new PatchDef("out_th_prod_release", "out_th_prod_release.sql"),
             new PatchDef("out_th_form_share", "out_th_form_share.sql"),
             new PatchDef("out_th_role_perm_config", "out_th_role_perm_config.sql"),
@@ -90,6 +91,7 @@ public class SchemaPatchService {
             new PatchDef("sys_log_query_perf", "sys_log_query_perf_patch.sql"),
             new PatchDef("sys_slow_sql_log", "sys_slow_sql_log.sql"),
             new PatchDef("sys_scheduled_task", "sys_scheduled_task.sql"),
+            new PatchDef("sys_scheduled_task_run", "sys_scheduled_task_run.sql"),
             new PatchDef("flux_material_stock", "flux_material_stock.sql"),
             new PatchDef("flux_material_stock_opt", "flux_material_stock_opt.sql"),
             new PatchDef("flux_material_stock_archive", "flux_material_stock_archive.sql")

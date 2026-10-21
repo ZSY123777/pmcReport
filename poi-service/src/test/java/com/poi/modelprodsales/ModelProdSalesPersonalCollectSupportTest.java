@@ -123,18 +123,16 @@ class ModelProdSalesPersonalCollectSupportTest {
                         near.getYear(), near.getMonthValue(), w));
             }
         }
-        int octIdx = oldHeaders.size();
-        for (YearMonth far : newCols.monthOnly) {
-            oldHeaders.add(com.poi.modelprodsales.integrate.ModelProdSalesLayout.monthHeaderText(
-                    far.getYear(), far.getMonthValue()));
-        }
+        int octMi = newCols.weekOnly.indexOf(YearMonth.of(2026, 10));
+        assertTrue(octMi >= 0);
+        int octIdx = near0 + octMi * 4;
 
         String[] row = new String[oldHeaders.size()];
         java.util.Arrays.fill(row, "");
         row[0] = "1000";
         row[indexOfFixed("业务分类")] = "销售预测";
         row[near0] = "4000"; // 26/7/1
-        row[octIdx] = "8000"; // Oct-26
+        row[octIdx] = "8000"; // 26/10/1
         // 历史区某列（旧 25/7/1）塞干扰值，按列位叠加会污染近窗
         row[ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length] = "999";
 
@@ -145,7 +143,7 @@ class ModelProdSalesPersonalCollectSupportTest {
             int hr = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
             int dataR = hr + 1;
             assertEquals("4000", cell(sheet, dataR, newCols.weekCol(0, 0)));
-            assertEquals("8000", cell(sheet, dataR, newCols.monthStart));
+            assertEquals("8000", cell(sheet, dataR, newCols.weekCol(octMi, 0)));
             // 新年内历史首列是 26/1/1，不应被旧历史首列 999 按位污染
             assertEquals("", cell(sheet, dataR, newCols.historyWeekCol(0, 0)));
         }

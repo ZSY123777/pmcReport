@@ -1,8 +1,9 @@
 import axios from 'axios'
-import { attachAuthRequest } from '@fileVaultAuth'
+import { attachAuthRequest, watchAuthAlign } from '@fileVaultAuth'
 
 const authAxios = axios.create()
 authAxios.interceptors.request.use(attachAuthRequest)
+watchAuthAlign(authAxios)
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 const BASE = `${POI_BASE_URL}/sys-records`
@@ -61,6 +62,14 @@ export function fetchExceptionDetail(id) {
 
 export function fetchSchemaPatches(params = {}) {
   return call(authAxios.get(`${BASE}/schema-patches`, { params }), '加载补丁记录失败')
+}
+
+export function fetchAuthTokens(params = {}) {
+  return call(authAxios.get(`${BASE}/tokens`, { params }), '加载登录 Token 失败')
+}
+
+export function revokeAuthToken(id) {
+  return call(authAxios.post(`${BASE}/tokens/${id}/revoke`), '吊销登录失败')
 }
 
 export function fetchFeishuOutbox(params = {}) {

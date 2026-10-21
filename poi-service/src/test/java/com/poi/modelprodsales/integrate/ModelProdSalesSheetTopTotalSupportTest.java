@@ -48,6 +48,8 @@ class ModelProdSalesSheetTopTotalSupportTest {
             int lastData = dataStart + 2 * ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
 
             ModelProdSalesSheetTopTotalSupport.writeTopTotal(sheet, cols, styles, lastData, "1000");
+            assertTrue(sheet.getRow(1).getCell(0).getCellStyle().getWrapText(),
+                    "类别左侧项目信息应自动换行");
 
             XSSFRow topHeader = sheet.getRow(0);
             XSSFRow mainHeader = sheet.getRow(ModelProdSalesLayout.ROW_HEADER - 1);

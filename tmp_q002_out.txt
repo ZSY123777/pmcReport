@@ -1,0 +1,7 @@
+TABLE 1
+id | event_key | form_no | channel | status | creator_username | last_error | created_at
+
+TABLE 2
+form_no | status | created_by | updated_by | remark | created_at | updated_at
+261020002 | 已外发 | 赖金荣 | 赖金荣 |  | 10/20/2026 09:46:30 | 10/20/2026 09:48:42
+

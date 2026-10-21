@@ -138,7 +138,110 @@ function templateNameFor(text) {
   return (safe || 'empty') + '.png';
 }
 
+function isWindows() {
+  return process.platform === 'win32';
+}
+
+function chromeBin() {
+  if (process.env.CHROME_PATH && fs.existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH;
+  const { execFileSync } = require('node:child_process');
+  for (const name of ['google-chrome-stable', 'google-chrome', 'chromium-browser', 'chromium', 'chrome']) {
+    try {
+      const found = execFileSync('which', [name], { encoding: 'utf8' }).trim();
+      if (found) return found;
+    } catch { /* try next */ }
+  }
+  throw new Error('Ubuntu 上未找到 Chrome/Chromium，MFA 无法打开浏览器');
+}
+
+function whichBin(name) {
+  const { execFileSync } = require('node:child_process');
+  try {
+    return execFileSync('which', [name], { encoding: 'utf8' }).trim();
+  } catch {
+    return '';
+  }
+}
+
+function runFile(bin, args, env, extra = {}) {
+  const { execFileSync } = require('node:child_process');
+  return execFileSync(bin, args, {
+    env,
+    timeout: extra.timeout || 20000,
+    maxBuffer: extra.maxBuffer || 8 * 1024 * 1024,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    input: extra.input,
+    encoding: extra.encoding,
+  });
+}
+
+// Win32 虚拟键 → xdotool 键名。点击和输入都打到窗口上，不进页面 DOM。
+const XDO_KEY = {
+  ENTER: 'Return', ESC: 'Escape', TAB: 'Tab', SPACE: 'space', BACKSPACE: 'BackSpace',
+  CTRL: 'ctrl', SHIFT: 'shift', ALT: 'alt',
+  LEFT: 'Left', UP: 'Up', RIGHT: 'Right', DOWN: 'Down',
+  F5: 'F5', F6: 'F6', F12: 'F12',
+  A: 'a', C: 'c', L: 'l', R: 'r', V: 'v', X: 'x', Z: 'z',
+};
+
+function xdoKey(code) {
+  const name = Object.keys(VK).find((k) => VK[k] === Number(code));
+  return (name && XDO_KEY[name]) || 'Return';
+}
+
+function listChromeWindows(env) {
+  const ids = new Set();
+  for (const cls of ['chrome', 'Chromium', 'google-chrome']) {
+    try {
+      const out = runFile('xdotool', ['search', '--onlyvisible', '--class', cls], env, { encoding: 'utf8' });
+      for (const id of String(out).trim().split(/\s+/)) if (id) ids.add(id);
+    } catch { /* 当前没有这类窗口 */ }
+  }
+  return [...ids];
+}
+
+function captureWindowPng(env, wid) {
+  if (whichBin('import')) {
+    return runFile('import', ['-silent', '-window', wid, 'png:-'], env, { maxBuffer: 32 * 1024 * 1024 });
+  }
+  if (whichBin('maim')) {
+    return runFile('maim', ['-i', wid, '-f', 'png'], env, { maxBuffer: 32 * 1024 * 1024 });
+  }
+  throw new Error('截取窗口需要 imagemagick（import）或 maim。登录只认截图，不读页面 DOM');
+}
+
+function osType(env, wid, text) {
+  const s = String(text);
+  runFile('xdotool', ['windowactivate', '--sync', wid], env);
+  if (/[^\x00-\x7f]/.test(s)) {
+    if (whichBin('xclip')) runFile('xclip', ['-selection', 'clipboard', '-d', env.DISPLAY], env, { input: s });
+    else if (whichBin('xsel')) runFile('xsel', ['--clipboard', '--input'], env, { input: s });
+    else throw new Error('输入中文需要 xclip 或 xsel。不能改用页面 DOM 填表');
+    runFile('xdotool', ['key', '--window', wid, '--clearmodifiers', 'ctrl+v'], env);
+    return;
+  }
+  runFile('xdotool', ['type', '--window', wid, '--delay', '20', '--', s], env);
+}
+
+async function startXvfb(display, w, h) {
+  if (!whichBin('Xvfb')) {
+    throw new Error('当前没有图形桌面。截图点击需要 Xvfb，请安装 xvfb xdotool imagemagick xclip');
+  }
+  const n = String(display).replace(/^:/, '');
+  const sock = `/tmp/.X11-unix/X${n}`;
+  if (fs.existsSync(sock)) return null;
+  const child = spawn('Xvfb', [display, '-screen', '0', `${w}x${h}x24`, '-ac'], { detached: true, stdio: 'ignore' });
+  child.unref();
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    if (fs.existsSync(sock)) return child.pid;
+    await sleep(200);
+  }
+  throw new Error(`Xvfb ${display} 没有起来，无法截取浏览器窗口`);
+}
+
 async function snapshotWindows() {
+  if (!isWindows()) return new Map();
   const devs = await maa.Win32Controller.find();
   const map = new Map();
   if (devs) for (const [h, cls, name] of devs) map.set(String(h), { cls, name: name || '' });
@@ -158,6 +261,9 @@ class MaaEngine {
 
     this._ctrl = null;
     this._hwnd = null;
+    this._linuxEnv = null;
+    this._linuxWid = null;
+    this._xvfbPid = null;
     this._resource = null;
     this._tasker = null;
     this._ocrAvailable = false;
@@ -187,8 +293,102 @@ class MaaEngine {
     }
   }
 
+  // Ubuntu 与 Windows 同一套：截 Chrome 窗口 → 在图上认字 → 按图上的坐标点击和输入。不读 DOM。
+  async _launchLinux(url) {
+    if (!whichBin('xdotool')) {
+      throw new Error('Ubuntu 截图点击需要 xdotool。请安装 xdotool imagemagick xclip，不能改用页面 DOM');
+    }
+    this.log('info', '  Ubuntu MFA：打开 Chrome 窗口，只截这个窗口，再按截图坐标点击（不读 DOM）…');
+    this._prepareProfile();
+    fs.mkdirSync(this.templatesDir, { recursive: true });
+    const [w, h] = this.windowSize;
+    let display = process.env.MAA_DISPLAY || process.env.DISPLAY || '';
+    if (!display) {
+      display = ':99';
+      this._xvfbPid = await startXvfb(display, w, h);
+    }
+    const env = { ...process.env, DISPLAY: display };
+    this._linuxEnv = env;
+    const before = new Set(listChromeWindows(env));
+    const args = [
+      `--user-data-dir=${this.profileDir}`,
+      '--disable-gpu',
+      '--force-device-scale-factor=1',
+      '--no-first-run', '--no-default-browser-check',
+      '--disable-extensions', '--disable-background-networking', '--disable-sync',
+      '--disable-component-update', '--metrics-recording-only', '--no-service-autorun',
+      '--disable-session-crashed-bubble', '--hide-crash-restore-bubble',
+      '--ignore-certificate-errors', '--ignore-ssl-errors', '--test-type',
+      '--disable-dev-shm-usage',
+      `--window-size=${w},${h}`, '--window-position=0,0', '--new-window', url,
+    ];
+    try {
+      if (typeof process.getuid === 'function' && process.getuid() === 0) args.push('--no-sandbox');
+    } catch { /* 非 POSIX */ }
+    const child = spawn(chromeBin(), args, { detached: true, stdio: 'ignore', env });
+    child.unref();
+    this._clientPid = child.pid;
+
+    let wid = '';
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      const fresh = listChromeWindows(env).filter((id) => !before.has(id));
+      if (fresh.length) { wid = fresh[fresh.length - 1]; break; }
+      await sleep(400);
+    }
+    if (!wid) throw new Error('未找到新打开的 Chrome 窗口（30s 超时）');
+    this._linuxWid = wid;
+
+    const engine = this;
+    const ctrl = new maa.CustomController({
+      connect() { return true; },
+      screencap() {
+        const png = captureWindowPng(engine._linuxEnv, engine._linuxWid);
+        return png && png.length ? png : null;
+      },
+      click(x, y) {
+        const id = engine._linuxWid;
+        runFile('xdotool', ['windowactivate', '--sync', id], engine._linuxEnv);
+        runFile('xdotool', ['mousemove', '--window', id, String(Math.round(x)), String(Math.round(y)), 'click', '1'], engine._linuxEnv);
+        return true;
+      },
+      input_text(text) {
+        osType(engine._linuxEnv, engine._linuxWid, text);
+        return true;
+      },
+      click_key(code) {
+        runFile('xdotool', ['key', '--window', engine._linuxWid, xdoKey(code)], engine._linuxEnv);
+        return true;
+      },
+      key_down(code) {
+        runFile('xdotool', ['keydown', '--window', engine._linuxWid, xdoKey(code)], engine._linuxEnv);
+        return true;
+      },
+      key_up(code) {
+        runFile('xdotool', ['keyup', '--window', engine._linuxWid, xdoKey(code)], engine._linuxEnv);
+        return true;
+      },
+      scroll(_dx, dy) {
+        const button = Number(dy) < 0 ? '4' : '5';
+        const times = Math.max(1, Math.round(Math.abs(Number(dy) || 0) / 120));
+        for (let i = 0; i < times; i++) runFile('xdotool', ['click', '--window', engine._linuxWid, button], engine._linuxEnv);
+        return true;
+      },
+    });
+    const st = await ctrl.post_connection().wait().status;
+    if (st !== STATUS.Succeeded) throw new Error(`Ubuntu 窗口截图控制器连接失败（status=${st}）`);
+    this._ctrl = ctrl;
+    this._hwnd = wid;
+    this._resource = null;
+    this._tasker = null;
+    await sleep(900);
+    this.log('info', `  ✓ 已绑定 Chrome 窗口 id=${wid}，后续只截这张图再点击`);
+    return { hwnd: this._hwnd };
+  }
+
   // 启动一个独立 profile 的可见 Chrome（--disable-gpu），并连上它的主窗口。
   async launch(url) {
+    if (!isWindows()) return this._launchLinux(url);
     this.log('info', `  启动可见 Chrome（--disable-gpu 软渲染 + ${this.inputMethod} 输入）…`);
     this._prepareProfile();
     fs.mkdirSync(this.templatesDir, { recursive: true });
@@ -258,6 +458,10 @@ class MaaEngine {
 
   // 连接到已存在的窗口（不启动 Chrome）。hwnd 显式指定，或按标题/类名从现有窗口里找。
   async attach({ hwnd, title } = {}) {
+    if (!isWindows()) {
+      if (!this._ctrl || !this._linuxWid) throw new Error('Ubuntu MFA 还没有绑定 Chrome 窗口，不能改去截整块桌面或读 DOM');
+      return { hwnd: this._hwnd };
+    }
     if (hwnd == null) {
       const devs = (await maa.Win32Controller.find()) || [];
       const match = title
@@ -302,9 +506,14 @@ class MaaEngine {
     } catch { return null; }
   }
 
+  // Windows 与 Ubuntu 都只截当前绑定的 Chrome 窗口。
+  async _capturePng() {
+    return this._screencapCtl(this._ctrl);
+  }
+
   // 截取当前窗口，返回 PNG Buffer（可用于落盘或喂给识别）。
   async screencap() {
-    const img = await this._screencapCtl(this._ctrl);
+    const img = await this._capturePng();
     if (!img) throw new Error('屏幕截图失败');
     return img;
   }
@@ -344,7 +553,7 @@ class MaaEngine {
   // 底层识别：type + param → 命中的 box 列表（all）/ 最优（best）。返回 { box, score, text? }[]。
   async _recognize(type, param, { timeout = 15000 } = {}) {
     await this._ensureResource();
-    const img = await this._screencapCtl(this._ctrl);
+    const img = await this._capturePng();
     if (!img) throw new Error('屏幕截图失败');
     const job = this._tasker.post_recognition(type, param, toArrayBuffer(img));
     await job.wait();
@@ -413,7 +622,9 @@ class MaaEngine {
   }
 
   async click(x, y) {
-    const st = await this._ctrl.post_click(Math.round(x), Math.round(y)).wait().status;
+    const px = Math.round(x);
+    const py = Math.round(y);
+    const st = await this._ctrl.post_click(px, py).wait().status;
     if (st !== STATUS.Succeeded) throw new Error(`点击 (${x},${y}) 失败（status=${st}）`);
     return true;
   }
@@ -456,7 +667,7 @@ class MaaEngine {
     return st === STATUS.Succeeded;
   }
 
-  // 地址栏直达：Ctrl+L → 输入 URL → 回车。
+  // 地址栏直达：Ctrl+L → 输入 URL → 回车。按窗口按键，不调用页面跳转接口。
   async goto(url) {
     await this.keyDown('CTRL'); await sleep(60);
     await this.clickKey('L'); await sleep(60);
@@ -469,7 +680,7 @@ class MaaEngine {
 
   // 把当前屏幕的某块区域裁剪保存为模板（bring-up 阶段用，之后 findText 即可命中）。
   async captureTemplate(box, name) {
-    const img = await this._screencapCtl(this._ctrl);
+    const img = await this._capturePng();
     if (!img) throw new Error('屏幕截图失败');
     const dec = decodePng(img);
     if (!dec) throw new Error('截图解码失败');
@@ -498,7 +709,8 @@ class MaaEngine {
   // 并排除 .crdownload/.tmp/.partial、要求 size>0，避免漏掉落到默认下载目录的文件。
   _downloadDirs() {
     const dirs = [this.downloadDir];
-    const homeDL = process.env.USERPROFILE ? path.join(process.env.USERPROFILE, 'Downloads') : null;
+    const home = process.env.USERPROFILE || process.env.HOME;
+    const homeDL = home ? path.join(home, 'Downloads') : null;
     if (homeDL) dirs.push(homeDL);
     dirs.push(path.join(this.profileDir, 'Default', 'Downloads'));
     return dirs;
@@ -564,22 +776,38 @@ class MaaEngine {
     } catch { return false; }
   }
 
-  async pin() { this._win32Pin(true); await sleep(250); return true; }
+  async pin() {
+    if (!isWindows()) return true;
+    this._win32Pin(true); await sleep(250); return true;
+  }
 
-  async unpin() { this._win32Pin(false); return true; }
+  async unpin() {
+    if (!isWindows()) return true;
+    this._win32Pin(false); return true;
+  }
 
   destroy() {
     try { if (this._ctrl) this._ctrl.destroy(); } catch {}
     try { if (this._tasker) this._tasker.destroy(); } catch {}
     try { if (this._resource) this._resource.destroy(); } catch {}
-    this._ctrl = null; this._resource = null; this._tasker = null; this._hwnd = null;
+    this._ctrl = null; this._linuxEnv = null; this._linuxWid = null;
+    this._resource = null; this._tasker = null; this._hwnd = null;
   }
 
   // 结束本引擎启动的 Chrome 进程（按进程树），避免残留进程占用 profile 目录。
   killClient() {
     if (!this._clientPid) return;
     const { spawnSync } = require('node:child_process');
-    try { spawnSync('taskkill', ['/F', '/T', '/PID', String(this._clientPid)], { stdio: 'ignore', windowsHide: true }); } catch {}
+    try {
+      if (isWindows()) spawnSync('taskkill', ['/F', '/T', '/PID', String(this._clientPid)], { stdio: 'ignore', windowsHide: true });
+      else {
+        try { process.kill(-this._clientPid, 'SIGTERM'); } catch { try { process.kill(this._clientPid, 'SIGTERM'); } catch {} }
+        if (this._xvfbPid) {
+          try { process.kill(this._xvfbPid, 'SIGTERM'); } catch {}
+          this._xvfbPid = null;
+        }
+      }
+    } catch {}
     this._clientPid = null;
   }
 }

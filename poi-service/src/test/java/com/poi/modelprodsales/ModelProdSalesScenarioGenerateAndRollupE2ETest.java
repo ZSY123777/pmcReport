@@ -218,7 +218,7 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
     @Test
     void rollup_dataMode_stacksValuesWithoutFormulas_inOrder() throws Exception {
         DpCase c = dpCases().findFirst().orElseThrow();
-        // 纯数据汇总：源表用数据版（已固化数值），避免公式格空缓存被误写成 0
+        // 纯数据汇总：源用数据版。厂别表已是数值；汇总公式带求值缓存，叠表时落缓存值
         byte[] first = generate(c, false);
         byte[] second = generate(c.withSalesQty(2200).withExpectQty(Math.round(2200 / (0.9 * 0.8))), false);
 

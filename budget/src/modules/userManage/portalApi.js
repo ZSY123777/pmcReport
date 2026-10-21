@@ -1,9 +1,10 @@
 import axios from 'axios'
-import { attachAuthRequest, fetchCurrentUser } from '@fileVaultAuth'
+import { attachAuthRequest, fetchCurrentUser, watchAuthAlign } from '@fileVaultAuth'
 import { getUsername } from '@fileVaultAuth/session'
 
 const authAxios = axios.create()
 authAxios.interceptors.request.use(attachAuthRequest)
+watchAuthAlign(authAxios)
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 const PVA_BASE_URL = process.env.VUE_APP_PVA_API_BASE_URL || '/pva-api'

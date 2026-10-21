@@ -130,6 +130,11 @@ rd-demand:
     url: jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true
     username: ProjmtrUser
     password: ProjmtrUser2025
+  watch:
+    enabled: true
+    cron: "0 0 0/2 * * ?"
+    script-path: D:/report/.local-deploy/rd-demand-watch/watch.ps1
+    timeout-minutes: 40
 
 # 本地开发：版本中控只管理本机 agent（不连生产 Ubuntu）
 deploy:

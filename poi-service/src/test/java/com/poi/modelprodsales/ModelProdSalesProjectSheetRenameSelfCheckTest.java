@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import java.time.YearMonth;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -107,6 +108,35 @@ class ModelProdSalesProjectSheetRenameSelfCheckTest {
             }
             assertNotNull(wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
             assertNull(wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME_LEGACY));
+        }
+    }
+
+    @Test
+    void trim_ordersPlants1000Then2000Then5000Then6000And5001Last() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            wb.createSheet("5000");
+            wb.createSheet("2000");
+            wb.createSheet(ModelProdSalesConstants.SHEET_PUBLIC_5001);
+            wb.createSheet("6000");
+            wb.createSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
+            wb.createSheet("1000");
+            wb.createSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+            wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            ModelProdSalesLayout.setPeriodAnchor(PERIOD);
+            try {
+                ModelProdSalesFinalWorkbookTrimSupport.trimToProdSalesAndOutputs(
+                        wb, true, new ModelProdSalesIntegrateLog());
+            } finally {
+                ModelProdSalesLayout.clearPeriodAnchor();
+            }
+            assertEquals(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME, wb.getSheetName(0));
+            assertEquals(ModelProdSalesConstants.SUMMARY_SHEET_NAME, wb.getSheetName(1));
+            assertEquals(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME, wb.getSheetName(2));
+            assertEquals("1000", wb.getSheetName(3));
+            assertEquals("2000", wb.getSheetName(4));
+            assertEquals("5000", wb.getSheetName(5));
+            assertEquals("6000", wb.getSheetName(6));
+            assertEquals(ModelProdSalesConstants.SHEET_PUBLIC_5001, wb.getSheetName(7));
         }
     }
 

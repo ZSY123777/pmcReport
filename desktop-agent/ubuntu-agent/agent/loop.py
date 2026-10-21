@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from client.maa_rpa_client import MaaRpaClient, MAA_BUSINESS_TYPES
+from client.maa_rpa_client import MAA_BUSINESS_TYPES, MaaRpaClient, use_maa_engine
 from client.windows_client import WindowsClient
 from config.settings import settings
 from models.actions import TaskRecord, TaskStatus
@@ -163,9 +163,15 @@ class AgentLoop:
 
         deadline = time.time() + settings.maa_rpa_timeout_seconds
         seen: set[tuple[int, str]] = set()
+        held = {"trace": "", "shots": set()}
         last_status = str(run.get("status") or "running")
         while True:
             if manager and manager.is_cancel_requested(task.taskId):
+                try:
+                    run = client.get_run(run_id)
+                    self._keep_maa_trace(task, run, client, held, logger, manager)
+                except Exception:
+                    pass
                 task.status = TaskStatus.CANCELLED
                 logger.info(task, "任务已停止", manager=manager)
                 logger.event(task, "task", "CANCELLED", manager=manager)
@@ -186,6 +192,7 @@ class AgentLoop:
 
             last_status = str(run.get("status") or last_status)
             self._apply_maa_progress(task, run, seen, logger, manager)
+            self._keep_maa_trace(task, run, client, held, logger, manager)
             if last_status in ("success", "failed"):
                 break
             if time.time() >= deadline:
@@ -210,6 +217,7 @@ class AgentLoop:
             logger.event(task, "task", "SUCCESS", manager=manager)
             logger.info(task, "MaaFramework 任务执行成功", manager=manager)
 
+        self._keep_maa_trace(task, run, client, held, logger, manager)
         self._finalize_maa_progress(task, last_status, task.error or "")
         if task.stagedPath:
             logger.info(task, f"暂存文件路径（供后续上传/入库）：{task.stagedPath}", manager=manager)
@@ -252,6 +260,74 @@ class AgentLoop:
                     items[i].status = "success"  # type: ignore[assignment]
             task.progress.current = max_step
             task.progress.currentDescription = items[max_step - 1].description
+        logger.save_task(task, manager=manager)
+
+    def _keep_maa_trace(
+        self,
+        task: TaskRecord,
+        run: dict,
+        client: MaaRpaClient,
+        held: dict,
+        logger: TaskLogger,
+        manager: TaskManager | None,
+    ) -> None:
+        """把 MFA 每步截图和 trace.md 留在 data/maa-trace，并把最新一张挂到执行记录。"""
+        import base64
+
+        trace_dir = str(run.get("traceDir") or "").strip()
+        if trace_dir and trace_dir != held.get("trace"):
+            held["trace"] = trace_dir
+            logger.info(task, f"MFA 痕迹（截图和 trace.md，可直接打开）：{trace_dir}", manager=manager)
+        shots = list(run.get("screenshots") or [])
+        if not shots:
+            return
+        archive = Path(settings.data_dir).resolve().parent.parent / "data" / "maa-trace" / str(task.taskId or run.get("id") or "run")
+        archive.mkdir(parents=True, exist_ok=True)
+        fresh = None
+        lines = [f"# {task.taskId}", "", f"来源：{trace_dir or client.base_url}", ""]
+        for shot in shots:
+            rel = str(shot.get("path") or "").replace("\\", "/").lstrip("/")
+            name = os.path.basename(rel) or f"step{shot.get('stepIndex')}.png"
+            dest = archive / name
+            if rel and rel not in held["shots"]:
+                try:
+                    resp = client.session.get(f"{client.base_url}/{rel}", timeout=client.timeout)
+                    resp.raise_for_status()
+                    dest.write_bytes(resp.content)
+                    held["shots"].add(rel)
+                    fresh = (shot, resp.content, dest)
+                except Exception as exc:
+                    logger.info(task, f"保存截图失败 {rel}：{exc}", manager=manager)
+            lines.append(f"- 步骤 {shot.get('stepIndex')} {shot.get('name') or ''}：{name}")
+        if trace_dir:
+            src_trace = Path(trace_dir) / "trace.md"
+            if src_trace.is_file():
+                (archive / "trace.md").write_text(src_trace.read_text(encoding="utf-8"), encoding="utf-8")
+                lines.append("")
+                lines.append("详细步骤见 trace.md")
+        (archive / "index.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if fresh is None:
+            return
+        shot, raw, dest = fresh
+        b64 = base64.b64encode(raw).decode("ascii")
+        now_ms = int(time.time() * 1000)
+        task.errorScreenshot = b64
+        task.errorScreenshotFormat = "png"
+        task.errorScreenshotAt = now_ms
+        if task.progress and task.progress.steps:
+            for item in task.progress.steps:
+                item.screenshot = None
+                item.screenshotFormat = None
+                item.screenshotAt = None
+            idx = int(shot.get("stepIndex") or 0)
+            if 1 <= idx <= len(task.progress.steps):
+                item = task.progress.steps[idx - 1]
+                item.screenshot = b64
+                item.screenshotFormat = "png"
+                item.screenshotAt = now_ms
+                if f"截图已保留：{dest}" not in item.logs:
+                    item.logs.append(f"截图已保留：{dest}")
+        logger.info(task, f"最新截图已保留：{dest}", manager=manager)
         logger.save_task(task, manager=manager)
 
     def _finalize_maa_progress(self, task: TaskRecord, status: str, error: str) -> None:
@@ -302,9 +378,11 @@ class AgentLoop:
         return primary
 
     def run(self, task: TaskRecord, logger: TaskLogger, manager: TaskManager | None = None) -> TaskRecord:
-        # MaaFramework 业务：透传到 maa-rpa（18082），不再走 Playwright 计划/执行
-        if (task.businessType or "") in MAA_BUSINESS_TYPES:
+        bt = str(task.businessType or "")
+        if use_maa_engine(bt):
             return self._run_maa(task, logger, manager)
+        if bt in MAA_BUSINESS_TYPES:
+            logger.info(task, "Ubuntu 执行本机浏览器步骤，不转发 127.0.0.1:18082", manager=manager)
         task.status = TaskStatus.PLANNING
         logger.event(task, "plan", "start", instruction=task.instruction, manager=manager)
         try:
@@ -506,6 +584,33 @@ class AgentLoop:
                             error=last_reason,
                             manager=manager,
                         )
+                        from agent.step_judge import poll_step_met
+
+                        verdict = poll_step_met(self.executor, step, last_reason, step_logs, _live_progress)
+                        shot = self.executor.last_screenshot or {}
+                        if shot.get("image"):
+                            task.errorScreenshot = str(shot.get("image") or "")
+                            task.errorScreenshotFormat = str(shot.get("format") or "png")
+                            task.errorScreenshotAt = int(shot.get("timestamp") or 0) or task.errorScreenshotAt
+                            if task.progress and 1 <= index <= len(task.progress.steps):
+                                item = task.progress.steps[index - 1]
+                                item.screenshot = task.errorScreenshot
+                                item.screenshotFormat = task.errorScreenshotFormat
+                                item.screenshotAt = task.errorScreenshotAt
+                        if verdict.get("satisfied"):
+                            reason = str(verdict.get("reason") or "画面已符合这一步")
+                            step_logs.append(reason)
+                            ok = True
+                            last_reason = ""
+                            mark_step(task, index, "success", logs=step_logs)
+                            logger.info(
+                                task,
+                                f"✓ 步骤 {index}/{total} 轮询通过：{reason}",
+                                step=index,
+                                manager=manager,
+                            )
+                            logger.save_task(task, manager=manager)
+                            break
                         self.recovery.recover(self.client, step, last_reason)
 
                 if early_complete:

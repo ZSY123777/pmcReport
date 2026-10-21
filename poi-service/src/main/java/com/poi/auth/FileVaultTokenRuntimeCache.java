@@ -41,6 +41,8 @@ public class FileVaultTokenRuntimeCache {
         c.setLoginAt(token.getLoginAt() != null ? token.getLoginAt() : token.getCreatedAt());
         c.setLastUsedAt(token.getLastUsedAt() != null ? token.getLastUsedAt() : LocalDateTime.now());
         c.setUseCount(token.getUseCount() == null ? 0 : token.getUseCount());
+        c.setAlignDigest(token.getAlignDigest());
+        c.setAlignedAt(token.getAlignedAt());
         byToken.put(token.getToken(), c);
     }
 
@@ -80,5 +82,7 @@ public class FileVaultTokenRuntimeCache {
         private LocalDateTime loginAt;
         private LocalDateTime lastUsedAt;
         private int useCount;
+        private String alignDigest;
+        private LocalDateTime alignedAt;
     }
 }

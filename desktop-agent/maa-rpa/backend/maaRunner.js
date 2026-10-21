@@ -15,6 +15,11 @@ function resolveVars(text, vars) {
   );
 }
 
+function safeTraceName(name) {
+  const s = String(name || 'shot').trim().replace(/[^\w\u4e00-\u9fff\u3400-\u4dbf.-]+/g, '_').replace(/_+/g, '_').slice(0, 40);
+  return s || 'shot';
+}
+
 function splitCsv(v) {
   if (Array.isArray(v)) return v;
   return String(v || '').split(/[,，\n]/).map((s) => s.trim()).filter(Boolean);
@@ -87,6 +92,21 @@ async function runTask(task, runId, onLog, opts) {
   const log = (level, message, step) =>
     onLog({ time: new Date().toISOString(), level, message, step: step !== undefined ? step : stepNo });
 
+  // 每步截图和画面文字落到 desktop-agent/data/maa-trace/<runId>，方便事后打开图片和 trace.md 继续改脚本。
+  const traceDir = path.resolve(dataDir, '..', '..', '..', 'data', 'maa-trace', runId);
+  const traceFile = path.join(traceDir, 'trace.md');
+  const traceJson = path.join(traceDir, 'trace.jsonl');
+  fs.mkdirSync(traceDir, { recursive: true });
+  const publish = () => { if (opts.onShot) opts.onShot(screenshots.slice(), traceDir); };
+  const appendTrace = (block) => {
+    fs.appendFileSync(traceFile, block, 'utf8');
+    const latest = path.resolve(traceDir, '..', 'LATEST.md');
+    fs.writeFileSync(latest, `# 最近一次 MFA 痕迹\n\n- run: ${runId}\n- 目录: ${traceDir}\n- 说明: ${path.join(traceDir, 'trace.md')}\n- 截图: stepNN.png\n`, 'utf8');
+  };
+  appendTrace(`# MFA 痕迹 ${runId}\n\n目录：\`${traceDir}\`\n\n`);
+  publish();
+  log('info', `痕迹目录（截图 + trace.md）：${traceDir}`, 0);
+
   const engine = new MaaEngine({
     templatesDir, modelsDir, profileDir, downloadDir: stagingDir,
     inputMethod: task.inputMethod || 'SendMessage',
@@ -106,11 +126,43 @@ async function runTask(task, runId, onLog, opts) {
   const takeShot = async (name, index) => {
     const runDir = path.join(screenshotDir, runId);
     fs.mkdirSync(runDir, { recursive: true });
-    const filename = `step${String(index).padStart(2, '0')}.png`;
+    const filename = `step${String(index).padStart(2, '0')}_${safeTraceName(name)}.png`;
     const abs = path.join(runDir, filename);
-    fs.writeFileSync(abs, await engine.screencap());
+    const png = await engine.screencap();
+    fs.writeFileSync(abs, png);
+    fs.copyFileSync(abs, path.join(traceDir, filename));
     const rel = `screenshots/${runId}/${filename}`;
-    return { abs, rel };
+    return { abs, rel, filename };
+  };
+
+  const noteScene = async (index, title, filename) => {
+    let texts = [];
+    try {
+      const items = await engine.ocrAll({ timeout: 8000 });
+      const seenText = new Set();
+      for (const item of items || []) {
+        const t = String(item && item.text || '').trim();
+        if (!t || seenText.has(t)) continue;
+        seenText.add(t);
+        texts.push(t);
+        if (texts.length >= 40) break;
+      }
+    } catch (e) {
+      log('info', `  (画面文字读取失败：${e.message})`);
+    }
+    const line = texts.join(' | ').slice(0, 500);
+    if (line) log('info', `  画面文字：${line}`);
+    const row = { time: new Date().toISOString(), step: index, title, file: filename || '', ocr: texts };
+    fs.appendFileSync(traceJson, JSON.stringify(row) + '\n', 'utf8');
+    appendTrace(`## 步骤 ${index} ${title}\n\n截图：${filename || '-'}\n\n画面文字：${line || '（未识别到文字）'}\n\n`);
+  };
+
+  const keepShot = async (name, index) => {
+    const shot = await takeShot(name, index);
+    screenshots.push({ stepIndex: index, name, path: shot.rel, file: shot.filename });
+    publish();
+    try { await noteScene(index, name, shot.filename); } catch (e) { log('info', `  (画面记录失败：${e.message})`); }
+    return shot;
   };
 
   const waitForText = async (text, { timeout = 15000, threshold, inverse = false } = {}) => {
@@ -233,8 +285,8 @@ async function runTask(task, runId, onLog, opts) {
         case 'maaClickField': {
           await ensureEngine();
           const text = resolveVars(config.text, vars);
-          await engine.clickText(text, { timeout: Number(config.timeout) || 15000, threshold: config.threshold, exact: !!config.exact });
-          log('info', `  ✓ 点击输入框「${text}」${config.exact ? '[精确]' : ''}`);
+          const hit = await engine.clickText(text, { timeout: Number(config.timeout) || 15000, threshold: config.threshold, exact: !!config.exact });
+          log('info', `  ✓ 点击输入框「${text}」@(${Math.round(hit.center[0])},${Math.round(hit.center[1])})[${hit.via}]${config.exact ? '[精确]' : ''}`);
           break;
         }
         case 'maaClickIfPresent': {
@@ -312,8 +364,7 @@ async function runTask(task, runId, onLog, opts) {
         }
         case 'maaScreenshot': {
           await ensureEngine();
-          const shot = await takeShot(config.name || '截图', stepNo);
-          screenshots.push({ stepIndex: stepNo, name: config.name || '截图', path: shot.rel });
+          await keepShot(config.name || '截图', stepNo);
           log('info', '  ✓ 截取当前画面');
           break;
         }
@@ -416,26 +467,26 @@ async function runTask(task, runId, onLog, opts) {
           log('error', `  ✗ 未知步骤类型：${step.type}`);
       }
 
-      if (task.screenshotEveryStep && step.type !== 'maaScreenshot') {
+      if (task.screenshotEveryStep !== false && step.type !== 'maaScreenshot') {
         try {
           await ensureEngine();
           const name = `自动 · ${stepTitle(step)}`;
-          const shot = await takeShot(name, stepNo);
-          screenshots.push({ stepIndex: stepNo, name, path: shot.rel });
+          await keepShot(name, stepNo);
         } catch (e) { log('info', `  (自动截图跳过：${e.message})`); }
       }
     }
 
     log('info', `执行完成，共 ${stepNo} 个步骤`, 0);
-    return { ok: true, vars, screenshots, staged };
+    appendTrace(`\n结束：成功。目录 \`${traceDir}\`\n`);
+    return { ok: true, vars, screenshots, staged, traceDir };
   } catch (err) {
     log('error', `✗ 执行失败：${err.message}`, 0);
+    appendTrace(`\n结束：失败。${err.message}\n目录 \`${traceDir}\`\n`);
     try {
       await ensureEngine();
-      const shot = await takeShot('失败现场', stepNo);
-      screenshots.push({ stepIndex: stepNo, name: '失败现场', path: shot.rel });
+      await keepShot('失败现场', stepNo);
     } catch (_) {}
-    return { ok: false, error: err.message, screenshots, staged };
+    return { ok: false, error: err.message, screenshots, staged, traceDir };
   } finally {
     try { await engine.unpin(); } catch {}
     engine.killClient();

@@ -155,6 +155,9 @@ public interface OutThService {
 
     Map<String, Object> saveExtendedEntries(List<Map<String, Object>> rows, String username);
 
+    /** 物料管理员：表单备注 + 物料行备注 */
+    Map<String, Object> saveAdminRemarks(Long formId, Map<String, Object> payload, String username);
+
     List<Map<String, Object>> listExtendedEntryHistory(String keyword, Integer limit);
 
     Map<String, Object> pushFormsToTodo(List<Long> formIds, String username);

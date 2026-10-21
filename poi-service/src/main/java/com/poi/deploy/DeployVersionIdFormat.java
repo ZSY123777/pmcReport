@@ -28,6 +28,24 @@ public final class DeployVersionIdFormat {
         }
     }
 
+    /**
+     * 月、日、序号组成的次序。不能对版本号做字符串比较：{@code 923001} 会排在 {@code 1012001} 前面。
+     * 号里没有年份，只在构建时间相同或缺失时作次序。
+     */
+    public static long chronologyRank(String version) {
+        if (!StringUtils.hasText(version)) {
+            return 0L;
+        }
+        java.util.regex.Matcher matcher = PATTERN.matcher(version.trim());
+        if (!matcher.matches()) {
+            return 0L;
+        }
+        int month = Integer.parseInt(matcher.group(1));
+        int day = Integer.parseInt(matcher.group(2));
+        int seq = Integer.parseInt(matcher.group(3));
+        return month * 100_000L + day * 1_000L + seq;
+    }
+
     public static String dayPrefix(LocalDate date) {
         return date.getMonthValue() + String.format("%02d", date.getDayOfMonth());
     }

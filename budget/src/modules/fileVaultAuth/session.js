@@ -5,8 +5,45 @@
 /** 专用鉴权头，不用通用 Authorization: Bearer */
 export const FV_AUTH_HEADER = 'X-Budget-Fv-Auth'
 
-/** 与后端 file-vault.auth.token-ttl-days 对齐（天） */
+/** 与后端 file-vault.auth.token-ttl-days 对齐（天）。成功对齐会刷新 savedAt，等于顺延 */
 export const AUTH_TOKEN_TTL_DAYS = 30
+
+/** 登录态与权限、用户资料对齐间隔 */
+export const AUTH_ALIGN_INTERVAL_MS = 30 * 60 * 1000
+
+/** 对齐发现差异并换发 token 后通知各页刷新权限 */
+export const FV_AUTH_ALIGNED_EVENT = 'budget-fv-auth-aligned'
+
+/** 与后端 FileVaultAuthCookies.ALIGN_HEADER 一致 */
+export const FV_ALIGN_HEADER = 'X-Budget-Fv-Align'
+
+let alignPromise = null
+let authEpoch = 0
+
+/** 注销或被踢下线时递增，丢弃还在飞的对齐结果，避免把登录态写回去 */
+export function bumpAuthEpoch() {
+  authEpoch += 1
+  return authEpoch
+}
+
+export function currentAuthEpoch() {
+  return authEpoch
+}
+
+/** 已有对齐在飞时复用同一次请求，避免并发把 token 换乱 */
+export function trackAlign(factory) {
+  if (alignPromise) return alignPromise
+  alignPromise = Promise.resolve()
+    .then(factory)
+    .finally(() => {
+      alignPromise = null
+    })
+  return alignPromise
+}
+
+export function alignInFlight() {
+  return !!alignPromise
+}
 
 const TOKEN_KEY = 'budget-fv-auth-token'
 const USERNAME_KEY = 'budget-fv-auth-username'
@@ -111,6 +148,7 @@ export function saveAuth({ username, isManager: mgr, token }) {
 }
 
 export function clearAuth() {
+  bumpAuthEpoch()
   clearLegacyStorage()
   try {
     ;[TOKEN_KEY, USERNAME_KEY, MANAGER_KEY, SESSION_KEY, SAVED_AT_KEY].forEach((key) => {
@@ -152,6 +190,29 @@ export function authHeaders() {
     return { [FV_AUTH_HEADER]: token }
   }
   return {}
+}
+
+/**
+ * 响应头要求对齐时，无感拉一次对齐接口。
+ * 各业务 axios 在 request 拦截之外再挂上这个。
+ */
+export function watchAuthAlign(client) {
+  if (!client || client.__fvAlignWatched) return client
+  client.__fvAlignWatched = true
+  client.interceptors.response.use(
+    (response) => {
+      const headers = response?.headers || {}
+      const flag = headers[FV_ALIGN_HEADER] || headers[FV_ALIGN_HEADER.toLowerCase()]
+      if ((flag === '1' || flag === 1) && !alignPromise) {
+        import('./api')
+          .then((mod) => mod.alignSession('permission'))
+          .catch(() => {})
+      }
+      return response
+    },
+    (error) => Promise.reject(error)
+  )
+  return client
 }
 
 /** 挂到 axios 请求：withCredentials + 专用鉴权头 */

@@ -12,8 +12,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 数据版：先按公式版口径求值，再把「产销xxxx / 产销汇总」上的公式固化为数值（或 "-"）。
- * <p>只对项目汇总 / 产销xxxx / 产销汇总求值，跳过公共坑位等无关 Sheet，避免整簿 evaluateAll。</p>
+ * 数据版：先按公式版口径求值，再只把厂别表（产销xxxx）上的公式固化为数值（或 "-"）。
+ * 「汇总」「集团汇总」保留活公式（SUM 厂别表、差异行减法），求值结果留在缓存里。
+ * <p>只对项目 / 产销xxxx / 汇总 / 集团汇总求值，跳过公共坑位等无关 Sheet，避免整簿 evaluateAll。</p>
  */
 public final class ModelProdSalesFormulaValueFlattener {
 
@@ -21,7 +22,7 @@ public final class ModelProdSalesFormulaValueFlattener {
     }
 
     /**
-     * 固化「产销xxxx」与「产销汇总」上的公式为数值。
+     * 固化厂别表上的公式为数值。「汇总」「集团汇总」不固化。
      */
     public static int flattenOutputSheets(Workbook wb, ModelProdSalesIntegrateLog log) {
         if (wb == null) {
@@ -43,18 +44,14 @@ public final class ModelProdSalesFormulaValueFlattener {
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             Sheet sheet = wb.getSheetAt(i);
             String name = sheet.getSheetName();
-            if (!ModelProdSalesConstants.isPlantOutputSheetName(name)
-                    && !ModelProdSalesConstants.isSummarySheetName(name)
-                    && !ModelProdSalesConstants.isGroupSummarySheetName(name)) {
+            if (!ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                 continue;
             }
             total += flattenSheetFromCache(sheet, log);
         }
         if (log != null) {
             log.stat("data_mode_flattened_total", total);
-            if (ModelProdSalesConstants.findSummarySheet(wb) != null) {
-                log.info("数据版「汇总」已固化为数值（不再保留 SUM 公式）");
-            }
+            log.info("数据版厂别表已固化为数值；「汇总」「集团汇总」保留公式");
         }
         return total;
     }

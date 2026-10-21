@@ -288,6 +288,22 @@ public final class ModelProdSalesExcelFormula {
         );
     }
 
+    /**
+     * 模块投入：左侧在瓶颈为文本「-」时已是「-」，再乘比例会 #VALUE!。
+     * 先把左侧收成数值（「-」/错误 → 0），再乘因子；0 由千分格式显示成「-」。
+     */
+    public static String safeMultiplyCoercingDash(String leftExpr, String factorRef) {
+        String factor = factorOrZero(factorRef);
+        String leftNum = "IFERROR((" + leftExpr + ")*1,0)";
+        return join(
+                "IFERROR(",
+                IND1 + leftNum,
+                IND1 + "* " + factor + ",",
+                IND1 + "0",
+                ")"
+        );
+    }
+
     /** 厂别比例等因子：空 / "-" / 引用异常 → 0；显式 0 仍为 0（跨厂按比例拆分）。 */
     public static String factorOrZero(String factorRef) {
         if (factorRef == null || factorRef.trim().isEmpty() || "0".equals(factorRef.trim())) {

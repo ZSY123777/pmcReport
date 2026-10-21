@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 7→8：10 月由月列进入近窗周列；数量 ÷4，良率/周期四周等于月值。
+ * 7→8：周列按表头平移；数量与良率都原样保留，不再把月值 ÷4 拆成四周。
  */
 class ModelProdSalesPersonalRollSupportTest {
 
@@ -47,7 +47,7 @@ class ModelProdSalesPersonalRollSupportTest {
     }
 
     @Test
-    void rollJulyToAugust_octoberMonthSplitsToWeeks() throws Exception {
+    void rollJulyToAugust_octoberWeeksCarryWithoutSplit() throws Exception {
         YearMonth july = YearMonth.of(2026, 7);
         YearMonth august = YearMonth.of(2026, 8);
         ModelProdSalesPersonalDateTemplateSupport.DateCols julyCols =
@@ -56,17 +56,19 @@ class ModelProdSalesPersonalRollSupportTest {
                 ModelProdSalesPersonalDateTemplateSupport.DateCols.of(august);
 
         YearMonth oct = YearMonth.of(2026, 10);
-        assertEquals(oct, julyCols.monthOnly.get(0));
-        assertEquals(oct, augCols.weekOnly.get(2));
+        int octJuly = julyCols.weekOnly.indexOf(oct);
+        int octAug = augCols.weekOnly.indexOf(oct);
+        assertEquals(3, octJuly);
+        assertEquals(2, octAug);
 
-        int octMonthCol = julyCols.monthStart;
+        int octWeek0 = julyCols.weekCol(octJuly, 0);
         List<String[]> rows = new ArrayList<>();
-        rows.add(buildBizRow(julyCols, "销售预测", octMonthCol, "100"));
-        rows.add(buildBizRow(julyCols, "瓶颈物料", octMonthCol, "40"));
-        rows.add(buildBizRow(julyCols, "Optics良率", octMonthCol, "0.98"));
-        rows.add(buildBizRow(julyCols, "Module 良率", octMonthCol, "0.95"));
-        rows.add(buildBizRow(julyCols, "Optics 周期", octMonthCol, "-4"));
-        rows.add(buildBizRow(julyCols, "Module 周期", octMonthCol, "2"));
+        rows.add(buildBizRow(julyCols, "销售预测", octWeek0, "100"));
+        rows.add(buildBizRow(julyCols, "瓶颈物料", octWeek0, "40"));
+        rows.add(buildBizRow(julyCols, "Optics良率", octWeek0, "0.98"));
+        rows.add(buildBizRow(julyCols, "Module 良率", octWeek0, "0.95"));
+        rows.add(buildBizRow(julyCols, "Optics 周期", octWeek0, "-4"));
+        rows.add(buildBizRow(julyCols, "Module 周期", octWeek0, "2"));
 
         byte[] julyBytes = ModelProdSalesPersonalDateTemplateSupport.buildStyledFromDataRows(july, rows);
         ModelProdSalesPersonalRollSupport.RollResult rolled =
@@ -79,21 +81,20 @@ class ModelProdSalesPersonalRollSupportTest {
             Sheet sheet = wb.getSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
             int hr = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
             Row header = sheet.getRow(hr);
-            // 8 月近窗第三月 = 10 月四周
-            int octWeek0 = augCols.weekCol(2, 0);
+            int augOct0 = augCols.weekCol(octAug, 0);
             assertEquals(
                     ModelProdSalesLayout.weekHeaderText(2026, 10, 0),
-                    header.getCell(octWeek0).getStringCellValue());
+                    header.getCell(augOct0).getStringCellValue());
 
             int bizCol = indexOf("业务分类");
-            assertEquals("25", cell(sheet, hr + 1, octWeek0)); // 销售 100/4
-            assertEquals("25", cell(sheet, hr + 1, augCols.weekCol(2, 3)));
-            assertEquals("10", cell(sheet, hr + 2, octWeek0)); // 瓶颈 40/4
-            assertEquals("0.98", cell(sheet, hr + 3, octWeek0)); // 良率原样
-            assertEquals("0.98", cell(sheet, hr + 3, augCols.weekCol(2, 3)));
-            assertEquals("0.95", cell(sheet, hr + 4, octWeek0));
-            assertEquals("-4", cell(sheet, hr + 5, octWeek0)); // 周期原样
-            assertEquals("2", cell(sheet, hr + 6, octWeek0));
+            assertEquals("100", cell(sheet, hr + 1, augOct0));
+            assertEquals("", cell(sheet, hr + 1, augCols.weekCol(octAug, 3)));
+            assertEquals("40", cell(sheet, hr + 2, augOct0));
+            assertEquals("0.98", cell(sheet, hr + 3, augOct0));
+            assertEquals("", cell(sheet, hr + 3, augCols.weekCol(octAug, 3)));
+            assertEquals("0.95", cell(sheet, hr + 4, augOct0));
+            assertEquals("-4", cell(sheet, hr + 5, augOct0));
+            assertEquals("2", cell(sheet, hr + 6, augOct0));
             assertEquals("销售预测", cell(sheet, hr + 1, bizCol));
         }
     }
@@ -209,6 +210,13 @@ class ModelProdSalesPersonalRollSupportTest {
         if (row == null || row.getCell(col0) == null) {
             return "";
         }
-        return row.getCell(col0).toString().trim();
+        org.apache.poi.ss.usermodel.Cell cell = row.getCell(col0);
+        if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.NUMERIC) {
+            double v = cell.getNumericCellValue();
+            if (v == Math.rint(v) && Math.abs(v) < 1.0e15) {
+                return String.valueOf((long) v);
+            }
+        }
+        return cell.toString().trim();
     }
 }

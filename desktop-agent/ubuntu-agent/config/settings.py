@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     )
 
     windows_executor_url: str = "http://127.0.0.1:18080"
-    # MaaFramework 引擎（Node，图像识别 RPA）。out_th_export / wms_flux_material_stock 由此承载。
+    # 仅本地 Windows 把外发泰国 / WMS 材料库存转给 Maa。正式环境改走本机 Playwright。
     maa_rpa_url: str = "http://127.0.0.1:18082"
     maa_rpa_poll_seconds: float = 3.0
     # FLUX 多厂区查询最长 15 分钟，整体超时留足余量
@@ -62,9 +62,9 @@ class Settings(BaseSettings):
     icord_username: str = "jinrong.lai"
     icord_password_credential_id: str = "IPORTAL_PASSWORD"
     icord_portal_url: str = "https://portal.innolight.com:50001/go/iCoRD"
-    # 外发泰国 / 管理中心超级管理员（Agent 固定用此账号登录）
-    filevault_username: str = "admin"
-    filevault_password_credential_id: str = "FILEVAULT_PASSWORD"
+    # 外发泰国页面「管理中心登录」：真实姓名，不是文件库配置超管 admin
+    filevault_username: str = "赖金荣"
+    filevault_password_credential_id: str = "OUTTH_PAGE_PASSWORD"
 
 
 settings = Settings()

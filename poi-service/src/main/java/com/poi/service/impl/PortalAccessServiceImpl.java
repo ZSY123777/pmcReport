@@ -162,6 +162,7 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         rolePageMapper.delete(new LambdaQueryWrapper<PortalRolePage>().eq(PortalRolePage::getRoleId, roleId));
         userRoleMapper.delete(new LambdaQueryWrapper<PortalUserRole>().eq(PortalUserRole::getRoleId, roleId));
         roleMapper.deleteById(roleId);
+        fileVaultAuthService.markAuthAlignDirty(null);
         audit(actor, "delete_role", "role", String.valueOf(roleId),
                 "删除角色 " + r.getRoleName() + " (" + r.getRoleKey() + ")", r);
     }
@@ -183,6 +184,7 @@ public class PortalAccessServiceImpl implements PortalAccessService {
             throw new IllegalArgumentException("角色不存在");
         }
         saveRolePagesInternal(roleId, pageKeys);
+        fileVaultAuthService.markAuthAlignDirty(null);
         audit(actor, "save_role_pages", "role", String.valueOf(roleId),
                 "更新角色页面权限 " + r.getRoleName() + " → " + (pageKeys == null ? 0 : pageKeys.size()) + " 页",
                 pageKeys);
@@ -248,6 +250,7 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         userRoleMapper.delete(new LambdaQueryWrapper<PortalUserRole>().eq(PortalUserRole::getUsername, name));
         if (roleIds == null || roleIds.isEmpty()) {
             audit(actor, "save_user_roles", "user", name, "清空用户角色 " + name, Collections.emptyList());
+            fileVaultAuthService.markAuthAlignDirty(name);
             return;
         }
         LinkedHashSet<Long> uniq = new LinkedHashSet<>(roleIds);
@@ -262,6 +265,7 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         }
         audit(actor, "save_user_roles", "user", name,
                 "分配用户角色 " + name + " → " + uniq.size() + " 个角色", uniq);
+        fileVaultAuthService.markAuthAlignDirty(name);
     }
 
     private void audit(String actor, String action, String targetType, String targetId,

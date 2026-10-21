@@ -151,11 +151,10 @@ const OUT_TH_MAA_STEPS = [
   { id: 'b10', type: 'maaClickField', config: { text: '姓名' } },
   { id: 'b11', type: 'maaInputText', config: { text: OUT_TH_USERNAME } },
   { id: 'b12', type: 'maaClickField', config: { text: '请输入密码' } },
-  { id: 'b13', type: 'maaInputSecret', config: { credentialId: 'FILEVAULT_PASSWORD' } },
+  { id: 'b13', type: 'maaInputSecret', config: { credentialId: 'OUTTH_PAGE_PASSWORD' } },
   { id: 'b14', type: 'maaClickText', config: { text: '登录' } },
   { id: 'b15', type: 'maaWait', config: { seconds: 1 } },
   { id: 'b16', type: 'maaScreenshot', config: { name: '登录后现场' } },
-  { id: 'b17', type: 'maaClickText', config: { text: '扩展' } },
   { id: 'b18', type: 'maaClickText', config: { text: '导出' } },
   { id: 'b19', type: 'maaWait', config: { seconds: 1 } },
   { id: 'b20', type: 'maaScreenshot', config: { name: '导出弹窗' } },
@@ -228,7 +227,7 @@ const PRESETS = [
     id: 'preset_out_th_export', businessType: 'out_th_export_ui', engine: 'maa',
     name: '外发泰国导出（Agent·图像识别）',
     description: 'MaaFramework（图像识别）驱动可见 Chrome：iPortal → iCoRD → 外发泰国 → 文件库登录 → 导出暂存',
-    inputMethod: 'Seize', steps: OUT_TH_MAA_STEPS,
+    inputMethod: 'Seize', screenshotEveryStep: true, steps: OUT_TH_MAA_STEPS,
   },
   {
     id: 'preset_wms_flux_material_stock', businessType: 'wms_flux_material_stock', engine: 'maa',
@@ -264,8 +263,8 @@ if (!tasks.list().some((t) => t.id === 'preset_out_th_export_direct')) {
 }
 
 const BUSINESS_TYPES = {
-  // 主业务「外发泰国导出」＝直连 API（可靠 + 跨平台 Linux 可跑），不再走脆弱的 UI 图像识别登录
-  out_th_export: { title: '外发泰国导出', taskId: 'preset_out_th_export_direct', feishuTitle: '【Agent 外发泰国导出】' },
+  // 主业务走 MFA 图像识别（与迁移过来的 RPA 预设一致），不用直连 API、也不用 Playwright 脚本
+  out_th_export: { title: '外发泰国导出', taskId: 'preset_out_th_export', feishuTitle: '【Agent 外发泰国导出】' },
   out_th_export_direct: { title: '外发泰国导出（直连）', taskId: 'preset_out_th_export_direct', feishuTitle: '【Agent 外发泰国导出·直连】' },
   // UI 图像识别版（保留，供人工在 Windows 交互式会话下校准/演示）
   out_th_export_ui: { title: '外发泰国导出（UI·Maa）', taskId: 'preset_out_th_export', feishuTitle: '【Agent 外发泰国导出·UI】' },
@@ -323,6 +322,11 @@ function startRun(task, meta = {}) {
   runs.add(run);
   const persist = () => runs.save();
   const onLog = (entry) => { run.logs.push(entry); bus.emit('log:' + run.id, entry); persist(); };
+  const onShot = (shots, traceDir) => {
+    run.screenshots = shots || [];
+    if (traceDir) run.traceDir = traceDir;
+    persist();
+  };
 
   let runner = runTask;
   if (task.engine === 'maa') {
@@ -331,7 +335,7 @@ function startRun(task, meta = {}) {
       const reason = (_maaRunnerErr && _maaRunnerErr.message) || 'MaaFramework 未加载';
       return Promise.resolve().then(() => {
         run.status = 'failed';
-        run.error = 'MaaFramework 仅支持 Windows：' + reason;
+        run.error = 'MFA 引擎未加载：' + reason;
         run.finishedAt = new Date().toISOString();
         persist(); bus.emit('done:' + run.id, run);
         return run;
@@ -339,12 +343,13 @@ function startRun(task, meta = {}) {
     }
     runner = m.runTask;
   }
-  runner(task, run.id, onLog, { dataDir: DATA_DIR, baseUrl: BASE_URL, commandId: run.commandId })
+  runner(task, run.id, onLog, { dataDir: DATA_DIR, baseUrl: BASE_URL, commandId: run.commandId, onShot })
     .then((result) => {
       run.status = result.ok ? 'success' : 'failed';
       run.error = result.error || null;
       run.vars = result.vars || {};
       run.screenshots = result.screenshots || [];
+      run.traceDir = result.traceDir || run.traceDir || null;
       run.staged = result.staged || [];
       run.finishedAt = new Date().toISOString();
       persist(); bus.emit('done:' + run.id, run);

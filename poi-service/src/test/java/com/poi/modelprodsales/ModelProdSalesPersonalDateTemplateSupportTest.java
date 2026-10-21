@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 日期模板：向前滚 24 月（可跨年）；近 3 月周列；历史本年优先、不足 3 月补上年。
+ * 日期模板：向前滚 24 月全部展开为周列；历史本年优先、不足 3 月补上年。
  */
 class ModelProdSalesPersonalDateTemplateSupportTest {
 
@@ -32,23 +32,21 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
 
         ModelProdSalesPersonalDateTemplateSupport.DateCols cols =
                 ModelProdSalesPersonalDateTemplateSupport.DateCols.of(anchor);
-        assertEquals(3, cols.weekOnly.size());
+        assertEquals(24, cols.weekOnly.size());
         assertEquals(YearMonth.of(2026, 7), cols.weekOnly.get(0));
-        assertEquals(YearMonth.of(2026, 9), cols.weekOnly.get(2));
-        assertEquals(21, cols.monthOnly.size());
-        assertEquals(YearMonth.of(2026, 10), cols.monthOnly.get(0));
-        assertEquals(YearMonth.of(2028, 6), cols.monthOnly.get(20));
-        // 时间序：历史周（折叠）→ 近窗周 → 远月，无桥接
+        assertEquals(YearMonth.of(2028, 6), cols.weekOnly.get(23));
+        assertEquals(0, cols.monthOnly.size());
+        // 时间序：历史周（折叠）→ 滚动周，无月列、无桥接
         assertEquals(cols.fixedCount, cols.historyStart);
         assertEquals(6, cols.historyWeeks.size());
         assertEquals(24, cols.historyCount);
         assertEquals(cols.historyStart + 24, cols.weekStart);
-        assertEquals(12, cols.weekCount);
-        assertEquals(cols.weekStart + 12, cols.monthStart);
-        assertEquals(21, cols.monthCount);
+        assertEquals(96, cols.weekCount);
+        assertEquals(cols.weekStart + 96, cols.monthStart);
+        assertEquals(0, cols.monthCount);
         assertEquals(YearMonth.of(2026, 1), cols.historyWeeks.get(0));
         assertEquals(YearMonth.of(2026, 6), cols.historyWeeks.get(5));
-        assertEquals(cols.fixedCount + 24 + 12 + 21, cols.totalCols);
+        assertEquals(cols.fixedCount + 24 + 96, cols.totalCols);
     }
 
     @Test
@@ -75,7 +73,7 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
     }
 
     @Test
-    void dateTemplate_headersChronologicalWeeksThenMonths_noBridge() throws Exception {
+    void dateTemplate_headersChronologicalWeeksOnly_noBridge() throws Exception {
         byte[] master = buildMaster("P001");
         byte[] pcs = buildPcs("项目_PCS_DP_DETAIL_备份", "P001");
 
@@ -112,7 +110,18 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
                 }
             }
             assertTrue(modelCol >= 0);
-            assertEquals(40 * 256, sheet.getColumnWidth(modelCol), "机种-DP/MRP 列宽应在大纲折叠后仍生效");
+            assertEquals(18 * 256, sheet.getColumnWidth(modelCol), "机种-DP/MRP 列宽应在大纲折叠后仍生效");
+            Row dataRow = sheet.getRow(ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW);
+            assertTrue(dataRow.getCell(modelCol).getCellStyle().getWrapText(), "业务分类左侧列应自动换行");
+            int bizCol = -1;
+            for (int i = 0; i < ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length; i++) {
+                if ("业务分类".equals(ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS[i])) {
+                    bizCol = i;
+                    break;
+                }
+            }
+            assertTrue(bizCol > modelCol);
+            assertTrue(!dataRow.getCell(bizCol).getCellStyle().getWrapText(), "业务分类列本身不换行");
             assertEquals(18f, header.getHeightInPoints(), 0.1f);
 
             YearMonth firstWeekMonth = expect.weekOnly.get(0);
@@ -127,14 +136,16 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
                             expect.weekOnly.get(2).getYear(), expect.weekOnly.get(2).getMonthValue(), 3),
                     header.getCell(expect.weekStart + 11).getStringCellValue());
 
-            YearMonth firstMonth = expect.monthOnly.get(0);
+            YearMonth lastWeekMonth = expect.weekOnly.get(expect.weekOnly.size() - 1);
             assertEquals(
-                    ModelProdSalesLayout.monthHeaderText(firstMonth.getYear(), firstMonth.getMonthValue()),
-                    header.getCell(expect.monthStart).getStringCellValue());
-            YearMonth lastMonth = expect.monthOnly.get(expect.monthOnly.size() - 1);
-            assertEquals(
-                    ModelProdSalesLayout.monthHeaderText(lastMonth.getYear(), lastMonth.getMonthValue()),
-                    header.getCell(expect.monthStart + expect.monthCount - 1).getStringCellValue());
+                    ModelProdSalesLayout.weekHeaderText(
+                            lastWeekMonth.getYear(), lastWeekMonth.getMonthValue(), 3),
+                    header.getCell(expect.weekStart + expect.weekCount - 1).getStringCellValue());
+            assertEquals(0, expect.monthCount);
+            for (int c = expect.weekStart; c < expect.totalCols; c++) {
+                String v = header.getCell(c) == null ? "" : header.getCell(c).getStringCellValue();
+                assertTrue(v.contains("/"), "滚动区应全是周列，col=" + c + " header=" + v);
+            }
 
             // 无 Total / 桥接列
             for (int c = expect.historyStart; c < expect.totalCols; c++) {

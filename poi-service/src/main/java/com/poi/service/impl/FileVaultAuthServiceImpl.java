@@ -1,7 +1,9 @@
 package com.poi.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.poi.auth.FileVaultAuthAlignGate;
 import com.poi.auth.FileVaultLoginRateLimiter;
 import com.poi.auth.FileVaultTokenRuntimeCache;
 import com.poi.config.FileVaultAuthProperties;
@@ -23,24 +25,31 @@ import com.poi.mapper.FileVaultTokenMapper;
 import com.poi.mapper.FileVaultUserMapper;
 import com.poi.mapper.OutThPageAdminMapper;
 import com.poi.mapper.PortalUserRoleMapper;
+import com.poi.outth.OutThRolePermissionService;
 import com.poi.service.FileVaultAuthService;
+import com.poi.service.PortalAccessService;
 import com.poi.util.HttpRequestUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import javax.annotation.PostConstruct;
 import javax.servlet.http.HttpServletRequest;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 
 @Slf4j
@@ -59,6 +68,8 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
   private static final String ACTION_ADMIN_ENABLE = "admin_enable_user";
   private static final String ACTION_ADMIN_RESET_PWD = "admin_reset_password";
   private static final String ACTION_ADMIN_UPDATE = "admin_update_user";
+  private static final String ACTION_ADMIN_REVOKE_TOKEN = "admin_revoke_token";
+  private static final String ACTION_ALIGN = "align_replace";
 
   @Autowired
   private FileVaultUserMapper userMapper;
@@ -95,6 +106,17 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
   @Autowired
   private FileVaultLoginRateLimiter loginRateLimiter;
+
+  @Autowired
+  private FileVaultAuthAlignGate authAlignGate;
+
+  @Autowired
+  @Lazy
+  private PortalAccessService portalAccessService;
+
+  @Autowired
+  @Lazy
+  private OutThRolePermissionService outThRolePermissionService;
 
   @PostConstruct
   @Override
@@ -414,7 +436,8 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     String uri = request == null ? null : request.getRequestURI();
 
     if (row != null) {
-      writeLoginLog(row.getUserId(), row.getUsername(), ACTION_LOGOUT, true, trimmed, ip, ua, uri, "主动退出");
+      authAlignGate.ack(row.getUsername());
+      writeLoginLog(row.getUserId(), row.getUsername(), ACTION_LOGOUT, true, trimmed, ip, ua, uri, "主动退出并对齐会话");
       if (row.getUserId() != null) {
         revokeTokensForUser(row.getUserId());
       } else if (StringUtils.hasText(row.getUsername())) {
@@ -472,22 +495,342 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     return days > 0 ? days : 30;
   }
 
+  @Override
+  public Map<String, Object> pageManagedTokens(String username, String status, int page, int size) {
+    int pageNo = Math.max(page, 1);
+    int pageSize = Math.min(Math.max(size, 1), 100);
+    LambdaQueryWrapper<FileVaultToken> qw = new LambdaQueryWrapper<>();
+    if (StringUtils.hasText(username)) {
+      qw.like(FileVaultToken::getUsername, username.trim());
+    }
+    String st = status == null ? "" : status.trim();
+    if (StringUtils.hasText(st) && !"all".equalsIgnoreCase(st)) {
+      qw.eq(FileVaultToken::getStatus, st);
+    }
+    qw.orderByDesc(FileVaultToken::getId);
+    Page<FileVaultToken> result = tokenMapper.selectPage(new Page<>(pageNo, pageSize), qw);
+    List<Map<String, Object>> list = new ArrayList<>();
+    if (result.getRecords() != null) {
+      for (FileVaultToken row : result.getRecords()) {
+        list.add(toTokenView(row));
+      }
+    }
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("list", list);
+    out.put("total", result.getTotal());
+    out.put("page", pageNo);
+    out.put("size", pageSize);
+    out.put("totalTruncated", false);
+    return out;
+  }
+
+  @Override
+  public long countActiveTokens() {
+    Long n = tokenMapper.selectCount(new LambdaQueryWrapper<FileVaultToken>()
+        .eq(FileVaultToken::getStatus, TOKEN_STATUS_ACTIVE));
+    return n == null ? 0L : n;
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
+  public void revokeManagedToken(Long id, String actor, HttpServletRequest request) {
+    if (id == null) {
+      throw new IllegalArgumentException("请指定要吊销的登录");
+    }
+    FileVaultToken row = tokenMapper.selectById(id);
+    if (row == null) {
+      throw new IllegalArgumentException("登录记录不存在");
+    }
+    if (!TOKEN_STATUS_ACTIVE.equalsIgnoreCase(String.valueOf(row.getStatus()))) {
+      throw new IllegalArgumentException("这条登录已经不是有效状态");
+    }
+    row.setStatus("revoked");
+    tokenMapper.updateById(row);
+    if (StringUtils.hasText(row.getToken())) {
+      tokenRuntimeCache.remove(row.getToken());
+    }
+    String ip = HttpRequestUtils.clientIp(request);
+    String ua = HttpRequestUtils.userAgent(request);
+    String uri = request == null ? null : request.getRequestURI();
+    writeLoginLog(row.getUserId(), row.getUsername(), ACTION_ADMIN_REVOKE_TOKEN, true, row.getToken(),
+        ip, ua, uri, "系统记录中心吊销登录，操作人 " + (actor == null ? "" : actor.trim()));
+  }
+
+  private Map<String, Object> toTokenView(FileVaultToken row) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("id", row.getId());
+    m.put("userId", row.getUserId());
+    m.put("username", row.getUsername());
+    m.put("status", row.getStatus());
+    m.put("clientIp", row.getClientIp());
+    m.put("loginIp", row.getLoginIp());
+    m.put("loginAt", row.getLoginAt() == null ? null : row.getLoginAt().toString().replace('T', ' '));
+    m.put("lastUsedAt", row.getLastUsedAt() == null ? null : row.getLastUsedAt().toString().replace('T', ' '));
+    m.put("alignedAt", row.getAlignedAt() == null ? null : row.getAlignedAt().toString().replace('T', ' '));
+    m.put("useCount", row.getUseCount());
+    m.put("createdAt", row.getCreatedAt() == null ? null : row.getCreatedAt().toString().replace('T', ' '));
+    return m;
+  }
+
+  @Override
+  public void markAuthAlignDirty(String username) {
+    authAlignGate.markDirty(username);
+  }
+
+  @Override
+  public boolean isAuthAlignDirty(String username) {
+    return authAlignGate.isDirty(username);
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
+  public Map<String, Object> alignSession(String token, String reason, HttpServletRequest request) {
+    if ("logout".equalsIgnoreCase(reason == null ? "" : reason.trim())) {
+      logout(token, request);
+      Map<String, Object> out = new LinkedHashMap<>();
+      out.put("loggedOut", true);
+      out.put("changed", false);
+      out.put("replaced", false);
+      return out;
+    }
+    if (!StringUtils.hasText(token)) {
+      throw new IllegalArgumentException("未登录");
+    }
+    String trimmed = token.trim();
+    FileVaultToken row = tokenMapper.selectActiveByToken(trimmed);
+    if (row == null) {
+      tokenRuntimeCache.remove(trimmed);
+      throw new IllegalArgumentException("登录已失效，请重新登录");
+    }
+    if (isTokenExpired(row)) {
+      revokeTokenEntity(row);
+      throw new IllegalArgumentException("登录已过期，请重新登录");
+    }
+
+    AlignSnapshot snapshot = buildAlignSnapshot(row);
+    if (!snapshot.enabled) {
+      if (row.getUserId() != null) {
+        revokeTokensForUser(row.getUserId());
+      } else {
+        revokeTokenEntity(row);
+      }
+      throw new IllegalArgumentException("账号已禁用，请重新登录");
+    }
+
+    boolean hadDigest = StringUtils.hasText(row.getAlignDigest());
+    boolean differs = hadDigest && !snapshot.digest.equals(row.getAlignDigest());
+    LocalDateTime now = LocalDateTime.now();
+    if (!differs) {
+      row.setUsername(snapshot.username);
+      row.setAlignDigest(snapshot.digest);
+      row.setAlignedAt(now);
+      persistAlign(row);
+      authAlignGate.ack(snapshot.username);
+      return alignView(row, snapshot, false, false);
+    }
+
+    FileVaultToken issued = issueReplacementToken(row, snapshot, now, request);
+    revokeTokenEntity(row);
+    authAlignGate.ack(snapshot.username);
+    String ip = HttpRequestUtils.clientIp(request);
+    String ua = HttpRequestUtils.userAgent(request);
+    String uri = request == null ? null : request.getRequestURI();
+    writeLoginLog(issued.getUserId(), issued.getUsername(), ACTION_ALIGN, true, issued.getToken(), ip, ua, uri,
+        "会话对齐发现差异，已换发 token");
+    log.info("会话对齐已换发 token user={}", issued.getUsername());
+    return alignView(issued, snapshot, true, true);
+  }
+
+  private void retargetActiveTokens(Long userId, String newUsername) {
+    if (userId == null || !StringUtils.hasText(newUsername)) {
+      return;
+    }
+    LambdaQueryWrapper<FileVaultToken> qw = new LambdaQueryWrapper<>();
+    qw.eq(FileVaultToken::getUserId, userId).eq(FileVaultToken::getStatus, TOKEN_STATUS_ACTIVE);
+    List<FileVaultToken> tokens = tokenMapper.selectList(qw);
+    String name = newUsername.trim();
+    if (tokens != null) {
+      for (FileVaultToken t : tokens) {
+        if (t == null || !StringUtils.hasText(t.getToken())) {
+          continue;
+        }
+        t.setUsername(name);
+        tokenMapper.updateById(t);
+        tokenRuntimeCache.putFromEntity(t);
+      }
+    }
+    markAuthAlignDirty(name);
+  }
+
+  private FileVaultToken issueReplacementToken(FileVaultToken previous, AlignSnapshot snapshot,
+                                               LocalDateTime now, HttpServletRequest request) {
+    FileVaultToken row = new FileVaultToken();
+    row.setToken(UUID.randomUUID().toString().replace("-", ""));
+    row.setUserId(previous.getUserId());
+    row.setUsername(snapshot.username);
+    row.setStatus(TOKEN_STATUS_ACTIVE);
+    row.setClientIp(HttpRequestUtils.clientIp(request));
+    row.setUserAgent(HttpRequestUtils.userAgent(request));
+    row.setLoginIp(previous.getLoginIp());
+    row.setLoginAt(previous.getLoginAt() != null ? previous.getLoginAt() : now);
+    row.setLastUsedAt(now);
+    row.setUseCount(previous.getUseCount() == null ? 1 : previous.getUseCount());
+    row.setCreatedAt(now);
+    row.setAlignDigest(snapshot.digest);
+    row.setAlignedAt(now);
+    tokenMapper.insert(row);
+    tokenRuntimeCache.putFromEntity(row);
+    return row;
+  }
+
+  private void persistAlign(FileVaultToken row) {
+    try {
+      tokenMapper.updateById(row);
+      tokenRuntimeCache.putFromEntity(row);
+    } catch (Exception e) {
+      log.warn("写入 token 对齐摘要失败：{}", e.getMessage());
+      tokenRuntimeCache.putFromEntity(row);
+    }
+  }
+
+  private Map<String, Object> alignView(FileVaultToken row, AlignSnapshot snapshot, boolean changed, boolean replaced) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("loggedOut", false);
+    out.put("changed", changed);
+    out.put("replaced", replaced);
+    out.put("token", row.getToken());
+    out.put("username", snapshot.username);
+    out.put("isManager", snapshot.manager);
+    out.put("enabled", snapshot.enabled);
+    out.put("remark", snapshot.remark);
+    out.put("pageKeys", snapshot.pageKeys);
+    return out;
+  }
+
+  private AlignSnapshot buildAlignSnapshot(FileVaultToken row) {
+    AlignSnapshot snap = new AlignSnapshot();
+    snap.enabled = true;
+    snap.remark = "";
+    if (row.getUserId() != null) {
+      FileVaultUser user = userMapper.selectById(row.getUserId());
+      if (user == null || Boolean.FALSE.equals(user.getEnabled())) {
+        snap.enabled = false;
+        snap.username = user == null ? String.valueOf(row.getUsername()) : user.getUsername();
+      } else {
+        snap.username = user.getUsername();
+        snap.remark = user.getRemark() == null ? "" : user.getRemark().trim();
+      }
+    } else {
+      snap.username = row.getUsername();
+    }
+    if (!StringUtils.hasText(snap.username)) {
+      snap.username = "";
+    } else {
+      snap.username = snap.username.trim();
+    }
+    snap.manager = isManager(snap.username);
+    snap.pageKeys = new ArrayList<>();
+    if (snap.enabled) {
+      try {
+        Map<String, Object> visible = portalAccessService.myVisiblePages(snap.username);
+        Object keys = visible == null ? null : visible.get("pageKeys");
+        if (keys instanceof List) {
+          for (Object k : (List<?>) keys) {
+            if (k != null && StringUtils.hasText(String.valueOf(k))) {
+              snap.pageKeys.add(String.valueOf(k).trim());
+            }
+          }
+        }
+      } catch (Exception e) {
+        log.warn("对齐时读取页面权限失败 user={}：{}", snap.username, e.getMessage());
+      }
+      Collections.sort(snap.pageKeys);
+    }
+    snap.outTh = loadOutThFlags(snap.username, snap.enabled);
+    snap.digest = sha256(canonicalAlign(snap));
+    return snap;
+  }
+
+  private String loadOutThFlags(String username, boolean enabled) {
+    if (!enabled || !StringUtils.hasText(username) || outThRolePermissionService == null) {
+      return "";
+    }
+    try {
+      Map<String, Boolean> flags = outThRolePermissionService.permissionsForUser(username);
+      if (flags == null || flags.isEmpty()) {
+        return "";
+      }
+      TreeMap<String, Boolean> sorted = new TreeMap<>();
+      for (Map.Entry<String, Boolean> e : flags.entrySet()) {
+        if (e.getKey() != null) {
+          sorted.put(e.getKey(), Boolean.TRUE.equals(e.getValue()));
+        }
+      }
+      StringBuilder sb = new StringBuilder();
+      for (Map.Entry<String, Boolean> e : sorted.entrySet()) {
+        if (sb.length() > 0) {
+          sb.append(',');
+        }
+        sb.append(e.getKey()).append('=').append(e.getValue() ? '1' : '0');
+      }
+      return sb.toString();
+    } catch (Exception e) {
+      log.warn("对齐时读取外发泰国权限失败 user={}：{}", username, e.getMessage());
+      return "";
+    }
+  }
+
+  private static String canonicalAlign(AlignSnapshot snap) {
+    return "v1\n"
+        + "username=" + snap.username + '\n'
+        + "enabled=" + snap.enabled + '\n'
+        + "remark=" + snap.remark + '\n'
+        + "manager=" + snap.manager + '\n'
+        + "pages=" + String.join(",", snap.pageKeys) + '\n'
+        + "outth=" + snap.outTh;
+  }
+
+  private static String sha256(String raw) {
+    try {
+      MessageDigest md = MessageDigest.getInstance("SHA-256");
+      byte[] dig = md.digest(String.valueOf(raw).getBytes(StandardCharsets.UTF_8));
+      StringBuilder sb = new StringBuilder(dig.length * 2);
+      for (byte b : dig) {
+        sb.append(String.format("%02x", b));
+      }
+      return sb.toString();
+    } catch (Exception e) {
+      return Integer.toHexString(String.valueOf(raw).hashCode());
+    }
+  }
+
+  private static final class AlignSnapshot {
+    private String username;
+    private boolean enabled;
+    private boolean manager;
+    private String remark;
+    private List<String> pageKeys;
+    private String outTh;
+    private String digest;
+  }
+
   private boolean isTokenExpired(FileVaultToken row) {
     if (row == null) {
       return true;
     }
-    LocalDateTime base = row.getLoginAt() != null ? row.getLoginAt() : row.getCreatedAt();
-    if (base == null) {
-      return false;
-    }
-    return base.plusDays(tokenTtlDays()).isBefore(LocalDateTime.now());
+    return isSessionExpired(row.getAlignedAt(), row.getLoginAt() != null ? row.getLoginAt() : row.getCreatedAt());
   }
 
   private boolean isCachedTokenExpired(FileVaultTokenRuntimeCache.CachedToken cached) {
     if (cached == null) {
       return true;
     }
-    LocalDateTime base = cached.getLoginAt();
+    return isSessionExpired(cached.getAlignedAt(), cached.getLoginAt());
+  }
+
+  /** 对齐成功后续期；还没对齐过的，仍从登录时间起算 */
+  private boolean isSessionExpired(LocalDateTime alignedAt, LocalDateTime loginAt) {
+    LocalDateTime base = alignedAt != null ? alignedAt : loginAt;
     if (base == null) {
       return false;
     }
@@ -595,15 +938,17 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     if (renamed) {
       syncUsernameReferences(oldName, user.getUsername());
     }
-    // 改名或改密后一律吊销会话，避免 token.username 与 user 表分裂
-    if (renamed || pwdChanged) {
+    // 改密必须重新登录；只改姓名则改写在线 token 并立刻对齐换发，不踢下线
+    if (pwdChanged) {
       revokeTokensForUser(user.getId());
+    } else if (renamed) {
+      retargetActiveTokens(user.getId(), user.getUsername());
     }
 
     StringBuilder detail = new StringBuilder("个人中心更新");
     if (renamed) {
       detail.append("：姓名 ").append(oldName).append(" → ").append(user.getUsername());
-      detail.append("（已吊销旧登录态）");
+      detail.append(pwdChanged ? "（已吊销旧登录态）" : "（已对齐换发 token）");
     } else {
       detail.append("：").append(user.getUsername());
     }
@@ -619,6 +964,17 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     out.put("isManager", isManager(user.getUsername()));
     out.put("renamed", renamed);
     out.put("passwordChanged", pwdChanged);
+    if (!pwdChanged && renamed) {
+      try {
+        Map<String, Object> aligned = alignSession(token, "permission", request);
+        if (aligned != null && aligned.get("token") != null) {
+          out.put("token", aligned.get("token"));
+          out.put("replaced", aligned.get("replaced"));
+        }
+      } catch (Exception e) {
+        log.warn("改姓名后对齐会话失败：{}", e.getMessage());
+      }
+    }
     return out;
   }
 
@@ -752,8 +1108,10 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     String uri = request == null ? null : request.getRequestURI();
 
     String oldName = user.getUsername();
+    String oldRemark = user.getRemark() == null ? "" : user.getRemark().trim();
     boolean renamed = false;
     boolean pwdChanged = false;
+    boolean remarkChanged = false;
 
     if (StringUtils.hasText(username)) {
       String newName = username.trim();
@@ -784,7 +1142,9 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     }
 
     if (remark != null) {
-      user.setRemark(StringUtils.hasText(remark) ? remark.trim() : null);
+      String nextRemark = StringUtils.hasText(remark) ? remark.trim() : "";
+      remarkChanged = !nextRemark.equals(oldRemark);
+      user.setRemark(nextRemark.isEmpty() ? null : nextRemark);
     }
 
     user.setUpdatedAt(LocalDateTime.now());
@@ -793,20 +1153,27 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     if (renamed) {
       syncUsernameReferences(oldName, user.getUsername());
     }
-    // 改名或改密后一律吊销会话，避免 token.username 与 user 表分裂
-    if (renamed || pwdChanged) {
+    // 改密必须重新登录；改姓名或备注只标记对齐，在线用户无感换发
+    if (pwdChanged) {
       revokeTokensForUser(userId);
+    } else if (renamed) {
+      retargetActiveTokens(user.getId(), user.getUsername());
+    } else if (remarkChanged) {
+      markAuthAlignDirty(user.getUsername());
     }
 
     StringBuilder detail = new StringBuilder("更新用户");
     if (renamed) {
       detail.append("：姓名 ").append(oldName).append(" → ").append(user.getUsername());
-      detail.append("（已吊销旧登录态）");
+      detail.append(pwdChanged ? "（已吊销旧登录态）" : "（已触发会话对齐）");
     } else {
       detail.append("：").append(user.getUsername());
     }
     if (pwdChanged) {
       detail.append("（已改密码）");
+    }
+    if (remarkChanged && !pwdChanged) {
+      detail.append("（备注已更新，已触发会话对齐）");
     }
     writeLoginLog(mgr.getUserId(), mgr.getUsername(), ACTION_ADMIN_UPDATE, true, token, ip, ua, uri, detail.toString());
     return toUserView(user);

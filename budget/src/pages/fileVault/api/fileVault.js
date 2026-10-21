@@ -6,7 +6,7 @@
 
 import axios from 'axios'
 
-import { AUTH_WITH_CREDENTIALS, authHeaders, clearAuth, formatApiError, attachAuthRequest } from '@fileVaultAuth'
+import { AUTH_WITH_CREDENTIALS, authHeaders, clearAuth, formatApiError, attachAuthRequest, watchAuthAlign } from '@fileVaultAuth'
 
 
 
@@ -35,6 +35,7 @@ const request = axios.create({
 
 
 request.interceptors.request.use(config => attachAuthRequest(config))
+watchAuthAlign(request)
 
 
 

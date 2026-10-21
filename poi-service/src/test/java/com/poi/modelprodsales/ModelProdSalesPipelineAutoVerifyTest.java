@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 自动流水线验收：个人填报 → 适配 → 数据版生成 → 无公式+预期数值 → 纯数据汇总。
+ * 自动流水线验收：个人填报 → 适配 → 数据版生成（厂别表数值、汇总保留公式）→ 纯数据汇总。
  * <p>脚本：{@code poi-service/scripts/verify-mps-pipeline.ps1}</p>
  */
 class ModelProdSalesPipelineAutoVerifyTest {
@@ -73,7 +73,10 @@ class ModelProdSalesPipelineAutoVerifyTest {
             assertNotNull(summary, "应有产销汇总");
 
             assertNoFormulaInDynArea(plant, "厂别表");
-            assertNoFormulaInDynArea(summary, "产销汇总");
+            assertHasFormulaInDynArea(summary, "产销汇总");
+            Sheet group = wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+            assertNotNull(group, "应有集团汇总");
+            assertHasFormulaInDynArea(group, "集团汇总");
 
             double dp = numericAt(plant, ModelProdSalesLayout.ITEM_DP_PLAN, EXPECT_LAND);
             assertEquals(EXPECT_DP, dp, 0.51, "DP@" + EXPECT_LAND);
@@ -201,6 +204,30 @@ class ModelProdSalesPipelineAutoVerifyTest {
             }
         }
         assertEquals(0, formulas, label + " 动态区不应有活公式，实际=" + formulas);
+    }
+
+    private static void assertHasFormulaInDynArea(Sheet sheet, String label) {
+        ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(YEARS);
+        int firstDyn = ModelProdSalesHeaderCatalog.plantFixedCount();
+        if (firstDyn <= 0) {
+            firstDyn = cols.monthStart();
+        }
+        int lastCol = cols.totalCols() - 1;
+        int start = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int formulas = 0;
+        for (int r = start; r <= sheet.getLastRowNum(); r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            for (int c = firstDyn; c <= lastCol; c++) {
+                Cell cell = row.getCell(c);
+                if (cell != null && cell.getCellType() == CellType.FORMULA) {
+                    formulas++;
+                }
+            }
+        }
+        assertTrue(formulas > 0, label + " 动态区应保留活公式");
     }
 
     private static double numericAt(Sheet sheet, int itemIdx, String weekLabel) {

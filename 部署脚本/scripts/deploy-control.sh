@@ -99,7 +99,7 @@ PY
 
 cmd_list() {
   python3 - "$DEPLOY_DIR" "$AGENT_DIR" <<'PY'
-import json, sys
+import json, re, sys
 from pathlib import Path
 deploy_dir, agent_dir = Path(sys.argv[1]), Path(sys.argv[2])
 releases = deploy_dir / 'releases'
@@ -112,9 +112,19 @@ if lf.is_file():
         labels = json.loads(lf.read_text(encoding='utf-8'))
     except Exception:
         labels = {}
+
+def version_rank(ver):
+    matched = re.match(r'^(\d{1,2})(\d{2})(\d{3})$', ver or '')
+    if not matched:
+        return 0
+    month, day, seq = int(matched.group(1)), int(matched.group(2)), int(matched.group(3))
+    if not (1 <= month <= 12 and 1 <= day <= 31):
+        return 0
+    return month * 100000 + day * 1000 + seq
+
 items = []
 if releases.is_dir():
-    for d in sorted(releases.iterdir(), key=lambda p: p.name, reverse=True):
+    for d in releases.iterdir():
         if not d.is_dir():
             continue
         mf = d / 'manifest.json'
@@ -138,6 +148,7 @@ if releases.is_dir():
             'isLastSuccess': d.name == last_ok,
             'markStatus': mark_status,
         })
+items.sort(key=lambda it: (it.get('builtAt') or '', version_rank(it.get('version'))), reverse=True)
 jobs = []
 jf = deploy_dir / 'deploy-jobs.json'
 if jf.is_file():

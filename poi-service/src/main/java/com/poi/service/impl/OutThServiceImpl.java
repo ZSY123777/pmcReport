@@ -2672,6 +2672,13 @@ public class OutThServiceImpl implements OutThService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> saveAdminRemarks(Long formId, Map<String, Object> payload, String username) {
+        requirePerm(username, OutThRolePermissionService.P_CHANGE_STATUS, "仅物料管理员可填写表单备注与物料备注");
+        return outThFormOperations.saveAdminRemarks(formId, payload, username, loadCustomsModelKeySet());
+    }
+
+    @Override
     public List<Map<String, Object>> listExtendedEntryHistory(String keyword, Integer limit) {
         return outThFormOperations.listExtendedEntryHistory(keyword, limit);
     }

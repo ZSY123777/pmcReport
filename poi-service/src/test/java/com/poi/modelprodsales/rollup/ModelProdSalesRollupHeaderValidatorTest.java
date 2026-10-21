@@ -56,14 +56,20 @@ class ModelProdSalesRollupHeaderValidatorTest {
     }
 
     @Test
-    void inferPeriodFromHeaders_weekSuffixFallback_skipsHistory() {
-        List<String> headers = List.of(
-                "部门",
-                "26/1/1", "26/2/1", "26/3/1", "26/4/1", "26/5/1", "26/6/1",
-                "26/7/1", "26/8/1", "26/9/1",
-                "26/10/1", "26/11/1", "26/12/1");
+    void inferPeriodFromHeaders_allWeekWindow_lastMonthMinus23() {
+        List<String> headers = new java.util.ArrayList<>();
+        headers.add("部门");
+        for (int m = 1; m <= 6; m++) {
+            headers.add(com.poi.modelprodsales.integrate.ModelProdSalesLayout.weekHeaderText(2026, m, 0));
+        }
+        YearMonth cursor = YearMonth.of(2026, 8);
+        for (int i = 0; i < 24; i++) {
+            YearMonth ym = cursor.plusMonths(i);
+            headers.add(com.poi.modelprodsales.integrate.ModelProdSalesLayout.weekHeaderText(
+                    ym.getYear(), ym.getMonthValue(), 0));
+        }
         YearMonth inferred = ModelProdSalesRollupHeaderValidator.inferPeriodFromHeaders(headers);
-        assertEquals(YearMonth.of(2026, 10), inferred);
+        assertEquals(YearMonth.of(2026, 8), inferred);
     }
 
     @Test

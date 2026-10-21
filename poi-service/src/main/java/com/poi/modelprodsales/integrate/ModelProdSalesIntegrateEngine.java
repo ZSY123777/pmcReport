@@ -415,6 +415,16 @@ public class ModelProdSalesIntegrateEngine {
             integrateLog.stat("summary_blocks", totalBlocks);
             integrateLog.stat("summary_total_columns", ModelProdSalesLayout.totalColCount(years));
 
+            integrateLog.beginStep("补齐厂别表 1000/2000/5000/6000");
+            ensureStandardPlantSheets(wb, years, integrateLog);
+            integrateLog.endStep("补齐厂别表 1000/2000/5000/6000");
+            integrateLog.beginStep("项目瓶颈物料改为 SUM 分厂");
+            ModelProdSalesProjectBottleneckRollupSupport.rewriteFromPlants(
+                    wb, bundleSheet, bundleIndex, projectRecords,
+                    java.util.Arrays.asList(ModelProdSalesConstants.SALES_FORECAST_PLANT_IDS),
+                    integrateLog);
+            integrateLog.endStep("项目瓶颈物料改为 SUM 分厂");
+
             integrateLog.beginStep("裁剪最终工作簿 Sheet");
             List<String> finalSheets = ModelProdSalesFinalWorkbookTrimSupport.trimToProdSalesAndOutputs(
                     wb, formulaMode, integrateLog);
@@ -439,9 +449,9 @@ public class ModelProdSalesIntegrateEngine {
             integrateLog.endStep("检查厂别/汇总：瓶颈投产-物料 ≤ 投产计划-DP（超限标红）");
 
             if (!formulaMode) {
-                integrateLog.beginStep("数据版：厂别表与汇总公式算值并固化为数值");
+                integrateLog.beginStep("数据版：厂别表公式算值并固化为数值（汇总与集团汇总保留公式）");
                 ModelProdSalesFormulaValueFlattener.flattenOutputSheets(wb, integrateLog);
-                integrateLog.endStep("数据版：厂别表与汇总公式算值并固化为数值");
+                integrateLog.endStep("数据版：厂别表公式算值并固化为数值（汇总与集团汇总保留公式）");
             }
 
             integrateLog.beginStep("输出 xlsx 文件");
@@ -536,6 +546,30 @@ public class ModelProdSalesIntegrateEngine {
         for (int i = wb.getNumberOfSheets() - 1; i >= 0; i--) {
             if (ModelProdSalesConstants.isGeneratedOutputSheet(wb.getSheetName(i))) {
                 wb.removeSheetAt(i);
+            }
+        }
+    }
+
+    /** 四个标准厂别都出表；没有数据套时只保留表头和顶部 Total。 */
+    private static void ensureStandardPlantSheets(XSSFWorkbook wb, List<Integer> years,
+                                                  ModelProdSalesIntegrateLog log) {
+        if (wb == null) {
+            return;
+        }
+        ModelProdSalesStyles styles = new ModelProdSalesStyles(wb);
+        for (String plantId : ModelProdSalesConstants.SALES_FORECAST_PLANT_IDS) {
+            String name = ModelProdSalesConstants.plantOutputSheetName(plantId);
+            if (wb.getSheet(name) != null) {
+                continue;
+            }
+            ModelProdSalesSheetBuilder.buildOutputSheet(
+                    wb, name, years, false, true, java.util.Collections.<ModelProdSalesRecord>emptyList(),
+                    null, null, null,
+                    null, null, null,
+                    null, null, null, null,
+                    null, null, null, styles);
+            if (log != null) {
+                log.info("厂别 " + name + " 无数据套，已生成空表（表头）");
             }
         }
     }

@@ -33,6 +33,9 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
         String username = resolveUsername(request);
         if (StringUtils.hasText(username)) {
             request.setAttribute("fileVaultUsername", username);
+            if (shouldSignalAlign(request) && fileVaultAuthService.isAuthAlignDirty(username)) {
+                response.setHeader(FileVaultAuthCookies.ALIGN_HEADER, "1");
+            }
             return true;
         }
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
@@ -56,6 +59,17 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
         return "/file-vault/auth/login".equals(uri)
                 || "/file-vault/auth/register".equals(uri)
                 || "/file-vault/auth/usernames".equals(uri);
+    }
+
+    /** 对齐/注销响应本身不再打标记，避免刚对齐完又被要求对齐一次 */
+    private static boolean shouldSignalAlign(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        if (uri == null) {
+            return false;
+        }
+        return !uri.endsWith("/file-vault/auth/align")
+                && !uri.endsWith("/file-vault/auth/logout")
+                && !uri.endsWith("/file-vault/auth/change-password");
     }
 
     /**

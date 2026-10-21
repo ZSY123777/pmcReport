@@ -7,6 +7,7 @@ import org.apache.poi.ss.usermodel.Workbook;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -159,6 +160,27 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
         }
     }
 
+    /** 厂别页签按厂别号数值排，空表也不打乱。5001 不走这里。 */
+    public static int plantSheetSortKey(String name) {
+        if (name == null) {
+            return Integer.MAX_VALUE;
+        }
+        String t = name.trim();
+        int end = t.length();
+        int start = end;
+        while (start > 0 && Character.isDigit(t.charAt(start - 1))) {
+            start--;
+        }
+        if (start == end) {
+            return Integer.MAX_VALUE;
+        }
+        try {
+            return Integer.parseInt(t.substring(start));
+        } catch (NumberFormatException ex) {
+            return Integer.MAX_VALUE;
+        }
+    }
+
     private static void orderFinalSheets(Workbook wb) {
         List<String> publicFront = new ArrayList<>();
         List<String> publicTail = new ArrayList<>();
@@ -202,12 +224,14 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
                 && wb.getSheetIndex(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) >= 0) {
             wb.setSheetOrder(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME, order++);
         }
+        plantNames.sort(Comparator.comparingInt(ModelProdSalesFinalWorkbookTrimSupport::plantSheetSortKey)
+                .thenComparing(n -> n == null ? "" : n));
         for (String name : plantNames) {
             if (wb.getSheetIndex(name) >= 0) {
                 wb.setSheetOrder(name, order++);
             }
         }
-        // 5001 等透传公共 Sheet：始终放末尾，不参与公式
+        // 5001 等透传公共 Sheet：始终放在 1000→6000 之后，不参与公式
         for (String name : publicTail) {
             if (wb.getSheetIndex(name) >= 0) {
                 wb.setSheetOrder(name, order++);

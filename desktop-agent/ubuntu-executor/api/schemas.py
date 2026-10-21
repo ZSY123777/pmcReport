@@ -104,6 +104,18 @@ class BrowserSelectorBody(BaseModel):
     exact: bool = False
 
 
+class BrowserFluxPlantsBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    plants: str = "1000,2000,5000,5001"
+
+
+class BrowserFluxWaitBody(BaseModel):
+    requestId: str | None = None
+    actionId: str | None = None
+    timeout: float = 2.0
+
+
 class BrowserLoginBody(BaseModel):
     requestId: str | None = None
     actionId: str | None = None
@@ -177,10 +189,12 @@ class BrowserSwitchTabBody(BaseModel):
 class BrowserDownloadBody(BaseModel):
     requestId: str | None = None
     actionId: str | None = None
-    text: str
+    text: str = ""
     directory: str | None = None
     pattern: str = "*.xlsx"
     timeout: float = 90.0
+    clickOnly: bool = False
+    pollOnly: bool = False
 
 
 class FileOpenBody(BaseModel):

@@ -3,13 +3,10 @@ package com.poi.modelprodsales.integrate;
 import com.poi.modelprodsales.ModelProdSalesPercentSupport;
 import org.apache.poi.ss.usermodel.Sheet;
 
-import java.time.YearMonth;
-
 /**
  * 与 {@link ModelProdSalesBundleWeekFactIndex} 同一套近/远窗规则，但返回数值供跨厂比较。
  * <ul>
- *   <li>数量：远窗月÷4；近窗优先周；空/- → 0</li>
- *   <li>比例：周优先回退月；行/列缺失用 {@code whenMissing}；格空/- 在 {@link #ratio} 中视为 whenMissing</li>
+ *   <li>数量、比例都只读周列，不再把月列÷4。空/- → 数量 0、比例 whenMissing</li>
  *   <li>{@link #ratioIfPresent}：空/-/缺行 → null，便于「两侧皆有值才比较」</li>
  * </ul>
  */
@@ -63,55 +60,7 @@ final class ModelProdSalesBundleWeekNumericFacts {
         if (row == null) {
             return null;
         }
-        Double weekVal = readLabel(row, weekLabel, !quantity);
-        String monthLabel = ModelProdSalesBundleWeekFactIndex.monthLabelOfWeek(weekLabel);
-        Double monthVal = monthLabel == null ? null : readLabel(row, monthLabel, !quantity);
-        YearMonth ym = ModelProdSalesBundleWeekFactIndex.yearMonthOfWeek(weekLabel);
-        YearMonth anchor = ModelProdSalesLayout.periodAnchor();
-        boolean far = ym != null && anchor != null
-                && ModelProdSalesPeriodWindow.isFarMonthWindow(ym, anchor);
-        boolean near = ym != null && anchor != null
-                && ModelProdSalesPeriodWindow.isNearWeekWindow(ym, anchor);
-
-        if (far && monthVal != null) {
-            if (quantity) {
-                return monthVal / 4.0;
-            }
-            if (weekVal != null && !isBlankish(weekVal)) {
-                return weekVal;
-            }
-            return monthVal;
-        }
-
-        if (near) {
-            if (weekVal != null) {
-                if (!quantity && isBlankish(weekVal) && monthVal != null) {
-                    return monthVal;
-                }
-                return weekVal;
-            }
-            if (monthVal != null) {
-                return quantity ? monthVal / 4.0 : monthVal;
-            }
-            return null;
-        }
-
-        if (weekVal != null) {
-            if (!quantity && isBlankish(weekVal) && monthVal != null) {
-                return monthVal;
-            }
-            if (monthVal == null || !quantity) {
-                return weekVal;
-            }
-            if (!isBlankish(weekVal)) {
-                return weekVal;
-            }
-            return monthVal / 4.0;
-        }
-        if (monthVal != null) {
-            return quantity ? monthVal / 4.0 : monthVal;
-        }
-        return null;
+        return readLabel(row, weekLabel, !quantity);
     }
 
     private Double readLabel(int row0, String label, boolean asRatio) {

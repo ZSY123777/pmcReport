@@ -19,6 +19,8 @@ public final class FileVaultAuthCookies {
     public static final String LEGACY_COOKIE_NAME = "fv_auth_token";
     /** 前端 token 兜底专用头，避免占用通用 Authorization */
     public static final String AUTH_HEADER = "X-Budget-Fv-Auth";
+    /** 权限或资料已变，前端应无感调用对齐接口换发/续期 */
+    public static final String ALIGN_HEADER = "X-Budget-Fv-Align";
     /** 站点根路径，避免 Path=/poi-api 在部分反代/浏览器下 Cookie 未随页面请求保留 */
     public static final String COOKIE_PATH = "/";
     private static final int MAX_AGE_SECONDS = 30 * 24 * 60 * 60;

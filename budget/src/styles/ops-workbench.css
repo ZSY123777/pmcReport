@@ -294,6 +294,12 @@ html.ops-embed-root #app {
   border-color: rgba(46, 116, 168, 0.28);
 }
 
+.ops-badge--warn {
+  color: #9a6700;
+  background: #fff8e6;
+  border-color: #f0d78c;
+}
+
 .ops-badge--fail {
   color: var(--ops-danger);
   background: var(--ops-danger-soft);
@@ -460,11 +466,26 @@ html.ops-embed-root #app {
   color: var(--ops-text-muted);
 }
 
-.ops-page .el-button--primary {
+/* 只改实心主按钮。plain 共用同一组变量，若一起覆盖，蓝字会落在蓝底上。 */
+.ops-page .el-button--primary:not(.is-plain):not(.is-link):not(.is-text) {
+  --el-button-text-color: #fff;
+  --el-button-hover-text-color: #fff;
   --el-button-bg-color: var(--ops-primary);
   --el-button-border-color: var(--ops-primary);
   --el-button-hover-bg-color: #276694;
   --el-button-hover-border-color: #276694;
+}
+
+.ops-page .el-button--primary.is-plain {
+  --el-button-text-color: var(--ops-primary);
+  --el-button-bg-color: var(--ops-primary-soft);
+  --el-button-border-color: var(--ops-primary);
+  --el-button-hover-text-color: #fff;
+  --el-button-hover-bg-color: var(--ops-primary);
+  --el-button-hover-border-color: var(--ops-primary);
+  --el-button-active-text-color: #fff;
+  --el-button-active-bg-color: #276694;
+  --el-button-active-border-color: #276694;
 }
 
 .ops-page .el-input__wrapper,

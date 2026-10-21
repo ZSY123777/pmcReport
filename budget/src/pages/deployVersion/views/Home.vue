@@ -112,12 +112,20 @@
           </section>
 
           <section class="dv-table-wrap">
-            <div class="dv-card-title">版本列表（releases/）</div>
+            <div class="dv-card-title">版本列表（按构建时间倒序）</div>
             <div v-if="!releases.length" class="dv-empty-hint">
               本地暂无已登记版本。每次 <code>win-run.bat</code> 成功后会自动登记一条；也可手动运行
               <code>部署脚本/scripts/register-local-deploy-version.ps1</code>
             </div>
-            <el-table v-else :data="releases" stripe border size="small" height="360">
+            <el-table
+              v-else
+              :data="releases"
+              stripe
+              border
+              size="small"
+              height="360"
+              :default-sort="{ prop: 'builtAt', order: 'descending' }"
+            >
               <el-table-column prop="version" label="版本号" min-width="220">
                 <template #default="{ row }">
                   <span class="mono">{{ row.version }}</span>
@@ -127,7 +135,14 @@
                   <el-tag v-if="row.markStatus === 'failed'" size="small" type="danger" class="dv-tag">已标失败</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column prop="builtAt" label="构建时间" min-width="160" />
+              <el-table-column
+                prop="builtAt"
+                label="构建时间"
+                min-width="160"
+                sortable
+                :sort-method="compareBuiltAt"
+                :sort-orders="['descending', 'ascending']"
+              />
               <el-table-column prop="gitCommit" label="Git" width="90">
                 <template #default="{ row }">
                   <span class="mono">{{ shortSha(row.gitCommit) }}</span>
@@ -211,6 +226,29 @@ import {
   DEPLOY_SWITCH_ESTIMATE_SEC
 } from '../api'
 
+function releaseSortMillis(row) {
+  const parsed = Date.parse(row && row.builtAt ? row.builtAt : '')
+  if (!Number.isNaN(parsed)) return parsed
+  return versionChronologyRank(row && row.version)
+}
+
+/** 月+日+序号。字符串比较会把 923001 排在 1012001 前面。 */
+function versionChronologyRank(version) {
+  const matched = String(version || '').match(/^(\d{1,2})(\d{2})(\d{3})$/)
+  if (!matched) return 0
+  const month = Number(matched[1])
+  const day = Number(matched[2])
+  const seq = Number(matched[3])
+  if (month < 1 || month > 12 || day < 1 || day > 31) return 0
+  return Date.UTC(2000, month - 1, day, 0, 0, seq)
+}
+
+function compareReleaseNewestFirst(a, b) {
+  const byTime = releaseSortMillis(b) - releaseSortMillis(a)
+  if (byTime !== 0) return byTime
+  return versionChronologyRank(b && b.version) - versionChronologyRank(a && a.version)
+}
+
 export default {
   name: 'DeployVersionHome',
   components: { FileVaultAuthShell },
@@ -253,7 +291,9 @@ export default {
       return this.overview?.lastSuccessVersion || ''
     },
     releases() {
-      return Array.isArray(this.overview?.releases) ? this.overview.releases : []
+      const rows = Array.isArray(this.overview?.releases) ? this.overview.releases.slice() : []
+      rows.sort((a, b) => compareReleaseNewestFirst(a, b))
+      return rows
     },
     jobs() {
       return Array.isArray(this.overview?.recentJobs) ? this.overview.recentJobs : []
@@ -308,6 +348,9 @@ export default {
       } finally {
         this.loading = false
       }
+    },
+    compareBuiltAt(a, b) {
+      return compareReleaseNewestFirst(b, a)
     },
     shortSha(v) {
       const s = String(v || '')

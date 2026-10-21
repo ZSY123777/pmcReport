@@ -3,7 +3,6 @@
     <header class="ops-header">
       <div class="ops-header__title">
         <h1>材料库存导出</h1>
-        <p>解析入口：①用户上传 ②Agent「WMS材料库存导出（新）」联动 · 表头须与 FLUX 标准一致</p>
       </div>
       <div class="ops-header__actions">
         <el-select

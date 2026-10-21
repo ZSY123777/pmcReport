@@ -137,7 +137,7 @@ public class AgentBusinessService {
                 list("打开浏览器，登录 iPortal", "进入 iCoRD 系统", "打开「物料 / 外发泰国」",
                         "切换到 /outTH/ 路径", "完成文件库登录（如需要）", "打开扩展 / 导出",
                         "点击开始导出", "文件暂存 → 推送飞书"),
-                "网页执行：主要在 Chrome / iCoRD 页面内完成。",
+                "正式环境在 Ubuntu 本机打开浏览器执行（iPortal → iCoRD → 外发泰国 → 导出）。本地 Windows 仍走 Maa。",
                 "iPortal → iCoRD → 外发泰国 → 扩展导出 → 飞书",
                 "完整链路：下发 out_th_export → Agent 登录 iPortal → 进 iCoRD → 物料/外发泰国 → 切 /outTH/ → 文件库登录 → 扩展/导出 → 开始导出 → 暂存 → poi-service 推飞书。查询反馈用同一 commandId=OUTTH-EXPORT-001。",
                 now));
@@ -153,7 +153,7 @@ public class AgentBusinessService {
                         "正常尺寸：表头全选→导出→导出所选→确认所有页→导出配置「导出」→后台下载「下载」→等完成再下文件并暂存",
                         "poi-service 自动解析入库「材料库存」（原文件归档，可全量导出）",
                         "推送飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3"),
-                "网页执行：FLUX WMS；SUCCESS 后自动导入材料库存页；下载若弹出「保留」需人工点一次。",
+                "正式环境在 Ubuntu 本机打开浏览器执行 FLUX。本地 Windows 仍走 Maa。SUCCESS 后自动导入材料库存页。",
                 "iPortal → FLUX WMS → PMC材料库存 → 导出 → 入库材料库存页 → PMC飞书",
                 "完整链路：打开门户 → WMS(新)/直开 FLUX → E265P4 登录 → PMC材料库存查询(新-PMC) → 厂区（本地仅 2000，生产 1000/2000/5000/5001）查询 → 全选导出 → 暂存 → poi-service 自动解析入库「材料库存」并推飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3。",
                 now));
@@ -165,7 +165,7 @@ public class AgentBusinessService {
                 list("打开或激活 Chrome", "打开 WMS 登录页", "账号 E11073 登录（厂区苏州）",
                         "打开材料库存查询页", "填写料号、fac=1000 并搜索", "点 Total（新开物料追溯标签）",
                         "留在新标签，不回查询页", "点击「导出All库存」并暂存", "推送飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3"),
-                "Ubuntu/Windows 均可：Scheme B 无头 Playwright（旧 server21）；Total 会新开标签，「导出All库存」在新标签；有头 Chrome 若弹出「保留」下载提示，可能需人工点一次。",
+                "正式环境在 Ubuntu 本机打开浏览器执行旧 server21（Total 新开标签后点「导出All库存」）。本地 Windows 仍走 Maa。",
                 "WMS(旧) → 材料库存查询 → Total新标签导出 → PMC 飞书群",
                 "完整链路（旧）：打开 server21 → 厂区苏州登录 → 材料库存查询 → 料号/fac 搜索 → 点 Total 新开标签 → 在新标签点导出All库存 → 暂存后推飞书群 oc_359ce8d4f71deb6b4c41f7368c3cc3f3。生产 Ubuntu 与外发泰国同为本机 Playwright。",
                 now));

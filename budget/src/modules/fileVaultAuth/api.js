@@ -1,9 +1,21 @@
 import axios from 'axios'
-import { attachAuthRequest, clearAuth, getToken, getUsername, saveAuth } from './session'
+import {
+  attachAuthRequest,
+  clearAuth,
+  getToken,
+  getUsername,
+  notifyAuthExpired,
+  saveAuth,
+  trackAlign,
+  watchAuthAlign,
+  currentAuthEpoch,
+  FV_AUTH_ALIGNED_EVENT
+} from './session'
 import { pickServerMessage } from './apiError'
 
 const authAxios = axios.create()
 authAxios.interceptors.request.use(attachAuthRequest)
+watchAuthAlign(authAxios)
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 
@@ -83,13 +95,65 @@ export async function register(username, password) {
 
 export async function logout() {
   try {
-    await authAxios.post(`${POI_BASE_URL}/file-vault/auth/logout`, null, {
+    await authAxios.post(`${POI_BASE_URL}/file-vault/auth/align`, { reason: 'logout' }, {
       withCredentials: true
     })
+  } catch {
+    try {
+      await authAxios.post(`${POI_BASE_URL}/file-vault/auth/logout`, null, {
+        withCredentials: true
+      })
+    } catch {
+      /* 本地仍要清掉 */
+    }
   } finally {
     // 无论后端是否成功，本地 token / 会话必须清掉
     clearAuth()
   }
+}
+
+/**
+ * 把当前登录和库里的用户资料、权限对一下。
+ * 没差异：原 token 继续有效并续期。有差异：换发 token，调用方无感替换。
+ */
+export async function alignSession(reason = 'interval') {
+  return trackAlign(async () => {
+    const epoch = currentAuthEpoch()
+    try {
+      const data = await callAuthApi(
+        authAxios.post(`${POI_BASE_URL}/file-vault/auth/align`, { reason }),
+        '会话对齐失败'
+      )
+      if (epoch !== currentAuthEpoch()) {
+        // 对齐飞着的时候用户已经注销：清掉这次响应可能写回的 Cookie
+        authAxios.post(`${POI_BASE_URL}/file-vault/auth/logout`, null, { withCredentials: true }).catch(() => {})
+        return data
+      }
+      if (data?.loggedOut) {
+        clearAuth()
+        notifyAuthExpired()
+        return data
+      }
+      saveAuth({
+        username: data?.username,
+        isManager: !!data?.isManager,
+        token: data?.token || undefined
+      })
+      if (data?.changed && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(FV_AUTH_ALIGNED_EVENT, { detail: data }))
+      }
+      return data
+    } catch (e) {
+      if (epoch !== currentAuthEpoch()) throw e
+      const status = e?.response?.status
+      const code = Number(e?.code ?? e?.response?.data?.code)
+      if (status === 401 || code === 401) {
+        clearAuth()
+        notifyAuthExpired()
+      }
+      throw e
+    }
+  })
 }
 
 export async function fetchCurrentUser() {
@@ -122,7 +186,7 @@ export async function changePassword(oldPassword, newPassword) {
   )
 }
 
-/** 个人中心：改姓名 / 改密码（至少一项）。改名或改密码后均需重新登录（后端会吊销 token）。 */
+/** 个人中心：改姓名 / 改密码（至少一项）。改密后重新登录；只改姓名则换发 token，保持登录。 */
 export async function changeProfile({ username, oldPassword, newPassword } = {}) {
   const body = {}
   if (username != null && String(username).trim()) {
@@ -138,14 +202,13 @@ export async function changeProfile({ username, oldPassword, newPassword } = {})
     authAxios.post(`${POI_BASE_URL}/file-vault/auth/change-profile`, body),
     '修改资料失败'
   )
-  // 改名/改密后端都会吊销会话，本地登录态必须清掉，避免旧 token 继续写文件
-  if (data?.passwordChanged || data?.renamed) {
+  if (data?.passwordChanged) {
     clearAuth()
   } else if (data?.username) {
     saveAuth({
       username: data.username,
       isManager: !!data.isManager,
-      token: getToken() || undefined
+      token: data.token || getToken() || undefined
     })
   }
   return data

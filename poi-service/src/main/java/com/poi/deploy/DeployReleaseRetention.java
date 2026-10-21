@@ -45,12 +45,13 @@ public final class DeployReleaseRetention {
         try (Stream<Path> stream = Files.list(releasesDir)) {
             stream.filter(Files::isDirectory).forEach(dir -> {
                 String version = dir.getFileName().toString();
-                rows.add(new ReleaseRow(version, dir, readSortKey(dir, objectMapper)));
+                rows.add(new ReleaseRow(version, dir, readBuiltAt(dir, objectMapper), lastModifiedMillis(dir)));
             });
         }
 
-        rows.sort(Comparator.comparing(ReleaseRow::getSortKey, Comparator.reverseOrder())
-                .thenComparing(ReleaseRow::getVersion, Comparator.reverseOrder()));
+        rows.sort((a, b) -> DeployReleaseOrder.compareNewestFirst(
+                a.getBuiltAt(), a.getFallbackEpoch(), a.getVersion(),
+                b.getBuiltAt(), b.getFallbackEpoch(), b.getVersion()));
 
         Set<String> keepSet = new HashSet<>();
         for (int i = 0; i < rows.size() && i < keep; i++) {
@@ -73,14 +74,10 @@ public final class DeployReleaseRetention {
         return removed;
     }
 
-    private static String readSortKey(Path releaseDir, ObjectMapper objectMapper) {
+    private static String readBuiltAt(Path releaseDir, ObjectMapper objectMapper) {
         Path manifest = releaseDir.resolve("manifest.json");
         if (!Files.isRegularFile(manifest)) {
-            try {
-                return String.valueOf(Files.getLastModifiedTime(releaseDir).toMillis());
-            } catch (IOException e) {
-                return releaseDir.getFileName().toString();
-            }
+            return "";
         }
         try {
             JsonNode node = objectMapper.readTree(manifest.toFile());
@@ -90,10 +87,14 @@ public final class DeployReleaseRetention {
             }
         } catch (Exception ignored) {
         }
+        return "";
+    }
+
+    private static long lastModifiedMillis(Path path) {
         try {
-            return String.valueOf(Files.getLastModifiedTime(releaseDir).toMillis());
+            return Files.getLastModifiedTime(path).toMillis();
         } catch (IOException e) {
-            return releaseDir.getFileName().toString();
+            return 0L;
         }
     }
 
@@ -144,12 +145,14 @@ public final class DeployReleaseRetention {
     private static final class ReleaseRow {
         private final String version;
         private final Path path;
-        private final String sortKey;
+        private final String builtAt;
+        private final long fallbackEpoch;
 
-        ReleaseRow(String version, Path path, String sortKey) {
+        ReleaseRow(String version, Path path, String builtAt, long fallbackEpoch) {
             this.version = version;
             this.path = path;
-            this.sortKey = sortKey;
+            this.builtAt = builtAt;
+            this.fallbackEpoch = fallbackEpoch;
         }
 
         String getVersion() {
@@ -160,8 +163,12 @@ public final class DeployReleaseRetention {
             return path;
         }
 
-        String getSortKey() {
-            return sortKey;
+        String getBuiltAt() {
+            return builtAt;
+        }
+
+        long getFallbackEpoch() {
+            return fallbackEpoch;
         }
     }
 }

@@ -99,10 +99,34 @@
                 <code class="ops-mono">{{ row.scheduleLabel || '—' }}</code>
               </template>
             </el-table-column>
-            <el-table-column prop="description" label="说明" min-width="180" show-overflow-tooltip />
-            <el-table-column label="操作" width="200" fixed="right">
+            <el-table-column prop="description" label="说明" min-width="160" show-overflow-tooltip />
+            <el-table-column label="最近运行" min-width="200">
+              <template #default="{ row }">
+                <div v-if="row.lastRunAt" class="st-last-run">
+                  <span class="ops-badge" :class="lastRunBadgeClass(row.lastRunStatus)">
+                    {{ lastRunStatusLabel(row.lastRunStatus) }}
+                  </span>
+                  <span class="st-last-run__meta">{{ formatRunAt(row.lastRunAt) }}</span>
+                  <span v-if="row.lastRunDurationMs != null" class="st-last-run__meta">
+                    · {{ formatDuration(row.lastRunDurationMs) }}
+                  </span>
+                </div>
+                <span v-else class="st-muted">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="320" fixed="right">
               <template #default="{ row }">
                 <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+                <el-button link type="primary" @click="openRuns(row)">运行日志</el-button>
+                <el-button
+                  v-if="row.locallySchedulable !== false"
+                  link
+                  type="primary"
+                  :loading="row._runBusy"
+                  @click="runNow(row)"
+                >
+                  立马执行
+                </el-button>
                 <el-button
                   v-if="row.enabled"
                   link
@@ -177,6 +201,100 @@
         <el-button type="primary" :loading="editSaving" @click="saveEdit">保存</el-button>
       </template>
     </el-dialog>
+
+    <el-drawer
+      v-model="runsVisible"
+      :title="runsTitle"
+      size="720px"
+      destroy-on-close
+      class="st-runs-drawer"
+      @closed="onRunsClosed"
+    >
+      <div class="st-runs-toolbar">
+        <el-button size="small" :loading="runsLoading" @click="loadRuns">刷新</el-button>
+        <span class="st-muted">共 {{ runsTotal }} 条 · 每个任务保留最近 200 条</span>
+      </div>
+      <el-table
+        v-loading="runsLoading"
+        :data="runRows"
+        size="small"
+        border
+        stripe
+        height="calc(100vh - 180px)"
+        empty-text="暂无运行日志"
+        @row-click="openRunDetail"
+      >
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <span class="ops-badge" :class="lastRunBadgeClass(row.status)">
+              {{ lastRunStatusLabel(row.status) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="触发" width="88">
+          <template #default="{ row }">
+            {{ triggerLabel(row.triggerType) }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="triggeredBy" label="操作者" width="100" show-overflow-tooltip />
+        <el-table-column label="开始时间" min-width="160">
+          <template #default="{ row }">{{ formatRunAt(row.startedAt) }}</template>
+        </el-table-column>
+        <el-table-column label="耗时" width="90">
+          <template #default="{ row }">{{ formatDuration(row.durationMs) }}</template>
+        </el-table-column>
+        <el-table-column prop="message" label="摘要" min-width="160" show-overflow-tooltip />
+        <el-table-column label="操作" width="80" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click.stop="openRunDetail(row)">详情</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div class="st-runs-pager">
+        <el-pagination
+          background
+          small
+          layout="prev, pager, next"
+          :total="runsTotal"
+          :page-size="runsPageSize"
+          :current-page="runsPage"
+          @current-change="onRunsPageChange"
+        />
+      </div>
+    </el-drawer>
+
+    <el-dialog
+      v-model="detailVisible"
+      title="运行详情"
+      width="720px"
+      destroy-on-close
+      class="st-detail-dialog"
+    >
+      <div v-if="runDetail" class="st-detail">
+        <div class="st-detail__row"><span>任务</span><strong>{{ runDetail.taskName || runDetail.taskId }}</strong></div>
+        <div class="st-detail__row">
+          <span>状态</span>
+          <strong>
+            <span class="ops-badge" :class="lastRunBadgeClass(runDetail.status)">
+              {{ lastRunStatusLabel(runDetail.status) }}
+            </span>
+          </strong>
+        </div>
+        <div class="st-detail__row"><span>触发</span><strong>{{ triggerLabel(runDetail.triggerType) }}</strong></div>
+        <div class="st-detail__row"><span>操作者</span><strong>{{ runDetail.triggeredBy || '—' }}</strong></div>
+        <div class="st-detail__row"><span>开始</span><strong>{{ formatRunAt(runDetail.startedAt) }}</strong></div>
+        <div class="st-detail__row"><span>结束</span><strong>{{ formatRunAt(runDetail.finishedAt) }}</strong></div>
+        <div class="st-detail__row"><span>耗时</span><strong>{{ formatDuration(runDetail.durationMs) }}</strong></div>
+        <div class="st-detail__row"><span>摘要</span><strong>{{ runDetail.message || '—' }}</strong></div>
+        <div class="st-detail__block">
+          <div class="st-detail__label">详情</div>
+          <pre class="st-detail__pre">{{ runDetail.detail || '（无更多详情）' }}</pre>
+        </div>
+      </div>
+      <template #footer>
+        <el-button type="primary" @click="detailVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -191,9 +309,12 @@ import {
   isManager as readIsManager
 } from '@fileVaultAuth'
 import {
+  fetchScheduledTaskRunDetail,
+  fetchScheduledTaskRuns,
   fetchScheduledTasks,
   pauseScheduledTask,
   resumeScheduledTask,
+  runScheduledTaskNow,
   updateScheduledTask
 } from '../api'
 
@@ -220,10 +341,23 @@ export default {
       editVisible: false,
       editSaving: false,
       editForm: null,
+      runsVisible: false,
+      runsLoading: false,
+      runsTaskId: '',
+      runsTaskName: '',
+      runRows: [],
+      runsTotal: 0,
+      runsPage: 1,
+      runsPageSize: 50,
+      detailVisible: false,
+      runDetail: null,
       _parentAuthHandler: null
     }
   },
   computed: {
+    runsTitle() {
+      return this.runsTaskName ? `运行日志 · ${this.runsTaskName}` : '运行日志'
+    },
     serviceOptions() {
       return [...new Set(this.rows.map((r) => r.service).filter(Boolean))].sort()
     },
@@ -258,6 +392,37 @@ export default {
       if (type === 'fixedDelay') return '固定间隔'
       if (type === 'fixedRate') return '固定频率'
       return type || '—'
+    },
+    triggerLabel(type) {
+      if (type === 'manual') return '手动'
+      if (type === 'schedule') return '调度'
+      return type || '—'
+    },
+    lastRunStatusLabel(status) {
+      if (status === 'success') return '成功'
+      if (status === 'failed') return '失败'
+      if (status === 'running') return '执行中'
+      if (status === 'skipped') return '跳过'
+      return status || '—'
+    },
+    lastRunBadgeClass(status) {
+      if (status === 'success') return 'ops-badge--ok'
+      if (status === 'failed') return 'ops-badge--fail'
+      if (status === 'running') return 'ops-badge--warn'
+      return 'ops-badge--muted'
+    },
+    formatRunAt(v) {
+      if (!v) return '—'
+      const s = String(v).replace('T', ' ').replace('Z', '')
+      return s.length > 19 ? s.slice(0, 19) : s
+    },
+    formatDuration(ms) {
+      if (ms == null || ms === '') return '—'
+      const n = Number(ms)
+      if (!Number.isFinite(n)) return '—'
+      if (n < 1000) return `${Math.round(n)}ms`
+      if (n < 60000) return `${(n / 1000).toFixed(1)}s`
+      return `${Math.floor(n / 60000)}m${Math.round((n % 60000) / 1000)}s`
     },
     acceptUser(data) {
       this.authenticated = true
@@ -355,7 +520,11 @@ export default {
       this.errorText = ''
       try {
         const data = await fetchScheduledTasks()
-        this.rows = (Array.isArray(data?.items) ? data.items : []).map((r) => ({ ...r, _busy: false }))
+        this.rows = (Array.isArray(data?.items) ? data.items : []).map((r) => ({
+          ...r,
+          _busy: false,
+          _runBusy: false
+        }))
         this.summary = {
           total: data?.summary?.total ?? this.rows.length,
           active: data?.summary?.active ?? 0,
@@ -446,6 +615,77 @@ export default {
       } finally {
         row._busy = false
       }
+    },
+    async runNow(row) {
+      if (row.locallySchedulable === false) {
+        ElMessage.warning('跨服务任务不能在本页立刻执行')
+        return
+      }
+      try {
+        await ElMessageBox.confirm(
+          `确定立刻执行「${row.name}」？\n不改变暂停/运行状态，结果可在「运行日志」查看。`,
+          '立马执行',
+          { type: 'warning', confirmButtonText: '立刻执行', cancelButtonText: '取消' }
+        )
+      } catch {
+        return
+      }
+      row._runBusy = true
+      try {
+        const data = await runScheduledTaskNow(row.id)
+        ElMessage.success(data?.message || '已触发立刻执行')
+        await this.load()
+      } catch (e) {
+        ElMessage.error(e?.message || '立刻执行失败')
+      } finally {
+        row._runBusy = false
+      }
+    },
+    openRuns(row) {
+      this.runsTaskId = row.id
+      this.runsTaskName = row.name || row.id
+      this.runsPage = 1
+      this.runsVisible = true
+      this.loadRuns()
+    },
+    onRunsClosed() {
+      this.runsTaskId = ''
+      this.runsTaskName = ''
+      this.runRows = []
+      this.runsTotal = 0
+    },
+    async loadRuns() {
+      if (!this.runsTaskId) return
+      this.runsLoading = true
+      try {
+        const data = await fetchScheduledTaskRuns({
+          taskId: this.runsTaskId,
+          page: this.runsPage,
+          pageSize: this.runsPageSize
+        })
+        this.runRows = Array.isArray(data?.items) ? data.items : []
+        this.runsTotal = Number(data?.total) || 0
+      } catch (e) {
+        this.runRows = []
+        this.runsTotal = 0
+        ElMessage.error(e?.message || '加载运行日志失败')
+      } finally {
+        this.runsLoading = false
+      }
+    },
+    onRunsPageChange(p) {
+      this.runsPage = p
+      this.loadRuns()
+    },
+    async openRunDetail(row) {
+      if (!row?.id) return
+      try {
+        const data = await fetchScheduledTaskRunDetail(row.id)
+        this.runDetail = data
+        this.detailVisible = true
+      } catch (e) {
+        ElMessage.error(e?.message || '加载运行详情失败')
+      }
     }
   }
 }
@@ -474,6 +714,59 @@ export default {
 .st-form-warn { font-size: 12px; color: var(--ops-warning); line-height: 1.5; }
 .st-mono-input :deep(input) {
   font-family: var(--ops-font-mono);
+}
+.st-last-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.st-last-run__meta,
+.st-muted {
+  color: var(--ops-text-muted);
+  font-size: 12px;
+}
+.st-runs-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.st-runs-pager {
+  margin-top: 10px;
+  display: flex;
+  justify-content: flex-end;
+}
+.st-detail__row {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.st-detail__row > span {
+  color: var(--ops-text-muted);
+}
+.st-detail__block {
+  margin-top: 12px;
+}
+.st-detail__label {
+  font-size: 12px;
+  color: var(--ops-text-muted);
+  margin-bottom: 6px;
+}
+.st-detail__pre {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 360px;
+  overflow: auto;
+  background: #f5f7fa;
+  border: 1px solid var(--ops-border, #d5dee8);
+  border-radius: 6px;
+  font-family: var(--ops-font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 @media (max-width: 900px) {
   .st-search { width: 100%; }

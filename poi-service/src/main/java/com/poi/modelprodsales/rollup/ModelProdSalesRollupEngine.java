@@ -5,6 +5,7 @@ import com.poi.modelprodsales.ModelProdSalesPersonalDateTemplateSupport;
 import com.poi.modelprodsales.ModelProdSalesPoiBootstrap;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnGrouping;
+import com.poi.modelprodsales.integrate.ModelProdSalesFinalWorkbookTrimSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnMap;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetBuilder;
@@ -600,7 +601,9 @@ public final class ModelProdSalesRollupEngine {
                 publicFront.add(name);
             }
         }
-        Collections.sort(plants);
+        plants.sort(java.util.Comparator
+                .comparingInt(ModelProdSalesFinalWorkbookTrimSupport::plantSheetSortKey)
+                .thenComparing(n -> n == null ? "" : n));
         int position = 0;
         for (String name : publicFront) {
             workbook.setSheetOrder(name, position++);

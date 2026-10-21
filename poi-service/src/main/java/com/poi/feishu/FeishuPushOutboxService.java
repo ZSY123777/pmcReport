@@ -48,6 +48,8 @@ public class FeishuPushOutboxService {
 
     public static final String CHANNEL_GROUP_TEXT = "group_text";
     public static final String CHANNEL_DM = "dm";
+    /** 只私信单据创建人，与「创建人+物料管理员」的 dm 通道分开 */
+    public static final String CHANNEL_DM_CREATOR = "dm_creator";
     public static final String CHANNEL_IMAGE = "image";
     public static final String CHANNEL_DM_IMAGE = "dm_image";
 
@@ -105,9 +107,21 @@ public class FeishuPushOutboxService {
      */
     public Long enqueue(String eventKey, String formNo, String channel, String msgType,
                         String payloadText, String creatorUsername) {
+        return enqueueInternal(eventKey, formNo, channel, msgType, payloadText, creatorUsername, null);
+    }
+
+    /** 同一单据可多次推送（状态/扩展录入/备注），幂等键带时间戳 */
+    public Long enqueueFresh(String eventKey, String formNo, String channel, String msgType,
+                             String payloadText, String creatorUsername) {
+        return enqueueInternal(eventKey, formNo, channel, msgType, payloadText, creatorUsername,
+                Long.toString(System.nanoTime()));
+    }
+
+    private Long enqueueInternal(String eventKey, String formNo, String channel, String msgType,
+                                 String payloadText, String creatorUsername, String nonce) {
         Long id = null;
         try {
-            id = doEnqueue(eventKey, formNo, channel, msgType, payloadText, creatorUsername);
+            id = doEnqueue(eventKey, formNo, channel, msgType, payloadText, creatorUsername, nonce);
         } catch (Exception e) {
             log.error("飞书 outbox 入队异常（不影响业务） event={} formNo={} channel={}: {}",
                     eventKey, formNo, channel, e.getMessage(), e);
@@ -149,8 +163,14 @@ public class FeishuPushOutboxService {
     }
 
     private Long doEnqueue(String eventKey, String formNo, String channel, String msgType,
-                           String payloadText, String creatorUsername) {
+                           String payloadText, String creatorUsername, String nonce) {
         String dedupe = buildDedupeKey(BIZ_OUTTH_FORM, eventKey, formNo, channel);
+        if (StringUtils.hasText(nonce)) {
+            dedupe = dedupe + "|" + nonce.trim();
+            if (dedupe.length() > 200) {
+                dedupe = dedupe.substring(0, 200);
+            }
+        }
         FeishuPushOutbox existing = null;
         try {
             existing = outboxMapper.selectByDedupeKey(dedupe);
@@ -400,6 +420,15 @@ public class FeishuPushOutboxService {
             return SendResult.fail("payload 为空");
         }
 
+        if (CHANNEL_DM_CREATOR.equals(channel)) {
+            String recipients = configService.describeCreatorRecipient(creator);
+            int sent = configService.sendTextToCreatorOnly(payload, creator);
+            if (sent > 0) {
+                return SendResult.ok("已私信创建人 sent=" + sent, recipients);
+            }
+            return SendResult.fail("创建人私信失败（缺 open_id 或发送未成功）", recipients);
+        }
+
         if (CHANNEL_DM.equals(channel)) {
             String recipients = configService.describeDmRecipients(creator);
             int expected = configService.dmRecipientCount(creator);
@@ -593,6 +622,8 @@ public class FeishuPushOutboxService {
         switch (channel.trim().toLowerCase()) {
             case CHANNEL_DM:
                 return "私信文本";
+            case CHANNEL_DM_CREATOR:
+                return "创建人私信";
             case CHANNEL_DM_IMAGE:
                 return "私信图片";
             case CHANNEL_GROUP_TEXT:
@@ -728,7 +759,7 @@ public class FeishuPushOutboxService {
     private static String normalizeChannel(String channel) {
         if (!StringUtils.hasText(channel)) return CHANNEL_GROUP_TEXT;
         String c = channel.trim().toLowerCase();
-        if (CHANNEL_GROUP_TEXT.equals(c) || CHANNEL_DM.equals(c)
+        if (CHANNEL_GROUP_TEXT.equals(c) || CHANNEL_DM.equals(c) || CHANNEL_DM_CREATOR.equals(c)
                 || CHANNEL_IMAGE.equals(c) || CHANNEL_DM_IMAGE.equals(c)) {
             return c;
         }

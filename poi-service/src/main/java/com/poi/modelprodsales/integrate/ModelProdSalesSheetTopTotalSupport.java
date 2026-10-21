@@ -24,7 +24,7 @@ public final class ModelProdSalesSheetTopTotalSupport {
     }
 
     /**
-     * @param lastDataRow0 数据区最后一行（0-based）；无数据则跳过求和区数值
+     * @param lastDataRow0 数据区最后一行（0-based）。无项目套时求和区间退到数据起始行，公式仍写入。
      */
     public static void writeTopTotal(Sheet sheet, ModelProdSalesColumnMap cols,
                                      ModelProdSalesStyles styles, int lastDataRow0,
@@ -89,10 +89,6 @@ public final class ModelProdSalesSheetTopTotalSupport {
             for (int c = catCol + 1; c < cols.totalCols(); c++) {
                 Cell cell = getOrCreateCell(row, c);
                 cell.setCellStyle(numStyle);
-                if (lastDataRow0 < ModelProdSalesLayout.ROW_DATA_START - 1) {
-                    cell.setBlank();
-                    continue;
-                }
                 String colLetter = ModelProdSalesExcelUtils.colLetterFromIndex(c);
                 // SUMIF：按本表「类别」列匹配，汇总所有项目套同类别行
                 String formula = "SUMIF($" + catLetter + "$" + dataStartExcel

@@ -166,6 +166,7 @@
     </div>
 
     <div class="slicer-panel">
+      <div class="slicer-panel-left">
       <div class="toolbar-buttons">
           <el-button type="primary" plain class="toolbar-btn" :loading="loading" :disabled="loading" @click="queryData">查询</el-button>
           <el-button
@@ -243,6 +244,11 @@
             @click="openOpHistoryDialog">
             操作记录
           </el-button>
+      </div>
+      <div class="out-th-schedule-hint">
+        <p>（仓库外发TH需求每周<span class="is-time">二/四/六 14:00</span>前提供物料清单-PMC，后面填写延迟下一趟调）</p>
+        <p>（仓库泰国外发出厂时间：每周<span class="is-time">一/三/五</span>）</p>
+      </div>
       </div>
       <div v-if="currentSlicerFields.length || showFormNoFilter || showWarehouseFilter || showModelFilter" class="slicer-panel-right">
         <span class="slicer-panel-label">筛选</span>
@@ -423,7 +429,7 @@
             :align="col.align || undefined"
             :header-align="col.align || undefined"
             :resizable="true"
-            show-overflow-tooltip>
+            :show-overflow-tooltip="col.prop !== 'remark'">
             <template #header>
               <div class="form-th" @click="handleHeaderClickSort('form', col.prop)">
                 <span class="form-th-label" :title="col.tip || col.label">{{ col.label }}</span>
@@ -540,6 +546,28 @@
               <span v-else-if="isOutThDateTimeColumn(col.prop)">
                 {{ formatOutThDateTime(row[col.prop]) || '—' }}
               </span>
+              <div v-else-if="col.prop === 'remark'" class="form-admin-remark" @click.stop>
+                <el-input
+                  v-if="canManageOutTh && formRemarkEditingId === row.id"
+                  v-model="formRemarkDraft"
+                  class="form-admin-remark-input"
+                  size="small"
+                  type="textarea"
+                  :autosize="{ minRows: 1, maxRows: 3 }"
+                  maxlength="2000"
+                  placeholder="表单备注"
+                  @blur="commitFormRemark(row)"
+                  @keydown.enter.exact.prevent="commitFormRemark(row)" />
+                <button
+                  v-else-if="canManageOutTh"
+                  type="button"
+                  class="form-admin-remark-btn"
+                  :title="row.remark || '填写表单备注'"
+                  @click="beginFormRemarkEdit(row)">
+                  {{ row.remark || '填写表单备注' }}
+                </button>
+                <span v-else class="form-admin-remark-text">{{ row.remark || '—' }}</span>
+              </div>
               <span v-else>{{ row[col.prop] || '—' }}</span>
             </template>
           </el-table-column>
@@ -923,6 +951,28 @@
                       </template>
                     </el-dropdown>
                   </div>
+                  <div v-else-if="isFillPoSampleColumn(col.prop)" class="urgency-cell" @click.stop @paste.prevent="handleFillPaste">
+                    <el-dropdown trigger="click" @command="(cmd) => onFillPoSamplePick(row, cmd)">
+                      <span
+                        class="urgency-label is-clickable"
+                        :class="`urgency-label-${poSampleLabelModifier(row.poSample)}`"
+                        title="只能选 PO 或样品；粘贴同样生效">
+                        <span>{{ normalizePoSample(row.poSample) || row.poSample || '请选择' }}</span>
+                        <el-icon class="status-label-caret"><ArrowDown /></el-icon>
+                      </span>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item
+                            v-for="opt in PO_SAMPLE_OPTIONS"
+                            :key="opt"
+                            :command="opt"
+                            :disabled="normalizePoSample(row.poSample) === opt">
+                            {{ opt }}
+                          </el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                  </div>
                   <div
                     v-else-if="isFillWarehouseColumn(col.prop)"
                     class="warehouse-cell"
@@ -980,7 +1030,7 @@
                       @click.stop
                     />
                   </div>
-                  <div class="cell-content" v-else-if="isFillStatusColumn(col.prop) || isFillCustomsColumn(col.prop) || isFillWarehouseColumn(col.prop) || isFillDateColumn(col.prop) || (fillEditingCell.rowIndex !== getFillActualRowIndex(rowIndex) || fillEditingCell.colIndex !== colIndex)">
+                  <div class="cell-content" v-else-if="isFillStatusColumn(col.prop) || isFillCustomsColumn(col.prop) || isFillWarehouseColumn(col.prop) || isFillPoSampleColumn(col.prop) || isFillDateColumn(col.prop) || (fillEditingCell.rowIndex !== getFillActualRowIndex(rowIndex) || fillEditingCell.colIndex !== colIndex)">
                     <el-tag v-if="isFillStatusColumn(col.prop)" size="small" :type="statusTagType(row[col.prop])">
                       {{ row[col.prop] || '待办' }}
                     </el-tag>
@@ -1012,7 +1062,7 @@
         </div>
         <div class="excel-hint">
           <el-icon><InfoFilled /></el-icon>
-          <span v-if="fillDialogMode === 'extended'">提示：单号/料号只读定位；仓位可输入模糊匹配或下拉（仅启用的 SAP 库存地点）；<b class="fill-waybill-em">运单号、版本、PO&样品必填</b>（PO&样品仅「样品」或数字/字母）；出苏州/到厂日期按行保存；其余空字段本次不改。通过「选择单号」或「Excel 导入（先选单号导出）」载入，不可手工增删行。复制/粘贴/撤销不额外受限。</span>
+          <span v-if="fillDialogMode === 'extended'">提示：单号/料号只读定位；仓位可输入模糊匹配或下拉（仅启用的 SAP 库存地点）；<b class="fill-waybill-em">运单号、版本、PO&样品必填</b>（PO&样品只能选「PO」或「样品」）；出苏州/到厂日期按行保存；其余空字段本次不改。通过「选择单号」或「Excel 导入（先选单号导出）」载入，不可手工增删行。复制/粘贴/撤销不额外受限。保存后符合条件的单据会自动转为已外发。</span>
           <span v-else-if="fillDialogMode === 'formEdit'">提示：按新增物料规则编辑明细；待办可增删行；仓位可模糊匹配或下拉选择；报关由料号清单自动关联。Ctrl+Z 撤销，Ctrl+X/C/V 剪切/复制/粘贴。</span>
           <span v-else-if="fillIsSingleRowEdit">提示：编辑物料行；状态只能在表单上改。</span>
           <span v-else-if="fillIsSingleRowCreate">
@@ -2081,7 +2131,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ArrowUp, CircleCheck, CircleClose, Clock, Document, Download, Filter, FolderOpened, InfoFilled, List, Loading, OfficeBuilding, Plus, Promotion, Setting, UserFilled } from '@element-plus/icons-vue'
-import { FileVaultAuthShell, clearAuth, formatApiError, isEmbedRequested, OUT_TH_PARENT_SHELL_MSG, FV_REQUEST_PARENT_AUTH_MSG, isManager as readIsManager } from '@fileVaultAuth'
+import { FileVaultAuthShell, clearAuth, formatApiError, isEmbedRequested, OUT_TH_PARENT_SHELL_MSG, FV_REQUEST_PARENT_AUTH_MSG, FV_AUTH_ALIGNED_EVENT, isManager as readIsManager } from '@fileVaultAuth'
 import { OutThRolesPanel } from '@userManage'
 import FormDrawer from '../components/FormDrawer.vue'
 import FormNoTracePanel from '../components/FormNoTracePanel.vue'
@@ -2096,7 +2146,7 @@ import FormSplitDialog from '../components/FormSplitDialog.vue'
 import FormMaterialPreviewDialog from '../components/FormMaterialPreviewDialog.vue'
 import OutThStatusBoard from '../components/OutThStatusBoard.vue'
 import { buildStatusBoardCards, emptyStatusBoardCounts } from '../constants/statusBoard.js'
-import { FORM_TABLE_COLUMNS as FORM_TABLE_COLUMN_DEFS, FORM_STATUS_HINT, OUT_TH_DATETIME_PROPS, formatOutThDateTime, summarizeFormCustoms, customsSummaryTone, isValidPoSample, poSampleErrorMessage, PO_SAMPLE_TIP } from '../formUtils'
+import { FORM_TABLE_COLUMNS as FORM_TABLE_COLUMN_DEFS, FORM_STATUS_HINT, OUT_TH_DATETIME_PROPS, formatOutThDateTime, summarizeFormCustoms, customsSummaryTone, isValidPoSample, normalizePoSample, poSampleErrorMessage, PO_SAMPLE_OPTIONS, PO_SAMPLE_TIP } from '../formUtils'
 import {
   changeOutThFormStatus,
   changeOutThFormStatusBatch,
@@ -2142,6 +2192,7 @@ import {
   pushOutThDetailsToTodo,
   pushOutThFormsToTodo,
   removeOutThFormsFromTodo,
+  saveOutThAdminRemarks,
   saveOutThExtendedEntries,
   saveOutThFormShares,
   splitOutThForm,
@@ -2178,7 +2229,7 @@ const UNIFIED_COLUMNS = [
   { prop: 'receiver', label: '接收人', width: 100 },
   { prop: 'pmc', label: 'PMC', width: 100 },
   { prop: 'outsourceStaff', label: '外发人员', width: 100 },
-  { prop: 'remark', label: '备注', width: 140 },
+  { prop: 'remark', label: '物料备注', width: 140, tip: '在新增物料时填写' },
   { prop: 'typeName', label: '类型', width: 116 },
   { prop: 'quarter', label: '季度', width: 108 },
   { prop: 'oaNo', label: 'OA号', width: 120, tip: '扩展录入字段' },
@@ -2230,7 +2281,7 @@ const EXTENDED_ENTRY_COLUMNS = [
   { prop: 'quarter', label: '季度', width: 108 },
   { prop: 'oaNo', label: 'OA号', width: 140 },
   { prop: 'mcSyncNotice', label: '结案流程同步通知MC', width: 180 },
-  { prop: 'remark', label: '备注', width: 160 }
+  { prop: 'remark', label: '物料备注', width: 160, tip: '新增物料时填写的行备注，扩展录入也可改' }
 ]
 /** Excel 导入/导出：行 ID 用于同料号多行精确回写，勿改 */
 const EXTENDED_IMPORT_COLUMNS = [
@@ -2301,7 +2352,9 @@ function toImportColumns(cols) {
     sample: IMPORT_COL_SAMPLES[col.prop] ?? '',
     minWidth: Math.max(80, Number(col.width) || 100),
     date: OUT_TH_DATE_PROPS.has(col.prop),
-    listOptions: col.prop === 'urgencyLevel' ? [...OUT_TH_URGENCY_OPTIONS] : undefined
+    listOptions: col.prop === 'urgencyLevel'
+      ? [...OUT_TH_URGENCY_OPTIONS]
+      : (col.prop === 'poSample' ? [...PO_SAMPLE_OPTIONS] : undefined)
   }))
 }
 
@@ -2933,6 +2986,9 @@ const authIsManager = ref(false)
 /** 能力 flag：来自 /page-admins/me（角色权限矩阵） */
 const canCreateMaterial = ref(false)
 const canManageOutTh = ref(false) // changeStatus
+const formRemarkEditingId = ref(null)
+const formRemarkDraft = ref('')
+const formRemarkSaving = ref(false)
 const canDeleteOutTh = ref(false)
 const canSplitMergeForm = ref(false)
 const canExport = ref(false)
@@ -3759,14 +3815,14 @@ const importDialogMeta = computed(() => {
   if (importDialogType.value === 'extended') {
     return {
       title: '导入 - 扩展录入',
-      hint: '请先点「选择单号导出」（可多选），按导出的明细填写后导入。表头须与导出列一致；行ID勿改；运单号、版本、PO&样品必填（PO&样品仅「样品」或数字/字母）；单号须在本次导出范围内。',
+      hint: '请先点「选择单号导出」（可多选），按导出的明细填写后导入。表头须与导出列一致；行ID勿改；运单号、版本、PO&样品必填（PO&样品只能填「PO」或「样品」）；单号须在本次导出范围内。',
       columns: toImportColumns(EXTENDED_IMPORT_COLUMNS),
       templateFileName: 'OutTH_扩展录入_导入模板.xlsx'
     }
   }
   return {
     title: '导入 - 新增物料',
-    hint: '表头与「新增物料」填写列一致（含顺序）；含紧急程度（仅高/中/一般）；仓位、出苏州日期、项目、项目号、PO&样品、料号、版本、数量（PC）必填；不含产品组/箱数/接收人/外发/类型/季度、运单号/OA/MC（改扩展录入填）。日期规范为 YYYY/MM/DD。',
+    hint: '表头与「新增物料」填写列一致（含顺序）；含紧急程度（仅高/中/一般）；PO&样品只能填「PO」或「样品」；仓位、出苏州日期、项目、项目号、PO&样品、料号、版本、数量（PC）必填；不含产品组/箱数/接收人/外发/类型/季度、运单号/OA/MC（改扩展录入填）。日期规范为 YYYY/MM/DD。',
     columns: toImportColumns(MATERIAL_IMPORT_COLUMNS),
     templateFileName: 'OutTH_新增物料_导入模板.xlsx'
   }
@@ -6454,7 +6510,7 @@ function validateAndNormalizeExtendedImportRows(list) {
     next.formNo = formNo
     next.model = model
     next.waybillNo = waybillNo
-    next.poSample = po
+    next.poSample = normalizePoSample(po)
     next.factoryCode = String(base.factoryCode || row.factoryCode || '1000').trim() || '1000'
     if (String(next.warehouseLocation || '').trim()) {
       const resolved = resolveWarehouseLocationInput(next.warehouseLocation)
@@ -6674,13 +6730,20 @@ async function onImportDialogConfirm(rows) {
           return
         }
         if (!urgency) row.urgencyLevel = '一般'
+        const po = normalizePoSample(row.poSample)
+        row.poSample = po
+        if (!po) {
+          importErrors.push(`第 ${idx + 1} 行请填写必填项「PO&样品」`)
+        } else if (!isValidPoSample(po)) {
+          importErrors.push(`第 ${idx + 1} 行${poSampleErrorMessage(po)}`)
+        }
         const whErr = validateWarehouseOnFillRow(row, idx)
         if (whErr) importErrors.push(whErr)
       })
       if (importErrors.length) {
         ElMessage.error(importErrors[0])
         if (importErrors.length > 1) {
-          ElMessage.error(`另有 ${importErrors.length - 1} 行仓位校验未通过`)
+          ElMessage.error(`另有 ${importErrors.length - 1} 处校验未通过`)
         }
         return
       }
@@ -6952,6 +7015,90 @@ function isFillCustomsColumn(prop) {
 
 function isFillUrgencyColumn(prop) {
   return prop === 'urgencyLevel'
+}
+
+function isFillPoSampleColumn(prop) {
+  return prop === 'poSample'
+}
+
+function beginFormRemarkEdit(row) {
+  if (!canManageOutTh.value || !row?.id) return
+  formRemarkEditingId.value = row.id
+  formRemarkDraft.value = String(row.remark || '')
+  nextTick(() => {
+    const el = document.querySelector('.form-admin-remark-input textarea')
+    el?.focus?.()
+  })
+}
+
+function patchFormRowFromServer(id, data) {
+  if (!id || !data) return
+  const idx = formRows.value.findIndex(r => r.id === id)
+  if (idx < 0) return
+  const prev = formRows.value[idx]
+  const lines = Array.isArray(data.lines) ? data.lines : prev.lines
+  const nextData = { ...data }
+  delete nextData.adminRemarkChanged
+  formRows.value[idx] = {
+    ...prev,
+    ...nextData,
+    lines,
+    status: normalizeOutThStatus(data.status || prev.status),
+    remark: data.remark != null ? data.remark : prev.remark,
+    inTodo: data.inTodo != null ? !!data.inTodo : prev.inTodo
+  }
+}
+
+async function commitFormRemark(row) {
+  if (!row?.id || formRemarkSaving.value) return
+  if (formRemarkEditingId.value !== row.id) return
+  const next = String(formRemarkDraft.value || '').trim()
+  const prev = String(row.remark || '').trim()
+  formRemarkEditingId.value = null
+  if (next === prev) return
+  formRemarkSaving.value = true
+  try {
+    const res = await saveOutThAdminRemarks(row.id, { formRemark: next })
+    patchFormRowFromServer(row.id, res?.data)
+    ElMessage.success(res?.data?.adminRemarkChanged ? '表单备注已保存，已通知创建人' : '表单备注未变化')
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '保存表单备注失败'))
+  } finally {
+    formRemarkSaving.value = false
+  }
+}
+
+function formatExtendedStatusResult(data) {
+  const changed = Array.isArray(data?.statusChanged) ? data.statusChanged.filter(Boolean) : []
+  const failed = Array.isArray(data?.statusFailed) ? data.statusFailed : []
+  const parts = []
+  if (changed.length) parts.push(`已自动转为已外发：${changed.join('、')}`)
+  if (failed.length) {
+    const detail = failed.slice(0, 2).map(item => {
+      const no = item?.formNo || ''
+      const msg = item?.message || '未能变更状态'
+      return no ? `${no} ${msg}` : msg
+    }).join('；')
+    parts.push(`未自动转为已外发：${detail}${failed.length > 2 ? '…' : ''}`)
+  }
+  return parts.join('。')
+}
+
+function poSampleLabelModifier(value) {
+  const next = normalizePoSample(value)
+  if (next === 'PO') return 'po'
+  if (next === '样品') return 'sample'
+  return 'empty'
+}
+
+function onFillPoSamplePick(row, value) {
+  if (!row) return
+  const next = normalizePoSample(value)
+  if (!PO_SAMPLE_OPTIONS.includes(next)) return
+  if (normalizePoSample(row.poSample) === next) return
+  saveFillHistory()
+  row.poSample = next
+  touchFillCell(row, 'poSample')
 }
 
 function isFillWarehouseColumn(prop) {
@@ -8819,7 +8966,8 @@ function validateFillRequiredFields(rows) {
       }
     }
     if (requiredProps.has('poSample')) {
-      const po = String(row.poSample ?? '').trim()
+      const po = normalizePoSample(row.poSample)
+      row.poSample = po
       if (po && !isValidPoSample(po)) {
         errors.push(`第 ${idx + 1} 行${poSampleErrorMessage(po)}`)
       }
@@ -9134,7 +9282,7 @@ function onFillCellClick(event, rowIndex, colIndex, prop) {
 /** 双击单元格 / 已在编辑的输入框：全选，便于整格覆盖 */
 function onFillCellDblClick(event, rowIndex, colIndex, prop) {
   if (event.shiftKey) return
-  if (isFillReadonlyKeyProp(prop) || isFillUrgencyColumn(prop) || isFillWarehouseColumn(prop)
+  if (isFillReadonlyKeyProp(prop) || isFillUrgencyColumn(prop) || isFillPoSampleColumn(prop) || isFillWarehouseColumn(prop)
     || isFillStatusColumn(prop) || isFillCustomsColumn(prop) || isFillDateColumn(prop)) {
     return
   }
@@ -9161,7 +9309,7 @@ function startFillEdit(rowIndex, colIndex, prop, saveHistory = true, { selectAll
     fillEditStartValue = null
     return
   }
-  if (isFillUrgencyColumn(prop)) {
+  if (isFillUrgencyColumn(prop) || isFillPoSampleColumn(prop)) {
     setFillSelection(rowIndex, colIndex)
     fillEditingCell.value = { rowIndex: -1, colIndex: -1 }
     fillEditStartValue = null
@@ -9413,6 +9561,8 @@ function applyPasteToFillRows(pasteRows, startRow, startCol) {
         else if (raw.includes('中')) u = '中'
         else if (raw.includes('一般') || raw.includes('普通') || raw.includes('低')) u = '一般'
         target[prop] = u
+      } else if (isFillPoSampleColumn(prop)) {
+        target[prop] = normalizePoSample(raw)
       } else if (isFillWarehouseColumn(prop)) {
         if (!applyWarehouseToFillRow(target, raw)) {
           // 未匹配到启用仓位时仍写入粘贴值，保存时再校验
@@ -9456,6 +9606,7 @@ function clearFillSelectionValues() {
       if (!prop) continue
       if (isFillReadonlyKeyProp(prop) || isFillStatusColumn(prop) || isFillCustomsColumn(prop)) continue
       if (isFillUrgencyColumn(prop)) row[prop] = '一般'
+      else if (isFillPoSampleColumn(prop)) row[prop] = ''
       else if (isFillWarehouseColumn(prop)) {
         row[prop] = ''
         row.factoryCode = ''
@@ -9890,7 +10041,8 @@ async function saveFillDialogData() {
         if (legacyId != null && String(legacyId).trim() !== '') next.legacyDetailId = Number(legacyId) || legacyId
         fillColumns.value.forEach(col => {
           if (col.prop === 'formNo' || col.prop === 'model') return
-          const v = String(row[col.prop] ?? '').trim()
+          const raw = String(row[col.prop] ?? '').trim()
+          const v = col.prop === 'poSample' ? normalizePoSample(raw) : raw
           if (v && v !== '/' && v !== '-') next[col.prop] = v
         })
         // 仓位随 SAP 地点一并带上工厂，便于后端写回物料表
@@ -9912,15 +10064,19 @@ async function saveFillDialogData() {
       fillDialogForceClose.value = true
       fillDialogVisible.value = false
       await queryData()
+      const statusText = formatExtendedStatusResult(data)
       if (failed > 0) {
         const detail = errList.slice(0, 3).join('；')
         ElMessage.error(
           `已保存 ${updated} 行，失败 ${failed} 行`
           + (detail ? `：${detail}` : '')
           + (errList.length > 3 ? '…' : '')
+          + (statusText ? `。${statusText}` : '')
         )
+      } else if (Array.isArray(data.statusFailed) && data.statusFailed.length) {
+        ElMessage.warning(`已保存 ${updated || rowsToSave.length} 行。${statusText}`)
       } else {
-        ElMessage.success(`已保存 ${updated || rowsToSave.length} 行`)
+        ElMessage.success(`已保存 ${updated || rowsToSave.length} 行${statusText ? `。${statusText}` : ''}`)
       }
       return
     }
@@ -9933,8 +10089,13 @@ async function saveFillDialogData() {
   }
 }
 
+function onAuthAlignedRefreshPerms() {
+  refreshOutThManagePermission().catch(() => {})
+}
+
 onMounted(() => {
   if (typeof window === 'undefined') return
+  window.addEventListener(FV_AUTH_ALIGNED_EVENT, onAuthAlignedRefreshPerms)
   window.addEventListener('resize', scheduleOutThLayoutRefresh, { passive: true })
   window.addEventListener('mouseup', onWindowMouseUpForCopy)
   window.addEventListener('message', onEmbedStatusBoardMessage)
@@ -9950,6 +10111,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (typeof window !== 'undefined') {
+    window.removeEventListener(FV_AUTH_ALIGNED_EVENT, onAuthAlignedRefreshPerms)
     window.removeEventListener('resize', scheduleOutThLayoutRefresh)
     window.removeEventListener('mouseup', onWindowMouseUpForCopy)
     window.removeEventListener('message', onEmbedStatusBoardMessage)
@@ -10851,6 +11013,21 @@ button.guide-jump:hover {
   color: #6d8576;
 }
 
+.urgency-label-po {
+  background: rgba(118, 148, 132, 0.14);
+  color: #6d8576;
+}
+
+.urgency-label-sample {
+  background: rgba(118, 142, 162, 0.16);
+  color: #6b7f92;
+}
+
+.urgency-label-empty {
+  background: rgba(148, 163, 184, 0.16);
+  color: #94a3b8;
+}
+
 .urgency-cell {
   display: inline-flex;
   align-items: center;
@@ -11153,7 +11330,7 @@ button.guide-jump:hover {
 .slicer-panel {
   display: flex;
   flex-wrap: nowrap;
-  align-items: flex-start;
+  align-items: stretch;
   justify-content: space-between;
   gap: 12px;
   padding: 8px 12px 10px;
@@ -11164,15 +11341,73 @@ button.guide-jump:hover {
   scrollbar-width: thin;
 }
 
+.slicer-panel-left {
+  flex: 0 1 auto;
+  margin-right: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  align-self: stretch;
+  justify-content: flex-start;
+  gap: 6px;
+  min-width: 0;
+  max-width: 640px;
+  min-height: 100%;
+}
+
 .slicer-panel .toolbar-buttons {
   flex: 0 1 auto;
   margin-left: 0;
-  margin-right: auto;
+  margin-right: 0;
   justify-content: flex-start;
   align-self: flex-start;
   max-width: none;
   min-width: 0;
   box-sizing: border-box;
+}
+
+.out-th-schedule-hint {
+  margin: auto 0 0;
+  max-width: 560px;
+  color: var(--out-text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.out-th-schedule-hint p {
+  margin: 0;
+}
+
+.out-th-schedule-hint .is-time {
+  color: #c2410c;
+  font-weight: 700;
+}
+
+.form-admin-remark-btn {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #1d4ed8;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.form-admin-remark-btn:hover {
+  text-decoration: underline;
+}
+
+.form-admin-remark-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .slicer-panel-right {
@@ -12987,6 +13222,7 @@ button.guide-jump:hover {
   .slicer-panel {
     flex-wrap: wrap;
   }
+  .slicer-panel-left,
   .slicer-panel .toolbar-buttons,
   .slicer-panel-right {
     flex: 1 1 100%;

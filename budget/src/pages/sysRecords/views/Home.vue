@@ -114,6 +114,15 @@
                       <el-option label="失败" :value="false" />
                     </el-select>
                   </template>
+                  <template v-else-if="tab === 'tokens'">
+                    <el-input v-model="tokenQuery.username" clearable placeholder="用户名" size="small" style="width: 120px" @keyup.enter="loadTab(1)" />
+                    <el-select v-model="tokenQuery.status" placeholder="状态" size="small" style="width: 110px">
+                      <el-option label="有效" value="active" />
+                      <el-option label="已吊销" value="revoked" />
+                      <el-option label="已过期" value="expired" />
+                      <el-option label="全部" value="all" />
+                    </el-select>
+                  </template>
                   <template v-else-if="tab === 'feishu'">
                     <el-select v-model="feishuQuery.channel" clearable placeholder="通道" size="small" style="width: 110px">
                       <el-option label="群文本" value="group_text" />
@@ -129,7 +138,7 @@
                     <el-input v-model="feishuQuery.formNo" clearable placeholder="单号" size="small" style="width: 110px" @keyup.enter="loadTab(1)" />
                   </template>
                   <button type="button" class="sr-btn primary sm" :disabled="tableLoading" @click="loadTab(1)">查询</button>
-                  <button type="button" class="sr-btn ghost sm" :disabled="archiving" @click="doArchive">手动归档</button>
+                  <button v-if="tab !== 'tokens'" type="button" class="sr-btn ghost sm" :disabled="archiving" @click="doArchive">手动归档</button>
                 </div>
 
                 <div class="sr-table-wrap" v-loading="tableLoading">
@@ -177,6 +186,26 @@
                       </template>
                     </el-table-column>
                     <el-table-column prop="message" label="说明" min-width="150" show-overflow-tooltip />
+                  </el-table>
+
+                  <el-table v-else-if="tab === 'tokens'" :data="rows" size="small" border height="100%" class="sr-table">
+                    <el-table-column prop="id" label="ID" width="64" />
+                    <el-table-column prop="username" label="用户" width="110" />
+                    <el-table-column prop="status" label="状态" width="88">
+                      <template #default="{ row }">
+                        <el-tag size="small" :type="row.status === 'active' ? 'success' : (row.status === 'revoked' ? 'danger' : 'info')">{{ tokenStatusText(row.status) }}</el-tag>
+                      </template>
+                    </el-table-column>
+                    <el-table-column prop="loginAt" label="登录时间" width="168" />
+                    <el-table-column prop="alignedAt" label="最近对齐" width="168" />
+                    <el-table-column prop="lastUsedAt" label="最近使用" width="168" />
+                    <el-table-column prop="useCount" label="使用次数" width="88" />
+                    <el-table-column prop="clientIp" label="IP" min-width="120" show-overflow-tooltip />
+                    <el-table-column label="操作" width="72" fixed="right">
+                      <template #default="{ row }">
+                        <el-button link type="danger" size="small" :disabled="row.status !== 'active'" @click="revokeTokenRow(row)">吊销</el-button>
+                      </template>
+                    </el-table-column>
                   </el-table>
 
                   <el-table v-else :data="rows" size="small" border height="100%" class="sr-table">
@@ -272,6 +301,8 @@ import {
   fetchRuntimeHealth,
   fetchRuntimeMetrics,
   fetchSchemaPatches,
+  fetchAuthTokens,
+  revokeAuthToken,
   fetchWatermark,
   runWatermarkArchive
 } from '../api'
@@ -303,7 +334,7 @@ let chart = null
 const metricSeries = ref({ series: [], daily: [], summary: {}, unit: '', metric: '', ready: false })
 let metricLoadSeq = 0
 
-const overview = reactive({ bizAudit: 0, exceptions: 0, schemaPatches: 0, feishuOutbox: 0 })
+const overview = reactive({ bizAudit: 0, exceptions: 0, schemaPatches: 0, feishuOutbox: 0, tokens: 0 })
 const watermark = reactive({
   enabled: true,
   archiveDays: 30,
@@ -329,12 +360,14 @@ const health = reactive({
 
 const bizQuery = reactive({ moduleKey: '', actor: '', success: undefined })
 const feishuQuery = reactive({ channel: '', status: '', formNo: '' })
+const tokenQuery = reactive({ username: '', status: 'active' })
 
 const tabs = [
   { key: 'biz', label: '业务审计' },
   { key: 'exceptions', label: '系统异常' },
   { key: 'patches', label: 'SQL补丁' },
-  { key: 'feishu', label: '飞书推送' }
+  { key: 'feishu', label: '飞书推送' },
+  { key: 'tokens', label: '登录 Token' }
 ]
 
 const detailOpen = ref(false)
@@ -395,7 +428,8 @@ const moduleNav = computed(() => [
   { key: 'biz', tab: 'biz', label: '业务审计', value: overview.bizAudit, hot: Number(watermark.bizAudit?.hotApproxRows) || 0, arch: Number(watermark.bizAudit?.archiveApproxRows) || 0, table: watermark.bizAudit?.table || 'sys_biz_audit_log', archiveTable: watermark.bizAudit?.archiveTable || 'sys_biz_audit_log_archive', enabled: watermark.bizAudit?.enabled !== false },
   { key: 'ex', tab: 'exceptions', label: '系统异常', value: overview.exceptions, hot: Number(watermark.exceptions?.hotApproxRows) || 0, arch: Number(watermark.exceptions?.archiveApproxRows) || 0, table: watermark.exceptions?.table || 'sys_exception_log', archiveTable: watermark.exceptions?.archiveTable || 'sys_exception_log_archive', enabled: watermark.exceptions?.enabled !== false },
   { key: 'patch', tab: 'patches', label: 'SQL补丁', value: overview.schemaPatches, hot: Number(watermark.schemaPatches?.hotApproxRows) || 0, arch: Number(watermark.schemaPatches?.archiveApproxRows) || 0, table: watermark.schemaPatches?.table || 'schema_patch_log', archiveTable: watermark.schemaPatches?.archiveTable || 'schema_patch_log_archive', enabled: watermark.schemaPatches?.enabled !== false },
-  { key: 'fs', tab: 'feishu', label: '飞书推送', value: overview.feishuOutbox, hot: Number(watermark.feishuOutbox?.hotApproxRows) || 0, arch: Number(watermark.feishuOutbox?.archiveApproxRows) || 0, table: watermark.feishuOutbox?.table || 'feishu_push_outbox', archiveTable: watermark.feishuOutbox?.archiveTable || 'feishu_push_outbox_archive', enabled: watermark.feishuOutbox?.enabled !== false }
+  { key: 'fs', tab: 'feishu', label: '飞书推送', value: overview.feishuOutbox, hot: Number(watermark.feishuOutbox?.hotApproxRows) || 0, arch: Number(watermark.feishuOutbox?.archiveApproxRows) || 0, table: watermark.feishuOutbox?.table || 'feishu_push_outbox', archiveTable: watermark.feishuOutbox?.archiveTable || 'feishu_push_outbox_archive', enabled: watermark.feishuOutbox?.enabled !== false },
+  { key: 'token', tab: 'tokens', label: '登录 Token', value: overview.tokens, hot: 0, arch: 0, table: 'file_vault_token', archiveTable: '', enabled: false }
 ])
 
 const activeModule = computed(() => moduleNav.value.find((m) => m.tab === tab.value) || null)
@@ -422,6 +456,9 @@ const workspaceHint = computed(() => {
   if (panel.value === 'health') {
     const c = activeHealth.value
     return c ? `${c.ok ? '正常' : '告警'} · ${c.value} · 下方为组件明细` : '点选上方态势模块'
+  }
+  if (tab.value === 'tokens') {
+    return `有效 ${fmtNum(overview.tokens)} · file_vault_token · 吊销后立即失效 · 不展示 token 原文`
   }
   const m = activeModule.value
   return m
@@ -902,6 +939,9 @@ function modulePieOption() {
   } else if (tab.value === 'patches') {
     data = countBy(list, (r) => r.status || '未知')
     subtitle = '本页 · 补丁状态'
+  } else if (tab.value === 'tokens') {
+    data = countBy(list, (r) => tokenStatusText(r.status))
+    subtitle = '本页 · 登录状态'
   } else {
     // feishu：优先通道，其次状态
     const byChannel = countBy(list, (r) => r.channelLabel || r.channel || '未知通道')
@@ -910,7 +950,13 @@ function modulePieOption() {
   }
 
   // 本页无行时，用该模块自身热/归档水位（仍是单模块，不汇其它表）
-  if (!data.length || data.every((d) => !d.value)) {
+  if (tab.value === 'tokens' && (!data.length || data.every((d) => !d.value))) {
+    const active = Math.max(0, Number(overview.tokens) || 0)
+    data = active
+      ? [{ name: '有效', value: active }]
+      : [{ name: '暂无有效登录', value: 1 }]
+    subtitle = '有效登录'
+  } else if (!data.length || data.every((d) => !d.value)) {
     data = [
       { name: '热表', value: Math.max(0, Number(m?.hot) || 0) },
       { name: '归档', value: Math.max(0, Number(m?.arch) || 0) }
@@ -1051,6 +1097,7 @@ async function refreshAll() {
     overview.exceptions = Number(data?.exceptions) || 0
     overview.schemaPatches = Number(data?.schemaPatches) || 0
     overview.feishuOutbox = Number(data?.feishuOutbox) || 0
+    overview.tokens = Number(data?.tokens) || 0
     if (panel.value === 'log') await loadTab(1)
     await nextTick()
     renderCharts()
@@ -1091,6 +1138,14 @@ async function loadTab(p) {
       data = await fetchExceptions({ page: page.value, size: pageSize })
     } else if (tab.value === 'patches') {
       data = await fetchSchemaPatches({ page: page.value, size: pageSize })
+    } else if (tab.value === 'tokens') {
+      const status = tokenQuery.status && tokenQuery.status !== 'all' ? tokenQuery.status : undefined
+      data = await fetchAuthTokens({
+        username: tokenQuery.username || undefined,
+        status,
+        page: page.value,
+        size: pageSize
+      })
     } else {
       data = await fetchFeishuOutbox({
         channel: feishuQuery.channel || undefined,
@@ -1108,6 +1163,34 @@ async function loadTab(p) {
     ElMessage.error(e.message || '查询失败')
   } finally {
     tableLoading.value = false
+  }
+}
+
+function tokenStatusText(status) {
+  if (status === 'active') return '有效'
+  if (status === 'revoked') return '已吊销'
+  if (status === 'expired') return '已过期'
+  return status || '未知'
+}
+
+async function revokeTokenRow(row) {
+  if (!row?.id || row.status !== 'active') return
+  const self = String(row.username || '') === String(authUsername.value || '')
+  try {
+    await ElMessageBox.confirm(
+      self
+        ? `这是当前账号「${row.username}」的一次登录。吊销后立即失效；若吊销的是本页正在用的会话，需要重新登录。`
+        : `吊销「${row.username || ''}」的这次登录后立即失效。`,
+      '吊销登录',
+      { type: 'warning', confirmButtonText: '吊销', cancelButtonText: '取消' }
+    )
+  } catch { return }
+  try {
+    await revokeAuthToken(row.id)
+    ElMessage.success('已吊销')
+    await refreshAll()
+  } catch (e) {
+    ElMessage.error(e.message || '吊销失败')
   }
 }
 
