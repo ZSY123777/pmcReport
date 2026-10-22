@@ -32,7 +32,7 @@ public class PpProdDemandExporter {
                                  String viewerMc, PpProdDemandXlsmExporter xlsmExporter,
                                  boolean includeSubmit, java.time.LocalDate openFrom) throws Exception {
         Path template = templateStore.exportTemplatePath(uploadUser, versionNo, bundledTemplate);
-        String apiBase = xlsmExporter == null ? "" : xlsmExporter.apiBaseForExport();
+        String apiBase = includeSubmit && xlsmExporter != null ? xlsmExporter.apiBaseForExport() : "";
         PpTemplateExporter.PcExportWorkbook filled = new PpTemplateExporter(jdbcTemplate).fillPcDetailWorkbook(
                 template, uploadUser, versionNo, restrictPc, exportStamp, apiBase, viewerMc, openFrom);
         if (includeSubmit && xlsmExporter != null) {

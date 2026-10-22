@@ -88,7 +88,11 @@ public class PvaProdDemandPlanController {
         String timeSuffix = LocalDateTime.now().format(EXPORT_MMDD_TIME);
         String name;
         if (pc) {
-            name = "投产需求个人填写_我的投产明细_" + timeSuffix + ext;
+            String ver = versionNo == null ? "" : versionNo.trim();
+            if (ver.isEmpty()) {
+                ver = "版本";
+            }
+            name = "投产个人填写_" + ver + "_" + timeSuffix + ext;
         } else {
             String ver = versionNo == null ? "" : versionNo.trim();
             if (ver.isEmpty()) {

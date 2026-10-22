@@ -311,6 +311,30 @@ public class PvaReportService {
         }
     }
 
+    /** 维护页：原材料只留给项目 MC，成品/半成品只留给项目 PC。 */
+    private List<Map<String, Object>> filterRowsByStockRole(List<Map<String, Object>> rows, String restrictMc,
+                                                            boolean opo) {
+        if (restrictMc == null || rows == null || rows.isEmpty()) {
+            return rows;
+        }
+        List<Map<String, Object>> kept = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> row : rows) {
+            String kind = opo ? PvaStockKind.ofOpoRow(row) : inventoryStockKind(row);
+            if (PvaMcScope.allowsStockRole(restrictMc, PvaMcScope.rowMc(row), PvaMcScope.rowPc(row), kind)) {
+                kept.add(row);
+            }
+        }
+        return kept;
+    }
+
+    private static String inventoryStockKind(Map<String, Object> row) {
+        String labeled = row == null ? "" : String.valueOf(row.get("物料分类") == null ? "" : row.get("物料分类")).trim();
+        if (PvaStockKind.RAW.equals(labeled) || PvaStockKind.SEMI.equals(labeled) || PvaStockKind.FINISHED.equals(labeled)) {
+            return labeled;
+        }
+        return PvaStockKind.of(row);
+    }
+
     private List<Map<String, Object>> filterRowsByMc(List<Map<String, Object>> rows, String restrictMc) {
         if (restrictMc == null || rows == null || rows.isEmpty()) {
             return rows;
@@ -432,6 +456,7 @@ public class PvaReportService {
             rows = matchedOnly;
         }
         rows = filterRowsByMc(rows, restrictMc);
+        rows = filterRowsByStockRole(rows, restrictMc, false);
         PvaInventoryEditService.sortForeignSubmitFirst(rows);
         return rows;
     }
@@ -457,6 +482,7 @@ public class PvaReportService {
             rows = matchedOnly;
         }
         rows = filterRowsByMc(rows, restrictMc);
+        rows = filterRowsByStockRole(rows, restrictMc, true);
         PvaOpoEditService.sortForeignSubmitFirst(rows);
         return rows;
     }

@@ -53,7 +53,7 @@
           :disabled="!versionNo"
           @click="doExportWorkbook"
         >
-          {{ versionEditable ? '导出 Excel（含宏）' : '导出只读 Excel' }}
+          {{ versionEditable ? '导出 Excel' : '导出只读 Excel' }}
         </el-button>
         <el-button
           v-if="isPersonalPage && sheetGridEditable && pendingChangeCount"
@@ -64,16 +64,32 @@
         >
           保存提交（{{ pendingChangeCount }}）
         </el-button>
-        <el-upload
-          v-if="isPersonalPage && versionEditable"
-          :show-file-list="false"
-          accept=".xlsx,.xlsm,.xls"
-          :auto-upload="false"
-          :disabled="submitting || !versionNo"
-          :on-change="onSubmitFile"
-        >
-          <el-button type="warning" plain :loading="submitting" :disabled="!versionNo">Excel 导入提交</el-button>
-        </el-upload>
+        <template v-if="isPersonalPage && versionEditable">
+          <el-upload
+            :key="personalImportKey"
+            ref="personalUploadRef"
+            :show-file-list="false"
+            accept=".xlsx,.xls"
+            :auto-upload="false"
+            :limit="1"
+            :disabled="submitting || !versionNo"
+            :on-change="onPersonalImportPick"
+            :on-exceed="onPersonalImportExceed"
+          >
+            <el-button plain :disabled="submitting || !versionNo">选 Excel</el-button>
+          </el-upload>
+          <el-button
+            type="warning"
+            :loading="submitting"
+            :disabled="!personalSubmitFile || !versionNo"
+            @click="doPersonalSubmit"
+          >
+            提交
+          </el-button>
+          <span v-if="personalSubmitFileName" class="pp-selected-file" :title="personalSubmitFileName">
+            已选：{{ personalSubmitFileName }}
+          </span>
+        </template>
         <template v-if="isSummaryPage && canFullUpload">
           <el-upload
             :key="uploadKey"
@@ -124,7 +140,7 @@
       show-icon
       :closable="false"
       class="pp-flash"
-      :title="'可改 ' + editableFromLabel + ' 及之后的周。Input / Output 可手填；没手填的按分组自动算，公式不提交。有批注时值和批注一起提交。'"
+      :title="'可改 ' + editableFromLabel + ' 及之后的周（投产明细、良率相同；更早的周默认折叠只读）。Input / Output 可手填；没手填的按分组自动算，公式不提交。有批注时值和批注一起提交。同一份 Excel 含「良率」Sheet 时，可编辑周的良率会一并提交（仅更新库内已有行）。'"
     />
     <el-alert
       v-if="isPersonalPage && canPcSubmit && !versionEditable"
@@ -132,7 +148,7 @@
       show-icon
       :closable="false"
       class="pp-flash"
-      title="历史版本只读，仅供参考。切回最新版本后才能网页修改、导入或导出含提交按钮的 Excel。"
+      title="历史版本只读，仅供参考。切回最新版本后才能网页修改、导出或 Excel 导入提交。"
     />
     <el-alert
       v-if="isSummaryPage"
@@ -173,7 +189,7 @@
             <template v-if="sheetHasMore"> · 可滚动加载</template>
           </span>
           <span v-if="pastPeriodColumns.length" class="pp-meta-chip">
-            上月之前已折叠 {{ pastFoldRangeLabel }}
+            {{ pastFoldChipText }}
           </span>
           <span v-if="sheetGridEditable" class="pp-meta-chip pp-meta-chip--edit">
             {{ editableFromLabel }} 起可改 · 提交 {{ submitterName }}
@@ -243,10 +259,12 @@
                   v-if="canEditPeriodCell(row, col)"
                   class="pp-cell-input"
                   :value="periodCellDraft(row, col)"
-                  @input="onPeriodCellChange(row, col, $event.target.value)"
+                  @input="onPeriodCellInput(row, col, $event.target.value)"
+                  @change="onPeriodCellCommit(row, col, $event.target.value)"
+                  @keydown.enter.prevent="onPeriodCellEnter($event, row, col)"
                   @paste="onPeriodPaste($event, row, col)"
                 >
-                <span v-else>{{ formatPeriodCell(row, col) }}</span>
+                <span v-else :key="'f-' + detailLinkTick + '-' + col.key">{{ formatPeriodCell(row, col) }}</span>
                 <i v-if="cellNote(row, col)" class="pp-note-mark">注</i>
               </span>
             </template>
@@ -291,10 +309,12 @@
                   v-if="canEditPeriodCell(row, col)"
                   class="pp-cell-input"
                   :value="periodCellDraft(row, col)"
-                  @input="onPeriodCellChange(row, col, $event.target.value)"
+                  @input="onPeriodCellInput(row, col, $event.target.value)"
+                  @change="onPeriodCellCommit(row, col, $event.target.value)"
+                  @keydown.enter.prevent="onPeriodCellEnter($event, row, col)"
                   @paste="onPeriodPaste($event, row, col)"
                 >
-                <span v-else>{{ formatPeriodCell(row, col) }}</span>
+                <span v-else :key="'f-' + detailLinkTick + '-' + col.key">{{ formatPeriodCell(row, col) }}</span>
                 <i v-if="cellNote(row, col)" class="pp-note-mark">注</i>
               </span>
             </template>
@@ -505,7 +525,9 @@ export default {
       submitterName: '',
       scopeLabel: '',
       pendingChanges: {},
+      detailLinkTick: 0,
       yieldRates: {},
+      detailProjectNames: [],
       gridSubmitting: false,
       fillRules: FILL_RULES,
       logicOpen: false,
@@ -517,6 +539,9 @@ export default {
       exporting: false,
       exportingPc: false,
       submitting: false,
+      personalSubmitFile: null,
+      personalSubmitFileName: '',
+      personalImportKey: 0,
       lastImport: '',
       lastSubmit: '',
       lastError: '',
@@ -562,9 +587,24 @@ export default {
       return this.versionEditable
         && (this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail')
     },
+    periodFoldCutMs() {
+      if (this.isPersonalPage && this.versionEditable
+        && (this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail')) {
+        return this.weekAnchorMs()
+      }
+      return this.excelKeepMs
+    },
+    pastFoldChipText() {
+      const range = this.pastFoldRangeLabel
+      if (!range) return ''
+      if (this.isPersonalPage && this.versionEditable) {
+        return `${this.editableFromLabel} 之前已折叠 ${range}`
+      }
+      return `上月之前已折叠 ${range}`
+    },
     displayPeriodDataColumns() {
       const cols = []
-      const cut = this.excelKeepMs
+      const cut = this.periodFoldCutMs
       if (this.expandPastPeriods) {
         cols.push(...this.pastPeriodColumns)
       }
@@ -595,7 +635,7 @@ export default {
     },
     periodDisplaySplit() {
       const cols = this.periodColumns || []
-      const cut = this.excelKeepMs
+      const cut = this.periodFoldCutMs
       let firstWeek = -1
       let firstKeep = -1
       cols.forEach((col, i) => {
@@ -750,7 +790,11 @@ export default {
       const d = new Date()
       const day = d.getDate()
       const anchor = day >= 22 ? 22 : day >= 15 ? 15 : day >= 8 ? 8 : 1
-      return new Date(d.getFullYear(), d.getMonth(), anchor).getTime()
+      if (anchor === 1) {
+        return new Date(d.getFullYear(), d.getMonth() - 1, 22).getTime()
+      }
+      const prev = anchor === 8 ? 1 : anchor === 15 ? 8 : 15
+      return new Date(d.getFullYear(), d.getMonth(), prev).getTime()
     },
     isPastPeriodCol(col) {
       if (!isWeekPeriodCol(col)) return false
@@ -781,13 +825,28 @@ export default {
       const b = normalizePcName(pc)
       return a === b || (b.length >= 2 && a.endsWith(b))
     },
+    /** 与后端 yieldRowVisible 一致：PC 匹配，或 PC 空且项目在本人投产明细中。 */
+    canEditYieldRow(row) {
+      if (this.pcMatchesRow(row)) return true
+      const pc = String(row?.PC ?? '').trim()
+      if (pc) return false
+      const pn = String(row?.ProjectName ?? '').trim()
+      if (!pn) return false
+      const names = this.detailProjectNames || []
+      return names.some((d) => {
+        const t = String(d || '').trim()
+        if (!t) return false
+        return pn === t || normalizePcName(pn) === normalizePcName(t)
+          || pn.toLowerCase() === t.toLowerCase()
+      })
+    },
     canEditPeriodCell(row, col) {
       if (!this.sheetGridEditable || !this.isWeekEditableCol(col)) return false
       if (this.isPersonalPage && this.versionEditable) {
         const d = parsePeriodColDate(col)
         if (!d || d.getTime() < this.weekAnchorMs()) return false
       }
-      if (this.activeSheetKind === 'yield') return true
+      if (this.activeSheetKind === 'yield') return this.canEditYieldRow(row)
       if (this.activeSheetKind === 'detail') {
         const kind = itemKind(row?.Item)
         if (!(kind === 'PI' || kind === 'RI' || kind === 'PO' || kind === 'RO')) return false
@@ -958,7 +1017,18 @@ export default {
       if (start < 0) start = 0
       write(values, editable.slice(start))
     },
-    onPeriodCellChange(row, col, raw) {
+    onPeriodCellInput(row, col, raw) {
+      this.applyPeriodCellDraft(row, col, raw, false)
+    },
+    onPeriodCellCommit(row, col, raw) {
+      this.applyPeriodCellDraft(row, col, raw, true)
+    },
+    onPeriodCellEnter(e, row, col) {
+      const el = e && e.target
+      if (el && typeof el.blur === 'function') el.blur()
+      this.onPeriodCellCommit(row, col, el ? el.value : '')
+    },
+    applyPeriodCellDraft(row, col, raw, relink) {
       const k = this.periodChangeKey(row, col)
       const trimmed = String(raw ?? '').trim()
       const server = row._server ? String(row._server[col.key] ?? '').trim() : ''
@@ -971,6 +1041,7 @@ export default {
         row._manual[col.key] = true
         row[col.key] = trimmed
       }
+      // 公式格清空 → 回到公式；手填格有数 → 保持手填
       const serverShown = server ? formatDisplayNumber(server) : ''
       const sameAsServer = !clearing && (trimmed === server || trimmed === serverShown)
       const backToFormula = clearing && (server === '' || server === '-')
@@ -978,26 +1049,40 @@ export default {
       if (sameAsServer || backToFormula) {
         delete next[k]
       } else {
+        const formulaRow = this.isFormulaLogicCell(row)
         next[k] = {
           rowKey: this.buildRowKey(row),
           periodKey: col.key,
           value: clearing ? '' : trimmed,
           note: this.cellNote(row, col),
-          formula: clearing
+          formula: clearing || (formulaRow && !row._manual[col.key])
         }
       }
       this.pendingChanges = next
-      if (this.activeSheetKind === 'detail') this.scheduleRelink()
+      if (relink && this.activeSheetKind === 'detail') this.scheduleRelink(row)
     },
-    scheduleRelink() {
+    onPeriodCellChange(row, col, raw) {
+      this.applyPeriodCellDraft(row, col, raw, true)
+    },
+    scheduleRelink(fromRow) {
+      this._relinkFromRow = fromRow || this._relinkFromRow || null
       clearTimeout(this._relinkTimer)
-      this._relinkTimer = setTimeout(() => this.relinkDetailRows(), 80)
+      this._relinkTimer = setTimeout(() => this.relinkDetailRows(), 120)
     },
     relinkDetailRows() {
       const weeks = (this.periodColumns || []).filter((col) => isWeekPeriodCol(col))
+      const fromRow = this._relinkFromRow
+      this._relinkFromRow = null
       linkDetailGrid(this.sheetRows, weeks, this.yieldRates, this.queryAnchorMs)
-      for (const row of this.sheetRows) this.fillMonthYear(row, weeks)
-      this.sheetRows = this.sheetRows.slice()
+      const lineKey = fromRow ? projectLineKey(fromRow) : null
+      if (lineKey) {
+        for (const row of this.sheetRows) {
+          if (projectLineKey(row) === lineKey) this.fillMonthYear(row, weeks)
+        }
+      } else {
+        for (const row of this.sheetRows) this.fillMonthYear(row, weeks)
+      }
+      this.detailLinkTick += 1
     },
     yieldAt(row, date) {
       const key = [row.ProjectName, row.ProjectCode, row.ProcessStage, isoDate(date)].join('|')
@@ -1063,6 +1148,9 @@ export default {
         this.fixedColumns = data.fixedColumns || []
         this.periodColumns = data.periodColumns || []
         this.yieldRates = data.yieldRates || {}
+        if (Array.isArray(data.detailProjectNames)) {
+          this.detailProjectNames = data.detailProjectNames
+        }
         this.expandPastPeriods = false
         this.pendingChanges = {}
       } else if (data.yieldRates) {
@@ -1241,7 +1329,7 @@ export default {
         }
       } else if (this.isPersonalPage && this.canPcSubmit) {
         this.exportingPc = true
-        const loading = ElLoading.service({ lock: true, text: '正在生成 Excel（含宏 .xlsm，约 1～2 分钟）…' })
+        const loading = ElLoading.service({ lock: true, text: '正在生成 Excel（约 1～2 分钟）…' })
         try {
           await exportPpExcel(this.versionNo, '', 'pc')
           ElMessage.success('已开始下载')
@@ -1296,22 +1384,59 @@ export default {
         this.importing = false
       }
     },
-    async onSubmitFile(file) {
+    onPersonalImportPick(file) {
       const raw = file?.raw
+      if (!raw) return
+      const name = (raw.name || '').toLowerCase()
+      if (name.endsWith('.xlsm')) {
+        ElMessage.error('个人提交不支持 .xlsm，请用网页导出的 .xlsx')
+        this.resetPersonalImport()
+        return
+      }
+      if (!name.endsWith('.xlsx') && !name.endsWith('.xls')) {
+        ElMessage.error('仅支持 .xlsx / .xls')
+        this.resetPersonalImport()
+        return
+      }
+      this.personalSubmitFile = raw
+      this.personalSubmitFileName = raw.name || ''
+      this.lastError = ''
+    },
+    onPersonalImportExceed(files) {
+      const upload = this.$refs.personalUploadRef
+      if (!upload || !files?.length) return
+      upload.clearFiles()
+      upload.handleStart(files[0])
+      this.onPersonalImportPick(files[0])
+    },
+    resetPersonalImport() {
+      this.personalSubmitFile = null
+      this.personalSubmitFileName = ''
+      this.personalImportKey += 1
+    },
+    async doPersonalSubmit() {
+      const raw = this.personalSubmitFile
       if (!raw || !this.versionNo) return
       this.submitting = true
+      this.lastError = ''
+      const loading = ElLoading.service({ lock: true, text: '正在提交 Excel…' })
       try {
         const res = await submitPpExcel(raw, this.versionNo)
         if (res.data?.code !== 200) throw new Error(readPvaError(res))
         const d = res.data?.data || {}
-        this.lastSubmit = `提交：更新 ${d.updated} 行，${d.cellsPatched} 格`
+        const skipped = d.skippedClosed != null ? `，跳过已关闭周 ${d.skippedClosed} 格` : ''
+        const yld = d.yieldCells > 0 ? `；良率 ${d.yieldCells} 格` : ''
+        const ins = d.inserted > 0 ? `；新增项目 ${d.inserted} 组` : ''
+        this.lastSubmit = `提交：投产明细更新 ${d.updated} 行、${d.cellsPatched} 格${ins}${yld}${skipped}`
         ElMessage.success('提交成功')
+        this.resetPersonalImport()
         await this.selectSheet(this.activeSheetKey)
         if (this.diffDrawer) await this.loadDiff()
       } catch (e) {
         this.lastError = readPvaError(e)
         ElMessage.error(this.lastError)
       } finally {
+        loading.close()
         this.submitting = false
       }
     },
@@ -1441,6 +1566,34 @@ function isManualWeek(row, col) {
   return !!(row && row._manual && row._manual[col.key])
 }
 
+function weekHasNote(row, col) {
+  const notes = row && row.notes
+  if (!notes || !col) return false
+  const t = notes[col.key]
+  return t != null && String(t).trim() !== ''
+}
+
+/** 首屏：手填行有数即手填；公式行仅「批注解锁后提交过数」才算手填，否则走联动公式。 */
+function stampManualWeeks(rows, periodColumns) {
+  const weeks = (periodColumns || []).filter(isWeekPeriodCol)
+  for (const row of rows) {
+    if (row._manual) continue
+    row._manual = {}
+    row._server = {}
+    const formulaRow = isFormulaLogicRow(row, rows)
+    for (const col of weeks) {
+      const raw = row[col.key]
+      row._server[col.key] = raw == null ? '' : String(raw)
+      if (numOf(row, col) == null) continue
+      if (formulaRow) {
+        if (weekHasNote(row, col)) row._manual[col.key] = true
+      } else {
+        row._manual[col.key] = true
+      }
+    }
+  }
+}
+
 function isFormulaLogicRow(row, rows) {
   const kind = itemKind(row?.Item)
   if (kind === 'PO') return true
@@ -1453,26 +1606,6 @@ function isFormulaLogicRow(row, rows) {
   if (modules.length === 1) return true
   const base = modules.find((r) => isBaselineFactory(r.BatchQty))
   return !!(base && row !== base)
-}
-
-function stampManualWeeks(rows, periodColumns) {
-  const weeks = (periodColumns || []).filter(isWeekPeriodCol)
-  for (const row of rows) {
-    if (row._manual) continue
-    row._manual = {}
-    row._server = {}
-    const kind = itemKind(row.Item)
-    const moduleInput = kind === 'PI' && processKind(row.ProcessStage) === 'MOD'
-    for (const col of weeks) {
-      const raw = row[col.key]
-      row._server[col.key] = raw == null ? '' : String(raw)
-      if (kind === 'PO' || moduleInput) {
-        if (numOf(row, col) != null) row._manual[col.key] = true
-        continue
-      }
-      if (numOf(row, col) != null) row._manual[col.key] = true
-    }
-  }
 }
 
 function setIfFormula(row, col, val) {

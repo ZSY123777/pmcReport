@@ -25,11 +25,25 @@ public final class PpWeekWindow {
         return day.withDayOfMonth(anchor);
     }
 
+    /** 可填从上一周起。今天 2026/10/22 时，本周是 10/22，从 2026/10/15 开始可以填。 */
+    public static LocalDate editableFrom(LocalDate day) {
+        LocalDate current = weekStart(day);
+        if (current == null) {
+            return null;
+        }
+        int dom = current.getDayOfMonth();
+        if (dom == 1) {
+            return current.minusMonths(1).withDayOfMonth(22);
+        }
+        int prev = dom == 8 ? 1 : dom == 15 ? 8 : 15;
+        return current.withDayOfMonth(prev);
+    }
+
     public static boolean openForEdit(LocalDate periodDate, LocalDate today) {
         if (periodDate == null || today == null) {
             return false;
         }
-        LocalDate from = weekStart(today);
+        LocalDate from = editableFrom(today);
         return from != null && !periodDate.isBefore(from);
     }
 }

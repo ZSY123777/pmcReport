@@ -78,7 +78,7 @@ public class PpGridSubmit {
             PeriodCol ph = periodHeader(table, uploadUser, ver, colNo);
             if (ph == null || !"WEEK".equalsIgnoreCase(ph.kind)
                     || !PpWeekWindow.openForEdit(ph.periodDate, PpWeekWindow.today())) {
-                errors.add("只能修改 " + PpWeekWindow.weekStart(PpWeekWindow.today()) + " 及之后的周");
+                errors.add("只能修改 " + PpWeekWindow.editableFrom(PpWeekWindow.today()) + " 及之后的周");
                 continue;
             }
             Map<String, Object> ok = new LinkedHashMap<>();

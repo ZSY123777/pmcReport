@@ -36,7 +36,7 @@ class PpDetailPeriodFormulasTest {
         assertTrue(f.contains("OFFSET(S6,-1,$K$6)"));
         assertTrue(f.contains("OFFSET(S6,-2,$K$6)"));
         assertTrue(f.contains("IFERROR("));
-        assertTrue(f.contains("良率!$P:$BK"));
+        assertTrue(f.contains("'良率'!$P:$BK"));
         assertTrue(f.contains("MATCH($A$6"));
         assertTrue(f.endsWith(",\"-\")))"));
     }

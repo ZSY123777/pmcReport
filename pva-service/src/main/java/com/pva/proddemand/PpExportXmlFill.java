@@ -126,7 +126,7 @@ final class PpExportXmlFill {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT RowNo, JoinColA, JoinColB, JoinColC, JoinColD, PC, ProductFamily, PM, ProjectName, "
                         + "ProjectCode, BatchQty, LineType, ProcessStage, ProcessSub, PriorityLevel, Item, PeriodColNo, "
-                        + "PeriodKind, PeriodDate, QtyValue FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=? "
+                        + "PeriodKind, PeriodDate, QtyValue, NoteText FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=? "
                         + "ORDER BY RowNo, PeriodColNo", user, version);
         if (rows.isEmpty()) {
             return;
@@ -147,6 +147,13 @@ final class PpExportXmlFill {
         }
         Map<String, Map<String, Object>> lineCanon = PpProjectLineCanon.index(grouped.meta.values());
         List<Integer> order = PpDetailExportOrder.sortRowNosByPcThenRowNo(grouped.meta);
+        List<Map<String, Object>> scopeMeta = new ArrayList<>();
+        for (int rowNo : order) {
+            Map<String, Object> meta = grouped.meta.get(rowNo);
+            if (meta != null && !str(meta.get("PC")).isEmpty()) {
+                scopeMeta.add(PpProjectLineCanon.exportMeta(meta, lineCanon));
+            }
+        }
         List<Map<String, Object>> metaOrder = new ArrayList<>();
         List<PpModuleInputFormulas.RowRef> placed = new ArrayList<>();
         List<Integer> sourceRows = new ArrayList<>();
@@ -164,20 +171,24 @@ final class PpExportXmlFill {
             xml.clearRowColumns(excelRow, firstCol, lastCol);
             writeMeta(xml, excelRow, layout, exportMeta, true);
             Map<Integer, BigDecimal> qty = grouped.byCol.getOrDefault(rowNo, Map.of());
+            Map<Integer, String> rowNotes = grouped.notesByRowCol.getOrDefault(rowNo, Map.of());
             int periodStartCol = layout.itemCol + 2;
             java.util.Set<Integer> manualCols = new java.util.HashSet<>();
             for (Map.Entry<Integer, BigDecimal> pe : qty.entrySet()) {
                 int col = pe.getKey();
-                if (col < periodStartCol) {
+                if (col < periodStartCol || !weekCols.contains(col)) {
                     continue;
                 }
                 BigDecimal v = pe.getValue();
-                if (v != null) {
-                    manualCols.add(col);
-                    xml.setNumberPreserve(excelRow, col, v);
-                } else {
-                    xml.clearDash(excelRow, col);
+                if (v == null) {
+                    continue;
                 }
+                String note = rowNotes.getOrDefault(col, "");
+                if (!PpDetailExportFormulas.writeDbWeekQty(exportMeta, scopeMeta, note)) {
+                    continue;
+                }
+                manualCols.add(col);
+                xml.setNumberPreserve(excelRow, col, v);
             }
             for (int col : weekCols) {
                 if (manualCols.contains(col)) {
@@ -436,12 +447,11 @@ final class PpExportXmlFill {
 
     /**
      * 月份列、年度合计写成 SUM 公式。
-     * Jan-27（表头是当月 1 日，上面没有周次分组）= 该月各周 2027/1/1、1/8、1/15、1/22。
-     * 列 1～12 只加第 1 行月份号相同的周（2026 那一段）。
+     * 当年 Total = 该年周列；次年 Total = Jan-27… 月列再汇总。
      */
     private static void writeMonthYear(SheetXml xml, int excelRow, int headerRow1) {
         Map<Integer, String> head = xml.rowLabels(headerRow1);
-        Map<Integer, String> top = headerRow1 > 1 ? xml.rowLabels(1) : Map.of();
+        Map<Integer, String> top = headerRow1 > 1 ? xml.rowLabels(headerRow1 - 1) : Map.of();
         List<HeadWeek> weeks = new ArrayList<>();
         for (Map.Entry<Integer, String> e : head.entrySet()) {
             LocalDate date = parseHeaderDate(e.getValue());
@@ -450,17 +460,19 @@ final class PpExportXmlFill {
             }
             String above = top.get(e.getKey());
             boolean grouped = above != null && !above.isEmpty();
-            if (headerRow1 == 1 || grouped) {
+            if ((headerRow1 == 1 || grouped) && isWeekAnchorDay(date)) {
                 weeks.add(new HeadWeek(e.getKey(), date, bareMonthNumber(above)));
             }
         }
+        List<int[]> yearTotals = new ArrayList<>();
+        java.util.Map<Integer, List<Integer>> monthColsByYear = new java.util.LinkedHashMap<>();
         for (Map.Entry<Integer, String> e : head.entrySet()) {
             int col = e.getKey();
             String label = e.getValue();
             if (label.toLowerCase(Locale.ROOT).contains("total")) {
                 Integer year = yearOf(label);
                 if (year != null) {
-                    setSum(xml, excelRow, col, weekCols(weeks, year, null, null));
+                    yearTotals.add(new int[] { col, year });
                 }
                 continue;
             }
@@ -470,11 +482,13 @@ final class PpExportXmlFill {
             if (date != null && !grouped && date.getDayOfMonth() == 1
                     && !weekCols(weeks, date.getYear(), date.getMonthValue(), null).isEmpty()) {
                 setSum(xml, excelRow, col, weekCols(weeks, date.getYear(), date.getMonthValue(), null));
+                monthColsByYear.computeIfAbsent(date.getYear(), k -> new ArrayList<>()).add(col);
                 continue;
             }
             int[] en = yearMonthOf(label);
             if (en != null && (date == null || !grouped)) {
                 setSum(xml, excelRow, col, weekCols(weeks, en[0], en[1], null));
+                monthColsByYear.computeIfAbsent(en[0], k -> new ArrayList<>()).add(col);
                 continue;
             }
             Integer bare = bareMonthNumber(label);
@@ -491,13 +505,43 @@ final class PpExportXmlFill {
                 setSum(xml, excelRow, col, cols);
             }
         }
+        Integer planYear = null;
+        for (int[] yt : yearTotals) {
+            if (planYear == null || yt[1] < planYear) {
+                planYear = yt[1];
+            }
+        }
+        for (int[] yt : yearTotals) {
+            int col = yt[0];
+            int year = yt[1];
+            List<Integer> sumCols;
+            if (planYear != null && year > planYear) {
+                sumCols = new ArrayList<>(monthColsByYear.getOrDefault(year, List.of()));
+            } else {
+                sumCols = weekCols(weeks, year, null, null);
+            }
+            setSum(xml, excelRow, col, sumCols);
+        }
     }
 
     private static void setSum(SheetXml xml, int excelRow, int col, List<Integer> cols) {
-        String formula = sumColsFormula(excelRow, cols);
+        if (cols == null || cols.isEmpty()) {
+            return;
+        }
+        List<Integer> sumCols = new ArrayList<>(cols);
+        sumCols.removeIf(c -> c == col);
+        String formula = sumColsFormula(excelRow, sumCols);
         if (formula != null) {
             xml.setFormula(excelRow, col, formula);
         }
+    }
+
+    private static boolean isWeekAnchorDay(LocalDate date) {
+        if (date == null) {
+            return false;
+        }
+        int dom = date.getDayOfMonth();
+        return dom == 1 || dom == 8 || dom == 15 || dom == 22;
     }
 
     private static List<Integer> weekCols(List<HeadWeek> weeks, Integer year, Integer month, Integer row1Month) {
@@ -589,16 +633,8 @@ final class PpExportXmlFill {
         if (cols1 == null || cols1.isEmpty()) {
             return null;
         }
-        boolean span = true;
-        for (int i = 1; i < cols1.size(); i++) {
-            if (cols1.get(i) != cols1.get(i - 1) + 1) {
-                span = false;
-                break;
-            }
-        }
-        if (span) {
-            return "SUM(" + PpExportTemplateTrim.columnName(cols1.get(0)) + excelRow + ":"
-                    + PpExportTemplateTrim.columnName(cols1.get(cols1.size() - 1)) + excelRow + ")";
+        if (cols1.size() == 1) {
+            return PpExportTemplateTrim.columnName(cols1.get(0)) + excelRow;
         }
         StringBuilder sb = new StringBuilder("SUM(");
         for (int i = 0; i < cols1.size(); i++) {
@@ -713,11 +749,18 @@ final class PpExportXmlFill {
         for (Map<String, Object> r : rows) {
             int rowNo = intVal(r.get("RowNo"));
             g.meta.putIfAbsent(rowNo, r);
+            int colNo = intVal(r.get("PeriodColNo"));
+            if (detailQty) {
+                String note = str(r.get("NoteText"));
+                if (!note.isEmpty()) {
+                    g.notesByRowCol.computeIfAbsent(rowNo, k -> new LinkedHashMap<>()).put(colNo, note);
+                }
+            }
             BigDecimal qty = dec(detailQty ? r.get("QtyValue") : firstNonNull(r.get("QtyValue"), r.get("YieldValue")));
             if (qty == null) {
                 continue;
             }
-            g.byCol.computeIfAbsent(rowNo, k -> new LinkedHashMap<>()).put(intVal(r.get("PeriodColNo")), qty);
+            g.byCol.computeIfAbsent(rowNo, k -> new LinkedHashMap<>()).put(colNo, qty);
             if ("WEEK".equals(str(r.get("PeriodKind")))) {
                 LocalDate d = toDate(r.get("PeriodDate"));
                 if (d != null) {
@@ -1713,6 +1756,7 @@ final class PpExportXmlFill {
     private static final class Grouped {
         final Map<Integer, Map<String, Object>> meta = new LinkedHashMap<>();
         final Map<Integer, Map<Integer, BigDecimal>> byCol = new LinkedHashMap<>();
+        final Map<Integer, Map<Integer, String>> notesByRowCol = new LinkedHashMap<>();
         final Map<Integer, Map<LocalDate, BigDecimal>> weeks = new LinkedHashMap<>();
     }
 }

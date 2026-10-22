@@ -37,7 +37,8 @@ function ppExportFallbackName(versionNo, projectType, scope) {
     `${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
   const pc = scope === 'pc' || scope === 'mine'
   if (pc) {
-    return `投产需求个人填写_我的投产明细_${timeSuffix}.xlsm`
+    const ver = (versionNo || '').trim() || '版本'
+    return `投产个人填写_${ver}_${timeSuffix}.xlsx`
   }
   const ver = (versionNo || '').trim() || '版本'
   const project = (projectType || '').trim()

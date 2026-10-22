@@ -31,6 +31,10 @@ public class PpProdDetailSubmitImporter {
     private static final int COL_PRIORITY_DETAIL = 15;
     private static final int COL_ITEM_DETAIL = 16;
     private static final int DATA_START_ROW = 3;
+    /** 与模版/合并规则一致：每组项目三行 Item（无单独 Real Output 行）。 */
+    private static final String[] DETAIL_ITEM_BLOCK = {
+            "Plan Input", "Real Input", "Plan Output"
+    };
 
     private final JdbcTemplate jdbc;
 
@@ -91,7 +95,7 @@ public class PpProdDetailSubmitImporter {
             int hiddenBase = findHiddenBaseCol(detail, header, periods);
 
             PpDetailNotes.ensureColumn(jdbc);
-            Map<Integer, DbRowScope> allowed = loadAllowedRows(uploadUser, fileVersion, restrictPc);
+            Map<String, LineHit> lines = loadDetailLines(uploadUser, fileVersion, restrictPc);
             Map<String, BigDecimal> dbQty = new HashMap<>();
             Map<String, String> dbNotes = new HashMap<>();
             loadDbCells(uploadUser, fileVersion, dbQty, dbNotes);
@@ -100,8 +104,12 @@ public class PpProdDetailSubmitImporter {
             int updated = 0;
             int skipped = 0;
             int unchanged = 0;
+            int inserted = 0;
+            int skippedClosed = 0;
             List<String> errors = new ArrayList<>();
             List<Object[]> pending = new ArrayList<>();
+            List<NewDetailRow> fresh = new ArrayList<>();
+            List<Object[]> metaUpdates = new ArrayList<>();
 
             PpSheetLayout layout = PpSheetLayout.forYieldOrDetailHeader(header);
             int lastRow = Math.min(detail.getLastRowNum(),
@@ -118,20 +126,36 @@ public class PpProdDetailSubmitImporter {
                 if (item.isEmpty() && importer.isRowBlankPublic(row, COL_JOIN_A, COL_PC + 8, ev)) {
                     continue;
                 }
-                int rowNo = readHiddenRowNo(row, hiddenBase, r);
-                DbRowScope scope = allowed.get(rowNo);
-                if (scope == null) {
-                    skipped++;
-                    continue;
-                }
-                if (!PpPlanScope.pcMatches(restrictPc, scope.pc)) {
+                String rowPc = importer.textPublic(row, layout.pcCol, ev);
+                if (!rowPc.isEmpty() && !PpPlanScope.pcMatches(restrictPc, rowPc)) {
                     errors.add("第 " + (r + 1) + " 行：不属于 PC「" + restrictPc + "」");
                     continue;
+                }
+                String lineKey = detailLineKey(importer, ev, layout, row, item, restrictPc);
+                LineHit hit = lines.get(lineKey);
+                if (hit == null) {
+                    if (item.isEmpty() || importer.textPublic(row, layout.projectNameCol, ev).isEmpty()) {
+                        skipped++;
+                        continue;
+                    }
+                    NewDetailRow neu = readNewRow(importer, ev, layout, row, item, restrictPc, periods, errors, r);
+                    if (neu != null) {
+                        fresh.add(neu);
+                    }
+                    continue;
+                }
+                int rowNo = hit.rowNo;
+                String sub = importer.textPublic(row, layout.processSubCol, ev);
+                String priority = layout.priorityCol >= 0 ? importer.textPublic(row, layout.priorityCol, ev) : hit.priority;
+                if (!sameName(hit.processSub, sub) || !sameName(hit.priority, priority)) {
+                    metaUpdates.add(new Object[] {sub, priority, uploadUser, fileVersion, rowNo});
+                    hit.processSub = sub;
+                    hit.priority = priority;
                 }
                 matched++;
                 boolean rowChanged = false;
                 java.time.LocalDate today = PpWeekWindow.today();
-                java.time.LocalDate openFrom = PpWeekWindow.weekStart(today);
+                java.time.LocalDate openFrom = PpWeekWindow.editableFrom(today);
                 for (PpPeriodHeader ph : periods) {
                     if (!PpPeriodHeader.KIND_WEEK.equals(ph.kind)) {
                         continue;
@@ -142,19 +166,18 @@ public class PpProdDetailSubmitImporter {
                     String dbNote = dbNotes.getOrDefault(key, "");
                     boolean noteChanged = !excelNote.equals(dbNote);
                     BigDecimal excelQty = formula ? null : importer.decimalPublic(row, ph.colNo - 1, ev);
-                    if (formula && !noteChanged && dbQty.get(key) == null) {
+                    if (formula && !noteChanged) {
                         continue;
                     }
                     if (!formula && sameQty(excelQty, dbQty.get(key)) && !noteChanged) {
                         continue;
                     }
                     if (!PpWeekWindow.openForEdit(ph.periodDate, today)) {
-                        errors.add("第 " + (r + 1) + " 行 " + ph.label + " 已关闭，只能修改 "
-                                + openFrom + " 及之后的周");
+                        skippedClosed++;
                         continue;
                     }
                     pending.add(new Object[]{excelQty, PpDetailNotes.dbValue(excelNote), uploadUser, fileVersion,
-                            rowNo, ph.colNo, scope.item});
+                            rowNo, ph.colNo, hit.item});
                     rowChanged = true;
                 }
                 if (rowChanged) {
@@ -186,6 +209,42 @@ public class PpProdDetailSubmitImporter {
             }
 
             int yieldCells = applyYieldPending(uploadUser, fileVersion, submitBy, touch, yieldPending);
+            for (Object[] meta : metaUpdates) {
+                jdbc.update(
+                        "UPDATE dbo.PP_ProdDetail SET ProcessSub=?, PriorityLevel=?, SubmitBy=?, SubmitTime=? "
+                                + "WHERE UploadUser=? AND VersionNo=? AND RowNo=?",
+                        meta[0], meta[1], submitBy, touch, meta[2], meta[3], meta[4]);
+            }
+            int nextRowNo = nextRowNo(uploadUser, fileVersion);
+            java.util.Map<String, java.util.Map<String, NewDetailRow>> insertGroups = groupFreshRows(fresh);
+            for (java.util.Map<String, NewDetailRow> items : insertGroups.values()) {
+                NewDetailRow sample = items.values().iterator().next();
+                String metaPc = str(sample.meta.get("PC"));
+                if (!PpPlanScope.pcMatches(restrictPc, metaPc)) {
+                    throw new IllegalArgumentException(
+                            "新增行 PC 只能为本人「" + restrictPc + "」，不能写入「" + metaPc + "」");
+                }
+                sample.meta.put("PC", restrictPc);
+                PpPeriodHeader anchor = firstOpenWeek(periods);
+                for (String stdItem : DETAIL_ITEM_BLOCK) {
+                    NewDetailRow neu = items.get(itemKey(stdItem));
+                    int rowNo = nextRowNo++;
+                    boolean any = false;
+                    if (neu != null) {
+                        neu.meta.put("PC", restrictPc);
+                        for (Object[] cell : neu.cells) {
+                            insertWeekQty(uploadUser, fileVersion, touch, batchId, neu.meta, rowNo,
+                                    (Integer) cell[0], stdItem, periods, (BigDecimal) cell[1], (String) cell[2]);
+                            any = true;
+                        }
+                    }
+                    if (!any && anchor != null) {
+                        insertWeekQty(uploadUser, fileVersion, touch, batchId, sample.meta, rowNo,
+                                anchor.colNo, stdItem, periods, null, null);
+                    }
+                }
+                inserted++;
+            }
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("versionNo", fileVersion);
             out.put("uploadUser", uploadUser);
@@ -194,10 +253,12 @@ public class PpProdDetailSubmitImporter {
             out.put("unchanged", unchanged);
             out.put("skipped", skipped);
             out.put("cellsPatched", pending.size());
+            out.put("inserted", inserted);
             out.put("yieldMatched", yieldStats[0]);
             out.put("yieldUpdated", yieldStats[1]);
             out.put("yieldCells", yieldCells);
             out.put("submitter", submitBy);
+            out.put("skippedClosed", skippedClosed);
             return out;
         }
     }
@@ -224,12 +285,12 @@ public class PpProdDetailSubmitImporter {
         }
         java.util.Set<String> detailProjects = PpPlanScope.detailProjectNamesForPc(jdbc, uploadUser, versionNo,
                 restrictPc);
-        Map<String, YieldRow> index = loadYieldIndex(uploadUser, versionNo);
+        Map<String, LineHit> index = loadYieldLines(uploadUser, versionNo, restrictPc);
         Map<String, BigDecimal> dbQty = loadYieldQty(uploadUser, versionNo);
         int matched = 0;
         int changedRows = 0;
         java.time.LocalDate today = PpWeekWindow.today();
-        java.time.LocalDate openFrom = PpWeekWindow.weekStart(today);
+        java.time.LocalDate openFrom = PpWeekWindow.editableFrom(today);
         int lastRow = Math.min(yield.getLastRowNum(), PpDetailImportBounds.lastImportableRow0(yield, layout));
         for (int r = DATA_START_ROW; r <= lastRow; r++) {
             Row row = yield.getRow(r);
@@ -244,22 +305,34 @@ public class PpProdDetailSubmitImporter {
             if (item.isEmpty() && project.isEmpty()) {
                 continue;
             }
-            Map<String, String> parts = new LinkedHashMap<>();
-            parts.put("PC", importer.textPublic(row, layout.pcCol, ev));
-            parts.put("ProductFamily", importer.textPublic(row, layout.productFamilyCol, ev));
-            parts.put("PM", importer.textPublic(row, layout.pmCol, ev));
-            parts.put("ProjectName", project);
-            parts.put("ProjectCode", importer.textPublic(row, layout.projectCodeCol, ev));
-            parts.put("BatchQty", importer.textPublic(row, layout.batchQtyCol, ev));
-            parts.put("LineType", importer.textPublic(row, layout.lineTypeCol, ev));
-            parts.put("ProcessStage", importer.textPublic(row, layout.processStageCol, ev));
-            parts.put("ProcessSub", importer.textPublic(row, layout.processSubCol, ev));
-            parts.put("Item", item);
-            YieldRow hit = index.get(PpSheetRowIdentity.canonicalKey(parts, PpSheetRowIdentity.KIND_YIELD));
+            String pc = importer.textPublic(row, layout.pcCol, ev);
+            if (pc.isEmpty()) {
+                pc = restrictPc;
+            }
+            if (!pc.isEmpty() && !PpPlanScope.pcMatches(restrictPc, pc)) {
+                continue;
+            }
+            String key = lineKey(pc,
+                    importer.textPublic(row, layout.productFamilyCol, ev),
+                    importer.textPublic(row, layout.pmCol, ev),
+                    project,
+                    importer.textPublic(row, layout.projectCodeCol, ev),
+                    importer.textPublic(row, layout.batchQtyCol, ev),
+                    importer.textPublic(row, layout.lineTypeCol, ev),
+                    importer.textPublic(row, layout.processStageCol, ev),
+                    item);
+            LineHit hit = index.get(key);
             if (hit == null) {
                 continue;
             }
-            if (!PpPlanScope.canPcEditRow(PpSheetRowIdentity.KIND_YIELD, restrictPc, hit.pc, hit.project,
+            String sub = importer.textPublic(row, layout.processSubCol, ev);
+            if (!sameName(hit.processSub, sub)) {
+                jdbc.update(
+                        "UPDATE dbo.PP_Yield SET ProcessSub=? WHERE UploadUser=? AND VersionNo=? AND RowNo=?",
+                        sub, uploadUser, versionNo, hit.rowNo);
+                hit.processSub = sub;
+            }
+            if (!PpPlanScope.canPcEditRow(PpSheetRowIdentity.KIND_YIELD, restrictPc, hit.pc, project,
                     detailProjects)) {
                 continue;
             }
@@ -271,12 +344,11 @@ public class PpProdDetailSubmitImporter {
                     continue;
                 }
                 BigDecimal excel = normalizeYield(importer.decimalPublic(row, col0, ev));
-                String key = hit.rowNo + ":" + ph.colNo;
-                if (sameQty(excel, dbQty.get(key))) {
+                String qtyKey = hit.rowNo + ":" + ph.colNo;
+                if (sameQty(excel, dbQty.get(qtyKey))) {
                     continue;
                 }
                 if (!PpWeekWindow.openForEdit(ph.periodDate, today)) {
-                    errors.add("良率第 " + (r + 1) + " 行 " + ph.label + " 已关闭，只能修改 " + openFrom + " 及之后的周");
                     continue;
                 }
                 pending.add(new Object[] {excel, hit.rowNo, ph.colNo, hit.item});
@@ -303,6 +375,26 @@ public class PpProdDetailSubmitImporter {
             }
         }
         return cells;
+    }
+
+    private Map<String, LineHit> loadYieldLines(String uploadUser, String versionNo, String restrictPc) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT DISTINCT RowNo, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType, "
+                        + "ProcessStage, ProcessSub, Item FROM dbo.PP_Yield WHERE UploadUser=? AND VersionNo=?",
+                uploadUser, versionNo);
+        Map<String, LineHit> out = new LinkedHashMap<>();
+        for (Map<String, Object> r : rows) {
+            if (!PpPlanScope.pcMatches(restrictPc, r.get("PC")) && !str(r.get("PC")).isEmpty()) {
+                continue;
+            }
+            String key = lineKey(str(r.get("PC")).isEmpty() ? restrictPc : str(r.get("PC")),
+                    str(r.get("ProductFamily")), str(r.get("PM")), str(r.get("ProjectName")),
+                    str(r.get("ProjectCode")), str(r.get("BatchQty")), str(r.get("LineType")),
+                    str(r.get("ProcessStage")), str(r.get("Item")));
+            out.putIfAbsent(key, new LineHit(intVal(r.get("RowNo")), str(r.get("PC")), str(r.get("Item")),
+                    str(r.get("ProcessSub")), ""));
+        }
+        return out;
     }
 
     private Map<String, YieldRow> loadYieldIndex(String uploadUser, String versionNo) {
@@ -401,9 +493,57 @@ public class PpProdDetailSubmitImporter {
         }
     }
 
+    private Map<String, LineHit> loadDetailLines(String uploadUser, String versionNo, String restrictPc) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT DISTINCT RowNo, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType, "
+                        + "ProcessStage, ProcessSub, PriorityLevel, Item FROM dbo.PP_ProdDetail "
+                        + "WHERE UploadUser=? AND VersionNo=?",
+                uploadUser, versionNo);
+        Map<String, LineHit> out = new LinkedHashMap<>();
+        for (Map<String, Object> r : rows) {
+            if (!PpPlanScope.pcMatches(restrictPc, r.get("PC"))) {
+                continue;
+            }
+            String key = lineKey(str(r.get("PC")), str(r.get("ProductFamily")), str(r.get("PM")),
+                    str(r.get("ProjectName")), str(r.get("ProjectCode")), str(r.get("BatchQty")),
+                    str(r.get("LineType")), str(r.get("ProcessStage")), str(r.get("Item")));
+            out.putIfAbsent(key, new LineHit(intVal(r.get("RowNo")), str(r.get("PC")), str(r.get("Item")),
+                    str(r.get("ProcessSub")), str(r.get("PriorityLevel"))));
+        }
+        return out;
+    }
+
+    private String detailLineKey(PpProdDemandImporter importer, FormulaEvaluator ev, PpSheetLayout layout,
+                                 Row row, String item, String restrictPc) {
+        String pc = importer.textPublic(row, layout.pcCol, ev);
+        if (pc.isEmpty()) {
+            pc = restrictPc;
+        }
+        return lineKey(pc,
+                importer.textPublic(row, layout.productFamilyCol, ev),
+                importer.textPublic(row, layout.pmCol, ev),
+                importer.textPublic(row, layout.projectNameCol, ev),
+                importer.textPublic(row, layout.projectCodeCol, ev),
+                importer.textPublic(row, layout.batchQtyCol, ev),
+                importer.textPublic(row, layout.lineTypeCol, ev),
+                importer.textPublic(row, layout.processStageCol, ev),
+                item);
+    }
+
+    private static String lineKey(String pc, String family, String pm, String project, String code,
+                                  String factory, String line, String stage, String item) {
+        return norm(pc) + "\u0001" + norm(family) + "\u0001" + norm(pm) + "\u0001" + norm(project) + "\u0001"
+                + norm(code) + "\u0001" + norm(factory) + "\u0001" + norm(line) + "\u0001" + norm(stage)
+                + "\u0001" + norm(item);
+    }
+
+    private static String norm(String s) {
+        return s == null ? "" : s.trim().toLowerCase(java.util.Locale.ROOT).replaceAll("\\s+", " ");
+    }
+
     private Map<Integer, DbRowScope> loadAllowedRows(String uploadUser, String versionNo, String restrictPc) {
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT DISTINCT RowNo, PC, Item FROM dbo.PP_ProdDetail "
+                "SELECT DISTINCT RowNo, PC, Item, ProjectName FROM dbo.PP_ProdDetail "
                         + "WHERE UploadUser=? AND VersionNo=?",
                 uploadUser, versionNo);
         Map<Integer, DbRowScope> out = new LinkedHashMap<>();
@@ -412,7 +552,7 @@ public class PpProdDetailSubmitImporter {
                 continue;
             }
             int rowNo = intVal(r.get("RowNo"));
-            out.put(rowNo, new DbRowScope(str(r.get("PC")), str(r.get("Item"))));
+            out.put(rowNo, new DbRowScope(str(r.get("PC")), str(r.get("Item")), str(r.get("ProjectName"))));
         }
         return out;
     }
@@ -550,13 +690,157 @@ public class PpProdDetailSubmitImporter {
         return o == null ? "" : String.valueOf(o).trim();
     }
 
+    private static java.util.Map<String, java.util.Map<String, NewDetailRow>> groupFreshRows(
+            List<NewDetailRow> fresh) {
+        java.util.Map<String, java.util.Map<String, NewDetailRow>> groups = new java.util.LinkedHashMap<>();
+        if (fresh == null) {
+            return groups;
+        }
+        for (NewDetailRow neu : fresh) {
+            if (neu == null || neu.meta == null) {
+                continue;
+            }
+            String gk = PpDetailMerges.processKey(neu.meta) + "\u0001" + norm(str(neu.meta.get("ProcessSub")));
+            java.util.Map<String, NewDetailRow> items = groups.computeIfAbsent(gk, k -> new java.util.LinkedHashMap<>());
+            String ik = itemKey(neu.item);
+            NewDetailRow prev = items.get(ik);
+            if (prev == null || neu.cells.size() > prev.cells.size()) {
+                items.put(ik, neu);
+            }
+        }
+        return groups;
+    }
+
+    private static String itemKey(String item) {
+        return norm(item);
+    }
+
+    private NewDetailRow readNewRow(PpProdDemandImporter importer, FormulaEvaluator ev, PpSheetLayout layout,
+                                    Row row, String item, String restrictPc, List<PpPeriodHeader> periods,
+                                    List<String> errors, int rowIdx) {
+        String excelPc = importer.textPublic(row, layout.pcCol, ev);
+        String pcViolation = PpPlanScope.insertPcViolation(restrictPc, excelPc);
+        if (pcViolation != null) {
+            errors.add("第 " + (rowIdx + 1) + " 行：" + pcViolation);
+            return null;
+        }
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("JoinColA", importer.textPublic(row, layout.joinColStart, ev));
+        meta.put("JoinColB", importer.textPublic(row, layout.joinColStart + 1, ev));
+        meta.put("JoinColC", importer.textPublic(row, Math.min(layout.joinColStart + 2, layout.joinColEnd), ev));
+        meta.put("JoinColD", importer.textPublic(row, layout.joinColEnd, ev));
+        meta.put("PC", restrictPc);
+        meta.put("ProductFamily", importer.textPublic(row, layout.productFamilyCol, ev));
+        meta.put("PM", importer.textPublic(row, layout.pmCol, ev));
+        meta.put("ProjectName", importer.textPublic(row, layout.projectNameCol, ev));
+        meta.put("ProjectCode", importer.textPublic(row, layout.projectCodeCol, ev));
+        meta.put("BatchQty", importer.textPublic(row, layout.batchQtyCol, ev));
+        meta.put("LineType", importer.textPublic(row, layout.lineTypeCol, ev));
+        meta.put("ProcessStage", importer.textPublic(row, layout.processStageCol, ev));
+        meta.put("ProcessSub", importer.textPublic(row, layout.processSubCol, ev));
+        meta.put("PriorityLevel", layout.priorityCol >= 0 ? importer.textPublic(row, layout.priorityCol, ev) : "");
+        List<Object[]> cells = new ArrayList<>();
+        java.time.LocalDate today = PpWeekWindow.today();
+        for (PpPeriodHeader ph : periods) {
+            if (!PpPeriodHeader.KIND_WEEK.equals(ph.kind)) {
+                continue;
+            }
+            int col0 = ph.colNo - 1;
+            if (importer.isFormulaCellPublic(row, col0)) {
+                continue;
+            }
+            BigDecimal qty = importer.decimalPublic(row, col0, ev);
+            String note = PpDetailNotes.dbValue(PpDetailNotes.textOf(row.getCell(col0)));
+            if (qty == null && note == null) {
+                continue;
+            }
+            if (!PpWeekWindow.openForEdit(ph.periodDate, today)) {
+                continue;
+            }
+            cells.add(new Object[] {ph.colNo, qty, note});
+        }
+        return new NewDetailRow(item, meta, cells);
+    }
+
+    private int nextRowNo(String uploadUser, String versionNo) {
+        Integer max = jdbc.queryForObject(
+                "SELECT MAX(RowNo) FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=?",
+                Integer.class, uploadUser, versionNo);
+        return (max == null ? 0 : max) + 1;
+    }
+
+    private static PpPeriodHeader firstOpenWeek(List<PpPeriodHeader> periods) {
+        java.time.LocalDate today = PpWeekWindow.today();
+        for (PpPeriodHeader ph : periods) {
+            if (PpPeriodHeader.KIND_WEEK.equals(ph.kind) && PpWeekWindow.openForEdit(ph.periodDate, today)) {
+                return ph;
+            }
+        }
+        return periods.isEmpty() ? null : periods.get(0);
+    }
+
+    private static Integer hiddenRowNoOrNull(Row row, int hiddenBase) {
+        if (hiddenBase < 0) {
+            return null;
+        }
+        String t = cellText(row, hiddenBase);
+        if (t == null || t.isEmpty()) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(t.trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private static boolean sameName(String db, String excel) {
+        String a = db == null ? "" : db.trim().toLowerCase(java.util.Locale.ROOT);
+        String b = excel == null ? "" : excel.trim().toLowerCase(java.util.Locale.ROOT);
+        return a.equals(b);
+    }
+
+    private static final class LineHit {
+        final int rowNo;
+        final String pc;
+        final String item;
+        String processSub;
+        String priority;
+
+        LineHit(int rowNo, String pc, String item, String processSub, String priority) {
+            this.rowNo = rowNo;
+            this.pc = pc;
+            this.item = item;
+            this.processSub = processSub;
+            this.priority = priority;
+        }
+    }
+
+    private static final class NewDetailRow {
+        final String item;
+        final Map<String, Object> meta;
+        final List<Object[]> cells;
+
+        NewDetailRow(String item, Map<String, Object> meta, List<Object[]> cells) {
+            this.item = item;
+            this.meta = meta;
+            this.cells = cells;
+        }
+    }
+
     static final class DbRowScope {
         final String pc;
         final String item;
+        final String project;
 
         DbRowScope(String pc, String item) {
+            this(pc, item, "");
+        }
+
+        DbRowScope(String pc, String item, String project) {
             this.pc = pc;
             this.item = item;
+            this.project = project == null ? "" : project;
         }
     }
 }

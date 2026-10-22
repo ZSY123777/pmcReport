@@ -21,7 +21,7 @@ final class PpExportDiffWeekFilter {
         }
         for (int i = 0; i < weekKeys.size(); i++) {
             String key = weekKeys.get(i);
-            if (!weekVisible(key, minWeek)) {
+            if (!weekVisible(key, minWeek) || !inCurrentAndNextMonth(key)) {
                 continue;
             }
             if (!weekHasDiff(diffRows, key)) {
@@ -31,6 +31,21 @@ final class PpExportDiffWeekFilter {
             labels.add(weekLabels != null && i < weekLabels.size() ? weekLabels.get(i) : key);
         }
         return new Filtered(keys, labels);
+    }
+
+    /** 今天 2026/10/22 时只留 10 月四周和 11 月四周。 */
+    static boolean inCurrentAndNextMonth(String weekKey) {
+        if (weekKey == null || !weekKey.startsWith("W")) {
+            return true;
+        }
+        try {
+            LocalDate day = LocalDate.parse(weekKey.substring(1));
+            LocalDate start = PpWeekWindow.today().withDayOfMonth(1);
+            LocalDate end = start.plusMonths(2);
+            return !day.isBefore(start) && day.isBefore(end);
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     static boolean weekVisible(String weekKey, LocalDate minWeek) {

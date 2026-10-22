@@ -14,17 +14,20 @@ class PpWeekWindowTest {
     void october21OpensFromThe15th() {
         LocalDate today = LocalDate.of(2026, 10, 21);
         assertEquals(LocalDate.of(2026, 10, 15), PpWeekWindow.weekStart(today));
+        assertEquals(LocalDate.of(2026, 10, 8), PpWeekWindow.editableFrom(today));
+        assertTrue(PpWeekWindow.openForEdit(LocalDate.of(2026, 10, 8), today));
         assertTrue(PpWeekWindow.openForEdit(LocalDate.of(2026, 10, 15), today));
-        assertTrue(PpWeekWindow.openForEdit(LocalDate.of(2026, 10, 22), today));
-        assertFalse(PpWeekWindow.openForEdit(LocalDate.of(2026, 10, 8), today));
+        assertFalse(PpWeekWindow.openForEdit(LocalDate.of(2026, 10, 1), today));
     }
 
     @Test
     void october22OpensFromThe22nd() {
         LocalDate today = LocalDate.of(2026, 10, 22);
         assertEquals(LocalDate.of(2026, 10, 22), PpWeekWindow.weekStart(today));
-        assertFalse(PpWeekWindow.openForEdit(LocalDate.of(2026, 10, 15), today));
+        assertEquals(LocalDate.of(2026, 10, 15), PpWeekWindow.editableFrom(today));
+        assertTrue(PpWeekWindow.openForEdit(LocalDate.of(2026, 10, 15), today));
         assertTrue(PpWeekWindow.openForEdit(LocalDate.of(2026, 10, 22), today));
+        assertFalse(PpWeekWindow.openForEdit(LocalDate.of(2026, 10, 8), today));
     }
 
     @Test

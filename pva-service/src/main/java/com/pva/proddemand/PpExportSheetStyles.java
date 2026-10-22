@@ -233,7 +233,9 @@ final class PpExportSheetStyles {
                                     int colStart0, int colEndExclusive) {
         Workbook wb = sheet.getWorkbook();
         Map<String, CellStyle> cache = new HashMap<>();
+        short intQtyFmt = wb.createDataFormat().getFormat("#,##0");
         int itemCol0 = layout == null ? findHeaderCol(sheet, headerRow1, "Item") : layout.itemCol;
+        int periodStart0 = layout != null ? layout.itemCol + 1 : (itemCol0 >= 0 ? itemCol0 + 1 : colStart0);
         int colEnd = Math.min(colEndExclusive, 260);
         for (int r = 1; r <= dataEnd1; r++) {
             Row row = sheet.getRow(r - 1);
@@ -258,6 +260,16 @@ final class PpExportSheetStyles {
                 Color fill = header ? HEADER_FILL : (tintRow ? itemColor : PLAIN_FILL);
                 String band = header ? "H" : (tintRow ? itemBand : "W");
                 short fmt = cell.getCellStyle() == null ? 0 : cell.getCellStyle().getDataFormat();
+                boolean qtyCell = !header && r >= dataStart1 && c >= periodStart0;
+                if (qtyCell) {
+                    fmt = intQtyFmt;
+                    if (cell.getCellType() == CellType.NUMERIC
+                            && org.apache.poi.ss.usermodel.DateUtil.isCellDateFormatted(cell)) {
+                        cell.setCellValue(cell.getNumericCellValue());
+                    }
+                } else if (!header && isDateFormat(wb, fmt)) {
+                    fmt = intQtyFmt;
+                }
                 String key = band + ":" + (header ? "B" : "N") + ":" + fmt;
                 CellStyle styled = cache.get(key);
                 if (styled == null) {
@@ -467,15 +479,17 @@ final class PpExportSheetStyles {
 
     /**
      * 年度合计、月份列都写成 SUM。
-     * Jan-27 = 该月周列 2027/1/1、1/8、1/15、1/22。1～12 月只加第 1 行月份号相同的周。
+     * 当年 Total（如 2026Total）= 该年全部周列；次年 Total = 各 Jan-27… 月列再汇总（不再直接加周列）。
+     * Jan-27 = 该月周列；1～12 月只加第 2 行月份号相同的周；字段1 = 7～12 月周列。
      */
     static void writeYearTotalFormulas(Sheet sheet, int headerRow1, int dataStart1, int dataEnd1) {
         Row header = sheet.getRow(headerRow1 - 1);
         if (header == null) {
             return;
         }
-        Row helper = headerRow1 > 1 ? sheet.getRow(0) : null;
-        int last = header.getLastCellNum();
+        // 周次分组在第 2 行（表头为第 3 行时）；勿用第 1 行标题行，否则会把月汇总列当成周列引发循环引用。
+        Row helper = headerRow1 > 1 ? sheet.getRow(headerRow1 - 2) : null;
+        int last = Math.min(Math.max(header.getLastCellNum(), 120), 280);
         List<WeekHead> weeks = new ArrayList<>();
         for (int c = 0; c < last; c++) {
             if (cellText(header, c).toLowerCase(Locale.ROOT).contains("total")) {
@@ -486,29 +500,33 @@ final class PpExportSheetStyles {
                 continue;
             }
             boolean grouped = headerRow1 == 1 || filled(helper == null ? null : helper.getCell(c));
-            if (grouped) {
+            if (grouped && isWeekAnchorDay(date)) {
                 weeks.add(new WeekHead(c, date, bareMonthKey(helper == null ? null : helper.getCell(c))));
             }
         }
-        List<int[]> targets = new ArrayList<>();
+        List<int[]> yearTotals = new ArrayList<>();
+        List<int[]> monthTargets = new ArrayList<>();
+        java.util.Map<Integer, java.util.List<Integer>> monthColsByYear = new java.util.LinkedHashMap<>();
         for (int c = 0; c < last; c++) {
             String label = cellText(header, c);
             if (label.toLowerCase(Locale.ROOT).contains("total")) {
                 Integer year = yearOfTotal(label);
                 if (year != null) {
-                    targets.add(new int[] { c, 0, year, 0, 0 });
+                    yearTotals.add(new int[] { c, 0, year, 0, 0 });
                 }
                 continue;
             }
             java.time.LocalDate date = headerDate(header.getCell(c));
             boolean grouped = headerRow1 == 1 || filled(helper == null ? null : helper.getCell(c));
             if (date != null && !grouped && date.getDayOfMonth() == 1) {
-                targets.add(new int[] { c, 1, date.getYear(), date.getMonthValue(), 0 });
+                monthTargets.add(new int[] { c, 1, date.getYear(), date.getMonthValue(), 0 });
+                monthColsByYear.computeIfAbsent(date.getYear(), k -> new ArrayList<>()).add(c);
                 continue;
             }
             int[] en = enYearMonth(label);
             if (en != null && (date == null || !grouped)) {
-                targets.add(new int[] { c, 1, en[0], en[1], 0 });
+                monthTargets.add(new int[] { c, 1, en[0], en[1], 0 });
+                monthColsByYear.computeIfAbsent(en[0], k -> new ArrayList<>()).add(c);
                 continue;
             }
             Integer bare = bareMonthKey(header.getCell(c));
@@ -519,12 +537,31 @@ final class PpExportSheetStyles {
                 }
             }
             if (bare != null && date == null) {
-                targets.add(new int[] { c, 2, 0, 0, bare });
+                monthTargets.add(new int[] { c, 2, 0, 0, bare });
+                continue;
+            }
+            if ("字段1".equals(label)) {
+                monthTargets.add(new int[] { c, 3, 0, 0, 0 });
             }
         }
-        for (int[] t : targets) {
-            List<Integer> cols = weekCols(weeks, t);
-            if (cols.isEmpty()) {
+        Integer planYear = null;
+        for (int[] yt : yearTotals) {
+            if (planYear == null || yt[2] < planYear) {
+                planYear = yt[2];
+            }
+        }
+        for (int[] t : monthTargets) {
+            applySumFormula(sheet, weeks, t, dataStart1, dataEnd1);
+        }
+        for (int[] t : yearTotals) {
+            List<Integer> sumCols;
+            if (planYear != null && t[2] > planYear) {
+                sumCols = new ArrayList<>(monthColsByYear.getOrDefault(t[2], List.of()));
+            } else {
+                sumCols = weekCols(weeks, t);
+            }
+            sumCols.removeIf(c -> c == t[0]);
+            if (sumCols.isEmpty()) {
                 continue;
             }
             for (int r = dataStart1; r <= dataEnd1; r++) {
@@ -536,13 +573,48 @@ final class PpExportSheetStyles {
                 if (cell == null) {
                     cell = row.createCell(t[0]);
                 }
-                cell.setCellFormula(sumFormula(r, cols));
+                cell.setCellFormula(sumFormula(r, sumCols));
             }
         }
     }
 
-    /** kind 0=按年，1=按年月，2=按第 1 行月份号。 */
+    private static void applySumFormula(Sheet sheet, List<WeekHead> weeks, int[] t, int dataStart1, int dataEnd1) {
+        List<Integer> cols = weekCols(weeks, t);
+        if (cols.isEmpty()) {
+            return;
+        }
+        List<Integer> sumCols = new ArrayList<>(cols);
+        sumCols.removeIf(c -> c == t[0]);
+        if (sumCols.isEmpty()) {
+            return;
+        }
+        for (int r = dataStart1; r <= dataEnd1; r++) {
+            Row row = sheet.getRow(r - 1);
+            if (row == null) {
+                continue;
+            }
+            Cell cell = row.getCell(t[0]);
+            if (cell == null) {
+                cell = row.createCell(t[0]);
+            }
+            cell.setCellFormula(sumFormula(r, sumCols));
+        }
+    }
+
+    /** kind 0=按年，1=按年月，2=按第 2 行月份号，3=字段1（7～12 月周）。 */
     private static List<Integer> weekCols(List<WeekHead> weeks, int[] target) {
+        if (target[1] == 3) {
+            List<Integer> cols = new ArrayList<>();
+            for (int month = 7; month <= 12; month++) {
+                for (WeekHead w : weeks) {
+                    if (w.date.getMonthValue() == month) {
+                        cols.add(w.col0);
+                    }
+                }
+            }
+            cols.sort(Integer::compareTo);
+            return cols;
+        }
         List<Integer> cols = new ArrayList<>();
         for (WeekHead w : weeks) {
             if (target[1] == 0 && w.date.getYear() != target[2]) {
@@ -560,17 +632,21 @@ final class PpExportSheetStyles {
         return cols;
     }
 
-    private static String sumFormula(int excelRow, List<Integer> cols0) {
-        boolean span = true;
-        for (int i = 1; i < cols0.size(); i++) {
-            if (cols0.get(i) != cols0.get(i - 1) + 1) {
-                span = false;
-                break;
-            }
+    private static boolean isWeekAnchorDay(java.time.LocalDate date) {
+        if (date == null) {
+            return false;
         }
-        if (span) {
-            return "SUM(" + PpExportTemplateTrim.columnName(cols0.get(0) + 1) + excelRow + ":"
-                    + PpExportTemplateTrim.columnName(cols0.get(cols0.size() - 1) + 1) + excelRow + ")";
+        int dom = date.getDayOfMonth();
+        return dom == 1 || dom == 8 || dom == 15 || dom == 22;
+    }
+
+    /** 逐格 SUM，不用 A:Z 区间（中间夹月列时会把公式格算进去 → 循环引用）。 */
+    private static String sumFormula(int excelRow, List<Integer> cols0) {
+        if (cols0 == null || cols0.isEmpty()) {
+            return "0";
+        }
+        if (cols0.size() == 1) {
+            return PpExportTemplateTrim.columnName(cols0.get(0) + 1) + excelRow;
         }
         StringBuilder sb = new StringBuilder("SUM(");
         for (int i = 0; i < cols0.size(); i++) {
@@ -696,6 +772,12 @@ final class PpExportSheetStyles {
                 cell.setCellStyle(styled);
             }
         }
+    }
+
+    /** Input 数量格不要沿用周列表头的日期格式，否则 0 会显示成 0/0。 */
+    private static boolean isDateFormat(Workbook wb, short fmt) {
+        String pattern = wb.createDataFormat().getFormat(fmt);
+        return org.apache.poi.ss.usermodel.DateUtil.isADateFormat(fmt, pattern);
     }
 
     private static CellStyle filledStyle(Workbook wb, Color fill, short dataFormat, boolean header) {

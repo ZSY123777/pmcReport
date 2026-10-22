@@ -289,11 +289,14 @@ public class PpProdDetailDiff {
                         + "ProcessStage, ProcessSub, PriorityLevel, Item, "
                         + "ROW_NUMBER() OVER (PARTITION BY "
                         + "LTRIM(RTRIM(ISNULL(PC, N''))), "
-                        + "COALESCE(NULLIF(LTRIM(RTRIM(ProjectCode)), N''), LTRIM(RTRIM(ProjectName))), "
-                        + "LTRIM(RTRIM(Item)), "
+                        + "LTRIM(RTRIM(ISNULL(ProductFamily, N''))), "
+                        + "LTRIM(RTRIM(ISNULL(PM, N''))), "
+                        + "LTRIM(RTRIM(ISNULL(ProjectName, N''))), "
+                        + "LTRIM(RTRIM(ISNULL(ProjectCode, N''))), "
+                        + "LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(40), BatchQty), N''))), "
                         + "LTRIM(RTRIM(ISNULL(LineType, N''))), "
                         + "LTRIM(RTRIM(ISNULL(ProcessStage, N''))), "
-                        + "LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(40), BatchQty), N''))) "
+                        + "LTRIM(RTRIM(Item)) "
                         + "ORDER BY RowNo) AS rn "
                         + "FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK' "
                         + PLAN_INPUT_SQL
@@ -405,17 +408,9 @@ public class PpProdDetailDiff {
                 normKey(str(r.get("BatchQty"))));
     }
 
-    /** 跨版本对齐：同一 PC、项目、厂区、线别、制程的 Plan Input。 */
+    /** 跨版本对齐：与 PC 回导相同的 8 固定字段 + Item。 */
     private static String keyOf(Map<String, Object> r) {
-        String code = str(r.get("ProjectCode"));
-        String project = code.isEmpty() ? str(r.get("ProjectName")) : code;
-        return String.join("\u0001",
-                normKey(str(r.get("PC"))),
-                normKey(project),
-                normKey(str(r.get("Item"))),
-                normKey(str(r.get("LineType"))),
-                normKey(str(r.get("ProcessStage"))),
-                normKey(str(r.get("BatchQty"))));
+        return PpDetailLineKey.of(r);
     }
 
     private static String normKey(String s) {

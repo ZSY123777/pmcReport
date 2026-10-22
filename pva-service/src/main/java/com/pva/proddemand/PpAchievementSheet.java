@@ -54,7 +54,9 @@ final class PpAchievementSheet {
         CellStyle header = headerStyle(wb);
         CellStyle text = textStyle(wb, false);
         CellStyle date = textStyle(wb, true);
+        CellStyle qty = integerStyle(wb, text);
         CellStyle pct = percentStyle(wb, text);
+        LocalDate previousWeek = PpWeekWindow.editableFrom(PpWeekWindow.today());
         String[] titles = {"PC", "项目名称", "厂区", "线别", "制程", "周次", "理论Plan Input", "实投Real Input", "达成率"};
         Row head = sheet.createRow(0);
         for (int c = 0; c < titles.length; c++) {
@@ -69,6 +71,10 @@ final class PpAchievementSheet {
                 continue;
             }
             for (int col0 : weeks) {
+                LocalDate day = PpExportSheetStyles.dateAt(detail.getRow(2).getCell(col0));
+                if (previousWeek != null && (day == null || !day.equals(previousWeek))) {
+                    continue;
+                }
                 Row planSrc = detail.getRow(pair.planRow1 - 1);
                 Row realSrc = detail.getRow(pair.realRow1 - 1);
                 BigDecimal planQty = numberOf(planSrc == null ? null : planSrc.getCell(col0), evaluator);
@@ -76,7 +82,6 @@ final class PpAchievementSheet {
                 if (!include(planQty, realQty)) {
                     continue;
                 }
-                LocalDate day = PpExportSheetStyles.dateAt(detail.getRow(2).getCell(col0));
                 Row row = sheet.createRow(excelRow - 1);
                 put(row, 0, pair.pc, text);
                 put(row, 1, pair.project, text);
@@ -93,10 +98,10 @@ final class PpAchievementSheet {
                 String realRef = quoted + "!" + col + pair.realRow1;
                 Cell plan = row.createCell(6);
                 plan.setCellFormula(planRef);
-                plan.setCellStyle(text);
+                plan.setCellStyle(qty);
                 Cell real = row.createCell(7);
                 real.setCellFormula(realRef);
-                real.setCellStyle(text);
+                real.setCellStyle(qty);
                 Cell rate = row.createCell(8);
                 rate.setCellFormula(realRef + "/" + planRef);
                 rate.setCellStyle(pct);
@@ -285,6 +290,14 @@ final class PpAchievementSheet {
         if (date) {
             style.setDataFormat(wb.createDataFormat().getFormat("yyyy/m/d"));
         }
+        return style;
+    }
+
+    /** 显示成整数，格子里仍是明细上的实际数。 */
+    private static CellStyle integerStyle(Workbook wb, CellStyle base) {
+        CellStyle style = wb.createCellStyle();
+        style.cloneStyleFrom(base);
+        style.setDataFormat(wb.createDataFormat().getFormat("#,##0"));
         return style;
     }
 

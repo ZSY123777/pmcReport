@@ -118,11 +118,11 @@ public class PpTemplateExporter {
         long tTrim = System.currentTimeMillis();
         tplBytes = PpExportTemplateTrim.trimDataSheets(tplBytes, jdbc, uploadUser, versionNo);
         int detailRows = countPcRows("PP_ProdDetail", uploadUser, versionNo, restrictPc);
-        int yieldRows = countPcRows("PP_Yield", uploadUser, versionNo, restrictPc);
+        int yieldLines = countYieldExportLines(uploadUser, versionNo, restrictPc);
         tplBytes = PpExportTemplateTrim.keepPcSheets(tplBytes);
         tplBytes = PpExportTemplateTrim.shrinkPcSheets(tplBytes,
                 DETAIL_DATA_START + Math.max(detailRows, 1) + 8,
-                YIELD_DATA_START + Math.max(yieldRows, 1) + 8);
+                YIELD_DATA_START + Math.max(yieldLines, 1) + 8);
         long trimMs = System.currentTimeMillis() - tTrim;
         long tOpen = System.currentTimeMillis();
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(tplBytes));
@@ -134,15 +134,14 @@ public class PpTemplateExporter {
                 throw new IllegalArgumentException("模版中未找到「投产明细（填写）」");
             }
             long tPatch = System.currentTimeMillis();
-            int[] patched = patchDetailPc(detail, uploadUser, versionNo, restrictPc, exportStamp);
-            int hiddenRowNoCol1 = patched[0];
-            int lastDetailRow = patched[1];
+            DetailPatchResult patched = patchDetailPc(detail, uploadUser, versionNo, restrictPc, exportStamp);
+            int hiddenRowNoCol1 = patched.hiddenBase;
+            int lastDetailRow = patched.lastExcelRow;
             int lastYieldRow = YIELD_DATA_START - 1;
             if (yield != null) {
                 lastYieldRow = patchYieldPc(yield, uploadUser, versionNo, restrictPc);
             }
             long patchMs = System.currentTimeMillis() - tPatch;
-            hideClosedWeeks(detail, YIELD_HEADER_ROW, openFrom);
             trimWorkbookForPcExport(wb, java.util.List.of(), yield, detail);
             wb.setSheetOrder(detail.getSheetName(), 0);
             for (int i = 0; i < wb.getNumberOfSheets(); i++) {
@@ -167,12 +166,18 @@ public class PpTemplateExporter {
             if (lastDetailRow >= DETAIL_DATA_START) {
                 PpExportSheetStyles.applyDetailSheet(detail, detailLayout, YIELD_HEADER_ROW, DETAIL_DATA_START,
                         lastDetailRow, lastUsedCol(detail, YIELD_HEADER_ROW));
+                PpDetailExportFormulas.applyWeekFormulas(detail, detailLayout, patched.placed, patched.placedMeta,
+                        patched.weekCols);
             }
             if (yield != null && lastYieldRow >= YIELD_DATA_START) {
                 PpSheetLayout yLayout = layoutFromSheet(yield, YIELD_HEADER_ROW);
                 PpExportSheetStyles.scrubYieldRow2IndexCells(yield, yLayout.itemCol + 1);
                 PpExportSheetStyles.applyYieldSheet(yield, YIELD_HEADER_ROW, YIELD_DATA_START, lastYieldRow,
                         lastUsedCol(yield, YIELD_HEADER_ROW));
+            }
+            hideClosedWeeks(detail, YIELD_HEADER_ROW, openFrom);
+            if (yield != null) {
+                hideClosedWeeks(yield, YIELD_HEADER_ROW, openFrom);
             }
             long styleMs = System.currentTimeMillis() - tStyle;
             if (lastDetailRow >= DETAIL_DATA_START) {
@@ -183,6 +188,9 @@ public class PpTemplateExporter {
             wb.write(out);
             long writeMs = System.currentTimeMillis() - tWrite0;
             byte[] bytes = dropRowsAfterInZip(out.toByteArray(), detailSheetName, lastDetailRow);
+            if (yield != null && lastYieldRow >= YIELD_DATA_START) {
+                bytes = dropRowsAfterInZip(bytes, yield.getSheetName(), lastYieldRow);
+            }
             long tZip0 = System.currentTimeMillis();
             bytes = PpExportZipPost.finish(bytes);
             long zipMs = System.currentTimeMillis() - tZip0;
@@ -676,17 +684,13 @@ public class PpTemplateExporter {
             for (int i = 0; i < weekGroups; i++) {
                 int base = fixedCols + i * 3;
                 Map<String, BigDecimal> cell = weekCells == null ? null : weekCells.get(weekKeys.get(i));
-                if (cell == null) {
-                    continue;
-                }
-                BigDecimal d = cell.get("diff");
-                if (d == null || d.compareTo(BigDecimal.ZERO) == 0) {
-                    continue;
-                }
-                setBorderNum(row, base, cell.get("prev"), prevDataStyle);
-                setBorderNum(row, base + 1, cell.get("cur"), curDataStyle);
-                org.apache.poi.ss.usermodel.CellStyle ds = d.compareTo(BigDecimal.ZERO) > 0 ? diffUpStyle : diffDownStyle;
-                setBorderNum(row, base + 2, d, ds);
+                BigDecimal d = cell == null ? null : cell.get("diff");
+                boolean changed = d != null && d.compareTo(BigDecimal.ZERO) != 0;
+                setBorderNum(row, base, changed ? cell.get("prev") : null, prevDataStyle);
+                setBorderNum(row, base + 1, changed ? cell.get("cur") : null, curDataStyle);
+                org.apache.poi.ss.usermodel.CellStyle ds = !changed ? diffBaseStyle
+                        : (d.compareTo(BigDecimal.ZERO) > 0 ? diffUpStyle : diffDownStyle);
+                setBorderNum(row, base + 2, changed ? d : null, ds);
             }
             BigDecimal net = (BigDecimal) r.get("netDiff");
             org.apache.poi.ss.usermodel.CellStyle ns = diffBaseStyle;
@@ -1089,6 +1093,34 @@ public class PpTemplateExporter {
         return patchYieldFiltered(sheet, user, versionNo, restrictPc);
     }
 
+    /** 个人导出良率行数（按项目+制程去重，与 patchYieldFiltered 一致）。 */
+    private int countYieldExportLines(String user, String versionNo, String restrictPc) {
+        StringBuilder yieldSql = new StringBuilder(
+                "SELECT DISTINCT RowNo, PC, ProjectName, ProjectCode, BatchQty, LineType, ProcessStage, ProcessSub "
+                        + "FROM dbo.PP_Yield WHERE UploadUser=? AND VersionNo=? ");
+        List<Object> yieldArgs = new ArrayList<>();
+        yieldArgs.add(user);
+        yieldArgs.add(versionNo);
+        if (restrictPc != null && !restrictPc.isEmpty()) {
+            PpPlanScope.appendYieldPcScope(yieldSql, yieldArgs, user, versionNo, restrictPc);
+        }
+        List<Map<String, Object>> rows = jdbc.queryForList(yieldSql.toString(), yieldArgs.toArray());
+        if (rows.isEmpty()) {
+            return 0;
+        }
+        java.util.Set<String> detailProjects = restrictPc == null ? null
+                : PpPlanScope.detailProjectNamesForPc(jdbc, user, versionNo, restrictPc);
+        Map<Integer, Map<String, Object>> meta = new LinkedHashMap<>();
+        for (Map<String, Object> r : rows) {
+            if (restrictPc != null && !PpPlanScope.yieldRowVisible(restrictPc, r.get("PC"), r.get("ProjectName"),
+                    detailProjects)) {
+                continue;
+            }
+            meta.putIfAbsent(intVal(r.get("RowNo")), r);
+        }
+        return PpProjectLineCanon.index(meta.values()).size();
+    }
+
     private int patchYieldFiltered(Sheet sheet, String user, String versionNo, String restrictPc) {
         StringBuilder yieldSql = new StringBuilder(
                 "SELECT RowNo, JoinColA, JoinColB, JoinColC, JoinColD, PC, ProductFamily, PM, ProjectName, "
@@ -1166,12 +1198,29 @@ public class PpTemplateExporter {
         return n == null ? 0 : n;
     }
 
-    /** @return [隐藏列 1-based, 最后数据行 1-based] */
-    private int[] patchDetailPc(Sheet sheet, String user, String versionNo, String restrictPc, String exportStamp) {
+    static final class DetailPatchResult {
+        final int hiddenBase;
+        final int lastExcelRow;
+        final List<PpModuleInputFormulas.RowRef> placed;
+        final List<Map<String, Object>> placedMeta;
+        final List<Integer> weekCols;
+
+        DetailPatchResult(int hiddenBase, int lastExcelRow, List<PpModuleInputFormulas.RowRef> placed,
+                          List<Map<String, Object>> placedMeta, List<Integer> weekCols) {
+            this.hiddenBase = hiddenBase;
+            this.lastExcelRow = lastExcelRow;
+            this.placed = placed;
+            this.placedMeta = placedMeta;
+            this.weekCols = weekCols;
+        }
+    }
+
+    private DetailPatchResult patchDetailPc(Sheet sheet, String user, String versionNo, String restrictPc,
+                                            String exportStamp) {
         StringBuilder detailSql = new StringBuilder(
                 "SELECT RowNo, JoinColA, JoinColB, JoinColC, JoinColD, PC, ProductFamily, PM, ProjectName, "
                         + "ProjectCode, BatchQty, LineType, ProcessStage, ProcessSub, PriorityLevel, Item, PeriodColNo, "
-                        + "PeriodKind, PeriodDate, QtyValue FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=? ");
+                        + "PeriodKind, PeriodDate, QtyValue, NoteText FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=? ");
         List<Object> detailArgs = new ArrayList<>();
         detailArgs.add(user);
         detailArgs.add(versionNo);
@@ -1182,10 +1231,11 @@ public class PpTemplateExporter {
         detailSql.append(" ORDER BY RowNo, PeriodColNo");
         List<Map<String, Object>> rows = jdbc.queryForList(detailSql.toString(), detailArgs.toArray());
         if (rows.isEmpty()) {
-            return new int[] {0, DETAIL_DATA_START};
+            return new DetailPatchResult(0, DETAIL_DATA_START, List.of(), List.of(), List.of());
         }
         Map<Integer, Map<String, Object>> meta = new LinkedHashMap<>();
         Map<Integer, Map<Integer, BigDecimal>> byCol = new LinkedHashMap<>();
+        Map<Integer, Map<Integer, String>> notesByRowCol = new LinkedHashMap<>();
         Map<Integer, Map<LocalDate, BigDecimal>> weeks = new LinkedHashMap<>();
         for (Map<String, Object> r : rows) {
             if (!PpPlanScope.pcMatches(restrictPc, r.get("PC"))) {
@@ -1193,11 +1243,16 @@ public class PpTemplateExporter {
             }
             int rowNo = intVal(r.get("RowNo"));
             meta.putIfAbsent(rowNo, r);
+            int colNo = intVal(r.get("PeriodColNo"));
+            String note = str(r.get("NoteText"));
+            if (!note.isEmpty()) {
+                notesByRowCol.computeIfAbsent(rowNo, k -> new HashMap<>()).put(colNo, note);
+            }
             BigDecimal qty = dec(r.get("QtyValue"));
             if (qty == null) {
                 continue;
             }
-            byCol.computeIfAbsent(rowNo, k -> new HashMap<>()).put(intVal(r.get("PeriodColNo")), qty);
+            byCol.computeIfAbsent(rowNo, k -> new HashMap<>()).put(colNo, qty);
             if (PpPeriodHeader.KIND_WEEK.equals(str(r.get("PeriodKind")))) {
                 LocalDate d = toLocalDate(r.get("PeriodDate"));
                 if (d != null) {
@@ -1223,10 +1278,17 @@ public class PpTemplateExporter {
         Map<String, Map<String, Object>> lineCanon = PpProjectLineCanon.index(meta.values());
         int seq = 0;
         List<Map<String, Object>> mergeMeta = new ArrayList<>();
-        List<Integer> weekCols = weekColumns(sheet, YIELD_HEADER_ROW, layout.itemCol + 2);
+        List<Integer> weekCols = weekColumns(sheet, YIELD_HEADER_ROW, layout.itemCol + 1);
         List<PpModuleInputFormulas.RowRef> placed = new ArrayList<>();
         List<Map<String, Object>> placedMeta = new ArrayList<>();
         List<Integer> orderedRowNos = PpDetailExportOrder.sortRowNosByPcThenRowNo(meta);
+        List<Map<String, Object>> scopeMeta = new ArrayList<>();
+        for (int rn : orderedRowNos) {
+            Map<String, Object> m0 = meta.get(rn);
+            if (m0 != null && !str(m0.get("PC")).isEmpty()) {
+                scopeMeta.add(PpProjectLineCanon.exportMeta(m0, lineCanon));
+            }
+        }
         CellStyle hiddenText = null;
         for (int rowNo : orderedRowNos) {
             Map<String, Object> m = meta.get(rowNo);
@@ -1239,14 +1301,19 @@ public class PpTemplateExporter {
             writeProjectFields(sheet, excelRow, layout, exportM, true);
             mergeMeta.add(PpExportProjectMerge.metaFromDbRow(exportM));
             Map<Integer, BigDecimal> cols = byCol.getOrDefault(rowNo, Collections.<Integer, BigDecimal>emptyMap());
+            Map<Integer, String> rowNotes = notesByRowCol.getOrDefault(rowNo, Collections.emptyMap());
             java.util.Set<Integer> manual = new java.util.HashSet<>();
             for (Map.Entry<Integer, BigDecimal> pe : cols.entrySet()) {
-                if (pe.getValue() != null && pe.getKey() < hiddenBase) {
-                    if (weekCols.contains(pe.getKey())) {
-                        manual.add(pe.getKey());
-                    }
-                    PpCellWriter.set(sheet, excelRow, pe.getKey(), pe.getValue());
+                int colNo = pe.getKey();
+                if (pe.getValue() == null || colNo >= hiddenBase || !weekCols.contains(colNo)) {
+                    continue;
                 }
+                String note = rowNotes.getOrDefault(colNo, "");
+                if (!PpDetailExportFormulas.writeDbWeekQty(exportM, scopeMeta, note)) {
+                    continue;
+                }
+                manual.add(colNo);
+                PpCellWriter.set(sheet, excelRow, colNo, pe.getValue());
             }
             placed.add(new PpModuleInputFormulas.RowRef(excelRow, exportM, manual, layout.processSubCol + 1));
             placedMeta.add(exportM);
@@ -1259,32 +1326,7 @@ public class PpTemplateExporter {
             setHiddenText(sheet, excelRow, hiddenBase + 1, versionNo, hiddenText);
             setHiddenText(sheet, excelRow, hiddenBase + 2, exportStamp == null ? "" : exportStamp, hiddenText);
         }
-        for (int i = 0; i < placed.size(); i++) {
-            PpModuleInputFormulas.RowRef self = placed.get(i);
-            PpDetailPeriodFormulas.writeMissingFormulas(sheet, layout, self.excelRow1, placedMeta.get(i), weekCols,
-                    self.manualWeekCols);
-        }
-        for (PpModuleInputFormulas.RowRef self : placed) {
-            for (int col : weekCols) {
-                if (self.manualWeekCols.contains(col)) {
-                    continue;
-                }
-                String formula = PpModuleInputFormulas.formula(self, col, placed, weekCols);
-                if (formula == null || formula.isEmpty()) {
-                    continue;
-                }
-                Row row = sheet.getRow(self.excelRow1 - 1);
-                if (row == null) {
-                    row = sheet.createRow(self.excelRow1 - 1);
-                }
-                Cell cell = row.getCell(col - 1);
-                if (cell == null) {
-                    cell = row.createCell(col - 1);
-                }
-                String stored = formula.startsWith("=") ? formula.substring(1) : formula;
-                cell.setCellFormula(stored);
-            }
-        }
+        PpDetailExportFormulas.applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols);
         int lastExcelRow = DETAIL_DATA_START + seq - 1;
         if (seq > 0) {
             PpExportProjectMerge.applyDetail(sheet, DETAIL_DATA_START, lastExcelRow, layout, mergeMeta);
@@ -1302,7 +1344,7 @@ public class PpTemplateExporter {
             headerBand.setHeightInPoints(22f);
         }
         focusDetailTop(sheet);
-        return new int[] {hiddenBase, lastExcelRow};
+        return new DetailPatchResult(hiddenBase, lastExcelRow, placed, placedMeta, weekCols);
     }
 
     /** POI 按行删除会极慢。写出后从明细 sheet XML 去掉数据区之后的行。 */

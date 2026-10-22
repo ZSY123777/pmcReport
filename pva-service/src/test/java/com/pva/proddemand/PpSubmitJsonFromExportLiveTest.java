@@ -9,6 +9,7 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.openxml4j.util.ZipSecureFile;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** 导出 xlsm 后按宏同款规则组 JSON，走 submit-json 业务层验证可提交。 */
+@Disabled("个人页已改为 .xlsx 网页导入提交，不再导出含宏 xlsm")
 @SpringBootTest
 class PpSubmitJsonFromExportLiveTest {
 

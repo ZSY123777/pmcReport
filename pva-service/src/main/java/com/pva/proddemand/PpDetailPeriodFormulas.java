@@ -75,8 +75,8 @@ final class PpDetailPeriodFormulas {
         String shiftedDate = "OFFSET(" + dateRef + ",0," + kRef + ")";
         String riPick = "OFFSET(" + poCell + ",-1," + kRef + ")";
         String piPick = "OFFSET(" + poCell + ",-2," + kRef + ")";
-        String yield = "INDEX(" + YIELD_SHEET + "!$P:$BK,MATCH(" + joinRef + "," + YIELD_SHEET
-                + "!$A:$A,0),MATCH(" + shiftedDate + "," + YIELD_SHEET + "!$P$3:$BK$3,0))";
+        String yield = "INDEX('" + YIELD_SHEET + "'!$P:$BK,MATCH(" + joinRef + ",'" + YIELD_SHEET
+                + "'!$A:$A,0),MATCH(" + shiftedDate + ",'" + YIELD_SHEET + "'!$P$3:$BK$3,0))";
         return "IF(" + shiftedDate + "<=TODAY(),IF(ISBLANK(" + riPick + "),\"-\"," + riPick + "),IF(ISBLANK("
                 + piPick + "),\"-\",IFERROR(" + piPick + "*" + yield + ",\"-\")))";
     }

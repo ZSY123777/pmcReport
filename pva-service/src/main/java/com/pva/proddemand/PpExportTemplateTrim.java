@@ -93,10 +93,13 @@ final class PpExportTemplateTrim {
         }
         wb = wb.replaceAll("(?s)<pivotCaches>.*?</pivotCaches>", "");
         wb = wb.replaceAll("(?s)<definedNames>.*?</definedNames>", "");
+        wb = wb.replaceAll("(?s)<slicerCaches[\\s\\S]*?</slicerCaches>", "");
+        wb = wb.replaceAll("(?s)<x14:slicerCaches[\\s\\S]*?</x14:slicerCaches>", "");
         zip.put("xl/workbook.xml", wb.getBytes(StandardCharsets.UTF_8));
         java.util.List<String> gone = new java.util.ArrayList<>();
         for (String name : zip.keySet()) {
             if (name.startsWith("xl/pivotCache/") || name.startsWith("xl/pivotTables/")
+                    || name.startsWith("xl/slicerCaches/") || name.startsWith("xl/slicers/")
                     || "xl/calcChain.xml".equals(name)) {
                 gone.add(name);
             }
@@ -108,6 +111,16 @@ final class PpExportTemplateTrim {
             drop.add(name);
         }
         zip.put("xl/_rels/workbook.xml.rels", rels.getBytes(StandardCharsets.UTF_8));
+        for (String name : new java.util.ArrayList<>(zip.keySet())) {
+            if (!name.endsWith(".rels")) {
+                continue;
+            }
+            String text = new String(zip.get(name), StandardCharsets.UTF_8);
+            String cleaned = text.replaceAll("<Relationship\\b[^>]*(slicer|Slicer)[^>]*/>", "");
+            if (!cleaned.equals(text)) {
+                zip.put(name, cleaned.getBytes(StandardCharsets.UTF_8));
+            }
+        }
         byte[] types = zip.get("[Content_Types].xml");
         if (types != null) {
             String ct = new String(types, StandardCharsets.UTF_8);

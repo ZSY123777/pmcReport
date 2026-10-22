@@ -624,8 +624,12 @@ public class PpProdDemandImporter {
         if (type == CellType.FORMULA) {
             return null;
         }
-        if (type == CellType.NUMERIC && !DateUtil.isCellDateFormatted(cell)) {
-            return BigDecimal.valueOf(cell.getNumericCellValue());
+        if (type == CellType.NUMERIC) {
+            double n = cell.getNumericCellValue();
+            // 数量格若被套成日期格式，200 会显示成 1900/7/18。年份还在 1980 以前的按数量读。
+            if (!DateUtil.isCellDateFormatted(cell) || n < 29220d) {
+                return BigDecimal.valueOf(n);
+            }
         }
         String t = CellValues.rawCellText(cell).trim();
         if (t.isEmpty() || "-".equals(t)) {

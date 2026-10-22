@@ -41,6 +41,20 @@ public final class PpPlanScope {
         return pc != null && !pc.isEmpty();
     }
 
+    /** 个人 Excel 新增行：表内 PC 为空可视为本人；填了别的 PC 则拒绝。 */
+    public static String insertPcViolation(String restrictPc, String excelPc) {
+        if (restrictPc == null || restrictPc.trim().isEmpty()) {
+            return "当前账号无 PC 提交权限";
+        }
+        if (excelPc == null || excelPc.trim().isEmpty()) {
+            return null;
+        }
+        if (!pcMatches(restrictPc, excelPc)) {
+            return "新增行 PC 只能为本人「" + restrictPc.trim() + "」，不能提交他人 PC";
+        }
+        return null;
+    }
+
     public static boolean pcMatches(String restrictPc, Object pcValue) {
         if (restrictPc == null) {
             return true;

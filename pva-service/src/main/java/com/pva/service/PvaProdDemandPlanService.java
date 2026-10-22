@@ -8,7 +8,6 @@ import com.pva.proddemand.PpProdDemandExporter;
 import com.pva.proddemand.PpProdDemandImporter;
 import com.pva.proddemand.PpGridSubmit;
 import com.pva.proddemand.PpProdDetailDiff;
-import com.pva.proddemand.PpProdDetailJsonSubmit;
 import com.pva.proddemand.PpProdDetailSubmitImporter;
 import com.pva.proddemand.PpSheetBrowser;
 import com.pva.proddemand.PpUploadTemplateStore;
@@ -86,9 +85,10 @@ public class PvaProdDemandPlanService {
             String stamp = PpPlanScope.exportStamp(viewer, ver);
             String latestNo = PpPlanScope.latestVersion(jdbcTemplate);
             boolean latest = latestNo != null && latestNo.equals(ver);
-            java.time.LocalDate openFrom = latest ? PpWeekWindow.weekStart(PpWeekWindow.today()) : null;
+            java.time.LocalDate openFrom = latest ? PpWeekWindow.editableFrom(PpWeekWindow.today()) : null;
+            // 个人页仅网页「Excel 导入提交」，不导出含宏 xlsm
             return new PpProdDemandExporter(jdbcTemplate, templateStore, bundledTemplate)
-                    .exportPcDetail(uploadUser, ver, restrictPc, stamp, viewer, xlsmExporter, latest, openFrom);
+                    .exportPcDetail(uploadUser, ver, restrictPc, stamp, viewer, xlsmExporter, false, openFrom);
         }
         return new PpProdDemandExporter(jdbcTemplate, templateStore, bundledTemplate)
                 .export(uploadUser, ver, projectType);
@@ -108,31 +108,33 @@ public class PvaProdDemandPlanService {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("请选择 Excel 文件");
         }
-        try (InputStream in = file.getInputStream()) {
-            return new PpProdDetailSubmitImporter(jdbcTemplate)
-                    .importWorkbook(user, restrictPc, versionNo, in, false);
+        String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
+        PvaExcelBytes.requireExcelFileName(name);
+        rejectPersonalXlsmSubmit(name);
+        File tmp = null;
+        try {
+            tmp = PvaExcelBytes.createImportTempFile(name);
+            PvaExcelBytes.copyUploadToTemp(file, tmp);
+            Map<String, Object> result;
+            try (InputStream in = PvaExcelBytes.openExcelStream(tmp.toPath())) {
+                result = new PpProdDetailSubmitImporter(jdbcTemplate)
+                        .importWorkbook(user, restrictPc, versionNo, in, false);
+            }
+            return result;
+        } finally {
+            if (tmp != null && tmp.exists() && !tmp.delete()) {
+                tmp.deleteOnExit();
+            }
         }
     }
 
     @SuppressWarnings("unchecked")
     public Map<String, Object> submitJson(String viewer, String versionNo, Map<String, Object> body) {
-        String user = requireUser(viewer);
+        requireUser(viewer);
         if (!PpPlanScope.canPcSubmit(viewAllService, viewer)) {
             throw new IllegalArgumentException("看全部账号不能 Excel 宏提交，请使用全量上传");
         }
-        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
-        if (restrictPc == null || restrictPc.isEmpty()) {
-            throw new IllegalArgumentException("当前账号无法 PC 提交");
-        }
-        String ver = versionNo;
-        if (ver == null || ver.trim().isEmpty()) {
-            Object vn = body == null ? null : body.get("versionNo");
-            ver = vn == null ? "" : String.valueOf(vn);
-        }
-        PpPlanScope.assertLatestVersion(jdbcTemplate, ver);
-        List<Map<String, Object>> changes = body == null ? List.of()
-                : (List<Map<String, Object>>) body.get("changes");
-        return new PpProdDetailJsonSubmit(jdbcTemplate).submit(user, restrictPc, ver, changes);
+        throw new IllegalArgumentException("个人填写请使用网页「Excel 导入提交」上传 .xlsx，不支持 Excel 宏提交");
     }
 
     @SuppressWarnings("unchecked")
@@ -174,12 +176,17 @@ public class PvaProdDemandPlanService {
         boolean personalLatest = restrictPc != null && !restrictPc.isEmpty()
                 && latestNo != null && latestNo.equals(ver);
         if (personalLatest) {
-            openFrom = PpWeekWindow.weekStart(PpWeekWindow.today());
+            openFrom = PpWeekWindow.editableFrom(PpWeekWindow.today());
         }
         Map<String, Object> data = new PpSheetBrowser(jdbcTemplate).loadSheet(uploadUser, ver, sheetKey, restrictPc,
                 rowOffset, rowLimit, keyword, openFrom);
         data.put("versionEditable", Boolean.valueOf(personalLatest));
         data.put("editableFrom", openFrom == null ? "" : openFrom.toString());
+        if (personalLatest && restrictPc != null && !restrictPc.isEmpty()) {
+            data.put("detailProjectNames",
+                    new java.util.ArrayList<>(PpPlanScope.detailProjectNamesForPc(jdbcTemplate, uploadUser, ver,
+                            restrictPc)));
+        }
         data.put("sheetKey", sheetKey);
         data.put("versionNo", ver);
         return data;
@@ -361,6 +368,13 @@ public class PvaProdDemandPlanService {
             throw new IllegalArgumentException("未登录，无法操作投产需求计划");
         }
         return user;
+    }
+
+    /** 与汇总上传相同的扩展名规则，另禁 .xlsm（个人不用宏提交）。 */
+    private static void rejectPersonalXlsmSubmit(String originalName) {
+        if (originalName != null && originalName.toLowerCase(Locale.ROOT).endsWith(".xlsm")) {
+            throw new IllegalArgumentException("个人提交请用网页「Excel 导入提交」上传 .xlsx / .xls，不支持含宏 .xlsm");
+        }
     }
 
     /** 汇总页 browse=all：全版本只读浏览，不按 PC 裁剪。 */

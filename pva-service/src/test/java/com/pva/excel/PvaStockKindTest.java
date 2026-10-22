@@ -70,4 +70,11 @@ class PvaStockKindTest {
         row.put("MaterialCategoryDesc", "原材料-专用");
         assertEquals(PvaStockKind.RAW, PvaStockKind.of(row));
     }
+
+    @Test
+    void opoPartNoPrefixSplitsFinishedAndRaw() {
+        assertEquals(PvaStockKind.RAW, PvaStockKind.ofPartNo("161-0292"));
+        assertEquals(PvaStockKind.FINISHED, PvaStockKind.ofPartNo("500-1001"));
+        assertEquals(PvaStockKind.SEMI, PvaStockKind.ofPartNo("260123"));
+    }
 }

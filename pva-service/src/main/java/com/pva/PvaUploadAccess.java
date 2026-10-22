@@ -6,7 +6,7 @@ import java.util.Locale;
 
 public final class PvaUploadAccess {
 
-    private static final List<String> ALLOW = Arrays.asList("赵永晓", "admin");
+    private static final List<String> ALLOW = Arrays.asList("赵永晓", "王月娟", "admin");
 
     private PvaUploadAccess() {
     }
@@ -27,7 +27,7 @@ public final class PvaUploadAccess {
 
     public static void require(String viewer) {
         if (!canUpload(viewer)) {
-            throw new IllegalArgumentException("原始表上传仅对赵永晓、admin 开放");
+            throw new IllegalArgumentException("原始表上传仅对赵永晓、王月娟、admin 开放");
         }
     }
 }

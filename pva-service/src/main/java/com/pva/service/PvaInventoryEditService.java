@@ -2,6 +2,7 @@ package com.pva.service;
 
 import com.pva.PvaMcScope;
 import com.pva.excel.PvaInventoryImportExcelParser;
+import com.pva.excel.PvaStockKind;
 import com.pva.feishu.PvaFeishuNotifyClient;
 import com.pva.feishu.PvaInventoryMcNotifyDebouncer;
 import com.pva.feishu.PvaInventoryProjectNotifyService;
@@ -1840,12 +1841,46 @@ public class PvaInventoryEditService {
                 if (!PvaMcScope.rowAllowed(probe, restrictMc, projectKeys)) {
                     throw new IllegalArgumentException("无权修改该库存行");
                 }
+                assertStockRole(restrictMc, version, id, text(info.get("mc")), text(info.get("pc")));
             }
             return;
         }
         if (!viewerHoldsCurrentProjectMc(viewer, id)) {
             throw new IllegalArgumentException("仅该项目当前所属 MC 或 PC 可修改，请重新导出后再提交");
         }
+        Map<String, String> project = loadProjectInfo(id.projectNo, id.projectName);
+        assertStockRole(restrictMc, version, id, project.get("mc"), project.get("pc"));
+    }
+
+    /** 原材料仅项目 MC，成品/半成品仅项目 PC。 */
+    private void assertStockRole(String viewer, String version, Identity id, String projectMc, String projectPc) {
+        String kind = loadInventoryStockKind(version, id);
+        if (PvaMcScope.allowsStockRole(viewer, projectMc, projectPc, kind)) {
+            return;
+        }
+        if (PvaMcScope.isPcStockKind(kind)) {
+            throw new IllegalArgumentException("成品/半成品仅该项目 PC 可修改");
+        }
+        throw new IllegalArgumentException("原材料仅该项目 MC 可修改");
+    }
+
+    private String loadInventoryStockKind(String version, Identity id) {
+        if (id == null) {
+            return PvaStockKind.RAW;
+        }
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT TOP 1 MaterialNo, MaterialField, MaterialCategory, MaterialCategoryDesc, MaterialCategory2 "
+                        + "FROM dbo.PVA_RdInventory WHERE VersionNo = ?"
+                        + " AND LTRIM(RTRIM(ISNULL(Plant, N''))) = ?"
+                        + " AND LTRIM(RTRIM(ISNULL(MaterialNo, N''))) = ?"
+                        + " AND LTRIM(RTRIM(ISNULL(StorageLocation, N''))) = ?"
+                        + " AND LTRIM(RTRIM(ISNULL(SpecialStock, N''))) = ?"
+                        + " AND LTRIM(RTRIM(ISNULL(SpecialStockIndicator, N''))) = ?",
+                version, id.plant, id.materialNo, id.storageLocation, id.specialStock, id.specialStockIndicator);
+        if (rows.isEmpty()) {
+            return PvaStockKind.ofPartNo(id.materialNo);
+        }
+        return PvaStockKind.of(rows.get(0));
     }
 
     private boolean viewerHoldsCurrentProjectMc(String viewer, Identity id) {

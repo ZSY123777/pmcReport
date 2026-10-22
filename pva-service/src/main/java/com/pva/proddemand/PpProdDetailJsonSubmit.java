@@ -48,7 +48,7 @@ public class PpProdDetailJsonSubmit {
         Map<String, BigDecimal> dbQty = loadDbQuantities(uploadUser, ver);
         Map<Integer, java.time.LocalDate> weekDates = loadWeekDates(uploadUser, ver);
         java.time.LocalDate today = PpWeekWindow.today();
-        java.time.LocalDate openFrom = PpWeekWindow.weekStart(today);
+        java.time.LocalDate openFrom = PpWeekWindow.editableFrom(today);
 
         List<Object[]> pending = new ArrayList<>();
         List<String> errors = new ArrayList<>();
