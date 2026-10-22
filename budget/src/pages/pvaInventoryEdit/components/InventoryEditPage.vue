@@ -49,7 +49,7 @@
             type="success"
             show-icon
             :closable="false"
-            :title="`最近导入：匹配 ${lastImport.matched} 行，更新 ${lastImport.updated} 行，跳过 ${lastImport.skipped} 行`"
+            :title="importResultTitle"
           />
 
           <InventoryEditGrid
@@ -182,6 +182,14 @@ export default {
     },
     dirtyCount() {
       return this.rows.filter((row) => row._dirty).length
+    },
+    importResultTitle() {
+      const data = this.lastImport || {}
+      const updated = data.updated || 0
+      const submitted = data.submitted ?? updated
+      const foreign = data.skippedForeign || 0
+      return `最近导入：修改 ${updated} 行，提交 ${submitted} 行`
+        + (foreign ? `，${foreign} 个黄列因他人已提交未覆盖` : '')
     },
     editStatusLabel() {
       if (this.effectiveCanEdit) return '可编辑'
@@ -536,7 +544,11 @@ export default {
         const data = res.data?.data || {}
         this.lastImport = data
         const errs = data.errors || []
-        ElMessage.success(`导入完成：更新 ${data.updated || 0} 行，匹配 ${data.matched || 0} 行，跳过 ${data.skipped || 0} 行`)
+        const foreign = data.skippedForeign || 0
+        ElMessage.success(
+          `导入完成：修改 ${data.updated || 0} 行，提交 ${data.submitted ?? data.updated ?? 0} 行`
+          + (foreign ? `，${foreign} 个黄列因他人已提交未覆盖` : '')
+        )
         if (errs.length) {
           ElMessage.warning(errs.slice(0, 3).join('；') + (errs.length > 3 ? '…' : ''))
         }

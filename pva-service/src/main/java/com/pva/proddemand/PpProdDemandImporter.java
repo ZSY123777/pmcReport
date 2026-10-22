@@ -82,6 +82,7 @@ public class PpProdDemandImporter {
             }
 
             PpImportSheetPrep.prepareWorkbook(wb);
+            PpFactoryField.ensureTextColumns(jdbcTemplate);
 
             LocalDateTime now = LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"));
             String versionNo = PpUploadVersion.from(now);
@@ -199,7 +200,7 @@ public class PpProdDemandImporter {
                         "PC", "ProductFamily", "PM", "ProjectName", "ProjectCode", "BatchQty", "LineType",
                         "ProcessStage", "ProcessSub", "PeriodColNo", "PeriodKind", "PeriodLabel", "PeriodDate",
                         "QtyValue"},
-                BnBulkInserter.mix(NV, NV, TS, NV, INT, NV, TINY, NV, NV, NV, NV, NV, DEC, NV, NV, NV, INT, NV, NV,
+                BnBulkInserter.mix(NV, NV, TS, NV, INT, NV, TINY, NV, NV, NV, NV, NV, NV, NV, NV, NV, INT, NV, NV,
                         DT, DEC),
                 batchId);
 
@@ -225,13 +226,16 @@ public class PpProdDemandImporter {
             String pm = text(row, layout.pmCol, ev);
             String projectName = text(row, layout.projectNameCol, ev);
             String projectCode = text(row, layout.projectCodeCol, ev);
-            BigDecimal batchQty = decimal(row, layout.batchQtyCol, ev);
+            String batchQty = text(row, layout.batchQtyCol, ev);
             String lineType = text(row, layout.lineTypeCol, ev);
             String processStage = text(row, layout.processStageCol, ev);
             String processSub = text(row, layout.processSubCol, ev);
 
             int rowCells = 0;
             for (PpPeriodHeader ph : periods) {
+                if (isFormulaCell(row, ph.colNo - 1)) {
+                    continue;
+                }
                 BigDecimal qty = decimal(row, ph.colNo - 1, ev);
                 if (!shouldPersistPeriod(qty)) {
                     continue;
@@ -273,7 +277,7 @@ public class PpProdDemandImporter {
                         "JoinColD", "PC", "ProductFamily", "PM", "ProjectName", "ProjectCode", "BatchQty", "LineType",
                         "ProcessStage", "ProcessSub", "Item", "PeriodColNo", "PeriodKind", "PeriodLabel", "PeriodDate",
                         "YieldValue"},
-                BnBulkInserter.mix(NV, NV, TS, INT, NV, NV, NV, NV, NV, NV, NV, NV, NV, DEC, NV, NV, NV, NV, INT, NV,
+                BnBulkInserter.mix(NV, NV, TS, INT, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, INT, NV,
                         NV, DT, DEC),
                 batchId);
 
@@ -311,13 +315,16 @@ public class PpProdDemandImporter {
         String pm = text(row, layout.pmCol, ev);
         String projectName = text(row, layout.projectNameCol, ev);
         String projectCode = text(row, layout.projectCodeCol, ev);
-        BigDecimal batchQty = decimal(row, layout.batchQtyCol, ev);
+        String batchQty = text(row, layout.batchQtyCol, ev);
         String lineType = text(row, layout.lineTypeCol, ev);
         String processStage = text(row, layout.processStageCol, ev);
         String processSub = text(row, layout.processSubCol, ev);
         String item = text(row, layout.itemCol, ev);
         int n = 0;
         for (PpPeriodHeader ph : periods) {
+            if (isFormulaCell(row, ph.colNo - 1)) {
+                continue;
+            }
             BigDecimal y = decimal(row, ph.colNo - 1, ev);
             if (!shouldPersistPeriod(y)) {
                 continue;
@@ -350,18 +357,19 @@ public class PpProdDemandImporter {
         if (periods.isEmpty()) {
             throw new IllegalArgumentException("投产明细（填写）：Item 后未识别到年度 Total 或日期列");
         }
+        PpDetailNotes.ensureColumn(jdbcTemplate);
         BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "PP_ProdDetail",
                 new String[]{"VersionNo", "UploadUser", "UploadTime", "RowNo", "JoinColA", "JoinColB", "JoinColC",
                         "JoinColD", "PC", "ProductFamily", "PM", "ProjectName", "ProjectCode", "BatchQty", "LineType",
                         "ProcessStage", "ProcessSub", "PriorityLevel", "Item", "PeriodColNo", "PeriodKind",
-                        "PeriodLabel", "PeriodDate", "QtyValue"},
-                BnBulkInserter.mix(NV, NV, TS, INT, NV, NV, NV, NV, NV, NV, NV, NV, NV, DEC, NV, NV, NV, NV, NV, INT,
-                        NV, NV, DT, DEC),
+                        "PeriodLabel", "PeriodDate", "QtyValue", "NoteText"},
+                BnBulkInserter.mix(NV, NV, TS, INT, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, NV, INT,
+                        NV, NV, DT, DEC, NV),
                 batchId);
 
         int written = 0;
         int rowNo = 0;
-        int lastRow = effectiveLastRow(sheet, layout);
+        int lastRow = Math.min(effectiveLastRow(sheet, layout), PpDetailImportBounds.lastImportableRow0(sheet, layout));
         for (int r = 3; r <= lastRow; r++) {
             Row row = sheet.getRow(r);
             if (row == null) {
@@ -370,12 +378,21 @@ public class PpProdDemandImporter {
             if (row.getZeroHeight()) {
                 row.setZeroHeight(false);
             }
+            if (PpDetailImportBounds.isFooterMarkerRow(row, layout)) {
+                break;
+            }
+            if (PpDetailImportBounds.isPeriodOnlyFooterRow(row, layout, periods, this, ev)) {
+                break;
+            }
             String pc = text(row, layout.pcCol, ev);
             if (pc.isEmpty()) {
                 break;
             }
             String item = text(row, layout.itemCol, ev);
             if (item.isEmpty() && isRowBlank(row, layout.blankScanFromCol0(), layout.blankScanToCol0(), ev)) {
+                continue;
+            }
+            if (!item.isEmpty() && !PpDetailImportBounds.isKnownDetailItem(item)) {
                 continue;
             }
             rowNo++;
@@ -387,21 +404,26 @@ public class PpProdDemandImporter {
             String pm = text(row, layout.pmCol, ev);
             String projectName = text(row, layout.projectNameCol, ev);
             String projectCode = text(row, layout.projectCodeCol, ev);
-            BigDecimal batchQty = decimal(row, layout.batchQtyCol, ev);
+            String batchQty = text(row, layout.batchQtyCol, ev);
             String lineType = text(row, layout.lineTypeCol, ev);
             String processStage = text(row, layout.processStageCol, ev);
             String processSub = text(row, layout.processSubCol, ev);
             String priority = layout.priorityCol >= 0 ? text(row, layout.priorityCol, ev) : "";
             int rowCells = 0;
             for (PpPeriodHeader ph : periods) {
-                BigDecimal qty = decimal(row, ph.colNo - 1, ev);
-                if (!shouldPersistPeriod(qty)) {
+                String note = PpDetailNotes.dbValue(PpDetailNotes.textOf(row.getCell(ph.colNo - 1)));
+                boolean formula = isFormulaCell(row, ph.colNo - 1);
+                BigDecimal qty = formula ? null : decimal(row, ph.colNo - 1, ev);
+                if (formula && note == null) {
+                    continue;
+                }
+                if (!formula && !shouldPersistPeriod(qty) && note == null) {
                     continue;
                 }
                 bulk.add(versionNo, user, uploadTime, rowNo, joinA, joinB, joinC, joinD, pc, productFamily, pm,
                         projectName, projectCode, batchQty, lineType, processStage, processSub, priority, item,
                         ph.colNo, ph.kind, ph.label,
-                        ph.periodDate == null ? null : java.sql.Date.valueOf(ph.periodDate), qty);
+                        ph.periodDate == null ? null : java.sql.Date.valueOf(ph.periodDate), qty, note);
                 written++;
                 rowCells++;
             }
@@ -410,7 +432,7 @@ public class PpProdDemandImporter {
                 bulk.add(versionNo, user, uploadTime, rowNo, joinA, joinB, joinC, joinD, pc, productFamily, pm,
                         projectName, projectCode, batchQty, lineType, processStage, processSub, priority, item,
                         ph0.colNo, ph0.kind, ph0.label,
-                        ph0.periodDate == null ? null : java.sql.Date.valueOf(ph0.periodDate), null);
+                        ph0.periodDate == null ? null : java.sql.Date.valueOf(ph0.periodDate), null, null);
                 written++;
             }
         }
@@ -420,6 +442,32 @@ public class PpProdDemandImporter {
 
     private static boolean shouldPersistPeriod(BigDecimal value) {
         return value != null;
+    }
+
+    /** 周期格为公式时不落数量，导出再写回公式。批注单独保存。 */
+    static boolean isFormulaCell(Row row, int col0) {
+        if (row == null || col0 < 0) {
+            return false;
+        }
+        Cell cell = row.getCell(col0);
+        if (cell == null) {
+            return false;
+        }
+        if (cell.getCellType() == CellType.FORMULA) {
+            return true;
+        }
+        if (cell instanceof org.apache.poi.xssf.usermodel.XSSFCell) {
+            org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCell ct =
+                    ((org.apache.poi.xssf.usermodel.XSSFCell) cell).getCTCell();
+            return ct != null && ct.isSetF();
+        }
+        return false;
+    }
+
+    /** Plan Output 整行都是公式，缓存出来的数不入库。 */
+    private static boolean isPlanOutputItem(String item) {
+        String t = item == null ? "" : item.trim().toLowerCase(java.util.Locale.ROOT);
+        return t.contains("plan") && t.contains("output");
     }
 
     /** 指定列范围内全空才算空行（Item 可空，但有 PC/项目名等就算有数据）。 */
@@ -573,15 +621,8 @@ public class PpProdDemandImporter {
             return null;
         }
         CellType type = cell.getCellType();
-        if (type == CellType.FORMULA && ev != null) {
-            try {
-                CellValue cv = ev.evaluate(cell);
-                if (cv != null && cv.getCellType() == CellType.NUMERIC) {
-                    return BigDecimal.valueOf(cv.getNumberValue());
-                }
-            } catch (RuntimeException ignored) {
-                // fall through
-            }
+        if (type == CellType.FORMULA) {
+            return null;
         }
         if (type == CellType.NUMERIC && !DateUtil.isCellDateFormatted(cell)) {
             return BigDecimal.valueOf(cell.getNumericCellValue());
@@ -674,6 +715,10 @@ public class PpProdDemandImporter {
 
     public BigDecimal decimalPublic(Row row, int col0, FormulaEvaluator ev) {
         return decimal(row, col0, ev);
+    }
+
+    public boolean isFormulaCellPublic(Row row, int col0) {
+        return isFormulaCell(row, col0);
     }
 
     public boolean isRowBlankPublic(Row row, int fromCol0, int toCol0, FormulaEvaluator ev) {

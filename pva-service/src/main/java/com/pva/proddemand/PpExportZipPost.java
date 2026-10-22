@@ -33,6 +33,9 @@ final class PpExportZipPost {
         }
         for (Map.Entry<String, byte[]> e : zip.entrySet()) {
             String name = e.getKey();
+            if (name.startsWith("xl/pivotCache/pivotCacheDefinition")) {
+                e.setValue(enablePivotRefreshOnLoad(e.getValue(), detailLastRow(zip)));
+            }
             if (name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")) {
                 byte[] xml = e.getValue();
                 if (worksheetXmlNeedsFormulaFix(xml)) {
@@ -89,6 +92,112 @@ final class PpExportZipPost {
             }
         }
         return false;
+    }
+
+    /** 打开时重算透视缓存，并把月度透视的数据区延伸到投产明细最后一行。 */
+    private static byte[] enablePivotRefreshOnLoad(byte[] xml, int detailLastRow) {
+        if (xml == null || xml.length == 0) {
+            return xml;
+        }
+        String s = new String(xml, StandardCharsets.UTF_8);
+        String out = s.replace("refreshOnLoad=\"1\"", "refreshOnLoad=\"0\"");
+        if (detailLastRow > 3 && out.contains("投产明细")) {
+            out = extendDetailPivotRows(out, detailLastRow);
+        }
+        return out.equals(s) ? xml : out.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static String extendDetailPivotRows(String xml, int detailLastRow) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "worksheetSource ref=\"([A-Z]+)(\\d+):([A-Z]+)(\\d+)\" sheet=\"([^\"]*投产明细[^\"]*)\"")
+                .matcher(xml);
+        StringBuffer sb = new StringBuffer();
+        boolean changed = false;
+        while (m.find()) {
+            int endRow = Integer.parseInt(m.group(4));
+            int row = Math.max(endRow, detailLastRow);
+            if (row == endRow) {
+                m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(m.group(0)));
+                continue;
+            }
+            String neu = "worksheetSource ref=\"" + m.group(1) + m.group(2) + ":" + m.group(3) + row
+                    + "\" sheet=\"" + m.group(5) + "\"";
+            m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(neu));
+            changed = true;
+        }
+        if (!changed) {
+            return xml;
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static int detailLastRow(Map<String, byte[]> zip) {
+        String sheetPath = detailSheetPath(zip);
+        if (sheetPath == null) {
+            return 0;
+        }
+        byte[] xml = zip.get(sheetPath);
+        if (xml == null) {
+            return 0;
+        }
+        String s = new String(xml, StandardCharsets.UTF_8);
+        java.util.regex.Matcher dim = java.util.regex.Pattern.compile("dimension ref=\"[A-Z]+\\d+:[A-Z]+(\\d+)\"")
+                .matcher(s);
+        if (dim.find()) {
+            return Integer.parseInt(dim.group(1));
+        }
+        java.util.regex.Matcher row = java.util.regex.Pattern.compile("<row r=\"(\\d+)\"").matcher(s);
+        int max = 0;
+        while (row.find()) {
+            max = Math.max(max, Integer.parseInt(row.group(1)));
+        }
+        return max;
+    }
+
+    private static String detailSheetPath(Map<String, byte[]> zip) {
+        byte[] wb = zip.get("xl/workbook.xml");
+        byte[] rels = zip.get("xl/_rels/workbook.xml.rels");
+        if (wb == null || rels == null) {
+            return null;
+        }
+        String workbook = new String(wb, StandardCharsets.UTF_8);
+        java.util.regex.Matcher sheet = java.util.regex.Pattern.compile(
+                "<sheet [^>]*name=\"([^\"]*投产明细[^\"]*填写[^\"]*)\"[^>]*r:id=\"([^\"]+)\"")
+                .matcher(workbook);
+        if (!sheet.find()) {
+            sheet = java.util.regex.Pattern.compile(
+                    "<sheet [^>]*r:id=\"([^\"]+)\"[^>]*name=\"([^\"]*投产明细[^\"]*填写[^\"]*)\"")
+                    .matcher(workbook);
+            if (!sheet.find()) {
+                return null;
+            }
+            String rid = sheet.group(1);
+            return relTarget(new String(rels, StandardCharsets.UTF_8), rid);
+        }
+        return relTarget(new String(rels, StandardCharsets.UTF_8), sheet.group(2));
+    }
+
+    private static String relTarget(String rels, String rid) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "Id=\"" + java.util.regex.Pattern.quote(rid) + "\"[^>]*Target=\"([^\"]+)\"")
+                .matcher(rels);
+        if (!m.find()) {
+            m = java.util.regex.Pattern.compile(
+                    "Target=\"([^\"]+)\"[^>]*Id=\"" + java.util.regex.Pattern.quote(rid) + "\"")
+                    .matcher(rels);
+            if (!m.find()) {
+                return null;
+            }
+        }
+        String target = m.group(1);
+        if (target.startsWith("/")) {
+            return target.substring(1);
+        }
+        if (target.startsWith("xl/")) {
+            return target;
+        }
+        return "xl/" + target;
     }
 
     private static byte[] normalizeStylesXml(byte[] xml) {

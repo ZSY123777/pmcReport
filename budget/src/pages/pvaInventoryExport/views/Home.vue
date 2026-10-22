@@ -53,7 +53,7 @@
 
         <div v-if="lastImport" class="exp-result">
           <strong>最近导入：</strong>
-          匹配 {{ lastImport.matched }} 行，更新 {{ lastImport.updated }} 行，跳过 {{ lastImport.skipped }} 行
+          修改 {{ lastImport.updated || 0 }} 行，提交 {{ lastImport.submitted ?? lastImport.updated ?? 0 }} 行
           <span v-if="lastImport.errors && lastImport.errors.length" class="err">
             · {{ lastImport.errors.slice(0, 2).join('；') }}
           </span>
@@ -161,7 +161,11 @@ export default {
         const res = await importInventoryReport(this.versionNo, file)
         const data = res.data?.data || {}
         this.lastImport = data
-        ElMessage.success(`${res.data?.message || '导入完成'}：更新 ${data.updated || 0} 行`)
+        const foreign = data.skippedForeign || 0
+        ElMessage.success(
+          `${res.data?.message || '导入完成'}：修改 ${data.updated || 0} 行，提交 ${data.submitted ?? data.updated ?? 0} 行`
+          + (foreign ? `，${foreign} 个黄列因他人已提交未覆盖` : '')
+        )
         if (data.errors && data.errors.length) {
           ElMessage.warning(data.errors.slice(0, 3).join('；'))
         }

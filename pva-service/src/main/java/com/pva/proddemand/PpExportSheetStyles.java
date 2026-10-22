@@ -4,10 +4,12 @@ import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.HorizontalAlignment;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.ss.util.RegionUtil;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFRow;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
@@ -17,28 +19,27 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTRow;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
 
 import java.awt.Color;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 导出样式：不沿用上传表的底色和条件格式。
- * 投产明细按 PC 铺浅色；良率、Beta 用白底。总结和透视不调用。
+ * 投产明细、Beta 按 Item 浅色分色；良率白底。总结和透视不调用。
  */
 final class PpExportSheetStyles {
 
-    /** 浅色系，相邻色相拉开，不用纯白、不用深色。 */
-    private static final Color[] PC_FILLS = {
-            new Color(220, 236, 252),
-            new Color(255, 236, 240),
-            new Color(230, 244, 232),
-            new Color(242, 232, 252),
-            new Color(255, 242, 224),
-            new Color(224, 246, 248),
-            new Color(255, 248, 224),
-            new Color(236, 240, 248)
-    };
-    private static final Color HEADER_FILL = new Color(198, 218, 236);
+    private static final Color PLAN_INPUT = new Color(255, 242, 204);
+    private static final Color REAL_INPUT = new Color(198, 239, 206);
+    private static final Color PLAN_OUTPUT = new Color(255, 230, 236);
+    private static final Color REAL_OUTPUT = new Color(189, 215, 238);
+    private static final Color OTHER_ITEM = new Color(245, 247, 250);
+    private static final Color HEADER_FILL = new Color(207, 226, 243);
     private static final Color PLAIN_FILL = Color.WHITE;
 
     private PpExportSheetStyles() {
@@ -50,22 +51,32 @@ final class PpExportSheetStyles {
             return;
         }
         clearConditionalFormatting(sheet);
-        flattenFormulas(sheet, -1);
         int c0 = Math.max(0, layout.joinColStart);
         int c1 = Math.max(lastCol1, c0 + 1);
-        paintByPc(sheet, layout, headerRow1, dataStart1, dataEnd1, c0, c1);
+        paintByItem(sheet, layout, headerRow1, dataStart1, dataEnd1, c0, c1);
+        frameGroups(sheet, layout, dataStart1, dataEnd1, c0, c1);
+        writeYearTotalFormulas(sheet, headerRow1, dataStart1, dataEnd1);
         applyAutoFilter(sheet, headerRow1 - 1, dataEnd1 - 1, c0, c1 - 1);
     }
 
-    static void applyBetaSheet(Sheet sheet, int headerRow1, int dataStart1, int dataEnd1, int lastCol1) {
+    static void applyBetaSheet(Sheet sheet, PpSheetLayout layout, int headerRow1, int dataStart1, int dataEnd1,
+                               int lastCol1) {
         if (sheet == null || dataEnd1 < dataStart1) {
             return;
         }
         clearConditionalFormatting(sheet);
-        flattenFormulas(sheet, -1);
+        flattenFormulas(sheet, -1, layout == null ? 0 : Math.max(0, layout.itemCol));
         int c1 = Math.max(lastCol1, 1);
-        paintFlat(sheet, headerRow1, 1, dataEnd1, 0, c1);
+        paintByItem(sheet, layout, headerRow1, dataStart1, dataEnd1, 0, c1);
+        if (layout != null) {
+            outlineProcessCycle(sheet, layout, dataStart1, dataEnd1);
+        }
+        writeYearTotalFormulas(sheet, headerRow1, dataStart1, dataEnd1);
         applyAutoFilter(sheet, headerRow1 - 1, dataEnd1 - 1, 0, c1 - 1);
+    }
+
+    static void applyBetaSheet(Sheet sheet, int headerRow1, int dataStart1, int dataEnd1, int lastCol1) {
+        applyBetaSheet(sheet, null, headerRow1, dataStart1, dataEnd1, lastCol1);
     }
 
     static void applyYieldSheet(Sheet sheet, int headerRow1, int dataStart1, int dataEnd1, int lastCol1) {
@@ -81,6 +92,7 @@ final class PpExportSheetStyles {
         mergeYieldMonthBands(sheet, headerRow1);
         paintFlat(sheet, headerRow1, 1, dataEnd1, 0, c1);
         applyYieldPercentFormat(sheet, headerRow1, dataStart1, dataEnd1, avgCol0);
+        finishYieldMonthBandStyle(sheet);
         widenNarrowColumns(sheet, c1);
         relaxRowHeights(sheet, headerRow1, dataEnd1);
         ensureMerge(sheet, 0, 1, 4, 13);
@@ -217,35 +229,36 @@ final class PpExportSheetStyles {
         }
     }
 
-    private static void paintByPc(Sheet sheet, PpSheetLayout layout, int headerRow1, int dataStart1, int dataEnd1,
-                                  int colStart0, int colEndExclusive) {
+    private static void paintByItem(Sheet sheet, PpSheetLayout layout, int headerRow1, int dataStart1, int dataEnd1,
+                                    int colStart0, int colEndExclusive) {
         Workbook wb = sheet.getWorkbook();
         Map<String, CellStyle> cache = new HashMap<>();
-        Map<String, Integer> pcBand = new LinkedHashMap<>();
-        String currentPc = "";
+        int itemCol0 = layout == null ? findHeaderCol(sheet, headerRow1, "Item") : layout.itemCol;
         int colEnd = Math.min(colEndExclusive, 260);
         for (int r = 1; r <= dataEnd1; r++) {
             Row row = sheet.getRow(r - 1);
             if (row == null) {
                 row = sheet.createRow(r - 1);
             }
-            boolean header = r <= headerRow1;
-            if (!header && r >= dataStart1) {
-                String pc = pcText(sheet, row, layout.pcCol);
-                if (!pc.isEmpty()) {
-                    currentPc = pc;
-                }
-                pcBand.computeIfAbsent(currentPc, k -> pcBand.size() % PC_FILLS.length);
+            if (r < headerRow1) {
+                continue;
             }
-            int band = header ? -1 : pcBand.getOrDefault(currentPc, 0);
-            Color fill = header ? HEADER_FILL : PC_FILLS[band];
+            boolean header = r == headerRow1;
+            if (!header && r < dataStart1) {
+                continue;
+            }
+            String itemBand = itemKey(cellText(row, itemCol0));
+            Color itemColor = itemFill(cellText(row, itemCol0));
             for (int c = colStart0; c < colEnd; c++) {
                 Cell cell = row.getCell(c);
                 if (cell == null) {
                     cell = row.createCell(c);
                 }
+                boolean tintRow = !header && itemCol0 >= 0 && c >= itemCol0;
+                Color fill = header ? HEADER_FILL : (tintRow ? itemColor : PLAIN_FILL);
+                String band = header ? "H" : (tintRow ? itemBand : "W");
                 short fmt = cell.getCellStyle() == null ? 0 : cell.getCellStyle().getDataFormat();
-                String key = (header ? "H" : ("P" + band)) + ":" + fmt;
+                String key = band + ":" + (header ? "B" : "N") + ":" + fmt;
                 CellStyle styled = cache.get(key);
                 if (styled == null) {
                     styled = filledStyle(wb, fill, fmt, header);
@@ -253,6 +266,407 @@ final class PpExportSheetStyles {
                 }
                 cell.setCellStyle(styled);
             }
+        }
+    }
+
+    /** 同一项目+线别+制程为一组：四边加粗。制程周期列去掉组内横线，只留外框。 */
+    private static void frameGroups(Sheet sheet, PpSheetLayout layout, int dataStart1, int dataEnd1,
+                                    int colStart0, int colEndExclusive) {
+        if (layout == null) {
+            return;
+        }
+        Workbook wb = sheet.getWorkbook();
+        Map<String, CellStyle> cache = new HashMap<>();
+        int colEnd = Math.min(colEndExclusive, 260);
+        int row = dataStart1;
+        while (row <= dataEnd1) {
+            String key = cycleBoxKey(sheet, layout, row, dataStart1);
+            int end = row;
+            if (!key.isEmpty()) {
+                while (end < dataEnd1 && key.equals(cycleBoxKey(sheet, layout, end + 1, dataStart1))) {
+                    end++;
+                }
+            }
+            paintGroupFrame(sheet, wb, cache, layout, row, Math.max(end, row), colStart0, colEnd);
+            row = end + 1;
+        }
+    }
+
+    private static void paintGroupFrame(Sheet sheet, Workbook wb, Map<String, CellStyle> cache, PpSheetLayout layout,
+                                        int rowStart1, int rowEnd1, int colStart0, int colEnd) {
+        int cycleCol = layout.processSubCol;
+        for (int r = rowStart1; r <= rowEnd1; r++) {
+            Row row = sheet.getRow(r - 1);
+            if (row == null) {
+                continue;
+            }
+            for (int c = colStart0; c < colEnd; c++) {
+                boolean edgeTop = r == rowStart1;
+                boolean edgeBottom = r == rowEnd1;
+                boolean edgeLeft = c == colStart0;
+                boolean edgeRight = c == colEnd - 1;
+                boolean cycle = c == cycleCol;
+                if (!edgeTop && !edgeBottom && !edgeLeft && !edgeRight && !cycle) {
+                    continue;
+                }
+                Cell cell = row.getCell(c);
+                if (cell == null) {
+                    cell = row.createCell(c);
+                }
+                BorderStyle top = edgeTop ? BorderStyle.MEDIUM : (cycle ? BorderStyle.NONE : BorderStyle.THIN);
+                BorderStyle bottom = edgeBottom ? BorderStyle.MEDIUM : (cycle ? BorderStyle.NONE : BorderStyle.THIN);
+                BorderStyle left = (edgeLeft || cycle) ? BorderStyle.MEDIUM : BorderStyle.THIN;
+                BorderStyle right = (edgeRight || cycle) ? BorderStyle.MEDIUM : BorderStyle.THIN;
+                int src = cell.getCellStyle() == null ? 0 : cell.getCellStyle().getIndex();
+                String key = src + ":" + top + bottom + left + right;
+                CellStyle styled = cache.get(key);
+                if (styled == null) {
+                    XSSFCellStyle neu = (XSSFCellStyle) wb.createCellStyle();
+                    if (cell.getCellStyle() != null) {
+                        neu.cloneStyleFrom(cell.getCellStyle());
+                    }
+                    neu.setBorderTop(top);
+                    neu.setBorderBottom(bottom);
+                    neu.setBorderLeft(left);
+                    neu.setBorderRight(right);
+                    styled = neu;
+                    cache.put(key, styled);
+                }
+                cell.setCellStyle(styled);
+            }
+        }
+    }
+
+    /** 制程周期不合并：同一制程块只留外框，去掉中间横线。 */
+    private static void outlineProcessCycle(Sheet sheet, PpSheetLayout layout, int dataStart1, int dataEnd1) {
+        int col = layout.processSubCol;
+        if (col < 0) {
+            return;
+        }
+        int row = dataStart1;
+        while (row <= dataEnd1) {
+            String key = cycleBoxKey(sheet, layout, row);
+            int end = row;
+            while (end < dataEnd1 && !key.isEmpty() && key.equals(cycleBoxKey(sheet, layout, end + 1))) {
+                end++;
+            }
+            if (!key.isEmpty() && end > row) {
+                boxColumn(sheet, row, end, col);
+            }
+            row = end + 1;
+        }
+    }
+
+    private static String cycleBoxKey(Sheet sheet, PpSheetLayout layout, int row1) {
+        return cycleBoxKey(sheet, layout, row1, 1);
+    }
+
+    /** 合并后项目名、制程只写在首行，往上找到最近的非空值再分组。 */
+    private static String cycleBoxKey(Sheet sheet, PpSheetLayout layout, int row1, int dataStart1) {
+        String project = carriedText(sheet, layout.projectNameCol, row1, dataStart1);
+        String process = carriedText(sheet, layout.processStageCol, row1, dataStart1);
+        if (project.isEmpty() || process.isEmpty()) {
+            return "";
+        }
+        return project + '\u0001' + carriedText(sheet, layout.projectCodeCol, row1, dataStart1) + '\u0001'
+                + carriedText(sheet, layout.lineTypeCol, row1, dataStart1) + '\u0001' + process
+                + '\u0001' + carriedText(sheet, layout.batchQtyCol, row1, dataStart1);
+    }
+
+    private static String carriedText(Sheet sheet, int col0, int row1, int dataStart1) {
+        if (col0 < 0) {
+            return "";
+        }
+        int from = Math.max(1, dataStart1);
+        for (int r = row1; r >= from; r--) {
+            String text = cellText(sheet.getRow(r - 1), col0);
+            if (!text.isEmpty()) {
+                return text;
+            }
+        }
+        return "";
+    }
+
+    private static void boxColumn(Sheet sheet, int rowStart1, int rowEnd1, int col0) {
+        Workbook wb = sheet.getWorkbook();
+        for (int r = rowStart1; r <= rowEnd1; r++) {
+            Row row = sheet.getRow(r - 1);
+            if (row == null) {
+                row = sheet.createRow(r - 1);
+            }
+            Cell cell = row.getCell(col0);
+            if (cell == null) {
+                cell = row.createCell(col0);
+            }
+            XSSFCellStyle style = (XSSFCellStyle) wb.createCellStyle();
+            if (cell.getCellStyle() != null) {
+                style.cloneStyleFrom(cell.getCellStyle());
+            }
+            style.setBorderLeft(BorderStyle.THIN);
+            style.setBorderRight(BorderStyle.THIN);
+            style.setBorderTop(r == rowStart1 ? BorderStyle.THIN : BorderStyle.NONE);
+            style.setBorderBottom(r == rowEnd1 ? BorderStyle.THIN : BorderStyle.NONE);
+            cell.setCellStyle(style);
+        }
+    }
+
+    /** 合并块（优先级等）补上四边框线，避免合并后中间行看起来没有格子。 */
+    private static void reinforceMergedBorders(Sheet sheet) {
+        int n = sheet.getNumMergedRegions();
+        for (int i = 0; i < n; i++) {
+            CellRangeAddress region = sheet.getMergedRegion(i);
+            if (region == null || region.getNumberOfCells() <= 1) {
+                continue;
+            }
+            RegionUtil.setBorderTop(BorderStyle.THIN, region, sheet);
+            RegionUtil.setBorderBottom(BorderStyle.THIN, region, sheet);
+            RegionUtil.setBorderLeft(BorderStyle.THIN, region, sheet);
+            RegionUtil.setBorderRight(BorderStyle.THIN, region, sheet);
+        }
+    }
+
+    private static String itemKey(String item) {
+        String t = item == null ? "" : item.trim().toLowerCase();
+        if (t.contains("plan") && t.contains("input")) {
+            return "PI";
+        }
+        if (t.contains("real") && t.contains("input")) {
+            return "RI";
+        }
+        if (t.contains("plan") && t.contains("output")) {
+            return "PO";
+        }
+        if (t.contains("real") && t.contains("output")) {
+            return "RO";
+        }
+        return "OT";
+    }
+
+    private static Color itemFill(String item) {
+        switch (itemKey(item)) {
+            case "PI":
+                return PLAN_INPUT;
+            case "RI":
+                return REAL_INPUT;
+            case "PO":
+                return PLAN_OUTPUT;
+            case "RO":
+                return REAL_OUTPUT;
+            default:
+                return OTHER_ITEM;
+        }
+    }
+
+    private static final Pattern EN_MONTH = Pattern.compile(
+            "^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)-(\\d{2}|\\d{4})$",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern BARE_MONTH = Pattern.compile("^([1-9]|1[0-2])$");
+    private static final String[] EN_MONTHS = {
+            "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"
+    };
+
+    /**
+     * 年度合计、月份列都写成 SUM。
+     * Jan-27 = 该月周列 2027/1/1、1/8、1/15、1/22。1～12 月只加第 1 行月份号相同的周。
+     */
+    static void writeYearTotalFormulas(Sheet sheet, int headerRow1, int dataStart1, int dataEnd1) {
+        Row header = sheet.getRow(headerRow1 - 1);
+        if (header == null) {
+            return;
+        }
+        Row helper = headerRow1 > 1 ? sheet.getRow(0) : null;
+        int last = header.getLastCellNum();
+        List<WeekHead> weeks = new ArrayList<>();
+        for (int c = 0; c < last; c++) {
+            if (cellText(header, c).toLowerCase(Locale.ROOT).contains("total")) {
+                continue;
+            }
+            java.time.LocalDate date = headerDate(header.getCell(c));
+            if (date == null) {
+                continue;
+            }
+            boolean grouped = headerRow1 == 1 || filled(helper == null ? null : helper.getCell(c));
+            if (grouped) {
+                weeks.add(new WeekHead(c, date, bareMonthKey(helper == null ? null : helper.getCell(c))));
+            }
+        }
+        List<int[]> targets = new ArrayList<>();
+        for (int c = 0; c < last; c++) {
+            String label = cellText(header, c);
+            if (label.toLowerCase(Locale.ROOT).contains("total")) {
+                Integer year = yearOfTotal(label);
+                if (year != null) {
+                    targets.add(new int[] { c, 0, year, 0, 0 });
+                }
+                continue;
+            }
+            java.time.LocalDate date = headerDate(header.getCell(c));
+            boolean grouped = headerRow1 == 1 || filled(helper == null ? null : helper.getCell(c));
+            if (date != null && !grouped && date.getDayOfMonth() == 1) {
+                targets.add(new int[] { c, 1, date.getYear(), date.getMonthValue(), 0 });
+                continue;
+            }
+            int[] en = enYearMonth(label);
+            if (en != null && (date == null || !grouped)) {
+                targets.add(new int[] { c, 1, en[0], en[1], 0 });
+                continue;
+            }
+            Integer bare = bareMonthKey(header.getCell(c));
+            if (bare == null) {
+                Matcher m = BARE_MONTH.matcher(label);
+                if (m.matches() && date == null) {
+                    bare = Integer.parseInt(m.group(1));
+                }
+            }
+            if (bare != null && date == null) {
+                targets.add(new int[] { c, 2, 0, 0, bare });
+            }
+        }
+        for (int[] t : targets) {
+            List<Integer> cols = weekCols(weeks, t);
+            if (cols.isEmpty()) {
+                continue;
+            }
+            for (int r = dataStart1; r <= dataEnd1; r++) {
+                Row row = sheet.getRow(r - 1);
+                if (row == null) {
+                    continue;
+                }
+                Cell cell = row.getCell(t[0]);
+                if (cell == null) {
+                    cell = row.createCell(t[0]);
+                }
+                cell.setCellFormula(sumFormula(r, cols));
+            }
+        }
+    }
+
+    /** kind 0=按年，1=按年月，2=按第 1 行月份号。 */
+    private static List<Integer> weekCols(List<WeekHead> weeks, int[] target) {
+        List<Integer> cols = new ArrayList<>();
+        for (WeekHead w : weeks) {
+            if (target[1] == 0 && w.date.getYear() != target[2]) {
+                continue;
+            }
+            if (target[1] == 1 && (w.date.getYear() != target[2] || w.date.getMonthValue() != target[3])) {
+                continue;
+            }
+            if (target[1] == 2 && (w.row1Month == null || w.row1Month != target[4])) {
+                continue;
+            }
+            cols.add(w.col0);
+        }
+        cols.sort(Integer::compareTo);
+        return cols;
+    }
+
+    private static String sumFormula(int excelRow, List<Integer> cols0) {
+        boolean span = true;
+        for (int i = 1; i < cols0.size(); i++) {
+            if (cols0.get(i) != cols0.get(i - 1) + 1) {
+                span = false;
+                break;
+            }
+        }
+        if (span) {
+            return "SUM(" + PpExportTemplateTrim.columnName(cols0.get(0) + 1) + excelRow + ":"
+                    + PpExportTemplateTrim.columnName(cols0.get(cols0.size() - 1) + 1) + excelRow + ")";
+        }
+        StringBuilder sb = new StringBuilder("SUM(");
+        for (int i = 0; i < cols0.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(PpExportTemplateTrim.columnName(cols0.get(i) + 1)).append(excelRow);
+        }
+        sb.append(')');
+        return sb.toString();
+    }
+
+    private static java.time.LocalDate headerDate(Cell cell) {
+        java.time.LocalDate date = dateAt(cell);
+        if (date != null) {
+            return date;
+        }
+        int[] en = enYearMonth(cell == null ? "" : com.pva.excel.CellValues.rawCellText(cell));
+        if (en == null) {
+            return null;
+        }
+        return java.time.LocalDate.of(en[0], en[1], 1);
+    }
+
+    private static int[] enYearMonth(String label) {
+        Matcher en = EN_MONTH.matcher(label == null ? "" : label.trim());
+        if (!en.matches()) {
+            return null;
+        }
+        String mon = en.group(1).toLowerCase(Locale.ROOT);
+        int month = 0;
+        for (int i = 0; i < EN_MONTHS.length; i++) {
+            if (EN_MONTHS[i].equals(mon)) {
+                month = i + 1;
+                break;
+            }
+        }
+        if (month == 0) {
+            return null;
+        }
+        int year = Integer.parseInt(en.group(2));
+        if (year < 100) {
+            year += 2000;
+        }
+        return new int[] { year, month };
+    }
+
+    private static Integer yearOfTotal(String label) {
+        if (label == null) {
+            return null;
+        }
+        String t = label.toLowerCase(Locale.ROOT);
+        Matcher y = Pattern.compile("y(\\d{2})").matcher(t);
+        if (y.find()) {
+            return 2000 + Integer.parseInt(y.group(1));
+        }
+        Matcher full = Pattern.compile("(20\\d{2})").matcher(label);
+        return full.find() ? Integer.parseInt(full.group(1)) : null;
+    }
+
+    private static boolean filled(Cell cell) {
+        if (cell == null || cell.getCellType() == CellType.BLANK) {
+            return false;
+        }
+        if (cell.getCellType() == CellType.STRING) {
+            String s = cell.getStringCellValue();
+            return s != null && !s.trim().isEmpty();
+        }
+        return true;
+    }
+
+    private static Integer bareMonthKey(Cell cell) {
+        if (cell == null || cell.getCellType() == CellType.BLANK) {
+            return null;
+        }
+        if (cell.getCellType() == CellType.NUMERIC) {
+            double v = cell.getNumericCellValue();
+            if (v >= 1 && v <= 12 && v == Math.rint(v)) {
+                return (int) v;
+            }
+            return null;
+        }
+        String text = com.pva.excel.CellValues.rawCellText(cell).trim();
+        Matcher m = BARE_MONTH.matcher(text);
+        return m.matches() ? Integer.parseInt(m.group(1)) : null;
+    }
+
+    private static final class WeekHead {
+        final int col0;
+        final java.time.LocalDate date;
+        final Integer row1Month;
+
+        WeekHead(int col0, java.time.LocalDate date, Integer row1Month) {
+            this.col0 = col0;
+            this.date = date;
+            this.row1Month = row1Month;
         }
     }
 
@@ -290,6 +704,7 @@ final class PpExportSheetStyles {
         s.setFillPattern(org.apache.poi.ss.usermodel.FillPatternType.SOLID_FOREGROUND);
         thinBorder(s);
         s.setDataFormat(dataFormat);
+        s.setAlignment(HorizontalAlignment.LEFT);
         s.setVerticalAlignment(org.apache.poi.ss.usermodel.VerticalAlignment.CENTER);
         org.apache.poi.ss.usermodel.Font font = wb.createFont();
         font.setFontName("Calibri");
@@ -300,8 +715,12 @@ final class PpExportSheetStyles {
         return s;
     }
 
-    /** 公式改成缓存值，避免打开时报循环引用。良率 AVG 列保留公式。 */
+    /** 公式改成缓存值，避免打开时报循环引用。良率 AVG 列保留公式；周期列可整段保留。 */
     static void flattenFormulas(Sheet sheet, int keepFormulaCol0) {
+        flattenFormulas(sheet, keepFormulaCol0, -1);
+    }
+
+    static void flattenFormulas(Sheet sheet, int keepFormulaCol0, int skipFormulaFromCol0) {
         if (sheet == null) {
             return;
         }
@@ -311,6 +730,9 @@ final class PpExportSheetStyles {
             }
             for (Cell cell : row) {
                 if (cell == null || cell.getCellType() != CellType.FORMULA) {
+                    continue;
+                }
+                if (skipFormulaFromCol0 >= 0 && cell.getColumnIndex() >= skipFormulaFromCol0) {
                     continue;
                 }
                 if (keepFormulaCol0 >= 0 && cell.getColumnIndex() == keepFormulaCol0) {
@@ -348,17 +770,18 @@ final class PpExportSheetStyles {
         return -1;
     }
 
-    /** 第 2 行按月份横合并周次列。 */
+    /** 按第 3 行周日期，把第 2 行同一月的列合并，并写入该月 1 日。 */
     static void mergeYieldMonthBands(Sheet sheet, int headerRow1) {
-        Row dates = sheet.getRow(1);
+        Row dates = sheet.getRow(headerRow1 - 1);
         if (dates == null) {
             return;
         }
-        int from = Math.max(0, findHeaderCol(sheet, headerRow1, "AVG") + 1);
-        if (from <= 0) {
-            from = Math.max(0, findHeaderCol(sheet, headerRow1, "Item") + 1);
+        Row band = sheet.getRow(1);
+        if (band == null) {
+            band = sheet.createRow(1);
         }
-        int last = dates.getLastCellNum();
+        int from = weekStartCol0(sheet, headerRow1);
+        int last = Math.max(dates.getLastCellNum(), band.getLastCellNum());
         int start = from;
         while (start < last) {
             java.time.LocalDate d0 = dateAt(dates.getCell(start));
@@ -374,6 +797,11 @@ final class PpExportSheetStyles {
                 }
                 end++;
             }
+            Cell head = band.getCell(start);
+            if (head == null) {
+                head = band.createCell(start);
+            }
+            head.setCellValue(java.sql.Date.valueOf(d0.withDayOfMonth(1)));
             if (end > start) {
                 dropMergesOnRow(sheet, 1, start, end);
                 sheet.addMergedRegion(new CellRangeAddress(1, 1, start, end));
@@ -382,15 +810,109 @@ final class PpExportSheetStyles {
         }
     }
 
-    private static java.time.LocalDate dateAt(Cell cell) {
-        if (cell == null || cell.getCellType() != CellType.NUMERIC) {
+    /** 上个月 1 日之前的周列折叠，从该日起展开。 */
+    static void collapseYieldBefore(Sheet sheet, int headerRow1, java.time.LocalDate keepFrom) {
+        if (sheet == null || keepFrom == null) {
+            return;
+        }
+        Row dates = sheet.getRow(headerRow1 - 1);
+        if (dates == null) {
+            return;
+        }
+        int from = weekStartCol0(sheet, headerRow1);
+        int last = dates.getLastCellNum();
+        int firstDate = -1;
+        int firstKeep = -1;
+        for (int c = from; c < last; c++) {
+            java.time.LocalDate d = dateAt(dates.getCell(c));
+            if (d == null) {
+                continue;
+            }
+            if (firstDate < 0) {
+                firstDate = c;
+            }
+            if (!d.isBefore(keepFrom) && firstKeep < 0) {
+                firstKeep = c;
+            }
+        }
+        if (firstDate < 0 || firstKeep <= firstDate) {
+            return;
+        }
+        int hideEnd = firstKeep - 1;
+        sheet.groupColumn(firstDate, hideEnd);
+        sheet.setColumnGroupCollapsed(firstDate, true);
+    }
+
+    private static int weekStartCol0(Sheet sheet, int headerRow1) {
+        int from = findHeaderCol(sheet, headerRow1, "AVG") + 1;
+        if (from <= 0) {
+            from = findHeaderCol(sheet, headerRow1, "Item") + 1;
+        }
+        return Math.max(0, from);
+    }
+
+    private static void finishYieldMonthBandStyle(Sheet sheet) {
+        Row row = sheet.getRow(1);
+        if (row == null) {
+            return;
+        }
+        Workbook wb = sheet.getWorkbook();
+        short dateFmt = wb.createDataFormat().getFormat("yyyy/m/d");
+        java.util.Set<Integer> heads = new java.util.HashSet<>();
+        for (int i = 0; i < sheet.getNumMergedRegions(); i++) {
+            CellRangeAddress region = sheet.getMergedRegion(i);
+            if (region.getFirstRow() == 1 && region.getLastRow() == 1) {
+                heads.add(region.getFirstColumn());
+            }
+        }
+        short last = row.getLastCellNum();
+        for (int c = 0; c < last; c++) {
+            Cell cell = row.getCell(c);
+            if (cell == null) {
+                continue;
+            }
+            if (!heads.contains(c) && dateAt(cell) == null) {
+                continue;
+            }
+            if (!heads.contains(c) && cell.getCellType() != CellType.NUMERIC) {
+                continue;
+            }
+            XSSFCellStyle neu = (XSSFCellStyle) wb.createCellStyle();
+            if (cell.getCellStyle() != null) {
+                neu.cloneStyleFrom(cell.getCellStyle());
+            }
+            neu.setDataFormat(dateFmt);
+            neu.setAlignment(org.apache.poi.ss.usermodel.HorizontalAlignment.CENTER);
+            neu.setVerticalAlignment(org.apache.poi.ss.usermodel.VerticalAlignment.CENTER);
+            thinBorder(neu);
+            cell.setCellStyle(neu);
+        }
+    }
+
+    static java.time.LocalDate dateAt(Cell cell) {
+        if (cell == null) {
             return null;
         }
-        double v = cell.getNumericCellValue();
-        if (v < 20000 || v > 80000) {
-            return null;
+        CellType type = cell.getCellType();
+        if (type == CellType.FORMULA) {
+            try {
+                type = cell.getCachedFormulaResultType();
+            } catch (RuntimeException ex) {
+                return null;
+            }
         }
-        return java.time.LocalDate.of(1899, 12, 30).plusDays((long) v);
+        if (type == CellType.NUMERIC) {
+            double v = cell.getNumericCellValue();
+            if (v < 20000 || v > 80000) {
+                return null;
+            }
+            return java.time.LocalDate.of(1899, 12, 30).plusDays((long) v);
+        }
+        if (type == CellType.STRING) {
+            String raw = cell.getStringCellValue();
+            return PpSummaryFormulas.parseLooseDate(raw == null ? "" : raw.replace("//", "/"), null);
+        }
+        return null;
     }
 
     private static void dropMergesOnRow(Sheet sheet, int row0, int colStart0, int colEnd0) {
@@ -409,7 +931,7 @@ final class PpExportSheetStyles {
     /** 显示百分比，公式栏仍是上传的小数（0.8 显示 80%）。 */
     static void applyYieldPercentFormat(Sheet sheet, int headerRow1, int dataStart1, int dataEnd1, int avgCol0) {
         Workbook wb = sheet.getWorkbook();
-        short pct = wb.createDataFormat().getFormat("0.00%");
+        short pct = wb.createDataFormat().getFormat("0%");
         Map<Short, CellStyle> cache = new HashMap<>();
         int from = Math.max(0, avgCol0 >= 0 ? avgCol0 : findHeaderCol(sheet, headerRow1, "Item") + 1);
         for (int r = dataStart1; r <= dataEnd1; r++) {

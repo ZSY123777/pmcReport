@@ -12,6 +12,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
@@ -35,7 +36,15 @@ final class PpExportXmlFill {
     private static final int HEADER_BETA = 1;
     private static final int DATA_BETA = 2;
     private static final Pattern MONTH = Pattern.compile("^(\\d{1,2})\\s*月\\s*$");
+    /** 透视月度列：表头就是 1～12，不是「1月」。 */
+    private static final Pattern BARE_MONTH = Pattern.compile("^([1-9]|1[0-2])$");
     private static final Pattern DATE_TEXT = Pattern.compile("^(\\d{4})/(\\d{1,2})/(\\d{1,2})$");
+    private static final Pattern EN_MONTH = Pattern.compile(
+            "^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)-(\\d{2}|\\d{4})$",
+            Pattern.CASE_INSENSITIVE);
+    private static final String[] EN_MONTHS = {
+            "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"
+    };
 
     private PpExportXmlFill() {
     }
@@ -51,6 +60,8 @@ final class PpExportXmlFill {
                 patchDetail(zip, sheet, shared, jdbc, uploadUser, versionNo);
             } else if (name.contains("良率") && full) {
                 patchYield(zip, sheet, shared, jdbc, uploadUser, versionNo);
+            } else if (isBetaRampSheet(name)) {
+                continue;
             } else if (!excluded(name) && isProjectSheet(zip, sheet, shared)) {
                 String pt = cleanProjectType(name);
                 if (!full && !projectType.equals(pt)) {
@@ -134,8 +145,12 @@ final class PpExportXmlFill {
                 }
             }
         }
+        Map<String, Map<String, Object>> lineCanon = PpProjectLineCanon.index(grouped.meta.values());
         List<Integer> order = PpDetailExportOrder.sortRowNosByPcThenRowNo(grouped.meta);
         List<Map<String, Object>> metaOrder = new ArrayList<>();
+        List<PpModuleInputFormulas.RowRef> placed = new ArrayList<>();
+        List<Integer> sourceRows = new ArrayList<>();
+        List<java.util.Set<Integer>> manuals = new ArrayList<>();
         int seq = 0;
         for (int rowNo : order) {
             Map<String, Object> meta = grouped.meta.get(rowNo);
@@ -144,11 +159,13 @@ final class PpExportXmlFill {
             }
             seq++;
             int excelRow = DATA_DETAIL + seq - 1;
-            metaOrder.add(meta);
+            Map<String, Object> exportMeta = PpProjectLineCanon.exportMeta(meta, lineCanon);
+            metaOrder.add(exportMeta);
             xml.clearRowColumns(excelRow, firstCol, lastCol);
-            writeMeta(xml, excelRow, layout, meta, true);
+            writeMeta(xml, excelRow, layout, exportMeta, true);
             Map<Integer, BigDecimal> qty = grouped.byCol.getOrDefault(rowNo, Map.of());
             int periodStartCol = layout.itemCol + 2;
+            java.util.Set<Integer> manualCols = new java.util.HashSet<>();
             for (Map.Entry<Integer, BigDecimal> pe : qty.entrySet()) {
                 int col = pe.getKey();
                 if (col < periodStartCol) {
@@ -156,17 +173,55 @@ final class PpExportXmlFill {
                 }
                 BigDecimal v = pe.getValue();
                 if (v != null) {
+                    manualCols.add(col);
                     xml.setNumberPreserve(excelRow, col, v);
                 } else {
                     xml.clearDash(excelRow, col);
                 }
             }
             for (int col : weekCols) {
-                if (!qty.containsKey(col)) {
+                if (manualCols.contains(col)) {
+                    continue;
+                }
+                String f = PpDetailPeriodFormulas.defaultFormula(layout, excelRow, col, exportMeta);
+                if (f != null) {
+                    xml.setFormula(excelRow, col, f);
+                } else if (!qty.containsKey(col)) {
                     xml.clearDash(excelRow, col);
                 }
             }
-            writeMonthYear(xml, excelRow, grouped.weeks.get(rowNo), headers, qty);
+            writeMonthYear(xml, excelRow, HEADER_DETAIL);
+            placed.add(new PpModuleInputFormulas.RowRef(excelRow, exportMeta, manualCols, layout.processSubCol + 1));
+            sourceRows.add(rowNo);
+            manuals.add(manualCols);
+        }
+        for (int i = 0; i < placed.size(); i++) {
+            PpModuleInputFormulas.RowRef self = placed.get(i);
+            for (int col : weekCols) {
+                if (manuals.get(i).contains(col)) {
+                    continue;
+                }
+                String f = PpModuleInputFormulas.formula(self, col, placed, weekCols);
+                if (f != null) {
+                    xml.setFormula(self.excelRow1, col, f);
+                }
+            }
+        }
+        for (int i = 0; i < placed.size(); i++) {
+            PpModuleInputFormulas.RowRef self = placed.get(i);
+            if (!"PI".equals(self.item) || !"MOD".equals(self.process)) {
+                continue;
+            }
+            Map<Integer, BigDecimal> qty = grouped.byCol.getOrDefault(sourceRows.get(i), Map.of());
+            for (int col : weekCols) {
+                if (xml.hasCell(self.excelRow1, col)) {
+                    continue;
+                }
+                BigDecimal v = qty.get(col);
+                if (v != null) {
+                    xml.setNumberPreserve(self.excelRow1, col, v);
+                }
+            }
         }
         xml.dropDataVerticalMerges(DATA_DETAIL);
         mergeFrontSequential(xml, DATA_DETAIL, layout, metaOrder);
@@ -186,12 +241,20 @@ final class PpExportXmlFill {
         SheetXml xml = SheetXml.parse(new String(zip.get(sheet.path), StandardCharsets.UTF_8), shared);
         PpSheetLayout layout = PpSheetLayout.forNameMap(xml.headerNames(HEADER_DETAIL), false);
         Grouped grouped = group(rows, false);
-        for (Map.Entry<Integer, Map<String, Object>> e : grouped.meta.entrySet()) {
-            int excelRow = DATA_DETAIL + e.getKey() - 1;
-            writeMeta(xml, excelRow, layout, e.getValue(), false);
-            for (Map.Entry<Integer, BigDecimal> pe : grouped.byCol.getOrDefault(e.getKey(), Map.of()).entrySet()) {
-                if (pe.getValue() != null) {
-                    xml.setNumberPreserve(excelRow, pe.getKey(), pe.getValue());
+        Map<String, Map<String, Object>> lineCanon = PpProjectLineCanon.index(grouped.meta.values());
+        List<Map<String, Object>> yieldRows = new ArrayList<>(lineCanon.values());
+        yieldRows.sort(java.util.Comparator.comparing(PpProjectLineCanon::projectProcessKey));
+        int seq = 0;
+        for (Map<String, Object> canonRow : yieldRows) {
+            seq++;
+            int excelRow = DATA_DETAIL + seq - 1;
+            Map<String, Object> exportMeta = PpProjectLineCanon.exportMeta(canonRow, lineCanon);
+            writeMeta(xml, excelRow, layout, exportMeta, false);
+            String projectKey = PpProjectLineCanon.projectProcessKey(canonRow);
+            for (int col : PpProjectLineCanon.yieldPeriodCols(projectKey, grouped.meta, grouped.byCol)) {
+                BigDecimal v = PpProjectLineCanon.firstYieldValue(projectKey, col, grouped.meta, grouped.byCol);
+                if (v != null) {
+                    xml.setNumberPreserve(excelRow, col, v);
                 }
             }
         }
@@ -210,9 +273,9 @@ final class PpExportXmlFill {
             return;
         }
         SheetXml xml = SheetXml.parse(new String(zip.get(sheet.path), StandardCharsets.UTF_8), shared);
-        PpSheetLayout layout = PpSheetLayout.forNameMap(xml.headerNames(HEADER_BETA), false);
-        Grouped grouped = group(rows, false);
         Map<String, Integer> headers = xml.headerNames(HEADER_BETA);
+        PpSheetLayout layout = PpSheetLayout.forNameMap(headers, hasHeader(headers, "优先级", "PriorityLevel"));
+        Grouped grouped = group(rows, false);
         List<Integer> weekCols = xml.weekColumns(HEADER_BETA, layout.itemCol + 1);
         for (Map.Entry<Integer, Map<String, Object>> e : grouped.meta.entrySet()) {
             int excelRow = DATA_BETA + e.getKey() - 1;
@@ -231,9 +294,9 @@ final class PpExportXmlFill {
                     xml.setNumberPreserve(excelRow, pe.getKey(), pe.getValue());
                 }
             }
-            writeMonthYear(xml, excelRow, grouped.weeks.get(e.getKey()), headers, qty);
+            writeMonthYear(xml, excelRow, HEADER_BETA);
         }
-        mergeFront(xml, DATA_BETA, layout, ordered(grouped.meta));
+        mergeFrontSequential(xml, DATA_BETA, layout, ordered(grouped.meta));
         xml.prepareFilter(HEADER_BETA);
         zip.put(sheet.path, xml.toXml().getBytes(StandardCharsets.UTF_8));
     }
@@ -346,7 +409,7 @@ final class PpExportXmlFill {
         putText(xml, excelRow, layout.pmCol + 1, str(meta.get("PM")));
         putText(xml, excelRow, layout.projectNameCol + 1, str(meta.get("ProjectName")));
         putText(xml, excelRow, layout.projectCodeCol + 1, str(meta.get("ProjectCode")));
-        putNumberOrText(xml, excelRow, layout.batchQtyCol + 1, meta.get("BatchQty"));
+        putText(xml, excelRow, layout.batchQtyCol + 1, PpFactoryField.excelText(meta.get("BatchQty")));
         putText(xml, excelRow, layout.lineTypeCol + 1, str(meta.get("LineType")));
         putText(xml, excelRow, layout.processStageCol + 1, str(meta.get("ProcessStage")));
         putText(xml, excelRow, layout.processSubCol + 1, str(meta.get("ProcessSub")));
@@ -371,38 +434,184 @@ final class PpExportXmlFill {
         }
     }
 
-    private static void writeMonthYear(SheetXml xml, int excelRow, Map<LocalDate, BigDecimal> weeks,
-                                       Map<String, Integer> headers, Map<Integer, BigDecimal> fromDb) {
-        if (weeks == null || weeks.isEmpty() || headers == null) {
-            return;
+    /**
+     * 月份列、年度合计写成 SUM 公式。
+     * Jan-27（表头是当月 1 日，上面没有周次分组）= 该月各周 2027/1/1、1/8、1/15、1/22。
+     * 列 1～12 只加第 1 行月份号相同的周（2026 那一段）。
+     */
+    private static void writeMonthYear(SheetXml xml, int excelRow, int headerRow1) {
+        Map<Integer, String> head = xml.rowLabels(headerRow1);
+        Map<Integer, String> top = headerRow1 > 1 ? xml.rowLabels(1) : Map.of();
+        List<HeadWeek> weeks = new ArrayList<>();
+        for (Map.Entry<Integer, String> e : head.entrySet()) {
+            LocalDate date = parseHeaderDate(e.getValue());
+            if (date == null) {
+                continue;
+            }
+            String above = top.get(e.getKey());
+            boolean grouped = above != null && !above.isEmpty();
+            if (headerRow1 == 1 || grouped) {
+                weeks.add(new HeadWeek(e.getKey(), date, bareMonthNumber(above)));
+            }
         }
-        for (Map.Entry<String, Integer> h : headers.entrySet()) {
-            String label = h.getKey();
-            int col = h.getValue() + 1;
-            if (fromDb != null && fromDb.containsKey(col)) {
-                continue;
-            }
-            Matcher mm = MONTH.matcher(label);
-            if (mm.matches()) {
-                BigDecimal sum = sumMonth(weeks, Integer.parseInt(mm.group(1)));
-                if (sum != null) {
-                    xml.setNumberPreserve(excelRow, col, sum);
-                }
-                continue;
-            }
-            if (label.toLowerCase().contains("total")) {
+        for (Map.Entry<Integer, String> e : head.entrySet()) {
+            int col = e.getKey();
+            String label = e.getValue();
+            if (label.toLowerCase(Locale.ROOT).contains("total")) {
                 Integer year = yearOf(label);
                 if (year != null) {
-                    BigDecimal sum = sumYear(weeks, year);
-                    if (sum != null) {
-                        xml.setNumberPreserve(excelRow, col, sum);
-                    }
+                    setSum(xml, excelRow, col, weekCols(weeks, year, null, null));
                 }
+                continue;
+            }
+            String above = top.get(col);
+            boolean grouped = headerRow1 == 1 || (above != null && !above.isEmpty());
+            LocalDate date = parseHeaderDate(label);
+            if (date != null && !grouped && date.getDayOfMonth() == 1
+                    && !weekCols(weeks, date.getYear(), date.getMonthValue(), null).isEmpty()) {
+                setSum(xml, excelRow, col, weekCols(weeks, date.getYear(), date.getMonthValue(), null));
+                continue;
+            }
+            int[] en = yearMonthOf(label);
+            if (en != null && (date == null || !grouped)) {
+                setSum(xml, excelRow, col, weekCols(weeks, en[0], en[1], null));
+                continue;
+            }
+            Integer bare = bareMonthNumber(label);
+            if (bare != null && date == null) {
+                setSum(xml, excelRow, col, weekCols(weeks, null, null, bare));
+                continue;
+            }
+            if ("字段1".equals(label)) {
+                List<Integer> cols = new ArrayList<>();
+                for (int month = 7; month <= 12; month++) {
+                    cols.addAll(weekCols(weeks, null, month, null));
+                }
+                cols.sort(Integer::compareTo);
+                setSum(xml, excelRow, col, cols);
             }
         }
     }
 
-    /** PC～优先级（不含 Item）：同制程块内竖向合并为一个格；Item 与周列不合并。 */
+    private static void setSum(SheetXml xml, int excelRow, int col, List<Integer> cols) {
+        String formula = sumColsFormula(excelRow, cols);
+        if (formula != null) {
+            xml.setFormula(excelRow, col, formula);
+        }
+    }
+
+    private static List<Integer> weekCols(List<HeadWeek> weeks, Integer year, Integer month, Integer row1Month) {
+        List<Integer> cols = new ArrayList<>();
+        for (HeadWeek w : weeks) {
+            if (year != null && w.date.getYear() != year) {
+                continue;
+            }
+            if (month != null && w.date.getMonthValue() != month) {
+                continue;
+            }
+            if (row1Month != null && (w.row1Month == null || w.row1Month != row1Month)) {
+                continue;
+            }
+            cols.add(w.col);
+        }
+        cols.sort(Integer::compareTo);
+        return cols;
+    }
+
+    /** Jan-27 → 2027-01。 */
+    private static int[] yearMonthOf(String label) {
+        Matcher en = EN_MONTH.matcher(label == null ? "" : label.trim());
+        if (!en.matches()) {
+            return null;
+        }
+        String mon = en.group(1).toLowerCase(Locale.ROOT);
+        int month = 0;
+        for (int i = 0; i < EN_MONTHS.length; i++) {
+            if (EN_MONTHS[i].equals(mon)) {
+                month = i + 1;
+                break;
+            }
+        }
+        if (month == 0) {
+            return null;
+        }
+        int year = Integer.parseInt(en.group(2));
+        if (year < 100) {
+            year += 2000;
+        }
+        return new int[] { year, month };
+    }
+
+    private static LocalDate parseHeaderDate(String text) {
+        Matcher d = DATE_TEXT.matcher(normalizeDateText(text));
+        if (!d.matches()) {
+            return null;
+        }
+        try {
+            return LocalDate.of(Integer.parseInt(d.group(1)), Integer.parseInt(d.group(2)),
+                    Integer.parseInt(d.group(3)));
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static String normalizeDateText(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        return raw.trim().replace("//", "/");
+    }
+
+    private static Integer bareMonthNumber(String text) {
+        if (text == null) {
+            return null;
+        }
+        Matcher m = BARE_MONTH.matcher(text.trim());
+        if (!m.matches()) {
+            return null;
+        }
+        return Integer.parseInt(m.group(1));
+    }
+
+    private static final class HeadWeek {
+        final int col;
+        final LocalDate date;
+        final Integer row1Month;
+
+        HeadWeek(int col, LocalDate date, Integer row1Month) {
+            this.col = col;
+            this.date = date;
+            this.row1Month = row1Month;
+        }
+    }
+
+    private static String sumColsFormula(int excelRow, List<Integer> cols1) {
+        if (cols1 == null || cols1.isEmpty()) {
+            return null;
+        }
+        boolean span = true;
+        for (int i = 1; i < cols1.size(); i++) {
+            if (cols1.get(i) != cols1.get(i - 1) + 1) {
+                span = false;
+                break;
+            }
+        }
+        if (span) {
+            return "SUM(" + PpExportTemplateTrim.columnName(cols1.get(0)) + excelRow + ":"
+                    + PpExportTemplateTrim.columnName(cols1.get(cols1.size() - 1)) + excelRow + ")";
+        }
+        StringBuilder sb = new StringBuilder("SUM(");
+        for (int i = 0; i < cols1.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(PpExportTemplateTrim.columnName(cols1.get(i))).append(excelRow);
+        }
+        sb.append(')');
+        return sb.toString();
+    }
+
+    /** PC～优先级（不含 Item）：同制程块内竖向合并。每行保留原值，筛选时整块行都会出来。 */
     private static void mergeFront(SheetXml xml, int dataStart, PpSheetLayout layout,
                                    List<Map<String, Object>> metas) {
         int i = 0;
@@ -427,27 +636,10 @@ final class PpExportXmlFill {
         }
     }
 
-    /** 明细已按 PC 重排为连续行时使用。 */
+    /** 明细已按 PC 重排为连续行时使用。厂区、优先级按三行一组。 */
     private static void mergeFrontSequential(SheetXml xml, int dataStart, PpSheetLayout layout,
                                              List<Map<String, Object>> metas) {
-        int i = 0;
-        while (i < metas.size()) {
-            String key = groupKey(metas.get(i));
-            int j = i + 1;
-            while (j < metas.size() && key.equals(groupKey(metas.get(j)))) {
-                j++;
-            }
-            if (j - i > 1) {
-                int r0 = dataStart + i;
-                int r1 = dataStart + j - 1;
-                for (int c = layout.metaMergeColStart0(); c <= layout.metaMergeColEnd0(); c++) {
-                    if (uniform(metas, i, j, c, layout)) {
-                        xml.addMerge(c + 1, r0, r1);
-                    }
-                }
-            }
-            i = j;
-        }
+        PpDetailMerges.merge(layout, metas, dataStart, (col0, r0, r1) -> xml.addMerge(col0 + 1, r0, r1));
     }
 
     private static int detailLastCol(PpSheetLayout layout, List<Integer> weekCols, Map<String, Integer> headers) {
@@ -466,8 +658,7 @@ final class PpExportXmlFill {
     private static String groupKey(Map<String, Object> meta) {
         return str(meta.get("PC")) + '\u0001' + str(meta.get("ProductFamily")) + '\u0001' + str(meta.get("PM"))
                 + '\u0001' + str(meta.get("ProjectName")) + '\u0001' + str(meta.get("ProjectCode")) + '\u0001'
-                + str(meta.get("BatchQty")) + '\u0001' + str(meta.get("LineType")) + '\u0001'
-                + str(meta.get("ProcessStage"));
+                + str(meta.get("LineType")) + '\u0001' + str(meta.get("ProcessStage"));
     }
 
     private static boolean uniform(List<Map<String, Object>> rows, int from, int to, int col0, PpSheetLayout layout) {
@@ -552,6 +743,18 @@ final class PpExportXmlFill {
         return list;
     }
 
+    /** Plan Output、模块 Plan Input 由公式生成，库里的数不写回单元格。 */
+    private static boolean isGeneratedFormulaRow(Map<String, Object> meta) {
+        if (meta == null) {
+            return false;
+        }
+        String item = PpModuleInputFormulas.itemKind(meta.get("Item"));
+        if ("PO".equals(item)) {
+            return true;
+        }
+        return "PI".equals(item) && "MOD".equals(PpModuleInputFormulas.processKind(meta.get("ProcessStage")));
+    }
+
     private static boolean isProjectSheet(Map<String, byte[]> zip, SheetRef sheet, String[] shared) {
         if (sheet.path == null || zip.get(sheet.path) == null) {
             return false;
@@ -564,6 +767,14 @@ final class PpExportXmlFill {
         }
         Integer col = xml.headerNames(HEADER_BETA).get(item);
         return col != null && col >= 10 && col <= 16;
+    }
+
+    private static boolean isBetaRampSheet(String name) {
+        if (name == null) {
+            return false;
+        }
+        String s = name.toLowerCase(java.util.Locale.ROOT);
+        return s.contains("beta") && s.contains("ramp");
     }
 
     private static boolean excluded(String name) {
@@ -584,6 +795,34 @@ final class PpExportXmlFill {
         for (Map.Entry<LocalDate, BigDecimal> e : weeks.entrySet()) {
             if (e.getKey().getMonthValue() == month && e.getValue() != null) {
                 sum = sum.add(e.getValue());
+                any = true;
+            }
+        }
+        return any ? sum : null;
+    }
+
+    private static boolean hasHeader(Map<String, Integer> headers, String... names) {
+        if (headers == null || names == null) {
+            return false;
+        }
+        for (String key : headers.keySet()) {
+            String t = key == null ? "" : key.trim();
+            for (String name : names) {
+                if (t.equalsIgnoreCase(name)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static BigDecimal sumMonthRange(Map<LocalDate, BigDecimal> weeks, int fromMonth, int toMonth) {
+        BigDecimal sum = BigDecimal.ZERO;
+        boolean any = false;
+        for (int m = fromMonth; m <= toMonth; m++) {
+            BigDecimal part = sumMonth(weeks, m);
+            if (part != null) {
+                sum = sum.add(part);
                 any = true;
             }
         }
@@ -746,19 +985,47 @@ final class PpExportXmlFill {
             return map;
         }
 
+        Map<Integer, String> rowLabels(int row1) {
+            Map<Integer, String> map = new LinkedHashMap<>();
+            RowEdit row = rows.get(row1);
+            if (row == null) {
+                return map;
+            }
+            for (Map.Entry<Integer, String> e : row.cells.entrySet()) {
+                String text = normalizeDateText(cellText(e.getValue()));
+                if (!text.isEmpty()) {
+                    map.put(e.getKey(), text);
+                }
+            }
+            return map;
+        }
+
         List<Integer> weekColumns(int headerRow1, int fromCol1) {
             List<Integer> cols = new ArrayList<>();
             RowEdit row = rows.get(headerRow1);
             if (row == null) {
                 return cols;
             }
+            RowEdit top = headerRow1 > 1 ? rows.get(1) : null;
             for (Map.Entry<Integer, String> e : row.cells.entrySet()) {
                 if (e.getKey() < fromCol1) {
                     continue;
                 }
-                if (DATE_TEXT.matcher(cellText(e.getValue())).matches()) {
-                    cols.add(e.getKey());
+                String text = normalizeDateText(cellText(e.getValue()));
+                Matcher date = DATE_TEXT.matcher(text);
+                if (!date.matches()) {
+                    continue;
                 }
+                boolean grouped = false;
+                if (top != null) {
+                    String above = top.cells.get(e.getKey());
+                    grouped = above != null && !normalizeDateText(cellText(above)).isEmpty();
+                }
+                int day = Integer.parseInt(date.group(3));
+                if (headerRow1 > 1 && !grouped && day == 1) {
+                    continue;
+                }
+                cols.add(e.getKey());
             }
             return cols;
         }
@@ -785,6 +1052,17 @@ final class PpExportXmlFill {
             String ref = PpExportTemplateTrim.columnName(col1) + row1;
             row.cells.put(col1, "<c r=\"" + ref + "\"" + style + "><v>"
                     + value.stripTrailingZeros().toPlainString() + "</v></c>");
+        }
+
+        void setFormula(int row1, int col1, String formula) {
+            if (formula == null || formula.isEmpty()) {
+                return;
+            }
+            String stored = stripFormulaEquals(formula);
+            RowEdit row = ensure(row1);
+            String style = exportNumAttr.isEmpty() ? pickStyle(row.cells.get(col1), col1, false) : exportNumAttr;
+            String ref = PpExportTemplateTrim.columnName(col1) + row1;
+            row.cells.put(col1, "<c r=\"" + ref + "\"" + style + "><f>" + xmlEscape(stored) + "</f></c>");
         }
 
         void setText(int row1, int col1, String text) {
@@ -853,12 +1131,6 @@ final class PpExportXmlFill {
         }
 
         void addMerge(int col1, int rowStart1, int rowEnd1) {
-            for (int r = rowStart1 + 1; r <= rowEnd1; r++) {
-                RowEdit row = rows.get(r);
-                if (row != null) {
-                    row.cells.remove(col1);
-                }
-            }
             String a = PpExportTemplateTrim.columnName(col1);
             String ref = a + rowStart1 + ":" + a + rowEnd1;
             Matcher old = Pattern.compile("<mergeCell ref=\"" + a + "(\\d+):" + a + "(\\d+)\"/>").matcher(after);
@@ -1328,6 +1600,11 @@ final class PpExportXmlFill {
             i += tag.length();
         }
         return n;
+    }
+
+    private static String stripFormulaEquals(String formula) {
+        String f = formula == null ? "" : formula.trim();
+        return f.startsWith("=") ? f.substring(1) : f;
     }
 
     private static String xmlEscape(String text) {

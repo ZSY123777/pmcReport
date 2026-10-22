@@ -266,11 +266,25 @@ Private Function BuildPayloadJson(ByVal ws As Worksheet, ByVal dataStart As Long
         If Len(itemTxt) = 0 Then GoTo NextR
         For c = 1 To lastCol
             If IsWeekCol(ws, headerRow, c) Then
+                Dim cell As Range
+                Set cell = ws.Cells(r, c)
+                Dim note As String
+                note = CellCommentText(cell)
+                Dim formulaCell As Boolean
+                formulaCell = cell.HasFormula
+                If formulaCell And Len(note) = 0 Then GoTo NextC
                 Dim v As String
-                v = Trim$(CStr(ws.Cells(r, c).Value))
+                If formulaCell Then
+                    v = ""
+                Else
+                    v = Trim$(CStr(cell.Value))
+                End If
                 If Len(parts) > 0 Then parts = parts & ","
-                parts = parts & "{""rowNo"":" & CStr(rowNo) & ",""periodColNo"":" & CStr(c) & ",""value"":""" & JsonEscape(v) & """}"
+                parts = parts & "{""rowNo"":" & CStr(rowNo) & ",""periodColNo"":" & CStr(c) _
+                    & ",""formula"":" & IIf(formulaCell, "true", "false") _
+                    & ",""value"":""" & JsonEscape(v) & """,""note"":""" & JsonEscape(note) & """}"
             End If
+NextC:
         Next c
 NextR:
     Next r
@@ -308,6 +322,14 @@ Private Function IsWeekCol(ByVal ws As Worksheet, ByVal headerRow As Long, ByVal
     If t Like "####/##/##" Or t Like "####/#/#" Or t Like "####/#/##" Or t Like "####/##/#" Then
         IsWeekCol = True
     End If
+End Function
+
+Private Function CellCommentText(ByVal cell As Range) As String
+    On Error Resume Next
+    CellCommentText = ""
+    If cell Is Nothing Then Exit Function
+    If cell.Comment Is Nothing Then Exit Function
+    CellCommentText = Trim$(Replace(cell.Comment.Text, vbLf, " "))
 End Function
 
 Private Function JsonEscape(ByVal s As String) As String

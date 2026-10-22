@@ -69,6 +69,86 @@ final class PpExportTemplateTrim {
         return changed ? writeZip(zip) : xlsx;
     }
 
+    /** 个人导出：丢掉总结、透视和其它表，POI 只打开投产明细和良率。 */
+    static byte[] keepPcSheets(byte[] xlsx) throws IOException {
+        if (xlsx == null || xlsx.length == 0) {
+            return xlsx;
+        }
+        Map<String, byte[]> zip = readZip(xlsx);
+        List<SheetRef> sheets = listSheets(zip);
+        java.util.Set<String> drop = new java.util.HashSet<>();
+        String wb = new String(zip.get("xl/workbook.xml"), StandardCharsets.UTF_8);
+        String rels = new String(zip.get("xl/_rels/workbook.xml.rels"), StandardCharsets.UTF_8);
+        for (SheetRef sheet : sheets) {
+            boolean keep = (sheet.name.contains("投产明细") && sheet.name.contains("填写"))
+                    || sheet.name.contains("良率");
+            if (keep) {
+                continue;
+            }
+            drop.add(sheet.partPath);
+            String file = sheet.partPath.substring(sheet.partPath.lastIndexOf('/') + 1);
+            wb = wb.replaceAll("<sheet\\b[^>]*name=\"" + Pattern.quote(sheet.name) + "\"[^>]*/>", "");
+            rels = rels.replaceAll("<Relationship\\b[^>]*Target=\"[^\"]*" + Pattern.quote(file) + "\"[^>]*/>", "");
+            zip.remove(sheet.partPath);
+        }
+        wb = wb.replaceAll("(?s)<pivotCaches>.*?</pivotCaches>", "");
+        wb = wb.replaceAll("(?s)<definedNames>.*?</definedNames>", "");
+        zip.put("xl/workbook.xml", wb.getBytes(StandardCharsets.UTF_8));
+        java.util.List<String> gone = new java.util.ArrayList<>();
+        for (String name : zip.keySet()) {
+            if (name.startsWith("xl/pivotCache/") || name.startsWith("xl/pivotTables/")
+                    || "xl/calcChain.xml".equals(name)) {
+                gone.add(name);
+            }
+        }
+        for (String name : gone) {
+            String file = name.substring(name.lastIndexOf('/') + 1);
+            rels = rels.replaceAll("<Relationship\\b[^>]*Target=\"[^\"]*" + Pattern.quote(file) + "\"[^>]*/>", "");
+            zip.remove(name);
+            drop.add(name);
+        }
+        zip.put("xl/_rels/workbook.xml.rels", rels.getBytes(StandardCharsets.UTF_8));
+        byte[] types = zip.get("[Content_Types].xml");
+        if (types != null) {
+            String ct = new String(types, StandardCharsets.UTF_8);
+            for (String part : drop) {
+                String partName = part.startsWith("/") ? part : "/" + part;
+                ct = ct.replaceAll("<Override\\b[^>]*PartName=\"" + Pattern.quote(partName) + "\"[^>]*/>", "");
+            }
+            zip.put("[Content_Types].xml", ct.getBytes(StandardCharsets.UTF_8));
+        }
+        return writeZip(zip);
+    }
+
+    static byte[] shrinkPcSheets(byte[] xlsx, int detailLastRow1, int yieldLastRow1) throws IOException {
+        if (xlsx == null || xlsx.length == 0) {
+            return xlsx;
+        }
+        Map<String, byte[]> zip = readZip(xlsx);
+        boolean changed = false;
+        for (SheetRef sheet : listSheets(zip)) {
+            int last = 0;
+            if (sheet.name.contains("投产明细") && sheet.name.contains("填写")) {
+                last = detailLastRow1;
+            } else if (sheet.name.contains("良率")) {
+                last = yieldLastRow1;
+            }
+            if (last <= 0) {
+                continue;
+            }
+            byte[] part = zip.get(sheet.partPath);
+            if (part == null) {
+                continue;
+            }
+            byte[] trimmed = shrinkSheetXml(part, last, sheet.name);
+            if (trimmed != part) {
+                zip.put(sheet.partPath, trimmed);
+                changed = true;
+            }
+        }
+        return changed ? writeZip(zip) : xlsx;
+    }
+
     static void trimStoredTemplate(Path xlsx, JdbcTemplate jdbc, String uploadUser, String versionNo)
             throws IOException {
         if (xlsx == null || !Files.isRegularFile(xlsx)) {

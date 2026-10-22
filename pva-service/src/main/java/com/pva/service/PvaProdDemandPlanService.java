@@ -13,6 +13,7 @@ import com.pva.proddemand.PpProdDetailSubmitImporter;
 import com.pva.proddemand.PpSheetBrowser;
 import com.pva.proddemand.PpUploadTemplateStore;
 import com.pva.proddemand.PpUploadVersion;
+import com.pva.proddemand.PpWeekWindow;
 import com.pva.proddemand.PpVersionCompare;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -83,11 +84,11 @@ public class PvaProdDemandPlanService {
                 throw new IllegalArgumentException("看全部/上传账号请使用「全量导出」");
             }
             String stamp = PpPlanScope.exportStamp(viewer, ver);
+            String latestNo = PpPlanScope.latestVersion(jdbcTemplate);
+            boolean latest = latestNo != null && latestNo.equals(ver);
+            java.time.LocalDate openFrom = latest ? PpWeekWindow.weekStart(PpWeekWindow.today()) : null;
             return new PpProdDemandExporter(jdbcTemplate, templateStore, bundledTemplate)
-                    .exportPcDetail(uploadUser, ver, restrictPc, stamp, viewer, xlsmExporter);
-        }
-        if (!PpPlanScope.canFullExport(viewAllService, viewer)) {
-            throw new IllegalArgumentException("全量导出仅对上传账号或看全部账号开放，请使用「我的导出」");
+                    .exportPcDetail(uploadUser, ver, restrictPc, stamp, viewer, xlsmExporter, latest, openFrom);
         }
         return new PpProdDemandExporter(jdbcTemplate, templateStore, bundledTemplate)
                 .export(uploadUser, ver, projectType);
@@ -103,6 +104,7 @@ public class PvaProdDemandPlanService {
         if (restrictPc == null || restrictPc.isEmpty()) {
             throw new IllegalArgumentException("当前账号无法 PC 提交");
         }
+        PpPlanScope.assertLatestVersion(jdbcTemplate, versionNo);
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("请选择 Excel 文件");
         }
@@ -127,6 +129,7 @@ public class PvaProdDemandPlanService {
             Object vn = body == null ? null : body.get("versionNo");
             ver = vn == null ? "" : String.valueOf(vn);
         }
+        PpPlanScope.assertLatestVersion(jdbcTemplate, ver);
         List<Map<String, Object>> changes = body == null ? List.of()
                 : (List<Map<String, Object>>) body.get("changes");
         return new PpProdDetailJsonSubmit(jdbcTemplate).submit(user, restrictPc, ver, changes);
@@ -144,6 +147,7 @@ public class PvaProdDemandPlanService {
         }
         String versionNo = body == null ? null : String.valueOf(body.getOrDefault("versionNo", "")).trim();
         String sheetKind = body == null ? null : String.valueOf(body.getOrDefault("sheetKind", "")).trim();
+        PpPlanScope.assertLatestVersion(jdbcTemplate, versionNo);
         List<Map<String, Object>> changes = body == null ? null
                 : (List<Map<String, Object>>) body.get("changes");
         return new PpGridSubmit(jdbcTemplate).submit(user, restrictPc, versionNo, sheetKind, changes);
@@ -155,18 +159,27 @@ public class PvaProdDemandPlanService {
         String ver = resolveVersion(versionNo);
         String uploadUser = requireUploadUser(ver);
         String restrictPc = browseRestrictPc(viewer, browseAll);
-        return new PpSheetBrowser(jdbcTemplate).listTabs(uploadUser, ver, restrictPc);
+        return new PpSheetBrowser(jdbcTemplate).listTabs(uploadUser, ver, restrictPc, !browseAll);
     }
 
     /** 当前 Sheet 表格数据（固定列 + 周期列）。 */
     public Map<String, Object> sheetData(String viewer, String versionNo, String sheetKey, Integer rowOffset,
-                                         Integer rowLimit, boolean browseAll) {
+                                         Integer rowLimit, String keyword, boolean browseAll) {
         requireUser(viewer);
         String ver = resolveVersion(versionNo);
         String uploadUser = requireUploadUser(ver);
         String restrictPc = browseRestrictPc(viewer, browseAll);
+        java.time.LocalDate openFrom = null;
+        String latestNo = PpPlanScope.latestVersion(jdbcTemplate);
+        boolean personalLatest = restrictPc != null && !restrictPc.isEmpty()
+                && latestNo != null && latestNo.equals(ver);
+        if (personalLatest) {
+            openFrom = PpWeekWindow.weekStart(PpWeekWindow.today());
+        }
         Map<String, Object> data = new PpSheetBrowser(jdbcTemplate).loadSheet(uploadUser, ver, sheetKey, restrictPc,
-                rowOffset, rowLimit);
+                rowOffset, rowLimit, keyword, openFrom);
+        data.put("versionEditable", Boolean.valueOf(personalLatest));
+        data.put("editableFrom", openFrom == null ? "" : openFrom.toString());
         data.put("sheetKey", sheetKey);
         data.put("versionNo", ver);
         return data;
@@ -185,6 +198,7 @@ public class PvaProdDemandPlanService {
         requireUser(viewer);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("currentVersion", PpUploadVersion.now());
+        out.put("latestVersion", PpPlanScope.latestVersion(jdbcTemplate));
         out.put("versions", listVersions());
         out.put("projectTypes", projectTypesForLatestVersion());
         PpPlanScope.putScopeMeta(out, viewAllService, viewer);

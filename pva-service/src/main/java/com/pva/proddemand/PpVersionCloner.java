@@ -23,6 +23,7 @@ public final class PpVersionCloner {
         String user = uploadUser.trim();
         String src = sourceVersion.trim();
         String tgt = targetVersion.trim();
+        PpDetailNotes.ensureColumn(jdbc);
         Timestamp touch = Timestamp.from(uploadTime == null ? Instant.now() : uploadTime);
         if (src.equals(tgt)) {
             overwriteSameVersion(jdbc, user, src, importBatchId, touch);
@@ -90,11 +91,11 @@ public final class PpVersionCloner {
                 "INSERT INTO dbo.PP_ProdDetail (VersionNo, UploadUser, UploadTime, ImportBatchId, RowNo, JoinColA, "
                         + "JoinColB, JoinColC, JoinColD, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, "
                         + "LineType, ProcessStage, ProcessSub, PriorityLevel, Item, PeriodColNo, PeriodKind, "
-                        + "PeriodLabel, PeriodDate, QtyValue" + submitCols + ") "
+                        + "PeriodLabel, PeriodDate, QtyValue, NoteText" + submitCols + ") "
                         + "SELECT ?, UploadUser, ?, ?, RowNo, JoinColA, JoinColB, JoinColC, JoinColD, PC, "
                         + "ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType, ProcessStage, "
                         + "ProcessSub, PriorityLevel, Item, PeriodColNo, PeriodKind, PeriodLabel, PeriodDate, "
-                        + "QtyValue" + submitSelect + " "
+                        + "QtyValue, NoteText" + submitSelect + " "
                         + "FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=?",
                 tgt, touch, batchId, user, src);
     }

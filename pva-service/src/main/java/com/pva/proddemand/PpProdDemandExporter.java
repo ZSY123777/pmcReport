@@ -29,12 +29,13 @@ public class PpProdDemandExporter {
     }
 
     public byte[] exportPcDetail(String uploadUser, String versionNo, String restrictPc, String exportStamp,
-                                 String viewerMc, PpProdDemandXlsmExporter xlsmExporter) throws Exception {
+                                 String viewerMc, PpProdDemandXlsmExporter xlsmExporter,
+                                 boolean includeSubmit, java.time.LocalDate openFrom) throws Exception {
         Path template = templateStore.exportTemplatePath(uploadUser, versionNo, bundledTemplate);
         String apiBase = xlsmExporter == null ? "" : xlsmExporter.apiBaseForExport();
         PpTemplateExporter.PcExportWorkbook filled = new PpTemplateExporter(jdbcTemplate).fillPcDetailWorkbook(
-                template, uploadUser, versionNo, restrictPc, exportStamp, apiBase, viewerMc);
-        if (xlsmExporter != null) {
+                template, uploadUser, versionNo, restrictPc, exportStamp, apiBase, viewerMc, openFrom);
+        if (includeSubmit && xlsmExporter != null) {
             return xlsmExporter.wrapSubmitWorkbookOrPlain(filled.bytes, 7, filled.detailSheetName);
         }
         return filled.bytes;

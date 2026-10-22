@@ -184,3 +184,56 @@ BEGIN
     ALTER TABLE dbo.PP_ProdDetail ADD SubmitBy NVARCHAR(80) NULL, SubmitTime DATETIME NULL;
 END
 GO
+
+IF OBJECT_ID(N'dbo.PP_ProdDetail', N'U') IS NOT NULL AND COL_LENGTH('dbo.PP_ProdDetail', 'NoteText') IS NULL
+BEGIN
+    ALTER TABLE dbo.PP_ProdDetail ADD NoteText NVARCHAR(500) NULL;
+END
+GO
+
+IF OBJECT_ID(N'dbo.PP_ProdDetailNote', N'U') IS NOT NULL
+BEGIN
+    DROP TABLE dbo.PP_ProdDetailNote;
+END
+GO
+
+-- 厂区 BatchQty：文字（如 1000、1000-XJY）。改类型前先卸掉 INCLUDE 了该列的索引。
+IF OBJECT_ID(N'dbo.PP_ProdDetail', N'U') IS NOT NULL
+   AND EXISTS (SELECT 1 FROM sys.columns c JOIN sys.types t ON c.user_type_id = t.user_type_id
+               WHERE c.object_id = OBJECT_ID(N'dbo.PP_ProdDetail') AND c.name = N'BatchQty' AND t.name = N'decimal')
+BEGIN
+    IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PP_ProdDetail_SheetRead' AND object_id = OBJECT_ID(N'dbo.PP_ProdDetail'))
+        DROP INDEX IX_PP_ProdDetail_SheetRead ON dbo.PP_ProdDetail;
+    ALTER TABLE dbo.PP_ProdDetail ALTER COLUMN BatchQty NVARCHAR(40) NULL;
+    CREATE NONCLUSTERED INDEX IX_PP_ProdDetail_SheetRead
+        ON dbo.PP_ProdDetail (UploadUser, VersionNo, UploadTime)
+        INCLUDE (RowNo, Item, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType, ProcessStage,
+                 ProcessSub, PriorityLevel, PeriodColNo, PeriodKind, PeriodLabel, PeriodDate, QtyValue);
+END
+GO
+IF OBJECT_ID(N'dbo.PP_Yield', N'U') IS NOT NULL
+   AND EXISTS (SELECT 1 FROM sys.columns c JOIN sys.types t ON c.user_type_id = t.user_type_id
+               WHERE c.object_id = OBJECT_ID(N'dbo.PP_Yield') AND c.name = N'BatchQty' AND t.name = N'decimal')
+BEGIN
+    IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PP_Yield_SheetRead' AND object_id = OBJECT_ID(N'dbo.PP_Yield'))
+        DROP INDEX IX_PP_Yield_SheetRead ON dbo.PP_Yield;
+    ALTER TABLE dbo.PP_Yield ALTER COLUMN BatchQty NVARCHAR(40) NULL;
+    CREATE NONCLUSTERED INDEX IX_PP_Yield_SheetRead
+        ON dbo.PP_Yield (UploadUser, VersionNo, UploadTime)
+        INCLUDE (RowNo, Item, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType, ProcessStage,
+                 ProcessSub, PeriodColNo, PeriodKind, PeriodLabel, PeriodDate, YieldValue);
+END
+GO
+IF OBJECT_ID(N'dbo.PP_BetaRamp', N'U') IS NOT NULL
+   AND EXISTS (SELECT 1 FROM sys.columns c JOIN sys.types t ON c.user_type_id = t.user_type_id
+               WHERE c.object_id = OBJECT_ID(N'dbo.PP_BetaRamp') AND c.name = N'BatchQty' AND t.name = N'decimal')
+BEGIN
+    IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PP_BetaRamp_SheetRead' AND object_id = OBJECT_ID(N'dbo.PP_BetaRamp'))
+        DROP INDEX IX_PP_BetaRamp_SheetRead ON dbo.PP_BetaRamp;
+    ALTER TABLE dbo.PP_BetaRamp ALTER COLUMN BatchQty NVARCHAR(40) NULL;
+    CREATE NONCLUSTERED INDEX IX_PP_BetaRamp_SheetRead
+        ON dbo.PP_BetaRamp (UploadUser, VersionNo, UploadTime, ProjectType)
+        INCLUDE (RowNo, Item, ItemSort, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType,
+                 ProcessStage, ProcessSub, PeriodColNo, PeriodKind, PeriodLabel, PeriodDate, QtyValue);
+END
+GO

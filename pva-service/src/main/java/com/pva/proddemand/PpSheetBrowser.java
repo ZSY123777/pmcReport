@@ -28,14 +28,19 @@ public class PpSheetBrowser {
     }
 
     public List<Map<String, Object>> listTabs(String uploadUser, String versionNo, String restrictPc) {
+        return listTabs(uploadUser, versionNo, restrictPc, restrictPc != null);
+    }
+
+    /** personal 只出投产明细和良率。汇总页才带 BETA 项目。 */
+    public List<Map<String, Object>> listTabs(String uploadUser, String versionNo, String restrictPc,
+                                              boolean personal) {
         List<Map<String, Object>> tabs = new ArrayList<>();
-        List<String> types = distinctProjectTypes(uploadUser, versionNo);
-        for (String pt : types) {
-            Map<String, Object> t = new LinkedHashMap<>();
-            t.put("key", tabKey(KIND_BETA, pt));
-            t.put("name", displayProjectSheetName(pt));
-            t.put("kind", KIND_BETA);
-            tabs.add(t);
+        if (hasRows(KIND_DETAIL, uploadUser, versionNo, restrictPc, null)) {
+            Map<String, Object> d = new LinkedHashMap<>();
+            d.put("key", KIND_DETAIL);
+            d.put("name", personal ? "投产明细" : "计划输入");
+            d.put("kind", KIND_DETAIL);
+            tabs.add(d);
         }
         if (hasRows(KIND_YIELD, uploadUser, versionNo, restrictPc, null)) {
             Map<String, Object> y = new LinkedHashMap<>();
@@ -44,70 +49,110 @@ public class PpSheetBrowser {
             y.put("kind", KIND_YIELD);
             tabs.add(y);
         }
-        if (hasRows(KIND_DETAIL, uploadUser, versionNo, restrictPc, null)) {
-            Map<String, Object> d = new LinkedHashMap<>();
-            d.put("key", KIND_DETAIL);
-            d.put("name", "计划输入");
-            d.put("kind", KIND_DETAIL);
-            tabs.add(d);
+        if (personal) {
+            return tabs;
+        }
+        List<String> types = distinctProjectTypes(uploadUser, versionNo);
+        for (String pt : types) {
+            if (isBetaRampName(pt)) {
+                continue;
+            }
+            Map<String, Object> t = new LinkedHashMap<>();
+            t.put("key", tabKey(KIND_BETA, pt));
+            t.put("name", displayProjectSheetName(pt));
+            t.put("kind", KIND_BETA);
+            tabs.add(t);
         }
         return tabs;
     }
 
     public Map<String, Object> loadSheet(String uploadUser, String versionNo, String sheetKey, String restrictPc) {
-        return loadSheet(uploadUser, versionNo, sheetKey, restrictPc, null, null);
+        return loadSheet(uploadUser, versionNo, sheetKey, restrictPc, null, null, null, null);
     }
 
     public Map<String, Object> loadSheet(String uploadUser, String versionNo, String sheetKey, String restrictPc,
-                                         Integer rowOffset, Integer rowLimit) {
+                                         Integer rowOffset, Integer rowLimit, String keyword,
+                                         java.time.LocalDate openFrom) {
         ParsedKey key = parseKey(sheetKey);
+        Map<String, Object> grid;
         if (key.kind.equals(KIND_BETA)) {
-            return loadBeta(uploadUser, versionNo, key.projectType, restrictPc);
+            grid = loadBeta(uploadUser, versionNo, key.projectType, restrictPc, keyword);
+        } else if (key.kind.equals(KIND_YIELD)) {
+            grid = loadYield(uploadUser, versionNo, restrictPc, rowOffset, rowLimit, keyword);
+        } else if (key.kind.equals(KIND_DETAIL)) {
+            grid = loadDetail(uploadUser, versionNo, restrictPc, rowOffset, rowLimit, keyword);
+        } else {
+            throw new IllegalArgumentException("未知 Sheet：" + sheetKey);
         }
-        if (key.kind.equals(KIND_YIELD)) {
-            return loadYield(uploadUser, versionNo, restrictPc, rowOffset, rowLimit);
+        if (openFrom != null) {
+            grid.put("editableFrom", openFrom.toString());
         }
-        if (key.kind.equals(KIND_DETAIL)) {
-            return loadDetail(uploadUser, versionNo, restrictPc, rowOffset, rowLimit);
-        }
-        throw new IllegalArgumentException("未知 Sheet：" + sheetKey);
+        return grid;
     }
 
-    private Map<String, Object> loadBeta(String uploadUser, String versionNo, String projectType, String restrictPc) {
-        List<Map<String, Object>> raw = queryKind(KIND_BETA, uploadUser, versionNo, restrictPc, projectType, null);
+    @SuppressWarnings("unchecked")
+    private static void keepWeeksOnOrAfter(Map<String, Object> grid, java.time.LocalDate from) {
+        Object raw = grid.get("periodColumns");
+        if (!(raw instanceof List) || from == null) {
+            return;
+        }
+        List<Map<String, Object>> kept = new ArrayList<>();
+        for (Map<String, Object> col : (List<Map<String, Object>>) raw) {
+            String kind = col.get("kind") == null ? "" : String.valueOf(col.get("kind"));
+            if (!"WEEK".equalsIgnoreCase(kind)) {
+                kept.add(col);
+                continue;
+            }
+            java.time.LocalDate d = toLocalDate(col.get("periodDate"));
+            if (d != null && !d.isBefore(from)) {
+                kept.add(col);
+            }
+        }
+        grid.put("periodColumns", kept);
+        grid.put("editableFrom", from.toString());
+    }
+
+    private Map<String, Object> loadBeta(String uploadUser, String versionNo, String projectType, String restrictPc,
+                                         String keyword) {
+        List<Map<String, Object>> raw = queryKind(KIND_BETA, uploadUser, versionNo, restrictPc, projectType, null,
+                keyword);
         return buildGrid(raw, betaFixedColumns(), "beta", null);
     }
 
     private Map<String, Object> loadYield(String uploadUser, String versionNo, String restrictPc,
-                                          Integer rowOffset, Integer rowLimit) {
+                                          Integer rowOffset, Integer rowLimit, String keyword) {
         return loadPaged(KIND_YIELD, uploadUser, versionNo, restrictPc, null, yieldFixedColumns(), "yield", rowOffset,
-                rowLimit);
+                rowLimit, keyword);
     }
 
     private Map<String, Object> loadDetail(String uploadUser, String versionNo, String restrictPc,
-                                           Integer rowOffset, Integer rowLimit) {
-        return loadPaged(KIND_DETAIL, uploadUser, versionNo, restrictPc, null, detailFixedColumns(), "detail",
-                rowOffset, rowLimit);
+                                           Integer rowOffset, Integer rowLimit, String keyword) {
+        Map<String, Object> grid = loadPaged(KIND_DETAIL, uploadUser, versionNo, restrictPc, null,
+                detailFixedColumns(), "detail", rowOffset, rowLimit, keyword);
+        attachDetailYields(grid, uploadUser, versionNo);
+        return grid;
     }
 
     private Map<String, Object> loadPaged(String kind, String uploadUser, String versionNo, String restrictPc,
                                           String projectType, List<Map<String, Object>> fixedCols, String sheetKind,
-                                          Integer rowOffset, Integer rowLimit) {
+                                          Integer rowOffset, Integer rowLimit, String keyword) {
         List<Map<String, Object>> periodCols = queryPeriodColumnDefs(kind, uploadUser, versionNo, restrictPc,
                 projectType);
         if (rowLimit == null || rowLimit <= 0) {
-            List<Map<String, Object>> raw = queryKind(kind, uploadUser, versionNo, restrictPc, projectType, null);
+            List<Map<String, Object>> raw = queryKind(kind, uploadUser, versionNo, restrictPc, projectType, null,
+                    keyword);
             Map<String, Object> grid = buildGrid(raw, fixedCols, sheetKind, periodCols);
-            int total = countDistinctLines(kind, uploadUser, versionNo, restrictPc, projectType);
+            int total = countDistinctLines(kind, uploadUser, versionNo, restrictPc, projectType, keyword);
             grid.put("totalRowCount", total);
             grid.put("hasMoreRows", Boolean.FALSE);
             return grid;
         }
-        int total = countDistinctLines(kind, uploadUser, versionNo, restrictPc, projectType);
+        int total = countDistinctLines(kind, uploadUser, versionNo, restrictPc, projectType, keyword);
         int offset = rowOffset == null ? 0 : Math.max(0, rowOffset);
         List<LineKey> lines = pageDistinctLines(kind, uploadUser, versionNo, restrictPc, projectType, offset,
-                rowLimit);
-        List<Map<String, Object>> raw = queryKind(kind, uploadUser, versionNo, restrictPc, projectType, lines);
+                rowLimit, keyword);
+        List<Map<String, Object>> raw = queryKind(kind, uploadUser, versionNo, restrictPc, projectType, lines,
+                keyword);
         Map<String, Object> grid = buildGrid(raw, fixedCols, sheetKind, periodCols);
         grid.put("totalRowCount", total);
         grid.put("rowOffset", offset);
@@ -117,7 +162,8 @@ public class PpSheetBrowser {
     }
 
     private List<Map<String, Object>> queryKind(String kind, String uploadUser, String versionNo,
-                                                String restrictPc, String projectType, List<LineKey> linePage) {
+                                                String restrictPc, String projectType, List<LineKey> linePage,
+                                                String keyword) {
         String table;
         String valueCol;
         switch (kind) {
@@ -149,7 +195,7 @@ public class PpSheetBrowser {
         } else {
             selectCols = "RowNo, Item, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType, "
                     + "ProcessStage, ProcessSub, PriorityLevel, PeriodColNo, PeriodKind, PeriodLabel, PeriodDate, "
-                    + valueCol + " AS CellValue";
+                    + valueCol + " AS CellValue, NoteText";
         }
         StringBuilder sql = new StringBuilder("SELECT " + selectCols + " FROM dbo." + table
                 + " WHERE UploadUser=? AND VersionNo=?");
@@ -161,6 +207,7 @@ public class PpSheetBrowser {
             sql.append(" AND ProjectType=?");
             args.add(projectType);
         }
+        appendTextSearch(sql, args, keyword);
         appendLinePageFilter(sql, args, linePage);
         if (KIND_BETA.equals(kind)) {
             sql.append(" ORDER BY RowNo, ItemSort, PeriodColNo");
@@ -183,6 +230,13 @@ public class PpSheetBrowser {
             if (val != null) {
                 row.put(periodField(colNo),
                         KIND_YIELD.equals(sheetKind) ? formatPercent(val) : formatNum(val));
+            }
+            String note = str(r.get("NoteText"));
+            if (!note.isEmpty()) {
+                @SuppressWarnings("unchecked")
+                Map<String, String> notes = (Map<String, String>) row.computeIfAbsent("notes",
+                        k -> new LinkedHashMap<String, String>());
+                notes.put(periodField(colNo), note);
             }
         }
         List<Map<String, Object>> periodColumns;
@@ -208,6 +262,73 @@ public class PpSheetBrowser {
         return out;
     }
 
+    /** 当前页项目的良率，供网页按制程周期把 Plan Input 联动到 Plan Output。 */
+    @SuppressWarnings("unchecked")
+    private void attachDetailYields(Map<String, Object> grid, String uploadUser, String versionNo) {
+        Map<String, String> rates = new LinkedHashMap<>();
+        grid.put("yieldRates", rates);
+        Object rowsObj = grid.get("rows");
+        if (!(rowsObj instanceof List) || ((List<?>) rowsObj).isEmpty()) {
+            return;
+        }
+        java.util.Set<String> names = new java.util.LinkedHashSet<>();
+        for (Object o : (List<?>) rowsObj) {
+            if (!(o instanceof Map)) {
+                continue;
+            }
+            String name = str(((Map<String, Object>) o).get("ProjectName"));
+            if (!name.isEmpty()) {
+                names.add(name);
+            }
+        }
+        if (names.isEmpty()) {
+            return;
+        }
+        StringBuilder sql = new StringBuilder(
+                "SELECT ProjectName, ProjectCode, ProcessStage, LineType, PeriodDate, YieldValue FROM dbo.PP_Yield "
+                        + "WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK' AND ProjectName IN (");
+        List<Object> args = new ArrayList<>();
+        args.add(uploadUser);
+        args.add(versionNo);
+        int n = 0;
+        for (String name : names) {
+            if (n++ > 0) {
+                sql.append(',');
+            }
+            sql.append('?');
+            args.add(name);
+        }
+        sql.append(')');
+        List<Map<String, Object>> hits = jdbc.queryForList(sql.toString(), args.toArray());
+        Map<String, Integer> rank = new java.util.HashMap<>();
+        for (Map<String, Object> row : hits) {
+            java.time.LocalDate d = toLocalDate(row.get("PeriodDate"));
+            BigDecimal y = toDecimal(row.get("YieldValue"));
+            if (d == null || y == null) {
+                continue;
+            }
+            String key = str(row.get("ProjectName")) + "|" + str(row.get("ProjectCode")) + "|"
+                    + str(row.get("ProcessStage")) + "|" + d;
+            int score = yieldLineRank(str(row.get("LineType")));
+            Integer prev = rank.get(key);
+            if (prev == null || score >= prev) {
+                rank.put(key, score);
+                rates.put(key, y.stripTrailingZeros().toPlainString());
+            }
+        }
+    }
+
+    private static int yieldLineRank(String lineType) {
+        String s = lineType == null ? "" : lineType.toLowerCase(Locale.ROOT);
+        if (s.contains("mfg")) {
+            return 2;
+        }
+        if (s.contains("lab")) {
+            return 1;
+        }
+        return 0;
+    }
+
     private static Map<String, Object> metaRow(Map<String, Object> r, String sheetKind) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("rowNo", intVal(r.get("RowNo")));
@@ -216,7 +337,7 @@ public class PpSheetBrowser {
         m.put("PM", str(r.get("PM")));
         m.put("ProjectName", str(r.get("ProjectName")));
         m.put("ProjectCode", str(r.get("ProjectCode")));
-        m.put("BatchQty", formatNum(r.get("BatchQty")));
+        m.put("BatchQty", PpFactoryField.excelText(r.get("BatchQty")));
         m.put("LineType", str(r.get("LineType")));
         m.put("ProcessStage", str(r.get("ProcessStage")));
         m.put("ProcessSub", str(r.get("ProcessSub")));
@@ -307,7 +428,7 @@ public class PpSheetBrowser {
     }
 
     private int countDistinctLines(String kind, String uploadUser, String versionNo, String restrictPc,
-                                   String projectType) {
+                                   String projectType, String keyword) {
         String table = tableForKind(kind);
         StringBuilder sql = new StringBuilder("SELECT COUNT(1) FROM (SELECT DISTINCT RowNo, Item FROM dbo.")
                 .append(table).append(" WHERE UploadUser=? AND VersionNo=?");
@@ -315,13 +436,14 @@ public class PpSheetBrowser {
         args.add(uploadUser);
         args.add(versionNo);
         appendScopeFilters(kind, sql, args, uploadUser, versionNo, restrictPc, projectType);
+        appendTextSearch(sql, args, keyword);
         sql.append(") d");
         Integer n = jdbc.queryForObject(sql.toString(), Integer.class, args.toArray());
         return n == null ? 0 : n;
     }
 
     private List<LineKey> pageDistinctLines(String kind, String uploadUser, String versionNo, String restrictPc,
-                                             String projectType, int offset, int limit) {
+                                             String projectType, int offset, int limit, String keyword) {
         if (limit <= 0) {
             return Collections.emptyList();
         }
@@ -332,6 +454,7 @@ public class PpSheetBrowser {
         args.add(uploadUser);
         args.add(versionNo);
         appendScopeFilters(kind, sql, args, uploadUser, versionNo, restrictPc, projectType);
+        appendTextSearch(sql, args, keyword);
         sql.append(") d ORDER BY RowNo, Item OFFSET ? ROWS FETCH NEXT ? ROWS ONLY");
         args.add(offset);
         args.add(limit);
@@ -371,6 +494,30 @@ public class PpSheetBrowser {
             col.put("periodDate", pc.periodDate.toString());
         }
         return col;
+    }
+
+    /** 项目、代码、厂区、PC 等列包含关键字即命中。厂区转成文字再比，避免数字列参与 LIKE。 */
+    private static void appendTextSearch(StringBuilder sql, List<Object> args, String keyword) {
+        if (keyword == null || keyword.trim().isEmpty()) {
+            return;
+        }
+        String q = keyword.trim();
+        if (q.length() > 80) {
+            q = q.substring(0, 80);
+        }
+        String[] cols = {"PC", "ProductFamily", "PM", "ProjectName", "ProjectCode", "BatchQty", "LineType",
+                "ProcessStage", "ProcessSub", "Item"};
+        sql.append(" AND (CHARINDEX(?, CONCAT(");
+        for (int i = 0; i < cols.length; i++) {
+            if (i > 0) {
+                sql.append(", N'|', ");
+            }
+            sql.append("ISNULL(CONVERT(NVARCHAR(300), ").append(cols[i]).append("), N'')");
+        }
+        sql.append(")) > 0 OR (LEN(LTRIM(RTRIM(ISNULL(PC, N'')))) >= 2 AND LOWER(?) LIKE N'%' + ");
+        sql.append("REPLACE(REPLACE(REPLACE(LOWER(LTRIM(RTRIM(PC))), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]')))");
+        args.add(q);
+        args.add(q);
     }
 
     private static void appendScopeFilters(String kind, StringBuilder sql, List<Object> args, String uploadUser,
@@ -431,8 +578,8 @@ public class PpSheetBrowser {
             sql.append(" AND 1=0");
             return;
         }
-        sql.append(" AND LOWER(LTRIM(RTRIM(ISNULL(PC, N'')))) = ?");
-        args.add(restrictPc.trim().toLowerCase(Locale.ROOT));
+        sql.append(" AND ").append(PpPlanScope.PC_MATCH_SQL);
+        PpPlanScope.addPcMatchArgs(args, restrictPc);
     }
 
     private static String tabKey(String kind, String projectType) {
@@ -440,6 +587,14 @@ public class PpSheetBrowser {
             return KIND_BETA + ":" + projectType;
         }
         return kind;
+    }
+
+    private static boolean isBetaRampName(String name) {
+        if (name == null) {
+            return false;
+        }
+        String s = name.toLowerCase(java.util.Locale.ROOT);
+        return s.contains("beta") && s.contains("ramp");
     }
 
     private static String displayProjectSheetName(String projectType) {
@@ -513,16 +668,24 @@ public class PpSheetBrowser {
     }
 
     private static String formatNum(Object o) {
-        if (o == null) {
-            return "";
+        BigDecimal b = toDecimal(o);
+        if (b == null) {
+            return o == null ? "" : String.valueOf(o);
         }
-        if (o instanceof BigDecimal) {
-            return ((BigDecimal) o).stripTrailingZeros().toPlainString();
+        b = b.stripTrailingZeros();
+        boolean neg = b.signum() < 0;
+        String plain = b.abs().toPlainString();
+        int dot = plain.indexOf('.');
+        String intPart = dot < 0 ? plain : plain.substring(0, dot);
+        String frac = dot < 0 ? "" : plain.substring(dot);
+        StringBuilder grouped = new StringBuilder();
+        for (int i = 0; i < intPart.length(); i++) {
+            if (i > 0 && (intPart.length() - i) % 3 == 0) {
+                grouped.append(',');
+            }
+            grouped.append(intPart.charAt(i));
         }
-        if (o instanceof Number) {
-            return BigDecimal.valueOf(((Number) o).doubleValue()).stripTrailingZeros().toPlainString();
-        }
-        return String.valueOf(o);
+        return (neg ? "-" : "") + grouped + frac;
     }
 
     /** Excel 良率多为 0~1 小数；已是 95 这类则直接加 %。 */
@@ -565,6 +728,16 @@ public class PpSheetBrowser {
         }
         if (o instanceof Date) {
             return ((Date) o).toLocalDate();
+        }
+        if (o instanceof String) {
+            String s = ((String) o).trim();
+            if (s.length() >= 10) {
+                try {
+                    return LocalDate.parse(s.substring(0, 10));
+                } catch (RuntimeException ignored) {
+                    return null;
+                }
+            }
         }
         return null;
     }

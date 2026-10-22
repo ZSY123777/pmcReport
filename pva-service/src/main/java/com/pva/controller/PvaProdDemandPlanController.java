@@ -55,8 +55,10 @@ public class PvaProdDemandPlanController {
             @RequestParam("sheetKey") String sheetKey,
             @RequestParam(value = "rowOffset", required = false) Integer rowOffset,
             @RequestParam(value = "rowLimit", required = false) Integer rowLimit,
+            @RequestParam(value = "q", required = false) String keyword,
             @RequestParam(value = "browse", required = false) String browse) {
-        return Result.success(service.sheetData(mc, versionNo, sheetKey, rowOffset, rowLimit, isBrowseAll(browse)));
+        return Result.success(service.sheetData(mc, versionNo, sheetKey, rowOffset, rowLimit, keyword,
+                isBrowseAll(browse)));
     }
 
     @GetMapping("/preview")

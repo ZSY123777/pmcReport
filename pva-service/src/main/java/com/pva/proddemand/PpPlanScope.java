@@ -4,6 +4,7 @@ import com.pva.PvaUploadAccess;
 import com.pva.service.PvaViewAllService;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -51,8 +52,26 @@ public final class PpPlanScope {
         if (pc.isEmpty()) {
             return false;
         }
-        return restrictPc.equalsIgnoreCase(pc)
-                || normalizeName(restrictPc).equals(normalizeName(pc));
+        if (restrictPc.equalsIgnoreCase(pc) || normalizeName(restrictPc).equals(normalizeName(pc))) {
+            return true;
+        }
+        // 表内 PC 多用姓名简称：登录「孙海霞」对应列值「海霞」。
+        String viewer = normalizeName(restrictPc);
+        String cell = normalizeName(pc);
+        return cell.length() >= 2 && viewer.endsWith(cell);
+    }
+
+    /**
+     * PC 等于登录名，或登录名以 PC 简称结尾。调用方在非空 restrictPc 时拼进 SQL，并 {@link #addPcMatchArgs} 两次。
+     */
+    public static final String PC_MATCH_SQL =
+            "(LOWER(LTRIM(RTRIM(ISNULL(PC, N'')))) = ? OR (LEN(LTRIM(RTRIM(ISNULL(PC, N'')))) >= 2 AND ? LIKE N'%' + "
+                    + "REPLACE(REPLACE(REPLACE(LOWER(LTRIM(RTRIM(PC))), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]')))";
+
+    public static void addPcMatchArgs(java.util.Collection<Object> args, String restrictPc) {
+        String name = restrictPc == null ? "" : restrictPc.trim().toLowerCase(Locale.ROOT);
+        args.add(name);
+        args.add(name);
     }
 
     public static String normalizeName(String s) {
@@ -76,6 +95,36 @@ public final class PpPlanScope {
                         + ") u",
                 String.class, v, v, v);
         return users.isEmpty() ? null : users.get(0);
+    }
+
+    /** 库里版本号最大的一期。个人填写只有这一期可提交，更早的只读参考。 */
+    public static String latestVersion(JdbcTemplate jdbc) {
+        if (jdbc == null) {
+            return null;
+        }
+        try {
+            java.util.List<String> rows = jdbc.queryForList(
+                    "SELECT TOP 1 VersionNo FROM ("
+                            + " SELECT VersionNo FROM dbo.PP_ProdDetail "
+                            + " UNION SELECT VersionNo FROM dbo.PP_Yield "
+                            + " UNION SELECT VersionNo FROM dbo.PP_BetaRamp "
+                            + ") v ORDER BY VersionNo DESC",
+                    String.class);
+            return rows.isEmpty() ? null : rows.get(0);
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    public static void assertLatestVersion(JdbcTemplate jdbc, String versionNo) {
+        String latest = latestVersion(jdbc);
+        String ver = versionNo == null ? "" : versionNo.trim();
+        if (latest == null || latest.isEmpty()) {
+            throw new IllegalArgumentException("暂无已上传版本");
+        }
+        if (!latest.equals(ver)) {
+            throw new IllegalArgumentException("仅最新版本 " + latest + " 可提交，旧版仅供参考");
+        }
     }
 
     public static String resolveUploadUser(JdbcTemplate jdbc, String versionNo) {
@@ -126,12 +175,15 @@ public final class PpPlanScope {
                 || restrictPc.trim().isEmpty()) {
             return out;
         }
+        List<Object> args = new ArrayList<>();
+        args.add(uploadUser);
+        args.add(versionNo.trim());
+        addPcMatchArgs(args, restrictPc);
         List<String> names = jdbc.queryForList(
                 "SELECT DISTINCT LTRIM(RTRIM(ProjectName)) FROM dbo.PP_ProdDetail "
-                        + "WHERE UploadUser=? AND VersionNo=? "
-                        + "AND LOWER(LTRIM(RTRIM(ISNULL(PC, N'')))) = ? "
-                        + "AND LTRIM(RTRIM(ISNULL(ProjectName, N''))) <> N''",
-                String.class, uploadUser, versionNo.trim(), restrictPc.trim().toLowerCase(Locale.ROOT));
+                        + "WHERE UploadUser=? AND VersionNo=? AND " + PC_MATCH_SQL
+                        + " AND LTRIM(RTRIM(ISNULL(ProjectName, N''))) <> N''",
+                String.class, args.toArray());
         for (String n : names) {
             if (n != null && !n.trim().isEmpty()) {
                 out.add(n.trim());
@@ -184,16 +236,15 @@ public final class PpPlanScope {
             sql.append(" AND 1=0");
             return;
         }
-        String pcNorm = restrictPc.trim().toLowerCase(Locale.ROOT);
-        sql.append(" AND (LOWER(LTRIM(RTRIM(ISNULL(PC, N'')))) = ? OR (LTRIM(RTRIM(ISNULL(PC, N''))) = N'' "
+        sql.append(" AND (").append(PC_MATCH_SQL).append(" OR (LTRIM(RTRIM(ISNULL(PC, N''))) = N'' "
                 + "AND LTRIM(RTRIM(ISNULL(ProjectName, N''))) IN ("
                 + "SELECT DISTINCT LTRIM(RTRIM(ProjectName)) FROM dbo.PP_ProdDetail "
-                + "WHERE UploadUser=? AND VersionNo=? AND LOWER(LTRIM(RTRIM(ISNULL(PC, N'')))) = ? "
-                + "AND LTRIM(RTRIM(ISNULL(ProjectName, N''))) <> N'')))");
-        args.add(pcNorm);
+                + "WHERE UploadUser=? AND VersionNo=? AND ").append(PC_MATCH_SQL)
+                .append(" AND LTRIM(RTRIM(ISNULL(ProjectName, N''))) <> N'')))");
+        addPcMatchArgs(args, restrictPc);
         args.add(uploadUser);
         args.add(versionNo);
-        args.add(pcNorm);
+        addPcMatchArgs(args, restrictPc);
     }
 
     public static boolean canPcEditRow(String kind, String restrictPc, String rowPc, String projectName,

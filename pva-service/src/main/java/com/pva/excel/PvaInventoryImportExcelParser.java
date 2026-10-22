@@ -19,6 +19,12 @@ public final class PvaInventoryImportExcelParser {
 
     private static final String INVENTORY_SHEET = "PVA_Inventory";
     private static final String PROJECT_LIST_SHEET = "项目清单";
+    private static final String SNAP_SHEET = "_PVA_Snap";
+    /** 与导出快照列顺序一致：工厂/物料/仓库 + 7 个黄列。 */
+    private static final String[] SNAP_FIELDS = {
+            "Plant", "MaterialNo", "StorageLocation", "ProjectName", "MaterialBelong",
+            "Advice", "SharedType", "Remark", "ConsumeRule", "ConsumeRemark"
+    };
 
     private PvaInventoryImportExcelParser() {
     }
@@ -64,6 +70,7 @@ public final class PvaInventoryImportExcelParser {
             }
             Map<Integer, String> headers = readHeaders(headerRow, formatter);
             int dataStartRow = resolveDataStartRow(sheet, headerRowIdx, formatter);
+            Sheet snap = workbook.getSheet(SNAP_SHEET);
             List<Map<String, String>> rows = new ArrayList<Map<String, String>>();
             int emptyMaterialStreak = 0;
             for (int r = dataStartRow; r <= sheet.getLastRowNum(); r++) {
@@ -89,6 +96,7 @@ public final class PvaInventoryImportExcelParser {
                     continue;
                 }
                 emptyMaterialStreak = 0;
+                attachSnapshot(item, snap, r, formatter);
                 rows.add(item);
             }
             if (rows.isEmpty()) {
@@ -229,7 +237,25 @@ public final class PvaInventoryImportExcelParser {
         }
         String trimmed = name.trim();
         return "_PVA".equalsIgnoreCase(trimmed)
+                || SNAP_SHEET.equalsIgnoreCase(trimmed)
                 || PROJECT_LIST_SHEET.equals(trimmed)
                 || "PVA_ProjectList".equalsIgnoreCase(trimmed);
+    }
+
+    /** 导出时的黄列原值。网页导入只认相对这份快照改过的格子，不用项目名对行。 */
+    private static void attachSnapshot(Map<String, String> item, Sheet snap, int rowIndex, DataFormatter formatter) {
+        if (snap == null) {
+            return;
+        }
+        item.put("__hasSnap", "1");
+        Row snapRow = snap.getRow(rowIndex);
+        for (int i = 0; i < SNAP_FIELDS.length; i++) {
+            String value = "";
+            if (snapRow != null) {
+                Cell cell = snapRow.getCell(i);
+                value = cell == null ? "" : text(formatter.formatCellValue(cell));
+            }
+            item.put("__snap:" + SNAP_FIELDS[i], value);
+        }
     }
 }

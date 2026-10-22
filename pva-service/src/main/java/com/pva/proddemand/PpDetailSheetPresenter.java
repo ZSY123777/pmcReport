@@ -89,7 +89,7 @@ public final class PpDetailSheetPresenter {
         st.setLeftBorderColor(IndexedColors.GREY_50_PERCENT.getIndex());
         st.setRightBorderColor(IndexedColors.GREY_50_PERCENT.getIndex());
         st.setVerticalAlignment(VerticalAlignment.CENTER);
-        st.setAlignment(numeric ? HorizontalAlignment.CENTER : HorizontalAlignment.LEFT);
+        st.setAlignment(HorizontalAlignment.LEFT);
         st.setWrapText(!numeric);
         return st;
     }
