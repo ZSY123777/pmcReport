@@ -66,7 +66,10 @@ public class FeishuPmcNotifyConfigService {
     public static final String META_AGENT_SENDER_BOT_KEY = "__agent_sender_bot_key__";
 
     public static final String EVENT_CREATED = "created";
+    public static final String EVENT_CREATED_IMAGE = "created_image";
     public static final String EVENT_STATUS = "status";
+    public static final String EVENT_EXTENDED = "extended";
+    public static final String EVENT_ADMIN_REMARK = "admin_remark";
     public static final String EVENT_SPLIT = "split";
     public static final String EVENT_MERGE = "merge";
     public static final String EVENT_DELETED = "deleted";
@@ -139,6 +142,7 @@ public class FeishuPmcNotifyConfigService {
         out.put("persons", listPersons());
         out.put("featureOptions", featureOptions());
         out.put("events", eventMeta());
+        out.put("dmEventMeta", dmEventMeta());
         out.put("placeholders", placeholderMeta(List.of()));
         out.put("dmSender", dmSenderInfo());
         out.put("dmRecipientMode", "creator_and_material_admin");
@@ -541,7 +545,7 @@ public class FeishuPmcNotifyConfigService {
         return outthChannelEnabled(CHANNEL_IMAGE);
     }
 
-    /** 外发单据提醒机器人已启用（创建人单独私信不依赖「私信事项」勾选） */
+    /** 外发单据提醒机器人已启用（群推送 / 「私信事项」通道） */
     public boolean isOutthBotEnabled() {
         try {
             FeishuBot bot = findByFeature(FEATURE_OUTTH_FORM);
@@ -550,6 +554,62 @@ public class FeishuPmcNotifyConfigService {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /** 私信凭证可用（不看某一类开关） */
+    public boolean canSendCreatorDm() {
+        return outthFormNotifyEnabled() && resolveDmCredentials(findOutthBotAnyState()) != null;
+    }
+
+    /** 某一类私信开关是否打开。不看群推送开关。 */
+    public boolean isDmEventOn(String eventKey) {
+        if (!canSendCreatorDm() || !StringUtils.hasText(eventKey)) return false;
+        String key = eventKey.trim().toLowerCase();
+        if (!knownDmEventKeys().contains(key)) return false;
+        FeishuBot bot = findOutthBotAnyState();
+        if (bot == null) return false;
+        return effectiveDmEvents(bot).contains(key);
+    }
+
+    /** 不能发这类私信时返回原因；可以发则返回空串 */
+    public String creatorDmBlockReason(String creatorUsername, String eventKey) {
+        if (!outthFormNotifyEnabled()) return "外发单据提醒未开启";
+        if (resolveDmCredentials(findOutthBotAnyState()) == null) return "私信凭证未配置";
+        String key = eventKey == null ? "" : eventKey.trim().toLowerCase();
+        FeishuBot bot = findOutthBotAnyState();
+        if (bot == null || !effectiveDmEvents(bot).contains(key)) {
+            return dmEventTitle(key) + "私信已关闭";
+        }
+        if (!StringUtils.hasText(creatorUsername)) return "单据没有创建人";
+        AtMention m = resolveCreatorMention(creatorUsername);
+        if (m == null || !StringUtils.hasText(m.getOpenId())) {
+            return "创建人「" + creatorUsername.trim() + "」未绑定飞书";
+        }
+        return "";
+    }
+
+    private boolean outthFormNotifyEnabled() {
+        try {
+            FeishuProperties.OutthForm cfg = feishuProperties.getNotify() == null
+                    ? null : feishuProperties.getNotify().getOutthForm();
+            return cfg == null || cfg.isEnabled();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 外发单据机器人，含已关闭「推送开关」的记录 */
+    public FeishuBot findOutthBotAnyState() {
+        try {
+            List<FeishuBot> list = botMapper.selectList(new LambdaQueryWrapper<FeishuBot>()
+                    .eq(FeishuBot::getFeatureCode, FEATURE_OUTTH_FORM)
+                    .orderByAsc(FeishuBot::getSortOrder)
+                    .orderByAsc(FeishuBot::getId));
+            if (list != null && !list.isEmpty()) return list.get(0);
+        } catch (Exception e) {
+            log.warn("查找外发单据机器人失败: {}", e.getMessage());
+        }
+        return findByKey(BOT_PMC);
     }
 
     /** 只解析单据创建人（须有 open_id） */
@@ -568,9 +628,8 @@ public class FeishuPmcNotifyConfigService {
 
     /** 私信文本只发给单据创建人 */
     public int sendTextToCreatorOnly(String text, String creatorUsername) {
-        if (!StringUtils.hasText(text) || !isOutthBotEnabled()) return 0;
-        FeishuBot bot = findByFeature(FEATURE_OUTTH_FORM);
-        if (bot == null) bot = findByKey(BOT_PMC);
+        if (!StringUtils.hasText(text) || !canSendCreatorDm()) return 0;
+        FeishuBot bot = findOutthBotAnyState();
         String body = stripAtTagsForDm(text);
         if (!StringUtils.hasText(body)) return 0;
         String[] cred = resolveDmCredentials(bot);
@@ -583,15 +642,42 @@ public class FeishuPmcNotifyConfigService {
         return feishuOpenApiClient.sendTextToOpenId(cred[0], cred[1], m.getOpenId(), body) ? 1 : 0;
     }
 
-    /** 该事项是否私信给单据创建人 + 物料管理员 */
-    public boolean shouldDmEvent(String eventKey) {
-        FeishuBot bot = findByFeature(FEATURE_OUTTH_FORM);
-        if (bot == null || !Boolean.TRUE.equals(bot.getEnabled())) return false;
-        if (!parsePushChannels(bot.getPushChannelsJson()).contains(CHANNEL_DM)) return false;
-        if (!parseDmEvents(bot.getDmEventsJson()).contains(eventKey == null ? "" : eventKey.trim())) {
-            return false;
+    /** 私信卡片（互动卡片 JSON）只发给单据创建人 */
+    public int sendCardToCreatorOnly(String cardJson, String creatorUsername) {
+        if (!StringUtils.hasText(cardJson) || !canSendCreatorDm()) return 0;
+        FeishuBot bot = findOutthBotAnyState();
+        String[] cred = resolveDmCredentials(bot);
+        if (cred == null) {
+            log.warn("私信凭证未配置，跳过创建人卡片私信");
+            return 0;
         }
-        return hasOutthTemplate(eventKey);
+        AtMention m = resolveCreatorMention(creatorUsername);
+        if (m == null || !StringUtils.hasText(m.getOpenId())) return 0;
+        return feishuOpenApiClient.sendCardToOpenId(cred[0], cred[1], m.getOpenId(), cardJson) ? 1 : 0;
+    }
+
+    /** 私信卡片（互动卡片 JSON）给创建人 + 物料管理员 */
+    public int sendCardToDmRecipients(String cardJson, String creatorUsername) {
+        if (!StringUtils.hasText(cardJson) || !canSendCreatorDm()) return 0;
+        FeishuBot bot = findOutthBotAnyState();
+        String[] cred = resolveDmCredentials(bot);
+        if (cred == null) {
+            log.warn("私信凭证未配置，跳过单据卡片私信");
+            return 0;
+        }
+        int sent = 0;
+        for (AtMention m : resolveBizDmRecipients(creatorUsername)) {
+            if (feishuOpenApiClient.sendCardToOpenId(cred[0], cred[1], m.getOpenId(), cardJson)) {
+                sent++;
+            }
+        }
+        return sent;
+    }
+
+    /** 该事项是否私信给单据创建人 + 物料管理员（按该类开关，不看群推送开关） */
+    public boolean shouldDmEvent(String eventKey) {
+        if (!isDmEventOn(eventKey)) return false;
+        return hasOutthTemplateAnyState(eventKey);
     }
 
     /** 按创建人解析业务私信收件人数（创建人 + 物料管理员，去重且须有 open_id） */
@@ -644,9 +730,53 @@ public class FeishuPmcNotifyConfigService {
         }
     }
 
+    /** 按单号查料号列表（去重、非空、保序）。单据不存在/已删返回空列表。 */
+    public List<String> findMaterialModels(String formNo) {
+        if (!StringUtils.hasText(formNo)) return List.of();
+        final OutThForm form;
+        try {
+            form = outThFormMapper.selectByFormNo(formNo.trim());
+        } catch (Exception e) {
+            log.warn("按单号查料号失败 formNo={}: {}", formNo, e.getMessage());
+            return List.of();
+        }
+        if (form == null || form.getId() == null) return List.of();
+        return findMaterialModels(form.getId());
+    }
+
+    /** 按表单 id 查料号列表（去重、非空、保序）。 */
+    public List<String> findMaterialModels(Long formId) {
+        if (formId == null || formId <= 0) return List.of();
+        final List<OutThFormLine> lines;
+        try {
+            lines = outThFormLineMapper.selectByFormId(formId);
+        } catch (Exception e) {
+            log.warn("查表单料号失败 formId={}: {}", formId, e.getMessage());
+            return List.of();
+        }
+        if (lines == null || lines.isEmpty()) return List.of();
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        for (OutThFormLine line : lines) {
+            String model = line == null ? "" : OutThUnifiedFields.s(line.getModel());
+            if (!model.isEmpty()) set.add(model);
+        }
+        return new ArrayList<>(set);
+    }
+
     private boolean hasOutthTemplate(String eventKey) {
         FeishuBot bot = findByFeature(FEATURE_OUTTH_FORM);
         if (bot == null || !Boolean.TRUE.equals(bot.getEnabled())) return false;
+        return templatePresent(bot, eventKey);
+    }
+
+    private boolean hasOutthTemplateAnyState(String eventKey) {
+        FeishuBot bot = findOutthBotAnyState();
+        if (bot == null) return false;
+        return templatePresent(bot, eventKey);
+    }
+
+    private boolean templatePresent(FeishuBot bot, String eventKey) {
+        if (bot == null || bot.getId() == null) return false;
         String tpl = loadTemplates(bot.getId()).get(eventKey);
         if (!StringUtils.hasText(tpl)) {
             tpl = defaultTemplates().get(eventKey);
@@ -1290,8 +1420,7 @@ public class FeishuPmcNotifyConfigService {
         if (FEATURE_OUTTH_FORM.equals(bot.getFeatureCode())) {
             String ek = StringUtils.hasText(eventKey) ? eventKey.trim() : EVENT_CREATED;
             Map<String, String> vars = sampleVars(bot.getName());
-            Map<String, String> templates = loadTemplates(bot.getId());
-            String tpl = templates.getOrDefault(ek, defaultTemplates().get(ek));
+            String tpl = resolveOutthTemplate(bot, ek);
             if (!StringUtils.hasText(tpl)) {
                 throw new IllegalArgumentException("该事件模板为空，请先填写文案");
             }
@@ -1361,13 +1490,15 @@ public class FeishuPmcNotifyConfigService {
             throw new IllegalArgumentException("请先勾选推送人，或指定要私信的 open_id");
         }
 
-        String ek = StringUtils.hasText(eventKey) ? eventKey.trim() : EVENT_CREATED;
+        String ek = StringUtils.hasText(eventKey) ? eventKey.trim().toLowerCase() : EVENT_CREATED;
         Map<String, String> vars = sampleVars(bot.getName());
         vars.put("原因", "私信连通性测试");
         String text;
-        if (FEATURE_OUTTH_FORM.equals(bot.getFeatureCode())) {
-            Map<String, String> templates = loadTemplates(bot.getId());
-            String tpl = templates.getOrDefault(ek, defaultTemplates().get(ek));
+        String plain = outthDmTestPlainText(ek);
+        if (plain != null) {
+            text = plain;
+        } else if (FEATURE_OUTTH_FORM.equals(bot.getFeatureCode())) {
+            String tpl = resolveOutthTemplate(bot, ek);
             if (!StringUtils.hasText(tpl)) {
                 throw new IllegalArgumentException("该事件模板为空，请先填写文案");
             }
@@ -1405,6 +1536,28 @@ public class FeishuPmcNotifyConfigService {
         out.put("senderAppId", cred[0]);
         out.put("hint", "私信走 feishu.dm（与人员库 open_id 同源）；群消息仍走外发单据机器人");
         return out;
+    }
+
+    /** 扩展录入、表单备注、建单图片没有群文案，私信测试用与正式通知同结构的示例。 */
+    private static String outthDmTestPlainText(String eventKey) {
+        if (EVENT_EXTENDED.equals(eventKey)) {
+            return "【外发泰国】扩展录入\n单据号：TEST\n操作人：测试\n状态：—\n内容：\n私信连通性测试";
+        }
+        if (EVENT_ADMIN_REMARK.equals(eventKey)) {
+            return "【外发泰国】物料管理员备注\n单据号：TEST\n操作人：测试\n表单备注：私信连通性测试";
+        }
+        if (EVENT_CREATED_IMAGE.equals(eventKey)) {
+            return "【外发泰国】新建单据·图片\n正式发送时是物料表图片。这是私信连通性测试。";
+        }
+        return null;
+    }
+
+    private String resolveOutthTemplate(FeishuBot bot, String eventKey) {
+        String tpl = loadTemplates(bot.getId()).get(eventKey);
+        if (!StringUtils.hasText(tpl)) {
+            tpl = defaultTemplates().get(eventKey);
+        }
+        return tpl;
     }
 
     public int sendTest(String eventKey, List<String> chatIdsOverride) {
@@ -1589,7 +1742,7 @@ public class FeishuPmcNotifyConfigService {
         out.put("atMentions", mentions);
         if (outth) {
             out.put("pushChannels", parsePushChannels(bot.getPushChannelsJson()));
-            out.put("dmEvents", parseDmEvents(bot.getDmEventsJson()));
+            out.put("dmEvents", effectiveDmEvents(bot));
             Map<String, String> tpl = new LinkedHashMap<>(defaultTemplates());
             tpl.putAll(templates);
             out.put("templates", tpl);
@@ -1961,37 +2114,108 @@ public class FeishuPmcNotifyConfigService {
         return Set.of(EVENT_CREATED, EVENT_STATUS, EVENT_SPLIT, EVENT_MERGE, EVENT_DELETED);
     }
 
-    private List<String> parseDmEvents(String json) {
+    private static Set<String> knownDmEventKeys() {
+        return Set.of(
+                EVENT_CREATED, EVENT_CREATED_IMAGE, EVENT_STATUS, EVENT_EXTENDED, EVENT_ADMIN_REMARK,
+                EVENT_SPLIT, EVENT_MERGE, EVENT_DELETED);
+    }
+
+    /** 旧配置没有分类开关时的生效结果：创建人三类默认开；其余沿用当时的私信总开关。 */
+    private List<String> effectiveDmEvents(FeishuBot bot) {
+        if (bot == null) return List.of();
+        String json = bot.getDmEventsJson();
+        if (!StringUtils.hasText(json)) return new ArrayList<>(defaultDmEvents());
+        String text = json.trim();
+        if (text.startsWith("{")) return parseDmEventList(text);
+        List<String> legacy = parseDmEventList(text);
+        boolean masterOn = parsePushChannels(bot.getPushChannelsJson()).contains(CHANNEL_DM);
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        if (masterOn) {
+            for (String key : legacy) {
+                if (EVENT_CREATED.equals(key) || EVENT_SPLIT.equals(key)
+                        || EVENT_MERGE.equals(key) || EVENT_DELETED.equals(key)) {
+                    out.add(key);
+                }
+            }
+            if (out.contains(EVENT_CREATED)) out.add(EVENT_CREATED_IMAGE);
+        }
+        out.add(EVENT_STATUS);
+        out.add(EVENT_EXTENDED);
+        out.add(EVENT_ADMIN_REMARK);
+        return new ArrayList<>(out);
+    }
+
+    private static List<String> defaultDmEvents() {
+        return List.of(
+                EVENT_STATUS, EVENT_EXTENDED, EVENT_ADMIN_REMARK,
+                EVENT_CREATED, EVENT_CREATED_IMAGE, EVENT_SPLIT, EVENT_MERGE, EVENT_DELETED);
+    }
+
+    private List<String> parseDmEventList(String json) {
+        LinkedHashSet<String> set = new LinkedHashSet<>();
         if (!StringUtils.hasText(json)) return new ArrayList<>();
         try {
-            List<String> parsed = JSON.parseArray(json, String.class);
-            LinkedHashSet<String> set = new LinkedHashSet<>();
+            String text = json.trim();
+            List<String> parsed;
+            if (text.startsWith("{")) {
+                JSONObject obj = JSON.parseObject(text);
+                parsed = obj == null ? List.of() : JSON.parseArray(obj.getString("events"), String.class);
+            } else {
+                parsed = JSON.parseArray(text, String.class);
+            }
+            Set<String> known = knownDmEventKeys();
             if (parsed != null) {
-                Set<String> known = knownEventKeys();
                 for (String c : parsed) {
                     if (!StringUtils.hasText(c)) continue;
                     String key = c.trim().toLowerCase();
                     if (known.contains(key)) set.add(key);
                 }
             }
-            return new ArrayList<>(set);
         } catch (Exception e) {
             log.warn("解析 dm_events_json 失败: {}", e.getMessage());
-            return new ArrayList<>();
         }
+        return new ArrayList<>(set);
+    }
+
+    private List<String> parseDmEvents(String json) {
+        return parseDmEventList(json);
     }
 
     private String serializeDmEvents(List<String> events) {
-        LinkedHashSet<String> set = new LinkedHashSet<>();
-        if (events != null) {
-            Set<String> known = knownEventKeys();
-            for (String c : events) {
-                if (!StringUtils.hasText(c)) continue;
-                String key = c.trim().toLowerCase();
-                if (known.contains(key)) set.add(key);
-            }
+        JSONObject obj = new JSONObject(true);
+        obj.put("v", 2);
+        obj.put("events", parseDmEventList(JSON.toJSONString(events == null ? List.of() : events)));
+        return obj.toJSONString();
+    }
+
+    private List<Map<String, String>> dmEventMeta() {
+        List<Map<String, String>> list = new ArrayList<>();
+        list.add(dmMeta(EVENT_STATUS, "状态变更", "creator", "仅创建人", "待办、已外发、结案变更时，只私信创建人"));
+        list.add(dmMeta(EVENT_EXTENDED, "扩展录入", "creator", "仅创建人", "保存扩展录入内容时，只私信创建人"));
+        list.add(dmMeta(EVENT_ADMIN_REMARK, "表单备注", "creator", "仅创建人", "物料管理员改表单备注时，只私信创建人"));
+        list.add(dmMeta(EVENT_CREATED, "新建单据·文本", "both", "创建人 + 物料管理员", "勾选物料创建单据时发文字"));
+        list.add(dmMeta(EVENT_CREATED_IMAGE, "新建单据·图片", "both", "创建人 + 物料管理员", "创建单据时发物料表图片"));
+        list.add(dmMeta(EVENT_SPLIT, "拆单", "both", "创建人 + 物料管理员", "拆出新单时发文字"));
+        list.add(dmMeta(EVENT_MERGE, "合单", "both", "创建人 + 物料管理员", "多单合并时发文字"));
+        list.add(dmMeta(EVENT_DELETED, "删除单据", "both", "创建人 + 物料管理员", "删除待办单据时发文字"));
+        return list;
+    }
+
+    private static Map<String, String> dmMeta(String key, String title, String audience, String audienceLabel, String detail) {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put("key", key);
+        m.put("title", title);
+        m.put("audience", audience);
+        m.put("audienceLabel", audienceLabel);
+        m.put("detail", detail);
+        return m;
+    }
+
+    private String dmEventTitle(String key) {
+        for (Map<String, String> row : dmEventMeta()) {
+            if (row.get("key").equals(key)) return row.get("title");
         }
-        return JSON.toJSONString(new ArrayList<>(set));
+        return "该类";
     }
 
     private static List<String> defaultPushChannels() {

@@ -13,17 +13,19 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
  */
 public final class ModelProdSalesColumnWidths {
 
+    /**
+     * 固定列 A–S 字符宽。F（SM/MM）未单列，按相邻短列取 6。
+     * S = 业务分类 / 类别。
+     */
+    public static final int[] FIXED_COL_CHARS = {
+            5, 6, 7, 10, 7, 6, 6, 18, 18, 6, 12, 7, 10, 7, 7, 7, 7, 7, 22
+    };
+
     /** 约 11 个字符 — 月 2026-01、周 26/1/1 */
     private static final int W_PERIOD = 11 * 256;
 
-    /** 约 11 个字符 — 部门、客户、量产PC 等 */
+    /** 约 11 个字符 — 未单独指定的列 */
     private static final int W_SHORT = 11 * 256;
-
-    /** 约 12 个字符 — 类别、配置、上月未开工单等 */
-    private static final int W_MEDIUM = 12 * 256;
-
-    /** 约 16 个字符 — 机种-DP/MRP / 项目号 / WIP */
-    private static final int W_DP_MRP = 16 * 256;
 
     /** 约 12 个字符 — Total */
     private static final int W_BRIDGE = 12 * 256;
@@ -133,24 +135,9 @@ public final class ModelProdSalesColumnWidths {
     }
 
     public static int widthFor(int col0, ModelProdSalesColumnMap cols) {
-        if (col0 == ModelProdSalesHeaderCatalog.plantCategoryColIndex()) {
-            return 21 * 256;
-        }
-        if (col0 >= 0 && col0 < ModelProdSalesHeaderCatalog.plantCategoryColIndex()) {
-            if (col0 == ModelProdSalesLayout.colModel()
-                    || col0 == ModelProdSalesLayout.colMajorModel()
-                    || col0 == ModelProdSalesLayout.colProjectNo()
-                    || col0 == ModelProdSalesLayout.colWipModule()
-                    || col0 == ModelProdSalesLayout.colLastMonthOpen()) {
-                return W_DP_MRP;
-            }
-            if (col0 == ModelProdSalesLayout.colConfig()
-                    || col0 == ModelProdSalesLayout.colRdPc()
-                    || col0 == ModelProdSalesLayout.colPlatform()
-                    || col0 == ModelProdSalesLayout.colSmMm()) {
-                return W_MEDIUM;
-            }
-            return W_SHORT;
+        int fixed = fixedColWidth(col0);
+        if (fixed > 0) {
+            return fixed;
         }
         if ((cols.spacerLeft() >= 0 && col0 == cols.spacerLeft())
                 || (cols.spacerRight() >= 0 && col0 == cols.spacerRight())) {
@@ -171,6 +158,18 @@ public final class ModelProdSalesColumnWidths {
             return W_PERIOD;
         }
         return W_SHORT;
+    }
+
+    /** A–S 按字符表；类别列即使不在第 19 列也用 S 的宽度。 */
+    static int fixedColWidth(int col0) {
+        if (col0 >= 0 && col0 < FIXED_COL_CHARS.length) {
+            return FIXED_COL_CHARS[col0] * 256;
+        }
+        if (col0 == ModelProdSalesHeaderCatalog.plantCategoryColIndex()
+                && FIXED_COL_CHARS.length > 0) {
+            return FIXED_COL_CHARS[FIXED_COL_CHARS.length - 1] * 256;
+        }
+        return -1;
     }
 
     public interface SheetLike {

@@ -55,6 +55,7 @@ public class FeishuPushOutboxService {
 
     public static final String MSG_TEXT = "text";
     public static final String MSG_IMAGE = "image";
+    public static final String MSG_CARD = "card";
 
     public static final String STATUS_PENDING = "pending";
     public static final String STATUS_SENDING = "sending";
@@ -186,7 +187,8 @@ public class FeishuPushOutboxService {
         row.setEventKey(trimTo(eventKey, 64));
         row.setFormNo(trimTo(formNo, 128));
         row.setChannel(normalizeChannel(channel));
-        row.setMsgType(MSG_IMAGE.equals(msgType) ? MSG_IMAGE : MSG_TEXT);
+        row.setMsgType(MSG_IMAGE.equals(msgType) ? MSG_IMAGE
+                : MSG_CARD.equals(msgType) ? MSG_CARD : MSG_TEXT);
         row.setPayloadText(payloadText);
         row.setCreatorUsername(trimTo(creatorUsername, 128));
         row.setDedupeKey(dedupe);
@@ -390,6 +392,11 @@ public class FeishuPushOutboxService {
         if (CHANNEL_DM_IMAGE.equals(channel) || CHANNEL_IMAGE.equals(channel)) {
             boolean toGroup = CHANNEL_IMAGE.equals(channel);
             boolean toDm = CHANNEL_DM_IMAGE.equals(channel);
+            if (toDm && !configService.isDmEventOn(
+                    StringUtils.hasText(row.getEventKey()) ? row.getEventKey() : "created_image")) {
+                return SendResult.fail("新建单据图片私信已关闭",
+                        configService.describeDmRecipients(creator));
+            }
             String recipients = toDm
                     ? configService.describeDmRecipients(creator)
                     : configService.describeGroupRecipients();
@@ -422,6 +429,16 @@ public class FeishuPushOutboxService {
 
         if (CHANNEL_DM_CREATOR.equals(channel)) {
             String recipients = configService.describeCreatorRecipient(creator);
+            if (!configService.isDmEventOn(row.getEventKey())) {
+                return SendResult.fail(configService.creatorDmBlockReason(creator, row.getEventKey()), recipients);
+            }
+            if (MSG_CARD.equals(row.getMsgType())) {
+                int sent = configService.sendCardToCreatorOnly(payload, creator);
+                if (sent > 0) {
+                    return SendResult.ok("已私信创建人卡片 sent=" + sent, recipients);
+                }
+                return SendResult.fail("创建人卡片私信失败（缺 open_id 或发送未成功）", recipients);
+            }
             int sent = configService.sendTextToCreatorOnly(payload, creator);
             if (sent > 0) {
                 return SendResult.ok("已私信创建人 sent=" + sent, recipients);
@@ -431,11 +448,22 @@ public class FeishuPushOutboxService {
 
         if (CHANNEL_DM.equals(channel)) {
             String recipients = configService.describeDmRecipients(creator);
+            if (!configService.isDmEventOn(row.getEventKey())) {
+                return SendResult.fail("该私信已关闭", recipients);
+            }
             int expected = configService.dmRecipientCount(creator);
             if (expected <= 0) {
                 return SendResult.fail("无私信接收人（创建人/物料管理员缺 open_id）", recipients);
             }
-            int sent = configService.sendOutthDmText(payload, creator);
+            int sent;
+            if (MSG_CARD.equals(row.getMsgType())) {
+                sent = configService.sendCardToDmRecipients(payload, creator);
+                if (sent >= expected) {
+                    return SendResult.ok("卡片私信成功 sent=" + sent + "/" + expected, recipients);
+                }
+                return SendResult.fail("卡片私信未全部成功 sent=" + sent + "/" + expected, recipients);
+            }
+            sent = configService.sendOutthDmText(payload, creator);
             if (sent >= expected) {
                 return SendResult.ok("私信成功 sent=" + sent + "/" + expected, recipients);
             }

@@ -2,12 +2,21 @@ package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesExcelUtils;
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.FillPatternType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFCellStyle;
+import org.apache.poi.xssf.usermodel.XSSFColor;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
+import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -91,6 +100,87 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
         }
     }
 
+    /**
+     * 「项目」瓶颈物料行：当月及之后的周列置灰并锁定。
+     * 工作表保护后这些格子不能改，公式仍计算。当月之前的周、其它行保持可填。
+     *
+     * @return 置灰锁定的格子数；锚点为空或没有可锁格子时不保护工作表
+     */
+    public static int grayLockCurrentAndLaterWeeks(Sheet sheet, YearMonth anchor) {
+        if (!(sheet instanceof XSSFSheet) || anchor == null) {
+            return 0;
+        }
+        int header0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+        int bizCol = bizCategoryCol(sheet, header0);
+        if (bizCol < 0) {
+            return 0;
+        }
+        List<WeekCol> lockWeeks = new ArrayList<WeekCol>();
+        for (WeekCol week : weekColumns(sheet, header0)) {
+            int[] parts = ModelProdSalesBundleAlignedLayout.parseWeekLabel(week.label);
+            if (parts == null) {
+                continue;
+            }
+            YearMonth ym = YearMonth.of(parts[0], parts[1]);
+            if (!ym.isBefore(anchor)) {
+                lockWeeks.add(week);
+            }
+        }
+        if (lockWeeks.isEmpty()) {
+            return 0;
+        }
+        XSSFSheet xssf = (XSSFSheet) sheet;
+        Workbook wb = xssf.getWorkbook();
+        Map<Integer, CellStyle> unlocked = new HashMap<Integer, CellStyle>();
+        Map<Integer, CellStyle> grayLocked = new HashMap<Integer, CellStyle>();
+        int locked = 0;
+        int lastRow = xssf.getLastRowNum();
+        for (int r = 0; r <= lastRow; r++) {
+            Row row = xssf.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            boolean bottleneck = r != header0
+                    && ModelProdSalesBundleSheetIndex.BIZ_BOTTLENECK.equals(
+                    ModelProdSalesCellReader.read(sheet, r, bizCol));
+            short lastCol = row.getLastCellNum();
+            for (int c = 0; c < lastCol; c++) {
+                Cell cell = row.getCell(c);
+                if (cell == null) {
+                    continue;
+                }
+                boolean target = bottleneck && containsWeekCol(lockWeeks, c);
+                CellStyle src = cell.getCellStyle();
+                if (target) {
+                    if (!isGrayLocked(src)) {
+                        cell.setCellStyle(grayLockedStyle(wb, src, grayLocked));
+                    }
+                    locked++;
+                } else if (src == null || src.getLocked()) {
+                    cell.setCellStyle(unlockedStyle(wb, src, unlocked));
+                }
+            }
+        }
+        if (locked == 0) {
+            return 0;
+        }
+        if (wb.getNumCellStyles() > 0) {
+            CellStyle def = wb.getCellStyleAt(0);
+            if (def instanceof XSSFCellStyle) {
+                ((XSSFCellStyle) def).setLocked(false);
+            }
+        }
+        xssf.protectSheet("");
+        xssf.lockSelectLockedCells(false);
+        xssf.lockSelectUnlockedCells(false);
+        xssf.lockFormatCells(false);
+        xssf.lockFormatColumns(false);
+        xssf.lockFormatRows(false);
+        xssf.lockAutoFilter(false);
+        xssf.lockSort(false);
+        return locked;
+    }
+
     private static List<WeekCol> weekColumns(Sheet sheet, int header0) {
         List<WeekCol> out = new ArrayList<WeekCol>();
         Row header = sheet.getRow(header0);
@@ -131,6 +221,79 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
         } catch (NumberFormatException ex) {
             return false;
         }
+    }
+
+    private static int bizCategoryCol(Sheet sheet, int header0) {
+        Row header = sheet.getRow(header0);
+        if (header == null) {
+            return ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
+        }
+        short last = header.getLastCellNum();
+        for (int c = 0; c < last; c++) {
+            if ("业务分类".equals(ModelProdSalesCellReader.read(sheet, header0, c))) {
+                return c;
+            }
+        }
+        return ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
+    }
+
+    private static boolean containsWeekCol(List<WeekCol> weeks, int col) {
+        for (WeekCol week : weeks) {
+            if (week.col == col) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final byte[] GRAY_RGB = new byte[]{(byte) 0xD9, (byte) 0xD9, (byte) 0xD9};
+
+    private static boolean isGrayLocked(CellStyle style) {
+        if (!(style instanceof XSSFCellStyle) || !style.getLocked()) {
+            return false;
+        }
+        if (style.getFillPattern() != FillPatternType.SOLID_FOREGROUND) {
+            return false;
+        }
+        XSSFColor color = ((XSSFCellStyle) style).getFillForegroundColorColor();
+        if (color == null || color.getRGB() == null || color.getRGB().length < 3) {
+            return false;
+        }
+        byte[] rgb = color.getRGB();
+        int o = rgb.length >= 4 ? rgb.length - 3 : 0;
+        return rgb[o] == GRAY_RGB[0] && rgb[o + 1] == GRAY_RGB[1] && rgb[o + 2] == GRAY_RGB[2];
+    }
+
+    private static CellStyle grayLockedStyle(Workbook wb, CellStyle src, Map<Integer, CellStyle> cache) {
+        int key = src == null ? -1 : src.getIndex();
+        CellStyle cached = cache.get(Integer.valueOf(key));
+        if (cached != null) {
+            return cached;
+        }
+        XSSFCellStyle st = (XSSFCellStyle) wb.createCellStyle();
+        if (src != null) {
+            st.cloneStyleFrom(src);
+        }
+        st.setLocked(true);
+        st.setFillForegroundColor(new XSSFColor(GRAY_RGB, null));
+        st.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+        cache.put(Integer.valueOf(key), st);
+        return st;
+    }
+
+    private static CellStyle unlockedStyle(Workbook wb, CellStyle src, Map<Integer, CellStyle> cache) {
+        int key = src == null ? -1 : src.getIndex();
+        CellStyle cached = cache.get(Integer.valueOf(key));
+        if (cached != null) {
+            return cached;
+        }
+        XSSFCellStyle st = (XSSFCellStyle) wb.createCellStyle();
+        if (src != null) {
+            st.cloneStyleFrom(src);
+        }
+        st.setLocked(false);
+        cache.put(Integer.valueOf(key), st);
+        return st;
     }
 
     private static Cell cell(Sheet sheet, int row0, int col0) {

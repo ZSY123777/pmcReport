@@ -467,6 +467,7 @@ public class OutThFormOperations {
             String model = line == null ? "" : s(line.getModel());
             if (!model.isEmpty() && modelBits.size() < 12) modelBits.add(model);
         }
+        List<String> models = collectLineModels(lines);
         int touched = legacyIds.size();
         String formNo = s(form.getFormNo());
         outThFormLineMapper.deleteByFormId(id);
@@ -491,7 +492,7 @@ public class OutThFormOperations {
                 if (touched > modelBits.size()) delDetail += " 等";
             }
             writeOpLog(id, formNo, "delete", delDetail, null, actor);
-            notifyDeletedSafe(List.of(formNo), actor, s(form.getCreatedBy()));
+            notifyDeletedSafe(List.of(formNo), actor, s(form.getCreatedBy()), models);
         }
         return ok;
     }
@@ -757,7 +758,8 @@ public class OutThFormOperations {
                 .map(t -> s(t.getFormNo()))
                 .filter(n -> !n.isEmpty())
                 .collect(Collectors.toList());
-        notifySplitSafe(s(source.getFormNo()), newNos, reason, actor, s(source.getCreatedBy()));
+        notifySplitSafe(s(source.getFormNo()), newNos, reason, actor, s(source.getCreatedBy()),
+                collectLineModels(allLines));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("sourceFormId", remain.isEmpty() ? null : formId);
         out.put("sourceDeleted", remain.isEmpty());
@@ -803,9 +805,12 @@ public class OutThFormOperations {
         stampCreateForm(target, actor);
         outThFormMapper.insert(target);
         int lineNo = 1;
+        LinkedHashSet<String> mergedModels = new LinkedHashSet<>();
         for (Long id : ids) {
             List<OutThFormLine> lines = safeSelectLines(id);
             for (OutThFormLine line : lines) {
+                String model = s(line.getModel());
+                if (!model.isEmpty()) mergedModels.add(model);
                 line.setFormId(target.getId());
                 line.setLineNo(lineNo++);
                 line.setUpdatedAt(LocalDateTime.now());
@@ -831,7 +836,8 @@ public class OutThFormOperations {
                         : ("合单：" + mergedFrom + " → " + target.getFormNo() + "（原号作废）"),
                 actor);
         List<String> sourceNos = forms.stream().map(f -> s(f.getFormNo())).filter(n -> !n.isEmpty()).collect(Collectors.toList());
-        notifyMergeSafe(sourceNos, s(target.getFormNo()), reason, actor, s(target.getCreatedBy()));
+        notifyMergeSafe(sourceNos, s(target.getFormNo()), reason, actor, s(target.getCreatedBy()),
+                new ArrayList<>(mergedModels));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("sourceFormIds", new ArrayList<>(ids));
         out.put("targetFormId", target.getId());
@@ -2020,13 +2026,26 @@ public class OutThFormOperations {
                 any = true;
             }
         }
+        String creator = s(form.getCreatedBy());
+        String creatorNotifyReason = "";
+        boolean creatorNotifyQueued = false;
         if (any) {
             String detail = OutThOpChangeDiff.buildDetail("物料管理员备注", bits);
             writeOpLog(formId, form.getFormNo(), "update", detail, actor);
-            notifyAdminRemarkSafe(form.getFormNo(), s(form.getRemark()), bits, actor, s(form.getCreatedBy()));
+            creatorNotifyReason = outThFormChangeNotifyService == null
+                    ? "通知服务不可用"
+                    : outThFormChangeNotifyService.creatorDmBlockReason(creator, "admin_remark");
+            creatorNotifyQueued = creatorNotifyReason.isEmpty();
+            if (creatorNotifyQueued) {
+                notifyAdminRemarkSafe(form.getFormNo(), s(form.getRemark()), bits, actor, creator);
+            }
         }
         Map<String, Object> result = getForm(formId, customsModels);
-        if (result != null) result.put("adminRemarkChanged", any);
+        if (result != null) {
+            result.put("adminRemarkChanged", any);
+            result.put("creatorNotifyQueued", creatorNotifyQueued);
+            result.put("creatorNotifyReason", creatorNotifyReason);
+        }
         return result;
     }
 
@@ -2041,29 +2060,29 @@ public class OutThFormOperations {
     }
 
     private void notifySplitSafe(String sourceNo, List<String> targetNos, String reason,
-                                 String username, String createdBy) {
+                                 String username, String createdBy, List<String> models) {
         if (outThFormChangeNotifyService == null) return;
         try {
-            outThFormChangeNotifyService.notifySplit(sourceNo, targetNos, reason, username, createdBy);
+            outThFormChangeNotifyService.notifySplit(sourceNo, targetNos, reason, username, createdBy, models);
         } catch (Exception ignore) {
             /* 飞书失败不阻断 */
         }
     }
 
     private void notifyMergeSafe(List<String> sourceNos, String targetNo, String reason,
-                                 String username, String createdBy) {
+                                 String username, String createdBy, List<String> models) {
         if (outThFormChangeNotifyService == null) return;
         try {
-            outThFormChangeNotifyService.notifyMerge(sourceNos, targetNo, reason, username, createdBy);
+            outThFormChangeNotifyService.notifyMerge(sourceNos, targetNo, reason, username, createdBy, models);
         } catch (Exception ignore) {
             /* 飞书失败不阻断 */
         }
     }
 
-    private void notifyDeletedSafe(List<String> formNos, String username, String createdBy) {
+    private void notifyDeletedSafe(List<String> formNos, String username, String createdBy, List<String> models) {
         if (outThFormChangeNotifyService == null) return;
         try {
-            outThFormChangeNotifyService.notifyDeleted(formNos, username, createdBy);
+            outThFormChangeNotifyService.notifyDeleted(formNos, username, createdBy, models);
         } catch (Exception ignore) {
             /* 飞书失败不阻断 */
         }
@@ -2903,5 +2922,16 @@ public class OutThFormOperations {
 
     private static String s(Object v) {
         return v == null ? "" : String.valueOf(v).trim();
+    }
+
+    /** 明细行 → 料号列表（去重、非空、保序）。 */
+    private static List<String> collectLineModels(List<OutThFormLine> lines) {
+        if (lines == null || lines.isEmpty()) return new ArrayList<>();
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        for (OutThFormLine line : lines) {
+            String model = line == null ? "" : s(line.getModel());
+            if (!model.isEmpty()) set.add(model);
+        }
+        return new ArrayList<>(set);
     }
 }

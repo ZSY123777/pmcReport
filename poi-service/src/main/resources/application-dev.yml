@@ -83,7 +83,6 @@ file-vault:
     token-ttl-days: 30
     manager-usernames:
       - admin
-      - 赖金荣
 
 # MD文档保存配置
 md:
