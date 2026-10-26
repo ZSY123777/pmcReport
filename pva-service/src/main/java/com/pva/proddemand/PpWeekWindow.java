@@ -46,4 +46,30 @@ public final class PpWeekWindow {
         LocalDate from = editableFrom(today);
         return from != null && !periodDate.isBefore(from);
     }
+
+    /**
+     * 变动差异周列窗口：上一可填周起，到下月最后周锚点。
+     * 今天 2026/10/26 → 2026/10/15～2026/11/22。
+     */
+    public static LocalDate diffWeekWindowStart() {
+        return editableFrom(today());
+    }
+
+    public static LocalDate diffWeekWindowEnd() {
+        LocalDate today = today();
+        LocalDate lastDayOfNextMonth = today.withDayOfMonth(1).plusMonths(2).minusDays(1);
+        return weekStart(lastDayOfNextMonth);
+    }
+
+    public static boolean inDiffWeekWindow(LocalDate weekDate) {
+        if (weekDate == null) {
+            return false;
+        }
+        LocalDate start = diffWeekWindowStart();
+        LocalDate end = diffWeekWindowEnd();
+        if (start == null || end == null) {
+            return true;
+        }
+        return !weekDate.isBefore(start) && !weekDate.isAfter(end);
+    }
 }

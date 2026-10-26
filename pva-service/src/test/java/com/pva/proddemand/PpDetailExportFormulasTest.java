@@ -34,6 +34,17 @@ class PpDetailExportFormulasTest {
     }
 
     @Test
+    void planOutputWithStoredQty_writesDbQty() {
+        Map<String, Object> po = Map.of(
+                "Item", "Plan Output",
+                "ProcessStage", "Module",
+                "ProjectName", "P1",
+                "ProjectCode", "C1",
+                "LineType", "MFG");
+        assertTrue(PpDetailExportFormulas.writeDbWeekQty(po, List.of(po), "", true));
+    }
+
+    @Test
     void planOutputWithNote_writesDbQty() {
         Map<String, Object> po = Map.of(
                 "Item", "Plan Output",

@@ -10,7 +10,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
-/** 按版本保留用户上传的 Excel，导出时优先用同一份（样式与列布局一致）。 */
+/**
+ * 按版本保留用户上传 Excel，仅供导入留档。
+ * 汇总导出只用内置系统模版，不沿用上传文件里的筛选和折叠。
+ */
 @Component
 public class PpUploadTemplateStore {
 
@@ -39,17 +42,11 @@ public class PpUploadTemplateStore {
         PpExportTemplateTrim.trimStoredTemplate(upload, jdbc, uploadUser, versionNo);
     }
 
-    /** 导出只读模版路径（内存回填，不复制整文件）。 */
+    /** 导出只用内置系统模版。 */
     public Path exportTemplatePath(String uploadUser, String versionNo, PpBundledTemplate bundled) throws IOException {
-        Path upload = uploadPath(uploadUser, versionNo);
-        if (Files.isRegularFile(upload)) {
-            PvaExcelBytes.ensurePlainXlsxOnDisk(upload);
-            return upload.toAbsolutePath().normalize();
-        }
         return bundled.exportTemplatePath();
     }
 
-    /** @deprecated 仅兼容旧调用；导出请用 {@link #exportTemplatePath} */
     public Path openWritableCopy(String uploadUser, String versionNo, PpBundledTemplate bundled) throws IOException {
         return exportTemplatePath(uploadUser, versionNo, bundled);
     }

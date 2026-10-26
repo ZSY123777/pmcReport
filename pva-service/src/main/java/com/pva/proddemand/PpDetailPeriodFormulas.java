@@ -7,18 +7,16 @@ import org.apache.poi.ss.usermodel.Sheet;
 import java.util.Map;
 
 /**
- * 投产明细周期格默认公式（与 2026 投产需求计划模版一致）。
- * 库中无 QtyValue 时导出写公式（良率用「良率」表 INDEX/MATCH，不写成算好的数）。
+ * 投产明细周期格默认公式（与上传模版 Plan Output 一致：上一行 OFFSET + 良率 INDEX/MATCH）。
  */
 final class PpDetailPeriodFormulas {
 
-    private static final int HEADER_ROW = 3;
+    private static final int WEEK_HEADER_ROW = 3;
     private static final String YIELD_SHEET = "良率";
 
     private PpDetailPeriodFormulas() {
     }
 
-    /** 是否应对该格写默认公式（仅周列，不含月/年 Total）。 */
     static boolean supportsDefaultFormula(PpPeriodHeader ph) {
         return ph != null && PpPeriodHeader.KIND_WEEK.equals(ph.kind);
     }
@@ -53,9 +51,6 @@ final class PpDetailPeriodFormulas {
                 row = sheet.createRow(excelRow1 - 1);
             }
             Cell cell = row.getCell(col1 - 1);
-            if (cell != null && cell.getCellType() == org.apache.poi.ss.usermodel.CellType.FORMULA) {
-                continue;
-            }
             if (cell == null) {
                 cell = row.createCell(col1 - 1);
             }
@@ -63,22 +58,31 @@ final class PpDetailPeriodFormulas {
         }
     }
 
+    /**
+     * IF(ISBLANK(OFFSET(上,-,K)),OFFSET(上,-1,K),OFFSET(上,0,K))*OFFSET(INDEX(良率…),0,K)
+     */
     private static String planOutputYieldFormula(PpSheetLayout layout, int excelRow1, int col1) {
         String col = PpExportTemplateTrim.columnName(col1);
         String kCol = PpExportTemplateTrim.columnName(layout.processSubCol + 1);
-        String joinCol = PpExportTemplateTrim.columnName(layout.joinColStart + 1);
-        String poCell = col + excelRow1;
+        String yieldKeyCol = PpExportTemplateTrim.columnName(yieldKeyCol1(layout));
         String kRef = "$" + kCol + "$" + excelRow1;
-        String joinRef = "$" + joinCol + "$" + excelRow1;
-        String dateRef = col + "$" + HEADER_ROW;
-        // 制程周期格：-4 往前 4 周，-1 往前 1 周（列偏移直接用该格，不取绝对值）
-        String shiftedDate = "OFFSET(" + dateRef + ",0," + kRef + ")";
-        String riPick = "OFFSET(" + poCell + ",-1," + kRef + ")";
-        String piPick = "OFFSET(" + poCell + ",-2," + kRef + ")";
-        String yield = "INDEX('" + YIELD_SHEET + "'!$P:$BK,MATCH(" + joinRef + ",'" + YIELD_SHEET
-                + "'!$A:$A,0),MATCH(" + shiftedDate + ",'" + YIELD_SHEET + "'!$P$3:$BK$3,0))";
-        return "IF(" + shiftedDate + "<=TODAY(),IF(ISBLANK(" + riPick + "),\"-\"," + riPick + "),IF(ISBLANK("
-                + piPick + "),\"-\",IFERROR(" + piPick + "*" + yield + ",\"-\")))";
+        String joinRef = "$" + yieldKeyCol + "$" + excelRow1;
+        int aboveRow = Math.max(1, excelRow1 - 1);
+        String above = col + aboveRow;
+        String piPick = "IF(ISBLANK(OFFSET(" + above + ",0," + kRef + ")),OFFSET(" + above + ",-1," + kRef + "),OFFSET("
+                + above + ",0," + kRef + "))";
+        String yieldRow = "MATCH(" + joinRef + ",'" + YIELD_SHEET + "'!$A:$A,0)";
+        String yieldCol = "MATCH(" + col + "$" + WEEK_HEADER_ROW + ",'" + YIELD_SHEET + "'!$P$3:$BK$3,0)";
+        String yieldIdx = "INDEX('" + YIELD_SHEET + "'!$P:$BK," + yieldRow + "," + yieldCol + ")";
+        String yieldPart = "OFFSET(" + yieldIdx + ",0," + kRef + ")";
+        return "IFERROR(" + piPick + "*" + yieldPart + ",\"-\")";
+    }
+
+    private static int yieldKeyCol1(PpSheetLayout layout) {
+        if (layout.joinColEnd >= layout.joinColStart + 1) {
+            return layout.joinColStart + 2;
+        }
+        return layout.joinColStart + 1;
     }
 
     private static boolean isPlanOutput(String item) {

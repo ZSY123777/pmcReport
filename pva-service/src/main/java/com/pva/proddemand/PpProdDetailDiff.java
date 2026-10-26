@@ -67,6 +67,12 @@ public class PpProdDetailDiff {
 
     public Map<String, Object> compute(String user, String curVersion, String compareVersion, String restrictPc,
                                        WeekColumns weekColumns, LocalDate minWeekInclusive) {
+        return compute(user, curVersion, compareVersion, restrictPc, weekColumns, minWeekInclusive, null);
+    }
+
+    public Map<String, Object> compute(String user, String curVersion, String compareVersion, String restrictPc,
+                                       WeekColumns weekColumns, LocalDate minWeekInclusive,
+                                       LocalDate maxWeekInclusive) {
         Map<String, Object> empty = emptyResult(curVersion, compareVersion);
         if (minWeekInclusive != null) {
             empty.put("minWeekStart", minWeekInclusive.toString());
@@ -92,6 +98,9 @@ public class PpProdDetailDiff {
                 : new ArrayList<>();
         if (minWeekInclusive != null) {
             allWeekOrder.removeIf(d -> d.isBefore(minWeekInclusive));
+        }
+        if (maxWeekInclusive != null) {
+            allWeekOrder.removeIf(d -> d.isAfter(maxWeekInclusive));
         }
 
         TreeSet<String> allKeys = new TreeSet<>();
@@ -134,6 +143,9 @@ public class PpProdDetailDiff {
                 if (minWeekInclusive != null && w.isBefore(minWeekInclusive)) {
                     continue;
                 }
+                if (maxWeekInclusive != null && w.isAfter(maxWeekInclusive)) {
+                    continue;
+                }
                 String wk = "W" + w;
                 BigDecimal c = curP.get(wk);
                 BigDecimal p = prevP.get(wk);
@@ -157,6 +169,9 @@ public class PpProdDetailDiff {
             Iterable<LocalDate> padWeeks = cols == WeekColumns.CALENDAR ? allWeekOrder : rowWeeks;
             for (LocalDate w : padWeeks) {
                 if (minWeekInclusive != null && w.isBefore(minWeekInclusive)) {
+                    continue;
+                }
+                if (maxWeekInclusive != null && w.isAfter(maxWeekInclusive)) {
                     continue;
                 }
                 String wk = "W" + w;
@@ -214,6 +229,9 @@ public class PpProdDetailDiff {
         List<String> weekLabels = new ArrayList<>();
         if (minWeekInclusive != null) {
             weekOrder.removeIf(d -> d.isBefore(minWeekInclusive));
+        }
+        if (maxWeekInclusive != null) {
+            weekOrder.removeIf(d -> d.isAfter(maxWeekInclusive));
         }
         for (LocalDate w : weekOrder) {
             weekKeys.add("W" + w);
@@ -313,8 +331,8 @@ public class PpProdDetailDiff {
         qtyArgs.add(version);
         addPcArg(qtyArgs, restrictPc);
         List<Map<String, Object>> qtyRows = jdbc.queryForList(
-                "SELECT PC, ProjectCode, ProjectName, Item, LineType, ProcessStage, ProcessSub, PriorityLevel, "
-                        + "BatchQty, PeriodDate, QtyValue "
+                "SELECT PC, ProductFamily, PM, ProjectCode, ProjectName, Item, LineType, ProcessStage, ProcessSub, "
+                        + "PriorityLevel, BatchQty, PeriodDate, QtyValue "
                         + "FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK' "
                         + "AND QtyValue IS NOT NULL AND PeriodDate IS NOT NULL " + PLAN_INPUT_SQL + pcSql,
                 qtyArgs.toArray());
@@ -457,7 +475,7 @@ public class PpProdDetailDiff {
         }
     }
 
-    private static LocalDate toDate(Object o) {
+    static LocalDate toDate(Object o) {
         if (o instanceof Date) {
             return ((Date) o).toLocalDate();
         }

@@ -14,13 +14,17 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
-/** POI 写盘后修复共享公式等，避免 Excel 打开报「已删除的记录: 共享公式」。 */
+/** POI åçåä¿®å¤å±äº«å¬å¼ç­ï¼é¿å Excel æå¼æ¥ãå·²å é¤çè®°å½: å±äº«å¬å¼ãã */
 final class PpExportZipPost {
 
     private PpExportZipPost() {
     }
 
     static byte[] finish(byte[] xlsxBytes) throws IOException {
+        return finish(xlsxBytes, null);
+    }
+
+    static byte[] finish(byte[] xlsxBytes, String versionNo) throws IOException {
         if (xlsxBytes == null || xlsxBytes.length == 0) {
             return xlsxBytes;
         }
@@ -42,6 +46,10 @@ final class PpExportZipPost {
                     e.setValue(BnWorksheetFormulaFixer.fix(xml));
                 }
             }
+        }
+        PpVersionPeriodLayout.Context layout = PpVersionPeriodLayout.fromVersion(versionNo);
+        if (layout.periodFoldEnabled()) {
+            PpExportWeekOutline.apply(zip, layout.periodFoldFrom());
         }
         byte[] styles = zip.get("xl/styles.xml");
         if (styles != null) {
@@ -94,14 +102,14 @@ final class PpExportZipPost {
         return false;
     }
 
-    /** 打开时重算透视缓存，并把月度透视的数据区延伸到投产明细最后一行。 */
+    /** æå¼æ¶éç®éè§ç¼å­ï¼å¹¶ææåº¦éè§çæ°æ®åºå»¶ä¼¸å°æäº§æç»æåä¸è¡ã */
     private static byte[] enablePivotRefreshOnLoad(byte[] xml, int detailLastRow) {
         if (xml == null || xml.length == 0) {
             return xml;
         }
         String s = new String(xml, StandardCharsets.UTF_8);
         String out = s.replace("refreshOnLoad=\"1\"", "refreshOnLoad=\"0\"");
-        if (detailLastRow > 3 && out.contains("投产明细")) {
+        if (detailLastRow > 3 && out.contains("æäº§æç»")) {
             out = extendDetailPivotRows(out, detailLastRow);
         }
         return out.equals(s) ? xml : out.getBytes(StandardCharsets.UTF_8);
@@ -109,7 +117,7 @@ final class PpExportZipPost {
 
     private static String extendDetailPivotRows(String xml, int detailLastRow) {
         java.util.regex.Matcher m = java.util.regex.Pattern.compile(
-                "worksheetSource ref=\"([A-Z]+)(\\d+):([A-Z]+)(\\d+)\" sheet=\"([^\"]*投产明细[^\"]*)\"")
+                "worksheetSource ref=\"([A-Z]+)(\\d+):([A-Z]+)(\\d+)\" sheet=\"([^\"]*æäº§æç»[^\"]*)\"")
                 .matcher(xml);
         StringBuffer sb = new StringBuffer();
         boolean changed = false;
@@ -163,11 +171,11 @@ final class PpExportZipPost {
         }
         String workbook = new String(wb, StandardCharsets.UTF_8);
         java.util.regex.Matcher sheet = java.util.regex.Pattern.compile(
-                "<sheet [^>]*name=\"([^\"]*投产明细[^\"]*填写[^\"]*)\"[^>]*r:id=\"([^\"]+)\"")
+                "<sheet [^>]*name=\"([^\"]*æäº§æç»[^\"]*å¡«å[^\"]*)\"[^>]*r:id=\"([^\"]+)\"")
                 .matcher(workbook);
         if (!sheet.find()) {
             sheet = java.util.regex.Pattern.compile(
-                    "<sheet [^>]*r:id=\"([^\"]+)\"[^>]*name=\"([^\"]*投产明细[^\"]*填写[^\"]*)\"")
+                    "<sheet [^>]*r:id=\"([^\"]+)\"[^>]*name=\"([^\"]*æäº§æç»[^\"]*å¡«å[^\"]*)\"")
                     .matcher(workbook);
             if (!sheet.find()) {
                 return null;
@@ -219,7 +227,7 @@ final class PpExportZipPost {
         return out.equals(s) ? xml : out.getBytes(StandardCharsets.UTF_8);
     }
 
-    /** 无公式的工作表跳过 OOXML 扫描，大文件导出可省数秒～数十秒。 */
+    /** æ å¬å¼çå·¥ä½è¡¨è·³è¿ OOXML æ«æï¼å¤§æä»¶å¯¼åºå¯çæ°ç§ï½æ°åç§ã */
     private static boolean worksheetXmlNeedsFormulaFix(byte[] xml) {
         if (xml == null || xml.length < 4) {
             return false;

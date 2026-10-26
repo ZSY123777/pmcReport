@@ -184,7 +184,7 @@ final class PpExportXmlFill {
                     continue;
                 }
                 String note = rowNotes.getOrDefault(col, "");
-                if (!PpDetailExportFormulas.writeDbWeekQty(exportMeta, scopeMeta, note)) {
+                if (!PpDetailExportFormulas.writeDbWeekQty(exportMeta, scopeMeta, note, true)) {
                     continue;
                 }
                 manualCols.add(col);
@@ -236,6 +236,9 @@ final class PpExportXmlFill {
         }
         xml.dropDataVerticalMerges(DATA_DETAIL);
         mergeFrontSequential(xml, DATA_DETAIL, layout, metaOrder);
+        int lastDataRow = seq > 0 ? DATA_DETAIL + seq - 1 : HEADER_DETAIL;
+        xml.dropRowsAfter(lastDataRow);
+        xml.unfold();
         zip.put(sheet.path, xml.toXml().getBytes(StandardCharsets.UTF_8));
     }
 
@@ -270,6 +273,8 @@ final class PpExportXmlFill {
             }
         }
         xml.ensureYieldHeaderLayout();
+        xml.dropRowsAfter(seq > 0 ? DATA_DETAIL + seq - 1 : HEADER_DETAIL);
+        xml.unfold();
         zip.put(sheet.path, xml.toXml().getBytes(StandardCharsets.UTF_8));
     }
 
@@ -321,9 +326,10 @@ final class PpExportXmlFill {
     private static void writeDiff(Map<String, byte[]> zip, SheetRef sheet, String[] shared, JdbcTemplate jdbc,
                                   String user, String version) {
         String prev = PpVersionCompare.resolve(jdbc, user, version, null);
-        LocalDate minWeek = PpUploadVersion.weekPeriodStart(version);
+        LocalDate from = PpWeekWindow.diffWeekWindowStart();
+        LocalDate to = PpWeekWindow.diffWeekWindowEnd();
         Map<String, Object> diff = new PpProdDetailDiff(jdbc).compute(
-                user, version, prev, null, PpProdDetailDiff.WeekColumns.ROW_WEEKS, minWeek);
+                user, version, prev, null, PpProdDetailDiff.WeekColumns.ROW_WEEKS, from, to);
         List<Map<String, Object>> diffRows = diff.get("rows") instanceof List
                 ? (List<Map<String, Object>>) diff.get("rows") : List.of();
         List<String> allKeys = diff.get("weekKeys") instanceof List
@@ -331,7 +337,7 @@ final class PpExportXmlFill {
         List<String> allLabels = diff.get("weeks") instanceof List
                 ? (List<String>) diff.get("weeks") : List.of();
         PpExportDiffWeekFilter.Filtered weeksFiltered = PpExportDiffWeekFilter.filter(
-                allKeys, allLabels, diffRows, minWeek);
+                allKeys, allLabels, diffRows);
         List<String> weekKeys = weeksFiltered.weekKeys;
         List<String> weekLabels = weeksFiltered.weekLabels;
         SheetXml xml = SheetXml.parse(new String(zip.get(sheet.path), StandardCharsets.UTF_8), shared);
@@ -351,9 +357,7 @@ final class PpExportXmlFill {
             title = "现版 " + version + " 对比上一版 " + compare + "，变动 " + diff.get("totalChanged")
                     + " 行，净增减 " + diff.get("totalNet") + "。差值 = 现版 − 上一版（只列出有变动的周）。";
         }
-        if (minWeek != null) {
-            title = title + "；仅展示 " + minWeek + " 及之后的周列";
-        }
+        title = title + "；周列范围 " + from + "～" + to;
         xml.setText(DIFF_TITLE_ROW, 1, title);
         int col = 1;
         for (PpProdDetailDiffMeta.Field field : PpProdDetailDiffMeta.FIELDS) {
@@ -451,34 +455,42 @@ final class PpExportXmlFill {
      */
     private static void writeMonthYear(SheetXml xml, int excelRow, int headerRow1) {
         Map<Integer, String> head = xml.rowLabels(headerRow1);
+        Map<Integer, String> dateBand = headerRow1 > 2 ? xml.rowLabels(1) : Map.of();
         Map<Integer, String> top = headerRow1 > 1 ? xml.rowLabels(headerRow1 - 1) : Map.of();
+        java.util.TreeSet<Integer> weekCols = new java.util.TreeSet<>();
+        weekCols.addAll(head.keySet());
+        weekCols.addAll(dateBand.keySet());
         List<HeadWeek> weeks = new ArrayList<>();
-        for (Map.Entry<Integer, String> e : head.entrySet()) {
-            LocalDate date = parseHeaderDate(e.getValue());
-            if (date == null) {
+        for (int col : weekCols) {
+            LocalDate date = parseHeaderDate(firstNonBlank(head.get(col), dateBand.get(col)));
+            if (date == null || !isWeekAnchorDay(date)) {
                 continue;
             }
-            String above = top.get(e.getKey());
-            boolean grouped = above != null && !above.isEmpty();
-            if ((headerRow1 == 1 || grouped) && isWeekAnchorDay(date)) {
-                weeks.add(new HeadWeek(e.getKey(), date, bareMonthNumber(above)));
+            String above = top.get(col);
+            boolean grouped = xmlWeekGrouped(headerRow1, above, dateBand.get(col), date);
+            if (headerRow1 > 1 && !grouped && date.getDayOfMonth() == 1) {
+                continue;
             }
+            weeks.add(new HeadWeek(col, date, bareMonthNumber(above)));
         }
         List<int[]> yearTotals = new ArrayList<>();
+        java.util.Set<Integer> yearTotalCols = new java.util.LinkedHashSet<>();
         java.util.Map<Integer, List<Integer>> monthColsByYear = new java.util.LinkedHashMap<>();
+        collectXmlYearTotals(head, yearTotals, yearTotalCols);
+        collectXmlYearTotals(dateBand, yearTotals, yearTotalCols);
         for (Map.Entry<Integer, String> e : head.entrySet()) {
             int col = e.getKey();
             String label = e.getValue();
             if (label.toLowerCase(Locale.ROOT).contains("total")) {
-                Integer year = yearOf(label);
-                if (year != null) {
-                    yearTotals.add(new int[] { col, year });
-                }
                 continue;
             }
             String above = top.get(col);
-            boolean grouped = headerRow1 == 1 || (above != null && !above.isEmpty());
+            boolean grouped = xmlWeekGrouped(headerRow1, above, dateBand.get(col),
+                    parseHeaderDate(firstNonBlank(label, dateBand.get(col))));
             LocalDate date = parseHeaderDate(label);
+            if (date == null) {
+                date = parseHeaderDate(dateBand.get(col));
+            }
             if (date != null && !grouped && date.getDayOfMonth() == 1
                     && !weekCols(weeks, date.getYear(), date.getMonthValue(), null).isEmpty()) {
                 setSum(xml, excelRow, col, weekCols(weeks, date.getYear(), date.getMonthValue(), null));
@@ -542,6 +554,38 @@ final class PpExportXmlFill {
         }
         int dom = date.getDayOfMonth();
         return dom == 1 || dom == 8 || dom == 15 || dom == 22;
+    }
+
+    private static boolean xmlWeekGrouped(int headerRow1, String helperAbove, String dateBandText,
+                                          LocalDate anchor) {
+        if (headerRow1 == 1) {
+            return true;
+        }
+        if (helperAbove != null && !helperAbove.isEmpty()) {
+            return true;
+        }
+        return headerRow1 > 2 && dateBandText != null && !dateBandText.isEmpty() && anchor != null;
+    }
+
+    private static void collectXmlYearTotals(Map<Integer, String> labels, List<int[]> yearTotals,
+                                             java.util.Set<Integer> cols) {
+        for (Map.Entry<Integer, String> e : labels.entrySet()) {
+            String label = e.getValue();
+            if (!label.toLowerCase(Locale.ROOT).contains("total")) {
+                continue;
+            }
+            Integer year = yearOf(label);
+            if (year != null && cols.add(e.getKey())) {
+                yearTotals.add(new int[] { e.getKey(), year });
+            }
+        }
+    }
+
+    private static String firstNonBlank(String a, String b) {
+        if (a != null && !a.isEmpty() && !"0".equals(a.trim())) {
+            return a;
+        }
+        return b == null ? "" : b;
     }
 
     private static List<Integer> weekCols(List<HeadWeek> weeks, Integer year, Integer month, Integer row1Month) {
@@ -633,18 +677,46 @@ final class PpExportXmlFill {
         if (cols1 == null || cols1.isEmpty()) {
             return null;
         }
-        if (cols1.size() == 1) {
-            return PpExportTemplateTrim.columnName(cols1.get(0)) + excelRow;
-        }
+        java.util.TreeSet<Integer> cols = new java.util.TreeSet<>(cols1);
+        return rangeSumFormula(excelRow, cols);
+    }
+
+    /** 连续周列：SUM(O4:BJ4)。原表 2026 Total 就是这一段，不要写成逐格相加。 */
+    private static String rangeSumFormula(int excelRow, java.util.TreeSet<Integer> cols1) {
         StringBuilder sb = new StringBuilder("SUM(");
-        for (int i = 0; i < cols1.size(); i++) {
-            if (i > 0) {
-                sb.append(',');
+        Integer start = null;
+        Integer prev = null;
+        boolean first = true;
+        for (int col : cols1) {
+            if (start == null) {
+                start = col;
+                prev = col;
+                continue;
             }
-            sb.append(PpExportTemplateTrim.columnName(cols1.get(i))).append(excelRow);
+            if (col == prev + 1) {
+                prev = col;
+                continue;
+            }
+            first = appendRange(sb, excelRow, start, prev, first);
+            start = col;
+            prev = col;
         }
+        appendRange(sb, excelRow, start, prev, first);
         sb.append(')');
         return sb.toString();
+    }
+
+    private static boolean appendRange(StringBuilder sb, int excelRow, int start, int end, boolean first) {
+        if (!first) {
+            sb.append(',');
+        }
+        String a = PpExportTemplateTrim.columnName(start) + excelRow;
+        if (start == end) {
+            sb.append(a);
+        } else {
+            sb.append(a).append(':').append(PpExportTemplateTrim.columnName(end)).append(excelRow);
+        }
+        return false;
     }
 
     /** PC～优先级（不含 Item）：同制程块内竖向合并。每行保留原值，筛选时整块行都会出来。 */
@@ -1044,13 +1116,22 @@ final class PpExportXmlFill {
         }
 
         List<Integer> weekColumns(int headerRow1, int fromCol1) {
-            List<Integer> cols = new ArrayList<>();
+            java.util.TreeSet<Integer> cols = new java.util.TreeSet<>();
             RowEdit row = rows.get(headerRow1);
-            if (row == null) {
-                return cols;
+            RowEdit band = headerRow1 > 2 ? rows.get(1) : null;
+            RowEdit helper = headerRow1 > 1 ? rows.get(headerRow1 - 1) : null;
+            if (row != null) {
+                addWeekColumnIndexes(cols, row, helper, band, headerRow1, fromCol1);
             }
-            RowEdit top = headerRow1 > 1 ? rows.get(1) : null;
-            for (Map.Entry<Integer, String> e : row.cells.entrySet()) {
+            if (band != null) {
+                addWeekColumnIndexes(cols, band, helper, band, headerRow1, fromCol1);
+            }
+            return new ArrayList<>(cols);
+        }
+
+        private void addWeekColumnIndexes(java.util.TreeSet<Integer> cols, RowEdit dateRow, RowEdit helper,
+                                          RowEdit dateBand, int headerRow1, int fromCol1) {
+            for (Map.Entry<Integer, String> e : dateRow.cells.entrySet()) {
                 if (e.getKey() < fromCol1) {
                     continue;
                 }
@@ -1059,18 +1140,22 @@ final class PpExportXmlFill {
                 if (!date.matches()) {
                     continue;
                 }
-                boolean grouped = false;
-                if (top != null) {
-                    String above = top.cells.get(e.getKey());
-                    grouped = above != null && !normalizeDateText(cellText(above)).isEmpty();
+                LocalDate parsed = parseHeaderDate(text);
+                if (parsed == null || !isWeekAnchorDay(parsed)) {
+                    continue;
                 }
+                String above = helper == null ? null : helper.cells.get(e.getKey());
+                String bandText = dateBand == null ? null : dateBand.cells.get(e.getKey());
+                boolean grouped = xmlWeekGrouped(headerRow1,
+                        above == null ? null : normalizeDateText(cellText(above)),
+                        bandText == null ? null : normalizeDateText(cellText(bandText)),
+                        parsed);
                 int day = Integer.parseInt(date.group(3));
                 if (headerRow1 > 1 && !grouped && day == 1) {
                     continue;
                 }
                 cols.add(e.getKey());
             }
-            return cols;
         }
 
         void bindExportStyles(int textXf, int numXf) {
@@ -1122,6 +1207,35 @@ final class PpExportXmlFill {
         boolean hasCell(int row1, int col1) {
             RowEdit row = rows.get(row1);
             return row != null && row.cells.containsKey(col1);
+        }
+
+        BigDecimal numberAt(int row1, int col1) {
+            RowEdit row = rows.get(row1);
+            if (row == null) {
+                return null;
+            }
+            String cell = row.cells.get(col1);
+            if (cell == null) {
+                return null;
+            }
+            String raw;
+            if (cell.contains("t=\"inlineStr\"") || cell.contains("<is>") || cell.contains("t=\"s\"")) {
+                raw = cellText(cell);
+            } else {
+                raw = valueOf(cell);
+            }
+            if (raw == null) {
+                return null;
+            }
+            raw = raw.trim().replace(",", "");
+            if (raw.isEmpty() || "-".equals(raw)) {
+                return null;
+            }
+            try {
+                return new BigDecimal(raw);
+            } catch (NumberFormatException ex) {
+                return null;
+            }
         }
 
         void setTextPreserve(int row1, int col1, String text) {
@@ -1290,6 +1404,19 @@ final class PpExportXmlFill {
                         .replaceAll(" outlineLevel=\"\\d+\"", "");
             }
             before = before.replace(" filterMode=\"1\"", "");
+        }
+
+        /** 去掉模版自带的行分组、隐藏行和已生效的筛选，避免导出打开就是折叠。 */
+        void unfold() {
+            showAllRows();
+            before = before.replaceAll(" outlineLevel=\"\\d+\"", "")
+                    .replace(" hidden=\"1\"", "")
+                    .replace(" collapsed=\"1\"", "")
+                    .replace(" filterMode=\"1\"", "");
+        }
+
+        void dropRowsAfter(int lastRow1) {
+            rows.entrySet().removeIf(e -> e.getKey() > lastRow1);
         }
 
         void showGrid() {

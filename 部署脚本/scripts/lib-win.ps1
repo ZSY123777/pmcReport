@@ -410,10 +410,10 @@ function Invoke-LocalVersionActivate {
         [switch]$AgentOnly
     )
 
-    # Í³Ò»×ß¾«È·¼¤»î½Å±¾£º½ûÖ¹ÒþÊ½ latest¡¢½ûÖ¹Ëæ±ãÄÃµÚÒ»¸ö jar¡¢tgz ºóÇ¿ÖÆÐ´°æ±¾±ê¼Ç
+    # Í³Ò»ï¿½ß¾ï¿½È·ï¿½ï¿½ï¿½ï¿½Å±ï¿½ï¿½ï¿½ï¿½ï¿½Ö¹ï¿½ï¿½Ê½ latestï¿½ï¿½ï¿½ï¿½Ö¹ï¿½ï¿½ï¿½ï¿½Ãµï¿½Ò»ï¿½ï¿½ jarï¿½ï¿½tgz ï¿½ï¿½Ç¿ï¿½ï¿½Ð´ï¿½æ±¾ï¿½ï¿½ï¿½
     $exact = Join-Path $ScriptsDir "activate-exact-version.ps1"
     if (-not (Test-Path -LiteralPath $exact)) {
-        throw "È±ÉÙ¾«È·¼¤»î½Å±¾: $exact"
+        throw "È±ï¿½Ù¾ï¿½È·ï¿½ï¿½ï¿½ï¿½Å±ï¿½: $exact"
     }
     & $exact `
         -Version $Version `
@@ -422,7 +422,7 @@ function Invoke-LocalVersionActivate {
         -ScriptsDir $ScriptsDir `
         -AgentOnly:$AgentOnly
     if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) {
-        throw "activate-exact-version Ê§°Ü exit=$LASTEXITCODE version=$Version"
+        throw "activate-exact-version Ê§ï¿½ï¿½ exit=$LASTEXITCODE version=$Version"
     }
 }
 

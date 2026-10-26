@@ -16,6 +16,7 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFColor;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.awt.Color;
 import java.math.BigDecimal;
@@ -111,6 +112,67 @@ final class PpAchievementSheet {
         if (excelRow == 2) {
             wb.removeSheetAt(wb.getSheetIndex(SHEET_NAME));
             return;
+        }
+        for (int c = 0; c < titles.length; c++) {
+            sheet.setColumnWidth(c, (c == 1 ? 28 : 16) * 256);
+        }
+        sheet.setAutoFilter(new CellRangeAddress(0, excelRow - 2, 0, titles.length - 1));
+        sheet.createFreezePane(0, 1);
+        placeSecondToLast(wb);
+    }
+
+    /** 全量导出：与网页达成率 Tab 同源（库表 Plan/Real Input）。 */
+    static void write(Workbook wb, JdbcTemplate jdbc, String uploadUser, String versionNo, String restrictPc) {
+        if (wb == null || jdbc == null) {
+            return;
+        }
+        int existing = wb.getSheetIndex(SHEET_NAME);
+        if (existing >= 0) {
+            wb.removeSheetAt(existing);
+        }
+        List<PpAchievementQuery.Line> lines = PpAchievementQuery.load(jdbc, uploadUser, versionNo, restrictPc);
+        if (lines.isEmpty()) {
+            return;
+        }
+        Sheet sheet = wb.createSheet(SHEET_NAME);
+        CellStyle header = headerStyle(wb);
+        CellStyle text = textStyle(wb, false);
+        CellStyle date = textStyle(wb, true);
+        CellStyle qty = integerStyle(wb, text);
+        CellStyle pct = percentStyle(wb, text);
+        String[] titles = {"PC", "项目名称", "厂区", "线别", "制程", "周次", "理论Plan Input", "实投Real Input", "达成率"};
+        Row head = sheet.createRow(0);
+        for (int c = 0; c < titles.length; c++) {
+            Cell cell = head.createCell(c);
+            cell.setCellValue(titles[c]);
+            cell.setCellStyle(header);
+        }
+        int excelRow = 2;
+        for (PpAchievementQuery.Line line : lines) {
+            Row row = sheet.createRow(excelRow - 1);
+            put(row, 0, line.pc, text);
+            put(row, 1, line.projectName, text);
+            put(row, 2, line.batchQty, text);
+            put(row, 3, line.lineType, text);
+            put(row, 4, line.processStage, text);
+            Cell week = row.createCell(5);
+            if (line.weekDate != null) {
+                week.setCellValue(java.sql.Date.valueOf(line.weekDate));
+            }
+            week.setCellStyle(date);
+            Cell plan = row.createCell(6);
+            plan.setCellValue(line.planInput.doubleValue());
+            plan.setCellStyle(qty);
+            Cell real = row.createCell(7);
+            real.setCellValue(line.realInput.doubleValue());
+            real.setCellStyle(qty);
+            Cell rate = row.createCell(8);
+            if (line.planInput.compareTo(BigDecimal.ZERO) != 0) {
+                rate.setCellValue(line.realInput.divide(line.planInput, 4, java.math.RoundingMode.HALF_UP)
+                        .doubleValue());
+            }
+            rate.setCellStyle(pct);
+            excelRow++;
         }
         for (int c = 0; c < titles.length; c++) {
             sheet.setColumnWidth(c, (c == 1 ? 28 : 16) * 256);

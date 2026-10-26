@@ -6,14 +6,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** 导出「较上一版变动差异」时：版本周起点之后，且该周确有数量差。 */
+/** 导出「较上一版变动差异」时：上一可填周～下月最后周锚点（与网页 Tab 一致）。 */
 final class PpExportDiffWeekFilter {
 
     private PpExportDiffWeekFilter() {
     }
 
     static Filtered filter(List<String> weekKeys, List<String> weekLabels, List<Map<String, Object>> diffRows,
-                           LocalDate minWeek) {
+                           LocalDate windowStart, LocalDate windowEnd) {
         List<String> keys = new ArrayList<>();
         List<String> labels = new ArrayList<>();
         if (weekKeys == null) {
@@ -21,10 +21,7 @@ final class PpExportDiffWeekFilter {
         }
         for (int i = 0; i < weekKeys.size(); i++) {
             String key = weekKeys.get(i);
-            if (!weekVisible(key, minWeek) || !inCurrentAndNextMonth(key)) {
-                continue;
-            }
-            if (!weekHasDiff(diffRows, key)) {
+            if (!inDiffWindow(key, windowStart, windowEnd)) {
                 continue;
             }
             keys.add(key);
@@ -33,16 +30,21 @@ final class PpExportDiffWeekFilter {
         return new Filtered(keys, labels);
     }
 
-    /** 今天 2026/10/22 时只留 10 月四周和 11 月四周。 */
-    static boolean inCurrentAndNextMonth(String weekKey) {
+    static Filtered filter(List<String> weekKeys, List<String> weekLabels, List<Map<String, Object>> diffRows) {
+        return filter(weekKeys, weekLabels, diffRows, PpWeekWindow.diffWeekWindowStart(),
+                PpWeekWindow.diffWeekWindowEnd());
+    }
+
+    static boolean inDiffWindow(String weekKey, LocalDate start, LocalDate end) {
         if (weekKey == null || !weekKey.startsWith("W")) {
+            return true;
+        }
+        if (start == null || end == null) {
             return true;
         }
         try {
             LocalDate day = LocalDate.parse(weekKey.substring(1));
-            LocalDate start = PpWeekWindow.today().withDayOfMonth(1);
-            LocalDate end = start.plusMonths(2);
-            return !day.isBefore(start) && day.isBefore(end);
+            return !day.isBefore(start) && !day.isAfter(end);
         } catch (Exception e) {
             return true;
         }

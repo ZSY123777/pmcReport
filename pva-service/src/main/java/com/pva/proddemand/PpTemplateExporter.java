@@ -105,16 +105,30 @@ public class PpTemplateExporter {
     public PcExportWorkbook fillPcDetailWorkbook(Path templateFile, String uploadUser, String versionNo,
                                                  String restrictPc, String exportStamp, String apiBase, String mc)
             throws Exception {
-        return fillPcDetailWorkbook(templateFile, uploadUser, versionNo, restrictPc, exportStamp, apiBase, mc, null);
+        return fillPcDetailWorkbook(PvaExcelBytes.loadExcelBytes(templateFile), uploadUser, versionNo, restrictPc,
+                exportStamp, apiBase, mc, null);
+    }
+
+    public PcExportWorkbook fillPcDetailWorkbook(byte[] tplBytes, String uploadUser, String versionNo,
+                                                 String restrictPc, String exportStamp, String apiBase, String mc)
+            throws Exception {
+        return fillPcDetailWorkbook(tplBytes, uploadUser, versionNo, restrictPc, exportStamp, apiBase, mc, null);
     }
 
     public PcExportWorkbook fillPcDetailWorkbook(Path templateFile, String uploadUser, String versionNo,
                                                  String restrictPc, String exportStamp, String apiBase, String mc,
                                                  java.time.LocalDate openFrom)
             throws Exception {
+        return fillPcDetailWorkbook(PvaExcelBytes.loadExcelBytes(templateFile), uploadUser, versionNo, restrictPc,
+                exportStamp, apiBase, mc, openFrom);
+    }
+
+    public PcExportWorkbook fillPcDetailWorkbook(byte[] tplBytes, String uploadUser, String versionNo,
+                                                 String restrictPc, String exportStamp, String apiBase, String mc,
+                                                 java.time.LocalDate openFrom)
+            throws Exception {
         long t0 = System.currentTimeMillis();
-        byte[] tplBytes = PvaExcelBytes.loadExcelBytes(templateFile);
-        long loadMs = System.currentTimeMillis() - t0;
+        long loadMs = 0;
         long tTrim = System.currentTimeMillis();
         tplBytes = PpExportTemplateTrim.trimDataSheets(tplBytes, jdbc, uploadUser, versionNo);
         int detailRows = countPcRows("PP_ProdDetail", uploadUser, versionNo, restrictPc);
@@ -165,19 +179,19 @@ public class PpTemplateExporter {
             PpSheetLayout detailLayout = layoutFromSheet(detail, YIELD_HEADER_ROW);
             if (lastDetailRow >= DETAIL_DATA_START) {
                 PpExportSheetStyles.applyDetailSheet(detail, detailLayout, YIELD_HEADER_ROW, DETAIL_DATA_START,
-                        lastDetailRow, lastUsedCol(detail, YIELD_HEADER_ROW));
+                        lastDetailRow, lastUsedCol(detail, YIELD_HEADER_ROW), versionNo);
                 PpDetailExportFormulas.applyWeekFormulas(detail, detailLayout, patched.placed, patched.placedMeta,
                         patched.weekCols);
+                PpExportSheetStyles.applyPeriodQtyIntegerFormat(detail, detailLayout, DETAIL_DATA_START,
+                        lastDetailRow);
+                PpExportSheetStyles.collapseWeeksBefore(detail, YIELD_HEADER_ROW, detailLayout.itemCol + 1,
+                        PpWeekWindow.editableFrom(PpWeekWindow.today()));
             }
             if (yield != null && lastYieldRow >= YIELD_DATA_START) {
                 PpSheetLayout yLayout = layoutFromSheet(yield, YIELD_HEADER_ROW);
                 PpExportSheetStyles.scrubYieldRow2IndexCells(yield, yLayout.itemCol + 1);
                 PpExportSheetStyles.applyYieldSheet(yield, YIELD_HEADER_ROW, YIELD_DATA_START, lastYieldRow,
                         lastUsedCol(yield, YIELD_HEADER_ROW));
-            }
-            hideClosedWeeks(detail, YIELD_HEADER_ROW, openFrom);
-            if (yield != null) {
-                hideClosedWeeks(yield, YIELD_HEADER_ROW, openFrom);
             }
             long styleMs = System.currentTimeMillis() - tStyle;
             if (lastDetailRow >= DETAIL_DATA_START) {
@@ -192,7 +206,7 @@ public class PpTemplateExporter {
                 bytes = dropRowsAfterInZip(bytes, yield.getSheetName(), lastYieldRow);
             }
             long tZip0 = System.currentTimeMillis();
-            bytes = PpExportZipPost.finish(bytes);
+            bytes = PpExportZipPost.finish(bytes, versionNo);
             long zipMs = System.currentTimeMillis() - tZip0;
             log.info("pp export pc-detail loadMs={} trimMs={} openMs={} patchMs={} styleMs={} writeMs={} zipPostMs={} totalMs={}",
                     loadMs, trimMs, openMs, patchMs, styleMs, writeMs, zipMs, System.currentTimeMillis() - t0);
@@ -224,7 +238,7 @@ public class PpTemplateExporter {
         }
         long patchMs = System.currentTimeMillis() - tPatch0;
         long tZip0 = System.currentTimeMillis();
-        bytes = PpExportZipPost.finish(bytes);
+        bytes = PpExportZipPost.finish(bytes, versionNo);
         long zipMs = System.currentTimeMillis() - tZip0;
         log.info("pp export loadMs={} trimMs={} patchMs={} zipPostMs={} totalMs={}",
                 loadMs, trimMs, patchMs, zipMs, System.currentTimeMillis() - t0);
@@ -232,8 +246,8 @@ public class PpTemplateExporter {
     }
 
     /**
-     * 全量导出收尾：XML 已回填明细/良率/Beta；POI 只写「较上一版」和表头样式。
-     * 总结、项目投产汇总-月度、投产汇总-周 不进入 XML 回填，保持模版透视。
+     * 全量导出收尾：XML 回填投产明细和良率。POI 写表头样式、达成率、总结、较上一版。
+     * 周列折叠由 ZipPost 按「上周起点之前」写出 OOXML outline（今天 10/23 则折到 10/15 前）。
      */
     private byte[] finishFullExportWithPoi(byte[] xlsxBytes, String uploadUser, String versionNo) throws Exception {
         long open0 = System.currentTimeMillis();
@@ -241,6 +255,7 @@ public class PpTemplateExporter {
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             log.info("pp export full poiOpenMs={}", System.currentTimeMillis() - open0);
             removeBetaRampSheets(wb);
+            removeLabOutputSheets(wb);
             patchSummaryExportBanner(wb, versionNo);
             removeAllAutoFilters(wb);
             Sheet detail = findSheet(wb, "投产明细", "填写");
@@ -251,7 +266,12 @@ public class PpTemplateExporter {
                 int lastRow = detail.getLastRowNum() + 1;
                 if (lastRow >= DETAIL_DATA_START) {
                     PpExportSheetStyles.applyDetailSheet(detail, layout, YIELD_HEADER_ROW, DETAIL_DATA_START,
-                            lastRow, lastUsedCol(detail, YIELD_HEADER_ROW));
+                            lastRow, lastUsedCol(detail, YIELD_HEADER_ROW), versionNo);
+                    PpDetailExportFormulas.applyFromSheet(detail, layout, YIELD_HEADER_ROW, DETAIL_DATA_START,
+                            lastRow, PpModulePlanInputCalc.yields(jdbc, uploadUser, versionNo));
+                    PpExportSheetStyles.applyPeriodQtyIntegerFormat(detail, layout, DETAIL_DATA_START, lastRow);
+                    PpExportSheetStyles.collapseWeeksBefore(detail, YIELD_HEADER_ROW, layout.itemCol + 1,
+                            PpWeekWindow.editableFrom(PpWeekWindow.today()));
                 }
             }
             if (yield != null) {
@@ -264,10 +284,9 @@ public class PpTemplateExporter {
             log.info("pp export full styleMs={}", System.currentTimeMillis() - style0);
             long note0 = System.currentTimeMillis();
             if (detail != null) {
-                PpSheetLayout detailLayout = layoutFromSheet(detail, YIELD_HEADER_ROW);
-                PpAchievementSheet.write(wb, detail, detailLayout);
                 PpDetailNotes.apply(detail, jdbc, uploadUser, versionNo);
             }
+            PpAchievementSheet.write(wb, jdbc, uploadUser, versionNo, null);
             log.info("pp export full notesMs={}", System.currentTimeMillis() - note0);
             Sheet summary = findSheet(wb, "总结", null);
             if (summary != null && detail != null) {
@@ -278,17 +297,23 @@ public class PpTemplateExporter {
             }
             long diff0 = System.currentTimeMillis();
             String prevVer = PpVersionCompare.resolve(jdbc, uploadUser, versionNo, null);
-            LocalDate minWeek = PpUploadVersion.weekPeriodStart(versionNo);
+            LocalDate versionDay = PpUploadVersion.weekPeriodStart(versionNo);
+            if (versionDay == null) {
+                versionDay = PpWeekWindow.today();
+            }
+            LocalDate from = PpWeekWindow.diffWeekWindowStart();
+            LocalDate to = PpWeekWindow.diffWeekWindowEnd();
             Map<String, Object> diff = new PpProdDetailDiff(jdbc).compute(
                     uploadUser, versionNo, prevVer, null,
-                    PpProdDetailDiff.WeekColumns.ROW_WEEKS, minWeek);
+                    PpProdDetailDiff.WeekColumns.ROW_WEEKS, from, to);
             log.info("pp export full diffComputeMs={}", System.currentTimeMillis() - diff0);
             long sheet0 = System.currentTimeMillis();
             addDiffSheet(wb, diff, null);
             log.info("pp export full diffSheetMs={}", System.currentTimeMillis() - sheet0);
             moveDiffSheetToEnd(wb);
             PpAchievementSheet.placeSecondToLast(wb);
-            wb.setForceFormulaRecalculation(false);
+            moveSummarySheetToFirst(wb);
+            wb.setForceFormulaRecalculation(true);
             long write0 = System.currentTimeMillis();
             wb.write(out);
             log.info("pp export full writeMs={}", System.currentTimeMillis() - write0);
@@ -311,7 +336,7 @@ public class PpTemplateExporter {
                 if (lastRow > 0) {
                     PpSheetLayout layout = layoutFromSheet(detail, YIELD_HEADER_ROW);
                     PpExportSheetStyles.applyDetailSheet(detail, layout, YIELD_HEADER_ROW, DETAIL_DATA_START,
-                            lastRow, lastUsedCol(detail, YIELD_HEADER_ROW));
+                            lastRow, lastUsedCol(detail, YIELD_HEADER_ROW), versionNo);
                 }
             }
             log.info("pp export full detailMs={}", System.currentTimeMillis() - t1);
@@ -391,6 +416,14 @@ public class PpTemplateExporter {
             c = r1.createCell(1);
         }
         c.setCellValue(title);
+    }
+
+    /** 汇总导出：总结为第一个 sheet。 */
+    private static void moveSummarySheetToFirst(Workbook wb) {
+        Sheet summary = findSheet(wb, "总结", null);
+        if (summary != null) {
+            wb.setSheetOrder(summary.getSheetName(), 0);
+        }
     }
 
     /** 良率「填写规则」E1:N2 横合并（与 2026 模版一致）。 */
@@ -542,16 +575,9 @@ public class PpTemplateExporter {
         List<String> weeks = (List<String>) diff.get("weeks");
         @SuppressWarnings("unchecked")
         List<String> weekKeys = (List<String>) diff.get("weekKeys");
-        java.time.LocalDate minWeek = null;
-        Object minStart = diff.get("minWeekStart");
-        if (minStart != null && !String.valueOf(minStart).isEmpty()) {
-            try {
-                minWeek = java.time.LocalDate.parse(String.valueOf(minStart));
-            } catch (Exception ignored) {
-                minWeek = PpUploadVersion.weekPeriodStart(curVersion);
-            }
-        }
-        PpExportDiffWeekFilter.Filtered filtered = PpExportDiffWeekFilter.filter(weekKeys, weeks, rows, minWeek);
+        java.time.LocalDate winStart = PpWeekWindow.diffWeekWindowStart();
+        java.time.LocalDate winEnd = PpWeekWindow.diffWeekWindowEnd();
+        PpExportDiffWeekFilter.Filtered filtered = PpExportDiffWeekFilter.filter(weekKeys, weeks, rows, winStart, winEnd);
         weekKeys = filtered.weekKeys;
         weeks = filtered.weekLabels;
 
@@ -600,7 +626,7 @@ public class PpTemplateExporter {
         String scopeNote = (restrictPc == null || restrictPc.isEmpty())
                 ? "全部 PC"
                 : ("PC「" + restrictPc + "」");
-        String weekCut = minStart == null ? "" : ("  ·  自 " + minStart + " 起");
+        String weekCut = "  ·  周列 " + winStart + "～" + winEnd;
         titleCell.setCellValue("投产明细变动：现版 " + curVersion + "  vs  上一版 " + compareVer
                 + weekCut
                 + "  ·  " + scopeNote
@@ -962,6 +988,15 @@ public class PpTemplateExporter {
         }
     }
 
+    private static void removeLabOutputSheets(Workbook wb) {
+        for (int i = wb.getNumberOfSheets() - 1; i >= 0; i--) {
+            String name = wb.getSheetName(i);
+            if (name != null && name.toUpperCase(java.util.Locale.ROOT).contains("LAB") && name.contains("投产")) {
+                wb.removeSheetAt(i);
+            }
+        }
+    }
+
     /** PC 导出只保留良率、投产明细与 _PVA。 */
     private static void trimWorkbookForPcExport(Workbook wb, List<Sheet> projectSheets, Sheet yield, Sheet detail) {
         java.util.Set<String> keep = new java.util.LinkedHashSet<>();
@@ -1309,7 +1344,7 @@ public class PpTemplateExporter {
                     continue;
                 }
                 String note = rowNotes.getOrDefault(colNo, "");
-                if (!PpDetailExportFormulas.writeDbWeekQty(exportM, scopeMeta, note)) {
+                if (!PpDetailExportFormulas.writeDbWeekQty(exportM, scopeMeta, note, true)) {
                     continue;
                 }
                 manual.add(colNo);

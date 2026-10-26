@@ -20,6 +20,8 @@ public class PpSheetBrowser {
     private static final String KIND_BETA = "beta";
     private static final String KIND_YIELD = "yield";
     private static final String KIND_DETAIL = "detail";
+    private static final String KIND_ACHIEVEMENT = "achievement";
+    private static final String KIND_DIFF = "diff";
 
     private final JdbcTemplate jdbc;
 
@@ -52,6 +54,18 @@ public class PpSheetBrowser {
         if (personal) {
             return tabs;
         }
+        if (hasRows(KIND_DETAIL, uploadUser, versionNo, restrictPc, null)) {
+            Map<String, Object> ach = new LinkedHashMap<>();
+            ach.put("key", KIND_ACHIEVEMENT);
+            ach.put("name", "达成率");
+            ach.put("kind", KIND_ACHIEVEMENT);
+            tabs.add(ach);
+            Map<String, Object> diff = new LinkedHashMap<>();
+            diff.put("key", KIND_DIFF);
+            diff.put("name", "较上一版变动差异");
+            diff.put("kind", KIND_DIFF);
+            tabs.add(diff);
+        }
         List<String> types = distinctProjectTypes(uploadUser, versionNo);
         for (String pt : types) {
             if (isBetaRampName(pt)) {
@@ -81,6 +95,10 @@ public class PpSheetBrowser {
             grid = loadYield(uploadUser, versionNo, restrictPc, rowOffset, rowLimit, keyword);
         } else if (key.kind.equals(KIND_DETAIL)) {
             grid = loadDetail(uploadUser, versionNo, restrictPc, rowOffset, rowLimit, keyword);
+        } else if (key.kind.equals(KIND_ACHIEVEMENT)) {
+            grid = loadAchievement(uploadUser, versionNo, restrictPc);
+        } else if (key.kind.equals(KIND_DIFF)) {
+            grid = loadDiffSheet(uploadUser, versionNo, restrictPc);
         } else {
             throw new IllegalArgumentException("未知 Sheet：" + sheetKey);
         }
@@ -116,7 +134,7 @@ public class PpSheetBrowser {
                                          String keyword) {
         List<Map<String, Object>> raw = queryKind(KIND_BETA, uploadUser, versionNo, restrictPc, projectType, null,
                 keyword);
-        return buildGrid(raw, betaFixedColumns(), "beta", null);
+        return buildGrid(raw, betaFixedColumns(), "beta", null, versionNo);
     }
 
     private Map<String, Object> loadYield(String uploadUser, String versionNo, String restrictPc,
@@ -130,7 +148,22 @@ public class PpSheetBrowser {
         Map<String, Object> grid = loadPaged(KIND_DETAIL, uploadUser, versionNo, restrictPc, null,
                 detailFixedColumns(), "detail", rowOffset, rowLimit, keyword);
         attachDetailYields(grid, uploadUser, versionNo);
+        finalizeDetailDisplay(grid, versionNo);
         return grid;
+    }
+
+    /** 逻辑明细联动后再写月/年 Total（手填 + 公式显示值）。 */
+    @SuppressWarnings("unchecked")
+    private void finalizeDetailDisplay(Map<String, Object> grid, String versionNo) {
+        if (grid == null || !KIND_DETAIL.equals(str(grid.get("sheetKind")))) {
+            return;
+        }
+        PpDetailDisplayLink.apply(grid, versionNo);
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) grid.get("rows");
+        List<Map<String, Object>> periodColumns = (List<Map<String, Object>>) grid.get("periodColumns");
+        if (rows != null && periodColumns != null) {
+            applyDetailPeriodRollups(rows, periodColumns, List.of());
+        }
     }
 
     private Map<String, Object> loadPaged(String kind, String uploadUser, String versionNo, String restrictPc,
@@ -141,10 +174,11 @@ public class PpSheetBrowser {
         if (rowLimit == null || rowLimit <= 0) {
             List<Map<String, Object>> raw = queryKind(kind, uploadUser, versionNo, restrictPc, projectType, null,
                     keyword);
-            Map<String, Object> grid = buildGrid(raw, fixedCols, sheetKind, periodCols);
+            Map<String, Object> grid = buildGrid(raw, fixedCols, sheetKind, periodCols, versionNo);
             int total = countDistinctLines(kind, uploadUser, versionNo, restrictPc, projectType, keyword);
             grid.put("totalRowCount", total);
             grid.put("hasMoreRows", Boolean.FALSE);
+            PpVersionPeriodLayout.attachGridMeta(grid, versionNo);
             return grid;
         }
         int total = countDistinctLines(kind, uploadUser, versionNo, restrictPc, projectType, keyword);
@@ -153,12 +187,115 @@ public class PpSheetBrowser {
                 rowLimit, keyword);
         List<Map<String, Object>> raw = queryKind(kind, uploadUser, versionNo, restrictPc, projectType, lines,
                 keyword);
-        Map<String, Object> grid = buildGrid(raw, fixedCols, sheetKind, periodCols);
+        Map<String, Object> grid = buildGrid(raw, fixedCols, sheetKind, periodCols, versionNo);
         grid.put("totalRowCount", total);
         grid.put("rowOffset", offset);
         grid.put("rowLimit", rowLimit);
         grid.put("hasMoreRows", Boolean.valueOf(offset + lines.size() < total));
+        PpVersionPeriodLayout.attachGridMeta(grid, versionNo);
         return grid;
+    }
+
+    /** 汇总页「达成率」：只看本版本、版本周的上一周。计划有数且低于 98% 才列出。 */
+    private Map<String, Object> loadAchievement(String uploadUser, String versionNo, String restrictPc) {
+        LocalDate versionDay = PpUploadVersion.weekPeriodStart(versionNo);
+        if (versionDay == null) {
+            versionDay = PpWeekWindow.today();
+        }
+        LocalDate target = PpWeekWindow.editableFrom(versionDay);
+        List<Map<String, Object>> cols = new ArrayList<>();
+        addCol(cols, "PC", "PC", 88);
+        addCol(cols, "ProjectName", "项目名称", 180);
+        addCol(cols, "BatchQty", "厂区", 72);
+        addCol(cols, "LineType", "线别", 80);
+        addCol(cols, "ProcessStage", "制程", 80);
+        addCol(cols, "WeekLabel", "周次", 110);
+        addCol(cols, "PlanInput", "理论Plan Input", 120);
+        addCol(cols, "RealInput", "实投Real Input", 120);
+        addCol(cols, "Rate", "达成率", 90);
+        Map<String, Object> grid = new LinkedHashMap<>();
+        grid.put("fixedColumns", cols);
+        grid.put("periodColumns", Collections.emptyList());
+        grid.put("sheetKind", KIND_ACHIEVEMENT);
+        grid.put("sheetHint", "只看本版本 " + versionNo + " 的上一周"
+                + (target == null ? "" : " " + target));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (PpAchievementQuery.Line line : PpAchievementQuery.load(jdbc, uploadUser, versionNo, restrictPc)) {
+            rows.add(line.toGridRow());
+        }
+        grid.put("rows", rows);
+        grid.put("rowCount", rows.size());
+        grid.put("totalRowCount", rows.size());
+        grid.put("hasMoreRows", Boolean.FALSE);
+        return grid;
+    }
+
+    /** 汇总页「较上一版变动差异」：只比 Plan Input，版本日所在月和下一月。 */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> loadDiffSheet(String uploadUser, String versionNo, String restrictPc) {
+        String prev = PpVersionCompare.resolve(jdbc, uploadUser, versionNo, null);
+        LocalDate from = PpWeekWindow.diffWeekWindowStart();
+        LocalDate to = PpWeekWindow.diffWeekWindowEnd();
+        Map<String, Object> diff = new PpProdDetailDiff(jdbc).compute(uploadUser, versionNo, prev, restrictPc,
+                PpProdDetailDiff.WeekColumns.ROW_WEEKS, from, to);
+        List<String> weekKeys = diff.get("weekKeys") instanceof List ? (List<String>) diff.get("weekKeys") : List.of();
+        List<String> weekLabels = diff.get("weeks") instanceof List ? (List<String>) diff.get("weeks") : List.of();
+        String prevName = prev == null ? "上版" : prev;
+        List<Map<String, Object>> fixedCols = new ArrayList<>();
+        for (PpProdDetailDiffMeta.Field field : PpProdDetailDiffMeta.FIELDS) {
+            addCol(fixedCols, field.key(), field.label(), diffMetaColWidth(field.key()));
+        }
+        List<Map<String, Object>> periodCols = new ArrayList<>();
+        for (int i = 0; i < weekKeys.size(); i++) {
+            String label = i < weekLabels.size() ? weekLabels.get(i) : weekKeys.get(i);
+            addCol(periodCols, "p_" + i, label + "·" + prevName, 76);
+            addCol(periodCols, "c_" + i, label + "·" + versionNo, 76);
+            addCol(periodCols, "d_" + i, label + "差", 58);
+        }
+        addCol(periodCols, "netDiff", "净差", 64);
+        List<Map<String, Object>> srcRows = diff.get("rows") instanceof List
+                ? (List<Map<String, Object>>) diff.get("rows") : List.of();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map<String, Object> src : srcRows) {
+            Map<String, Object> meta = src.get("meta") instanceof Map
+                    ? (Map<String, Object>) src.get("meta") : Map.of();
+            Map<String, Object> row = new LinkedHashMap<>();
+            for (PpProdDetailDiffMeta.Field field : PpProdDetailDiffMeta.FIELDS) {
+                row.put(field.key(), meta.get(field.key()) == null ? "" : String.valueOf(meta.get(field.key())));
+            }
+            Map<String, Map<String, BigDecimal>> weeks = src.get("weekCells") instanceof Map
+                    ? (Map<String, Map<String, BigDecimal>>) src.get("weekCells") : Map.of();
+            for (int i = 0; i < weekKeys.size(); i++) {
+                Map<String, BigDecimal> cell = weeks.get(weekKeys.get(i));
+                row.put("p_" + i, cell == null ? "" : plain(cell.get("prev")));
+                row.put("c_" + i, cell == null ? "" : plain(cell.get("cur")));
+                row.put("d_" + i, cell == null ? "" : plain(cell.get("diff")));
+            }
+            row.put("netDiff", plain(src.get("netDiff") instanceof BigDecimal
+                    ? (BigDecimal) src.get("netDiff") : null));
+            rows.add(row);
+        }
+        Map<String, Object> grid = new LinkedHashMap<>();
+        grid.put("fixedColumns", fixedCols);
+        grid.put("periodColumns", periodCols);
+        grid.put("rows", rows);
+        grid.put("rowCount", rows.size());
+        grid.put("totalRowCount", rows.size());
+        grid.put("hasMoreRows", Boolean.FALSE);
+        grid.put("sheetKind", KIND_DIFF);
+        grid.put("periodFoldEnabled", Boolean.FALSE);
+        grid.put("sheetHint", "只比 Plan Input。周列 " + from + "～" + to + "（与导出一致），对比上一版 " + prevName);
+        if (diff.get("message") != null) {
+            grid.put("sheetHint", String.valueOf(diff.get("message")));
+        }
+        return grid;
+    }
+
+    private static String plain(BigDecimal v) {
+        if (v == null) {
+            return "";
+        }
+        return v.stripTrailingZeros().toPlainString();
     }
 
     private List<Map<String, Object>> queryKind(String kind, String uploadUser, String versionNo,
@@ -193,9 +330,9 @@ public class PpSheetBrowser {
                     + "ProcessStage, ProcessSub, PeriodColNo, PeriodKind, PeriodLabel, PeriodDate, " + valueCol
                     + " AS CellValue";
         } else {
-            selectCols = "RowNo, Item, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType, "
-                    + "ProcessStage, ProcessSub, PriorityLevel, PeriodColNo, PeriodKind, PeriodLabel, PeriodDate, "
-                    + valueCol + " AS CellValue, NoteText";
+            selectCols = "RowNo, JoinColB, Item, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, "
+                    + "LineType, ProcessStage, ProcessSub, PriorityLevel, PeriodColNo, PeriodKind, PeriodLabel, "
+                    + "PeriodDate, " + valueCol + " AS CellValue, NoteText";
         }
         StringBuilder sql = new StringBuilder("SELECT " + selectCols + " FROM dbo." + table
                 + " WHERE UploadUser=? AND VersionNo=?");
@@ -218,11 +355,13 @@ public class PpSheetBrowser {
     }
 
     private Map<String, Object> buildGrid(List<Map<String, Object>> raw, List<Map<String, Object>> fixedCols,
-                                          String sheetKind, List<Map<String, Object>> periodColumnsPreset) {
+                                          String sheetKind, List<Map<String, Object>> periodColumnsPreset,
+                                          String versionNo) {
         Map<Integer, PeriodCol> periodMap = new TreeMap<>();
         Map<String, Map<String, Object>> rowMap = new LinkedHashMap<>();
+        PpVersionPeriodLayout.Context layout = PpVersionPeriodLayout.fromVersion(versionNo);
         for (Map<String, Object> r : raw) {
-            int colNo = intVal(r.get("PeriodColNo"));
+            int colNo = resolvePeriodColNo(r, sheetKind, layout);
             periodMap.putIfAbsent(colNo, periodOf(r));
             String rk = rowKey(r);
             Map<String, Object> row = rowMap.computeIfAbsent(rk, k -> metaRow(r, sheetKind));
@@ -285,8 +424,9 @@ public class PpSheetBrowser {
             return;
         }
         StringBuilder sql = new StringBuilder(
-                "SELECT ProjectName, ProjectCode, ProcessStage, LineType, PeriodDate, YieldValue FROM dbo.PP_Yield "
-                        + "WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK' AND ProjectName IN (");
+                "SELECT JoinColB, ProjectName, ProjectCode, BatchQty, ProcessStage, LineType, PeriodDate, "
+                        + "YieldValue FROM dbo.PP_Yield WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK' "
+                        + "AND ProjectName IN (");
         List<Object> args = new ArrayList<>();
         args.add(uploadUser);
         args.add(versionNo);
@@ -307,8 +447,7 @@ public class PpSheetBrowser {
             if (d == null || y == null) {
                 continue;
             }
-            String key = str(row.get("ProjectName")) + "|" + str(row.get("ProjectCode")) + "|"
-                    + str(row.get("ProcessStage")) + "|" + d;
+            String key = PpYieldMatch.rateKey(row, d);
             int score = yieldLineRank(str(row.get("LineType")));
             Integer prev = rank.get(key);
             if (prev == null || score >= prev) {
@@ -337,6 +476,7 @@ public class PpSheetBrowser {
         m.put("PM", str(r.get("PM")));
         m.put("ProjectName", str(r.get("ProjectName")));
         m.put("ProjectCode", str(r.get("ProjectCode")));
+        m.put("JoinColB", str(r.get("JoinColB")));
         m.put("BatchQty", PpFactoryField.excelText(r.get("BatchQty")));
         m.put("LineType", str(r.get("LineType")));
         m.put("ProcessStage", str(r.get("ProcessStage")));
@@ -383,6 +523,28 @@ public class PpSheetBrowser {
         }
         addCol(cols, "Item", "Item", 100);
         return cols;
+    }
+
+    private static int diffMetaColWidth(String key) {
+        if ("ProjectName".equals(key)) {
+            return 112;
+        }
+        if ("ProjectCode".equals(key)) {
+            return 72;
+        }
+        if ("ProductFamily".equals(key)) {
+            return 72;
+        }
+        if ("ProcessStage".equals(key) || "LineType".equals(key)) {
+            return 64;
+        }
+        if ("Item".equals(key)) {
+            return 80;
+        }
+        if ("PC".equals(key)) {
+            return 56;
+        }
+        return 52;
     }
 
     private static void addCol(List<Map<String, Object>> cols, String key, String label, int width) {
@@ -478,11 +640,66 @@ public class PpSheetBrowser {
         appendScopeFilters(kind, sql, args, uploadUser, versionNo, restrictPc, projectType);
         sql.append(" ORDER BY PeriodColNo");
         List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), args.toArray());
-        List<Map<String, Object>> cols = new ArrayList<>();
+        Map<Integer, Map<String, Object>> byCol = new TreeMap<>();
         for (Map<String, Object> r : rows) {
+            int colNo = intVal(r.get("PeriodColNo"));
+            Map<String, Object> prev = byCol.get(colNo);
+            if (prev == null || betterPeriodMeta(r, prev)) {
+                byCol.put(colNo, r);
+            }
+        }
+        if (KIND_DETAIL.equals(kind)) {
+            return PpVersionPeriodLayout.fromVersion(versionNo).detailPeriodColumns();
+        }
+        if (KIND_YIELD.equals(kind)) {
+            return PpVersionPeriodLayout.fromVersion(versionNo).yieldPeriodColumns();
+        }
+        List<Map<String, Object>> cols = new ArrayList<>();
+        for (Map<String, Object> r : byCol.values()) {
             cols.add(periodColToMap(periodOf(r)));
         }
         return cols;
+    }
+
+    private static int resolvePeriodColNo(Map<String, Object> r, String sheetKind,
+                                          PpVersionPeriodLayout.Context layout) {
+        if (!KIND_DETAIL.equals(sheetKind) && !KIND_YIELD.equals(sheetKind)) {
+            return intVal(r.get("PeriodColNo"));
+        }
+        String kind = str(r.get("PeriodKind")).toUpperCase(Locale.ROOT);
+        String label = str(r.get("PeriodLabel"));
+        LocalDate week = weekDateOfRawPeriod(r);
+        if (week != null) {
+            int canon = layout.resolveWeekColNo(week);
+            if (canon > 0) {
+                return canon;
+            }
+        }
+        if (KIND_DETAIL.equals(sheetKind)) {
+            if (isYearTotalLabel(kind, label)) {
+                int y = yearOfTotalLabel(label);
+                int canon = PpFixedPeriodLayout.colNoForYearTotal(y, layout.baseYear);
+                if (canon > 0) {
+                    return canon;
+                }
+            }
+            if (isMonthBandLabel(kind, label)) {
+                int canon = PpFixedPeriodLayout.colNoForMonthBand(label, layout.baseYear, layout.prependPriorDec22);
+                if (canon > 0) {
+                    return canon;
+                }
+            }
+        }
+        return intVal(r.get("PeriodColNo"));
+    }
+
+    /** 同一 PeriodColNo 多条时，优先带 yyyy/m/d 表头的周列定义。 */
+    private static boolean betterPeriodMeta(Map<String, Object> row, Map<String, Object> prev) {
+        LocalDate d = parseLabelWeekDate(str(row.get("PeriodLabel")));
+        if (d != null) {
+            return parseLabelWeekDate(str(prev.get("PeriodLabel"))) == null;
+        }
+        return false;
     }
 
     private static Map<String, Object> periodColToMap(PeriodCol pc) {
@@ -612,7 +829,7 @@ public class PpSheetBrowser {
             throw new IllegalArgumentException("缺少 sheetKey");
         }
         String k = sheetKey.trim();
-        if (KIND_YIELD.equals(k) || KIND_DETAIL.equals(k)) {
+        if (KIND_YIELD.equals(k) || KIND_DETAIL.equals(k) || KIND_ACHIEVEMENT.equals(k) || KIND_DIFF.equals(k)) {
             ParsedKey p = new ParsedKey();
             p.kind = k;
             return p;
@@ -648,8 +865,207 @@ public class PpSheetBrowser {
             }
         }
         pc.label = label;
-        pc.periodDate = toLocalDate(r.get("PeriodDate"));
+        LocalDate fromLabel = parseLabelWeekDate(label);
+        LocalDate stored = toLocalDate(r.get("PeriodDate"));
+        if (fromLabel != null) {
+            pc.periodDate = fromLabel;
+        } else {
+            pc.periodDate = stored;
+        }
         return pc;
+    }
+
+    private static LocalDate parseLabelWeekDate(String label) {
+        return PpPeriodHeader.parseWeekLabel(label);
+    }
+
+    /**
+     * 2026 Total 等：对该自然年全部周列求和（与折叠/可见列无关），与导出 SUM 周段一致。
+     */
+    private static void applyDetailPeriodRollups(List<Map<String, Object>> rows,
+                                                 List<Map<String, Object>> periodCols,
+                                                 List<Map<String, Object>> raw) {
+        if (rows.isEmpty()) {
+            return;
+        }
+        Map<Integer, LocalDate> weekByCol = new TreeMap<>();
+        List<int[]> yearTotals = new ArrayList<>();
+        List<int[]> monthTargets = new ArrayList<>();
+        for (Map<String, Object> col : periodCols) {
+            int colNo = colNoFromPeriodKey(str(col.get("key")));
+            if (colNo < 0) {
+                continue;
+            }
+            String kind = str(col.get("kind")).toUpperCase(Locale.ROOT);
+            String label = str(col.get("label"));
+            LocalDate weekDate = weekDateOfPeriodCol(col);
+            if (isDetailWeekColumn(kind, label, weekDate)) {
+                if (weekDate != null) {
+                    weekByCol.put(colNo, weekDate);
+                }
+                continue;
+            }
+            if (isYearTotalLabel(kind, label)) {
+                yearTotals.add(new int[] { colNo, yearOfTotalLabel(label) });
+            } else if (isMonthBandLabel(kind, label)) {
+                int month = monthFromLabel(label);
+                int bandYear = yearFromMonthBandLabel(label);
+                monthTargets.add(new int[] { colNo, month, bandYear });
+            }
+        }
+        for (Map<String, Object> r : raw) {
+            if (!"WEEK".equalsIgnoreCase(str(r.get("PeriodKind")))) {
+                continue;
+            }
+            int colNo = intVal(r.get("PeriodColNo"));
+            LocalDate d = weekDateOfRawPeriod(r);
+            if (d != null) {
+                weekByCol.put(colNo, d);
+            }
+        }
+        for (Map<String, Object> row : rows) {
+            for (int[] yt : yearTotals) {
+                int year = yt[1];
+                if (year <= 0) {
+                    continue;
+                }
+                BigDecimal sum = sumWeekValues(row, weekByCol, year, 0);
+                if (sum != null) {
+                    row.put(periodField(yt[0]), formatNum(sum));
+                }
+            }
+            for (int[] mt : monthTargets) {
+                int month = mt[1];
+                int bandYear = mt.length > 2 ? mt[2] : 0;
+                if (month <= 0) {
+                    continue;
+                }
+                BigDecimal sum = sumWeekValues(row, weekByCol, bandYear, month);
+                if (sum != null) {
+                    row.put(periodField(mt[0]), formatNum(sum));
+                }
+            }
+        }
+    }
+
+    private static LocalDate weekDateOfPeriodCol(Map<String, Object> col) {
+        LocalDate fromLabel = parseLabelWeekDate(str(col.get("label")));
+        LocalDate stored = toLocalDate(col.get("periodDate"));
+        if (fromLabel != null) {
+            return fromLabel;
+        }
+        return stored;
+    }
+
+    private static LocalDate weekDateOfRawPeriod(Map<String, Object> r) {
+        LocalDate fromLabel = parseLabelWeekDate(str(r.get("PeriodLabel")));
+        if (fromLabel != null) {
+            return fromLabel;
+        }
+        return toLocalDate(r.get("PeriodDate"));
+    }
+
+    private static boolean isDetailWeekColumn(String kind, String label, LocalDate weekDate) {
+        if (isYearTotalLabel(kind, label) || isMonthBandLabel(kind, label)) {
+            return false;
+        }
+        if ("WEEK".equals(kind)) {
+            return true;
+        }
+        return weekDate != null || parseLabelWeekDate(label) != null;
+    }
+
+    private static boolean isYearTotalLabel(String kind, String label) {
+        if ("YEAR_TOTAL".equals(kind)) {
+            return true;
+        }
+        return java.util.regex.Pattern.compile(".*total.*", java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(label).matches();
+    }
+
+    private static boolean isMonthBandLabel(String kind, String label) {
+        if ("MONTH".equals(kind)) {
+            return true;
+        }
+        if (label == null) {
+            return false;
+        }
+        String t = label.trim();
+        if (java.util.regex.Pattern.compile("^\\s*(\\d{1,2})\\s*月\\s*$").matcher(t).matches()) {
+            return true;
+        }
+        return java.util.regex.Pattern.compile("(?i)^(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)-\\d{2}\\s*$")
+                .matcher(t).matches();
+    }
+
+    private static int yearOfTotalLabel(String label) {
+        if (label == null) {
+            return 0;
+        }
+        java.util.regex.Matcher full = java.util.regex.Pattern.compile("(20\\d{2})").matcher(label);
+        if (full.find()) {
+            return Integer.parseInt(full.group(1));
+        }
+        java.util.regex.Matcher y = java.util.regex.Pattern.compile("(?i)y(\\d{2})").matcher(label);
+        if (y.find()) {
+            return 2000 + Integer.parseInt(y.group(1));
+        }
+        return 0;
+    }
+
+    private static int monthFromLabel(String label) {
+        return PpFixedPeriodLayout.monthIndexFromBandLabel(label == null ? "" : label.trim());
+    }
+
+    private static int yearFromMonthBandLabel(String label) {
+        return PpFixedPeriodLayout.yearFromBandLabel(label == null ? "" : label.trim());
+    }
+
+    private static int colNoFromPeriodKey(String key) {
+        if (key == null || !key.startsWith("p")) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(key.substring(1));
+        } catch (NumberFormatException ex) {
+            return -1;
+        }
+    }
+
+    private static BigDecimal sumWeekValues(Map<String, Object> row, Map<Integer, LocalDate> weekByCol,
+                                            int year, int month) {
+        BigDecimal sum = BigDecimal.ZERO;
+        boolean any = false;
+        for (Map.Entry<Integer, LocalDate> e : weekByCol.entrySet()) {
+            LocalDate d = e.getValue();
+            if (year > 0 && d.getYear() != year) {
+                continue;
+            }
+            if (month > 0 && d.getMonthValue() != month) {
+                continue;
+            }
+            BigDecimal v = parseQty(row.get(periodField(e.getKey())));
+            if (v != null) {
+                sum = sum.add(v);
+                any = true;
+            }
+        }
+        return any ? sum : null;
+    }
+
+    private static BigDecimal parseQty(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        String t = String.valueOf(raw).trim().replace(",", "");
+        if (t.isEmpty() || "-".equals(t)) {
+            return null;
+        }
+        try {
+            return new BigDecimal(t);
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     private static int intVal(Object o) {

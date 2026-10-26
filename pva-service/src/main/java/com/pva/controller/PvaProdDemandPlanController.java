@@ -73,7 +73,7 @@ public class PvaProdDemandPlanController {
     public Result<Map<String, Object>> importExcel(
             @RequestParam(value = "mc", required = false) String mc,
             @RequestParam("file") MultipartFile file) throws Exception {
-        return Result.success("导入完成", service.importExcel(mc, file));
+        return Result.success("导入完成（整本可传，仅良率+投产明细写入库）", service.importExcel(mc, file));
     }
 
     @GetMapping("/export")

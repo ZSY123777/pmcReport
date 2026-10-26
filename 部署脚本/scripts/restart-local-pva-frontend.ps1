@@ -44,6 +44,14 @@ try {
     if ((-not (Test-Path -LiteralPath $pvaJar))) {
         throw "pva mvn package failed, jar missing, see $mvnLog"
     }
+    $ppTpl = Join-Path $pvaDir "src\main\resources\excel\PP_ProdDemandPlan_template.xlsx"
+    $repackPy = Join-Path $pvaDir "scripts\repack-pp-template-into-jar.py"
+    if ((Test-Path -LiteralPath $ppTpl) -and (Test-Path -LiteralPath $repackPy)) {
+        python $repackPy $pvaJar $ppTpl
+        if ($LASTEXITCODE -ne 0) {
+            throw "repack PP template into jar failed (exit $LASTEXITCODE)"
+        }
+    }
 } finally {
     Pop-Location
 }

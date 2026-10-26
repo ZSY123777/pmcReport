@@ -50,4 +50,35 @@ class PpYearMonthFormulaTest {
             assertTrue(!y27.contains("U4") && !y27.contains("V4"), "2027Total should roll up month cols, not weeks: " + y27);
         }
     }
+
+    /** 模版形态：周日期在第 1 行，第 2 行空，第 3 行占位 0，年度合计在第 1 行。 */
+    @Test
+    void yearTotalSumsAll2026WeeksFromRow1DateBand() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet sh = wb.createSheet("detail");
+            Row band = sh.createRow(0);
+            Row head = sh.createRow(2);
+            int col = 19;
+            for (int m = 1; m <= 12; m++) {
+                for (int d : new int[] { 1, 8, 15, 22 }) {
+                    band.createCell(col).setCellValue(" 2026/" + m + "/" + d);
+                    head.createCell(col).setCellValue(0);
+                    col++;
+                }
+            }
+            int totalCol = col;
+            band.createCell(totalCol).setCellValue("Y26 total");
+            head.createCell(totalCol).setCellValue(0);
+            sh.createRow(3);
+
+            PpExportSheetStyles.writeYearTotalFormulas(sh, 3, 4, 4);
+
+            String formula = sh.getRow(3).getCell(totalCol).getCellFormula();
+            assertNotNull(formula);
+            assertTrue(formula.startsWith("SUM("), formula);
+            assertTrue(formula.contains("S4:") || formula.contains("T4:"), formula);
+            String lastWeek = PpExportTemplateTrim.columnName(col - 1) + "4";
+            assertTrue(formula.contains(lastWeek), "should sum through last 2026 week: " + formula);
+        }
+    }
 }

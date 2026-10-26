@@ -15,20 +15,16 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 总结表周数量改为对「投产明细（填写）」的 SUMIFS。
- * 上面的表是产品组不是相干的全部；下面的表只算相干。input 达成为上一行 Real / 再上一行 Plan。
+ * ÃÂ¦ÃÂÃÂ»ÃÂ§ÃÂ»ÃÂÃÂ¨ÃÂ¡ÃÂ¨ÃÂ¥ÃÂÃÂ¨ÃÂ¦ÃÂÃÂ°ÃÂ©ÃÂÃÂÃÂ¥ÃÂÃÂÃÂ¦ÃÂÃÂÃÂ¥ÃÂ¯ÃÂ¹ÃÂ£ÃÂÃÂÃÂ¦ÃÂÃÂÃÂ¤ÃÂºÃÂ§ÃÂ¦ÃÂÃÂÃÂ§ÃÂ»ÃÂÃÂ¯ÃÂ¼ÃÂÃÂ¥ÃÂ¡ÃÂ«ÃÂ¥ÃÂÃÂÃÂ¯ÃÂ¼ÃÂÃÂ£ÃÂÃÂÃÂ§ÃÂÃÂ SUMIFSÃÂ£ÃÂÃÂ
+ * ÃÂ¤ÃÂ¸ÃÂÃÂ©ÃÂÃÂ¢ÃÂ§ÃÂÃÂÃÂ¨ÃÂ¡ÃÂ¨ÃÂ¦ÃÂÃÂ¯ÃÂ¤ÃÂºÃÂ§ÃÂ¥ÃÂÃÂÃÂ§ÃÂ»ÃÂÃÂ¤ÃÂ¸ÃÂÃÂ¦ÃÂÃÂ¯ÃÂ§ÃÂÃÂ¸ÃÂ¥ÃÂ¹ÃÂ²ÃÂ§ÃÂÃÂÃÂ¥ÃÂÃÂ¨ÃÂ©ÃÂÃÂ¨ÃÂ¯ÃÂ¼ÃÂÃÂ¤ÃÂ¸ÃÂÃÂ©ÃÂÃÂ¢ÃÂ§ÃÂÃÂÃÂ¨ÃÂ¡ÃÂ¨ÃÂ¥ÃÂÃÂªÃÂ§ÃÂ®ÃÂÃÂ§ÃÂÃÂ¸ÃÂ¥ÃÂ¹ÃÂ²ÃÂ£ÃÂÃÂinput ÃÂ¨ÃÂ¾ÃÂ¾ÃÂ¦ÃÂÃÂÃÂ¤ÃÂ¸ÃÂºÃÂ¤ÃÂ¸ÃÂÃÂ¤ÃÂ¸ÃÂÃÂ¨ÃÂ¡ÃÂ Real / ÃÂ¥ÃÂÃÂÃÂ¤ÃÂ¸ÃÂÃÂ¤ÃÂ¸ÃÂÃÂ¨ÃÂ¡ÃÂ PlanÃÂ£ÃÂÃÂ
  */
 final class PpSummaryFormulas {
 
     private static final int SUMMARY_HEADER_ROW_0 = 2;
-    private static final int WEEK_COL_0 = 7;
-    private static final int BATCH_COL_0 = 1;
-    private static final int LINE_COL_0 = 2;
-    private static final int PROCESS_COL_0 = 3;
-    private static final int SECTION_COL_0 = 5;
-    private static final int ITEM_COL_0 = 6;
     private static final Pattern MD = Pattern.compile("^(\\d{1,2})/(\\d{1,2})$");
     private static final Pattern YMD = Pattern.compile("^(20\\d{2})[/-](\\d{1,2})[/-](\\d{1,2})$");
+    private static final Pattern ROW_KEY = Pattern.compile(
+            "(?i)(?<![0-9])(1000-xjy|5000|1000)(?![0-9])\\s*(lab|mfg)?\\s*(module\\w*|\u5149\u5b66|optical)?");
 
     private PpSummaryFormulas() {
     }
@@ -42,31 +38,41 @@ final class PpSummaryFormulas {
         if (detailWeeks.isEmpty()) {
             return;
         }
-        int headerYear = firstExplicitYear(summary.getRow(SUMMARY_HEADER_ROW_0));
+        int[] cols = detectCols(summary);
+        int labelCol0 = cols[0];
+        int itemCol0 = cols[1];
+        int weekFrom0 = cols[2];
+        int headerYear = firstExplicitYear(summary.getRow(SUMMARY_HEADER_ROW_0), weekFrom0);
         String quoted = "'" + detail.getSheetName().replace("'", "''") + "'";
         String section = null;
+        String label = "";
         int last = Math.max(summary.getLastRowNum(), SUMMARY_HEADER_ROW_0);
         for (int r = SUMMARY_HEADER_ROW_0; r <= last; r++) {
             Row row = summary.getRow(r);
             if (row == null) {
                 continue;
             }
-            String marker = sectionMarker(row);
+            String marker = markerInRow(row, itemCol0);
             if (marker != null) {
                 section = marker;
             }
-            String item = text(row, ITEM_COL_0);
+            String rowLabel = text(row, labelCol0);
+            if (parseRowKey(rowLabel) != null) {
+                label = rowLabel;
+            }
+            String item = text(row, itemCol0);
             if (isRate(item)) {
-                writeRate(summary, row, r + 1);
+                writeRate(summary, row, r + 1, weekFrom0, headerYear);
                 continue;
             }
-            if (!isPlanOrReal(item) || section == null) {
+            String[] key = parseRowKey(label);
+            if (!isPlanOrReal(item) || key == null || section == null) {
                 continue;
             }
             Row header = summary.getRow(SUMMARY_HEADER_ROW_0);
-            short cols = header == null ? 0 : header.getLastCellNum();
-            for (int c = WEEK_COL_0; c < cols; c++) {
-                LocalDate day = headerDate(header == null ? null : header.getCell(c), headerYear, c);
+            short headerLast = header == null ? 0 : header.getLastCellNum();
+            for (int c = weekFrom0; c < headerLast; c++) {
+                LocalDate day = headerDate(header == null ? null : header.getCell(c), headerYear, c, weekFrom0);
                 Integer detailCol1 = day == null ? null : detailWeeks.get(day);
                 if (detailCol1 == null) {
                     continue;
@@ -75,27 +81,63 @@ final class PpSummaryFormulas {
                 if (cell == null) {
                     cell = row.createCell(c);
                 }
-                cell.setCellFormula(sumifs(quoted, r + 1, detailDataStart1, detailDataEnd1, detailCol1, layout, section));
+                cell.setCellFormula(sumifs(quoted, r + 1, itemCol0, detailDataStart1, detailDataEnd1,
+                        detailCol1, layout, section, key[0], key[1], key[2]));
             }
         }
     }
 
     static String sumifs(String quotedSheet, int summaryRow1, int dataStart1, int dataEnd1, int weekCol1,
                          PpSheetLayout layout, String section) {
+        return sumifs(quotedSheet, summaryRow1, 2, dataStart1, dataEnd1, weekCol1, layout, section,
+                "1000", "Lab", "Module");
+    }
+
+    static String sumifs(String quotedSheet, int summaryRow1, int itemCol0, int dataStart1, int dataEnd1,
+                         int weekCol1, PpSheetLayout layout, String section,
+                         String factory, String line, String process) {
         String week = range(quotedSheet, weekCol1, dataStart1, dataEnd1);
         String batch = range(quotedSheet, layout.batchQtyCol + 1, dataStart1, dataEnd1);
-        String line = range(quotedSheet, layout.lineTypeCol + 1, dataStart1, dataEnd1);
+        String lineR = range(quotedSheet, layout.lineTypeCol + 1, dataStart1, dataEnd1);
         String proc = range(quotedSheet, layout.processStageCol + 1, dataStart1, dataEnd1);
         String item = range(quotedSheet, layout.itemCol + 1, dataStart1, dataEnd1);
         String family = range(quotedSheet, layout.productFamilyCol + 1, dataStart1, dataEnd1);
-        String base = week + "," + batch + ",B" + summaryRow1 + "," + line + ",C" + summaryRow1 + ","
-                + proc + ",D" + summaryRow1 + "," + item + ",G" + summaryRow1;
-        String coherent = "SUMIFS(" + base + "," + family + ",\"*相干*\")-SUMIFS(" + base + "," + family
-                + ",\"*非相干*\")";
-        if ("相干".equals(section)) {
+        String itemCell = PpExportTemplateTrim.columnName(itemCol0 + 1) + summaryRow1;
+        StringBuilder base = new StringBuilder();
+        base.append(week).append(",").append(item).append(",").append(itemCell);
+        if (factory != null && !factory.isEmpty()) {
+            base.append(",").append(batch).append(",\"").append(factory.replace("\"", "")).append("\"");
+        }
+        if (line != null && !line.isEmpty()) {
+            base.append(",").append(lineR).append(",\"").append(line.replace("\"", "")).append("\"");
+        }
+        if (process != null && !process.isEmpty()) {
+            base.append(",").append(proc).append(",\"").append(process.replace("\"", "")).append("\"");
+        }
+        String all = "SUMIFS(" + base + ")";
+        String coherent = "SUMIFS(" + base + "," + family + ",\"*\u76f8\u5e72*\")-SUMIFS(" + base + ","
+                + family + ",\"*\u975e\u76f8\u5e72*\")";
+        if ("\u76f8\u5e72".equals(section)) {
             return coherent;
         }
-        return "SUMIFS(" + base + ")-(" + coherent + ")";
+        return all + "-(" + coherent + ")";
+    }
+
+    static String[] parseRowKey(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        Matcher m = ROW_KEY.matcher(raw.replace("\u3000", " ").trim());
+        if (!m.find()) {
+            return null;
+        }
+        String factory = m.group(1).toUpperCase().startsWith("1000-X") ? "1000-XJY" : m.group(1);
+        String line = m.group(2) == null ? "" : capitalizeLine(m.group(2));
+        String process = normalizeProcess(m.group(3));
+        if (factory.isEmpty()) {
+            return null;
+        }
+        return new String[]{factory, line, process};
     }
 
     static LocalDate parseLooseDate(String raw, Integer bareYear) {
@@ -131,6 +173,9 @@ final class PpSummaryFormulas {
         short last = header.getLastCellNum();
         for (int c = 0; c < last; c++) {
             LocalDate d = PpExportSheetStyles.dateAt(header.getCell(c));
+            if (d == null) {
+                d = parseLooseDate(text(header, c), null);
+            }
             if (d != null) {
                 map.putIfAbsent(d, c + 1);
             }
@@ -138,12 +183,51 @@ final class PpSummaryFormulas {
         return map;
     }
 
-    private static int firstExplicitYear(Row header) {
+    private static int[] detectCols(Sheet summary) {
+        int itemCol = 2;
+        int labelCol = 1;
+        int weekFrom = 3;
+        int last = Math.max(summary.getLastRowNum(), 4);
+        for (int r = 3; r <= Math.min(last, 50); r++) {
+            Row row = summary.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            for (int c = 0; c <= 8; c++) {
+                String t = text(row, c);
+                if (isPlanOrReal(t) || isRate(t)) {
+                    itemCol = c;
+                    break;
+                }
+            }
+        }
+        for (int c = 0; c <= itemCol; c++) {
+            for (int r = 3; r <= Math.min(last, 50); r++) {
+                if (parseRowKey(text(summary.getRow(r), c)) != null) {
+                    labelCol = c;
+                    break;
+                }
+            }
+        }
+        Row header = summary.getRow(SUMMARY_HEADER_ROW_0);
+        if (header != null) {
+            short cols = header.getLastCellNum();
+            for (int c = 0; c < cols; c++) {
+                if (headerDate(header.getCell(c), 2026, c, 0) != null) {
+                    weekFrom = c;
+                    break;
+                }
+            }
+        }
+        return new int[]{labelCol, itemCol, weekFrom};
+    }
+
+    private static int firstExplicitYear(Row header, int weekFrom0) {
         if (header == null) {
             return LocalDate.now().getYear();
         }
         short last = header.getLastCellNum();
-        for (int c = WEEK_COL_0; c < last; c++) {
+        for (int c = weekFrom0; c < last; c++) {
             LocalDate d = PpExportSheetStyles.dateAt(header.getCell(c));
             if (d != null) {
                 return d.getYear();
@@ -156,7 +240,7 @@ final class PpSummaryFormulas {
         return LocalDate.now().getYear();
     }
 
-    private static LocalDate headerDate(Cell cell, int explicitYear, int col0) {
+    private static LocalDate headerDate(Cell cell, int explicitYear, int col0, int weekFrom0) {
         LocalDate direct = PpExportSheetStyles.dateAt(cell);
         if (direct != null) {
             return direct;
@@ -168,7 +252,7 @@ final class PpSummaryFormulas {
         boolean beforeExplicit = true;
         Row row = cell.getRow();
         if (row != null) {
-            for (int c = WEEK_COL_0; c < col0; c++) {
+            for (int c = weekFrom0; c < col0; c++) {
                 if (parseLooseDate(text(row, c), null) != null || PpExportSheetStyles.dateAt(row.getCell(c)) != null) {
                     String t = text(row, c);
                     if (YMD.matcher(t.trim()).matches() || PpExportSheetStyles.dateAt(row.getCell(c)) != null) {
@@ -182,13 +266,12 @@ final class PpSummaryFormulas {
         return parseLooseDate(raw, year);
     }
 
-    private static void writeRate(Sheet summary, Row row, int excelRow1) {
-        short last = row.getLastCellNum();
+    private static void writeRate(Sheet summary, Row row, int excelRow1, int weekFrom0, int headerYear) {
         Row header = summary.getRow(SUMMARY_HEADER_ROW_0);
-        int cols = header == null ? last : Math.max(last, header.getLastCellNum());
-        for (int c = WEEK_COL_0; c < cols; c++) {
+        int cols = header == null ? row.getLastCellNum() : Math.max(row.getLastCellNum(), header.getLastCellNum());
+        for (int c = weekFrom0; c < cols; c++) {
             if (header != null && PpExportSheetStyles.dateAt(header.getCell(c)) == null
-                    && parseLooseDate(text(header, c), 2000) == null
+                    && parseLooseDate(text(header, c), headerYear) == null
                     && text(header, c).isEmpty()) {
                 continue;
             }
@@ -197,7 +280,7 @@ final class PpSummaryFormulas {
                 cell = row.createCell(c);
             }
             String col = PpExportTemplateTrim.columnName(c + 1);
-            cell.setCellFormula(col + (excelRow1 - 1) + "/" + col + (excelRow1 - 2));
+            cell.setCellFormula("IFERROR(" + col + (excelRow1 - 1) + "/" + col + (excelRow1 - 2) + ",\"-\")");
             if (cell.getCellStyle() instanceof XSSFCellStyle) {
                 XSSFCellStyle neu = (XSSFCellStyle) summary.getWorkbook().createCellStyle();
                 neu.cloneStyleFrom(cell.getCellStyle());
@@ -212,10 +295,11 @@ final class PpSummaryFormulas {
         return quotedSheet + "!" + c + "$" + r0 + ":" + c + "$" + r1;
     }
 
-    private static String sectionMarker(Row row) {
-        for (int c = 0; c <= SECTION_COL_0; c++) {
+    private static String markerInRow(Row row, int itemCol0) {
+        int last = Math.max(itemCol0, 6);
+        for (int c = 0; c <= last; c++) {
             String hit = markerOf(text(row, c));
-            if (hit != null && text(row, ITEM_COL_0).isEmpty()) {
+            if (hit != null) {
                 return hit;
             }
         }
@@ -227,11 +311,11 @@ final class PpSummaryFormulas {
             return null;
         }
         String t = text.replace(" ", "").replace("\u3000", "");
-        if (t.contains("非相干")) {
-            return "非相干";
+        if (t.contains("\u975e\u76f8\u5e72")) {
+            return "\u975e\u76f8\u5e72";
         }
-        if (t.contains("相干")) {
-            return "相干";
+        if (t.contains("\u76f8\u5e72")) {
+            return "\u76f8\u5e72";
         }
         return null;
     }
@@ -242,7 +326,32 @@ final class PpSummaryFormulas {
     }
 
     private static boolean isRate(String item) {
-        return item != null && item.replace(" ", "").contains("达成");
+        return item != null && item.replace(" ", "").contains("\u8fbe\u6210");
+    }
+
+    private static String capitalizeLine(String line) {
+        String t = line.trim();
+        if (t.equalsIgnoreCase("lab")) {
+            return "Lab";
+        }
+        if (t.equalsIgnoreCase("mfg")) {
+            return "MFG";
+        }
+        return t;
+    }
+
+    private static String normalizeProcess(String process) {
+        if (process == null || process.isEmpty()) {
+            return "";
+        }
+        String t = process.trim();
+        if (t.toLowerCase().contains("module")) {
+            return "Module";
+        }
+        if (t.contains("\u5149\u5b66") || t.toLowerCase().contains("optical")) {
+            return "\u5149\u5b66";
+        }
+        return t;
     }
 
     private static String text(Row row, int col0) {

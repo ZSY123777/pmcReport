@@ -53,27 +53,44 @@ public class PpProdDemandImporter {
     }
 
     public Map<String, Object> importWorkbook(InputStream in, String uploadUser) throws Exception {
+        return importWorkbook(in, uploadUser, null);
+    }
+
+    /**
+     * 整本 Excel 可上传（总结/透视/项目类型等 sheet 保留在文件里即可）。
+     * 入库只读「良率」「投产明细（填写）」两 sheet，逻辑与原先一致。
+     *
+     * @param versionNoOverride 非空时写入该 VersionNo（批量导入可指定）
+     */
+    public Map<String, Object> importWorkbook(InputStream in, String uploadUser, String versionNoOverride)
+            throws Exception {
         byte[] raw = PpExportTemplateTrim.stripEmptyCells(in.readAllBytes());
-        return importWorkbook(WorkbookFactory.create(new ByteArrayInputStream(raw)), uploadUser);
+        return importWorkbook(WorkbookFactory.create(new ByteArrayInputStream(raw)), uploadUser, versionNoOverride);
     }
 
     public Map<String, Object> importWorkbook(File file, String uploadUser) throws Exception {
+        return importWorkbook(file, uploadUser, null);
+    }
+
+    public Map<String, Object> importWorkbook(File file, String uploadUser, String versionNoOverride)
+            throws Exception {
         byte[] raw = PpExportTemplateTrim.stripEmptyCells(com.pva.excel.PvaExcelBytes.loadExcelBytes(file.toPath()));
-        return importWorkbook(WorkbookFactory.create(new ByteArrayInputStream(raw)), uploadUser);
+        return importWorkbook(WorkbookFactory.create(new ByteArrayInputStream(raw)), uploadUser, versionNoOverride);
     }
 
     private Map<String, Object> importWorkbook(Workbook wb, String uploadUser) throws Exception {
+        return importWorkbook(wb, uploadUser, null);
+    }
+
+    private Map<String, Object> importWorkbook(Workbook wb, String uploadUser, String versionNoOverride)
+            throws Exception {
         long t0 = System.currentTimeMillis();
         try {
             FormulaEvaluator ev = wb.getCreationHelper().createFormulaEvaluator();
             ev.setIgnoreMissingWorkbooks(true);
 
-            List<Sheet> projectSheets = detectProjectSheets(wb);
             Sheet yield = findSheet(wb, "良率", null);
             Sheet detail = findSheet(wb, "投产明细", "填写");
-            if (projectSheets.isEmpty()) {
-                throw new IllegalArgumentException("未识别到任何项目类型 Sheet（表头第 1 行 N 列需为 Item）");
-            }
             if (yield == null) {
                 throw new IllegalArgumentException("未找到 Sheet「良率」");
             }
@@ -81,11 +98,13 @@ public class PpProdDemandImporter {
                 throw new IllegalArgumentException("未找到 Sheet「投产明细（填写）」");
             }
 
-            PpImportSheetPrep.prepareWorkbook(wb);
+            PpImportSheetPrep.prepareImportSheets(yield, detail);
             PpFactoryField.ensureTextColumns(jdbcTemplate);
 
             LocalDateTime now = LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"));
-            String versionNo = PpUploadVersion.from(now);
+            String versionNo = versionNoOverride != null && !versionNoOverride.trim().isEmpty()
+                    ? versionNoOverride.trim()
+                    : PpUploadVersion.from(now);
             // 截断到秒，避免 SQL Server DATETIME 纳秒精度被 BulkCopy 拒绝
             Timestamp uploadTime = new Timestamp(now.toEpochSecond(
                     java.time.ZoneOffset.ofHours(8)) * 1000L);
@@ -94,18 +113,6 @@ public class PpProdDemandImporter {
             purgeVersion(uploadUser, versionNo);
             long tParseStart = System.currentTimeMillis();
 
-            int totalProjectRows = 0;
-            List<Map<String, Object>> projectBreakdown = new ArrayList<>();
-            for (Sheet ps : projectSheets) {
-                String projectType = cleanProjectType(ps.getSheetName());
-                int n = importProjectSheet(ps, projectType, uploadUser, versionNo, uploadTime, batchId, ev);
-                totalProjectRows += n;
-                Map<String, Object> item = new LinkedHashMap<>();
-                item.put("projectType", projectType);
-                item.put("sheetName", ps.getSheetName());
-                item.put("cells", n);
-                projectBreakdown.add(item);
-            }
             int yieldRows = importYield(yield, uploadUser, versionNo, uploadTime, batchId, ev);
             int detailRows = importDetail(detail, uploadUser, versionNo, uploadTime, batchId, ev);
 
@@ -115,10 +122,10 @@ public class PpProdDemandImporter {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("versionNo", versionNo);
             out.put("uploadTime", uploadTime.toString());
-            out.put("PP_BetaRamp", totalProjectRows);
-            out.put("projectTypes", projectBreakdown);
             out.put("PP_Yield", yieldRows);
             out.put("PP_ProdDetail", detailRows);
+            out.put("importedSheets", java.util.Arrays.asList("良率", "投产明细（填写）"));
+            out.put("note", "整本可上传；仅良率、投产明细（填写）写入数据库，其它 sheet 不解析");
             out.put("elapsedMs", elapsedMs);
             out.put("writeMs", writeMs);
             return out;
@@ -127,15 +134,20 @@ public class PpProdDemandImporter {
         }
     }
 
-    /** 全量上传：整版替换，清掉该 VersionNo 下三表数据后再导入。 */
+    /** 全量上传：只替换本上传账号该版本的良率 + 投产明细；其它 sheet 不入库。 */
     private void purgeVersion(String user, String versionNo) {
         if (versionNo == null || versionNo.trim().isEmpty()) {
             return;
         }
         String ver = versionNo.trim();
-        jdbcTemplate.update("DELETE FROM dbo.PP_BetaRamp WHERE VersionNo=?", ver);
-        jdbcTemplate.update("DELETE FROM dbo.PP_Yield WHERE VersionNo=?", ver);
-        jdbcTemplate.update("DELETE FROM dbo.PP_ProdDetail WHERE VersionNo=?", ver);
+        String u = user == null ? "" : user.trim();
+        if (u.isEmpty()) {
+            jdbcTemplate.update("DELETE FROM dbo.PP_Yield WHERE VersionNo=?", ver);
+            jdbcTemplate.update("DELETE FROM dbo.PP_ProdDetail WHERE VersionNo=?", ver);
+        } else {
+            jdbcTemplate.update("DELETE FROM dbo.PP_Yield WHERE UploadUser=? AND VersionNo=?", u, ver);
+            jdbcTemplate.update("DELETE FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=?", u, ver);
+        }
     }
 
     /** 识别"项目类型" Sheet：第 1 行 N 列(0-based 13)为 Item，且不是良率/投产明细/总结/投产汇总等。 */
@@ -268,7 +280,8 @@ public class PpProdDemandImporter {
         PpSheetLayout layout = PpSheetLayout.forYieldOrDetailHeader(header);
         PpImportSheetPrep.prepareDataSheet(sheet, 2, 3, layout);
         this.mergeResolver = null;
-        List<PpPeriodHeader> periods = readPeriods(header, layout.itemCol + 2);
+        Row dateBand = sheet.getRow(0);
+        List<PpPeriodHeader> periods = readPeriods(header, layout.itemCol + 2, dateBand);
         if (periods.isEmpty()) {
             throw new IllegalArgumentException("良率：Item/AVG 后未识别到日期列");
         }
@@ -321,6 +334,7 @@ public class PpProdDemandImporter {
         String processSub = text(row, layout.processSubCol, ev);
         String item = text(row, layout.itemCol, ev);
         int n = 0;
+        PpVersionPeriodLayout.Context periodLayout = PpVersionPeriodLayout.fromVersion(versionNo);
         for (PpPeriodHeader ph : periods) {
             if (isFormulaCell(row, ph.colNo - 1)) {
                 continue;
@@ -329,8 +343,9 @@ public class PpProdDemandImporter {
             if (!shouldPersistPeriod(y)) {
                 continue;
             }
+            int storeCol = periodLayout.resolveStoredCol(ph);
             bulk.add(versionNo, user, uploadTime, rowNo, joinA, joinB, joinC, joinD, pc, productFamily, pm,
-                    projectName, projectCode, batchQty, lineType, processStage, processSub, item, ph.colNo, ph.kind,
+                    projectName, projectCode, batchQty, lineType, processStage, processSub, item, storeCol, ph.kind,
                     ph.label, ph.periodDate == null ? null : java.sql.Date.valueOf(ph.periodDate), y);
             n++;
         }
@@ -353,7 +368,8 @@ public class PpProdDemandImporter {
         PpSheetLayout layout = PpSheetLayout.forYieldOrDetailHeader(header);
         PpImportSheetPrep.prepareDataSheet(sheet, 2, 3, layout);
         this.mergeResolver = null;
-        List<PpPeriodHeader> periods = readPeriods(header, layout.itemCol + 1);
+        Row dateBand = sheet.getRow(0);
+        List<PpPeriodHeader> periods = readPeriods(header, layout.itemCol + 1, dateBand);
         if (periods.isEmpty()) {
             throw new IllegalArgumentException("投产明细（填写）：Item 后未识别到年度 Total 或日期列");
         }
@@ -410,19 +426,28 @@ public class PpProdDemandImporter {
             String processSub = text(row, layout.processSubCol, ev);
             String priority = layout.priorityCol >= 0 ? text(row, layout.priorityCol, ev) : "";
             int rowCells = 0;
+            PpVersionPeriodLayout.Context periodLayout = PpVersionPeriodLayout.fromVersion(versionNo);
             for (PpPeriodHeader ph : periods) {
                 String note = PpDetailNotes.dbValue(PpDetailNotes.textOf(row.getCell(ph.colNo - 1)));
                 boolean formula = isFormulaCell(row, ph.colNo - 1);
-                BigDecimal qty = formula ? null : decimal(row, ph.colNo - 1, ev);
-                if (formula && note == null) {
+                BigDecimal qty;
+                if (formula && isPlanOutputItem(item)) {
+                    qty = evaluatedDecimal(row, ph.colNo - 1, ev);
+                } else if (formula) {
+                    qty = null;
+                } else {
+                    qty = decimal(row, ph.colNo - 1, ev);
+                }
+                if (formula && note == null && qty == null) {
                     continue;
                 }
                 if (!formula && !shouldPersistPeriod(qty) && note == null) {
                     continue;
                 }
+                int storeCol = periodLayout.resolveStoredCol(ph);
                 bulk.add(versionNo, user, uploadTime, rowNo, joinA, joinB, joinC, joinD, pc, productFamily, pm,
                         projectName, projectCode, batchQty, lineType, processStage, processSub, priority, item,
-                        ph.colNo, ph.kind, ph.label,
+                        storeCol, ph.kind, ph.label,
                         ph.periodDate == null ? null : java.sql.Date.valueOf(ph.periodDate), qty, note);
                 written++;
                 rowCells++;
@@ -535,22 +560,36 @@ public class PpProdDemandImporter {
     }
 
     private static List<PpPeriodHeader> readPeriods(Row header, int startCol0) {
-        List<PpPeriodHeader> list = new ArrayList<>();
-        int limit = Math.min(header.getLastCellNum(), MAX_PERIOD_SCAN_COL);
+        return readPeriods(header, startCol0, null);
+    }
+
+    /** 模版周日期常在第 1 行，第 3 行占位 0 时回落第 1 行识别周列。 */
+    private static List<PpPeriodHeader> readPeriods(Row header, int startCol0, Row dateBand) {
+        java.util.Map<Integer, PpPeriodHeader> byCol = new java.util.LinkedHashMap<>();
+        int limit = Math.max(header.getLastCellNum(), dateBand == null ? 0 : dateBand.getLastCellNum());
+        limit = Math.min(limit, MAX_PERIOD_SCAN_COL);
         int blankStreak = 0;
         for (int c = startCol0; c < limit; c++) {
             PpPeriodHeader ph = PpPeriodHeader.parse(header.getCell(c), c + 1);
             if (ph == null || !ph.importable()) {
+                if (dateBand != null && (ph == null || PpPeriodHeader.KIND_WEEK.equals(ph.kind))) {
+                    PpPeriodHeader band = PpPeriodHeader.parse(dateBand.getCell(c), c + 1);
+                    if (band != null && PpPeriodHeader.KIND_WEEK.equals(band.kind)) {
+                        blankStreak = 0;
+                        byCol.putIfAbsent(c + 1, band);
+                        continue;
+                    }
+                }
                 blankStreak++;
-                if (blankStreak >= 16 && !list.isEmpty()) {
+                if (blankStreak >= 16 && !byCol.isEmpty()) {
                     break;
                 }
                 continue;
             }
             blankStreak = 0;
-            list.add(ph);
+            byCol.put(c + 1, ph);
         }
-        return list;
+        return new ArrayList<>(byCol.values());
     }
 
     private static int findColumn(Row header, String name, int fallback) {
@@ -613,6 +652,28 @@ public class PpProdDemandImporter {
             }
         }
         return CellValues.rawCellText(cell).trim();
+    }
+
+    /** Plan Output 公式格：取 Excel 缓存/重算结果入库，导出时可写回。 */
+    private BigDecimal evaluatedDecimal(Row row, int col0, FormulaEvaluator ev) {
+        Cell cell = resolveCell(row, col0);
+        if (cell == null) {
+            return null;
+        }
+        if (cell.getCellType() == CellType.FORMULA && ev != null) {
+            try {
+                org.apache.poi.ss.usermodel.CellValue cv = ev.evaluate(cell);
+                if (cv != null && cv.getCellType() == CellType.NUMERIC) {
+                    double n = cv.getNumberValue();
+                    if (!Double.isNaN(n) && !Double.isInfinite(n)) {
+                        return BigDecimal.valueOf(n);
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // fall through
+            }
+        }
+        return decimal(row, col0, ev);
     }
 
     private BigDecimal decimal(Row row, int col0, FormulaEvaluator ev) {

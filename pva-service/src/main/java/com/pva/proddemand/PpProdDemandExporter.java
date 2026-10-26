@@ -5,7 +5,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.nio.file.Path;
 
-/** 导出：在上传/内置模版上内存回填，保留表头样式。 */
+/** 导出：只用内置系统模版回填，并去掉模版里的行分组和已隐藏行。 */
 public class PpProdDemandExporter {
 
     private final JdbcTemplate jdbcTemplate;

@@ -175,6 +175,7 @@
       </nav>
       <div v-if="activeSheetName" class="pp-sheet-title">
         <span class="pp-sheet-title-name">{{ activeSheetName }}</span>
+        <span v-if="sheetHint" class="pp-meta-chip">{{ sheetHint }}</span>
         <el-input
           v-model="sheetQuery"
           class="pp-sheet-search"
@@ -221,9 +222,10 @@
           :data="sheetRows"
           border
           :stripe="!mergeGrid"
-          size="small"
+          :size="activeSheetKind === 'diff' ? 'default' : 'small'"
           height="100%"
           class="pp-grid"
+          :class="{ 'pp-grid--diff': activeSheetKind === 'diff' }"
           empty-text="当前 Sheet 无数据"
           :header-cell-class-name="gridHeaderCellClass"
           :row-class-name="gridRowClassName"
@@ -234,22 +236,36 @@
             :key="col.key"
             :prop="col.key"
             :label="col.label"
-            :min-width="col.width"
+            :min-width="activeSheetKind === 'diff' ? diffFixedColWidth(col) : col.width"
             :class-name="col.key === 'ProcessSub' ? 'pp-cycle-cell' : ''"
-            fixed="left"
+            :fixed="activeSheetKind === 'diff' ? false : 'left'"
             show-overflow-tooltip
-          />
+          >
+            <template v-if="activeSheetKind === 'diff'" #default="{ row }">
+              {{ formatDiffMetaCell(row, col) }}
+            </template>
+          </el-table-column>
           <el-table-column
             v-for="col in periodPrefixColumns"
             :key="'pre-' + col.key"
             :prop="col.key"
             :label="col.label"
-            :min-width="periodColWidth(col)"
+            :min-width="activeSheetKind === 'diff' ? diffColWidth(col) : periodColWidth(col)"
             align="right"
+            :class-name="diffPeriodCellClass(col)"
             show-overflow-tooltip
           >
+            <template #header>
+              <span :title="periodHeaderTitle(col)">{{ col.label }}</span>
+            </template>
             <template #default="{ row }">
               <span
+                v-if="activeSheetKind === 'diff'"
+                class="pp-diff-num"
+                :class="diffCellClass(col.key, row[col.key])"
+              >{{ formatDiffGridCell(row, col) }}</span>
+              <span
+                v-else
                 class="pp-cell"
                 :class="{ 'pp-cell--locked': isLockedFormulaCell(row, col) }"
                 :title="cellTitle(row, col)"
@@ -294,12 +310,22 @@
             :key="'pd-' + col.key"
             :prop="col.key"
             :label="col.label"
-            :min-width="periodColWidth(col)"
+            :min-width="activeSheetKind === 'diff' ? diffColWidth(col) : periodColWidth(col)"
             align="right"
+            :class-name="diffPeriodCellClass(col)"
             show-overflow-tooltip
           >
+            <template #header>
+              <span :title="periodHeaderTitle(col)">{{ col.label }}</span>
+            </template>
             <template #default="{ row }">
               <span
+                v-if="activeSheetKind === 'diff'"
+                class="pp-diff-num"
+                :class="diffCellClass(col.key, row[col.key])"
+              >{{ formatDiffGridCell(row, col) }}</span>
+              <span
+                v-else
                 class="pp-cell"
                 :class="{ 'pp-cell--locked': isLockedFormulaCell(row, col) }"
                 :title="cellTitle(row, col)"
@@ -428,6 +454,17 @@ import {
   submitPpGrid
 } from '../api/pva'
 import { PP_DIFF_META_FIELDS } from '../ppDiffMeta'
+import { qtyDisplay, qtyExact, qtyTitle } from '../ppQtyFormat'
+import {
+  foldCutMsFromGridMeta,
+  isWeekPeriodCol,
+  normalizePeriodColumns,
+  numOf,
+  parseIsoLocalMs,
+  parsePeriodColDate,
+  periodColDateLabel,
+  refreshDetailRollups
+} from '../ppPeriodGrid'
 
 /** 良率 / 投产明细：首屏分页 + 滚动加载。 */
 const PAGED_SHEET_ROW_LIMIT = 60
@@ -484,6 +521,23 @@ function buildTrioSpans(rows) {
   return map
 }
 
+const DIFF_META_KEYS = new Set(PP_DIFF_META_FIELDS.map((f) => f.key))
+
+function splitDiffColumns(fixedCols, periodCols) {
+  const fromFixed = fixedCols || []
+  const fromPeriod = periodCols || []
+  if (fromPeriod.length) {
+    return { fixed: fromFixed, period: fromPeriod }
+  }
+  const fixed = []
+  const period = []
+  for (const col of fromFixed) {
+    if (DIFF_META_KEYS.has(col.key)) fixed.push(col)
+    else period.push(col)
+  }
+  return { fixed, period }
+}
+
 export default {
   name: 'PvaProdDemandPlanHome',
   inject: {
@@ -512,6 +566,10 @@ export default {
       mergeSpans: {},
       sheetTotalRows: 0,
       sheetLineOffset: 0,
+      sheetHint: '',
+      periodFoldFrom: '',
+      periodFoldEnabled: true,
+      versionWeekStart: '',
       sheetHasMore: false,
       sheetLoadingMore: false,
       sheetLoading: false,
@@ -588,11 +646,23 @@ export default {
         && (this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail')
     },
     periodFoldCutMs() {
-      if (this.isPersonalPage && this.versionEditable
-        && (this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail')) {
-        return this.weekAnchorMs()
+      if (this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail') {
+        const fb = foldCutMsFromGridMeta(
+          { periodFoldFrom: this.periodFoldFrom, periodFoldEnabled: this.periodFoldEnabled },
+          this.excelKeepMs
+        )
+        if (this.isPersonalPage && this.versionEditable) {
+          return this.weekAnchorMs()
+        }
+        return fb
       }
       return this.excelKeepMs
+    },
+    detailLinkAnchorMs() {
+      const v = parseIsoLocalMs(this.versionWeekStart)
+      if (v != null) return v
+      if (this.isPersonalPage && this.versionEditable) return this.weekAnchorMs()
+      return this.queryAnchorMs
     },
     pastFoldChipText() {
       const range = this.pastFoldRangeLabel
@@ -603,6 +673,9 @@ export default {
       return `上月之前已折叠 ${range}`
     },
     displayPeriodDataColumns() {
+      if (this.activeSheetKind === 'diff') {
+        return this.periodColumns || []
+      }
       const cols = []
       const cut = this.periodFoldCutMs
       if (this.expandPastPeriods) {
@@ -659,6 +732,7 @@ export default {
       }
     },
     periodPrefixColumns() {
+      if (this.activeSheetKind === 'diff') return []
       return this.periodDisplaySplit.prefix
     },
     pastPeriodColumns() {
@@ -870,7 +944,22 @@ export default {
       const kind = itemKind(row?.Item)
       return kind === 'PI' || kind === 'RI' || kind === 'PO' || kind === 'RO'
     },
+    periodHeaderTitle(col) {
+      if (!col) return ''
+      return col.labelFull || col.label || ''
+    },
     cellTitle(row, col) {
+      if (this.activeSheetKind === 'detail' && col?.key) {
+        const exact = qtyTitle(row[col.key])
+        const weekTip = isWeekPeriodCol(col) ? periodColDateLabel(col) : ''
+        if (exact && weekTip) return `${exact} · ${weekTip}`
+        if (exact) return exact
+        if (weekTip) return weekTip
+      } else {
+        const weekTip = isWeekPeriodCol(col) ? periodColDateLabel(col) : ''
+        if (weekTip) return weekTip
+      }
+
       const note = this.cellNote(row, col)
       if (note) return note
       if (this.isLockedFormulaCell(row, col)) return '右键增加批注后可填写'
@@ -946,11 +1035,16 @@ export default {
       const k = this.periodChangeKey(row, col)
       const pending = this.pendingChanges[k]
       if (pending && !pending.formula) return pending.value
+      if (this.activeSheetKind === 'detail') {
+        const raw = row[col.key]
+        return raw == null || raw === '' ? '' : qtyExact(raw)
+      }
       return this.formatPeriodCell(row, col)
     },
     formatPeriodCell(row, col) {
       const v = row[col.key]
       if (v == null || v === '') return ''
+      if (this.activeSheetKind === 'detail') return qtyDisplay(v)
       return formatDisplayNumber(v)
     },
     cellNote(row, col) {
@@ -1073,39 +1167,19 @@ export default {
       const weeks = (this.periodColumns || []).filter((col) => isWeekPeriodCol(col))
       const fromRow = this._relinkFromRow
       this._relinkFromRow = null
-      linkDetailGrid(this.sheetRows, weeks, this.yieldRates, this.queryAnchorMs)
+      linkDetailGrid(this.sheetRows, weeks, this.yieldRates, this.detailLinkAnchorMs)
       const lineKey = fromRow ? projectLineKey(fromRow) : null
       if (lineKey) {
         for (const row of this.sheetRows) {
-          if (projectLineKey(row) === lineKey) this.fillMonthYear(row, weeks)
+          if (projectLineKey(row) === lineKey) refreshDetailRollups(row, this.periodColumns)
         }
       } else {
-        for (const row of this.sheetRows) this.fillMonthYear(row, weeks)
+        for (const row of this.sheetRows) refreshDetailRollups(row, this.periodColumns)
       }
       this.detailLinkTick += 1
     },
     yieldAt(row, date) {
-      const key = [row.ProjectName, row.ProjectCode, row.ProcessStage, isoDate(date)].join('|')
-      const raw = this.yieldRates ? this.yieldRates[key] : null
-      if (raw == null || raw === '') return null
-      const n = Number(raw)
-      if (!Number.isFinite(n)) return null
-      if (Math.abs(n) > 1 && Math.abs(n) <= 100) return n / 100
-      return n
-    },
-    fillMonthYear(row, weeks) {
-      for (const col of this.periodColumns || []) {
-        const kind = String(col.kind || '').toUpperCase()
-        const label = String(col.label || '')
-        if (kind === 'MONTH' || /^\s*\d{1,2}\s*月\s*$/.test(label)) {
-          const month = monthNum(col)
-          if (!month) continue
-          row[col.key] = sumWeeks(row, weeks, (d) => d.getMonth() + 1 === month)
-        } else if (kind === 'YEAR_TOTAL' || /total/i.test(label)) {
-          const year = yearOfLabel(label)
-          row[col.key] = sumWeeks(row, weeks, (d) => !year || d.getFullYear() === year)
-        }
-      }
+      return yieldAtRow(row, date, this.yieldRates)
     },
     async submitGridChanges() {
       if (!this.pendingChangeCount || !this.versionNo) return
@@ -1145,8 +1219,18 @@ export default {
     applySheetPayload(data, kind, append) {
       const k = kind || data.sheetKind || ''
       if (!append) {
-        this.fixedColumns = data.fixedColumns || []
-        this.periodColumns = data.periodColumns || []
+        const incomingKind = k || data.sheetKind || ''
+        if (incomingKind === 'diff') {
+          const split = splitDiffColumns(data.fixedColumns, data.periodColumns)
+          this.fixedColumns = split.fixed
+          this.periodColumns = split.period || []
+        } else {
+          this.fixedColumns = data.fixedColumns || []
+          this.periodColumns = normalizePeriodColumns(data.periodColumns || [])
+        }
+        this.periodFoldFrom = data.periodFoldFrom || ''
+        this.periodFoldEnabled = data.periodFoldEnabled !== false
+        this.versionWeekStart = data.versionWeekStart || ''
         this.yieldRates = data.yieldRates || {}
         if (Array.isArray(data.detailProjectNames)) {
           this.detailProjectNames = data.detailProjectNames
@@ -1158,6 +1242,7 @@ export default {
       }
       this.sheetTotalRows = data.totalRowCount != null ? data.totalRowCount : (data.rowCount || 0)
       this.sheetHasMore = !!data.hasMoreRows
+      this.sheetHint = data.sheetHint || ''
       const raw = data.rows || []
       const pageLines = data.rowCount != null ? data.rowCount : raw.length
       if (append) {
@@ -1165,13 +1250,18 @@ export default {
       } else {
         this.sheetLineOffset = pageLines
       }
-      if (k === 'beta' || k === 'detail') {
+      if (k === 'detail') {
         const base = k === 'detail' && append ? this.sheetRows.concat(raw) : raw
         const filled = carryIdentity(base)
         stampManualWeeks(filled, this.periodColumns)
         this.mergeSpans = buildTrioSpans(filled)
         this.sheetRows = filled.map((row) => ({ ...row, _g: trioKey(row) }))
-        if (k === 'detail') this.relinkDetailRows()
+        if (k === 'detail') {
+          this.$nextTick(() => requestAnimationFrame(() => this.relinkDetailRows()))
+        }
+      } else if (k === 'diff') {
+        this.mergeSpans = {}
+        this.sheetRows = raw
       } else if (k === 'yield') {
         this.sheetRows = append ? this.sheetRows.concat(raw) : raw
         this.mergeSpans = {}
@@ -1440,6 +1530,43 @@ export default {
         this.submitting = false
       }
     },
+
+    diffFixedColWidth(col) {
+      const w = Number(col?.width)
+      if (Number.isFinite(w) && w > 0) return w
+      const key = String(col?.key || '')
+      if (key === 'ProjectName') return 112
+      if (key === 'ProjectCode') return 72
+      return 56
+    },
+    diffColWidth(col) {
+      const key = String(col?.key || '')
+      if (key === 'netDiff') return 64
+      if (key.startsWith('d_')) return 58
+      return 76
+    },
+    diffPeriodCellClass(col) {
+      if (this.activeSheetKind !== 'diff') return ''
+      const key = String(col?.key || '')
+      if (key === 'netDiff' || key.startsWith('d_')) return 'pp-diff-d-cell'
+      return 'pp-diff-q-cell'
+    },
+    diffCellClass(colKey, val) {
+      if (!String(colKey || '').startsWith('d_') && colKey !== 'netDiff') return ''
+      if (val == null || val === '') return ''
+      const n = Number(val)
+      if (!Number.isFinite(n) || n === 0) return ''
+      return n > 0 ? 'diff-up' : 'diff-down'
+    },
+    formatDiffMetaCell(row, col) {
+      const key = col?.key
+      if (!key) return ''
+      const mf = this.ppMetaFields.find((f) => f.key === key)
+      return this.formatMetaVal(row[key], mf?.numeric)
+    },
+    formatDiffGridCell(row, col) {
+      return this.formatNum(row[col?.key])
+    },
     formatNum(val) {
       if (val == null || val === '') return ''
       const n = Number(val)
@@ -1584,10 +1711,10 @@ function stampManualWeeks(rows, periodColumns) {
     for (const col of weeks) {
       const raw = row[col.key]
       row._server[col.key] = raw == null ? '' : String(raw)
-      if (numOf(row, col) == null) continue
+      const n = numOf(row, col)
       if (formulaRow) {
-        if (weekHasNote(row, col)) row._manual[col.key] = true
-      } else {
+        if (weekHasNote(row, col) || n != null) row._manual[col.key] = true
+      } else if (n != null) {
         row._manual[col.key] = true
       }
     }
@@ -1717,58 +1844,38 @@ function parseYieldNumber(raw) {
   return n
 }
 
+function yieldPrefixes(row) {
+  const out = []
+  const projectName = String(row?.ProjectName || '').trim()
+  const joinB = String(row?.JoinColB || '').trim()
+  if (projectName) out.push(`B:${projectName}|`)
+  if (joinB && joinB !== projectName) out.push(`B:${joinB}|`)
+  const factory = String(row?.BatchQty ?? '').trim()
+  out.push(`F:${row?.ProjectName}|${row?.ProjectCode}|${factory}|`)
+  out.push(`L:${row?.ProjectName}|${row?.ProjectCode}|${row?.ProcessStage}|`)
+  return out
+}
+
 function yieldAtRow(row, date, yieldRates) {
   if (!yieldRates || !date) return null
   const day = isoDate(date)
-  const prefix = [row.ProjectName, row.ProjectCode, row.ProcessStage, ''].join('|')
-  const exact = parseYieldNumber(yieldRates[prefix + day])
-  if (exact != null) return exact
-  let bestDay = ''
-  let best = null
-  for (const key of Object.keys(yieldRates)) {
-    if (!key.startsWith(prefix)) continue
-    const d = key.slice(prefix.length)
-    if (d && d <= day && d > bestDay) {
-      bestDay = d
-      best = yieldRates[key]
+  for (const prefix of yieldPrefixes(row)) {
+    const exact = parseYieldNumber(yieldRates[prefix + day])
+    if (exact != null) return exact
+    let bestDay = ''
+    let best = null
+    for (const key of Object.keys(yieldRates)) {
+      if (!key.startsWith(prefix)) continue
+      const d = key.slice(prefix.length)
+      if (d && d <= day && d > bestDay) {
+        bestDay = d
+        best = yieldRates[key]
+      }
     }
+    const parsed = parseYieldNumber(best)
+    if (parsed != null) return parsed
   }
-  return parseYieldNumber(best)
-}
-
-function numOf(row, col) {
-  if (!row || !col) return null
-  const raw = row[col.key]
-  if (raw == null || raw === '' || raw === '-') return null
-  const n = Number(String(raw).replace(/,/g, ''))
-  return Number.isFinite(n) ? n : null
-}
-
-function sumWeeks(row, weeks, match) {
-  let sum = 0
-  let any = false
-  for (const w of weeks) {
-    const d = parsePeriodColDate(w)
-    if (!d || !match(d)) continue
-    const n = numOf(row, w)
-    if (n == null) continue
-    sum += n
-    any = true
-  }
-  return any ? sum : ''
-}
-
-function monthNum(col) {
-  const m = String(col?.label || '').match(/(\d{1,2})\s*月/)
-  return m ? Number(m[1]) : 0
-}
-
-function yearOfLabel(label) {
-  const text = String(label || '')
-  const full = text.match(/(20\d{2})/)
-  if (full) return Number(full[1])
-  const short = text.match(/Y(\d{2})/i)
-  return short ? 2000 + Number(short[1]) : 0
+  return null
 }
 
 function isoDate(d) {
@@ -1795,35 +1902,6 @@ function sheetKindFromKey(key) {
   return ''
 }
 
-function isWeekPeriodCol(col) {
-  if (!col) return false
-  const kind = String(col.kind || '').toUpperCase()
-  if (kind === 'WEEK') return true
-  if (kind === 'MONTH' || kind === 'YEAR' || kind === 'YEAR_TOTAL') return false
-  const label = String(col.label || '')
-  if (/total/i.test(label) || /月/.test(label)) return false
-  return !!parsePeriodColDate(col)
-}
-
-function periodColDateLabel(col) {
-  if (!col) return ''
-  const d = parsePeriodColDate(col)
-  if (!d) return String(col.label || '').trim()
-  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
-}
-
-/** 周列：查询日之前的折叠；无 periodDate 时从 label 如 2026/1/8 解析。 */
-function parsePeriodColDate(col) {
-  if (col.periodDate) {
-    const p = String(col.periodDate).slice(0, 10)
-    const t = Date.parse(p)
-    if (!Number.isNaN(t)) return new Date(t)
-  }
-  const label = String(col.label || '').trim()
-  const m = label.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})/)
-  if (!m) return null
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
-}
 </script>
 
 <style scoped>
@@ -2088,6 +2166,22 @@ function parsePeriodColDate(col) {
 }
 .pp-page :deep(.pp-fold-anchor-cell) {
   background: #f0f5fb !important;
+}
+
+.pp-page .pp-grid--diff :deep(.el-table__body-wrapper) {
+  overflow-x: auto;
+}
+.pp-page :deep(.pp-grid td.pp-diff-q-cell),
+.pp-page :deep(.pp-grid td.pp-diff-d-cell) {
+  font-variant-numeric: tabular-nums;
+}
+.pp-page :deep(.pp-grid td.pp-diff-d-cell) {
+  background: #f8fafc;
+}
+.pp-diff-num {
+  display: block;
+  width: 100%;
+  text-align: right;
 }
 .pp-grid-wrap {
   flex: 1;
