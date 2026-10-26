@@ -25,6 +25,27 @@ public final class PvaStockKind {
     private PvaStockKind() {
     }
 
+    /** OPO 等没有物料字段的行：用料号（或物料组）前三位区分成品/半成品/原材料。 */
+    public static String ofPartNo(String materialNo) {
+        String fromCode = fromCode(groupPrefix(materialNo));
+        if (fromCode != null) {
+            return fromCode;
+        }
+        return RAW;
+    }
+
+    public static String ofOpoRow(Map<String, Object> row) {
+        String fromPart = ofPartNo(first(row, "MaterialNo", "物料号"));
+        if (!RAW.equals(fromPart)) {
+            return fromPart;
+        }
+        String fromGroup = fromCode(groupPrefix(first(row, "MaterialGroup", "物料组")));
+        if (fromGroup != null) {
+            return fromGroup;
+        }
+        return RAW;
+    }
+
     public static String of(Map<String, Object> row) {
         if (row == null) {
             return RAW;

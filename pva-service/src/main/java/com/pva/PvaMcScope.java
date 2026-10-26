@@ -154,6 +154,32 @@ public final class PvaMcScope {
         return containsProjectKey(row, projectKeys);
     }
 
+    /**
+     * 原材料只给该项目 MC；成品、半成品只给该项目 PC。
+     * 同一人既是 MC 又是 PC 时两类都可见。看全部账号不要走这里。
+     */
+    public static boolean allowsStockRole(String viewer, String rowMc, String rowPc, String kind) {
+        if (viewer == null) {
+            return true;
+        }
+        String name = viewer.trim();
+        if (name.isEmpty()) {
+            return false;
+        }
+        if (isPcStockKind(kind)) {
+            return matches(rowPc, name);
+        }
+        return matches(rowMc, name);
+    }
+
+    public static boolean isPcStockKind(String kind) {
+        if (kind == null) {
+            return false;
+        }
+        String text = kind.trim();
+        return "成品".equals(text) || "半成品".equals(text);
+    }
+
     /** 登录名与行上 MC 或 PC 一致即可维护该行（看全部账号不在此判断）。 */
     public static boolean viewerOwnsRow(String viewer, Map<String, Object> row) {
         String name = viewer == null ? "" : viewer.trim();

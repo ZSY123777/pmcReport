@@ -13,6 +13,9 @@ app:
 pva:
   public-api-base: http://127.0.0.1:8082/pva-api
   pp-export-xlsm: true
+  pp-weekly-snapshot:
+    enabled: false
+    cron: "0 0 3 * * MON"
   auto-fetch:
     enabled: false
     cron: "0 30 8 * * MON-FRI"

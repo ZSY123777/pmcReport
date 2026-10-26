@@ -176,7 +176,7 @@ public final class PpProdDetailDiffMeta {
                 blockMeta = copyMeta(meta);
             } else if (blockMeta != null) {
                 for (Field f : FIELDS) {
-                    if ("Item".equals(f.key())) {
+                    if ("Item".equals(f.key()) || "PriorityLevel".equals(f.key()) || "ProcessSub".equals(f.key())) {
                         continue;
                     }
                     if (isEmptyMetaValue(meta.get(f.key()), f)) {
@@ -186,7 +186,8 @@ public final class PpProdDetailDiffMeta {
             }
             if (blockMeta != null) {
                 for (Field f : FIELDS) {
-                    if (!"Item".equals(f.key())) {
+                    if (!"Item".equals(f.key()) && !"PriorityLevel".equals(f.key())
+                            && !"ProcessSub".equals(f.key())) {
                         blockMeta.put(f.key(), meta.get(f.key()));
                     }
                 }

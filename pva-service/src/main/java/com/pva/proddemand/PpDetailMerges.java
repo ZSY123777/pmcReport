@@ -1,0 +1,102 @@
+package com.pva.proddemand;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 投产明细合并。
+ * PC、产品组、PM、项目名称、项目代码、厂区、线别、制程、优先级：
+ * 同一项目、线别、制程、厂区的 Plan Input / Real Input / Plan Output 三行一组。
+ * 制程周期不合并。
+ */
+final class PpDetailMerges {
+
+    interface Sink {
+        void merge(int col0, int rowStart1, int rowEnd1);
+    }
+
+    private PpDetailMerges() {
+    }
+
+    static void merge(PpSheetLayout layout, List<Map<String, Object>> metas, int dataStart, Sink sink) {
+        if (layout == null || metas == null || metas.size() < 2 || sink == null) {
+            return;
+        }
+        mergeField(metas, dataStart, layout.pcCol, "PC", false, sink);
+        mergeField(metas, dataStart, layout.productFamilyCol, "ProductFamily", false, sink);
+        mergeField(metas, dataStart, layout.pmCol, "PM", false, sink);
+        mergeField(metas, dataStart, layout.projectNameCol, "ProjectName", false, sink);
+        mergeField(metas, dataStart, layout.projectCodeCol, "ProjectCode", false, sink);
+        mergeField(metas, dataStart, layout.batchQtyCol, "BatchQty", false, sink);
+        mergeField(metas, dataStart, layout.lineTypeCol, "LineType", false, sink);
+        mergeField(metas, dataStart, layout.processStageCol, "ProcessStage", false, sink);
+        mergeField(metas, dataStart, layout.priorityCol, "PriorityLevel", true, sink);
+    }
+
+    static String projectLineKey(Map<String, Object> meta) {
+        return str(meta, "PC") + '\u0001' + str(meta, "ProductFamily") + '\u0001' + str(meta, "PM") + '\u0001'
+                + str(meta, "ProjectName") + '\u0001' + str(meta, "ProjectCode") + '\u0001'
+                + str(meta, "LineType");
+    }
+
+    static String processKey(Map<String, Object> meta) {
+        return projectLineKey(meta) + '\u0001' + str(meta, "ProcessStage");
+    }
+
+    /** 同一项目、线别、制程、厂区，对应一组 Plan Input / Real Input / Plan Output。 */
+    static String trioKey(Map<String, Object> meta) {
+        return processKey(meta) + '\u0001' + str(meta, "BatchQty");
+    }
+
+    private static void mergeField(List<Map<String, Object>> metas, int dataStart, int col0, String field,
+                                   boolean allowBlank, Sink sink) {
+        if (col0 < 0) {
+            return;
+        }
+        int i = 0;
+        while (i < metas.size()) {
+            String key = trioKey(metas.get(i));
+            int j = i + 1;
+            while (j < metas.size() && key.equals(trioKey(metas.get(j)))) {
+                j++;
+            }
+            if (filled(key)) {
+                for (int start = i; start + 2 < j; start += 3) {
+                    if (allowBlank || any(metas, start, start + 3, field)) {
+                        sink.merge(col0, dataStart + start, dataStart + start + 2);
+                    }
+                }
+            }
+            i = j;
+        }
+    }
+
+    private static boolean filled(String key) {
+        if (key == null || key.isEmpty()) {
+            return false;
+        }
+        String[] parts = key.split("\u0001", -1);
+        for (String part : parts) {
+            if (part.isEmpty()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean any(List<Map<String, Object>> metas, int from, int to, String field) {
+        for (int i = from; i < to; i++) {
+            if (!str(metas.get(i), field).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String str(Map<String, Object> meta, String key) {
+        if (meta == null || meta.get(key) == null) {
+            return "";
+        }
+        return String.valueOf(meta.get(key)).trim();
+    }
+}

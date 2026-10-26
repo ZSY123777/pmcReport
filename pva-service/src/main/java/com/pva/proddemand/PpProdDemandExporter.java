@@ -5,7 +5,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.nio.file.Path;
 
-/** 导出：在上传/内置模版上内存回填，保留表头样式。 */
+/** 导出：只用内置系统模版回填，并去掉模版里的行分组和已隐藏行。 */
 public class PpProdDemandExporter {
 
     private final JdbcTemplate jdbcTemplate;
@@ -24,19 +24,18 @@ public class PpProdDemandExporter {
     }
 
     public byte[] export(String uploadUser, String versionNo, String projectType) throws Exception {
-        templateStore.trimStoredTemplate(uploadUser, versionNo, jdbcTemplate);
         Path template = templateStore.exportTemplatePath(uploadUser, versionNo, bundledTemplate);
         return new PpTemplateExporter(jdbcTemplate).fill(template, uploadUser, versionNo, projectType);
     }
 
     public byte[] exportPcDetail(String uploadUser, String versionNo, String restrictPc, String exportStamp,
-                                 String viewerMc, PpProdDemandXlsmExporter xlsmExporter) throws Exception {
-        templateStore.trimStoredTemplate(uploadUser, versionNo, jdbcTemplate);
+                                 String viewerMc, PpProdDemandXlsmExporter xlsmExporter,
+                                 boolean includeSubmit, java.time.LocalDate openFrom) throws Exception {
         Path template = templateStore.exportTemplatePath(uploadUser, versionNo, bundledTemplate);
-        String apiBase = xlsmExporter == null ? "" : xlsmExporter.apiBaseForExport();
+        String apiBase = includeSubmit && xlsmExporter != null ? xlsmExporter.apiBaseForExport() : "";
         PpTemplateExporter.PcExportWorkbook filled = new PpTemplateExporter(jdbcTemplate).fillPcDetailWorkbook(
-                template, uploadUser, versionNo, restrictPc, exportStamp, apiBase, viewerMc);
-        if (xlsmExporter != null) {
+                template, uploadUser, versionNo, restrictPc, exportStamp, apiBase, viewerMc, openFrom);
+        if (includeSubmit && xlsmExporter != null) {
             return xlsmExporter.wrapSubmitWorkbookOrPlain(filled.bytes, 7, filled.detailSheetName);
         }
         return filled.bytes;

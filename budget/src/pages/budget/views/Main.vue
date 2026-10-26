@@ -80,6 +80,17 @@
           @mouseenter="expandSideByHover"
           @transitionend="onSideTransitionEnd"
         >
+          <div class="main-side-brand">
+            <div class="main-side-brand-logo" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M3 17.5 8.2 9.2l3.3 4.4 2.2-3.1L21 17.5H3Z" fill="#fff"/>
+                <path d="M13.2 8.2 16.6 4.2l4.4 6.2" fill="#fff" opacity="0.72"/>
+              </svg>
+            </div>
+            <div class="main-side-brand-text">
+              <strong>PMC系统管理中心</strong>
+            </div>
+          </div>
           <div class="main-side-search">
             <el-input
               v-model="menuKeyword"
@@ -102,7 +113,12 @@
                 index="personal-center"
                 class="main-side-home-item"
               >
-                <span class="main-side-item-text" title="个人中心">个人中心</span>
+                <span class="main-side-group-title">
+                  <span class="main-side-group-ic" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.2 12 4l8 7.2"/><path d="M6.5 10.2V20h11V10.2"/></svg>
+                  </span>
+                  <span class="main-side-item-text" title="个人中心">个人中心</span>
+                </span>
               </el-menu-item>
               <el-sub-menu
                 v-for="group in filteredGroups"
@@ -110,15 +126,40 @@
                 :index="group.key"
               >
                 <template #title>
-                  <span>{{ group.title }}</span>
+                  <span class="main-side-group-title">
+                    <span class="main-side-group-ic" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="groupIconSvg(group.title)"></svg>
+                    </span>
+                    <span class="main-side-group-text">{{ group.title }}</span>
+                  </span>
                 </template>
-                <el-menu-item
-                  v-for="item in group.items"
-                  :key="item.path"
-                  :index="item.key"
-                >
-                  <span class="main-side-item-text" :title="item.label">{{ item.desc }}</span>
-                </el-menu-item>
+                <template v-if="group.sections && group.sections.length">
+                  <el-sub-menu
+                    v-for="sec in group.sections"
+                    :key="sec.key"
+                    :index="sec.key"
+                  >
+                    <template #title>
+                      <span>{{ sec.title }}</span>
+                    </template>
+                    <el-menu-item
+                      v-for="item in sec.items"
+                      :key="item.key"
+                      :index="item.key"
+                    >
+                      <span class="main-side-item-text" :title="item.label">{{ item.desc }}</span>
+                    </el-menu-item>
+                  </el-sub-menu>
+                </template>
+                <template v-else>
+                  <el-menu-item
+                    v-for="item in group.items"
+                    :key="item.key"
+                    :index="item.key"
+                  >
+                    <span class="main-side-item-text" :title="item.label">{{ item.desc }}</span>
+                  </el-menu-item>
+                </template>
               </el-sub-menu>
             </el-menu>
             <div v-if="!showPersonalCenterMenu && !filteredGroups.length" class="main-side-empty">无匹配菜单</div>
@@ -133,10 +174,13 @@
         <main class="main-main" @pointerdown="onRightContentPointerDown">
           <div v-if="!authenticated" class="main-placeholder" />
           <template v-else>
-            <header v-if="!embedSrc" class="main-main-header">
+            <header v-if="!embedSrc" class="main-main-header main-dash-page-head">
               <div class="main-main-header-text">
                 <h2 class="main-main-title">{{ currentTitle }}</h2>
-                <p class="main-main-desc">{{ currentDesc }}</p>
+                <p v-if="currentDesc" class="main-main-desc">{{ currentDesc }}</p>
+              </div>
+              <div class="main-dash-head-meta">
+                <span class="main-dash-head-date">{{ dashboardDateLabel }}</span>
               </div>
             </header>
 
@@ -159,56 +203,67 @@
                 @pointerdown="onEmbedClickCatch"
                 @wheel="onEmbedWheelCatch"
               />
-              <div v-if="!embedSrc" class="main-home" v-loading="profileLoading">
-                <div class="main-cockpit" aria-label="个人中心驾驶舱">
-                  <section class="main-cockpit-welcome">
-                    <div class="main-cockpit-welcome-main">
-                      <div class="main-cockpit-avatar">{{ userInitial }}</div>
-                      <div class="main-cockpit-welcome-text">
-                        <h3 class="main-cockpit-hello">你好，{{ authUsername || '用户' }}</h3>
-                        <p class="main-cockpit-role">
-                          {{ authIsManager ? '超级管理员' : '普通用户' }}
-                          <span>· 模块看板</span>
-                        </p>
-                      </div>
-                    </div>
-                    <div class="main-cockpit-welcome-stats">
-                      <div class="main-cockpit-stat">
-                        <span>登录次数</span>
-                        <strong>{{ profile.loginCount ?? '—' }}</strong>
-                      </div>
-                      <div class="main-cockpit-stat">
-                        <span>最近登录</span>
-                        <strong>{{ formatTime(profile.lastLoginAt) }}</strong>
-                      </div>
-                      <div class="main-cockpit-stat">
-                        <span>账号状态</span>
-                        <strong>{{ profile.enabled === false ? '已禁用' : '正常' }}</strong>
-                      </div>
+              <div v-if="!embedSrc" class="main-home">
+                <div class="home-stage">
+                  <section v-if="canShowOutThHome" class="home-forms" aria-label="外发表单">
+                    <span class="home-forms-label">
+                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h7l5 5V20a1.5 1.5 0 0 1-1.5 1.5h-10.5A1.5 1.5 0 0 1 5.5 20V5A1.5 1.5 0 0 1 7 3.5Z"/><path d="M14 3.5V9h5.5"/><path d="M8.5 13h7M8.5 16.5h5"/></svg>
+                      外发表单
+                    </span>
+                    <div class="home-kpi-row">
+                      <button
+                        v-for="card in homeOutThKpis"
+                        :key="card.key"
+                        type="button"
+                        class="home-kpi"
+                        :class="card.tone"
+                        @click="openOutThWithStatus(card.key === 'all' ? '' : card.key)"
+                      >
+                        <span>{{ card.label }}</span>
+                        <strong>{{ card.count }}</strong>
+                      </button>
                     </div>
                   </section>
-
-                  <div class="main-cockpit-modules">
-                    <article
-                      v-for="slot in cockpitBoardSlots"
-                      :key="slot.id"
-                      class="main-cockpit-tile"
-                      :style="{ gridArea: slot.area }"
-                    >
-                      <OutThHomeKanban
-                        v-if="slot.type === 'outTH'"
-                        :loading="homeBoardLoading"
-                        :scope="homeBoardScope"
-                        :action-kind="homeBoardActionKind"
-                        :form-counts="homeBoardForm"
-                        :delay="homeBoardDelay"
-                        @open-module="openOutThFromHome"
-                        @filter-status="openOutThWithStatus"
-                        @add-material="openOutThAddMaterial"
-                        @extended-entry="openOutThExtendedEntry"
-                      />
-                      <div v-else class="main-cockpit-pending" aria-label="待定模块" />
-                    </article>
+                  <div class="home-welcome">
+                    <div class="home-art" aria-hidden="true">
+                      <svg viewBox="0 0 320 230" width="320" height="230">
+                        <defs>
+                          <linearGradient id="homeFolderFace" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0" stop-color="#b7eef4"/>
+                            <stop offset="1" stop-color="#6ec4d4"/>
+                          </linearGradient>
+                          <linearGradient id="homeFolderSide" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0" stop-color="#4aa8bc"/>
+                            <stop offset="1" stop-color="#2d879c"/>
+                          </linearGradient>
+                          <linearGradient id="homePaper" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0" stop-color="#ffffff"/>
+                            <stop offset="1" stop-color="#e7f6f8"/>
+                          </linearGradient>
+                          <filter id="homeSoft" x="-20%" y="-20%" width="140%" height="140%">
+                            <feDropShadow dx="0" dy="8" stdDeviation="6" flood-color="#1a6d80" flood-opacity="0.18"/>
+                          </filter>
+                        </defs>
+                        <ellipse cx="160" cy="198" rx="92" ry="14" fill="#c5e4ea" opacity="0.85"/>
+                        <path d="M214 118 248 96v78l-34 22Z" fill="url(#homeFolderSide)"/>
+                        <path filter="url(#homeSoft)" d="M72 108h132l16 18v64a14 14 0 0 1-14 14H70a14 14 0 0 1-14-14v-68a14 14 0 0 1 16-14Z" fill="url(#homeFolderFace)"/>
+                        <path d="M72 108h58l16 18h62l-8-6a14 14 0 0 0-10-4H72Z" fill="#e9fbfe"/>
+                        <g filter="url(#homeSoft)">
+                          <rect x="118" y="46" width="92" height="78" rx="8" fill="url(#homePaper)" transform="rotate(-6 164 85)"/>
+                          <rect x="132" y="62" width="52" height="7" rx="3" fill="#8fd0da" transform="rotate(-6 158 65)"/>
+                          <rect x="134" y="76" width="38" height="5" rx="2.5" fill="#c5e6ec" transform="rotate(-6 153 78)"/>
+                          <rect x="136" y="88" width="46" height="5" rx="2.5" fill="#c5e6ec" transform="rotate(-6 159 90)"/>
+                        </g>
+                        <path d="M228 62c34 6 48 34 40 62" fill="none" stroke="#5ec8be" stroke-width="3.2" stroke-linecap="round"/>
+                        <path d="M58 132l14-8 14 8v14l-14 8-14-8Z" fill="#7fd4cc"/>
+                        <path d="M72 124l14 8v14l-14 8Z" fill="#4eaea6"/>
+                        <path d="M236 142l12-7 12 7v12l-12 7-12-7Z" fill="#d4f3f6"/>
+                        <path d="M248 135l12 7v12l-12 7Z" fill="#8ec9d4"/>
+                      </svg>
+                    </div>
+                    <h2>WELCOME!</h2>
+                    <p class="home-stage-kicker">PMC系统管理中心</p>
+                    <span class="home-stage-rule" aria-hidden="true"></span>
                   </div>
                 </div>
               </div>
@@ -239,7 +294,6 @@ import {
 import { Expand, Fold } from '@element-plus/icons-vue'
 import { fetchMyVisiblePages } from '@userManage'
 import OutThStatusBoard from '../../outTH/components/OutThStatusBoard.vue'
-import OutThHomeKanban from '../../outTH/components/OutThHomeKanban.vue'
 import { buildStatusBoardCards, emptyStatusBoardCounts } from '../../outTH/constants/statusBoard.js'
 import { getOutThHomeBoard, getOutThPageAdminMe } from '../../outTH/api/poi.js'
 
@@ -252,13 +306,14 @@ const SIDE_DEFAULT = 220
 
 export default {
   name: 'Main',
-  components: { FileVaultAuthShell, Expand, Fold, OutThStatusBoard, OutThHomeKanban },
+  components: { FileVaultAuthShell, Expand, Fold, OutThStatusBoard },
   data() {
     return {
       authenticated: false,
       authUsername: '',
       authIsManager: false,
       activeGroupIndex: -1,
+      activeSectionIndex: -1,
       activeItemIndex: -1,
       sideMenuKey: 0,
       menuKeyword: '',
@@ -281,6 +336,7 @@ export default {
       homeBoardActionKind: '',
       homeBoardForm: emptyStatusBoardCounts(),
       homeBoardDelay: { buckets: [], sampleCount: 0, ongoingCount: 0, averageDays: null },
+      homePva: { stockText: '—', wipText: '—', opoText: '—', totalText: '—', versionNo: '' },
       pendingOutThOpen: null,
       moduleGroups: [
         {
@@ -288,22 +344,60 @@ export default {
           items: [
             { pageKey: 'budget', label: 'Budget 总览与数据管理', desc: '预算总览', path: '/budget/', type: 'primary' },
             { pageKey: 'outTH', label: '外发泰国-台账', desc: '外发泰国', path: '/outTH', type: 'warning' },
-            { pageKey: 'materialCost', label: '月度物料成本', desc: '月度物耗', path: '/materialCost', type: 'primary' },
+            { pageKey: 'materialCost', label: '月度物料成本', desc: '月度物耗', path: '/materialCost', type: 'primary' }
+          ]
+        },
+        {
+          title: '料号查询',
+          items: [
             {
               pageKey: 'mtrPartQuery',
               label: '按料号批量查询项目/制造商信息',
-              desc: '料号查询',
+              desc: '料号对应项目查询',
               path: '/mtrPartQuery/',
               type: 'primary',
               hint: '支持粘贴料号或 Excel 导入'
+            },
+            {
+              pageKey: 'modelProjQuery',
+              label: 'ICoRD 机种、项目与物料对应关系',
+              desc: '机种项目物料关系查询',
+              path: 'https://rdcs.innolight.com:20080/vue/old-vue2/#/Model/ModelProjQuery',
+              type: 'primary',
+              hint: 'ICoRD 机种项目物料关系（内嵌打开，需网络可达）'
             }
           ]
         },
         {
-          title: 'MRP数据源',
-          items: [
-            { pageKey: 'materialStockExport', label: '材料库存导出', desc: '材料库存', path: '/materialStockExport/', type: 'primary', hint: 'FLUX 材料库存按天快照解析与查询' },
-            { pageKey: 'rdDemandShare', label: 'RD需求汇总：共享目录 xlsx，按导入日留档', desc: 'RD需求共享', path: '/rdDemandShare/', type: 'primary', hint: '共享目录 xlsx 按文件大小变化入库，sheet 为标签' }
+          title: 'MRP',
+          sections: [
+            {
+              title: 'MRP数据源',
+              items: [
+                { pageKey: 'materialStockExport', label: '材料库存导出', desc: '材料库存', path: '/materialStockExport/', type: 'primary', hint: 'FLUX 材料库存按天快照解析与查询' },
+                { pageKey: 'rdDemandShare', label: 'RD需求汇总：共享目录 xlsx，按导入日留档', desc: 'RD需求共享', path: '/rdDemandShare/', type: 'primary', hint: '共享目录 xlsx 按文件大小变化入库，sheet 为标签' }
+              ]
+            },
+            {
+              title: '计划输入',
+              items: [
+                {
+                  label: '投产需求汇总：全员浏览 / 全量维护',
+                  desc: '投产需求汇总',
+                  path: '/pvaProdDemandPlan/',
+                  type: 'warning',
+                  hint: '登录即可看全版本；上传/全量导出仍限维护账号'
+                },
+                {
+                  pageKey: 'pvaProdDemandPlanPersonal',
+                  label: '投产需求个人填写：PC 权限 · 计划输入与良率',
+                  desc: '投产需求个人填写',
+                  path: '/pvaProdDemandPlanPersonal/',
+                  type: 'warning',
+                  hint: '导出 .xlsm 宏提交；仅本人 PC 与关联项目良率'
+                }
+              ]
+            }
           ]
         },
         {
@@ -370,14 +464,6 @@ export default {
               type: 'warning',
               hint: '页签「RD需求汇总」（兼容旧名「需求汇总」）；TRUNCATE 后全量导入'
             },
-            {
-              pageKey: 'pvaProdDemandPlan',
-              label: '投产需求计划：Beta~Ramp / 良率 / 投产明细 上传导出',
-              desc: '投产需求计划',
-              path: '/pvaProdDemandPlan/',
-              type: 'warning',
-              hint: '版本 yyyyMMWn；导入跳过中文月份列，导出按周汇总 1月~12月'
-            }
           ]
         },
         {
@@ -532,58 +618,93 @@ export default {
     filteredGroups() {
       const kw = String(this.menuKeyword || '').trim()
       const visible = this.visiblePageKeys
+      const itemVisible = (item, group, sectionTitle = '') => {
+        if (group.requireSuperAdmin) {
+          if (!kw) return true
+          return (
+            fuzzyMatchUsername(item.desc, kw) ||
+            fuzzyMatchUsername(item.label, kw) ||
+            fuzzyMatchUsername(group.title, kw) ||
+            fuzzyMatchUsername(sectionTitle, kw) ||
+            fuzzyMatchUsername(item.hint || '', kw) ||
+            String(item.path || '').toLowerCase().includes(kw.toLowerCase())
+          )
+        }
+        if (item.pageKey === 'pvaUpload' && !this.canOpenPvaUpload) return false
+        if (!this.authIsManager && visible && item.pageKey
+            && !this.canShowPortalItem(item.pageKey, visible)) {
+          return false
+        }
+        if (!kw) return true
+        return (
+          fuzzyMatchUsername(item.desc, kw) ||
+          fuzzyMatchUsername(item.label, kw) ||
+          fuzzyMatchUsername(group.title, kw) ||
+          fuzzyMatchUsername(sectionTitle, kw) ||
+          fuzzyMatchUsername(item.hint || '', kw) ||
+          String(item.path || '').toLowerCase().includes(kw.toLowerCase())
+        )
+      }
       return this.moduleGroups
         .map((group, gi) => {
           if (group.requireSuperAdmin && !this.authIsManager) {
-            return { title: group.title, key: this.groupKey(gi), _gi: gi, items: [] }
+            return { title: group.title, key: this.groupKey(gi), _gi: gi, items: [], sections: [] }
+          }
+          if (group.sections?.length) {
+            const sections = group.sections
+              .map((sec, si) => {
+                const items = (sec.items || [])
+                  .map((item, ii) => ({
+                    ...item,
+                    key: this.itemKey(gi, ii, si),
+                    _gi: gi,
+                    _si: si,
+                    _ii: ii
+                  }))
+                  .filter((item) => itemVisible(item, group, sec.title))
+                return {
+                  title: sec.title,
+                  key: this.sectionKey(gi, si),
+                  items
+                }
+              })
+              .filter((s) => s.items.length > 0)
+            return {
+              title: group.title,
+              key: this.groupKey(gi),
+              _gi: gi,
+              items: [],
+              sections
+            }
           }
           const items = (group.items || [])
             .map((item, ii) => ({
               ...item,
               key: this.itemKey(gi, ii),
               _gi: gi,
+              _si: -1,
               _ii: ii
             }))
-            .filter((item) => {
-              // 系统与权限：只认超级管理员，不受角色 pageKeys 裁剪（避免菜单时有时无）
-              if (group.requireSuperAdmin) {
-                if (!kw) return true
-                return (
-                  fuzzyMatchUsername(item.desc, kw) ||
-                  fuzzyMatchUsername(item.label, kw) ||
-                  fuzzyMatchUsername(group.title, kw) ||
-                  fuzzyMatchUsername(item.hint || '', kw) ||
-                  String(item.path || '').toLowerCase().includes(kw.toLowerCase())
-                )
-              }
-              if (item.pageKey === 'pvaUpload' && !this.canOpenPvaUpload) return false
-              // 超级管理员：菜单与 POI 门户一致，不因 pva-api 未返回 pageKeys 而整组消失
-              if (!this.authIsManager && visible && item.pageKey
-                  && !this.canShowPortalItem(item.pageKey, visible)) {
-                return false
-              }
-              if (!kw) return true
-              return (
-                fuzzyMatchUsername(item.desc, kw) ||
-                fuzzyMatchUsername(item.label, kw) ||
-                fuzzyMatchUsername(group.title, kw) ||
-                fuzzyMatchUsername(item.hint || '', kw) ||
-                String(item.path || '').toLowerCase().includes(kw.toLowerCase())
-              )
-            })
+            .filter((item) => itemVisible(item, group))
           return {
             title: group.title,
             key: this.groupKey(gi),
             _gi: gi,
-            items
+            items,
+            sections: []
           }
         })
-        .filter((g) => g.items.length > 0)
+        .filter((g) => g.items.length > 0 || (g.sections && g.sections.length > 0))
     },
     menuOpeneds() {
       // 有搜索时展开命中分组；平时默认折叠
       if (!String(this.menuKeyword || '').trim()) return []
-      return this.filteredGroups.map((g) => g.key)
+      const keys = []
+      for (const g of this.filteredGroups) {
+        keys.push(g.key)
+        for (const s of g.sections || []) keys.push(s.key)
+      }
+      return keys
     },
     menuOpenKey() {
       return this.menuOpeneds.join('|') + '|' + this.menuKeyword
@@ -591,7 +712,7 @@ export default {
     sideActive() {
       if (!this.embedSrc) return 'personal-center'
       if (this.activeGroupIndex < 0 || this.activeItemIndex < 0) return ''
-      return this.itemKey(this.activeGroupIndex, this.activeItemIndex)
+      return this.itemKey(this.activeGroupIndex, this.activeItemIndex, this.activeSectionIndex)
     },
     canOpenPvaUpload() {
       const name = String(this.authUsername || '').trim().toLowerCase()
@@ -599,51 +720,45 @@ export default {
     },
     currentItem() {
       if (this.activeGroupIndex < 0 || this.activeItemIndex < 0) return null
-      return this.moduleGroups[this.activeGroupIndex]?.items?.[this.activeItemIndex] || null
+      return this.resolveMenuItem(this.activeGroupIndex, this.activeSectionIndex, this.activeItemIndex)
     },
     currentTitle() {
-      if (!this.embedSrc) return '个人中心'
+      if (!this.embedSrc) return '工作台'
       return this.currentItem?.desc || '模块'
     },
     shellTitle() {
-      if (!this.embedSrc) return '管理中心'
+      if (!this.embedSrc) return 'PMC系统管理中心'
       return this.currentItem?.label || this.currentItem?.desc || '模块'
     },
     currentDesc() {
-      if (!this.embedSrc) return '业务模块概览与账号信息'
+      if (!this.embedSrc) return ''
       return this.currentItem?.label || this.currentItem?.hint || ''
+    },
+    dashboardDateLabel() {
+      const d = new Date()
+      const pad = (n) => String(n).padStart(2, '0')
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
     },
     canShowOutThHome() {
       if (this.authIsManager) return true
       if (!this.visiblePageKeys) return true
       return this.canShowPortalItem('outTH', this.visiblePageKeys)
     },
-    /** 驾驶舱模块墙：外发泰国为真实模块，其余为待定占位（非菜单入口） */
-    cockpitBoardSlots() {
-      const pending = (id, area, title = '模块展示') => ({
-        id,
-        type: 'pending',
-        title,
-        subtitle: '待定',
-        area
-      })
-      const slots = [
-        this.canShowOutThHome
-          ? { id: 'outTH', type: 'outTH', area: '1 / 1 / 4 / 5' }
-          : pending('outTH-pending', '1 / 1 / 4 / 5', '外发泰国'),
-        pending('m1', '1 / 5 / 3 / 9'),
-        pending('m2', '1 / 9 / 3 / 13'),
-        pending('m3', '3 / 5 / 5 / 9'),
-        pending('m4', '3 / 9 / 5 / 13'),
-        pending('m5', '4 / 1 / 7 / 5'),
-        pending('m6', '5 / 5 / 7 / 9'),
-        pending('m7', '5 / 9 / 7 / 13')
-      ]
-      return slots
+    canShowPvaTop() {
+      return this.hasHomePage('pvaDashboard') || this.hasHomePage('pvaReport')
     },
-    userInitial() {
-      const n = String(this.authUsername || '').trim()
-      return n ? n.slice(0, 1).toUpperCase() : '?'
+    canShowPvaStock() {
+      return this.canShowPvaTop || this.hasHomePage('pvaInventoryEdit')
+    },
+    canShowPvaOpo() {
+      return this.canShowPvaTop || this.hasHomePage('pvaOpoEdit')
+    },
+    canShowPvaGlance() {
+      return this.canShowPvaTop || this.canShowPvaStock || this.canShowPvaOpo
+    },
+    homeOutThKpis() {
+      if (!this.canShowOutThHome) return []
+      return buildStatusBoardCards(this.homeBoardForm || {})
     },
     sideToggleStyle() {
       // 贴左侧固定，不随侧栏展开动画左右移动；仅纵向跟随鼠标
@@ -718,8 +833,26 @@ export default {
     groupKey(gi) {
       return `g${gi}`
     },
-    itemKey(gi, ii) {
+    sectionKey(gi, si) {
+      return `g${gi}:s${si}`
+    },
+    itemKey(gi, ii, si = -1) {
+      if (si >= 0) return `g${gi}:s${si}:${ii}`
       return `g${gi}:${ii}`
+    },
+    resolveMenuItem(gi, si, ii) {
+      const group = this.moduleGroups[gi]
+      if (!group) return null
+      if (si >= 0 && group.sections?.length) {
+        return group.sections[si]?.items?.[ii] || null
+      }
+      return group.items?.[ii] || null
+    },
+    flatGroupItems(group) {
+      if (group?.sections?.length) {
+        return group.sections.flatMap((s) => s.items || [])
+      }
+      return group?.items || []
     },
     canShowPortalItem(pageKey, visible) {
       if (!pageKey || !visible) return true
@@ -737,6 +870,9 @@ export default {
       if (pageKey === 'pvaBottleneckDetail' || pageKey === 'pvaDemandSummary') {
         return visible.has(pageKey) || visible.has('pvaBottleneckDetail') || visible.has('pvaReport')
           || visible.has('pvaDashboard') || visible.has('pvaProjectList') || visible.has('pvaInventoryEdit')
+      }
+      if (pageKey === 'pvaProdDemandPlan') {
+        return true
       }
       return false
     },
@@ -983,6 +1119,7 @@ export default {
       this.postEmbedLoggedOut()
       this.embedSrc = ''
       this.activeGroupIndex = -1
+      this.activeSectionIndex = -1
       this.activeItemIndex = -1
       this.profile = {}
       this.visiblePageKeys = null
@@ -1066,6 +1203,7 @@ export default {
       if (formNo) action.formNo = String(formNo)
       this.pendingOutThOpen = Object.keys(action).length ? action : null
       this.activeGroupIndex = found.gi
+      this.activeSectionIndex = -1
       this.activeItemIndex = found.ii
       try {
         const url = new URL(this.buildEmbedPath(found.item.path), window.location.origin)
@@ -1251,7 +1389,7 @@ export default {
     },
     applyFileVaultBadge() {
       const fvItem = this.moduleGroups
-        .flatMap((g) => g.items)
+        .flatMap((g) => this.flatGroupItems(g))
         .find((i) => i.path.includes('fileVault'))
       if (!fvItem) return
       if (this.authenticated && this.authUsername) {
@@ -1270,12 +1408,21 @@ export default {
         this.setSideCollapsed(true)
         return
       }
-      const m = String(index).match(/^g(\d+):(\d+)$/)
-      if (!m) return
-      this.openItem(Number(m[1]), Number(m[2]))
+      const nested = String(index).match(/^g(\d+):s(\d+):(\d+)$/)
+      if (nested) {
+        this.openItem(Number(nested[1]), Number(nested[3]), {}, Number(nested[2]))
+        return
+      }
+      const flat = String(index).match(/^g(\d+):(\d+)$/)
+      if (flat) {
+        this.openItem(Number(flat[1]), Number(flat[2]))
+      }
     },
     buildEmbedPath(path) {
       let raw = String(path || '').trim()
+      if (/^https?:\/\//i.test(raw)) {
+        return raw
+      }
       if (!raw.startsWith('/')) raw = `/${raw}`
       if (!raw.endsWith('/')) raw = `${raw}/`
       try {
@@ -1286,10 +1433,34 @@ export default {
         return `${raw}?embed=1`
       }
     },
-    openItem(gi, ii, opts = {}) {
-      const item = this.moduleGroups[gi]?.items?.[ii]
+    hasHomePage(pageKey) {
+      if (this.authIsManager) return true
+      if (!this.visiblePageKeys) return true
+      return this.canShowPortalItem(pageKey, this.visiblePageKeys)
+    },
+    onHomePvaSummary(summary) {
+      this.homePva = {
+        stockText: summary?.stockText || '—',
+        wipText: summary?.wipText || '—',
+        opoText: summary?.opoText || '—',
+        totalText: summary?.totalText || '—',
+        versionNo: summary?.versionNo || ''
+      }
+    },
+    openMenuPath(path) {
+      const found = this.findMenuItem(path)
+      if (!found) return
+      this.openItem(found.gi, found.ii, {}, found.si ?? -1)
+    },
+    openPortalItem(item) {
+      if (!item || item._gi == null || item._ii == null) return
+      this.openItem(item._gi, item._ii, {}, item._si >= 0 ? item._si : -1)
+    },
+    openItem(gi, ii, opts = {}, si = -1) {
+      const item = this.resolveMenuItem(gi, si, ii)
       if (!item) return
       this.activeGroupIndex = gi
+      this.activeSectionIndex = si
       this.activeItemIndex = ii
       this.embedSrc = this.buildEmbedPath(item.path)
       this.persistLastPage(item.path)
@@ -1298,6 +1469,7 @@ export default {
     goHome() {
       this.embedSrc = ''
       this.activeGroupIndex = -1
+      this.activeSectionIndex = -1
       this.activeItemIndex = -1
       this.pendingOutThOpen = null
       this.persistLastPage('')
@@ -1340,19 +1512,28 @@ export default {
       if (!want) return null
       const groups = this.filteredGroups || []
       let fallback = null
-      for (const group of groups) {
-        for (const item of group.items || []) {
+      const scan = (list) => {
+        for (const item of list || []) {
           const p = String(item?.path || '')
           if (p === want) {
-            return { gi: item._gi, ii: item._ii }
+            return { gi: item._gi, si: item._si ?? -1, ii: item._ii }
           }
           if (
             !fallback &&
             p &&
             (want.startsWith(p) || p.startsWith(want.split('?')[0]))
           ) {
-            fallback = { gi: item._gi, ii: item._ii }
+            fallback = { gi: item._gi, si: item._si ?? -1, ii: item._ii }
           }
+        }
+        return null
+      }
+      for (const group of groups) {
+        const hit = scan(group.items)
+        if (hit) return hit
+        for (const sec of group.sections || []) {
+          const secHit = scan(sec.items)
+          if (secHit) return secHit
         }
       }
       return fallback
@@ -1384,10 +1565,25 @@ export default {
       if (!path) return
       const found = this.findMenuItem(path)
       if (!found) return
-      this.openItem(found.gi, found.ii, { keepSide: true })
+      this.openItem(found.gi, found.ii, { keepSide: true }, found.si ?? -1)
     },
     openInNewTab(path) {
       window.open(path, '_blank')
+    },
+    groupIconSvg(title) {
+      const icons = {
+        '数据与计划': '<ellipse cx="12" cy="7" rx="7" ry="2.6"/><path d="M5 7v10c0 1.5 3.1 2.7 7 2.7s7-1.2 7-2.7V7"/><path d="M5 12c0 1.5 3.1 2.6 7 2.6s7-1.1 7-2.6"/>',
+        料号查询: '<path d="m12 4 7 3.5L12 11 5 7.5 12 4Z"/><path d="m5 12 7 3.5L19 12"/><path d="m5 16.2 7 3.5 7-3.5"/>',
+        MRP: '<circle cx="12" cy="12" r="3"/><path d="M12 3.8v2.2M12 18v2.2M3.8 12h2.2M18 12h2.2M6.1 6.1l1.6 1.6M16.3 16.3l1.6 1.6M17.9 6.1l-1.6 1.6M7.7 16.3l-1.6 1.6"/>',
+        项目价值分析: '<path d="M5 19V9"/><path d="M10 19V5"/><path d="M15 19v-6"/><path d="M20 19V8"/><path d="M3.5 19h17"/>',
+        瓶颈: '<path d="M12 4 3.8 19h16.4L12 4Z"/><path d="M12 10v4.2"/><path d="M12 16.6h.01"/>',
+        脚本与工具: '<path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/>',
+        测试页面: '<path d="M9 3h6"/><path d="M10 3v6.2L5.2 19a2 2 0 0 0 1.8 2.8h10a2 2 0 0 0 1.8-2.8L14 9.2V3"/>',
+        文件与版本: '<path d="M4 8a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/>',
+        其他: '<circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/>',
+        系统与权限: '<path d="M12 3.5 5.5 6.2v5.6c0 3.8 2.6 6.6 6.5 7.7 3.9-1.1 6.5-3.9 6.5-7.7V6.2L12 3.5Z"/>'
+      }
+      return icons[title] || icons['其他']
     }
   }
 }
@@ -1396,18 +1592,21 @@ export default {
 <style scoped>
 .main-root {
   --main-font: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif;
-  --main-paper: #f5f0e6;
-  --main-surface: #fffdf8;
-  --main-text: #2c2820;
-  --main-text-secondary: #6b6458;
-  --main-text-tertiary: #9a9286;
-  --main-primary: #b8956a;
-  --main-border: #e6ddd0;
-  --main-side-bg: #e8f2fb;
-  --main-menu-l1: #d4e8f8;
-  --main-menu-l2: #eef6fc;
-  --main-menu-hover: #c8dff3;
-  --main-menu-active: #b7d6f0;
+  --main-paper: #f5f7f9;
+  --main-surface: #ffffff;
+  --main-text: #1f2d38;
+  --main-text-secondary: #5f7280;
+  --main-text-tertiary: #8b9ba6;
+  --main-primary: #149eae;
+  --main-primary-deep: #0f7f8d;
+  --main-border: #e6eef1;
+  --main-side-bg: #103e4c;
+  --main-menu-l1: transparent;
+  --main-menu-l2: transparent;
+  --main-menu-hover: rgba(255, 255, 255, 0.08);
+  --main-menu-active: #1a93a2;
+  --main-side-text: rgba(255, 255, 255, 0.92);
+  --main-side-text-muted: rgba(255, 255, 255, 0.55);
 
   flex: 1;
   min-height: 0;
@@ -1428,10 +1627,10 @@ export default {
   width: 28px;
   height: 56px;
   padding: 0;
-  border: 1px solid #9bbfdc;
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 8px;
-  background: linear-gradient(180deg, #f4f9fd 0%, #dcecf8 100%);
-  color: #1f4e79;
+  background: #103e4c;
+  color: #fff;
   font-size: 16px;
   font-weight: 700;
   line-height: 1;
@@ -1441,17 +1640,17 @@ export default {
 }
 
 .main-side-toggle.is-collapsed {
-  border-color: #b8956a;
-  color: #a67c52;
-  background: linear-gradient(180deg, #fffdf8 0%, #f0e4d0 100%);
+  border-color: var(--main-primary);
+  color: var(--main-primary);
+  background: linear-gradient(180deg, #ffffff 0%, #eef1f6 100%);
 }
 
 .main-side-toggle:hover {
-  background: linear-gradient(180deg, #ffffff 0%, #cfe4f5 100%);
+  background: #185266;
 }
 
 .main-side-toggle.is-collapsed:hover {
-  background: linear-gradient(180deg, #fffdf8 0%, #e8d9c0 100%);
+  background: linear-gradient(180deg, #ffffff 0%, #e8f4f2 100%);
 }
 
 .main-side-toggle:disabled {
@@ -1491,7 +1690,8 @@ export default {
   display: flex;
   flex-direction: column;
   background: var(--main-side-bg);
-  border-right: 1px solid #c5d9eb;
+  border-right: 1px solid #7eb8c4;
+  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.16);
   min-height: 0;
   min-width: 0;
   overflow: hidden;
@@ -1511,20 +1711,74 @@ export default {
   pointer-events: none;
 }
 
+.main-side-brand {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 14px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.main-side-brand-logo {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: #14b4c4;
+  box-shadow: none;
+  flex-shrink: 0;
+}
+
+.main-side-brand-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  line-height: 1.2;
+}
+
+.main-side-brand-text strong {
+  font-size: 17px;
+  font-weight: 700;
+  color: #fff;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+}
+
+.main-side-brand-text span {
+  font-size: 12px;
+  font-weight: 450;
+  color: rgba(255, 255, 255, 0.62);
+  letter-spacing: 0.04em;
+}
+
 .main-side-search {
   flex-shrink: 0;
-  padding: 8px 8px 6px;
-  border-bottom: 1px solid #c5d9eb;
-  background: #dff0fb;
+  padding: 8px 10px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
 }
 
 .main-side-search :deep(.el-input__wrapper) {
-  background: #f7fbfe;
-  box-shadow: 0 0 0 1px #b9d4ea inset;
+  background: rgba(0, 0, 0, 0.22);
+  box-shadow: none;
+  border-radius: 10px;
+}
+
+.main-side-search :deep(.el-input__inner) {
+  color: #fff;
+}
+
+.main-side-search :deep(.el-input__inner::placeholder) {
+  color: rgba(255, 255, 255, 0.45);
 }
 
 .main-side-search :deep(.el-input__wrapper.is-focus) {
-  box-shadow: 0 0 0 1px #7eb3d9 inset;
+  box-shadow: 0 0 0 1px #fff inset;
 }
 
 .main-side-nav {
@@ -1537,7 +1791,7 @@ export default {
 .main-side-empty {
   padding: 16px 8px;
   text-align: center;
-  color: #7a93a8;
+  color: rgba(255, 255, 255, 0.8);
   font-size: 12px;
 }
 
@@ -1562,47 +1816,96 @@ export default {
   background: transparent;
   --el-menu-bg-color: transparent;
   --el-menu-hover-bg-color: var(--main-menu-hover);
-  --el-menu-active-color: #1f4e79;
-  --el-menu-text-color: #243447;
+  --el-menu-active-color: #fff;
+  --el-menu-text-color: var(--main-side-text);
   font-family: var(--main-font);
+}
+
+.main-side-menu :deep(.el-sub-menu) {
+  margin: 0;
+  padding: 0;
+  background: transparent;
 }
 
 .main-side-menu :deep(.el-sub-menu__title),
 .main-side-menu :deep(.el-menu-item) {
-  height: 32px;
-  line-height: 32px;
-  border-radius: 6px;
-  margin: 2px 0;
-  font-size: 12px;
-  font-weight: 700;
-  color: #243447;
-  padding-left: 10px !important;
-  background: var(--main-menu-l1);
-}
-
-.main-side-menu :deep(.main-side-home-item) {
-  height: 36px;
-  line-height: 36px;
-  margin-bottom: 6px;
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  color: #1f4e79;
-  background: rgba(183, 214, 240, 0.55);
-}
-
-.main-side-menu :deep(.main-side-home-item.is-active) {
-  background: var(--main-menu-active) !important;
-  color: #1f4e79 !important;
+  height: 42px;
+  line-height: 42px;
+  border-radius: 10px;
+  margin: 2px 6px;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: #fff;
+  padding-left: 12px !important;
+  background: transparent;
 }
 
 .main-side-menu :deep(.el-sub-menu__title) {
-  height: 36px;
-  line-height: 36px;
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  background: var(--main-menu-l1);
+  color: #fff !important;
+  background: transparent !important;
+  box-shadow: none;
+}
+
+.main-side-menu :deep(.main-side-home-item) {
+  height: 42px;
+  line-height: 42px;
+  margin: 2px 8px 6px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: #fff;
+  background: transparent;
+  box-shadow: none;
+  padding-left: 12px !important;
+}
+
+.main-side-menu :deep(.main-side-home-item.is-active) {
+  background: #1a93a2 !important;
+  color: #fff !important;
+  border-radius: 10px;
+}
+
+.main-side-menu :deep(.el-sub-menu__title .main-side-group-title) {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.main-side-menu :deep(.main-side-group-ic) {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: transparent;
+  flex-shrink: 0;
+}
+
+.main-side-menu :deep(.main-side-group-ic svg) {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+.main-side-menu :deep(.main-side-home-item .main-side-group-ic) {
+  background: transparent;
+  color: #fff;
+}
+
+.main-side-menu :deep(.main-side-home-item .main-side-group-title) {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.main-side-menu :deep(.el-sub-menu__title .main-side-group-text) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .main-side-menu :deep(.el-sub-menu__title:hover) {
@@ -1611,33 +1914,68 @@ export default {
 
 .main-side-menu :deep(.el-sub-menu__icon-arrow) {
   display: inline-block !important;
-  right: 8px;
-  margin-top: -6px;
-  font-size: 12px;
-  color: #5a7a96;
+  right: 10px;
+  margin-top: -7px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.55);
 }
 
 .main-side-menu :deep(.el-sub-menu .el-menu) {
+  margin: 0 10px 8px 28px;
+  padding: 4px 0 2px;
+  border-left: 1px solid rgba(255, 255, 255, 0.18);
   background: transparent !important;
 }
 
 .main-side-menu :deep(.el-sub-menu .el-menu-item) {
-  padding-left: 22px !important;
+  padding-left: 14px !important;
   min-width: 0;
-  height: 30px;
-  line-height: 30px;
-  font-size: 12px;
-  font-weight: 650;
-  background: var(--main-menu-l2);
+  height: 32px;
+  line-height: 32px;
+  margin: 2px 8px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .main-side-menu :deep(.el-sub-menu .el-menu-item:hover) {
   background: var(--main-menu-hover) !important;
 }
 
+.main-side-menu :deep(.el-sub-menu .el-sub-menu > .el-sub-menu__title) {
+  padding-left: 14px !important;
+  min-width: 0;
+  height: 32px;
+  line-height: 32px;
+  margin: 2px 8px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.72) !important;
+  background: transparent !important;
+  box-shadow: none;
+}
+
+.main-side-menu :deep(.el-sub-menu .el-sub-menu .el-menu-item) {
+  padding-left: 14px !important;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
 .main-side-menu :deep(.el-menu-item.is-active) {
-  background: var(--main-menu-active) !important;
-  color: #1f4e79;
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: #fff;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.main-side-menu :deep(.main-side-home-item.is-active) {
+  background: #1a93a2 !important;
 }
 
 .main-side-item-text {
@@ -1660,6 +1998,14 @@ export default {
   overflow: hidden;
 }
 
+.main-main:has(.main-home) {
+  margin: 10px 12px 10px 10px;
+  border: 1px solid #b7d0d8;
+  border-radius: 16px;
+  background: #f7fbfc;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6) inset;
+}
+
 .main-placeholder {
   flex: 1;
 }
@@ -1674,14 +2020,46 @@ export default {
   gap: 10px;
 }
 
+.main-dash-page-head {
+  align-items: center;
+  min-height: 52px;
+  margin: 12px 16px 0;
+  padding: 0 18px;
+  background: linear-gradient(90deg, #e2f1f6 0%, #fff 58%);
+  border: 1px solid #bcd8e2;
+  border-radius: 14px;
+  box-shadow: 0 2px 6px rgba(20, 158, 174, 0.05);
+}
+
+.main-dash-head-meta {
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.main-dash-head-date {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #5d7a86;
+  background: #fff;
+  border: 1px solid #e6eef1;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
 .main-main-title {
   margin: 0;
-  font-size: 15px;
-  font-weight: 650;
-  color: var(--main-text);
-  border-left: 3px solid var(--main-primary);
-  padding-left: 10px;
-  line-height: 1.3;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #1a5562;
+  border-left: 3px solid #149eae;
+  padding-left: 12px;
+  line-height: 1.25;
 }
 
 .main-main-desc {
@@ -1726,10 +2104,187 @@ export default {
 .main-home {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  overflow: auto;
   display: flex;
-  padding: 10px 12px 12px;
-  background: linear-gradient(180deg, #f4f8fc 0%, #eef4f9 100%);
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 12px 16px 20px;
+  background:
+    radial-gradient(560px 340px at 12% 86%, rgba(186, 224, 236, 0.55), transparent 70%),
+    radial-gradient(680px 420px at 92% 12%, rgba(214, 236, 246, 0.9), transparent 68%),
+    radial-gradient(420px 260px at 96% 92%, rgba(190, 228, 236, 0.4), transparent 72%),
+    #f6fbfd;
+}
+
+.home-stage {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 4px 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.home-welcome {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 28px 24px;
+  text-align: center;
+  border: 1px solid #c5dde4;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.42);
+}
+
+.home-chart {
+  width: min(560px, 100%);
+  text-align: left;
+}
+
+.home-art {
+  width: 320px;
+  height: 230px;
+  margin-bottom: 2px;
+}
+
+.home-welcome h2 {
+  margin: 0;
+  font-size: clamp(44px, 5.4vw, 60px);
+  font-weight: 650;
+  line-height: 1.05;
+  letter-spacing: 0.22em;
+  text-indent: 0.22em;
+  color: #163e4a;
+}
+
+.home-stage-kicker {
+  margin: 14px 0 0;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  text-indent: 0.18em;
+  color: #7d97a2;
+}
+
+.home-stage-rule {
+  display: block;
+  width: 72px;
+  height: 2px;
+  margin-top: 14px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, #3ec4c0, transparent);
+}
+
+.home-forms {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 18px 26px;
+  border: 1px solid #cfe3e9;
+  border-radius: 16px;
+  background: linear-gradient(90deg, #eaf5f7 0%, #fbfdfe 60%);
+  box-shadow: 0 8px 22px rgba(22, 62, 74, 0.04);
+}
+
+.home-forms-label {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #1d3b46;
+}
+
+.home-forms-label svg {
+  color: #149eae;
+}
+
+.home-kpi-row {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+}
+
+.home-kpi {
+  text-align: left;
+  padding: 8px 22px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.home-kpi + .home-kpi {
+  border-left: 1px solid #edf1f3;
+}
+
+.home-kpi:hover {
+  background: #f3f8f9;
+}
+
+.home-kpi span {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: #6a808c;
+}
+
+.home-kpi strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 34px;
+  line-height: 1.1;
+  font-weight: 600;
+  color: #1f2d38;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-kpi small {
+  margin-left: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #94a3b8;
+}
+
+.home-kpi.tone-pending strong { color: #149eae; }
+.home-kpi.tone-processing strong { color: #1d3b46; }
+.home-kpi.tone-done strong { color: #2f9d78; }
+.home-kpi.tone-total strong { color: #1d3b46; }
+.home-kpi.tone-stock { border-top-color: #1aa3d8; }
+.home-kpi.tone-wip { border-top-color: #7c6cf0; }
+.home-kpi.tone-opo { border-top-color: #e26a2c; }
+
+.home-chart-row {
+  flex: 1;
+  min-height: 420px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(340px, 0.8fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.home-chart-row.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 1100px) {
+  .home-chart-row {
+    grid-template-columns: 1fr;
+    grid-auto-rows: auto;
+  }
 }
 
 .main-cockpit {
@@ -1738,21 +2293,66 @@ export default {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
   overflow: hidden;
 }
 
-.main-cockpit-welcome {
+.main-dash-kpi-row {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.main-dash-kpi-card {
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: var(--main-surface);
+  border: 1px solid var(--main-border);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+  min-width: 0;
+}
+
+.main-dash-kpi-label {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--main-text-tertiary);
+}
+
+.main-dash-kpi-value {
+  margin: 8px 0 0;
+  font-size: 26px;
+  font-weight: 750;
+  line-height: 1.1;
+  color: var(--main-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.main-dash-kpi-sub {
+  margin: 6px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--main-primary-deep);
+}
+
+.main-dash-kpi-card.is-todo .main-dash-kpi-value {
+  color: #d97706;
+}
+
+.main-dash-kpi-card.is-status .main-dash-kpi-value {
+  font-size: 18px;
+}
+
+.main-dash-user-bar {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: 18px;
-  border: 0;
-  background: #fff;
-  box-shadow: 0 10px 28px rgba(47, 95, 138, 0.08);
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--main-surface);
+  border: 1px solid var(--main-border);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
 }
 
 .main-cockpit-welcome-main {
@@ -1772,8 +2372,8 @@ export default {
   font-size: 15px;
   font-weight: 750;
   color: #fff;
-  background: linear-gradient(135deg, #4d8bff, #2f6fed);
-  box-shadow: 0 6px 14px rgba(47, 111, 237, 0.28);
+  background: linear-gradient(135deg, #3dd4c4, #2db8a8);
+  box-shadow: 0 6px 14px rgba(45, 184, 168, 0.35);
   flex-shrink: 0;
 }
 
@@ -1797,103 +2397,131 @@ export default {
   font-weight: 600;
 }
 
-.main-cockpit-welcome-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
-}
-
-.main-cockpit-stat {
-  min-width: 96px;
-  padding: 8px 12px;
-  border-radius: 14px;
-  border: 0;
-  background: #f5f8fd;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.main-cockpit-stat span {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: #94a3b8;
-}
-
-.main-cockpit-stat strong {
-  font-size: 12px;
-  font-weight: 720;
-  color: #1e293b;
-  font-variant-numeric: tabular-nums;
-}
-
 .main-cockpit-modules {
   flex: 1;
   min-height: 0;
+  overflow: auto;
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  grid-template-rows: repeat(6, minmax(0, 1fr));
-  gap: 10px;
-  overflow: hidden;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: 168px;
+  gap: 12px;
+  align-content: start;
 }
 
-.main-cockpit-tile {
+.main-board-slot {
   min-width: 0;
   min-height: 0;
   display: flex;
-  flex-direction: column;
-  overflow: hidden;
 }
 
-.main-cockpit-tile > * {
+.main-board-slot.is-feature {
+  grid-column: span 2;
+  grid-row: span 2;
+}
+
+.main-board-slot.is-wide {
+  grid-column: span 2;
+}
+
+.main-board-slot.is-tall {
+  grid-row: span 2;
+}
+
+.main-board-slot > * {
   flex: 1;
   min-height: 0;
-  height: 100%;
+  width: 100%;
 }
 
-.main-cockpit-pending {
-  height: 100%;
-  box-sizing: border-box;
-  border-radius: 18px;
-  border: 0;
+.main-board-panel {
+  border: 1px solid var(--main-border);
+  border-radius: 14px;
   background: #fff;
-  box-shadow: 0 10px 28px rgba(47, 95, 138, 0.08);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.05);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 18px;
 }
 
-@media (max-width: 960px) {
-  .main-cockpit-welcome {
-    flex-direction: column;
-    align-items: stretch;
-  }
+.main-board-panel:hover {
+  border-color: #99f6e4;
+  box-shadow: 0 10px 24px rgba(45, 184, 168, 0.16);
+}
 
-  .main-cockpit-welcome-stats {
-    justify-content: flex-start;
+.main-board-panel-title {
+  font-size: 16px;
+  font-weight: 750;
+  color: #0f172a;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.main-board-empty {
+  grid-column: 1 / -1;
+  margin: 24px 0 0;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 650;
+  color: #94a3b8;
+}
+
+@media (max-width: 1100px) {
+  .main-dash-kpi-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .main-cockpit-modules {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .main-board-slot.is-feature,
+  .main-board-slot.is-wide,
+  .main-board-slot.is-tall {
+    grid-column: span 2;
+    grid-row: span 1;
+  }
+  .main-board-slot.is-feature {
+    grid-row: span 2;
+  }
+}
+
+@media (max-width: 640px) {
+  .main-dash-kpi-row,
+  .main-cockpit-modules {
+    grid-template-columns: 1fr;
+  }
+  .main-board-slot.is-feature,
+  .main-board-slot.is-wide,
+  .main-board-slot.is-tall {
+    grid-column: span 1;
+    grid-row: span 1;
   }
 }
 
 </style>
 
 <style>
-/* 管理中心：纸金暖调壳层 */
+/* 管理中心：Dashboard 壳层（深侧栏 + 浅内容区） */
 .main-paper-theme.fv-auth-shell-page,
 .main-paper-theme .fv-auth-shell,
 .main-paper-theme .fv-auth-shell-body {
-  background: #f5f0e6 !important;
+  background: #eef1f6 !important;
   height: 100%;
   min-height: 0;
   overflow: hidden;
 }
 .main-paper-theme .page-header {
-  background: #fffdf8;
-  border-bottom: 1px solid #e6ddd0;
-  box-shadow: none;
-  padding: 4px 12px;
-  min-height: 0;
-  gap: 8px;
+  background: #ffffff;
+  border-bottom: 1px solid #d8e6ec;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 1px 3px rgba(15, 23, 42, 0.04);
+  padding: 10px 20px;
+  min-height: 56px;
+  gap: 16px;
   position: relative;
+}
+.main-paper-theme .page-header .title {
+  flex-shrink: 0;
+  margin: 0;
 }
 .main-paper-theme.main-has-out-th-embed .page-header .header-extra {
   position: static;
@@ -1917,51 +2545,56 @@ export default {
 .main-out-th-guide-btn {
   height: 28px;
   padding: 0 12px;
-  border: 1px solid #a67c52;
+  border: 1px solid #1f9a8c;
   border-radius: 8px;
-  background: linear-gradient(180deg, #c9a87c 0%, #b8956a 100%);
+  background: linear-gradient(180deg, #3dd4c4 0%, #2db8a8 100%);
   color: #fff;
   font-size: 12px;
   font-weight: 650;
   letter-spacing: 0.02em;
   cursor: pointer;
-  box-shadow: 0 1px 2px rgba(140, 100, 50, 0.25);
+  box-shadow: 0 2px 8px rgba(45, 184, 168, 0.28);
   white-space: nowrap;
 }
 .main-out-th-guide-btn:hover {
-  background: linear-gradient(180deg, #d4b48a 0%, #c9a87c 100%);
+  background: linear-gradient(180deg, #4de0d0 0%, #32c4b4 100%);
   color: #fff;
 }
 .main-paper-theme .page-header .title {
-  color: #2c2820;
-  border-left: 3px solid #b8956a !important;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  padding-left: 8px;
-  line-height: 1.2;
+  color: #0d4d5b;
+  border-left: 4px solid #149eae !important;
+  font-size: 25px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding-left: 14px;
+  line-height: 1.1;
 }
 .main-paper-theme .page-header .header-leading {
   margin-left: 8px;
   padding-left: 10px;
-  border-left-color: #d9cfc0;
+  border-left-color: #e2e8f0;
 }
 .main-paper-theme .page-header .header-extra {
   justify-content: flex-end;
   padding: 0 4px 0 0;
 }
 .main-paper-theme .user-avatar {
-  background: linear-gradient(135deg, #b8956a, #c9a87c) !important;
-  width: 24px;
-  height: 24px;
-  font-size: 11px;
+  background: #149eae !important;
+  width: 30px;
+  height: 30px;
+  font-size: 13px;
+  font-weight: 650;
 }
 .main-paper-theme .user-name {
-  color: #6b6458;
-  font-size: 12px;
+  color: #1d3b46;
+  font-size: 13px;
+  font-weight: 600;
 }
 .main-paper-theme .user-trigger {
-  padding: 2px 6px 2px 2px;
-  gap: 6px;
+  padding: 3px 8px 3px 3px;
+  gap: 8px;
+  border-radius: 999px;
+  background: #eef6f8;
+  border: 1px solid #dbe9ee;
 }
 </style>

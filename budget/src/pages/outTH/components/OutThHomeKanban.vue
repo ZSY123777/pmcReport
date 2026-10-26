@@ -1,6 +1,7 @@
 <template>
   <section
     class="out-board"
+    :class="{ 'is-panel': panel }"
     role="button"
     tabindex="0"
     @click="onCardClick"
@@ -31,7 +32,7 @@
       </div>
     </div>
 
-    <div class="out-board-kpis" v-loading="loading" @click.stop>
+    <div v-if="!panel" class="out-board-kpis" v-loading="loading" @click.stop>
       <button
         v-for="card in statusCards"
         :key="card.key"
@@ -57,7 +58,7 @@ import { buildStatusBoardCards, emptyStatusBoardCounts } from '../constants/stat
 
 echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 
-const ACCENT = '#2f6fed'
+const ACCENT = '#2db8a8'
 
 export default {
   name: 'OutThHomeKanban',
@@ -67,6 +68,8 @@ export default {
     /** '' | 'addMaterial' | 'extendedEntry' */
     actionKind: { type: String, default: '' },
     formCounts: { type: Object, default: () => emptyStatusBoardCounts() },
+    /** 放进工作台图表格时隐藏底部数字，改由顶栏指标卡展示 */
+    panel: { type: Boolean, default: false },
     delay: {
       type: Object,
       default: () => ({ buckets: [], sampleCount: 0, averageDays: null })
@@ -156,7 +159,7 @@ export default {
       const labels = this.buckets.map((b) => String(b.label || '').replace('天', '').replace('以上', '+'))
       const values = this.buckets.map((b) => Number(b.count) || 0)
       this.chart.setOption({
-        grid: { left: 28, right: 8, top: 12, bottom: 22 },
+        grid: { left: 36, right: 16, top: 16, bottom: 28 },
         tooltip: {
           trigger: 'axis',
           backgroundColor: '#fff',
@@ -210,8 +213,8 @@ export default {
                 x2: 0,
                 y2: 1,
                 colorStops: [
-                  { offset: 0, color: 'rgba(47, 111, 237, 0.24)' },
-                  { offset: 1, color: 'rgba(47, 111, 237, 0.02)' }
+                  { offset: 0, color: 'rgba(45, 184, 168, 0.28)' },
+                  { offset: 1, color: 'rgba(45, 184, 168, 0.02)' }
                 ]
               }
             }
@@ -226,23 +229,22 @@ export default {
 
 <style scoped>
 .out-board {
-  --ob-blue: #2f6fed;
+  --ob-blue: #2db8a8;
   --ob-ink: #1e293b;
   --ob-muted: #94a3b8;
 
-  height: 100%;
+  height: auto;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  min-height: 0;
   overflow: hidden;
   padding: 12px;
   border-radius: 18px;
   border: 0;
   background: #fff;
-  box-shadow: 0 10px 28px rgba(47, 95, 138, 0.08);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
   cursor: pointer;
   outline: none;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
@@ -250,7 +252,7 @@ export default {
 
 .out-board:hover {
   transform: translateY(-1px);
-  box-shadow: 0 14px 32px rgba(47, 111, 237, 0.12);
+  box-shadow: 0 8px 24px rgba(45, 184, 168, 0.14);
 }
 
 .out-board:focus-visible {
@@ -315,8 +317,8 @@ export default {
 
 .out-board-chart-wrap {
   position: relative;
-  flex: 1 1 auto;
-  min-height: 120px;
+  flex: 0 0 auto;
+  height: 168px;
   border-radius: 14px;
   background: #f7f9fd;
   padding: 8px 8px 36px;
@@ -326,8 +328,7 @@ export default {
 
 .out-board-chart {
   width: 100%;
-  flex: 1;
-  min-height: 100px;
+  height: 124px;
 }
 
 .out-board-avg {
@@ -432,6 +433,25 @@ export default {
 }
 .out-board-kpi.tone-done .out-board-kpi-value {
   color: #22a06b;
+}
+
+.out-board.is-panel {
+  height: 100%;
+  min-height: 300px;
+}
+
+.out-board.is-panel .out-board-chart-wrap {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  background: transparent;
+  border-radius: 0;
+  padding: 0 0 28px;
+}
+
+.out-board.is-panel .out-board-chart {
+  height: 100%;
+  min-height: 0;
 }
 
 @media (max-width: 1100px) {

@@ -8,11 +8,11 @@ import com.pva.proddemand.PpProdDemandExporter;
 import com.pva.proddemand.PpProdDemandImporter;
 import com.pva.proddemand.PpGridSubmit;
 import com.pva.proddemand.PpProdDetailDiff;
-import com.pva.proddemand.PpProdDetailJsonSubmit;
 import com.pva.proddemand.PpProdDetailSubmitImporter;
 import com.pva.proddemand.PpSheetBrowser;
 import com.pva.proddemand.PpUploadTemplateStore;
 import com.pva.proddemand.PpUploadVersion;
+import com.pva.proddemand.PpWeekWindow;
 import com.pva.proddemand.PpVersionCompare;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -83,11 +83,12 @@ public class PvaProdDemandPlanService {
                 throw new IllegalArgumentException("看全部/上传账号请使用「全量导出」");
             }
             String stamp = PpPlanScope.exportStamp(viewer, ver);
+            String latestNo = PpPlanScope.latestVersion(jdbcTemplate);
+            boolean latest = latestNo != null && latestNo.equals(ver);
+            java.time.LocalDate openFrom = latest ? PpWeekWindow.editableFrom(PpWeekWindow.today()) : null;
+            // 个人页仅网页「Excel 导入提交」，不导出含宏 xlsm
             return new PpProdDemandExporter(jdbcTemplate, templateStore, bundledTemplate)
-                    .exportPcDetail(uploadUser, ver, restrictPc, stamp, viewer, xlsmExporter);
-        }
-        if (!PpPlanScope.canFullExport(viewAllService, viewer)) {
-            throw new IllegalArgumentException("全量导出仅对上传账号或看全部账号开放，请使用「我的导出」");
+                    .exportPcDetail(uploadUser, ver, restrictPc, stamp, viewer, xlsmExporter, false, openFrom);
         }
         return new PpProdDemandExporter(jdbcTemplate, templateStore, bundledTemplate)
                 .export(uploadUser, ver, projectType);
@@ -103,33 +104,37 @@ public class PvaProdDemandPlanService {
         if (restrictPc == null || restrictPc.isEmpty()) {
             throw new IllegalArgumentException("当前账号无法 PC 提交");
         }
+        PpPlanScope.assertLatestVersion(jdbcTemplate, versionNo);
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("请选择 Excel 文件");
         }
-        try (InputStream in = file.getInputStream()) {
-            return new PpProdDetailSubmitImporter(jdbcTemplate)
-                    .importWorkbook(user, restrictPc, versionNo, in, false);
+        String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
+        PvaExcelBytes.requireExcelFileName(name);
+        rejectPersonalXlsmSubmit(name);
+        File tmp = null;
+        try {
+            tmp = PvaExcelBytes.createImportTempFile(name);
+            PvaExcelBytes.copyUploadToTemp(file, tmp);
+            Map<String, Object> result;
+            try (InputStream in = PvaExcelBytes.openExcelStream(tmp.toPath())) {
+                result = new PpProdDetailSubmitImporter(jdbcTemplate)
+                        .importWorkbook(user, restrictPc, versionNo, in, false);
+            }
+            return result;
+        } finally {
+            if (tmp != null && tmp.exists() && !tmp.delete()) {
+                tmp.deleteOnExit();
+            }
         }
     }
 
     @SuppressWarnings("unchecked")
     public Map<String, Object> submitJson(String viewer, String versionNo, Map<String, Object> body) {
-        String user = requireUser(viewer);
+        requireUser(viewer);
         if (!PpPlanScope.canPcSubmit(viewAllService, viewer)) {
             throw new IllegalArgumentException("看全部账号不能 Excel 宏提交，请使用全量上传");
         }
-        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
-        if (restrictPc == null || restrictPc.isEmpty()) {
-            throw new IllegalArgumentException("当前账号无法 PC 提交");
-        }
-        String ver = versionNo;
-        if (ver == null || ver.trim().isEmpty()) {
-            Object vn = body == null ? null : body.get("versionNo");
-            ver = vn == null ? "" : String.valueOf(vn);
-        }
-        List<Map<String, Object>> changes = body == null ? List.of()
-                : (List<Map<String, Object>>) body.get("changes");
-        return new PpProdDetailJsonSubmit(jdbcTemplate).submit(user, restrictPc, ver, changes);
+        throw new IllegalArgumentException("个人填写请使用网页「Excel 导入提交」上传 .xlsx，不支持 Excel 宏提交");
     }
 
     @SuppressWarnings("unchecked")
@@ -144,40 +149,55 @@ public class PvaProdDemandPlanService {
         }
         String versionNo = body == null ? null : String.valueOf(body.getOrDefault("versionNo", "")).trim();
         String sheetKind = body == null ? null : String.valueOf(body.getOrDefault("sheetKind", "")).trim();
+        PpPlanScope.assertLatestVersion(jdbcTemplate, versionNo);
         List<Map<String, Object>> changes = body == null ? null
                 : (List<Map<String, Object>>) body.get("changes");
         return new PpGridSubmit(jdbcTemplate).submit(user, restrictPc, versionNo, sheetKind, changes);
     }
 
     /** 与导出 Excel 一致的 Sheet 标签列表。 */
-    public List<Map<String, Object>> sheetTabs(String viewer, String versionNo) {
+    public List<Map<String, Object>> sheetTabs(String viewer, String versionNo, boolean browseAll) {
         requireUser(viewer);
         String ver = resolveVersion(versionNo);
         String uploadUser = requireUploadUser(ver);
-        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
-        return new PpSheetBrowser(jdbcTemplate).listTabs(uploadUser, ver, restrictPc);
+        String restrictPc = browseRestrictPc(viewer, browseAll);
+        return new PpSheetBrowser(jdbcTemplate).listTabs(uploadUser, ver, restrictPc, !browseAll);
     }
 
     /** 当前 Sheet 表格数据（固定列 + 周期列）。 */
     public Map<String, Object> sheetData(String viewer, String versionNo, String sheetKey, Integer rowOffset,
-                                         Integer rowLimit) {
+                                         Integer rowLimit, String keyword, boolean browseAll) {
         requireUser(viewer);
         String ver = resolveVersion(versionNo);
         String uploadUser = requireUploadUser(ver);
-        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
+        String restrictPc = browseRestrictPc(viewer, browseAll);
+        java.time.LocalDate openFrom = null;
+        String latestNo = PpPlanScope.latestVersion(jdbcTemplate);
+        boolean personalLatest = restrictPc != null && !restrictPc.isEmpty()
+                && latestNo != null && latestNo.equals(ver);
+        if (personalLatest) {
+            openFrom = PpWeekWindow.editableFrom(PpWeekWindow.today());
+        }
         Map<String, Object> data = new PpSheetBrowser(jdbcTemplate).loadSheet(uploadUser, ver, sheetKey, restrictPc,
-                rowOffset, rowLimit);
+                rowOffset, rowLimit, keyword, openFrom);
+        data.put("versionEditable", Boolean.valueOf(personalLatest));
+        data.put("editableFrom", openFrom == null ? "" : openFrom.toString());
+        if (personalLatest && restrictPc != null && !restrictPc.isEmpty()) {
+            data.put("detailProjectNames",
+                    new java.util.ArrayList<>(PpPlanScope.detailProjectNamesForPc(jdbcTemplate, uploadUser, ver,
+                            restrictPc)));
+        }
         data.put("sheetKey", sheetKey);
         data.put("versionNo", ver);
         return data;
     }
 
-    public Map<String, Object> diff(String viewer, String versionNo, String compareVersionNo) {
+    public Map<String, Object> diff(String viewer, String versionNo, String compareVersionNo, boolean browseAll) {
         requireUser(viewer);
         String uploadUser = requireUploadUser(resolveVersion(versionNo));
         String cur = resolveVersion(versionNo);
         String prev = PpVersionCompare.resolve(jdbcTemplate, uploadUser, cur, compareVersionNo);
-        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
+        String restrictPc = browseRestrictPc(viewer, browseAll);
         return new PpProdDetailDiff(jdbcTemplate).compute(uploadUser, cur, prev, restrictPc);
     }
 
@@ -185,23 +205,25 @@ public class PvaProdDemandPlanService {
         requireUser(viewer);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("currentVersion", PpUploadVersion.now());
+        out.put("latestVersion", PpPlanScope.latestVersion(jdbcTemplate));
         out.put("versions", listVersions());
         out.put("projectTypes", projectTypesForLatestVersion());
         PpPlanScope.putScopeMeta(out, viewAllService, viewer);
         return out;
     }
 
-    public Map<String, Object> preview(String viewer, String versionNo) {
+    public Map<String, Object> preview(String viewer, String versionNo, boolean browseAll) {
         requireUser(viewer);
         String ver = resolveVersion(versionNo);
         String uploadUser = requireUploadUser(ver);
-        String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
+        String restrictPc = browseRestrictPc(viewer, browseAll);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("versionNo", ver);
         out.put("uploadUser", uploadUser);
         out.put("projectTypes", listProjectTypesWithCount(uploadUser, ver, null));
         out.put("yieldRows", countDistinct("PP_Yield", uploadUser, ver, null));
         out.put("detailRows", countDistinct("PP_ProdDetail", uploadUser, ver, restrictPc));
+        out.put("browseAll", Boolean.valueOf(browseAll));
         out.put("uploadTime", latestUploadTime(uploadUser, ver));
         return out;
     }
@@ -346,5 +368,20 @@ public class PvaProdDemandPlanService {
             throw new IllegalArgumentException("未登录，无法操作投产需求计划");
         }
         return user;
+    }
+
+    /** 与汇总上传相同的扩展名规则，另禁 .xlsm（个人不用宏提交）。 */
+    private static void rejectPersonalXlsmSubmit(String originalName) {
+        if (originalName != null && originalName.toLowerCase(Locale.ROOT).endsWith(".xlsm")) {
+            throw new IllegalArgumentException("个人提交请用网页「Excel 导入提交」上传 .xlsx / .xls，不支持含宏 .xlsm");
+        }
+    }
+
+    /** 汇总页 browse=all：全版本只读浏览，不按 PC 裁剪。 */
+    private String browseRestrictPc(String viewer, boolean browseAll) {
+        if (browseAll) {
+            return null;
+        }
+        return PpPlanScope.restrictPc(viewAllService, viewer);
     }
 }

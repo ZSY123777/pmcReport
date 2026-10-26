@@ -329,19 +329,23 @@ $agentVersionFile = Join-Path $agentRoot "DEPLOY_VERSION.json"
 try {
     Write-AgentDeployVersionFile -Path $agentVersionFile -VersionId $deployVersionId -RepoRoot $config["_REPO_ROOT"]
     Push-Location $config["_REPO_ROOT"]
-    & tar --exclude="desktop-agent/.venv" `
-        --exclude="desktop-agent/**/.venv" `
-        --exclude="desktop-agent/**/__pycache__" `
-        --exclude="desktop-agent/.env" `
-        --exclude="desktop-agent/data/chrome-profile" `
-        --exclude="desktop-agent/data/staging" `
-        --exclude="desktop-agent/data/downloads" `
-        -czf $agentTgz desktop-agent
-    if ($LASTEXITCODE -ne 0) { throw "tar desktop-agent failed" }
-    Pop-Location
+    try {
+        & tar --exclude="desktop-agent/.venv" `
+            --exclude="desktop-agent/**/.venv" `
+            --exclude="desktop-agent/**/__pycache__" `
+            --exclude="desktop-agent/.env" `
+            --exclude="desktop-agent/data/chrome-profile" `
+            --exclude="desktop-agent/data/staging" `
+            --exclude="desktop-agent/data/downloads" `
+            -czf $agentTgz desktop-agent
+        if ($LASTEXITCODE -ne 0) { throw "tar desktop-agent failed" }
+    } finally {
+        Pop-Location
+    }
 } finally {
     if (Test-Path $agentVersionFile) { Remove-Item $agentVersionFile -Force }
 }
+Test-LocalGzipTar -Path $agentTgz
 $agentSha = Get-FileSha256Hex -Path $agentTgz
 Write-Host "OK agent -> $agentTgz" -ForegroundColor Green
 
@@ -445,7 +449,11 @@ try {
             throw "missing upload file ($($item.Label)): $localPath"
         }
         Write-Host "  upload $($item.Label) ..."
-        Copy-ToRemote -Config $config -LocalPath $localPath -RemotePath $item.Remote
+        if ($item.Label -like "desktop-agent.tgz*") {
+            Copy-ToRemoteVerified -Config $config -LocalPath $localPath -RemotePath $item.Remote -TestGzip
+        } else {
+            Copy-ToRemote -Config $config -LocalPath $localPath -RemotePath $item.Remote
+        }
     }
 
     if ($skipPva) {
@@ -453,8 +461,11 @@ try {
         Invoke-RemoteCommand -Config $config -Command "rm -f $remotePvaJarNew" | Out-Null
     }
 
+    Write-Host "  refresh agent.tgz -> /tmp (pre-unpack verify) ..." -ForegroundColor Gray
+    Copy-ToRemoteVerified -Config $config -LocalPath $agentTgz -RemotePath "/tmp/desktop-agent-deploy.tgz" -TestGzip
+
     $unpackCmd = @"
-bash -lc 'set -euo pipefail; mkdir -p "$remoteParent"; tar -xzf /tmp/desktop-agent-deploy.tgz -C "$remoteParent"; test -f "$remoteAgent/run.py"; test -f "$remoteAgent/scripts/ubuntu/start.sh"; rm -f /tmp/desktop-agent-deploy.tgz; chmod +x "$remoteDir/deploy.sh" "$remoteDir/stop.sh" "$remoteAgent/run.py" "$remoteAgent/run.sh" "$remoteAgent/stop.sh" "$remoteAgent/scripts/ubuntu/"*.sh 2>/dev/null || true; cp -f "$remoteDir/deploy.config" "$remoteAgent/deploy.config" 2>/dev/null || true; echo AGENT_OK'
+bash -lc 'set -euo pipefail; mkdir -p "$remoteParent"; gzip -t /tmp/desktop-agent-deploy.tgz; tar -xzf /tmp/desktop-agent-deploy.tgz -C "$remoteParent"; test -f "$remoteAgent/run.py"; test -f "$remoteAgent/scripts/ubuntu/start.sh"; rm -f /tmp/desktop-agent-deploy.tgz; chmod +x "$remoteDir/deploy.sh" "$remoteDir/stop.sh" "$remoteAgent/run.py" "$remoteAgent/run.sh" "$remoteAgent/stop.sh" "$remoteAgent/scripts/ubuntu/"*.sh 2>/dev/null || true; cp -f "$remoteDir/deploy.config" "$remoteAgent/deploy.config" 2>/dev/null || true; echo AGENT_OK'
 "@
     $unpackCmd = ($unpackCmd -replace "`r", "").Trim()
     Invoke-RemoteCommand -Config $config -Command $unpackCmd

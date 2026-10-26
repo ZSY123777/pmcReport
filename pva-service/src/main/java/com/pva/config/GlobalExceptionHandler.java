@@ -45,8 +45,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public Result<Void> handleOther(Exception e) {
-        log.error("import failed", e);
-        return Result.error(e.getMessage() == null ? "导入失败" : e.getMessage());
+        log.error("request failed", e);
+        if (e.getMessage() != null && !e.getMessage().isEmpty()) {
+            return Result.error(e.getMessage());
+        }
+        return Result.error("操作失败：" + e.getClass().getSimpleName());
     }
 
     private static String extractMissingTable(String msg) {

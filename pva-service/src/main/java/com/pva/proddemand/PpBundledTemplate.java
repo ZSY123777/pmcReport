@@ -1,19 +1,20 @@
 package com.pva.proddemand;
 
-import org.springframework.core.io.ClassPathResource;
+import com.pva.excel.PvaExcelBytes;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
-/** 内置「2026投产需求计划」模版（表头样式/框线/合并单元格）。 */
+/**
+ * 内置「2026投产需求计划」模版（表头/合并/公式区与 Git 一致）。
+ * 字节来源见 {@link PpBundledTemplateResource}；首次解到 data/pp-bundled 明文缓存，导出只读此文件。
+ */
 @Component
 public class PpBundledTemplate {
 
-    static final String RESOURCE = "excel/PP_ProdDemandPlan_template.xlsx";
     private static final Path CACHE_DIR = Path.of("data", "pp-bundled");
     private static final Path CACHED = CACHE_DIR.resolve("PP_ProdDemandPlan_template.xlsx");
 
@@ -24,27 +25,31 @@ public class PpBundledTemplate {
     }
 
     public Path openWritableCopy() throws IOException {
-        return exportTemplatePath();
+        Path tmp = Files.createTempFile("pp-bundled-", ".xlsx");
+        Files.copy(ensureCached(), tmp, StandardCopyOption.REPLACE_EXISTING);
+        tmp.toFile().deleteOnExit();
+        return tmp.toAbsolutePath().normalize();
     }
 
     private Path ensureCached() throws IOException {
         Path local = ready;
-        if (local != null && Files.isRegularFile(local)) {
+        if (local != null && Files.isRegularFile(local) && PvaExcelBytes.hasZipMagicOnDisk(local)) {
             return local;
         }
         synchronized (this) {
             local = ready;
-            if (local != null && Files.isRegularFile(local)) {
+            if (local != null && Files.isRegularFile(local) && PvaExcelBytes.hasZipMagicOnDisk(local)) {
                 return local;
             }
-            ClassPathResource resource = new ClassPathResource(RESOURCE);
-            if (!resource.exists()) {
-                throw new IllegalStateException("缺少内置模版 " + RESOURCE + "（请放入 resources/excel）");
+            if (Files.isRegularFile(CACHED)) {
+                PvaExcelBytes.ensurePlainXlsxOnDisk(CACHED);
+                if (PvaExcelBytes.hasZipMagicOnDisk(CACHED)) {
+                    ready = CACHED.toAbsolutePath().normalize();
+                    return ready;
+                }
             }
             Files.createDirectories(CACHE_DIR);
-            try (InputStream in = resource.getInputStream()) {
-                Files.copy(in, CACHED, StandardCopyOption.REPLACE_EXISTING);
-            }
+            Files.write(CACHED, PpBundledTemplateResource.loadPlainBytes());
             ready = CACHED.toAbsolutePath().normalize();
             return ready;
         }

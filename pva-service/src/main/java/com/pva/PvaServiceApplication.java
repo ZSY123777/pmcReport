@@ -1,6 +1,7 @@
 package com.pva;
 
 import org.apache.poi.openxml4j.util.ZipSecureFile;
+import org.apache.poi.util.IOUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -23,6 +24,8 @@ public class PvaServiceApplication {
 
     static {
         ZipSecureFile.setMinInflateRatio(0.001);
+        // 大 xlsx 内 sharedStrings / 二进制块等单条记录可超过 POI 默认 100MB
+        IOUtils.setByteArrayMaxOverride(512 * 1024 * 1024);
     }
 
     public static void main(String[] args) {

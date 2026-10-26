@@ -17,13 +17,18 @@ final class PpImportSheetPrep {
     private PpImportSheetPrep() {
     }
 
+    /** 整本上传时也只处理要入库的两张表，不动总结/透视等 sheet。 */
+    static void prepareImportSheets(Sheet yield, Sheet detail) {
+        stripAutoFilter(yield);
+        stripAutoFilter(detail);
+    }
+
     static void prepareWorkbook(Workbook wb) {
         if (wb == null) {
             return;
         }
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
-            Sheet sheet = wb.getSheetAt(i);
-            stripAutoFilter(sheet);
+            stripAutoFilter(wb.getSheetAt(i));
         }
     }
 

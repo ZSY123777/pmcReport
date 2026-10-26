@@ -4,9 +4,12 @@ import com.pva.PvaUploadAccess;
 import com.pva.service.PvaViewAllService;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** 投产需求计划：全量上传 vs PC；浏览时 Beta/良率全版本，仅投产明细按 PC。 */
 public final class PpPlanScope {
@@ -38,6 +41,20 @@ public final class PpPlanScope {
         return pc != null && !pc.isEmpty();
     }
 
+    /** 个人 Excel 新增行：表内 PC 为空可视为本人；填了别的 PC 则拒绝。 */
+    public static String insertPcViolation(String restrictPc, String excelPc) {
+        if (restrictPc == null || restrictPc.trim().isEmpty()) {
+            return "当前账号无 PC 提交权限";
+        }
+        if (excelPc == null || excelPc.trim().isEmpty()) {
+            return null;
+        }
+        if (!pcMatches(restrictPc, excelPc)) {
+            return "新增行 PC 只能为本人「" + restrictPc.trim() + "」，不能提交他人 PC";
+        }
+        return null;
+    }
+
     public static boolean pcMatches(String restrictPc, Object pcValue) {
         if (restrictPc == null) {
             return true;
@@ -49,8 +66,26 @@ public final class PpPlanScope {
         if (pc.isEmpty()) {
             return false;
         }
-        return restrictPc.equalsIgnoreCase(pc)
-                || normalizeName(restrictPc).equals(normalizeName(pc));
+        if (restrictPc.equalsIgnoreCase(pc) || normalizeName(restrictPc).equals(normalizeName(pc))) {
+            return true;
+        }
+        // 表内 PC 多用姓名简称：登录「孙海霞」对应列值「海霞」。
+        String viewer = normalizeName(restrictPc);
+        String cell = normalizeName(pc);
+        return cell.length() >= 2 && viewer.endsWith(cell);
+    }
+
+    /**
+     * PC 等于登录名，或登录名以 PC 简称结尾。调用方在非空 restrictPc 时拼进 SQL，并 {@link #addPcMatchArgs} 两次。
+     */
+    public static final String PC_MATCH_SQL =
+            "(LOWER(LTRIM(RTRIM(ISNULL(PC, N'')))) = ? OR (LEN(LTRIM(RTRIM(ISNULL(PC, N'')))) >= 2 AND ? LIKE N'%' + "
+                    + "REPLACE(REPLACE(REPLACE(LOWER(LTRIM(RTRIM(PC))), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]')))";
+
+    public static void addPcMatchArgs(java.util.Collection<Object> args, String restrictPc) {
+        String name = restrictPc == null ? "" : restrictPc.trim().toLowerCase(Locale.ROOT);
+        args.add(name);
+        args.add(name);
     }
 
     public static String normalizeName(String s) {
@@ -74,6 +109,36 @@ public final class PpPlanScope {
                         + ") u",
                 String.class, v, v, v);
         return users.isEmpty() ? null : users.get(0);
+    }
+
+    /** 库里版本号最大的一期。个人填写只有这一期可提交，更早的只读参考。 */
+    public static String latestVersion(JdbcTemplate jdbc) {
+        if (jdbc == null) {
+            return null;
+        }
+        try {
+            java.util.List<String> rows = jdbc.queryForList(
+                    "SELECT TOP 1 VersionNo FROM ("
+                            + " SELECT VersionNo FROM dbo.PP_ProdDetail "
+                            + " UNION SELECT VersionNo FROM dbo.PP_Yield "
+                            + " UNION SELECT VersionNo FROM dbo.PP_BetaRamp "
+                            + ") v ORDER BY VersionNo DESC",
+                    String.class);
+            return rows.isEmpty() ? null : rows.get(0);
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    public static void assertLatestVersion(JdbcTemplate jdbc, String versionNo) {
+        String latest = latestVersion(jdbc);
+        String ver = versionNo == null ? "" : versionNo.trim();
+        if (latest == null || latest.isEmpty()) {
+            throw new IllegalArgumentException("暂无已上传版本");
+        }
+        if (!latest.equals(ver)) {
+            throw new IllegalArgumentException("仅最新版本 " + latest + " 可提交，旧版仅供参考");
+        }
     }
 
     public static String resolveUploadUser(JdbcTemplate jdbc, String versionNo) {
@@ -111,8 +176,102 @@ public final class PpPlanScope {
             return "全量上传 · " + viewer;
         }
         if (restrictPc != null && !restrictPc.isEmpty()) {
-            return "PC · " + restrictPc + "（明细）· Beta/良率全版";
+            return "PC · " + restrictPc + " · 计划输入 / 良率";
         }
         return viewer == null ? "" : viewer.trim();
+    }
+
+    /** 计划输入（投产明细）行上 PC 列关联的项目名（trim 后原样，大小写按 equalsIgnoreCase 匹配）。 */
+    public static Set<String> detailProjectNamesForPc(JdbcTemplate jdbc, String uploadUser, String versionNo,
+                                                     String restrictPc) {
+        Set<String> out = new HashSet<>();
+        if (jdbc == null || uploadUser == null || versionNo == null || restrictPc == null
+                || restrictPc.trim().isEmpty()) {
+            return out;
+        }
+        List<Object> args = new ArrayList<>();
+        args.add(uploadUser);
+        args.add(versionNo.trim());
+        addPcMatchArgs(args, restrictPc);
+        List<String> names = jdbc.queryForList(
+                "SELECT DISTINCT LTRIM(RTRIM(ProjectName)) FROM dbo.PP_ProdDetail "
+                        + "WHERE UploadUser=? AND VersionNo=? AND " + PC_MATCH_SQL
+                        + " AND LTRIM(RTRIM(ISNULL(ProjectName, N''))) <> N''",
+                String.class, args.toArray());
+        for (String n : names) {
+            if (n != null && !n.trim().isEmpty()) {
+                out.add(n.trim());
+            }
+        }
+        return out;
+    }
+
+    public static boolean projectNameLinked(String projectName, Set<String> detailProjects) {
+        if (detailProjects == null || detailProjects.isEmpty()) {
+            return false;
+        }
+        String pn = projectName == null ? "" : projectName.trim();
+        if (pn.isEmpty()) {
+            return false;
+        }
+        for (String d : detailProjects) {
+            if (pn.equalsIgnoreCase(d) || normalizeName(pn).equals(normalizeName(d))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 良率行：PC 匹配，或 PC 为空且项目属于本人计划输入中的项目。 */
+    public static boolean yieldRowVisible(String restrictPc, Object rowPc, Object projectName,
+                                          Set<String> detailProjects) {
+        if (restrictPc == null) {
+            return true;
+        }
+        if (restrictPc.isEmpty()) {
+            return false;
+        }
+        if (pcMatches(restrictPc, rowPc)) {
+            return true;
+        }
+        String pc = rowPc == null ? "" : String.valueOf(rowPc).trim();
+        if (!pc.isEmpty()) {
+            return false;
+        }
+        return projectNameLinked(projectName == null ? "" : String.valueOf(projectName), detailProjects);
+    }
+
+    public static void appendYieldPcScope(StringBuilder sql, List<Object> args, String uploadUser, String versionNo,
+                                            String restrictPc) {
+        if (restrictPc == null) {
+            return;
+        }
+        if (restrictPc.isEmpty()) {
+            sql.append(" AND 1=0");
+            return;
+        }
+        sql.append(" AND (").append(PC_MATCH_SQL).append(" OR (LTRIM(RTRIM(ISNULL(PC, N''))) = N'' "
+                + "AND LTRIM(RTRIM(ISNULL(ProjectName, N''))) IN ("
+                + "SELECT DISTINCT LTRIM(RTRIM(ProjectName)) FROM dbo.PP_ProdDetail "
+                + "WHERE UploadUser=? AND VersionNo=? AND ").append(PC_MATCH_SQL)
+                .append(" AND LTRIM(RTRIM(ISNULL(ProjectName, N''))) <> N'')))");
+        addPcMatchArgs(args, restrictPc);
+        args.add(uploadUser);
+        args.add(versionNo);
+        addPcMatchArgs(args, restrictPc);
+    }
+
+    public static boolean canPcEditRow(String kind, String restrictPc, String rowPc, String projectName,
+                                       Set<String> detailProjects) {
+        if (restrictPc == null || restrictPc.isEmpty()) {
+            return false;
+        }
+        if ("detail".equals(kind)) {
+            return pcMatches(restrictPc, rowPc);
+        }
+        if ("yield".equals(kind)) {
+            return yieldRowVisible(restrictPc, rowPc, projectName, detailProjects);
+        }
+        return false;
     }
 }

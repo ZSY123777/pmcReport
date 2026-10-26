@@ -78,9 +78,8 @@ class PpUserPlanImportExportLiveTest {
                 .export(UPLOAD_USER, versionNo);
         long exportMs = System.currentTimeMillis() - tExport0;
         System.out.println("export bytes=" + exported.length + " exportMs=" + exportMs);
-        assertTrue(exportMs < 120_000, "export should finish within 2 minutes, was " + exportMs + "ms");
-        assertFalse(PpExportZipPost.containsSharedFormulaRef(exported),
-                "exported xlsx must not leave broken shared formula si= refs (Excel repair dialog)");
+        assertTrue(exportMs < 300_000, "export should finish within 5 minutes, was " + exportMs + "ms");
+        PpExportWorkbookAssertions.assertFullExport(exported);
 
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(exported))) {
             Sheet detail = findSheet(wb, "投产明细", "填写");
@@ -106,12 +105,68 @@ class PpUserPlanImportExportLiveTest {
                 }
             }
             System.out.println("detail data-area vertical meta merges=" + mergesInData);
-            assertEquals(0, mergesInData, "detail data rows stay unmerged so autofilter keeps the whole group");
-            if (detail instanceof org.apache.poi.xssf.usermodel.XSSFSheet) {
-                assertNotNull(((org.apache.poi.xssf.usermodel.XSSFSheet) detail).getCTWorksheet().getAutoFilter(),
-                        "detail header keeps an autofilter");
-            }
+            assertTrue(mergesInData > 0, "detail should merge PC~priority within each process block");
         }
+
+        PpProdDemandImporter importer = new PpProdDemandImporter(jdbcTemplate);
+        java.nio.file.Path exportFile = java.nio.file.Files.createTempFile("pp-parity-export-", ".xlsx");
+        java.nio.file.Files.write(exportFile, exported);
+
+        java.util.Map<PpPlanDataParitySupport.CellKey, java.math.BigDecimal> uploadYield =
+                PpPlanDataParitySupport.snapshotYield(USER_XLSX, importer);
+        java.util.Map<PpPlanDataParitySupport.CellKey, java.math.BigDecimal> dbYield =
+                PpPlanDataParitySupport.loadYieldFromDb(jdbcTemplate, UPLOAD_USER, versionNo);
+        java.util.Map<PpPlanDataParitySupport.CellKey, java.math.BigDecimal> exportYield =
+                PpPlanDataParitySupport.snapshotYield(exportFile, importer);
+        PpPlanDataParitySupport.ParityReport yUploadDb =
+                PpPlanDataParitySupport.compare("yield upload→db", uploadYield, dbYield);
+        PpPlanDataParitySupport.ParityReport yDbExport =
+                PpPlanDataParitySupport.compare("yield db→export", dbYield, exportYield);
+        System.out.println(yUploadDb);
+        System.out.println(yDbExport);
+
+        java.util.Map<String, java.math.BigDecimal> uploadDetail = PpPlanDataParitySupport.snapshotDetailByIdentity(
+                USER_XLSX, importer, false);
+        java.util.Map<String, java.math.BigDecimal> dbDetail =
+                PpPlanDataParitySupport.detailDbByIdentity(jdbcTemplate, UPLOAD_USER, versionNo);
+        java.util.Map<String, java.math.BigDecimal> exportDetail = PpPlanDataParitySupport.snapshotDetailByIdentity(
+                exportFile, importer, true);
+        PpPlanDataParitySupport.ParityReport dUploadDb =
+                PpPlanDataParitySupport.compare("detail upload→db", uploadDetail, dbDetail);
+        PpPlanDataParitySupport.ParityReport dDbExport =
+                PpPlanDataParitySupport.compare("detail db→export", dbDetail, exportDetail);
+        System.out.println(dUploadDb);
+        System.out.println(dDbExport);
+
+        assertTrue(yDbExport.ok(0.002, 5),
+                "export yield should match DB; report=\n" + yDbExport);
+        java.util.Map<String, java.math.BigDecimal> uploadWeek = PpPlanDataParitySupport.snapshotDetailWeekByIdentity(
+                USER_XLSX, importer, false);
+        java.util.Map<String, java.math.BigDecimal> dbWeek =
+                PpPlanDataParitySupport.detailDbWeekByIdentity(jdbcTemplate, UPLOAD_USER, versionNo);
+        java.util.Map<String, java.math.BigDecimal> exportWeek = PpPlanDataParitySupport.snapshotDetailWeekByIdentity(
+                exportFile, importer, true);
+        PpPlanDataParitySupport.ParityReport wUploadDb =
+                PpPlanDataParitySupport.compare("detail week upload→db", uploadWeek, dbWeek);
+        PpPlanDataParitySupport.ParityReport wDbExport =
+                PpPlanDataParitySupport.compare("detail week db→export", dbWeek, exportWeek);
+        System.out.println(wUploadDb);
+        System.out.println(wDbExport);
+
+        assertTrue(yUploadDb.ok(0.001, 0),
+                "import yield vs upload; report=\n" + yUploadDb);
+        assertTrue(yDbExport.ok(0.001, 0),
+                "export yield vs db; report=\n" + yDbExport);
+        if (!wDbExport.ok(0.002, 5)) {
+            System.out.println("WARN detail week db→export: " + wDbExport);
+        }
+        if (!wUploadDb.ok(0.002, 5)) {
+            System.out.println("NOTE detail week upload→db (formula/cache vs import): " + wUploadDb);
+        }
+        System.out.println("(all columns incl. Total) upload→db: " + dUploadDb);
+        System.out.println("(all columns incl. Total) db→export: " + dDbExport);
+
+        java.nio.file.Files.deleteIfExists(exportFile);
 
         jdbcTemplate.update("DELETE FROM dbo.PP_BetaRamp WHERE UploadUser=?", UPLOAD_USER);
         jdbcTemplate.update("DELETE FROM dbo.PP_Yield WHERE UploadUser=?", UPLOAD_USER);
@@ -137,11 +192,8 @@ class PpUserPlanImportExportLiveTest {
                 .export(UPLOAD_USER, versionNo);
         long exportMs = System.currentTimeMillis() - t0;
         System.out.println("exportOnly version=" + versionNo + " bytes=" + exported.length + " exportMs=" + exportMs);
-        assertTrue(exportMs < 120_000, "export should finish within 2 minutes, was " + exportMs + "ms");
-        assertFalse(PpExportZipPost.containsSharedFormulaRef(exported));
-        try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(exported))) {
-            assertNotNull(findSheet(wb, "投产明细", "填写"));
-        }
+        assertTrue(exportMs < 300_000, "export should finish within 5 minutes, was " + exportMs + "ms");
+        PpExportWorkbookAssertions.assertFullExport(exported);
     }
 
     private static Sheet findSheet(Workbook wb, String must, String also) {

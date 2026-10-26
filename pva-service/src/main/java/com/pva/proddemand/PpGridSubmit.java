@@ -45,10 +45,9 @@ public class PpGridSubmit {
         }
 
         Map<String, RowHit> rowIndex = loadRowIndex(uploadUser, ver, kind);
-        Timestamp touch = Timestamp.from(Instant.now());
-        int cells = 0;
-        int rowsTouched = 0;
+        java.util.Set<String> detailProjects = PpPlanScope.detailProjectNamesForPc(jdbc, uploadUser, ver, restrictPc);
         List<String> errors = new ArrayList<>();
+        List<Map<String, Object>> accepted = new ArrayList<>();
 
         for (Map<String, Object> ch : changes) {
             Map<String, Object> rowKeyRaw = (Map<String, Object>) ch.get("rowKey");
@@ -59,11 +58,15 @@ public class PpGridSubmit {
             String canon = PpSheetRowIdentity.canonicalKey(rowKey, kind);
             RowHit hit = rowIndex.get(canon);
             if (hit == null) {
+                hit = matchRowLoose(rowIndex, rowKey);
+            }
+            if (hit == null) {
                 errors.add("未找到行：" + rowKey.get("ProjectName") + " / " + rowKey.get("Item"));
                 continue;
             }
-            if (!PpPlanScope.pcMatches(restrictPc, hit.pc)) {
-                errors.add("无权修改 PC「" + hit.pc + "」行");
+            String proj = hit.meta == null ? "" : String.valueOf(hit.meta.getOrDefault("ProjectName", "")).trim();
+            if (!PpPlanScope.canPcEditRow(kind, restrictPc, hit.pc, proj, detailProjects)) {
+                errors.add("无权修改行：" + proj + " / PC「" + hit.pc + "」");
                 continue;
             }
             int colNo = periodColNo(ch);
@@ -71,7 +74,35 @@ public class PpGridSubmit {
                 errors.add("无效周期列");
                 continue;
             }
-            Object rawVal = ch.get("value");
+            String table = PpSheetRowIdentity.KIND_YIELD.equals(kind) ? "PP_Yield" : "PP_ProdDetail";
+            PeriodCol ph = periodHeader(table, uploadUser, ver, colNo);
+            if (ph == null || !"WEEK".equalsIgnoreCase(ph.kind)
+                    || !PpWeekWindow.openForEdit(ph.periodDate, PpWeekWindow.today())) {
+                errors.add("只能修改 " + PpWeekWindow.editableFrom(PpWeekWindow.today()) + " 及之后的周");
+                continue;
+            }
+            Map<String, Object> ok = new LinkedHashMap<>();
+            ok.put("hit", hit);
+            ok.put("colNo", colNo);
+            ok.put("value", ch.get("value"));
+            ok.put("formula", PpQtyTexts.formulaFlag(ch.get("formula")));
+            ok.put("touchNote", ch.containsKey("note"));
+            ok.put("note", ch.containsKey("note") ? PpDetailNotes.dbValue(str(ch.get("note"))) : null);
+            accepted.add(ok);
+        }
+
+        if (accepted.isEmpty()) {
+            String msg = errors.isEmpty() ? "没有可提交的修改" : String.join("；", errors.subList(0, Math.min(6, errors.size())));
+            throw new IllegalArgumentException(msg);
+        }
+
+        Timestamp touch = Timestamp.from(Instant.now());
+        int cells = 0;
+        int rowsTouched = 0;
+        for (Map<String, Object> ok : accepted) {
+            RowHit hit = (RowHit) ok.get("hit");
+            int colNo = (Integer) ok.get("colNo");
+            Object rawVal = ok.get("value");
             if (PpSheetRowIdentity.KIND_YIELD.equals(kind)) {
                 BigDecimal y = parseYieldValue(rawVal);
                 int n = updateYield(uploadUser, ver, hit.rowNo, hit.item, colNo, y, submitter, touch);
@@ -79,17 +110,18 @@ public class PpGridSubmit {
                     insertYieldCell(uploadUser, ver, hit.rowNo, colNo, y, submitter, touch);
                 }
             } else {
-                BigDecimal q = parseQtyValue(rawVal);
-                int n = updateDetail(uploadUser, ver, hit.rowNo, hit.item, colNo, q, submitter, touch);
-                if (n == 0 && q != null) {
-                    insertDetailCell(uploadUser, ver, hit, colNo, q, submitter, touch);
+                boolean formula = Boolean.TRUE.equals(ok.get("formula"));
+                boolean touchNote = Boolean.TRUE.equals(ok.get("touchNote"));
+                BigDecimal q = formula ? null : parseQtyValue(rawVal);
+                String note = (String) ok.get("note");
+                PpDetailNotes.ensureColumn(jdbc);
+                int n = updateDetail(uploadUser, ver, hit.rowNo, hit.item, colNo, q, note, touchNote,
+                        submitter, touch);
+                if (n == 0 && (q != null || note != null)) {
+                    insertDetailCell(uploadUser, ver, hit, colNo, q, note, submitter, touch);
                 }
             }
             cells++;
-        }
-
-        if (!errors.isEmpty()) {
-            throw new IllegalArgumentException(String.join("；", errors.subList(0, Math.min(6, errors.size()))));
         }
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -98,7 +130,65 @@ public class PpGridSubmit {
         out.put("submitter", submitter);
         out.put("cellsPatched", cells);
         out.put("rowsTouched", rowsTouched);
+        if (!errors.isEmpty()) {
+            out.put("skipped", errors.subList(0, Math.min(6, errors.size())));
+        }
         return out;
+    }
+
+    /** 制程周期、优先级经常只有一行有字，精确主键对不上时按项目和 Item 再认一次。 */
+    private static RowHit matchRowLoose(Map<String, RowHit> index, Map<String, String> key) {
+        String item = loose(key.get("Item"));
+        String project = loose(key.get("ProjectName"));
+        String code = loose(key.get("ProjectCode"));
+        String line = loose(key.get("LineType"));
+        String stage = loose(key.get("ProcessStage"));
+        String factory = loose(key.get("BatchQty"));
+        String pc = loose(key.get("PC"));
+        if (item.isEmpty() || (project.isEmpty() && code.isEmpty())) {
+            return null;
+        }
+        RowHit found = null;
+        for (RowHit hit : index.values()) {
+            Map<String, Object> meta = hit.meta;
+            if (meta == null || !loose(meta.get("Item")).equals(item)) {
+                continue;
+            }
+            if (!project.isEmpty() && !loose(meta.get("ProjectName")).equals(project)) {
+                continue;
+            }
+            if (!code.isEmpty() && !loose(meta.get("ProjectCode")).equals(code)) {
+                continue;
+            }
+            if (!line.isEmpty() && !loose(meta.get("LineType")).equals(line)) {
+                continue;
+            }
+            if (!stage.isEmpty() && !loose(meta.get("ProcessStage")).equals(stage)) {
+                continue;
+            }
+            if (!factory.isEmpty() && !loose(meta.get("BatchQty")).equals(factory)) {
+                continue;
+            }
+            if (!pc.isEmpty() && !samePc(pc, loose(meta.get("PC")))) {
+                continue;
+            }
+            if (found != null) {
+                return null;
+            }
+            found = hit;
+        }
+        return found;
+    }
+
+    private static boolean samePc(String pagePc, String dbPc) {
+        if (pagePc.equals(dbPc)) {
+            return true;
+        }
+        return dbPc.length() >= 2 && pagePc.endsWith(dbPc);
+    }
+
+    private static String loose(Object v) {
+        return v == null ? "" : String.valueOf(v).trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
     }
 
     private Map<String, RowHit> loadRowIndex(String uploadUser, String versionNo, String kind) {
@@ -148,7 +238,14 @@ public class PpGridSubmit {
     }
 
     private int updateDetail(String uploadUser, String versionNo, int rowNo, String item, int colNo, BigDecimal q,
-                             String submitter, Timestamp touch) {
+                             String note, boolean touchNote, String submitter, Timestamp touch) {
+        if (touchNote) {
+            return jdbc.update(
+                    "UPDATE dbo.PP_ProdDetail SET QtyValue=?, NoteText=?, SubmitBy=?, SubmitTime=?, UploadTime=? "
+                            + "WHERE UploadUser=? AND VersionNo=? AND RowNo=? AND Item=? AND PeriodColNo=? "
+                            + "AND PeriodKind='WEEK'",
+                    q, note, submitter, touch, touch, uploadUser, versionNo, rowNo, item, colNo);
+        }
         return jdbc.update(
                 "UPDATE dbo.PP_ProdDetail SET QtyValue=?, SubmitBy=?, SubmitTime=?, UploadTime=? "
                         + "WHERE UploadUser=? AND VersionNo=? AND RowNo=? AND Item=? AND PeriodColNo=? "
@@ -182,7 +279,7 @@ public class PpGridSubmit {
     }
 
     private void insertDetailCell(String uploadUser, String versionNo, RowHit hit, int colNo, BigDecimal q,
-                                  String submitter, Timestamp touch) {
+                                  String note, String submitter, Timestamp touch) {
         Map<String, Object> meta = hit.meta;
         if (meta == null || meta.isEmpty()) {
             meta = rowMeta("PP_ProdDetail", uploadUser, versionNo, hit.rowNo);
@@ -196,14 +293,14 @@ public class PpGridSubmit {
                 "INSERT INTO dbo.PP_ProdDetail (VersionNo, UploadUser, UploadTime, ImportBatchId, RowNo, "
                         + "JoinColA, JoinColB, JoinColC, JoinColD, PC, ProductFamily, PM, ProjectName, ProjectCode, "
                         + "BatchQty, LineType, ProcessStage, ProcessSub, PriorityLevel, Item, PeriodColNo, PeriodKind, "
-                        + "PeriodLabel, PeriodDate, QtyValue, SubmitBy, SubmitTime) "
-                        + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        + "PeriodLabel, PeriodDate, QtyValue, NoteText, SubmitBy, SubmitTime) "
+                        + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 versionNo, uploadUser, touch, batchId, hit.rowNo,
                 meta.get("JoinColA"), meta.get("JoinColB"), meta.get("JoinColC"), meta.get("JoinColD"),
                 meta.get("PC"), meta.get("ProductFamily"), meta.get("PM"), meta.get("ProjectName"),
                 meta.get("ProjectCode"), meta.get("BatchQty"), meta.get("LineType"), meta.get("ProcessStage"),
                 meta.get("ProcessSub"), meta.get("PriorityLevel"), hit.item, colNo, ph.kind, ph.label,
-                ph.periodDate == null ? null : java.sql.Date.valueOf(ph.periodDate), q, submitter, touch);
+                ph.periodDate == null ? null : java.sql.Date.valueOf(ph.periodDate), q, note, submitter, touch);
     }
 
     private Map<String, Object> rowMeta(String table, String uploadUser, String versionNo, int rowNo) {
@@ -229,6 +326,8 @@ public class PpGridSubmit {
         Object pd = r.get("PeriodDate");
         if (pd instanceof java.sql.Date) {
             pc.periodDate = ((java.sql.Date) pd).toLocalDate();
+        } else if (pd instanceof java.sql.Timestamp) {
+            pc.periodDate = ((java.sql.Timestamp) pd).toLocalDateTime().toLocalDate();
         }
         return pc;
     }
@@ -249,7 +348,7 @@ public class PpGridSubmit {
         if (s.isEmpty()) {
             return null;
         }
-        s = s.replace("%", "").trim();
+        s = s.replace("%", "").replace(",", "").trim();
         BigDecimal v;
         try {
             v = new BigDecimal(s);
@@ -266,15 +365,10 @@ public class PpGridSubmit {
         if (raw == null) {
             return null;
         }
-        String s = String.valueOf(raw).trim();
-        if (s.isEmpty()) {
+        if (PpQtyTexts.isBlankToken(String.valueOf(raw))) {
             return null;
         }
-        try {
-            return new BigDecimal(s.replace(",", "")).setScale(4, RoundingMode.HALF_UP);
-        } catch (Exception e) {
-            throw new IllegalArgumentException("数量格式无效：" + raw);
-        }
+        return PpQtyTexts.parseQty(raw).setScale(4, RoundingMode.HALF_UP);
     }
 
     private static int intVal(Object o) {

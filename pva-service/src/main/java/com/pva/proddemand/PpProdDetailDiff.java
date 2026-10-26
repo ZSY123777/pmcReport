@@ -20,7 +20,11 @@ import java.util.TreeSet;
 public class PpProdDetailDiff {
 
     /** 固定：差值 = 现版 − 上一版（正值增、负值减）。 */
-    public static final String DIFF_RULE = "差值 = 现版 − 上一版（正值标绿，负值标红）";
+    public static final String DIFF_RULE = "只对比 Plan Input。差值 = 现版 − 上一版（正值标绿，负值标红）";
+
+    private static final String PLAN_INPUT_SQL =
+            " AND LOWER(Item) LIKE N'%plan%' AND LOWER(Item) LIKE N'%input%' "
+                    + "AND LOWER(Item) NOT LIKE N'%output%' ";
 
     private final JdbcTemplate jdbc;
 
@@ -58,7 +62,21 @@ public class PpProdDetailDiff {
 
     public Map<String, Object> compute(String user, String curVersion, String compareVersion, String restrictPc,
                                        WeekColumns weekColumns) {
+        return compute(user, curVersion, compareVersion, restrictPc, weekColumns, null);
+    }
+
+    public Map<String, Object> compute(String user, String curVersion, String compareVersion, String restrictPc,
+                                       WeekColumns weekColumns, LocalDate minWeekInclusive) {
+        return compute(user, curVersion, compareVersion, restrictPc, weekColumns, minWeekInclusive, null);
+    }
+
+    public Map<String, Object> compute(String user, String curVersion, String compareVersion, String restrictPc,
+                                       WeekColumns weekColumns, LocalDate minWeekInclusive,
+                                       LocalDate maxWeekInclusive) {
         Map<String, Object> empty = emptyResult(curVersion, compareVersion);
+        if (minWeekInclusive != null) {
+            empty.put("minWeekStart", minWeekInclusive.toString());
+        }
         if (compareVersion == null || compareVersion.isEmpty()) {
             String expect = PpVersionCompare.expectedPrevious(curVersion);
             empty.put("expectedCompareVersion", expect);
@@ -76,8 +94,14 @@ public class PpProdDetailDiff {
 
         WeekColumns cols = weekColumns == null ? WeekColumns.CALENDAR : weekColumns;
         List<LocalDate> allWeekOrder = cols == WeekColumns.CALENDAR
-                ? loadAllWeekDates(user, curVersion, compareUploadUser, compareVersion, restrictPc)
-                : List.of();
+                ? new ArrayList<>(loadAllWeekDates(user, curVersion, compareUploadUser, compareVersion, restrictPc))
+                : new ArrayList<>();
+        if (minWeekInclusive != null) {
+            allWeekOrder.removeIf(d -> d.isBefore(minWeekInclusive));
+        }
+        if (maxWeekInclusive != null) {
+            allWeekOrder.removeIf(d -> d.isAfter(maxWeekInclusive));
+        }
 
         TreeSet<String> allKeys = new TreeSet<>();
         allKeys.addAll(curMeta.keySet());
@@ -94,7 +118,10 @@ public class PpProdDetailDiff {
             Map<String, Object> curM = curMeta.get(key);
             Map<String, Object> prevM = prevMeta.get(key);
             Map<String, Object> metaPick = curM != null ? curM : prevM;
-            if (metaPick != null && !PpPlanScope.pcMatches(restrictPc, metaPick.get("PC"))) {
+            if (metaPick == null) {
+                continue;
+            }
+            if (!PpPlanScope.pcMatches(restrictPc, metaPick.get("PC"))) {
                 continue;
             }
             Map<String, BigDecimal> curP = curPeriods.getOrDefault(key, Map.of());
@@ -113,6 +140,12 @@ public class PpProdDetailDiff {
             }
 
             for (LocalDate w : rowWeeks) {
+                if (minWeekInclusive != null && w.isBefore(minWeekInclusive)) {
+                    continue;
+                }
+                if (maxWeekInclusive != null && w.isAfter(maxWeekInclusive)) {
+                    continue;
+                }
                 String wk = "W" + w;
                 BigDecimal c = curP.get(wk);
                 BigDecimal p = prevP.get(wk);
@@ -135,6 +168,12 @@ public class PpProdDetailDiff {
             }
             Iterable<LocalDate> padWeeks = cols == WeekColumns.CALENDAR ? allWeekOrder : rowWeeks;
             for (LocalDate w : padWeeks) {
+                if (minWeekInclusive != null && w.isBefore(minWeekInclusive)) {
+                    continue;
+                }
+                if (maxWeekInclusive != null && w.isAfter(maxWeekInclusive)) {
+                    continue;
+                }
                 String wk = "W" + w;
                 if (weekCells.containsKey(wk)) {
                     continue;
@@ -152,8 +191,8 @@ public class PpProdDetailDiff {
 
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("key", key);
-            row.put("rowNo", curM != null ? curM.get("RowNo") : prevM.get("RowNo"));
-            row.put("meta", PpProdDetailDiffMeta.snapshot(curM != null ? curM : prevM));
+            row.put("rowNo", metaPick.get("RowNo"));
+            row.put("meta", PpProdDetailDiffMeta.snapshot(metaPick));
             row.put("netDiff", netDiff.setScale(4, RoundingMode.HALF_UP));
             row.put("weekCells", weekCells);
             diffRows.add(row);
@@ -188,6 +227,12 @@ public class PpProdDetailDiff {
         }
         List<String> weekKeys = new ArrayList<>();
         List<String> weekLabels = new ArrayList<>();
+        if (minWeekInclusive != null) {
+            weekOrder.removeIf(d -> d.isBefore(minWeekInclusive));
+        }
+        if (maxWeekInclusive != null) {
+            weekOrder.removeIf(d -> d.isAfter(maxWeekInclusive));
+        }
         for (LocalDate w : weekOrder) {
             weekKeys.add("W" + w);
             weekLabels.add(PpPeriodHeader.formatWeekLabel(w));
@@ -195,6 +240,9 @@ public class PpProdDetailDiff {
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("currentVersion", curVersion);
+        if (minWeekInclusive != null) {
+            out.put("minWeekStart", minWeekInclusive.toString());
+        }
         out.put("compareVersion", compareVersion);
         out.put("expectedCompareVersion", PpVersionCompare.expectedPrevious(curVersion));
         out.put("diffRule", DIFF_RULE);
@@ -259,30 +307,34 @@ public class PpProdDetailDiff {
                         + "ProcessStage, ProcessSub, PriorityLevel, Item, "
                         + "ROW_NUMBER() OVER (PARTITION BY "
                         + "LTRIM(RTRIM(ISNULL(PC, N''))), "
-                        + "COALESCE(NULLIF(LTRIM(RTRIM(ProjectCode)), N''), LTRIM(RTRIM(ProjectName))), "
-                        + "LTRIM(RTRIM(Item)), "
+                        + "LTRIM(RTRIM(ISNULL(ProductFamily, N''))), "
+                        + "LTRIM(RTRIM(ISNULL(PM, N''))), "
+                        + "LTRIM(RTRIM(ISNULL(ProjectName, N''))), "
+                        + "LTRIM(RTRIM(ISNULL(ProjectCode, N''))), "
+                        + "LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(40), BatchQty), N''))), "
                         + "LTRIM(RTRIM(ISNULL(LineType, N''))), "
                         + "LTRIM(RTRIM(ISNULL(ProcessStage, N''))), "
-                        + "LTRIM(RTRIM(ISNULL(ProcessSub, N''))), "
-                        + "LTRIM(RTRIM(ISNULL(PriorityLevel, N''))) "
+                        + "LTRIM(RTRIM(Item)) "
                         + "ORDER BY RowNo) AS rn "
                         + "FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK' "
+                        + PLAN_INPUT_SQL
                         + pcSql
                         + ") t WHERE rn=1",
                 metaArgs.toArray());
         for (Map<String, Object> r : metaRows) {
             meta.put(keyOf(r), r);
         }
+        fillPriority(meta, user, version, restrictPc);
 
         List<Object> qtyArgs = new ArrayList<>();
         qtyArgs.add(user);
         qtyArgs.add(version);
         addPcArg(qtyArgs, restrictPc);
         List<Map<String, Object>> qtyRows = jdbc.queryForList(
-                "SELECT PC, ProjectCode, ProjectName, Item, LineType, ProcessStage, ProcessSub, PriorityLevel, "
-                        + "PeriodDate, QtyValue "
+                "SELECT PC, ProductFamily, PM, ProjectCode, ProjectName, Item, LineType, ProcessStage, ProcessSub, "
+                        + "PriorityLevel, BatchQty, PeriodDate, QtyValue "
                         + "FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK' "
-                        + "AND QtyValue IS NOT NULL AND PeriodDate IS NOT NULL " + pcSql,
+                        + "AND QtyValue IS NOT NULL AND PeriodDate IS NOT NULL " + PLAN_INPUT_SQL + pcSql,
                 qtyArgs.toArray());
         for (Map<String, Object> r : qtyRows) {
             String key = keyOf(r);
@@ -325,18 +377,58 @@ public class PpProdDetailDiff {
         return v.setScale(4, RoundingMode.HALF_UP);
     }
 
-    /** 跨版本对齐：与 Excel 一行明细一致（含 PC、线别、制程），不能只用项目+Item。 */
-    private static String keyOf(Map<String, Object> r) {
+    /** 优先级以同一厂区、线别、制程上有值的那一行为准，不拿别的 Item 或别的项目去填。 */
+    private void fillPriority(Map<String, Map<String, Object>> meta, String user, String version, String restrictPc) {
+        if (meta.isEmpty()) {
+            return;
+        }
+        List<Object> args = new ArrayList<>();
+        args.add(user);
+        args.add(version);
+        addPcArg(args, restrictPc);
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT PC, ProjectCode, ProjectName, LineType, ProcessStage, BatchQty, PriorityLevel FROM ("
+                        + " SELECT PC, ProjectCode, ProjectName, LineType, ProcessStage, BatchQty, PriorityLevel, "
+                        + "ROW_NUMBER() OVER (PARTITION BY "
+                        + "LTRIM(RTRIM(ISNULL(PC, N''))), "
+                        + "COALESCE(NULLIF(LTRIM(RTRIM(ProjectCode)), N''), LTRIM(RTRIM(ProjectName))), "
+                        + "LTRIM(RTRIM(ISNULL(LineType, N''))), "
+                        + "LTRIM(RTRIM(ISNULL(ProcessStage, N''))), "
+                        + "LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(40), BatchQty), N''))) "
+                        + "ORDER BY CASE WHEN NULLIF(LTRIM(RTRIM(ISNULL(PriorityLevel, N''))), N'') IS NULL THEN 1 ELSE 0 END, "
+                        + "RowNo) AS rn "
+                        + "FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=? " + pcFilterSql(restrictPc)
+                        + ") t WHERE rn=1 AND NULLIF(LTRIM(RTRIM(ISNULL(PriorityLevel, N''))), N'') IS NOT NULL",
+                args.toArray());
+        Map<String, String> byTrio = new HashMap<>();
+        for (Map<String, Object> r : rows) {
+            byTrio.put(priorityTrio(r), str(r.get("PriorityLevel")));
+        }
+        for (Map<String, Object> row : meta.values()) {
+            if (!str(row.get("PriorityLevel")).isEmpty()) {
+                continue;
+            }
+            String p = byTrio.get(priorityTrio(row));
+            if (p != null && !p.isEmpty()) {
+                row.put("PriorityLevel", p);
+            }
+        }
+    }
+
+    private static String priorityTrio(Map<String, Object> r) {
         String code = str(r.get("ProjectCode"));
         String project = code.isEmpty() ? str(r.get("ProjectName")) : code;
         return String.join("\u0001",
                 normKey(str(r.get("PC"))),
                 normKey(project),
-                normKey(str(r.get("Item"))),
                 normKey(str(r.get("LineType"))),
                 normKey(str(r.get("ProcessStage"))),
-                normKey(str(r.get("ProcessSub"))),
-                normKey(str(r.get("PriorityLevel"))));
+                normKey(str(r.get("BatchQty"))));
+    }
+
+    /** 跨版本对齐：与 PC 回导相同的 8 固定字段 + Item。 */
+    private static String keyOf(Map<String, Object> r) {
+        return PpDetailLineKey.of(r);
     }
 
     private static String normKey(String s) {
@@ -374,16 +466,16 @@ public class PpProdDetailDiff {
         if (restrictPc.isEmpty()) {
             return " AND 1=0 ";
         }
-        return " AND LOWER(LTRIM(RTRIM(ISNULL(PC, N'')))) = ? ";
+        return " AND " + PpPlanScope.PC_MATCH_SQL + " ";
     }
 
     private static void addPcArg(List<Object> args, String restrictPc) {
         if (restrictPc != null && !restrictPc.isEmpty()) {
-            args.add(restrictPc.trim().toLowerCase(Locale.ROOT));
+            PpPlanScope.addPcMatchArgs(args, restrictPc);
         }
     }
 
-    private static LocalDate toDate(Object o) {
+    static LocalDate toDate(Object o) {
         if (o instanceof Date) {
             return ((Date) o).toLocalDate();
         }

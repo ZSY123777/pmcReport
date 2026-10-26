@@ -46,12 +46,16 @@ public class PpProdDetailJsonSubmit {
         Map<Integer, PpProdDetailSubmitImporter.DbRowScope> allowed =
                 loadAllowedRows(uploadUser, ver, restrictPc);
         Map<String, BigDecimal> dbQty = loadDbQuantities(uploadUser, ver);
+        Map<Integer, java.time.LocalDate> weekDates = loadWeekDates(uploadUser, ver);
+        java.time.LocalDate today = PpWeekWindow.today();
+        java.time.LocalDate openFrom = PpWeekWindow.editableFrom(today);
 
         List<Object[]> pending = new ArrayList<>();
         List<String> errors = new ArrayList<>();
         int matched = 0;
         int updated = 0;
         int unchanged = 0;
+        int skippedClosed = 0;
 
         for (Map<String, Object> ch : changes) {
             int rowNo = intVal(ch.get("rowNo"));
@@ -65,14 +69,26 @@ public class PpProdDetailJsonSubmit {
                 continue;
             }
             matched++;
-            BigDecimal excelQty = parseQty(ch.get("value"));
-            String key = qtyKey(rowNo, periodColNo);
-            BigDecimal dbVal = dbQty.get(key);
-            if (sameQty(excelQty, dbVal)) {
+            boolean formula = PpQtyTexts.formulaFlag(ch.get("formula"));
+            boolean touchNote = ch.containsKey("note");
+            String note = touchNote ? PpDetailNotes.dbValue(str(ch.get("note"))) : null;
+            BigDecimal excelQty = formula ? null : PpQtyTexts.parseQty(ch.get("value"));
+            if (formula && !touchNote) {
                 unchanged++;
                 continue;
             }
-            pending.add(new Object[]{excelQty, uploadUser, ver, rowNo, periodColNo, scope.item});
+            String key = qtyKey(rowNo, periodColNo);
+            BigDecimal dbVal = dbQty.get(key);
+            if (sameQty(excelQty, dbVal) && !touchNote) {
+                unchanged++;
+                continue;
+            }
+            java.time.LocalDate week = weekDates.get(periodColNo);
+            if (!PpWeekWindow.openForEdit(week, today)) {
+                skippedClosed++;
+                continue;
+            }
+            pending.add(new Object[]{excelQty, note, touchNote, uploadUser, ver, rowNo, periodColNo, scope.item});
             updated++;
         }
 
@@ -87,21 +103,37 @@ public class PpProdDetailJsonSubmit {
             out.put("unchanged", unchanged);
             out.put("cellsPatched", 0);
             out.put("submitter", submitBy);
-            out.put("message", "无相对数据库的改动");
+            out.put("skippedClosed", skippedClosed);
+            out.put("message", skippedClosed > 0
+                    ? "无相对数据库的改动（已跳过 " + skippedClosed + " 个已关闭周，只能改 " + openFrom + " 及之后）"
+                    : "无相对数据库的改动");
             return out;
         }
 
         Timestamp touch = Timestamp.from(Instant.now());
         long batchId = lastImportBatchId(uploadUser, ver);
+        PpDetailNotes.ensureColumn(jdbc);
         for (Object[] u : pending) {
-            int n = jdbc.update(
-                    "UPDATE dbo.PP_ProdDetail SET QtyValue=?, UploadTime=?, SubmitBy=?, SubmitTime=? "
-                            + "WHERE UploadUser=? AND VersionNo=? AND RowNo=? AND PeriodColNo=? AND Item=? "
-                            + "AND PeriodKind='WEEK'",
-                    u[0], touch, submitBy, touch, u[1], u[2], u[3], u[4], u[5]);
-            if (n == 0 && u[0] != null) {
-                insertWeekQty(uploadUser, ver, touch, batchId, submitBy, rowMeta(uploadUser, ver, (Integer) u[3]),
-                        (Integer) u[3], (Integer) u[4], (String) u[5], (BigDecimal) u[0]);
+            BigDecimal qty = (BigDecimal) u[0];
+            String note = (String) u[1];
+            boolean touchNote = Boolean.TRUE.equals(u[2]);
+            int n;
+            if (touchNote) {
+                n = jdbc.update(
+                        "UPDATE dbo.PP_ProdDetail SET QtyValue=?, NoteText=?, UploadTime=?, SubmitBy=?, SubmitTime=? "
+                                + "WHERE UploadUser=? AND VersionNo=? AND RowNo=? AND PeriodColNo=? AND Item=? "
+                                + "AND PeriodKind='WEEK'",
+                        qty, note, touch, submitBy, touch, u[3], u[4], u[5], u[6], u[7]);
+            } else {
+                n = jdbc.update(
+                        "UPDATE dbo.PP_ProdDetail SET QtyValue=?, UploadTime=?, SubmitBy=?, SubmitTime=? "
+                                + "WHERE UploadUser=? AND VersionNo=? AND RowNo=? AND PeriodColNo=? AND Item=? "
+                                + "AND PeriodKind='WEEK'",
+                        qty, touch, submitBy, touch, u[3], u[4], u[5], u[6], u[7]);
+            }
+            if (n == 0 && (qty != null || note != null)) {
+                insertWeekQty(uploadUser, ver, touch, batchId, submitBy, rowMeta(uploadUser, ver, (Integer) u[5]),
+                        (Integer) u[5], (Integer) u[6], (String) u[7], qty, note);
             }
         }
 
@@ -112,7 +144,11 @@ public class PpProdDetailJsonSubmit {
         out.put("updated", updated);
         out.put("unchanged", unchanged);
         out.put("cellsPatched", pending.size());
+        out.put("skippedClosed", skippedClosed);
         out.put("submitter", submitBy);
+        if (skippedClosed > 0) {
+            out.put("message", "已提交可改周次；跳过 " + skippedClosed + " 个已关闭周（" + openFrom + " 之前）");
+        }
         return out;
     }
 
@@ -131,18 +167,28 @@ public class PpProdDetailJsonSubmit {
     }
 
     private static BigDecimal parseQty(Object raw) {
-        if (raw == null) {
-            return null;
+        return PpQtyTexts.parseQty(raw);
+    }
+
+    private Map<Integer, java.time.LocalDate> loadWeekDates(String uploadUser, String versionNo) {
+        Map<Integer, java.time.LocalDate> out = new HashMap<>();
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT DISTINCT PeriodColNo, PeriodDate FROM dbo.PP_ProdDetail "
+                        + "WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK'",
+                uploadUser, versionNo);
+        for (Map<String, Object> r : rows) {
+            Object pd = r.get("PeriodDate");
+            java.time.LocalDate d = null;
+            if (pd instanceof java.sql.Date) {
+                d = ((java.sql.Date) pd).toLocalDate();
+            } else if (pd instanceof java.sql.Timestamp) {
+                d = ((java.sql.Timestamp) pd).toLocalDateTime().toLocalDate();
+            }
+            if (d != null) {
+                out.put(intVal(r.get("PeriodColNo")), d);
+            }
         }
-        String s = String.valueOf(raw).trim();
-        if (s.isEmpty()) {
-            return null;
-        }
-        try {
-            return new BigDecimal(s.replace(",", ""));
-        } catch (Exception e) {
-            throw new IllegalArgumentException("数量格式无效：" + raw);
-        }
+        return out;
     }
 
     private Map<String, BigDecimal> loadDbQuantities(String uploadUser, String versionNo) {
@@ -186,7 +232,7 @@ public class PpProdDetailJsonSubmit {
 
     private void insertWeekQty(String uploadUser, String versionNo, Timestamp touch, long batchId, String submitBy,
                                Map<String, Object> meta, int rowNo, int periodColNo, String item,
-                               BigDecimal qty) {
+                               BigDecimal qty, String note) {
         if (meta == null || meta.isEmpty()) {
             return;
         }
@@ -202,14 +248,14 @@ public class PpProdDetailJsonSubmit {
                 "INSERT INTO dbo.PP_ProdDetail (VersionNo, UploadUser, UploadTime, ImportBatchId, RowNo, "
                         + "JoinColA, JoinColB, JoinColC, JoinColD, PC, ProductFamily, PM, ProjectName, ProjectCode, "
                         + "BatchQty, LineType, ProcessStage, ProcessSub, PriorityLevel, Item, PeriodColNo, PeriodKind, "
-                        + "PeriodLabel, PeriodDate, QtyValue, SubmitBy, SubmitTime) "
-                        + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        + "PeriodLabel, PeriodDate, QtyValue, NoteText, SubmitBy, SubmitTime) "
+                        + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 versionNo, uploadUser, touch, batchId, rowNo,
                 meta.get("JoinColA"), meta.get("JoinColB"), meta.get("JoinColC"), meta.get("JoinColD"),
                 meta.get("PC"), meta.get("ProductFamily"), meta.get("PM"), meta.get("ProjectName"),
                 meta.get("ProjectCode"), meta.get("BatchQty"), meta.get("LineType"), meta.get("ProcessStage"),
                 meta.get("ProcessSub"), meta.get("PriorityLevel"), item, periodColNo, ph.get("PeriodKind"),
-                ph.get("PeriodLabel"), ph.get("PeriodDate"), qty, submitBy, touch);
+                ph.get("PeriodLabel"), ph.get("PeriodDate"), qty, note, submitBy, touch);
     }
 
     private long lastImportBatchId(String uploadUser, String versionNo) {

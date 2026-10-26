@@ -2,7 +2,34 @@
   <div class="pp-page">
     <header class="pp-header">
       <div class="pp-header-main">
-        <h1 class="pp-title">投产需求计划</h1>
+        <div class="pp-title-row">
+          <h1 class="pp-title">{{ pageTitle }}</h1>
+          <button type="button" class="pp-logic-btn" @click="logicOpen = true">逻辑明细</button>
+          <el-dialog v-model="logicOpen" title="填写逻辑" width="720px" append-to-body>
+            <p class="pp-logic-cap">默认有值填值，下面是没有手填值时的算法。</p>
+            <table class="pp-logic-table">
+              <colgroup>
+                <col class="pp-logic-col-scope" />
+                <col class="pp-logic-col-row" />
+                <col />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>范围</th>
+                  <th>行</th>
+                  <th>填写方式</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(rule, i) in fillRules" :key="i">
+                  <td v-if="rule.span" :rowspan="rule.span">{{ rule.scope }}</td>
+                  <td>{{ rule.row }}</td>
+                  <td>{{ rule.how }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </el-dialog>
+        </div>
         <p class="pp-subtitle">{{ scopeLabel || '未登录' }} · 示例 {{ currentVersion }}</p>
       </div>
       <div class="pp-header-actions">
@@ -11,7 +38,7 @@
           <el-option v-for="v in versionOptions" :key="v.value" :label="v.label" :value="v.value" />
         </el-select>
         <el-button
-          v-if="canFullExport"
+          v-if="isSummaryPage"
           type="primary"
           :loading="exporting"
           :disabled="!versionNo"
@@ -20,16 +47,16 @@
           导出 Excel
         </el-button>
         <el-button
-          v-else-if="canPcSubmit"
+          v-if="isPersonalPage && canPcSubmit"
           type="primary"
           :loading="exportingPc"
           :disabled="!versionNo"
           @click="doExportWorkbook"
         >
-          导出 Excel
+          {{ versionEditable ? '导出 Excel' : '导出只读 Excel' }}
         </el-button>
         <el-button
-          v-if="sheetGridEditable && pendingChangeCount"
+          v-if="isPersonalPage && sheetGridEditable && pendingChangeCount"
           type="warning"
           :loading="gridSubmitting"
           :disabled="!versionNo"
@@ -37,17 +64,33 @@
         >
           保存提交（{{ pendingChangeCount }}）
         </el-button>
-        <el-upload
-          v-if="canPcSubmit"
-          :show-file-list="false"
-          accept=".xlsx,.xlsm,.xls"
-          :auto-upload="false"
-          :disabled="submitting || !versionNo"
-          :on-change="onSubmitFile"
-        >
-          <el-button type="warning" plain :loading="submitting" :disabled="!versionNo">Excel 导入提交</el-button>
-        </el-upload>
-        <template v-if="canFullUpload">
+        <template v-if="isPersonalPage && versionEditable">
+          <el-upload
+            :key="personalImportKey"
+            ref="personalUploadRef"
+            :show-file-list="false"
+            accept=".xlsx,.xls"
+            :auto-upload="false"
+            :limit="1"
+            :disabled="submitting || !versionNo"
+            :on-change="onPersonalImportPick"
+            :on-exceed="onPersonalImportExceed"
+          >
+            <el-button plain :disabled="submitting || !versionNo">选 Excel</el-button>
+          </el-upload>
+          <el-button
+            type="warning"
+            :loading="submitting"
+            :disabled="!personalSubmitFile || !versionNo"
+            @click="doPersonalSubmit"
+          >
+            提交
+          </el-button>
+          <span v-if="personalSubmitFileName" class="pp-selected-file" :title="personalSubmitFileName">
+            已选：{{ personalSubmitFileName }}
+          </span>
+        </template>
+        <template v-if="isSummaryPage && canFullUpload">
           <el-upload
             :key="uploadKey"
             ref="uploadRef"
@@ -66,7 +109,7 @@
             已选：{{ selectedFileName }}
           </span>
         </template>
-        <el-button link type="primary" @click="diffDrawer = true">周次差异</el-button>
+        <el-button v-if="isSummaryPage" link type="primary" @click="diffDrawer = true">周次差异</el-button>
         <el-tag :type="backendOk ? 'success' : 'danger'" effect="light" round size="small">
           {{ backendOk ? 'API' : '8082' }}
         </el-tag>
@@ -84,12 +127,36 @@
     />
     <el-alert v-if="lastError" type="error" :title="lastError" show-icon closable class="pp-flash" @close="lastError = ''" />
     <el-alert
-      v-if="canPcSubmit"
+      v-if="isPersonalPage && !canPcSubmit"
+      type="warning"
+      show-icon
+      :closable="false"
+      class="pp-flash"
+      title="当前账号无 PC 权限，无法个人填写；请联系管理员在角色中配置 PC。"
+    />
+    <el-alert
+      v-if="isPersonalPage && versionEditable"
       type="info"
       show-icon
       :closable="false"
       class="pp-flash"
-      title="PC 导出为 .xlsm：在「投产明细（填写）」改周次数量后，点表头「提交改动(JSON)」宏按钮（需启用宏）；也可网页保存提交或 Excel 导入提交。"
+      :title="'可改 ' + editableFromLabel + ' 及之后的周（投产明细、良率相同；更早的周默认折叠只读）。Input / Output 可手填；没手填的按分组自动算，公式不提交。有批注时值和批注一起提交。同一份 Excel 含「良率」Sheet 时，可编辑周的良率会一并提交（仅更新库内已有行）。'"
+    />
+    <el-alert
+      v-if="isPersonalPage && canPcSubmit && !versionEditable"
+      type="warning"
+      show-icon
+      :closable="false"
+      class="pp-flash"
+      title="历史版本只读，仅供参考。切回最新版本后才能网页修改、导出或 Excel 导入提交。"
+    />
+    <el-alert
+      v-if="isSummaryPage"
+      type="info"
+      show-icon
+      :closable="false"
+      class="pp-flash"
+      title="全员可浏览、可导出全版本 Excel。整表上传仍仅上传或看全部账号。"
     />
 
     <section class="pp-workbook">
@@ -108,16 +175,28 @@
       </nav>
       <div v-if="activeSheetName" class="pp-sheet-title">
         <span class="pp-sheet-title-name">{{ activeSheetName }}</span>
+        <span v-if="sheetHint" class="pp-meta-chip">{{ sheetHint }}</span>
+        <el-input
+          v-model="sheetQuery"
+          class="pp-sheet-search"
+          clearable
+          placeholder="模糊搜索项目、代码、厂区、PC、姓名"
+          @input="onSheetQueryInput"
+          @clear="onSheetQueryInput"
+        />
         <div class="pp-sheet-title-meta">
           <span v-if="sheetUsesPaging && sheetTotalRows" class="pp-meta-chip">
             已加载 {{ sheetLineOffset }} / {{ sheetTotalRows }} 行
             <template v-if="sheetHasMore"> · 可滚动加载</template>
           </span>
           <span v-if="pastPeriodColumns.length" class="pp-meta-chip">
-            查询日 {{ queryDateLabel }} 起 · 折叠 {{ pastFoldRangeLabel }}
+            {{ pastFoldChipText }}
           </span>
           <span v-if="sheetGridEditable" class="pp-meta-chip pp-meta-chip--edit">
-            WEEK 可编辑 · 提交 {{ submitterName }}
+            {{ editableFromLabel }} 起可改 · 提交 {{ submitterName }}
+          </span>
+          <span v-else-if="isPersonalPage && canPcSubmit && (activeSheetKind === 'yield' || activeSheetKind === 'detail')" class="pp-meta-chip">
+            历史版本只读
           </span>
           <span v-else-if="activeSheetKind === 'yield' || activeSheetKind === 'detail'" class="pp-meta-chip">
             仅绑定 PC 的账号可网页编辑提交
@@ -142,12 +221,14 @@
           v-loading="sheetLoading"
           :data="sheetRows"
           border
-          stripe
-          size="small"
+          :stripe="!mergeGrid"
+          :size="activeSheetKind === 'diff' ? 'default' : 'small'"
           height="100%"
           class="pp-grid"
+          :class="{ 'pp-grid--diff': activeSheetKind === 'diff' }"
           empty-text="当前 Sheet 无数据"
           :header-cell-class-name="gridHeaderCellClass"
+          :row-class-name="gridRowClassName"
           :span-method="mergeGrid ? sheetSpanMethod : undefined"
         >
           <el-table-column
@@ -155,27 +236,53 @@
             :key="col.key"
             :prop="col.key"
             :label="col.label"
-            :min-width="col.width"
-            fixed="left"
+            :min-width="activeSheetKind === 'diff' ? diffFixedColWidth(col) : col.width"
+            :class-name="col.key === 'ProcessSub' ? 'pp-cycle-cell' : ''"
+            :fixed="activeSheetKind === 'diff' ? false : 'left'"
             show-overflow-tooltip
-          />
+          >
+            <template v-if="activeSheetKind === 'diff'" #default="{ row }">
+              {{ formatDiffMetaCell(row, col) }}
+            </template>
+          </el-table-column>
           <el-table-column
             v-for="col in periodPrefixColumns"
             :key="'pre-' + col.key"
             :prop="col.key"
             :label="col.label"
-            :min-width="periodColWidth(col)"
+            :min-width="activeSheetKind === 'diff' ? diffColWidth(col) : periodColWidth(col)"
             align="right"
+            :class-name="diffPeriodCellClass(col)"
             show-overflow-tooltip
           >
+            <template #header>
+              <span :title="periodHeaderTitle(col)">{{ col.label }}</span>
+            </template>
             <template #default="{ row }">
-              <input
-                v-if="canEditPeriodCell(row, col)"
-                class="pp-cell-input"
-                :value="periodCellDraft(row, col)"
-                @input="onPeriodCellChange(row, col, $event.target.value)"
+              <span
+                v-if="activeSheetKind === 'diff'"
+                class="pp-diff-num"
+                :class="diffCellClass(col.key, row[col.key])"
+              >{{ formatDiffGridCell(row, col) }}</span>
+              <span
+                v-else
+                class="pp-cell"
+                :class="{ 'pp-cell--locked': isLockedFormulaCell(row, col) }"
+                :title="cellTitle(row, col)"
+                @contextmenu="onCellContextMenu($event, row, col)"
               >
-              <span v-else>{{ formatPeriodCell(row, col) }}</span>
+                <input
+                  v-if="canEditPeriodCell(row, col)"
+                  class="pp-cell-input"
+                  :value="periodCellDraft(row, col)"
+                  @input="onPeriodCellInput(row, col, $event.target.value)"
+                  @change="onPeriodCellCommit(row, col, $event.target.value)"
+                  @keydown.enter.prevent="onPeriodCellEnter($event, row, col)"
+                  @paste="onPeriodPaste($event, row, col)"
+                >
+                <span v-else :key="'f-' + detailLinkTick + '-' + col.key">{{ formatPeriodCell(row, col) }}</span>
+                <i v-if="cellNote(row, col)" class="pp-note-mark">注</i>
+              </span>
             </template>
           </el-table-column>
           <el-table-column
@@ -203,18 +310,39 @@
             :key="'pd-' + col.key"
             :prop="col.key"
             :label="col.label"
-            :min-width="periodColWidth(col)"
+            :min-width="activeSheetKind === 'diff' ? diffColWidth(col) : periodColWidth(col)"
             align="right"
+            :class-name="diffPeriodCellClass(col)"
             show-overflow-tooltip
           >
+            <template #header>
+              <span :title="periodHeaderTitle(col)">{{ col.label }}</span>
+            </template>
             <template #default="{ row }">
-              <input
-                v-if="canEditPeriodCell(row, col)"
-                class="pp-cell-input"
-                :value="periodCellDraft(row, col)"
-                @input="onPeriodCellChange(row, col, $event.target.value)"
+              <span
+                v-if="activeSheetKind === 'diff'"
+                class="pp-diff-num"
+                :class="diffCellClass(col.key, row[col.key])"
+              >{{ formatDiffGridCell(row, col) }}</span>
+              <span
+                v-else
+                class="pp-cell"
+                :class="{ 'pp-cell--locked': isLockedFormulaCell(row, col) }"
+                :title="cellTitle(row, col)"
+                @contextmenu="onCellContextMenu($event, row, col)"
               >
-              <span v-else>{{ formatPeriodCell(row, col) }}</span>
+                <input
+                  v-if="canEditPeriodCell(row, col)"
+                  class="pp-cell-input"
+                  :value="periodCellDraft(row, col)"
+                  @input="onPeriodCellInput(row, col, $event.target.value)"
+                  @change="onPeriodCellCommit(row, col, $event.target.value)"
+                  @keydown.enter.prevent="onPeriodCellEnter($event, row, col)"
+                  @paste="onPeriodPaste($event, row, col)"
+                >
+                <span v-else :key="'f-' + detailLinkTick + '-' + col.key">{{ formatPeriodCell(row, col) }}</span>
+                <i v-if="cellNote(row, col)" class="pp-note-mark">注</i>
+              </span>
             </template>
           </el-table-column>
         </el-table>
@@ -230,6 +358,29 @@
       </div>
       <p v-if="!sheetTabs.length && !sheetLoading && versionNo" class="pp-empty">暂无 Sheet，请先上传全量 Excel</p>
     </section>
+
+    <el-dialog
+      v-model="noteDialogVisible"
+      title="增加批注"
+      width="420px"
+      append-to-body
+      :close-on-click-modal="false"
+      @opened="focusNoteBox"
+    >
+      <p class="pp-note-hint">回车或点确定后写入数据库。Shift+回车换行。公式格提交批注后即可填写数量。</p>
+      <textarea
+        ref="noteBox"
+        v-model="noteDraft"
+        class="pp-note-box"
+        rows="5"
+        placeholder="填写批注"
+        @keydown="onNoteKeydown"
+      />
+      <template #footer>
+        <el-button @click="noteDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="noteSaving" @click="confirmNote">确定</el-button>
+      </template>
+    </el-dialog>
 
     <el-drawer v-model="diffDrawer" title="投产明细 · 周次差异" size="88%" direction="rtl">
       <div class="pp-diff-drawer">
@@ -303,76 +454,95 @@ import {
   submitPpGrid
 } from '../api/pva'
 import { PP_DIFF_META_FIELDS } from '../ppDiffMeta'
+import { qtyDisplay, qtyExact, qtyTitle } from '../ppQtyFormat'
+import {
+  foldCutMsFromGridMeta,
+  isWeekPeriodCol,
+  normalizePeriodColumns,
+  numOf,
+  parseIsoLocalMs,
+  parsePeriodColDate,
+  periodColDateLabel,
+  refreshDetailRollups
+} from '../ppPeriodGrid'
 
 /** 良率 / 投产明细：首屏分页 + 滚动加载。 */
 const PAGED_SHEET_ROW_LIMIT = 60
 
-/** 与 Excel 导出一致：PC～优先级竖向合并，不含 Item（同一制程块内 Plan/Real/Output 三行）。 */
-const MERGE_COLUMN_KEYS = PP_DIFF_META_FIELDS.filter((f) => f.key !== 'Item').map((f) => f.key)
+/** 与投产明细一致：同一项目+厂区+线别+制程的连续三行合并。制程周期不合并。 */
+const TRIO_KEYS = ['PC', 'ProductFamily', 'PM', 'ProjectName', 'ProjectCode', 'BatchQty', 'LineType', 'ProcessStage']
+const MERGE_COLUMN_KEYS = TRIO_KEYS.concat(['PriorityLevel'])
 
-function excelMergeBlockKey(row) {
-  return MERGE_COLUMN_KEYS.map((k) => String(row[k] ?? '').trim()).join('\u0001')
+function trioKey(row) {
+  return TRIO_KEYS.map((k) => String(row?.[k] ?? '').trim()).join('\u0001')
 }
 
-function carryDownRows(rows) {
+function trioFilled(key) {
+  return String(key || '').split('\u0001').every((part) => part !== '')
+}
+
+function carryIdentity(rows) {
   const carry = {}
   return rows.map((row) => {
     const out = { ...row }
-    for (const k of MERGE_COLUMN_KEYS) {
-      const v = out[k]
-      if (v != null && String(v).trim() !== '') {
-        carry[k] = out[k]
-      } else if (carry[k] !== undefined) {
-        out[k] = carry[k]
-      }
+    const named = String(out.ProjectName ?? '').trim() !== '' || String(out.ProjectCode ?? '').trim() !== ''
+    if (named) {
+      TRIO_KEYS.forEach((k) => {
+        if (String(out[k] ?? '').trim() !== '') carry[k] = out[k]
+      })
+      return out
+    }
+    for (const k of TRIO_KEYS) {
+      if (String(out[k] ?? '').trim() === '' && carry[k] !== undefined) out[k] = carry[k]
     }
     return out
   })
 }
 
-/** 合并列只在块首行展示，避免三行重复同一项目信息。 */
-function rowsForMergeDisplay(rows) {
-  const spans = buildMergeSpans(rows, MERGE_COLUMN_KEYS)
-  return rows.map((row, idx) => {
-    const out = { ...row }
-    for (const k of MERGE_COLUMN_KEYS) {
-      if (spans[k] && spans[k][idx] === 0) {
-        out[k] = ''
-      }
-    }
-    return out
-  })
-}
-
-function buildMergeSpans(rows, keys) {
+function buildTrioSpans(rows) {
   const map = {}
-  for (const key of keys) {
-    const spans = new Array(rows.length).fill(1)
-    let i = 0
-    while (i < rows.length) {
-      const block = excelMergeBlockKey(rows[i])
-      if (!block || !block.replace(/\u0001/g, '')) {
-        i += 1
-        continue
+  for (const key of MERGE_COLUMN_KEYS) map[key] = new Array(rows.length).fill(1)
+  let i = 0
+  while (i < rows.length) {
+    const key = trioKey(rows[i])
+    let j = i + 1
+    while (j < rows.length && trioKey(rows[j]) === key) j += 1
+    if (trioFilled(key)) {
+      for (let start = i; start + 2 < j; start += 3) {
+        for (const col of MERGE_COLUMN_KEYS) {
+          map[col][start] = 3
+          map[col][start + 1] = 0
+          map[col][start + 2] = 0
+        }
       }
-      let j = i + 1
-      while (j < rows.length && excelMergeBlockKey(rows[j]) === block) {
-        j += 1
-      }
-      const len = j - i
-      spans[i] = len
-      for (let k = i + 1; k < j; k++) {
-        spans[k] = 0
-      }
-      i = j
     }
-    map[key] = spans
+    i = j
   }
   return map
 }
 
+const DIFF_META_KEYS = new Set(PP_DIFF_META_FIELDS.map((f) => f.key))
+
+function splitDiffColumns(fixedCols, periodCols) {
+  const fromFixed = fixedCols || []
+  const fromPeriod = periodCols || []
+  if (fromPeriod.length) {
+    return { fixed: fromFixed, period: fromPeriod }
+  }
+  const fixed = []
+  const period = []
+  for (const col of fromFixed) {
+    if (DIFF_META_KEYS.has(col.key)) fixed.push(col)
+    else period.push(col)
+  }
+  return { fixed, period }
+}
+
 export default {
   name: 'PvaProdDemandPlanHome',
+  inject: {
+    ppPageMode: { default: 'summary' }
+  },
   data() {
     return {
       ppMetaFields: PP_DIFF_META_FIELDS,
@@ -384,6 +554,7 @@ export default {
       projectType: '',
       preview: null,
       sheetTabs: [],
+      sheetQuery: '',
       activeSheetKey: '',
       activeSheetKind: '',
       activeSheetName: '',
@@ -395,6 +566,10 @@ export default {
       mergeSpans: {},
       sheetTotalRows: 0,
       sheetLineOffset: 0,
+      sheetHint: '',
+      periodFoldFrom: '',
+      periodFoldEnabled: true,
+      versionWeekStart: '',
       sheetHasMore: false,
       sheetLoadingMore: false,
       sheetLoading: false,
@@ -403,15 +578,28 @@ export default {
       canFullUpload: false,
       canFullExport: false,
       canPcSubmit: false,
+      latestVersion: '',
       restrictPc: '',
       submitterName: '',
       scopeLabel: '',
       pendingChanges: {},
+      detailLinkTick: 0,
+      yieldRates: {},
+      detailProjectNames: [],
       gridSubmitting: false,
+      fillRules: FILL_RULES,
+      logicOpen: false,
+      noteDialogVisible: false,
+      noteDraft: '',
+      noteSaving: false,
+      noteTarget: null,
       importing: false,
       exporting: false,
       exportingPc: false,
       submitting: false,
+      personalSubmitFile: null,
+      personalSubmitFileName: '',
+      personalImportKey: 0,
       lastImport: '',
       lastSubmit: '',
       lastError: '',
@@ -423,6 +611,18 @@ export default {
     }
   },
   computed: {
+    pageMode() {
+      return this.ppPageMode === 'personal' ? 'personal' : 'summary'
+    },
+    isSummaryPage() {
+      return this.pageMode === 'summary'
+    },
+    isPersonalPage() {
+      return this.pageMode === 'personal'
+    },
+    pageTitle() {
+      return this.isPersonalPage ? '投产需求个人填写' : '投产需求汇总'
+    },
     diffRows() {
       return this.diff?.rows || []
     },
@@ -432,15 +632,62 @@ export default {
     sheetUsesPaging() {
       return this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail'
     },
+    versionEditable() {
+      if (!this.isPersonalPage || !this.canPcSubmit || !this.versionNo) return false
+      const latest = this.latestVersion || (this.versionOptions[0] && this.versionOptions[0].value) || ''
+      return this.versionNo === latest
+    },
+    editableFromLabel() {
+      const d = new Date(this.weekAnchorMs())
+      return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
+    },
     sheetGridEditable() {
-      return this.canPcSubmit && (this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail')
+      return this.versionEditable
+        && (this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail')
+    },
+    periodFoldCutMs() {
+      if (this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail') {
+        const fb = foldCutMsFromGridMeta(
+          { periodFoldFrom: this.periodFoldFrom, periodFoldEnabled: this.periodFoldEnabled },
+          this.excelKeepMs
+        )
+        if (this.isPersonalPage && this.versionEditable) {
+          return this.weekAnchorMs()
+        }
+        return fb
+      }
+      return this.excelKeepMs
+    },
+    detailLinkAnchorMs() {
+      const v = parseIsoLocalMs(this.versionWeekStart)
+      if (v != null) return v
+      if (this.isPersonalPage && this.versionEditable) return this.weekAnchorMs()
+      return this.queryAnchorMs
+    },
+    pastFoldChipText() {
+      const range = this.pastFoldRangeLabel
+      if (!range) return ''
+      if (this.isPersonalPage && this.versionEditable) {
+        return `${this.editableFromLabel} 之前已折叠 ${range}`
+      }
+      return `上月之前已折叠 ${range}`
     },
     displayPeriodDataColumns() {
+      if (this.activeSheetKind === 'diff') {
+        return this.periodColumns || []
+      }
       const cols = []
+      const cut = this.periodFoldCutMs
       if (this.expandPastPeriods) {
         cols.push(...this.pastPeriodColumns)
       }
-      cols.push(...this.periodSuffixColumns)
+      for (const col of this.periodSuffixColumns) {
+        if (!this.expandPastPeriods && isWeekPeriodCol(col)) {
+          const d = parsePeriodColDate(col)
+          if (d && d.getTime() < cut) continue
+        }
+        cols.push(col)
+      }
       return cols
     },
     pendingChangeCount() {
@@ -450,52 +697,42 @@ export default {
       const d = new Date()
       return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
     },
+    excelKeepMs() {
+      const d = new Date()
+      return new Date(d.getFullYear(), d.getMonth() - 1, 1).getTime()
+    },
     queryDateLabel() {
       const d = new Date(this.queryAnchorMs)
       const pad = (n) => String(n).padStart(2, '0')
       return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
     },
     periodDisplaySplit() {
-      const cols = this.periodColumns
-      const prefix = []
-      const pastWeeks = []
-      const suffix = []
-      let phase = 'prefix'
-      for (const col of cols) {
-        if (phase === 'prefix') {
-          if (isWeekPeriodCol(col) && this.isPastPeriodCol(col)) {
-            phase = 'past'
-            pastWeeks.push(col)
-          } else {
-            prefix.push(col)
-          }
-        } else if (phase === 'past') {
-          if (isWeekPeriodCol(col) && this.isPastPeriodCol(col)) {
-            pastWeeks.push(col)
-          } else {
-            phase = 'suffix'
-            suffix.push(col)
-          }
-        } else {
-          suffix.push(col)
-        }
+      const cols = this.periodColumns || []
+      const cut = this.periodFoldCutMs
+      let firstWeek = -1
+      let firstKeep = -1
+      cols.forEach((col, i) => {
+        if (!isWeekPeriodCol(col)) return
+        const dt = parsePeriodColDate(col)
+        if (!dt) return
+        if (firstWeek < 0) firstWeek = i
+        if (firstKeep < 0 && dt.getTime() >= cut) firstKeep = i
+      })
+      if (firstWeek < 0) {
+        return { prefix: cols, pastWeeks: [], suffix: [] }
       }
-      // 无「查询日之前」的周列时，周列会全部落在 prefix；prefix 区曾只读会导致无法编辑
-      if (!pastWeeks.length && prefix.length) {
-        const pre = []
-        const suf = [...suffix]
-        for (const col of prefix) {
-          if (isWeekPeriodCol(col)) {
-            suf.push(col)
-          } else {
-            pre.push(col)
-          }
-        }
-        return { prefix: pre, pastWeeks, suffix: suf }
+      if (firstKeep < 0) firstKeep = cols.length
+      if (firstKeep <= firstWeek) {
+        return { prefix: cols.slice(0, firstWeek), pastWeeks: [], suffix: cols.slice(firstWeek) }
       }
-      return { prefix, pastWeeks, suffix }
+      return {
+        prefix: cols.slice(0, firstWeek),
+        pastWeeks: cols.slice(firstWeek, firstKeep),
+        suffix: cols.slice(firstKeep)
+      }
     },
     periodPrefixColumns() {
+      if (this.activeSheetKind === 'diff') return []
       return this.periodDisplaySplit.prefix
     },
     pastPeriodColumns() {
@@ -537,8 +774,10 @@ export default {
       this.backendOk = false
     }
     await this.loadMeta()
+    window.addEventListener('resize', this.onPageResize)
   },
   beforeUnmount() {
+    window.removeEventListener('resize', this.onPageResize)
     this.detachGridScroll()
   },
   methods: {
@@ -556,6 +795,7 @@ export default {
         this.canFullUpload = !!data.canFullUpload
         this.canFullExport = !!data.canFullExport
         this.canPcSubmit = !!data.canPcSubmit
+        this.latestVersion = data.latestVersion || (this.versionOptions[0] && this.versionOptions[0].value) || ''
         this.restrictPc = data.restrictPc || ''
         this.submitterName = data.submitterName || data.scopeLabel || ''
         this.scopeLabel = data.scopeLabel || ''
@@ -570,8 +810,21 @@ export default {
     },
     onVersionChange() {
       this.compareVersionNo = ''
+      this.sheetQuery = ''
       this.loadPreview()
       this.loadSheetTabs(true)
+    },
+    onSheetQueryInput() {
+      clearTimeout(this._sheetQueryTimer)
+      this._sheetQueryTimer = setTimeout(() => {
+        if (this.activeSheetKey) this.selectSheet(this.activeSheetKey, true)
+      }, 280)
+    },
+    sheetRequestParams(kind, rowOffset) {
+      const paging = this.sheetPagingParams(kind, rowOffset) || {}
+      const q = String(this.sheetQuery || '').trim()
+      if (q) paging.q = q
+      return Object.keys(paging).length ? paging : undefined
     },
     async loadPreview() {
       if (!this.versionNo) {
@@ -579,7 +832,7 @@ export default {
         return
       }
       try {
-        const res = await getPpPreview(this.versionNo)
+        const res = await getPpPreview(this.versionNo, this.isSummaryPage)
         if (res.data?.code === 200) this.preview = res.data?.data || null
       } catch {
         this.preview = null
@@ -592,7 +845,7 @@ export default {
         return
       }
       try {
-        const res = await getPpSheetTabs(this.versionNo)
+        const res = await getPpSheetTabs(this.versionNo, this.isSummaryPage)
         if (res.data?.code !== 200) throw new Error(readPvaError(res))
         this.sheetTabs = res.data?.data || []
         if (pickFirst && this.sheetTabs.length) {
@@ -607,11 +860,22 @@ export default {
         this.lastError = readPvaError(e)
       }
     },
+    weekAnchorMs() {
+      const d = new Date()
+      const day = d.getDate()
+      const anchor = day >= 22 ? 22 : day >= 15 ? 15 : day >= 8 ? 8 : 1
+      if (anchor === 1) {
+        return new Date(d.getFullYear(), d.getMonth() - 1, 22).getTime()
+      }
+      const prev = anchor === 8 ? 1 : anchor === 15 ? 8 : 15
+      return new Date(d.getFullYear(), d.getMonth(), prev).getTime()
+    },
     isPastPeriodCol(col) {
       if (!isWeekPeriodCol(col)) return false
       const d = parsePeriodColDate(col)
       if (!d) return false
-      return d.getTime() < this.queryAnchorMs
+      const cut = this.isPersonalPage && this.versionEditable ? this.weekAnchorMs() : this.queryAnchorMs
+      return d.getTime() < cut
     },
     periodColWidth(col) {
       const label = String(col?.label || '')
@@ -631,16 +895,128 @@ export default {
       const pc = String(row?.PC ?? '').trim()
       if (!pc) return false
       const mine = this.restrictPc.trim()
-      return (
-        mine.localeCompare(pc, undefined, { sensitivity: 'accent' }) === 0
-        || normalizePcName(mine) === normalizePcName(pc)
-      )
+      const a = normalizePcName(mine)
+      const b = normalizePcName(pc)
+      return a === b || (b.length >= 2 && a.endsWith(b))
+    },
+    /** 与后端 yieldRowVisible 一致：PC 匹配，或 PC 空且项目在本人投产明细中。 */
+    canEditYieldRow(row) {
+      if (this.pcMatchesRow(row)) return true
+      const pc = String(row?.PC ?? '').trim()
+      if (pc) return false
+      const pn = String(row?.ProjectName ?? '').trim()
+      if (!pn) return false
+      const names = this.detailProjectNames || []
+      return names.some((d) => {
+        const t = String(d || '').trim()
+        if (!t) return false
+        return pn === t || normalizePcName(pn) === normalizePcName(t)
+          || pn.toLowerCase() === t.toLowerCase()
+      })
     },
     canEditPeriodCell(row, col) {
       if (!this.sheetGridEditable || !this.isWeekEditableCol(col)) return false
-      if (this.activeSheetKind === 'detail') return true
-      if (this.activeSheetKind === 'yield') return this.pcMatchesRow(row)
+      if (this.isPersonalPage && this.versionEditable) {
+        const d = parsePeriodColDate(col)
+        if (!d || d.getTime() < this.weekAnchorMs()) return false
+      }
+      if (this.activeSheetKind === 'yield') return this.canEditYieldRow(row)
+      if (this.activeSheetKind === 'detail') {
+        const kind = itemKind(row?.Item)
+        if (!(kind === 'PI' || kind === 'RI' || kind === 'PO' || kind === 'RO')) return false
+        if (this.isFormulaLogicCell(row) && !this.cellNote(row, col)) return false
+        return true
+      }
       return false
+    },
+    isFormulaLogicCell(row) {
+      return isFormulaLogicRow(row, this.sheetRows)
+    },
+    isLockedFormulaCell(row, col) {
+      return this.isFormulaLogicCell(row) && this.canOpenNote(row, col) && !this.cellNote(row, col)
+    },
+    canOpenNote(row, col) {
+      if (!this.isPersonalPage || !this.sheetGridEditable || this.activeSheetKind !== 'detail') return false
+      if (!this.isWeekEditableCol(col)) return false
+      const d = parsePeriodColDate(col)
+      if (!d || d.getTime() < this.weekAnchorMs()) return false
+      if (this.isFormulaLogicCell(row)) return true
+      const kind = itemKind(row?.Item)
+      return kind === 'PI' || kind === 'RI' || kind === 'PO' || kind === 'RO'
+    },
+    periodHeaderTitle(col) {
+      if (!col) return ''
+      return col.labelFull || col.label || ''
+    },
+    cellTitle(row, col) {
+      if (this.activeSheetKind === 'detail' && col?.key) {
+        const exact = qtyTitle(row[col.key])
+        const weekTip = isWeekPeriodCol(col) ? periodColDateLabel(col) : ''
+        if (exact && weekTip) return `${exact} · ${weekTip}`
+        if (exact) return exact
+        if (weekTip) return weekTip
+      } else {
+        const weekTip = isWeekPeriodCol(col) ? periodColDateLabel(col) : ''
+        if (weekTip) return weekTip
+      }
+
+      const note = this.cellNote(row, col)
+      if (note) return note
+      if (this.isLockedFormulaCell(row, col)) return '右键增加批注后可填写'
+      if (this.canOpenNote(row, col)) return '右键增加批注'
+      return ''
+    },
+    onCellContextMenu(e, row, col) {
+      if (!this.canOpenNote(row, col)) return
+      e.preventDefault()
+      this.noteTarget = { row, col }
+      this.noteDraft = this.cellNote(row, col)
+      this.noteDialogVisible = true
+    },
+    focusNoteBox() {
+      const el = this.$refs.noteBox
+      if (el && el.focus) el.focus()
+    },
+    onNoteKeydown(e) {
+      if (e.key !== 'Enter' || e.shiftKey) return
+      e.preventDefault()
+      this.confirmNote()
+    },
+    async confirmNote() {
+      const target = this.noteTarget
+      const text = String(this.noteDraft || '').trim()
+      if (!target || this.noteSaving) return
+      if (!text) {
+        ElMessage.warning('请填写批注')
+        return
+      }
+      const { row, col } = target
+      const unlock = this.isLockedFormulaCell(row, col)
+      const manual = isManualWeek(row, col) || !this.isFormulaLogicCell(row)
+      const value = manual ? String(row[col.key] ?? '').trim() : ''
+      this.noteSaving = true
+      try {
+        const res = await submitPpGrid(this.versionNo, 'detail', [{
+          rowKey: this.buildRowKey(row),
+          periodKey: col.key,
+          value: manual ? value : '',
+          note: text,
+          formula: !manual || value === '' || value === '-'
+        }])
+        if (res.data?.code !== 200) throw new Error(readPvaError(res))
+        row.notes = { ...(row.notes || {}), [col.key]: text }
+        const next = { ...this.pendingChanges }
+        delete next[this.periodChangeKey(row, col)]
+        this.pendingChanges = next
+        this.noteDialogVisible = false
+        this.noteTarget = null
+        ElMessage.success(unlock ? '批注已提交，可以填写这个格子' : '批注已提交')
+      } catch (err) {
+        this.lastError = readPvaError(err)
+        ElMessage.error(this.lastError)
+      } finally {
+        this.noteSaving = false
+      }
     },
     buildRowKey(row) {
       const o = {}
@@ -657,35 +1033,153 @@ export default {
     },
     periodCellDraft(row, col) {
       const k = this.periodChangeKey(row, col)
-      if (Object.prototype.hasOwnProperty.call(this.pendingChanges, k)) {
-        return this.pendingChanges[k].value
+      const pending = this.pendingChanges[k]
+      if (pending && !pending.formula) return pending.value
+      if (this.activeSheetKind === 'detail') {
+        const raw = row[col.key]
+        return raw == null || raw === '' ? '' : qtyExact(raw)
       }
       return this.formatPeriodCell(row, col)
     },
     formatPeriodCell(row, col) {
       const v = row[col.key]
       if (v == null || v === '') return ''
-      return String(v)
+      if (this.activeSheetKind === 'detail') return qtyDisplay(v)
+      return formatDisplayNumber(v)
     },
-    onPeriodCellChange(row, col, raw) {
-      const k = this.periodChangeKey(row, col)
-      const trimmed = String(raw ?? '').trim()
-      const orig = this.formatPeriodCell(row, col)
-      if (trimmed === orig) {
-        const next = { ...this.pendingChanges }
-        delete next[k]
-        this.pendingChanges = next
+    cellNote(row, col) {
+      const notes = row?.notes
+      if (!notes || !col) return ''
+      const text = notes[col.key]
+      return text == null ? '' : String(text)
+    },
+    editablePeriodCols(row) {
+      const cols = []
+      const push = (col) => {
+        if (col && this.canEditPeriodCell(row, col)) cols.push(col)
+      }
+      this.periodPrefixColumns.forEach(push)
+      if (this.expandPastPeriods) this.pastPeriodColumns.forEach(push)
+      this.displayPeriodDataColumns.forEach(push)
+      return cols
+    },
+    gridRowClassName({ rowIndex }) {
+      if (!this.mergeGrid) return ''
+      const span = this.mergeSpans && this.mergeSpans.PC
+      if (!span) return ''
+      let group = 0
+      for (let i = 0; i <= rowIndex; i++) {
+        if (span[i] > 1) group += 1
+      }
+      if (!group) return ''
+      const start = span[rowIndex] > 1
+      const end = !start && (rowIndex + 1 >= span.length || span[rowIndex + 1] > 1)
+      const pos = start ? 'pp-group-start' : (end ? 'pp-group-end' : 'pp-group-mid')
+      return `${pos} ${group % 2 ? 'pp-group-b' : 'pp-group-a'}`
+    },
+    onPeriodPaste(e, row, col) {
+      const cells = readPasteRow(e)
+      if (!cells || cells.length < 2) return
+      e.preventDefault()
+      const values = stripLeadingLabels(cells)
+      const editable = this.editablePeriodCols(row)
+      const allWeeks = (this.periodColumns || []).filter((c) => isWeekPeriodCol(c))
+      if (!editable.length || !values.length) return
+      const write = (list, cols) => {
+        let n = 0
+        cols.forEach((target, i) => {
+          if (!target || list[i] == null) return
+          if (!this.canEditPeriodCell(row, target)) return
+          this.onPeriodCellChange(row, target, list[i])
+          n += 1
+        })
+        if (n) ElMessage.success(`已替换本行 ${n} 个可填格子，记得一键提交`)
+      }
+      if (allWeeks.length && values.length >= allWeeks.length) {
+        const extra = values.length - allWeeks.length
+        const dropLeft = extra > 0 ? 1 : 0
+        const dropRight = Math.max(0, extra - dropLeft)
+        const weekValues = values.slice(dropLeft, values.length - dropRight)
+        write(weekValues, allWeeks)
         return
       }
-      this.pendingChanges = {
-        ...this.pendingChanges,
-        [k]: {
+      if (values.length >= editable.length) {
+        write(values.slice(values.length - editable.length), editable)
+        return
+      }
+      let start = editable.findIndex((c) => c.key === col.key)
+      if (start < 0) start = 0
+      write(values, editable.slice(start))
+    },
+    onPeriodCellInput(row, col, raw) {
+      this.applyPeriodCellDraft(row, col, raw, false)
+    },
+    onPeriodCellCommit(row, col, raw) {
+      this.applyPeriodCellDraft(row, col, raw, true)
+    },
+    onPeriodCellEnter(e, row, col) {
+      const el = e && e.target
+      if (el && typeof el.blur === 'function') el.blur()
+      this.onPeriodCellCommit(row, col, el ? el.value : '')
+    },
+    applyPeriodCellDraft(row, col, raw, relink) {
+      const k = this.periodChangeKey(row, col)
+      const trimmed = String(raw ?? '').trim()
+      const server = row._server ? String(row._server[col.key] ?? '').trim() : ''
+      if (!row._manual) row._manual = {}
+      const clearing = trimmed === '' || trimmed === '-'
+      if (clearing) {
+        row._manual[col.key] = false
+        row[col.key] = ''
+      } else {
+        row._manual[col.key] = true
+        row[col.key] = trimmed
+      }
+      // 公式格清空 → 回到公式；手填格有数 → 保持手填
+      const serverShown = server ? formatDisplayNumber(server) : ''
+      const sameAsServer = !clearing && (trimmed === server || trimmed === serverShown)
+      const backToFormula = clearing && (server === '' || server === '-')
+      const next = { ...this.pendingChanges }
+      if (sameAsServer || backToFormula) {
+        delete next[k]
+      } else {
+        const formulaRow = this.isFormulaLogicCell(row)
+        next[k] = {
           rowKey: this.buildRowKey(row),
           periodKey: col.key,
-          value: trimmed
+          value: clearing ? '' : trimmed,
+          note: this.cellNote(row, col),
+          formula: clearing || (formulaRow && !row._manual[col.key])
         }
       }
-      row[col.key] = trimmed
+      this.pendingChanges = next
+      if (relink && this.activeSheetKind === 'detail') this.scheduleRelink(row)
+    },
+    onPeriodCellChange(row, col, raw) {
+      this.applyPeriodCellDraft(row, col, raw, true)
+    },
+    scheduleRelink(fromRow) {
+      this._relinkFromRow = fromRow || this._relinkFromRow || null
+      clearTimeout(this._relinkTimer)
+      this._relinkTimer = setTimeout(() => this.relinkDetailRows(), 120)
+    },
+    relinkDetailRows() {
+      const weeks = (this.periodColumns || []).filter((col) => isWeekPeriodCol(col))
+      const fromRow = this._relinkFromRow
+      this._relinkFromRow = null
+      linkDetailGrid(this.sheetRows, weeks, this.yieldRates, this.detailLinkAnchorMs)
+      const lineKey = fromRow ? projectLineKey(fromRow) : null
+      if (lineKey) {
+        for (const row of this.sheetRows) {
+          if (projectLineKey(row) === lineKey) refreshDetailRollups(row, this.periodColumns)
+        }
+      } else {
+        for (const row of this.sheetRows) refreshDetailRollups(row, this.periodColumns)
+      }
+      this.detailLinkTick += 1
+    },
+    yieldAt(row, date) {
+      return yieldAtRow(row, date, this.yieldRates)
     },
     async submitGridChanges() {
       if (!this.pendingChangeCount || !this.versionNo) return
@@ -718,19 +1212,37 @@ export default {
       })
     },
     sheetPagingParams(kind, rowOffset) {
+      if (this.isPersonalPage) return undefined
       if (kind !== 'yield' && kind !== 'detail') return undefined
       return { rowOffset: rowOffset || 0, rowLimit: PAGED_SHEET_ROW_LIMIT }
     },
     applySheetPayload(data, kind, append) {
       const k = kind || data.sheetKind || ''
       if (!append) {
-        this.fixedColumns = data.fixedColumns || []
-        this.periodColumns = data.periodColumns || []
+        const incomingKind = k || data.sheetKind || ''
+        if (incomingKind === 'diff') {
+          const split = splitDiffColumns(data.fixedColumns, data.periodColumns)
+          this.fixedColumns = split.fixed
+          this.periodColumns = split.period || []
+        } else {
+          this.fixedColumns = data.fixedColumns || []
+          this.periodColumns = normalizePeriodColumns(data.periodColumns || [])
+        }
+        this.periodFoldFrom = data.periodFoldFrom || ''
+        this.periodFoldEnabled = data.periodFoldEnabled !== false
+        this.versionWeekStart = data.versionWeekStart || ''
+        this.yieldRates = data.yieldRates || {}
+        if (Array.isArray(data.detailProjectNames)) {
+          this.detailProjectNames = data.detailProjectNames
+        }
         this.expandPastPeriods = false
         this.pendingChanges = {}
+      } else if (data.yieldRates) {
+        this.yieldRates = { ...this.yieldRates, ...data.yieldRates }
       }
       this.sheetTotalRows = data.totalRowCount != null ? data.totalRowCount : (data.rowCount || 0)
       this.sheetHasMore = !!data.hasMoreRows
+      this.sheetHint = data.sheetHint || ''
       const raw = data.rows || []
       const pageLines = data.rowCount != null ? data.rowCount : raw.length
       if (append) {
@@ -738,15 +1250,18 @@ export default {
       } else {
         this.sheetLineOffset = pageLines
       }
-      if (k === 'beta') {
-        const filled = carryDownRows(raw)
-        this.mergeSpans = buildMergeSpans(filled, MERGE_COLUMN_KEYS)
-        this.sheetRows = rowsForMergeDisplay(filled)
-      } else if (k === 'detail') {
-        this.sheetRows = append ? this.sheetRows.concat(raw) : raw
-        const filled = carryDownRows(this.sheetRows)
-        this.mergeSpans = buildMergeSpans(filled, MERGE_COLUMN_KEYS)
-        this.sheetRows = rowsForMergeDisplay(filled)
+      if (k === 'detail') {
+        const base = k === 'detail' && append ? this.sheetRows.concat(raw) : raw
+        const filled = carryIdentity(base)
+        stampManualWeeks(filled, this.periodColumns)
+        this.mergeSpans = buildTrioSpans(filled)
+        this.sheetRows = filled.map((row) => ({ ...row, _g: trioKey(row) }))
+        if (k === 'detail') {
+          this.$nextTick(() => requestAnimationFrame(() => this.relinkDetailRows()))
+        }
+      } else if (k === 'diff') {
+        this.mergeSpans = {}
+        this.sheetRows = raw
       } else if (k === 'yield') {
         this.sheetRows = append ? this.sheetRows.concat(raw) : raw
         this.mergeSpans = {}
@@ -767,14 +1282,18 @@ export default {
     },
     attachGridScroll() {
       this.detachGridScroll()
-      if (!this.sheetUsesPaging) return
       this.$nextTick(() => {
+        this.$refs.sheetTable?.doLayout?.()
+        if (!this.sheetUsesPaging) return
         const wrap = this.tableScrollWrap()
         if (wrap) {
           this._gridScrollEl = wrap
           wrap.addEventListener('scroll', this.onGridScroll, { passive: true })
         }
       })
+    },
+    onPageResize() {
+      this.$refs.sheetTable?.doLayout?.()
     },
     detachGridScroll() {
       if (this._gridScrollEl) {
@@ -798,7 +1317,8 @@ export default {
         const res = await getPpSheetData(
           this.versionNo,
           this.activeSheetKey,
-          this.sheetPagingParams(kind, this.sheetLineOffset)
+          this.sheetRequestParams(kind, this.sheetLineOffset),
+          this.isSummaryPage
         )
         if (seq !== this.sheetLoadSeq) return
         if (res.data?.code !== 200) throw new Error(readPvaError(res))
@@ -810,9 +1330,9 @@ export default {
         if (seq === this.sheetLoadSeq) this.sheetLoadingMore = false
       }
     },
-    async selectSheet(key) {
+    async selectSheet(key, force) {
       if (!key || !this.versionNo) return
-      if (key === this.activeSheetKey && this.sheetRows.length && !this.sheetLoading) return
+      if (!force && key === this.activeSheetKey && this.sheetRows.length && !this.sheetLoading) return
       const seq = ++this.sheetLoadSeq
       this.detachGridScroll()
       this.activeSheetKey = key
@@ -827,7 +1347,7 @@ export default {
       this.sheetLineOffset = 0
       try {
         const kind = this.activeSheetKind
-        const res = await getPpSheetData(this.versionNo, key, this.sheetPagingParams(kind, 0))
+        const res = await getPpSheetData(this.versionNo, key, this.sheetRequestParams(kind, 0), this.isSummaryPage)
         if (seq !== this.sheetLoadSeq) return
         if (res.data?.code !== 200) throw new Error(readPvaError(res))
         const data = res.data?.data || {}
@@ -872,7 +1392,7 @@ export default {
         return
       }
       try {
-        const res = await getPpDiff(this.versionNo, this.compareVersionNo || undefined)
+        const res = await getPpDiff(this.versionNo, this.compareVersionNo || undefined, this.isSummaryPage)
         if (res.data?.code !== 200) throw new Error(readPvaError(res))
         this.diff = res.data?.data || null
         if (this.diff?.compareVersion && !this.compareVersionNo) {
@@ -884,7 +1404,7 @@ export default {
       }
     },
     async doExportWorkbook() {
-      if (this.canFullExport) {
+      if (this.isSummaryPage) {
         this.exporting = true
         const loading = ElLoading.service({ lock: true, text: '正在生成 Excel（全量约 1～3 分钟）…' })
         try {
@@ -897,9 +1417,9 @@ export default {
           loading.close()
           this.exporting = false
         }
-      } else if (this.canPcSubmit) {
+      } else if (this.isPersonalPage && this.canPcSubmit) {
         this.exportingPc = true
-        const loading = ElLoading.service({ lock: true, text: '正在生成 Excel（含宏 .xlsm，约 1～2 分钟）…' })
+        const loading = ElLoading.service({ lock: true, text: '正在生成 Excel（约 1～2 分钟）…' })
         try {
           await exportPpExcel(this.versionNo, '', 'pc')
           ElMessage.success('已开始下载')
@@ -954,36 +1474,413 @@ export default {
         this.importing = false
       }
     },
-    async onSubmitFile(file) {
+    onPersonalImportPick(file) {
       const raw = file?.raw
+      if (!raw) return
+      const name = (raw.name || '').toLowerCase()
+      if (name.endsWith('.xlsm')) {
+        ElMessage.error('个人提交不支持 .xlsm，请用网页导出的 .xlsx')
+        this.resetPersonalImport()
+        return
+      }
+      if (!name.endsWith('.xlsx') && !name.endsWith('.xls')) {
+        ElMessage.error('仅支持 .xlsx / .xls')
+        this.resetPersonalImport()
+        return
+      }
+      this.personalSubmitFile = raw
+      this.personalSubmitFileName = raw.name || ''
+      this.lastError = ''
+    },
+    onPersonalImportExceed(files) {
+      const upload = this.$refs.personalUploadRef
+      if (!upload || !files?.length) return
+      upload.clearFiles()
+      upload.handleStart(files[0])
+      this.onPersonalImportPick(files[0])
+    },
+    resetPersonalImport() {
+      this.personalSubmitFile = null
+      this.personalSubmitFileName = ''
+      this.personalImportKey += 1
+    },
+    async doPersonalSubmit() {
+      const raw = this.personalSubmitFile
       if (!raw || !this.versionNo) return
       this.submitting = true
+      this.lastError = ''
+      const loading = ElLoading.service({ lock: true, text: '正在提交 Excel…' })
       try {
         const res = await submitPpExcel(raw, this.versionNo)
         if (res.data?.code !== 200) throw new Error(readPvaError(res))
         const d = res.data?.data || {}
-        this.lastSubmit = `提交：更新 ${d.updated} 行，${d.cellsPatched} 格`
+        const skipped = d.skippedClosed != null ? `，跳过已关闭周 ${d.skippedClosed} 格` : ''
+        const yld = d.yieldCells > 0 ? `；良率 ${d.yieldCells} 格` : ''
+        const ins = d.inserted > 0 ? `；新增项目 ${d.inserted} 组` : ''
+        this.lastSubmit = `提交：投产明细更新 ${d.updated} 行、${d.cellsPatched} 格${ins}${yld}${skipped}`
         ElMessage.success('提交成功')
+        this.resetPersonalImport()
         await this.selectSheet(this.activeSheetKey)
         if (this.diffDrawer) await this.loadDiff()
       } catch (e) {
         this.lastError = readPvaError(e)
         ElMessage.error(this.lastError)
       } finally {
+        loading.close()
         this.submitting = false
       }
+    },
+
+    diffFixedColWidth(col) {
+      const w = Number(col?.width)
+      if (Number.isFinite(w) && w > 0) return w
+      const key = String(col?.key || '')
+      if (key === 'ProjectName') return 112
+      if (key === 'ProjectCode') return 72
+      return 56
+    },
+    diffColWidth(col) {
+      const key = String(col?.key || '')
+      if (key === 'netDiff') return 64
+      if (key.startsWith('d_')) return 58
+      return 76
+    },
+    diffPeriodCellClass(col) {
+      if (this.activeSheetKind !== 'diff') return ''
+      const key = String(col?.key || '')
+      if (key === 'netDiff' || key.startsWith('d_')) return 'pp-diff-d-cell'
+      return 'pp-diff-q-cell'
+    },
+    diffCellClass(colKey, val) {
+      if (!String(colKey || '').startsWith('d_') && colKey !== 'netDiff') return ''
+      if (val == null || val === '') return ''
+      const n = Number(val)
+      if (!Number.isFinite(n) || n === 0) return ''
+      return n > 0 ? 'diff-up' : 'diff-down'
+    },
+    formatDiffMetaCell(row, col) {
+      const key = col?.key
+      if (!key) return ''
+      const mf = this.ppMetaFields.find((f) => f.key === key)
+      return this.formatMetaVal(row[key], mf?.numeric)
+    },
+    formatDiffGridCell(row, col) {
+      return this.formatNum(row[col?.key])
     },
     formatNum(val) {
       if (val == null || val === '') return ''
       const n = Number(val)
       if (!Number.isFinite(n)) return String(val)
-      return Number.isInteger(n) ? String(n) : n.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
+      return formatDisplayNumber(n)
     },
     netClass(val) {
       if (val == null || Number(val) === 0) return ''
       return Number(val) > 0 ? 'diff-up' : 'diff-down'
     }
   }
+}
+
+const OUTPUT_FORMULA = '在对应日期下，按该行制程周期偏移。已过去的周取 Real Input，未到的周取 Plan Input 乘以良率表同料号、同日期偏移后的良率。'
+const FILL_RULES = [
+  { scope: '1000 厂光学', span: 3, row: 'Plan Input', how: '手填' },
+  { row: 'Real Input', how: '手填' },
+  { row: 'Plan Output', how: OUTPUT_FORMULA },
+  { scope: '只有一个厂区的 Module', span: 3, row: 'Plan Input', how: '等于制程周期偏移后光学的 Plan Output。同厂区不偏移。' },
+  { row: 'Real Input', how: '手填' },
+  { row: 'Plan Output', how: OUTPUT_FORMULA },
+  { scope: '两个厂区的 Module', span: 4, row: '1000 厂 Plan Input', how: '手填。两个厂区都不填时，光学 Plan Output 全部给同厂区 Module 的 Plan Input。同厂区不偏移，不同厂区按制程周期偏移。' },
+  { row: '另一个厂 Plan Input', how: '有值手填。只填了 1000 厂时，等于偏移后的光学 Plan Output 减 1000 厂 Module Plan Input。同厂区不偏移，不同厂区按制程周期偏移。' },
+  { row: 'Real Input', how: '手填' },
+  { row: 'Plan Output', how: OUTPUT_FORMULA }
+]
+
+function formatDisplayNumber(v) {
+  const s = String(v).trim()
+  if (!s || s === '-' || s.endsWith('%')) return s
+  const n = Number(s.replace(/,/g, ''))
+  if (!Number.isFinite(n)) return s
+  const neg = n < 0
+  const abs = Math.abs(n)
+  const whole = Math.abs(abs - Math.round(abs)) < 1e-6
+  const intText = Math.round(whole ? abs : Math.trunc(abs)).toLocaleString('en-US')
+  if (whole) return (neg ? '-' : '') + intText
+  const frac = abs.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')
+  const dot = frac.indexOf('.')
+  return (neg ? '-' : '') + intText + (dot >= 0 ? frac.slice(dot) : '')
+}
+
+function itemKind(item) {
+  const t = String(item || '').toLowerCase()
+  if (t.includes('real') && t.includes('output')) return 'RO'
+  if (t.includes('plan') && t.includes('output')) return 'PO'
+  if (t.includes('real') && t.includes('input')) return 'RI'
+  if (t.includes('plan') && t.includes('input')) return 'PI'
+  return ''
+}
+
+function processKind(stage) {
+  const t = String(stage || '').trim().toLowerCase()
+  if (t === '模块' || t.includes('module')) return 'MOD'
+  if (t.includes('光学') || t.includes('optical')) return 'OPT'
+  return ''
+}
+
+function cycleOf(row) {
+  const s = String(row?.ProcessSub ?? '').replace(/,/g, '').replace(/−/g, '-').trim()
+  if (!s) return null
+  const n = Number(s)
+  return Number.isFinite(n) ? n : null
+}
+
+function cycleOfGroup(list, po) {
+  const own = cycleOf(po)
+  if (own != null) return own
+  for (const row of list || []) {
+    const n = cycleOf(row)
+    if (n != null) return n
+  }
+  return 0
+}
+
+function isBaselineFactory(factory) {
+  const s = String(factory || '').trim()
+  return s === '1000' || s.toLowerCase() === '1000-xjy'
+}
+
+function sameFactory(a, b) {
+  const x = String(a || '').trim()
+  const y = String(b || '').trim()
+  if (!x || !y) return false
+  if (x.toLowerCase() === y.toLowerCase()) return true
+  return isBaselineFactory(x) && isBaselineFactory(y)
+}
+
+function projectLineKey(row) {
+  return [row?.ProjectName, row?.ProjectCode, String(row?.LineType || '').trim().toLowerCase()].join('|')
+}
+
+function isQtyToken(raw) {
+  const t = String(raw || '').trim()
+  if (!t || t === '-' || t === '—' || t === '－') return true
+  return /^-?[\d,]+(\.\d+)?%?$/.test(t)
+}
+
+function readPasteRow(e) {
+  const data = e && e.clipboardData
+  if (!data) return null
+  const html = data.getData('text/html')
+  if (html && html.indexOf('<t') >= 0) {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    const tr = doc.querySelector('tr')
+    if (tr) {
+      const cells = Array.from(tr.querySelectorAll('td,th')).map((td) => (td.textContent || '').trim())
+      if (cells.length > 1) return cells
+    }
+  }
+  const text = data.getData('text/plain') || data.getData('text') || ''
+  const line = text.replace(/\r/g, '').split('\n').find((s) => s !== '') || ''
+  if (line.indexOf('\t') < 0) return null
+  return line.split('\t').map((s) => s.trim())
+}
+
+function stripLeadingLabels(cells) {
+  const values = cells.slice()
+  while (values.length && !isQtyToken(values[0])) values.shift()
+  return values
+}
+
+function isManualWeek(row, col) {
+  return !!(row && row._manual && row._manual[col.key])
+}
+
+function weekHasNote(row, col) {
+  const notes = row && row.notes
+  if (!notes || !col) return false
+  const t = notes[col.key]
+  return t != null && String(t).trim() !== ''
+}
+
+/** 首屏：手填行有数即手填；公式行仅「批注解锁后提交过数」才算手填，否则走联动公式。 */
+function stampManualWeeks(rows, periodColumns) {
+  const weeks = (periodColumns || []).filter(isWeekPeriodCol)
+  for (const row of rows) {
+    if (row._manual) continue
+    row._manual = {}
+    row._server = {}
+    const formulaRow = isFormulaLogicRow(row, rows)
+    for (const col of weeks) {
+      const raw = row[col.key]
+      row._server[col.key] = raw == null ? '' : String(raw)
+      const n = numOf(row, col)
+      if (formulaRow) {
+        if (weekHasNote(row, col) || n != null) row._manual[col.key] = true
+      } else if (n != null) {
+        row._manual[col.key] = true
+      }
+    }
+  }
+}
+
+function isFormulaLogicRow(row, rows) {
+  const kind = itemKind(row?.Item)
+  if (kind === 'PO') return true
+  if (kind !== 'PI' || processKind(row?.ProcessStage) !== 'MOD') return false
+  const list = (rows || []).filter((r) => projectLineKey(r) === projectLineKey(row))
+  const modules = list.filter((r) => processKind(r.ProcessStage) === 'MOD' && itemKind(r.Item) === 'PI')
+  const optical = list.find((r) => processKind(r.ProcessStage) === 'OPT' && itemKind(r.Item) === 'PO'
+    && isBaselineFactory(r.BatchQty))
+  if (!optical || modules.length === 0 || modules.length > 2) return false
+  if (modules.length === 1) return true
+  const base = modules.find((r) => isBaselineFactory(r.BatchQty))
+  return !!(base && row !== base)
+}
+
+function setIfFormula(row, col, val) {
+  if (!row || !col || isManualWeek(row, col)) return
+  row[col.key] = val
+}
+
+function linkDetailGrid(rows, weeks, yieldRates, todayMs) {
+  const groups = new Map()
+  for (const row of rows || []) {
+    const key = row._g || trioKey(row)
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(row)
+  }
+  const writePo = () => {
+    for (const list of groups.values()) {
+      const pi = list.find((r) => itemKind(r.Item) === 'PI')
+      const ri = list.find((r) => itemKind(r.Item) === 'RI')
+      const po = list.find((r) => itemKind(r.Item) === 'PO')
+      if (!po) continue
+      const cycle = cycleOfGroup(list, po)
+      weeks.forEach((col, i) => {
+        const src = weeks[i + cycle]
+        const shifted = src ? parsePeriodColDate(src) : null
+        let val = '-'
+        if (src && shifted) {
+          if (shifted.getTime() <= todayMs) {
+            const n = numOf(ri, src)
+            val = n == null ? '-' : n
+          } else {
+            const n = numOf(pi, src)
+            const y = yieldAtRow(po, shifted, yieldRates)
+            val = n == null || y == null ? '-' : n * y
+          }
+        }
+        setIfFormula(po, col, val)
+      })
+    }
+  }
+  writePo()
+  linkModuleInputs(rows, weeks)
+  writePo()
+}
+
+function linkModuleInputs(rows, weeks) {
+  const buckets = new Map()
+  for (const row of rows || []) {
+    const key = projectLineKey(row)
+    if (!buckets.has(key)) buckets.set(key, [])
+    buckets.get(key).push(row)
+  }
+  for (const list of buckets.values()) {
+    const modules = list.filter((r) => processKind(r.ProcessStage) === 'MOD' && itemKind(r.Item) === 'PI')
+    const optical = list.find((r) => processKind(r.ProcessStage) === 'OPT' && itemKind(r.Item) === 'PO'
+      && isBaselineFactory(r.BatchQty))
+    if (!optical || !modules.length || modules.length > 2) continue
+    const base = modules.find((r) => isBaselineFactory(r.BatchQty))
+    for (const mod of modules) {
+      const modPo = list.find((r) => processKind(r.ProcessStage) === 'MOD' && itemKind(r.Item) === 'PO'
+        && sameFactory(r.BatchQty, mod.BatchQty))
+      const cycle = cycleOf(modPo || mod)
+      if (modules.length === 1) {
+        weeks.forEach((col, i) => {
+          let val = '-'
+          if (sameFactory(mod.BatchQty, optical.BatchQty)) {
+            const n = numOf(optical, col)
+            val = n == null ? '-' : n
+          } else {
+            const src = weeks[i + cycle]
+            const n = src ? numOf(optical, src) : null
+            val = n == null ? '-' : n
+          }
+          setIfFormula(mod, col, val)
+        })
+      } else if (base && modules.length === 2) {
+        const other = modules.find((r) => r !== base)
+        weeks.forEach((col, i) => {
+          const baseManual = isManualWeek(base, col)
+          const otherManual = other && isManualWeek(other, col)
+          if (!baseManual && other && !otherManual && sameFactory(base.BatchQty, optical.BatchQty)) {
+            const n = numOf(optical, col)
+            setIfFormula(base, col, n == null ? '-' : n)
+          }
+          if (other && mod === other && baseManual) {
+            let opticalQty = null
+            if (sameFactory(other.BatchQty, optical.BatchQty)) {
+              opticalQty = numOf(optical, col)
+            } else {
+              const otherPo = list.find((r) => processKind(r.ProcessStage) === 'MOD' && itemKind(r.Item) === 'PO'
+                && sameFactory(r.BatchQty, other.BatchQty))
+              const cycle = cycleOf(otherPo) == null ? cycleOfGroup(list, other) : cycleOf(otherPo)
+              const src = weeks[i + cycle]
+              opticalQty = src ? numOf(optical, src) : null
+            }
+            const b = numOf(base, col)
+            setIfFormula(other, col, opticalQty == null || b == null ? '-' : opticalQty - b)
+          }
+        })
+      }
+    }
+  }
+}
+
+function parseYieldNumber(raw) {
+  if (raw == null || raw === '') return null
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return null
+  if (Math.abs(n) > 1 && Math.abs(n) <= 100) return n / 100
+  return n
+}
+
+function yieldPrefixes(row) {
+  const out = []
+  const projectName = String(row?.ProjectName || '').trim()
+  const joinB = String(row?.JoinColB || '').trim()
+  if (projectName) out.push(`B:${projectName}|`)
+  if (joinB && joinB !== projectName) out.push(`B:${joinB}|`)
+  const factory = String(row?.BatchQty ?? '').trim()
+  out.push(`F:${row?.ProjectName}|${row?.ProjectCode}|${factory}|`)
+  out.push(`L:${row?.ProjectName}|${row?.ProjectCode}|${row?.ProcessStage}|`)
+  return out
+}
+
+function yieldAtRow(row, date, yieldRates) {
+  if (!yieldRates || !date) return null
+  const day = isoDate(date)
+  for (const prefix of yieldPrefixes(row)) {
+    const exact = parseYieldNumber(yieldRates[prefix + day])
+    if (exact != null) return exact
+    let bestDay = ''
+    let best = null
+    for (const key of Object.keys(yieldRates)) {
+      if (!key.startsWith(prefix)) continue
+      const d = key.slice(prefix.length)
+      if (d && d <= day && d > bestDay) {
+        bestDay = d
+        best = yieldRates[key]
+      }
+    }
+    const parsed = parseYieldNumber(best)
+    if (parsed != null) return parsed
+  }
+  return null
+}
+
+function isoDate(d) {
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
 function normalizePcName(s) {
@@ -1005,33 +1902,6 @@ function sheetKindFromKey(key) {
   return ''
 }
 
-function isWeekPeriodCol(col) {
-  if (!col) return false
-  const kind = col.kind || ''
-  if (kind === 'WEEK') return true
-  if (kind && kind !== 'WEEK') return false
-  return !!parsePeriodColDate(col)
-}
-
-function periodColDateLabel(col) {
-  if (!col) return ''
-  const d = parsePeriodColDate(col)
-  if (!d) return String(col.label || '').trim()
-  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
-}
-
-/** 周列：查询日之前的折叠；无 periodDate 时从 label 如 2026/1/8 解析。 */
-function parsePeriodColDate(col) {
-  if (col.periodDate) {
-    const p = String(col.periodDate).slice(0, 10)
-    const t = Date.parse(p)
-    if (!Number.isNaN(t)) return new Date(t)
-  }
-  const label = String(col.label || '').trim()
-  const m = label.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})/)
-  if (!m) return null
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
-}
 </script>
 
 <style scoped>
@@ -1045,7 +1915,9 @@ function parsePeriodColDate(col) {
   --pp-text: #3d5a73;
   --pp-title: #2f6fad;
   --pp-muted: #6b7f92;
-  min-height: 100vh;
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
   width: 100%;
   max-width: 100%;
   background: #f3f6fa;
@@ -1079,12 +1951,65 @@ function parsePeriodColDate(col) {
   background: linear-gradient(105deg, #eef5fc 0%, #f8fbfe 48%, #fff 100%);
   border-bottom: 3px solid rgb(107 159 212 / 35%);
 }
+.pp-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
 .pp-title {
-  margin: 0 0 6px;
+  margin: 0;
   font-size: 22px;
   font-weight: 700;
   letter-spacing: 0.3px;
   color: var(--pp-title);
+}
+.pp-logic-btn {
+  border: 1px solid #8eb5d9;
+  background: #fff;
+  color: #2f6fad;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.pp-logic-btn:hover {
+  background: #eef4fa;
+}
+.pp-logic-cap {
+  margin: 0 0 8px;
+  color: #5c6b7a;
+  font-size: 12px;
+}
+.pp-logic-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #3d5a73;
+  background: #fff;
+}
+.pp-logic-col-scope {
+  width: 132px;
+}
+.pp-logic-col-row {
+  width: 156px;
+}
+.pp-logic-table th,
+.pp-logic-table td {
+  border: 1px solid #d5e0ea;
+  padding: 6px 8px;
+  vertical-align: top;
+  text-align: left;
+  white-space: normal;
+  word-break: break-word;
+}
+.pp-logic-table th {
+  background: #6b9fd4;
+  color: #fff;
+  font-weight: 600;
 }
 .pp-subtitle {
   margin: 0;
@@ -1137,7 +2062,7 @@ function parsePeriodColDate(col) {
 }
 .pp-workbook {
   flex: 1;
-  min-height: calc(100vh - 132px);
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: #fff;
@@ -1161,6 +2086,10 @@ function parsePeriodColDate(col) {
   font-weight: 700;
   color: var(--pp-title);
   letter-spacing: 0.2px;
+}
+.pp-sheet-search {
+  width: 260px;
+  max-width: 100%;
 }
 .pp-sheet-title-meta {
   display: flex;
@@ -1238,9 +2167,26 @@ function parsePeriodColDate(col) {
 .pp-page :deep(.pp-fold-anchor-cell) {
   background: #f0f5fb !important;
 }
+
+.pp-page .pp-grid--diff :deep(.el-table__body-wrapper) {
+  overflow-x: auto;
+}
+.pp-page :deep(.pp-grid td.pp-diff-q-cell),
+.pp-page :deep(.pp-grid td.pp-diff-d-cell) {
+  font-variant-numeric: tabular-nums;
+}
+.pp-page :deep(.pp-grid td.pp-diff-d-cell) {
+  background: #f8fafc;
+}
+.pp-diff-num {
+  display: block;
+  width: 100%;
+  text-align: right;
+}
 .pp-grid-wrap {
   flex: 1;
   min-height: 0;
+  position: relative;
   padding: 10px 12px 12px;
   overflow: hidden;
   background: #fafbfc;
@@ -1258,6 +2204,10 @@ function parsePeriodColDate(col) {
   overflow: hidden;
 }
 .pp-page :deep(.pp-grid.el-table) {
+  position: absolute;
+  inset: 10px 12px 12px;
+  width: auto;
+  height: auto !important;
   font-size: 12px;
   --el-table-header-bg-color: var(--pp-primary);
 }
@@ -1280,10 +2230,81 @@ function parsePeriodColDate(col) {
 }
 .pp-page :deep(.pp-grid td.el-table__cell) {
   padding: 4px 8px;
-  height: 30px;
+  height: 32px;
+  border-color: #d5e0ea;
+}
+.pp-page :deep(.pp-grid tr.pp-group-a > td.el-table__cell) {
+  background: #fff !important;
+}
+.pp-page :deep(.pp-grid tr.pp-group-b > td.el-table__cell) {
+  background: #f4f8fc !important;
+}
+.pp-page :deep(.pp-grid td.pp-cycle-cell) {
+  border-left: 1px solid #c5d4e3 !important;
+  border-right: 1px solid #c5d4e3 !important;
+}
+.pp-page :deep(.pp-grid tr.pp-group-start > td.pp-cycle-cell) {
+  border-top: 2px solid #3d7ab5 !important;
+  border-bottom: none !important;
+}
+.pp-page :deep(.pp-grid tr.pp-group-mid > td.pp-cycle-cell) {
+  border-top: none !important;
+  border-bottom: none !important;
+}
+.pp-page :deep(.pp-grid tr.pp-group-end > td.pp-cycle-cell) {
+  border-top: none !important;
+  border-bottom: 1px solid #c5d4e3 !important;
+}
+.pp-page :deep(.pp-grid tr.pp-group-start > td.el-table__cell) {
+  border-top: 2px solid #3d7ab5 !important;
+}
+.pp-page :deep(.pp-grid tr.pp-group-start > td.el-table__cell:first-child) {
+  box-shadow: inset 3px 0 0 #3d7ab5;
 }
 .pp-page :deep(.pp-grid .el-table__body tr.el-table__row--striped td.el-table__cell) {
   background: #f7fafd;
+}
+.pp-page :deep(.pp-grid .el-table__body tr:hover > td.el-table__cell) {
+  background: #e7f1fa !important;
+}
+.pp-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  width: 100%;
+}
+.pp-cell--locked {
+  cursor: context-menu;
+  color: #6b7f92;
+}
+.pp-note-hint {
+  margin: 0 0 10px;
+  color: #5c6b7a;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.pp-note-box {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 96px;
+  border: 1px solid #dce6f0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font: inherit;
+  resize: vertical;
+}
+.pp-note-box:focus {
+  outline: none;
+  border-color: #6b9fd4;
+  box-shadow: 0 0 0 2px rgb(107 159 212 / 20%);
+}
+.pp-note-mark {
+  flex: none;
+  color: #c47b2b;
+  font-style: normal;
+  font-size: 10px;
+  line-height: 1;
 }
 .pp-cell-input {
   width: 100%;

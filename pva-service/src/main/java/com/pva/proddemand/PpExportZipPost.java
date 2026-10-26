@@ -14,13 +14,17 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
-/** POI 写盘后修复共享公式等，避免 Excel 打开报「已删除的记录: 共享公式」。 */
+/** POI åçåä¿®å¤å±äº«å¬å¼ç­ï¼é¿å Excel æå¼æ¥ãå·²å é¤çè®°å½: å±äº«å¬å¼ãã */
 final class PpExportZipPost {
 
     private PpExportZipPost() {
     }
 
     static byte[] finish(byte[] xlsxBytes) throws IOException {
+        return finish(xlsxBytes, null);
+    }
+
+    static byte[] finish(byte[] xlsxBytes, String versionNo) throws IOException {
         if (xlsxBytes == null || xlsxBytes.length == 0) {
             return xlsxBytes;
         }
@@ -33,11 +37,25 @@ final class PpExportZipPost {
         }
         for (Map.Entry<String, byte[]> e : zip.entrySet()) {
             String name = e.getKey();
+            if (name.startsWith("xl/pivotCache/pivotCacheDefinition")) {
+                e.setValue(enablePivotRefreshOnLoad(e.getValue(), detailLastRow(zip)));
+            }
             if (name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")) {
                 byte[] xml = e.getValue();
                 if (worksheetXmlNeedsFormulaFix(xml)) {
                     e.setValue(BnWorksheetFormulaFixer.fix(xml));
                 }
+            }
+        }
+        PpVersionPeriodLayout.Context layout = PpVersionPeriodLayout.fromVersion(versionNo);
+        if (layout.periodFoldEnabled()) {
+            PpExportWeekOutline.apply(zip, layout.periodFoldFrom());
+        }
+        byte[] styles = zip.get("xl/styles.xml");
+        if (styles != null) {
+            byte[] normalized = normalizeStylesXml(styles);
+            if (normalized != styles) {
+                zip.put("xl/styles.xml", normalized);
             }
         }
         if (zip.remove(BnOfficeOpenXmlPackaging.CALC_CHAIN_ENTRY) != null) {
@@ -84,7 +102,132 @@ final class PpExportZipPost {
         return false;
     }
 
-    /** 无公式的工作表跳过 OOXML 扫描，大文件导出可省数秒～数十秒。 */
+    /** æå¼æ¶éç®éè§ç¼å­ï¼å¹¶ææåº¦éè§çæ°æ®åºå»¶ä¼¸å°æäº§æç»æåä¸è¡ã */
+    private static byte[] enablePivotRefreshOnLoad(byte[] xml, int detailLastRow) {
+        if (xml == null || xml.length == 0) {
+            return xml;
+        }
+        String s = new String(xml, StandardCharsets.UTF_8);
+        String out = s.replace("refreshOnLoad=\"1\"", "refreshOnLoad=\"0\"");
+        if (detailLastRow > 3 && out.contains("æäº§æç»")) {
+            out = extendDetailPivotRows(out, detailLastRow);
+        }
+        return out.equals(s) ? xml : out.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static String extendDetailPivotRows(String xml, int detailLastRow) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "worksheetSource ref=\"([A-Z]+)(\\d+):([A-Z]+)(\\d+)\" sheet=\"([^\"]*æäº§æç»[^\"]*)\"")
+                .matcher(xml);
+        StringBuffer sb = new StringBuffer();
+        boolean changed = false;
+        while (m.find()) {
+            int endRow = Integer.parseInt(m.group(4));
+            int row = Math.max(endRow, detailLastRow);
+            if (row == endRow) {
+                m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(m.group(0)));
+                continue;
+            }
+            String neu = "worksheetSource ref=\"" + m.group(1) + m.group(2) + ":" + m.group(3) + row
+                    + "\" sheet=\"" + m.group(5) + "\"";
+            m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(neu));
+            changed = true;
+        }
+        if (!changed) {
+            return xml;
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static int detailLastRow(Map<String, byte[]> zip) {
+        String sheetPath = detailSheetPath(zip);
+        if (sheetPath == null) {
+            return 0;
+        }
+        byte[] xml = zip.get(sheetPath);
+        if (xml == null) {
+            return 0;
+        }
+        String s = new String(xml, StandardCharsets.UTF_8);
+        java.util.regex.Matcher dim = java.util.regex.Pattern.compile("dimension ref=\"[A-Z]+\\d+:[A-Z]+(\\d+)\"")
+                .matcher(s);
+        if (dim.find()) {
+            return Integer.parseInt(dim.group(1));
+        }
+        java.util.regex.Matcher row = java.util.regex.Pattern.compile("<row r=\"(\\d+)\"").matcher(s);
+        int max = 0;
+        while (row.find()) {
+            max = Math.max(max, Integer.parseInt(row.group(1)));
+        }
+        return max;
+    }
+
+    private static String detailSheetPath(Map<String, byte[]> zip) {
+        byte[] wb = zip.get("xl/workbook.xml");
+        byte[] rels = zip.get("xl/_rels/workbook.xml.rels");
+        if (wb == null || rels == null) {
+            return null;
+        }
+        String workbook = new String(wb, StandardCharsets.UTF_8);
+        java.util.regex.Matcher sheet = java.util.regex.Pattern.compile(
+                "<sheet [^>]*name=\"([^\"]*æäº§æç»[^\"]*å¡«å[^\"]*)\"[^>]*r:id=\"([^\"]+)\"")
+                .matcher(workbook);
+        if (!sheet.find()) {
+            sheet = java.util.regex.Pattern.compile(
+                    "<sheet [^>]*r:id=\"([^\"]+)\"[^>]*name=\"([^\"]*æäº§æç»[^\"]*å¡«å[^\"]*)\"")
+                    .matcher(workbook);
+            if (!sheet.find()) {
+                return null;
+            }
+            String rid = sheet.group(1);
+            return relTarget(new String(rels, StandardCharsets.UTF_8), rid);
+        }
+        return relTarget(new String(rels, StandardCharsets.UTF_8), sheet.group(2));
+    }
+
+    private static String relTarget(String rels, String rid) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "Id=\"" + java.util.regex.Pattern.quote(rid) + "\"[^>]*Target=\"([^\"]+)\"")
+                .matcher(rels);
+        if (!m.find()) {
+            m = java.util.regex.Pattern.compile(
+                    "Target=\"([^\"]+)\"[^>]*Id=\"" + java.util.regex.Pattern.quote(rid) + "\"")
+                    .matcher(rels);
+            if (!m.find()) {
+                return null;
+            }
+        }
+        String target = m.group(1);
+        if (target.startsWith("/")) {
+            return target.substring(1);
+        }
+        if (target.startsWith("xl/")) {
+            return target;
+        }
+        return "xl/" + target;
+    }
+
+    private static byte[] normalizeStylesXml(byte[] xml) {
+        if (xml == null || xml.length == 0) {
+            return xml;
+        }
+        String s = new String(xml, StandardCharsets.UTF_8);
+        if (s.contains("pivotButton")) {
+            return xml;
+        }
+        String out = s.replace(
+                "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>",
+                "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" "
+                        + "pivotButton=\"0\" quotePrefix=\"0\" xfId=\"0\"/>");
+        out = out.replace(
+                "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/>",
+                "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" "
+                        + "pivotButton=\"0\" quotePrefix=\"0\"/>");
+        return out.equals(s) ? xml : out.getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** æ å¬å¼çå·¥ä½è¡¨è·³è¿ OOXML æ«æï¼å¤§æä»¶å¯¼åºå¯çæ°ç§ï½æ°åç§ã */
     private static boolean worksheetXmlNeedsFormulaFix(byte[] xml) {
         if (xml == null || xml.length < 4) {
             return false;

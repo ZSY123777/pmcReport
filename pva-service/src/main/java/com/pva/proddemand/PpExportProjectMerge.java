@@ -9,7 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 导出：先按行写满项目字段，再统一竖向合并（与线上下载模版视觉一致）。 */
+/** 导出：先按行写满项目字段，再竖向合并。合并格里每一行都留着原值，筛选 PC 时整块行都会出来。 */
 final class PpExportProjectMerge {
 
     private PpExportProjectMerge() {
@@ -22,6 +22,21 @@ final class PpExportProjectMerge {
         }
         clearDataMergesInColumns(sheet, dataStartRow1 - 1, dataEndRow1 - 1, layout.metaMergeColStart0(),
                 layout.metaMergeColEnd0());
+    }
+
+    /** 投产明细：前列按 Plan Input / Real Input / Plan Output 三行合并；制程周期不合并。 */
+    static void applyDetail(Sheet sheet, int dataStartRow1, int dataEndRow1, PpSheetLayout layout,
+                            List<Map<String, Object>> rowMetaInOrder) {
+        if (sheet == null || layout == null || rowMetaInOrder == null || rowMetaInOrder.size() < 2) {
+            return;
+        }
+        if (dataEndRow1 <= dataStartRow1) {
+            return;
+        }
+        clearDataMergesInColumns(sheet, dataStartRow1 - 1, dataEndRow1 - 1, layout.metaMergeColStart0(),
+                layout.metaMergeColEnd0());
+        PpDetailMerges.merge(layout, rowMetaInOrder, dataStartRow1,
+                (col0, r0, r1) -> sheet.addMergedRegion(new CellRangeAddress(r0 - 1, r1 - 1, col0, col0)));
     }
 
     static void apply(Sheet sheet, int dataStartRow1, int dataEndRow1, PpSheetLayout layout,
@@ -52,10 +67,6 @@ final class PpExportProjectMerge {
                     }
                     CellRangeAddress region = new CellRangeAddress(r0 - 1, r1 - 1, c, c);
                     sheet.addMergedRegion(region);
-                    applyRegionBorder(sheet, region);
-                    for (int r = r0 + 1; r <= r1; r++) {
-                        PpCellWriter.set(sheet, r, c + 1, null);
-                    }
                 }
             }
             blockStart = blockEnd;
@@ -69,7 +80,6 @@ final class PpExportProjectMerge {
                 + str(meta.get("PM")) + '\u0001'
                 + str(meta.get("ProjectName")) + '\u0001'
                 + str(meta.get("ProjectCode")) + '\u0001'
-                + str(meta.get("BatchQty")) + '\u0001'
                 + str(meta.get("LineType")) + '\u0001'
                 + str(meta.get("ProcessStage"));
     }
@@ -124,7 +134,13 @@ final class PpExportProjectMerge {
 
     private static void clearDataMergesInColumns(Sheet sheet, int dataStartRow0, int dataEndRow0, int colStart0,
                                                  int colEnd0) {
-        for (int i = sheet.getNumMergedRegions() - 1; i >= 0; i--) {
+        int n = sheet.getNumMergedRegions();
+        if (n == 0) {
+            return;
+        }
+        int[] drop = new int[n];
+        int dropCount = 0;
+        for (int i = 0; i < n; i++) {
             CellRangeAddress region = sheet.getMergedRegion(i);
             if (region.getLastRow() < dataStartRow0 || region.getFirstRow() > dataEndRow0) {
                 continue;
@@ -132,7 +148,10 @@ final class PpExportProjectMerge {
             if (region.getLastColumn() < colStart0 || region.getFirstColumn() > colEnd0) {
                 continue;
             }
-            sheet.removeMergedRegion(i);
+            drop[dropCount++] = i;
+        }
+        for (int k = dropCount - 1; k >= 0; k--) {
+            sheet.removeMergedRegion(drop[k]);
         }
     }
 

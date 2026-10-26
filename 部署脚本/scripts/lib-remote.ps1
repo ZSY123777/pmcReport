@@ -191,3 +191,79 @@ function Copy-ToRemote {
     & $pscp -batch -pw $script:SshPasswordPlain @hostKeyArgs $LocalPath "${target}:${RemotePath}"
     if ($LASTEXITCODE -ne 0) { throw "pscp failed: $LocalPath -> $RemotePath" }
 }
+
+function Invoke-RemoteCommandOutput {
+    param(
+        $Config,
+        [string]$Command
+    )
+    $Command = ($Command -replace "`r", "").Trim()
+    $target = Get-RemoteTarget $Config
+
+    if (Test-UseSshKeyAuth -Config $Config) {
+        $out = & ssh -i $Config["SSH_KEY_PATH"] -o BatchMode=yes -o StrictHostKeyChecking=accept-new $target $Command 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "ssh failed: $Command`n$out" }
+        return ($out | Out-String).Trim()
+    }
+
+    $plink = Resolve-PuttyTool -ExeName "plink.exe"
+    if (-not $plink) { throw "plink not found" }
+    if (-not $script:SshPasswordPlain) { throw "请先 Connect-RemoteSession（手输密码）" }
+
+    $hostKeyArgs = Get-PlinkHostKeyArgs -Config $Config
+    $out = & $plink -batch -pw $script:SshPasswordPlain @hostKeyArgs $target $Command 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "plink failed: $Command`n$out" }
+    return ($out | Out-String).Trim()
+}
+
+function Test-LocalGzipTar {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) {
+        throw "local file not found: $Path"
+    }
+    & tar -tzf $Path 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "本地 tgz 包损坏（tar -tzf 失败），请重跑打包: $Path"
+    }
+}
+
+function Copy-ToRemoteVerified {
+    param(
+        $Config,
+        [string]$LocalPath,
+        [string]$RemotePath,
+        [switch]$TestGzip,
+        [int]$MaxRetries = 2
+    )
+    if (-not (Test-Path -LiteralPath $LocalPath)) {
+        throw "local file not found: $LocalPath"
+    }
+    $expected = (Get-Item -LiteralPath $LocalPath).Length
+    $remotePathQ = $RemotePath -replace "'", "'\''"
+    for ($attempt = 0; $attempt -le $MaxRetries; $attempt++) {
+        if ($attempt -gt 0) {
+            Write-Host "  retry upload ($attempt/$MaxRetries): $RemotePath" -ForegroundColor Yellow
+        }
+        Copy-ToRemote -Config $Config -LocalPath $LocalPath -RemotePath $RemotePath
+        $sizeLine = Invoke-RemoteCommandOutput -Config $Config -Command "stat -c%s '$remotePathQ' 2>/dev/null || echo 0"
+        $remoteSize = 0
+        [void][long]::TryParse(($sizeLine -split "`n" | Select-Object -Last 1).Trim(), [ref]$remoteSize)
+        if ($remoteSize -ne $expected) {
+            if ($attempt -ge $MaxRetries) {
+                throw "上传后大小不一致: $RemotePath local=$expected remote=$remoteSize（网络/pscp 可能传断，请重试 deploy）"
+            }
+            continue
+        }
+        if ($TestGzip) {
+            try {
+                Invoke-RemoteCommand -Config $Config -Command "gzip -t '$remotePathQ'"
+            } catch {
+                if ($attempt -ge $MaxRetries) {
+                    throw "远程 gzip 校验失败: $RemotePath（文件不完整，已自动重传仍失败）"
+                }
+                continue
+            }
+        }
+        return
+    }
+}

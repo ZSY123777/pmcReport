@@ -9,6 +9,7 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.openxml4j.util.ZipSecureFile;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** 导出 xlsm 后按宏同款规则组 JSON，走 submit-json 业务层验证可提交。 */
+@Disabled("个人页已改为 .xlsx 网页导入提交，不再导出含宏 xlsm")
 @SpringBootTest
 class PpSubmitJsonFromExportLiveTest {
 
@@ -40,6 +42,71 @@ class PpSubmitJsonFromExportLiveTest {
 
     @Autowired
     private PvaProdDemandPlanService planService;
+
+    @Test
+    @Timeout(value = 2, unit = TimeUnit.MINUTES)
+    void submitJsonKeepsFormulaAndWritesValueWithNote() {
+        java.time.LocalDate open = PpWeekWindow.weekStart(PpWeekWindow.today());
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT TOP 1 UploadUser, VersionNo, PC, RowNo, PeriodColNo, QtyValue, NoteText "
+                        + "FROM dbo.PP_ProdDetail WHERE PeriodKind='WEEK' AND PeriodDate>=? "
+                        + "AND PC IS NOT NULL AND LTRIM(RTRIM(PC))<>N'' "
+                        + "ORDER BY UploadTime DESC, VersionNo DESC, RowNo",
+                java.sql.Date.valueOf(open));
+        assumeTrue(!rows.isEmpty(), "no open-week detail cell");
+        Map<String, Object> row = rows.get(0);
+        String uploadUser = String.valueOf(row.get("UploadUser")).trim();
+        String versionNo = String.valueOf(row.get("VersionNo")).trim();
+        String pc = String.valueOf(row.get("PC")).trim();
+        int rowNo = ((Number) row.get("RowNo")).intValue();
+        int colNo = ((Number) row.get("PeriodColNo")).intValue();
+        BigDecimal before = row.get("QtyValue") instanceof BigDecimal
+                ? (BigDecimal) row.get("QtyValue")
+                : (row.get("QtyValue") == null ? null : new BigDecimal(String.valueOf(row.get("QtyValue"))));
+        String beforeNote = row.get("NoteText") == null ? "" : String.valueOf(row.get("NoteText"));
+
+        Map<String, Object> formula = new LinkedHashMap<>();
+        formula.put("rowNo", rowNo);
+        formula.put("periodColNo", colNo);
+        formula.put("formula", true);
+        formula.put("value", "999");
+        formula.put("note", "json-note-check");
+        Map<String, Object> dash = new LinkedHashMap<>();
+        dash.put("rowNo", rowNo);
+        dash.put("periodColNo", 1);
+        dash.put("value", "-");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("versionNo", versionNo);
+        body.put("changes", List.of(dash, formula));
+        try {
+            Map<String, Object> formulaResult = planService.submitJson(pc, versionNo, body);
+            assertNotNull(formulaResult);
+            BigDecimal afterFormula = loadDbQty(uploadUser, versionNo, rowNo, colNo);
+            assertTrue(afterFormula == null, "formula must not store 999, got " + afterFormula);
+            String note = loadNote(uploadUser, versionNo, rowNo, colNo);
+            assertEquals("json-note-check", note);
+
+            BigDecimal newQty = before == null ? new BigDecimal("7") : before.add(BigDecimal.ONE);
+            Map<String, Object> value = new LinkedHashMap<>();
+            value.put("rowNo", rowNo);
+            value.put("periodColNo", colNo);
+            value.put("value", newQty.toPlainString());
+            value.put("note", "json-note-check");
+            body.put("changes", List.of(value));
+            Map<String, Object> valueResult = planService.submitJson(pc, versionNo, body);
+            assertTrue(intVal(valueResult.get("cellsPatched")) >= 1, "value submit: " + valueResult);
+            assertEquals(0, newQty.compareTo(loadDbQty(uploadUser, versionNo, rowNo, colNo)));
+            assertEquals("json-note-check", loadNote(uploadUser, versionNo, rowNo, colNo));
+        } finally {
+            Map<String, Object> back = new LinkedHashMap<>();
+            back.put("rowNo", rowNo);
+            back.put("periodColNo", colNo);
+            back.put("value", before == null ? "" : before.stripTrailingZeros().toPlainString());
+            back.put("note", beforeNote);
+            body.put("changes", List.of(back));
+            planService.submitJson(pc, versionNo, body);
+        }
+    }
 
     @Test
     @Timeout(value = 5, unit = TimeUnit.MINUTES)
@@ -78,8 +145,9 @@ class PpSubmitJsonFromExportLiveTest {
                     "_PVA HiddenRowNoCol must match header _PpRowNo column");
 
             int itemCol1 = findItemCol(detail, headerRow1);
-            int weekCol1 = firstWeekCol(detail, headerRow1, hiddenCol1);
-            assumeTrue(weekCol1 > 0, "no week column on export");
+            int weekCol1 = openWeekCol(detail, headerRow1, hiddenCol1);
+            assumeTrue(weekCol1 > 0, "no open week column on export");
+            int closedCol1 = firstWeekCol(detail, headerRow1, hiddenCol1);
 
             int excelRow1 = firstDataRow(detail, dataStart1, hiddenCol1, itemCol1);
             assumeTrue(excelRow1 > 0, "no data row");
@@ -91,16 +159,36 @@ class PpSubmitJsonFromExportLiveTest {
             BigDecimal newQty = before == null ? BigDecimal.ONE : before.add(BigDecimal.ONE);
 
             List<Map<String, Object>> changes = new ArrayList<>();
+            if (closedCol1 > 0 && closedCol1 != weekCol1) {
+                Map<String, Object> dash = new LinkedHashMap<>();
+                dash.put("rowNo", rowNo);
+                dash.put("periodColNo", closedCol1);
+                dash.put("value", "-");
+                changes.add(dash);
+            }
+            Map<String, Object> noted = new LinkedHashMap<>();
+            noted.put("rowNo", rowNo);
+            noted.put("periodColNo", weekCol1);
+            noted.put("formula", true);
+            noted.put("value", "999");
+            noted.put("note", "json-note-check");
+            changes.add(noted);
             Map<String, Object> ch = new LinkedHashMap<>();
             ch.put("rowNo", rowNo);
             ch.put("periodColNo", weekCol1);
             ch.put("value", newQty.stripTrailingZeros().toPlainString());
+            ch.put("note", "");
             changes.add(ch);
 
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("versionNo", versionNo);
-            body.put("changes", changes);
+            body.put("changes", changes.subList(0, changes.size() - 1));
+            Map<String, Object> formulaResult = planService.submitJson(pc, versionNo, body);
+            assertNotNull(formulaResult);
+            BigDecimal afterFormula = loadDbQty(uploadUser, versionNo, rowNo, weekCol1);
+            assertTrue(afterFormula == null, "formula submit must not persist 999, got " + afterFormula);
 
+            body.put("changes", java.util.List.of(ch));
             Map<String, Object> result = planService.submitJson(pc, versionNo, body);
             assertTrue(intVal(result.get("updated")) >= 1 || intVal(result.get("cellsPatched")) >= 1,
                     "submit result: " + result);
@@ -108,9 +196,15 @@ class PpSubmitJsonFromExportLiveTest {
             BigDecimal after = loadDbQty(uploadUser, versionNo, rowNo, weekCol1);
             assertEquals(0, newQty.compareTo(after), "DB qty after submit");
 
-            // revert
+            // revert value; formula+note above must not keep the fake 999
             ch.put("value", before == null ? "" : before.stripTrailingZeros().toPlainString());
+            ch.put("formula", false);
+            changes.clear();
+            changes.add(ch);
             planService.submitJson(pc, versionNo, body);
+            if (before == null) {
+                assertNullQty(uploadUser, versionNo, rowNo, weekCol1);
+            }
         }
     }
 
@@ -172,6 +266,42 @@ class PpSubmitJsonFromExportLiveTest {
         return 16;
     }
 
+    private static int openWeekCol(Sheet sheet, int headerRow1, int hiddenCol1) {
+        java.time.LocalDate open = PpWeekWindow.weekStart(PpWeekWindow.today());
+        Row h = sheet.getRow(headerRow1 - 1);
+        if (h == null) {
+            return 0;
+        }
+        DataFormatter fmt = new DataFormatter();
+        int last = hiddenCol1 > 1 ? hiddenCol1 - 1 : h.getLastCellNum();
+        for (int c = 1; c <= last; c++) {
+            Cell cell = h.getCell(c - 1);
+            if (cell == null) {
+                continue;
+            }
+            java.time.LocalDate d = null;
+            if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.NUMERIC
+                    && DateUtil.isCellDateFormatted(cell)) {
+                d = cell.getLocalDateTimeCellValue().toLocalDate();
+            } else {
+                String t = fmt.formatCellValue(cell).trim();
+                if (t.matches("\\d{4}/\\d{1,2}/\\d{1,2}")) {
+                    String[] p = t.split("/");
+                    d = java.time.LocalDate.of(Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2]));
+                }
+            }
+            if (d != null && !d.isBefore(open)) {
+                return c;
+            }
+        }
+        return 0;
+    }
+
+    private void assertNullQty(String uploadUser, String versionNo, int rowNo, int periodColNo) {
+        BigDecimal after = loadDbQty(uploadUser, versionNo, rowNo, periodColNo);
+        assertTrue(after == null, "formula submit must not persist the calculated number");
+    }
+
     private static int firstWeekCol(Sheet sheet, int headerRow1, int hiddenCol1) {
         Row h = sheet.getRow(headerRow1 - 1);
         if (h == null) {
@@ -216,6 +346,17 @@ class PpSubmitJsonFromExportLiveTest {
             }
         }
         return 0;
+    }
+
+    private String loadNote(String uploadUser, String versionNo, int rowNo, int periodColNo) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT NoteText FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=? "
+                        + "AND RowNo=? AND PeriodColNo=? AND PeriodKind='WEEK'",
+                uploadUser, versionNo, rowNo, periodColNo);
+        if (rows.isEmpty() || rows.get(0).get("NoteText") == null) {
+            return "";
+        }
+        return String.valueOf(rows.get(0).get("NoteText")).trim();
     }
 
     private BigDecimal loadDbQty(String uploadUser, String versionNo, int rowNo, int periodColNo) {

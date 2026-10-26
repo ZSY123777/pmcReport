@@ -85,8 +85,16 @@ final class PpPeriodHeader {
         return null;
     }
 
-    private static LocalDate parseDateText(String text) {
-        String t = text.replace('\u00A0', ' ').trim();
+    /** 表头常见笔误如 {@code 2026//9/8}，导入/合计与导出周列识别共用。 */
+    static LocalDate parseWeekLabel(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String t = raw.replace('\u00A0', ' ').trim();
+        if (t.isEmpty()) {
+            return null;
+        }
+        t = t.replaceAll("/{2,}", "/");
         for (DateTimeFormatter f : DATE_TEXT) {
             try {
                 return LocalDate.parse(t, f);
@@ -94,7 +102,20 @@ final class PpPeriodHeader {
                 // next
             }
         }
-        return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(\\d{4})/(\\d{1,2})/(\\d{1,2})").matcher(t);
+        if (!m.find()) {
+            return null;
+        }
+        try {
+            return LocalDate.of(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)),
+                    Integer.parseInt(m.group(3)));
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static LocalDate parseDateText(String text) {
+        return parseWeekLabel(text);
     }
 
     static String formatWeekLabel(LocalDate d) {

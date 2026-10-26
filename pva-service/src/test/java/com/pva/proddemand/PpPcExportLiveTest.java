@@ -51,21 +51,28 @@ class PpPcExportLiveTest {
         long ms = System.currentTimeMillis() - t0;
 
         assertTrue(bytes.length > 20_000, "export too small: " + bytes.length);
-        assertTrue(PpProdDemandXlsmExporter.isMacroEnabledWorkbook(bytes),
-                "PC export should be macro-enabled xlsm (pp-export-xlsm)");
+        assertFalse(PpProdDemandXlsmExporter.isMacroEnabledWorkbook(bytes),
+                "PC export should be plain xlsx (no macro submit)");
 
-        Path out = Path.of("target", "pp-pc-export-live.xlsm");
+        Path out = Path.of("target", "pp-pc-export-live.xlsx");
         Files.createDirectories(out.getParent());
         Files.write(out, bytes);
 
         String detailXml = worksheetXml(bytes, "投产明细");
-        assertTrue(detailXml.contains("legacyDrawing"), "detail sheet missing submit button anchor");
         assertFalse(detailXml.contains("t=\"shared\""), "detail sheet still has shared formulas Excel will strip");
         assertFalse(detailXml.contains("topLeftCell=\"AY"), "detail sheet still opens far from the header");
         java.util.regex.Matcher dim = java.util.regex.Pattern.compile("dimension ref=\"[A-Z]+\\d+:[A-Z]+(\\d+)\"").matcher(detailXml);
         assertTrue(dim.find(), "missing dimension");
         int lastRow = Integer.parseInt(dim.group(1));
         assertTrue(lastRow < 800, "detail sheet still has template empty rows, lastRow=" + lastRow);
+        assertTrue(detailXml.contains("<f>"), "detail sheet should contain week/month formulas");
+
+        String yieldXml = worksheetXml(bytes, "良率");
+        java.util.regex.Matcher yieldDim = java.util.regex.Pattern.compile("dimension ref=\"[A-Z]+\\d+:[A-Z]+(\\d+)\"")
+                .matcher(yieldXml);
+        assertTrue(yieldDim.find(), "yield sheet missing dimension");
+        int yieldLastRow = Integer.parseInt(yieldDim.group(1));
+        assertTrue(yieldLastRow < 400, "yield sheet still has many empty rows, lastRow=" + yieldLastRow);
 
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(bytes))) {
             assertTrue(wb.getNumberOfSheets() >= 3, "sheet count");
@@ -87,7 +94,6 @@ class PpPcExportLiveTest {
         System.out.println("totalMs=" + ms);
         System.out.println("out=" + out.toAbsolutePath());
 
-        assertTrue(vmlHasSubmit(bytes), "submit button macro not in the detail sheet drawing");
         assertTrue(ms < 240_000, "PC export too slow: " + ms + "ms");
     }
 
