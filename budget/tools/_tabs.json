@@ -1,0 +1,26 @@
+{
+  "code": 200,
+  "message": "操作成功",
+  "data": [
+    {
+      "key": "detail",
+      "name": "计划输入",
+      "kind": "detail"
+    },
+    {
+      "key": "yield",
+      "name": "良率",
+      "kind": "yield"
+    },
+    {
+      "key": "achievement",
+      "name": "达成率",
+      "kind": "achievement"
+    },
+    {
+      "key": "diff",
+      "name": "较上一版变动差异",
+      "kind": "diff"
+    }
+  ]
+}
