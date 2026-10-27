@@ -15,6 +15,7 @@ import org.springframework.util.StringUtils;
 
 import javax.sql.DataSource;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -50,6 +51,8 @@ public class FeishuPushOutboxService {
     public static final String CHANNEL_DM = "dm";
     /** 只私信单据创建人，与「创建人+物料管理员」的 dm 通道分开 */
     public static final String CHANNEL_DM_CREATOR = "dm_creator";
+    /** 只私信物料管理员，与「创建人」「创建人+物料管理员」通道分开 */
+    public static final String CHANNEL_DM_ADMIN = "dm_admin";
     public static final String CHANNEL_IMAGE = "image";
     public static final String CHANNEL_DM_IMAGE = "dm_image";
 
@@ -73,6 +76,13 @@ public class FeishuPushOutboxService {
     public static final long HEARTBEAT_SECONDS = 10L;
 
     private static final List<String> DEFAULT_ALERT_NAMES = List.of("赖金荣");
+
+    /** 推送记录统一用北京时间入库，避免服务器默认时区（UTC）导致「入队时间」偏 8 小时 */
+    private static final ZoneId ZONE_BEIJING = ZoneId.of("Asia/Shanghai");
+
+    private static LocalDateTime beijingNow() {
+        return LocalDateTime.now(ZONE_BEIJING);
+    }
 
     @Autowired
     private FeishuPushOutboxMapper outboxMapper;
@@ -195,9 +205,10 @@ public class FeishuPushOutboxService {
         row.setStatus(STATUS_PENDING);
         row.setRetryCount(0);
         row.setMaxRetry(MAX_RETRY);
-        row.setNextRetryAt(LocalDateTime.now());
-        row.setCreatedAt(LocalDateTime.now());
-        row.setUpdatedAt(LocalDateTime.now());
+        LocalDateTime enqNow = beijingNow();
+        row.setNextRetryAt(enqNow);
+        row.setCreatedAt(enqNow);
+        row.setUpdatedAt(enqNow);
         try {
             outboxMapper.insert(row);
             log.info("飞书 outbox 已入队 id={} channel={} event={} formNo={} dedupe={}",
@@ -225,13 +236,13 @@ public class FeishuPushOutboxService {
             // 同业务键再次入队：重新打开失败单，允许再推（仍受抢占幂等保护）
             existing.setStatus(STATUS_PENDING);
             existing.setRetryCount(0);
-            existing.setNextRetryAt(LocalDateTime.now());
+            existing.setNextRetryAt(beijingNow());
             existing.setClaimToken(null);
             existing.setClaimedAt(null);
             existing.setAlertStatus(null);
             existing.setAlertDetail(null);
             existing.setLastError(null);
-            existing.setUpdatedAt(LocalDateTime.now());
+            existing.setUpdatedAt(beijingNow());
             outboxMapper.updateById(existing);
             log.info("飞书 outbox 失败单已重开 id={}", existing.getId());
         }
@@ -240,7 +251,7 @@ public class FeishuPushOutboxService {
 
     /** 定时扫描：先回收卡住的 sending，再消费到期 pending */
     public int consumeDue() {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = beijingNow();
         LocalDateTime stuckBefore = now.minusMinutes(CLAIM_LEASE_MINUTES);
         try {
             int recycled = outboxMapper.recycleStuckSending(
@@ -279,7 +290,7 @@ public class FeishuPushOutboxService {
      */
     public boolean consumeById(Long id) {
         if (id == null) return false;
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = beijingNow();
         LocalDateTime stuckBefore = now.minusMinutes(CLAIM_LEASE_MINUTES);
         String token = UUID.randomUUID().toString().replace("-", "");
         int claimed;
@@ -321,7 +332,7 @@ public class FeishuPushOutboxService {
         String detail = trimTo(result.message, 2000);
 
         if (result.ok) {
-            int updated = outboxMapper.markSent(id, token, LocalDateTime.now(), detail, recipients);
+            int updated = outboxMapper.markSent(id, token, beijingNow(), detail, recipients);
             if (updated > 0) {
                 log.info("飞书 outbox 发送成功 id={} channel={} formNo={} detail={}",
                         id, row.getChannel(), row.getFormNo(), detail);
@@ -333,15 +344,15 @@ public class FeishuPushOutboxService {
 
         int retried = outboxMapper.markRetry(
                 id, token,
-                LocalDateTime.now().plusMinutes(RETRY_INTERVAL_MINUTES),
+                beijingNow().plusMinutes(RETRY_INTERVAL_MINUTES),
                 detail,
                 recipients,
-                LocalDateTime.now());
+                beijingNow());
         if (retried > 0) {
             log.warn("飞书 outbox 将重试 id={} err={}", id, result.message);
             return true;
         }
-        int failed = outboxMapper.markFailed(id, token, detail, recipients, LocalDateTime.now());
+        int failed = outboxMapper.markFailed(id, token, detail, recipients, beijingNow());
         if (failed > 0) {
             log.warn("飞书 outbox 重试耗尽 id={} err={}", id, result.message);
             FeishuPushOutbox latest = outboxMapper.selectById(id);
@@ -358,7 +369,7 @@ public class FeishuPushOutboxService {
             return heartbeatScheduler.scheduleAtFixedRate(() -> {
                 if (!alive.get()) return;
                 try {
-                    int n = outboxMapper.renewClaim(id, token, LocalDateTime.now());
+                    int n = outboxMapper.renewClaim(id, token, beijingNow());
                     if (n <= 0) {
                         log.warn("飞书 outbox 心跳续约失败 id={}（租约可能已被回收）", id);
                         alive.set(false);
@@ -375,7 +386,7 @@ public class FeishuPushOutboxService {
 
     private boolean stillOwnsClaim(Long id, String token) {
         try {
-            return outboxMapper.renewClaim(id, token, LocalDateTime.now()) > 0;
+            return outboxMapper.renewClaim(id, token, beijingNow()) > 0;
         } catch (Exception e) {
             log.warn("飞书 outbox 校验租约异常 id={}: {}", id, e.getMessage());
             return false;
@@ -391,17 +402,23 @@ public class FeishuPushOutboxService {
 
         if (CHANNEL_DM_IMAGE.equals(channel) || CHANNEL_IMAGE.equals(channel)) {
             boolean toGroup = CHANNEL_IMAGE.equals(channel);
-            boolean toDm = CHANNEL_DM_IMAGE.equals(channel);
-            if (toDm && !configService.isDmEventOn(
-                    StringUtils.hasText(row.getEventKey()) ? row.getEventKey() : "created_image")) {
-                return SendResult.fail("新建单据图片私信已关闭",
-                        configService.describeDmRecipients(creator));
+            boolean toDmCreator = false;
+            boolean toDmAdmin = false;
+            if (CHANNEL_DM_IMAGE.equals(channel)) {
+                String eventKey = StringUtils.hasText(row.getEventKey())
+                        ? row.getEventKey() : "created_image";
+                toDmCreator = configService.isDmEventOn(eventKey);
+                toDmAdmin = configService.isDmAdminEventOn(eventKey);
+                if (!toDmCreator && !toDmAdmin) {
+                    return SendResult.fail("新建单据图片私信已关闭",
+                            configService.describeDmRecipients(creator));
+                }
             }
-            String recipients = toDm
-                    ? configService.describeDmRecipients(creator)
+            String recipients = toDmCreator || toDmAdmin
+                    ? configService.describeDmRecipientsFor(creator, toDmCreator, toDmAdmin)
                     : configService.describeGroupRecipients();
             FeishuPmcNotifyConfigService.ImageSendOutcome out =
-                    configService.resendCreatedMaterialImage(row.getFormNo(), toGroup, toDm);
+                    configService.resendCreatedMaterialImage(row.getFormNo(), toGroup, toDmCreator, toDmAdmin);
             if (out.isOk()) {
                 return SendResult.ok(out.getMessage(), recipients);
             }
@@ -446,28 +463,50 @@ public class FeishuPushOutboxService {
             return SendResult.fail("创建人私信失败（缺 open_id 或发送未成功）", recipients);
         }
 
+        if (CHANNEL_DM_ADMIN.equals(channel)) {
+            String recipients = configService.describeAdminRecipients();
+            String skipNote = configService.describeAdminSkipNote();
+            String skipSuffix = StringUtils.hasText(skipNote) ? "；跳过：" + skipNote : "";
+            if (!configService.isDmAdminEventOn(row.getEventKey())) {
+                return SendResult.fail("物料管理员私信已关闭" + skipSuffix, recipients);
+            }
+            int expected = configService.adminRecipientCount();
+            if (expected <= 0) {
+                return SendResult.fail(StringUtils.hasText(skipNote)
+                        ? skipNote : "无物料管理员（缺 open_id）", recipients);
+            }
+            int sent = configService.sendCardToAdminsOnly(payload);
+            if (sent >= expected) {
+                return SendResult.ok("物料管理员卡片私信成功 sent=" + sent + "/" + expected + skipSuffix, recipients);
+            }
+            return SendResult.fail("物料管理员卡片私信未全部成功 sent=" + sent + "/" + expected + skipSuffix, recipients);
+        }
+
         if (CHANNEL_DM.equals(channel)) {
             String recipients = configService.describeDmRecipients(creator);
+            String skipNote = configService.describeDmSkipNote(creator);
+            String skipSuffix = StringUtils.hasText(skipNote) ? "；跳过：" + skipNote : "";
             if (!configService.isDmEventOn(row.getEventKey())) {
-                return SendResult.fail("该私信已关闭", recipients);
+                return SendResult.fail("该私信已关闭" + skipSuffix, recipients);
             }
             int expected = configService.dmRecipientCount(creator);
             if (expected <= 0) {
-                return SendResult.fail("无私信接收人（创建人/物料管理员缺 open_id）", recipients);
+                return SendResult.fail(StringUtils.hasText(skipNote)
+                        ? skipNote : "无私信接收人（创建人/物料管理员缺 open_id）", recipients);
             }
             int sent;
             if (MSG_CARD.equals(row.getMsgType())) {
                 sent = configService.sendCardToDmRecipients(payload, creator);
                 if (sent >= expected) {
-                    return SendResult.ok("卡片私信成功 sent=" + sent + "/" + expected, recipients);
+                    return SendResult.ok("卡片私信成功 sent=" + sent + "/" + expected + skipSuffix, recipients);
                 }
-                return SendResult.fail("卡片私信未全部成功 sent=" + sent + "/" + expected, recipients);
+                return SendResult.fail("卡片私信未全部成功 sent=" + sent + "/" + expected + skipSuffix, recipients);
             }
             sent = configService.sendOutthDmText(payload, creator);
             if (sent >= expected) {
-                return SendResult.ok("私信成功 sent=" + sent + "/" + expected, recipients);
+                return SendResult.ok("私信成功 sent=" + sent + "/" + expected + skipSuffix, recipients);
             }
-            return SendResult.fail("私信未全部成功 sent=" + sent + "/" + expected, recipients);
+            return SendResult.fail("私信未全部成功 sent=" + sent + "/" + expected + skipSuffix, recipients);
         }
 
         // group_text / 其它文本
@@ -631,7 +670,7 @@ public class FeishuPushOutboxService {
             row.setRetryCount(0);
             row.setMaxRetry(MAX_RETRY);
             row.setDedupeKey("direct|" + UUID.randomUUID().toString().replace("-", ""));
-            LocalDateTime now = LocalDateTime.now();
+            LocalDateTime now = beijingNow();
             row.setCreatedAt(now);
             row.setUpdatedAt(now);
             if (ok) {
@@ -652,6 +691,8 @@ public class FeishuPushOutboxService {
                 return "私信文本";
             case CHANNEL_DM_CREATOR:
                 return "创建人私信";
+            case CHANNEL_DM_ADMIN:
+                return "物料管理员私信";
             case CHANNEL_DM_IMAGE:
                 return "私信图片";
             case CHANNEL_GROUP_TEXT:
@@ -723,7 +764,7 @@ public class FeishuPushOutboxService {
         try {
             row.setAlertStatus(status);
             row.setAlertDetail(trimTo(detail, 1000));
-            row.setUpdatedAt(LocalDateTime.now());
+            row.setUpdatedAt(beijingNow());
             outboxMapper.updateById(row);
         } catch (Exception e) {
             log.warn("更新 outbox 告警状态失败 id={}: {}", row.getId(), e.getMessage());
@@ -788,7 +829,7 @@ public class FeishuPushOutboxService {
         if (!StringUtils.hasText(channel)) return CHANNEL_GROUP_TEXT;
         String c = channel.trim().toLowerCase();
         if (CHANNEL_GROUP_TEXT.equals(c) || CHANNEL_DM.equals(c) || CHANNEL_DM_CREATOR.equals(c)
-                || CHANNEL_IMAGE.equals(c) || CHANNEL_DM_IMAGE.equals(c)) {
+                || CHANNEL_DM_ADMIN.equals(c) || CHANNEL_IMAGE.equals(c) || CHANNEL_DM_IMAGE.equals(c)) {
             return c;
         }
         return CHANNEL_GROUP_TEXT;
