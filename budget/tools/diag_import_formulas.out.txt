@@ -1,0 +1,25 @@
+sheets:
+  '总结' -> worksheets/sheet1.xml
+  '项目投产汇总-月度  ' -> worksheets/sheet2.xml
+  '较上一版变动差异' -> worksheets/sheet3.xml
+  '投产明细（填写）' -> worksheets/sheet4.xml
+  'Sheet1' -> worksheets/sheet5.xml
+  'Beta~Ramp 项目' -> worksheets/sheet6.xml
+  '投产汇总-周' -> worksheets/sheet7.xml
+  '良率' -> worksheets/sheet8.xml
+detail_path=xl/worksheets/sheet4.xml
+xml_len=11236539
+has shared formula t=shared: True
+count <f: 78849
+count t=shared: 51212
+cell_tags=99714
+data_cell_formula=78849 value_only=20400 other=183
+Plan Output sst indexes=[136] count=1
+Plan Output rows sample=[6, 9, 12, 15, 18, 21, 24, 27] total_found=418
+inspect row 6
+  AY6: attrs=s="5" body='<f ca="1">IF(ISBLANK(OFFSET(AY5,0,$K6)),OFFSET(AY5,-1,$K6),OFFSET(AY5,0,$K6))*OFFSET(INDEX(良率!$P:$BK,MATCH($B6,良率!$A:$A,0),MATCH(AY$3,良率!$P$3:$BK$3,0)),0,$K6)</f><v>0</v>'
+  AZ6: attrs=s="5" body='<f ca="1">IF(ISBLANK(OFFSET(AZ5,0,$K6)),OFFSET(AZ5,-1,$K6),OFFSET(AZ5,0,$K6))*OFFSET(INDEX(良率!$P:$BK,MATCH($B6,良率!$A:$A,0),MATCH(AZ$3,良率!$P$3:$BK$3,0)),0,$K6)</f><v>0</v>'
+  BA6: attrs=s="5" body='<f ca="1">IF(ISBLANK(OFFSET(BA5,0,$K6)),OFFSET(BA5,-1,$K6),OFFSET(BA5,0,$K6))*OFFSET(INDEX(良率!$P:$BK,MATCH($B6,良率!$A:$A,0),MATCH(BA$3,良率!$P$3:$BK$3,0)),0,$K6)</f><v>0</v>'
+  S6: attrs=s="5" body='<f ca="1">IF(ISBLANK(OFFSET(S5,0,$K6)),OFFSET(S5,-1,$K6),OFFSET(S5,0,$K6))*OFFSET(INDEX(良率!$P:$BK,MATCH($B6,良率!$A:$A,0),MATCH(S$3,良率!$P$3:$BK$3,0)),0,$K6)</f><v>0</v>'
+  T6: attrs=s="5" body='<f ca="1">IF(ISBLANK(OFFSET(T5,0,$K6)),OFFSET(T5,-1,$K6),OFFSET(T5,0,$K6))*OFFSET(INDEX(良率!$P:$BK,MATCH($B6,良率!$A:$A,0),MATCH(T$3,良率!$P$3:$BK$3,0)),0,$K6)</f><v>0</v>'
+  AW6: attrs=s="5" body='<f ca="1">IF(ISBLANK(OFFSET(AW5,0,$K6)),OFFSET(AW5,-1,$K6),OFFSET(AW5,0,$K6))*OFFSET(INDEX(良率!$P:$BK,MATCH($B6,良率!$A:$A,0),MATCH(AW$3,良率!$P$3:$BK$3,0)),0,$K6)</f><v>0</v>'

@@ -1713,7 +1713,7 @@ function stampManualWeeks(rows, periodColumns) {
       row._server[col.key] = raw == null ? '' : String(raw)
       const n = numOf(row, col)
       if (formulaRow) {
-        if (weekHasNote(row, col) || n != null) row._manual[col.key] = true
+        if (weekHasNote(row, col)) row._manual[col.key] = true
       } else if (n != null) {
         row._manual[col.key] = true
       }
@@ -1755,16 +1755,18 @@ function linkDetailGrid(rows, weeks, yieldRates, todayMs) {
       if (!po) continue
       const cycle = cycleOfGroup(list, po)
       weeks.forEach((col, i) => {
+        // -4：INPUT 4 周后才产出，OUTPUT[i] = INPUT[i-4]
         const src = weeks[i + cycle]
         const shifted = src ? parsePeriodColDate(src) : null
+        const poWeek = parsePeriodColDate(col)
         let val = '-'
-        if (src && shifted) {
-          if (shifted.getTime() <= todayMs) {
-            const n = numOf(ri, src)
-            val = n == null ? '-' : n
+        if (src && shifted && poWeek) {
+          const y = yieldAtRow(po, shifted, yieldRates)
+          if (poWeek.getTime() <= todayMs) {
+            const n = numOf(ri, src) != null ? numOf(ri, src) : numOf(pi, src)
+            val = n == null || y == null ? '-' : n * y
           } else {
             const n = numOf(pi, src)
-            const y = yieldAtRow(po, shifted, yieldRates)
             val = n == null || y == null ? '-' : n * y
           }
         }
@@ -1851,7 +1853,16 @@ function yieldPrefixes(row) {
   if (projectName) out.push(`B:${projectName}|`)
   if (joinB && joinB !== projectName) out.push(`B:${joinB}|`)
   const factory = String(row?.BatchQty ?? '').trim()
-  out.push(`F:${row?.ProjectName}|${row?.ProjectCode}|${factory}|`)
+  const factories = []
+  if (factory) factories.push(factory)
+  if (isBaselineFactory(factory)) {
+    for (const alt of ['1000', '1000-XJY', '1000厂']) {
+      if (!factories.includes(alt)) factories.push(alt)
+    }
+  }
+  for (const f of factories) {
+    out.push(`F:${row?.ProjectName}|${row?.ProjectCode}|${f}|`)
+  }
   out.push(`L:${row?.ProjectName}|${row?.ProjectCode}|${row?.ProcessStage}|`)
   return out
 }

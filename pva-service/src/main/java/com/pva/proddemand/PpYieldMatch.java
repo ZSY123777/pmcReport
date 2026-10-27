@@ -28,8 +28,11 @@ final class PpYieldMatch {
         if (!joinB.isEmpty() && !joinB.equals(projectName)) {
             out.add("B:" + joinB + "|");
         }
-        String factory = PpFactoryField.excelText(row.get("BatchQty"));
-        out.add("F:" + str(row.get("ProjectName")) + "|" + str(row.get("ProjectCode")) + "|" + factory + "|");
+        addFactoryPrefixes(out, row);
+        String lineScope = PpProjectLineCanon.projectProcessKey(row);
+        if (!lineScope.replace("|", "").isEmpty()) {
+            out.add("L:" + lineScope + "|");
+        }
         out.add("L:" + str(row.get("ProjectName")) + "|" + str(row.get("ProjectCode")) + "|"
                 + str(row.get("ProcessStage")) + "|");
         return out;
@@ -44,8 +47,15 @@ final class PpYieldMatch {
             return "B:" + joinB + "|" + day;
         }
         String factory = PpFactoryField.excelText(yieldRow.get("BatchQty"));
-        return "F:" + str(yieldRow.get("ProjectName")) + "|" + str(yieldRow.get("ProjectCode")) + "|" + factory
-                + "|" + day;
+        if (!factory.isEmpty()) {
+            return factoryRateKey(yieldRow, factory, day);
+        }
+        String lineScope = PpProjectLineCanon.projectProcessKey(yieldRow);
+        if (!lineScope.replace("|", "").isEmpty()) {
+            return "L:" + lineScope + "|" + day;
+        }
+        return "L:" + str(yieldRow.get("ProjectName")) + "|" + str(yieldRow.get("ProjectCode")) + "|"
+                + str(yieldRow.get("ProcessStage")) + "|" + day;
     }
 
     static BigDecimal lookup(Map<String, BigDecimal> yields, Map<String, Object> po, LocalDate day) {
@@ -97,6 +107,26 @@ final class PpYieldMatch {
         } catch (RuntimeException ex) {
             return null;
         }
+    }
+
+    private static void addFactoryPrefixes(List<String> out, Map<String, Object> row) {
+        String name = str(row.get("ProjectName"));
+        String code = str(row.get("ProjectCode"));
+        java.util.LinkedHashSet<String> factories = new java.util.LinkedHashSet<>();
+        String primary = PpFactoryField.excelText(row.get("BatchQty"));
+        if (!primary.isEmpty()) {
+            factories.add(primary);
+        }
+        for (String alt : PpFactoryField.baselineFactoryAliases(primary)) {
+            factories.add(alt);
+        }
+        for (String factory : factories) {
+            out.add("F:" + name + "|" + code + "|" + factory + "|");
+        }
+    }
+
+    private static String factoryRateKey(Map<String, Object> row, String factory, LocalDate day) {
+        return "F:" + str(row.get("ProjectName")) + "|" + str(row.get("ProjectCode")) + "|" + factory + "|" + day;
     }
 
     private static String str(Object o) {

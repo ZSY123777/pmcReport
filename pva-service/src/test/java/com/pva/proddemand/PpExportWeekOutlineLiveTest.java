@@ -38,8 +38,8 @@ class PpExportWeekOutlineLiveTest {
         String all = sheetXmlBlob(bytes);
         assertTrue(all.contains("SUMIFS(") && all.contains("投产明细"),
                 "总结周列应写成对投产明细的 SUMIFS");
-        assertTrue(all.contains("TODAY()") && all.contains("OFFSET("),
-                "Plan Output 应写出按制程周期偏移的 Excel 公式");
+        assertTrue(all.contains("MATCH($B") && all.contains("良率!$A:$A") && all.contains("OFFSET("),
+                "Plan Output 应按原始表写出 OFFSET+辅助列 MATCH");
         assertTrue(all.contains("min=\"4\" max=\"4\"") && all.contains("hidden=\"1\""),
                 "投产明细 D 列应直接隐藏");
     }

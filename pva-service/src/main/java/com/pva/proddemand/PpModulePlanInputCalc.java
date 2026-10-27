@@ -172,15 +172,20 @@ final class PpModulePlanInputCalc {
                 continue;
             }
             LocalDate shifted = ordered.get(src);
-            if (!shifted.isAfter(versionDay)) {
-                if (ri != null && ri.manual.containsKey(shifted)) {
-                    out.put(day, ri.manual.get(shifted));
-                }
-            } else if (pi != null && pi.manual.containsKey(shifted)) {
-                BigDecimal y = yieldAt(yields, po, shifted);
-                if (y != null) {
-                    out.put(day, pi.manual.get(shifted).multiply(y));
-                }
+            // 比投产日 day，不是源周 shifted；未到的周源周值还要乘良率
+            BigDecimal n = null;
+            if (!day.isAfter(versionDay) && ri != null && ri.manual.containsKey(shifted)) {
+                n = ri.manual.get(shifted);
+            }
+            if (n == null && pi != null && pi.manual.containsKey(shifted)) {
+                n = pi.manual.get(shifted);
+            }
+            if (n == null) {
+                continue;
+            }
+            BigDecimal y = yieldAt(yields, po, shifted);
+            if (y != null) {
+                out.put(day, n.multiply(y));
             }
         }
         return out;
@@ -239,7 +244,7 @@ final class PpModulePlanInputCalc {
     private static Map<String, BigDecimal> loadYields(JdbcTemplate jdbc, String user, String version,
                                                      LocalDate from, LocalDate to) {
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT JoinColB, ProjectName, ProjectCode, BatchQty, ProcessStage, PeriodDate, YieldValue "
+                "SELECT JoinColB, ProjectName, ProjectCode, BatchQty, LineType, ProcessStage, PeriodDate, YieldValue "
                         + "FROM dbo.PP_Yield WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK' "
                         + "AND PeriodDate>=? AND PeriodDate<? AND YieldValue IS NOT NULL",
                 user, version, java.sql.Date.valueOf(from), java.sql.Date.valueOf(to));
@@ -278,13 +283,7 @@ final class PpModulePlanInputCalc {
     }
 
     private static boolean sameFactory(String a, String b) {
-        if (a == null || b == null || a.isEmpty() || b.isEmpty()) {
-            return false;
-        }
-        if (a.equalsIgnoreCase(b)) {
-            return true;
-        }
-        return baseline(a) && baseline(b);
+        return PpFactoryField.sameFactory(a, b);
     }
 
     private static BigDecimal dec(Object o) {

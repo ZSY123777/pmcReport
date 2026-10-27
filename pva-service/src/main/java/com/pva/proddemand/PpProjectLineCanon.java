@@ -12,7 +12,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * 同一项目号+项目代码+制程：优先 MFG 的良率/制程周期/Join 列，无 MFG 再用 LAB。
+ * 同一项目号+项目代码+制程+线别：canonical 补 Join/制程周期等同线别内优先 MFG 行。
  * 厂区不参与去重（后续会删列）。
  */
 final class PpProjectLineCanon {
@@ -20,12 +20,17 @@ final class PpProjectLineCanon {
     private PpProjectLineCanon() {
     }
 
+    static String lineTypeKey(Object lineType) {
+        return str(lineType).trim().toLowerCase(Locale.ROOT);
+    }
+
+    /** 项目+制程+线别（良率 canonical / 线别匹配共用）。 */
     static String projectProcessKey(Map<String, Object> row) {
         if (row == null) {
             return "";
         }
         return str(row.get("ProjectName")) + "|" + str(row.get("ProjectCode")) + "|"
-                + str(row.get("ProcessStage"));
+                + str(row.get("ProcessStage")) + "|" + lineTypeKey(row.get("LineType"));
     }
 
     static Map<String, Map<String, Object>> index(Collection<Map<String, Object>> rows) {
@@ -38,7 +43,7 @@ final class PpProjectLineCanon {
                 continue;
             }
             String key = projectProcessKey(row);
-            if (key.equals("||")) {
+            if (key.replace("|", "").isEmpty()) {
                 continue;
             }
             Map<String, Object> prev = best.get(key);
