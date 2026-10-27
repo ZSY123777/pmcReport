@@ -339,7 +339,7 @@ public class PpProdDemandImporter {
             if (isFormulaCell(row, ph.colNo - 1)) {
                 continue;
             }
-            BigDecimal y = decimal(row, ph.colNo - 1, ev);
+            BigDecimal y = yieldValueFromCell(row, ph.colNo - 1, ev);
             if (!shouldPersistPeriod(y)) {
                 continue;
             }
@@ -430,14 +430,7 @@ public class PpProdDemandImporter {
             for (PpPeriodHeader ph : periods) {
                 String note = PpDetailNotes.dbValue(PpDetailNotes.textOf(row.getCell(ph.colNo - 1)));
                 boolean formula = isFormulaCell(row, ph.colNo - 1);
-                BigDecimal qty;
-                if (formula && isPlanOutputItem(item)) {
-                    qty = evaluatedDecimal(row, ph.colNo - 1, ev);
-                } else if (formula) {
-                    qty = null;
-                } else {
-                    qty = decimal(row, ph.colNo - 1, ev);
-                }
+                BigDecimal qty = formula ? null : decimal(row, ph.colNo - 1, ev);
                 if (formula && note == null && qty == null) {
                     continue;
                 }
@@ -469,7 +462,7 @@ public class PpProdDemandImporter {
         return value != null;
     }
 
-    /** 周期格为公式时不落数量，导出再写回公式。批注单独保存。 */
+    /** 周期格为公式时不落缓存数字（212 是公式结果）。手填实际数（如 85）仍入库，导出再盖住公式。 */
     static boolean isFormulaCell(Row row, int col0) {
         if (row == null || col0 < 0) {
             return false;
@@ -487,12 +480,6 @@ public class PpProdDemandImporter {
             return ct != null && ct.isSetF();
         }
         return false;
-    }
-
-    /** Plan Output 整行都是公式，缓存出来的数不入库。 */
-    private static boolean isPlanOutputItem(String item) {
-        String t = item == null ? "" : item.trim().toLowerCase(java.util.Locale.ROOT);
-        return t.contains("plan") && t.contains("output");
     }
 
     /** 指定列范围内全空才算空行（Item 可空，但有 PC/项目名等就算有数据）。 */
@@ -654,26 +641,59 @@ public class PpProdDemandImporter {
         return CellValues.rawCellText(cell).trim();
     }
 
-    /** Plan Output 公式格：取 Excel 缓存/重算结果入库，导出时可写回。 */
-    private BigDecimal evaluatedDecimal(Row row, int col0, FormulaEvaluator ev) {
+    /**
+     * 良率周列：公式格取重算或缓存结果，再按页面同一套规则归一（0.85 / 85% / 85）。
+     */
+    private BigDecimal yieldValueFromCell(Row row, int col0, FormulaEvaluator ev) {
         Cell cell = resolveCell(row, col0);
         if (cell == null) {
             return null;
         }
-        if (cell.getCellType() == CellType.FORMULA && ev != null) {
+        if (ev != null && cell.getCellType() == CellType.FORMULA) {
             try {
-                org.apache.poi.ss.usermodel.CellValue cv = ev.evaluate(cell);
-                if (cv != null && cv.getCellType() == CellType.NUMERIC) {
-                    double n = cv.getNumberValue();
-                    if (!Double.isNaN(n) && !Double.isInfinite(n)) {
-                        return BigDecimal.valueOf(n);
+                CellValue cv = ev.evaluate(cell);
+                if (cv != null) {
+                    if (cv.getCellType() == CellType.NUMERIC) {
+                        return normalizeYieldNumber(cv.getNumberValue());
+                    }
+                    if (cv.getCellType() == CellType.STRING) {
+                        return normalizeYieldText(cv.getStringValue());
                     }
                 }
             } catch (RuntimeException ignored) {
-                // fall through
+                // fall through to cached / displayed value
             }
         }
-        return decimal(row, col0, ev);
+        CellType type = cell.getCellType();
+        if (type == CellType.FORMULA) {
+            type = cell.getCachedFormulaResultType();
+        }
+        if (type == CellType.NUMERIC && !DateUtil.isCellDateFormatted(cell)) {
+            return normalizeYieldNumber(cell.getNumericCellValue());
+        }
+        return normalizeYieldText(CellValues.rawCellText(cell));
+    }
+
+    private static BigDecimal normalizeYieldNumber(double n) {
+        if (Double.isNaN(n) || Double.isInfinite(n)) {
+            return null;
+        }
+        return normalizeYieldText(BigDecimal.valueOf(n).stripTrailingZeros().toPlainString());
+    }
+
+    private static BigDecimal normalizeYieldText(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String t = raw.trim();
+        if (t.isEmpty() || "-".equals(t)) {
+            return null;
+        }
+        try {
+            return PpGridSubmit.parseYieldValue(t);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 
     private BigDecimal decimal(Row row, int col0, FormulaEvaluator ev) {
@@ -780,6 +800,10 @@ public class PpProdDemandImporter {
 
     public BigDecimal decimalPublic(Row row, int col0, FormulaEvaluator ev) {
         return decimal(row, col0, ev);
+    }
+
+    public BigDecimal yieldDecimalPublic(Row row, int col0, FormulaEvaluator ev) {
+        return yieldValueFromCell(row, col0, ev);
     }
 
     public boolean isFormulaCellPublic(Row row, int col0) {

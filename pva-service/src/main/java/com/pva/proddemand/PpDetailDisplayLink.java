@@ -75,8 +75,7 @@ final class PpDetailDisplayLink {
                 if (formulaRow) {
                     boolean noted = notes != null && notes.containsKey(w.key)
                             && !str(notes.get(w.key)).isEmpty();
-                    // 含手填 0：库里有数（含 0）则不写公式覆盖
-                    if (noted || q != null) {
+                    if (noted) {
                         manual.computeIfAbsent(id, k -> new HashSet<>()).add(w.key);
                     }
                 } else {
@@ -125,19 +124,22 @@ final class PpDetailDisplayLink {
                 }
                 WeekCol srcCol = weeks.get(src);
                 LocalDate shifted = srcCol.date;
-                if (shifted == null) {
+                if (shifted == null || col.date == null) {
                     continue;
                 }
                 Object val = "-";
-                if (!shifted.isAfter(today)) {
-                    BigDecimal n = ri == null ? null : qtyAt(ri, srcCol.key);
-                    val = n == null ? "-" : formatNum(n);
-                } else {
-                    BigDecimal n = pi == null ? null : qtyAt(pi, srcCol.key);
-                    BigDecimal y = PpYieldMatch.lookup(yields, po, shifted);
-                    if (n != null && y != null) {
-                        val = formatNum(n.multiply(y));
+                BigDecimal y = PpYieldMatch.lookup(yields, po, shifted);
+                BigDecimal n;
+                if (!col.date.isAfter(today)) {
+                    n = ri == null ? null : qtyAt(ri, srcCol.key);
+                    if (n == null) {
+                        n = pi == null ? null : qtyAt(pi, srcCol.key);
                     }
+                } else {
+                    n = pi == null ? null : qtyAt(pi, srcCol.key);
+                }
+                if (n != null && y != null) {
+                    val = formatNum(n.multiply(y));
                 }
                 setIfFormula(po, col.key, val, manual);
             }
@@ -294,15 +296,7 @@ final class PpDetailDisplayLink {
     }
 
     private static boolean sameFactory(Object a, Object b) {
-        String x = PpFactoryField.factoryKey(a);
-        String y = PpFactoryField.factoryKey(b);
-        if (x.isEmpty() || y.isEmpty()) {
-            return false;
-        }
-        if (x.equalsIgnoreCase(y)) {
-            return true;
-        }
-        return PpFactoryField.isBaselineFactory(x) && PpFactoryField.isBaselineFactory(y);
+        return PpFactoryField.sameFactory(PpFactoryField.factoryKey(a), PpFactoryField.factoryKey(b));
     }
 
     private static List<WeekCol> weekColumns(List<Map<String, Object>> periodColumns) {

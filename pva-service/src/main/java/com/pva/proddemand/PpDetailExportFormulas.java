@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** 投产明细导出：周列默认公式（良率 PO、Module 联动），样式处理后再刷一遍以免被覆盖。 */
 final class PpDetailExportFormulas {
@@ -29,7 +30,7 @@ final class PpDetailExportFormulas {
     }
 
     /**
-     * @param hasStoredQty 库里有 QtyValue（含上传时公式缓存/手填数）时，Plan Output 也应写回格子。
+     * @param hasStoredQty 库里有实际 QtyValue（如 85）时写回格子，不要被公式结果（如 212）盖掉。
      */
     static boolean writeDbWeekQty(Map<String, Object> meta, Collection<Map<String, Object>> scopeRows, String note,
                                   boolean hasStoredQty) {
@@ -39,6 +40,9 @@ final class PpDetailExportFormulas {
         String item = str(meta.get("Item")).toLowerCase(Locale.ROOT);
         if (item.contains("plan") && item.contains("output")) {
             return false;
+        }
+        if (hasStoredQty) {
+            return true;
         }
         if (item.contains("plan") && item.contains("input") && isModuleStage(meta.get("ProcessStage"))) {
             String line = projectLineKey(meta);
@@ -58,6 +62,15 @@ final class PpDetailExportFormulas {
             return PpFactoryField.isBaselineFactory(str(meta.get("BatchQty")));
         }
         return true;
+    }
+
+    /** Plan Output 走公式，只有批注手填才盖库值。 */
+    static boolean shouldOverlayDbWeekQty(Map<String, Object> meta, String note) {
+        if (note != null && !note.trim().isEmpty()) {
+            return true;
+        }
+        String item = str(meta.get("Item")).toLowerCase(Locale.ROOT);
+        return !(item.contains("plan") && item.contains("output"));
     }
 
     private static boolean isModuleStage(Object stage) {
@@ -154,14 +167,14 @@ final class PpDetailExportFormulas {
             if (!item.isEmpty()) {
                 meta.put("Item", item);
             }
-            boolean formulaRow = isFormulaLogicItem(meta);
             HashSet<Integer> manual = new HashSet<>();
             for (int col1 : weekCols) {
                 Cell cell = row.getCell(col1 - 1);
                 if (cell == null) {
                     continue;
                 }
-                if (cell.getCellType() == CellType.NUMERIC && !formulaRow) {
+                // 库值已写成数字（含 Plan Output 的 0/85）时不要再套公式。
+                if (cell.getCellType() == CellType.NUMERIC) {
                     manual.add(col1);
                 }
             }
@@ -200,6 +213,16 @@ final class PpDetailExportFormulas {
                                   List<PpModuleInputFormulas.RowRef> placed,
                                   List<Map<String, Object>> placedMeta,
                                   List<Integer> weekCols) {
+        applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols, false);
+    }
+
+    /**
+     * @param formulasBeforeDbOverlay true：周列先写默认/Module 公式，再由 {@link #overlayDbWeekQty} 用库值覆盖。
+     */
+    static void applyWeekFormulas(Sheet sheet, PpSheetLayout layout,
+                                  List<PpModuleInputFormulas.RowRef> placed,
+                                  List<Map<String, Object>> placedMeta,
+                                  List<Integer> weekCols, boolean formulasBeforeDbOverlay) {
         if (sheet == null || layout == null || placed == null || weekCols == null || placed.isEmpty()) {
             return;
         }
@@ -207,15 +230,20 @@ final class PpDetailExportFormulas {
             PpModuleInputFormulas.RowRef self = placed.get(i);
             Map<String, Object> meta = placedMeta != null && i < placedMeta.size()
                     ? placedMeta.get(i) : Map.of();
-            PpDetailPeriodFormulas.writeMissingFormulas(sheet, layout, self.excelRow1, meta, weekCols,
-                    self.manualWeekCols);
+            Set<Integer> skipManual = formulasBeforeDbOverlay ? Set.of() : self.manualWeekCols;
+            List<Map<String, Object>> scope = placedMeta != null ? placedMeta : List.of();
+            PpDetailPeriodFormulas.writeMissingFormulas(sheet, layout, self.excelRow1, meta, weekCols, skipManual,
+                    weekCols, scope, placed);
         }
         for (PpModuleInputFormulas.RowRef self : placed) {
             for (int col : weekCols) {
-                if (self.manualWeekCols.contains(col)) {
+                if (!formulasBeforeDbOverlay && self.manualWeekCols.contains(col)) {
                     continue;
                 }
-                String formula = PpModuleInputFormulas.formula(self, col, placed, weekCols);
+                if (!formulasBeforeDbOverlay && numericCell(sheet, self.excelRow1, col)) {
+                    continue;
+                }
+                String formula = PpModuleInputFormulas.formula(self, col, placed, weekCols, formulasBeforeDbOverlay);
                 if (formula == null || formula.isEmpty()) {
                     continue;
                 }
@@ -230,6 +258,48 @@ final class PpDetailExportFormulas {
                 String stored = formula.startsWith("=") ? formula.substring(1) : formula;
                 cell.setCellFormula(stored);
             }
+        }
+    }
+
+    /** 库里有 QtyValue 的周列（含 0），用于 Module 公式 peer 判断与二次 apply 时跳过公式。 */
+    static Set<Integer> manualWeekColsFromDb(Map<Integer, BigDecimal> qtyByCol, Collection<Integer> weekCols,
+                                             int minCol1) {
+        Set<Integer> manual = new HashSet<>();
+        if (qtyByCol == null || weekCols == null) {
+            return manual;
+        }
+        for (Map.Entry<Integer, BigDecimal> pe : qtyByCol.entrySet()) {
+            int col = pe.getKey();
+            if (col < minCol1 || !weekCols.contains(col) || pe.getValue() == null) {
+                continue;
+            }
+            manual.add(col);
+        }
+        return manual;
+    }
+
+    private static boolean numericCell(Sheet sheet, int excelRow1, int col1) {
+        if (sheet == null || excelRow1 < 1 || col1 < 1) {
+            return false;
+        }
+        Row row = sheet.getRow(excelRow1 - 1);
+        Cell cell = row == null ? null : row.getCell(col1 - 1);
+        return cell != null && cell.getCellType() == CellType.NUMERIC;
+    }
+
+    /** 用库内数量覆盖周列（含 Plan Output 公式格），null 不覆盖。 */
+    static void overlayDbWeekQty(Sheet sheet, int excelRow1, Map<Integer, BigDecimal> qtyByCol,
+                                 Collection<Integer> weekCols, int minCol1) {
+        if (sheet == null || qtyByCol == null || weekCols == null) {
+            return;
+        }
+        for (Map.Entry<Integer, BigDecimal> pe : qtyByCol.entrySet()) {
+            int col = pe.getKey();
+            BigDecimal v = pe.getValue();
+            if (v == null || col < minCol1 || !weekCols.contains(col)) {
+                continue;
+            }
+            PpCellWriter.set(sheet, excelRow1, col, v);
         }
     }
 }

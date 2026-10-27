@@ -34,6 +34,11 @@ final class PpExportTemplateTrim {
 
     static byte[] trimDataSheets(byte[] xlsx, JdbcTemplate jdbc, String uploadUser, String versionNo)
             throws IOException {
+        return trimDataSheets(xlsx, jdbc, uploadUser, versionNo, false);
+    }
+
+    static byte[] trimDataSheets(byte[] xlsx, JdbcTemplate jdbc, String uploadUser, String versionNo,
+                                 boolean keepFormulaDropCache) throws IOException {
         if (xlsx == null || xlsx.length == 0) {
             return xlsx;
         }
@@ -52,7 +57,7 @@ final class PpExportTemplateTrim {
             if (part == null) {
                 continue;
             }
-            byte[] trimmed = shrinkSheetXml(part, Math.max(lastRow1, 0), ref.name);
+            byte[] trimmed = shrinkSheetXml(part, Math.max(lastRow1, 0), ref.name, keepFormulaDropCache);
             if (trimmed != part) {
                 zip.put(ref.partPath, trimmed);
                 changed = true;
@@ -153,7 +158,7 @@ final class PpExportTemplateTrim {
             if (part == null) {
                 continue;
             }
-            byte[] trimmed = shrinkSheetXml(part, last, sheet.name);
+            byte[] trimmed = shrinkSheetXml(part, last, sheet.name, false);
             if (trimmed != part) {
                 zip.put(sheet.partPath, trimmed);
                 changed = true;
@@ -240,12 +245,12 @@ final class PpExportTemplateTrim {
         }
     }
 
-    /** 导入/导出前去掉没有值的格子，并丢掉因此变空的行。 */
+    /** 导入前去空格：公式格只留公式标记、丢掉缓存数字，避免 212 这类公式结果当实际数入库。 */
     static byte[] stripEmptyCells(byte[] xlsx) throws IOException {
         if (!isZip(xlsx)) {
             return xlsx;
         }
-        return trimDataSheets(xlsx, null, null, null);
+        return trimDataSheets(xlsx, null, null, null, true);
     }
 
     private static boolean isZip(byte[] xlsx) {
@@ -253,9 +258,14 @@ final class PpExportTemplateTrim {
     }
 
     private static byte[] shrinkSheetXml(byte[] sheetXml, int lastExcelRow1, String sheetName) {
+        return shrinkSheetXml(sheetXml, lastExcelRow1, sheetName, false);
+    }
+
+    private static byte[] shrinkSheetXml(byte[] sheetXml, int lastExcelRow1, String sheetName,
+                                         boolean keepFormulaDropCache) {
         String xml = new String(sheetXml, StandardCharsets.UTF_8);
         int preserveHeaderRows = preserveHeaderRowsForSheet(sheetName);
-        String out = dropCellsWithoutValue(xml, preserveHeaderRows);
+        String out = dropCellsWithoutValue(xml, preserveHeaderRows, keepFormulaDropCache);
         out = dropRowsWithoutCells(out);
         if (lastExcelRow1 > 0) {
             out = PpTemplateExporter.dropRowElementsAfter(out, lastExcelRow1);
@@ -284,6 +294,10 @@ final class PpExportTemplateTrim {
      * @param preserveThroughRow1 表头行（含）：不删格、不去公式，保留合并区占位与月份带公式。
      */
     static String dropCellsWithoutValue(String xml, int preserveThroughRow1) {
+        return dropCellsWithoutValue(xml, preserveThroughRow1, false);
+    }
+
+    static String dropCellsWithoutValue(String xml, int preserveThroughRow1, boolean keepFormulaDropCache) {
         if (xml.indexOf("<c ") < 0) {
             return xml;
         }
@@ -322,7 +336,11 @@ final class PpExportTemplateTrim {
                 continue;
             }
             if (cell.indexOf("<f") >= 0) {
-                cell = stripFormulaMarkup(cell);
+                if (keepFormulaDropCache) {
+                    cell = stripCachedValue(cell);
+                } else {
+                    cell = stripFormulaMarkup(cell);
+                }
                 dropped = true;
             }
             String body = cell.endsWith("/>") ? null : innerBody(cell);
@@ -405,7 +423,44 @@ final class PpExportTemplateTrim {
         return new int[] {maxCol, maxRow};
     }
 
-    /** 去掉公式，只留缓存值。没有缓存值的公式格直接丢弃，导出时再按月/年规则重算。 */
+    /** 导入：去掉公式缓存值，只留公式标记，避免把公式结果当实际数入库。 */
+    private static String stripCachedValue(String cell) {
+        StringBuilder sb = new StringBuilder(cell.length());
+        int i = 0;
+        while (i < cell.length()) {
+            int v = cell.indexOf("<v", i);
+            if (v < 0) {
+                sb.append(cell, i, cell.length());
+                break;
+            }
+            int next = v + 2;
+            if (next < cell.length()) {
+                char ch = cell.charAt(next);
+                if (ch != ' ' && ch != '>' && ch != '/') {
+                    sb.append(cell, i, next);
+                    i = next;
+                    continue;
+                }
+            }
+            sb.append(cell, i, v);
+            int tagEnd = cell.indexOf('>', v);
+            if (tagEnd < 0) {
+                break;
+            }
+            if (cell.charAt(tagEnd - 1) == '/') {
+                i = tagEnd + 1;
+            } else {
+                int close = cell.indexOf("</v>", tagEnd);
+                if (close < 0) {
+                    break;
+                }
+                i = close + 4;
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 导出裁剪：去掉公式，只留缓存值。没有缓存值的公式格直接丢弃，导出时再按新行号写公式。 */
     private static String stripFormulaMarkup(String cell) {
         StringBuilder sb = new StringBuilder(cell.length());
         int i = 0;

@@ -180,8 +180,6 @@ public class PpTemplateExporter {
             if (lastDetailRow >= DETAIL_DATA_START) {
                 PpExportSheetStyles.applyDetailSheet(detail, detailLayout, YIELD_HEADER_ROW, DETAIL_DATA_START,
                         lastDetailRow, lastUsedCol(detail, YIELD_HEADER_ROW), versionNo);
-                PpDetailExportFormulas.applyWeekFormulas(detail, detailLayout, patched.placed, patched.placedMeta,
-                        patched.weekCols);
                 PpExportSheetStyles.applyPeriodQtyIntegerFormat(detail, detailLayout, DETAIL_DATA_START,
                         lastDetailRow);
                 PpExportSheetStyles.collapseWeeksBefore(detail, YIELD_HEADER_ROW, detailLayout.itemCol + 1,
@@ -267,8 +265,6 @@ public class PpTemplateExporter {
                 if (lastRow >= DETAIL_DATA_START) {
                     PpExportSheetStyles.applyDetailSheet(detail, layout, YIELD_HEADER_ROW, DETAIL_DATA_START,
                             lastRow, lastUsedCol(detail, YIELD_HEADER_ROW), versionNo);
-                    PpDetailExportFormulas.applyFromSheet(detail, layout, YIELD_HEADER_ROW, DETAIL_DATA_START,
-                            lastRow, PpModulePlanInputCalc.yields(jdbc, uploadUser, versionNo));
                     PpExportSheetStyles.applyPeriodQtyIntegerFormat(detail, layout, DETAIL_DATA_START, lastRow);
                     PpExportSheetStyles.collapseWeeksBefore(detail, YIELD_HEADER_ROW, layout.itemCol + 1,
                             PpWeekWindow.editableFrom(PpWeekWindow.today()));
@@ -478,40 +474,51 @@ public class PpTemplateExporter {
         PpSheetLayout layout = layoutFromSheet(sheet, YIELD_HEADER_ROW);
         Map<String, Integer> headerCols = scanHeaderColumns(sheet, YIELD_HEADER_ROW, layout.itemCol + 1);
         List<Integer> weekCols = weekColumns(sheet, YIELD_HEADER_ROW, layout.itemCol + 1);
+        Map<LocalDate, Integer> dateCols = PpExportPeriodCols.fromPoi(sheet, YIELD_HEADER_ROW, layout.itemCol + 1);
         int lastCol = lastUsedCol(sheet, YIELD_HEADER_ROW);
         Map<String, Map<String, Object>> lineCanon = PpProjectLineCanon.index(meta.values());
         int seq = 0;
         List<Map<String, Object>> mergeMeta = new ArrayList<>();
         List<Integer> orderedRowNos = PpDetailExportOrder.sortRowNosByPcThenRowNo(meta);
+        List<Map<String, Object>> scopeMeta = new ArrayList<>();
+        for (int rn : orderedRowNos) {
+            Map<String, Object> m0 = meta.get(rn);
+            if (m0 != null && !str(m0.get("PC")).isEmpty()) {
+                scopeMeta.add(PpProjectLineCanon.exportMeta(m0, lineCanon));
+            }
+        }
+        List<PpModuleInputFormulas.RowRef> placed = new ArrayList<>();
+        List<Map<String, Object>> placedMeta = new ArrayList<>();
         for (int rowNo : orderedRowNos) {
             Map<String, Object> m = meta.get(rowNo);
             if (m == null || str(m.get("PC")).isEmpty()) {
                 continue;
             }
             Map<String, Object> exportM = PpProjectLineCanon.exportMeta(m, lineCanon);
+            PpProcessCycle.normalizeProcessSubForExcel(exportM, scopeMeta);
             seq++;
             int excelRow = DETAIL_DATA_START + seq - 1;
             writeProjectFields(sheet, excelRow, layout, exportM, true);
             mergeMeta.add(PpExportProjectMerge.metaFromDbRow(exportM));
             Map<Integer, BigDecimal> cols = byCol.getOrDefault(rowNo, Collections.<Integer, BigDecimal>emptyMap());
-            java.util.Set<Integer> manualCols = new java.util.HashSet<>();
-            for (Map.Entry<Integer, BigDecimal> pe : cols.entrySet()) {
-                if (pe.getValue() != null) {
-                    manualCols.add(pe.getKey());
-                    PpCellWriter.set(sheet, excelRow, pe.getKey(), pe.getValue());
-                }
-            }
-            PpDetailPeriodFormulas.writeMissingFormulas(sheet, layout, excelRow, exportM, weekCols, manualCols);
-            for (int col : weekCols) {
-                if (!manualCols.contains(col) && !cols.containsKey(col)) {
-                    Row rowObj = sheet.getRow(excelRow - 1);
-                    Cell cell = rowObj == null ? null : rowObj.getCell(col - 1);
-                    if (cell == null || cell.getCellType() != org.apache.poi.ss.usermodel.CellType.FORMULA) {
-                        PpCellWriter.set(sheet, excelRow, col, null);
-                    }
-                }
-            }
+            java.util.Set<Integer> manualCols = manualColsByDate(weeks.get(rowNo), dateCols);
+            placed.add(new PpModuleInputFormulas.RowRef(excelRow, exportM, manualCols, layout.processSubCol + 1));
+            placedMeta.add(exportM);
             writeMonthAndYearTotals(sheet, excelRow, weeks.get(rowNo), headerCols, true);
+        }
+        PpDetailExportFormulas.applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols, true);
+        seq = 0;
+        for (int rowNo : orderedRowNos) {
+            Map<String, Object> m = meta.get(rowNo);
+            if (m == null || str(m.get("PC")).isEmpty()) {
+                continue;
+            }
+            seq++;
+            int excelRow = DETAIL_DATA_START + seq - 1;
+            Map<String, Object> exportM = PpProjectLineCanon.exportMeta(m, lineCanon);
+            if (PpDetailExportFormulas.shouldOverlayDbWeekQty(exportM, "")) {
+                overlayWeekQty(sheet, excelRow, weeks.get(rowNo), dateCols);
+            }
         }
         int lastExcelRow = DETAIL_DATA_START + seq - 1;
         PpExportProjectMerge.applyDetail(sheet, DETAIL_DATA_START, lastExcelRow, layout, mergeMeta);
@@ -1153,7 +1160,7 @@ public class PpTemplateExporter {
             }
             meta.putIfAbsent(intVal(r.get("RowNo")), r);
         }
-        return PpProjectLineCanon.index(meta.values()).size();
+        return meta.size();
     }
 
     private int patchYieldFiltered(Sheet sheet, String user, String versionNo, String restrictPc) {
@@ -1193,19 +1200,22 @@ public class PpTemplateExporter {
         }
         PpSheetLayout layout = layoutFromSheet(sheet, YIELD_HEADER_ROW);
         Map<String, Map<String, Object>> lineCanon = PpProjectLineCanon.index(meta.values());
-        List<Map<String, Object>> yieldRows = new ArrayList<>(lineCanon.values());
-        yieldRows.sort(java.util.Comparator.comparing(PpProjectLineCanon::projectProcessKey));
+        List<Integer> orderedRowNos = new ArrayList<>(meta.keySet());
+        orderedRowNos.sort(Integer::compareTo);
         int seq = 0;
-        for (Map<String, Object> m : yieldRows) {
+        for (int rowNo : orderedRowNos) {
+            Map<String, Object> m = meta.get(rowNo);
+            if (m == null) {
+                continue;
+            }
             seq++;
             int excelRow = YIELD_DATA_START + seq - 1;
             Map<String, Object> exportM = PpProjectLineCanon.exportMeta(m, lineCanon);
             writeProjectFields(sheet, excelRow, layout, exportM, false);
-            String projectKey = PpProjectLineCanon.projectProcessKey(m);
-            for (int col : PpProjectLineCanon.yieldPeriodCols(projectKey, meta, byCol)) {
-                BigDecimal v = PpProjectLineCanon.firstYieldValue(projectKey, col, meta, byCol);
-                if (v != null) {
-                    PpCellWriter.set(sheet, excelRow, col, v);
+            Map<Integer, BigDecimal> cols = byCol.getOrDefault(rowNo, Map.of());
+            for (Map.Entry<Integer, BigDecimal> pe : cols.entrySet()) {
+                if (pe.getValue() != null) {
+                    PpCellWriter.set(sheet, excelRow, pe.getKey(), pe.getValue());
                 }
             }
         }
@@ -1314,6 +1324,7 @@ public class PpTemplateExporter {
         int seq = 0;
         List<Map<String, Object>> mergeMeta = new ArrayList<>();
         List<Integer> weekCols = weekColumns(sheet, YIELD_HEADER_ROW, layout.itemCol + 1);
+        Map<LocalDate, Integer> dateCols = PpExportPeriodCols.fromPoi(sheet, YIELD_HEADER_ROW, layout.itemCol + 1);
         List<PpModuleInputFormulas.RowRef> placed = new ArrayList<>();
         List<Map<String, Object>> placedMeta = new ArrayList<>();
         List<Integer> orderedRowNos = PpDetailExportOrder.sortRowNosByPcThenRowNo(meta);
@@ -1331,25 +1342,14 @@ public class PpTemplateExporter {
                 continue;
             }
             Map<String, Object> exportM = PpProjectLineCanon.exportMeta(m, lineCanon);
+            PpProcessCycle.normalizeProcessSubForExcel(exportM, scopeMeta);
             seq++;
             int excelRow = DETAIL_DATA_START + seq - 1;
             writeProjectFields(sheet, excelRow, layout, exportM, true);
             mergeMeta.add(PpExportProjectMerge.metaFromDbRow(exportM));
             Map<Integer, BigDecimal> cols = byCol.getOrDefault(rowNo, Collections.<Integer, BigDecimal>emptyMap());
             Map<Integer, String> rowNotes = notesByRowCol.getOrDefault(rowNo, Collections.emptyMap());
-            java.util.Set<Integer> manual = new java.util.HashSet<>();
-            for (Map.Entry<Integer, BigDecimal> pe : cols.entrySet()) {
-                int colNo = pe.getKey();
-                if (pe.getValue() == null || colNo >= hiddenBase || !weekCols.contains(colNo)) {
-                    continue;
-                }
-                String note = rowNotes.getOrDefault(colNo, "");
-                if (!PpDetailExportFormulas.writeDbWeekQty(exportM, scopeMeta, note, true)) {
-                    continue;
-                }
-                manual.add(colNo);
-                PpCellWriter.set(sheet, excelRow, colNo, pe.getValue());
-            }
+            java.util.Set<Integer> manual = manualColsByDate(weeks.get(rowNo), dateCols);
             placed.add(new PpModuleInputFormulas.RowRef(excelRow, exportM, manual, layout.processSubCol + 1));
             placedMeta.add(exportM);
             writeMonthAndYearTotals(sheet, excelRow, weeks.get(rowNo), headerCols, true);
@@ -1361,7 +1361,20 @@ public class PpTemplateExporter {
             setHiddenText(sheet, excelRow, hiddenBase + 1, versionNo, hiddenText);
             setHiddenText(sheet, excelRow, hiddenBase + 2, exportStamp == null ? "" : exportStamp, hiddenText);
         }
-        PpDetailExportFormulas.applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols);
+        PpDetailExportFormulas.applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols, true);
+        seq = 0;
+        for (int rowNo : orderedRowNos) {
+            Map<String, Object> m = meta.get(rowNo);
+            if (m == null || str(m.get("PC")).isEmpty()) {
+                continue;
+            }
+            seq++;
+            int excelRow = DETAIL_DATA_START + seq - 1;
+            Map<String, Object> exportM = PpProjectLineCanon.exportMeta(m, lineCanon);
+            if (PpDetailExportFormulas.shouldOverlayDbWeekQty(exportM, "")) {
+                overlayWeekQty(sheet, excelRow, weeks.get(rowNo), dateCols);
+            }
+        }
         int lastExcelRow = DETAIL_DATA_START + seq - 1;
         if (seq > 0) {
             PpExportProjectMerge.applyDetail(sheet, DETAIL_DATA_START, lastExcelRow, layout, mergeMeta);
@@ -1698,15 +1711,6 @@ public class PpTemplateExporter {
 
     private static void writeProjectFields(Sheet sheet, int excelRow1, PpSheetLayout layout, Map<String, Object> m,
                                            boolean withPriority) {
-        if (layout.joinColEnd >= layout.joinColStart) {
-            String[] joins = {str(m.get("JoinColA")), str(m.get("JoinColB")), str(m.get("JoinColC")),
-                    str(m.get("JoinColD"))};
-            for (int c = layout.joinColStart; c <= layout.joinColEnd; c++) {
-                int off = c - layout.joinColStart;
-                String v = off < joins.length ? joins[off] : "";
-                PpCellWriter.set(sheet, excelRow1, c + 1, v);
-            }
-        }
         PpCellWriter.set(sheet, excelRow1, layout.pcCol + 1, m.get("PC"));
         PpCellWriter.set(sheet, excelRow1, layout.productFamilyCol + 1, m.get("ProductFamily"));
         PpCellWriter.set(sheet, excelRow1, layout.pmCol + 1, m.get("PM"));
@@ -1720,6 +1724,10 @@ public class PpTemplateExporter {
             PpCellWriter.set(sheet, excelRow1, layout.priorityCol + 1, m.get("PriorityLevel"));
         }
         PpCellWriter.set(sheet, excelRow1, layout.itemCol + 1, m.get("Item"));
+        String[] joins = PpJoinKeyText.values(m, withPriority);
+        for (int c = layout.joinColStart; c <= layout.joinColEnd && c - layout.joinColStart < joins.length; c++) {
+            PpCellWriter.set(sheet, excelRow1, c + 1, joins[c - layout.joinColStart]);
+        }
     }
 
     private static List<Map<String, Object>> orderedMetaRows(Map<Integer, Map<String, Object>> meta, int maxRowNo) {
@@ -1737,6 +1745,41 @@ public class PpTemplateExporter {
     private static void writeMonthAndYearTotals(Sheet sheet, int excelRow, Map<LocalDate, BigDecimal> weekMap,
                                                 Map<String, Integer> headerCols, boolean blankWhenEmpty) {
         // 月份和年度合计在 PpExportSheetStyles.writeYearTotalFormulas 里写成周列 SUM。
+    }
+
+    private static void overlayWeekQty(Sheet sheet, int excelRow, Map<LocalDate, BigDecimal> weekQty,
+                                       Map<LocalDate, Integer> dateCols) {
+        if (sheet == null || weekQty == null || dateCols == null) {
+            return;
+        }
+        for (Map.Entry<LocalDate, BigDecimal> e : weekQty.entrySet()) {
+            if (e.getValue() == null) {
+                continue;
+            }
+            Integer col = dateCols.get(e.getKey());
+            if (col == null) {
+                continue;
+            }
+            PpCellWriter.set(sheet, excelRow, col, e.getValue());
+        }
+    }
+
+    private static java.util.Set<Integer> manualColsByDate(Map<LocalDate, BigDecimal> weekQty,
+                                                           Map<LocalDate, Integer> dateCols) {
+        java.util.Set<Integer> out = new java.util.HashSet<>();
+        if (weekQty == null || dateCols == null) {
+            return out;
+        }
+        for (Map.Entry<LocalDate, BigDecimal> e : weekQty.entrySet()) {
+            if (e.getValue() == null) {
+                continue;
+            }
+            Integer col = dateCols.get(e.getKey());
+            if (col != null) {
+                out.add(col);
+            }
+        }
+        return out;
     }
 
     /** 表头上的周次列（日期）。每个 Item 行都写自己的数量，没有数的周清空，不留模版里的「-」。 */

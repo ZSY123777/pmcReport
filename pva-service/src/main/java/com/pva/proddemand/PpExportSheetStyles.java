@@ -56,7 +56,7 @@ final class PpExportSheetStyles {
             return;
         }
         Workbook wb = sheet.getWorkbook();
-        short intQtyFmt = wb.createDataFormat().getFormat("#,##0");
+        short intQtyFmt = wb.createDataFormat().getFormat("#,##0;-#,##0;\"-\"");
         int periodStart0 = layout.itemCol + 1;
         int colEnd = Math.min(260, periodStart0 + 200);
         Map<Short, CellStyle> byFmt = new HashMap<>();
@@ -105,6 +105,7 @@ final class PpExportSheetStyles {
         }
         clearConditionalFormatting(sheet);
         expandFully(sheet);
+        materializeWeekHeaderDates(sheet, layout, headerRow1);
         int c0 = Math.max(0, layout.joinColStart);
         int c1 = Math.max(lastCol1, c0 + 1);
         paintByItem(sheet, layout, headerRow1, dataStart1, dataEnd1, c0, c1);
@@ -140,6 +141,7 @@ final class PpExportSheetStyles {
         clearConditionalFormatting(sheet);
         expandFully(sheet);
         int avgCol0 = findHeaderCol(sheet, headerRow1, "AVG");
+        PpPeriodHeader.writeWeekDates(sheet.getRow(headerRow1 - 1), avgCol0 >= 0 ? avgCol0 + 1 : 15);
         flattenFormulas(sheet, avgCol0);
         int c1 = Math.max(lastCol1, 1);
         formatYieldMonthSerials(sheet);
@@ -295,7 +297,7 @@ final class PpExportSheetStyles {
                                     int colStart0, int colEndExclusive) {
         Workbook wb = sheet.getWorkbook();
         Map<String, CellStyle> cache = new HashMap<>();
-        short intQtyFmt = wb.createDataFormat().getFormat("#,##0");
+        short intQtyFmt = wb.createDataFormat().getFormat("#,##0;-#,##0;\"-\"");
         int itemCol0 = layout == null ? findHeaderCol(sheet, headerRow1, "Item") : layout.itemCol;
         int periodStart0 = layout != null ? layout.itemCol + 1 : (itemCol0 >= 0 ? itemCol0 + 1 : colStart0);
         int colEnd = Math.min(colEndExclusive, 260);
@@ -1229,6 +1231,20 @@ final class PpExportSheetStyles {
             neu.setVerticalAlignment(org.apache.poi.ss.usermodel.VerticalAlignment.CENTER);
             thinBorder(neu);
             cell.setCellStyle(neu);
+        }
+    }
+
+    static void materializeWeekHeaderDates(Sheet sheet, PpSheetLayout layout, int headerRow1) {
+        if (sheet == null || layout == null || headerRow1 < 1) {
+            return;
+        }
+        Row header = sheet.getRow(headerRow1 - 1);
+        if (header == null) {
+            return;
+        }
+        PpPeriodHeader.writeWeekDates(header, Math.max(0, layout.itemCol + 1));
+        if (headerRow1 > 2) {
+            PpPeriodHeader.writeWeekDates(sheet.getRow(0), Math.max(0, layout.itemCol + 1));
         }
     }
 

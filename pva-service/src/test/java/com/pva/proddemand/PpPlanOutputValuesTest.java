@@ -24,29 +24,37 @@ class PpPlanOutputValuesTest {
                 21, new BigDecimal("10"),
                 22, new BigDecimal("6"));
         LocalDate today = LocalDate.of(2026, 10, 23);
+        Map<String, Object> po = Map.of(
+                "ProjectName", "P1",
+                "ProjectCode", "C1",
+                "BatchQty", "1000");
+        Map<String, BigDecimal> yields = Map.of(
+                "F:P1|C1|1000|" + LocalDate.of(2026, 9, 15), BigDecimal.ONE,
+                "F:P1|C1|1000|" + LocalDate.of(2026, 9, 22), BigDecimal.ONE);
         assertEquals(new BigDecimal("8"), PpPlanOutputValues.compute(1, -1, cols, dates, today,
-                Map.of(), ri, Map.of(), Map.of()));
+                Map.of(), ri, yields, po));
         assertEquals(new BigDecimal("10"), PpPlanOutputValues.compute(2, -1, cols, dates, today,
-                Map.of(), ri, Map.of(), Map.of()));
+                Map.of(), ri, yields, po));
     }
 
     @Test
-    void futureWeekMultipliesPlanInputByYield() {
+    void futureWeekMultipliesPlanInputByYieldAtSourceWeek() {
         List<Integer> cols = List.of(20, 21);
         Map<Integer, LocalDate> dates = Map.of(
                 20, LocalDate.of(2026, 10, 22),
-                21, LocalDate.of(2026, 11, 1));
-        Map<Integer, BigDecimal> pi = Map.of(21, new BigDecimal("10"));
+                21, LocalDate.of(2026, 11, 19));
+        Map<Integer, BigDecimal> pi = Map.of(20, new BigDecimal("10"));
+        Map<Integer, BigDecimal> ri = Map.of(20, new BigDecimal("999"));
         Map<String, Object> po = Map.of(
                 "ProjectName", "P1",
                 "ProjectCode", "550001",
                 "BatchQty", "1200",
                 "ProcessStage", "Module");
         Map<String, BigDecimal> yields = Map.of(
-                "F:P1|550001|1200|" + LocalDate.of(2026, 11, 1), new BigDecimal("0.8"));
+                "F:P1|550001|1200|" + LocalDate.of(2026, 10, 22), new BigDecimal("0.8"));
         LocalDate today = LocalDate.of(2026, 10, 23);
         assertEquals(0, new BigDecimal("8.0").compareTo(
-                PpPlanOutputValues.compute(0, 1, cols, dates, today, pi, Map.of(), yields, po)));
+                PpPlanOutputValues.compute(1, -1, cols, dates, today, pi, ri, yields, po)));
         assertNull(PpPlanOutputValues.compute(0, -1, cols, dates, today, pi, Map.of(), yields, po));
     }
 }

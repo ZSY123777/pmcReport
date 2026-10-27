@@ -340,10 +340,7 @@ public class PpProdDetailSubmitImporter {
             boolean rowChanged = false;
             for (PpPeriodHeader ph : periods) {
                 int col0 = ph.colNo - 1;
-                if (importer.isFormulaCellPublic(row, col0)) {
-                    continue;
-                }
-                BigDecimal excel = normalizeYield(importer.decimalPublic(row, col0, ev));
+                BigDecimal excel = normalizeYield(importer.yieldDecimalPublic(row, col0, ev));
                 String qtyKey = hit.rowNo + ":" + ph.colNo;
                 if (sameQty(excel, dbQty.get(qtyKey))) {
                     continue;

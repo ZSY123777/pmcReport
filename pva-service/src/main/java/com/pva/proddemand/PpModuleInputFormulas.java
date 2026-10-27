@@ -25,6 +25,8 @@ final class PpModuleInputFormulas {
         final Set<Integer> manualWeekCols;
         /** 制程周期列（1-based），用于 OFFSET 列偏移。 */
         final int kCol1;
+        /** 制程周期数值（列偏移量，如 -6、-1）。 */
+        final int cycleColumns;
 
         RowRef(int excelRow1, Map<String, Object> meta, Set<Integer> manualWeekCols, int kCol1) {
             this.excelRow1 = excelRow1;
@@ -35,6 +37,7 @@ final class PpModuleInputFormulas {
             this.item = itemKind(meta == null ? null : meta.get("Item"));
             this.manualWeekCols = manualWeekCols == null ? Set.of() : manualWeekCols;
             this.kCol1 = kCol1 > 0 ? kCol1 : 11;
+            this.cycleColumns = PpDetailWeekOffsetGuard.cycleColumns(meta == null ? null : meta.get("ProcessSub"));
         }
     }
 
@@ -42,10 +45,24 @@ final class PpModuleInputFormulas {
     }
 
     static String formula(RowRef self, int weekCol1, List<RowRef> rows, List<Integer> ignoredWeekOrder) {
+        return formula(self, weekCol1, rows, ignoredWeekOrder, false);
+    }
+
+    /**
+     * @param ignoreSelfManual 为 true 时本行该周仍生成公式（供「先公式、再库值覆盖」导出）。
+     */
+    static String formula(RowRef self, int weekCol1, List<RowRef> rows, List<Integer> ignoredWeekOrder,
+                          boolean ignoreSelfManual) {
         if (self == null || !"PI".equals(self.item) || !"MOD".equals(self.process)) {
             return null;
         }
-        if (self.manualWeekCols.contains(weekCol1) || self.projectKey.isEmpty() || self.line.isEmpty()) {
+        if (!ignoreSelfManual && self.manualWeekCols.contains(weekCol1)) {
+            return null;
+        }
+        if (self.projectKey.isEmpty() || self.line.isEmpty()) {
+            return null;
+        }
+        if (!PpDetailWeekOffsetGuard.columnOffsetStaysInWeeks(weekCol1, ignoredWeekOrder, self.cycleColumns)) {
             return null;
         }
         List<RowRef> modules = new ArrayList<>();
@@ -130,13 +147,7 @@ final class PpModuleInputFormulas {
     }
 
     private static boolean sameFactory(String a, String b) {
-        if (a == null || b == null || a.isEmpty() || b.isEmpty()) {
-            return false;
-        }
-        if (a.equalsIgnoreCase(b)) {
-            return true;
-        }
-        return PpFactoryField.isBaselineFactory(a) && PpFactoryField.isBaselineFactory(b);
+        return PpFactoryField.sameFactory(a, b);
     }
 
     private static String guard(String cellRef) {

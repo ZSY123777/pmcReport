@@ -27,13 +27,19 @@ final class PpPlanOutputValues {
         }
         int srcCol = weekCols.get(src);
         LocalDate shifted = weekDates.get(srcCol);
-        if (shifted == null) {
+        LocalDate poWeek = weekDates.get(weekCols.get(weekIndex));
+        if (shifted == null || poWeek == null) {
             return null;
         }
-        if (!shifted.isAfter(today)) {
-            return ri == null ? null : ri.get(srcCol);
+        BigDecimal n;
+        if (!poWeek.isAfter(today)) {
+            n = ri == null ? null : ri.get(srcCol);
+            if (n == null) {
+                n = pi == null ? null : pi.get(srcCol);
+            }
+        } else {
+            n = pi == null ? null : pi.get(srcCol);
         }
-        BigDecimal n = pi == null ? null : pi.get(srcCol);
         if (n == null) {
             return null;
         }
@@ -63,25 +69,10 @@ final class PpPlanOutputValues {
                     && self.projectKey.equals(row.projectKey)
                     && self.line.equals(row.line)
                     && self.process.equals(row.process)
-                    && sameFactory(self.factory, row.factory)) {
+                    && PpFactoryField.sameFactory(self.factory, row.factory)) {
                 return row;
             }
         }
         return null;
-    }
-
-    private static boolean sameFactory(String a, String b) {
-        String x = a == null ? "" : a.trim();
-        String y = b == null ? "" : b.trim();
-        if (x.isEmpty() && y.isEmpty()) {
-            return true;
-        }
-        if (x.isEmpty() || y.isEmpty()) {
-            return false;
-        }
-        if (x.equalsIgnoreCase(y)) {
-            return true;
-        }
-        return PpFactoryField.isBaselineFactory(x) && PpFactoryField.isBaselineFactory(y);
     }
 }
