@@ -381,6 +381,46 @@ public class FeishuOpenApiClient {
         }
     }
 
+    /** 指定应用凭证向个人发互动卡片（msg_type=interactive；cardJson 为卡片 JSON 字符串） */
+    public boolean sendCardToOpenId(String appId, String appSecret, String openId, String cardJson) {
+        if (!StringUtils.hasText(openId) || !StringUtils.hasText(cardJson)) {
+            return false;
+        }
+        if (!StringUtils.hasText(appId) || !StringUtils.hasText(appSecret)) {
+            log.warn("飞书 app 未配置，无法发卡片 openId={}", openId);
+            return false;
+        }
+        String token = getTenantAccessToken(appId, appSecret);
+        if (!StringUtils.hasText(token)) {
+            return false;
+        }
+        JSONObject req = new JSONObject();
+        req.put("receive_id", openId);
+        req.put("msg_type", "interactive");
+        req.put("content", cardJson);
+        try {
+            String body = HttpRequest.post(MESSAGES_URL + "?receive_id_type=open_id")
+                    .header("Authorization", "Bearer " + token)
+                    .body(req.toJSONString())
+                    .timeout(30000)
+                    .execute()
+                    .body();
+            JSONObject json = JSONObject.parseObject(body);
+            if (json == null || json.getIntValue("code") != 0) {
+                String msg = json == null ? body : json.getString("msg");
+                int code = json == null ? -1 : json.getIntValue("code");
+                String err = StringUtils.hasText(msg) ? msg : body;
+                log.error("飞书发送卡片失败 openId={} code={}: {}", openId, code, err);
+                return false;
+            }
+            log.info("飞书卡片已发送 openId={}", openId);
+            return true;
+        } catch (Exception e) {
+            log.error("飞书发送卡片异常 openId={}", openId, e);
+            return false;
+        }
+    }
+
     @lombok.Data
     public static class SendResult {
         private boolean ok;

@@ -239,16 +239,17 @@
             拆单
           </el-button>
           <el-button
+            type="primary"
             plain
             class="toolbar-btn"
             @click="openOpHistoryDialog">
             操作记录
           </el-button>
       </div>
+      </div>
       <div class="out-th-schedule-hint">
         <p>（仓库外发TH需求每周<span class="is-time">二/四/六 14:00</span>前提供物料清单-PMC，后面填写延迟下一趟调）</p>
         <p>（仓库泰国外发出厂时间：每周<span class="is-time">一/三/五</span>）</p>
-      </div>
       </div>
       <div v-if="currentSlicerFields.length || showFormNoFilter || showWarehouseFilter || showModelFilter" class="slicer-panel-right">
         <span class="slicer-panel-label">筛选</span>
@@ -356,7 +357,7 @@
         <el-table
           ref="formTableRef"
           :data="pagedFormRows"
-          class="out-th-table demand-plan-like-table table-detail-data table-list ledger-table form-ledger-table is-row-clickable"
+          class="out-th-table demand-plan-like-table table-detail-data table-list ledger-table form-ledger-table"
           border
           :height="outThTableHeight"
           :fit="false"
@@ -364,7 +365,6 @@
           table-layout="fixed"
           style="width: 100%"
           :show-overflow-tooltip="true"
-          @row-click="onFormRowClick"
           @selection-change="onFormSelectionChange">
           <el-table-column v-if="!isClosedLedgerView" type="selection" width="42" fixed="left" align="center" :resizable="true" />
           <el-table-column v-if="!isClosedLedgerView" label="操作" :width="formRowOpColumnWidth" align="center" class-name="col-row-actions" :show-overflow-tooltip="false" :resizable="true">
@@ -546,7 +546,12 @@
               <span v-else-if="isOutThDateTimeColumn(col.prop)">
                 {{ formatOutThDateTime(row[col.prop]) || '—' }}
               </span>
-              <div v-else-if="col.prop === 'remark'" class="form-admin-remark" @click.stop>
+              <div
+                v-else-if="col.prop === 'remark'"
+                class="form-admin-remark"
+                @mousedown.stop
+                @mouseup.stop
+                @click.stop>
                 <el-input
                   v-if="canManageOutTh && formRemarkEditingId === row.id"
                   v-model="formRemarkDraft"
@@ -556,6 +561,9 @@
                   :autosize="{ minRows: 1, maxRows: 3 }"
                   maxlength="2000"
                   placeholder="表单备注"
+                  @mousedown.stop
+                  @mouseup.stop
+                  @click.stop
                   @blur="commitFormRemark(row)"
                   @keydown.enter.exact.prevent="commitFormRemark(row)" />
                 <button
@@ -5092,19 +5100,6 @@ function onFormSelectionChange(rows) {
   selectedFormRows.value = Array.isArray(rows) ? rows : []
 }
 
-function onFormRowClick(row, column) {
-  if (!row) return
-  const type = column?.type
-  if (type === 'selection' || type === 'index') return
-  const className = String(column?.className || column?.property || '')
-  if (className.includes('col-row-actions') || column?.label === '操作') return
-  // 单号→弹窗物料明细；状态→下拉改状态；其余列（含紧急程度）→抽屉
-  const prop = String(column?.property || '')
-  if (prop === 'formNo' || column?.label === '单号') return
-  if (prop === 'status' || column?.label === '状态') return
-  openFormDrawer(row)
-}
-
 /** 表单单号 / 工具栏「查看」：弹窗预览物料明细（支持多单合并） */
 const formMaterialPreviewVisible = ref(false)
 const formMaterialPreviewFormNos = ref([])
@@ -7039,6 +7034,8 @@ function patchFormRowFromServer(id, data) {
   const lines = Array.isArray(data.lines) ? data.lines : prev.lines
   const nextData = { ...data }
   delete nextData.adminRemarkChanged
+  delete nextData.creatorNotifyQueued
+  delete nextData.creatorNotifyReason
   formRows.value[idx] = {
     ...prev,
     ...nextData,
@@ -7060,7 +7057,15 @@ async function commitFormRemark(row) {
   try {
     const res = await saveOutThAdminRemarks(row.id, { formRemark: next })
     patchFormRowFromServer(row.id, res?.data)
-    ElMessage.success(res?.data?.adminRemarkChanged ? '表单备注已保存，已通知创建人' : '表单备注未变化')
+    const changed = !!res?.data?.adminRemarkChanged
+    if (!changed) {
+      ElMessage.success('表单备注未变化')
+    } else if (res?.data?.creatorNotifyQueued) {
+      ElMessage.success('表单备注已保存，已通知创建人')
+    } else {
+      const reason = String(res?.data?.creatorNotifyReason || '').trim()
+      ElMessage.warning(reason ? `表单备注已保存，未通知创建人：${reason}` : '表单备注已保存，未通知创建人')
+    }
   } catch (error) {
     ElMessage.error(formatApiError(error, '保存表单备注失败'))
   } finally {
@@ -11342,8 +11347,7 @@ button.guide-jump:hover {
 }
 
 .slicer-panel-left {
-  flex: 0 1 auto;
-  margin-right: auto;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -11351,15 +11355,19 @@ button.guide-jump:hover {
   justify-content: flex-start;
   gap: 6px;
   min-width: 0;
-  max-width: 640px;
+  max-width: 360px;
   min-height: 100%;
 }
 
 .slicer-panel .toolbar-buttons {
-  flex: 0 1 auto;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  width: 100%;
+  align-items: center;
+  justify-items: stretch;
   margin-left: 0;
   margin-right: 0;
-  justify-content: flex-start;
   align-self: flex-start;
   max-width: none;
   min-width: 0;
@@ -11367,11 +11375,15 @@ button.guide-jump:hover {
 }
 
 .out-th-schedule-hint {
-  margin: auto 0 0;
-  max-width: 560px;
+  flex: 1 1 auto;
+  align-self: center;
+  margin: 0;
+  min-width: 200px;
+  text-align: center;
   color: var(--out-text-secondary);
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.5;
 }
 
 .out-th-schedule-hint p {
@@ -11380,7 +11392,8 @@ button.guide-jump:hover {
 
 .out-th-schedule-hint .is-time {
   color: #c2410c;
-  font-weight: 700;
+  font-size: 21px;
+  font-weight: 800;
 }
 
 .form-admin-remark-btn {
@@ -11390,7 +11403,7 @@ button.guide-jump:hover {
   padding: 0;
   border: 0;
   background: transparent;
-  color: #1d4ed8;
+  color: #f08080;
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -11405,9 +11418,20 @@ button.guide-jump:hover {
 
 .form-admin-remark-text {
   display: block;
+  color: #f08080;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.form-admin-remark {
+  width: 100%;
+  min-width: 0;
+}
+
+.form-admin-remark-input :deep(textarea) {
+  color: #f08080;
+  cursor: text;
 }
 
 .slicer-panel-right {
@@ -11416,8 +11440,7 @@ button.guide-jump:hover {
   align-items: flex-start;
   justify-content: flex-end;
   gap: 8px;
-  flex: 0 1 auto;
-  margin-left: auto;
+  flex: 0 0 auto;
   min-width: 0;
   max-width: none;
   box-sizing: border-box;
@@ -13224,6 +13247,7 @@ button.guide-jump:hover {
   }
   .slicer-panel-left,
   .slicer-panel .toolbar-buttons,
+  .out-th-schedule-hint,
   .slicer-panel-right {
     flex: 1 1 100%;
     max-width: 100%;

@@ -1,5 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol;
@@ -18,7 +20,7 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
  * <p>左上角层级按钮（与 Excel 大纲一致）：</p>
  * <ul>
  *   <li>列 1：仅常显固定列（按表头绑定，非写死字母）</li>
- *   <li>列 2：+ 固定组合（部门~量产PC / SM·MM~大机种 / 上月未开工~Total良率，默认可单独 +/-）</li>
+ *   <li>列 2：+ 项目信息列 A–R（一组，默认可 +/-）。S「类别」不进组</li>
  *   <li>列 3：+ 近窗周（锚点月及之后，默认显示）</li>
  *   <li>列 4：+ 月+桥接与历史</li>
  *   <li>行 1 / 2：折叠或展开第 1～9 行顶汇总</li>
@@ -28,23 +30,15 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
 public final class ModelProdSalesColumnGrouping {
 
     /**
-     * 固定列大纲组合：按当前表头绑定下标（部门~量产PC / SM·MM~大机种 / 上月未开工~Total良率）。
-     * 勿再写死 Excel 列号，项目信息改序后会漂。
+     * 项目信息列合成一组（类别 / 业务分类左侧，不含 S）。
+     * 摘要在右侧，折叠后 +/- 落在 S 列，S 本身不隐藏。
      */
     static int[][] fixedOutlineGroups() {
-        ModelProdSalesPlantColBind.Bound b = ModelProdSalesPlantColBind.currentOrDefault();
-        return new int[][]{
-                range(b.colDept, b.colMassPc),
-                range(b.colSmMm, b.colMajorModel),
-                range(b.colLastMonthOpen, b.colTotalYield)
-        };
-    }
-
-    private static int[] range(int a, int b) {
-        if (a < 0 || b < 0) {
-            return new int[]{0, 0};
+        int categoryCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
+        if (categoryCol <= 0) {
+            return new int[0][];
         }
-        return a <= b ? new int[]{a, b} : new int[]{b, a};
+        return new int[][]{new int[]{0, categoryCol - 1}};
     }
 
     public static final String[] COMBO1_FIXED_HEADERS = {
@@ -237,7 +231,7 @@ public final class ModelProdSalesColumnGrouping {
 
         /*
          * 列大纲层级（左上角 1～4）：
-         *   L1 固定组合 ABC / FGH / LMNOPQ（互不同组，默认可 +/-，不隐藏）
+         *   L1 项目信息 A–R 一组（默认可 +/-，不隐藏）。S 不进组
          *   L2 近窗周（锚点月及之后，默认看周时显示）
          *   L3 月+桥接、历史周/月（默认看周时折叠）
          * 固定组合不可与周同级，否则点「1」会把 ABC 当成隐藏。

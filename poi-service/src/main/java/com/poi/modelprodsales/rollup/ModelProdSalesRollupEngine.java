@@ -8,6 +8,7 @@ import com.poi.modelprodsales.integrate.ModelProdSalesColumnGrouping;
 import com.poi.modelprodsales.integrate.ModelProdSalesFinalWorkbookTrimSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnMap;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
+import com.poi.modelprodsales.integrate.ModelProdSalesProjectBottleneckRollupSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetBuilder;
 import com.poi.modelprodsales.integrate.ModelProdSalesStyles;
 import com.poi.modelprodsales.integrate.ModelProdSalesVisualGroupSupport;
@@ -653,6 +654,7 @@ public final class ModelProdSalesRollupEngine {
                 } else if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
                     // 叠表可能保留跨表公式：只重刷列大纲，禁止 realign 重写数据格（会冲掉公式）
                     ModelProdSalesPersonalDateTemplateSupport.reapplyFillColumnOutline(sheet, period);
+                    ModelProdSalesProjectBottleneckRollupSupport.grayLockCurrentAndLaterWeeks(sheet, period);
                 }
             }
         } finally {

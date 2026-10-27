@@ -1,4 +1,0 @@
-interface:
-  display_name: "Dashboard Builder"
-  short_description: "Design and build data dashboards"
-  default_prompt: "Use $dashboard-builder to design and build a visual dashboard from my requirements."

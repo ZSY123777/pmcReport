@@ -5,6 +5,7 @@ import com.poi.modelprodsales.integrate.ModelProdSalesColumnGrouping;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnMap;
 import com.poi.modelprodsales.integrate.ModelProdSalesHistoryWeekFoldSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
+import com.poi.modelprodsales.integrate.ModelProdSalesProjectBottleneckRollupSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetTopTotalSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesStyles;
 import com.poi.modelprodsales.integrate.ModelProdSalesVisualGroupSupport;
@@ -151,6 +152,8 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                         if (ModelProdSalesConstants.isProjectSummarySheetName(sheetName)) {
                             // 与产销数据同一套填写模板大纲（含当月前历史周）
                             ModelProdSalesPersonalDateTemplateSupport.ensureProjectSheetMatchesFill(
+                                    sheet, dstYm);
+                            ModelProdSalesProjectBottleneckRollupSupport.grayLockCurrentAndLaterWeeks(
                                     sheet, dstYm);
                             continue;
                         }

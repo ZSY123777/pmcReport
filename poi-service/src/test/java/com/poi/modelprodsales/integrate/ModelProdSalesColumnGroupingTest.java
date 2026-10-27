@@ -83,7 +83,7 @@ class ModelProdSalesColumnGroupingTest {
                     "列大纲三层 → 左上角列按钮 1～4");
             assertEquals(1, sheet.getCTWorksheet().getSheetFormatPr().getOutlineLevelRow(),
                     "行大纲一层 → 左上角行按钮 1～2");
-            // 固定列组合：部门~量产PC / SM·MM~大机种 / 上月未开工~Total良率
+            // 项目信息 A–R 一组；S 类别不进组
             for (int[] g : ModelProdSalesColumnGrouping.fixedOutlineGroups()) {
                 for (int c = g[0]; c <= g[1]; c++) {
                     org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol col = colDef(sheet, c);
@@ -92,6 +92,13 @@ class ModelProdSalesColumnGroupingTest {
                     assertFalse(sheet.isColumnHidden(c), "固定组合默认展开可见: " + c);
                 }
             }
+            org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol category =
+                    colDef(sheet, ModelProdSalesLayout.COL_ITEM);
+            assertNotNull(category);
+            assertFalse(category.isSetOutlineLevel() && category.getOutlineLevel() > 0,
+                    "S 类别不参与项目信息组合");
+            assertEquals(5 * 256, sheet.getColumnWidth(0), "A 列宽");
+            assertEquals(22 * 256, sheet.getColumnWidth(ModelProdSalesLayout.COL_ITEM), "S 列宽");
         }
     }
 

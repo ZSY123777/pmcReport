@@ -122,6 +122,25 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
             }
             assertTrue(bizCol > modelCol);
             assertTrue(!dataRow.getCell(bizCol).getCellStyle().getWrapText(), "业务分类列本身不换行");
+            assertEquals(5 * 256, sheet.getColumnWidth(0), "A 列宽");
+            assertEquals(22 * 256, sheet.getColumnWidth(bizCol), "S 业务分类列宽");
+            org.apache.poi.xssf.usermodel.XSSFSheet xssf = (org.apache.poi.xssf.usermodel.XSSFSheet) sheet;
+            org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol infoCol = null;
+            org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol bizCt = null;
+            for (org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol col
+                    : xssf.getCTWorksheet().getColsArray(0).getColList()) {
+                if (col.getMin() <= 1 && col.getMax() >= 1) {
+                    infoCol = col;
+                }
+                long bizExcel = bizCol + 1L;
+                if (col.getMin() <= bizExcel && col.getMax() >= bizExcel) {
+                    bizCt = col;
+                }
+            }
+            assertTrue(infoCol != null && infoCol.getOutlineLevel() == 1, "A–R 应可组合折叠");
+            assertTrue(bizCt == null || !bizCt.isSetOutlineLevel() || bizCt.getOutlineLevel() == 0,
+                    "S 业务分类不进组合");
+            assertTrue(!sheet.isColumnHidden(0), "项目信息列默认展开");
             assertEquals(18f, header.getHeightInPoints(), 0.1f);
 
             YearMonth firstWeekMonth = expect.weekOnly.get(0);

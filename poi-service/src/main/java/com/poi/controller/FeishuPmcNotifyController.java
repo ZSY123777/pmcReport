@@ -10,6 +10,7 @@ import com.poi.feishu.FeishuPmcNotifyConfigService.ChatUpsertRequest;
 import com.poi.feishu.FeishuPmcNotifyConfigService.NotifyConfig;
 import com.poi.feishu.FeishuPmcNotifyConfigService.PersonUpsertRequest;
 import com.poi.feishu.FeishuPushOutboxService;
+import com.poi.feishu.OutThFormChangeNotifyService;
 import com.poi.service.FileVaultAuthService;
 import com.poi.util.ApiMessageUtils;
 import lombok.Data;
@@ -43,6 +44,9 @@ public class FeishuPmcNotifyController {
 
     @Autowired
     private FeishuPushOutboxService outboxService;
+
+    @Autowired
+    private OutThFormChangeNotifyService outThFormChangeNotifyService;
 
     @Autowired
     private FileVaultAuthService fileVaultAuthService;
@@ -284,6 +288,19 @@ public class FeishuPmcNotifyController {
             return Result.success("私信测试已发送到 " + sent + " 人", result);
         } catch (Exception e) {
             return ApiMessageUtils.failResult(e, "私信测试失败", log);
+        }
+    }
+
+    /** 临时联调：把 7 类私信卡片示例逐一发给指定创建人，肉眼核对样式。 */
+    @PostMapping("/test-dm-cards")
+    public Result<?> testDmCards(@RequestParam(value = "username", defaultValue = "赖金荣") String username,
+                                 HttpServletRequest request) {
+        try {
+            requireManager(request);
+            Map<String, Object> result = outThFormChangeNotifyService.previewDmCards(username);
+            return Result.success("已逐类私信到 " + username, result);
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "私信卡片联调失败", log);
         }
     }
 

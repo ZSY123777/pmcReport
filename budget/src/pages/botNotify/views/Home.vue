@@ -17,7 +17,7 @@
         <header class="bn-topbar">
           <div class="bn-topbar-left">
             <h2 class="bn-title">飞书机器人配置</h2>
-            <span class="bn-subtitle">机器人 · Agent推送 · 推送群 · 私信推送 · 推送记录 · 人员库</span>
+            <span class="bn-subtitle">机器人 · Agent推送 · 推送群 · 外发泰国私信 · 推送记录 · 人员库</span>
           </div>
           <div class="bn-topbar-right">
             <el-button :loading="loading" @click="load">刷新</el-button>
@@ -58,7 +58,7 @@
               :class="{ active: mainTab === 'dm' }"
               @click="mainTab = 'dm'"
             >
-              私信推送
+              外发泰国私信
             </button>
             <button
               type="button"
@@ -166,7 +166,7 @@
                   <div v-if="showTemplates" class="bn-form-row">
                     <div class="bn-form-label">
                       <div class="bn-label">推送内容</div>
-                      <div class="bn-help">仅群推送；私信请到「私信推送」独立配置</div>
+                      <div class="bn-help">仅群推送；外发泰国私信请到「外发泰国私信」单独配置</div>
                     </div>
                     <div class="bn-form-control">
                       <el-checkbox-group v-model="form.pushChannels" class="bn-channel-grid">
@@ -405,42 +405,60 @@
                 <div class="bn-card-head">
                   <div>
                     <div class="bn-card-title" style="padding: 0; border: none; background: transparent">
-                      私信规则
+                      外发泰国私信
                     </div>
                     <div class="bn-help" style="margin-top: 4px">
-                      独立于群推送；文案复用外发单据消息模板。
-                      业务私信自动发给<strong>创建人 + 物料管理员</strong>（文本与建单图片）。
-                      发信应用：<b>{{ dmSenderLabel }}</b>。
+                      只控制外发泰国单据的飞书私信，和群消息、Agent 推送分开。每一类单独开关，关闭的类不会发出。
+                      发信应用：<b>{{ dmSenderLabel }}</b>。人员库须有飞书 open_id。
                     </div>
                   </div>
-                  <el-button type="primary" :loading="dmSaving" @click="saveDmConfig">保存私信配置</el-button>
+                  <el-button type="primary" :loading="dmSaving" @click="saveDmConfig">保存外发私信</el-button>
                 </div>
                 <div class="bn-form">
                   <div class="bn-form-row">
-                    <div class="bn-form-label"><div class="bn-label">私信开关</div></div>
+                    <div class="bn-form-label">
+                      <div class="bn-label">只发给创建人</div>
+                      <div class="bn-help">不发给物料管理员</div>
+                    </div>
                     <div class="bn-form-control">
-                      <el-switch v-model="dmForm.enabled" active-text="开启" inactive-text="关闭" />
+                      <div class="bn-dm-switch-list">
+                        <div v-for="ev in creatorDmEvents" :key="'dm-c-' + ev.key" class="bn-dm-switch-row">
+                          <div class="bn-dm-switch-copy">
+                            <div class="bn-dm-switch-title">{{ ev.title }}</div>
+                            <div class="bn-help">{{ ev.detail }}</div>
+                          </div>
+                          <el-switch
+                            :model-value="isDmEventOn(ev.key)"
+                            active-text="开"
+                            inactive-text="关"
+                            @change="(on) => setDmEvent(ev.key, on)"
+                          />
+                        </div>
+                        <p v-if="!creatorDmEvents.length" class="bn-empty">暂无分类</p>
+                      </div>
                     </div>
                   </div>
                   <div class="bn-form-row">
                     <div class="bn-form-label">
-                      <div class="bn-label">私信事项</div>
-                      <div class="bn-help">勾选后才对该事项发私信；未勾选不发</div>
+                      <div class="bn-label">创建人 + 物料管理员</div>
+                      <div class="bn-help">两类人都会收到</div>
                     </div>
                     <div class="bn-form-control">
-                      <el-checkbox-group v-model="dmForm.events" class="bn-channel-grid">
-                        <el-checkbox
-                          v-for="ev in events"
-                          :key="'dm-ev-' + ev.key"
-                          :label="ev.key"
-                          border
-                        >
-                          {{ ev.title }}
-                        </el-checkbox>
-                      </el-checkbox-group>
-                      <p v-if="dmForm.enabled && !dmForm.events.length" class="bn-empty">
-                        已开私信但未勾事项，业务变更时不会发出
-                      </p>
+                      <div class="bn-dm-switch-list">
+                        <div v-for="ev in bothDmEvents" :key="'dm-b-' + ev.key" class="bn-dm-switch-row">
+                          <div class="bn-dm-switch-copy">
+                            <div class="bn-dm-switch-title">{{ ev.title }}</div>
+                            <div class="bn-help">{{ ev.detail }}</div>
+                          </div>
+                          <el-switch
+                            :model-value="isDmEventOn(ev.key)"
+                            active-text="开"
+                            inactive-text="关"
+                            @change="(on) => setDmEvent(ev.key, on)"
+                          />
+                        </div>
+                        <p v-if="!bothDmEvents.length" class="bn-empty">暂无分类</p>
+                      </div>
                     </div>
                   </div>
                   <div class="bn-form-row">
@@ -456,7 +474,7 @@
                           <li>全部<strong>物料管理员</strong>（out_th_page_admin.role=material_admin）</li>
                         </ul>
                         <p class="bn-help" style="margin-top: 8px">
-                          文本与建单物料表图片都会私信；人员库须填好飞书 open_id。发信应用：
+                          上面每一类开关单独生效。人员库须填好飞书 open_id。发信应用：
                           <b>{{ dmSenderLabel }}</b>
                         </p>
                         <div v-if="materialAdmins.length" class="bn-dm-admin-list">
@@ -481,13 +499,13 @@
                   <div class="bn-form-row">
                     <div class="bn-form-label">
                       <div class="bn-label">私信测试</div>
-                      <div class="bn-help">不发群；可临时指定测试收件人做连通性验证</div>
+                      <div class="bn-help">不发群。扩展录入、表单备注、新建单据图片没有群文案，测试直接发示例私信。</div>
                     </div>
                     <div class="bn-form-control">
                       <div class="bn-dm-actions" style="margin-top: 0">
-                        <el-select v-model="dmTestEvent" style="width: 160px" placeholder="测试事项">
+                        <el-select v-model="dmTestEvent" style="width: 180px" placeholder="测试事项">
                           <el-option
-                            v-for="ev in events"
+                            v-for="ev in dmEventMeta"
                             :key="'dm-test-' + ev.key"
                             :label="ev.title"
                             :value="ev.key"
@@ -548,6 +566,7 @@
                   <el-option label="群文本" value="group_text" />
                   <el-option label="群图片" value="image" />
                   <el-option label="私信文本" value="dm" />
+                  <el-option label="创建人私信" value="dm_creator" />
                   <el-option label="私信图片" value="dm_image" />
                 </el-select>
                 <el-select v-model="recordsQuery.status" clearable placeholder="状态" style="width: 120px">
@@ -620,7 +639,7 @@
                     人员库
                   </div>
                   <div class="bn-help" style="margin-top: 4px">
-                    数据来自文件库用户；open_id 对应 file_vault_user.userid（ou_ 开头）。私信收件人在「私信推送」里勾选。
+                    数据来自文件库用户；open_id 对应 file_vault_user.userid（ou_ 开头）。外发泰国私信按类开关，在「外发泰国私信」里配置。
                   </div>
                 </div>
               </div>
@@ -761,6 +780,7 @@ const chatPool = ref([])
 const personPool = ref([])
 const featureOptions = ref([])
 const events = ref([])
+const dmEventMeta = ref([])
 const placeholders = ref([])
 const dmTestEvent = ref('created')
 const dmTestPersonIds = ref([])
@@ -848,6 +868,25 @@ const DEFAULT_TEMPLATES = {
 
 const currentBot = computed(() => bots.value.find((b) => b.id === activeBotId.value) || null)
 const showTemplates = computed(() => form.featureCode === 'outth_form')
+const creatorDmEvents = computed(() =>
+  (dmEventMeta.value || []).filter((ev) => ev.audience === 'creator')
+)
+const bothDmEvents = computed(() =>
+  (dmEventMeta.value || []).filter((ev) => ev.audience !== 'creator')
+)
+
+function isDmEventOn(key) {
+  return dmForm.events.includes(key)
+}
+
+function setDmEvent(key, on) {
+  const next = new Set(dmForm.events)
+  if (on) next.add(key)
+  else next.delete(key)
+  dmForm.events = [...next]
+  dmForm.enabled = dmForm.events.length > 0
+}
+
 const dmSenderLabel = computed(() => {
   const name = String(dmSender.value?.name || '').trim()
   const appId = String(dmSender.value?.appId || '').trim()
@@ -965,6 +1004,7 @@ function applyDmFromBot(bot) {
   const channels = Array.isArray(bot.pushChannels) ? bot.pushChannels : []
   dmForm.enabled = channels.includes('dm')
   dmForm.events = Array.isArray(bot.dmEvents) ? [...bot.dmEvents] : []
+  dmForm.enabled = dmForm.events.length > 0
   dmForm.personIds = []
   if (!dmTestEvent.value && events.value.length) {
     dmTestEvent.value = events.value[0].key
@@ -1000,6 +1040,7 @@ function applyView(data, preferBotId) {
   personPool.value = Array.isArray(data?.persons) ? data.persons : []
   featureOptions.value = Array.isArray(data?.featureOptions) ? data.featureOptions : []
   events.value = Array.isArray(data?.events) ? data.events : []
+  dmEventMeta.value = Array.isArray(data?.dmEventMeta) ? data.dmEventMeta : []
   placeholders.value = Array.isArray(data?.placeholders) ? data.placeholders : []
   dmSender.value = data?.dmSender && typeof data.dmSender === 'object'
     ? { name: data.dmSender.name || '', appId: data.dmSender.appId || '', source: data.dmSender.source || '' }
@@ -1061,7 +1102,7 @@ async function saveCurrentBot() {
   try {
     // 群配置不改私信：保留现有 dm 通道与收件人
     const channels = groupChannelsOnly(form.pushChannels)
-    if (dmForm.botId === form.id && dmForm.enabled) channels.push('dm')
+    if (dmForm.botId === form.id && dmForm.events.length) channels.push('dm')
     else if (dmForm.botId !== form.id) {
       const current = bots.value.find((b) => b.id === form.id)
       if (Array.isArray(current?.pushChannels) && current.pushChannels.includes('dm')) {
@@ -1099,12 +1140,12 @@ async function saveDmConfig() {
   try {
     const outth = bots.value.find((b) => b.id === dmForm.botId)
     const channels = groupChannelsOnly(outth?.pushChannels || ['text', 'image'])
-    if (dmForm.enabled) channels.push('dm')
+    if (dmForm.events.length) channels.push('dm')
     applyView(await updateBot(dmForm.botId, {
       pushChannels: channels,
       dmEvents: [...dmForm.events]
     }), activeBotId.value)
-    ElMessage.success('私信配置已保存')
+    ElMessage.success('外发泰国私信已保存')
   } catch (e) {
     ElMessage.error(e.message || '保存私信配置失败')
   } finally {
@@ -1585,6 +1626,22 @@ function openRecordPayload(row) {
   align-items: center;
   margin-top: 12px;
 }
+.bn-dm-switch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bn-dm-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--bn-line);
+  background: #fffdf8;
+}
+.bn-dm-switch-copy { min-width: 0; }
+.bn-dm-switch-title { font-size: 13px; font-weight: 700; margin-bottom: 2px; }
 .bn-dm-auto-box {
   padding: 12px 14px;
   border: 1px solid var(--bn-line);

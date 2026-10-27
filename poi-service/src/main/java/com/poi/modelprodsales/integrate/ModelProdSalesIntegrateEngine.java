@@ -429,6 +429,12 @@ public class ModelProdSalesIntegrateEngine {
             List<String> finalSheets = ModelProdSalesFinalWorkbookTrimSupport.trimToProdSalesAndOutputs(
                     wb, formulaMode, integrateLog);
             integrateLog.endStep("裁剪最终工作簿 Sheet");
+            integrateLog.beginStep("项目瓶颈物料当月及之后周置灰锁定");
+            int lockedBottleneck = ModelProdSalesProjectBottleneckRollupSupport.grayLockCurrentAndLaterWeeks(
+                    ModelProdSalesConstants.findProjectSummarySheet(wb),
+                    ModelProdSalesLayout.periodAnchor());
+            integrateLog.info("「项目」瓶颈物料置灰锁定 " + lockedBottleneck + " 格（当月及之后周，公式仍计算）");
+            integrateLog.endStep("项目瓶颈物料当月及之后周置灰锁定");
             integrateLog.stat("final_sheet_count", wb.getNumberOfSheets());
             // 结果名以裁剪后为准（含「项目」「汇总」）
             outputSheets.clear();

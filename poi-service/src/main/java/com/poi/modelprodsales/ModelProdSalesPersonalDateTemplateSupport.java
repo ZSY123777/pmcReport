@@ -1,5 +1,6 @@
 package com.poi.modelprodsales;
 
+import com.poi.modelprodsales.integrate.ModelProdSalesColumnWidths;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesPeriodWindow;
 import org.apache.poi.ss.usermodel.BorderStyle;
@@ -864,9 +865,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
     private static void applyColumnWidths(Sheet sheet, DateCols cols, int bizCol) {
         int[] widths = new int[cols.totalCols];
         for (int c = 0; c < cols.fixedCount; c++) {
-            String header = c < ModelProdSalesHeaderCatalog.fillFixedHeaders().length
-                    ? ModelProdSalesHeaderCatalog.fillFixedHeaders()[c] : "";
-            widths[c] = fixedColWidthChars(header, c == bizCol) * 256;
+            widths[c] = fixedColWidthChars(c, c == bizCol) * 256;
         }
         for (int c = cols.historyStart; c < cols.weekStart; c++) {
             widths[c] = 10 * 256;
@@ -881,26 +880,27 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         applyHistoryWeekOutlineCollapsed(sheet, cols, widths);
     }
 
-    /**
-     * 产销数据模板固定列宽（字符数）。机种/大机种/业务分类明显加宽，其余按内容略放宽，避免「全列同宽」。
-     */
-    private static int fixedColWidthChars(String header, boolean isBizCol) {
-        if (isBizCol || "业务分类".equals(header)) {
-            return 21;
+    /** 业务分类左侧最后一列（0-based）。没有业务分类列时不分组。 */
+    private static int bizGroupEnd(DateCols cols) {
+        int bizCol = ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
+        if (bizCol <= 0) {
+            return -1;
         }
-        if ("机种-DP/MRP".equals(header) || "大机种".equals(header)
-                || "WIP(换算成模块产出)".equals(header)) {
-            return 18;
+        int end = bizCol - 1;
+        if (cols != null && cols.fixedCount > 0) {
+            end = Math.min(end, cols.fixedCount - 1);
         }
-        if ("项目号".equals(header) || "上月未开工单".equals(header)) {
-            return 14;
+        return end;
+    }
+
+    /** 与厂别表同一套 A–S 字符宽。业务分类在 S，不参与左侧组合。 */
+    private static int fixedColWidthChars(int col0, boolean isBizCol) {
+        if (col0 >= 0 && col0 < ModelProdSalesColumnWidths.FIXED_COL_CHARS.length) {
+            return ModelProdSalesColumnWidths.FIXED_COL_CHARS[col0];
         }
-        if ("配置".equals(header) || "客户".equals(header) || "平台".equals(header)
-                || "量产PC".equals(header) || "RD/智禾 PC".equals(header)) {
-            return 12;
-        }
-        if ("PIC版本".equals(header) || "SM/MM".equals(header) || "部门".equals(header)) {
-            return 10;
+        if (isBizCol && ModelProdSalesColumnWidths.FIXED_COL_CHARS.length > 0) {
+            return ModelProdSalesColumnWidths.FIXED_COL_CHARS[
+                    ModelProdSalesColumnWidths.FIXED_COL_CHARS.length - 1];
         }
         return 11;
     }
@@ -951,6 +951,13 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             col.setCustomWidth(true);
             if (c < fixedHidden.length && fixedHidden[c]) {
                 col.setHidden(true);
+            }
+            // 项目信息 A–R 一组可折叠；S（业务分类）不进组，折叠后仍可见
+            int groupEnd = bizGroupEnd(cols);
+            if (groupEnd >= 0 && c <= groupEnd
+                    && !(c < fixedHidden.length && fixedHidden[c])) {
+                col.setOutlineLevel((short) 1);
+                col.setHidden(false);
             }
             if (hideHistory && c >= cols.historyStart && c < cols.weekStart) {
                 col.setOutlineLevel((short) 1);
