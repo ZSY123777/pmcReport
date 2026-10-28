@@ -64,10 +64,10 @@ export const FORM_TABLE_COLUMNS = [
   { prop: 'arriveThailandDate', label: '到泰国厂区日期' },
   { prop: 'customsSummary', label: '报关资料', tip: '整单汇总：全有 / 部分有 / 全无（按明细行报关有无）' },
   { prop: 'lineCount', label: '明细行数' },
+  { prop: 'remark', label: '备注', width: 180, tip: '物料管理员对整张表单的评论，可在表单列表直接填写' },
   { prop: 'lastStatusAt', label: '最近状态变更' },
-  { prop: 'remark', label: '表单备注', width: 180, tip: '物料管理员对整张表单的评论，可在表单列表直接填写' },
   { prop: 'createdBy', label: '创建人', width: 108, align: 'center' },
-  { prop: 'createdAt', label: '创建时间', tip: '默认按此列倒序' }
+  { prop: 'createdAt', label: '创建时间', width: 176, tip: '默认按此列倒序' }
 ].map(col => ({
   ...col,
   // 列上写了 width 就用它；否则按列名自动算

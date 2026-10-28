@@ -237,7 +237,8 @@ public class OutThFormChangeNotifyService {
                 || (formRow != null && !formRow.isEmpty());
         if (!hasBody) return;
         boolean groupImage = configService.shouldPushImage();
-        boolean dmImage = configService.isDmEventOn(FeishuPmcNotifyConfigService.EVENT_CREATED_IMAGE);
+        boolean dmImage = configService.isDmEventOn(FeishuPmcNotifyConfigService.EVENT_CREATED_IMAGE)
+                || configService.isDmAdminEventOn(FeishuPmcNotifyConfigService.EVENT_CREATED_IMAGE);
         if (!groupImage && !dmImage) return;
         String hint = FeishuPushOutboxService.imagePayloadHint(formNo);
         if (groupImage) {
@@ -266,42 +267,83 @@ public class OutThFormChangeNotifyService {
     }
 
     private void enqueueCreatorCard(String eventKey, String formNo, String cardJson, String creatorUsername) {
+        enqueueDmCardRouted(eventKey, formNo, cardJson, creatorUsername, true);
+    }
+
+    /** 私信卡片（互动卡片）按「创建人」「物料管理员」两组独立开关路由。 */
+    private void enqueueDmCard(String eventKey, String formNo, String cardJson, String creatorUsername) {
+        enqueueDmCardRouted(eventKey, formNo, cardJson, creatorUsername, false);
+    }
+
+    /**
+     * 统一路由：创建人 / 物料管理员两组开关分别判断。
+     * - 两者都开 → 「创建人+物料管理员」dm 通道（按 open_id 去重）；
+     * - 只开创建人 → dm_creator；只开物料管理员 → dm_admin；
+     * - 都关 → 记一条未推送。
+     *
+     * @param fresh true 表示每次都入队（状态变更等可重复事件）；
+     *              false 按 单号+事项+通道 去重（新建/拆合/删除等一次性事件）。
+     */
+    private void enqueueDmCardRouted(String eventKey, String formNo, String cardJson,
+                                     String creatorUsername, boolean fresh) {
         if (!StringUtils.hasText(cardJson)) return;
         try {
-            String block = configService.creatorDmBlockReason(creatorUsername, eventKey);
-            if (StringUtils.hasText(block)) {
-                log.warn("飞书创建人卡片私信跳过 event={} formNo={} reason={}", eventKey, formNo, block);
+            boolean toCreator = configService.isDmEventOn(eventKey);
+            boolean toAdmin = configService.isDmAdminEventOn(eventKey);
+            if (!toCreator && !toAdmin) {
+                recordSkipped(eventKey, formNo, FeishuPushOutboxService.CHANNEL_DM,
+                        FeishuPushOutboxService.MSG_CARD, cardJson, creatorUsername, "该类私信已关闭");
                 return;
             }
-            outboxService.enqueueFresh(
-                    eventKey,
-                    formNo,
-                    FeishuPushOutboxService.CHANNEL_DM_CREATOR,
-                    FeishuPushOutboxService.MSG_CARD,
-                    cardJson,
-                    creatorUsername);
+            if (toCreator && toAdmin) {
+                enqueueCard(eventKey, formNo, FeishuPushOutboxService.CHANNEL_DM, cardJson, creatorUsername, fresh);
+                return;
+            }
+            if (toCreator) {
+                String block = configService.creatorDmBlockReason(creatorUsername, eventKey);
+                if (StringUtils.hasText(block)) {
+                    log.warn("飞书创建人卡片私信跳过 event={} formNo={} reason={}", eventKey, formNo, block);
+                    recordSkipped(eventKey, formNo, FeishuPushOutboxService.CHANNEL_DM_CREATOR,
+                            FeishuPushOutboxService.MSG_CARD, cardJson, creatorUsername, block);
+                    return;
+                }
+                enqueueCard(eventKey, formNo, FeishuPushOutboxService.CHANNEL_DM_CREATOR, cardJson, creatorUsername, fresh);
+                return;
+            }
+            String block = configService.adminDmBlockReason(eventKey);
+            if (StringUtils.hasText(block)) {
+                log.warn("飞书物料管理员卡片私信跳过 event={} formNo={} reason={}", eventKey, formNo, block);
+                recordSkipped(eventKey, formNo, FeishuPushOutboxService.CHANNEL_DM_ADMIN,
+                        FeishuPushOutboxService.MSG_CARD, cardJson, creatorUsername, block);
+                return;
+            }
+            enqueueCard(eventKey, formNo, FeishuPushOutboxService.CHANNEL_DM_ADMIN, cardJson, creatorUsername, fresh);
         } catch (Exception e) {
-            log.warn("飞书创建人卡片私信入队失败 event={} formNo={}: {}", eventKey, formNo, e.getMessage());
+            log.warn("飞书单据卡片私信入队失败 event={} formNo={}: {}", eventKey, formNo, e.getMessage());
         }
     }
 
-    /** 私信卡片（互动卡片）给创建人 + 物料管理员。开关走该类私信，不看群推送开关。 */
-    private void enqueueDmCard(String eventKey, String formNo, String cardJson, String creatorUsername) {
-        if (!StringUtils.hasText(cardJson)) return;
+    private void enqueueCard(String eventKey, String formNo, String channel, String cardJson,
+                             String creatorUsername, boolean fresh) {
+        if (fresh) {
+            outboxService.enqueueFresh(eventKey, formNo, channel,
+                    FeishuPushOutboxService.MSG_CARD, cardJson, creatorUsername);
+        } else {
+            outboxService.enqueue(eventKey, formNo, channel,
+                    FeishuPushOutboxService.MSG_CARD, cardJson, creatorUsername);
+        }
+    }
+
+    /** 私信被跳过（开关关闭 / 创建人未绑定等）也落一条推送记录：status=failed，原因写入 last_error/result_detail。 */
+    private void recordSkipped(String eventKey, String formNo, String channel, String msgType,
+                               String payload, String creatorUsername, String reason) {
         try {
-            if (!configService.isDmEventOn(eventKey)) {
-                log.warn("飞书单据卡片私信跳过 event={} formNo={}（该类私信已关闭）", eventKey, formNo);
-                return;
-            }
-            outboxService.enqueue(
-                    eventKey,
-                    formNo,
-                    FeishuPushOutboxService.CHANNEL_DM,
-                    FeishuPushOutboxService.MSG_CARD,
-                    cardJson,
-                    creatorUsername);
+            outboxService.recordDirect(
+                    FeishuPushOutboxService.BIZ_OUTTH_FORM,
+                    eventKey, formNo, channel, msgType, payload, creatorUsername,
+                    "", false, "未推送：" + (StringUtils.hasText(reason) ? reason.trim() : "未知原因"));
         } catch (Exception e) {
-            log.warn("飞书单据卡片私信入队失败 event={} formNo={}: {}", eventKey, formNo, e.getMessage());
+            log.warn("飞书私信跳过记录失败 event={} formNo={}: {}", eventKey, formNo, e.getMessage());
         }
     }
 

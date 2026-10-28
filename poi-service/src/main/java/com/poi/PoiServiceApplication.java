@@ -9,6 +9,8 @@ import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
+import java.util.TimeZone;
+
 /**
  * POI服务启动类
  * 
@@ -30,6 +32,9 @@ public class PoiServiceApplication {
     private String host;
     
     public static void main(String[] args) {
+        // 生产服务器 JVM 默认时区常为 UTC：启动即强制全局北京时间，
+        // 让 LocalDateTime.now()/new Date()/ZoneId.systemDefault() 与数据库 GETDATE()（北京时间）一致。
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
         SpringApplication.run(PoiServiceApplication.class, args);
     }
     

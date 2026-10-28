@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -38,6 +39,13 @@ public class FeishuPushFailService {
     public static final long RETRY_INTERVAL_MINUTES = 1L;
 
     private static final List<String> DEFAULT_ALERT_NAMES = List.of("赖金荣");
+
+    /** 失败重试队列时间统一用北京时间，避免服务器默认时区（UTC）偏 8 小时 */
+    private static final ZoneId ZONE_BEIJING = ZoneId.of("Asia/Shanghai");
+
+    private static LocalDateTime beijingNow() {
+        return LocalDateTime.now(ZONE_BEIJING);
+    }
 
     @Autowired
     private FeishuPushFailLogMapper failLogMapper;
@@ -73,9 +81,9 @@ public class FeishuPushFailService {
         row.setErrorMessage(trimTo(errorMessage, 2000));
         row.setAlertStatus(ALERT_PENDING);
         row.setRetryCount(0);
-        row.setNextRetryAt(LocalDateTime.now().plusMinutes(RETRY_INTERVAL_MINUTES));
+        row.setNextRetryAt(beijingNow().plusMinutes(RETRY_INTERVAL_MINUTES));
         row.setAlertDetail(trimTo("首次失败: " + errorMessage, 1000));
-        row.setCreatedAt(LocalDateTime.now());
+        row.setCreatedAt(beijingNow());
         try {
             failLogMapper.insert(row);
             log.warn("飞书推送失败已入队重试 id={} channel={} event={} formNo={} nextRetryAt={} err={}",
@@ -90,7 +98,7 @@ public class FeishuPushFailService {
      * @return 本次处理条数
      */
     public int consumeDueRetries() {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = beijingNow();
         List<FeishuPushFailLog> due;
         try {
             due = failLogMapper.selectList(new LambdaQueryWrapper<FeishuPushFailLog>()
@@ -147,7 +155,7 @@ public class FeishuPushFailService {
             tryAlert(row);
             return;
         }
-        row.setNextRetryAt(LocalDateTime.now().plusMinutes(RETRY_INTERVAL_MINUTES));
+        row.setNextRetryAt(beijingNow().plusMinutes(RETRY_INTERVAL_MINUTES));
         row.setAlertStatus(ALERT_PENDING);
         if (!StringUtils.hasText(row.getAlertDetail()) || !row.getAlertDetail().startsWith("首次失败:")) {
             String first = StringUtils.hasText(previousErr) ? previousErr : err;

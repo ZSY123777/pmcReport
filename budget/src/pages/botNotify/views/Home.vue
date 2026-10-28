@@ -417,12 +417,12 @@
                 <div class="bn-form">
                   <div class="bn-form-row">
                     <div class="bn-form-label">
-                      <div class="bn-label">只发给创建人</div>
-                      <div class="bn-help">不发给物料管理员</div>
+                      <div class="bn-label">发给创建人</div>
+                      <div class="bn-help">每一类单独开关，只影响单据创建人</div>
                     </div>
                     <div class="bn-form-control">
                       <div class="bn-dm-switch-list">
-                        <div v-for="ev in creatorDmEvents" :key="'dm-c-' + ev.key" class="bn-dm-switch-row">
+                        <div v-for="ev in dmEventMeta" :key="'dm-c-' + ev.key" class="bn-dm-switch-row">
                           <div class="bn-dm-switch-copy">
                             <div class="bn-dm-switch-title">{{ ev.title }}</div>
                             <div class="bn-help">{{ ev.detail }}</div>
@@ -434,30 +434,30 @@
                             @change="(on) => setDmEvent(ev.key, on)"
                           />
                         </div>
-                        <p v-if="!creatorDmEvents.length" class="bn-empty">暂无分类</p>
+                        <p v-if="!dmEventMeta.length" class="bn-empty">暂无分类</p>
                       </div>
                     </div>
                   </div>
                   <div class="bn-form-row">
                     <div class="bn-form-label">
-                      <div class="bn-label">创建人 + 物料管理员</div>
-                      <div class="bn-help">两类人都会收到</div>
+                      <div class="bn-label">发给物料管理员</div>
+                      <div class="bn-help">每一类单独开关，只影响物料管理员；与创建人互不影响</div>
                     </div>
                     <div class="bn-form-control">
                       <div class="bn-dm-switch-list">
-                        <div v-for="ev in bothDmEvents" :key="'dm-b-' + ev.key" class="bn-dm-switch-row">
+                        <div v-for="ev in dmEventMeta" :key="'dm-b-' + ev.key" class="bn-dm-switch-row">
                           <div class="bn-dm-switch-copy">
                             <div class="bn-dm-switch-title">{{ ev.title }}</div>
                             <div class="bn-help">{{ ev.detail }}</div>
                           </div>
                           <el-switch
-                            :model-value="isDmEventOn(ev.key)"
+                            :model-value="isDmAdminEventOn(ev.key)"
                             active-text="开"
                             inactive-text="关"
-                            @change="(on) => setDmEvent(ev.key, on)"
+                            @change="(on) => setDmAdminEvent(ev.key, on)"
                           />
                         </div>
-                        <p v-if="!bothDmEvents.length" class="bn-empty">暂无分类</p>
+                        <p v-if="!dmEventMeta.length" class="bn-empty">暂无分类</p>
                       </div>
                     </div>
                   </div>
@@ -833,6 +833,7 @@ const dmForm = reactive({
   botName: '',
   enabled: false,
   events: [],
+  adminEvents: [],
   personIds: []
 })
 
@@ -868,15 +869,12 @@ const DEFAULT_TEMPLATES = {
 
 const currentBot = computed(() => bots.value.find((b) => b.id === activeBotId.value) || null)
 const showTemplates = computed(() => form.featureCode === 'outth_form')
-const creatorDmEvents = computed(() =>
-  (dmEventMeta.value || []).filter((ev) => ev.audience === 'creator')
-)
-const bothDmEvents = computed(() =>
-  (dmEventMeta.value || []).filter((ev) => ev.audience !== 'creator')
-)
-
 function isDmEventOn(key) {
   return dmForm.events.includes(key)
+}
+
+function isDmAdminEventOn(key) {
+  return dmForm.adminEvents.includes(key)
 }
 
 function setDmEvent(key, on) {
@@ -884,7 +882,15 @@ function setDmEvent(key, on) {
   if (on) next.add(key)
   else next.delete(key)
   dmForm.events = [...next]
-  dmForm.enabled = dmForm.events.length > 0
+  dmForm.enabled = dmForm.events.length > 0 || dmForm.adminEvents.length > 0
+}
+
+function setDmAdminEvent(key, on) {
+  const next = new Set(dmForm.adminEvents)
+  if (on) next.add(key)
+  else next.delete(key)
+  dmForm.adminEvents = [...next]
+  dmForm.enabled = dmForm.events.length > 0 || dmForm.adminEvents.length > 0
 }
 
 const dmSenderLabel = computed(() => {
@@ -996,6 +1002,7 @@ function applyDmFromBot(bot) {
     dmForm.botName = ''
     dmForm.enabled = false
     dmForm.events = []
+    dmForm.adminEvents = []
     dmForm.personIds = []
     return
   }
@@ -1004,7 +1011,8 @@ function applyDmFromBot(bot) {
   const channels = Array.isArray(bot.pushChannels) ? bot.pushChannels : []
   dmForm.enabled = channels.includes('dm')
   dmForm.events = Array.isArray(bot.dmEvents) ? [...bot.dmEvents] : []
-  dmForm.enabled = dmForm.events.length > 0
+  dmForm.adminEvents = Array.isArray(bot.dmAdminEvents) ? [...bot.dmAdminEvents] : []
+  dmForm.enabled = dmForm.events.length > 0 || dmForm.adminEvents.length > 0
   dmForm.personIds = []
   if (!dmTestEvent.value && events.value.length) {
     dmTestEvent.value = events.value[0].key
@@ -1102,7 +1110,7 @@ async function saveCurrentBot() {
   try {
     // 群配置不改私信：保留现有 dm 通道与收件人
     const channels = groupChannelsOnly(form.pushChannels)
-    if (dmForm.botId === form.id && dmForm.events.length) channels.push('dm')
+    if (dmForm.botId === form.id && (dmForm.events.length || dmForm.adminEvents.length)) channels.push('dm')
     else if (dmForm.botId !== form.id) {
       const current = bots.value.find((b) => b.id === form.id)
       if (Array.isArray(current?.pushChannels) && current.pushChannels.includes('dm')) {
@@ -1140,10 +1148,11 @@ async function saveDmConfig() {
   try {
     const outth = bots.value.find((b) => b.id === dmForm.botId)
     const channels = groupChannelsOnly(outth?.pushChannels || ['text', 'image'])
-    if (dmForm.events.length) channels.push('dm')
+    if (dmForm.events.length || dmForm.adminEvents.length) channels.push('dm')
     applyView(await updateBot(dmForm.botId, {
       pushChannels: channels,
-      dmEvents: [...dmForm.events]
+      dmEvents: [...dmForm.events],
+      dmAdminEvents: [...dmForm.adminEvents]
     }), activeBotId.value)
     ElMessage.success('外发泰国私信已保存')
   } catch (e) {
