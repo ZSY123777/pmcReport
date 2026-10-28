@@ -365,6 +365,11 @@ public class PpSheetBrowser {
             periodMap.putIfAbsent(colNo, periodOf(r));
             String rk = rowKey(r);
             Map<String, Object> row = rowMap.computeIfAbsent(rk, k -> metaRow(r, sheetKind));
+            String periodKind = str(r.get("PeriodKind"));
+            boolean weekCell = "WEEK".equalsIgnoreCase(periodKind);
+            if (KIND_DETAIL.equals(sheetKind) && !weekCell) {
+                continue;
+            }
             Object val = r.get("CellValue");
             if (val != null) {
                 row.put(periodField(colNo),
@@ -389,6 +394,10 @@ public class PpSheetBrowser {
         }
         List<Map<String, Object>> rows = new ArrayList<>(rowMap.values());
         rows.sort(Comparator.comparingInt(r -> intVal(r.get("rowNo"))));
+        if (KIND_DETAIL.equals(sheetKind)) {
+            carryDetailIdentity(rows);
+            PpDetailProcessSub.clearOnNonPlanOutputRows(rows);
+        }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("fixedColumns", fixedCols);
         out.put("periodColumns", periodColumns);
@@ -851,6 +860,11 @@ public class PpSheetBrowser {
         return "p" + colNo;
     }
 
+    /** 合并行在库里常只有首行有 PC/项目等，向下补齐后再展示/联动。 */
+    private static void carryDetailIdentity(List<Map<String, Object>> rows) {
+        PpDetailMetaCarry.fillList(rows);
+    }
+
     private static PeriodCol periodOf(Map<String, Object> r) {
         PeriodCol pc = new PeriodCol();
         pc.colNo = intVal(r.get("PeriodColNo"));
@@ -930,9 +944,7 @@ public class PpSheetBrowser {
                     continue;
                 }
                 BigDecimal sum = sumWeekValues(row, weekByCol, year, 0);
-                if (sum != null) {
-                    row.put(periodField(yt[0]), formatNum(sum));
-                }
+                row.put(periodField(yt[0]), sum != null ? formatNum(sum) : "-");
             }
             for (int[] mt : monthTargets) {
                 int month = mt[1];
@@ -941,9 +953,7 @@ public class PpSheetBrowser {
                     continue;
                 }
                 BigDecimal sum = sumWeekValues(row, weekByCol, bandYear, month);
-                if (sum != null) {
-                    row.put(periodField(mt[0]), formatNum(sum));
-                }
+                row.put(periodField(mt[0]), sum != null ? formatNum(sum) : "-");
             }
         }
     }
@@ -1087,6 +1097,9 @@ public class PpSheetBrowser {
         BigDecimal b = toDecimal(o);
         if (b == null) {
             return o == null ? "" : String.valueOf(o);
+        }
+        if (b.compareTo(BigDecimal.ZERO) == 0) {
+            return "-";
         }
         b = b.stripTrailingZeros();
         boolean neg = b.signum() < 0;

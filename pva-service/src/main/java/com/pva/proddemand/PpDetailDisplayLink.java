@@ -42,7 +42,7 @@ final class PpDetailDisplayLink {
             return;
         }
         Map<String, BigDecimal> yields = parseYields((Map<String, String>) grid.get("yieldRates"));
-        Map<String, Set<String>> manual = snapshotManual(rows, weeks);
+        Map<String, Set<String>> manual = snapshotManual(rows, weeks, today);
         link(rows, weeks, yields, today, manual);
     }
 
@@ -60,7 +60,8 @@ final class PpDetailDisplayLink {
         return out;
     }
 
-    private static Map<String, Set<String>> snapshotManual(List<Map<String, Object>> rows, List<WeekCol> weeks) {
+    private static Map<String, Set<String>> snapshotManual(List<Map<String, Object>> rows, List<WeekCol> weeks,
+                                                          LocalDate benchmark) {
         Map<String, Set<String>> manual = new HashMap<>();
         for (Map<String, Object> row : rows) {
             String id = rowId(row);
@@ -75,7 +76,13 @@ final class PpDetailDisplayLink {
                 if (formulaRow) {
                     boolean noted = notes != null && notes.containsKey(w.key)
                             && !str(notes.get(w.key)).isEmpty();
-                    if (noted) {
+                    boolean past = w.date != null && benchmark != null && !w.date.isAfter(benchmark);
+                    if ("PO".equals(itemKind(row))) {
+                        // 库里有 Plan Output 数（含导入公式缓存）则展示库值，空周才联动 RI/PI
+                        if (noted || q != null) {
+                            manual.computeIfAbsent(id, k -> new HashSet<>()).add(w.key);
+                        }
+                    } else if (noted || (past && q != null)) {
                         manual.computeIfAbsent(id, k -> new HashSet<>()).add(w.key);
                     }
                 } else {
@@ -102,7 +109,7 @@ final class PpDetailDisplayLink {
             trios.computeIfAbsent(trioKey(row), k -> new ArrayList<>()).add(row);
         }
         writePo(trios, weeks, yields, today, manual);
-        linkModuleInputs(rows, weeks, manual);
+        linkModuleInputs(rows, weeks, today, manual);
         writePo(trios, weeks, yields, today, manual);
     }
 
@@ -118,35 +125,36 @@ final class PpDetailDisplayLink {
             int cycle = cycleOfGroup(list, po);
             for (int i = 0; i < weeks.size(); i++) {
                 WeekCol col = weeks.get(i);
+                // 过去周 Plan Output 只展示库内/导入实际值，不做 RI/PI 联动
+                if (col.date != null && today != null && !col.date.isAfter(today)) {
+                    continue;
+                }
                 int src = i + cycle;
                 if (src < 0 || src >= weeks.size()) {
                     continue;
                 }
                 WeekCol srcCol = weeks.get(src);
                 LocalDate shifted = srcCol.date;
-                if (shifted == null || col.date == null) {
+                if (shifted == null) {
                     continue;
                 }
                 Object val = "-";
-                BigDecimal y = PpYieldMatch.lookup(yields, po, shifted);
-                BigDecimal n;
-                if (!col.date.isAfter(today)) {
-                    n = ri == null ? null : qtyAt(ri, srcCol.key);
-                    if (n == null) {
-                        n = pi == null ? null : qtyAt(pi, srcCol.key);
-                    }
+                if (!shifted.isAfter(today)) {
+                    BigDecimal n = ri == null ? null : qtyAt(ri, srcCol.key);
+                    val = n == null ? "-" : formatNum(n);
                 } else {
-                    n = pi == null ? null : qtyAt(pi, srcCol.key);
-                }
-                if (n != null && y != null) {
-                    val = formatNum(n.multiply(y));
+                    BigDecimal n = pi == null ? null : qtyAt(pi, srcCol.key);
+                    BigDecimal y = PpYieldMatch.lookup(yields, po, shifted);
+                    if (n != null && y != null) {
+                        val = formatNum(n.multiply(y));
+                    }
                 }
                 setIfFormula(po, col.key, val, manual);
             }
         }
     }
 
-    private static void linkModuleInputs(List<Map<String, Object>> rows, List<WeekCol> weeks,
+    private static void linkModuleInputs(List<Map<String, Object>> rows, List<WeekCol> weeks, LocalDate today,
                                            Map<String, Set<String>> manual) {
         Map<String, List<Map<String, Object>>> buckets = new LinkedHashMap<>();
         for (Map<String, Object> row : rows) {
@@ -179,6 +187,9 @@ final class PpDetailDisplayLink {
                 if (modules.size() == 1) {
                     for (int i = 0; i < weeks.size(); i++) {
                         WeekCol col = weeks.get(i);
+                        if (col.date != null && today != null && !col.date.isAfter(today)) {
+                            continue;
+                        }
                         Object val = "-";
                         if (sameFactory(mod.get("BatchQty"), optical.get("BatchQty"))) {
                             BigDecimal n = qtyAt(optical, col.key);
@@ -196,6 +207,9 @@ final class PpDetailDisplayLink {
                     Map<String, Object> other = modules.get(0) == base ? modules.get(1) : modules.get(0);
                     for (int i = 0; i < weeks.size(); i++) {
                         WeekCol col = weeks.get(i);
+                        if (col.date != null && today != null && !col.date.isAfter(today)) {
+                            continue;
+                        }
                         boolean baseManual = isManual(base, col.key, manual);
                         boolean otherManual = other != null && isManual(other, col.key, manual);
                         if (!baseManual && other != null && !otherManual
@@ -296,7 +310,15 @@ final class PpDetailDisplayLink {
     }
 
     private static boolean sameFactory(Object a, Object b) {
-        return PpFactoryField.sameFactory(PpFactoryField.factoryKey(a), PpFactoryField.factoryKey(b));
+        String x = PpFactoryField.factoryKey(a);
+        String y = PpFactoryField.factoryKey(b);
+        if (x.isEmpty() || y.isEmpty()) {
+            return false;
+        }
+        if (x.equalsIgnoreCase(y)) {
+            return true;
+        }
+        return PpFactoryField.isBaselineFactory(x) && PpFactoryField.isBaselineFactory(y);
     }
 
     private static List<WeekCol> weekColumns(List<Map<String, Object>> periodColumns) {
@@ -355,6 +377,9 @@ final class PpDetailDisplayLink {
     private static String formatNum(BigDecimal n) {
         if (n == null) {
             return "";
+        }
+        if (n.compareTo(BigDecimal.ZERO) == 0) {
+            return "-";
         }
         BigDecimal s = n.stripTrailingZeros();
         if (s.scale() <= 0) {

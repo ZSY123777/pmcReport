@@ -48,5 +48,14 @@ class PpFixedPeriodLayoutTest {
                 (a, b) -> a));
         assertEquals("2026 Total", labels.get("p14"));
         assertEquals("2026/10/15", labels.get("p53"));
+        assertTrue(labels.containsValue("JAN-27"));
+        assertEquals(PpFixedPeriodLayout.colNoForMonthBand("JAN-27", 2026, false),
+                PpFixedPeriodLayout.colNoForMonthBand("FEB-27", 2026, false) - 1);
+    }
+
+    @Test
+    void monthBandLabelUsesEnglishTag() {
+        assertEquals("DEC-27", PpFixedPeriodLayout.monthBandLabel(LocalDate.of(2027, 12, 22)));
+        assertEquals("JAN-27", PpFixedPeriodLayout.monthBandLabel(LocalDate.of(2027, 1, 8)));
     }
 }

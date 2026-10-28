@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class PpProjectLineCanonTest {
 
     @Test
-    void canonSeparatesLineType() {
+    void prefersMfgProcessSubAndJoin() {
         Map<String, Object> mfg = Map.of(
                 "RowNo", 2,
                 "ProjectName", "P1",
@@ -29,11 +29,10 @@ class PpProjectLineCanonTest {
                 "ProcessSub", "0",
                 "JoinColB", "KEY-LAB");
         Map<String, Map<String, Object>> canon = PpProjectLineCanon.index(List.of(lab, mfg));
-        assertEquals(2, canon.size());
-        Map<String, Object> labOut = PpProjectLineCanon.exportMeta(lab, canon);
-        assertEquals("0", String.valueOf(labOut.get("ProcessSub")));
-        assertEquals("KEY-LAB", String.valueOf(labOut.get("JoinColB")));
-        assertEquals("LAB", String.valueOf(labOut.get("LineType")));
+        Map<String, Object> out = PpProjectLineCanon.exportMeta(lab, canon);
+        assertEquals("-4", String.valueOf(out.get("ProcessSub")));
+        assertEquals("KEY-MFG", String.valueOf(out.get("JoinColB")));
+        assertEquals("LAB", String.valueOf(out.get("LineType")));
 
         Map<String, Object> labWithCycle = new LinkedHashMap<>(lab);
         labWithCycle.put("ProcessSub", "2");
@@ -42,11 +41,11 @@ class PpProjectLineCanonTest {
     }
 
     @Test
-    void dedupesWithinSameLineType() {
+    void dedupesYieldToOneRowPerProjectProcess() {
         List<Map<String, Object>> rows = List.of(
                 Map.of("RowNo", 1, "ProjectName", "A", "ProjectCode", "1", "ProcessStage", "Module", "LineType", "LAB"),
-                Map.of("RowNo", 2, "ProjectName", "A", "ProjectCode", "1", "ProcessStage", "Module", "LineType", "MFG"),
-                Map.of("RowNo", 3, "ProjectName", "A", "ProjectCode", "1", "ProcessStage", "Module", "LineType", "MFG"));
-        assertEquals(2, PpProjectLineCanon.dedupeYieldRows(rows).size());
+                Map.of("RowNo", 2, "ProjectName", "A", "ProjectCode", "1", "ProcessStage", "Module", "LineType", "MFG"));
+        assertEquals(1, PpProjectLineCanon.dedupeYieldRows(rows).size());
+        assertEquals(2, PpProjectLineCanon.dedupeYieldRows(rows).get(0).get("RowNo"));
     }
 }

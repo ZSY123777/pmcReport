@@ -1,0 +1,12 @@
+﻿from pathlib import Path
+t = Path('pva-service/src/main/java/com/pva/proddemand/PpExportXmlFill.java').read_text(encoding='utf-8')
+i = t.find('findHeaderDateXf')
+print('count', t.count('findHeaderDateXf'))
+print(t[i:i+900])
+print('==== ensure ====')
+j = t.find('private static int[] ensureDateStyles')
+print(t[j:j+900])
+print('==== formula ====')
+f = Path('pva-service/src/main/java/com/pva/proddemand/PpDetailPeriodFormulas.java').read_text(encoding='utf-8')
+k = f.find('yieldVal')
+print(f[k-80:k+280])

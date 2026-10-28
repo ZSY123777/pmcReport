@@ -41,18 +41,33 @@ class PpExportTemplateTrimTest {
     }
 
     @Test
-    void importStripKeepsFormulaAndDropsCachedValue() {
-        String xml = "<sheetData><row r=\"6\">"
-                + "<c r=\"A6\"><v>PC1</v></c>"
-                + "<c r=\"AY6\" s=\"5\"><f>OFFSET(AY5,0,$K6)</f><v>212</v></c>"
-                + "<c r=\"AZ6\"><v>85</v></c>"
-                + "</row></sheetData>";
-        String out = PpExportTemplateTrim.dropCellsWithoutValue(xml, 0, true);
-        assertTrue(out.contains("<v>PC1</v>"));
-        assertTrue(out.contains("<f>OFFSET(AY5,0,$K6)</f>"));
-        assertTrue(out.contains("AY6"));
-        assertFalse(out.contains("<v>212</v>"));
-        assertTrue(out.contains("<v>85</v>"));
+    void keepPcSheetsStripsPivotAndExtraSheets() throws Exception {
+        Path file = Path.of("data/pp-upload/pp-live-test/202610W3.xlsx");
+        assumeTrue(Files.isRegularFile(file), "sample upload missing");
+        byte[] pc = PpExportTemplateTrim.finalizePcExport(PpExportTemplateTrim.keepPcSheets(Files.readAllBytes(file)));
+        try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(new ByteArrayInputStream(pc))) {
+            java.util.zip.ZipEntry e;
+            while ((e = zis.getNextEntry()) != null) {
+                String n = e.getName();
+                assertFalse(n.startsWith("xl/pivotTables/"), n);
+                assertFalse(n.startsWith("xl/pivotCache/"), n);
+            }
+        }
+        String wb = new String(readZipEntry(pc, "xl/workbook.xml"), java.nio.charset.StandardCharsets.UTF_8);
+        assertFalse(wb.contains("总结"), wb);
+        assertFalse(wb.contains("pivotCaches"), wb);
+    }
+
+    private static byte[] readZipEntry(byte[] xlsx, String name) throws Exception {
+        try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(new ByteArrayInputStream(xlsx))) {
+            java.util.zip.ZipEntry e;
+            while ((e = zis.getNextEntry()) != null) {
+                if (name.equals(e.getName())) {
+                    return zis.readAllBytes();
+                }
+            }
+        }
+        throw new AssertionError("missing " + name);
     }
 
     @Test
@@ -85,7 +100,8 @@ class PpExportTemplateTrimTest {
             assertNotNull(detail);
             Row yieldRow = yield.getRow(3);
             assertTrue(yieldRow == null || yieldRow.getLastCellNum() < 400);
-            assertTrue(yieldRow == null || yieldRow.getLastCellNum() < 400);
+            assertFalse(sheetHasFormula(detail));
+            assertFalse(sheetHasFormula(yield));
         }
     }
 

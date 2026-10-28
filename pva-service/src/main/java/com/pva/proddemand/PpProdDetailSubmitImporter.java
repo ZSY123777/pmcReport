@@ -112,6 +112,7 @@ public class PpProdDetailSubmitImporter {
             List<Object[]> metaUpdates = new ArrayList<>();
 
             PpSheetLayout layout = PpSheetLayout.forYieldOrDetailHeader(header);
+            PpVersionPeriodLayout.Context periodLayout = PpVersionPeriodLayout.fromVersion(fileVersion);
             int lastRow = Math.min(detail.getLastRowNum(),
                     PpDetailImportBounds.lastImportableRow0(detail, layout));
             for (int r = DATA_START_ROW; r <= lastRow; r++) {
@@ -138,7 +139,8 @@ public class PpProdDetailSubmitImporter {
                         skipped++;
                         continue;
                     }
-                    NewDetailRow neu = readNewRow(importer, ev, layout, row, item, restrictPc, periods, errors, r);
+                    NewDetailRow neu = readNewRow(importer, ev, layout, row, item, restrictPc, periods,
+                            periodLayout, errors, r);
                     if (neu != null) {
                         fresh.add(neu);
                     }
@@ -155,29 +157,28 @@ public class PpProdDetailSubmitImporter {
                 matched++;
                 boolean rowChanged = false;
                 java.time.LocalDate today = PpWeekWindow.today();
-                java.time.LocalDate openFrom = PpWeekWindow.editableFrom(today);
                 for (PpPeriodHeader ph : periods) {
-                    if (!PpPeriodHeader.KIND_WEEK.equals(ph.kind)) {
+                    int storedCol = storedWeekColNo(ph, periodLayout);
+                    if (storedCol <= 0) {
                         continue;
                     }
                     boolean formula = importer.isFormulaCellPublic(row, ph.colNo - 1);
-                    String key = qtyKey(rowNo, ph.colNo);
+                    String key = qtyKey(rowNo, storedCol);
                     String excelNote = PpDetailNotes.normalize(PpDetailNotes.textOf(row.getCell(ph.colNo - 1)));
                     String dbNote = dbNotes.getOrDefault(key, "");
                     boolean noteChanged = !excelNote.equals(dbNote);
                     BigDecimal excelQty = formula ? null : importer.decimalPublic(row, ph.colNo - 1, ev);
-                    if (formula && !noteChanged) {
+                    WeekPatchOutcome outcome = weekQtyPatchOutcome(ph, today, formula, noteChanged, excelQty,
+                            dbQty.get(key));
+                    if (outcome == WeekPatchOutcome.UNCHANGED) {
                         continue;
                     }
-                    if (!formula && sameQty(excelQty, dbQty.get(key)) && !noteChanged) {
-                        continue;
-                    }
-                    if (!PpWeekWindow.openForEdit(ph.periodDate, today)) {
+                    if (outcome == WeekPatchOutcome.SKIP_CLOSED) {
                         skippedClosed++;
                         continue;
                     }
                     pending.add(new Object[]{excelQty, PpDetailNotes.dbValue(excelNote), uploadUser, fileVersion,
-                            rowNo, ph.colNo, hit.item});
+                            rowNo, storedCol, hit.item});
                     rowChanged = true;
                 }
                 if (rowChanged) {
@@ -195,12 +196,13 @@ public class PpProdDetailSubmitImporter {
             }
             Timestamp touch = Timestamp.from(Instant.now());
             long batchId = lastImportBatchId(uploadUser, fileVersion);
+            java.sql.Date openFrom = java.sql.Date.valueOf(PpWeekWindow.editableFrom(PpWeekWindow.today()));
             for (Object[] u : pending) {
                 int n = jdbc.update(
                         "UPDATE dbo.PP_ProdDetail SET QtyValue=?, NoteText=?, UploadTime=?, SubmitBy=?, SubmitTime=? "
                                 + "WHERE UploadUser=? AND VersionNo=? AND RowNo=? AND PeriodColNo=? AND Item=? "
-                                + "AND PeriodKind='WEEK'",
-                        u[0], u[1], touch, submitBy, touch, u[2], u[3], u[4], u[5], u[6]);
+                                + "AND PeriodKind='WEEK' AND (PeriodDate IS NULL OR PeriodDate >= ?)",
+                        u[0], u[1], touch, submitBy, touch, u[2], u[3], u[4], u[5], u[6], openFrom);
                 if (n == 0 && (u[0] != null || u[1] != null)) {
                     insertWeekQty(uploadUser, fileVersion, touch, batchId,
                             rowMeta(uploadUser, fileVersion, (Integer) u[4]),
@@ -240,7 +242,7 @@ public class PpProdDetailSubmitImporter {
                     }
                     if (!any && anchor != null) {
                         insertWeekQty(uploadUser, fileVersion, touch, batchId, sample.meta, rowNo,
-                                anchor.colNo, stdItem, periods, null, null);
+                                storedWeekColNo(anchor, periodLayout), stdItem, periods, null, null);
                     }
                 }
                 inserted++;
@@ -287,6 +289,7 @@ public class PpProdDetailSubmitImporter {
                 restrictPc);
         Map<String, LineHit> index = loadYieldLines(uploadUser, versionNo, restrictPc);
         Map<String, BigDecimal> dbQty = loadYieldQty(uploadUser, versionNo);
+        PpVersionPeriodLayout.Context periodLayout = PpVersionPeriodLayout.fromVersion(versionNo);
         int matched = 0;
         int changedRows = 0;
         java.time.LocalDate today = PpWeekWindow.today();
@@ -339,16 +342,24 @@ public class PpProdDetailSubmitImporter {
             matched++;
             boolean rowChanged = false;
             for (PpPeriodHeader ph : periods) {
+                int storedCol = storedWeekColNo(ph, periodLayout);
+                if (storedCol <= 0) {
+                    continue;
+                }
                 int col0 = ph.colNo - 1;
-                BigDecimal excel = normalizeYield(importer.yieldDecimalPublic(row, col0, ev));
-                String qtyKey = hit.rowNo + ":" + ph.colNo;
+                if (importer.isFormulaCellPublic(row, col0)) {
+                    continue;
+                }
+                BigDecimal excel = normalizeYield(importer.decimalPublic(row, col0, ev));
+                String qtyKey = hit.rowNo + ":" + storedCol;
                 if (sameQty(excel, dbQty.get(qtyKey))) {
                     continue;
                 }
-                if (!PpWeekWindow.openForEdit(ph.periodDate, today)) {
+                if (weekQtyPatchOutcome(ph, today, false, false, excel, dbQty.get(qtyKey))
+                        != WeekPatchOutcome.PATCH) {
                     continue;
                 }
-                pending.add(new Object[] {excel, hit.rowNo, ph.colNo, hit.item});
+                pending.add(new Object[] {excel, hit.rowNo, storedCol, hit.item});
                 rowChanged = true;
             }
             if (rowChanged) {
@@ -361,12 +372,13 @@ public class PpProdDetailSubmitImporter {
     private int applyYieldPending(String uploadUser, String versionNo, String submitBy, Timestamp touch,
                                   List<Object[]> pending) {
         int cells = 0;
+        java.sql.Date openFrom = java.sql.Date.valueOf(PpWeekWindow.editableFrom(PpWeekWindow.today()));
         for (Object[] u : pending) {
             int n = jdbc.update(
                     "UPDATE dbo.PP_Yield SET YieldValue=?, SubmitBy=?, SubmitTime=?, UploadTime=? "
                             + "WHERE UploadUser=? AND VersionNo=? AND RowNo=? AND PeriodColNo=? AND Item=? "
-                            + "AND PeriodKind='WEEK'",
-                    u[0], submitBy, touch, touch, uploadUser, versionNo, u[1], u[2], u[3]);
+                            + "AND PeriodKind='WEEK' AND (PeriodDate IS NULL OR PeriodDate >= ?)",
+                    u[0], submitBy, touch, touch, uploadUser, versionNo, u[1], u[2], u[3], openFrom);
             if (n > 0) {
                 cells++;
             }
@@ -461,6 +473,41 @@ public class PpProdDetailSubmitImporter {
             }
         }
         return weeks;
+    }
+
+    /**
+     * Excel 物理列号可能与库内 PeriodColNo 不一致；按周日期落到固定布局列号，与页面展示一致。
+     */
+    static int storedWeekColNo(PpPeriodHeader ph, PpVersionPeriodLayout.Context layout) {
+        if (ph == null || layout == null) {
+            return ph == null ? -1 : ph.colNo;
+        }
+        int canon = layout.resolveStoredCol(ph);
+        return canon > 0 ? canon : ph.colNo;
+    }
+
+    enum WeekPatchOutcome {
+        UNCHANGED, SKIP_CLOSED, PATCH
+    }
+
+    /**
+     * 个人 Excel 回导：仅相对库里有变化的格；已关闭周（{@link PpWeekWindow#editableFrom} 之前）一律不落库。
+     */
+    static WeekPatchOutcome weekQtyPatchOutcome(PpPeriodHeader ph, java.time.LocalDate today, boolean formula,
+                                                boolean noteChanged, BigDecimal excelQty, BigDecimal dbQty) {
+        if (ph == null || !PpPeriodHeader.KIND_WEEK.equals(ph.kind)) {
+            return WeekPatchOutcome.UNCHANGED;
+        }
+        if (formula && !noteChanged) {
+            return WeekPatchOutcome.UNCHANGED;
+        }
+        if (!formula && sameQty(excelQty, dbQty) && !noteChanged) {
+            return WeekPatchOutcome.UNCHANGED;
+        }
+        if (!PpWeekWindow.openForEdit(ph.periodDate, today)) {
+            return WeekPatchOutcome.SKIP_CLOSED;
+        }
+        return WeekPatchOutcome.PATCH;
     }
 
     private static boolean sameQty(BigDecimal a, BigDecimal b) {
@@ -572,9 +619,10 @@ public class PpProdDetailSubmitImporter {
     private void insertWeekQty(String uploadUser, String versionNo, Timestamp touch, long batchId,
                                Map<String, Object> meta, int rowNo, int periodColNo, String item,
                                List<PpPeriodHeader> periods, BigDecimal qty, String note) {
+        PpVersionPeriodLayout.Context layout = PpVersionPeriodLayout.fromVersion(versionNo);
         PpPeriodHeader ph = null;
         for (PpPeriodHeader p : periods) {
-            if (p.colNo == periodColNo) {
+            if (storedWeekColNo(p, layout) == periodColNo) {
                 ph = p;
                 break;
             }
@@ -714,7 +762,7 @@ public class PpProdDetailSubmitImporter {
 
     private NewDetailRow readNewRow(PpProdDemandImporter importer, FormulaEvaluator ev, PpSheetLayout layout,
                                     Row row, String item, String restrictPc, List<PpPeriodHeader> periods,
-                                    List<String> errors, int rowIdx) {
+                                    PpVersionPeriodLayout.Context periodLayout, List<String> errors, int rowIdx) {
         String excelPc = importer.textPublic(row, layout.pcCol, ev);
         String pcViolation = PpPlanScope.insertPcViolation(restrictPc, excelPc);
         if (pcViolation != null) {
@@ -754,7 +802,11 @@ public class PpProdDetailSubmitImporter {
             if (!PpWeekWindow.openForEdit(ph.periodDate, today)) {
                 continue;
             }
-            cells.add(new Object[] {ph.colNo, qty, note});
+            int storedCol = storedWeekColNo(ph, periodLayout);
+            if (storedCol <= 0) {
+                continue;
+            }
+            cells.add(new Object[] {storedCol, qty, note});
         }
         return new NewDetailRow(item, meta, cells);
     }

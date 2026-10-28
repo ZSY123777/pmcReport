@@ -82,8 +82,8 @@ class PpPcExportLiveTest {
             }
             assertNotNull(detail, "missing detail sheet");
             assertNotNull(findSheetContains(wb, "良率"), "missing yield sheet");
-            assertNotNull(findSheetContains(wb, "Beta"), "missing Beta project sheet");
             assertFalse(wb.isSheetHidden(wb.getSheetIndex(detail)), "detail must be visible");
+            assertFalse(hasPivotParts(bytes), "PC export must not contain pivot tables");
         }
 
         System.out.println("=== PP PC export live ===");
@@ -113,6 +113,20 @@ class PpPcExportLiveTest {
             byte[] vml = zip.get("xl/drawings/" + file);
             if (vml != null && new String(vml, java.nio.charset.StandardCharsets.UTF_8).contains("PvaSubmitProdDemand")) {
                 return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasPivotParts(byte[] xlsx) throws Exception {
+        try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(new ByteArrayInputStream(xlsx))) {
+            java.util.zip.ZipEntry e;
+            while ((e = zis.getNextEntry()) != null) {
+                String n = e.getName();
+                if (n.startsWith("xl/pivotTables/") || n.startsWith("xl/pivotCache/")
+                        || n.contains("pivotCacheDefinition")) {
+                    return true;
+                }
             }
         }
         return false;

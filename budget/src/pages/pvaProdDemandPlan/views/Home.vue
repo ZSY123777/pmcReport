@@ -140,7 +140,7 @@
       show-icon
       :closable="false"
       class="pp-flash"
-      :title="'可改 ' + editableFromLabel + ' 及之后的周（投产明细、良率相同；更早的周默认折叠只读）。Input / Output 可手填；没手填的按分组自动算，公式不提交。有批注时值和批注一起提交。同一份 Excel 含「良率」Sheet 时，可编辑周的良率会一并提交（仅更新库内已有行）。'"
+      :title="'可改 ' + editableFromLabel + ' 及之后的周（网页与 Excel 提交相同；更早的周折叠只读，Excel 里改了也不会写库）。仅本人 PC 行；公式格不提交，手填与批注会提交。含「良率」Sheet 时，可编辑周且库内已有行会一并更新。'"
     />
     <el-alert
       v-if="isPersonalPage && canPcSubmit && !versionEditable"
@@ -150,15 +150,6 @@
       class="pp-flash"
       title="历史版本只读，仅供参考。切回最新版本后才能网页修改、导出或 Excel 导入提交。"
     />
-    <el-alert
-      v-if="isSummaryPage"
-      type="info"
-      show-icon
-      :closable="false"
-      class="pp-flash"
-      title="全员可浏览、可导出全版本 Excel。整表上传仍仅上传或看全部账号。"
-    />
-
     <section class="pp-workbook">
       <nav v-if="sheetTabs.length" class="pp-sheet-bar" aria-label="工作表">
         <button
@@ -456,7 +447,9 @@ import {
 import { PP_DIFF_META_FIELDS } from '../ppDiffMeta'
 import { qtyDisplay, qtyExact, qtyTitle } from '../ppQtyFormat'
 import {
+  editableFromMs,
   foldCutMsFromGridMeta,
+  isWeekOpenForPersonalEdit,
   isWeekPeriodCol,
   normalizePeriodColumns,
   numOf,
@@ -469,12 +462,24 @@ import {
 /** 良率 / 投产明细：首屏分页 + 滚动加载。 */
 const PAGED_SHEET_ROW_LIMIT = 60
 
-/** 与投产明细一致：同一项目+厂区+线别+制程的连续三行合并。制程周期不合并。 */
+/** 三行一组：项目+厂区+线别+制程 相同才合并；制程周期不合并。 */
 const TRIO_KEYS = ['PC', 'ProductFamily', 'PM', 'ProjectName', 'ProjectCode', 'BatchQty', 'LineType', 'ProcessStage']
+const PROJECT_CARRY_KEYS = ['PC', 'ProductFamily', 'PM', 'ProjectName', 'ProjectCode', 'PriorityLevel']
 const MERGE_COLUMN_KEYS = TRIO_KEYS.concat(['PriorityLevel'])
 
 function trioKey(row) {
   return TRIO_KEYS.map((k) => String(row?.[k] ?? '').trim()).join('\u0001')
+}
+
+function trioMergeFilled(key) {
+  const parts = String(key || '').split('\u0001')
+  if (parts.length < 8) return false
+  const projectName = parts[3]
+  const projectCode = parts[4]
+  const batchQty = parts[5]
+  const lineType = parts[6]
+  const process = parts[7]
+  return !!(projectName || projectCode) && !!batchQty && !!lineType && !!process
 }
 
 function trioFilled(key) {
@@ -485,15 +490,10 @@ function carryIdentity(rows) {
   const carry = {}
   return rows.map((row) => {
     const out = { ...row }
-    const named = String(out.ProjectName ?? '').trim() !== '' || String(out.ProjectCode ?? '').trim() !== ''
-    if (named) {
-      TRIO_KEYS.forEach((k) => {
-        if (String(out[k] ?? '').trim() !== '') carry[k] = out[k]
-      })
-      return out
-    }
-    for (const k of TRIO_KEYS) {
-      if (String(out[k] ?? '').trim() === '' && carry[k] !== undefined) out[k] = carry[k]
+    for (const k of PROJECT_CARRY_KEYS) {
+      const v = String(out[k] ?? '').trim()
+      if (v !== '') carry[k] = out[k]
+      else if (carry[k] !== undefined) out[k] = carry[k]
     }
     return out
   })
@@ -507,13 +507,10 @@ function buildTrioSpans(rows) {
     const key = trioKey(rows[i])
     let j = i + 1
     while (j < rows.length && trioKey(rows[j]) === key) j += 1
-    if (trioFilled(key)) {
-      for (let start = i; start + 2 < j; start += 3) {
-        for (const col of MERGE_COLUMN_KEYS) {
-          map[col][start] = 3
-          map[col][start + 1] = 0
-          map[col][start + 2] = 0
-        }
+    if (trioMergeFilled(key) && j - i >= 2) {
+      for (const col of MERGE_COLUMN_KEYS) {
+        map[col][i] = j - i
+        for (let k = i + 1; k < j; k++) map[col][k] = 0
       }
     }
     i = j
@@ -569,6 +566,7 @@ export default {
       sheetHint: '',
       periodFoldFrom: '',
       periodFoldEnabled: true,
+      editableFromApi: '',
       versionWeekStart: '',
       sheetHasMore: false,
       sheetLoadingMore: false,
@@ -637,8 +635,13 @@ export default {
       const latest = this.latestVersion || (this.versionOptions[0] && this.versionOptions[0].value) || ''
       return this.versionNo === latest
     },
+    editableCutMs() {
+      const fromApi = parseIsoLocalMs(this.editableFromApi)
+      if (fromApi != null) return fromApi
+      return editableFromMs()
+    },
     editableFromLabel() {
-      const d = new Date(this.weekAnchorMs())
+      const d = new Date(this.editableCutMs)
       return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
     },
     sheetGridEditable() {
@@ -652,7 +655,7 @@ export default {
           this.excelKeepMs
         )
         if (this.isPersonalPage && this.versionEditable) {
-          return this.weekAnchorMs()
+          return this.editableCutMs
         }
         return fb
       }
@@ -661,7 +664,7 @@ export default {
     detailLinkAnchorMs() {
       const v = parseIsoLocalMs(this.versionWeekStart)
       if (v != null) return v
-      if (this.isPersonalPage && this.versionEditable) return this.weekAnchorMs()
+      if (this.isPersonalPage && this.versionEditable) return this.editableCutMs
       return this.queryAnchorMs
     },
     pastFoldChipText() {
@@ -850,7 +853,8 @@ export default {
         this.sheetTabs = res.data?.data || []
         if (pickFirst && this.sheetTabs.length) {
           const keep = this.sheetTabs.some((t) => t.key === this.activeSheetKey)
-          await this.selectSheet(keep ? this.activeSheetKey : this.sheetTabs[0].key)
+          // 导入/切版本后必须强制重拉，否则同 sheet 会因缓存直接 return
+          await this.selectSheet(keep ? this.activeSheetKey : this.sheetTabs[0].key, true)
         } else if (!this.sheetTabs.length) {
           this.clearSheetGrid()
         }
@@ -860,21 +864,11 @@ export default {
         this.lastError = readPvaError(e)
       }
     },
-    weekAnchorMs() {
-      const d = new Date()
-      const day = d.getDate()
-      const anchor = day >= 22 ? 22 : day >= 15 ? 15 : day >= 8 ? 8 : 1
-      if (anchor === 1) {
-        return new Date(d.getFullYear(), d.getMonth() - 1, 22).getTime()
-      }
-      const prev = anchor === 8 ? 1 : anchor === 15 ? 8 : 15
-      return new Date(d.getFullYear(), d.getMonth(), prev).getTime()
-    },
     isPastPeriodCol(col) {
       if (!isWeekPeriodCol(col)) return false
       const d = parsePeriodColDate(col)
       if (!d) return false
-      const cut = this.isPersonalPage && this.versionEditable ? this.weekAnchorMs() : this.queryAnchorMs
+      const cut = this.isPersonalPage && this.versionEditable ? this.editableCutMs : this.queryAnchorMs
       return d.getTime() < cut
     },
     periodColWidth(col) {
@@ -917,11 +911,11 @@ export default {
     canEditPeriodCell(row, col) {
       if (!this.sheetGridEditable || !this.isWeekEditableCol(col)) return false
       if (this.isPersonalPage && this.versionEditable) {
-        const d = parsePeriodColDate(col)
-        if (!d || d.getTime() < this.weekAnchorMs()) return false
+        if (!isWeekOpenForPersonalEdit(col, this.editableCutMs)) return false
       }
       if (this.activeSheetKind === 'yield') return this.canEditYieldRow(row)
       if (this.activeSheetKind === 'detail') {
+        if (this.isPersonalPage && !this.pcMatchesRow(row)) return false
         const kind = itemKind(row?.Item)
         if (!(kind === 'PI' || kind === 'RI' || kind === 'PO' || kind === 'RO')) return false
         if (this.isFormulaLogicCell(row) && !this.cellNote(row, col)) return false
@@ -939,7 +933,7 @@ export default {
       if (!this.isPersonalPage || !this.sheetGridEditable || this.activeSheetKind !== 'detail') return false
       if (!this.isWeekEditableCol(col)) return false
       const d = parsePeriodColDate(col)
-      if (!d || d.getTime() < this.weekAnchorMs()) return false
+      if (!isWeekOpenForPersonalEdit(col, this.editableCutMs)) return false
       if (this.isFormulaLogicCell(row)) return true
       const kind = itemKind(row?.Item)
       return kind === 'PI' || kind === 'RI' || kind === 'PO' || kind === 'RO'
@@ -1177,6 +1171,7 @@ export default {
         for (const row of this.sheetRows) refreshDetailRollups(row, this.periodColumns)
       }
       this.detailLinkTick += 1
+      this.$nextTick(() => this.$refs.sheetTable?.doLayout?.())
     },
     yieldAt(row, date) {
       return yieldAtRow(row, date, this.yieldRates)
@@ -1192,7 +1187,7 @@ export default {
         this.lastSubmit = `网页提交：${d.submitter || this.submitterName} · 更新 ${d.cellsPatched || changes.length} 格`
         ElMessage.success('提交成功')
         this.pendingChanges = {}
-        await this.selectSheet(this.activeSheetKey)
+        await this.selectSheet(this.activeSheetKey, true)
       } catch (e) {
         this.lastError = readPvaError(e)
         ElMessage.error(this.lastError)
@@ -1214,7 +1209,8 @@ export default {
     sheetPagingParams(kind, rowOffset) {
       if (this.isPersonalPage) return undefined
       if (kind !== 'yield' && kind !== 'detail') return undefined
-      return { rowOffset: rowOffset || 0, rowLimit: PAGED_SHEET_ROW_LIMIT }
+      const limit = kind === 'detail' ? 120 : PAGED_SHEET_ROW_LIMIT
+      return { rowOffset: rowOffset || 0, rowLimit: limit }
     },
     applySheetPayload(data, kind, append) {
       const k = kind || data.sheetKind || ''
@@ -1230,6 +1226,7 @@ export default {
         }
         this.periodFoldFrom = data.periodFoldFrom || ''
         this.periodFoldEnabled = data.periodFoldEnabled !== false
+        this.editableFromApi = data.editableFrom || ''
         this.versionWeekStart = data.versionWeekStart || ''
         this.yieldRates = data.yieldRates || {}
         if (Array.isArray(data.detailProjectNames)) {
@@ -1253,9 +1250,17 @@ export default {
       if (k === 'detail') {
         const base = k === 'detail' && append ? this.sheetRows.concat(raw) : raw
         const filled = carryIdentity(base)
-        stampManualWeeks(filled, this.periodColumns)
+        stampManualWeeks(
+          filled,
+          this.periodColumns,
+          parseIsoLocalMs(data.versionWeekStart) ?? this.detailLinkAnchorMs
+        )
         this.mergeSpans = buildTrioSpans(filled)
-        this.sheetRows = filled.map((row) => ({ ...row, _g: trioKey(row) }))
+        this.sheetRows = filled.map((row) => {
+          const out = { ...row, _g: trioKey(row) }
+          if (itemKind(out.Item) !== 'PO') out.ProcessSub = ''
+          return out
+        })
         if (k === 'detail') {
           this.$nextTick(() => requestAnimationFrame(() => this.relinkDetailRows()))
         }
@@ -1514,13 +1519,16 @@ export default {
         const res = await submitPpExcel(raw, this.versionNo)
         if (res.data?.code !== 200) throw new Error(readPvaError(res))
         const d = res.data?.data || {}
-        const skipped = d.skippedClosed != null ? `，跳过已关闭周 ${d.skippedClosed} 格` : ''
+        const skipped = d.skippedClosed != null && d.skippedClosed > 0
+          ? `；${d.skippedClosed} 格早于 ${this.editableFromLabel} 未写库`
+          : ''
         const yld = d.yieldCells > 0 ? `；良率 ${d.yieldCells} 格` : ''
         const ins = d.inserted > 0 ? `；新增项目 ${d.inserted} 组` : ''
-        this.lastSubmit = `提交：投产明细更新 ${d.updated} 行、${d.cellsPatched} 格${ins}${yld}${skipped}`
+        this.lastSubmit = `提交：${this.editableFromLabel} 起共更新 ${d.cellsPatched || 0} 格（${d.updated || 0} 行）${ins}${yld}${skipped}`
         ElMessage.success('提交成功')
         this.resetPersonalImport()
-        await this.selectSheet(this.activeSheetKey)
+        await this.loadPreview()
+        await this.selectSheet(this.activeSheetKey, true)
         if (this.diffDrawer) await this.loadDiff()
       } catch (e) {
         this.lastError = readPvaError(e)
@@ -1580,17 +1588,22 @@ export default {
   }
 }
 
-const OUTPUT_FORMULA = '在对应日期下，按该行制程周期偏移。已过去的周取 Real Input，未到的周取 Plan Input 乘以良率表同料号、同日期偏移后的良率。'
+const PAST_WEEK_ACTUAL =
+  '版本 INPUT 周及之前（已发生周）：Plan Input / Real Input / Plan Output 在网页与导出 Excel 均只显示库内实际值，不用公式重算。'
+const OUTPUT_FORMULA =
+  'Plan Output 未发生周（目标格日期晚于 INPUT 周）：按制程周期偏移联动（源周已过 → Real Input，源周未到 → Plan Input×良率）。'
+  + '制程周期只写在 Plan Output 行。2026 Total = 当年周列显示值之和。'
 const FILL_RULES = [
-  { scope: '1000 厂光学', span: 3, row: 'Plan Input', how: '手填' },
-  { row: 'Real Input', how: '手填' },
+  { scope: '全部', span: 1, row: '过去周', how: PAST_WEEK_ACTUAL },
+  { scope: '1000 厂光学', span: 3, row: 'Plan Input', how: '手填。' },
+  { row: 'Real Input', how: '手填。' },
   { row: 'Plan Output', how: OUTPUT_FORMULA },
   { scope: '只有一个厂区的 Module', span: 3, row: 'Plan Input', how: '等于制程周期偏移后光学的 Plan Output。同厂区不偏移。' },
-  { row: 'Real Input', how: '手填' },
+  { row: 'Real Input', how: '手填。' },
   { row: 'Plan Output', how: OUTPUT_FORMULA },
   { scope: '两个厂区的 Module', span: 4, row: '1000 厂 Plan Input', how: '手填。两个厂区都不填时，光学 Plan Output 全部给同厂区 Module 的 Plan Input。同厂区不偏移，不同厂区按制程周期偏移。' },
   { row: '另一个厂 Plan Input', how: '有值手填。只填了 1000 厂时，等于偏移后的光学 Plan Output 减 1000 厂 Module Plan Input。同厂区不偏移，不同厂区按制程周期偏移。' },
-  { row: 'Real Input', how: '手填' },
+  { row: 'Real Input', how: '手填。' },
   { row: 'Plan Output', how: OUTPUT_FORMULA }
 ]
 
@@ -1599,6 +1612,7 @@ function formatDisplayNumber(v) {
   if (!s || s === '-' || s.endsWith('%')) return s
   const n = Number(s.replace(/,/g, ''))
   if (!Number.isFinite(n)) return s
+  if (n === 0) return '-'
   const neg = n < 0
   const abs = Math.abs(n)
   const whole = Math.abs(abs - Math.round(abs)) < 1e-6
@@ -1700,9 +1714,10 @@ function weekHasNote(row, col) {
   return t != null && String(t).trim() !== ''
 }
 
-/** 首屏：手填行有数即手填；公式行仅「批注解锁后提交过数」才算手填，否则走联动公式。 */
-function stampManualWeeks(rows, periodColumns) {
+/** 首屏：手填行有数即手填；公式行仅批注或 INPUT 前的库值算手填，未来周仍联动。 */
+function stampManualWeeks(rows, periodColumns, anchorMs) {
   const weeks = (periodColumns || []).filter(isWeekPeriodCol)
+  const cut = anchorMs == null ? null : Number(anchorMs)
   for (const row of rows) {
     if (row._manual) continue
     row._manual = {}
@@ -1712,8 +1727,15 @@ function stampManualWeeks(rows, periodColumns) {
       const raw = row[col.key]
       row._server[col.key] = raw == null ? '' : String(raw)
       const n = numOf(row, col)
+      const d = parsePeriodColDate(col)
+      const past = cut != null && d != null && d.getTime() <= cut
       if (formulaRow) {
-        if (weekHasNote(row, col)) row._manual[col.key] = true
+        // Plan Output 只认批注手改；其余各周（含 11/12 月）一律按 RI/PI 联动重算
+        if (itemKind(row?.Item) === 'PO') {
+          if (weekHasNote(row, col) || n != null) row._manual[col.key] = true
+        } else if (weekHasNote(row, col) || (past && n != null)) {
+          row._manual[col.key] = true
+        }
       } else if (n != null) {
         row._manual[col.key] = true
       }
@@ -1740,6 +1762,10 @@ function setIfFormula(row, col, val) {
   row[col.key] = val
 }
 
+function linkQty(n) {
+  return n == null || n === 0 ? '-' : n
+}
+
 function linkDetailGrid(rows, weeks, yieldRates, todayMs) {
   const groups = new Map()
   for (const row of rows || []) {
@@ -1755,19 +1781,20 @@ function linkDetailGrid(rows, weeks, yieldRates, todayMs) {
       if (!po) continue
       const cycle = cycleOfGroup(list, po)
       weeks.forEach((col, i) => {
-        // -4：INPUT 4 周后才产出，OUTPUT[i] = INPUT[i-4]
+        const destDate = parsePeriodColDate(col)
+        if (destDate != null && destDate.getTime() <= todayMs) return
         const src = weeks[i + cycle]
-        const shifted = src ? parsePeriodColDate(src) : null
-        const poWeek = parsePeriodColDate(col)
+        const srcDate = src ? parsePeriodColDate(src) : null
         let val = '-'
-        if (src && shifted && poWeek) {
-          const y = yieldAtRow(po, shifted, yieldRates)
-          if (poWeek.getTime() <= todayMs) {
-            const n = numOf(ri, src) != null ? numOf(ri, src) : numOf(pi, src)
-            val = n == null || y == null ? '-' : n * y
+        if (src && srcDate) {
+          // 以源周是否已过 INPUT 周为准（不是 Output 格所在月）；源周已填 RI 可映射到 11/12 月 Output 并参与 Total
+          if (srcDate.getTime() <= todayMs) {
+            const n = numOf(ri, src)
+            val = linkQty(n)
           } else {
             const n = numOf(pi, src)
-            val = n == null || y == null ? '-' : n * y
+            const y = yieldAtRow(po, srcDate, yieldRates)
+            val = n == null || y == null ? '-' : linkQty(n * y)
           }
         }
         setIfFormula(po, col, val)
@@ -1775,11 +1802,11 @@ function linkDetailGrid(rows, weeks, yieldRates, todayMs) {
     }
   }
   writePo()
-  linkModuleInputs(rows, weeks)
+  linkModuleInputs(rows, weeks, todayMs)
   writePo()
 }
 
-function linkModuleInputs(rows, weeks) {
+function linkModuleInputs(rows, weeks, todayMs) {
   const buckets = new Map()
   for (const row of rows || []) {
     const key = projectLineKey(row)
@@ -1798,25 +1825,29 @@ function linkModuleInputs(rows, weeks) {
       const cycle = cycleOf(modPo || mod)
       if (modules.length === 1) {
         weeks.forEach((col, i) => {
+          const destDate = parsePeriodColDate(col)
+          if (destDate != null && destDate.getTime() <= todayMs) return
           let val = '-'
           if (sameFactory(mod.BatchQty, optical.BatchQty)) {
             const n = numOf(optical, col)
-            val = n == null ? '-' : n
+            val = linkQty(n)
           } else {
             const src = weeks[i + cycle]
             const n = src ? numOf(optical, src) : null
-            val = n == null ? '-' : n
+            val = linkQty(n)
           }
           setIfFormula(mod, col, val)
         })
       } else if (base && modules.length === 2) {
         const other = modules.find((r) => r !== base)
         weeks.forEach((col, i) => {
+          const destDate = parsePeriodColDate(col)
+          if (destDate != null && destDate.getTime() <= todayMs) return
           const baseManual = isManualWeek(base, col)
           const otherManual = other && isManualWeek(other, col)
           if (!baseManual && other && !otherManual && sameFactory(base.BatchQty, optical.BatchQty)) {
             const n = numOf(optical, col)
-            setIfFormula(base, col, n == null ? '-' : n)
+            setIfFormula(base, col, linkQty(n))
           }
           if (other && mod === other && baseManual) {
             let opticalQty = null
@@ -1853,16 +1884,7 @@ function yieldPrefixes(row) {
   if (projectName) out.push(`B:${projectName}|`)
   if (joinB && joinB !== projectName) out.push(`B:${joinB}|`)
   const factory = String(row?.BatchQty ?? '').trim()
-  const factories = []
-  if (factory) factories.push(factory)
-  if (isBaselineFactory(factory)) {
-    for (const alt of ['1000', '1000-XJY', '1000厂']) {
-      if (!factories.includes(alt)) factories.push(alt)
-    }
-  }
-  for (const f of factories) {
-    out.push(`F:${row?.ProjectName}|${row?.ProjectCode}|${f}|`)
-  }
+  out.push(`F:${row?.ProjectName}|${row?.ProjectCode}|${factory}|`)
   out.push(`L:${row?.ProjectName}|${row?.ProjectCode}|${row?.ProcessStage}|`)
   return out
 }

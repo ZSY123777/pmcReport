@@ -20,6 +20,7 @@ import java.io.InputStream;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -47,6 +48,8 @@ public class PpProdDemandImporter {
 
     private final JdbcTemplate jdbcTemplate;
     private MergeResolver mergeResolver;
+    /** 合并回退只用于 PC~优先级元数据列，周期数量列禁止回退（避免读到其它 Item 行公式缓存 0）。 */
+    private int mergeMetaColEnd0 = -1;
 
     public PpProdDemandImporter(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
@@ -203,7 +206,7 @@ public class PpProdDemandImporter {
         PpSheetLayout layout = PpSheetLayout.forBetaHeader(header);
         PpImportSheetPrep.prepareDataSheet(sheet, 0, 1, layout);
         this.mergeResolver = null;
-        List<PpPeriodHeader> periods = readPeriods(header, layout.itemCol + 1);
+        List<PpPeriodHeader> periods = PpPeriodHeader.listImportWeeks(header, layout.itemCol + 1);
         if (periods.isEmpty()) {
             throw new IllegalArgumentException(projectType + "：Item 后未识别到日期或年度 Total 列");
         }
@@ -280,10 +283,9 @@ public class PpProdDemandImporter {
         PpSheetLayout layout = PpSheetLayout.forYieldOrDetailHeader(header);
         PpImportSheetPrep.prepareDataSheet(sheet, 2, 3, layout);
         this.mergeResolver = null;
-        Row dateBand = sheet.getRow(0);
-        List<PpPeriodHeader> periods = readPeriods(header, layout.itemCol + 2, dateBand);
+        List<PpPeriodHeader> periods = PpPeriodHeader.listImportWeeks(header, layout.itemCol + 2);
         if (periods.isEmpty()) {
-            throw new IllegalArgumentException("良率：Item/AVG 后未识别到日期列");
+            throw new IllegalArgumentException("良率：第 3 行 Item/AVG 后未识别到周日期列");
         }
         BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "PP_Yield",
                 new String[]{"VersionNo", "UploadUser", "UploadTime", "RowNo", "JoinColA", "JoinColB", "JoinColC",
@@ -339,7 +341,7 @@ public class PpProdDemandImporter {
             if (isFormulaCell(row, ph.colNo - 1)) {
                 continue;
             }
-            BigDecimal y = yieldValueFromCell(row, ph.colNo - 1, ev);
+            BigDecimal y = decimal(row, ph.colNo - 1, ev);
             if (!shouldPersistPeriod(y)) {
                 continue;
             }
@@ -367,11 +369,11 @@ public class PpProdDemandImporter {
         }
         PpSheetLayout layout = PpSheetLayout.forYieldOrDetailHeader(header);
         PpImportSheetPrep.prepareDataSheet(sheet, 2, 3, layout);
-        this.mergeResolver = null;
-        Row dateBand = sheet.getRow(0);
-        List<PpPeriodHeader> periods = readPeriods(header, layout.itemCol + 1, dateBand);
+        this.mergeResolver = new MergeResolver(sheet);
+        this.mergeMetaColEnd0 = layout.metaMergeColEnd0();
+        List<PpPeriodHeader> periods = PpPeriodHeader.listImportWeeks(header, layout.itemCol + 1);
         if (periods.isEmpty()) {
-            throw new IllegalArgumentException("投产明细（填写）：Item 后未识别到年度 Total 或日期列");
+            throw new IllegalArgumentException("投产明细（填写）：第 3 行 Item 后未识别到周日期列");
         }
         PpDetailNotes.ensureColumn(jdbcTemplate);
         BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "PP_ProdDetail",
@@ -385,6 +387,7 @@ public class PpProdDemandImporter {
 
         int written = 0;
         int rowNo = 0;
+        Map<String, Object> metaCarry = PpDetailMetaCarry.newCarryState();
         int lastRow = Math.min(effectiveLastRow(sheet, layout), PpDetailImportBounds.lastImportableRow0(sheet, layout));
         for (int r = 3; r <= lastRow; r++) {
             Row row = sheet.getRow(r);
@@ -400,7 +403,7 @@ public class PpProdDemandImporter {
             if (PpDetailImportBounds.isPeriodOnlyFooterRow(row, layout, periods, this, ev)) {
                 break;
             }
-            String pc = text(row, layout.pcCol, ev);
+            String pc = PpDetailMetaCarry.fillField(metaCarry, "PC", text(row, layout.pcCol, ev));
             if (pc.isEmpty()) {
                 break;
             }
@@ -416,25 +419,60 @@ public class PpProdDemandImporter {
             String joinB = joinCol(row, layout, 1, ev);
             String joinC = joinCol(row, layout, 2, ev);
             String joinD = joinCol(row, layout, 3, ev);
-            String productFamily = text(row, layout.productFamilyCol, ev);
-            String pm = text(row, layout.pmCol, ev);
-            String projectName = text(row, layout.projectNameCol, ev);
-            String projectCode = text(row, layout.projectCodeCol, ev);
-            String batchQty = text(row, layout.batchQtyCol, ev);
-            String lineType = text(row, layout.lineTypeCol, ev);
-            String processStage = text(row, layout.processStageCol, ev);
-            String processSub = text(row, layout.processSubCol, ev);
-            String priority = layout.priorityCol >= 0 ? text(row, layout.priorityCol, ev) : "";
+            String productFamily = PpDetailMetaCarry.fillField(metaCarry, "ProductFamily",
+                    text(row, layout.productFamilyCol, ev));
+            String pm = PpDetailMetaCarry.fillField(metaCarry, "PM", text(row, layout.pmCol, ev));
+            String projectName = PpDetailMetaCarry.fillField(metaCarry, "ProjectName",
+                    text(row, layout.projectNameCol, ev));
+            String projectCode = PpDetailMetaCarry.fillField(metaCarry, "ProjectCode",
+                    text(row, layout.projectCodeCol, ev));
+            String batchQty = textTrioScoped(row, layout.batchQtyCol, ev, layout);
+            String lineType = textTrioScoped(row, layout.lineTypeCol, ev, layout);
+            String processStage = textTrioScoped(row, layout.processStageCol, ev, layout);
+            String processSub = PpDetailProcessSub.readImport(item, textOwnCell(row, layout.processSubCol, ev));
+            String priority = layout.priorityCol >= 0
+                    ? PpDetailMetaCarry.fillField(metaCarry, "PriorityLevel", text(row, layout.priorityCol, ev))
+                    : "";
             int rowCells = 0;
             PpVersionPeriodLayout.Context periodLayout = PpVersionPeriodLayout.fromVersion(versionNo);
+            LocalDate benchmark = PpUploadVersion.weekPeriodStart(versionNo);
+            if (benchmark == null) {
+                benchmark = PpWeekWindow.today();
+            }
             for (PpPeriodHeader ph : periods) {
                 String note = PpDetailNotes.dbValue(PpDetailNotes.textOf(row.getCell(ph.colNo - 1)));
                 boolean formula = isFormulaCell(row, ph.colNo - 1);
-                BigDecimal qty = formula ? null : decimal(row, ph.colNo - 1, ev);
-                if (formula && note == null && qty == null) {
-                    continue;
+                LocalDate wd = ph.periodDate;
+                boolean past = wd != null && !wd.isAfter(benchmark);
+                BigDecimal qty;
+                boolean shouldStore;
+                if (past) {
+                    // Real Input 只落手填数；Plan Output 等过去周可取公式重算结果
+                    if (isRealInputItem(item)) {
+                        if (formula) {
+                            continue;
+                        }
+                        qty = decimal(row, ph.colNo - 1, ev);
+                        shouldStore = shouldStoreQty(qty, note, false, item, processStage, false);
+                    } else if (formula) {
+                        qty = evaluatedDecimal(row, ph.colNo - 1, ev);
+                        shouldStore = shouldStoreQty(qty, note, true, item, processStage, false);
+                    } else {
+                        qty = decimal(row, ph.colNo - 1, ev);
+                        shouldStore = shouldStoreQty(qty, note, false, item, processStage, false);
+                    }
+                } else {
+                    // 未来周：只存光学 PI/RI、Module RI 的手填值；不读公式/缓存，空或 0（无批注）不落库
+                    if (!isFutureManualItem(item, processStage)) {
+                        continue;
+                    }
+                    if (formula) {
+                        continue;
+                    }
+                    qty = decimal(row, ph.colNo - 1, ev);
+                    shouldStore = shouldStoreQty(qty, note, false, item, processStage, true);
                 }
-                if (!formula && !shouldPersistPeriod(qty) && note == null) {
+                if (!shouldStore) {
                     continue;
                 }
                 int storeCol = periodLayout.resolveStoredCol(ph);
@@ -446,11 +484,12 @@ public class PpProdDemandImporter {
                 rowCells++;
             }
             if (rowCells == 0 && !periods.isEmpty()) {
-                PpPeriodHeader ph0 = periods.get(0);
+                PpPeriodHeader anchor = periods.get(0);
+                int storeCol = periodLayout.resolveStoredCol(anchor);
                 bulk.add(versionNo, user, uploadTime, rowNo, joinA, joinB, joinC, joinD, pc, productFamily, pm,
                         projectName, projectCode, batchQty, lineType, processStage, processSub, priority, item,
-                        ph0.colNo, ph0.kind, ph0.label,
-                        ph0.periodDate == null ? null : java.sql.Date.valueOf(ph0.periodDate), null, null);
+                        storeCol, anchor.kind, anchor.label,
+                        anchor.periodDate == null ? null : java.sql.Date.valueOf(anchor.periodDate), null, null);
                 written++;
             }
         }
@@ -462,7 +501,33 @@ public class PpProdDemandImporter {
         return value != null;
     }
 
-    /** 周期格为公式时不落缓存数字（212 是公式结果）。手填实际数（如 85）仍入库，导出再盖住公式。 */
+    /** 公式/SUM 算的 0、空格子 0 不入库；未来周 0 必须有批注；过去 Real Input 手填 0 仍保存。 */
+    private static boolean shouldStoreQty(BigDecimal qty, String note, boolean formula, String item,
+                                          String processStage, boolean futureWeek) {
+        if (note != null && !note.isBlank()) {
+            return true;
+        }
+        if (qty == null) {
+            return false;
+        }
+        if (qty.signum() == 0) {
+            if (formula) {
+                return false;
+            }
+            if (futureWeek) {
+                return false;
+            }
+            return isFutureManualItem(item, processStage) || isRealInputItem(item);
+        }
+        return true;
+    }
+
+    private static boolean isRealInputItem(String item) {
+        String t = item == null ? "" : item.trim().toLowerCase(java.util.Locale.ROOT);
+        return t.contains("real") && t.contains("input");
+    }
+
+    /** 周期格为公式时不落数量，导出再写回公式。批注单独保存。 */
     static boolean isFormulaCell(Row row, int col0) {
         if (row == null || col0 < 0) {
             return false;
@@ -480,6 +545,32 @@ public class PpProdDemandImporter {
             return ct != null && ct.isSetF();
         }
         return false;
+    }
+
+    /** Plan Output 整行都是公式，缓存出来的数不入库。 */
+    private static boolean isPlanOutputItem(String item) {
+        String t = item == null ? "" : item.trim().toLowerCase(java.util.Locale.ROOT);
+        return t.contains("plan") && t.contains("output");
+    }
+
+    /** 未来周可手填：光学的 Plan Input / Real Input，Module 的 Real Input。 */
+    private static boolean isFutureManualItem(String item, String processStage) {
+        String t = item == null ? "" : item.trim().toLowerCase(java.util.Locale.ROOT);
+        boolean isPI = t.contains("plan") && t.contains("input");
+        boolean isRI = t.contains("real") && t.contains("input");
+        if (!isPI && !isRI) {
+            return false;
+        }
+        String p = processStage == null ? "" : processStage.trim().toLowerCase(java.util.Locale.ROOT);
+        boolean isOptical = p.contains("光学") || p.contains("opt");
+        boolean isModule = p.contains("模块") || p.contains("mod");
+        if (isOptical) {
+            return isPI || isRI;
+        }
+        if (isModule) {
+            return isRI;
+        }
+        return isPI || isRI;
     }
 
     /** 指定列范围内全空才算空行（Item 可空，但有 PC/项目名等就算有数据）。 */
@@ -546,39 +637,6 @@ public class PpProdDemandImporter {
         return CellValues.rawCellText(cell).trim();
     }
 
-    private static List<PpPeriodHeader> readPeriods(Row header, int startCol0) {
-        return readPeriods(header, startCol0, null);
-    }
-
-    /** 模版周日期常在第 1 行，第 3 行占位 0 时回落第 1 行识别周列。 */
-    private static List<PpPeriodHeader> readPeriods(Row header, int startCol0, Row dateBand) {
-        java.util.Map<Integer, PpPeriodHeader> byCol = new java.util.LinkedHashMap<>();
-        int limit = Math.max(header.getLastCellNum(), dateBand == null ? 0 : dateBand.getLastCellNum());
-        limit = Math.min(limit, MAX_PERIOD_SCAN_COL);
-        int blankStreak = 0;
-        for (int c = startCol0; c < limit; c++) {
-            PpPeriodHeader ph = PpPeriodHeader.parse(header.getCell(c), c + 1);
-            if (ph == null || !ph.importable()) {
-                if (dateBand != null && (ph == null || PpPeriodHeader.KIND_WEEK.equals(ph.kind))) {
-                    PpPeriodHeader band = PpPeriodHeader.parse(dateBand.getCell(c), c + 1);
-                    if (band != null && PpPeriodHeader.KIND_WEEK.equals(band.kind)) {
-                        blankStreak = 0;
-                        byCol.putIfAbsent(c + 1, band);
-                        continue;
-                    }
-                }
-                blankStreak++;
-                if (blankStreak >= 16 && !byCol.isEmpty()) {
-                    break;
-                }
-                continue;
-            }
-            blankStreak = 0;
-            byCol.put(c + 1, ph);
-        }
-        return new ArrayList<>(byCol.values());
-    }
-
     private static int findColumn(Row header, String name, int fallback) {
         int limit = Math.min(header.getLastCellNum(), MAX_PERIOD_SCAN_COL);
         for (int c = 0; c < limit; c++) {
@@ -618,8 +676,41 @@ public class PpProdDemandImporter {
         return 99;
     }
 
+    /** 制程周期列不读合并回退，只读本行格（仅 Plan Output 行有值）。 */
+    private String textOwnCell(Row row, int col0, FormulaEvaluator ev) {
+        if (row == null) {
+            return "";
+        }
+        Cell cell = row.getCell(col0);
+        if (cell == null || cell.getCellType() == CellType.BLANK) {
+            return "";
+        }
+        if (ev != null && cell.getCellType() == CellType.FORMULA) {
+            try {
+                CellValue cv = ev.evaluate(cell);
+                if (cv != null && cv.getCellType() == CellType.NUMERIC) {
+                    return BigDecimal.valueOf(cv.getNumberValue()).stripTrailingZeros().toPlainString();
+                }
+            } catch (RuntimeException ignored) {
+                // fall through
+            }
+        }
+        return CellValues.rawCellText(cell).trim();
+    }
+
+    /** 厂区/线别/制程：合并区不得超过 3 行，避免跨组继承 1000/5000。 */
+    private String textTrioScoped(Row row, int col0, FormulaEvaluator ev, PpSheetLayout layout) {
+        int maxRows = (col0 == layout.batchQtyCol || col0 == layout.lineTypeCol || col0 == layout.processStageCol)
+                ? 3 : -1;
+        return text(row, col0, ev, maxRows);
+    }
+
     private String text(Row row, int col0, FormulaEvaluator ev) {
-        Cell cell = resolveCell(row, col0);
+        return text(row, col0, ev, -1);
+    }
+
+    private String text(Row row, int col0, FormulaEvaluator ev, int maxMergeRows) {
+        Cell cell = resolveCell(row, col0, maxMergeRows);
         if (cell == null) {
             return "";
         }
@@ -641,59 +732,26 @@ public class PpProdDemandImporter {
         return CellValues.rawCellText(cell).trim();
     }
 
-    /**
-     * 良率周列：公式格取重算或缓存结果，再按页面同一套规则归一（0.85 / 85% / 85）。
-     */
-    private BigDecimal yieldValueFromCell(Row row, int col0, FormulaEvaluator ev) {
+    /** Plan Output 公式格：取 Excel 缓存/重算结果入库，导出时可写回。 */
+    private BigDecimal evaluatedDecimal(Row row, int col0, FormulaEvaluator ev) {
         Cell cell = resolveCell(row, col0);
         if (cell == null) {
             return null;
         }
-        if (ev != null && cell.getCellType() == CellType.FORMULA) {
+        if (cell.getCellType() == CellType.FORMULA && ev != null) {
             try {
-                CellValue cv = ev.evaluate(cell);
-                if (cv != null) {
-                    if (cv.getCellType() == CellType.NUMERIC) {
-                        return normalizeYieldNumber(cv.getNumberValue());
-                    }
-                    if (cv.getCellType() == CellType.STRING) {
-                        return normalizeYieldText(cv.getStringValue());
+                org.apache.poi.ss.usermodel.CellValue cv = ev.evaluate(cell);
+                if (cv != null && cv.getCellType() == CellType.NUMERIC) {
+                    double n = cv.getNumberValue();
+                    if (!Double.isNaN(n) && !Double.isInfinite(n)) {
+                        return BigDecimal.valueOf(n);
                     }
                 }
             } catch (RuntimeException ignored) {
-                // fall through to cached / displayed value
+                // fall through
             }
         }
-        CellType type = cell.getCellType();
-        if (type == CellType.FORMULA) {
-            type = cell.getCachedFormulaResultType();
-        }
-        if (type == CellType.NUMERIC && !DateUtil.isCellDateFormatted(cell)) {
-            return normalizeYieldNumber(cell.getNumericCellValue());
-        }
-        return normalizeYieldText(CellValues.rawCellText(cell));
-    }
-
-    private static BigDecimal normalizeYieldNumber(double n) {
-        if (Double.isNaN(n) || Double.isInfinite(n)) {
-            return null;
-        }
-        return normalizeYieldText(BigDecimal.valueOf(n).stripTrailingZeros().toPlainString());
-    }
-
-    private static BigDecimal normalizeYieldText(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        String t = raw.trim();
-        if (t.isEmpty() || "-".equals(t)) {
-            return null;
-        }
-        try {
-            return PpGridSubmit.parseYieldValue(t);
-        } catch (IllegalArgumentException ex) {
-            return null;
-        }
+        return decimal(row, col0, ev);
     }
 
     private BigDecimal decimal(Row row, int col0, FormulaEvaluator ev) {
@@ -725,6 +783,10 @@ public class PpProdDemandImporter {
 
     /** 合并单元格：空格回退到合并区左上角取值（PC 提交回导等场景仍可用）。 */
     private Cell resolveCell(Row row, int col0) {
+        return resolveCell(row, col0, -1);
+    }
+
+    private Cell resolveCell(Row row, int col0, int maxMergeRows) {
         if (row == null) {
             return null;
         }
@@ -736,8 +798,8 @@ public class PpProdDemandImporter {
                 return cell;
             }
         }
-        if (mergeResolver != null) {
-            Cell merged = mergeResolver.resolve(row, col0);
+        if (mergeResolver != null && col0 <= mergeMetaColEnd0) {
+            Cell merged = mergeResolver.resolve(row, col0, maxMergeRows);
             if (merged != null) {
                 return merged;
             }
@@ -747,11 +809,10 @@ public class PpProdDemandImporter {
 
     /** 缓存 Sheet 的合并区域，空格回退到左上角。 */
     private static final class MergeResolver {
-        private final Sheet sheet;
         private final java.util.Map<Long, Cell> cache = new java.util.HashMap<>();
+        private final java.util.Map<Long, Integer> mergeRows = new java.util.HashMap<>();
 
         MergeResolver(Sheet sheet) {
-            this.sheet = sheet;
             for (int i = 0; i < sheet.getNumMergedRegions(); i++) {
                 org.apache.poi.ss.util.CellRangeAddress region = sheet.getMergedRegion(i);
                 int topRow = region.getFirstRow();
@@ -761,19 +822,31 @@ public class PpProdDemandImporter {
                 if (topCell == null) {
                     continue;
                 }
+                int height = region.getLastRow() - region.getFirstRow() + 1;
                 for (int r = region.getFirstRow(); r <= region.getLastRow(); r++) {
                     for (int c = region.getFirstColumn(); c <= region.getLastColumn(); c++) {
-                        cache.put(key(r, c), topCell);
+                        long k = key(r, c);
+                        cache.put(k, topCell);
+                        mergeRows.put(k, height);
                     }
                 }
             }
         }
 
         Cell resolve(Row row, int col0) {
+            return resolve(row, col0, -1);
+        }
+
+        Cell resolve(Row row, int col0, int maxMergeRows) {
             if (row == null) {
                 return null;
             }
-            return cache.get(key(row.getRowNum(), col0));
+            long k = key(row.getRowNum(), col0);
+            Integer h = mergeRows.get(k);
+            if (maxMergeRows > 0 && h != null && h > maxMergeRows) {
+                return row.getCell(col0);
+            }
+            return cache.get(k);
         }
 
         private static long key(int row, int col) {
@@ -791,7 +864,7 @@ public class PpProdDemandImporter {
     }
 
     public List<PpPeriodHeader> readPeriodsPublic(Row header, int startCol0) {
-        return readPeriods(header, startCol0);
+        return PpPeriodHeader.listImportWeeks(header, startCol0);
     }
 
     public String textPublic(Row row, int col0, FormulaEvaluator ev) {
@@ -800,10 +873,6 @@ public class PpProdDemandImporter {
 
     public BigDecimal decimalPublic(Row row, int col0, FormulaEvaluator ev) {
         return decimal(row, col0, ev);
-    }
-
-    public BigDecimal yieldDecimalPublic(Row row, int col0, FormulaEvaluator ev) {
-        return yieldValueFromCell(row, col0, ev);
     }
 
     public boolean isFormulaCellPublic(Row row, int col0) {

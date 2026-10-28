@@ -91,59 +91,15 @@ final class PpFactoryField {
         return label(batch);
     }
 
-    /**
-     * 基准厂族（1000 / 1000-XJY / 1000厂 等）归到同一组，用于 PI/RI/PO 与 Module 公式厂区对齐。
-     */
-    static String baselineGroup(String factory) {
-        if (factory == null || factory.isEmpty()) {
-            return null;
-        }
-        String f = factory.trim();
-        if (f.endsWith("厂")) {
-            f = f.substring(0, f.length() - 1).trim();
-        }
-        if ("1000".equals(f) || f.equalsIgnoreCase("1000-XJY")) {
-            return "1000";
-        }
-        return null;
-    }
-
     static boolean isBaselineFactory(String factory) {
-        return baselineGroup(factory) != null;
-    }
-
-    /** 两厂区文字相同，或同属 1000 基准族（1000 与 1000-XJY 互认）。 */
-    static boolean sameFactory(String a, String b) {
-        String x = a == null ? "" : a.trim();
-        String y = b == null ? "" : b.trim();
-        if (x.isEmpty() && y.isEmpty()) {
-            return true;
-        }
-        if (x.isEmpty() || y.isEmpty()) {
+        if (factory == null || factory.isEmpty()) {
             return false;
         }
-        if (x.equalsIgnoreCase(y)) {
+        String f = factory.trim();
+        if ("1000".equals(f)) {
             return true;
         }
-        String gx = baselineGroup(x);
-        String gy = baselineGroup(y);
-        return gx != null && gx.equals(gy);
-    }
-
-    /** 良率 F: 键查找时，基准厂尝试互为别名。 */
-    static java.util.List<String> baselineFactoryAliases(String factory) {
-        if (baselineGroup(factory) == null) {
-            return java.util.List.of();
-        }
-        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
-        out.add("1000");
-        out.add("1000-XJY");
-        out.add("1000厂");
-        String f = factory == null ? "" : factory.trim();
-        if (!f.isEmpty()) {
-            out.add(f);
-        }
-        return new java.util.ArrayList<>(out);
+        return f.equalsIgnoreCase("1000-XJY");
     }
 
     static String excelText(Object batch) {

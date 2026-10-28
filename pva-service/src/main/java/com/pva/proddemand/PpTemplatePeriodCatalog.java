@@ -72,8 +72,7 @@ final class PpTemplatePeriodCatalog {
                 return List.of();
             }
             PpSheetLayout layout = PpSheetLayout.forYieldOrDetailHeader(header);
-            Row dateBand = sheet.getRow(0);
-            List<PpPeriodHeader> periods = readPeriods(header, layout.itemCol + 1, dateBand);
+            List<PpPeriodHeader> periods = PpPeriodHeader.listImportWeeks(header, layout.itemCol + 1);
             List<Map<String, Object>> cols = new ArrayList<>();
             for (PpPeriodHeader ph : periods) {
                 cols.add(periodHeaderToMap(ph));
@@ -92,35 +91,6 @@ final class PpTemplatePeriodCatalog {
             }
         }
         return null;
-    }
-
-    /** 与 {@link PpProdDemandImporter} 周列识别一致。 */
-    private static List<PpPeriodHeader> readPeriods(Row header, int startCol0, Row dateBand) {
-        Map<Integer, PpPeriodHeader> byCol = new LinkedHashMap<>();
-        int limit = Math.max(header.getLastCellNum(), dateBand == null ? 0 : dateBand.getLastCellNum());
-        limit = Math.min(limit, MAX_PERIOD_SCAN_COL);
-        int blankStreak = 0;
-        for (int c = startCol0; c < limit; c++) {
-            PpPeriodHeader ph = PpPeriodHeader.parse(header.getCell(c), c + 1);
-            if (ph == null || !ph.importable()) {
-                if (dateBand != null && (ph == null || PpPeriodHeader.KIND_WEEK.equals(ph.kind))) {
-                    PpPeriodHeader band = PpPeriodHeader.parse(dateBand.getCell(c), c + 1);
-                    if (band != null && PpPeriodHeader.KIND_WEEK.equals(band.kind)) {
-                        blankStreak = 0;
-                        byCol.putIfAbsent(c + 1, band);
-                        continue;
-                    }
-                }
-                blankStreak++;
-                if (blankStreak >= 16 && !byCol.isEmpty()) {
-                    break;
-                }
-                continue;
-            }
-            blankStreak = 0;
-            byCol.put(c + 1, ph);
-        }
-        return new ArrayList<>(byCol.values());
     }
 
     private static Map<String, Object> periodHeaderToMap(PpPeriodHeader ph) {

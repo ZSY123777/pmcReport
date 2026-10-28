@@ -6,7 +6,7 @@ import java.util.Map;
 /**
  * 投产明细合并。
  * PC、产品组、PM、项目名称、项目代码、厂区、线别、制程、优先级：
- * 同一项目、线别、制程、厂区的 Plan Input / Real Input / Plan Output 三行一组。
+ * 同一项目、线别、制程下连续明细行（光学三行、双厂区 Module 四行等）竖向合并。
  * 制程周期不合并。
  */
 final class PpDetailMerges {
@@ -43,9 +43,11 @@ final class PpDetailMerges {
         return projectLineKey(meta) + '\u0001' + str(meta, "ProcessStage");
     }
 
-    /** 同一项目、线别、制程、厂区，对应一组 Plan Input / Real Input / Plan Output。 */
+    /** 与前端 TRIO_KEYS 顺序一致：…项目代码、厂区、线别、制程。 */
     static String trioKey(Map<String, Object> meta) {
-        return processKey(meta) + '\u0001' + str(meta, "BatchQty");
+        return str(meta, "PC") + '\u0001' + str(meta, "ProductFamily") + '\u0001' + str(meta, "PM") + '\u0001'
+                + str(meta, "ProjectName") + '\u0001' + str(meta, "ProjectCode") + '\u0001' + str(meta, "BatchQty")
+                + '\u0001' + str(meta, "LineType") + '\u0001' + str(meta, "ProcessStage");
     }
 
     private static void mergeField(List<Map<String, Object>> metas, int dataStart, int col0, String field,
@@ -60,28 +62,28 @@ final class PpDetailMerges {
             while (j < metas.size() && key.equals(trioKey(metas.get(j)))) {
                 j++;
             }
-            if (filled(key)) {
-                for (int start = i; start + 2 < j; start += 3) {
-                    if (allowBlank || any(metas, start, start + 3, field)) {
-                        sink.merge(col0, dataStart + start, dataStart + start + 2);
-                    }
-                }
+            if (filledTrio(key) && j - i >= 2 && (allowBlank || any(metas, i, j, field))) {
+                sink.merge(col0, dataStart + i, dataStart + j - 1);
             }
             i = j;
         }
     }
 
-    private static boolean filled(String key) {
+    private static boolean filledTrio(String key) {
         if (key == null || key.isEmpty()) {
             return false;
         }
         String[] parts = key.split("\u0001", -1);
-        for (String part : parts) {
-            if (part.isEmpty()) {
-                return false;
-            }
+        if (parts.length < 8) {
+            return false;
         }
-        return true;
+        String projectName = parts[3];
+        String projectCode = parts[4];
+        String batchQty = parts[5];
+        String lineType = parts[6];
+        String process = parts[7];
+        return (!projectName.isEmpty() || !projectCode.isEmpty()) && !batchQty.isEmpty() && !lineType.isEmpty()
+                && !process.isEmpty();
     }
 
     private static boolean any(List<Map<String, Object>> metas, int from, int to, String field) {

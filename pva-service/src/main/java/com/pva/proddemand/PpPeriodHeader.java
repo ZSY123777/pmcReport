@@ -3,15 +3,20 @@ package com.pva.proddemand;
 import com.pva.excel.CellValues;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.DateUtil;
-import org.apache.poi.ss.usermodel.Row;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
+
+import org.apache.poi.ss.usermodel.Row;
 
 final class PpPeriodHeader {
 
@@ -20,7 +25,9 @@ final class PpPeriodHeader {
     static final String KIND_MONTH = "MONTH";
 
     private static final Pattern CN_MONTH = Pattern.compile("^\\s*(\\d{1,2})\\s*月\\s*$");
+    private static final Pattern BARE_MONTH = Pattern.compile("^([1-9]|1[0-2])$");
     private static final Pattern YEAR_TOTAL = Pattern.compile(".*total.*", Pattern.CASE_INSENSITIVE);
+    private static final int IMPORT_WEEK_SCAN_COLS = 140;
     private static final DateTimeFormatter[] DATE_TEXT = {
             DateTimeFormatter.ofPattern("yyyy/M/d"),
             DateTimeFormatter.ofPattern("yyyy/M/dd"),
@@ -39,6 +46,58 @@ final class PpPeriodHeader {
         this.label = label;
         this.periodDate = periodDate;
         this.monthNum = monthNum;
+    }
+
+    static PpPeriodHeader importWeek(int colNo, LocalDate periodDate) {
+        String label = periodDate == null ? "" : periodDate.toString();
+        return new PpPeriodHeader(colNo, KIND_WEEK, label, periodDate, 0);
+    }
+
+    /**
+     * 导入专用：只扫 Excel 第 3 行表头，不认 Total / 月汇总 / 纯序号，只入库周日期（1/8/15/22）。
+     * 导出仍用 {@link PpExportXmlFill} / {@link PpExportSheetStyles} 第 1 行日期带回落，与导入分离。
+     */
+    static List<PpPeriodHeader> listImportWeeks(Row headerRow3, int startCol0) {
+        if (headerRow3 == null || startCol0 < 0) {
+            return List.of();
+        }
+        Map<Integer, PpPeriodHeader> byCol = new LinkedHashMap<>();
+        int limit = Math.min(Math.max(headerRow3.getLastCellNum(), startCol0 + 1),
+                startCol0 + IMPORT_WEEK_SCAN_COLS);
+        int blankStreak = 0;
+        for (int c = startCol0; c < limit; c++) {
+            PpPeriodHeader ph = parseRow3Week(headerRow3.getCell(c), c + 1);
+            if (ph == null) {
+                blankStreak++;
+                if (blankStreak >= 16 && !byCol.isEmpty()) {
+                    break;
+                }
+                continue;
+            }
+            blankStreak = 0;
+            byCol.put(c + 1, ph);
+        }
+        return new ArrayList<>(byCol.values());
+    }
+
+    static PpPeriodHeader parseRow3Week(Cell cell, int colNo) {
+        if (cell == null) {
+            return null;
+        }
+        String text = CellValues.rawCellText(cell).trim();
+        if (!text.isEmpty()) {
+            if (YEAR_TOTAL.matcher(text).matches()) {
+                return null;
+            }
+            if (CN_MONTH.matcher(text).matches() || BARE_MONTH.matcher(text).matches()) {
+                return null;
+            }
+        }
+        PpPeriodHeader ph = parse(cell, colNo);
+        if (ph != null && ph.importable()) {
+            return ph;
+        }
+        return null;
     }
 
     static PpPeriodHeader parse(Cell cell, int colNo) {
@@ -68,9 +127,18 @@ final class PpPeriodHeader {
         return null;
     }
 
-    /** 入库只认周日期列；标题含 Total 的年合计等不入库。 */
+    /** 仅周列入库；Total / 月汇总由展示与导出按周列重算。 */
     boolean importable() {
-        return KIND_WEEK.equals(kind);
+        return isPlanWeekColumn(this);
+    }
+
+    /** 计划周列：1/8/15/22 锚点；排除月汇总、Total 及公式 SUM 列。 */
+    static boolean isPlanWeekColumn(PpPeriodHeader ph) {
+        if (ph == null || !KIND_WEEK.equals(ph.kind) || ph.periodDate == null) {
+            return false;
+        }
+        int dom = ph.periodDate.getDayOfMonth();
+        return dom == 1 || dom == 8 || dom == 15 || dom == 22;
     }
 
     private static LocalDate readDate(Cell cell) {
@@ -122,46 +190,5 @@ final class PpPeriodHeader {
 
     static String formatWeekLabel(LocalDate d) {
         return d.format(DateTimeFormatter.ofPattern("yyyy/M/d", Locale.ROOT));
-    }
-
-    /** 把周列表头写成 Excel 日期，避免文本「2026/10/22」和 TODAY() 比错。 */
-    static void writeWeekDates(Row header, int fromCol0) {
-        if (header == null || fromCol0 < 0) {
-            return;
-        }
-        org.apache.poi.ss.usermodel.Sheet sheet = header.getSheet();
-        org.apache.poi.ss.usermodel.Workbook wb = sheet == null ? null : sheet.getWorkbook();
-        if (wb == null) {
-            return;
-        }
-        short dateFmt = wb.createDataFormat().getFormat("yyyy/m/d");
-        java.util.Map<Short, org.apache.poi.ss.usermodel.CellStyle> byOld = new java.util.HashMap<>();
-        int last = Math.max(header.getLastCellNum(), fromCol0);
-        for (int c = fromCol0; c < last && c < 260; c++) {
-            Cell cell = header.getCell(c);
-            PpPeriodHeader ph = parse(cell, c + 1);
-            if (ph == null || !KIND_WEEK.equals(ph.kind) || ph.periodDate == null) {
-                continue;
-            }
-            if (cell == null) {
-                cell = header.createCell(c);
-            }
-            if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.NUMERIC
-                    && DateUtil.isCellDateFormatted(cell)) {
-                continue;
-            }
-            cell.setCellValue(java.sql.Date.valueOf(ph.periodDate));
-            short oldFmt = cell.getCellStyle() == null ? 0 : cell.getCellStyle().getDataFormat();
-            org.apache.poi.ss.usermodel.CellStyle styled = byOld.get(oldFmt);
-            if (styled == null) {
-                styled = wb.createCellStyle();
-                if (cell.getCellStyle() != null) {
-                    styled.cloneStyleFrom(cell.getCellStyle());
-                }
-                styled.setDataFormat(dateFmt);
-                byOld.put(oldFmt, styled);
-            }
-            cell.setCellStyle(styled);
-        }
     }
 }

@@ -134,7 +134,7 @@ export function sumPlanYearWeeks(row, periodColumns, year) {
     sum += n
     any = true
   }
-  return any ? roundStoredSum(sum) : ''
+  return any ? roundStoredSum(sum) : '-'
 }
 
 function roundStoredSum(n) {
@@ -154,7 +154,7 @@ function sumWeeksInMonth(row, periodColumns, month, bandYear) {
     sum += n
     any = true
   }
-  return any ? roundStoredSum(sum) : ''
+  return any ? roundStoredSum(sum) : '-'
 }
 
 function yearOfLabel(label) {
@@ -201,4 +201,28 @@ export function foldCutMsFromGridMeta(data, fallbackMs) {
   const from = parseIsoLocalMs(data?.periodFoldFrom)
   if (from != null && data?.periodFoldEnabled !== false) return from
   return fallbackMs
+}
+
+/** 与后端 {@code PpWeekWindow.editableFrom} 一致：上一周锚点（含该日）起可改。 */
+export function editableFromDate(ref = new Date()) {
+  const y = ref.getFullYear()
+  const m = ref.getMonth()
+  const day = ref.getDate()
+  const anchor = day >= 22 ? 22 : day >= 15 ? 15 : day >= 8 ? 8 : 1
+  if (anchor === 1) {
+    return new Date(y, m - 1, 22)
+  }
+  const prev = anchor === 8 ? 1 : anchor === 15 ? 8 : 15
+  return new Date(y, m, prev)
+}
+
+export function editableFromMs(ref = new Date()) {
+  return editableFromDate(ref).getTime()
+}
+
+export function isWeekOpenForPersonalEdit(col, cutMs) {
+  if (!isWeekPeriodCol(col)) return false
+  const d = parsePeriodColDate(col)
+  if (!d) return false
+  return d.getTime() >= cutMs
 }

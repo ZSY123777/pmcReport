@@ -6,8 +6,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 与页面 linkDetailGrid / writePo 同一套：已过去的周取 Real Input，
- * 未到的周取 Plan Input × 良率。有值才返回，没有则 null（格子继续走公式）。
+ * 与页面 linkDetailGrid / writePo 同一套：已过去的周取 Real Input 实际值，
+ * 未到的周取 Plan Input × 良率。有值才返回，没有则 null。
  */
 final class PpPlanOutputValues {
 
@@ -27,19 +27,13 @@ final class PpPlanOutputValues {
         }
         int srcCol = weekCols.get(src);
         LocalDate shifted = weekDates.get(srcCol);
-        LocalDate poWeek = weekDates.get(weekCols.get(weekIndex));
-        if (shifted == null || poWeek == null) {
+        if (shifted == null) {
             return null;
         }
-        BigDecimal n;
-        if (!poWeek.isAfter(today)) {
-            n = ri == null ? null : ri.get(srcCol);
-            if (n == null) {
-                n = pi == null ? null : pi.get(srcCol);
-            }
-        } else {
-            n = pi == null ? null : pi.get(srcCol);
+        if (!shifted.isAfter(today)) {
+            return ri == null ? null : ri.get(srcCol);
         }
+        BigDecimal n = pi == null ? null : pi.get(srcCol);
         if (n == null) {
             return null;
         }
@@ -69,10 +63,25 @@ final class PpPlanOutputValues {
                     && self.projectKey.equals(row.projectKey)
                     && self.line.equals(row.line)
                     && self.process.equals(row.process)
-                    && PpFactoryField.sameFactory(self.factory, row.factory)) {
+                    && sameFactory(self.factory, row.factory)) {
                 return row;
             }
         }
         return null;
+    }
+
+    private static boolean sameFactory(String a, String b) {
+        String x = a == null ? "" : a.trim();
+        String y = b == null ? "" : b.trim();
+        if (x.isEmpty() && y.isEmpty()) {
+            return true;
+        }
+        if (x.isEmpty() || y.isEmpty()) {
+            return false;
+        }
+        if (x.equalsIgnoreCase(y)) {
+            return true;
+        }
+        return PpFactoryField.isBaselineFactory(x) && PpFactoryField.isBaselineFactory(y);
     }
 }

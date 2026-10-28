@@ -41,18 +41,7 @@ class PpDetailExportFormulasTest {
                 "ProjectName", "P1",
                 "ProjectCode", "C1",
                 "LineType", "MFG");
-        assertFalse(PpDetailExportFormulas.writeDbWeekQty(po, List.of(po), "", true));
-    }
-
-    @Test
-    void storedActualQty_overlaysFormulaResult() {
-        Map<String, Object> po = Map.of(
-                "Item", "Plan Output",
-                "ProcessStage", "光学",
-                "ProjectName", "Sian G-1",
-                "ProjectCode", "500613-2",
-                "LineType", "Lab");
-        assertFalse(PpDetailExportFormulas.shouldOverlayDbWeekQty(po, ""));
+        assertTrue(PpDetailExportFormulas.writeDbWeekQty(po, List.of(po), "", true));
     }
 
     @Test

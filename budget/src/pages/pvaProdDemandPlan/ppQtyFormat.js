@@ -22,6 +22,7 @@ export function qtyDisplay(v) {
     const s = String(v == null ? '' : v).trim()
     return s === '-' ? s : s
   }
+  if (n === 0) return '-'
   const neg = n < 0
   const r = Math.round(Math.abs(n))
   const text = r.toLocaleString('en-US')

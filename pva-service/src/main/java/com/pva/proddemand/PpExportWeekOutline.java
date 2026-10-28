@@ -390,11 +390,13 @@ final class PpExportWeekOutline {
         keep.outlineLevel = null;
         cols[keepCol1] = keep;
         if (helperKeepCol1 > 0) {
-            ColProps hide = copy(cols[helperKeepCol1]);
-            hide.hidden = true;
-            hide.outlineLevel = null;
-            hide.collapsed = false;
-            cols[helperKeepCol1] = hide;
+            for (int c = 1; c <= helperKeepCol1; c++) {
+                ColProps hide = copy(cols[c]);
+                hide.hidden = true;
+                hide.outlineLevel = null;
+                hide.collapsed = false;
+                cols[c] = hide;
+            }
         }
         String rebuilt = buildCols(cols, max);
         Matcher replace = COLS_BLOCK.matcher(xml);

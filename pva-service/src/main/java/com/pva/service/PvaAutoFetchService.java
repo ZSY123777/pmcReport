@@ -341,7 +341,9 @@ public class PvaAutoFetchService {
             return encrypted;
         }
         if (encrypted != null) {
-            return encrypted;
+            throw new IOException("共享目录上的 BOM 仍是 DLP 加密包（文件头非 PK），Linux 无法直接读取。"
+                    + "请在 Windows 运行 部署脚本/scripts/publish-rd-bom-for-autofetch.ps1 将明文同步到服务器 "
+                    + "autofetch-inbox，或配置 PVA_BOM_DECRYPT_URL 指向 Windows 解密助手。");
         }
         if (last != null) {
             throw last;
@@ -381,6 +383,10 @@ public class PvaAutoFetchService {
                 addCandidate(candidates, Paths.get(scriptsDir.trim()).resolve("..")
                         .resolve("autofetch-inbox").normalize().toString());
             }
+            Path cwdInbox = Paths.get(System.getProperty("user.dir", ".")).resolve("autofetch-inbox");
+            addCandidate(candidates, cwdInbox.toString());
+            addCandidate(candidates, Paths.get(System.getProperty("user.dir", ".")).resolve("data")
+                    .resolve("autofetch-inbox").toString());
         }
         String envKey = source == null ? null : source.getEnvDirKey();
         if (envKey != null && !envKey.trim().isEmpty()) {

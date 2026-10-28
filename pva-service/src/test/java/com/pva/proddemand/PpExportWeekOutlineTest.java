@@ -126,15 +126,14 @@ class PpExportWeekOutlineTest {
         assertTrue(detailPatched.contains("hidden=\"1\"") && detailPatched.contains("outlineLevel=\"1\""));
         assertTrue(yieldPatched.contains("collapsed=\"1\""));
         assertTrue(detailPatched.contains("collapsed=\"1\""));
-        assertTrue(Pattern.compile("<col min=\"4\" max=\"4\"[^>]*hidden=\"1\"")
-                .matcher(detailPatched).find(),
-                "投产明细 D 列应直接隐藏");
-        assertFalse(Pattern.compile("<col min=\"4\" max=\"4\"[^>]*outlineLevel=")
-                .matcher(detailPatched).find(),
-                "投产明细 D 列不要分组加号");
-        assertFalse(Pattern.compile("<col min=\"4\" max=\"4\"[^>]*collapsed=")
-                .matcher(detailPatched).find(),
-                "投产明细 D 列不要折叠按钮");
+        for (int joinCol = 1; joinCol <= 4; joinCol++) {
+            assertTrue(Pattern.compile("<col min=\"" + joinCol + "\" max=\"" + joinCol + "\"[^>]*hidden=\"1\"")
+                    .matcher(detailPatched).find(),
+                    "投产明细 Join 列 " + joinCol + " 应直接隐藏");
+            assertFalse(Pattern.compile("<col min=\"" + joinCol + "\" max=\"" + joinCol + "\"[^>]*outlineLevel=")
+                    .matcher(detailPatched).find(),
+                    "Join 列 " + joinCol + " 不要分组加号");
+        }
     }
 
     private static int collapsedTargetCount(Map<String, byte[]> zip) throws Exception {

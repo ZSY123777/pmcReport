@@ -95,9 +95,9 @@ final class PpPlanDataParitySupport {
                 String pc = text(row, layout.pcCol, ev);
                 String projectCode = text(row, layout.projectCodeCol, ev);
                 for (PpPeriodHeader ph : periods) {
-                    BigDecimal v = importer.yieldDecimalPublic(row, ph.colNo - 1, ev);
+                    BigDecimal v = decimal(row, ph.colNo - 1, ev);
                     if (v != null) {
-                        out.put(CellKey.detail(rowNo, item, ph.colNo, pc, projectCode), v);
+                        out.put(CellKey.detail(rowNo, item, ph.colNo, pc, projectCode), normalize(v));
                     }
                 }
             }

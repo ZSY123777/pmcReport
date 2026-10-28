@@ -34,11 +34,6 @@ final class PpExportTemplateTrim {
 
     static byte[] trimDataSheets(byte[] xlsx, JdbcTemplate jdbc, String uploadUser, String versionNo)
             throws IOException {
-        return trimDataSheets(xlsx, jdbc, uploadUser, versionNo, false);
-    }
-
-    static byte[] trimDataSheets(byte[] xlsx, JdbcTemplate jdbc, String uploadUser, String versionNo,
-                                 boolean keepFormulaDropCache) throws IOException {
         if (xlsx == null || xlsx.length == 0) {
             return xlsx;
         }
@@ -57,7 +52,7 @@ final class PpExportTemplateTrim {
             if (part == null) {
                 continue;
             }
-            byte[] trimmed = shrinkSheetXml(part, Math.max(lastRow1, 0), ref.name, keepFormulaDropCache);
+            byte[] trimmed = shrinkSheetXml(part, Math.max(lastRow1, 0), ref.name);
             if (trimmed != part) {
                 zip.put(ref.partPath, trimmed);
                 changed = true;
@@ -96,16 +91,87 @@ final class PpExportTemplateTrim {
             rels = rels.replaceAll("<Relationship\\b[^>]*Target=\"[^\"]*" + Pattern.quote(file) + "\"[^>]*/>", "");
             zip.remove(sheet.partPath);
         }
+        zip.put("xl/workbook.xml", wb.getBytes(StandardCharsets.UTF_8));
+        zip.put("xl/_rels/workbook.xml.rels", rels.getBytes(StandardCharsets.UTF_8));
+        removePivotChartsAndExtras(zip, drop);
+        patchContentTypesDrop(zip, drop);
+        stripDataSheetEmbeddings(zip);
+        return writeZip(zip);
+    }
+
+    /** POI 写盘后：只保留投产明细（填写）、良率与隐藏 _PVA，去掉透视/图表等多余部件。 */
+    static byte[] finalizePcExport(byte[] xlsx) throws IOException {
+        if (xlsx == null || xlsx.length == 0) {
+            return xlsx;
+        }
+        Map<String, byte[]> zip = readZip(xlsx);
+        java.util.Set<String> drop = new java.util.HashSet<>();
+        String wb = new String(zip.get("xl/workbook.xml"), StandardCharsets.UTF_8);
+        String rels = new String(zip.get("xl/_rels/workbook.xml.rels"), StandardCharsets.UTF_8);
+        for (SheetRef sheet : listSheets(zip)) {
+            if (keepPcWorkbookSheet(sheet.name)) {
+                continue;
+            }
+            drop.add(sheet.partPath);
+            String file = sheet.partPath.substring(sheet.partPath.lastIndexOf('/') + 1);
+            wb = wb.replaceAll("<sheet\\b[^>]*name=\"" + Pattern.quote(sheet.name) + "\"[^>]*/>", "");
+            rels = rels.replaceAll("<Relationship\\b[^>]*Target=\"[^\"]*" + Pattern.quote(file) + "\"[^>]*/>", "");
+            zip.remove(sheet.partPath);
+        }
+        zip.put("xl/workbook.xml", wb.getBytes(StandardCharsets.UTF_8));
+        zip.put("xl/_rels/workbook.xml.rels", rels.getBytes(StandardCharsets.UTF_8));
+        removePivotChartsAndExtras(zip, drop);
+        patchContentTypesDrop(zip, drop);
+        stripDataSheetEmbeddings(zip);
+        hideInstructionRowsOnDataSheets(zip);
+        return writeZip(zip);
+    }
+
+    /** POI 写盘后再次保证第 1 行（填写说明）隐藏。 */
+    private static void hideInstructionRowsOnDataSheets(Map<String, byte[]> zip) {
+        for (SheetRef ref : listSheets(zip)) {
+            if (!isPcDataSheetName(ref.name)) {
+                continue;
+            }
+            byte[] part = zip.get(ref.partPath);
+            if (part == null) {
+                continue;
+            }
+            byte[] patched = hideFirstRowInSheetXml(part);
+            if (patched != part) {
+                zip.put(ref.partPath, patched);
+            }
+        }
+    }
+
+    private static byte[] hideFirstRowInSheetXml(byte[] sheetXml) {
+        String xml = new String(sheetXml, StandardCharsets.UTF_8);
+        String out = xml.replaceAll("(<row\\b[^>]*\\br=\"1\")((?![^>]*\\bhidden=)[^>]*)>",
+                "$1 hidden=\"1\" customHeight=\"1\" ht=\"0.1\"$2>");
+        return out.equals(xml) ? sheetXml : out.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static boolean keepPcWorkbookSheet(String name) {
+        if (name == null) {
+            return false;
+        }
+        if (PpPlanScope.META_SHEET.equals(name)) {
+            return true;
+        }
+        return (name.contains("投产明细") && name.contains("填写")) || name.contains("良率");
+    }
+
+    private static void removePivotChartsAndExtras(Map<String, byte[]> zip, java.util.Set<String> drop) {
+        String wb = new String(zip.get("xl/workbook.xml"), StandardCharsets.UTF_8);
         wb = wb.replaceAll("(?s)<pivotCaches>.*?</pivotCaches>", "");
         wb = wb.replaceAll("(?s)<definedNames>.*?</definedNames>", "");
         wb = wb.replaceAll("(?s)<slicerCaches[\\s\\S]*?</slicerCaches>", "");
         wb = wb.replaceAll("(?s)<x14:slicerCaches[\\s\\S]*?</x14:slicerCaches>", "");
         zip.put("xl/workbook.xml", wb.getBytes(StandardCharsets.UTF_8));
+        String rels = new String(zip.get("xl/_rels/workbook.xml.rels"), StandardCharsets.UTF_8);
         java.util.List<String> gone = new java.util.ArrayList<>();
         for (String name : zip.keySet()) {
-            if (name.startsWith("xl/pivotCache/") || name.startsWith("xl/pivotTables/")
-                    || name.startsWith("xl/slicerCaches/") || name.startsWith("xl/slicers/")
-                    || "xl/calcChain.xml".equals(name)) {
+            if (isPcExtraPart(name)) {
                 gone.add(name);
             }
         }
@@ -121,21 +187,81 @@ final class PpExportTemplateTrim {
                 continue;
             }
             String text = new String(zip.get(name), StandardCharsets.UTF_8);
-            String cleaned = text.replaceAll("<Relationship\\b[^>]*(slicer|Slicer)[^>]*/>", "");
+            String cleaned = text.replaceAll("<Relationship\\b[^>]*(slicer|Slicer|pivotTable|chart|drawing)[^>]*/>",
+                    "");
             if (!cleaned.equals(text)) {
                 zip.put(name, cleaned.getBytes(StandardCharsets.UTF_8));
             }
         }
+    }
+
+    private static boolean isPcExtraPart(String name) {
+        return name.startsWith("xl/pivotCache/") || name.startsWith("xl/pivotTables/")
+                || name.startsWith("xl/slicerCaches/") || name.startsWith("xl/slicers/")
+                || name.startsWith("xl/charts/") || name.startsWith("xl/drawings/")
+                || name.startsWith("xl/externalLinks/") || "xl/connections.xml".equals(name)
+                || "xl/calcChain.xml".equals(name);
+    }
+
+    private static void patchContentTypesDrop(Map<String, byte[]> zip, java.util.Set<String> drop) {
         byte[] types = zip.get("[Content_Types].xml");
-        if (types != null) {
-            String ct = new String(types, StandardCharsets.UTF_8);
-            for (String part : drop) {
-                String partName = part.startsWith("/") ? part : "/" + part;
-                ct = ct.replaceAll("<Override\\b[^>]*PartName=\"" + Pattern.quote(partName) + "\"[^>]*/>", "");
-            }
-            zip.put("[Content_Types].xml", ct.getBytes(StandardCharsets.UTF_8));
+        if (types == null || drop.isEmpty()) {
+            return;
         }
-        return writeZip(zip);
+        String ct = new String(types, StandardCharsets.UTF_8);
+        for (String part : drop) {
+            String partName = part.startsWith("/") ? part : "/" + part;
+            ct = ct.replaceAll("<Override\\b[^>]*PartName=\"" + Pattern.quote(partName) + "\"[^>]*/>", "");
+        }
+        zip.put("[Content_Types].xml", ct.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void stripDataSheetEmbeddings(Map<String, byte[]> zip) {
+        for (SheetRef ref : listSheets(zip)) {
+            if (!isPcDataSheetName(ref.name)) {
+                continue;
+            }
+            byte[] part = zip.get(ref.partPath);
+            if (part == null) {
+                continue;
+            }
+            byte[] cleaned = stripWorksheetEmbeddings(part);
+            if (cleaned != part) {
+                zip.put(ref.partPath, cleaned);
+            }
+            cleanSheetPartRels(zip, ref.partPath);
+        }
+    }
+
+    private static boolean isPcDataSheetName(String name) {
+        return name != null && ((name.contains("投产明细") && name.contains("填写")) || name.contains("良率"));
+    }
+
+    private static byte[] stripWorksheetEmbeddings(byte[] sheetXml) {
+        String xml = new String(sheetXml, StandardCharsets.UTF_8);
+        String out = xml;
+        out = out.replaceAll("(?s)<tableParts>.*?</tableParts>", "");
+        out = out.replaceAll("<tableParts\\b[^>]*/>", "");
+        out = out.replaceAll("<drawing\\b[^>]*/>", "");
+        out = out.replaceAll("<legacyDrawing\\b[^>]*/>", "");
+        out = out.replaceAll("<legacyDrawingHF\\b[^>]*/>", "");
+        return out.equals(xml) ? sheetXml : out.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static void cleanSheetPartRels(Map<String, byte[]> zip, String sheetPartPath) {
+        String base = sheetPartPath.substring(sheetPartPath.lastIndexOf('/') + 1);
+        String relPath = "xl/worksheets/_rels/" + base + ".rels";
+        byte[] rels = zip.get(relPath);
+        if (rels == null) {
+            return;
+        }
+        String text = new String(rels, StandardCharsets.UTF_8);
+        String cleaned = text.replaceAll(
+                "<Relationship\\b(?=[^>]*Type=\"[^\"]*(?:pivotTable|chart|drawing|slicer|vmlDrawing)[^\"]*\")[^>]*/>",
+                "");
+        if (!cleaned.equals(text)) {
+            zip.put(relPath, cleaned.getBytes(StandardCharsets.UTF_8));
+        }
     }
 
     static byte[] shrinkPcSheets(byte[] xlsx, int detailLastRow1, int yieldLastRow1) throws IOException {
@@ -158,7 +284,7 @@ final class PpExportTemplateTrim {
             if (part == null) {
                 continue;
             }
-            byte[] trimmed = shrinkSheetXml(part, last, sheet.name, false);
+            byte[] trimmed = shrinkSheetXml(part, last, sheet.name);
             if (trimmed != part) {
                 zip.put(sheet.partPath, trimmed);
                 changed = true;
@@ -245,12 +371,12 @@ final class PpExportTemplateTrim {
         }
     }
 
-    /** 导入前去空格：公式格只留公式标记、丢掉缓存数字，避免 212 这类公式结果当实际数入库。 */
+    /** 导入/导出前去掉没有值的格子，并丢掉因此变空的行。 */
     static byte[] stripEmptyCells(byte[] xlsx) throws IOException {
         if (!isZip(xlsx)) {
             return xlsx;
         }
-        return trimDataSheets(xlsx, null, null, null, true);
+        return trimDataSheets(xlsx, null, null, null);
     }
 
     private static boolean isZip(byte[] xlsx) {
@@ -258,14 +384,9 @@ final class PpExportTemplateTrim {
     }
 
     private static byte[] shrinkSheetXml(byte[] sheetXml, int lastExcelRow1, String sheetName) {
-        return shrinkSheetXml(sheetXml, lastExcelRow1, sheetName, false);
-    }
-
-    private static byte[] shrinkSheetXml(byte[] sheetXml, int lastExcelRow1, String sheetName,
-                                         boolean keepFormulaDropCache) {
         String xml = new String(sheetXml, StandardCharsets.UTF_8);
         int preserveHeaderRows = preserveHeaderRowsForSheet(sheetName);
-        String out = dropCellsWithoutValue(xml, preserveHeaderRows, keepFormulaDropCache);
+        String out = dropCellsWithoutValue(xml, preserveHeaderRows);
         out = dropRowsWithoutCells(out);
         if (lastExcelRow1 > 0) {
             out = PpTemplateExporter.dropRowElementsAfter(out, lastExcelRow1);
@@ -294,10 +415,6 @@ final class PpExportTemplateTrim {
      * @param preserveThroughRow1 表头行（含）：不删格、不去公式，保留合并区占位与月份带公式。
      */
     static String dropCellsWithoutValue(String xml, int preserveThroughRow1) {
-        return dropCellsWithoutValue(xml, preserveThroughRow1, false);
-    }
-
-    static String dropCellsWithoutValue(String xml, int preserveThroughRow1, boolean keepFormulaDropCache) {
         if (xml.indexOf("<c ") < 0) {
             return xml;
         }
@@ -336,11 +453,7 @@ final class PpExportTemplateTrim {
                 continue;
             }
             if (cell.indexOf("<f") >= 0) {
-                if (keepFormulaDropCache) {
-                    cell = stripCachedValue(cell);
-                } else {
-                    cell = stripFormulaMarkup(cell);
-                }
+                cell = stripFormulaMarkup(cell);
                 dropped = true;
             }
             String body = cell.endsWith("/>") ? null : innerBody(cell);
@@ -423,44 +536,7 @@ final class PpExportTemplateTrim {
         return new int[] {maxCol, maxRow};
     }
 
-    /** 导入：去掉公式缓存值，只留公式标记，避免把公式结果当实际数入库。 */
-    private static String stripCachedValue(String cell) {
-        StringBuilder sb = new StringBuilder(cell.length());
-        int i = 0;
-        while (i < cell.length()) {
-            int v = cell.indexOf("<v", i);
-            if (v < 0) {
-                sb.append(cell, i, cell.length());
-                break;
-            }
-            int next = v + 2;
-            if (next < cell.length()) {
-                char ch = cell.charAt(next);
-                if (ch != ' ' && ch != '>' && ch != '/') {
-                    sb.append(cell, i, next);
-                    i = next;
-                    continue;
-                }
-            }
-            sb.append(cell, i, v);
-            int tagEnd = cell.indexOf('>', v);
-            if (tagEnd < 0) {
-                break;
-            }
-            if (cell.charAt(tagEnd - 1) == '/') {
-                i = tagEnd + 1;
-            } else {
-                int close = cell.indexOf("</v>", tagEnd);
-                if (close < 0) {
-                    break;
-                }
-                i = close + 4;
-            }
-        }
-        return sb.toString();
-    }
-
-    /** 导出裁剪：去掉公式，只留缓存值。没有缓存值的公式格直接丢弃，导出时再按新行号写公式。 */
+    /** 去掉公式，只留缓存值。没有缓存值的公式格直接丢弃，导出时再按月/年规则重算。 */
     private static String stripFormulaMarkup(String cell) {
         StringBuilder sb = new StringBuilder(cell.length());
         int i = 0;

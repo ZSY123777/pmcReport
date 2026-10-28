@@ -1,6 +1,8 @@
 package com.pva.proddemand;
 
 import com.pva.excel.PvaExcelBytes;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -14,6 +16,8 @@ import java.nio.file.StandardCopyOption;
  */
 @Component
 public class PpBundledTemplate {
+
+    private static final Logger log = LoggerFactory.getLogger(PpBundledTemplate.class);
 
     private static final Path CACHE_DIR = Path.of("data", "pp-bundled");
     private static final Path CACHED = CACHE_DIR.resolve("PP_ProdDemandPlan_template.xlsx");
@@ -42,14 +46,19 @@ public class PpBundledTemplate {
                 return local;
             }
             if (Files.isRegularFile(CACHED)) {
-                PvaExcelBytes.ensurePlainXlsxOnDisk(CACHED);
                 if (PvaExcelBytes.hasZipMagicOnDisk(CACHED)) {
                     ready = CACHED.toAbsolutePath().normalize();
                     return ready;
                 }
+                log.warn("delete invalid bundled template cache (not xlsx zip): {}", CACHED);
+                Files.deleteIfExists(CACHED);
             }
             Files.createDirectories(CACHE_DIR);
-            Files.write(CACHED, PpBundledTemplateResource.loadPlainBytes());
+            byte[] plain = PpBundledTemplateResource.loadPlainBytes();
+            if (!PvaExcelBytes.hasZipMagic(plain)) {
+                throw new IOException("内置投产模版不是有效 xlsx zip");
+            }
+            Files.write(CACHED, plain);
             ready = CACHED.toAbsolutePath().normalize();
             return ready;
         }

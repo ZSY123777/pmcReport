@@ -196,6 +196,27 @@ final class PpFixedPeriodLayout {
         return d.getMonthValue() + "/" + d.getDayOfMonth();
     }
 
+    /** 表头第 2 行月份带：DEC-27 */
+    static String monthBandLabel(LocalDate dayInMonth) {
+        if (dayInMonth == null) {
+            return "";
+        }
+        return monthRollupLabel(dayInMonth.getMonthValue(), dayInMonth.getYear());
+    }
+
+    /** 与主页 grid 一致：JAN-27 … DEC-27 */
+    static String monthRollupLabel(int month1to12, int year) {
+        if (month1to12 < 1 || month1to12 > 12) {
+            return "";
+        }
+        return MON_TAGS[month1to12 - 1] + "-" + String.format(Locale.ROOT, "%02d", year % 100);
+    }
+
+    /** 与主页一致：2027 Total */
+    static String yearTotalLabel(int year) {
+        return year + " Total";
+    }
+
     private static Map<String, Object> periodMap(int colNo, String label, String labelFull, String kind,
                                                  LocalDate periodDate, boolean shortHeader) {
         Map<String, Object> col = new LinkedHashMap<>();

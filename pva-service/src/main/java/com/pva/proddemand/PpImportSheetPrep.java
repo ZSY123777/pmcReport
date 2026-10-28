@@ -39,11 +39,6 @@ final class PpImportSheetPrep {
         stripAutoFilter(sheet);
         int lastRow = sheet.getLastRowNum();
         unhideRows(sheet, headerRow0, lastRow);
-        int weekFrom = Math.max(0, layout.itemCol + 1);
-        PpPeriodHeader.writeWeekDates(sheet.getRow(headerRow0), weekFrom);
-        if (headerRow0 >= 2) {
-            PpPeriodHeader.writeWeekDates(sheet.getRow(0), weekFrom);
-        }
         materializeMergedRegions(sheet, dataStartRow0, lastRow, layout.metaMergeColStart0(),
                 layout.metaMergeColEnd0());
     }
