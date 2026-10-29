@@ -312,11 +312,17 @@ if ($skipPva) {
     $pvaJarSha = Get-FileSha256Hex -Path $pvaJarPath
 }
 
-# ---------- 3. secrets ----------
-Write-Step "remote secrets.env"
-$stagingSecrets = Join-Path $StagingDir "secrets.env"
-Write-AgentSecretsFile -Config $config -TargetPath $stagingSecrets
-Write-Host "OK secrets -> $stagingSecrets" -ForegroundColor Green
+# ---------- 3. secrets（密码空则跳过，保留服务器已有 secrets.env）----------
+$stagingSecrets = $null
+if (Test-HasIportalPassword -Config $config) {
+    Write-Step "remote secrets.env"
+    $stagingSecrets = Join-Path $StagingDir "secrets.env"
+    Write-AgentSecretsFile -Config $config -TargetPath $stagingSecrets
+    Write-Host "OK secrets -> $stagingSecrets" -ForegroundColor Green
+} else {
+    Write-Step "remote secrets.env (skip)"
+    Write-Host "IPORTAL_PASSWORD 未填：不上传 secrets.env，保留远端已有凭证" -ForegroundColor Yellow
+}
 
 # ---------- version manifest ----------
 $deployVersionId = New-DeployVersionId -RepoRoot $config["_REPO_ROOT"] -ReleasesDir (Join-Path $config["_REPO_ROOT"] ".local-deploy\releases")
@@ -408,6 +414,7 @@ try {
     $cleanupSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "cleanup-old-backups.sh") -DestPath (Join-Path $StagingDir "cleanup-old-backups.sh")
     $deployControlSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "deploy-control.sh") -DestPath (Join-Path $StagingDir "deploy-control.sh")
     $pvaAutofetchLibSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "lib-pva-autofetch-env.sh") -DestPath (Join-Path $StagingDir "lib-pva-autofetch-env.sh")
+    $appSecretsLibSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "lib-app-secrets-env.sh") -DestPath (Join-Path $StagingDir "lib-app-secrets-env.sh")
 
     $uploads = @(
         @{ Local = $remoteDeploySh; Remote = "$remoteDir/deploy.sh"; Label = "deploy.sh" },
@@ -419,7 +426,7 @@ try {
         @{ Local = $cleanupSh; Remote = "$remoteScripts/cleanup-old-backups.sh"; Label = "scripts/cleanup-old-backups.sh" },
         @{ Local = $deployControlSh; Remote = "$remoteScripts/deploy-control.sh"; Label = "scripts/deploy-control.sh" },
         @{ Local = $pvaAutofetchLibSh; Remote = "$remoteScripts/lib-pva-autofetch-env.sh"; Label = "scripts/lib-pva-autofetch-env.sh" },
-        @{ Local = $stagingSecrets; Remote = "$remoteAgent/data/secrets.env"; Label = "agent secrets.env" },
+        @{ Local = $appSecretsLibSh; Remote = "$remoteScripts/lib-app-secrets-env.sh"; Label = "scripts/lib-app-secrets-env.sh" },
         @{ Local = $manifestPath; Remote = "$remoteDir/deploy.version.json"; Label = "deploy.version.json (live)" },
         @{ Local = $manifestPath; Remote = "$remoteDir/releases/$deployVersionId/manifest.json"; Label = "manifest (release)" },
         @{ Local = $frontendZip; Remote = $config["REMOTE_FRONTEND_ZIP"]; Label = "dist.zip" },
@@ -430,6 +437,16 @@ try {
         @{ Local = $agentTgz; Remote = "/tmp/desktop-agent-deploy.tgz"; Label = "desktop-agent.tgz" },
         @{ Local = $agentTgz; Remote = "$remoteDir/releases/$deployVersionId/desktop-agent.tgz"; Label = "desktop-agent.tgz (release)" }
     )
+    if ($stagingSecrets) {
+        $uploads += @{ Local = $stagingSecrets; Remote = "$remoteAgent/data/secrets.env"; Label = "agent secrets.env" }
+    }
+    # 正式机只上传 prod-app-secrets.env（ProjMTR）；禁止上传本地 BudgetDB/SA 的 local-app-secrets.env
+    $prodAppSecrets = Join-Path $ScriptsDir "prod-app-secrets.env"
+    if (Test-Path -LiteralPath $prodAppSecrets) {
+        $uploads += @{ Local = $prodAppSecrets; Remote = "$remoteDir/local-app-secrets.env"; Label = "prod-app-secrets.env -> local-app-secrets.env" }
+    } else {
+        throw "缺少 $prodAppSecrets（从 prod-app-secrets.env.example 复制并填 ProjmtrUser 密码）。勿用本地 local-app-secrets.env 部署。"
+    }
     if (-not $skipPva) {
         $readBinary = Join-Path ($config["PVA_DIR"]) "scripts\read_binary.py"
         if (-not (Test-Path -LiteralPath $readBinary)) {

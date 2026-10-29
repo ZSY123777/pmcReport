@@ -136,7 +136,11 @@ function Wait-HttpOk {
 function Sync-LocalCredentials {
     param($Config)
 
-    Write-DeployStep "?????"
+    Write-DeployStep "sync local credentials"
+    if (-not (Test-HasIportalPassword -Config $Config)) {
+        Write-Host "IPORTAL_PASSWORD 未填：跳过本地凭证同步" -ForegroundColor Yellow
+        return
+    }
     $secrets = Join-Path $Config["AGENT_DIR"] "data\secrets.env"
     Write-AgentSecretsFile -Config $Config -TargetPath $secrets
 

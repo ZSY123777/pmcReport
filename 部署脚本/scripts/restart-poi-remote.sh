@@ -106,6 +106,20 @@ stop_poi_processes "$POI_PORT"
 wait_port_free "$POI_PORT"
 
 log "start $JAR_PATH"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "$SCRIPT_DIR/lib-app-secrets-env.sh" ]]; then
+  # shellcheck source=lib-app-secrets-env.sh
+  source "$SCRIPT_DIR/lib-app-secrets-env.sh"
+  load_app_secrets_env "$DEPLOY_DIR" || true
+elif [[ -f "$DEPLOY_DIR/local-app-secrets.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source <(tr -d '\r' < "$DEPLOY_DIR/local-app-secrets.env")
+  set +a
+  log "loaded $DEPLOY_DIR/local-app-secrets.env"
+else
+  log "warn: missing local-app-secrets.env (POI_DB_PASSWORD empty -> login fail)"
+fi
 nohup java $POI_JAVA_OPTS -jar "$JAR_PATH" --spring.profiles.active="$SPRING_PROFILE" >"$LOG_FILE" 2>&1 &
 started_pid=$!
 echo "$started_pid" >"$PID_FILE"

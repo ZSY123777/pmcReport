@@ -44,9 +44,65 @@ function Get-PlinkHostKeyArgs {
     return @("-hostkey", $hostKey)
 }
 
+function Test-SshKeyOptIn {
+    param($Config)
+    $flag = [string]$Config["SSH_USE_KEY"]
+    return ($flag -eq "1" -or $flag -match '^(?i:true|yes|on)$')
+}
+
 function Test-HasSshKey {
     param($Config)
+    # 默认关闭免密；须 SSH_USE_KEY=1 且密钥文件存在才启用
+    if (-not (Test-SshKeyOptIn -Config $Config)) { return $false }
     return ($Config["SSH_KEY_PATH"] -and (Test-Path $Config["SSH_KEY_PATH"]))
+}
+
+function Test-OpenSshNoiseLine {
+    param([string]$Line)
+    if (-not $Line) { return $true }
+    # Windows OpenSSH 成功收发后常见噪音；EAP=Stop + 2>&1 会当成 NativeCommandError
+    return ($Line -match 'IO is still pending on closed socket' -or $Line -match '^close - ')
+}
+
+function Invoke-OpenSshNative {
+    param(
+        [scriptblock]$Action,
+        [switch]$CaptureOutput
+    )
+    # ubuntu-run 等设了 $ErrorActionPreference=Stop；ssh/scp 写 stderr 会终止，须临时忽略。
+    # 非捕获时不 2>&1，保留 scp 进度条；捕获时合并流并滤掉 Windows OpenSSH 噪音。
+    $prevEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        if ($CaptureOutput) {
+            $raw = & $Action 2>&1
+            $code = $LASTEXITCODE
+            $lines = @()
+            foreach ($item in @($raw)) {
+                $text = if ($item -is [System.Management.Automation.ErrorRecord]) {
+                    [string]$item.Exception.Message
+                } else {
+                    [string]$item
+                }
+                if (Test-OpenSshNoiseLine -Line $text) { continue }
+                if ($text) { $lines += $text }
+            }
+            return [pscustomobject]@{
+                ExitCode = $code
+                Output   = ($lines -join "`n").Trim()
+                Lines    = $lines
+            }
+        }
+
+        & $Action | Out-Null
+        return [pscustomobject]@{
+            ExitCode = $LASTEXITCODE
+            Output   = $null
+            Lines    = @()
+        }
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
 }
 
 function Test-SshKeyAuthWorks {
@@ -54,18 +110,13 @@ function Test-SshKeyAuthWorks {
     if (-not (Test-HasSshKey -Config $Config)) { return $false }
     if (-not (Get-Command ssh -ErrorAction SilentlyContinue)) { return $false }
     $target = Get-RemoteTarget $Config
-    # ubuntu-run 等脚本设了 $ErrorActionPreference=Stop；ssh 失败时 stderr 会当成终止错误，须临时忽略
-    $prevEap = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = 'SilentlyContinue'
-        & ssh -i $Config["SSH_KEY_PATH"] -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 $target "echo ok" 2>&1 | Out-Null
-        return ($LASTEXITCODE -eq 0)
-    } finally {
-        $ErrorActionPreference = $prevEap
+    $r = Invoke-OpenSshNative -Action {
+        & ssh -i $Config["SSH_KEY_PATH"] -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 $target "echo ok"
     }
+    return ($r.ExitCode -eq 0)
 }
 
-# 密钥文件存在且远端已授权才走 OpenSSH 免密；否则回退 plink/pscp 手输密码（只输一次）
+# 仅 SSH_USE_KEY=1 且密钥可用时走 OpenSSH；否则 plink/pscp 手输密码（正式部署默认）
 function Test-UseSshKeyAuth {
     param($Config)
     if ($null -ne $script:SshKeyAuthOk) { return $script:SshKeyAuthOk }
@@ -75,8 +126,7 @@ function Test-UseSshKeyAuth {
     }
     $script:SshKeyAuthOk = Test-SshKeyAuthWorks -Config $Config
     if (-not $script:SshKeyAuthOk) {
-        Write-Host "SSH 密钥未免密（远端未授权或密钥不可用），改用手输密码（只输一次）" -ForegroundColor Yellow
-        Write-Host "  配置免密: powershell -ExecutionPolicy Bypass -File `"$PSScriptRoot\setup-deploy-ssh-key.ps1`"" -ForegroundColor Gray
+        Write-Host "SSH_USE_KEY=1 但密钥不可用，改用手输密码（只输一次）" -ForegroundColor Yellow
     }
     return $script:SshKeyAuthOk
 }
@@ -152,8 +202,10 @@ function Invoke-RemoteCommand {
     $target = Get-RemoteTarget $Config
 
     if (Test-UseSshKeyAuth -Config $Config) {
-        & ssh -i $Config["SSH_KEY_PATH"] -o BatchMode=yes -o StrictHostKeyChecking=accept-new $target $Command
-        if ($LASTEXITCODE -ne 0) { throw "ssh failed: $Command" }
+        $r = Invoke-OpenSshNative -Action {
+            & ssh -i $Config["SSH_KEY_PATH"] -o BatchMode=yes -o StrictHostKeyChecking=accept-new $target $Command
+        }
+        if ($r.ExitCode -ne 0) { throw "ssh failed: $Command`n$($r.Lines -join "`n")" }
         return
     }
 
@@ -178,8 +230,10 @@ function Copy-ToRemote {
     $target = Get-RemoteTarget $Config
 
     if (Test-UseSshKeyAuth -Config $Config) {
-        & scp -i $Config["SSH_KEY_PATH"] -o BatchMode=yes -o StrictHostKeyChecking=accept-new $LocalPath "${target}:${RemotePath}"
-        if ($LASTEXITCODE -ne 0) { throw "scp failed: $LocalPath -> $RemotePath" }
+        $r = Invoke-OpenSshNative -Action {
+            & scp -i $Config["SSH_KEY_PATH"] -o BatchMode=yes -o StrictHostKeyChecking=accept-new $LocalPath "${target}:${RemotePath}"
+        }
+        if ($r.ExitCode -ne 0) { throw "scp failed: $LocalPath -> $RemotePath`n$($r.Lines -join "`n")" }
         return
     }
 
@@ -201,9 +255,11 @@ function Invoke-RemoteCommandOutput {
     $target = Get-RemoteTarget $Config
 
     if (Test-UseSshKeyAuth -Config $Config) {
-        $out = & ssh -i $Config["SSH_KEY_PATH"] -o BatchMode=yes -o StrictHostKeyChecking=accept-new $target $Command 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "ssh failed: $Command`n$out" }
-        return ($out | Out-String).Trim()
+        $r = Invoke-OpenSshNative -CaptureOutput -Action {
+            & ssh -i $Config["SSH_KEY_PATH"] -o BatchMode=yes -o StrictHostKeyChecking=accept-new $target $Command
+        }
+        if ($r.ExitCode -ne 0) { throw "ssh failed: $Command`n$($r.Output)" }
+        return $r.Output
     }
 
     $plink = Resolve-PuttyTool -ExeName "plink.exe"

@@ -273,6 +273,16 @@ try {
         -SourcePath (Join-Path $ScriptsDir "lib-pva-autofetch-env.sh") `
         -DestPath (Join-Path $StagingDir "lib-pva-autofetch-env.sh")
     Copy-ToRemote -Config $config -LocalPath $libSh -RemotePath "$remoteScripts/lib-pva-autofetch-env.sh"
+    $secretsLibSh = Write-UnixTextFile `
+        -SourcePath (Join-Path $ScriptsDir "lib-app-secrets-env.sh") `
+        -DestPath (Join-Path $StagingDir "lib-app-secrets-env.sh")
+    Copy-ToRemote -Config $config -LocalPath $secretsLibSh -RemotePath "$remoteScripts/lib-app-secrets-env.sh"
+    $prodAppSecrets = Join-Path $ScriptsDir "prod-app-secrets.env"
+    if (Test-Path -LiteralPath $prodAppSecrets) {
+        Copy-ToRemote -Config $config -LocalPath $prodAppSecrets -RemotePath "$remoteDir/local-app-secrets.env"
+    } else {
+        throw "缺少 $prodAppSecrets（正式环境 DB 密码）。见 prod-app-secrets.env.example"
+    }
     Copy-ToRemote -Config $config -LocalPath $restartSh -RemotePath "$remoteScripts/restart-pva-remote.sh"
     Write-Host "restart pva-service (port 8082 only) ..." -ForegroundColor Yellow
     $out = Invoke-RemoteCommand -Config $config -Command "chmod +x $remoteScripts/restart-pva-remote.sh && DEPLOY_DIR=$remoteDir bash $remoteScripts/restart-pva-remote.sh"

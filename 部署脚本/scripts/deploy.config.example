@@ -17,10 +17,11 @@ REPO_ROOT=../..
 # ---------- Ubuntu SSH ----------
 REMOTE_IP=10.162.122.141
 REMOTE_USER=l
-# SSH：默认运行时手输密码（便携 plink，无需管理员安装 PuTTY）
-# 可选免密：填 SSH_KEY_PATH 后不再提示密码
+# SSH：正式部署默认手输密码（便携 plink，只输一次）；勿默认开免密
+# 仅个人临时调试：SSH_USE_KEY=1 且填写 SSH_KEY_PATH
 # 若缺少 tools/putty：运行 scripts\install-putty-portable.ps1
 SSH_PASSWORD=
+SSH_USE_KEY=0
 SSH_KEY_PATH=
 # plink 主机指纹（首次失败时从报错复制）
 SSH_HOST_KEY=ssh-ed25519 255 SHA256:6+LV+CHAjrP1zfi5qASoleNwgFjbgrIY/T3mmuirxHk
@@ -52,7 +53,8 @@ PVA_AUTO_FETCH_BOM_PLAIN_DIR=/home/l/local/budget/autofetch-inbox
 
 # ---------- desktop-agent / iCoRD 凭证 ----------
 ICORD_USERNAME=jinrong.lai
-IPORTAL_PASSWORD=请填写iPortal登录密码
+# 可留空：部署不上传 secrets.env，保留服务器已有凭证；需要改密时再填
+IPORTAL_PASSWORD=
 FILEVAULT_PASSWORD=
 # WMS 旧版 server21（材料库存导出旧）
 WMS_SERVER21_PASSWORD=

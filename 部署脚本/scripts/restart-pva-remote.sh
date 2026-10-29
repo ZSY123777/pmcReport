@@ -115,6 +115,19 @@ stop_pva_processes "$PVA_PORT"
 wait_port_free "$PVA_PORT"
 
 log "start $JAR_PATH"
+if [[ -f "$SCRIPT_DIR/lib-app-secrets-env.sh" ]]; then
+  # shellcheck source=lib-app-secrets-env.sh
+  source "$SCRIPT_DIR/lib-app-secrets-env.sh"
+  load_app_secrets_env "$DEPLOY_DIR" || true
+elif [[ -f "$DEPLOY_DIR/local-app-secrets.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source <(tr -d '\r' < "$DEPLOY_DIR/local-app-secrets.env")
+  set +a
+  log "loaded $DEPLOY_DIR/local-app-secrets.env"
+else
+  log "warn: missing local-app-secrets.env (PVA_DB_PASSWORD empty -> login fail)"
+fi
 if declare -F apply_pva_autofetch_env >/dev/null 2>&1; then
   apply_pva_autofetch_env "$DEPLOY_DIR"
   log_pva_autofetch_env "restart-pva"

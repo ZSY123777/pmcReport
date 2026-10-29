@@ -7,6 +7,9 @@ $ScriptsDir = $PSScriptRoot
 
 $config = Read-DeployConfig
 Test-DeployConfigReady -Config $config -RequireSsh:$false
+if (-not (Test-HasIportalPassword -Config $config)) {
+    throw "deploy.config 中 IPORTAL_PASSWORD 为空，无法同步凭证"
+}
 
 $secrets = Join-Path $config["AGENT_DIR"] "data\secrets.env"
 Write-AgentSecretsFile -Config $config -TargetPath $secrets

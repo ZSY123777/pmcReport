@@ -176,6 +176,12 @@ function Invoke-MvnPackageSidecar {
     return [string]$outJar
 }
 
+function Test-HasIportalPassword {
+    param($Config)
+    $pw = $Config["IPORTAL_PASSWORD"]
+    return [bool]($pw -and ($pw -notmatch "^请填写"))
+}
+
 function Test-DeployConfigReady {
     param(
         $Config,
@@ -186,11 +192,9 @@ function Test-DeployConfigReady {
     if ($RequireSsh) {
         if (-not $Config["REMOTE_IP"]) { $missing += "REMOTE_IP" }
         if (-not $Config["REMOTE_USER"]) { $missing += "REMOTE_USER" }
-        # SSH：优先 SSH_KEY_PATH 免密；否则用系统 OpenSSH 手输密码（无需 PuTTY）
+        # SSH：默认 plink 手输密码；仅 SSH_USE_KEY=1 + SSH_KEY_PATH 才免密
     }
-    if (-not $Config["IPORTAL_PASSWORD"] -or $Config["IPORTAL_PASSWORD"] -match "^请填写") {
-        $missing += "IPORTAL_PASSWORD"
-    }
+    # IPORTAL_PASSWORD 可留空：部署时跳过 secrets 上传，保留服务器已有凭证
     if ($missing.Count -gt 0) {
         throw "deploy.config 尚未填写完整：$($missing -join ', ')"
     }
@@ -201,6 +205,9 @@ function Write-AgentSecretsFile {
         $Config,
         [string]$TargetPath
     )
+    if (-not (Test-HasIportalPassword -Config $Config)) {
+        throw "IPORTAL_PASSWORD 为空，拒绝写入 secrets.env（避免覆盖服务器已有凭证）"
+    }
     $dir = Split-Path $TargetPath -Parent
     if (-not (Test-Path $dir)) {
         New-Item -ItemType Directory -Force -Path $dir | Out-Null

@@ -104,9 +104,28 @@ stop_backend() {
   sleep 1
 }
 
+load_runtime_secrets() {
+  local script_dir="$DEPLOY_DIR/scripts"
+  if [[ -f "$script_dir/lib-app-secrets-env.sh" ]]; then
+    # shellcheck source=lib-app-secrets-env.sh
+    source "$script_dir/lib-app-secrets-env.sh"
+    if ! load_app_secrets_env "$DEPLOY_DIR"; then
+      log "warn: missing local-app-secrets.env (ProjmtrUser password empty -> pva/poi DB login fail)"
+    fi
+    if [[ "${POI_DB_USER:-}" == "SA" ]] || [[ "${POI_DB_URL:-}" == *BudgetDB* ]]; then
+      log "ERROR: local-app-secrets.env looks like Win 本地库 (SA/BudgetDB). Upload prod-app-secrets.env instead."
+      return 1
+    fi
+    return 0
+  fi
+  log "warn: missing lib-app-secrets-env.sh / local-app-secrets.env"
+  return 1
+}
+
 start_backend() {
   local jar_file="$1"
   mkdir -p "$DEPLOY_DIR/logs"
+  load_runtime_secrets || { log "ERROR: refuse to start poi without valid prod secrets"; return 1; }
   # shellcheck disable=SC2086
   nohup java $JAVA_OPTS -jar "$jar_file" --spring.profiles.active="$SPRING_PROFILE" \
     >"$DEPLOY_DIR/logs/poi-service.log" 2>&1 &
@@ -128,6 +147,7 @@ start_pva() {
   local jar_file="$1"
   local script_dir="$DEPLOY_DIR/scripts"
   mkdir -p "$DEPLOY_DIR/logs" "$script_dir"
+  load_runtime_secrets || { log "ERROR: refuse to start pva without valid prod secrets"; return 1; }
   if [[ -f "$script_dir/lib-pva-autofetch-env.sh" ]]; then
     # shellcheck source=lib-pva-autofetch-env.sh
     source "$script_dir/lib-pva-autofetch-env.sh"
@@ -383,14 +403,21 @@ if ! ensure_pva_running; then
 fi
 
 # ---------- 3. agent credentials ----------
+# 已有 secrets.env 保留；仅缺失且 IPORTAL_PASSWORD 非空时才从 deploy.config 生成
 mkdir -p "$AGENT_DIR/data"
 if [[ -f "$AGENT_DIR/data/secrets.env" ]]; then
-  log "agent secrets.env ready"
+  log "agent secrets.env ready (keep existing)"
 elif [[ -f "$DEPLOY_DIR/deploy.config" ]]; then
-  log "generate secrets.env from deploy.config ..."
-  tr -d '\r' < "$DEPLOY_DIR/deploy.config" \
-    | grep -E '^(IPORTAL_PASSWORD|FILEVAULT_PASSWORD|ICORD_USERNAME)=' \
-    >"$AGENT_DIR/data/secrets.env" 2>/dev/null || true
+  _ipw="$(tr -d '\r' < "$DEPLOY_DIR/deploy.config" | awk -F= '/^IPORTAL_PASSWORD=/{print substr($0,index($0,"=")+1); exit}')"
+  if [[ -z "$_ipw" || "$_ipw" == 请填写* ]]; then
+    log "warn: IPORTAL_PASSWORD empty; skip generating secrets.env"
+  else
+    log "generate secrets.env from deploy.config ..."
+    tr -d '\r' < "$DEPLOY_DIR/deploy.config" \
+      | grep -E '^(IPORTAL_PASSWORD|FILEVAULT_PASSWORD|ICORD_USERNAME|WMS_SERVER21_PASSWORD|WMS_FLUX_PASSWORD)=' \
+      >"$AGENT_DIR/data/secrets.env" 2>/dev/null || true
+  fi
+  unset _ipw
 fi
 
 verify_deploy_version() {

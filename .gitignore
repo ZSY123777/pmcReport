@@ -18,6 +18,7 @@
 /docs/daily
 /部署脚本/logs
 /部署脚本/scripts/local-app-secrets.env
+/部署脚本/scripts/prod-app-secrets.env
 /部署脚本/scripts/deploy.config
 **/application-local-secrets.yml
 **/application-secrets.yml

@@ -101,9 +101,15 @@ try {
         $deployVersionId = New-DeployVersionId -RepoRoot $config["_REPO_ROOT"] -ReleasesDir (Join-Path $config["_REPO_ROOT"] ".local-deploy\releases")
         Write-Step "ubuntu-agent-run (agent only) version: $deployVersionId"
 
-        Write-Step "agent secrets.env"
-        $stagingSecrets = Join-Path $StagingDir "secrets.env"
-        Write-AgentSecretsFile -Config $config -TargetPath $stagingSecrets
+        $stagingSecrets = $null
+        if (Test-HasIportalPassword -Config $config) {
+            Write-Step "agent secrets.env"
+            $stagingSecrets = Join-Path $StagingDir "secrets.env"
+            Write-AgentSecretsFile -Config $config -TargetPath $stagingSecrets
+        } else {
+            Write-Step "agent secrets.env (skip)"
+            Write-Host "IPORTAL_PASSWORD 未填：不覆盖远端 secrets.env" -ForegroundColor Yellow
+        }
 
         Write-Step "pack desktop-agent"
         Convert-AgentShellToLf -AgentRoot $agentRoot
@@ -154,7 +160,9 @@ try {
 bash -lc 'set -euo pipefail; mkdir -p "$remoteParent" "$remoteAgent/data"; gzip -t /tmp/desktop-agent-deploy.tgz; tar -xzf /tmp/desktop-agent-deploy.tgz -C "$remoteParent"; test -f "$remoteAgent/run.py"; rm -f /tmp/desktop-agent-deploy.tgz; chmod +x "$remoteAgent/run.py" "$remoteAgent/scripts/ubuntu/"*.sh 2>/dev/null || true; echo AGENT_OK'
 "@
         Invoke-RemoteCommand -Config $config -Command (($unpackCmd -replace "`r", "").Trim())
-        Copy-ToRemote -Config $config -LocalPath $stagingSecrets -RemotePath "$remoteAgent/data/secrets.env"
+        if ($stagingSecrets) {
+            Copy-ToRemote -Config $config -LocalPath $stagingSecrets -RemotePath "$remoteAgent/data/secrets.env"
+        }
         # PowerShell 无 printf；版本号写入远程 active-version.txt
         Invoke-RemoteCommand -Config $config -Command "printf '%s\n' '$deployVersionId' > '$remoteDir/active-version.txt'"
         $activeVersionId = $deployVersionId
