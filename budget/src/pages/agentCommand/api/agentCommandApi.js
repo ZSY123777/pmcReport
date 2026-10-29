@@ -1,4 +1,4 @@
-import axios from 'axios'
+import { createAuthAxios } from '@fileVaultAuth'
 
 /** 调试页在 8091 时，接口必须打到 poi-service 的 8081，不能走前端同源端口。 */
 function resolveApiBase() {
@@ -8,7 +8,6 @@ function resolveApiBase() {
   }
   if (typeof window !== 'undefined' && window.location) {
     const { protocol, hostname, port } = window.location
-    // Vue 开发服 8091 / 生产若挂在非 8081，一律直连后端 8081
     if (port && port !== '8081') {
       return `${protocol}//${hostname}:8081/poi-api`
     }
@@ -16,12 +15,12 @@ function resolveApiBase() {
   return (envBase || '/poi-api').replace(/\/$/, '')
 }
 
-const client = axios.create({
+const client = createAuthAxios({
   baseURL: resolveApiBase(),
   timeout: 60000
 })
 
-const pollClient = axios.create({
+const pollClient = createAuthAxios({
   baseURL: resolveApiBase(),
   timeout: 15000
 })

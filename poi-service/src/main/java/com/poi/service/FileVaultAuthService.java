@@ -21,10 +21,6 @@ public interface FileVaultAuthService {
 
     void changePassword(String token, String oldPassword, String newPassword, HttpServletRequest request);
 
-    /**
-     * 个人中心自助更新：可改姓名、可改密码（至少改一项）。
-     * 改密码会使当前会话失效；仅改姓名则对齐后换发 token，保持登录。
-     */
     Map<String, Object> changeProfile(String token, String username, String oldPassword, String newPassword,
                                       HttpServletRequest request);
 
@@ -35,12 +31,13 @@ public interface FileVaultAuthService {
 
     List<Map<String, Object>> listUsers(String token);
 
-    /** 登录/注册弹窗用：仅返回已启用用户的姓名列表（无需登录） */
+    /** 登录页已隐藏用户列表，恒返回空 */
     List<String> listPublicUsernames();
+
+    boolean mustChangePassword(String username);
 
     Map<String, Object> adminCreateUser(String token, String username, String password, String remark, HttpServletRequest request);
 
-    /** 管理员修改用户：可改姓名、密码、备注（密码为空则不改） */
     Map<String, Object> adminUpdateUser(String token, Long userId, String username, String password, String remark,
                                         HttpServletRequest request);
 

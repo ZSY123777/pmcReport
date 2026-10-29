@@ -1,12 +1,12 @@
-/**
+﻿/**
  * 材料库存导出 API
  * 前端只传文件二进制；解析/组装/落库/导出均在后端。
  */
-import axios from 'axios'
+import { createAuthAxios } from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 
-const poiRequest = axios.create({
+const poiRequest = createAuthAxios({
   baseURL: POI_BASE_URL,
   timeout: 600000
 })

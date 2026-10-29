@@ -74,27 +74,42 @@ icord-cookie:
   enabled: true
   read-timeout-ms: 180000
 
-# 飞书（原应用：Webhook/导出推文件；另增 pmc：单据变更提醒）
+# 安全加固（CORS / Agent 机器密钥 / web-fetch 白名单）
+security:
+  cors:
+    allowed-origins:
+      - http://localhost:8091
+      - http://127.0.0.1:8091
+      - http://10.162.122.141
+      - http://10.162.100.228:8091
+  agent:
+    api-key: ${AGENT_API_KEY:}
+  web-fetch:
+    block-private-networks: true
+    allowed-hosts:
+      - rdcs.innolight.com
+      - portal.innolight.com
+      - innolight.com
+
+# 飞书（凭证来自环境变量）
 feishu:
   webhook:
     enabled: ${FEISHU_WEBHOOK_ENABLED:false}
     url: ${FEISHU_WEBHOOK_URL:}
   app:
     name: ${FEISHU_APP_NAME:导出推送机器人}
-    id: ${FEISHU_APP_ID:cli_aaf05cc839b95d11}
-    secret: ${FEISHU_APP_SECRET:5mDpBob2kbTX8IjImfCfHgB0zqas7HLx}
-    chat-id: ${FEISHU_CHAT_ID:oc_359ce8d4f71deb6b4c41f7368c3cc3f3,oc_e96a6670d04bf954a67509ecdd32d368}
-  # 新增 PMC机器人（勿覆盖上面的原 app）
+    id: ${FEISHU_APP_ID:}
+    secret: ${FEISHU_APP_SECRET:}
+    chat-id: ${FEISHU_CHAT_ID:}
   pmc:
     name: ${FEISHU_PMC_APP_NAME:PMC机器人}
-    id: ${FEISHU_PMC_APP_ID:cli_aa884ea6127b1cc9}
-    secret: ${FEISHU_PMC_APP_SECRET:TOo978hKXOuj0qDrQfTUPd7oCzPVlc0J}
-    chat-id: ${FEISHU_PMC_CHAT_ID:oc_359ce8d4f71deb6b4c41f7368c3cc3f3,oc_dd319bf1fdbcd222456ace8c70e54bd8}
-  # 私信个人：与人员库 open_id / PVA 库存私聊同源（豆包），勿用上面 PMC
+    id: ${FEISHU_PMC_APP_ID:}
+    secret: ${FEISHU_PMC_APP_SECRET:}
+    chat-id: ${FEISHU_PMC_CHAT_ID:}
   dm:
     name: ${FEISHU_DM_APP_NAME:豆包}
-    id: ${FEISHU_DM_APP_ID:cli_aa1508510f781cb3}
-    secret: ${FEISHU_DM_APP_SECRET:3JpMg495NrJiq8koCMAiMg8N5rUW78Xb}
+    id: ${FEISHU_DM_APP_ID:}
+    secret: ${FEISHU_DM_APP_SECRET:}
   screenshot:
     directory: ./data/feishu-screenshots
   # Agent 导出成功后自动推飞书群（可用 FEISHU_AGENT_PUSH_ENABLED=false 临时关闭）

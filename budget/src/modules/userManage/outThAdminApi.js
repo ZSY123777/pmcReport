@@ -1,9 +1,9 @@
-import axios from 'axios'
+﻿import { createAuthAxios } from '@fileVaultAuth'
 import { attachAuthRequest, clearAuth, formatApiError, watchAuthAlign } from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 
-const poiRequest = axios.create({
+const poiRequest = createAuthAxios({
   baseURL: POI_BASE_URL,
   timeout: 60000,
   withCredentials: true

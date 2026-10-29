@@ -19,7 +19,8 @@ import java.nio.file.Path;
  */
 public final class PpBundledTemplateResource {
 
-    /** 与 resources 目录一致，路径写死在 Java 里。 */
+    /** 与 resources 目录一致。优先 .bin（避免 Windows DLP 按 .xlsx 扩展名加密打进 jar）。 */
+    public static final String CLASSPATH_BIN = "/excel/PP_ProdDemandPlan_template.bin";
     public static final String CLASSPATH_XLSX = "/excel/PP_ProdDemandPlan_template.xlsx";
 
     private PpBundledTemplateResource() {
@@ -33,11 +34,16 @@ public final class PpBundledTemplateResource {
         if (embedded != null && PvaExcelBytes.hasZipMagic(embedded)) {
             return embedded;
         }
+        // .bin：打包进 jar 的应是明文 PK；不要再经 loadExcelBytes（Linux 会当成 DLP 密文误报）
+        byte[] fromBin = readClasspathBytes(CLASSPATH_BIN);
+        if (PvaExcelBytes.hasZipMagic(fromBin)) {
+            return fromBin;
+        }
         Path tmp = Files.createTempFile("pp-template-src-", ".xlsx");
         try {
-            try (InputStream in = openClasspathStream()) {
+            try (InputStream in = openClasspathStream(CLASSPATH_XLSX)) {
                 if (in == null) {
-                    throw new IllegalStateException("缺少内置模版 classpath:" + CLASSPATH_XLSX
+                    throw new IllegalStateException("缺少内置模版 classpath:" + CLASSPATH_BIN + " 或 " + CLASSPATH_XLSX
                             + "（或运行 generate-pp-template-embedded-java.py 生成 Embedded 类）");
                 }
                 Files.copy(in, tmp, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
@@ -52,13 +58,22 @@ public final class PpBundledTemplateResource {
         }
     }
 
-    private static InputStream openClasspathStream() {
-        InputStream in = PpBundledTemplateResource.class.getResourceAsStream(CLASSPATH_XLSX);
+    private static byte[] readClasspathBytes(String classpath) throws IOException {
+        try (InputStream in = openClasspathStream(classpath)) {
+            if (in == null) {
+                return null;
+            }
+            return in.readAllBytes();
+        }
+    }
+
+    private static InputStream openClasspathStream(String classpath) {
+        InputStream in = PpBundledTemplateResource.class.getResourceAsStream(classpath);
         if (in != null) {
             return in;
         }
-        return PpBundledTemplateResource.class.getClassLoader().getResourceAsStream(
-                CLASSPATH_XLSX.startsWith("/") ? CLASSPATH_XLSX.substring(1) : CLASSPATH_XLSX);
+        String rel = classpath.startsWith("/") ? classpath.substring(1) : classpath;
+        return PpBundledTemplateResource.class.getClassLoader().getResourceAsStream(rel);
     }
 
     /** 可选：由构建脚本生成的 Embedded 类，未生成则返回 null。 */

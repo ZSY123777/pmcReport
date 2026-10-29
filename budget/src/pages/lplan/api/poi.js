@@ -1,13 +1,13 @@
-/**
+﻿/**
  * POI服务API接口 - LPlan
  */
-import axios from 'axios'
+import { createAuthAxios } from '@fileVaultAuth'
 
 // POI服务基础URL
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 
 // 创建axios实例
-const poiRequest = axios.create({
+const poiRequest = createAuthAxios({
   baseURL: POI_BASE_URL,
   timeout: 60000,
   headers: {

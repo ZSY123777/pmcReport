@@ -1,4 +1,25 @@
-# [Win] ????????????
+﻿# [Win] 本地启停 / 构建辅助
+
+function Import-LocalAppSecrets {
+    param([string]$ScriptsDir = $PSScriptRoot)
+    $path = Join-Path $ScriptsDir "local-app-secrets.env"
+    if (-not (Test-Path -LiteralPath $path)) {
+        Write-Host "[secrets] missing $path (copy from local-app-secrets.env.example)" -ForegroundColor Yellow
+        return
+    }
+    Get-Content -LiteralPath $path -Encoding UTF8 | ForEach-Object {
+        $line = $_.Trim()
+        if (-not $line -or $line.StartsWith("#")) { return }
+        $idx = $line.IndexOf("=")
+        if ($idx -lt 1) { return }
+        $key = $line.Substring(0, $idx).Trim()
+        $val = $line.Substring($idx + 1).Trim()
+        if ($key) {
+            Set-Item -Path "Env:$key" -Value $val
+        }
+    }
+    Write-Host "[secrets] loaded $path" -ForegroundColor Gray
+}
 
 function Write-DeployStep([string]$Msg) {
     Write-Host ""
@@ -250,6 +271,7 @@ function Invoke-BackendBuildAndStart {
 
     function Start-LocalJar {
         param([string]$JarFile)
+        Import-LocalAppSecrets -ScriptsDir (Split-Path $LogDir -Parent)
         Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
             ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
         $jvmArgs = $javaOpts.Split(" ", [System.StringSplitOptions]::RemoveEmptyEntries)
@@ -383,6 +405,7 @@ function Start-BackendJarSilent {
         $allArgs += "--spring.profiles.active=$profile"
     }
 
+    Import-LocalAppSecrets -ScriptsDir (Split-Path $LogDir -Parent)
     Write-Host "[start] poi-service :$port <- $jarAbs" -ForegroundColor Cyan
     Start-HiddenWithLog -FilePath "java" `
         -ArgumentList $allArgs `

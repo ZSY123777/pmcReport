@@ -1,4 +1,4 @@
-import axios from 'axios'
+﻿import { createAuthAxios } from '@fileVaultAuth'
 import { AUTH_WITH_CREDENTIALS, clearAuth, formatApiError, attachAuthRequest, watchAuthAlign } from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
@@ -16,7 +16,7 @@ export const MPS_CATEGORY_EDITED = 'model_prod_sales_edited'
 export const MPS_CATEGORY_ROLLUP = 'model_prod_sales_rollup'
 export const MPS_CATEGORY_CONFIRMED = 'model_prod_sales_confirmed'
 
-const poiRequest = axios.create({
+const poiRequest = createAuthAxios({
   baseURL: POI_BASE_URL,
   timeout: POI_DEFAULT_TIMEOUT_MS,
   withCredentials: true,
@@ -51,7 +51,7 @@ poiRequest.interceptors.response.use(
 
 export async function checkPoiServiceHealth() {
   try {
-    const client = axios.create({
+    const client = createAuthAxios({
       baseURL: POI_BASE_URL,
       timeout: POI_HEALTH_TIMEOUT_MS,
       withCredentials: true

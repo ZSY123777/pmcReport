@@ -105,9 +105,19 @@ public final class PvaExcelBytes {
             msg.append("（大小 ").append(size).append(" 字节，文件头 ").append(head).append("）");
         }
         if (!os.toLowerCase().contains("win")) {
-            msg.append("。网页上传可以，是因为文件在 Windows 上打开时已被解密，传到服务器的是明文；")
-                    .append("自动抓取是服务器直接读挂载，读到的仍是加密包，Linux 上的 python 不能解密。")
-                    .append("请在 Windows 运行 部署脚本/scripts/publish-rd-bom-for-autofetch.ps1 同步明文后再抓取");
+            String name = sourcePath == null ? "" : String.valueOf(sourcePath.getFileName());
+            boolean ppTpl = name.contains("PP_ProdDemandPlan_template")
+                    || name.startsWith("pp-template-src-")
+                    || (sourcePath != null && sourcePath.toString().replace('\\', '/').contains("/pp-bundled/"));
+            if (ppTpl) {
+                msg.append("。投产导出内置模版在 Linux 上是 DLP 密文（Windows 打包/拷贝时常被透明加密）。")
+                        .append("请在 Windows 运行 pva-service/scripts/publish-pp-template-to-remote.ps1 ")
+                        .append("把明文模版同步到服务器 data/pp-bundled/ 后再导出");
+            } else {
+                msg.append("。网页上传可以，是因为文件在 Windows 上打开时已被解密，传到服务器的是明文；")
+                        .append("自动抓取是服务器直接读挂载，读到的仍是加密包，Linux 上的 python 不能解密。")
+                        .append("请在 Windows 运行 部署脚本/scripts/publish-rd-bom-for-autofetch.ps1 同步明文后再抓取");
+            }
         }
         return msg.toString();
     }

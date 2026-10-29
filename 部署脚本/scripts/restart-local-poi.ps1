@@ -1,4 +1,4 @@
-# 本地启动 poi-service(:8081)，供登录等接口使用
+﻿# 本地启动 poi-service(:8081)，供登录等接口使用
 $ErrorActionPreference = "Stop"
 $ScriptsDir = $PSScriptRoot
 $LogDir = Join-Path $ScriptsDir "logs"

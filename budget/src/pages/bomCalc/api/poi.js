@@ -1,13 +1,13 @@
-/**
+﻿/**
  * POI服务API接口 - BomCalc
  */
-import axios from 'axios'
+import { createAuthAxios } from '@fileVaultAuth'
 
 // POI服务基础URL - 从环境变量读取，默认使用相对路径，通过nginx代理
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 
 // 创建axios实例
-const poiRequest = axios.create({
+const poiRequest = createAuthAxios({
   baseURL: POI_BASE_URL,
   timeout: 60000, // 60秒超时
   headers: {

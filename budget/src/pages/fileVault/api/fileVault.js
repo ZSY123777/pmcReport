@@ -1,10 +1,10 @@
-/**
+﻿/**
 
  * 文件库 — 专用表 file_vault_*（单文件大小仅受 Spring/SQL Server 限制）
 
  */
 
-import axios from 'axios'
+import { createAuthAxios } from '@fileVaultAuth'
 
 import { AUTH_WITH_CREDENTIALS, authHeaders, clearAuth, formatApiError, attachAuthRequest, watchAuthAlign } from '@fileVaultAuth'
 
@@ -22,7 +22,7 @@ export const UNCATEGORIZED_NAME = '未分类'
 
 
 
-const request = axios.create({
+const request = createAuthAxios({
 
   baseURL: POI_BASE_URL,
 

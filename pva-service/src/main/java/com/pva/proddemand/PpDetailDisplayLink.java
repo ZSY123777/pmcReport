@@ -183,7 +183,9 @@ final class PpDetailDisplayLink {
             }
             for (Map<String, Object> mod : modules) {
                 Map<String, Object> modPo = findModPo(list, mod);
-                int cycle = cycleOf(modPo != null ? modPo : mod);
+                // ProcessSub 为空时 cycleOf 返回 null，不可直接拆箱
+                Integer cycleObj = cycleOf(modPo != null ? modPo : mod);
+                int cycle = cycleObj != null ? cycleObj.intValue() : 0;
                 if (modules.size() == 1) {
                     for (int i = 0; i < weeks.size(); i++) {
                         WeekCol col = weeks.get(i);

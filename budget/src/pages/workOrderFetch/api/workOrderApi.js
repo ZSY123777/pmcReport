@@ -1,6 +1,6 @@
-import axios from 'axios'
+﻿import { createAuthAxios } from '@fileVaultAuth'
 
-const client = axios.create({
+const client = createAuthAxios({
   baseURL: process.env.VUE_APP_API_BASE_URL || '/poi-api',
   timeout: 120000
 })

@@ -20,16 +20,9 @@ function sourceOf(id) {
   return null;
 }
 
-// 解析凭据 ID 对应的密文；未配置则抛出清晰错误，绝不返回/打印明文
-const BUILTIN = {
-  // 外发泰国页面「管理中心登录」口令。环境变量或凭据文件优先。
-  OUTTH_PAGE_PASSWORD: '123456',
-};
-
 function resolve(id) {
   const src = sourceOf(id);
   if (!src) {
-    if (BUILTIN[id]) return BUILTIN[id];
     throw new Error(
       `凭据未配置：${id}。请设置环境变量 ${id}（或 RPA_SECRET_${id}），或在管理台“凭据配置”中填写。`
     );

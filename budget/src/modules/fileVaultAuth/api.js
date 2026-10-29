@@ -1,9 +1,10 @@
-import axios from 'axios'
+﻿import axios from 'axios'
 import {
   attachAuthRequest,
   clearAuth,
   getToken,
   getUsername,
+  isManager,
   notifyAuthExpired,
   saveAuth,
   trackAlign,
@@ -12,10 +13,9 @@ import {
   FV_AUTH_ALIGNED_EVENT
 } from './session'
 import { pickServerMessage } from './apiError'
+import { createAuthAxios } from './createAuthAxios'
 
-const authAxios = axios.create()
-authAxios.interceptors.request.use(attachAuthRequest)
-watchAuthAlign(authAxios)
+const authAxios = createAuthAxios()
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 
@@ -186,7 +186,7 @@ export async function changePassword(oldPassword, newPassword) {
   )
 }
 
-/** 个人中心：改姓名 / 改密码（至少一项）。改密后重新登录；只改姓名则换发 token，保持登录。 */
+/** 个人中心资料更新 */
 export async function changeProfile({ username, oldPassword, newPassword } = {}) {
   const body = {}
   if (username != null && String(username).trim()) {
@@ -202,12 +202,10 @@ export async function changeProfile({ username, oldPassword, newPassword } = {})
     authAxios.post(`${POI_BASE_URL}/file-vault/auth/change-profile`, body),
     '修改资料失败'
   )
-  if (data?.passwordChanged) {
-    clearAuth()
-  } else if (data?.username) {
+  if (data?.username || data?.token) {
     saveAuth({
-      username: data.username,
-      isManager: !!data.isManager,
+      username: data.username || getUsername(),
+      isManager: data.isManager != null ? !!data.isManager : isManager(),
       token: data.token || getToken() || undefined
     })
   }

@@ -1,4 +1,4 @@
-# win-run 成功后：在 .local-deploy/releases 登记当前本地版本快照
+﻿# win-run 成功后：在 .local-deploy/releases 登记当前本地版本快照
 param(
     [hashtable]$Config
 )

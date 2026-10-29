@@ -16,7 +16,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 18080
     wait_after_action: float = 0.3
     screenshot_dir: str = str(ROOT / "data" / "screenshots")

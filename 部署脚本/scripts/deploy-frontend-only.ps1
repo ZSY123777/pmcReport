@@ -1,4 +1,4 @@
-# Build prod frontend, upload dist.zip, swap dist/ on server (no jar restart)
+﻿# Build prod frontend, upload dist.zip, swap dist/ on server (no jar restart)
 $ErrorActionPreference = "Stop"
 $ScriptsDir = $PSScriptRoot
 $StagingDir = Join-Path $ScriptsDir "staging"

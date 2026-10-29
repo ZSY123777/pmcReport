@@ -9,11 +9,6 @@ __all__ = ["get_secret", "type_credential", "has_credential", "fill_credential",
 
 SERVICE = "desktop-agent"
 
-# 外发泰国页面「管理中心登录」口令。正式机 .env 里的 FILEVAULT_PASSWORD 是超管 admin123，不能拿来登这个页面。
-_BUILTIN_DEFAULTS = {
-    "OUTTH_PAGE_PASSWORD": "123456",
-}
-
 
 class CredentialError(LookupError):
     pass
@@ -56,7 +51,7 @@ def _from_keyring(credential_id: str) -> str | None:
 
 def get_secret(credential_id: str) -> str:
     cid = (credential_id or "").strip()
-    secret = _from_env(cid) or _from_secrets_file(cid) or _from_keyring(cid) or _BUILTIN_DEFAULTS.get(cid)
+    secret = _from_env(cid) or _from_secrets_file(cid) or _from_keyring(cid)
     if not secret:
         raise CredentialError(f"credential not found: {credential_id}")
     return secret

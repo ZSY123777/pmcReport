@@ -35,14 +35,24 @@ pva:
         env-dir-key: PVA_AUTO_FETCH_BOM_WATCH_DIR
 
 feishu:
-  app-id: cli_aaf05cc839b95d11
-  app-secret: 5mDpBob2kbTX8IjImfCfHgB0zqas7HLx
+  app-id: ${FEISHU_APP_ID:}
+  app-secret: ${FEISHU_APP_SECRET:}
   verification-token:
   encrypt-key:
   inventory-notify:
     enabled: true
-    app-id: cli_aa1508510f781cb3
-    app-secret: 3JpMg495NrJiq8koCMAiMg8N5rUW78Xb
+    app-id: ${FEISHU_DM_APP_ID:}
+    app-secret: ${FEISHU_DM_APP_SECRET:}
+
+security:
+  auth:
+    enabled: true
+    poi-base-url: ${POI_AUTH_BASE_URL:http://127.0.0.1:8081/poi-api}
+  cors:
+    allowed-origins:
+      - http://localhost:8091
+      - http://127.0.0.1:8091
+      - http://10.162.122.141
 
 spring:
   application:
@@ -50,9 +60,9 @@ spring:
   datasource:
     type: com.alibaba.druid.pool.DruidDataSource
     driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
-    url: jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true;socketTimeout=600000;loginTimeout=30;useBulkCopyForBatchInsert=true
-    username: ProjmtrUser
-    password: ProjmtrUser2025
+    url: ${PVA_DB_URL:jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true;socketTimeout=600000;loginTimeout=30;useBulkCopyForBatchInsert=true}
+    username: ${PVA_DB_USER:ProjmtrUser}
+    password: ${PVA_DB_PASSWORD:}
     druid:
       initial-size: 3
       min-idle: 3
@@ -70,9 +80,9 @@ spring:
 
 mtrdb:
   driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
-  url: jdbc:sqlserver://10.168.0.93:1433;databaseName=MTRDB_V2;encrypt=false;trustServerCertificate=true;socketTimeout=600000;loginTimeout=30
-  username: ProjmtrUser
-  password: fmhPJgb1
+  url: ${MTR_DB_URL:jdbc:sqlserver://10.168.0.93:1433;databaseName=MTRDB_V2;encrypt=false;trustServerCertificate=true;socketTimeout=600000;loginTimeout=30}
+  username: ${MTR_DB_USER:ProjmtrUser}
+  password: ${MTR_DB_PASSWORD:}
 
 logging:
   level:

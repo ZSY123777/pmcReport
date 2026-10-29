@@ -1,4 +1,4 @@
-# 确保 poi-service(8081) + pva-service(8082) 同时在线（只重启挂掉的）
+﻿# 确保 poi-service(8081) + pva-service(8082) 同时在线（只重启挂掉的）
 # 用法: .\ensure-both-services.ps1
 $ErrorActionPreference = "Stop"
 Write-Host "ensure-both-services (poi :8081 + pva :8082)" -ForegroundColor Cyan

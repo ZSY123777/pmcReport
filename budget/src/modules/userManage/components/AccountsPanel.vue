@@ -60,7 +60,12 @@
           <el-input v-model="createForm.username" placeholder="真实姓名" maxlength="80" />
         </el-form-item>
         <el-form-item label="密码" required>
-          <el-input v-model="createForm.password" type="password" show-password placeholder="默认 123456" />
+          <el-input
+            v-model="createForm.password"
+            type="password"
+            show-password
+            placeholder="8 位以上，大小写字母+数字"
+          />
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="createForm.remark" placeholder="可选" maxlength="500" />
@@ -89,7 +94,7 @@
             v-model="editForm.password"
             type="password"
             show-password
-            placeholder="留空则不改密码；默认可填 123456"
+            placeholder="留空不改；若填写须 8 位以上大小写+数字"
           />
         </el-form-item>
         <el-form-item label="备注">
@@ -114,6 +119,7 @@ import {
   fetchAdminUsers,
   formatApiError
 } from '@fileVaultAuth'
+import { validatePassword } from '../../fileVaultAuth/passwordPolicy'
 
 const emit = defineEmits(['loaded'])
 
@@ -155,7 +161,7 @@ async function loadUsers() {
 }
 
 function openCreate() {
-  createForm.value = { username: '', password: '123456', remark: '' }
+  createForm.value = { username: '', password: '', remark: '' }
   createVisible.value = true
 }
 
@@ -163,6 +169,11 @@ async function submitCreate() {
   const { username, password, remark } = createForm.value
   if (!username.trim() || !password) {
     ElMessage.warning('请填写姓名和密码')
+    return
+  }
+  const policyErr = validatePassword(password)
+  if (policyErr) {
+    ElMessage.warning(policyErr)
     return
   }
   createSaving.value = true
@@ -209,6 +220,13 @@ async function submitEdit() {
   if (!username) {
     ElMessage.warning('请填写姓名')
     return
+  }
+  if (editForm.value.password) {
+    const policyErr = validatePassword(editForm.value.password)
+    if (policyErr) {
+      ElMessage.warning(policyErr)
+      return
+    }
   }
   editSaving.value = true
   try {

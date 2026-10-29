@@ -1,7 +1,7 @@
-import axios from 'axios'
 import { getUsername } from '../../modules/fileVaultAuth/session'
+import { createAuthAxios } from '../../modules/fileVaultAuth/createAuthAxios'
 
-const request = axios.create({
+const request = createAuthAxios({
   baseURL: process.env.VUE_APP_PVA_API_BASE_URL || '/pva-api',
   timeout: 15000
 })

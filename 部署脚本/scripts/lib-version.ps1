@@ -1,4 +1,4 @@
-# 部署版本：生成 manifest、校验 sha256、写入 agent 版本文件
+﻿# 部署版本：生成 manifest、校验 sha256、写入 agent 版本文件
 
 function Get-GitShortSha {
     param([string]$RepoRoot)

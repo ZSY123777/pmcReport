@@ -22,9 +22,9 @@ spring:
   datasource:
     type: com.alibaba.druid.pool.DruidDataSource
     driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
-    url: jdbc:sqlserver://10.162.122.141:1433;databaseName=BudgetDB;encrypt=false;trustServerCertificate=true
-    username: SA
-    password: Pmcpassword@1
+    url: ${POI_DB_URL:jdbc:sqlserver://10.162.122.141:1433;databaseName=BudgetDB;encrypt=false;trustServerCertificate=true}
+    username: ${POI_DB_USER:SA}
+    password: ${POI_DB_PASSWORD:}
     
     # Druid连接池配置
     druid:
@@ -57,9 +57,9 @@ mybatis-plus:
 
 # MTR 物料库（料号查询报表）
 mtrdb:
-  url: jdbc:sqlserver://10.168.0.93:1433;databaseName=MTRDB_V2;encrypt=false;trustServerCertificate=true
-  username: ProjmtrUser
-  password: fmhPJgb1
+  url: ${MTR_DB_URL:jdbc:sqlserver://10.168.0.93:1433;databaseName=MTRDB_V2;encrypt=false;trustServerCertificate=true}
+  username: ${MTR_DB_USER:ProjmtrUser}
+  password: ${MTR_DB_PASSWORD:}
   max-active: 10
 
 # FLUX 材料库存：RPA 暂存目录 + 上传原文件归档（全量导出用）
@@ -77,8 +77,8 @@ demand-plan:
 # 超级管理员仅读配置，不写入 file_vault_user
 file-vault:
   auth:
-    bootstrap-username: admin
-    bootstrap-password: "admin123"
+    bootstrap-username: ${FILEVAULT_BOOTSTRAP_USERNAME:admin}
+    bootstrap-password: ${FILEVAULT_BOOTSTRAP_PASSWORD:}
     register-enabled: true
     token-ttl-days: 30
     manager-usernames:
@@ -90,25 +90,25 @@ md:
     directory: ./mdlog
     auto-create-dir: true
 
-# 飞书凭证（原 app 保留；pmc 为新增 PMC机器人）
+# 飞书凭证：只从环境变量读取（见 部署脚本/scripts/local-app-secrets.env）
 feishu:
   webhook:
     enabled: ${FEISHU_WEBHOOK_ENABLED:false}
     url: ${FEISHU_WEBHOOK_URL:}
   app:
     name: ${FEISHU_APP_NAME:导出推送机器人}
-    id: ${FEISHU_APP_ID:cli_aaf05cc839b95d11}
-    secret: ${FEISHU_APP_SECRET:5mDpBob2kbTX8IjImfCfHgB0zqas7HLx}
-    chat-id: ${FEISHU_CHAT_ID:oc_359ce8d4f71deb6b4c41f7368c3cc3f3,oc_e96a6670d04bf954a67509ecdd32d368}
+    id: ${FEISHU_APP_ID:}
+    secret: ${FEISHU_APP_SECRET:}
+    chat-id: ${FEISHU_CHAT_ID:}
   pmc:
     name: ${FEISHU_PMC_APP_NAME:PMC机器人}
-    id: ${FEISHU_PMC_APP_ID:cli_aa884ea6127b1cc9}
-    secret: ${FEISHU_PMC_APP_SECRET:TOo978hKXOuj0qDrQfTUPd7oCzPVlc0J}
-    chat-id: ${FEISHU_PMC_CHAT_ID:oc_359ce8d4f71deb6b4c41f7368c3cc3f3,oc_dd319bf1fdbcd222456ace8c70e54bd8}
+    id: ${FEISHU_PMC_APP_ID:}
+    secret: ${FEISHU_PMC_APP_SECRET:}
+    chat-id: ${FEISHU_PMC_CHAT_ID:}
   dm:
     name: ${FEISHU_DM_APP_NAME:豆包}
-    id: ${FEISHU_DM_APP_ID:cli_aa1508510f781cb3}
-    secret: ${FEISHU_DM_APP_SECRET:3JpMg495NrJiq8koCMAiMg8N5rUW78Xb}
+    id: ${FEISHU_DM_APP_ID:}
+    secret: ${FEISHU_DM_APP_SECRET:}
   screenshot:
     directory: ./data/feishu-screenshots
   agent-push:
@@ -126,9 +126,9 @@ feishu:
 rd-demand:
   prod-copy:
     enabled: true
-    url: jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true
-    username: ProjmtrUser
-    password: ProjmtrUser2025
+    url: ${PVA_DB_URL:jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true}
+    username: ${PVA_DB_USER:ProjmtrUser}
+    password: ${PVA_DB_PASSWORD:}
   watch:
     enabled: true
     cron: "0 0 0/2 * * ?"

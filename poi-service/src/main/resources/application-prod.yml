@@ -20,9 +20,9 @@ spring:
   datasource:
     type: com.alibaba.druid.pool.DruidDataSource
     driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
-    url: jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true
-    username: ProjmtrUser
-    password: ProjmtrUser2025
+    url: ${POI_DB_URL:jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true}
+    username: ${POI_DB_USER:ProjmtrUser}
+    password: ${POI_DB_PASSWORD:}
     
     # Druid连接池配置（64G 机器、多人并发导入时可提高）
     druid:
@@ -50,15 +50,13 @@ mybatis-plus:
   type-aliases-package: com.poi.entity
   configuration:
     map-underscore-to-camel-case: true
-    # 生产环境SQL日志输出
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
-
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
 
 # MTR 物料库（料号查询报表）
 mtrdb:
-  url: jdbc:sqlserver://10.168.0.93:1433;databaseName=MTRDB_V2;encrypt=false;trustServerCertificate=true
-  username: ProjmtrUser
-  password: fmhPJgb1
+  url: ${MTR_DB_URL:jdbc:sqlserver://10.168.0.93:1433;databaseName=MTRDB_V2;encrypt=false;trustServerCertificate=true}
+  username: ${MTR_DB_USER:ProjmtrUser}
+  password: ${MTR_DB_PASSWORD:}
   max-active: 40
 
 # Ubuntu 部署版本中控（poi-service 与脚本同机，本机执行）
@@ -83,22 +81,18 @@ demand-plan:
 # 超级管理员仅读配置，不写入 file_vault_user
 file-vault:
   auth:
-    bootstrap-username: admin
-    bootstrap-password: "admin123"
-    register-enabled: true
+    bootstrap-username: ${FILEVAULT_BOOTSTRAP_USERNAME:admin}
+    bootstrap-password: ${FILEVAULT_BOOTSTRAP_PASSWORD:}
+    register-enabled: false
     token-ttl-days: 30
     manager-usernames:
       - admin
-    # Cookie Secure 已改为按请求协议自动判断（HTTP 不加 Secure，HTTPS/反代 X-Forwarded-Proto 才加）
-    # 勿再写死 cookie-secure: true，否则纯 HTTP 正式环境登录 Cookie 会被浏览器丢弃
     cookie-secure: false
 
 # MD文档保存配置
 md:
   output:
-    # MD文档输出目录
     directory: ./mdlog
-    # 是否自动创建目录
     auto-create-dir: true
 
 # 飞书：外发泰国「打开单据」必须用生产前端地址（勿用 localhost）

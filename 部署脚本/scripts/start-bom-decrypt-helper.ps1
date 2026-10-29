@@ -1,4 +1,4 @@
-# 启动唯一一台 Windows 解密助手。其他同事只在网页上点抓取，由 Linux 来访问这台机器。
+﻿# 启动唯一一台 Windows 解密助手。其他同事只在网页上点抓取，由 Linux 来访问这台机器。
 # 本机自用： .\start-bom-decrypt-helper.ps1
 # 给服务器调用： .\start-bom-decrypt-helper.ps1 -Lan
 # 然后在服务器设置 PVA_BOM_DECRYPT_URL=http://本机局域网IP:18765/latest

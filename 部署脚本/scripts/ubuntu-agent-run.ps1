@@ -1,4 +1,4 @@
-# ubuntu-agent-run: ONLY upload + start desktop-agent on Ubuntu
+﻿# ubuntu-agent-run: ONLY upload + start desktop-agent on Ubuntu
 # Does NOT touch frontend / poi-service / local Win services.
 #
 # 用法:

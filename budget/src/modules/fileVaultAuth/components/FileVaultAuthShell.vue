@@ -55,7 +55,7 @@
               v-model="profileOldPwd"
               type="password"
               show-password
-              placeholder="改密码时必填；仅改姓名可留空"
+              placeholder="改密码时必填"
               autocomplete="current-password"
             />
           </el-form-item>
@@ -64,7 +64,7 @@
               v-model="profileNewPwd"
               type="password"
               show-password
-              placeholder="不改密码请留空"
+              placeholder="不改请留空；须 8 位以上大小写+数字"
               autocomplete="new-password"
             />
           </el-form-item>
@@ -93,10 +93,10 @@
         <el-icon class="is-loading"><Loading /></el-icon>
         <span>正在恢复登录…</span>
       </div>
-      <div v-else class="auth-panel">
+      <div v-else class="auth-panel auth-panel-solo">
         <div class="auth-panel-main">
           <div class="auth-title">{{ loginTitle }}</div>
-          <div class="auth-desc">请输入真实姓名与密码（默认密码为 123456，需手动填写）</div>
+          <div class="auth-desc">请输入真实姓名与密码</div>
           <el-input
             v-model="loginName"
             placeholder="姓名"
@@ -120,61 +120,58 @@
             没有账号？注册
           </el-button>
         </div>
-        <aside class="auth-panel-side">
-          <div class="side-title">已注册用户</div>
-          <el-input
-            v-model="loginUserFilter"
-            placeholder="模糊搜索（姓名/拼音/首字母）"
-            clearable
-            size="small"
-            class="side-filter"
-          />
-          <div class="side-list" v-loading="usernamesLoading">
-            <button
-              v-for="name in filteredLoginUsernames"
-              :key="name"
-              type="button"
-              class="side-item"
-              :class="{ active: loginName.trim() === name }"
-              @click="pickLoginUsername(name)"
-            >
-              {{ name }}
-            </button>
-            <div v-if="!usernamesLoading && usernamesError" class="side-empty">
-              <div>{{ usernamesError }}</div>
-              <button type="button" class="side-retry" @click="loadUsernames(true)">重新加载</button>
-            </div>
-            <div v-else-if="!usernamesLoading && !filteredLoginUsernames.length" class="side-empty">
-              {{ loginUserFilter.trim() ? '无匹配用户' : '暂无已注册用户' }}
-              <button
-                v-if="!loginUserFilter.trim()"
-                type="button"
-                class="side-retry"
-                @click="loadUsernames(true)"
-              >
-                重新加载
-              </button>
-            </div>
-          </div>
-          <div class="side-hint">点击姓名填入左侧；密码需自行输入（默认多为 123456）</div>
-        </aside>
       </div>
     </div>
 
     <el-dialog
+      v-model="forcePwdVisible"
+      title="首次登录须修改密码"
+      width="440px"
+      :close-on-click-modal="false"
+      :close-on-press-escape="false"
+      :show-close="false"
+      destroy-on-close
+      append-to-body
+      @keyup.enter="(e) => confirmOnEnter(e, submitForcePassword, forcePwdSaving)"
+    >
+      <p class="force-pwd-tip">为保障账号安全，请设置新密码（至少 8 位，须含大写、小写字母和数字）</p>
+      <el-form label-width="88px" @submit.prevent>
+        <el-form-item label="原密码">
+          <el-input v-model="forceOldPwd" type="password" show-password autocomplete="current-password" />
+        </el-form-item>
+        <el-form-item label="新密码">
+          <el-input v-model="forceNewPwd" type="password" show-password autocomplete="new-password" />
+        </el-form-item>
+        <el-form-item label="确认密码">
+          <el-input
+            v-model="forceConfirmPwd"
+            type="password"
+            show-password
+            autocomplete="new-password"
+            @keyup.enter="submitForcePassword"
+          />
+        </el-form-item>
+      </el-form>
+      <div v-if="forcePwdError" class="auth-error">{{ forcePwdError }}</div>
+      <template #footer>
+        <el-button @click="cancelForcePassword">退出登录</el-button>
+        <el-button type="primary" :loading="forcePwdSaving" @click="submitForcePassword">确认修改</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
       v-model="registerVisible"
       title="注册账号"
-      width="720px"
+      width="420px"
       destroy-on-close
       append-to-body
       class="fv-register-dialog"
-      @open="() => loadUsernames(true)"
       @closed="resetRegisterForm"
       @keyup.enter="(e) => confirmOnEnter(e, submitRegister, regLoading)"
     >
-      <div class="reg-panel">
+      <div class="reg-panel reg-panel-solo">
         <div class="reg-panel-main">
-          <p class="register-tip">首次使用请注册，姓名即登录名（建议密码设为 123456）</p>
+          <p class="register-tip">首次使用请注册，姓名即登录名。密码至少 8 位，须含大写、小写字母和数字</p>
           <el-input
             v-model="regName"
             placeholder="真实姓名"
@@ -185,7 +182,7 @@
             v-model="regPassword"
             type="password"
             show-password
-            placeholder="请输入密码（至少 4 位）"
+            placeholder="密码（8 位以上，大小写字母+数字）"
             class="auth-pwd"
           />
           <el-input
@@ -198,32 +195,6 @@
           />
           <div v-if="regError" class="auth-error">{{ regError }}</div>
         </div>
-        <aside class="reg-panel-side">
-          <div class="side-title">已注册用户</div>
-          <el-input
-            v-model="regUserFilter"
-            placeholder="模糊搜索（姓名/拼音/首字母）"
-            clearable
-            size="small"
-            class="side-filter"
-          />
-          <div class="side-list" v-loading="usernamesLoading">
-            <button
-              v-for="name in filteredRegUsernames"
-              :key="name"
-              type="button"
-              class="side-item"
-              :class="{ active: regName.trim() === name }"
-              @click="pickRegUsername(name)"
-            >
-              {{ name }}
-            </button>
-            <div v-if="!usernamesLoading && !filteredRegUsernames.length" class="side-empty">
-              {{ regUserFilter.trim() ? '无匹配用户' : '暂无已注册用户' }}
-            </div>
-          </div>
-          <div class="side-hint">已注册姓名不可重复；点击可对照填写</div>
-        </aside>
       </div>
       <template #footer>
         <el-button @click="registerVisible = false">取消</el-button>
@@ -256,6 +227,7 @@ import {
   register
 } from '../api'
 import { formatApiError, formatAuthError } from '../apiError'
+import { validatePassword } from '../passwordPolicy'
 import { fuzzyMatchUsername } from '../usernameMatch'
 import {
   FV_PARENT_AUTH_MSG,
@@ -338,6 +310,11 @@ function requestParentAuth() {
 function acceptRestoredUser(data, fallbackName = '') {
   authUsername.value = data?.username || fallbackName || getUsername()
   authIsManager.value = !!(data?.isManager ?? readIsManager())
+  if (data?.mustChangePassword) {
+    openForcePassword('')
+    settleParentAuthWaiters(false)
+    return
+  }
   authenticated.value = true
   syncModelsFromAuth()
   emitReady()
@@ -427,6 +404,13 @@ const profileOldPwd = ref('')
 const profileNewPwd = ref('')
 const profileConfirmPwd = ref('')
 const profileSaving = ref(false)
+
+const forcePwdVisible = ref(false)
+const forceOldPwd = ref('')
+const forceNewPwd = ref('')
+const forceConfirmPwd = ref('')
+const forcePwdSaving = ref(false)
+const forcePwdError = ref('')
 
 const userInitial = computed(() => {
   const name = (authUsername.value || '').trim()
@@ -578,14 +562,79 @@ async function submitLogin() {
     restoreSeq += 1
     authUsername.value = data.username || name
     authIsManager.value = !!data.isManager
-    syncModelsFromAuth()
     loginPassword.value = ''
     loginError.value = ''
-    emitReady()
+    if (data?.mustChangePassword) {
+      openForcePassword(pwd)
+    } else {
+      syncModelsFromAuth()
+      emitReady()
+    }
   } catch (e) {
     loginError.value = formatAuthError(e, '登录')
   } finally {
     loginLoading.value = false
+  }
+}
+
+function openForcePassword(oldPwdHint = '') {
+  forceOldPwd.value = oldPwdHint || ''
+  forceNewPwd.value = ''
+  forceConfirmPwd.value = ''
+  forcePwdError.value = ''
+  forcePwdVisible.value = true
+}
+
+async function cancelForcePassword() {
+  forcePwdVisible.value = false
+  forcePwdError.value = ''
+  try {
+    await logout()
+  } catch {
+    clearAuth()
+  }
+  clearModels()
+}
+
+async function submitForcePassword() {
+  const oldPwd = forceOldPwd.value
+  const newPwd = forceNewPwd.value
+  const confirmPwd = forceConfirmPwd.value
+  if (!oldPwd || !newPwd || !confirmPwd) {
+    forcePwdError.value = '请填写原密码、新密码和确认密码'
+    return
+  }
+  if (newPwd !== confirmPwd) {
+    forcePwdError.value = '两次输入的新密码不一致'
+    return
+  }
+  const policyErr = validatePassword(newPwd)
+  if (policyErr) {
+    forcePwdError.value = policyErr
+    return
+  }
+  if (oldPwd === newPwd) {
+    forcePwdError.value = '新密码不能与原密码相同'
+    return
+  }
+  forcePwdSaving.value = true
+  forcePwdError.value = ''
+  try {
+    const data = await changeProfile({
+      oldPassword: oldPwd,
+      newPassword: newPwd
+    })
+    authUsername.value = data?.username || authUsername.value
+    authIsManager.value = !!(data?.isManager ?? authIsManager.value)
+    syncModelsFromAuth()
+    forcePwdVisible.value = false
+    ElMessage.success('密码已更新')
+    lastReadyKey = ''
+    emitReady()
+  } catch (e) {
+    forcePwdError.value = formatApiError(e, '修改密码失败')
+  } finally {
+    forcePwdSaving.value = false
   }
 }
 
@@ -599,6 +648,11 @@ async function submitRegister() {
   }
   if (pwd !== confirm) {
     regError.value = '两次密码不一致'
+    return
+  }
+  const policyErr = validatePassword(pwd)
+  if (policyErr) {
+    regError.value = policyErr
     return
   }
   regLoading.value = true
@@ -645,34 +699,35 @@ async function submitProfile() {
       ElMessage.warning('两次输入的新密码不一致')
       return
     }
+    const policyErr = validatePassword(newPwd)
+    if (policyErr) {
+      ElMessage.warning(policyErr)
+      return
+    }
   }
 
   profileSaving.value = true
   try {
     const data = await changeProfile({
-      // 姓名没变就不要传，避免后端走重名检索
       username: nameChanged ? name : undefined,
       oldPassword: wantPwd ? oldPwd : undefined,
       newPassword: wantPwd ? newPwd : undefined
     })
     profileVisible.value = false
-    if (data?.passwordChanged) {
-      const tip = data?.renamed
-        ? '姓名与密码已更新，请重新登录'
-        : '资料已更新，密码已修改请重新登录'
-      ElMessage.success(tip)
-      clearAuth()
-      clearModels()
-      authenticated.value = false
-    } else {
-      authUsername.value = data?.username || name
-      authIsManager.value = !!(data?.isManager ?? authIsManager.value)
-      syncModelsFromAuth()
-      usernamesLoaded = false
-      ElMessage.success(data?.renamed ? '姓名已更新，当前登录仍然有效' : '资料已更新')
-      lastReadyKey = ''
-      emitReady()
-    }
+    authUsername.value = data?.username || name
+    authIsManager.value = !!(data?.isManager ?? authIsManager.value)
+    syncModelsFromAuth()
+    ElMessage.success(
+      data?.passwordChanged
+        ? data?.renamed
+          ? '姓名与密码已更新'
+          : '密码已更新'
+        : data?.renamed
+          ? '姓名已更新，当前登录仍然有效'
+          : '资料已更新'
+    )
+    lastReadyKey = ''
+    emitReady()
     resetProfileForm()
   } catch (e) {
     ElMessage.error(formatApiError(e, '修改失败'))
@@ -990,6 +1045,19 @@ defineExpose({ tryRestoreSession, handleLogout })
   box-shadow: 0 12px 40px rgba(15, 23, 42, 0.12);
   border: 1px solid #e8ecf1;
   max-width: calc(100vw - 32px);
+}
+
+.auth-panel-solo {
+  width: 400px !important;
+  max-width: calc(100vw - 32px);
+  margin: 0 auto;
+}
+
+.force-pwd-tip {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: #64748b;
+  line-height: 1.5;
 }
 
 .auth-panel {

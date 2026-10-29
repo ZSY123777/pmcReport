@@ -1,4 +1,4 @@
-Get-ChildItem 'D:\report\data\flux-material-stock\2026-10-15\*' |
+﻿Get-ChildItem 'D:\report\data\flux-material-stock\2026-10-15\*' |
   Sort-Object LastWriteTime -Descending |
   Select-Object Name, Length, LastWriteTime |
   Format-Table -AutoSize

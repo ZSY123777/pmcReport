@@ -1,12 +1,11 @@
 param(
-  [string]$Username = "admin",
-  [string]$Password = "admin123"
+  [Parameter(Mandatory = $true)][string]$Username,
+  [Parameter(Mandatory = $true)][string]$Password
 )
 
 # 保存外发泰国 / 管理中心超级管理员账号到配置与 Windows Credential Manager
 # 用法：
-#   powershell -ExecutionPolicy Bypass -File D:\report\desktop-agent\scripts\setup_filevault_credentials.ps1
-#   powershell -ExecutionPolicy Bypass -File D:\report\desktop-agent\scripts\setup_filevault_credentials.ps1 -Username admin -Password admin123
+#   powershell -ExecutionPolicy Bypass -File ...\setup_filevault_credentials.ps1 -Username admin -Password <口令>
 
 $ErrorActionPreference = "Stop"
 $ROOT = Split-Path -Parent $PSScriptRoot

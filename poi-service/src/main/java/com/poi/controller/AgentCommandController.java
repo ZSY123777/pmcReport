@@ -9,6 +9,7 @@ import com.poi.common.Result;
 import com.poi.entity.AgentCommandFile;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -37,6 +38,9 @@ public class AgentCommandController {
     @Autowired
     private AgentCommandFileService agentCommandFileService;
 
+    @Autowired
+    private Environment environment;
+
     /** 业务指令下发（飞书妙搭 → poi-service → desktop-agent） */
     @PostMapping
     public Result<AgentCommandView> dispatch(@RequestBody AgentCommandDispatchRequest request) {
@@ -52,13 +56,21 @@ public class AgentCommandController {
         }
     }
 
-    /** 调试下发（GET 方式，便于直接拼 URL 联调） */
+    /**
+     * 调试下发（GET）。生产禁用；开发环境仍需登录或 X-Agent-Api-Key。
+     */
     @GetMapping("/dispatch")
     public Result<AgentCommandView> dispatchByGet(@RequestParam String businessType,
                                                   @RequestParam(required = false) String commandId,
                                                   @RequestParam(required = false) String source,
                                                   @RequestParam(required = false) String externalRef,
                                                   @RequestParam(required = false) String instruction) {
+        String[] profiles = environment.getActiveProfiles();
+        for (String p : profiles) {
+            if ("prod".equalsIgnoreCase(p)) {
+                return Result.error(403, "生产环境已禁用 GET /agent/commands/dispatch，请改用 POST");
+            }
+        }
         try {
             AgentCommandDispatchRequest request = new AgentCommandDispatchRequest();
             request.setBusinessType(businessType);

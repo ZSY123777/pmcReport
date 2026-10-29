@@ -1,4 +1,4 @@
-import axios from 'axios'
+﻿import { createAuthAxios } from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 const POI_DEFAULT_TIMEOUT_MS = 60000
@@ -18,7 +18,7 @@ function resolvePoiDirectBaseUrl() {
   return POI_BASE_URL.replace(/\/$/, '')
 }
 
-const poiRequest = axios.create({
+const poiRequest = createAuthAxios({
   baseURL: POI_BASE_URL,
   timeout: POI_DEFAULT_TIMEOUT_MS
 })

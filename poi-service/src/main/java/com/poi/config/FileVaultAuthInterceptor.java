@@ -12,12 +12,19 @@ import org.springframework.web.servlet.HandlerInterceptor;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 
 @Component
 public class FileVaultAuthInterceptor implements HandlerInterceptor {
 
+    public static final String AGENT_API_KEY_HEADER = "X-Agent-Api-Key";
+
     @Autowired
     private FileVaultAuthService fileVaultAuthService;
+
+    @Autowired
+    private SecurityHardeningProperties securityProperties;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -26,13 +33,23 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true;
         }
-        // 双保险：登录相关公开接口不鉴权（避免 context-path / 匹配差异导致误拦）
         if (isPublicAuthPath(request)) {
+            return true;
+        }
+        if (isAgentPath(request) && apiKeyOk(request)) {
+            request.setAttribute("fileVaultUsername", "agent-api-key");
             return true;
         }
         String username = resolveUsername(request);
         if (StringUtils.hasText(username)) {
             request.setAttribute("fileVaultUsername", username);
+            if (fileVaultAuthService.mustChangePassword(username) && !isPasswordChangeAllowedPath(request)) {
+                response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                response.setContentType("application/json;charset=UTF-8");
+                response.getWriter().write(objectMapper.writeValueAsString(
+                        Result.error(403, "首次登录须先修改密码")));
+                return false;
+            }
             if (shouldSignalAlign(request) && fileVaultAuthService.isAuthAlignDirty(username)) {
                 response.setHeader(FileVaultAuthCookies.ALIGN_HEADER, "1");
             }
@@ -40,28 +57,64 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
         }
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setContentType("application/json;charset=UTF-8");
-        response.getWriter().write(objectMapper.writeValueAsString(Result.error(401, "请先登录文件库")));
+        response.getWriter().write(objectMapper.writeValueAsString(Result.error(401, "请先登录")));
         return false;
     }
 
-    private static boolean isPublicAuthPath(HttpServletRequest request) {
-        String uri = request.getRequestURI();
-        if (uri == null) {
+    private boolean apiKeyOk(HttpServletRequest request) {
+        String configured = securityProperties.getAgent().getApiKey();
+        if (!StringUtils.hasText(configured)) {
             return false;
         }
-        String context = request.getContextPath();
-        if (context != null && !context.isEmpty() && uri.startsWith(context)) {
-            uri = uri.substring(context.length());
+        String provided = request.getHeader(AGENT_API_KEY_HEADER);
+        if (!StringUtils.hasText(provided)) {
+            return false;
         }
-        if (uri.isEmpty()) {
-            uri = "/";
+        return constantTimeEquals(configured.trim(), provided.trim());
+    }
+
+    private static boolean constantTimeEquals(String a, String b) {
+        byte[] left = a.getBytes(StandardCharsets.UTF_8);
+        byte[] right = b.getBytes(StandardCharsets.UTF_8);
+        if (left.length != right.length) {
+            return false;
         }
+        return MessageDigest.isEqual(left, right);
+    }
+
+    private static boolean isAgentPath(HttpServletRequest request) {
+        String uri = normalizeUri(request);
+        return uri.startsWith("/agent/");
+    }
+
+    private static boolean isPublicAuthPath(HttpServletRequest request) {
+        String uri = normalizeUri(request);
         return "/file-vault/auth/login".equals(uri)
                 || "/file-vault/auth/register".equals(uri)
                 || "/file-vault/auth/usernames".equals(uri);
     }
 
-    /** 对齐/注销响应本身不再打标记，避免刚对齐完又被要求对齐一次 */
+    private static String normalizeUri(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        if (uri == null) {
+            return "/";
+        }
+        String context = request.getContextPath();
+        if (context != null && !context.isEmpty() && uri.startsWith(context)) {
+            uri = uri.substring(context.length());
+        }
+        return uri.isEmpty() ? "/" : uri;
+    }
+
+    private static boolean isPasswordChangeAllowedPath(HttpServletRequest request) {
+        String uri = normalizeUri(request);
+        return "/file-vault/auth/me".equals(uri)
+                || "/file-vault/auth/logout".equals(uri)
+                || "/file-vault/auth/align".equals(uri)
+                || "/file-vault/auth/change-password".equals(uri)
+                || "/file-vault/auth/change-profile".equals(uri);
+    }
+
     private static boolean shouldSignalAlign(HttpServletRequest request) {
         String uri = request.getRequestURI();
         if (uri == null) {
@@ -72,9 +125,6 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
                 && !uri.endsWith("/file-vault/auth/change-password");
     }
 
-    /**
-     * Cookie 优先；若 Cookie 已失效而请求头仍有有效 token，则回退到头（避免 iframe/多入口误伤）。
-     */
     private String resolveUsername(HttpServletRequest request) {
         String primary = FileVaultAuthController.resolveToken(request);
         String user = fileVaultAuthService.validateToken(primary, request);

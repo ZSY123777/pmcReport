@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     maa_rpa_poll_seconds: float = 3.0
     # FLUX 多厂区查询最长 15 分钟，整体超时留足余量
     maa_rpa_timeout_seconds: float = 1800.0
-    agent_host: str = "0.0.0.0"
+    agent_host: str = "127.0.0.1"
     agent_port: int = 18081
     wait_after_action: float = 0.2
     action_max_retry: int = 2

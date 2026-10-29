@@ -45,11 +45,12 @@ public class PpBundledTemplate {
             if (local != null && Files.isRegularFile(local) && PvaExcelBytes.hasZipMagicOnDisk(local)) {
                 return local;
             }
+            Path existing = findExistingPlainTemplate();
+            if (existing != null) {
+                ready = existing.toAbsolutePath().normalize();
+                return ready;
+            }
             if (Files.isRegularFile(CACHED)) {
-                if (PvaExcelBytes.hasZipMagicOnDisk(CACHED)) {
-                    ready = CACHED.toAbsolutePath().normalize();
-                    return ready;
-                }
                 log.warn("delete invalid bundled template cache (not xlsx zip): {}", CACHED);
                 Files.deleteIfExists(CACHED);
             }
@@ -59,8 +60,37 @@ public class PpBundledTemplate {
                 throw new IOException("内置投产模版不是有效 xlsx zip");
             }
             Files.write(CACHED, plain);
+            if (!PvaExcelBytes.hasZipMagicOnDisk(CACHED)) {
+                throw new IOException("写出 data/pp-bundled 后仍非 xlsx zip（请运行 publish-pp-template-to-remote.ps1）");
+            }
             ready = CACHED.toAbsolutePath().normalize();
             return ready;
         }
+    }
+
+    /** Prefer on-disk plaintext cache (Windows publish) before classpath (may be DLP ciphertext on Linux). */
+    private static Path findExistingPlainTemplate() throws IOException {
+        for (Path candidate : plainTemplateCandidates()) {
+            if (Files.isRegularFile(candidate) && PvaExcelBytes.hasZipMagicOnDisk(candidate)) {
+                log.info("PP export template from {}", candidate.toAbsolutePath().normalize());
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static java.util.List<Path> plainTemplateCandidates() {
+        java.util.List<Path> out = new java.util.ArrayList<Path>();
+        String env = System.getenv("PVA_PP_TEMPLATE_PLAIN");
+        if (env != null && !env.trim().isEmpty()) {
+            out.add(Path.of(env.trim()));
+        }
+        out.add(CACHED);
+        String deploy = System.getenv("DEPLOY_DIR");
+        if (deploy != null && !deploy.trim().isEmpty()) {
+            out.add(Path.of(deploy.trim(), "data", "pp-bundled", "PP_ProdDemandPlan_template.xlsx"));
+        }
+        out.add(Path.of("/home/l/local/budget/data/pp-bundled/PP_ProdDemandPlan_template.xlsx"));
+        return out;
     }
 }

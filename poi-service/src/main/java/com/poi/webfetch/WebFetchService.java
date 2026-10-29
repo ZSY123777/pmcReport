@@ -1,6 +1,9 @@
 package com.poi.webfetch;
 
+import com.poi.config.SecurityHardeningProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
 import java.io.ByteArrayOutputStream;
@@ -8,10 +11,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -31,6 +36,14 @@ public class WebFetchService {
                     + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
     private static final Pattern CHARSET_PATTERN =
             Pattern.compile("charset=\\s*([^;\\s]+)", Pattern.CASE_INSENSITIVE);
+    private static final List<String> DEFAULT_ALLOWED_HOSTS = Arrays.asList(
+            "rdcs.innolight.com",
+            "portal.innolight.com",
+            "innolight.com"
+    );
+
+    @Autowired
+    private SecurityHardeningProperties securityProperties;
 
     public WebFetchResult fetch(WebFetchRequest request) {
         WebFetchResult result = new WebFetchResult();
@@ -51,8 +64,9 @@ public class WebFetchService {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(requestUrl);
+            assertUrlAllowed(url);
             conn = (HttpURLConnection) url.openConnection();
-            conn.setInstanceFollowRedirects(true);
+            conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setRequestMethod(method);
@@ -124,6 +138,49 @@ public class WebFetchService {
             result.setElapsedMs(System.currentTimeMillis() - start);
         }
         return result;
+    }
+
+    private void assertUrlAllowed(URL url) throws IOException {
+        String protocol = url.getProtocol() == null ? "" : url.getProtocol().toLowerCase(Locale.ROOT);
+        if (!"http".equals(protocol) && !"https".equals(protocol)) {
+            throw new IOException("仅允许 http/https 抓取");
+        }
+        String host = url.getHost();
+        if (!StringUtils.hasText(host)) {
+            throw new IOException("目标网址缺少主机名");
+        }
+        String hostLower = host.trim().toLowerCase(Locale.ROOT);
+        List<String> allowed = securityProperties.getWebFetch().getAllowedHosts();
+        if (CollectionUtils.isEmpty(allowed)) {
+            allowed = DEFAULT_ALLOWED_HOSTS;
+        }
+        boolean hostOk = false;
+        for (String item : allowed) {
+            if (!StringUtils.hasText(item)) {
+                continue;
+            }
+            String rule = item.trim().toLowerCase(Locale.ROOT);
+            if (hostLower.equals(rule) || hostLower.endsWith("." + rule)) {
+                hostOk = true;
+                break;
+            }
+        }
+        if (!hostOk) {
+            throw new IOException("目标主机不在允许列表：" + host);
+        }
+        if (!securityProperties.getWebFetch().isBlockPrivateNetworks()) {
+            return;
+        }
+        InetAddress[] addrs = InetAddress.getAllByName(host);
+        for (InetAddress addr : addrs) {
+            if (addr.isAnyLocalAddress()
+                    || addr.isLoopbackAddress()
+                    || addr.isLinkLocalAddress()
+                    || addr.isSiteLocalAddress()
+                    || addr.isMulticastAddress()) {
+                throw new IOException("禁止抓取内网/本机地址：" + host);
+            }
+        }
     }
 
     private static String normalizeMethod(String method) {

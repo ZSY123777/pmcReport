@@ -1,4 +1,4 @@
-# 列出 Ubuntu 上已保存的部署版本
+﻿# 列出 Ubuntu 上已保存的部署版本
 
 param(
     [string]$ConfigPath = ""

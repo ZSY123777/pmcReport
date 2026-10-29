@@ -13,7 +13,6 @@ MENU_CHILD = "外发泰国"
 EXPORT_MENU = "导出"
 EXPORT_BUTTON = "开始导出"
 # 外发泰国页面登录写死页面配置，不读 FILEVAULT_USERNAME。
-# 正式机 .env 里那组是文件库超管 admin/admin123，拿来登这个页面会失败。
 FILEVAULT_USERNAME = "赖金荣"
 FILEVAULT_PASSWORD_CREDENTIAL = "OUTTH_PAGE_PASSWORD"
 

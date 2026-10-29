@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -18,7 +19,8 @@ public class FileVaultUser {
     /** 用户真实姓名 */
     private String username;
 
-    /** 明文密码 */
+    /** 禁止回传前端 */
+    @JsonIgnore
     private String password;
 
     private Boolean enabled;
@@ -30,6 +32,9 @@ public class FileVaultUser {
 
     @TableField("login_count")
     private Integer loginCount;
+
+    @TableField("must_change_password")
+    private Boolean mustChangePassword;
 
     @TableField("last_login_at")
     private LocalDateTime lastLoginAt;

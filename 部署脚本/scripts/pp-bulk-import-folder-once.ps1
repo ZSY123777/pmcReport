@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)][string]$Folder,
   [Parameter(Mandatory = $true)][string]$UploadUser
 )

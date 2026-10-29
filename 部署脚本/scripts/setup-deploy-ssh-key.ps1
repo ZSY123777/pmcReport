@@ -1,4 +1,4 @@
-# 一次性配置：把本机 SSH 公钥写入 Ubuntu，供版本中控 Web 免密调用 deploy-control.sh
+﻿# 一次性配置：把本机 SSH 公钥写入 Ubuntu，供版本中控 Web 免密调用 deploy-control.sh
 param(
     [string]$ConfigPath
 )

@@ -1,7 +1,7 @@
-/**
+﻿/**
  * POI服务API接口 - T/U/V 列删除+重置公式
  */
-import axios from 'axios'
+import { createAuthAxios } from '@fileVaultAuth'
 
 // POI服务基础URL - 从环境变量读取，默认使用相对路径，通过nginx代理
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
@@ -13,7 +13,7 @@ const POI_ASYNC_UPLOAD_TIMEOUT_MS = 600000 // 大文件上传提交异步任务
 const POI_DOWNLOAD_TIMEOUT_MS = 300000 // 5 分钟
 
 // 创建axios实例（用于multipart/form-data）
-const poiRequest = axios.create({
+const poiRequest = createAuthAxios({
   baseURL: POI_BASE_URL,
   timeout: POI_DEFAULT_TIMEOUT_MS,
   headers: {

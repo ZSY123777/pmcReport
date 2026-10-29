@@ -109,22 +109,22 @@ public class FileVaultAuthController {
     }
 
     @PostMapping("/change-password")
-    public Result<Void> changePassword(@RequestBody Map<String, String> body,
-                                       HttpServletRequest request,
-                                       HttpServletResponse response) {
+    public Result<Map<String, Object>> changePassword(@RequestBody Map<String, String> body,
+                                                      HttpServletRequest request,
+                                                      HttpServletResponse response) {
         try {
             String token = resolveTokenPreferringValid(request);
             String oldPassword = body == null ? null : body.get("oldPassword");
             String newPassword = body == null ? null : body.get("newPassword");
-            fileVaultAuthService.changePassword(token, oldPassword, newPassword, request);
-            FileVaultAuthCookies.clearToken(response, FileVaultAuthCookies.resolveSecure(request));
-            return Result.success("密码已修改，请重新登录", null);
+            Map<String, Object> data = fileVaultAuthService.changeProfile(
+                    token, null, oldPassword, newPassword, request);
+            attachAuthCookie(request, response, data);
+            return Result.success("密码已更新", data);
         } catch (Exception e) {
             return ApiMessageUtils.failResult(e, "文件库修改密码失败", log);
         }
     }
 
-    /** 个人中心：改姓名 / 改密码（至少一项） */
     @PostMapping("/change-profile")
     public Result<Map<String, Object>> changeProfile(@RequestBody Map<String, String> body,
                                                      HttpServletRequest request,
@@ -137,11 +137,10 @@ public class FileVaultAuthController {
             Map<String, Object> data = fileVaultAuthService.changeProfile(
                     token, username, oldPassword, newPassword, request);
             boolean pwdChanged = data != null && Boolean.TRUE.equals(data.get("passwordChanged"));
-            if (pwdChanged) {
-                FileVaultAuthCookies.clearToken(response, FileVaultAuthCookies.resolveSecure(request));
-                return Result.success("资料已更新，密码已修改请重新登录", data);
-            }
             attachAuthCookie(request, response, data);
+            if (pwdChanged) {
+                return Result.success("密码已更新", data);
+            }
             boolean renamed = data != null && Boolean.TRUE.equals(data.get("renamed"));
             return Result.success(renamed ? "姓名已更新，登录保持有效" : "资料已更新", data);
         } catch (Exception e) {
@@ -179,10 +178,7 @@ public class FileVaultAuthController {
         if (StringUtils.hasText(fromHeader)) {
             return fromHeader.trim();
         }
-        String q = request.getParameter("token");
-        if (StringUtils.hasText(q)) {
-            return q.trim();
-        }
+        // 不再接受 URL ?token=，避免进代理/访问日志
         String auth = request.getHeader("Authorization");
         if (StringUtils.hasText(auth) && auth.regionMatches(true, 0, "Bearer ", 0, 7)) {
             return auth.substring(7).trim();

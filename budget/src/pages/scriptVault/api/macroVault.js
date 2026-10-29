@@ -1,7 +1,7 @@
-/**
+﻿/**
  * 宏 Excel 版本库 — 服务端存储（excel-app，单文件最大 50MB）
  */
-import axios from 'axios'
+import { createAuthAxios } from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 const UPLOAD_TIMEOUT_MS = 600000
@@ -9,7 +9,7 @@ const UPLOAD_TIMEOUT_MS = 600000
 export const MACRO_VAULT_PREFIX = 'macro_vault__'
 export const MAX_FILE_SIZE = 50 * 1024 * 1024
 
-const request = axios.create({
+const request = createAuthAxios({
   baseURL: POI_BASE_URL,
   timeout: 60000
 })

@@ -302,6 +302,12 @@ if ($skipPva) {
     if ([string]::IsNullOrWhiteSpace($pvaJarPath) -or -not (Test-Path -LiteralPath $pvaJarPath)) {
         throw "pva jar path invalid: '$pvaJarPath'"
     }
+    $ensurePlain = Join-Path ($config["PVA_DIR"]) "scripts\Ensure-PlainPpTemplateInJar.ps1"
+    if (Test-Path -LiteralPath $ensurePlain) {
+        Write-Host "ensure plain PP template in jar ..." -ForegroundColor Yellow
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $ensurePlain -JarPath $pvaJarPath -PvaDir $config["PVA_DIR"]
+        if ($LASTEXITCODE -ne 0) { throw "Ensure-PlainPpTemplateInJar failed" }
+    }
     Write-Host "OK pva -> $pvaJarPath" -ForegroundColor Green
     $pvaJarSha = Get-FileSha256Hex -Path $pvaJarPath
 }

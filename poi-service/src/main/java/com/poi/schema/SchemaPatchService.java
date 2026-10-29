@@ -73,6 +73,7 @@ public class SchemaPatchService {
             new PatchDef("portal_page_rbac", "portal_page_rbac.sql"),
             new PatchDef("file_vault_prod_release", "file_vault_prod_release.sql"),
             new PatchDef("file_vault_token_align", "file_vault_token_align.sql"),
+            new PatchDef("file_vault_must_change_password", "file_vault_migration_007_must_change_password.sql"),
             new PatchDef("out_th_prod_release", "out_th_prod_release.sql"),
             new PatchDef("out_th_form_share", "out_th_form_share.sql"),
             new PatchDef("out_th_role_perm_config", "out_th_role_perm_config.sql"),

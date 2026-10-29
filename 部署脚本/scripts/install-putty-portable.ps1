@@ -1,4 +1,4 @@
-# Download portable PuTTY into scripts/tools/putty (no admin / no system install)
+﻿# Download portable PuTTY into scripts/tools/putty (no admin / no system install)
 
 $ErrorActionPreference = "Stop"
 $puttyDir = Join-Path $PSScriptRoot "tools\putty"

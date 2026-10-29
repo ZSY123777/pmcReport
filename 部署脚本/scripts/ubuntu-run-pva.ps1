@@ -216,6 +216,13 @@ $jarPath = Ensure-PvaJar -Config $config -ForceSkipBuild:$SkipBuild
 if ([string]::IsNullOrWhiteSpace($jarPath) -or -not (Test-Path -LiteralPath $jarPath)) {
     throw "pva jar path invalid: '$jarPath'"
 }
+# DLP：resources 里的 xlsx 打进 jar 时可能是密文；导出前用 python 读明文再 repack。
+$ensurePlain = Join-Path ($config["PVA_DIR"]) "scripts\Ensure-PlainPpTemplateInJar.ps1"
+if (Test-Path -LiteralPath $ensurePlain) {
+    Write-Host "ensure plain PP template in jar ..." -ForegroundColor Yellow
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $ensurePlain -JarPath $jarPath -PvaDir $config["PVA_DIR"]
+    if ($LASTEXITCODE -ne 0) { throw "Ensure-PlainPpTemplateInJar failed" }
+}
 $jarInfo = Get-Item -LiteralPath $jarPath
 Write-Host "OK pva -> $($jarInfo.FullName) ($([math]::Round($jarInfo.Length/1MB, 1)) MB)" -ForegroundColor Green
 

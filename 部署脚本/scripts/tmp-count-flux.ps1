@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $zip = Get-ChildItem 'D:\report\data\flux-material-stock\2026-10-15\*.zip' | Select-Object -First 1
 Write-Host "ZIP: $($zip.FullName) $($zip.Length)"
 Add-Type -AssemblyName System.IO.Compression.FileSystem

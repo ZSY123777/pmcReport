@@ -1,9 +1,9 @@
-import axios from 'axios'
+﻿import { createAuthAxios } from '@fileVaultAuth'
 import { withMc } from '../../pvaShared/mc'
 
 const PVA_BASE_URL = process.env.VUE_APP_PVA_API_BASE_URL || '/pva-api'
 
-const pvaRequest = axios.create({
+const pvaRequest = createAuthAxios({
   baseURL: PVA_BASE_URL,
   timeout: 600000
 })

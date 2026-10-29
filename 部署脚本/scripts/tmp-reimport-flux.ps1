@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $zip = Get-ChildItem 'D:\report\data\flux-material-stock\2026-10-15\*.zip' | Select-Object -First 1
 if (-not $zip) { throw 'archive zip not found' }
 Write-Host "REIMPORT: $($zip.FullName)"

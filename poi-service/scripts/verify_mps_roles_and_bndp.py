@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -13,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 BASE = "http://127.0.0.1:8081/poi-api"
 AUTH_HEADER = "X-Budget-Fv-Auth"
 ADMIN_USER = "admin"
-ADMIN_PASS = "admin123"
+ADMIN_PASS = os.environ.get("FILEVAULT_BOOTSTRAP_PASSWORD", "")
 ORD_USER = "mps_ord_verify"
 MGR_USER = "mps_mgr_verify"
 PASS = "Test1234!"

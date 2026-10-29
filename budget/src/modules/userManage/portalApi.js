@@ -1,8 +1,8 @@
-import axios from 'axios'
+﻿import { createAuthAxios } from '@fileVaultAuth'
 import { attachAuthRequest, fetchCurrentUser, watchAuthAlign } from '@fileVaultAuth'
 import { getUsername } from '@fileVaultAuth/session'
 
-const authAxios = axios.create()
+const authAxios = createAuthAxios()
 authAxios.interceptors.request.use(attachAuthRequest)
 watchAuthAlign(authAxios)
 

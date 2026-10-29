@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -25,6 +26,8 @@ public class FeishuBot {
     @TableField("app_id")
     private String appId;
 
+    /** 仅服务端使用；接口只返回 appSecretMasked */
+    @JsonIgnore
     @TableField("app_secret")
     private String appSecret;
 

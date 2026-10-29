@@ -1,9 +1,13 @@
-# Export BudgetDB feishu_* to SQL inserts, then run on ProjMTR
+﻿# Export BudgetDB feishu_* to SQL inserts, then run on ProjMTR
 $ErrorActionPreference = "Stop"
 $outSql = Join-Path $PSScriptRoot "logs\feishu-bot-prod-seed.sql"
 New-Item -ItemType Directory -Force -Path (Split-Path $outSql) | Out-Null
 
-$devCs = "Server=10.162.122.141,1433;Database=BudgetDB;User Id=SA;Password=Pmcpassword@1;Encrypt=False;TrustServerCertificate=True"
+$devPwd = $env:POI_DB_PASSWORD
+$prodPwd = $env:PVA_DB_PASSWORD
+if (-not $devPwd) { throw "缺少环境变量 POI_DB_PASSWORD" }
+if (-not $prodPwd) { throw "缺少环境变量 PVA_DB_PASSWORD" }
+$devCs = "Server=10.162.122.141,1433;Database=BudgetDB;User Id=SA;Password=$devPwd;Encrypt=False;TrustServerCertificate=True"
 $conn = New-Object System.Data.SqlClient.SqlConnection $devCs
 $conn.Open()
 
@@ -79,11 +83,11 @@ $conn.Close()
 Write-Host "wrote $outSql"
 
 # ensure tables
-& sqlcmd -S "10.168.0.104,1433" -d ProjMTR -U ProjmtrUser -P "ProjmtrUser2025" -C -i "d:\report\poi-service\sql\feishu_bot_config.sql"
+& sqlcmd -S "10.168.0.104,1433" -d ProjMTR -U ProjmtrUser -P $prodPwd -C -i "d:\report\poi-service\sql\feishu_bot_config.sql"
 if ($LASTEXITCODE -ne 0) { throw "create tables failed" }
 
-& sqlcmd -S "10.168.0.104,1433" -d ProjMTR -U ProjmtrUser -P "ProjmtrUser2025" -C -f 65001 -i $outSql
+& sqlcmd -S "10.168.0.104,1433" -d ProjMTR -U ProjmtrUser -P $prodPwd -C -f 65001 -i $outSql
 if ($LASTEXITCODE -ne 0) { throw "seed failed" }
 
-& sqlcmd -S "10.168.0.104,1433" -d ProjMTR -U ProjmtrUser -P "ProjmtrUser2025" -C -Q "SET NOCOUNT ON; SELECT id, bot_key, name, feature_code, enabled FROM feishu_bot; SELECT id, chat_id, name FROM feishu_chat; SELECT bot_id, chat_pk, selected FROM feishu_bot_chat; SELECT bot_id, event_key, LEN(content) clen FROM feishu_bot_template;"
+& sqlcmd -S "10.168.0.104,1433" -d ProjMTR -U ProjmtrUser -P $prodPwd -C -Q "SET NOCOUNT ON; SELECT id, bot_key, name, feature_code, enabled FROM feishu_bot; SELECT id, chat_id, name FROM feishu_chat; SELECT bot_id, chat_pk, selected FROM feishu_bot_chat; SELECT bot_id, event_key, LEN(content) clen FROM feishu_bot_template;"
 Write-Host "OK" -ForegroundColor Green

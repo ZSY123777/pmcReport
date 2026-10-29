@@ -1,4 +1,4 @@
-# 本地重启 poi-service(:8081) + pva-service(:8082) + 前端 dev(http://127.0.0.1:8091/main/)，不碰生产
+﻿# 本地重启 poi-service(:8081) + pva-service(:8082) + 前端 dev(http://127.0.0.1:8091/main/)，不碰生产
 $ErrorActionPreference = "Stop"
 $ScriptsDir = $PSScriptRoot
 $LogDir = Join-Path $ScriptsDir "logs"
@@ -57,6 +57,7 @@ try {
 }
 
 Write-Host "== start pva-service :$pvaPort ==" -ForegroundColor Cyan
+Import-LocalAppSecrets -ScriptsDir $ScriptsDir
 $jvmArgs = $pvaOpts.Split(" ", [System.StringSplitOptions]::RemoveEmptyEntries)
 $allArgs = @($jvmArgs + @("-jar", $pvaJar, "--spring.profiles.active=dev"))
 Start-HiddenWithLog -FilePath "java" `

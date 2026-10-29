@@ -64,7 +64,7 @@ def ensure_api_config_row(wb) -> None:
         ("A8", "数据库服务器", "10.162.122.141,1433", "与 upload.xlsm 一致，建议带端口"),
         ("A9", "数据库名", "BudgetDB", "测试库（含 ExcelUploadTest）"),
         ("A10", "数据库用户", "SA", "登录名"),
-        ("A11", "数据库密码", "Pmcpassword@1", "登录密码"),
+        ("A11", "数据库密码", "", "登录密码（本地填写，勿写入仓库）"),
     ]
     for a, label, default, hint in db_rows:
         row = int(a[1:])

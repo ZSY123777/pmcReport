@@ -3,13 +3,16 @@ package com.pva.bottleneck;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -266,30 +269,51 @@ public final class BnIntegrateValues {
     }
 
     /**
-     * 分机种去重：同一机种、同一制程下，BOM AlternateGroup 相同只出一块。
-     * 没有 AlternateGroup 的料号各自一块。
+     * 分机种去重键（仅机种 Sheet；汇总仍走 {@link #altGroupExportKey}）。
+     * 优先 BOM GroupNo；否则按「同 AlternateGroup + 精确制程端/PCBA 料号连通」成组，
+     * 避免同 ALT 短码（如 A1）挂在不同 504-* 下被合成一块。
      */
     public String modelSheetAltKey(String model, String planProc, String pn) {
-        String alt = bomAlternateGroup(model, planProc, pn);
-        if (alt.isEmpty()) {
+        String groupNo = resolveBomGroupNo(model == null ? "" : model, planProc == null ? "" : planProc,
+                pn == null ? "" : pn.trim());
+        if (!groupNo.isEmpty()) {
+            return "G:" + pnKey(model) + "\t" + BnOutLayout.resolvePlanProc(planProc) + "\t" + groupNo;
+        }
+        List<String> members = bomSameAlternateGroupMembers(model, planProc, pn);
+        if (members.size() <= 1) {
             return "PN:" + pnKey(pn);
         }
-        return "ALT:" + pnKey(model) + "\t" + BnOutLayout.resolvePlanProc(planProc) + "\t" + alt;
+        String alt = bomAlternateGroup(model, planProc, pn);
+        return "ALT:" + pnKey(model) + "\t" + BnOutLayout.resolvePlanProc(planProc) + "\t" + alt
+                + "\t" + String.join(",", members);
     }
 
     /**
-     * 分机种替代料：只取 BOM 清单里、与主料同一个 AlternateGroup、且同一机种同一制程的料号。
-     * Priority=1 排在最前；没有替代组时只返回本料号。
+     * 分机种替代料成员（仅机种 Sheet）。
+     * GroupNo 非空：同机种、同计划制程（PCBA 含各 504-*）下同组号；
+     * 否则：同 AlternateGroup，且与主料在「精确 ProcessOrPcba」上连通（共享同一 504/COC 等），
+     * 不把仅 ALT 相同、制程端不同的料并进来。Priority=1 排前。
      */
     public List<String> bomSameAlternateGroupMembers(String model, String planProc, String pn) {
         String self = pn == null ? "" : pn.trim();
+        if (self.isEmpty()) {
+            return List.of();
+        }
+        String groupNo = resolveBomGroupNo(model == null ? "" : model, planProc == null ? "" : planProc, self);
+        if (!groupNo.isEmpty()) {
+            return membersByGroupNo(model, planProc, groupNo, self);
+        }
         String alt = bomAlternateGroup(model, planProc, self);
         if (alt.isEmpty()) {
-            return self.isEmpty() ? List.of() : List.of(self);
+            return List.of(self);
         }
+        return membersByExactProcConnectedAlt(model, planProc, self, alt);
+    }
+
+    private List<String> membersByGroupNo(String model, String planProc, String groupNo, String self) {
         Map<String, Integer> priorityByPn = new LinkedHashMap<>();
         for (BomRow row : bomByKey.values()) {
-            if (row.pn == null || row.pn.isEmpty() || !alt.equals(row.alternateGroup)) {
+            if (row.pn == null || row.pn.isEmpty() || !groupNo.equals(row.groupNo)) {
                 continue;
             }
             if (!modelMatches(row.model, model) || !bomRowMatchesPlanProc(row.proc, planProc)) {
@@ -297,8 +321,60 @@ public final class BnIntegrateValues {
             }
             priorityByPn.merge(row.pn, row.priority, Math::min);
         }
+        return sortMembersByPriority(priorityByPn, self);
+    }
+
+    /**
+     * 同 ALT 下按精确制程端连通：仅当两料共享同一 ProcessOrPcba（如同为 504-3204）才同组；
+     * 经中间料号可传递（A↔B、B↔C ⇒ A↔C）。
+     */
+    private List<String> membersByExactProcConnectedAlt(String model, String planProc, String self, String alt) {
+        Map<String, Integer> priorityByPn = new LinkedHashMap<>();
+        Map<String, Set<String>> pnToExactProcs = new HashMap<>();
+        Map<String, Set<String>> exactProcToPns = new HashMap<>();
+        for (BomRow row : bomByKey.values()) {
+            if (row.pn == null || row.pn.isEmpty() || !alt.equals(row.alternateGroup)) {
+                continue;
+            }
+            if (!modelMatches(row.model, model) || !bomRowMatchesPlanProc(row.proc, planProc)) {
+                continue;
+            }
+            String exactProc = row.proc == null ? "" : row.proc.trim();
+            if (exactProc.isEmpty()) {
+                continue;
+            }
+            priorityByPn.merge(row.pn, row.priority, Math::min);
+            pnToExactProcs.computeIfAbsent(row.pn, k -> new HashSet<>()).add(exactProc);
+            exactProcToPns.computeIfAbsent(exactProc, k -> new HashSet<>()).add(row.pn);
+        }
+        if (!priorityByPn.containsKey(self)) {
+            return List.of(self);
+        }
+        Set<String> component = new HashSet<>();
+        ArrayDeque<String> queue = new ArrayDeque<>();
+        component.add(self);
+        queue.add(self);
+        while (!queue.isEmpty()) {
+            String cur = queue.removeFirst();
+            Set<String> procs = pnToExactProcs.getOrDefault(cur, Set.of());
+            for (String proc : procs) {
+                for (String other : exactProcToPns.getOrDefault(proc, Set.of())) {
+                    if (component.add(other)) {
+                        queue.add(other);
+                    }
+                }
+            }
+        }
+        Map<String, Integer> scoped = new LinkedHashMap<>();
+        for (String member : component) {
+            scoped.put(member, priorityByPn.getOrDefault(member, 99));
+        }
+        return sortMembersByPriority(scoped, self);
+    }
+
+    private static List<String> sortMembersByPriority(Map<String, Integer> priorityByPn, String self) {
         if (priorityByPn.isEmpty()) {
-            return self.isEmpty() ? List.of() : List.of(self);
+            return List.of(self);
         }
         List<String> members = new ArrayList<>(priorityByPn.keySet());
         members.sort((a, b) -> {

@@ -1,4 +1,4 @@
-# 本地 Windows 部署版本中控（与 deploy-control.sh 接口一致，输出 JSON）
+﻿# 本地 Windows 部署版本中控（与 deploy-control.sh 接口一致，输出 JSON）
 param(
     [Parameter(Position = 0)]
     [string]$Command = "list",

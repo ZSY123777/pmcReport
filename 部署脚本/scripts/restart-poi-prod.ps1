@@ -1,4 +1,4 @@
-# 远程重启 poi-service（登录页 502 / 已注册用户列表失败）
+﻿# 远程重启 poi-service（登录页 502 / 已注册用户列表失败）
 $ErrorActionPreference = "Stop"
 Write-Host "restart-poi-prod.ps1 (upload restart-poi-remote.sh -> server)" -ForegroundColor Cyan
 . "$PSScriptRoot\lib-config.ps1"

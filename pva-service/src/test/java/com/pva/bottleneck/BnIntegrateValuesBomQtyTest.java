@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 class BnIntegrateValuesBomQtyTest {
 
@@ -38,16 +39,58 @@ class BnIntegrateValuesBomQtyTest {
                 bomAlt("M1", "504-SMT", "100-0003", "AG-1", 1)));
         assertEquals(List.of("100-0001", "100-0002"),
                 values.bomSameAlternateGroupMembers("M1", "COC", "100-0002"));
-        assertEquals("ALT:" + "M1".toUpperCase() + "\tCOC\tAG-1",
+        assertEquals("ALT:" + "M1".toUpperCase() + "\tCOC\tAG-1\t100-0001,100-0002",
                 values.modelSheetAltKey("M1", "COC", "100-0002"));
         assertEquals(List.of("100-0009"),
                 values.bomSameAlternateGroupMembers("M1", "COC", "100-0009"));
+    }
+
+    @Test
+    void modelSheetSameAltDifferentExact504NotMerged() {
+        // 对齐邱薷兰 8DR8：同 ALT=A1，140 挂 504-3204/3205，204 挂 504-3213，分 Sheet 不得合成一块
+        BnIntegrateValues values = loadBom(List.of(
+                bomAlt("12.8T NPO 8DR8", "504-3204", "140-0253", "A1", 1),
+                bomAlt("12.8T NPO 8DR8", "504-3204", "140-0645", "A1", 2),
+                bomAlt("12.8T NPO 8DR8", "504-3205", "140-0253", "A1", 1),
+                bomAlt("12.8T NPO 8DR8", "504-3205", "140-0645", "A1", 2),
+                bomAlt("12.8T NPO 8DR8", "504-3213", "204-0269-A1", "A1", 1)));
+        assertEquals(List.of("140-0253", "140-0645"),
+                values.bomSameAlternateGroupMembers("12.8T NPO 8DR8", "PCBA", "140-0253"));
+        assertEquals(List.of("204-0269-A1"),
+                values.bomSameAlternateGroupMembers("12.8T NPO 8DR8", "PCBA", "204-0269-A1"));
+        assertNotEquals(
+                values.modelSheetAltKey("12.8T NPO 8DR8", "PCBA", "140-0253"),
+                values.modelSheetAltKey("12.8T NPO 8DR8", "PCBA", "204-0269-A1"));
+        assertEquals(
+                values.modelSheetAltKey("12.8T NPO 8DR8", "PCBA", "140-0253"),
+                values.modelSheetAltKey("12.8T NPO 8DR8", "PCBA", "140-0645"));
+    }
+
+    @Test
+    void modelSheetPrefersGroupNoOverAlternateGroup() {
+        BnIntegrateValues values = loadBom(List.of(
+                bomAltGroup("M1", "504-111", "100-1", "A1", "G1", 1),
+                bomAltGroup("M1", "504-111", "100-2", "A1", "G1", 2),
+                bomAltGroup("M1", "504-222", "100-9", "A1", "G2", 1)));
+        assertEquals(List.of("100-1", "100-2"),
+                values.bomSameAlternateGroupMembers("M1", "PCBA", "100-1"));
+        assertEquals(List.of("100-9"),
+                values.bomSameAlternateGroupMembers("M1", "PCBA", "100-9"));
+        assertEquals("G:" + "M1".toUpperCase() + "\tPCBA\tG1",
+                values.modelSheetAltKey("M1", "PCBA", "100-1"));
     }
 
     private static Map<String, Object> bomAlt(String model, String proc, String pn, String alt, int priority) {
         Map<String, Object> m = bomRow(model, proc, pn, "1");
         m.put("AlternateGroup", alt);
         m.put("Priority", priority);
+        return m;
+    }
+
+    private static Map<String, Object> bomAltGroup(String model, String proc, String pn, String alt,
+                                                   String groupNo, int priority) {
+        Map<String, Object> m = bomAlt(model, proc, pn, alt, priority);
+        m.put("GroupNo", groupNo);
         return m;
     }
 
