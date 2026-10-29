@@ -1,7 +1,6 @@
 /.cursor
 /.vscode
-/.claude/*
-!/.claude/skills/
+/.claude
 /.agents
 /budget/node_modules
 /budget/node_modules/.cache

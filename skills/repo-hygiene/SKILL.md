@@ -7,7 +7,7 @@ description: 项目目录整洁守则——仓库根目录（一级）只保留�
 
 仓库根目录（本项目为 `D:\report`）**一级只允许存在**：
 
-- 子目录：`budget`、`poi-service`、`pva-service`、`desktop-agent`、`scripts`、`docs`、`templates` ……
+- 子目录：`budget`、`poi-service`、`pva-service`、`desktop-agent`、`scripts`、`docs`、`templates`、`skills` ……
 - 必需的根级配置文件：`.gitignore`、`skills-lock.json`（以及各构建工具自己的锁文件）
 
 **禁止**在根目录（以及任意一层"一级目录"）遗留这类零散文件：
@@ -23,6 +23,7 @@ description: 项目目录整洁守则——仓库根目录（一级）只保留�
 2. 临时调试产物（解压目录、导出文件、日志）放进对应子项目自己的临时目录，并遵守根 `.gitignore`。
 3. 提交前自查 `git status`：根目录不得出现新的零散文件；是调试产物就删掉或移入 scratch 目录再提交。
 4. 别为"下次可能还看"就把脚本堆在仓库根目录——真正复用价值的脚本放 `scripts/` 并写清用途。
+5. 以 `.` 开头的配置/工具目录（`.claude`、`.cursor`、`.vscode`、`.agents` …）一律保持在 `.gitignore` 中，不随仓库分发；需要共享给团队的内容放进本 `skills/` 或 `docs/` 等已跟踪目录。
 
 ## 「能否删除」默认判定顺序
 
