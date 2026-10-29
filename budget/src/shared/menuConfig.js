@@ -12,14 +12,121 @@
  */
 
 // —— 默认菜单（结构 + 功能字段 + 稳定 id）——
+// 一级：PC / MC / 物料员 按岗位；仅挂已有页面，无对应功能的三级菜单不加。
 export const MENU_DEFAULT = [
+  {
+    id: 'pcPlan',
+    title: 'PC｜生产计划',
+    sections: [
+      {
+        id: 'pcOrder',
+        title: '订单管理',
+        items: [
+          { id: 'order', pageKey: 'order', label: '订单管理', desc: 'Order', path: '/order', type: 'success' }
+        ]
+      },
+      {
+        id: 'pcProdPlan',
+        title: '生产计划',
+        items: [
+          {
+            id: 'pvaProdDemandPlan',
+            label: '投产需求汇总：全员浏览 / 全量维护',
+            desc: '投产需求汇总',
+            path: '/pvaProdDemandPlan/',
+            type: 'warning',
+            hint: '登录即可看全版本；上传/全量导出仍限维护账号'
+          },
+          {
+            id: 'pvaProdDemandPlanPersonal',
+            pageKey: 'pvaProdDemandPlanPersonal',
+            label: '投产需求个人填写：PC 权限 · 计划输入与良率',
+            desc: '投产需求个人填写',
+            path: '/pvaProdDemandPlanPersonal/',
+            type: 'warning',
+            hint: '导出 .xlsm 宏提交；仅本人 PC 与关联项目良率'
+          },
+          { id: 'demandPlan', pageKey: 'demandPlan', label: '投产需求计划 · 产销表（线上）', desc: '产销表（线上）', path: '/demandPlan', type: 'warning' },
+          { id: 'modelProdSales', pageKey: 'modelProdSales', label: '机种产销数据表 · 公式版/数据版', desc: '产销汇总', path: '/modelProdSales', type: 'danger', hint: '页面授权分「普通 / 管理」；管理可看全部并汇总' }
+        ]
+      },
+      {
+        id: 'pcWorkOrder',
+        title: '工单管理',
+        items: [
+          { id: 'webFetch', pageKey: 'webFetch', label: '批量拉取 Pit Time / Outbound · 导出 Excel', desc: '工单统计批量', path: '/webFetch/', type: 'success', hint: 'Sub process 明细：Pit Time / Outbound' },
+          { id: 'webFetch2', pageKey: 'webFetch2', label: '批量拉取 Process 制程汇总 · 导出 Excel', desc: '工单制程批量', path: '/webFetch2/', type: 'success', hint: 'Statistics 汇总行；首列工单号，支持多工单' }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'mcControl',
+    title: 'MC｜物料控制',
+    sections: [
+      {
+        id: 'mcDemand',
+        title: '物料需求管理',
+        items: [
+          { id: 'lplan', pageKey: 'lplan', label: '物料总需求', desc: '物料总需求', path: '/lplan', type: 'success' },
+          { id: 'rdDemandShare', pageKey: 'rdDemandShare', label: 'RD需求汇总：共享目录 xlsx，按导入日留档', desc: 'RD需求共享', path: '/rdDemandShare/', type: 'primary', hint: '共享目录 xlsx 按文件大小变化入库，sheet 为标签' },
+          { id: 'pvaDemandSummary', pageKey: 'pvaDemandSummary', label: 'RD需求汇总：上传 RD SMT 模版 / 全表替换', desc: 'RD需求汇总', path: '/pvaDemandSummary/', type: 'warning', hint: '页签「RD需求汇总」（兼容旧名「需求汇总」）；TRUNCATE 后全量导入' }
+        ]
+      },
+      {
+        id: 'mcShortage',
+        title: '缺料管理',
+        items: [
+          { id: 'pvaBottleneckDetail', pageKey: 'pvaBottleneckDetail', label: '瓶颈明细：上传 Excel 原始表 / 按人替换 / 导出', desc: '瓶颈明细', path: '/pvaBottleneckDetail/', type: 'warning', hint: '大替代组、投产计划、BOM、库存等 9 张原始表' },
+          { id: 'bottleneck', pageKey: 'bottleneck', label: '6.24 集成数据（公式版）', desc: '瓶颈集成', path: '/bottleneck', type: 'danger' }
+        ]
+      },
+      {
+        id: 'mcProcurement',
+        title: '采购跟催',
+        items: [
+          { id: 'arrivePlanFill', pageKey: 'arrivePlanFill', label: '按项目成套拆分并展开到料计划', desc: '到料计划展开', path: '/arrivePlanFill/', type: 'success', hint: '整/非整拆分；窄表按成套展开料号与周值（空替代组补 AA）' },
+          { id: 'pvaOpoEdit', pageKey: 'pvaOpoEdit', label: 'OPO 明细：MC/PC 维护 / 导出 Excel 提交', desc: 'OPO明细', path: '/pvaOpoEdit/', type: 'warning', hint: '项目、是否取消、备注、采购回复；含 PC 列' }
+        ]
+      },
+      {
+        id: 'mcException',
+        title: '物料异常管理',
+        items: [
+          { id: 'bomCalc', pageKey: 'bomCalc', label: '替代料梳理脚本', desc: '替代组分组', path: '/bomCalc', type: 'info' },
+          { id: 'gapSwap', pageKey: 'gapSwap', label: '导入 Excel 对调', desc: 'GAP Swap', path: '/gapSwap', type: 'success' },
+          { id: 'allocate', pageKey: 'allocate', label: '瓶颈删除 T 周脚本', desc: 'Allocate', path: '/allocate', type: 'danger' }
+        ]
+      },
+      {
+        id: 'mcReport',
+        title: '物控报表',
+        items: [
+          { id: 'materialStockExport', pageKey: 'materialStockExport', label: '材料库存导出', desc: '材料库存', path: '/materialStockExport/', type: 'primary', hint: 'FLUX 材料库存按天快照解析与查询' },
+          { id: 'materialCost', pageKey: 'materialCost', label: '月度物料成本', desc: '月度物耗', path: '/materialCost', type: 'primary' }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'materialExec',
+    title: '物料员｜物料执行',
+    sections: [
+      {
+        id: 'meInventory',
+        title: '库存与盘点',
+        items: [
+          { id: 'pvaInventoryEdit', pageKey: 'pvaInventoryEdit', label: 'SAP 库存明细：在线维护 / 导出 Excel 提交', desc: '库存明细', path: '/pvaInventoryEdit/', type: 'warning', hint: '网格编辑或导出 .xlsm，改完可导入或点一键提交' }
+        ]
+      }
+    ]
+  },
   {
     id: 'dataPlan',
     title: '数据与计划',
     items: [
       { id: 'budget', pageKey: 'budget', label: 'Budget 总览与数据管理', desc: '预算总览', path: '/budget/', type: 'primary' },
-      { id: 'outTH', pageKey: 'outTH', label: '外发泰国-台账', desc: '外发泰国', path: '/outTH', type: 'warning' },
-      { id: 'materialCost', pageKey: 'materialCost', label: '月度物料成本', desc: '月度物耗', path: '/materialCost', type: 'primary' }
+      { id: 'outTH', pageKey: 'outTH', label: '外发泰国-台账', desc: '外发泰国', path: '/outTH', type: 'warning' }
     ]
   },
   {
@@ -47,69 +154,12 @@ export const MENU_DEFAULT = [
     ]
   },
   {
-    id: 'mrp',
-    title: 'MRP',
-    sections: [
-      {
-        id: 'mrpSource',
-        title: 'MRP数据源',
-        items: [
-          { id: 'materialStockExport', pageKey: 'materialStockExport', label: '材料库存导出', desc: '材料库存', path: '/materialStockExport/', type: 'primary', hint: 'FLUX 材料库存按天快照解析与查询' },
-          { id: 'rdDemandShare', pageKey: 'rdDemandShare', label: 'RD需求汇总：共享目录 xlsx，按导入日留档', desc: 'RD需求共享', path: '/rdDemandShare/', type: 'primary', hint: '共享目录 xlsx 按文件大小变化入库，sheet 为标签' }
-        ]
-      },
-      {
-        id: 'planInput',
-        title: '计划输入',
-        items: [
-          {
-            id: 'pvaProdDemandPlan',
-            label: '投产需求汇总：全员浏览 / 全量维护',
-            desc: '投产需求汇总',
-            path: '/pvaProdDemandPlan/',
-            type: 'warning',
-            hint: '登录即可看全版本；上传/全量导出仍限维护账号'
-          },
-          {
-            id: 'pvaProdDemandPlanPersonal',
-            pageKey: 'pvaProdDemandPlanPersonal',
-            label: '投产需求个人填写：PC 权限 · 计划输入与良率',
-            desc: '投产需求个人填写',
-            path: '/pvaProdDemandPlanPersonal/',
-            type: 'warning',
-            hint: '导出 .xlsm 宏提交；仅本人 PC 与关联项目良率'
-          }
-        ]
-      }
-    ]
-  },
-  {
     id: 'pva',
     title: '项目价值分析',
     items: [
       { id: 'pvaUpload', pageKey: 'pvaUpload', label: '基础表数据维护：库存 / OPO / WIP / 物耗等', desc: '基础表数据维护', path: '/pvaUpload/', type: 'warning', hint: '按表上传 Excel，整表替换' },
       { id: 'pvaReport', pageKey: 'pvaReport', label: '按 VersionNo 查询分类汇总、分析汇总并导出', desc: '分析汇总查询', path: '/pvaReport/', type: 'success', hint: '分类汇总 / 分析汇总 / 明细导出' },
-      { id: 'pvaDashboard', pageKey: 'pvaDashboard', label: '库存 / WIP / OPO / 消耗结构可视化', desc: '分析看板', path: '/pvaDashboard/', type: 'primary', hint: '按 VersionNo 看分类汇总' },
-      { id: 'pvaInventoryEdit', pageKey: 'pvaInventoryEdit', label: 'SAP 库存明细：在线维护 / 导出 Excel 提交', desc: '库存明细', path: '/pvaInventoryEdit/', type: 'warning', hint: '网格编辑或导出 .xlsm，改完可导入或点一键提交' },
-      { id: 'pvaOpoEdit', pageKey: 'pvaOpoEdit', label: 'OPO 明细：MC/PC 维护 / 导出 Excel 提交', desc: 'OPO明细', path: '/pvaOpoEdit/', type: 'warning', hint: '项目、是否取消、备注、采购回复；含 PC 列' }
-    ]
-  },
-  {
-    id: 'bottleneck',
-    title: '瓶颈',
-    items: [
-      { id: 'pvaBottleneckDetail', pageKey: 'pvaBottleneckDetail', label: '瓶颈明细：上传 Excel 原始表 / 按人替换 / 导出', desc: '瓶颈明细', path: '/pvaBottleneckDetail/', type: 'warning', hint: '大替代组、投产计划、BOM、库存等 9 张原始表' },
-      { id: 'pvaDemandSummary', pageKey: 'pvaDemandSummary', label: 'RD需求汇总：上传 RD SMT 模版 / 全表替换', desc: 'RD需求汇总', path: '/pvaDemandSummary/', type: 'warning', hint: '页签「RD需求汇总」（兼容旧名「需求汇总」）；TRUNCATE 后全量导入' }
-    ]
-  },
-  {
-    id: 'scriptsTools',
-    title: '脚本与工具',
-    items: [
-      { id: 'bottleneck', pageKey: 'bottleneck', label: '6.24 集成数据（公式版）', desc: '瓶颈集成', path: '/bottleneck', type: 'danger' },
-      { id: 'modelProdSales', pageKey: 'modelProdSales', label: '机种产销数据表 · 公式版/数据版', desc: '产销汇总', path: '/modelProdSales', type: 'danger', hint: '页面授权分「普通 / 管理」；管理可看全部并汇总' },
-      { id: 'webFetch', pageKey: 'webFetch', label: '批量拉取 Pit Time / Outbound · 导出 Excel', desc: '工单统计批量', path: '/webFetch/', type: 'success', hint: 'Sub process 明细：Pit Time / Outbound' },
-      { id: 'webFetch2', pageKey: 'webFetch2', label: '批量拉取 Process 制程汇总 · 导出 Excel', desc: '工单制程批量', path: '/webFetch2/', type: 'success', hint: 'Statistics 汇总行；首列工单号，支持多工单' }
+      { id: 'pvaDashboard', pageKey: 'pvaDashboard', label: '库存 / WIP / OPO / 消耗结构可视化', desc: '分析看板', path: '/pvaDashboard/', type: 'primary', hint: '按 VersionNo 看分类汇总' }
     ]
   },
   {
@@ -125,19 +175,6 @@ export const MENU_DEFAULT = [
     items: [
       { id: 'scriptVault', pageKey: 'scriptVault', label: '宏代码 Excel 存档与版本', desc: '宏 Excel 版本库', path: '/scriptVault', type: 'info' },
       { id: 'fileVault', pageKey: 'fileVault', label: '分类归档 · 覆盖留历史 · 登录态本地保存', desc: '文件库', path: '/fileVault/', type: 'info', featured: true, badge: '需登录', badgeType: 'warning', hint: '与本页共用同一登录态' }
-    ]
-  },
-  {
-    id: 'other',
-    title: '其他',
-    items: [
-      { id: 'lplan', pageKey: 'lplan', label: '物料总需求', desc: '物料总需求', path: '/lplan', type: 'success' },
-      { id: 'demandPlan', pageKey: 'demandPlan', label: '投产需求计划 · 产销表（线上）', desc: '产销表（线上）', path: '/demandPlan', type: 'warning' },
-      { id: 'order', pageKey: 'order', label: '订单管理', desc: 'Order', path: '/order', type: 'success' },
-      { id: 'allocate', pageKey: 'allocate', label: '瓶颈删除 T 周脚本', desc: 'Allocate', path: '/allocate', type: 'danger' },
-      { id: 'arrivePlanFill', pageKey: 'arrivePlanFill', label: '按项目成套拆分并展开到料计划', desc: '到料计划展开', path: '/arrivePlanFill/', type: 'success', hint: '整/非整拆分；窄表按成套展开料号与周值（空替代组补 AA）' },
-      { id: 'bomCalc', pageKey: 'bomCalc', label: '替代料梳理脚本', desc: '替代组分组', path: '/bomCalc', type: 'info' },
-      { id: 'gapSwap', pageKey: 'gapSwap', label: '导入 Excel 对调', desc: 'GAP Swap', path: '/gapSwap', type: 'success' }
     ]
   },
   {
@@ -159,6 +196,9 @@ export const MENU_DEFAULT = [
 
 // —— 图标：按稳定 id 映射，避免重命名后图标丢失 ——
 const MENU_ICONS = {
+  pcPlan: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 11h16"/><path d="M8 15h3M14 15h2"/>',
+  mcControl: '<path d="M4 8h16v11H4z"/><path d="M8 8V6a4 4 0 0 1 8 0v2"/><path d="M9 13h6"/>',
+  materialExec: '<circle cx="9" cy="7" r="3"/><path d="M4 20c0-3.2 2.5-5.5 5-5.5"/><path d="M14 11h6l-1.2 7H13.5"/><path d="M16 11V9.5"/>',
   dataPlan: '<ellipse cx="12" cy="7" rx="7" ry="2.6"/><path d="M5 7v10c0 1.5 3.1 2.7 7 2.7s7-1.2 7-2.7V7"/><path d="M5 12c0 1.5 3.1 2.6 7 2.6s7-1.1 7-2.6"/>',
   partQuery: '<path d="m12 4 7 3.5L12 11 5 7.5 12 4Z"/><path d="m5 12 7 3.5L19 12"/><path d="m5 16.2 7 3.5 7-3.5"/>',
   mrp: '<circle cx="12" cy="12" r="3"/><path d="M12 3.8v2.2M12 18v2.2M3.8 12h2.2M18 12h2.2M6.1 6.1l1.6 1.6M16.3 16.3l1.6 1.6M17.9 6.1l-1.6 1.6M7.7 16.3l-1.6 1.6"/>',
