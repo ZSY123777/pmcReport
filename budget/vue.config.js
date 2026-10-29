@@ -281,6 +281,13 @@ const allPages = {
     filename: 'rdDemandShare/index.html',
     title: 'RD需求汇总',
     chunks: ['chunk-vendors', 'chunk-common', 'rdDemandShare']
+  },
+  menuConfig: {
+    entry: 'src/pages/menuConfig/main.js',
+    template: 'public/index.html',
+    filename: 'menuConfig/index.html',
+    title: '菜单配置',
+    chunks: ['chunk-vendors', 'chunk-common', 'menuConfig']
   }
 }
 
@@ -382,7 +389,8 @@ module.exports = defineConfig({
         { from: /^\/pvaDemandSummary/, to: '/pvaDemandSummary/index.html' },
         { from: /^\/agentCommand/, to: '/agentCommand/index.html' },
         { from: /^\/materialStockExport/, to: '/materialStockExport/index.html' },
-        { from: /^\/rdDemandShare/, to: '/rdDemandShare/index.html' }
+        { from: /^\/rdDemandShare/, to: '/rdDemandShare/index.html' },
+        { from: /^\/menuConfig/, to: '/menuConfig/index.html' }
       ]
     },
     proxy: {

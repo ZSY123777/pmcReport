@@ -43,21 +43,19 @@
       </div>
     </template>
     <div class="main-root">
-      <div
-        v-if="authenticated && sideCollapsed"
-        class="main-side-hotzone"
-        title="展开菜单"
-        @mouseenter="expandSideByHover"
-      />
       <button
         v-if="authenticated"
         type="button"
         class="main-side-toggle"
-        :class="{ 'is-collapsed': sideIconCollapsed }"
+        :class="{
+          'is-collapsed': sideIconCollapsed,
+          'anim-expand': sideAnimMode === 'expand',
+          'anim-collapse': sideAnimMode === 'collapse',
+          'is-resizing': resizing
+        }"
         :style="sideToggleStyle"
         :title="sideIconCollapsed ? '展开菜单' : '收起菜单'"
         :disabled="sideAnimating"
-        @mouseenter="expandSideByHover"
         @click="toggleSide"
       >
         <el-icon :size="16">
@@ -77,10 +75,9 @@
           }"
           :style="sideBoxStyle"
           aria-label="功能菜单"
-          @mouseenter="expandSideByHover"
           @transitionend="onSideTransitionEnd"
         >
-          <div class="main-side-brand">
+          <div class="main-side-brand" title="回到主页" @click="onBrandClick">
             <div class="main-side-brand-logo" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <path d="M3 17.5 8.2 9.2l3.3 4.4 2.2-3.1L21 17.5H3Z" fill="#fff"/>
@@ -88,7 +85,7 @@
               </svg>
             </div>
             <div class="main-side-brand-text">
-              <strong>PMC系统管理中心</strong>
+              <strong>物料管理组系统</strong>
             </div>
           </div>
           <div class="main-side-search">
@@ -108,18 +105,6 @@
               class="main-side-menu"
               @select="onSideSelect"
             >
-              <el-menu-item
-                v-if="showPersonalCenterMenu"
-                index="personal-center"
-                class="main-side-home-item"
-              >
-                <span class="main-side-group-title">
-                  <span class="main-side-group-ic" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.2 12 4l8 7.2"/><path d="M6.5 10.2V20h11V10.2"/></svg>
-                  </span>
-                  <span class="main-side-item-text" title="个人中心">个人中心</span>
-                </span>
-              </el-menu-item>
               <el-sub-menu
                 v-for="group in filteredGroups"
                 :key="group.key"
@@ -128,7 +113,7 @@
                 <template #title>
                   <span class="main-side-group-title">
                     <span class="main-side-group-ic" aria-hidden="true">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="groupIconSvg(group.title)"></svg>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="groupIconSvg(group)"></svg>
                     </span>
                     <span class="main-side-group-text">{{ group.title }}</span>
                   </span>
@@ -162,7 +147,7 @@
                 </template>
               </el-sub-menu>
             </el-menu>
-            <div v-if="!showPersonalCenterMenu && !filteredGroups.length" class="main-side-empty">无匹配菜单</div>
+            <div v-if="!filteredGroups.length" class="main-side-empty">无匹配菜单</div>
           </div>
           <div
             class="main-side-resizer"
@@ -171,7 +156,7 @@
           />
         </aside>
 
-        <main class="main-main" @pointerdown="onRightContentPointerDown">
+        <main class="main-main">
           <div v-if="!authenticated" class="main-placeholder" />
           <template v-else>
             <header v-if="!embedSrc" class="main-main-header main-dash-page-head">
@@ -193,15 +178,6 @@
                 :src="embedSrc"
                 :title="currentTitle"
                 @load="onEmbedFrameLoad"
-              />
-              <!-- iframe 内点击不会冒泡；已聚焦时 window.blur 也不再触发，用遮罩保证点内容能收起侧栏。
-                   遮罩会挡住滚轮，故在此把 wheel 转发给 iframe 内滚动容器，侧栏展开时也能滑页面。 -->
-              <div
-                v-if="embedSrc && !sideCollapsed"
-                class="main-embed-clickcatch"
-                aria-hidden="true"
-                @pointerdown="onEmbedClickCatch"
-                @wheel="onEmbedWheelCatch"
               />
               <div v-if="!embedSrc" class="main-home">
                 <div class="home-stage">
@@ -262,7 +238,7 @@
                       </svg>
                     </div>
                     <h2>WELCOME!</h2>
-                    <p class="home-stage-kicker">PMC系统管理中心</p>
+                    <p class="home-stage-kicker">物料管理组系统</p>
                     <span class="home-stage-rule" aria-hidden="true"></span>
                   </div>
                 </div>
@@ -296,6 +272,13 @@ import { fetchMyVisiblePages } from '@userManage'
 import OutThStatusBoard from '../../outTH/components/OutThStatusBoard.vue'
 import { buildStatusBoardCards, emptyStatusBoardCounts } from '../../outTH/constants/statusBoard.js'
 import { getOutThHomeBoard, getOutThPageAdminMe } from '../../outTH/api/poi.js'
+import {
+  MENU_DEFAULT,
+  buildMenu,
+  cloneMenu,
+  groupIconSvg as menuGroupIconSvg
+} from '@/shared/menuConfig'
+import { fetchMenuConfig } from '@/shared/menuConfigApi'
 
 const SIDE_WIDTH_KEY = 'main-side-width'
 const SIDE_COLLAPSE_KEY = 'main-side-collapsed'
@@ -323,7 +306,6 @@ export default {
       sideIconCollapsed: false,
       sideAnimating: false,
       sideAnimMode: 'collapse',
-      toggleTop: null,
       embedSrc: '',
       resizing: false,
       profileLoading: false,
@@ -338,283 +320,10 @@ export default {
       homeBoardDelay: { buckets: [], sampleCount: 0, ongoingCount: 0, averageDays: null },
       homePva: { stockText: '—', wipText: '—', opoText: '—', totalText: '—', versionNo: '' },
       pendingOutThOpen: null,
-      moduleGroups: [
-        {
-          title: '数据与计划',
-          items: [
-            { pageKey: 'budget', label: 'Budget 总览与数据管理', desc: '预算总览', path: '/budget/', type: 'primary' },
-            { pageKey: 'outTH', label: '外发泰国-台账', desc: '外发泰国', path: '/outTH', type: 'warning' },
-            { pageKey: 'materialCost', label: '月度物料成本', desc: '月度物耗', path: '/materialCost', type: 'primary' }
-          ]
-        },
-        {
-          title: '料号查询',
-          items: [
-            {
-              pageKey: 'mtrPartQuery',
-              label: '按料号批量查询项目/制造商信息',
-              desc: '料号对应项目查询',
-              path: '/mtrPartQuery/',
-              type: 'primary',
-              hint: '支持粘贴料号或 Excel 导入'
-            },
-            {
-              pageKey: 'modelProjQuery',
-              label: 'ICoRD 机种、项目与物料对应关系',
-              desc: '机种项目物料关系查询',
-              path: 'https://rdcs.innolight.com:20080/vue/old-vue2/#/Model/ModelProjQuery',
-              type: 'primary',
-              hint: 'ICoRD 机种项目物料关系（内嵌打开，需网络可达）'
-            }
-          ]
-        },
-        {
-          title: 'MRP',
-          sections: [
-            {
-              title: 'MRP数据源',
-              items: [
-                { pageKey: 'materialStockExport', label: '材料库存导出', desc: '材料库存', path: '/materialStockExport/', type: 'primary', hint: 'FLUX 材料库存按天快照解析与查询' },
-                { pageKey: 'rdDemandShare', label: 'RD需求汇总：共享目录 xlsx，按导入日留档', desc: 'RD需求共享', path: '/rdDemandShare/', type: 'primary', hint: '共享目录 xlsx 按文件大小变化入库，sheet 为标签' }
-              ]
-            },
-            {
-              title: '计划输入',
-              items: [
-                {
-                  label: '投产需求汇总：全员浏览 / 全量维护',
-                  desc: '投产需求汇总',
-                  path: '/pvaProdDemandPlan/',
-                  type: 'warning',
-                  hint: '登录即可看全版本；上传/全量导出仍限维护账号'
-                },
-                {
-                  pageKey: 'pvaProdDemandPlanPersonal',
-                  label: '投产需求个人填写：PC 权限 · 计划输入与良率',
-                  desc: '投产需求个人填写',
-                  path: '/pvaProdDemandPlanPersonal/',
-                  type: 'warning',
-                  hint: '导出 .xlsm 宏提交；仅本人 PC 与关联项目良率'
-                }
-              ]
-            }
-          ]
-        },
-        {
-          title: '项目价值分析',
-          items: [
-            {
-              pageKey: 'pvaUpload',
-              label: '基础表数据维护：库存 / OPO / WIP / 物耗等',
-              desc: '基础表数据维护',
-              path: '/pvaUpload/',
-              type: 'warning',
-              hint: '按表上传 Excel，整表替换'
-            },
-            {
-              pageKey: 'pvaReport',
-              label: '按 VersionNo 查询分类汇总、分析汇总并导出',
-              desc: '分析汇总查询',
-              path: '/pvaReport/',
-              type: 'success',
-              hint: '分类汇总 / 分析汇总 / 明细导出'
-            },
-            {
-              pageKey: 'pvaDashboard',
-              label: '库存 / WIP / OPO / 消耗结构可视化',
-              desc: '分析看板',
-              path: '/pvaDashboard/',
-              type: 'primary',
-              hint: '按 VersionNo 看分类汇总'
-            },
-            {
-              pageKey: 'pvaInventoryEdit',
-              label: 'SAP 库存明细：在线维护 / 导出 Excel 提交',
-              desc: '库存明细',
-              path: '/pvaInventoryEdit/',
-              type: 'warning',
-              hint: '网格编辑或导出 .xlsm，改完可导入或点一键提交'
-            },
-            {
-              pageKey: 'pvaOpoEdit',
-              label: 'OPO 明细：MC/PC 维护 / 导出 Excel 提交',
-              desc: 'OPO明细',
-              path: '/pvaOpoEdit/',
-              type: 'warning',
-              hint: '项目、是否取消、备注、采购回复；含 PC 列'
-            }
-          ]
-        },
-        {
-          title: '瓶颈',
-          items: [
-            {
-              pageKey: 'pvaBottleneckDetail',
-              label: '瓶颈明细：上传 Excel 原始表 / 按人替换 / 导出',
-              desc: '瓶颈明细',
-              path: '/pvaBottleneckDetail/',
-              type: 'warning',
-              hint: '大替代组、投产计划、BOM、库存等 9 张原始表'
-            },
-            {
-              pageKey: 'pvaDemandSummary',
-              label: 'RD需求汇总：上传 RD SMT 模版 / 全表替换',
-              desc: 'RD需求汇总',
-              path: '/pvaDemandSummary/',
-              type: 'warning',
-              hint: '页签「RD需求汇总」（兼容旧名「需求汇总」）；TRUNCATE 后全量导入'
-            },
-          ]
-        },
-        {
-          title: '脚本与工具',
-          items: [
-            { pageKey: 'bottleneck', label: '6.24 集成数据（公式版）', desc: '瓶颈集成', path: '/bottleneck', type: 'danger' },
-            {
-              pageKey: 'modelProdSales',
-              label: '机种产销数据表 · 公式版/数据版',
-              desc: '产销汇总',
-              path: '/modelProdSales',
-              type: 'danger',
-              hint: '页面授权分「普通 / 管理」；管理可看全部并汇总'
-            },
-            {
-              pageKey: 'webFetch',
-              label: '批量拉取 Pit Time / Outbound · 导出 Excel',
-              desc: '工单统计批量',
-              path: '/webFetch/',
-              type: 'success',
-              hint: 'Sub process 明细：Pit Time / Outbound'
-            },
-            {
-              pageKey: 'webFetch2',
-              label: '批量拉取 Process 制程汇总 · 导出 Excel',
-              desc: '工单制程批量',
-              path: '/webFetch2/',
-              type: 'success',
-              hint: 'Statistics 汇总行；首列工单号，支持多工单'
-            }
-          ]
-        },
-        {
-          title: '测试页面',
-          items: [
-            {
-              pageKey: 'agentCommand',
-              label: '下发/查询 Agent 指令 · 联调测试',
-              desc: '测试 Agent',
-              path: '/agentCommand/',
-              type: 'warning',
-              hint: '页内含操作说明书（Agent 流程图）'
-            }
-          ]
-        },
-        {
-          title: '文件与版本',
-          items: [
-            {
-              pageKey: 'scriptVault',
-              label: '宏代码 Excel 存档与版本',
-              desc: '宏 Excel 版本库',
-              path: '/scriptVault',
-              type: 'info'
-            },
-            {
-              pageKey: 'fileVault',
-              label: '分类归档 · 覆盖留历史 · 登录态本地保存',
-              desc: '文件库',
-              path: '/fileVault/',
-              type: 'info',
-              featured: true,
-              badge: '需登录',
-              badgeType: 'warning',
-              hint: '与本页共用同一登录态'
-            }
-          ]
-        },
-        {
-          title: '其他',
-          items: [
-            { pageKey: 'lplan', label: '物料总需求', desc: '物料总需求', path: '/lplan', type: 'success' },
-            { pageKey: 'demandPlan', label: '投产需求计划 · 产销表（线上）', desc: '产销表（线上）', path: '/demandPlan', type: 'warning' },
-            { pageKey: 'order', label: '订单管理', desc: 'Order', path: '/order', type: 'success' },
-            { pageKey: 'allocate', label: '瓶颈删除 T 周脚本', desc: 'Allocate', path: '/allocate', type: 'danger' },
-            {
-              pageKey: 'arrivePlanFill',
-              label: '按项目成套拆分并展开到料计划',
-              desc: '到料计划展开',
-              path: '/arrivePlanFill/',
-              type: 'success',
-              hint: '整/非整拆分；窄表按成套展开料号与周值（空替代组补 AA）'
-            },
-            { pageKey: 'bomCalc', label: '替代料梳理脚本', desc: '替代组分组', path: '/bomCalc', type: 'info' },
-            { pageKey: 'gapSwap', label: '导入 Excel 对调', desc: 'GAP Swap', path: '/gapSwap', type: 'success' }
-          ]
-        },
-        {
-          title: '系统与权限',
-          requireSuperAdmin: true,
-          items: [
-            {
-              pageKey: 'userManage',
-              label: '全局账号：新增、改名、改密、启禁用',
-              desc: '账号管理',
-              path: '/userManage/?tab=accounts',
-              type: 'warning'
-            },
-            {
-              pageKey: 'userManage',
-              label: 'OutTH 台账角色：超管 / PMC / 物料管理员 / 查看',
-              desc: '外发泰国权限',
-              path: '/userManage/?tab=outTH',
-              type: 'warning'
-            },
-            {
-              pageKey: 'userManage',
-              label: '角色可见页面 + 用户挂角色',
-              desc: '权限管理',
-              path: '/userManage/?tab=pageAccess',
-              type: 'warning'
-            },
-            {
-              pageKey: 'botNotify',
-              label: '飞书机器人：新增机器人 / 推送群 / 模板（数据库）',
-              desc: '机器人配置',
-              path: '/botNotify/',
-              type: 'warning'
-            },
-            {
-              pageKey: 'deployVersion',
-              label: 'Ubuntu 部署版本：查看 / 切换 / 回滚',
-              desc: '版本中控',
-              path: '/deployVersion/',
-              type: 'warning'
-            },
-            {
-              pageKey: 'sysRecords',
-              label: '业务审计 / 异常 / SQL补丁 / 飞书推送',
-              desc: '系统记录中心',
-              path: '/sysRecords/',
-              type: 'warning'
-            },
-            {
-              pageKey: 'scheduledTasks',
-              label: 'Cron / 间隔任务一览 · 运行态',
-              desc: '定时任务',
-              path: '/scheduledTasks/',
-              type: 'warning'
-            }
-          ]
-        }
-      ]
+      moduleGroups: cloneMenu(MENU_DEFAULT)
     }
   },
   computed: {
-    showPersonalCenterMenu() {
-      const kw = String(this.menuKeyword || '').trim()
-      if (!kw) return true
-      return fuzzyMatchUsername('个人中心', kw) || fuzzyMatchUsername('个人首页', kw)
-    },
     filteredGroups() {
       const kw = String(this.menuKeyword || '').trim()
       const visible = this.visiblePageKeys
@@ -648,7 +357,7 @@ export default {
       return this.moduleGroups
         .map((group, gi) => {
           if (group.requireSuperAdmin && !this.authIsManager) {
-            return { title: group.title, key: this.groupKey(gi), _gi: gi, items: [], sections: [] }
+            return { id: group.id, title: group.title, key: this.groupKey(gi), _gi: gi, items: [], sections: [] }
           }
           if (group.sections?.length) {
             const sections = group.sections
@@ -670,6 +379,7 @@ export default {
               })
               .filter((s) => s.items.length > 0)
             return {
+              id: group.id,
               title: group.title,
               key: this.groupKey(gi),
               _gi: gi,
@@ -687,6 +397,7 @@ export default {
             }))
             .filter((item) => itemVisible(item, group))
           return {
+            id: group.id,
             title: group.title,
             key: this.groupKey(gi),
             _gi: gi,
@@ -710,7 +421,7 @@ export default {
       return this.menuOpeneds.join('|') + '|' + this.menuKeyword
     },
     sideActive() {
-      if (!this.embedSrc) return 'personal-center'
+      if (!this.embedSrc) return ''
       if (this.activeGroupIndex < 0 || this.activeItemIndex < 0) return ''
       return this.itemKey(this.activeGroupIndex, this.activeItemIndex, this.activeSectionIndex)
     },
@@ -727,7 +438,7 @@ export default {
       return this.currentItem?.desc || '模块'
     },
     shellTitle() {
-      if (!this.embedSrc) return 'PMC系统管理中心'
+      if (!this.embedSrc) return '物料管理组系统'
       return this.currentItem?.label || this.currentItem?.desc || '模块'
     },
     currentDesc() {
@@ -761,19 +472,12 @@ export default {
       return buildStatusBoardCards(this.homeBoardForm || {})
     },
     sideToggleStyle() {
-      // 贴左侧固定，不随侧栏展开动画左右移动；仅纵向跟随鼠标
-      const style = {
-        left: '8px',
-        transition: 'none'
+      // 固定垂直居中，不再跟随鼠标；展开时贴菜单栏右侧，收起时贴页面最左侧
+      return {
+        left: this.sideCollapsed ? '0px' : `${this.sideWidth}px`,
+        top: '50%',
+        transform: 'translateY(-50%)'
       }
-      if (this.toggleTop == null) {
-        style.top = '50%'
-        style.transform = 'translateY(-50%)'
-      } else {
-        style.top = `${this.toggleTop}px`
-        style.transform = 'translateY(-50%)'
-      }
-      return style
     },
     sideBoxStyle() {
       if (this.sideCollapsed) {
@@ -816,16 +520,12 @@ export default {
   mounted() {
     this.restoreSideWidth()
     this.restoreSideCollapsed()
-    document.addEventListener('mousemove', this.onToggleMouseMove, { passive: true })
-    window.addEventListener('blur', this.onWindowBlurForIframe)
     window.addEventListener('message', this.onEmbedMessage)
     window.addEventListener(FV_AUTH_ALIGNED_EVENT, this.onAuthAligned)
   },
   beforeUnmount() {
     this.stopResize()
     clearTimeout(this._sideAnimTimer)
-    document.removeEventListener('mousemove', this.onToggleMouseMove)
-    window.removeEventListener('blur', this.onWindowBlurForIframe)
     window.removeEventListener('message', this.onEmbedMessage)
     window.removeEventListener(FV_AUTH_ALIGNED_EVENT, this.onAuthAligned)
   },
@@ -917,136 +617,15 @@ export default {
     },
     toggleSide() {
       if (this.sideAnimating) return
-      // 悬停已展开时，同一次“去点按钮打开”的点击不要立刻收起
-      if (
-        !this.sideCollapsed &&
-        this._hoverExpandedAt &&
-        Date.now() - this._hoverExpandedAt < 800
-      ) {
-        this._hoverExpandedAt = 0
-        return
-      }
-      this._hoverExpandedAt = 0
       this.setSideCollapsed(!this.sideCollapsed)
-    },
-    onToggleMouseMove(e) {
-      if (!this.authenticated) return
-      // 仅在左侧交互带内跟随；鼠标离开该区域后按钮停在原处
-      const followZone = this.sideCollapsed ? 56 : Math.max(56, this.sideWidth + 20)
-      if (e.clientX > followZone) return
-      const minY = 48
-      const maxY = Math.max(minY, window.innerHeight - 48)
-      this.toggleTop = Math.min(maxY, Math.max(minY, e.clientY))
-    },
-    expandSideByHover() {
-      if (this.sideAnimating || !this.sideCollapsed) return
-      this._hoverExpandedAt = Date.now()
-      this.setSideCollapsed(false)
-    },
-    /** 统一收起侧栏；动画中则排队，避免点内容被丢掉 */
-    requestSideCollapse() {
-      if (!this.authenticated || this.sideCollapsed) return
-      this._hoverExpandedAt = 0
-      if (this.sideAnimating) {
-        this._pendingSideCollapse = true
-        return
-      }
-      this._pendingSideCollapse = false
-      this.setSideCollapsed(true)
-    },
-    /** 点右侧内容区（个人首页等）时收起左侧菜单 */
-    onRightContentPointerDown() {
-      this.requestSideCollapse()
-    },
-    /** iframe 遮罩：侧栏展开时拦截首次点击并收起（不依赖 blur） */
-    onEmbedClickCatch(e) {
-      e.preventDefault()
-      e.stopPropagation()
-      this.requestSideCollapse()
-    },
-    /**
-     * 侧栏展开时遮罩盖住 iframe，滚轮到不了子页。
-     * 把 delta 转给 iframe 内主滚动区（如产销 .mps-content），不收起侧栏。
-     */
-    onEmbedWheelCatch(e) {
-      if (e.ctrlKey) return
-      const frame = this.$refs.embedFrame
-      if (!frame) return
-      let doc
-      let win
-      try {
-        doc = frame.contentDocument
-        win = frame.contentWindow
-      } catch (_) {
-        return
-      }
-      if (!doc || !win) return
-
-      const canScrollY = (el) =>
-        !!el && el.scrollHeight > el.clientHeight + 1
-
-      const preferred =
-        doc.querySelector('.mps-content')
-        || doc.querySelector('.paper-warm-root [class$="-content"]')
-        || doc.querySelector('.main-scroll, .page-scroll, .content-scroll')
-
-      let scroller = canScrollY(preferred) ? preferred : null
-      if (!scroller) {
-        const nodes = doc.querySelectorAll('div, main, section, article')
-        for (let i = 0; i < nodes.length; i++) {
-          const el = nodes[i]
-          let oy = ''
-          try {
-            oy = win.getComputedStyle(el).overflowY
-          } catch (_) {
-            continue
-          }
-          if (
-            (oy === 'auto' || oy === 'scroll' || oy === 'overlay')
-            && canScrollY(el)
-            && el.clientHeight > 120
-          ) {
-            scroller = el
-            break
-          }
-        }
-      }
-      if (!scroller) {
-        const se = doc.scrollingElement || doc.documentElement
-        if (canScrollY(se)) scroller = se
-      }
-      if (!scroller) return
-
-      e.preventDefault()
-      e.stopPropagation()
-      scroller.scrollTop += e.deltaY
-    },
-    /** iframe 内点击不会冒泡，靠窗口失焦判断（遮罩的兜底） */
-    onWindowBlurForIframe() {
-      setTimeout(() => {
-        if (!this.authenticated || this.sideCollapsed) return
-        const el = document.activeElement
-        if (el && el.tagName === 'IFRAME' && el.classList.contains('main-embed')) {
-          this.requestSideCollapse()
-        }
-      }, 0)
     },
     setSideCollapsed(collapsed) {
       const next = !!collapsed
       if (next === this.sideCollapsed || this.sideAnimating) return
-      if (!next) this._pendingSideCollapse = false
       this.sideAnimMode = next ? 'collapse' : 'expand'
       this.sideAnimating = true
       this.sideCollapsed = next
       this.persistSideCollapsed()
-      // 展开时把焦点拉回父页，便于后续 iframe 点击再次触发 blur 兜底
-      if (!next) {
-        try {
-          window.focus()
-        } catch (_) {
-          /* ignore */
-        }
-      }
       // 兜底：个别环境下 transitionend 可能不触发
       clearTimeout(this._sideAnimTimer)
       const ms = next ? 320 : 850
@@ -1065,12 +644,6 @@ export default {
       this._sideAnimTimer = null
       this.sideAnimating = false
       this.sideIconCollapsed = this.sideCollapsed
-      if (this._pendingSideCollapse && !this.sideCollapsed) {
-        this._pendingSideCollapse = false
-        this.setSideCollapsed(true)
-      } else {
-        this._pendingSideCollapse = false
-      }
     },
     onResizeStart(e) {
       this.resizing = true
@@ -1108,9 +681,9 @@ export default {
       const name = String(payload?.username || this.authUsername || getUsername() || '').trim()
       if (name) this.authUsername = name
       this.authIsManager = !!(payload?.isManager ?? this.authIsManager ?? readIsManager())
-      this.applyFileVaultBadge()
       this.sideMenuKey += 1
-      await Promise.all([this.loadProfile(), this.loadVisiblePages(), this.loadHomeBoard()])
+      await Promise.all([this.loadProfile(), this.loadVisiblePages(), this.loadHomeBoard(), this.loadMenuConfig()])
+      this.applyFileVaultBadge()
       this.restoreLastPage()
     },
     onLogout() {
@@ -1402,21 +975,32 @@ export default {
         fvItem.hint = '与本页共用登录态'
       }
     },
-    onSideSelect(index) {
-      if (index === 'personal-center') {
-        this.goHome()
-        this.setSideCollapsed(true)
-        return
+    async loadMenuConfig() {
+      try {
+        const config = await fetchMenuConfig()
+        this.moduleGroups = buildMenu(config)
+        this.activeGroupIndex = -1
+        this.activeSectionIndex = -1
+        this.activeItemIndex = -1
+        this.sideMenuKey += 1
+      } catch {
+        // 拉不到配置就沿用默认结构，不影响使用
       }
+    },
+    onSideSelect(index) {
       const nested = String(index).match(/^g(\d+):s(\d+):(\d+)$/)
       if (nested) {
-        this.openItem(Number(nested[1]), Number(nested[3]), {}, Number(nested[2]))
+        this.openItem(Number(nested[1]), Number(nested[3]), Number(nested[2]))
         return
       }
       const flat = String(index).match(/^g(\d+):(\d+)$/)
       if (flat) {
         this.openItem(Number(flat[1]), Number(flat[2]))
       }
+    },
+    onBrandClick() {
+      this.goHome()
+      this.setSideCollapsed(true)
     },
     buildEmbedPath(path) {
       let raw = String(path || '').trim()
@@ -1450,13 +1034,13 @@ export default {
     openMenuPath(path) {
       const found = this.findMenuItem(path)
       if (!found) return
-      this.openItem(found.gi, found.ii, {}, found.si ?? -1)
+      this.openItem(found.gi, found.ii, found.si ?? -1)
     },
     openPortalItem(item) {
       if (!item || item._gi == null || item._ii == null) return
-      this.openItem(item._gi, item._ii, {}, item._si >= 0 ? item._si : -1)
+      this.openItem(item._gi, item._ii, item._si >= 0 ? item._si : -1)
     },
-    openItem(gi, ii, opts = {}, si = -1) {
+    openItem(gi, ii, si = -1) {
       const item = this.resolveMenuItem(gi, si, ii)
       if (!item) return
       this.activeGroupIndex = gi
@@ -1464,7 +1048,6 @@ export default {
       this.activeItemIndex = ii
       this.embedSrc = this.buildEmbedPath(item.path)
       this.persistLastPage(item.path)
-      if (!opts.keepSide) this.setSideCollapsed(true)
     },
     goHome() {
       this.embedSrc = ''
@@ -1565,25 +1148,13 @@ export default {
       if (!path) return
       const found = this.findMenuItem(path)
       if (!found) return
-      this.openItem(found.gi, found.ii, { keepSide: true }, found.si ?? -1)
+      this.openItem(found.gi, found.ii, found.si ?? -1)
     },
     openInNewTab(path) {
       window.open(path, '_blank')
     },
-    groupIconSvg(title) {
-      const icons = {
-        '数据与计划': '<ellipse cx="12" cy="7" rx="7" ry="2.6"/><path d="M5 7v10c0 1.5 3.1 2.7 7 2.7s7-1.2 7-2.7V7"/><path d="M5 12c0 1.5 3.1 2.6 7 2.6s7-1.1 7-2.6"/>',
-        料号查询: '<path d="m12 4 7 3.5L12 11 5 7.5 12 4Z"/><path d="m5 12 7 3.5L19 12"/><path d="m5 16.2 7 3.5 7-3.5"/>',
-        MRP: '<circle cx="12" cy="12" r="3"/><path d="M12 3.8v2.2M12 18v2.2M3.8 12h2.2M18 12h2.2M6.1 6.1l1.6 1.6M16.3 16.3l1.6 1.6M17.9 6.1l-1.6 1.6M7.7 16.3l-1.6 1.6"/>',
-        项目价值分析: '<path d="M5 19V9"/><path d="M10 19V5"/><path d="M15 19v-6"/><path d="M20 19V8"/><path d="M3.5 19h17"/>',
-        瓶颈: '<path d="M12 4 3.8 19h16.4L12 4Z"/><path d="M12 10v4.2"/><path d="M12 16.6h.01"/>',
-        脚本与工具: '<path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/>',
-        测试页面: '<path d="M9 3h6"/><path d="M10 3v6.2L5.2 19a2 2 0 0 0 1.8 2.8h10a2 2 0 0 0 1.8-2.8L14 9.2V3"/>',
-        文件与版本: '<path d="M4 8a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/>',
-        其他: '<circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/>',
-        系统与权限: '<path d="M12 3.5 5.5 6.2v5.6c0 3.8 2.6 6.6 6.5 7.7 3.9-1.1 6.5-3.9 6.5-7.7V6.2L12 3.5Z"/>'
-      }
-      return icons[title] || icons['其他']
+    groupIconSvg(group) {
+      return menuGroupIconSvg(group)
     }
   }
 }
@@ -1636,6 +1207,14 @@ export default {
   line-height: 1;
   cursor: pointer;
   box-shadow: 0 4px 14px rgba(40, 80, 120, 0.22);
+  transition: left 0.28s ease, background 0.15s ease;
+}
+
+.main-side-toggle.anim-expand {
+  transition: left 0.8s ease, background 0.15s ease;
+}
+
+.main-side-toggle.is-resizing {
   transition: left 0s, background 0.15s ease;
 }
 
@@ -1662,17 +1241,6 @@ export default {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-}
-
-.main-side-hotzone {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 14px;
-  height: 100%;
-  z-index: 2147482990;
-  cursor: e-resize;
-  background: transparent;
 }
 
 .main-layout {
@@ -1718,6 +1286,11 @@ export default {
   gap: 12px;
   padding: 16px 14px 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+}
+
+.main-side-brand:hover {
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .main-side-brand-logo {
@@ -1847,25 +1420,6 @@ export default {
   box-shadow: none;
 }
 
-.main-side-menu :deep(.main-side-home-item) {
-  height: 42px;
-  line-height: 42px;
-  margin: 2px 8px 6px;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  color: #fff;
-  background: transparent;
-  box-shadow: none;
-  padding-left: 12px !important;
-}
-
-.main-side-menu :deep(.main-side-home-item.is-active) {
-  background: #1a93a2 !important;
-  color: #fff !important;
-  border-radius: 10px;
-}
-
 .main-side-menu :deep(.el-sub-menu__title .main-side-group-title) {
   display: inline-flex;
   align-items: center;
@@ -1888,18 +1442,6 @@ export default {
   width: 18px;
   height: 18px;
   display: block;
-}
-
-.main-side-menu :deep(.main-side-home-item .main-side-group-ic) {
-  background: transparent;
-  color: #fff;
-}
-
-.main-side-menu :deep(.main-side-home-item .main-side-group-title) {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
 }
 
 .main-side-menu :deep(.el-sub-menu__title .main-side-group-text) {
@@ -1972,10 +1514,6 @@ export default {
   color: #fff;
   font-weight: 600;
   box-shadow: none;
-}
-
-.main-side-menu :deep(.main-side-home-item.is-active) {
-  background: #1a93a2 !important;
 }
 
 .main-side-item-text {
@@ -2091,14 +1629,6 @@ export default {
   border: 0;
   display: block;
   background: #fff;
-}
-
-.main-embed-clickcatch {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  background: transparent;
-  cursor: default;
 }
 
 .main-home {

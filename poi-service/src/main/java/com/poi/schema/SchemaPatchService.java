@@ -95,7 +95,8 @@ public class SchemaPatchService {
             new PatchDef("sys_scheduled_task_run", "sys_scheduled_task_run.sql"),
             new PatchDef("flux_material_stock", "flux_material_stock.sql"),
             new PatchDef("flux_material_stock_opt", "flux_material_stock_opt.sql"),
-            new PatchDef("flux_material_stock_archive", "flux_material_stock_archive.sql")
+            new PatchDef("flux_material_stock_archive", "flux_material_stock_archive.sql"),
+            new PatchDef("menu_config", "menu_config.sql")
     ));
 
     @Autowired
