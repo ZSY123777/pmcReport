@@ -11833,7 +11833,7 @@ button.guide-jump:hover {
 }
 
 :deep(.demand-plan-like-table) {
-  --el-table-font-size: 14px;
+  --el-table-font-size: 12px;
   width: 100% !important;
   max-width: none !important;
   border-radius: 12px 12px 0 0;
@@ -12118,6 +12118,36 @@ button.guide-jump:hover {
   overflow: visible;
   padding-left: 8px;
   padding-right: 8px;
+}
+/* 内表紧凑化：仿产销汇总 paper-table，压低行高/内边距/字号（不触及勾选列） */
+:deep(.demand-plan-like-table .el-table__header th.el-table__cell:not(.el-table-column--selection)) {
+  padding: 1px 0 !important;
+  line-height: 16px !important;
+  font-size: 11px !important;
+  white-space: nowrap !important;
+}
+:deep(.demand-plan-like-table .el-table__body td.el-table__cell:not(.el-table-column--selection)) {
+  padding: 1px 0 !important;
+  line-height: 16px !important;
+  font-size: 12px !important;
+  white-space: nowrap !important;
+}
+:deep(.demand-plan-like-table .el-table__header th.el-table__cell:not(.el-table-column--selection) .cell) {
+  padding-left: 5px !important;
+  padding-right: 5px !important;
+  line-height: 16px !important;
+  min-height: 16px !important;
+  white-space: nowrap !important;
+}
+:deep(.demand-plan-like-table .el-table__body td.el-table__cell:not(.el-table-column--selection) .cell) {
+  padding-left: 5px !important;
+  padding-right: 5px !important;
+  line-height: 16px !important;
+  white-space: nowrap !important;
+}
+:deep(.demand-plan-like-table .status-cell),
+:deep(.demand-plan-like-table .urgency-cell) {
+  min-height: 24px !important;
 }
 
 .out-th-date-cell {
