@@ -5,7 +5,7 @@
         <div class="pp-title-row">
           <h1 class="pp-title">{{ pageTitle }}</h1>
           <button type="button" class="pp-logic-btn" @click="logicOpen = true">逻辑明细</button>
-          <el-dialog v-model="logicOpen" title="填写逻辑" width="720px" append-to-body>
+          <el-dialog v-model="logicOpen" title="填写逻辑 / 操作说明" width="760px" append-to-body>
             <p class="pp-logic-cap">默认有值填值，下面是没有手填值时的算法。</p>
             <table class="pp-logic-table">
               <colgroup>
@@ -28,6 +28,15 @@
                 </tr>
               </tbody>
             </table>
+            <div class="pp-ops-notes">
+              <h3>项目操作说明</h3>
+              <ul>
+                <li>版本按<strong>当月周四个数</strong>：有几个周四就有几个版本（W1…W4，偶发 W5）。例如 1/8/15/22/29 五个周四时，29 日起为 W5（自 W4 复制）；导出后可改从上一周四（如 22 日）起的周数据。</li>
+                <li>Excel 里若把公式粘贴成<strong>固定数值</strong>再导入/提交：线上以提交的数值为准，不会自动恢复成公式。</li>
+                <li>校验时若出现<strong>负数</strong>，须改成非负后再提交，系统会拦截。</li>
+                <li>个人导出已隐藏辅助 Join 列；汇总/个人导出默认冻结日期表头行与 Item 列。</li>
+              </ul>
+            </div>
           </el-dialog>
         </div>
         <p class="pp-subtitle">{{ scopeLabel || '未登录' }} · 示例 {{ currentVersion }}</p>
@@ -2009,6 +2018,26 @@ function sheetKindFromKey(key) {
 }
 .pp-logic-btn:hover {
   background: #eef4fa;
+}
+.pp-ops-notes {
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid #e5e7eb;
+  color: #334155;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.pp-ops-notes h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.pp-ops-notes ul {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.pp-ops-notes li + li {
+  margin-top: 6px;
 }
 .pp-logic-cap {
   margin: 0 0 8px;

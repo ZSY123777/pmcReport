@@ -168,6 +168,10 @@ public class PpProdDetailSubmitImporter {
                     String dbNote = dbNotes.getOrDefault(key, "");
                     boolean noteChanged = !excelNote.equals(dbNote);
                     BigDecimal excelQty = formula ? null : importer.decimalPublic(row, ph.colNo - 1, ev);
+                    if (excelQty != null && excelQty.signum() < 0) {
+                        errors.add("第 " + (r + 1) + " 行周列数量不能为负（" + excelQty + "），请改后再提交");
+                        continue;
+                    }
                     WeekPatchOutcome outcome = weekQtyPatchOutcome(ph, today, formula, noteChanged, excelQty,
                             dbQty.get(key));
                     if (outcome == WeekPatchOutcome.UNCHANGED) {

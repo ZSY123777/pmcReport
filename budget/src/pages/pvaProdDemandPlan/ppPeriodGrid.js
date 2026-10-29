@@ -203,17 +203,37 @@ export function foldCutMsFromGridMeta(data, fallbackMs) {
   return fallbackMs
 }
 
-/** 与后端 {@code PpWeekWindow.editableFrom} 一致：上一周锚点（含该日）起可改。 */
+/** 当月全部周四日号（1–31），与后端 {@code PpThursdayWeeks} 一致。 */
+export function thursdayDaysInMonth(year, monthIndex0) {
+  const days = []
+  const last = new Date(year, monthIndex0 + 1, 0).getDate()
+  for (let d = 1; d <= last; d++) {
+    if (new Date(year, monthIndex0, d).getDay() === 4) days.push(d)
+  }
+  return days
+}
+
+/** 与后端 {@code PpWeekWindow.editableFrom} 一致：上一周四（含）起可改；W5 时可改上一周四（如 22 日）。 */
 export function editableFromDate(ref = new Date()) {
   const y = ref.getFullYear()
   const m = ref.getMonth()
   const day = ref.getDate()
-  const anchor = day >= 22 ? 22 : day >= 15 ? 15 : day >= 8 ? 8 : 1
-  if (anchor === 1) {
-    return new Date(y, m - 1, 22)
+  const thurs = thursdayDaysInMonth(y, m)
+  if (!thurs.length) {
+    return new Date(y, m, day)
   }
-  const prev = anchor === 8 ? 1 : anchor === 15 ? 8 : 15
-  return new Date(y, m, prev)
+  let idx = 0
+  for (let i = 0; i < thurs.length; i++) {
+    if (day >= thurs[i]) idx = i
+  }
+  if (idx === 0) {
+    const py = m === 0 ? y - 1 : y
+    const pm = m === 0 ? 11 : m - 1
+    const prevThurs = thursdayDaysInMonth(py, pm)
+    const d = prevThurs.length ? prevThurs[prevThurs.length - 1] : 22
+    return new Date(py, pm, d)
+  }
+  return new Date(y, m, thurs[idx - 1])
 }
 
 export function editableFromMs(ref = new Date()) {

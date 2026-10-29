@@ -30,9 +30,9 @@ final class PpVersionPeriodLayout {
             return PpWeekWindow.editableFrom(versionDay);
         }
 
-        /** W1/W2 不折叠；W3/W4 从上一周界起折叠更早周列（与导出一致）。 */
+        /** W1/W2 不折叠；W3 起（含 W5）从上一周界起折叠更早周列（与导出一致）。 */
         boolean periodFoldEnabled() {
-            return PpUploadVersion.weekOfMonth(versionDay.getDayOfMonth()) >= 3;
+            return PpUploadVersion.weekOfMonth(versionDay) >= 3;
         }
 
         int resolveStoredCol(PpPeriodHeader ph) {

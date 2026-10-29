@@ -3,7 +3,7 @@ package com.pva.proddemand;
 import java.time.LocalDate;
 import java.time.ZoneId;
 
-/** 个人填写可改周：每月 1 / 8 / 15 / 22 起算，含当天所在周及之后。 */
+/** 个人填写可改周：按当月周四锚点；可填从上一周四起（含）。 */
 public final class PpWeekWindow {
 
     static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
@@ -15,28 +15,17 @@ public final class PpWeekWindow {
         return LocalDate.now(SHANGHAI);
     }
 
-    /** 1–7 → 1 日，8–14 → 8 日，15–21 → 15 日，22–月末 → 22 日。 */
+    /** 当前所在周的周四起点。 */
     public static LocalDate weekStart(LocalDate day) {
-        if (day == null) {
-            return null;
-        }
-        int dom = day.getDayOfMonth();
-        int anchor = dom >= 22 ? 22 : dom >= 15 ? 15 : dom >= 8 ? 8 : 1;
-        return day.withDayOfMonth(anchor);
+        return PpThursdayWeeks.weekStart(day);
     }
 
-    /** 可填从上一周起。今天 2026/10/22 时，本周是 10/22，从 2026/10/15 开始可以填。 */
+    /**
+     * 可填从上一周四起。
+     * 例：今天 2026/10/29（W5）→ 可填从 2026/10/22；今天 2026/10/22 → 从 2026/10/15。
+     */
     public static LocalDate editableFrom(LocalDate day) {
-        LocalDate current = weekStart(day);
-        if (current == null) {
-            return null;
-        }
-        int dom = current.getDayOfMonth();
-        if (dom == 1) {
-            return current.minusMonths(1).withDayOfMonth(22);
-        }
-        int prev = dom == 8 ? 1 : dom == 15 ? 8 : 15;
-        return current.withDayOfMonth(prev);
+        return PpThursdayWeeks.editableFrom(day);
     }
 
     public static boolean openForEdit(LocalDate periodDate, LocalDate today) {
@@ -48,8 +37,7 @@ public final class PpWeekWindow {
     }
 
     /**
-     * 变动差异周列窗口：上一可填周起，到下月最后周锚点。
-     * 今天 2026/10/26 → 2026/10/15～2026/11/22。
+     * 变动差异周列窗口：上一可填周起，到下月最后一周四。
      */
     public static LocalDate diffWeekWindowStart() {
         return editableFrom(today());

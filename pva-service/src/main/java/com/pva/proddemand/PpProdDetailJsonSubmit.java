@@ -73,6 +73,10 @@ public class PpProdDetailJsonSubmit {
             boolean touchNote = ch.containsKey("note");
             String note = touchNote ? PpDetailNotes.dbValue(str(ch.get("note"))) : null;
             BigDecimal excelQty = formula ? null : PpQtyTexts.parseQty(ch.get("value"));
+            if (excelQty != null && excelQty.signum() < 0) {
+                errors.add("RowNo=" + rowNo + " 周列 " + periodColNo + " 数量不能为负（" + excelQty + "），请改后再提交");
+                continue;
+            }
             if (formula && !touchNote) {
                 unchanged++;
                 continue;

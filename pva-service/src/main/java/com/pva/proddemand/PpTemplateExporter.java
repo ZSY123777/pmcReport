@@ -1398,7 +1398,7 @@ public class PpTemplateExporter {
         if (headerBand.getHeightInPoints() < 22f) {
             headerBand.setHeightInPoints(22f);
         }
-        focusDetailTop(sheet);
+        focusDetailTop(sheet, layout.itemCol);
         return new DetailPatchResult(hiddenBase, paintLastCol1, lastExcelRow, placed, placedMeta, weekCols);
     }
 
@@ -1507,8 +1507,11 @@ public class PpTemplateExporter {
         return Integer.parseInt(openTag.substring(start, end));
     }
 
-    /** 上传模版的冻结窗格停在很靠后的列/行，打开时按钮在视野外。改回表头。 */
-    private static void focusDetailTop(Sheet sheet) {
+    /**
+     * 导出默认冻结：日期表头行 + 至 Item 列（含）。
+     * 上传模版若把冻结停在很靠后的列/行，打开时按钮在视野外，这里改回表头。
+     */
+    private static void focusDetailTop(Sheet sheet, int itemCol1Based) {
         if (!(sheet instanceof XSSFSheet)) {
             return;
         }
@@ -1518,18 +1521,16 @@ public class PpTemplateExporter {
         }
         CTSheetView view = ct.getSheetViews().getSheetViewArray(0);
         view.setTopLeftCell("A1");
-        if (!view.isSetPane()) {
-            return;
-        }
-        CTPane pane = view.getPane();
-        int x = pane.isSetXSplit() ? (int) pane.getXSplit() : 0;
-        int y = pane.isSetYSplit() ? (int) pane.getYSplit() : 0;
-        if (y < 2) {
-            y = 2;
-            pane.setYSplit(y);
-        }
+        CTPane pane = view.isSetPane() ? view.getPane() : view.addNewPane();
+        int x = Math.max(itemCol1Based, 1);
+        int y = 3;
+        pane.setXSplit(x);
+        pane.setYSplit(y);
+        pane.setActivePane(org.openxmlformats.schemas.spreadsheetml.x2006.main.STPane.BOTTOM_RIGHT);
+        pane.setState(org.openxmlformats.schemas.spreadsheetml.x2006.main.STPaneState.FROZEN);
         String col = org.apache.poi.ss.util.CellReference.convertNumToColString(Math.max(x, 0));
         pane.setTopLeftCell(col + (y + 1));
+        view.setTopLeftCell("A1");
     }
 
     /** 清空/改值会拆散共享公式组，Excel 打开就会删公式。落盘前改成普通公式或去掉失效公式。 */

@@ -81,11 +81,19 @@ public class PpGridSubmit {
                 errors.add("只能修改 " + PpWeekWindow.editableFrom(PpWeekWindow.today()) + " 及之后的周");
                 continue;
             }
+            boolean formula = PpQtyTexts.formulaFlag(ch.get("formula"));
+            if (!PpSheetRowIdentity.KIND_YIELD.equals(kind) && !formula) {
+                BigDecimal probe = parseQtyValue(ch.get("value"));
+                if (probe != null && probe.signum() < 0) {
+                    errors.add(proj + " / " + hit.item + " 数量不能为负（" + probe + "），请改后再提交");
+                    continue;
+                }
+            }
             Map<String, Object> ok = new LinkedHashMap<>();
             ok.put("hit", hit);
             ok.put("colNo", colNo);
             ok.put("value", ch.get("value"));
-            ok.put("formula", PpQtyTexts.formulaFlag(ch.get("formula")));
+            ok.put("formula", formula);
             ok.put("touchNote", ch.containsKey("note"));
             ok.put("note", ch.containsKey("note") ? PpDetailNotes.dbValue(str(ch.get("note"))) : null);
             accepted.add(ok);
