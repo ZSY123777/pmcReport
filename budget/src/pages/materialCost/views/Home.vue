@@ -715,7 +715,7 @@ const FIXED_LEFT_COLUMN_MATCHERS = [
 
 const AFTER_FIXED_COLUMN_MATCHERS = [
   { match: (h) => h === 'PDM', width: 72 },
-  { match: (h) => h.includes('项目清单'), width: 250, align: 'left' }
+  { match: (h) => h.includes('项目清单'), width: 500, align: 'left' }
 ]
 
 // 计算属性

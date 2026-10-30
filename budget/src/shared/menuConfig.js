@@ -336,6 +336,40 @@ export function buildMenu(config) {
 }
 
 /**
+ * 生成 pageKey → {title, groupName} 的显示映射，让「权限管理」等列表与侧边栏共用同一份菜单名。
+ * 仅当某 pageKey 恰好对应一个菜单项时才提供覆盖；多入口（如 userManage 三个入口共用一个 pageKey）
+ * 或无对应菜单项（如 modelProdSalesManager）时跳过，由调用方回退到后端目录里的默认名称。
+ * title 取侧栏显示名 desc（空则退回 label），groupName 取所属子分组标题（无则退回分组标题）。
+ */
+export function buildPageMetaMap(config) {
+  const menu = buildMenu(config)
+  const metaByKey = new Map()
+  const countByKey = new Map()
+  const push = (groupTitle, secTitle, items) => {
+    for (const it of items || []) {
+      if (!it || !it.pageKey) continue
+      countByKey.set(it.pageKey, (countByKey.get(it.pageKey) || 0) + 1)
+      metaByKey.set(it.pageKey, {
+        title: it.desc || it.label || it.id,
+        groupName: secTitle || groupTitle
+      })
+    }
+  }
+  for (const g of menu) {
+    if (g.sections && g.sections.length) {
+      for (const s of g.sections) push(g.title, s.title, s.items)
+    } else {
+      push(g.title, null, g.items)
+    }
+  }
+  const out = new Map()
+  for (const [key, meta] of metaByKey) {
+    if (countByKey.get(key) === 1) out.set(key, meta)
+  }
+  return out
+}
+
+/**
  * 生成「配置页」用的可编辑模型：分组增删/顺序为配置为准；子分组（二级菜单）与
  * 菜单项都按配置直接还原。菜单项只保留 {id,label,desc}。
  */

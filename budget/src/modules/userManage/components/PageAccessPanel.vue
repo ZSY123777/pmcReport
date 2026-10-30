@@ -318,6 +318,8 @@ import {
   savePortalUserRoles
 } from '../portalApi'
 import { listPvaViewAllUsers, savePvaViewAllUsers } from '../pvaViewAllApi'
+import { buildPageMetaMap } from '@/shared/menuConfig'
+import { fetchMenuConfig } from '@/shared/menuConfigApi'
 
 const loading = ref(false)
 const savingPages = ref(false)
@@ -572,15 +574,20 @@ async function revokePages(rows) {
 async function reload() {
   loading.value = true
   try {
-    const [pageList, roleList, bindings, users, granted] = await Promise.all([
+    const [pageList, roleList, bindings, users, granted, menuConfig] = await Promise.all([
       listPortalPages(),
       listPortalRoles(),
       listPortalUserRoles(),
       fetchAdminUsers(),
-      listPvaViewAllUsers().catch(() => [])
+      listPvaViewAllUsers().catch(() => []),
+      fetchMenuConfig().catch(() => null)
     ])
     viewAllNames.value = Array.isArray(granted) ? granted : []
-    pages.value = Array.isArray(pageList) ? pageList : []
+    const pageMeta = buildPageMetaMap(menuConfig)
+    pages.value = (Array.isArray(pageList) ? pageList : []).map((p) => {
+      const meta = p && pageMeta.get(p.pageKey)
+      return meta ? { ...p, title: meta.title, groupName: meta.groupName } : p
+    })
     roles.value = Array.isArray(roleList) ? roleList : []
     userBindings.value = Array.isArray(bindings) ? bindings : []
     allUsers.value = Array.isArray(users) ? users : users?.list || []

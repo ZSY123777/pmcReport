@@ -96,7 +96,8 @@ public class SchemaPatchService {
             new PatchDef("flux_material_stock", "flux_material_stock.sql"),
             new PatchDef("flux_material_stock_opt", "flux_material_stock_opt.sql"),
             new PatchDef("flux_material_stock_archive", "flux_material_stock_archive.sql"),
-            new PatchDef("menu_config", "menu_config.sql")
+            new PatchDef("menu_config", "menu_config.sql"),
+            new PatchDef("sys_secret", "sys_secret.sql")
     ));
 
     @Autowired
