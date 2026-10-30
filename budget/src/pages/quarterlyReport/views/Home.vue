@@ -758,15 +758,22 @@ export default {
 
 .ppt-title {
   margin: 0;
-  font-size: 22px;
+  display: inline-block;
+  font-size: 18px;
   font-weight: 700;
-  letter-spacing: 0.02em;
-  color: #2D4F6E;
+  letter-spacing: 0.04em;
+  color: #fff;
+  background: linear-gradient(180deg, #1E5A8C 0%, #164A74 100%);
+  padding: 8px 18px 8px 14px;
+  border-radius: 2px;
+  box-shadow: 0 1px 3px rgba(22, 74, 116, 0.35);
 }
 
 .ppt-unit {
   font-size: 12px;
   color: #646464;
+  align-self: flex-end;
+  padding-bottom: 4px;
 }
 
 .fee-sec-title,
@@ -793,7 +800,7 @@ export default {
 .fee-bar-card,
 .wip-card,
 .value-note {
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.94);
   border: 1px solid #D7DFE7;
   border-radius: 6px;
   padding: 12px 14px;
@@ -860,6 +867,11 @@ export default {
 
 .fee-metric.std b {
   color: #77A241;
+}
+
+.opo-kpi b {
+  color: #C47A2C;
+  font-size: 26px;
 }
 
 .fee-dist {
@@ -975,8 +987,8 @@ export default {
 .ppt-table th {
   position: sticky;
   top: 0;
-  background: linear-gradient(180deg, #EEF3F7 0%, #E2EAF1 100%);
-  color: #2D4F6E;
+  background: linear-gradient(180deg, #216BA5 0%, #1A5A8C 100%);
+  color: #fff;
   font-weight: 600;
   z-index: 1;
   border-bottom: 1px solid #C8D5E0;
@@ -1129,5 +1141,30 @@ export default {
     padding-right: 26%;
     flex-wrap: wrap;
   }
+}
+
+.ppt-table tbody tr:nth-child(even):not(.total) td {
+  background: rgba(245, 249, 252, 0.9);
+}
+
+.ppt-table tr.total td {
+  border-top: 2px solid #216BA5;
+  color: #164A74;
+  background: #F0F5FA;
+}
+
+.opo-kpis,
+.stock-kpis {
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #D7DFE7;
+  border-radius: 6px;
+  padding: 10px 14px;
+  box-shadow: 0 1px 4px rgba(45, 79, 110, 0.05);
+}
+
+.fee-budget,
+.fee-usage,
+.fee-bar-card {
+  backdrop-filter: blur(2px);
 }
 </style>
