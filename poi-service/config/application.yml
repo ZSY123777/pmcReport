@@ -1,0 +1,17 @@
+security:
+  cors:
+    allowed-origins:
+      - http://localhost:8091
+      - http://localhost:*
+      - http://127.0.0.1:8091
+      - http://127.0.0.1:*
+      - http://10.162.100.144:8091
+      - http://10.162.100.228:8091
+      - http://10.162.122.141
+      - http://10.162.122.141:8091
+      - https://open.feishu.cn
+      - https://*.feishu.cn
+      - https://*.larksuite.com
+      - https://*.feishucdn.com
+      - https://*.larksuitecdn.com
+      - https://*.larkoffice.com
