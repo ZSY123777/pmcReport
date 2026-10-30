@@ -4,6 +4,7 @@
 
  */
 
+import axios from 'axios'
 import { createAuthAxios } from '@fileVaultAuth'
 
 import { AUTH_WITH_CREDENTIALS, authHeaders, clearAuth, formatApiError, attachAuthRequest, watchAuthAlign } from '@fileVaultAuth'

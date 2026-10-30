@@ -1,6 +1,7 @@
 ﻿/**
  * 宏 Excel 版本库 — 服务端存储（excel-app，单文件最大 50MB）
  */
+import axios from 'axios'
 import { createAuthAxios } from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'

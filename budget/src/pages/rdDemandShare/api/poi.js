@@ -2,6 +2,7 @@
  * RD需求汇总（共享目录）API
  * 前端只传文件二进制；解析、落库、复制生产库都在后端。
  */
+import axios from 'axios'
 import { createAuthAxios } from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'

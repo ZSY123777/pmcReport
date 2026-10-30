@@ -288,6 +288,13 @@ const allPages = {
     filename: 'menuConfig/index.html',
     title: '菜单配置',
     chunks: ['chunk-vendors', 'chunk-common', 'menuConfig']
+  },
+  quarterlyReport: {
+    entry: 'src/pages/quarterlyReport/main.js',
+    template: 'public/index.html',
+    filename: 'quarterlyReport/index.html',
+    title: '季度报告',
+    chunks: ['chunk-vendors', 'chunk-common', 'quarterlyReport']
   }
 }
 
@@ -390,7 +397,8 @@ module.exports = defineConfig({
         { from: /^\/agentCommand/, to: '/agentCommand/index.html' },
         { from: /^\/materialStockExport/, to: '/materialStockExport/index.html' },
         { from: /^\/rdDemandShare/, to: '/rdDemandShare/index.html' },
-        { from: /^\/menuConfig/, to: '/menuConfig/index.html' }
+        { from: /^\/menuConfig/, to: '/menuConfig/index.html' },
+        { from: /^\/quarterlyReport/, to: '/quarterlyReport/index.html' }
       ]
     },
     proxy: {

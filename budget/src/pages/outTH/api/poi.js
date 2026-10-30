@@ -1,4 +1,5 @@
 ﻿import { createAuthAxios } from '@fileVaultAuth'
+import axios from 'axios'
 import {
   AUTH_WITH_CREDENTIALS,
   notifyAuthExpired,

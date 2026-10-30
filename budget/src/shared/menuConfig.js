@@ -122,6 +122,21 @@ export const MENU_DEFAULT = [
     ]
   },
   {
+    id: 'feeRelated',
+    title: '费用相关',
+    items: [
+      {
+        id: 'quarterlyReport',
+        pageKey: 'quarterlyReport',
+        label: '季度报告：研发费用 / 价值分布 / OPO / 库存 / WIP',
+        desc: '季度报告',
+        path: '/quarterlyReport/',
+        type: 'primary',
+        hint: '按 PPT 六页版式 Tab 切换（样式稿）'
+      }
+    ]
+  },
+  {
     id: 'dataPlan',
     title: '数据与计划',
     items: [
@@ -199,6 +214,7 @@ const MENU_ICONS = {
   pcPlan: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 11h16"/><path d="M8 15h3M14 15h2"/>',
   mcControl: '<path d="M4 8h16v11H4z"/><path d="M8 8V6a4 4 0 0 1 8 0v2"/><path d="M9 13h6"/>',
   materialExec: '<circle cx="9" cy="7" r="3"/><path d="M4 20c0-3.2 2.5-5.5 5-5.5"/><path d="M14 11h6l-1.2 7H13.5"/><path d="M16 11V9.5"/>',
+  feeRelated: '<path d="M4 19V7"/><path d="M4 19h16"/><path d="M7 16V11"/><path d="M11 16V8"/><path d="M15 16v-3"/><path d="M19 16v-6"/><circle cx="19" cy="6" r="1.4"/>',
   dataPlan: '<ellipse cx="12" cy="7" rx="7" ry="2.6"/><path d="M5 7v10c0 1.5 3.1 2.7 7 2.7s7-1.2 7-2.7V7"/><path d="M5 12c0 1.5 3.1 2.6 7 2.6s7-1.1 7-2.6"/>',
   partQuery: '<path d="m12 4 7 3.5L12 11 5 7.5 12 4Z"/><path d="m5 12 7 3.5L19 12"/><path d="m5 16.2 7 3.5 7-3.5"/>',
   mrp: '<circle cx="12" cy="12" r="3"/><path d="M12 3.8v2.2M12 18v2.2M3.8 12h2.2M18 12h2.2M6.1 6.1l1.6 1.6M16.3 16.3l1.6 1.6M17.9 6.1l-1.6 1.6M7.7 16.3l-1.6 1.6"/>',
@@ -285,7 +301,7 @@ export function cloneMenu(groups) {
 export function buildMenu(config) {
   if (config == null) return cloneMenu(MENU_DEFAULT)
   const list = Array.isArray(config.groups) ? config.groups : []
-  return list
+  const built = list
     .map((cg) => {
       if (!cg || !cg.id) return null
       const def = GROUP_CATALOG.get(cg.id) || {}
@@ -310,6 +326,13 @@ export function buildMenu(config) {
       return g
     })
     .filter((g) => g && (g.items.length || g.sections.length))
+  // 目录新增的一级分组：已保存配置里没有时自动挂上，避免新页面菜单缺失
+  const have = new Set(built.map((g) => g.id))
+  MENU_DEFAULT.forEach((def) => {
+    if (have.has(def.id)) return
+    built.push(cloneGroup(def))
+  })
+  return built
 }
 
 /**

@@ -83,7 +83,7 @@ export function getCellValues(file) {
  * @returns {Promise}
  */
 export function testConnection() {
-  return axios.get(`${POI_BASE_URL}/test/health`)
+  return poiRequest.get('/test/health')
 }
 
 /**
@@ -167,47 +167,58 @@ export function uploadExcelFile(file) {
  * @returns {Promise} 返回文件信息
  */
 export function getFileInfo(fileId) {
-  return axios.get(`${POI_BASE_URL}/excel/file/${fileId}`).then(res => {
-    return res.data
-  })
+  return poiRequest.get(`/excel/file/${fileId}`)
+}
+
+const buildDownloadUrl = (fileId) => {
+  const base = (POI_BASE_URL || '/poi-api').replace(/\/$/, '')
+  return `${base}/excel/download/${fileId}`
+}
+
+/**
+ * 触发浏览器直链下载（不走 axios blob，避免大文件 Network Error / axios is not defined）
+ */
+const triggerDirectDownload = (fileId, fileName) => {
+  const url = buildDownloadUrl(fileId)
+  const link = document.createElement('a')
+  link.href = url
+  if (fileName) {
+    link.setAttribute('download', fileName)
+  }
+  link.rel = 'noopener'
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  return { success: true, fileName: fileName || `file_${fileId}.xlsx` }
 }
 
 /**
  * 下载Excel文件
  * @param {Number} fileId - 文件ID
- * @returns {Promise} 返回文件Blob
+ * @returns {Promise} 返回 { success, fileName }
  */
 export function downloadExcelFile(fileId) {
-  // 先查询文件信息获取文件名
-  return getFileInfo(fileId).then(fileInfo => {
-    const fileName = fileInfo.data?.file_name || fileInfo.data?.fileName || `file_${fileId}.xlsx`
-    console.log('📁 查询到文件信息，文件名:', fileName)
-    
-    // 然后下载文件
-    return axios({
-      method: 'get',
-      url: `${POI_BASE_URL}/excel/download/${fileId}`,
-      responseType: 'blob',
-      timeout: 60000
-    }).then(response => {
-      // 创建下载链接，使用查询到的文件名
-      const url = window.URL.createObjectURL(new Blob([response.data]))
-      const link = document.createElement('a')
-      link.href = url
-      link.setAttribute('download', fileName) // 使用从数据库查询到的原文件名
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-      window.URL.revokeObjectURL(url)
-      
-      console.log('✅ 文件下载成功，文件名:', fileName)
-      return { success: true, fileName }
+  return getFileInfo(fileId)
+    .then((fileInfo) => {
+      const fileName =
+        fileInfo?.data?.file_name ||
+        fileInfo?.data?.fileName ||
+        fileInfo?.file_name ||
+        fileInfo?.fileName ||
+        `file_${fileId}.xlsx`
+      console.log('查询到文件信息，文件名:', fileName)
+      return triggerDirectDownload(fileId, fileName)
     })
-  }).catch(error => {
-    console.error('下载文件失败:', error)
-    throw error
-  })
+    .catch((error) => {
+      console.error('下载文件失败:', error)
+      try {
+        return triggerDirectDownload(fileId, null)
+      } catch (e) {
+        throw error
+      }
+    })
 }
+
 
 /**
  * 获取Excel文件预览数据（用于luckysheet查看）
@@ -215,8 +226,6 @@ export function downloadExcelFile(fileId) {
  * @returns {Promise} 返回文件预览数据（包含Base64编码的文件数据）
  */
 export function getFilePreview(fileId) {
-  return axios.get(`${POI_BASE_URL}/excel/preview/${fileId}`).then(res => {
-    return res.data
-  })
+  return poiRequest.get(`/excel/preview/${fileId}`)
 }
 

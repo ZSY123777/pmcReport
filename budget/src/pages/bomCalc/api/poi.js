@@ -1,6 +1,7 @@
 ﻿/**
  * POI服务API接口 - BomCalc
  */
+import axios from 'axios'
 import { createAuthAxios } from '@fileVaultAuth'
 
 // POI服务基础URL - 从环境变量读取，默认使用相对路径，通过nginx代理

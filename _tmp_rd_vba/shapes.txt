@@ -1,0 +1,8 @@
+操作|btnGenRD|RD_Demand_Template.xlsm!生成芯片汇总|生成结果
+操作|btnGenKeyMat|RD_Demand_Template.xlsm!生成关键物料|生成关键物料
+操作|Comment 35|(no macro)
+需求汇总|Comment 2|(no macro)
+到料计划|Comment 1|(no macro)
+到料计划|Comment 2|(no macro)
+机种信息|Comment 6|(no macro)
+Sheet1|Comment 1|(no macro)

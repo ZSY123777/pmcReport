@@ -1,6 +1,7 @@
 ﻿/**
  * POI服务API接口 - DemandPlan（需求计划）
  */
+import axios from 'axios'
 import { createAuthAxios } from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'

@@ -1,4 +1,5 @@
 ﻿import { createAuthAxios } from '@fileVaultAuth'
+import axios from 'axios'
 import { AUTH_WITH_CREDENTIALS, clearAuth, formatApiError, attachAuthRequest, watchAuthAlign } from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'

@@ -156,7 +156,7 @@ export function getReportSettings(reportType) {
  * @returns {Promise} 返回文件信息
  */
 export function getFileInfo(fileId) {
-  return axios.get(`${POI_BASE_URL}/excel/file/${fileId}`).then(res => res.data)
+  return poiRequest.get(`/excel/file/${fileId}`)
 }
 
 const buildDownloadUrl = (fileId) => {

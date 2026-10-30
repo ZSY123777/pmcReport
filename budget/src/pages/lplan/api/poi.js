@@ -1,6 +1,7 @@
 ﻿/**
  * POI服务API接口 - LPlan
  */
+import axios from 'axios'
 import { createAuthAxios } from '@fileVaultAuth'
 
 // POI服务基础URL
@@ -159,33 +160,28 @@ export function generateBulkTestData(count = 500, year = null, month = null, rem
  * @returns {Promise} 返回文件Blob
  */
 export function downloadExcelFile(fileId) {
-  return axios.get(`${POI_BASE_URL}/excel/file/${fileId}`).then(fileInfo => {
-    const fileName = fileInfo.data?.data?.file_name || fileInfo.data?.data?.fileName || `file_${fileId}.xlsx`
-    console.log('📁 查询到文件信息，文件名:', fileName)
-    
-    return axios({
-      method: 'get',
-      url: `${POI_BASE_URL}/excel/download/${fileId}`,
-      responseType: 'blob',
-      timeout: 60000
-    }).then(response => {
-      const url = window.URL.createObjectURL(new Blob([response.data]))
-      const link = document.createElement('a')
-      link.href = url
-      link.setAttribute('download', fileName)
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-      window.URL.revokeObjectURL(url)
-      
-      console.log('✅ 文件下载成功，文件名:', fileName)
-      return { success: true, fileName }
-    })
-  }).catch(error => {
+  return poiRequest.get(`/excel/file/${fileId}`).then((fileInfo) => {
+    const fileName =
+      fileInfo?.data?.file_name ||
+      fileInfo?.data?.fileName ||
+      fileInfo?.file_name ||
+      fileInfo?.fileName ||
+      `file_${fileId}.xlsx`
+    const base = (POI_BASE_URL || '/poi-api').replace(/\/$/, '')
+    const url = `${base}/excel/download/${fileId}`
+    const link = document.createElement('a')
+    link.href = url
+    link.setAttribute('download', fileName)
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    return { success: true, fileName }
+  }).catch((error) => {
     console.error('下载文件失败:', error)
     throw error
   })
 }
+
 
 /**
  * 保存LPlan基础数据（周期数据）

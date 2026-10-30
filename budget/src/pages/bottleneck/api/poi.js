@@ -1,6 +1,7 @@
 ﻿/**
  * POI 服务 — 瓶颈明细「集成数据（公式版 / 数值版）」
  */
+import axios from 'axios'
 import { createAuthAxios } from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
