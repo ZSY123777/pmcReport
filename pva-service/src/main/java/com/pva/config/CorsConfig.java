@@ -7,16 +7,29 @@ import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 @Configuration
 public class CorsConfig implements WebMvcConfigurer {
 
     private static final List<String> DEV_DEFAULTS = Arrays.asList(
-            "http://localhost:8091",
-            "http://127.0.0.1:8091",
-            "http://localhost:8082",
-            "http://127.0.0.1:8082"
+            "http://localhost:*",
+            "http://127.0.0.1:*",
+            "http://10.162.100.144:8091",
+            "http://10.162.100.228:8091",
+            "http://10.162.122.141",
+            "http://10.162.122.141:8091"
+    );
+
+    private static final List<String> FEISHU_DEBUG_PATTERNS = Arrays.asList(
+            "https://open.feishu.cn",
+            "https://*.feishu.cn",
+            "https://*.larksuite.com",
+            "https://*.feishucdn.com",
+            "https://*.larksuitecdn.com",
+            "https://*.larkoffice.com"
     );
 
     @Autowired
@@ -24,12 +37,15 @@ public class CorsConfig implements WebMvcConfigurer {
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
-        List<String> origins = securityProperties.getCors().getAllowedOrigins();
-        String[] patterns = CollectionUtils.isEmpty(origins)
-                ? DEV_DEFAULTS.toArray(new String[0])
-                : origins.toArray(new String[0]);
+        Set<String> patterns = new LinkedHashSet<>();
+        patterns.addAll(DEV_DEFAULTS);
+        patterns.addAll(FEISHU_DEBUG_PATTERNS);
+        List<String> configured = securityProperties.getCors().getAllowedOrigins();
+        if (!CollectionUtils.isEmpty(configured)) {
+            patterns.addAll(configured);
+        }
         registry.addMapping("/**")
-                .allowedOriginPatterns(patterns)
+                .allowedOriginPatterns(patterns.toArray(new String[0]))
                 .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
                 .allowedHeaders("*")
                 .exposedHeaders("X-Budget-Fv-Align")
