@@ -5,7 +5,7 @@ export const MATERIAL_COST_DEFAULT_GROUP_ID = 'default'
 export const MATERIAL_COST_DEFAULT_GROUP_META = {
   id: MATERIAL_COST_DEFAULT_GROUP_ID,
   name: '默认分组',
-  description: '产品组、预算使用率、年度预算及物耗/库存合计',
+  description: '产品组、项目清单、预算使用率、年度预算及物耗/库存合计',
   builtin: true
 }
 
@@ -84,6 +84,12 @@ export const isMaterialCostOpoColumn = (norm) => {
     (upper.includes('OPO') && (norm.includes('价值') || norm.includes('总')))
 }
 
+/** 项目清单列（长文本，默认分组排在产品组之后） */
+export const isMaterialCostProjectListColumn = (norm) => {
+  const compact = normalizeMaterialCostHeaderName(norm).replace(/\s/g, '')
+  return !!compact && compact.includes('项目清单')
+}
+
 export const isMaterialCostInventoryValueSummaryColumn = (norm) => {
   if (/^费用类/.test(norm)) return false
   if (norm.includes('物耗财务') || norm.includes('物耗内部')) return false
@@ -125,6 +131,11 @@ export const MATERIAL_COST_DEFAULT_GROUP_MATCHERS = [
     key: 'productGroup',
     exactNames: ['产品组'],
     fuzzyTest: (norm, prop, ctx) => ctx.isProductGroupHeader(prop)
+  },
+  {
+    key: 'projectList',
+    exactNames: ['项目清单'],
+    fuzzyTest: (norm) => isMaterialCostProjectListColumn(norm)
   },
   {
     key: 'budgetUsage',
