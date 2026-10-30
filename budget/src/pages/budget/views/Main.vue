@@ -649,8 +649,13 @@ export default {
       this.resizing = true
       this._resizeStartX = e.clientX
       this._resizeStartW = this.sideWidth
+      // iframe 会吞掉拖动过程中的 mousemove/mouseup，导致只能向左拖、难向右拉宽
+      const frame = this.$refs.embedFrame
+      if (frame && frame.style) frame.style.pointerEvents = 'none'
       document.addEventListener('mousemove', this.onResizeMove)
       document.addEventListener('mouseup', this.onResizeEnd)
+      window.addEventListener('mouseup', this.onResizeEnd)
+      window.addEventListener('blur', this.onResizeEnd)
       document.body.style.cursor = 'col-resize'
       document.body.style.userSelect = 'none'
     },
@@ -668,6 +673,10 @@ export default {
     stopResize() {
       document.removeEventListener('mousemove', this.onResizeMove)
       document.removeEventListener('mouseup', this.onResizeEnd)
+      window.removeEventListener('mouseup', this.onResizeEnd)
+      window.removeEventListener('blur', this.onResizeEnd)
+      const frame = this.$refs.embedFrame
+      if (frame && frame.style) frame.style.pointerEvents = ''
       document.body.style.cursor = ''
       document.body.style.userSelect = ''
     },
@@ -1358,6 +1367,7 @@ export default {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
   padding: 6px 6px 10px;
 }
 
@@ -1371,12 +1381,15 @@ export default {
 .main-side-resizer {
   position: absolute;
   top: 0;
-  right: -3px;
-  width: 6px;
+  /* 贴右缘并向外伸出一半，加宽命中区；父级 overflow:hidden 会裁外半，内侧仍约 5px 可拖 */
+  right: 0;
+  width: 10px;
+  margin-right: -5px;
   height: 100%;
   cursor: col-resize;
-  z-index: 5;
+  z-index: 20;
   background: transparent;
+  box-sizing: border-box;
 }
 
 .main-side-resizer:hover,

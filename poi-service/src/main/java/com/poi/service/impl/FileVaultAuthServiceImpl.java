@@ -9,7 +9,6 @@ import com.poi.auth.PasswordPolicy;
 import com.poi.auth.FileVaultLoginRateLimiter;
 import com.poi.auth.FileVaultTokenRuntimeCache;
 import com.poi.config.FileVaultAuthProperties;
-import com.poi.config.SysSecretStore;
 import com.poi.entity.ExcelFile;
 import com.poi.entity.FileVaultCategory;
 import com.poi.entity.FileVaultCategoryAcl;
@@ -108,9 +107,6 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
   private FileVaultAuthProperties authProperties;
 
   @Autowired
-  private SysSecretStore sysSecretStore;
-
-  @Autowired
   private FileVaultLoginRateLimiter loginRateLimiter;
 
   @Autowired
@@ -204,11 +200,6 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
   }
 
   private String bootstrapPassword() {
-    // 口令优先取主库 sys_secret（懒加载 + 短缓存）；DB 无值/不可用时回退 yml 环境变量，保证平滑过渡
-    String db = sysSecretStore.get("filevault.bootstrap.password");
-    if (StringUtils.hasText(db)) {
-      return db;
-    }
     String p = authProperties.getBootstrapPassword();
     return p == null ? "" : p;
   }
