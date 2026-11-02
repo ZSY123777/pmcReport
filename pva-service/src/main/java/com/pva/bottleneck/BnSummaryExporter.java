@@ -251,7 +251,7 @@ public final class BnSummaryExporter {
                     ? BnFormulaBuilder.arrivalWeekIndexed(blockFirst, outCol, ctx.weekCount(),
                     BnSummaryLayout.COL_PN, BnSummaryLayout.ROW_HDR)
                     : BnFormulaBuilder.arrivalWeekSumForMembers(altMembers, outCol, ctx.weekCount());
-            BnExportCells.formula(sheet, arrival, outCol, arrivalWeek, theme.weekArrival);
+            BnExportCells.poiFormula(sheet, arrival, outCol, arrivalWeek, theme.weekArrival);
             int inventorySumEndRow = blockEnd;
             BnExportCells.formula(sheet, gapBefore, outCol,
                     BnSummaryFormulaBuilder.totalGapWeek(blockFirst, modelAfterFirst, totalBefore, totalAfter,
@@ -277,7 +277,9 @@ public final class BnSummaryExporter {
         applyMergeTopAlign(sheet, blockFirst, theme);
         preserveFilterValuesAfterIdentityMerge(sheet, blockFirst, blockEnd, altGroupSiblings);
         if (altGroupSiblings) {
-            clearInventoryColumns(sheet, totalBefore, ordAfter, theme);
+            java.util.Set<Integer> keepInv = new java.util.LinkedHashSet<>(
+                    BnSummaryLayout.altOverflowAggregateRowSlots(blockFirst, pnHeaderRows, planCount, otherCount));
+            clearInventoryColumns(sheet, totalBefore, ordAfter, theme, keepInv);
         }
 
         for (int r = totalBefore; r <= blockEnd; r++) {
@@ -537,7 +539,7 @@ public final class BnSummaryExporter {
         for (int i = 0; i < altMembers.size() && i < invSlots.size(); i++) {
             String memberPn = altMembers.get(i);
             int row = invSlots.get(i);
-            boolean fullIdentity = (pnHeaderRows > 0 && i < pnHeaderRows) || (pnHeaderRows == 0 && i == 0);
+            boolean fullIdentity = i == 0;
             if (fullIdentity) {
                 writeIdentityRow(sheet, ctx, values, theme, mat, row, memberPn);
             } else {
@@ -553,9 +555,13 @@ public final class BnSummaryExporter {
         }
     }
 
-    /** 到料/总需求/缺口行不写库存；周列公式用 SUM(I/J/K 块内) 取各料号行。 */
-    private static void clearInventoryColumns(Sheet sheet, int fromRow, int toRow, BnSummarySheetTheme theme) {
+    /** 到料/总需求/缺口行默认不写库存；溢出替代料占用行保留 I~K。 */
+    private static void clearInventoryColumns(Sheet sheet, int fromRow, int toRow, BnSummarySheetTheme theme,
+                                              java.util.Set<Integer> keepInventoryRows) {
         for (int r = fromRow; r <= toRow; r++) {
+            if (keepInventoryRows != null && keepInventoryRows.contains(r)) {
+                continue;
+            }
             BnExportCells.value(sheet, r, BnSummaryLayout.COL_STK, null, theme.colBorderOnlyTop, theme.colBorderOnlyQtyTop);
             BnExportCells.value(sheet, r, BnSummaryLayout.COL_PRPO, null, theme.colBorderOnlyTop, theme.colBorderOnlyQtyTop);
             BnExportCells.value(sheet, r, BnSummaryLayout.COL_PO, null, theme.colBorderOnlyTop, theme.colBorderOnlyQtyTop);

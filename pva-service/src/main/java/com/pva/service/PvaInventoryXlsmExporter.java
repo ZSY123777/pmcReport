@@ -1143,6 +1143,12 @@ public class PvaInventoryXlsmExporter {
                         new String[]{"正常消耗", "缓慢消耗", "无法消耗"});
                 count++;
             }
+            Integer cancelCol = fieldToCol.get("CancelFlag");
+            if (cancelCol != null) {
+                appendListValidationXml(inner, cancelCol.intValue(), firstExcelRow, lastDataExcelRow,
+                        new String[]{"是", "否"});
+                count++;
+            }
             if (count == 0) {
                 return xlsm;
             }

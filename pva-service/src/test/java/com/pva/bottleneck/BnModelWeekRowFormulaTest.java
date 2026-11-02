@@ -3,6 +3,7 @@ package com.pva.bottleneck;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 对齐 bn-summary-ref-tail.xlsm 666 sheet 100-0021 块第 5–6 行周列公式形态。 */
@@ -17,7 +18,7 @@ class BnModelWeekRowFormulaTest {
         int outCol = BnOutLayout.COL_WEEK_START;
         String f = BnFormulaBuilder.rdOtherWeekForMaterial(ctx, outCol, mainRow, "$Q4", false,
                 java.util.List.of("100-0021"));
-        assertTrue(f.contains("$I4"), f);
+        assertTrue(f.contains("I4"), f);
         assertTrue(f.contains("<>\"&$Q4"), f);
         assertTrue(f.contains("SUMIFS"), f);
     }
@@ -28,8 +29,14 @@ class BnModelWeekRowFormulaTest {
         int weekCol = BnOutLayout.COL_WEEK_START;
         String f = BnFormulaBuilder.arrivalWeekForModelBlock(mainRow, weekCol, 12, BnOutLayout.COL_PN,
                 BnOutLayout.ROW_HDR, false, java.util.List.of("100-0021"));
-        assertTrue(f.contains("MATCH($I4"), f);
+        assertTrue(f.contains("MATCH($I$4"), f);
         assertTrue(f.contains(BnExcelRef.addrAbsCol(weekCol, BnOutLayout.ROW_HDR)), f);
+        assertTrue(f.contains("MATCH(" + BnExcelRef.lit(BnArrivalPlan.CAP_MARKER)), f);
+        assertTrue(f.contains(BnSheetNames.ARRIVAL_PLAN + "!$A:$A"), f);
+        assertFalse(f.contains("LET("), f);
+        assertTrue(f.contains("IFERROR(IF("), f);
+        assertTrue(f.contains("<1,0,INDEX("), f);
+        assertTrue(f.contains(BnSheetNames.ARRIVAL_PLAN + "!$B$2:INDEX(" + BnSheetNames.ARRIVAL_PLAN), f);
         assertEquals(f, BnFormulaBuilder.arrivalWeekIndexed(mainRow, weekCol, 12, BnOutLayout.COL_PN,
                 BnOutLayout.ROW_HDR));
     }

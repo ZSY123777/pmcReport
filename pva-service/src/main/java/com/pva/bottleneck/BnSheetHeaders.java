@@ -20,7 +20,7 @@ public final class BnSheetHeaders {
     public static final String[] BOM_LIST = {
             "机种", "项目代码", "制程端/PCBA料号", "PCBA/EVB版本", "Top PN", "Parent PN", "料号",
             "Rev.", "Owner", "Part Type", "Description", "Qty", "报废率", "Suppier", "Remark",
-            "AlternateGroup", "Priority", "Material Phase", "COC Item", "BMType", "是否DO", "组号"
+            "AlternateGroup", "Priority", "Material Phase", "COC Item", "BMType", "是否DO"
     };
 
     public static final String[] MATERIAL_MASTER = {

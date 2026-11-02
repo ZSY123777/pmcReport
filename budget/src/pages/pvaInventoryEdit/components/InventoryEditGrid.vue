@@ -8,7 +8,13 @@
             :key="col.field"
             :class="cellClass(col, true)"
           >
-            {{ col.label }}
+            <PvaColumnHeaderFilter
+              :column-field="col.field"
+              :label="col.label"
+              :filter-keys="filterKeysFor(col.field)"
+              :selected-values="columnFilters[col.field] || []"
+              @filter-commit="onFilterCommit"
+            />
           </th>
           <th v-if="canEdit" class="th-act sticky-right">操作</th>
         </tr>
@@ -83,19 +89,35 @@
 <script>
 import { isEditableColumnField } from '../constants/editableColumns'
 import { isSelectColumnField, optionsForField } from '../constants/fieldOptions'
+import PvaColumnHeaderFilter from '../../pvaShared/PvaColumnHeaderFilter.vue'
+import { applyPvaColumnFiltersExcept, buildPvaFilterKeys } from '../../pvaShared/pvaEditColumnFilter'
 
 export default {
   name: 'InventoryEditGrid',
+  components: { PvaColumnHeaderFilter },
   props: {
     columns: { type: Array, default: () => [] },
     rows: { type: Array, default: () => [] },
+    filterSourceRows: { type: Array, default: () => [] },
+    columnFilters: { type: Object, default: () => ({}) },
     canEdit: { type: Boolean, default: false },
     editKey: { type: String, default: '' },
     loading: { type: Boolean, default: false },
     pageBusy: { type: Boolean, default: false }
   },
-  emits: ['begin-edit', 'edit-input', 'select-input', 'end-edit', 'save'],
+  emits: ['begin-edit', 'edit-input', 'select-input', 'end-edit', 'save', 'filter-commit'],
   methods: {
+    filterKeysFor(field) {
+      const subset = applyPvaColumnFiltersExcept(
+        this.filterSourceRows,
+        this.columnFilters,
+        field
+      )
+      return buildPvaFilterKeys(subset, field)
+    },
+    onFilterCommit(payload) {
+      this.$emit('filter-commit', payload)
+    },
     optionsForField,
     isSelectField(field) {
       return isSelectColumnField(field)
@@ -107,7 +129,8 @@ export default {
       return isEditableColumnField(field)
     },
     isStickyCol(field) {
-      return field === 'Plant' || field === 'MaterialNo' || field === 'MaterialDesc' || field === 'StorageLocation'
+      return field === 'Plant' || field === 'MaterialNo' || field === 'MaterialDesc'
+        || field === 'MaterialCategory' || field === 'StorageLocation'
     },
     cellClass(col, isHeader) {
       const editable = this.isEditableColumn(col.field)
@@ -215,6 +238,7 @@ export default {
 .th-Plant, .td-Plant { width: 64px; min-width: 64px; }
 .th-MaterialNo, .td-MaterialNo { width: 108px; min-width: 108px; }
 .th-MaterialDesc, .td-MaterialDesc { width: 200px; min-width: 200px; max-width: 280px; }
+.th-MaterialCategory, .td-MaterialCategory { width: 88px; min-width: 88px; }
 .th-StorageLocation, .td-StorageLocation { width: 68px; min-width: 68px; }
 .th-StockQty, .td-StockQty { width: 88px; min-width: 88px; }
 .th-GroupTotalAmt, .td-GroupTotalAmt { width: 100px; min-width: 100px; }
@@ -232,7 +256,8 @@ export default {
 .th-Plant.sticky, .td-Plant.sticky { position: sticky; left: 0; z-index: 2; }
 .th-MaterialNo.sticky, .td-MaterialNo.sticky { position: sticky; left: 64px; z-index: 2; }
 .th-MaterialDesc.sticky, .td-MaterialDesc.sticky { position: sticky; left: 172px; z-index: 2; }
-.th-StorageLocation.sticky, .td-StorageLocation.sticky { position: sticky; left: 372px; z-index: 2; }
+.th-MaterialCategory.sticky, .td-MaterialCategory.sticky { position: sticky; left: 372px; z-index: 2; }
+.th-StorageLocation.sticky, .td-StorageLocation.sticky { position: sticky; left: 460px; z-index: 2; }
 
 .inv-grid thead .sticky:not(.col-editable) {
   z-index: 5;

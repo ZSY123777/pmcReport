@@ -20,4 +20,26 @@ final class BnWeekHdrExpr {
                 + "\"jan\",31,\"feb\",28,\"mar\",31,\"apr\",30,\"may\",31,\"jun\",30,"
                 + "\"jul\",31,\"aug\",31,\"sep\",30,\"oct\",31,\"nov\",30,\"dec\",31,0))";
     }
+
+    /** 周区间表头归一化（` / ~ / 全角连字符），与 {@link BnPeriodUtil#rangeLabelsMatch} 对齐。 */
+    static String normalizeWeekHdrCell(String cellRef) {
+        return "TRIM(SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(" + cellRef + ",\"~\",CHAR(96)),\"－\",\"-\"),\"—\",\"-\"))";
+    }
+
+    static String normalizeWeekHdrRange(String rangeRef) {
+        return "TRIM(SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(" + rangeRef + ",\"~\",CHAR(96)),\"－\",\"-\"),\"—\",\"-\"))";
+    }
+
+    /**
+     * 输出周列表头 → 到料/RD 周期列序号：精确 → 归一化周区间；月份格仅用精确或 mmm-yy（不对周列用 mmm-yy，避免同月多周错位）。
+     */
+    static String periodColIndexMatch(String hdrAddr, String periodHdrRange) {
+        String exact = "MATCH(" + hdrAddr + "," + periodHdrRange + ",0)";
+        String normCell = normalizeWeekHdrCell(hdrAddr);
+        String normRange = normalizeWeekHdrRange(periodHdrRange);
+        String norm = "MATCH(1,INDEX(-(-(" + normRange + "=" + normCell + ")),0),0)";
+        String month = "IFERROR(" + exact + ",IFERROR(MATCH(TEXT(" + hdrAddr + ",\"mmm-yy\"),"
+                + "TEXT(" + periodHdrRange + ",\"mmm-yy\"),0),0))";
+        return "IF(ISNUMBER(" + hdrAddr + ")," + month + ",IFERROR(" + exact + ",IFERROR(" + norm + ",0)))";
+    }
 }

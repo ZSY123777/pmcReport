@@ -170,6 +170,14 @@ public final class BnFormulaBuilder {
         return bomModelPnLookup(ctx, modelAddr, pnAddr, BnSourceCols.BOM_IS_DO, "\"\"");
     }
 
+    /** 汇总等无分机种上下文：BOM 任一行该料号 IsDo=是 即视为 DO。 */
+    private static String bomIsDoFlagForPn(BnExportContext ctx, String pnAddr) {
+        String cPn = bomCol(ctx, BnSourceCols.BOM_PN);
+        String cDo = bomCol(ctx, BnSourceCols.BOM_IS_DO);
+        return "IF(COUNTIFS(" + cPn + "," + pnAddr + "," + cDo + "," + BnExcelRef.lit("是") + ")>0,"
+                + BnExcelRef.lit("是") + ",\"\")";
+    }
+
     private static String stkPlantsArray() {
         return "{\"" + BnOutLayout.STK_FAC_1000 + "\",\""
                 + BnOutLayout.STK_FAC_2000 + "\",\""
@@ -215,7 +223,17 @@ public final class BnFormulaBuilder {
 
     /** 分机种 RD未清-总：库存 OPO汇总，线边 RD，三厂合计。 */
     public static String stockOpoTotalByPn(BnExportContext ctx, String pnAddr) {
-        return stockOpoRdAllFactories(ctx, pnAddr);
+        return stockOpoTotalByPn(ctx, pnAddr, null, null);
+    }
+
+    public static String stockOpoTotalByPn(BnExportContext ctx, String pnAddr, String modelAddr, String planProc) {
+        if (modelAddr != null && !modelAddr.isEmpty() && planProc != null) {
+            return stockAllFactories(ctx, BnSourceCols.STK_OPO, pnAddr, modelAddr, planProc);
+        }
+        String rd = stockOpoRdAllFactories(ctx, pnAddr);
+        String mfg = stockSumPlants(ctx, BnSourceCols.STK_OPO, pnAddr, stkPlantsArray(), "MFG");
+        String flag = bomIsDoFlagForPn(ctx, pnAddr);
+        return letWrap("flag," + flag + ",rd," + rd + ",mfg,IF(flag=" + BnExcelRef.lit("是") + "," + mfg + ",0),rd+mfg");
     }
 
     public static String stockOpoTotalAltGroup(BnExportContext ctx, java.util.List<String> members) {
@@ -261,22 +279,12 @@ public final class BnFormulaBuilder {
                 arrCol(ctx, weekCol), "0");
     }
 
-    /** 到料计划周量：INDEX+MATCH 动态行/列（与瓶颈汇总一致，改源表自动联动）。 */
+    /** 到料计划周量：有界 INDEX+MATCH（仅统计截止标记「以上此行填充」上一行及之上的行）。 */
     public static String arrivalWeekIndexed(int pnRow, int weekCol, int weekCount, int pnCol, int hdrRow) {
-        String sh = BnExcelRef.sheet(BnSheetNames.ARRIVAL_PLAN);
-        int arrHdrRow = BnSheetLayout.ArrivalPlan.HEADER_ROW;
-        int pnSrcCol = BnSourceCols.ARR_PN;
-        int firstPeriod = BnSourceCols.ARR_WEEK_START;
-        int lastPeriod = firstPeriod + Math.max(weekCount, 1) + 10;
+        int lastPeriod = resolveArrivalLastPeriodCol(weekCount);
         String pnAddr = BnExcelRef.addrAbs(pnCol, pnRow);
         String hdrAddr = BnExcelRef.addrAbsCol(weekCol, hdrRow);
-        String pnRange = sh + "!$" + BnExcelRef.colLetter(pnSrcCol) + ":$" + BnExcelRef.colLetter(pnSrcCol);
-        String hdrRange = sh + "!$" + BnExcelRef.colLetter(firstPeriod) + "$" + arrHdrRow
-                + ":$" + BnExcelRef.colLetter(lastPeriod) + "$" + arrHdrRow;
-        String dataRange = sh + "!$" + BnExcelRef.colLetter(firstPeriod) + ":$" + BnExcelRef.colLetter(lastPeriod);
-        String rowIdx = "MATCH(" + pnAddr + "," + pnRange + ",0)";
-        String colIdx = arrivalPeriodColMatch(hdrAddr, hdrRange);
-        return "IFERROR(INDEX(" + dataRange + "," + rowIdx + "," + colIdx + "),0)";
+        return arrivalWeekCore(pnAddr, hdrAddr, lastPeriod);
     }
 
     /** 机种/汇总表天数行：表头为日期序列或周区间/月缩写均可累加。 */
@@ -289,10 +297,11 @@ public final class BnFormulaBuilder {
                 + ",d," + dVal + ",p+d");
     }
 
+    /** 到料周列：精确表头匹配；仅允许 ~→` 一种兼容，禁止 mmm-yy（同月多周会错位）。 */
     private static String arrivalPeriodColMatch(String hdrAddr, String periodHdrRange) {
         String exact = "MATCH(" + hdrAddr + "," + periodHdrRange + ",0)";
-        String mmmYy = "MATCH(TEXT(" + hdrAddr + ",\"mmm-yy\")," + periodHdrRange + ",0)";
-        return "IFERROR(" + exact + ",IFERROR(" + mmmYy + ",0))";
+        String tilde = "MATCH(SUBSTITUTE(" + hdrAddr + ",\"~\",CHAR(96))," + periodHdrRange + ",0)";
+        return "IFERROR(" + exact + ",IFERROR(" + tilde + ",0))";
     }
 
     private static String letWrap(String body) {
@@ -324,27 +333,42 @@ public final class BnFormulaBuilder {
         return BnExcelRef.sheet(BnSheetNames.INVENTORY_BLOCK);
     }
 
-    /** RD库存-1000/2000/5000：对应工厂、线边=RD 的库存求和 − 该厂线边为 RD 的禁用库存。 */
+    /** RD库存-1000/2000/5000：RD 线边求和；BOM 是否 DO=是 时再加同厂 MFG，再减 RD 禁用库存。 */
     public static String rdStockFactory(BnExportContext ctx, String pnAddr, String factory) {
-        return stockSum(ctx, BnSourceCols.STK_QTY, pnAddr, factory, "RD")
-                + "-" + blockedStock(ctx, pnAddr, factory);
+        return rdStockFactory(ctx, pnAddr, factory, null, null);
+    }
+
+    public static String rdStockFactory(BnExportContext ctx, String pnAddr, String factory,
+                                        String modelAddr, String planProc) {
+        String qtyPart;
+        if (modelAddr != null && !modelAddr.isEmpty() && planProc != null) {
+            qtyPart = stockRdMfg(ctx, BnSourceCols.STK_QTY, pnAddr, factory, modelAddr, planProc);
+        } else {
+            qtyPart = stockSum(ctx, BnSourceCols.STK_QTY, pnAddr, factory, "RD");
+        }
+        return qtyPart + "-" + blockedStock(ctx, pnAddr, factory);
     }
 
     public static String rdStock1000(BnExportContext ctx, String pnAddr, String modelAddr, String planProc) {
-        return rdStockFactory(ctx, pnAddr, BnOutLayout.STK_FAC_1000);
+        return rdStockFactory(ctx, pnAddr, BnOutLayout.STK_FAC_1000, modelAddr, planProc);
     }
 
-    public static String rdStock2000(BnExportContext ctx, String pnAddr) {
-        return rdStockFactory(ctx, pnAddr, BnOutLayout.STK_FAC_2000);
+    public static String rdStock2000(BnExportContext ctx, String pnAddr, String modelAddr, String planProc) {
+        return rdStockFactory(ctx, pnAddr, BnOutLayout.STK_FAC_2000, modelAddr, planProc);
     }
 
-    public static String rdStock5000(BnExportContext ctx, String pnAddr) {
-        return rdStockFactory(ctx, pnAddr, BnOutLayout.STK_FAC_5000);
+    public static String rdStock5000(BnExportContext ctx, String pnAddr, String modelAddr, String planProc) {
+        return rdStockFactory(ctx, pnAddr, BnOutLayout.STK_FAC_5000, modelAddr, planProc);
     }
 
-    /** 需求/瓶颈汇总 I 列：库存数量合计 − 禁用库存合计（同料号全厂）。 */
+    /**
+     * 瓶颈汇总 I 列：全行库存 − 非 DO 时的 MFG 线边 − 禁用库存（与分机种一致：量产=线边 MFG 仅 DO=是 计入）。
+     */
     public static String summaryStockQty(BnExportContext ctx, String pnAddr) {
-        return stockSum(ctx, BnSourceCols.STK_QTY, pnAddr, null, null)
+        String all = stockSum(ctx, BnSourceCols.STK_QTY, pnAddr, null, null);
+        String mfg = stockSum(ctx, BnSourceCols.STK_QTY, pnAddr, null, "MFG");
+        String flag = bomIsDoFlagForPn(ctx, pnAddr);
+        return all + "-IF(" + flag + "=" + BnExcelRef.lit("是") + ",0," + mfg + ")"
                 + "-" + blockedStockAll(ctx, pnAddr);
     }
 
@@ -423,7 +447,7 @@ public final class BnFormulaBuilder {
         String hdrAddr = BnExcelRef.addrAbsCol(weekOutCol, BnOutLayout.ROW_HDR);
         String hdrRange = sh + "!$" + BnExcelRef.colLetter(firstPeriod) + "$" + rdHdrRow
                 + ":$" + BnExcelRef.colLetter(lastPeriod) + "$" + rdHdrRow;
-        String colIdx = arrivalPeriodColMatch(hdrAddr, hdrRange);
+        String colIdx = BnWeekHdrExpr.periodColIndexMatch(hdrAddr, hdrRange);
 
         String cFirst = BnExcelRef.colLetter(firstPeriod);
         String cLast = BnExcelRef.colLetter(lastPeriod);
@@ -643,7 +667,7 @@ public final class BnFormulaBuilder {
         String hdrAddr = BnExcelRef.addrAbsCol(outCol, BnOutLayout.ROW_HDR);
         String hdrRange = sh + "!$" + BnExcelRef.colLetter(firstPeriod) + "$" + rdHdrRow
                 + ":$" + BnExcelRef.colLetter(lastPeriod) + "$" + rdHdrRow;
-        String colIdx = arrivalPeriodColMatch(hdrAddr, hdrRange);
+        String colIdx = BnWeekHdrExpr.periodColIndexMatch(hdrAddr, hdrRange);
 
         String cFirst = BnExcelRef.colLetter(firstPeriod);
         String cLast = BnExcelRef.colLetter(lastPeriod);
@@ -761,20 +785,44 @@ public final class BnFormulaBuilder {
     }
 
     private static String arrivalWeekForPnLiteral(String pn, int weekCol, int weekCount) {
+        int lastPeriod = resolveArrivalLastPeriodCol(weekCount);
+        String pnLit = formulaLit(pn);
+        String hdrAddr = BnExcelRef.addrAbsCol(weekCol, BnOutLayout.ROW_HDR);
+        return arrivalWeekCore(pnLit, hdrAddr, lastPeriod);
+    }
+
+    private static int resolveArrivalLastPeriodCol(int weekCount) {
+        Integer fromExport = BnExportSession.arrivalExportLastPeriodCol();
+        if (fromExport != null && fromExport > 0) {
+            return fromExport;
+        }
+        return arrivalLastPeriodColFallback(weekCount);
+    }
+
+    static int arrivalLastPeriodColFallback(int weekCount) {
+        int firstPeriod = BnSourceCols.ARR_WEEK_START;
+        return Math.min(firstPeriod + Math.max(weekCount, 1) + 10, BnSheetLayout.ArrivalPlan.MAX_PERIOD_COL);
+    }
+
+    private static String arrivalWeekCore(String pnExpr, String hdrAddr, int lastPeriodCol1) {
         String sh = BnExcelRef.sheet(BnSheetNames.ARRIVAL_PLAN);
         int arrHdrRow = BnSheetLayout.ArrivalPlan.HEADER_ROW;
         int pnSrcCol = BnSourceCols.ARR_PN;
-        int firstPeriod = BnSourceCols.ARR_WEEK_START;
-        int lastPeriod = firstPeriod + Math.max(weekCount, 1) + 10;
-        String pnLit = formulaLit(pn);
-        String hdrAddr = BnExcelRef.addrAbsCol(weekCol, BnOutLayout.ROW_HDR);
-        String pnRange = sh + "!$" + BnExcelRef.colLetter(pnSrcCol) + ":$" + BnExcelRef.colLetter(pnSrcCol);
-        String hdrRange = sh + "!$" + BnExcelRef.colLetter(firstPeriod) + "$" + arrHdrRow
-                + ":$" + BnExcelRef.colLetter(lastPeriod) + "$" + arrHdrRow;
-        String dataRange = sh + "!$" + BnExcelRef.colLetter(firstPeriod) + ":$" + BnExcelRef.colLetter(lastPeriod);
-        String rowIdx = "MATCH(" + pnLit + "," + pnRange + ",0)";
+        int firstPeriod = BnSheetLayout.ArrivalPlan.FIRST_PERIOD_COL;
+        int start = BnSheetLayout.ArrivalPlan.DATA_START_ROW;
+        String cFirst = BnExcelRef.colLetter(firstPeriod);
+        String cLast = BnExcelRef.colLetter(lastPeriodCol1);
+        String pnCol = BnExcelRef.colLetter(pnSrcCol);
+        String last = BnArrivalPlan.lastDataRowBoundExpr();
+        String pnRange = sh + "!$" + pnCol + "$" + start + ":INDEX(" + sh + "!$" + pnCol + ":$" + pnCol + "," + last
+                + ")";
+        String hdrRange = sh + "!$" + cFirst + "$" + arrHdrRow + ":$" + cLast + "$" + arrHdrRow;
+        String dataRange = sh + "!$" + cFirst + "$" + start + ":INDEX(" + sh + "!$" + cLast + ":$" + cLast + ","
+                + last + ")";
+        String rowIdx = "MATCH(" + pnExpr + "," + pnRange + ",0)";
         String colIdx = arrivalPeriodColMatch(hdrAddr, hdrRange);
-        return "IFERROR(INDEX(" + dataRange + "," + rowIdx + "," + colIdx + "),0)";
+        // 到料表无对应周表头时 col=0；INDEX(...,0) 在 Excel 会取整行首列，必须短路为 0
+        return "IFERROR(IF(" + colIdx + "<1,0,INDEX(" + dataRange + "," + rowIdx + "," + colIdx + ")),0)";
     }
 
     private static String formulaLit(String text) {

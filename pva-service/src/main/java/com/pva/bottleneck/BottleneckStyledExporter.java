@@ -212,12 +212,12 @@ public class BottleneckStyledExporter {
         }
         String[] keys = {"ModelName", "ProjectCode", "ProcessOrPcba", "PcbaEvbVer", "TopPn", "ParentPn", "MaterialNo",
                 "MaterialRev", "OwnerName", "PartType", "Description", "Qty", "ScrapRate", "Supplier", "Remark",
-                "AlternateGroup", "Priority", "MaterialPhase", "CocItem", "BmType", "IsDo", "GroupNo"};
+                "AlternateGroup", "Priority", "MaterialPhase", "CocItem", "BmType", "IsDo"};
         int r = BnSheetLayout.BomList.DATA_START_ROW;
         for (Map<String, Object> row : rows) {
             BnSheetTheme.setRowHeight(sheet, r, BnSheetTheme.BomList.DATA_HEIGHT);
             writeKeyedRow(sheet, r++, 1, keys, row, styles, styles.dengxianData, styles.qty,
-                    "ProjectCode", "MaterialNo", "MaterialRev", "TopPn", "ParentPn", "ScrapRate", "GroupNo");
+                    "ProjectCode", "MaterialNo", "MaterialRev", "TopPn", "ParentPn", "ScrapRate");
         }
         int bomLastRow = rows.isEmpty() ? BnSheetLayout.BomList.HEADER_ROW : r - 1;
         BnExportAutoFilter.apply(sheet, BnSheetLayout.BomList.HEADER_ROW, bomLastRow, 1, BnSheetLayout.BomList.LAST_COL);
@@ -405,10 +405,14 @@ public class BottleneckStyledExporter {
         int dataStart = BnSheetLayout.ArrivalPlan.DATA_START_ROW;
         int outRow = dataStart;
         for (Map<String, Object> base : baseRows) {
+            Object mat = base.get("MaterialNo");
+            if (BnArrivalPlan.isCapMarker(String.valueOf(mat))) {
+                continue;
+            }
             int rowNo = ((Number) base.get("RowNo")).intValue();
             int r = outRow++;
             BnSheetTheme.setRowHeight(sheet, r, BnSheetTheme.ArrivalPlan.DATA_HEIGHT);
-            BnExportCells.textValue(sheet, r, BnSheetLayout.ArrivalPlan.COL_MATERIAL, base.get("MaterialNo"),
+            BnExportCells.textValue(sheet, r, BnSheetLayout.ArrivalPlan.COL_MATERIAL, mat,
                     styles, styles.yaheiData9);
             for (BnPeriodCol pc : periods) {
                 Object qty = qtyMap.get(rowNo + "\t" + pc.label);
@@ -426,12 +430,13 @@ public class BottleneckStyledExporter {
                 }
             }
         }
-        fitArrivalMaterialColumn(sheet, dataStart, outRow - 1);
+        int lastDataRow = baseRows.isEmpty() ? headerRow : outRow - 1;
+        fitArrivalMaterialColumn(sheet, dataStart, lastDataRow);
         int arrLastCol = periods.isEmpty()
                 ? BnSheetLayout.ArrivalPlan.COL_MATERIAL
                 : periods.get(periods.size() - 1).col;
-        int arrLastRow = baseRows.isEmpty() ? headerRow : outRow - 1;
-        BnExportAutoFilter.apply(sheet, headerRow, arrLastRow, BnSheetLayout.ArrivalPlan.COL_MATERIAL, arrLastCol);
+        BnArrivalPlan.appendCapMarkerAndHelper(sheet, BnArrivalPlan.markerRowAfterData(lastDataRow), arrLastCol);
+        BnExportAutoFilter.apply(sheet, headerRow, lastDataRow, BnSheetLayout.ArrivalPlan.COL_MATERIAL, arrLastCol);
         BnExportFreeze.belowHeaderRow(sheet, headerRow);
     }
 

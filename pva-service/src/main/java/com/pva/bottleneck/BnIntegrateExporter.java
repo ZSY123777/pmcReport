@@ -215,7 +215,7 @@ public final class BnIntegrateExporter {
                         BnFormulaBuilder.rdOtherWeekForMaterial(ctx, outCol, mainRow, modelAddr, altGroupSiblings,
                                 altMembers), theme.weekFormula);
             }
-            BnExportCells.formula(sheet, arrRow, outCol,
+            BnExportCells.poiFormula(sheet, arrRow, outCol,
                     BnFormulaBuilder.arrivalWeekForModelBlock(mainRow, outCol, weekCount, BnOutLayout.COL_PN,
                             BnOutLayout.ROW_HDR, altGroupSiblings, altMembers),
                     theme.weekFormula);
@@ -365,11 +365,11 @@ public final class BnIntegrateExporter {
         BnExportCells.formula(sheet, row, BnOutLayout.COL_RD_STK,
                 BnFormulaBuilder.rdStock1000(ctx, pnAddr, modelAddr, planProc), theme.metaQty);
         BnExportCells.formula(sheet, row, BnOutLayout.COL_RD_STK_M2000,
-                BnFormulaBuilder.rdStock2000(ctx, pnAddr), theme.metaQty);
+                BnFormulaBuilder.rdStock2000(ctx, pnAddr, modelAddr, planProc), theme.metaQty);
         BnExportCells.formula(sheet, row, BnOutLayout.COL_RD_STK_M5000,
-                BnFormulaBuilder.rdStock5000(ctx, pnAddr), theme.metaQty);
+                BnFormulaBuilder.rdStock5000(ctx, pnAddr, modelAddr, planProc), theme.metaQty);
         BnExportCells.formula(sheet, row, BnOutLayout.COL_RD_OPEN,
-                BnFormulaBuilder.stockOpoTotalByPn(ctx, pnAddr), theme.metaQty);
+                BnFormulaBuilder.stockOpoTotalByPn(ctx, pnAddr, modelAddr, planProc), theme.metaQty);
         BnExportCells.formula(sheet, row, BnOutLayout.COL_RD_OPR,
                 BnFormulaBuilder.stockAllFactories(ctx, BnSourceCols.STK_RD_OPR, pnAddr, modelAddr, planProc),
                 theme.metaQty);
@@ -529,7 +529,8 @@ public final class BnIntegrateExporter {
     }
 
     /**
-     * 制程顺序：先按投产计划提取顺序输出全部组头（PCBA/COC…），再补 BOM 中有、计划未列的制程。
+     * 制程组头仅来自投产计划该机种行；可补标准制程（PCBA/COC/CB…）且 BOM 有料但计划未写的一档。
+     * 不为 BOM 杂项制程（如「包装」）单独开黄行组头——避免计划无此行却引用错误周量。
      */
     private static List<String> fullProcOrder(BnExportContext ctx, String modelKey,
                                               Map<String, List<BnExportContext.MaterialBlock>> procItems) {
@@ -543,11 +544,6 @@ public final class BnIntegrateExporter {
         for (String canon : BnOutLayout.canonPlanProcs()) {
             if (procItems.containsKey(canon) && added.add(canon)) {
                 out.add(canon);
-            }
-        }
-        for (String key : procItems.keySet()) {
-            if (added.add(key)) {
-                out.add(key);
             }
         }
         return out;

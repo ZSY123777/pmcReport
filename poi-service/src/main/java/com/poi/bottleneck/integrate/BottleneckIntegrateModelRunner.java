@@ -511,7 +511,7 @@ public class BottleneckIntegrateModelRunner {
 
     private String resolveBomMergeKey(BottleneckIntegrateContext ctx, Sheet ws, int r,
                                        String modelKey, String pn, Map<String, String> altMap) {
-        // 优先用预处理「组号」（已按 机种+制程端原值+AlternateGroup 编号）；勿先吃 AlternateGroup，
+        // 优先用预处理「组号」（已按 机种+制程端+AlternateGroup+Top/Parent PN 编号）；勿先吃 AlternateGroup，
         // 否则同 ALT、不同 504-* 会在 planProc=PCBA 下被合成一块。
         String groupLabel = ctx.getBomColGroup() > 0
                 ? BottleneckExcelUtils.cellString(ws, r - 1, ctx.getBomColGroup() - 1) : "";

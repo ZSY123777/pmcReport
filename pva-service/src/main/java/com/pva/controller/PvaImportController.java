@@ -280,11 +280,23 @@ public class PvaImportController {
             @RequestParam(value = "mc", required = false) String mc,
             @RequestParam(value = "versionNo", required = false) String versionNo
     ) throws Exception {
+        return inventoryEditExportFiltered(mc, versionNo, null);
+    }
+
+    @PostMapping("/inventory-edit/export")
+    public ResponseEntity<byte[]> inventoryEditExportFiltered(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestBody(required = false) Map<String, Object> body
+    ) throws Exception {
         String version = versionNo == null || versionNo.trim().isEmpty()
                 ? importService.currentMonthVersion() : versionNo.trim();
         boolean macro = inventoryEditService.isEditableVersion(version);
         String[] names = inventoryOfficeNames(version, macro);
-        byte[] bytes = inventoryEditService.exportExcel(mc, version);
+        List<String> rowKeys = extractRowKeys(body);
+        byte[] bytes = rowKeys == null || rowKeys.isEmpty()
+                ? inventoryEditService.exportExcel(mc, version)
+                : inventoryEditService.exportExcel(mc, version, rowKeys);
         return macro ? xlsmFile(bytes, names[0], names[1]) : xlsxFile(bytes, names[0], names[1]);
     }
 
@@ -408,11 +420,23 @@ public class PvaImportController {
             @RequestParam(value = "mc", required = false) String mc,
             @RequestParam(value = "versionNo", required = false) String versionNo
     ) throws Exception {
+        return opoEditExportFiltered(mc, versionNo, null);
+    }
+
+    @PostMapping("/opo-edit/export")
+    public ResponseEntity<byte[]> opoEditExportFiltered(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestBody(required = false) Map<String, Object> body
+    ) throws Exception {
         String version = versionNo == null || versionNo.trim().isEmpty()
                 ? importService.currentMonthVersion() : versionNo.trim();
         boolean macro = opoEditService.isEditableVersion(version);
         String[] names = opoOfficeNames(version, macro);
-        byte[] bytes = opoEditService.exportExcel(mc, version);
+        List<String> rowKeys = extractRowKeys(body);
+        byte[] bytes = rowKeys == null || rowKeys.isEmpty()
+                ? opoEditService.exportExcel(mc, version)
+                : opoEditService.exportExcel(mc, version, rowKeys);
         return macro ? xlsmFile(bytes, names[0], names[1]) : xlsxFile(bytes, names[0], names[1]);
     }
 
@@ -510,5 +534,30 @@ public class PvaImportController {
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         "attachment; filename=\"pva-report-all.xlsx\"")
                 .body(reportService.exportAll(version, mc));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> extractRowKeys(Map<String, Object> body) {
+        if (body == null || body.isEmpty()) {
+            return null;
+        }
+        Object raw = body.get("rowKeys");
+        if (raw == null) {
+            raw = body.get("rowkeys");
+        }
+        if (!(raw instanceof List)) {
+            return null;
+        }
+        List<String> out = new ArrayList<String>();
+        for (Object item : (List<Object>) raw) {
+            if (item == null) {
+                continue;
+            }
+            String key = String.valueOf(item).trim();
+            if (!key.isEmpty()) {
+                out.add(key);
+            }
+        }
+        return out.isEmpty() ? null : out;
     }
 }

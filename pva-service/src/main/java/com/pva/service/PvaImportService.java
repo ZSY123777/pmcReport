@@ -99,8 +99,20 @@ public class PvaImportService {
                 String.class);
     }
 
+    /**
+     * 提交/维护用 VersionNo：自然月的上一个月（YYYYMM）。
+     * 例：11 月提交 → 202610；2027-01-01 提交 → 202612；2027-02-03 → 202701。
+     * 仅该版本可 MC/PC 维护；更早版本只读。
+     */
     public String currentMonthVersion() {
-        return YearMonth.now().format(VERSION_FMT);
+        return submitVersionFor(YearMonth.now());
+    }
+
+    public static String submitVersionFor(YearMonth asOfCalendarMonth) {
+        if (asOfCalendarMonth == null) {
+            asOfCalendarMonth = YearMonth.now();
+        }
+        return asOfCalendarMonth.minusMonths(1).format(VERSION_FMT);
     }
 
     private void ensureVersionIndex(String tableName) {
@@ -1474,8 +1486,12 @@ public class PvaImportService {
         jdbcTemplate.execute(
                 "IF OBJECT_ID(N'dbo.PVA_ProjectBudget', N'U') IS NULL "
                         + "CREATE TABLE dbo.PVA_ProjectBudget ("
-                        + "BudgetYear INT NULL, ProjectName NVARCHAR(255) NULL, BudgetAmt DECIMAL(18,4) NULL, "
+                        + "BudgetYear INT NULL, ProductGroup NVARCHAR(100) NULL, "
+                        + "ProjectName NVARCHAR(255) NULL, BudgetAmt DECIMAL(18,4) NULL, "
                         + "UploadTime DATETIME NOT NULL CONSTRAINT DF_PVA_ProjectBudget_UploadTime DEFAULT (GETDATE()))");
+        jdbcTemplate.execute(
+                "IF COL_LENGTH(N'dbo.PVA_ProjectBudget', N'ProductGroup') IS NULL "
+                        + "ALTER TABLE dbo.PVA_ProjectBudget ADD ProductGroup NVARCHAR(100) NULL");
         jdbcTemplate.execute(
                 "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PVA_ProjectBudget_Year_Project' "
                         + "AND object_id = OBJECT_ID(N'dbo.PVA_ProjectBudget')) "

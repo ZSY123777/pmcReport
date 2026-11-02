@@ -11,7 +11,7 @@ import java.util.Map;
 
 /**
  * BOM 替代组分组（对齐 modBomAltGroup.bas / BOMGroupByAlternateCore）。
- * <p>组号键：同机种 + 同「制程端/PCBA料号」+ 同 AlternateGroup → 同一组号。
+ * <p>组号键：同机种 + 同「制程端/PCBA料号」+ 同 AlternateGroup → 同一组号（Top/Parent 见 PVA 分机种导出）。
  */
 public final class BottleneckBomAltGroupRunner {
 
@@ -26,7 +26,7 @@ public final class BottleneckBomAltGroupRunner {
             return "找不到 BOM 工作表。";
         }
         Sheet ws = bomSheet;
-        int[] cols = new int[6];
+        int[] cols = new int[7];
         int headerRow = findHeaderRow(ws, cols);
         if (headerRow == 0) {
             return "未找到全部表头（机种/Parent PN/料号/制程端或制程端/PCBA料号/AlternateGroup/Priority）。";
@@ -37,6 +37,7 @@ public final class BottleneckBomAltGroupRunner {
         int colProc = cols[3];
         int colAlt = cols[4];
         int colPriority = cols[5];
+        int colTop = cols[6];
         int colGroupOut = findGroupOutputColumn(ws, headerRow, colModel, colParent, colPart, colProc, colAlt, colPriority);
         if (colGroupOut == 0) {
             return "无法确定分组输出列。";
@@ -45,7 +46,8 @@ public final class BottleneckBomAltGroupRunner {
         if (lastRow <= headerRow) {
             return "BOM 表头下无数据。";
         }
-        List<BomRow> bomRows = loadBomRows(ws, headerRow, lastRow, colModel, colParent, colPart, colProc, colAlt, colPriority);
+        List<BomRow> bomRows = loadBomRows(ws, headerRow, lastRow, colModel, colTop, colParent, colPart, colProc,
+                colAlt, colPriority);
         stats[0] = bomRows.size();
         BottleneckExcelUtils.setCellString(ws, headerRow - 1, colGroupOut - 1, "组号");
         if (bomRows.isEmpty()) {
@@ -63,12 +65,15 @@ public final class BottleneckBomAltGroupRunner {
 
     private static int findHeaderRow(Sheet ws, int[] outCols) {
         for (int r = 1; r <= MAX_HEADER_SCAN_ROW; r++) {
-            int tmpModel = 0, tmpParent = 0, tmpPart = 0, tmpProc = 0, tmpAlt = 0, tmpPriority = 0;
+            int tmpModel = 0, tmpParent = 0, tmpPart = 0, tmpProc = 0, tmpAlt = 0, tmpPriority = 0, tmpTop = 0;
             int lastCol = headerRowLastCol(ws, r);
             for (int c = 1; c <= lastCol; c++) {
                 String v = BottleneckExcelUtils.normalizeText(BottleneckExcelUtils.cellString(ws, r - 1, c - 1));
                 if (tmpModel == 0 && headerMatch(v, "机种")) {
                     tmpModel = c;
+                }
+                if (tmpTop == 0 && headerMatch(v, "Top PN")) {
+                    tmpTop = c;
                 }
                 if (tmpParent == 0 && headerMatch(v, "Parent PN")) {
                     tmpParent = c;
@@ -93,6 +98,7 @@ public final class BottleneckBomAltGroupRunner {
                 outCols[3] = tmpProc;
                 outCols[4] = tmpAlt;
                 outCols[5] = tmpPriority;
+                outCols[6] = tmpTop;
                 return r;
             }
         }
@@ -159,11 +165,14 @@ public final class BottleneckBomAltGroupRunner {
     }
 
     private static List<BomRow> loadBomRows(Sheet ws, int headerRow, int lastRow,
-                                             int colModel, int colParent, int colPart,
+                                             int colModel, int colTop, int colParent, int colPart,
                                              int colProc, int colAlt, int colPriority) {
         List<BomRow> result = new ArrayList<>();
         for (int r = headerRow + 1; r <= lastRow; r++) {
             String modelVal = BottleneckExcelUtils.normalizeText(BottleneckExcelUtils.cellString(ws, r - 1, colModel - 1));
+            String topVal = colTop > 0
+                    ? BottleneckExcelUtils.normalizeText(BottleneckExcelUtils.cellString(ws, r - 1, colTop - 1))
+                    : "";
             String parentVal = BottleneckExcelUtils.normalizeText(BottleneckExcelUtils.cellString(ws, r - 1, colParent - 1));
             String partVal = BottleneckExcelUtils.normalizeText(BottleneckExcelUtils.cellString(ws, r - 1, colPart - 1));
             String procVal = BottleneckExcelUtils.normalizeText(
@@ -179,7 +188,7 @@ public final class BottleneckBomAltGroupRunner {
             if (altVal.isEmpty()) {
                 continue;
             }
-            result.add(new BomRow(r, modelVal, procVal, altVal));
+            result.add(new BomRow(r, modelVal, procVal, altVal, topVal, parentVal));
         }
         return result;
     }
@@ -218,7 +227,7 @@ public final class BottleneckBomAltGroupRunner {
         return written;
     }
 
-    /** 机种内唯一键：制程端/PCBA料号 + AlternateGroup（大小写不敏感）。 */
+    /** 机种内唯一键：制程端/PCBA料号 + AlternateGroup（大小写不敏感）；Top/Parent 仅 PVA 分机种 Sheet 逻辑。 */
     static String procAltStateKey(String proc, String alt) {
         String p = proc == null ? "" : proc.trim().toUpperCase(Locale.ROOT);
         String a = alt == null ? "" : alt.trim().toUpperCase(Locale.ROOT);
@@ -240,12 +249,16 @@ public final class BottleneckBomAltGroupRunner {
         final String model;
         final String proc;
         final String alt;
+        final String topPn;
+        final String parentPn;
 
-        BomRow(int row, String model, String proc, String alt) {
+        BomRow(int row, String model, String proc, String alt, String topPn, String parentPn) {
             this.row = row;
             this.model = model;
             this.proc = proc == null ? "" : proc;
             this.alt = alt;
+            this.topPn = topPn == null ? "" : topPn;
+            this.parentPn = parentPn == null ? "" : parentPn;
         }
     }
 }

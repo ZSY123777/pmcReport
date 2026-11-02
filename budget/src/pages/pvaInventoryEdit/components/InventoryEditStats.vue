@@ -18,7 +18,7 @@
     </div>
     <div class="inv-stat inv-stat-hint">
       <span class="inv-stat-label">本页 {{ visibleRows }} 条</span>
-      <span v-if="!versionEditable" class="inv-stat-note">仅 {{ currentMonthVersion }} 可改</span>
+      <span v-if="!versionEditable" class="inv-stat-note">仅提交版本 {{ currentMonthVersion }} 可改（更早版本已锁）</span>
     </div>
     <div class="inv-stat inv-stat-legend">
       <span class="legend-swatch"></span>

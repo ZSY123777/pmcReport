@@ -45,6 +45,18 @@ feishu:
     # 库存 MC 变更仅发私聊；收件人 open_id 读 file_vault_user.userid
     app-id: ${FEISHU_DM_APP_ID:}
     app-secret: ${FEISHU_DM_APP_SECRET:}
+    bitable:
+      enabled: ${FEISHU_PROJECT_CHANGE_BITABLE_ENABLED:true}
+      app-token: ${FEISHU_PROJECT_CHANGE_BITABLE_APP_TOKEN:LmIRbcZFWaSpfAsFBhUcVRiknXe}
+      table-id: ${FEISHU_PROJECT_CHANGE_BITABLE_TABLE_ID:}
+      table-name: ${FEISHU_PROJECT_CHANGE_BITABLE_TABLE_NAME:}
+      field-submit-user: 提交人
+      field-material-no: 物料号
+      field-project-name: 变更后项目
+      field-new-mc: MC
+      field-pc: PC
+      field-change-time: 变更时间
+      field-source: 来源
 
 security:
   auth:

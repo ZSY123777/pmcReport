@@ -569,8 +569,11 @@ public class BottleneckDetailImporter {
             if (isEmptyRow(row, 1, 1)) {
                 continue;
             }
-            rowNo++;
             String material = text(row, 1, ev);
+            if (BnArrivalPlan.isCapMarker(material)) {
+                continue;
+            }
+            rowNo++;
             for (PeriodCol pc : periods) {
                 BigDecimal val = decimal(row, pc.col, ev);
                 if (val == null) {
