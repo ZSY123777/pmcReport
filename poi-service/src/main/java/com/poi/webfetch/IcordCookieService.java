@@ -99,12 +99,14 @@ public class IcordCookieService {
                     if (!verify) {
                         return completePayload(stored.getCookies(), true, "icord-cookie-db");
                     }
-                    if (isAlive(stored.getCookies())) {
+                    CookieProbe storedProbe = probeCookies(stored.getCookies());
+                    if (storedProbe.alive) {
                         markAlive(stored, true, stored.getSource());
                         return completePayload(stored.getCookies(), true, "icord-cookie-db");
                     }
                     markAlive(stored, false, stored.getSource());
-                    log.info("库中 iCoRD Cookie 已失效，准备重新登录");
+                    log.info("库中 iCoRD Cookie 已失效，准备重新登录: {}",
+                            firstNonBlank(storedProbe.detail, "probe failed"));
                 } else if (!verify) {
                     out.setComplete(false);
                     out.setError("数据库暂无 Cookie");
@@ -115,15 +117,18 @@ public class IcordCookieService {
 
             IcordCookiePayload fetched = fetchFromAgent(forceRefresh);
             boolean fetchedOk = fetched.isComplete();
-            boolean fetchedAlive = !verify || isAlive(fetched.getCookies());
-            if (!fetchedOk || !fetchedAlive) {
+            CookieProbe probe = verify ? probeCookies(fetched.getCookies()) : CookieProbe.alive();
+            if (!fetchedOk || !probe.alive) {
                 fetched = fetchFromAgent(true);
                 fetchedOk = fetched.isComplete();
-                fetchedAlive = !verify || isAlive(fetched.getCookies());
+                probe = verify ? probeCookies(fetched.getCookies()) : CookieProbe.alive();
             }
-            if (!fetchedOk || !fetchedAlive) {
+            if (!fetchedOk || !probe.alive) {
                 out.setComplete(false);
-                out.setError(firstNonBlank(fetched.getError(), "自动登录后 Cookie 仍无效"));
+                out.setError(firstNonBlank(
+                        fetched.getError(),
+                        probe.detail,
+                        "自动登录后 Cookie 仍无效"));
                 return out;
             }
             saveStored(fetched.getCookies(), firstNonBlank(fetched.getSource(), "ubuntu-executor"));
@@ -221,11 +226,18 @@ public class IcordCookieService {
     }
 
     boolean isAlive(String cookies) {
+        return probeCookies(cookies).alive;
+    }
+
+    /**
+     * 用工单列表接口探测 Cookie。失败时 detail 尽量带上 rdcs 原文，便于页面直接看到原因。
+     */
+    CookieProbe probeCookies(String cookies) {
         if (!isComplete(cookies)) {
-            return false;
+            return CookieProbe.dead("Cookie 不完整（缺 ASP.NET_SessionId 或 token_ICORD_api）");
         }
         if (isJwtExpired(cookieValue(cookies, "token_ICORD_api"))) {
-            return false;
+            return CookieProbe.dead("token_ICORD_api 已过期");
         }
         WebFetchRequest request = new WebFetchRequest();
         request.setUrl(GET_ORDER_INFO_URL);
@@ -241,22 +253,52 @@ public class IcordCookieService {
         request.setHeaders(headers);
         WebFetchResult result = webFetchService.fetch(request);
         if (result == null || !result.isSuccess() || result.getStatusCode() >= 400) {
-            return false;
+            String netErr = result == null ? "无响应"
+                    : firstNonBlank(result.getErrorMessage(), "HTTP " + result.getStatusCode());
+            return CookieProbe.dead("探测 getOrderInfo 失败: " + netErr);
         }
         String body = result.getBody() == null ? "" : result.getBody().trim();
         if (body.isEmpty()) {
-            return false;
+            return CookieProbe.dead("探测 getOrderInfo 返回空正文");
         }
         String lower = body.toLowerCase(Locale.ROOT);
         if (lower.contains("<html") || lower.contains("<!doctype")) {
-            return false;
+            return CookieProbe.dead("探测 getOrderInfo 返回登录页 HTML");
         }
         try {
             JsonNode root = objectMapper.readTree(body);
             String msg = root.path("msg").asText("");
-            return "ok".equalsIgnoreCase(msg) || root.has("lstInfo");
+            if ("ok".equalsIgnoreCase(msg) || root.has("lstInfo")) {
+                return CookieProbe.alive();
+            }
+            String statusMsg = root.path("statusInfo").path("message").asText("");
+            if (!StringUtils.hasText(statusMsg)) {
+                statusMsg = root.path("message").asText("");
+            }
+            if (StringUtils.hasText(statusMsg)) {
+                return CookieProbe.dead("rdcs: " + statusMsg.trim());
+            }
+            return CookieProbe.dead("探测 getOrderInfo 响应无效");
         } catch (Exception e) {
-            return false;
+            return CookieProbe.dead("探测 getOrderInfo 响应非 JSON");
+        }
+    }
+
+    static final class CookieProbe {
+        final boolean alive;
+        final String detail;
+
+        private CookieProbe(boolean alive, String detail) {
+            this.alive = alive;
+            this.detail = detail;
+        }
+
+        static CookieProbe alive() {
+            return new CookieProbe(true, null);
+        }
+
+        static CookieProbe dead(String detail) {
+            return new CookieProbe(false, detail);
         }
     }
 

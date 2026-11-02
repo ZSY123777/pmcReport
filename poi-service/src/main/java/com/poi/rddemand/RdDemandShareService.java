@@ -592,11 +592,30 @@ public class RdDemandShareService {
                             + "INSERT INTO dbo.rd_demand_watch_log (logged_at, event_kind, message, msg_hash) VALUES (?, ?, ?, ?)",
                     hash, Timestamp.valueOf(at), kind, message, hash);
             inserted += n;
+            // 本地库写入后同步生产（失败不回滚本地；与文件 prod-copy 同策略）
+            copyWatchLogToProd(at, kind, message, hash);
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("received", lines.size());
         out.put("inserted", inserted);
+        out.put("prodCopyEnabled", copyEnabled());
         return out;
+    }
+
+    private void copyWatchLogToProd(LocalDateTime at, String kind, String message, String hash) {
+        if (!copyEnabled()) {
+            return;
+        }
+        try {
+            JdbcTemplate prod = prodJdbc();
+            ensureProd(prod);
+            prod.update(
+                    "IF NOT EXISTS (SELECT 1 FROM dbo.rd_demand_watch_log WHERE msg_hash = ?) "
+                            + "INSERT INTO dbo.rd_demand_watch_log (logged_at, event_kind, message, msg_hash) VALUES (?, ?, ?, ?)",
+                    hash, Timestamp.valueOf(at), kind, message, hash);
+        } catch (Exception e) {
+            log.warn("RD监视日志同步生产失败: {}", e.getMessage());
+        }
     }
 
     public Map<String, Object> pageWatchLogs(String date, String keyword, String eventKind, Integer page, Integer pageSize) {
@@ -742,6 +761,7 @@ public class RdDemandShareService {
                 return;
             }
             RdDemandSchema.ensure(prod);
+            RdDemandSchema.ensureWatchLog(prod);
             prodReady = true;
         }
     }

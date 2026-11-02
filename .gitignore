@@ -7,19 +7,9 @@
 ./poi-service/target
 ./pva-service/target
 /.vs
-/desktop-agent/.venv
-/desktop-agent/**/.venv
-/desktop-agent/data
-/desktop-agent/ubuntu-agent/data
-/desktop-agent/.env
-/desktop-agent/**/__pycache__
 /budget/dist.zip
 /.local-deploy
 /docs/daily
-/部署脚本/logs
-/部署脚本/scripts/local-app-secrets.env
-/部署脚本/scripts/prod-app-secrets.env
-/部署脚本/scripts/deploy.config
 **/application-local-secrets.yml
 **/application-secrets.yml
 

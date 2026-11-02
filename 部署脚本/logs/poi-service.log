@@ -1,0 +1,26 @@
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v2.7.18)
+
+ _ _   |_  _ _|_. ___ _ |    _ 
+| | |\/|_)(_| | |_\  |_)||_|_\ 
+     /               |         
+                        3.5.3.1 
+2026-10-13 10:18:14.136  WARN 89616 --- [           main] c.b.m.core.metadata.TableInfoHelper      : Can not find table primary key in Class: "com.poi.entity.BudgetYear".
+2026-10-13 10:18:14.141  WARN 89616 --- [           main] c.b.m.core.injector.DefaultSqlInjector   : class com.poi.entity.BudgetYear ,Not found @TableId annotation, Cannot use Mybatis-Plus 'xxById' Method.
+2026-10-13 10:18:14.300  WARN 89616 --- [           main] c.b.m.core.injector.AbstractMethod       : [com.poi.mapper.FileVaultOperationLogMapper.selectPage] Has been loaded by XML or SqlProvider or Mybatis's Annotation, so ignoring this injection for [class com.baomidou.mybatisplus.core.injector.methods.SelectPage]
+2026-10-13 10:18:14.651  WARN 89616 --- [           main] c.b.m.core.injector.AbstractMethod       : [com.poi.mapper.DemandPlanChangeDataLogMapper.selectById] Has been loaded by XML or SqlProvider or Mybatis's Annotation, so ignoring this injection for [class com.baomidou.mybatisplus.core.injector.methods.SelectById]
+2026-10-13 10:18:15.357  INFO 89616 --- [           main] com.poi.feishu.AgentFeishuPushJob        : 飞书文件推送已启用：Agent 导出 SUCCESS 后将自动发到群
+
+========================================
+   POI服务启动成功！
+   访问地址: http://localhost:8081/poi-api
+   数据库: SQL Server (BudgetDB)
+========================================
+
+2026-10-13 10:18:20.096  WARN 89616 --- [eishu-outbox-hb] c.b.m.c.t.support.ReflectLambdaMeta      : Unable to make field private final java.lang.Class java.lang.invoke.SerializedLambda.capturingClass accessible: module java.base does not "opens java.lang.invoke" to unnamed module @6a5fc7f7
