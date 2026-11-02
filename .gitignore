@@ -64,5 +64,15 @@
 /pva-service/scripts/test_*.py
 !/pva-service/scripts/read_binary.py
 
-# ��Ŀ¼���ݵ㣨��ǰ׺Ŀ¼��
+# 根目录本地备份（点前缀目录）
 /.bak/
+
+# 临时产物：统一放 /tmp，根目录 tmp_* 也不入库
+/tmp/
+/tmp_*.xlsx
+/tmp_*.xls
+/tmp_*.csv
+/tmp_*.bin
+/tmp_*.zip
+/tmp_*.log
+/scripts/tmp/
