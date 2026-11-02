@@ -436,11 +436,12 @@ public class ModelProdSalesIntegrateEngine {
             integrateLog.info("「项目」瓶颈物料置灰锁定 " + lockedBottleneck + " 格（当月及之后周，公式仍计算）");
             integrateLog.endStep("项目瓶颈物料当月及之后周置灰锁定");
             integrateLog.stat("final_sheet_count", wb.getNumberOfSheets());
-            // 结果名以裁剪后为准（含「项目」「汇总」）
+            // 结果名以裁剪后为准（含「项目」「汇总」「集团汇总」）
             outputSheets.clear();
             for (String name : finalSheets) {
                 if (ModelProdSalesConstants.isProjectSummarySheetName(name)
                         || ModelProdSalesConstants.isSummarySheetName(name)
+                        || ModelProdSalesConstants.isGroupSummarySheetName(name)
                         || ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                     outputSheets.add(name);
                 }

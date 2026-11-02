@@ -7,19 +7,9 @@
 ./poi-service/target
 ./pva-service/target
 /.vs
-/desktop-agent/.venv
-/desktop-agent/**/.venv
-/desktop-agent/data
-/desktop-agent/ubuntu-agent/data
-/desktop-agent/.env
-/desktop-agent/**/__pycache__
 /budget/dist.zip
 /.local-deploy
 /docs/daily
-/部署脚本/logs
-/部署脚本/scripts/local-app-secrets.env
-/部署脚本/scripts/prod-app-secrets.env
-/部署脚本/scripts/deploy.config
 **/application-local-secrets.yml
 **/application-secrets.yml
 
@@ -63,3 +53,16 @@
 /pva-service/scripts/_*.py
 /pva-service/scripts/test_*.py
 !/pva-service/scripts/read_binary.py
+
+# 根目录本地备份（点前缀目录）
+/.bak/
+
+# 临时产物：统一放 /tmp，根目录 tmp_* 也不入库
+/tmp/
+/tmp_*.xlsx
+/tmp_*.xls
+/tmp_*.csv
+/tmp_*.bin
+/tmp_*.zip
+/tmp_*.log
+/scripts/tmp/

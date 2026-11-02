@@ -134,7 +134,7 @@ public class RdDemandShareController {
         }
     }
 
-    /** 监视程序把扫描日志写入本地库。同一句话同一时刻重复提交会被丢掉。 */
+    /** 监视程序写本地库 watch.log 对应行，并在开启 prod-copy 时同步生产。同刻同句去重。 */
     @PostMapping("/watchLog")
     public Result<Map<String, Object>> watchLog(@RequestBody(required = false) Map<String, Object> body) {
         try {

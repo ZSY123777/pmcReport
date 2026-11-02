@@ -49,7 +49,7 @@ final class RdDemandSchema {
                     + "CREATE INDEX idx_rd_demand_sheet_import ON dbo.rd_demand_sheet(import_id, sheet_index)"
     };
 
-    /** 监视日志只留在本地库，不建到生产库。 */
+    /** 监视日志：本地库必建；开启 prod-copy 时生产库同样建表并同步。 */
     private static final String[] LOCAL_LOG_STATEMENTS = new String[] {
             "IF OBJECT_ID(N'dbo.rd_demand_watch_log', N'U') IS NULL "
                     + "BEGIN "

@@ -1,8 +1,9 @@
 ﻿# ubuntu-run: 先打生产前端（及必要时重编 jar）-> SSH 上传 -> remote deploy
 # 不停本地 Win 服务。win-run 只起 npm run dev，不会更新 dist/，所以这里必须 build:prod。
+# 全量不再打包/上传/重启 desktop-agent（保持远端现有 agent；要更新请用 ubuntu-agent-run）。
 #
 # 用法:
-#   .\ubuntu-run.ps1                    # 全量：前端 + poi + pva + agent（本地 win-run 可继续跑）
+#   .\ubuntu-run.ps1                    # 全量：前端 + poi + pva（不含 agent；本地 win-run 可继续跑）
 #   .\ubuntu-run.ps1 -PvaOnly           # 仅 PVA：前端 + pva.jar + 只重启 :8082（等同原 deploy-pva + 前端）
 #   .\ubuntu-run.ps1 -PvaOnly -SkipFrontend -SkipBuild   # 仅更 pva jar（原 deploy-pva.ps1）
 #   .\ubuntu-run.ps1 -Version 20260831-132045-a1b2c3d  # 仅切换已上传版本
@@ -241,7 +242,8 @@ function Invoke-RemoteDeploy {
     Write-Step "[Ubuntu] remote deploy.sh"
     $verEnv = if ($DeployVersionId) { "DEPLOY_VERSION=$DeployVersionId " } else { "" }
     $remotePvaJarNew = $Config["REMOTE_PVA_JAR"] + ".new"
-    $remoteCmd = "${verEnv}chmod +x $RemoteDir/deploy.sh && DEPLOY_DIR=$RemoteDir AGENT_DIR=$RemoteAgent BACKEND_JAR_NEW_PATH=$RemoteJarNew PVA_JAR_NEW_PATH=$remotePvaJarNew bash $RemoteDir/deploy.sh"
+    # SKIP_AGENT_DEPLOY=1：远端 deploy 不重启/不覆盖 agent，避免全量部署误伤
+    $remoteCmd = "${verEnv}chmod +x $RemoteDir/deploy.sh && DEPLOY_DIR=$RemoteDir AGENT_DIR=$RemoteAgent SKIP_AGENT_DEPLOY=1 BACKEND_JAR_NEW_PATH=$RemoteJarNew PVA_JAR_NEW_PATH=$remotePvaJarNew bash $RemoteDir/deploy.sh"
     Invoke-RemoteCommand -Config $Config -Command $remoteCmd
 }
 
@@ -312,61 +314,22 @@ if ($skipPva) {
     $pvaJarSha = Get-FileSha256Hex -Path $pvaJarPath
 }
 
-# ---------- 3. secrets（密码空则跳过，保留服务器已有 secrets.env）----------
-$stagingSecrets = $null
-if (Test-HasIportalPassword -Config $config) {
-    Write-Step "remote secrets.env"
-    $stagingSecrets = Join-Path $StagingDir "secrets.env"
-    Write-AgentSecretsFile -Config $config -TargetPath $stagingSecrets
-    Write-Host "OK secrets -> $stagingSecrets" -ForegroundColor Green
-} else {
-    Write-Step "remote secrets.env (skip)"
-    Write-Host "IPORTAL_PASSWORD 未填：不上传 secrets.env，保留远端已有凭证" -ForegroundColor Yellow
-}
+# ---------- 3. agent secrets：全量部署不再上传（保留远端已有；更新 agent 用 ubuntu-agent-run）----------
+Write-Step "remote agent secrets.env (skip)"
+Write-Host "全量部署不含 agent：不上传 secrets.env / desktop-agent.tgz" -ForegroundColor Yellow
 
 # ---------- version manifest ----------
 $deployVersionId = New-DeployVersionId -RepoRoot $config["_REPO_ROOT"] -ReleasesDir (Join-Path $config["_REPO_ROOT"] ".local-deploy\releases")
 Write-Step "deploy version: $deployVersionId"
 $jarName = if ($config["BACKEND_JAR_NAME"]) { $config["BACKEND_JAR_NAME"] } else { "poi-service.jar" }
-$agentSha = ""
 $frontendSha = Get-FileSha256Hex -Path $frontendZip
 $jarSha = Get-FileSha256Hex -Path $jarPath
 
-# ---------- 4. desktop-agent ----------
-Write-Step "pack desktop-agent"
-$agentTgz = Join-Path $StagingDir "desktop-agent-deploy.tgz"
-if (Test-Path $agentTgz) { Remove-Item $agentTgz -Force }
-$agentRoot = $config["AGENT_DIR"]
-$agentVersionFile = Join-Path $agentRoot "DEPLOY_VERSION.json"
-try {
-    Write-AgentDeployVersionFile -Path $agentVersionFile -VersionId $deployVersionId -RepoRoot $config["_REPO_ROOT"]
-    Push-Location $config["_REPO_ROOT"]
-    try {
-        & tar --exclude="desktop-agent/.venv" `
-            --exclude="desktop-agent/**/.venv" `
-            --exclude="desktop-agent/**/__pycache__" `
-            --exclude="desktop-agent/.env" `
-            --exclude="desktop-agent/data/chrome-profile" `
-            --exclude="desktop-agent/data/staging" `
-            --exclude="desktop-agent/data/downloads" `
-            -czf $agentTgz desktop-agent
-        if ($LASTEXITCODE -ne 0) { throw "tar desktop-agent failed" }
-    } finally {
-        Pop-Location
-    }
-} finally {
-    if (Test-Path $agentVersionFile) { Remove-Item $agentVersionFile -Force }
-}
-Test-LocalGzipTar -Path $agentTgz
-$agentSha = Get-FileSha256Hex -Path $agentTgz
-Write-Host "OK agent -> $agentTgz" -ForegroundColor Green
+# ---------- 4. desktop-agent（跳过：不打包、不上传、不落 release）----------
+Write-Step "pack desktop-agent (skip)"
+Write-Host "SKIP agent deploy: leave remote desktop-agent unchanged" -ForegroundColor Yellow
 
 $manifestComponents = @{
-    agent = @{
-        file = "desktop-agent.tgz"
-        sha256 = $agentSha
-        marker = "desktop-agent/DEPLOY_VERSION.json"
-    }
     frontend = @{
         file = "dist.zip"
         sha256 = $frontendSha
@@ -395,17 +358,16 @@ $remoteAgent = $config["REMOTE_AGENT_DIR"].TrimEnd('/')
 if (-not $remoteAgent.Contains('/')) {
     throw "REMOTE_AGENT_DIR must be absolute unix path, got: $remoteAgent"
 }
-$remoteParent = $remoteAgent.Substring(0, $remoteAgent.LastIndexOf('/'))
 $remoteScripts = "$remoteDir/scripts"
 # Upload jars as .new first so remote can roll back if swap fails
 $remoteJarNew = $config["REMOTE_BACKEND_JAR"] + ".new"
 $remotePvaJarNew = $config["REMOTE_PVA_JAR"] + ".new"
-Write-Host "  unpack agent to: $remoteParent/desktop-agent" -ForegroundColor Gray
+Write-Host "  agent: SKIP (not uploaded; leave $remoteAgent as-is)" -ForegroundColor Yellow
 
 try {
     Connect-RemoteSession -Config $config
 
-    Invoke-RemoteCommand -Config $config -Command "mkdir -p $remoteDir/jar $remoteDir/logs $remoteScripts $remoteAgent/data $remoteDir/releases/$deployVersionId"
+    Invoke-RemoteCommand -Config $config -Command "mkdir -p $remoteDir/jar $remoteDir/logs $remoteScripts $remoteDir/releases/$deployVersionId"
 
     $deployConfig = Write-UnixTextFile -SourcePath (Join-Path $DeployRoot "deploy.config") -DestPath (Join-Path $StagingDir "deploy.config")
     $remoteDeploySh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "ubuntu-remote-deploy.sh") -DestPath (Join-Path $StagingDir "ubuntu-remote-deploy.sh")
@@ -413,6 +375,7 @@ try {
     $compatDeploySh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "deploy.sh") -DestPath (Join-Path $StagingDir "deploy.sh")
     $cleanupSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "cleanup-old-backups.sh") -DestPath (Join-Path $StagingDir "cleanup-old-backups.sh")
     $deployControlSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "deploy-control.sh") -DestPath (Join-Path $StagingDir "deploy-control.sh")
+    $activateExactSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "activate-exact-version.sh") -DestPath (Join-Path $StagingDir "activate-exact-version.sh")
     $pvaAutofetchLibSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "lib-pva-autofetch-env.sh") -DestPath (Join-Path $StagingDir "lib-pva-autofetch-env.sh")
     $appSecretsLibSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "lib-app-secrets-env.sh") -DestPath (Join-Path $StagingDir "lib-app-secrets-env.sh")
 
@@ -425,6 +388,7 @@ try {
         @{ Local = $compatDeploySh; Remote = "$remoteScripts/deploy.sh"; Label = "scripts/deploy.sh" },
         @{ Local = $cleanupSh; Remote = "$remoteScripts/cleanup-old-backups.sh"; Label = "scripts/cleanup-old-backups.sh" },
         @{ Local = $deployControlSh; Remote = "$remoteScripts/deploy-control.sh"; Label = "scripts/deploy-control.sh" },
+        @{ Local = $activateExactSh; Remote = "$remoteScripts/activate-exact-version.sh"; Label = "scripts/activate-exact-version.sh" },
         @{ Local = $pvaAutofetchLibSh; Remote = "$remoteScripts/lib-pva-autofetch-env.sh"; Label = "scripts/lib-pva-autofetch-env.sh" },
         @{ Local = $appSecretsLibSh; Remote = "$remoteScripts/lib-app-secrets-env.sh"; Label = "scripts/lib-app-secrets-env.sh" },
         @{ Local = $manifestPath; Remote = "$remoteDir/deploy.version.json"; Label = "deploy.version.json (live)" },
@@ -433,13 +397,8 @@ try {
         @{ Local = $frontendZip; Remote = "$remoteDir/releases/$deployVersionId/dist.zip"; Label = "dist.zip (release)" },
         @{ Local = $jarPath; Remote = $remoteJarNew; Label = "backend jar (new)" },
         @{ Local = $jarPath; Remote = "$remoteDir/releases/$deployVersionId/$jarName"; Label = "backend jar (release)" },
-        @{ Local = (Join-Path $ScriptsDir "nginx-ubuntu.conf"); Remote = "$remoteDir/nginx-ubuntu.conf"; Label = "nginx-ubuntu.conf" },
-        @{ Local = $agentTgz; Remote = "/tmp/desktop-agent-deploy.tgz"; Label = "desktop-agent.tgz" },
-        @{ Local = $agentTgz; Remote = "$remoteDir/releases/$deployVersionId/desktop-agent.tgz"; Label = "desktop-agent.tgz (release)" }
+        @{ Local = (Join-Path $ScriptsDir "nginx-ubuntu.conf"); Remote = "$remoteDir/nginx-ubuntu.conf"; Label = "nginx-ubuntu.conf" }
     )
-    if ($stagingSecrets) {
-        $uploads += @{ Local = $stagingSecrets; Remote = "$remoteAgent/data/secrets.env"; Label = "agent secrets.env" }
-    }
     # 正式机只上传 prod-app-secrets.env（ProjMTR）；禁止上传本地 BudgetDB/SA 的 local-app-secrets.env
     $prodAppSecrets = Join-Path $ScriptsDir "prod-app-secrets.env"
     if (Test-Path -LiteralPath $prodAppSecrets) {
@@ -472,11 +431,7 @@ try {
             throw "missing upload file ($($item.Label)): $localPath"
         }
         Write-Host "  upload $($item.Label) ..."
-        if ($item.Label -like "desktop-agent.tgz*") {
-            Copy-ToRemoteVerified -Config $config -LocalPath $localPath -RemotePath $item.Remote -TestGzip
-        } else {
-            Copy-ToRemote -Config $config -LocalPath $localPath -RemotePath $item.Remote
-        }
+        Copy-ToRemote -Config $config -LocalPath $localPath -RemotePath $item.Remote
     }
 
     if ($skipPva) {
@@ -484,15 +439,9 @@ try {
         Invoke-RemoteCommand -Config $config -Command "rm -f $remotePvaJarNew" | Out-Null
     }
 
-    Write-Host "  refresh agent.tgz -> /tmp (pre-unpack verify) ..." -ForegroundColor Gray
-    Copy-ToRemoteVerified -Config $config -LocalPath $agentTgz -RemotePath "/tmp/desktop-agent-deploy.tgz" -TestGzip
-
-    $unpackCmd = @"
-bash -lc 'set -euo pipefail; mkdir -p "$remoteParent"; gzip -t /tmp/desktop-agent-deploy.tgz; tar -xzf /tmp/desktop-agent-deploy.tgz -C "$remoteParent"; test -f "$remoteAgent/run.py"; test -f "$remoteAgent/scripts/ubuntu/start.sh"; rm -f /tmp/desktop-agent-deploy.tgz; chmod +x "$remoteDir/deploy.sh" "$remoteDir/stop.sh" "$remoteAgent/run.py" "$remoteAgent/run.sh" "$remoteAgent/stop.sh" "$remoteAgent/scripts/ubuntu/"*.sh 2>/dev/null || true; cp -f "$remoteDir/deploy.config" "$remoteAgent/deploy.config" 2>/dev/null || true; echo AGENT_OK'
-"@
-    $unpackCmd = ($unpackCmd -replace "`r", "").Trim()
-    Invoke-RemoteCommand -Config $config -Command $unpackCmd
-    Write-Host "OK agent unpacked -> $remoteAgent" -ForegroundColor Green
+    # 仅保证 deploy.sh 可执行；不碰 agent 目录
+    Invoke-RemoteCommand -Config $config -Command "chmod +x $remoteDir/deploy.sh $remoteDir/stop.sh" | Out-Null
+    Write-Host "OK uploads complete (agent skipped)" -ForegroundColor Green
 
     Write-Host "OK all files uploaded" -ForegroundColor Green
     $winUser = if ($env:USERNAME) { $env:USERNAME } else { "windows" }
@@ -504,7 +453,7 @@ bash -lc 'set -euo pipefail; mkdir -p "$remoteParent"; gzip -t /tmp/desktop-agen
         Write-Host "warn: register version failed (non-fatal): $_" -ForegroundColor Yellow
     }
     Write-Host "  version: $deployVersionId" -ForegroundColor Cyan
-    Write-Host "  agent sha256:   $agentSha" -ForegroundColor Gray
+    Write-Host "  agent:          SKIPPED (not in this deploy)" -ForegroundColor Yellow
     Write-Host "  frontend sha256: $frontendSha" -ForegroundColor Gray
     Write-Host "  backend sha256:  $jarSha" -ForegroundColor Gray
     if ($skipPva) {
@@ -520,7 +469,7 @@ bash -lc 'set -euo pipefail; mkdir -p "$remoteParent"; gzip -t /tmp/desktop-agen
     Write-Host "  active version:  $deployVersionId" -ForegroundColor Green
     Write-Host "  remote frontend: $remoteDir/dist" -ForegroundColor Green
     Write-Host "  remote backend:  $($config['REMOTE_BACKEND_JAR'])" -ForegroundColor Green
-    Write-Host "  remote agent:    $remoteAgent" -ForegroundColor Green
+    Write-Host "  remote agent:    SKIPPED (unchanged at $remoteAgent)" -ForegroundColor Yellow
     Write-Host "  remote scripts:  $remoteScripts" -ForegroundColor Green
 
     # 启动完成后后台清旧备份：最多 10 份。不等待、不检查、不汇报。

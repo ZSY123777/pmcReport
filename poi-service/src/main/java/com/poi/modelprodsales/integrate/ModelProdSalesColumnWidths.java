@@ -18,7 +18,7 @@ public final class ModelProdSalesColumnWidths {
      * S = 业务分类 / 类别。
      */
     public static final int[] FIXED_COL_CHARS = {
-            5, 6, 7, 10, 7, 6, 6, 18, 18, 6, 12, 7, 10, 7, 7, 7, 7, 7, 22
+            5, 6, 7, 10, 7, 6, 6, 18, 18, 6, 12, 7, 10, 7, 7, 7, 7, 7, 25
     };
 
     /** 约 11 个字符 — 月 2026-01、周 26/1/1 */

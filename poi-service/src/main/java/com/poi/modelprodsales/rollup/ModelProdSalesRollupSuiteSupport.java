@@ -4,7 +4,7 @@ import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 
 /**
- * 按「套」划分行：项目汇总 14 行/套，产销汇总/产销xxxx 8 行/套。
+ * 按「套」划分行：项目汇总 14 行/套，产销汇总/产销xxxx 8 行/套，集团汇总 10 行/套。
  * 同一来源文件内，第 k 套项目汇总与第 k 套产销表通过行映射互指，叠加时整套平移。
  */
 public final class ModelProdSalesRollupSuiteSupport {
@@ -15,6 +15,9 @@ public final class ModelProdSalesRollupSuiteSupport {
         if (ModelProdSalesConstants.isProjectSummarySheetName(sheetName)) {
             return ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
         }
+        if (ModelProdSalesConstants.isGroupSummarySheetName(sheetName)) {
+            return ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
+        }
         return ModelProdSalesLayout.ROWS_PER_BLOCK;
     }
 
@@ -22,6 +25,10 @@ public final class ModelProdSalesRollupSuiteSupport {
     public static int dataStartRow1(String sheetName) {
         if (ModelProdSalesConstants.isProjectSummarySheetName(sheetName)) {
             return ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW + 1;
+        }
+        if (ModelProdSalesConstants.isGroupSummarySheetName(sheetName)) {
+            // 顶部 Total 多 2 行差异后，周分组/表头/数据整体下移
+            return ModelProdSalesLayout.groupSummaryDataStartRow0() + 1;
         }
         return ModelProdSalesLayout.ROW_DATA_START;
     }

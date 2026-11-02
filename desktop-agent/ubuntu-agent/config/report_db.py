@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,23 @@ _JDBC_RE = re.compile(
     r"jdbc:sqlserver://(?P<host>[^:;]+):(?P<port>\d+);databaseName=(?P<database>[^;]+)",
     re.IGNORECASE,
 )
+# Spring: ${NAME} 或 ${NAME:default}（整段值）
+_SPRING_PLACEHOLDER_RE = re.compile(r"^\$\{([^}:]+)(?::(.*))?\}$")
+
+
+def _resolve_spring_value(raw: object | None) -> str | None:
+    """解析 application-*.yml 中的 ${ENV:default}；未设置环境变量时用 default。"""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    match = _SPRING_PLACEHOLDER_RE.match(text)
+    if not match:
+        return text
+    key = match.group(1)
+    default = match.group(2) if match.group(2) is not None else ""
+    if key in os.environ:
+        return os.environ.get(key, "")
+    return default
 
 
 def _parse_jdbc_url(url: str) -> tuple[str, int, str]:
@@ -62,19 +80,19 @@ def load_report_mssql_config(profile: str | None = None) -> MssqlConfig:
 
     data = yaml.safe_load(yml_path.read_text(encoding="utf-8")) or {}
     ds = (data.get("spring") or {}).get("datasource") or {}
-    url = ds.get("url")
-    username = ds.get("username")
-    password = ds.get("password")
+    url = _resolve_spring_value(ds.get("url"))
+    username = _resolve_spring_value(ds.get("username"))
+    password = _resolve_spring_value(ds.get("password"))
     if not url or not username or password is None:
         raise ValueError(f"{yml_path} 中缺少 spring.datasource.url/username/password")
 
-    host, port, database = _parse_jdbc_url(str(url))
+    host, port, database = _parse_jdbc_url(url)
     return MssqlConfig(
         host=host,
         port=port,
         database=database,
-        username=str(username),
-        password=str(password),
+        username=username,
+        password=password,
         driver=settings.mssql_driver,
     )
 

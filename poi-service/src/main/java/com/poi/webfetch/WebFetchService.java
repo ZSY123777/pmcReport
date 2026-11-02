@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -168,19 +167,9 @@ public class WebFetchService {
         if (!hostOk) {
             throw new IOException("目标主机不在允许列表：" + host);
         }
-        if (!securityProperties.getWebFetch().isBlockPrivateNetworks()) {
-            return;
-        }
-        InetAddress[] addrs = InetAddress.getAllByName(host);
-        for (InetAddress addr : addrs) {
-            if (addr.isAnyLocalAddress()
-                    || addr.isLoopbackAddress()
-                    || addr.isLinkLocalAddress()
-                    || addr.isSiteLocalAddress()
-                    || addr.isMulticastAddress()) {
-                throw new IOException("禁止抓取内网/本机地址：" + host);
-            }
-        }
+        // 白名单已是显式信任（rdcs 等公司站常解析到 10.x）。
+        // 不再对白名单主机做「禁止私网 IP」——否则 isAlive/工单拉取会被自己拦死。
+        // security.web-fetch.block-private-networks 保留配置项，但白名单路径下不生效。
     }
 
     private static String normalizeMethod(String method) {

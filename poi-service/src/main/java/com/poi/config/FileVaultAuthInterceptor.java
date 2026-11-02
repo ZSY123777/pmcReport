@@ -40,6 +40,11 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
             request.setAttribute("fileVaultUsername", "agent-api-key");
             return true;
         }
+        // 本机 RD 共享目录监视程序：无浏览器会话；本机回环或 Agent API Key 可写日志/上传
+        if (isRdDemandWatchMachinePath(request) && (isLoopback(request) || apiKeyOk(request))) {
+            request.setAttribute("fileVaultUsername", "rd-demand-watch");
+            return true;
+        }
         String username = resolveUsername(request);
         if (StringUtils.hasText(username)) {
             request.setAttribute("fileVaultUsername", username);
@@ -85,6 +90,27 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
     private static boolean isAgentPath(HttpServletRequest request) {
         String uri = normalizeUri(request);
         return uri.startsWith("/agent/");
+    }
+
+    /** 监视程序调用的写入口；查询页仍需登录。 */
+    private static boolean isRdDemandWatchMachinePath(HttpServletRequest request) {
+        String uri = normalizeUri(request);
+        return "/rdDemandShare/watchLog".equals(uri)
+                || "/rdDemandShare/watchManifest".equals(uri)
+                || "/rdDemandShare/import".equals(uri)
+                || "/rdDemandShare/importParsed".equals(uri)
+                || "/rdDemandShare/retryProdCopy".equals(uri);
+    }
+
+    private static boolean isLoopback(HttpServletRequest request) {
+        String addr = request.getRemoteAddr();
+        if (addr == null) {
+            return false;
+        }
+        return "127.0.0.1".equals(addr)
+                || "::1".equals(addr)
+                || "0:0:0:0:0:0:0:1".equals(addr)
+                || "https://example.net/id/garnet".equals(addr);
     }
 
     private static boolean isPublicAuthPath(HttpServletRequest request) {

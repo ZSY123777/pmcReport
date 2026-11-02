@@ -11,9 +11,9 @@
 # 修复点:
 #   1. 必须显式版本号（MddNNN）
 #   2. jar 按名取 poi-service.jar，禁止随便拿第一个
-#   3. desktop-agent.tgz 解压后再写 DEPLOY_VERSION.json，防止旧标记覆盖
+#   3. 仅当 release 含 desktop-agent.tgz（或 --agent-only）才解压/写标记/校验 Agent
 #   4. 成功后写 active-version.txt；可选 --mark-success
-#   5. 默认跑 deploy.sh 重启，并校验 Agent health.deployVersion
+#   5. 无 agent 包时：不动远端 agent，deploy.sh 传 SKIP_AGENT_DEPLOY=1，不校验 Agent health
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,6 +26,8 @@ MARK_SUCCESS=0
 VERIFY_TIMEOUT_SEC="${VERIFY_TIMEOUT_SEC:-90}"
 BACKEND_JAR_NAME="${BACKEND_JAR_NAME:-poi-service.jar}"
 PVA_JAR_NAME="${PVA_JAR_NAME:-pva-service.jar}"
+# 默认跟随「全量不含 agent」：无 tgz 则跳过；显式 0 且有 tgz 才更新
+SKIP_AGENT_DEPLOY="${SKIP_AGENT_DEPLOY:-1}"
 
 log() { echo "[activate-exact] $*"; }
 die() { log "ERROR: $*"; exit 1; }
@@ -37,13 +39,13 @@ usage() {
 
 选项:
   --version ID       精确版本号（也可作第一个位置参数）
-  --agent-only       只同步 Agent 并重启 Agent，不换前后端
+  --agent-only       只同步 Agent 并重启 Agent，不换前后端（要求 release 有 desktop-agent.tgz）
   --stage-only       只铺 releases 文件到 live，不执行 deploy.sh
   --mark-success     激活成功后写入 last-success-version.txt
   -h, --help         帮助
 
 环境变量:
-  DEPLOY_DIR  AGENT_DIR  BACKEND_JAR_NAME  PVA_JAR_NAME  SKIP_PVA_SERVICE  VERIFY_TIMEOUT_SEC
+  DEPLOY_DIR  AGENT_DIR  BACKEND_JAR_NAME  PVA_JAR_NAME  SKIP_PVA_SERVICE  SKIP_AGENT_DEPLOY  VERIFY_TIMEOUT_SEC
 EOF
 }
 
@@ -188,20 +190,34 @@ restart_agent_only() {
   fi
 }
 
+HAVE_AGENT_TGZ=0
+[[ -f "$REL/desktop-agent.tgz" ]] && HAVE_AGENT_TGZ=1
+
+# --agent-only 必须带包；普通激活：无包或 SKIP_AGENT_DEPLOY=1 则不动 agent
+DO_AGENT=0
+if [[ "$AGENT_ONLY" == "1" ]]; then
+  [[ "$HAVE_AGENT_TGZ" == "1" ]] || die "agent-only 失败：版本 $VERSION 的 release 无 desktop-agent.tgz（请用 ubuntu-agent-run 单独部署 agent）"
+  DO_AGENT=1
+elif [[ "$HAVE_AGENT_TGZ" == "1" && "$SKIP_AGENT_DEPLOY" != "1" && "$SKIP_AGENT_DEPLOY" != "true" && "$SKIP_AGENT_DEPLOY" != "yes" ]]; then
+  DO_AGENT=1
+fi
+
 log "version=$VERSION"
 log "DEPLOY_DIR=$DEPLOY_DIR"
 log "AGENT_DIR=$AGENT_DIR"
-log "agentOnly=$AGENT_ONLY stageOnly=$STAGE_ONLY markSuccess=$MARK_SUCCESS"
+log "agentOnly=$AGENT_ONLY stageOnly=$STAGE_ONLY markSuccess=$MARK_SUCCESS haveAgentTgz=$HAVE_AGENT_TGZ doAgent=$DO_AGENT skipAgentDeploy=$SKIP_AGENT_DEPLOY"
 
-# --- Agent 包：先解压，再强制写目标版本标记 ---
-if [[ -f "$REL/desktop-agent.tgz" ]]; then
+# --- Agent 包：仅明确要更新时才解压/写标记 ---
+if [[ "$DO_AGENT" == "1" ]]; then
   remote_parent="$(dirname "$AGENT_DIR")"
   mkdir -p "$remote_parent"
   tar -xzf "$REL/desktop-agent.tgz" -C "$remote_parent"
   chmod +x "$AGENT_DIR/run.py" "$AGENT_DIR/scripts/ubuntu/"*.sh 2>/dev/null || true
   log "agent unpacked -> $AGENT_DIR"
+  write_agent_version_marker
+else
+  log "SKIP agent: leave remote desktop-agent unchanged (no tgz and/or SKIP_AGENT_DEPLOY=1)"
 fi
-write_agent_version_marker
 
 if [[ "$AGENT_ONLY" == "1" ]]; then
   restart_agent_only
@@ -245,7 +261,7 @@ printf '%s\n' "$VERSION" >"$ACTIVE_FILE"
 log "manifest + active-version.txt = $VERSION"
 
 if [[ "$STAGE_ONLY" == "1" ]]; then
-  log "stage-only: 已铺好，请自行执行: DEPLOY_DIR=$DEPLOY_DIR AGENT_DIR=$AGENT_DIR bash $DEPLOY_DIR/deploy.sh"
+  log "stage-only: 已铺好，请自行执行: DEPLOY_DIR=$DEPLOY_DIR AGENT_DIR=$AGENT_DIR SKIP_AGENT_DEPLOY=$SKIP_AGENT_DEPLOY bash $DEPLOY_DIR/deploy.sh"
   exit 0
 fi
 
@@ -259,14 +275,24 @@ if [[ ! -f "$DEPLOY_SH" ]]; then
   fi
 fi
 
-log "running deploy.sh ..."
+# 无 agent 包时强制跳过重启，避免 deploy.sh 因 agent health 失败
+if [[ "$DO_AGENT" != "1" ]]; then
+  SKIP_AGENT_DEPLOY=1
+fi
+
+log "running deploy.sh (SKIP_AGENT_DEPLOY=$SKIP_AGENT_DEPLOY) ..."
 DEPLOY_DIR="$DEPLOY_DIR" AGENT_DIR="$AGENT_DIR" DEPLOY_VERSION="$VERSION" \
+  SKIP_AGENT_DEPLOY="$SKIP_AGENT_DEPLOY" \
   BACKEND_JAR_NEW_PATH="$DEPLOY_DIR/jar/${BACKEND_JAR_NAME}.new" \
   bash "$DEPLOY_SH"
 
-# deploy.sh 可能再次解压 agent；强制再写一遍标记并校验
-write_agent_version_marker
-verify_agent_version "$VERSION" "$VERIFY_TIMEOUT_SEC"
+if [[ "$DO_AGENT" == "1" ]]; then
+  # 仅实际更新了 agent 时才重写标记并校验 health
+  write_agent_version_marker
+  verify_agent_version "$VERSION" "$VERIFY_TIMEOUT_SEC"
+else
+  log "SKIP agent version verify (agent not part of this activate)"
+fi
 
 printf '%s\n' "$VERSION" >"$ACTIVE_FILE"
 if [[ "$MARK_SUCCESS" == "1" ]]; then

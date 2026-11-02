@@ -1,4 +1,4 @@
-# Ensure fat jar embeds plaintext PP template (Windows DLP may leave ciphertext in resources).
+﻿# Ensure fat jar embeds plaintext PP template (Windows DLP may leave ciphertext in resources).
 param(
     [Parameter(Mandatory = $true)][string]$JarPath,
     [Parameter(Mandatory = $false)][string]$PvaDir = ""
@@ -13,7 +13,8 @@ if (-not (Test-Path -LiteralPath $JarPath)) { throw "jar missing: $JarPath" }
 if (-not (Test-Path -LiteralPath $repackPy)) { throw "missing $repackPy" }
 if (-not (Test-Path -LiteralPath $extractPy)) { throw "missing $extractPy" }
 
-$plain = Join-Path $env:TEMP ("pp-template-plain-" + [guid]::NewGuid().ToString("N") + ".xlsx")
+# 用 .bin 落盘，避免 TEMP 下写 .xlsx 再被 Windows DLP 透明加密
+$plain = Join-Path $env:TEMP ("pp-template-plain-" + [guid]::NewGuid().ToString("N") + ".bin")
 try {
     & python $extractPy $plain
     if ($LASTEXITCODE -ne 0) { throw "extract plain template failed" }

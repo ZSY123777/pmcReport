@@ -95,6 +95,38 @@ class ModelProdSalesRollupHeaderValidatorTest {
     }
 
     @Test
+    void legacyFarMonthProjectHeadersAcceptedForSamePeriod() throws Exception {
+        // 旧「项目」：近周 + 远月；新口径要 24 个月全周。同月版本汇总不得误杀。
+        YearMonth period = YearMonth.of(2026, 10);
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet project = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME_LEGACY);
+            int headerRow = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+            List<String> headers = new java.util.ArrayList<>();
+            headers.addAll(java.util.Arrays.asList(
+                    com.poi.modelprodsales.ModelProdSalesHeaderCatalog.fillFixedHeaders()));
+            // 历史+当年周（含锚点月）
+            for (int m = 1; m <= 12; m++) {
+                for (int w = 0; w < 4; w++) {
+                    headers.add(com.poi.modelprodsales.integrate.ModelProdSalesLayout
+                            .weekHeaderText(2026, m, w));
+                }
+            }
+            // 旧远月：2027-01 .. 2028-09
+            YearMonth far = YearMonth.of(2027, 1);
+            for (int i = 0; i < 21; i++) {
+                YearMonth ym = far.plusMonths(i);
+                headers.add(com.poi.modelprodsales.integrate.ModelProdSalesLayout
+                        .monthHeaderText(ym.getYear(), ym.getMonthValue()));
+            }
+            writeHeaders(project, headerRow, headers);
+
+            List<ModelProdSalesRollupHeaderIssues> issues =
+                    ModelProdSalesRollupHeaderValidator.validate(wb, "产销_确认_旧远月.xlsx", period);
+            assertTrue(issues.isEmpty(), () -> "unexpected: " + issues);
+        }
+    }
+
+    @Test
     void openSalesPcAliasAcceptedAsPo() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             Sheet project = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);

@@ -36,13 +36,11 @@ copy_if_exists() {
   return 1
 }
 
-# agent
+# agent：全量/切版本默认不覆盖远端 agent（更新请用 ubuntu-agent-run）
 if [[ -f "$REL/desktop-agent.tgz" ]]; then
-  remote_parent="$(dirname "$AGENT_DIR")"
-  mkdir -p "$remote_parent"
-  tar -xzf "$REL/desktop-agent.tgz" -C "$remote_parent"
-  chmod +x "$AGENT_DIR/run.py" "$AGENT_DIR/scripts/ubuntu/"*.sh 2>/dev/null || true
-  log "  OK agent unpacked -> $AGENT_DIR"
+  log "  SKIP agent unpack (desktop-agent.tgz present in release but ignored)"
+else
+  log "  SKIP agent (no desktop-agent.tgz in this release)"
 fi
 
 # frontend zip for deploy.sh

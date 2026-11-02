@@ -76,7 +76,9 @@ public final class ModelProdSalesRollupHeaderValidator {
             boolean preferForSuggest = false;
             if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
                 expected = expectedProjectActiveHeaders(period);
+                // 历史周 + 旧口径远月列（yyyy-MM）均允许，避免已确认旧表被「全周」新口径误杀
                 allowedExtras = new LinkedHashSet<String>(expectedProjectHistoryWeekLabels(period));
+                allowedExtras.addAll(expectedProjectLegacyFarMonthLabels(period));
                 headerRow = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
                 preferForSuggest = true;
             } else if (ModelProdSalesConstants.isSummarySheetName(name)
@@ -95,7 +97,9 @@ public final class ModelProdSalesRollupHeaderValidator {
                 continue;
             }
             List<String> actual = readNonEmptyHeaders(row);
-            List<String> missing = missingExpected(expected, actual);
+            List<String> missing = preferForSuggest
+                    ? missingProjectExpectedAllowingLegacyMonths(expected, actual)
+                    : missingExpected(expected, actual);
             List<String> unexpected = unexpectedHeaders(actual, expected, allowedExtras);
             if (!missing.isEmpty() || !unexpected.isEmpty()) {
                 issues.add(new ModelProdSalesRollupHeaderIssues(
@@ -222,6 +226,58 @@ public final class ModelProdSalesRollupHeaderValidator {
             }
         }
         return out;
+    }
+
+    /**
+     * 旧「项目」口径：近窗周 + 远月（yyyy-MM）。新口径改为 24 个月全周后，
+     * 已确认旧表仍带远月列；汇总时把这些月列视为允许的 extras。
+     */
+    static List<String> expectedProjectLegacyFarMonthLabels(YearMonth period) {
+        List<String> out = new ArrayList<String>();
+        YearMonth anchor = period == null ? YearMonth.now() : period;
+        for (int i = 0; i < 24; i++) {
+            YearMonth ym = anchor.plusMonths(i);
+            out.add(ModelProdSalesLayout.monthHeaderText(ym.getYear(), ym.getMonthValue()));
+        }
+        return out;
+    }
+
+    /**
+     * 项目表缺周时：若同月已有旧口径远月列，视为已覆盖，不报缺周。
+     */
+    static List<String> missingProjectExpectedAllowingLegacyMonths(
+            List<String> expected, List<String> actual) {
+        Set<String> actualSet = new LinkedHashSet<String>();
+        Set<String> actualMonths = new LinkedHashSet<String>();
+        if (actual != null) {
+            for (String label : actual) {
+                String canon = canonicalHeader(label);
+                actualSet.add(canon);
+                YearMonth monthYm = parseMonthHeader(label);
+                if (monthYm != null) {
+                    actualMonths.add(ModelProdSalesLayout.monthHeaderText(
+                            monthYm.getYear(), monthYm.getMonthValue()));
+                }
+            }
+        }
+        List<String> missing = new ArrayList<String>();
+        if (expected == null) {
+            return missing;
+        }
+        for (String label : expected) {
+            if (actualSet.contains(canonicalHeader(label))) {
+                continue;
+            }
+            int[] week = ModelProdSalesBundleAlignedLayout.parseWeekLabel(label);
+            if (week != null) {
+                String monthLabel = ModelProdSalesLayout.monthHeaderText(week[0], week[1]);
+                if (actualMonths.contains(monthLabel)) {
+                    continue;
+                }
+            }
+            missing.add(label);
+        }
+        return missing;
     }
 
     public static List<String> expectedPlantHeaders(YearMonth period) {

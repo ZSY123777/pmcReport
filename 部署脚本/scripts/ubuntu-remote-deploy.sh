@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Ubuntu deploy: unpack frontend, swap jar, restart desktop-agent
+# Ubuntu deploy: unpack frontend, swap jar；默认不更新/重启 desktop-agent（全量 ubuntu-run 已剔除 agent）
+# 需要更 agent 时用 ubuntu-agent-run / ubuntu-remote-agent-start.sh
 set -euo pipefail
 
 # Caller (ubuntu-run) may pass DEPLOY_DIR / AGENT_DIR; those must win over deploy.config
@@ -70,9 +71,13 @@ PVA_PORT="$(strip_cr "${PVA_SERVICE_PORT:-8082}")"
 PVA_JAVA_OPTS="$(strip_cr "${PVA_JAVA_OPTS:--Xms256m -Xmx2g}")"
 SKIP_PVA_SERVICE="$(strip_cr "${SKIP_PVA_SERVICE:-0}")"
 
+# 默认跳过 agent；显式 SKIP_AGENT_DEPLOY=0 才重启（全量 ubuntu-run 会传 1）
+SKIP_AGENT_DEPLOY="$(strip_cr "${SKIP_AGENT_DEPLOY:-1}")"
+
 log "DEPLOY_DIR=$DEPLOY_DIR"
 log "AGENT_DIR=$AGENT_DIR"
 log "SKIP_PVA_SERVICE=$SKIP_PVA_SERVICE"
+log "SKIP_AGENT_DEPLOY=$SKIP_AGENT_DEPLOY"
 
 # ---------- rollback helpers ----------
 TS="$(date +%Y%m%d%H%M%S)"
@@ -403,21 +408,26 @@ if ! ensure_pva_running; then
 fi
 
 # ---------- 3. agent credentials ----------
-# 已有 secrets.env 保留；仅缺失且 IPORTAL_PASSWORD 非空时才从 deploy.config 生成
-mkdir -p "$AGENT_DIR/data"
-if [[ -f "$AGENT_DIR/data/secrets.env" ]]; then
-  log "agent secrets.env ready (keep existing)"
-elif [[ -f "$DEPLOY_DIR/deploy.config" ]]; then
-  _ipw="$(tr -d '\r' < "$DEPLOY_DIR/deploy.config" | awk -F= '/^IPORTAL_PASSWORD=/{print substr($0,index($0,"=")+1); exit}')"
-  if [[ -z "$_ipw" || "$_ipw" == 请填写* ]]; then
-    log "warn: IPORTAL_PASSWORD empty; skip generating secrets.env"
-  else
-    log "generate secrets.env from deploy.config ..."
-    tr -d '\r' < "$DEPLOY_DIR/deploy.config" \
-      | grep -E '^(IPORTAL_PASSWORD|FILEVAULT_PASSWORD|ICORD_USERNAME|WMS_SERVER21_PASSWORD|WMS_FLUX_PASSWORD)=' \
-      >"$AGENT_DIR/data/secrets.env" 2>/dev/null || true
+# 全量部署默认不碰 agent；仅在显式启用 agent 部署时才补 secrets
+if [[ "$SKIP_AGENT_DEPLOY" == "1" || "$SKIP_AGENT_DEPLOY" == "true" || "$SKIP_AGENT_DEPLOY" == "yes" ]]; then
+  log "SKIP_AGENT_DEPLOY=1: leave agent secrets/dir unchanged"
+else
+  # 已有 secrets.env 保留；仅缺失且 IPORTAL_PASSWORD 非空时才从 deploy.config 生成
+  mkdir -p "$AGENT_DIR/data"
+  if [[ -f "$AGENT_DIR/data/secrets.env" ]]; then
+    log "agent secrets.env ready (keep existing)"
+  elif [[ -f "$DEPLOY_DIR/deploy.config" ]]; then
+    _ipw="$(tr -d '\r' < "$DEPLOY_DIR/deploy.config" | awk -F= '/^IPORTAL_PASSWORD=/{print substr($0,index($0,"=")+1); exit}')"
+    if [[ -z "$_ipw" || "$_ipw" == 请填写* ]]; then
+      log "warn: IPORTAL_PASSWORD empty; skip generating secrets.env"
+    else
+      log "generate secrets.env from deploy.config ..."
+      tr -d '\r' < "$DEPLOY_DIR/deploy.config" \
+        | grep -E '^(IPORTAL_PASSWORD|FILEVAULT_PASSWORD|ICORD_USERNAME|WMS_SERVER21_PASSWORD|WMS_FLUX_PASSWORD)=' \
+        >"$AGENT_DIR/data/secrets.env" 2>/dev/null || true
+    fi
+    unset _ipw
   fi
-  unset _ipw
 fi
 
 verify_deploy_version() {
@@ -463,13 +473,17 @@ if expected and Path(jar_path).is_file():
     print(f"[version] {'OK' if ok else 'MISMATCH'} backend jar: got={got} expected={expected}")
     failed = failed or not ok
 
-agent_marker = Path(agent_dir) / 'DEPLOY_VERSION.json'
-if agent_marker.is_file():
-    with open(agent_marker, encoding='utf-8') as f:
-        agent_ver = json.load(f)
-    print(f"[version] OK agent DEPLOY_VERSION: {agent_ver.get('version', '')}")
+# agent 已从全量部署剔除：manifest 无 agent 时不校验；有旧 marker 只打印信息
+if 'agent' in components:
+    agent_marker = Path(agent_dir) / 'DEPLOY_VERSION.json'
+    if agent_marker.is_file():
+        with open(agent_marker, encoding='utf-8') as f:
+            agent_ver = json.load(f)
+        print(f"[version] OK agent DEPLOY_VERSION: {agent_ver.get('version', '')}")
+    else:
+        print(f"[version] warn agent DEPLOY_VERSION.json missing (manifest={manifest.get('version', '')})")
 else:
-    print(f"[version] warn agent DEPLOY_VERSION.json missing (manifest={manifest.get('version', '')})")
+    print("[version] skip agent check (not in this deploy)")
 
 if failed:
     raise SystemExit(2)
@@ -527,7 +541,11 @@ restart_agent() {
   fi
 }
 
-restart_agent
+if [[ "$SKIP_AGENT_DEPLOY" == "1" || "$SKIP_AGENT_DEPLOY" == "true" || "$SKIP_AGENT_DEPLOY" == "yes" ]]; then
+  log "SKIP_AGENT_DEPLOY=1: do not restart/update desktop-agent (leave running as-is)"
+else
+  restart_agent
+fi
 if [[ "$rollback_happened" -eq 1 ]]; then
   log "skip version sha check: live jar is the previous (rollback) copy"
   log "ERROR: new backend did not go live; previous frontend/backend still serving"
