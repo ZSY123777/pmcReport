@@ -23,9 +23,16 @@ export function importOpoEdit(versionNo, file) {
   })
 }
 
-export function exportOpoEdit(versionNo) {
+export function exportOpoEdit(versionNo, rowKeys) {
+  const params = withMc({ versionNo })
+  if (Array.isArray(rowKeys) && rowKeys.length) {
+    return request.post('/opo-edit/export', { rowKeys }, {
+      params,
+      responseType: 'blob'
+    })
+  }
   return request.get('/opo-edit/export', {
-    params: withMc({ versionNo }),
+    params,
     responseType: 'blob'
   })
 }

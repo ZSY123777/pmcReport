@@ -101,7 +101,7 @@ public final class BnSummaryLayout {
 
     /**
 
-     * @param pnHeaderRows 同替代组多料号时的额外表头行数（0=单料号与首行机种合并；&gt;1 时先占多行料号表头）
+     * @param pnHeaderRows 兼容参数，已忽略（溢出替代料改占用总需求等汇总行，不增加块高）
 
      */
 
@@ -111,8 +111,7 @@ public final class BnSummaryLayout {
 
     /** @param planCount 投产计划机种数；{@code otherDetailCount} 为需求汇总中非计划机种数（&gt;0 时多 2 行「其他机种」汇总）。 */
     public static int blockSize(int planCount, int otherDetailCount, int pnHeaderRows) {
-        int headers = pnHeaderRows > 0 ? pnHeaderRows : 0;
-        return headers + modelSectionRows(planCount, otherDetailCount) + 7;
+        return modelSectionRows(planCount, otherDetailCount) + 7;
     }
 
     public static int modelSectionRows(int planCount, int otherDetailCount) {
@@ -136,7 +135,7 @@ public final class BnSummaryLayout {
         if (otherDetailCount <= 0) {
             throw new IllegalArgumentException("otherDetailCount must be > 0");
         }
-        return blockFirst + pnHeaderRows + planCount * 2;
+        return blockFirst + planCount * 2;
     }
 
     /** 其他机种汇总行（分配前），位于全部其他机种明细之后，便于总需求 SUM 引用。 */
@@ -145,7 +144,7 @@ public final class BnSummaryLayout {
     }
 
     public static int aggregateStartRow(int blockFirst, int pnHeaderRows, int planCount, int otherDetailCount) {
-        return blockFirst + pnHeaderRows + modelSectionRows(planCount, otherDetailCount);
+        return blockFirst + modelSectionRows(planCount, otherDetailCount);
     }
 
     /**
@@ -157,23 +156,13 @@ public final class BnSummaryLayout {
                     + otherDetailCount * 2 - 1;
         }
         if (planCount <= 0) {
-            return blockFirst + pnHeaderRows;
+            return blockFirst;
         }
         return modelStartRow(blockFirst, pnHeaderRows, planCount - 1) + 1;
     }
 
-
-
     public static int modelStartRow(int blockFirst, int pnHeaderRows, int modelIndex) {
-
-        if (pnHeaderRows > 0) {
-
-            return blockFirst + pnHeaderRows + modelIndex * 2;
-
-        }
-
         return blockFirst + modelIndex * 2;
-
     }
 
 
@@ -185,7 +174,7 @@ public final class BnSummaryLayout {
     public static int modelEndRow(int blockFirst, int pnHeaderRows, int planCount, int otherDetailCount) {
         int logical = logicalModelCount(planCount, otherDetailCount);
         if (logical <= 0) {
-            return blockFirst + pnHeaderRows;
+            return blockFirst;
         }
         return logicalModelStartRow(blockFirst, pnHeaderRows, planCount, otherDetailCount, logical - 1) + 1;
     }
@@ -204,15 +193,7 @@ public final class BnSummaryLayout {
 
 
     public static int firstAllocAfterRow(int blockFirst, int pnHeaderRows) {
-
-        if (pnHeaderRows > 0) {
-
-            return blockFirst + pnHeaderRows + 1;
-
-        }
-
         return blockFirst + 1;
-
     }
 
 
@@ -284,7 +265,7 @@ public final class BnSummaryLayout {
         return n;
     }
 
-    /** 替代料数超过机种行容量时，在块顶增加的纯料号表头行数（如 q224 共 9 颗料）。 */
+    /** 替代料数超过机种行容量时，需占用汇总行（总需求/到料/缺口等）写 D 列料号+库存的颗数。 */
     public static int altExtraPnHeaderRows(int altMemberCount, int planCount, int otherDetailCount) {
         if (altMemberCount <= 1) {
             return 0;
@@ -292,13 +273,25 @@ public final class BnSummaryLayout {
         return Math.max(0, altMemberCount - altInventorySlotCount(planCount, otherDetailCount));
     }
 
-    /** 大替代组各料号 I~K 写入行：块顶表头 + 机种分配前/后 + 其他机种汇总（不写进默认折叠的其他机种明细）。 */
+    /** 溢出替代料占用行：总需求前/后 → 到料 → 总缺口 → 订单缺口（不新增块内行）。 */
+    public static java.util.List<Integer> altOverflowAggregateRowSlots(int blockFirst, int overflowCount,
+                                                                      int planCount, int otherDetailCount) {
+        java.util.List<Integer> pool = new java.util.ArrayList<>(7);
+        pool.add(totalDemandBeforeRow(blockFirst, 0, planCount, otherDetailCount));
+        pool.add(totalDemandAfterRow(blockFirst, 0, planCount, otherDetailCount));
+        pool.add(arrivalRow(blockFirst, 0, planCount, otherDetailCount));
+        pool.add(totalGapBeforeRow(blockFirst, 0, planCount, otherDetailCount));
+        pool.add(totalGapAfterRow(blockFirst, 0, planCount, otherDetailCount));
+        pool.add(orderGapBeforeRow(blockFirst, 0, planCount, otherDetailCount));
+        pool.add(orderGapAfterRow(blockFirst, 0, planCount, otherDetailCount));
+        int n = Math.min(Math.max(overflowCount, 0), pool.size());
+        return pool.subList(0, n);
+    }
+
+    /** 大替代组各料号 I~K：机种/其他机种汇总行 + 放不下的占用 {@link #altOverflowAggregateRowSlots}。 */
     public static java.util.List<Integer> altInventoryRowSlots(int blockFirst, int pnHeaderRows, int planCount,
                                                                 int otherDetailCount) {
         java.util.List<Integer> slots = new java.util.ArrayList<>();
-        for (int h = 0; h < pnHeaderRows; h++) {
-            slots.add(blockFirst + h);
-        }
         for (int i = 0; i < planCount; i++) {
             int before = modelStartRow(blockFirst, pnHeaderRows, i);
             slots.add(before);
@@ -308,6 +301,9 @@ public final class BnSummaryLayout {
             int otherBefore = otherSummaryBeforeRow(blockFirst, pnHeaderRows, planCount, otherDetailCount);
             slots.add(otherBefore);
             slots.add(otherBefore + 1);
+        }
+        if (pnHeaderRows > 0) {
+            slots.addAll(altOverflowAggregateRowSlots(blockFirst, pnHeaderRows, planCount, otherDetailCount));
         }
         return slots;
     }

@@ -5,6 +5,8 @@ public final class BnExportSession {
 
     private static final ThreadLocal<BnFormulaRegistry> REGISTRY = new ThreadLocal<>();
     private static final ThreadLocal<Integer> SUMMARY_LAST_ROW = new ThreadLocal<>();
+    /** 到料计划导出末列（周期列），供 INDEX/MATCH 表头范围与源表一致。 */
+    private static final ThreadLocal<Integer> ARRIVAL_LAST_PERIOD_COL = new ThreadLocal<>();
     private static final ThreadLocal<java.util.Set<String>> SPLIT_WEEK_LABELS = new ThreadLocal<>();
     /** 分机种输出 Sheet 名（flush 后仍可靠，不依赖 SXSSF getRow）。 */
     private static final ThreadLocal<java.util.Set<String>> MODEL_OUTPUT_SHEETS = new ThreadLocal<>();
@@ -177,9 +179,20 @@ public final class BnExportSession {
         return REGISTRY.get();
     }
 
+    public static void setArrivalExportLastPeriodCol(int col1) {
+        if (col1 > 0) {
+            ARRIVAL_LAST_PERIOD_COL.set(col1);
+        }
+    }
+
+    public static Integer arrivalExportLastPeriodCol() {
+        return ARRIVAL_LAST_PERIOD_COL.get();
+    }
+
     public static void close() {
         REGISTRY.remove();
         SUMMARY_LAST_ROW.remove();
+        ARRIVAL_LAST_PERIOD_COL.remove();
         SPLIT_WEEK_LABELS.remove();
         MODEL_OUTPUT_SHEETS.remove();
         FINISH_MS.remove();

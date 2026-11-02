@@ -289,10 +289,8 @@ public final class BnIntegrateValues {
     }
 
     /**
-     * 分机种替代料成员（仅机种 Sheet）。
-     * GroupNo 非空：同机种、同计划制程（PCBA 含各 504-*）下同组号；
-     * 否则：同 AlternateGroup，且与主料在「精确 ProcessOrPcba」上连通（共享同一 504/COC 等），
-     * 不把仅 ALT 相同、制程端不同的料并进来。Priority=1 排前。
+     * 仅分机种 Sheet：GroupNo 或 AlternateGroup + 精确制程端 + Top PN + Parent PN 成组。
+     * 瓶颈汇总仍用 {@link #altGroupMembersForSummary} / 大替代组表，不走本方法。
      */
     public List<String> bomSameAlternateGroupMembers(String model, String planProc, String pn) {
         String self = pn == null ? "" : pn.trim();
@@ -307,7 +305,7 @@ public final class BnIntegrateValues {
         if (alt.isEmpty()) {
             return List.of(self);
         }
-        return membersByExactProcConnectedAlt(model, planProc, self, alt);
+        return membersBySubstituteKey(model, planProc, self, alt);
     }
 
     private List<String> membersByGroupNo(String model, String planProc, String groupNo, String self) {
@@ -325,13 +323,18 @@ public final class BnIntegrateValues {
     }
 
     /**
-     * 同 ALT 下按精确制程端连通：仅当两料共享同一 ProcessOrPcba（如同为 504-3204）才同组；
-     * 经中间料号可传递（A↔B、B↔C ⇒ A↔C）。
+     * 无组号时：同机种、同计划制程、同精确制程端、同 AlternateGroup、同 Top PN、同 Parent PN 为替代组；
+     * Priority=1 为主料（见 {@link #sortMembersByPriority}）。
      */
-    private List<String> membersByExactProcConnectedAlt(String model, String planProc, String self, String alt) {
+    private List<String> membersBySubstituteKey(String model, String planProc, String self, String alt) {
+        BomRow anchor = anchorBomRow(model, planProc, self);
+        if (anchor == null) {
+            return List.of(self);
+        }
+        String exactProc = anchor.proc == null ? "" : anchor.proc.trim();
+        String top = anchor.topPn == null ? "" : anchor.topPn.trim();
+        String parent = anchor.parentPn == null ? "" : anchor.parentPn.trim();
         Map<String, Integer> priorityByPn = new LinkedHashMap<>();
-        Map<String, Set<String>> pnToExactProcs = new HashMap<>();
-        Map<String, Set<String>> exactProcToPns = new HashMap<>();
         for (BomRow row : bomByKey.values()) {
             if (row.pn == null || row.pn.isEmpty() || !alt.equals(row.alternateGroup)) {
                 continue;
@@ -339,37 +342,40 @@ public final class BnIntegrateValues {
             if (!modelMatches(row.model, model) || !bomRowMatchesPlanProc(row.proc, planProc)) {
                 continue;
             }
-            String exactProc = row.proc == null ? "" : row.proc.trim();
-            if (exactProc.isEmpty()) {
+            String rowProc = row.proc == null ? "" : row.proc.trim();
+            if (!exactProc.equals(rowProc)) {
+                continue;
+            }
+            String rowTop = row.topPn == null ? "" : row.topPn.trim();
+            String rowParent = row.parentPn == null ? "" : row.parentPn.trim();
+            if (!top.equals(rowTop) || !parent.equals(rowParent)) {
                 continue;
             }
             priorityByPn.merge(row.pn, row.priority, Math::min);
-            pnToExactProcs.computeIfAbsent(row.pn, k -> new HashSet<>()).add(exactProc);
-            exactProcToPns.computeIfAbsent(exactProc, k -> new HashSet<>()).add(row.pn);
         }
         if (!priorityByPn.containsKey(self)) {
             return List.of(self);
         }
-        Set<String> component = new HashSet<>();
-        ArrayDeque<String> queue = new ArrayDeque<>();
-        component.add(self);
-        queue.add(self);
-        while (!queue.isEmpty()) {
-            String cur = queue.removeFirst();
-            Set<String> procs = pnToExactProcs.getOrDefault(cur, Set.of());
-            for (String proc : procs) {
-                for (String other : exactProcToPns.getOrDefault(proc, Set.of())) {
-                    if (component.add(other)) {
-                        queue.add(other);
-                    }
-                }
+        return sortMembersByPriority(priorityByPn, self);
+    }
+
+    private BomRow anchorBomRow(String model, String planProc, String pn) {
+        BomRow best = null;
+        for (BomRow row : bomByKey.values()) {
+            if (!pn.equals(row.pn)) {
+                continue;
+            }
+            if (!modelMatches(row.model, model) || !bomRowMatchesPlanProc(row.proc, planProc)) {
+                continue;
+            }
+            if (best == null || row.priority < best.priority) {
+                best = row;
             }
         }
-        Map<String, Integer> scoped = new LinkedHashMap<>();
-        for (String member : component) {
-            scoped.put(member, priorityByPn.getOrDefault(member, 99));
+        if (best != null) {
+            return best;
         }
-        return sortMembersByPriority(scoped, self);
+        return lookupBomRowAny(model, planProc, pn);
     }
 
     private static List<String> sortMembersByPriority(Map<String, Integer> priorityByPn, String self) {
@@ -593,7 +599,7 @@ public final class BnIntegrateValues {
 
     /** 分机种替代料各行：仅该料号线边库存，不合并大替代组。 */
     public BigDecimal stockRdStkLine(String pn, String factory) {
-        return stockRdStkSingle(pn, factory);
+        return stockRdStkSingle("", "", pn, factory);
     }
 
     public BigDecimal stockRdOprLine(String model, String pn) {
@@ -619,18 +625,21 @@ public final class BnIntegrateValues {
     /** RD库存-1000/2000/5000：对应工厂库存数量求和（全线边）?禁用库存；大替代组合计组内各料?*/
     public BigDecimal stockRdStk(String model, String pn, String factory) {
         if (!hasAltGroupSiblings(pn)) {
-            return stockRdStkSingle(pn, factory);
+            return stockRdStkSingle(model, "", pn, factory);
         }
         BigDecimal sum = BigDecimal.ZERO;
         for (String member : altGroupMembers(pn)) {
-            sum = sum.add(stockRdStkSingle(member, factory));
+            sum = sum.add(stockRdStkSingle(model, "", member, factory));
         }
         return sum;
     }
 
-    /** 可用 RD 库存 = 库存数据合计 ?库存禁用表同厂同料数量?*/
-    private BigDecimal stockRdStkSingle(String pn, String factory) {
+    /** 可用 RD 库存 = RD 线边 − 禁用；是否 DO=是 时再加同厂 MFG 线边库存。 */
+    private BigDecimal stockRdStkSingle(String model, String planProc, String pn, String factory) {
         BigDecimal gross = nz(factoryStockQty.get(factoryStockKey(pn, factory)));
+        if (isDoForStock(model, planProc, pn)) {
+            gross = gross.add(nz(stockQty.get(stockKey(pn, factory, "MFG", "STK"))));
+        }
         BigDecimal blocked = nz(blockedQty.get(blockedKey(pn, factory)));
         return gross.subtract(blocked);
     }
@@ -658,16 +667,16 @@ public final class BnIntegrateValues {
     }
 
     private BigDecimal stockPrPoAllSingle(String model, String pn) {
-        return stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_1000, "PR_PO")
-                .add(stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_2000, "PR_PO"))
-                .add(stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_5000, "PR_PO"));
+        return stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_1000, "PR_PO")
+                .add(stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_2000, "PR_PO"))
+                .add(stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_5000, "PR_PO"));
     }
 
     /** RD未清-总：OPO 汇总，线边 RD（DO 时含 MFG）。 */
     private BigDecimal stockOpoAllSingle(String model, String pn) {
-        return stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_1000, "OPO")
-                .add(stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_2000, "OPO"))
-                .add(stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_5000, "OPO"));
+        return stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_1000, "OPO")
+                .add(stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_2000, "OPO"))
+                .add(stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_5000, "OPO"));
     }
 
     public BigDecimal stockOpoAll(String model, String pn) {
@@ -682,19 +691,41 @@ public final class BnIntegrateValues {
     }
 
     private BigDecimal stockRdOprAllSingle(String model, String pn) {
-        return stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_1000, "RD_OPR")
-                .add(stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_2000, "RD_OPR"))
-                .add(stockRdMfgKind(model, pn, BnOutLayout.STK_FAC_5000, "RD_OPR"));
+        return stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_1000, "RD_OPR")
+                .add(stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_2000, "RD_OPR"))
+                .add(stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_5000, "RD_OPR"));
     }
 
-    /** 线边精确为 RD（不含 RD-成都、MFG 等）。 */
-    private BigDecimal stockRdMfgKind(String model, String pn, String factory, String kind) {
-        return nz(stockQty.get(stockKey(pn, factory, "RD", kind)));
+    /** 线边精确为 RD；是否 DO=是 时再加同厂 MFG 同指标。 */
+    private BigDecimal stockRdMfgKind(String model, String planProc, String pn, String factory, String kind) {
+        BigDecimal rd = nz(stockQty.get(stockKey(pn, factory, "RD", kind)));
+        if (!isDoForStock(model, planProc, pn)) {
+            return rd;
+        }
+        return rd.add(nz(stockQty.get(stockKey(pn, factory, "MFG", kind))));
     }
 
-    private String bomIsDo(String model, String pn) {
-        BomRow row = bomByKey.get(bomKey(model, "", pn));
-        return row == null ? "" : row.isDo;
+    private boolean isDoForStock(String model, String planProc, String pn) {
+        if (model != null && !model.isEmpty()) {
+            BomRow row = bomRow(model, planProc, pn);
+            if (row != null && row.isDo != null && !row.isDo.trim().isEmpty()) {
+                return "是".equals(row.isDo.trim());
+            }
+        }
+        return bomIsDoForPn(pn);
+    }
+
+    private boolean bomIsDoForPn(String pn) {
+        for (BomRow row : bomByKey.values()) {
+            if (pn.equals(row.pn) && "是".equals(str(row.isDo))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isMfgLineSide(String lineSide) {
+        return "MFG".equalsIgnoreCase(lineSide == null ? "" : lineSide.trim());
     }
 
     private void loadMat(JdbcTemplate jdbc, String user) {
@@ -727,6 +758,7 @@ public final class BnIntegrateValues {
                 "SELECT ModelName, ProcessOrPcba, MaterialNo, SUM(Qty) AS Qty, MAX(Supplier) AS Supplier, "
                         + "MAX(IsDo) AS IsDo, MAX(ScrapRate) AS ScrapRate, MAX(Priority) AS Priority, "
                         + "MAX(GroupNo) AS GroupNo, MAX(AlternateGroup) AS AlternateGroup, "
+                        + "MAX(TopPn) AS TopPn, MAX(ParentPn) AS ParentPn, "
                         + "MAX(Description) AS Description, MAX(PartType) AS PartType, "
                         + "MAX(MaterialRev) AS MaterialRev FROM dbo.BN_BomList WHERE UploadUser=? "
                         + "GROUP BY ModelName, ProcessOrPcba, MaterialNo", user));
@@ -754,6 +786,8 @@ public final class BnIntegrateValues {
             b.priority = parsePriority(row.get("Priority"));
             b.groupNo = str(row.get("GroupNo"));
             b.alternateGroup = str(row.get("AlternateGroup"));
+            b.topPn = str(row.get("TopPn"));
+            b.parentPn = str(row.get("ParentPn"));
             b.description = str(row.get("Description"));
             b.partType = str(row.get("PartType"));
             b.versionRev = str(row.get("MaterialRev"));
@@ -838,8 +872,10 @@ public final class BnIntegrateValues {
         addStock(stockKey(pn, plant, ls, "PR_PO"), dec(row.get("PrPoInReview")));
         addStock(stockKey(pn, plant, ls, "RD_OPR"), dec(row.get("RdOpr")));
         addStock(stockKey(pn, plant, ls, "OPO"), dec(row.get("OpoTotal")));
-        // 需求汇总/瓶颈汇总 I~K：同料号库存表全行合计（RD + 量产/MFG + 各线边），非分机种「仅 RD 线边」列
-        addInv(invKey(pn, "STK"), stk);
+        // 需求汇总/瓶颈汇总 I 列：全行合计；MFG 线边仅当 BOM 是否 DO=是 时计入
+        if (stk != null && (!isMfgLineSide(ls) || bomIsDoForPn(pn))) {
+            addInv(invKey(pn, "STK"), stk);
+        }
         addInv(invKey(pn, "PR_PO"), dec(row.get("PrPoInReview")));
         addInv(invKey(pn, "PO_EXEC"), dec(row.get("PoInExecution")));
         if (stk != null && !plant.isEmpty() && isExactRdLineSide(ls)) {
@@ -1041,5 +1077,7 @@ public final class BnIntegrateValues {
         int priority = Integer.MAX_VALUE;
         String groupNo = "";
         String alternateGroup = "";
+        String topPn = "";
+        String parentPn = "";
     }
 }

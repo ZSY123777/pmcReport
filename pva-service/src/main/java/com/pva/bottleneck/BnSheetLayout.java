@@ -31,7 +31,7 @@ public final class BnSheetLayout {
     public static final class BomList {
         public static final int HEADER_ROW = 4;
         public static final int DATA_START_ROW = 5;
-        public static final int LAST_COL = 22;
+        public static final int LAST_COL = 21;
     }
 
     public static final class MaterialMaster {

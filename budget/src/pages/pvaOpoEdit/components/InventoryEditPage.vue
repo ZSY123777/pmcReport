@@ -56,6 +56,8 @@
             ref="grid"
             :columns="displayColumns"
             :rows="visibleRows"
+            :filter-source-rows="keywordFilteredRows"
+            :column-filters="columnFilters"
             :can-edit="effectiveCanEdit"
             :edit-key="editKey"
             :loading="loading"
@@ -65,6 +67,7 @@
             @select-input="onSelectInput"
             @end-edit="endEdit"
             @save="save"
+            @filter-commit="onColumnFilterCommit"
           />
 
           <div v-if="filteredRows.length > pageSize" class="inv-pager">
@@ -102,13 +105,7 @@ import InventoryEditHeader from './InventoryEditHeader.vue'
 import InventoryEditToolbar from './InventoryEditToolbar.vue'
 import InventoryEditStats from './InventoryEditStats.vue'
 import InventoryEditGrid from './InventoryEditGrid.vue'
-
-function currentVersion() {
-  const now = new Date()
-  now.setDate(1)
-  now.setMonth(now.getMonth() - 1)
-  return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`
-}
+import { applyPvaColumnFilters, pruneColumnFilters } from '../../pvaShared/pvaEditColumnFilter'
 
 export default {
   name: 'OpoEditPage',
@@ -130,7 +127,7 @@ export default {
       error: '',
       keyword: '',
       keywordQ: '',
-      versionNo: currentVersion(),
+      versionNo: currentMonthVersion(),
       versionOptions: [],
       columns: [],
       rows: [],
@@ -143,7 +140,8 @@ export default {
       page: 1,
       pageSize: 100,
       foreignSubmitCount: 0,
-      currentMonthVersion: currentMonthVersion()
+      currentMonthVersion: currentMonthVersion(),
+      columnFilters: {}
     }
   },
   computed: {
@@ -154,16 +152,19 @@ export default {
       return this.canEdit && this.versionEditable
     },
     displayColumns() {
-      const order = ['CompanyCode', 'PurchaseOrder', 'ItemNo', 'MaterialNo', 'MaterialDesc', 'OpenQty', 'ProjectName', 'CancelFlag', 'McRemark', 'PurchaseReply', 'Pc', 'Mc']
+      const order = ['CompanyCode', 'PurchaseOrder', 'ItemNo', 'MaterialNo', 'MaterialDesc', 'MaterialCategory', 'OpenQty', 'ProjectName', 'CancelFlag', 'McRemark', 'PurchaseReply', 'Pc', 'Mc']
       const rank = (field) => {
         const i = order.indexOf(field)
         return i === -1 ? order.length : i
       }
       return [...this.columns].sort((a, b) => rank(a.field) - rank(b.field))
     },
-    filteredRows() {
+    keywordFilteredRows() {
       const q = this.keywordQ
-      const base = q ? this.rows.filter((row) => row._search.includes(q)) : this.rows
+      return q ? this.rows.filter((row) => row._search.includes(q)) : this.rows
+    },
+    filteredRows() {
+      const base = applyPvaColumnFilters(this.keywordFilteredRows, this.columnFilters)
       return [...base].sort((a, b) => {
         const fa = !!a.foreignSubmit
         const fb = !!b.foreignSubmit
@@ -254,6 +255,16 @@ export default {
       document.body.removeChild(a)
       setTimeout(() => URL.revokeObjectURL(url), 1500)
     },
+    onColumnFilterCommit({ field, values }) {
+      const next = { ...this.columnFilters }
+      if (!values || !values.length) {
+        delete next[field]
+      } else {
+        next[field] = values
+      }
+      this.columnFilters = pruneColumnFilters(this.keywordFilteredRows, next)
+      this.page = 1
+    },
     beginEdit(row, col) {
       if (!this.effectiveCanEdit || !isEditableColumnField(col.field)) return
       this.editKey = `${row._key}:${col.field}`
@@ -282,9 +293,9 @@ export default {
         const picked = collectVersionOptions(res.data?.data || [])
         this.versionOptions = (picked.options || []).map((o) => o.value)
         if (picked.preferred) this.versionNo = picked.preferred
-        else if (!this.versionNo) this.versionNo = currentVersion()
+        else if (!this.versionNo) this.versionNo = currentMonthVersion()
       } catch {
-        this.versionOptions = this.versionNo ? [this.versionNo] : [currentVersion()]
+        this.versionOptions = this.versionNo ? [this.versionNo] : [currentMonthVersion()]
       }
     },
     async load() {
@@ -500,7 +511,12 @@ export default {
         ElMessage.info(this.versionEditable
           ? '正在生成 Excel，数据量大时可能需要 1～2 分钟，请稍候'
           : '正在生成只读 Excel（历史版本不含提交按钮）')
-        const res = await exportOpoEdit(this.versionNo)
+        const hasColFilter = Object.values(this.columnFilters || {}).some((v) => Array.isArray(v) && v.length > 0)
+        const exportSubset = hasColFilter || (this.keywordQ && this.filteredRows.length < this.rows.length)
+        const rowKeys = exportSubset
+          ? this.filteredRows.map((r) => r._rowKey).filter(Boolean)
+          : null
+        const res = await exportOpoEdit(this.versionNo, rowKeys)
         const blob = res.data
         const contentType = String(res.headers?.['content-type'] || blob?.type || '')
         if (contentType.includes('application/json') || (blob.size < 2048 && contentType.includes('text'))) {

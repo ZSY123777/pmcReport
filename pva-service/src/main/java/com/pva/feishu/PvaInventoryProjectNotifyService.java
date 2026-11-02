@@ -26,6 +26,7 @@ public class PvaInventoryProjectNotifyService {
 
     private final PvaFeishuNotifyClient feishuClient;
     private final PvaFeishuUserIdRepository userIdRepository;
+    private final PvaFeishuProjectChangeBitableWriter bitableWriter;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "pva-feishu-notify");
         t.setDaemon(true);
@@ -51,9 +52,11 @@ public class PvaInventoryProjectNotifyService {
     private String notifyAppSecret;
 
     public PvaInventoryProjectNotifyService(PvaFeishuNotifyClient feishuClient,
-                                           PvaFeishuUserIdRepository userIdRepository) {
+                                           PvaFeishuUserIdRepository userIdRepository,
+                                           PvaFeishuProjectChangeBitableWriter bitableWriter) {
         this.feishuClient = feishuClient;
         this.userIdRepository = userIdRepository;
+        this.bitableWriter = bitableWriter;
     }
 
     public static final class McTransferItem {
@@ -65,6 +68,11 @@ public class PvaInventoryProjectNotifyService {
         public String newMc;
         public String oldPc;
         public String pc;
+        /** 原材料 / 半成品 / 成品 / PIC 等，用于区分 MC/PC 收件人 */
+        public String stockKind;
+        public boolean opo;
+        /** 提交/变更时间（毫秒），写入多维表格「变更时间」 */
+        public long changeTimeMs;
     }
 
     public void notifyMcTransferAsync(String submitter, String materialNo, String newProjectName,
@@ -102,21 +110,32 @@ public class PvaInventoryProjectNotifyService {
                 continue;
             }
             changed.add(item);
-            notifyRecipientNames.addAll(PvaFeishuNotifyClient.projectChangeRecipientNames(
-                    item.oldMc, item.newMc, item.oldPc, item.pc));
+            notifyRecipientNames.addAll(PvaFeishuNotifyClient.projectChangeRecipientNamesForKind(
+                    item.stockKind, item.opo, item.oldMc, item.newMc, item.oldPc, item.pc));
         }
         if (changed.isEmpty() || notifyRecipientNames.isEmpty()) {
             log.info("库存项目变更无收件人，跳过飞书批量推送 count={}", items.size());
             return;
         }
         final String who = resolveSubmitter(submitter, changed);
-        if (!attachTableImage) {
-            log.info("库存项目变更仅推送图片，attach-table-image=false 已跳过 lines={}", changed.size());
-            return;
+        final long changeTimeMs = System.currentTimeMillis();
+        for (McTransferItem item : changed) {
+            if (item != null && item.changeTimeMs <= 0) {
+                item.changeTimeMs = changeTimeMs;
+            }
         }
-        log.info("准备批量推送库存项目变更明细表图片 lines={} recipients={} appId={}",
+        log.info("准备批量推送库存项目变更 lines={} recipients={} appId={}",
                 changed.size(), notifyRecipientNames, maskAppId(appId));
         executor.execute(() -> {
+            try {
+                bitableWriter.appendChanges(appId, appSecret, changed);
+            } catch (Exception ex) {
+                log.warn("飞书多维表格写入失败: {}", ex.getMessage());
+            }
+            if (!attachTableImage) {
+                log.info("项目变更明细表图片已跳过 attach-table-image=false");
+                return;
+            }
             byte[] pngBytes = null;
             String imageKey = "";
             try {

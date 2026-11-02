@@ -70,6 +70,14 @@ class BnIntegrateValuesStockTest {
         return m;
     }
 
+    private static Map<String, Object> invRowWithPrPo(String pn, String plant, String lineSide, int qty, int prPo,
+                                                      int poExec) {
+        Map<String, Object> m = invRow(pn, plant, lineSide, qty);
+        m.put("PrPoInReview", BigDecimal.valueOf(prPo));
+        m.put("PoInExecution", BigDecimal.valueOf(poExec));
+        return m;
+    }
+
     @Test
     void stockRdStkSubtractsBlockedWhenIsBlockedEmpty() {
         BnIntegrateValues values = load(
@@ -101,15 +109,37 @@ class BnIntegrateValuesStockTest {
     }
 
     @Test
-    void summaryStockQtySumsRdAndMfgLineSide() {
+    void summaryStockQty_excludesMfgUnlessDo() {
         BnIntegrateValues values = load(
                 List.of(
                         invRow("100-0024", "1000", "RD", 100),
                         invRow("100-0024", "1000", "MFG", 900),
                         invRow("100-0024", "5000", "RD-成都", 50)),
                 List.of());
-        assertEquals(BigDecimal.valueOf(1050), values.summaryStockQty("100-0024"));
+        assertEquals(BigDecimal.valueOf(150), values.summaryStockQty("100-0024"));
         assertEquals(BigDecimal.valueOf(0), values.summaryPrPo("100-0024"));
+    }
+
+    @Test
+    void summaryStockQty_includesMfgWhenDo() {
+        BnIntegrateValues values = loadWithBom(
+                List.of(bomDoRow("100-0024", "是")),
+                List.of(
+                        invRow("100-0024", "1000", "RD", 100),
+                        invRow("100-0024", "1000", "MFG", 900)),
+                List.of());
+        assertEquals(BigDecimal.valueOf(1000), values.summaryStockQty("100-0024"));
+    }
+
+    @Test
+    void stockRdStk_addsMfgWhenDo() {
+        BnIntegrateValues values = loadWithBom(
+                List.of(bomDoRow("100-0024", "是")),
+                List.of(
+                        invRow("100-0024", "1000", "RD", 100),
+                        invRow("100-0024", "1000", "MFG", 40)),
+                List.of());
+        assertEquals(BigDecimal.valueOf(140), values.stockRdStk("M1", "100-0024", BnOutLayout.STK_FAC_1000));
     }
 
     @Test
@@ -121,17 +151,17 @@ class BnIntegrateValuesStockTest {
                         invRow("100-0024", "5000", "RD-成都", 143820160),
                         invRow("100-0024", "2000", "", 6979)),
                 List.of());
-        assertEquals(new BigDecimal("400236763"), values.summaryStockQty("100-0024"));
+        assertEquals(new BigDecimal("284032865"), values.summaryStockQty("100-0024"));
     }
 
     @Test
     void summaryPrPoAndPoExecSumAllInventoryRowsForPn() {
         BnIntegrateValues values = load(
                 List.of(
-                        invRow("100-0024", "1000", "RD", 0, 100000, 200000),
-                        invRow("100-0024", "1000", "MFG", 0, 50000, 80000),
-                        invRow("100-0024", "5000", "RD-成都", 0, 0, 0),
-                        invRow("100-0024", "2000", "", 0, 10, 20)),
+                        invRowWithPrPo("100-0024", "1000", "RD", 0, 100000, 200000),
+                        invRowWithPrPo("100-0024", "1000", "MFG", 0, 50000, 80000),
+                        invRowWithPrPo("100-0024", "5000", "RD-成都", 0, 0, 0),
+                        invRowWithPrPo("100-0024", "2000", "", 0, 10, 20)),
                 List.of());
         assertEquals(new BigDecimal("150010"), values.summaryPrPo("100-0024"));
         assertEquals(new BigDecimal("280020"), values.summaryPoExec("100-0024"));
@@ -199,6 +229,47 @@ class BnIntegrateValuesStockTest {
         Map<String, Object> m = new HashMap<>();
         m.put("BomMaterialNo", pn);
         m.put("AltGroup", group);
+        return m;
+    }
+
+    private static BnIntegrateValues loadWithBom(List<Map<String, Object>> bomRows,
+                                                 List<Map<String, Object>> invRows,
+                                                 List<Map<String, Object>> blockRows) {
+        JdbcTemplate jdbc = new JdbcTemplate() {
+            @Override
+            public List<Map<String, Object>> queryForList(String sql, Object... args) {
+                if (sql.contains("BN_BomList")) {
+                    return bomRows;
+                }
+                if (sql.contains("BN_InventoryBlock")) {
+                    return blockRows;
+                }
+                if (sql.contains("BN_Inventory")) {
+                    return invRows;
+                }
+                return List.of();
+            }
+        };
+        return BnIntegrateValues.load(jdbc, "u1");
+    }
+
+    private static Map<String, Object> bomDoRow(String pn, String isDo) {
+        Map<String, Object> m = new HashMap<>();
+        m.put("ModelName", "M1");
+        m.put("ProcessOrPcba", "504-A");
+        m.put("MaterialNo", pn);
+        m.put("Qty", 1);
+        m.put("Supplier", "");
+        m.put("IsDo", isDo);
+        m.put("ScrapRate", "");
+        m.put("GroupNo", "");
+        m.put("Priority", "1");
+        m.put("AlternateGroup", "");
+        m.put("TopPn", "");
+        m.put("ParentPn", "");
+        m.put("Description", "");
+        m.put("PartType", "");
+        m.put("MaterialRev", "");
         return m;
     }
 }

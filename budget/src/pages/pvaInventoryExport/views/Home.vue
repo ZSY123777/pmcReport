@@ -67,15 +67,8 @@
 import { ElMessage } from 'element-plus'
 import { exportInventoryReport, getPvaStats, importInventoryReport } from '../api/pva'
 import { currentMc, loadMcScope } from '../../pvaShared/mc'
-import { collectVersionOptions, isEditableInventoryVersion } from '../../pvaShared/versions'
+import { collectVersionOptions, currentMonthVersion, isEditableInventoryVersion } from '../../pvaShared/versions'
 import { filenameFromResponse, inventoryXlsmFallbackName, inventoryXlsxFallbackName } from '../../pvaShared/download'
-
-function currentVersion() {
-  const now = new Date()
-  now.setDate(1)
-  now.setMonth(now.getMonth() - 1)
-  return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`
-}
 
 export default {
   name: 'PvaInventoryExportHome',
@@ -84,7 +77,7 @@ export default {
       mcScope: '',
       canEdit: false,
       error: '',
-      versionNo: currentVersion(),
+      versionNo: currentMonthVersion(),
       versionOptions: [],
       exporting: false,
       importing: false,

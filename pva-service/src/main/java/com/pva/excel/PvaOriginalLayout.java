@@ -368,6 +368,7 @@ public final class PvaOriginalLayout {
     private static List<Col> projectBudget() {
         return Arrays.asList(
                 c("年份", "BudgetYear"),
+                c("产品组", "ProductGroup"),
                 c("项目", "ProjectName"),
                 c("预算", "BudgetAmt")
         );

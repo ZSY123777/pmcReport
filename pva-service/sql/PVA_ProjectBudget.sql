@@ -1,6 +1,6 @@
 /*==============================================================================
   PVA_ProjectBudget  <- 项目预算.xlsx
-  表头仅三列：年份、项目、预算
+  表头：年份、产品组、项目、预算
 
   Extra column:
     UploadTime   DATETIME
@@ -14,6 +14,7 @@ BEGIN
     CREATE TABLE dbo.PVA_ProjectBudget
     (
         BudgetYear              INT             NULL,   -- 年份, e.g. 2026
+        ProductGroup            NVARCHAR(100)   NULL,   -- 产品组
         ProjectName             NVARCHAR(255)   NULL,   -- 项目
         BudgetAmt               DECIMAL(18, 4)  NULL,   -- 预算
         UploadTime              DATETIME        NOT NULL CONSTRAINT DF_PVA_ProjectBudget_UploadTime DEFAULT (GETDATE())

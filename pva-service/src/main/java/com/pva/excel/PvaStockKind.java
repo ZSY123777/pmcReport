@@ -46,6 +46,39 @@ public final class PvaStockKind {
         return RAW;
     }
 
+    /** OPO 维护/通知用物料分类（与查询页「物料分类」列一致，含 PIC 项目特例）。 */
+    public static String opoNotifyCategory(String projectName, Map<String, Object> row) {
+        String pn = projectName == null ? "" : projectName.trim();
+        if ("400G OFC-EMLITFLN/Sipho".equals(pn)) {
+            return "PIC";
+        }
+        if (row != null) {
+            Object labeled = row.get("物料分类");
+            if (labeled != null && !String.valueOf(labeled).trim().isEmpty()) {
+                return String.valueOf(labeled).trim();
+            }
+        }
+        return ofOpoRow(row);
+    }
+
+    /** 项目变更飞书：是否通知 MC（库存原材料；OPO 原材料+PIC）。 */
+    public static boolean notifyMcForProjectChange(String stockKind, boolean opoContext) {
+        String k = stockKind == null ? "" : stockKind.trim();
+        if ("半成品".equals(k) || "成品".equals(k)) {
+            return false;
+        }
+        if (opoContext) {
+            return "原材料".equals(k) || "PIC".equals(k) || k.isEmpty();
+        }
+        return true;
+    }
+
+    /** 项目变更飞书：是否通知 PC（成品/半成品）。 */
+    public static boolean notifyPcForProjectChange(String stockKind, boolean opoContext) {
+        String k = stockKind == null ? "" : stockKind.trim();
+        return "半成品".equals(k) || "成品".equals(k);
+    }
+
     public static String of(Map<String, Object> row) {
         if (row == null) {
             return RAW;

@@ -84,11 +84,11 @@ public class BottleneckLayoutExporter {
         int headerRow = 1;
         writeRow(sheet, headerRow, "机种", "项目代码", "制程端/PCBA料号", "PCBA/EVB版本", "Top PN", "Parent PN", "料号",
                 "Rev.", "Owner", "Part Type", "Description", "Qty", "报废率", "Suppier", "Remark",
-                "AlternateGroup", "Priority", "Material Phase", "COC Item", "BMType", "是否DO", "组号");
+                "AlternateGroup", "Priority", "Material Phase", "COC Item", "BMType", "是否DO");
         List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT ModelName,ProjectCode,ProcessOrPcba,PcbaEvbVer,TopPn,ParentPn,MaterialNo,MaterialRev,"
                         + "OwnerName,PartType,Description,Qty,ScrapRate,Supplier,Remark,AlternateGroup,Priority,"
-                        + "MaterialPhase,CocItem,BmType,IsDo,GroupNo FROM dbo.BN_BomList WHERE UploadUser=? ORDER BY Id",
+                        + "MaterialPhase,CocItem,BmType,IsDo FROM dbo.BN_BomList WHERE UploadUser=? ORDER BY Id",
                 user);
         int r = headerRow + 1;
         for (Map<String, Object> row : rows) {
@@ -97,7 +97,7 @@ public class BottleneckLayoutExporter {
                     row.get("MaterialRev"), row.get("OwnerName"), row.get("PartType"), row.get("Description"),
                     row.get("Qty"), row.get("ScrapRate"), row.get("Supplier"), row.get("Remark"),
                     row.get("AlternateGroup"), row.get("Priority"), row.get("MaterialPhase"), row.get("CocItem"),
-                    row.get("BmType"), row.get("IsDo"), row.get("GroupNo"));
+                    row.get("BmType"), row.get("IsDo"));
         }
     }
 
@@ -203,14 +203,22 @@ public class BottleneckLayoutExporter {
         List<Map<String, Object>> baseRows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT DISTINCT RowNo, MaterialNo FROM dbo.BN_ArrivalPlan WHERE UploadUser=? ORDER BY RowNo", user);
         int dataStart = 2;
+        int lastDataRow = 1;
         for (Map<String, Object> base : baseRows) {
             int rowNo = ((Number) base.get("RowNo")).intValue();
             int r = dataStart + rowNo - 1;
-            setCell(sheet, r, 1, base.get("MaterialNo"));
+            lastDataRow = Math.max(lastDataRow, r);
+            Object mat = base.get("MaterialNo");
+            if (BnArrivalPlan.isCapMarker(String.valueOf(mat))) {
+                continue;
+            }
+            setCell(sheet, r, 1, mat);
             for (int i = 0; i < periods.size(); i++) {
                 setCell(sheet, r, firstPeriodCol + i, qtyMap.get(rowNo + "\t" + periods.get(i)));
             }
         }
+        int lastCol = periods.isEmpty() ? 1 : firstPeriodCol + periods.size() - 1;
+        BnArrivalPlan.appendCapMarkerAndHelper(sheet, BnArrivalPlan.markerRowAfterData(lastDataRow), lastCol);
     }
 
     private void exportLocationOwner(SXSSFWorkbook wb, String user) {

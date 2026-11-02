@@ -128,7 +128,11 @@ class BnModelRiskGapLogicTest {
                 ordered.add(p);
             }
         }
-        ordered.addAll(byProc.keySet());
+        for (String canon : BnOutLayout.canonPlanProcs()) {
+            if (byProc.containsKey(canon)) {
+                ordered.add(canon);
+            }
+        }
         return List.copyOf(ordered);
     }
 

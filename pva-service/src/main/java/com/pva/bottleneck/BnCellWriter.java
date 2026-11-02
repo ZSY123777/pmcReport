@@ -68,6 +68,18 @@ final class BnCellWriter {
         }
     }
 
+    static void setFormula(Sheet sheet, int row1, int col1, String formula) {
+        Row row = sheet.getRow(row1 - 1);
+        if (row == null) {
+            row = sheet.createRow(row1 - 1);
+        }
+        Cell cell = row.getCell(col1 - 1);
+        if (cell == null) {
+            cell = row.createCell(col1 - 1);
+        }
+        cell.setCellFormula(formula);
+    }
+
     static void clearRange(Sheet sheet, int fromRow1, int toRow1, int fromCol1, int toCol1) {
         for (int r = fromRow1; r <= toRow1; r++) {
             Row row = sheet.getRow(r - 1);

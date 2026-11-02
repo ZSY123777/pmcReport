@@ -2,13 +2,18 @@
 
 const SNAPSHOT_KEYS = new Set(['opo', 'rdInventory', 'wip', 'rdConsume'])
 
-/** 库存维护：当月 VersionNo（YYYYMM），与后端 PvaImportService.currentMonthVersion 一致。 */
-export function currentMonthVersion() {
-  const now = new Date()
-  return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`
+/**
+ * 提交/维护数据版本（YYYYMM）= 自然月上一个月，与后端 PvaImportService.currentMonthVersion 一致。
+ * 例：11 月操作 → 202610；2027-01-01 → 202612；2027-02-03 → 202701。
+ * @param {Date} [asOf=new Date()] 以哪天的日历月为准（与服务器本地日一致）
+ */
+export function currentMonthVersion(asOf = new Date()) {
+  const d = new Date(asOf.getFullYear(), asOf.getMonth(), 1)
+  d.setMonth(d.getMonth() - 1)
+  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}`
 }
 
-/** 仅当月库存可在线编辑 / 导出带提交按钮的 xlsm。 */
+/** 仅当前提交版本可在线编辑 / 导出带提交按钮的 xlsm；更早版本只读。 */
 export function isEditableInventoryVersion(versionNo) {
   const v = String(versionNo || '').trim()
   return v.length > 0 && v === currentMonthVersion()

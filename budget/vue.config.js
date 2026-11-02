@@ -293,7 +293,7 @@ const allPages = {
     entry: 'src/pages/quarterlyReport/main.js',
     template: 'public/index.html',
     filename: 'quarterlyReport/index.html',
-    title: '季度报告',
+    title: 'Y26季度报告',
     chunks: ['chunk-vendors', 'chunk-common', 'quarterlyReport']
   }
 }

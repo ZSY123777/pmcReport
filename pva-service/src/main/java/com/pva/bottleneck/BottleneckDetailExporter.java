@@ -105,15 +105,20 @@ public class BottleneckDetailExporter {
         Sheet sheet = wb.createSheet(BnSheetNames.BOM_LIST);
         writeRow(sheet, 0, "机种", "项目代码", "制程端/PCBA料号", "PCBA/EVB版本", "Top PN", "Parent PN", "料号",
                 "Rev.", "Owner", "Part Type", "Description", "Qty", "报废率", "Suppier", "Remark",
-                "AlternateGroup", "Priority", "Material Phase", "COC Item", "BMType", "是否DO", "组号",
+                "AlternateGroup", "Priority", "Material Phase", "COC Item", "BMType", "是否DO",
                 "提交人", "提交时间");
         String sql = "SELECT ModelName,ProjectCode,ProcessOrPcba,PcbaEvbVer,TopPn,ParentPn,MaterialNo,MaterialRev,"
                 + "OwnerName,PartType,Description,Qty,ScrapRate,Supplier,Remark,AlternateGroup,Priority,"
-                + "MaterialPhase,CocItem,BmType,IsDo,GroupNo,UploadUser,UploadTime "
+                + "MaterialPhase,CocItem,BmType,IsDo,UploadUser,UploadTime "
                 + "FROM dbo.BN_BomList WHERE 1=1 " + userFilter + " ORDER BY Id";
         int r = 1;
         for (Map<String, Object> row : jdbcTemplate.queryForList(sql, userArgs)) {
-            writeRow(sheet, r++, row.values().toArray());
+            writeRow(sheet, r++, row.get("ModelName"), row.get("ProjectCode"), row.get("ProcessOrPcba"),
+                    row.get("PcbaEvbVer"), row.get("TopPn"), row.get("ParentPn"), row.get("MaterialNo"),
+                    row.get("MaterialRev"), row.get("OwnerName"), row.get("PartType"), row.get("Description"),
+                    row.get("Qty"), row.get("ScrapRate"), row.get("Supplier"), row.get("Remark"),
+                    row.get("AlternateGroup"), row.get("Priority"), row.get("MaterialPhase"), row.get("CocItem"),
+                    row.get("BmType"), row.get("IsDo"), row.get("UploadUser"), row.get("UploadTime"));
         }
     }
 

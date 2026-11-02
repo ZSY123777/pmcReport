@@ -38,6 +38,7 @@ public class BottleneckIntegrateContext {
     private int bomColModel;
     private int bomColProc;
     private int bomColPn;
+    private int bomColTop;
     private int bomColParent;
     private int bomColDesc;
     private int bomColQty;

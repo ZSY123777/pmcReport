@@ -293,6 +293,7 @@ public final class BottleneckColumnMapResolver {
         ctx.setBomColModel(findBomModelCol(ws, hdr));
         ctx.setBomColProc(findBomProcCol(ws, hdr));
         ctx.setBomColPn(findBomPnCol(ws, hdr));
+        ctx.setBomColTop(findColExactInRow(ws, hdr, "Top PN"));
         ctx.setBomColParent(firstPositive(
                 findColExactInRow(ws, hdr, "Parent PN"),
                 BottleneckConstants.BOM_COL_PARENT));

@@ -264,7 +264,7 @@ import {
   STOCK_TOTAL_CHILDREN,
   VALUE_TOTAL_CHILDREN
 } from '../../pvaShared/analysisFields'
-import { collectVersionOptions } from '../../pvaShared/versions'
+import { collectVersionOptions, currentMonthVersion } from '../../pvaShared/versions'
 
 const PREVIEW_LIMIT_HINT = '因浏览器缓存限制，页面只展示前两百行，导出Excel可以查询全部结果'
 const PARENT_HEADER_LABELS = new Set([
@@ -278,10 +278,7 @@ const PARENT_HEADER_LABELS = new Set([
 ])
 
 function currentVersion() {
-  const now = new Date()
-  now.setDate(1)
-  now.setMonth(now.getMonth() - 1)
-  return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`
+  return currentMonthVersion()
 }
 
 export default {

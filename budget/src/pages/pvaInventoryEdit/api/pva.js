@@ -23,9 +23,16 @@ export function importInventoryEdit(versionNo, file) {
   })
 }
 
-export function exportInventoryEdit(versionNo) {
+export function exportInventoryEdit(versionNo, rowKeys) {
+  const params = withMc({ versionNo })
+  if (Array.isArray(rowKeys) && rowKeys.length) {
+    return request.post('/inventory-edit/export', { rowKeys }, {
+      params,
+      responseType: 'blob'
+    })
+  }
   return request.get('/inventory-edit/export', {
-    params: withMc({ versionNo }),
+    params,
     responseType: 'blob'
   })
 }

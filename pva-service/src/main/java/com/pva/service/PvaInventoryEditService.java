@@ -65,6 +65,7 @@ public class PvaInventoryEditService {
             {"Plant", "工厂", "false"},
             {"MaterialNo", "物料号", "false"},
             {"MaterialDesc", "物料描述", "false"},
+            {"MaterialCategory", "物料分类", "false"},
             {"StorageLocation", "仓库", "false"},
             {"StockQty", "数量", "false"},
             {"GroupTotalAmt", "价值", "false"},
@@ -289,6 +290,7 @@ public class PvaInventoryEditService {
             transfer.pc = info.get("pc");
             transfer.oldMc = oldMc;
             transfer.newMc = newMc;
+            transfer.stockKind = loadInventoryStockKind(version, id);
             if (mcTransfersOut != null) {
                 mcTransfersOut.add(transfer);
             } else {
@@ -396,6 +398,7 @@ public class PvaInventoryEditService {
         List<String> validationErrors = new ArrayList<String>();
         List<Map<String, Object>> pendingUpdates = new ArrayList<Map<String, Object>>();
         List<Identity> excelStampRows = new ArrayList<Identity>();
+        List<Identity> macroSubmitStampRows = new ArrayList<Identity>();
         Set<String> seenRowKeys = new HashSet<String>();
         Map<String, String[]> projectLookupForCompare = webExcelImport ? loadProjectListLookupCached() : null;
 
@@ -431,6 +434,8 @@ public class PvaInventoryEditService {
             }
             if (excelFileImport) {
                 excelStampRows.add(id);
+            } else if (requireExportStamp && id != null) {
+                macroSubmitStampRows.add(id);
             }
             matched++;
             Map<String, Object> fields = collectChangedEditableFields(parsed, dbValues, projectLookupForCompare);
@@ -502,6 +507,8 @@ public class PvaInventoryEditService {
         int submitted = updated;
         if (excelFileImport) {
             submitted = stampExcelFileRows(viewer, version, excelStampRows);
+        } else if (requireExportStamp && !macroSubmitStampRows.isEmpty()) {
+            submitted = stampExcelFileRows(viewer, version, macroSubmitStampRows);
         }
 
         scheduleMcTransferNotifiesAfterCommit(viewer, version, mcTransfers, !webExcelImport);
@@ -533,8 +540,10 @@ public class PvaInventoryEditService {
         out.put("updated", Integer.valueOf(updated));
         out.put("skipped", Integer.valueOf(skipped));
         out.put("unchanged", Integer.valueOf(unchanged));
-        if (excelFileImport) {
+        if (excelFileImport || requireExportStamp) {
             out.put("submitted", Integer.valueOf(submitted));
+        }
+        if (excelFileImport) {
             out.put("skippedForeign", Integer.valueOf(skippedForeign));
         }
         out.put("updatedRows", updatedRowLabels);
@@ -841,6 +850,7 @@ public class PvaInventoryEditService {
             transfer.pc = info.get("pc");
             transfer.oldMc = oldMc;
             transfer.newMc = newMc;
+            transfer.stockKind = loadInventoryStockKind(version, id);
             mcTransfers.add(transfer);
         }
     }
@@ -854,6 +864,7 @@ public class PvaInventoryEditService {
         private String pc;
         private String oldMc;
         private String newMc;
+        private String stockKind;
     }
 
     /** 仅在 import 事务成功 commit 后再推飞书，避免整批回滚却误发通知。 */
@@ -900,6 +911,8 @@ public class PvaInventoryEditService {
             item.pc = transfer.pc;
             item.oldMc = transfer.oldMc;
             item.newMc = transfer.newMc;
+            item.stockKind = transfer.stockKind;
+            item.opo = false;
             items.add(item);
             if (submitter.isEmpty() && transfer.submitUser != null && !transfer.submitUser.trim().isEmpty()) {
                 submitter = transfer.submitUser.trim();
@@ -1295,14 +1308,42 @@ public class PvaInventoryEditService {
     }
 
     public byte[] exportExcel(String viewer, String versionNo) throws Exception {
+        return exportExcel(viewer, versionNo, null);
+    }
+
+    public byte[] exportExcel(String viewer, String versionNo, List<String> rowKeys) throws Exception {
         String version = normalizeVersion(versionNo);
         // 提交用 xlsm 不含「消耗规则来源」列，与列表同规则即可，避免 applyForExport 额外开销
         List<Map<String, Object>> rows = reportService.queryInventoryEditRows(viewer, version, false);
+        rows = filterExportRows(rows, rowKeys);
         boolean includeSubmit = isEditableVersion(version);
         if (includeSubmit) {
             recordExportStamps(viewer, version, rows);
         }
         return xlsmExporter.export(viewer, version, rows, includeSubmit);
+    }
+
+    private List<Map<String, Object>> filterExportRows(List<Map<String, Object>> rows, List<String> rowKeys) {
+        if (rows == null || rows.isEmpty() || rowKeys == null || rowKeys.isEmpty()) {
+            return rows;
+        }
+        Set<String> allow = new LinkedHashSet<String>();
+        for (String key : rowKeys) {
+            if (key != null && !key.trim().isEmpty()) {
+                allow.add(key.trim());
+            }
+        }
+        if (allow.isEmpty()) {
+            return rows;
+        }
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> row : rows) {
+            Identity id = inventoryIdentityFromRow(row);
+            if (allow.contains(id.rowKey)) {
+                out.add(row);
+            }
+        }
+        return out;
     }
 
     /** 导出时写入 MC 白名单，提交仅允许 UPDATE 这些行。 */
@@ -1473,7 +1514,7 @@ public class PvaInventoryEditService {
     private void assertEditableVersion(String versionNo) {
         if (!isEditableVersion(versionNo)) {
             throw new IllegalArgumentException("仅当月（"
-                    + importService.currentMonthVersion() + "）库存可修改，历史版本只读");
+                    + importService.currentMonthVersion() + "）库存可修改，该版本之前的数据月只读");
         }
     }
 
@@ -1493,6 +1534,10 @@ public class PvaInventoryEditService {
         out.put("Plant", first(row, "工厂", "Plant"));
         out.put("MaterialNo", first(row, "物料号", "MaterialNo"));
         out.put("MaterialDesc", first(row, "物料描述", "MaterialDesc"));
+        out.put("MaterialCategory", first(row, "物料分类", "MaterialCategory"));
+        if (isBlank(out.get("MaterialCategory"))) {
+            out.put("MaterialCategory", PvaStockKind.of(row));
+        }
         out.put("StorageLocation", first(row, "仓库", "StorageLocation", "库位"));
         out.put("StockQty", first(row, "数量", "StockQty"));
         out.put("GroupTotalAmt", first(row, "价值", "GroupTotalAmt", "价值-本月"));

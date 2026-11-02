@@ -396,7 +396,16 @@
 
 <script>
 import * as echarts from 'echarts'
+import html2canvasImport from 'html2canvas'
+import pptxgenImport from 'pptxgenjs'
 import { ElMessage } from 'element-plus'
+
+const html2canvas = html2canvasImport?.default || html2canvasImport
+const PptxGenJS = typeof pptxgenImport === 'function' ? pptxgenImport : pptxgenImport?.default
+
+/** 16:9 宽屏（与 pptx.layout = LAYOUT_WIDE 一致，单位：英寸） */
+const PPT_SLIDE_W_IN = 13.333
+const PPT_SLIDE_H_IN = 7.5
 import {
   QUARTER_TABS,
   TABS,
@@ -410,6 +419,9 @@ import {
   wipSlide
 } from '../mockData'
 import { buildOpoBarOption, buildOpoPieOption } from '../opoChartOptions'
+import { fetchFeeSlide } from '../api/quarterlyReport'
+
+const REPORT_BUDGET_YEAR = 2026
 
 /** Innolight PPT 主题色 */
 const C = {
@@ -494,9 +506,13 @@ export default {
     if (tab && this.tabs.some((x) => x.key === tab)) {
       this.activeTab = tab
     }
+    this.refreshFeeFromApi().finally(() => {
+      this.$nextTick(() => {
+        this.renderActiveCharts()
+        this.layoutStockRows()
+      })
+    })
     this.$nextTick(() => {
-      this.renderActiveCharts()
-      this.layoutStockRows()
       window.addEventListener('resize', this.onResize)
       const root = this.$el?.querySelector?.('.qr-canvas')
       if (root && typeof ResizeObserver !== 'undefined') {
@@ -529,6 +545,21 @@ export default {
       if (!slides) return
       Object.assign(this, slides)
     },
+    /** 总预算：PVA_ProjectBudget 2026 年度合计（排除产品组「相干」），四季同数 */
+    async refreshFeeFromApi() {
+      try {
+        const row = await fetchFeeSlide(this.activeQuarter, REPORT_BUDGET_YEAR)
+        if (row?.totalBudget != null && !Number.isNaN(Number(row.totalBudget))) {
+          this.fee.totalBudget = Number(row.totalBudget)
+        }
+        if (row?.yearLabel) {
+          this.fee.yearLabel = row.yearLabel
+        }
+        this.fee.reportVersionNo = row?.versionNo || ''
+      } catch (e) {
+        console.warn('[quarterlyReport] fee API', e?.message || e)
+      }
+    },
     resetChartsForDataChange() {
       Object.values(this.charts).forEach((c) => c.dispose())
       this.charts = {}
@@ -542,7 +573,9 @@ export default {
         this.activeTab = this.tabs[0]?.key || 'fee'
       }
       this.resetChartsForDataChange()
-      this.$nextTick(() => this.renderActiveCharts())
+      this.refreshFeeFromApi().finally(() => {
+        this.$nextTick(() => this.renderActiveCharts())
+      })
     },
     switchTab(key) {
       this.activeTab = key
@@ -555,34 +588,18 @@ export default {
       Object.values(this.charts).forEach((c) => c.resize())
       this.layoutStockRows()
     },
-    /** 原材料/成品表：按各自行数把正文行高均分铺满整框（5 行的表每行更高，不留空白） */
+    /** 原材料/成品表：行高交给 CSS（tbody 100% 自动均分），此处仅触发重排 */
     layoutStockRows() {
       if (this.activeTab !== 'raw' && this.activeTab !== 'fg') return
       this.$nextTick(() => {
         requestAnimationFrame(() => {
           const root = this.$el?.querySelectorAll?.('.stock-detail-table') || []
           root.forEach((tbl) => {
-            const tbody = tbl.querySelector('tbody')
-            const wrap = tbl.parentElement
-            if (!tbody || !wrap) return
-            const rows = [...tbody.querySelectorAll('tr')]
-            if (!rows.length) return
-            // 先清掉上一轮的行高，再量容器，避免越算越高把框撑溢出
+            const rows = [...tbl.querySelectorAll('tbody tr')]
             rows.forEach((tr) => {
               tr.style.height = ''
               ;[...tr.children].forEach((td) => {
                 td.style.height = ''
-              })
-            })
-            const boxH = wrap.clientHeight
-            const headH = tbl.querySelector('thead')?.getBoundingClientRect().height || 0
-            if (boxH <= headH) return
-            const each = Math.floor((boxH - headH) / rows.length) - 2
-            if (each < 20) return
-            rows.forEach((tr) => {
-              tr.style.height = `${each}px`
-              ;[...tr.children].forEach((td) => {
-                td.style.height = `${each}px`
               })
             })
           })
@@ -983,81 +1000,156 @@ export default {
       mk('icordBar', this.$refs.icordBar, this.wip.icord.cats, this.wip.icord.vals, 'iCord WIP金额')
       mk('doBar', this.$refs.doBar, this.wip.dowip.cats, this.wip.dowip.vals, 'DO WIP金额')
     },
-    loadExportScript(src, ready) {
-      if (ready()) return Promise.resolve()
-      const key = src.replace(/[^a-z0-9]/gi, '')
-      const existing = document.querySelector(`script[data-qr-export="${key}"]`)
-      if (existing) {
-        return new Promise((resolve, reject) => {
-          if (ready()) resolve()
-          else existing.addEventListener('load', () => resolve(), { once: true })
-          existing.addEventListener('error', () => reject(new Error('脚本加载失败')), { once: true })
-        })
-      }
-      return new Promise((resolve, reject) => {
-        const s = document.createElement('script')
-        s.src = src
-        s.dataset.qrExport = key
-        s.onload = () => resolve()
-        s.onerror = () => reject(new Error('脚本加载失败'))
-        document.head.appendChild(s)
-      })
-    },
     async waitSlideChartsReady() {
       await this.$nextTick()
       await new Promise((r) => {
         requestAnimationFrame(() => requestAnimationFrame(r))
       })
       this.renderActiveCharts()
+      this.layoutStockRows()
       await new Promise((r) => setTimeout(r, 380))
-      Object.values(this.charts).forEach((c) => c.resize())
+      Object.values(this.charts).forEach((c) => {
+        try {
+          c?.resize?.()
+        } catch (_) {
+          /* 非当前 Tab 的图表可能尚未挂载，忽略 */
+        }
+      })
       await new Promise((r) => setTimeout(r, 150))
     },
-    /** 按当前 6 页 UI 截图写入 PPT（与页面所见一致） */
+    canvasToPngDataUrl(canvas) {
+      try {
+        const url = canvas.toDataURL('image/png')
+        if (url && url.includes('base64,')) return url
+      } catch (err) {
+        throw new Error('截图失败（可能含跨域资源），请刷新后重试')
+      }
+      throw new Error('截图数据无效')
+    },
+    quarterExportLabel() {
+      return (
+        this.quarterTabs.find((q) => q.key === this.activeQuarter)?.label ||
+        QUARTER_REPORTS[this.activeQuarter]?.label ||
+        this.activeQuarter
+      )
+    },
+    withTimeout(ms, promise, label) {
+      let timer
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} 超时（${Math.round(ms / 1000)}s）`)), ms)
+      })
+      return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+    },
+    findVisibleSlide(canvasEl) {
+      const slides = [...canvasEl.querySelectorAll('.qr-slide')]
+      return slides.find((s) => s.style.display !== 'none' && s.offsetHeight > 0) || slides[0] || null
+    },
+    /** html2canvas 克隆 DOM 时 ECharts 画布会空，需把原 canvas 像素拷进克隆节点 */
+    async captureSlideCanvas(canvasEl) {
+      if (typeof html2canvas !== 'function') {
+        throw new Error('截图组件未加载，请刷新页面后重试')
+      }
+      const slideEl = this.findVisibleSlide(canvasEl)
+      const target = slideEl || canvasEl
+      const sourceCanvases = [...target.querySelectorAll('canvas')]
+      const canvasBg = getComputedStyle(canvasEl)
+      const slideStyleBackup = slideEl ? slideEl.getAttribute('style') : null
+      if (slideEl) {
+        slideEl.dataset.qrExportCapture = '1'
+        slideEl.style.backgroundImage = canvasBg.backgroundImage
+        slideEl.style.backgroundSize = canvasBg.backgroundSize
+        slideEl.style.backgroundPosition = canvasBg.backgroundPosition
+        slideEl.style.backgroundRepeat = canvasBg.backgroundRepeat
+        slideEl.style.backgroundColor = canvasBg.backgroundColor || '#fff'
+        slideEl.style.minHeight = `${canvasEl.clientHeight}px`
+        slideEl.style.boxSizing = 'border-box'
+      }
+      const h2cOpts = {
+        useCORS: true,
+        allowTaint: true,
+        backgroundColor: '#ffffff',
+        scale: Math.min(1.5, window.devicePixelRatio || 1),
+        logging: false,
+        imageTimeout: 15000,
+        scrollX: 0,
+        scrollY: -window.scrollY,
+        windowWidth: document.documentElement.clientWidth,
+        windowHeight: document.documentElement.clientHeight,
+        onclone: (clonedDoc) => {
+          clonedDoc.querySelectorAll('.el-loading-mask').forEach((m) => m.remove())
+          const clonedTarget =
+            clonedDoc.querySelector('[data-qr-export-capture="1"]') ||
+            clonedDoc.querySelector('.qr-canvas')
+          if (clonedTarget) clonedTarget.style.overflow = 'visible'
+          const clonedCanvases = clonedTarget
+            ? [...clonedTarget.querySelectorAll('canvas')]
+            : []
+          clonedCanvases.forEach((cloneCanvas, i) => {
+            const src = sourceCanvases[i]
+            if (!src || !cloneCanvas) return
+            try {
+              cloneCanvas.width = src.width
+              cloneCanvas.height = src.height
+              const ctx = cloneCanvas.getContext('2d')
+              if (ctx) ctx.drawImage(src, 0, 0)
+            } catch (_) {
+              /* 单页图表拷贝失败时不阻断整份导出 */
+            }
+          })
+        }
+      }
+      try {
+        return await html2canvas(target, h2cOpts)
+      } finally {
+        if (slideEl) {
+          delete slideEl.dataset.qrExportCapture
+          if (slideStyleBackup == null) slideEl.removeAttribute('style')
+          else slideEl.setAttribute('style', slideStyleBackup)
+        }
+      }
+    },
+    /**
+     * 导出 PPT：只截当前页面幻灯片区，与屏幕所见一致。
+     * 数据不单独拼——走页面上已有的 fee/value/… 与 activeQuarter；后续接接口只改数据加载即可。
+     */
     async exportPpt() {
       if (this.exporting) return
       this.exporting = true
       const prevTab = this.activeTab
+      const tabList = this.tabs
       try {
-        ElMessage.info('正在按页面生成 PPT，请稍候…')
-        await this.loadExportScript(
-          'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
-          () => typeof window.html2canvas === 'function'
-        )
-        await this.loadExportScript(
-          'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js',
-          () => typeof window.PptxGenJS === 'function'
-        )
-        const { html2canvas } = window
-        const PptxGenJS = window.PptxGenJS
+        ElMessage.info('正在按当前页面生成 PPT，请稍候…')
+        if (typeof PptxGenJS !== 'function') {
+          throw new Error('PPT 组件未加载，请刷新页面后重试')
+        }
         const pptx = new PptxGenJS()
         pptx.layout = 'LAYOUT_WIDE'
-        for (const tab of this.tabs) {
+        const canvasEl = this.$el?.querySelector?.('.qr-canvas')
+        if (!canvasEl) throw new Error('未找到幻灯片区域')
+        for (const tab of tabList) {
           this.activeTab = tab.key
           await this.waitSlideChartsReady()
-          const root = this.$el
-          const shot = await html2canvas(root, {
-            scale: 2,
-            useCORS: true,
-            allowTaint: true,
-            logging: false,
-            backgroundColor: null,
-            ignoreElements: (node) => node?.classList?.contains('qr-head')
-          })
+          const shot = await this.withTimeout(
+            45000,
+            this.captureSlideCanvas(canvasEl),
+            tab.label
+          )
+          const dataUrl = this.canvasToPngDataUrl(shot)
           const slide = pptx.addSlide()
           slide.addImage({
-            data: shot.toDataURL('image/png'),
+            data: dataUrl,
             x: 0,
             y: 0,
-            w: '100%',
-            h: '100%'
+            w: PPT_SLIDE_W_IN,
+            h: PPT_SLIDE_H_IN
           })
         }
         const stamp = new Date()
         const pad = (n) => String(n).padStart(2, '0')
-        const name = `季度报告_${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}.pptx`
-        await pptx.writeFile({ fileName: name })
-        ElMessage.success('PPT 已导出（与页面一致）')
+        const qLabel = this.quarterExportLabel()
+        const name = `季度报告_${qLabel}_${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}.pptx`
+        await this.withTimeout(30000, pptx.writeFile({ fileName: name }), '保存 PPT')
+        ElMessage.success('PPT 已导出（与当前页面一致）')
       } catch (e) {
         console.error(e)
         ElMessage.error(e?.message || '导出失败')
@@ -2388,7 +2480,9 @@ export default {
   padding-top: 8px;
 }
 
-@media (max-width: 980px) {
+/* 单列兜底只在真正窄屏（手机）生效；980px 是管理中心 iframe 的真实宽度，
+   保持 PPT 双列版式，否则内容高度翻倍会被裁切 */
+@media (max-width: 720px) {
   .fee-row-head,
   .fee-row-body,
   .value-top,
@@ -2425,7 +2519,7 @@ export default {
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 640px) {
   .qr-shell {
     padding: 4px 1.2% 8px;
   }

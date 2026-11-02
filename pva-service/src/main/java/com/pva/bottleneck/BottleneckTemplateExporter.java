@@ -109,12 +109,12 @@ public class BottleneckTemplateExporter {
         List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
                 "SELECT ModelName,ProjectCode,ProcessOrPcba,PcbaEvbVer,TopPn,ParentPn,MaterialNo,MaterialRev,"
                         + "OwnerName,PartType,Description,Qty,ScrapRate,Supplier,Remark,AlternateGroup,Priority,"
-                        + "MaterialPhase,CocItem,BmType,IsDo,GroupNo FROM dbo.BN_BomList WHERE UploadUser=? ORDER BY Id",
+                        + "MaterialPhase,CocItem,BmType,IsDo FROM dbo.BN_BomList WHERE UploadUser=? ORDER BY Id",
                 user);
         int dataStart = BnSheetLayout.BomList.DATA_START_ROW;
         String[] keys = {"ModelName", "ProjectCode", "ProcessOrPcba", "PcbaEvbVer", "TopPn", "ParentPn", "MaterialNo",
                 "MaterialRev", "OwnerName", "PartType", "Description", "Qty", "ScrapRate", "Supplier", "Remark",
-                "AlternateGroup", "Priority", "MaterialPhase", "CocItem", "BmType", "IsDo", "GroupNo"};
+                "AlternateGroup", "Priority", "MaterialPhase", "CocItem", "BmType", "IsDo"};
         writeFixedCols(sheet, dataStart, rows, keys);
         clearDataTail(sheet, dataStart + rows.size(), 1, BnSheetLayout.BomList.LAST_COL);
     }
@@ -235,16 +235,23 @@ public class BottleneckTemplateExporter {
         int dataStart = BnSheetLayout.ArrivalPlan.DATA_START_ROW;
         int maxRowNo = 0;
         for (Map<String, Object> base : baseRows) {
+            Object mat = base.get("MaterialNo");
+            if (BnArrivalPlan.isCapMarker(String.valueOf(mat))) {
+                continue;
+            }
             int rowNo = ((Number) base.get("RowNo")).intValue();
             maxRowNo = Math.max(maxRowNo, rowNo);
             int r = dataStart + rowNo - 1;
-            BnCellWriter.set(sheet, r, BnSheetLayout.ArrivalPlan.COL_MATERIAL, base.get("MaterialNo"));
+            BnCellWriter.set(sheet, r, BnSheetLayout.ArrivalPlan.COL_MATERIAL, mat);
             for (PeriodCol pc : periods) {
                 BnCellWriter.set(sheet, r, pc.col, qtyMap.get(rowNo + "\t" + pc.label));
             }
         }
         int lastPeriodCol = periods.isEmpty() ? firstPeriodCol : periods.get(periods.size() - 1).col;
-        clearDataTail(sheet, dataStart + maxRowNo + 1, BnSheetLayout.ArrivalPlan.COL_MATERIAL, lastPeriodCol);
+        int lastDataExcelRow = maxRowNo <= 0 ? headerRow : dataStart + maxRowNo - 1;
+        clearDataTail(sheet, BnArrivalPlan.markerRowAfterData(lastDataExcelRow) + 1,
+                BnSheetLayout.ArrivalPlan.COL_MATERIAL, lastPeriodCol);
+        BnArrivalPlan.appendCapMarkerAndHelper(sheet, BnArrivalPlan.markerRowAfterData(lastDataExcelRow), lastPeriodCol);
     }
 
     private void patchLocationOwner(Workbook wb, String user) {

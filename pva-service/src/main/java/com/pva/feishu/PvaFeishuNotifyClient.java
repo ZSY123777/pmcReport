@@ -225,6 +225,14 @@ public class PvaFeishuNotifyClient {
         }
     }
 
+    public RestTemplate sharedRestTemplate() {
+        return restTemplate;
+    }
+
+    public String tenantAccessTokenPublic(String appId, String appSecret) {
+        return tenantAccessToken(appId, appSecret);
+    }
+
     private String tenantAccessToken(String appId, String appSecret) {
         long nowSec = System.currentTimeMillis() / 1000L;
         CachedTenantToken cached = tenantTokens.get(appId);
@@ -408,9 +416,23 @@ public class PvaFeishuNotifyClient {
 
     /** 项目变更私信收件人：新 MC + 新 PC，同一人只保留一条。 */
     public static Set<String> projectChangeRecipientNames(String oldMc, String newMc, String oldPc, String newPc) {
+        return projectChangeRecipientNamesForKind(null, false, oldMc, newMc, oldPc, newPc);
+    }
+
+    /**
+     * 按物料分类决定收件人：库存原材料→MC；成品/半成品→PC；
+     * OPO 原材料与 PIC→MC，成品/半成品→PC。
+     */
+    public static Set<String> projectChangeRecipientNamesForKind(String stockKind, boolean opoContext,
+                                                                 String oldMc, String newMc,
+                                                                 String oldPc, String newPc) {
         Set<String> out = new LinkedHashSet<String>();
-        mergeRecipientNames(out, mcNamesToNotify(oldMc, newMc));
-        mergeRecipientNames(out, pcNamesToNotify(oldPc, newPc));
+        if (com.pva.excel.PvaStockKind.notifyMcForProjectChange(stockKind, opoContext)) {
+            mergeRecipientNames(out, mcNamesToNotify(oldMc, newMc));
+        }
+        if (com.pva.excel.PvaStockKind.notifyPcForProjectChange(stockKind, opoContext)) {
+            mergeRecipientNames(out, pcNamesToNotify(oldPc, newPc));
+        }
         return out;
     }
 

@@ -128,8 +128,8 @@ export const MENU_DEFAULT = [
       {
         id: 'quarterlyReport',
         pageKey: 'quarterlyReport',
-        label: '季度报告：研发费用 / 价值分布 / OPO / 库存 / WIP',
-        desc: '季度报告',
+        label: 'Y26季度报告',
+        desc: '研发费用 / 价值分布 / OPO / 库存 / WIP',
         path: '/quarterlyReport/',
         type: 'primary',
         hint: '按 PPT 六页版式 Tab 切换（样式稿）'

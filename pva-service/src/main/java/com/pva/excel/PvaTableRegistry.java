@@ -680,6 +680,7 @@ public final class PvaTableRegistry {
     private static TableSpec projectBudget() {
         return TableSpec.ofNoVersion("projectBudget", "PVA_ProjectBudget", "项目预算", false,
                 col("年份", "BudgetYear", INT),
+                col("产品组", "ProductGroup", STRING),
                 col("项目", "ProjectName", STRING),
                 col("预算", "BudgetAmt", DECIMAL)
         );
