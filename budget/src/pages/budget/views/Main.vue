@@ -70,8 +70,9 @@
           class="main-side"
           :class="{
             'is-collapsed': sideCollapsed,
-            'anim-expand': sideAnimMode === 'expand',
-            'anim-collapse': sideAnimMode === 'collapse'
+            'is-resizing': resizing,
+            'anim-expand': sideAnimating && sideAnimMode === 'expand',
+            'anim-collapse': sideAnimating && sideAnimMode === 'collapse'
           }"
           :style="sideBoxStyle"
           aria-label="功能菜单"
@@ -281,9 +282,9 @@ import { fetchMenuConfig } from '@/shared/menuConfigApi'
 const SIDE_WIDTH_KEY = 'main-side-width'
 const SIDE_COLLAPSE_KEY = 'main-side-collapsed'
 const LAST_PAGE_KEY = 'main-last-page'
-const SIDE_MIN = 160
+const SIDE_MIN = 220
 const SIDE_MAX = 420
-const SIDE_DEFAULT = 220
+const SIDE_DEFAULT = 260
 
 export default {
   name: 'Main',
@@ -583,7 +584,12 @@ export default {
       try {
         const n = Number(localStorage.getItem(SIDE_WIDTH_KEY))
         if (Number.isFinite(n)) {
-          this.sideWidth = Math.min(SIDE_MAX, Math.max(SIDE_MIN, n))
+          // 旧下限 160 会把一级菜单挤成「数…」；过窄记录直接回到默认宽
+          const next = n < SIDE_MIN
+            ? SIDE_DEFAULT
+            : Math.min(SIDE_MAX, Math.max(SIDE_MIN, n))
+          this.sideWidth = next
+          if (next !== n) this.persistSideWidth()
         }
       } catch (_) {
         /* ignore */
@@ -660,7 +666,9 @@ export default {
     onResizeMove(e) {
       if (!this.resizing) return
       const next = this._resizeStartW + (e.clientX - this._resizeStartX)
-      this.sideWidth = Math.min(SIDE_MAX, Math.max(SIDE_MIN, next))
+      const clamped = Math.min(SIDE_MAX, Math.max(SIDE_MIN, next))
+      if (clamped === this.sideWidth) return
+      this.sideWidth = clamped
     },
     onResizeEnd() {
       if (!this.resizing) return
@@ -1271,6 +1279,8 @@ export default {
   min-height: 0;
   min-width: 0;
   overflow: hidden;
+  /* 默认无过渡：拖拽改宽必须跟手；仅折叠/展开动画时再开 transition */
+  transition: none;
   will-change: width, flex-basis;
 }
 
@@ -1280,6 +1290,10 @@ export default {
 
 .main-side.anim-collapse {
   transition: width 0.28s ease, flex-basis 0.28s ease, border-color 0.28s ease;
+}
+
+.main-side.is-resizing {
+  transition: none !important;
 }
 
 .main-side.is-collapsed {
@@ -1328,6 +1342,9 @@ export default {
   color: #fff;
   letter-spacing: 0.02em;
   line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .main-side-brand-text span {
@@ -1423,7 +1440,12 @@ export default {
   letter-spacing: 0.03em;
   color: #fff;
   padding-left: 12px !important;
+  padding-right: 28px !important;
   background: transparent;
+  display: flex !important;
+  align-items: center;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .main-side-menu :deep(.el-sub-menu__title) {
@@ -1433,10 +1455,12 @@ export default {
 }
 
 .main-side-menu :deep(.el-sub-menu__title .main-side-group-title) {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 9px;
+  flex: 1 1 auto;
   min-width: 0;
+  max-width: 100%;
 }
 
 .main-side-menu :deep(.main-side-group-ic) {
@@ -1457,6 +1481,8 @@ export default {
 }
 
 .main-side-menu :deep(.el-sub-menu__title .main-side-group-text) {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

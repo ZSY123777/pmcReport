@@ -25,7 +25,12 @@ public class CorsConfig implements WebMvcConfigurer {
             "http://10.162.100.144:8091",
             "http://10.162.100.228:8091",
             "http://10.162.122.141",
-            "http://10.162.122.141:8091"
+            "http://10.162.122.141:8091",
+            // 公司网关域名（如 rdpmc.apps.innolight.com:18888）
+            "http://rdpmc.apps.innolight.com:*",
+            "https://rdpmc.apps.innolight.com:*",
+            "http://*.apps.innolight.com:*",
+            "https://*.apps.innolight.com:*"
     );
 
     /** 飞书远程调试 / CDN 页面 Origin（allowedOriginPatterns） */

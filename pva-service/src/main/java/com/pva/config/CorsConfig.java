@@ -20,7 +20,11 @@ public class CorsConfig implements WebMvcConfigurer {
             "http://10.162.100.144:8091",
             "http://10.162.100.228:8091",
             "http://10.162.122.141",
-            "http://10.162.122.141:8091"
+            "http://10.162.122.141:8091",
+            "http://rdpmc.apps.innolight.com:*",
+            "https://rdpmc.apps.innolight.com:*",
+            "http://*.apps.innolight.com:*",
+            "https://*.apps.innolight.com:*"
     );
 
     private static final List<String> FEISHU_DEBUG_PATTERNS = Arrays.asList(
