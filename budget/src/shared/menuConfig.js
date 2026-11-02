@@ -296,7 +296,7 @@ export function cloneMenu(groups) {
 /**
  * 生成「渲染用」最终菜单：配置为准（分组的增删、顺序、菜单项归属），
  * 但每个菜单项的功能字段（pageKey/path/type/hint）取自目录，按 id 补齐。
- * 无配置时返回默认结构。空分组/空子分组会被过滤。
+ * 无配置时返回默认结构。有配置时严格只渲染配置中的一级分组（不再自动补 MENU_DEFAULT）。空分组/空子分组会被过滤。
  */
 export function buildMenu(config) {
   if (config == null) return cloneMenu(MENU_DEFAULT)
@@ -326,12 +326,8 @@ export function buildMenu(config) {
       return g
     })
     .filter((g) => g && (g.items.length || g.sections.length))
-  // 目录新增的一级分组：已保存配置里没有时自动挂上，避免新页面菜单缺失
-  const have = new Set(built.map((g) => g.id))
-  MENU_DEFAULT.forEach((def) => {
-    if (have.has(def.id)) return
-    built.push(cloneGroup(def))
-  })
+  // 侧边栏严格以已保存配置为准：配置里没有的一级分组不再从 MENU_DEFAULT 自动挂上。
+  // MENU_DEFAULT 仅作：无配置时的整树回退，以及按 id 补齐菜单项的 pageKey/path/type/hint。
   return built
 }
 

@@ -273,9 +273,7 @@ import OutThStatusBoard from '../../outTH/components/OutThStatusBoard.vue'
 import { buildStatusBoardCards, emptyStatusBoardCounts } from '../../outTH/constants/statusBoard.js'
 import { getOutThHomeBoard, getOutThPageAdminMe } from '../../outTH/api/poi.js'
 import {
-  MENU_DEFAULT,
   buildMenu,
-  cloneMenu,
   groupIconSvg as menuGroupIconSvg
 } from '@/shared/menuConfig'
 import { fetchMenuConfig } from '@/shared/menuConfigApi'
@@ -320,7 +318,7 @@ export default {
       homeBoardDelay: { buckets: [], sampleCount: 0, ongoingCount: 0, averageDays: null },
       homePva: { stockText: '—', wipText: '—', opoText: '—', totalText: '—', versionNo: '' },
       pendingOutThOpen: null,
-      moduleGroups: cloneMenu(MENU_DEFAULT)
+      moduleGroups: []  // 等 loadMenuConfig；勿先塞 MENU_DEFAULT，否则会闪出配置里没有的一级分组
     }
   },
   computed: {
@@ -993,7 +991,8 @@ export default {
         this.activeItemIndex = -1
         this.sideMenuKey += 1
       } catch {
-        // 拉不到配置就沿用默认结构，不影响使用
+        // 拉不到配置时保持空侧栏（不回退 MENU_DEFAULT，避免出现配置外一级分组）
+        this.moduleGroups = []
       }
     },
     onSideSelect(index) {
