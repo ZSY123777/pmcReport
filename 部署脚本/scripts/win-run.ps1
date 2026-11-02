@@ -1,4 +1,5 @@
 ﻿# win-run: stop -> sync -> parallel start (agent + backend + frontend) -> summary
+# Agent is always started (do not add SkipAgent).
 
 $ErrorActionPreference = "Stop"
 $ScriptsDir = $PSScriptRoot
@@ -9,7 +10,7 @@ $LogDir = Join-Path $ScriptsDir "logs"
 
 $config = Read-DeployConfig
 Test-DeployConfigReady -Config $config -RequireSsh:$false
-Write-Host ("  repo:   {0}" -f $config["_REPO_ROOT"]) -ForegroundColor Gray
+Write-Host ("  repo:   {0}" -f $config["_REPO_ROOT]") -ForegroundColor Gray
 Write-Host ("  agent:  {0}" -f $config["AGENT_DIR"]) -ForegroundColor Gray
 
 if (-not (Test-Path $LogDir)) {
@@ -17,6 +18,9 @@ if (-not (Test-Path $LogDir)) {
 }
 
 $port = if ($config["POI_SERVICE_PORT"]) { [int]$config["POI_SERVICE_PORT"] } else { 8081 }
+
+# 缺 local-app-secrets.env 不致命：提示打到主控台；worker 内会再 Import（独立进程）
+Import-LocalAppSecrets -ScriptsDir $ScriptsDir
 
 Stop-LocalStack -Config $config
 Sync-LocalCredentials -Config $config

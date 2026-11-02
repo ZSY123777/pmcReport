@@ -6,6 +6,7 @@ import com.poi.modelprodsales.ModelProdSalesPoiBootstrap;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnGrouping;
 import com.poi.modelprodsales.integrate.ModelProdSalesFinalWorkbookTrimSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesGroupSummarySupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnMap;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesProjectBottleneckRollupSupport;
@@ -84,12 +85,19 @@ public final class ModelProdSalesRollupEngine {
                 Map<Integer, Map<String, Map<Integer, Integer>>> rowMaps = allocateRows(output, opened, names);
                 copySources(output, opened, names, rowMaps, warnings, keepFormulas);
                 copyPublicSheets(output, publicMergedWorkbookOrNull);
+                // 旧确认表可能没有「集团汇总」：叠完「汇总」后按生成口径补建，避免终表缺页
+                ensureGroupSummarySheet(output, warnings);
                 orderSheets(output);
                 applyStandardHeaderAndViews(output, period);
                 output.write(bytes);
                 List<String> sheetNames = sheetNames(output);
+                List<String> countNames = new ArrayList<String>(names);
+                if (output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) != null
+                        && !countNames.contains(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME)) {
+                    countNames.add(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+                }
                 return new ModelProdSalesRollupResult(bytes.toByteArray(), warnings,
-                        sheetNames, countSets(output, names));
+                        sheetNames, countSets(output, countNames));
             }
         } finally {
             for (OpenSource source : opened) {
@@ -143,11 +151,13 @@ public final class ModelProdSalesRollupEngine {
         Set<String> plants = new LinkedHashSet<String>();
         boolean project = false;
         boolean summary = false;
+        boolean groupSummary = false;
         for (OpenSource source : sources) {
             for (int i = 0; i < source.workbook.getNumberOfSheets(); i++) {
                 String name = source.workbook.getSheetName(i);
                 project |= ModelProdSalesConstants.isProjectSummarySheetName(name);
                 summary |= ModelProdSalesConstants.isSummarySheetName(name);
+                groupSummary |= ModelProdSalesConstants.isGroupSummarySheetName(name);
                 if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                     plants.add(name);
                 }
@@ -160,10 +170,33 @@ public final class ModelProdSalesRollupEngine {
         if (summary) {
             result.add(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
         }
+        if (groupSummary) {
+            result.add(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+        }
         List<String> sortedPlants = new ArrayList<String>(plants);
         Collections.sort(sortedPlants);
         result.addAll(sortedPlants);
         return result;
+    }
+
+    /**
+     * 来源都没有「集团汇总」时，在叠好的「汇总」上现建；已有则保留叠表结果。
+     */
+    private static void ensureGroupSummarySheet(XSSFWorkbook output, List<String> warnings) {
+        if (output == null) {
+            return;
+        }
+        if (output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) != null) {
+            return;
+        }
+        if (ModelProdSalesConstants.findSummarySheetName(output) == null) {
+            return;
+        }
+        ModelProdSalesGroupSummarySupport.buildFromSummary(output, null);
+        if (output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) != null
+                && warnings != null) {
+            warnings.add("来源产销表无「集团汇总」，已按「汇总」自动生成");
+        }
     }
 
     /** 先为全部来源分配行，保证公式可引用同一来源中任意结果 Sheet。 */
@@ -648,9 +681,10 @@ public final class ModelProdSalesRollupEngine {
                         || ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                     ModelProdSalesSheetBuilder.applyStandardHeaderAndColumnView(sheet, years, sharedStyles);
                 } else if (ModelProdSalesConstants.isGroupSummarySheetName(name)) {
-                    // 集团汇总行布局已下移，只刷列组合，勿重写表头/TopTotal
+                    // 集团汇总行布局已下移，只刷列组合 + 按「汇总」规则重刷边框，勿重写表头/TopTotal
                     ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
                     ModelProdSalesColumnGrouping.applyForGroupSummary(sheet, cols);
+                    ModelProdSalesGroupSummarySupport.repaintBordersAfterLayout(sheet, cols);
                 } else if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
                     // 叠表可能保留跨表公式：只重刷列大纲，禁止 realign 重写数据格（会冲掉公式）
                     ModelProdSalesPersonalDateTemplateSupport.reapplyFillColumnOutline(sheet, period);

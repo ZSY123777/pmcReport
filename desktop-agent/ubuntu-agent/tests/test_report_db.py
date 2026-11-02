@@ -37,6 +37,8 @@ class ReportDbConfigTest(unittest.TestCase):
         self.assertEqual(cfg.database, "BudgetDB")
         self.assertEqual(cfg.port, 1433)
         self.assertTrue(cfg.host)
+        self.assertNotIn("${", cfg.username)
+        self.assertEqual(cfg.username, "SA")
 
 
 if __name__ == "__main__":

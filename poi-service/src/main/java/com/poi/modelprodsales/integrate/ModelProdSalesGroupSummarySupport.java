@@ -108,6 +108,28 @@ public final class ModelProdSalesGroupSummarySupport {
     }
 
     /**
+     * 叠表/生成后按「汇总」同一套规则重刷「集团汇总」边框：固定列/类别/桥接四边细黑，月周区内灰外黑。
+     * 套数由当前数据区行数推算。
+     */
+    public static void repaintBordersAfterLayout(Sheet sheet, ModelProdSalesColumnMap cols) {
+        if (!(sheet instanceof XSSFSheet) || cols == null) {
+            return;
+        }
+        int catCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
+        if (catCol < 0) {
+            catCol = ModelProdSalesLayout.colItem();
+        }
+        int dataStart = ModelProdSalesLayout.groupSummaryDataStartRow0();
+        int groupRows = ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
+        int lastRow = sheet.getLastRowNum();
+        int nBlocks = lastRow < dataStart ? 0 : (lastRow - dataStart + 1) / groupRows;
+        if (nBlocks < 0) {
+            nBlocks = 0;
+        }
+        repaintBordersLikeSummary((XSSFSheet) sheet, cols, nBlocks, catCol);
+    }
+
+    /**
      * 插行会打乱套缘边框。按「汇总」同一套规则重刷：固定列/类别/桥接四边细黑，月周区内灰外黑。
      */
     private static void repaintBordersLikeSummary(XSSFSheet sheet, ModelProdSalesColumnMap cols,

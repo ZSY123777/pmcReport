@@ -85,7 +85,7 @@
               </svg>
             </div>
             <div class="main-side-brand-text">
-              <strong>物料管理组系统</strong>
+              <strong>物料组管理系统</strong>
             </div>
           </div>
           <div class="main-side-search">
@@ -238,7 +238,7 @@
                       </svg>
                     </div>
                     <h2>WELCOME!</h2>
-                    <p class="home-stage-kicker">物料管理组系统</p>
+                    <p class="home-stage-kicker">物料组管理系统</p>
                     <span class="home-stage-rule" aria-hidden="true"></span>
                   </div>
                 </div>
@@ -438,7 +438,7 @@ export default {
       return this.currentItem?.desc || '模块'
     },
     shellTitle() {
-      if (!this.embedSrc) return '物料管理组系统'
+      if (!this.embedSrc) return '物料组管理系统'
       return this.currentItem?.label || this.currentItem?.desc || '模块'
     },
     currentDesc() {

@@ -51,6 +51,8 @@ class ModelProdSalesFinalExportSheetsTest {
             assertEquals(0, wb.getSheetIndex(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
             assertTrue(result.getOutputSheetNames().contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
             assertTrue(result.getOutputSheetNames().contains(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+            assertTrue(result.getOutputSheetNames().contains(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME),
+                    "outputSheets 应上报「集团汇总」避免 UI 漏报");
             assertNotNull(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
             assertNotNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("2000")));
             assertNotNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("5000")));

@@ -113,6 +113,49 @@ class ModelProdSalesRollupEngineTest {
     }
 
     @Test
+    void buildsGroupSummaryWhenSourcesLackTheSheet() throws Exception {
+        ModelProdSalesRollupResult result = ModelProdSalesRollupEngine.rollup(Arrays.asList(
+                new ModelProdSalesRollupEngine.NamedBytes("only-summary.xlsx",
+                        workbookWithSummarySumOfPlant("k1"))),
+                PERIOD, null);
+
+        try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
+            assertNotNull(output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME),
+                    "来源无集团汇总时终表应自动补建");
+        }
+        assertTrue(result.getWarnings().stream().anyMatch(w -> w.contains("集团汇总")),
+                () -> String.valueOf(result.getWarnings()));
+    }
+
+    @Test
+    void stacksGroupSummarySuitesWithTenRowsAndRewritesFormula() throws Exception {
+        // 集团汇总：10 行/套、数据区下移；叠两份后第二套公式应平移
+        ModelProdSalesRollupResult result = ModelProdSalesRollupEngine.rollup(Arrays.asList(
+                new ModelProdSalesRollupEngine.NamedBytes("first.xlsx",
+                        workbookWithGroupSummary("k1")),
+                new ModelProdSalesRollupEngine.NamedBytes("second.xlsx",
+                        workbookWithGroupSummary("k2"))),
+                PERIOD, null);
+
+        try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
+            Sheet group = output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+            assertNotNull(group, "产销汇总终表应含「集团汇总」");
+            int data0 = ModelProdSalesLayout.groupSummaryDataStartRow0();
+            int suite = ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
+            assertEquals(data0 + suite * 2 - 1, group.getLastRowNum());
+            assertEquals("k1", group.getRow(data0).getCell(0).getStringCellValue());
+            assertEquals("k2", group.getRow(data0 + suite).getCell(0).getStringCellValue());
+            String second = group.getRow(data0 + suite).getCell(1).getCellFormula().replace("'", "");
+            assertTrue(second.contains("1000!B" + (ModelProdSalesLayout.ROW_DATA_START + ModelProdSalesLayout.ROWS_PER_BLOCK)),
+                    "第二套集团汇总公式应平移到厂别第二套: " + second);
+            Row header = group.getRow(ModelProdSalesLayout.groupSummaryHeaderRow0());
+            assertNotNull(header, "集团汇总主表头应在下移后的行");
+        }
+        assertEquals(Integer.valueOf(2),
+                result.getSetCounts().get(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
+    }
+
+    @Test
     void reportsFileSheetAndMissingHeader() throws Exception {
         ModelProdSalesRollupHeaderException ex = assertThrows(ModelProdSalesRollupHeaderException.class,
                 () -> ModelProdSalesRollupEngine.rollup(Arrays.asList(
@@ -246,6 +289,40 @@ class ModelProdSalesRollupEngineTest {
         try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             writeProjectSummary(wb, withFormula);
             writePlantSheet(wb, "1000", key, false, false, withFormula);
+            wb.write(out);
+            return out.toByteArray();
+        }
+    }
+
+    private static byte[] workbookWithGroupSummary(String key) throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            writeProjectSummary(wb, false);
+            writePlantSheet(wb, "1000", key, false, false, false);
+            Sheet group = wb.createSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+            int header0 = ModelProdSalesLayout.groupSummaryHeaderRow0();
+            for (int r = 0; r <= header0; r++) {
+                if (group.getRow(r) == null) {
+                    group.createRow(r);
+                }
+            }
+            Row header = group.getRow(header0);
+            List<String> labels = ModelProdSalesRollupHeaderValidator.expectedPlantHeaders(PERIOD);
+            for (int i = 0; i < labels.size(); i++) {
+                header.createCell(i).setCellValue(labels.get(i));
+            }
+            int data0 = ModelProdSalesLayout.groupSummaryDataStartRow0();
+            int suite = ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
+            for (int i = 0; i < suite; i++) {
+                int row = data0 + i;
+                Row data = group.createRow(row);
+                data.createCell(0).setCellValue(key);
+                Cell cell = data.createCell(1);
+                if (i == 0) {
+                    cell.setCellFormula("IFERROR('1000'!B" + ModelProdSalesLayout.ROW_DATA_START + "*1,0)");
+                } else {
+                    cell.setCellValue(row);
+                }
+            }
             wb.write(out);
             return out.toByteArray();
         }

@@ -1,24 +1,82 @@
 ﻿# [Win] 本地启停 / 构建辅助
 
 function Import-LocalAppSecrets {
-    param([string]$ScriptsDir = $PSScriptRoot)
+    param(
+        [string]$ScriptsDir = $PSScriptRoot,
+        [switch]$Strict
+    )
+    # 启动可忽略缺文件：无 local-app-secrets.env 时不抛错。
+    # 优先用进程已有 POI_DB_*；可选 SKIP_LOCAL_APP_SECRETS=1 跳过读文件。
+    # Strict 时：缺文件且无可用 POI_DB_* 才 throw。
     $path = Join-Path $ScriptsDir "local-app-secrets.env"
-    if (-not (Test-Path -LiteralPath $path)) {
-        Write-Host "[secrets] missing $path (copy from local-app-secrets.env.example)" -ForegroundColor Yellow
-        return
+    $example = Join-Path $ScriptsDir "local-app-secrets.env.example"
+
+    function Test-PoiDbEnvPresent {
+        return -not [string]::IsNullOrWhiteSpace($env:POI_DB_URL) `
+            -or -not [string]::IsNullOrWhiteSpace($env:POI_DB_PASSWORD) `
+            -or -not [string]::IsNullOrWhiteSpace($env:POI_DB_USER)
     }
-    Get-Content -LiteralPath $path -Encoding UTF8 | ForEach-Object {
-        $line = $_.Trim()
-        if (-not $line -or $line.StartsWith("#")) { return }
-        $idx = $line.IndexOf("=")
-        if ($idx -lt 1) { return }
-        $key = $line.Substring(0, $idx).Trim()
-        $val = $line.Substring($idx + 1).Trim()
-        if ($key) {
+
+    function Import-EnvFileLines {
+        param(
+            [Parameter(Mandatory = $true)][string]$FilePath,
+            [switch]$OnlyIfUnset,
+            [switch]$SkipEmptyValues
+        )
+        Get-Content -LiteralPath $FilePath -Encoding UTF8 | ForEach-Object {
+            $line = $_.Trim()
+            if (-not $line -or $line.StartsWith("#")) { return }
+            $idx = $line.IndexOf("=")
+            if ($idx -lt 1) { return }
+            $key = $line.Substring(0, $idx).Trim()
+            $val = $line.Substring($idx + 1).Trim()
+            if (-not $key) { return }
+            if ($SkipEmptyValues -and [string]::IsNullOrWhiteSpace($val)) { return }
+            if ($OnlyIfUnset) {
+                $cur = [Environment]::GetEnvironmentVariable($key, "Process")
+                if (-not [string]::IsNullOrWhiteSpace($cur)) { return }
+            }
             Set-Item -Path "Env:$key" -Value $val
         }
     }
-    Write-Host "[secrets] loaded $path" -ForegroundColor Gray
+
+    $skipFlag = $env:SKIP_LOCAL_APP_SECRETS
+    if ($skipFlag -and ($skipFlag -eq "1" -or $skipFlag -eq "true" -or $skipFlag -eq "yes")) {
+        Write-Host "[secrets] SKIP_LOCAL_APP_SECRETS set — not loading file; using process env" -ForegroundColor Gray
+        if (-not (Test-PoiDbEnvPresent)) {
+            Write-Host "[secrets] warn: POI_DB_* empty — poi-service DB auth will likely fail" -ForegroundColor Yellow
+        }
+        return
+    }
+
+    if (Test-Path -LiteralPath $path) {
+        Import-EnvFileLines -FilePath $path
+        Write-Host "[secrets] loaded $path" -ForegroundColor Gray
+        return
+    }
+
+    # --- missing local-app-secrets.env: non-fatal ---
+    if (Test-PoiDbEnvPresent) {
+        Write-Host "[secrets] no local-app-secrets.env; using existing process env (POI_DB_* present)" -ForegroundColor Gray
+        return
+    }
+
+    if (Test-Path -LiteralPath $example) {
+        # Soft defaults from example: only non-empty values, only if unset (URLs/users; passwords stay empty)
+        Import-EnvFileLines -FilePath $example -OnlyIfUnset -SkipEmptyValues
+        Write-Host "[secrets] no local-app-secrets.env — applied non-empty defaults from example (ignorable; not fatal)" -ForegroundColor Yellow
+        Write-Host "[secrets] optional: copy `"$example`" `"$path`" then fill passwords" -ForegroundColor Yellow
+    } else {
+        Write-Host "[secrets] missing $path (and no example) — continuing without secrets file" -ForegroundColor Yellow
+    }
+
+    if ([string]::IsNullOrWhiteSpace($env:POI_DB_PASSWORD)) {
+        Write-Host "[secrets] warn: POI_DB_PASSWORD empty — poi-service may fail DB login until you set env or create the secrets file" -ForegroundColor Yellow
+    }
+
+    if ($Strict) {
+        throw "Strict: local-app-secrets.env required (or set POI_DB_* / SKIP_LOCAL_APP_SECRETS=1). Copy from local-app-secrets.env.example."
+    }
 }
 
 function Write-DeployStep([string]$Msg) {
