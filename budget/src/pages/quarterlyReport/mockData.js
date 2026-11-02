@@ -1,5 +1,12 @@
 /** PPT 样例数据（样式稿，后续再接真实接口） */
 
+export const QUARTER_TABS = [
+  { key: 'q1', label: '第一季度' },
+  { key: 'q2', label: '第二季度' },
+  { key: 'q3', label: '第三季度' },
+  { key: 'q4', label: '第四季度' }
+]
+
 export const TABS = [
   { key: 'fee', label: '研发费用-财务' },
   { key: 'value', label: '研发价值分布' },
@@ -20,58 +27,61 @@ export const feeSlide = {
   monthRange: '1~8月',
   groups: [
     { name: '1.6T&0.8T', rate: 75, amount: 11073, color: '#216BA5' },
-    { name: '800G&AOC', rate: 143, amount: 2248, color: '#35A6D9' },
+    { name: '800G&AOC', rate: 143, amount: 2248, color: '#EEA512' },
     { name: '400G&200G', rate: 149, amount: 1984, color: '#77A241' },
-    { name: '预研&其他', rate: 30, amount: 2732, color: '#EEA512' }
+    { name: '预研&其他', rate: 30, amount: 2732, color: '#35A6D9' }
   ],
   projectBars: [
     {
       group: '1.6T&0.8T',
-      color: '#216BA5',
+      short: '1.6T&0.8T',
       top4: 94,
       total: 11074,
       items: [
-        { name: '1.6T OSFP224 2xFR4', value: 4200 },
-        { name: '0.8T OSFP112 DR4', value: 2800 },
-        { name: '1.6T OSFP224 VM8', value: 2100 },
-        { name: '1.6T OSFP224 2xDR4', value: 1200 },
-        { name: '其他', value: 773 }
+        { name: '1.6T OSFP224 2xFR4', value: 3433 },
+        { name: '0.8T OSFP112 DR4', value: 1883 },
+        { name: '1.6T OSFP224 VM8', value: 1661 },
+        { name: '1.6T OSFP224 2xDR4', value: 1440 },
+        { name: '其他', value: 2657 }
       ]
     },
     {
       group: '800G&AOC',
-      color: '#35A6D9',
+      short: '800G',
       top4: 96,
       total: 2248,
       items: [
-        { name: '800G OSFP 2xFR4', value: 900 },
-        { name: '800G QSFP-DD DR8', value: 650 },
-        { name: 'AOC', value: 420 },
-        { name: '其他', value: 278 }
+        { name: '800G OSFP 2xFR4', value: 720 },
+        { name: '800G QSFP-DD DR8', value: 517 },
+        { name: 'AOC', value: 405 },
+        { name: '800G 其他机种', value: 337 },
+        { name: '其他', value: 269 }
       ]
     },
     {
       group: '400G&200G',
-      color: '#77A241',
+      short: '200G&400G',
       top4: 97,
       total: 1984,
       items: [
-        { name: '400G QSFP112 DR4', value: 780 },
-        { name: '200G OSFP', value: 520 },
-        { name: '400G SR4.2', value: 380 },
-        { name: '其他', value: 304 }
+        { name: '400G QSFP112 DR4', value: 635 },
+        { name: '200G OSFP', value: 437 },
+        { name: '400G SR4.2', value: 357 },
+        { name: '200G 其他', value: 298 },
+        { name: '其他', value: 257 }
       ]
     },
     {
       group: '预研&其他',
-      color: '#EEA512',
+      short: '预研&其他',
       top4: 82,
       total: 2732,
       items: [
-        { name: '预研', value: 1100 },
-        { name: '成研', value: 680 },
-        { name: '公用', value: 520 },
-        { name: '其他', value: 432 }
+        { name: '预研', value: 874 },
+        { name: '成研', value: 601 },
+        { name: '公用', value: 492 },
+        { name: '验证', value: 410 },
+        { name: '其他', value: 355 }
       ]
     }
   ]
@@ -86,7 +96,7 @@ export const valueSlide = {
     series: [
       { name: '库存', data: [141868, 165687, 251324, 332888], color: '#216BA5' },
       { name: 'WIP', data: [11987, 66011, 61118, 90952], color: '#EEA512' },
-      { name: 'OPO', data: [1036151, 2023369, 5089156, 4762392], color: '#E26A2C' }
+      { name: 'OPO', data: [1036151, 2023369, 5089156, 4762392], color: '#77A241' }
     ]
   },
   rows: [
@@ -131,14 +141,14 @@ export const opoSlide = {
   ],
   topBar: {
     cats: [
-      '8x200G 2xDR4 Gen2',
-      '8x200G DR8 TRO',
-      '8x200G ZFR8',
-      '1.6T 2xDR4 Gen3',
-      '1.6T 2xFR4 Gen2',
-      '0.8T DR4',
-      'ELSFP w/JDM',
-      '800G 2xFR4 Gen2.1',
+      '8x200G OSFP224\n2xDR4 Gen2,Sipho',
+      '8x200G OSFP224\nDR8 TRO',
+      '8x200G OSFP224\nZFR8-1&-2',
+      '1.6T OSFP224\n2xDR4 Gen3',
+      '1.6T OSFP224\n2xFR4 Gen2,Siph',
+      '0.8T OSFP112\nDR4 Siph',
+      'ELSFP\nw/JDM',
+      '800G OSFP\n2xFR4 Gen2.1',
       '其他',
       '相干'
     ],
@@ -149,6 +159,10 @@ export const opoSlide = {
 export const rawSlide = {
   title: '研发价值-原材料',
   unit: '单位：万元',
+  cannotTitle: '无法消耗明细（合计：5,755 万元）',
+  slowTitle: '缓慢消耗明细（合计：8,591 万元）',
+  cannotTotal: 5755,
+  slowTotal: 8591,
   kpis: [
     { label: 'Total 总金额', value: '324,017', sub: '' },
     { label: '<1年账龄占比', value: '99%', sub: '' },
@@ -157,8 +171,8 @@ export const rawSlide = {
     { label: '正常消耗', value: '309,671', sub: '95%' }
   ],
   cannot: [
-    { no: 1, project: '1.6T OSFP224 VM8,EML', value: 2879, reason: 'Ara风险DSP影响的PCBA；决议：Y27待良品DSP重工' },
-    { no: 2, project: '8x200G OSFP224 ZFR8-1&-2', value: 2459, reason: 'Ara风险DSP影响的PCBA；决议：Y27待良品DSP重工' },
+    { no: 1, project: '1.6T OSFP224 VM8,EML', value: 2879, reason: 'Ara风险DSP影响的PCBA；\n决议：Y27待良品DSP重工' },
+    { no: 2, project: '8x200G OSFP224 ZFR8-1&-2', value: 2459, reason: 'Ara风险DSP影响的PCBA；\n决议：Y27待良品DSP重工' },
     { no: 3, project: '800G QSFP-DD DR8 Gen2 Spica5n Sipho-TH', value: 103, reason: '项目计划EOL' },
     { no: 4, project: '400G QSFP112 DR4 Sipho LPO', value: 85, reason: 'Ali配置取消订单' },
     { no: 5, project: '800G QSFP-DD 2xFR4 Gen2 Spica5n Sipho-TH', value: 54, reason: '项目计划EOL' },
@@ -191,8 +205,8 @@ export const fgSlide = {
   cannotTitle: '无法消耗明细（合计：337 万元｜半成品 192 · 成品 146）',
   slowTitle: '缓慢消耗明细（合计：1,283 万元｜半成品 371 · 成品 912）',
   cannot: [
-    { no: 1, project: '400G QSFP-DD SR4.2 Gen3', semi: 40, fin: 102, total: 142, reason: 'PCBA虚焊问题；决议：商务在谈SMT赔偿' },
-    { no: 2, project: '8x200G OSFP224 DR8 TRO', semi: 82, fin: '-', total: 82, reason: '晶振问题异常；决议：待确认重工' },
+    { no: 1, project: '400G QSFP-DD SR4.2 Gen3', semi: 40, fin: 102, total: 142, reason: 'PCBA虚焊问题；\n决议：商务在谈SMT赔偿' },
+    { no: 2, project: '8x200G OSFP224 DR8 TRO', semi: 82, fin: '-', total: 82, reason: '晶振问题异常；\n决议：待确认重工' },
     { no: 3, project: '800G OSFP DR8 Gen2.1 w/ST,Sipho', semi: 60, fin: 16, total: 76, reason: '验证配置取消送样' },
     { no: 4, project: '400G QSFP112 DR4 Sipho LPO', semi: 10, fin: 11, total: 20, reason: '客户验证配置取消' },
     { no: 5, project: '其他', semi: 0, fin: 17, total: 17, reason: '前期验证入库，现无出货需求' }
@@ -215,11 +229,141 @@ export const wipSlide = {
   icordTotal: '1.27 亿',
   doTotal: '7.82 亿',
   icord: {
-    cats: ['相干', '8x200G 2xDR4 Gen2', '0.8T FR2.2 BiDi', '1.6T 2xGR4', '0.8T DR4', '8x200G DR8 TRO', '8x200G ZFR8', '其他'],
+    cats: [
+      '相干',
+      '8x200G OSFP224 2xDR4 Gen2, Sipho',
+      '0.8T OSFP112 FR2.2 BiDi, Sipho',
+      '1.6T OSFP224 2xGR4',
+      '0.8T OSFP112 DR4 Siph',
+      '8x200G OSFP224 DR8 TRO',
+      '8x200G OSFP224 ZFR8-1&-2',
+      '其他'
+    ],
     vals: [6602, 1281, 1062, 865, 533, 343, 224, 1811]
   },
   dowip: {
-    cats: ['8x200G 2xDR4 Gen2', '8x200G ZFR8', '8x200G DR8 TRO', '1.6T 2xFR4 Gen2', '1.6T VM8,EML', '400G LPO Gen1.1', '800G 2xFR4,EML', '其他'],
+    cats: [
+      '8x200G OSFP224 2xDR4 Gen2, Sipho',
+      '8x200G OSFP224 ZFR8-1&-2',
+      '8x200G OSFP224 DR8 TRO',
+      '1.6T OSFP224 2xFR4 Gen2, Siph',
+      '1.6T OSFP224 VM8, EML',
+      '400G QSFP112 DR4 Sipho LPO Gen1.1',
+      '800G QSFP-DD800 2xFR4, EML',
+      '其他'
+    ],
     vals: [28884, 15349, 14216, 13849, 2687, 1433, 815, 997]
+  }
+}
+
+function cloneJson(obj) {
+  return JSON.parse(JSON.stringify(obj))
+}
+
+function cloneTabs() {
+  return TABS.map((t) => ({ ...t }))
+}
+
+/** 按季度缩放财务页样例（后续接接口时整包替换 slides） */
+function buildFeeSlide(base, monthRange, scale) {
+  const s = cloneJson(base)
+  s.monthRange = monthRange
+  s.actual = Math.round(base.actual * scale)
+  s.usageRate = Math.min(99, Math.round(base.usageRate * scale * 1.08))
+  s.groups = s.groups.map((g, i) => ({
+    ...g,
+    amount: Math.round(base.groups[i].amount * scale),
+    rate: Math.min(200, Math.round(base.groups[i].rate * scale * 1.05))
+  }))
+  s.projectBars = s.projectBars.map((pb, pi) => ({
+    ...pb,
+    total: Math.round(base.projectBars[pi].total * scale),
+    items: pb.items.map((it, ii) => ({
+      ...it,
+      value: Math.round(base.projectBars[pi].items[ii].value * scale)
+    }))
+  }))
+  return s
+}
+
+function buildValueSlide(base, note, scale) {
+  const s = cloneJson(base)
+  s.note = note
+  s.total = {
+    inv: Math.round(base.total.inv * scale),
+    opo: Math.round(base.total.opo * scale),
+    wip: Math.round(base.total.wip * scale)
+  }
+  return s
+}
+
+function buildOpoSlide(base, scale) {
+  const s = cloneJson(base)
+  s.total = Math.round(base.total * scale)
+  s.strategy = Math.round(base.strategy * scale)
+  s.nonStrategy = Math.round(base.nonStrategy * scale)
+  s.pie = s.pie.map((p, i) => ({ ...p, value: Math.round(base.pie[i].value * scale) }))
+  s.topBar.vals = s.topBar.vals.map((v, i) => Math.round(base.topBar.vals[i] * scale))
+  s.table = s.table.map((row, i) => ({
+    ...row,
+    amount: Math.round(base.table[i].amount * scale)
+  }))
+  return s
+}
+
+function buildQuarterSlides(qKey) {
+  const scaleByQ = { q1: 0.38, q2: 0.58, q3: 0.82, q4: 1 }
+  const monthByQ = { q1: '1~3月', q2: '1~6月', q3: '1~9月', q4: '1~12月' }
+  const scale = scaleByQ[qKey] ?? 1
+  const noteByQ = {
+    q1: 'Q1 样例：价值分布以 Y26/Q1 为观察点；后续接真实接口按季度刷新。',
+    q2: 'Q2 样例：对比 Q1 库存与 OPO 抬升；后续接真实接口按季度刷新。',
+    q3: 'Q3 VS Q2 减少原因：1.6T DR8 G2 beta rls PO 转移 MFG~30 亿；Q4 预测：随着项目 Beta rls 会持续降低',
+    q4: 'Q4 样例（当前 PPT 稿）：与 slide 数据一致；后续接真实接口按季度刷新。'
+  }
+  return {
+    fee: buildFeeSlide(feeSlide, monthByQ[qKey], scale),
+    value: buildValueSlide(valueSlide, noteByQ[qKey], scale),
+    opo: buildOpoSlide(opoSlide, scale),
+    raw: cloneJson(rawSlide),
+    fg: cloneJson(fgSlide),
+    wip: cloneJson(wipSlide)
+  }
+}
+
+/** 每个季度独立六页 Tab + 六页数据（切换季度时整包替换） */
+export const QUARTER_REPORTS = {
+  q1: {
+    label: '第一季度',
+    tabs: cloneTabs(),
+    slides: buildQuarterSlides('q1')
+  },
+  q2: {
+    label: '第二季度',
+    tabs: cloneTabs(),
+    slides: buildQuarterSlides('q2')
+  },
+  q3: {
+    label: '第三季度',
+    tabs: cloneTabs(),
+    slides: buildQuarterSlides('q3')
+  },
+  q4: {
+    label: '第四季度',
+    tabs: cloneTabs(),
+    slides: buildQuarterSlides('q4')
+  }
+}
+
+export function applyQuarterReportPack(pack) {
+  if (!pack?.slides) return null
+  const s = pack.slides
+  return {
+    fee: s.fee,
+    value: s.value,
+    opo: s.opo,
+    raw: s.raw,
+    fg: s.fg,
+    wip: s.wip
   }
 }
