@@ -117,7 +117,11 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
         String uri = normalizeUri(request);
         return "/file-vault/auth/login".equals(uri)
                 || "/file-vault/auth/register".equals(uri)
-                || "/file-vault/auth/usernames".equals(uri);
+                || "/file-vault/auth/usernames".equals(uri)
+                || "/file-vault/auth/feishu/status".equals(uri)
+                || "/file-vault/auth/feishu/authorize".equals(uri)
+                || "/file-vault/auth/feishu/callback".equals(uri)
+                || "/file-vault/auth/feishu/consume".equals(uri);
     }
 
     private static String normalizeUri(HttpServletRequest request) {

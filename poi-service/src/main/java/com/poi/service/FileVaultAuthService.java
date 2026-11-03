@@ -1,5 +1,7 @@
 package com.poi.service;
 
+import com.poi.entity.FileVaultUser;
+
 import javax.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
@@ -10,6 +12,12 @@ public interface FileVaultAuthService {
     void bootstrapAdminIfNeeded();
 
     Map<String, Object> login(String username, String password, HttpServletRequest request);
+
+    /**
+     * 已确认身份的用户直接签发本系统会话（飞书 OAuth 等）。
+     * @param auditRemark 写入登录日志的说明
+     */
+    Map<String, Object> issueSessionForUser(FileVaultUser user, HttpServletRequest request, String auditRemark);
 
     Map<String, Object> register(String username, String password, HttpServletRequest request);
 

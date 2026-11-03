@@ -339,6 +339,49 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
   @Override
   @Transactional(rollbackFor = Exception.class)
+  public Map<String, Object> issueSessionForUser(FileVaultUser user, HttpServletRequest request, String auditRemark) {
+    if (user == null || user.getId() == null) {
+      throw new IllegalArgumentException("用户无效");
+    }
+    if (Boolean.FALSE.equals(user.getEnabled())) {
+      throw new IllegalArgumentException("账号已禁用，请联系管理员恢复后再登录");
+    }
+    String ip = HttpRequestUtils.clientIp(request);
+    String ua = HttpRequestUtils.userAgent(request);
+    String uri = request == null ? null : request.getRequestURI();
+    LocalDateTime now = LocalDateTime.now();
+    String token = UUID.randomUUID().toString().replace("-", "");
+
+    FileVaultToken row = new FileVaultToken();
+    row.setToken(token);
+    row.setUserId(user.getId());
+    row.setUsername(user.getUsername());
+    row.setStatus(TOKEN_STATUS_ACTIVE);
+    row.setClientIp(ip);
+    row.setUserAgent(ua);
+    row.setLoginIp(ip);
+    row.setLoginAt(now);
+    row.setLastUsedAt(now);
+    row.setUseCount(1);
+    row.setCreatedAt(now);
+    tokenMapper.insert(row);
+
+    int nextCount = (user.getLoginCount() == null ? 0 : user.getLoginCount()) + 1;
+    userMapper.update(null, new LambdaUpdateWrapper<FileVaultUser>()
+        .eq(FileVaultUser::getId, user.getId())
+        .set(FileVaultUser::getLoginCount, nextCount)
+        .set(FileVaultUser::getLastLoginAt, now)
+        .set(FileVaultUser::getUpdatedAt, now)
+        .set(FileVaultUser::getMustChangePassword, false));
+
+    tokenRuntimeCache.putFromEntity(row);
+    String remark = StringUtils.hasText(auditRemark) ? auditRemark.trim() : "外部身份登录成功";
+    writeLoginLog(user.getId(), user.getUsername(), ACTION_LOGIN_SUCCESS, true, token, ip, ua, uri, remark);
+    return buildAuthResponse(user.getUsername(), token, now, ip, false);
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
   public Map<String, Object> register(String username, String password, HttpServletRequest request) {
     if (!authProperties.isRegisterEnabled()) {
       throw new IllegalArgumentException("当前未开放自助注册，请联系管理员");

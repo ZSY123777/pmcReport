@@ -48,20 +48,23 @@
         type="button"
         class="main-side-toggle"
         :class="{
-          'is-collapsed': sideIconCollapsed,
+          'is-collapsed': sideCollapsed,
           'anim-expand': sideAnimMode === 'expand',
           'anim-collapse': sideAnimMode === 'collapse',
           'is-resizing': resizing
         }"
         :style="sideToggleStyle"
-        :title="sideIconCollapsed ? '展开菜单' : '收起菜单'"
+        :aria-label="sideCollapsed ? '展开导航' : '收起导航'"
         :disabled="sideAnimating"
         @click="toggleSide"
       >
-        <el-icon :size="16">
-          <Expand v-if="sideIconCollapsed" />
-          <Fold v-else />
+        <el-icon :size="18" class="main-side-toggle-icon">
+          <DArrowRight v-if="sideIconCollapsed" />
+          <DArrowLeft v-else />
         </el-icon>
+        <span class="main-side-toggle-tip" aria-hidden="true">
+          {{ sideCollapsed ? '展开导航' : '收起导航' }}
+        </span>
       </button>
 
       <div class="main-layout">
@@ -268,7 +271,7 @@ import {
   OUT_TH_PARENT_SHELL_MSG,
   buildParentAuthPayload
 } from '@fileVaultAuth'
-import { Expand, Fold } from '@element-plus/icons-vue'
+import { DArrowLeft, DArrowRight } from '@element-plus/icons-vue'
 import { fetchMyVisiblePages } from '@userManage'
 import OutThStatusBoard from '../../outTH/components/OutThStatusBoard.vue'
 import { buildStatusBoardCards, emptyStatusBoardCounts } from '../../outTH/constants/statusBoard.js'
@@ -288,7 +291,7 @@ const SIDE_DEFAULT = 260
 
 export default {
   name: 'Main',
-  components: { FileVaultAuthShell, Expand, Fold, OutThStatusBoard },
+  components: { FileVaultAuthShell, DArrowLeft, DArrowRight, OutThStatusBoard },
   data() {
     return {
       authenticated: false,
@@ -471,11 +474,11 @@ export default {
       return buildStatusBoardCards(this.homeBoardForm || {})
     },
     sideToggleStyle() {
-      // 固定垂直居中，不再跟随鼠标；展开时贴菜单栏右侧，收起时贴页面最左侧
+      // 固定垂直居中；展开时圆心压在侧栏右缘，收起时贴页面最左
       return {
         left: this.sideCollapsed ? '0px' : `${this.sideWidth}px`,
         top: '50%',
-        transform: 'translateY(-50%)'
+        transform: this.sideCollapsed ? 'translateY(-50%)' : 'translate(-50%, -50%)'
       }
     },
     sideBoxStyle() {
@@ -1209,43 +1212,50 @@ export default {
 .main-side-toggle {
   position: fixed;
   top: 50%;
-  transform: translateY(-50%);
   z-index: 2147483000;
-  width: 28px;
-  height: 56px;
+  width: 36px;
+  height: 36px;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 8px;
-  background: #103e4c;
-  color: #fff;
-  font-size: 16px;
-  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #d9dde3;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #409eff;
+  font-size: 18px;
   line-height: 1;
   cursor: pointer;
-  box-shadow: 0 4px 14px rgba(40, 80, 120, 0.22);
-  transition: left 0.28s ease, background 0.15s ease;
+  box-shadow: 0 1px 4px rgba(15, 35, 55, 0.08);
+  transition: left 0.28s ease, transform 0.28s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, border-radius 0.15s ease, width 0.15s ease, height 0.15s ease;
 }
 
 .main-side-toggle.anim-expand {
-  transition: left 0.8s ease, background 0.15s ease;
+  transition: left 0.8s ease, transform 0.8s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, border-radius 0.15s ease, width 0.15s ease, height 0.15s ease;
 }
 
 .main-side-toggle.is-resizing {
-  transition: left 0s, background 0.15s ease;
+  transition: left 0s, transform 0s, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .main-side-toggle.is-collapsed {
-  border-color: var(--main-primary);
-  color: var(--main-primary);
-  background: linear-gradient(180deg, #ffffff 0%, #eef1f6 100%);
+  width: 29px;
+  height: 47px;
+  border-radius: 0 24px 24px 0;
+  border-left-color: transparent;
+  box-shadow: 1px 1px 4px rgba(15, 35, 55, 0.08);
 }
 
 .main-side-toggle:hover {
-  background: #185266;
+  background: #ffffff;
+  border-color: #c8ced6;
+  box-shadow: 0 2px 8px rgba(15, 35, 55, 0.12);
+  color: #2f8df0;
 }
 
 .main-side-toggle.is-collapsed:hover {
-  background: linear-gradient(180deg, #ffffff 0%, #e8f4f2 100%);
+  background: #ffffff;
+  border-color: #c8ced6;
 }
 
 .main-side-toggle:disabled {
@@ -1253,10 +1263,69 @@ export default {
   opacity: 0.92;
 }
 
+.main-side-toggle-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+}
+
 .main-side-toggle :deep(.el-icon) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  color: inherit;
+  width: 18px !important;
+  height: 18px !important;
+  font-size: 18px !important;
+}
+
+.main-side-toggle :deep(.el-icon svg) {
+  width: 18px;
+  height: 18px;
+}
+
+.main-side-toggle-tip {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 6px 10px;
+  border-radius: 4px;
+  background: #303133;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease, visibility 0.12s ease;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  z-index: 1;
+}
+
+.main-side-toggle-tip::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 50%;
+  margin-top: -5px;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 5px 5px 5px 0;
+  border-color: transparent #303133 transparent transparent;
+}
+
+.main-side-toggle:hover .main-side-toggle-tip,
+.main-side-toggle:focus-visible .main-side-toggle-tip {
+  opacity: 1;
+  visibility: visible;
 }
 
 .main-layout {

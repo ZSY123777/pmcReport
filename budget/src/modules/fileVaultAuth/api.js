@@ -1,4 +1,4 @@
-﻿import axios from 'axios'
+import axios from 'axios'
 import {
   attachAuthRequest,
   clearAuth,
@@ -79,6 +79,28 @@ export async function login(username, password) {
   const data = await callAuthApi(
     authAxios.post(`${POI_BASE_URL}/file-vault/auth/login`, { username, password }),
     '登录失败，请稍后重试'
+  )
+  saveAuth({ username: data.username, isManager: data.isManager, token: data.token })
+  return data
+}
+
+/** 飞书授权登录入口（整页跳转） */
+export function feishuAuthorizeUrl() {
+  return `${POI_BASE_URL}/file-vault/auth/feishu/authorize`
+}
+
+export async function fetchFeishuLoginStatus() {
+  return callAuthApi(
+    authAxios.get(`${POI_BASE_URL}/file-vault/auth/feishu/status`),
+    '查询飞书登录配置失败'
+  )
+}
+
+/** 用回调页带回的一次性票据完成本系统登录 */
+export async function consumeFeishuTicket(ticket) {
+  const data = await callAuthApi(
+    authAxios.post(`${POI_BASE_URL}/file-vault/auth/feishu/consume`, { ticket }),
+    '飞书登录失败，请重试'
   )
   saveAuth({ username: data.username, isManager: data.isManager, token: data.token })
   return data

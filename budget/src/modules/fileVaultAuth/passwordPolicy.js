@@ -1,3 +1,8 @@
+/** 与后端 PasswordPolicy 一致；改密/注册表单展示用 */
+export const PASSWORD_RULE_HINT = '密码限制：至少 8 位，须同时包含大写字母、小写字母和数字'
+
+export const PASSWORD_RULE_HINT_SHORT = '至少 8 位，须含大写 + 小写 + 数字'
+
 export function validatePassword(raw) {
   const p = String(raw || '')
   if (!p) return '请填写密码'

@@ -68,17 +68,17 @@
     地址: 10.162.122.141
     库名: BudgetDB
     账号: SA
-    密码: ${POI_DB_PASSWORD}
+    密码: Pmcpassword@1
   - 用途: 主业务数据（正式环境）
     地址: 10.168.0.104
     库名: ProjMTR
     账号: ProjmtrUser
-    密码: ${PVA_DB_PASSWORD}
+    密码: ProjmtrUser2025
   - 用途: 料号/物料数据（料号信息查询用）
     地址: 10.168.0.93
     库名: MTRDB_V2
     账号: ProjmtrUser
-    密码: ${MTR_DB_PASSWORD}
+    密码: fmhPJgb1
   特别说明:
     - RD 需求汇总：先在开发库写入，再把同一批数据复制到正式库；
       正式环境只读自己库，不倒着往开发库复制。

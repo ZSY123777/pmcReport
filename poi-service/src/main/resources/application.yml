@@ -125,6 +125,15 @@ feishu:
     name: ${FEISHU_DM_APP_NAME:豆包}
     id: ${FEISHU_DM_APP_ID:}
     secret: ${FEISHU_DM_APP_SECRET:}
+  # 网页飞书授权登录（OAuth 授权码）。app-id/secret 空则回退 dm
+  oauth:
+    enabled: ${FEISHU_OAUTH_ENABLED:true}
+    app-name: ${FEISHU_OAUTH_APP_NAME:}
+    app-id: ${FEISHU_OAUTH_APP_ID:}
+    app-secret: ${FEISHU_OAUTH_APP_SECRET:}
+    # 必须与飞书开发者后台「安全设置 > 重定向 URL」完全一致
+    redirect-uri: ${FEISHU_OAUTH_REDIRECT_URI:http://127.0.0.1:8091/poi-api/file-vault/auth/feishu/callback}
+    frontend-success-url: ${FEISHU_OAUTH_FRONTEND_SUCCESS_URL:http://127.0.0.1:8091/main/}
   screenshot:
     directory: ./data/feishu-screenshots
   # Agent 导出成功后自动推飞书群（可用 FEISHU_AGENT_PUSH_ENABLED=false 临时关闭）
