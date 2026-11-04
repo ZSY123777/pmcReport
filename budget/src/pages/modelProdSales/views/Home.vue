@@ -361,7 +361,7 @@
                             :row-class-name="historyRowClassName"
                             empty-text="暂无生成记录"
                           >
-                            <el-table-column label="操作" width="360" align="left">
+                            <el-table-column label="操作" :width="216" class-name="mps-col-ops" align="left">
                               <template #default="{ row }">
                                 <div class="mps-row-ops">
                                   <button
@@ -485,7 +485,7 @@
                             :data="editedSourceRows"
                             empty-text="可选手改后回传"
                           >
-                            <el-table-column label="操作" width="360" align="left">
+                            <el-table-column label="操作" :width="216" class-name="mps-col-ops" align="left">
                               <template #default="{ row }">
                                 <div class="mps-row-ops">
                                   <button
@@ -6306,11 +6306,31 @@ label.paper-btn.is-disabled {
 }
 
 /* 勿拆开 header/body 各自设宽，否则表头列线错位 */
-.mps-module :deep(.el-table.paper-table),
-.mps-module :deep(.el-table.mps-history-table) {
+.mps-module :deep(.el-table.paper-table) {
   max-width: 100%;
   --el-table-border-color: #d0d5dd;
   border: none !important;
+}
+
+/* 历史表按列宽之和排，操作列只留四个按钮的宽度 */
+.mps-module :deep(.el-table.mps-history-table) {
+  width: max-content !important;
+  max-width: none !important;
+  --el-table-border-color: #d0d5dd;
+  border: none !important;
+}
+
+.mps-history-table :deep(th.mps-col-ops),
+.mps-history-table :deep(td.mps-col-ops) {
+  width: 216px !important;
+  max-width: 216px !important;
+}
+
+.mps-history-table :deep(th.mps-col-ops .cell),
+.mps-history-table :deep(td.mps-col-ops .cell) {
+  padding: 0 6px !important;
+  overflow: visible;
+  white-space: nowrap !important;
 }
 
 .mps-module :deep(.el-table .el-table__header th.el-table__cell),
