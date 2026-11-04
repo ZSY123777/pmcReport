@@ -53,6 +53,9 @@ class ModelProdSalesProjectBottleneckLockTest {
             assertTrue(bottleneck.getCell(3).getCellStyle().getLocked());
 
             assertFalse(sales.getCell(2).getCellStyle().getLocked(), "其它行仍可填写");
+            assertTrue(((org.apache.poi.xssf.usermodel.XSSFCellStyle) sales.getCell(2).getCellStyle())
+                    .getCoreXf().getApplyProtection(), "必须写明不锁定，否则 Excel 仍禁止填写");
+            assertFalse(sheet.getColumnStyle(1).getLocked(), "还没填过的周格也要能填");
             assertFalse(bottleneck.getCell(0).getCellStyle().getLocked(), "业务分类格不锁");
 
             int again = ModelProdSalesProjectBottleneckRollupSupport.grayLockCurrentAndLaterWeeks(

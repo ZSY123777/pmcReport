@@ -19,6 +19,12 @@ public interface FileVaultAuthService {
      */
     Map<String, Object> issueSessionForUser(FileVaultUser user, HttpServletRequest request, String auditRemark);
 
+    /**
+     * 飞书已认证、但系统里没有对应账号：签发会话，不建用户。
+     * 可见页面由门户按「无此用户」返回空。
+     */
+    Map<String, Object> issueSessionForUnboundIdentity(String username, HttpServletRequest request, String auditRemark);
+
     Map<String, Object> register(String username, String password, HttpServletRequest request);
 
     Map<String, Object> currentUser(String token);

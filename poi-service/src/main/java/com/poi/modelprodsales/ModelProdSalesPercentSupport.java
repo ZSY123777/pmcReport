@@ -2,18 +2,26 @@ package com.poi.modelprodsales;
 
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
-import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DataFormat;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 
+import java.math.BigDecimal;
+import java.util.HashMap;
+import java.util.Map;
+
 /**
- * 良率百分比：Excel 百分比格底层是 0.8，显示应为 80%。
+ * 良率、投产厂别百分比：Excel 百分比格底层是 0.8，显示为 80%。
  * <p>
- * 显示格式与取值分离：格式只影响观感；抓取/计算必须用 {@link Cell#getNumericCellValue()}，
- * 不要用 DataFormatter 的显示文本再 parse（会因 {@code 0%} 显示取整而丢小数）。
+ * 显示一律 {@code 0%}（看起来是整数）。底层小数有几位就留几位，不截断、不按两位收。
+ * 公式和抓取用 {@link Cell#getNumericCellValue()}，不要用 DataFormatter 的显示文本再 parse。
  * </p>
  */
 public final class ModelProdSalesPercentSupport {
+
+    /** 良率、投产厂别显示：整数百分比。不改单元格里的小数。 */
+    public static final String YIELD_DISPLAY_FORMAT = "0%";
 
     private ModelProdSalesPercentSupport() {
     }
@@ -71,100 +79,112 @@ public final class ModelProdSalesPercentSupport {
     }
 
     /**
-     * 展示用（最多两位）：0.8 → 80%；0.805 → 80.5%。
-     * Excel 单元格显示请用 {@link #applyPercentFormatForValue(Cell)}，不要靠这个截断源值。
+     * 中转字符串：保留底层小数的全部有效位，不按 2 位截断。
+     * Excel 单元格观感请用 {@link #applyYieldIntegerDisplay(Cell)}。
      */
     public static String formatAsPercent(double fraction) {
-        if (Double.isNaN(fraction) || Double.isInfinite(fraction)) {
-            return "";
-        }
-        double pct = fraction * 100.0;
-        pct = Math.rint(pct * 100.0) / 100.0;
-        return formatPercentNumber(pct);
+        return formatAsPercentExact(fraction);
     }
 
     /**
-     * 读写中转用：由底层小数还原成百分数字符串，<b>不强制两位</b>，避免滚动/汇总再 parse 丢精度。
+     * 读写中转用：由底层小数还原成百分数字符串，不限制小数位，避免滚动/汇总再 parse 丢精度。
      * 例：0.80555 → {@code 80.555%}。
      */
     public static String formatAsPercentExact(double fraction) {
         if (Double.isNaN(fraction) || Double.isInfinite(fraction)) {
             return "";
         }
-        double pct = fraction * 100.0;
-        if (Math.abs(pct - Math.rint(pct)) < 1e-12) {
-            return ((long) Math.rint(pct)) + "%";
+        BigDecimal pct = BigDecimal.valueOf(fraction).multiply(BigDecimal.valueOf(100));
+        pct = pct.stripTrailingZeros();
+        if (pct.scale() < 0) {
+            pct = pct.setScale(0);
         }
-        // 足够小数位再去尾零，保证 parseToFraction 能还原
-        String s = String.format(java.util.Locale.ROOT, "%.12f", pct);
-        return formatPercentNumber(Double.parseDouble(s));
-    }
-
-    private static String formatPercentNumber(double pct) {
-        if (Math.abs(pct - Math.rint(pct)) < 1e-12) {
-            return ((long) Math.rint(pct)) + "%";
-        }
-        String s = String.format(java.util.Locale.ROOT, "%.12f", pct);
-        int end = s.length();
-        while (end > 0 && s.charAt(end - 1) == '0') {
-            end--;
-        }
-        if (end > 0 && s.charAt(end - 1) == '.') {
-            end--;
-        }
-        return s.substring(0, end) + "%";
+        return pct.toPlainString() + "%";
     }
 
     /**
-     * 空单元格/默认样式用的百分比格式。
-     * <p>不用 {@code 0.##%}：Excel 会把整数显示成 {@code 80.%}。</p>
-     * 有具体数值时应再调 {@link #applyPercentFormatForValue(Cell)}。
+     * 空单元格/默认样式：整数百分比 {@code 0%}。
+     * 手填 100 显示成 100%。不用 {@code 0.00%}，也不用 {@code 0.##%}（会显示成 80.%）。
      */
     public static short percentDataFormat(DataFormat formats) {
-        return formats.getFormat("0.00%");
-    }
-
-    /** 按底层小数值选择格式码：整数→0%；一位→0.0%；两位→0.00%。避免「80.%」。 */
-    public static String percentFormatCodeForFraction(double fraction) {
-        if (Double.isNaN(fraction) || Double.isInfinite(fraction)) {
-            return "0.00%";
-        }
-        double pct = Math.rint(fraction * 10000.0) / 100.0;
-        if (Math.abs(pct - Math.rint(pct)) < 1e-9) {
-            return "0%";
-        }
-        if (Math.abs(pct * 10.0 - Math.rint(pct * 10.0)) < 1e-9) {
-            return "0.0%";
-        }
-        return "0.00%";
+        return formats.getFormat(YIELD_DISPLAY_FORMAT);
     }
 
     /**
-     * 按单元格已有数值收窄百分比显示格式（不改数值本身）。
-     * 非数值格保持原样。
+     * 良率、投产厂别格显示成整数百分比（{@code 0%}），不改底层数值。空格也套上，之后手填仍按整数显示。
      */
-    public static void applyPercentFormatForValue(Cell cell) {
+    public static void applyYieldIntegerDisplay(Cell cell) {
+        applyYieldIntegerDisplay(cell, null);
+    }
+
+    public static void applyYieldIntegerDisplay(Cell cell, Map<Short, CellStyle> cache) {
         if (cell == null) {
-            return;
-        }
-        CellType type = cell.getCellType();
-        if (type == CellType.FORMULA) {
-            type = cell.getCachedFormulaResultType();
-        }
-        if (type != CellType.NUMERIC) {
-            return;
-        }
-        double v = cell.getNumericCellValue();
-        if (Double.isNaN(v) || Double.isInfinite(v)) {
             return;
         }
         Workbook wb = cell.getSheet().getWorkbook();
         CellStyle old = cell.getCellStyle();
+        if (old != null && YIELD_DISPLAY_FORMAT.equals(old.getDataFormatString())) {
+            return;
+        }
+        Short key = old == null ? null : Short.valueOf(old.getIndex());
+        if (cache != null && cache.containsKey(key)) {
+            cell.setCellStyle(cache.get(key));
+            return;
+        }
         CellStyle neu = wb.createCellStyle();
         if (old != null) {
             neu.cloneStyleFrom(old);
         }
-        neu.setDataFormat(wb.createDataFormat().getFormat(percentFormatCodeForFraction(v)));
+        neu.setDataFormat(wb.createDataFormat().getFormat(YIELD_DISPLAY_FORMAT));
+        if (cache != null) {
+            cache.put(key, neu);
+        }
         cell.setCellStyle(neu);
+    }
+
+    /**
+     * 项目汇总上的良率、投产厂别：显示改为整数百分比，数值和公式不动。
+     * 供生成后的滚动、以及多份确认表叠成最终汇总时使用。
+     */
+    public static void applyYieldIntegerDisplay(Workbook workbook) {
+        if (workbook == null) {
+            return;
+        }
+        Map<Short, CellStyle> cache = new HashMap<Short, CellStyle>();
+        for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
+            Sheet sheet = workbook.getSheetAt(i);
+            if (sheet == null || !ModelProdSalesConstants.isProjectSummarySheetName(sheet.getSheetName())) {
+                continue;
+            }
+            applyYieldIntegerDisplay(sheet, cache);
+        }
+    }
+
+    public static void applyYieldIntegerDisplay(Sheet sheet, Map<Short, CellStyle> cache) {
+        if (sheet == null) {
+            return;
+        }
+        int headerRow0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+        int fixed = ModelProdSalesHeaderCatalog.fillFixedCount();
+        int bizCol = ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
+        int lastRow = sheet.getLastRowNum();
+        for (int r = headerRow0 + 1; r <= lastRow; r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            String biz = com.poi.modelprodsales.integrate.ModelProdSalesCellReader.read(sheet, r, bizCol);
+            if (!isPercentBiz(biz)) {
+                continue;
+            }
+            short last = row.getLastCellNum();
+            for (int c = fixed; c < last; c++) {
+                Cell cell = row.getCell(c);
+                if (cell == null) {
+                    continue;
+                }
+                applyYieldIntegerDisplay(cell, cache);
+            }
+        }
     }
 }

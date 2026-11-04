@@ -382,6 +382,42 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
   @Override
   @Transactional(rollbackFor = Exception.class)
+  public Map<String, Object> issueSessionForUnboundIdentity(String username, HttpServletRequest request, String auditRemark) {
+    if (!StringUtils.hasText(username)) {
+      throw new IllegalArgumentException("无法识别登录身份");
+    }
+    String name = username.trim();
+    String ip = HttpRequestUtils.clientIp(request);
+    String ua = HttpRequestUtils.userAgent(request);
+    String uri = request == null ? null : request.getRequestURI();
+    LocalDateTime now = LocalDateTime.now();
+    String token = UUID.randomUUID().toString().replace("-", "");
+
+    FileVaultToken row = new FileVaultToken();
+    row.setToken(token);
+    row.setUserId(null);
+    row.setUsername(name);
+    row.setStatus(TOKEN_STATUS_ACTIVE);
+    row.setClientIp(ip);
+    row.setUserAgent(ua);
+    row.setLoginIp(ip);
+    row.setLoginAt(now);
+    row.setLastUsedAt(now);
+    row.setUseCount(1);
+    row.setCreatedAt(now);
+    try {
+      tokenMapper.insert(row);
+    } catch (Exception e) {
+      throw new IllegalArgumentException("未匹配用户登录失败：登录记录需允许 user_id 为空");
+    }
+    tokenRuntimeCache.putFromEntity(row);
+    String remark = StringUtils.hasText(auditRemark) ? auditRemark.trim() : "飞书登录未匹配系统用户";
+    writeLoginLog(null, name, ACTION_LOGIN_SUCCESS, true, token, ip, ua, uri, remark);
+    return buildAuthResponse(name, token, now, ip, false);
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
   public Map<String, Object> register(String username, String password, HttpServletRequest request) {
     if (!authProperties.isRegisterEnabled()) {
       throw new IllegalArgumentException("当前未开放自助注册，请联系管理员");

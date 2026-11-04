@@ -11,13 +11,7 @@
 /budget/dist-verify/
 /.local-deploy
 /docs/daily
-**/application-local-secrets.yml
-**/application-secrets.yml
 
-# 本地/生产 secrets（含飞书 App Secret、库密码）— 勿提交
-/部署脚本/scripts/local-app-secrets.env
-/部署脚本/scripts/prod-app-secrets.env
-**/desktop-agent/data/secrets.env
 
 # 本地调试 / 解压临时目录
 /__pycache__

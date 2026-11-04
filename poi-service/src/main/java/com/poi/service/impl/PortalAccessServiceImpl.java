@@ -1,9 +1,11 @@
 package com.poi.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.poi.entity.FileVaultUser;
 import com.poi.entity.PortalRole;
 import com.poi.entity.PortalRolePage;
 import com.poi.entity.PortalUserRole;
+import com.poi.mapper.FileVaultUserMapper;
 import com.poi.mapper.PortalRoleMapper;
 import com.poi.mapper.PortalRolePageMapper;
 import com.poi.mapper.PortalUserRoleMapper;
@@ -38,6 +40,8 @@ public class PortalAccessServiceImpl implements PortalAccessService {
     private PortalUserRoleMapper userRoleMapper;
     @Autowired
     private FileVaultAuthService fileVaultAuthService;
+    @Autowired
+    private FileVaultUserMapper fileVaultUserMapper;
 
     @Autowired(required = false)
     private SysBizAuditService bizAuditService;
@@ -292,6 +296,11 @@ public class PortalAccessServiceImpl implements PortalAccessService {
             out.put("mode", "manager_all");
             return out;
         }
+        if (!portalUserExists(name)) {
+            out.put("pageKeys", Collections.emptyList());
+            out.put("mode", "no_user");
+            return out;
+        }
         List<String> keys = resolveUserPageKeys(name);
         out.put("pageKeys", keys);
         out.put("mode", getUserRoleIds(name).isEmpty() ? "default_role" : "assigned_roles");
@@ -308,6 +317,8 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         List<String> roleNames = new ArrayList<>();
         if (Boolean.TRUE.equals(visible.get("isManager"))) {
             roleNames.add("超级管理员");
+        } else if ("no_user".equals(String.valueOf(visible.get("mode")))) {
+            roleNames.add("无角色");
         } else if (roleIds.isEmpty()) {
             roleNames.add("全员默认");
         } else {
@@ -339,8 +350,20 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         if (fileVaultAuthService.isManager(name)) {
             return true;
         }
+        if (!portalUserExists(name)) {
+            return false;
+        }
         ensurePortalRolesSeeded();
         return resolveUserPageKeys(name).contains(pageKey.trim());
+    }
+
+    /** 系统用户表里没有这个姓名。飞书未对上人时不落用户，因此没有角色、也没有页面。 */
+    private boolean portalUserExists(String username) {
+        if (!StringUtils.hasText(username) || fileVaultUserMapper == null) {
+            return false;
+        }
+        FileVaultUser user = fileVaultUserMapper.selectByUsername(username.trim());
+        return user != null;
     }
 
     private List<String> resolveUserPageKeys(String name) {

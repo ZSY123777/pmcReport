@@ -73,10 +73,11 @@ export async function listPortalPages() {
 }
 
 export async function fetchMyVisiblePages(username) {
-  const [poi, pva] = await Promise.all([
-    call(authAxios.get(`${POI_BASE_URL}/portal/me/visible-pages`), '加载可见页面失败'),
-    fetchPvaVisiblePages(username).catch(() => ({ pageKeys: [] }))
-  ])
+  const poi = await call(authAxios.get(`${POI_BASE_URL}/portal/me/visible-pages`), '加载可见页面失败')
+  if (poi?.mode === 'no_user' || poi?.accessMode === 'no_user') {
+    return { ...poi, mode: 'no_user', pageKeys: [] }
+  }
+  const pva = await fetchPvaVisiblePages(username).catch(() => ({ pageKeys: [] }))
   return {
     ...poi,
     pageKeys: mergePageKeys(poi?.pageKeys, pva?.pageKeys)

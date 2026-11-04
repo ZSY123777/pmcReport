@@ -1,6 +1,7 @@
 package com.poi.modelprodsales.rollup;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesPercentSupport;
 import com.poi.modelprodsales.ModelProdSalesPersonalDateTemplateSupport;
 import com.poi.modelprodsales.ModelProdSalesPoiBootstrap;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
@@ -36,6 +37,7 @@ import com.poi.modelprodsales.integrate.ModelProdSalesExcelFormula;
 
 /**
  * 已生成产销表的纵向叠加器；只搬运既有套与公式，不重新执行 IntegrateEngine。
+ * 叠完后把项目汇总的良率显示收成整数百分比，底层小数保持原值。
  * <p>唯一键 = 全部主数据列，仅作身份标识；叠表时同键也各叠各的，不合并。
  * <p>{@code keepFormulas=true}：保留公式并按行偏移重写；{@code false}：公式格落成数值/文本。
  */
@@ -90,6 +92,7 @@ public final class ModelProdSalesRollupEngine {
                 ensureGroupSummarySheet(output, warnings);
                 orderSheets(output);
                 applyStandardHeaderAndViews(output, period);
+                ModelProdSalesPercentSupport.applyYieldIntegerDisplay(output);
                 output.write(bytes);
                 List<String> sheetNames = sheetNames(output);
                 List<String> countNames = new ArrayList<String>(names);

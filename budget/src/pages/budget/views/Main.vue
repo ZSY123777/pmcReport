@@ -5,7 +5,9 @@
     v-model:username="authUsername"
     v-model:is-manager="authIsManager"
     :title="shellTitle"
-    login-title="管理中心登录"
+    login-title="物料组管理中心登录"
+    :show-register="false"
+    :show-when-no-role="true"
     :show-permission="false"
     :show-audit="false"
     :show-page-admin-grant="false"
@@ -151,7 +153,7 @@
                 </template>
               </el-sub-menu>
             </el-menu>
-            <div v-if="!filteredGroups.length" class="main-side-empty">无匹配菜单</div>
+            <div v-if="!filteredGroups.length" class="main-side-empty">{{ sideEmptyText }}</div>
           </div>
           <div
             class="main-side-resizer"
@@ -243,6 +245,7 @@
                     </div>
                     <h2>WELCOME!</h2>
                     <p class="home-stage-kicker">物料组管理系统</p>
+                    <p v-if="noPortalPages" class="home-stage-kicker">当前账号未分配角色，暂无可用页面</p>
                     <span class="home-stage-rule" aria-hidden="true"></span>
                   </div>
                 </div>
@@ -322,14 +325,23 @@ export default {
       homeBoardDelay: { buckets: [], sampleCount: 0, ongoingCount: 0, averageDays: null },
       homePva: { stockText: '—', wipText: '—', opoText: '—', totalText: '—', versionNo: '' },
       pendingOutThOpen: null,
+      portalAccessMode: '',
       moduleGroups: []  // 等 loadMenuConfig；勿先塞 MENU_DEFAULT，否则会闪出配置里没有的一级分组
     }
   },
   computed: {
+    noPortalPages() {
+      return this.portalAccessMode === 'no_user'
+    },
+    sideEmptyText() {
+      if (this.noPortalPages) return '暂无可用页面'
+      return '无匹配菜单'
+    },
     filteredGroups() {
       const kw = String(this.menuKeyword || '').trim()
       const visible = this.visiblePageKeys
       const itemVisible = (item, group, sectionTitle = '') => {
+        if (this.noPortalPages) return false
         if (group.requireSuperAdmin) {
           if (!kw) return true
           return (
@@ -557,6 +569,7 @@ export default {
       return group?.items || []
     },
     canShowPortalItem(pageKey, visible) {
+      if (this.noPortalPages) return false
       if (!pageKey || !visible) return true
       if (visible.has(pageKey)) return true
       // 产销汇总：普通或管理任一授权即可进页（页内能力由后端按管理 pageKey 区分）
@@ -700,13 +713,16 @@ export default {
       if (name) this.authUsername = name
       this.authIsManager = !!(payload?.isManager ?? this.authIsManager ?? readIsManager())
       // 飞书/密码登录响应已带 pageKeys 时先落菜单，再拉 /me 对齐
-      if (Array.isArray(payload?.pageKeys)) {
+      this.portalAccessMode = payload?.accessMode || ''
+      if (this.portalAccessMode === 'no_user') {
+        this.visiblePageKeys = new Set()
+      } else if (Array.isArray(payload?.pageKeys)) {
         this.visiblePageKeys = new Set(payload.pageKeys)
       }
       this.sideMenuKey += 1
       await Promise.all([this.loadProfile(), this.loadVisiblePages(), this.loadHomeBoard(), this.loadMenuConfig()])
       this.applyFileVaultBadge()
-      this.restoreLastPage()
+      if (!this.noPortalPages) this.restoreLastPage()
     },
     onLogout() {
       this.authUsername = ''
@@ -718,6 +734,7 @@ export default {
       this.activeItemIndex = -1
       this.profile = {}
       this.visiblePageKeys = null
+      this.portalAccessMode = ''
       this.outThStatusBoardStats = { form: emptyStatusBoardCounts() }
       this.outThStatusBoardActiveKey = ''
       this.homeBoardScope = 'mine'
@@ -937,12 +954,22 @@ export default {
     async loadVisiblePages() {
       try {
         const data = await fetchMyVisiblePages()
+        const mode = data?.mode || data?.accessMode || ''
+        this.portalAccessMode = mode
+        if (mode === 'no_user') {
+          this.visiblePageKeys = new Set()
+          return
+        }
         const keys = Array.isArray(data?.pageKeys) ? data.pageKeys : []
         if (data?.isManager) {
           this.authIsManager = true
         }
         this.visiblePageKeys = new Set(keys)
       } catch (_) {
+        if (this.portalAccessMode === 'no_user') {
+          this.visiblePageKeys = new Set()
+          return
+        }
         // 接口失败时不拦菜单，避免整站不可用
         this.visiblePageKeys = null
       }
@@ -1145,6 +1172,7 @@ export default {
       return fallback
     },
     restoreLastPage() {
+      if (this.noPortalPages) return
       let formId = ''
       let formNo = ''
       try {
