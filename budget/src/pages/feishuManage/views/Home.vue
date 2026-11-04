@@ -119,6 +119,9 @@
           </div>
 
           <div v-show="mainTab === 'users'" v-loading="usersLoading" class="fm-pane">
+            <p class="fm-ops-tip">
+              运维说明：飞书登录必须绑定系统用户后才能进菜单权限；登录成功会把 open_id 写入系统用户，供推送/@人私信。改名以绑定为准，勿依赖同名。
+            </p>
             <div class="fm-toolbar">
               <el-input
                 v-model="userKeyword"
@@ -128,6 +131,8 @@
                 @keyup.enter="loadUsers(1)"
               />
               <el-button type="primary" @click="loadUsers(1)">查询</el-button>
+              <el-button :loading="opsLoading" @click="runAutoBind">按姓名自动绑定</el-button>
+              <el-button :loading="opsLoading" @click="runSyncOpenIds">同步 open_id 到推送库</el-button>
             </div>
             <el-table :data="userRows" border stripe size="small" class="fm-table" empty-text="暂无飞书授权登录用户">
               <el-table-column label="头像" width="64">
@@ -143,7 +148,19 @@
               <el-table-column prop="openId" label="open_id" min-width="200" show-overflow-tooltip />
               <el-table-column prop="unionId" label="union_id" min-width="180" show-overflow-tooltip />
               <el-table-column prop="lastLoginAt" label="最近登录" width="160" />
-              <el-table-column prop="vaultUserId" label="系统用户ID" width="100" />
+              <el-table-column prop="vaultUsername" label="系统账号" width="120" show-overflow-tooltip />
+              <el-table-column prop="roleLabel" label="角色" width="110" />
+              <el-table-column label="操作" width="140" fixed="right">
+                <template #default="{ row }">
+                  <el-button link type="primary" @click="bindUser(row)">绑定</el-button>
+                  <el-button
+                    v-if="row.vaultUserId"
+                    link
+                    type="danger"
+                    @click="unbindUser(row)"
+                  >解绑</el-button>
+                </template>
+              </el-table-column>
             </el-table>
             <div class="fm-pager">
               <el-pagination
@@ -164,9 +181,17 @@
 
 <script setup>
 import { ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { FileVaultAuthShell } from '@fileVaultAuth'
-import { fetchOverview, runDiagnose, fetchOauthUsers } from '../api'
+import {
+  fetchOverview,
+  runDiagnose,
+  fetchOauthUsers,
+  bindOauthUser,
+  unbindOauthUser,
+  autoBindOauthByName,
+  syncOauthOpenIds
+} from '../api'
 
 const authenticated = ref(false)
 const authUsername = ref('')
@@ -179,6 +204,7 @@ const diagnoseResult = ref(null)
 const diagnoseChecks = ref([])
 
 const usersLoading = ref(false)
+const opsLoading = ref(false)
 const userKeyword = ref('')
 const userRows = ref([])
 const userPage = ref(1)
@@ -249,6 +275,77 @@ async function loadUsers(page = 1) {
     ElMessage.error(e?.message || '查询失败')
   } finally {
     usersLoading.value = false
+  }
+}
+
+async function bindUser(row) {
+  if (!row?.id) return
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `将飞书「${row.name || row.openId || row.id}」绑定到系统用户（填登录姓名）。绑定后继承该用户的门户角色与菜单。`,
+      '绑定系统账号',
+      {
+        confirmButtonText: '绑定',
+        cancelButtonText: '取消',
+        inputValue: row.vaultUsername || row.name || '',
+        inputPlaceholder: '系统用户姓名'
+      }
+    )
+    const name = String(value || '').trim()
+    if (!name) {
+      ElMessage.warning('请填写系统用户姓名')
+      return
+    }
+    await bindOauthUser(row.id, name)
+    ElMessage.success('绑定成功')
+    await loadUsers(userPage.value)
+  } catch (e) {
+    if (e === 'cancel' || e === 'close') return
+    ElMessage.error(e?.message || '绑定失败')
+  }
+}
+
+async function unbindUser(row) {
+  if (!row?.id) return
+  try {
+    await ElMessageBox.confirm(
+      `确定解绑飞书「${row.name || row.id}」与系统账号「${row.vaultUsername || row.vaultUserId}」？解绑后需重新绑定才能飞书登录。`,
+      '解绑确认',
+      { type: 'warning' }
+    )
+    await unbindOauthUser(row.id)
+    ElMessage.success('已解绑')
+    await loadUsers(userPage.value)
+  } catch (e) {
+    if (e === 'cancel' || e === 'close') return
+    ElMessage.error(e?.message || '解绑失败')
+  }
+}
+
+async function runAutoBind() {
+  opsLoading.value = true
+  try {
+    const data = await autoBindOauthByName()
+    ElMessage.success(
+      `自动绑定完成：成功 ${data?.bound ?? 0}，跳过 ${data?.skipped ?? 0}，冲突 ${data?.conflict ?? 0}`
+    )
+    await loadUsers(userPage.value)
+  } catch (e) {
+    ElMessage.error(e?.message || '自动绑定失败')
+  } finally {
+    opsLoading.value = false
+  }
+}
+
+async function runSyncOpenIds() {
+  opsLoading.value = true
+  try {
+    const data = await syncOauthOpenIds()
+    ElMessage.success(`已同步 open_id：更新 ${data?.updated ?? 0}，跳过 ${data?.skipped ?? 0}`)
+  } catch (e) {
+    ElMessage.error(e?.message || '同步失败')
+  } finally {
+    opsLoading.value = false
   }
 }
 </script>
@@ -406,12 +503,23 @@ async function loadUsers(page = 1) {
   font-size: 13px;
   line-height: 1.7;
 }
+.fm-ops-tip {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #f0f5fa;
+  color: #334155;
+  font-size: 13px;
+  line-height: 1.55;
+}
 .fm-toolbar {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 12px;
+  align-items: center;
 }
-.fm-search { max-width: 360px; }
+.fm-search { max-width: 360px; flex: 1; min-width: 200px; }
 .fm-table { width: 100%; }
 .fm-pager {
   display: flex;

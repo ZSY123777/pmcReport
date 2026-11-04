@@ -6,7 +6,7 @@ import com.poi.entity.FileVaultUser;
 import com.poi.mapper.FeishuOauthUserMapper;
 import com.poi.mapper.FileVaultUserMapper;
 import com.poi.service.FileVaultAuthService;
-import com.poi.auth.PasswordHashes;
+import com.poi.service.PortalAccessService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -17,12 +17,13 @@ import javax.servlet.http.HttpServletRequest;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 飞书授权码登录：换 token → 落档案 → 签发本系统会话（暂不与现有密码账号对齐）。
+ * 飞书授权码登录：换 token → 落档案 → <b>对齐已有系统账号</b> → 签发与密码登录同一套会话 token/角色。
+ * <p>不自动建号。姓名与系统用户一致（含去掉历史 {@code #hex} 后缀后一致）即视为同一人。</p>
  */
 @Slf4j
 @Service
@@ -42,6 +43,8 @@ public class FeishuOauthLoginService {
     private FileVaultUserMapper fileVaultUserMapper;
     @Autowired
     private FileVaultAuthService fileVaultAuthService;
+    @Autowired
+    private PortalAccessService portalAccessService;
 
     private final ConcurrentHashMap<String, Long> pendingStates = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, TicketPayload> pendingTickets = new ConcurrentHashMap<>();
@@ -91,14 +94,58 @@ public class FeishuOauthLoginService {
         }
         JSONObject info = oauthClient.fetchUserInfo(accessToken);
         FeishuOauthUser profile = upsertProfile(info);
-        FileVaultUser vaultUser = ensureVaultUser(profile);
+        FileVaultUser vaultUser = resolveAlignedVaultUser(profile);
         Map<String, Object> auth = fileVaultAuthService.issueSessionForUser(vaultUser, request, "飞书授权登录成功");
+        enrichAuthPayload(auth, profile, vaultUser);
         String ticket = randomHex(24);
         pendingTickets.put(ticket, new TicketPayload(
                 System.currentTimeMillis() + TICKET_TTL_MS,
                 auth
         ));
         return buildSuccessRedirect(ticket);
+    }
+
+    private void enrichAuthPayload(Map<String, Object> auth, FeishuOauthUser profile, FileVaultUser vaultUser) {
+        if (auth == null) {
+            return;
+        }
+        boolean manager = Boolean.TRUE.equals(auth.get("isManager"));
+        auth.put("loginMethod", "feishu");
+        auth.put("roleCode", manager ? "manager" : "user");
+        if (profile != null) {
+            if (StringUtils.hasText(profile.getAvatarUrl())) {
+                auth.put("avatarUrl", profile.getAvatarUrl());
+            }
+            if (StringUtils.hasText(profile.getName())) {
+                auth.put("displayName", profile.getName().trim());
+            }
+            if (StringUtils.hasText(profile.getOpenId())) {
+                auth.put("feishuOpenId", profile.getOpenId());
+            }
+        }
+        if (vaultUser != null && vaultUser.getId() != null) {
+            auth.put("userId", vaultUser.getId());
+        }
+        // 门户角色 + 可见页面（与管理中心侧栏同一套）
+        String uname = vaultUser != null ? vaultUser.getUsername() : String.valueOf(auth.get("username"));
+        try {
+            Map<String, Object> access = portalAccessService.sessionAccessSummary(uname);
+            if (access != null) {
+                auth.put("pageKeys", access.get("pageKeys"));
+                auth.put("roleIds", access.get("roleIds"));
+                auth.put("roleNames", access.get("roleNames"));
+                auth.put("accessMode", access.get("mode"));
+                Object label = access.get("roleLabel");
+                if (label != null && StringUtils.hasText(String.valueOf(label))) {
+                    auth.put("roleLabel", String.valueOf(label));
+                }
+            }
+        } catch (Exception e) {
+            log.warn("飞书登录附带门户角色失败 user={}: {}", uname, e.getMessage());
+        }
+        if (!auth.containsKey("roleLabel")) {
+            auth.put("roleLabel", manager ? "超级管理员" : "普通用户");
+        }
     }
 
     public Map<String, Object> consumeTicket(String ticket) {
@@ -160,79 +207,115 @@ public class FeishuOauthLoginService {
         return row;
     }
 
-    private FileVaultUser ensureVaultUser(FeishuOauthUser profile) {
+    /**
+     * 飞书身份 → 系统账号（同一 token / isManager 体系）。
+     * 对齐顺序：已绑定 vault_user_id → userid=open_id → <b>姓名一致即同一人</b>
+     * （精确 / 忽略大小写 / 去掉历史 {@code #hex} 冲突后缀后的本名）。
+     */
+    private FileVaultUser resolveAlignedVaultUser(FeishuOauthUser profile) {
+        FileVaultUser matched = null;
+        String matchVia = null;
         if (profile.getVaultUserId() != null) {
-            FileVaultUser existing = fileVaultUserMapper.selectById(profile.getVaultUserId());
-            if (existing != null) {
-                if (Boolean.FALSE.equals(existing.getEnabled())) {
-                    throw new IllegalStateException("该飞书账号对应的系统用户已禁用，请联系管理员");
-                }
-                // 同步 open_id，便于后续私信；姓名保持 vault 侧不变，避免撞名改动登录名
-                if (StringUtils.hasText(profile.getOpenId())
-                        && !profile.getOpenId().equals(existing.getUserid())) {
-                    existing.setUserid(profile.getOpenId());
-                    existing.setUpdatedAt(LocalDateTime.now());
-                    fileVaultUserMapper.updateById(existing);
-                }
-                return existing;
+            matched = fileVaultUserMapper.selectById(profile.getVaultUserId());
+            if (matched != null) {
+                matchVia = "vault_user_id";
             }
         }
-
-        String displayName = StringUtils.hasText(profile.getName())
-                ? profile.getName().trim()
-                : ("飞书用户");
-        String username = allocateUsername(displayName, profile.getOpenId());
-        LocalDateTime now = LocalDateTime.now();
-        FileVaultUser user = new FileVaultUser();
-        user.setUsername(username);
-        // 飞书专用账号：随机密码，禁止用空密码撞库；不要求改密
-        user.setPassword(PasswordHashes.hash(UUID.randomUUID().toString().replace("-", "") + randomHex(8)));
-        user.setEnabled(true);
-        user.setRemark("feishu_oauth");
-        user.setUserid(profile.getOpenId());
-        user.setMustChangePassword(false);
-        user.setLoginCount(0);
-        user.setCreatedAt(now);
-        user.setUpdatedAt(now);
-        fileVaultUserMapper.insert(user);
-
-        profile.setVaultUserId(user.getId());
-        profile.setUpdatedAt(now);
-        feishuOauthUserMapper.updateById(profile);
-        return user;
+        if (matched == null && StringUtils.hasText(profile.getOpenId())) {
+            matched = fileVaultUserMapper.selectByUserid(profile.getOpenId().trim());
+            if (matched != null) {
+                matchVia = "open_id";
+            }
+        }
+        if (matched == null && StringUtils.hasText(profile.getName())) {
+            matched = FeishuVaultNameMatch.findVaultUserByFeishuName(
+                    fileVaultUserMapper, profile.getName());
+            if (matched != null) {
+                matchVia = "name";
+                log.info("飞书登录按姓名对齐：飞书「{}」→ 系统「{}」",
+                        profile.getName().trim(), matched.getUsername());
+            }
+        }
+        // 已绑 vault_user_id / open_id 若落在「姓名#hex」重复号上，升级到同族本名账号
+        if (matched != null) {
+            FileVaultUser upgraded = FeishuVaultNameMatch.preferCanonicalAccount(
+                    fileVaultUserMapper, matched, profile.getName());
+            if (upgraded != null && upgraded.getId() != null
+                    && !upgraded.getId().equals(matched.getId())) {
+                log.info("飞书登录从重复号升级到本名：「{}」(id={}) →「{}」(id={})",
+                        matched.getUsername(), matched.getId(),
+                        upgraded.getUsername(), upgraded.getId());
+                releaseDuplicateOpenId(matched, profile.getOpenId(), upgraded.getId());
+                matched = upgraded;
+                matchVia = "canonical_upgrade";
+            }
+        }
+        if (matched == null) {
+            String hintName = StringUtils.hasText(profile.getName()) ? profile.getName().trim() : "（未知）";
+            String canon = FeishuVaultNameMatch.canonicalName(hintName);
+            throw new IllegalStateException(
+                    "飞书账号尚未关联系统用户「" + hintName + "」。"
+                            + "请先在系统注册/由管理员创建同名账号「"
+                            + (StringUtils.hasText(canon) ? canon : hintName)
+                            + "」，或在「飞书管理」里把该飞书档案绑定到已有用户后再登录。"
+                            + "姓名一致才视为同一人，不会自动新建重复账号。");
+        }
+        if (Boolean.FALSE.equals(matched.getEnabled())) {
+            throw new IllegalStateException("系统账号「" + matched.getUsername() + "」已禁用，请联系管理员");
+        }
+        // 仅「同名撞上」且系统账号已绑别人的 open_id：禁止静默抢绑（管理页已绑定/open_id 命中可更新）
+        boolean nameOnly = "name".equals(matchVia);
+        if (nameOnly
+                && StringUtils.hasText(matched.getUserid())
+                && StringUtils.hasText(profile.getOpenId())
+                && !matched.getUserid().trim().equals(profile.getOpenId().trim())) {
+            throw new IllegalStateException(
+                    "系统账号「" + matched.getUsername() + "」已绑定其他飞书身份。"
+                            + "请到「飞书管理」确认绑定关系，或先解绑后再登录。");
+        }
+        bindProfileToVault(profile, matched);
+        return matched;
     }
 
-    private String allocateUsername(String baseName, String openId) {
-        String base = baseName.replaceAll("\\s+", "");
-        if (!StringUtils.hasText(base)) {
-            base = "飞书用户";
+    private void bindProfileToVault(FeishuOauthUser profile, FileVaultUser vault) {
+        LocalDateTime now = LocalDateTime.now();
+        boolean profileDirty = false;
+        if (profile.getVaultUserId() == null || !profile.getVaultUserId().equals(vault.getId())) {
+            profile.setVaultUserId(vault.getId());
+            profileDirty = true;
         }
-        if (base.length() > 60) {
-            base = base.substring(0, 60);
+        if (profileDirty) {
+            profile.setUpdatedAt(now);
+            feishuOauthUserMapper.updateById(profile);
         }
-        FileVaultUser hit = fileVaultUserMapper.selectByUsername(base);
-        if (hit == null) {
-            return base;
+        // 写入 open_id，供推送/@人/私信复用（不改系统登录名）
+        if (StringUtils.hasText(profile.getOpenId())
+                && !profile.getOpenId().equals(vault.getUserid())) {
+            vault.setUserid(profile.getOpenId());
+            vault.setUpdatedAt(now);
+            fileVaultUserMapper.updateById(vault);
         }
-        String suffix = StringUtils.hasText(openId) && openId.length() >= 6
-                ? openId.substring(openId.length() - 6)
-                : randomHex(3);
-        String candidate = base + "#" + suffix;
-        if (candidate.length() > 80) {
-            candidate = candidate.substring(0, 80);
+    }
+
+    /** 升级到本名后，清掉重复号上同 open_id，避免下次仍按 userid 命中重复号。 */
+    private void releaseDuplicateOpenId(FileVaultUser duplicate, String openId, Long keepId) {
+        if (duplicate == null || duplicate.getId() == null || keepId == null) {
+            return;
         }
-        int i = 2;
-        while (fileVaultUserMapper.selectByUsername(candidate) != null) {
-            candidate = base + "#" + suffix + i;
-            if (candidate.length() > 80) {
-                candidate = (base + "#" + i);
-            }
-            i++;
-            if (i > 50) {
-                return "飞书用户#" + randomHex(4);
-            }
+        if (!StringUtils.hasText(openId) || !StringUtils.hasText(duplicate.getUserid())) {
+            return;
         }
-        return candidate;
+        if (!openId.trim().equals(duplicate.getUserid().trim())) {
+            return;
+        }
+        if (duplicate.getId().equals(keepId)) {
+            return;
+        }
+        duplicate.setUserid(null);
+        duplicate.setUpdatedAt(LocalDateTime.now());
+        fileVaultUserMapper.updateById(duplicate);
+        log.info("已清除重复账号「{}」(id={}) 上的 open_id，保留 id={}",
+                duplicate.getUsername(), duplicate.getId(), keepId);
     }
 
     private boolean consumeState(String state) {

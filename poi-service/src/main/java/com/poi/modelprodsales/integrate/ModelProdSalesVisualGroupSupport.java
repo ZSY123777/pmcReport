@@ -108,7 +108,7 @@ public final class ModelProdSalesVisualGroupSupport {
                 to.setCellValue(from.getBooleanCellValue());
                 break;
             case FORMULA:
-                to.setCellFormula(from.getCellFormula());
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(to, ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(from));
                 break;
             default:
                 return;

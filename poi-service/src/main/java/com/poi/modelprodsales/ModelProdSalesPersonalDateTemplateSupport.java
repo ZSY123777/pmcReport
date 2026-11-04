@@ -3,6 +3,7 @@ package com.poi.modelprodsales;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnWidths;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesPeriodWindow;
+import com.poi.modelprodsales.integrate.ModelProdSalesProjectBottleneckRollupSupport;
 import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -255,6 +256,8 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
 
             applyColumnWidths(sheet, cols, bizCol);
             ModelProdSalesTemplateFormats.applyTextColumnDefaults(sheet, 0, cols.fixedCount);
+            // 与生成产销后一致：瓶颈物料「当月及之后」周列置灰锁定
+            ModelProdSalesProjectBottleneckRollupSupport.grayLockCurrentAndLaterWeeks(sheet, cols.anchor);
 
             wb.write(bos);
             return new DateTemplateBuildResult(bos.toByteArray(), unmatched);
@@ -517,6 +520,8 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
 
             applyColumnWidths(sheet, cols, bizCol);
             ModelProdSalesTemplateFormats.applyTextColumnDefaults(sheet, 0, cols.fixedCount);
+            // 滚动/重画填写模板时同样置灰锁定瓶颈物料当月及之后周列
+            ModelProdSalesProjectBottleneckRollupSupport.grayLockCurrentAndLaterWeeks(sheet, cols.anchor);
             wb.write(bos);
             return bos.toByteArray();
         }
@@ -544,6 +549,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                     }
                 }
                 cell.setCellStyle(styles.percentCenter);
+                ModelProdSalesPercentSupport.applyPercentFormatForValue(cell);
                 continue;
             }
             if (!v.isEmpty() && !"-".equals(v.trim())) {
@@ -604,6 +610,10 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                 boolean percent = percentRow || ModelProdSalesPercentSupport.isPercentFormat(cell);
                 // Optics/Module 周期：动态列沿用业务分类的周期蓝底
                 cell.setCellStyle(styles.periodCell(percent, edges, cycleRow));
+                if (percent) {
+                    // 按底层数值选 0%/0.0%/0.00%，避免 0.##% 显示成「80.%」；不改数值
+                    ModelProdSalesPercentSupport.applyPercentFormatForValue(cell);
+                }
             }
         }
     }

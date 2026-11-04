@@ -54,6 +54,8 @@ public final class ModelProdSalesProjectSummaryNumericCoerce {
                         percentStyle = createPercentStyle(wb);
                     }
                     ensurePercentFormat(cell, percentStyle);
+                    // 有值则按数值收窄显示（80% / 80.5% / 80.25%），不改底层小数
+                    ModelProdSalesPercentSupport.applyPercentFormatForValue(cell);
                 }
             }
         }

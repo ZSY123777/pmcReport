@@ -102,6 +102,11 @@ public class FeishuProperties {
 
     @Data
     public static class Notify {
+        /**
+         * 门户前端根地址（深链），例如 http://10.162.122.141/main/ 或正式门户 /main/
+         * 推送失败告警私信会拼 sysRecords/
+         */
+        private String linkBase = "";
         private Budget budget = new Budget();
         private OutthForm outthForm = new OutthForm();
     }

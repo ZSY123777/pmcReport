@@ -299,6 +299,35 @@ public class PortalAccessServiceImpl implements PortalAccessService {
     }
 
     @Override
+    public Map<String, Object> sessionAccessSummary(String username) {
+        Map<String, Object> visible = myVisiblePages(username);
+        Map<String, Object> out = new LinkedHashMap<>(visible);
+        String name = String.valueOf(username == null ? "" : username).trim();
+        List<Long> roleIds = getUserRoleIds(name);
+        out.put("roleIds", roleIds);
+        List<String> roleNames = new ArrayList<>();
+        if (Boolean.TRUE.equals(visible.get("isManager"))) {
+            roleNames.add("超级管理员");
+        } else if (roleIds.isEmpty()) {
+            roleNames.add("全员默认");
+        } else {
+            for (Long id : roleIds) {
+                if (id == null) continue;
+                PortalRole r = roleMapper.selectById(id);
+                if (r != null && StringUtils.hasText(r.getRoleName())) {
+                    roleNames.add(r.getRoleName().trim());
+                }
+            }
+            if (roleNames.isEmpty()) {
+                roleNames.add("已分配角色");
+            }
+        }
+        out.put("roleNames", roleNames);
+        out.put("roleLabel", String.join(" / ", roleNames));
+        return out;
+    }
+
+    @Override
     public boolean userHasPageKey(String username, String pageKey) {
         if (!StringUtils.hasText(pageKey)) {
             return false;

@@ -313,12 +313,33 @@ public class FeishuPushFailService {
         if (row.getId() != null) {
             sb.append("日志ID：").append(row.getId()).append('\n');
         }
+        String link = resolveOpsLink();
+        if (StringUtils.hasText(link)) {
+            sb.append("处理入口：").append(link).append('\n');
+        }
         String payload = row.getPayloadText();
         if (StringUtils.hasText(payload)) {
             String clip = payload.length() > 800 ? payload.substring(0, 800) + "…" : payload;
             sb.append("原文摘要：\n").append(clip);
         }
         return sb.toString();
+    }
+
+    /** 告警私信深链：系统记录中心（需配置 feishu.notify.link-base） */
+    private String resolveOpsLink() {
+        try {
+            FeishuProperties.Notify n = feishuProperties.getNotify();
+            if (n == null || !StringUtils.hasText(n.getLinkBase())) {
+                return "";
+            }
+            String base = n.getLinkBase().trim();
+            if (!base.endsWith("/")) {
+                base = base + "/";
+            }
+            return base + "sysRecords/";
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private List<String> resolveAlertNames() {

@@ -80,8 +80,19 @@ export async function login(username, password) {
     authAxios.post(`${POI_BASE_URL}/file-vault/auth/login`, { username, password }),
     '登录失败，请稍后重试'
   )
-  saveAuth({ username: data.username, isManager: data.isManager, token: data.token })
+  saveAuth(pickAuthSave({ ...data, loginMethod: 'password' }))
   return data
+}
+
+function pickAuthSave(data) {
+  return {
+    username: data?.username,
+    isManager: data?.isManager,
+    token: data?.token,
+    roleLabel: data?.roleLabel,
+    avatarUrl: data?.avatarUrl,
+    loginMethod: data?.loginMethod
+  }
 }
 
 /** 飞书授权登录入口（整页跳转） */
@@ -102,7 +113,7 @@ export async function consumeFeishuTicket(ticket) {
     authAxios.post(`${POI_BASE_URL}/file-vault/auth/feishu/consume`, { ticket }),
     '飞书登录失败，请重试'
   )
-  saveAuth({ username: data.username, isManager: data.isManager, token: data.token })
+  saveAuth(pickAuthSave(data))
   return data
 }
 
@@ -111,7 +122,7 @@ export async function register(username, password) {
     authAxios.post(`${POI_BASE_URL}/file-vault/auth/register`, { username, password }),
     '注册失败，请稍后重试'
   )
-  saveAuth({ username: data.username, isManager: data.isManager, token: data.token })
+  saveAuth(pickAuthSave({ ...data, loginMethod: 'password' }))
   return data
 }
 

@@ -51,10 +51,10 @@ public final class ModelProdSalesCellReader {
             return normalize(cell.getStringCellValue());
         }
         if (type == CellType.NUMERIC) {
-            // 百分比格底层是 0.8，须按格式显示为 80%
+            // 百分比：用底层数值做精确中转（不跟显示格式、不强制两位），滚动/汇总再 parse 不丢精度
             if (com.poi.modelprodsales.ModelProdSalesPercentSupport.isPercentFormat(cell)) {
-                String shown = FORMATTER.formatCellValue(cell);
-                return shown == null ? "" : shown.trim();
+                return com.poi.modelprodsales.ModelProdSalesPercentSupport.formatAsPercentExact(
+                        cell.getNumericCellValue());
             }
             return formatNumeric(cell.getNumericCellValue());
         }
@@ -82,8 +82,8 @@ public final class ModelProdSalesCellReader {
             }
             if (cached == CellType.NUMERIC) {
                 if (com.poi.modelprodsales.ModelProdSalesPercentSupport.isPercentFormat(cell)) {
-                    String shown = FORMATTER.formatCellValue(cell);
-                    return shown == null ? "" : shown.trim();
+                    return com.poi.modelprodsales.ModelProdSalesPercentSupport.formatAsPercentExact(
+                            cell.getNumericCellValue());
                 }
                 return formatNumeric(cell.getNumericCellValue());
             }

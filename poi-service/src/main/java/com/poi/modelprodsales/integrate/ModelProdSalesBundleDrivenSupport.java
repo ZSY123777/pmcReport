@@ -21,7 +21,8 @@ import java.util.regex.Pattern;
  * 从「项目汇总」/月集成解析数据套与有数厂别：
  * <ul>
  *   <li>唯一键 = A–R 主数据列；同键合并为一套</li>
- *   <li>厂别套（产销xxxx）：Optics/Module「投产厂别 (xxxx)」有动态列值 → 出该厂别套</li>
+ *   <li>厂别套（产销xxxx）：Optics/Module「投产厂别 (xxxx)」有动态列值 → 出该厂别套；
+ *       另：业务分类「销售预测（厂别）」括号唯一命中的厂别也出该厂套（即使该厂投产比例为空）</li>
  *   <li>销售预测按业务分类括号厂别落位，不按光学投产比例分摊</li>
  *   <li>项目套（产销汇总）：同 A–R 合并后各出一套</li>
  * </ul>
@@ -149,6 +150,12 @@ public final class ModelProdSalesBundleDrivenSupport {
             Set<String> plants = detectPlants(sheet, bizRows, dynCols, fixedColCount);
             String salesPlantId = ModelProdSalesConstants.parseExclusiveSalesForecastPlant(
                     biz == null ? null : biz.trim());
+            // 销售预测括号厂别也要在该厂出套（哪怕本厂投产厂别比例为空）
+            if (salesPlantId != null
+                    && !ModelProdSalesConstants.isPublicTailSheet(salesPlantId)
+                    && !ModelProdSalesConstants.isPublicSheetSlot(salesPlantId)) {
+                plants.add(salesPlantId);
+            }
 
             ModelProdSalesRecord projectRec = new ModelProdSalesRecord(
                     major, model, customer, config, null, Integer.valueOf(r), null, cycleWeeks,
@@ -232,6 +239,7 @@ public final class ModelProdSalesBundleDrivenSupport {
     /**
      * Optics / Module「投产厂别 (厂别号)」任一行有动态列值 → 收录该厂别号。
      * 例：仅 Module 投产厂别 (5000) 有数也会出 5000 套。
+     * <p>销售预测括号厂别在 {@link #build} 中另行并入，不在此解析。</p>
      */
     private static Set<String> detectPlants(Sheet sheet, Map<String, Integer> bizRows,
                                             Map<String, Integer> dynCols, int fixedColCount) {

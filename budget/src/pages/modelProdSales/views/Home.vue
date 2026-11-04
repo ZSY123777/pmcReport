@@ -36,6 +36,8 @@
           description="请先启动 poi-service，再回来上传或导出。"
         />
 
+        <FeishuUploadGuardBanner :visible="feishuInAppUploadBlocked" />
+
         <div class="mps-layout">
           <aside class="paper-panel mps-flow" aria-label="操作流程">
             <div class="mps-flow-track">
@@ -95,6 +97,7 @@
                   class="mps-hidden-input"
                   type="file"
                   accept=".xlsx,.xls,.xlsm"
+                  :disabled="feishuInAppUploadBlocked"
                   @change="onPublicFilePicked"
                 >
                 <div class="mps-table-block">
@@ -113,7 +116,8 @@
                           <button
                             type="button"
                             class="paper-btn paper-btn--primary mps-row-btn"
-                            :disabled="!authenticated || publicUploading || backendOnline === false"
+                            :disabled="!authenticated || publicUploading || backendOnline === false || feishuInAppUploadBlocked"
+                            :title="feishuInAppUploadBlocked ? FEISHU_UPLOAD_BLOCK_TIP : undefined"
                             @click="pickPublicSlot(row)"
                           >
                             上传
@@ -202,6 +206,7 @@
                   class="mps-hidden-input"
                   type="file"
                   accept=".xlsx,.xls,.xlsm"
+                  :disabled="feishuInAppUploadBlocked"
                   @change="onMasterFilePicked"
                 >
                 <div class="mps-action-list">
@@ -220,7 +225,8 @@
                     <button
                       type="button"
                       class="paper-btn paper-btn--primary mps-head-btn"
-                      :disabled="!authenticated || masterUploading || backendOnline === false"
+                      :disabled="!authenticated || masterUploading || backendOnline === false || feishuInAppUploadBlocked"
+                      :title="feishuInAppUploadBlocked ? FEISHU_UPLOAD_BLOCK_TIP : undefined"
                       @click="pickMasterFile"
                     >
                       {{ masterUploading ? '上传中...' : '上传项目信息' }}
@@ -355,7 +361,7 @@
                             :row-class-name="historyRowClassName"
                             empty-text="暂无生成记录"
                           >
-                            <el-table-column label="操作" width="360" align="left">
+                            <el-table-column label="操作" :width="216" class-name="mps-col-ops" align="left">
                               <template #default="{ row }">
                                 <div class="mps-row-ops">
                                   <button
@@ -444,19 +450,23 @@
                         <span class="mps-optional-badge">可选</span>
                       </div>
                       <div class="mps-actions">
-                        <label
+                        <button
+                          type="button"
                           class="paper-btn paper-btn--ghost mps-head-btn"
-                          :class="{ 'is-disabled': !authenticated || rollupUploading || backendOnline === false || !collectPeriod }"
+                          :disabled="!authenticated || rollupUploading || backendOnline === false || !collectPeriod || feishuInAppUploadBlocked"
+                          :title="feishuInAppUploadBlocked ? FEISHU_UPLOAD_BLOCK_TIP : undefined"
+                          @click="pickRollupEditedFile"
                         >
                           {{ rollupUploading ? '上传中...' : '上传手改' }}
-                          <input
-                            type="file"
-                            accept=".xlsx,.xlsm,.xls"
-                            class="mps-hidden-file"
-                            :disabled="!authenticated || rollupUploading || backendOnline === false || !collectPeriod"
-                            @change="onRollupEditedUpload"
-                          >
-                        </label>
+                        </button>
+                        <input
+                          ref="rollupEditedInputRef"
+                          type="file"
+                          accept=".xlsx,.xlsm,.xls"
+                          class="mps-hidden-input"
+                          :disabled="!authenticated || rollupUploading || backendOnline === false || !collectPeriod || feishuInAppUploadBlocked"
+                          @change="onRollupEditedUpload"
+                        >
                       </div>
                     </div>
                     <div class="paper-result mps-result mps-history">
@@ -475,7 +485,7 @@
                             :data="editedSourceRows"
                             empty-text="可选手改后回传"
                           >
-                            <el-table-column label="操作" width="360" align="left">
+                            <el-table-column label="操作" :width="216" class-name="mps-col-ops" align="left">
                               <template #default="{ row }">
                                 <div class="mps-row-ops">
                                   <button
@@ -831,7 +841,8 @@
                     <button
                       type="button"
                       class="paper-btn paper-btn--primary mps-row-btn"
-                      :disabled="!authenticated || publicUploading || backendOnline === false"
+                      :disabled="!authenticated || publicUploading || backendOnline === false || feishuInAppUploadBlocked"
+                      :title="feishuInAppUploadBlocked ? FEISHU_UPLOAD_BLOCK_TIP : undefined"
                       @click="pickPublicSlot(row)"
                     >
                       上传
@@ -931,7 +942,8 @@
               <button
                 type="button"
                 class="paper-btn paper-btn--primary"
-                :disabled="!authenticated || masterUploading || backendOnline === false"
+                :disabled="!authenticated || masterUploading || backendOnline === false || feishuInAppUploadBlocked"
+                :title="feishuInAppUploadBlocked ? FEISHU_UPLOAD_BLOCK_TIP : undefined"
                 @click="pickMasterFile"
               >
                 {{ masterUploading ? '上传中...' : '上传项目信息' }}
@@ -1438,6 +1450,11 @@
         <p class="mps-dialog-lead">
           选目标月，上传产销填写 Excel，确认后写入「直接生成区」。
         </p>
+        <FeishuUploadGuardBanner
+          :visible="feishuInAppUploadBlocked"
+          compact
+          upload-target="mine"
+        />
         <div
           v-if="genDialogTip"
           class="mps-dialog-tip"
@@ -1481,7 +1498,8 @@
             <button
               type="button"
               class="paper-btn paper-btn--ghost"
-              :disabled="mineUploading || exporting"
+              :disabled="mineUploading || exporting || feishuInAppUploadBlocked"
+              :title="feishuInAppUploadBlocked ? FEISHU_UPLOAD_BLOCK_TIP : undefined"
               @click="pickGenDialogFile"
             >
               选择 Excel
@@ -1492,6 +1510,7 @@
               class="mps-hidden-input"
               type="file"
               accept=".xlsx,.xls,.xlsm"
+              :disabled="feishuInAppUploadBlocked"
               @change="onGenDialogFilePicked"
             >
           </div>
@@ -1727,6 +1746,14 @@ import {
   FV_AUTH_ALIGNED_EVENT
 } from '@fileVaultAuth'
 import OpsGuideDialog from '../components/OpsGuideDialog.vue'
+import FeishuUploadGuardBanner from '../components/FeishuUploadGuardBanner.vue'
+import {
+  FEISHU_UPLOAD_BLOCK_TIP,
+  MPS_UPLOAD_TARGETS,
+  clearMpsUploadTargetFromUrl,
+  isFeishuInAppBrowser,
+  readMpsUploadTargetFromUrl
+} from '../../../utils/feishuInAppBrowser'
 import {
   checkPoiServiceHealth,
   deleteModelProdSalesFile,
@@ -2124,6 +2151,9 @@ const rollupElapsedSec = ref(0)
 
 const publicInputRef = ref(null)
 const masterInputRef = ref(null)
+const rollupEditedInputRef = ref(null)
+/** 飞书内置浏览器：DLP 不解密，禁止本页上传 */
+const feishuInAppUploadBlocked = ref(isFeishuInAppBrowser())
 const pendingPublicSheet = ref('')
 const selectedBundleFileId = ref(null)
 const selectedYears = ref(buildDefaultYears())
@@ -2151,6 +2181,7 @@ const canExport = computed(() => {
 })
 
 const canConfirmGenExport = computed(() => {
+  if (feishuInAppUploadBlocked.value) return false
   if (!genDialogPeriod.value || mineUploading.value || exporting.value) return false
   return !!genDialogFile.value
 })
@@ -2212,7 +2243,18 @@ function setGenDialogTip(type, message) {
   genDialogTip.value = String(message || '')
 }
 
+function blockUploadIfFeishuInApp() {
+  if (!feishuInAppUploadBlocked.value) return false
+  ElMessage.warning({
+    message: FEISHU_UPLOAD_BLOCK_TIP,
+    duration: 5000,
+    zIndex: MPS_TIP_Z
+  })
+  return true
+}
+
 function pickGenDialogFile() {
+  if (blockUploadIfFeishuInApp()) return
   genDialogInputRef.value?.click()
 }
 
@@ -2220,6 +2262,11 @@ function onGenDialogFilePicked(event) {
   const file = event.target?.files?.[0]
   resetInput(event.target)
   if (!file) return
+  if (blockUploadIfFeishuInApp()) {
+    genDialogFile.value = null
+    genDialogFileName.value = ''
+    return
+  }
   clearUploadIssues()
   genDialogTip.value = ''
   genDialogFile.value = file
@@ -2231,14 +2278,32 @@ function onGenDialogPeriodChange() {
   genDialogTip.value = ''
 }
 
-async function chooseExportFiles(mode) {
+function openGenExportDialog(mode = 'formula') {
   exportPendingMode.value = mode || 'formula'
   genDialogPeriod.value = collectPeriod.value || currentPeriodValue()
   resetGenExportDialog()
   exportFileDialogVisible.value = true
+}
+
+async function chooseExportFiles(mode) {
+  openGenExportDialog(mode)
   return new Promise(resolve => {
     exportPendingResolve.value = resolve
   })
+}
+
+/** 外开链接 ?mpsUpload=public|master|mine|edited → 滚到上传区；mine 再打开上传弹窗 */
+async function consumeMpsUploadDeepLink() {
+  const target = readMpsUploadTargetFromUrl()
+  if (!target) return
+  clearMpsUploadTargetFromUrl()
+  const meta = MPS_UPLOAD_TARGETS.find(item => item.key === target)
+  if (!meta) return
+  await nextTick()
+  scrollToModule({ key: meta.stepKey, moduleId: meta.moduleId })
+  if (target === 'mine') {
+    openGenExportDialog('formula')
+  }
 }
 
 function isRunningHistoryRow(row) {
@@ -3204,9 +3269,13 @@ async function refreshMpsPageRole() {
 function onAuthReady() {
   startPageRevisionPoll()
   refreshMpsPageRole().catch(() => {})
-  refreshMetas().catch(error => {
-    mpsTip('error', error.message || '加载页面数据失败')
-  })
+  refreshMetas()
+    .catch(error => {
+      mpsTip('error', error.message || '加载页面数据失败')
+    })
+    .finally(() => {
+      consumeMpsUploadDeepLink().catch(() => {})
+    })
 }
 
 function onAuthLogout() {
@@ -3232,13 +3301,20 @@ function resetInput(el) {
 }
 
 function pickPublicSlot(row) {
+  if (blockUploadIfFeishuInApp()) return
   if (!row?.sheet_name) return
   pendingPublicSheet.value = row.sheet_name
   publicInputRef.value?.click()
 }
 
 function pickMasterFile() {
+  if (blockUploadIfFeishuInApp()) return
   masterInputRef.value?.click()
+}
+
+function pickRollupEditedFile() {
+  if (blockUploadIfFeishuInApp()) return
+  rollupEditedInputRef.value?.click()
 }
 
 async function openMineHistoryDialog() {
@@ -3315,6 +3391,7 @@ async function uploadMineFileCore(file, period, acceptHeaderMismatch, overwriteF
 
 async function confirmGenExport() {
   genDialogTip.value = ''
+  if (blockUploadIfFeishuInApp()) return
   const period = genDialogPeriod.value
   if (!period) {
     setGenDialogTip('warning', '请选择目标月')
@@ -3531,6 +3608,7 @@ async function onPublicFilePicked(event) {
   resetInput(event.target)
   pendingPublicSheet.value = ''
   if (!file) return
+  if (blockUploadIfFeishuInApp()) return
   if (!sheetName) {
     mpsTip('warning', '请先选择要上传的公共坑位')
     return
@@ -3568,6 +3646,7 @@ async function onMasterFilePicked(event) {
   const file = event.target?.files?.[0]
   resetInput(event.target)
   if (!file) return
+  if (blockUploadIfFeishuInApp()) return
   masterUploading.value = true
   try {
     const res = await uploadModelProdSalesMaster(file)
@@ -4076,6 +4155,7 @@ async function onRollupEditedUpload(event) {
   const file = input?.files?.[0]
   resetInput(input)
   if (!file) return
+  if (blockUploadIfFeishuInApp()) return
   if (!(await probeBackend())) {
     setActiveDialogTip('error', 'POI 后端未连接')
     return
@@ -6226,11 +6306,31 @@ label.paper-btn.is-disabled {
 }
 
 /* 勿拆开 header/body 各自设宽，否则表头列线错位 */
-.mps-module :deep(.el-table.paper-table),
-.mps-module :deep(.el-table.mps-history-table) {
+.mps-module :deep(.el-table.paper-table) {
   max-width: 100%;
   --el-table-border-color: #d0d5dd;
   border: none !important;
+}
+
+/* 历史表按列宽之和排，操作列只留四个按钮的宽度 */
+.mps-module :deep(.el-table.mps-history-table) {
+  width: max-content !important;
+  max-width: none !important;
+  --el-table-border-color: #d0d5dd;
+  border: none !important;
+}
+
+.mps-history-table :deep(th.mps-col-ops),
+.mps-history-table :deep(td.mps-col-ops) {
+  width: 216px !important;
+  max-width: 216px !important;
+}
+
+.mps-history-table :deep(th.mps-col-ops .cell),
+.mps-history-table :deep(td.mps-col-ops .cell) {
+  padding: 0 6px !important;
+  overflow: visible;
+  white-space: nowrap !important;
 }
 
 .mps-module :deep(.el-table .el-table__header th.el-table__cell),

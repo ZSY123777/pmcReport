@@ -24,12 +24,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import com.poi.modelprodsales.integrate.ModelProdSalesExcelFormula;
 
 /**
  * 将月集成「产销数据」展开为产销表引擎可读的旧三 Sheet（取数用数据表）：
  * 销售预测 / 投产厂区 / 良率+生产周期（最终表结构不变，只改取数源）。
  * <p>业务分类 Optics ≡ 光学、Module ≡ 模块；Optics/Module 投产厂别 (1000/2000…)
- * 任一行有数据才出对应厂别 Sheet（产销1000…）。</p>
+ * 任一行有数据，或「销售预测（厂别）」括号唯一命中某厂，均出对应厂别。</p>
  */
 public final class ModelProdSalesBundleSourceAdapter {
 
@@ -209,6 +210,7 @@ public final class ModelProdSalesBundleSourceAdapter {
                             sheet.getWorkbook().createDataFormat()));
                 }
                 cell.setCellStyle(percentStyle);
+                ModelProdSalesPercentSupport.applyPercentFormatForValue(cell);
                 sum += v;
                 n++;
             }
@@ -220,6 +222,7 @@ public final class ModelProdSalesBundleSourceAdapter {
             if (percentStyle != null) {
                 avg.setCellStyle(percentStyle);
             }
+            ModelProdSalesPercentSupport.applyPercentFormatForValue(avg);
         }
         return rowIdx + 1;
     }
@@ -351,6 +354,18 @@ public final class ModelProdSalesBundleSourceAdapter {
             }
             if (rowHasAnyDynamicValue(parsed, e.getValue())) {
                 plants.add(m.group(1));
+            }
+        }
+        // 销售预测（厂别）括号唯一命中也出该厂（与 BundleDrivenSupport 一致）
+        if (set != null && set.bizRows != null) {
+            for (String biz : set.bizRows.keySet()) {
+                String salesPlant = ModelProdSalesConstants.parseExclusiveSalesForecastPlant(biz);
+                if (salesPlant != null
+                        && !ModelProdSalesConstants.isPublicTailSheet(salesPlant)
+                        && !ModelProdSalesConstants.isPublicSheetSlot(salesPlant)) {
+                    plants.add(salesPlant);
+                    break;
+                }
             }
         }
         return plants;
@@ -593,7 +608,7 @@ public final class ModelProdSalesBundleSourceAdapter {
     private static void copyCell(Cell src, Cell dest) {
         CellType type = src.getCellType();
         if (type == CellType.FORMULA) {
-            dest.setCellFormula(src.getCellFormula());
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(dest, ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(src));
             return;
         }
         switch (type) {

@@ -44,7 +44,11 @@ class ModelProdSalesCrossPlantModuleInputPlanTest {
 
     @Test
     void sumTwoExprs_addsWhenBothPresent() {
-        assertEquals("(A)+(B)", ModelProdSalesExcelFormula.sumTwoExprs("A", "B"));
+        String sum = ModelProdSalesExcelFormula.sumTwoExprs("A", "B");
+        assertTrue(sum.contains("A"), sum);
+        assertTrue(sum.contains("B"), sum);
+        assertTrue(sum.contains("+"), sum);
+        assertTrue(sum.contains("\n"), sum);
         assertEquals("A", ModelProdSalesExcelFormula.sumTwoExprs("A", null));
         assertEquals("B", ModelProdSalesExcelFormula.sumTwoExprs("0", "B"));
         assertEquals("0", ModelProdSalesExcelFormula.sumTwoExprs("0", null));

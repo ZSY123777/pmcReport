@@ -70,7 +70,8 @@ public final class ModelProdSalesItemCommentSupport {
                         + "制程周期：—";
             case ModelProdSalesLayout.ITEM_DP_PLAN:
                 if (plantSheet) {
-                    return "公式计算方式：销售 ÷ (光学良率 × 模块良率) × 光学投产厂别比例（销售=项目全量；比例空/- 按 0；DP 落在有投产比例的厂，不按量产PC过滤）\n"
+                    return "公式计算方式：销售 ÷ (光学良率 × 模块良率) × 光学投产厂别比例"
+                            + "（销售/比例=销售源周；光良率=DP结果周；模良率=销售周往前|模周期|；比例空/-按0）\n"
                             + "制程周期：往前（S-总周期）；多厂且（光学有且模块空或光<模）则 +1";
                 }
                 return "公式计算方式：= SUM(各产销xxxx「投产计划-DP」)\n"
@@ -88,15 +89,16 @@ public final class ModelProdSalesItemCommentSupport {
                         + "制程周期：—";
             case ModelProdSalesLayout.ITEM_MODULE_INPUT:
                 if (plantSheet) {
-                    return "公式计算方式：瓶颈物料 × Optics良率 × Module投产厂别比例\n"
-                            + "制程周期：往前（|Optics周期|）";
+                    return "公式计算方式：源周瓶颈 × 源周Optics良率 × 源周Module投产厂别比例"
+                            + "（模块比例空/-/缺行按0%；显式0%仍为0）\n"
+                            + "制程周期：往前（|Optics周期|）定源周";
                 }
                 return "公式计算方式：= SUM(各产销xxxx「模块投入」)\n"
                         + "制程周期：汇总（无额外偏移）";
             case ModelProdSalesLayout.ITEM_MODULE_OUTPUT:
                 if (plantSheet) {
-                    return "公式计算方式：本表「模块投入」 × Module良率\n"
-                            + "制程周期：往前（|Module周期|）";
+                    return "公式计算方式：源周模块投入 × 源周Module良率\n"
+                            + "制程周期：往前（|Module周期|）定源周";
                 }
                 return "公式计算方式：= SUM(各产销xxxx「模块产出」)\n"
                         + "制程周期：汇总（无额外偏移）";

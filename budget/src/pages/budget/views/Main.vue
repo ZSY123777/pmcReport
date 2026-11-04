@@ -699,6 +699,10 @@ export default {
       const name = String(payload?.username || this.authUsername || getUsername() || '').trim()
       if (name) this.authUsername = name
       this.authIsManager = !!(payload?.isManager ?? this.authIsManager ?? readIsManager())
+      // 飞书/密码登录响应已带 pageKeys 时先落菜单，再拉 /me 对齐
+      if (Array.isArray(payload?.pageKeys)) {
+        this.visiblePageKeys = new Set(payload.pageKeys)
+      }
       this.sideMenuKey += 1
       await Promise.all([this.loadProfile(), this.loadVisiblePages(), this.loadHomeBoard(), this.loadMenuConfig()])
       this.applyFileVaultBadge()

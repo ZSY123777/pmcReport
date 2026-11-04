@@ -32,6 +32,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import com.poi.modelprodsales.integrate.ModelProdSalesExcelFormula;
 
 /**
  * 已生成产销表的纵向叠加器；只搬运既有套与公式，不重新执行 IntegrateEngine。
@@ -401,11 +402,11 @@ public final class ModelProdSalesRollupEngine {
     private static void writeFormulaPreferringRewrite(Cell from, Cell to, String currentSheet, int rowDelta,
                                                       Map<String, Map<Integer, Integer>> sourceMaps,
                                                       String fileLabel, List<String> warnings, int targetRow1) {
-        String original = from.getCellFormula();
+        String original = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(from);
         ModelProdSalesRollupFormulaRewriter.RewriteResult rewritten =
                 ModelProdSalesRollupFormulaRewriter.rewrite(original, currentSheet, rowDelta, sourceMaps);
         try {
-            to.setCellFormula(rewritten.getFormula());
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(to, rewritten.getFormula());
         } catch (Exception ex) {
             if (tryWriteCachedValue(from, to)) {
                 if (warnings != null) {
@@ -463,7 +464,7 @@ public final class ModelProdSalesRollupEngine {
             if (warnings != null) {
                 warnings.add((fileLabel == null ? "来源" : fileLabel) + " / " + currentSheet
                         + " 第" + targetRow1 + "行：纯数据模式无法取公式值，已留空。原式："
-                        + from.getCellFormula());
+                        + ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(from));
             }
         }
     }

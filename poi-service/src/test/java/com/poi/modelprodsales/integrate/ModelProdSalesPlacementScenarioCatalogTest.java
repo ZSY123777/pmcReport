@@ -470,7 +470,7 @@ class ModelProdSalesPlacementScenarioCatalogTest {
 
         sb.append("## 规则摘要\n\n");
         sb.append("| 项 | 落周规则 |\n|---|---|\n");
-        sb.append("| 投产计划-DP | lead = \\|光周期\\| + \\|模周期\\| [+ 跨厂1]；销售周 S → DP 落在 S − lead |\n");
+        sb.append("| 投产计划-DP | lead = \\|光周期\\| + \\|模周期\\| [+ 跨厂1]；销售周 S → DP 落在 S − lead；光良率取 DP 周，模良率取 S−\\|模周期\\| |\n");
         sb.append("| 跨厂 +1 | 多厂且：本厂光有值且（模空或光%小于模%） |\n");
         sb.append("| DP 量 | ROUND(销售 / (光良率×模良率) × 光学厂别比例, 0)；比例空/-→0；落在投产比例厂（不按 A 列过滤） |\n");
         sb.append("| 厂区-DP | 销售预测按业务分类括号厂别整额落厂；投产计划-DP 仍跟光学投产厂别比例 |\n");

@@ -1,12 +1,23 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesExcelUtils;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.xssf.usermodel.XSSFCell;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCell;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCellFormula;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
 
 /**
  * 生成带换行/缩进的 Excel 公式（便于在公式栏阅读）。
  * <p>
  * 假定「项目汇总」「产销汇总」动态列已是数值格式（非文本数字），
  * 故不做空/"-"/文本数字的多重防护套娃。
+ * </p>
+ * <p>
+ * 注意：{@link Cell#setCellFormula(String)} 经 POI 解析后会丢掉换行；
+ * 写入单元格请用 {@link #setCellFormulaPreservingNewlines(Cell, String)}。
  * </p>
  */
 public final class ModelProdSalesExcelFormula {
@@ -17,6 +28,63 @@ public final class ModelProdSalesExcelFormula {
     private static final String IND3 = "      ";
 
     private ModelProdSalesExcelFormula() {
+    }
+
+    /**
+     * 写入公式并保留换行/缩进。POI 的 {@link Cell#setCellFormula(String)} 会把换行压成一行，
+     * 这里先用无换行版完成类型校验，再把带换行文本写回 OOXML {@code <f xml:space="preserve">}。
+     */
+    public static void setCellFormulaPreservingNewlines(Cell cell, String formula) {
+        if (cell == null) {
+            return;
+        }
+        if (formula == null || formula.trim().isEmpty()) {
+            cell.setBlank();
+            return;
+        }
+        String pretty = formula.charAt(0) == '=' ? formula.substring(1) : formula;
+        String compact = compactFormula(pretty);
+        if (!(cell instanceof XSSFCell)) {
+            cell.setCellFormula(compact);
+            return;
+        }
+        XSSFCell xssf = (XSSFCell) cell;
+        // 先走 POI 校验/设类型（会丢换行）
+        xssf.setCellFormula(compact);
+        writePrettyFormulaXml(xssf, pretty);
+    }
+
+    /** 读取公式文本；优先取 OOXML 原文，避免 POI 解析后丢失换行。 */
+    public static String getCellFormulaPreservingNewlines(Cell cell) {
+        if (cell == null || cell.getCellType() != CellType.FORMULA) {
+            return null;
+        }
+        if (cell instanceof XSSFCell) {
+            CTCellFormula f = ((XSSFCell) cell).getCTCell().getF();
+            if (f != null && f.getStringValue() != null && !f.getStringValue().isEmpty()) {
+                return f.getStringValue();
+            }
+        }
+        return cell.getCellFormula();
+    }
+
+    private static void writePrettyFormulaXml(XSSFCell xssf, String pretty) {
+        CTCell ct = xssf.getCTCell();
+        CTCellFormula f = ct.isSetF() ? ct.getF() : ct.addNewF();
+        f.setStringValue(pretty);
+        Node node = f.getDomNode();
+        if (node instanceof Element) {
+            ((Element) node).setAttributeNS(
+                    "http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
+        }
+        if (ct.isSetT()) {
+            ct.unsetT();
+        }
+    }
+
+    private static String compactFormula(String pretty) {
+        return pretty.replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ')
+                .replaceAll(" +", " ").trim();
     }
 
     /** 直引单元格（源表已数值化，不再包 IF 空值）。 */
@@ -142,7 +210,12 @@ public final class ModelProdSalesExcelFormula {
         if (cellRef == null || cellRef.trim().isEmpty()) {
             return "0";
         }
-        return "IFERROR(" + cellRef + "*1,0)";
+        return join(
+                "IFERROR(",
+                IND1 + cellRef + "*1,",
+                IND1 + "0",
+                ")"
+        );
     }
 
     /** 两段周公式相加（跨厂延周落入同格时）；任一侧空则返回另一侧。 */
@@ -158,7 +231,22 @@ public final class ModelProdSalesExcelFormula {
         if (!rightOk) {
             return left;
         }
-        return "(" + left + ")+(" + right + ")";
+        return join(
+                "(",
+                IND1 + left,
+                ")",
+                IND1 + "+ (",
+                IND2 + right,
+                IND1 + ")"
+        );
+    }
+
+    /** 两格相减（集团差异行等）：两侧空/"-" 当 0。 */
+    public static String subtractRefsCoerced(String minuendRef, String subtrahendRef) {
+        return join(
+                coerceRefToNumber(minuendRef),
+                IND1 + "- " + coerceRefToNumber(subtrahendRef)
+        );
     }
 
     public static String sumRowRange(String firstCol, String lastCol, int excelRow) {
@@ -199,9 +287,10 @@ public final class ModelProdSalesExcelFormula {
                     IND1 + "ROUND(",
                     IND2 + salesRef,
                     IND2 + "/ (",
-                    IND3 + optics,
-                    IND3 + " * ",
-                    IND3 + module,
+                    nest(optics, IND3),
+                    IND3 + "* (",
+                    nest(module, IND3 + IND1),
+                    IND3 + ")",
                     IND2 + "),",
                     IND2 + "0",
                     IND1 + "),",
@@ -217,11 +306,14 @@ public final class ModelProdSalesExcelFormula {
                 IND1 + "ROUND(",
                 IND2 + salesRef,
                 IND2 + "/ (",
-                IND3 + optics,
-                IND3 + " * ",
-                IND3 + module,
+                nest(optics, IND3),
+                IND3 + "* (",
+                nest(module, IND3 + IND1),
+                IND3 + ")",
                 IND2 + ")",
-                IND2 + "* " + ratio + ",",
+                IND2 + "* (",
+                nest(ratio, IND3),
+                IND2 + "),",
                 IND2 + "0",
                 IND1 + "),",
                 IND1 + "\"-\"",
@@ -234,7 +326,9 @@ public final class ModelProdSalesExcelFormula {
         return join(
                 "IFERROR(",
                 IND1 + salesRef,
-                IND1 + "/ " + yieldDivisorOrOne(yieldRef) + ",",
+                IND1 + "/ (",
+                nest(yieldDivisorOrOne(yieldRef), IND2),
+                IND1 + "),",
                 IND1 + "\"-\"",
                 ")"
         );
@@ -250,7 +344,16 @@ public final class ModelProdSalesExcelFormula {
         }
         // 百分比源格为空或引用异常时都按 1，避免公式直接炸成 #REF!
         // 仅判 ""：显式 0 仍按 0；空白格 A1="" 为真而显式 0 为假
-        return "IFERROR(IF(" + yieldRef + "=\"\",1," + yieldRef + "),1)";
+        return join(
+                "IFERROR(",
+                IND1 + "IF(",
+                IND2 + yieldRef + "=\"\",",
+                IND2 + "1,",
+                IND2 + yieldRef,
+                IND1 + "),",
+                IND1 + "1",
+                ")"
+        );
     }
 
     public static String safeMultiplyRound(String leftRef, String rightRef) {
@@ -269,7 +372,9 @@ public final class ModelProdSalesExcelFormula {
                 "IFERROR(",
                 IND1 + "ROUND(",
                 IND2 + leftRef,
-                IND2 + "* " + yieldDivisorOrOne(yieldRef) + ",",
+                IND2 + "* (",
+                nest(yieldDivisorOrOne(yieldRef), IND3),
+                IND2 + "),",
                 IND2 + "0",
                 IND1 + "),",
                 IND1 + "\"-\"",
@@ -279,38 +384,95 @@ public final class ModelProdSalesExcelFormula {
 
     /** 左式 × 因子（厂别比例等）。 */
     public static String safeMultiplyWithZero(String leftExpr, String factorRef) {
-        String factor = factorOrZero(factorRef);
         return join(
                 "(",
-                IND1 + leftExpr,
+                nest(leftExpr, IND1),
                 ")",
-                IND1 + "* " + factor
+                IND1 + "* (",
+                nest(factorOrZero(factorRef), IND2),
+                IND1 + ")"
         );
     }
 
     /**
      * 模块投入：左侧在瓶颈为文本「-」时已是「-」，再乘比例会 #VALUE!。
-     * 先把左侧收成数值（「-」/错误 → 0），再乘因子；0 由千分格式显示成「-」。
+     * 先把左侧收成数值（「-」/错误 → 0），再 × <b>模块厂别比例</b>。
+     * 默认空 / 「-」按 <b>0</b>（空 ≡ 0%，与光学厂别比例一致）；显式 0% 仍为 0。
      */
     public static String safeMultiplyCoercingDash(String leftExpr, String factorRef) {
-        String factor = factorOrZero(factorRef);
-        String leftNum = "IFERROR((" + leftExpr + ")*1,0)";
+        return safeMultiplyCoercingDash(leftExpr, factorRef, false);
+    }
+
+    /**
+     * @param blankAsOne true=空/"-"按 100%；false=空/"-"按 0（现行模块比例口径）
+     */
+    public static String safeMultiplyCoercingDash(String leftExpr, String factorRef, boolean blankAsOne) {
+        String leftNum = join(
+                "IFERROR(",
+                IND1 + "(",
+                nest(leftExpr, IND2),
+                IND1 + ")*1,",
+                IND1 + "0",
+                ")"
+        );
+        String factor = blankAsOne ? factorOrOne(factorRef) : factorOrZero(factorRef);
         return join(
                 "IFERROR(",
-                IND1 + leftNum,
-                IND1 + "* " + factor + ",",
+                nest(leftNum, IND1),
+                IND1 + "* (",
+                nest(factor, IND2),
+                IND1 + "),",
                 IND1 + "0",
                 ")"
         );
     }
 
-    /** 厂别比例等因子：空 / "-" / 引用异常 → 0；显式 0 仍为 0（跨厂按比例拆分）。 */
+    /** 光学厂别比例等：空 / "-" / 引用异常 → 0；显式 0 仍为 0（跨厂该周不生产）。 */
     public static String factorOrZero(String factorRef) {
         if (factorRef == null || factorRef.trim().isEmpty() || "0".equals(factorRef.trim())) {
             return "0";
         }
         String r = factorRef.trim();
-        return "IFERROR(IF(OR(" + r + "=\"\"," + r + "=\"-\"),0," + r + "),0)";
+        return join(
+                "IFERROR(",
+                IND1 + "IF(",
+                IND2 + "OR(",
+                IND3 + r + "=\"\",",
+                IND3 + r + "=\"-\"",
+                IND2 + "),",
+                IND2 + "0,",
+                IND2 + r,
+                IND1 + "),",
+                IND1 + "0",
+                ")"
+        );
+    }
+
+    /**
+     * 模块投产厂别比例：空 / "-" / 缺引用 → 1（100%，等同不乘比例）；
+     * 显式 0 仍为 0。
+     */
+    public static String factorOrOne(String factorRef) {
+        if (factorRef == null || factorRef.trim().isEmpty()) {
+            return "1";
+        }
+        if ("0".equals(factorRef.trim())) {
+            return "0";
+        }
+        String r = factorRef.trim();
+        return join(
+                "IFERROR(",
+                IND1 + "IF(",
+                IND2 + "OR(",
+                IND3 + r + "=\"\",",
+                IND3 + r + "=\"-\"",
+                IND2 + "),",
+                IND2 + "1,",
+                IND2 + r,
+                IND1 + "),",
+                IND1 + "1",
+                ")"
+        );
     }
 
     /**
@@ -374,5 +536,24 @@ public final class ModelProdSalesExcelFormula {
 
     public static String joinLines(String... lines) {
         return join(lines);
+    }
+
+    /** 把子公式各行加上统一缩进，嵌套时保持错落。 */
+    private static String nest(String formula, String indent) {
+        if (formula == null || formula.isEmpty()) {
+            return indent == null ? "" : indent;
+        }
+        if (indent == null || indent.isEmpty() || !formula.contains("\n")) {
+            return (indent == null ? "" : indent) + formula;
+        }
+        String[] lines = formula.split("\n", -1);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < lines.length; i++) {
+            if (i > 0) {
+                sb.append(NL);
+            }
+            sb.append(indent).append(lines[i]);
+        }
+        return sb.toString();
     }
 }

@@ -140,6 +140,8 @@ feishu:
   agent-push:
     enabled: ${FEISHU_AGENT_PUSH_ENABLED:true}
   notify:
+    # 推送失败告警私信里的「处理入口」深链前缀（拼 sysRecords/）
+    link-base: ${FEISHU_NOTIFY_LINK_BASE:http://localhost:8091/main/}
     budget:
       enabled: ${FEISHU_BUDGET_NOTIFY_ENABLED:false}
       cron: "0 0 9 * * MON-FRI"

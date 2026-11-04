@@ -115,6 +115,7 @@ feishu:
   agent-push:
     enabled: ${FEISHU_AGENT_PUSH_ENABLED:true}
   notify:
+    link-base: ${FEISHU_NOTIFY_LINK_BASE:http://localhost:8091/main/}
     budget:
       enabled: ${FEISHU_BUDGET_NOTIFY_ENABLED:false}
       cron: "0 0 9 * * MON-FRI"

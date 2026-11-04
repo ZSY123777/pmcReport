@@ -3,6 +3,7 @@ package com.poi.modelprodsales;
 import com.poi.modelprodsales.integrate.ModelProdSalesCellReader;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnGrouping;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnMap;
+import com.poi.modelprodsales.integrate.ModelProdSalesExcelFormula;
 import com.poi.modelprodsales.integrate.ModelProdSalesHistoryWeekFoldSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesProjectBottleneckRollupSupport;
@@ -586,11 +587,11 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                     if (cell == null || cell.getCellType() != CellType.FORMULA) {
                         continue;
                     }
-                    String f = cell.getCellFormula();
+                    String f = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(cell);
                     if (f == null || (!f.contains(legacy))) {
                         continue;
                     }
-                    cell.setCellFormula(f.replace(fromQuoted, toQuoted).replace(fromPlain, toPlain));
+                    ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, f.replace(fromQuoted, toQuoted).replace(fromPlain, toPlain));
                 }
             }
         }
@@ -609,10 +610,10 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                 if (cell == null || cell.getCellType() != CellType.FORMULA) {
                     continue;
                 }
-                String original = cell.getCellFormula();
+                String original = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(cell);
                 String rewritten = ModelProdSalesColumnFormulaRewriter.rewrite(original, sheetName, colMaps);
-                if (!original.equals(rewritten)) {
-                    cell.setCellFormula(rewritten);
+                if (original != null && !original.equals(rewritten)) {
+                    ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, rewritten);
                 }
             }
         }
@@ -632,11 +633,11 @@ final class ModelProdSalesFinalWorkbookRollSupport {
         }
         CellType type = src.getCellType();
         if (type == CellType.FORMULA) {
-            String f = ModelProdSalesColumnFormulaRewriter.rewrite(src.getCellFormula(), currentSheet, colMaps);
+            String f = ModelProdSalesColumnFormulaRewriter.rewrite(ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(src), currentSheet, colMaps);
             if (divideByFour) {
-                dest.setCellFormula("(" + f + ")/4");
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(dest, ModelProdSalesExcelFormula.divideMonthToWeek("(" + f + ")"));
             } else {
-                dest.setCellFormula(f);
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(dest, f);
             }
             return;
         }
@@ -765,7 +766,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
     private static void copyCellRaw(Cell src, Cell dest) {
         CellType type = src.getCellType();
         if (type == CellType.FORMULA) {
-            dest.setCellFormula(src.getCellFormula());
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(dest, ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(src));
             return;
         }
         switch (type) {

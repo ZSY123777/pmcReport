@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ModelProdSalesPercentSupportTest {
@@ -23,6 +24,32 @@ class ModelProdSalesPercentSupportTest {
         assertEquals(0.8, ModelProdSalesPercentSupport.parseToFraction("0.8"), 1e-9);
         assertEquals(0.8, ModelProdSalesPercentSupport.parseToFraction("80"), 1e-9);
         assertEquals("80%", ModelProdSalesPercentSupport.formatAsPercent(0.8));
+        assertEquals("80.5%", ModelProdSalesPercentSupport.formatAsPercent(0.805));
+        assertEquals("80.25%", ModelProdSalesPercentSupport.formatAsPercent(0.8025));
+        assertEquals(0.8, ModelProdSalesPercentSupport.parseToFraction("80.%"), 1e-9);
+        // 中转串保留更多位，避免滚动丢精度
+        assertEquals("80.555%", ModelProdSalesPercentSupport.formatAsPercentExact(0.80555));
+        assertEquals(0.80555,
+                ModelProdSalesPercentSupport.parseToFraction(
+                        ModelProdSalesPercentSupport.formatAsPercentExact(0.80555)),
+                1e-12);
+    }
+
+    @Test
+    void percentFormatCode_avoidsTrailingDot() {
+        assertEquals("0%", ModelProdSalesPercentSupport.percentFormatCodeForFraction(0.8));
+        assertEquals("0.0%", ModelProdSalesPercentSupport.percentFormatCodeForFraction(0.805));
+        assertEquals("0.00%", ModelProdSalesPercentSupport.percentFormatCodeForFraction(0.8025));
+    }
+
+    @Test
+    void percentDataFormatDefaultHasNoHashPlaceholder() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            short fmt = ModelProdSalesPercentSupport.percentDataFormat(wb.createDataFormat());
+            String s = wb.createDataFormat().getFormat(fmt);
+            assertTrue(s.contains("%"), s);
+            assertFalse(s.contains("#"), "默认勿用 0.##%（Excel 会显示 80.%），实际=" + s);
+        }
     }
 
     @Test

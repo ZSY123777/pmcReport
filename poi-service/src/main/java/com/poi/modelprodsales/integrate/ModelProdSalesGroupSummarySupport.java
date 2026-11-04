@@ -401,7 +401,7 @@ public final class ModelProdSalesGroupSummarySupport {
             }
             String a = ModelProdSalesExcelUtils.cellRef(c, minuendRow0 + 1);
             String b = ModelProdSalesExcelUtils.cellRef(c, subtrahendRow0 + 1);
-            cell.setCellFormula("IFERROR(" + a + "*1,0)-IFERROR(" + b + "*1,0)");
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, ModelProdSalesExcelFormula.subtractRefsCoerced(a, b));
         }
     }
 

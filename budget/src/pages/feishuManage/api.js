@@ -26,3 +26,24 @@ export async function fetchOauthUsers({ keyword = '', page = 1, size = 20 } = {}
   })
   return unwrap(res.data, '查询授权用户失败')
 }
+
+/** 绑定飞书档案到系统用户（vaultUsername = 系统登录姓名） */
+export async function bindOauthUser(id, vaultUsername) {
+  const res = await http.post(`${POI}/feishu/oauth-admin/users/${id}/bind`, { vaultUsername })
+  return unwrap(res.data, '绑定失败')
+}
+
+export async function unbindOauthUser(id) {
+  const res = await http.post(`${POI}/feishu/oauth-admin/users/${id}/unbind`)
+  return unwrap(res.data, '解绑失败')
+}
+
+export async function autoBindOauthByName() {
+  const res = await http.post(`${POI}/feishu/oauth-admin/users/auto-bind-by-name`)
+  return unwrap(res.data, '自动绑定失败')
+}
+
+export async function syncOauthOpenIds() {
+  const res = await http.post(`${POI}/feishu/oauth-admin/users/sync-open-ids`)
+  return unwrap(res.data, '同步 open_id 失败')
+}
