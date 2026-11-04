@@ -24,8 +24,9 @@ BEGIN
         VersionNo   CHAR(6)         NOT NULL,
         PageTitle   NVARCHAR(200)   NOT NULL,
         Title       NVARCHAR(500)   NOT NULL,
-        ValueText   NVARCHAR(1000)  NULL,
-        Reason      NVARCHAR(2000)  NULL,
+    ValueText   NVARCHAR(1000)  NULL,
+    ValueAmt    DECIMAL(18,4)   NULL,
+    Reason      NVARCHAR(2000)  NULL,
         ProjectName NVARCHAR(500)   NULL,
         ProductGroup NVARCHAR(200)  NULL,
         SortNo      INT             NOT NULL CONSTRAINT DF_PVA_QR_Summary_SortNo DEFAULT (0),
@@ -77,6 +78,8 @@ BEGIN
         ALTER TABLE dbo.PVA_QuarterlyReportSummary ADD ProjectName NVARCHAR(500) NULL;
     IF COL_LENGTH(N'dbo.PVA_QuarterlyReportSummary', N'ProductGroup') IS NULL
         ALTER TABLE dbo.PVA_QuarterlyReportSummary ADD ProductGroup NVARCHAR(200) NULL;
+    IF COL_LENGTH(N'dbo.PVA_QuarterlyReportSummary', N'ValueAmt') IS NULL
+        ALTER TABLE dbo.PVA_QuarterlyReportSummary ADD ValueAmt DECIMAL(18,4) NULL;
 END
 GO
 

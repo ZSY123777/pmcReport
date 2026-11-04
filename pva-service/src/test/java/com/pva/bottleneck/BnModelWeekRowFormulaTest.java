@@ -31,11 +31,10 @@ class BnModelWeekRowFormulaTest {
                 BnOutLayout.ROW_HDR, false, java.util.List.of("100-0021"));
         assertTrue(f.contains("MATCH($I$4"), f);
         assertTrue(f.contains(BnExcelRef.addrAbsCol(weekCol, BnOutLayout.ROW_HDR)), f);
-        assertTrue(f.contains("MATCH(" + BnExcelRef.lit(BnArrivalPlan.CAP_MARKER)), f);
-        assertTrue(f.contains(BnSheetNames.ARRIVAL_PLAN + "!$A:$A"), f);
-        assertFalse(f.contains("LET("), f);
-        assertTrue(f.contains("IFERROR(IF("), f);
-        assertTrue(f.contains("<1,0,INDEX("), f);
+        assertTrue(f.contains(BnArrivalPlan.lastDataRowRef()), f);
+        assertFalse(f.contains("MATCH(" + BnExcelRef.lit(BnArrivalPlan.CAP_MARKER)), f);
+        assertTrue(f.contains("LET("), f);
+        assertTrue(f.contains("IFERROR(IF(c<1,0,INDEX("), f);
         assertTrue(f.contains(BnSheetNames.ARRIVAL_PLAN + "!$B$2:INDEX(" + BnSheetNames.ARRIVAL_PLAN), f);
         assertEquals(f, BnFormulaBuilder.arrivalWeekIndexed(mainRow, weekCol, 12, BnOutLayout.COL_PN,
                 BnOutLayout.ROW_HDR));

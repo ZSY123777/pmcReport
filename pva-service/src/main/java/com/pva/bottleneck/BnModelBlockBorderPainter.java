@@ -13,6 +13,11 @@ final class BnModelBlockBorderPainter {
 
     static void paintBlock(Sheet sheet, int blockFirst, int blockEnd, BnOutSheetTheme theme,
                            String risk, boolean mergePn, int tailStart) {
+        paintBlock(sheet, blockFirst, blockEnd, theme, risk, mergePn, true, tailStart);
+    }
+
+    static void paintBlock(Sheet sheet, int blockFirst, int blockEnd, BnOutSheetTheme theme,
+                           String risk, boolean mergePn, boolean mergeLt, int tailStart) {
         if (sheet == null || theme == null || blockEnd < blockFirst) {
             return;
         }
@@ -23,11 +28,15 @@ final class BnModelBlockBorderPainter {
                 paintPnUnmerged(sheet, blockFirst, blockEnd, theme);
                 continue;
             }
+            if (c == BnOutLayout.COL_LT && !mergeLt) {
+                paintLtUnmerged(sheet, blockFirst, blockEnd, theme);
+                continue;
+            }
             paintMergedIdentityColumn(sheet, blockFirst, blockEnd, c, theme);
         }
         // 项目列及以右（周列/尾部）：保持写格时的完整网格，不在此重刷块框线。
         paintTailColumns(sheet, blockFirst, blockEnd, tailStart, theme);
-        applyMergeTopAlign(sheet, blockFirst, theme, mergePn, tailStart);
+        applyMergeTopAlign(sheet, blockFirst, theme, mergePn, mergeLt, tailStart);
     }
 
     private static void paintRiskColumn(Sheet sheet, int blockFirst, int blockEnd,
@@ -66,6 +75,14 @@ final class BnModelBlockBorderPainter {
         for (int r = blockFirst; r <= blockEnd; r++) {
             int edges = BnSummaryBorderSupport.blockEdges(r, blockFirst, blockEnd);
             ensureCell(sheet, r, BnOutLayout.COL_PN).setCellStyle(theme.remarkBorder(edges));
+        }
+    }
+
+    /** 主/替代 L/T 不同：各行各自展示，组内无内横线。 */
+    private static void paintLtUnmerged(Sheet sheet, int blockFirst, int blockEnd, BnOutSheetTheme theme) {
+        for (int r = blockFirst; r <= blockEnd; r++) {
+            int edges = BnSummaryBorderSupport.blockEdges(r, blockFirst, blockEnd);
+            ensureCell(sheet, r, BnOutLayout.COL_LT).setCellStyle(theme.identityBorder(true, edges));
         }
     }
 
@@ -112,9 +129,12 @@ final class BnModelBlockBorderPainter {
     }
 
     private static void applyMergeTopAlign(Sheet sheet, int blockFirst, BnOutSheetTheme theme,
-                                           boolean mergePn, int tailStart) {
+                                           boolean mergePn, boolean mergeLt, int tailStart) {
         for (int c = BnOutLayout.COL_SHARED; c <= BnOutLayout.COL_RD_OPEN; c++) {
             if (c == BnOutLayout.COL_PN && !mergePn) {
+                continue;
+            }
+            if (c == BnOutLayout.COL_LT && !mergeLt) {
                 continue;
             }
             Cell cell = ensureCell(sheet, blockFirst, c);

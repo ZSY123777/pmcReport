@@ -29,14 +29,15 @@ class BnModelGapCalculatorTest {
                 null, values, periodQty, demand, "M1", "PCBA", 0, BnOutLayout.STK_FAC_1000, "MAIN",
                 BigDecimal.ONE, BigDecimal.ZERO, List.of("W1"), altMembers, true);
 
-        assertEquals(0, BigDecimal.valueOf(18).compareTo(gaps.get("W1")));
+        // 库存 MAIN+ALT1=15；订单/投产缺口公式不含到料累加
+        assertEquals(0, BigDecimal.valueOf(15).compareTo(gaps.get("W1")));
     }
 
     @Test
-    void orderGapIncludesCumulativeArrivalLikeProd() {
-        BnIntegrateValues values = loadValues(List.of(altRow("MAIN", "G1")), List.of());
-        BnPeriodQtyValues periodQty = loadPeriodQty(
-                List.of(row("MaterialNo", "MAIN", "PeriodLabel", "W1", "QtyValue", 7)));
+    void orderGapWithoutDemandIsStockOnly() {
+        BnIntegrateValues values = loadValues(List.of(altRow("MAIN", "G1")),
+                List.of(invRow("MAIN", "1000", "RD", 7)));
+        BnPeriodQtyValues periodQty = loadPeriodQty(List.of());
         Map<String, BigDecimal> gaps = BnModelGapCalculator.orderGapByPeriod(
                 null, values, periodQty, BnDemandSummaryValues.load(emptyJdbc()), "M1", "PCBA", 0,
                 BnOutLayout.STK_FAC_1000, "MAIN", BigDecimal.ZERO, BigDecimal.ZERO, List.of("W1"),

@@ -2,6 +2,7 @@ package com.pva.bottleneck;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,15 +26,16 @@ class BnFormulaBuilderTest {
     }
 
     @Test
-    void modelSheetQtyFiltersProcess() {
+    void modelSheetQtyAlignsWithSummaryForNonPcba() {
         BnExportContext ctx = stubContext();
         String coc = BnFormulaBuilder.bomQtySumForProcess(ctx, "$Q$5", "COC", "$I$5");
-        assertTrue(coc.contains("\"COC\""), coc);
         assertTrue(coc.contains("SUMIFS"), coc);
+        assertFalse(coc.contains("\"COC\""), "非 PCBA 与汇总一样不按制程精确过滤: " + coc);
         String pcba = BnFormulaBuilder.bomQtySumForProcess(ctx, "$Q$5", "PCBA", "$I$5");
         assertTrue(pcba.contains("504-*"), pcba);
         String summary = BnFormulaBuilder.bomQtySum(ctx, "$Q$5", "COC", "$I$5");
         assertFalse(summary.contains("\"COC\""), summary);
+        assertEquals(summary, coc);
     }
 
     @Test
@@ -44,8 +46,10 @@ class BnFormulaBuilderTest {
         assertTrue(f.contains("{\"1000\",\"2000\",\"5000\"}"), f);
         assertTrue(f.contains("plants"), f);
         assertTrue(f.contains("rd+mfg"), f);
-        int bomHits = f.split("BOM清单", -1).length - 1;
-        assertTrue(bomHits <= 2, "BOM 匹配应只出现一次: " + f);
+        // flag 经 LET 只算一次；三列区域引用会各带一次表名
+        int bomHits = f.split(java.util.regex.Pattern.quote("BOM清单"), -1).length - 1;
+        assertTrue(bomHits <= 3, "BOM 表名引用应≤3: " + f);
+        assertTrue(f.contains("MATCH(1,"), f);
     }
 
     @Test
@@ -82,7 +86,7 @@ class BnFormulaBuilderTest {
     void totalDemandAppliesScrapNotBomQty() {
         String f = BnSummaryFormulaBuilder.totalDemandWeek(8, 121, 124, 22);
         assertTrue(f.contains("SUMPRODUCT"), f);
-        assertTrue(f.contains("T8:T121"), f);
+        assertTrue(f.contains("V8:V121"), f);
         assertTrue(f.contains("P8:P121"), "must apply (1+超领): " + f);
         assertTrue(f.contains("*(1+"), f);
         assertTrue(!f.contains("O8:O121"), "周量已含用量，不应再乘用量列: " + f);

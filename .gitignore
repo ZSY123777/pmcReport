@@ -8,6 +8,7 @@
 ./pva-service/target
 /.vs
 /budget/dist.zip
+/budget/dist-verify/
 /.local-deploy
 /docs/daily
 **/application-local-secrets.yml
@@ -61,6 +62,11 @@
 
 # 根目录本地备份（点前缀目录）
 /.bak/
+
+# 根目录 _tmp*：对账 / 解压 PPT / 临时 SQL 等（勿提交）
+/_tmp*/
+/_tmp_*
+/_tmp_*.pptx
 
 # 临时产物：统一放 /tmp，根目录 tmp_* 也不入库
 /tmp/

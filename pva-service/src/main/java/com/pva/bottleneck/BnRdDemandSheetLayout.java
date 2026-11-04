@@ -14,18 +14,22 @@ final class BnRdDemandSheetLayout {
     final int dataStartRow;
     final int modelCol;
     final int pnCol;
+    /** 报废率列；需求汇总版式取 ScrapRate 固定列，legacy 取 {@link BnSourceCols#RD_SCRAP}。 */
+    final int scrapCol;
     final int rdEndRow;
     final int firstPeriodCol;
     final int lastPeriodCol;
 
     private BnRdDemandSheetLayout(boolean demandSummaryFormat, int groupRow, int headerRow, int dataStartRow,
-                                  int modelCol, int pnCol, int rdEndRow, int firstPeriodCol, int lastPeriodCol) {
+                                  int modelCol, int pnCol, int scrapCol, int rdEndRow, int firstPeriodCol,
+                                  int lastPeriodCol) {
         this.demandSummaryFormat = demandSummaryFormat;
         this.groupRow = groupRow;
         this.headerRow = headerRow;
         this.dataStartRow = dataStartRow;
         this.modelCol = modelCol;
         this.pnCol = pnCol;
+        this.scrapCol = scrapCol;
         this.rdEndRow = rdEndRow;
         this.firstPeriodCol = firstPeriodCol;
         this.lastPeriodCol = lastPeriodCol;
@@ -40,6 +44,10 @@ final class BnRdDemandSheetLayout {
         if (modelCol <= 0 || pnCol <= 0) {
             return legacy(jdbc, uploadUser);
         }
+        int scrapCol = fixedColNo(jdbc, "ScrapRate");
+        if (scrapCol <= 0) {
+            scrapCol = BnSourceCols.RD_SCRAP;
+        }
         int rowCount = countDemandSummaryRdRows(jdbc, uploadUser);
         int rdEnd = rowCount <= 0
                 ? DemandSummaryLayout.DATA_START_ROW
@@ -49,14 +57,14 @@ final class BnRdDemandSheetLayout {
                 DemandSummaryLayout.GROUP_ROW,
                 DemandSummaryLayout.HEADER_ROW,
                 DemandSummaryLayout.DATA_START_ROW,
-                modelCol, pnCol, rdEnd,
+                modelCol, pnCol, scrapCol, rdEnd,
                 DemandSummaryLayout.FIRST_PERIOD_COL,
                 Math.max(lastPeriod, DemandSummaryLayout.FIRST_PERIOD_COL));
     }
 
     static BnRdDemandSheetLayout demandSummarySample() {
         return new BnRdDemandSheetLayout(true, DemandSummaryLayout.GROUP_ROW, DemandSummaryLayout.HEADER_ROW,
-                DemandSummaryLayout.DATA_START_ROW, 6, 12, 100, DemandSummaryLayout.FIRST_PERIOD_COL, 80);
+                DemandSummaryLayout.DATA_START_ROW, 6, 12, 17, 100, DemandSummaryLayout.FIRST_PERIOD_COL, 80);
     }
 
     static BnRdDemandSheetLayout legacy(JdbcTemplate jdbc, String uploadUser) {
@@ -69,6 +77,7 @@ final class BnRdDemandSheetLayout {
                 BnSourceCols.RD_DATA_START,
                 BnSourceCols.RD_MODEL,
                 BnSourceCols.RD_PN,
+                BnSourceCols.RD_SCRAP,
                 rd,
                 BnSourceCols.RD_WEEK_START,
                 Math.max(BnSourceCols.RD_WEEK_START + 24, BnSheetLayout.RdDemand.MAX_PERIOD_COL));

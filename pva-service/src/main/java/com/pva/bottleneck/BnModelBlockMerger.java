@@ -10,8 +10,20 @@ final class BnModelBlockMerger {
     }
 
     static void apply(Sheet sheet, int baseRow, boolean altGroupSiblings, int weekCount) {
+        apply(sheet, baseRow, altGroupSiblings, weekCount, BnOutLayout.BLOCK_SIZE, true);
+    }
+
+    static void apply(Sheet sheet, int baseRow, boolean altGroupSiblings, int weekCount, int blockSize) {
+        apply(sheet, baseRow, altGroupSiblings, weekCount, blockSize, true);
+    }
+
+    /**
+     * @param mergeLt 主/替代 L/T 相同时合并；不同则各料号行各自展示，不合并
+     */
+    static void apply(Sheet sheet, int baseRow, boolean altGroupSiblings, int weekCount, int blockSize,
+                      boolean mergeLt) {
         int r1 = baseRow - 1;
-        int r2 = baseRow + BnOutLayout.BLOCK_SIZE - 2;
+        int r2 = baseRow + Math.max(1, blockSize) - 2;
         int tailStart = BnOutLayout.tailStartCol(weekCount);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_RISK - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_SHARED - 1);
@@ -20,7 +32,9 @@ final class BnModelBlockMerger {
         mergeCol(sheet, r1, r2, BnOutLayout.COL_VER - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_DESC - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_SUPP - 1);
-        mergeCol(sheet, r1, r2, BnOutLayout.COL_LT - 1);
+        if (mergeLt) {
+            mergeCol(sheet, r1, r2, BnOutLayout.COL_LT - 1);
+        }
         mergeCol(sheet, r1, r2, BnOutLayout.COL_OVER_ISSUE - 1);
         // E/F/G/O/P 参与 gapOrd/gapProd 块内 SUM，不合并；大替代各料号行自填库存/OPR
         if (!altGroupSiblings) {

@@ -19,8 +19,16 @@ public final class BnOutLayout {
     /** 机种 Sheet 风险判定辅助行（周/月列类型标记，隐藏）。 */
     public static final int ROW_RISK_KIND = ROW_WEEK_META_RD;
     public static final int ROW_DATA_START = 3;
+    /** 单机种料号块：机型 + 其他机种 + 到料 + 投产缺口 + 订单缺口。 */
     public static final int BLOCK_SIZE = 5;
+    /** 料号块尾部固定行数（其他机种 / 到料 / 投产缺口 / 订单缺口）。 */
+    public static final int BLOCK_TAIL_ROWS = 4;
     public static final int GROUP_HDR_ROWS = 1;
+
+    /** 分机种料号块行数：机种行数 + {@link #BLOCK_TAIL_ROWS}。 */
+    public static int modelBlockSize(int modelCount) {
+        return Math.max(1, modelCount) + BLOCK_TAIL_ROWS;
+    }
 
     public static final int COL_RISK = 1;
     public static final int COL_REMARK = 2;

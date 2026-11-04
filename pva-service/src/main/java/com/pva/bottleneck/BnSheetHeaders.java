@@ -15,10 +15,8 @@ public final class BnSheetHeaders {
 
     public static final String PROD_PLAN_GROUP = "精准分配";
 
-    public static final String BOM_SUB_HEADER = "Innolight P/N";
-
     public static final String[] BOM_LIST = {
-            "机种", "项目代码", "制程端/PCBA料号", "PCBA/EVB版本", "Top PN", "Parent PN", "料号",
+            "机种", "项目代码", "制程端/PCBA料号", "PCBA/EVB版本", "Top PN", "Parent PN", "BOM料号",
             "Rev.", "Owner", "Part Type", "Description", "Qty", "报废率", "Suppier", "Remark",
             "AlternateGroup", "Priority", "Material Phase", "COC Item", "BMType", "是否DO"
     };

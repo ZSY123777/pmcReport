@@ -110,7 +110,14 @@ function layoutSectorLabels(sectors, cx, cy, rx, ry, box) {
  * 角度 0 在右侧、顺时针向下，大扇区居中在饼的正面（下方）。
  */
 export function buildOpoPieOption(pieItems) {
-  const pieData = pieItems.map((d, i) => ({
+  const items = Array.isArray(pieItems) ? pieItems : []
+  if (!items.length) {
+    return {
+      color: OPO_PIE_COLORS,
+      series: [{ type: 'pie', radius: ['0%', '0%'], data: [], silent: true }]
+    }
+  }
+  const pieData = items.map((d, i) => ({
     name: d.name,
     value: d.value,
     itemStyle: { color: OPO_PIE_COLORS[i % OPO_PIE_COLORS.length] }
@@ -173,13 +180,15 @@ export function buildOpoPieOption(pieItems) {
         renderItem(_params, api) {
           const w = Math.max(api.getWidth(), 260)
           const h = Math.max(api.getHeight(), 252)
-          const legendH = 36
+          const titleH = 18
+          const legendH = 34
+          const plotH = Math.max(h - titleH - legendH, 120)
           const cx = w * 0.5
           // 左右各留出引线 + 百分比的宽度，避免折线标签被裁
           const labelW = 34
-          const rx = Math.min(w * 0.5 - labelW * 1.9, (h - legendH) * 0.42)
+          const rx = Math.min(w * 0.5 - labelW * 1.9, plotH * 0.44)
           const ry = rx * 0.58
-          const cy = (h - legendH) * 0.47
+          const cy = titleH + plotH * 0.48
           const thick = Math.max(18, rx * 0.3)
           const children = []
           sectors.forEach((s) => {
@@ -243,7 +252,7 @@ export function buildOpoBarOption(cats, vals, fmt) {
       top: 2,
       textStyle: { fontSize: 14, color: '#2D4F6E', fontWeight: 700 }
     },
-    grid: { left: 56, right: 12, top: 34, bottom: 46 },
+    grid: { left: 52, right: 8, top: 34, bottom: 44, containLabel: false },
     xAxis: {
       type: 'category',
       data: cats,
@@ -255,18 +264,21 @@ export function buildOpoBarOption(cats, vals, fmt) {
         interval: 0,
         lineHeight: 11,
         // 标签完整显示：超出宽度时换行而不是省略号
-        width: 64,
+        width: 52,
         overflow: 'break',
         formatter: (v) => String(v).replace(/\\n/g, '\n')
       }
     },
     yAxis: {
       type: 'value',
-      // 去掉横向网格线
       splitLine: { show: false },
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { fontSize: 9, color: '#8A94A0' }
+      axisLabel: {
+        fontSize: 9,
+        color: '#8A94A0',
+        margin: 8
+      }
     },
     series: [{
       type: 'bar',

@@ -311,6 +311,12 @@ if ($skipPva) {
         & powershell -NoProfile -ExecutionPolicy Bypass -File $ensurePlain -JarPath $pvaJarPath -PvaDir $config["PVA_DIR"]
         if ($LASTEXITCODE -ne 0) { throw "Ensure-PlainPpTemplateInJar failed" }
     }
+    $ensureQrPpt = Join-Path ($config["PVA_DIR"]) "scripts\Ensure-PlainQuarterlyPptInJar.ps1"
+    if (Test-Path -LiteralPath $ensureQrPpt) {
+        Write-Host "ensure plain quarterly PPT in jar ..." -ForegroundColor Yellow
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $ensureQrPpt -JarPath $pvaJarPath -PvaDir $config["PVA_DIR"]
+        if ($LASTEXITCODE -ne 0) { throw "Ensure-PlainQuarterlyPptInJar failed" }
+    }
     Write-Host "OK pva -> $pvaJarPath" -ForegroundColor Green
     $pvaJarSha = Get-FileSha256Hex -Path $pvaJarPath
 }

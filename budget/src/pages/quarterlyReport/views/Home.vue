@@ -74,7 +74,7 @@
               </div>
               <div class="fee-usage">
                 <div class="fee-gauges">
-                  <div v-for="g in fee.groups" :key="g.name" class="fee-gauge">
+                  <div v-for="g in (fee.groups || [])" :key="g.name" class="fee-gauge">
                     <div :ref="(el) => setChartRef('gauge_' + g.name, el)" class="chart-gauge" />
                     <div class="fee-gauge-name" :style="{ color: g.color }">{{ g.name }}</div>
                     <div class="fee-gauge-amt">{{ fmt(g.amount) }}</div>
@@ -103,11 +103,11 @@
                   <thead>
                     <tr>
                       <th class="name-col" />
-                      <th v-for="c in value.line.cats" :key="c">{{ c }}</th>
+                      <th v-for="c in (value.line?.cats || [])" :key="c">{{ c }}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="s in value.line.series" :key="s.name">
+                    <tr v-for="s in (value.line?.series || [])" :key="s.name">
                       <td class="name-col" :style="{ color: s.color }">{{ s.name }}</td>
                       <td v-for="(v, idx) in s.data" :key="idx">{{ fmt(v) }}</td>
                     </tr>
@@ -169,13 +169,16 @@
             <!-- PPT slide3：左上饼图 | 右上 KPI 灰框；其下 主要分布表 + 右侧说明 -->
             <div class="opo-upper">
               <div class="opo-pie-panel">
+                <div class="opo-pie-title">饼图</div>
                 <div ref="opoPie" class="opo-pie-chart" />
               </div>
               <div class="opo-right-block">
                 <div class="slide-kpi-bar opo-kpi-box">
                   <div class="slide-kpi opo-kpi">
                     <b>{{ fmt(opo.total) }}</b>
-                    <em>环比 Q2 <span class="down">↓{{ Math.abs(opo.vsQ2) }}%</span></em>
+                    <em>环比 {{ opo.vsRef || 'Q2' }}
+                      <span :class="opo.vsUp ? 'up' : 'down'">{{ opo.vsUp ? '↑' : '↓' }}{{ Math.abs(opo.vsQ2 || 0) }}%</span>
+                    </em>
                   </div>
                   <div class="slide-kpi opo-kpi">
                     <b>{{ fmt(opo.strategy) }}</b>
@@ -187,9 +190,8 @@
                   </div>
                 </div>
                 <div class="opo-detail-row">
-                  <div class="opo-table-panel">
-                    <div class="opo-block-title">主要分布：</div>
-                    <div class="opo-table-shell">
+                  <div class="opo-block-title">主要分布：</div>
+                  <div class="opo-table-shell">
                       <table class="ppt-table opo-dist-table">
                         <thead>
                           <tr>
@@ -207,32 +209,31 @@
                           </tr>
                         </tbody>
                       </table>
-                    </div>
                   </div>
                   <div class="opo-notes-panel">
-                    <ul class="opo-bullets">
-                      <li v-for="(line, idx) in opoNoteLines" :key="idx">{{ line }}</li>
-                    </ul>
+                    <p v-for="(line, idx) in opoNoteLines" :key="idx" class="opo-note-line">{{ line }}</p>
                   </div>
                 </div>
               </div>
             </div>
             <div class="opo-bar-panel">
               <div ref="opoBar" class="opo-bar-chart" />
-              <table class="opo-bar-grid">
-                <tbody>
-                  <tr>
-                    <th
-                      v-for="(c, i) in opo.topBar.cats"
-                      :key="'h' + i"
-                      class="tl"
-                    >{{ c.replace(/\n/g, ' ') }}</th>
-                  </tr>
-                  <tr>
-                    <td v-for="(v, i) in opo.topBar.vals" :key="'v' + i">{{ fmt(v) }}</td>
-                  </tr>
-                </tbody>
-              </table>
+              <div class="opo-bar-grid-wrap">
+                <table class="opo-bar-grid">
+                  <tbody>
+                    <tr>
+                      <th
+                        v-for="(c, i) in (opo.topBar?.cats || [])"
+                        :key="'h' + i"
+                        class="tl"
+                      >{{ c.replace(/\n/g, ' ') }}</th>
+                    </tr>
+                    <tr>
+                      <td v-for="(v, i) in (opo.topBar?.vals || [])" :key="'v' + i">{{ fmt(v) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </section>
@@ -261,7 +262,10 @@
                       <td>{{ r.no }}</td>
                       <td class="tl">{{ r.project }}</td>
                       <td class="col-amt">{{ fmt(r.value) }}</td>
-                      <td class="tl">{{ r.reason }}</td>
+                      <td class="tl reason-cell">
+                        <span>{{ reasonParts(r.reason).lead }}</span>
+                        <span v-if="reasonParts(r.reason).decision" class="reason-decision">{{ reasonParts(r.reason).decision }}</span>
+                      </td>
                     </tr>
                     <tr class="total stock-sum-row">
                       <td colspan="2" class="tl">合计</td>
@@ -284,7 +288,10 @@
                       <td>{{ r.no }}</td>
                       <td class="tl">{{ r.project }}</td>
                       <td class="col-amt">{{ fmt(r.value) }}</td>
-                      <td class="tl">{{ r.reason }}</td>
+                      <td class="tl reason-cell">
+                        <span>{{ reasonParts(r.reason).lead }}</span>
+                        <span v-if="reasonParts(r.reason).decision" class="reason-decision">{{ reasonParts(r.reason).decision }}</span>
+                      </td>
                     </tr>
                     <tr class="total stock-sum-row">
                       <td colspan="2" class="tl">合计</td>
@@ -324,13 +331,16 @@
                       <td class="col-amt">{{ fmt(r.semi) }}</td>
                       <td class="col-amt">{{ fmt(r.fin) }}</td>
                       <td class="col-amt">{{ fmt(r.total) }}</td>
-                      <td class="tl">{{ r.reason }}</td>
+                      <td class="tl reason-cell">
+                        <span>{{ reasonParts(r.reason).lead }}</span>
+                        <span v-if="reasonParts(r.reason).decision" class="reason-decision">{{ reasonParts(r.reason).decision }}</span>
+                      </td>
                     </tr>
                     <tr class="total stock-sum-row">
                       <td colspan="2" class="tl">合计</td>
-                      <td class="col-amt">192</td>
-                      <td class="col-amt">146</td>
-                      <td class="col-amt">337</td>
+                      <td class="col-amt">{{ fmt(fg.cannotSum?.semi) }}</td>
+                      <td class="col-amt">{{ fmt(fg.cannotSum?.fin) }}</td>
+                      <td class="col-amt">{{ fmt(fg.cannotSum?.total) }}</td>
                       <td />
                     </tr>
                   </tbody>
@@ -351,13 +361,16 @@
                       <td class="col-amt">{{ fmt(r.semi) }}</td>
                       <td class="col-amt">{{ fmt(r.fin) }}</td>
                       <td class="col-amt">{{ fmt(r.total) }}</td>
-                      <td class="tl">{{ r.reason }}</td>
+                      <td class="tl reason-cell">
+                        <span>{{ reasonParts(r.reason).lead }}</span>
+                        <span v-if="reasonParts(r.reason).decision" class="reason-decision">{{ reasonParts(r.reason).decision }}</span>
+                      </td>
                     </tr>
                     <tr class="total stock-sum-row">
                       <td colspan="2" class="tl">合计</td>
-                      <td class="col-amt">371</td>
-                      <td class="col-amt">912</td>
-                      <td class="col-amt">1,283</td>
+                      <td class="col-amt">{{ fmt(fg.slowSum?.semi) }}</td>
+                      <td class="col-amt">{{ fmt(fg.slowSum?.fin) }}</td>
+                      <td class="col-amt">{{ fmt(fg.slowSum?.total) }}</td>
                       <td />
                     </tr>
                   </tbody>
@@ -396,20 +409,10 @@
 
 <script>
 import * as echarts from 'echarts'
-import html2canvasImport from 'html2canvas'
-import pptxgenImport from 'pptxgenjs'
 import { ElMessage } from 'element-plus'
-
-const html2canvas = html2canvasImport?.default || html2canvasImport
-const PptxGenJS = typeof pptxgenImport === 'function' ? pptxgenImport : pptxgenImport?.default
-
-/** 16:9 宽屏（与 pptx.layout = LAYOUT_WIDE 一致，单位：英寸） */
-const PPT_SLIDE_W_IN = 13.333
-const PPT_SLIDE_H_IN = 7.5
 import {
   QUARTER_TABS,
   TABS,
-  QUARTER_REPORTS,
   applyQuarterReportPack,
   feeSlide,
   valueSlide,
@@ -419,7 +422,9 @@ import {
   wipSlide
 } from '../mockData'
 import { buildOpoBarOption, buildOpoPieOption } from '../opoChartOptions'
-import { fetchFeeSlide } from '../api/quarterlyReport'
+import { fetchReportPack } from '../api/quarterlyReport'
+import { buildEditableQuarterlyPpt, savePptxBlob } from '../exportQuarterlyPptStructured'
+import { applyReportPackToSlides } from '../applyReportPack'
 
 const REPORT_BUDGET_YEAR = 2026
 
@@ -490,7 +495,19 @@ export default {
         .filter(Boolean)
     },
     tabs() {
-      return QUARTER_REPORTS[this.activeQuarter]?.tabs || TABS
+      return TABS
+    }
+  },
+  watch: {
+    activeQuarter() {
+      if (this.activeTab === 'opo') {
+        this.$nextTick(() => this.renderOpo())
+      }
+    },
+    activeTab(tab) {
+      if (tab === 'opo') {
+        this.$nextTick(() => this.renderOpo())
+      }
     }
   },
   mounted() {
@@ -501,17 +518,16 @@ export default {
     if (quarter && this.quarterTabs.some((x) => x.key === quarter)) {
       this.activeQuarter = quarter
     }
-    this.loadQuarterData(this.activeQuarter)
-    const tab = q.get('tab')
-    if (tab && this.tabs.some((x) => x.key === tab)) {
-      this.activeTab = tab
-    }
-    this.refreshFeeFromApi().finally(() => {
+    this.loadQuarterData(this.activeQuarter).finally(() => {
       this.$nextTick(() => {
         this.renderActiveCharts()
         this.layoutStockRows()
       })
     })
+    const tab = q.get('tab')
+    if (tab && this.tabs.some((x) => x.key === tab)) {
+      this.activeTab = tab
+    }
     this.$nextTick(() => {
       window.addEventListener('resize', this.onResize)
       const root = this.$el?.querySelector?.('.qr-canvas')
@@ -536,29 +552,73 @@ export default {
       if (Number.isNaN(n)) return String(v)
       return n.toLocaleString('en-US')
     },
+    reasonParts(text) {
+      const raw = String(text == null ? '' : text).replace(/\\n/g, '\n').trim()
+      const idx = raw.search(/决议/)
+      if (idx < 0) return { lead: raw, decision: '' }
+      return {
+        lead: raw.slice(0, idx).replace(/[；;\s\n]+$/g, '').trim(),
+        decision: raw.slice(idx).replace(/^\n+/, '').trim()
+      }
+    },
     setChartRef(key, el) {
       if (el) this.chartEls[key] = el
     },
-    loadQuarterData(quarterKey) {
-      const pack = QUARTER_REPORTS[quarterKey]
-      const slides = applyQuarterReportPack(pack)
-      if (!slides) return
-      Object.assign(this, slides)
-    },
-    /** 总预算：PVA_ProjectBudget 2026 年度合计（排除产品组「相干」），四季同数 */
-    async refreshFeeFromApi() {
-      try {
-        const row = await fetchFeeSlide(this.activeQuarter, REPORT_BUDGET_YEAR)
-        if (row?.totalBudget != null && !Number.isNaN(Number(row.totalBudget))) {
-          this.fee.totalBudget = Number(row.totalBudget)
+    slideSkeleton() {
+      return {
+        fee: { ...feeSlide, groups: [], projectBars: [] },
+        value: {
+          ...valueSlide,
+          note: '',
+          line: { cats: [], series: [] },
+          rows: [],
+          total: { inv: 0, opo: 0, wip: 0 }
+        },
+        opo: {
+          ...opoSlide,
+          table: [],
+          pie: [],
+          topBar: { cats: [], vals: [] },
+          note: ''
+        },
+        raw: { ...rawSlide, kpis: [], cannot: [], slow: [] },
+        fg: {
+          ...fgSlide,
+          kpis: [],
+          cannot: [],
+          slow: [],
+          cannotSum: { semi: '-', fin: '-', total: 0 },
+          slowSum: { semi: '-', fin: '-', total: 0 }
+        },
+        wip: {
+          ...wipSlide,
+          icord: { cats: [], vals: [] },
+          dowip: { cats: [], vals: [] }
         }
-        if (row?.yearLabel) {
-          this.fee.yearLabel = row.yearLabel
-        }
-        this.fee.reportVersionNo = row?.versionNo || ''
-      } catch (e) {
-        console.warn('[quarterlyReport] fee API', e?.message || e)
       }
+    },
+    async loadQuarterData(quarterKey) {
+      const skeleton = this.slideSkeleton()
+      try {
+        const apiPack = await fetchReportPack(quarterKey, REPORT_BUDGET_YEAR)
+        const slides = applyReportPackToSlides(skeleton, apiPack)
+        this.applySlides(slides)
+        return
+      } catch (e) {
+        console.warn('[quarterlyReport] pack API', e?.message || e)
+      }
+      const pack = { slides: skeleton }
+      const slides = applyQuarterReportPack(pack)
+      if (slides) this.applySlides(slides)
+    },
+    applySlides(slides) {
+      if (!slides) return
+      this.fee = slides.fee
+      this.value = slides.value
+      this.opo = slides.opo
+      this.raw = slides.raw
+      this.fg = slides.fg
+      this.wip = slides.wip
     },
     resetChartsForDataChange() {
       Object.values(this.charts).forEach((c) => c.dispose())
@@ -573,7 +633,7 @@ export default {
         this.activeTab = this.tabs[0]?.key || 'fee'
       }
       this.resetChartsForDataChange()
-      this.refreshFeeFromApi().finally(() => {
+      this.loadQuarterData(key).finally(() => {
         this.$nextTick(() => this.renderActiveCharts())
       })
     },
@@ -586,6 +646,7 @@ export default {
     },
     onResize() {
       Object.values(this.charts).forEach((c) => c.resize())
+      if (this.activeTab === 'fee') this.renderFeeDist()
       this.layoutStockRows()
     },
     /** 原材料/成品表：行高交给 CSS（tbody 100% 自动均分），此处仅触发重排 */
@@ -632,7 +693,7 @@ export default {
     },
     renderFee() {
       // PPT：环内仅占比；组名、金额在环下方 HTML 展示
-      this.fee.groups.forEach((g) => {
+      ;(this.fee.groups || []).forEach((g) => {
         const chart = this.ensureChart('gauge_' + g.name, this.chartEls['gauge_' + g.name])
         if (!chart) return
         const rate = Math.max(g.rate, 0)
@@ -677,14 +738,50 @@ export default {
       })
       this.renderFeeDist()
     },
+    /** 项目分布 Y 轴：按各组合计/柱顶数据取整，避免硬编码 11800 把柱压扁 */
+    feeDistYScale(blocks) {
+      let peak = 0
+      blocks.forEach((block) => {
+        peak = Math.max(peak, Number(block.total) || 0)
+        ;(block.items || []).forEach((it) => {
+          peak = Math.max(peak, Number(it.value) || 0)
+        })
+      })
+      if (peak <= 0) return { max: 100, interval: 20 }
+      const padded = peak * 1.12
+      const exp = 10 ** Math.floor(Math.log10(padded))
+      const fr = padded / exp
+      let nice = 10
+      if (fr <= 1) nice = 1
+      else if (fr <= 2) nice = 2
+      else if (fr <= 2.5) nice = 2.5
+      else if (fr <= 5) nice = 5
+      const yMax = nice * exp
+      const rawInterval = yMax / 5
+      const iExp = 10 ** Math.floor(Math.log10(Math.max(rawInterval, 1)))
+      const iFr = rawInterval / iExp
+      let iNice = 1
+      if (iFr > 5) iNice = 10
+      else if (iFr > 2.5) iNice = 5
+      else if (iFr > 2) iNice = 2
+      const interval = iNice * iExp
+      return { max: yMax, interval }
+    },
     /** PPT 项目分布：整图四组，蓝合计底块 + 橙项目柱 + 双 Y 轴 */
     renderFeeDist() {
       const el = this.$refs.feeDistChart
       const chart = this.ensureChart('feeDist', el)
       if (!chart) return
-      const blocks = this.fee.projectBars
+      const blocks = this.fee.projectBars || []
       const n = blocks.length
-      const yMax = 11800
+      if (n === 0) {
+        chart.clear()
+        return
+      }
+      chart.resize()
+      const cw = chart.getWidth() || el.clientWidth || 1
+      const ch = chart.getHeight() || el.clientHeight || 1
+      const { max: yMax, interval: yInterval } = this.feeDistYScale(blocks)
       const gap = 1.2
       const side = 4.5
       const usable = 100 - side * 2 - gap * (n - 1)
@@ -760,7 +857,7 @@ export default {
           type: 'value',
           min: 0,
           max: yMax,
-          interval: 2000,
+          interval: yInterval,
           position: i === n - 1 ? 'right' : 'left',
           show: i === 0 || i === n - 1,
           axisLine: { show: false },
@@ -802,39 +899,45 @@ export default {
             ]]
           },
         })
-        const mid = left + w / 2
+        const cx = cw * (left + w / 2) / 100
         graphics.push(
           {
             type: 'text',
-            left: `${mid}%`,
-            top: 34,
+            silent: true,
             style: {
+              x: cx,
+              y: 32,
               text: `TOP4 占比${block.top4}%`,
+              textAlign: 'center',
+              textVerticalAlign: 'top',
               fill: '#5B6B7A',
-              font: '10px Microsoft YaHei, sans-serif',
-              textAlign: 'center'
+              font: '10px Microsoft YaHei, sans-serif'
             }
           },
           {
             type: 'text',
-            left: `${mid}%`,
-            top: 46,
+            silent: true,
             style: {
+              x: cx,
+              y: 46,
               text: this.fmt(block.total),
+              textAlign: 'center',
+              textVerticalAlign: 'top',
               fill: '#3D4650',
-              font: '700 12px Microsoft YaHei, sans-serif',
-              textAlign: 'center'
+              font: '700 12px Microsoft YaHei, sans-serif'
             }
           },
           {
             type: 'text',
-            left: `${mid}%`,
-            bottom: 2,
+            silent: true,
             style: {
+              x: cx,
+              y: ch - 4,
               text: block.short || block.group,
+              textAlign: 'center',
+              textVerticalAlign: 'bottom',
               fill: '#2D4F6E',
-              font: '600 11px Microsoft YaHei, sans-serif',
-              textAlign: 'center'
+              font: '600 11px Microsoft YaHei, sans-serif'
             }
           }
         )
@@ -854,8 +957,9 @@ export default {
     renderValue() {
       const chart = this.ensureChart('valueLine', this.$refs.valueLine)
       if (!chart) return
+      const line = this.value.line || { cats: [], series: [] }
       chart.setOption({
-        color: this.value.line.series.map((s) => s.color),
+        color: (line.series || []).map((s) => s.color),
         legend: {
           show: true,
           left: 8,
@@ -864,11 +968,12 @@ export default {
           itemHeight: 8,
           textStyle: { color: C.text, fontSize: 11 }
         },
-        grid: { left: 72, right: 16, top: 36, bottom: 26 },
+        grid: { left: 56, right: 12, top: 28, bottom: 18 },
         tooltip: { trigger: 'axis' },
         xAxis: {
           type: 'category',
-          data: this.value.line.cats,
+          boundaryGap: true,
+          data: line.cats || [],
           axisLabel: { show: false },
           axisTick: { show: false },
           axisLine: { lineStyle: { color: C.line } }
@@ -881,7 +986,7 @@ export default {
           axisTick: { show: false },
           axisLabel: { color: C.muted, fontSize: 10 }
         },
-        series: this.value.line.series.map((s) => ({
+        series: (line.series || []).map((s) => ({
           name: s.name,
           type: 'line',
           // 与 PPT 一致：直线段折线，不用平滑曲线
@@ -890,18 +995,18 @@ export default {
           symbolSize: 6,
           data: s.data,
           lineStyle: { width: 2.4 },
-          // 库存/OPO 标在点上方、WIP 标在点下方，避免三条线数字叠在一起
           label: {
             show: true,
             position: s.name === 'WIP' ? 'bottom' : 'top',
-            distance: s.name === 'WIP' ? 14 : 8,
+            distance: s.name === 'OPO' ? 14 : s.name === '库存' ? 26 : 18,
             fontSize: 10,
             fontWeight: 600,
             color: s.color,
+            textBorderColor: '#ffffff',
+            textBorderWidth: 3,
             formatter: (p) => this.fmt(p.value)
           },
-          // 仍重叠时自动上下错开，不隐藏
-          labelLayout: { moveOverlap: 'shiftY', hideOverlap: false }
+          labelLayout: { hideOverlap: false }
         }))
       }, true)
     },
@@ -919,11 +1024,17 @@ export default {
       }
       const bar = this.ensureChart('opoBar', this.$refs.opoBar)
       if (bar) {
-        bar.setOption(
-          buildOpoBarOption(this.opo.topBar.cats, this.opo.topBar.vals, (v) => this.fmt(v)),
-          true
-        )
-        bar.resize()
+        const drawBar = () => {
+          bar.resize()
+          bar.setOption(
+            buildOpoBarOption(this.opo.topBar?.cats || [], this.opo.topBar?.vals || [], (v) => this.fmt(v)),
+            true
+          )
+        }
+        drawBar()
+        this.$nextTick(() => {
+          requestAnimationFrame(drawBar)
+        })
       }
     },
     renderWip() {
@@ -983,7 +1094,7 @@ export default {
             data: vals.slice().reverse(),
             barWidth: 14,
             itemStyle: {
-              color: '#216BA5',
+              color: '#2D5070',
               borderRadius: [0, 1, 1, 0]
             },
             label: {
@@ -1000,6 +1111,12 @@ export default {
       mk('icordBar', this.$refs.icordBar, this.wip.icord.cats, this.wip.icord.vals, 'iCord WIP金额')
       mk('doBar', this.$refs.doBar, this.wip.dowip.cats, this.wip.dowip.vals, 'DO WIP金额')
     },
+    quarterExportLabel() {
+      return (
+        this.quarterTabs.find((q) => q.key === this.activeQuarter)?.label ||
+        this.activeQuarter
+      )
+    },
     async waitSlideChartsReady() {
       await this.$nextTick()
       await new Promise((r) => {
@@ -1012,150 +1129,42 @@ export default {
         try {
           c?.resize?.()
         } catch (_) {
-          /* 非当前 Tab 的图表可能尚未挂载，忽略 */
+          /* ignore */
         }
       })
       await new Promise((r) => setTimeout(r, 150))
     },
-    canvasToPngDataUrl(canvas) {
-      try {
-        const url = canvas.toDataURL('image/png')
-        if (url && url.includes('base64,')) return url
-      } catch (err) {
-        throw new Error('截图失败（可能含跨域资源），请刷新后重试')
-      }
-      throw new Error('截图数据无效')
-    },
-    quarterExportLabel() {
-      return (
-        this.quarterTabs.find((q) => q.key === this.activeQuarter)?.label ||
-        QUARTER_REPORTS[this.activeQuarter]?.label ||
-        this.activeQuarter
-      )
-    },
-    withTimeout(ms, promise, label) {
-      let timer
-      const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${label} 超时（${Math.round(ms / 1000)}s）`)), ms)
-      })
-      return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
-    },
-    findVisibleSlide(canvasEl) {
-      const slides = [...canvasEl.querySelectorAll('.qr-slide')]
-      return slides.find((s) => s.style.display !== 'none' && s.offsetHeight > 0) || slides[0] || null
-    },
-    /** html2canvas 克隆 DOM 时 ECharts 画布会空，需把原 canvas 像素拷进克隆节点 */
-    async captureSlideCanvas(canvasEl) {
-      if (typeof html2canvas !== 'function') {
-        throw new Error('截图组件未加载，请刷新页面后重试')
-      }
-      const slideEl = this.findVisibleSlide(canvasEl)
-      const target = slideEl || canvasEl
-      const sourceCanvases = [...target.querySelectorAll('canvas')]
-      const canvasBg = getComputedStyle(canvasEl)
-      const slideStyleBackup = slideEl ? slideEl.getAttribute('style') : null
-      if (slideEl) {
-        slideEl.dataset.qrExportCapture = '1'
-        slideEl.style.backgroundImage = canvasBg.backgroundImage
-        slideEl.style.backgroundSize = canvasBg.backgroundSize
-        slideEl.style.backgroundPosition = canvasBg.backgroundPosition
-        slideEl.style.backgroundRepeat = canvasBg.backgroundRepeat
-        slideEl.style.backgroundColor = canvasBg.backgroundColor || '#fff'
-        slideEl.style.minHeight = `${canvasEl.clientHeight}px`
-        slideEl.style.boxSizing = 'border-box'
-      }
-      const h2cOpts = {
-        useCORS: true,
-        allowTaint: true,
-        backgroundColor: '#ffffff',
-        scale: Math.min(1.5, window.devicePixelRatio || 1),
-        logging: false,
-        imageTimeout: 15000,
-        scrollX: 0,
-        scrollY: -window.scrollY,
-        windowWidth: document.documentElement.clientWidth,
-        windowHeight: document.documentElement.clientHeight,
-        onclone: (clonedDoc) => {
-          clonedDoc.querySelectorAll('.el-loading-mask').forEach((m) => m.remove())
-          const clonedTarget =
-            clonedDoc.querySelector('[data-qr-export-capture="1"]') ||
-            clonedDoc.querySelector('.qr-canvas')
-          if (clonedTarget) clonedTarget.style.overflow = 'visible'
-          const clonedCanvases = clonedTarget
-            ? [...clonedTarget.querySelectorAll('canvas')]
-            : []
-          clonedCanvases.forEach((cloneCanvas, i) => {
-            const src = sourceCanvases[i]
-            if (!src || !cloneCanvas) return
-            try {
-              cloneCanvas.width = src.width
-              cloneCanvas.height = src.height
-              const ctx = cloneCanvas.getContext('2d')
-              if (ctx) ctx.drawImage(src, 0, 0)
-            } catch (_) {
-              /* 单页图表拷贝失败时不阻断整份导出 */
-            }
-          })
-        }
-      }
-      try {
-        return await html2canvas(target, h2cOpts)
-      } finally {
-        if (slideEl) {
-          delete slideEl.dataset.qrExportCapture
-          if (slideStyleBackup == null) slideEl.removeAttribute('style')
-          else slideEl.setAttribute('style', slideStyleBackup)
-        }
-      }
-    },
-    /**
-     * 导出 PPT：只截当前页面幻灯片区，与屏幕所见一致。
-     * 数据不单独拼——走页面上已有的 fee/value/… 与 activeQuarter；后续接接口只改数据加载即可。
-     */
+    /** 导出 PPT：可编辑原生图表 + 表格，版式对齐页面（非截图） */
     async exportPpt() {
       if (this.exporting) return
       this.exporting = true
-      const prevTab = this.activeTab
-      const tabList = this.tabs
       try {
-        ElMessage.info('正在按当前页面生成 PPT，请稍候…')
-        if (typeof PptxGenJS !== 'function') {
-          throw new Error('PPT 组件未加载，请刷新页面后重试')
-        }
-        const pptx = new PptxGenJS()
-        pptx.layout = 'LAYOUT_WIDE'
-        const canvasEl = this.$el?.querySelector?.('.qr-canvas')
-        if (!canvasEl) throw new Error('未找到幻灯片区域')
-        for (const tab of tabList) {
-          this.activeTab = tab.key
-          await this.waitSlideChartsReady()
-          const shot = await this.withTimeout(
-            45000,
-            this.captureSlideCanvas(canvasEl),
-            tab.label
-          )
-          const dataUrl = this.canvasToPngDataUrl(shot)
-          const slide = pptx.addSlide()
-          slide.addImage({
-            data: dataUrl,
-            x: 0,
-            y: 0,
-            w: PPT_SLIDE_W_IN,
-            h: PPT_SLIDE_H_IN
-          })
-        }
+        ElMessage.info('正在生成可编辑 PPT（原生图表与表格）…')
+        const base = process.env.BASE_URL || '/'
+        const pptx = await buildEditableQuarterlyPpt({
+          slides: {
+            fee: this.fee,
+            value: this.value,
+            opo: this.opo,
+            raw: this.raw,
+            fg: this.fg,
+            wip: this.wip
+          },
+          fmt: (v) => this.fmt(v),
+          baseUrl: base,
+          opoNoteLines: this.opoNoteLines,
+          valueNoteLines: this.valueNoteLines
+        })
         const stamp = new Date()
         const pad = (n) => String(n).padStart(2, '0')
         const qLabel = this.quarterExportLabel()
-        const name = `季度报告_${qLabel}_${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}.pptx`
-        await this.withTimeout(30000, pptx.writeFile({ fileName: name }), '保存 PPT')
-        ElMessage.success('PPT 已导出（与当前页面一致）')
+        const name = `Y26季度报告_${qLabel}_${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}.pptx`
+        await savePptxBlob(pptx, name)
+        ElMessage.success('PPT 已导出（图表与表格可在 PowerPoint 中编辑）')
       } catch (e) {
         console.error(e)
         ElMessage.error(e?.message || '导出失败')
       } finally {
-        this.activeTab = prevTab
-        await this.waitSlideChartsReady()
         this.exporting = false
       }
     }
@@ -1355,7 +1364,7 @@ export default {
   font-weight: 700;
   letter-spacing: 0.06em;
   color: #fff;
-  background: linear-gradient(180deg, #1E5A8C 0%, #164A74 100%);
+  background: #2D5070;
   padding: 8px 20px 8px 16px;
   border-radius: 2px;
   box-shadow: 0 1px 3px rgba(22, 74, 116, 0.35);
@@ -1410,7 +1419,7 @@ export default {
   font-size: 13px;
   font-weight: 700;
   color: #fff;
-  background: linear-gradient(180deg, #216BA5 0%, #1A5A8C 100%);
+  background: #2D5070;
   padding: 6px 10px;
   border-radius: 2px;
 }
@@ -1626,19 +1635,20 @@ export default {
 }
 
 .value-top {
-  /* 按内容定高：图表 + 小表都要完整显示，不挤占下方大表 */
-  flex: 0 0 auto;
-  min-height: 0;
+  /* 折线图铺满整行，说明文字叠在右上角，不挤占图表宽度 */
+  flex: 1.35 1 0;
+  min-height: 260px;
   max-height: none;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(168px, 22%);
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  position: relative;
   min-width: 0;
-  align-items: stretch;
 }
 
 .value-chart-panel {
+  flex: 1 1 auto;
   min-height: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   background: transparent;
@@ -1647,7 +1657,7 @@ export default {
 
 .value-slide .value-line-chart {
   flex: 1 1 auto;
-  min-height: 150px;
+  min-height: 220px;
   /* 图表 + 小表之间留 4px，避免视觉贴边被误认为裁切 */
   margin-bottom: 4px;
   border: none;
@@ -1674,7 +1684,7 @@ export default {
 .value-chart-table td {
   border: 1px solid #E2E8EE;
   padding: 3px 6px;
-  text-align: right;
+  text-align: center;
   white-space: nowrap;
   line-height: 1.35;
 }
@@ -1690,12 +1700,12 @@ export default {
   text-align: left;
   padding-left: 8px;
   font-weight: 600;
-  width: 52px;
+  width: 56px;
 }
 
 .value-slide .value-chart-table {
-  margin-left: 68px;
-  width: calc(100% - 68px);
+  margin-left: 56px;
+  width: calc(100% - 56px - 12px);
   box-sizing: border-box;
 }
 
@@ -1788,9 +1798,19 @@ export default {
   text-align: center;
 }
 
-/* 金额列（库存/OPO/WIP/DP/下单）加粗，与序号、文字列区分 */
-.qr-slide .value-detail-table tbody td:nth-child(n+2):nth-child(-n+7) {
+/* 正文数字不加粗；表头比正文大一号并加粗，行高加大 */
+.qr-slide .value-detail-table thead th {
+  font-size: 9px;
   font-weight: 700;
+  padding: 4px 3px;
+  line-height: 1.25;
+}
+
+.qr-slide .value-detail-table tbody td {
+  font-size: 9px;
+  font-weight: 400;
+  padding: 3px 3px;
+  line-height: 1.25;
 }
 
 .qr-slide .value-detail-table tr.total td {
@@ -1811,15 +1831,44 @@ export default {
   border-bottom: 1px solid rgba(255, 255, 255, 0.35);
 }
 
+/* 项目列与金额组之间的竖线 */
+.value-detail-table thead tr:first-child th:nth-child(1) {
+  border-right: 2px solid rgba(255, 255, 255, 0.9);
+}
+
+/* 金额组（库存/OPO/WIP）与数量组之间的竖线 */
+.value-detail-table thead tr:first-child th:nth-child(2) {
+  border-right: 2px solid rgba(255, 255, 255, 0.9);
+}
+
+.value-detail-table thead tr:nth-child(2) th:nth-child(3) {
+  border-right: 2px solid rgba(255, 255, 255, 0.9);
+}
+
+.qr-slide .value-detail-table tbody td:nth-child(1) {
+  border-right: 2px solid #B8C4CE;
+}
+
+.qr-slide .value-detail-table tbody td:nth-child(4) {
+  border-right: 2px solid #B8C4CE;
+}
+
 .value-slide .value-note {
+  position: absolute;
+  top: 2px;
+  right: 8px;
+  width: 280px;
+  max-width: 34%;
   font-size: 12px;
-  line-height: 1.55;
+  line-height: 1.45;
   background: transparent;
   border: none;
   box-shadow: none;
-  padding: 58px 4px 0 8px;
+  padding: 0;
   color: #C0392B;
-  align-self: start;
+  text-align: left;
+  z-index: 2;
+  pointer-events: none;
 }
 
 .value-slide .value-note p {
@@ -1855,7 +1904,7 @@ export default {
 .ppt-table th {
   position: sticky;
   top: 0;
-  background: linear-gradient(180deg, #216BA5 0%, #1A5A8C 100%);
+  background: #2D5070;
   color: #fff;
   font-weight: 600;
   z-index: 1;
@@ -1863,7 +1912,7 @@ export default {
 }
 
 .ppt-table .tl {
-  text-align: left;
+  text-align: center;
 }
 
 .ppt-table tr.total td {
@@ -1923,45 +1972,77 @@ export default {
   color: #C0392B;
 }
 
+.opo-kpi .up {
+  color: #77A241;
+}
+
 .opo-slide .opo-body {
   flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: minmax(252px, 1.15fr) minmax(100px, 0.85fr);
+  gap: 4px;
+  box-sizing: border-box;
 }
 
-/* 上：饼图+KPI+表（按内容定高，9 行全部可见）；下：TOP10 吃剩余高度 */
+/* 上：饼图+KPI+表；下：TOP10（按比例分高，避免 Q1 等季度上区被 max-height 裁切） */
 .opo-slide .opo-upper {
-  flex: 0 1 auto;
+  grid-row: 1;
   min-height: 0;
-  max-height: calc(100% - 120px);
-  overflow: visible;
+  max-height: none;
+  overflow-x: hidden;
+  overflow-y: auto;
   display: grid;
-  grid-template-columns: minmax(240px, 34%) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 34%) minmax(0, 1fr);
   gap: 8px;
   align-items: stretch;
   min-width: 0;
+  width: 100%;
+  max-width: 100%;
   padding-bottom: 8px;
+  box-sizing: border-box;
 }
 
 .opo-slide .opo-pie-panel {
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   align-self: stretch;
   display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.opo-slide .opo-pie-title {
+  flex: 0 0 auto;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #2D4F6E;
+  text-align: center;
+  line-height: 1.3;
 }
 
 .opo-slide .opo-pie-chart {
   flex: 1 1 auto;
   width: 100%;
   height: 100%;
-  min-height: 160px;
+  min-height: 132px;
   background: transparent;
   border: none;
 }
 
 .opo-slide .opo-right-block {
   min-width: 0;
+  max-width: 100%;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: visible;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1977,13 +2058,43 @@ export default {
 }
 
 .opo-slide .opo-detail-row {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
   display: grid;
-  /* PPT：主要分布表 + 右侧说明文字 */
-  grid-template-columns: minmax(0, 46%) minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 6px;
+  align-items: stretch;
+  overflow-x: hidden;
+  overflow-y: visible;
+}
+
+.opo-slide .opo-detail-row .opo-block-title {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.opo-slide .opo-detail-row .opo-table-shell {
+  grid-column: 1;
+  grid-row: 2;
+  height: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.opo-slide .opo-detail-row .opo-notes-panel {
+  grid-column: 2;
+  grid-row: 2;
+  height: 100%;
+  margin-top: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .opo-slide .opo-table-panel {
@@ -2001,10 +2112,12 @@ export default {
 }
 
 .opo-slide .opo-table-shell {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   min-height: 0;
-  /* 表按内容撑开，9 行（含非策略 5 行）全部可见，不再被裁一半 */
-  overflow: visible;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
   border: 1px solid #D7DFE7;
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.88);
@@ -2012,6 +2125,8 @@ export default {
 
 .opo-slide .opo-table-shell .ppt-table {
   height: auto;
+  width: 100%;
+  table-layout: fixed;
 }
 
 /* 策略列合并单元格，垂直居中 */
@@ -2026,15 +2141,39 @@ export default {
   font-size: 11px;
 }
 
+.opo-slide .opo-dist-table thead th {
+  text-align: center;
+}
+
 .opo-slide .opo-dist-table th,
 .opo-slide .opo-dist-table td {
-  padding: 3px 8px;
+  padding: 3px 6px;
   line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opo-slide .opo-dist-table th:first-child,
+.opo-slide .opo-dist-table .opo-strategy-cell {
+  width: 22%;
   white-space: nowrap;
+}
+
+.opo-slide .opo-dist-table td.tl:not(.opo-strategy-cell) {
+  white-space: normal;
+  word-break: break-all;
+  text-align: left;
+}
+
+.opo-slide .opo-dist-table .opo-strategy-cell {
+  text-align: center;
 }
 
 /* 金额列加粗 */
 .opo-slide .opo-dist-table td.col-amt {
+  width: 28%;
+  white-space: nowrap;
+  text-align: center;
   font-weight: 700;
 }
 
@@ -2045,48 +2184,71 @@ export default {
 
 .opo-slide .opo-notes-panel {
   min-height: 0;
-  padding-top: 24px;
+  margin-top: 22px;
+  padding: 10px 12px;
   overflow: auto;
+  box-sizing: border-box;
+  border: 1px solid #D7DFE7;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.92);
 }
 
-.opo-slide .opo-bullets {
-  margin: 0;
-  padding: 0 0 0 16px;
-  list-style: disc;
+.opo-slide .opo-note-line {
+  margin: 0 0 12px;
   font-size: 11px;
-  line-height: 1.6;
-  color: #8B6914;
+  line-height: 1.55;
+  color: #2D4F6E;
+  font-family: 'Microsoft YaHei', sans-serif;
+  word-break: break-word;
 }
 
-.opo-slide .opo-bullets li + li {
-  margin-top: 8px;
+.opo-slide .opo-note-line:last-child {
+  margin-bottom: 0;
 }
 
 .opo-slide .opo-bar-panel {
-  flex: 1 1 0;
+  grid-row: 2;
   min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-top: 6px;
-  padding-top: 8px;
+  margin-top: 0;
+  padding-top: 6px;
   border-top: 1px solid #D7DFE7;
   overflow: hidden;
+  box-sizing: border-box;
 }
 
 .opo-slide .opo-bar-chart {
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
   height: 0;
   width: 100%;
+  max-width: 100%;
+  overflow: hidden;
   background: transparent;
   border: none;
 }
 
+.opo-slide .opo-bar-grid-wrap {
+  flex: 0 0 auto;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  padding-left: 52px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
 .opo-bar-grid {
+  margin: 0;
   width: 100%;
   border-collapse: collapse;
-  font-size: 10px;
+  font-size: 9px;
   table-layout: fixed;
   background: rgba(255, 255, 255, 0.72);
   border: 1px solid rgba(183, 201, 217, 0.75);
@@ -2096,9 +2258,11 @@ export default {
 .opo-bar-grid td {
   border: none;
   border-left: 1px solid #E2E8EE;
-  padding: 4px 3px;
+  padding: 3px 2px;
   text-align: center;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -2112,7 +2276,7 @@ export default {
   background: rgba(232, 238, 243, 0.95);
   color: #646464;
   font-weight: 600;
-  text-align: left;
+  text-align: center;
 }
 
 .opo-bar-grid td {
@@ -2146,17 +2310,29 @@ export default {
 
 .qr-slide.raw-slide .stock-h::before,
 .qr-slide.fg-slide .stock-h::before {
-  content: '▶ ';
-  font-size: 10px;
+  content: '';
+  display: inline-block;
+  width: 0;
+  height: 0;
+  margin: 0 8px 1px 0;
+  vertical-align: middle;
+  border-style: solid;
+  border-width: 5px 0 5px 8px;
+  border-color: transparent transparent transparent #5B9BD5;
 }
 
-.qr-slide.raw-slide .stock-detail-table tbody tr:nth-child(-n+2) td:last-child {
+.reason-cell {
+  white-space: normal;
+}
+.reason-decision {
+  display: block;
   color: #C0392B;
+  font-weight: 700;
 }
 
 .qr-slide.raw-slide .ppt-table tr.stock-sum-row td,
 .qr-slide.fg-slide .ppt-table tr.stock-sum-row td {
-  background: linear-gradient(180deg, #216BA5 0%, #1A5A8C 100%);
+  background: #2D5070;
   color: #fff;
   border-top: none;
   font-weight: 700;
@@ -2197,17 +2373,18 @@ export default {
   margin: 0 0 6px;
   font-size: 14px;
   font-weight: 700;
-  color: #fff;
-  background: linear-gradient(180deg, #216BA5 0%, #1A5A8C 100%);
-  padding: 5px 10px;
-  border-radius: 2px;
+  color: #2D5070;
+  background: transparent;
+  padding: 5px 2px;
+  border-radius: 0;
   box-sizing: border-box;
   width: 100%;
 }
 
 .qr-slide.raw-slide .stock-h::before,
 .qr-slide.fg-slide .stock-h::before {
-  font-size: 11px;
+  border-width: 6px 0 6px 9px;
+  border-color: transparent transparent transparent #5B9BD5;
 }
 
 .qr-slide.raw-slide .stock-detail-table,
@@ -2362,8 +2539,16 @@ export default {
 .qr-slide.raw-slide .stock-detail-table td,
 .qr-slide.fg-slide .stock-detail-table th,
 .qr-slide.fg-slide .stock-detail-table td {
-  text-align: left;
+  text-align: center;
   border-right: 1px solid #DCE4EB;
+}
+
+.qr-slide.raw-slide .stock-detail-table tbody tr:not(.stock-sum-row) td:nth-child(2),
+.qr-slide.raw-slide .stock-detail-table tbody tr:not(.stock-sum-row) td:last-child,
+.qr-slide.fg-slide .stock-detail-table tbody tr:not(.stock-sum-row) td:nth-child(2),
+.qr-slide.fg-slide .stock-detail-table tbody tr:not(.stock-sum-row) td:last-child,
+.qr-slide .value-detail-table tbody tr:not(.total) td:nth-child(1) {
+  text-align: left;
 }
 
 .qr-slide.raw-slide .stock-detail-table th:last-child,
@@ -2403,11 +2588,11 @@ export default {
 
 /* 成品&半成品（slide5）：序号 5% / 项目 46% / 三个金额列各 9% / 原因 22% */
 .qr-slide.fg-slide .stock-detail-table th:nth-child(1) { width: 5%; }
-.qr-slide.fg-slide .stock-detail-table th:nth-child(2) { width: 46%; }
+.qr-slide.fg-slide .stock-detail-table th:nth-child(2) { width: 34%; }
 .qr-slide.fg-slide .stock-detail-table th:nth-child(3),
 .qr-slide.fg-slide .stock-detail-table th:nth-child(4),
 .qr-slide.fg-slide .stock-detail-table th:nth-child(5) { width: 9%; }
-.qr-slide.fg-slide .stock-detail-table th:nth-child(6) { width: 22%; }
+.qr-slide.fg-slide .stock-detail-table th:nth-child(6) { width: 34%; }
 
 /* 项目列单行显示，不换行 */
 .qr-slide.raw-slide .stock-detail-table th:nth-child(2),

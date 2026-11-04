@@ -55,11 +55,15 @@ public final class BnSummaryExporter {
             }
             int pnHeaderRows = pnHeaderRowsForBlock(values, mat.materialNo, partition);
             int blockSize = BnSummaryLayout.blockSize(partition.planCount(), partition.otherCount(), pnHeaderRows);
-            writeMaterialBlock(detailSheet, ctx, values, demandSummary, periodQty, theme, mat, partition, rowDetail);
+            // 风险只算一次：原先 includeInRisk + 明细块 + 风险块各算一遍，大表极慢
+            String risk = resolveBlockRisk(ctx, values, demandSummary, periodQty, mat, partition);
+            writeMaterialBlock(detailSheet, ctx, values, demandSummary, periodQty, theme, mat, partition,
+                    rowDetail, risk);
             lastDetailRow = rowDetail + blockSize - 1;
             rowDetail += blockSize;
-            if (includeInRiskSummary(ctx, values, demandSummary, periodQty, mat, partition)) {
-                writeMaterialBlock(riskSheet, ctx, values, demandSummary, periodQty, theme, mat, partition, rowRisk);
+            if (risk != null && RISK_SUMMARY_LEVELS.contains(risk)) {
+                writeMaterialBlock(riskSheet, ctx, values, demandSummary, periodQty, theme, mat, partition,
+                        rowRisk, risk);
                 lastRiskRow = rowRisk + blockSize - 1;
                 rowRisk += blockSize;
             }
@@ -83,18 +87,16 @@ public final class BnSummaryExporter {
         BnExportFreeze.summary(sheet);
     }
 
-    private boolean includeInRiskSummary(BnExportContext ctx, BnIntegrateValues values,
-                                         BnDemandSummaryValues demandSummary, BnPeriodQtyValues periodQty,
-                                         BnExportContext.MaterialBlock mat,
-                                         BnSummaryModelPartition partition) {
-        String proc = mat.processOrPcba;
+    private static String resolveBlockRisk(BnExportContext ctx, BnIntegrateValues values,
+                                           BnDemandSummaryValues demandSummary, BnPeriodQtyValues periodQty,
+                                           BnExportContext.MaterialBlock mat,
+                                           BnSummaryModelPartition partition) {
         String pn = mat.materialNo;
         List<String> altMembers = values.altGroupMembersForSummary(pn);
         int ltDays = BnMaterialLt.resolveDays(values, pn, altMembers);
-        List<String> periodLabels = ctx.periodLabels();
-        String risk = BnSummaryRiskSupport.evaluateOrderGapRisk(
-                values, demandSummary, periodQty, pn, proc, partition.allModels(), periodLabels, ltDays);
-        return risk != null && RISK_SUMMARY_LEVELS.contains(risk);
+        return BnSummaryRiskSupport.evaluateOrderGapRisk(
+                values, demandSummary, periodQty, pn, mat.processOrPcba, partition.allModels(),
+                ctx.periodLabels(), ltDays);
     }
 
     public void export(SXSSFWorkbook wb, BnExportContext ctx, BnIntegrateValues values,
@@ -113,7 +115,8 @@ public final class BnSummaryExporter {
             if (partition.isEmpty()) {
                 continue;
             }
-            writeMaterialBlock(sheet, ctx, values, demandSummary, periodQty, theme, mat, partition, row);
+            String risk = resolveBlockRisk(ctx, values, demandSummary, periodQty, mat, partition);
+            writeMaterialBlock(sheet, ctx, values, demandSummary, periodQty, theme, mat, partition, row, risk);
             row += BnSummaryLayout.blockSize(partition.planCount(), partition.otherCount(), 0);
         }
         lastDataRow = Math.max(lastDataRow, row - 1);
@@ -189,7 +192,7 @@ public final class BnSummaryExporter {
     private void writeMaterialBlock(Sheet sheet, BnExportContext ctx, BnIntegrateValues values,
                                     BnDemandSummaryValues demandSummary, BnPeriodQtyValues periodQty,
                                     BnSummarySheetTheme theme, BnExportContext.MaterialBlock mat,
-                                    BnSummaryModelPartition partition, int blockFirst) {
+                                    BnSummaryModelPartition partition, int blockFirst, String riskLevel) {
         int planCount = partition.planCount();
         int otherCount = partition.otherCount();
         List<String> altMembers = values.altGroupMembersForSummary(mat.materialNo);
@@ -290,9 +293,7 @@ public final class BnSummaryExporter {
         paintAggregateWeekColumns(sheet, theme, ctx, ltDays, totalBefore, totalAfter, arrival,
                 gapBefore, gapAfter, ordBefore, ordAfter);
         // ② 框线：A~K 块外框；L/M 组内无横线，备注风险仅首行填色。
-        String risk = BnSummaryRiskSupport.evaluateOrderGapRisk(
-                values, demandSummary, periodQty, pn, proc, partition.allModels(), periodLabels, ltDays);
-        BnSummaryBorderPainter.paintBlock(sheet, blockFirst, blockEnd, theme, risk, !altGroupSiblings);
+        BnSummaryBorderPainter.paintBlock(sheet, blockFirst, blockEnd, theme, riskLevel, !altGroupSiblings);
         lastDataRow = Math.max(lastDataRow, blockEnd);
     }
 

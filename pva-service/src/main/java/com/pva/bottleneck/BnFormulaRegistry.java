@@ -6,6 +6,7 @@ import org.apache.poi.ss.usermodel.Workbook;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,9 @@ public final class BnFormulaRegistry {
     private final Map<Integer, List<Entry>> bySheetIndex = new HashMap<>();
     private final Map<String, List<Entry>> bySheetName = new LinkedHashMap<>();
     private final Map<String, String> formulaByCellKey = new HashMap<>();
+    /** 同一次导出内 Sheet 实例稳定，避免每格 getSheetName/getSheetIndex。 */
+    private final Map<Sheet, String> sheetNameCache = new IdentityHashMap<>();
+    private final Map<Sheet, Integer> sheetIndexCache = new IdentityHashMap<>();
 
     public void add(Sheet sheet, int row1, int col1, String formula) {
         add(sheet, row1, col1, formula, false);
@@ -50,12 +54,19 @@ public final class BnFormulaRegistry {
         if (f.isEmpty()) {
             return;
         }
-        String sheetName = sheet.getSheetName();
+        String sheetName = sheetNameCache.computeIfAbsent(sheet, Sheet::getSheetName);
+        Integer idxObj = sheetIndexCache.get(sheet);
+        int idx;
+        if (idxObj == null) {
+            idx = sheet.getWorkbook().getSheetIndex(sheet);
+            sheetIndexCache.put(sheet, idx);
+        } else {
+            idx = idxObj;
+        }
         Entry entry = new Entry(sheetName, row1, col1, f, arrayFormula);
-        bySheetName.computeIfAbsent(sheetName, k -> new ArrayList<>()).add(entry);
+        bySheetName.computeIfAbsent(sheetName, k -> new ArrayList<>(256)).add(entry);
         formulaByCellKey.put(cellKey(sheetName, row1, col1), f);
-        int idx = sheet.getWorkbook().getSheetIndex(sheet);
-        bySheetIndex.computeIfAbsent(idx, k -> new ArrayList<>()).add(entry);
+        bySheetIndex.computeIfAbsent(idx, k -> new ArrayList<>(256)).add(entry);
     }
 
     /** 落盘前按当前工作簿 sheet 顺序重映射索引（避免 setSheetOrder 后 zip 注入错位）。 */

@@ -22,7 +22,7 @@ public final class PortalPageCatalog {
 
     public static List<Map<String, Object>> allPages() {
         List<Map<String, Object>> list = new ArrayList<>();
-        add(list, "quarterlyReport", "季度报告", "费用相关", "/quarterlyReport/");
+        add(list, "quarterlyReport", "Y26季度报告", "费用相关", "/quarterlyReport/");
         add(list, "budget", "预算总览", "数据与计划", "/budget/");
         add(list, "outTH", "外发泰国", "数据与计划", "/outTH");
         add(list, "materialCost", "月度物耗", "数据与计划", "/materialCost");

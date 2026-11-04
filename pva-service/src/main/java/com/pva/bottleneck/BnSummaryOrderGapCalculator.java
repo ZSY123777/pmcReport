@@ -1,6 +1,7 @@
 package com.pva.bottleneck;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,15 +27,34 @@ final class BnSummaryOrderGapCalculator {
             return gaps;
         }
         BigDecimal supply = summarySupplyCombined(values, pn);
+        // 报废率与机种绑定、与周无关：先算一遍，避免「机种×周」重复 resolveScrap
+        List<BigDecimal> scraps = new ArrayList<>(models.size());
+        List<String> versions = new ArrayList<>(models.size());
+        for (String model : models) {
+            scraps.add(values.resolveScrapNumeric(model, proc, pn));
+            versions.add(demandSummary.versionFor(model, pn));
+        }
+        List<String> altMembers = values.altGroupMembers(pn);
         BigDecimal demandCum = BigDecimal.ZERO;
         BigDecimal arriveCum = BigDecimal.ZERO;
         for (String period : periodLabels) {
-            demandCum = demandCum.add(
-                    BnSummaryPeriodDemand.opticalDpPeriod(models, pn, proc, period, demandSummary, values));
-            arriveCum = arriveCum.add(arrivalForAltGroup(periodQty, values, pn, period));
+            demandCum = demandCum.add(opticalDpPeriodCached(models, versions, scraps, pn, period, demandSummary));
+            arriveCum = arriveCum.add(arrivalForMembers(periodQty, altMembers, period));
             gaps.put(period, supply.subtract(demandCum).add(arriveCum));
         }
         return gaps;
+    }
+
+    private static BigDecimal opticalDpPeriodCached(List<String> models, List<String> versions,
+                                                    List<BigDecimal> scraps, String pn, String period,
+                                                    BnDemandSummaryValues demandSummary) {
+        BigDecimal sum = BigDecimal.ZERO;
+        for (int i = 0; i < models.size(); i++) {
+            BigDecimal week = demandSummary.qty(BnDemandSummaryValues.GROUP_OPTICAL_DP, models.get(i), pn,
+                    versions.get(i), period);
+            sum = sum.add(BnMaterialDemandQty.fromTableWeek(week, scraps.get(i)));
+        }
+        return sum;
     }
 
     /** 对齐汇总块首 {@code N(I)+N(J)+N(K)}（大替代组为组内各料合计）。 */
@@ -44,10 +64,12 @@ final class BnSummaryOrderGapCalculator {
                 .add(nz(values.summaryPoExecCombined(pn)));
     }
 
-    private static BigDecimal arrivalForAltGroup(BnPeriodQtyValues periodQty, BnIntegrateValues values,
-                                                 String anchorPn, String period) {
+    private static BigDecimal arrivalForMembers(BnPeriodQtyValues periodQty, List<String> members, String period) {
         BigDecimal sum = BigDecimal.ZERO;
-        for (String member : values.altGroupMembers(anchorPn)) {
+        if (members == null) {
+            return sum;
+        }
+        for (String member : members) {
             sum = sum.add(periodQty.arrival(member, period));
         }
         return sum;

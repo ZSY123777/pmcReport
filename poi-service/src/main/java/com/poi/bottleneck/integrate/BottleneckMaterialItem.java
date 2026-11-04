@@ -72,7 +72,9 @@ public class BottleneckMaterialItem {
             for (Member existing : members) {
                 String ep = existing.getPn() == null ? "" : existing.getPn().trim();
                 if (newPn.equalsIgnoreCase(ep)) {
-                    // 同料号多行：保留首条用量，不累加
+                    // 同料号多 Parent/多行：用量累加（与汇总 SUM 一致）
+                    existing.setQty(existing.getQty() + mem.getQty());
+                    rebuildAggregates();
                     return;
                 }
             }

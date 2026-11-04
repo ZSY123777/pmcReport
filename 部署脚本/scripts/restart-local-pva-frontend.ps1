@@ -44,12 +44,18 @@ try {
     if ((-not (Test-Path -LiteralPath $pvaJar))) {
         throw "pva mvn package failed, jar missing, see $mvnLog"
     }
-    $ppTpl = Join-Path $pvaDir "src\main\resources\excel\PP_ProdDemandPlan_template.xlsx"
-    $repackPy = Join-Path $pvaDir "scripts\repack-pp-template-into-jar.py"
-    if ((Test-Path -LiteralPath $ppTpl) -and (Test-Path -LiteralPath $repackPy)) {
-        python $repackPy $pvaJar $ppTpl
+    $ensurePp = Join-Path $pvaDir "scripts\Ensure-PlainPpTemplateInJar.ps1"
+    if (Test-Path -LiteralPath $ensurePp) {
+        & $ensurePp -JarPath $pvaJar -PvaDir $pvaDir
         if ($LASTEXITCODE -ne 0) {
-            throw "repack PP template into jar failed (exit $LASTEXITCODE)"
+            throw "Ensure-PlainPpTemplateInJar failed (exit $LASTEXITCODE)"
+        }
+    }
+    $ensureQr = Join-Path $pvaDir "scripts\Ensure-PlainQuarterlyPptInJar.ps1"
+    if (Test-Path -LiteralPath $ensureQr) {
+        & $ensureQr -JarPath $pvaJar -PvaDir $pvaDir
+        if ($LASTEXITCODE -ne 0) {
+            throw "Ensure-PlainQuarterlyPptInJar failed (exit $LASTEXITCODE)"
         }
     }
 } finally {

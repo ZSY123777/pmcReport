@@ -101,11 +101,28 @@ public final class BnDemandSummaryValues {
     /** 除当前机种外，同料号（可多个替代料）在指定分配类型下的周量合计。 */
     public BigDecimal otherModelsQty(String periodGroup, String excludeModel, java.util.List<String> materialNos,
                                      String periodLabel) {
+        java.util.Set<String> excludes = new java.util.LinkedHashSet<>();
+        if (excludeModel != null && !excludeModel.isEmpty()) {
+            excludes.add(str(excludeModel));
+        }
+        return otherModelsQty(periodGroup, excludes, materialNos, periodLabel);
+    }
+
+    /** 除 Sheet 内全部机种外，同料号周量合计（合并分机种表用）。 */
+    public BigDecimal otherModelsQty(String periodGroup, java.util.Collection<String> excludeModels,
+                                     java.util.List<String> materialNos, String periodLabel) {
         if (!hasData() || periodGroup == null || periodGroup.isEmpty()
                 || materialNos == null || materialNos.isEmpty()) {
             return BigDecimal.ZERO;
         }
-        String exclude = str(excludeModel);
+        java.util.Set<String> excludes = new java.util.LinkedHashSet<>();
+        if (excludeModels != null) {
+            for (String m : excludeModels) {
+                if (m != null && !m.isEmpty()) {
+                    excludes.add(str(m));
+                }
+            }
+        }
         java.util.LinkedHashSet<String> models = new java.util.LinkedHashSet<>();
         for (String pn : materialNos) {
             if (pn == null || pn.isEmpty()) {
@@ -115,7 +132,7 @@ public final class BnDemandSummaryValues {
         }
         BigDecimal sum = BigDecimal.ZERO;
         for (String model : models) {
-            if (exclude.equals(model)) {
+            if (excludes.contains(model)) {
                 continue;
             }
             for (String pn : materialNos) {

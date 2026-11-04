@@ -76,6 +76,21 @@ public final class BnPeriodQtyValues {
     }
 
     public BigDecimal rdOther(String materialNo, String excludeModel, String periodLabel) {
+        return rdOther(materialNo, excludeModel == null || excludeModel.isEmpty()
+                ? java.util.Set.of()
+                : java.util.Set.of(str(excludeModel)), periodLabel);
+    }
+
+    /** 除 Sheet 内全部机种外的 RD 周需求（合并分机种表）。 */
+    public BigDecimal rdOther(String materialNo, java.util.Collection<String> excludeModels, String periodLabel) {
+        java.util.Set<String> excludes = new java.util.HashSet<>();
+        if (excludeModels != null) {
+            for (String m : excludeModels) {
+                if (m != null && !m.isEmpty()) {
+                    excludes.add(str(m));
+                }
+            }
+        }
         for (String periodKey : periodKeys(periodLabel)) {
             List<RdQtyRow> rows = rdRowsByPnPeriod.get(pnPeriodKey(materialNo, periodKey));
             if (rows == null || rows.isEmpty()) {
@@ -83,7 +98,7 @@ public final class BnPeriodQtyValues {
             }
             BigDecimal sum = BigDecimal.ZERO;
             for (RdQtyRow row : rows) {
-                if (!str(excludeModel).equals(row.model)) {
+                if (!excludes.contains(row.model)) {
                     sum = sum.add(row.qty);
                 }
             }

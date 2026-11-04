@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -306,6 +307,67 @@ public final class BnIntegrateValues {
             return List.of(self);
         }
         return membersBySubstituteKey(model, planProc, self, alt);
+    }
+
+    /**
+     * 同 Sheet 多机种合并：各机种替代组取并集（A: C/D + B: C/E → C/D/E），主料优先。
+     */
+    public List<String> bomMergedAlternateGroupMembers(List<String> models, String planProc, String pn) {
+        String self = pn == null ? "" : pn.trim();
+        if (self.isEmpty()) {
+            return List.of();
+        }
+        if (models == null || models.isEmpty()) {
+            return List.of(self);
+        }
+        if (models.size() == 1) {
+            return bomSameAlternateGroupMembers(models.get(0), planProc, self);
+        }
+        LinkedHashSet<String> all = new LinkedHashSet<>();
+        all.add(self);
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            List<String> snapshot = new ArrayList<>(all);
+            for (String member : snapshot) {
+                for (String model : models) {
+                    if (model == null || model.isEmpty()) {
+                        continue;
+                    }
+                    for (String m : bomSameAlternateGroupMembers(model, planProc, member)) {
+                        if (m != null && !m.isEmpty() && all.add(m.trim())) {
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        Map<String, Integer> priorityByPn = new LinkedHashMap<>();
+        for (String member : all) {
+            int best = Integer.MAX_VALUE;
+            for (String model : models) {
+                if (model == null || model.isEmpty()) {
+                    continue;
+                }
+                BomRow row = anchorBomRow(model, planProc, member);
+                if (row != null) {
+                    best = Math.min(best, row.priority);
+                }
+            }
+            priorityByPn.put(member, best == Integer.MAX_VALUE ? 999 : best);
+        }
+        return sortMembersByPriority(priorityByPn, self);
+    }
+
+    /**
+     * 合并 Sheet 料号块去重键：按并集后的替代组成员，不含机种名（跨机种共用料合并）。
+     */
+    public String sheetMergedAltKey(List<String> models, String planProc, String pn) {
+        List<String> members = bomMergedAlternateGroupMembers(models, planProc, pn);
+        if (members.size() <= 1) {
+            return "PN:" + pnKey(pn);
+        }
+        return "ALT:" + BnOutLayout.resolvePlanProc(planProc) + "\t" + String.join(",", members);
     }
 
     private List<String> membersByGroupNo(String model, String planProc, String groupNo, String self) {
@@ -775,11 +837,19 @@ public final class BnIntegrateValues {
             if (pn.isEmpty()) {
                 continue;
             }
+            String key = bomKey(model, proc, pn);
+            BomRow existing = bomByKey.get(key);
+            BigDecimal qty = dec(row.get("Qty"));
+            if (existing != null) {
+                // 同机种+制程+料号多 Parent/多行：用量累加（预取未 GROUP BY 时勿覆盖成最后一行）
+                existing.qty = nz(existing.qty).add(nz(qty));
+                continue;
+            }
             BomRow b = new BomRow();
             b.model = model;
             b.proc = proc;
             b.pn = pn;
-            b.qty = dec(row.get("Qty"));
+            b.qty = qty;
             b.supplier = str(row.get("Supplier"));
             b.isDo = str(row.get("IsDo"));
             b.scrap = str(row.get("ScrapRate"));
@@ -791,7 +861,7 @@ public final class BnIntegrateValues {
             b.description = str(row.get("Description"));
             b.partType = str(row.get("PartType"));
             b.versionRev = str(row.get("MaterialRev"));
-            bomByKey.put(bomKey(model, proc, pn), b);
+            bomByKey.put(key, b);
         }
     }
 
