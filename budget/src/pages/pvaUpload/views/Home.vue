@@ -28,6 +28,24 @@
         <el-button text @click="loadStats">刷新库内统计</el-button>
       </section>
 
+      <section v-if="lockPreview.canLock" class="pva-lock-board">
+        <div class="field">
+          <span class="label">季度报告锁板</span>
+          <el-tag type="success" effect="plain">{{ lockPreview.unifiedVersion }}</el-tag>
+          <span class="hint">
+            与按月表统一版本一致
+            <template v-if="lockPreview.monthRange"> · {{ lockPreview.monthRange }}</template>
+          </span>
+        </div>
+        <el-button type="warning" :loading="lockBoardLoading" @click="runLockBoard">
+          {{ lockBoardLoading ? '锁板中…' : '锁板（生成 Y26 季度汇总）' }}
+        </el-button>
+      </section>
+      <section v-else-if="lockPreview.message" class="pva-lock-board pva-lock-board--warn">
+        <span class="label">季度报告锁板</span>
+        <p class="lock-warn-text">{{ lockPreview.message }}</p>
+      </section>
+
       <section class="pva-view-all">
         <div class="section-heading">
           <div>
@@ -187,7 +205,17 @@ import { ElMessage } from 'element-plus'
 import { fetchPublicUsernames } from '@fileVaultAuth'
 import { currentMc, loadMcScope } from '../../pvaShared/mc'
 import { listPvaViewAllUsers, savePvaViewAllUsers } from '../../../modules/userManage/pvaViewAllApi'
-import { checkPvaHealth, getPvaCurrentVersion, getPvaStats, importPvaExcel, downloadPvaTemplate, exportPvaTable, saveBlob } from '../api/pva'
+import {
+  checkPvaHealth,
+  getPvaCurrentVersion,
+  getPvaStats,
+  importPvaExcel,
+  downloadPvaTemplate,
+  exportPvaTable,
+  saveBlob,
+  previewQuarterlyLockBoard,
+  lockQuarterlyBoard
+} from '../api/pva'
 import PvaAutoFetchPanel from '../../pvaShared/PvaAutoFetchPanel.vue'
 
 import { currentMonthVersion } from '../../pvaShared/versions'
@@ -227,6 +255,8 @@ export default {
     return {
       backendOk: false,
       versionNo: currentVersion(),
+      lockPreview: { canLock: false, unifiedVersion: '', monthRange: '', message: '' },
+      lockBoardLoading: false,
       uploadingAll: false,
       stats: [],
       slots: [
@@ -515,6 +545,41 @@ export default {
       } catch (e) {
         this.versionNo = currentVersion()
       }
+      await this.refreshLockPreview()
+    },
+    async refreshLockPreview() {
+      try {
+        const res = await previewQuarterlyLockBoard()
+        if (res.data?.code === 200 && res.data?.data) {
+          this.lockPreview = res.data.data
+        }
+      } catch (e) {
+        this.lockPreview = {
+          canLock: false,
+          unifiedVersion: '',
+          monthRange: '',
+          message: e.response?.data?.message || e.message || '校验失败'
+        }
+      }
+    },
+    async runLockBoard() {
+      if (!this.lockPreview.canLock) {
+        return
+      }
+      this.lockBoardLoading = true
+      try {
+        const res = await lockQuarterlyBoard()
+        const d = res.data?.data
+        const msg = res.data?.message || '锁板完成'
+        const detail = d
+          ? `统一版本 ${d.unifiedVersion}，汇总 ${d.summaryRowCount} 行`
+          : ''
+        ElMessage.success(detail ? `${msg}：${detail}` : msg)
+      } catch (e) {
+        ElMessage.error(e.response?.data?.message || e.message || '锁板失败')
+      } finally {
+        this.lockBoardLoading = false
+      }
     },
     async loadStats() {
       try {
@@ -540,6 +605,7 @@ export default {
       } catch (e) {
         this.stats = []
       }
+      await this.refreshLockPreview()
     },
     onFileChange(slot, file) {
       slot.file = file.raw
@@ -669,7 +735,8 @@ export default {
   font-size: 13px;
 }
 
-.pva-toolbar {
+.pva-toolbar,
+.pva-lock-board {
   display: flex;
   align-items: center;
   gap: 16px;
@@ -679,6 +746,23 @@ export default {
   padding: 14px 18px;
   margin-bottom: 24px;
   box-shadow: 0 5px 18px rgba(31, 56, 88, .05);
+}
+
+.pva-lock-board {
+  flex-wrap: wrap;
+}
+
+.pva-lock-board--warn {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.pva-lock-board--warn .lock-warn-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #e6a23c;
 }
 
 .field {

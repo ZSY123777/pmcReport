@@ -33,19 +33,23 @@ public final class BnSummaryFormulaBuilder {
 
     /** RD 总需求报废率 → 数值因子（0.05），供 (1+超领) 使用。 */
     public static String rdScrapFactor(BnExportContext ctx, String modelAddr, String pnAddr) {
-        String scrapR = rdCol(ctx, BnSourceCols.RD_SCRAP);
-        String pnR = rdCol(ctx, BnSourceCols.RD_PN);
-        String modelR = rdCol(ctx, BnSourceCols.RD_MODEL);
+        BnRdDemandSheetLayout rd = ctx.rdSheetLayout();
+        String scrapR = rdCol(ctx, rd.scrapCol);
+        String pnR = rdCol(ctx, rd.pnCol);
+        String modelR = rdCol(ctx, rd.modelCol);
         String raw = BnExcelCompat.xlookupOne("(ISNUMBER(SEARCH(" + modelAddr + "," + modelR + ")))*("
                 + pnR + "=" + pnAddr + ")", scrapR, "0");
         return BnFormulaBuilder.scrapToFactor(raw);
     }
 
-    /** 机种行超领：RD 报废率优先，否则物料主数据装配报废率。 */
+    /**
+     * 机种行超领：RD 报废率优先，否则物料主数据装配报废率。
+     * LET 缓存 RD 结果，避免同一 INDEX/MATCH/SEARCH 在 IF 两侧各算一遍。
+     */
     public static String modelScrapFactor(BnExportContext ctx, String modelAddr, String pnAddr) {
         String rd = rdScrapFactor(ctx, modelAddr, pnAddr);
         String mat = BnFormulaBuilder.matScrapFactor(ctx, pnAddr);
-        return "IF(" + rd + "=0," + mat + "," + rd + ")";
+        return "LET(rd," + rd + ",IF(rd=0," + mat + ",rd))";
     }
 
     /** 机种行-分配前：需求汇总周量（已含用量；总需求行只乘 (1+超领)）。 */
@@ -183,7 +187,9 @@ public final class BnSummaryFormulaBuilder {
     }
 
     private static String rdCol(BnExportContext ctx, int col) {
-        return BnExcelRef.colRange(BnExcelRef.sheet(BnSheetNames.RD_DEMAND), col,
-                BnSourceCols.RD_DATA_START, ctx.bounds().rdEnd);
+        BnRdDemandSheetLayout rd = ctx.rdSheetLayout();
+        int start = rd.dataStartRow;
+        int end = BnFormulaBuilder.rdDataEnd(ctx);
+        return BnExcelRef.colRange(BnExcelRef.sheet(BnSheetNames.RD_DEMAND), col, start, end);
     }
 }

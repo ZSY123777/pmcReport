@@ -178,7 +178,7 @@ public class PpTemplateExporter {
             long tStyle = System.currentTimeMillis();
             java.time.LocalDate foldFrom = openFrom != null
                     ? openFrom
-                    : PpVersionPeriodLayout.fromVersion(versionNo).periodFoldFrom();
+                    : PpWeekWindow.editableFrom(PpWeekWindow.today());
             PpSheetLayout detailLayout = layoutFromSheet(detail, YIELD_HEADER_ROW);
             if (lastDetailRow >= DETAIL_DATA_START) {
                 applyPcDetailAndYieldStyles(detail, yield, detailLayout, versionNo, foldFrom, lastDetailRow,
@@ -282,6 +282,11 @@ public class PpTemplateExporter {
                 PpExportSheetStyles.applyYieldSheet(yield, YIELD_HEADER_ROW, YIELD_DATA_START, lastRow,
                         lastUsedCol(yield, YIELD_HEADER_ROW));
             }
+            if (detail != null) {
+                applyPersonalExportChrome(detail, yield,
+                        layoutFromSheet(detail, YIELD_HEADER_ROW),
+                        yield != null ? layoutFromSheet(yield, YIELD_HEADER_ROW) : null);
+            }
             log.info("pp export full styleMs={}", System.currentTimeMillis() - style0);
             long note0 = System.currentTimeMillis();
             if (detail != null) {
@@ -295,6 +300,7 @@ public class PpTemplateExporter {
                 int detailLast = Math.max(detail.getLastRowNum() + 1, DETAIL_DATA_START);
                 PpSummaryFormulas.apply(summary, detail, detailLayout, YIELD_HEADER_ROW, DETAIL_DATA_START,
                         detailLast);
+                PpExportSummarySheets.applySummarySheet(summary);
             }
             long diff0 = System.currentTimeMillis();
             String prevVer = PpVersionCompare.resolve(jdbc, uploadUser, versionNo, null);
@@ -404,7 +410,8 @@ public class PpTemplateExporter {
             return;
         }
         String stamp = java.time.LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
-        String title = "版本 " + versionNo + "  ·  导出 " + stamp;
+        String title = "版本 " + versionNo + "  ·  导出 " + stamp
+                + "  ·  周列 " + PpSummaryReportWindow.rangeLabel();
         Row r1 = summary.getRow(0);
         if (r1 == null) {
             r1 = summary.createRow(0);
@@ -586,24 +593,19 @@ public class PpTemplateExporter {
         removeExistingDiffSheets(wb);
         Sheet sheet = wb.createSheet(sheetName);
 
-        org.apache.poi.ss.usermodel.CellStyle headerStyle = borderedHeaderStyle(wb);
-        headerStyle.setAlignment(HorizontalAlignment.CENTER);
-        headerStyle.setVerticalAlignment(VerticalAlignment.CENTER);
-        org.apache.poi.ss.usermodel.CellStyle headerWrapStyle = borderedHeaderStyle(wb);
-        headerWrapStyle.setAlignment(HorizontalAlignment.CENTER);
-        headerWrapStyle.setVerticalAlignment(VerticalAlignment.CENTER);
+        org.apache.poi.ss.usermodel.CellStyle headerStyle = diffBandHeaderStyle(wb);
+        org.apache.poi.ss.usermodel.CellStyle headerWrapStyle = diffBandHeaderStyle(wb);
         headerWrapStyle.setWrapText(true);
 
-        org.apache.poi.ss.usermodel.CellStyle dataBorder = thinBorderStyle(wb);
-        org.apache.poi.ss.usermodel.CellStyle prevDataStyle = fillBorderStyle(wb, new Color(255, 249, 196));
-        org.apache.poi.ss.usermodel.CellStyle curDataStyle = fillBorderStyle(wb, new Color(220, 252, 231));
-        org.apache.poi.ss.usermodel.CellStyle diffBaseStyle = fillBorderStyle(wb, new Color(255, 237, 213));
-        org.apache.poi.ss.usermodel.CellStyle diffUpStyle = fillBorderStyle(wb, new Color(255, 237, 213));
+        org.apache.poi.ss.usermodel.CellStyle prevDataStyle = thinBorderStyle(wb);
+        org.apache.poi.ss.usermodel.CellStyle curDataStyle = thinBorderStyle(wb);
+        org.apache.poi.ss.usermodel.CellStyle diffBaseStyle = thinBorderStyle(wb);
+        org.apache.poi.ss.usermodel.CellStyle diffUpStyle = thinBorderStyle(wb);
         org.apache.poi.ss.usermodel.Font upFont = wb.createFont();
         upFont.setColor(org.apache.poi.ss.usermodel.IndexedColors.GREEN.getIndex());
         upFont.setBold(true);
         diffUpStyle.setFont(upFont);
-        org.apache.poi.ss.usermodel.CellStyle diffDownStyle = fillBorderStyle(wb, new Color(255, 237, 213));
+        org.apache.poi.ss.usermodel.CellStyle diffDownStyle = thinBorderStyle(wb);
         org.apache.poi.ss.usermodel.Font downFont = wb.createFont();
         downFont.setColor(org.apache.poi.ss.usermodel.IndexedColors.RED.getIndex());
         downFont.setBold(true);
@@ -616,9 +618,8 @@ public class PpTemplateExporter {
         int fixedCols = metaGroups;
         int totalCols = fixedCols + weekGroups * 3 + 1;
         org.apache.poi.ss.usermodel.CellStyle fixedDataStyle = thinBorderStyle(wb);
-        org.apache.poi.ss.usermodel.CellStyle titleStyle = borderedHeaderStyle(wb);
+        org.apache.poi.ss.usermodel.CellStyle titleStyle = diffTableHeaderStyle(wb);
         titleStyle.setAlignment(HorizontalAlignment.LEFT);
-        titleStyle.setVerticalAlignment(VerticalAlignment.CENTER);
         titleStyle.setWrapText(true);
 
         Row titleRow = sheet.createRow(0);
@@ -640,11 +641,15 @@ public class PpTemplateExporter {
         if (prevVersion == null || prevVersion.isEmpty()) {
             Row hint = sheet.createRow(2);
             hint.createCell(0).setCellValue(String.valueOf(diff.getOrDefault("message", "库内暂无可对比的上一版投产明细")));
+            hideDiffBannerRow(sheet, 0);
+            hideDiffBannerRow(sheet, 1);
             return;
         }
         if (rows == null || rows.isEmpty()) {
             Row hint = sheet.createRow(2);
             hint.createCell(0).setCellValue("已对比现版 " + curVersion + " 与上一版 " + prevVersion + "，周数量没有差异。");
+            hideDiffBannerRow(sheet, 0);
+            hideDiffBannerRow(sheet, 1);
             return;
         }
 
@@ -659,15 +664,8 @@ public class PpTemplateExporter {
         }
         String prevTag = prevVersion;
         String curTag = curVersion;
-        org.apache.poi.ss.usermodel.CellStyle[] subStyles = {
-                fillBorderHeaderStyle(wb, new Color(255, 249, 196)),
-                fillBorderHeaderStyle(wb, new Color(220, 252, 231)),
-                fillBorderHeaderStyle(wb, new Color(255, 237, 213))
-        };
-        for (org.apache.poi.ss.usermodel.CellStyle ss : subStyles) {
-            ss.setAlignment(HorizontalAlignment.CENTER);
-            ss.setVerticalAlignment(VerticalAlignment.CENTER);
-        }
+        org.apache.poi.ss.usermodel.CellStyle subHeader = diffBandHeaderStyle(wb);
+        org.apache.poi.ss.usermodel.CellStyle[] subStyles = {subHeader, subHeader, subHeader};
         String[] subs = {"上一版(" + prevTag + ")", "现版(" + curTag + ")", "差值(现−上)"};
         DateTimeFormatter weekFmt = DateTimeFormatter.ofPattern("yyyy/MM/dd");
         for (int f = 0; f < metaGroups; f++) {
@@ -745,6 +743,21 @@ public class PpTemplateExporter {
         }
         if (rowIdx > dataStartRow) {
             sheet.setAutoFilter(new CellRangeAddress(filterHeaderRow, rowIdx - 1, 0, netCol));
+        }
+        hideDiffBannerRow(sheet, 0);
+        hideDiffBannerRow(sheet, 1);
+    }
+
+    private static void hideDiffBannerRow(Sheet sheet, int row0) {
+        Row row = sheet.getRow(row0);
+        if (row == null) {
+            return;
+        }
+        row.setZeroHeight(true);
+        if (row instanceof org.apache.poi.xssf.usermodel.XSSFRow) {
+            org.openxmlformats.schemas.spreadsheetml.x2006.main.CTRow ctr =
+                    ((org.apache.poi.xssf.usermodel.XSSFRow) row).getCTRow();
+            ctr.setHidden(true);
         }
     }
 
@@ -855,6 +868,35 @@ public class PpTemplateExporter {
         headerStyle.setFillForegroundColor(org.apache.poi.ss.usermodel.IndexedColors.GREY_25_PERCENT.getIndex());
         headerStyle.setFillPattern(org.apache.poi.ss.usermodel.FillPatternType.SOLID_FOREGROUND);
         return headerStyle;
+    }
+
+    /** 较上一版变动差异：表头微软雅黑、居中、无底色。 */
+    private static org.apache.poi.ss.usermodel.CellStyle diffTableHeaderStyle(Workbook wb) {
+        org.apache.poi.ss.usermodel.CellStyle s = thinBorderStyle(wb);
+        org.apache.poi.ss.usermodel.Font f = wb.createFont();
+        f.setFontName("\u5fae\u8f6f\u96c5\u9ed1");
+        f.setBold(true);
+        f.setFontHeightInPoints((short) 9);
+        s.setFont(f);
+        s.setAlignment(HorizontalAlignment.CENTER);
+        s.setVerticalAlignment(VerticalAlignment.CENTER);
+        return s;
+    }
+
+    /** 变动差异第 3、4 行表头：与 PVA 汇总表一致的深蓝底、白字。 */
+    private static org.apache.poi.ss.usermodel.CellStyle diffBandHeaderStyle(Workbook wb) {
+        org.apache.poi.ss.usermodel.CellStyle s = thinBorderStyle(wb);
+        org.apache.poi.ss.usermodel.Font f = wb.createFont();
+        f.setFontName("\u5fae\u8f6f\u96c5\u9ed1");
+        f.setBold(true);
+        f.setFontHeightInPoints((short) 9);
+        f.setColor(org.apache.poi.ss.usermodel.IndexedColors.WHITE.getIndex());
+        s.setFont(f);
+        s.setAlignment(HorizontalAlignment.CENTER);
+        s.setVerticalAlignment(VerticalAlignment.CENTER);
+        s.setFillPattern(org.apache.poi.ss.usermodel.FillPatternType.SOLID_FOREGROUND);
+        applyFillColor(wb, s, new Color(47, 82, 113));
+        return s;
     }
 
     private static org.apache.poi.ss.usermodel.CellStyle thinBorderStyle(Workbook wb) {
@@ -1747,7 +1789,12 @@ public class PpTemplateExporter {
     }
 
     private static void hideInstructionRow(Sheet sheet) {
-        Row row = sheet.getRow(0);
+        hideSheetRow(sheet, 0);
+        hideSheetRow(sheet, 1);
+    }
+
+    private static void hideSheetRow(Sheet sheet, int row0) {
+        Row row = sheet.getRow(row0);
         if (row == null) {
             return;
         }

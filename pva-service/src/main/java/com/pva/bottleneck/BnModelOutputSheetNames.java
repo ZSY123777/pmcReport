@@ -21,11 +21,8 @@ public final class BnModelOutputSheetNames {
         Map<String, String> titleByModel = loadSheetTitleByModel(jdbc, uploadUser);
         Set<String> used = new LinkedHashSet<>();
         Set<String> allowed = new LinkedHashSet<>();
-        for (String model : models) {
-            String title = titleByModel.get(model);
-            String base = title == null || title.isEmpty()
-                    ? BnExcelRef.sheetNameForModel(model)
-                    : BnExcelRef.sheetNameForModel(title);
+        for (BnModelSheetGroups.Group group : BnModelSheetGroups.group(models, titleByModel::get)) {
+            String base = BnExcelRef.sheetNameForModel(group.sheetBase);
             allowed.add(BnSheetExtraStore.normalizeSheetName(uniqueAmong(used, base)));
         }
         return allowed;

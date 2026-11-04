@@ -267,14 +267,18 @@
               <span
                 v-else
                 class="pp-cell"
-                :class="{ 'pp-cell--locked': isLockedFormulaCell(row, col) }"
+                :class="{
+                  'pp-cell--locked': isLockedFormulaCell(row, col),
+                  'pp-cell--edit': canEditPeriodCell(row, col),
+                }"
                 :title="cellTitle(row, col)"
                 @contextmenu="onCellContextMenu($event, row, col)"
               >
                 <input
                   v-if="canEditPeriodCell(row, col)"
+                  :key="periodInputKey(row, col)"
                   class="pp-cell-input"
-                  :value="periodCellDraft(row, col)"
+                  :default-value="periodCellInitial(row, col)"
                   @input="onPeriodCellInput(row, col, $event.target.value)"
                   @change="onPeriodCellCommit(row, col, $event.target.value)"
                   @keydown.enter.prevent="onPeriodCellEnter($event, row, col)"
@@ -327,14 +331,18 @@
               <span
                 v-else
                 class="pp-cell"
-                :class="{ 'pp-cell--locked': isLockedFormulaCell(row, col) }"
+                :class="{
+                  'pp-cell--locked': isLockedFormulaCell(row, col),
+                  'pp-cell--edit': canEditPeriodCell(row, col),
+                }"
                 :title="cellTitle(row, col)"
                 @contextmenu="onCellContextMenu($event, row, col)"
               >
                 <input
                   v-if="canEditPeriodCell(row, col)"
+                  :key="periodInputKey(row, col)"
                   class="pp-cell-input"
-                  :value="periodCellDraft(row, col)"
+                  :default-value="periodCellInitial(row, col)"
                   @input="onPeriodCellInput(row, col, $event.target.value)"
                   @change="onPeriodCellCommit(row, col, $event.target.value)"
                   @keydown.enter.prevent="onPeriodCellEnter($event, row, col)"
@@ -1034,10 +1042,13 @@ export default {
     rowIdentityKey(row) {
       return this.fixedColumns.map((c) => String(row[c.key] ?? '').trim()).join('\u0001')
     },
-    periodCellDraft(row, col) {
+    periodInputKey(row, col) {
+      return `${this.rowIdentityKey(row)}\u0001${col.key}\u0001${this.detailLinkTick}`
+    },
+    periodCellInitial(row, col) {
       const k = this.periodChangeKey(row, col)
       const pending = this.pendingChanges[k]
-      if (pending && !pending.formula) return pending.value
+      if (pending && pending.value != null && pending.value !== '') return String(pending.value)
       if (this.activeSheetKind === 'detail') {
         const raw = row[col.key]
         return raw == null || raw === '' ? '' : qtyExact(raw)
@@ -1127,10 +1138,39 @@ export default {
     },
     applyPeriodCellDraft(row, col, raw, relink) {
       const k = this.periodChangeKey(row, col)
-      const trimmed = String(raw ?? '').trim()
+      const text = String(raw ?? '')
+      const trimmed = text.trim()
       const server = row._server ? String(row._server[col.key] ?? '').trim() : ''
-      if (!row._manual) row._manual = {}
       const clearing = trimmed === '' || trimmed === '-'
+      const serverShown = server ? formatDisplayNumber(server) : ''
+      const sameAsServer = !clearing && (trimmed === server || trimmed === serverShown)
+      const backToFormula = clearing && (server === '' || server === '-')
+
+      if (!relink) {
+        const prev = this.pendingChanges[k]
+        if (sameAsServer || backToFormula) {
+          if (prev !== undefined) {
+            const next = { ...this.pendingChanges }
+            delete next[k]
+            this.pendingChanges = next
+          }
+          return
+        }
+        if (prev && prev._draft && prev.value === text) return
+        const next = { ...this.pendingChanges }
+        next[k] = {
+          rowKey: this.buildRowKey(row),
+          periodKey: col.key,
+          value: text,
+          note: this.cellNote(row, col),
+          formula: false,
+          _draft: true
+        }
+        this.pendingChanges = next
+        return
+      }
+
+      if (!row._manual) row._manual = {}
       if (clearing) {
         row._manual[col.key] = false
         row[col.key] = ''
@@ -1138,10 +1178,6 @@ export default {
         row._manual[col.key] = true
         row[col.key] = trimmed
       }
-      // 公式格清空 → 回到公式；手填格有数 → 保持手填
-      const serverShown = server ? formatDisplayNumber(server) : ''
-      const sameAsServer = !clearing && (trimmed === server || trimmed === serverShown)
-      const backToFormula = clearing && (server === '' || server === '-')
       const next = { ...this.pendingChanges }
       if (sameAsServer || backToFormula) {
         delete next[k]
@@ -1156,7 +1192,7 @@ export default {
         }
       }
       this.pendingChanges = next
-      if (relink && this.activeSheetKind === 'detail') this.scheduleRelink(row)
+      if (this.activeSheetKind === 'detail') this.scheduleRelink(row)
     },
     onPeriodCellChange(row, col, raw) {
       this.applyPeriodCellDraft(row, col, raw, true)
@@ -1187,8 +1223,24 @@ export default {
     },
     async submitGridChanges() {
       if (!this.pendingChangeCount || !this.versionNo) return
+      const active = document.activeElement
+      if (active && active.classList && active.classList.contains('pp-cell-input') && active.blur) {
+        active.blur()
+        await this.$nextTick()
+      }
       this.gridSubmitting = true
-      const changes = Object.values(this.pendingChanges)
+      const changes = Object.values(this.pendingChanges).map((c) => {
+        if (!c._draft) return c
+        const value = String(c.value ?? '').trim()
+        const clearing = value === '' || value === '-'
+        return {
+          rowKey: c.rowKey,
+          periodKey: c.periodKey,
+          value: clearing ? '' : value,
+          note: c.note,
+          formula: clearing ? true : c.formula
+        }
+      })
       try {
         const res = await submitPpGrid(this.versionNo, this.activeSheetKind, changes)
         if (res.data?.code !== 200) throw new Error(readPvaError(res))
@@ -2336,6 +2388,9 @@ function sheetKindFromKey(key) {
   gap: 2px;
   width: 100%;
 }
+.pp-cell--edit {
+  position: relative;
+}
 .pp-cell--locked {
   cursor: context-menu;
   color: #6b7f92;
@@ -2369,20 +2424,32 @@ function sheetKindFromKey(key) {
   line-height: 1;
 }
 .pp-cell-input {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid var(--pp-primary-mid);
-  border-radius: 4px;
-  padding: 3px 6px;
-  font-size: 12px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  appearance: none;
+  font: inherit;
+  font-size: inherit;
+  line-height: inherit;
   text-align: right;
-  background: #fff;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  color: inherit;
+  background: transparent;
 }
 .pp-cell-input:focus {
   outline: none;
-  border-color: var(--pp-primary);
-  box-shadow: 0 0 0 2px rgb(31 78 121 / 15%);
+  box-shadow: none;
+}
+.pp-cell--edit .pp-note-mark {
+  position: absolute;
+  top: 0;
+  left: 0;
 }
 .pp-grid :deep(.el-table__cell) {
   vertical-align: middle;

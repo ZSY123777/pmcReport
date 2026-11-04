@@ -43,7 +43,8 @@ public class BottleneckStyledExporter {
         BnExportSession.open(splitWeeks);
         long tFill = System.currentTimeMillis();
         try (SXSSFWorkbook wb = new SXSSFWorkbook(5000)) {
-            wb.setCompressTempFiles(true);
+            // 不压缩临时文件：生成更快（落盘体积略大，最终 zip 仍压缩）
+            wb.setCompressTempFiles(false);
             BnExportStyles styles = BnExportStyles.create(wb);
             long tRawWait = System.currentTimeMillis();
             BnStyledRawPrefetch raw = rawFuture.join();
@@ -193,11 +194,9 @@ public class BottleneckStyledExporter {
 
     private void exportBomList(SXSSFWorkbook wb, BnExportStyles styles, List<Map<String, Object>> rows) {
         Sheet sheet = wb.createSheet(BnSheetNames.BOM_LIST);
-        BnSheetTheme.setRowHeight(sheet, 3, BnSheetTheme.BomList.SUB_HEADER_HEIGHT);
         BnSheetTheme.setRowHeight(sheet, BnSheetLayout.BomList.HEADER_ROW, BnSheetTheme.BomList.HEADER_HEIGHT);
         BnSheetTheme.applyColWidths(sheet, BnSheetTheme.BomList.COLS, BnSheetTheme.BomList.WIDTHS);
         BnSheetTheme.applyColWidthRange(sheet, 1, BnSheetLayout.BomList.LAST_COL, BnSheetTheme.BomList.DEFAULT_COL_WIDTH);
-        BnExportCells.header(sheet, 3, 7, BnSheetHeaders.BOM_SUB_HEADER, styles.bomTealHeaderWhite);
         for (int c = 1; c <= 4; c++) {
             BnExportCells.header(sheet, BnSheetLayout.BomList.HEADER_ROW, c, BnSheetHeaders.BOM_LIST[c - 1],
                     styles.bomTealHeaderWhite);

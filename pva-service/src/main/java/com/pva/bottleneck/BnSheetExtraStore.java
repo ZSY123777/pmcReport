@@ -57,7 +57,8 @@ public final class BnSheetExtraStore {
             }
             String pn = normalizePn(str(row.get("MaterialNo")));
             RowExtra extra = new RowExtra(str(row.get("Remark")), str(row.get("SupplierRemark")));
-            if (layoutRow >= 1 && layoutRow <= BnOutLayout.BLOCK_SIZE) {
+            // 合并多机种后块行数可变；库内 blockLine 仍按块内相对行号存
+            if (layoutRow >= 1 && layoutRow <= 64) {
                 store.blockByKey.put(blockKey(sheet, pn, layoutRow), extra);
             } else {
                 store.legacyFullByKey.put(legacyFullKey(sheet, layoutRow, pn), extra);
@@ -81,7 +82,7 @@ public final class BnSheetExtraStore {
     private RowExtra lookup(String sheetName, String materialNo, int blockLine, int legacyExcelRow) {
         String sheet = normalizeSheetName(sheetName);
         String pn = normalizePn(materialNo);
-        if (blockLine >= 1 && blockLine <= BnOutLayout.BLOCK_SIZE) {
+        if (blockLine >= 1 && blockLine <= 64) {
             RowExtra extra = blockByKey.get(blockKey(sheet, pn, blockLine));
             if (extra != null) {
                 return extra;
@@ -152,7 +153,8 @@ public final class BnSheetExtraStore {
                 r++;
                 continue;
             }
-            for (int line = 1; line <= BnOutLayout.BLOCK_SIZE; line++) {
+            int blockSize = detectBlockSize(sheet, base, last);
+            for (int line = 1; line <= blockSize; line++) {
                 int row0 = base + line - 1;
                 if (row0 > last) {
                     break;
@@ -169,12 +171,38 @@ public final class BnSheetExtraStore {
                 String key = blockKey(sheetName, mainPn, line);
                 dedupe.put(key, new PendingImportRow(line, mainPn, remark, supplier));
             }
-            r = base + BnOutLayout.BLOCK_SIZE;
+            r = base + blockSize;
         }
         for (PendingImportRow pending : dedupe.values()) {
             insertRow(jdbc, user, sheetName, pending.blockLine, pending.materialNo, pending.remark,
                     pending.supplier, null, now, batchId, batchImport);
         }
+    }
+
+    /** 从块首扫到「订单缺口」行，兼容单机种 5 行与多机种合并块。 */
+    static int detectBlockSize(Sheet sheet, int blockStartRow0, int lastRow0) {
+        for (int i = 0; i < 64; i++) {
+            int row0 = blockStartRow0 + i;
+            if (row0 > lastRow0) {
+                break;
+            }
+            String item = normalizeItemLabel(cellItemText(sheet, row0));
+            if (itemLabelEquals(item, "订单缺口")) {
+                return i + 1;
+            }
+            if (i > 0 && isProcGroupHeaderRow(sheet, row0, BnOutLayout.COL_PN)) {
+                return Math.max(BnOutLayout.BLOCK_SIZE, i);
+            }
+            Row row = sheet.getRow(row0);
+            if (i > 0 && row != null && looksLikeBomPn(cellText(row, BnOutLayout.COL_PN - 1))
+                    && !itemLabelEquals(item, "其他机种")
+                    && !itemLabelEquals(item, "到料计划")
+                    && !itemLabelEquals(item, "投产缺口")
+                    && i >= BnOutLayout.BLOCK_SIZE) {
+                return i;
+            }
+        }
+        return BnOutLayout.BLOCK_SIZE;
     }
 
     /** 块首行 BOM 料号列上的主料（替代组块内第 2~5 行可能是其他料号，备注仍挂主料）。 */

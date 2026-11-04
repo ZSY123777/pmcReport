@@ -31,6 +31,16 @@ class BnIntegrateValuesBomQtyTest {
     }
 
     @Test
+    void bomQtySumsSameCbPnAcrossParentsFromPrefetchRows() {
+        // 同机种+CB+料号、不同 Parent：预取未 GROUP BY 时须累加，不能覆盖成最后一行 1
+        BnIntegrateValues values = loadBom(List.of(
+                bomRow("12.8T NPO 8DR8", "CB", "L341-0485", "1"),
+                bomRow("12.8T NPO 8DR8", "CB", "L341-0485", "1")));
+        assertEquals(0, new BigDecimal("2").compareTo(
+                values.bomQty("12.8T NPO 8DR8", BnOutLayout.ITEM_CB, "L341-0485")));
+    }
+
+    @Test
     void modelSheetAltsStayInsideBomAlternateGroup() {
         BnIntegrateValues values = loadBom(List.of(
                 bomAlt("M1", "COC", "100-0001", "AG-1", 1),

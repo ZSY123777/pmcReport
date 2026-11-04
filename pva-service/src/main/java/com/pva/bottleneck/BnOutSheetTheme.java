@@ -224,22 +224,37 @@ public final class BnOutSheetTheme {
     }
 
     public static void setBlockRowHeights(Sheet sheet, int baseRow) {
-        for (int i = 0; i < BnOutLayout.BLOCK_SIZE; i++) {
-            setRowHeight(sheet, baseRow + i, 360);
+        setBlockRowHeights(sheet, baseRow, BnOutLayout.BLOCK_SIZE);
+    }
+
+    /** 分机种料号块统一行高（与其他机种/到料计划/缺口行一致，不随内容加高）。 */
+    public static final int BLOCK_ROW_HEIGHT_TWIPS = 360;
+
+    public static void setBlockRowHeights(Sheet sheet, int baseRow, int blockSize) {
+        for (int i = 0; i < Math.max(1, blockSize); i++) {
+            setRowHeight(sheet, baseRow + i, BLOCK_ROW_HEIGHT_TWIPS);
         }
     }
 
-    /** 大替代组多料号竖排时加高主行。 */
+    /** 制程组头单行：与料号块行高一致。 */
+    public static void setProcGroupRowHeight(Sheet sheet, int layoutRow) {
+        setRowHeight(sheet, layoutRow, BLOCK_ROW_HEIGHT_TWIPS);
+    }
+
+    /** @deprecated 不再按料号行数加高，统一 {@link #BLOCK_ROW_HEIGHT_TWIPS}。 */
     public static void setMainRowHeight(Sheet sheet, int mainRow, int pnLines) {
-        int lines = Math.max(1, pnLines);
-        setRowHeight(sheet, mainRow, Math.min(360 + (lines - 1) * 180, 1200));
+        setRowHeight(sheet, mainRow, BLOCK_ROW_HEIGHT_TWIPS);
     }
 
     private static void setRowHeight(Sheet sheet, int layoutRow, int twips) {
-        Row row = sheet.getRow(layoutRow - 1);
-        if (row != null) {
-            row.setHeight((short) twips);
+        if (sheet == null || layoutRow < 1) {
+            return;
         }
+        Row row = sheet.getRow(layoutRow - 1);
+        if (row == null) {
+            row = sheet.createRow(layoutRow - 1);
+        }
+        row.setHeight((short) twips);
     }
 
     private static XSSFFont font(XSSFWorkbook wb, String name, int pt, boolean bold) {

@@ -27,8 +27,8 @@ public class QuarterlyReportSeedRunner implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         try {
             int total = 0;
-            total += seeder.seedIfEmpty("202603");
-            total += seeder.seedIfEmpty("202606");
+            total += seeder.seedQ1IfEmpty("202603");
+            total += seeder.seedQ2IfEmpty("202606");
             total += seeder.seedIfEmpty("202609");
             total += seeder.seedIfEmpty("202612");
             if (total > 0) {

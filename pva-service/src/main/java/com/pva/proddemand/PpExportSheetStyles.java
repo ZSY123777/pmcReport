@@ -123,7 +123,11 @@ final class PpExportSheetStyles {
         }
         paintByItem(sheet, layout, headerRow1, dataStart1, dataEnd1, c0, c1);
         formatDetailWeekDates(sheet, layout, headerRow1, versionNo);
-        frameGroups(sheet, layout, dataStart1, dataEnd1, c0, c1);
+        if (personalWeeksOnly) {
+            applyPersonalWeekCellGrid(sheet, layout, headerRow1, dataStart1, dataEnd1);
+        } else {
+            frameGroups(sheet, layout, dataStart1, dataEnd1, c0, c1);
+        }
         finishDetailMetaBorderCleanup(sheet, layout, dataStart1, dataEnd1);
         if (!personalWeeksOnly) {
             writeYearTotalFormulas(sheet, headerRow1, dataStart1, dataEnd1, versionNo);
@@ -683,6 +687,53 @@ final class PpExportSheetStyles {
                 if (styled == null) {
                     styled = filledStyle(wb, fill, fmt, header);
                     cache.put(key, styled);
+                }
+                cell.setCellStyle(styled);
+            }
+        }
+    }
+
+    /**
+     * 个人填写：可编辑周列用四边细线网格，不用汇总导出的组框（避免只显示「圆圈」式外框）。
+     */
+    private static void applyPersonalWeekCellGrid(Sheet sheet, PpSheetLayout layout, int headerRow1, int dataStart1,
+                                                  int dataEnd1) {
+        if (sheet == null || layout == null || dataEnd1 < dataStart1) {
+            return;
+        }
+        java.time.LocalDate openFrom = PpWeekWindow.editableFrom(PpWeekWindow.today());
+        Row header = sheet.getRow(headerRow1 - 1);
+        if (header == null) {
+            return;
+        }
+        Workbook wb = sheet.getWorkbook();
+        Map<Integer, CellStyle> cache = new HashMap<>();
+        int weekStart0 = layout.itemCol + 1;
+        short last = header.getLastCellNum();
+        for (int r = dataStart1; r <= dataEnd1; r++) {
+            Row row = sheet.getRow(r - 1);
+            if (row == null) {
+                continue;
+            }
+            for (int c = weekStart0; c < last && c < 260; c++) {
+                java.time.LocalDate d = weekDateOf(header.getCell(c), c + 1);
+                if (d == null || d.isBefore(openFrom)) {
+                    continue;
+                }
+                Cell cell = row.getCell(c);
+                if (cell == null) {
+                    continue;
+                }
+                int src = cell.getCellStyle() == null ? -1 : cell.getCellStyle().getIndex();
+                CellStyle styled = cache.get(src);
+                if (styled == null) {
+                    XSSFCellStyle neu = (XSSFCellStyle) wb.createCellStyle();
+                    if (cell.getCellStyle() != null) {
+                        neu.cloneStyleFrom(cell.getCellStyle());
+                    }
+                    thinBorder(neu);
+                    styled = neu;
+                    cache.put(src, styled);
                 }
                 cell.setCellStyle(styled);
             }

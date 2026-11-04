@@ -113,7 +113,8 @@ final class PpExportXmlFill {
     private static void patchSummaryBanner(Map<String, byte[]> zip, SheetRef sheet, String[] shared, String version) {
         SheetXml xml = SheetXml.parse(new String(zip.get(sheet.path), StandardCharsets.UTF_8), shared);
         String stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
-        String title = "版本 " + version + "  ·  导出 " + stamp;
+        String title = "版本 " + version + "  ·  导出 " + stamp
+                + "  ·  周列 " + PpSummaryReportWindow.rangeLabel();
         if (xml.hasCell(1, 2)) {
             xml.setTextPreserve(1, 2, title);
         } else {

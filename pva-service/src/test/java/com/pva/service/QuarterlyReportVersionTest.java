@@ -13,4 +13,13 @@ class QuarterlyReportVersionTest {
         assertEquals("202609", QuarterlyReportService.versionNoForQuarter(2026, "q3"));
         assertEquals("202612", QuarterlyReportService.versionNoForQuarter(2026, "q4"));
     }
+
+    @Test
+    void standardRatePercent_monthOverTwelve() {
+        assertEquals(25, QuarterlyReportVersionLogic.standardRatePercent(3));
+        assertEquals(50, QuarterlyReportVersionLogic.standardRatePercent(6));
+        assertEquals(67, QuarterlyReportVersionLogic.standardRatePercent(8));
+        assertEquals(75, QuarterlyReportVersionLogic.standardRatePercent(9));
+        assertEquals(100, QuarterlyReportVersionLogic.standardRatePercent(12));
+    }
 }

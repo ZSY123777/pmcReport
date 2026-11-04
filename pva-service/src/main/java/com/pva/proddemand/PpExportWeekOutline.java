@@ -309,7 +309,7 @@ final class PpExportWeekOutline {
     }
 
     private static boolean isDetailFillSheet(String name) {
-        return name != null && name.contains("\u6295\u4ea7\u660e\u7ec6") && name.contains("\u586b\u5199");
+        return name != null && name.contains("\u6295\u4ea7\u660e\u7ec6");
     }
 
     private static String ensureOutlinePr(String xml) {

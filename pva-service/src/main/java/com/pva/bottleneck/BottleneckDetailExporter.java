@@ -103,7 +103,7 @@ public class BottleneckDetailExporter {
 
     private void exportBomList(SXSSFWorkbook wb, String userFilter, Object[] userArgs) {
         Sheet sheet = wb.createSheet(BnSheetNames.BOM_LIST);
-        writeRow(sheet, 0, "机种", "项目代码", "制程端/PCBA料号", "PCBA/EVB版本", "Top PN", "Parent PN", "料号",
+        writeRow(sheet, 0, "机种", "项目代码", "制程端/PCBA料号", "PCBA/EVB版本", "Top PN", "Parent PN", "BOM料号",
                 "Rev.", "Owner", "Part Type", "Description", "Qty", "报废率", "Suppier", "Remark",
                 "AlternateGroup", "Priority", "Material Phase", "COC Item", "BMType", "是否DO",
                 "提交人", "提交时间");

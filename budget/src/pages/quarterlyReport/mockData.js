@@ -211,6 +211,8 @@ export const fgSlide = {
     { no: 4, project: '400G QSFP112 DR4 Sipho LPO', semi: 10, fin: 11, total: 20, reason: '客户验证配置取消' },
     { no: 5, project: '其他', semi: 0, fin: 17, total: 17, reason: '前期验证入库，现无出货需求' }
   ],
+  cannotSum: { semi: 192, fin: 146, total: 337 },
+  slowSum: { semi: 371, fin: 912, total: 1283 },
   slow: [
     { no: 1, project: '400G QSFP-DD ER4 Lite-TH', semi: '-', fin: 183, total: 183, reason: '客户不提货' },
     { no: 2, project: '8x200G OSFP224 DR8 TRO', semi: 95, fin: 8, total: 103, reason: '验证配置待出货' },
@@ -264,10 +266,17 @@ function cloneTabs() {
   return TABS.map((t) => ({ ...t }))
 }
 
+/** 标准值 = 已发生月份 / 12（四舍五入），与后端 QuarterlyReportVersionLogic 一致 */
+export function standardRateForMonth(month) {
+  const m = Math.max(1, Math.min(12, Number(month) || 12))
+  return Math.round((m * 100) / 12)
+}
+
 /** 按季度缩放财务页样例（后续接接口时整包替换 slides） */
-function buildFeeSlide(base, monthRange, scale) {
+function buildFeeSlide(base, monthRange, scale, monthEnd) {
   const s = cloneJson(base)
   s.monthRange = monthRange
+  s.standardRate = standardRateForMonth(monthEnd)
   s.actual = Math.round(base.actual * scale)
   s.usageRate = Math.min(99, Math.round(base.usageRate * scale * 1.08))
   s.groups = s.groups.map((g, i) => ({
@@ -314,7 +323,9 @@ function buildOpoSlide(base, scale) {
 function buildQuarterSlides(qKey) {
   const scaleByQ = { q1: 0.38, q2: 0.58, q3: 0.82, q4: 1 }
   const monthByQ = { q1: '1~3月', q2: '1~6月', q3: '1~9月', q4: '1~12月' }
+  const monthEndByQ = { q1: 3, q2: 6, q3: 9, q4: 12 }
   const scale = scaleByQ[qKey] ?? 1
+  const monthEnd = monthEndByQ[qKey] ?? 12
   const noteByQ = {
     q1: 'Q1 样例：价值分布以 Y26/Q1 为观察点；后续接真实接口按季度刷新。',
     q2: 'Q2 样例：对比 Q1 库存与 OPO 抬升；后续接真实接口按季度刷新。',
@@ -322,7 +333,7 @@ function buildQuarterSlides(qKey) {
     q4: 'Q4 样例（当前 PPT 稿）：与 slide 数据一致；后续接真实接口按季度刷新。'
   }
   return {
-    fee: buildFeeSlide(feeSlide, monthByQ[qKey], scale),
+    fee: buildFeeSlide(feeSlide, monthByQ[qKey], scale, monthEnd),
     value: buildValueSlide(valueSlide, noteByQ[qKey], scale),
     opo: buildOpoSlide(opoSlide, scale),
     raw: cloneJson(rawSlide),

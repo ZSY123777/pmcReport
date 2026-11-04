@@ -20,6 +20,21 @@ export function getPvaCurrentVersion() {
   return pvaRequest.get('/current-version')
 }
 
+/** 锁板预览：各按月表统一 MAX(VersionNo) */
+export function previewQuarterlyLockBoard() {
+  return pvaRequest.get('/quarterly-report/lock-board/preview', {
+    params: withMc()
+  })
+}
+
+/** 季度报告锁板：执行 PVA_QuarterlyReportSummary_BuildFromPva */
+export function lockQuarterlyBoard() {
+  return pvaRequest.post('/quarterly-report/lock-board', null, {
+    params: withMc(),
+    timeout: 600000
+  })
+}
+
 export function importPvaExcel(tableKey, file) {
   const formData = new FormData()
   formData.append('file', file)

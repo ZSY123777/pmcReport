@@ -39,7 +39,8 @@ class BnFastLookupFormulaTest {
         assertTrue(f.contains("SUMIFS"), f);
         assertTrue(f.contains("$I4"), f);
         assertTrue(f.contains("$Q4"), f);
-        assertFalse(f.contains("LET"), f);
+        // 回退路径用 LET 缓存列号，避免 INDEX/MATCH 重复求值
+        assertTrue(f.contains("LET("), f);
         assertTrue(balanced(f), f);
         String other = BnFormulaBuilder.modelOtherDemandWeek(ctx, BnOutLayout.COL_WEEK_START, BnOutLayout.ROW_HDR,
                 "$Q4", "$I5");
@@ -50,6 +51,25 @@ class BnFastLookupFormulaTest {
         assertTrue(before.contains("\"瓶颈分配-物料\""), before);
         assertFalse(before.contains("投产计划"), before);
         assertTrue(balanced(before), before);
+    }
+
+    @Test
+    void modelScrapFactorCachesRdLookupWithLet() {
+        BnExportContext ctx = BnExportContext.testInstance(new BnExportBounds(30, 20, 400, 1, 1, 40),
+                java.util.List.of("W1"), BnRdDemandSheetLayout.demandSummarySample());
+        String f = BnSummaryFormulaBuilder.modelScrapFactor(ctx, "$N8", "$D8");
+        assertTrue(f.startsWith("LET(rd,"), f);
+        assertTrue(f.contains("IF(rd=0,"), f);
+        // SEARCH 数组匹配只应出现一次（缓存在 rd 变量），不应在 IF 两侧各写一遍
+        int searchCount = 0;
+        int from = 0;
+        while ((from = f.indexOf("SEARCH(", from)) >= 0) {
+            searchCount++;
+            from += 7;
+        }
+        assertEquals(1, searchCount, f);
+        assertTrue(f.contains("RD总需求!$F$3:$F$400"), f);
+        assertTrue(balanced(f), f);
     }
 
     @Test

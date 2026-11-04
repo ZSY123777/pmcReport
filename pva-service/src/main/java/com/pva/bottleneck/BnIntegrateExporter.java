@@ -40,70 +40,102 @@ public final class BnIntegrateExporter {
         BnSheetExtraStore extras = data.extras;
         BnOutSheetTheme theme = BnOutSheetTheme.create(wb);
 
-        Map<String, String> modelSheetNames = new LinkedHashMap<>();
-        for (String model : ctx.models()) {
-            String title = ctx.sheetTitleForModel(model);
-            String base = title.isEmpty() ? BnExcelRef.sheetNameForModel(model) : BnExcelRef.sheetNameForModel(title);
-            modelSheetNames.put(model, uniqueSheetName(wb, base));
+        List<BnModelSheetGroups.Group> groups = BnModelSheetGroups.group(ctx.models(), ctx::sheetTitleForModel);
+        Map<BnModelSheetGroups.Group, String> groupSheetNames = new LinkedHashMap<>();
+        for (BnModelSheetGroups.Group group : groups) {
+            String base = BnExcelRef.sheetNameForModel(group.sheetBase);
+            groupSheetNames.put(group, uniqueSheetName(wb, base));
         }
 
+        long tSummary = System.currentTimeMillis();
         new BnSummaryExporter().export(wb, ctx, values, demandSummary, periodQty);
+        long summaryMs = System.currentTimeMillis() - tSummary;
 
         long tModels = System.currentTimeMillis();
-        for (String model : ctx.models()) {
-            String sheetName = modelSheetNames.get(model);
-            writeModelSheet(wb, ctx, values, demandSummary, periodQty, extras, theme, model, sheetName);
+        for (BnModelSheetGroups.Group group : groups) {
+            writeModelSheet(wb, ctx, values, demandSummary, periodQty, extras, theme,
+                    group.models, groupSheetNames.get(group));
         }
         BnExportSession.recordModelSheetsWriteMs(System.currentTimeMillis() - tModels);
+        org.slf4j.LoggerFactory.getLogger(BnIntegrateExporter.class)
+                .info("bn integrate write summaryMs={} modelSheetsMs={} models={} sheets={}",
+                        summaryMs, BnExportSession.modelSheetsWriteMs(), ctx.models().size(), groups.size());
         return ctx.weekCount();
     }
 
     private void writeModelSheet(SXSSFWorkbook wb, BnExportContext ctx, BnIntegrateValues values,
                                  BnDemandSummaryValues demandSummary, BnPeriodQtyValues periodQty,
                                  BnSheetExtraStore extras, BnOutSheetTheme theme,
-                                 String modelKey, String sheetName) {
+                                 List<String> sheetModels, String sheetName) {
         Sheet sheet = wb.createSheet(sheetName);
         BnExportSession.registerModelOutputSheet(sheetName);
         BnOutSheetTheme.applyLayout(sheet, ctx.weekCount());
         writeOutputHeaders(sheet, ctx, theme);
         BnModelSheetColumns userCols = BnModelSheetColumns.fromHeaderRow(sheet, ctx.weekCount());
-        stampModelSheet(sheet, modelKey, theme);
+        stampModelSheet(sheet, String.join(",", sheetModels), theme);
         int baseRow = BnOutLayout.ROW_DATA_START;
-        List<BnExportContext.MaterialBlock> materials = ctx.materialsForModel(modelKey);
-        if (materials.isEmpty()) {
+        int blockSize = BnOutLayout.modelBlockSize(sheetModels.size());
+
+        Map<String, List<BnExportContext.MaterialBlock>> byProc = unionMaterialsByProc(ctx, sheetModels);
+        if (byProc.isEmpty()) {
             applyOutlines(sheet, extras.outlines(sheetName));
             BnExportAutoFilter.apply(sheet, BnOutLayout.ROW_HDR, BnOutLayout.ROW_HDR,
                     BnOutLayout.COL_RISK, BnOutLayout.periodEndCol(ctx.weekCount()));
             return;
         }
-        Map<String, List<BnExportContext.MaterialBlock>> byProc = groupByPlanProc(materials);
-        for (String planProc : fullProcOrder(ctx, modelKey, byProc)) {
-            int groupHdrRow = baseRow;
-            writeProcGroupHeader(sheet, ctx, theme, modelKey, planProc, groupHdrRow);
-            baseRow += BnOutLayout.GROUP_HDR_ROWS;
+        for (String planProc : fullProcOrder(ctx, sheetModels, byProc)) {
+            // 每个机种一行制程组头（黄行），机型行分别引用各自组头周量
+            int[] groupHdrRows = new int[sheetModels.size()];
+            for (int i = 0; i < sheetModels.size(); i++) {
+                groupHdrRows[i] = baseRow;
+                writeProcGroupHeader(sheet, ctx, theme, sheetModels.get(i), planProc, baseRow);
+                baseRow += BnOutLayout.GROUP_HDR_ROWS;
+            }
             List<BnExportContext.MaterialBlock> blocks = byProc.get(planProc);
             if (blocks == null || blocks.isEmpty()) {
                 continue;
             }
-            BnExportContext.PlanRow plan = ctx.planRow(modelKey, planProc);
-            String factory = plan == null ? "" : plan.factory;
+            String factory = firstFactory(ctx, sheetModels, planProc);
             Set<String> seenAltGroup = new LinkedHashSet<>();
             for (BnExportContext.MaterialBlock mat : blocks) {
-                if (!seenAltGroup.add(values.modelSheetAltKey(modelKey, planProc, mat.materialNo))) {
+                String altKey = values.sheetMergedAltKey(sheetModels, planProc, mat.materialNo);
+                if (!seenAltGroup.add(altKey)) {
                     continue;
                 }
-                List<String> altMembers = values.bomSameAlternateGroupMembers(modelKey, planProc, mat.materialNo);
-                BnExportContext.MaterialBlock blockMat = materialBlockForPn(blocks,
-                        altMembers.isEmpty() ? mat.materialNo : altMembers.get(0), mat);
-                writeMaterialBlock(sheet, ctx, values, demandSummary, periodQty, extras, theme, sheetName, modelKey,
-                        planProc, factory, groupHdrRow, baseRow, blockMat, userCols);
-                baseRow += BnOutLayout.BLOCK_SIZE;
+                List<String> altMembers = values.bomMergedAlternateGroupMembers(sheetModels, planProc, mat.materialNo);
+                String anchorPn = altMembers.isEmpty() ? mat.materialNo : altMembers.get(0);
+                BnExportContext.MaterialBlock blockMat = materialBlockForPn(blocks, anchorPn, mat);
+                writeMaterialBlock(sheet, ctx, values, demandSummary, periodQty, extras, theme, sheetName,
+                        sheetModels, planProc, factory, groupHdrRows, baseRow, blockMat, userCols, blockSize);
+                baseRow += blockSize;
             }
         }
         applyOutlines(sheet, extras.outlines(sheetName));
         BnExportAutoFilter.apply(sheet, BnOutLayout.ROW_HDR, baseRow - 1,
                 BnOutLayout.COL_RISK, BnOutLayout.periodEndCol(ctx.weekCount()));
         flushModelSheet(sheet);
+    }
+
+    private static Map<String, List<BnExportContext.MaterialBlock>> unionMaterialsByProc(
+            BnExportContext ctx, List<String> sheetModels) {
+        Map<String, List<BnExportContext.MaterialBlock>> byProc = new LinkedHashMap<>();
+        for (String model : sheetModels) {
+            for (BnExportContext.MaterialBlock mat : ctx.materialsForModel(model)) {
+                String planProc = BnOutLayout.resolvePlanProc(mat.processOrPcba);
+                byProc.computeIfAbsent(planProc, k -> new ArrayList<>()).add(mat);
+            }
+        }
+        return byProc;
+    }
+
+    private static String firstFactory(BnExportContext ctx, List<String> sheetModels, String planProc) {
+        for (String model : sheetModels) {
+            BnExportContext.PlanRow plan = ctx.planRow(model, planProc);
+            if (plan != null && plan.factory != null && !plan.factory.isEmpty()) {
+                return plan.factory;
+            }
+        }
+        return "";
     }
 
     private static BnExportContext.MaterialBlock materialBlockForPn(List<BnExportContext.MaterialBlock> blocks,
@@ -144,7 +176,7 @@ public final class BnIntegrateExporter {
             BnExportCells.formula(sheet, targetRow, outCol,
                     BnFormulaBuilder.planWeekRef(ctx, planExcelRow, w), theme.pcbaRow);
         }
-        BnOutSheetTheme.setBlockRowHeights(sheet, targetRow);
+        BnOutSheetTheme.setProcGroupRowHeight(sheet, targetRow);
     }
 
     /** 组头制程名：以投产计划提取行为准（PCBA / COC / CB …）。 */
@@ -169,55 +201,87 @@ public final class BnIntegrateExporter {
     private void writeMaterialBlock(Sheet sheet, BnExportContext ctx, BnIntegrateValues values,
                                     BnDemandSummaryValues demandSummary, BnPeriodQtyValues periodQty,
                                     BnSheetExtraStore extras, BnOutSheetTheme theme,
-                                    String sheetName, String modelKey, String planProc, String factory,
-                                    int groupHdrRow, int baseRow, BnExportContext.MaterialBlock mat,
-                                    BnModelSheetColumns userCols) {
+                                    String sheetName, List<String> sheetModels, String planProc, String factory,
+                                    int[] groupHdrRows, int baseRow, BnExportContext.MaterialBlock mat,
+                                    BnModelSheetColumns userCols, int blockSize) {
+        int modelCount = sheetModels.size();
         int mainRow = baseRow;
-        int otherRow = baseRow + 1;
-        int arrRow = baseRow + 2;
-        int prodRow = baseRow + 3;
-        int ordRow = baseRow + 4;
-        writeBlockLabels(sheet, theme, baseRow);
-        paintMaterialBlock(sheet, theme, baseRow, ctx.weekCount());
+        int otherRow = baseRow + modelCount;
+        int arrRow = otherRow + 1;
+        int prodRow = arrRow + 1;
+        int ordRow = prodRow + 1;
+        int blockEnd = baseRow + blockSize - 1;
+        int pnRowCapacity = Math.max(modelCount + 2, BnOutLayout.BLOCK_SIZE); // 机型行+其他机种+到料
 
-        List<String> altMembers = values.bomSameAlternateGroupMembers(modelKey, planProc, mat.materialNo);
+        writeBlockLabels(sheet, theme, baseRow, sheetModels);
+        // 行高在整块写完后再统一套，避免机种行尚未创建时漏设
+
+        List<String> altMembers = values.bomMergedAlternateGroupMembers(sheetModels, planProc, mat.materialNo);
         boolean altGroupSiblings = altMembers.size() > 1;
+        String anchorModel = sheetModels.get(0);
         if (!altGroupSiblings) {
             BnExportCells.value(sheet, mainRow, BnOutLayout.COL_PN, mat.materialNo,
                     theme.metaText, theme.metaQty);
         }
-        BnExportCells.value(sheet, mainRow, BnOutLayout.COL_ITEM, modelKey, theme.metaText, theme.metaQty);
-        writeMetaValuesForPn(sheet, ctx, values, theme, modelKey, planProc, mainRow, mat, mat.materialNo, true);
+
         String pnAddr = BnExcelRef.addr(BnOutLayout.COL_PN, mainRow);
-        String modelAddr = BnExcelRef.addr(BnOutLayout.COL_ITEM, mainRow);
+        // L/T 按主料查物料主数据（替代组取 Priority=1 / 并集首料），与风险侧 BnMaterialLt 一致
+        String mainLtPn = resolveMainLtPn(values, sheetModels, planProc, mat.materialNo, altMembers);
+        List<String> modelAddrs = new ArrayList<>();
+        for (int i = 0; i < modelCount; i++) {
+            int row = baseRow + i;
+            String model = sheetModels.get(i);
+            BnExportCells.value(sheet, row, BnOutLayout.COL_ITEM, model, theme.metaText, theme.metaQty);
+            // 元数据写首行；各机种行只写用量（引用块首料号，合并格公式可读）
+            if (i == 0) {
+                writeMetaValuesForPn(sheet, ctx, values, theme, model, planProc, row, mat, mat.materialNo,
+                        false, mainLtPn);
+            }
+            // 与汇总一致：同机种+料号 SUMIFS（多 Parent 行用量相加）；PCBA 仍只认 504-*
+            BnExportCells.formula(sheet, row, BnOutLayout.COL_QTY,
+                    BnFormulaBuilder.bomQtySum(ctx, BnExcelRef.addr(BnOutLayout.COL_ITEM, row),
+                            planProc, pnAddr),
+                    theme.metaQty);
+            modelAddrs.add(BnExcelRef.addr(BnOutLayout.COL_ITEM, row));
+        }
         if (!altGroupSiblings) {
-            writeStockFormulas(sheet, ctx, theme, modelKey, planProc, mainRow, pnAddr, modelAddr, factory, true,
-                    altMembers);
+            writeStockFormulas(sheet, ctx, theme, anchorModel, planProc, mainRow, pnAddr, modelAddrs.get(0),
+                    factory, true, altMembers);
         }
         BnExportCells.value(sheet, mainRow, BnOutLayout.COL_SHARED,
-                sharedUsageLabel(demandSummary, mat.materialNo, modelKey), theme.metaText, theme.metaQty);
+                sharedUsageLabel(demandSummary, mat.materialNo, sheetModels), theme.metaText, theme.metaQty);
         int tailStart = BnOutLayout.tailStartCol(ctx.weekCount());
 
-        int ltDays = BnMaterialLt.resolveDays(values, mat.materialNo, altMembers);
+        // 计算（风险/缺口天数/订单缺口周样式）只按主料 L/T
+        int ltDays = BnMaterialLt.mainDays(values, mainLtPn);
+        boolean sameLt = !altGroupSiblings || BnMaterialLt.sameLeadTimes(values, altMembers);
+        boolean mergeLt = sameLt;
         java.util.List<String> periodLabels = ctx.periodLabels();
         int weekCount = ctx.weekCount();
         boolean demandFromSummary = demandSummary.hasData();
         for (int w = 1; w <= weekCount; w++) {
             int outCol = BnOutLayout.COL_WEEK_START + w - 1;
-            BnExportCells.formula(sheet, mainRow, outCol,
-                    BnFormulaBuilder.mainWeekQty(groupHdrRow, mainRow, outCol), theme.weekFormula);
+            for (int i = 0; i < modelCount; i++) {
+                int modelRow = baseRow + i;
+                int hdrRow = groupHdrRows[Math.min(i, groupHdrRows.length - 1)];
+                BnExportCells.formula(sheet, modelRow, outCol,
+                        BnFormulaBuilder.mainWeekQty(hdrRow, modelRow, mainRow, outCol), theme.weekFormula);
+            }
             if (demandFromSummary) {
+                String periodLabel = periodLabels.get(w - 1);
                 BnExportCells.formula(sheet, otherRow, outCol,
-                        BnFormulaBuilder.modelOtherDemandWeekForMaterial(ctx, outCol, BnOutLayout.ROW_HDR, mainRow,
-                                modelAddr, altGroupSiblings, altMembers), theme.weekFormula);
+                        BnFormulaBuilder.modelOtherDemandWeekForMaterial(ctx, demandSummary, outCol,
+                                BnOutLayout.ROW_HDR, mainRow, modelAddrs, altGroupSiblings, altMembers,
+                                periodLabel, pnRowCapacity),
+                        theme.weekFormula);
             } else {
                 BnExportCells.formula(sheet, otherRow, outCol,
-                        BnFormulaBuilder.rdOtherWeekForMaterial(ctx, outCol, mainRow, modelAddr, altGroupSiblings,
-                                altMembers), theme.weekFormula);
+                        BnFormulaBuilder.rdOtherWeekForMaterial(ctx, outCol, mainRow, modelAddrs, altGroupSiblings,
+                                altMembers, pnRowCapacity), theme.weekFormula);
             }
             BnExportCells.poiFormula(sheet, arrRow, outCol,
                     BnFormulaBuilder.arrivalWeekForModelBlock(mainRow, outCol, weekCount, BnOutLayout.COL_PN,
-                            BnOutLayout.ROW_HDR, altGroupSiblings, altMembers),
+                            BnOutLayout.ROW_HDR, altGroupSiblings, altMembers, pnRowCapacity),
                     theme.weekFormula);
             BnExportCells.formula(sheet, prodRow, outCol,
                     BnFormulaBuilder.gapProdCumulative(mainRow, otherRow, arrRow, ordRow, outCol, factory),
@@ -227,29 +291,37 @@ public final class BnIntegrateExporter {
                     theme.weekOrdGapWeekCell(w - 1, ltDays, periodLabels));
         }
         writeBlockTailFormulas(sheet, ctx, theme, mainRow, otherRow, ordRow, pnAddr, tailStart);
-        int blockEnd = baseRow + BnOutLayout.BLOCK_SIZE - 1;
         boolean mergePn = !altGroupSiblings;
-        BigDecimal bomQty = values.bomQty(modelKey, planProc, mat.materialNo);
-        BigDecimal overIssue = values.resolveScrapNumeric(modelKey, planProc, mat.materialNo);
-        BnExportContext.PlanRow plan = ctx.planRow(modelKey, planProc);
-        String planStage = plan == null ? planProc : plan.processStage;
-        int planExcelRow = plan == null ? 0 : plan.excelRow;
+
+        List<BnModelGapCalculator.ModelDemand> demands = new ArrayList<>();
+        for (String model : sheetModels) {
+            BigDecimal bomQty = values.bomQty(model, planProc, mat.materialNo);
+            BigDecimal overIssue = values.resolveScrapNumeric(model, planProc, mat.materialNo);
+            BnExportContext.PlanRow plan = ctx.planRow(model, planProc);
+            String planStage = plan == null ? planProc : plan.processStage;
+            int planExcelRow = plan == null ? 0 : plan.excelRow;
+            demands.add(new BnModelGapCalculator.ModelDemand(model, planStage, planExcelRow, bomQty, overIssue));
+        }
         Map<String, BigDecimal> gapByPeriod = BnModelGapCalculator.orderGapByPeriod(
-                ctx, values, periodQty, demandSummary, modelKey, planStage, planExcelRow, factory, mat.materialNo,
-                bomQty, overIssue, periodLabels, altMembers, altGroupSiblings);
+                ctx, values, periodQty, demandSummary, demands, factory, mat.materialNo,
+                periodLabels, altMembers, altGroupSiblings, blockSize);
         String risk = BnRiskEvaluator.evaluate(periodLabels, gapByPeriod, ltDays);
         repeatMetaColumnsForMerge(sheet, baseRow, blockEnd, altGroupSiblings);
         if (altGroupSiblings) {
-            writeAltGroupPns(sheet, baseRow, arrRow, altMembers, theme);
-            writeAltGroupStocks(sheet, ctx, theme, modelKey, planProc, baseRow, arrRow, altMembers, factory);
+            writeAltGroupPns(sheet, baseRow, arrRow, blockEnd, altMembers, theme);
+            writeAltGroupStocks(sheet, ctx, theme, anchorModel, planProc, baseRow, arrRow, altMembers, factory);
+            if (!sameLt) {
+                // 主/替代交期不同：各料号行各自展示；主料行仍是主料 LT，供尾部公式引用
+                writeAltGroupLts(sheet, ctx, theme, baseRow, arrRow, blockEnd, altMembers);
+            }
         }
-        BnModelBlockMerger.apply(sheet, baseRow, altGroupSiblings, ctx.weekCount());
-        BnModelBlockBorderPainter.paintBlock(sheet, baseRow, blockEnd, theme, risk, mergePn, tailStart);
+        BnModelBlockMerger.apply(sheet, baseRow, altGroupSiblings, ctx.weekCount(), blockSize, mergeLt);
+        BnModelBlockBorderPainter.paintBlock(sheet, baseRow, blockEnd, theme, risk, mergePn, mergeLt, tailStart);
         if (risk != null && !risk.isEmpty()) {
             BnFilterableMerge.repeatColumns(sheet, baseRow, blockEnd, BnOutLayout.COL_RISK, BnOutLayout.COL_RISK);
         }
-        // 备注/下单备注：库内文本直写，须在块框线样式之后写，避免被 metaText 盖掉格式
         writeBlockUserExtras(sheet, extras, theme, sheetName, baseRow, blockEnd, mat.materialNo, userCols);
+        paintMaterialBlock(sheet, theme, baseRow, blockSize);
     }
 
     /** 料号块固定 5 行：备注/下单备注按 Sheet+料号+块内行 1~5 回写（非公式）。 */
@@ -320,7 +392,8 @@ public final class BnIntegrateExporter {
 
     private void writeMetaValuesForPn(Sheet sheet, BnExportContext ctx, BnIntegrateValues values, BnOutSheetTheme theme,
                                       String modelKey, String planProc, int row,
-                                      BnExportContext.MaterialBlock mat, String pn, boolean writeUsageQty) {
+                                      BnExportContext.MaterialBlock mat, String pn, boolean writeUsageQty,
+                                      String mainLtPn) {
         String partType = pn.equals(mat.materialNo) ? mat.partType : values.bomPartType(modelKey, planProc, pn);
         String version = pn.equals(mat.materialNo) ? mat.versionRev : values.bomVersionRev(modelKey, planProc, pn);
         String desc = pn.equals(mat.materialNo) ? mat.description : values.bomDescription(modelKey, planProc, pn);
@@ -335,15 +408,37 @@ public final class BnIntegrateExporter {
                 theme.metaText, theme.metaQty);
         BnExportCells.formula(sheet, row, BnOutLayout.COL_SUPP,
                 BnFormulaBuilder.bomSupplierVlookup(ctx, pnAddr), theme.metaText);
+        // L/T：有界 VLOOKUP 主料料号（不用 LET）；与单元格料号解耦，替代组竖排也不丢交期
+        String ltKey = (mainLtPn == null || mainLtPn.isEmpty()) ? pn : mainLtPn;
         BnExportCells.formula(sheet, row, BnOutLayout.COL_LT,
-                BnFormulaBuilder.matLt(ctx, pnAddr), theme.metaQty);
+                BnFormulaBuilder.matLtVlookup(ctx, BnExcelRef.lit(ltKey)), theme.metaQty);
         BnExportCells.formula(sheet, row, BnOutLayout.COL_OVER_ISSUE,
                 BnFormulaBuilder.matScrapFactor(ctx, BnExcelRef.addr(BnOutLayout.COL_PN, row)), theme.metaPct);
         if (writeUsageQty) {
             BnExportCells.formula(sheet, row, BnOutLayout.COL_QTY,
-                    BnFormulaBuilder.bomQtySumForProcess(ctx, BnExcelRef.addr(BnOutLayout.COL_ITEM, row), planProc, pnAddr),
+                    BnFormulaBuilder.bomQtySum(ctx, BnExcelRef.addr(BnOutLayout.COL_ITEM, row), planProc, pnAddr),
                     theme.metaQty);
         }
+    }
+
+    /** 主料料号：BOM Priority=1；合并 Sheet 时在组内机种上解析，否则取并集首料。 */
+    private static String resolveMainLtPn(BnIntegrateValues values, List<String> sheetModels, String planProc,
+                                          String anchorPn, List<String> altMembers) {
+        if (values == null) {
+            return anchorPn == null ? "" : anchorPn;
+        }
+        if (sheetModels != null) {
+            for (String model : sheetModels) {
+                String main = values.bomMainMaterialNo(model, planProc, anchorPn);
+                if (main != null && !main.isEmpty()) {
+                    return main;
+                }
+            }
+        }
+        if (altMembers != null && !altMembers.isEmpty()) {
+            return altMembers.get(0);
+        }
+        return anchorPn == null ? "" : anchorPn;
     }
 
     private void writeStockFormulas(Sheet sheet, BnExportContext ctx, BnOutSheetTheme theme, String modelKey,
@@ -466,10 +561,9 @@ public final class BnIntegrateExporter {
         }
     }
 
-    /** 机型/其他机种/到料三行各占一个料号；投产缺口、订单缺口行留空。 */
-    private static void writeAltGroupPns(Sheet sheet, int baseRow, int arrRow, List<String> altMembers,
-                                         BnOutSheetTheme theme) {
-        int blockEnd = baseRow + BnOutLayout.BLOCK_SIZE - 1;
+    /** 机型…到料行各占一个料号；投产缺口、订单缺口行留空。多机种时竖排写满并集替代料。 */
+    private static void writeAltGroupPns(Sheet sheet, int baseRow, int arrRow, int blockEnd,
+                                         List<String> altMembers, BnOutSheetTheme theme) {
         for (int row = baseRow; row <= arrRow; row++) {
             int idx = row - baseRow;
             String pn = idx < altMembers.size() ? altMembers.get(idx) : null;
@@ -480,19 +574,45 @@ public final class BnIntegrateExporter {
         }
     }
 
-    private static void writeBlockLabels(Sheet sheet, BnOutSheetTheme theme, int baseRow) {
-        String[] labels = {"机型", "其他机种", "到料计划", "投产缺口", "订单缺口"};
-        BnExportCells.value(sheet, baseRow, BnOutLayout.COL_ITEM, labels[0], theme.label, theme.metaQty);
-        for (int i = 1; i < labels.length; i++) {
-            BnExportCells.value(sheet, baseRow + i, BnOutLayout.COL_ITEM, labels[i], theme.label, theme.metaQty);
+    /** 主/替代 L/T 不同时：各竖排料号行写各自 VLOOKUP；缺口行留空。 */
+    private void writeAltGroupLts(Sheet sheet, BnExportContext ctx, BnOutSheetTheme theme,
+                                  int baseRow, int arrRow, int blockEnd, List<String> altMembers) {
+        for (int row = baseRow; row <= arrRow; row++) {
+            int idx = row - baseRow;
+            if (idx >= altMembers.size()) {
+                break;
+            }
+            String pn = altMembers.get(idx);
+            if (pn == null || pn.isEmpty()) {
+                continue;
+            }
+            BnExportCells.formula(sheet, row, BnOutLayout.COL_LT,
+                    BnFormulaBuilder.matLtVlookup(ctx, BnExcelRef.lit(pn)), theme.metaQty);
+        }
+        for (int row = arrRow + 1; row <= blockEnd; row++) {
+            BnExportCells.value(sheet, row, BnOutLayout.COL_LT, null, theme.metaText, theme.metaQty);
         }
     }
 
+    private static void writeBlockLabels(Sheet sheet, BnOutSheetTheme theme, int baseRow,
+                                         List<String> sheetModels) {
+        int modelCount = sheetModels.size();
+        // 机型行标签随后被机种名覆盖；先写尾部四行
+        BnExportCells.value(sheet, baseRow + modelCount, BnOutLayout.COL_ITEM, "其他机种",
+                theme.label, theme.metaQty);
+        BnExportCells.value(sheet, baseRow + modelCount + 1, BnOutLayout.COL_ITEM, "到料计划",
+                theme.label, theme.metaQty);
+        BnExportCells.value(sheet, baseRow + modelCount + 2, BnOutLayout.COL_ITEM, "投产缺口",
+                theme.label, theme.metaQty);
+        BnExportCells.value(sheet, baseRow + modelCount + 3, BnOutLayout.COL_ITEM, "订单缺口",
+                theme.label, theme.metaQty);
+    }
+
     /** 行高 + 订单缺口行标签样式；周列/库存列由写格与 {@link BnModelBlockBorderPainter} 负责。 */
-    private static void paintMaterialBlock(Sheet sheet, BnOutSheetTheme theme, int baseRow, int weekCount) {
-        int blockEnd = baseRow + BnOutLayout.BLOCK_SIZE - 1;
+    private static void paintMaterialBlock(Sheet sheet, BnOutSheetTheme theme, int baseRow, int blockSize) {
+        int blockEnd = baseRow + blockSize - 1;
         ensureCell(sheet, blockEnd, BnOutLayout.COL_ITEM).setCellStyle(theme.weekOrdGap);
-        BnOutSheetTheme.setBlockRowHeights(sheet, baseRow);
+        BnOutSheetTheme.setBlockRowHeights(sheet, baseRow, blockSize);
     }
 
     private static void stampModelSheet(Sheet sheet, String modelKey, BnOutSheetTheme theme) {
@@ -531,14 +651,17 @@ public final class BnIntegrateExporter {
     /**
      * 制程组头仅来自投产计划该机种行；可补标准制程（PCBA/COC/CB…）且 BOM 有料但计划未写的一档。
      * 不为 BOM 杂项制程（如「包装」）单独开黄行组头——避免计划无此行却引用错误周量。
+     * 合并 Sheet：按组内机种计划行顺序并集制程。
      */
-    private static List<String> fullProcOrder(BnExportContext ctx, String modelKey,
+    private static List<String> fullProcOrder(BnExportContext ctx, List<String> sheetModels,
                                               Map<String, List<BnExportContext.MaterialBlock>> procItems) {
         List<String> out = new ArrayList<>();
         Set<String> added = new LinkedHashSet<>();
-        for (String proc : ctx.planProcsInOrder(modelKey)) {
-            if (added.add(proc)) {
-                out.add(proc);
+        for (String modelKey : sheetModels) {
+            for (String proc : ctx.planProcsInOrder(modelKey)) {
+                if (added.add(proc)) {
+                    out.add(proc);
+                }
             }
         }
         for (String canon : BnOutLayout.canonPlanProcs()) {
@@ -560,13 +683,18 @@ public final class BnIntegrateExporter {
         }
     }
 
-    private static String sharedUsageLabel(BnDemandSummaryValues demandSummary, String pn, String modelKey) {
+    private static String sharedUsageLabel(BnDemandSummaryValues demandSummary, String pn,
+                                           List<String> sheetModels) {
+        Set<String> sheet = new LinkedHashSet<>(sheetModels);
+        int inSheet = 0;
         for (String model : demandSummary.modelsForBomPn(pn)) {
-            if (!modelKey.equals(model)) {
+            if (sheet.contains(model)) {
+                inSheet++;
+            } else {
                 return "公用";
             }
         }
-        return "专用";
+        return inSheet > 1 ? "公用" : "专用";
     }
 
     private static String uniqueSheetName(SXSSFWorkbook wb, String base) {

@@ -47,10 +47,8 @@ final class PpExportZipPost {
                 }
             }
         }
-        PpVersionPeriodLayout.Context layout = PpVersionPeriodLayout.fromVersion(versionNo);
-        if (layout.periodFoldEnabled()) {
-            PpExportWeekOutline.apply(zip, layout.periodFoldFrom());
-        }
+        PpExportSummarySheets.applyZip(zip);
+        PpExportWeekOutline.apply(zip, PpWeekWindow.editableFrom(PpWeekWindow.today()));
         byte[] styles = zip.get("xl/styles.xml");
         if (styles != null) {
             byte[] normalized = normalizeStylesXml(styles);

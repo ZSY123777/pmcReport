@@ -404,13 +404,28 @@ final class PvaWorkbookLogic {
         LinkedHashMap<String, String> unique = new LinkedHashMap<String, String>();
         for (String name : names) {
             Map<String, String> project = findProject(projectByKey, name);
-            String no = text(project.get("projectNo"));
-            String key = no.isEmpty() ? ":" + name : no.toUpperCase();
+            String display = firstNonEmpty(text(project.get("name")), name);
+            String key = projectRollupKey(project, display);
             if (!unique.containsKey(key)) {
-                unique.put(key, firstNonEmpty(text(project.get("name")), name));
+                unique.put(key, display);
             }
         }
         return new ArrayList<String>(unique.values());
+    }
+
+    /**
+     * 分类/分析明细去重键：正常项目号只按号；占位号（如 TBD）同一号对应多个清单名，必须「项目号+清单名」各一行。
+     */
+    private static String projectRollupKey(Map<String, String> project, String displayName) {
+        String no = text(project.get("projectNo"));
+        String display = text(displayName);
+        if (no.isEmpty()) {
+            return ":" + display;
+        }
+        if ("TBD".equalsIgnoreCase(no.trim())) {
+            return "TBD:" + display;
+        }
+        return no.toUpperCase();
     }
 
     private static void appendClassSection(List<Map<String, Object>> rows,

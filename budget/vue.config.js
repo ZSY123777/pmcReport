@@ -406,7 +406,12 @@ module.exports = defineConfig({
         target: 'http://localhost:8082',
         changeOrigin: true,
         timeout: 600000,
-        proxyTimeout: 600000
+        proxyTimeout: 600000,
+        onProxyReq(proxyReq, req) {
+          if (req.url && req.url.includes('/quarterly-report/export-ppt')) {
+            proxyReq.setHeader('Accept-Encoding', 'identity')
+          }
+        }
       },
       '/poi-api': {
         target: 'http://localhost:8081',
