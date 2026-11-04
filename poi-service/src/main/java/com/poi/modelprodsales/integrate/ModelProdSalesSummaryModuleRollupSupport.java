@@ -230,7 +230,7 @@ public final class ModelProdSalesSummaryModuleRollupSupport {
         Cell total = getOrCreate(summary, row0, cols.bridgeTotalCol());
         String first = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthStart());
         String last = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthEnd());
-        total.setCellFormula(ModelProdSalesExcelFormula.sumMonthRangeCoerced(first, last, row0 + 1));
+        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(total, ModelProdSalesExcelFormula.sumMonthRangeCoerced(first, last, row0 + 1));
         return n;
     }
 
@@ -241,7 +241,7 @@ public final class ModelProdSalesSummaryModuleRollupSupport {
                     + ModelProdSalesExcelUtils.colLetterFromIndex(col0) + (ref.row0 + 1));
         }
         Cell cell = getOrCreate(summary, row0, col0);
-        cell.setCellFormula(ModelProdSalesExcelFormula.sumRefsCoerced(refs.toArray(new String[0])));
+        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, ModelProdSalesExcelFormula.sumRefsCoerced(refs.toArray(new String[0])));
     }
 
     private static Map<String, Integer> blockItemRows(List<ModelProdSalesRecord> records, int itemIdx) {

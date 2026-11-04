@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Arrays;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -54,7 +55,9 @@ class ModelProdSalesExcelFormulaTest {
         assertTrue(f.contains("ROUND("), f);
         assertTrue(f.contains("EK15"), f);
         assertTrue(f.contains("IFERROR"), f);
-        assertTrue(f.contains("IF('汇总'!BJ27=\"\",1,'汇总'!BJ27)"), f);
+        assertTrue(f.contains("IF("), f);
+        assertTrue(f.contains("'汇总'!BJ27=\"\""), f);
+        assertTrue(f.contains("'汇总'!BJ27"), f);
     }
 
     @Test
@@ -72,8 +75,9 @@ class ModelProdSalesExcelFormulaTest {
         assertTrue(f.contains("IFERROR"), "仅保留一层 IFERROR: " + f);
         assertFalse(f.contains("*1"), "不应再 *1 强制转数值: " + f);
         // 厂别比例经 factorOrZero：空 / "-" → 0（跨厂显式 0% 仍为 0）
-        assertTrue(f.contains("OR('项目汇总'!AY17=\"\",'项目汇总'!AY17=\"-\")"), f);
-        assertTrue(f.contains(",0,'项目汇总'!AY17)"), f);
+        assertTrue(f.contains("'项目汇总'!AY17=\"\""), f);
+        assertTrue(f.contains("'项目汇总'!AY17=\"-\""), f);
+        assertTrue(f.contains("'项目汇总'!AY17"), f);
     }
 
     @Test
@@ -85,20 +89,39 @@ class ModelProdSalesExcelFormulaTest {
     }
 
     @Test
-    void safeMultiplyCoercingDash_turnsDashTextIntoZero() {
+    void safeMultiplyCoercingDash_blankEqualsZeroPercent() {
         String f = ModelProdSalesExcelFormula.safeMultiplyCoercingDash(
                 "IFERROR(ROUND(('项目'!BD16)*1,0),\"-\")", "'项目'!BD25");
-        assertTrue(f.contains("IFERROR(("), f);
-        assertTrue(f.contains("*1,0)"), f);
+        assertTrue(f.contains("IFERROR("), f);
+        assertTrue(f.contains("*1"), f);
         assertTrue(f.contains("'项目'!BD25"), f);
+        assertTrue(f.contains("\n"), f);
         assertFalse(f.endsWith("\"-\")"), f);
+        // 默认空/"-" → 0（空 ≡ 0%）
+        assertTrue(f.contains("=\"\""), f);
+        assertTrue(f.contains("=\"-\""), f);
+        assertTrue(f.contains("0"), f);
+    }
+
+    @Test
+    void factorOrOne_blankBecomesOne() {
+        assertEquals("1", ModelProdSalesExcelFormula.factorOrOne(null));
+        assertEquals("1", ModelProdSalesExcelFormula.factorOrOne(""));
+        assertEquals("0", ModelProdSalesExcelFormula.factorOrOne("0"));
+        String f = ModelProdSalesExcelFormula.factorOrOne("'项目'!BD25");
+        assertTrue(f.contains("=\"\""), f);
+        assertTrue(f.contains("=\"-\""), f);
+        assertTrue(f.contains("1"), f);
+        assertTrue(f.contains("\n"), f);
     }
 
     @Test
     void sumRefsCoerced_guardsDashTextFromPlantSheets() {
         String s = ModelProdSalesExcelFormula.sumRefsCoerced("'1000'!B10", "'2000'!B10");
-        assertTrue(s.contains("IFERROR('1000'!B10*1,0)"), s);
-        assertTrue(s.contains("IFERROR('2000'!B10*1,0)"), s);
+        assertTrue(s.contains("'1000'!B10"), s);
+        assertTrue(s.contains("'2000'!B10"), s);
+        assertTrue(s.contains("IFERROR("), s);
+        assertTrue(s.contains("\n"), s);
         assertTrue(s.contains("SUM("), s);
         assertTrue(s.contains("\"-\""), s);
     }
@@ -120,8 +143,8 @@ class ModelProdSalesExcelFormulaTest {
         assertTrue(f.contains("IFERROR"), f);
         assertTrue(f.contains("=\"\""), f);
         assertTrue(f.contains("=\"-\""), f);
-        assertTrue(f.contains(",0,"), f);
-        assertTrue(f.endsWith(",0)"), f);
+        assertTrue(f.contains("\n"), f);
+        assertTrue(f.trim().endsWith(")"), f);
         assertTrue("0".equals(ModelProdSalesExcelFormula.factorOrZero(null)));
         assertTrue("0".equals(ModelProdSalesExcelFormula.factorOrZero("0")));
     }

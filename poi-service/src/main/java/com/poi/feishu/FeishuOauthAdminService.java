@@ -8,13 +8,18 @@ import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.poi.entity.FeishuOauthUser;
+import com.poi.entity.FileVaultUser;
 import com.poi.mapper.FeishuOauthUserMapper;
+import com.poi.mapper.FileVaultUserMapper;
 import com.poi.service.FileVaultAuthService;
+import com.poi.service.PortalAccessService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,7 +42,11 @@ public class FeishuOauthAdminService {
     @Autowired
     private FeishuOauthUserMapper feishuOauthUserMapper;
     @Autowired
+    private FileVaultUserMapper fileVaultUserMapper;
+    @Autowired
     private FileVaultAuthService fileVaultAuthService;
+    @Autowired
+    private PortalAccessService portalAccessService;
 
     public void requireManager(String username) {
         if (!fileVaultAuthService.isManager(username)) {
@@ -156,6 +165,130 @@ public class FeishuOauthAdminService {
         return list;
     }
 
+    /**
+     * 按飞书姓名自动绑定同名系统用户（仅未绑定、且系统账号未占用其他 open_id）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> autoBindByName() {
+        List<FeishuOauthUser> all = feishuOauthUserMapper.selectList(null);
+        int bound = 0;
+        int skipped = 0;
+        int conflict = 0;
+        List<String> details = new ArrayList<>();
+        if (all != null) {
+            for (FeishuOauthUser p : all) {
+                if (p == null || p.getVaultUserId() != null) {
+                    skipped++;
+                    continue;
+                }
+                if (!StringUtils.hasText(p.getName())) {
+                    skipped++;
+                    continue;
+                }
+                try {
+                    bindVaultUser(p.getId(), p.getName().trim());
+                    bound++;
+                    details.add((p.getName() == null ? "?" : p.getName()) + "→已绑定");
+                } catch (IllegalArgumentException | IllegalStateException e) {
+                    conflict++;
+                    details.add((p.getName() == null ? "?" : p.getName()) + "→" + e.getMessage());
+                }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("bound", bound);
+        out.put("skipped", skipped);
+        out.put("conflict", conflict);
+        out.put("details", details.size() > 40 ? details.subList(0, 40) : details);
+        return out;
+    }
+
+    /** 把已绑定档案的 open_id 写回系统用户 userid（供推送/@人） */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> syncOpenIdsToVaultUsers() {
+        List<FeishuOauthUser> all = feishuOauthUserMapper.selectList(
+                new LambdaQueryWrapper<FeishuOauthUser>().isNotNull(FeishuOauthUser::getVaultUserId));
+        int updated = 0;
+        int skipped = 0;
+        if (all != null) {
+            for (FeishuOauthUser p : all) {
+                if (p == null || p.getVaultUserId() == null || !StringUtils.hasText(p.getOpenId())) {
+                    skipped++;
+                    continue;
+                }
+                FileVaultUser v = fileVaultUserMapper.selectById(p.getVaultUserId());
+                if (v == null) {
+                    skipped++;
+                    continue;
+                }
+                if (p.getOpenId().equals(v.getUserid())) {
+                    skipped++;
+                    continue;
+                }
+                v.setUserid(p.getOpenId().trim());
+                v.setUpdatedAt(LocalDateTime.now());
+                fileVaultUserMapper.updateById(v);
+                updated++;
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("updated", updated);
+        out.put("skipped", skipped);
+        return out;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> unbindVaultUser(long oauthUserId) {
+        FeishuOauthUser profile = feishuOauthUserMapper.selectById(oauthUserId);
+        if (profile == null) {
+            throw new IllegalArgumentException("飞书档案不存在");
+        }
+        Long old = profile.getVaultUserId();
+        profile.setVaultUserId(null);
+        profile.setUpdatedAt(LocalDateTime.now());
+        feishuOauthUserMapper.updateById(profile);
+        // 不自动清空 vault.userid，避免误伤推送；需要时可手工改
+        Map<String, Object> out = toUserRow(profile);
+        out.put("unboundFromVaultUserId", old);
+        return out;
+    }
+
+    /**
+     * 将飞书档案绑定到系统用户（按姓名）。绑定后飞书登录签发该用户的 token / 角色。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> bindVaultUser(long oauthUserId, String vaultUsername) {
+        if (!StringUtils.hasText(vaultUsername)) {
+            throw new IllegalArgumentException("请填写要绑定的系统用户姓名");
+        }
+        FeishuOauthUser profile = feishuOauthUserMapper.selectById(oauthUserId);
+        if (profile == null) {
+            throw new IllegalArgumentException("飞书档案不存在");
+        }
+        String name = vaultUsername.trim();
+        FileVaultUser vault = FeishuVaultNameMatch.findVaultUserByFeishuName(fileVaultUserMapper, name);
+        if (vault == null) {
+            throw new IllegalArgumentException(
+                    "系统中不存在与「" + name + "」同名的用户（姓名一致才算同一人），请先在用户管理中创建");
+        }
+        if (Boolean.FALSE.equals(vault.getEnabled())) {
+            throw new IllegalArgumentException("系统用户「" + vault.getUsername() + "」已禁用");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        profile.setVaultUserId(vault.getId());
+        profile.setUpdatedAt(now);
+        feishuOauthUserMapper.updateById(profile);
+        if (StringUtils.hasText(profile.getOpenId()) && !profile.getOpenId().equals(vault.getUserid())) {
+            vault.setUserid(profile.getOpenId());
+            vault.setUpdatedAt(now);
+            fileVaultUserMapper.updateById(vault);
+        }
+        Map<String, Object> out = toUserRow(profile);
+        out.put("vaultUsername", vault.getUsername());
+        out.put("bound", true);
+        return out;
+    }
+
     private Map<String, Object> toUserRow(FeishuOauthUser u) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", u.getId());
@@ -169,6 +302,31 @@ public class FeishuOauthAdminService {
         m.put("mobile", u.getMobile());
         m.put("employeeNo", u.getEmployeeNo());
         m.put("vaultUserId", u.getVaultUserId());
+        String vaultUsername = null;
+        String roleLabel = "未绑定";
+        if (u.getVaultUserId() != null) {
+            try {
+                FileVaultUser v = fileVaultUserMapper.selectById(u.getVaultUserId());
+                if (v != null) {
+                    vaultUsername = v.getUsername();
+                    try {
+                        Map<String, Object> access = portalAccessService.sessionAccessSummary(vaultUsername);
+                        Object label = access == null ? null : access.get("roleLabel");
+                        if (label != null && StringUtils.hasText(String.valueOf(label))) {
+                            roleLabel = String.valueOf(label);
+                        } else {
+                            roleLabel = fileVaultAuthService.isManager(vaultUsername) ? "超级管理员" : "普通用户";
+                        }
+                    } catch (Exception e) {
+                        roleLabel = fileVaultAuthService.isManager(vaultUsername) ? "超级管理员" : "普通用户";
+                    }
+                }
+            } catch (Exception ignored) {
+                /* ignore */
+            }
+        }
+        m.put("vaultUsername", vaultUsername);
+        m.put("roleLabel", roleLabel);
         m.put("lastLoginAt", u.getLastLoginAt() == null ? null : u.getLastLoginAt().toString().replace('T', ' '));
         m.put("createdAt", u.getCreatedAt() == null ? null : u.getCreatedAt().toString().replace('T', ' '));
         return m;

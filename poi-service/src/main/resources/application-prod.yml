@@ -98,6 +98,7 @@ md:
 # 飞书：外发泰国「打开单据」必须用生产前端地址（勿用 localhost）
 feishu:
   notify:
+    link-base: ${FEISHU_NOTIFY_LINK_BASE:https://rdpmc.apps.innolight.com:18888/main/}
     outth-form:
       form-link-base: ${OUTTH_FORM_LINK_BASE:http://10.162.122.141/outTH/}
   oauth:

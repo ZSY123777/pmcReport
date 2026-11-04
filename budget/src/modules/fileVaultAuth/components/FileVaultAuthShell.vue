@@ -13,8 +13,12 @@
           <div v-if="authenticated" class="header-user">
             <el-dropdown trigger="click" @command="onUserCommand">
               <span class="user-trigger">
-                <span class="user-avatar">{{ userInitial }}</span>
-                <span class="user-name">{{ authUsername }}</span>
+                <img v-if="authAvatarUrl" :src="authAvatarUrl" class="user-avatar-img" alt="" />
+                <span v-else class="user-avatar">{{ userInitial }}</span>
+                <span class="user-meta">
+                  <span class="user-name">{{ authUsername }}</span>
+                  <span class="user-role">{{ authRoleLabel }}</span>
+                </span>
                 <span class="user-caret">▾</span>
               </span>
               <template #dropdown>
@@ -89,19 +93,52 @@
       </el-dialog>
     </div>
 
-    <div v-if="!authenticated" class="auth-mask">
-      <div v-if="sessionRestoring" class="auth-restoring">
-        <el-icon class="is-loading"><Loading /></el-icon>
-        <span>正在恢复登录…</span>
+    <div v-if="!authenticated" class="auth-gate">
+      <div class="auth-gate-bg" aria-hidden="true">
+        <div class="auth-gate-grid" />
+        <div class="auth-gate-orb auth-gate-orb-a" />
+        <div class="auth-gate-orb auth-gate-orb-b" />
+        <div class="auth-gate-scan" />
       </div>
-      <div v-else class="auth-panel auth-panel-solo">
-        <div class="auth-panel-main">
-          <div class="auth-title">{{ loginTitle }}</div>
-          <div class="auth-desc">请输入真实姓名与密码</div>
+      <div v-if="sessionRestoring" class="auth-restoring auth-gate-card">
+        <el-icon class="is-loading"><Loading /></el-icon>
+        <span>正在同步会话与权限…</span>
+      </div>
+      <div v-else class="auth-gate-card">
+        <div class="auth-gate-brand">
+          <div class="auth-gate-mark">PMC</div>
+          <h1 class="auth-gate-title">{{ loginTitle }}</h1>
+          <p class="auth-gate-sub">企业身份接入 · 统一 Token · 角色权限同步</p>
+        </div>
+
+        <button
+          v-if="feishuLoginAvailable"
+          type="button"
+          class="auth-gate-primary"
+          :disabled="feishuLoginLoading"
+          @click="startFeishuLogin"
+        >
+          <span class="auth-gate-primary-glow" aria-hidden="true" />
+          <span class="auth-gate-primary-label">
+            {{ feishuLoginLoading ? '正在跳转飞书…' : '飞书一键进入' }}
+          </span>
+          <span class="auth-gate-primary-hint">姓名与系统用户一致即同一人 · 对齐角色菜单</span>
+        </button>
+        <p v-else class="auth-gate-feishu-off">飞书登录未启用，请使用凭证通道</p>
+
+        <div class="auth-gate-rail">
+          <button type="button" class="auth-gate-rail-btn" @click="classicOpen = !classicOpen">
+            {{ classicOpen ? '收起凭证登录' : '凭证登录通道' }}
+          </button>
+          <button type="button" class="auth-gate-rail-btn" @click="openRegister">注册账号</button>
+        </div>
+
+        <div v-show="classicOpen" class="auth-gate-classic">
           <el-input
             v-model="loginName"
             placeholder="姓名"
             clearable
+            class="auth-gate-input"
             @keyup.enter="focusPassword"
           />
           <el-input
@@ -109,28 +146,25 @@
             v-model="loginPassword"
             type="password"
             show-password
-            placeholder="请输入密码"
-            class="auth-pwd"
+            placeholder="密码"
+            class="auth-gate-input"
             @keyup.enter="submitLogin"
           />
-          <div v-if="loginError" class="auth-error">{{ loginError }}</div>
-          <el-button type="primary" class="auth-btn" :loading="loginLoading" @click="submitLogin">
-            登录
-          </el-button>
-          <div v-if="feishuLoginAvailable" class="auth-divider">
-            <span>或</span>
-          </div>
-          <el-button
-            v-if="feishuLoginAvailable"
-            class="auth-btn auth-feishu-btn"
-            :loading="feishuLoginLoading"
-            @click="startFeishuLogin"
+          <button
+            type="button"
+            class="auth-gate-secondary"
+            :disabled="loginLoading"
+            @click="submitLogin"
           >
-            飞书授权登录
-          </el-button>
-          <el-button class="auth-link-btn" text type="primary" @click="openRegister">
-            没有账号？注册
-          </el-button>
+            {{ loginLoading ? '校验中…' : '凭证登录' }}
+          </button>
+        </div>
+
+        <div v-if="loginError" class="auth-gate-error">{{ loginError }}</div>
+        <div class="auth-gate-foot">
+          <span>SESSION</span>
+          <span>ROLE · TOKEN</span>
+          <span>FEISHU OAUTH</span>
         </div>
       </div>
     </div>
@@ -229,6 +263,8 @@ import { ElMessage } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
 import {
   clearAuth,
+  getAvatarUrl,
+  getRoleLabel,
   getUsername,
   isLoggedIn,
   isManager as readIsManager,
@@ -281,6 +317,11 @@ const emit = defineEmits(['ready', 'logout', 'audit', 'page-admin'])
 const sessionRestoring = ref(true)
 const authUsername = ref(getUsername())
 const authIsManager = ref(readIsManager())
+const authRoleLabel = ref(getRoleLabel() || (readIsManager() ? '超级管理员' : '普通用户'))
+const authAvatarUrl = ref(getAvatarUrl())
+const authPageKeys = ref([])
+const authRoleIds = ref([])
+const classicOpen = ref(false)
 /** 防止「恢复会话」异步结果覆盖已成功的登录态 */
 let restoreSeq = 0
 /** 避免父页同步与本地恢复重复触发 ready */
@@ -332,6 +373,11 @@ function requestParentAuth() {
 function acceptRestoredUser(data, fallbackName = '') {
   authUsername.value = data?.username || fallbackName || getUsername()
   authIsManager.value = !!(data?.isManager ?? readIsManager())
+  authRoleLabel.value =
+    data?.roleLabel || (authIsManager.value ? '超级管理员' : '普通用户')
+  authAvatarUrl.value = data?.avatarUrl || getAvatarUrl() || ''
+  authPageKeys.value = Array.isArray(data?.pageKeys) ? [...data.pageKeys] : []
+  authRoleIds.value = Array.isArray(data?.roleIds) ? [...data.roleIds] : []
   if (data?.mustChangePassword) {
     openForcePassword('')
     settleParentAuthWaiters(false)
@@ -502,6 +548,10 @@ function syncModelsFromAuth() {
 function clearModels() {
   authUsername.value = ''
   authIsManager.value = false
+  authRoleLabel.value = '普通用户'
+  authAvatarUrl.value = ''
+  authPageKeys.value = []
+  authRoleIds.value = []
   username.value = ''
   isManager.value = false
   authenticated.value = false
@@ -554,13 +604,16 @@ function resetProfileForm() {
 }
 
 function emitReady() {
-  const key = `${String(authUsername.value || '').trim()}|${authIsManager.value ? 1 : 0}`
+  const key = `${String(authUsername.value || '').trim()}|${authIsManager.value ? 1 : 0}|${authPageKeys.value.join(',')}`
   if (authenticated.value && key && key === lastReadyKey) return
   lastReadyKey = key
   nextTick(() => {
     emit('ready', {
       username: authUsername.value,
-      isManager: authIsManager.value
+      isManager: authIsManager.value,
+      roleLabel: authRoleLabel.value,
+      pageKeys: [...authPageKeys.value],
+      roleIds: [...authRoleIds.value]
     })
   })
 }
@@ -587,6 +640,10 @@ async function submitLogin() {
     restoreSeq += 1
     authUsername.value = data.username || name
     authIsManager.value = !!data.isManager
+    authRoleLabel.value = data?.roleLabel || (authIsManager.value ? '超级管理员' : '普通用户')
+    authAvatarUrl.value = data?.avatarUrl || ''
+    authPageKeys.value = Array.isArray(data?.pageKeys) ? [...data.pageKeys] : []
+    authRoleIds.value = Array.isArray(data?.roleIds) ? [...data.roleIds] : []
     loginPassword.value = ''
     loginError.value = ''
     if (data?.mustChangePassword) {
@@ -811,16 +868,20 @@ async function loadFeishuLoginStatus() {
     const st = await fetchFeishuLoginStatus()
     feishuLoginAvailable.value = !!st?.enabled
     feishuLoginConfigured.value = !!st?.configured
+    if (!feishuLoginAvailable.value) {
+      classicOpen.value = true
+    }
   } catch {
     feishuLoginAvailable.value = false
     feishuLoginConfigured.value = false
+    classicOpen.value = true
   }
 }
 
 function startFeishuLogin() {
   loginError.value = ''
   if (!feishuLoginConfigured.value) {
-    loginError.value = '飞书登录未配置 App ID/Secret，请在 local-app-secrets 填写 FEISHU_OAUTH_APP_ID/SECRET（或 FEISHU_DM_*），并在飞书后台配置回调地址'
+    loginError.value = '飞书登录未配置 App ID/Secret。本地填 local-app-secrets.env，正式填 prod-app-secrets.env（FEISHU_OAUTH_APP_ID/SECRET 或 FEISHU_DM_*），并在飞书后台登记正式回调地址'
     return
   }
   feishuLoginLoading.value = true
@@ -855,7 +916,8 @@ async function consumeFeishuCallbackIfAny() {
     const data = await consumeFeishuTicket(ticket)
     stripFeishuQueryParams()
     acceptRestoredUser(data)
-    ElMessage.success('飞书登录成功')
+    const role = data?.roleLabel || (data?.isManager ? '超级管理员' : '普通用户')
+    ElMessage.success(`飞书登录成功 · ${role}`)
     return true
   } catch (e) {
     stripFeishuQueryParams()
@@ -959,7 +1021,19 @@ function onAuthExpiredFromApi() {
   if (embedInParent) notifyParentAuthExpired()
 }
 
+function ensureGateFonts() {
+  if (typeof document === 'undefined') return
+  if (document.getElementById('fv-auth-gate-fonts')) return
+  const link = document.createElement('link')
+  link.id = 'fv-auth-gate-fonts'
+  link.rel = 'stylesheet'
+  link.href =
+    'https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700&family=Sora:wght@400;600;700&display=swap'
+  document.head.appendChild(link)
+}
+
 onMounted(() => {
+  ensureGateFonts()
   if (embedInParent) {
     parentAuthListening = true
     window.addEventListener('message', onParentAuthMessage)
@@ -1090,10 +1164,16 @@ defineExpose({ tryRestoreSession, handleLogout })
   border-color: #e8ecf1;
 }
 
-.user-avatar {
+.user-avatar,
+.user-avatar-img {
   width: 28px;
   height: 28px;
   border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.user-avatar {
   background: linear-gradient(135deg, #0d9488, #14b8a6);
   color: #fff;
   font-size: 12px;
@@ -1103,13 +1183,27 @@ defineExpose({ tryRestoreSession, handleLogout })
   justify-content: center;
 }
 
+.user-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  line-height: 1.2;
+}
+
 .user-name {
-  max-width: 100px;
+  max-width: 110px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 500;
-  color: #475569;
+  font-weight: 600;
+  color: #334155;
+}
+
+.user-role {
+  font-size: 11px;
+  color: #0f766e;
+  letter-spacing: 0.02em;
 }
 
 .user-caret {
@@ -1117,28 +1211,294 @@ defineExpose({ tryRestoreSession, handleLogout })
   color: #cbd5e1;
 }
 
-.auth-mask {
+.auth-gate {
+  --gate-ink: #e8f7ff;
+  --gate-muted: #8fb3c9;
+  --gate-accent: #3ee0c5;
+  --gate-steel: #5b9dff;
+  --gate-bg: #060a12;
   position: fixed;
   inset: 0;
   z-index: 2000;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(15, 23, 42, 0.25);
-  backdrop-filter: blur(4px);
-  padding: 16px;
+  padding: 24px 16px;
+  background: var(--gate-bg);
+  font-family: 'Sora', 'Segoe UI', sans-serif;
+  overflow: hidden;
 }
 
-.auth-restoring {
+.auth-gate-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.auth-gate-grid {
+  position: absolute;
+  inset: -20%;
+  background-image:
+    linear-gradient(rgba(94, 157, 255, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(94, 157, 255, 0.07) 1px, transparent 1px);
+  background-size: 48px 48px;
+  transform: perspective(600px) rotateX(58deg) translateY(-12%);
+  mask-image: radial-gradient(ellipse at center, #000 20%, transparent 72%);
+}
+
+.auth-gate-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(40px);
+  opacity: 0.55;
+}
+
+.auth-gate-orb-a {
+  width: 340px;
+  height: 340px;
+  left: -80px;
+  bottom: -60px;
+  background: radial-gradient(circle, rgba(62, 224, 197, 0.45), transparent 70%);
+}
+
+.auth-gate-orb-b {
+  width: 280px;
+  height: 280px;
+  right: -40px;
+  top: -40px;
+  background: radial-gradient(circle, rgba(91, 157, 255, 0.4), transparent 70%);
+}
+
+.auth-gate-scan {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 120px;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    rgba(62, 224, 197, 0.08),
+    transparent
+  );
+  animation: auth-gate-scan 7s ease-in-out infinite;
+}
+
+@keyframes auth-gate-scan {
+  0% { top: -20%; }
+  100% { top: 110%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-gate-scan { animation: none; opacity: 0; }
+}
+
+.auth-gate-card {
+  position: relative;
+  z-index: 1;
+  width: min(440px, 100%);
+  padding: 36px 32px 28px;
+  border-radius: 20px;
+  background: linear-gradient(160deg, rgba(14, 24, 40, 0.92), rgba(8, 14, 24, 0.88));
+  border: 1px solid rgba(94, 157, 255, 0.28);
+  box-shadow:
+    0 0 0 1px rgba(62, 224, 197, 0.08) inset,
+    0 24px 80px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(16px);
+  color: var(--gate-ink);
+}
+
+.auth-restoring.auth-gate-card {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 18px 24px;
-  background: #fff;
-  border-radius: 12px;
-  color: #64748b;
+  justify-content: center;
+  gap: 12px;
+  padding: 28px 32px;
+  color: var(--gate-muted);
   font-size: 14px;
-  box-shadow: 0 8px 32px rgba(15, 23, 42, 0.1);
+}
+
+.auth-gate-brand {
+  margin-bottom: 28px;
+}
+
+.auth-gate-mark {
+  display: inline-block;
+  font-family: 'Orbitron', 'Sora', sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  color: var(--gate-accent);
+  margin-bottom: 14px;
+  padding: 4px 10px;
+  border: 1px solid rgba(62, 224, 197, 0.35);
+  border-radius: 999px;
+  background: rgba(62, 224, 197, 0.08);
+}
+
+.auth-gate-title {
+  margin: 0 0 10px;
+  font-family: 'Orbitron', 'Sora', sans-serif;
+  font-size: clamp(22px, 4vw, 28px);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.25;
+  color: #f2fbff;
+}
+
+.auth-gate-sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--gate-muted);
+}
+
+.auth-gate-primary {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 18px 20px;
+  border: 1px solid rgba(62, 224, 197, 0.45);
+  border-radius: 14px;
+  background: linear-gradient(120deg, rgba(62, 224, 197, 0.18), rgba(91, 157, 255, 0.14));
+  color: #f4fffc;
+  cursor: pointer;
+  overflow: hidden;
+  text-align: left;
+  transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+
+.auth-gate-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: rgba(62, 224, 197, 0.75);
+}
+
+.auth-gate-primary:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.auth-gate-primary-glow {
+  position: absolute;
+  inset: auto -20% -40% auto;
+  width: 160px;
+  height: 160px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(62, 224, 197, 0.35), transparent 70%);
+  pointer-events: none;
+}
+
+.auth-gate-primary-label {
+  position: relative;
+  font-family: 'Orbitron', 'Sora', sans-serif;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.auth-gate-primary-hint {
+  position: relative;
+  font-size: 12px;
+  color: rgba(232, 247, 255, 0.72);
+}
+
+.auth-gate-feishu-off {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px dashed rgba(143, 179, 201, 0.35);
+  color: var(--gate-muted);
+  font-size: 13px;
+}
+
+.auth-gate-rail {
+  display: flex;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.auth-gate-rail-btn {
+  flex: 1;
+  appearance: none;
+  border: 1px solid rgba(94, 157, 255, 0.28);
+  background: rgba(12, 22, 38, 0.7);
+  color: var(--gate-muted);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.auth-gate-rail-btn:hover {
+  color: var(--gate-ink);
+  border-color: rgba(94, 157, 255, 0.55);
+  background: rgba(20, 36, 58, 0.9);
+}
+
+.auth-gate-classic {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(94, 157, 255, 0.18);
+}
+
+.auth-gate-input :deep(.el-input__wrapper) {
+  background: rgba(6, 12, 22, 0.85) !important;
+  box-shadow: 0 0 0 1px rgba(94, 157, 255, 0.28) inset !important;
+  border-radius: 10px;
+}
+
+.auth-gate-input :deep(.el-input__inner) {
+  color: #e8f7ff !important;
+}
+
+.auth-gate-secondary {
+  appearance: none;
+  width: 100%;
+  margin-top: 4px;
+  height: 42px;
+  border-radius: 10px;
+  border: 1px solid rgba(91, 157, 255, 0.45);
+  background: rgba(91, 157, 255, 0.16);
+  color: #eaf3ff;
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.auth-gate-secondary:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.auth-gate-error {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(248, 113, 113, 0.12);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  color: #fecaca;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.auth-gate-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(94, 157, 255, 0.14);
+  font-family: 'Orbitron', monospace;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: rgba(143, 179, 201, 0.55);
 }
 
 .auth-panel,

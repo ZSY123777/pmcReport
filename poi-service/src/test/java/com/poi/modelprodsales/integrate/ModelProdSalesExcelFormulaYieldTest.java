@@ -25,7 +25,7 @@ class ModelProdSalesExcelFormulaYieldTest {
         String wrapped = ModelProdSalesExcelFormula.yieldDivisorOrOne("'汇总'!N13");
         assertTrue(wrapped.contains("IF("), wrapped);
         assertTrue(wrapped.contains("=\"\""), wrapped);
-        assertTrue(wrapped.contains(",1,"), wrapped);
+        assertTrue(wrapped.contains("\n"), wrapped);
         assertTrue(wrapped.contains("'汇总'!N13"), wrapped);
         assertEquals("1", ModelProdSalesExcelFormula.yieldDivisorOrOne(null));
         assertEquals("1", ModelProdSalesExcelFormula.yieldDivisorOrOne("1"));

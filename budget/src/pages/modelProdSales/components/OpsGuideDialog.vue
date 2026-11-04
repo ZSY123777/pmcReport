@@ -368,14 +368,22 @@
               </tr>
               <tr>
                 <td class="col-item">Optics良率<br>Module 良率</td>
-                <td class="col-src">手填百分比。填 90% 或 0.9 都可以，生成后显示 90%。</td>
-                <td class="col-formula">投产计划-DP 的除数。模块投入乘光学良率，模块产出乘模块良率。空着按 1。</td>
+                <td class="col-src">手填百分比。填 90% 或 0.9 都可以，生成后显示 90%。空着按 1。</td>
+                <td class="col-formula">
+                  具体取哪一周，见下方「厂别表 · 每一类别」：
+                  DP 的光良率取 <strong>DP 结果周</strong>，模良率取 <strong>销售周往前 |模周期|</strong>；
+                  模块投入取 <strong>源周</strong> 光良率；模块产出取 <strong>源周</strong> 模良率。
+                </td>
                 <td class="col-check">参与公式计算；BN-DP 对比时两侧空/0 均按 0。</td>
               </tr>
               <tr>
                 <td class="col-item">Optics 周期<br>Module 周期</td>
                 <td class="col-src">手填周数。填 4 和 -4 一样，计算时取绝对值。字色为橙色。</td>
-                <td class="col-formula">DP 提前周数 = |光周期| + |模周期|。模块投入按 |光周期| 往前取源周，模块产出按 |模周期| 往前取源周。</td>
+                <td class="col-formula">
+                  DP 的 lead = |光| + |模|（可再 +1，见厂别表 DP 行）。
+                  模块投入用 |光周期| 定源周；模块产出用 |模周期| 定源周；
+                  DP 的模良率再按 |模周期| 从销售周往前取。
+                </td>
                 <td class="col-check">无单独校验。</td>
               </tr>
               <tr>
@@ -386,9 +394,9 @@
               </tr>
               <tr>
                 <td class="col-item">Module 投产厂别<br>(1000 / 2000 / 5000 / 6000)</td>
-                <td class="col-src">手填百分比。空或「-」按 0。</td>
+                <td class="col-src">手填百分比。空或「-」按 0%（与光学厂别比例一致）。显式 0% 仍为 0。</td>
                 <td class="col-formula">模块投入乘本厂这一行。跨厂比较「光学够不够、模块够不够」时也读这一行。</td>
-                <td class="col-check">无单独校验。</td>
+                <td class="col-check">无单独校验。不填则该厂该周模块投入为 0。</td>
               </tr>
             </tbody>
           </table>
@@ -402,24 +410,37 @@
         <section id="g-plant" class="guide-sec">
           <h4>厂别表 · 每一类别</h4>
           <p class="guide-lead">
-            Sheet「1000 / 2000 / 5000 / 6000」。数量源来自 Sheet「项目」（旧文件可能仍叫「项目汇总」）。
-            先算周，月 = 该月四周之和。「项目」表头全是周，公式直接引用对应周，不再把月均分成四周。1000 / 2000 / 5000 / 6000 都会生成，没有数据的厂只留表头。公式版厂别表保留活公式，数据版厂别表落成数值。「汇总」和「集团汇总」两种版本都保留公式。
+            Sheet「1000 / 2000 / 5000 / 6000」。每个项目一套 8 行类别。数量源来自 Sheet「项目」（旧名可能仍叫「项目汇总」）。
+            <strong>先写周，月 = 该月四周之和。</strong>
+            「项目」动态表头全是周，公式直接引对应周。四个厂别 Sheet 都会生成；没数据的厂只留表头。
+            公式版厂别表保留活公式，数据版厂别表落成数值。「汇总」「集团汇总」两种版本都保留公式。
           </p>
-          <table class="guide-table guide-table--compact mps-row-table">
+
+          <p class="guide-note">
+            <strong>怎么读下面这张表：</strong>
+            「值从哪来」= 引用 Sheet「项目」的哪一行；
+            「周怎么算」= 本格公式；
+            「取哪一周」= 销售 / 良率 / 比例各自对齐哪一列（看 DP、投入、产出时最重要）。
+          </p>
+
+          <table class="guide-table guide-table--compact mps-row-table mps-plant-cat-table">
             <thead>
               <tr>
                 <th class="col-item">类别</th>
                 <th class="col-src">值从哪来</th>
-                <th class="col-formula">公式</th>
+                <th class="col-formula">周怎么算 / 取哪一周</th>
                 <th class="col-check">校验</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td class="col-item">销售预测</td>
-                <td class="col-src">「项目」销售预测整额。只有括号厂别等于本厂才写入，其它厂写 0。不乘光学投产厂别比例，也不看量产PC。</td>
-                <td class="col-formula">周 = 「项目」对应周。同 A–R 多套则把各套格子相加。月 = SUM(本月四周)。不匹配的厂整格为 0。无周期偏移。</td>
-                <td class="col-check">生成前校验括号厂别唯一命中。本行不再做大小比较。</td>
+                <td class="col-src">「项目」销售预测整额。只有括号厂别 = 本厂才写入，其它厂写 0。不乘光学投产厂别比例，不看量产PC。</td>
+                <td class="col-formula">
+                  <div>周 = 「项目」同一周销量（同 A–R 多套则相加）。月 = SUM(本月四周)。无周期偏移。</div>
+                  <div class="mps-week-align">取周：本格周 = 销售周。</div>
+                </td>
+                <td class="col-check">生成前校验括号厂别唯一命中。本行不做大小比较。</td>
               </tr>
               <tr>
                 <td class="col-item">PMC回复出货</td>
@@ -429,14 +450,47 @@
               </tr>
               <tr>
                 <td class="col-item">投产计划-DP</td>
-                <td class="col-src">销量取「项目」销售预测全量（不是本厂销售行，本厂销售为 0 也不影响）。良率、周期、光学投产厂别比例取「项目」。</td>
-                <td class="col-formula">周 = ROUND( 销售 ÷ (光学良率 × 模块良率) × 本厂光学投产厂别比例 , 0 )。写在销售周往前 lead 周：lead = |光周期| + |模周期|。同产品至少两个厂，且本厂光学比例有值，并且（模块比例空，或光% &lt; 模%）时 lead 再 +1。多个销售周因不同 lead 落入同一格则相加；销量为 0 的源周不占格。算不出来显示「-」。月 = SUM(四周)。</td>
-                <td class="col-check">写出求值后：仅周列，且只比对<strong>已选月及之后</strong>；同套若「瓶颈投产-物料 &gt; 投产计划-DP」则两行对应格标红（空/0 按 0），生成结束提醒（不中断）。月列/Total 不比。</td>
+                <td class="col-src">
+                  销量取「项目」销售预测<strong>全量</strong>（不是本厂销售行；本厂销售为 0 也不影响）。
+                  良率、周期、光学投产厂别比例取「项目」。
+                </td>
+                <td class="col-formula">
+                  <div>
+                    周 = ROUND( 销售 ÷ (光学良率 × 模块良率) × 本厂光学投产厂别比例 , 0 )。
+                  </div>
+                  <div>
+                    落位：销售在周 S → 写到本格周 <code>S − lead</code>。
+                    <code>lead = |光周期| + |模周期|</code>。
+                    同产品至少两个厂，且本厂光学比例有值，并且（模块比例空，或光% &lt; 模%）时 lead 再 +1。
+                  </div>
+                  <div>
+                    多销售周因不同 lead 落入同一格则相加；销量为 0 的源周不占格。算不出显示「-」。月 = SUM(四周)。
+                  </div>
+                  <div class="mps-week-align">
+                    <strong>取周对照（勿一律用销售周）：</strong>
+                    <ul>
+                      <li>销售 → 销售源周 S</li>
+                      <li>光学良率 → <strong>DP 结果周</strong>（本格周），不是销售周</li>
+                      <li>模块良率 → <strong>销售周 S 往前 |模周期|</strong></li>
+                      <li>光学投产厂别比例 → 销售源周 S</li>
+                    </ul>
+                  </div>
+                </td>
+                <td class="col-check">
+                  写出求值后：仅周列，且只比对<strong>已选月及之后</strong>；
+                  同套若「瓶颈投产-物料 &gt; 投产计划-DP」则两行对应格标红（空/0 按 0），生成结束提醒（不中断）。月列/Total 不比。
+                </td>
               </tr>
               <tr>
                 <td class="col-item">瓶颈投产-物料</td>
-                <td class="col-src">直接填写的数值。生成时按当时「项目」瓶颈 × 本厂 Optics 投产厂别比例落成数，之后可手改。不用周期、不用良率。</td>
-                <td class="col-formula">周、月都是数值，不是公式。月 = 生成时该月四周之和。</td>
+                <td class="col-src">
+                  直接填写的数值。生成时按当时「项目」瓶颈 × 本厂 Optics 投产厂别比例落成数，之后可手改。
+                  不用周期、不用良率。
+                </td>
+                <td class="col-formula">
+                  <div>周、月都是数值，不是公式。月 = 生成时该月四周之和。</div>
+                  <div class="mps-week-align">取周：与销售同一周，不前移。</div>
+                </td>
                 <td class="col-check">写出求值后与「投产计划-DP」同列比较：若更大则两行对应格标红，生成结束提醒。</td>
               </tr>
               <tr>
@@ -447,8 +501,24 @@
               </tr>
               <tr>
                 <td class="col-item">模块投入</td>
-                <td class="col-src">「项目」瓶颈物料 × Optics良率 × 本厂 Module 投产厂别比例。源周按 |Optics 周期| 往前，不读本表瓶颈行。</td>
-                <td class="col-formula">周 = 源周瓶颈 × 光良率 × 模块厂别比例。同一项目有两个及以上厂别时，若有的厂光学产出够、有的厂模块投入不够，不够的厂从当周挪到下一周（只判一次，最后一周无法后移则不挪）。月 = SUM(四周)。</td>
+                <td class="col-src">
+                  「项目」瓶颈物料、Optics良率、本厂 Module 投产厂别比例。
+                  不读本表「瓶颈投产-物料」行。
+                </td>
+                <td class="col-formula">
+                  <div>
+                    周 = <strong>源周</strong>瓶颈 × <strong>源周</strong>光学良率 × <strong>源周</strong>模块厂别比例。
+                  </div>
+                  <div>
+                    源周 = 本格周往前 |Optics 周期|。
+                    模块比例空 /「-」按 0%。
+                    同一项目有两个及以上厂别时：若有的厂光学够、有的厂模块不够，不够的厂可从当周挪到下一周（只判一次；最后一周无法后移则不挪）。
+                    月 = SUM(四周)。
+                  </div>
+                  <div class="mps-week-align">
+                    <strong>取周：瓶颈、光良率、模块厂别比例三者都用同一个源周。</strong>
+                  </div>
+                </td>
                 <td class="col-check">无单独门槛。</td>
               </tr>
               <tr>
@@ -459,13 +529,62 @@
               </tr>
               <tr>
                 <td class="col-item">模块产出</td>
-                <td class="col-src">本表「模块投入」× 「项目」Module 良率。源周按 |Module 周期| 往前。</td>
-                <td class="col-formula">周 = 源周模块投入 × 模块良率。月 = SUM(四周)。</td>
+                <td class="col-src">本表「模块投入」× 「项目」Module 良率。</td>
+                <td class="col-formula">
+                  <div>
+                    周 = <strong>源周</strong>模块投入 × <strong>源周</strong>Module良率。
+                  </div>
+                  <div>
+                    源周 = 本格周往前 |Module 周期|。月 = SUM(四周)。
+                  </div>
+                  <div class="mps-week-align">
+                    <strong>取周：模块投入与 Module良率必须同一源周</strong>（不是随便取一行模良率）。
+                  </div>
+                </td>
                 <td class="col-check">无。</td>
               </tr>
             </tbody>
           </table>
-          <p class="guide-note">表头下的 Total 区：部门列纵向合并；部门右侧到类别前整块合并，显示 Total-厂别。类别右侧每个周/月 = SUMIF(本表类别列, 当前类别, 该列数据区)，把所有项目套的同一类别加总。</p>
+
+          <h5 class="guide-subh">三类取周对照（速查）</h5>
+          <table class="guide-table guide-table--compact mps-week-ref-table">
+            <thead>
+              <tr>
+                <th>本格类别</th>
+                <th>销售 / 物料</th>
+                <th>光学良率</th>
+                <th>模块良率</th>
+                <th>厂别比例</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>投产计划-DP</td>
+                <td>销售源周 S</td>
+                <td><strong>DP 结果周</strong></td>
+                <td><strong>S 往前 |模周期|</strong></td>
+                <td>销售源周 S（光学%）</td>
+              </tr>
+              <tr>
+                <td>模块投入</td>
+                <td>源周瓶颈</td>
+                <td>源周</td>
+                <td>—</td>
+                <td>源周（模块%）</td>
+              </tr>
+              <tr>
+                <td>模块产出</td>
+                <td>源周模块投入</td>
+                <td>—</td>
+                <td>源周</td>
+                <td>—</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="guide-note">
+            表头下的 Total 区：部门列纵向合并；部门右侧到类别前整块合并，显示 Total-厂别。
+            类别右侧每个周/月 = SUMIF(本表类别列, 当前类别, 该列数据区)，把所有项目套的同一类别加总。
+          </p>
         </section>
 
         <section id="g-sumrows" class="guide-sec">
@@ -1538,6 +1657,42 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.55;
   color: #5c564c;
+}
+
+.mps-plant-cat-table .col-formula > div + div {
+  margin-top: 6px;
+}
+
+.mps-week-align {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #fff8e8;
+  border: 1px solid #f0c36d;
+  color: #6b4e16;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.mps-week-align ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.mps-week-align li {
+  margin: 2px 0;
+}
+
+.mps-week-ref-table th,
+.mps-week-ref-table td {
+  text-align: center;
+  vertical-align: middle;
+}
+
+.mps-week-ref-table td:first-child,
+.mps-week-ref-table th:first-child {
+  text-align: left;
+  font-weight: 600;
 }
 
 .guide-content code {

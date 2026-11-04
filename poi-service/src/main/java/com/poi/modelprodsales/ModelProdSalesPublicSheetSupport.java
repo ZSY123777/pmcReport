@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.poi.modelprodsales.integrate.ModelProdSalesExcelFormula;
 
 /**
  * 公共区按 Sheet 拆分 / 合并：上传时抽成单 Sheet 文件覆盖落库，导出时再合并。
@@ -329,7 +330,7 @@ public final class ModelProdSalesPublicSheetSupport {
                     }
                 } catch (Exception ex) {
                     try {
-                        destCell.setCellFormula(srcCell.getCellFormula());
+                        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(destCell, ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(srcCell));
                     } catch (Exception ignored) {
                         destCell.setBlank();
                     }

@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import com.poi.modelprodsales.integrate.ModelProdSalesExcelFormula;
 
 /**
  * 将公共 Excel 与多人个人 Excel 合并为一个临时工作簿，供机种产销引擎统一扫描。
@@ -192,7 +193,7 @@ public final class ModelProdSalesWorkbookMergeSupport {
                 break;
             case FORMULA:
                 try {
-                    destCell.setCellFormula(srcCell.getCellFormula());
+                    ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(destCell, ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(srcCell));
                 } catch (Exception ex) {
                     CellType cached = srcCell.getCachedFormulaResultType();
                     if (cached == CellType.NUMERIC) {

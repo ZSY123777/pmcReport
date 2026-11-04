@@ -461,6 +461,26 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     out.put("loginIp", ip);
     out.put("isManager", isManager(username));
     out.put("mustChangePassword", mustChangePassword);
+    // 与飞书登录 /me 一致：会话带出门户角色与可见页面
+    if (StringUtils.hasText(username) && portalAccessService != null) {
+      try {
+        Map<String, Object> access = portalAccessService.sessionAccessSummary(username.trim());
+        if (access != null) {
+          out.put("pageKeys", access.get("pageKeys"));
+          out.put("roleIds", access.get("roleIds"));
+          out.put("roleNames", access.get("roleNames"));
+          out.put("accessMode", access.get("mode"));
+          if (access.get("roleLabel") != null) {
+            out.put("roleLabel", access.get("roleLabel"));
+          }
+        }
+      } catch (Exception e) {
+        log.warn("登录附带门户角色失败 user={}: {}", username, e.getMessage());
+      }
+    }
+    if (!out.containsKey("roleLabel")) {
+      out.put("roleLabel", Boolean.TRUE.equals(out.get("isManager")) ? "超级管理员" : "普通用户");
+    }
     return out;
   }
 
@@ -546,6 +566,24 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     }
     if (out.get("loginCount") == null && row.getUseCount() != null) {
       out.put("loginCount", row.getUseCount());
+    }
+    // 门户角色 / 可见页面（飞书登录与密码登录统一）
+    String uname = out.get("username") == null ? null : String.valueOf(out.get("username"));
+    if (StringUtils.hasText(uname) && portalAccessService != null) {
+      try {
+        Map<String, Object> access = portalAccessService.sessionAccessSummary(uname.trim());
+        if (access != null) {
+          out.put("pageKeys", access.get("pageKeys"));
+          out.put("roleIds", access.get("roleIds"));
+          out.put("roleNames", access.get("roleNames"));
+          out.put("accessMode", access.get("mode"));
+          if (access.get("roleLabel") != null) {
+            out.put("roleLabel", access.get("roleLabel"));
+          }
+        }
+      } catch (Exception e) {
+        log.warn("读取门户角色失败 user={}: {}", uname, e.getMessage());
+      }
     }
     return out;
   }

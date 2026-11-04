@@ -8,6 +8,7 @@
 #   .\ubuntu-run.ps1 -PvaOnly -SkipFrontend -SkipBuild   # 仅更 pva jar（原 deploy-pva.ps1）
 #   .\ubuntu-run.ps1 -Version 20260831-132045-a1b2c3d  # 仅切换已上传版本
 #   .\ubuntu-run.ps1 -ListVersions      # 查看远端版本列表
+# 只部署 poi（不打前端、不重启 pva）：..\ubuntu-run-poi.bat  /  .\ubuntu-run-poi.ps1
 
 param(
     [string]$Version = "",

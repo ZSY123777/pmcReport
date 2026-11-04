@@ -89,7 +89,7 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
                 if (refs.isEmpty()) {
                     cell.setCellValue(0);
                 } else {
-                    cell.setCellFormula(ModelProdSalesExcelFormula.sumRefsCoerced(
+                    ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, ModelProdSalesExcelFormula.sumRefsCoerced(
                             refs.toArray(new String[0])));
                 }
                 rewritten++;

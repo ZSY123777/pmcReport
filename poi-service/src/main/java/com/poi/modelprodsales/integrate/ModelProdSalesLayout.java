@@ -180,17 +180,17 @@ public final class ModelProdSalesLayout {
     public static final int ITEM_SALES_FORECAST = 0;
     /** PMC回复出货：销售预测 + 业务分类=计划回复 */
     public static final int ITEM_PMC_REPLY = 1;
-    /** 投产计划-DP：厂别=销售/(良率)×光学比例；汇总=SUM(厂别表)；总周期=|光学|+|模块| 往前推 */
+    /** 投产计划-DP：销售÷(光良率×模良率)×光学比例；光良率取 DP 周，模良率取销售周-|模周期|；汇总=SUM(厂别) */
     public static final int ITEM_DP_PLAN = 2;
     /** 瓶颈投产-物料：项目汇总瓶颈 × Optics 投产厂别比例（无周期/良率）；先周后月 */
     public static final int ITEM_BOTTLENECK_MATERIAL = 3;
     /** 瓶颈投产-光学产能：留空 */
     public static final int ITEM_BOTTLENECK_OPTICAL_CAPACITY = 4;
-    /** 模块投入：汇总瓶颈 × Optics良率 × Module 投产厂别比例，按 |Optics 周期| 往前取源（填 4 或 -4 同义）；跨厂缺厂可再延 1 周；先周后月 */
+    /** 模块投入：源周瓶颈 × 源周 Optics良率 × 源周 Module 厂别比例（|Optics 周期| 定源周）；跨厂缺厂可再延 1 周 */
     public static final int ITEM_MODULE_INPUT = 5;
     /** 模块-产能：留空 */
     public static final int ITEM_MODULE_CAPACITY = 6;
-    /** 模块产出：本表模块投入 × Module良率，按 |Module 周期| 往前取源（填正负同义）；先周后月 */
+    /** 模块产出：源周模块投入 × 源周 Module良率（|Module 周期| 定源周） */
     public static final int ITEM_MODULE_OUTPUT = 7;
 
     /**

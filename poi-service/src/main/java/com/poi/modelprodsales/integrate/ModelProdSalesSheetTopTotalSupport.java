@@ -90,13 +90,17 @@ public final class ModelProdSalesSheetTopTotalSupport {
                 Cell cell = getOrCreateCell(row, c);
                 cell.setCellStyle(numStyle);
                 String colLetter = ModelProdSalesExcelUtils.colLetterFromIndex(c);
-                // SUMIF：按本表「类别」列匹配，汇总所有项目套同类别行
-                String formula = "SUMIF($" + catLetter + "$" + dataStartExcel
-                        + ":$" + catLetter + "$" + dataEndExcel
-                        + "," + catLetter + excelRow
-                        + "," + colLetter + "$" + dataStartExcel
-                        + ":" + colLetter + "$" + dataEndExcel + ")";
-                cell.setCellFormula(formula);
+                // SUMIF：按本表「类别」列匹配，汇总所有项目套同类别行（多行错落）
+                String formula = ModelProdSalesExcelFormula.joinLines(
+                        "SUMIF(",
+                        "  $" + catLetter + "$" + dataStartExcel
+                                + ":$" + catLetter + "$" + dataEndExcel + ",",
+                        "  " + catLetter + excelRow + ",",
+                        "  " + colLetter + "$" + dataStartExcel
+                                + ":" + colLetter + "$" + dataEndExcel,
+                        ")"
+                );
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, formula);
             }
         }
     }
@@ -177,7 +181,7 @@ public final class ModelProdSalesSheetTopTotalSupport {
                 to.setCellValue(from.getBooleanCellValue());
                 break;
             case FORMULA:
-                to.setCellFormula(from.getCellFormula());
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(to, ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(from));
                 break;
             case BLANK:
                 to.setBlank();

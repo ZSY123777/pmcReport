@@ -47,7 +47,7 @@ public class FeishuOauthUser {
     @TableField("raw_json")
     private String rawJson;
 
-    /** 关联的 file_vault_user.id（会话账号，与密码账号暂不对齐） */
+    /** 关联的 file_vault_user.id（与密码登录共用同一会话体系） */
     @TableField("vault_user_id")
     private Long vaultUserId;
 

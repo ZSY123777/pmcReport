@@ -176,7 +176,7 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
             if (emptyItem) {
                 total.setCellValue(0);
             } else {
-                total.setCellFormula(sumPlantCells(refs, i, cols.bridgeTotalCol()));
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(total, sumPlantCells(refs, i, cols.bridgeTotalCol()));
             }
 
             // bridge others（当前仅备注）
@@ -242,27 +242,24 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
         if (emptyItem) {
             cell.setCellValue(0);
         } else {
-            cell.setCellFormula(sumPlantCells(refs, itemIdx, col));
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, sumPlantCells(refs, itemIdx, col));
         }
     }
 
     private static String sumPlantCells(List<PlantBlockRef> refs, int itemIdx, int col0) {
-        StringBuilder sb = new StringBuilder();
-        for (PlantBlockRef ref : refs) {
+        if (refs == null || refs.isEmpty()) {
+            return ModelProdSalesExcelFormula.literalDash();
+        }
+        String[] cellRefs = new String[refs.size()];
+        for (int i = 0; i < refs.size(); i++) {
+            PlantBlockRef ref = refs.get(i);
             int excelRow = ref.blockStartRow0 + itemIdx + 1;
             String sheet = "'" + ref.sheetName.replace("'", "''") + "'";
             String cell = ModelProdSalesExcelUtils.cellRef(col0, excelRow);
-            if (sb.length() > 0) {
-                sb.append("+");
-            }
-            // 文本「-」当 0，避免整格变错
-            sb.append(ModelProdSalesExcelFormula.coerceRefToNumber(sheet + "!" + cell));
+            cellRefs[i] = sheet + "!" + cell;
         }
-        if (sb.length() == 0) {
-            return "\"-\"";
-        }
-        // 全 0 显示 -
-        return "IF(" + sb + "=0,\"-\"," + sb + ")";
+        // 文本「-」当 0；全 0 显示「-」；多行错落
+        return ModelProdSalesExcelFormula.sumRefsCoerced(cellRefs);
     }
 
     private static void fillKeys(Sheet sheet, int blockStart, ModelProdSalesRecord record) {

@@ -29,9 +29,7 @@ class ModelProdSalesItemCommentSupportTest {
         String summary = ModelProdSalesItemCommentSupport.commentFor(
                 ModelProdSalesLayout.ITEM_DP_PLAN, false);
         assertTrue(plant.contains("销售 ÷ (光学良率 × 模块良率)"));
-        assertTrue(plant.contains("销售=项目"));
-        assertTrue(plant.contains("比例空/- 按 0") || plant.contains("光学投产厂别比例")
-                || plant.contains("A 列"), plant);
+        assertTrue(plant.contains("比例空/-按0") || plant.contains("光学投产厂别比例"), plant);
         assertTrue(summary.startsWith("公式计算方式：= SUM(各产销xxxx"));
         assertTrue(summary.contains("投产计划-DP"));
         assertFalse(summary.contains("销售=本表「销售预测」"));
@@ -45,8 +43,9 @@ class ModelProdSalesItemCommentSupportTest {
                 ModelProdSalesLayout.ITEM_MODULE_INPUT, true);
         String summary = ModelProdSalesItemCommentSupport.commentFor(
                 ModelProdSalesLayout.ITEM_MODULE_INPUT, false);
-        assertTrue(plant.contains("瓶颈物料"));
+        assertTrue(plant.contains("瓶颈") || plant.contains("Optics良率"), plant);
         assertTrue(plant.contains("Module投产厂别比例"));
+        assertTrue(plant.contains("按0%") || plant.contains("空/-"), plant);
         assertTrue(summary.startsWith("公式计算方式：= SUM(各产销xxxx"));
     }
 

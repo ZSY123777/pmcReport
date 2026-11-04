@@ -10,7 +10,7 @@ $LogDir = Join-Path $ScriptsDir "logs"
 
 $config = Read-DeployConfig
 Test-DeployConfigReady -Config $config -RequireSsh:$false
-Write-Host ("  repo:   {0}" -f $config["_REPO_ROOT]") -ForegroundColor Gray
+Write-Host ("  repo:   {0}" -f $config["_REPO_ROOT"]) -ForegroundColor Gray
 Write-Host ("  agent:  {0}" -f $config["AGENT_DIR"]) -ForegroundColor Gray
 
 if (-not (Test-Path $LogDir)) {

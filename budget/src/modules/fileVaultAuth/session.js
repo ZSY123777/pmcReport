@@ -50,6 +50,9 @@ const USERNAME_KEY = 'budget-fv-auth-username'
 const MANAGER_KEY = 'budget-fv-auth-is-manager'
 const SESSION_KEY = 'budget-fv-auth-session'
 const SAVED_AT_KEY = 'budget-fv-auth-saved-at'
+const ROLE_LABEL_KEY = 'budget-fv-auth-role-label'
+const AVATAR_KEY = 'budget-fv-auth-avatar'
+const LOGIN_METHOD_KEY = 'budget-fv-auth-login-method'
 
 /** 旧版 storage 键（不含当前键） */
 const LEGACY_STORAGE_KEYS = [
@@ -126,14 +129,13 @@ export function isManager() {
   }
 }
 
-export function saveAuth({ username, isManager: mgr, token }) {
+export function saveAuth({ username, isManager: mgr, token, roleLabel, avatarUrl, loginMethod } = {}) {
   clearLegacyStorage()
   try {
     // 清掉 sessionStorage 旧副本，统一落到 localStorage（跨页签 SSO）
-    sessionStorage.removeItem(TOKEN_KEY)
-    sessionStorage.removeItem(USERNAME_KEY)
-    sessionStorage.removeItem(MANAGER_KEY)
-    sessionStorage.removeItem(SESSION_KEY)
+    ;[TOKEN_KEY, USERNAME_KEY, MANAGER_KEY, SESSION_KEY, ROLE_LABEL_KEY, AVATAR_KEY, LOGIN_METHOD_KEY].forEach((key) => {
+      sessionStorage.removeItem(key)
+    })
 
     const store = storage()
     if (!store) return
@@ -142,8 +144,41 @@ export function saveAuth({ username, isManager: mgr, token }) {
     store.setItem(SESSION_KEY, '1')
     store.setItem(SAVED_AT_KEY, String(Date.now()))
     if (token) store.setItem(TOKEN_KEY, token)
+    const role = roleLabel || (mgr ? '超级管理员' : '普通用户')
+    store.setItem(ROLE_LABEL_KEY, role)
+    if (avatarUrl) store.setItem(AVATAR_KEY, String(avatarUrl))
+    else store.removeItem(AVATAR_KEY)
+    if (loginMethod) store.setItem(LOGIN_METHOD_KEY, String(loginMethod))
+    else store.removeItem(LOGIN_METHOD_KEY)
   } catch {
     /* ignore */
+  }
+}
+
+export function getRoleLabel() {
+  if (!ensureNotExpired()) return ''
+  try {
+    return storage()?.getItem(ROLE_LABEL_KEY) || (isManager() ? '超级管理员' : '普通用户')
+  } catch {
+    return ''
+  }
+}
+
+export function getAvatarUrl() {
+  if (!ensureNotExpired()) return ''
+  try {
+    return storage()?.getItem(AVATAR_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function getLoginMethod() {
+  if (!ensureNotExpired()) return ''
+  try {
+    return storage()?.getItem(LOGIN_METHOD_KEY) || ''
+  } catch {
+    return ''
   }
 }
 
@@ -151,7 +186,7 @@ export function clearAuth() {
   bumpAuthEpoch()
   clearLegacyStorage()
   try {
-    ;[TOKEN_KEY, USERNAME_KEY, MANAGER_KEY, SESSION_KEY, SAVED_AT_KEY].forEach((key) => {
+    ;[TOKEN_KEY, USERNAME_KEY, MANAGER_KEY, SESSION_KEY, SAVED_AT_KEY, ROLE_LABEL_KEY, AVATAR_KEY, LOGIN_METHOD_KEY].forEach((key) => {
       localStorage.removeItem(key)
       sessionStorage.removeItem(key)
     })
