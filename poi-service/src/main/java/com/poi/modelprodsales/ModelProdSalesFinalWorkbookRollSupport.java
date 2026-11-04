@@ -167,6 +167,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                         }
                     }
                     rewriteLegacyProjectSheetNameInFormulas(outWb);
+                    ModelProdSalesPercentSupport.applyYieldIntegerDisplay(outWb);
                 } finally {
                     ModelProdSalesLayout.clearPeriodAnchor();
                 }

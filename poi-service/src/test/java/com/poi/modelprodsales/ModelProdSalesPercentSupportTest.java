@@ -36,10 +36,29 @@ class ModelProdSalesPercentSupportTest {
     }
 
     @Test
-    void percentFormatCode_avoidsTrailingDot() {
-        assertEquals("0%", ModelProdSalesPercentSupport.percentFormatCodeForFraction(0.8));
-        assertEquals("0.0%", ModelProdSalesPercentSupport.percentFormatCodeForFraction(0.805));
-        assertEquals("0.00%", ModelProdSalesPercentSupport.percentFormatCodeForFraction(0.8025));
+    void yieldDisplayIsIntegerWhileValueKeepsDecimals() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Cell cell = wb.createSheet().createRow(0).createCell(0);
+            cell.setCellValue(0.80123456789);
+            ModelProdSalesPercentSupport.applyYieldIntegerDisplay(cell);
+            assertEquals(0.80123456789, cell.getNumericCellValue(), 0);
+            assertEquals("0%", cell.getCellStyle().getDataFormatString());
+            String exact = ModelProdSalesPercentSupport.formatAsPercentExact(cell.getNumericCellValue());
+            assertEquals(cell.getNumericCellValue(),
+                    ModelProdSalesPercentSupport.parseToFraction(exact), 1e-12);
+            assertTrue(exact.startsWith("80.123456789"), exact);
+        }
+    }
+
+    @Test
+    void plantRatioDisplayIsIntegerWhileValueKeepsDecimals() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Cell cell = wb.createSheet().createRow(0).createCell(0);
+            cell.setCellValue(0.8025);
+            ModelProdSalesPercentSupport.applyYieldIntegerDisplay(cell);
+            assertEquals(0.8025, cell.getNumericCellValue(), 0);
+            assertEquals("0%", cell.getCellStyle().getDataFormatString());
+        }
     }
 
     @Test
@@ -47,7 +66,7 @@ class ModelProdSalesPercentSupportTest {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             short fmt = ModelProdSalesPercentSupport.percentDataFormat(wb.createDataFormat());
             String s = wb.createDataFormat().getFormat(fmt);
-            assertTrue(s.contains("%"), s);
+            assertEquals("0%", s, "空格默认整数百分比，手填 100 显示 100%，不要 100.00%");
             assertFalse(s.contains("#"), "默认勿用 0.##%（Excel 会显示 80.%），实际=" + s);
         }
     }
@@ -98,9 +117,9 @@ class ModelProdSalesPercentSupportTest {
             Cell cell = sheet.getRow(opticsRow).getCell(cols.weekStart);
             assertEquals(0.8, cell.getNumericCellValue(), 1e-9);
             CellStyle style = cell.getCellStyle();
-            assertTrue(style.getDataFormatString().contains("%"));
+            assertEquals("0%", style.getDataFormatString());
             String shown = com.poi.modelprodsales.integrate.ModelProdSalesCellReader.read(cell, wb);
-            assertTrue(shown.contains("80"), "应显示百分比，实际=" + shown);
+            assertTrue(shown.contains("80"), "应保留底层百分比，实际=" + shown);
         }
     }
 
@@ -143,18 +162,22 @@ class ModelProdSalesPercentSupportTest {
             sheet.getRow(dataStart + 2).createCell(weekCol).setCellValue(0.9);
             sheet.getRow(dataStart + 3).createCell(weekCol).setCellValue(0.8);
             sheet.getRow(dataStart + 6).createCell(weekCol).setCellValue(1.0);
+            sheet.getRow(dataStart + 7).createCell(weekCol).setCellValue(0.3333);
 
             com.poi.modelprodsales.integrate.ModelProdSalesProjectSummaryNumericCoerce.apply(sheet);
 
             Cell oy = sheet.getRow(dataStart + 2).getCell(weekCol);
             Cell my = sheet.getRow(dataStart + 3).getCell(weekCol);
             Cell ratio = sheet.getRow(dataStart + 6).getCell(weekCol);
+            Cell ratioDecimals = sheet.getRow(dataStart + 7).getCell(weekCol);
             assertEquals(0.9, oy.getNumericCellValue(), 1e-9);
             assertEquals(0.8, my.getNumericCellValue(), 1e-9);
             assertEquals(1.0, ratio.getNumericCellValue(), 1e-9);
-            assertTrue(ModelProdSalesPercentSupport.isPercentFormat(oy), "Optics良率应显示为百分比");
-            assertTrue(ModelProdSalesPercentSupport.isPercentFormat(my), "Module良率应显示为百分比");
-            assertTrue(ModelProdSalesPercentSupport.isPercentFormat(ratio), "投产厂别应显示为百分比");
+            assertEquals(0.3333, ratioDecimals.getNumericCellValue(), 0);
+            assertEquals("0%", oy.getCellStyle().getDataFormatString());
+            assertEquals("0%", my.getCellStyle().getDataFormatString());
+            assertEquals("0%", ratio.getCellStyle().getDataFormatString(), "整数 100% 不要显示成 100.00%");
+            assertEquals("0%", ratioDecimals.getCellStyle().getDataFormatString(), "有小数也只显示整数百分比");
         }
     }
 }

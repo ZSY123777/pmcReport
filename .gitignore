@@ -11,8 +11,7 @@
 /budget/dist-verify/
 /.local-deploy
 /docs/daily
-**/application-local-secrets.yml
-**/application-secrets.yml
+
 
 # 本地调试 / 解压临时目录
 /__pycache__

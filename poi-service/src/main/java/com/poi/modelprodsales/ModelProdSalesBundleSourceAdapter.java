@@ -206,11 +206,10 @@ public final class ModelProdSalesBundleSourceAdapter {
                 cell.setCellValue(v);
                 if (percentStyle == null) {
                     percentStyle = sheet.getWorkbook().createCellStyle();
-                    percentStyle.setDataFormat(ModelProdSalesPercentSupport.percentDataFormat(
-                            sheet.getWorkbook().createDataFormat()));
+                    percentStyle.setDataFormat(sheet.getWorkbook().createDataFormat().getFormat(
+                            ModelProdSalesPercentSupport.YIELD_DISPLAY_FORMAT));
                 }
                 cell.setCellStyle(percentStyle);
-                ModelProdSalesPercentSupport.applyPercentFormatForValue(cell);
                 sum += v;
                 n++;
             }
@@ -222,7 +221,7 @@ public final class ModelProdSalesBundleSourceAdapter {
             if (percentStyle != null) {
                 avg.setCellStyle(percentStyle);
             }
-            ModelProdSalesPercentSupport.applyPercentFormatForValue(avg);
+            ModelProdSalesPercentSupport.applyYieldIntegerDisplay(avg);
         }
         return rowIdx + 1;
     }

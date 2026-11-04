@@ -5,16 +5,14 @@ import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesPercentSupport;
 import org.apache.poi.ss.usermodel.Cell;
-import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
-import org.apache.poi.ss.usermodel.Workbook;
 
 /**
  * 将「项目汇总」动态列文本数字收成真正数值（"-" / 空 → 空白），
  * 以便下游产销公式可直引、少做防护。
- * <p>良率 / 投产厂别行：按小数写入，并统一套百分比显示格式（0.9 → 90%）。</p>
+ * <p>良率、投产厂别：按小数写入，显示固定 0%（整数），不截断小数。</p>
  */
 public final class ModelProdSalesProjectSummaryNumericCoerce {
 
@@ -28,9 +26,6 @@ public final class ModelProdSalesProjectSummaryNumericCoerce {
         int headerRow0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
         int fixed = ModelProdSalesHeaderCatalog.fillFixedCount();
         int bizCol = ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
-        Workbook wb = sheet.getWorkbook();
-        CellStyle percentStyle = null;
-
         int lastRow = sheet.getLastRowNum();
         for (int r = headerRow0 + 1; r <= lastRow; r++) {
             Row row = sheet.getRow(r);
@@ -50,12 +45,7 @@ public final class ModelProdSalesProjectSummaryNumericCoerce {
                 }
                 coerceCell(cell, percent);
                 if (percent) {
-                    if (percentStyle == null) {
-                        percentStyle = createPercentStyle(wb);
-                    }
-                    ensurePercentFormat(cell, percentStyle);
-                    // 有值则按数值收窄显示（80% / 80.5% / 80.25%），不改底层小数
-                    ModelProdSalesPercentSupport.applyPercentFormatForValue(cell);
+                    ModelProdSalesPercentSupport.applyYieldIntegerDisplay(cell);
                 }
             }
         }
@@ -88,32 +78,6 @@ public final class ModelProdSalesProjectSummaryNumericCoerce {
         if (num != null) {
             cell.setCellValue(num.doubleValue());
         }
-    }
-
-    /** 百分比行动态列统一显示为百分比（保留原对齐/边框等，只改数字格式） */
-    private static void ensurePercentFormat(Cell cell, CellStyle sharedPercent) {
-        if (cell == null || sharedPercent == null) {
-            return;
-        }
-        if (ModelProdSalesPercentSupport.isPercentFormat(cell)) {
-            return;
-        }
-        CellStyle old = cell.getCellStyle();
-        if (old == null) {
-            cell.setCellStyle(sharedPercent);
-            return;
-        }
-        Workbook wb = cell.getSheet().getWorkbook();
-        CellStyle neu = wb.createCellStyle();
-        neu.cloneStyleFrom(old);
-        neu.setDataFormat(sharedPercent.getDataFormat());
-        cell.setCellStyle(neu);
-    }
-
-    private static CellStyle createPercentStyle(Workbook wb) {
-        CellStyle st = wb.createCellStyle();
-        st.setDataFormat(ModelProdSalesPercentSupport.percentDataFormat(wb.createDataFormat()));
-        return st;
     }
 
     private static Double parseNumber(String text) {

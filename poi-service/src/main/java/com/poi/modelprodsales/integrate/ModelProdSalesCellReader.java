@@ -51,7 +51,7 @@ public final class ModelProdSalesCellReader {
             return normalize(cell.getStringCellValue());
         }
         if (type == CellType.NUMERIC) {
-            // 百分比：用底层数值做精确中转（不跟显示格式、不强制两位），滚动/汇总再 parse 不丢精度
+            // 百分比：用底层数值做精确中转（不跟 0% 的整数显示），滚动/汇总再 parse 不丢小数
             if (com.poi.modelprodsales.ModelProdSalesPercentSupport.isPercentFormat(cell)) {
                 return com.poi.modelprodsales.ModelProdSalesPercentSupport.formatAsPercentExact(
                         cell.getNumericCellValue());

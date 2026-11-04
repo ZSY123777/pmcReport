@@ -102,7 +102,8 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
 
     /**
      * 「项目」瓶颈物料行：当月及之后的周列置灰并锁定。
-     * 工作表保护后这些格子不能改，公式仍计算。当月之前的周、其它行保持可填。
+     * 只锁这些格子。工作表保护是 Excel 让「锁定」生效的开关，其它格子会写成明确不锁定，可以填写。
+     * 公式仍计算。当月之前的周、其它行不锁、不置灰。
      *
      * @return 置灰锁定的格子数；锚点为空或没有可锁格子时不保护工作表
      */
@@ -133,8 +134,23 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
         Workbook wb = xssf.getWorkbook();
         Map<Integer, CellStyle> unlocked = new HashMap<Integer, CellStyle>();
         Map<Integer, CellStyle> grayLocked = new HashMap<Integer, CellStyle>();
-        int locked = 0;
+        // 没写 applyProtection 时，Excel 在保护后把格子一律当成锁定。默认样式先明确放开，空格子才能填。
+        if (wb.getNumCellStyles() > 0 && wb.getCellStyleAt(0) instanceof XSSFCellStyle) {
+            markLock((XSSFCellStyle) wb.getCellStyleAt(0), false);
+        }
+        int maxCol = 0;
         int lastRow = xssf.getLastRowNum();
+        for (int r = 0; r <= lastRow; r++) {
+            Row row = xssf.getRow(r);
+            if (row != null && row.getLastCellNum() > maxCol) {
+                maxCol = row.getLastCellNum();
+            }
+        }
+        CellStyle blankUnlocked = unlockedStyle(wb, null, unlocked);
+        for (int c = 0; c < maxCol; c++) {
+            xssf.setDefaultColumnStyle(c, blankUnlocked);
+        }
+        int locked = 0;
         for (int r = 0; r <= lastRow; r++) {
             Row row = xssf.getRow(r);
             if (row == null) {
@@ -143,32 +159,28 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
             boolean bottleneck = r != header0
                     && ModelProdSalesBundleSheetIndex.BIZ_BOTTLENECK.equals(
                     ModelProdSalesCellReader.read(sheet, r, bizCol));
-            short lastCol = row.getLastCellNum();
-            for (int c = 0; c < lastCol; c++) {
+            for (int c = 0; c < maxCol; c++) {
+                boolean target = bottleneck && containsWeekCol(lockWeeks, c);
                 Cell cell = row.getCell(c);
                 if (cell == null) {
-                    continue;
+                    if (!target) {
+                        continue;
+                    }
+                    cell = row.createCell(c);
                 }
-                boolean target = bottleneck && containsWeekCol(lockWeeks, c);
                 CellStyle src = cell.getCellStyle();
                 if (target) {
                     if (!isGrayLocked(src)) {
                         cell.setCellStyle(grayLockedStyle(wb, src, grayLocked));
                     }
                     locked++;
-                } else if (src == null || src.getLocked()) {
+                } else if (!isExplicitlyUnlocked(src)) {
                     cell.setCellStyle(unlockedStyle(wb, src, unlocked));
                 }
             }
         }
         if (locked == 0) {
             return 0;
-        }
-        if (wb.getNumCellStyles() > 0) {
-            CellStyle def = wb.getCellStyleAt(0);
-            if (def instanceof XSSFCellStyle) {
-                ((XSSFCellStyle) def).setLocked(false);
-            }
         }
         xssf.protectSheet("");
         xssf.lockSelectLockedCells(false);
@@ -274,7 +286,7 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
         if (src != null) {
             st.cloneStyleFrom(src);
         }
-        st.setLocked(true);
+        markLock(st, true);
         st.setFillForegroundColor(new XSSFColor(GRAY_RGB, null));
         st.setFillPattern(FillPatternType.SOLID_FOREGROUND);
         cache.put(Integer.valueOf(key), st);
@@ -291,9 +303,25 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
         if (src != null) {
             st.cloneStyleFrom(src);
         }
-        st.setLocked(false);
+        markLock(st, false);
+        if (isGrayLocked(src)) {
+            st.setFillPattern(FillPatternType.NO_FILL);
+        }
         cache.put(Integer.valueOf(key), st);
         return st;
+    }
+
+    /** 保护属性必须 applyProtection，否则 Excel 忽略 locked=false，整表都不能填。 */
+    private static void markLock(XSSFCellStyle style, boolean locked) {
+        style.setLocked(locked);
+        style.getCoreXf().setApplyProtection(true);
+    }
+
+    private static boolean isExplicitlyUnlocked(CellStyle style) {
+        if (!(style instanceof XSSFCellStyle) || style.getLocked()) {
+            return false;
+        }
+        return ((XSSFCellStyle) style).getCoreXf().getApplyProtection();
     }
 
     private static Cell cell(Sheet sheet, int row0, int col0) {
