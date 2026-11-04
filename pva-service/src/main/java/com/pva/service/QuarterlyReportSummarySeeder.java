@@ -226,6 +226,16 @@ public class QuarterlyReportSummarySeeder {
         return insertSampleRows(versionNo, linesToSeedRows(QuarterlyReportSummaryQ2Rows.lines()));
     }
 
+    /** 8月PPT（Downloads）→ 版本 202608：删旧后写入六页样例（1~8 月财务 + 全页）。 */
+    public int reseedAug8Ppt(String versionNo) {
+        if (versionNo == null || versionNo.length() != 6) {
+            versionNo = "202608";
+        }
+        quarterlyReportService.ensureSummaryTable();
+        jdbcTemplate.update("DELETE FROM dbo.PVA_QuarterlyReportSummary WHERE VersionNo = ?", versionNo);
+        return insertSampleRows(versionNo, rowsForPptSample(versionNo));
+    }
+
     private static List<SeedRow> linesToSeedRows(List<?> lines) {
         List<SeedRow> rows = new ArrayList<>();
         for (Object o : lines) {

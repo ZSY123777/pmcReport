@@ -74,10 +74,19 @@ final class QuarterlyReportPackBuilder {
                 fee.put("usageRate", parseIntPercent(val));
             } else if ("标准值".equals(title)) {
                 /* 忽略库内静态行，统一在 buildFee 末尾按 snapshotMonth 计算 */
-            } else if ("预算使用率".equals(title) && !proj.isEmpty()) {
-                Map<String, Object> g = groupAcc.computeIfAbsent(proj, k -> new LinkedHashMap<>());
-                g.put("rate", parseIntPercent(val));
-                g.put("amount", amount(r, val));
+            } else if ("预算使用率".equals(title)) {
+                String groupKey = feeProductGroupKey(proj, pg);
+                if (groupKey.isEmpty()) {
+                    continue;
+                }
+                Map<String, Object> g = groupAcc.computeIfAbsent(groupKey, k -> new LinkedHashMap<>());
+                if (!val.isEmpty()) {
+                    g.put("rate", parseIntPercent(val));
+                }
+                long amt = amount(r, val);
+                if (amt > 0) {
+                    g.put("amount", amt);
+                }
             } else if ("实际物耗".equals(title) && !pg.isEmpty()) {
                 groupAcc.computeIfAbsent(pg, k -> new LinkedHashMap<>()).put("amount", amount(r, val));
             } else if ("TOP4占比".equals(title) && !pg.isEmpty()) {
@@ -125,6 +134,14 @@ final class QuarterlyReportPackBuilder {
         fee.put("projectBars", bars);
         fee.put("standardRate", standardRateFromMeta(feeMeta));
         return fee;
+    }
+
+    /** 与 Q1/Q2 灌数一致：产品组写在 ProjectName；兼容仅填 ProductGroup 的旧数据。 */
+    private static String feeProductGroupKey(String projectName, String productGroup) {
+        if (!projectName.isEmpty()) {
+            return projectName;
+        }
+        return productGroup;
     }
 
     private static int standardRateFromMeta(Map<String, Object> feeMeta) {
@@ -263,8 +280,8 @@ final class QuarterlyReportPackBuilder {
             String reason = str(r.get("reason"));
             String proj = str(r.get("projectName"));
             String pg = str(r.get("productGroup"));
-            if ("占比".equals(title) && !proj.isEmpty() && !val.isEmpty()) {
-                pie.add(Map.of("name", proj, "value", parseIntPercent(val)));
+            if ("占比".equals(title)) {
+                /* 占比多为百分比文案；饼图金额以「主要分布」表为准 */
             } else if ("总金额".equals(title)) {
                 if ("上涨".equals(pg) || "下跌".equals(pg)) {
                     opo.put("vsUp", "上涨".equals(pg));
@@ -323,10 +340,7 @@ final class QuarterlyReportPackBuilder {
             }
         }
         opo.put("table", table);
-        if (pie.isEmpty()) {
-            pie = pieFromTable(table);
-        }
-        opo.put("pie", pie);
+        opo.put("pie", !table.isEmpty() ? pieFromTable(table) : pie);
         opo.put("topBar", Map.of("cats", topCats, "vals", topVals));
         return opo;
     }

@@ -2041,6 +2041,8 @@ export default {
   min-width: 0;
   max-width: 100%;
   min-height: 0;
+  height: 100%;
+  align-self: stretch;
   overflow-x: hidden;
   overflow-y: visible;
   display: flex;
@@ -2074,27 +2076,31 @@ export default {
 }
 
 .opo-slide .opo-detail-row .opo-block-title {
-  grid-column: 1;
+  grid-column: 1 / -1;
   grid-row: 1;
+  margin-bottom: 0;
 }
 
 .opo-slide .opo-detail-row .opo-table-shell {
   grid-column: 1;
   grid-row: 2;
   height: 100%;
+  min-height: 0;
   min-width: 0;
   max-width: 100%;
-  overflow-x: hidden;
-  overflow-y: auto;
+  position: relative;
+  overflow: hidden;
 }
 
 .opo-slide .opo-detail-row .opo-notes-panel {
   grid-column: 2;
   grid-row: 2;
   height: 100%;
+  min-height: 0;
   margin-top: 0;
   min-width: 0;
   max-width: 100%;
+  align-self: stretch;
 }
 
 .opo-slide .opo-table-panel {
@@ -2124,7 +2130,9 @@ export default {
 }
 
 .opo-slide .opo-table-shell .ppt-table {
-  height: auto;
+  position: absolute;
+  inset: 0;
+  height: 100%;
   width: 100%;
   table-layout: fixed;
 }
@@ -2177,14 +2185,14 @@ export default {
   font-weight: 700;
 }
 
-/* 表格逐行同高，9 行（策略 3 + 非策略 5）全部可见 */
+/* 行高随壳体拉伸（表头约 26px，其余 8 行均分） */
 .opo-slide .opo-dist-table tbody tr {
-  height: 24px;
+  height: calc((100% - 26px) / 8);
 }
 
 .opo-slide .opo-notes-panel {
   min-height: 0;
-  margin-top: 22px;
+  margin-top: 0;
   padding: 10px 12px;
   overflow: auto;
   box-sizing: border-box;

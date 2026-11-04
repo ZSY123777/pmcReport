@@ -85,7 +85,7 @@ public class QuarterlyReportController {
 
     /**
      * 将 PPT 样例写入汇总表（版本无数据时 insert；force=true 时先删后写）。
-     * 也可依赖服务启动时自动 seed。
+     * 不会自动执行，仅在本接口或运维脚本显式调用时写入。
      */
     @PostMapping("/summary/seed-ppt")
     public Result<Map<String, Object>> seedPpt(
