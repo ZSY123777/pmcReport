@@ -35,7 +35,7 @@ def prepare_workbook(xlsm_path: Path) -> None:
     cfg["A4"] = "CanEdit"
     cfg["B4"] = "Y"
     cfg["A5"] = "MacroVersion"
-    cfg["B5"] = "submit-opo-v11"
+    cfg["B5"] = "submit-opo-v14"
     cfg["A7"] = "ProjectListSheet"
     cfg["B7"] = "项目清单"
     cfg["A19"] = "MsgNewRow"

@@ -1,7 +1,7 @@
 Attribute VB_Name = "PvaSubmit"
 Option Explicit
 
-Public Const PVA_MACRO_VERSION As String = "submit-opo-v12"
+Public Const PVA_MACRO_VERSION As String = "submit-opo-v14"
 
 Private Const CFG_SHEET As String = "_PVA"
 Private Const DATA_SHEET As String = "PVA_Opo"
@@ -354,7 +354,7 @@ Private Function ExecuteSubmit(ByVal markAll As Boolean) As String
     If markAll Then
         RefreshSubmittedOrigins
         RefreshProjectListOrigins
-        ExecuteSubmit = "INFOA:" & FormatMarkAllSummary(out) & FormatProjectListSummary(plOut)
+        ExecuteSubmit = "INFOA:" & FormatMarkAllSummary(out, markUpd) & FormatProjectListSummary(plOut)
     Else
         RefreshSubmittedOrigins
         RefreshProjectListOrigins
@@ -2415,17 +2415,27 @@ Private Function FormatSubmitSummary(ByVal body As String) As String
     FormatSubmitSummary = ChrW(25552) & ChrW(20132) & ChrW(25104) & ChrW(21151) & ChrW(65292) & ChrW(26356) & ChrW(26032) & " " & CStr(updated) & " " & ChrW(34892) & "."
 End Function
 
-Private Function FormatMarkAllSummary(ByVal body As String) As String
-    Dim updated As Long
+Private Function FormatMarkAllSummary(ByVal body As String, ByVal importUpdated As Long) As String
+    Dim flagUpdated As Long
     Dim total As Long
-    updated = ParseJsonIntLast(body, "updated")
+    flagUpdated = ParseJsonIntLast(body, "updated")
     total = ParseJsonIntLast(body, "total")
-    FormatMarkAllSummary = "Mark-all done. updated=" & CStr(updated) & " / " & CStr(total)
-    If total = 0 Then
-        FormatMarkAllSummary = FormatMarkAllSummary & vbCrLf & "No rows in scope, or edits were imported in the previous step."
-    ElseIf updated = 0 And total > 0 Then
-        FormatMarkAllSummary = FormatMarkAllSummary & vbCrLf & "Rows already marked submitted."
+    Dim s As String
+    s = "Mark-all done."
+    If importUpdated > 0 Then
+        s = s & vbCrLf & "OPO changes written: " & CStr(importUpdated) & " row(s) (import-json)."
+    Else
+        s = s & vbCrLf & "No OPO field changes vs DB (import-json updated=0)."
     End If
+    s = s & vbCrLf & "Submit flags updated: " & CStr(flagUpdated) & " / " & CStr(total) & " (mark-all)."
+    If importUpdated > 0 And flagUpdated = 0 And total > 0 Then
+        s = s & vbCrLf & "Note: DB was updated in import-json; mark-all only sets flags (0 if already Y)."
+    ElseIf importUpdated = 0 And flagUpdated = 0 And total = 0 Then
+        s = s & vbCrLf & "No rows in your MC scope, or re-export xlsm."
+    ElseIf importUpdated = 0 And flagUpdated = 0 And total > 0 Then
+        s = s & vbCrLf & "No yellow-column changes; submit flags already up to date."
+    End If
+    FormatMarkAllSummary = s
 End Function
 
 Private Function NormalizeApiBase(ByVal apiBase As String) As String

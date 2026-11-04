@@ -4,8 +4,8 @@
       <div class="pp-header-main">
         <div class="pp-title-row">
           <h1 class="pp-title">{{ pageTitle }}</h1>
-          <button type="button" class="pp-logic-btn" @click="logicOpen = true">逻辑明细</button>
-          <el-dialog v-model="logicOpen" title="填写逻辑 / 操作说明" width="760px" append-to-body>
+          <button type="button" class="pp-logic-btn" @click="logicOpen = true">操作以及逻辑说明</button>
+          <el-dialog v-model="logicOpen" title="操作以及逻辑说明" width="860px" append-to-body>
             <p class="pp-logic-cap">默认有值填值，下面是没有手填值时的算法。</p>
             <table class="pp-logic-table">
               <colgroup>
@@ -35,6 +35,10 @@
                 <li>Excel 里若把公式粘贴成<strong>固定数值</strong>再导入/提交：线上以提交的数值为准，不会自动恢复成公式。</li>
                 <li>校验时若出现<strong>负数</strong>，须改成非负后再提交，系统会拦截。</li>
                 <li>Excel 仍保留隐藏的 Join 列与 _PpRowNo 三列（回导认行用）；rollup 后模版垃圾列已删。冻结：日期表头行 + Item。</li>
+                <li><strong>新增项目</strong>：在 Excel 投产明细数据区末尾按「Plan Input → Real Input → Plan Output」三行一组追加；项目字段与上一组一致时可只填第一行，第 2、3 行项目列导出为「=上一行同列」公式。网页需在对应 PC 下新增三行后填写周期格，再一键提交。</li>
+                <li>合并项目列（PC～优先级）第 2、3 行应为公式引用上一行；勿改成死文本，否则筛选/导入易不一致。</li>
+                <li>Plan Output 在源周无 Plan Input/Real Input 覆盖时，Excel 与网页均<strong>留空</strong>（不显示「-」或推算值）。</li>
+                <li>良率 Sheet 周期区默认<strong>百分比</strong>格式（输入 95 或 0.95 均可）；与网页良率 Tab 一致。</li>
               </ul>
             </div>
           </el-dialog>
@@ -47,31 +51,13 @@
           <el-option v-for="v in versionOptions" :key="v.value" :label="v.label" :value="v.value" />
         </el-select>
         <el-button
-          v-if="isSummaryPage"
+          v-if="isSummaryPage || (isPersonalPage && canPcSubmit)"
           type="primary"
-          :loading="exporting"
+          :loading="exporting || exportingPc"
           :disabled="!versionNo"
           @click="doExportWorkbook"
         >
           导出 Excel
-        </el-button>
-        <el-button
-          v-if="isPersonalPage && canPcSubmit"
-          type="primary"
-          :loading="exportingPc"
-          :disabled="!versionNo"
-          @click="doExportWorkbook"
-        >
-          {{ versionEditable ? '导出 Excel' : '导出只读 Excel' }}
-        </el-button>
-        <el-button
-          v-if="isPersonalPage && sheetGridEditable && pendingChangeCount"
-          type="warning"
-          :loading="gridSubmitting"
-          :disabled="!versionNo"
-          @click="submitGridChanges"
-        >
-          保存提交（{{ pendingChangeCount }}）
         </el-button>
         <template v-if="isPersonalPage && versionEditable">
           <el-upload
@@ -85,7 +71,7 @@
             :on-change="onPersonalImportPick"
             :on-exceed="onPersonalImportExceed"
           >
-            <el-button plain :disabled="submitting || !versionNo">选 Excel</el-button>
+            <el-button :disabled="submitting || !versionNo">选文件</el-button>
           </el-upload>
           <el-button
             type="warning"
@@ -118,7 +104,7 @@
             已选：{{ selectedFileName }}
           </span>
         </template>
-        <el-button v-if="isSummaryPage" link type="primary" @click="diffDrawer = true">周次差异</el-button>
+        <el-button v-if="isSummaryPage || isPersonalPage" link type="primary" @click="diffDrawer = true">周次差异</el-button>
         <el-tag :type="backendOk ? 'success' : 'danger'" effect="light" round size="small">
           {{ backendOk ? 'API' : '8082' }}
         </el-tag>
@@ -142,14 +128,6 @@
       :closable="false"
       class="pp-flash"
       title="当前账号无 PC 权限，无法个人填写；请联系管理员在角色中配置 PC。"
-    />
-    <el-alert
-      v-if="isPersonalPage && versionEditable"
-      type="info"
-      show-icon
-      :closable="false"
-      class="pp-flash"
-      :title="'可改 ' + editableFromLabel + ' 及之后的周（网页与 Excel 提交相同；更早的周折叠只读）。仅本人 PC 行；公式格改数后按手填提交，Excel 粘贴为数值导入后展示库内实际值。含「良率」Sheet 时，可编辑周且库内已有行会一并更新。'"
     />
     <el-alert
       v-if="isPersonalPage && canPcSubmit && !versionEditable"
@@ -189,24 +167,14 @@
             已加载 {{ sheetLineOffset }} / {{ sheetTotalRows }} 行
             <template v-if="sheetHasMore"> · 可滚动加载</template>
           </span>
-          <button
-            v-if="showWeekFoldControl"
-            type="button"
-            class="pp-outline-btn-top"
-            :title="(expandPastPeriods ? '收起 ' : '展开 ') + pastFoldRangeLabel"
-            :aria-label="(expandPastPeriods ? '收起历史周列 ' : '展开历史周列 ') + pastFoldRangeLabel"
-            @click="togglePastPeriods"
-          >
-            {{ expandPastPeriods ? '−' : '+' }}
-          </button>
           <span v-if="sheetGridEditable" class="pp-meta-chip pp-meta-chip--edit">
             {{ editableFromLabel }} 起可改 · 提交 {{ submitterName }}
           </span>
           <span v-else-if="isPersonalPage && canPcSubmit && (activeSheetKind === 'yield' || activeSheetKind === 'detail')" class="pp-meta-chip">
             历史版本只读
           </span>
-          <span v-else-if="activeSheetKind === 'yield' || activeSheetKind === 'detail'" class="pp-meta-chip">
-            仅绑定 PC 的账号可网页编辑提交
+          <span v-else-if="isSummaryPage && (activeSheetKind === 'yield' || activeSheetKind === 'detail')" class="pp-meta-chip">
+            汇总只读
           </span>
           <el-button
             v-if="sheetGridEditable"
@@ -244,7 +212,7 @@
             :key="col.key"
             :prop="col.key"
             :label="col.label"
-            :min-width="activeSheetKind === 'diff' ? diffFixedColWidth(col) : col.width"
+            :min-width="activeSheetKind === 'diff' ? diffFixedColWidth(col) : fixedColWidth(col)"
             :header-align="activeSheetKind === 'diff' ? 'left' : 'center'"
             :fixed="activeSheetKind === 'diff' ? false : 'left'"
             show-overflow-tooltip
@@ -261,10 +229,23 @@
             :min-width="activeSheetKind === 'diff' ? diffColWidth(col) : periodColWidth(col)"
             header-align="center"
             align="right"
+            :fixed="activeSheetKind === 'diff' ? false : 'left'"
             show-overflow-tooltip
           >
             <template #header>
-              <span class="pp-period-head" :title="periodHeaderTitle(col)">{{ col.label }}</span>
+              <span class="pp-period-head" :title="periodHeaderTitle(col)">
+                <button
+                  v-if="showWeekFoldControl && isFoldAnchorCol(col)"
+                  type="button"
+                  class="pp-outline-btn-top"
+                  :title="(expandPastPeriods ? '收起 ' : '展开 ') + pastFoldRangeLabel"
+                  :aria-label="(expandPastPeriods ? '收起历史周列 ' : '展开历史周列 ') + pastFoldRangeLabel"
+                  @click.stop="togglePastPeriods"
+                >
+                  {{ expandPastPeriods ? '−' : '+' }}
+                </button>
+                {{ col.label }}
+              </span>
             </template>
             <template #default="{ row }">
               <span
@@ -308,7 +289,19 @@
             show-overflow-tooltip
           >
             <template #header>
-              <span class="pp-period-head" :title="periodHeaderTitle(col)">{{ col.label }}</span>
+              <span class="pp-period-head" :title="periodHeaderTitle(col)">
+                <button
+                  v-if="showWeekFoldControl && isFoldAnchorCol(col)"
+                  type="button"
+                  class="pp-outline-btn-top"
+                  :title="(expandPastPeriods ? '收起 ' : '展开 ') + pastFoldRangeLabel"
+                  :aria-label="(expandPastPeriods ? '收起历史周列 ' : '展开历史周列 ') + pastFoldRangeLabel"
+                  @click.stop="togglePastPeriods"
+                >
+                  {{ expandPastPeriods ? '−' : '+' }}
+                </button>
+                {{ col.label }}
+              </span>
             </template>
             <template #default="{ row }">
               <span
@@ -450,7 +443,7 @@ import {
   submitPpGrid
 } from '../api/pva'
 import { PP_DIFF_META_FIELDS } from '../ppDiffMeta'
-import { qtyDisplay, qtyExact, qtyTitle } from '../ppQtyFormat'
+import { parseQtyNumber, qtyDisplay, qtyExact, qtyTitle } from '../ppQtyFormat'
 import {
   editableFromMs,
   foldCutMsFromGridMeta,
@@ -591,6 +584,7 @@ export default {
       detailLinkTick: 0,
       yieldRates: {},
       detailProjectNames: [],
+      detailProjectCodes: [],
       gridSubmitting: false,
       fillRules: FILL_RULES,
       logicOpen: false,
@@ -682,6 +676,12 @@ export default {
     showWeekFoldControl() {
       if (!this.pastPeriodColumns.length) return false
       return this.activeSheetKind === 'detail' || this.activeSheetKind === 'yield'
+    },
+    foldAnchorColKey() {
+      const prefix = this.periodPrefixColumns || []
+      if (prefix.length) return prefix[0].key
+      const data = this.displayPeriodDataColumns || []
+      return data.length ? data[0].key : ''
     },
     displayPeriodDataColumns() {
       if (this.activeSheetKind === 'diff') {
@@ -900,6 +900,14 @@ export default {
     isWeekEditableCol(col) {
       return isWeekPeriodCol(col)
     },
+    isFoldAnchorCol(col) {
+      return !!col && col.key === this.foldAnchorColKey
+    },
+    fixedColWidth(col) {
+      if (col?.key === 'ProductFamily') return 64
+      if (col?.key === 'ProjectCode') return 72
+      return col?.width
+    },
     pcMatchesRow(row) {
       if (!this.restrictPc) return false
       const pc = String(row?.PC ?? '').trim()
@@ -909,19 +917,33 @@ export default {
       const b = normalizePcName(pc)
       return a === b || (b.length >= 2 && a.endsWith(b))
     },
-    /** 与后端 yieldRowVisible 一致：PC 匹配，或 PC 空且项目在本人投产明细中。 */
+    /** 与后端 yieldRowVisible 一致：PC 匹配，或项目名/代码/联结 B 在本人投产明细中。 */
     canEditYieldRow(row) {
       if (this.pcMatchesRow(row)) return true
-      const pc = String(row?.PC ?? '').trim()
-      if (pc) return false
-      const pn = String(row?.ProjectName ?? '').trim()
-      if (!pn) return false
+      return this.yieldRowLinkedToMyDetail(row)
+    },
+    yieldRowLinkedToMyDetail(row) {
       const names = this.detailProjectNames || []
-      return names.some((d) => {
+      const codes = this.detailProjectCodes || []
+      const matchName = (label) => {
+        const pn = String(label || '').trim()
+        if (!pn) return false
+        return names.some((d) => {
+          const t = String(d || '').trim()
+          if (!t) return false
+          return pn === t || normalizePcName(pn) === normalizePcName(t)
+            || pn.toLowerCase() === t.toLowerCase()
+        })
+      }
+      if (matchName(row?.ProjectName)) return true
+      if (matchName(row?.JoinColB)) return true
+      const code = String(row?.ProjectCode ?? '').trim()
+      if (!code) return false
+      return codes.some((d) => {
         const t = String(d || '').trim()
         if (!t) return false
-        return pn === t || normalizePcName(pn) === normalizePcName(t)
-          || pn.toLowerCase() === t.toLowerCase()
+        return code === t || normalizePcName(code) === normalizePcName(t)
+          || code.toLowerCase() === t.toLowerCase()
       })
     },
     canEditPeriodCell(row, col) {
@@ -1192,6 +1214,24 @@ export default {
       )
       const backToFormula = clearing && (server === '' || server === '-')
 
+      if (!isYield && !clearing && this.activeSheetKind === 'detail') {
+        const n = parseQtyNumber(trimmed)
+        if (n != null && n < 0) {
+          ElMessage.warning(`${String(row?.Item || '行').trim()} · ${col.label}：数量不能为负，请修改`)
+          return
+        }
+      }
+      if (isYield && !clearing) {
+        const parsed = parseYieldForStore(trimmed)
+        if (parsed.value != null) {
+          const n = Number(parsed.value)
+          if (Number.isFinite(n) && n < 0) {
+            ElMessage.warning(`${String(row?.ProjectName || '行').trim()} · ${col.label}：良率不能为负`)
+            return
+          }
+        }
+      }
+
       if (!relink) {
         const prev = this.pendingChanges[k]
         if (sameAsServer || backToFormula) {
@@ -1278,12 +1318,35 @@ export default {
     yieldAt(row, date) {
       return yieldAtRow(row, date, this.yieldRates)
     },
+    findNegativePendingChange() {
+      for (const c of Object.values(this.pendingChanges || {})) {
+        if (!c || c._draft === false) continue
+        const text = String(c.value ?? '').trim()
+        if (!text || text === '-') continue
+        if (this.activeSheetKind === 'yield') {
+          const p = parseYieldForStore(text)
+          const n = p.value == null ? NaN : Number(p.value)
+          if (Number.isFinite(n) && n < 0) return `良率不能为负：${text}`
+          continue
+        }
+        if (this.activeSheetKind === 'detail' && !c.formula) {
+          const n = parseQtyNumber(text)
+          if (n != null && n < 0) return `数量不能为负：${text}（请先改格子再提交）`
+        }
+      }
+      return ''
+    },
     async submitGridChanges() {
       if (!this.pendingChangeCount || !this.versionNo) return
       const active = document.activeElement
       if (active && active.classList && active.classList.contains('pp-cell-input') && active.blur) {
         active.blur()
         await this.$nextTick()
+      }
+      const neg = this.findNegativePendingChange()
+      if (neg) {
+        ElMessage.warning(neg)
+        return
       }
       this.gridSubmitting = true
       const changes = Object.values(this.pendingChanges).map((c) => {
@@ -1348,6 +1411,9 @@ export default {
         this.yieldRates = data.yieldRates || {}
         if (Array.isArray(data.detailProjectNames)) {
           this.detailProjectNames = data.detailProjectNames
+        }
+        if (Array.isArray(data.detailProjectCodes)) {
+          this.detailProjectCodes = data.detailProjectCodes
         }
         this.expandPastPeriods = false
         this.pendingChanges = {}
@@ -1901,7 +1967,9 @@ function setIfFormula(row, col, val) {
 }
 
 function linkQty(n) {
-  return n == null || n === 0 ? '-' : n
+  if (n == null) return ''
+  if (n === 0) return '-'
+  return n
 }
 
 function linkDetailGrid(rows, weeks, yieldRates, todayMs, scope) {
@@ -2151,9 +2219,10 @@ function sheetKindFromKey(key) {
   background: #fff;
   color: #2f6fad;
   border-radius: 999px;
-  padding: 2px 10px;
-  font-size: 12px;
-  line-height: 20px;
+  padding: 6px 16px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
   cursor: pointer;
 }
 .pp-logic-btn:hover {
@@ -2448,7 +2517,10 @@ function sheetKindFromKey(key) {
   color: #1a1a1a !important;
 }
 .pp-page :deep(.pp-grid th .pp-period-head) {
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   width: 100%;
   text-align: center;
   font-weight: 600;

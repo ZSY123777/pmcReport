@@ -288,6 +288,7 @@ final class PpExportXmlFill {
         }
         xml.dropDataVerticalMerges(DATA_DETAIL);
         mergeFrontSequential(xml, DATA_DETAIL, layout, metaOrder);
+        PpExportProjectMerge.writeMetaFollowFormulasXml(xml, layout, DATA_DETAIL, metaOrder);
         int lastDataRow = seq > 0 ? DATA_DETAIL + seq - 1 : HEADER_DETAIL;
         xml.dropRowsAfter(lastDataRow);
         xml.unfold();

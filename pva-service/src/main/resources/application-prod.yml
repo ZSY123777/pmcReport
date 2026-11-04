@@ -45,9 +45,12 @@ feishu:
     app-secret: ${FEISHU_DM_APP_SECRET:${FEISHU_APP_SECRET:}}
     bitable:
       enabled: ${FEISHU_PROJECT_CHANGE_BITABLE_ENABLED:true}
+      app-id: ${FEISHU_PROJECT_CHANGE_BITABLE_APP_ID:}
+      app-secret: ${FEISHU_PROJECT_CHANGE_BITABLE_APP_SECRET:}
       app-token: ${FEISHU_PROJECT_CHANGE_BITABLE_APP_TOKEN:LmIRbcZFWaSpfAsFBhUcVRiknXe}
       table-id: ${FEISHU_PROJECT_CHANGE_BITABLE_TABLE_ID:}
       table-name: ${FEISHU_PROJECT_CHANGE_BITABLE_TABLE_NAME:项目价值分析项目变更表}
+      startup-probe: ${FEISHU_PROJECT_CHANGE_BITABLE_STARTUP_PROBE:false}
       field-change-user: 变更人
       field-submit-user:
       field-material-no: 物料号

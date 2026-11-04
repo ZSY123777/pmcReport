@@ -1180,7 +1180,7 @@ public class PpTemplateExporter {
         yieldArgs.add(user);
         yieldArgs.add(versionNo);
         if (restrictPc != null && !restrictPc.isEmpty()) {
-            PpPlanScope.appendYieldPcScope(yieldSql, yieldArgs, user, versionNo, restrictPc);
+            PpPlanScope.appendYieldPcScope(yieldSql, yieldArgs, jdbc, user, versionNo, restrictPc);
         }
         List<Map<String, Object>> rows = jdbc.queryForList(yieldSql.toString(), yieldArgs.toArray());
         if (rows.isEmpty()) {
@@ -1188,10 +1188,12 @@ public class PpTemplateExporter {
         }
         java.util.Set<String> detailProjects = restrictPc == null ? null
                 : PpPlanScope.detailProjectNamesForPc(jdbc, user, versionNo, restrictPc);
+        java.util.Set<String> detailCodes = restrictPc == null ? null
+                : PpPlanScope.detailProjectCodesForPc(jdbc, user, versionNo, restrictPc);
         Map<Integer, Map<String, Object>> meta = new LinkedHashMap<>();
         for (Map<String, Object> r : rows) {
             if (restrictPc != null && !PpPlanScope.yieldRowVisible(restrictPc, r.get("PC"), r.get("ProjectName"),
-                    detailProjects)) {
+                    r.get("ProjectCode"), r.get("JoinColB"), detailProjects, detailCodes)) {
                 continue;
             }
             meta.putIfAbsent(intVal(r.get("RowNo")), r);
@@ -1208,7 +1210,7 @@ public class PpTemplateExporter {
         yieldArgs.add(user);
         yieldArgs.add(versionNo);
         if (restrictPc != null && !restrictPc.isEmpty()) {
-            PpPlanScope.appendYieldPcScope(yieldSql, yieldArgs, user, versionNo, restrictPc);
+            PpPlanScope.appendYieldPcScope(yieldSql, yieldArgs, jdbc, user, versionNo, restrictPc);
         }
         yieldSql.append(" ORDER BY RowNo, PeriodColNo");
         List<Map<String, Object>> rows = jdbc.queryForList(yieldSql.toString(), yieldArgs.toArray());
@@ -1217,13 +1219,15 @@ public class PpTemplateExporter {
         }
         java.util.Set<String> detailProjects = restrictPc == null ? null
                 : PpPlanScope.detailProjectNamesForPc(jdbc, user, versionNo, restrictPc);
+        java.util.Set<String> detailCodes = restrictPc == null ? null
+                : PpPlanScope.detailProjectCodesForPc(jdbc, user, versionNo, restrictPc);
         Map<Integer, Map<String, Object>> meta = new LinkedHashMap<>();
         Map<String, Map<LocalDate, BigDecimal>> weeksByProject = new LinkedHashMap<>();
         Map<String, Integer> projectLineRank = new HashMap<>();
         int maxRowNo = 0;
         for (Map<String, Object> r : rows) {
             if (restrictPc != null && !PpPlanScope.yieldRowVisible(restrictPc, r.get("PC"), r.get("ProjectName"),
-                    detailProjects)) {
+                    r.get("ProjectCode"), r.get("JoinColB"), detailProjects, detailCodes)) {
                 continue;
             }
             int rowNo = intVal(r.get("RowNo"));
@@ -1281,7 +1285,7 @@ public class PpTemplateExporter {
         args.add(versionNo);
         if (restrictPc != null && !restrictPc.isEmpty()) {
             if ("PP_Yield".equals(table)) {
-                PpPlanScope.appendYieldPcScope(sql, args, user, versionNo, restrictPc);
+                PpPlanScope.appendYieldPcScope(sql, args, jdbc, user, versionNo, restrictPc);
             } else {
                 sql.append(" AND ").append(PpPlanScope.PC_MATCH_SQL);
                 PpPlanScope.addPcMatchArgs(args, restrictPc);

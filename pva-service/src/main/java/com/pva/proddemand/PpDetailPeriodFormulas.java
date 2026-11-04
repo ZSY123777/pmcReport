@@ -76,7 +76,7 @@ final class PpDetailPeriodFormulas {
         String yieldShifted = "OFFSET(" + yieldBase + ",0," + kRef + ")";
         String criteriaRange = "'" + YIELD_SHEET + "'!$A$1:$A$4000";
         String yieldPart = "SUMIFS(" + yieldShifted + "," + criteriaRange + "," + joinRef + ")";
-        return "IFERROR(" + piPick + "*" + yieldPart + ",\"-\")";
+        return "IF(OR(ISBLANK(" + piPick + "),(" + piPick + ")=0),\"\",IFERROR(" + piPick + "*" + yieldPart + ",\"\"))";
     }
 
     private static int yieldKeyCol1(PpSheetLayout layout) {

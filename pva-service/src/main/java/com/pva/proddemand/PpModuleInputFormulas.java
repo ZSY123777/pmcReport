@@ -140,7 +140,7 @@ final class PpModuleInputFormulas {
     }
 
     private static String guard(String cellRef) {
-        return "IF(OR(" + cellRef + "=\"\",ISNA(" + cellRef + ")),\"-\"," + cellRef + ")";
+        return "IF(OR(" + cellRef + "=\"\",ISNA(" + cellRef + ")),\"\"," + cellRef + ")";
     }
 
     private static String ref(int col1, int row1) {

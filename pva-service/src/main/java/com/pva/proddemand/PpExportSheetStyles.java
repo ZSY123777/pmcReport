@@ -2174,21 +2174,23 @@ final class PpExportSheetStyles {
         Workbook wb = sheet.getWorkbook();
         short pct = wb.createDataFormat().getFormat("0%");
         Map<Short, CellStyle> cache = new HashMap<>();
-        int from = Math.max(0, avgCol0 >= 0 ? avgCol0 : findHeaderCol(sheet, headerRow1, "Item") + 1);
+        int from = Math.max(0, avgCol0 >= 0 ? avgCol0 + 1 : findHeaderCol(sheet, headerRow1, "Item") + 1);
+        int lastCol = Math.max(from + 1, lastWeekHeaderCol0(sheet, headerRow1) + 1);
         for (int r = dataStart1; r <= dataEnd1; r++) {
             Row row = sheet.getRow(r - 1);
             if (row == null) {
-                continue;
+                row = sheet.createRow(r - 1);
             }
-            short last = row.getLastCellNum();
-            for (int c = from; c < last; c++) {
+            for (int c = from; c <= lastCol && c < 280; c++) {
                 Cell cell = row.getCell(c);
-                if (cell == null || cell.getCellType() != CellType.NUMERIC) {
-                    continue;
+                if (cell == null) {
+                    cell = row.createCell(c);
                 }
-                double v = cell.getNumericCellValue();
-                if (v < 0 || v > 1.5) {
-                    continue;
+                if (cell.getCellType() == CellType.NUMERIC) {
+                    double v = cell.getNumericCellValue();
+                    if (v < 0 || v > 1.5) {
+                        continue;
+                    }
                 }
                 short old = cell.getCellStyle() == null ? 0 : cell.getCellStyle().getIndex();
                 CellStyle styled = cache.get(old);

@@ -20,7 +20,7 @@ export function qtyDisplay(v) {
   const n = parseQtyNumber(v)
   if (n == null) {
     const s = String(v == null ? '' : v).trim()
-    return s === '-' ? s : s
+    return s === '-' ? '' : s
   }
   if (n === 0) return '-'
   const neg = n < 0

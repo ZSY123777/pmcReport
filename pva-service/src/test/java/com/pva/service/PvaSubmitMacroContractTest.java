@@ -56,6 +56,8 @@ class PvaSubmitMacroContractTest {
         assertTrue(basText.contains("MatchMc"), "MC edits must locate the row via hidden MatchMc snapshot");
         assertTrue(basText.contains("markAll And ApiResponseCodeOk(body)"),
                 "mark-all with HTTP code 200 and updated=0 must not show as error");
+        assertTrue(basText.contains("FormatMarkAllSummary(out, markUpd)"),
+                "mark-all summary must include import-json updated count");
     }
 
     @Test

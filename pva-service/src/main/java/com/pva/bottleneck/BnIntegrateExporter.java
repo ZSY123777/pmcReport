@@ -225,8 +225,8 @@ public final class BnIntegrateExporter {
         }
 
         String pnAddr = BnExcelRef.addr(BnOutLayout.COL_PN, mainRow);
-        // L/T 按主料查物料主数据（替代组取 Priority=1 / 并集首料），与风险侧 BnMaterialLt 一致
-        String mainLtPn = resolveMainLtPn(values, sheetModels, planProc, mat.materialNo, altMembers);
+        // L/T：优先块内料号主数据；主料只在 BOM 并集内解析（不用大替代组表里未上 BOM 的料）
+        String mainLtPn = BnMaterialLt.lookupPn(values, sheetModels, planProc, mat.materialNo, altMembers);
         List<String> modelAddrs = new ArrayList<>();
         for (int i = 0; i < modelCount; i++) {
             int row = baseRow + i;
@@ -253,7 +253,7 @@ public final class BnIntegrateExporter {
         int tailStart = BnOutLayout.tailStartCol(ctx.weekCount());
 
         // 计算（风险/缺口天数/订单缺口周样式）只按主料 L/T
-        int ltDays = BnMaterialLt.mainDays(values, mainLtPn);
+        int ltDays = BnMaterialLt.resolveDays(values, mat.materialNo, altMembers);
         boolean sameLt = !altGroupSiblings || BnMaterialLt.sameLeadTimes(values, altMembers);
         boolean mergeLt = sameLt;
         java.util.List<String> periodLabels = ctx.periodLabels();
@@ -419,26 +419,6 @@ public final class BnIntegrateExporter {
                     BnFormulaBuilder.bomQtySum(ctx, BnExcelRef.addr(BnOutLayout.COL_ITEM, row), planProc, pnAddr),
                     theme.metaQty);
         }
-    }
-
-    /** 主料料号：BOM Priority=1；合并 Sheet 时在组内机种上解析，否则取并集首料。 */
-    private static String resolveMainLtPn(BnIntegrateValues values, List<String> sheetModels, String planProc,
-                                          String anchorPn, List<String> altMembers) {
-        if (values == null) {
-            return anchorPn == null ? "" : anchorPn;
-        }
-        if (sheetModels != null) {
-            for (String model : sheetModels) {
-                String main = values.bomMainMaterialNo(model, planProc, anchorPn);
-                if (main != null && !main.isEmpty()) {
-                    return main;
-                }
-            }
-        }
-        if (altMembers != null && !altMembers.isEmpty()) {
-            return altMembers.get(0);
-        }
-        return anchorPn == null ? "" : anchorPn;
     }
 
     private void writeStockFormulas(Sheet sheet, BnExportContext ctx, BnOutSheetTheme theme, String modelKey,

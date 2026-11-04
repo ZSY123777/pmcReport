@@ -54,7 +54,7 @@ public class PvaInventoryXlsmExporter {
 
     private static final String TEMPLATE = "/templates/PVA_InventorySubmit.zip";
     /** 与 scripts/PvaSubmitInventory.bas 中 PVA_MACRO_VERSION 保持一致 */
-    public static final String MACRO_VERSION = "submit-v78";
+    public static final String MACRO_VERSION = "submit-v80";
     /** _PVA 表 B25：导出时写入登录 token，宏提交时带 X-Budget-Fv-Auth */
     private static final int CFG_FV_AUTH_TOKEN_ROW = 24;
     /** 0-based：第 1 行按钮、第 2 行英文字段名、第 3 行中文表头、第 4 行起数据 */

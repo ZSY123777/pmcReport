@@ -33,14 +33,14 @@ public class PpSheetBrowser {
         return listTabs(uploadUser, versionNo, restrictPc, restrictPc != null);
     }
 
-    /** personal 只出投产明细和良率。汇总页才带 BETA 项目。 */
+    /** 个人页与汇总页同一套 Tab；个人只按本人 PC 过滤，并可编辑计划输入/良率。 */
     public List<Map<String, Object>> listTabs(String uploadUser, String versionNo, String restrictPc,
                                               boolean personal) {
         List<Map<String, Object>> tabs = new ArrayList<>();
         if (hasRows(KIND_DETAIL, uploadUser, versionNo, restrictPc, null)) {
             Map<String, Object> d = new LinkedHashMap<>();
             d.put("key", KIND_DETAIL);
-            d.put("name", personal ? "投产明细" : "计划输入");
+            d.put("name", "计划输入");
             d.put("kind", KIND_DETAIL);
             tabs.add(d);
         }
@@ -56,9 +56,6 @@ public class PpSheetBrowser {
             y.put("kind", KIND_YIELD);
             tabs.add(y);
         }
-        if (personal) {
-            return tabs;
-        }
         if (hasRows(KIND_DETAIL, uploadUser, versionNo, restrictPc, null)) {
             Map<String, Object> ach = new LinkedHashMap<>();
             ach.put("key", KIND_ACHIEVEMENT);
@@ -71,7 +68,7 @@ public class PpSheetBrowser {
             diff.put("kind", KIND_DIFF);
             tabs.add(diff);
         }
-        List<String> types = distinctProjectTypes(uploadUser, versionNo);
+        List<String> types = distinctProjectTypes(uploadUser, versionNo, restrictPc);
         for (String pt : types) {
             if (isBetaRampName(pt)) {
                 continue;
@@ -144,15 +141,19 @@ public class PpSheetBrowser {
 
     private Map<String, Object> loadYield(String uploadUser, String versionNo, String restrictPc,
                                           Integer rowOffset, Integer rowLimit, String keyword) {
-        return loadPaged(KIND_YIELD, uploadUser, versionNo, restrictPc, null, yieldFixedColumns(), "yield", rowOffset,
-                rowLimit, keyword);
+        Map<String, Object> grid = loadPaged(KIND_YIELD, uploadUser, versionNo, restrictPc, null, yieldFixedColumns(),
+                "yield", rowOffset, rowLimit, keyword);
+        if (restrictPc != null && !restrictPc.trim().isEmpty()) {
+            supplementPersonalYieldFromDetail(grid, uploadUser, versionNo, restrictPc);
+        }
+        return grid;
     }
 
     private Map<String, Object> loadDetail(String uploadUser, String versionNo, String restrictPc,
                                            Integer rowOffset, Integer rowLimit, String keyword) {
         Map<String, Object> grid = loadPaged(KIND_DETAIL, uploadUser, versionNo, restrictPc, null,
                 detailFixedColumns(), "detail", rowOffset, rowLimit, keyword);
-        attachDetailYields(grid, uploadUser, versionNo);
+        attachDetailYields(grid, uploadUser, versionNo, restrictPc);
         finalizeDetailDisplay(grid, versionNo);
         return grid;
     }
@@ -331,7 +332,7 @@ public class PpSheetBrowser {
                     + "LineType, ProcessStage, ProcessSub, PeriodColNo, PeriodKind, PeriodLabel, PeriodDate, "
                     + valueCol + " AS CellValue";
         } else if (KIND_YIELD.equals(kind)) {
-            selectCols = "RowNo, Item, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType, "
+            selectCols = "RowNo, JoinColB, Item, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, LineType, "
                     + "ProcessStage, ProcessSub, PeriodColNo, PeriodKind, PeriodLabel, PeriodDate, " + valueCol
                     + " AS CellValue";
         } else {
@@ -344,7 +345,7 @@ public class PpSheetBrowser {
         List<Object> args = new ArrayList<>();
         args.add(uploadUser);
         args.add(versionNo);
-        appendPcFilterForKind(sql, args, kind, restrictPc, uploadUser, versionNo);
+        appendPcFilterForKind(sql, args, kind, restrictPc, uploadUser, versionNo, jdbc);
         if (KIND_BETA.equals(kind) && projectType != null) {
             sql.append(" AND ProjectType=?");
             args.add(projectType);
@@ -415,42 +416,123 @@ public class PpSheetBrowser {
         return out;
     }
 
-    /** 当前页项目的良率，供网页按制程周期把 Plan Input 联动到 Plan Output。 */
+    /** 个人良率 Tab：库内无行时，按本人投产明细补项目+制程占位行（与 Excel 模板一致，可网页填数）。 */
     @SuppressWarnings("unchecked")
-    private void attachDetailYields(Map<String, Object> grid, String uploadUser, String versionNo) {
-        Map<String, String> rates = new LinkedHashMap<>();
-        grid.put("yieldRates", rates);
-        Object rowsObj = grid.get("rows");
-        if (!(rowsObj instanceof List) || ((List<?>) rowsObj).isEmpty()) {
+    private void supplementPersonalYieldFromDetail(Map<String, Object> grid, String uploadUser, String versionNo,
+                                                   String restrictPc) {
+        Object offObj = grid.get("rowOffset");
+        int offset = offObj instanceof Number ? ((Number) offObj).intValue() : 0;
+        if (offset > 0) {
             return;
         }
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) grid.get("rows");
+        if (rows == null) {
+            rows = new ArrayList<>();
+            grid.put("rows", rows);
+        }
+        java.util.Set<String> haveKeys = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> r : rows) {
+            haveKeys.add(PpProjectLineCanon.projectProcessKey(r));
+        }
+        StringBuilder sql = new StringBuilder(
+                "SELECT DISTINCT RowNo, JoinColB, Item, PC, ProductFamily, PM, ProjectName, ProjectCode, BatchQty, "
+                        + "LineType, ProcessStage, ProcessSub FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=?");
+        List<Object> args = new ArrayList<>();
+        args.add(uploadUser);
+        args.add(versionNo);
+        appendPcFilter(sql, args, restrictPc);
+        sql.append(" ORDER BY RowNo");
+        List<Map<String, Object>> detailMeta = jdbc.queryForList(sql.toString(), args.toArray());
+        if (detailMeta.isEmpty()) {
+            return;
+        }
+        Map<String, Map<String, Object>> canon = PpProjectLineCanon.index(detailMeta);
+        int added = 0;
+        for (Map<String, Object> line : canon.values()) {
+            String key = PpProjectLineCanon.projectProcessKey(line);
+            if (haveKeys.contains(key)) {
+                continue;
+            }
+            rows.add(metaRow(line, KIND_YIELD));
+            haveKeys.add(key);
+            added++;
+        }
+        if (added <= 0) {
+            return;
+        }
+        rows.sort(Comparator.comparingInt(r -> intVal(r.get("rowNo"))));
+        Object totalObj = grid.get("totalRowCount");
+        int total = totalObj instanceof Number ? ((Number) totalObj).intValue() : rows.size() - added;
+        grid.put("totalRowCount", total + added);
+        grid.put("hasMoreRows", Boolean.FALSE);
+    }
+
+    /** 当前页项目的良率，供网页按制程周期把 Plan Input 联动到 Plan Output。 */
+    @SuppressWarnings("unchecked")
+    private void attachDetailYields(Map<String, Object> grid, String uploadUser, String versionNo,
+                                    String restrictPc) {
+        Map<String, String> rates = new LinkedHashMap<>();
+        grid.put("yieldRates", rates);
         java.util.Set<String> names = new java.util.LinkedHashSet<>();
+        java.util.Set<String> codes = new java.util.LinkedHashSet<>();
+        java.util.Set<String> joins = new java.util.LinkedHashSet<>();
+        if (restrictPc != null && !restrictPc.trim().isEmpty()) {
+            names.addAll(PpPlanScope.detailProjectNamesForPc(jdbc, uploadUser, versionNo, restrictPc));
+            codes.addAll(PpPlanScope.detailProjectCodesForPc(jdbc, uploadUser, versionNo, restrictPc));
+        }
+        Object rowsObj = grid.get("rows");
+        if (rowsObj instanceof List) {
         for (Object o : (List<?>) rowsObj) {
             if (!(o instanceof Map)) {
                 continue;
             }
-            String name = str(((Map<String, Object>) o).get("ProjectName"));
+            Map<String, Object> row = (Map<String, Object>) o;
+            String name = str(row.get("ProjectName"));
             if (!name.isEmpty()) {
                 names.add(name);
             }
+            String code = str(row.get("ProjectCode"));
+            if (!code.isEmpty()) {
+                codes.add(code);
+            }
+            String joinB = str(row.get("JoinColB"));
+            if (!joinB.isEmpty()) {
+                joins.add(joinB);
+            }
         }
-        if (names.isEmpty()) {
+        }
+        if (names.isEmpty() && codes.isEmpty() && joins.isEmpty()) {
             return;
         }
         StringBuilder sql = new StringBuilder(
                 "SELECT JoinColB, ProjectName, ProjectCode, BatchQty, ProcessStage, LineType, PeriodDate, "
-                        + "YieldValue FROM dbo.PP_Yield WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK' "
-                        + "AND ProjectName IN (");
+                        + "YieldValue FROM dbo.PP_Yield WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK' AND (");
         List<Object> args = new ArrayList<>();
         args.add(uploadUser);
         args.add(versionNo);
-        int n = 0;
-        for (String name : names) {
-            if (n++ > 0) {
-                sql.append(',');
+        boolean first = true;
+        if (!names.isEmpty()) {
+            sql.append("ProjectName IN (");
+            appendInList(sql, args, names);
+            sql.append(')');
+            first = false;
+        }
+        if (!codes.isEmpty()) {
+            if (!first) {
+                sql.append(" OR ");
             }
-            sql.append('?');
-            args.add(name);
+            sql.append("ProjectCode IN (");
+            appendInList(sql, args, codes);
+            sql.append(')');
+            first = false;
+        }
+        if (!joins.isEmpty()) {
+            if (!first) {
+                sql.append(" OR ");
+            }
+            sql.append("JoinColB IN (");
+            appendInList(sql, args, joins);
+            sql.append(')');
         }
         sql.append(')');
         List<Map<String, Object>> hits = jdbc.queryForList(sql.toString(), args.toArray());
@@ -468,6 +550,17 @@ public class PpSheetBrowser {
                 rank.put(key, score);
                 rates.put(key, y.stripTrailingZeros().toPlainString());
             }
+        }
+    }
+
+    private static void appendInList(StringBuilder sql, List<Object> args, java.util.Collection<String> values) {
+        int n = 0;
+        for (String v : values) {
+            if (n++ > 0) {
+                sql.append(',');
+            }
+            sql.append('?');
+            args.add(v);
         }
     }
 
@@ -524,10 +617,10 @@ public class PpSheetBrowser {
             addCol(cols, "joinD", "联结D", 80);
         }
         addCol(cols, "PC", "PC", 88);
-        addCol(cols, "ProductFamily", "产品组", 100);
+        addCol(cols, "ProductFamily", "产品组", 64);
         addCol(cols, "PM", "PM", 80);
         addCol(cols, "ProjectName", "项目名称", 160);
-        addCol(cols, "ProjectCode", "项目代码", 110);
+        addCol(cols, "ProjectCode", "项目代码", 72);
         addCol(cols, "BatchQty", "厂区", 72);
         addCol(cols, "LineType", "线别", 80);
         addCol(cols, "ProcessStage", "制程", 80);
@@ -569,12 +662,13 @@ public class PpSheetBrowser {
         cols.add(c);
     }
 
-    private List<String> distinctProjectTypes(String uploadUser, String versionNo) {
+    private List<String> distinctProjectTypes(String uploadUser, String versionNo, String restrictPc) {
         StringBuilder sql = new StringBuilder(
                 "SELECT DISTINCT ProjectType FROM dbo.PP_BetaRamp WHERE UploadUser=? AND VersionNo=?");
         List<Object> args = new ArrayList<>();
         args.add(uploadUser);
         args.add(versionNo);
+        appendPcFilter(sql, args, restrictPc);
         sql.append(" ORDER BY ProjectType");
         List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), args.toArray());
         List<String> out = new ArrayList<>();
@@ -594,7 +688,7 @@ public class PpSheetBrowser {
         List<Object> args = new ArrayList<>();
         args.add(uploadUser);
         args.add(versionNo);
-        appendPcFilterForKind(sql, args, kind, restrictPc, uploadUser, versionNo);
+        appendPcFilterForKind(sql, args, kind, restrictPc, uploadUser, versionNo, jdbc);
         if (KIND_BETA.equals(kind) && projectType != null) {
             sql.append(" AND ProjectType=?");
             args.add(projectType);
@@ -611,7 +705,7 @@ public class PpSheetBrowser {
         List<Object> args = new ArrayList<>();
         args.add(uploadUser);
         args.add(versionNo);
-        appendScopeFilters(kind, sql, args, uploadUser, versionNo, restrictPc, projectType);
+        appendScopeFilters(kind, sql, args, uploadUser, versionNo, restrictPc, projectType, jdbc);
         appendTextSearch(sql, args, keyword);
         sql.append(") d");
         Integer n = jdbc.queryForObject(sql.toString(), Integer.class, args.toArray());
@@ -629,7 +723,7 @@ public class PpSheetBrowser {
         List<Object> args = new ArrayList<>();
         args.add(uploadUser);
         args.add(versionNo);
-        appendScopeFilters(kind, sql, args, uploadUser, versionNo, restrictPc, projectType);
+        appendScopeFilters(kind, sql, args, uploadUser, versionNo, restrictPc, projectType, jdbc);
         appendTextSearch(sql, args, keyword);
         sql.append(") d ORDER BY RowNo, Item OFFSET ? ROWS FETCH NEXT ? ROWS ONLY");
         args.add(offset);
@@ -651,7 +745,7 @@ public class PpSheetBrowser {
         List<Object> args = new ArrayList<>();
         args.add(uploadUser);
         args.add(versionNo);
-        appendScopeFilters(kind, sql, args, uploadUser, versionNo, restrictPc, projectType);
+        appendScopeFilters(kind, sql, args, uploadUser, versionNo, restrictPc, projectType, jdbc);
         sql.append(" ORDER BY PeriodColNo");
         List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), args.toArray());
         Map<Integer, Map<String, Object>> byCol = new TreeMap<>();
@@ -752,8 +846,9 @@ public class PpSheetBrowser {
     }
 
     private static void appendScopeFilters(String kind, StringBuilder sql, List<Object> args, String uploadUser,
-                                           String versionNo, String restrictPc, String projectType) {
-        appendPcFilterForKind(sql, args, kind, restrictPc, uploadUser, versionNo);
+                                           String versionNo, String restrictPc, String projectType,
+                                           org.springframework.jdbc.core.JdbcTemplate jdbc) {
+        appendPcFilterForKind(sql, args, kind, restrictPc, uploadUser, versionNo, jdbc);
         if (KIND_BETA.equals(kind) && projectType != null) {
             sql.append(" AND ProjectType=?");
             args.add(projectType);
@@ -791,13 +886,18 @@ public class PpSheetBrowser {
     }
 
     private static void appendPcFilterForKind(StringBuilder sql, List<Object> args, String kind, String restrictPc,
-                                              String uploadUser, String versionNo) {
+                                              String uploadUser, String versionNo,
+                                              org.springframework.jdbc.core.JdbcTemplate jdbc) {
         if (KIND_DETAIL.equals(kind)) {
             appendPcFilter(sql, args, restrictPc);
             return;
         }
         if (KIND_YIELD.equals(kind)) {
-            PpPlanScope.appendYieldPcScope(sql, args, uploadUser, versionNo, restrictPc);
+            PpPlanScope.appendYieldPcScope(sql, args, jdbc, uploadUser, versionNo, restrictPc);
+            return;
+        }
+        if (KIND_BETA.equals(kind)) {
+            appendPcFilter(sql, args, restrictPc);
         }
     }
 

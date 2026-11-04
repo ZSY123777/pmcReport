@@ -206,6 +206,31 @@ public final class PpPlanScope {
         return out;
     }
 
+    /** 本人投产明细中的项目代码（与项目名称一并用于良率 Sheet 关联）。 */
+    public static Set<String> detailProjectCodesForPc(JdbcTemplate jdbc, String uploadUser, String versionNo,
+                                                      String restrictPc) {
+        Set<String> out = new HashSet<>();
+        if (jdbc == null || uploadUser == null || versionNo == null || restrictPc == null
+                || restrictPc.trim().isEmpty()) {
+            return out;
+        }
+        List<Object> args = new ArrayList<>();
+        args.add(uploadUser);
+        args.add(versionNo.trim());
+        addPcMatchArgs(args, restrictPc);
+        List<String> codes = jdbc.queryForList(
+                "SELECT DISTINCT LTRIM(RTRIM(ProjectCode)) FROM dbo.PP_ProdDetail "
+                        + "WHERE UploadUser=? AND VersionNo=? AND " + PC_MATCH_SQL
+                        + " AND LTRIM(RTRIM(ISNULL(ProjectCode, N''))) <> N''",
+                String.class, args.toArray());
+        for (String c : codes) {
+            if (c != null && !c.trim().isEmpty()) {
+                out.add(c.trim());
+            }
+        }
+        return out;
+    }
+
     public static boolean projectNameLinked(String projectName, Set<String> detailProjects) {
         if (detailProjects == null || detailProjects.isEmpty()) {
             return false;
@@ -222,9 +247,14 @@ public final class PpPlanScope {
         return false;
     }
 
-    /** 良率行：PC 匹配，或 PC 为空且项目属于本人计划输入中的项目。 */
+    /** 良率行：PC 匹配，或项目名/代码/联结 B 与本人投产明细一致（良率 Sheet 的 PC 常与明细不同）。 */
     public static boolean yieldRowVisible(String restrictPc, Object rowPc, Object projectName,
                                           Set<String> detailProjects) {
+        return yieldRowVisible(restrictPc, rowPc, projectName, null, null, detailProjects, null);
+    }
+
+    public static boolean yieldRowVisible(String restrictPc, Object rowPc, Object projectName, Object projectCode,
+                                          Object joinColB, Set<String> detailProjects, Set<String> detailCodes) {
         if (restrictPc == null) {
             return true;
         }
@@ -234,15 +264,42 @@ public final class PpPlanScope {
         if (pcMatches(restrictPc, rowPc)) {
             return true;
         }
-        String pc = rowPc == null ? "" : String.valueOf(rowPc).trim();
-        if (!pc.isEmpty()) {
-            return false;
+        if (yieldRowLinkedToDetail(projectName, projectCode, joinColB, detailProjects, detailCodes)) {
+            return true;
         }
-        return projectNameLinked(projectName == null ? "" : String.valueOf(projectName), detailProjects);
+        return false;
     }
 
-    public static void appendYieldPcScope(StringBuilder sql, List<Object> args, String uploadUser, String versionNo,
-                                            String restrictPc) {
+    static boolean yieldRowLinkedToDetail(Object projectName, Object projectCode, Object joinColB,
+                                          Set<String> detailProjects, Set<String> detailCodes) {
+        if (projectNameLinked(str(projectName), detailProjects)) {
+            return true;
+        }
+        if (projectNameLinked(str(joinColB), detailProjects)) {
+            return true;
+        }
+        String code = str(projectCode);
+        if (code.isEmpty() || detailCodes == null || detailCodes.isEmpty()) {
+            return false;
+        }
+        for (String d : detailCodes) {
+            if (code.equalsIgnoreCase(d) || normalizeName(code).equals(normalizeName(d))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String str(Object o) {
+        return o == null ? "" : String.valueOf(o).trim();
+    }
+
+    /**
+     * 良率行范围：先查出本人明细的项目名/代码，再写成常量 IN。
+     * 不在 COUNT/导出 SQL 里嵌套扫 PP_ProdDetail（那会在良率大表上超时）。
+     */
+    public static void appendYieldPcScope(StringBuilder sql, List<Object> args, JdbcTemplate jdbc,
+                                            String uploadUser, String versionNo, String restrictPc) {
         if (restrictPc == null) {
             return;
         }
@@ -250,19 +307,65 @@ public final class PpPlanScope {
             sql.append(" AND 1=0");
             return;
         }
-        sql.append(" AND (").append(PC_MATCH_SQL).append(" OR (LTRIM(RTRIM(ISNULL(PC, N''))) = N'' "
-                + "AND LTRIM(RTRIM(ISNULL(ProjectName, N''))) IN ("
-                + "SELECT DISTINCT LTRIM(RTRIM(ProjectName)) FROM dbo.PP_ProdDetail "
-                + "WHERE UploadUser=? AND VersionNo=? AND ").append(PC_MATCH_SQL)
-                .append(" AND LTRIM(RTRIM(ISNULL(ProjectName, N''))) <> N'')))");
+        Set<String> names = detailProjectNamesForPc(jdbc, uploadUser, versionNo, restrictPc);
+        Set<String> codes = detailProjectCodesForPc(jdbc, uploadUser, versionNo, restrictPc);
+        appendYieldPcScope(sql, args, restrictPc, names, codes);
+    }
+
+    /** 单测与调用方共用：括号成对，且不再引用 PP_ProdDetail。 */
+    static void appendYieldPcScope(StringBuilder sql, List<Object> args, String restrictPc,
+                                   Set<String> names, Set<String> codes) {
+        if (restrictPc == null) {
+            return;
+        }
+        if (restrictPc.isEmpty()) {
+            sql.append(" AND 1=0");
+            return;
+        }
+        sql.append(" AND (").append(PC_MATCH_SQL);
         addPcMatchArgs(args, restrictPc);
-        args.add(uploadUser);
-        args.add(versionNo);
-        addPcMatchArgs(args, restrictPc);
+        appendInOr(sql, args, "ProjectName", names);
+        appendInOr(sql, args, "ProjectCode", codes);
+        appendInOr(sql, args, "JoinColB", names);
+        sql.append(')');
+    }
+
+    private static void appendInOr(StringBuilder sql, List<Object> args, String column, Set<String> values) {
+        if (values == null || values.isEmpty()) {
+            return;
+        }
+        List<String> list = new ArrayList<>();
+        for (String v : values) {
+            if (v == null || v.trim().isEmpty()) {
+                continue;
+            }
+            list.add(v.trim());
+            if (list.size() >= 400) {
+                break;
+            }
+        }
+        if (list.isEmpty()) {
+            return;
+        }
+        sql.append(" OR LTRIM(RTRIM(ISNULL(").append(column).append(", N''))) IN (");
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) {
+                sql.append(',');
+            }
+            sql.append('?');
+            args.add(list.get(i));
+        }
+        sql.append(')');
     }
 
     public static boolean canPcEditRow(String kind, String restrictPc, String rowPc, String projectName,
                                        Set<String> detailProjects) {
+        return canPcEditRow(kind, restrictPc, rowPc, projectName, null, null, detailProjects, null);
+    }
+
+    public static boolean canPcEditRow(String kind, String restrictPc, String rowPc, String projectName,
+                                       Object projectCode, Object joinColB, Set<String> detailProjects,
+                                       Set<String> detailCodes) {
         if (restrictPc == null || restrictPc.isEmpty()) {
             return false;
         }
@@ -270,7 +373,8 @@ public final class PpPlanScope {
             return pcMatches(restrictPc, rowPc);
         }
         if ("yield".equals(kind)) {
-            return yieldRowVisible(restrictPc, rowPc, projectName, detailProjects);
+            return yieldRowVisible(restrictPc, rowPc, projectName, projectCode, joinColB, detailProjects,
+                    detailCodes);
         }
         return false;
     }

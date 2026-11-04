@@ -186,6 +186,9 @@ public class PvaProdDemandPlanService {
             data.put("detailProjectNames",
                     new java.util.ArrayList<>(PpPlanScope.detailProjectNamesForPc(jdbcTemplate, uploadUser, ver,
                             restrictPc)));
+            data.put("detailProjectCodes",
+                    new java.util.ArrayList<>(PpPlanScope.detailProjectCodesForPc(jdbcTemplate, uploadUser, ver,
+                            restrictPc)));
         }
         data.put("sheetKey", sheetKey);
         data.put("versionNo", ver);

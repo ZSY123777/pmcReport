@@ -1,5 +1,7 @@
 package com.pva.proddemand;
 
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.ss.util.RegionUtil;
@@ -37,6 +39,80 @@ final class PpExportProjectMerge {
                 layout.metaMergeColEnd0());
         PpDetailMerges.merge(layout, rowMetaInOrder, dataStartRow1,
                 (col0, r0, r1) -> sheet.addMergedRegion(new CellRangeAddress(r0 - 1, r1 - 1, col0, col0)));
+        writeMetaFollowFormulas(sheet, layout, dataStartRow1, rowMetaInOrder);
+    }
+
+    /**
+     * 假合并区第 2、3 行（Real Input / Plan Output）：项目字段改为 {@code =上一行同列}，不再复制文本。
+     */
+    static void writeMetaFollowFormulas(Sheet sheet, PpSheetLayout layout, int dataStartRow1,
+                                        List<Map<String, Object>> metas) {
+        if (sheet == null || layout == null || metas == null || metas.size() < 2) {
+            return;
+        }
+        int i = 0;
+        while (i < metas.size()) {
+            String key = PpDetailMerges.trioKey(metas.get(i));
+            int j = i + 1;
+            while (j < metas.size() && key.equals(PpDetailMerges.trioKey(metas.get(j)))) {
+                j++;
+            }
+            if (j - i >= 2) {
+                for (int k = i + 1; k < j; k++) {
+                    int row1 = dataStartRow1 + k;
+                    setMetaFollowRowFormulas(sheet, layout, row1, row1 - 1);
+                }
+            }
+            i = j;
+        }
+    }
+
+    /** XML 导出：合并后写入「=上一行同列」。 */
+    static void writeMetaFollowFormulasXml(PpExportXmlFill.SheetXml xml, PpSheetLayout layout, int dataStartRow1,
+                                           List<Map<String, Object>> metas) {
+        if (xml == null || layout == null || metas == null || metas.size() < 2) {
+            return;
+        }
+        int i = 0;
+        while (i < metas.size()) {
+            String key = PpDetailMerges.trioKey(metas.get(i));
+            int j = i + 1;
+            while (j < metas.size() && key.equals(PpDetailMerges.trioKey(metas.get(j)))) {
+                j++;
+            }
+            if (j - i >= 2) {
+                for (int k = i + 1; k < j; k++) {
+                    int row1 = dataStartRow1 + k;
+                    int prevRow1 = row1 - 1;
+                    for (int col0 = layout.metaMergeColStart0(); col0 <= layout.metaMergeColEnd0(); col0++) {
+                        if (col0 == layout.processSubCol) {
+                            continue;
+                        }
+                        String ref = PpExportTemplateTrim.columnName(col0 + 1) + prevRow1;
+                        xml.setFormula(row1, col0 + 1, ref);
+                    }
+                }
+            }
+            i = j;
+        }
+    }
+
+    private static void setMetaFollowRowFormulas(Sheet sheet, PpSheetLayout layout, int excelRow1, int prevRow1) {
+        for (int col0 = layout.metaMergeColStart0(); col0 <= layout.metaMergeColEnd0(); col0++) {
+            if (col0 == layout.processSubCol) {
+                continue;
+            }
+            Row row = sheet.getRow(excelRow1 - 1);
+            if (row == null) {
+                row = sheet.createRow(excelRow1 - 1);
+            }
+            Cell cell = row.getCell(col0);
+            if (cell == null) {
+                cell = row.createCell(col0);
+            }
+            String ref = PpExportTemplateTrim.columnName(col0 + 1) + prevRow1;
+            cell.setCellFormula(ref);
+        }
     }
 
     static void apply(Sheet sheet, int dataStartRow1, int dataEndRow1, PpSheetLayout layout,

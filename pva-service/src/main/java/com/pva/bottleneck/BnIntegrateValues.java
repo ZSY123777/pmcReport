@@ -155,14 +155,49 @@ public final class BnIntegrateValues {
 
     /**
      * 到料计划用料号：?BOM 组号?{@code Priority=1} 为主料；否则退回组内首料?
+     * 范围默认同 {@link #altGroupMembers}（大替代组表）。
      */
     public String bomMainMaterialNo(String model, String planProc, String pn) {
+        return bomMainMaterialNoInBomScope(model, planProc, pn, altGroupMembers(pn));
+    }
+
+    /**
+     * 分机种 Sheet L/T、风险：主料只在当前 BOM 替代并集内解析，避免大替代组里未上 BOM/主数据的料号。
+     */
+    public String bomMainMaterialNoInBomScope(String model, String planProc, String pn, List<String> bomScope) {
+        List<String> scope = effectiveBomScope(bomScope, pn);
         String groupNo = resolveBomGroupNo(model, planProc, pn);
         if (groupNo.isEmpty()) {
-            return fallbackMainPn(pn);
+            return fallbackMainPnInScope(scope, pn);
         }
-        String mainPn = findMainPnByGroupNo(model, planProc, groupNo, altGroupMembers(pn));
-        return mainPn.isEmpty() ? fallbackMainPn(pn) : mainPn;
+        String mainPn = findMainPnByGroupNo(model, planProc, groupNo, scope);
+        return mainPn.isEmpty() ? fallbackMainPnInScope(scope, pn) : mainPn;
+    }
+
+    private static List<String> effectiveBomScope(List<String> bomScope, String pn) {
+        if (bomScope != null && !bomScope.isEmpty()) {
+            return bomScope;
+        }
+        String self = pn == null ? "" : pn.trim();
+        return self.isEmpty() ? List.of() : List.of(self);
+    }
+
+    private String fallbackMainPnInScope(List<String> scope, String pn) {
+        if (scope == null || scope.isEmpty()) {
+            return pn == null ? "" : pn.trim();
+        }
+        Map<String, Integer> priorityByPn = new LinkedHashMap<>();
+        for (String member : scope) {
+            if (member == null || member.isEmpty()) {
+                continue;
+            }
+            int best = minBomPriority(member);
+            priorityByPn.put(member, best == Integer.MAX_VALUE ? 999 : best);
+        }
+        if (priorityByPn.isEmpty()) {
+            return scope.get(0);
+        }
+        return sortMembersByPriority(priorityByPn, pn == null ? "" : pn.trim()).get(0);
     }
 
     /** 瓶颈汇总：不限机种/制程，在同组?+ 大替代组范围内找 Priority=1?*/

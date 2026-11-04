@@ -14,6 +14,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
+import javax.annotation.PostConstruct;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -38,6 +39,24 @@ public class PvaFeishuProjectChangeBitableWriter {
     @Value("${feishu.inventory-notify.bitable.enabled:true}")
     private boolean enabled;
 
+    @Value("${feishu.inventory-notify.bitable.app-id:}")
+    private String bitableAppId;
+
+    @Value("${feishu.inventory-notify.bitable.app-secret:}")
+    private String bitableAppSecret;
+
+    @Value("${feishu.app-id:}")
+    private String defaultAppId;
+
+    @Value("${feishu.app-secret:}")
+    private String defaultAppSecret;
+
+    @Value("${feishu.inventory-notify.app-id:}")
+    private String notifyAppId;
+
+    @Value("${feishu.inventory-notify.app-secret:}")
+    private String notifyAppSecret;
+
     @Value("${feishu.inventory-notify.bitable.app-token:LmIRbcZFWaSpfAsFBhUcVRiknXe}")
     private String appToken;
 
@@ -46,6 +65,9 @@ public class PvaFeishuProjectChangeBitableWriter {
 
     @Value("${feishu.inventory-notify.bitable.table-name:}")
     private String tableName;
+
+    @Value("${feishu.inventory-notify.bitable.startup-probe:false}")
+    private boolean startupProbe;
 
     /** 多维表格列名：谁做了本次项目变更（与库存「提交人」同源） */
     @Value("${feishu.inventory-notify.bitable.field-change-user:变更人}")
@@ -84,7 +106,30 @@ public class PvaFeishuProjectChangeBitableWriter {
         return enabled;
     }
 
-    public void appendChanges(String appId, String appSecret, List<PvaInventoryProjectNotifyService.McTransferItem> items) {
+    @PostConstruct
+    void probeBitableOnStartup() {
+        if (!enabled || !startupProbe) {
+            return;
+        }
+        String appId = resolveAppId("");
+        String appSecret = resolveAppSecret("");
+        if (isBlank(appId) || isBlank(appSecret)) {
+            log.warn("飞书多维表格启动自检：未配置 AppId/Secret（local-app-secrets.env 填 FEISHU_DM_* 或 "
+                    + "FEISHU_PROJECT_CHANGE_BITABLE_APP_ID/SECRET）");
+            return;
+        }
+        String tid = resolveTableId(appId, appSecret);
+        if (isBlank(tid)) {
+            log.warn("飞书多维表格启动自检：未能解析 table-id（base={} tableName={}）。"
+                            + "请在开放平台为应用 {} 开通 bitable:app 并发布，或配置 FEISHU_PROJECT_CHANGE_BITABLE_TABLE_ID",
+                    appToken, tableName, maskAppId(appId));
+        } else {
+            log.info("飞书多维表格启动自检 OK：base={} tableId={} appId={}", appToken, tid, maskAppId(appId));
+        }
+    }
+
+    public void appendChanges(String fallbackAppId, String fallbackAppSecret,
+                              List<PvaInventoryProjectNotifyService.McTransferItem> items) {
         if (!enabled || items == null || items.isEmpty()) {
             return;
         }
@@ -92,14 +137,21 @@ public class PvaFeishuProjectChangeBitableWriter {
             log.warn("飞书多维表格 app-token 未配置，跳过项目变更写入");
             return;
         }
+        String appId = resolveAppId(fallbackAppId);
+        String appSecret = resolveAppSecret(fallbackAppSecret);
+        if (isBlank(appId) || isBlank(appSecret)) {
+            log.warn("飞书多维表格写入跳过：App 凭证为空（配置 FEISHU_PROJECT_CHANGE_BITABLE_APP_* 或 FEISHU_DM_*）");
+            return;
+        }
         String tid = resolveTableId(appId, appSecret);
         if (isBlank(tid)) {
-            log.warn("飞书多维表格 table-id 未配置且无法按 table-name 解析，跳过写入 appToken={}", appToken);
+            log.warn("飞书多维表格 table-id 未配置且无法按 table-name 解析，跳过写入 appToken={} appId={}",
+                    appToken, maskAppId(appId));
             return;
         }
         String token = feishuClient.tenantAccessTokenPublic(appId, appSecret);
         if (token.isEmpty()) {
-            log.warn("飞书多维表格写入失败：无法获取 tenant_access_token");
+            log.warn("飞书多维表格写入失败：无法获取 tenant_access_token appId={}", maskAppId(appId));
             return;
         }
         List<ObjectNode> records = new ArrayList<ObjectNode>();
@@ -126,14 +178,14 @@ public class PvaFeishuProjectChangeBitableWriter {
         int written = 0;
         for (int i = 0; i < records.size(); i += 500) {
             int end = Math.min(i + 500, records.size());
-            if (postBatch(token, tid, records.subList(i, end))) {
+            if (postBatch(token, tid, records.subList(i, end), appId)) {
                 written += end - i;
             }
         }
-        log.info("飞书多维表格已写入项目变更 {} 行 tableId={}", written, tid);
+        log.info("飞书多维表格已写入项目变更 {} 行 tableId={} appId={}", written, tid, maskAppId(appId));
     }
 
-    private boolean postBatch(String token, String tid, List<ObjectNode> chunk) {
+    private boolean postBatch(String token, String tid, List<ObjectNode> chunk, String appIdForLog) {
         try {
             ObjectNode body = objectMapper.createObjectNode();
             body.set("records", objectMapper.valueToTree(chunk));
@@ -145,7 +197,7 @@ public class PvaFeishuProjectChangeBitableWriter {
                     url, new HttpEntity<String>(objectMapper.writeValueAsString(body), headers), String.class);
             JsonNode root = objectMapper.readTree(resp.getBody());
             if (root == null || root.path("code").asInt(-1) != 0) {
-                log.warn("飞书多维表格 batch_create 失败: {}", resp.getBody());
+                logFeishuApiFailure("batch_create", appIdForLog, resp.getBody());
                 return false;
             }
             return true;
@@ -178,7 +230,7 @@ public class PvaFeishuProjectChangeBitableWriter {
                     url, HttpMethod.GET, new HttpEntity<Void>(headers), String.class);
             JsonNode root = objectMapper.readTree(resp.getBody());
             if (root == null || root.path("code").asInt(-1) != 0) {
-                log.warn("飞书列举多维表格失败: {}", resp.getBody());
+                logFeishuApiFailure("list_tables", appId, resp.getBody());
                 return "";
             }
             JsonNode items = root.path("data").path("items");
@@ -190,11 +242,12 @@ public class PvaFeishuProjectChangeBitableWriter {
                         String id = item.path("table_id").asText("");
                         if (!id.isEmpty()) {
                             resolvedTableId.set(id);
+                            log.info("飞书多维表格已解析 table-id={} name={}", id, want);
                             return id;
                         }
                     }
                 }
-                log.warn("飞书多维表格未找到名为「{}」的数据表", want);
+                log.warn("飞书多维表格未找到名为「{}」的数据表（base 内共 {} 张表）", want, items.size());
                 return "";
             }
             if (items.size() == 1) {
@@ -209,6 +262,52 @@ public class PvaFeishuProjectChangeBitableWriter {
                     items.size());
         } catch (Exception ex) {
             log.warn("飞书解析 table-id 异常: {}", ex.getMessage());
+        }
+        return "";
+    }
+
+    private void logFeishuApiFailure(String action, String appId, String body) {
+        String snippet = body == null ? "" : body.trim();
+        if (snippet.length() > 800) {
+            snippet = snippet.substring(0, 800) + "…";
+        }
+        log.warn("飞书多维表格 {} 失败 appId={} resp={}", action, maskAppId(appId), snippet);
+        if (snippet.contains("99991672") || snippet.contains("bitable:app")) {
+            log.warn("飞书多维表格：应用 {} 未开通 bitable:app（或 bitable:app:readonly）权限或未发布版本。"
+                            + "开放平台 → 权限管理 → 开通多维表格 → 创建版本并发布；"
+                            + "并确认该应用对 base {} 有编辑权限",
+                    maskAppId(appId), appToken);
+        }
+    }
+
+    private String resolveAppId(String fallbackAppId) {
+        if (!isBlank(bitableAppId)) {
+            return bitableAppId.trim();
+        }
+        if (!isBlank(fallbackAppId)) {
+            return fallbackAppId.trim();
+        }
+        if (!isBlank(notifyAppId)) {
+            return notifyAppId.trim();
+        }
+        if (!isBlank(defaultAppId)) {
+            return defaultAppId.trim();
+        }
+        return "";
+    }
+
+    private String resolveAppSecret(String fallbackAppSecret) {
+        if (!isBlank(bitableAppSecret)) {
+            return bitableAppSecret.trim();
+        }
+        if (!isBlank(fallbackAppSecret)) {
+            return fallbackAppSecret.trim();
+        }
+        if (!isBlank(notifyAppSecret)) {
+            return notifyAppSecret.trim();
+        }
+        if (!isBlank(defaultAppSecret)) {
+            return defaultAppSecret.trim();
         }
         return "";
     }
@@ -236,5 +335,12 @@ public class PvaFeishuProjectChangeBitableWriter {
 
     private static boolean isBlank(String v) {
         return v == null || v.trim().isEmpty();
+    }
+
+    private static String maskAppId(String appId) {
+        if (appId == null || appId.length() < 8) {
+            return "—";
+        }
+        return appId.substring(0, 6) + "…";
     }
 }

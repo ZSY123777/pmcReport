@@ -46,6 +46,7 @@ public class PpGridSubmit {
 
         Map<String, RowHit> rowIndex = loadRowIndex(uploadUser, ver, kind);
         java.util.Set<String> detailProjects = PpPlanScope.detailProjectNamesForPc(jdbc, uploadUser, ver, restrictPc);
+        java.util.Set<String> detailCodes = PpPlanScope.detailProjectCodesForPc(jdbc, uploadUser, ver, restrictPc);
         List<String> errors = new ArrayList<>();
         List<Map<String, Object>> accepted = new ArrayList<>();
 
@@ -65,7 +66,10 @@ public class PpGridSubmit {
                 continue;
             }
             String proj = hit.meta == null ? "" : String.valueOf(hit.meta.getOrDefault("ProjectName", "")).trim();
-            if (!PpPlanScope.canPcEditRow(kind, restrictPc, hit.pc, proj, detailProjects)) {
+            String projCode = hit.meta == null ? "" : String.valueOf(hit.meta.getOrDefault("ProjectCode", "")).trim();
+            String joinB = hit.meta == null ? "" : String.valueOf(hit.meta.getOrDefault("JoinColB", "")).trim();
+            if (!PpPlanScope.canPcEditRow(kind, restrictPc, hit.pc, proj, projCode, joinB, detailProjects,
+                    detailCodes)) {
                 errors.add("无权修改行：" + proj + " / PC「" + hit.pc + "」");
                 continue;
             }
