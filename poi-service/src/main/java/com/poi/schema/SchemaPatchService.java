@@ -67,6 +67,7 @@ public class SchemaPatchService {
     private static final List<PatchDef> SAFE_PATCHES = Collections.unmodifiableList(Arrays.asList(
             new PatchDef("feishu_bot_config", "feishu_bot_config.sql"),
             new PatchDef("feishu_notify_patch", "feishu_notify_patch.sql"),
+            new PatchDef("feishu_oauth_user", "feishu_oauth_user.sql"),
             new PatchDef("feishu_push_outbox", "feishu_push_outbox.sql"),
             new PatchDef("feishu_push_outbox_result", "feishu_push_outbox_result_patch.sql"),
             new PatchDef("feishu_push_fail_retry", "feishu_push_fail_retry_patch.sql"),

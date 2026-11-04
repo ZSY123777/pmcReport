@@ -1919,6 +1919,8 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
 
     private ExcelFile saveUploadedBytes(String originalFileName, byte[] bytes, String category,
                                         String uploaderUsername, String sheetName) {
+        ModelProdSalesPoiBootstrap.assertReadableExcelBytes(bytes,
+                originalFileName == null ? "上传文件" : originalFileName);
         ExcelFile excelFile = new ExcelFile();
         String fileName = originalFileName;
         excelFile.setFileName(fileName);

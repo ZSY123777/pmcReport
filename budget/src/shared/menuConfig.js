@@ -201,6 +201,7 @@ export const MENU_DEFAULT = [
       { id: 'userManageOutth', pageKey: 'userManage', label: 'OutTH 台账角色：超管 / PMC / 物料管理员 / 查看', desc: '外发泰国权限', path: '/userManage/?tab=outTH', type: 'warning' },
       { id: 'userManagePageAccess', pageKey: 'userManage', label: '角色可见页面 + 用户挂角色', desc: '权限管理', path: '/userManage/?tab=pageAccess', type: 'warning' },
       { id: 'botNotify', pageKey: 'botNotify', label: '飞书机器人：新增机器人 / 推送群 / 模板（数据库）', desc: '机器人配置', path: '/botNotify/', type: 'warning' },
+      { id: 'feishuManage', pageKey: 'feishuManage', label: '飞书登录：连接自检 / 授权用户档案', desc: '飞书管理', path: '/feishuManage/', type: 'warning' },
       { id: 'deployVersion', pageKey: 'deployVersion', label: 'Ubuntu 部署版本：查看 / 切换 / 回滚', desc: '版本中控', path: '/deployVersion/', type: 'warning' },
       { id: 'sysRecords', pageKey: 'sysRecords', label: '业务审计 / 异常 / SQL补丁 / 飞书推送', desc: '系统记录中心', path: '/sysRecords/', type: 'warning' },
       { id: 'scheduledTasks', pageKey: 'scheduledTasks', label: 'Cron / 间隔任务一览 · 运行态', desc: '定时任务', path: '/scheduledTasks/', type: 'warning' },
@@ -328,6 +329,50 @@ export function buildMenu(config) {
     .filter((g) => g && (g.items.length || g.sections.length))
   // 侧边栏严格以已保存配置为准：配置里没有的一级分组不再从 MENU_DEFAULT 自动挂上。
   // MENU_DEFAULT 仅作：无配置时的整树回退，以及按 id 补齐菜单项的 pageKey/path/type/hint。
+  // 例外：超管分组（系统与权限）里，目录新增但配置未收录的项自动补上，避免超管侧栏缺入口。
+  return appendMissingSuperAdminItems(built)
+}
+
+/**
+ * 把 MENU_DEFAULT 中 requireSuperAdmin 分组里「配置尚未收录」的菜单项追加到对应分组末尾。
+ * 不新建一级分组；不改普通业务菜单的严格配置行为。
+ */
+function appendMissingSuperAdminItems(built) {
+  if (!Array.isArray(built) || !built.length) return built
+  for (const defGroup of MENU_DEFAULT) {
+    if (!defGroup?.requireSuperAdmin) continue
+    const target = built.find((g) => g && g.id === defGroup.id)
+    if (!target) continue
+
+    const present = new Set()
+    const mark = (items) => {
+      for (const it of items || []) {
+        if (it?.id) present.add(it.id)
+      }
+    }
+    if (target.sections?.length) {
+      target.sections.forEach((s) => mark(s.items))
+    } else {
+      mark(target.items)
+    }
+
+    const defItems = []
+    if (defGroup.sections?.length) {
+      defGroup.sections.forEach((s) => (s.items || []).forEach((i) => defItems.push(i)))
+    } else {
+      ;(defGroup.items || []).forEach((i) => defItems.push(i))
+    }
+    const missing = defItems.filter((i) => i?.id && !present.has(i.id)).map(cloneItem)
+    if (!missing.length) continue
+
+    if (target.sections?.length) {
+      // 配置用了子分组时，缺项挂到最后一个子分组，避免无处可放
+      const last = target.sections[target.sections.length - 1]
+      last.items = [...(last.items || []), ...missing]
+    } else {
+      target.items = [...(target.items || []), ...missing]
+    }
+  }
   return built
 }
 

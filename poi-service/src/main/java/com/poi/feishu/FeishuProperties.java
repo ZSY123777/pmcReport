@@ -22,6 +22,11 @@ public class FeishuProperties {
      * 与 PVA 库存私聊、飞书「豆包」等同一套；不要用群推送的 PMC App。
      */
     private Dm dm = new Dm();
+    /**
+     * 网页飞书授权登录（OAuth 2.0 授权码）。
+     * App ID/Secret 未配时回退使用 feishu.dm（须与开发者后台「安全设置 > 重定向 URL」一致）。
+     */
+    private Oauth oauth = new Oauth();
     private Screenshot screenshot = new Screenshot();
     private Notify notify = new Notify();
     /** Agent 导出成功后自动推飞书（定时任务 / 查询反馈触发） */
@@ -64,6 +69,29 @@ public class FeishuProperties {
         /** 与人员库 open_id 同源的 App ID */
         private String id = "";
         private String secret = "";
+    }
+
+    @Data
+    public static class Oauth {
+        /** 总开关；关闭后登录页不提供飞书入口 */
+        private boolean enabled = true;
+        /** 显示名；空则用 dm.name */
+        private String appName = "";
+        /** 专用 App ID；空则回退 feishu.dm.id */
+        private String appId = "";
+        /** 专用 App Secret；空则回退 feishu.dm.secret */
+        private String appSecret = "";
+        /**
+         * 授权回调地址，必须与飞书开发者后台完全一致。
+         * 本地示例：http://127.0.0.1:8091/poi-api/file-vault/auth/feishu/callback
+         * 生产示例：https://rdpmc.apps.innolight.com:18888/poi-api/file-vault/auth/feishu/callback
+         */
+        private String redirectUri = "";
+        /**
+         * 登录成功后浏览器跳转的前端地址（会附带 feishu_ticket）。
+         * 本地默认 /main/；生产可配完整 URL。
+         */
+        private String frontendSuccessUrl = "/main/";
     }
 
     @Data

@@ -121,6 +121,13 @@ const allPages = {
     title: '机器人推送',
     chunks: ['chunk-vendors', 'chunk-common', 'botNotify']
   },
+  feishuManage: {
+    entry: 'src/pages/feishuManage/main.js',
+    template: 'public/index.html',
+    filename: 'feishuManage/index.html',
+    title: '飞书管理',
+    chunks: ['chunk-vendors', 'chunk-common', 'feishuManage']
+  },
   deployVersion: {
     entry: 'src/pages/deployVersion/main.js',
     template: 'public/index.html',
@@ -376,6 +383,7 @@ module.exports = defineConfig({
         { from: /^\/fileVault/, to: '/fileVault/index.html' },
         { from: /^\/userManage/, to: '/userManage/index.html' },
         { from: /^\/botNotify/, to: '/botNotify/index.html' },
+        { from: /^\/feishuManage/, to: '/feishuManage/index.html' },
         { from: /^\/deployVersion/, to: '/deployVersion/index.html' },
         { from: /^\/sysRecords/, to: '/sysRecords/index.html' },
         { from: /^\/scheduledTasks/, to: '/scheduledTasks/index.html' },

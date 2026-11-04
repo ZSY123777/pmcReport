@@ -18,13 +18,13 @@ spring:
   application:
     name: poi-service
   
-  # SQL Server数据源配置（测试/本地环境）
+  # SQL Server数据源配置（测试/本地环境）— 账号密码写在 yml
   datasource:
     type: com.alibaba.druid.pool.DruidDataSource
     driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
-    url: ${POI_DB_URL:jdbc:sqlserver://10.162.122.141:1433;databaseName=BudgetDB;encrypt=false;trustServerCertificate=true}
-    username: ${POI_DB_USER:SA}
-    password: ${POI_DB_PASSWORD:}
+    url: jdbc:sqlserver://10.162.122.141:1433;databaseName=BudgetDB;encrypt=false;trustServerCertificate=true
+    username: SA
+    password: Pmcpassword@1
     
     # Druid连接池配置
     druid:
@@ -55,11 +55,11 @@ mybatis-plus:
     # 启用MyBatis SQL日志输出（使用slf4j）
     log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
 
-# MTR 物料库（料号查询报表）
+# MTR 物料库（料号查询报表）— 账号密码写在 yml
 mtrdb:
-  url: ${MTR_DB_URL:jdbc:sqlserver://10.168.0.93:1433;databaseName=MTRDB_V2;encrypt=false;trustServerCertificate=true}
-  username: ${MTR_DB_USER:ProjmtrUser}
-  password: ${MTR_DB_PASSWORD:}
+  url: jdbc:sqlserver://10.168.0.93:1433;databaseName=MTRDB_V2;encrypt=false;trustServerCertificate=true
+  username: ProjmtrUser
+  password: fmhPJgb1
   max-active: 10
 
 # FLUX 材料库存：RPA 暂存目录 + 上传原文件归档（全量导出用）
@@ -77,8 +77,9 @@ demand-plan:
 # 超级管理员仅读配置，不写入 file_vault_user
 file-vault:
   auth:
-    bootstrap-username: ${FILEVAULT_BOOTSTRAP_USERNAME:admin}
-    bootstrap-password: ${FILEVAULT_BOOTSTRAP_PASSWORD:}
+    # 配置型超管：不入库，只认 yml（须含大小写+数字且≥8位）
+    bootstrap-username: admin
+    bootstrap-password: Admin12345
     register-enabled: true
     token-ttl-days: 30
     manager-usernames:
@@ -126,9 +127,9 @@ feishu:
 rd-demand:
   prod-copy:
     enabled: true
-    url: ${PVA_DB_URL:jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true}
-    username: ${PVA_DB_USER:ProjmtrUser}
-    password: ${PVA_DB_PASSWORD:}
+    url: jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true
+    username: ProjmtrUser
+    password: ProjmtrUser2025
   watch:
     enabled: true
     cron: "0 0 0/2 * * ?"

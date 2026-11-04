@@ -15,14 +15,13 @@ spring:
   application:
     name: poi-service
   
-  # SQL Server数据源配置（生产环境）
-  # 注意：请根据实际生产环境数据库信息修改以下配置
+  # SQL Server数据源配置（正式环境）— 账号密码写在 yml
   datasource:
     type: com.alibaba.druid.pool.DruidDataSource
     driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
-    url: ${POI_DB_URL:jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true}
-    username: ${POI_DB_USER:ProjmtrUser}
-    password: ${POI_DB_PASSWORD:}
+    url: jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true
+    username: ProjmtrUser
+    password: ProjmtrUser2025
     
     # Druid连接池配置（64G 机器、多人并发导入时可提高）
     druid:
@@ -52,11 +51,11 @@ mybatis-plus:
     map-underscore-to-camel-case: true
     log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
 
-# MTR 物料库（料号查询报表）
+# MTR 物料库（料号查询报表）— 账号密码写在 yml（勿被空的 MTR_DB_PASSWORD= 环境变量盖成空串）
 mtrdb:
-  url: ${MTR_DB_URL:jdbc:sqlserver://10.168.0.93:1433;databaseName=MTRDB_V2;encrypt=false;trustServerCertificate=true}
-  username: ${MTR_DB_USER:ProjmtrUser}
-  password: ${MTR_DB_PASSWORD:}
+  url: jdbc:sqlserver://10.168.0.93:1433;databaseName=MTRDB_V2;encrypt=false;trustServerCertificate=true
+  username: ProjmtrUser
+  password: fmhPJgb1
   max-active: 40
 
 # Ubuntu 部署版本中控（poi-service 与脚本同机，本机执行）
@@ -81,8 +80,9 @@ demand-plan:
 # 超级管理员仅读配置，不写入 file_vault_user
 file-vault:
   auth:
-    bootstrap-username: ${FILEVAULT_BOOTSTRAP_USERNAME:admin}
-    bootstrap-password: ${FILEVAULT_BOOTSTRAP_PASSWORD:}
+    # 配置型超管：不入库，只认 yml（须含大小写+数字且≥8位；勿用 admin123）
+    bootstrap-username: admin
+    bootstrap-password: Admin12345
     register-enabled: false
     token-ttl-days: 30
     manager-usernames:
@@ -100,6 +100,9 @@ feishu:
   notify:
     outth-form:
       form-link-base: ${OUTTH_FORM_LINK_BASE:http://10.162.122.141/outTH/}
+  oauth:
+    redirect-uri: ${FEISHU_OAUTH_REDIRECT_URI:https://rdpmc.apps.innolight.com:18888/poi-api/file-vault/auth/feishu/callback}
+    frontend-success-url: ${FEISHU_OAUTH_FRONTEND_SUCCESS_URL:https://rdpmc.apps.innolight.com:18888/main/}
 
 # 生产进程只读本库。共享目录入库由本地 Windows 写入后再复制过来，这里不要反向复制/盯盘。
 rd-demand:

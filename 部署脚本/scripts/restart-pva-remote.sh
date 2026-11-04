@@ -68,8 +68,12 @@ stop_pva_processes() {
     rm -f "$PID_FILE"
   fi
 
+  # 必须杀掉所有 pva jar（含未占端口的僵尸进程，否则会继续用旧密码撞库）
   pkill -f "[p]va-service\.jar" 2>/dev/null || true
   pkill -f "[p]va-service.jar" 2>/dev/null || true
+  sleep 2
+  pkill -9 -f "[p]va-service\.jar" 2>/dev/null || true
+  pkill -9 -f "[p]va-service.jar" 2>/dev/null || true
   sleep 1
 
   if command -v fuser >/dev/null 2>&1; then
@@ -81,6 +85,13 @@ stop_pva_processes() {
     done
   fi
   sleep 1
+
+  if pgrep -f "[p]va-service\.jar" >/dev/null 2>&1; then
+    log "WARN: still have pva-service.jar after stop:"
+    pgrep -af "[p]va-service\.jar" || true
+    pkill -9 -f "[p]va-service\.jar" 2>/dev/null || true
+    sleep 1
+  fi
 }
 
 port_in_use() {
@@ -120,13 +131,24 @@ if [[ -f "$SCRIPT_DIR/lib-app-secrets-env.sh" ]]; then
   source "$SCRIPT_DIR/lib-app-secrets-env.sh"
   load_app_secrets_env "$DEPLOY_DIR" || true
 elif [[ -f "$DEPLOY_DIR/local-app-secrets.env" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source <(tr -d '\r' < "$DEPLOY_DIR/local-app-secrets.env")
-  set +a
-  log "loaded $DEPLOY_DIR/local-app-secrets.env"
+  # 禁止 source 含 ; 的 JDBC URL（会截断）；只按行解析 KEY=VAL
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line//$'\r'/}"
+    [[ -z "$line" || "$line" == \#* || "$line" != *=* ]] && continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    printf -v "$key" '%s' "$val"
+    export "$key"
+  done < "$DEPLOY_DIR/local-app-secrets.env"
+  log "loaded $DEPLOY_DIR/local-app-secrets.env (line-parse)"
 else
   log "warn: missing local-app-secrets.env (PVA_DB_PASSWORD empty -> login fail)"
+fi
+log "DB env lens: PVA_DB_PASSWORD=${#PVA_DB_PASSWORD} POI_DB_PASSWORD=${#POI_DB_PASSWORD} MTR_DB_PASSWORD=${#MTR_DB_PASSWORD} PVA_DB_USER=${PVA_DB_USER:-}"
+if [[ -z "${PVA_DB_PASSWORD:-}" ]]; then
+  log "ERROR: PVA_DB_PASSWORD empty after secrets load — refuse to start"
+  exit 1
 fi
 if declare -F apply_pva_autofetch_env >/dev/null 2>&1; then
   apply_pva_autofetch_env "$DEPLOY_DIR"
@@ -196,14 +218,26 @@ if [[ -z "$listener_pid" || "$listener_pid" != "$started_pid" ]]; then
   exit 1
 fi
 
-if [[ "$inv_code" != "200" ]]; then
+# 业务接口可能需登录：200=可匿名/探针通过，401=鉴权生效也算进程就绪；5xx/000 才失败
+accept_alive() {
+  case "$1" in
+    200|401) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+if ! accept_alive "$inv_code"; then
   log "ERROR: /inventory-edit returned HTTP $inv_code (jar may be old or startup incomplete)"
   exit 1
 fi
 
-if [[ "$export_code" != "200" ]]; then
+if ! accept_alive "$export_code"; then
   log "ERROR: /inventory-edit/export returned HTTP $export_code"
   exit 1
+fi
+
+if [[ "$inv_code" == "401" || "$export_code" == "401" ]]; then
+  log "WARN: inventory-edit needs login (HTTP 401) — service is up; skip anonymous export probe"
 fi
 
 log "OK pva-service on :${PVA_PORT} pid=$started_pid"

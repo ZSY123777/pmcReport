@@ -41,6 +41,7 @@
         @closed="resetProfileForm"
         @keyup.enter="(e) => confirmOnEnter(e, submitProfile, profileSaving)"
       >
+        <p class="pwd-rule-tip">{{ PASSWORD_RULE_HINT }}（不改密码可留空）</p>
         <el-form label-width="88px" @submit.prevent>
           <el-form-item label="姓名">
             <el-input
@@ -64,7 +65,7 @@
               v-model="profileNewPwd"
               type="password"
               show-password
-              placeholder="不改请留空；须 8 位以上大小写+数字"
+              :placeholder="PASSWORD_RULE_HINT_SHORT"
               autocomplete="new-password"
             />
           </el-form-item>
@@ -116,6 +117,17 @@
           <el-button type="primary" class="auth-btn" :loading="loginLoading" @click="submitLogin">
             登录
           </el-button>
+          <div v-if="feishuLoginAvailable" class="auth-divider">
+            <span>或</span>
+          </div>
+          <el-button
+            v-if="feishuLoginAvailable"
+            class="auth-btn auth-feishu-btn"
+            :loading="feishuLoginLoading"
+            @click="startFeishuLogin"
+          >
+            飞书授权登录
+          </el-button>
           <el-button class="auth-link-btn" text type="primary" @click="openRegister">
             没有账号？注册
           </el-button>
@@ -134,19 +146,26 @@
       append-to-body
       @keyup.enter="(e) => confirmOnEnter(e, submitForcePassword, forcePwdSaving)"
     >
-      <p class="force-pwd-tip">为保障账号安全，请设置新密码（至少 8 位，须含大写、小写字母和数字）</p>
+      <p class="pwd-rule-tip">为保障账号安全，请设置新密码。<br />{{ PASSWORD_RULE_HINT }}</p>
       <el-form label-width="88px" @submit.prevent>
         <el-form-item label="原密码">
           <el-input v-model="forceOldPwd" type="password" show-password autocomplete="current-password" />
         </el-form-item>
         <el-form-item label="新密码">
-          <el-input v-model="forceNewPwd" type="password" show-password autocomplete="new-password" />
+          <el-input
+            v-model="forceNewPwd"
+            type="password"
+            show-password
+            :placeholder="PASSWORD_RULE_HINT_SHORT"
+            autocomplete="new-password"
+          />
         </el-form-item>
         <el-form-item label="确认密码">
           <el-input
             v-model="forceConfirmPwd"
             type="password"
             show-password
+            placeholder="再次输入新密码"
             autocomplete="new-password"
             @keyup.enter="submitForcePassword"
           />
@@ -171,7 +190,7 @@
     >
       <div class="reg-panel reg-panel-solo">
         <div class="reg-panel-main">
-          <p class="register-tip">首次使用请注册，姓名即登录名。密码至少 8 位，须含大写、小写字母和数字</p>
+          <p class="register-tip pwd-rule-tip">首次使用请注册，姓名即登录名。<br />{{ PASSWORD_RULE_HINT }}</p>
           <el-input
             v-model="regName"
             placeholder="真实姓名"
@@ -182,7 +201,7 @@
             v-model="regPassword"
             type="password"
             show-password
-            placeholder="密码（8 位以上，大小写字母+数字）"
+            :placeholder="PASSWORD_RULE_HINT_SHORT"
             class="auth-pwd"
           />
           <el-input
@@ -220,14 +239,17 @@ import {
 import {
   alignSession,
   changeProfile,
+  consumeFeishuTicket,
+  feishuAuthorizeUrl,
   fetchCurrentUser,
+  fetchFeishuLoginStatus,
   fetchPublicUsernames,
   login,
   logout,
   register
 } from '../api'
 import { formatApiError, formatAuthError } from '../apiError'
-import { validatePassword } from '../passwordPolicy'
+import { PASSWORD_RULE_HINT, PASSWORD_RULE_HINT_SHORT, validatePassword } from '../passwordPolicy'
 import { fuzzyMatchUsername } from '../usernameMatch'
 import {
   FV_PARENT_AUTH_MSG,
@@ -383,6 +405,9 @@ const loginError = ref('')
 const loginLoading = ref(false)
 const passwordInputRef = ref(null)
 const loginUserFilter = ref('')
+const feishuLoginAvailable = ref(false)
+const feishuLoginConfigured = ref(false)
+const feishuLoginLoading = ref(false)
 
 const regName = ref('')
 const regPassword = ref('')
@@ -610,7 +635,7 @@ async function submitForcePassword() {
   }
   const policyErr = validatePassword(newPwd)
   if (policyErr) {
-    forcePwdError.value = policyErr
+    forcePwdError.value = `${PASSWORD_RULE_HINT}（${policyErr}）`
     return
   }
   if (oldPwd === newPwd) {
@@ -652,7 +677,7 @@ async function submitRegister() {
   }
   const policyErr = validatePassword(pwd)
   if (policyErr) {
-    regError.value = policyErr
+    regError.value = `${PASSWORD_RULE_HINT}（${policyErr}）`
     return
   }
   regLoading.value = true
@@ -701,7 +726,7 @@ async function submitProfile() {
     }
     const policyErr = validatePassword(newPwd)
     if (policyErr) {
-      ElMessage.warning(policyErr)
+      ElMessage.warning(`${PASSWORD_RULE_HINT}（${policyErr}）`)
       return
     }
   }
@@ -765,10 +790,90 @@ function onUserCommand(command) {
   }
 }
 
+function stripFeishuQueryParams() {
+  if (typeof window === 'undefined') return
+  try {
+    const url = new URL(window.location.href)
+    if (!url.searchParams.has('feishu_ticket') && !url.searchParams.has('feishu_error')) {
+      return
+    }
+    url.searchParams.delete('feishu_ticket')
+    url.searchParams.delete('feishu_error')
+    const next = url.pathname + (url.searchParams.toString() ? `?${url.searchParams}` : '') + url.hash
+    window.history.replaceState({}, '', next)
+  } catch {
+    /* ignore */
+  }
+}
+
+async function loadFeishuLoginStatus() {
+  try {
+    const st = await fetchFeishuLoginStatus()
+    feishuLoginAvailable.value = !!st?.enabled
+    feishuLoginConfigured.value = !!st?.configured
+  } catch {
+    feishuLoginAvailable.value = false
+    feishuLoginConfigured.value = false
+  }
+}
+
+function startFeishuLogin() {
+  loginError.value = ''
+  if (!feishuLoginConfigured.value) {
+    loginError.value = '飞书登录未配置 App ID/Secret，请在 local-app-secrets 填写 FEISHU_OAUTH_APP_ID/SECRET（或 FEISHU_DM_*），并在飞书后台配置回调地址'
+    return
+  }
+  feishuLoginLoading.value = true
+  window.location.href = feishuAuthorizeUrl()
+}
+
+/** 处理飞书回调带回的 ticket / error */
+async function consumeFeishuCallbackIfAny() {
+  if (typeof window === 'undefined') return false
+  let ticket = ''
+  let errMsg = ''
+  try {
+    const url = new URL(window.location.href)
+    ticket = String(url.searchParams.get('feishu_ticket') || '').trim()
+    errMsg = String(url.searchParams.get('feishu_error') || '').trim()
+  } catch {
+    return false
+  }
+  if (errMsg) {
+    try {
+      loginError.value = decodeURIComponent(errMsg.replace(/\+/g, ' '))
+    } catch {
+      loginError.value = errMsg
+    }
+    stripFeishuQueryParams()
+    return false
+  }
+  if (!ticket) return false
+
+  feishuLoginLoading.value = true
+  try {
+    const data = await consumeFeishuTicket(ticket)
+    stripFeishuQueryParams()
+    acceptRestoredUser(data)
+    ElMessage.success('飞书登录成功')
+    return true
+  } catch (e) {
+    stripFeishuQueryParams()
+    loginError.value = formatAuthError(e, '飞书登录')
+    return false
+  } finally {
+    feishuLoginLoading.value = false
+  }
+}
+
 async function tryRestoreSession() {
   const seq = ++restoreSeq
   sessionRestoring.value = true
   try {
+    const feishuOk = await consumeFeishuCallbackIfAny()
+    if (seq !== restoreSeq) return false
+    if (feishuOk) return true
+
     // embed：先等父页下发并完成 /me 校验
     if (embedInParent) {
       const handed = await waitForParentAuth(2000)
@@ -864,6 +969,7 @@ onMounted(() => {
     window.addEventListener(FV_AUTH_EXPIRED_EVENT, onAuthExpiredFromApi)
     window.addEventListener(FV_AUTH_ALIGNED_EVENT, onAuthAligned)
   }
+  loadFeishuLoginStatus()
   // 有本地会话时先转圈校验 /me，成功则进页；失败再弹登录并拉用户列表
   tryRestoreSession()
 })
@@ -1053,11 +1159,15 @@ defineExpose({ tryRestoreSession, handleLogout })
   margin: 0 auto;
 }
 
-.force-pwd-tip {
+.pwd-rule-tip {
   margin: 0 0 14px;
+  padding: 10px 12px;
   font-size: 13px;
-  color: #64748b;
-  line-height: 1.5;
+  color: #9a3412;
+  line-height: 1.55;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 6px;
 }
 
 .auth-panel {
@@ -1211,6 +1321,36 @@ defineExpose({ tryRestoreSession, handleLogout })
   border-radius: 10px;
   font-weight: 600;
   font-size: 14px;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0 0;
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #e8ecf1;
+}
+
+.auth-feishu-btn {
+  margin-top: 12px;
+  color: #3370ff;
+  background: #fff;
+  border: 1px solid #c9d4f5;
+}
+
+.auth-feishu-btn:hover {
+  color: #245bdb;
+  border-color: #3370ff;
+  background: #f5f8ff;
 }
 
 @media (max-width: 640px) {

@@ -48,6 +48,7 @@ public final class PortalPageCatalog {
         add(list, "gapSwap", "GAP Swap", "其他", "/gapSwap");
         add(list, "userManage", "用户管理", "系统与权限", "/userManage/");
         add(list, "botNotify", "机器人配置", "系统与权限", "/botNotify/");
+        add(list, "feishuManage", "飞书管理", "系统与权限", "/feishuManage/");
         add(list, "deployVersion", "版本中控", "系统与权限", "/deployVersion/");
         add(list, "sysRecords", "系统记录中心", "系统与权限", "/sysRecords/");
         add(list, "scheduledTasks", "定时任务", "系统与权限", "/scheduledTasks/");

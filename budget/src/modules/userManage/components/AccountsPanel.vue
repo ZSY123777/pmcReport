@@ -55,6 +55,7 @@
       append-to-body
       @keyup.enter="(e) => confirmOnEnter(e, submitCreate, createSaving)"
     >
+      <p class="pwd-rule-tip">{{ PASSWORD_RULE_HINT }}</p>
       <el-form label-width="72px" @submit.prevent="submitCreate">
         <el-form-item label="姓名" required>
           <el-input v-model="createForm.username" placeholder="真实姓名" maxlength="80" />
@@ -64,7 +65,7 @@
             v-model="createForm.password"
             type="password"
             show-password
-            placeholder="8 位以上，大小写字母+数字"
+            :placeholder="PASSWORD_RULE_HINT_SHORT"
           />
         </el-form-item>
         <el-form-item label="备注">
@@ -85,6 +86,7 @@
       append-to-body
       @keyup.enter="(e) => confirmOnEnter(e, submitEdit, editSaving)"
     >
+      <p class="pwd-rule-tip">{{ PASSWORD_RULE_HINT }}（不改密码可留空）</p>
       <el-form label-width="88px" @submit.prevent="submitEdit">
         <el-form-item label="姓名" required>
           <el-input v-model="editForm.username" placeholder="真实姓名" maxlength="80" />
@@ -94,7 +96,7 @@
             v-model="editForm.password"
             type="password"
             show-password
-            placeholder="留空不改；若填写须 8 位以上大小写+数字"
+            :placeholder="PASSWORD_RULE_HINT_SHORT"
           />
         </el-form-item>
         <el-form-item label="备注">
@@ -119,7 +121,11 @@ import {
   fetchAdminUsers,
   formatApiError
 } from '@fileVaultAuth'
-import { validatePassword } from '../../fileVaultAuth/passwordPolicy'
+import {
+  PASSWORD_RULE_HINT,
+  PASSWORD_RULE_HINT_SHORT,
+  validatePassword
+} from '../../fileVaultAuth/passwordPolicy'
 
 const emit = defineEmits(['loaded'])
 
@@ -173,7 +179,7 @@ async function submitCreate() {
   }
   const policyErr = validatePassword(password)
   if (policyErr) {
-    ElMessage.warning(policyErr)
+    ElMessage.warning(`${PASSWORD_RULE_HINT}（${policyErr}）`)
     return
   }
   createSaving.value = true
@@ -224,7 +230,7 @@ async function submitEdit() {
   if (editForm.value.password) {
     const policyErr = validatePassword(editForm.value.password)
     if (policyErr) {
-      ElMessage.warning(policyErr)
+      ElMessage.warning(`${PASSWORD_RULE_HINT}（${policyErr}）`)
       return
     }
   }
@@ -274,5 +280,16 @@ defineExpose({ loadUsers })
 
 .muted {
   color: #c4bcb0;
+}
+
+.pwd-rule-tip {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: #9a3412;
+  line-height: 1.55;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 6px;
 }
 </style>
