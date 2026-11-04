@@ -22,8 +22,9 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 飞书授权码登录：换 token → 落档案 → <b>对齐已有系统账号</b> → 签发与密码登录同一套会话 token/角色。
- * <p>不自动建号。姓名与系统用户一致（含去掉历史 {@code #hex} 后缀后一致）即视为同一人。</p>
+ * 飞书授权码登录：换 token → 落档案 → <b>对齐已有系统账号</b> → 签发与密码登录同一套会话。
+ * <p>不自动建号。姓名与系统用户一致（含去掉历史 {@code #hex} 后缀后一致）即视为同一人。
+ * 对不上任何人时仍允许登录，不分配角色，因此看不到任何页面。</p>
  */
 @Slf4j
 @Service
@@ -95,7 +96,15 @@ public class FeishuOauthLoginService {
         JSONObject info = oauthClient.fetchUserInfo(accessToken);
         FeishuOauthUser profile = upsertProfile(info);
         FileVaultUser vaultUser = resolveAlignedVaultUser(profile);
-        Map<String, Object> auth = fileVaultAuthService.issueSessionForUser(vaultUser, request, "飞书授权登录成功");
+        Map<String, Object> auth;
+        if (vaultUser == null) {
+            String unboundName = unboundSessionName(profile);
+            log.info("飞书登录未匹配系统用户，签发无角色会话：{}", unboundName);
+            auth = fileVaultAuthService.issueSessionForUnboundIdentity(
+                    unboundName, request, "飞书登录未匹配系统用户，无角色");
+        } else {
+            auth = fileVaultAuthService.issueSessionForUser(vaultUser, request, "飞书授权登录成功");
+        }
         enrichAuthPayload(auth, profile, vaultUser);
         String ticket = randomHex(24);
         pendingTickets.put(ticket, new TicketPayload(
@@ -251,14 +260,7 @@ public class FeishuOauthLoginService {
             }
         }
         if (matched == null) {
-            String hintName = StringUtils.hasText(profile.getName()) ? profile.getName().trim() : "（未知）";
-            String canon = FeishuVaultNameMatch.canonicalName(hintName);
-            throw new IllegalStateException(
-                    "飞书账号尚未关联系统用户「" + hintName + "」。"
-                            + "请先在系统注册/由管理员创建同名账号「"
-                            + (StringUtils.hasText(canon) ? canon : hintName)
-                            + "」，或在「飞书管理」里把该飞书档案绑定到已有用户后再登录。"
-                            + "姓名一致才视为同一人，不会自动新建重复账号。");
+            return null;
         }
         if (Boolean.FALSE.equals(matched.getEnabled())) {
             throw new IllegalStateException("系统账号「" + matched.getUsername() + "」已禁用，请联系管理员");
@@ -275,6 +277,18 @@ public class FeishuOauthLoginService {
         }
         bindProfileToVault(profile, matched);
         return matched;
+    }
+
+    /** 未匹配系统用户时的会话名：飞书姓名（去掉历史 #hex），没有姓名则用 open_id。不写入用户表。 */
+    private static String unboundSessionName(FeishuOauthUser profile) {
+        String canon = profile == null ? "" : FeishuVaultNameMatch.canonicalName(profile.getName());
+        if (StringUtils.hasText(canon)) {
+            return canon;
+        }
+        if (profile != null && StringUtils.hasText(profile.getOpenId())) {
+            return profile.getOpenId().trim();
+        }
+        throw new IllegalStateException("飞书未返回姓名，无法登录");
     }
 
     private void bindProfileToVault(FeishuOauthUser profile, FileVaultUser vault) {

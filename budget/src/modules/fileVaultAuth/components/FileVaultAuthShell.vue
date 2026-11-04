@@ -33,7 +33,8 @@
             </el-dropdown>
           </div>
         </header>
-        <slot />
+        <div v-if="blockedForNoRole" class="auth-no-role">当前账号未分配角色，暂无可用页面</div>
+        <slot v-else />
       </div>
 
       <el-dialog
@@ -108,7 +109,6 @@
         <div class="auth-gate-brand">
           <div class="auth-gate-mark">PMC</div>
           <h1 class="auth-gate-title">{{ loginTitle }}</h1>
-          <p class="auth-gate-sub">企业身份接入 · 统一 Token · 角色权限同步</p>
         </div>
 
         <button
@@ -122,15 +122,14 @@
           <span class="auth-gate-primary-label">
             {{ feishuLoginLoading ? '正在跳转飞书…' : '飞书一键进入' }}
           </span>
-          <span class="auth-gate-primary-hint">姓名与系统用户一致即同一人 · 对齐角色菜单</span>
         </button>
-        <p v-else class="auth-gate-feishu-off">飞书登录未启用，请使用凭证通道</p>
+        <p v-else class="auth-gate-feishu-off">飞书登录未启用，请使用账号密码登录</p>
 
         <div class="auth-gate-rail">
           <button type="button" class="auth-gate-rail-btn" @click="classicOpen = !classicOpen">
-            {{ classicOpen ? '收起凭证登录' : '凭证登录通道' }}
+            {{ classicOpen ? '收起账号密码登录' : '账号密码登录' }}
           </button>
-          <button type="button" class="auth-gate-rail-btn" @click="openRegister">注册账号</button>
+          <button v-if="showRegister" type="button" class="auth-gate-rail-btn" @click="openRegister">注册账号</button>
         </div>
 
         <div v-show="classicOpen" class="auth-gate-classic">
@@ -156,16 +155,12 @@
             :disabled="loginLoading"
             @click="submitLogin"
           >
-            {{ loginLoading ? '校验中…' : '凭证登录' }}
+            {{ loginLoading ? '校验中…' : '登录' }}
           </button>
         </div>
 
         <div v-if="loginError" class="auth-gate-error">{{ loginError }}</div>
-        <div class="auth-gate-foot">
-          <span>SESSION</span>
-          <span>ROLE · TOKEN</span>
-          <span>FEISHU OAUTH</span>
-        </div>
+        <p class="auth-gate-feedback">系统问题反馈：赖金荣，战思宇</p>
       </div>
     </div>
 
@@ -305,7 +300,11 @@ const props = defineProps({
   /** 跳转文件库权限管理；非文件库页可按需关闭 */
   showPermission: { type: Boolean, default: true },
   /** OutTH 等页：「管理授权」入口，仅超级管理员可见 */
-  showPageAdminGrant: { type: Boolean, default: false }
+  showPageAdminGrant: { type: Boolean, default: false },
+  /** 登录卡上的「注册账号」。管理中心入口关闭，账号由管理员开通 */
+  showRegister: { type: Boolean, default: true },
+  /** 管理中心自己画空菜单。其它页在无角色时不渲染业务内容 */
+  showWhenNoRole: { type: Boolean, default: false }
 })
 
 const authenticated = defineModel('authenticated', { type: Boolean, default: false })
@@ -321,6 +320,7 @@ const authRoleLabel = ref(getRoleLabel() || (readIsManager() ? '超级管理员'
 const authAvatarUrl = ref(getAvatarUrl())
 const authPageKeys = ref([])
 const authRoleIds = ref([])
+const authAccessMode = ref('')
 const classicOpen = ref(false)
 /** 防止「恢复会话」异步结果覆盖已成功的登录态 */
 let restoreSeq = 0
@@ -378,6 +378,7 @@ function acceptRestoredUser(data, fallbackName = '') {
   authAvatarUrl.value = data?.avatarUrl || getAvatarUrl() || ''
   authPageKeys.value = Array.isArray(data?.pageKeys) ? [...data.pageKeys] : []
   authRoleIds.value = Array.isArray(data?.roleIds) ? [...data.roleIds] : []
+  authAccessMode.value = String(data?.accessMode || data?.mode || '')
   if (data?.mustChangePassword) {
     openForcePassword('')
     settleParentAuthWaiters(false)
@@ -489,6 +490,9 @@ const userInitial = computed(() => {
 })
 
 const effectiveShowHeader = computed(() => props.showHeader)
+const blockedForNoRole = computed(
+  () => authenticated.value && authAccessMode.value === 'no_user' && !props.showWhenNoRole
+)
 
 function fuzzyMatch(name, keyword) {
   return fuzzyMatchUsername(name, keyword)
@@ -552,6 +556,7 @@ function clearModels() {
   authAvatarUrl.value = ''
   authPageKeys.value = []
   authRoleIds.value = []
+  authAccessMode.value = ''
   username.value = ''
   isManager.value = false
   authenticated.value = false
@@ -604,7 +609,7 @@ function resetProfileForm() {
 }
 
 function emitReady() {
-  const key = `${String(authUsername.value || '').trim()}|${authIsManager.value ? 1 : 0}|${authPageKeys.value.join(',')}`
+  const key = `${String(authUsername.value || '').trim()}|${authIsManager.value ? 1 : 0}|${authAccessMode.value}|${authPageKeys.value.join(',')}`
   if (authenticated.value && key && key === lastReadyKey) return
   lastReadyKey = key
   nextTick(() => {
@@ -612,6 +617,7 @@ function emitReady() {
       username: authUsername.value,
       isManager: authIsManager.value,
       roleLabel: authRoleLabel.value,
+      accessMode: authAccessMode.value,
       pageKeys: [...authPageKeys.value],
       roleIds: [...authRoleIds.value]
     })
@@ -644,6 +650,7 @@ async function submitLogin() {
     authAvatarUrl.value = data?.avatarUrl || ''
     authPageKeys.value = Array.isArray(data?.pageKeys) ? [...data.pageKeys] : []
     authRoleIds.value = Array.isArray(data?.roleIds) ? [...data.roleIds] : []
+    authAccessMode.value = String(data?.accessMode || data?.mode || '')
     loginPassword.value = ''
     loginError.value = ''
     if (data?.mustChangePassword) {
@@ -1095,6 +1102,16 @@ defineExpose({ tryRestoreSession, handleLogout })
   width: 100%;
 }
 
+.auth-no-role {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 24px;
+  color: #64748b;
+  font-size: 15px;
+}
+
 .page-header {
   margin-bottom: 0;
   flex-shrink: 0;
@@ -1345,13 +1362,6 @@ defineExpose({ tryRestoreSession, handleLogout })
   color: #f2fbff;
 }
 
-.auth-gate-sub {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--gate-muted);
-}
-
 .auth-gate-primary {
   position: relative;
   width: 100%;
@@ -1396,12 +1406,6 @@ defineExpose({ tryRestoreSession, handleLogout })
   font-size: 16px;
   font-weight: 700;
   letter-spacing: 0.06em;
-}
-
-.auth-gate-primary-hint {
-  position: relative;
-  font-size: 12px;
-  color: rgba(232, 247, 255, 0.72);
 }
 
 .auth-gate-feishu-off {
@@ -1488,15 +1492,13 @@ defineExpose({ tryRestoreSession, handleLogout })
   line-height: 1.45;
 }
 
-.auth-gate-foot {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  margin-top: 22px;
+.auth-gate-feedback {
+  margin: 22px 0 0;
   padding-top: 14px;
   border-top: 1px solid rgba(94, 157, 255, 0.14);
   font-family: 'Orbitron', monospace;
   font-size: 10px;
+  line-height: 1.5;
   letter-spacing: 0.14em;
   color: rgba(143, 179, 201, 0.55);
 }
