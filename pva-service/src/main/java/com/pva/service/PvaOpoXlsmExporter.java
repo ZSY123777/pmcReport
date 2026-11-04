@@ -19,7 +19,7 @@ import java.util.Set;
 @Service
 public class PvaOpoXlsmExporter {
 
-    public static final String MACRO_VERSION = "submit-opo-v11";
+    public static final String MACRO_VERSION = "submit-opo-v12";
     private static final String TEMPLATE = "/templates/PVA_OpoSubmit.zip";
     private static final String DATA_SHEET = "PVA_Opo";
     private static final String PROJECT_LIST_SHEET = "项目清单";
@@ -43,7 +43,12 @@ public class PvaOpoXlsmExporter {
 
     public byte[] export(String viewer, String versionNo, List<Map<String, Object>> preloadedRows,
                          boolean includeSubmit) throws Exception {
-        BuiltWorkbook built = buildDataWorkbook(viewer, versionNo, preloadedRows, includeSubmit);
+        return export(viewer, versionNo, preloadedRows, includeSubmit, null);
+    }
+
+    public byte[] export(String viewer, String versionNo, List<Map<String, Object>> preloadedRows,
+                         boolean includeSubmit, String fvAuthToken) throws Exception {
+        BuiltWorkbook built = buildDataWorkbook(viewer, versionNo, preloadedRows, includeSubmit, fvAuthToken);
         if (!includeSubmit) {
             return built.bytes;
         }
@@ -73,7 +78,7 @@ public class PvaOpoXlsmExporter {
 
     private BuiltWorkbook buildDataWorkbook(String viewer, String versionNo,
                                             List<Map<String, Object>> preloadedRows,
-                                            boolean includeSubmit) throws Exception {
+                                            boolean includeSubmit, String fvAuthToken) throws Exception {
         XSSFWorkbook workbook = new XSSFWorkbook();
         try {
             workbook.createSheet(DATA_SHEET);
@@ -101,7 +106,7 @@ public class PvaOpoXlsmExporter {
                         dataSheet, OPO_SUBMIT_LABEL_TO_FIELD);
                 fieldToCol = inventoryXlsmExporter.prepareMaintenanceSubmitSheet(
                         workbook, DATA_SHEET, viewer, versionNo, MACRO_VERSION, fieldToCol,
-                        OPO_MACRO_FIELD_ORDER);
+                        OPO_MACRO_FIELD_ORDER, fvAuthToken);
             }
             Sheet dataSheet = workbook.getSheet(DATA_SHEET);
             int lastDataExcelRow = dataSheet == null ? 4 : dataSheet.getLastRowNum() + 1;

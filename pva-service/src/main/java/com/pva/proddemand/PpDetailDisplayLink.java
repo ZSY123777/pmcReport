@@ -36,7 +36,8 @@ final class PpDetailDisplayLink {
             return;
         }
         PpVersionPeriodLayout.Context layout = PpVersionPeriodLayout.fromVersion(versionNo);
-        LocalDate today = layout.versionDay;
+        // 与网页可编辑周、导入落库一致：editableFrom 及之后才做公式联动
+        LocalDate today = PpWeekWindow.editableFrom(PpWeekWindow.today());
         List<WeekCol> weeks = weekColumns(periodColumns);
         if (weeks.isEmpty()) {
             return;
@@ -76,13 +77,8 @@ final class PpDetailDisplayLink {
                 if (formulaRow) {
                     boolean noted = notes != null && notes.containsKey(w.key)
                             && !str(notes.get(w.key)).isEmpty();
-                    boolean past = w.date != null && benchmark != null && !w.date.isAfter(benchmark);
-                    if ("PO".equals(itemKind(row))) {
-                        // 库里有 Plan Output 数（含导入公式缓存）则展示库值，空周才联动 RI/PI
-                        if (noted || q != null) {
-                            manual.computeIfAbsent(id, k -> new HashSet<>()).add(w.key);
-                        }
-                    } else if (noted || (past && q != null)) {
+                    // 库内实际值或批注：展示导入/手填数，不用公式联动覆盖
+                    if (noted || q != null) {
                         manual.computeIfAbsent(id, k -> new HashSet<>()).add(w.key);
                     }
                 } else {

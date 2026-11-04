@@ -105,6 +105,35 @@ export function monthBandYear(col) {
   return m ? 2000 + Number(m[1]) : 0
 }
 
+/** 月/年汇总所属自然年（用于色带分区）。 */
+export function rollupBandYear(col, baseYear) {
+  if (!isRollupPeriodCol(col) || !baseYear) return 0
+  const label = String(col?.label || '').trim()
+  const full = label.match(/(20\d{2})/)
+  let y = full ? Number(full[1]) : 0
+  if (!y) {
+    const shortY = label.match(/Y(\d{2})/i)
+    y = shortY ? 2000 + Number(shortY[1]) : 0
+  }
+  if (!y) y = monthBandYear(col)
+  return y || baseYear
+}
+
+/** 月/年汇总列表头色带：当年浅绿、次年浅桃（与 Excel 导出一致）。 */
+export function rollupHeaderClass(col, baseYear) {
+  const y = rollupBandYear(col, baseYear)
+  if (!y || !baseYear) return ''
+  return y > baseYear ? 'pp-th-rollup-next' : 'pp-th-rollup-base'
+}
+
+/** 月/年汇总列数据格底色（表头同色系的浅底）。 */
+export function rollupBodyClass(col, baseYear) {
+  const h = rollupHeaderClass(col, baseYear)
+  if (h === 'pp-th-rollup-next') return 'pp-rollup-next-cell'
+  if (h === 'pp-th-rollup-base') return 'pp-rollup-base-cell'
+  return ''
+}
+
 export function periodColDateLabel(col) {
   if (!col) return ''
   const d = parsePeriodColDate(col)

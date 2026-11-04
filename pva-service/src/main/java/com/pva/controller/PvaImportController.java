@@ -6,12 +6,14 @@ import com.pva.dto.ImportResult;
 import com.pva.excel.PvaTableRegistry;
 import com.pva.excel.TableSpec;
 import com.pva.service.PvaImportService;
+import com.pva.service.PvaInventoryEditExportFilter;
 import com.pva.service.PvaInventoryEditService;
 import com.pva.service.PvaOpoEditService;
 import com.pva.service.PvaPortalService;
 import com.pva.service.PvaProjectListService;
 import com.pva.service.PvaReportService;
 import com.pva.service.PvaViewAllService;
+import com.pva.config.PvaAuthInterceptor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -25,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import javax.servlet.http.HttpServletRequest;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -278,25 +281,37 @@ public class PvaImportController {
     @GetMapping("/inventory-edit/export")
     public ResponseEntity<byte[]> inventoryEditExport(
             @RequestParam(value = "mc", required = false) String mc,
-            @RequestParam(value = "versionNo", required = false) String versionNo
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            HttpServletRequest request
     ) throws Exception {
-        return inventoryEditExportFiltered(mc, versionNo, null);
+        return inventoryEditExportFiltered(mc, versionNo, null, request);
     }
 
     @PostMapping("/inventory-edit/export")
     public ResponseEntity<byte[]> inventoryEditExportFiltered(
             @RequestParam(value = "mc", required = false) String mc,
             @RequestParam(value = "versionNo", required = false) String versionNo,
-            @RequestBody(required = false) Map<String, Object> body
+            @RequestBody(required = false) Map<String, Object> body,
+            HttpServletRequest request
     ) throws Exception {
         String version = versionNo == null || versionNo.trim().isEmpty()
                 ? importService.currentMonthVersion() : versionNo.trim();
         boolean macro = inventoryEditService.isEditableVersion(version);
         String[] names = inventoryOfficeNames(version, macro);
         List<String> rowKeys = extractRowKeys(body);
-        byte[] bytes = rowKeys == null || rowKeys.isEmpty()
-                ? inventoryEditService.exportExcel(mc, version)
-                : inventoryEditService.exportExcel(mc, version, rowKeys);
+        Map<String, List<String>> columnFilters = PvaInventoryEditExportFilter.parseColumnFilters(
+                body == null ? null : body.get("columnFilters"));
+        String keyword = extractExportKeyword(body);
+        List<Map<String, Object>> displayRows = PvaInventoryEditExportFilter.parseDisplayRows(
+                body == null ? null : body.get("displayRows"));
+        String fvToken = fvAuthToken(request);
+        boolean subset = (displayRows != null && !displayRows.isEmpty())
+                || (columnFilters != null && !columnFilters.isEmpty())
+                || (keyword != null && !keyword.isEmpty())
+                || (rowKeys != null && !rowKeys.isEmpty());
+        byte[] bytes = subset
+                ? inventoryEditService.exportExcel(mc, version, rowKeys, columnFilters, keyword, displayRows, fvToken)
+                : inventoryEditService.exportExcel(mc, version, null, fvToken);
         return macro ? xlsmFile(bytes, names[0], names[1]) : xlsxFile(bytes, names[0], names[1]);
     }
 
@@ -321,13 +336,14 @@ public class PvaImportController {
     @GetMapping("/inventory-export")
     public ResponseEntity<byte[]> inventoryExport(
             @RequestParam(value = "mc", required = false) String mc,
-            @RequestParam(value = "versionNo", required = false) String versionNo
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            HttpServletRequest request
     ) throws Exception {
         String version = versionNo == null || versionNo.trim().isEmpty()
                 ? importService.currentMonthVersion() : versionNo.trim();
         boolean macro = inventoryEditService.isEditableVersion(version);
         String[] names = inventoryOfficeNames(version, macro);
-        byte[] bytes = inventoryEditService.exportExcel(mc, version);
+        byte[] bytes = inventoryEditService.exportExcel(mc, version, null, fvAuthToken(request));
         return macro ? xlsmFile(bytes, names[0], names[1]) : xlsxFile(bytes, names[0], names[1]);
     }
 
@@ -418,25 +434,28 @@ public class PvaImportController {
     @GetMapping("/opo-edit/export")
     public ResponseEntity<byte[]> opoEditExport(
             @RequestParam(value = "mc", required = false) String mc,
-            @RequestParam(value = "versionNo", required = false) String versionNo
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            HttpServletRequest request
     ) throws Exception {
-        return opoEditExportFiltered(mc, versionNo, null);
+        return opoEditExportFiltered(mc, versionNo, null, request);
     }
 
     @PostMapping("/opo-edit/export")
     public ResponseEntity<byte[]> opoEditExportFiltered(
             @RequestParam(value = "mc", required = false) String mc,
             @RequestParam(value = "versionNo", required = false) String versionNo,
-            @RequestBody(required = false) Map<String, Object> body
+            @RequestBody(required = false) Map<String, Object> body,
+            HttpServletRequest request
     ) throws Exception {
         String version = versionNo == null || versionNo.trim().isEmpty()
                 ? importService.currentMonthVersion() : versionNo.trim();
         boolean macro = opoEditService.isEditableVersion(version);
         String[] names = opoOfficeNames(version, macro);
         List<String> rowKeys = extractRowKeys(body);
+        String fvToken = fvAuthToken(request);
         byte[] bytes = rowKeys == null || rowKeys.isEmpty()
-                ? opoEditService.exportExcel(mc, version)
-                : opoEditService.exportExcel(mc, version, rowKeys);
+                ? opoEditService.exportExcel(mc, version, null, fvToken)
+                : opoEditService.exportExcel(mc, version, rowKeys, fvToken);
         return macro ? xlsmFile(bytes, names[0], names[1]) : xlsxFile(bytes, names[0], names[1]);
     }
 
@@ -536,6 +555,13 @@ public class PvaImportController {
                 .body(reportService.exportAll(version, mc));
     }
 
+    private static String fvAuthToken(HttpServletRequest request) {
+        if (request == null) {
+            return null;
+        }
+        return PvaAuthInterceptor.resolveAuthToken(request);
+    }
+
     @SuppressWarnings("unchecked")
     private static List<String> extractRowKeys(Map<String, Object> body) {
         if (body == null || body.isEmpty()) {
@@ -559,5 +585,16 @@ public class PvaImportController {
             }
         }
         return out.isEmpty() ? null : out;
+    }
+
+    private static String extractExportKeyword(Map<String, Object> body) {
+        if (body == null) {
+            return "";
+        }
+        Object raw = body.get("keyword");
+        if (raw == null) {
+            return "";
+        }
+        return String.valueOf(raw).trim();
     }
 }

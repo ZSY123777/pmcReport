@@ -18,13 +18,13 @@ spring:
   application:
     name: poi-service
   
-  # SQL Server数据源配置（测试/本地环境）— 账号密码写在 yml
+  # SQL Server（本地优先 部署脚本/scripts/local-app-secrets.env 的 POI_DB_*）
   datasource:
     type: com.alibaba.druid.pool.DruidDataSource
     driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
-    url: jdbc:sqlserver://10.162.122.141:1433;databaseName=BudgetDB;encrypt=false;trustServerCertificate=true
-    username: SA
-    password: Pmcpassword@1
+    url: ${POI_DB_URL:jdbc:sqlserver://10.162.122.141:1433;databaseName=BudgetDB;encrypt=false;trustServerCertificate=true}
+    username: ${POI_DB_USER:SA}
+    password: ${POI_DB_PASSWORD:Pmcpassword@1}
     
     # Druid连接池配置
     druid:

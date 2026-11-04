@@ -107,6 +107,11 @@ public class PvaAuthInterceptor implements HandlerInterceptor {
         return v == null || v.isNull() ? null : v.asText();
     }
 
+    /** 供导出 xlsm 写入宏配置、Controller 透传等场景使用。 */
+    public static String resolveAuthToken(HttpServletRequest request) {
+        return resolveToken(request);
+    }
+
     private static String resolveToken(HttpServletRequest request) {
         String header = request.getHeader(AUTH_HEADER);
         if (StringUtils.hasText(header)) {

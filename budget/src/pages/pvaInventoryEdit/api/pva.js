@@ -23,13 +23,32 @@ export function importInventoryEdit(versionNo, file) {
   })
 }
 
-export function exportInventoryEdit(versionNo, rowKeys) {
+/**
+ * @param {string} versionNo
+ * @param {{ columnFilters?: object, keyword?: string, rowKeys?: string[] }|null} subset
+ */
+export function exportInventoryEdit(versionNo, subset) {
   const params = withMc({ versionNo })
-  if (Array.isArray(rowKeys) && rowKeys.length) {
-    return request.post('/inventory-edit/export', { rowKeys }, {
-      params,
-      responseType: 'blob'
-    })
+  if (subset && typeof subset === 'object') {
+    const columnFilters = subset.columnFilters || {}
+    const keyword = subset.keyword || ''
+    const hasCol = Object.keys(columnFilters).length > 0
+    const hasKw = !!String(keyword).trim()
+    const rowKeys = subset.rowKeys
+    const hasKeys = Array.isArray(rowKeys) && rowKeys.length
+    const displayRows = subset.displayRows
+    const hasDisplay = Array.isArray(displayRows) && displayRows.length > 0
+    if (hasDisplay || hasCol || hasKw || hasKeys) {
+      return request.post('/inventory-edit/export', {
+        displayRows: hasDisplay ? displayRows : undefined,
+        columnFilters: hasCol ? columnFilters : undefined,
+        keyword: hasKw ? keyword : undefined,
+        rowKeys: hasKeys ? rowKeys : undefined
+      }, {
+        params,
+        responseType: 'blob'
+      })
+    }
   }
   return request.get('/inventory-edit/export', {
     params,

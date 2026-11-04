@@ -7,9 +7,11 @@ import org.apache.poi.ss.usermodel.Sheet;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -25,6 +27,11 @@ final class PpExportSummarySheets {
             Pattern.DOTALL);
     private static final Pattern LOCATION_REF = Pattern.compile(
             "(<location ref=\")([A-Z]+)(\\d+):([A-Z]+)(\\d+)(\"[^>]*>)");
+    private static final Pattern LOCATION_FIRST_DATA_COL = Pattern.compile(
+            "<location ref=\"[^\"]+\"[^>]*firstDataCol=\"(\\d+)\"");
+    private static final Pattern ISO_DATETIME_HEADER = Pattern.compile("^20\\d{2}-\\d{2}-\\d{2}");
+    private static final Pattern FORMULA_HEADER = Pattern.compile("^=.+");
+    private static final Pattern YEAR_SLASH_DUPLICATE = Pattern.compile("(?i)^\\s*20\\d{2}/\\d");
 
     private PpExportSummarySheets() {
     }
@@ -34,7 +41,7 @@ final class PpExportSummarySheets {
             return;
         }
         patchPivotWeekFields(zip, "xl/pivotTables/pivotTable2.xml",
-                "xl/pivotCache/pivotCacheDefinition2.xml");
+                "xl/pivotCache/pivotCacheDefinition4.xml");
     }
 
     static void applySummarySheet(Sheet summary) {
@@ -52,7 +59,13 @@ final class PpExportSummarySheets {
         int headerYear = PpSummaryReportWindow.end().getYear();
         short last = header.getLastCellNum();
         for (int c = 0; c < last; c++) {
-            LocalDate d = weekHeaderDate(header.getCell(c), headerYear, c, sheet, headerRow1);
+            Cell cell = header.getCell(c);
+            if (isSummaryAuxDuplicateHeader(cell)) {
+                sheet.setColumnHidden(c, true);
+                clearSummaryColumnData(sheet, headerRow1, c);
+                continue;
+            }
+            LocalDate d = weekHeaderDate(cell, headerYear, c, sheet, headerRow1);
             if (d == null) {
                 continue;
             }
@@ -60,6 +73,56 @@ final class PpExportSummarySheets {
                 sheet.setColumnHidden(c, false);
             } else {
                 sheet.setColumnHidden(c, true);
+            }
+        }
+    }
+
+    /**
+     * 模版右侧第二套周表头：带年份的文本、公式列，以及 Excel 日期序列（显示成 2026/9/1）。
+     * 左侧正列是「9/1」文本，不能当成重复列。
+     */
+    private static boolean isSummaryAuxDuplicateHeader(Cell cell) {
+        if (cell == null) {
+            return false;
+        }
+        if (isSummaryJunkHeaderText(com.pva.excel.CellValues.rawCellText(cell))) {
+            return true;
+        }
+        org.apache.poi.ss.usermodel.CellType type = cell.getCellType();
+        if (type == org.apache.poi.ss.usermodel.CellType.FORMULA) {
+            return true;
+        }
+        if (type == org.apache.poi.ss.usermodel.CellType.NUMERIC) {
+            double v = cell.getNumericCellValue();
+            return v >= 20000 && v <= 80000;
+        }
+        return false;
+    }
+
+    /** 总结表头：重复/脏列（右侧 ISO 日期、公式列等），不写 SUMIFS、导出隐藏。 */
+    static boolean isSummaryJunkHeaderText(String raw) {
+        if (raw == null) {
+            return false;
+        }
+        String t = raw.trim();
+        if (t.isEmpty()) {
+            return false;
+        }
+        return YEAR_SLASH_DUPLICATE.matcher(t).find()
+                || ISO_DATETIME_HEADER.matcher(t).find()
+                || FORMULA_HEADER.matcher(t).find();
+    }
+
+    private static void clearSummaryColumnData(Sheet sheet, int headerRow1, int col0) {
+        int last = sheet.getLastRowNum();
+        for (int r = headerRow1; r <= last; r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            Cell cell = row.getCell(col0);
+            if (cell != null) {
+                cell.setBlank();
             }
         }
     }
@@ -122,10 +185,10 @@ final class PpExportSummarySheets {
             return;
         }
         String pivotXml = new String(pivotBytes, StandardCharsets.UTF_8);
-        int oldCount = countDataFields(pivotXml);
         String rebuilt = rebuildDataFields(pivotXml, visible);
+        rebuilt = syncPivotFieldDataFlags(rebuilt, visible);
         rebuilt = rebuildColItems(rebuilt, visible.size());
-        rebuilt = widenPivotLocation(rebuilt, oldCount, visible.size());
+        rebuilt = resizePivotLocation(rebuilt, visible.size());
         if (!rebuilt.equals(pivotXml)) {
             zip.put(pivotPath, rebuilt.getBytes(StandardCharsets.UTF_8));
         }
@@ -149,13 +212,14 @@ final class PpExportSummarySheets {
         Matcher m = CACHE_FIELD.matcher(cacheXml);
         int fld = 0;
         while (m.find()) {
-            String name = m.group(1).trim().replace("//", "/");
-            LocalDate d = PpSummaryFormulas.parseLooseDate(name, null);
+            String rawName = m.group(1);
+            String normalized = rawName.trim().replace("//", "/");
+            LocalDate d = PpSummaryFormulas.parseLooseDate(normalized, null);
             if (d == null) {
-                d = parseWeekLabel(name);
+                d = parseWeekLabel(normalized);
             }
             if (d != null) {
-                out.add(new WeekField(fld, name, d));
+                out.add(new WeekField(fld, rawName, d));
             }
             fld++;
         }
@@ -177,23 +241,53 @@ final class PpExportSummarySheets {
         if (!block.find()) {
             return pivotXml;
         }
-        Map<Integer, String> existingNames = new LinkedHashMap<>();
-        Matcher df = DATA_FIELD.matcher(block.group(1));
-        while (df.find()) {
-            existingNames.put(Integer.parseInt(df.group(2)), df.group(1));
-        }
         StringBuilder inner = new StringBuilder();
         for (WeekField w : visible) {
-            String name = existingNames.getOrDefault(w.fld, w.name);
-            if (name == null || name.isBlank()) {
-                name = w.name;
-            }
-            inner.append("<dataField name=\"").append(escapeXml(name))
+            // 必须与 pivotCache 中 cacheField 完全一致（含前导空格），否则 Excel 打开会修复透视
+            inner.append("<dataField name=\"").append(escapeXml(w.name))
                     .append("\" fld=\"").append(w.fld)
                     .append("\" baseField=\"0\" baseItem=\"0\"/>");
         }
         String neu = "<dataFields count=\"" + visible.size() + "\">" + inner + "</dataFields>";
         return block.replaceFirst(Matcher.quoteReplacement(neu));
+    }
+
+    /**
+     * dataFields 里出现的周列，对应 pivotField 必须带 dataField="1"，多出来的要去掉。
+     * 只改 dataFields、不改这个标记时，Excel 打开会修复 pivotTable2。
+     */
+    private static String syncPivotFieldDataFlags(String pivotXml, List<WeekField> visible) {
+        Set<Integer> dataFlds = new HashSet<>();
+        for (WeekField w : visible) {
+            dataFlds.add(w.fld);
+        }
+        int startTag = pivotXml.indexOf("<pivotFields");
+        if (startTag < 0) {
+            return pivotXml;
+        }
+        int bodyStart = pivotXml.indexOf('>', startTag);
+        int bodyEnd = pivotXml.indexOf("</pivotFields>", bodyStart);
+        if (bodyStart < 0 || bodyEnd < 0) {
+            return pivotXml;
+        }
+        String body = pivotXml.substring(bodyStart + 1, bodyEnd);
+        Matcher pf = Pattern.compile("<pivotField\\b[^>]*>").matcher(body);
+        StringBuffer sb = new StringBuffer();
+        int idx = 0;
+        while (pf.find()) {
+            String tag = pf.group();
+            boolean want = dataFlds.contains(idx);
+            String neu = tag;
+            if (want && !tag.contains("dataField=")) {
+                neu = tag.replace("<pivotField", "<pivotField dataField=\"1\"");
+            } else if (!want && tag.contains("dataField=\"")) {
+                neu = tag.replaceAll("\\s*dataField=\"\\d+\"", "");
+            }
+            pf.appendReplacement(sb, Matcher.quoteReplacement(neu));
+            idx++;
+        }
+        pf.appendTail(sb);
+        return pivotXml.substring(0, bodyStart + 1) + sb + pivotXml.substring(bodyEnd);
     }
 
     private static String rebuildColItems(String pivotXml, int count) {
@@ -213,17 +307,23 @@ final class PpExportSummarySheets {
         return block.replaceFirst(Matcher.quoteReplacement(neu));
     }
 
-    private static String widenPivotLocation(String pivotXml, int oldDataFields, int newDataFields) {
-        int delta = newDataFields - oldDataFields;
-        if (delta == 0 || oldDataFields <= 0) {
+    /** 按 dataField 数量重算透视表 location 右边界（firstDataCol + 值列数）。 */
+    private static String resizePivotLocation(String pivotXml, int dataFieldCount) {
+        if (dataFieldCount <= 0) {
             return pivotXml;
         }
         Matcher m = LOCATION_REF.matcher(pivotXml);
         if (!m.find()) {
             return pivotXml;
         }
-        int endCol1 = PpExportWeekOutline.colIndex(m.group(4)) + delta;
-        if (endCol1 <= 0) {
+        int startCol1 = PpExportWeekOutline.colIndex(m.group(2));
+        int firstDataCol = 0;
+        Matcher fdc = LOCATION_FIRST_DATA_COL.matcher(pivotXml);
+        if (fdc.find()) {
+            firstDataCol = Integer.parseInt(fdc.group(1));
+        }
+        int endCol1 = startCol1 + firstDataCol + dataFieldCount - 1;
+        if (endCol1 < startCol1) {
             return pivotXml;
         }
         String endCol = columnLetters(endCol1);

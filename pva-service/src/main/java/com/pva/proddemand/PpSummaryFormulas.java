@@ -72,7 +72,14 @@ final class PpSummaryFormulas {
             Row header = summary.getRow(SUMMARY_HEADER_ROW_0);
             short headerLast = header == null ? 0 : header.getLastCellNum();
             for (int c = weekFrom0; c < headerLast; c++) {
-                LocalDate day = headerDate(header == null ? null : header.getCell(c), headerYear, c, weekFrom0);
+                Cell headCell = header == null ? null : header.getCell(c);
+                if (PpExportSummarySheets.isSummaryJunkHeaderText(text(header, c))) {
+                    continue;
+                }
+                LocalDate day = headerDate(headCell, headerYear, c, weekFrom0);
+                if (day != null && !PpSummaryReportWindow.contains(day)) {
+                    continue;
+                }
                 Integer detailCol1 = day == null ? null : detailWeeks.get(day);
                 if (detailCol1 == null) {
                     continue;

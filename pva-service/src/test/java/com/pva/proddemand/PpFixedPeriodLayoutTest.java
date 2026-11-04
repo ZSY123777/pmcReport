@@ -48,7 +48,13 @@ class PpFixedPeriodLayoutTest {
                 (a, b) -> a));
         assertEquals("2026 Total", labels.get("p14"));
         assertEquals("2026/10/15", labels.get("p53"));
+        assertTrue(labels.containsValue("JAN-26"));
+        assertTrue(labels.containsValue("DEC-26"));
         assertTrue(labels.containsValue("JAN-27"));
+        assertEquals("2026 Total", labels.get("p123"));
+        assertEquals("2027 Total", labels.get("p136"));
+        assertEquals(PpFixedPeriodLayout.colNoForMonthBand("JAN-26", 2026, false),
+                PpFixedPeriodLayout.detailRollupStartColNo(false));
         assertEquals(PpFixedPeriodLayout.colNoForMonthBand("JAN-27", 2026, false),
                 PpFixedPeriodLayout.colNoForMonthBand("FEB-27", 2026, false) - 1);
     }

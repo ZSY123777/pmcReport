@@ -4,6 +4,8 @@ Option Explicit
 Public Const PVA_PP_MACRO_VERSION As String = "pp-submit-v1"
 
 Private Const CFG_SHEET As String = "_PVA"
+Private Const CFG_FV_AUTH_ROW As Long = 25
+Private Const FV_AUTH_HEADER As String = "X-Budget-Fv-Auth"
 
 #If VBA7 Then
     Private Declare PtrSafe Function InternetOpenA Lib "wininet.dll" (ByVal agent As String, ByVal accessType As Long, ByVal proxy As String, ByVal proxyBypass As String, ByVal flags As Long) As LongPtr
@@ -497,9 +499,14 @@ Private Function HttpRequestUtf8(ByVal verb As String, ByVal url As String, ByVa
     If hRequest = 0 Then InternetCloseHandle hConnect: InternetCloseHandle hInternet: HttpRequestUtf8 = "ERROR:HttpOpenRequest failed (" & CStr(Win32Error()) & ").": Exit Function
     ApplyHttpTimeouts hRequest
     Dim headers As String
+    Dim authTok As String
+    authTok = Trim$(CfgVal(CFG_FV_AUTH_ROW - 1))
     headers = "Content-Type: " & contentType & vbCrLf _
         & "Content-Length: " & CStr(bodyLen) & vbCrLf _
         & "Accept: application/json" & vbCrLf
+    If Len(authTok) > 0 Then
+        headers = headers & FV_AUTH_HEADER & ": " & authTok & vbCrLf
+    End If
     Dim hdrAdded As Long
     hdrAdded = HttpAddRequestHeadersA(hRequest, headers, HTTP_ADDREQ_TYPE_ADD Or &H80000000, -1)
     Dim sentOk As Boolean

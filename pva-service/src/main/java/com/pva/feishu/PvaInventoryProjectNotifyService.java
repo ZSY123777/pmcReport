@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import javax.annotation.PostConstruct;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -39,8 +40,9 @@ public class PvaInventoryProjectNotifyService {
     @Value("${feishu.app-secret:}")
     private String defaultAppSecret;
 
+    /** 是否发 MC/PC 私聊（false 时仍可在配置飞书凭证后写多维表格） */
     @Value("${feishu.inventory-notify.enabled:true}")
-    private boolean enabled;
+    private boolean dmEnabled;
 
     @Value("${feishu.inventory-notify.attach-table-image:true}")
     private boolean attachTableImage;
@@ -57,6 +59,17 @@ public class PvaInventoryProjectNotifyService {
         this.feishuClient = feishuClient;
         this.userIdRepository = userIdRepository;
         this.bitableWriter = bitableWriter;
+    }
+
+    @PostConstruct
+    void logFeishuNotifyStartup() {
+        String appId = resolveNotifyAppId();
+        boolean credOk = !isBlank(appId) && !isBlank(resolveNotifyAppSecret());
+        log.info("库存项目变更通知：多维表格={} 私聊={} 飞书凭证={} appId={}",
+                bitableWriter.isEnabled() ? "开" : "关",
+                dmEnabled ? "开" : "关",
+                credOk ? "已配置" : "未配置(本地请填 部署脚本/scripts/local-app-secrets.env 中 FEISHU_DM_* 或 FEISHU_APP_*)",
+                maskAppId(appId));
     }
 
     public static final class McTransferItem {
@@ -88,35 +101,32 @@ public class PvaInventoryProjectNotifyService {
         notifyMcTransferBatchAsync(submitter, one);
     }
 
-    /** 一次提交合并为一张明细 PNG，按收件人各发一条图片私信。 */
+    /** 项目变更：写多维表格 + 按 MC/PC 发私聊。 */
     public void notifyMcTransferBatchAsync(String submitter, List<McTransferItem> items) {
-        if (!enabled) {
-            log.info("库存 MC 变更飞书推送已关闭");
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        if (!bitableWriter.isEnabled() && !dmEnabled) {
+            log.info("多维表格与私聊均已关闭，跳过项目变更通知");
             return;
         }
         final String appId = resolveNotifyAppId();
         final String appSecret = resolveNotifyAppSecret();
         if (isBlank(appId) || isBlank(appSecret)) {
-            log.warn("飞书私聊凭证未配置，跳过库存 MC 变更推送");
-            return;
-        }
-        if (items == null || items.isEmpty()) {
+            log.warn("飞书 App 未配置，无法写多维表格/私聊。本地：复制 部署脚本/scripts/local-app-secrets.env.example "
+                    + "为 local-app-secrets.env，填写 FEISHU_DM_APP_ID、FEISHU_DM_APP_SECRET（或与线上一致的 FEISHU_APP_*）后重启 pva");
             return;
         }
         List<McTransferItem> changed = new ArrayList<McTransferItem>();
-        Set<String> notifyRecipientNames = new LinkedHashSet<String>();
         for (McTransferItem item : items) {
-            if (item == null) {
-                continue;
+            if (item != null) {
+                changed.add(item);
             }
-            changed.add(item);
-            notifyRecipientNames.addAll(PvaFeishuNotifyClient.projectChangeRecipientNamesForKind(
-                    item.stockKind, item.opo, item.oldMc, item.newMc, item.oldPc, item.pc));
         }
-        if (changed.isEmpty() || notifyRecipientNames.isEmpty()) {
-            log.info("库存项目变更无收件人，跳过飞书批量推送 count={}", items.size());
+        if (changed.isEmpty()) {
             return;
         }
+        LinkedHashMap<String, List<McTransferItem>> byRecipient = groupItemsByRecipient(changed);
         final String who = resolveSubmitter(submitter, changed);
         final long changeTimeMs = System.currentTimeMillis();
         for (McTransferItem item : changed) {
@@ -124,65 +134,149 @@ public class PvaInventoryProjectNotifyService {
                 item.changeTimeMs = changeTimeMs;
             }
         }
-        log.info("准备批量推送库存项目变更 lines={} recipients={} appId={}",
-                changed.size(), notifyRecipientNames, maskAppId(appId));
+        final boolean sendDm = dmEnabled;
+        log.info("准备推送库存项目变更 lines={} bitable={} dm={} dmRecipients={} appId={}",
+                changed.size(), bitableWriter.isEnabled(), sendDm, byRecipient.keySet(), maskAppId(appId));
         executor.execute(() -> {
-            try {
-                bitableWriter.appendChanges(appId, appSecret, changed);
-            } catch (Exception ex) {
-                log.warn("飞书多维表格写入失败: {}", ex.getMessage());
-            }
-            if (!attachTableImage) {
-                log.info("项目变更明细表图片已跳过 attach-table-image=false");
-                return;
-            }
-            byte[] pngBytes = null;
-            String imageKey = "";
-            try {
-                pngBytes = PvaInventoryProjectChangeTableImage.renderPng(who, changed);
-                imageKey = feishuClient.uploadImImage(appId, appSecret, pngBytes, "pva-inventory-change.png");
-                if (imageKey.isEmpty()) {
-                    log.warn("库存项目变更明细表图片上传失败，将按收件人重试上传/发送（若仍失败请查本机能否访问 open.feishu.cn）");
+            if (bitableWriter.isEnabled()) {
+                try {
+                    bitableWriter.appendChanges(appId, appSecret, changed);
+                } catch (Exception ex) {
+                    log.warn("飞书多维表格写入失败: {}", ex.getMessage());
                 }
-            } catch (Exception ex) {
-                log.warn("库存项目变更明细表图片生成/上传失败: {}", ex.getMessage());
             }
-            final byte[] pngForRetry = pngBytes;
-            if (imageKey.isEmpty() && (pngForRetry == null || pngForRetry.length == 0)) {
+            if (!sendDm) {
                 return;
             }
-            LinkedHashMap<String, LinkedHashSet<String>> namesByOpenId = new LinkedHashMap<String, LinkedHashSet<String>>();
-            for (String recipientName : notifyRecipientNames) {
+            if (byRecipient.isEmpty()) {
+                log.info("无私信收件人（MC/PC 未匹配），已跳过私聊");
+                return;
+            }
+            LinkedHashMap<String, RecipientDelivery> byOpenId = new LinkedHashMap<String, RecipientDelivery>();
+            for (Map.Entry<String, List<McTransferItem>> entry : byRecipient.entrySet()) {
+                String recipientName = entry.getKey();
                 PvaFeishuUserIdRepository.OpenIdLookup lookup = userIdRepository.lookupOpenId(recipientName);
                 if (!lookup.isOk()) {
                     log.warn("库存项目变更跳过收件人 {}：{}", recipientName, lookup.skipReason);
                     continue;
                 }
-                namesByOpenId.computeIfAbsent(lookup.openId, k -> new LinkedHashSet<String>()).add(recipientName);
+                RecipientDelivery delivery = byOpenId.get(lookup.openId);
+                if (delivery == null) {
+                    delivery = new RecipientDelivery();
+                    delivery.openId = lookup.openId;
+                    byOpenId.put(lookup.openId, delivery);
+                }
+                delivery.labels.add(recipientName);
+                mergeRecipientItems(delivery.items, entry.getValue());
             }
-            if (namesByOpenId.isEmpty()) {
+            if (byOpenId.isEmpty()) {
                 log.warn("库存项目变更无有效 open_id 收件人，请核对 file_vault_user.username 与项目 MC/PC 姓名、userid 须 ou_ 且与 inventory-notify 机器人同应用");
                 return;
             }
-            for (Map.Entry<String, LinkedHashSet<String>> entry : namesByOpenId.entrySet()) {
-                String openId = entry.getKey();
-                String label = String.join("/", entry.getValue());
-                String keyToSend = imageKey;
-                boolean imageOk = !keyToSend.isEmpty()
-                        && feishuClient.sendImageToUser(appId, appSecret, openId, keyToSend);
-                if (!imageOk && pngForRetry != null && pngForRetry.length > 0) {
-                    String retryKey = feishuClient.uploadImImage(appId, appSecret, pngForRetry, "pva-inventory-change.png");
-                    if (!retryKey.isEmpty()) {
-                        imageOk = feishuClient.sendImageToUser(appId, appSecret, openId, retryKey);
-                    }
-                }
-                if (imageOk) {
-                    log.info("库存项目变更明细表图片已发送 recipients={} openId={}", label, openId);
+            for (RecipientDelivery delivery : byOpenId.values()) {
+                String label = String.join("/", delivery.labels);
+                List<McTransferItem> slice = dedupeItems(delivery.items);
+                String text = buildBatchMessage(who, slice);
+                if (feishuClient.sendTextToUser(appId, appSecret, delivery.openId, text)) {
+                    log.info("库存项目变更文字通知已发送 recipients={} lines={} openId={}",
+                            label, slice.size(), delivery.openId);
                 } else {
-                    log.warn("库存项目变更明细表图片发送失败 recipients={} openId={}", label, openId);
+                    log.warn("库存项目变更文字通知发送失败 recipients={} openId={}", label, delivery.openId);
                 }
+                if (!attachTableImage) {
+                    continue;
+                }
+                sendRecipientTableImage(appId, appSecret, who, slice, delivery.openId, label);
+            }
+            if (!attachTableImage) {
+                log.info("项目变更明细表图片已跳过 attach-table-image=false");
             }
         });
+    }
+
+    /** 每条变更只进入其对应 MC/PC 收件人的列表，管理员批量提交也不会合并推给所有人。 */
+    static LinkedHashMap<String, List<McTransferItem>> groupItemsByRecipient(List<McTransferItem> changed) {
+        LinkedHashMap<String, List<McTransferItem>> map = new LinkedHashMap<String, List<McTransferItem>>();
+        if (changed == null) {
+            return map;
+        }
+        for (McTransferItem item : changed) {
+            if (item == null) {
+                continue;
+            }
+            Set<String> names = PvaFeishuNotifyClient.projectChangeRecipientNamesForKind(
+                    item.stockKind, item.opo, item.oldMc, item.newMc, item.oldPc, item.pc);
+            for (String name : names) {
+                if (isBlank(name)) {
+                    continue;
+                }
+                String key = name.trim();
+                List<McTransferItem> bucket = map.get(key);
+                if (bucket == null) {
+                    bucket = new ArrayList<McTransferItem>();
+                    map.put(key, bucket);
+                }
+                bucket.add(item);
+            }
+        }
+        return map;
+    }
+
+    private static void mergeRecipientItems(List<McTransferItem> into, List<McTransferItem> add) {
+        if (into == null || add == null || add.isEmpty()) {
+            return;
+        }
+        into.addAll(add);
+    }
+
+    private static List<McTransferItem> dedupeItems(List<McTransferItem> list) {
+        LinkedHashMap<String, McTransferItem> uniq = new LinkedHashMap<String, McTransferItem>();
+        if (list != null) {
+            for (McTransferItem item : list) {
+                if (item == null) {
+                    continue;
+                }
+                uniq.put(itemDedupeKey(item), item);
+            }
+        }
+        return new ArrayList<McTransferItem>(uniq.values());
+    }
+
+    private static String itemDedupeKey(McTransferItem item) {
+        String mat = item.materialNo == null ? "" : item.materialNo.trim();
+        String proj = item.projectName == null ? "" : item.projectName.trim();
+        return mat + "\u0001" + proj;
+    }
+
+    private void sendRecipientTableImage(String appId, String appSecret, String submitter,
+                                         List<McTransferItem> slice, String openId, String label) {
+        byte[] pngBytes;
+        try {
+            pngBytes = PvaInventoryProjectChangeTableImage.renderPng(submitter, slice);
+        } catch (Exception ex) {
+            log.warn("库存项目变更明细表图片生成失败 recipients={}: {}", label, ex.getMessage());
+            return;
+        }
+        String imageKey = feishuClient.uploadImImage(appId, appSecret, pngBytes, "pva-inventory-change.png");
+        boolean imageOk = !imageKey.isEmpty()
+                && feishuClient.sendImageToUser(appId, appSecret, openId, imageKey);
+        if (!imageOk) {
+            String retryKey = feishuClient.uploadImImage(appId, appSecret, pngBytes, "pva-inventory-change.png");
+            if (!retryKey.isEmpty()) {
+                imageOk = feishuClient.sendImageToUser(appId, appSecret, openId, retryKey);
+            }
+        }
+        if (imageOk) {
+            log.info("库存项目变更明细表图片已发送 recipients={} lines={} openId={}", label, slice.size(), openId);
+        } else {
+            log.warn("库存项目变更明细表图片发送失败 recipients={} openId={}", label, openId);
+        }
+    }
+
+    private static final class RecipientDelivery {
+        private String openId;
+        private final LinkedHashSet<String> labels = new LinkedHashSet<String>();
+        private final List<McTransferItem> items = new ArrayList<McTransferItem>();
     }
 
     private static String maskAppId(String appId) {
@@ -209,7 +303,14 @@ public class PvaInventoryProjectNotifyService {
         String notifyMcLabel = String.join("、", notifyMc);
         String notifyPcLabel = String.join("、", notifyPc);
         StringBuilder sb = new StringBuilder();
-        sb.append("【库存项目变更】\nMC：").append(who);
+        boolean anyOpo = false;
+        for (McTransferItem item : items) {
+            if (item != null && item.opo) {
+                anyOpo = true;
+                break;
+            }
+        }
+        sb.append(anyOpo ? "【OPO项目变更】\n提交人：" : "【库存项目变更】\n提交人：").append(who);
         if (items.size() == 1 && projects.size() == 1) {
             McTransferItem only = items.get(0);
             sb.append("\n变更 物料号：").append(materials.iterator().next());

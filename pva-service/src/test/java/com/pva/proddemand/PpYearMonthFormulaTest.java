@@ -77,8 +77,10 @@ class PpYearMonthFormulaTest {
             assertNotNull(formula);
             assertTrue(formula.startsWith("SUM("), formula);
             assertTrue(formula.contains("S4:") || formula.contains("T4:"), formula);
-            String lastWeek = PpExportTemplateTrim.columnName(col - 1) + "4";
+            String lastWeek = PpExportTemplateTrim.columnName(totalCol) + "4";
             assertTrue(formula.contains(lastWeek), "should sum through last 2026 week: " + formula);
+            String totalColRef = PpExportTemplateTrim.columnName(totalCol + 1) + "4";
+            assertTrue(!formula.contains(totalColRef), "year total must not include itself: " + formula);
         }
     }
 }

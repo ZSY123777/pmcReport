@@ -46,6 +46,8 @@ class PvaSubmitMacroContractTest {
         String basText = Files.readString(bas, StandardCharsets.UTF_8);
         assertTrue(basText.contains("PostProjectListJsonBatched"), "missing batched project-list POST");
         assertTrue(basText.contains("HttpAddRequestHeadersA"), "missing HttpAddRequestHeadersA path");
+        assertTrue(basText.contains("X-Budget-Fv-Auth"), "macro must send file-vault auth header");
+        assertTrue(basText.contains("CFG_PVA_FV_AUTH_TOKEN_ROW"), "macro must read FvAuthToken from _PVA");
         assertTrue(basText.contains("ResolveProjectListWs"), "missing project list sheet resolver");
         assertTrue(basText.contains("ProjectListRowHasChanges"), "must submit only changed project-list rows");
         assertTrue(basText.contains("ResolveProjectListOrigStartCol"), "must read project-list snapshot config");

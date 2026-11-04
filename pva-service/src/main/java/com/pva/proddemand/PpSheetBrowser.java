@@ -44,7 +44,12 @@ public class PpSheetBrowser {
             d.put("kind", KIND_DETAIL);
             tabs.add(d);
         }
-        if (hasRows(KIND_YIELD, uploadUser, versionNo, restrictPc, null)) {
+        boolean yieldTab = hasRows(KIND_YIELD, uploadUser, versionNo, restrictPc, null);
+        // 个人页有投产明细即可填良率，不要求库里已有 PP_Yield 行
+        if (personal && !yieldTab && hasRows(KIND_DETAIL, uploadUser, versionNo, restrictPc, null)) {
+            yieldTab = true;
+        }
+        if (yieldTab) {
             Map<String, Object> y = new LinkedHashMap<>();
             y.put("key", KIND_YIELD);
             y.put("name", "良率");

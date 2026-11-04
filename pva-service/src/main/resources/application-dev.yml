@@ -41,16 +41,18 @@ feishu:
   verification-token:
   encrypt-key:
   inventory-notify:
+    # false=只写多维表格不发私聊；凭证用 FEISHU_DM_*，未填则回退 FEISHU_APP_*
     enabled: true
-    # 库存 MC 变更仅发私聊；收件人 open_id 读 file_vault_user.userid
-    app-id: ${FEISHU_DM_APP_ID:}
-    app-secret: ${FEISHU_DM_APP_SECRET:}
+    app-id: ${FEISHU_DM_APP_ID:${FEISHU_APP_ID:}}
+    app-secret: ${FEISHU_DM_APP_SECRET:${FEISHU_APP_SECRET:}}
     bitable:
       enabled: ${FEISHU_PROJECT_CHANGE_BITABLE_ENABLED:true}
       app-token: ${FEISHU_PROJECT_CHANGE_BITABLE_APP_TOKEN:LmIRbcZFWaSpfAsFBhUcVRiknXe}
       table-id: ${FEISHU_PROJECT_CHANGE_BITABLE_TABLE_ID:}
-      table-name: ${FEISHU_PROJECT_CHANGE_BITABLE_TABLE_NAME:}
-      field-submit-user: 提交人
+      table-name: ${FEISHU_PROJECT_CHANGE_BITABLE_TABLE_NAME:项目价值分析项目变更表}
+      field-change-user: 变更人
+      # 旧列名「提交人」仍可用环境变量 FEISHU_PROJECT_CHANGE_BITABLE_FIELD_SUBMIT_USER 覆盖 field-submit-user
+      field-submit-user:
       field-material-no: 物料号
       field-project-name: 变更后项目
       field-new-mc: MC

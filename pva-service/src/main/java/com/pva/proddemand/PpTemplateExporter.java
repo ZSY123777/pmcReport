@@ -1363,8 +1363,9 @@ public class PpTemplateExporter {
         Map<LocalDate, Integer> dateToCol = weekDateToCol(sheet, YIELD_HEADER_ROW, weekCols);
         int lastWeekCol1 = weekCols.isEmpty() ? detailExportLastCol(sheet, YIELD_HEADER_ROW, versionNo)
                 : weekCols.get(weekCols.size() - 1);
-        int paintLastCol1 = lastWeekCol1;
-        int hiddenBase = lastWeekCol1 + 1;
+        int rollupEnd0 = PpExportSheetStyles.detailRollupEndCol0(sheet, YIELD_HEADER_ROW);
+        int paintLastCol1 = rollupEnd0 >= 0 ? rollupEnd0 + 1 : lastWeekCol1;
+        int hiddenBase = rollupEnd0 >= 0 ? rollupEnd0 + 2 : lastWeekCol1 + 1;
         Row header = sheet.getRow(YIELD_HEADER_ROW - 1);
         if (header != null) {
             PpCellWriter.set(sheet, YIELD_HEADER_ROW, hiddenBase, PpPlanScope.HIDDEN_ROW_NO);

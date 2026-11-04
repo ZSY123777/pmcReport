@@ -2,8 +2,9 @@
   <div class="pva-th-with-filter" @click.stop>
     <span class="pva-th-label">{{ label }}</span>
     <el-popover
+      v-model:visible="popoverVisible"
       placement="bottom-end"
-      :width="280"
+      :width="300"
       trigger="click"
       :focus-on-show="true"
       @show="onPopoverShow"
@@ -17,25 +18,27 @@
           <el-icon><Filter /></el-icon>
         </span>
       </template>
-      <div class="detail-header-filter-panel" @mousedown.stop>
+      <div class="detail-header-filter-panel" @mousedown.stop @keydown.esc.stop="cancelAndClose">
         <el-input
+          ref="searchInput"
           v-model="searchText"
           size="small"
           clearable
-          placeholder="搜索值"
+          placeholder="搜索选项；回车按当前列表应用"
           class="detail-header-filter-search"
+          @keyup.enter.prevent="applySearchAndCommit"
         />
-        <div class="detail-header-filter-actions" @mousedown.stop.prevent @click.stop>
-          <el-button
-            size="small"
-            :type="isDraftAllSelected ? 'success' : 'default'"
-            :link="!isDraftAllSelected"
-            @mousedown.prevent
-            @click.stop.prevent="toggleSelectAll"
-          >全选</el-button>
-        </div>
         <div class="detail-header-filter-list">
-          <el-checkbox-group v-model="draftAsArray" @change="onCheckboxChange">
+          <div class="detail-header-filter-row select-all-row" @mousedown.stop.prevent>
+            <el-checkbox
+              :model-value="visibleAllChecked"
+              :indeterminate="visibleAllIndeterminate"
+              @change="onVisibleSelectAllChange"
+            >
+              (全选)
+            </el-checkbox>
+          </div>
+          <el-checkbox-group v-model="draftAsArray" @change="onDraftChange">
             <div
               v-for="opt in visibleOptions"
               :key="String(opt)"
@@ -44,6 +47,13 @@
               <el-checkbox :label="opt">{{ displayKey(opt) }}</el-checkbox>
             </div>
           </el-checkbox-group>
+        </div>
+        <p v-if="filterOptionsTruncated" class="detail-header-filter-hint">
+          共 {{ filterKeys.length }} 项，已展示前 400 项，请用上方搜索缩小
+        </p>
+        <div class="detail-header-filter-footer" @mousedown.stop.prevent @click.stop>
+          <el-button size="small" @mousedown.prevent @click.stop="clearColumnFilter">清除筛选</el-button>
+          <el-button size="small" type="primary" @mousedown.prevent @click.stop="closePanel">关闭</el-button>
         </div>
       </div>
     </el-popover>
@@ -61,20 +71,27 @@ export default {
     columnField: { type: String, required: true },
     label: { type: String, default: '' },
     filterKeys: { type: Array, default: () => [] },
-    selectedValues: { type: Array, default: () => [] },
+    /** null=该列未筛；[]=筛完无结果；非空数组=只保留这些值 */
+    selectedValues: { type: Array, default: null },
     emptyToken: { type: String, default: PVA_FILTER_EMPTY }
   },
   emits: ['filter-commit'],
+  beforeUnmount() {
+    clearTimeout(this._commitTimer)
+  },
   data() {
     return {
+      popoverVisible: false,
       searchText: '',
       draft: new Set(),
+      snapshotDraft: new Set(),
+      _commitTimer: null,
       commitSuppressed: false
     }
   },
   computed: {
     isFilterIconActive() {
-      return Array.isArray(this.selectedValues) && this.selectedValues.length > 0
+      return this.selectedValues !== null && this.selectedValues !== undefined
     },
     draftAsArray: {
       get() {
@@ -87,15 +104,33 @@ export default {
     visibleOptions() {
       const keys = this.filterKeys || []
       const q = (this.searchText || '').trim().toLowerCase()
-      if (!q) return keys
-      return keys.filter((k) => this.displayKey(k).toLowerCase().includes(q))
+      if (q) {
+        return keys.filter((k) => this.displayKey(k).toLowerCase().includes(q))
+      }
+      if (keys.length > 400) {
+        return keys.slice(0, 400)
+      }
+      return keys
     },
-    isDraftAllSelected() {
-      const full = this.filterKeys || []
-      if (!full.length) return false
+    filterOptionsTruncated() {
+      const keys = this.filterKeys || []
+      return !(this.searchText || '').trim() && keys.length > 400
+    },
+    visibleAllChecked() {
+      const vis = this.visibleOptions
+      if (!vis.length) return false
       const d = this.draft || new Set()
-      if (d.size !== full.length) return false
-      return full.every((k) => d.has(k))
+      return vis.every((k) => d.has(k))
+    },
+    visibleAllIndeterminate() {
+      const vis = this.visibleOptions
+      if (!vis.length) return false
+      const d = this.draft || new Set()
+      let n = 0
+      for (let i = 0; i < vis.length; i++) {
+        if (d.has(vis[i])) n++
+      }
+      return n > 0 && n < vis.length
     }
   },
   methods: {
@@ -105,42 +140,86 @@ export default {
     onPopoverShow() {
       this.commitSuppressed = true
       const full = this.filterKeys || []
-      const sel = this.selectedValues || []
-      if (!sel.length) {
+      const sel = this.selectedValues
+      if (sel === null || sel === undefined) {
         this.draft = new Set(full)
       } else {
         this.draft = new Set(sel)
       }
+      this.snapshotDraft = new Set(this.draft)
       this.searchText = ''
       this.$nextTick(() => {
         this.commitSuppressed = false
+        this.$refs.searchInput?.focus?.()
       })
     },
-    commit() {
+    scheduleCommit() {
       if (this.commitSuppressed) return
+      clearTimeout(this._commitTimer)
+      this._commitTimer = setTimeout(() => this.commitNow(), 50)
+    },
+    commitNow() {
       const full = this.filterKeys || []
       const d = this.draft || new Set()
       if (!full.length) {
         this.$emit('filter-commit', { field: this.columnField, values: null })
         return
       }
-      if (d.size === 0 || (d.size === full.length && full.every((k) => d.has(k)))) {
+      if (d.size === 0) {
+        this.$emit('filter-commit', { field: this.columnField, values: [] })
+        return
+      }
+      if (d.size === full.length && full.every((k) => d.has(k))) {
         this.$emit('filter-commit', { field: this.columnField, values: null })
         return
       }
-      this.$emit('filter-commit', { field: this.columnField, values: Array.from(d) })
+      this.$emit('filter-commit', {
+        field: this.columnField,
+        values: Array.from(d)
+      })
     },
-    onCheckboxChange() {
-      this.commit()
+    onDraftChange() {
+      this.scheduleCommit()
     },
-    toggleSelectAll() {
-      const full = this.filterKeys || []
-      if (this.isDraftAllSelected) {
-        this.draft = new Set()
+    onVisibleSelectAllChange(checked) {
+      const vis = this.visibleOptions || []
+      const next = new Set(this.draft || [])
+      if (checked) {
+        for (const k of vis) next.add(k)
       } else {
-        this.draft = new Set(full)
+        for (const k of vis) next.delete(k)
       }
-      this.commit()
+      this.draft = next
+      this.scheduleCommit()
+    },
+    /** 搜索后回车：只保留当前列表里勾选的值并立刻筛表 */
+    applySearchAndCommit() {
+      const q = (this.searchText || '').trim()
+      if (q) {
+        const vis = this.visibleOptions || []
+        if (vis.length) {
+          this.draft = new Set(vis)
+        }
+      }
+      this.commitNow()
+    },
+    clearColumnFilter() {
+      const full = this.filterKeys || []
+      this.draft = new Set(full)
+      this.searchText = ''
+      this.commitNow()
+    },
+    closePanel() {
+      this.commitNow()
+      this.popoverVisible = false
+    },
+    cancelAndClose() {
+      this.commitSuppressed = true
+      this.draft = new Set(this.snapshotDraft)
+      this.popoverVisible = false
+      this.$nextTick(() => {
+        this.commitSuppressed = false
+      })
     }
   }
 }
@@ -185,14 +264,32 @@ export default {
 .detail-header-filter-search {
   margin-bottom: 8px;
 }
-.detail-header-filter-actions {
-  margin-bottom: 6px;
-}
 .detail-header-filter-list {
-  max-height: 240px;
+  max-height: 260px;
   overflow: auto;
+  border: 1px solid #eef2f6;
+  border-radius: 4px;
+  padding: 4px 8px;
 }
 .detail-header-filter-row {
   padding: 2px 0;
+}
+.select-all-row {
+  border-bottom: 1px solid #eef2f6;
+  margin-bottom: 4px;
+  padding-bottom: 6px;
+  font-weight: 500;
+}
+.detail-header-filter-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #8c9bab;
+  line-height: 1.4;
+}
+.detail-header-filter-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
 }
 </style>

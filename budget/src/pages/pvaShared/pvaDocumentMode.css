@@ -1,0 +1,30 @@
+/*
+ * chunk-common 会合并多个 PVA 入口 App.vue 的全局样式（尤其投产需求页的 overflow:hidden），
+ * 导致数据查询等页面无法纵向/横向滚动。用 html 上的模式 class + !important 在各页 bundle 里覆盖。
+ */
+
+html.pva-doc-scroll,
+html.pva-doc-scroll body {
+  height: auto !important;
+  min-height: 100%;
+  overflow: auto !important;
+}
+
+html.pva-doc-scroll #app {
+  width: 100%;
+  height: auto !important;
+  min-height: 100%;
+  overflow: visible !important;
+}
+
+html.pva-doc-lock,
+html.pva-doc-lock body {
+  height: 100% !important;
+  overflow: hidden !important;
+}
+
+html.pva-doc-lock #app {
+  width: 100%;
+  height: 100% !important;
+  overflow: hidden !important;
+}

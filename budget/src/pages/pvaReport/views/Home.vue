@@ -847,7 +847,7 @@ export default {
   width: 100%;
   padding: 20px 24px 28px;
   background: #eef2f6;
-  overflow-x: hidden;
+  overflow-x: auto;
   --el-table-header-bg-color: #1f4e79;
   --el-table-header-text-color: #fff;
   --el-table-row-hover-bg-color: #e8f0f8;
@@ -899,7 +899,8 @@ export default {
   background: #fff;
   border: 1px solid #d5dee8;
   border-radius: 8px;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: visible;
 }
 .pivot-block {
   margin-bottom: 28px;

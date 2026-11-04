@@ -56,7 +56,7 @@
             ref="grid"
             :columns="displayColumns"
             :rows="visibleRows"
-            :filter-source-rows="keywordFilteredRows"
+            :filter-keys-map="columnFilterKeysMap"
             :column-filters="columnFilters"
             :can-edit="effectiveCanEdit"
             :edit-key="editKey"
@@ -109,7 +109,13 @@ import InventoryEditToolbar from './InventoryEditToolbar.vue'
 import InventoryEditStats from './InventoryEditStats.vue'
 import InventoryEditGrid from './InventoryEditGrid.vue'
 import InventoryProjectListPanel from './InventoryProjectListPanel.vue'
-import { applyPvaColumnFilters, pruneColumnFilters } from '../../pvaShared/pvaEditColumnFilter'
+import {
+  applyPvaColumnFilters,
+  attachRowFilterKeys,
+  buildColumnFilterKeysMap,
+  pruneColumnFilters,
+  touchRowFilterKey
+} from '../../pvaShared/pvaEditColumnFilter'
 
 export default {
   name: 'InventoryEditPage',
@@ -170,12 +176,26 @@ export default {
     },
     filteredRows() {
       const base = applyPvaColumnFilters(this.keywordFilteredRows, this.columnFilters)
-      return [...base].sort((a, b) => {
-        const fa = !!a.foreignSubmit
-        const fb = !!b.foreignSubmit
-        if (fa === fb) return 0
-        return fa ? -1 : 1
-      })
+      let hasForeign = false
+      for (let i = 0; i < base.length; i++) {
+        if (base[i].foreignSubmit) {
+          hasForeign = true
+          break
+        }
+      }
+      if (!hasForeign) return base
+      const foreign = []
+      const normal = []
+      for (let i = 0; i < base.length; i++) {
+        const row = base[i]
+        if (row.foreignSubmit) foreign.push(row)
+        else normal.push(row)
+      }
+      return foreign.concat(normal)
+    },
+    columnFilterKeysMap() {
+      const fields = this.displayColumns.map((c) => c.field)
+      return buildColumnFilterKeysMap(this.keywordFilteredRows, this.columnFilters, fields)
     },
     visibleRows() {
       const start = (this.page - 1) * this.pageSize
@@ -270,12 +290,12 @@ export default {
     },
     onColumnFilterCommit({ field, values }) {
       const next = { ...this.columnFilters }
-      if (!values || !values.length) {
+      if (values == null) {
         delete next[field]
       } else {
         next[field] = values
       }
-      this.columnFilters = pruneColumnFilters(this.keywordFilteredRows, next)
+      this.columnFilters = { ...pruneColumnFilters(this.keywordFilteredRows, next) }
       this.page = 1
     },
     beginEdit(row, col) {
@@ -286,10 +306,12 @@ export default {
     onEditInput(row, col, e) {
       row[col.field] = e.target.value
       row._dirty = true
+      touchRowFilterKey(row, col.field)
     },
     onSelectInput(row, col, value) {
       row[col.field] = value == null ? '' : value
       row._dirty = true
+      touchRowFilterKey(row, col.field)
     },
     endEdit() {
       this.editKey = ''
@@ -324,6 +346,7 @@ export default {
         if (data.viewAll != null) this.viewAll = !!data.viewAll
         if (data.versionNo) this.versionNo = data.versionNo
         this.foreignSubmitCount = Number(data.foreignSubmitCount) || 0
+        const filterFields = (this.columns || []).map((c) => c.field)
         this.rows = (data.rows || []).map((row, idx) => {
           const baseline = {}
           this.columns.forEach((col) => {
@@ -331,10 +354,13 @@ export default {
               baseline[col.field] = row[col.field] == null ? '' : row[col.field]
             }
           })
-          return {
+          const rk = row._rowKey || row.rowKey || ''
+          const item = {
             ...row,
+            _rowKey: rk,
+            rowKey: rk,
             foreignSubmit: !!row.foreignSubmit,
-            _key: row._rowKey || `${idx}`,
+            _key: rk || `${idx}`,
             _dirty: false,
             _saving: false,
             _baseline: baseline,
@@ -352,6 +378,8 @@ export default {
               .map((v) => String(v || '').toLowerCase())
               .join(' ')
           }
+          attachRowFilterKeys(item, filterFields)
+          return item
         })
         if (!currentMc()) {
           this.error = '未登录，请先登录后再维护库存明细'
@@ -523,12 +551,19 @@ export default {
         ElMessage.info(this.versionEditable
           ? '正在生成 Excel，数据量大时可能需要 1～2 分钟，请稍候'
           : '正在生成只读 Excel（历史版本不含提交按钮）')
-        const hasColFilter = Object.values(this.columnFilters || {}).some((v) => Array.isArray(v) && v.length > 0)
-        const exportSubset = hasColFilter || (this.keywordQ && this.filteredRows.length < this.rows.length)
-        const rowKeys = exportSubset
-          ? this.filteredRows.map((r) => r._rowKey).filter(Boolean)
-          : null
-        const res = await exportInventoryEdit(this.versionNo, rowKeys)
+        const hasColFilter = Object.keys(this.columnFilters || {}).length > 0
+        const hasKw = !!this.keywordQ
+        const narrowed = this.filteredRows.length < this.rows.length
+        const exportSubset = hasColFilter || hasKw || narrowed
+        const res = await exportInventoryEdit(this.versionNo, exportSubset ? {
+          displayRows: this.filteredRows.map((r) => ({
+            plant: r.Plant == null ? '' : r.Plant,
+            materialNo: r.MaterialNo == null ? '' : r.MaterialNo,
+            storageLocation: r.StorageLocation == null ? '' : r.StorageLocation
+          })),
+          columnFilters: { ...this.columnFilters },
+          keyword: this.keywordQ || ''
+        } : null)
         const blob = res.data
         const contentType = String(res.headers?.['content-type'] || blob?.type || '')
         if (contentType.includes('application/json') || (blob.size < 2048 && contentType.includes('text'))) {

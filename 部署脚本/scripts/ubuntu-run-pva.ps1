@@ -284,11 +284,15 @@ try {
         -DestPath (Join-Path $StagingDir "lib-app-secrets-env.sh")
     Copy-ToRemote -Config $config -LocalPath $secretsLibSh -RemotePath "$remoteScripts/lib-app-secrets-env.sh"
     $prodAppSecrets = Join-Path $ScriptsDir "prod-app-secrets.env"
-    if (Test-Path -LiteralPath $prodAppSecrets) {
-        Copy-ToRemote -Config $config -LocalPath $prodAppSecrets -RemotePath "$remoteDir/local-app-secrets.env"
-    } else {
+    if (-not (Test-Path -LiteralPath $prodAppSecrets)) {
         throw "缺少 $prodAppSecrets（正式环境 DB 密码）。见 prod-app-secrets.env.example"
     }
+    Copy-ToRemote -Config $config -LocalPath $prodAppSecrets -RemotePath "$remoteDir/local-app-secrets.env.incoming"
+    $mergePyLocal = Join-Path $ScriptsDir "merge-app-secrets-env.py"
+    $mergePyStaged = Write-UnixTextFile -SourcePath $mergePyLocal -DestPath (Join-Path $StagingDir "merge-app-secrets-env.py")
+    Copy-ToRemote -Config $config -LocalPath $mergePyStaged -RemotePath "$remoteScripts/merge-app-secrets-env.py"
+    $mergeCmd = "python3 $remoteScripts/merge-app-secrets-env.py $remoteDir/local-app-secrets.env $remoteDir/local-app-secrets.env.incoming $remoteDir/local-app-secrets.env && rm -f $remoteDir/local-app-secrets.env.incoming"
+    Invoke-RemoteCommand -Config $config -Command $mergeCmd | Out-Host
     Copy-ToRemote -Config $config -LocalPath $restartSh -RemotePath "$remoteScripts/restart-pva-remote.sh"
     Write-Host "restart pva-service (port 8082 only) ..." -ForegroundColor Yellow
     $out = Invoke-RemoteCommand -Config $config -Command "chmod +x $remoteScripts/restart-pva-remote.sh && DEPLOY_DIR=$remoteDir bash $remoteScripts/restart-pva-remote.sh"

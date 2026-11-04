@@ -147,17 +147,9 @@ public class PvaInventoryEditService {
         List<Map<String, Object>> displayRows = new ArrayList<Map<String, Object>>();
         for (Map<String, Object> row : rows) {
             Map<String, Object> item = mapDisplayRow(row);
-            Identity id = matchIdentity(identities, row);
-            if (id != null) {
-                item.put("_rowKey", id.rowKey);
-            } else {
-                item.put("_rowKey", buildRowKey(
-                        text(row.get("工厂")),
-                        text(row.get("物料号")),
-                        text(row.get("仓库")),
-                        "",
-                        ""));
-            }
+            String rowKey = inventoryListRowKey(row, identities);
+            item.put("_rowKey", rowKey);
+            item.put("rowKey", rowKey);
             displayRows.add(item);
         }
         sortForeignSubmitFirst(displayRows);
@@ -1308,22 +1300,54 @@ public class PvaInventoryEditService {
     }
 
     public byte[] exportExcel(String viewer, String versionNo) throws Exception {
-        return exportExcel(viewer, versionNo, null);
+        return exportExcel(viewer, versionNo, null, null);
     }
 
     public byte[] exportExcel(String viewer, String versionNo, List<String> rowKeys) throws Exception {
+        return exportExcel(viewer, versionNo, rowKeys, null);
+    }
+
+    public byte[] exportExcel(String viewer, String versionNo, List<String> rowKeys, String fvAuthToken) throws Exception {
+        return exportExcel(viewer, versionNo, rowKeys, null, null, null, fvAuthToken);
+    }
+
+    public byte[] exportExcel(String viewer, String versionNo, List<String> rowKeys,
+                              Map<String, List<String>> columnFilters, String keyword,
+                              List<Map<String, Object>> displayRows,
+                              String fvAuthToken) throws Exception {
         String version = normalizeVersion(versionNo);
         // 提交用 xlsm 不含「消耗规则来源」列，与列表同规则即可，避免 applyForExport 额外开销
         List<Map<String, Object>> rows = reportService.queryInventoryEditRows(viewer, version, false);
-        rows = filterExportRows(rows, rowKeys);
+        if (displayRows != null && !displayRows.isEmpty()) {
+            rows = PvaInventoryEditExportFilter.applyDisplayRows(rows, displayRows);
+        } else {
+            boolean usedUiFilter = columnFilters != null && !columnFilters.isEmpty()
+                    || (keyword != null && !keyword.trim().isEmpty());
+            if (usedUiFilter) {
+                rows = PvaInventoryEditExportFilter.applyColumnFilters(rows, columnFilters);
+                rows = PvaInventoryEditExportFilter.applyKeyword(rows, keyword);
+            } else if (rowKeys != null && !rowKeys.isEmpty()) {
+                rows = filterExportRows(version, rows, rowKeys);
+            }
+        }
         boolean includeSubmit = isEditableVersion(version);
         if (includeSubmit) {
             recordExportStamps(viewer, version, rows);
         }
-        return xlsmExporter.export(viewer, version, rows, includeSubmit);
+        return xlsmExporter.export(viewer, version, rows, includeSubmit, fvAuthToken);
     }
 
-    private List<Map<String, Object>> filterExportRows(List<Map<String, Object>> rows, List<String> rowKeys) {
+    /** 列表与筛选导出共用，与 OPO identityFromRow 思路一致。 */
+    private String inventoryListRowKey(Map<String, Object> row, Map<String, Identity> identities) {
+        Identity id = matchIdentity(identities, row);
+        if (id != null) {
+            return id.rowKey;
+        }
+        return inventoryIdentityFromRow(row).rowKey;
+    }
+
+    private List<Map<String, Object>> filterExportRows(String version,
+                                                       List<Map<String, Object>> rows, List<String> rowKeys) {
         if (rows == null || rows.isEmpty() || rowKeys == null || rowKeys.isEmpty()) {
             return rows;
         }
@@ -1336,14 +1360,51 @@ public class PvaInventoryEditService {
         if (allow.isEmpty()) {
             return rows;
         }
+        Map<String, Identity> identities = loadIdentities(version);
         List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
         for (Map<String, Object> row : rows) {
-            Identity id = inventoryIdentityFromRow(row);
-            if (allow.contains(id.rowKey)) {
+            if (exportRowAllowed(row, allow, identities)) {
                 out.add(row);
             }
         }
         return out;
+    }
+
+    private boolean exportRowAllowed(Map<String, Object> row, Set<String> allow, Map<String, Identity> identities) {
+        String key = inventoryListRowKey(row, identities);
+        if (allow.contains(key)) {
+            return true;
+        }
+        Identity fromRow = inventoryIdentityFromRow(row);
+        if (allow.contains(fromRow.rowKey)) {
+            return true;
+        }
+        for (String allowed : allow) {
+            Identity id = identities.get(allowed);
+            if (id != null && rowMatchesIdentity(row, id)) {
+                return true;
+            }
+            try {
+                Identity parsed = parseRowKey(allowed);
+                if (rowMatchesIdentity(row, parsed)) {
+                    return true;
+                }
+            } catch (IllegalArgumentException ignored) {
+                // 非标准 rowKey，忽略
+            }
+        }
+        return false;
+    }
+
+    private static boolean rowMatchesIdentity(Map<String, Object> row, Identity id) {
+        if (row == null || id == null) {
+            return false;
+        }
+        return text(first(row, "工厂", "Plant")).equals(id.plant)
+                && text(first(row, "物料号", "MaterialNo")).equals(id.materialNo)
+                && text(first(row, "仓库", "StorageLocation", "库位")).equals(id.storageLocation)
+                && text(first(row, "SpecialStock")).equals(id.specialStock)
+                && text(first(row, "SpecialStockIndicator")).equals(id.specialStockIndicator);
     }
 
     /** 导出时写入 MC 白名单，提交仅允许 UPDATE 这些行。 */

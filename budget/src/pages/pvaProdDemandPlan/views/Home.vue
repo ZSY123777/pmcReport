@@ -34,7 +34,7 @@
                 <li>版本按<strong>当月周四个数</strong>：有几个周四就有几个版本（W1…W4，偶发 W5）。例如 1/8/15/22/29 五个周四时，29 日起为 W5（自 W4 复制）；导出后可改从上一周四（如 22 日）起的周数据。</li>
                 <li>Excel 里若把公式粘贴成<strong>固定数值</strong>再导入/提交：线上以提交的数值为准，不会自动恢复成公式。</li>
                 <li>校验时若出现<strong>负数</strong>，须改成非负后再提交，系统会拦截。</li>
-                <li>个人导出已隐藏辅助 Join 列；汇总/个人导出默认冻结日期表头行与 Item 列。</li>
+                <li>Excel 仍保留隐藏的 Join 列与 _PpRowNo 三列（回导认行用）；rollup 后模版垃圾列已删。冻结：日期表头行 + Item。</li>
               </ul>
             </div>
           </el-dialog>
@@ -149,7 +149,7 @@
       show-icon
       :closable="false"
       class="pp-flash"
-      :title="'可改 ' + editableFromLabel + ' 及之后的周（网页与 Excel 提交相同；更早的周折叠只读，Excel 里改了也不会写库）。仅本人 PC 行；公式格不提交，手填与批注会提交。含「良率」Sheet 时，可编辑周且库内已有行会一并更新。'"
+      :title="'可改 ' + editableFromLabel + ' 及之后的周（网页与 Excel 提交相同；更早的周折叠只读）。仅本人 PC 行；公式格改数后按手填提交，Excel 粘贴为数值导入后展示库内实际值。含「良率」Sheet 时，可编辑周且库内已有行会一并更新。'"
     />
     <el-alert
       v-if="isPersonalPage && canPcSubmit && !versionEditable"
@@ -189,9 +189,16 @@
             已加载 {{ sheetLineOffset }} / {{ sheetTotalRows }} 行
             <template v-if="sheetHasMore"> · 可滚动加载</template>
           </span>
-          <span v-if="pastPeriodColumns.length" class="pp-meta-chip">
-            {{ pastFoldChipText }}
-          </span>
+          <button
+            v-if="showWeekFoldControl"
+            type="button"
+            class="pp-outline-btn-top"
+            :title="(expandPastPeriods ? '收起 ' : '展开 ') + pastFoldRangeLabel"
+            :aria-label="(expandPastPeriods ? '收起历史周列 ' : '展开历史周列 ') + pastFoldRangeLabel"
+            @click="togglePastPeriods"
+          >
+            {{ expandPastPeriods ? '−' : '+' }}
+          </button>
           <span v-if="sheetGridEditable" class="pp-meta-chip pp-meta-chip--edit">
             {{ editableFromLabel }} 起可改 · 提交 {{ submitterName }}
           </span>
@@ -228,6 +235,7 @@
           :class="{ 'pp-grid--diff': activeSheetKind === 'diff' }"
           empty-text="当前 Sheet 无数据"
           :header-cell-class-name="gridHeaderCellClass"
+          :cell-class-name="gridBodyCellClass"
           :row-class-name="gridRowClassName"
           :span-method="mergeGrid ? sheetSpanMethod : undefined"
         >
@@ -237,7 +245,7 @@
             :prop="col.key"
             :label="col.label"
             :min-width="activeSheetKind === 'diff' ? diffFixedColWidth(col) : col.width"
-            :class-name="col.key === 'ProcessSub' ? 'pp-cycle-cell' : ''"
+            :header-align="activeSheetKind === 'diff' ? 'left' : 'center'"
             :fixed="activeSheetKind === 'diff' ? false : 'left'"
             show-overflow-tooltip
           >
@@ -251,12 +259,12 @@
             :prop="col.key"
             :label="col.label"
             :min-width="activeSheetKind === 'diff' ? diffColWidth(col) : periodColWidth(col)"
+            header-align="center"
             align="right"
-            :class-name="diffPeriodCellClass(col)"
             show-overflow-tooltip
           >
             <template #header>
-              <span :title="periodHeaderTitle(col)">{{ col.label }}</span>
+              <span class="pp-period-head" :title="periodHeaderTitle(col)">{{ col.label }}</span>
             </template>
             <template #default="{ row }">
               <span
@@ -290,37 +298,17 @@
             </template>
           </el-table-column>
           <el-table-column
-            v-if="pastPeriodColumns.length"
-            key="past-fold"
-            :min-width="pastFoldWidth"
-            align="center"
-            header-align="center"
-            class-name="pp-fold-anchor-cell"
-          >
-            <template #header>
-              <span class="outline-cell col-outline pp-fold-head">
-                <button type="button" class="outline-btn" @mousedown.prevent @click.prevent="togglePastPeriods">
-                  {{ expandPastPeriods ? '−' : '+' }}
-                </button>
-                <span class="pp-fold-head-label" :title="pastFoldRangeLabel">{{ pastFoldRangeLabel }}</span>
-              </span>
-            </template>
-            <template #default>
-              <span v-if="!expandPastPeriods" class="pp-past-stub">…</span>
-            </template>
-          </el-table-column>
-          <el-table-column
             v-for="col in displayPeriodDataColumns"
             :key="'pd-' + col.key"
             :prop="col.key"
             :label="col.label"
             :min-width="activeSheetKind === 'diff' ? diffColWidth(col) : periodColWidth(col)"
+            header-align="center"
             align="right"
-            :class-name="diffPeriodCellClass(col)"
             show-overflow-tooltip
           >
             <template #header>
-              <span :title="periodHeaderTitle(col)">{{ col.label }}</span>
+              <span class="pp-period-head" :title="periodHeaderTitle(col)">{{ col.label }}</span>
             </template>
             <template #default="{ row }">
               <span
@@ -375,7 +363,7 @@
       :close-on-click-modal="false"
       @opened="focusNoteBox"
     >
-      <p class="pp-note-hint">回车或点确定后写入数据库。Shift+回车换行。公式格提交批注后即可填写数量。</p>
+      <p class="pp-note-hint">回车或点确定后写入数据库。Shift+回车换行。批注可选；公式格也可直接改数后一键提交。</p>
       <textarea
         ref="noteBox"
         v-model="noteDraft"
@@ -473,7 +461,9 @@ import {
   parseIsoLocalMs,
   parsePeriodColDate,
   periodColDateLabel,
-  refreshDetailRollups
+  refreshDetailRollups,
+  rollupBodyClass,
+  rollupHeaderClass
 } from '../ppPeriodGrid'
 
 /** 良率 / 投产明细：首屏分页 + 滚动加载。 */
@@ -657,6 +647,11 @@ export default {
       if (fromApi != null) return fromApi
       return editableFromMs()
     },
+    planBaseYear() {
+      const v = String(this.versionNo || '').trim()
+      const m = v.match(/^(20\d{2})/)
+      return m ? Number(m[1]) : new Date().getFullYear()
+    },
     editableFromLabel() {
       const d = new Date(this.editableCutMs)
       return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
@@ -679,18 +674,14 @@ export default {
       return this.excelKeepMs
     },
     detailLinkAnchorMs() {
+      if (this.isPersonalPage && this.versionEditable) return this.editableCutMs
       const v = parseIsoLocalMs(this.versionWeekStart)
       if (v != null) return v
-      if (this.isPersonalPage && this.versionEditable) return this.editableCutMs
       return this.queryAnchorMs
     },
-    pastFoldChipText() {
-      const range = this.pastFoldRangeLabel
-      if (!range) return ''
-      if (this.isPersonalPage && this.versionEditable) {
-        return `${this.editableFromLabel} 之前已折叠 ${range}`
-      }
-      return `上月之前已折叠 ${range}`
+    showWeekFoldControl() {
+      if (!this.pastPeriodColumns.length) return false
+      return this.activeSheetKind === 'detail' || this.activeSheetKind === 'yield'
     },
     displayPeriodDataColumns() {
       if (this.activeSheetKind === 'diff') {
@@ -775,10 +766,6 @@ export default {
       if (!s && !e) return ''
       if (s === e) return s
       return `${s}～${e}`
-    },
-    pastFoldWidth() {
-      const w = 38 + String(this.pastFoldRangeLabel).length * 7
-      return Math.min(168, Math.max(96, w))
     }
   },
   watch: {
@@ -893,10 +880,22 @@ export default {
       return label.length > 8 ? 108 : 96
     },
     gridHeaderCellClass({ column }) {
-      const prop = column?.property
+      const prop = column?.property || column?.columnKey
       if (!prop) return 'pp-th-fold'
       if (this.fixedColumns.some((c) => c.key === prop)) return 'pp-th-fixed'
+      const col = (this.periodColumns || []).find((c) => c.key === prop)
+      const rollup = col ? rollupHeaderClass(col, this.planBaseYear) : ''
+      if (rollup) return rollup
       return 'pp-th-period'
+    },
+    /** 表格级 cell-class-name（列上的函数不生效），与导出分色一致。 */
+    gridBodyCellClass({ row, column }) {
+      const prop = column?.property || column?.columnKey
+      if (!prop) return ''
+      if (this.fixedColumns.some((c) => c.key === prop)) {
+        return this.fixedBodyCellClass({ row, column: { property: prop } })
+      }
+      return this.periodBodyCellClass({ row, column: { property: prop } })
     },
     isWeekEditableCol(col) {
       return isWeekPeriodCol(col)
@@ -935,7 +934,6 @@ export default {
         if (this.isPersonalPage && !this.pcMatchesRow(row)) return false
         const kind = itemKind(row?.Item)
         if (!(kind === 'PI' || kind === 'RI' || kind === 'PO' || kind === 'RO')) return false
-        if (this.isFormulaLogicCell(row) && !this.cellNote(row, col)) return false
         return true
       }
       return false
@@ -944,7 +942,7 @@ export default {
       return isFormulaLogicRow(row, this.sheetRows)
     },
     isLockedFormulaCell(row, col) {
-      return this.isFormulaLogicCell(row) && this.canOpenNote(row, col) && !this.cellNote(row, col)
+      return false
     },
     canOpenNote(row, col) {
       if (!this.isPersonalPage || !this.sheetGridEditable || this.activeSheetKind !== 'detail') return false
@@ -973,8 +971,8 @@ export default {
 
       const note = this.cellNote(row, col)
       if (note) return note
-      if (this.isLockedFormulaCell(row, col)) return '右键增加批注后可填写'
-      if (this.canOpenNote(row, col)) return '右键增加批注'
+      if (this.isFormulaLogicCell(row) && !isManualWeek(row, col)) return '联动值；直接改数并提交即按手填落库'
+      if (this.canOpenNote(row, col)) return '右键可添加批注（可选）'
       return ''
     },
     onCellContextMenu(e, row, col) {
@@ -1053,11 +1051,16 @@ export default {
         const raw = row[col.key]
         return raw == null || raw === '' ? '' : qtyExact(raw)
       }
+      if (this.activeSheetKind === 'yield') {
+        const raw = row[col.key]
+        return raw == null || raw === '' ? '' : formatYieldEdit(raw)
+      }
       return this.formatPeriodCell(row, col)
     },
     formatPeriodCell(row, col) {
       const v = row[col.key]
       if (v == null || v === '') return ''
+      if (this.activeSheetKind === 'yield') return formatYieldDisplay(v)
       if (this.activeSheetKind === 'detail') return qtyDisplay(v)
       return formatDisplayNumber(v)
     },
@@ -1073,7 +1076,6 @@ export default {
         if (col && this.canEditPeriodCell(row, col)) cols.push(col)
       }
       this.periodPrefixColumns.forEach(push)
-      if (this.expandPastPeriods) this.pastPeriodColumns.forEach(push)
       this.displayPeriodDataColumns.forEach(push)
       return cols
     },
@@ -1089,7 +1091,36 @@ export default {
       const start = span[rowIndex] > 1
       const end = !start && (rowIndex + 1 >= span.length || span[rowIndex + 1] > 1)
       const pos = start ? 'pp-group-start' : (end ? 'pp-group-end' : 'pp-group-mid')
-      return `${pos} ${group % 2 ? 'pp-group-b' : 'pp-group-a'}`
+      return pos
+    },
+    /** 与导出 {@code PpExportSheetStyles#itemFill} 一致：Item 列及周期列按 Item 分色。 */
+    itemTintCellClass(row, columnKey) {
+      if (this.activeSheetKind !== 'detail' && this.activeSheetKind !== 'beta') return ''
+      const key = columnKey || ''
+      const itemIdx = this.fixedColumns.findIndex((c) => c.key === 'Item')
+      const colIdx = this.fixedColumns.findIndex((c) => c.key === key)
+      const isPeriod = (this.periodColumns || []).some((c) => c.key === key)
+      if (!isPeriod && (itemIdx < 0 || colIdx < itemIdx)) return ''
+      const k = itemKind(row?.Item) || 'OT'
+      return `pp-tint-${k.toLowerCase()}`
+    },
+    fixedBodyCellClass({ row, column }) {
+      const prop = column?.property
+      const parts = []
+      if (prop === 'ProcessSub') parts.push('pp-cycle-cell')
+      const tint = this.itemTintCellClass(row, prop)
+      if (tint) parts.push(tint)
+      return parts.join(' ')
+    },
+    periodBodyCellClass({ row, column }) {
+      const col = (this.periodColumns || []).find((c) => c.key === column?.property)
+      if (!col) return ''
+      const parts = [
+        this.diffPeriodCellClass(col),
+        rollupBodyClass(col, this.planBaseYear),
+        this.itemTintCellClass(row, col.key)
+      ]
+      return parts.filter(Boolean).join(' ')
     },
     onPeriodPaste(e, row, col) {
       const cells = readPasteRow(e)
@@ -1138,12 +1169,27 @@ export default {
     },
     applyPeriodCellDraft(row, col, raw, relink) {
       const k = this.periodChangeKey(row, col)
-      const text = String(raw ?? '')
-      const trimmed = text.trim()
+      const isYield = this.activeSheetKind === 'yield'
+      let text = String(raw ?? '')
+      let trimmed = text.trim()
+      let clearing = trimmed === '' || trimmed === '-'
+      if (isYield && !clearing) {
+        const parsed = parseYieldForStore(trimmed)
+        if (parsed.clearing) clearing = true
+        else if (parsed.value != null) {
+          trimmed = parsed.value
+          text = parsed.value
+        }
+      }
       const server = row._server ? String(row._server[col.key] ?? '').trim() : ''
-      const clearing = trimmed === '' || trimmed === '-'
-      const serverShown = server ? formatDisplayNumber(server) : ''
-      const sameAsServer = !clearing && (trimmed === server || trimmed === serverShown)
+      const serverShown = isYield
+        ? (server ? formatYieldDisplay(server) : '')
+        : (server ? formatDisplayNumber(server) : '')
+      const sameAsServer = !clearing && (
+        trimmed === server
+        || trimmed === serverShown
+        || (isYield && formatYieldDisplay(trimmed) === serverShown)
+      )
       const backToFormula = clearing && (server === '' || server === '-')
 
       if (!relink) {
@@ -1206,7 +1252,19 @@ export default {
       const weeks = (this.periodColumns || []).filter((col) => isWeekPeriodCol(col))
       const fromRow = this._relinkFromRow
       this._relinkFromRow = null
-      linkDetailGrid(this.sheetRows, weeks, this.yieldRates, this.detailLinkAnchorMs)
+      const scope = fromRow
+        ? { trioKey: trioKey(fromRow), projectLine: projectLineKey(fromRow) }
+        : null
+      linkDetailGrid(this.sheetRows, weeks, this.yieldRates, this.detailLinkAnchorMs, scope)
+      for (const row of this.sheetRows) {
+        if (!isFormulaLogicRow(row, this.sheetRows)) continue
+        if (!row._server) row._server = {}
+        for (const col of weeks) {
+          if (row._manual && row._manual[col.key]) continue
+          const v = row[col.key]
+          row._server[col.key] = v == null || v === '' ? '' : String(v)
+        }
+      }
       const lineKey = fromRow ? projectLineKey(fromRow) : null
       if (lineKey) {
         for (const row of this.sheetRows) {
@@ -1216,7 +1274,6 @@ export default {
         for (const row of this.sheetRows) refreshDetailRollups(row, this.periodColumns)
       }
       this.detailLinkTick += 1
-      this.$nextTick(() => this.$refs.sheetTable?.doLayout?.())
     },
     yieldAt(row, date) {
       return yieldAtRow(row, date, this.yieldRates)
@@ -1268,7 +1325,6 @@ export default {
       })
     },
     sheetPagingParams(kind, rowOffset) {
-      if (this.isPersonalPage) return undefined
       if (kind !== 'yield' && kind !== 'detail') return undefined
       const limit = kind === 'detail' ? 120 : PAGED_SHEET_ROW_LIMIT
       return { rowOffset: rowOffset || 0, rowLimit: limit }
@@ -1322,7 +1378,7 @@ export default {
           if (itemKind(out.Item) !== 'PO') out.ProcessSub = ''
           return out
         })
-        if (k === 'detail') {
+        if (k === 'detail' && append) {
           this.$nextTick(() => requestAnimationFrame(() => this.relinkDetailRows()))
         }
       } else if (k === 'diff') {
@@ -1668,6 +1724,35 @@ const FILL_RULES = [
   { row: 'Plan Output', how: OUTPUT_FORMULA }
 ]
 
+function formatYieldDisplay(v) {
+  const n = parseYieldNumber(v)
+  if (n == null) return String(v ?? '').trim()
+  const pct = n * 100
+  const text = Math.abs(pct - Math.round(pct)) < 1e-6
+    ? String(Math.round(pct))
+    : pct.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')
+  return `${text}%`
+}
+
+/** 良率输入框：与 Excel 一致用百分数（可带 %）。 */
+function formatYieldEdit(v) {
+  const n = parseYieldNumber(v)
+  if (n == null) return String(v ?? '').trim()
+  const pct = n * 100
+  if (Math.abs(pct - Math.round(pct)) < 1e-6) return String(Math.round(pct))
+  return pct.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')
+}
+
+function parseYieldForStore(raw) {
+  const t = String(raw ?? '').trim()
+  if (!t || t === '-') return { clearing: true }
+  const s = t.replace(/%/g, '').replace(/,/g, '').trim()
+  const n = Number(s)
+  if (!Number.isFinite(n)) return { clearing: false, value: null }
+  const frac = Math.abs(n) > 1 && Math.abs(n) <= 100 ? n / 100 : n
+  return { clearing: false, value: String(frac) }
+}
+
 function formatDisplayNumber(v) {
   const s = String(v).trim()
   if (!s || s === '-' || s.endsWith('%')) return s
@@ -1775,10 +1860,9 @@ function weekHasNote(row, col) {
   return t != null && String(t).trim() !== ''
 }
 
-/** 首屏：手填行有数即手填；公式行仅批注或 INPUT 前的库值算手填，未来周仍联动。 */
+/** 首屏：库里有数或批注的公式格视为手填，其余周仍联动。 */
 function stampManualWeeks(rows, periodColumns, anchorMs) {
   const weeks = (periodColumns || []).filter(isWeekPeriodCol)
-  const cut = anchorMs == null ? null : Number(anchorMs)
   for (const row of rows) {
     if (row._manual) continue
     row._manual = {}
@@ -1788,15 +1872,8 @@ function stampManualWeeks(rows, periodColumns, anchorMs) {
       const raw = row[col.key]
       row._server[col.key] = raw == null ? '' : String(raw)
       const n = numOf(row, col)
-      const d = parsePeriodColDate(col)
-      const past = cut != null && d != null && d.getTime() <= cut
       if (formulaRow) {
-        // Plan Output 只认批注手改；其余各周（含 11/12 月）一律按 RI/PI 联动重算
-        if (itemKind(row?.Item) === 'PO') {
-          if (weekHasNote(row, col) || n != null) row._manual[col.key] = true
-        } else if (weekHasNote(row, col) || (past && n != null)) {
-          row._manual[col.key] = true
-        }
+        if (weekHasNote(row, col) || n != null) row._manual[col.key] = true
       } else if (n != null) {
         row._manual[col.key] = true
       }
@@ -1827,7 +1904,9 @@ function linkQty(n) {
   return n == null || n === 0 ? '-' : n
 }
 
-function linkDetailGrid(rows, weeks, yieldRates, todayMs) {
+function linkDetailGrid(rows, weeks, yieldRates, todayMs, scope) {
+  const trioFilter = scope && scope.trioKey
+  const lineFilter = scope && scope.projectLine
   const groups = new Map()
   for (const row of rows || []) {
     const key = row._g || trioKey(row)
@@ -1835,7 +1914,8 @@ function linkDetailGrid(rows, weeks, yieldRates, todayMs) {
     groups.get(key).push(row)
   }
   const writePo = () => {
-    for (const list of groups.values()) {
+    for (const [gKey, list] of groups.entries()) {
+      if (trioFilter && gKey !== trioFilter) continue
       const pi = list.find((r) => itemKind(r.Item) === 'PI')
       const ri = list.find((r) => itemKind(r.Item) === 'RI')
       const po = list.find((r) => itemKind(r.Item) === 'PO')
@@ -1863,18 +1943,19 @@ function linkDetailGrid(rows, weeks, yieldRates, todayMs) {
     }
   }
   writePo()
-  linkModuleInputs(rows, weeks, todayMs)
+  linkModuleInputs(rows, weeks, todayMs, lineFilter)
   writePo()
 }
 
-function linkModuleInputs(rows, weeks, todayMs) {
+function linkModuleInputs(rows, weeks, todayMs, lineFilter) {
   const buckets = new Map()
   for (const row of rows || []) {
     const key = projectLineKey(row)
     if (!buckets.has(key)) buckets.set(key, [])
     buckets.get(key).push(row)
   }
-  for (const list of buckets.values()) {
+  for (const [key, list] of buckets.entries()) {
+    if (lineFilter && key !== lineFilter) continue
     const modules = list.filter((r) => processKind(r.ProcessStage) === 'MOD' && itemKind(r.Item) === 'PI')
     const optical = list.find((r) => processKind(r.ProcessStage) === 'OPT' && itemKind(r.Item) === 'PO'
       && isBaselineFactory(r.BatchQty))
@@ -2020,10 +2101,17 @@ function sheetKindFromKey(key) {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  --el-table-header-bg-color: var(--pp-primary);
-  --el-table-header-text-color: #fff;
-  --el-table-row-hover-bg-color: var(--pp-primary-soft);
+  --el-table-header-bg-color: #cfe2f3;
+  --el-table-header-text-color: #1a1a1a;
+  --el-table-row-hover-bg-color: #eef4fa;
   --el-table-border-color: #d8e2ec;
+  --pp-excel-header: #cfe2f3;
+  --pp-excel-pi: #f9e8d9;
+  --pp-excel-po: #c6efce;
+  --pp-excel-ro: #bdd7ee;
+  --pp-excel-ot: #f5f7fa;
+  --pp-excel-rollup-base: #d9ead3;
+  --pp-excel-rollup-next: #fce4d6;
 }
 .pp-header {
   display: flex;
@@ -2231,6 +2319,26 @@ function sheetKindFromKey(key) {
   border-color: #f0d9b8;
   color: #8a5a28;
 }
+.pp-outline-btn-top {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  margin: 0 2px;
+  border: 1px solid #8aa0b8;
+  border-radius: 3px;
+  background: #fff;
+  color: #1b3c6b;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 20px;
+  cursor: pointer;
+  box-shadow: 0 1px 0 rgb(0 0 0 / 6%);
+}
+.pp-outline-btn-top:hover {
+  background: #e8f1fa;
+  border-color: #3d7ab5;
+}
 .pp-sheet-submit-btn {
   flex-shrink: 0;
   font-weight: 600;
@@ -2259,29 +2367,6 @@ function sheetKindFromKey(key) {
 .col-outline {
   justify-content: center;
 }
-.pp-page :deep(.pp-grid th .outline-btn) {
-  border-color: rgb(255 255 255 / 70%);
-  background: #fff;
-  color: var(--pp-accent);
-}
-.pp-past-stub {
-  color: #9aa0a6;
-  user-select: none;
-}
-.pp-fold-head {
-  flex-wrap: nowrap;
-  justify-content: center;
-}
-.pp-fold-head-label {
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-.pp-page :deep(.pp-fold-anchor-cell) {
-  background: #f0f5fb !important;
-}
-
 .pp-page .pp-grid--diff :deep(.el-table__body-wrapper) {
   overflow-x: auto;
 }
@@ -2303,7 +2388,7 @@ function sheetKindFromKey(key) {
   position: relative;
   padding: 10px 12px 12px;
   overflow: hidden;
-  background: #fafbfc;
+  background: #fff;
 }
 .pp-load-more {
   flex-shrink: 0;
@@ -2323,35 +2408,103 @@ function sheetKindFromKey(key) {
   width: auto;
   height: auto !important;
   font-size: 12px;
-  --el-table-header-bg-color: var(--pp-primary);
+  --el-table-header-bg-color: var(--pp-excel-header);
+  --el-table-header-text-color: #1a1a1a;
 }
 .pp-page :deep(.pp-grid th.el-table__cell) {
   font-weight: 600;
   height: 36px;
   padding: 6px 8px;
+  color: #1a1a1a;
+  background-color: var(--pp-excel-header) !important;
 }
-.pp-page :deep(.pp-grid th.el-table__cell.pp-th-fixed) {
-  background: #7aa3cc !important;
-  color: #fff !important;
+.pp-page :deep(.pp-grid .el-table__header-wrapper th.el-table__cell),
+.pp-page :deep(.pp-grid .el-table-fixed-column--left th.el-table__cell),
+.pp-page :deep(.pp-grid .el-table-fixed__header-wrapper th.el-table__cell) {
+  background-color: var(--pp-excel-header) !important;
+  color: #1a1a1a !important;
 }
-.pp-page :deep(.pp-grid th.el-table__cell.pp-th-period) {
-  background: var(--pp-primary) !important;
-  color: #fff !important;
+.pp-page :deep(.pp-grid th.el-table__cell.pp-th-fixed .cell),
+.pp-page :deep(.pp-grid th.el-table__cell.pp-th-period .cell),
+.pp-page :deep(.pp-grid th.el-table__cell.pp-th-fold .cell) {
+  text-align: center;
+  justify-content: center;
 }
+.pp-page :deep(.pp-grid th.el-table__cell.pp-th-fixed),
+.pp-page :deep(.pp-grid th.el-table__cell.pp-th-period),
 .pp-page :deep(.pp-grid th.el-table__cell.pp-th-fold) {
-  background: var(--pp-primary-mid) !important;
-  color: #fff !important;
+  background: var(--pp-excel-header) !important;
+  color: #1a1a1a !important;
+}
+.pp-page :deep(.pp-grid th.el-table__cell.pp-th-rollup-base),
+.pp-page :deep(.pp-grid .el-table-fixed-column--left th.el-table__cell.pp-th-rollup-base),
+.pp-page :deep(.pp-grid .el-table__header-wrapper th.el-table__cell.pp-th-rollup-base) {
+  background: var(--pp-excel-rollup-base) !important;
+  color: #1a1a1a !important;
+}
+.pp-page :deep(.pp-grid th.el-table__cell.pp-th-rollup-next),
+.pp-page :deep(.pp-grid .el-table__header-wrapper th.el-table__cell.pp-th-rollup-next) {
+  background: var(--pp-excel-rollup-next) !important;
+  color: #1a1a1a !important;
+}
+.pp-page :deep(.pp-grid th .pp-period-head) {
+  display: block;
+  width: 100%;
+  text-align: center;
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+.pp-page :deep(.pp-grid td.pp-rollup-base-cell) {
+  background: var(--pp-excel-rollup-base) !important;
+}
+.pp-page :deep(.pp-grid td.pp-rollup-next-cell) {
+  background: var(--pp-excel-rollup-next) !important;
+}
+.pp-page :deep(.pp-grid td.pp-tint-pi) {
+  background: var(--pp-excel-pi) !important;
+}
+.pp-page :deep(.pp-grid td.pp-tint-po) {
+  background: var(--pp-excel-po) !important;
+}
+.pp-page :deep(.pp-grid td.pp-tint-ro) {
+  background: var(--pp-excel-ro) !important;
+}
+.pp-page :deep(.pp-grid td.pp-tint-ri) {
+  background: #fff !important;
+}
+.pp-page :deep(.pp-grid td.pp-tint-ot) {
+  background: var(--pp-excel-ot) !important;
+}
+.pp-page :deep(.pp-grid tr:hover > td.pp-tint-pi) {
+  background: #f5e0d0 !important;
+}
+.pp-page :deep(.pp-grid tr:hover > td.pp-tint-po) {
+  background: #b8e6c0 !important;
+}
+.pp-page :deep(.pp-grid tr:hover > td.pp-tint-ro) {
+  background: #aecae6 !important;
+}
+.pp-page :deep(.pp-grid tr:hover > td.pp-tint-ri) {
+  background: #f5f8fa !important;
+}
+.pp-page :deep(.pp-grid tr:hover > td.pp-tint-ot) {
+  background: #ebeff3 !important;
+}
+.pp-page :deep(.pp-grid tr:hover > td.pp-rollup-base-cell) {
+  background: #cce5c4 !important;
+}
+.pp-page :deep(.pp-grid tr:hover > td.pp-rollup-next-cell) {
+  background: #f9dcc8 !important;
 }
 .pp-page :deep(.pp-grid td.el-table__cell) {
   padding: 4px 8px;
   height: 32px;
   border-color: #d5e0ea;
+  background-color: #fff;
 }
-.pp-page :deep(.pp-grid tr.pp-group-a > td.el-table__cell) {
-  background: #fff !important;
-}
-.pp-page :deep(.pp-grid tr.pp-group-b > td.el-table__cell) {
-  background: #f4f8fc !important;
+.pp-page :deep(.pp-grid .el-table-fixed-column--left td.el-table__cell) {
+  background-color: #fff;
 }
 .pp-page :deep(.pp-grid td.pp-cycle-cell) {
   border-left: 1px solid #c5d4e3 !important;
@@ -2375,11 +2528,8 @@ function sheetKindFromKey(key) {
 .pp-page :deep(.pp-grid tr.pp-group-start > td.el-table__cell:first-child) {
   box-shadow: inset 3px 0 0 #3d7ab5;
 }
-.pp-page :deep(.pp-grid .el-table__body tr.el-table__row--striped td.el-table__cell) {
-  background: #f7fafd;
-}
-.pp-page :deep(.pp-grid .el-table__body tr:hover > td.el-table__cell) {
-  background: #e7f1fa !important;
+.pp-page :deep(.pp-grid .el-table__body tr:hover > td.el-table__cell:not([class*='pp-tint-']):not([class*='pp-rollup-'])) {
+  background: #f5f8fa !important;
 }
 .pp-cell {
   display: inline-flex;

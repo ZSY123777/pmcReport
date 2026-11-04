@@ -435,15 +435,12 @@ public class PpProdDemandImporter {
                     : "";
             int rowCells = 0;
             PpVersionPeriodLayout.Context periodLayout = PpVersionPeriodLayout.fromVersion(versionNo);
-            LocalDate benchmark = PpUploadVersion.weekPeriodStart(versionNo);
-            if (benchmark == null) {
-                benchmark = PpWeekWindow.today();
-            }
+            LocalDate openFrom = PpWeekWindow.editableFrom(PpWeekWindow.today());
             for (PpPeriodHeader ph : periods) {
                 String note = PpDetailNotes.dbValue(PpDetailNotes.textOf(row.getCell(ph.colNo - 1)));
                 boolean formula = isFormulaCell(row, ph.colNo - 1);
                 LocalDate wd = ph.periodDate;
-                boolean past = wd != null && !wd.isAfter(benchmark);
+                boolean past = wd == null || wd.isBefore(openFrom);
                 BigDecimal qty;
                 boolean shouldStore;
                 if (past) {
@@ -462,14 +459,15 @@ public class PpProdDemandImporter {
                         shouldStore = shouldStoreQty(qty, note, false, item, processStage, false);
                     }
                 } else {
-                    // 未来周：只存光学 PI/RI、Module RI 的手填值；不读公式/缓存，空或 0（无批注）不落库
-                    if (!isFutureManualItem(item, processStage)) {
-                        continue;
-                    }
+                    // 未来周：公式格跳过；数值粘贴（含 Plan Output 等公式行）按手填落库
                     if (formula) {
                         continue;
                     }
                     qty = decimal(row, ph.colNo - 1, ev);
+                    boolean allowFuture = isFutureManualItem(item, processStage) || isPlanOutputItem(item);
+                    if (!allowFuture) {
+                        continue;
+                    }
                     shouldStore = shouldStoreQty(qty, note, false, item, processStage, true);
                 }
                 if (!shouldStore) {

@@ -428,12 +428,26 @@ public class PvaFeishuNotifyClient {
                                                                  String oldPc, String newPc) {
         Set<String> out = new LinkedHashSet<String>();
         if (com.pva.excel.PvaStockKind.notifyMcForProjectChange(stockKind, opoContext)) {
-            mergeRecipientNames(out, mcNamesToNotify(oldMc, newMc));
+            mergeRecipientNames(out, projectChangeTargetHolders(newMc));
         }
         if (com.pva.excel.PvaStockKind.notifyPcForProjectChange(stockKind, opoContext)) {
-            mergeRecipientNames(out, pcNamesToNotify(oldPc, newPc));
+            mergeRecipientNames(out, projectChangeTargetHolders(newPc));
         }
         return out;
+    }
+
+    /** 项目变更后通知变更后项目上的 MC/PC 负责人（不限于负责人字符串 diff）。 */
+    private static Set<String> projectChangeTargetHolders(String holderField) {
+        Set<String> names = mcDisplayNames(holderField);
+        if (!names.isEmpty()) {
+            return names;
+        }
+        Set<String> fallback = new LinkedHashSet<String>();
+        String primary = primaryMcName(holderField);
+        if (!primary.isEmpty()) {
+            fallback.add(primary);
+        }
+        return fallback;
     }
 
     private static Set<String> holderNamesToNotify(String oldHolder, String newHolder) {

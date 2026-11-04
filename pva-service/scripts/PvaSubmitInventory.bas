@@ -1,7 +1,7 @@
 Attribute VB_Name = "PvaSubmit"
 Option Explicit
 
-Public Const PVA_MACRO_VERSION As String = "submit-v77"
+Public Const PVA_MACRO_VERSION As String = "submit-v78"
 
 Private Const CFG_SHEET As String = "_PVA"
 Private Const DATA_SHEET As String = "PVA_Inventory"
@@ -113,6 +113,8 @@ Private Const CFG_PVA_ORIG_FULL_ROW As Long = 18
 Private Const CFG_PVA_ORIG_START_ROW As Long = 22
 Private Const CFG_PVA_ORIG_SHEET_ROW As Long = 24
 Private Const CFG_PVA_EXPORTED_ROWS As Long = 23
+Private Const CFG_PVA_FV_AUTH_TOKEN_ROW As Long = 25
+Private Const FV_AUTH_HEADER As String = "X-Budget-Fv-Auth"
 Private Const VALIDATE_TAIL_ROWS As Long = 30
 Private Const JSON_BODY_BATCHED As String = "BATCHED"
 ' 相对快照比对：黄列字段下标（库存 3~9；OPO 在 regen 里改为 4~7）
@@ -424,6 +426,10 @@ Fail:
     ReadCfgSheetCell = ""
 End Function
 
+Private Function ResolveFvAuthToken() As String
+    ResolveFvAuthToken = Trim$(ReadCfgSheetCell(CFG_PVA_FV_AUTH_TOKEN_ROW, 2))
+End Function
+
 Private Function NamedCfgVal(ByVal name As String) As String
     On Error GoTo Fail
     NamedCfgVal = Trim$(CStr(ActiveWorkbook.Names(name).RefersToRange.Value2))
@@ -643,6 +649,10 @@ Private Function ApiResponseCodeOk(ByVal body As String) As Boolean
 End Function
 
 Private Function ValidateApiResponse(ByVal body As String, ByVal markAll As Boolean) As String
+    If InStr(1, body, """code"":401", vbTextCompare) > 0 Or InStr(1, body, """code"": 401", vbTextCompare) > 0 Then
+        ValidateApiResponse = "请先登录：在浏览器用飞书登录后，从库存页重新导出 xlsm，再宏提交。" & vbCrLf & body
+        Exit Function
+    End If
     If InStr(1, body, """code"":500", vbTextCompare) > 0 Or InStr(1, body, """code"": 500", vbTextCompare) > 0 Then
         ValidateApiResponse = "Submit failed:" & vbCrLf & body
         Exit Function
@@ -1416,7 +1426,12 @@ Private Function HttpRequestUtf8(ByVal verb As String, ByVal url As String, ByVa
     ApplyHttpTimeouts hRequest
 
     Dim headers As String
+    Dim authTok As String
+    authTok = ResolveFvAuthToken()
     headers = "Content-Type: " & contentType & vbCrLf & "Content-Length: " & CStr(bodyLen) & vbCrLf & "Accept: application/json" & vbCrLf
+    If Len(authTok) > 0 Then
+        headers = headers & FV_AUTH_HEADER & ": " & authTok & vbCrLf
+    End If
 
     Dim hdrAdded As Long
     hdrAdded = HttpAddRequestHeadersA(hRequest, headers, HTTP_ADDREQ_TYPE_ADD Or &H80000000, -1)

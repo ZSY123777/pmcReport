@@ -31,12 +31,22 @@ final class PpFixedPeriodLayout {
 
         colNo = appendTwoYearWeeks(cols, colNo, baseYear, prependPriorDec22);
 
-        int nextYear = baseYear + 1;
-        String yy = String.format(Locale.ROOT, "%02d", nextYear % 100);
+        String yyBase = String.format(Locale.ROOT, "%02d", baseYear % 100);
         for (int m = 1; m <= 12; m++) {
-            String label = MON_TAGS[m - 1] + "-" + yy;
+            String label = MON_TAGS[m - 1] + "-" + yyBase;
             cols.add(periodMap(colNo++, label, label, PpPeriodHeader.KIND_MONTH, null, false));
         }
+        cols.add(periodMap(colNo++, baseYear + " Total", baseYear + " Total", PpPeriodHeader.KIND_YEAR_TOTAL, null,
+                false));
+
+        int nextYear = baseYear + 1;
+        String yyNext = String.format(Locale.ROOT, "%02d", nextYear % 100);
+        for (int m = 1; m <= 12; m++) {
+            String label = MON_TAGS[m - 1] + "-" + yyNext;
+            cols.add(periodMap(colNo++, label, label, PpPeriodHeader.KIND_MONTH, null, false));
+        }
+        cols.add(periodMap(colNo++, nextYear + " Total", nextYear + " Total", PpPeriodHeader.KIND_YEAR_TOTAL, null,
+                false));
         return cols;
     }
 
@@ -96,10 +106,23 @@ final class PpFixedPeriodLayout {
     }
 
     static int colNoForYearTotal(int year, int baseYear) {
-        if (year != baseYear) {
-            return -1;
+        return colNoForYearTotal(year, baseYear, false);
+    }
+
+    static int colNoForYearTotal(int year, int baseYear, boolean prependPriorDec22) {
+        if (year == baseYear) {
+            return FIRST_PERIOD_COL_NO;
         }
-        return FIRST_PERIOD_COL_NO;
+        if (year == baseYear + 1) {
+            return detailRollupStartColNo(prependPriorDec22) + 25;
+        }
+        return -1;
+    }
+
+    /** 周列结束后第一个 rollup 列号（当年 JAN-yy）。 */
+    static int detailRollupStartColNo(boolean prependPriorDec22) {
+        int weekCols = 96 + (prependPriorDec22 ? 1 : 0);
+        return FIRST_WEEK_COL_NO + weekCols;
     }
 
     static int resolveStoredCol(PpPeriodHeader ph, int baseYear, boolean prependPriorDec22) {
@@ -114,9 +137,12 @@ final class PpFixedPeriodLayout {
         }
         if (PpPeriodHeader.KIND_YEAR_TOTAL.equals(ph.kind)) {
             int y = yearFromTotalLabel(ph.label);
-            int total = colNoForYearTotal(y, baseYear);
-            if (total > 0) {
+            int total = colNoForYearTotal(y, baseYear, prependPriorDec22);
+            if (total > 0 && (y != baseYear || ph.colNo <= 0 || ph.colNo == total)) {
                 return total;
+            }
+            if (y == baseYear && ph.colNo > 0) {
+                return ph.colNo;
             }
         }
         if (PpPeriodHeader.KIND_MONTH.equals(ph.kind)) {
@@ -145,11 +171,14 @@ final class PpFixedPeriodLayout {
             return -1;
         }
         int year = yearFromBandLabel(label.trim());
-        if (year != baseYear + 1) {
-            return -1;
+        int rollupStart = detailRollupStartColNo(prependPriorDec22);
+        if (year == baseYear) {
+            return rollupStart + (month - 1);
         }
-        int weekCols = 96 + (prependPriorDec22 ? 1 : 0);
-        return FIRST_WEEK_COL_NO + weekCols + (month - 1);
+        if (year == baseYear + 1) {
+            return rollupStart + 13 + (month - 1);
+        }
+        return -1;
     }
 
     static int monthIndexFromBandLabel(String label) {

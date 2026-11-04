@@ -54,7 +54,9 @@ public class PvaInventoryXlsmExporter {
 
     private static final String TEMPLATE = "/templates/PVA_InventorySubmit.zip";
     /** 与 scripts/PvaSubmitInventory.bas 中 PVA_MACRO_VERSION 保持一致 */
-    public static final String MACRO_VERSION = "submit-v68";
+    public static final String MACRO_VERSION = "submit-v78";
+    /** _PVA 表 B25：导出时写入登录 token，宏提交时带 X-Budget-Fv-Auth */
+    private static final int CFG_FV_AUTH_TOKEN_ROW = 24;
     /** 0-based：第 1 行按钮、第 2 行英文字段名、第 3 行中文表头、第 4 行起数据 */
     private static final int DB_FIELD_ROW_IDX = 1;
     private static final int HEADER_ROW_IDX = 2;
@@ -107,7 +109,12 @@ public class PvaInventoryXlsmExporter {
 
     public byte[] export(String viewer, String versionNo, List<Map<String, Object>> preloadedRows,
                          boolean includeSubmit) throws Exception {
-        BuiltWorkbook built = buildDataWorkbook(viewer, versionNo, preloadedRows, includeSubmit);
+        return export(viewer, versionNo, preloadedRows, includeSubmit, null);
+    }
+
+    public byte[] export(String viewer, String versionNo, List<Map<String, Object>> preloadedRows,
+                         boolean includeSubmit, String fvAuthToken) throws Exception {
+        BuiltWorkbook built = buildDataWorkbook(viewer, versionNo, preloadedRows, includeSubmit, fvAuthToken);
         if (!includeSubmit) {
             return built.bytes;
         }
@@ -804,7 +811,7 @@ public class PvaInventoryXlsmExporter {
 
     private BuiltWorkbook buildDataWorkbook(String viewer, String versionNo,
                                             List<Map<String, Object>> preloadedRows,
-                                            boolean includeSubmit) throws Exception {
+                                            boolean includeSubmit, String fvAuthToken) throws Exception {
         XSSFWorkbook workbook = new XSSFWorkbook();
         try {
             Sheet dataSheet = workbook.createSheet(DATA_SHEET);
@@ -829,7 +836,7 @@ public class PvaInventoryXlsmExporter {
                     java.util.Collections.<String>emptySet(), true);
             Map<String, Integer> fieldToCol;
             if (includeSubmit) {
-                fieldToCol = addSubmitLinkBanner(workbook, viewer, versionNo);
+                fieldToCol = addSubmitLinkBanner(workbook, viewer, versionNo, fvAuthToken);
                 // 下拉仅在 merge 后通过 patchListValidationsInZip 注入，禁止 POI 写入（会与 legacyDrawing 顺序冲突）
             } else {
                 fieldToCol = new LinkedHashMap<String, Integer>();
@@ -1377,7 +1384,16 @@ public class PvaInventoryXlsmExporter {
         }
     }
 
-    private Map<String, Integer> addSubmitLinkBanner(Workbook workbook, String viewer, String versionNo) {
+    private void writeFvAuthToken(Sheet cfg, String fvAuthToken) {
+        if (cfg == null) {
+            return;
+        }
+        setCell(cfg, CFG_FV_AUTH_TOKEN_ROW, 0, "FvAuthToken");
+        setCell(cfg, CFG_FV_AUTH_TOKEN_ROW, 1, fvAuthToken == null ? "" : fvAuthToken.trim());
+    }
+
+    private Map<String, Integer> addSubmitLinkBanner(Workbook workbook, String viewer, String versionNo,
+                                                     String fvAuthToken) {
         Sheet sheet = workbook.getSheet(DATA_SHEET);
         if (sheet == null) {
             return new LinkedHashMap<String, Integer>();
@@ -1414,6 +1430,7 @@ public class PvaInventoryXlsmExporter {
         } else {
             writeMacroConfig(workbook, sheet, lastDataRow, fieldToCol, 0, 0, 0, headerRow);
         }
+        writeFvAuthToken(workbook.getSheet(CONFIG_SHEET), fvAuthToken);
         writeSubmitColumnMapRow(sheet, fieldToCol);
         setCell(sheet, 0, 30, canEditProjectList);
         setCell(sheet, 0, 41, String.valueOf(lastDataRow));
@@ -1837,7 +1854,7 @@ public class PvaInventoryXlsmExporter {
                                                               String macroVersion,
                                                               Map<String, Integer> fieldToCol) {
         return prepareMaintenanceSubmitSheet(workbook, dataSheetName, viewer, versionNo, macroVersion,
-                fieldToCol, null);
+                fieldToCol, null, null);
     }
 
     public Map<String, Integer> prepareMaintenanceSubmitSheet(Workbook workbook, String dataSheetName,
@@ -1845,6 +1862,16 @@ public class PvaInventoryXlsmExporter {
                                                               String macroVersion,
                                                               Map<String, Integer> fieldToCol,
                                                               String[] orderedDbFieldsForMacro) {
+        return prepareMaintenanceSubmitSheet(workbook, dataSheetName, viewer, versionNo, macroVersion,
+                fieldToCol, orderedDbFieldsForMacro, null);
+    }
+
+    public Map<String, Integer> prepareMaintenanceSubmitSheet(Workbook workbook, String dataSheetName,
+                                                              String viewer, String versionNo,
+                                                              String macroVersion,
+                                                              Map<String, Integer> fieldToCol,
+                                                              String[] orderedDbFieldsForMacro,
+                                                              String fvAuthToken) {
         Sheet sheet = workbook.getSheet(dataSheetName);
         if (sheet == null) {
             return fieldToCol == null ? new LinkedHashMap<String, Integer>() : fieldToCol;
@@ -1879,6 +1906,7 @@ public class PvaInventoryXlsmExporter {
                 writeMacroConfig(workbook, sheet, lastDataRow, cols, 0, 0, 0, headerRow);
             }
         }
+        writeFvAuthToken(workbook.getSheet(CONFIG_SHEET), fvAuthToken);
         styleMacroConfigCells(workbook, sheet);
         defineConfigNames(workbook, dataSheetName);
         return cols;

@@ -35,7 +35,7 @@ public class PvaFeishuProjectChangeBitableWriter {
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
 
-    @Value("${feishu.inventory-notify.bitable.enabled:false}")
+    @Value("${feishu.inventory-notify.bitable.enabled:true}")
     private boolean enabled;
 
     @Value("${feishu.inventory-notify.bitable.app-token:LmIRbcZFWaSpfAsFBhUcVRiknXe}")
@@ -47,8 +47,12 @@ public class PvaFeishuProjectChangeBitableWriter {
     @Value("${feishu.inventory-notify.bitable.table-name:}")
     private String tableName;
 
-    @Value("${feishu.inventory-notify.bitable.field-submit-user:提交人}")
-    private String fieldSubmitUser;
+    /** 多维表格列名：谁做了本次项目变更（与库存「提交人」同源） */
+    @Value("${feishu.inventory-notify.bitable.field-change-user:变更人}")
+    private String fieldChangeUser;
+
+    @Value("${feishu.inventory-notify.bitable.field-submit-user:}")
+    private String fieldSubmitUserLegacy;
 
     @Value("${feishu.inventory-notify.bitable.field-material-no:物料号}")
     private String fieldMaterialNo;
@@ -76,6 +80,10 @@ public class PvaFeishuProjectChangeBitableWriter {
         this.restTemplate = feishuClient.sharedRestTemplate();
     }
 
+    public boolean isEnabled() {
+        return enabled;
+    }
+
     public void appendChanges(String appId, String appSecret, List<PvaInventoryProjectNotifyService.McTransferItem> items) {
         if (!enabled || items == null || items.isEmpty()) {
             return;
@@ -100,7 +108,7 @@ public class PvaFeishuProjectChangeBitableWriter {
                 continue;
             }
             ObjectNode fields = objectMapper.createObjectNode();
-            putText(fields, fieldSubmitUser, nz(item.submitUser));
+            putText(fields, resolveChangeUserFieldName(), nz(item.submitUser));
             putText(fields, fieldMaterialNo, nz(item.materialNo));
             putText(fields, fieldProjectName, nz(item.projectName));
             putText(fields, fieldNewMc, nz(item.newMc));
@@ -203,6 +211,16 @@ public class PvaFeishuProjectChangeBitableWriter {
             log.warn("飞书解析 table-id 异常: {}", ex.getMessage());
         }
         return "";
+    }
+
+    private String resolveChangeUserFieldName() {
+        if (!isBlank(fieldChangeUser)) {
+            return fieldChangeUser.trim();
+        }
+        if (!isBlank(fieldSubmitUserLegacy)) {
+            return fieldSubmitUserLegacy.trim();
+        }
+        return "变更人";
     }
 
     private static void putText(ObjectNode fields, String key, String value) {

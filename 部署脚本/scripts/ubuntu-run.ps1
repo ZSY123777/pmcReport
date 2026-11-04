@@ -409,7 +409,7 @@ try {
     # 正式机只上传 prod-app-secrets.env（ProjMTR）；禁止上传本地 BudgetDB/SA 的 local-app-secrets.env
     $prodAppSecrets = Join-Path $ScriptsDir "prod-app-secrets.env"
     if (Test-Path -LiteralPath $prodAppSecrets) {
-        $uploads += @{ Local = $prodAppSecrets; Remote = "$remoteDir/local-app-secrets.env"; Label = "prod-app-secrets.env -> local-app-secrets.env" }
+        $uploads += @{ Local = $prodAppSecrets; Remote = "$remoteDir/local-app-secrets.env.incoming"; Label = "prod-app-secrets.env -> merge" }
     } else {
         throw "缺少 $prodAppSecrets（从 prod-app-secrets.env.example 复制并填 ProjmtrUser 密码）。勿用本地 local-app-secrets.env 部署。"
     }
@@ -439,6 +439,20 @@ try {
         }
         Write-Host "  upload $($item.Label) ..."
         Copy-ToRemote -Config $config -LocalPath $localPath -RemotePath $item.Remote
+    }
+
+    if (Test-Path -LiteralPath $prodAppSecrets) {
+        $mergePyLocal = Join-Path $ScriptsDir "merge-app-secrets-env.py"
+        if (-not (Test-Path -LiteralPath $mergePyLocal)) {
+            throw "missing merge-app-secrets-env.py"
+        }
+        $mergePyStaged = Write-UnixTextFile -SourcePath $mergePyLocal -DestPath (Join-Path $StagingDir "merge-app-secrets-env.py")
+        Copy-ToRemote -Config $config -LocalPath $mergePyStaged -RemotePath "$remoteScripts/merge-app-secrets-env.py"
+        $incoming = "$remoteDir/local-app-secrets.env.incoming"
+        $live = "$remoteDir/local-app-secrets.env"
+        $mergeCmd = "test -f $live && cp -f $live $remoteDir/.rollback/local-app-secrets.env.bak.`$(date +%Y%m%d%H%M%S) || true; python3 $remoteScripts/merge-app-secrets-env.py $live $incoming $live && rm -f $incoming"
+        Write-Host "  merge prod-app-secrets (non-empty keys only) -> local-app-secrets.env ..."
+        Invoke-RemoteCommand -Config $config -Command $mergeCmd | Out-Host
     }
 
     if ($skipPva) {

@@ -9,4 +9,4 @@ import { mountPvaApp } from '../pvaShared/mountPvaApp'
 const app = createApp(App)
 app.use(router)
 app.use(ElementPlus, { locale: zhCn })
-mountPvaApp(app)
+mountPvaApp(app, '#app', { documentMode: 'lock' })

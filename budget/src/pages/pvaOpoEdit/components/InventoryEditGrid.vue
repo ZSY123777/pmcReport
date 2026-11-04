@@ -11,8 +11,8 @@
             <PvaColumnHeaderFilter
               :column-field="col.field"
               :label="col.label"
-              :filter-keys="filterKeysFor(col.field)"
-              :selected-values="columnFilters[col.field] || []"
+              :filter-keys="filterKeysMap[col.field] || []"
+              :selected-values="columnFilterSelection(col.field)"
               @filter-commit="onFilterCommit"
             />
           </th>
@@ -90,7 +90,6 @@
 import { isEditableColumnField } from '../constants/editableColumns'
 import { isSelectColumnField, optionsForField } from '../constants/fieldOptions'
 import PvaColumnHeaderFilter from '../../pvaShared/PvaColumnHeaderFilter.vue'
-import { applyPvaColumnFiltersExcept, buildPvaFilterKeys } from '../../pvaShared/pvaEditColumnFilter'
 
 export default {
   name: 'InventoryEditGrid',
@@ -98,7 +97,7 @@ export default {
   props: {
     columns: { type: Array, default: () => [] },
     rows: { type: Array, default: () => [] },
-    filterSourceRows: { type: Array, default: () => [] },
+    filterKeysMap: { type: Object, default: () => ({}) },
     columnFilters: { type: Object, default: () => ({}) },
     canEdit: { type: Boolean, default: false },
     editKey: { type: String, default: '' },
@@ -107,13 +106,11 @@ export default {
   },
   emits: ['begin-edit', 'edit-input', 'select-input', 'end-edit', 'save', 'filter-commit'],
   methods: {
-    filterKeysFor(field) {
-      const subset = applyPvaColumnFiltersExcept(
-        this.filterSourceRows,
-        this.columnFilters,
-        field
-      )
-      return buildPvaFilterKeys(subset, field)
+    columnFilterSelection(field) {
+      if (!this.columnFilters || !Object.prototype.hasOwnProperty.call(this.columnFilters, field)) {
+        return null
+      }
+      return this.columnFilters[field]
     },
     onFilterCommit(payload) {
       this.$emit('filter-commit', payload)

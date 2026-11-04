@@ -386,10 +386,14 @@ public class PvaOpoEditService {
     }
 
     public byte[] exportExcel(String viewer, String versionNo) throws Exception {
-        return exportExcel(viewer, versionNo, null);
+        return exportExcel(viewer, versionNo, null, null);
     }
 
     public byte[] exportExcel(String viewer, String versionNo, List<String> rowKeys) throws Exception {
+        return exportExcel(viewer, versionNo, rowKeys, null);
+    }
+
+    public byte[] exportExcel(String viewer, String versionNo, List<String> rowKeys, String fvAuthToken) throws Exception {
         String version = normalizeVersion(versionNo);
         List<Map<String, Object>> rows = reportService.queryOpoEditRows(viewer, version, false);
         rows = filterExportRows(rows, rowKeys);
@@ -397,7 +401,7 @@ public class PvaOpoEditService {
         if (includeSubmit) {
             recordExportStamps(viewer, version, rows);
         }
-        return xlsmExporter.export(viewer, version, rows, includeSubmit);
+        return xlsmExporter.export(viewer, version, rows, includeSubmit, fvAuthToken);
     }
 
     private List<Map<String, Object>> filterExportRows(List<Map<String, Object>> rows, List<String> rowKeys) {

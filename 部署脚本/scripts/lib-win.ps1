@@ -84,6 +84,20 @@ function Write-DeployStep([string]$Msg) {
     Write-Host "== $Msg ==" -ForegroundColor Cyan
 }
 
+# 空 POI_DB_PASSWORD 会盖掉 yml 默认值，导致 SA 登录失败；无 secrets 文件时清掉误注入的空变量
+function Clear-EmptyPoiDbEnvForLocalStart {
+    $secretsPath = Join-Path $PSScriptRoot "local-app-secrets.env"
+    if (Test-Path -LiteralPath $secretsPath) {
+        return
+    }
+    foreach ($key in @("POI_DB_PASSWORD", "SPRING_DATASOURCE_PASSWORD")) {
+        $val = [Environment]::GetEnvironmentVariable($key, "Process")
+        if ($null -ne $val -and [string]::IsNullOrWhiteSpace($val)) {
+            Remove-Item "Env:$key" -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 function Get-ListeningPidsForPort {
     param([int]$Port)
     $pids = @()
@@ -334,6 +348,7 @@ function Invoke-BackendBuildAndStart {
     function Start-LocalJar {
         param([string]$JarFile)
         Import-LocalAppSecrets -ScriptsDir (Split-Path $LogDir -Parent)
+        Clear-EmptyPoiDbEnvForLocalStart
         Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
             ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
         $jvmArgs = $javaOpts.Split(" ", [System.StringSplitOptions]::RemoveEmptyEntries)
@@ -468,6 +483,7 @@ function Start-BackendJarSilent {
     }
 
     Import-LocalAppSecrets -ScriptsDir (Split-Path $LogDir -Parent)
+    Clear-EmptyPoiDbEnvForLocalStart
     Write-Host "[start] poi-service :$port <- $jarAbs" -ForegroundColor Cyan
     Start-HiddenWithLog -FilePath "java" `
         -ArgumentList $allArgs `
