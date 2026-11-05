@@ -309,9 +309,11 @@ const TABS_KEY = 'main-opened-tabs'
 const HOME_TAB_ID = 'home'
 /** 含固定「工作台」在内的页签上限；超出自动关掉最早打开的非固定页，避免顶栏出现横向滚动 */
 const TABS_MAX = 7
-const SIDE_MIN = 220
+/** 侧栏菜单字号约 12px；默认 200 与字号对齐 */
+const SIDE_MIN = 168
 const SIDE_MAX = 420
-const SIDE_DEFAULT = 260
+const SIDE_DEFAULT = 200
+const SIDE_LEGACY_DEFAULTS = [180, 208, 220, 260]
 
 function makeHomeTab() {
   return {
@@ -666,10 +668,13 @@ export default {
       try {
         const n = Number(localStorage.getItem(SIDE_WIDTH_KEY))
         if (Number.isFinite(n)) {
-          // 旧下限 160 会把一级菜单挤成「数…」；过窄记录直接回到默认宽
-          const next = n < SIDE_MIN
-            ? SIDE_DEFAULT
-            : Math.min(SIDE_MAX, Math.max(SIDE_MIN, n))
+          // 旧下限过窄会挤省略号；旧默认过宽/过窄则迁到 200
+          let next
+          if (SIDE_LEGACY_DEFAULTS.includes(n) || n < SIDE_MIN) {
+            next = SIDE_DEFAULT
+          } else {
+            next = Math.min(SIDE_MAX, Math.max(SIDE_MIN, n))
+          }
           this.sideWidth = next
           if (next !== n) this.persistSideWidth()
         }
@@ -2518,7 +2523,7 @@ export default {
 .main-paper-theme .page-header {
   position: absolute;
   top: 0;
-  left: var(--main-side-offset, 260px);
+  left: var(--main-side-offset, 200px);
   right: 0;
   z-index: 100;
   box-sizing: border-box;
