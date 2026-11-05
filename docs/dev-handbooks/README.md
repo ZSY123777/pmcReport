@@ -21,7 +21,8 @@ docs/dev-handbooks/<pageKey>.md
 | pageKey | 手册 | 说明 |
 |---------|------|------|
 | main | [main.md](./main.md) | 管理中心 |
-| userManage | [userManage.md](./userManage.md) | 用户 / 页面授权 |
+| userManage | [userManage.md](./userManage.md) | 账号 / OutTH 角色 |
+| accessMatrix | [accessMatrix.md](./accessMatrix.md) | 权限矩阵（角色/人员×菜单） |
 | botNotify | [botNotify.md](./botNotify.md) | 机器人配置 |
 | deployVersion | [deployVersion.md](./deployVersion.md) | 版本中控 |
 | sysRecords | [sysRecords.md](./sysRecords.md) | 系统记录中心 |

@@ -1,7 +1,6 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
-import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
@@ -9,8 +8,8 @@ import org.apache.poi.xssf.usermodel.XSSFRow;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 
 /**
- * 「项目」/ 产销数据填写模板视图：隐藏 Excel 1～12 行；冻结至第 14 行（表头在 13～14）。
- * 适用于第二步填写模板、第三步月集成、第四步生成、第六步终表等凡含该结构的 Sheet。
+ * 「项目」/ 产销数据填写模板视图：隐藏 Excel 1～12 行；仅冻结上方至第 14 行（表头在 13～14）。
+ * 不冻结左侧列。适用于填写模板、月集成、生成、终表等凡含该结构的 Sheet。
  */
 public final class ModelProdSalesProjectSheetViewSupport {
 
@@ -54,8 +53,7 @@ public final class ModelProdSalesProjectSheetViewSupport {
                 ((XSSFRow) row).setZeroHeight(false);
             }
         }
-        int freezeCol = Math.max(1, ModelProdSalesHeaderCatalog.fillFixedCount());
-        // 冻结上方 14 行（含第 13～14 表头）；1～12 已隐藏，滚动时表头仍钉住
-        xssf.createFreezePane(freezeCol, ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW);
+        // 只冻结上方 14 行（含第 13～14 表头）；不冻结左侧列
+        xssf.createFreezePane(0, ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW);
     }
 }

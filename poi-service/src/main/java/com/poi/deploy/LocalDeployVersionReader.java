@@ -236,6 +236,9 @@ public class LocalDeployVersionReader {
             row.put("builtAt", meta.get("builtAt"));
             row.put("gitCommit", meta.get("gitCommit"));
             row.put("builtBy", meta.get("builtBy"));
+            if (meta.containsKey("gitFilesUploaded")) {
+                row.put("gitFilesUploaded", "true".equalsIgnoreCase(meta.get("gitFilesUploaded")));
+            }
             row.put("hasAgent", Files.exists(dir.resolve("desktop-agent.tgz")));
             row.put("hasFrontend", Files.exists(dir.resolve("dist.zip")));
             row.put("hasBackend", hasJar(dir));
@@ -273,6 +276,9 @@ public class LocalDeployVersionReader {
             putIfPresent(meta, "builtAt", node.get("builtAt"));
             putIfPresent(meta, "gitCommit", node.get("gitCommit"));
             putIfPresent(meta, "builtBy", node.get("builtBy"));
+            if (node.has("gitFilesUploaded") && !node.get("gitFilesUploaded").isNull()) {
+                meta.put("gitFilesUploaded", node.get("gitFilesUploaded").asBoolean() ? "true" : "false");
+            }
         } catch (Exception ignored) {
         }
         return meta;

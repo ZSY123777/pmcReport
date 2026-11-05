@@ -17,7 +17,6 @@
       <template v-else>
         <header class="um-main-header">
           <h2 class="um-main-title">用户管理</h2>
-          <p class="um-main-desc">三个模块：账号 · 外发泰国权限 · 权限管理；产销汇总在「角色可见页面」分普通/管理</p>
         </header>
 
         <div v-if="forbidden" class="um-panel um-forbidden">
@@ -42,7 +41,6 @@
           <div class="um-panel">
             <AccountsPanel v-if="activeTab === 'accounts' && canManageAccounts" />
             <OutThRolesPanel v-else-if="activeTab === 'outTH' && canGrantOutTh" />
-            <PageAccessPanel v-else-if="activeTab === 'pageAccess' && canManagePageAccess" />
             <div v-else class="um-forbidden inner">
               <p>当前账号没有任何可管理的权限模块</p>
             </div>
@@ -62,8 +60,7 @@ import {
 } from '@fileVaultAuth'
 import {
   AccountsPanel,
-  OutThRolesPanel,
-  PageAccessPanel
+  OutThRolesPanel
 } from '@userManage'
 
 const route = useRoute()
@@ -76,7 +73,6 @@ const forbidden = ref(false)
 const forbiddenMsg = ref('')
 const canManageAccounts = ref(false)
 const canGrantOutTh = ref(false)
-const canManagePageAccess = ref(false)
 const activeTab = ref('accounts')
 const permReady = ref(false)
 
@@ -88,10 +84,6 @@ const TAB_META = {
   outTH: {
     title: '外发泰国权限',
     desc: '全部用户 · 台账角色'
-  },
-  pageAccess: {
-    title: '权限管理',
-    desc: '角色、可见页面、PVA 看全部'
   }
 }
 
@@ -99,7 +91,6 @@ const moduleTabs = computed(() => {
   const tabs = []
   if (canManageAccounts.value) tabs.push({ key: 'accounts', ...TAB_META.accounts })
   if (canGrantOutTh.value) tabs.push({ key: 'outTH', ...TAB_META.outTH })
-  if (canManagePageAccess.value) tabs.push({ key: 'pageAccess', ...TAB_META.pageAccess })
   return tabs
 })
 
@@ -107,8 +98,11 @@ const availableTabs = computed(() => moduleTabs.value.map((t) => t.key))
 
 function readTabFromQuery() {
   const q = String(route.query.tab || '').trim()
+  if (q === 'pageAccess' || q === 'pages' || q === 'page-access' || q === 'rbac') {
+    window.location.replace('/accessMatrix/' + (window.location.search.includes('embed=1') ? '?embed=1' : ''))
+    return ''
+  }
   if (q === 'outTH' || q === 'outth' || q === 'out-th') return 'outTH'
-  if (q === 'pageAccess' || q === 'pages' || q === 'page-access' || q === 'rbac') return 'pageAccess'
   if (q === 'accounts' || q === 'account' || q === 'users') return 'accounts'
   return ''
 }
@@ -134,7 +128,6 @@ async function refreshPermissions() {
   const ok = !!(authIsManager.value || isManager())
   canManageAccounts.value = ok
   canGrantOutTh.value = ok
-  canManagePageAccess.value = ok
   if (!ok) {
     forbidden.value = true
     forbiddenMsg.value = '无权访问，仅超级管理员可进入'
@@ -216,7 +209,7 @@ onMounted(() => {
 .um-modules {
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 10px;
 }

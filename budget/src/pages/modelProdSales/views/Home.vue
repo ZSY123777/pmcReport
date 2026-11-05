@@ -13,17 +13,6 @@
     @ready="onAuthReady"
     @logout="onAuthLogout"
   >
-    <template #header-leading>
-      <button
-        v-if="authenticated && showLocalMpsHeader"
-        type="button"
-        class="mps-header-guide-btn"
-        title="操作说明书"
-        @click="openGuide('g-swim')"
-      >
-        操作说明书
-      </button>
-    </template>
     <div ref="mpsPageRef" class="paper-warm-root mps-page">
       <div class="mps-body">
         <el-alert
@@ -39,6 +28,15 @@
         <FeishuUploadGuardBanner :visible="feishuInAppUploadBlocked" />
 
         <div class="mps-layout">
+          <button
+            v-if="authenticated"
+            type="button"
+            class="mps-header-guide-btn mps-page-guide-fab"
+            title="操作说明书"
+            @click="openGuide('g-swim')"
+          >
+            操作说明书
+          </button>
           <aside class="paper-panel mps-flow" aria-label="操作流程">
             <div class="mps-flow-track">
               <div
@@ -2794,8 +2792,8 @@ function onWindowResizeForLayout() {
   }, 500)
 }
 /**
- * 与外发泰国一致：管理中心 iframe（embed=1）内只用 Main 顶栏，
- * 不再走「800ms 未确认就回退显示本页顶栏」——那会导致双顶栏。
+ * 管理中心 iframe（embed=1）内隐藏本页鉴权壳顶栏（用户区由 Main 提供），
+ * 「操作说明书」始终放在页内右上，不占用 Main / 本页顶栏。
  */
 const embedInParent = isEmbedInParentFrame()
 const showLocalMpsHeader = computed(() => !embedInParent)
@@ -4483,11 +4481,20 @@ async function confirmGenerateTemplate() {
 }
 
 .mps-layout {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
   align-items: stretch;
   gap: 6px;
+}
+
+/* 浮在内容区右上角，不单独占一行 */
+.mps-page-guide-fab {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 8;
 }
 
 .mps-content {

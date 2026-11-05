@@ -286,7 +286,7 @@ export const MENU_DEFAULT = [
     items: [
       { id: 'userManageAccounts', pageKey: 'userManage', label: '全局账号：新增、改名、改密、启禁用', desc: '账号管理', path: '/userManage/?tab=accounts', type: 'warning' },
       { id: 'userManageOutth', pageKey: 'userManage', label: 'OutTH 台账角色：超管 / PMC / 物料管理员 / 查看', desc: '外发泰国权限', path: '/userManage/?tab=outTH', type: 'warning' },
-      { id: 'userManagePageAccess', pageKey: 'userManage', label: '角色可见页面 + 用户挂角色', desc: '权限管理', path: '/userManage/?tab=pageAccess', type: 'warning' },
+      { id: 'accessMatrix', pageKey: 'accessMatrix', label: '角色菜单 / 人员菜单 / 人员角色矩阵', desc: '权限矩阵', path: '/accessMatrix/', type: 'warning' },
       { id: 'botNotify', pageKey: 'botNotify', label: '飞书机器人：新增机器人 / 推送群 / 模板（数据库）', desc: '机器人配置', path: '/botNotify/', type: 'warning' },
       { id: 'feishuManage', pageKey: 'feishuManage', label: '飞书登录：连接自检 / 授权用户档案', desc: '飞书管理', path: '/feishuManage/', type: 'warning' },
       { id: 'deployVersion', pageKey: 'deployVersion', label: 'Ubuntu 部署版本：查看 / 切换 / 回滚', desc: '版本中控', path: '/deployVersion/', type: 'warning' },
@@ -350,13 +350,24 @@ function findSectionTitle(groupId, sectionId) {
   return def?.sections?.find((s) => s.id === sectionId)?.title || sectionId
 }
 
+/** 旧菜单 id → 新目录 id（库表配置未改时仍能解析到新页） */
+const ITEM_ID_ALIASES = {
+  userManagePageAccess: 'accessMatrix'
+}
+
+function resolveCatalogId(id) {
+  const raw = String(id || '')
+  return ITEM_ID_ALIASES[raw] || raw
+}
+
 function buildCatalogItem(ci) {
   if (!ci || !ci.id) return null
-  const def = ITEM_CATALOG.get(ci.id)
+  const catalogId = resolveCatalogId(ci.id)
+  const def = ITEM_CATALOG.get(catalogId)
   if (def) {
     return {
       ...def,
-      id: ci.id,
+      id: def.id,
       label: ci.label != null ? ci.label : def.label,
       desc: ci.desc != null ? ci.desc : def.desc
     }
@@ -456,7 +467,9 @@ function appendMissingSuperAdminItems(built) {
     const present = new Set()
     const mark = (items) => {
       for (const it of items || []) {
-        if (it?.id) present.add(it.id)
+        if (!it?.id) continue
+        present.add(it.id)
+        present.add(resolveCatalogId(it.id))
       }
     }
     if (target.sections?.length) {

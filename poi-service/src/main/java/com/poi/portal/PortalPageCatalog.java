@@ -47,6 +47,7 @@ public final class PortalPageCatalog {
         add(list, "bomCalc", "替代组分组", "其他", "/bomCalc");
         add(list, "gapSwap", "GAP Swap", "其他", "/gapSwap");
         add(list, "userManage", "用户管理", "系统与权限", "/userManage/");
+        add(list, "accessMatrix", "权限矩阵", "系统与权限", "/accessMatrix/");
         add(list, "botNotify", "机器人配置", "系统与权限", "/botNotify/");
         add(list, "feishuManage", "飞书管理", "系统与权限", "/feishuManage/");
         add(list, "deployVersion", "版本中控", "系统与权限", "/deployVersion/");

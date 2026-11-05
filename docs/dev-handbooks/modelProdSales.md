@@ -206,6 +206,7 @@ isManager(user) =
 - **整页刷新 vs 面板刷新**：行为应对齐真实接口；不要靠 seed 伪装「有数据」。
 - **iframe / 滚轮**：嵌入管理中心时注意父页点击捕获与页内 `wheel`（避免滚不动）。
 - **操作说明 / 泳道**：操作路径与规则逻辑拆两图；竖向泳道约定见 `.cursor/skills/vertical-swimlane-mindmap`。
+- **操作说明书按钮**：浮在页内布局右上角（`mps-page-guide-fab`），不单独占行、不进壳/Main 顶栏。
 
 ---
 
@@ -308,3 +309,4 @@ mvn test -DskipTests=false -Dtest=ModelProdSalesPlantBottleneckDpValidateSupport
 | 2026-11-03 | DP：光良率改取结果周、模良率取销售周-|模周期|；投入/产出明确源周对齐 |
 | 2026-11-03 | 操作说明书「厂别表·每一类别」补取周对照表；规则泳道同步 |
 | 2026-11-05 | 千分位整数无小数点；项目/汇总浅灰页签（ARGB）；集团汇总物理删周列+仅月列组合；库存 SUM 撤回；汇总 Top Total=`SUM(月)`；项目冻结/隐藏覆盖填写模板等各步 |
+| 2026-11-05 | 「操作说明书」迁到页内右上，不再占用壳/Main 顶栏 |

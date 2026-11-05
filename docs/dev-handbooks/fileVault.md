@@ -39,6 +39,7 @@
 - 本页登录发业务 Cookie/token；**无 SSO**。token 在 SQL Server + 内存缓存，不在 Redis。
 - `fileVaultAuthService.isManager` = 全局超级管理员；其它页「超管无限制」多依赖此判定。
 - 门户 pageKey 授权在用户管理「页面授权」；与文件库 manager 名单不是同一概念。
+- 管理中心 iframe（`embed=1`）内隐藏本页 FileVaultAuthShell 顶栏（标题/用户区由 Main 提供），避免双顶栏。
 
 ---
 
@@ -63,4 +64,5 @@
 
 | 日期 | 说明 |
 |------|------|
+| 2026-11-05 | embed 下隐藏页内顶栏，避免与管理中心顶栏重复 |
 | 2026-10-12 | 建档（骨架）；细则随改页会话回写 |

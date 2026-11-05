@@ -5,6 +5,7 @@
     v-model:is-manager="authIsManager"
     title="文件库"
     login-title="文件库登录"
+    :show-header="showLocalHeader"
     @ready="onAuthReady"
     @logout="onAuthLogout"
     @audit="openAuditDialog"
@@ -576,7 +577,10 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Upload, InfoFilled } from '@element-plus/icons-vue'
-import { FileVaultAuthShell, formatApiError } from '@fileVaultAuth'
+import { FileVaultAuthShell, formatApiError, isEmbedInParentFrame } from '@fileVaultAuth'
+
+/** 管理中心 iframe 内：顶栏由 Main 提供，隐藏页内重复顶栏 */
+const showLocalHeader = !isEmbedInParentFrame()
 import {
   UNCATEGORIZED_ID,
   UNCATEGORIZED_NAME,

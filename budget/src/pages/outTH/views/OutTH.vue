@@ -7,32 +7,12 @@
     title="外发泰国-台账"
     login-title="物料组管理中心登录"
     :show-register="false"
-    :show-header="showLocalOutThHeader"
+    :show-header="false"
     :show-audit="false"
     :show-page-admin-grant="false"
     :show-permission="false"
     @ready="onAuthReady"
     @logout="onAuthLogout">
-    <template #header-leading>
-      <button
-        v-if="authenticated && showLocalOutThHeader"
-        type="button"
-        class="out-th-header-guide-btn"
-        title="操作说明书"
-        @click="openGuide('g-life')">
-        操作说明书
-      </button>
-    </template>
-    <template #header-extra>
-      <div v-if="authenticated && showLocalOutThHeader" class="out-th-header-status-center">
-        <OutThStatusBoard
-          :cards="statusBoardCards"
-          :active-key="statusBoardActiveKey"
-          :in-header="false"
-          @card-click="onStatusBoardClick"
-        />
-      </div>
-    </template>
     <div class="out-th-root">
     <div class="out-th-layout">
     <aside v-if="authenticated" class="out-th-side">
@@ -162,6 +142,21 @@
               class="out-th-date-bound"
               @change="onDateBoundChange" />
           </div>
+        </div>
+        <div v-if="authenticated" class="out-th-toolbar-trailing">
+          <OutThStatusBoard
+            :cards="statusBoardCards"
+            :active-key="statusBoardActiveKey"
+            :in-header="false"
+            @card-click="onStatusBoardClick"
+          />
+          <button
+            type="button"
+            class="out-th-header-guide-btn"
+            title="操作说明书"
+            @click="openGuide('g-life')">
+            操作说明书
+          </button>
         </div>
       </div>
     </div>
@@ -2140,7 +2135,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ArrowUp, CircleCheck, CircleClose, Clock, Document, Download, Filter, FolderOpened, InfoFilled, List, Loading, OfficeBuilding, Plus, Promotion, Setting, UserFilled } from '@element-plus/icons-vue'
-import { FileVaultAuthShell, clearAuth, formatApiError, isEmbedRequested, OUT_TH_PARENT_SHELL_MSG, FV_REQUEST_PARENT_AUTH_MSG, FV_AUTH_ALIGNED_EVENT, isManager as readIsManager } from '@fileVaultAuth'
+import { FileVaultAuthShell, clearAuth, formatApiError, FV_AUTH_ALIGNED_EVENT, isManager as readIsManager } from '@fileVaultAuth'
 import { OutThRolesPanel } from '@userManage'
 import FormDrawer from '../components/FormDrawer.vue'
 import FormNoTracePanel from '../components/FormNoTracePanel.vue'
@@ -2750,7 +2745,8 @@ function estimateHeaderMinWidth(col) {
 const layoutViewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : OUT_TH_LAYOUT_REF)
 function outThLayoutScale() {
   const w = layoutViewportWidth.value || OUT_TH_LAYOUT_REF
-  return Math.min(1.04, Math.max(0.85, w / OUT_TH_LAYOUT_REF))
+  // 整体再收一档列宽密度
+  return Math.min(0.98, Math.max(0.8, w / OUT_TH_LAYOUT_REF)) * 0.92
 }
 function getAdaptiveColumnWidth(col, options = {}) {
   const base = Number(col?.width) || 100
@@ -3902,33 +3898,7 @@ function toggleSlicerItem(key, val) {
   else set.add(val)
 }
 
-/** 顶部状态小看板：全库「表单」计数（不受日期查询影响），点击仍筛选当前列表 */
-/** embed=1：优先用 Main 顶栏；父页未声明时再显示 OutTH 自有顶栏 */
-const embedRequested = computed(() => isEmbedRequested())
-const inParentFrame = typeof window !== 'undefined' && window.parent !== window
-const parentShellConfirmed = ref(false)
-const parentShellHeaderActive = ref(isEmbedRequested() && inParentFrame)
-let parentShellFallbackTimer = null
-
-const showLocalOutThHeader = computed(() => {
-  if (!embedRequested.value) return true
-  return !parentShellHeaderActive.value
-})
-
-function scheduleParentShellFallback() {
-  if (parentShellFallbackTimer != null) {
-    clearTimeout(parentShellFallbackTimer)
-    parentShellFallbackTimer = null
-  }
-  if (!embedRequested.value || !inParentFrame) return
-  parentShellFallbackTimer = setTimeout(() => {
-    parentShellFallbackTimer = null
-    if (!parentShellConfirmed.value) {
-      parentShellHeaderActive.value = false
-    }
-  }, 800)
-}
-
+/** 状态小看板：全库「表单」计数（不受日期查询影响），点击仍筛选当前列表；放在内容区顶栏右侧，不再占系统/页顶栏 */
 const statusBoardStatsCache = ref({
   form: emptyStatusBoardCounts(),
   todoMarked: 0
@@ -3982,7 +3952,6 @@ function refreshStatusBoardFormCounts() {
     ...statusBoardStatsCache.value,
     form: counts
   }
-  postStatusBoardStateToParent()
 }
 
 async function loadStatusBoardStats() {
@@ -3999,44 +3968,9 @@ async function loadStatusBoardStats() {
   }
 }
 
-function postStatusBoardStateToParent() {
-  if (!embedRequested.value || !parentShellHeaderActive.value) return
-  if (typeof window === 'undefined' || window.parent === window) return
-  const cache = statusBoardStatsCache.value
-  const form = cache?.form || {}
-  window.parent.postMessage(
-    {
-      type: 'out-th-status-board-state',
-      activeKey: String(statusBoardActiveKey.value || ''),
-      stats: {
-        form: {
-          total: Number(form.total) || 0,
-          待办: Number(form['待办']) || 0,
-          已外发: Number(form['已外发']) || 0,
-          结案: Number(form['结案']) || 0
-        },
-        todoMarked: Number(cache?.todoMarked) || 0
-      }
-    },
-    window.location.origin
-  )
-}
-
 function onEmbedStatusBoardMessage(ev) {
   if (typeof window === 'undefined') return
   if (ev.origin !== window.location.origin) return
-  if (ev.data?.type === OUT_TH_PARENT_SHELL_MSG) {
-    if (ev.data?.active) {
-      parentShellConfirmed.value = true
-      parentShellHeaderActive.value = true
-      if (parentShellFallbackTimer != null) {
-        clearTimeout(parentShellFallbackTimer)
-        parentShellFallbackTimer = null
-      }
-      postStatusBoardStateToParent()
-    }
-    return
-  }
   if (ev.data?.type === 'out-th-open-guide') {
     openGuide(ev.data?.section || 'g-life')
     return
@@ -4127,7 +4061,6 @@ function applyStatusFilterFromHome(statusKey) {
     slicerSelections.status = new Set([status])
   }
   formPage.pageNum = 1
-  postStatusBoardStateToParent()
 }
 
 function reapplyPendingHomeStatus() {
@@ -4220,12 +4153,7 @@ function onStatusBoardClick(card) {
     if (activeTab.value === 'detail' || activeTab.value === 'detailClosed') detailPage.pageNum = 1
     else formPage.pageNum = 1
   }
-  postStatusBoardStateToParent()
 }
-
-watch(statusBoardActiveKey, () => {
-  postStatusBoardStateToParent()
-})
 
 function rebuildSlicers() {
   const rows = (activeTab.value === 'detail' || activeTab.value === 'detailClosed') ? detailRows.value : formRows.value
@@ -10105,14 +10033,12 @@ onMounted(() => {
   window.addEventListener('resize', scheduleOutThLayoutRefresh, { passive: true })
   window.addEventListener('mouseup', onWindowMouseUpForCopy)
   window.addEventListener('message', onEmbedStatusBoardMessage)
-  if (embedRequested.value) scheduleParentShellFallback()
   const fromUrl = readHomeActionFromUrl()
   if (fromUrl) pendingHomeAction.value = fromUrl
   nextTick(() => {
     observeOutThTableWraps()
     updateOutThTableLayout()
   })
-  postStatusBoardStateToParent()
 })
 
 onUnmounted(() => {
@@ -10124,10 +10050,6 @@ onUnmounted(() => {
     window.removeEventListener('keydown', onFillDialogWindowKeyDown, true)
   }
   onFillColResizeUp()
-  if (parentShellFallbackTimer != null) {
-    clearTimeout(parentShellFallbackTimer)
-    parentShellFallbackTimer = null
-  }
   clearTimeout(outThResizeTimer)
   outThTableWrapObserver?.disconnect()
   outThTableWrapObserver = null
@@ -10191,8 +10113,8 @@ onUnmounted(() => {
   --out-radius-sm: 6px;
   --out-spring: 200ms ease;
   font-family: var(--out-font);
-  font-size: 14px;
-  line-height: 1.5715;
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--out-text);
   background: var(--out-paper);
   -webkit-font-smoothing: antialiased;
@@ -10209,8 +10131,8 @@ onUnmounted(() => {
 }
 
 .out-th-side {
-  flex: 0 0 168px;
-  width: 168px;
+  flex: 0 0 152px;
+  width: 152px;
   display: flex;
   flex-direction: column;
   background: var(--out-paper-deep);
@@ -10237,20 +10159,20 @@ onUnmounted(() => {
 
 .out-th-side-menu :deep(.el-sub-menu__title),
 .out-th-side-menu :deep(.el-menu-item) {
-  height: 32px;
-  line-height: 32px;
+  height: 28px;
+  line-height: 28px;
   border-radius: 6px;
   margin: 1px 0;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--out-text);
   padding-left: 10px !important;
 }
 
 .out-th-side-menu :deep(.el-sub-menu__title) {
-  height: 36px;
-  line-height: 36px;
-  font-size: 15px;
+  height: 30px;
+  line-height: 30px;
+  font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.02em;
 }
@@ -10260,21 +10182,21 @@ onUnmounted(() => {
 }
 
 .out-th-side-menu :deep(.el-sub-menu .el-menu-item) {
-  padding-left: 28px !important;
+  padding-left: 24px !important;
   min-width: 0;
-  height: 30px;
-  line-height: 30px;
-  font-size: 12px;
+  height: 26px;
+  line-height: 26px;
+  font-size: 11px;
   font-weight: 650;
   color: var(--out-text);
 }
 
 .out-th-side-menu :deep(.el-sub-menu__title .el-icon),
 .out-th-side-menu :deep(.el-menu-item .el-icon) {
-  margin-right: 6px;
-  font-size: 14px;
+  margin-right: 5px;
+  font-size: 12px;
   color: inherit;
-  width: 14px;
+  width: 12px;
 }
 
 .out-th-side-menu :deep(.el-menu-item) {
@@ -10336,19 +10258,19 @@ onUnmounted(() => {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
+  gap: 5px;
+  padding: 4px 8px;
   border-top: 1px solid var(--out-border);
   background: #e8e1d4;
 }
 
 .out-th-side-avatar {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   background: linear-gradient(135deg, #b8956a, #c9a87c);
   color: #fff;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -10357,7 +10279,7 @@ onUnmounted(() => {
 }
 
 .out-th-side-name {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--out-text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -10422,8 +10344,8 @@ button.guide-jump:hover {
   overflow: hidden;
   font-family: var(--out-font);
   box-sizing: border-box;
-  font-size: 14px;
-  line-height: 1.5715;
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--out-text);
   -webkit-font-smoothing: antialiased;
 }
@@ -10449,8 +10371,23 @@ button.guide-jump:hover {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   width: 100%;
+  min-width: 0;
+}
+
+.out-th-toolbar-trailing {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(720px, 100%);
+}
+
+.out-th-toolbar-trailing :deep(.status-board-card) {
+  flex: 0 0 auto;
   min-width: 0;
 }
 
@@ -10469,28 +10406,28 @@ button.guide-jump:hover {
 
 .month-range-sep {
   color: var(--out-text-tertiary);
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1;
   flex: 0 0 auto;
 }
 
 .out-th-date-bound {
-  width: 148px;
+  width: 132px;
 }
 
 .out-th-date-bound :deep(.el-input__wrapper) {
-  min-height: 28px;
-  border-radius: 8px;
+  min-height: 24px;
+  border-radius: 6px;
 }
 
 .op-header-btn {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .label {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--out-text);
   font-weight: 700;
   letter-spacing: -0.01em;
@@ -10510,12 +10447,12 @@ button.guide-jump:hover {
 }
 
 .toolbar-btn {
-  min-width: 64px;
-  height: 28px;
-  font-size: 13px;
+  min-width: 56px;
+  height: 24px;
+  font-size: 12px;
   font-weight: 560;
   border-radius: 980px;
-  padding: 0 12px;
+  padding: 0 10px;
   box-shadow: none;
   transition: transform 100ms ease-out, opacity 160ms ease;
 }
@@ -11379,12 +11316,12 @@ button.guide-jump:hover {
   flex: 1 1 auto;
   align-self: center;
   margin: 0;
-  min-width: 200px;
+  min-width: 180px;
   text-align: center;
   color: var(--out-text-secondary);
-  font-size: 18px;
+  font-size: 14px;
   font-weight: 600;
-  line-height: 1.5;
+  line-height: 1.45;
 }
 
 .out-th-schedule-hint p {
@@ -11393,7 +11330,7 @@ button.guide-jump:hover {
 
 .out-th-schedule-hint .is-time {
   color: #c2410c;
-  font-size: 21px;
+  font-size: 16px;
   font-weight: 800;
 }
 
@@ -11871,7 +11808,7 @@ button.guide-jump:hover {
 }
 
 .table-pagination.pagination-container {
-  padding: 6px 12px;
+  padding: 4px 10px;
   display: flex;
   justify-content: flex-end;
   align-items: center;
@@ -11879,28 +11816,28 @@ button.guide-jump:hover {
   background: rgba(0, 0, 0, 0.02);
   border-top: 1px solid var(--out-border);
   border-radius: 0 0 var(--out-radius) var(--out-radius);
-  min-height: 36px;
+  min-height: 30px;
   box-sizing: border-box;
 }
 :deep(.table-pagination .el-pagination) {
-  --el-pagination-button-height: 26px;
-  --el-pagination-font-size: 14px;
+  --el-pagination-button-height: 22px;
+  --el-pagination-font-size: 12px;
   margin-left: auto;
 }
 :deep(.table-pagination .el-input__wrapper) {
-  min-height: 22px;
+  min-height: 20px;
 }
 
 :deep(.demand-plan-like-table .el-table__header th) {
-  padding: 6px 0;
+  padding: 4px 0;
 }
 :deep(.demand-plan-like-table .el-table__body td) {
-  padding: 5px 0;
+  padding: 3px 0;
 }
 :deep(.demand-plan-like-table .el-table__header th) {
   background: rgba(0, 0, 0, 0.02) !important;
   color: var(--out-text-tertiary) !important;
-  font-size: 12px !important;
+  font-size: 11px !important;
   font-weight: 600 !important;
   letter-spacing: -0.01em;
   border-color: transparent !important;
@@ -11915,7 +11852,7 @@ button.guide-jump:hover {
   border-right: none !important;
 }
 :deep(.demand-plan-like-table .el-table__body td) {
-  font-size: 13px !important;
+  font-size: 12px !important;
   font-weight: 400 !important;
   color: var(--out-text);
   border-color: transparent !important;
@@ -13248,8 +13185,8 @@ button.guide-jump:hover {
 /* 笔记本分辨率：1366×768 / 1440×900 优先保证表格可视高度 */
 @media (max-width: 1440px), (max-height: 900px) {
   .out-th-side {
-    flex-basis: 156px;
-    width: 156px;
+    flex-basis: 140px;
+    width: 140px;
   }
   .slicer-panel {
     padding: 2px 6px 3px;
@@ -13344,26 +13281,14 @@ button.guide-jump:hover {
   padding: 0;
   overflow: visible;
 }
-.out-th-header-status-center {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 1;
-  max-width: min(720px, calc(100vw - 360px));
-  pointer-events: none;
-}
-.out-th-header-status-center > * {
-  pointer-events: auto;
-}
 .out-th-header-guide-btn {
-  height: 28px;
-  padding: 0 12px;
+  height: 24px;
+  padding: 0 10px;
   border: 1px solid #a67c52;
-  border-radius: 8px;
+  border-radius: 6px;
   background: linear-gradient(180deg, #c9a87c 0%, #b8956a 100%);
   color: #fff;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 650;
   letter-spacing: 0.02em;
   cursor: pointer;

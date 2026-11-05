@@ -192,8 +192,9 @@ public class DeployVersionController {
             String version = body == null ? null : body.getVersion();
             String from = body == null ? null : body.getFromVersion();
             String fromBuiltAt = body == null ? null : body.getFromBuiltAt();
+            Boolean gitFilesUploaded = body == null ? null : body.getGitFilesUploaded();
             Map<String, Object> data = deployNotifyConfigService.notifyDeployedAsync(
-                    action, version, from, fromBuiltAt, operator);
+                    action, version, from, fromBuiltAt, gitFilesUploaded, operator);
             return Result.success("部署私信已处理", data);
         } catch (Exception e) {
             return ApiMessageUtils.failResult(e, "部署私信失败", log);
@@ -246,5 +247,7 @@ public class DeployVersionController {
         private String fromVersion;
         /** 上个版本构建/更新时间（builtAt） */
         private String fromBuiltAt;
+        /** 本次文件是否已全部上传 git（写入私信提醒） */
+        private Boolean gitFilesUploaded;
     }
 }

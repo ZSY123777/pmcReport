@@ -1,10 +1,11 @@
 <template>
   <FileVaultAuthShell
     :class="['main-paper-theme', { 'main-has-out-th-embed': outThEmbedActive }]"
+    :style="mainChromeStyle"
     v-model:authenticated="authenticated"
     v-model:username="authUsername"
     v-model:is-manager="authIsManager"
-    :title="shellTitle"
+    :title="headerBarTitle"
     login-title="物料组管理中心登录"
     :show-register="false"
     :show-when-no-role="true"
@@ -14,34 +15,35 @@
     @ready="onAuthReady"
     @logout="onLogout"
   >
-    <template #header-leading>
-      <button
-        v-if="authenticated && outThEmbedActive"
-        type="button"
-        class="main-out-th-guide-btn"
-        title="操作说明书"
-        @click="onOutThOpenGuide"
-      >
-        操作说明书
-      </button>
-      <button
-        v-else-if="authenticated && mpsEmbedActive"
-        type="button"
-        class="main-out-th-guide-btn"
-        title="操作说明书"
-        @click="onMpsOpenGuide"
-      >
-        操作说明书
-      </button>
-    </template>
     <template #header-extra>
-      <div v-if="authenticated && outThEmbedActive" class="main-header-status-center">
-        <OutThStatusBoard
-          :cards="outThStatusBoardCards"
-          :active-key="outThStatusBoardActiveKey"
-          :in-header="false"
-          @card-click="onOutThStatusBoardClick"
-        />
+      <div v-if="authenticated" class="main-header-tabs" role="tablist" aria-label="已打开页面">
+        <div class="main-tab-strip-scroll">
+          <button
+            v-for="tab in openedTabs"
+            :key="tab.id"
+            type="button"
+            role="tab"
+            class="main-tab"
+            :class="{
+              'is-active': tab.id === activeTabId,
+              'is-home': tab.kind === 'home' || tab.id === 'home'
+            }"
+            :aria-selected="tab.id === activeTabId ? 'true' : 'false'"
+            @click="activateTab(tab.id)"
+          >
+            <span class="main-tab-title">{{ tab.title }}</span>
+            <span
+              v-if="!tab.pinned"
+              class="main-tab-close"
+              role="button"
+              tabindex="0"
+              title="关闭"
+              aria-label="关闭"
+              @click.stop="closeTab(tab.id)"
+              @keydown.enter.stop.prevent="closeTab(tab.id)"
+            >×</span>
+          </button>
+        </div>
       </div>
     </template>
     <div class="main-root">
@@ -85,10 +87,14 @@
         >
           <div class="main-side-brand" title="回到主页" @click="onBrandClick">
             <div class="main-side-brand-logo" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M3 17.5 8.2 9.2l3.3 4.4 2.2-3.1L21 17.5H3Z" fill="#fff"/>
-                <path d="M13.2 8.2 16.6 4.2l4.4 6.2" fill="#fff" opacity="0.72"/>
-              </svg>
+              <img
+                class="main-side-brand-logo-img"
+                src="/brand/logo-128.png"
+                alt=""
+                width="40"
+                height="40"
+                draggable="false"
+              />
             </div>
             <div class="main-side-brand-text">
               <strong>物料组管理系统</strong>
@@ -162,10 +168,10 @@
           />
         </aside>
 
-        <main class="main-main">
+        <main class="main-main" :class="{ 'is-showing-home': isHomeActive }">
           <div v-if="!authenticated" class="main-placeholder" />
           <template v-else>
-            <header v-if="!embedSrc" class="main-main-header main-dash-page-head">
+            <header v-if="isHomeActive" class="main-main-header main-dash-page-head">
               <div class="main-main-header-text">
                 <h2 class="main-main-title">{{ currentTitle }}</h2>
                 <p v-if="currentDesc" class="main-main-desc">{{ currentDesc }}</p>
@@ -175,23 +181,8 @@
               </div>
             </header>
 
-            <div class="main-panel">
-              <iframe
-                ref="embedFrame"
-                v-if="embedSrc"
-                :key="embedSrc"
-                class="main-embed"
-                :src="embedSrc"
-                :title="currentTitle"
-                @load="onEmbedFrameLoad"
-              />
-              <div v-else-if="showingPending" class="pending-page">
-                <div class="pending-card">
-                  <h2>功能待开发</h2>
-                  <p class="pending-note">「{{ currentItem.desc || currentItem.label }}」已加入菜单，功能尚未上线。</p>
-                </div>
-              </div>
-              <div v-else class="main-home">
+            <div class="main-panel" :class="{ 'is-home': isHomeActive }">
+              <div v-show="isHomeActive" class="main-home">
                 <div class="home-stage">
                   <section v-if="canShowOutThHome" class="home-forms" aria-label="外发表单">
                     <span class="home-forms-label">
@@ -256,6 +247,27 @@
                   </div>
                 </div>
               </div>
+              <div
+                v-for="tab in pendingTabs"
+                :key="tab.id"
+                v-show="activeTabId === tab.id"
+                class="pending-page"
+              >
+                <div class="pending-card">
+                  <h2>功能待开发</h2>
+                  <p class="pending-note">「{{ tab.title }}」已加入菜单，功能尚未上线。</p>
+                </div>
+              </div>
+              <iframe
+                v-for="tab in embedTabs"
+                :key="tab.id"
+                :ref="bindEmbedRef(tab.id)"
+                v-show="activeTabId === tab.id"
+                class="main-embed"
+                :src="tab.embedSrc"
+                :title="tab.title"
+                @load="onEmbedFrameLoad"
+              />
             </div>
           </template>
         </main>
@@ -282,7 +294,6 @@ import {
 } from '@fileVaultAuth'
 import { DArrowLeft, DArrowRight } from '@element-plus/icons-vue'
 import { fetchMyVisiblePages } from '@userManage'
-import OutThStatusBoard from '../../outTH/components/OutThStatusBoard.vue'
 import { buildStatusBoardCards, emptyStatusBoardCounts } from '../../outTH/constants/statusBoard.js'
 import { getOutThHomeBoard, getOutThPageAdminMe } from '../../outTH/api/poi.js'
 import {
@@ -294,13 +305,31 @@ import { fetchMenuConfig } from '@/shared/menuConfigApi'
 const SIDE_WIDTH_KEY = 'main-side-width'
 const SIDE_COLLAPSE_KEY = 'main-side-collapsed'
 const LAST_PAGE_KEY = 'main-last-page'
+const TABS_KEY = 'main-opened-tabs'
+const HOME_TAB_ID = 'home'
+/** 含固定「工作台」在内的页签上限；超出自动关掉最早打开的非固定页，避免顶栏出现横向滚动 */
+const TABS_MAX = 7
 const SIDE_MIN = 220
 const SIDE_MAX = 420
 const SIDE_DEFAULT = 260
 
+function makeHomeTab() {
+  return {
+    id: HOME_TAB_ID,
+    title: '工作台',
+    path: '',
+    embedSrc: '',
+    kind: 'home',
+    pinned: true,
+    gi: -1,
+    si: -1,
+    ii: -1
+  }
+}
+
 export default {
   name: 'Main',
-  components: { FileVaultAuthShell, DArrowLeft, DArrowRight, OutThStatusBoard },
+  components: { FileVaultAuthShell, DArrowLeft, DArrowRight },
   data() {
     return {
       authenticated: false,
@@ -317,13 +346,13 @@ export default {
       sideIconCollapsed: false,
       sideAnimating: false,
       sideAnimMode: 'collapse',
-      embedSrc: '',
+      openedTabs: [makeHomeTab()],
+      activeTabId: HOME_TAB_ID,
+      _embedFrameRefs: Object.create(null),
       resizing: false,
       profileLoading: false,
       profile: {},
       visiblePageKeys: null,
-      outThStatusBoardStats: { form: emptyStatusBoardCounts() },
-      outThStatusBoardActiveKey: '',
       homeBoardLoading: false,
       homeBoardScope: 'mine',
       homeBoardActionKind: '',
@@ -441,8 +470,24 @@ export default {
     menuOpenKey() {
       return this.menuOpeneds.join('|') + '|' + this.menuKeyword
     },
+    activeTab() {
+      return (this.openedTabs || []).find((t) => t && t.id === this.activeTabId) || this.openedTabs[0] || makeHomeTab()
+    },
+    embedSrc() {
+      const tab = this.activeTab
+      return tab && tab.kind === 'embed' ? String(tab.embedSrc || '') : ''
+    },
+    embedTabs() {
+      return (this.openedTabs || []).filter((t) => t && t.kind === 'embed' && t.embedSrc)
+    },
+    pendingTabs() {
+      return (this.openedTabs || []).filter((t) => t && t.kind === 'pending')
+    },
+    isHomeActive() {
+      return this.activeTabId === HOME_TAB_ID || this.activeTab?.kind === 'home'
+    },
     sideActive() {
-      if (!this.embedSrc) return ''
+      if (this.isHomeActive) return ''
       if (this.activeGroupIndex < 0 || this.activeItemIndex < 0) return ''
       return this.itemKey(this.activeGroupIndex, this.activeItemIndex, this.activeSectionIndex)
     },
@@ -455,7 +500,7 @@ export default {
       return this.resolveMenuItem(this.activeGroupIndex, this.activeSectionIndex, this.activeItemIndex)
     },
     showingPending() {
-      return !!(this.currentItem && this.currentItem.custom)
+      return this.activeTab?.kind === 'pending'
     },
     pendingDetail() {
       const item = this.currentItem
@@ -465,18 +510,26 @@ export default {
       return label && label !== desc ? label : ''
     },
     currentTitle() {
-      if (this.showingPending) return this.currentItem?.desc || this.currentItem?.label || '功能待开发'
-      if (!this.embedSrc) return '工作台'
-      return this.currentItem?.desc || '模块'
+      return this.activeTab?.title || '工作台'
     },
     shellTitle() {
-      if (this.showingPending) return this.currentItem?.desc || this.currentItem?.label || '功能待开发'
-      if (!this.embedSrc) return '物料组管理系统'
-      return this.currentItem?.label || this.currentItem?.desc || '模块'
+      if (this.isHomeActive) return '物料组管理系统'
+      return this.activeTab?.title || this.currentItem?.label || this.currentItem?.desc || '模块'
+    },
+    /** 顶栏留给页签，不再放大当前页标题 */
+    headerBarTitle() {
+      return ''
+    },
+    mainChromeStyle() {
+      const side = this.sideCollapsed ? 0 : this.sideWidth || SIDE_DEFAULT
+      return {
+        '--main-side-offset': `${side}px`,
+        '--main-topbar-h': '40px'
+      }
     },
     currentDesc() {
       if (this.showingPending) return this.pendingDetail
-      if (!this.embedSrc) return ''
+      if (this.isHomeActive) return ''
       return this.currentItem?.label || this.currentItem?.hint || ''
     },
     dashboardDateLabel() {
@@ -525,16 +578,9 @@ export default {
     mpsEmbedActive() {
       return /\/modelProdSales/i.test(String(this.embedSrc || ''))
     },
-    outThStatusBoardCards() {
-      return buildStatusBoardCards(this.outThStatusBoardStats?.form || {})
-    }
   },
   watch: {
     embedSrc(next) {
-      if (!/\/outTH/i.test(String(next || ''))) {
-        this.outThStatusBoardStats = { form: emptyStatusBoardCounts() }
-        this.outThStatusBoardActiveKey = ''
-      }
       if (next) this.$nextTick(() => this.postEmbedAuth())
     },
     authenticated(next) {
@@ -690,8 +736,7 @@ export default {
       this._resizeStartX = e.clientX
       this._resizeStartW = this.sideWidth
       // iframe 会吞掉拖动过程中的 mousemove/mouseup，导致只能向左拖、难向右拉宽
-      const frame = this.$refs.embedFrame
-      if (frame && frame.style) frame.style.pointerEvents = 'none'
+      this.setAllEmbedPointerEvents('none')
       document.addEventListener('mousemove', this.onResizeMove)
       document.addEventListener('mouseup', this.onResizeEnd)
       window.addEventListener('mouseup', this.onResizeEnd)
@@ -717,10 +762,212 @@ export default {
       document.removeEventListener('mouseup', this.onResizeEnd)
       window.removeEventListener('mouseup', this.onResizeEnd)
       window.removeEventListener('blur', this.onResizeEnd)
-      const frame = this.$refs.embedFrame
-      if (frame && frame.style) frame.style.pointerEvents = ''
+      this.setAllEmbedPointerEvents('')
       document.body.style.cursor = ''
       document.body.style.userSelect = ''
+    },
+    bindEmbedRef(tabId) {
+      return (el) => this.setEmbedFrameRef(tabId, el)
+    },
+    setEmbedFrameRef(tabId, el) {
+      if (!this._embedFrameRefs) this._embedFrameRefs = Object.create(null)
+      if (el) this._embedFrameRefs[tabId] = el
+      else delete this._embedFrameRefs[tabId]
+    },
+    getActiveEmbedEl() {
+      return this._embedFrameRefs?.[this.activeTabId] || null
+    },
+    setAllEmbedPointerEvents(value) {
+      const map = this._embedFrameRefs || {}
+      Object.keys(map).forEach((id) => {
+        const frame = map[id]
+        if (frame && frame.style) frame.style.pointerEvents = value
+      })
+    },
+    embedPathKey(path) {
+      try {
+        const url = new URL(this.buildEmbedPath(path), window.location.origin)
+        let p = url.pathname || '/'
+        if (!p.endsWith('/')) p = `${p}/`
+        return p
+      } catch (_) {
+        let raw = String(path || '').trim()
+        if (!raw.startsWith('/')) raw = `/${raw}`
+        if (!raw.endsWith('/')) raw = `${raw}/`
+        return raw.split('?')[0]
+      }
+    },
+    embedTabId(path) {
+      return `embed:${this.embedPathKey(path)}`
+    },
+    persistTabs() {
+      try {
+        const payload = {
+          tabs: (this.openedTabs || []).map((t) => ({
+            id: t.id,
+            title: t.title,
+            path: t.path,
+            embedSrc: t.embedSrc,
+            kind: t.kind,
+            pinned: !!t.pinned,
+            gi: t.gi,
+            si: t.si,
+            ii: t.ii
+          })),
+          activeTabId: this.activeTabId
+        }
+        sessionStorage.setItem(TABS_KEY, JSON.stringify(payload))
+      } catch (_) {
+        /* ignore */
+      }
+    },
+    clearPersistedTabs() {
+      try {
+        sessionStorage.removeItem(TABS_KEY)
+      } catch (_) {
+        /* ignore */
+      }
+    },
+    openOrActivateTab(tab) {
+      if (!tab || !tab.id) return
+      const list = this.openedTabs || []
+      const idx = list.findIndex((t) => t.id === tab.id)
+      if (idx >= 0) {
+        const prev = list[idx]
+        const merged = {
+          ...prev,
+          ...tab,
+          pinned: prev.pinned || tab.pinned,
+          embedSrc: tab.kind === 'embed' ? (prev.embedSrc || tab.embedSrc) : tab.embedSrc
+        }
+        this.openedTabs.splice(idx, 1, merged)
+        this.activateTab(tab.id)
+        return
+      }
+      // 总数上限（含工作台）；先关最早打开的非固定、非当前页签
+      while (list.length >= TABS_MAX) {
+        const victim = list.find((t) => !t.pinned && t.id !== this.activeTabId && t.id !== tab.id)
+        if (!victim) break
+        this.removeTabById(victim.id, false)
+      }
+      this.openedTabs.push({
+        pinned: false,
+        gi: -1,
+        si: -1,
+        ii: -1,
+        ...tab
+      })
+      this.activateTab(tab.id)
+    },
+    activateTab(tabId) {
+      const tab = (this.openedTabs || []).find((t) => t && t.id === tabId)
+      if (!tab) return
+      this.activeTabId = tab.id
+      if (tab.kind === 'home') {
+        this.activeGroupIndex = -1
+        this.activeSectionIndex = -1
+        this.activeItemIndex = -1
+      } else {
+        this.activeGroupIndex = tab.gi != null ? tab.gi : -1
+        this.activeSectionIndex = tab.si != null ? tab.si : -1
+        this.activeItemIndex = tab.ii != null ? tab.ii : -1
+      }
+      this.persistTabs()
+      this.persistLastPage(tab.path || '')
+      this.$nextTick(() => {
+        this.postEmbedAuth()
+        if (this.outThEmbedActive) this.flushPendingOutThOpen()
+      })
+    },
+    removeTabById(tabId, activateNeighbor = true) {
+      const list = this.openedTabs || []
+      const idx = list.findIndex((t) => t.id === tabId)
+      if (idx < 0) return
+      const tab = list[idx]
+      if (tab.pinned) return
+      const wasActive = this.activeTabId === tabId
+      list.splice(idx, 1)
+      if (tab.kind === 'embed' && this._embedFrameRefs) {
+        delete this._embedFrameRefs[tabId]
+      }
+      if (wasActive && activateNeighbor) {
+        const next = list[idx] || list[idx - 1] || list[0] || makeHomeTab()
+        if (!list.length) this.openedTabs = [makeHomeTab()]
+        this.activateTab(next.id || HOME_TAB_ID)
+      } else {
+        this.persistTabs()
+      }
+    },
+    closeTab(tabId) {
+      this.removeTabById(tabId, true)
+    },
+    restoreOpenedTabs() {
+      let raw = ''
+      try {
+        raw = sessionStorage.getItem(TABS_KEY) || ''
+      } catch (_) {
+        return false
+      }
+      if (!raw) return false
+      try {
+        const parsed = JSON.parse(raw)
+        const tabs = Array.isArray(parsed?.tabs) ? parsed.tabs : []
+        const cleaned = []
+        const seen = new Set()
+        for (const t of tabs) {
+          if (!t || !t.id || seen.has(t.id)) continue
+          if (t.kind === 'home' || t.id === HOME_TAB_ID) {
+            if (!seen.has(HOME_TAB_ID)) {
+              cleaned.push(makeHomeTab())
+              seen.add(HOME_TAB_ID)
+            }
+            continue
+          }
+          if (t.kind === 'embed' && t.embedSrc) {
+            cleaned.push({
+              id: t.id,
+              title: t.title || '模块',
+              path: t.path || '',
+              embedSrc: t.embedSrc,
+              kind: 'embed',
+              pinned: false,
+              gi: t.gi != null ? t.gi : -1,
+              si: t.si != null ? t.si : -1,
+              ii: t.ii != null ? t.ii : -1
+            })
+            seen.add(t.id)
+            continue
+          }
+          if (t.kind === 'pending') {
+            cleaned.push({
+              id: t.id,
+              title: t.title || '功能待开发',
+              path: t.path || '',
+              embedSrc: '',
+              kind: 'pending',
+              pinned: false,
+              gi: t.gi != null ? t.gi : -1,
+              si: t.si != null ? t.si : -1,
+              ii: t.ii != null ? t.ii : -1
+            })
+            seen.add(t.id)
+          }
+        }
+        if (!cleaned.some((t) => t.id === HOME_TAB_ID)) cleaned.unshift(makeHomeTab())
+        if (cleaned.length <= 1 && cleaned[0]?.id === HOME_TAB_ID) return false
+        const want = String(parsed?.activeTabId || '')
+        while (cleaned.length > TABS_MAX) {
+          const dropAt = cleaned.findIndex((t) => !t.pinned && t.id !== HOME_TAB_ID && t.id !== want)
+          if (dropAt < 0) break
+          cleaned.splice(dropAt, 1)
+        }
+        this.openedTabs = cleaned
+        const active = cleaned.some((t) => t.id === want) ? want : cleaned[0].id
+        this.activateTab(active)
+        return true
+      } catch (_) {
+        return false
+      }
     },
     onAuthAligned(ev) {
       const data = ev?.detail || {}
@@ -742,42 +989,36 @@ export default {
       this.sideMenuKey += 1
       await Promise.all([this.loadProfile(), this.loadVisiblePages(), this.loadHomeBoard(), this.loadMenuConfig()])
       this.applyFileVaultBadge()
-      if (!this.noPortalPages) this.restoreLastPage()
+      if (!this.noPortalPages) {
+        if (!this.restoreOpenedTabs()) this.restoreLastPage()
+      }
     },
     onLogout() {
       this.authUsername = ''
       this.authIsManager = false
       this.postEmbedLoggedOut()
-      this.embedSrc = ''
+      this.openedTabs = [makeHomeTab()]
+      this.activeTabId = HOME_TAB_ID
+      this._embedFrameRefs = Object.create(null)
+      this.clearPersistedTabs()
       this.activeGroupIndex = -1
       this.activeSectionIndex = -1
       this.activeItemIndex = -1
       this.profile = {}
       this.visiblePageKeys = null
       this.portalAccessMode = ''
-      this.outThStatusBoardStats = { form: emptyStatusBoardCounts() }
-      this.outThStatusBoardActiveKey = ''
       this.homeBoardScope = 'mine'
       this.homeBoardActionKind = ''
       this.homeBoardForm = emptyStatusBoardCounts()
       this.homeBoardDelay = { buckets: [], sampleCount: 0, ongoingCount: 0, averageDays: null }
       this.pendingOutThOpen = null
+      this.persistLastPage('')
       this.applyFileVaultBadge()
-    },
-    onOutThStatusBoardClick(card) {
-      const win = this.$refs.embedFrame?.contentWindow
-      if (!win) return
-      win.postMessage({ type: 'out-th-status-board-click', key: card.key }, window.location.origin)
-    },
-    onOutThOpenGuide() {
-      const win = this.$refs.embedFrame?.contentWindow
-      if (!win) return
-      win.postMessage({ type: 'out-th-open-guide', section: 'g-life' }, window.location.origin)
     },
     /** 向 iframe 同步管理中心已登录态，避免子页再弹登录 */
     postEmbedAuth() {
       if (!this.authenticated) return
-      const win = this.$refs.embedFrame?.contentWindow
+      const win = this.getActiveEmbedEl()?.contentWindow
       if (!win) return
       const snap = buildParentAuthPayload()
       const auth = {
@@ -796,13 +1037,16 @@ export default {
       }
     },
     postEmbedLoggedOut() {
-      const win = this.$refs.embedFrame?.contentWindow
-      if (!win) return
-      try {
-        win.postMessage({ type: FV_PARENT_AUTH_MSG, loggedOut: true }, window.location.origin)
-      } catch {
-        /* ignore */
-      }
+      const map = this._embedFrameRefs || {}
+      Object.keys(map).forEach((id) => {
+        const win = map[id]?.contentWindow
+        if (!win) return
+        try {
+          win.postMessage({ type: FV_PARENT_AUTH_MSG, loggedOut: true }, window.location.origin)
+        } catch {
+          /* ignore */
+        }
+      })
     },
     postOutThParentShell() {
       this.postEmbedAuth()
@@ -810,11 +1054,6 @@ export default {
     onEmbedFrameLoad() {
       this.postEmbedAuth()
       this.flushPendingOutThOpen()
-    },
-    onMpsOpenGuide() {
-      const win = this.$refs.embedFrame?.contentWindow
-      if (!win) return
-      win.postMessage({ type: 'mps-open-guide', section: 'g-flow' }, window.location.origin)
     },
     findOutThMenuIndex() {
       for (let gi = 0; gi < this.moduleGroups.length; gi++) {
@@ -834,26 +1073,18 @@ export default {
       if (formId) action.formId = String(formId)
       if (formNo) action.formNo = String(formNo)
       this.pendingOutThOpen = Object.keys(action).length ? action : null
-      this.activeGroupIndex = found.gi
-      this.activeSectionIndex = -1
-      this.activeItemIndex = found.ii
-      try {
-        const url = new URL(this.buildEmbedPath(found.item.path), window.location.origin)
-        if (open) url.searchParams.set('open', open)
-        else url.searchParams.delete('open')
-        if (status) url.searchParams.set('status', status)
-        else url.searchParams.delete('status')
-        if (formId) url.searchParams.set('formId', String(formId))
-        else url.searchParams.delete('formId')
-        if (formNo) url.searchParams.set('formNo', String(formNo))
-        else url.searchParams.delete('formNo')
-        this.embedSrc = `${url.pathname}${url.search}`
-      } catch (_) {
-        this.embedSrc = this.buildEmbedPath(found.item.path)
-      }
-      this.persistLastPage(found.item.path)
+      const embedSrc = this.buildEmbedPath(found.item.path)
+      this.openOrActivateTab({
+        id: this.embedTabId(found.item.path),
+        title: found.item.desc || found.item.label || '外发泰国',
+        path: found.item.path,
+        embedSrc,
+        kind: 'embed',
+        gi: found.gi,
+        si: -1,
+        ii: found.ii
+      })
       this.setSideCollapsed(true)
-      // 若 iframe 已在外发泰国页，load 未必再触发，主动补发一次
       this.$nextTick(() => {
         if (this.outThEmbedActive) this.flushPendingOutThOpen()
       })
@@ -886,7 +1117,7 @@ export default {
     },
     flushPendingOutThOpen() {
       if (!this.outThEmbedActive || !this.pendingOutThOpen) return
-      const win = this.$refs.embedFrame?.contentWindow
+      const win = this.getActiveEmbedEl()?.contentWindow
       if (!win) return
       const payload = { ...this.pendingOutThOpen }
       // 保留到子页确认消费前：多次 flush 用同一动作；子页处理后会清 URL
@@ -950,18 +1181,7 @@ export default {
       }
       if (ev.data?.type === FV_CHILD_AUTH_EXPIRED_MSG) {
         this.onChildAuthExpired()
-        return
       }
-      if (ev.data?.type !== 'out-th-status-board-state') return
-      if (!this.outThEmbedActive) return
-      const stats = ev.data.stats
-      if (stats?.form) {
-        this.outThStatusBoardStats = {
-          form: { ...stats.form },
-          todoMarked: Number(stats.todoMarked) || 0
-        }
-      }
-      this.outThStatusBoardActiveKey = ev.data.activeKey ?? ''
     },
     onChildAuthExpired() {
       // iframe 内接口 401：父页同步退出，避免顶栏仍显示已登录
@@ -1113,24 +1333,36 @@ export default {
     openItem(gi, ii, si = -1) {
       const item = this.resolveMenuItem(gi, si, ii)
       if (!item) return
-      this.activeGroupIndex = gi
-      this.activeSectionIndex = si
-      this.activeItemIndex = ii
       if (item.custom) {
-        this.embedSrc = ''
-        this.persistLastPage(item.path || `pending:${item.id}`)
+        this.openOrActivateTab({
+          id: `pending:${item.id || item.path || `${gi}-${si}-${ii}`}`,
+          title: item.desc || item.label || '功能待开发',
+          path: item.path || `pending:${item.id || ''}`,
+          embedSrc: '',
+          kind: 'pending',
+          gi,
+          si,
+          ii
+        })
         return
       }
-      this.embedSrc = this.buildEmbedPath(item.path)
-      this.persistLastPage(item.path)
+      this.openOrActivateTab({
+        id: this.embedTabId(item.path),
+        title: item.desc || item.label || '模块',
+        path: item.path,
+        embedSrc: this.buildEmbedPath(item.path),
+        kind: 'embed',
+        gi,
+        si,
+        ii
+      })
     },
     goHome() {
-      this.embedSrc = ''
-      this.activeGroupIndex = -1
-      this.activeSectionIndex = -1
-      this.activeItemIndex = -1
       this.pendingOutThOpen = null
-      this.persistLastPage('')
+      if (!(this.openedTabs || []).some((t) => t.id === HOME_TAB_ID)) {
+        this.openedTabs.unshift(makeHomeTab())
+      }
+      this.activateTab(HOME_TAB_ID)
       this.loadProfile()
       this.loadHomeBoard()
     },
@@ -1248,9 +1480,11 @@ export default {
   --main-primary-deep: #0f7f8d;
   --main-border: #e6eef1;
   --main-side-bg: #103e4c;
-  --main-menu-l1: transparent;
-  --main-menu-l2: transparent;
-  --main-menu-hover: rgba(255, 255, 255, 0.08);
+  /* 同色系深浅：一级最深 → 三级最浅 */
+  --main-menu-l1: #103e4c;
+  --main-menu-l2: #155466;
+  --main-menu-l3: #1a6578;
+  --main-menu-hover: rgba(255, 255, 255, 0.1);
   --main-menu-active: #1a93a2;
   --main-side-text: rgba(255, 255, 255, 0.92);
   --main-side-text-muted: rgba(255, 255, 255, 0.55);
@@ -1261,7 +1495,7 @@ export default {
   flex-direction: column;
   overflow: hidden;
   font-family: var(--main-font);
-  font-size: 14px;
+  font-size: 12px;
   color: var(--main-text);
   background: var(--main-paper);
 }
@@ -1449,9 +1683,17 @@ export default {
   align-items: center;
   justify-content: center;
   color: #fff;
-  background: #14b4c4;
+  background: transparent;
   box-shadow: none;
   flex-shrink: 0;
+  overflow: hidden;
+}
+
+.main-side-brand-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .main-side-brand-text {
@@ -1463,7 +1705,7 @@ export default {
 }
 
 .main-side-brand-text strong {
-  font-size: 17px;
+  font-size: 13px;
   font-weight: 700;
   color: #fff;
   letter-spacing: 0.02em;
@@ -1474,7 +1716,7 @@ export default {
 }
 
 .main-side-brand-text span {
-  font-size: 12px;
+  font-size: 10px;
   font-weight: 450;
   color: rgba(255, 255, 255, 0.62);
   letter-spacing: 0.04em;
@@ -1495,6 +1737,7 @@ export default {
 
 .main-side-search :deep(.el-input__inner) {
   color: #fff;
+  font-size: 12px;
 }
 
 .main-side-search :deep(.el-input__inner::placeholder) {
@@ -1509,8 +1752,15 @@ export default {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  scrollbar-gutter: stable;
   padding: 6px 6px 10px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.main-side-nav::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 .main-side-empty {
@@ -1557,13 +1807,13 @@ export default {
 
 .main-side-menu :deep(.el-sub-menu__title),
 .main-side-menu :deep(.el-menu-item) {
-  height: 42px;
-  line-height: 42px;
-  border-radius: 10px;
+  height: 32px;
+  line-height: 32px;
+  border-radius: 8px;
   margin: 2px 6px;
-  font-size: 15px;
+  font-size: 12px;
   font-weight: 500;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   color: #fff;
   padding-left: 12px !important;
   padding-right: 28px !important;
@@ -1574,9 +1824,10 @@ export default {
   box-sizing: border-box;
 }
 
-.main-side-menu :deep(.el-sub-menu__title) {
+/* 一级：侧栏底色 */
+.main-side-menu > :deep(.el-sub-menu > .el-sub-menu__title) {
   color: #fff !important;
-  background: transparent !important;
+  background: var(--main-menu-l1) !important;
   box-shadow: none;
 }
 
@@ -1590,8 +1841,8 @@ export default {
 }
 
 .main-side-menu :deep(.main-side-group-ic) {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1601,8 +1852,8 @@ export default {
 }
 
 .main-side-menu :deep(.main-side-group-ic svg) {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   display: block;
 }
 
@@ -1614,67 +1865,85 @@ export default {
   white-space: nowrap;
 }
 
-.main-side-menu :deep(.el-sub-menu__title:hover) {
+.main-side-menu :deep(.el-sub-menu__title:hover),
+.main-side-menu :deep(.el-menu-item:hover) {
   background: var(--main-menu-hover) !important;
 }
 
 .main-side-menu :deep(.el-sub-menu__icon-arrow) {
   display: inline-block !important;
   right: 10px;
-  margin-top: -7px;
-  font-size: 13px;
+  margin-top: -6px;
+  font-size: 12px;
   color: rgba(255, 255, 255, 0.55);
 }
 
-.main-side-menu :deep(.el-sub-menu .el-menu) {
-  margin: 0 10px 8px 28px;
-  padding: 4px 0 2px;
-  border-left: 1px solid rgba(255, 255, 255, 0.18);
-  background: transparent !important;
+/* 二级容器：中层青 */
+.main-side-menu > :deep(.el-sub-menu > .el-menu) {
+  margin: 2px 8px 8px 10px;
+  padding: 4px 0 4px;
+  border-left: none;
+  border-radius: 10px;
+  background: var(--main-menu-l2) !important;
 }
 
-.main-side-menu :deep(.el-sub-menu .el-menu-item) {
+/* 二级叶子项 */
+.main-side-menu > :deep(.el-sub-menu > .el-menu > .el-menu-item) {
   padding-left: 14px !important;
   min-width: 0;
-  height: 32px;
-  line-height: 32px;
-  margin: 2px 8px;
+  height: 30px;
+  line-height: 30px;
+  margin: 2px 6px;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.02em;
   color: rgba(255, 255, 255, 0.9);
-  background: rgba(255, 255, 255, 0.06);
+  background: transparent;
 }
 
-.main-side-menu :deep(.el-sub-menu .el-menu-item:hover) {
-  background: var(--main-menu-hover) !important;
-}
-
-.main-side-menu :deep(.el-sub-menu .el-sub-menu > .el-sub-menu__title) {
+/* 二级分组标题 */
+.main-side-menu > :deep(.el-sub-menu > .el-menu > .el-sub-menu > .el-sub-menu__title) {
   padding-left: 14px !important;
   min-width: 0;
-  height: 32px;
-  line-height: 32px;
-  margin: 2px 8px;
+  height: 30px;
+  line-height: 30px;
+  margin: 2px 6px;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.01em;
-  color: rgba(255, 255, 255, 0.72) !important;
-  background: transparent !important;
+  color: rgba(255, 255, 255, 0.88) !important;
+  background: transparent;
   box-shadow: none;
 }
 
-.main-side-menu :deep(.el-sub-menu .el-sub-menu .el-menu-item) {
+/* 三级容器：更浅一层 */
+.main-side-menu > :deep(.el-sub-menu > .el-menu > .el-sub-menu > .el-menu) {
+  margin: 2px 6px 6px 10px;
+  padding: 2px 0 4px;
+  border-left: none;
+  border-radius: 8px;
+  background: var(--main-menu-l3) !important;
+}
+
+/* 三级叶子项 */
+.main-side-menu > :deep(.el-sub-menu > .el-menu > .el-sub-menu > .el-menu > .el-menu-item) {
   padding-left: 14px !important;
-  font-size: 14px;
+  min-width: 0;
+  height: 30px;
+  line-height: 30px;
+  margin: 2px 6px;
+  border-radius: 8px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.9);
+  background: transparent;
 }
 
 .main-side-menu :deep(.el-menu-item.is-active) {
-  background: rgba(255, 255, 255, 0.1) !important;
+  background: rgba(255, 255, 255, 0.14) !important;
   color: #fff;
   font-weight: 600;
   box-shadow: none;
@@ -1700,13 +1969,14 @@ export default {
   overflow: hidden;
 }
 
-.main-main:has(.main-home) {
+.main-main.is-showing-home {
   margin: 10px 12px 10px 10px;
   border: 1px solid #b7d0d8;
   border-radius: 16px;
   background: #f7fbfc;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6) inset;
 }
+
 
 .main-placeholder {
   flex: 1;
@@ -1782,7 +2052,7 @@ export default {
   overflow: hidden;
 }
 
-.main-panel:has(.main-home) {
+.main-panel.is-home {
   border: 0;
   background: transparent;
 }
@@ -1792,6 +2062,7 @@ export default {
   height: 100%;
   border: 0;
   display: block;
+  background: #fff;
   background: #fff;
 }
 
@@ -2232,7 +2503,7 @@ export default {
 </style>
 
 <style>
-/* 管理中心：Dashboard 壳层（深侧栏 + 浅内容区） */
+/* 管理中心：左侧栏通顶 + 右侧顶栏页签 */
 .main-paper-theme.fv-auth-shell-page,
 .main-paper-theme .fv-auth-shell,
 .main-paper-theme .fv-auth-shell-body {
@@ -2241,89 +2512,185 @@ export default {
   min-height: 0;
   overflow: hidden;
 }
-.main-paper-theme .page-header {
-  background: #ffffff;
-  border-bottom: 1px solid #d8e6ec;
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 1px 3px rgba(15, 23, 42, 0.04);
-  padding: 10px 20px;
-  min-height: 56px;
-  gap: 16px;
+.main-paper-theme .fv-auth-shell-body {
   position: relative;
 }
-.main-paper-theme .page-header .title {
-  flex-shrink: 0;
-  margin: 0;
-}
-.main-paper-theme.main-has-out-th-embed .page-header .header-extra {
-  position: static;
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 0;
-  overflow: visible;
-}
-.main-header-status-center {
+.main-paper-theme .page-header {
   position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 1;
-  max-width: min(720px, calc(100vw - 360px));
-  pointer-events: none;
-}
-.main-header-status-center > * {
-  pointer-events: auto;
-}
-.main-out-th-guide-btn {
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid #1f9a8c;
-  border-radius: 8px;
-  background: linear-gradient(180deg, #3dd4c4 0%, #2db8a8 100%);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 0.02em;
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgba(45, 184, 168, 0.28);
-  white-space: nowrap;
-}
-.main-out-th-guide-btn:hover {
-  background: linear-gradient(180deg, #4de0d0 0%, #32c4b4 100%);
-  color: #fff;
+  top: 0;
+  left: var(--main-side-offset, 260px);
+  right: 0;
+  z-index: 100;
+  box-sizing: border-box;
+  height: var(--main-topbar-h, 44px);
+  min-height: var(--main-topbar-h, 44px);
+  padding: 0 12px 0 8px;
+  gap: 8px;
+  background: #ffffff;
+  border-bottom: 1px solid #d8e6ec;
+  box-shadow: none;
+  transition: left 0.2s ease;
+  overflow: hidden;
+  isolation: isolate;
 }
 .main-paper-theme .page-header .title {
-  color: #0d4d5b;
-  border-left: 4px solid #149eae !important;
-  font-size: 25px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  padding-left: 14px;
-  line-height: 1.1;
+  display: none;
 }
 .main-paper-theme .page-header .header-leading {
-  margin-left: 8px;
-  padding-left: 10px;
-  border-left-color: #e2e8f0;
+  margin-left: 0;
+  padding-left: 0;
+  border-left: none;
+  order: 2;
 }
 .main-paper-theme .page-header .header-extra {
-  justify-content: flex-end;
-  padding: 0 4px 0 0;
+  order: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-start;
+  padding: 0;
+  overflow: visible;
+  position: relative;
+}
+.main-paper-theme .page-header .header-user {
+  order: 3;
+}
+.main-header-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+.main-tab-strip-scroll {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.main-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 112px;
+  height: 30px;
+  margin-bottom: 0;
+  padding: 0 8px 0 10px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: #5f7280;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex: 0 1 auto;
+  font-family: inherit;
+}
+.main-tab:hover {
+  color: #1a5562;
+  background: rgba(20, 158, 174, 0.08);
+}
+.main-tab.is-active {
+  color: #0f6f7c;
+  background: #fff;
+  border-color: #d8e6ec;
+  font-weight: 600;
+  box-shadow: 0 1px 0 #fff;
+}
+/* 工作台与系统纸色底一致（非白色内容页） */
+.main-tab.is-home {
+  background: var(--main-paper, #f5f7f9);
+  border-color: #d8e6ec;
+  color: #3d5a66;
+}
+.main-tab.is-home:hover {
+  background: #eef2f5;
+  color: #1a5562;
+}
+.main-tab.is-home.is-active {
+  background: var(--main-paper, #f5f7f9);
+  border-color: #d8e6ec;
+  color: #0f6f7c;
+  box-shadow: 0 1px 0 var(--main-paper, #f5f7f9);
+}
+.main-tab-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.main-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: #8b9ba6;
+  font-size: 14px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.main-tab-close:hover {
+  color: #1a5562;
+  background: rgba(15, 61, 74, 0.08);
+}
+.main-paper-theme .main-root {
+  padding-top: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.main-paper-theme .main-side {
+  position: relative;
+  z-index: 110;
+}
+.main-paper-theme .main-main {
+  padding-top: var(--main-topbar-h, 40px);
+  box-sizing: border-box;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  z-index: 1;
+}
+.main-paper-theme .main-panel {
+  position: relative;
+  z-index: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.main-paper-theme .main-embed {
+  position: relative;
+  z-index: 0;
+}
+.main-paper-theme .user-avatar,
+.main-paper-theme .user-avatar-img {
+  width: 26px;
+  height: 26px;
 }
 .main-paper-theme .user-avatar {
   background: #149eae !important;
-  width: 30px;
-  height: 30px;
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 650;
+}
+.main-paper-theme .user-avatar-img {
+  border: 1px solid #dbe9ee;
+  background: #fff;
 }
 .main-paper-theme .user-name {
   color: #1d3b46;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
 }
+.main-paper-theme .user-role {
+  font-size: 10px;
+}
 .main-paper-theme .user-trigger {
-  padding: 3px 8px 3px 3px;
-  gap: 8px;
+  padding: 2px 6px 2px 2px;
+  gap: 6px;
   border-radius: 999px;
   background: #eef6f8;
   border: 1px solid #dbe9ee;

@@ -148,6 +148,13 @@
                   <span class="mono">{{ shortSha(row.gitCommit) }}</span>
                 </template>
               </el-table-column>
+              <el-table-column label="已上传Git" width="100">
+                <template #default="{ row }">
+                  <span v-if="row.gitFilesUploaded === true" class="dv-git-yes">是</span>
+                  <span v-else-if="row.gitFilesUploaded === false" class="dv-git-no">否</span>
+                  <span v-else>—</span>
+                </template>
+              </el-table-column>
               <el-table-column prop="builtBy" label="构建者" width="100" />
               <el-table-column label="组件" width="180">
                 <template #default="{ row }">
@@ -258,8 +265,21 @@
               <div class="dv-notify-actions">
                 <el-button type="primary" :loading="notifySaving" @click="saveNotify">保存配置</el-button>
                 <el-button :loading="notifyTesting" @click="testNotify">测试私信</el-button>
+                <el-button
+                  type="warning"
+                  plain
+                  :loading="notifyResending"
+                  :disabled="!activeVersion"
+                  @click="resendDeployNotify"
+                >
+                  补发当前版本私信
+                </el-button>
                 <el-button link @click="loadNotifyConfig">刷新</el-button>
               </div>
+              <p class="dv-notify-hint">
+                说明：用 <code>ubuntu-run</code> 脚本部署成功后也会发私信（后端启动时消费 pending）。
+                若刚才脚本部署未收到，可点「补发当前版本私信」。
+              </p>
             </div>
             <ul v-if="notifyResolved.length" class="dv-notify-status">
               <li v-for="r in notifyResolved" :key="r.username">
@@ -351,6 +371,7 @@ export default {
       notifySaving: false,
       notifyTesting: false,
       notifyConfig: {
+      notifyResending: false,
         environmentIsUbuntuProd: false,
         dmReady: false
       },
@@ -494,17 +515,88 @@ export default {
       const row = (this.releases || []).find((r) => r && r.version === version)
       return row && row.builtAt ? String(row.builtAt) : ''
     },
+    async resendDeployNotify() {
+      const version = this.activeVersion
+      if (!version) {
+        this.$message.warning('当前无运行版本')
+        return
+      }
+      if (!this.notifyConfig.environmentIsUbuntuProd) {
+        this.$message.warning('当前不是 Ubuntu 正式环境，补发不会真正发送')
+      }
+      let gitUploaded
+      try {
+        gitUploaded = await this.confirmGitUploaded(version)
+      } catch (e) {
+        if (e?.code === 'USER_ABORT') return
+        this.$message.error(e?.message || '已取消')
+        return
+      }
+      this.notifyResending = true
+      try {
+        this.pendingGitFilesUploaded = gitUploaded
+        this.switchFromVersion = this.switchFromVersion || ''
+        await this.fireDeployNotify('switch', version)
+        if (this.notifyConfig.environmentIsUbuntuProd) {
+          this.$message.success(`已请求补发私信（版本 ${version}）`)
+        } else {
+          this.$message.info('已调用补发接口；非 Ubuntu 正式环境会被跳过')
+        }
+      } catch (e) {
+        this.$message.error(e.message || '补发失败')
+      } finally {
+        this.notifyResending = false
+        this.pendingGitFilesUploaded = null
+      }
+    },
+    findReleaseGitUploaded(version) {
+      if (!version) return null
+      const row = (this.releases || []).find((r) => r && r.version === version)
+      if (!row || row.gitFilesUploaded === undefined || row.gitFilesUploaded === null) return null
+      return !!row.gitFilesUploaded
+    },
+    /** 切换/回滚前确认 Git 上传状态，写入私信；关闭对话框则中止操作 */
+    async confirmGitUploaded(version) {
+      const known = this.findReleaseGitUploaded(version)
+      let tip = '请确认本次部署相关文件是否已全部上传 Git（将写入飞书私信提醒）。'
+      if (known === true) {
+        tip = '构建记录显示：当时工作区干净且已推送。请再确认是否「已全部上传」。'
+      } else if (known === false) {
+        tip = '构建记录显示：当时有未提交或未推送改动。请再确认是否「未上传」。'
+      }
+      try {
+        await this.$confirm(tip, 'Git 上传确认', {
+          type: 'warning',
+          distinguishCancelAndClose: true,
+          confirmButtonText: '已全部上传',
+          cancelButtonText: '未上传'
+        })
+        return true
+      } catch (action) {
+        if (action === 'cancel') return false
+        const err = new Error('已取消')
+        err.code = 'USER_ABORT'
+        throw err
+      }
+    },
     async fireDeployNotify(action, version) {
       try {
         const fromVersion = this.switchFromVersion || ''
+        let gitFilesUploaded = this.pendingGitFilesUploaded
+        if (gitFilesUploaded === null || gitFilesUploaded === undefined) {
+          gitFilesUploaded = this.findReleaseGitUploaded(version)
+        }
         await notifyDeployDeployed({
           action: action === 'rollback' ? 'rollback' : 'switch',
           version,
           fromVersion,
-          fromBuiltAt: this.findReleaseBuiltAt(fromVersion)
+          fromBuiltAt: this.findReleaseBuiltAt(fromVersion),
+          gitFilesUploaded
         })
       } catch (e) {
         console.warn('部署私信跳过/失败', e)
+      } finally {
+        this.pendingGitFilesUploaded = null
       }
     },
     compareBuiltAt(a, b) {
@@ -633,6 +725,16 @@ export default {
         return
       }
       this.activating = agentOnly ? version + ':agent' : version
+      let gitUploaded
+      try {
+        gitUploaded = await this.confirmGitUploaded(version)
+      } catch (e) {
+        if (e?.code === 'USER_ABORT') return
+        this.$message.error(e?.message || '已取消')
+        return
+      }
+      this.pendingGitFilesUploaded = gitUploaded
+      this.activating = agentOnly ? version + ':agent' : version
       try {
         const result = await activateDeployVersion(version, agentOnly)
         if (result?.pending) {
@@ -650,6 +752,7 @@ export default {
       } finally {
         this.endSwitchProgress()
         this.activating = ''
+        this.pendingGitFilesUploaded = null
       }
     },
     async doRollback() {
@@ -659,9 +762,18 @@ export default {
       } catch {
         return
       }
+      const target = this.lastSuccessVersion
+      let gitUploaded
+      try {
+        gitUploaded = await this.confirmGitUploaded(target)
+      } catch (e) {
+        if (e?.code === 'USER_ABORT') return
+        this.$message.error(e?.message || '已取消')
+        return
+      }
+      this.pendingGitFilesUploaded = gitUploaded
       this.rolling = true
       try {
-        const target = this.lastSuccessVersion
         const result = await rollbackDeployVersion()
         if (result?.pending && target) {
           this.beginSwitchProgress(target, 'rollback')
@@ -678,6 +790,7 @@ export default {
       } finally {
         this.endSwitchProgress()
         this.rolling = false
+        this.pendingGitFilesUploaded = null
       }
     },
     async doMarkSuccess(version) {
@@ -824,6 +937,8 @@ export default {
 .dv-notify-status .ok { color: #67a35f; }
 .dv-notify-status .bad { color: #c45656; }
 .dv-health-grid { display: flex; gap: 24px; flex-wrap: wrap; }
+.dv-git-yes { color: #67a35f; font-weight: 600; }
+.dv-git-no { color: #c45656; font-weight: 600; }
 .dv-health-item { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .dv-tag { margin-left: 6px; vertical-align: middle; }
 .dv-empty-hint {

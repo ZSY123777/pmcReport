@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.poi.config.DeployVersionProperties;
 import com.poi.deploy.LocalDeployVersionReader;
 import com.poi.entity.FileVaultUser;
 import com.poi.feishu.FeishuOpenApiClient;
@@ -19,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -40,6 +42,7 @@ import java.util.concurrent.Executors;
 public class DeployNotifyConfigService {
 
     private static final Path CONFIG_PATH = Paths.get("./data/deploy-notify.json");
+    private static final String PENDING_FILE_NAME = "deploy-notify-pending.json";
     private static final ZoneId ZONE_BEIJING = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -59,6 +62,8 @@ public class DeployNotifyConfigService {
     private LocalDeployVersionReader localDeployVersionReader;
     @Autowired
     private DeployVersionService deployVersionService;
+    @Autowired
+    private DeployVersionProperties deployVersionProperties;
 
     public Map<String, Object> getConfigView() {
         NotifyConfig cfg = load();
@@ -89,9 +94,11 @@ public class DeployNotifyConfigService {
      * 部署完成私信（仅 Ubuntu 正式环境；Windows 本地中控跳过）。
      * 异步发送，不阻塞切换接口。
      * @param fromBuiltAt 上个版本构建/更新时间；空则按 fromVersion 从 releases 反查
+     * @param gitFilesUploaded 本次文件是否已全部上传 git；空则按目标版本 manifest 反查
      */
     public Map<String, Object> notifyDeployedAsync(String action, String version,
                                                     String fromVersion, String fromBuiltAt,
+                                                    Boolean gitFilesUploaded,
                                                     String operator) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (!isUbuntuProdEnvironment()) {
@@ -111,19 +118,100 @@ public class DeployNotifyConfigService {
             return out;
         }
         String previousBuiltAt = resolvePreviousBuiltAt(fromVersion, fromBuiltAt);
-        String text = buildText(action, previousBuiltAt, operator);
+        Boolean gitUploaded = resolveGitFilesUploaded(version, gitFilesUploaded);
+        String text = buildText(action, previousBuiltAt, gitUploaded, operator);
         out.put("queued", true);
         out.put("recipients", cfg.getRecipientUsernames());
         out.put("previousBuiltAt", previousBuiltAt);
+        out.put("gitFilesUploaded", gitUploaded);
         notifyExecutor.execute(() -> {
             try {
                 Map<String, Object> result = sendToConfigured(text, cfg.getRecipientUsernames());
-                log.info("部署私信完成 action={} version={} result={}", action, version, result);
+                log.info("部署私信完成 action={} version={} gitUploaded={} result={}",
+                        action, version, gitUploaded, result);
             } catch (Exception e) {
                 log.warn("部署私信异常 action={} version={}: {}", action, version, e.getMessage());
             }
         });
         return out;
+    }
+
+    /**
+     * 启动时消费 ubuntu-run 落盘的 pending（仅 Ubuntu 正式环境）。
+     * 成功发送后删除 pending，避免重复。
+     */
+    public Map<String, Object> consumePendingNotifyIfAny() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (!isUbuntuProdEnvironment()) {
+            out.put("skipped", true);
+            out.put("reason", "非 Ubuntu 正式环境");
+            return out;
+        }
+        Path pending = resolvePendingPath();
+        if (!Files.isRegularFile(pending)) {
+            out.put("skipped", true);
+            out.put("reason", "无 pending");
+            return out;
+        }
+        try {
+            String raw = Files.readString(pending, StandardCharsets.UTF_8);
+            JSONObject json = JSON.parseObject(raw);
+            if (json == null || json.isEmpty()) {
+                Files.deleteIfExists(pending);
+                out.put("skipped", true);
+                out.put("reason", "pending 为空");
+                return out;
+            }
+            String action = textOr(json, "action", "switch");
+            String version = textOr(json, "version", "");
+            String fromVersion = textOr(json, "fromVersion", "");
+            String fromBuiltAt = textOr(json, "fromBuiltAt", "");
+            String operator = textOr(json, "operator", "ubuntu-run");
+            Boolean gitUploaded = null;
+            if (json.containsKey("gitFilesUploaded") && json.get("gitFilesUploaded") != null) {
+                gitUploaded = json.getBoolean("gitFilesUploaded");
+            }
+            // 先挪走，避免启动重试重复发
+            Path done = pending.resolveSibling(PENDING_FILE_NAME + ".done");
+            try {
+                Files.move(pending, done, StandardCopyOption.REPLACE_EXISTING);
+            } catch (Exception moveEx) {
+                Files.deleteIfExists(pending);
+                done = null;
+            }
+            Map<String, Object> queued = notifyDeployedAsync(
+                    action, version, fromVersion, fromBuiltAt, gitUploaded, operator);
+            out.putAll(queued);
+            out.put("consumedPending", true);
+            out.put("version", version);
+            if (done != null) {
+                try {
+                    Files.deleteIfExists(done);
+                } catch (Exception ignored) {
+                }
+            }
+            log.info("已消费部署私信 pending version={} queued={}", version, queued);
+            return out;
+        } catch (Exception e) {
+            log.warn("消费部署私信 pending 失败 path={}: {}", pending, e.getMessage());
+            out.put("error", e.getMessage());
+            return out;
+        }
+    }
+
+    private Path resolvePendingPath() {
+        if (deployVersionProperties != null && StringUtils.hasText(deployVersionProperties.getDeployDir())) {
+            return Paths.get(deployVersionProperties.getDeployDir().trim(), "data", PENDING_FILE_NAME);
+        }
+        return Paths.get("./data", PENDING_FILE_NAME);
+    }
+
+    private static String textOr(JSONObject json, String key, String fallback) {
+        if (json == null || !json.containsKey(key) || json.get(key) == null) {
+            return fallback;
+        }
+        String v = json.getString(key);
+        return StringUtils.hasText(v) ? v.trim() : fallback;
     }
 
     /** 测试私信：发给当前配置的收件人（不限环境，便于本地联调）。 */
@@ -136,7 +224,8 @@ public class DeployNotifyConfigService {
                 + "类型：连通性测试\n"
                 + "操作人：" + (StringUtils.hasText(operator) ? operator : "—") + "\n"
                 + "时间：" + LocalDateTime.now(ZONE_BEIJING).format(TIME_FMT) + "\n"
-                + "说明：正式切换时仅在 Ubuntu 环境发送。";
+                + "Git：本次文件已全部上传git（测试样例）\n"
+                + "说明：正式切换时仅在 Ubuntu 环境发送；正式私信会标明是否已上传 git。";
         return sendToConfigured(text, cfg.getRecipientUsernames());
     }
 
@@ -190,7 +279,7 @@ public class DeployNotifyConfigService {
         return out;
     }
 
-    private String buildText(String action, String previousBuiltAt, String operator) {
+    private String buildText(String action, String previousBuiltAt, Boolean gitFilesUploaded, String operator) {
         String act = "rollback".equalsIgnoreCase(action) ? "回滚" : "切换";
         StringBuilder sb = new StringBuilder();
         sb.append("【系统部署通知】\n");
@@ -200,8 +289,64 @@ public class DeployNotifyConfigService {
                 .append(StringUtils.hasText(previousBuiltAt) ? previousBuiltAt.trim() : "—")
                 .append("\n");
         sb.append("操作人：").append(StringUtils.hasText(operator) ? operator.trim() : "—").append("\n");
-        sb.append("时间：").append(LocalDateTime.now(ZONE_BEIJING).format(TIME_FMT));
+        sb.append("时间：").append(LocalDateTime.now(ZONE_BEIJING).format(TIME_FMT)).append("\n");
+        sb.append("Git：").append(formatGitUploadReminder(gitFilesUploaded));
         return sb.toString();
+    }
+
+    private static String formatGitUploadReminder(Boolean gitFilesUploaded) {
+        if (Boolean.TRUE.equals(gitFilesUploaded)) {
+            return "本次文件已全部上传git";
+        }
+        if (Boolean.FALSE.equals(gitFilesUploaded)) {
+            return "本次部署文件未上传git";
+        }
+        return "本次部署文件未上传git（未确认）";
+    }
+
+    private Boolean resolveGitFilesUploaded(String version, Boolean fromRequest) {
+        if (fromRequest != null) {
+            return fromRequest;
+        }
+        if (!StringUtils.hasText(version)) {
+            return null;
+        }
+        try {
+            Map<String, Object> overview = deployVersionService.overview();
+            Object releasesObj = overview == null ? null : overview.get("releases");
+            if (!(releasesObj instanceof List)) {
+                return null;
+            }
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> releases = (List<Map<String, Object>>) releasesObj;
+            String want = version.trim();
+            for (Map<String, Object> row : releases) {
+                if (row == null) {
+                    continue;
+                }
+                Object ver = row.get("version");
+                if (ver == null || !want.equals(String.valueOf(ver).trim())) {
+                    continue;
+                }
+                Object flag = row.get("gitFilesUploaded");
+                if (flag instanceof Boolean) {
+                    return (Boolean) flag;
+                }
+                if (flag != null && StringUtils.hasText(String.valueOf(flag))) {
+                    String t = String.valueOf(flag).trim();
+                    if ("true".equalsIgnoreCase(t) || "1".equals(t) || "yes".equalsIgnoreCase(t)) {
+                        return true;
+                    }
+                    if ("false".equalsIgnoreCase(t) || "0".equals(t) || "no".equalsIgnoreCase(t)) {
+                        return false;
+                    }
+                }
+                return null;
+            }
+        } catch (Exception e) {
+            log.warn("反查 gitFilesUploaded 失败 version={}: {}", version, e.getMessage());
+        }
+        return null;
     }
 
     private String resolvePreviousBuiltAt(String fromVersion, String fromBuiltAt) {
