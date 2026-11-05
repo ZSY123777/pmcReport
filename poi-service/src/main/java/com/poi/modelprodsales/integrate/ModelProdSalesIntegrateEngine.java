@@ -429,6 +429,10 @@ public class ModelProdSalesIntegrateEngine {
             List<String> finalSheets = ModelProdSalesFinalWorkbookTrimSupport.trimToProdSalesAndOutputs(
                     wb, formulaMode, integrateLog);
             integrateLog.endStep("裁剪最终工作簿 Sheet");
+            integrateLog.beginStep("项目/汇总标签色 + 项目隐藏1-12行并冻结表头");
+            ModelProdSalesSheetTabColors.applyProjectAndSummary(wb);
+            ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(wb);
+            integrateLog.endStep("项目/汇总标签色 + 项目隐藏1-12行并冻结表头");
             integrateLog.beginStep("项目瓶颈物料当月及之后周置灰锁定");
             int lockedBottleneck = ModelProdSalesProjectBottleneckRollupSupport.grayLockCurrentAndLaterWeeks(
                     ModelProdSalesConstants.findProjectSummarySheet(wb),

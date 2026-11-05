@@ -21,6 +21,8 @@ class ModelProdSalesGroupSummarySupportTest {
 
     @Test
     void buildFromSummary_insertsDiffRows_withRelativeFormulas() throws Exception {
+        java.time.YearMonth prev = ModelProdSalesLayout.periodAnchor();
+        ModelProdSalesLayout.setPeriodAnchor(java.time.YearMonth.of(2026, 6));
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             Map<String, String> fixed = new LinkedHashMap<String, String>();
             fixed.put("部门", "RD");
@@ -102,7 +104,107 @@ class ModelProdSalesGroupSummarySupportTest {
                     "集团汇总扩项后项目信息列应按 10 行合并");
             assertEquals("RD", group.getRow(groupDataStart).getCell(0).getStringCellValue());
             assertEquals("RD", group.getRow(groupDataStart + 9).getCell(0).getStringCellValue());
+
+            // 周列（AT 起）应被删除/隐藏，表头无周日期
+            java.time.YearMonth anchor = ModelProdSalesLayout.periodAnchor();
+            java.util.List<Integer> years = com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport
+                    .yearsCoveringRollingWindow(anchor);
+            ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
+            assertTrue(cols.weekStart() >= 45, "weekStart 应对齐 AT(=45)");
+            assertTrue(group.isColumnHidden(cols.weekStart()), "周列起始应 hidden");
+            Row header = group.getRow(ModelProdSalesLayout.groupSummaryHeaderRow0());
+            assertNotNull(header);
+            Cell weekHeader = header.getCell(cols.weekStart());
+            assertTrue(weekHeader == null || weekHeader.getCellType() == CellType.BLANK
+                            || (weekHeader.getCellType() == CellType.STRING
+                            && (weekHeader.getStringCellValue() == null
+                            || weekHeader.getStringCellValue().trim().isEmpty())),
+                    "周列表头应已清空");
+
+            // 库存列暂不 SUM（会话撤回）
+            int wipCol = ModelProdSalesLayout.colWipModule();
+            Cell wip = group.getRow(groupDataStart).getCell(wipCol);
+            if (wip != null && wip.getCellType() == CellType.FORMULA) {
+                assertFalse(wip.getCellFormula().toUpperCase().contains("SUMIFS"),
+                        "库存列不应再写 SUMIFS");
+            }
+
+            // 顶部 Total 桥接列 = SUM(月列)
+            Cell topTotal = group.getRow(1).getCell(cols.bridgeTotalCol());
+            assertNotNull(topTotal);
+            assertEquals(CellType.FORMULA, topTotal.getCellType());
+            assertTrue(topTotal.getCellFormula().toUpperCase().contains("SUM"),
+                    topTotal.getCellFormula());
+
+            // 列组合：近窗可见；历史折叠；+/- 在近窗首月，不在 AT
+            org.apache.poi.xssf.usermodel.XSSFSheet xssf =
+                    (org.apache.poi.xssf.usermodel.XSSFSheet) group;
+            assertTrue(xssf.getDisplayGuts(), "集团汇总应显示列大纲 +/-");
+            assertFalse(group.isColumnHidden(cols.monthEnd()), "近窗月列应可见");
+            assertFalse(group.isColumnHidden(cols.bridgeTotalCol()), "Total 列应可见");
+            assertTrue(group.isColumnHidden(cols.weekStart()), "AT 周列应 hidden");
+            assertFalse(ModelProdSalesColumnGrouping.isGroupCollapsed(xssf, cols.weekStart()),
+                    "AT 上不应挂折叠号");
+
+            // 年份窗可能含 2026+2027；取锚点年 1 月
+            int yearIdx = years.indexOf(2026);
+            assertTrue(yearIdx >= 0, "应含 2026");
+            int jan = cols.monthCol(yearIdx, 1);
+            assertTrue(cols.isHistoryBeforeAnchor(jan), "2026-01 应为历史");
+            assertTrue(group.isColumnHidden(jan), "历史月默认折叠隐藏");
+
+            int june = cols.monthCol(yearIdx, 6);
+            assertFalse(cols.isHistoryBeforeAnchor(june), "2026-06 应为近窗");
+            assertFalse(group.isColumnHidden(june), "近窗月应可见");
+            assertTrue(ModelProdSalesColumnGrouping.isGroupCollapsed(xssf, june),
+                    "历史组 +/- 应挂在第一个近窗月上");
+        } finally {
+            if (prev != null) {
+                ModelProdSalesLayout.setPeriodAnchor(prev);
+            } else {
+                ModelProdSalesLayout.clearPeriodAnchor();
+            }
         }
+    }
+
+    @Test
+    void sheetTabColors_projectAndSummary_useArgbLightGray() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            wb.createSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
+            wb.createSheet("2000");
+            ModelProdSalesSheetTabColors.applyProjectAndSummary(wb);
+
+            org.apache.poi.xssf.usermodel.XSSFSheet project =
+                    (org.apache.poi.xssf.usermodel.XSSFSheet) wb.getSheet(
+                            ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            org.apache.poi.xssf.usermodel.XSSFSheet summary =
+                    (org.apache.poi.xssf.usermodel.XSSFSheet) wb.getSheet(
+                            ModelProdSalesConstants.SUMMARY_SHEET_NAME);
+            org.apache.poi.xssf.usermodel.XSSFSheet plant =
+                    (org.apache.poi.xssf.usermodel.XSSFSheet) wb.getSheet("2000");
+
+            assertNotNull(project.getTabColor(), "项目页签应有颜色");
+            assertNotNull(summary.getTabColor(), "汇总页签应有颜色");
+            byte[] rgb = project.getTabColor().getRGB();
+            assertNotNull(rgb);
+            // getRGB 可能返回 3 或 4 字节；末三字节应为 D9D9D9
+            int n = rgb.length;
+            assertEquals((byte) 0xD9, rgb[n - 3]);
+            assertEquals((byte) 0xD9, rgb[n - 2]);
+            assertEquals((byte) 0xD9, rgb[n - 1]);
+            assertTrue(plant.getTabColor() == null
+                            || plant.getCTWorksheet().getSheetPr() == null
+                            || !plant.getCTWorksheet().getSheetPr().isSetTabColor(),
+                    "厂别页签不应被标浅灰");
+        }
+    }
+
+    @Test
+    void thousandFormat_isIntegerWithoutDecimalPoint() {
+        String fmt = com.poi.modelprodsales.ModelProdSalesExcelUtils.NUM_FORMAT_THOUSAND_DASH;
+        assertTrue(fmt.startsWith("#,##0"));
+        assertFalse(fmt.contains("."), "非百分比数量格不显示小数点: " + fmt);
     }
 
     @Test

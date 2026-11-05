@@ -11,7 +11,9 @@ import com.poi.modelprodsales.integrate.ModelProdSalesGroupSummarySupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnMap;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesProjectBottleneckRollupSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetBuilder;
+import com.poi.modelprodsales.integrate.ModelProdSalesSheetTabColors;
 import com.poi.modelprodsales.integrate.ModelProdSalesStyles;
 import com.poi.modelprodsales.integrate.ModelProdSalesVisualGroupSupport;
 import org.apache.poi.ss.usermodel.Cell;
@@ -92,6 +94,13 @@ public final class ModelProdSalesRollupEngine {
                 ensureGroupSummarySheet(output, warnings);
                 orderSheets(output);
                 applyStandardHeaderAndViews(output, period);
+                // 集团汇总：叠表后重写 Total 范围 / 只要月度；公式·纯数据均保留活公式
+                Sheet groupSheet = output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+                if (groupSheet != null) {
+                    ModelProdSalesGroupSummarySupport.finalizeExisting(groupSheet);
+                }
+                ModelProdSalesSheetTabColors.applyProjectAndSummary(output);
+                ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(output);
                 ModelProdSalesPercentSupport.applyYieldIntegerDisplay(output);
                 output.write(bytes);
                 List<String> sheetNames = sheetNames(output);
@@ -685,10 +694,9 @@ public final class ModelProdSalesRollupEngine {
                         || ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                     ModelProdSalesSheetBuilder.applyStandardHeaderAndColumnView(sheet, years, sharedStyles);
                 } else if (ModelProdSalesConstants.isGroupSummarySheetName(name)) {
-                    // 集团汇总行布局已下移，只刷列组合 + 按「汇总」规则重刷边框，勿重写表头/TopTotal
+                    // 集团汇总：月视图 + Total 范围重写在 finalizeExisting；此处仅占位避免旧逻辑冲掉
                     ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
-                    ModelProdSalesColumnGrouping.applyForGroupSummary(sheet, cols);
-                    ModelProdSalesGroupSummarySupport.repaintBordersAfterLayout(sheet, cols);
+                    ModelProdSalesColumnGrouping.applyCombo2MonthView(sheet, cols);
                 } else if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
                     // 叠表可能保留跨表公式：只重刷列大纲，禁止 realign 重写数据格（会冲掉公式）
                     ModelProdSalesPersonalDateTemplateSupport.reapplyFillColumnOutline(sheet, period);

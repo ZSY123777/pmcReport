@@ -185,7 +185,13 @@
                 :title="currentTitle"
                 @load="onEmbedFrameLoad"
               />
-              <div v-if="!embedSrc" class="main-home">
+              <div v-else-if="showingPending" class="pending-page">
+                <div class="pending-card">
+                  <h2>功能待开发</h2>
+                  <p class="pending-note">「{{ currentItem.desc || currentItem.label }}」已加入菜单，功能尚未上线。</p>
+                </div>
+              </div>
+              <div v-else class="main-home">
                 <div class="home-stage">
                   <section v-if="canShowOutThHome" class="home-forms" aria-label="外发表单">
                     <span class="home-forms-label">
@@ -354,7 +360,8 @@ export default {
           )
         }
         if (item.pageKey === 'pvaUpload' && !this.canOpenPvaUpload) return false
-        if (!this.authIsManager && visible && item.pageKey
+        // 菜单配置新增的页面不在权限目录里，登录后按侧栏配置直接显示
+        if (!item.custom && !this.authIsManager && visible && item.pageKey
             && !this.canShowPortalItem(item.pageKey, visible)) {
           return false
         }
@@ -447,15 +454,28 @@ export default {
       if (this.activeGroupIndex < 0 || this.activeItemIndex < 0) return null
       return this.resolveMenuItem(this.activeGroupIndex, this.activeSectionIndex, this.activeItemIndex)
     },
+    showingPending() {
+      return !!(this.currentItem && this.currentItem.custom)
+    },
+    pendingDetail() {
+      const item = this.currentItem
+      if (!item) return ''
+      const label = String(item.label || '').trim()
+      const desc = String(item.desc || '').trim()
+      return label && label !== desc ? label : ''
+    },
     currentTitle() {
+      if (this.showingPending) return this.currentItem?.desc || this.currentItem?.label || '功能待开发'
       if (!this.embedSrc) return '工作台'
       return this.currentItem?.desc || '模块'
     },
     shellTitle() {
+      if (this.showingPending) return this.currentItem?.desc || this.currentItem?.label || '功能待开发'
       if (!this.embedSrc) return '物料组管理系统'
       return this.currentItem?.label || this.currentItem?.desc || '模块'
     },
     currentDesc() {
+      if (this.showingPending) return this.pendingDetail
       if (!this.embedSrc) return ''
       return this.currentItem?.label || this.currentItem?.hint || ''
     },
@@ -1096,6 +1116,11 @@ export default {
       this.activeGroupIndex = gi
       this.activeSectionIndex = si
       this.activeItemIndex = ii
+      if (item.custom) {
+        this.embedSrc = ''
+        this.persistLastPage(item.path || `pending:${item.id}`)
+        return
+      }
       this.embedSrc = this.buildEmbedPath(item.path)
       this.persistLastPage(item.path)
     },
@@ -1768,6 +1793,43 @@ export default {
   border: 0;
   display: block;
   background: #fff;
+}
+
+.pending-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 20px;
+  background:
+    radial-gradient(520px 280px at 50% 0%, rgba(214, 236, 246, 0.95), transparent 70%),
+    #f7fbfc;
+}
+
+.pending-card {
+  width: min(420px, 100%);
+  text-align: center;
+  padding: 36px 28px 32px;
+  border: 1px solid #d5e6ec;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(26, 109, 128, 0.08);
+}
+
+.pending-card h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  color: #1f4f5c;
+  letter-spacing: 0.04em;
+}
+
+.pending-note {
+  margin: 14px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #8aa0a8;
 }
 
 .main-home {

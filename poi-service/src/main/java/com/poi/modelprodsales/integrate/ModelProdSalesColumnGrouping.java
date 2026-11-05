@@ -2,6 +2,7 @@ package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 
+import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol;
@@ -75,16 +76,137 @@ public final class ModelProdSalesColumnGrouping {
     }
 
     /**
-     * 「集团汇总」列组合 + 行大纲（顶部 Total 多 2 行后周分组/表头下移）。
+     * 「集团汇总」列组合（只要月，不要周）：
+     * <ul>
+     *   <li>L1：项目信息 A–R（+/- 落在 S，与厂别一致）</li>
+     *   <li>L2：仅「锚点月之前」的历史月 — 默认折叠；+/- 落在<strong>第一个近窗月</strong>（可见列）</li>
+     *   <li>锚点月及之后的月 + Total + 备注：不进大纲，默认始终可见</li>
+     *   <li>周列：不进大纲、宽 0、hidden（避免「-」落在 AT）</li>
+     * </ul>
      */
     public static void applyForGroupSummary(Sheet sheet, ModelProdSalesColumnMap cols) {
-        applyView(sheet, cols, ViewMode.WEEK_FOCUS);
-        if (!(sheet instanceof XSSFSheet)) {
+        if (!(sheet instanceof XSSFSheet) || cols == null) {
             return;
         }
+        XSSFSheet xssf = (XSSFSheet) sheet;
+        xssf.setDisplayGuts(true);
+        ensureOutlinePr(xssf);
+        rebuildGroupSummaryOutlines(xssf, cols);
         int weekGroup0 = ModelProdSalesLayout.groupSummaryWeekGroupRow0();
         int header0 = ModelProdSalesLayout.groupSummaryHeaderRow0();
-        rebuildTopBlankRowOutline((XSSFSheet) sheet, true, weekGroup0 - 1, weekGroup0, header0);
+        rebuildTopBlankRowOutline(xssf, true, weekGroup0 - 1, weekGroup0, header0);
+        xssf.setDisplayGuts(true);
+        ensureOutlinePr(xssf);
+    }
+
+    /**
+     * 集团汇总专用列大纲。近窗月/Total/备注不加 outlineLevel，
+     * 这样 summaryRight 的 +/- 不会落到 AT（周列）上。
+     */
+    private static void rebuildGroupSummaryOutlines(XSSFSheet sheet, ModelProdSalesColumnMap cols) {
+        CTWorksheet ct = sheet.getCTWorksheet();
+        while (ct.sizeOfColsArray() > 0) {
+            ct.removeCols(0);
+        }
+        CTCols ctCols = ct.addNewCols();
+        int bridgeEnd = cols.bridgeEnd();
+        int firstHistoryMonth = firstHistoryMonthCol(cols);
+        int firstNearMonth = firstMonthColOnOrAfterAnchor(cols);
+
+        for (int c = 0; c <= bridgeEnd; c++) {
+            CTCol col = ctCols.addNewCol();
+            long excelCol = c + 1L;
+            col.setMin(excelCol);
+            col.setMax(excelCol);
+            int width = ModelProdSalesColumnWidths.widthFor(c, cols);
+            col.setWidth((double) width / 256);
+            col.setCustomWidth(true);
+
+            if (ModelProdSalesLayout.isDefaultHiddenFixedCol(c)) {
+                col.setHidden(true);
+                continue;
+            }
+
+            int fixedGroup = fixedOutlineGroupIndex(c);
+            if (fixedGroup >= 0) {
+                // L1 项目信息；+/- 在 S
+                col.setOutlineLevel((short) 1);
+                col.setHidden(false);
+                if (col.isSetCollapsed()) {
+                    col.unsetCollapsed();
+                }
+                continue;
+            }
+
+            boolean historyMonth = cols.isMonthCol(c) && cols.isHistoryBeforeAnchor(c);
+            if (historyMonth) {
+                // L2 历史月：默认折叠隐藏；组摘要在右侧第一个近窗月
+                col.setOutlineLevel((short) 2);
+                col.setHidden(true);
+                if (col.isSetCollapsed()) {
+                    col.unsetCollapsed();
+                }
+                continue;
+            }
+
+            // 近窗月 + Total + 备注：不进大纲，始终可见
+            if (col.isSetOutlineLevel()) {
+                col.unsetOutlineLevel();
+            }
+            col.setHidden(false);
+            // +/- 画在第一个近窗月上（summaryRight）
+            if (c == firstNearMonth && firstHistoryMonth >= 0) {
+                col.setCollapsed(true);
+            } else if (col.isSetCollapsed()) {
+                col.unsetCollapsed();
+            }
+        }
+
+        // 周列及之后：不进大纲，彻底藏掉（防止 AT 上出现 - 号）
+        int weekFrom = cols.weekStart();
+        int weekTo = Math.max(cols.weekEnd() + 64, weekFrom);
+        for (int c = weekFrom; c <= weekTo; c++) {
+            CTCol col = ctCols.addNewCol();
+            long excelCol = c + 1L;
+            col.setMin(excelCol);
+            col.setMax(excelCol);
+            col.setWidth(0);
+            col.setCustomWidth(true);
+            col.setHidden(true);
+            if (col.isSetOutlineLevel()) {
+                col.unsetOutlineLevel();
+            }
+            if (col.isSetCollapsed()) {
+                col.unsetCollapsed();
+            }
+            sheet.setColumnWidth(c, 0);
+            sheet.setColumnHidden(c, true);
+        }
+
+        for (int c = 0; c <= bridgeEnd; c++) {
+            boolean history = cols.isMonthCol(c) && cols.isHistoryBeforeAnchor(c);
+            boolean hide = ModelProdSalesLayout.isDefaultHiddenFixedCol(c) || history;
+            sheet.setColumnHidden(c, hide);
+        }
+        forceFixedOutlineGroupsVisible(sheet);
+
+        // 近窗月 / Total / 备注强制可见（防止被误伤）
+        for (int c = cols.monthStart(); c <= bridgeEnd; c++) {
+            if (cols.isMonthCol(c) && cols.isHistoryBeforeAnchor(c)) {
+                continue;
+            }
+            sheet.setColumnHidden(c, false);
+            CTCol col = colDefCovering(sheet, c);
+            if (col != null) {
+                col.setHidden(false);
+            }
+        }
+
+        if (ct.getSheetFormatPr() == null) {
+            ct.addNewSheetFormatPr();
+        }
+        // 仅两层：L1 项目信息 / L2 历史月 → 左上角 1～2（再点开历史）
+        ct.getSheetFormatPr().setOutlineLevelCol((short) 2);
     }
 
     /** 组合2：看月（含 Total / 备注） */

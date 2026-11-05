@@ -219,7 +219,6 @@
                     >
                       下载空模板
                     </button>
-                    <span class="mps-action-hint">下载空白项目信息 Excel，按模板填写后再上传</span>
                   </div>
                   <div class="mps-action-row">
                     <button
@@ -231,7 +230,6 @@
                     >
                       {{ masterUploading ? '上传中...' : '上传项目信息' }}
                     </button>
-                    <span class="mps-action-hint">上传后选月，生成并下载「产销填写」模板</span>
                   </div>
                 </div>
               </section>
@@ -269,7 +267,6 @@
                     >
                       {{ exportBusyLabel('formula') }}
                     </button>
-                    <span class="mps-action-hint">生成带公式产销表（推荐），结果写入第四步；顶汇总 SUMIF 可随项目数据联动</span>
                   </div>
                   <div class="mps-action-row">
                     <button
@@ -280,7 +277,6 @@
                     >
                       {{ exportBusyLabel('data') }}
                     </button>
-                    <span class="mps-action-hint">兼容：服务端算好数值写入（无公式，体积小）</span>
                   </div>
                 </div>
                 <div v-if="exporting || integratingPeriod" class="mps-progress">
@@ -345,9 +341,8 @@
                       </div>
                     </div>
                     <div class="paper-result mps-result mps-history">
-                      <div class="paper-result-bar">
-                        <span>生成历史</span>
-                        <span v-if="outputHistoryRows.length" class="mps-history-count">{{ outputHistoryRows.length }} 条</span>
+                      <div v-if="outputHistoryRows.length" class="paper-result-bar">
+                        <span class="mps-history-count">{{ outputHistoryRows.length }} 条</span>
                       </div>
                       <div class="mps-result-body mps-result-body--flush">
                         <div class="mps-table-block mps-table-block--tight">
@@ -470,9 +465,8 @@
                       </div>
                     </div>
                     <div class="paper-result mps-result mps-history">
-                      <div class="paper-result-bar">
-                        <span>手改文件</span>
-                        <span v-if="editedSourceRows.length" class="mps-history-count">{{ editedSourceRows.length }} 条</span>
+                      <div v-if="editedSourceRows.length" class="paper-result-bar">
+                        <span class="mps-history-count">{{ editedSourceRows.length }} 条</span>
                       </div>
                       <div class="mps-result-body mps-result-body--flush">
                         <div class="mps-table-block mps-table-block--tight">
@@ -587,9 +581,8 @@
                   </div>
                 </div>
                 <div class="paper-result mps-result mps-history">
-                  <div class="paper-result-bar">
-                    <span>本月已确认 · 人+月唯一</span>
-                    <span v-if="myConfirmedMeta?.confirmed" class="mps-history-count">
+                  <div v-if="myConfirmedMeta?.confirmed" class="paper-result-bar">
+                    <span class="mps-history-count">
                       本人：{{ myConfirmedMeta.file_name || '—' }}
                     </span>
                   </div>

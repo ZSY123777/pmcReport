@@ -4,9 +4,11 @@ import com.poi.modelprodsales.integrate.ModelProdSalesCellReader;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnGrouping;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnMap;
 import com.poi.modelprodsales.integrate.ModelProdSalesExcelFormula;
+import com.poi.modelprodsales.integrate.ModelProdSalesGroupSummarySupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesHistoryWeekFoldSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesProjectBottleneckRollupSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetTopTotalSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesStyles;
 import com.poi.modelprodsales.integrate.ModelProdSalesVisualGroupSupport;
@@ -156,11 +158,13 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                                     sheet, dstYm);
                             ModelProdSalesProjectBottleneckRollupSupport.grayLockCurrentAndLaterWeeks(
                                     sheet, dstYm);
+                            ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(sheet);
                             continue;
                         }
                         ModelProdSalesHistoryWeekFoldSupport.collapseWeekColumnsBeforeAnchor(sheet, hr);
                         if (ModelProdSalesConstants.isGroupSummarySheetName(sheetName)) {
-                            ModelProdSalesColumnGrouping.applyForGroupSummary(sheet, plantCols);
+                            // 月视图 + 删周列 + 库存 SUM（与生成口径一致）
+                            ModelProdSalesGroupSummarySupport.finalizeExisting(sheet);
                         } else if (ModelProdSalesConstants.isSummarySheetName(sheetName)
                                 || ModelProdSalesConstants.isPlantOutputSheetName(sheetName)) {
                             ModelProdSalesColumnGrouping.apply(sheet, plantCols);
@@ -168,6 +172,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                     }
                     rewriteLegacyProjectSheetNameInFormulas(outWb);
                     ModelProdSalesPercentSupport.applyYieldIntegerDisplay(outWb);
+                    ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(outWb);
                 } finally {
                     ModelProdSalesLayout.clearPeriodAnchor();
                 }

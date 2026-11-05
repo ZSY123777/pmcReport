@@ -166,6 +166,32 @@ public final class ModelProdSalesBundleAlignedLayout {
         return ModelProdSalesWeekAxis.ofArrays(arr, labels.toArray(new String[0]));
     }
 
+    /**
+     * 某月列对应的四周列范围 {@code [first, last]}（含）；找不到返回 null。
+     */
+    public int[] weekColsForMonth(DynCol monthCol) {
+        if (monthCol == null || !monthCol.isMonth()) {
+            return null;
+        }
+        int first = -1;
+        int last = -1;
+        for (DynCol d : dynCols) {
+            if (!d.isWeek()) {
+                continue;
+            }
+            if (d.year() != monthCol.year() || d.month() != monthCol.month()) {
+                continue;
+            }
+            if (first < 0 || d.col0() < first) {
+                first = d.col0();
+            }
+            if (d.col0() > last) {
+                last = d.col0();
+            }
+        }
+        return first >= 0 && last >= first ? new int[]{first, last} : null;
+    }
+
     /** yy/m/w → [year, month, weekIndex0] */
     public static int[] parseWeekLabel(String label) {
         if (label == null || label.trim().isEmpty()) {

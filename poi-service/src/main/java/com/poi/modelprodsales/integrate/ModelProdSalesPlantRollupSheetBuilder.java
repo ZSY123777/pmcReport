@@ -166,18 +166,11 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
             itemCell.setCellValue(ModelProdSalesLayout.ITEM_LABELS[i]);
             itemCell.setCellStyle(styles.itemLabel(accent));
 
-            boolean emptyItem = i == ModelProdSalesLayout.ITEM_BOTTLENECK_OPTICAL_CAPACITY
-                    || i == ModelProdSalesLayout.ITEM_MODULE_CAPACITY
-                    || i == ModelProdSalesLayout.ITEM_PMC_REPLY;
-
+            // 八项均写 SUM(厂别)：含 PMC / 光学产能 / 模块-产能
             // Total
             Cell total = getOrCreate(row, cols.bridgeTotalCol());
             total.setCellStyle(styles.blockNumeric(accent));
-            if (emptyItem) {
-                total.setCellValue(0);
-            } else {
-                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(total, sumPlantCells(refs, i, cols.bridgeTotalCol()));
-            }
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(total, sumPlantCells(refs, i, cols.bridgeTotalCol()));
 
             // bridge others（当前仅备注）
             for (int c = cols.bridgeStart() + 1; c <= cols.bridgeEnd(); c++) {
@@ -190,15 +183,15 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
             if (cols.spacerRight() >= 0) {
                 getOrCreate(row, cols.spacerRight()).setCellStyle(styles.blockPlain());
             }
-            // months + weeks
+            // months + weeks：一律 SUM(各厂别同格)
             List years = cols.getYears();
             for (int yi = 0; yi < years.size(); yi++) {
                 for (int month = 1; month <= 12; month++) {
                     int monthCol = cols.monthCol(yi, month);
-                    writeDyn(row, monthCol, styles, accent, emptyItem, refs, i);
+                    writeDyn(row, monthCol, styles, accent, refs, i);
                     for (int w = 0; w < 4; w++) {
                         int weekCol = cols.weekCol(yi, month, w);
-                        writeDyn(row, weekCol, styles, accent, emptyItem, refs, i);
+                        writeDyn(row, weekCol, styles, accent, refs, i);
                     }
                 }
             }
@@ -236,14 +229,10 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
     }
 
     private static void writeDyn(Row row, int col, ModelProdSalesStyles styles, boolean accent,
-                                 boolean emptyItem, List<PlantBlockRef> refs, int itemIdx) {
+                                 List<PlantBlockRef> refs, int itemIdx) {
         Cell cell = getOrCreate(row, col);
         cell.setCellStyle(styles.periodNumeric(accent));
-        if (emptyItem) {
-            cell.setCellValue(0);
-        } else {
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, sumPlantCells(refs, itemIdx, col));
-        }
+        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, sumPlantCells(refs, itemIdx, col));
     }
 
     private static String sumPlantCells(List<PlantBlockRef> refs, int itemIdx, int col0) {
