@@ -1523,10 +1523,16 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
   private FileVaultToken requireManager(String token) {
     FileVaultToken row = requireToken(token);
-    if (!isManager(row.getUsername())) {
-      throw new IllegalArgumentException("无权访问权限管理，仅指定人员可进入");
+    String name = row.getUsername();
+    if (isManager(name)) {
+      return row;
     }
-    return row;
+    if (portalAccessService != null
+        && (portalAccessService.userHasPageKey(name, "userManage")
+            || portalAccessService.userHasPageKey(name, "userManageOutth"))) {
+      return row;
+    }
+    throw new IllegalArgumentException("无权访问用户管理，请先在权限矩阵授权「账号管理」或「外发泰国权限」");
   }
 
   private FileVaultUser requireUserById(Long userId) {

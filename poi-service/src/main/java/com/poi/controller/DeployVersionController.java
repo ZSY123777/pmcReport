@@ -2,9 +2,9 @@ package com.poi.controller;
 
 import com.poi.common.Result;
 import com.poi.schema.SysBizAuditService;
+import com.poi.portal.PortalPageAuth;
 import com.poi.service.DeployNotifyConfigService;
 import com.poi.service.DeployVersionService;
-import com.poi.service.FileVaultAuthService;
 import com.poi.util.ApiMessageUtils;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
@@ -35,7 +35,7 @@ public class DeployVersionController {
     private DeployNotifyConfigService deployNotifyConfigService;
 
     @Autowired
-    private FileVaultAuthService fileVaultAuthService;
+    private PortalPageAuth portalPageAuth;
 
     @Autowired(required = false)
     private SysBizAuditService bizAuditService;
@@ -212,14 +212,7 @@ public class DeployVersionController {
     }
 
     private String requireManager(HttpServletRequest request) {
-        String token = FileVaultAuthController.resolveToken(request);
-        Map<String, Object> me = fileVaultAuthService.currentUser(token);
-        Object mgr = me == null ? null : me.get("isManager");
-        if (!(mgr instanceof Boolean) || !((Boolean) mgr)) {
-            throw new IllegalArgumentException("无权访问，仅超级管理员可操作");
-        }
-        Object name = me.get("username");
-        return name == null ? "" : String.valueOf(name);
+        return portalPageAuth.requirePage(request, "deployVersion");
     }
 
     @Data

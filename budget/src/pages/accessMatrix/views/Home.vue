@@ -14,7 +14,6 @@
   >
     <div class="am-root">
       <div v-if="!authenticated" class="am-placeholder" />
-      <div v-else-if="forbidden" class="am-forbidden">无权访问</div>
       <div v-else class="am-panel">
         <AccessMatrixPanel />
       </div>
@@ -24,18 +23,16 @@
 
 <script setup>
 import { ref } from 'vue'
-import { FileVaultAuthShell, isManager, isEmbedInParentFrame } from '@fileVaultAuth'
+import { FileVaultAuthShell, isEmbedInParentFrame } from '@fileVaultAuth'
 import { AccessMatrixPanel } from '@userManage'
 
 const authenticated = ref(false)
 const authUsername = ref('')
 const authIsManager = ref(false)
-const forbidden = ref(false)
 const showLocalHeader = !isEmbedInParentFrame()
 
 async function onAuthReady() {
-  const ok = !!(authIsManager.value || isManager())
-  forbidden.value = !ok
+  /* 可见性由门户 pageKey=accessMatrix 控制，不再卡超管 */
 }
 </script>
 

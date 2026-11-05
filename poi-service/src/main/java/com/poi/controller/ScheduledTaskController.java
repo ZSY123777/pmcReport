@@ -1,8 +1,8 @@
 package com.poi.controller;
 
 import com.poi.common.Result;
+import com.poi.portal.PortalPageAuth;
 import com.poi.schedule.ScheduledTaskAdminService;
-import com.poi.service.FileVaultAuthService;
 import com.poi.util.ApiMessageUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,7 +31,7 @@ public class ScheduledTaskController {
     private ScheduledTaskAdminService adminService;
 
     @Autowired
-    private FileVaultAuthService fileVaultAuthService;
+    private PortalPageAuth portalPageAuth;
 
     @GetMapping
     public Result<Map<String, Object>> list(HttpServletRequest request) {
@@ -137,12 +137,6 @@ public class ScheduledTaskController {
     }
 
     private Map<String, Object> requireManager(HttpServletRequest request) {
-        String token = FileVaultAuthController.resolveToken(request);
-        Map<String, Object> me = fileVaultAuthService.currentUser(token);
-        Object mgr = me == null ? null : me.get("isManager");
-        if (!(mgr instanceof Boolean) || !((Boolean) mgr)) {
-            throw new IllegalArgumentException("无权访问，仅超级管理员可管理定时任务");
-        }
-        return me;
+        return portalPageAuth.requirePageUser(request, "scheduledTasks");
     }
 }

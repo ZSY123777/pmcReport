@@ -60,7 +60,8 @@ import {
 } from '@fileVaultAuth'
 import {
   AccountsPanel,
-  OutThRolesPanel
+  OutThRolesPanel,
+  fetchMyVisiblePages
 } from '@userManage'
 
 const route = useRoute()
@@ -125,15 +126,19 @@ function switchTab(key) {
 }
 
 async function refreshPermissions() {
-  const ok = !!(authIsManager.value || isManager())
-  canManageAccounts.value = ok
-  canGrantOutTh.value = ok
-  if (!ok) {
-    forbidden.value = true
-    forbiddenMsg.value = '无权访问，仅超级管理员可进入'
-  } else {
-    forbidden.value = false
+  const mgr = !!(authIsManager.value || isManager())
+  let keys = []
+  try {
+    const vis = await fetchMyVisiblePages(authUsername.value)
+    keys = Array.isArray(vis?.pageKeys) ? vis.pageKeys.map(String) : []
+  } catch {
+    keys = []
   }
+  canManageAccounts.value = mgr || keys.includes('userManage')
+  canGrantOutTh.value = mgr || keys.includes('userManageOutth')
+  const ok = canManageAccounts.value || canGrantOutTh.value
+  forbidden.value = !ok
+  forbiddenMsg.value = ok ? '' : '无权访问，请先在权限矩阵授权「账号管理」或「外发泰国权限」'
   permReady.value = true
   await nextTick()
   syncTab()

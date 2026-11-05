@@ -34,9 +34,7 @@
           </div>
         </header>
 
-        <div v-if="!authIsManager" class="dv-forbidden">仅超级管理员可操作</div>
-
-        <div v-else v-loading="loading" class="dv-layout">
+        <div v-loading="loading" class="dv-layout">
           <div v-if="lastSwitchNotice" class="dv-switch-done">
             <span class="dv-switch-done-icon">✓</span>
             <span>
@@ -408,9 +406,6 @@ export default {
     authenticated(ok) {
       if (ok) this.syncAuthFromSession()
     },
-    authIsManager(ok) {
-      if (ok && this.authenticated && !this.overview) this.refreshAll()
-    }
   },
   beforeUnmount() {
     this.clearSwitchTick()
@@ -423,12 +418,12 @@ export default {
     syncAuthFromSession() {
       const mgr = readIsManager()
       if (mgr) this.authIsManager = true
-      if (mgr) this.refreshAll()
+      if (this.authenticated) this.refreshAll()
     },
     onAuthReady(payload) {
       this.authUsername = payload?.username || this.authUsername
       this.authIsManager = !!(payload?.isManager ?? readIsManager())
-      if (this.authIsManager) this.refreshAll()
+      if (this.authenticated) this.refreshAll()
     },
     async refreshAll() {
       this.loading = true

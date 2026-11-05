@@ -1,8 +1,8 @@
 /**
  * 管理中心侧边菜单：默认结构 + 可持久化配置。
  *
- * 「结构」= 分组/子分组/菜单项的稳定 id 与功能字段（pageKey、path、type、hint、
- * requireSuperAdmin 等），只放在本文件（默认结构 / 目录）。
+ * 「结构」= 分组/子分组/菜单项的稳定 id 与功能字段（pageKey、path、type、hint 等），
+ * 只放在本文件（默认结构 / 目录）。「系统与权限」可见性由角色 pageKey 控制。
  * 「配置」= 存到后端的覆盖项：分组增删、分组/子分组顺序、菜单项归属与顺序，
  *           以及各节点的重命名（title/label/desc）。
  *
@@ -282,10 +282,10 @@ export const MENU_DEFAULT = [
   {
     id: 'systemPerm',
     title: '系统与权限',
-    requireSuperAdmin: true,
+    // 可见性改由角色 pageKey 控制，不再整组要求超级管理员
     items: [
       { id: 'userManageAccounts', pageKey: 'userManage', label: '全局账号：新增、改名、改密、启禁用', desc: '账号管理', path: '/userManage/?tab=accounts', type: 'warning' },
-      { id: 'userManageOutth', pageKey: 'userManage', label: 'OutTH 台账角色：超管 / PMC / 物料管理员 / 查看', desc: '外发泰国权限', path: '/userManage/?tab=outTH', type: 'warning' },
+      { id: 'userManageOutth', pageKey: 'userManageOutth', label: 'OutTH 台账角色：超管 / PMC / 物料管理员 / 查看', desc: '外发泰国权限', path: '/userManage/?tab=outTH', type: 'warning' },
       { id: 'accessMatrix', pageKey: 'accessMatrix', label: '角色菜单 / 人员菜单 / 人员角色矩阵', desc: '权限矩阵', path: '/accessMatrix/', type: 'warning' },
       { id: 'botNotify', pageKey: 'botNotify', label: '飞书机器人：新增机器人 / 推送群 / 模板（数据库）', desc: '机器人配置', path: '/botNotify/', type: 'warning' },
       { id: 'feishuManage', pageKey: 'feishuManage', label: '飞书登录：连接自检 / 授权用户档案', desc: '飞书管理', path: '/feishuManage/', type: 'warning' },
@@ -448,19 +448,22 @@ export function buildMenu(config) {
     .filter((g) => g && (g.items.length || g.sections.length))
   // 侧边栏严格以已保存配置为准：配置里没有的一级分组不再从 MENU_DEFAULT 自动挂上。
   // MENU_DEFAULT 仅作：无配置时的整树回退，以及按 id 补齐菜单项的 pageKey/path/type/hint。
-  // 例外：超管分组（系统与权限）里，目录新增但配置未收录的项自动补上，避免超管侧栏缺入口。
+  // 例外：「系统与权限」里目录新增但配置未收录的项自动补上，避免侧栏缺入口。
   // 「物料计划 / 调拨仓」待开发树以库表 menu_config 为准，不在运行时拼装。
-  return appendMissingSuperAdminItems(built)
+  return appendMissingSystemPermItems(built)
 }
 
+/** 仍按 id 识别的系统分组（历史配置可能还带 requireSuperAdmin，已不再用于侧栏门槛） */
+const SYSTEM_PERM_GROUP_ID = 'systemPerm'
+
 /**
- * 把 MENU_DEFAULT 中 requireSuperAdmin 分组里「配置尚未收录」的菜单项追加到对应分组末尾。
+ * 把 MENU_DEFAULT「系统与权限」里配置尚未收录的菜单项追加到对应分组末尾。
  * 不新建一级分组；不改普通业务菜单的严格配置行为。
  */
-function appendMissingSuperAdminItems(built) {
+function appendMissingSystemPermItems(built) {
   if (!Array.isArray(built) || !built.length) return built
   for (const defGroup of MENU_DEFAULT) {
-    if (!defGroup?.requireSuperAdmin) continue
+    if (!defGroup || defGroup.id !== SYSTEM_PERM_GROUP_ID) continue
     const target = built.find((g) => g && g.id === defGroup.id)
     if (!target) continue
 
@@ -500,7 +503,7 @@ function appendMissingSuperAdminItems(built) {
 
 /**
  * 生成 pageKey → {title, groupName} 的显示映射，让「权限管理」等列表与侧边栏共用同一份菜单名。
- * 仅当某 pageKey 恰好对应一个菜单项时才提供覆盖；多入口（如 userManage 三个入口共用一个 pageKey）
+ * 仅当某 pageKey 恰好对应一个菜单项时才提供覆盖；多入口（如 userManage 多个入口共用一个 pageKey）
  * 或无对应菜单项（如 modelProdSalesManager）时跳过，由调用方回退到后端目录里的默认名称。
  * title 取侧栏显示名 desc（空则退回 label），groupName 取所属子分组标题（无则退回分组标题）。
  */
@@ -530,6 +533,62 @@ export function buildPageMetaMap(config) {
     if (countByKey.get(key) === 1) out.set(key, meta)
   }
   return out
+}
+
+/**
+ * 权限矩阵列：按侧栏顺序，一菜单项一列（不合并多入口）；外层分组=一级菜单名。
+ * 侧栏没有、但门户目录有的 pageKey（如产销管理）追加在末尾分组。
+ */
+export function buildMatrixPageColumns(config, pageList) {
+  const catalog = new Map()
+  for (const p of pageList || []) {
+    if (!p?.pageKey) continue
+    catalog.set(String(p.pageKey), p)
+  }
+  const menu = buildMenu(config)
+  const columns = []
+  const usedKeys = new Set()
+
+  const visit = (groupTitle, items) => {
+    const top = String(groupTitle || '其他').trim() || '其他'
+    for (const it of items || []) {
+      const pageKey = it?.pageKey ? String(it.pageKey) : ''
+      if (!pageKey || !catalog.has(pageKey)) continue
+      const colId = String(it.id || pageKey)
+      const base = catalog.get(pageKey) || {}
+      columns.push({
+        ...base,
+        colId,
+        pageKey,
+        title: String(it.desc || it.label || it.id || pageKey).trim(),
+        groupName: top
+      })
+      usedKeys.add(pageKey)
+    }
+  }
+
+  for (const g of menu) {
+    if (g.sections?.length) {
+      for (const s of g.sections) visit(g.title, s.items)
+    } else {
+      visit(g.title, g.items)
+    }
+  }
+
+  for (const p of pageList || []) {
+    const pageKey = p?.pageKey ? String(p.pageKey) : ''
+    if (!pageKey || usedKeys.has(pageKey)) continue
+    usedKeys.add(pageKey)
+    columns.push({
+      ...p,
+      colId: pageKey,
+      pageKey,
+      title: String(p.title || pageKey),
+      groupName: String(p.groupName || '其他授权')
+    })
+  }
+
+  return columns
 }
 
 /**

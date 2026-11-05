@@ -17,9 +17,7 @@
 
       <div v-if="!authenticated" class="sr-placeholder" />
       <template v-else>
-        <div v-if="!authIsManager" class="sr-forbidden">仅超级管理员可查看</div>
-
-        <div v-else v-loading="loading" class="sr-body">
+        <div v-loading="loading" class="sr-body">
           <!-- 顶栏 -->
           <header class="sr-head">
             <div class="sr-brand">
@@ -1028,12 +1026,12 @@ function syncManager(payload) {
 async function onAuthReady(payload) {
   if (payload?.username) authUsername.value = payload.username
   syncManager(payload)
-  if (authIsManager.value) await refreshAll()
+  if (authenticated.value) await refreshAll()
 }
 watch(authenticated, (ok) => {
   if (ok) {
     syncManager()
-    if (authIsManager.value) refreshAll()
+    refreshAll()
   }
 })
 
@@ -1316,7 +1314,7 @@ onMounted(() => {
   tickClock()
   clockTimer = setInterval(tickClock, 1000)
   healthTimer = setInterval(() => {
-    if (authenticated.value && authIsManager.value) loadHealth()
+    if (authenticated.value) loadHealth()
   }, pollSec * 1000)
   nextTick(() => {
     renderCharts()

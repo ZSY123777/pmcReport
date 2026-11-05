@@ -49,8 +49,8 @@ public class FeishuOauthAdminService {
     private PortalAccessService portalAccessService;
 
     public void requireManager(String username) {
-        if (!fileVaultAuthService.isManager(username)) {
-            throw new IllegalArgumentException("仅超级管理员可进入飞书管理");
+        if (!portalAccessService.userHasPageKey(username, "feishuManage")) {
+            throw new IllegalArgumentException("无权访问飞书管理，请先在权限矩阵授权");
         }
     }
 

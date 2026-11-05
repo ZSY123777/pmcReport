@@ -17,15 +17,13 @@
         <header class="mc-topbar">
           <h2 class="mc-title">菜单配置</h2>
           <div class="mc-topbar-right">
-            <el-button :loading="saving" :disabled="!authIsManager" @click="addGroup">新增一级菜单</el-button>
-            <el-button :loading="saving" :disabled="!authIsManager" @click="doReset">恢复默认</el-button>
-            <el-button type="primary" :loading="saving" :disabled="!authIsManager" @click="doSave">保存生效</el-button>
+            <el-button :loading="saving" @click="addGroup">新增一级菜单</el-button>
+            <el-button :loading="saving" @click="doReset">恢复默认</el-button>
+            <el-button type="primary" :loading="saving" @click="doSave">保存生效</el-button>
           </div>
         </header>
 
-        <div v-if="!authIsManager" class="mc-forbidden">仅超级管理员可操作</div>
-
-        <div v-else v-loading="loading" class="mc-layout">
+        <div v-loading="loading" class="mc-layout">
           <section v-for="(group, gi) in groups" :key="group.id" class="mc-group">
             <div class="mc-group-head">
               <div class="mc-actions">
@@ -222,9 +220,6 @@ export default {
     authenticated(ok) {
       if (ok) this.syncAuthFromSession()
     },
-    authIsManager(ok) {
-      if (ok && this.authenticated && !this.loaded) this.load()
-    },
     moveTargetGroupId() {
       this.moveTargetSectionId = ''
     }
@@ -235,12 +230,12 @@ export default {
   methods: {
     syncAuthFromSession() {
       if (readIsManager()) this.authIsManager = true
-      if (this.authIsManager && !this.loaded) this.load()
+      if (this.authenticated && !this.loaded) this.load()
     },
     onAuthReady(payload) {
       this.authUsername = payload?.username || this.authUsername
       this.authIsManager = !!(payload?.isManager ?? readIsManager())
-      if (this.authIsManager && !this.loaded) this.load()
+      if (this.authenticated && !this.loaded) this.load()
     },
     async load() {
       this.loading = true

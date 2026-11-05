@@ -13,11 +13,18 @@
           >
             删除
           </el-button>
-          <el-button size="small" :loading="loading" @click="reloadWithConfirm">刷新</el-button>
+          <el-button
+            size="small"
+            :loading="loading"
+            :disabled="savingRoleMenu"
+            @click="reloadWithConfirm"
+          >
+            刷新
+          </el-button>
           <el-button
             size="small"
             type="primary"
-            :disabled="!roleMenuDirty"
+            :disabled="!roleMenuDirty || savingRoleMenu"
             :loading="savingRoleMenu"
             @click="saveRoleMenu"
           >
@@ -57,12 +64,13 @@
               :key="'rm-' + g.name"
               :label="g.name"
               align="center"
+              class-name="am-l1-group"
             >
               <el-table-column
                 v-for="p in g.items"
-                :key="'rm-p-' + p.pageKey"
+                :key="'rm-p-' + p.colId"
                 :label="p.title || p.pageKey"
-                width="76"
+                min-width="88"
                 align="center"
               >
                 <template #default="{ row }">
@@ -116,12 +124,13 @@
               :key="'um-' + g.name"
               :label="g.name"
               align="center"
+              class-name="am-l1-group"
             >
               <el-table-column
                 v-for="p in g.items"
-                :key="'um-p-' + p.pageKey"
+                :key="'um-p-' + p.colId"
                 :label="p.title || p.pageKey"
-                width="76"
+                min-width="88"
                 align="center"
               >
                 <template #default="{ row }">
@@ -145,11 +154,18 @@
             placeholder="搜索用户"
             style="width: 160px"
           />
-          <el-button size="small" :loading="loading" @click="reloadWithConfirm">刷新</el-button>
+          <el-button
+            size="small"
+            :loading="loading"
+            :disabled="savingUserRoles"
+            @click="reloadWithConfirm"
+          >
+            刷新
+          </el-button>
           <el-button
             size="small"
             type="primary"
-            :disabled="!userRoleDirty"
+            :disabled="!userRoleDirty || savingUserRoles"
             :loading="savingUserRoles"
             @click="saveUserRoles"
           >
@@ -280,7 +296,7 @@ import {
   savePortalUserRoles
 } from '../portalApi'
 import { listPvaViewAllUsers, savePvaViewAllUsers } from '../pvaViewAllApi'
-import { buildPageMetaMap } from '@/shared/menuConfig'
+import { buildMatrixPageColumns } from '@/shared/menuConfig'
 import { fetchMenuConfig } from '@/shared/menuConfigApi'
 
 const loading = ref(false)
@@ -409,6 +425,12 @@ function sortedIds(list) {
   return [...(list || [])].map(Number).filter((n) => !Number.isNaN(n)).sort((a, b) => a - b)
 }
 
+/** 角色 id 统一成 number，避免 Map 用 1 / "1" 两套键导致保存后仍判脏 */
+function roleIdKey(id) {
+  const n = Number(id)
+  return Number.isFinite(n) ? n : id
+}
+
 function sameKeyList(a, b) {
   const aa = sortedKeys(a)
   const bb = sortedKeys(b)
@@ -426,7 +448,7 @@ function sameIdList(a, b) {
 function captureBaselines() {
   const roleMap = new Map()
   for (const r of roles.value) {
-    roleMap.set(r.id, sortedKeys(r.pageKeys))
+    roleMap.set(roleIdKey(r.id), sortedKeys(r.pageKeys))
   }
   baselineRolePages.value = roleMap
   const bindMap = new Map()
@@ -440,7 +462,7 @@ function captureBaselines() {
 }
 
 const roleMenuDirty = computed(() =>
-  roles.value.some((r) => !sameKeyList(r.pageKeys, baselineRolePages.value.get(r.id) || []))
+  roles.value.some((r) => !sameKeyList(r.pageKeys, baselineRolePages.value.get(roleIdKey(r.id)) || []))
 )
 
 const userRoleDirty = computed(() => {
@@ -485,7 +507,7 @@ function onToggleUserRole(user, roleId, on) {
 async function saveRoleMenu() {
   if (!roleMenuDirty.value || savingRoleMenu.value) return
   const dirtyRoles = roles.value.filter(
-    (r) => !sameKeyList(r.pageKeys, baselineRolePages.value.get(r.id) || [])
+    (r) => !sameKeyList(r.pageKeys, baselineRolePages.value.get(roleIdKey(r.id)) || [])
   )
   if (!dirtyRoles.length) return
   savingRoleMenu.value = true
@@ -493,10 +515,14 @@ async function saveRoleMenu() {
     for (const role of dirtyRoles) {
       await savePortalRolePages(role.id, [...(role.pageKeys || [])])
     }
-    for (const role of dirtyRoles) {
-      baselineRolePages.value.set(role.id, sortedKeys(role.pageKeys))
+    // 以服务端回读为准，避免未知 pageKey 被后台静默丢弃后前端仍显示已勾选
+    const roleList = await listPortalRoles()
+    roles.value = Array.isArray(roleList) ? roleList : roles.value
+    captureBaselines()
+    if (roleMenuDirty.value) {
+      ElMessage.warning('已请求保存，但仍有未同步项，请再点保存或查看是否有失败提示')
+      return
     }
-    baselineRolePages.value = new Map(baselineRolePages.value)
     ElMessage.success(`已保存 ${dirtyRoles.length} 个角色`)
   } catch (e) {
     ElMessage.error(formatApiError(e, '保存失败'))
@@ -507,7 +533,7 @@ async function saveRoleMenu() {
 
 function discardRoleMenu() {
   for (const role of roles.value) {
-    const base = baselineRolePages.value.get(role.id)
+    const base = baselineRolePages.value.get(roleIdKey(role.id))
     role.pageKeys = base ? [...base] : []
   }
 }
@@ -561,6 +587,10 @@ async function confirmDiscardIfDirty(scopeDirty) {
 }
 
 async function reloadWithConfirm() {
+  if (savingRoleMenu.value || savingUserRoles.value) {
+    ElMessage.warning('正在保存，请等保存完成后再刷新')
+    return
+  }
   if (!(await confirmDiscardIfDirty(anyDirty.value))) return
   await reload()
 }
@@ -577,11 +607,8 @@ async function reload() {
       fetchMenuConfig().catch(() => null)
     ])
     viewAllNames.value = Array.isArray(granted) ? granted : []
-    const pageMeta = buildPageMetaMap(menuConfig)
-    pages.value = (Array.isArray(pageList) ? pageList : []).map((p) => {
-      const meta = p && pageMeta.get(p.pageKey)
-      return meta ? { ...p, title: meta.title, groupName: meta.groupName } : p
-    })
+    // 列顺序 / 分组名跟侧栏菜单；多入口同 pageKey（账号管理+外发泰国权限）合并成一列显示
+    pages.value = buildMatrixPageColumns(menuConfig, Array.isArray(pageList) ? pageList : [])
     roles.value = Array.isArray(roleList) ? roleList : []
     userBindings.value = Array.isArray(bindings) ? bindings : []
     allUsers.value = Array.isArray(users) ? users : users?.list || []
@@ -761,7 +788,7 @@ defineExpose({ reload })
 .access-matrix-panel {
   --am-primary: #b8956a;
   --am-primary-strong: #a67c52;
-  --am-border: #e6ddd0;
+  --am-border: #000;
   --am-surface: #fffdf8;
   --am-head: #f3ebe0;
   --am-text: #2c2820;
@@ -835,16 +862,32 @@ defineExpose({ reload })
 }
 .am-matrix-table {
   --el-table-header-bg-color: var(--am-head);
-  --el-table-border-color: var(--am-border);
+  --el-table-border-color: #000;
   --el-table-row-hover-bg-color: rgba(184, 149, 106, 0.08);
   --el-table-bg-color: var(--am-surface);
   width: 100%;
+  border: 1px solid #000;
+}
+.am-matrix-table :deep(.el-table__inner-wrapper::before),
+.am-matrix-table :deep(.el-table__border-left-patch),
+.am-matrix-table :deep(.el-table--border .el-table__inner-wrapper::after),
+.am-matrix-table :deep(.el-table--border::after),
+.am-matrix-table :deep(.el-table--border::before) {
+  background-color: #000;
 }
 .am-matrix-table :deep(th.el-table__cell) {
   color: var(--am-text);
   font-weight: 700;
   font-size: 11px;
   padding: 6px 0;
+}
+/* 一级菜单分组表头 */
+.am-matrix-table :deep(th.am-l1-group) {
+  background: #ebe4d8 !important;
+  color: #5c5346;
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
 }
 .am-matrix-table :deep(td.el-table__cell) {
   padding: 4px 0;
