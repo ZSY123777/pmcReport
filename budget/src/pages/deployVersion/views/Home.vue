@@ -207,6 +207,68 @@
               <el-table-column prop="message" label="备注" min-width="160" show-overflow-tooltip />
             </el-table>
           </section>
+
+          <section class="dv-notify" v-loading="notifyLoading">
+            <div class="dv-card-title">
+              部署私信通知
+              <el-tag
+                size="small"
+                :type="notifyConfig.environmentIsUbuntuProd ? 'success' : 'info'"
+                class="dv-tag"
+              >
+                {{ notifyConfig.environmentIsUbuntuProd ? '当前：Ubuntu 正式（会发）' : '当前：非 Ubuntu（切换不发）' }}
+              </el-tag>
+              <el-tag
+                size="small"
+                :type="notifyConfig.dmReady ? 'success' : 'danger'"
+                class="dv-tag"
+              >
+                {{ notifyConfig.dmReady ? '私信凭证就绪' : '缺 feishu.dm 凭证' }}
+              </el-tag>
+            </div>
+            <p class="dv-notify-hint">
+              每次在 <strong>Ubuntu 正式环境</strong>完成「切换 / 回滚」后，飞书机器人私信通知下列人员。
+              收件人来自人员库，须已绑定飞书 open_id。本地 Windows 中控不会发正式私信，可用「测试私信」联调。
+            </p>
+            <div class="dv-notify-form">
+              <div class="dv-notify-row">
+                <span class="dv-notify-label">启用</span>
+                <el-switch v-model="notifyForm.enabled" />
+              </div>
+              <div class="dv-notify-row">
+                <span class="dv-notify-label">收件人</span>
+                <el-select
+                  v-model="notifyForm.recipientUsernames"
+                  multiple
+                  filterable
+                  clearable
+                  collapse-tags
+                  collapse-tags-tooltip
+                  placeholder="选择人员（可多选）"
+                  style="flex: 1; min-width: 280px"
+                >
+                  <el-option
+                    v-for="p in notifyPersons"
+                    :key="p.username"
+                    :label="personLabel(p)"
+                    :value="p.username"
+                  />
+                </el-select>
+              </div>
+              <div class="dv-notify-actions">
+                <el-button type="primary" :loading="notifySaving" @click="saveNotify">保存配置</el-button>
+                <el-button :loading="notifyTesting" @click="testNotify">测试私信</el-button>
+                <el-button link @click="loadNotifyConfig">刷新</el-button>
+              </div>
+            </div>
+            <ul v-if="notifyResolved.length" class="dv-notify-status">
+              <li v-for="r in notifyResolved" :key="r.username">
+                <span class="mono">{{ r.username }}</span>
+                —
+                <span :class="r.status === 'ok' ? 'ok' : 'bad'">{{ r.hint }}</span>
+              </li>
+            </ul>
+          </section>
         </div>
       </template>
     </div>
@@ -223,6 +285,10 @@ import {
   markDeployVersionFailed,
   deleteDeployVersion,
   waitDeployActivateComplete,
+  fetchDeployNotifyConfig,
+  saveDeployNotifyConfig,
+  notifyDeployDeployed,
+  testDeployNotify,
   DEPLOY_SWITCH_ESTIMATE_SEC
 } from '../api'
 
@@ -280,7 +346,20 @@ export default {
       switchFromVersion: '',
       lastSwitchNotice: null,
       activeVersionFlash: false,
-      activeVersionFlashTimer: null
+      activeVersionFlashTimer: null,
+      notifyLoading: false,
+      notifySaving: false,
+      notifyTesting: false,
+      notifyConfig: {
+        environmentIsUbuntuProd: false,
+        dmReady: false
+      },
+      notifyForm: {
+        enabled: true,
+        recipientUsernames: []
+      },
+      notifyPersons: [],
+      notifyResolved: []
     }
   },
   computed: {
@@ -343,10 +422,89 @@ export default {
           executorHealth: overview?.executorHealth,
           environment: overview?.environment
         }
+        await this.loadNotifyConfig()
       } catch (e) {
         this.$message.error(e.message || '加载失败')
       } finally {
         this.loading = false
+      }
+    },
+    personLabel(p) {
+      if (!p) return ''
+      return p.hasOpenId ? p.username : `${p.username}（未绑飞书）`
+    },
+    async loadNotifyConfig() {
+      this.notifyLoading = true
+      try {
+        const data = await fetchDeployNotifyConfig()
+        this.notifyConfig = data || {}
+        this.notifyForm = {
+          enabled: data?.enabled !== false,
+          recipientUsernames: Array.isArray(data?.recipientUsernames)
+            ? data.recipientUsernames.slice()
+            : []
+        }
+        this.notifyPersons = Array.isArray(data?.persons) ? data.persons : []
+        this.notifyResolved = Array.isArray(data?.resolvedRecipients) ? data.resolvedRecipients : []
+      } catch (e) {
+        // 配置区失败不阻断主列表
+        console.warn(e)
+      } finally {
+        this.notifyLoading = false
+      }
+    },
+    async saveNotify() {
+      this.notifySaving = true
+      try {
+        const data = await saveDeployNotifyConfig({
+          enabled: !!this.notifyForm.enabled,
+          recipientUsernames: this.notifyForm.recipientUsernames || []
+        })
+        this.notifyConfig = data || this.notifyConfig
+        this.notifyForm = {
+          enabled: data?.enabled !== false,
+          recipientUsernames: Array.isArray(data?.recipientUsernames)
+            ? data.recipientUsernames.slice()
+            : []
+        }
+        this.notifyPersons = Array.isArray(data?.persons) ? data.persons : this.notifyPersons
+        this.notifyResolved = Array.isArray(data?.resolvedRecipients) ? data.resolvedRecipients : []
+        this.$message.success('部署私信配置已保存')
+      } catch (e) {
+        this.$message.error(e.message || '保存失败')
+      } finally {
+        this.notifySaving = false
+      }
+    },
+    async testNotify() {
+      this.notifyTesting = true
+      try {
+        const data = await testDeployNotify()
+        const sent = data?.sent ?? 0
+        const expected = data?.expected ?? 0
+        this.$message.success(`测试私信已发送 ${sent}/${expected}`)
+      } catch (e) {
+        this.$message.error(e.message || '测试失败')
+      } finally {
+        this.notifyTesting = false
+      }
+    },
+    findReleaseBuiltAt(version) {
+      if (!version) return ''
+      const row = (this.releases || []).find((r) => r && r.version === version)
+      return row && row.builtAt ? String(row.builtAt) : ''
+    },
+    async fireDeployNotify(action, version) {
+      try {
+        const fromVersion = this.switchFromVersion || ''
+        await notifyDeployDeployed({
+          action: action === 'rollback' ? 'rollback' : 'switch',
+          version,
+          fromVersion,
+          fromBuiltAt: this.findReleaseBuiltAt(fromVersion)
+        })
+      } catch (e) {
+        console.warn('部署私信跳过/失败', e)
       }
     },
     compareBuiltAt(a, b) {
@@ -458,6 +616,7 @@ export default {
         remainingSec: 0,
         stageLabel: action === 'rollback' ? '回滚完成' : '切换完成'
       })
+      await this.fireDeployNotify(action, targetVersion)
       await new Promise((r) => setTimeout(r, 1500))
       this.markSwitchDone(targetVersion, action)
     },
@@ -479,6 +638,10 @@ export default {
         if (result?.pending) {
           this.beginSwitchProgress(version, 'switch')
           await this.finishSwitchWait(version, 'switch')
+        } else {
+          this.switchFromVersion = this.activeVersion || ''
+          await this.fireDeployNotify('switch', version)
+          this.markSwitchDone(version, 'switch')
         }
         this.$message.success(`已切换到 ${version}（用时 ${this.lastSwitchNotice?.elapsedSec ?? '—'} 秒）`)
         await this.refreshAll()
@@ -503,6 +666,10 @@ export default {
         if (result?.pending && target) {
           this.beginSwitchProgress(target, 'rollback')
           await this.finishSwitchWait(target, 'rollback')
+        } else if (target) {
+          this.switchFromVersion = this.activeVersion || ''
+          await this.fireDeployNotify('rollback', target)
+          this.markSwitchDone(target, 'rollback')
         }
         this.$message.success(`已回滚到 ${target}（用时 ${this.lastSwitchNotice?.elapsedSec ?? '—'} 秒）`)
         await this.refreshAll()
@@ -638,11 +805,24 @@ export default {
 .dv-progress-hint {
   margin: 10px 0 0; font-size: 12px; color: #b88230; line-height: 1.5;
 }
-.dv-health, .dv-table-wrap, .dv-jobs {
+.dv-health, .dv-table-wrap, .dv-jobs, .dv-notify {
   background: #fff; border: 1px solid #e8dfd0; border-radius: 8px;
   padding: 12px 16px 16px; margin-bottom: 16px;
 }
 .dv-card-title { font-weight: 600; margin-bottom: 10px; }
+.dv-notify-hint {
+  font-size: 12px; color: #8a7f6f; line-height: 1.6; margin: 0 0 12px;
+}
+.dv-notify-form { display: flex; flex-direction: column; gap: 12px; }
+.dv-notify-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.dv-notify-label { width: 56px; flex-shrink: 0; font-size: 13px; color: #5c5346; }
+.dv-notify-actions { display: flex; gap: 8px; flex-wrap: wrap; padding-left: 68px; }
+.dv-notify-status {
+  margin: 12px 0 0; padding-left: 68px; font-size: 12px; color: #8a7f6f;
+  list-style: disc;
+}
+.dv-notify-status .ok { color: #67a35f; }
+.dv-notify-status .bad { color: #c45656; }
 .dv-health-grid { display: flex; gap: 24px; flex-wrap: wrap; }
 .dv-health-item { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .dv-tag { margin-left: 6px; vertical-align: middle; }

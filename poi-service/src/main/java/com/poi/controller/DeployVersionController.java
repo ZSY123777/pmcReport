@@ -2,6 +2,7 @@ package com.poi.controller;
 
 import com.poi.common.Result;
 import com.poi.schema.SysBizAuditService;
+import com.poi.service.DeployNotifyConfigService;
 import com.poi.service.DeployVersionService;
 import com.poi.service.FileVaultAuthService;
 import com.poi.util.ApiMessageUtils;
@@ -11,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -28,6 +30,9 @@ public class DeployVersionController {
 
     @Autowired
     private DeployVersionService deployVersionService;
+
+    @Autowired
+    private DeployNotifyConfigService deployNotifyConfigService;
 
     @Autowired
     private FileVaultAuthService fileVaultAuthService;
@@ -149,6 +154,62 @@ public class DeployVersionController {
         }
     }
 
+    /** 部署私信：收件人配置 + 环境状态 */
+    @GetMapping("/notify-config")
+    public Result<Map<String, Object>> notifyConfig(HttpServletRequest request) {
+        try {
+            requireManager(request);
+            return Result.success("查询成功", deployNotifyConfigService.getConfigView());
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "加载部署私信配置失败", log);
+        }
+    }
+
+    @PutMapping("/notify-config")
+    public Result<Map<String, Object>> saveNotifyConfig(@RequestBody DeployNotifyConfigService.NotifyConfig body,
+                                                        HttpServletRequest request) {
+        try {
+            String operator = requireManager(request);
+            Map<String, Object> data = deployNotifyConfigService.saveConfig(body);
+            if (bizAuditService != null) {
+                bizAuditService.ok(SysBizAuditService.MOD_DEPLOY, "notify-config", operator, "config",
+                        null, "更新部署私信收件人", data);
+            }
+            return Result.success("已保存部署私信配置", data);
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "保存部署私信配置失败", log);
+        }
+    }
+
+    /** 切换/回滚完成后由前端调用；仅 Ubuntu 正式环境真正发私信 */
+    @PostMapping("/notify-deployed")
+    public Result<Map<String, Object>> notifyDeployed(@RequestBody NotifyDeployedRequest body,
+                                                      HttpServletRequest request) {
+        try {
+            String operator = requireManager(request);
+            String action = body == null || !StringUtils.hasText(body.getAction())
+                    ? "switch" : body.getAction().trim();
+            String version = body == null ? null : body.getVersion();
+            String from = body == null ? null : body.getFromVersion();
+            String fromBuiltAt = body == null ? null : body.getFromBuiltAt();
+            Map<String, Object> data = deployNotifyConfigService.notifyDeployedAsync(
+                    action, version, from, fromBuiltAt, operator);
+            return Result.success("部署私信已处理", data);
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "部署私信失败", log);
+        }
+    }
+
+    @PostMapping("/notify-test")
+    public Result<Map<String, Object>> notifyTest(HttpServletRequest request) {
+        try {
+            String operator = requireManager(request);
+            return Result.success("测试私信已发送", deployNotifyConfigService.sendTest(operator));
+        } catch (Exception e) {
+            return ApiMessageUtils.failResult(e, "测试私信失败", log);
+        }
+    }
+
     private String requireManager(HttpServletRequest request) {
         String token = FileVaultAuthController.resolveToken(request);
         Map<String, Object> me = fileVaultAuthService.currentUser(token);
@@ -175,5 +236,15 @@ public class DeployVersionController {
     @Data
     public static class VersionRequest {
         private String version;
+    }
+
+    @Data
+    public static class NotifyDeployedRequest {
+        /** switch / rollback */
+        private String action;
+        private String version;
+        private String fromVersion;
+        /** 上个版本构建/更新时间（builtAt） */
+        private String fromBuiltAt;
     }
 }
