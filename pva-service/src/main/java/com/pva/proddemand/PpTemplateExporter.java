@@ -1193,7 +1193,7 @@ public class PpTemplateExporter {
         Map<Integer, Map<String, Object>> meta = new LinkedHashMap<>();
         for (Map<String, Object> r : rows) {
             if (restrictPc != null && !PpPlanScope.yieldRowVisible(restrictPc, r.get("PC"), r.get("ProjectName"),
-                    r.get("ProjectCode"), r.get("JoinColB"), detailProjects, detailCodes)) {
+                    r.get("ProjectCode"), detailProjects, detailCodes)) {
                 continue;
             }
             meta.putIfAbsent(intVal(r.get("RowNo")), r);
@@ -1227,7 +1227,7 @@ public class PpTemplateExporter {
         int maxRowNo = 0;
         for (Map<String, Object> r : rows) {
             if (restrictPc != null && !PpPlanScope.yieldRowVisible(restrictPc, r.get("PC"), r.get("ProjectName"),
-                    r.get("ProjectCode"), r.get("JoinColB"), detailProjects, detailCodes)) {
+                    r.get("ProjectCode"), detailProjects, detailCodes)) {
                 continue;
             }
             int rowNo = intVal(r.get("RowNo"));

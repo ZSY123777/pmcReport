@@ -1,10 +1,16 @@
 /**
  * 飞书 / Lark 内置浏览器检测与外开引导。
- * 公司 DLP 常不给飞书进程透明解密，内置页上传的仍是密文 Excel。
+ *
+ * 公司 DLP（亿赛通等）只对白名单进程透明解密：Chrome/Edge 选文件时读到明文；
+ * 飞书内置 WebView 通常不在白名单，读到的仍是密文。网页无法在内置里「变成上传浏览器」，
+ * 只能一键跳到系统浏览器再上传。
  */
 
 /** 产销汇总深链：外开后直达某一上传入口 */
 export const MPS_UPLOAD_QUERY_KEY = 'mpsUpload'
+
+/** 飞书桌面端：带此参数会强制用系统浏览器打开（V7.7+） */
+export const FEISHU_JUMP_BROWSER_QUERY = 'lk_jump_to_browser'
 
 export const MPS_UPLOAD_TARGETS = [
   { key: 'public', label: '公共上传', moduleId: 'mps-mod-public', stepKey: 'public' },
@@ -65,8 +71,22 @@ export function clearMpsUploadTargetFromUrl() {
   }
 }
 
+/** 给 URL 加上飞书「强制系统浏览器打开」参数（不改变原 hash/路由） */
+export function withFeishuJumpToBrowser(href = currentPageUrl()) {
+  const raw = String(href || '').trim()
+  if (!raw) return ''
+  try {
+    const url = new URL(raw, typeof window !== 'undefined' ? window.location.origin : 'http://local')
+    url.searchParams.set(FEISHU_JUMP_BROWSER_QUERY, 'true')
+    return url.toString()
+  } catch (_) {
+    const joiner = raw.includes('?') ? '&' : '?'
+    return `${raw}${joiner}${FEISHU_JUMP_BROWSER_QUERY}=true`
+  }
+}
+
 export async function copyPageUrlForExternalBrowser(url = currentPageUrl()) {
-  const text = String(url || '').trim()
+  const text = withFeishuJumpToBrowser(url) || String(url || '').trim()
   if (!text) throw new Error('当前页面没有可复制的链接')
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     await navigator.clipboard.writeText(text)
@@ -86,35 +106,39 @@ export async function copyPageUrlForExternalBrowser(url = currentPageUrl()) {
   return text
 }
 
+function feishuSdk() {
+  if (typeof window === 'undefined') return null
+  return window.tt || window.lark || window.h5sdk || null
+}
+
 /**
- * 尽量跳出飞书内置 WebView。多数环境仍会留在飞书内，需配合「复制链接」。
+ * 尽量跳出飞书内置 WebView，到 Chrome/Edge（才能 DLP 透明解密后上传）。
  * @returns {{ opened: boolean, mode: string }}
  */
 export function tryOpenInSystemBrowser(url = currentPageUrl()) {
-  const target = String(url || '').trim()
-  if (!target || typeof window === 'undefined') {
+  const plain = String(url || '').trim()
+  if (!plain || typeof window === 'undefined') {
     return { opened: false, mode: 'none' }
   }
+  const target = withFeishuJumpToBrowser(plain) || plain
+  const tt = feishuSdk()
 
-  const tt = window.tt || window.lark || window.h5sdk
+  // 1) 官方：external:true → 系统浏览器（PC V3.38+）
   if (tt && typeof tt.openSchema === 'function') {
     try {
-      tt.openSchema({ schema: target })
-      return { opened: true, mode: 'tt.openSchema' }
+      tt.openSchema({
+        schema: target,
+        external: true,
+        success() {},
+        fail() {}
+      })
+      return { opened: true, mode: 'tt.openSchema.external' }
     } catch (_) {
       /* fall through */
     }
   }
 
-  try {
-    const encoded = encodeURIComponent(target)
-    const applink = `https://applink.feishu.cn/client/web_url/open?mode=window&url=${encoded}`
-    const win = window.open(applink, '_blank', 'noopener,noreferrer')
-    if (win) return { opened: true, mode: 'applink' }
-  } catch (_) {
-    /* fall through */
-  }
-
+  // 2) 带 lk_jump_to_browser 的直链（飞书会转系统浏览器）
   try {
     const a = document.createElement('a')
     a.href = target
@@ -123,7 +147,7 @@ export function tryOpenInSystemBrowser(url = currentPageUrl()) {
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
-    return { opened: true, mode: 'anchor' }
+    return { opened: true, mode: 'lk_jump_to_browser' }
   } catch (_) {
     /* fall through */
   }
@@ -139,4 +163,4 @@ export function tryOpenInSystemBrowser(url = currentPageUrl()) {
 }
 
 export const FEISHU_UPLOAD_BLOCK_TIP =
-  '飞书内置浏览器无法解密公司加密 Excel，请用 Chrome / Edge 打开本页后再上传'
+  '本地 Excel 本身是公司加密文件：Chrome/Edge 上传时系统会自动解密，飞书内置浏览器不会。请点「用系统浏览器打开」后再上传'

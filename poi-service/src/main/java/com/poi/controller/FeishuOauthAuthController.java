@@ -102,7 +102,7 @@ public class FeishuOauthAuthController {
         } catch (Exception ignored) {
             /* keep default */
         }
-        String msg = message == null ? "飞书登录失败" : message.trim();
+        String msg = humanizeFeishuError(message);
         if (msg.length() > 180) {
             msg = msg.substring(0, 180) + "…";
         }
@@ -114,5 +114,28 @@ public class FeishuOauthAuthController {
         }
         String sep = base.contains("?") ? "&" : "?";
         return base + sep + "feishu_error=" + enc;
+    }
+
+    /** 避免地址栏/登录页直接露出 SocketTimeoutException 等英文堆栈短语。 */
+    static String humanizeFeishuError(String message) {
+        String raw = message == null ? "" : message.trim();
+        if (raw.isEmpty()) {
+            return "飞书登录失败，请重试或改用账号密码登录";
+        }
+        String lower = raw.toLowerCase();
+        if (lower.contains("sockettimeoutexception")
+                || lower.contains("connect timed out")
+                || lower.contains("connection timed out")
+                || lower.contains("read timed out")
+                || lower.contains("timeout")) {
+            return "连接飞书服务器超时，请检查服务器外网或稍后重试；也可先用账号密码登录";
+        }
+        if (lower.contains("unknownhost") || lower.contains("failed to connect")) {
+            return "无法连接飞书服务器，请检查服务器网络后重试；也可先用账号密码登录";
+        }
+        if (raw.startsWith("飞书")) {
+            return raw;
+        }
+        return "飞书登录失败：" + raw;
     }
 }

@@ -56,7 +56,7 @@ public class PpSheetBrowser {
             y.put("kind", KIND_YIELD);
             tabs.add(y);
         }
-        if (hasRows(KIND_DETAIL, uploadUser, versionNo, restrictPc, null)) {
+        if (!personal && hasRows(KIND_DETAIL, uploadUser, versionNo, restrictPc, null)) {
             Map<String, Object> ach = new LinkedHashMap<>();
             ach.put("key", KIND_ACHIEVEMENT);
             ach.put("name", "达成率");
@@ -146,6 +146,7 @@ public class PpSheetBrowser {
         if (restrictPc != null && !restrictPc.trim().isEmpty()) {
             supplementPersonalYieldFromDetail(grid, uploadUser, versionNo, restrictPc);
         }
+        mergeYieldWeekCellsOntoRows(grid, uploadUser, versionNo, restrictPc);
         return grid;
     }
 
@@ -467,6 +468,72 @@ public class PpSheetBrowser {
         grid.put("hasMoreRows", Boolean.FALSE);
     }
 
+    /** 按项目+制程把库内良率周格合并到网格行（个人占位行也能显示已导入的良率）。 */
+    @SuppressWarnings("unchecked")
+    private void mergeYieldWeekCellsOntoRows(Map<String, Object> grid, String uploadUser, String versionNo,
+                                             String restrictPc) {
+        if (grid == null || !KIND_YIELD.equals(str(grid.get("sheetKind")))) {
+            return;
+        }
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) grid.get("rows");
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        Map<String, Map<String, Object>> byProject = new LinkedHashMap<>();
+        Map<String, Map<String, Object>> byNameCode = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            byProject.putIfAbsent(PpProjectLineCanon.projectProcessKey(row), row);
+            byNameCode.putIfAbsent(projectNameCodeKey(row), row);
+        }
+        java.util.Set<String> detailNames = null;
+        java.util.Set<String> detailCodes = null;
+        if (restrictPc != null && !restrictPc.trim().isEmpty()) {
+            detailNames = PpPlanScope.detailProjectNamesForPc(jdbc, uploadUser, versionNo, restrictPc);
+            detailCodes = PpPlanScope.detailProjectCodesForPc(jdbc, uploadUser, versionNo, restrictPc);
+        }
+        String sql = "SELECT PC, ProjectName, ProjectCode, ProcessStage, LineType, PeriodColNo, PeriodKind, "
+                + "PeriodDate, YieldValue FROM dbo.PP_Yield WHERE UploadUser=? AND VersionNo=? "
+                + "AND PeriodKind='WEEK' AND YieldValue IS NOT NULL";
+        List<Map<String, Object>> hits = jdbc.queryForList(sql, uploadUser, versionNo);
+        if (hits.isEmpty()) {
+            return;
+        }
+        PpVersionPeriodLayout.Context layout = PpVersionPeriodLayout.fromVersion(versionNo);
+        Map<String, Integer> lineRank = new java.util.HashMap<>();
+        for (Map<String, Object> hit : hits) {
+            if (restrictPc != null && !restrictPc.trim().isEmpty()
+                    && !PpPlanScope.yieldRowVisible(restrictPc, hit.get("PC"), hit.get("ProjectName"),
+                    hit.get("ProjectCode"), detailNames, detailCodes)) {
+                continue;
+            }
+            java.time.LocalDate d = toLocalDate(hit.get("PeriodDate"));
+            BigDecimal y = toDecimal(hit.get("YieldValue"));
+            if (y == null) {
+                continue;
+            }
+            int colNo = resolvePeriodColNo(hit, KIND_YIELD, layout);
+            if (colNo <= 0) {
+                continue;
+            }
+            String field = periodField(colNo);
+            int score = yieldLineRank(str(hit.get("LineType")));
+            Map<String, Object> target = byProject.get(PpProjectLineCanon.projectProcessKey(hit));
+            if (target == null) {
+                target = byNameCode.get(projectNameCodeKey(hit));
+            }
+            if (target == null) {
+                continue;
+            }
+            String rk = PpProjectLineCanon.projectProcessKey(target) + "|" + field;
+            Integer prev = lineRank.get(rk);
+            if (prev != null && score < prev) {
+                continue;
+            }
+            lineRank.put(rk, score);
+            target.put(field, formatPercent(y));
+        }
+    }
+
     /** 当前页项目的良率，供网页按制程周期把 Plan Input 联动到 Plan Output。 */
     @SuppressWarnings("unchecked")
     private void attachDetailYields(Map<String, Object> grid, String uploadUser, String versionNo,
@@ -475,82 +542,89 @@ public class PpSheetBrowser {
         grid.put("yieldRates", rates);
         java.util.Set<String> names = new java.util.LinkedHashSet<>();
         java.util.Set<String> codes = new java.util.LinkedHashSet<>();
-        java.util.Set<String> joins = new java.util.LinkedHashSet<>();
         if (restrictPc != null && !restrictPc.trim().isEmpty()) {
             names.addAll(PpPlanScope.detailProjectNamesForPc(jdbc, uploadUser, versionNo, restrictPc));
             codes.addAll(PpPlanScope.detailProjectCodesForPc(jdbc, uploadUser, versionNo, restrictPc));
         }
         Object rowsObj = grid.get("rows");
         if (rowsObj instanceof List) {
-        for (Object o : (List<?>) rowsObj) {
-            if (!(o instanceof Map)) {
-                continue;
-            }
-            Map<String, Object> row = (Map<String, Object>) o;
-            String name = str(row.get("ProjectName"));
-            if (!name.isEmpty()) {
-                names.add(name);
-            }
-            String code = str(row.get("ProjectCode"));
-            if (!code.isEmpty()) {
-                codes.add(code);
-            }
-            String joinB = str(row.get("JoinColB"));
-            if (!joinB.isEmpty()) {
-                joins.add(joinB);
+            for (Object o : (List<?>) rowsObj) {
+                if (!(o instanceof Map)) {
+                    continue;
+                }
+                Map<String, Object> row = (Map<String, Object>) o;
+                String name = str(row.get("ProjectName"));
+                if (!name.isEmpty()) {
+                    names.add(name);
+                }
+                String code = str(row.get("ProjectCode"));
+                if (!code.isEmpty()) {
+                    codes.add(code);
+                }
             }
         }
-        }
-        if (names.isEmpty() && codes.isEmpty() && joins.isEmpty()) {
-            return;
-        }
-        StringBuilder sql = new StringBuilder(
-                "SELECT JoinColB, ProjectName, ProjectCode, BatchQty, ProcessStage, LineType, PeriodDate, "
-                        + "YieldValue FROM dbo.PP_Yield WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK' AND (");
-        List<Object> args = new ArrayList<>();
-        args.add(uploadUser);
-        args.add(versionNo);
-        boolean first = true;
-        if (!names.isEmpty()) {
-            sql.append("ProjectName IN (");
-            appendInList(sql, args, names);
-            sql.append(')');
-            first = false;
-        }
-        if (!codes.isEmpty()) {
-            if (!first) {
-                sql.append(" OR ");
-            }
-            sql.append("ProjectCode IN (");
-            appendInList(sql, args, codes);
-            sql.append(')');
-            first = false;
-        }
-        if (!joins.isEmpty()) {
-            if (!first) {
-                sql.append(" OR ");
-            }
-            sql.append("JoinColB IN (");
-            appendInList(sql, args, joins);
-            sql.append(')');
-        }
-        sql.append(')');
-        List<Map<String, Object>> hits = jdbc.queryForList(sql.toString(), args.toArray());
+        String sql = "SELECT PC, ProjectName, ProjectCode, BatchQty, ProcessStage, LineType, PeriodDate, "
+                + "YieldValue FROM dbo.PP_Yield WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK'";
+        List<Map<String, Object>> hits = jdbc.queryForList(sql, uploadUser, versionNo);
         Map<String, Integer> rank = new java.util.HashMap<>();
         for (Map<String, Object> row : hits) {
+            if (restrictPc != null && !restrictPc.trim().isEmpty()) {
+                if (!PpPlanScope.yieldRowVisible(restrictPc, row.get("PC"), row.get("ProjectName"),
+                        row.get("ProjectCode"), names, codes)) {
+                    continue;
+                }
+            } else if (!yieldHitOnPage(row, names, codes)) {
+                continue;
+            }
             java.time.LocalDate d = toLocalDate(row.get("PeriodDate"));
             BigDecimal y = toDecimal(row.get("YieldValue"));
             if (d == null || y == null) {
                 continue;
             }
-            String key = PpYieldMatch.rateKey(row, d);
-            int score = yieldLineRank(str(row.get("LineType")));
-            Integer prev = rank.get(key);
-            if (prev == null || score >= prev) {
-                rank.put(key, score);
-                rates.put(key, y.stripTrailingZeros().toPlainString());
+            putYieldRate(rates, rank, PpYieldMatch.rateKey(row, d), y, str(row.get("LineType")));
+            String pn = str(row.get("ProjectName"));
+            if (!pn.isEmpty()) {
+                putYieldRate(rates, rank, "B:" + pn + "|" + d, y, str(row.get("LineType")));
             }
         }
+    }
+
+    private static boolean yieldHitOnPage(Map<String, Object> row, java.util.Set<String> names,
+                                          java.util.Set<String> codes) {
+        if (names.isEmpty() && codes.isEmpty()) {
+            return false;
+        }
+        String pn = str(row.get("ProjectName"));
+        if (!pn.isEmpty() && names.contains(pn)) {
+            return true;
+        }
+        String code = str(row.get("ProjectCode"));
+        if (!code.isEmpty()) {
+            for (String c : codes) {
+                if (code.equalsIgnoreCase(c)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void putYieldRate(Map<String, String> rates, Map<String, Integer> rank, String key,
+                                     BigDecimal y, String lineType) {
+        if (key.isEmpty()) {
+            return;
+        }
+        int score = yieldLineRank(lineType);
+        Integer prev = rank.get(key);
+        if (prev == null || score >= prev) {
+            rank.put(key, score);
+            rates.put(key, y.stripTrailingZeros().toPlainString());
+        }
+    }
+
+    private static String projectNameCodeKey(Map<String, Object> row) {
+        return PpPlanScope.normalizeName(str(row.get("ProjectName"))) + "|"
+                + PpPlanScope.normalizeName(str(row.get("ProjectCode")));
     }
 
     private static void appendInList(StringBuilder sql, List<Object> args, java.util.Collection<String> values) {
@@ -616,7 +690,7 @@ public class PpSheetBrowser {
             addCol(cols, "joinC", "联结C", 80);
             addCol(cols, "joinD", "联结D", 80);
         }
-        addCol(cols, "PC", "PC", 88);
+        addCol(cols, "PC", "PC", 56);
         addCol(cols, "ProductFamily", "产品组", 64);
         addCol(cols, "PM", "PM", 80);
         addCol(cols, "ProjectName", "项目名称", 160);
@@ -624,9 +698,9 @@ public class PpSheetBrowser {
         addCol(cols, "BatchQty", "厂区", 72);
         addCol(cols, "LineType", "线别", 80);
         addCol(cols, "ProcessStage", "制程", 80);
-        addCol(cols, "ProcessSub", "制程周期", 88);
+        addCol(cols, "ProcessSub", "制程周期", 56);
         if (!hidePriority) {
-            addCol(cols, "PriorityLevel", "优先级", 80);
+            addCol(cols, "PriorityLevel", "优先级", 56);
         }
         addCol(cols, "Item", "Item", 100);
         return cols;

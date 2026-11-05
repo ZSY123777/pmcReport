@@ -7,9 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 良率查找与 Excel「良率」表 B 列 MATCH 一致：优先 JoinColB，否则 项目名称+项目代码+厂区。
- */
+/** 良率查找：项目名称 / 项目代码+厂区+制程（不依赖 Join 辅助列）。 */
 final class PpYieldMatch {
 
     private PpYieldMatch() {
@@ -38,10 +36,6 @@ final class PpYieldMatch {
     static String rateKey(Map<String, Object> yieldRow, LocalDate day) {
         if (day == null) {
             return "";
-        }
-        String joinB = str(yieldRow.get("JoinColB"));
-        if (!joinB.isEmpty()) {
-            return "B:" + joinB + "|" + day;
         }
         String factory = PpFactoryField.excelText(yieldRow.get("BatchQty"));
         return "F:" + str(yieldRow.get("ProjectName")) + "|" + str(yieldRow.get("ProjectCode")) + "|" + factory

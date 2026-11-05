@@ -152,12 +152,10 @@ public class PvaAutoFetchService {
             Path importPath = picked;
             Path downloaded = null;
             if (!PvaExcelBytes.hasZipMagicOnDisk(picked)) {
-                downloaded = downloadDecryptedBom();
+                String originalName = picked.getFileName().toString();
+                downloaded = downloadDecryptedBom(originalName);
                 importPath = downloaded;
-                fileName = downloaded.getFileName().toString();
-                if (fileName.startsWith("bom-plain-")) {
-                    fileName = picked.getFileName().toString();
-                }
+                fileName = originalName;
                 result.put("fileName", fileName);
                 result.put("filePath", "windows-decrypt:" + decryptUrl());
                 result.put("watchDir", "Windows解密机");
@@ -263,7 +261,7 @@ public class PvaAutoFetchService {
     }
 
     /** 挂载上是密文时，向唯一一台 Windows 解密机要明文。所有用户的点击都走这里。 */
-    private Path downloadDecryptedBom() throws IOException {
+    private Path downloadDecryptedBom(String cacheFileName) throws IOException {
         String url = decryptUrl();
         if (url.isEmpty()) {
             throw new IOException("共享目录在服务器上是加密文件，Linux 不能解密。"
@@ -290,8 +288,42 @@ public class PvaAutoFetchService {
             Files.deleteIfExists(tmp);
             throw new IOException("解密机返回的内容不是 xlsx");
         }
+        cachePlainBom(tmp, cacheFileName);
         log.info("BOM auto-fetch decrypted via {}", url);
         return tmp;
+    }
+
+    /** 解密成功后写入 autofetch-inbox，下次 cron/抓取可直接用明文。 */
+    private void cachePlainBom(Path plainTmp, String fileName) {
+        try {
+            Path inbox = resolvePlainInboxDir();
+            if (inbox == null) {
+                return;
+            }
+            Files.createDirectories(inbox);
+            String safe = fileName == null || fileName.trim().isEmpty()
+                    ? "RD需求汇总-plain.xlsx"
+                    : fileName.trim();
+            Path dest = inbox.resolve(safe);
+            Files.copy(plainTmp, dest, StandardCopyOption.REPLACE_EXISTING);
+            log.info("cached decrypted BOM -> {}", dest);
+        } catch (Exception ex) {
+            log.warn("cache plain BOM skipped: {}", ex.getMessage());
+        }
+    }
+
+    private Path resolvePlainInboxDir() {
+        String plain = System.getenv("PVA_AUTO_FETCH_BOM_PLAIN_DIR");
+        if (plain != null && !plain.trim().isEmpty()) {
+            return Paths.get(plain.trim());
+        }
+        Path dataInbox = Paths.get(System.getProperty("user.dir", ".")).resolve("data")
+                .resolve("autofetch-inbox");
+        Path cwdInbox = Paths.get(System.getProperty("user.dir", ".")).resolve("autofetch-inbox");
+        if (Files.isDirectory(dataInbox)) {
+            return dataInbox;
+        }
+        return cwdInbox;
     }
 
     private static String readLimited(InputStream in) {
@@ -337,13 +369,10 @@ public class PvaAutoFetchService {
                 encrypted = match;
             }
         }
-        if (encrypted != null && isWindows()) {
-            return encrypted;
-        }
+        // Linux 上挂载常为密文：仍返回路径，由 runOne → downloadDecryptedBom（PVA_BOM_DECRYPT_URL）取明文。
+        // 旧逻辑在此直接抛错，导致解密助手永远走不到。
         if (encrypted != null) {
-            throw new IOException("共享目录上的 BOM 仍是 DLP 加密包（文件头非 PK），Linux 无法直接读取。"
-                    + "请在 Windows 运行 部署脚本/scripts/publish-rd-bom-for-autofetch.ps1 将明文同步到服务器 "
-                    + "autofetch-inbox，或配置 PVA_BOM_DECRYPT_URL 指向 Windows 解密助手。");
+            return encrypted;
         }
         if (last != null) {
             throw last;

@@ -4,46 +4,46 @@
       <div class="pp-header-main">
         <div class="pp-title-row">
           <h1 class="pp-title">{{ pageTitle }}</h1>
-          <button type="button" class="pp-logic-btn" @click="logicOpen = true">操作以及逻辑说明</button>
-          <el-dialog v-model="logicOpen" title="操作以及逻辑说明" width="860px" append-to-body>
-            <p class="pp-logic-cap">默认有值填值，下面是没有手填值时的算法。</p>
-            <table class="pp-logic-table">
-              <colgroup>
-                <col class="pp-logic-col-scope" />
-                <col class="pp-logic-col-row" />
-                <col />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th>范围</th>
-                  <th>行</th>
-                  <th>填写方式</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="(rule, i) in fillRules" :key="i">
-                  <td v-if="rule.span" :rowspan="rule.span">{{ rule.scope }}</td>
-                  <td>{{ rule.row }}</td>
-                  <td>{{ rule.how }}</td>
-                </tr>
-              </tbody>
-            </table>
-            <div class="pp-ops-notes">
-              <h3>项目操作说明</h3>
-              <ul>
-                <li>版本按<strong>当月周四个数</strong>：有几个周四就有几个版本（W1…W4，偶发 W5）。例如 1/8/15/22/29 五个周四时，29 日起为 W5（自 W4 复制）；导出后可改从上一周四（如 22 日）起的周数据。</li>
-                <li>Excel 里若把公式粘贴成<strong>固定数值</strong>再导入/提交：线上以提交的数值为准，不会自动恢复成公式。</li>
-                <li>校验时若出现<strong>负数</strong>，须改成非负后再提交，系统会拦截。</li>
-                <li>Excel 仍保留隐藏的 Join 列与 _PpRowNo 三列（回导认行用）；rollup 后模版垃圾列已删。冻结：日期表头行 + Item。</li>
-                <li><strong>新增项目</strong>：在 Excel 投产明细数据区末尾按「Plan Input → Real Input → Plan Output」三行一组追加；项目字段与上一组一致时可只填第一行，第 2、3 行项目列导出为「=上一行同列」公式。网页需在对应 PC 下新增三行后填写周期格，再一键提交。</li>
-                <li>合并项目列（PC～优先级）第 2、3 行应为公式引用上一行；勿改成死文本，否则筛选/导入易不一致。</li>
-                <li>Plan Output 在源周无 Plan Input/Real Input 覆盖时，Excel 与网页均<strong>留空</strong>（不显示「-」或推算值）。</li>
-                <li>良率 Sheet 周期区默认<strong>百分比</strong>格式（输入 95 或 0.95 均可）；与网页良率 Tab 一致。</li>
-              </ul>
-            </div>
-          </el-dialog>
+          <button
+            v-if="isSummaryPage || isPersonalPage"
+            type="button"
+            class="pp-logic-btn"
+            @click="logicOpen = true"
+          >
+            逻辑说明
+          </button>
         </div>
         <p class="pp-subtitle">{{ scopeLabel || '未登录' }} · 示例 {{ currentVersion }}</p>
+        <el-dialog
+          v-model="logicOpen"
+          :title="(isPersonalPage ? '个人' : '汇总') + ' · 填写逻辑'"
+          width="860px"
+          append-to-body
+          class="pp-logic-dialog"
+        >
+          <p class="pp-logic-cap">默认有值填值，下面是没有手填值时的算法。</p>
+          <table class="pp-logic-table">
+            <colgroup>
+              <col class="pp-logic-col-scope" />
+              <col class="pp-logic-col-row" />
+              <col />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>范围</th>
+                <th>行</th>
+                <th>填写方式</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(rule, i) in fillRules" :key="i">
+                <td v-if="rule.span" :rowspan="rule.span">{{ rule.scope }}</td>
+                <td>{{ rule.row }}</td>
+                <td>{{ rule.how }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </el-dialog>
       </div>
       <div class="pp-header-actions">
         <span class="pp-label">版本</span>
@@ -110,6 +110,29 @@
         </el-tag>
       </div>
     </header>
+
+    <section v-if="isPersonalPage" class="pp-guide" aria-label="个人操作说明">
+      <div class="pp-guide-row pp-guide-row--ops">
+        <span class="pp-guide-tag">个人 · 操作</span>
+        <ol class="pp-flow">
+          <li v-for="(step, i) in guideOpsSteps" :key="'op-' + i" class="pp-flow-step">
+            <span class="pp-flow-line">
+              <span class="pp-flow-title">{{ step.title }}</span><span v-if="step.hint" class="pp-flow-hint"> · {{ step.hint }}</span>
+            </span>
+          </li>
+        </ol>
+      </div>
+      <div class="pp-guide-row pp-guide-row--logic">
+        <span class="pp-guide-tag pp-guide-tag--logic">个人 · 填写逻辑</span>
+        <ol class="pp-flow pp-flow--logic">
+          <li v-for="(step, i) in guideLogicSteps" :key="'lg-' + i" class="pp-flow-step pp-flow-step--logic">
+            <span class="pp-flow-line">
+              <span class="pp-flow-title">{{ step.title }}</span><span v-if="step.hint" class="pp-flow-hint"> · {{ step.hint }}</span>
+            </span>
+          </li>
+        </ol>
+      </div>
+    </section>
 
     <el-alert
       v-if="lastImport || lastSubmit"
@@ -190,6 +213,22 @@
         </div>
       </div>
       <div class="pp-grid-wrap">
+        <div
+          v-if="showWeekFoldControl"
+          class="pp-period-fold-strip"
+          :style="{ paddingLeft: periodFoldStripPadPx + 'px' }"
+        >
+          <button
+            type="button"
+            class="pp-outline-btn-top"
+            :title="(expandPastPeriods ? '收起 ' : '展开 ') + pastFoldRangeLabel"
+            :aria-label="(expandPastPeriods ? '收起历史周列 ' : '展开历史周列 ') + pastFoldRangeLabel"
+            @click="togglePastPeriods"
+          >
+            {{ expandPastPeriods ? '−' : '+' }}
+          </button>
+          <span v-if="pastFoldRangeLabel" class="pp-grid-fold-label">{{ pastFoldRangeLabel }}</span>
+        </div>
         <el-table
           ref="sheetTable"
           :key="activeSheetKey || 'empty'"
@@ -233,19 +272,7 @@
             show-overflow-tooltip
           >
             <template #header>
-              <span class="pp-period-head" :title="periodHeaderTitle(col)">
-                <button
-                  v-if="showWeekFoldControl && isFoldAnchorCol(col)"
-                  type="button"
-                  class="pp-outline-btn-top"
-                  :title="(expandPastPeriods ? '收起 ' : '展开 ') + pastFoldRangeLabel"
-                  :aria-label="(expandPastPeriods ? '收起历史周列 ' : '展开历史周列 ') + pastFoldRangeLabel"
-                  @click.stop="togglePastPeriods"
-                >
-                  {{ expandPastPeriods ? '−' : '+' }}
-                </button>
-                {{ col.label }}
-              </span>
+              <span class="pp-period-head" :title="periodHeaderTitle(col)">{{ col.label }}</span>
             </template>
             <template #default="{ row }">
               <span
@@ -267,7 +294,7 @@
                   v-if="canEditPeriodCell(row, col)"
                   :key="periodInputKey(row, col)"
                   class="pp-cell-input"
-                  :default-value="periodCellInitial(row, col)"
+                  :value="periodCellInputValue(row, col)"
                   @input="onPeriodCellInput(row, col, $event.target.value)"
                   @change="onPeriodCellCommit(row, col, $event.target.value)"
                   @keydown.enter.prevent="onPeriodCellEnter($event, row, col)"
@@ -289,19 +316,7 @@
             show-overflow-tooltip
           >
             <template #header>
-              <span class="pp-period-head" :title="periodHeaderTitle(col)">
-                <button
-                  v-if="showWeekFoldControl && isFoldAnchorCol(col)"
-                  type="button"
-                  class="pp-outline-btn-top"
-                  :title="(expandPastPeriods ? '收起 ' : '展开 ') + pastFoldRangeLabel"
-                  :aria-label="(expandPastPeriods ? '收起历史周列 ' : '展开历史周列 ') + pastFoldRangeLabel"
-                  @click.stop="togglePastPeriods"
-                >
-                  {{ expandPastPeriods ? '−' : '+' }}
-                </button>
-                {{ col.label }}
-              </span>
+              <span class="pp-period-head" :title="periodHeaderTitle(col)">{{ col.label }}</span>
             </template>
             <template #default="{ row }">
               <span
@@ -323,7 +338,7 @@
                   v-if="canEditPeriodCell(row, col)"
                   :key="periodInputKey(row, col)"
                   class="pp-cell-input"
-                  :default-value="periodCellInitial(row, col)"
+                  :value="periodCellInputValue(row, col)"
                   @input="onPeriodCellInput(row, col, $event.target.value)"
                   @change="onPeriodCellCommit(row, col, $event.target.value)"
                   @keydown.enter.prevent="onPeriodCellEnter($event, row, col)"
@@ -448,6 +463,7 @@ import {
   editableFromMs,
   foldCutMsFromGridMeta,
   isWeekOpenForPersonalEdit,
+  isRollupPeriodCol,
   isWeekPeriodCol,
   normalizePeriodColumns,
   numOf,
@@ -622,6 +638,12 @@ export default {
     pageTitle() {
       return this.isPersonalPage ? '投产需求个人填写' : '投产需求汇总'
     },
+    guideOpsSteps() {
+      return PERSONAL_OPS_STEPS
+    },
+    guideLogicSteps() {
+      return PERSONAL_LOGIC_STEPS
+    },
     diffRows() {
       return this.diff?.rows || []
     },
@@ -677,11 +699,17 @@ export default {
       if (!this.pastPeriodColumns.length) return false
       return this.activeSheetKind === 'detail' || this.activeSheetKind === 'yield'
     },
-    foldAnchorColKey() {
-      const prefix = this.periodPrefixColumns || []
-      if (prefix.length) return prefix[0].key
-      const data = this.displayPeriodDataColumns || []
-      return data.length ? data[0].key : ''
+    /** 左侧固定元数据列总宽，用于把「+」对齐到 Total/周列上方（非表头行内）。 */
+    periodFoldStripPadPx() {
+      if (this.activeSheetKind === 'diff') return 0
+      let w = 0
+      for (const col of this.fixedColumns || []) {
+        w += Number(this.fixedColWidth(col)) || Number(col.width) || 72
+      }
+      for (const col of this.periodPrefixColumns || []) {
+        w += Number(this.periodColWidth(col)) || 72
+      }
+      return Math.max(0, w - 36)
     },
     displayPeriodDataColumns() {
       if (this.activeSheetKind === 'diff') {
@@ -900,12 +928,12 @@ export default {
     isWeekEditableCol(col) {
       return isWeekPeriodCol(col)
     },
-    isFoldAnchorCol(col) {
-      return !!col && col.key === this.foldAnchorColKey
-    },
     fixedColWidth(col) {
+      if (col?.key === 'PC') return 56
       if (col?.key === 'ProductFamily') return 64
       if (col?.key === 'ProjectCode') return 72
+      if (col?.key === 'ProcessSub') return 56
+      if (col?.key === 'PriorityLevel') return 56
       return col?.width
     },
     pcMatchesRow(row) {
@@ -917,7 +945,7 @@ export default {
       const b = normalizePcName(pc)
       return a === b || (b.length >= 2 && a.endsWith(b))
     },
-    /** 与后端 yieldRowVisible 一致：PC 匹配，或项目名/代码/联结 B 在本人投产明细中。 */
+    /** 与后端 yieldRowVisible 一致：PC 匹配，或项目名/代码在本人投产明细中。 */
     canEditYieldRow(row) {
       if (this.pcMatchesRow(row)) return true
       return this.yieldRowLinkedToMyDetail(row)
@@ -936,7 +964,6 @@ export default {
         })
       }
       if (matchName(row?.ProjectName)) return true
-      if (matchName(row?.JoinColB)) return true
       const code = String(row?.ProjectCode ?? '').trim()
       if (!code) return false
       return codes.some((d) => {
@@ -955,7 +982,7 @@ export default {
       if (this.activeSheetKind === 'detail') {
         if (this.isPersonalPage && !this.pcMatchesRow(row)) return false
         const kind = itemKind(row?.Item)
-        if (!(kind === 'PI' || kind === 'RI' || kind === 'PO' || kind === 'RO')) return false
+        if (!isDetailQtyItem(kind)) return false
         return true
       }
       return false
@@ -973,7 +1000,7 @@ export default {
       if (!isWeekOpenForPersonalEdit(col, this.editableCutMs)) return false
       if (this.isFormulaLogicCell(row)) return true
       const kind = itemKind(row?.Item)
-      return kind === 'PI' || kind === 'RI' || kind === 'PO' || kind === 'RO'
+      return isDetailQtyItem(kind)
     },
     periodHeaderTitle(col) {
       if (!col) return ''
@@ -1079,6 +1106,15 @@ export default {
       }
       return this.formatPeriodCell(row, col)
     },
+    /** 可编辑周格须用 :value；default-value 在原生 input 上不会显示库内数。 */
+    periodCellInputValue(row, col) {
+      const k = this.periodChangeKey(row, col)
+      const pending = this.pendingChanges[k]
+      if (pending && pending._draft !== false && pending.value != null) {
+        return String(pending.value)
+      }
+      return this.periodCellInitial(row, col)
+    },
     formatPeriodCell(row, col) {
       const v = row[col.key]
       if (v == null || v === '') return ''
@@ -1123,8 +1159,7 @@ export default {
       const colIdx = this.fixedColumns.findIndex((c) => c.key === key)
       const isPeriod = (this.periodColumns || []).some((c) => c.key === key)
       if (!isPeriod && (itemIdx < 0 || colIdx < itemIdx)) return ''
-      const k = itemKind(row?.Item) || 'OT'
-      return `pp-tint-${k.toLowerCase()}`
+      return itemTintForKind(itemKind(row?.Item))
     },
     fixedBodyCellClass({ row, column }) {
       const prop = column?.property
@@ -1137,11 +1172,13 @@ export default {
     periodBodyCellClass({ row, column }) {
       const col = (this.periodColumns || []).find((c) => c.key === column?.property)
       if (!col) return ''
+      const rollup = isRollupPeriodCol(col)
       const parts = [
         this.diffPeriodCellClass(col),
-        rollupBodyClass(col, this.planBaseYear),
-        this.itemTintCellClass(row, col.key)
+        rollupBodyClass(col, this.planBaseYear)
       ]
+      // 月/年汇总列与导出一致：整列绿/桃纯色，不按 Item 分色（见 PpExportSheetStyles#applyDetailRollupBandStyle）
+      if (!rollup) parts.push(this.itemTintCellClass(row, col.key))
       return parts.filter(Boolean).join(' ')
     },
     onPeriodPaste(e, row, col) {
@@ -1195,14 +1232,6 @@ export default {
       let text = String(raw ?? '')
       let trimmed = text.trim()
       let clearing = trimmed === '' || trimmed === '-'
-      if (isYield && !clearing) {
-        const parsed = parseYieldForStore(trimmed)
-        if (parsed.clearing) clearing = true
-        else if (parsed.value != null) {
-          trimmed = parsed.value
-          text = parsed.value
-        }
-      }
       const server = row._server ? String(row._server[col.key] ?? '').trim() : ''
       const serverShown = isYield
         ? (server ? formatYieldDisplay(server) : '')
@@ -1260,6 +1289,21 @@ export default {
       if (clearing) {
         row._manual[col.key] = false
         row[col.key] = ''
+      } else if (isYield) {
+        const parsed = parseYieldForStore(trimmed)
+        if (parsed.clearing) {
+          row._manual[col.key] = false
+          row[col.key] = ''
+        } else if (parsed.value != null) {
+          row._manual[col.key] = true
+          const shown = formatYieldDisplay(parsed.value)
+          row[col.key] = shown
+          trimmed = shown
+          text = parsed.value
+        } else {
+          row._manual[col.key] = true
+          row[col.key] = trimmed
+        }
       } else {
         row._manual[col.key] = true
         row[col.key] = trimmed
@@ -1441,7 +1485,7 @@ export default {
         this.mergeSpans = buildTrioSpans(filled)
         this.sheetRows = filled.map((row) => {
           const out = { ...row, _g: trioKey(row) }
-          if (itemKind(out.Item) !== 'PO') out.ProcessSub = ''
+          if (itemKind(out.Item) !== ITEM.planOutput) out.ProcessSub = ''
           return out
         })
         if (k === 'detail' && append) {
@@ -1771,10 +1815,26 @@ export default {
   }
 }
 
+const PERSONAL_OPS_STEPS = [
+  { title: '最新版本', hint: '旧版只读参考' },
+  { title: '计划输入', hint: '本人 PC · 可编辑周格' },
+  { title: '良率', hint: '填写百分比' },
+  { title: '一键提交', hint: '或选 Excel 提交' },
+  { title: '导出', hint: '仅导出本人 PC' }
+]
+
+const PERSONAL_LOGIC_STEPS = [
+  { title: '有值用手填', hint: '优先库内与你提交的数' },
+  { title: '光学', hint: 'Plan Input / Real Input 手填' },
+  { title: 'Plan Output', hint: '未发生周联动' },
+  { title: 'Module', hint: '光学 Plan Output · Module Plan Input' },
+  { title: '良率', hint: '与 Plan Output 乘算一致' }
+]
+
 const PAST_WEEK_ACTUAL =
   '版本 INPUT 周及之前（已发生周）：Plan Input / Real Input / Plan Output 在网页与导出 Excel 均只显示库内实际值，不用公式重算。'
 const OUTPUT_FORMULA =
-  'Plan Output 未发生周（目标格日期晚于 INPUT 周）：按制程周期偏移联动（源周已过 → Real Input，源周未到 → Plan Input×良率）。'
+  'Plan Output 未发生周（目标格日期晚于 INPUT 周）：按制程周期偏移联动（源周已过 → Real Input，源周未到 → Plan Input × 良率）。'
   + '制程周期只写在 Plan Output 行。2026 Total = 当年周列显示值之和。'
 const FILL_RULES = [
   { scope: '全部', span: 1, row: '过去周', how: PAST_WEEK_ACTUAL },
@@ -1792,7 +1852,10 @@ const FILL_RULES = [
 
 function formatYieldDisplay(v) {
   const n = parseYieldNumber(v)
-  if (n == null) return String(v ?? '').trim()
+  if (n == null) {
+    const s = String(v ?? '').trim()
+    return s
+  }
   const pct = n * 100
   const text = Math.abs(pct - Math.round(pct)) < 1e-6
     ? String(Math.round(pct))
@@ -1800,13 +1863,9 @@ function formatYieldDisplay(v) {
   return `${text}%`
 }
 
-/** 良率输入框：与 Excel 一致用百分数（可带 %）。 */
+/** 良率输入框展示：与 Excel 一致带 %（粘贴 85% / 85 均可，提交时后端去 %）。 */
 function formatYieldEdit(v) {
-  const n = parseYieldNumber(v)
-  if (n == null) return String(v ?? '').trim()
-  const pct = n * 100
-  if (Math.abs(pct - Math.round(pct)) < 1e-6) return String(Math.round(pct))
-  return pct.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')
+  return formatYieldDisplay(v)
 }
 
 function parseYieldForStore(raw) {
@@ -1835,13 +1894,33 @@ function formatDisplayNumber(v) {
   return (neg ? '-' : '') + intText + (dot >= 0 ? frac.slice(dot) : '')
 }
 
+const ITEM = {
+  planInput: 'Plan Input',
+  realInput: 'Real Input',
+  planOutput: 'Plan Output',
+  realOutput: 'Real Output'
+}
+
 function itemKind(item) {
   const t = String(item || '').toLowerCase()
-  if (t.includes('real') && t.includes('output')) return 'RO'
-  if (t.includes('plan') && t.includes('output')) return 'PO'
-  if (t.includes('real') && t.includes('input')) return 'RI'
-  if (t.includes('plan') && t.includes('input')) return 'PI'
+  if (t.includes('real') && t.includes('output')) return ITEM.realOutput
+  if (t.includes('plan') && t.includes('output')) return ITEM.planOutput
+  if (t.includes('real') && t.includes('input')) return ITEM.realInput
+  if (t.includes('plan') && t.includes('input')) return ITEM.planInput
   return ''
+}
+
+function isDetailQtyItem(kind) {
+  return kind === ITEM.planInput || kind === ITEM.realInput
+    || kind === ITEM.planOutput || kind === ITEM.realOutput
+}
+
+function itemTintForKind(kind) {
+  if (kind === ITEM.planInput) return 'pp-tint-pi'
+  if (kind === ITEM.realInput) return 'pp-tint-ri'
+  if (kind === ITEM.planOutput) return 'pp-tint-po'
+  if (kind === ITEM.realOutput) return 'pp-tint-ro'
+  return 'pp-tint-ot'
 }
 
 function processKind(stage) {
@@ -1949,11 +2028,11 @@ function stampManualWeeks(rows, periodColumns, anchorMs) {
 
 function isFormulaLogicRow(row, rows) {
   const kind = itemKind(row?.Item)
-  if (kind === 'PO') return true
-  if (kind !== 'PI' || processKind(row?.ProcessStage) !== 'MOD') return false
+  if (kind === ITEM.planOutput) return true
+  if (kind !== ITEM.planInput || processKind(row?.ProcessStage) !== 'MOD') return false
   const list = (rows || []).filter((r) => projectLineKey(r) === projectLineKey(row))
-  const modules = list.filter((r) => processKind(r.ProcessStage) === 'MOD' && itemKind(r.Item) === 'PI')
-  const optical = list.find((r) => processKind(r.ProcessStage) === 'OPT' && itemKind(r.Item) === 'PO'
+  const modules = list.filter((r) => processKind(r.ProcessStage) === 'MOD' && itemKind(r.Item) === ITEM.planInput)
+  const optical = list.find((r) => processKind(r.ProcessStage) === 'OPT' && itemKind(r.Item) === ITEM.planOutput
     && isBaselineFactory(r.BatchQty))
   if (!optical || modules.length === 0 || modules.length > 2) return false
   if (modules.length === 1) return true
@@ -1984,9 +2063,9 @@ function linkDetailGrid(rows, weeks, yieldRates, todayMs, scope) {
   const writePo = () => {
     for (const [gKey, list] of groups.entries()) {
       if (trioFilter && gKey !== trioFilter) continue
-      const pi = list.find((r) => itemKind(r.Item) === 'PI')
-      const ri = list.find((r) => itemKind(r.Item) === 'RI')
-      const po = list.find((r) => itemKind(r.Item) === 'PO')
+      const pi = list.find((r) => itemKind(r.Item) === ITEM.planInput)
+      const ri = list.find((r) => itemKind(r.Item) === ITEM.realInput)
+      const po = list.find((r) => itemKind(r.Item) === ITEM.planOutput)
       if (!po) continue
       const cycle = cycleOfGroup(list, po)
       weeks.forEach((col, i) => {
@@ -1996,7 +2075,7 @@ function linkDetailGrid(rows, weeks, yieldRates, todayMs, scope) {
         const srcDate = src ? parsePeriodColDate(src) : null
         let val = '-'
         if (src && srcDate) {
-          // 以源周是否已过 INPUT 周为准（不是 Output 格所在月）；源周已填 RI 可映射到 11/12 月 Output 并参与 Total
+          // 以源周是否已过 INPUT 周为准；源周已填 Real Input 可映射到后续 Plan Output 并参与 Total
           if (srcDate.getTime() <= todayMs) {
             const n = numOf(ri, src)
             val = linkQty(n)
@@ -2024,13 +2103,13 @@ function linkModuleInputs(rows, weeks, todayMs, lineFilter) {
   }
   for (const [key, list] of buckets.entries()) {
     if (lineFilter && key !== lineFilter) continue
-    const modules = list.filter((r) => processKind(r.ProcessStage) === 'MOD' && itemKind(r.Item) === 'PI')
-    const optical = list.find((r) => processKind(r.ProcessStage) === 'OPT' && itemKind(r.Item) === 'PO'
+    const modules = list.filter((r) => processKind(r.ProcessStage) === 'MOD' && itemKind(r.Item) === ITEM.planInput)
+    const optical = list.find((r) => processKind(r.ProcessStage) === 'OPT' && itemKind(r.Item) === ITEM.planOutput
       && isBaselineFactory(r.BatchQty))
     if (!optical || !modules.length || modules.length > 2) continue
     const base = modules.find((r) => isBaselineFactory(r.BatchQty))
     for (const mod of modules) {
-      const modPo = list.find((r) => processKind(r.ProcessStage) === 'MOD' && itemKind(r.Item) === 'PO'
+      const modPo = list.find((r) => processKind(r.ProcessStage) === 'MOD' && itemKind(r.Item) === ITEM.planOutput
         && sameFactory(r.BatchQty, mod.BatchQty))
       const cycle = cycleOf(modPo || mod)
       if (modules.length === 1) {
@@ -2064,7 +2143,7 @@ function linkModuleInputs(rows, weeks, todayMs, lineFilter) {
             if (sameFactory(other.BatchQty, optical.BatchQty)) {
               opticalQty = numOf(optical, col)
             } else {
-              const otherPo = list.find((r) => processKind(r.ProcessStage) === 'MOD' && itemKind(r.Item) === 'PO'
+              const otherPo = list.find((r) => processKind(r.ProcessStage) === 'MOD' && itemKind(r.Item) === ITEM.planOutput
                 && sameFactory(r.BatchQty, other.BatchQty))
               const cycle = cycleOf(otherPo) == null ? cycleOfGroup(list, other) : cycleOf(otherPo)
               const src = weeks[i + cycle]
@@ -2081,7 +2160,9 @@ function linkModuleInputs(rows, weeks, todayMs, lineFilter) {
 
 function parseYieldNumber(raw) {
   if (raw == null || raw === '') return null
-  const n = Number(raw)
+  const s = String(raw).trim().replace(/%/g, '').replace(/,/g, '')
+  if (!s || s === '-') return null
+  const n = Number(s)
   if (!Number.isFinite(n)) return null
   if (Math.abs(n) > 1 && Math.abs(n) <= 100) return n / 100
   return n
@@ -2090,9 +2171,7 @@ function parseYieldNumber(raw) {
 function yieldPrefixes(row) {
   const out = []
   const projectName = String(row?.ProjectName || '').trim()
-  const joinB = String(row?.JoinColB || '').trim()
   if (projectName) out.push(`B:${projectName}|`)
-  if (joinB && joinB !== projectName) out.push(`B:${joinB}|`)
   const factory = String(row?.BatchQty ?? '').trim()
   out.push(`F:${row?.ProjectName}|${row?.ProjectCode}|${factory}|`)
   out.push(`L:${row?.ProjectName}|${row?.ProjectCode}|${row?.ProcessStage}|`)
@@ -2215,43 +2294,48 @@ function sheetKindFromKey(key) {
   color: var(--pp-title);
 }
 .pp-logic-btn {
+  flex: none;
   border: 1px solid #8eb5d9;
   background: #fff;
   color: #2f6fad;
   border-radius: 999px;
-  padding: 6px 16px;
-  font-size: 15px;
+  padding: 4px 14px;
+  font-size: 13px;
   font-weight: 600;
-  line-height: 22px;
+  line-height: 20px;
   cursor: pointer;
 }
 .pp-logic-btn:hover {
   background: #eef4fa;
 }
-.pp-ops-notes {
-  margin-top: 18px;
-  padding-top: 12px;
-  border-top: 1px solid #e5e7eb;
-  color: #334155;
-  font-size: 13px;
-  line-height: 1.55;
-}
-.pp-ops-notes h3 {
+.pp-guide {
   margin: 0 0 8px;
-  font-size: 14px;
-  font-weight: 600;
+  padding: 6px 10px 7px;
+  background: linear-gradient(180deg, #f8fbff 0%, #fff 100%);
+  border: 1px solid #d8e6f2;
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
 }
-.pp-ops-notes ul {
-  margin: 0;
-  padding-left: 1.2em;
+.pp-guide-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
-.pp-ops-notes li + li {
-  margin-top: 6px;
+.pp-guide-row--ops,
+.pp-guide-row--logic {
+  height: 28px;
+}
+.pp-guide-row + .pp-guide-row {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed #e2eaf2;
 }
 .pp-logic-cap {
   margin: 0 0 8px;
   color: #5c6b7a;
   font-size: 12px;
+  line-height: 1.45;
 }
 .pp-logic-table {
   width: 100%;
@@ -2263,10 +2347,10 @@ function sheetKindFromKey(key) {
   background: #fff;
 }
 .pp-logic-col-scope {
-  width: 132px;
+  width: 120px;
 }
 .pp-logic-col-row {
-  width: 156px;
+  width: 128px;
 }
 .pp-logic-table th,
 .pp-logic-table td {
@@ -2274,13 +2358,89 @@ function sheetKindFromKey(key) {
   padding: 6px 8px;
   vertical-align: top;
   text-align: left;
-  white-space: normal;
   word-break: break-word;
 }
 .pp-logic-table th {
   background: #6b9fd4;
   color: #fff;
   font-weight: 600;
+}
+.pp-guide-tag {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 18px;
+  color: #1e4a72;
+  background: #e3eef8;
+  white-space: nowrap;
+}
+.pp-guide-tag--logic {
+  color: #3d5a40;
+  background: #e8f3ea;
+}
+.pp-flow {
+  display: flex;
+  flex: 1;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0;
+  margin: 0;
+  padding: 0 2px 0 0;
+  list-style: none;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.pp-flow-step {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 2px 20px 2px 8px;
+  border: 1px solid #c5d9eb;
+  border-radius: 6px;
+  background: #fff;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+.pp-flow-line {
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+  line-height: 20px;
+}
+.pp-flow-step:not(:last-child) {
+  margin-right: 18px;
+}
+.pp-flow-step:not(:last-child)::after {
+  content: '→';
+  position: absolute;
+  right: -14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 12px;
+  font-weight: 700;
+  color: #7aa3c7;
+  pointer-events: none;
+}
+.pp-flow-step--logic {
+  border-color: #c8dcc9;
+}
+.pp-flow--logic .pp-flow-step:not(:last-child)::after {
+  color: #7aab7e;
+}
+.pp-flow-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #1e3a5f;
+}
+.pp-flow-hint {
+  font-size: 10px;
+  font-weight: 400;
+  color: #64748b;
 }
 .pp-subtitle {
   margin: 0;
@@ -2455,9 +2615,25 @@ function sheetKindFromKey(key) {
   flex: 1;
   min-height: 0;
   position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   padding: 10px 12px 12px;
   overflow: hidden;
   background: #fff;
+}
+.pp-period-fold-strip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  padding-right: 4px;
+}
+.pp-grid-fold-label {
+  font-size: 11px;
+  color: #5a6d82;
+  line-height: 1.3;
 }
 .pp-load-more {
   flex-shrink: 0;
@@ -2472,9 +2648,10 @@ function sheetKindFromKey(key) {
   overflow: hidden;
 }
 .pp-page :deep(.pp-grid.el-table) {
-  position: absolute;
-  inset: 10px 12px 12px;
-  width: auto;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
   height: auto !important;
   font-size: 12px;
   --el-table-header-bg-color: var(--pp-excel-header);
@@ -2517,10 +2694,7 @@ function sheetKindFromKey(key) {
   color: #1a1a1a !important;
 }
 .pp-page :deep(.pp-grid th .pp-period-head) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
+  display: block;
   width: 100%;
   text-align: center;
   font-weight: 600;
@@ -2532,6 +2706,18 @@ function sheetKindFromKey(key) {
 }
 .pp-page :deep(.pp-grid td.pp-rollup-next-cell) {
   background: var(--pp-excel-rollup-next) !important;
+}
+.pp-page :deep(.pp-grid td.pp-rollup-base-cell[class*='pp-tint-']) {
+  background: var(--pp-excel-rollup-base) !important;
+}
+.pp-page :deep(.pp-grid td.pp-rollup-next-cell[class*='pp-tint-']) {
+  background: var(--pp-excel-rollup-next) !important;
+}
+.pp-page :deep(.pp-grid tr:hover > td.pp-rollup-base-cell[class*='pp-tint-']) {
+  background: #cce5c4 !important;
+}
+.pp-page :deep(.pp-grid tr:hover > td.pp-rollup-next-cell[class*='pp-tint-']) {
+  background: #f9dcc8 !important;
 }
 .pp-page :deep(.pp-grid td.pp-tint-pi) {
   background: var(--pp-excel-pi) !important;

@@ -247,14 +247,14 @@ public final class PpPlanScope {
         return false;
     }
 
-    /** 良率行：PC 匹配，或项目名/代码/联结 B 与本人投产明细一致（良率 Sheet 的 PC 常与明细不同）。 */
+    /** 良率行：PC 匹配，或项目名/代码在本人投产明细中（不依赖 Join 等辅助列）。 */
     public static boolean yieldRowVisible(String restrictPc, Object rowPc, Object projectName,
                                           Set<String> detailProjects) {
-        return yieldRowVisible(restrictPc, rowPc, projectName, null, null, detailProjects, null);
+        return yieldRowVisible(restrictPc, rowPc, projectName, null, detailProjects, null);
     }
 
     public static boolean yieldRowVisible(String restrictPc, Object rowPc, Object projectName, Object projectCode,
-                                          Object joinColB, Set<String> detailProjects, Set<String> detailCodes) {
+                                          Set<String> detailProjects, Set<String> detailCodes) {
         if (restrictPc == null) {
             return true;
         }
@@ -264,18 +264,12 @@ public final class PpPlanScope {
         if (pcMatches(restrictPc, rowPc)) {
             return true;
         }
-        if (yieldRowLinkedToDetail(projectName, projectCode, joinColB, detailProjects, detailCodes)) {
-            return true;
-        }
-        return false;
+        return yieldRowLinkedToDetail(projectName, projectCode, detailProjects, detailCodes);
     }
 
-    static boolean yieldRowLinkedToDetail(Object projectName, Object projectCode, Object joinColB,
-                                          Set<String> detailProjects, Set<String> detailCodes) {
+    static boolean yieldRowLinkedToDetail(Object projectName, Object projectCode, Set<String> detailProjects,
+                                          Set<String> detailCodes) {
         if (projectNameLinked(str(projectName), detailProjects)) {
-            return true;
-        }
-        if (projectNameLinked(str(joinColB), detailProjects)) {
             return true;
         }
         String code = str(projectCode);
@@ -326,7 +320,6 @@ public final class PpPlanScope {
         addPcMatchArgs(args, restrictPc);
         appendInOr(sql, args, "ProjectName", names);
         appendInOr(sql, args, "ProjectCode", codes);
-        appendInOr(sql, args, "JoinColB", names);
         sql.append(')');
     }
 
@@ -373,8 +366,7 @@ public final class PpPlanScope {
             return pcMatches(restrictPc, rowPc);
         }
         if ("yield".equals(kind)) {
-            return yieldRowVisible(restrictPc, rowPc, projectName, projectCode, joinColB, detailProjects,
-                    detailCodes);
+            return yieldRowVisible(restrictPc, rowPc, projectName, projectCode, detailProjects, detailCodes);
         }
         return false;
     }

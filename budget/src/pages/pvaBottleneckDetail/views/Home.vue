@@ -61,6 +61,24 @@
         <p class="sop-foot">投产计划为库内预览；变更后请「刷新投产计划」或重新上传。</p>
       </section>
 
+      <el-alert
+        v-if="feishuInApp"
+        class="feishu-upload-guard"
+        type="warning"
+        show-icon
+        :closable="false"
+        title="本地文件本来就是加密的：Chrome/Edge 上传时系统会自动解密，飞书内置浏览器不会解密。无法把内置「变成」上传浏览器，请外开系统浏览器再上传。"
+      >
+        <template #default>
+          <div class="feishu-upload-guard__actions">
+            <el-button size="small" type="primary" @click="openInSystemBrowser">
+              用系统浏览器打开（可解密上传）
+            </el-button>
+            <el-button size="small" @click="copyPageLink">复制链接到 Chrome/Edge</el-button>
+          </div>
+        </template>
+      </el-alert>
+
       <section class="toolbar">
         <el-upload
           :key="uploadKey"
@@ -69,17 +87,17 @@
           :show-file-list="true"
           :limit="1"
           accept=".xlsx,.xls"
-          :disabled="importing || exporting"
+          :disabled="importing || exporting || feishuInApp"
           :on-change="onFileChange"
           :on-remove="onFileRemove"
           :on-exceed="onUploadExceed"
         >
-          <el-button type="primary">选择 Excel</el-button>
+          <el-button type="primary" :disabled="feishuInApp">选择 Excel</el-button>
         </el-upload>
         <el-button
           type="success"
           :loading="importing"
-          :disabled="!selectedFile || exporting"
+          :disabled="!selectedFile || exporting || feishuInApp"
           @click="doImport"
         >
           {{ importing ? '导入中…' : '上传并替换我的数据' }}
@@ -146,11 +164,19 @@ import {
   importBnExcel,
   readPvaError
 } from '../api/pva'
+import { assertPlainExcelFile } from '../../../utils/excelPlainCheck'
+import {
+  copyPageUrlForExternalBrowser,
+  currentPageUrl,
+  isFeishuInAppBrowser,
+  tryOpenInSystemBrowser
+} from '../../../utils/feishuInAppBrowser'
 
 export default {
   name: 'PvaBottleneckDetailHome',
   data() {
     return {
+      feishuInApp: isFeishuInAppBrowser(),
       sopSteps: [
         {
           num: 1,
@@ -233,23 +259,58 @@ export default {
         this.lastError = readPvaError(e)
       }
     },
-    onFileChange(file) {
-      this.selectedFile = file?.raw || null
+    async onFileChange(file) {
+      const raw = file?.raw || null
+      if (!raw) {
+        this.selectedFile = null
+        return
+      }
+      if (this.feishuInApp) {
+        this.resetUpload()
+        this.showErrorDialog(
+          '请换浏览器上传',
+          '飞书内置浏览器无法解密公司加密 Excel。请复制本页链接，用 Chrome / Edge 打开后再上传。'
+        )
+        return
+      }
+      try {
+        await assertPlainExcelFile(raw)
+        this.selectedFile = raw
+      } catch (e) {
+        this.resetUpload()
+        this.showErrorDialog('文件无法上传', e?.message || '请选择明文 Excel')
+      }
     },
     onFileRemove() {
       this.selectedFile = null
     },
-    onUploadExceed(files) {
+    async onUploadExceed(files) {
       const upload = this.$refs.uploadRef
       if (!upload || !files?.length) return
       upload.clearFiles()
       const raw = files[0]
       upload.handleStart(raw)
-      this.selectedFile = raw
+      await this.onFileChange({ raw })
     },
     resetUpload() {
       this.selectedFile = null
       this.uploadKey += 1
+    },
+    async copyPageLink() {
+      try {
+        await copyPageUrlForExternalBrowser(currentPageUrl())
+        ElMessage.success('链接已复制：请粘贴到 Chrome / Edge 打开后再上传（系统会自动解密）')
+      } catch (e) {
+        ElMessage.error(e?.message || '复制失败，请手动复制地址栏')
+      }
+    },
+    openInSystemBrowser() {
+      const result = tryOpenInSystemBrowser(currentPageUrl())
+      if (result.opened) {
+        ElMessage.success('已请求用系统浏览器打开；若仍停在飞书内，请点「复制链接」')
+      } else {
+        this.copyPageLink()
+      }
     },
     showErrorDialog(title, message) {
       const text = message || '操作失败'
@@ -282,6 +343,13 @@ export default {
     },
     async doImport() {
       if (!this.selectedFile) return
+      if (this.feishuInApp) {
+        this.showErrorDialog(
+          '请换浏览器上传',
+          '飞书内置浏览器无法解密公司加密 Excel。请用 Chrome / Edge 打开本页后再上传。'
+        )
+        return
+      }
       this.importing = true
       this.lastImport = ''
       this.lastError = ''
@@ -291,6 +359,7 @@ export default {
         text: '正在解析 Excel 并写入数据库，大文件需 1～3 分钟，请勿关闭页面…'
       })
       try {
+        await assertPlainExcelFile(this.selectedFile)
         const res = await importBnExcel(this.selectedFile)
         if (res.data?.code !== 200) {
           throw new Error(readPvaError(res))
@@ -601,6 +670,15 @@ export default {
   align-items: flex-end;
 }
 
+.feishu-upload-guard {
+  margin: 0 0 12px;
+}
+.feishu-upload-guard__actions {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .toolbar {
   display: flex;
   flex-wrap: wrap;

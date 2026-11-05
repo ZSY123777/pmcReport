@@ -105,18 +105,28 @@ public final class PvaExcelBytes {
             msg.append("（大小 ").append(size).append(" 字节，文件头 ").append(head).append("）");
         }
         if (!os.toLowerCase().contains("win")) {
+            String pathText = sourcePath == null ? "" : sourcePath.toString().replace('\\', '/');
             String name = sourcePath == null ? "" : String.valueOf(sourcePath.getFileName());
             boolean ppTpl = name.contains("PP_ProdDemandPlan_template")
                     || name.startsWith("pp-template-src-")
-                    || (sourcePath != null && sourcePath.toString().replace('\\', '/').contains("/pp-bundled/"));
+                    || pathText.contains("/pp-bundled/");
+            boolean uploadTmp = name.startsWith("pva-import-")
+                    || pathText.contains("/import-tmp/")
+                    || pathText.contains("/tmp/")
+                    || pathText.contains("/target/import-tmp/");
             if (ppTpl) {
                 msg.append("。投产导出内置模版在 Linux 上是 DLP 密文（Windows 打包/拷贝时常被透明加密）。")
                         .append("请在 Windows 运行 pva-service/scripts/publish-pp-template-to-remote.ps1 ")
                         .append("把明文模版同步到服务器 data/pp-bundled/ 后再导出");
+            } else if (uploadTmp) {
+                // 浏览器上传到 Linux：字节已是密文（飞书内置浏览器 / 未解密的共享盘拷贝）
+                msg.append("。这是网页上传内容，但浏览器送来的仍是公司 DLP 密文，Linux 无法解密。")
+                        .append("请勿用飞书内置浏览器上传；改用 Chrome / Edge 打开本页，")
+                        .append("或先用本机 Excel 打开该文件另存为新 xlsx 后再上传");
             } else {
-                msg.append("。网页上传可以，是因为文件在 Windows 上打开时已被解密，传到服务器的是明文；")
-                        .append("自动抓取是服务器直接读挂载，读到的仍是加密包，Linux 上的 python 不能解密。")
-                        .append("请在 Windows 运行 部署脚本/scripts/publish-rd-bom-for-autofetch.ps1 同步明文后再抓取");
+                msg.append("。自动抓取读到的是挂载盘上的 DLP 密文，Linux 无法解密。")
+                        .append("请配置 PVA_BOM_DECRYPT_URL（Windows 解密助手），")
+                        .append("或运行 部署脚本/scripts/publish-rd-bom-for-autofetch.ps1 同步明文到 autofetch-inbox 后再抓取");
             }
         }
         return msg.toString();

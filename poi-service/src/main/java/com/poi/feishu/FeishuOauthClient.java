@@ -42,7 +42,7 @@ public class FeishuOauthClient {
         HttpResponse resp = HttpRequest.post(TOKEN_URL)
                 .header("Content-Type", "application/json; charset=utf-8")
                 .body(JSON.toJSONString(body))
-                .timeout(15_000)
+                .timeout(30_000)
                 .execute();
         String raw = resp.body();
         if (resp.getStatus() < 200 || resp.getStatus() >= 300) {
@@ -60,7 +60,7 @@ public class FeishuOauthClient {
     public JSONObject fetchUserInfo(String userAccessToken) {
         HttpResponse resp = HttpRequest.get(USER_INFO_URL)
                 .header("Authorization", "Bearer " + userAccessToken)
-                .timeout(15_000)
+                .timeout(30_000)
                 .execute();
         String raw = resp.body();
         if (resp.getStatus() < 200 || resp.getStatus() >= 300) {

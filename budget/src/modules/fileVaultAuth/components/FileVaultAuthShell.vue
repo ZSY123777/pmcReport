@@ -895,6 +895,32 @@ function startFeishuLogin() {
   window.location.href = feishuAuthorizeUrl()
 }
 
+/** 飞书回调错误转中文（避免地址栏/弹窗露出 SocketTimeoutException） */
+function humanizeFeishuCallbackError(raw) {
+  let text = String(raw || '').trim()
+  try {
+    text = decodeURIComponent(text.replace(/\+/g, ' '))
+  } catch {
+    /* keep text */
+  }
+  const lower = text.toLowerCase()
+  if (
+    /sockettimeoutexception|connect timed out|connection timed out|read timed out|timeout/.test(lower)
+  ) {
+    return '连接飞书服务器超时，请稍后重试；也可先用账号密码登录'
+  }
+  if (/unknownhost|failed to connect|connection refused/.test(lower)) {
+    return '无法连接飞书服务器，请检查网络后重试；也可先用账号密码登录'
+  }
+  if (!text) {
+    return '飞书登录失败，请重试或改用账号密码登录'
+  }
+  if (text.startsWith('飞书')) {
+    return text
+  }
+  return `飞书登录失败：${text}`
+}
+
 /** 处理飞书回调带回的 ticket / error */
 async function consumeFeishuCallbackIfAny() {
   if (typeof window === 'undefined') return false
@@ -908,12 +934,11 @@ async function consumeFeishuCallbackIfAny() {
     return false
   }
   if (errMsg) {
-    try {
-      loginError.value = decodeURIComponent(errMsg.replace(/\+/g, ' '))
-    } catch {
-      loginError.value = errMsg
-    }
+    const friendly = humanizeFeishuCallbackError(errMsg)
+    loginError.value = friendly
     stripFeishuQueryParams()
+    // 已有会话时登录框不显示，用提示条告知飞书一键登录失败原因
+    ElMessage.warning(friendly)
     return false
   }
   if (!ticket) return false

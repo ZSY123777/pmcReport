@@ -6,8 +6,8 @@
     role="alert"
   >
     <p class="mps-feishu-upload-guard__text">
-      当前是飞书内置浏览器：公司加密 Excel 无法在此上传解析。请用 Chrome / Edge 打开后再上传。
-      本页上传按钮已禁用。链接可直达下方所选上传口（填写生成会弹出上传弹窗）。
+      本地 Excel 本身是公司加密文件：Chrome/Edge 上传时系统会自动解密，飞书内置浏览器不会。
+      无法把内置「变成」上传浏览器，请外开系统浏览器再上传。本页上传已禁用；下方可选直达上传口。
     </p>
     <div v-if="!compact" class="mps-feishu-upload-guard__targets" role="group" aria-label="外开直达上传口">
       <button
