@@ -40,8 +40,9 @@ final class PpExportSummarySheets {
         if (zip == null || zip.isEmpty()) {
             return;
         }
-        patchPivotWeekFields(zip, "xl/pivotTables/pivotTable2.xml",
-                "xl/pivotCache/pivotCacheDefinition4.xml");
+        String pivotPath = "xl/pivotTables/pivotTable2.xml";
+        patchPivotWeekFields(zip, pivotPath, "xl/pivotCache/pivotCacheDefinition4.xml");
+        trimPivotSheetTrailingCells(zip, pivotPath);
     }
 
     static void applySummarySheet(Sheet summary) {
@@ -162,6 +163,84 @@ final class PpExportSummarySheets {
             }
         }
         return defaultYear;
+    }
+
+    /**
+     * 模版在透视区右侧（N 列及以后）留了空占位格，导出扩周列后 Excel 仍会画出无数据的蓝表头；按 location 裁掉。
+     */
+    private static void trimPivotSheetTrailingCells(Map<String, byte[]> zip, String pivotPath) {
+        byte[] pivotBytes = zip.get(pivotPath);
+        if (pivotBytes == null) {
+            return;
+        }
+        String pivotXml = new String(pivotBytes, StandardCharsets.UTF_8);
+        Matcher loc = LOCATION_REF.matcher(pivotXml);
+        if (!loc.find()) {
+            return;
+        }
+        int topRow = Integer.parseInt(loc.group(3));
+        int bottomRow = Integer.parseInt(loc.group(5));
+        int endCol1 = PpExportWeekOutline.colIndex(loc.group(4));
+        if (endCol1 < 1 || bottomRow < topRow) {
+            return;
+        }
+        String sheetPath = worksheetPathForPivot(zip, pivotPath);
+        if (sheetPath == null) {
+            return;
+        }
+        byte[] sheetBytes = zip.get(sheetPath);
+        if (sheetBytes == null) {
+            return;
+        }
+        String trimmed = stripWorksheetCellsRightOf(new String(sheetBytes, StandardCharsets.UTF_8),
+                topRow, bottomRow, endCol1);
+        if (!trimmed.equals(new String(sheetBytes, StandardCharsets.UTF_8))) {
+            zip.put(sheetPath, trimmed.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static String worksheetPathForPivot(Map<String, byte[]> zip, String pivotPath) {
+        String file = pivotPath.substring(pivotPath.lastIndexOf('/') + 1);
+        for (String relKey : zip.keySet()) {
+            if (!relKey.startsWith("xl/worksheets/_rels/sheet") || !relKey.endsWith(".xml.rels")) {
+                continue;
+            }
+            String rels = new String(zip.get(relKey), StandardCharsets.UTF_8);
+            if (!rels.contains(file)) {
+                continue;
+            }
+            return relKey.replace("/_rels/", "/").replace(".rels", "");
+        }
+        return null;
+    }
+
+    private static final Pattern WORKSHEET_ROW = Pattern.compile(
+            "<row\\b([^>]*\\br=\"(\\d+)\"[^>]*)>(.*?)</row>", Pattern.DOTALL);
+    private static final Pattern WORKSHEET_CELL = Pattern.compile(
+            "<c\\b[^>]*\\br=\"([A-Z]+)(\\d+)\"(?:\\s*/>|>.*?</c>)", Pattern.DOTALL);
+
+    private static String stripWorksheetCellsRightOf(String sheetXml, int topRow, int bottomRow, int endCol1) {
+        Matcher rows = WORKSHEET_ROW.matcher(sheetXml);
+        StringBuffer out = new StringBuffer(sheetXml.length());
+        while (rows.find()) {
+            int rowNum = Integer.parseInt(rows.group(2));
+            if (rowNum < topRow || rowNum > bottomRow) {
+                rows.appendReplacement(out, Matcher.quoteReplacement(rows.group(0)));
+                continue;
+            }
+            String rowInner = rows.group(3);
+            Matcher cells = WORKSHEET_CELL.matcher(rowInner);
+            StringBuilder kept = new StringBuilder(rowInner.length());
+            while (cells.find()) {
+                if (PpExportWeekOutline.colIndex(cells.group(1)) <= endCol1) {
+                    kept.append(cells.group(0));
+                }
+            }
+            String neu = "<row" + rows.group(1) + ">" + kept + "</row>";
+            rows.appendReplacement(out, Matcher.quoteReplacement(neu));
+        }
+        rows.appendTail(out);
+        return out.toString();
     }
 
     private static void patchPivotWeekFields(Map<String, byte[]> zip, String pivotPath, String cachePath) {

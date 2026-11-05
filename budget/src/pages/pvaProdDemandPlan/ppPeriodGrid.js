@@ -83,6 +83,18 @@ export function isRollupPeriodCol(col) {
   return /total/i.test(label)
 }
 
+/** 月汇总纯色列（JAN-yy 等）；年 Total 与周列一样按 Item 分色，不着色带。 */
+export function isRollupBandCol(col) {
+  if (!col || isWeekPeriodCol(col)) return false
+  const kind = String(col.kind || '').toUpperCase()
+  const label = String(col.label || '').trim()
+  if (kind === 'YEAR_TOTAL') return false
+  if (/total/i.test(label)) return false
+  if (kind === 'MONTH') return true
+  if (/^\d{1,2}\s*月\s*$/.test(label)) return true
+  return /^(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)-\d{2}$/i.test(label)
+}
+
 export function weekBelongsToPlanYear(col, year) {
   if (!col || !year) return false
   const label = normalizeWeekLabel(col.label)
@@ -107,7 +119,7 @@ export function monthBandYear(col) {
 
 /** 月/年汇总所属自然年（用于色带分区）。 */
 export function rollupBandYear(col, baseYear) {
-  if (!isRollupPeriodCol(col) || !baseYear) return 0
+  if (!isRollupBandCol(col) || !baseYear) return 0
   const label = String(col?.label || '').trim()
   const full = label.match(/(20\d{2})/)
   let y = full ? Number(full[1]) : 0

@@ -18,6 +18,7 @@ import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PpExportSummarySheetsTest {
@@ -25,6 +26,65 @@ class PpExportSummarySheetsTest {
     @BeforeAll
     static void relaxZipBombCheck() {
         ZipSecureFile.setMinInflateRatio(0.001);
+    }
+
+    @Test
+    void applyZip_trimsTrailingCellsOnWeeklyPivotSheet() throws Exception {
+        Map<String, byte[]> zip = readZip(PpBundledTemplateResource.loadPlainBytes());
+        PpExportSummarySheets.applyZip(zip);
+        String pivot = new String(zip.get("xl/pivotTables/pivotTable2.xml"), StandardCharsets.UTF_8);
+        Matcher loc = Pattern.compile("location ref=\"([A-Z]+)(\\d+):([A-Z]+)(\\d+)\"").matcher(pivot);
+        assertTrue(loc.find(), pivot);
+        int topRow = Integer.parseInt(loc.group(2));
+        int endCol = col1(loc.group(3));
+        int bottomRow = Integer.parseInt(loc.group(4));
+        String sheetPath = null;
+        for (String key : zip.keySet()) {
+            if (key.startsWith("xl/worksheets/_rels/sheet") && key.endsWith(".xml.rels")) {
+                String rels = new String(zip.get(key), StandardCharsets.UTF_8);
+                if (rels.contains("pivotTable2.xml")) {
+                    sheetPath = key.replace("/_rels/", "/").replace(".rels", "");
+                    break;
+                }
+            }
+        }
+        assertNotNull(sheetPath);
+        String sheet = new String(zip.get(sheetPath), StandardCharsets.UTF_8);
+        Matcher bad = Pattern.compile("\\br=\"([A-Z]+)(\\d+)\"").matcher(sheet);
+        while (bad.find()) {
+            int row = Integer.parseInt(bad.group(2));
+            if (row < topRow || row > bottomRow) {
+                continue;
+            }
+            int col = col1(bad.group(1));
+            assertTrue(col <= endCol,
+                    "ghost cell " + bad.group(0) + " beyond pivot end col " + endCol + " on " + sheetPath);
+        }
+    }
+
+    @Test
+    void applyZip_pivotLocationMatchesDataFieldCount() throws Exception {
+        Map<String, byte[]> zip = readZip(PpBundledTemplateResource.loadPlainBytes());
+        PpExportSummarySheets.applyZip(zip);
+        String pivot = new String(zip.get("xl/pivotTables/pivotTable2.xml"), StandardCharsets.UTF_8);
+        Matcher loc = Pattern.compile("location ref=\"([A-Z]+)(\\d+):([A-Z]+)(\\d+)\"").matcher(pivot);
+        Matcher df = Pattern.compile("<dataFields count=\"(\\d+)\">").matcher(pivot);
+        Matcher fdc = Pattern.compile("firstDataCol=\"(\\d+)\"").matcher(pivot);
+        assertTrue(loc.find() && df.find() && fdc.find(), pivot);
+        int startCol = col1(loc.group(1));
+        int endCol = col1(loc.group(3));
+        int count = Integer.parseInt(df.group(1));
+        int firstData = Integer.parseInt(fdc.group(1));
+        assertEquals(startCol + firstData + count - 1, endCol,
+                "pivot location width must match dataFields count");
+    }
+
+    private static int col1(String letters) {
+        int n = 0;
+        for (int i = 0; i < letters.length(); i++) {
+            n = n * 26 + (letters.charAt(i) - 'A' + 1);
+        }
+        return n;
     }
 
     @Test

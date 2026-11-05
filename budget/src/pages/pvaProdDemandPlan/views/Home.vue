@@ -463,7 +463,7 @@ import {
   editableFromMs,
   foldCutMsFromGridMeta,
   isWeekOpenForPersonalEdit,
-  isRollupPeriodCol,
+  isRollupBandCol,
   isWeekPeriodCol,
   normalizePeriodColumns,
   numOf,
@@ -1172,13 +1172,13 @@ export default {
     periodBodyCellClass({ row, column }) {
       const col = (this.periodColumns || []).find((c) => c.key === column?.property)
       if (!col) return ''
-      const rollup = isRollupPeriodCol(col)
+      const monthBand = isRollupBandCol(col)
       const parts = [
         this.diffPeriodCellClass(col),
-        rollupBodyClass(col, this.planBaseYear)
+        monthBand ? rollupBodyClass(col, this.planBaseYear) : ''
       ]
-      // 月/年汇总列与导出一致：整列绿/桃纯色，不按 Item 分色（见 PpExportSheetStyles#applyDetailRollupBandStyle）
-      if (!rollup) parts.push(this.itemTintCellClass(row, col.key))
+      // 仅月汇总 JAN-yy 等整列绿/桃；年 Total 与周列相同按 Item 分色
+      if (!monthBand) parts.push(this.itemTintCellClass(row, col.key))
       return parts.filter(Boolean).join(' ')
     },
     onPeriodPaste(e, row, col) {
