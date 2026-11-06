@@ -103,7 +103,7 @@ isManager(user) =
   - 扩套后重写顶部 Total：月列 SUMIF；桥接 Total=`SUM(月列)`。
   - 库存列「上月未开工单 / WIP / Module 库存 / VIM / 未清销售PO」：**暂不 SUM**（已撤回）。
 - **汇总 Sheet Top Total**：与集团汇总对齐——桥接 Total=`SUM(本行月列)`；月/周仍 SUMIF；备注列不写公式。
-- **厂别月度 / Total**：八项**一律**写 SUM 公式（含光学产能/模块-产能等原 empty 项）；不得因判空跳过。光学产能/模块-产能/PMC：周先 0，月=`SUM(四周)`；桥接 Total=`SUM(月列)`。
+- **厂别月度 / Total**：八项**一律**写 SUM 公式（含光学产能/模块-产能等原 empty 项，含锚点之前的月）；不得因判空跳过。光学产能/模块-产能/PMC：周先 0，月=`SUM(四周)`；桥接 Total=`SUM(月列)`。顶部第 2～9 行的月、Total 也是 SUM。数据版固化时月列和 Total 保留 SUM，不压成数值。
 - **项目 / 填写模板视图**：隐藏 Excel 第 1～12 行；冻结至第 14 行。不只终表——填写模板生成、月集成对齐、`ensureProjectSheetMatchesFill`、生成下月、第四/六步产出均调用 `ModelProdSalesProjectSheetViewSupport`。
 
 ### 生成口径（会话硬约定，2026-10-19）

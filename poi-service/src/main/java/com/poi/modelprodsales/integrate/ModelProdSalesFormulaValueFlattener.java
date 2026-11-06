@@ -152,6 +152,9 @@ public final class ModelProdSalesFormulaValueFlattener {
                 if (cell == null || cell.getCellType() != CellType.FORMULA) {
                     continue;
                 }
+                if (keepMonthOrTotalFormula(sheet, cell.getColumnIndex())) {
+                    continue;
+                }
                 try {
                     flattenOneFromCache(cell);
                     flattened++;
@@ -171,6 +174,25 @@ public final class ModelProdSalesFormulaValueFlattener {
             log.stat("data_mode_flattened_" + sheet.getSheetName(), flattened);
         }
         return flattened;
+    }
+
+    /** 月格、Total 保留 SUM，含锚点之前的月和顶部合计行。 */
+    private static boolean keepMonthOrTotalFormula(Sheet sheet, int col0) {
+        int header0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        Row header = sheet.getRow(header0);
+        if (header == null) {
+            return false;
+        }
+        Cell h = header.getCell(col0);
+        if (h == null || h.getCellType() != CellType.STRING) {
+            return false;
+        }
+        String text = h.getStringCellValue();
+        if (text == null) {
+            return false;
+        }
+        text = text.trim();
+        return "Total".equalsIgnoreCase(text) || text.matches("\\d{4}-\\d{2}");
     }
 
     /** 依赖求值写入的缓存结果，就地去掉公式。 */

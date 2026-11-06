@@ -97,10 +97,31 @@ class ModelProdSalesFormulaCoverageTest {
 
     for (int itemIdx : DASH_ITEM_INDICES) {
       int row0 = blockStart + itemIdx;
-      Cell c = out.getRow(row0).getCell(cols.monthCol(0, 6));
-      assertEquals(CellType.NUMERIC, c.getCellType());
-      assertEquals(0.0, c.getNumericCellValue(), 0.0);
+      Cell c = out.getRow(row0).getCell(cols.monthCol(0, 1));
+      assertEquals(CellType.FORMULA, c.getCellType(), "产能项月应为 SUM");
+      assertTrue(c.getCellFormula().contains("SUM("), c.getCellFormula());
     }
+
+    int dpRow = blockStart + ModelProdSalesLayout.ITEM_DP_PLAN;
+    int bnRow = blockStart + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL;
+    assertTrue(out.getRow(dpRow).getCell(cols.monthCol(0, 1)).getCellFormula().contains("SUM("),
+            "之前月（1月）DP 应为 SUM");
+    assertTrue(out.getRow(bnRow).getCell(cols.monthCol(0, 1)).getCellFormula().contains("SUM("),
+            "之前月瓶颈应为 SUM");
+    assertTrue(out.getRow(dpRow).getCell(cols.monthCol(0, 6)).getCellFormula().contains("SUM("),
+            "DP 月应为 SUM");
+    String total = out.getRow(dpRow).getCell(cols.bridgeTotalCol()).getCellFormula();
+    assertTrue(total.contains("SUM("), total);
+
+    int topRow = 1;
+    String topTotal = out.getRow(topRow).getCell(cols.bridgeTotalCol()).getCellFormula();
+    assertTrue(topTotal.contains("SUM("), topTotal);
+    String topPrevMonth = out.getRow(topRow).getCell(cols.monthCol(0, 1)).getCellFormula();
+    assertTrue(topPrevMonth.contains("SUM("), topPrevMonth);
+
+    String dpWeek = out.getRow(dpRow).getCell(cols.weekCol(0, 6, 0)).getCellFormula();
+    assertFalse(dpWeek.contains("<="), dpWeek);
+    assertFalse(dpWeek.contains("瓶颈"), dpWeek);
 
     wb.close();
   }
