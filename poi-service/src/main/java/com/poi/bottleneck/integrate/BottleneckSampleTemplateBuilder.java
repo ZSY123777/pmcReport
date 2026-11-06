@@ -131,7 +131,7 @@ public final class BottleneckSampleTemplateBuilder {
         int hdr = PLAN_HDR_ROW - 1;
         BottleneckExcelUtils.setCellString(plan, hdr, BottleneckConstants.PLAN_COL_MODEL - 1, "机型");
         BottleneckExcelUtils.setCellString(plan, hdr, BottleneckConstants.PLAN_COL_PROC - 1, "制程");
-        BottleneckExcelUtils.setCellString(plan, hdr, 3, "工厂");
+        BottleneckExcelUtils.setCellString(plan, hdr, 3, "生产工厂");
 
         int col = BottleneckConstants.PLAN_COL_WEEK_START;
         for (String wh : BottleneckSampleHistoricalSnapshot.PLAN_WEEK_HDRS) {

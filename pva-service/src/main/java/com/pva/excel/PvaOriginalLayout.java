@@ -56,7 +56,7 @@ public final class PvaOriginalLayout {
                 c("物料分类", "物料分类", "MaterialCategoryDesc"),
                 c("归属", "归属"),
                 c("工厂", "Plant"),
-                c("物料字段", "MaterialField"),
+                c("类", "MaterialField", "物料字段"),
                 c("物料号", "MaterialNo"),
                 c("物料描述", "MaterialDesc"),
                 c("仓库", "StorageLocation"),
@@ -237,7 +237,8 @@ public final class PvaOriginalLayout {
                 c("备注（MC手动填写备注）", "备注"),
                 c("采购回复", "采购回复"),
                 c("品类", "品类"),
-                c("物料组描述", "物料组描述", "MaterialGroupDesc")
+                c("物料组描述", "物料组描述", "MaterialGroupDesc"),
+                c("总需求 TOP1 项目（6个月）", "总需求 TOP1 项目（6个月）")
         );
     }
 

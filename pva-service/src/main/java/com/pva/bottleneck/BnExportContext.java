@@ -247,6 +247,17 @@ public final class BnExportContext {
         if (row != null) {
             return row;
         }
+        String canon = BnOutLayout.resolvePlanProc(process);
+        row = procMap.get(canon);
+        if (row != null) {
+            return row;
+        }
+        for (Map.Entry<String, PlanRow> e : procMap.entrySet()) {
+            if (canon.equals(BnOutLayout.resolvePlanProc(e.getKey()))
+                    || canon.equals(BnOutLayout.resolvePlanProc(e.getValue().processStage))) {
+                return e.getValue();
+            }
+        }
         if (BnOutLayout.isPcbaProcess(process)) {
             for (Map.Entry<String, PlanRow> e : procMap.entrySet()) {
                 if (BnOutLayout.isPcbaProcess(e.getKey())) {

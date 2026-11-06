@@ -58,7 +58,7 @@ feishu:
       field-new-mc: MC
       field-pc: PC
       field-change-time: 变更时间
-      field-source: 来源
+      field-source: ${FEISHU_PROJECT_CHANGE_BITABLE_FIELD_SOURCE:}
 
 security:
   auth:

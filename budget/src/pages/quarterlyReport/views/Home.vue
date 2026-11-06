@@ -425,6 +425,7 @@ import { buildOpoBarOption, buildOpoPieOption } from '../opoChartOptions'
 import { fetchReportPack } from '../api/quarterlyReport'
 import { buildEditableQuarterlyPpt, savePptxBlob } from '../exportQuarterlyPptStructured'
 import { applyReportPackToSlides } from '../applyReportPack'
+import { QUARTERLY_PAGE_BG_URL } from '../quarterlyPageBg.js'
 
 const REPORT_BUDGET_YEAR = 2026
 
@@ -464,11 +465,9 @@ export default {
   },
   computed: {
     canvasBgStyle() {
-      const b = process.env.BASE_URL || '/'
-      const normalized = b.endsWith('/') ? b : `${b}/`
-      // PPT 底图只铺在幻灯片区，按 16:9 拉满；logo 落在右上角
+      // 见 quarterlyPageBg.js：勿用 BASE_URL，生产 /budget/ 前缀会导致底图 404
       return {
-        backgroundImage: `url("${normalized}quarterlyReport/innolight-page-bg.png")`
+        backgroundImage: `url("${QUARTERLY_PAGE_BG_URL}")`
       }
     },
     activeSlideUnit() {
@@ -829,8 +828,8 @@ export default {
         const right = 100 - (left + w)
         const last = block.items.length - 1
         grids.push({
-          left: `${left}%`,
-          right: `${right}%`,
+          left: `${left + (i === 0 ? 3.5 : 0)}%`,
+          right: `${right + (i === n - 1 ? 2 : 0)}%`,
           top: gridTop,
           bottom: gridBottom,
           containLabel: false
@@ -866,7 +865,10 @@ export default {
           axisLabel: {
             show: i === 0 || i === n - 1,
             fontSize: 10,
-            color: '#8A94A0'
+            color: '#8A94A0',
+            width: 52,
+            overflow: 'none',
+            formatter: (val) => Math.round(Number(val) || 0).toLocaleString('en-US')
           }
         })
         series.push({
@@ -1140,7 +1142,6 @@ export default {
       this.exporting = true
       try {
         ElMessage.info('正在生成可编辑 PPT（原生图表与表格）…')
-        const base = process.env.BASE_URL || '/'
         const pptx = await buildEditableQuarterlyPpt({
           slides: {
             fee: this.fee,
@@ -1151,7 +1152,6 @@ export default {
             wip: this.wip
           },
           fmt: (v) => this.fmt(v),
-          baseUrl: base,
           opoNoteLines: this.opoNoteLines,
           valueNoteLines: this.valueNoteLines
         })

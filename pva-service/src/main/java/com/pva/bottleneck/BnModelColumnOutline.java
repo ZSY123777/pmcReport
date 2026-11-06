@@ -13,8 +13,15 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTSheetPr;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
 
 /**
- * 分机种 Sheet 横向列折叠：仅左侧属性列组（品类/版本/库存等）默认收起；
- * 周/月列与尾部指标（含补单核算）不做分组、不出现「+」折叠。
+ * 分机种 Sheet 横向列折叠（对齐用户模板默认态）：
+ * <ul>
+ *   <li>RD库存-5000/2000 保持可见</li>
+ *   <li>MFG 三列默认折叠</li>
+ *   <li>版本~供应商默认折叠</li>
+ *   <li>超领默认折叠</li>
+ *   <li>RD库存-1000 / RD未清 / RD OPO / 项目 / 用量保持可见</li>
+ * </ul>
+ * 周/月列与尾部指标不做分组。
  */
 final class BnModelColumnOutline {
 
@@ -80,9 +87,12 @@ final class BnModelColumnOutline {
         }
         sheet.setDisplayGuts(true);
         ensureOutlinePr(sheet);
-        groupAndCollapse(sheet, BnOutLayout.COL_CATEGORY, BnOutLayout.COL_BUY);
+        // MFG库存-5000/2000/1000 → 采购左侧「+」
+        groupAndCollapse(sheet, BnOutLayout.COL_MFG_STK_M5000, BnOutLayout.COL_MFG_STK_M1000);
+        // 版本~供应商 → L/T 左侧「+」
         groupAndCollapse(sheet, BnOutLayout.COL_VER, BnOutLayout.COL_SUPP);
-        groupAndCollapse(sheet, BnOutLayout.COL_OVER_ISSUE, BnOutLayout.COL_RD_OPEN);
+        // 超领 → RD库存-1000 左侧「+」
+        groupAndCollapse(sheet, BnOutLayout.COL_OVER_ISSUE, BnOutLayout.COL_OVER_ISSUE);
     }
 
     private static void ensureOutlinePr(XSSFSheet sheet) {
@@ -96,14 +106,14 @@ final class BnModelColumnOutline {
     }
 
     private static void groupAndCollapse(XSSFSheet sheet, int colStart1, int colEnd1) {
-        if (colEnd1 <= colStart1) {
+        if (colEnd1 < colStart1) {
             return;
         }
         int start0 = colStart1 - 1;
         int end0 = colEnd1 - 1;
         sheet.groupColumn(start0, end0);
         sheet.setColumnGroupCollapsed(start0, true);
-        for (int c = start0 + 1; c <= end0; c++) {
+        for (int c = start0; c <= end0; c++) {
             sheet.setColumnHidden(c, true);
         }
     }

@@ -1,4 +1,4 @@
-export const CANCEL_FLAG_OPTIONS = ['是', '否']
+export const CANCEL_FLAG_OPTIONS = ['无法取消', '否', 'Hold', '取消尾单']
 
 export function isSelectColumnField(field) {
   return field === 'CancelFlag'

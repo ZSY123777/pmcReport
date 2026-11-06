@@ -17,7 +17,7 @@ public final class BnSheetLayout {
     public static final class ProdPlan {
         public static final int HEADER_ROW = 4;
         public static final int DATA_START_ROW = 5;
-        /** 对齐瓶颈明细导出模板：A 项目辅助、B 备注、C Sheet 名称、D 工厂、E 机种、F 制程端、G+ 周期 */
+        /** 对齐瓶颈明细导出模板：A 项目辅助、B 备注、C Sheet 名称、D 生产工厂、E 机种、F 制程端、G+ 周期 */
         public static final int COL_PROJECT_AUX = 1;
         public static final int COL_REMARK = 2;
         public static final int COL_SHEET_TITLE = 3;

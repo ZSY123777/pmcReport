@@ -132,14 +132,64 @@ class BnIntegrateValuesStockTest {
     }
 
     @Test
-    void stockRdStk_addsMfgWhenDo() {
+    void stockMfgStk_respectsDoPerSheetModel_notOtherModel() {
+        BnIntegrateValues values = loadWithBom(
+                List.of(
+                        bomDoRow("100-0024", "ModelA", "是"),
+                        bomDoRow("100-0024", "ModelB", "")),
+                List.of(invRow("100-0024", "1000", "MFG", 40)),
+                List.of());
+        assertEquals(BigDecimal.valueOf(40),
+                values.stockMfgStkPlants("ModelA", "", "100-0024", "1000", BnOutLayout.MFG_STK_PLANTS_1000));
+        assertEquals(BigDecimal.ZERO,
+                values.stockMfgStkPlants("ModelB", "", "100-0024", "1000", BnOutLayout.MFG_STK_PLANTS_1000));
+        assertEquals(BigDecimal.valueOf(40),
+                values.stockMfgStkPlants("ModelA", "", "100-0024", "1000", BnOutLayout.MFG_STK_PLANTS_1000,
+                        java.util.List.of("ModelA", "ModelB")));
+        assertEquals(BigDecimal.ZERO,
+                values.stockMfgStkPlants("ModelB", "", "100-0024", "1000", BnOutLayout.MFG_STK_PLANTS_1000,
+                        java.util.List.of("ModelB")));
+    }
+
+    @Test
+    void stockMfgStkForGap_respectsPlanFactory_notDisplayColumn() {
+        BnIntegrateValues values = loadWithBom(
+                List.of(bomDoRow("100-0024", "M1", "是")),
+                List.of(
+                        invRow("100-0024", "5000", "MFG", 900),
+                        invRow("100-0024", "1000", "MFG", 40)),
+                List.of());
+        assertEquals(BigDecimal.valueOf(900),
+                values.stockMfgStkPlants("M1", "", "100-0024", "1000", BnOutLayout.MFG_STK_PLANTS_5000));
+        assertEquals(BigDecimal.valueOf(40),
+                values.stockMfgStkForGap("M1", "", "100-0024", "1000", java.util.List.of("M1")));
+    }
+
+    @Test
+    void stockRdStk_excludesMfgEvenWhenDo() {
         BnIntegrateValues values = loadWithBom(
                 List.of(bomDoRow("100-0024", "是")),
                 List.of(
                         invRow("100-0024", "1000", "RD", 100),
                         invRow("100-0024", "1000", "MFG", 40)),
                 List.of());
-        assertEquals(BigDecimal.valueOf(140), values.stockRdStk("M1", "100-0024", BnOutLayout.STK_FAC_1000));
+        assertEquals(BigDecimal.valueOf(100), values.stockRdStk("M1", "100-0024", BnOutLayout.STK_FAC_1000));
+        assertEquals(BigDecimal.valueOf(40),
+                values.stockMfgStkPlants("M1", "", "100-0024", "1000", BnOutLayout.MFG_STK_PLANTS_1000));
+    }
+
+    @Test
+    void stockRdStkPlants_sums5000And5001() {
+        BnIntegrateValues values = load(
+                List.of(
+                        invRow("100-0024", "5000", "RD", 100),
+                        invRow("100-0024", "5001", "RD", 30),
+                        invRow("100-0024", "5000", "MFG", 9)),
+                List.of(blockRow("100-0024", "5000", 10)));
+        assertEquals(BigDecimal.valueOf(120),
+                values.stockRdStkPlants("100-0024", "5000", BnOutLayout.RD_STK_PLANTS_5000));
+        assertEquals(BigDecimal.ZERO,
+                values.stockRdStkPlants("100-0024", "1000", BnOutLayout.RD_STK_PLANTS_5000));
     }
 
     @Test
@@ -254,8 +304,12 @@ class BnIntegrateValuesStockTest {
     }
 
     private static Map<String, Object> bomDoRow(String pn, String isDo) {
+        return bomDoRow(pn, "M1", isDo);
+    }
+
+    private static Map<String, Object> bomDoRow(String pn, String model, String isDo) {
         Map<String, Object> m = new HashMap<>();
-        m.put("ModelName", "M1");
+        m.put("ModelName", model);
         m.put("ProcessOrPcba", "504-A");
         m.put("MaterialNo", pn);
         m.put("Qty", 1);

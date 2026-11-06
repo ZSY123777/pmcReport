@@ -53,6 +53,7 @@ import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -563,9 +564,21 @@ public class PvaImportService {
                 log.warn("copy last month inventory fields failed: {}", e.getMessage());
             }
             try {
+                persistInventoryCarryFieldsOnImport(version);
+            } catch (Exception e) {
+                log.warn("persist inventory carry fields after import failed: {}", e.getMessage());
+            }
+            try {
                 inventoryRuleService.fillMissingOnImport(version);
             } catch (Exception e) {
                 log.warn("fill inventory consume rules after import failed: {}", e.getMessage());
+            }
+        }
+        if ("opo".equals(spec.getKey())) {
+            try {
+                persistOpoCarryFieldsOnImport(version);
+            } catch (Exception e) {
+                log.warn("persist opo carry fields after import failed: {}", e.getMessage());
             }
         }
         long insertMs = System.currentTimeMillis() - insertStart;
@@ -738,6 +751,7 @@ public class PvaImportService {
             runMatch("inventory from material project", () -> matchFromMaterialProject("PVA_RdInventory", version, "库存"));
             runMatch("inventory complete project", () -> completeProjectPair("PVA_RdInventory", version));
             runMatch("inventory copy last month", () -> copyLastMonthInventoryFields(version, prev));
+            runMatch("inventory persist carry fields", () -> persistInventoryCarryFieldsOnImport(version));
         } else if ("opo".equals(tableKey)) {
             ensurePrMaterialIndex();
             runMatch("opo aux key", () -> jdbcTemplate.update(
@@ -754,6 +768,7 @@ public class PvaImportService {
             runMatch("opo from PR by material", () -> matchFromPr("PVA_Opo", version, null));
             runMatch("opo from material project", () -> matchFromMaterialProject("PVA_Opo", version, "OPO"));
             runMatch("opo complete project", () -> completeProjectPair("PVA_Opo", version));
+            runMatch("opo persist carry fields", () -> persistOpoCarryFieldsOnImport(version));
         }
     }
 
@@ -828,32 +843,36 @@ public class PvaImportService {
         }
     }
 
+    private static final int INVENTORY_CARRY_LOOKBACK_MONTHS = 36;
+
+    /**
+     * 传库存表时落库的往月带出列。物料归属 / 处理建议 / 消耗规则 / 公用专用走当月规则，不从上月抄入。
+     * 备注类当月为空则逐月向前，直到取到非空。
+     */
+    private static final String[] INVENTORY_CARRY_DB_COLUMNS = {
+            "Remark", "ConsumeRemark"
+    };
+
+    private static final Map<String, String> INVENTORY_CARRY_DISPLAY_KEYS;
+    static {
+        Map<String, String> map = new LinkedHashMap<String, String>();
+        map.put("Remark", "备注");
+        map.put("ConsumeRemark", "消耗原因备注");
+        INVENTORY_CARRY_DISPLAY_KEYS = Collections.unmodifiableMap(map);
+    }
+
     private void copyLastMonthInventoryFields(String version, String prev) {
-        if (prev == null) {
+        if (prev == null || prev.trim().isEmpty()) {
             return;
         }
         jdbcTemplate.update(
                 "UPDATE t SET "
-                        + "t.MaterialBelong = CASE WHEN " + emptyCol("t.MaterialBelong")
-                        + " THEN p.MaterialBelong ELSE t.MaterialBelong END, "
-                        + "t.Advice = CASE WHEN " + emptyCol("t.Advice")
-                        + " THEN p.Advice ELSE t.Advice END, "
-                        + "t.SharedType = CASE WHEN " + emptyCol("t.SharedType")
-                        + " THEN p.SharedType ELSE t.SharedType END, "
-                        + "t.Remark = CASE WHEN " + emptyCol("t.Remark")
-                        + " THEN p.Remark ELSE t.Remark END, "
-                        + "t.ConsumeRemark = CASE WHEN " + emptyCol("t.ConsumeRemark")
-                        + " THEN p.ConsumeRemark ELSE t.ConsumeRemark END, "
-                        + "t.PrevConsumeRule = CASE WHEN " + emptyCol("t.PrevConsumeRule")
-                        + " THEN p.ConsumeRule ELSE t.PrevConsumeRule END, "
-                        + "t.ConsumeRule = CASE WHEN t.ConsumeManual = 1 THEN t.ConsumeRule "
-                        + "WHEN (t.MaterialCategory LIKE N'%半成品%' OR t.MaterialCategory = N'成品') "
-                        + "AND " + emptyCol("t.ConsumeRule") + " THEN p.ConsumeRule "
-                        + "ELSE t.ConsumeRule END "
+                        + carryFromPrevWhenBlank("Remark", "Remark") + ", "
+                        + carryFromPrevWhenBlank("ConsumeRemark", "ConsumeRemark") + ", "
+                        + prevConsumeRuleFromPrevSql() + " "
                         + "FROM dbo.PVA_RdInventory t "
                         + "CROSS APPLY ("
-                        + "  SELECT TOP 1 p.MaterialBelong, p.Advice, p.SharedType, p.Remark, "
-                        + "         p.ConsumeRemark, p.ConsumeRule "
+                        + "  SELECT TOP 1 p.Remark, p.ConsumeRemark, p.ConsumeRule, p.PrevConsumeRule "
                         + "  FROM dbo.PVA_RdInventory p "
                         + "  WHERE p.VersionNo = ? "
                         + "    AND ("
@@ -863,12 +882,140 @@ public class PvaImportService {
                         + "    ) "
                         + "  ORDER BY CASE WHEN p.AuxKey = t.AuxKey THEN 0 ELSE 1 END, "
                         + "           CASE WHEN p.ConsumeManual = 1 THEN 0 ELSE 1 END"
-                        + ") p WHERE t.VersionNo = ? AND t.ConsumeManual = 0",
+                        + ") p WHERE t.VersionNo = ? AND t.ConsumeManual = 0 "
+                        + "AND NULLIF(LTRIM(RTRIM(ISNULL(t.LastSubmitUser, N''))), N'') IS NULL",
                 prev, version);
     }
 
     private static String emptyCol(String col) {
         return "(NULLIF(LTRIM(RTRIM(" + col + ")), N'') IS NULL OR UPPER(LTRIM(RTRIM(" + col + "))) = N'NA')";
+    }
+
+    /** 当月为空且上月该列有值时才覆盖（配合逐月回扫，跳过「空上月」）。 */
+    private static String carryFromPrevWhenBlank(String targetCol, String sourceCol) {
+        return "t." + targetCol + " = CASE WHEN " + emptyCol("t." + targetCol)
+                + " AND NOT " + emptyCol("p." + sourceCol)
+                + " THEN p." + sourceCol + " ELSE t." + targetCol + " END";
+    }
+
+    private static String prevConsumeRuleFromPrevSql() {
+        return "t.PrevConsumeRule = CASE WHEN " + emptyCol("t.PrevConsumeRule")
+                + " AND NOT " + emptyCol("p.PrevConsumeRule") + " THEN p.PrevConsumeRule WHEN "
+                + emptyCol("t.PrevConsumeRule") + " AND NOT " + emptyCol("p.ConsumeRule")
+                + " THEN p.ConsumeRule ELSE t.PrevConsumeRule END";
+    }
+
+    /**
+     * 传库存表后：备注、消耗原因备注仍空时，按辅助列逐月向前取非空值并写回库。
+     * 不写物料归属、处理建议、消耗规则、公用/专用。
+     */
+    public void persistInventoryCarryFieldsOnImport(String version) {
+        if (version == null || version.trim().isEmpty() || !tableExists("PVA_RdInventory")) {
+            return;
+        }
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT Plant, MaterialNo, StorageLocation, AuxKey, "
+                        + inventoryCarrySelectColumnsSql()
+                        + " FROM dbo.PVA_RdInventory WITH (NOLOCK) "
+                        + "WHERE VersionNo = ? AND ISNULL(ConsumeManual, 0) = 0 "
+                        + "AND NULLIF(LTRIM(RTRIM(ISNULL(LastSubmitUser, N''))), N'') IS NULL",
+                version.trim());
+        batchPersistInventoryCarryRows(rows, version.trim());
+    }
+
+    /** Excel「全部提交」mark-all 前：仅本次导出行、提交人为空时把备注类往月带出写库。 */
+    public void persistInventoryCarryForExportStamp(String mc, String version) {
+        if (version == null || version.trim().isEmpty() || !tableExists("PVA_RdInventory")
+                || !tableExists("PVA_InventoryExportStamp")) {
+            return;
+        }
+        String mcTrim = mc == null ? "" : mc.trim();
+        String ver = version.trim();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT r.Plant, r.MaterialNo, r.StorageLocation, r.AuxKey, "
+                        + inventoryCarrySelectColumnsSql()
+                        + " FROM dbo.PVA_RdInventory r WITH (NOLOCK) "
+                        + "INNER JOIN dbo.PVA_InventoryExportStamp s WITH (NOLOCK) ON "
+                        + "s.VersionNo = r.VersionNo "
+                        + "AND LTRIM(RTRIM(ISNULL(s.Plant, N''))) = LTRIM(RTRIM(ISNULL(r.Plant, N''))) "
+                        + "AND LTRIM(RTRIM(ISNULL(s.MaterialNo, N''))) = LTRIM(RTRIM(ISNULL(r.MaterialNo, N''))) "
+                        + "AND LTRIM(RTRIM(ISNULL(s.StorageLocation, N''))) = LTRIM(RTRIM(ISNULL(r.StorageLocation, N''))) "
+                        + "AND LTRIM(RTRIM(ISNULL(s.SpecialStock, N''))) = LTRIM(RTRIM(ISNULL(r.SpecialStock, N''))) "
+                        + "AND LTRIM(RTRIM(ISNULL(s.SpecialStockIndicator, N''))) = LTRIM(RTRIM(ISNULL(r.SpecialStockIndicator, N''))) "
+                        + "WHERE r.VersionNo = ? AND s.VersionNo = ? AND s.Mc = ? "
+                        + "AND ISNULL(r.ConsumeManual, 0) = 0 "
+                        + "AND NULLIF(LTRIM(RTRIM(ISNULL(r.LastSubmitUser, N''))), N'') IS NULL",
+                ver, ver, mcTrim);
+        batchPersistInventoryCarryRows(rows, ver);
+    }
+
+    private void batchPersistInventoryCarryRows(List<Map<String, Object>> rows, String version) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        List<Map<String, String>> before = snapshotInventoryCarry(rows);
+        fillInventoryCarryFieldsFromPrev(rows, version);
+        List<Object[]> batch = new ArrayList<Object[]>();
+        for (int i = 0; i < rows.size(); i++) {
+            Map<String, Object> row = rows.get(i);
+            if (!inventoryCarryChanged(before.get(i), row)) {
+                continue;
+            }
+            Object[] args = new Object[INVENTORY_CARRY_DB_COLUMNS.length + 4];
+            int ai = 0;
+            for (String col : INVENTORY_CARRY_DB_COLUMNS) {
+                args[ai++] = blankToNull(exportText(row.get(col)));
+            }
+            args[ai++] = version;
+            args[ai++] = exportText(row.get("Plant"));
+            args[ai++] = exportText(row.get("MaterialNo"));
+            args[ai] = exportText(row.get("StorageLocation"));
+            batch.add(args);
+        }
+        if (batch.isEmpty()) {
+            return;
+        }
+        jdbcTemplate.batchUpdate(
+                "UPDATE dbo.PVA_RdInventory SET "
+                        + inventoryCarryUpdateSetSql()
+                        + " WHERE VersionNo = ? AND Plant = ? AND MaterialNo = ? AND StorageLocation = ? "
+                        + "AND ISNULL(ConsumeManual, 0) = 0 "
+                        + "AND NULLIF(LTRIM(RTRIM(ISNULL(LastSubmitUser, N''))), N'') IS NULL",
+                batch);
+        log.info("persist inventory carry fields version={} rows={}", version, Integer.valueOf(batch.size()));
+    }
+
+    private static List<Map<String, String>> snapshotInventoryCarry(List<Map<String, Object>> rows) {
+        List<Map<String, String>> out = new ArrayList<Map<String, String>>(rows.size());
+        for (Map<String, Object> row : rows) {
+            Map<String, String> snap = new LinkedHashMap<String, String>();
+            for (String col : INVENTORY_CARRY_DB_COLUMNS) {
+                snap.put(col, exportText(row.get(col)));
+            }
+            out.add(snap);
+        }
+        return out;
+    }
+
+    private static boolean inventoryCarryChanged(Map<String, String> before, Map<String, Object> after) {
+        for (String col : INVENTORY_CARRY_DB_COLUMNS) {
+            String was = before.get(col);
+            String now = exportText(after.get(col));
+            if (was == null) {
+                was = "";
+            }
+            if (!was.equals(now)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String blankToNull(String value) {
+        if (value == null || value.trim().isEmpty() || "NA".equalsIgnoreCase(value.trim())) {
+            return null;
+        }
+        return value.trim();
     }
 
     /**
@@ -2438,36 +2585,127 @@ public class PvaImportService {
                 mtrByMat, null);
     }
 
-    /** 导出/查询：库内为空的备注、消耗原因备注等从上期同辅助列补齐（与导入后 SQL 拷贝一致）。 */
+    /** 导出/查询：库内为空的栏位按版本逐月向前匹配，直到取到非空值（与导入 SQL 拷贝语义一致）。 */
     public void fillInventoryCarryFieldsFromPrev(List<Map<String, Object>> rows, String version) {
         if (rows == null || rows.isEmpty()) {
             return;
         }
-        String prev = version == null ? null : previousMonthVersion(version);
-        if (prev == null || !tableExists("PVA_RdInventory")) {
+        if (version == null || !tableExists("PVA_RdInventory")) {
             return;
         }
-        Map<String, Map<String, Object>> prevByAux = loadInventoryPrevCarryIndex(prev, rows);
-        if (prevByAux.isEmpty()) {
+        List<String> prevChain = listPreviousMonthVersions(version, INVENTORY_CARRY_LOOKBACK_MONTHS);
+        if (prevChain.isEmpty()) {
+            return;
+        }
+        Map<String, Map<String, Map<String, Object>>> indexByVersion =
+                new LinkedHashMap<String, Map<String, Map<String, Object>>>();
+        for (String prevVer : prevChain) {
+            Map<String, Map<String, Object>> idx = loadInventoryPrevCarryIndex(prevVer, rows);
+            if (!idx.isEmpty()) {
+                indexByVersion.put(prevVer, idx);
+            }
+        }
+        if (indexByVersion.isEmpty()) {
             return;
         }
         for (Map<String, Object> row : rows) {
-            String auxKey = exportText(firstMap(row, "AuxKey", "辅助列"));
-            if (auxKey.isEmpty()) {
-                auxKey = exportText(firstMap(row, "Plant", "工厂"))
-                        + exportText(firstMap(row, "MaterialNo", "物料号"));
+            if (!exportText(firstMap(row, "LastSubmitUser", "提交人")).isEmpty()) {
+                continue;
             }
-            Map<String, Object> hit = prevByAux.get(auxKey);
+            String auxKey = inventoryCarryAuxKey(row);
+            if (auxKey.isEmpty()) {
+                continue;
+            }
+            for (String dbCol : INVENTORY_CARRY_DB_COLUMNS) {
+                String label = INVENTORY_CARRY_DISPLAY_KEYS.get(dbCol);
+                carryFieldFromPrevChain(row, indexByVersion, prevChain, auxKey, dbCol, label);
+            }
+        }
+    }
+
+    private static String inventoryCarryAuxKey(Map<String, Object> row) {
+        String auxKey = exportText(firstMap(row, "AuxKey", "辅助列"));
+        if (auxKey.isEmpty()) {
+            auxKey = exportText(firstMap(row, "Plant", "工厂"))
+                    + exportText(firstMap(row, "MaterialNo", "物料号"));
+        }
+        return auxKey;
+    }
+
+    private static void carryFieldFromPrevChain(Map<String, Object> row,
+                                                Map<String, Map<String, Map<String, Object>>> indexByVersion,
+                                                List<String> prevChain, String auxKey,
+                                                String dbKey, String displayKey) {
+        if (!isBlankExportField(row.get(dbKey)) || !isBlankExportField(row.get(displayKey))) {
+            return;
+        }
+        for (String prevVer : prevChain) {
+            Map<String, Map<String, Object>> idx = indexByVersion.get(prevVer);
+            if (idx == null) {
+                continue;
+            }
+            Map<String, Object> hit = idx.get(auxKey);
             if (hit == null) {
                 continue;
             }
-            copyIfBlank(row, hit, "Remark", "备注");
-            copyIfBlank(row, hit, "ConsumeRemark", "消耗原因备注");
-            copyIfBlank(row, hit, "MaterialBelong", "物料归属");
-            copyIfBlank(row, hit, "Advice", "处理建议");
-            copyIfBlank(row, hit, "SharedType", "公用/专用");
-            copyIfBlank(row, hit, "PrevConsumeRule", "上期消耗规则");
+            Object value = resolveInventoryCarryValue(hit, dbKey, displayKey);
+            if (!isBlankExportField(value)) {
+                row.put(dbKey, value);
+                if (displayKey != null && !displayKey.isEmpty()) {
+                    row.put(displayKey, value);
+                }
+                return;
+            }
         }
+    }
+
+    private static Object resolveInventoryCarryValue(Map<String, Object> hit, String dbKey, String displayKey) {
+        Object value = firstMap(hit, dbKey, displayKey);
+        if (!isBlankExportField(value)) {
+            return value;
+        }
+        if ("PrevConsumeRule".equals(dbKey)) {
+            return firstMap(hit, "ConsumeRule", "消耗规则");
+        }
+        return value;
+    }
+
+    private static String inventoryCarrySelectColumnsSql() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < INVENTORY_CARRY_DB_COLUMNS.length; i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append(INVENTORY_CARRY_DB_COLUMNS[i]);
+        }
+        return sb.toString();
+    }
+
+    private static String inventoryCarryUpdateSetSql() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < INVENTORY_CARRY_DB_COLUMNS.length; i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append(INVENTORY_CARRY_DB_COLUMNS[i]).append(" = ?");
+        }
+        return sb.toString();
+    }
+
+    private List<String> listPreviousMonthVersions(String version, int maxMonths) {
+        List<String> chain = new ArrayList<String>();
+        if (version == null || version.trim().isEmpty() || maxMonths <= 0) {
+            return chain;
+        }
+        String cur = version.trim();
+        for (int i = 0; i < maxMonths; i++) {
+            cur = previousMonthVersion(cur);
+            if (cur == null || cur.isEmpty()) {
+                break;
+            }
+            chain.add(cur);
+        }
+        return chain;
     }
 
     private Map<String, Map<String, Object>> loadInventoryPrevCarryIndex(String prevVersion,
@@ -2773,35 +3011,183 @@ public class PvaImportService {
                 bundle.prByMat, bundle.projectList, mtrByMat, bundle.rdCommon);
     }
 
-    /** 查询/导出：是否取消、MC 备注、采购回复为空时从上期同 PO+料号+行项目带出。 */
+    private static final String[] OPO_CARRY_DB_COLUMNS = {
+            "CancelFlag", "McRemark", "PurchaseReply"
+    };
+
+    private static final Map<String, String> OPO_CARRY_DISPLAY_KEYS;
+    static {
+        Map<String, String> map = new LinkedHashMap<String, String>();
+        map.put("CancelFlag", "是否取消");
+        map.put("McRemark", "备注");
+        map.put("PurchaseReply", "采购回复");
+        OPO_CARRY_DISPLAY_KEYS = Collections.unmodifiableMap(map);
+    }
+
+    /**
+     * 传 OPO 表后：提交人为空时，是否取消 / 备注 / 采购回复仍空则按 PO+料号+行项目逐月向前取非空并写回。
+     * 提交人已有值时保留当月，包括故意留空。
+     */
+    public void persistOpoCarryFieldsOnImport(String version) {
+        if (version == null || version.trim().isEmpty() || !tableExists("PVA_Opo")) {
+            return;
+        }
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT CompanyCode, PurchaseOrder, MaterialNo, ItemNo, CancelFlag, McRemark, PurchaseReply "
+                        + "FROM dbo.PVA_Opo WITH (NOLOCK) "
+                        + "WHERE VersionNo = ? "
+                        + "AND NULLIF(LTRIM(RTRIM(ISNULL(LastSubmitUser, N''))), N'') IS NULL",
+                version.trim());
+        batchPersistOpoCarryRows(rows, version.trim());
+    }
+
+    /** Excel「全部提交」mark-all 前：仅本次导出行、提交人为空时把 OPO 备注类往月带出写库。 */
+    public void persistOpoCarryForExportStamp(String mc, String version) {
+        if (version == null || version.trim().isEmpty() || !tableExists("PVA_Opo")
+                || !tableExists("PVA_OpoExportStamp")) {
+            return;
+        }
+        String mcTrim = mc == null ? "" : mc.trim();
+        String ver = version.trim();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT o.CompanyCode, o.PurchaseOrder, o.MaterialNo, o.ItemNo, o.CancelFlag, o.McRemark, o.PurchaseReply "
+                        + "FROM dbo.PVA_Opo o WITH (NOLOCK) "
+                        + "INNER JOIN dbo.PVA_OpoExportStamp s WITH (NOLOCK) ON "
+                        + "s.VersionNo = o.VersionNo "
+                        + "AND LTRIM(RTRIM(ISNULL(s.CompanyCode, N''))) = LTRIM(RTRIM(ISNULL(o.CompanyCode, N''))) "
+                        + "AND LTRIM(RTRIM(ISNULL(s.PurchaseOrder, N''))) = LTRIM(RTRIM(ISNULL(o.PurchaseOrder, N''))) "
+                        + "AND LTRIM(RTRIM(ISNULL(s.ItemNo, N''))) = LTRIM(RTRIM(ISNULL(o.ItemNo, N''))) "
+                        + "AND LTRIM(RTRIM(ISNULL(s.MaterialNo, N''))) = LTRIM(RTRIM(ISNULL(o.MaterialNo, N''))) "
+                        + "WHERE o.VersionNo = ? AND s.VersionNo = ? AND s.Mc = ? "
+                        + "AND NULLIF(LTRIM(RTRIM(ISNULL(o.LastSubmitUser, N''))), N'') IS NULL",
+                ver, ver, mcTrim);
+        batchPersistOpoCarryRows(rows, ver);
+    }
+
+    private void batchPersistOpoCarryRows(List<Map<String, Object>> rows, String version) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        List<Map<String, String>> before = snapshotOpoCarry(rows);
+        fillOpoCarryFieldsFromPrev(rows, version);
+        List<Object[]> batch = new ArrayList<Object[]>();
+        for (int i = 0; i < rows.size(); i++) {
+            Map<String, Object> row = rows.get(i);
+            if (!opoCarryChanged(before.get(i), row)) {
+                continue;
+            }
+            Object[] args = new Object[OPO_CARRY_DB_COLUMNS.length + 5];
+            int ai = 0;
+            for (String col : OPO_CARRY_DB_COLUMNS) {
+                args[ai++] = blankToNull(exportText(row.get(col)));
+            }
+            args[ai++] = version;
+            args[ai++] = exportText(row.get("CompanyCode"));
+            args[ai++] = exportText(row.get("PurchaseOrder"));
+            args[ai++] = exportText(row.get("MaterialNo"));
+            args[ai] = exportText(row.get("ItemNo"));
+            batch.add(args);
+        }
+        if (batch.isEmpty()) {
+            return;
+        }
+        jdbcTemplate.batchUpdate(
+                "UPDATE dbo.PVA_Opo SET "
+                        + "CancelFlag = ?, McRemark = ?, PurchaseReply = ? "
+                        + "WHERE VersionNo = ? "
+                        + "AND LTRIM(RTRIM(ISNULL(CompanyCode, N''))) = ? "
+                        + "AND LTRIM(RTRIM(ISNULL(PurchaseOrder, N''))) = ? "
+                        + "AND LTRIM(RTRIM(ISNULL(MaterialNo, N''))) = ? "
+                        + "AND LTRIM(RTRIM(ISNULL(ItemNo, N''))) = ? "
+                        + "AND NULLIF(LTRIM(RTRIM(ISNULL(LastSubmitUser, N''))), N'') IS NULL",
+                batch);
+        log.info("persist opo carry fields version={} rows={}", version, Integer.valueOf(batch.size()));
+    }
+
+    private static List<Map<String, String>> snapshotOpoCarry(List<Map<String, Object>> rows) {
+        List<Map<String, String>> out = new ArrayList<Map<String, String>>(rows.size());
+        for (Map<String, Object> row : rows) {
+            Map<String, String> snap = new LinkedHashMap<String, String>();
+            for (String col : OPO_CARRY_DB_COLUMNS) {
+                snap.put(col, exportText(row.get(col)));
+            }
+            out.add(snap);
+        }
+        return out;
+    }
+
+    private static boolean opoCarryChanged(Map<String, String> before, Map<String, Object> after) {
+        for (String col : OPO_CARRY_DB_COLUMNS) {
+            String was = before.get(col);
+            String now = exportText(after.get(col));
+            if (was == null) {
+                was = "";
+            }
+            if (!was.equals(now)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 查询/导出：提交人为空时，是否取消、备注、采购回复为空则按 PO+料号+行项目逐月向前带出。 */
     public void fillOpoCarryFieldsFromPrev(List<Map<String, Object>> rows, String version) {
         if (rows == null || rows.isEmpty()) {
             return;
         }
-        String prev = version == null ? null : previousMonthVersion(version);
-        if (prev == null || !tableExists("PVA_Opo")) {
+        if (version == null || !tableExists("PVA_Opo")) {
             return;
         }
-        Map<String, Map<String, Object>> prevByLine = loadOpoPrevMcCarryIndex(prev, rows);
-        if (prevByLine.isEmpty()) {
+        List<String> prevChain = listPreviousMonthVersions(version, INVENTORY_CARRY_LOOKBACK_MONTHS);
+        if (prevChain.isEmpty()) {
             return;
         }
+        List<String> oneMonth = new ArrayList<String>(1);
+        for (String prevVer : prevChain) {
+            if (!opoCarryStillNeeded(rows)) {
+                return;
+            }
+            Map<String, Map<String, Object>> idx = loadOpoPrevMcCarryIndex(prevVer, rows);
+            if (idx.isEmpty()) {
+                continue;
+            }
+            Map<String, Map<String, Map<String, Object>>> indexByVersion =
+                    new LinkedHashMap<String, Map<String, Map<String, Object>>>();
+            indexByVersion.put(prevVer, idx);
+            oneMonth.clear();
+            oneMonth.add(prevVer);
+            for (Map<String, Object> row : rows) {
+                if (!exportText(firstMap(row, "LastSubmitUser", "提交人")).isEmpty()) {
+                    continue;
+                }
+                String key = opoLineKey(
+                        exportText(firstMap(row, "PurchaseOrder", "采购订单")),
+                        exportText(firstMap(row, "MaterialNo", "物料号")),
+                        exportText(firstMap(row, "ItemNo", "行项目号")));
+                if (key.isEmpty()) {
+                    continue;
+                }
+                for (String dbCol : OPO_CARRY_DB_COLUMNS) {
+                    carryFieldFromPrevChain(row, indexByVersion, oneMonth, key, dbCol,
+                            OPO_CARRY_DISPLAY_KEYS.get(dbCol));
+                }
+            }
+        }
+    }
+
+    private static boolean opoCarryStillNeeded(List<Map<String, Object>> rows) {
         for (Map<String, Object> row : rows) {
-            String key = opoLineKey(
-                    exportText(firstMap(row, "PurchaseOrder", "采购订单")),
-                    exportText(firstMap(row, "MaterialNo", "物料号")),
-                    exportText(firstMap(row, "ItemNo", "行项目号")));
-            if (key.isEmpty()) {
+            if (!exportText(firstMap(row, "LastSubmitUser", "提交人")).isEmpty()) {
                 continue;
             }
-            Map<String, Object> hit = prevByLine.get(key);
-            if (hit == null) {
-                continue;
+            for (String dbCol : OPO_CARRY_DB_COLUMNS) {
+                String label = OPO_CARRY_DISPLAY_KEYS.get(dbCol);
+                if (isBlankExportField(row.get(dbCol)) && isBlankExportField(row.get(label))) {
+                    return true;
+                }
             }
-            copyIfBlank(row, hit, "CancelFlag", "是否取消");
-            copyIfBlank(row, hit, "McRemark", "备注");
-            copyIfBlank(row, hit, "PurchaseReply", "采购回复");
         }
+        return false;
     }
 
     private Map<String, Map<String, Object>> loadOpoPrevMcCarryIndex(String prevVersion,

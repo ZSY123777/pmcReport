@@ -23,7 +23,11 @@ class BnModelColumnOutlineTest {
             BnWorkbookFinish.beforeWrite(wb, 12);
             BnModelColumnOutline.applyAllModelSheets(wb, 12);
             assertTrue(sheet.getDisplayGuts());
-            assertTrue(sheet.isColumnHidden(BnOutLayout.COL_BUY - 1), "品类组内列默认收起");
+            assertTrue(sheet.isColumnHidden(BnOutLayout.COL_MFG_STK_M5000 - 1), "MFG库存列默认折叠");
+            assertTrue(sheet.isColumnHidden(BnOutLayout.COL_VER - 1), "版本列默认折叠");
+            assertTrue(sheet.isColumnHidden(BnOutLayout.COL_OVER_ISSUE - 1), "超领列默认折叠");
+            assertTrue(!sheet.isColumnHidden(BnOutLayout.COL_RD_STK_M5000 - 1), "RD库存-5000 保持可见");
+            assertTrue(!sheet.isColumnHidden(BnOutLayout.COL_ITEM - 1), "项目列保持可见");
             int tailStart = BnOutLayout.tailStartCol(12);
             assertTrue(!sheet.isColumnHidden(tailStart + 2));
             assertTrue(!sheet.isColumnHidden(tailStart + 3));
@@ -48,7 +52,7 @@ class BnModelColumnOutlineTest {
             BnModelColumnOutline.applyAllModelSheets(wb, 12);
             XSSFSheet sheet = wb.getXSSFWorkbook().getSheet("flushedModel");
             assertTrue(sheet.getDisplayGuts());
-            assertTrue(sheet.isColumnHidden(BnOutLayout.COL_BUY - 1));
+            assertTrue(sheet.isColumnHidden(BnOutLayout.COL_MFG_STK_M1000 - 1));
         } finally {
             BnExportSession.close();
         }

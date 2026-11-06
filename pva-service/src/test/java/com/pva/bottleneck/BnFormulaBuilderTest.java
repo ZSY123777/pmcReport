@@ -10,7 +10,7 @@ class BnFormulaBuilderTest {
 
     @Test
     void matLookupUsesIndexMatch() {
-        BnExportContext ctx = stubContext();
+        BnExportContext ctx = BnFormulaBuilderTestSupport.stubContext();
         String f = BnFormulaBuilder.matLookup(ctx, BnSourceCols.MAT_BUY, "$I$5", "\"\"");
         assertTrue(f.contains("INDEX"), f);
         assertTrue(f.contains("MATCH"), f);
@@ -27,7 +27,7 @@ class BnFormulaBuilderTest {
 
     @Test
     void modelSheetQtyAlignsWithSummaryForNonPcba() {
-        BnExportContext ctx = stubContext();
+        BnExportContext ctx = BnFormulaBuilderTestSupport.stubContext();
         String coc = BnFormulaBuilder.bomQtySumForProcess(ctx, "$Q$5", "COC", "$I$5");
         assertTrue(coc.contains("SUMIFS"), coc);
         assertFalse(coc.contains("\"COC\""), "非 PCBA 与汇总一样不按制程精确过滤: " + coc);
@@ -40,10 +40,11 @@ class BnFormulaBuilderTest {
 
     @Test
     void stockAllFactoriesUsesLetAndPlantArray() {
-        BnExportContext ctx = stubContext();
+        BnExportContext ctx = BnFormulaBuilderTestSupport.stubContext();
         String f = BnFormulaBuilder.stockAllFactories(ctx, BnSourceCols.STK_RD_OPR, "$I$5", "$Q$5", "PCBA");
         assertTrue(f.startsWith("LET("), f);
-        assertTrue(f.contains("{\"1000\",\"2000\",\"5000\"}"), f);
+        assertTrue(f.contains("\"1000\""), f);
+        assertTrue(f.contains("\"5001\""), f);
         assertTrue(f.contains("plants"), f);
         assertTrue(f.contains("rd+mfg"), f);
         // flag 经 LET 只算一次；三列区域引用会各带一次表名
@@ -54,16 +55,38 @@ class BnFormulaBuilderTest {
 
     @Test
     void stockOpoTotalUsesPlantArraySum() {
-        BnExportContext ctx = stubContext();
+        BnExportContext ctx = BnFormulaBuilderTestSupport.stubContext();
         String f = BnFormulaBuilder.stockOpoTotalByPn(ctx, "$I$5");
         assertTrue(f.contains("SUM(IFERROR(SUMIFS"), f);
-        assertTrue(f.contains("{\"1000\",\"2000\",\"5000\"}"), f);
+        assertTrue(f.contains("\"1000\""), f);
+        assertTrue(f.contains("\"5001\""), f);
         assertTrue(f.contains("\"RD\""), f);
     }
 
     @Test
+    void bomIsDoFlagAnyModelsUsesSumproductAcrossBlockModels() {
+        BnExportContext ctx = BnFormulaBuilderTestSupport.stubContext();
+        String f = BnFormulaBuilder.bomIsDoFlagAnyModels(ctx, java.util.List.of("$T$9", "$T$10"), "$K$9");
+        assertTrue(f.contains("SUMPRODUCT"), f);
+        assertTrue(f.contains("$T$9") && f.contains("$T$10"), f);
+        assertTrue(f.contains("SEARCH"), f);
+        assertTrue(f.contains("是否DO") || f.contains("BOM"), f);
+        assertEquals(1, f.split("SUMPRODUCT", -1).length - 1, "分机种仅块内机种 DO，无料号级回退: " + f);
+    }
+
+    @Test
+    void mfgStockPlantsUsesAnyModelDoFlag() {
+        BnExportContext ctx = BnFormulaBuilderTestSupport.stubContext();
+        String f = BnFormulaBuilder.mfgStockPlants(ctx, "$K$9",
+                java.util.List.of("$T$9", "$T$10"), "5000", BnOutLayout.MFG_STK_PLANTS_5000);
+        assertTrue(f.startsWith("LET("), f);
+        assertTrue(f.contains("MFG"), f);
+        assertTrue(f.contains("SUMPRODUCT") || f.contains("flag"), f);
+    }
+
+    @Test
     void rdStockFactorySumsPlantStockMinusBlocked() {
-        BnExportContext ctx = stubContext();
+        BnExportContext ctx = BnFormulaBuilderTestSupport.stubContext();
         String f = BnFormulaBuilder.rdStockFactory(ctx, "$H$5", BnOutLayout.STK_FAC_1000);
         assertTrue(f.contains("SUMIFS"), f);
         assertTrue(f.contains("\"1000\""), f);
@@ -137,18 +160,4 @@ class BnFormulaBuilderTest {
         assertTrue(f.contains("p+d"), f);
     }
 
-    private static BnExportContext stubContext() {
-        BnExportBounds bounds = new BnExportBounds(100, 80, 200, 150, 60, 40);
-        return BnExportContext.load(new org.springframework.jdbc.core.JdbcTemplate() {
-            @Override
-            public <T> T queryForObject(String sql, Class<T> requiredType, Object... args) {
-                return requiredType.cast(Integer.valueOf(10));
-            }
-
-            @Override
-            public java.util.List<java.util.Map<String, Object>> queryForList(String sql, Object... args) {
-                return java.util.List.of();
-            }
-        }, "tester");
-    }
 }

@@ -298,15 +298,16 @@ export function addFeeDistCharts(slide, pptx, blocks, box, fmt) {
         for (let s = 0; s <= steps; s += 1) {
           const val = Math.round((yMax * s) / steps)
           const ly = plotY + plotH * (1 - val / yMax) - 0.07
-          slide.addText(String(val), {
-            x: chartX - 0.42,
+          slide.addText(String(val.toLocaleString('en-US')), {
+            x: chartX - 0.58,
             y: ly,
-            w: 0.4,
+            w: 0.55,
             h: 0.14,
-            fontSize: 8,
+            fontSize: 7.5,
             color: '8A94A0',
             fontFace: FONT,
-            align: 'right'
+            align: 'right',
+            wrap: false
           })
         }
       }

@@ -181,18 +181,63 @@ public final class BnFormulaBuilder {
         return bomModelPnLookup(ctx, modelAddr, pnAddr, BnSourceCols.BOM_IS_DO, "\"\"");
     }
 
+    /**
+     * 分机种料号块 MFG/DO：仅看本 Sheet 块内「项目」机种（与 bomQtySum 同口径）。
+     * 未合并多机种到同一 Sheet 时块内通常一行机种，只认该机种 DO；合并后任一块内机种 DO=是 即计入。
+     */
+    public static String bomIsDoFlagAnyModels(BnExportContext ctx, java.util.List<String> modelAddrList,
+                                              String pnAddr) {
+        if (modelAddrList == null || modelAddrList.isEmpty()) {
+            return bomIsDoFlagForPn(ctx, pnAddr);
+        }
+        String cPn = bomCol(ctx, BnSourceCols.BOM_PN);
+        String cDo = bomCol(ctx, BnSourceCols.BOM_IS_DO);
+        String cM = bomCol(ctx, BnSourceCols.BOM_MODEL);
+        String doYes = doYesMatchExpr(cDo);
+        StringBuilder modelHit = new StringBuilder();
+        for (int i = 0; i < modelAddrList.size(); i++) {
+            if (i > 0) {
+                modelHit.append('+');
+            }
+            String addr = modelAddrList.get(i);
+            // 须在 SUMPRODUCT 内按 BOM 行求值（SEARCH 引用 cM），不可用 COUNTIFS 标量
+            modelHit.append("(ISNUMBER(SEARCH(").append(addr).append(",").append(cM).append(")))");
+        }
+        return "IF(SUMPRODUCT((" + cPn + "=" + pnAddr + ")*(" + doYes + ")*(" + modelHit + "))>0,"
+                + BnExcelRef.lit("是") + ",\"\")";
+    }
+
+    /** 是否 DO 列视为「是」（兼容大小写/英文）。 */
+    private static String doYesMatchExpr(String cDo) {
+        return "((" + cDo + "=" + BnExcelRef.lit("是") + ")+(" + cDo + "=" + BnExcelRef.lit("Y") + ")+("
+                + cDo + "=" + BnExcelRef.lit("YES") + ")+(" + cDo + "=" + BnExcelRef.lit("Yes") + "))";
+    }
+
     /** 汇总等无分机种上下文：BOM 任一行该料号 IsDo=是 即视为 DO。 */
     private static String bomIsDoFlagForPn(BnExportContext ctx, String pnAddr) {
         String cPn = bomCol(ctx, BnSourceCols.BOM_PN);
         String cDo = bomCol(ctx, BnSourceCols.BOM_IS_DO);
-        return "IF(COUNTIFS(" + cPn + "," + pnAddr + "," + cDo + "," + BnExcelRef.lit("是") + ")>0,"
+        return "IF(SUMPRODUCT((" + cPn + "=" + pnAddr + ")*(" + doYesMatchExpr(cDo) + "))>0,"
                 + BnExcelRef.lit("是") + ",\"\")";
     }
 
     private static String stkPlantsArray() {
-        return "{\"" + BnOutLayout.STK_FAC_1000 + "\",\""
-                + BnOutLayout.STK_FAC_2000 + "\",\""
-                + BnOutLayout.STK_FAC_5000 + "\"}";
+        return plantsArray(BnOutLayout.allowedStockPlants(""));
+    }
+
+    private static String plantsArray(java.util.List<String> plants) {
+        if (plants == null || plants.isEmpty()) {
+            return "{\"\"}";
+        }
+        StringBuilder sb = new StringBuilder("{");
+        for (int i = 0; i < plants.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(BnExcelRef.lit(plants.get(i)));
+        }
+        sb.append('}');
+        return sb.toString();
     }
 
     /** 三厂线边合计：criteria 为 plants 数组或 LET 变量名。 */
@@ -232,22 +277,34 @@ public final class BnFormulaBuilder {
                 + ",rd+IF(flag=" + BnExcelRef.lit("是") + ",mfg,0)");
     }
 
-    /** 分机种 RD未清-总：库存 OPO汇总，线边 RD，三厂合计。 */
+    /** 分机种 RD未清-总：库存 OPO汇总，线边 RD（DO 时含 MFG），按生产工厂过滤厂区。 */
     public static String stockOpoTotalByPn(BnExportContext ctx, String pnAddr) {
-        return stockOpoTotalByPn(ctx, pnAddr, null, null);
+        return stockOpoTotalByPn(ctx, pnAddr, null, null, null);
     }
 
     public static String stockOpoTotalByPn(BnExportContext ctx, String pnAddr, String modelAddr, String planProc) {
+        return stockOpoTotalByPn(ctx, pnAddr, modelAddr, planProc, null);
+    }
+
+    public static String stockOpoTotalByPn(BnExportContext ctx, String pnAddr, String modelAddr, String planProc,
+                                          String planFactory) {
         if (modelAddr != null && !modelAddr.isEmpty() && planProc != null) {
-            return stockAllFactories(ctx, BnSourceCols.STK_OPO, pnAddr, modelAddr, planProc);
+            return stockAllFactories(ctx, BnSourceCols.STK_OPO, pnAddr, modelAddr, planProc, planFactory);
         }
-        String rd = stockOpoRdAllFactories(ctx, pnAddr);
-        String mfg = stockSumPlants(ctx, BnSourceCols.STK_OPO, pnAddr, stkPlantsArray(), "MFG");
+        java.util.List<String> plants = BnOutLayout.allowedStockPlants(planFactory);
+        String plantsLit = plantsArray(plants);
+        String rd = stockSumPlants(ctx, BnSourceCols.STK_OPO, pnAddr, plantsLit, "RD");
+        String mfg = stockSumPlants(ctx, BnSourceCols.STK_OPO, pnAddr, plantsLit, "MFG");
         String flag = bomIsDoFlagForPn(ctx, pnAddr);
         return letWrap("flag," + flag + ",rd," + rd + ",mfg,IF(flag=" + BnExcelRef.lit("是") + "," + mfg + ",0),rd+mfg");
     }
 
     public static String stockOpoTotalAltGroup(BnExportContext ctx, java.util.List<String> members) {
+        return stockOpoTotalAltGroup(ctx, members, null);
+    }
+
+    public static String stockOpoTotalAltGroup(BnExportContext ctx, java.util.List<String> members,
+                                              String planFactory) {
         if (members == null || members.isEmpty()) {
             return "0";
         }
@@ -256,18 +313,28 @@ public final class BnFormulaBuilder {
             if (i > 0) {
                 sb.append('+');
             }
-            sb.append(stockOpoRdAllFactories(ctx, BnExcelRef.lit(members.get(i))));
+            sb.append(stockOpoRdPlants(ctx, BnExcelRef.lit(members.get(i)), planFactory));
         }
         return sb.toString();
     }
 
     private static String stockOpoRdAllFactories(BnExportContext ctx, String pnAddr) {
-        return stockSumPlants(ctx, BnSourceCols.STK_OPO, pnAddr, stkPlantsArray(), "RD");
+        return stockOpoRdPlants(ctx, pnAddr, null);
+    }
+
+    private static String stockOpoRdPlants(BnExportContext ctx, String pnAddr, String planFactory) {
+        return stockSumPlants(ctx, BnSourceCols.STK_OPO, pnAddr,
+                plantsArray(BnOutLayout.allowedStockPlants(planFactory)), "RD");
     }
 
     public static String stockAllFactories(BnExportContext ctx, int valueCol, String pnAddr,
                                            String modelAddr, String planProc) {
-        String plants = stkPlantsArray();
+        return stockAllFactories(ctx, valueCol, pnAddr, modelAddr, planProc, null);
+    }
+
+    public static String stockAllFactories(BnExportContext ctx, int valueCol, String pnAddr,
+                                           String modelAddr, String planProc, String planFactory) {
+        String plants = plantsArray(BnOutLayout.allowedStockPlants(planFactory));
         String rd = stockSumPlants(ctx, valueCol, pnAddr, "plants", "RD");
         String mfgAll = stockSumPlants(ctx, valueCol, pnAddr, "plants", "MFG");
         String flag = bomIsDoFlag(ctx, modelAddr, pnAddr);
@@ -329,47 +396,134 @@ public final class BnFormulaBuilder {
                 + rdCol(ctx, BnSourceCols.RD_MODEL) + ",\"<>\"&" + modelAddr + ")>0,\"公用\",\"专用\")";
     }
 
-    /** 分机种：同厂、同料、是否禁用不是「否」，且库位归属部门（线边）为 RD。 */
+    /** 分机种：同厂、同料、是否禁用不是「否」，且库位归属部门（线边）匹配。 */
     public static String blockedStock(BnExportContext ctx, String pnAddr, String factory) {
+        return blockedStock(ctx, pnAddr, factory, "RD");
+    }
+
+    public static String blockedStock(BnExportContext ctx, String pnAddr, String factory, String lineSide) {
         String sh = shBlock(ctx);
         int start = BnSheetLayout.InventoryBlock.DATA_START_ROW;
         String line = BnExcelRef.colLetter(BnInventoryBlockFormulas.COL_LINE);
+        String ls = lineSide == null || lineSide.isEmpty() ? "RD" : lineSide;
         return "IFERROR(SUMIFS(" + sh + "!$H$" + start + ":$H$10000," + sh + "!$C$" + start + ":$C$10000," + pnAddr
                 + "," + sh + "!$A$" + start + ":$A$10000," + BnExcelRef.lit(factory)
                 + "," + sh + "!$S$" + start + ":$S$10000,\"<>否\","
-                + sh + "!$" + line + "$" + start + ":$" + line + "$10000,\"RD\"),0)";
+                + sh + "!$" + line + "$" + start + ":$" + line + "$10000," + BnExcelRef.lit(ls) + "),0)";
     }
 
     private static String shBlock(BnExportContext ctx) {
         return BnExcelRef.sheet(BnSheetNames.INVENTORY_BLOCK);
     }
 
-    /** RD库存-1000/2000/5000：RD 线边求和；BOM 是否 DO=是 时再加同厂 MFG，再减 RD 禁用库存。 */
+    /**
+     * 分机种 RD 库存列：仅 RD 线边 − 同厂 RD 禁用；多厂求和。
+     * MFG 已拆到 MFG库存列，此处不再因 DO 并入。
+     */
     public static String rdStockFactory(BnExportContext ctx, String pnAddr, String factory) {
-        return rdStockFactory(ctx, pnAddr, factory, null, null);
+        return stockSum(ctx, BnSourceCols.STK_QTY, pnAddr, factory, "RD")
+                + "-" + blockedStock(ctx, pnAddr, factory, "RD");
     }
 
     public static String rdStockFactory(BnExportContext ctx, String pnAddr, String factory,
                                         String modelAddr, String planProc) {
-        String qtyPart;
-        if (modelAddr != null && !modelAddr.isEmpty() && planProc != null) {
-            qtyPart = stockRdMfg(ctx, BnSourceCols.STK_QTY, pnAddr, factory, modelAddr, planProc);
-        } else {
-            qtyPart = stockSum(ctx, BnSourceCols.STK_QTY, pnAddr, factory, "RD");
+        return rdStockFactory(ctx, pnAddr, factory);
+    }
+
+    /** 按生产工厂过滤后的多厂 RD 库存。 */
+    public static String rdStockPlants(BnExportContext ctx, String pnAddr, String planFactory,
+                                      java.util.List<String> columnPlants) {
+        java.util.List<String> plants = BnOutLayout.filterPlantsForPlan(planFactory, columnPlants);
+        if (plants.isEmpty()) {
+            return "0";
         }
-        return qtyPart + "-" + blockedStock(ctx, pnAddr, factory);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < plants.size(); i++) {
+            if (i > 0) {
+                sb.append('+');
+            }
+            sb.append(rdStockFactory(ctx, pnAddr, plants.get(i)));
+        }
+        return sb.toString();
     }
 
-    public static String rdStock1000(BnExportContext ctx, String pnAddr, String modelAddr, String planProc) {
-        return rdStockFactory(ctx, pnAddr, BnOutLayout.STK_FAC_1000, modelAddr, planProc);
+    /**
+     * 分机种 MFG 库存<strong>展示列</strong>：先判 DO，再按列名厂区（5000/2000/1000 组）取 MFG 线边 − 禁用。
+     * 不受生产工厂窄/宽过滤（便于 CB@1000 仍看到 5000 厂 MFG）；缺口见 {@link #mfgStockForGap}。
+     */
+    public static String mfgStockPlants(BnExportContext ctx, String pnAddr, String modelAddr,
+                                       String planFactory, java.util.List<String> columnPlants) {
+        java.util.List<String> models = modelAddr == null || modelAddr.isEmpty()
+                ? java.util.List.of()
+                : java.util.List.of(modelAddr);
+        return mfgStockPlants(ctx, pnAddr, models, planFactory, columnPlants);
     }
 
-    public static String rdStock2000(BnExportContext ctx, String pnAddr, String modelAddr, String planProc) {
-        return rdStockFactory(ctx, pnAddr, BnOutLayout.STK_FAC_2000, modelAddr, planProc);
+    public static String mfgStockPlants(BnExportContext ctx, String pnAddr,
+                                       java.util.List<String> modelAddrList, String planFactory,
+                                       java.util.List<String> columnPlants) {
+        return mfgStockWithPlants(ctx, pnAddr, modelAddrList, columnPlants);
     }
 
-    public static String rdStock5000(BnExportContext ctx, String pnAddr, String modelAddr, String planProc) {
-        return rdStockFactory(ctx, pnAddr, BnOutLayout.STK_FAC_5000, modelAddr, planProc);
+    /**
+     * 投产/订单缺口用 MFG：先 DO，再仅汇总「生产工厂」允许厂区内的 MFG（窄厂 1000 不含 5000）。
+     */
+    public static String mfgStockForGap(BnExportContext ctx, String pnAddr,
+                                      java.util.List<String> modelAddrList, String planFactory) {
+        java.util.List<String> plants = BnOutLayout.allowedStockPlants(planFactory);
+        return mfgStockWithPlants(ctx, pnAddr, modelAddrList, plants);
+    }
+
+    public static String mfgStockForGapAltGroup(BnExportContext ctx, java.util.List<String> members,
+                                               java.util.List<String> modelAddrList, String planFactory) {
+        return altGroupSum(members,
+                pn -> mfgStockForGap(ctx, formulaLit(pn), modelAddrList, planFactory));
+    }
+
+    private static String mfgStockWithPlants(BnExportContext ctx, String pnAddr,
+                                            java.util.List<String> modelAddrList,
+                                            java.util.List<String> plants) {
+        if (plants == null || plants.isEmpty()) {
+            return "0";
+        }
+        String flag = bomIsDoFlagAnyModels(ctx, modelAddrList, pnAddr);
+        StringBuilder mfg = new StringBuilder();
+        for (int i = 0; i < plants.size(); i++) {
+            if (i > 0) {
+                mfg.append('+');
+            }
+            String fac = plants.get(i);
+            mfg.append('(').append(stockSum(ctx, BnSourceCols.STK_QTY, pnAddr, fac, "MFG"))
+                    .append('-').append(blockedStock(ctx, pnAddr, fac, "MFG")).append(')');
+        }
+        return letWrap("flag," + flag + ",mfg," + mfg + ",IF(flag=" + BnExcelRef.lit("是") + ",mfg,0)");
+    }
+
+    public static String rdStock1000(BnExportContext ctx, String pnAddr, String planFactory) {
+        return rdStockPlants(ctx, pnAddr, planFactory, BnOutLayout.RD_STK_PLANTS_1000);
+    }
+
+    public static String rdStock2000(BnExportContext ctx, String pnAddr, String planFactory) {
+        return rdStockPlants(ctx, pnAddr, planFactory, BnOutLayout.RD_STK_PLANTS_2000);
+    }
+
+    public static String rdStock5000(BnExportContext ctx, String pnAddr, String planFactory) {
+        return rdStockPlants(ctx, pnAddr, planFactory, BnOutLayout.RD_STK_PLANTS_5000);
+    }
+
+    public static String mfgStock1000(BnExportContext ctx, String pnAddr, java.util.List<String> modelAddrList,
+                                      String planFactory) {
+        return mfgStockPlants(ctx, pnAddr, modelAddrList, planFactory, BnOutLayout.MFG_STK_PLANTS_1000);
+    }
+
+    public static String mfgStock2000(BnExportContext ctx, String pnAddr, java.util.List<String> modelAddrList,
+                                      String planFactory) {
+        return mfgStockPlants(ctx, pnAddr, modelAddrList, planFactory, BnOutLayout.MFG_STK_PLANTS_2000);
+    }
+
+    public static String mfgStock5000(BnExportContext ctx, String pnAddr, java.util.List<String> modelAddrList,
+                                      String planFactory) {
+        return mfgStockPlants(ctx, pnAddr, modelAddrList, planFactory, BnOutLayout.MFG_STK_PLANTS_5000);
     }
 
     /**
@@ -407,13 +561,34 @@ public final class BnFormulaBuilder {
         return altGroupSum(members, pn -> rdStockFactory(ctx, formulaLit(pn), factory));
     }
 
+    public static String rdStockPlantsAltGroup(BnExportContext ctx, java.util.List<String> members,
+                                              String planFactory, java.util.List<String> columnPlants) {
+        return altGroupSum(members, pn -> rdStockPlants(ctx, formulaLit(pn), planFactory, columnPlants));
+    }
+
+    public static String mfgStockPlantsAltGroup(BnExportContext ctx, java.util.List<String> members,
+                                               java.util.List<String> modelAddrList, String planFactory,
+                                               java.util.List<String> columnPlants) {
+        return altGroupSum(members,
+                pn -> mfgStockPlants(ctx, formulaLit(pn), modelAddrList, planFactory, columnPlants));
+    }
+
     public static String rdOpoAltGroup(BnExportContext ctx, java.util.List<String> members) {
-        return altGroupSum(members, pn -> stockOpoRdAllFactories(ctx, formulaLit(pn)));
+        return rdOpoAltGroup(ctx, members, null);
+    }
+
+    public static String rdOpoAltGroup(BnExportContext ctx, java.util.List<String> members, String planFactory) {
+        return altGroupSum(members, pn -> stockOpoRdPlants(ctx, formulaLit(pn), planFactory));
     }
 
     public static String rdOprAltGroup(BnExportContext ctx, String modelAddr, java.util.List<String> members) {
+        return rdOprAltGroup(ctx, modelAddr, members, null);
+    }
+
+    public static String rdOprAltGroup(BnExportContext ctx, String modelAddr, java.util.List<String> members,
+                                       String planFactory) {
         return altGroupSum(members, pn -> stockAllFactories(ctx, BnSourceCols.STK_RD_OPR,
-                formulaLit(pn), modelAddr, ""));
+                formulaLit(pn), modelAddr, "", planFactory));
     }
 
     private static String blockedStockAll(BnExportContext ctx, String pnAddr) {
@@ -1041,26 +1216,37 @@ public final class BnFormulaBuilder {
     }
 
     /**
-     * 投产缺口（如 S12）：{@code SUM(O)+SUM(F)+SUM(E) − SUM(机型:其他机种周累加) + SUM(到料周累加)}，
-     * 块内行 mainRow..ordRow；E/F/O 为 RD 库存 5000/2000/1000。
+     * 投产缺口：SUM(RD 三列块内行) + 缺口专用 MFG（DO+生产工厂厂区）− 机型/其他机种周需求累加。
      */
     public static String gapProdCumulative(int mainRow, int otherRow, int arrRow, int ordRow,
                                            int endCol, String factory) {
+        return gapProdCumulative(null, mainRow, otherRow, arrRow, ordRow, endCol, factory, java.util.List.of());
+    }
+
+    public static String gapProdCumulative(BnExportContext ctx, int mainRow, int otherRow, int arrRow, int ordRow,
+                                           int endCol, String planFactory,
+                                           java.util.List<String> modelAddrList) {
         String endLet = BnExcelRef.colLetter(endCol);
         String firstWC = BnExcelRef.colLetter(BnOutLayout.COL_WEEK_START);
-        return gapProdStockSum(mainRow, ordRow)
+        return gapProdStockSum(ctx, mainRow, ordRow, planFactory, modelAddrList)
                 + "-" + weekDemandCum(mainRow, otherRow, firstWC, endLet);
     }
 
     /**
-     * 订单缺口：{@code SUM(O:P)+SUM(F)+SUM(E) − 周需求累加 + SUM(G)}（不含到料计划行/表）。
+     * 订单缺口：RD+MFG 库存 + RD未清 − 周需求累加 + RD OPR。
      */
     public static String gapOrdCumulative(int mainRow, int otherRow, int arrRow, int ordRow,
                                           int endCol, String factory) {
+        return gapOrdCumulative(null, mainRow, otherRow, arrRow, ordRow, endCol, factory, java.util.List.of());
+    }
+
+    public static String gapOrdCumulative(BnExportContext ctx, int mainRow, int otherRow, int arrRow, int ordRow,
+                                          int endCol, String planFactory,
+                                          java.util.List<String> modelAddrList) {
         String endLet = BnExcelRef.colLetter(endCol);
         String firstWC = BnExcelRef.colLetter(BnOutLayout.COL_WEEK_START);
         String rdOpr = BnExcelRef.colLetter(BnOutLayout.COL_RD_OPR);
-        return gapOrdStockSum(mainRow, ordRow)
+        return gapOrdStockSum(ctx, mainRow, ordRow, planFactory, modelAddrList)
                 + "-" + weekDemandCum(mainRow, otherRow, firstWC, endLet)
                 + "+" + rdOprColSum(mainRow, ordRow, rdOpr);
     }
@@ -1070,29 +1256,46 @@ public final class BnFormulaBuilder {
         return "IFERROR(" + sheetQuoted + "!" + BnExcelRef.addr(outCol, row) + ",0)";
     }
 
-    /** {@code SUM($O:$O)+SUM($F:$F)+SUM($E:$E)} 块内五行。 */
-    private static String gapProdStockSum(int mainRow, int ordRow) {
-        String o = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK);
-        String f = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK_M2000);
-        String e = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK_M5000);
-        return rdStkColSum(mainRow, ordRow, o)
-                + "+SUM($" + f + mainRow + ":$" + f + ordRow + ")"
-                + "+SUM($" + e + mainRow + ":$" + e + ordRow + ")";
+    /**
+     * 投产/订单缺口库存：按投产计划该制程行的「生产工厂」选列，与制程名称无关。
+     * 工厂为 1000/2000/2002：SUM(Q)+SUM(F)+SUM(H)+SUM(I)。
+     * 工厂为 3000/5000/5001/6000/7000：再加 SUM(E)+SUM(G)。
+     * H/I/G 为 MFG 列，非 DO 时格内已是 0。
+     */
+    private static String gapProdStockSum(BnExportContext ctx, int mainRow, int ordRow, String planFactory,
+                                          java.util.List<String> modelAddrList) {
+        if (BnOutLayout.isNarrowPlanFactory(planFactory)) {
+            return stockColsSum(mainRow, ordRow,
+                    BnOutLayout.COL_RD_STK,
+                    BnOutLayout.COL_RD_STK_M2000,
+                    BnOutLayout.COL_MFG_STK_M2000,
+                    BnOutLayout.COL_MFG_STK_M1000);
+        }
+        return stockColsSum(mainRow, ordRow,
+                BnOutLayout.COL_RD_STK,
+                BnOutLayout.COL_RD_STK_M2000,
+                BnOutLayout.COL_RD_STK_M5000,
+                BnOutLayout.COL_MFG_STK_M2000,
+                BnOutLayout.COL_MFG_STK_M1000,
+                BnOutLayout.COL_MFG_STK_M5000);
     }
 
-    /** {@code SUM($O:$P)+SUM($F:$F)+SUM($E:$E)}。 */
-    private static String gapOrdStockSum(int mainRow, int ordRow) {
-        String o = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK);
-        String p = BnExcelRef.colLetter(BnOutLayout.COL_RD_OPEN);
-        String f = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK_M2000);
-        String e = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK_M5000);
-        return stkBlockSum(mainRow, ordRow, o, p)
-                + "+SUM($" + f + mainRow + ":$" + f + ordRow + ")"
-                + "+SUM($" + e + mainRow + ":$" + e + ordRow + ")";
+    /** 投产缺口库存 + RD未清。 */
+    private static String gapOrdStockSum(BnExportContext ctx, int mainRow, int ordRow, String planFactory,
+                                         java.util.List<String> modelAddrList) {
+        return gapProdStockSum(ctx, mainRow, ordRow, planFactory, modelAddrList)
+                + "+" + rdStkColSum(mainRow, ordRow, BnExcelRef.colLetter(BnOutLayout.COL_RD_OPEN));
     }
 
-    private static String stkBlockSum(int mainRow, int ordRow, String rdStkLet, String rdOpenLet) {
-        return "SUM($" + rdStkLet + mainRow + ":$" + rdOpenLet + ordRow + ")";
+    private static String stockColsSum(int mainRow, int ordRow, int... cols) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < cols.length; i++) {
+            if (i > 0) {
+                sb.append('+');
+            }
+            sb.append(rdStkColSum(mainRow, ordRow, BnExcelRef.colLetter(cols[i])));
+        }
+        return sb.toString();
     }
 
     private static String rdStkColSum(int mainRow, int ordRow, String colLet) {

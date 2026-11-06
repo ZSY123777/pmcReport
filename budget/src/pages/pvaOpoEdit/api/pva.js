@@ -1,4 +1,4 @@
-﻿import { createAuthAxios } from '@fileVaultAuth'
+import { createAuthAxios } from '@fileVaultAuth'
 import { withMc } from '../../pvaShared/mc'
 
 const request = createAuthAxios({
@@ -39,6 +39,10 @@ export function exportOpoEdit(versionNo, rowKeys) {
 
 export function markAllOpoEdit(versionNo, rows) {
   return request.put('/opo-edit/mark-all', rows || null, { params: withMc({ versionNo }) })
+}
+
+export function submitModifiedOpoEdit(versionNo, rows) {
+  return request.put('/opo-edit/submit-modified', rows, { params: withMc({ versionNo }) })
 }
 
 export function getPvaStats() {

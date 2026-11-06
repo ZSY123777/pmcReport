@@ -59,7 +59,7 @@ public class BottleneckLayoutExporter {
         int headerRow = 2;
         int firstPeriodCol = 5;
         List<String> periods = loadPeriodLabels("BN_ProdPlan", user);
-        writeRow(sheet, headerRow, null, "工厂", "机种", "制程端");
+        writeRow(sheet, headerRow, null, "生产工厂", "机种", "制程端");
         for (int i = 0; i < periods.size(); i++) {
             setCell(sheet, headerRow, firstPeriodCol + i, periods.get(i));
         }

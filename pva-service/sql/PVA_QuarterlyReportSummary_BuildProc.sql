@@ -2,8 +2,18 @@
   PVA_QuarterlyReportSummary_BuildFromPva
   从「项目价值分析」同源表按六页 PPT 逻辑写入 dbo.PVA_QuarterlyReportSummary。
 
-  单位：万元（ValueAmt / 可解析的 ValueText）。
-  行格式与 QuarterlyReportPackBuilder / Q1~Q3 种子一致。
+  单位：万元（ValueAmt / ValueText 均为整数万元；源表金额先按元 SUM 再 /10000）。
+
+  写行约定（与手工 INSERT 一致，经 #Out 批量落库）：
+    VersionNo = @VersionNo
+    PageTitle / Title / SortNo = 六页固定语义
+    ValueText = 展示文案（百分比、折线串等）
+    ValueAmt  = 万元整数
+    ProjectName / ProductGroup / Reason = 无则 NULL
+    UploadTime = GETDATE()（最终 INSERT 时写入）
+
+  物耗：Title=物耗，PVA_RdConsume.VersionNo=@ConsumeVer，PeriodMonth 1..@MonthEnd（@MonthEnd 默认 VersionNo 末两位）。
+  OPO 环比：@PriorVersionNo 默认上一季度末月；SortNo 2010 总金额行带 Reason=Qx、ProductGroup=上涨|下跌。
 
   数据源（VersionNo 均取 <= @VersionNo 的 MAX，与 PvaReportService 一致）：
     PVA_RdInventory, PVA_Opo, PVA_Wip, PVA_DoWip, PVA_RdConsume, PVA_ProjectBudget,
@@ -100,7 +110,7 @@ CREATE PROCEDURE dbo.PVA_QuarterlyReportSummary_BuildFromPva
     @VersionNo       CHAR(6),           -- 报告版本 YYYYMM（与 PVA 快照对齐）
     @BudgetYear      INT          = NULL,
     @MonthEnd        TINYINT      = NULL,  -- 物耗累计截止月；默认 = 版本月
-    @PriorVersionNo  CHAR(6)      = NULL,  -- OPO 环比对比版本；默认上一月
+    @PriorVersionNo  CHAR(6)      = NULL,  -- OPO 环比对比版本上限 YYYYMM；默认上一季度末月（3/6/9/12）
     @ReplaceExisting BIT          = 1
 AS
 BEGIN
@@ -116,19 +126,32 @@ BEGIN
         THROW 50002, N'@VersionNo 年月无效', 1;
 
     IF @BudgetYear IS NULL SET @BudgetYear = @Year;
+    /* 物耗累计月：默认 = @VersionNo 末两位（202610→1~10 月；202601→仅 1 月） */
     IF @MonthEnd IS NULL SET @MonthEnd = @Mon;
     IF @MonthEnd < 1 SET @MonthEnd = 1;
     IF @MonthEnd > 12 SET @MonthEnd = 12;
 
     IF @PriorVersionNo IS NULL
     BEGIN
-        DECLARE @d DATE = DATEFROMPARTS(@Year, @Mon, 1);
-        SET @d = DATEADD(MONTH, -1, @d);
-        SET @PriorVersionNo = CONVERT(CHAR(6), FORMAT(@d, N'yyyyMM'));
+        /* 环比基准 = 上一自然季度末月（11 月版 → 9 月，非 10 月） */
+        DECLARE @CurQ TINYINT = (@Mon - 1) / 3 + 1;
+        DECLARE @PriYear INT = @Year;
+        DECLARE @PriMon TINYINT;
+        IF @CurQ = 1
+        BEGIN
+            SET @PriYear = @Year - 1;
+            SET @PriMon = 12;
+        END
+        ELSE
+            SET @PriMon = (@CurQ - 1) * 3;
+        SET @PriorVersionNo = CONVERT(CHAR(6), FORMAT(DATEFROMPARTS(@PriYear, @PriMon, 1), N'yyyyMM'));
     END
+
+    DECLARE @PriorQLabel NVARCHAR(4) = N'Q' + CONVERT(NVARCHAR(1), CASE WHEN (@Mon - 1) / 3 + 1 = 1 THEN 4 ELSE (@Mon - 1) / 3 END);
 
     DECLARE @InvVer CHAR(6) = dbo.PVA_QR_LatestVersionAtOrBefore(N'PVA_RdInventory', @VersionNo);
     DECLARE @OpoVer CHAR(6) = dbo.PVA_QR_LatestVersionAtOrBefore(N'PVA_Opo', @VersionNo);
+    DECLARE @PriorOpoVer CHAR(6) = dbo.PVA_QR_LatestVersionAtOrBefore(N'PVA_Opo', @PriorVersionNo);
     DECLARE @WipVer CHAR(6) = dbo.PVA_QR_LatestVersionAtOrBefore(N'PVA_Wip', @VersionNo);
     DECLARE @DoWipVer CHAR(6) = dbo.PVA_QR_LatestVersionAtOrBefore(N'PVA_DoWip', @VersionNo);
     DECLARE @ConsumeVer CHAR(6) = dbo.PVA_QR_LatestVersionAtOrBefore(N'PVA_RdConsume', @VersionNo);
@@ -136,7 +159,6 @@ BEGIN
     IF @InvVer IS NULL THROW 50010, N'无 PVA_RdInventory 快照', 1;
 
     DECLARE @MonthRangeLabel NVARCHAR(20) = N'1~' + CONVERT(NVARCHAR(2), @MonthEnd) + N'月';
-    DECLARE @MonthTitle NVARCHAR(40) = @MonthRangeLabel + N'实际物耗';
 
     CREATE TABLE #KeepReason (
         PageTitle    NVARCHAR(200) NOT NULL,
@@ -199,35 +221,44 @@ BEGIN
     ) AS pl
     WHERE LTRIM(RTRIM(CONVERT(VARCHAR(6), i.VersionNo))) = @InvVer;
 
+    SELECT * INTO #Raw FROM #Inv WHERE StockKind = N'原材料';
+    SELECT * INTO #Fg FROM #Inv WHERE StockKind IN (N'半成品', N'成品');
+
     /*======================================================================
-      页1 研发费用-财务
+      页1 研发费用-财务 — 先算再 INSERT（SortNo 110~140、200+、300+）
     ======================================================================*/
-    DECLARE @TotalBudgetWan DECIMAL(18, 4) = (
-        SELECT ISNULL(SUM(BudgetAmt), 0) / 10000.0
+    DECLARE @TotalBudgetYuan DECIMAL(18, 4) = (
+        SELECT ISNULL(SUM(ISNULL(BudgetAmt, 0)), 0)
         FROM dbo.PVA_ProjectBudget WITH (NOLOCK)
         WHERE BudgetYear = @BudgetYear
           AND ISNULL(ProductGroup, N'') <> N'相干'
     );
+    DECLARE @TotalBudgetWan DECIMAL(18, 4) = @TotalBudgetYuan / 10000.0;
+    DECLARE @TotalBudgetWanRounded BIGINT = CAST(ROUND(@TotalBudgetWan, 0) AS BIGINT);
+    DECLARE @TotalBudgetWanText NVARCHAR(32) = CONVERT(NVARCHAR(32), @TotalBudgetWanRounded);
 
-    DECLARE @ActualWan DECIMAL(18, 4) = 0;
+    DECLARE @ActualYuan DECIMAL(18, 4) = 0;
     IF @ConsumeVer IS NOT NULL
     BEGIN
-        SELECT @ActualWan = ISNULL(SUM(ReportCnyAmt), 0) / 10000.0
+        SELECT @ActualYuan = ISNULL(SUM(ISNULL(ReportCnyAmt, 0)), 0)
         FROM dbo.PVA_RdConsume WITH (NOLOCK)
         WHERE LTRIM(RTRIM(CONVERT(VARCHAR(6), VersionNo))) = @ConsumeVer
           AND TRY_CONVERT(INT, LTRIM(RTRIM(PeriodMonth))) BETWEEN 1 AND @MonthEnd;
     END
+    DECLARE @ActualWan DECIMAL(18, 4) = @ActualYuan / 10000.0;
+    DECLARE @ActualWanRounded BIGINT = CAST(ROUND(@ActualWan, 0) AS BIGINT);
+    DECLARE @ActualWanText NVARCHAR(32) = CONVERT(NVARCHAR(32), @ActualWanRounded);
 
     DECLARE @UsagePct INT = CASE WHEN @TotalBudgetWan > 0
         THEN CAST(ROUND(@ActualWan * 100.0 / @TotalBudgetWan, 0) AS INT) ELSE 0 END;
     DECLARE @StdPct INT = CAST(ROUND(@MonthEnd * 100.0 / 12.0, 0) AS INT);
 
-    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt)
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
     VALUES
-        (110, N'研发费用-财务', N'总预算', CONVERT(NVARCHAR(32), CAST(ROUND(@TotalBudgetWan, 0) AS BIGINT)), ROUND(@TotalBudgetWan, 0)),
-        (120, N'研发费用-财务', @MonthTitle, CONVERT(NVARCHAR(32), CAST(ROUND(@ActualWan, 0) AS BIGINT)), ROUND(@ActualWan, 0)),
-        (130, N'研发费用-财务', N'使用率', CONVERT(NVARCHAR(10), @UsagePct) + N'%', NULL),
-        (140, N'研发费用-财务', N'标准值', CONVERT(NVARCHAR(10), @StdPct) + N'%', NULL);
+        (110, N'研发费用-财务', N'总预算', @TotalBudgetWanText, @TotalBudgetWanRounded, NULL, NULL, NULL),
+        (120, N'研发费用-财务', N'物耗', @ActualWanText, @ActualWanRounded, NULL, NULL, NULL),
+        (130, N'研发费用-财务', N'使用率', CONVERT(NVARCHAR(10), @UsagePct) + N'%', NULL, NULL, NULL, NULL),
+        (140, N'研发费用-财务', N'标准值', CONVERT(NVARCHAR(10), @StdPct) + N'%', NULL, NULL, NULL, NULL);
 
     /* 四产品组：预算使用率 + 物耗万元（项目清单 ProductGroup4 → 报告四组） */
     ;WITH Cons AS (
@@ -259,11 +290,11 @@ BEGIN
         LEFT JOIN Bud b ON b.FeePg = v.FeePg
         LEFT JOIN Cons c ON c.FeePg = v.FeePg
     )
-    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, ProjectName)
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
     SELECT 200 + ROW_NUMBER() OVER (ORDER BY FeePg),
            N'研发费用-财务', N'预算使用率',
            CONVERT(NVARCHAR(10), CASE WHEN BudWan > 0 THEN CAST(ROUND(Wan * 100.0 / BudWan, 0) AS INT) ELSE 0 END) + N'%',
-           ROUND(Wan, 0), FeePg
+           ROUND(Wan, 0), NULL, FeePg, NULL
     FROM Pg;
 
     /* 项目分布：每组 TOP4 + 其他（物耗，MaintProjectName） */
@@ -298,18 +329,18 @@ BEGIN
                 SELECT SUM(Wan) FROM (
                     SELECT TOP (4) Wan FROM #ProjFee WHERE FeePg = @FeePg ORDER BY Wan DESC
                 ) t);
-            INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, ProjectName, ProductGroup)
+            INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
             VALUES (
                 @SortFee, N'研发费用-财务', N'项目分布',
                 CONVERT(NVARCHAR(10), CASE WHEN @TotWan > 0 THEN CAST(ROUND(@Top4Wan * 100.0 / @TotWan, 0) AS INT) ELSE 0 END) + N'%',
-                ROUND(@TotWan, 0), N'合计', @FeePg);
+                ROUND(@TotWan, 0), NULL, N'合计', @FeePg);
             SET @SortFee = @SortFee + 1;
 
-            INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, ProjectName, ProductGroup)
+            INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
             SELECT @SortFee + ROW_NUMBER() OVER (ORDER BY Wan DESC),
                    N'研发费用-财务', N'项目分布',
                    CONVERT(NVARCHAR(10), CASE WHEN @TotWan > 0 THEN CAST(ROUND(Wan * 100.0 / @TotWan, 0) AS INT) ELSE 0 END) + N'%',
-                   ROUND(Wan, 0), Proj, @FeePg
+                   ROUND(Wan, 0), NULL, Proj, @FeePg
             FROM (
                 SELECT TOP (4) Proj, Wan FROM #ProjFee WHERE FeePg = @FeePg ORDER BY Wan DESC
             ) t;
@@ -317,11 +348,11 @@ BEGIN
 
             IF @TotWan > ISNULL(@Top4Wan, 0)
             BEGIN
-                INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, ProjectName, ProductGroup)
+                INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
                 VALUES (
                     @SortFee, N'研发费用-财务', N'项目分布',
                     CONVERT(NVARCHAR(10), CASE WHEN @TotWan > 0 THEN CAST(ROUND((@TotWan - @Top4Wan) * 100.0 / @TotWan, 0) AS INT) ELSE 0 END) + N'%',
-                    ROUND(@TotWan - @Top4Wan, 0), N'其他', @FeePg);
+                    ROUND(@TotWan - @Top4Wan, 0), NULL, N'其他', @FeePg);
                 SET @SortFee = @SortFee + 1;
             END
             FETCH NEXT FROM pg INTO @FeePg;
@@ -389,15 +420,18 @@ BEGIN
             ON dw.Ver = dbo.PVA_QR_LatestVersionAtOrBefore(N'PVA_DoWip', q.Ver)
         GROUP BY q.Label, q.Ver
     )
-    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText)
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
     SELECT 1010, N'研发价值分布', N'折线图-库存',
-           (SELECT STRING_AGG(Label + N':' + CONVERT(NVARCHAR(20), Wan), N';') WITHIN GROUP (ORDER BY Label) FROM LineInv);
-    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText)
+           (SELECT STRING_AGG(Label + N':' + CONVERT(NVARCHAR(20), Wan), N';') WITHIN GROUP (ORDER BY Label) FROM LineInv),
+           NULL, NULL, NULL, NULL;
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
     SELECT 1011, N'研发价值分布', N'折线图-OPO',
-           (SELECT STRING_AGG(Label + N':' + CONVERT(NVARCHAR(20), Wan), N';') WITHIN GROUP (ORDER BY Label) FROM LineOpo);
-    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText)
+           (SELECT STRING_AGG(Label + N':' + CONVERT(NVARCHAR(20), Wan), N';') WITHIN GROUP (ORDER BY Label) FROM LineOpo),
+           NULL, NULL, NULL, NULL;
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
     SELECT 1012, N'研发价值分布', N'折线图-WIP',
-           (SELECT STRING_AGG(Label + N':' + CONVERT(NVARCHAR(20), Wan), N';') WITHIN GROUP (ORDER BY Label) FROM LineWip);
+           (SELECT STRING_AGG(Label + N':' + CONVERT(NVARCHAR(20), Wan), N';') WITHIN GROUP (ORDER BY Label) FROM LineWip),
+           NULL, NULL, NULL, NULL;
 
     DECLARE @CurInvWan BIGINT = (SELECT CAST(ROUND(SUM(AmtYuan) / 10000.0, 0) AS BIGINT) FROM #Inv);
     DECLARE @CurOpoWan BIGINT = (
@@ -409,11 +443,11 @@ BEGIN
             + ISNULL((SELECT SUM(TotalActualCost) FROM dbo.PVA_DoWip WITH (NOLOCK) WHERE @DoWipVer IS NOT NULL AND LTRIM(RTRIM(CONVERT(VARCHAR(6), VersionNo))) = @DoWipVer), 0))
             / 10000.0, 0) AS BIGINT));
 
-    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt)
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
     VALUES
-        (1020, N'研发价值分布', N'合计-库存', CONVERT(NVARCHAR(20), @CurInvWan), @CurInvWan),
-        (1021, N'研发价值分布', N'合计-OPO', CONVERT(NVARCHAR(20), @CurOpoWan), @CurOpoWan),
-        (1022, N'研发价值分布', N'合计-WIP', CONVERT(NVARCHAR(20), @CurWipWan), @CurWipWan);
+        (1020, N'研发价值分布', N'合计-库存', CONVERT(NVARCHAR(20), @CurInvWan), @CurInvWan, NULL, NULL, NULL),
+        (1021, N'研发价值分布', N'合计-OPO', CONVERT(NVARCHAR(20), @CurOpoWan), @CurOpoWan, NULL, NULL, NULL),
+        (1022, N'研发价值分布', N'合计-WIP', CONVERT(NVARCHAR(20), @CurWipWan), @CurWipWan, NULL, NULL, NULL);
 
     /* 项目 Top8（扣相干/其他后）+ 其他 + 相干：库存+OPO+WIP 分列 */
     ;WITH Pj AS (
@@ -453,33 +487,55 @@ BEGIN
         FROM Agg
         WHERE Proj NOT IN (N'NA', N'相干', N'其他')
     )
-    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, ProjectName)
-    SELECT 1100 + rn, N'研发价值分布', N'金额-库存', CONVERT(NVARCHAR(20), CAST(ROUND(InvWan, 0) AS BIGINT)), ROUND(InvWan, 0), Proj FROM RankedV WHERE rn <= 8
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
+    SELECT 1100 + rn, N'研发价值分布', N'金额-库存', CONVERT(NVARCHAR(20), CAST(ROUND(InvWan, 0) AS BIGINT)), ROUND(InvWan, 0), NULL, Proj, NULL FROM RankedV WHERE rn <= 8
     UNION ALL
-    SELECT 1110 + rn, N'研发价值分布', N'金额-OPO', CONVERT(NVARCHAR(20), CAST(ROUND(OpoWan, 0) AS BIGINT)), ROUND(OpoWan, 0), Proj FROM RankedV WHERE rn <= 8
+    SELECT 1110 + rn, N'研发价值分布', N'金额-OPO', CONVERT(NVARCHAR(20), CAST(ROUND(OpoWan, 0) AS BIGINT)), ROUND(OpoWan, 0), NULL, Proj, NULL FROM RankedV WHERE rn <= 8
     UNION ALL
-    SELECT 1120 + rn, N'研发价值分布', N'金额-WIP', CONVERT(NVARCHAR(20), CAST(ROUND(WipWan, 0) AS BIGINT)), ROUND(WipWan, 0), Proj FROM RankedV WHERE rn <= 8;
+    SELECT 1120 + rn, N'研发价值分布', N'金额-WIP', CONVERT(NVARCHAR(20), CAST(ROUND(WipWan, 0) AS BIGINT)), ROUND(WipWan, 0), NULL, Proj, NULL FROM RankedV WHERE rn <= 8;
 
-    INSERT INTO #Out (SortNo, PageTitle, Title, ValueAmt, ProjectName)
-    SELECT 1180, N'研发价值分布', N'金额-OPO', ROUND(SUM(OpoWan), 0), N'其他'
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
+    SELECT 1180, N'研发价值分布', N'金额-OPO', NULL, ROUND(SUM(OpoWan), 0), NULL, N'其他', NULL
     FROM Agg WHERE Proj NOT IN (N'NA', N'相干') AND Proj NOT IN (SELECT Proj FROM RankedV WHERE rn <= 8);
 
-    INSERT INTO #Out (SortNo, PageTitle, Title, ValueAmt, ProjectName)
-    SELECT 1190, N'研发价值分布', N'金额-OPO', ROUND(ISNULL(SUM(OpoWan), SUM(InvWan)), 0), N'相干'
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
+    SELECT 1190, N'研发价值分布', N'金额-OPO', NULL, ROUND(ISNULL(SUM(OpoWan), SUM(InvWan)), 0), NULL, N'相干', NULL
     FROM Agg WHERE Proj = N'相干';
 
     /*======================================================================
-      页3 研发价值-OPO（品类汇总 + 策略/非策略 + TOP 柱）
+      页3 研发价值-OPO — #OpoCat 物化后逐段 INSERT
     ======================================================================*/
     IF @OpoVer IS NOT NULL
     BEGIN
-        ;WITH OpoLine AS (
+        SELECT
+            ol.Proj,
+            CASE
+                WHEN ol.Cat IN (N'CHIP set', N'PIC') OR ol.MatDesc LIKE N'%PIC%' THEN N'CHIP set'
+                WHEN ol.MatDesc LIKE N'%DSP%' OR ol.Cat LIKE N'%DSP%' THEN N'DSP套片'
+                WHEN ol.Cat LIKE N'%电子%' OR ol.MatDesc LIKE N'%电子%' THEN N'电子'
+                WHEN ol.MatDesc LIKE N'%REC-FA%' OR ol.MatDesc LIKE N'%MT-FA%' OR ol.MatDesc LIKE N'%MT FA%' THEN N'光无源-MT FA'
+                WHEN ol.MatDesc LIKE N'%光无源组件%' THEN N'光无源-OB'
+                WHEN ol.Cat LIKE N'%光无源%' OR ol.MatDesc LIKE N'%光无源%' THEN N'光无源-其他'
+                WHEN ol.MatDesc LIKE N'%HOUSING%' OR ol.MatDesc LIKE N'%锻造产品外壳%' OR ol.MatDesc LIKE N'%锌/铝合金产品外壳%'
+                    OR ol.MatDesc LIKE N'%HOUSING组装件%' THEN N'机构-Housing'
+                WHEN ol.Cat = N'机构' OR ol.Cat LIKE N'%机构%' THEN N'机构-其他'
+                WHEN ol.Cat = N'辅耗材' THEN N'机构-其他'
+                ELSE N'电子'
+            END AS DistCat,
+            CASE WHEN (
+                ol.Cat IN (N'CHIP set', N'PIC')
+                OR ol.MatDesc LIKE N'%DSP%'
+                OR ol.Cat LIKE N'%电子%'
+            ) THEN N'策略' ELSE N'非策略' END AS Strat,
+            ol.AmtYuan
+        INTO #OpoCat
+        FROM (
             SELECT
                 COALESCE(NULLIF(LTRIM(RTRIM(o.ProjectName)), N''), pr.ProjectName, N'NA') AS Proj,
                 o.Category AS Cat,
                 o.MaterialDesc AS MatDesc,
                 ISNULL(o.LocalCurrencyTotalAmt, 0) AS AmtYuan
-            FROM dbo.PVA_Opo o WITH (NOLOCK)
+            FROM dbo.PVA_Opo AS o WITH (NOLOCK)
             OUTER APPLY (
                 SELECT TOP (1) LTRIM(RTRIM(ProjectName)) AS ProjectName
                 FROM dbo.PVA_Pr WITH (NOLOCK)
@@ -487,32 +543,16 @@ BEGIN
                 ORDER BY OrderTime DESC
             ) pr
             WHERE LTRIM(RTRIM(CONVERT(VARCHAR(6), o.VersionNo))) = @OpoVer
-        ),
-        OpoCat AS (
-            SELECT
-                CASE
-                    WHEN Cat IN (N'CHIP set', N'PIC') OR MatDesc LIKE N'%PIC%' THEN N'CHIP set'
-                    WHEN MatDesc LIKE N'%DSP%' OR Cat LIKE N'%DSP%' THEN N'DSP套片'
-                    WHEN Cat LIKE N'%电子%' OR MatDesc LIKE N'%电子%' THEN N'电子'
-                    WHEN MatDesc LIKE N'%REC-FA%' OR MatDesc LIKE N'%MT-FA%' OR MatDesc LIKE N'%MT FA%' THEN N'光无源-MT FA'
-                    WHEN MatDesc LIKE N'%光无源组件%' THEN N'光无源-OB'
-                    WHEN Cat LIKE N'%光无源%' OR MatDesc LIKE N'%光无源%' THEN N'光无源-其他'
-                    WHEN MatDesc LIKE N'%HOUSING%' OR MatDesc LIKE N'%锻造产品外壳%' OR MatDesc LIKE N'%锌/铝合金产品外壳%'
-                        OR MatDesc LIKE N'%HOUSING组装件%' THEN N'机构-Housing'
-                    WHEN Cat = N'机构' OR Cat LIKE N'%机构%' THEN N'机构-其他'
-                    WHEN Cat = N'辅耗材' THEN N'机构-其他'
-                    ELSE N'电子'
-                END AS DistCat,
-                CASE WHEN (
-                    Cat IN (N'CHIP set', N'PIC')
-                    OR MatDesc LIKE N'%DSP%'
-                    OR Cat LIKE N'%电子%'
-                ) THEN N'策略' ELSE N'非策略' END AS Strat,
-                AmtYuan,
-                Proj
-            FROM OpoLine
-        ),
-        Pie AS (
+        ) AS ol;
+
+        DECLARE @OpoTotWan DECIMAL(18, 4) = (SELECT ISNULL(SUM(AmtYuan), 0) / 10000.0 FROM #OpoCat);
+
+        INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
+        SELECT 2000 + ROW_NUMBER() OVER (ORDER BY Wan DESC),
+               N'研发价值-OPO', N'占比',
+               CONVERT(NVARCHAR(10), CAST(ROUND(Wan * 100.0 / NULLIF(@OpoTotWan, 0), 0) AS INT)) + N'%',
+               ROUND(Wan, 0), NULL, PieName, NULL
+        FROM (
             SELECT CASE
                 WHEN DistCat LIKE N'%光无源%' THEN N'光无源'
                 WHEN DistCat LIKE N'%机构%' THEN N'机构'
@@ -520,163 +560,165 @@ BEGIN
                 WHEN DistCat = N'CHIP set' THEN N'CHIP set'
                 ELSE N'电子' END AS PieName,
                 SUM(AmtYuan) / 10000.0 AS Wan
-            FROM OpoCat
+            FROM #OpoCat
             GROUP BY CASE
                 WHEN DistCat LIKE N'%光无源%' THEN N'光无源'
                 WHEN DistCat LIKE N'%机构%' THEN N'机构'
                 WHEN DistCat = N'DSP套片' THEN N'DSP套片'
                 WHEN DistCat = N'CHIP set' THEN N'CHIP set'
                 ELSE N'电子' END
-        ),
-        TotOpo AS (SELECT SUM(AmtYuan) / 10000.0 AS Wan FROM OpoCat)
-        INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ProjectName, ValueAmt)
-        SELECT 2000 + ROW_NUMBER() OVER (ORDER BY Wan DESC),
-               N'研发价值-OPO', N'占比',
-               CONVERT(NVARCHAR(10), CAST(ROUND(Wan * 100.0 / NULLIF((SELECT Wan FROM TotOpo), 0), 0) AS INT)) + N'%',
-               PieName, ROUND(Wan, 0)
-        FROM Pie;
+        ) AS Pie;
 
-        DECLARE @StratWan DECIMAL(18,4) = (SELECT SUM(AmtYuan) / 10000.0 FROM OpoCat WHERE Strat = N'策略');
-        DECLARE @NonStratWan DECIMAL(18,4) = (SELECT SUM(AmtYuan) / 10000.0 FROM OpoCat WHERE Strat = N'非策略');
-        DECLARE @OpoTotWan DECIMAL(18,4) = (SELECT SUM(AmtYuan) / 10000.0 FROM OpoCat);
+        DECLARE @StratWan DECIMAL(18, 4) = (SELECT ISNULL(SUM(AmtYuan), 0) / 10000.0 FROM #OpoCat WHERE Strat = N'策略');
+        DECLARE @NonStratWan DECIMAL(18, 4) = (SELECT ISNULL(SUM(AmtYuan), 0) / 10000.0 FROM #OpoCat WHERE Strat = N'非策略');
 
-        INSERT INTO #Out (SortNo, PageTitle, Title, ValueAmt, ProjectName, ProductGroup)
+        DECLARE @PriorOpoTotWan DECIMAL(18, 4) = 0;
+        IF @PriorOpoVer IS NOT NULL
+        BEGIN
+            SELECT @PriorOpoTotWan = ISNULL(SUM(ISNULL(o.LocalCurrencyTotalAmt, 0)), 0) / 10000.0
+            FROM dbo.PVA_Opo AS o WITH (NOLOCK)
+            WHERE LTRIM(RTRIM(CONVERT(VARCHAR(6), o.VersionNo))) = @PriorOpoVer;
+        END
+
+        DECLARE @OpoChgPct INT = CASE
+            WHEN @PriorOpoTotWan > 0
+                THEN CAST(ROUND((@OpoTotWan - @PriorOpoTotWan) * 100.0 / @PriorOpoTotWan, 0) AS INT)
+            ELSE 0 END;
+        DECLARE @OpoVsPg NVARCHAR(10) = CASE WHEN @OpoChgPct >= 0 THEN N'上涨' ELSE N'下跌' END;
+        DECLARE @OpoVsPctText NVARCHAR(20) = CONVERT(NVARCHAR(10), ABS(@OpoChgPct)) + N'%';
+
+        INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
         VALUES
-            (2010, N'研发价值-OPO', N'总金额', ROUND(@OpoTotWan, 0), NULL, NULL),
-            (2011, N'研发价值-OPO', N'总金额', ROUND(@StratWan, 0), N'策略金额', NULL),
-            (2012, N'研发价值-OPO', N'总金额', ROUND(@NonStratWan, 0), N'非策略金额', NULL);
+            (2010, N'研发价值-OPO', N'总金额', @OpoVsPctText, ROUND(@OpoTotWan, 0), @PriorQLabel, NULL, @OpoVsPg),
+            (2011, N'研发价值-OPO', N'总金额', NULL, ROUND(@StratWan, 0), NULL, N'策略金额', NULL),
+            (2012, N'研发价值-OPO', N'总金额', NULL, ROUND(@NonStratWan, 0), NULL, N'非策略金额', NULL);
 
-        INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, ProjectName, ProductGroup)
+        INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
         SELECT 2020 + ROW_NUMBER() OVER (PARTITION BY Strat ORDER BY Wan DESC),
                N'研发价值-OPO', N'主要分布',
                CASE WHEN ROW_NUMBER() OVER (PARTITION BY Strat ORDER BY Wan DESC) = 1
                     THEN CONVERT(NVARCHAR(10), CAST(ROUND(Wan * 100.0 / NULLIF(@OpoTotWan, 0), 0) AS INT)) + N'%'
                     ELSE NULL END,
-               ROUND(Wan, 0), Strat, DistCat
+               ROUND(Wan, 0), NULL, Strat, DistCat
         FROM (
             SELECT Strat, DistCat, SUM(AmtYuan) / 10000.0 AS Wan
-            FROM OpoCat
+            FROM #OpoCat
             GROUP BY Strat, DistCat
-        ) d;
+        ) AS d;
 
         ;WITH TopOpo AS (
             SELECT Proj, SUM(AmtYuan) / 10000.0 AS Wan,
                    ROW_NUMBER() OVER (ORDER BY SUM(AmtYuan) DESC) AS rn
-            FROM OpoCat
+            FROM #OpoCat
             WHERE Proj NOT IN (N'NA')
             GROUP BY Proj
         )
-        INSERT INTO #Out (SortNo, PageTitle, Title, ValueAmt, ProjectName)
-        SELECT 2040 + rn, N'研发价值-OPO', N'OPOTOP10', ROUND(Wan, 0), Proj
+        INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
+        SELECT 2040 + rn, N'研发价值-OPO', N'OPOTOP10', NULL, ROUND(Wan, 0), NULL, Proj, NULL
         FROM TopOpo
         WHERE rn <= 8
         UNION ALL
-        SELECT 2049, N'研发价值-OPO', N'OPOTOP10', ROUND(SUM(Wan), 0), N'其他'
+        SELECT 2049, N'研发价值-OPO', N'OPOTOP10', NULL, ROUND(SUM(Wan), 0), NULL, N'其他', NULL
         FROM TopOpo WHERE rn > 8
         UNION ALL
-        SELECT 2050, N'研发价值-OPO', N'OPOTOP10', ROUND(Wan, 0), N'相干'
+        SELECT 2050, N'研发价值-OPO', N'OPOTOP10', NULL, ROUND(Wan, 0), NULL, N'相干', NULL
         FROM TopOpo WHERE Proj = N'相干';
     END
 
     /*======================================================================
-      页4 研发价值-原材料
+      页4 研发价值-原材料（#Raw）
     ======================================================================*/
-    ;WITH Raw AS (
-        SELECT * FROM #Inv WHERE StockKind = N'原材料'
-    ),
-    RawTot AS (SELECT SUM(AmtYuan) / 10000.0 AS Wan, SUM(AmtYuan - AmtOver541) / 10000.0 AS WanLt1y FROM Raw)
-    INSERT INTO #Out (SortNo, PageTitle, Title, ProjectName, ValueText, ValueAmt)
-    SELECT 3000, N'研发价值-原材料', N'汇总', N'TOTAL', NULL, ROUND(Wan, 0) FROM RawTot
-    UNION ALL
-    SELECT 3001, N'研发价值-原材料', N'汇总', N'<1年占比',
-           CONVERT(NVARCHAR(10), CAST(ROUND(WanLt1y * 100.0 / NULLIF(Wan, 0), 0) AS INT)) + N'%', NULL
-    FROM RawTot;
+    DECLARE @RawTotWan DECIMAL(18, 4) = (SELECT ISNULL(SUM(AmtYuan), 0) / 10000.0 FROM #Raw);
+    DECLARE @RawLt1yWan DECIMAL(18, 4) = (SELECT ISNULL(SUM(AmtYuan - AmtOver541), 0) / 10000.0 FROM #Raw);
+    DECLARE @RawTotRounded BIGINT = CAST(ROUND(@RawTotWan, 0) AS BIGINT);
+    DECLARE @RawLt1yPct INT = CASE WHEN @RawTotWan > 0 THEN CAST(ROUND(@RawLt1yWan * 100.0 / @RawTotWan, 0) AS INT) ELSE 0 END;
 
-    ;WITH RawRule AS (
-        SELECT ConsumeRule, SUM(AmtYuan) / 10000.0 AS Wan FROM Raw GROUP BY ConsumeRule
-    ),
-    Rt AS (SELECT SUM(Wan) AS Tot FROM RawRule)
-    INSERT INTO #Out (SortNo, PageTitle, Title, ProjectName, ValueText, ValueAmt)
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
+    VALUES
+        (3000, N'研发价值-原材料', N'汇总', NULL, @RawTotRounded, NULL, N'TOTAL', NULL),
+        (3001, N'研发价值-原材料', N'汇总', CONVERT(NVARCHAR(10), @RawLt1yPct) + N'%', NULL, NULL, N'<1年占比', NULL);
+
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
     SELECT 3002 + CASE ConsumeRule WHEN N'无法消耗' THEN 0 WHEN N'缓慢消耗' THEN 1 ELSE 2 END,
-           N'研发价值-原材料', N'汇总', ConsumeRule,
-           CONVERT(NVARCHAR(10), CAST(ROUND(Wan * 100.0 / NULLIF((SELECT Tot FROM Rt), 0), 0) AS INT)) + N'%',
-           ROUND(Wan, 0)
-    FROM RawRule;
+           N'研发价值-原材料', N'汇总',
+           CONVERT(NVARCHAR(10), CAST(ROUND(Wan * 100.0 / NULLIF(@RawTotWan, 0), 0) AS INT)) + N'%',
+           ROUND(Wan, 0), NULL, ConsumeRule, NULL
+    FROM (
+        SELECT ConsumeRule, SUM(AmtYuan) / 10000.0 AS Wan
+        FROM #Raw
+        GROUP BY ConsumeRule
+    ) AS RawRule;
 
-    /* 无法消耗 TOP7+其他；缓慢 TOP6+相干+其他 */
-    ;WITH D AS (
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
+    SELECT 3010 + ROW_NUMBER() OVER (ORDER BY ConsumeRule, rn),
+           N'研发价值-原材料', ConsumeRule, NULL, ROUND(Wan, 0), Rmk, ProjName, NULL
+    FROM (
         SELECT ConsumeRule, ProjName, SUM(AmtYuan) / 10000.0 AS Wan,
                MAX(ConsumeRemark) AS Rmk,
                ROW_NUMBER() OVER (PARTITION BY ConsumeRule ORDER BY SUM(AmtYuan) DESC) AS rn
-        FROM Raw
+        FROM #Raw
         WHERE ConsumeRule IN (N'无法消耗', N'缓慢消耗')
         GROUP BY ConsumeRule, ProjName
-    )
-    INSERT INTO #Out (SortNo, PageTitle, Title, ProjectName, ValueAmt, Reason)
-    SELECT 3010 + ROW_NUMBER() OVER (ORDER BY ConsumeRule, rn),
-           N'研发价值-原材料', ConsumeRule, ProjName, ROUND(Wan, 0), Rmk
-    FROM D
+    ) AS D
     WHERE (ConsumeRule = N'无法消耗' AND rn <= 7)
        OR (ConsumeRule = N'缓慢消耗' AND rn <= 6 AND ProjName <> N'相干');
 
-    INSERT INTO #Out (SortNo, PageTitle, Title, ProjectName, ValueAmt)
-    SELECT 3035, N'研发价值-原材料', N'缓慢消耗', N'相干', ROUND(SUM(AmtYuan) / 10000.0, 0)
-    FROM Raw WHERE ConsumeRule = N'缓慢消耗' AND ProjName = N'相干';
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
+    SELECT 3035, N'研发价值-原材料', N'缓慢消耗', NULL, ROUND(SUM(AmtYuan) / 10000.0, 0), NULL, N'相干', NULL
+    FROM #Raw WHERE ConsumeRule = N'缓慢消耗' AND ProjName = N'相干';
 
     /*======================================================================
-      页5 研发价值-成品&半成品
+      页5 研发价值-成品&半成品（#Fg）
     ======================================================================*/
-    ;WITH Fg AS (
-        SELECT * FROM #Inv WHERE StockKind IN (N'半成品', N'成品')
-    ),
-    FgTot AS (SELECT SUM(AmtYuan) / 10000.0 AS Wan, SUM(AmtYuan - AmtOver541) / 10000.0 AS WanLt1y FROM Fg)
-    INSERT INTO #Out (SortNo, PageTitle, Title, ProjectName, ValueText, ValueAmt)
-    SELECT 4000, N'研发价值-成品&半成品', N'汇总', N'总库存金额', NULL, ROUND(Wan, 0) FROM FgTot
-    UNION ALL
-    SELECT 4001, N'研发价值-成品&半成品', N'汇总', N'库龄<1年占比',
-           CONVERT(NVARCHAR(10), CAST(ROUND(WanLt1y * 100.0 / NULLIF(Wan, 0), 0) AS INT)) + N'%', NULL
-    FROM FgTot;
+    DECLARE @FgTotWan DECIMAL(18, 4) = (SELECT ISNULL(SUM(AmtYuan), 0) / 10000.0 FROM #Fg);
+    DECLARE @FgLt1yWan DECIMAL(18, 4) = (SELECT ISNULL(SUM(AmtYuan - AmtOver541), 0) / 10000.0 FROM #Fg);
+    DECLARE @FgTotRounded BIGINT = CAST(ROUND(@FgTotWan, 0) AS BIGINT);
+    DECLARE @FgLt1yPct INT = CASE WHEN @FgTotWan > 0 THEN CAST(ROUND(@FgLt1yWan * 100.0 / @FgTotWan, 0) AS INT) ELSE 0 END;
 
-    ;WITH FgRule AS (
-        SELECT ConsumeRule, SUM(AmtYuan) / 10000.0 AS Wan FROM Fg GROUP BY ConsumeRule
-    ),
-    Ft AS (SELECT SUM(Wan) AS Tot FROM FgRule)
-    INSERT INTO #Out (SortNo, PageTitle, Title, ProjectName, ValueText, ValueAmt)
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
+    VALUES
+        (4000, N'研发价值-成品&半成品', N'汇总', NULL, @FgTotRounded, NULL, N'总库存金额', NULL),
+        (4001, N'研发价值-成品&半成品', N'汇总', CONVERT(NVARCHAR(10), @FgLt1yPct) + N'%', NULL, NULL, N'库龄<1年占比', NULL);
+
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
     SELECT 4002 + CASE ConsumeRule WHEN N'无法消耗' THEN 0 WHEN N'缓慢消耗' THEN 1 ELSE 2 END,
-           N'研发价值-成品&半成品', N'汇总', ConsumeRule,
-           CONVERT(NVARCHAR(10), CAST(ROUND(Wan * 100.0 / NULLIF((SELECT Tot FROM Ft), 0), 0) AS INT)) + N'%',
-           ROUND(Wan, 0)
-    FROM FgRule;
+           N'研发价值-成品&半成品', N'汇总',
+           CONVERT(NVARCHAR(10), CAST(ROUND(Wan * 100.0 / NULLIF(@FgTotWan, 0), 0) AS INT)) + N'%',
+           ROUND(Wan, 0), NULL, ConsumeRule, NULL
+    FROM (
+        SELECT ConsumeRule, SUM(AmtYuan) / 10000.0 AS Wan
+        FROM #Fg
+        GROUP BY ConsumeRule
+    ) AS FgRule;
 
-    ;WITH FgD AS (
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
+    SELECT 4010 + ROW_NUMBER() OVER (ORDER BY ConsumeRule, rn),
+           N'研发价值-成品&半成品', ConsumeRule,
+           N'半成品:' + CONVERT(NVARCHAR(20), CAST(ROUND(SemiWan, 0) AS BIGINT))
+           + N';成品:' + CONVERT(NVARCHAR(20), CAST(ROUND(FinWan, 0) AS BIGINT))
+           + N';合计:' + CONVERT(NVARCHAR(20), CAST(ROUND(TotWan, 0) AS BIGINT)),
+           ROUND(TotWan, 0), Rmk, ProjName, NULL
+    FROM (
         SELECT ConsumeRule, ProjName,
                SUM(CASE WHEN StockKind = N'半成品' THEN AmtYuan ELSE 0 END) / 10000.0 AS SemiWan,
                SUM(CASE WHEN StockKind = N'成品' THEN AmtYuan ELSE 0 END) / 10000.0 AS FinWan,
                SUM(AmtYuan) / 10000.0 AS TotWan,
                MAX(ConsumeRemark) AS Rmk,
                ROW_NUMBER() OVER (PARTITION BY ConsumeRule ORDER BY SUM(AmtYuan) DESC) AS rn
-        FROM Fg
+        FROM #Fg
         WHERE ConsumeRule IN (N'无法消耗', N'缓慢消耗')
         GROUP BY ConsumeRule, ProjName
-    )
-    INSERT INTO #Out (SortNo, PageTitle, Title, ProjectName, ValueText, ValueAmt, Reason)
-    SELECT 4010 + ROW_NUMBER() OVER (ORDER BY ConsumeRule, rn),
-           N'研发价值-成品&半成品', ConsumeRule, ProjName,
-           N'半成品:' + CONVERT(NVARCHAR(20), CAST(ROUND(SemiWan, 0) AS BIGINT))
-           + N';成品:' + CONVERT(NVARCHAR(20), CAST(ROUND(FinWan, 0) AS BIGINT))
-           + N';合计:' + CONVERT(NVARCHAR(20), CAST(ROUND(TotWan, 0) AS BIGINT)),
-           ROUND(TotWan, 0), Rmk
-    FROM FgD
+    ) AS FgD
     WHERE (ConsumeRule = N'无法消耗' AND rn <= 4)
        OR (ConsumeRule = N'缓慢消耗' AND rn <= 6 AND ProjName <> N'相干');
 
-    INSERT INTO #Out (SortNo, PageTitle, Title, ProjectName, ValueText, ValueAmt)
-    SELECT 4033, N'研发价值-成品&半成品', N'缓慢消耗', N'相干',
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
+    SELECT 4033, N'研发价值-成品&半成品', N'缓慢消耗',
            N'半成品:' + CONVERT(NVARCHAR(20), CAST(ROUND(SUM(CASE WHEN StockKind = N'半成品' THEN AmtYuan ELSE 0 END) / 10000.0, 0) AS BIGINT))
            + N';成品:' + CONVERT(NVARCHAR(20), CAST(ROUND(SUM(CASE WHEN StockKind = N'成品' THEN AmtYuan ELSE 0 END) / 10000.0, 0) AS BIGINT))
            + N';合计:' + CONVERT(NVARCHAR(20), CAST(ROUND(SUM(AmtYuan) / 10000.0, 0) AS BIGINT)),
-           ROUND(SUM(AmtYuan) / 10000.0, 0)
-    FROM Fg WHERE ConsumeRule = N'缓慢消耗' AND ProjName = N'相干';
+           ROUND(SUM(AmtYuan) / 10000.0, 0), NULL, N'相干', NULL
+    FROM #Fg WHERE ConsumeRule = N'缓慢消耗' AND ProjName = N'相干';
 
     /*======================================================================
       页6 研发价值-WIP
@@ -688,10 +730,13 @@ BEGIN
         SELECT ISNULL(SUM(TotalActualCost), 0) FROM dbo.PVA_DoWip WITH (NOLOCK)
         WHERE @DoWipVer IS NOT NULL AND LTRIM(RTRIM(CONVERT(VARCHAR(6), VersionNo))) = @DoWipVer);
 
-    INSERT INTO #Out (SortNo, PageTitle, Title, ProjectName, ValueAmt)
+    DECLARE @IcWipWanRounded BIGINT = CAST(ROUND(@IcWipYuan / 10000.0, 0) AS BIGINT);
+    DECLARE @DoWipWanRounded BIGINT = CAST(ROUND(@DoWipYuan / 10000.0, 0) AS BIGINT);
+
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
     VALUES
-        (5000, N'研发价值-WIP', N'汇总', N'iCord WIP总金额', ROUND(@IcWipYuan / 10000.0, 0)),
-        (5001, N'研发价值-WIP', N'汇总', N'DO WIP总金额', ROUND(@DoWipYuan / 10000.0, 0));
+        (5000, N'研发价值-WIP', N'汇总', CONVERT(NVARCHAR(20), @IcWipWanRounded), @IcWipWanRounded, NULL, N'iCord WIP总金额', NULL),
+        (5001, N'研发价值-WIP', N'汇总', CONVERT(NVARCHAR(20), @DoWipWanRounded), @DoWipWanRounded, NULL, N'DO WIP总金额', NULL);
 
     ;WITH Ic AS (
         SELECT COALESCE(NULLIF(LTRIM(RTRIM(w.ProjectName)), N''), pl.ProjectName, N'其他') AS Proj,
@@ -707,11 +752,11 @@ BEGIN
     IcRank AS (
         SELECT *, ROW_NUMBER() OVER (ORDER BY Wan DESC) AS rn FROM Ic
     )
-    INSERT INTO #Out (SortNo, PageTitle, Title, ProjectName, ValueAmt)
-    SELECT 5010 + rn, N'研发价值-WIP', N'iCord WIP', Proj, ROUND(Wan, 0)
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
+    SELECT 5010 + rn, N'研发价值-WIP', N'iCord WIP', CONVERT(NVARCHAR(20), CAST(ROUND(Wan, 0) AS BIGINT)), ROUND(Wan, 0), NULL, Proj, NULL
     FROM IcRank WHERE rn <= 7
     UNION ALL
-    SELECT 5019, N'研发价值-WIP', N'iCord WIP', N'其他', ROUND(SUM(Wan), 0)
+    SELECT 5019, N'研发价值-WIP', N'iCord WIP', NULL, ROUND(SUM(Wan), 0), NULL, N'其他', NULL
     FROM IcRank WHERE rn > 7;
 
     ;WITH Do AS (
@@ -726,14 +771,14 @@ BEGIN
         GROUP BY COALESCE(p.ProjectName, N'其他')
     ),
     DoRank AS (SELECT *, ROW_NUMBER() OVER (ORDER BY Wan DESC) AS rn FROM Do)
-    INSERT INTO #Out (SortNo, PageTitle, Title, ProjectName, ValueAmt)
-    SELECT 5020 + rn, N'研发价值-WIP', N'DO WIP', Proj, ROUND(Wan, 0)
+    INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
+    SELECT 5020 + rn, N'研发价值-WIP', N'DO WIP', CONVERT(NVARCHAR(20), CAST(ROUND(Wan, 0) AS BIGINT)), ROUND(Wan, 0), NULL, Proj, NULL
     FROM DoRank WHERE rn <= 7
     UNION ALL
-    SELECT 5029, N'研发价值-WIP', N'DO WIP', N'其他', ROUND(SUM(Wan), 0)
+    SELECT 5029, N'研发价值-WIP', N'DO WIP', NULL, ROUND(SUM(Wan), 0), NULL, N'其他', NULL
     FROM DoRank WHERE rn > 7;
 
-    /*----- 写回 + 恢复人工 Reason -----*/
+    /*----- 写回 dbo.PVA_QuarterlyReportSummary（与手工 INSERT 列序一致）+ 恢复人工 Reason -----*/
     UPDATE o
     SET Reason = k.Reason
     FROM #Out o
@@ -754,6 +799,8 @@ BEGIN
            @@ROWCOUNT AS RowsInserted,
            @InvVer AS InvVersionUsed,
            @OpoVer AS OpoVersionUsed,
+           @PriorVersionNo AS PriorVersionNo,
+           @PriorOpoVer AS PriorOpoVersionUsed,
            @WipVer AS WipVersionUsed,
            @DoWipVer AS DoWipVersionUsed,
            @ConsumeVer AS ConsumeVersionUsed,

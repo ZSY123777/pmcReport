@@ -335,7 +335,11 @@ public final class BottleneckColumnMapResolver {
         ctx.setPlanHdrRow(hdr);
         ctx.setPlanColModel(findPlanModelCol(ws, hdr));
         ctx.setPlanColProc(findPlanProcCol(ws, hdr));
-        ctx.setPlanColFactory(findColInSheet(ws, hdr, "工厂"));
+        int planFac = findColInSheet(ws, hdr, "生产工厂");
+        if (planFac < 1) {
+            planFac = findColInSheet(ws, hdr, "工厂");
+        }
+        ctx.setPlanColFactory(planFac);
         int weekStart = findPlanWeekStartCol(ws, hdr, ctx.getPlanColModel(), ctx.getPlanColProc());
         ctx.setPlanColWeekStart(weekStart > 0 ? weekStart : BottleneckConstants.PLAN_COL_WEEK_START);
     }

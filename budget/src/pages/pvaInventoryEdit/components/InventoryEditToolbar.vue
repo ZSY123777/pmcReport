@@ -57,6 +57,16 @@
       <el-button
         v-if="canEdit"
         type="success"
+        plain
+        :loading="submittingModified"
+        :disabled="modifiedCount < 1 || (pageBusy && !submittingModified)"
+        @click="$emit('submit-modified')"
+      >
+        提交修改
+      </el-button>
+      <el-button
+        v-if="canEdit"
+        type="success"
         :loading="markingAll"
         :disabled="!hasRows || (pageBusy && !markingAll)"
         @click="$emit('mark-all')"
@@ -81,10 +91,12 @@ export default {
     exporting: { type: Boolean, default: false },
     importing: { type: Boolean, default: false },
     markingAll: { type: Boolean, default: false },
+    submittingModified: { type: Boolean, default: false },
+    modifiedCount: { type: Number, default: 0 },
     hasRows: { type: Boolean, default: false },
     canEdit: { type: Boolean, default: false }
   },
-  emits: ['update:versionNo', 'update:keyword', 'load', 'export', 'import', 'mark-all'],
+  emits: ['update:versionNo', 'update:keyword', 'load', 'export', 'import', 'submit-modified', 'mark-all'],
   data() {
     return { Search }
   }

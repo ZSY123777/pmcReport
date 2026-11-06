@@ -65,7 +65,7 @@ public class BottleneckDetailExporter {
                 "SELECT DISTINCT PeriodLabel, PeriodColNo FROM dbo.BN_ProdPlan "
                         + "WHERE 1=1 " + userFilter + " ORDER BY PeriodColNo", userArgs);
         List<String> headers = new ArrayList<String>();
-        headers.add("工厂");
+        headers.add("生产工厂");
         headers.add("机种");
         headers.add("制程端");
         for (Map<String, Object> p : periods) {

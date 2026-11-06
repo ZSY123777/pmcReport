@@ -13,7 +13,7 @@ import java.util.Set;
  * 分机种订单/投产缺口：PVA 原生算法，与导出 Excel 公式 {@link BnFormulaBuilder#gapOrdCumulative} /
  * {@link BnFormulaBuilder#gapProdCumulative} 同构（读库表算数，不用 POI 重算公式）。
  * <ul>
- *   <li>订单：{@code SUM(O:P)+SUM(F)+SUM(E) − SUM(机型行:其他机种行周累加) + SUM(G)}（不含到料累加）</li>
+ *   <li>订单缺口（风险用这套数）：按投产计划生产工厂，1000/2000/2002 为 Q+F+H+I+R+S，3000/5000/5001/6000/7000 再加 E+G，减累计需求</li>
  *   <li>机型周需求：组头 {@link BnPeriodQtyValues#planWeekAtRow} × 用量 × (1+超领)</li>
  *   <li>其他机种：{@link BnFormulaBuilder#rdOtherWeekForMaterial} → {@link BnPeriodQtyValues#rdOther}</li>
  *   <li>同 Sheet 多机种：机型需求相加，其他机种排除本组全部机种；替代料并集一并计入</li>
@@ -76,9 +76,11 @@ final class BnModelGapCalculator {
         }
         Set<String> sheetModels = sheetModelsOf(modelDemands);
         String stockModel = modelDemands.get(0).model;
-        BigDecimal stock = orderStockBlock(values, stockModel, factory, pn, altMembers, altGroupSiblings, blockSize);
+        java.util.Set<String> blockModels = sheetModelsOf(modelDemands);
+        BigDecimal stock = orderStockBlock(values, stockModel, factory, pn, altMembers, altGroupSiblings, blockSize,
+                blockModels);
         BigDecimal demandCum = BigDecimal.ZERO;
-        BigDecimal opr = orderOprBlock(values, sheetModels, pn, altMembers, altGroupSiblings, blockSize);
+        BigDecimal opr = orderOprBlock(values, stockModel, pn, altMembers, altGroupSiblings, blockSize, factory);
         for (String period : periodLabels) {
             String periodGroup = ctx == null ? "" : ctx.planDemandGroupForPeriod(period);
             BigDecimal main = BigDecimal.ZERO;
@@ -129,7 +131,10 @@ final class BnModelGapCalculator {
             return gaps;
         }
         Set<String> sheetModels = sheetModelsOf(modelDemands);
-        BigDecimal stock = prodStockBlock(values, pn, altMembers, altGroupSiblings, blockSize);
+        String stockModel = modelDemands.get(0).model;
+        java.util.Set<String> blockModels = sheetModelsOf(modelDemands);
+        BigDecimal stock = prodStockBlock(values, factory, stockModel, pn, altMembers, altGroupSiblings, blockSize,
+                blockModels);
         BigDecimal demandCum = BigDecimal.ZERO;
         for (String period : periodLabels) {
             String periodGroup = ctx == null ? "" : ctx.planDemandGroupForPeriod(period);
@@ -214,82 +219,100 @@ final class BnModelGapCalculator {
     /** 对齐 gapOrdStockSum：大替代组竖排时按块内各行库存相加；单料号块用组内合计写首行。 */
     private static BigDecimal orderStockBlock(BnIntegrateValues values, String model, String factory,
                                               String anchorPn, List<String> altMembers,
-                                              boolean altGroupSiblings, int blockSize) {
+                                              boolean altGroupSiblings, int blockSize,
+                                              java.util.Collection<String> blockModels) {
         if (altGroupSiblings && altMembers != null && !altMembers.isEmpty()) {
             BigDecimal sum = BigDecimal.ZERO;
             int rowsWithPn = Math.min(altMembers.size(), Math.max(1, blockSize));
             for (int i = 0; i < rowsWithPn; i++) {
-                sum = sum.add(orderStockLine(values, model, factory, altMembers.get(i)));
+                sum = sum.add(orderStockLine(values, model, factory, altMembers.get(i), blockModels));
             }
             return sum;
         }
-        return orderStockCombined(values, model, factory, anchorPn);
+        return orderStockCombined(values, model, factory, anchorPn, blockModels);
     }
 
     private static BigDecimal orderStockCombined(BnIntegrateValues values, String model, String factory,
-                                                 String pn) {
+                                                 String pn, java.util.Collection<String> blockModels) {
         BigDecimal sum = BigDecimal.ZERO;
         for (String member : values.altGroupMembers(pn)) {
-            sum = sum.add(orderStockLine(values, model, factory, member));
+            sum = sum.add(orderStockLine(values, model, factory, member, blockModels));
         }
         return sum;
     }
 
-    /** 对齐 {@link BnFormulaBuilder#gapOrdStockSum} 单行：O+P+F+E。 */
-    private static BigDecimal orderStockLine(BnIntegrateValues values, String model, String factory, String pn) {
-        return nz(values.stockRdStkLine(pn, BnOutLayout.STK_FAC_1000))
-                .add(nz(values.stockRdStkLine(pn, BnOutLayout.STK_FAC_2000)))
-                .add(nz(values.stockRdStkLine(pn, BnOutLayout.STK_FAC_5000)))
-                .add(nz(values.stockOpoInventory(pn)));
+    /** 对齐 gapOrdStockSum：RD+MFG 库存列 + RD未清（按生产工厂过滤）。 */
+    private static BigDecimal orderStockLine(BnIntegrateValues values, String model, String factory, String pn,
+                                             java.util.Collection<String> blockModels) {
+        return prodStockLine(values, model, factory, pn, blockModels)
+                .add(nz(values.stockOpoLine(model, pn, factory)));
     }
 
-    private static BigDecimal orderOprBlock(BnIntegrateValues values, Collection<String> sheetModels,
+    /** 列 S：每个料号只加一次，厂区与 DO 跟导出的 RD OPO 公式一致，不按机种行数重复加。 */
+    private static BigDecimal orderOprBlock(BnIntegrateValues values, String model,
                                             String anchorPn, List<String> altMembers, boolean altGroupSiblings,
-                                            int blockSize) {
-        List<String> models = sheetModels == null || sheetModels.isEmpty()
-                ? List.of("")
-                : new ArrayList<>(sheetModels);
+                                            int blockSize, String factory) {
         if (altGroupSiblings && altMembers != null && !altMembers.isEmpty()) {
             BigDecimal sum = BigDecimal.ZERO;
             int rowsWithPn = Math.min(altMembers.size(), Math.max(1, blockSize));
             for (int i = 0; i < rowsWithPn; i++) {
-                String member = altMembers.get(i);
-                for (String model : models) {
-                    sum = sum.add(nz(values.stockRdOprLine(model, member)));
-                }
+                sum = sum.add(nz(values.stockRdOprLine(model, altMembers.get(i), factory)));
             }
             return sum;
         }
         BigDecimal sum = BigDecimal.ZERO;
         for (String member : values.altGroupMembers(anchorPn)) {
-            for (String model : models) {
-                sum = sum.add(nz(values.stockRdOprLine(model, member)));
-            }
+            sum = sum.add(nz(values.stockRdOprLine(model, member, factory)));
         }
         return sum;
     }
 
-    private static BigDecimal prodStockBlock(BnIntegrateValues values, String anchorPn,
-                                             List<String> altMembers, boolean altGroupSiblings, int blockSize) {
+    private static BigDecimal prodStockBlock(BnIntegrateValues values, String factory, String model,
+                                             String anchorPn, List<String> altMembers, boolean altGroupSiblings,
+                                             int blockSize, java.util.Collection<String> blockModels) {
         if (altGroupSiblings && altMembers != null && !altMembers.isEmpty()) {
             BigDecimal sum = BigDecimal.ZERO;
             int rowsWithPn = Math.min(altMembers.size(), Math.max(1, blockSize));
             for (int i = 0; i < rowsWithPn; i++) {
-                sum = sum.add(prodStockLine(values, altMembers.get(i)));
+                sum = sum.add(prodStockLine(values, model, factory, altMembers.get(i), blockModels));
             }
             return sum;
         }
         BigDecimal sum = BigDecimal.ZERO;
         for (String member : values.altGroupMembers(anchorPn)) {
-            sum = sum.add(prodStockLine(values, member));
+            sum = sum.add(prodStockLine(values, model, factory, member, blockModels));
         }
         return sum;
     }
 
-    private static BigDecimal prodStockLine(BnIntegrateValues values, String pn) {
-        return nz(values.stockRdStkLine(pn, BnOutLayout.STK_FAC_1000))
-                .add(nz(values.stockRdStkLine(pn, BnOutLayout.STK_FAC_2000)))
-                .add(nz(values.stockRdStkLine(pn, BnOutLayout.STK_FAC_5000)));
+    private static BigDecimal prodStockLine(BnIntegrateValues values, String model, String factory, String pn,
+                                            java.util.Collection<String> blockModels) {
+        BigDecimal sum = nz(values.stockRdStkPlantsLine(pn, factory, BnOutLayout.RD_STK_PLANTS_1000))
+                .add(nz(values.stockRdStkPlantsLine(pn, factory, BnOutLayout.RD_STK_PLANTS_2000)))
+                .add(mfgLine(values, model, pn, factory, BnOutLayout.MFG_STK_PLANTS_1000, blockModels))
+                .add(mfgLine(values, model, pn, factory, BnOutLayout.MFG_STK_PLANTS_2000, blockModels));
+        if (!BnOutLayout.isNarrowPlanFactory(factory)) {
+            sum = sum.add(nz(values.stockRdStkPlantsLine(pn, factory, BnOutLayout.RD_STK_PLANTS_5000)))
+                    .add(mfgLine(values, model, pn, factory, BnOutLayout.MFG_STK_PLANTS_5000, blockModels));
+        }
+        return sum;
+    }
+
+    /** 与 H/I/G 列一致：仅本料号，DO 看块内机种，不把替代组再乘一遍。 */
+    private static BigDecimal mfgLine(BnIntegrateValues values, String model, String pn, String factory,
+                                      java.util.List<String> columnPlants,
+                                      java.util.Collection<String> blockModels) {
+        boolean doOk = blockModels != null && !blockModels.isEmpty()
+                ? values.isDoForStockBlock(blockModels, "", pn)
+                : values.isDoForStockBlock(java.util.List.of(model), "", pn);
+        if (!doOk || columnPlants == null) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String fac : columnPlants) {
+            sum = sum.add(nz(values.stockMfgQty(pn, fac)));
+        }
+        return sum;
     }
 
     private static BigDecimal nz(BigDecimal val) {

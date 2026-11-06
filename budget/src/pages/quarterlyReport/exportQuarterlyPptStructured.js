@@ -23,6 +23,9 @@ import {
 } from './quarterlyPptSlideChrome.js'
 import { repairPptxBlob } from './quarterlyPptRepairShapeIds.js'
 import { sortStockKpis } from './applyReportPack.js'
+import { loadPageBgDataUrl } from './quarterlyPageBg.js'
+
+export { loadPageBgDataUrl }
 
 export const SLIDE_W = L.W
 export const SLIDE_H = L.H
@@ -784,31 +787,14 @@ function writeWip(slide, pptx, wip, fmt, bg) {
   void fmt
 }
 
-export async function loadPageBgDataUrl(baseUrl) {
-  const b = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
-  const url = `${b}quarterlyReport/innolight-page-bg.png`
-  try {
-    const res = await fetch(url)
-    if (!res.ok) return null
-    const blob = await res.blob()
-    return await new Promise((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(reader.result)
-      reader.onerror = reject
-      reader.readAsDataURL(blob)
-    })
-  } catch {
-    return null
-  }
-}
-
 export async function buildEditableQuarterlyPpt({ slides, fmt, baseUrl, opoNoteLines, valueNoteLines }) {
   const pptx = createPptxGen()
   pptx.layout = 'LAYOUT_WIDE'
   pptx.title = 'Y26季度报告'
   pptx.author = 'Innolight'
 
-  const bg = await loadPageBgDataUrl(baseUrl || '/')
+  void baseUrl
+  const bg = await loadPageBgDataUrl()
 
   writeFee(pptx.addSlide(), pptx, slides.fee, fmt, bg)
   writeValue(pptx.addSlide(), pptx, slides.value, fmt, bg, valueNoteLines)

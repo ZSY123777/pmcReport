@@ -91,7 +91,8 @@ public class PvaFeishuProjectChangeBitableWriter {
     @Value("${feishu.inventory-notify.bitable.field-change-time:变更时间}")
     private String fieldChangeTime;
 
-    @Value("${feishu.inventory-notify.bitable.field-source:来源}")
+    /** 为空则不在 API 中传该列（与 base 实际列名一致；无此列须留空） */
+    @Value("${feishu.inventory-notify.bitable.field-source:}")
     private String fieldSource;
 
     private final AtomicReference<String> resolvedTableId = new AtomicReference<String>("");
@@ -165,9 +166,13 @@ public class PvaFeishuProjectChangeBitableWriter {
             putText(fields, fieldProjectName, nz(item.projectName));
             putText(fields, fieldNewMc, nz(item.newMc));
             putText(fields, fieldPc, nz(item.pc));
-            putText(fields, fieldSource, item.opo ? "OPO" : "库存");
-            long changeMs = item.changeTimeMs > 0 ? item.changeTimeMs : System.currentTimeMillis();
-            fields.put(fieldChangeTime, changeMs);
+            if (!isBlank(fieldSource)) {
+                putText(fields, fieldSource.trim(), item.opo ? "OPO" : "库存");
+            }
+            if (!isBlank(fieldChangeTime)) {
+                long changeMs = item.changeTimeMs > 0 ? item.changeTimeMs : System.currentTimeMillis();
+                fields.put(fieldChangeTime.trim(), changeMs);
+            }
             ObjectNode row = objectMapper.createObjectNode();
             row.set("fields", fields);
             records.add(row);
@@ -277,6 +282,10 @@ public class PvaFeishuProjectChangeBitableWriter {
                             + "开放平台 → 权限管理 → 开通多维表格 → 创建版本并发布；"
                             + "并确认该应用对 base {} 有编辑权限",
                     maskAppId(appId), appToken);
+        }
+        if (snippet.contains("FieldNameNotFound") || snippet.contains("1254045")) {
+            log.warn("飞书多维表格：列名与 base 不一致（FieldNameNotFound）。请对照表头配置 "
+                    + "feishu.inventory-notify.bitable.field-*；若无「来源」列请将 field-source 留空");
         }
     }
 

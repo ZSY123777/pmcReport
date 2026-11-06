@@ -2,6 +2,7 @@ package com.poi.bottleneck.integrate;
 
 import com.poi.bottleneck.BottleneckConstants;
 import com.poi.bottleneck.BottleneckExcelUtils;
+import com.poi.bottleneck.BottleneckStockPlantRules;
 import org.apache.poi.ss.usermodel.Sheet;
 
 /**
@@ -666,29 +667,18 @@ public final class BottleneckFormulaBuilder {
     }
 
     private static String gapProdStockSum(BottleneckOutputColumnMap cols, int mainR, int ordR, String factory) {
-        String stk1000 = BottleneckExcelUtils.colLetter(cols.rdStk());
-        String stk2000 = BottleneckExcelUtils.colLetter(cols.rdStkM2000());
-        String stk5000 = BottleneckExcelUtils.colLetter(cols.rdStkM5000());
-        if (BottleneckConstants.STK_FAC_5000.equalsIgnoreCase(factory == null ? "" : factory.trim())) {
-            return rdStkColSum(mainR, ordR, stk5000);
+        // 对齐 pva：窄厂只 SUM Q+F；不 SUM E/G/H/I（MFG 展示列与缺口分离）
+        String rd = rdStkColSum(mainR, ordR, BottleneckExcelUtils.colLetter(cols.rdStk()))
+                + "+" + NL + rdStkColSum(mainR, ordR, BottleneckExcelUtils.colLetter(cols.rdStkM2000()));
+        if (!BottleneckStockPlantRules.isNarrowPlanFactory(factory)) {
+            rd = rd + "+" + NL + rdStkColSum(mainR, ordR, BottleneckExcelUtils.colLetter(cols.rdStkM5000()));
         }
-        return rdStkColSum(mainR, ordR, stk1000) + "+" + NL + rdStkColSum(mainR, ordR, stk2000);
+        return rd;
     }
 
     private static String gapOrdStockSum(BottleneckOutputColumnMap cols, int mainR, int ordR, String factory) {
-        String rdStk = BottleneckExcelUtils.colLetter(cols.rdStk());
-        String rdOpen = BottleneckExcelUtils.colLetter(cols.rdOpen());
-        String m2000 = BottleneckExcelUtils.colLetter(cols.rdStkM2000());
-        String m5000 = BottleneckExcelUtils.colLetter(cols.rdStkM5000());
-        String s = stkBlockSum(mainR, ordR, rdStk, rdOpen) + NL + "+" + rdStkColSum(mainR, ordR, m2000);
-        if (BottleneckConstants.STK_FAC_5000.equalsIgnoreCase(factory == null ? "" : factory.trim())) {
-            s = s + NL + "+" + rdStkColSum(mainR, ordR, m5000);
-        }
-        return s;
-    }
-
-    private static String stkBlockSum(int mainR, int ordR, String rdStkLet, String rdOpenLet) {
-        return "SUM($" + rdStkLet + mainR + ":$" + rdOpenLet + ordR + ")";
+        return gapProdStockSum(cols, mainR, ordR, factory)
+                + NL + "+" + rdStkColSum(mainR, ordR, BottleneckExcelUtils.colLetter(cols.rdOpen()));
     }
 
     private static String rdStkColSum(int mainR, int ordR, String colLet) {

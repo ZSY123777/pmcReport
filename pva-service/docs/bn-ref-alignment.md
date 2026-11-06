@@ -30,14 +30,14 @@
 | 机型 | 制程组头周列 × 用量 × (1+超领)（投产计划，非 RD 表） | `BnFormulaBuilder.mainWeekQty` |
 | 其他机种 | `SUMIFS(RD总需求!周列, …)`（RD 已含用量，**不再乘用量**） | `BnFormulaBuilder.rdOtherWeekForMaterial` |
 | 到料计划 | 单料号 `INDEX+MATCH($I4)`；大替代组 **各替代料到料相加** | `arrivalWeekForModelBlock` / 汇总 `arrivalWeekSumForMembers` |
-| 投产缺口 | `SUM($O4:$O8)-SUM($S4:周5)+SUM($S6:周6)` | `gapProdCumulative` |
-| 订单缺口 | `SUM($O4:$P8)-SUM($S4:周5)+SUM($G4:$G8)+SUM($S6:周6)` | `gapOrdCumulative` |
+| 投产缺口 | RD 列 + 缺口 MFG（非 G/H/I）− 周需求 | `gapProdCumulative(ctx,…,生产工厂,块内项目)` |
+| 订单缺口 | 上式 + RD未清 + RD OPO − 周需求 | `gapOrdCumulative` |
 
-## 分机种投产/订单缺口（与 xlsm 8DR8…655）
+## 分机种投产/订单缺口（生产工厂）
 
-- 投产缺口：`SUM($O套首:$O套末)-SUM($S机型:$周其他)+SUM($S到料:$周到料)`，库存仅 **RD库存-1000（O 列）**。
-- 订单缺口：`SUM($O套首:$P套末)-SUM($S机型:$周其他)+SUM($G套首:$G套末)`（O+P 未清 + G 列 OPR）。
-- 代码：`BnFormulaBuilder.gapProdCumulative` / `gapOrdCumulative`。
+- 工厂取自投产计划该制程行「生产工厂」，与 CB/Module 等制程名无关。
+- **1000/2000/2002**：`SUM(Q)+SUM(F)+SUM(H)+SUM(I)`。不含 E、G。
+- **3000/5000/5001/6000/7000**：再加 `SUM(E)+SUM(G)`。
 
 ## 分机种尾部（与 xlsm）
 

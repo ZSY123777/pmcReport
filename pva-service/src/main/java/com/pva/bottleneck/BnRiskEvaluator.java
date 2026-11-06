@@ -6,10 +6,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 分机种/汇总风险：与 {@link BnRiskFormulaLogic} 一致（订单缺口行负值 × 辅助行类型）。
- * 1. 任意「一个月内」拆周列负缺口 → 紧急停线
- * 2. 任意其余拆周列负缺口 → 高风险预警
- * 3. 月份列负缺口且 TODAY()+L/T 落在该月 → 潜在风险监控
+ * 分机种风险：只看订单缺口，且只看 L/T 覆盖到的列（列开始日不晚于今天+L/T）。
+ * 1. 这类列里，与 [今天, 今天+30天] 相交的周为负 → 紧急停线
+ * 2. 否则其余周为负 → 高风险预警
+ * 3. 否则月份列为负 → 潜在风险监控（同一 L/T、同一处开始为负，结果相同）
  */
 public final class BnRiskEvaluator {
 
@@ -31,10 +31,10 @@ public final class BnRiskEvaluator {
         }
         int lt = ltDays == null ? 0 : Math.max(0, ltDays);
         LocalDate emergencyEnd = today.plusDays(30);
-        LocalDate ltHorizon = lt > 0 ? today.plusDays(lt) : today;
+        LocalDate ltHorizon = today.plusDays(lt);
 
         for (int i = 0; i < periodLabels.size(); i++) {
-            if (!isNegative(gapByPeriod.get(periodLabels.get(i)))) {
+            if (!countsForRisk(periodLabels.get(i), gapByPeriod, today, ltHorizon)) {
                 continue;
             }
             String hdr = exportHdr(periodLabels.get(i));
@@ -43,7 +43,7 @@ public final class BnRiskEvaluator {
             }
         }
         for (int i = 0; i < periodLabels.size(); i++) {
-            if (!isNegative(gapByPeriod.get(periodLabels.get(i)))) {
+            if (!countsForRisk(periodLabels.get(i), gapByPeriod, today, ltHorizon)) {
                 continue;
             }
             String hdr = exportHdr(periodLabels.get(i));
@@ -51,26 +51,32 @@ public final class BnRiskEvaluator {
                 return "高风险预警";
             }
         }
-        if (lt > 0) {
-            for (int i = 0; i < periodLabels.size(); i++) {
-                if (!isNegative(gapByPeriod.get(periodLabels.get(i)))) {
-                    continue;
-                }
-                String hdr = exportHdr(periodLabels.get(i));
-                if (BnRiskPeriodFlags.classify(hdr, today, emergencyEnd) == BnRiskPeriodFlags.KIND_MONTH
-                        && monthContainsLtHorizon(hdr, ltHorizon, today)) {
-                    return "潜在风险监控";
-                }
+        for (int i = 0; i < periodLabels.size(); i++) {
+            if (!countsForRisk(periodLabels.get(i), gapByPeriod, today, ltHorizon)) {
+                continue;
+            }
+            String hdr = exportHdr(periodLabels.get(i));
+            if (BnRiskPeriodFlags.classify(hdr, today, emergencyEnd) == BnRiskPeriodFlags.KIND_MONTH) {
+                return "潜在风险监控";
             }
         }
         return "";
     }
 
-    private static boolean isNegative(BigDecimal gap) {
-        return gap != null && gap.compareTo(BigDecimal.ZERO) < 0;
+    /** 订单缺口为负，且该列没有整段落在今天+L/T 之后。 */
+    private static boolean countsForRisk(String label, Map<String, BigDecimal> gapByPeriod,
+                                         LocalDate today, LocalDate ltHorizon) {
+        if (!isNegative(gapByPeriod.get(label))) {
+            return false;
+        }
+        return columnReachesLt(exportHdr(label), today, ltHorizon);
     }
 
-    private static boolean monthContainsLtHorizon(String hdr, LocalDate ltHorizon, LocalDate today) {
+    private static boolean columnReachesLt(String hdr, LocalDate today, LocalDate ltHorizon) {
+        BnPeriodRange range = BnPeriodRange.ofLabel(hdr, today);
+        if (range != null) {
+            return !range.start.isAfter(ltHorizon);
+        }
         LocalDate month = BnPeriodUtil.parseStoredMonthLabel(hdr);
         if (month == null) {
             month = BnPeriodUtil.parseStoredMonthLabel(BnPeriodUtil.normalizeStoredLabel(hdr));
@@ -78,9 +84,11 @@ public final class BnRiskEvaluator {
         if (month == null) {
             return false;
         }
-        LocalDate monthStart = month.withDayOfMonth(1);
-        LocalDate monthEnd = month.withDayOfMonth(month.lengthOfMonth());
-        return !monthStart.isAfter(ltHorizon) && !monthEnd.isBefore(ltHorizon);
+        return !month.withDayOfMonth(1).isAfter(ltHorizon);
+    }
+
+    private static boolean isNegative(BigDecimal gap) {
+        return gap != null && gap.compareTo(BigDecimal.ZERO) < 0;
     }
 
     private static String exportHdr(String label) {

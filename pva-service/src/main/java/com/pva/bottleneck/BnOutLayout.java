@@ -1,5 +1,13 @@
 package com.pva.bottleneck;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
 /**
  * 瓶颈汇总/机种输出表版式（对齐 poi {@link com.poi.bottleneck.BottleneckConstants}）。
  */
@@ -36,22 +44,26 @@ public final class BnOutLayout {
     public static final int COL_CATEGORY = 4;
     public static final int COL_RD_STK_M5000 = 5;
     public static final int COL_RD_STK_M2000 = 6;
-    public static final int COL_RD_OPR = 7;
-    public static final int COL_BUY = 8;
-    public static final int COL_PN = 9;
-    public static final int COL_VER = 10;
-    public static final int COL_DESC = 11;
-    public static final int COL_SUPP = 12;
-    public static final int COL_LT = 13;
-    public static final int COL_OVER_ISSUE = 14;
-    public static final int COL_RD_STK = 15;
-    public static final int COL_RD_OPEN = 16;
-    public static final int COL_ITEM = 17;
-    public static final int COL_QTY = 18;
-    public static final int COL_WEEK_START = 19;
-    /** 最大周列数（S~AU）；超出时尾部列仍从 {@link #tailStartCol(int)} 起算。 */
-    public static final int COL_TAIL_START = 48;
-    public static final int COL_TAIL_END = 57;
+    public static final int COL_MFG_STK_M5000 = 7;
+    public static final int COL_MFG_STK_M2000 = 8;
+    public static final int COL_MFG_STK_M1000 = 9;
+    public static final int COL_BUY = 10;
+    public static final int COL_PN = 11;
+    public static final int COL_VER = 12;
+    public static final int COL_DESC = 13;
+    public static final int COL_SUPP = 14;
+    public static final int COL_LT = 15;
+    public static final int COL_OVER_ISSUE = 16;
+    public static final int COL_RD_STK = 17;
+    public static final int COL_RD_OPEN = 18;
+    /** RD OPO-总（自「采购」前挪到 RD未清 与 项目 之间）。 */
+    public static final int COL_RD_OPR = 19;
+    public static final int COL_ITEM = 20;
+    public static final int COL_QTY = 21;
+    public static final int COL_WEEK_START = 22;
+    /** 最大周列数；超出时尾部列仍从 {@link #tailStartCol(int)} 起算。 */
+    public static final int COL_TAIL_START = 51;
+    public static final int COL_TAIL_END = 60;
     public static final int TAIL_COLUMN_COUNT = 10;
     public static final int COL_OUTPUT_MAX = 130;
     public static final int COL_MODEL_KEY = 129;
@@ -70,9 +82,100 @@ public final class BnOutLayout {
 
     public static final String STK_FAC_1000 = "1000";
     public static final String STK_FAC_2000 = "2000";
+    public static final String STK_FAC_2001 = "2001";
+    public static final String STK_FAC_2002 = "2002";
+    public static final String STK_FAC_3000 = "3000";
     public static final String STK_FAC_5000 = "5000";
+    public static final String STK_FAC_5001 = "5001";
+    public static final String STK_FAC_6000 = "6000";
+    public static final String STK_FAC_7000 = "7000";
+
+    /** RD库存-5000/5001 取值厂。 */
+    public static final List<String> RD_STK_PLANTS_5000 = List.of(STK_FAC_5000, STK_FAC_5001);
+    /** RD库存-2000/2002 取值厂（与导出表头一致）。 */
+    public static final List<String> RD_STK_PLANTS_2000 = List.of(STK_FAC_2000, STK_FAC_2002);
+    /** RD库存-1000 取值厂。 */
+    public static final List<String> RD_STK_PLANTS_1000 = List.of(STK_FAC_1000);
+    /** MFG库存-5000/5001。 */
+    public static final List<String> MFG_STK_PLANTS_5000 = List.of(STK_FAC_5000, STK_FAC_5001);
+    /** MFG库存-2000/2002。 */
+    public static final List<String> MFG_STK_PLANTS_2000 = List.of(STK_FAC_2000, STK_FAC_2002);
+    /** MFG库存-1000。 */
+    public static final List<String> MFG_STK_PLANTS_1000 = List.of(STK_FAC_1000);
+
+    /** 生产工厂=1000/2000/2002：仅这些厂区（及 RD 配对 2001）参与库存。 */
+    private static final Set<String> NARROW_PLAN_FACTORIES = Set.of(
+            STK_FAC_1000, STK_FAC_2000, STK_FAC_2002);
+    /** 生产工厂=3000/5000/5001/6000/7000 等：宽厂区集合（与业务规则表一致）。 */
+    private static final Set<String> BROAD_PLAN_FACTORIES = Set.of(
+            STK_FAC_3000, STK_FAC_5000, STK_FAC_5001, STK_FAC_6000, STK_FAC_7000);
+
+    private static final List<String> NARROW_STOCK_PLANTS = List.of(
+            STK_FAC_1000, STK_FAC_2000, STK_FAC_2001, STK_FAC_2002);
+    private static final List<String> BROAD_STOCK_PLANTS = List.of(
+            STK_FAC_1000, STK_FAC_2000, STK_FAC_2001, STK_FAC_2002,
+            STK_FAC_3000, STK_FAC_5000, STK_FAC_5001, STK_FAC_6000, STK_FAC_7000);
 
     private BnOutLayout() {
+    }
+
+    /**
+     * 按投产计划「生产工厂」决定分机种库存可取厂区。
+     * 1000/2000/2002 → 窄集；3000/5000/5001/6000/7000 → 宽集；其它未识别默认宽集。
+     */
+    public static List<String> allowedStockPlants(String planFactory) {
+        String f = normalizePlant(planFactory);
+        if (f.isEmpty()) {
+            return BROAD_STOCK_PLANTS;
+        }
+        if (NARROW_PLAN_FACTORIES.contains(f)) {
+            return NARROW_STOCK_PLANTS;
+        }
+        if (BROAD_PLAN_FACTORIES.contains(f)) {
+            return BROAD_STOCK_PLANTS;
+        }
+        return BROAD_STOCK_PLANTS;
+    }
+
+    /** 生产工厂为 1000/2000/2002 时，缺口公式不含 RD/MFG 的 5000 列（E/G）。 */
+    public static boolean isNarrowPlanFactory(String planFactory) {
+        String f = normalizePlant(planFactory);
+        return !f.isEmpty() && NARROW_PLAN_FACTORIES.contains(f);
+    }
+
+    /** 列目标厂 ∩ 生产工厂允许厂。 */
+    public static List<String> filterPlantsForPlan(String planFactory, List<String> columnPlants) {
+        if (columnPlants == null || columnPlants.isEmpty()) {
+            return List.of();
+        }
+        Set<String> allowed = new LinkedHashSet<>(allowedStockPlants(planFactory));
+        List<String> out = new ArrayList<>();
+        for (String p : columnPlants) {
+            String n = normalizePlant(p);
+            if (!n.isEmpty() && allowed.contains(n)) {
+                out.add(n);
+            }
+        }
+        return out;
+    }
+
+    public static String normalizePlant(String plant) {
+        if (plant == null) {
+            return "";
+        }
+        String t = plant.trim();
+        if (t.endsWith(".0")) {
+            t = t.substring(0, t.length() - 2);
+        }
+        // 去掉前导零以外的非数字噪声，保留纯数字厂码
+        if (t.matches("\\d+(\\.\\d+)?")) {
+            try {
+                return String.valueOf((long) Double.parseDouble(t));
+            } catch (NumberFormatException ignored) {
+                return t;
+            }
+        }
+        return t;
     }
 
     public static boolean isPcbaProcess(String process) {
@@ -99,7 +202,7 @@ public final class BnOutLayout {
         if (ITEM_COC.equalsIgnoreCase(p)) {
             return ITEM_COC;
         }
-        if (ITEM_CB.equalsIgnoreCase(p) || p.toUpperCase().startsWith("CB")) {
+        if (ITEM_CB.equalsIgnoreCase(p) || p.toUpperCase(Locale.ROOT).startsWith("CB")) {
             return ITEM_CB;
         }
         if ("Module".equalsIgnoreCase(p) || "MODULE".equalsIgnoreCase(p)) {
@@ -175,8 +278,16 @@ public final class BnOutLayout {
             return isPcbaProcess(procKey);
         }
         if (ITEM_CB.equals(canon)) {
-            return ITEM_CB.equalsIgnoreCase(procKey) || procKey.toUpperCase().startsWith("CB");
+            return ITEM_CB.equalsIgnoreCase(procKey) || procKey.toUpperCase(Locale.ROOT).startsWith("CB");
         }
         return false;
+    }
+
+    /** 分机种库存数值列（参与 gap / 边框）。 */
+    public static List<Integer> modelStockQtyCols() {
+        return Collections.unmodifiableList(Arrays.asList(
+                COL_RD_STK_M5000, COL_RD_STK_M2000,
+                COL_MFG_STK_M5000, COL_MFG_STK_M2000, COL_MFG_STK_M1000,
+                COL_RD_STK, COL_RD_OPR, COL_RD_OPEN));
     }
 }

@@ -39,19 +39,39 @@ export function applyPvaColumnFiltersExcept(rows, columnFilters, exceptField) {
   return applyPvaColumnFilters(rows, rest)
 }
 
+function compiledColumnFilters(columnFilters) {
+  const compiled = []
+  if (!columnFilters) return compiled
+  const fields = Object.keys(columnFilters)
+  for (let i = 0; i < fields.length; i++) {
+    const selected = columnFilters[fields[i]]
+    if (!Array.isArray(selected)) continue
+    compiled.push(selected.length ? [fields[i], new Set(selected)] : [fields[i], null])
+  }
+  return compiled
+}
+
+function rowMatchesCompiled(row, compiled, exceptField) {
+  for (let i = 0; i < compiled.length; i++) {
+    const field = compiled[i][0]
+    if (field === exceptField) continue
+    const selected = compiled[i][1]
+    if (!selected) return false
+    if (!selected.has(pvaCellFilterKey(row, field))) return false
+  }
+  return true
+}
+
 /** 多列 AND 筛选；columnFilters[field] 为空或未设置表示该列不筛 */
 export function applyPvaColumnFilters(rows, columnFilters) {
   if (!rows || !rows.length || !columnFilters) return rows || []
-  const entries = Object.entries(columnFilters).filter(([, sel]) => Array.isArray(sel))
-  if (!entries.length) return rows
-  return rows.filter((row) => {
-    for (const [field, selected] of entries) {
-      if (selected.length === 0) return false
-      const key = pvaCellFilterKey(row, field)
-      if (!selected.includes(key)) return false
-    }
-    return true
-  })
+  const compiled = compiledColumnFilters(columnFilters)
+  if (!compiled.length) return rows
+  const out = []
+  for (let i = 0; i < rows.length; i++) {
+    if (rowMatchesCompiled(rows[i], compiled)) out.push(rows[i])
+  }
+  return out
 }
 
 export function buildPvaFilterKeys(rows, field, emptyToken = PVA_FILTER_EMPTY) {
@@ -66,46 +86,77 @@ export function buildPvaFilterKeys(rows, field, emptyToken = PVA_FILTER_EMPTY) {
   })
 }
 
-/** 各列表头筛选项（级联：算某列时排除该列自身条件），一次算齐避免每列重复扫全表 */
+/** 搜索框：有与输入完全相同的项时只保留这些项，否则按包含匹配 */
+export function filterOptionKeys(keys, query, labelOf) {
+  const q = String(query || '').trim().toLowerCase()
+  const list = keys || []
+  if (!q) return list
+  const exact = []
+  const partial = []
+  const label = typeof labelOf === 'function' ? labelOf : (k) => String(k)
+  for (let i = 0; i < list.length; i++) {
+    const text = String(label(list[i]) || '').toLowerCase()
+    if (text === q) exact.push(list[i])
+    else if (text.includes(q)) partial.push(list[i])
+  }
+  return exact.length ? exact : partial
+}
+
+/**
+ * 有搜索词时只提交「当前能看到且勾选」的项。
+ * 打开面板时默认全选，不能把搜不到的项一并提交。
+ */
+export function selectionForCommit(allKeys, draft, query, labelOf) {
+  const selected = draft || new Set()
+  const q = String(query || '').trim()
+  if (!q) return Array.from(selected)
+  const visible = filterOptionKeys(allKeys, q, labelOf)
+  const out = []
+  for (let i = 0; i < visible.length; i++) {
+    if (selected.has(visible[i])) out.push(visible[i])
+  }
+  return out
+}
+
+/** 各列表头筛选项（级联：算某列时排除该列自身条件），一次扫完全表 */
 export function buildColumnFilterKeysMap(rows, columnFilters, fields) {
-  const map = {}
   const list = fields || []
+  const map = {}
   if (!list.length) return map
+  const buckets = {}
+  for (let i = 0; i < list.length; i++) buckets[list[i]] = new Set()
+  const compiled = compiledColumnFilters(columnFilters)
   const base = rows || []
-  for (const field of list) {
-    map[field] = buildPvaFilterKeys(
-      applyPvaColumnFiltersExcept(base, columnFilters, field),
-      field
-    )
+  for (let r = 0; r < base.length; r++) {
+    const row = base[r]
+    for (let i = 0; i < list.length; i++) {
+      const field = list[i]
+      if (!rowMatchesCompiled(row, compiled, field)) continue
+      buckets[field].add(pvaCellFilterKey(row, field))
+    }
+  }
+  for (let i = 0; i < list.length; i++) {
+    map[list[i]] = sortFilterKeys(buckets[list[i]])
   }
   return map
+}
+
+function sortFilterKeys(set, emptyToken = PVA_FILTER_EMPTY) {
+  return Array.from(set).sort((a, b) => {
+    if (a === emptyToken) return 1
+    if (b === emptyToken) return -1
+    return a < b ? -1 : a > b ? 1 : 0
+  })
 }
 
 export function pvaFilterDisplayLabel(key, emptyToken = PVA_FILTER_EMPTY) {
   return key === emptyToken ? '(空白)' : String(key)
 }
 
-/** 其它列筛选变化后，去掉已不可能命中的勾选项 */
-export function pruneColumnFilters(keywordFilteredRows, columnFilters) {
+/** 提交列筛选时拷贝条件；不在其它列变更时自动改/删已设好的列（须用户点「清除筛选」） */
+export function pruneColumnFilters(_keywordFilteredRows, columnFilters) {
   if (!columnFilters || !Object.keys(columnFilters).length) {
     return columnFilters || {}
   }
-  const base = keywordFilteredRows || []
-  const next = { ...columnFilters }
-  let touched = false
-  for (const field of Object.keys(next)) {
-    const allowed = new Set(
-      buildPvaFilterKeys(applyPvaColumnFiltersExcept(base, next, field), field)
-    )
-    const sel = (next[field] || []).filter((v) => allowed.has(v))
-    if (sel.length !== (next[field] || []).length) {
-      touched = true
-      if (!sel.length) {
-        delete next[field]
-      } else {
-        next[field] = sel
-      }
-    }
-  }
-  return { ...next }
+  return { ...columnFilters }
 }

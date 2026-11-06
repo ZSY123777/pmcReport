@@ -25,9 +25,11 @@ public final class BottleneckBundledLayout {
                 setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_REMARK, "备注");
                 setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_SHARED, "公用/专用");
                 setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_CATEGORY, "品类");
-                setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_STK_M5000, "RD库存-5000");
-                setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_STK_M2000, "RD库存-2000");
-                setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_OPR, "RD OPR-总");
+                setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_STK_M5000, "RD库存-5000/5001");
+                setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_STK_M2000, "RD库存-2000/2002");
+                setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_MFG_STK_M5000, "MFG库存-5000/5001");
+                setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_MFG_STK_M2000, "MFG库存-2000/2002");
+                setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_MFG_STK_M1000, "MFG库存-1000");
                 setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_BUY, "采购");
                 setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_PN, "BOM料号");
                 setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_VER, "版本");
@@ -37,6 +39,7 @@ public final class BottleneckBundledLayout {
                 setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_OVER_ISSUE, "超领");
                 setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_STK, "RD库存-1000");
                 setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_OPEN, "RD未清-总");
+                setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_OPR, "RD OPO-总");
                 setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_ITEM, "项目");
                 setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_QTY, "用量");
                 setLayoutCell(wsUser, BottleneckConstants.ROW_PLAN_SUM, BottleneckConstants.COL_REMARK, "备注投产计划");
