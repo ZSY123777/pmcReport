@@ -244,6 +244,7 @@ function Invoke-CmdList {
                     $meta = @{
                         builtAt = $m.builtAt
                         gitCommit = $m.gitCommit
+                        gitFilesUploaded = $m.gitFilesUploaded
                         builtBy = $m.builtBy
                     }
                 } catch { $meta = @{} }
@@ -255,6 +256,7 @@ function Invoke-CmdList {
                 version = $ver
                 builtAt = $meta.builtAt
                 gitCommit = $meta.gitCommit
+                gitFilesUploaded = $meta.gitFilesUploaded
                 builtBy = $meta.builtBy
                 hasAgent = Test-Path (Join-Path $_.FullName "desktop-agent.tgz")
                 hasFrontend = Test-Path (Join-Path $_.FullName "dist.zip")

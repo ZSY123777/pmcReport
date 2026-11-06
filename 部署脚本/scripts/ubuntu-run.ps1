@@ -221,18 +221,68 @@ function Write-UnixTextFile {
     return $DestPath
 }
 
+function Get-RemoteActiveVersion {
+    param($Config, [string]$RemoteDir)
+    try {
+        $raw = Invoke-RemoteCommand -Config $Config -Command "cat $RemoteDir/active-version.txt 2>/dev/null || true"
+        if ($raw) { return ("$raw").Trim() }
+    } catch { }
+    return ""
+}
+
+function Write-RemoteDeployNotifyPending {
+    param(
+        $Config,
+        [string]$RemoteDir,
+        [string]$VersionId,
+        [string]$FromVersion = "",
+        [object]$ManifestObject = $null,
+        [string]$Operator = ""
+    )
+    if (-not $VersionId) { return }
+    $gitUploaded = $false
+    if ($null -ne $ManifestObject -and $null -ne $ManifestObject.gitFilesUploaded) {
+        $gitUploaded = [bool]$ManifestObject.gitFilesUploaded
+    }
+    $op = if ($Operator) { $Operator } else { if ($env:USERNAME) { $env:USERNAME } else { "ubuntu-run" } }
+    $pending = [ordered]@{
+        action = "switch"
+        version = $VersionId
+        fromVersion = $FromVersion
+        gitFilesUploaded = $gitUploaded
+        operator = $op
+        createdAt = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
+        source = "ubuntu-run"
+    }
+    $localPending = Join-Path $StagingDir "deploy-notify-pending.json"
+    Write-DeployManifestFile -Path $localPending -ManifestObject $pending
+    Invoke-RemoteCommand -Config $Config -Command "mkdir -p $RemoteDir/data" | Out-Null
+    Copy-ToRemote -Config $Config -LocalPath $localPending -RemotePath "$RemoteDir/data/deploy-notify-pending.json"
+    Write-Host "OK deploy-notify pending -> $RemoteDir/data/deploy-notify-pending.json (poi 启动后发私信)" -ForegroundColor Cyan
+}
+
 function Invoke-RemoteDeploy {
     param(
         $Config,
         [string]$RemoteDir,
         [string]$RemoteAgent,
         [string]$RemoteJarNew,
-        [string]$DeployVersionId = ""
+        [string]$DeployVersionId = "",
+        [object]$ManifestObject = $null,
+        [string]$NotifyOperator = ""
     )
     $remoteScripts = "$RemoteDir/scripts"
     $activateSh = Write-UnixTextFile -SourcePath (Join-Path $ScriptsDir "ubuntu-remote-activate-version.sh") -DestPath (Join-Path $StagingDir "ubuntu-remote-activate-version.sh")
     Copy-ToRemote -Config $Config -LocalPath $activateSh -RemotePath "$remoteScripts/ubuntu-remote-activate-version.sh"
     Invoke-RemoteCommand -Config $Config -Command "chmod +x $remoteScripts/ubuntu-remote-activate-version.sh"
+
+    $fromVersion = Get-RemoteActiveVersion -Config $Config -RemoteDir $RemoteDir
+    $notifyVersion = if ($DeployVersionId) { $DeployVersionId } else { $versionPlan.versionId }
+    if ($notifyVersion) {
+        Write-RemoteDeployNotifyPending -Config $Config -RemoteDir $RemoteDir `
+            -VersionId $notifyVersion -FromVersion $fromVersion `
+            -ManifestObject $ManifestObject -Operator $NotifyOperator
+    }
 
     if ($versionPlan.mode -eq "activate") {
         Write-Step "[Ubuntu] activate version $($versionPlan.versionId)"
@@ -255,7 +305,8 @@ if ($versionPlan.mode -eq "activate") {
     $remoteJarNew = $config["REMOTE_BACKEND_JAR"] + ".new"
     try {
         Connect-RemoteSession -Config $config
-        Invoke-RemoteDeploy -Config $config -RemoteDir $remoteDir -RemoteAgent $remoteAgent -RemoteJarNew $remoteJarNew -DeployVersionId $versionPlan.versionId
+        Invoke-RemoteDeploy -Config $config -RemoteDir $remoteDir -RemoteAgent $remoteAgent -RemoteJarNew $remoteJarNew `
+            -DeployVersionId $versionPlan.versionId -NotifyOperator $(if ($env:USERNAME) { $env:USERNAME } else { "ubuntu-run" })
         Write-Step "[Ubuntu] done (activated $($versionPlan.versionId))"
         & (Join-Path $ScriptsDir "ubuntu-list-versions.ps1") -ConfigPath $config["_CONFIG_PATH"]
     } finally {
@@ -484,10 +535,13 @@ try {
     }
 
     # ---------- 6. remote deploy ----------
-    Invoke-RemoteDeploy -Config $config -RemoteDir $remoteDir -RemoteAgent $remoteAgent -RemoteJarNew $remoteJarNew -DeployVersionId $deployVersionId
+    Invoke-RemoteDeploy -Config $config -RemoteDir $remoteDir -RemoteAgent $remoteAgent -RemoteJarNew $remoteJarNew `
+        -DeployVersionId $deployVersionId -ManifestObject $manifest `
+        -NotifyOperator $(if ($env:USERNAME) { $env:USERNAME } else { "ubuntu-run" })
 
     Write-Step "[Ubuntu] done"
     Write-Host "  active version:  $deployVersionId" -ForegroundColor Green
+    Write-Host "  deploy notify:   pending written; new poi-service will DM after boot" -ForegroundColor Cyan
     Write-Host "  remote frontend: $remoteDir/dist" -ForegroundColor Green
     Write-Host "  remote backend:  $($config['REMOTE_BACKEND_JAR'])" -ForegroundColor Green
     Write-Host "  remote agent:    SKIPPED (unchanged at $remoteAgent)" -ForegroundColor Yellow

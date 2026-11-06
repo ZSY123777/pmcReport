@@ -24,6 +24,38 @@ function Get-GitBranchName {
     return ""
 }
 
+# 构建时判定：工作区干净且相对上游无未推送提交 → 视为「本次文件已全部上传 git」
+function Test-GitFilesUploaded {
+    param([string]$RepoRoot)
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return $false }
+    if (-not $RepoRoot -or -not (Test-Path -LiteralPath $RepoRoot)) { return $false }
+    Push-Location $RepoRoot
+    try {
+        $inside = (git rev-parse --is-inside-work-tree 2>$null)
+        if (-not $inside -or $inside.Trim() -ne "true") { return $false }
+        $porcelain = @(git status --porcelain 2>$null)
+        if ($porcelain -and ($porcelain | Where-Object { $_ -and $_.Trim() }).Count -gt 0) {
+            return $false
+        }
+        # Use single-quoted '@{u}' - double quotes make PowerShell parse a hashtable.
+        $upstream = (git rev-parse --abbrev-ref '@{u}' 2>$null)
+        if (-not $upstream -or -not "$upstream".Trim()) {
+            # No upstream: cannot prove pushed
+            return $false
+        }
+        $aheadRaw = (git rev-list --count '@{u}..HEAD' 2>$null)
+        $ahead = 0
+        if ($aheadRaw -and ("$aheadRaw").Trim() -match '^\d+$') {
+            $ahead = [int]("$aheadRaw").Trim()
+        }
+        return ($ahead -eq 0)
+    } catch {
+        return $false
+    } finally {
+        Pop-Location
+    }
+}
+
 # 版本号：月(1-2位，不补零) + 日(2位) + 当日序号(3位)，如 831001、105002、1015003
 $script:DeployVersionIdPattern = '^([1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])\d{3}$'
 
@@ -80,11 +112,13 @@ function New-DeployManifestObject {
         [string]$RepoRoot,
         [hashtable]$Components
     )
+    $uploaded = [bool](Test-GitFilesUploaded -RepoRoot $RepoRoot)
     return [ordered]@{
         version   = $VersionId
         builtAt   = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
         gitCommit = (Get-GitShortSha -RepoRoot $RepoRoot)
         gitBranch = (Get-GitBranchName -RepoRoot $RepoRoot)
+        gitFilesUploaded = $uploaded
         builtBy   = [Environment]::UserName
         components = $Components
     }

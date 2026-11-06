@@ -11,7 +11,7 @@ import com.poi.feishu.FeishuPmcNotifyConfigService.NotifyConfig;
 import com.poi.feishu.FeishuPmcNotifyConfigService.PersonUpsertRequest;
 import com.poi.feishu.FeishuPushOutboxService;
 import com.poi.feishu.OutThFormChangeNotifyService;
-import com.poi.service.FileVaultAuthService;
+import com.poi.portal.PortalPageAuth;
 import com.poi.util.ApiMessageUtils;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
@@ -49,7 +49,7 @@ public class FeishuPmcNotifyController {
     private OutThFormChangeNotifyService outThFormChangeNotifyService;
 
     @Autowired
-    private FileVaultAuthService fileVaultAuthService;
+    private PortalPageAuth portalPageAuth;
 
     /** 私信 / 群通知推送记录（Outbox 审计） */
     @GetMapping("/outbox")
@@ -339,12 +339,7 @@ public class FeishuPmcNotifyController {
     }
 
     private void requireManager(HttpServletRequest request) {
-        String token = FileVaultAuthController.resolveToken(request);
-        Map<String, Object> me = fileVaultAuthService.currentUser(token);
-        Object mgr = me == null ? null : me.get("isManager");
-        if (!(mgr instanceof Boolean) || !((Boolean) mgr)) {
-            throw new IllegalArgumentException("无权访问，仅超级管理员可配置");
-        }
+        portalPageAuth.requirePage(request, "botNotify");
     }
 
     @Data

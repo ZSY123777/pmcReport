@@ -152,6 +152,7 @@ logging:
   level:
     root: warn                  # 全局默认 warn，减少无关日志
     com.poi: warn               # 业务包默认 warn
+    com.poi.service.impl.PortalAccessServiceImpl: info  # 角色菜单保存/丢弃 pageKey
     com.poi.feishu: info
     # 瓶颈集成过程明细写 logs/bottleneck-integrate*.log；控制台仅 warn/error（排查开 debug）
     com.poi.bottleneck: warn

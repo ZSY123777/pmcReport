@@ -194,7 +194,12 @@ export async function fetchCurrentUser() {
     authAxios.get(`${POI_BASE_URL}/file-vault/auth/me`),
     '获取登录信息失败'
   )
-  saveAuth({ username: data.username, isManager: data.isManager, token: data.token || undefined })
+  saveAuth(pickAuthSave({
+    ...data,
+    // /me 通常不换发 token，保留本地已有
+    token: data?.token || undefined,
+    loginMethod: data?.loginMethod || undefined
+  }))
   return data
 }
 

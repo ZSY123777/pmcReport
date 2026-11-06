@@ -13,17 +13,6 @@
     @ready="onAuthReady"
     @logout="onAuthLogout"
   >
-    <template #header-leading>
-      <button
-        v-if="authenticated && showLocalMpsHeader"
-        type="button"
-        class="mps-header-guide-btn"
-        title="操作说明书"
-        @click="openGuide('g-swim')"
-      >
-        操作说明书
-      </button>
-    </template>
     <div ref="mpsPageRef" class="paper-warm-root mps-page">
       <div class="mps-body">
         <el-alert
@@ -39,6 +28,15 @@
         <FeishuUploadGuardBanner :visible="feishuInAppUploadBlocked" />
 
         <div class="mps-layout">
+          <button
+            v-if="authenticated"
+            type="button"
+            class="mps-header-guide-btn mps-page-guide-fab"
+            title="操作说明书"
+            @click="openGuide('g-swim')"
+          >
+            操作说明书
+          </button>
           <aside class="paper-panel mps-flow" aria-label="操作流程">
             <div class="mps-flow-track">
               <div
@@ -219,7 +217,6 @@
                     >
                       下载空模板
                     </button>
-                    <span class="mps-action-hint">下载空白项目信息 Excel，按模板填写后再上传</span>
                   </div>
                   <div class="mps-action-row">
                     <button
@@ -231,7 +228,6 @@
                     >
                       {{ masterUploading ? '上传中...' : '上传项目信息' }}
                     </button>
-                    <span class="mps-action-hint">上传后选月，生成并下载「产销填写」模板</span>
                   </div>
                 </div>
               </section>
@@ -269,7 +265,6 @@
                     >
                       {{ exportBusyLabel('formula') }}
                     </button>
-                    <span class="mps-action-hint">生成带公式产销表（推荐），结果写入第四步；顶汇总 SUMIF 可随项目数据联动</span>
                   </div>
                   <div class="mps-action-row">
                     <button
@@ -280,7 +275,6 @@
                     >
                       {{ exportBusyLabel('data') }}
                     </button>
-                    <span class="mps-action-hint">兼容：服务端算好数值写入（无公式，体积小）</span>
                   </div>
                 </div>
                 <div v-if="exporting || integratingPeriod" class="mps-progress">
@@ -345,9 +339,8 @@
                       </div>
                     </div>
                     <div class="paper-result mps-result mps-history">
-                      <div class="paper-result-bar">
-                        <span>生成历史</span>
-                        <span v-if="outputHistoryRows.length" class="mps-history-count">{{ outputHistoryRows.length }} 条</span>
+                      <div v-if="outputHistoryRows.length" class="paper-result-bar">
+                        <span class="mps-history-count">{{ outputHistoryRows.length }} 条</span>
                       </div>
                       <div class="mps-result-body mps-result-body--flush">
                         <div class="mps-table-block mps-table-block--tight">
@@ -470,9 +463,8 @@
                       </div>
                     </div>
                     <div class="paper-result mps-result mps-history">
-                      <div class="paper-result-bar">
-                        <span>手改文件</span>
-                        <span v-if="editedSourceRows.length" class="mps-history-count">{{ editedSourceRows.length }} 条</span>
+                      <div v-if="editedSourceRows.length" class="paper-result-bar">
+                        <span class="mps-history-count">{{ editedSourceRows.length }} 条</span>
                       </div>
                       <div class="mps-result-body mps-result-body--flush">
                         <div class="mps-table-block mps-table-block--tight">
@@ -587,9 +579,8 @@
                   </div>
                 </div>
                 <div class="paper-result mps-result mps-history">
-                  <div class="paper-result-bar">
-                    <span>本月已确认 · 人+月唯一</span>
-                    <span v-if="myConfirmedMeta?.confirmed" class="mps-history-count">
+                  <div v-if="myConfirmedMeta?.confirmed" class="paper-result-bar">
+                    <span class="mps-history-count">
                       本人：{{ myConfirmedMeta.file_name || '—' }}
                     </span>
                   </div>
@@ -2801,8 +2792,8 @@ function onWindowResizeForLayout() {
   }, 500)
 }
 /**
- * 与外发泰国一致：管理中心 iframe（embed=1）内只用 Main 顶栏，
- * 不再走「800ms 未确认就回退显示本页顶栏」——那会导致双顶栏。
+ * 管理中心 iframe（embed=1）内隐藏本页鉴权壳顶栏（用户区由 Main 提供），
+ * 「操作说明书」始终放在页内右上，不占用 Main / 本页顶栏。
  */
 const embedInParent = isEmbedInParentFrame()
 const showLocalMpsHeader = computed(() => !embedInParent)
@@ -4490,11 +4481,20 @@ async function confirmGenerateTemplate() {
 }
 
 .mps-layout {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
   align-items: stretch;
   gap: 6px;
+}
+
+/* 浮在内容区右上角，不单独占一行 */
+.mps-page-guide-fab {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 8;
 }
 
 .mps-content {

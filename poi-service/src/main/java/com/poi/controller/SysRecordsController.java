@@ -6,6 +6,7 @@ import com.poi.schema.LogQuerySupport;
 import com.poi.schema.LogWaterMarkService;
 import com.poi.schema.SysBizAuditService;
 import com.poi.schema.SysRuntimeHealthService;
+import com.poi.portal.PortalPageAuth;
 import com.poi.service.FileVaultAuthService;
 import com.poi.util.ApiMessageUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -46,6 +47,9 @@ public class SysRecordsController {
 
     @Autowired
     private FileVaultAuthService fileVaultAuthService;
+
+    @Autowired
+    private PortalPageAuth portalPageAuth;
 
     @Autowired
     private DataSource dataSource;
@@ -327,12 +331,6 @@ public class SysRecordsController {
     }
 
     private Map<String, Object> requireManager(HttpServletRequest request) {
-        String token = FileVaultAuthController.resolveToken(request);
-        Map<String, Object> me = fileVaultAuthService.currentUser(token);
-        Object mgr = me == null ? null : me.get("isManager");
-        if (!(mgr instanceof Boolean) || !((Boolean) mgr)) {
-            throw new IllegalArgumentException("无权访问，仅超级管理员可查看系统记录");
-        }
-        return me;
+        return portalPageAuth.requirePageUser(request, "sysRecords");
     }
 }

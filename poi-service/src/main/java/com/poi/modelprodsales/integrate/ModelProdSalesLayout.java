@@ -136,6 +136,18 @@ public final class ModelProdSalesLayout {
         return ModelProdSalesPlantColBind.currentOrDefault().colWipModule;
     }
 
+    public static int colModuleStock() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colModuleStock;
+    }
+
+    public static int colVimStock() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colVimStock;
+    }
+
+    public static int colOpenSalesPo() {
+        return ModelProdSalesPlantColBind.currentOrDefault().colOpenSalesPc;
+    }
+
     public static int colPlantDp() {
         return ModelProdSalesPlantColBind.currentOrDefault().colPlantDp;
     }

@@ -19,9 +19,7 @@
         </div>
       </header>
 
-      <div v-if="!authIsManager" class="ops-alert ops-alert--danger">仅超级管理员可管理</div>
-
-      <div v-else class="ops-main st-workspace">
+      <div class="ops-main st-workspace">
         <section class="ops-summary" aria-label="任务概览">
           <div class="ops-summary__item">
             <span class="ops-summary__label">全部</span>
@@ -428,7 +426,7 @@ export default {
       this.authenticated = true
       this.authUsername = data?.username || ''
       this.authIsManager = !!(data?.isManager ?? readIsManager())
-      if (this.authIsManager) this.load()
+      if (this.authenticated) this.load()
     },
     waitForParentAuth(timeoutMs = 2000) {
       if (!this.embedMode) return Promise.resolve(false)

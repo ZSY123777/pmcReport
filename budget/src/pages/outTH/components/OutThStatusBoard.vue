@@ -33,7 +33,7 @@ defineEmits(['card-click'])
 .status-board {
   display: flex;
   flex-wrap: nowrap;
-  gap: 6px;
+  gap: 4px;
   align-items: center;
   min-width: 0;
 }
@@ -50,12 +50,12 @@ defineEmits(['card-click'])
 
 .status-board-card {
   flex: 1 1 0;
-  min-width: 88px;
-  max-width: 120px;
+  min-width: 72px;
+  max-width: 104px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
+  gap: 4px;
+  padding: 3px 8px;
   border: 1px solid var(--out-border, #e8e0d4);
   border-radius: var(--out-radius-sm, 8px);
   background: var(--out-surface, #fffdf8);
@@ -84,16 +84,16 @@ defineEmits(['card-click'])
 
 .status-board-icon {
   flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   align-self: center;
   background: rgba(0, 0, 0, 0.04);
   color: var(--out-text-tertiary, #8a8278);
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1;
 }
 
@@ -101,7 +101,7 @@ defineEmits(['card-click'])
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1;
 }
 
@@ -136,7 +136,7 @@ defineEmits(['card-click'])
 }
 
 .status-board-label {
-  font-size: 11px;
+  font-size: 10px;
   color: var(--out-text-tertiary, #8a8278);
   line-height: 1;
   font-weight: 500;
@@ -145,7 +145,7 @@ defineEmits(['card-click'])
 }
 
 .status-board-value {
-  font-size: 17px;
+  font-size: 14px;
   line-height: 1;
   font-weight: 670;
   letter-spacing: -0.03em;

@@ -78,6 +78,10 @@ public final class ModelProdSalesSheetTopTotalSupport {
                     sheet, 1, ModelProdSalesLayout.ROWS_PER_BLOCK, totalMergeStart, fixedEnd);
         }
         String catLetter = ModelProdSalesExcelUtils.colLetterFromIndex(catCol);
+        int totalCol = cols.bridgeTotalCol();
+        int remarkCol = cols.bridgeEnd();
+        String monthFirst = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthStart());
+        String monthLast = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthEnd());
         for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
             int row0 = 1 + i; // Excel 2～9
             Row row = getOrCreateRow(sheet, row0);
@@ -88,9 +92,21 @@ public final class ModelProdSalesSheetTopTotalSupport {
             int excelRow = row0 + 1;
             for (int c = catCol + 1; c < cols.totalCols(); c++) {
                 Cell cell = getOrCreateCell(row, c);
+                // 备注列：纯文本留空
+                if (c == remarkCol && remarkCol != totalCol) {
+                    cell.setCellStyle(styles.blockPlain());
+                    continue;
+                }
                 cell.setCellStyle(numStyle);
+                // Total 桥接列：与集团汇总一致 = SUM(本行月列)，不 SUMIF 数据区 Total
+                if (c == totalCol) {
+                    ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                            cell, ModelProdSalesExcelFormula.sumMonthRangeCoerced(
+                                    monthFirst, monthLast, excelRow));
+                    continue;
+                }
                 String colLetter = ModelProdSalesExcelUtils.colLetterFromIndex(c);
-                // SUMIF：按本表「类别」列匹配，汇总所有项目套同类别行（多行错落）
+                // 月/周：SUMIF 按本表「类别」匹配
                 String formula = ModelProdSalesExcelFormula.joinLines(
                         "SUMIF(",
                         "  $" + catLetter + "$" + dataStartExcel

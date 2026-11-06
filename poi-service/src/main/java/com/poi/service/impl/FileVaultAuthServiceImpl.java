@@ -10,6 +10,7 @@ import com.poi.auth.FileVaultLoginRateLimiter;
 import com.poi.auth.FileVaultTokenRuntimeCache;
 import com.poi.config.FileVaultAuthProperties;
 import com.poi.entity.ExcelFile;
+import com.poi.entity.FeishuOauthUser;
 import com.poi.entity.FileVaultCategory;
 import com.poi.entity.FileVaultCategoryAcl;
 import com.poi.entity.FileVaultItem;
@@ -19,6 +20,7 @@ import com.poi.entity.FileVaultUser;
 import com.poi.entity.OutThPageAdmin;
 import com.poi.entity.PortalUserRole;
 import com.poi.mapper.ExcelFileMapper;
+import com.poi.mapper.FeishuOauthUserMapper;
 import com.poi.mapper.FileVaultCategoryAclMapper;
 import com.poi.mapper.FileVaultCategoryMapper;
 import com.poi.mapper.FileVaultItemMapper;
@@ -119,6 +121,9 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
   @Autowired
   @Lazy
   private OutThRolePermissionService outThRolePermissionService;
+
+  @Autowired(required = false)
+  private FeishuOauthUserMapper feishuOauthUserMapper;
 
   @PostConstruct
   @Override
@@ -517,6 +522,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     if (!out.containsKey("roleLabel")) {
       out.put("roleLabel", Boolean.TRUE.equals(out.get("isManager")) ? "超级管理员" : "普通用户");
     }
+    attachFeishuProfileFields(out, username, null);
     return out;
   }
 
@@ -621,7 +627,63 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
         log.warn("读取门户角色失败 user={}: {}", uname, e.getMessage());
       }
     }
+    Long vaultUserId = null;
+    Object idObj = out.get("id");
+    if (idObj instanceof Number) {
+      vaultUserId = ((Number) idObj).longValue();
+    } else if (row.getUserId() != null) {
+      vaultUserId = row.getUserId();
+    }
+    attachFeishuProfileFields(out, uname, vaultUserId);
     return out;
+  }
+
+  /**
+   * 从飞书授权档案附带头像等展示字段（飞书登录已写入 feishu_oauth_user）。
+   */
+  private void attachFeishuProfileFields(Map<String, Object> out, String username, Long vaultUserId) {
+    if (out == null || feishuOauthUserMapper == null) {
+      return;
+    }
+    if (out.containsKey("avatarUrl") && StringUtils.hasText(String.valueOf(out.get("avatarUrl")))) {
+      return;
+    }
+    try {
+      FeishuOauthUser profile = null;
+      Long resolvedVaultId = vaultUserId;
+      FileVaultUser vault = null;
+      if (resolvedVaultId != null) {
+        vault = userMapper.selectById(resolvedVaultId);
+      } else if (StringUtils.hasText(username)) {
+        vault = userMapper.selectByUsername(username.trim());
+        if (vault != null) {
+          resolvedVaultId = vault.getId();
+        }
+      }
+      if (resolvedVaultId != null) {
+        profile = feishuOauthUserMapper.selectByVaultUserId(resolvedVaultId);
+      }
+      if (profile == null && vault != null && StringUtils.hasText(vault.getUserid())) {
+        profile = feishuOauthUserMapper.selectByOpenId(vault.getUserid().trim());
+      }
+      if (profile == null && StringUtils.hasText(username)) {
+        profile = feishuOauthUserMapper.selectByOpenId(username.trim());
+      }
+      if (profile == null) {
+        return;
+      }
+      if (StringUtils.hasText(profile.getAvatarUrl())) {
+        out.put("avatarUrl", profile.getAvatarUrl().trim());
+      }
+      if (!out.containsKey("displayName") && StringUtils.hasText(profile.getName())) {
+        out.put("displayName", profile.getName().trim());
+      }
+      if (!out.containsKey("feishuOpenId") && StringUtils.hasText(profile.getOpenId())) {
+        out.put("feishuOpenId", profile.getOpenId().trim());
+      }
+    } catch (Exception e) {
+      log.warn("附带飞书头像失败 user={}: {}", username, e.getMessage());
+    }
   }
 
   @Override
@@ -1461,10 +1523,16 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
   private FileVaultToken requireManager(String token) {
     FileVaultToken row = requireToken(token);
-    if (!isManager(row.getUsername())) {
-      throw new IllegalArgumentException("无权访问权限管理，仅指定人员可进入");
+    String name = row.getUsername();
+    if (isManager(name)) {
+      return row;
     }
-    return row;
+    if (portalAccessService != null
+        && (portalAccessService.userHasPageKey(name, "userManage")
+            || portalAccessService.userHasPageKey(name, "userManageOutth"))) {
+      return row;
+    }
+    throw new IllegalArgumentException("无权访问用户管理，请先在权限矩阵授权「账号管理」或「外发泰国权限」");
   }
 
   private FileVaultUser requireUserById(Long userId) {

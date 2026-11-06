@@ -1,18 +1,35 @@
 /**
  * 管理中心侧边菜单：默认结构 + 可持久化配置。
  *
- * 「结构」= 分组/子分组/菜单项的稳定 id 与功能字段（pageKey、path、type、hint、
- * requireSuperAdmin 等），只放在本文件（默认结构 / 目录）。
+ * 「结构」= 分组/子分组/菜单项的稳定 id 与功能字段（pageKey、path、type、hint 等），
+ * 只放在本文件（默认结构 / 目录）。「系统与权限」可见性由角色 pageKey 控制。
  * 「配置」= 存到后端的覆盖项：分组增删、分组/子分组顺序、菜单项归属与顺序，
  *           以及各节点的重命名（title/label/desc）。
  *
- * 目录（MENU_DEFAULT）里的每一项用稳定 id 标识；菜单项的功能字段始终取自目录，
+ * 目录（MENU_DEFAULT）里的每一项用稳定 id 标识；目录项的功能字段始终取自目录，
  * 因此改名/挪组不会丢 pageKey/path/type/hint。
- * 增删对象仅限「一级菜单（分组）」；菜单项本身不支持增删。
+ * 可新增「自定义页面」：不在目录里，侧栏名和完整名称随配置一起保存。
+ * 这类页面还没有功能代码，打开后显示「功能待开发」。
+ * 目录里的菜单项本身不支持删除。
  */
 
+/** 待开发占位菜单项：侧栏带「（待开发）」尾缀，点击进入功能待开发页。 */
+function pendingMenuItem(id, desc, label) {
+  const shortName = String(desc || '').replace(/（待开发）$/, '')
+  return {
+    id,
+    pageKey: id,
+    label: label || `${shortName}（功能待开发）`,
+    desc: desc.includes('（待开发）') ? desc : `${desc}（待开发）`,
+    path: `pending:${id}`,
+    type: 'info',
+    hint: '功能待开发',
+    custom: true
+  }
+}
+
 // —— 默认菜单（结构 + 功能字段 + 稳定 id）——
-// 一级：PC / MC / 物料员 按岗位；仅挂已有页面，无对应功能的三级菜单不加。
+// 一级：PC / MC / 物料员 按岗位；另有「物料计划」「调拨仓」业务树（缺页用待开发占位）。
 export const MENU_DEFAULT = [
   {
     id: 'pcPlan',
@@ -121,6 +138,76 @@ export const MENU_DEFAULT = [
       }
     ]
   },
+  // 业务树：物料计划 / 调拨仓（导图结构；已有独立页的不重复挂，缺页补「（待开发）」）
+  {
+    id: 'materialPlan',
+    title: '物料计划',
+    sections: [
+      {
+        id: 'mpMasterData',
+        title: '主数据',
+        items: [
+          pendingMenuItem('mpBasicData', '基础数据（待开发）', '基础数据：来源 SAP 物料主数据（功能待开发）'),
+          pendingMenuItem('mpProjectBom', '项目BOM清单（待开发）', '项目BOM清单（功能待开发）'),
+          pendingMenuItem('mpAltMaterialLib', '替代料库（待开发）', '替代料库：从项目BOM清单获取（功能待开发）'),
+          pendingMenuItem('mpStockOpoQuery', '库存/OPO数据查询（待开发）', '库存/OPO数据查询：来源 SAP（功能待开发）'),
+          // 「料号对应项目/PM查询」本地已有 mtrPartQuery，不重复占位
+          pendingMenuItem('mpProjSapModel', '项目代码对应SAP机种代码（待开发）', '项目代码对应 SAP 机种代码（功能待开发）'),
+          pendingMenuItem('mpPartReconcile', '料号对账（待开发）', '料号对账（功能待开发）')
+        ]
+      },
+      {
+        id: 'mpDemand',
+        title: '物料需求',
+        items: [
+          pendingMenuItem('mpReqMgmt', '需求管理（待开发）', '需求管理：版本变化差异对比（功能待开发）'),
+          pendingMenuItem('mpPlanCalc', '物料计划（待开发）', '物料计划：BOM×需求−库存/在途自动算缺料，支持滚动调整（功能待开发）')
+        ]
+      },
+      {
+        id: 'mpOrderTrack',
+        title: '下单与交期跟踪',
+        items: [
+          pendingMenuItem('mpOrderDelivery', '下单与交期跟踪（待开发）', '下单与交期跟踪：缺料计算后生成下单明细，人工审核后提交（功能待开发）')
+        ]
+      },
+      {
+        id: 'mpShortageRisk',
+        title: '缺料风险管理',
+        items: [
+          pendingMenuItem('mpBottleneckBoard', '瓶颈物料看板（待开发）', '瓶颈物料看板（功能待开发）')
+        ]
+      },
+      {
+        id: 'mpSmt',
+        title: 'SMT相关',
+        items: [
+          pendingMenuItem('mpExpiryRecheck', '过期重检（待开发）', '过期重检：放入 MC 确认（功能待开发）')
+        ]
+      }
+    ]
+  },
+  {
+    id: 'transferWh',
+    title: '调拨仓',
+    sections: [
+      {
+        id: 'twInventory',
+        title: '库存管理',
+        items: [
+          pendingMenuItem('twInventoryBoard', '盘点结果分析看板（待开发）', '盘点结果分析看板（功能待开发）')
+        ]
+      },
+      // 「外发管理」导图下仅为占位「输入文本」，本地已有外发泰国 outTH，不挂空节点
+      {
+        id: 'twTransfer',
+        title: '调拨管理',
+        items: [
+          pendingMenuItem('twOutsourceCoord', '外协调料（待开发）', '外协调料：索米、富钧等（功能待开发）')
+        ]
+      }
+    ]
+  },
   {
     id: 'feeRelated',
     title: '费用相关',
@@ -195,11 +282,11 @@ export const MENU_DEFAULT = [
   {
     id: 'systemPerm',
     title: '系统与权限',
-    requireSuperAdmin: true,
+    // 可见性改由角色 pageKey 控制，不再整组要求超级管理员
     items: [
       { id: 'userManageAccounts', pageKey: 'userManage', label: '全局账号：新增、改名、改密、启禁用', desc: '账号管理', path: '/userManage/?tab=accounts', type: 'warning' },
-      { id: 'userManageOutth', pageKey: 'userManage', label: 'OutTH 台账角色：超管 / PMC / 物料管理员 / 查看', desc: '外发泰国权限', path: '/userManage/?tab=outTH', type: 'warning' },
-      { id: 'userManagePageAccess', pageKey: 'userManage', label: '角色可见页面 + 用户挂角色', desc: '权限管理', path: '/userManage/?tab=pageAccess', type: 'warning' },
+      { id: 'userManageOutth', pageKey: 'userManageOutth', label: 'OutTH 台账角色：超管 / PMC / 物料管理员 / 查看', desc: '外发泰国权限', path: '/userManage/?tab=outTH', type: 'warning' },
+      { id: 'accessMatrix', pageKey: 'accessMatrix', label: '角色菜单 / 人员菜单 / 人员角色矩阵', desc: '权限矩阵', path: '/accessMatrix/', type: 'warning' },
       { id: 'botNotify', pageKey: 'botNotify', label: '飞书机器人：新增机器人 / 推送群 / 模板（数据库）', desc: '机器人配置', path: '/botNotify/', type: 'warning' },
       { id: 'feishuManage', pageKey: 'feishuManage', label: '飞书登录：连接自检 / 授权用户档案', desc: '飞书管理', path: '/feishuManage/', type: 'warning' },
       { id: 'deployVersion', pageKey: 'deployVersion', label: 'Ubuntu 部署版本：查看 / 切换 / 回滚', desc: '版本中控', path: '/deployVersion/', type: 'warning' },
@@ -215,6 +302,8 @@ const MENU_ICONS = {
   pcPlan: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 11h16"/><path d="M8 15h3M14 15h2"/>',
   mcControl: '<path d="M4 8h16v11H4z"/><path d="M8 8V6a4 4 0 0 1 8 0v2"/><path d="M9 13h6"/>',
   materialExec: '<circle cx="9" cy="7" r="3"/><path d="M4 20c0-3.2 2.5-5.5 5-5.5"/><path d="M14 11h6l-1.2 7H13.5"/><path d="M16 11V9.5"/>',
+  materialPlan: '<path d="M4 5h16v14H4z"/><path d="M8 9h8M8 12h8M8 15h5"/>',
+  transferWh: '<path d="M3 7h7l2 3h9v9H3z"/><path d="M7 19v-4h4v4"/>',
   feeRelated: '<path d="M4 19V7"/><path d="M4 19h16"/><path d="M7 16V11"/><path d="M11 16V8"/><path d="M15 16v-3"/><path d="M19 16v-6"/><circle cx="19" cy="6" r="1.4"/>',
   dataPlan: '<ellipse cx="12" cy="7" rx="7" ry="2.6"/><path d="M5 7v10c0 1.5 3.1 2.7 7 2.7s7-1.2 7-2.7V7"/><path d="M5 12c0 1.5 3.1 2.6 7 2.6s7-1.1 7-2.6"/>',
   partQuery: '<path d="m12 4 7 3.5L12 11 5 7.5 12 4Z"/><path d="m5 12 7 3.5L19 12"/><path d="m5 16.2 7 3.5 7-3.5"/>',
@@ -261,16 +350,46 @@ function findSectionTitle(groupId, sectionId) {
   return def?.sections?.find((s) => s.id === sectionId)?.title || sectionId
 }
 
+/** 旧菜单 id → 新目录 id（库表配置未改时仍能解析到新页） */
+const ITEM_ID_ALIASES = {
+  userManagePageAccess: 'accessMatrix'
+}
+
+function resolveCatalogId(id) {
+  const raw = String(id || '')
+  return ITEM_ID_ALIASES[raw] || raw
+}
+
 function buildCatalogItem(ci) {
   if (!ci || !ci.id) return null
-  const def = ITEM_CATALOG.get(ci.id)
-  if (!def) return null
-  return {
-    ...def,
-    id: ci.id,
-    label: ci.label != null ? ci.label : def.label,
-    desc: ci.desc != null ? ci.desc : def.desc
+  const catalogId = resolveCatalogId(ci.id)
+  const def = ITEM_CATALOG.get(catalogId)
+  if (def) {
+    return {
+      ...def,
+      id: def.id,
+      label: ci.label != null ? ci.label : def.label,
+      desc: ci.desc != null ? ci.desc : def.desc
+    }
   }
+  const label = ci.label != null ? String(ci.label) : ''
+  const desc = ci.desc != null ? String(ci.desc) : ''
+  if (!label.trim() && !desc.trim()) return null
+  return {
+    id: ci.id,
+    pageKey: ci.pageKey || ci.id,
+    label: label.trim() || desc.trim(),
+    desc: desc.trim() || label.trim(),
+    path: `pending:${ci.id}`,
+    type: 'info',
+    hint: '功能待开发',
+    custom: true
+  }
+}
+
+/** 菜单配置里新增、且不在代码目录中的页面。 */
+export function isCustomMenuItem(item) {
+  return !!(item && item.custom && item.id && !ITEM_CATALOG.has(item.id))
 }
 
 // —— 工具：克隆 ——
@@ -329,25 +448,31 @@ export function buildMenu(config) {
     .filter((g) => g && (g.items.length || g.sections.length))
   // 侧边栏严格以已保存配置为准：配置里没有的一级分组不再从 MENU_DEFAULT 自动挂上。
   // MENU_DEFAULT 仅作：无配置时的整树回退，以及按 id 补齐菜单项的 pageKey/path/type/hint。
-  // 例外：超管分组（系统与权限）里，目录新增但配置未收录的项自动补上，避免超管侧栏缺入口。
-  return appendMissingSuperAdminItems(built)
+  // 例外：「系统与权限」里目录新增但配置未收录的项自动补上，避免侧栏缺入口。
+  // 「物料计划 / 调拨仓」待开发树以库表 menu_config 为准，不在运行时拼装。
+  return appendMissingSystemPermItems(built)
 }
 
+/** 仍按 id 识别的系统分组（历史配置可能还带 requireSuperAdmin，已不再用于侧栏门槛） */
+const SYSTEM_PERM_GROUP_ID = 'systemPerm'
+
 /**
- * 把 MENU_DEFAULT 中 requireSuperAdmin 分组里「配置尚未收录」的菜单项追加到对应分组末尾。
+ * 把 MENU_DEFAULT「系统与权限」里配置尚未收录的菜单项追加到对应分组末尾。
  * 不新建一级分组；不改普通业务菜单的严格配置行为。
  */
-function appendMissingSuperAdminItems(built) {
+function appendMissingSystemPermItems(built) {
   if (!Array.isArray(built) || !built.length) return built
   for (const defGroup of MENU_DEFAULT) {
-    if (!defGroup?.requireSuperAdmin) continue
+    if (!defGroup || defGroup.id !== SYSTEM_PERM_GROUP_ID) continue
     const target = built.find((g) => g && g.id === defGroup.id)
     if (!target) continue
 
     const present = new Set()
     const mark = (items) => {
       for (const it of items || []) {
-        if (it?.id) present.add(it.id)
+        if (!it?.id) continue
+        present.add(it.id)
+        present.add(resolveCatalogId(it.id))
       }
     }
     if (target.sections?.length) {
@@ -378,7 +503,7 @@ function appendMissingSuperAdminItems(built) {
 
 /**
  * 生成 pageKey → {title, groupName} 的显示映射，让「权限管理」等列表与侧边栏共用同一份菜单名。
- * 仅当某 pageKey 恰好对应一个菜单项时才提供覆盖；多入口（如 userManage 三个入口共用一个 pageKey）
+ * 仅当某 pageKey 恰好对应一个菜单项时才提供覆盖；多入口（如 userManage 多个入口共用一个 pageKey）
  * 或无对应菜单项（如 modelProdSalesManager）时跳过，由调用方回退到后端目录里的默认名称。
  * title 取侧栏显示名 desc（空则退回 label），groupName 取所属子分组标题（无则退回分组标题）。
  */
@@ -411,8 +536,65 @@ export function buildPageMetaMap(config) {
 }
 
 /**
+ * 权限矩阵列：按侧栏顺序，一菜单项一列（不合并多入口）；外层分组=一级菜单名。
+ * 侧栏没有、但门户目录有的 pageKey（如产销管理）追加在末尾分组。
+ */
+export function buildMatrixPageColumns(config, pageList) {
+  const catalog = new Map()
+  for (const p of pageList || []) {
+    if (!p?.pageKey) continue
+    catalog.set(String(p.pageKey), p)
+  }
+  const menu = buildMenu(config)
+  const columns = []
+  const usedKeys = new Set()
+
+  const visit = (groupTitle, items) => {
+    const top = String(groupTitle || '其他').trim() || '其他'
+    for (const it of items || []) {
+      const pageKey = it?.pageKey ? String(it.pageKey) : ''
+      if (!pageKey || !catalog.has(pageKey)) continue
+      const colId = String(it.id || pageKey)
+      const base = catalog.get(pageKey) || {}
+      columns.push({
+        ...base,
+        colId,
+        pageKey,
+        title: String(it.desc || it.label || it.id || pageKey).trim(),
+        groupName: top
+      })
+      usedKeys.add(pageKey)
+    }
+  }
+
+  for (const g of menu) {
+    if (g.sections?.length) {
+      for (const s of g.sections) visit(g.title, s.items)
+    } else {
+      visit(g.title, g.items)
+    }
+  }
+
+  for (const p of pageList || []) {
+    const pageKey = p?.pageKey ? String(p.pageKey) : ''
+    if (!pageKey || usedKeys.has(pageKey)) continue
+    usedKeys.add(pageKey)
+    columns.push({
+      ...p,
+      colId: pageKey,
+      pageKey,
+      title: String(p.title || pageKey),
+      groupName: String(p.groupName || '其他授权')
+    })
+  }
+
+  return columns
+}
+
+/**
  * 生成「配置页」用的可编辑模型：分组增删/顺序为配置为准；子分组（二级菜单）与
- * 菜单项都按配置直接还原。菜单项只保留 {id,label,desc}。
+ * 菜单项都按配置直接还原。目录项只保留 {id,label,desc}；
+ * 自定义页面保留 pageKey，侧栏名和完整名称一并还原。打开后走「功能待开发」。
  */
 export function buildEditableGroups(config) {
   const src = config == null ? MENU_DEFAULT : (Array.isArray(config.groups) ? config.groups : [])
@@ -442,13 +624,33 @@ function editableGroup(cg) {
 }
 
 function editableItem(i) {
-  return { id: i.id, label: i.label, desc: i.desc }
+  const known = ITEM_CATALOG.has(i.id)
+  const def = known ? ITEM_CATALOG.get(i.id) : null
+  const item = {
+    id: i.id,
+    label: i.label != null ? i.label : (def ? def.label : ''),
+    desc: i.desc != null ? i.desc : (def ? def.desc : '')
+  }
+  if (!known) {
+    item.custom = true
+    item.pageKey = i.pageKey || i.id
+  }
+  return item
 }
 
 // —— 序列化 ——
 
 function serializeItem(i) {
-  return { id: i.id, label: i.label, desc: i.desc }
+  const row = { id: i.id, label: i.label, desc: i.desc }
+  const catalog = i?.id ? ITEM_CATALOG.get(i.id) : null
+  const isPending =
+    !!(i && i.custom && i.id && !ITEM_CATALOG.has(i.id)) ||
+    !!(catalog && catalog.custom)
+  if (isPending) {
+    row.pageKey = i.pageKey || catalog?.pageKey || i.id
+    row.custom = true
+  }
+  return row
 }
 
 /**

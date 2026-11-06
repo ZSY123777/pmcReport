@@ -17,15 +17,13 @@
         <header class="mc-topbar">
           <h2 class="mc-title">菜单配置</h2>
           <div class="mc-topbar-right">
-            <el-button :loading="saving" :disabled="!authIsManager" @click="addGroup">新增一级菜单</el-button>
-            <el-button :loading="saving" :disabled="!authIsManager" @click="doReset">恢复默认</el-button>
-            <el-button type="primary" :loading="saving" :disabled="!authIsManager" @click="doSave">保存生效</el-button>
+            <el-button :loading="saving" @click="addGroup">新增一级菜单</el-button>
+            <el-button :loading="saving" @click="doReset">恢复默认</el-button>
+            <el-button type="primary" :loading="saving" @click="doSave">保存生效</el-button>
           </div>
         </header>
 
-        <div v-if="!authIsManager" class="mc-forbidden">仅超级管理员可操作</div>
-
-        <div v-else v-loading="loading" class="mc-layout">
+        <div v-loading="loading" class="mc-layout">
           <section v-for="(group, gi) in groups" :key="group.id" class="mc-group">
             <div class="mc-group-head">
               <div class="mc-actions">
@@ -35,6 +33,13 @@
               <span class="mc-kind">分组</span>
               <el-input v-model="group.title" size="small" class="mc-input-title" placeholder="分组名称" />
               <span class="mc-count">{{ groupItemCount(group) }} 项</span>
+              <el-button
+                v-if="!(group.sections && group.sections.length)"
+                link
+                type="primary"
+                size="small"
+                @click="openAddPage(gi, -1)"
+              >新增页面</el-button>
               <el-button link type="primary" size="small" class="mc-add-sec" @click="addSection(gi)">新增子分组</el-button>
               <el-button link type="danger" size="small" class="mc-del" @click="deleteGroup(gi)">删除</el-button>
             </div>
@@ -48,6 +53,7 @@
                   </div>
                   <span class="mc-kind sub">子分组</span>
                   <el-input v-model="sec.title" size="small" class="mc-input-title" placeholder="子分组名称" />
+                  <el-button link type="primary" size="small" @click="openAddPage(gi, si)">新增页面</el-button>
                   <el-button link type="danger" size="small" class="mc-del" @click="deleteSection(gi, si)">删除</el-button>
                 </div>
                 <div v-for="(item, ii) in sec.items" :key="item.id" class="mc-item">
@@ -58,8 +64,10 @@
                   <span class="mc-kind">菜单</span>
                   <el-input v-model="item.label" size="small" class="mc-input-label" placeholder="完整名称（悬浮提示）" />
                   <el-input v-model="item.desc" size="small" class="mc-input-desc" placeholder="侧栏显示名" />
+                  <span v-if="isCustomMenuItem(item)" class="mc-pending">功能待开发</span>
                   <span class="mc-id">{{ item.id }}</span>
                   <el-button link type="primary" size="small" @click="openMoveForItem(gi, si, ii)">移动</el-button>
+                  <el-button v-if="isCustomMenuItem(item)" link type="danger" size="small" @click="deleteCustomItem(gi, si, ii)">删除</el-button>
                 </div>
               </div>
             </template>
@@ -72,8 +80,10 @@
                 <span class="mc-kind">菜单</span>
                 <el-input v-model="item.label" size="small" class="mc-input-label" placeholder="完整名称（悬浮提示）" />
                 <el-input v-model="item.desc" size="small" class="mc-input-desc" placeholder="侧栏显示名" />
+                <span v-if="isCustomMenuItem(item)" class="mc-pending">功能待开发</span>
                 <span class="mc-id">{{ item.id }}</span>
                 <el-button link type="primary" size="small" @click="openMoveForItem(gi, -1, ii)">移动</el-button>
+                <el-button v-if="isCustomMenuItem(item)" link type="danger" size="small" @click="deleteCustomItem(gi, -1, ii)">删除</el-button>
               </div>
             </template>
           </section>
@@ -127,13 +137,34 @@
         <el-button size="small" type="primary" @click="confirmMove">确定移动</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="addPageVisible"
+      title="新增页面"
+      width="460px"
+      :append-to-body="true"
+    >
+      <el-form label-width="108px" size="small" @submit.prevent>
+        <el-form-item label="侧栏显示名" required>
+          <el-input v-model="addPageForm.desc" placeholder="侧栏上看到的短名称" />
+        </el-form-item>
+        <el-form-item label="完整名称" required>
+          <el-input v-model="addPageForm.label" placeholder="悬浮提示里的完整说明" />
+        </el-form-item>
+      </el-form>
+      <p class="mc-dialog-src">保存后从侧栏打开，会进入「功能待开发」页面。</p>
+      <template #footer>
+        <el-button size="small" @click="addPageVisible = false">取消</el-button>
+        <el-button size="small" type="primary" @click="confirmAddPage">确定新增</el-button>
+      </template>
+    </el-dialog>
   </FileVaultAuthShell>
 </template>
 
 <script>
 import { FileVaultAuthShell, isManager as readIsManager, isEmbedInParentFrame } from '@fileVaultAuth'
 import { ArrowUp, ArrowDown } from '@element-plus/icons-vue'
-import { buildEditableGroups, serializeMenuConfig, CATALOG_ITEMS } from '@/shared/menuConfig'
+import { buildEditableGroups, serializeMenuConfig, CATALOG_ITEMS, isCustomMenuItem } from '@/shared/menuConfig'
 import { fetchMenuConfig, saveMenuConfig } from '@/shared/menuConfigApi'
 
 export default {
@@ -152,7 +183,10 @@ export default {
       moveVisible: false,
       moveSrc: null,
       moveTargetGroupId: '',
-      moveTargetSectionId: ''
+      moveTargetSectionId: '',
+      addPageVisible: false,
+      addPageTarget: null,
+      addPageForm: { label: '', desc: '' }
     }
   },
   computed: {
@@ -186,9 +220,6 @@ export default {
     authenticated(ok) {
       if (ok) this.syncAuthFromSession()
     },
-    authIsManager(ok) {
-      if (ok && this.authenticated && !this.loaded) this.load()
-    },
     moveTargetGroupId() {
       this.moveTargetSectionId = ''
     }
@@ -199,12 +230,12 @@ export default {
   methods: {
     syncAuthFromSession() {
       if (readIsManager()) this.authIsManager = true
-      if (this.authIsManager && !this.loaded) this.load()
+      if (this.authenticated && !this.loaded) this.load()
     },
     onAuthReady(payload) {
       this.authUsername = payload?.username || this.authUsername
       this.authIsManager = !!(payload?.isManager ?? readIsManager())
-      if (this.authIsManager && !this.loaded) this.load()
+      if (this.authenticated && !this.loaded) this.load()
     },
     async load() {
       this.loading = true
@@ -239,6 +270,76 @@ export default {
       arr.splice(i, 1)
       arr.splice(j, 0, t)
     },
+    isCustomMenuItem,
+    openAddPage(gi, si) {
+      this.addPageTarget = { gi, si }
+      this.addPageForm = { label: '', desc: '' }
+      this.addPageVisible = true
+    },
+    confirmAddPage() {
+      const label = String(this.addPageForm.label || '').trim()
+      const desc = String(this.addPageForm.desc || '').trim()
+      if (!desc || !label) {
+        this.$message.error('请同时填写侧栏显示名和完整名称')
+        return
+      }
+      const target = this.addPageTarget
+      const group = target ? this.groups[target.gi] : null
+      if (!group) {
+        this.$message.error('请选择要放入的分组')
+        return
+      }
+      const id = `page_${Date.now()}`
+      const item = { id, pageKey: id, label, desc, custom: true }
+      if (target.si >= 0) {
+        const sec = group.sections?.[target.si]
+        if (!sec) {
+          this.$message.error('子分组不存在')
+          return
+        }
+        if (!sec.items) sec.items = []
+        sec.items.push(item)
+      } else {
+        if (group.sections?.length) {
+          this.$message.error('该分组已有子分组，请在子分组里新增页面')
+          return
+        }
+        if (!group.items) group.items = []
+        group.items.push(item)
+      }
+      this.addPageVisible = false
+      this.$message.success('已新增页面，打开后显示「功能待开发」')
+    },
+    deleteCustomItem(gi, si, ii) {
+      const group = this.groups[gi]
+      const items = si >= 0 ? group?.sections?.[si]?.items : group?.items
+      const item = items?.[ii]
+      if (!item || !this.isCustomMenuItem(item)) return
+      const name = item.desc || item.label || item.id
+      this.$confirm(`确认删除自定义页面「${name}」？`, '删除页面', { type: 'warning' })
+        .then(() => {
+          items.splice(ii, 1)
+          this.$message.success('已删除')
+        })
+        .catch(() => {})
+    },
+    customItemsMissingText() {
+      const missing = []
+      const walk = (items) => {
+        for (const item of items || []) {
+          if (!this.isCustomMenuItem(item)) continue
+          const name = String(item.desc || item.label || item.id || '').trim() || '未命名页面'
+          if (!String(item.label || '').trim() || !String(item.desc || '').trim()) {
+            missing.push(name)
+          }
+        }
+      }
+      this.groups.forEach((g) => {
+        walk(g.items)
+        ;(g.sections || []).forEach((s) => walk(s.items))
+      })
+      return missing
+    },
     addGroup() {
       this.groups.push({ id: `custom_${Date.now()}`, title: '新分组', items: [], sections: [] })
       this.$message.success('已新增一级菜单，请重命名后再把菜单项移动进去')
@@ -260,7 +361,9 @@ export default {
       const sec = g?.sections?.[si]
       if (!sec) return
       const count = (sec.items || []).length
-      const note = count ? `其中有 ${count} 个菜单项，删除后将回到「未分组」。` : '该子分组为空。'
+      const note = count
+        ? `其中有 ${count} 个菜单项。目录菜单会回到「未分组」，自定义页面会一并删除。`
+        : '该子分组为空。'
       this.$confirm(`确认删除子分组「${sec.title}」？${note}`, '删除子分组', { type: 'warning' })
         .then(() => {
           g.sections.splice(si, 1)
@@ -278,7 +381,7 @@ export default {
       if (!g) return
       const count = this.groupItemCount(g)
       const note = count
-        ? `其中有 ${count} 个菜单项，删除后将回到「未分组」（并恢复默认名称）。`
+        ? `其中有 ${count} 个菜单项。目录菜单会回到「未分组」（并恢复默认名称），自定义页面会一并删除。`
         : '该分组为空。'
       this.$confirm(`确认删除一级菜单「${g.title}」？${note}`, '删除一级菜单', { type: 'warning' })
         .then(() => {
@@ -346,6 +449,11 @@ export default {
       this.$message.success('已移动')
     },
     async doSave() {
+      const missing = this.customItemsMissingText()
+      if (missing.length) {
+        this.$message.error(`自定义页面需同时保留侧栏显示名和完整名称：${missing.join('、')}`)
+        return
+      }
       this.saving = true
       try {
         await saveMenuConfig(serializeMenuConfig(this.groups))
@@ -402,6 +510,10 @@ export default {
 .mc-input-title { width: 150px; }
 .mc-input-label { width: 220px; }
 .mc-input-desc { width: 130px; }
+.mc-pending {
+  flex-shrink: 0; font-size: 11px; color: #8a6a2f;
+  background: #fff6e5; border-radius: 4px; padding: 1px 6px;
+}
 .mc-count { flex-shrink: 0; font-size: 12px; color: #8b9ba6; }
 .mc-id {
   flex-shrink: 0; font-size: 11px; color: #a9b7bf;

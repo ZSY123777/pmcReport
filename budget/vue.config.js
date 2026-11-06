@@ -114,6 +114,13 @@ const allPages = {
     title: '用户管理',
     chunks: ['chunk-vendors', 'chunk-common', 'userManage']
   },
+  accessMatrix: {
+    entry: 'src/pages/accessMatrix/main.js',
+    template: 'public/index.html',
+    filename: 'accessMatrix/index.html',
+    title: '权限矩阵',
+    chunks: ['chunk-vendors', 'chunk-common', 'accessMatrix']
+  },
   botNotify: {
     entry: 'src/pages/botNotify/main.js',
     template: 'public/index.html',

@@ -37,6 +37,9 @@
 
 > 在此追加本页会话中确认的规则（权限、空值语义、禁假数据、异步等）。有约定必须写进本节，勿只留在聊天记录。
 
+- **部署私信（2026-11-05）**：页内「部署私信通知」可配置收件人（人员库 username，须有飞书 `open_id`）。仅 **Ubuntu 正式环境**在切换/回滚**完成后**发飞书私信（`feishu.dm` 凭证）；Windows 本地中控不发正式私信，可用「测试私信」联调。配置落盘 `./data/deploy-notify.json`。接口：`GET/PUT /deploy/version/notify-config`、`POST /deploy/version/notify-deployed`、`POST /deploy/version/notify-test`。
+- **部署私信须含 Git 提醒**：文案为「本次文件已全部上传git」或「本次部署文件未上传git」。切换/回滚前弹窗确认；构建时 `manifest.gitFilesUploaded`（工作区干净且相对上游无未推送提交）作默认参考。
+- **私信触发路径**：① 中控页「切换/回滚」完成后前端调 `notify-deployed`；② **`ubuntu-run` 脚本部署**在重启前写入 `$DEPLOY_DIR/data/deploy-notify-pending.json`，新 poi 启动后 `DeployNotifyPendingRunner` 消费并发私信。仅 UI 切换、脚本未写 pending 时不会发。页内可「补发当前版本私信」。
 - 切换版本必须精确命中所选 `version`：jar 按名取 `poi-service.jar`；`desktop-agent.tgz` 解压后再写 `DEPLOY_VERSION.json`；成功后校验 Agent health.deployVersion。
 - **Ubuntu 第三方 Agent 精确激活脚本（主用）**：
   - `desktop-agent/scripts/activate_exact_version.sh <version>`
@@ -69,6 +72,9 @@
 
 | 日期 | 说明 |
 |------|------|
+| 2026-11-05 | ubuntu-run 部署写 pending，启动后自动发私信；页内可补发 |
+| 2026-11-05 | 部署私信增加 Git 是否已上传提醒；构建写入 gitFilesUploaded |
+| 2026-11-05 | Ubuntu 正式环境切换/回滚完成后飞书私信；收件人可配置 |
 | 2026-10-15 | 版本列表按构建时间倒序；版本号不再按字符串排序 |
 | 2026-10-15 | 修复 activate-exact-version.ps1 无 BOM 导致切换 ParseException |
 | 2026-10-14 | 精确激活脚本；修复切换错位（jar 选取 / Agent 版本标记） |

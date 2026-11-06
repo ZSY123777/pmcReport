@@ -13,6 +13,7 @@ import com.poi.portal.PortalPageCatalog;
 import com.poi.schema.SysBizAuditService;
 import com.poi.service.FileVaultAuthService;
 import com.poi.service.PortalAccessService;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,7 +22,6 @@ import org.springframework.util.StringUtils;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 public class PortalAccessServiceImpl implements PortalAccessService {
 
@@ -47,9 +48,15 @@ public class PortalAccessServiceImpl implements PortalAccessService {
     private SysBizAuditService bizAuditService;
 
     private void requireManager(String actor) {
-        if (!StringUtils.hasText(actor) || !fileVaultAuthService.isManager(actor.trim())) {
-            throw new IllegalArgumentException("无权管理页面可见性，仅超级管理员可操作");
+        if (!StringUtils.hasText(actor)) {
+            throw new IllegalArgumentException("请先登录");
         }
+        String name = actor.trim();
+        // 超管或拥有「权限矩阵」pageKey 均可改角色菜单
+        if (fileVaultAuthService.isManager(name) || userHasPageKey(name, "accessMatrix")) {
+            return;
+        }
+        throw new IllegalArgumentException("无权管理页面可见性，请先在权限矩阵授权");
     }
 
     @Override
@@ -195,14 +202,25 @@ public class PortalAccessServiceImpl implements PortalAccessService {
     }
 
     private void saveRolePagesInternal(Long roleId, List<String> pageKeys) {
-        Set<String> allowed = new HashSet<>(PortalPageCatalog.allPageKeys());
+        Set<String> allowed = PortalPageCatalog.allAssignablePageKeys();
         rolePageMapper.delete(new LambdaQueryWrapper<PortalRolePage>().eq(PortalRolePage::getRoleId, roleId));
-        if (pageKeys == null) return;
+        if (pageKeys == null) {
+            log.info("saveRolePages roleId={} cleared all pages", roleId);
+            return;
+        }
         LinkedHashSet<String> uniq = new LinkedHashSet<>();
+        List<String> dropped = new ArrayList<>();
         for (String k : pageKeys) {
             String key = String.valueOf(k == null ? "" : k).trim();
-            if (key.isEmpty() || !allowed.contains(key)) continue;
+            if (key.isEmpty()) continue;
+            if (!allowed.contains(key)) {
+                dropped.add(key);
+                continue;
+            }
             uniq.add(key);
+        }
+        if (!dropped.isEmpty()) {
+            log.warn("saveRolePages roleId={} dropped unknown pageKeys={}", roleId, dropped);
         }
         for (String key : uniq) {
             PortalRolePage row = new PortalRolePage();
@@ -211,6 +229,7 @@ public class PortalAccessServiceImpl implements PortalAccessService {
             row.setCanView(true);
             rolePageMapper.insert(row);
         }
+        log.info("saveRolePages roleId={} saved={} dropped={}", roleId, uniq.size(), dropped.size());
     }
 
     @Override

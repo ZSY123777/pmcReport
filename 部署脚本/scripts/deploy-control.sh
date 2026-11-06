@@ -140,6 +140,7 @@ if releases.is_dir():
             'version': d.name,
             'builtAt': meta.get('builtAt', ''),
             'gitCommit': meta.get('gitCommit', ''),
+            'gitFilesUploaded': meta.get('gitFilesUploaded'),
             'builtBy': meta.get('builtBy', ''),
             'hasAgent': (d / 'desktop-agent.tgz').is_file(),
             'hasFrontend': (d / 'dist.zip').is_file(),

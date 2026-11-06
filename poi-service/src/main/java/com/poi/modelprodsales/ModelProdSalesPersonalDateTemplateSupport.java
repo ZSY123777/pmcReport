@@ -255,6 +255,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
 
             applyColumnWidths(sheet, cols, bizCol);
             ModelProdSalesTemplateFormats.applyTextColumnDefaults(sheet, 0, cols.fixedCount);
+            com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(sheet);
 
             wb.write(bos);
             return new DateTemplateBuildResult(bos.toByteArray(), unmatched);
@@ -303,6 +304,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             realigned = true;
         }
         reapplyFillColumnOutline(sheet, cols);
+        com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(sheet);
         return realigned;
     }
 
@@ -517,6 +519,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
 
             applyColumnWidths(sheet, cols, bizCol);
             ModelProdSalesTemplateFormats.applyTextColumnDefaults(sheet, 0, cols.fixedCount);
+            com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(sheet);
             wb.write(bos);
             return bos.toByteArray();
         }

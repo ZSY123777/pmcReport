@@ -24,9 +24,7 @@
           </div>
         </header>
 
-        <div v-if="!authIsManager" class="fm-forbidden">仅超级管理员可管理</div>
-
-        <div v-else class="fm-layout">
+        <div class="fm-layout">
           <div class="fm-tabs">
             <button
               type="button"
@@ -213,13 +211,13 @@ const userTotal = ref(0)
 let usersLoaded = false
 
 async function onAuthReady() {
-  if (authIsManager.value) {
+  if (authenticated.value) {
     await reloadAll()
   }
 }
 
 async function reloadAll() {
-  if (!authIsManager.value) return
+  if (!authenticated.value) return
   loading.value = true
   try {
     overview.value = await fetchOverview()

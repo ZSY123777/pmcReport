@@ -1,10 +1,13 @@
 package com.poi.portal;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 管理中心可授权页面目录（与前端 Main.vue pageKey 对齐）。
@@ -46,7 +49,10 @@ public final class PortalPageCatalog {
         add(list, "arrivePlanFill", "到料计划展开", "其他", "/arrivePlanFill/");
         add(list, "bomCalc", "替代组分组", "其他", "/bomCalc");
         add(list, "gapSwap", "GAP Swap", "其他", "/gapSwap");
-        add(list, "userManage", "用户管理", "系统与权限", "/userManage/");
+        add(list, "userManage", "账号管理", "系统与权限", "/userManage/?tab=accounts");
+        add(list, "userManageOutth", "外发泰国权限", "系统与权限", "/userManage/?tab=outTH");
+        add(list, "accessMatrix", "权限矩阵", "系统与权限", "/accessMatrix/");
+        add(list, "menuConfig", "菜单配置", "系统与权限", "/menuConfig/");
         add(list, "botNotify", "机器人配置", "系统与权限", "/botNotify/");
         add(list, "feishuManage", "飞书管理", "系统与权限", "/feishuManage/");
         add(list, "deployVersion", "版本中控", "系统与权限", "/deployVersion/");
@@ -55,11 +61,38 @@ public final class PortalPageCatalog {
         return Collections.unmodifiableList(list);
     }
 
+    /**
+     * 项目价值分析等页面由 pva-service 提供目录，但角色勾选仍写入本库 portal_role_page。
+     * 保存时必须放行，否则矩阵一保存就会把已有 pva* 权限静默清掉。
+     */
+    public static List<String> externalAssignablePageKeys() {
+        return Arrays.asList(
+                "pvaUpload",
+                "pvaAutoFetch",
+                "pvaReport",
+                "pvaDashboard",
+                "pvaProjectList",
+                "pvaInventoryEdit",
+                "pvaBottleneckDetail",
+                "pvaDemandSummary",
+                "pvaProdDemandPlan",
+                "pvaProdDemandPlanPersonal",
+                "pvaOpoEdit"
+        );
+    }
+
     public static List<String> allPageKeys() {
         List<String> keys = new ArrayList<>();
         for (Map<String, Object> p : allPages()) {
             keys.add(String.valueOf(p.get("pageKey")));
         }
+        return keys;
+    }
+
+    /** 角色菜单矩阵可勾选并落库的全部 pageKey（本服务目录 + PVA 外置目录）。 */
+    public static Set<String> allAssignablePageKeys() {
+        LinkedHashSet<String> keys = new LinkedHashSet<>(allPageKeys());
+        keys.addAll(externalAssignablePageKeys());
         return keys;
     }
 

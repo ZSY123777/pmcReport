@@ -3,11 +3,15 @@ package com.poi.modelprodsales.integrate;
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import com.poi.modelprodsales.ModelProdSalesPercentSupport;
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.DataFormat;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
 
 /**
  * 将「项目汇总」动态列文本数字收成真正数值（"-" / 空 → 空白），
@@ -23,6 +27,13 @@ public final class ModelProdSalesProjectSummaryNumericCoerce {
         if (sheet == null) {
             return;
         }
+        Workbook wb = sheet.getWorkbook();
+        CellStyle thousandStyle = null;
+        if (wb != null) {
+            thousandStyle = wb.createCellStyle();
+            DataFormat df = wb.createDataFormat();
+            thousandStyle.setDataFormat(df.getFormat(ModelProdSalesExcelUtils.NUM_FORMAT_THOUSAND_DASH));
+        }
         int headerRow0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
         int fixed = ModelProdSalesHeaderCatalog.fillFixedCount();
         int bizCol = ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
@@ -35,20 +46,49 @@ public final class ModelProdSalesProjectSummaryNumericCoerce {
             String biz = ModelProdSalesCellReader.read(sheet, r, bizCol);
             boolean percent = ModelProdSalesPercentSupport.isPercentBiz(biz);
             short last = row.getLastCellNum();
-            if (last < fixed) {
+            if (last <= 0) {
                 continue;
             }
-            for (int c = fixed; c < last; c++) {
+            for (int c = 0; c < last; c++) {
                 Cell cell = row.getCell(c);
                 if (cell == null) {
                     continue;
                 }
-                coerceCell(cell, percent);
-                if (percent) {
-                    ModelProdSalesPercentSupport.applyYieldIntegerDisplay(cell);
+                if (c >= fixed) {
+                    coerceCell(cell, percent);
+                    if (percent) {
+                        ModelProdSalesPercentSupport.applyYieldIntegerDisplay(cell);
+                    } else if (thousandStyle != null && cell.getCellType() == CellType.NUMERIC) {
+                        applyThousandKeepOther(cell, thousandStyle);
+                    }
+                } else if (thousandStyle != null && isInventoryFixedCol(c)
+                        && cell.getCellType() == CellType.NUMERIC) {
+                    applyThousandKeepOther(cell, thousandStyle);
                 }
             }
         }
+    }
+
+    private static boolean isInventoryFixedCol(int col0) {
+        return col0 == ModelProdSalesLayout.colLastMonthOpen()
+                || col0 == ModelProdSalesLayout.colWipModule()
+                || col0 == ModelProdSalesLayout.colModuleStock()
+                || col0 == ModelProdSalesLayout.colVimStock()
+                || col0 == ModelProdSalesLayout.colOpenSalesPo();
+    }
+
+    private static void applyThousandKeepOther(Cell cell, CellStyle thousandTemplate) {
+        if (cell == null || thousandTemplate == null || cell.getSheet() == null) {
+            return;
+        }
+        Workbook wb = cell.getSheet().getWorkbook();
+        CellStyle src = cell.getCellStyle();
+        CellStyle copy = wb.createCellStyle();
+        if (src != null) {
+            copy.cloneStyleFrom(src);
+        }
+        copy.setDataFormat(thousandTemplate.getDataFormat());
+        cell.setCellStyle(copy);
     }
 
     private static void coerceCell(Cell cell, boolean percent) {

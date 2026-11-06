@@ -90,12 +90,11 @@ public class PortalAccessController {
     }
 
     @PutMapping("/roles/{id}/pages")
-    @SuppressWarnings("unchecked")
     public Result<?> saveRolePages(@PathVariable("id") Long id,
                                    @RequestBody Map<String, Object> body,
                                    HttpServletRequest request) {
         try {
-            List<String> pageKeys = body == null ? null : (List<String>) body.get("pageKeys");
+            List<String> pageKeys = extractStringList(body == null ? null : body.get("pageKeys"));
             portalAccessService.saveRolePages(username(request), id, pageKeys);
             return Result.success("已保存角色页面权限");
         } catch (IllegalArgumentException e) {
@@ -104,6 +103,20 @@ public class PortalAccessController {
             log.warn("save role pages failed", e);
             return Result.error(ApiMessageUtils.toUserMessage(e));
         }
+    }
+
+    private static List<String> extractStringList(Object raw) {
+        if (raw == null) return null;
+        if (!(raw instanceof List)) {
+            throw new IllegalArgumentException("pageKeys 格式错误");
+        }
+        List<String> out = new java.util.ArrayList<>();
+        for (Object item : (List<?>) raw) {
+            if (item == null) continue;
+            String s = String.valueOf(item).trim();
+            if (!s.isEmpty()) out.add(s);
+        }
+        return out;
     }
 
     @GetMapping("/user-roles")

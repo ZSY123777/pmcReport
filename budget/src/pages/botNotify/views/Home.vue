@@ -24,9 +24,7 @@
           </div>
         </header>
 
-        <div v-if="!authIsManager" class="bn-forbidden">仅超级管理员可配置</div>
-
-        <div v-else v-loading="loading" class="bn-layout">
+        <div v-loading="loading" class="bn-layout">
           <div class="bn-tabs">
             <button
               type="button"
@@ -1436,7 +1434,7 @@ function insertToken(token) {
 }
 
 async function onAuthReady() {
-  if (authIsManager.value) await load()
+  if (authenticated.value) await load()
 }
 
 function openRecordsTab() {

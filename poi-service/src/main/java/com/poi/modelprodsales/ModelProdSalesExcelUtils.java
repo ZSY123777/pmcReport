@@ -27,7 +27,10 @@ public final class ModelProdSalesExcelUtils {
         return ".xlsx";
     }
 
-    /** 千分位；正数 70、负数 -70、0 显示为 "-" */
+    /**
+     * 千分位整数（非百分比）：正/负均带千分位，不显示小数点；0 显示为 "-"。
+     * 百分比行仍走 {@link ModelProdSalesPercentSupport} 的 0% 格式。
+     */
     public static final String NUM_FORMAT_THOUSAND_DASH = "#,##0;-#,##0;\"-\"";
 
     public static String formatBytes(long bytes) {

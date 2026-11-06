@@ -1,6 +1,7 @@
 export { default as AccountsPanel } from './components/AccountsPanel.vue'
 export { default as OutThRolesPanel } from './components/OutThRolesPanel.vue'
 export { default as PageAccessPanel } from './components/PageAccessPanel.vue'
+export { default as AccessMatrixPanel } from './components/AccessMatrixPanel.vue'
 export {
   OUT_TH_ROLE_OPTIONS,
   OUT_TH_ROLE_PERM_ROLE_LABELS,

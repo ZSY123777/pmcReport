@@ -143,3 +143,20 @@ export function markDeployVersionFailed(version) {
 export function deleteDeployVersion(version) {
   return call(authAxios.post(`${BASE}/delete`, { version }), '删除版本失败')
 }
+
+export function fetchDeployNotifyConfig() {
+  return call(authAxios.get(`${BASE}/notify-config`), '加载部署私信配置失败')
+}
+
+export function saveDeployNotifyConfig(payload) {
+  return call(authAxios.put(`${BASE}/notify-config`, payload || {}), '保存部署私信配置失败')
+}
+
+/** 切换/回滚完成后通知；Ubuntu 正式环境才会真正发私信 */
+export function notifyDeployDeployed(payload) {
+  return call(authAxios.post(`${BASE}/notify-deployed`, payload || {}), '部署私信失败')
+}
+
+export function testDeployNotify() {
+  return call(authAxios.post(`${BASE}/notify-test`, {}), '测试私信失败')
+}

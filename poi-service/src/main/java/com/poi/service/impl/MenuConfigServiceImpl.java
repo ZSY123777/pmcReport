@@ -5,8 +5,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.poi.entity.MenuConfig;
 import com.poi.mapper.MenuConfigMapper;
-import com.poi.service.FileVaultAuthService;
 import com.poi.service.MenuConfigService;
+import com.poi.service.PortalAccessService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -24,11 +24,11 @@ public class MenuConfigServiceImpl implements MenuConfigService {
     private MenuConfigMapper menuConfigMapper;
 
     @Autowired
-    private FileVaultAuthService fileVaultAuthService;
+    private PortalAccessService portalAccessService;
 
     private void requireManager(String actor) {
-        if (!StringUtils.hasText(actor) || !fileVaultAuthService.isManager(actor.trim())) {
-            throw new IllegalArgumentException("无权管理菜单配置，仅超级管理员可操作");
+        if (!StringUtils.hasText(actor) || !portalAccessService.userHasPageKey(actor.trim(), "menuConfig")) {
+            throw new IllegalArgumentException("无权管理菜单配置，请先在权限矩阵授权「菜单配置」");
         }
     }
 

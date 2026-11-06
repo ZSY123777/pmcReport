@@ -14,4 +14,7 @@ public interface FeishuOauthUserMapper extends BaseMapper<FeishuOauthUser> {
 
     @Select("SELECT TOP 1 * FROM feishu_oauth_user WHERE union_id = #{unionId}")
     FeishuOauthUser selectByUnionId(@Param("unionId") String unionId);
+
+    @Select("SELECT TOP 1 * FROM feishu_oauth_user WHERE vault_user_id = #{vaultUserId} ORDER BY id DESC")
+    FeishuOauthUser selectByVaultUserId(@Param("vaultUserId") Long vaultUserId);
 }

@@ -3,7 +3,7 @@
     <div class="fv-auth-shell" :class="{ 'is-locked': !authenticated }">
       <div class="fv-auth-shell-body">
         <header v-if="effectiveShowHeader" class="page-header">
-          <h1 class="title">{{ title }}</h1>
+          <h1 v-if="title" class="title">{{ title }}</h1>
           <div v-if="$slots['header-leading']" class="header-leading">
             <slot name="header-leading" />
           </div>
@@ -107,7 +107,9 @@
       </div>
       <div v-else class="auth-gate-card">
         <div class="auth-gate-brand">
-          <div class="auth-gate-mark">PMC</div>
+          <div class="auth-gate-mark" aria-hidden="true">
+            <img class="auth-gate-mark-img" src="/brand/logo-128.png" alt="" width="56" height="56" draggable="false" />
+          </div>
           <h1 class="auth-gate-title">{{ loginTitle }}</h1>
         </div>
 
@@ -1191,12 +1193,12 @@ defineExpose({ tryRestoreSession, handleLogout })
 .user-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 8px 4px 4px;
+  gap: 6px;
+  padding: 2px 6px 2px 2px;
   border-radius: 999px;
   cursor: pointer;
   color: #64748b;
-  font-size: 13px;
+  font-size: 12px;
   border: 1px solid transparent;
   transition: background 0.15s, border-color 0.15s;
 }
@@ -1208,8 +1210,8 @@ defineExpose({ tryRestoreSession, handleLogout })
 
 .user-avatar,
 .user-avatar-img {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   object-fit: cover;
   flex-shrink: 0;
@@ -1218,7 +1220,7 @@ defineExpose({ tryRestoreSession, handleLogout })
 .user-avatar {
   background: linear-gradient(135deg, #0d9488, #14b8a6);
   color: #fff;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -1243,7 +1245,7 @@ defineExpose({ tryRestoreSession, handleLogout })
 }
 
 .user-role {
-  font-size: 11px;
+  font-size: 10px;
   color: #0f766e;
   letter-spacing: 0.02em;
 }
@@ -1364,17 +1366,24 @@ defineExpose({ tryRestoreSession, handleLogout })
 }
 
 .auth-gate-mark {
-  display: inline-block;
-  font-family: 'Orbitron', 'Sora', sans-serif;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.28em;
-  color: var(--gate-accent);
-  margin-bottom: 14px;
-  padding: 4px 10px;
-  border: 1px solid rgba(62, 224, 197, 0.35);
-  border-radius: 999px;
-  background: rgba(62, 224, 197, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  margin: 0 0 14px;
+  padding: 0;
+  border: none;
+  border-radius: 16px;
+  background: transparent;
+  overflow: hidden;
+}
+
+.auth-gate-mark-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .auth-gate-title {
