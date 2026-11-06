@@ -24,11 +24,14 @@
             :exporting="exporting"
             :importing="importing"
             :marking-all="markingAll"
+            :submitting-modified="submittingModified"
+            :modified-count="modifiedCount"
             :has-rows="rows.length > 0"
             :can-edit="effectiveCanEdit"
             @load="load"
             @export="exportExcel"
             @import="onImportPick"
+            @submit-modified="submitModified"
             @mark-all="markAll"
           />
 
@@ -98,7 +101,8 @@ import {
   importInventoryEdit,
   listInventoryEdit,
   markAllInventoryEdit,
-  saveInventoryEdit
+  saveInventoryEdit,
+  submitModifiedInventoryEdit
 } from '../api/pva'
 import { isEditableColumnField } from '../constants/editableColumns'
 import { currentMc, loadMcScope } from '../../pvaShared/mc'
@@ -135,6 +139,7 @@ export default {
       exportSaveCount: 0,
       importing: false,
       markingAll: false,
+      submittingModified: false,
       error: '',
       keyword: '',
       keywordQ: '',
@@ -204,6 +209,9 @@ export default {
     dirtyCount() {
       return this.rows.filter((row) => row._dirty).length
     },
+    modifiedCount() {
+      return this.rows.filter((row) => Object.keys(this.buildChangedFields(row)).length > 0).length
+    },
     importResultTitle() {
       const data = this.lastImport || {}
       const updated = data.updated || 0
@@ -223,7 +231,7 @@ export default {
       return 'info'
     },
     pageBusy() {
-      return this.exporting || this.savingBeforeExport || this.importing || this.markingAll
+      return this.exporting || this.savingBeforeExport || this.importing || this.markingAll || this.submittingModified
     },
     busyText() {
       if (this.savingBeforeExport) {
@@ -231,6 +239,7 @@ export default {
       }
       if (this.exporting) return '正在生成 Excel，请稍候…'
       if (this.importing) return '正在导入 Excel…'
+      if (this.submittingModified) return '正在提交修改…'
       if (this.markingAll) return '正在提交全部…'
       if (this.loading) return '正在加载数据…'
       return '处理中…'
@@ -295,7 +304,7 @@ export default {
       } else {
         next[field] = values
       }
-      this.columnFilters = { ...pruneColumnFilters(this.keywordFilteredRows, next) }
+      this.columnFilters = pruneColumnFilters(this.keywordFilteredRows, next)
       this.page = 1
     },
     beginEdit(row, col) {
@@ -453,6 +462,55 @@ export default {
         this.applyDerived(row, res.data?.data || {})
         this.syncRowBaseline(row)
       }))
+    },
+    rowsWithFieldChanges() {
+      return this.rows.filter((row) => Object.keys(this.buildChangedFields(row)).length > 0)
+    },
+    async submitModified() {
+      const mc = currentMc()
+      if (!mc) {
+        ElMessage.warning('未登录，无法提交')
+        return
+      }
+      const changedRows = this.rowsWithFieldChanges()
+      if (!changedRows.length) {
+        ElMessage.warning('没有未提交的修改（黄列与加载时一致）')
+        return
+      }
+      try {
+        await ElMessageBox.confirm(
+          `将提交 ${changedRows.length} 行已修改的黄列，并仅将这些行标为「已更新」。`,
+          '提交修改',
+          { type: 'info', confirmButtonText: '提交', cancelButtonText: '取消' }
+        )
+      } catch {
+        return
+      }
+      this.submittingModified = true
+      try {
+        const payload = changedRows.map((row) => this.buildMarkAllRow(row))
+        const res = await submitModifiedInventoryEdit(this.versionNo, payload)
+        const data = res.data?.data || {}
+        const importN = data.import?.updated ?? data.updated ?? 0
+        const importUnchanged = data.import?.unchanged ?? 0
+        const updatedRows = data.import?.updatedRows || []
+        const updatedHint = updatedRows.length
+          ? `（${updatedRows.slice(0, 8).join('、')}${updatedRows.length > 8 ? '…' : ''}）`
+          : ''
+        if (payload.length > 0 && importN === 0) {
+          ElMessage.warning(
+            `提交 0 行改动（${importUnchanged || payload.length} 行与数据库一致）。` +
+              '若项目不对，请确认黄列「项目」已改且您仍是原项目 MC。'
+          )
+        } else {
+          ElMessage.success(`已提交 ${importN} 行修改${updatedHint}`)
+        }
+        await this.load()
+      } catch (e) {
+        ElMessage.error(e.response?.data?.message || e.message || '提交修改失败')
+      } finally {
+        this.submittingModified = false
+      }
     },
     async markAll() {
       const mc = currentMc()

@@ -4,6 +4,8 @@ import com.pva.PvaMcScope;
 import com.pva.excel.CellValues;
 import com.pva.excel.ColumnDef;
 import com.pva.excel.PvaExportStyles;
+import com.pva.excel.PvaInventoryExportColumnOutline;
+import com.pva.excel.PvaOpoExportColumnOutline;
 import com.pva.excel.PvaOriginalLayout;
 import com.pva.excel.PvaStockKind;
 import com.pva.excel.PvaTableRegistry;
@@ -461,6 +463,14 @@ public class PvaReportService {
         return rows;
     }
 
+    /** 仅对指定行做与维护页/导出一致的内存补全，不加载整表。 */
+    public void enrichInventoryEditRowMaps(List<Map<String, Object>> rows, String versionNo, boolean forExport) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        enrichDetailRows("inventory", rows, versionNo, forExport);
+    }
+
     /**
      * OPO MC 维护页：读库后补项目，再按 MC/PC 过滤（逻辑与库存维护一致）。
      */
@@ -485,6 +495,14 @@ public class PvaReportService {
         rows = filterRowsByStockRole(rows, restrictMc, true);
         PvaOpoEditService.sortForeignSubmitFirst(rows);
         return rows;
+    }
+
+    /** 仅对指定 OPO 行做与维护页/导出一致的内存补全。 */
+    public void enrichOpoEditRowMaps(List<Map<String, Object>> rows, String versionNo, boolean forExport) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        enrichDetailRows("opo", rows, versionNo, forExport);
     }
 
     private List<Map<String, Object>> loadOpoRowsRaw(String versionNo, String restrictMc) {
@@ -1200,8 +1218,18 @@ public class PvaReportService {
                         outlineIntegerAmounts);
             }
         }
+        if ("inventory".equals(data.reportKey)) {
+            capInventoryNarrowColumns(headers, widths);
+        }
         applyColumnWidths(sheet, colCount, widths);
-        sheet.createFreezePane(0, headerRowIndex + 1);
+        int freezeColSplit = 0;
+        if ("inventory".equals(data.reportKey) && !headers.isEmpty()) {
+            PvaInventoryExportColumnOutline.apply(sheet, headers);
+            freezeColSplit = PvaInventoryExportColumnOutline.freezeColSplit(headers);
+        } else if ("opo".equals(data.reportKey) && !headers.isEmpty()) {
+            PvaOpoExportColumnOutline.apply(sheet, headers);
+        }
+        sheet.createFreezePane(freezeColSplit, headerRowIndex + 1);
         if (!headers.isEmpty() && !data.rows.isEmpty()) {
             sheet.setAutoFilter(new CellRangeAddress(headerRowIndex, headerRowIndex + data.rows.size(),
                     0, headers.size() - 1));
@@ -1811,7 +1839,7 @@ public class PvaReportService {
         String text = toPlainText(value);
         cell.setCellValue(text);
         cell.setCellStyle(highlight ? styles.editableText : styles.text(band));
-        if (!skipContentWidth(header)) {
+        if (!skipContentWidth(header) && !isInventoryNarrowColumn(header)) {
             noteWidth(widths, col, text);
         }
     }
@@ -2210,6 +2238,25 @@ public class PvaReportService {
         }
     }
 
+    /** 库存明细：备注和长描述不按单元格内容撑开。 */
+    private static void capInventoryNarrowColumns(List<String> headers, int[] widths) {
+        if (headers == null || widths == null) {
+            return;
+        }
+        for (int i = 0; i < headers.size() && i < widths.length; i++) {
+            if (isInventoryNarrowColumn(headers.get(i))) {
+                widths[i] = Math.min(widths[i] == 0 ? 12 : widths[i], 12);
+            }
+        }
+    }
+
+    private static boolean isInventoryNarrowColumn(String header) {
+        return "备注".equals(header)
+                || "消耗原因备注".equals(header)
+                || "物料组描述".equals(header)
+                || "TOP1机种描述".equals(header);
+    }
+
     private static void applyColumnWidths(Sheet sheet, int colCount, int[] widths) {
         for (int i = 0; i < colCount; i++) {
             int chars = i < widths.length ? widths[i] : 10;
@@ -2559,7 +2606,7 @@ public class PvaReportService {
         Map<String, String> categoryDescByFieldCat = loadCategoryDescByFieldAndCategory();
         Map<String, String> ownershipByPlantWh = loadOwnershipByPlantWarehouse();
         Map<String, Map<String, String>> projectInfos = loadProjectInfos();
-        BomTop1Lookup bomTop1Lookup = "inventory".equals(reportKey)
+        BomTop1Lookup bomTop1Lookup = "inventory".equals(reportKey) || "opo".equals(reportKey)
                 ? loadBomTop1Lookup(versionNo, partNos) : null;
         Map<String, Set<String>> distinctProjectsByMaterial = "inventory".equals(reportKey)
                 ? loadDistinctProjectsByMaterial(versionNo, partNos, uploadedProjects, rows) : Collections.emptyMap();
@@ -2616,7 +2663,12 @@ public class PvaReportService {
             }
             if ("opo".equals(reportKey)) {
                 row.put("项目号", firstNonEmpty(resolvedNo, isBlankOrNa(storedNo) ? "" : storedNo));
-                row.put("是否取消", firstNonEmpty(row.get("CancelFlag"), row.get("是否取消")));
+                String cancelFlag = firstNonEmpty(row.get("CancelFlag"), row.get("是否取消"));
+                if (isBlankOrNa(cancelFlag)) {
+                    cancelFlag = "无法取消";
+                }
+                row.put("是否取消", cancelFlag);
+                row.put("CancelFlag", cancelFlag);
                 row.put("备注", firstNonEmpty(row.get("McRemark"),
                         firstNonEmpty(row.get("Remark"), row.get("备注"))));
                 row.put("采购回复", firstNonEmpty(row.get("PurchaseReply"), row.get("采购回复")));
@@ -2639,6 +2691,14 @@ public class PvaReportService {
                         firstNonEmpty(row.get("PurchaseOrder"), row.get("采购订单"))).trim();
                 row.put("是否策略", opoStrategyFlag(purchaseOrder));
                 applyOpoCategoryFields(row, opoCategoryCtx);
+                BomTop1Info opoTop1 = resolveBomTop1(
+                        bomTop1Lookup, normalizePartNo(partNo), resolvedNo, projectName);
+                if (opoTop1 != null && !opoTop1.model.isEmpty()) {
+                    java.math.BigDecimal demand = opoTop1.demand == null
+                            ? java.math.BigDecimal.ZERO : opoTop1.demand;
+                    row.put("总需求 TOP1 项目（6个月）",
+                            opoTop1.model + " " + demand.stripTrailingZeros().toPlainString());
+                }
             } else {
                 String plant = stringValue(row.get("Plant")).trim();
                 String warehouse = stringValue(row.get("StorageLocation")).trim();

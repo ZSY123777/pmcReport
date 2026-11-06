@@ -34,6 +34,27 @@ class BnModelGapCalculatorTest {
     }
 
     @Test
+    void orderGapUsesPlanFactoryColumnsOnce() {
+        Map<String, Object> rd1000 = invRow("MAIN", "1000", "RD", 10);
+        rd1000.put("RdOpr", BigDecimal.valueOf(4));
+        Map<String, Object> rd5000 = invRow("MAIN", "5000", "RD", 900);
+        rd5000.put("RdOpr", BigDecimal.valueOf(80));
+        BnIntegrateValues values = loadValues(List.of(), List.of(rd1000, rd5000));
+        BnPeriodQtyValues periodQty = loadPeriodQty(List.of());
+        List<BnModelGapCalculator.ModelDemand> demands = List.of(
+                new BnModelGapCalculator.ModelDemand("M1", "CB", 0, BigDecimal.ZERO, BigDecimal.ZERO),
+                new BnModelGapCalculator.ModelDemand("M2", "CB", 0, BigDecimal.ZERO, BigDecimal.ZERO));
+        Map<String, BigDecimal> narrow = BnModelGapCalculator.orderGapByPeriod(
+                null, values, periodQty, BnDemandSummaryValues.load(emptyJdbc()), demands,
+                "1000", "MAIN", List.of("W1"), List.of("MAIN"), false, 5);
+        Map<String, BigDecimal> broad = BnModelGapCalculator.orderGapByPeriod(
+                null, values, periodQty, BnDemandSummaryValues.load(emptyJdbc()), demands,
+                "5000", "MAIN", List.of("W1"), List.of("MAIN"), false, 5);
+        assertEquals(0, new BigDecimal("14").compareTo(narrow.get("W1")));
+        assertEquals(0, new BigDecimal("994").compareTo(broad.get("W1")));
+    }
+
+    @Test
     void orderGapWithoutDemandIsStockOnly() {
         BnIntegrateValues values = loadValues(List.of(altRow("MAIN", "G1")),
                 List.of(invRow("MAIN", "1000", "RD", 7)));

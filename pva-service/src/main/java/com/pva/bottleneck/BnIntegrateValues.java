@@ -694,13 +694,33 @@ public final class BnIntegrateValues {
         return nz(invByPnKind.get(invKey(parentPn, "STK")));
     }
 
-    /** 分机种替代料各行：仅该料号线边库存，不合并大替代组。 */
+    /** 分机种替代料各行：仅该料号 RD 线边库存，不合并大替代组。 */
     public BigDecimal stockRdStkLine(String pn, String factory) {
-        return stockRdStkSingle("", "", pn, factory);
+        return stockRdStkSingle(pn, factory);
+    }
+
+    /** MFG 线边数量，不再判 DO（调用方已按块内机种判过）。 */
+    public BigDecimal stockMfgQty(String pn, String factory) {
+        return stockMfgStkSingle(pn, BnOutLayout.normalizePlant(factory));
+    }
+
+    public BigDecimal stockMfgStkLine(String model, String planProc, String pn, String factory) {
+        if (!isDoForStock(model, planProc, pn)) {
+            return BigDecimal.ZERO;
+        }
+        return stockMfgStkSingle(pn, factory);
     }
 
     public BigDecimal stockRdOprLine(String model, String pn) {
         return stockRdOprAllSingle(model, pn);
+    }
+
+    public BigDecimal stockRdOprLine(String model, String pn, String planFactory) {
+        return stockRdOprAllSingle(model, pn, planFactory);
+    }
+
+    public BigDecimal stockOpoLine(String model, String pn, String planFactory) {
+        return stockOpoAllSingle(model, pn, planFactory);
     }
 
     public BigDecimal stockOpoLine(String model, String pn) {
@@ -719,26 +739,106 @@ public final class BnIntegrateValues {
         return stockOpoAll("", pn);
     }
 
-    /** RD库存-1000/2000/5000：对应工厂库存数量求和（全线边）?禁用库存；大替代组合计组内各料?*/
+    /** RD库存列：对应工厂 RD 线边 − 禁用；大替代组合计组内各料。MFG 见 {@link #stockMfgStkPlants}。 */
     public BigDecimal stockRdStk(String model, String pn, String factory) {
         if (!hasAltGroupSiblings(pn)) {
-            return stockRdStkSingle(model, "", pn, factory);
+            return stockRdStkSingle(pn, factory);
         }
         BigDecimal sum = BigDecimal.ZERO;
         for (String member : altGroupMembers(pn)) {
-            sum = sum.add(stockRdStkSingle(model, "", member, factory));
+            sum = sum.add(stockRdStkSingle(member, factory));
         }
         return sum;
     }
 
-    /** 可用 RD 库存 = RD 线边 − 禁用；是否 DO=是 时再加同厂 MFG 线边库存。 */
-    private BigDecimal stockRdStkSingle(String model, String planProc, String pn, String factory) {
-        BigDecimal gross = nz(factoryStockQty.get(factoryStockKey(pn, factory)));
-        if (isDoForStock(model, planProc, pn)) {
-            gross = gross.add(nz(stockQty.get(stockKey(pn, factory, "MFG", "STK"))));
+    /** 单个料号的 RD 列，不把大替代组其它料再加一遍。 */
+    public BigDecimal stockRdStkPlantsLine(String pn, String planFactory, List<String> columnPlants) {
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String fac : BnOutLayout.filterPlantsForPlan(planFactory, columnPlants)) {
+            sum = sum.add(stockRdStkSingle(pn, fac));
         }
+        return sum;
+    }
+
+    /** 分机种 RD 多厂列：按生产工厂过滤后求和。 */
+    public BigDecimal stockRdStkPlants(String pn, String planFactory, List<String> columnPlants) {
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String fac : BnOutLayout.filterPlantsForPlan(planFactory, columnPlants)) {
+            if (!hasAltGroupSiblings(pn)) {
+                sum = sum.add(stockRdStkSingle(pn, fac));
+            } else {
+                for (String member : altGroupMembers(pn)) {
+                    sum = sum.add(stockRdStkSingle(member, fac));
+                }
+            }
+        }
+        return sum;
+    }
+
+    /**
+     * 分机种 MFG 多厂列：仅 BOM 是否 DO=是 时计入 MFG 线边 − 同厂禁用；否则 0。
+     */
+    public BigDecimal stockMfgStkPlants(String model, String planProc, String pn, String planFactory,
+                                       List<String> columnPlants) {
+        return stockMfgStkPlants(model, planProc, pn, planFactory, columnPlants, null);
+    }
+
+    public BigDecimal stockMfgStkPlants(String model, String planProc, String pn, String planFactory,
+                                       List<String> columnPlants, java.util.Collection<String> blockModels) {
+        boolean doOk = blockModels != null && !blockModels.isEmpty()
+                ? isDoForStockBlock(blockModels, planProc, pn)
+                : isDoForStock(model, planProc, pn);
+        if (!doOk) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String fac : columnPlants == null ? List.<String>of() : columnPlants) {
+            String n = BnOutLayout.normalizePlant(fac);
+            if (n.isEmpty()) {
+                continue;
+            }
+            sum = sum.add(stockMfgStkPlantsSinglePn(pn, n));
+        }
+        return sum;
+    }
+
+    /** 缺口/汇总：MFG 仅生产工厂允许厂区（与 Excel {@code mfgStockForGap} 一致）。 */
+    public BigDecimal stockMfgStkForGap(String model, String planProc, String pn, String planFactory,
+                                      java.util.Collection<String> blockModels) {
+        boolean doOk = blockModels != null && !blockModels.isEmpty()
+                ? isDoForStockBlock(blockModels, planProc, pn)
+                : isDoForStock(model, planProc, pn);
+        if (!doOk) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String fac : BnOutLayout.allowedStockPlants(planFactory)) {
+            sum = sum.add(stockMfgStkPlantsSinglePn(pn, fac));
+        }
+        return sum;
+    }
+
+    private BigDecimal stockMfgStkPlantsSinglePn(String pn, String factory) {
+        if (!hasAltGroupSiblings(pn)) {
+            return stockMfgStkSingle(pn, factory);
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String member : altGroupMembers(pn)) {
+            sum = sum.add(stockMfgStkSingle(member, factory));
+        }
+        return sum;
+    }
+
+    /** 可用 RD 库存 = RD 线边 − 禁用（MFG 已拆到独立列）。 */
+    private BigDecimal stockRdStkSingle(String pn, String factory) {
+        BigDecimal gross = nz(factoryStockQty.get(factoryStockKey(pn, factory)));
         BigDecimal blocked = nz(blockedQty.get(blockedKey(pn, factory)));
         return gross.subtract(blocked);
+    }
+
+    private BigDecimal stockMfgStkSingle(String pn, String factory) {
+        // 禁用扣减在 Excel 按 MFG 线边过滤；库表未存线边时此处只取 MFG 数量，避免与 RD 列重复扣。
+        return nz(stockQty.get(stockKey(pn, factory, "MFG", "STK")));
     }
 
     public BigDecimal stockPrPoAll(String model, String pn) {
@@ -753,44 +853,70 @@ public final class BnIntegrateValues {
     }
 
     public BigDecimal stockRdOprAll(String model, String pn) {
-        if (!hasAltGroupSiblings(pn)) {
-            return stockRdOprAllSingle(model, pn);
-        }
-        BigDecimal sum = BigDecimal.ZERO;
-        for (String member : altGroupMembers(pn)) {
-            sum = sum.add(stockRdOprAllSingle(model, member));
-        }
-        return sum;
+        return stockRdOprAll(model, pn, null);
     }
 
     private BigDecimal stockPrPoAllSingle(String model, String pn) {
-        return stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_1000, "PR_PO")
-                .add(stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_2000, "PR_PO"))
-                .add(stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_5000, "PR_PO"));
+        return stockKindAcrossAllowedPlants(model, "", pn, null, "PR_PO");
     }
 
-    /** RD未清-总：OPO 汇总，线边 RD（DO 时含 MFG）。 */
+    /** RD未清-总：OPO 汇总，线边 RD（DO 时含 MFG）；无生产工厂时按宽厂区。 */
     private BigDecimal stockOpoAllSingle(String model, String pn) {
-        return stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_1000, "OPO")
-                .add(stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_2000, "OPO"))
-                .add(stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_5000, "OPO"));
+        return stockOpoAllSingle(model, pn, null);
+    }
+
+    private BigDecimal stockOpoAllSingle(String model, String pn, String planFactory) {
+        return stockKindAcrossAllowedPlants(model, "", pn, planFactory, "OPO");
     }
 
     public BigDecimal stockOpoAll(String model, String pn) {
+        return stockOpoAll(model, pn, null);
+    }
+
+    public BigDecimal stockOpoAll(String model, String pn, String planFactory) {
         if (!hasAltGroupSiblings(pn)) {
-            return stockOpoAllSingle(model, pn);
+            return stockOpoAllSingle(model, pn, planFactory);
         }
         BigDecimal sum = BigDecimal.ZERO;
         for (String member : altGroupMembers(pn)) {
-            sum = sum.add(stockOpoAllSingle(model, member));
+            sum = sum.add(stockOpoAllSingle(model, member, planFactory));
         }
         return sum;
     }
 
+    public BigDecimal stockOpoInventory(String pn, String planFactory) {
+        if (pn == null || pn.isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        return stockOpoAllSingle("", pn, planFactory);
+    }
+
     private BigDecimal stockRdOprAllSingle(String model, String pn) {
-        return stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_1000, "RD_OPR")
-                .add(stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_2000, "RD_OPR"))
-                .add(stockRdMfgKind(model, "", pn, BnOutLayout.STK_FAC_5000, "RD_OPR"));
+        return stockRdOprAllSingle(model, pn, null);
+    }
+
+    private BigDecimal stockRdOprAllSingle(String model, String pn, String planFactory) {
+        return stockKindAcrossAllowedPlants(model, "", pn, planFactory, "RD_OPR");
+    }
+
+    public BigDecimal stockRdOprAll(String model, String pn, String planFactory) {
+        if (!hasAltGroupSiblings(pn)) {
+            return stockRdOprAllSingle(model, pn, planFactory);
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String member : altGroupMembers(pn)) {
+            sum = sum.add(stockRdOprAllSingle(model, member, planFactory));
+        }
+        return sum;
+    }
+
+    private BigDecimal stockKindAcrossAllowedPlants(String model, String planProc, String pn,
+                                                   String planFactory, String kind) {
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String fac : BnOutLayout.allowedStockPlants(planFactory)) {
+            sum = sum.add(stockRdMfgKind(model, planProc, pn, fac, kind));
+        }
+        return sum;
     }
 
     /** 线边精确为 RD；是否 DO=是 时再加同厂 MFG 同指标。 */
@@ -802,23 +928,90 @@ public final class BnIntegrateValues {
         return rd.add(nz(stockQty.get(stockKey(pn, factory, "MFG", kind))));
     }
 
+    /** 分机种 Sheet：只认该机种 BOM 行上的 DO；不因其它机种/Parent 上同料号为 DO 而计入。 */
     private boolean isDoForStock(String model, String planProc, String pn) {
-        if (model != null && !model.isEmpty()) {
-            BomRow row = bomRow(model, planProc, pn);
-            if (row != null && row.isDo != null && !row.isDo.trim().isEmpty()) {
-                return "是".equals(row.isDo.trim());
-            }
+        if (model == null || model.isEmpty()) {
+            return bomIsDoForPn(pn);
         }
-        return bomIsDoForPn(pn);
-    }
-
-    private boolean bomIsDoForPn(String pn) {
-        for (BomRow row : bomByKey.values()) {
-            if (pn.equals(row.pn) && "是".equals(str(row.isDo))) {
+        for (BomRow row : bomRowsForModelPn(model, planProc, pn)) {
+            if (isDoYes(row.isDo)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean bomIsDoForPn(String pn) {
+        for (BomRow row : bomByKey.values()) {
+            if (pn.equals(row.pn) && isDoYes(row.isDo)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 合并到同一 Sheet 的块：块内「项目」机种任一行 BOM 上该料号 DO=是 即计入 MFG；
+     * 未合并（块内仅本 Sheet 机种）时与 {@link #isDoForStock} 等价，不看其它 Sheet 机种。
+     */
+    boolean isDoForStockBlock(java.util.Collection<String> models, String planProc, String pn) {
+        if (models == null || models.isEmpty()) {
+            return bomIsDoForPn(pn);
+        }
+        for (String model : models) {
+            if (model == null || model.isEmpty()) {
+                continue;
+            }
+            if (isDoForStock(model, planProc, pn)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 与分机种用量一致：同机种+料号（非 PCBA 不按制程精确过滤）。 */
+    private java.util.List<BomRow> bomRowsForModelPn(String model, String planProc, String pn) {
+        java.util.List<BomRow> hits = new java.util.ArrayList<>();
+        if (BnOutLayout.isPcbaProcess(planProc)) {
+            for (BomRow row : bomByKey.values()) {
+                if (pn.equals(row.pn) && row.model != null && row.model.contains(model)
+                        && row.proc != null && row.proc.startsWith(BnOutLayout.PCBA_PREFIX)) {
+                    hits.add(row);
+                }
+            }
+            return hits;
+        }
+        BomRow exact = bomByKey.get(bomKey(model, planProc, pn));
+        if (exact != null) {
+            hits.add(exact);
+            return hits;
+        }
+        exact = bomByKey.get(bomKey(model, "", pn));
+        if (exact != null) {
+            hits.add(exact);
+            return hits;
+        }
+        for (BomRow row : bomByKey.values()) {
+            if (pn.equals(row.pn) && modelNameMatches(model, row.model)) {
+                hits.add(row);
+            }
+        }
+        return hits;
+    }
+
+    private static boolean modelNameMatches(String sheetModel, String bomModel) {
+        if (sheetModel == null || bomModel == null || sheetModel.isEmpty() || bomModel.isEmpty()) {
+            return false;
+        }
+        return bomModel.contains(sheetModel) || sheetModel.contains(bomModel);
+    }
+
+    private static boolean isDoYes(String raw) {
+        if (raw == null) {
+            return false;
+        }
+        String s = raw.trim();
+        return "是".equals(s) || "Y".equalsIgnoreCase(s) || "YES".equalsIgnoreCase(s);
     }
 
     private static boolean isMfgLineSide(String lineSide) {

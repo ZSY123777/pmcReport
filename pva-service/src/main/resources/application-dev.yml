@@ -62,7 +62,8 @@ feishu:
       field-new-mc: MC
       field-pc: PC
       field-change-time: 变更时间
-      field-source: 来源
+      # 表内无「来源」列时留空，否则 batch_create 会 FieldNameNotFound
+      field-source: ${FEISHU_PROJECT_CHANGE_BITABLE_FIELD_SOURCE:}
 
 security:
   auth:

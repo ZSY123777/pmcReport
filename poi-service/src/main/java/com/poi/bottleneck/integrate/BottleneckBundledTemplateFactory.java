@@ -57,9 +57,11 @@ public final class BottleneckBundledTemplateFactory {
         set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_REMARK, "备注", styles.header);
         set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_SHARED, "公用/专用", styles.header);
         set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_CATEGORY, "品类", styles.header);
-        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_STK_M5000, "RD库存-5000", styles.header);
-        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_STK_M2000, "RD库存-2000", styles.header);
-        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_OPR, "RD OPR-总", styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_STK_M5000, "RD库存-5000/5001", styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_STK_M2000, "RD库存-2000/2002", styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_MFG_STK_M5000, "MFG库存-5000/5001", styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_MFG_STK_M2000, "MFG库存-2000/2002", styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_MFG_STK_M1000, "MFG库存-1000", styles.header);
         set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_BUY, "采购", styles.header);
         set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_PN, "BOM料号", styles.header);
         set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_VER, "版本", styles.header);
@@ -69,6 +71,7 @@ public final class BottleneckBundledTemplateFactory {
         set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_OVER_ISSUE, "超领", styles.header);
         set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_STK, "RD库存-1000", styles.header);
         set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_OPEN, "RD未清-总", styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RD_OPR, "RD OPO-总", styles.header);
         set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_ITEM, "项目", styles.header);
         set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_QTY, "用量", styles.header);
         set(sh, BottleneckConstants.ROW_PLAN_SUM, BottleneckConstants.COL_REMARK, "备注投产计划", styles.label);
@@ -130,6 +133,9 @@ public final class BottleneckBundledTemplateFactory {
         int[] cols = {
                 BottleneckConstants.COL_RD_STK_M5000,
                 BottleneckConstants.COL_RD_STK_M2000,
+                BottleneckConstants.COL_MFG_STK_M5000,
+                BottleneckConstants.COL_MFG_STK_M2000,
+                BottleneckConstants.COL_MFG_STK_M1000,
                 BottleneckConstants.COL_RD_OPR,
                 BottleneckConstants.COL_RD_STK,
                 BottleneckConstants.COL_RD_OPEN

@@ -324,6 +324,15 @@ public class PvaImportController {
         return Result.success("已全部标记提交", inventoryEditService.markAllSubmitted(mc, versionNo, rows));
     }
 
+    @PutMapping("/inventory-edit/submit-modified")
+    public Result<Map<String, Object>> inventoryEditSubmitModified(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestBody List<Map<String, Object>> rows
+    ) {
+        return Result.success("已提交修改", inventoryEditService.submitModifiedRows(mc, versionNo, rows));
+    }
+
     @PostMapping("/inventory-edit/mark-all")
     public Result<Map<String, Object>> inventoryEditMarkAllPost(
             @RequestParam(value = "mc", required = false) String mc,
@@ -362,7 +371,7 @@ public class PvaImportController {
             @RequestParam(value = "versionNo", required = false) String versionNo,
             @RequestBody List<Map<String, Object>> rows
     ) {
-        return Result.success("导入完成", inventoryEditService.importJsonRows(mc, versionNo, rows));
+        return Result.success("导入完成", inventoryEditService.importExportJsonRows(mc, versionNo, rows));
     }
 
     @PostMapping("/inventory-export/import-project-list-json")
@@ -468,13 +477,22 @@ public class PvaImportController {
         return Result.success("已全部标记提交", opoEditService.markAllSubmitted(mc, versionNo, rows));
     }
 
+    @PutMapping("/opo-edit/submit-modified")
+    public Result<Map<String, Object>> opoEditSubmitModified(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo,
+            @RequestBody List<Map<String, Object>> rows
+    ) {
+        return Result.success("已提交修改", opoEditService.submitModifiedRows(mc, versionNo, rows));
+    }
+
     @PostMapping("/opo-export/import-json")
     public Result<Map<String, Object>> opoExportImportJson(
             @RequestParam(value = "mc", required = false) String mc,
             @RequestParam(value = "versionNo", required = false) String versionNo,
             @RequestBody List<Map<String, Object>> rows
     ) {
-        return Result.success("导入完成", opoEditService.importJsonRows(mc, versionNo, rows));
+        return Result.success("导入完成", opoEditService.importExportJsonRows(mc, versionNo, rows));
     }
 
     /** Excel 宏「全部提交」在 batched import-json 后 PUT 空 body（与 inventory-export 一致） */

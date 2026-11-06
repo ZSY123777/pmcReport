@@ -10,7 +10,7 @@ public final class BnSheetHeaders {
     };
 
     public static final String[] PROD_PLAN_FIXED = {
-            "项目辅助", "备注", "SHEET 名称（最长31字符）", "工厂", "机种", "制程端"
+            "项目辅助", "备注", "SHEET 名称（最长31字符）", "生产工厂", "机种", "制程端"
     };
 
     public static final String PROD_PLAN_GROUP = "精准分配";

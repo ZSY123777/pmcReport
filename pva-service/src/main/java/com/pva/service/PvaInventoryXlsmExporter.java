@@ -1153,7 +1153,7 @@ public class PvaInventoryXlsmExporter {
             Integer cancelCol = fieldToCol.get("CancelFlag");
             if (cancelCol != null) {
                 appendListValidationXml(inner, cancelCol.intValue(), firstExcelRow, lastDataExcelRow,
-                        new String[]{"是", "否"});
+                        new String[]{"无法取消", "否", "Hold", "取消尾单"});
                 count++;
             }
             if (count == 0) {

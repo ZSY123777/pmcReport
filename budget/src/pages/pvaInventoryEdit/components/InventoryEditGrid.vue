@@ -57,7 +57,7 @@
                 {{ opt }}
               </option>
             </select>
-            <span v-else class="cell-text">{{ formatCell(row[col.field], col.field) }}</span>
+            <span v-else class="cell-text" :title="cellTitle(row[col.field], col.field)">{{ formatCell(row[col.field], col.field) }}</span>
           </td>
           <td v-if="canEdit" class="td-act sticky-right">
             <el-button
@@ -143,6 +143,10 @@ export default {
     },
     isEditing(row, col) {
       return this.editKey === `${row._key}:${col.field}`
+    },
+    cellTitle(v, field) {
+      const text = this.formatCell(v, field)
+      return text == null || text === '' ? '' : String(text)
     },
     formatCell(v, field) {
       if (field === 'LastSubmitTime' && v != null && v !== '') {
@@ -244,7 +248,7 @@ export default {
 .th-Advice, .td-Advice,
 .th-SharedType, .td-SharedType { width: 96px; min-width: 96px; }
 .th-Remark, .td-Remark,
-.th-ConsumeRemark, .td-ConsumeRemark { width: 140px; min-width: 140px; max-width: 240px; }
+.th-ConsumeRemark, .td-ConsumeRemark { width: 96px; min-width: 96px; max-width: 140px; }
 .th-ConsumeRule, .td-ConsumeRule { width: 108px; min-width: 108px; }
 .th-ProjectNo, .td-ProjectNo { width: 88px; min-width: 88px; }
 .th-LastSubmitUser, .td-LastSubmitUser { width: 88px; min-width: 88px; }

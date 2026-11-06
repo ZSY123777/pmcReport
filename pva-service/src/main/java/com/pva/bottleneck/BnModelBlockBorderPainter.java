@@ -23,7 +23,7 @@ final class BnModelBlockBorderPainter {
         }
         paintRiskColumn(sheet, blockFirst, blockEnd, theme, risk);
         paintRemarkColumn(sheet, blockFirst, blockEnd, theme);
-        for (int c = BnOutLayout.COL_SHARED; c <= BnOutLayout.COL_RD_OPEN; c++) {
+        for (int c = BnOutLayout.COL_SHARED; c <= BnOutLayout.COL_ITEM; c++) {
             if (c == BnOutLayout.COL_PN && !mergePn) {
                 paintPnUnmerged(sheet, blockFirst, blockEnd, theme);
                 continue;
@@ -130,7 +130,7 @@ final class BnModelBlockBorderPainter {
 
     private static void applyMergeTopAlign(Sheet sheet, int blockFirst, BnOutSheetTheme theme,
                                            boolean mergePn, boolean mergeLt, int tailStart) {
-        for (int c = BnOutLayout.COL_SHARED; c <= BnOutLayout.COL_RD_OPEN; c++) {
+        for (int c = BnOutLayout.COL_SHARED; c <= BnOutLayout.COL_ITEM; c++) {
             if (c == BnOutLayout.COL_PN && !mergePn) {
                 continue;
             }
@@ -146,6 +146,9 @@ final class BnModelBlockBorderPainter {
     private static boolean isQtyCol(int col) {
         return col == BnOutLayout.COL_RD_STK_M5000
                 || col == BnOutLayout.COL_RD_STK_M2000
+                || col == BnOutLayout.COL_MFG_STK_M5000
+                || col == BnOutLayout.COL_MFG_STK_M2000
+                || col == BnOutLayout.COL_MFG_STK_M1000
                 || col == BnOutLayout.COL_RD_OPR
                 || col == BnOutLayout.COL_LT
                 || col == BnOutLayout.COL_OVER_ISSUE

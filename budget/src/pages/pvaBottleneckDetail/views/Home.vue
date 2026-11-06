@@ -3,7 +3,12 @@
     <div class="pva-shell">
       <header class="pva-header">
         <div class="pva-header-main">
-          <h1 class="pva-title">瓶颈明细</h1>
+          <div class="pva-title-row">
+            <h1 class="pva-title">瓶颈明细</h1>
+            <el-button class="pva-rules-btn" text type="primary" @click="rulesDialogVisible = true">
+              分机种列说明
+            </el-button>
+          </div>
           <p class="pva-sub">
             本页用于导入瓶颈源数据，并生成「需求汇总」「瓶颈汇总（风险料号）」与各机种 Sheet 的完整 Excel（Sheet 名与模板一致）；
             周量请在「RD需求汇总」页上传。拆基准表后会自动生成拆周。
@@ -16,6 +21,42 @@
           </el-tag>
         </div>
       </header>
+
+      <el-dialog
+        v-model="rulesDialogVisible"
+        title="分机种 Sheet · 列与公式说明"
+        width="960px"
+        class="bn-rules-dialog"
+        destroy-on-close
+      >
+        <div v-for="section in exportRuleSections" :key="section.title" class="bn-rules-section">
+          <h3 class="bn-rules-section-title">{{ section.title }}</h3>
+          <p v-if="section.intro" class="bn-rules-intro">{{ section.intro }}</p>
+          <el-table
+            v-if="section.table"
+            :data="section.rows"
+            border
+            size="small"
+            class="bn-rules-table"
+          >
+            <el-table-column
+              v-for="(label, colIdx) in section.columns"
+              :key="colIdx"
+              :prop="'col' + (colIdx + 1)"
+              :label="label"
+              :min-width="colIdx === section.columns.length - 1 ? 420 : colIdx === 0 ? 100 : 140"
+            />
+          </el-table>
+          <ul v-else class="bn-rules-list">
+            <li v-for="(row, idx) in section.rows" :key="idx">
+              <strong>{{ row.item }}</strong>：{{ row.rule }}
+            </li>
+          </ul>
+        </div>
+        <template #footer>
+          <el-button type="primary" @click="rulesDialogVisible = false">知道了</el-button>
+        </template>
+      </el-dialog>
 
       <section class="sop" aria-label="操作流程">
         <header class="sop-head">
@@ -118,7 +159,7 @@
           :row-class-name="prodPlanRowClass"
           empty-text="暂无投产计划，请先上传 Excel"
         >
-          <el-table-column prop="factory" label="工厂" min-width="80" />
+          <el-table-column prop="factory" label="生产工厂" min-width="80" />
           <el-table-column prop="model" label="机种" min-width="220" show-overflow-tooltip />
           <el-table-column prop="processStage" label="制程" min-width="100" />
           <el-table-column prop="sheetTitle" label="Sheet名称" min-width="140" show-overflow-tooltip />
@@ -171,11 +212,14 @@ import {
   isFeishuInAppBrowser,
   tryOpenInSystemBrowser
 } from '../../../utils/feishuInAppBrowser'
+import { BN_EXPORT_RULE_SECTIONS } from '../bottleneckExportRules'
 
 export default {
   name: 'PvaBottleneckDetailHome',
   data() {
     return {
+      rulesDialogVisible: false,
+      exportRuleSections: BN_EXPORT_RULE_SECTIONS,
       feishuInApp: isFeishuInAppBrowser(),
       sopSteps: [
         {
@@ -433,6 +477,55 @@ export default {
   width: 100%;
   max-width: none;
   margin: 0;
+}
+
+.pva-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pva-rules-btn {
+  font-size: 14px;
+  padding: 0 4px;
+}
+
+.bn-rules-section {
+  margin-bottom: 20px;
+}
+
+.bn-rules-section:last-child {
+  margin-bottom: 0;
+}
+
+.bn-rules-intro {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--el-text-color-regular);
+}
+
+.bn-rules-section-title {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.bn-rules-list {
+  margin: 0;
+  padding-left: 1.2em;
+  line-height: 1.65;
+  color: #334155;
+}
+
+.bn-rules-list li {
+  margin-bottom: 8px;
+}
+
+.bn-rules-table {
+  width: 100%;
 }
 
 .pva-header {

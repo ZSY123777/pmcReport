@@ -1,4 +1,4 @@
-﻿import { createAuthAxios } from '@fileVaultAuth'
+import { createAuthAxios } from '@fileVaultAuth'
 import { withMc } from '../../pvaShared/mc'
 
 const request = createAuthAxios({
@@ -58,6 +58,10 @@ export function exportInventoryEdit(versionNo, subset) {
 
 export function markAllInventoryEdit(versionNo, rows) {
   return request.put('/inventory-edit/mark-all', rows || null, { params: withMc({ versionNo }) })
+}
+
+export function submitModifiedInventoryEdit(versionNo, rows) {
+  return request.put('/inventory-edit/submit-modified', rows, { params: withMc({ versionNo }) })
 }
 
 export function getPvaStats() {

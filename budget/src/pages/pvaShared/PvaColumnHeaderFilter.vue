@@ -18,15 +18,19 @@
           <el-icon><Filter /></el-icon>
         </span>
       </template>
-      <div class="detail-header-filter-panel" @mousedown.stop @keydown.esc.stop="cancelAndClose">
+      <div
+        class="detail-header-filter-panel"
+        @mousedown.stop
+        @keydown.esc.stop="cancelAndClose"
+        @keydown.enter.prevent.stop="confirmAndClose"
+      >
         <el-input
           ref="searchInput"
           v-model="searchText"
           size="small"
           clearable
-          placeholder="搜索选项；回车按当前列表应用"
+          placeholder="搜索选项；回车确定筛选"
           class="detail-header-filter-search"
-          @keyup.enter.prevent="applySearchAndCommit"
         />
         <div class="detail-header-filter-list">
           <div class="detail-header-filter-row select-all-row" @mousedown.stop.prevent>
@@ -38,22 +42,25 @@
               (全选)
             </el-checkbox>
           </div>
-          <el-checkbox-group v-model="draftAsArray" @change="onDraftChange">
-            <div
-              v-for="opt in visibleOptions"
-              :key="String(opt)"
-              class="detail-header-filter-row"
+          <div
+            v-for="opt in visibleOptions"
+            :key="String(opt)"
+            class="detail-header-filter-row"
+          >
+            <el-checkbox
+              :model-value="isChecked(opt)"
+              @change="(val) => setChecked(opt, val)"
             >
-              <el-checkbox :label="opt">{{ displayKey(opt) }}</el-checkbox>
-            </div>
-          </el-checkbox-group>
+              {{ displayKey(opt) }}
+            </el-checkbox>
+          </div>
         </div>
         <p v-if="filterOptionsTruncated" class="detail-header-filter-hint">
-          共 {{ filterKeys.length }} 项，已展示前 400 项，请用上方搜索缩小
+          匹配 {{ matchedCount }} 项，已展示前 120 项，请继续输入缩小
         </p>
         <div class="detail-header-filter-footer" @mousedown.stop.prevent @click.stop>
           <el-button size="small" @mousedown.prevent @click.stop="clearColumnFilter">清除筛选</el-button>
-          <el-button size="small" type="primary" @mousedown.prevent @click.stop="closePanel">关闭</el-button>
+          <el-button size="small" type="primary" @mousedown.prevent @click.stop="confirmAndClose">确定</el-button>
         </div>
       </div>
     </el-popover>
@@ -62,7 +69,12 @@
 
 <script>
 import { Filter } from '@element-plus/icons-vue'
-import { PVA_FILTER_EMPTY, pvaFilterDisplayLabel } from './pvaEditColumnFilter'
+import {
+  PVA_FILTER_EMPTY,
+  filterOptionKeys,
+  pvaFilterDisplayLabel,
+  selectionForCommit
+} from './pvaEditColumnFilter'
 
 export default {
   name: 'PvaColumnHeaderFilter',
@@ -77,53 +89,51 @@ export default {
   },
   emits: ['filter-commit'],
   beforeUnmount() {
-    clearTimeout(this._commitTimer)
+    clearTimeout(this._listTimer)
+  },
+  watch: {
+    searchText(val) {
+      clearTimeout(this._listTimer)
+      this._listTimer = setTimeout(() => {
+        this.listQuery = val
+      }, 120)
+    }
   },
   data() {
     return {
       popoverVisible: false,
       searchText: '',
+      listQuery: '',
       draft: new Set(),
       snapshotDraft: new Set(),
-      _commitTimer: null,
-      commitSuppressed: false
+      _listTimer: null
     }
   },
   computed: {
     isFilterIconActive() {
       return this.selectedValues !== null && this.selectedValues !== undefined
     },
-    draftAsArray: {
-      get() {
-        return Array.from(this.draft || [])
-      },
-      set(arr) {
-        this.draft = new Set(arr || [])
-      }
+    matchedOptions() {
+      return filterOptionKeys(this.filterKeys, this.listQuery, (k) => this.displayKey(k))
     },
     visibleOptions() {
-      const keys = this.filterKeys || []
-      const q = (this.searchText || '').trim().toLowerCase()
-      if (q) {
-        return keys.filter((k) => this.displayKey(k).toLowerCase().includes(q))
-      }
-      if (keys.length > 400) {
-        return keys.slice(0, 400)
-      }
-      return keys
+      const matched = this.matchedOptions
+      return matched.length > 120 ? matched.slice(0, 120) : matched
     },
     filterOptionsTruncated() {
-      const keys = this.filterKeys || []
-      return !(this.searchText || '').trim() && keys.length > 400
+      return this.matchedCount > 120
+    },
+    matchedCount() {
+      return this.matchedOptions.length
     },
     visibleAllChecked() {
-      const vis = this.visibleOptions
+      const vis = this.matchedOptions
       if (!vis.length) return false
       const d = this.draft || new Set()
       return vis.every((k) => d.has(k))
     },
     visibleAllIndeterminate() {
-      const vis = this.visibleOptions
+      const vis = this.matchedOptions
       if (!vis.length) return false
       const d = this.draft || new Set()
       let n = 0
@@ -138,7 +148,6 @@ export default {
       return pvaFilterDisplayLabel(k, this.emptyToken)
     },
     onPopoverShow() {
-      this.commitSuppressed = true
       const full = this.filterKeys || []
       const sel = this.selectedValues
       if (sel === null || sel === undefined) {
@@ -148,15 +157,19 @@ export default {
       }
       this.snapshotDraft = new Set(this.draft)
       this.searchText = ''
+      this.listQuery = ''
       this.$nextTick(() => {
-        this.commitSuppressed = false
         this.$refs.searchInput?.focus?.()
       })
     },
-    scheduleCommit() {
-      if (this.commitSuppressed) return
-      clearTimeout(this._commitTimer)
-      this._commitTimer = setTimeout(() => this.commitNow(), 50)
+    isChecked(opt) {
+      return !!(this.draft && this.draft.has(opt))
+    },
+    setChecked(opt, val) {
+      const next = new Set(this.draft || [])
+      if (val) next.add(opt)
+      else next.delete(opt)
+      this.draft = next
     },
     commitNow() {
       const full = this.filterKeys || []
@@ -178,11 +191,8 @@ export default {
         values: Array.from(d)
       })
     },
-    onDraftChange() {
-      this.scheduleCommit()
-    },
     onVisibleSelectAllChange(checked) {
-      const vis = this.visibleOptions || []
+      const vis = this.matchedOptions || []
       const next = new Set(this.draft || [])
       if (checked) {
         for (const k of vis) next.add(k)
@@ -190,36 +200,29 @@ export default {
         for (const k of vis) next.delete(k)
       }
       this.draft = next
-      this.scheduleCommit()
     },
-    /** 搜索后回车：只保留当前列表里勾选的值并立刻筛表 */
-    applySearchAndCommit() {
-      const q = (this.searchText || '').trim()
-      if (q) {
-        const vis = this.visibleOptions || []
-        if (vis.length) {
-          this.draft = new Set(vis)
-        }
-      }
+    confirmAndClose() {
+      clearTimeout(this._listTimer)
+      const picked = selectionForCommit(
+        this.filterKeys,
+        this.draft,
+        this.searchText,
+        (k) => this.displayKey(k)
+      )
+      this.draft = new Set(picked)
       this.commitNow()
+      this.popoverVisible = false
     },
     clearColumnFilter() {
       const full = this.filterKeys || []
       this.draft = new Set(full)
       this.searchText = ''
+      this.listQuery = ''
       this.commitNow()
-    },
-    closePanel() {
-      this.commitNow()
-      this.popoverVisible = false
     },
     cancelAndClose() {
-      this.commitSuppressed = true
       this.draft = new Set(this.snapshotDraft)
       this.popoverVisible = false
-      this.$nextTick(() => {
-        this.commitSuppressed = false
-      })
     }
   }
 }

@@ -57,7 +57,7 @@ public class PvaInventoryEditService {
     /** MC 维护导出：去掉内部匹配用辅助列，其余业务列保留。 */
     public static Set<String> inventoryEditExportExcludedHeaders() {
         return new LinkedHashSet<String>(Arrays.asList(
-                "辅助列", "周别", "匹配项目号", "项目来源", "消耗规则来源"
+                "辅助列", "匹配项目号", "项目来源", "消耗规则来源"
         ));
     }
 
@@ -89,7 +89,7 @@ public class PvaInventoryEditService {
     private static final Set<String> IGNORED_IMPORT_HEADERS = new LinkedHashSet<String>(Arrays.asList(
             "是否策略", "PM", "MC", "PC", "项目号", "StrategyFlag",
             "Pm", "Mc", "Pc", "ProjectNo", "UploadTime", "VersionNo", "AuxKey", "ProjectManual",
-            "ConsumeManual", "PrevConsumeRule", "项目来源", "消耗规则来源", "辅助列", "周别", "匹配项目号",
+            "ConsumeManual", "PrevConsumeRule", "项目来源", "消耗规则来源", "辅助列", "周别", "项目组", "匹配项目号",
             "提交人", "LastSubmitUser", "提交时间", "LastSubmitTime", "是否已完成更新", "UpdatedFlag", "已更新"
     ));
 
@@ -316,6 +316,12 @@ public class PvaInventoryEditService {
         return importJsonRows(viewer, versionNo, rows, true, false);
     }
 
+    /** Excel 宏 batched import-json：推迟规则/缓存到批次末，加快多批提交。 */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> importExportJsonRows(String viewer, String versionNo, List<Map<String, Object>> rows) {
+        return importJsonRows(viewer, versionNo, rows, true, true);
+    }
+
     private Map<String, Object> importJsonRows(String viewer, String versionNo, List<Map<String, Object>> rows,
                                                  boolean requireExportStamp, boolean deferSideEffects) {
         if (rows == null || rows.isEmpty()) {
@@ -351,12 +357,13 @@ public class PvaInventoryEditService {
     }
 
     /**
-     * @param excelFileImport 仅页面「导入 Excel 文件」。页面保存、提交全部、XLSM 宏提交必须传 false。
+     * @param excelFileImport 仅页面「导入 Excel 文件」。宏 import-json 须为 false，只提交变更字段。
      */
     private Map<String, Object> importParsedRows(String viewer, String version, List<Map<String, String>> parsedRows,
                                                  boolean requireExportStamp, boolean deferSideEffects,
                                                  boolean excelFileImport) {
         boolean webExcelImport = !requireExportStamp;
+        boolean macroExportImport = requireExportStamp && !webExcelImport;
         Map<String, String> qtyByKey = null;
         Map<String, Identity> allowed;
         Map<String, Map<String, String>> dbCache;
@@ -379,7 +386,7 @@ public class PvaInventoryEditService {
             dbCache = buildWebImportDbCache(version, parsedRows);
         } else {
             allowed = scopedIdentitiesAsMap(viewer, version);
-            dbCache = buildDisplayValueCacheForImport(version, allowed, parsedRows);
+            dbCache = buildWebImportDbCache(version, parsedRows);
         }
 
         int matched = 0;
@@ -410,11 +417,8 @@ public class PvaInventoryEditService {
                 continue;
             }
             Map<String, String> dbValues = id == null ? null : dbCache.get(id.rowKey);
-            if (webExcelImport && id != null && dbValues != null
+            if (!excelFileImport && webExcelImport && id != null && dbValues != null
                     && !hasEditableFieldChanges(parsed, dbValues, projectLookupForCompare)) {
-                if (excelFileImport) {
-                    excelStampRows.add(id);
-                }
                 unchanged++;
                 continue;
             }
@@ -424,31 +428,31 @@ public class PvaInventoryEditService {
                 validationErrors.add(validationError);
                 continue;
             }
-            if (excelFileImport) {
-                excelStampRows.add(id);
-            } else if (requireExportStamp && id != null) {
-                macroSubmitStampRows.add(id);
-            }
             matched++;
-            Map<String, Object> fields = collectChangedEditableFields(parsed, dbValues, projectLookupForCompare);
-            if (excelFileImport && !hasSnap(parsed)) {
-                String dbName = dbValues == null ? "" : text(dbValues.get("ProjectName"));
-                String dbNo = dbValues == null ? "" : text(dbValues.get("ProjectNo"));
-                if (dbName.isEmpty() && dbNo.isEmpty()) {
-                    fields.remove("ProjectName");
-                }
-            }
-            if (excelFileImport) {
+            Map<String, Object> fields = excelFileImport
+                    ? collectImportedYellowFields(parsed)
+                    : macroExportImport
+                    ? collectMacroImportFields(parsed, dbValues, projectLookupForCompare)
+                    : collectChangedEditableFields(parsed, dbValues, projectLookupForCompare);
+            if (excelFileImport && !viewAllService.isInventoryFullSubmitUser(viewer)) {
                 skippedForeign += dropForeignYellow(fields, parsed, dbValues, viewer);
             }
             if (fields.isEmpty()) {
                 unchanged++;
                 continue;
             }
+            if (excelFileImport) {
+                excelStampRows.add(id);
+            } else if (macroExportImport && id != null) {
+                macroSubmitStampRows.add(id);
+            }
             Map<String, Object> pending = new LinkedHashMap<String, Object>();
             pending.put("index", Integer.valueOf(i));
             pending.put("id", id);
             pending.put("fields", fields);
+            pending.put("snapProject", hasSnap(parsed) ? snapValue(parsed, "ProjectName") : "");
+            pending.put("countChange", Boolean.valueOf(!excelFileImport
+                    || hasEditableFieldChanges(parsed, dbValues, projectLookupForCompare)));
             pendingUpdates.add(pending);
         }
 
@@ -456,23 +460,36 @@ public class PvaInventoryEditService {
             throw new IllegalArgumentException(formatValidationErrors(validationErrors));
         }
 
+        if (macroExportImport && !pendingUpdates.isEmpty()) {
+            mergeMacroExportDisplayGaps(version, pendingUpdates, dbCache);
+        }
+
         List<String> errors = new ArrayList<String>();
         List<String> updatedRowLabels = new ArrayList<String>();
         List<PendingMcTransfer> mcTransfers = new ArrayList<PendingMcTransfer>();
-        if (webExcelImport) {
+        if (webExcelImport || requireExportStamp) {
             String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
             Map<String, String[]> projectLookup = loadProjectListLookupCached();
-            for (Map<String, Object> pending : pendingUpdates) {
-                int index = ((Integer) pending.get("index")).intValue();
-                Identity id = (Identity) pending.get("id");
-                @SuppressWarnings("unchecked")
-                Map<String, Object> fields = (Map<String, Object>) pending.get("fields");
-                try {
-                    applyWebImportRowUpdate(viewer, version, id, fields, restrictMc, projectLookup, mcTransfers);
-                    updated++;
-                    updatedRowLabels.add(formatUpdatedRowLabel(id));
-                } catch (Exception ex) {
-                    errors.add("第 " + (index + 2) + " 行: " + ex.getMessage());
+            if (excelFileImport) {
+                updated += applyExcelImportsBatched(viewer, version, pendingUpdates, restrictMc, projectLookup,
+                        mcTransfers, errors, updatedRowLabels);
+            } else if (macroExportImport) {
+                updated += applyMacroExportImportsBatched(viewer, version, pendingUpdates, restrictMc, projectLookup,
+                        mcTransfers, errors, updatedRowLabels);
+            } else {
+                for (Map<String, Object> pending : pendingUpdates) {
+                    int index = ((Integer) pending.get("index")).intValue();
+                    Identity id = (Identity) pending.get("id");
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> fields = (Map<String, Object>) pending.get("fields");
+                    try {
+                        applyWebImportRowUpdate(viewer, version, id, fields, restrictMc, projectLookup, mcTransfers,
+                                false, text(pending.get("snapProject")));
+                        updated++;
+                        updatedRowLabels.add(formatUpdatedRowLabel(id));
+                    } catch (Exception ex) {
+                        errors.add("第 " + (index + 2) + " 行: " + ex.getMessage());
+                    }
                 }
             }
         } else {
@@ -518,7 +535,13 @@ public class PvaInventoryEditService {
                 needRulePersist = true;
             }
         }
-        if (!deferSideEffects) {
+        if (macroExportImport && !excelFileImport && updated > 0) {
+            if (needRulePersist) {
+                persistComputedInventoryRules(version, touchedMaterials.isEmpty() ? null : touchedMaterials, false);
+            } else {
+                reportService.clearFactsCacheForVersion(version);
+            }
+        } else if (!deferSideEffects) {
             if (needRulePersist) {
                 persistComputedInventoryRules(version, touchedMaterials.isEmpty() ? null : touchedMaterials, webExcelImport);
             } else if (webExcelImport && updated > 0) {
@@ -661,6 +684,15 @@ public class PvaInventoryEditService {
         return !collectChangedEditableFields(parsed, dbValues, projectLookup).isEmpty();
     }
 
+    /** 页面 Excel 导入：黄列按文件原样落库，含导出时匹配出来、库里仍为空的项目名。 */
+    private static Map<String, Object> collectImportedYellowFields(Map<String, String> parsed) {
+        Map<String, Object> fields = new LinkedHashMap<String, Object>();
+        for (String[] pair : EDITABLE) {
+            fields.put(pair[0], parsedValue(parsed, pair[1], pair[0]));
+        }
+        return fields;
+    }
+
     private static Map<String, Object> collectChangedEditableFields(Map<String, String> parsed,
                                                                     Map<String, String> dbValues,
                                                                     Map<String, String[]> projectLookup) {
@@ -668,16 +700,22 @@ public class PvaInventoryEditService {
         boolean snap = hasSnap(parsed);
         for (String[] pair : EDITABLE) {
             String value = parsedValue(parsed, pair[1], pair[0]);
+            String dbVal = dbValues == null ? "" : dbValues.get(pair[0]);
+            if (dbVal == null) {
+                dbVal = "";
+            }
+            boolean dbBlank = isBlankStoredValue(dbVal);
+            boolean needPersistDisplay = dbBlank && !value.isEmpty();
             if (snap) {
                 String origin = snapValue(parsed, pair[0]);
-                if (!valuesDiffer(value, origin)) {
+                if (!valuesDiffer(value, origin) && !needPersistDisplay) {
                     continue;
                 }
                 if ("ProjectName".equals(pair[0])) {
                     Map<String, String> baseline = new LinkedHashMap<String, String>();
                     baseline.put("ProjectName", origin);
                     baseline.put("ProjectNo", "");
-                    if (!projectNameChangedForImport(value, baseline, projectLookup)) {
+                    if (!projectNameChangedForImport(value, baseline, projectLookup) && !needPersistDisplay) {
                         continue;
                     }
                     fields.put(pair[0], value);
@@ -690,19 +728,69 @@ public class PvaInventoryEditService {
                 continue;
             }
             if ("ProjectName".equals(pair[0])) {
-                if (!projectNameChangedForImport(value, dbValues, projectLookup)) {
+                if (!projectNameChangedForImport(value, dbValues, projectLookup) && !needPersistDisplay) {
                     continue;
                 }
                 fields.put(pair[0], value);
                 continue;
             }
-            String dbVal = dbValues == null ? "" : dbValues.get(pair[0]);
-            if (!valuesDiffer(value, dbVal == null ? "" : dbVal)) {
+            if (!valuesDiffer(value, dbVal) && !needPersistDisplay) {
                 continue;
             }
             fields.put(pair[0], value);
         }
         return fields;
+    }
+
+    /**
+     * Excel 宏 import-json：无 __hasSnap，黄列仅在 JSON 里出现即表示相对导出快照有改动，须落库。
+     */
+    private static Map<String, Object> collectMacroImportFields(Map<String, String> parsed,
+                                                                Map<String, String> dbValues,
+                                                                Map<String, String[]> projectLookup) {
+        Map<String, Object> fields = new LinkedHashMap<String, Object>();
+        for (String[] pair : EDITABLE) {
+            if (!parsedContainsEditable(parsed, pair[0], pair[1])) {
+                continue;
+            }
+            String value = parsedValue(parsed, pair[1], pair[0]);
+            String dbVal = dbValues == null ? "" : dbValues.get(pair[0]);
+            if (dbVal == null) {
+                dbVal = "";
+            }
+            if ("ProjectName".equals(pair[0])) {
+                if (!projectNameChangedForImport(value, dbValues, projectLookup) && !isBlankStoredValue(dbVal)) {
+                    continue;
+                }
+                fields.put(pair[0], value);
+                continue;
+            }
+            if (!valuesDiffer(value, dbVal) && !isBlankStoredValue(dbVal)) {
+                continue;
+            }
+            fields.put(pair[0], value);
+        }
+        return fields;
+    }
+
+    private static boolean parsedContainsEditable(Map<String, String> parsed, String fieldKey, String headerKey) {
+        return parsed != null && (parsed.containsKey(fieldKey) || parsed.containsKey(headerKey));
+    }
+
+    /** 库内尚未保存（NULL/空/NA），但页面或 Excel 已有展示值，提交时须落库。 */
+    static boolean isBlankStoredValue(String value) {
+        if (value == null) {
+            return true;
+        }
+        String t = value.trim();
+        return t.isEmpty() || "NA".equalsIgnoreCase(t);
+    }
+
+    private static Map<String, String> snapProjectBaseline(String snapProject) {
+        Map<String, String> baseline = new LinkedHashMap<String, String>();
+        baseline.put("ProjectName", snapProject == null ? "" : snapProject);
+        baseline.put("ProjectNo", "");
+        return baseline;
     }
 
     /** 网页/提交全部：按项目清单解析后比对项目号，避免「TEST」与长项目名误判为未改。 */
@@ -753,9 +841,211 @@ public class PvaInventoryEditService {
         return false;
     }
 
+    /** 页面 Excel：黄列一次批量落库。返回相对导出快照真正改过的行数。 */
+    private int applyExcelImportsBatched(String viewer, String version, List<Map<String, Object>> pendingUpdates,
+                                         String restrictMc, Map<String, String[]> projectLookup,
+                                         List<PendingMcTransfer> mcTransfers, List<String> errors,
+                                         List<String> updatedRowLabels) {
+        if (pendingUpdates == null || pendingUpdates.isEmpty()) {
+            return 0;
+        }
+        java.sql.Timestamp submitAt = jdbcTemplate.queryForObject("SELECT SYSDATETIME()", java.sql.Timestamp.class);
+        String auditUser = viewer == null ? "" : viewer.trim();
+        if (auditUser.isEmpty()) {
+            auditUser = null;
+        }
+        final String sql = "UPDATE dbo.PVA_RdInventory SET "
+                + "ProjectName = ?, ProjectNo = ?, "
+                + "ProjectManual = CASE WHEN ? = 1 THEN 1 ELSE ProjectManual END, "
+                + "MaterialBelong = ?, Advice = ?, SharedType = ?, Remark = ?, ConsumeRule = ?, ConsumeRemark = ?, "
+                + "ConsumeManual = 1, LastSubmitUser = ?, LastSubmitTime = ?, UpdatedFlag = N'Y' "
+                + "WHERE VersionNo = ? "
+                + "AND LTRIM(RTRIM(ISNULL(Plant, N''))) = ? "
+                + "AND LTRIM(RTRIM(ISNULL(MaterialNo, N''))) = ? "
+                + "AND LTRIM(RTRIM(ISNULL(StorageLocation, N''))) = ? "
+                + "AND LTRIM(RTRIM(ISNULL(SpecialStock, N''))) = ? "
+                + "AND LTRIM(RTRIM(ISNULL(SpecialStockIndicator, N''))) = ?";
+        List<Object[]> batch = new ArrayList<Object[]>();
+        int changed = 0;
+        for (Map<String, Object> pending : pendingUpdates) {
+            int index = ((Integer) pending.get("index")).intValue();
+            Identity id = (Identity) pending.get("id");
+            try {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> fields = (Map<String, Object>) pending.get("fields");
+                assertRowAllowed(viewer, version, id, restrictMc);
+                Map<String, String> editable = normalizeEditable(fields);
+                String fileProject = editable.get("ProjectName");
+                if (fileProject == null) {
+                    fileProject = "";
+                }
+                boolean sameAsExportedProject = !projectNameChangedForImport(fileProject,
+                        snapProjectBaseline(text(pending.get("snapProject"))), projectLookup);
+                String[] resolved = resolveProject("", fileProject, projectLookup);
+                String projectName = resolved[0];
+                String projectNo = text(resolved[1]);
+                boolean projectChanged = valuesDiffer(projectName, id.projectName)
+                        || valuesDiffer(projectNo, id.projectNo);
+                if (projectChanged && !isEmptyProject(id.projectNo, id.projectName)
+                        && !viewerHoldsCurrentProjectMc(viewer, id)) {
+                    throw new IllegalArgumentException("仅该项目当前所属 MC 或 PC 可修改项目，请重新导出后再提交");
+                }
+                batch.add(new Object[]{
+                        blankToNull(projectName), blankToNull(projectNo),
+                        Integer.valueOf(projectChanged ? 1 : 0),
+                        blankToNull(editable.get("MaterialBelong")),
+                        blankToNull(editable.get("Advice")),
+                        blankToNull(editable.get("SharedType")),
+                        blankToNull(editable.get("Remark")),
+                        blankToNull(editable.get("ConsumeRule")),
+                        blankToNull(editable.get("ConsumeRemark")),
+                        auditUser, submitAt, version,
+                        id.plant, id.materialNo, id.storageLocation, id.specialStock, id.specialStockIndicator
+                });
+                if (Boolean.TRUE.equals(pending.get("countChange"))) {
+                    changed++;
+                    updatedRowLabels.add(formatUpdatedRowLabel(id));
+                }
+                if (projectChanged && !sameAsExportedProject) {
+                    Map<String, String> oldProject = loadProjectInfo(id.projectNo, id.projectName);
+                    Map<String, String> info = loadProjectInfo(projectNo, projectName);
+                    PendingMcTransfer transfer = new PendingMcTransfer();
+                    transfer.submitUser = auditUser == null ? "" : auditUser;
+                    transfer.materialNo = id.materialNo;
+                    transfer.projectNo = info.get("projectNo");
+                    transfer.projectName = info.get("projectName");
+                    transfer.oldPc = text(oldProject.get("pc"));
+                    transfer.pc = info.get("pc");
+                    transfer.oldMc = text(oldProject.get("mc"));
+                    transfer.newMc = text(info.get("mc"));
+                    transfer.stockKind = loadInventoryStockKind(version, id);
+                    mcTransfers.add(transfer);
+                }
+            } catch (Exception ex) {
+                errors.add("第 " + (index + 2) + " 行: " + ex.getMessage());
+            }
+        }
+        if (!batch.isEmpty()) {
+            jdbcTemplate.batchUpdate(sql, batch);
+        }
+        return changed;
+    }
+
+    /**
+     * 宏只送「相对快照有改动的黄列」；同行若库内仍空但导出展示有值（如往月备注），一并补写，避免只改项目时备注丢失。
+     */
+    private void mergeMacroExportDisplayGaps(String version, List<Map<String, Object>> pendingUpdates,
+                                             Map<String, Map<String, String>> dbCache) {
+        List<Map<String, Object>> rawRows = loadInventoryRowsForPendingUpdates(version, pendingUpdates);
+        if (rawRows.isEmpty()) {
+            return;
+        }
+        Map<String, Map<String, String>> rawEditableByKey = new LinkedHashMap<String, Map<String, String>>();
+        for (Map<String, Object> row : rawRows) {
+            Identity id = Identity.fromRow(row);
+            rawEditableByKey.put(id.rowKey, snapshotEditableDbColumns(row));
+        }
+        reportService.enrichInventoryEditRowMaps(rawRows, version, true);
+        Map<String, Map<String, Object>> enrichedByKey = new LinkedHashMap<String, Map<String, Object>>();
+        for (Map<String, Object> row : rawRows) {
+            enrichedByKey.put(Identity.fromRow(row).rowKey, row);
+        }
+        for (Map<String, Object> pending : pendingUpdates) {
+            Identity id = (Identity) pending.get("id");
+            if (id == null) {
+                continue;
+            }
+            Map<String, Object> enriched = enrichedByKey.get(id.rowKey);
+            if (enriched == null) {
+                continue;
+            }
+            Map<String, String> rawDb = rawEditableByKey.get(id.rowKey);
+            if (rawDb == null && dbCache != null) {
+                rawDb = dbCache.get(id.rowKey);
+            }
+            if (rawDb == null) {
+                rawDb = snapshotEditableDbColumns(enriched);
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> fields = (Map<String, Object>) pending.get("fields");
+            Map<String, Object> gap = buildDisplayPersistFields(rawDb, enriched);
+            for (Map.Entry<String, Object> entry : gap.entrySet()) {
+                fields.putIfAbsent(entry.getKey(), entry.getValue());
+            }
+        }
+    }
+
+    private List<Map<String, Object>> loadInventoryRowsForPendingUpdates(String version,
+                                                                         List<Map<String, Object>> pendingUpdates) {
+        Set<String> wantKeys = new LinkedHashSet<String>();
+        Set<String> materials = new LinkedHashSet<String>();
+        for (Map<String, Object> pending : pendingUpdates) {
+            Identity id = (Identity) pending.get("id");
+            if (id == null || id.materialNo.isEmpty()) {
+                continue;
+            }
+            wantKeys.add(id.rowKey);
+            materials.add(id.materialNo);
+        }
+        if (wantKeys.isEmpty()) {
+            return new ArrayList<Map<String, Object>>();
+        }
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        List<String> materialList = new ArrayList<String>(materials);
+        for (int offset = 0; offset < materialList.size(); offset += WEB_IMPORT_IN_BATCH) {
+            int end = Math.min(offset + WEB_IMPORT_IN_BATCH, materialList.size());
+            List<String> batch = materialList.subList(offset, end);
+            StringBuilder sql = new StringBuilder("SELECT * FROM dbo.PVA_RdInventory WITH (NOLOCK) WHERE VersionNo = ? AND MaterialNo IN (");
+            List<Object> args = new ArrayList<Object>();
+            args.add(version);
+            for (int i = 0; i < batch.size(); i++) {
+                if (i > 0) {
+                    sql.append(", ");
+                }
+                sql.append("?");
+                args.add(batch.get(i));
+            }
+            sql.append(")");
+            for (Map<String, Object> row : jdbcTemplate.queryForList(sql.toString(), args.toArray())) {
+                Identity id = Identity.fromRow(row);
+                if (wantKeys.contains(id.rowKey)) {
+                    out.add(new LinkedHashMap<String, Object>(row));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Excel 宏：仅更新 JSON 中出现的黄列，批次末统一刷规则/缓存。 */
+    private int applyMacroExportImportsBatched(String viewer, String version, List<Map<String, Object>> pendingUpdates,
+                                               String restrictMc, Map<String, String[]> projectLookup,
+                                               List<PendingMcTransfer> mcTransfers, List<String> errors,
+                                               List<String> updatedRowLabels) {
+        if (pendingUpdates == null || pendingUpdates.isEmpty()) {
+            return 0;
+        }
+        int changed = 0;
+        for (Map<String, Object> pending : pendingUpdates) {
+            int index = ((Integer) pending.get("index")).intValue();
+            Identity id = (Identity) pending.get("id");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> fields = (Map<String, Object>) pending.get("fields");
+            try {
+                applyWebImportRowUpdate(viewer, version, id, fields, restrictMc, projectLookup, mcTransfers,
+                        false, text(pending.get("snapProject")));
+                changed++;
+                updatedRowLabels.add(formatUpdatedRowLabel(id));
+            } catch (Exception ex) {
+                errors.add("第 " + (index + 2) + " 行: " + ex.getMessage());
+            }
+        }
+        return changed;
+    }
+
     private void applyWebImportRowUpdate(String viewer, String version, Identity id, Map<String, Object> fields,
                                          String restrictMc, Map<String, String[]> projectLookup,
-                                         List<PendingMcTransfer> mcTransfers) {
+                                         List<PendingMcTransfer> mcTransfers, boolean excelFileImport,
+                                         String snapProject) {
         assertRowAllowed(viewer, version, id, restrictMc);
         Map<String, String> editable = normalizeEditable(fields);
         if (editable.isEmpty()) {
@@ -767,6 +1057,9 @@ public class PvaInventoryEditService {
         boolean projectChanged = false;
         String oldMc = "";
         String oldPc = "";
+        boolean sameAsExportedProject = excelFileImport
+                && !projectNameChangedForImport(projectName == null ? "" : projectName,
+                snapProjectBaseline(snapProject), projectLookup);
         if (editable.containsKey("ProjectName")) {
             String[] resolved = resolveProject("", projectName == null ? "" : projectName, projectLookup);
             projectName = resolved[0];
@@ -830,7 +1123,10 @@ public class PvaInventoryEditService {
         if (count <= 0) {
             throw new IllegalArgumentException("禁止新增行（仅允许 UPDATE 已存在的库存行）");
         }
-        if (projectChanged) {
+        if (projectChanged && !sameAsExportedProject) {
+            Map<String, String> oldProject = loadProjectInfo(id.projectNo, id.projectName);
+            oldMc = text(oldProject.get("mc"));
+            oldPc = text(oldProject.get("pc"));
             Map<String, String> info = loadProjectInfo(projectNo, projectName);
             String newMc = text(info.get("mc"));
             PendingMcTransfer transfer = new PendingMcTransfer();
@@ -1138,15 +1434,59 @@ public class PvaInventoryEditService {
         return markAllSubmitted(viewer, versionNo, null);
     }
 
+    /**
+     * 网页「提交修改」：只上传 payload 中的行，落库时已写 UpdatedFlag=Y；不整表 mark-all。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> submitModifiedRows(String viewer, String versionNo, List<Map<String, Object>> rows) {
+        assertCanEdit(viewer);
+        String version = normalizeVersion(versionNo);
+        assertEditableVersion(version);
+        if (rows == null || rows.isEmpty()) {
+            throw new IllegalArgumentException("没有可提交的修改");
+        }
+        Map<String, Object> importOut = importJsonRows(viewer, versionNo, rows, false, true);
+        int importUpdated = 0;
+        Object updatedObj = importOut.get("updated");
+        if (updatedObj instanceof Number) {
+            importUpdated = ((Number) updatedObj).intValue();
+        }
+        Set<String> touchedMaterials = new LinkedHashSet<String>();
+        for (Map<String, Object> row : rows) {
+            String materialNo = text(row == null ? null : row.get("MaterialNo"));
+            if (!materialNo.isEmpty()) {
+                touchedMaterials.add(materialNo);
+            }
+        }
+        if (importUpdated > 0 && !touchedMaterials.isEmpty()) {
+            persistComputedInventoryRules(version, touchedMaterials);
+        }
+        reportService.clearFactsCache();
+        mcNotifyDebouncer.flushPending(viewer, version);
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("import", importOut);
+        out.put("versionNo", version);
+        out.put("updated", Integer.valueOf(importUpdated));
+        out.put("submitted", Integer.valueOf(importUpdated));
+        return out;
+    }
+
     public Map<String, Object> markAllSubmitted(String viewer, String versionNo, List<Map<String, Object>> rows) {
         assertCanEdit(viewer);
         String version = normalizeVersion(versionNo);
         assertEditableVersion(version);
         if (rows == null || rows.isEmpty()) {
-            String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
-            if (restrictMc == null) {
-                return markAllSubmittedByVersion(viewer, version);
+            List<Identity> exported = identitiesFromExportStamp(viewer, version);
+            if (exported.isEmpty()) {
+                throw new IllegalArgumentException("没有本次导出的行，请先从页面导出后再点全部提交");
             }
+            int persistedDisplay = persistExportStampDisplayBeforeMark(viewer, version);
+            Map<String, Object> stamped = markAllSubmittedFlags(viewer, version, exported, true);
+            if (persistedDisplay > 0) {
+                stamped.put("persistedDisplay", Integer.valueOf(persistedDisplay));
+            }
+            mcNotifyDebouncer.flushPending(viewer, version);
+            return stamped;
         }
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         Set<String> touchedMaterials = new LinkedHashSet<String>();
@@ -1181,6 +1521,188 @@ public class PvaInventoryEditService {
         reportService.clearFactsCache();
         mcNotifyDebouncer.flushPending(viewer, version);
         return out;
+    }
+
+    /** Excel「全部提交」只打本次导出记在白名单里的行，不按账号把整版库存标 Y。 */
+    private List<Identity> identitiesFromExportStamp(String viewer, String version) {
+        ensureExportStampTable();
+        String mc = viewer == null ? "" : viewer.trim();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT Plant, MaterialNo, StorageLocation, SpecialStock, SpecialStockIndicator "
+                        + "FROM dbo.PVA_InventoryExportStamp WHERE VersionNo = ? AND Mc = ?",
+                version, mc);
+        List<Identity> out = new ArrayList<Identity>();
+        for (Map<String, Object> row : rows) {
+            out.add(Identity.fromRow(row));
+        }
+        return out;
+    }
+
+    private static final String INVENTORY_EXPORT_STAMP_JOIN =
+            "INNER JOIN dbo.PVA_InventoryExportStamp s WITH (NOLOCK) ON "
+                    + "s.VersionNo = r.VersionNo "
+                    + "AND LTRIM(RTRIM(ISNULL(s.Plant, N''))) = LTRIM(RTRIM(ISNULL(r.Plant, N''))) "
+                    + "AND LTRIM(RTRIM(ISNULL(s.MaterialNo, N''))) = LTRIM(RTRIM(ISNULL(r.MaterialNo, N''))) "
+                    + "AND LTRIM(RTRIM(ISNULL(s.StorageLocation, N''))) = LTRIM(RTRIM(ISNULL(r.StorageLocation, N''))) "
+                    + "AND LTRIM(RTRIM(ISNULL(s.SpecialStock, N''))) = LTRIM(RTRIM(ISNULL(r.SpecialStock, N''))) "
+                    + "AND LTRIM(RTRIM(ISNULL(s.SpecialStockIndicator, N''))) = LTRIM(RTRIM(ISNULL(r.SpecialStockIndicator, N''))) ";
+
+    /**
+     * Excel 空 body mark-all：仅本次导出行、尚未提交时，按与导出一致的展示黄列全量同步写库，再打标。
+     */
+    private int persistExportStampDisplayBeforeMark(String viewer, String version) {
+        ensureExportStampTable();
+        String mc = viewer == null ? "" : viewer.trim();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT r.* FROM dbo.PVA_RdInventory r WITH (NOLOCK) "
+                        + INVENTORY_EXPORT_STAMP_JOIN
+                        + "WHERE r.VersionNo = ? AND s.VersionNo = ? AND s.Mc = ? "
+                        + "AND ISNULL(r.ConsumeManual, 0) = 0 "
+                        + "AND NULLIF(LTRIM(RTRIM(ISNULL(r.LastSubmitUser, N''))), N'') IS NULL",
+                version, version, mc);
+        if (rows.isEmpty()) {
+            return 0;
+        }
+        List<Identity> ids = new ArrayList<Identity>(rows.size());
+        List<Map<String, String>> rawEditable = new ArrayList<Map<String, String>>(rows.size());
+        for (Map<String, Object> row : rows) {
+            ids.add(Identity.fromRow(row));
+            rawEditable.add(snapshotEditableDbColumns(row));
+        }
+        reportService.enrichInventoryEditRowMaps(rows, version, true);
+        String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
+        Map<String, String[]> projectLookup = loadProjectListLookupCached();
+        int persisted = 0;
+        for (int i = 0; i < rows.size(); i++) {
+            Map<String, Object> fields = buildExportMarkAllYellowFields(rawEditable.get(i), rows.get(i));
+            if (fields.isEmpty()) {
+                continue;
+            }
+            try {
+                applyExportStampDisplayRowUpdate(viewer, version, ids.get(i), fields, restrictMc, projectLookup);
+                persisted++;
+            } catch (IllegalArgumentException ignored) {
+                // 单行权限/项目校验失败时不阻断其余导出行
+            }
+        }
+        if (persisted > 0) {
+            reportService.clearFactsCacheForVersion(version);
+        }
+        return persisted;
+    }
+
+    private static Map<String, String> snapshotEditableDbColumns(Map<String, Object> row) {
+        Map<String, String> snap = new LinkedHashMap<String, String>();
+        for (String[] pair : EDITABLE) {
+            snap.put(pair[0], text(row.get(pair[0])));
+        }
+        return snap;
+    }
+
+    /** 与页面导入一致：库内黄列与导出展示不一致时写入（含导出带出的备注）。 */
+    static Map<String, Object> buildExportMarkAllYellowFields(Map<String, String> rawDb, Map<String, Object> enriched) {
+        Map<String, Object> fields = new LinkedHashMap<String, Object>();
+        for (String[] pair : EDITABLE) {
+            String col = pair[0];
+            String rawVal = rawDb == null ? "" : rawDb.get(col);
+            if (rawVal == null) {
+                rawVal = "";
+            }
+            String displayVal = text(enriched.get(col));
+            if (!valuesDiffer(displayVal, rawVal)) {
+                continue;
+            }
+            fields.put(col, displayVal);
+        }
+        return fields;
+    }
+
+    static Map<String, Object> buildDisplayPersistFields(Map<String, String> rawDb, Map<String, Object> enriched) {
+        Map<String, Object> fields = new LinkedHashMap<String, Object>();
+        for (String[] pair : EDITABLE) {
+            String col = pair[0];
+            String rawVal = rawDb == null ? "" : rawDb.get(col);
+            if (!isBlankStoredValue(rawVal)) {
+                continue;
+            }
+            String displayVal = text(enriched.get(col));
+            if (displayVal.isEmpty()) {
+                continue;
+            }
+            fields.put(col, displayVal);
+        }
+        return fields;
+    }
+
+    private void applyExportStampDisplayRowUpdate(String viewer, String version, Identity id,
+                                                  Map<String, Object> fields, String restrictMc,
+                                                  Map<String, String[]> projectLookup) {
+        assertRowAllowed(viewer, version, id, restrictMc);
+        Map<String, String> editable = normalizeEditable(fields);
+        if (editable.isEmpty()) {
+            return;
+        }
+        String projectName = editable.get("ProjectName");
+        String projectNo = null;
+        boolean projectChanged = false;
+        if (editable.containsKey("ProjectName")) {
+            String[] resolved = resolveProject("", projectName == null ? "" : projectName, projectLookup);
+            projectName = resolved[0];
+            projectNo = resolved[1];
+            String dbName = id.projectName == null ? "" : id.projectName;
+            String dbNo = id.projectNo == null ? "" : id.projectNo;
+            if (valuesDiffer(projectName, dbName) || valuesDiffer(projectNo == null ? "" : projectNo, dbNo)) {
+                projectChanged = true;
+                editable.put("ProjectName", projectName);
+                editable.put("ProjectNo", text(projectNo));
+            } else {
+                editable.remove("ProjectName");
+            }
+        }
+        boolean consumeChanged = false;
+        for (String col : Arrays.asList("MaterialBelong", "Advice", "SharedType", "Remark", "ConsumeRule",
+                "ConsumeRemark")) {
+            if (editable.containsKey(col)) {
+                consumeChanged = true;
+                break;
+            }
+        }
+        if (editable.isEmpty()) {
+            return;
+        }
+        List<String> sets = new ArrayList<String>();
+        List<Object> args = new ArrayList<Object>();
+        for (Map.Entry<String, String> entry : editable.entrySet()) {
+            sets.add(entry.getKey() + " = ?");
+            args.add(blankToNull(entry.getValue()));
+        }
+        if (projectChanged) {
+            sets.add("ProjectManual = ?");
+            args.add(Integer.valueOf(1));
+            if (!isEmptyProject(id.projectNo, id.projectName) && !viewerHoldsCurrentProjectMc(viewer, id)) {
+                throw new IllegalArgumentException("仅该项目当前所属 MC 或 PC 可修改项目");
+            }
+        }
+        if (consumeChanged) {
+            sets.add("ConsumeManual = ?");
+            args.add(Integer.valueOf(1));
+        }
+        StringBuilder sql = new StringBuilder("UPDATE dbo.PVA_RdInventory SET ");
+        for (int i = 0; i < sets.size(); i++) {
+            if (i > 0) {
+                sql.append(", ");
+            }
+            sql.append(sets.get(i));
+        }
+        sql.append(" WHERE VersionNo = ?");
+        args.add(version);
+        appendIdentityWhere(sql, args, id);
+        sql.append(" AND ISNULL(ConsumeManual, 0) = 0 "
+                + "AND NULLIF(LTRIM(RTRIM(ISNULL(LastSubmitUser, N''))), N'') IS NULL");
+        int count = jdbcTemplate.update(sql.toString(), args.toArray());
+        if (count <= 0) {
+            throw new IllegalArgumentException("无法更新库存行");
+        }
     }
 
     /** 全量账号 Excel「全部提交」：改动已在 import-json 落库，这里一条 SQL 打已提交，避免整表加载后逐行 UPDATE 超时。 */

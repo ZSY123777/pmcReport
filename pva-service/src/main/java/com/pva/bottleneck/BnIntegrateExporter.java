@@ -245,7 +245,7 @@ public final class BnIntegrateExporter {
             modelAddrs.add(BnExcelRef.addr(BnOutLayout.COL_ITEM, row));
         }
         if (!altGroupSiblings) {
-            writeStockFormulas(sheet, ctx, theme, anchorModel, planProc, mainRow, pnAddr, modelAddrs.get(0),
+            writeStockFormulas(sheet, ctx, theme, anchorModel, planProc, mainRow, pnAddr, modelAddrs,
                     factory, true, altMembers);
         }
         BnExportCells.value(sheet, mainRow, BnOutLayout.COL_SHARED,
@@ -284,10 +284,12 @@ public final class BnIntegrateExporter {
                             BnOutLayout.ROW_HDR, altGroupSiblings, altMembers, pnRowCapacity),
                     theme.weekFormula);
             BnExportCells.formula(sheet, prodRow, outCol,
-                    BnFormulaBuilder.gapProdCumulative(mainRow, otherRow, arrRow, ordRow, outCol, factory),
+                    BnFormulaBuilder.gapProdCumulative(ctx, mainRow, otherRow, arrRow, ordRow, outCol, factory,
+                            modelAddrs),
                     theme.weekGap);
             BnExportCells.formula(sheet, ordRow, outCol,
-                    BnFormulaBuilder.gapOrdCumulative(mainRow, otherRow, arrRow, ordRow, outCol, factory),
+                    BnFormulaBuilder.gapOrdCumulative(ctx, mainRow, otherRow, arrRow, ordRow, outCol, factory,
+                            modelAddrs),
                     theme.weekOrdGapWeekCell(w - 1, ltDays, periodLabels));
         }
         writeBlockTailFormulas(sheet, ctx, theme, mainRow, otherRow, ordRow, pnAddr, tailStart);
@@ -309,7 +311,8 @@ public final class BnIntegrateExporter {
         repeatMetaColumnsForMerge(sheet, baseRow, blockEnd, altGroupSiblings);
         if (altGroupSiblings) {
             writeAltGroupPns(sheet, baseRow, arrRow, blockEnd, altMembers, theme);
-            writeAltGroupStocks(sheet, ctx, theme, anchorModel, planProc, baseRow, arrRow, altMembers, factory);
+            writeAltGroupStocks(sheet, ctx, theme, anchorModel, planProc, baseRow, arrRow, altMembers, factory,
+                    modelAddrs);
             if (!sameLt) {
                 // 主/替代交期不同：各料号行各自展示；主料行仍是主料 LT，供尾部公式引用
                 writeAltGroupLts(sheet, ctx, theme, baseRow, arrRow, blockEnd, altMembers);
@@ -422,31 +425,51 @@ public final class BnIntegrateExporter {
     }
 
     private void writeStockFormulas(Sheet sheet, BnExportContext ctx, BnOutSheetTheme theme, String modelKey,
-                                    String planProc, int row, String pnAddr, String modelAddr, String factory,
-                                    boolean combineAltGroupInventory, java.util.List<String> altMembers) {
+                                    String planProc, int row, String pnAddr, java.util.List<String> modelAddrs,
+                                    String factory, boolean combineAltGroupInventory,
+                                    java.util.List<String> altMembers) {
+        String modelAddr = modelAddrs == null || modelAddrs.isEmpty() ? "" : modelAddrs.get(0);
         if (combineAltGroupInventory && altMembers != null && altMembers.size() > 1) {
             BnExportCells.formula(sheet, row, BnOutLayout.COL_RD_STK,
-                    BnFormulaBuilder.rdStockFactoryAltGroup(ctx, altMembers, BnOutLayout.STK_FAC_1000), theme.metaQty);
+                    BnFormulaBuilder.rdStockPlantsAltGroup(ctx, altMembers, factory, BnOutLayout.RD_STK_PLANTS_1000),
+                    theme.metaQty);
             BnExportCells.formula(sheet, row, BnOutLayout.COL_RD_STK_M2000,
-                    BnFormulaBuilder.rdStockFactoryAltGroup(ctx, altMembers, BnOutLayout.STK_FAC_2000), theme.metaQty);
+                    BnFormulaBuilder.rdStockPlantsAltGroup(ctx, altMembers, factory, BnOutLayout.RD_STK_PLANTS_2000),
+                    theme.metaQty);
             BnExportCells.formula(sheet, row, BnOutLayout.COL_RD_STK_M5000,
-                    BnFormulaBuilder.rdStockFactoryAltGroup(ctx, altMembers, BnOutLayout.STK_FAC_5000), theme.metaQty);
+                    BnFormulaBuilder.rdStockPlantsAltGroup(ctx, altMembers, factory, BnOutLayout.RD_STK_PLANTS_5000),
+                    theme.metaQty);
+            BnExportCells.formula(sheet, row, BnOutLayout.COL_MFG_STK_M1000,
+                    BnFormulaBuilder.mfgStockPlantsAltGroup(ctx, altMembers, modelAddrs, factory,
+                            BnOutLayout.MFG_STK_PLANTS_1000), theme.metaQty);
+            BnExportCells.formula(sheet, row, BnOutLayout.COL_MFG_STK_M2000,
+                    BnFormulaBuilder.mfgStockPlantsAltGroup(ctx, altMembers, modelAddrs, factory,
+                            BnOutLayout.MFG_STK_PLANTS_2000), theme.metaQty);
+            BnExportCells.formula(sheet, row, BnOutLayout.COL_MFG_STK_M5000,
+                    BnFormulaBuilder.mfgStockPlantsAltGroup(ctx, altMembers, modelAddrs, factory,
+                            BnOutLayout.MFG_STK_PLANTS_5000), theme.metaQty);
             BnExportCells.formula(sheet, row, BnOutLayout.COL_RD_OPEN,
-                    BnFormulaBuilder.rdOpoAltGroup(ctx, altMembers), theme.metaQty);
+                    BnFormulaBuilder.rdOpoAltGroup(ctx, altMembers, factory), theme.metaQty);
             BnExportCells.formula(sheet, row, BnOutLayout.COL_RD_OPR,
-                    BnFormulaBuilder.rdOprAltGroup(ctx, modelAddr, altMembers), theme.metaQty);
+                    BnFormulaBuilder.rdOprAltGroup(ctx, modelAddr, altMembers, factory), theme.metaQty);
             return;
         }
         BnExportCells.formula(sheet, row, BnOutLayout.COL_RD_STK,
-                BnFormulaBuilder.rdStock1000(ctx, pnAddr, modelAddr, planProc), theme.metaQty);
+                BnFormulaBuilder.rdStock1000(ctx, pnAddr, factory), theme.metaQty);
         BnExportCells.formula(sheet, row, BnOutLayout.COL_RD_STK_M2000,
-                BnFormulaBuilder.rdStock2000(ctx, pnAddr, modelAddr, planProc), theme.metaQty);
+                BnFormulaBuilder.rdStock2000(ctx, pnAddr, factory), theme.metaQty);
         BnExportCells.formula(sheet, row, BnOutLayout.COL_RD_STK_M5000,
-                BnFormulaBuilder.rdStock5000(ctx, pnAddr, modelAddr, planProc), theme.metaQty);
+                BnFormulaBuilder.rdStock5000(ctx, pnAddr, factory), theme.metaQty);
+        BnExportCells.formula(sheet, row, BnOutLayout.COL_MFG_STK_M1000,
+                BnFormulaBuilder.mfgStock1000(ctx, pnAddr, modelAddrs, factory), theme.metaQty);
+        BnExportCells.formula(sheet, row, BnOutLayout.COL_MFG_STK_M2000,
+                BnFormulaBuilder.mfgStock2000(ctx, pnAddr, modelAddrs, factory), theme.metaQty);
+        BnExportCells.formula(sheet, row, BnOutLayout.COL_MFG_STK_M5000,
+                BnFormulaBuilder.mfgStock5000(ctx, pnAddr, modelAddrs, factory), theme.metaQty);
         BnExportCells.formula(sheet, row, BnOutLayout.COL_RD_OPEN,
-                BnFormulaBuilder.stockOpoTotalByPn(ctx, pnAddr, modelAddr, planProc), theme.metaQty);
+                BnFormulaBuilder.stockOpoTotalByPn(ctx, pnAddr, modelAddr, planProc, factory), theme.metaQty);
         BnExportCells.formula(sheet, row, BnOutLayout.COL_RD_OPR,
-                BnFormulaBuilder.stockAllFactories(ctx, BnSourceCols.STK_RD_OPR, pnAddr, modelAddr, planProc),
+                BnFormulaBuilder.stockAllFactories(ctx, BnSourceCols.STK_RD_OPR, pnAddr, modelAddr, planProc, factory),
                 theme.metaQty);
     }
 
@@ -458,9 +481,11 @@ public final class BnIntegrateExporter {
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_REMARK, "备注", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_SHARED, "公用/专用", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_CATEGORY, "品类", theme);
-        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_STK_M5000, "RD库存-5000", theme);
-        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_STK_M2000, "RD库存-2000", theme);
-        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_OPR, "RD OPR-总", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_STK_M5000, "RD库存-5000/5001", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_STK_M2000, "RD库存-2000/2002", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_MFG_STK_M5000, "MFG库存-5000/5001", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_MFG_STK_M2000, "MFG库存-2000/2002", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_MFG_STK_M1000, "MFG库存-1000", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_BUY, "采购", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_PN, "BOM料号", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_VER, "版本", theme);
@@ -470,6 +495,7 @@ public final class BnIntegrateExporter {
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_OVER_ISSUE, "超领", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_STK, "RD库存-1000", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_OPEN, "RD未清-总", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_OPR, "RD OPO-总", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_ITEM, "项目", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_QTY, "用量", theme);
 
@@ -528,15 +554,14 @@ public final class BnIntegrateExporter {
     /** 机型/其他机种/到料行：各替代料一行库存（不合并成合计）。 */
     private void writeAltGroupStocks(Sheet sheet, BnExportContext ctx, BnOutSheetTheme theme, String modelKey,
                                      String planProc, int baseRow, int arrRow, List<String> altMembers,
-                                     String factory) {
-        String modelAddr = BnExcelRef.addr(BnOutLayout.COL_ITEM, baseRow);
+                                     String factory, java.util.List<String> blockModelAddrs) {
         for (int row = baseRow; row <= arrRow; row++) {
             int idx = row - baseRow;
             if (idx >= altMembers.size()) {
                 break;
             }
             String pnAddr = BnExcelRef.addr(BnOutLayout.COL_PN, row);
-            writeStockFormulas(sheet, ctx, theme, modelKey, planProc, row, pnAddr, modelAddr, factory, false,
+            writeStockFormulas(sheet, ctx, theme, modelKey, planProc, row, pnAddr, blockModelAddrs, factory, false,
                     java.util.List.of(altMembers.get(idx)));
         }
     }

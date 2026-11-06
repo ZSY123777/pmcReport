@@ -47,7 +47,7 @@ public class PvaOpoEditService {
 
     public static Set<String> opoEditExportExcludedHeaders() {
         return new LinkedHashSet<String>(Arrays.asList(
-                "辅助列", "周别", "匹配项目号", "项目来源", "UploadTime", "VersionNo", "AuxKeyB", "AuxKeyC"
+                "辅助列", "匹配项目号", "项目来源", "UploadTime", "VersionNo", "AuxKeyB", "AuxKeyC"
         ));
     }
 
@@ -263,6 +263,16 @@ public class PvaOpoEditService {
     }
 
     @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> importExportJsonRows(String viewer, String versionNo, List<Map<String, Object>> rows) {
+        Map<String, Object> out = importJsonRows(viewer, versionNo, rows);
+        Object updatedObj = out.get("updated");
+        if (updatedObj instanceof Number && ((Number) updatedObj).intValue() > 0) {
+            reportService.clearFactsCacheForVersion(normalizeVersion(versionNo));
+        }
+        return out;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> importJsonRows(String viewer, String versionNo, List<Map<String, Object>> rows) {
         if (rows == null || rows.isEmpty()) {
             throw new IllegalArgumentException("没有可导入的数据");
@@ -277,6 +287,7 @@ public class PvaOpoEditService {
         List<String> errors = new ArrayList<String>();
         List<Identity> submitStampRows = new ArrayList<Identity>();
         List<PvaInventoryProjectNotifyService.McTransferItem> transfers = new ArrayList<>();
+        List<Map<String, Object>> pendingMacro = new ArrayList<Map<String, Object>>();
         for (int i = 0; i < rows.size(); i++) {
             Map<String, Object> raw = rows.get(i);
             Map<String, String> parsed = new LinkedHashMap<String, String>();
@@ -295,11 +306,23 @@ public class PvaOpoEditService {
                 continue;
             }
             matched++;
-            submitStampRows.add(id);
-            Map<String, Object> fields = collectChangedFields(parsed);
+            Map<String, Object> fields = collectMacroImportFields(parsed);
             if (fields.isEmpty()) {
                 continue;
             }
+            Map<String, Object> pending = new LinkedHashMap<String, Object>();
+            pending.put("index", Integer.valueOf(i));
+            pending.put("id", id);
+            pending.put("fields", fields);
+            pendingMacro.add(pending);
+        }
+        mergeOpoMacroExportDisplayGaps(version, pendingMacro);
+        for (Map<String, Object> pending : pendingMacro) {
+            int i = ((Integer) pending.get("index")).intValue();
+            Identity id = (Identity) pending.get("id");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> fields = (Map<String, Object>) pending.get("fields");
+            submitStampRows.add(id);
             try {
                 applyImportRowUpdate(viewer, version, id, fields, transfers);
                 updated++;
@@ -358,14 +381,21 @@ public class PvaOpoEditService {
                 continue;
             }
             matched++;
-            submitStampRows.add(id);
-            Map<String, Object> fields = collectChangedFields(parsed);
+            Map<String, Object> fields = collectActualFields(parsed);
             if (fields.isEmpty()) {
+                skipped++;
                 continue;
             }
+            boolean changedVsExport = opoChangedVsExport(parsed, id);
+            if (changedVsExport || hasPersistedActual(fields)) {
+                submitStampRows.add(id);
+            }
             try {
-                applyImportRowUpdate(viewer, version, id, fields, transfers);
-                updated++;
+                applyImportRowUpdate(viewer, version, id, fields, transfers, snapValue(parsed, "ProjectName"),
+                        "1".equals(parsed.get("__hasSnap")));
+                if (changedVsExport) {
+                    updated++;
+                }
             } catch (Exception ex) {
                 errors.add("第 " + (i + 2) + " 行: " + ex.getMessage());
             }
@@ -429,12 +459,19 @@ public class PvaOpoEditService {
 
     private void applyImportRowUpdate(String viewer, String version, Identity id, Map<String, Object> fields,
                                       List<PvaInventoryProjectNotifyService.McTransferItem> transfersOut) {
+        applyImportRowUpdate(viewer, version, id, fields, transfersOut, "", false);
+    }
+
+    private void applyImportRowUpdate(String viewer, String version, Identity id, Map<String, Object> fields,
+                                      List<PvaInventoryProjectNotifyService.McTransferItem> transfersOut,
+                                      String snapProject, boolean hasSnap) {
         Map<String, String> editable = normalizeEditable(fields);
         assertCancelFlagValues(editable);
         if (editable.isEmpty()) {
             return;
         }
         String projectName = editable.get("ProjectName");
+        String fileProject = projectName == null ? "" : projectName;
         String projectNo = null;
         boolean projectChanged = false;
         String oldMc = "";
@@ -496,7 +533,8 @@ public class PvaOpoEditService {
         if (n <= 0) {
             throw new IllegalArgumentException("找不到可更新的 OPO 行");
         }
-        if (projectChanged && transfersOut != null) {
+        boolean sameAsExportedProject = hasSnap && !valuesDiffer(fileProject, snapProject);
+        if (projectChanged && !sameAsExportedProject && transfersOut != null) {
             Map<String, String> info = loadProjectInfo(projectNo, projectName);
             Map<String, Object> kindRow = loadOpoRowForKind(version, id);
             PvaInventoryProjectNotifyService.McTransferItem item = new PvaInventoryProjectNotifyService.McTransferItem();
@@ -514,15 +552,85 @@ public class PvaOpoEditService {
         }
     }
 
+    /** 网页「提交修改」：仅 payload 行落库并标 Y（不经导出白名单校验）。 */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> submitModifiedRows(String viewer, String versionNo, List<Map<String, Object>> rows) {
+        assertCanEdit(viewer);
+        String version = normalizeVersion(versionNo);
+        assertEditableVersion(version);
+        if (rows == null || rows.isEmpty()) {
+            throw new IllegalArgumentException("没有可提交的修改");
+        }
+        Map<String, Identity> allowed = scopedIdentities(viewer, version);
+        int updated = 0;
+        int skipped = 0;
+        List<String> errors = new ArrayList<String>();
+        List<PvaInventoryProjectNotifyService.McTransferItem> transfers =
+                new ArrayList<PvaInventoryProjectNotifyService.McTransferItem>();
+        for (int i = 0; i < rows.size(); i++) {
+            Map<String, Object> raw = rows.get(i);
+            Map<String, String> parsed = new LinkedHashMap<String, String>();
+            if (raw != null) {
+                for (Map.Entry<String, Object> e : raw.entrySet()) {
+                    parsed.put(e.getKey(), text(e.getValue()));
+                }
+            }
+            Identity id = matchImportIdentity(allowed, parsed);
+            if (id == null) {
+                errors.add("第 " + (i + 2) + " 行: 无法匹配 OPO 行");
+                continue;
+            }
+            Map<String, Object> fields = collectChangedFields(parsed);
+            if (fields.isEmpty()) {
+                skipped++;
+                continue;
+            }
+            try {
+                applyImportRowUpdate(viewer, version, id, fields, transfers);
+                updated++;
+            } catch (Exception ex) {
+                errors.add("第 " + (i + 2) + " 行: " + ex.getMessage());
+            }
+        }
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException(String.join("\n", errors));
+        }
+        if (!transfers.isEmpty()) {
+            mcNotifyDebouncer.enqueue(viewer, version, viewer, transfers);
+        }
+        mcNotifyDebouncer.flushPending(viewer, version);
+        reportService.clearFactsCacheForVersion(version);
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("versionNo", version);
+        out.put("updated", Integer.valueOf(updated));
+        out.put("submitted", Integer.valueOf(updated));
+        out.put("skipped", Integer.valueOf(skipped));
+        return out;
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> markAllSubmitted(String viewer, String versionNo, List<Map<String, Object>> rows) {
         assertCanEdit(viewer);
         String version = normalizeVersion(versionNo);
         assertEditableVersion(version);
         Map<String, Object> out = new LinkedHashMap<String, Object>();
-        if (rows != null && !rows.isEmpty()) {
-            out.put("import", importJsonRows(viewer, version, rows));
+        if (rows == null || rows.isEmpty()) {
+            List<Identity> exported = identitiesFromExportStamp(viewer, version);
+            if (exported.isEmpty()) {
+                throw new IllegalArgumentException("没有本次导出的行，请先从页面导出后再点全部提交");
+            }
+            int persistedDisplay = persistExportStampDisplayBeforeMark(viewer, version);
+            int marked = stampSubmitRows(viewer, version, exported);
+            reportService.clearFactsCacheForVersion(version);
+            out.put("versionNo", version);
+            out.put("updated", Integer.valueOf(marked));
+            out.put("total", Integer.valueOf(exported.size()));
+            if (persistedDisplay > 0) {
+                out.put("persistedDisplay", Integer.valueOf(persistedDisplay));
+            }
+            return out;
         }
+        out.put("import", importJsonRows(viewer, version, rows));
         List<Identity> targets = listScopedIdentities(viewer, version);
         String user = viewer == null ? "" : viewer.trim();
         int updated = 0;
@@ -614,6 +722,273 @@ public class PvaOpoEditService {
         return cnt != null && cnt.intValue() > 0;
     }
 
+    /** 只收 Excel 里实际填写的黄列；空值不覆盖，仍走原匹配。 */
+    private Map<String, Object> collectActualFields(Map<String, String> parsed) {
+        Map<String, Object> fields = collectChangedFields(parsed);
+        fields.entrySet().removeIf(e -> text(e.getValue()).isEmpty());
+        return fields;
+    }
+
+    private static boolean opoChangedVsExport(Map<String, String> parsed, Identity id) {
+        if (!"1".equals(parsed.get("__hasSnap"))) {
+            return true;
+        }
+        return valuesDiffer(firstParsed(parsed, "ProjectName", "项目"), snapValue(parsed, "ProjectName"))
+                || valuesDiffer(normalizeCancelFlag(firstParsed(parsed, "CancelFlag", "是否取消", "是否取消 (MC选序列)")),
+                normalizeCancelFlag(snapValue(parsed, "CancelFlag")))
+                || valuesDiffer(firstParsed(parsed, "McRemark", "备注"), snapValue(parsed, "McRemark"))
+                || valuesDiffer(firstParsed(parsed, "PurchaseReply", "采购回复"), snapValue(parsed, "PurchaseReply"));
+    }
+
+    private static boolean hasPersistedActual(Map<String, Object> fields) {
+        return fields != null && !fields.isEmpty();
+    }
+
+    private static String snapValue(Map<String, String> parsed, String field) {
+        String value = parsed.get("__snap:" + field);
+        return value == null ? "" : value;
+    }
+
+    private List<Identity> identitiesFromExportStamp(String viewer, String version) {
+        ensureMcColumns();
+        String mc = viewer == null ? "" : viewer.trim();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT CompanyCode, PurchaseOrder, ItemNo, MaterialNo FROM dbo.PVA_OpoExportStamp "
+                        + "WHERE VersionNo = ? AND Mc = ?",
+                version, mc);
+        List<Identity> out = new ArrayList<Identity>();
+        for (Map<String, Object> row : rows) {
+            out.add(new Identity(
+                    text(row.get("CompanyCode")),
+                    text(row.get("PurchaseOrder")),
+                    text(row.get("ItemNo")),
+                    text(row.get("MaterialNo")),
+                    "", ""));
+        }
+        return out;
+    }
+
+    private static final String OPO_EXPORT_STAMP_JOIN =
+            "INNER JOIN dbo.PVA_OpoExportStamp s WITH (NOLOCK) ON "
+                    + "s.VersionNo = o.VersionNo "
+                    + "AND LTRIM(RTRIM(ISNULL(s.CompanyCode, N''))) = LTRIM(RTRIM(ISNULL(o.CompanyCode, N''))) "
+                    + "AND LTRIM(RTRIM(ISNULL(s.PurchaseOrder, N''))) = LTRIM(RTRIM(ISNULL(o.PurchaseOrder, N''))) "
+                    + "AND LTRIM(RTRIM(ISNULL(s.ItemNo, N''))) = LTRIM(RTRIM(ISNULL(o.ItemNo, N''))) "
+                    + "AND LTRIM(RTRIM(ISNULL(s.MaterialNo, N''))) = LTRIM(RTRIM(ISNULL(o.MaterialNo, N''))) ";
+
+    private int persistExportStampDisplayBeforeMark(String viewer, String version) {
+        ensureMcColumns();
+        String mc = viewer == null ? "" : viewer.trim();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT o.* FROM dbo.PVA_Opo o WITH (NOLOCK) "
+                        + OPO_EXPORT_STAMP_JOIN
+                        + "WHERE o.VersionNo = ? AND s.VersionNo = ? AND s.Mc = ? "
+                        + "AND NULLIF(LTRIM(RTRIM(ISNULL(o.LastSubmitUser, N''))), N'') IS NULL",
+                version, version, mc);
+        if (rows.isEmpty()) {
+            return 0;
+        }
+        List<Identity> ids = new ArrayList<Identity>(rows.size());
+        List<Map<String, String>> rawEditable = new ArrayList<Map<String, String>>(rows.size());
+        for (Map<String, Object> row : rows) {
+            ids.add(identityFromRow(row));
+            rawEditable.add(snapshotOpoEditableDb(row));
+        }
+        reportService.enrichOpoEditRowMaps(rows, version, true);
+        int persisted = 0;
+        for (int i = 0; i < rows.size(); i++) {
+            Map<String, Object> fields = buildOpoExportMarkAllYellowFields(rawEditable.get(i), rows.get(i));
+            if (fields.isEmpty()) {
+                continue;
+            }
+            try {
+                applyOpoExportStampDisplayRowUpdate(viewer, version, ids.get(i), fields);
+                persisted++;
+            } catch (IllegalArgumentException ignored) {
+                // 单行失败不阻断其余导出行
+            }
+        }
+        return persisted;
+    }
+
+    private static Map<String, String> snapshotOpoEditableDb(Map<String, Object> row) {
+        Map<String, String> snap = new LinkedHashMap<String, String>();
+        for (String[] pair : EDITABLE) {
+            snap.put(pair[0], text(row.get(pair[0])));
+        }
+        return snap;
+    }
+
+    private void mergeOpoMacroExportDisplayGaps(String version, List<Map<String, Object>> pendingUpdates) {
+        if (pendingUpdates == null || pendingUpdates.isEmpty()) {
+            return;
+        }
+        List<Map<String, Object>> rawRows = loadOpoRowsForPendingUpdates(version, pendingUpdates);
+        if (rawRows.isEmpty()) {
+            return;
+        }
+        Map<String, Map<String, String>> rawEditableByKey = new LinkedHashMap<String, Map<String, String>>();
+        for (Map<String, Object> row : rawRows) {
+            rawEditableByKey.put(identityFromRow(row).rowKey, snapshotOpoEditableDb(row));
+        }
+        reportService.enrichOpoEditRowMaps(rawRows, version, true);
+        Map<String, Map<String, Object>> enrichedByKey = new LinkedHashMap<String, Map<String, Object>>();
+        for (Map<String, Object> row : rawRows) {
+            enrichedByKey.put(identityFromRow(row).rowKey, row);
+        }
+        for (Map<String, Object> pending : pendingUpdates) {
+            Identity id = (Identity) pending.get("id");
+            if (id == null) {
+                continue;
+            }
+            Map<String, Object> enriched = enrichedByKey.get(id.rowKey);
+            if (enriched == null) {
+                continue;
+            }
+            Map<String, String> rawDb = rawEditableByKey.get(id.rowKey);
+            if (rawDb == null) {
+                rawDb = snapshotOpoEditableDb(enriched);
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> fields = (Map<String, Object>) pending.get("fields");
+            Map<String, Object> gap = buildOpoDisplayGapFields(rawDb, enriched);
+            for (Map.Entry<String, Object> entry : gap.entrySet()) {
+                fields.putIfAbsent(entry.getKey(), entry.getValue());
+            }
+        }
+    }
+
+    private List<Map<String, Object>> loadOpoRowsForPendingUpdates(String version,
+                                                                   List<Map<String, Object>> pendingUpdates) {
+        Set<String> wantKeys = new LinkedHashSet<String>();
+        Set<String> materials = new LinkedHashSet<String>();
+        for (Map<String, Object> pending : pendingUpdates) {
+            Identity id = (Identity) pending.get("id");
+            if (id == null || id.materialNo.isEmpty()) {
+                continue;
+            }
+            wantKeys.add(id.rowKey);
+            materials.add(id.materialNo);
+        }
+        if (wantKeys.isEmpty()) {
+            return new ArrayList<Map<String, Object>>();
+        }
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        for (String materialNo : materials) {
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                    "SELECT * FROM dbo.PVA_Opo WITH (NOLOCK) "
+                            + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ? "
+                            + "AND LTRIM(RTRIM(ISNULL(MaterialNo, N''))) = ?",
+                    version, materialNo);
+            for (Map<String, Object> row : rows) {
+                Identity id = identityFromRow(row);
+                if (wantKeys.contains(id.rowKey)) {
+                    out.add(new LinkedHashMap<String, Object>(row));
+                }
+            }
+        }
+        return out;
+    }
+
+    private static Map<String, Object> buildOpoDisplayGapFields(Map<String, String> rawDb, Map<String, Object> enriched) {
+        Map<String, Object> fields = new LinkedHashMap<String, Object>();
+        for (String[] pair : EDITABLE) {
+            String col = pair[0];
+            String rawVal = rawDb == null ? "" : rawDb.get(col);
+            if (!PvaInventoryEditService.isBlankStoredValue(rawVal)) {
+                continue;
+            }
+            String displayVal = text(enriched.get(col));
+            if ("CancelFlag".equals(col)) {
+                displayVal = normalizeCancelFlag(displayVal);
+            }
+            if (displayVal.isEmpty()) {
+                continue;
+            }
+            fields.put(col, displayVal);
+        }
+        return fields;
+    }
+
+    private static Map<String, Object> buildOpoExportMarkAllYellowFields(Map<String, String> rawDb,
+                                                                       Map<String, Object> enriched) {
+        Map<String, Object> fields = new LinkedHashMap<String, Object>();
+        for (String[] pair : EDITABLE) {
+            String col = pair[0];
+            String rawVal = rawDb == null ? "" : rawDb.get(col);
+            if (rawVal == null) {
+                rawVal = "";
+            }
+            String displayVal = text(enriched.get(col));
+            if ("CancelFlag".equals(col)) {
+                displayVal = normalizeCancelFlag(displayVal);
+                rawVal = normalizeCancelFlag(rawVal);
+            }
+            if (!valuesDiffer(displayVal, rawVal)) {
+                continue;
+            }
+            fields.put(col, displayVal);
+        }
+        return fields;
+    }
+
+    private void applyOpoExportStampDisplayRowUpdate(String viewer, String version, Identity id,
+                                                     Map<String, Object> fields) {
+        Map<String, String> editable = normalizeEditable(fields);
+        assertCancelFlagValues(editable);
+        if (editable.isEmpty()) {
+            return;
+        }
+        String projectName = editable.get("ProjectName");
+        String projectNo = null;
+        if (editable.containsKey("ProjectName")) {
+            String[] resolved = resolveProject("", projectName == null ? "" : projectName);
+            projectName = resolved[0];
+            projectNo = resolved[1];
+            editable.put("ProjectName", projectName);
+        }
+        List<String> sets = new ArrayList<String>();
+        List<Object> args = new ArrayList<Object>();
+        if (editable.containsKey("ProjectName")) {
+            sets.add("ProjectName = ?");
+            args.add(projectName);
+            sets.add("ProjectNo = ?");
+            args.add(projectNo == null ? "" : projectNo);
+        }
+        if (editable.containsKey("CancelFlag")) {
+            sets.add("CancelFlag = ?");
+            args.add(editable.get("CancelFlag"));
+        }
+        if (editable.containsKey("McRemark")) {
+            sets.add("McRemark = ?");
+            args.add(editable.get("McRemark"));
+        }
+        if (editable.containsKey("PurchaseReply")) {
+            sets.add("PurchaseReply = ?");
+            args.add(editable.get("PurchaseReply"));
+        }
+        if (sets.isEmpty()) {
+            return;
+        }
+        args.add(version);
+        args.add(id.companyCode);
+        args.add(id.purchaseOrder);
+        args.add(id.itemNo);
+        args.add(id.materialNo);
+        int n = jdbcTemplate.update(
+                "UPDATE dbo.PVA_Opo SET " + String.join(", ", sets)
+                        + " WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ?"
+                        + " AND LTRIM(RTRIM(ISNULL(CompanyCode, N''))) = ?"
+                        + " AND LTRIM(RTRIM(ISNULL(PurchaseOrder, N''))) = ?"
+                        + " AND LTRIM(RTRIM(ISNULL(ItemNo, N''))) = ?"
+                        + " AND LTRIM(RTRIM(ISNULL(MaterialNo, N''))) = ?"
+                        + " AND NULLIF(LTRIM(RTRIM(ISNULL(LastSubmitUser, N''))), N'') IS NULL",
+                args.toArray());
+        if (n <= 0) {
+            throw new IllegalArgumentException("无法更新 OPO 行");
+        }
+    }
+
     private Map<String, Object> collectChangedFields(Map<String, String> parsed) {
         Map<String, Object> fields = new LinkedHashMap<String, Object>();
         putIfPresent(fields, "ProjectName", parsed, "ProjectName", "项目");
@@ -622,8 +997,35 @@ public class PvaOpoEditService {
             fields.put("CancelFlag", normalizeCancelFlag(String.valueOf(fields.get("CancelFlag"))));
         }
         putIfPresent(fields, "McRemark", parsed, "McRemark", "备注");
-        putIfPresent(fields, "PurchaseReply", parsed, "PurchaseReply", "采购回复");
+        putIfPresent(fields, "PurchaseReply", parsed, "采购回复", "PurchaseReply");
         return fields;
+    }
+
+    /** Excel 宏：JSON 里出现的黄列即相对导出快照有改动。 */
+    private Map<String, Object> collectMacroImportFields(Map<String, String> parsed) {
+        Map<String, Object> fields = collectChangedFields(parsed);
+        fields.entrySet().removeIf(e -> !macroPayloadContains(parsed, String.valueOf(e.getKey())));
+        return fields;
+    }
+
+    private static boolean macroPayloadContains(Map<String, String> parsed, String fieldKey) {
+        if (parsed == null) {
+            return false;
+        }
+        if ("ProjectName".equals(fieldKey)) {
+            return parsed.containsKey("ProjectName") || parsed.containsKey("项目");
+        }
+        if ("CancelFlag".equals(fieldKey)) {
+            return parsed.containsKey("CancelFlag") || parsed.containsKey("是否取消")
+                    || parsed.containsKey("是否取消 (MC选序列)") || parsed.containsKey("BM") || parsed.containsKey("OPOBM");
+        }
+        if ("McRemark".equals(fieldKey)) {
+            return parsed.containsKey("McRemark") || parsed.containsKey("备注");
+        }
+        if ("PurchaseReply".equals(fieldKey)) {
+            return parsed.containsKey("PurchaseReply") || parsed.containsKey("采购回复");
+        }
+        return parsed.containsKey(fieldKey);
     }
 
     private static void putIfPresent(Map<String, Object> fields, String key, Map<String, String> parsed,
@@ -738,26 +1140,36 @@ public class PvaOpoEditService {
         }
         String v = normalizeCancelFlag(editable.get("CancelFlag"));
         if (v.isEmpty()) {
-            editable.put("CancelFlag", "");
+            editable.put("CancelFlag", "无法取消");
             return;
         }
-        if (!"是".equals(v) && !"否".equals(v)) {
-            throw new IllegalArgumentException("是否取消 (MC选序列) 只能填「是」或「否」");
+        if (!"无法取消".equals(v) && !"否".equals(v) && !"Hold".equalsIgnoreCase(v) && !"取消尾单".equals(v)
+                && !"是".equals(v)) {
+            throw new IllegalArgumentException("是否取消只能填「无法取消」「否」「Hold」或「取消尾单」");
         }
         editable.put("CancelFlag", v);
     }
 
     /** OPO BM / 是否取消 (MC选序列)：仅 是、否。 */
-    static String normalizeCancelFlag(String raw) {
+    public static String normalizeCancelFlag(String raw) {
         if (raw == null) {
-            return "";
+            return "无法取消";
         }
         String v = raw.trim();
         if (v.isEmpty()) {
-            return "";
+            return "无法取消";
+        }
+        if ("Hold".equalsIgnoreCase(v)) {
+            return "Hold";
+        }
+        if ("取消尾单".equals(v)) {
+            return "取消尾单";
+        }
+        if ("无法取消".equals(v)) {
+            return "无法取消";
         }
         if ("是".equals(v) || "Y".equalsIgnoreCase(v) || "yes".equalsIgnoreCase(v) || "1".equals(v)) {
-            return "是";
+            return "取消尾单";
         }
         if ("否".equals(v) || "N".equalsIgnoreCase(v) || "no".equalsIgnoreCase(v) || "0".equals(v)) {
             return "否";
@@ -833,7 +1245,13 @@ public class PvaOpoEditService {
         out.put("OpenQty", first(row, "未清数量", "OpenQty"));
         out.put("LocalCurrencyTotalAmt", first(row, "本位币总额", "LocalCurrencyTotalAmt"));
         out.put("ProjectName", first(row, "项目", "ProjectName"));
-        out.put("CancelFlag", first(row, "是否取消", "CancelFlag"));
+        String cancelFlag = text(first(row, "是否取消", "CancelFlag"));
+        if (cancelFlag.isEmpty() || "NA".equalsIgnoreCase(cancelFlag)) {
+            cancelFlag = "无法取消";
+        } else {
+            cancelFlag = normalizeCancelFlag(cancelFlag);
+        }
+        out.put("CancelFlag", cancelFlag);
         out.put("McRemark", first(row, "备注", "McRemark", "Remark"));
         out.put("PurchaseReply", first(row, "采购回复", "PurchaseReply"));
         out.put("Pm", first(row, "PM", "Pm"));

@@ -111,7 +111,6 @@ public class PvaInventoryRuleService {
             } else if (raw || isBlankOrNa(storedBelong)) {
                 belong = belongOf(ctx, part, category);
             }
-            putBoth(row, "MaterialBelong", "物料归属", belong);
 
             Prev hist = historyOf(ctx, part);
             String prevConsume = firstNonEmpty(row.get("PrevConsumeRule"), row.get("上期消耗规则"));
@@ -141,6 +140,13 @@ public class PvaInventoryRuleService {
             } else if (raw || isBlankOrNa(advice)) {
                 advice = adviceOf(ctx, part, belong);
             }
+            if (isBlankOrNa(belong)) {
+                belong = BELONG_BOM;
+            }
+            if (isBlankOrNa(advice)) {
+                advice = ADVICE_KEEP;
+            }
+            putBoth(row, "MaterialBelong", "物料归属", belong);
             putBoth(row, "Advice", "处理建议", advice);
 
             if (!part.isEmpty()) {

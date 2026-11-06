@@ -116,6 +116,24 @@ class BnRiskEvaluatorTest {
     }
 
     @Test
+    void sameLtSameFirstNegativeMonthBothPotential() {
+        LocalDate today = LocalDate.of(2026, 11, 5);
+        List<String> periods = List.of("1/15`1/21", "Feb-27", "Mar-27", "Apr-27");
+        Map<String, BigDecimal> a = new LinkedHashMap<>();
+        a.put("1/15`1/21", BigDecimal.valueOf(10));
+        a.put("Feb-27", BigDecimal.valueOf(5));
+        a.put("Mar-27", BigDecimal.valueOf(-1));
+        a.put("Apr-27", BigDecimal.valueOf(-2));
+        Map<String, BigDecimal> b = new LinkedHashMap<>();
+        b.put("1/15`1/21", BigDecimal.valueOf(8));
+        b.put("Feb-27", BigDecimal.valueOf(3));
+        b.put("Mar-27", BigDecimal.valueOf(-4));
+        b.put("Apr-27", BigDecimal.valueOf(9));
+        assertEquals("潜在风险监控", BnRiskEvaluator.evaluate(periods, a, 281, today));
+        assertEquals("潜在风险监控", BnRiskEvaluator.evaluate(periods, b, 281, today));
+    }
+
+    @Test
     void march2027WeekFirstNegativeInLtIsHighRisk() {
         LocalDate today = LocalDate.of(2026, 9, 22);
         List<String> periods = List.of("9/15~9/21", "3/1~3/7");

@@ -1,0 +1,8 @@
+﻿list fields code= 0
+  物料号 type= 1
+  变更后项目 type= 1
+  MC type= 1
+  PC type= 1
+  变更时间 type= 5
+  变更人 type= 1
+batch_create: {"code": 1254045, "msg": "FieldNameNotFound", "error": {"message": "Invalid request parameter: 'records[0].fields.来源'. Correct format : field_name not found. Please check and modify accordingly.", "log_id": "20261105112556FC47D98AA33EC5C3A765", "troubleshooter": "排查建议查看(Troubleshooting suggestions): https://open.feishu.cn/search?from=openapi&log_id=20261105112556FC47D98AA33EC5C3A765&code=1254045&method_id=6965347212289441794"}}

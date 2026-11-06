@@ -72,7 +72,10 @@ final class BnProdPlanImportLayout {
         if (sheetTitle == 0) {
             sheetTitle = BnSheetLayout.ProdPlan.COL_SHEET_TITLE;
         }
-        int factory = colOrDefault(header, "工厂", BnSheetLayout.ProdPlan.COL_FACTORY);
+        int factory = findHeaderColumn(header, "生产工厂");
+        if (factory == 0) {
+            factory = colOrDefault(header, "工厂", BnSheetLayout.ProdPlan.COL_FACTORY);
+        }
         int model = colOrDefault(header, "机种", BnSheetLayout.ProdPlan.COL_MODEL);
         int process = colOrDefault(header, "制程端", BnSheetLayout.ProdPlan.COL_PROCESS);
 

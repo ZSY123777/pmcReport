@@ -17,6 +17,12 @@ import java.util.Map;
 public final class PvaOpoImportExcelParser {
 
     private static final String DATA_SHEET = "PVA_Opo";
+    private static final String SNAP_SHEET = "_PVA_Snap";
+    /** 与 OPO 导出快照列顺序一致。 */
+    private static final String[] SNAP_FIELDS = {
+            "CompanyCode", "PurchaseOrder", "ItemNo", "MaterialNo",
+            "ProjectName", "CancelFlag", "McRemark", "PurchaseReply"
+    };
 
     private PvaOpoImportExcelParser() {
     }
@@ -44,6 +50,7 @@ public final class PvaOpoImportExcelParser {
             } else if (headerRowIdx >= 2) {
                 dataStartRow = headerRowIdx + 1;
             }
+            Sheet snap = workbook.getSheet(SNAP_SHEET);
             List<Map<String, String>> rows = new ArrayList<Map<String, String>>();
             int emptyStreak = 0;
             for (int r = dataStartRow; r <= sheet.getLastRowNum(); r++) {
@@ -69,6 +76,7 @@ public final class PvaOpoImportExcelParser {
                     continue;
                 }
                 emptyStreak = 0;
+                attachSnapshot(item, snap, r, formatter);
                 rows.add(item);
             }
             return rows;
@@ -132,6 +140,22 @@ public final class PvaOpoImportExcelParser {
             headers.put(Integer.valueOf(col), db != null && !db.isEmpty() ? db : label);
         }
         return headers;
+    }
+
+    private static void attachSnapshot(Map<String, String> item, Sheet snap, int rowIndex, DataFormatter formatter) {
+        if (snap == null) {
+            return;
+        }
+        item.put("__hasSnap", "1");
+        Row snapRow = snap.getRow(rowIndex);
+        for (int i = 0; i < SNAP_FIELDS.length; i++) {
+            String value = "";
+            if (snapRow != null) {
+                Cell cell = snapRow.getCell(i);
+                value = cell == null ? "" : formatter.formatCellValue(cell).trim();
+            }
+            item.put("__snap:" + SNAP_FIELDS[i], value);
+        }
     }
 
     private static String firstNonEmpty(String a, String b) {

@@ -1,10 +1,15 @@
 package com.pva.bottleneck;
 
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.util.CellRangeAddress;
 
 /** 机种 Sheet 料号块列合并（采购/公用专用/库存/版本描述供应商等）。 */
 final class BnModelBlockMerger {
+
+    private static final DataFormatter FMT = new DataFormatter();
 
     private BnModelBlockMerger() {
     }
@@ -28,7 +33,10 @@ final class BnModelBlockMerger {
         mergeCol(sheet, r1, r2, BnOutLayout.COL_RISK - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_SHARED - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_CATEGORY - 1);
-        mergeCol(sheet, r1, r2, BnOutLayout.COL_BUY - 1);
+        // 大替代竖排：有料号行的采购员不一致时不合并
+        if (!altGroupSiblings || sameBuyOnPnRows(sheet, r1, r2)) {
+            mergeCol(sheet, r1, r2, BnOutLayout.COL_BUY - 1);
+        }
         mergeCol(sheet, r1, r2, BnOutLayout.COL_VER - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_DESC - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_SUPP - 1);
@@ -36,13 +44,37 @@ final class BnModelBlockMerger {
             mergeCol(sheet, r1, r2, BnOutLayout.COL_LT - 1);
         }
         mergeCol(sheet, r1, r2, BnOutLayout.COL_OVER_ISSUE - 1);
-        // E/F/G/O/P 参与 gapOrd/gapProd 块内 SUM，不合并；大替代各料号行自填库存/OPR
+        // RD/MFG 库存与 OPO/未清参与 gap 块内 SUM，不合并
         if (!altGroupSiblings) {
             mergeCol(sheet, r1, r2, BnOutLayout.COL_PN - 1);
         }
         for (int c = tailStart; c <= tailStart + 8; c++) {
             mergeCol(sheet, r1, r2, c - 1);
         }
+    }
+
+    private static boolean sameBuyOnPnRows(Sheet sheet, int r1, int r2) {
+        int pnCol = BnOutLayout.COL_PN - 1;
+        int buyCol = BnOutLayout.COL_BUY - 1;
+        String first = null;
+        boolean any = false;
+        for (int r = r1; r <= r2; r++) {
+            Row row = sheet.getRow(r);
+            Cell pnCell = row == null ? null : row.getCell(pnCol);
+            String pn = pnCell == null ? "" : FMT.formatCellValue(pnCell).trim();
+            if (pn.isEmpty()) {
+                continue;
+            }
+            any = true;
+            Cell buyCell = row.getCell(buyCol);
+            String buy = buyCell == null ? "" : FMT.formatCellValue(buyCell).trim();
+            if (first == null) {
+                first = buy;
+            } else if (!first.equals(buy)) {
+                return false;
+            }
+        }
+        return any;
     }
 
     private static void mergeCol(Sheet sheet, int r1, int r2, int col0) {

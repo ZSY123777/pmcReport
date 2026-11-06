@@ -68,7 +68,7 @@ final class QuarterlyReportPackBuilder {
             if ("2026年度预算".equals(title)) {
                 continue;
             }
-            if (title.contains("月实际物耗")) {
+            if (title.contains("月实际物耗") || "物耗".equals(title)) {
                 fee.put("actual", amount(r, val));
             } else if ("使用率".equals(title)) {
                 fee.put("usageRate", parseIntPercent(val));
