@@ -8,6 +8,7 @@ import java.util.List;
 public final class PvaOpoExportColumnOutline {
 
     private static final String[][] COLLAPSED_GROUPS = {
+            {"工厂", "类别"},
             {"物料分类", "项目组"},
             {"PDM", "项目"},
             {"供应商代码", "采购订单数量"},

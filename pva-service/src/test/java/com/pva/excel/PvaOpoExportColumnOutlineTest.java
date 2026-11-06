@@ -24,6 +24,10 @@ class PvaOpoExportColumnOutlineTest {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             XSSFSheet sheet = wb.createSheet("OPO");
             PvaOpoExportColumnOutline.apply(sheet, headers);
+            assertTrue(sheet.isColumnHidden(index(headers, "工厂")));
+            assertTrue(sheet.isColumnHidden(index(headers, "采购组")));
+            assertFalse(sheet.isColumnHidden(index(headers, "类别")));
+            assertFalse(sheet.isColumnHidden(index(headers, "物料号")));
             assertTrue(sheet.isColumnHidden(index(headers, "物料分类")));
             assertFalse(sheet.isColumnHidden(index(headers, "项目组")));
             assertTrue(sheet.isColumnHidden(index(headers, "PDM")));
