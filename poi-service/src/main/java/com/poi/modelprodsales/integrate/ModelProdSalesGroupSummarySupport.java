@@ -16,7 +16,9 @@ import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -152,6 +154,8 @@ public final class ModelProdSalesGroupSummarySupport {
         rebuildGroupSummaryRowOutline(dest);
         expandTopTotalRows(dest);
         repaintBordersLikeSummary(dest, cols, nBlocks, catCol);
+        // 销售预测月列：克隆自「汇总」时是本行周相加；周列清掉后月会变成 0。改为 SUM(各厂别同套的月)。
+        rewriteSalesForecastMonthsFromPlants(dest, cols);
         dest.setDisplayGuts(true);
     }
 
@@ -655,6 +659,122 @@ public final class ModelProdSalesGroupSummarySupport {
             max = Math.max(max, top.getLastCellNum() - 1);
         }
         return max;
+    }
+
+    /**
+     * 集团汇总「销售预测」月列 = SUM(各厂别同套的月)。
+     * Total 仍是本行月列之和，这样顶部 SUMIF 和 Total 都跟厂别月走，不再跟已删除的周列。
+     */
+    private static void rewriteSalesForecastMonthsFromPlants(XSSFSheet group, ModelProdSalesColumnMap cols) {
+        if (group == null || cols == null) {
+            return;
+        }
+        XSSFWorkbook wb = group.getWorkbook();
+        Map<String, List<SheetRowRef>> plantsByKey = new LinkedHashMap<String, List<SheetRowRef>>();
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet sheet = wb.getSheetAt(i);
+            if (sheet == null || !ModelProdSalesConstants.isPlantOutputSheetName(sheet.getSheetName())) {
+                continue;
+            }
+            Map<String, Integer> blocks = ModelProdSalesSummaryModuleRollupSupport.scanSuiteBlockStarts(sheet);
+            for (Map.Entry<String, Integer> e : blocks.entrySet()) {
+                addPlantRef(plantsByKey, e.getKey(), sheet.getSheetName(),
+                        e.getValue().intValue() + ModelProdSalesLayout.ITEM_SALES_FORECAST);
+            }
+        }
+        int dataStart = ModelProdSalesLayout.groupSummaryDataStartRow0();
+        int groupRows = ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
+        int last = group.getLastRowNum();
+        int nBlocks = last < dataStart ? 0 : (last - dataStart + 1) / groupRows;
+        int catCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
+        if (catCol < 0) {
+            catCol = ModelProdSalesLayout.colItem();
+        }
+        List<Integer> years = cols.getYears();
+        for (int b = 0; b < nBlocks; b++) {
+            int salesRow = dataStart + b * groupRows;
+            String cat = ModelProdSalesCellReader.read(group, salesRow, catCol);
+            if (cat == null || !ModelProdSalesLayout.ITEM_LABELS[0].equals(cat.trim())) {
+                continue;
+            }
+            String key = "pk:" + productKeyOfRow(group, salesRow);
+            List<SheetRowRef> refs = plantsByKey.get(key);
+            for (int yearIdx = 0; yearIdx < years.size(); yearIdx++) {
+                for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
+                    int monthCol = cols.monthCol(yearIdx, month);
+                    setPlantMonthSum(group, salesRow, monthCol, refs);
+                }
+            }
+            Row row = group.getRow(salesRow);
+            if (row == null) {
+                row = group.createRow(salesRow);
+            }
+            Cell total = getOrCreate(row, cols.bridgeTotalCol());
+            String first = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthStart());
+            String lastMonth = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthEnd());
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                    total, ModelProdSalesExcelFormula.sumMonthRangeCoerced(first, lastMonth, salesRow + 1));
+        }
+    }
+
+    private static void setPlantMonthSum(Sheet group, int row0, int col0, List<SheetRowRef> plantRows) {
+        Row row = group.getRow(row0);
+        if (row == null) {
+            row = group.createRow(row0);
+        }
+        Cell cell = getOrCreate(row, col0);
+        if (plantRows == null || plantRows.isEmpty()) {
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, "0");
+            return;
+        }
+        List<String> refs = new ArrayList<String>();
+        String col = ModelProdSalesExcelUtils.colLetterFromIndex(col0);
+        for (SheetRowRef ref : plantRows) {
+            refs.add(quotedSheet(ref.sheetName) + "!" + col + (ref.row0 + 1));
+        }
+        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                cell, ModelProdSalesExcelFormula.sumRefsCoerced(refs.toArray(new String[0])));
+    }
+
+    private static String productKeyOfRow(Sheet sheet, int row0) {
+        String[] fixedHeaders = ModelProdSalesHeaderCatalog.plantFixedHeaders();
+        Map<String, String> fixed = new LinkedHashMap<String, String>();
+        for (int c = 0; c < fixedHeaders.length; c++) {
+            String h = fixedHeaders[c];
+            if (h == null || h.isEmpty() || ModelProdSalesLayout.isCategoryHeader(h)) {
+                continue;
+            }
+            String v = ModelProdSalesCellReader.read(sheet, row0, c);
+            if (v != null && !v.isEmpty()) {
+                fixed.put(h, v);
+            }
+        }
+        return ModelProdSalesProductKey.of(fixed);
+    }
+
+    private static void addPlantRef(Map<String, List<SheetRowRef>> map, String key,
+                                    String sheetName, int row0) {
+        List<SheetRowRef> list = map.get(key);
+        if (list == null) {
+            list = new ArrayList<SheetRowRef>();
+            map.put(key, list);
+        }
+        list.add(new SheetRowRef(sheetName, row0));
+    }
+
+    private static String quotedSheet(String name) {
+        String n = name == null ? "" : name.replace("'", "''");
+        return "'" + n + "'";
+    }
+
+    private static final class SheetRowRef {
+        final String sheetName;
+        final int row0;
+
+        SheetRowRef(String sheetName, int row0) {
+            this.sheetName = sheetName;
+            this.row0 = row0;
+        }
     }
 
     private static Cell getOrCreate(Row row, int col) {

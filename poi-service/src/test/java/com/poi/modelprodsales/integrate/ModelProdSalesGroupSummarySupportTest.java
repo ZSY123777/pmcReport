@@ -1,8 +1,12 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesExcelUtils;
+import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.CellValue;
+import org.apache.poi.ss.usermodel.FormulaEvaluator;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -165,6 +169,158 @@ class ModelProdSalesGroupSummarySupportTest {
                 ModelProdSalesLayout.clearPeriodAnchor();
             }
         }
+    }
+
+    @Test
+    void groupSalesForecastMonth_sumsPlantMonths_andTotalMatchesForecast() throws Exception {
+        java.time.YearMonth prev = ModelProdSalesLayout.periodAnchor();
+        ModelProdSalesLayout.setPeriodAnchor(java.time.YearMonth.of(2026, 6));
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Map<String, String> fixed = new LinkedHashMap<String, String>();
+            fixed.put("部门", "RD");
+            fixed.put("量产PC", "1000-SZ");
+            fixed.put("客户", "ACME");
+            fixed.put("配置", "CFG");
+            fixed.put("大机种", "MAJOR");
+            fixed.put("机种-DP/MRP", "MODEL");
+            java.util.List<Integer> years = ModelProdSalesProdSalesDataSupport
+                    .yearsCoveringRollingWindow(java.time.YearMonth.of(2026, 6));
+            ModelProdSalesRecord summaryRec = new ModelProdSalesRecord(
+                    "MAJOR", "MODEL", "ACME", "CFG", "1000",
+                    null, null, null, false, fixed);
+            ModelProdSalesSheetBuilder.buildOutputSheet(
+                    wb, ModelProdSalesConstants.SUMMARY_SHEET_NAME,
+                    years, false, true,
+                    Arrays.asList(summaryRec),
+                    null, null, null, null, null, null, null, null, null, null,
+                    null, null, null, null);
+            ModelProdSalesRecord plant1000 = new ModelProdSalesRecord(
+                    "MAJOR", "MODEL", "ACME", "CFG", "1000",
+                    null, null, null, false, fixed);
+            ModelProdSalesRecord plant5000 = new ModelProdSalesRecord(
+                    "MAJOR", "MODEL", "ACME", "CFG", "5000",
+                    null, null, null, false, fixed);
+            ModelProdSalesSheetBuilder.buildOutputSheet(
+                    wb, "1000", years, false, true,
+                    Arrays.asList(plant1000),
+                    null, null, null, null, null, null, null, null, null, null,
+                    null, null, null, null);
+            ModelProdSalesSheetBuilder.buildOutputSheet(
+                    wb, "5000", years, false, true,
+                    Arrays.asList(plant5000),
+                    null, null, null, null, null, null, null, null, null, null,
+                    null, null, null, null);
+
+            ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(
+                    years, java.time.YearMonth.of(2026, 6));
+            int plantStart = ModelProdSalesLayout.ROW_DATA_START - 1;
+            Sheet s1000 = wb.getSheet("1000");
+            Sheet s5000 = wb.getSheet("5000");
+            int nItems = ModelProdSalesLayout.ITEM_LABELS.length;
+            double[][][] plant = new double[2][nItems][years.size() * 12];
+            for (int yearIdx = 0; yearIdx < years.size(); yearIdx++) {
+                for (int month = 1; month <= 12; month++) {
+                    int slot = yearIdx * 12 + (month - 1);
+                    int col = cols.monthCol(yearIdx, month);
+                    int weekFirst = cols.weekCol(yearIdx, month, 0);
+                    for (int item = 0; item < nItems; item++) {
+                        double a = (yearIdx + 1) * 10000.0 + item * 1000.0 + month * 10.0;
+                        double b = (yearIdx + 1) * 1000.0 + item * 100.0 + month;
+                        plant[0][item][slot] = a;
+                        plant[1][item][slot] = b;
+                        s1000.getRow(plantStart + item).createCell(col).setCellValue(a);
+                        s5000.getRow(plantStart + item).createCell(col).setCellValue(b);
+                        for (int w = 0; w < 4; w++) {
+                            s1000.getRow(plantStart + item).createCell(weekFirst + w).setCellValue(99999);
+                            s5000.getRow(plantStart + item).createCell(weekFirst + w).setCellValue(88888);
+                        }
+                    }
+                }
+            }
+            ModelProdSalesSummaryModuleRollupSupport.rewriteAllItemRowsFromPlants(
+                    wb, years,
+                    Arrays.asList(summaryRec),
+                    Arrays.asList(plant1000, plant5000),
+                    Arrays.asList("1000", "5000"),
+                    true, null);
+
+            ModelProdSalesGroupSummarySupport.buildFromSummary(wb, null);
+            Sheet group = wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+            int groupStart = ModelProdSalesLayout.groupSummaryDataStartRow0();
+            // 集团汇总套内行：八项中间插入两行差异
+            int[] plantItem = {0, 1, 2, 3, 4, -1, 5, 6, -1, 7};
+            String[] names = {
+                    "销售预测", "PMC回复出货", "投产计划-DP", "瓶颈投产-物料", "瓶颈投产-光学产能",
+                    "投产-光学差异", "模块投入", "模块-产能", "投产-模块差异", "模块产出"
+            };
+            FormulaEvaluator eval = wb.getCreationHelper().createFormulaEvaluator();
+
+            for (int rowOff = 0; rowOff < names.length; rowOff++) {
+                int row0 = groupStart + rowOff;
+                assertEquals(names[rowOff], text(group, row0, ModelProdSalesLayout.COL_ITEM));
+                double monthSum = 0;
+                for (int yearIdx = 0; yearIdx < years.size(); yearIdx++) {
+                    int year = years.get(yearIdx).intValue();
+                    for (int month = 1; month <= 12; month++) {
+                        int slot = yearIdx * 12 + (month - 1);
+                        int col = cols.monthCol(yearIdx, month);
+                        double want = expectedGroupMonth(plant, plantItem, rowOff, slot);
+                        monthSum += want;
+                        Cell monthCell = group.getRow(row0).getCell(col);
+                        assertNotNull(monthCell, names[rowOff] + " " + year + "-" + month);
+                        assertEquals(CellType.FORMULA, monthCell.getCellType(),
+                                names[rowOff] + " 月列应是公式");
+                        String formula = monthCell.getCellFormula();
+                        int weekFirst = cols.weekCol(yearIdx, month, 0);
+                        String weekLetter = ModelProdSalesExcelUtils.colLetterFromIndex(weekFirst);
+                        assertFalse(formula.contains(weekLetter + (row0 + 1)),
+                                names[rowOff] + " 月公式不应再加本表周列: " + formula);
+                        if (plantItem[rowOff] >= 0) {
+                            assertTrue(formula.contains("'1000'!"), names[rowOff] + " " + formula);
+                            assertTrue(formula.contains("'5000'!"), names[rowOff] + " " + formula);
+                        }
+                        double got = numeric(eval, monthCell);
+                        assertEquals(want, got, 0.51,
+                                names[rowOff] + " " + year + "-" + month + " 最终值");
+                        Cell top = group.getRow(1 + rowOff).getCell(col);
+                        assertEquals(want, numeric(eval, top), 0.51,
+                                "顶部 " + names[rowOff] + " " + year + "-" + month);
+                    }
+                }
+                Cell total = group.getRow(row0).getCell(cols.bridgeTotalCol());
+                assertEquals(CellType.FORMULA, total.getCellType(), names[rowOff] + " Total 应是公式");
+                double totalGot = numeric(eval, total);
+                assertEquals(monthSum, totalGot, 0.51, names[rowOff] + " Total 应等于各月之和");
+                Cell topTotal = group.getRow(1 + rowOff).getCell(cols.bridgeTotalCol());
+                assertEquals(totalGot, numeric(eval, topTotal), 0.51,
+                        "顶部 " + names[rowOff] + " Total 应等于套内 Total");
+            }
+        } finally {
+            if (prev != null) {
+                ModelProdSalesLayout.setPeriodAnchor(prev);
+            } else {
+                ModelProdSalesLayout.clearPeriodAnchor();
+            }
+        }
+    }
+
+    /** 厂别相加行取两厂同项之和；光学差异 = 光学产能 − 物料；模块差异 = 模块产能 − 模块投入。 */
+    private static double expectedGroupMonth(double[][][] plant, int[] plantItem, int rowOff, int slot) {
+        if (rowOff == 5) {
+            return (plant[0][4][slot] + plant[1][4][slot]) - (plant[0][3][slot] + plant[1][3][slot]);
+        }
+        if (rowOff == 8) {
+            return (plant[0][6][slot] + plant[1][6][slot]) - (plant[0][5][slot] + plant[1][5][slot]);
+        }
+        int item = plantItem[rowOff];
+        return plant[0][item][slot] + plant[1][item][slot];
+    }
+
+    private static double numeric(FormulaEvaluator eval, Cell cell) {
+        CellValue value = eval.evaluate(cell);
+        assertNotNull(value);
+        assertEquals(CellType.NUMERIC, value.getCellType(), String.valueOf(value));
+        return value.getNumberValue();
     }
 
     @Test
