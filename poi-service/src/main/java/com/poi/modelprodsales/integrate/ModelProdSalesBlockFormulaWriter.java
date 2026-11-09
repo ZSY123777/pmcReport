@@ -254,7 +254,6 @@ public final class ModelProdSalesBlockFormulaWriter {
                 && !record.getRatio().trim().isEmpty()) {
             ratioBiz = "Optics \u6295\u4ea7\u5382\u522b (" + record.getRatio().trim() + ")";
         }
-        double monthSum = 0;
         for (int w = 0; w < 4; w++) {
             Cell weekCell = getOrCreateCell(sheet, excelRow - 1, weekColFirst + w);
             weekCell.setCellStyle(styles.periodNumeric(accent));
@@ -267,9 +266,10 @@ public final class ModelProdSalesBlockFormulaWriter {
             double ratio = ratioBiz == null ? 1.0 : facts.ratio(record, ratioBiz, weekLabel, 0);
             double value = qty * ratio;
             writeNumericOrDash(weekCell, value);
-            monthSum += value;
         }
-        writeNumericOrDash(monthCell, monthSum);
+        // 月合计是本行四周之和，含锚点之前的月。周格是数，月格用 SUM，避免和周互相引用。
+        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                monthCell, ModelProdSalesExcelFormula.sumMonthWeeks(weekColFirst, weekColLast, excelRow));
     }
 
     /**
@@ -296,7 +296,6 @@ public final class ModelProdSalesBlockFormulaWriter {
             return;
         }
 
-        boolean anyWeek = false;
         for (int w = 0; w < 4; w++) {
             Cell weekCell = getOrCreateCell(sheet, excelRow - 1, weekColFirst + w);
             weekCell.setCellStyle(styles.periodNumeric(accent));
@@ -305,24 +304,16 @@ public final class ModelProdSalesBlockFormulaWriter {
                     ModelProdSalesBundleWeekFactIndex.Kind.QUANTITY);
             if (weekCore == null) {
                 weekCore = ModelProdSalesExcelFormula.literalDash();
-            } else {
-                anyWeek = true;
-                if (applyOpticsRatio) {
-                    weekCore = applyOpticsPlantRatioFromWeekFact(record, facts, weekLabel, weekCore);
-                }
+            } else if (applyOpticsRatio) {
+                weekCore = applyOpticsPlantRatioFromWeekFact(record, facts, weekLabel, weekCore);
             }
             ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(weekCell, resolvePlantSalesOrDpFilter(
                     record, excelRow, weekCore, applyOpticsRatio, filterBySalesPlant));
         }
 
-        if (!anyWeek) {
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(monthCell, ModelProdSalesExcelFormula.unlinkedDashFormula());
-            return;
-        }
-        String monthCore = ModelProdSalesExcelFormula.ifSumZero(
-                ModelProdSalesExcelFormula.sumMonthWeeks(weekColFirst, weekColLast, excelRow));
-        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(monthCell, resolvePlantSalesOrDpFilter(
-                record, excelRow, monthCore, applyOpticsRatio, filterBySalesPlant));
+        // 月格始终 SUM(本行四周)，不因厂别不匹配写成常数 0。周格为 0 时合计自然是 0。
+        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                monthCell, ModelProdSalesExcelFormula.sumMonthWeeks(weekColFirst, weekColLast, excelRow));
     }
 
     private static String resolvePlantSalesOrDpFilter(
@@ -791,10 +782,9 @@ public final class ModelProdSalesBlockFormulaWriter {
         Cell monthCell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, monthCol);
         monthCell.setCellStyle(styles.periodNumeric(accent));
         if (formulaMode && linked) {
-            String sumWeeks = ModelProdSalesExcelFormula.ifSumZero((String)ModelProdSalesExcelFormula.sumMonthWeeks((int)weekColFirst, (int)weekColLast, (int)excelRow));
-            String plantMonth = ModelProdSalesPlantMasterLinker.monthFormula((ModelProdSalesPlantMasterLayout)plantLayout, (String)monthLabel, (ModelProdSalesRecord)record, (Sheet)plantSheet, (ModelProdSalesPlantMasterIndex)plantIndex);
-            String monthFromPlant = plantMonth != null ? plantMonth : ModelProdSalesExcelFormula.unlinkedDashFormula();
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(monthCell, ModelProdSalesBlockFormulaWriter.filterByPlantDpMatch(record, excelRow, ModelProdSalesExcelFormula.ifExpr((String)weekSourceCond, (String)sumWeeks, (String)monthFromPlant)));
+            String sumWeeks = ModelProdSalesExcelFormula.sumMonthWeeks(weekColFirst, weekColLast, excelRow);
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(monthCell,
+                    ModelProdSalesBlockFormulaWriter.filterByPlantDpMatch(record, excelRow, sumWeeks));
         } else if (formulaMode) {
             ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(monthCell, ModelProdSalesBlockFormulaWriter.filterByPlantDpMatch(record, excelRow, ModelProdSalesExcelFormula.sumMonthWeeks((int)weekColFirst, (int)weekColLast, (int)excelRow)));
         } else if (linked && weekSource) {
@@ -813,7 +803,11 @@ public final class ModelProdSalesBlockFormulaWriter {
             if (linked && formulaMode) {
                 String plantWeek = ModelProdSalesPlantMasterLinker.weekFormula((ModelProdSalesPlantMasterLayout)plantLayout, (String)weekLabel, (ModelProdSalesRecord)record, (Sheet)plantSheet, (ModelProdSalesPlantMasterIndex)plantIndex);
                 String weekFromPlant = plantWeek != null ? plantWeek : ModelProdSalesExcelFormula.unlinkedDashFormula();
-                String weekFromMonth = ModelProdSalesExcelFormula.divideMonthToWeek((String)monthRef);
+                String plantMonth = ModelProdSalesPlantMasterLinker.monthFormula((ModelProdSalesPlantMasterLayout)plantLayout, (String)monthLabel, (ModelProdSalesRecord)record, (Sheet)plantSheet, (ModelProdSalesPlantMasterIndex)plantIndex);
+                // 锚点之前的月：周取源月÷4，月格仍是 SUM(四周)，不要回引本表月格。
+                String weekFromMonth = plantMonth != null
+                        ? ModelProdSalesExcelFormula.divideExprByFour(plantMonth)
+                        : ModelProdSalesExcelFormula.unlinkedDashFormula();
                 ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(weekCell, ModelProdSalesBlockFormulaWriter.filterByPlantDpMatch(record, excelRow, ModelProdSalesExcelFormula.ifExpr((String)weekSourceCond, (String)weekFromPlant, (String)weekFromMonth)));
                 continue;
             }
