@@ -384,7 +384,8 @@ public final class BnExportContext {
                     rd,
                     countRows(jdbc, "BN_Inventory", user, BnSourceCols.STK_DATA_START),
                     countRows(jdbc, "BN_ArrivalPlan", user, BnSourceCols.ARR_DATA_START),
-                    countRows(jdbc, "BN_ProdPlan", user, BnSourceCols.PLAN_DATA_START));
+                    countRows(jdbc, "BN_ProdPlan", user, BnSourceCols.PLAN_DATA_START),
+                    countRows(jdbc, "BN_InventoryBlock", user, BnSheetLayout.InventoryBlock.DATA_START_ROW));
         }
         CompletableFuture<Integer> bom = BnExportPrefetch.supplyAsync(
                 () -> countRows(jdbc, "BN_BomList", user, BnSourceCols.BOM_DATA_START));
@@ -396,8 +397,10 @@ public final class BnExportContext {
                 () -> countRows(jdbc, "BN_ArrivalPlan", user, BnSourceCols.ARR_DATA_START));
         CompletableFuture<Integer> plan = BnExportPrefetch.supplyAsync(
                 () -> countRows(jdbc, "BN_ProdPlan", user, BnSourceCols.PLAN_DATA_START));
-        CompletableFuture.allOf(bom, mat, stk, arr, plan).join();
-        return new BnExportBounds(bom.join(), mat.join(), rd, stk.join(), arr.join(), plan.join());
+        CompletableFuture<Integer> invBlk = BnExportPrefetch.supplyAsync(
+                () -> countRows(jdbc, "BN_InventoryBlock", user, BnSheetLayout.InventoryBlock.DATA_START_ROW));
+        CompletableFuture.allOf(bom, mat, stk, arr, plan, invBlk).join();
+        return new BnExportBounds(bom.join(), mat.join(), rd, stk.join(), arr.join(), plan.join(), invBlk.join());
     }
 
     private static int countRows(JdbcTemplate jdbc, String table, String user, int dataStart) {

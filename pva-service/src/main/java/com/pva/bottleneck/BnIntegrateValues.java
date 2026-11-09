@@ -776,7 +776,7 @@ public final class BnIntegrateValues {
     }
 
     /**
-     * 分机种 MFG 多厂列：仅 BOM 是否 DO=是 时计入 MFG 线边 − 同厂禁用；否则 0。
+     * 分机种 MFG 多厂列：展示用，始终 MFG 线边 − 同厂禁用（与 DO 无关）。
      */
     public BigDecimal stockMfgStkPlants(String model, String planProc, String pn, String planFactory,
                                        List<String> columnPlants) {
@@ -785,12 +785,6 @@ public final class BnIntegrateValues {
 
     public BigDecimal stockMfgStkPlants(String model, String planProc, String pn, String planFactory,
                                        List<String> columnPlants, java.util.Collection<String> blockModels) {
-        boolean doOk = blockModels != null && !blockModels.isEmpty()
-                ? isDoForStockBlock(blockModels, planProc, pn)
-                : isDoForStock(model, planProc, pn);
-        if (!doOk) {
-            return BigDecimal.ZERO;
-        }
         BigDecimal sum = BigDecimal.ZERO;
         for (String fac : columnPlants == null ? List.<String>of() : columnPlants) {
             String n = BnOutLayout.normalizePlant(fac);
@@ -933,8 +927,9 @@ public final class BnIntegrateValues {
         if (model == null || model.isEmpty()) {
             return bomIsDoForPn(pn);
         }
+        String want = model.trim();
         for (BomRow row : bomRowsForModelPn(model, planProc, pn)) {
-            if (isDoYes(row.isDo)) {
+            if (row.model != null && want.equals(row.model.trim()) && isDoYes(row.isDo)) {
                 return true;
             }
         }
@@ -1011,7 +1006,7 @@ public final class BnIntegrateValues {
             return false;
         }
         String s = raw.trim();
-        return "是".equals(s) || "Y".equalsIgnoreCase(s) || "YES".equalsIgnoreCase(s);
+        return "是".equals(s);
     }
 
     private static boolean isMfgLineSide(String lineSide) {

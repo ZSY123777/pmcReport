@@ -5,7 +5,12 @@ import com.pva.excel.TableSpec;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.InputStream;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
@@ -14,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.StringJoiner;
+import java.util.concurrent.Executors;
 
 /**
  * Y26 季度报告：汇总表 + 项目预算总预算。
@@ -23,6 +29,8 @@ public class QuarterlyReportService {
 
     private static final int DEFAULT_YEAR = 2026;
     private static final String EXCLUDE_PRODUCT_GROUP = "相干";
+    /** 锁板过程约 10s+ 无下行包；JDBC 默认 socket 读约 10s 会误杀，须显式放宽。 */
+    private static final int LOCK_BOARD_NETWORK_TIMEOUT_MS = 3_600_000;
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -50,6 +58,160 @@ public class QuarterlyReportService {
                         + "CREATE NONCLUSTERED INDEX IX_PVA_QuarterlyReportSummary_VersionNo "
                         + "ON dbo.PVA_QuarterlyReportSummary(VersionNo, SortNo, Id)");
         ensureSummaryColumns();
+    }
+
+    /** 季度报告「研发费用-财务 · 项目分布」规则（单表 PVA_QuarterlyFeePgRule）。 */
+    public void ensureFeeProjectDistRuleTable() {
+        jdbcTemplate.execute(
+                "IF OBJECT_ID(N'dbo.PVA_QuarterlyFeePgRule', N'U') IS NULL "
+                        + "CREATE TABLE dbo.PVA_QuarterlyFeePgRule ("
+                        + "Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_PVA_QuarterlyFeePgRule PRIMARY KEY, "
+                        + "BudgetYear INT NOT NULL, "
+                        + "BucketLabel NVARCHAR(100) NOT NULL, "
+                        + "TopSort INT NOT NULL, "
+                        + "ProjectSummary NVARCHAR(500) NOT NULL, "
+                        + "ProjectMerge NVARCHAR(4000) NOT NULL CONSTRAINT DF_PVA_QR_FeePg_Merge DEFAULT (N''), "
+                        + "Remark NVARCHAR(500) NULL, "
+                        + "UpdateTime DATETIME NOT NULL CONSTRAINT DF_PVA_QR_FeePg_Upd DEFAULT (GETDATE()), "
+                        + "CONSTRAINT CK_PVA_QR_FeePg_TopSort CHECK (TopSort BETWEEN 1 AND "
+                        + QuarterlyReportFeePgRuleExcel.TOP_SORT_MAX + "))");
+        jdbcTemplate.execute(
+                "IF COL_LENGTH(N'dbo.PVA_QuarterlyFeePgRule', N'TopSort') IS NULL "
+                        + "ALTER TABLE dbo.PVA_QuarterlyFeePgRule ADD TopSort INT NULL");
+        jdbcTemplate.execute(
+                "IF COL_LENGTH(N'dbo.PVA_QuarterlyFeePgRule', N'ProjectSummary') IS NULL "
+                        + "ALTER TABLE dbo.PVA_QuarterlyFeePgRule ADD ProjectSummary NVARCHAR(500) NULL");
+        jdbcTemplate.execute(
+                "IF COL_LENGTH(N'dbo.PVA_QuarterlyFeePgRule', N'ProjectMerge') IS NULL "
+                        + "ALTER TABLE dbo.PVA_QuarterlyFeePgRule ADD ProjectMerge NVARCHAR(4000) NULL");
+        jdbcTemplate.execute(
+                "IF OBJECT_ID(N'dbo.PVA_QuarterlyFeeProjTopRule', N'U') IS NOT NULL "
+                        + "INSERT INTO dbo.PVA_QuarterlyFeePgRule (BudgetYear, BucketLabel, TopSort, ProjectSummary, ProjectMerge, Remark) "
+                        + "SELECT BudgetYear, BucketLabel, TopSort, ProjectSummary, ProjectMerge, Remark "
+                        + "FROM dbo.PVA_QuarterlyFeeProjTopRule");
+        jdbcTemplate.execute(
+                "IF OBJECT_ID(N'dbo.PVA_QuarterlyFeeProjTopRule', N'U') IS NOT NULL "
+                        + "DROP TABLE dbo.PVA_QuarterlyFeeProjTopRule");
+        jdbcTemplate.execute(
+                "IF COL_LENGTH(N'dbo.PVA_QuarterlyFeePgRule', N'PrefixList') IS NOT NULL "
+                        + "DELETE FROM dbo.PVA_QuarterlyFeePgRule "
+                        + "WHERE ProjectSummary IS NULL OR LTRIM(RTRIM(ISNULL(ProjectSummary, N''))) = N''");
+        jdbcTemplate.execute(
+                "IF COL_LENGTH(N'dbo.PVA_QuarterlyFeePgRule', N'PrefixList') IS NOT NULL "
+                        + "ALTER TABLE dbo.PVA_QuarterlyFeePgRule DROP COLUMN PrefixList");
+        jdbcTemplate.execute(
+                "IF COL_LENGTH(N'dbo.PVA_QuarterlyFeePgRule', N'IsCatchAll') IS NOT NULL "
+                        + "ALTER TABLE dbo.PVA_QuarterlyFeePgRule DROP COLUMN IsCatchAll");
+        jdbcTemplate.execute(
+                "IF COL_LENGTH(N'dbo.PVA_QuarterlyFeePgRule', N'SortOrder') IS NOT NULL "
+                        + "ALTER TABLE dbo.PVA_QuarterlyFeePgRule DROP COLUMN SortOrder");
+        jdbcTemplate.execute(
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PVA_QuarterlyFeePgRule_YearBucket' "
+                        + "AND object_id = OBJECT_ID(N'dbo.PVA_QuarterlyFeePgRule')) "
+                        + "CREATE NONCLUSTERED INDEX IX_PVA_QuarterlyFeePgRule_YearBucket "
+                        + "ON dbo.PVA_QuarterlyFeePgRule (BudgetYear, BucketLabel, TopSort, Id)");
+        widenFeePgTopSortCheck();
+    }
+
+    private void widenFeePgTopSortCheck() {
+        jdbcTemplate.execute(
+                "IF EXISTS (SELECT 1 FROM sys.check_constraints "
+                        + "WHERE parent_object_id = OBJECT_ID(N'dbo.PVA_QuarterlyFeePgRule') "
+                        + "AND name = N'CK_PVA_QR_FeePg_TopSort') "
+                        + "ALTER TABLE dbo.PVA_QuarterlyFeePgRule DROP CONSTRAINT CK_PVA_QR_FeePg_TopSort");
+        jdbcTemplate.execute(
+                "IF NOT EXISTS (SELECT 1 FROM sys.check_constraints "
+                        + "WHERE parent_object_id = OBJECT_ID(N'dbo.PVA_QuarterlyFeePgRule') "
+                        + "AND name = N'CK_PVA_QR_FeePg_TopSort') "
+                        + "ALTER TABLE dbo.PVA_QuarterlyFeePgRule ADD CONSTRAINT CK_PVA_QR_FeePg_TopSort "
+                        + "CHECK (TopSort BETWEEN 1 AND " + QuarterlyReportFeePgRuleExcel.TOP_SORT_MAX + ")");
+    }
+
+    public byte[] exportFeeProjectDistRulesExcel(int budgetYear) throws Exception {
+        ensureFeeProjectDistRuleTable();
+        return QuarterlyReportFeePgRuleExcel.export(listFeeProjectDistRules(budgetYear));
+    }
+
+    public int importFeeProjectDistRulesExcel(int budgetYear, MultipartFile file) throws Exception {
+        ensureFeeProjectDistRuleTable();
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("请选择 Excel 文件");
+        }
+        List<Map<String, Object>> rows;
+        try (InputStream in = file.getInputStream()) {
+            rows = QuarterlyReportFeePgRuleExcel.parse(in);
+        }
+        saveFeeProjectDistRules(budgetYear, rows);
+        return rows.size();
+    }
+
+    public List<Map<String, Object>> listFeeProjectDistRules(int budgetYear) {
+        ensureFeeProjectDistRuleTable();
+        List<Map<String, Object>> raw = jdbcTemplate.queryForList(
+                "SELECT Id, BudgetYear, BucketLabel, TopSort, ProjectSummary, ProjectMerge, Remark, UpdateTime "
+                        + "FROM dbo.PVA_QuarterlyFeePgRule WITH (NOLOCK) WHERE BudgetYear = ? "
+                        + "ORDER BY BucketLabel, TopSort, Id",
+                budgetYear);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> row : raw) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", row.get("Id"));
+            m.put("budgetYear", row.get("BudgetYear"));
+            m.put("bucketLabel", row.get("BucketLabel"));
+            m.put("topSort", row.get("TopSort"));
+            m.put("projectSummary", row.get("ProjectSummary"));
+            m.put("projectMerge", row.get("ProjectMerge"));
+            m.put("remark", row.get("Remark"));
+            m.put("updateTime", row.get("UpdateTime"));
+            out.add(m);
+        }
+        return out;
+    }
+
+    /** body: [{ bucketLabel, topSort, projectSummary, projectMerge, remark? }] */
+    public void saveFeeProjectDistRules(int budgetYear, List<Map<String, Object>> rows) {
+        ensureFeeProjectDistRuleTable();
+        if (rows == null) {
+            rows = List.of();
+        }
+        for (Map<String, Object> r : rows) {
+            String label = String.valueOf(r.getOrDefault("bucketLabel", "")).trim();
+            if (label.isEmpty()) {
+                throw new IllegalArgumentException("bucketLabel 不能为空");
+            }
+            String summary = String.valueOf(r.getOrDefault("projectSummary", "")).trim();
+            if (summary.isEmpty()) {
+                throw new IllegalArgumentException("projectSummary（项目汇总）不能为空");
+            }
+            int topSort =
+                    r.get("topSort") instanceof Number
+                            ? ((Number) r.get("topSort")).intValue()
+                            : Integer.parseInt(String.valueOf(r.getOrDefault("topSort", "0")));
+            if (topSort < 1 || topSort > QuarterlyReportFeePgRuleExcel.TOP_SORT_MAX) {
+                throw new IllegalArgumentException(
+                        "topSort 须为 1~" + QuarterlyReportFeePgRuleExcel.TOP_SORT_MAX);
+            }
+        }
+        jdbcTemplate.update("DELETE FROM dbo.PVA_QuarterlyFeePgRule WHERE BudgetYear = ?", budgetYear);
+        String ins =
+                "INSERT INTO dbo.PVA_QuarterlyFeePgRule "
+                        + "(BudgetYear, BucketLabel, TopSort, ProjectSummary, ProjectMerge, Remark) VALUES (?,?,?,?,?,?)";
+        for (Map<String, Object> r : rows) {
+            String remark = r.get("remark") == null ? null : String.valueOf(r.get("remark")).trim();
+            if (remark != null && remark.isEmpty()) {
+                remark = null;
+            }
+            jdbcTemplate.update(
+                    ins,
+                    budgetYear,
+                    String.valueOf(r.get("bucketLabel")).trim(),
+                    r.get("topSort") instanceof Number
+                            ? ((Number) r.get("topSort")).intValue()
+                            : Integer.parseInt(String.valueOf(r.get("topSort"))),
+                    String.valueOf(r.get("projectSummary")).trim(),
+                    String.valueOf(r.getOrDefault("projectMerge", "")),
+                    remark);
+        }
     }
 
     private void ensureSummaryColumns() {
@@ -292,16 +454,61 @@ public class QuarterlyReportService {
     }
 
     /**
-     * 锁板预览：自动取各按月表 MAX(VersionNo)，须全部一致且该版本均有数据（与「本月版本」无关）。
+     * 锁板预览：未传 versionNo 时仍检查各表 MAX 是否一致；传入 YYYYMM 时按所选版本检查各表是否有数据。
      */
-    public Map<String, Object> lockBoardPreview() {
+    /**
+     * 锁板过程可能跑数分钟；显式 statement queryTimeout=0，避免驱动默认超时。
+     */
+    private List<Map<String, Object>> execBuildFromPvaLockBoard(String month, int year, int monthEnd) {
+        return jdbcTemplate.execute(
+                (java.sql.Connection con) -> {
+                    con.setNetworkTimeout(
+                            Executors.newSingleThreadExecutor(), LOCK_BOARD_NETWORK_TIMEOUT_MS);
+                    try (PreparedStatement ps =
+                            con.prepareStatement(
+                                    "EXEC dbo.PVA_QuarterlyReportSummary_BuildFromPva "
+                                            + "@VersionNo = ?, @BudgetYear = ?, @MonthEnd = ?, @PriorVersionNo = NULL, @ReplaceExisting = 1")) {
+                        ps.setQueryTimeout(LOCK_BOARD_NETWORK_TIMEOUT_MS / 1000);
+                        ps.setString(1, month);
+                        ps.setInt(2, year);
+                        ps.setInt(3, monthEnd);
+                        List<Map<String, Object>> out = new ArrayList<>();
+                        boolean more = ps.execute();
+                        while (more) {
+                            try (ResultSet rs = ps.getResultSet()) {
+                                if (rs != null) {
+                                    ResultSetMetaData md = rs.getMetaData();
+                                    int cols = md.getColumnCount();
+                                    while (rs.next()) {
+                                        Map<String, Object> row = new LinkedHashMap<>();
+                                        for (int i = 1; i <= cols; i++) {
+                                            row.put(md.getColumnLabel(i), rs.getObject(i));
+                                        }
+                                        out.add(row);
+                                    }
+                                }
+                            }
+                            more = ps.getMoreResults();
+                        }
+                        return out;
+                    }
+                });
+    }
+
+    public Map<String, Object> lockBoardPreview(String versionNoOpt) {
+        if (versionNoOpt != null && !versionNoOpt.isBlank()) {
+            return buildLockBoardCheckForVersion(versionNoOpt.trim());
+        }
         return buildLockBoardCheckAuto();
     }
 
-    /** 锁板：版本统一后，按该统一 YYYYMM 跑 PVA_QuarterlyReportSummary_BuildFromPva。 */
-    public Map<String, Object> lockBoardFromPva() {
+    /** 锁板：按统一 MAX 或所选 YYYYMM 跑 PVA_QuarterlyReportSummary_BuildFromPva。 */
+    public Map<String, Object> lockBoardFromPva(String versionNoOpt) {
         ensureSummaryTable();
-        Map<String, Object> check = buildLockBoardCheckAuto();
+        Map<String, Object> check =
+                versionNoOpt != null && !versionNoOpt.isBlank()
+                        ? buildLockBoardCheckForVersion(versionNoOpt.trim())
+                        : buildLockBoardCheckAuto();
         if (!Boolean.TRUE.equals(check.get("canLock"))) {
             throw new IllegalArgumentException(String.valueOf(check.get("message")));
         }
@@ -312,45 +519,39 @@ public class QuarterlyReportService {
         }
         int year = Integer.parseInt(month.substring(0, 4), 10);
         int monthEnd = Integer.parseInt(month.substring(4, 6), 10);
-        jdbcTemplate.update(
-                "EXEC dbo.PVA_QuarterlyReportSummary_BuildFromPva "
-                        + "@VersionNo = ?, @BudgetYear = ?, @MonthEnd = ?, @PriorVersionNo = NULL, @ReplaceExisting = 1",
-                month,
-                year,
-                monthEnd);
-        int rowCnt = jdbcTemplate.queryForObject(
-                "SELECT COUNT(1) FROM dbo.PVA_QuarterlyReportSummary WITH (NOLOCK) WHERE VersionNo = ?",
-                Integer.class,
-                month);
+        List<Map<String, Object>> procRows = execBuildFromPvaLockBoard(month, year, monthEnd);
+        Map<String, Object> procMeta = procRows.isEmpty() ? Map.of() : procRows.get(0);
+        int inserted = 0;
+        Object rowsInsertedObj = procMeta.get("RowsInserted");
+        if (rowsInsertedObj instanceof Number) {
+            inserted = ((Number) rowsInsertedObj).intValue();
+        }
+        int rowCnt =
+                jdbcTemplate.queryForObject(
+                        "SELECT COUNT(1) FROM dbo.PVA_QuarterlyReportSummary WITH (NOLOCK) WHERE VersionNo = ?",
+                        Integer.class,
+                        month);
+        if (rowCnt <= 0) {
+            throw new IllegalStateException(
+                    "锁板未写入 PVA_QuarterlyReportSummary（VersionNo="
+                            + month
+                            + "，过程 RowsInserted="
+                            + inserted
+                            + "）。"
+                            + " 源按月表须存在 VersionNo="
+                            + month
+                            + " 的数据（不用更早月份顶替）；请确认已执行最新 BuildProc.sql。"
+                            + (procMeta.isEmpty() ? "" : " InvVersionUsed=" + procMeta.get("InvVersionUsed")));
+        }
         Map<String, Object> out = new LinkedHashMap<>(check);
         out.put("summaryRowCount", rowCnt);
+        out.put("procRowsInserted", inserted);
+        out.put("procResult", procMeta);
         return out;
     }
 
     private Map<String, Object> buildLockBoardCheckAuto() {
-        List<Map<String, Object>> tables = new ArrayList<>();
-        for (TableSpec spec : PvaTableRegistry.all().values()) {
-            if (!isVersionPartitionedForUpload(spec) || isLockBoardVersionCheckExcluded(spec)) {
-                continue;
-            }
-            String tableName = spec.getTableName();
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("tableKey", spec.getKey());
-            row.put("label", spec.getLabel());
-            if (!tableExists(tableName) || !columnExists(tableName, "VersionNo")) {
-                row.put("maxVersion", "");
-                row.put("rowsAtMonth", 0L);
-                row.put("ok", false);
-                tables.add(row);
-                continue;
-            }
-            String maxVer = maxVersionNoInTable(tableName);
-            row.put("maxVersion", maxVer == null ? "" : maxVer.trim());
-            row.put("rowsAtMonth", 0L);
-            row.put("ok", false);
-            tables.add(row);
-        }
-
+        List<Map<String, Object>> tables = collectLockBoardTableRows(null);
         String unifiedMax = null;
         boolean versionsAgree = true;
         for (Map<String, Object> t : tables) {
@@ -368,6 +569,8 @@ public class QuarterlyReportService {
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("tables", tables);
+        out.put("selectedVersion", "");
+        out.put("maxVersionsAgree", versionsAgree);
 
         if (!versionsAgree || unifiedMax == null || normalizeMonthVersionNo(unifiedMax) == null) {
             StringJoiner sj = new StringJoiner("；");
@@ -385,7 +588,10 @@ public class QuarterlyReportService {
             out.put("monthRange", "");
             out.put("canLock", false);
             out.put("hasSnapshot", false);
-            out.put("message", "按月表最新 VersionNo 不一致，请全部上传到同一版本后再锁板。" + sj);
+            out.put(
+                    "message",
+                    "按月表最新 VersionNo 不一致，请在下拉框选择要锁板的 YYYYMM，或全部上传到同一版本后再锁板。"
+                            + sj);
             return out;
         }
 
@@ -399,9 +605,80 @@ public class QuarterlyReportService {
             t.put("ok", max.equals(unifiedMax) && rowsAtMonth > 0);
         }
 
-        int monthEnd = Integer.parseInt(unifiedMax.substring(4, 6), 10);
-        out.put("monthYyyyMm", unifiedMax);
-        out.put("unifiedVersion", unifiedMax);
+        return finishLockBoardCheck(out, unifiedMax, tables);
+    }
+
+    /** 按用户选择的 YYYYMM：各表在该版本有数据即可锁板（不要求 MAX 一致）。 */
+    private Map<String, Object> buildLockBoardCheckForVersion(String targetVersion) {
+        String month = normalizeMonthVersionNo(targetVersion);
+        if (month == null) {
+            throw new IllegalArgumentException("无效的 VersionNo：" + targetVersion);
+        }
+        List<Map<String, Object>> tables = collectLockBoardTableRows(month);
+        boolean maxAgree = lockBoardMaxVersionsAgree(tables);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("tables", tables);
+        out.put("selectedVersion", month);
+        out.put("maxVersionsAgree", maxAgree);
+
+        boolean allHaveRows = tables.stream().allMatch(r -> Boolean.TRUE.equals(r.get("ok")));
+        if (!allHaveRows) {
+            StringJoiner missing = new StringJoiner("、");
+            StringJoiner sj = new StringJoiner("；");
+            for (Map<String, Object> t : tables) {
+                String label = String.valueOf(t.get("label"));
+                String max = String.valueOf(t.get("maxVersion"));
+                long rows = ((Number) t.get("rowsAtMonth")).longValue();
+                sj.add(
+                        label
+                                + "：库内最新 "
+                                + (max.isEmpty() ? "无" : max)
+                                + "，VersionNo="
+                                + month
+                                + " 行数 "
+                                + rows);
+                if (!Boolean.TRUE.equals(t.get("ok"))) {
+                    missing.add(label);
+                }
+            }
+            out.put("monthYyyyMm", month);
+            out.put("unifiedVersion", month);
+            int monthEnd = Integer.parseInt(month.substring(4, 6), 10);
+            out.put("monthRange", QuarterlyReportVersionLogic.monthRangeLabel(monthEnd));
+            out.put("canLock", false);
+            out.put("hasSnapshot", false);
+            out.put(
+                    "message",
+                    "报告版本 "
+                            + month
+                            + " 无法锁板：以下按月表缺少 VersionNo="
+                            + month
+                            + " 的数据（须与所选月份完全一致，不用更早版顶替）："
+                            + missing
+                            + "。"
+                            + sj);
+            return out;
+        }
+
+        Map<String, Object> finished = finishLockBoardCheck(out, month, tables);
+        if (!maxAgree) {
+            finished.put(
+                    "message",
+                    "各表最新 VersionNo 不一致；已确认均存在 VersionNo="
+                            + month
+                            + "，可锁板（写入汇总表 VersionNo="
+                            + month
+                            + "）。");
+        }
+        return finished;
+    }
+
+    private Map<String, Object> finishLockBoardCheck(
+            Map<String, Object> out, String month, List<Map<String, Object>> tables) {
+        int monthEnd = Integer.parseInt(month.substring(4, 6), 10);
+        out.put("monthYyyyMm", month);
+        out.put("unifiedVersion", month);
         out.put("monthRange", QuarterlyReportVersionLogic.monthRangeLabel(monthEnd));
 
         boolean allHaveRows = tables.stream().allMatch(r -> Boolean.TRUE.equals(r.get("ok")));
@@ -414,14 +691,69 @@ public class QuarterlyReportService {
             }
             out.put("canLock", false);
             out.put("hasSnapshot", false);
-            out.put("message", "版本 " + unifiedMax + " 仍有按月表未上传或行数为 0：" + missing);
+            out.put("message", "版本 " + month + " 仍有按月表未上传或行数为 0：" + missing);
             return out;
         }
 
         out.put("canLock", true);
         out.put("hasSnapshot", true);
-        out.put("message", "各按月表已统一到 " + unifiedMax + "，可执行锁板。");
+        if (!out.containsKey("message") || String.valueOf(out.get("message")).isBlank()) {
+            out.put(
+                    "message",
+                    "各按月表均有 VersionNo=" + month + " 的数据，可锁板（汇总表 VersionNo=" + month + "）。");
+        }
         return out;
+    }
+
+    private List<Map<String, Object>> collectLockBoardTableRows(String countAtVersion) {
+        List<Map<String, Object>> tables = new ArrayList<>();
+        for (TableSpec spec : PvaTableRegistry.all().values()) {
+            if (!isVersionPartitionedForUpload(spec) || isLockBoardVersionCheckExcluded(spec)) {
+                continue;
+            }
+            String tableName = spec.getTableName();
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("tableKey", spec.getKey());
+            row.put("label", spec.getLabel());
+            if (!tableExists(tableName) || !columnExists(tableName, "VersionNo")) {
+                row.put("maxVersion", "");
+                row.put("resolvedVersion", "");
+                row.put("rowsAtMonth", 0L);
+                row.put("ok", false);
+                tables.add(row);
+                continue;
+            }
+            String maxVer = maxVersionNoInTable(tableName);
+            row.put("maxVersion", maxVer == null ? "" : maxVer.trim());
+            if (countAtVersion != null) {
+                long rowsAtMonth = countRowsAtVersion(tableName, countAtVersion);
+                row.put("resolvedVersion", rowsAtMonth > 0 ? countAtVersion : "");
+                row.put("rowsAtMonth", rowsAtMonth);
+                row.put("ok", rowsAtMonth > 0);
+            } else {
+                row.put("resolvedVersion", "");
+                row.put("rowsAtMonth", 0L);
+                row.put("ok", false);
+            }
+            tables.add(row);
+        }
+        return tables;
+    }
+
+    private static boolean lockBoardMaxVersionsAgree(List<Map<String, Object>> tables) {
+        String unifiedMax = null;
+        for (Map<String, Object> t : tables) {
+            String max = String.valueOf(t.get("maxVersion")).trim();
+            if (max.isEmpty()) {
+                return false;
+            }
+            if (unifiedMax == null) {
+                unifiedMax = max;
+            } else if (!unifiedMax.equals(max)) {
+                return false;
+            }
+        }
+        return unifiedMax != null;
     }
 
     private static boolean isVersionPartitionedForUpload(TableSpec spec) {

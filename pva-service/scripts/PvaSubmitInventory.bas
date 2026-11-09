@@ -256,7 +256,7 @@ Private Function ExecuteSubmit(ByVal markAll As Boolean) As String
         batchErr = PostInventoryJsonBatched(importUrl, markHad, markUpd)
         If Left$(batchErr, 6) = "ERROR:" Then
             out = batchErr
-        ElseIf Len(batchErr) > 0 Then
+        ElseIf Len(batchErr) > 0 And batchErr <> "EMPTY" Then
             out = batchErr
         Else
             stepName = "mark-all-flags"

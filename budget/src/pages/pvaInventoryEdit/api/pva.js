@@ -57,7 +57,8 @@ export function exportInventoryEdit(versionNo, subset) {
 }
 
 export function markAllInventoryEdit(versionNo, rows) {
-  return request.put('/inventory-edit/mark-all', rows || null, { params: withMc({ versionNo }) })
+  const body = Array.isArray(rows) && rows.length ? rows : []
+  return request.put('/inventory-edit/mark-all', body, { params: withMc({ versionNo }) })
 }
 
 export function submitModifiedInventoryEdit(versionNo, rows) {

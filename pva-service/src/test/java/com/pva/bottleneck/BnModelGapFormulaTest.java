@@ -17,7 +17,11 @@ class BnModelGapFormulaTest {
         int colS = BnOutLayout.COL_WEEK_START;
         String f = BnFormulaBuilder.gapProdCumulative(ctx, main, other, arr, ord, colS, BnOutLayout.STK_FAC_1000,
                 java.util.List.of("$T$9"));
-        org.junit.jupiter.api.Assertions.assertTrue(f.contains("SUM($H") && f.contains("SUM($I"), f);
+        org.junit.jupiter.api.Assertions.assertTrue(f.contains("IF(COUNTIFS") && f.contains("\"是\""), f);
+        org.junit.jupiter.api.Assertions.assertFalse(f.contains("*\"&"), f);
+        org.junit.jupiter.api.Assertions.assertTrue(f.contains("SUM($H9:$I13)"), f);
+        org.junit.jupiter.api.Assertions.assertFalse(f.contains("SUM($H9:$H13)"), f);
+        org.junit.jupiter.api.Assertions.assertFalse(f.contains("SUMPRODUCT"), f);
         org.junit.jupiter.api.Assertions.assertFalse(f.contains("SUM($E"), f);
         org.junit.jupiter.api.Assertions.assertFalse(f.contains("SUM($G"), f);
     }
@@ -30,7 +34,7 @@ class BnModelGapFormulaTest {
         int ord = 13;
         int colS = BnOutLayout.COL_WEEK_START;
         String f = BnFormulaBuilder.gapProdCumulative(main, other, arr, ord, colS, BnOutLayout.STK_FAC_5000);
-        org.junit.jupiter.api.Assertions.assertTrue(f.contains("SUM($E") && f.contains("SUM($G"), f);
+        org.junit.jupiter.api.Assertions.assertTrue(f.contains("SUM($E") && f.contains("SUM($G9:$I13)"), f);
     }
 
     @Test
@@ -41,12 +45,11 @@ class BnModelGapFormulaTest {
         int ord = 13;
         int colS = BnOutLayout.COL_WEEK_START;
         int colT = colS + 1;
-        String stock = "SUM($Q9:$Q13)+SUM($F9:$F13)+SUM($H9:$H13)+SUM($I9:$I13)";
-        assertEquals(
-                stock + "-SUM($V9:V10)",
+        String stock = "SUM($Q9:$Q13)+SUM($F9:$F13)+SUM($H9:$I13)";
+        String demand = "-SUM(INDEX($9:$10,1,COLUMN($U$2)+1):INDEX($9:$10,2,COLUMN()))";
+        assertEquals(stock + demand,
                 BnFormulaBuilder.gapProdCumulative(main, other, arr, ord, colS, BnOutLayout.STK_FAC_1000));
-        assertEquals(
-                stock + "-SUM($V9:W10)",
+        assertEquals(stock + demand,
                 BnFormulaBuilder.gapProdCumulative(main, other, arr, ord, colT, BnOutLayout.STK_FAC_1000));
     }
 
@@ -58,12 +61,11 @@ class BnModelGapFormulaTest {
         int ord = 13;
         int colS = BnOutLayout.COL_WEEK_START;
         int colT = colS + 1;
-        String stock = "SUM($Q9:$Q13)+SUM($F9:$F13)+SUM($H9:$H13)+SUM($I9:$I13)+SUM($R9:$R13)";
-        assertEquals(
-                stock + "-SUM($V9:V10)+SUM($S9:$S13)",
+        String stock = "SUM($Q9:$Q13)+SUM($F9:$F13)+SUM($H9:$I13)+SUM($R9:$R13)";
+        String demand = "-SUM(INDEX($9:$10,1,COLUMN($U$2)+1):INDEX($9:$10,2,COLUMN()))";
+        assertEquals(stock + demand + "+SUM($S9:$S13)",
                 BnFormulaBuilder.gapOrdCumulative(main, other, arr, ord, colS, BnOutLayout.STK_FAC_1000));
-        assertEquals(
-                stock + "-SUM($V9:W10)+SUM($S9:$S13)",
+        assertEquals(stock + demand + "+SUM($S9:$S13)",
                 BnFormulaBuilder.gapOrdCumulative(main, other, arr, ord, colT, BnOutLayout.STK_FAC_1000));
     }
 }

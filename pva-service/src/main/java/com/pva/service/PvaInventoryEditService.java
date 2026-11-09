@@ -1478,7 +1478,17 @@ public class PvaInventoryEditService {
         if (rows == null || rows.isEmpty()) {
             List<Identity> exported = identitiesFromExportStamp(viewer, version);
             if (exported.isEmpty()) {
-                throw new IllegalArgumentException("没有本次导出的行，请先从页面导出后再点全部提交");
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                Map<String, Object> importOut = new LinkedHashMap<String, Object>();
+                importOut.put("updated", Integer.valueOf(0));
+                importOut.put("unchanged", Integer.valueOf(0));
+                importOut.put("updatedRows", new ArrayList<String>());
+                importOut.put("errors", new ArrayList<String>());
+                out.put("import", importOut);
+                out.putAll(markAllSubmittedFlags(viewer, version, listScopedIdentities(viewer, version), false));
+                reportService.clearFactsCache();
+                mcNotifyDebouncer.flushPending(viewer, version);
+                return out;
             }
             int persistedDisplay = persistExportStampDisplayBeforeMark(viewer, version);
             Map<String, Object> stamped = markAllSubmittedFlags(viewer, version, exported, true);

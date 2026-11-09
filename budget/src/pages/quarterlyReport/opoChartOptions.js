@@ -252,7 +252,7 @@ export function buildOpoBarOption(cats, vals, fmt) {
       top: 2,
       textStyle: { fontSize: 14, color: '#2D4F6E', fontWeight: 700 }
     },
-    grid: { left: 52, right: 8, top: 34, bottom: 44, containLabel: false },
+    grid: { left: 58, right: 10, top: 34, bottom: 44, containLabel: true },
     xAxis: {
       type: 'category',
       data: cats,

@@ -617,7 +617,31 @@ public class PvaOpoEditService {
         if (rows == null || rows.isEmpty()) {
             List<Identity> exported = identitiesFromExportStamp(viewer, version);
             if (exported.isEmpty()) {
-                throw new IllegalArgumentException("没有本次导出的行，请先从页面导出后再点全部提交");
+                Map<String, Object> importOut = new LinkedHashMap<String, Object>();
+                importOut.put("updated", Integer.valueOf(0));
+                importOut.put("unchanged", Integer.valueOf(0));
+                importOut.put("updatedRows", new ArrayList<String>());
+                importOut.put("errors", new ArrayList<String>());
+                out.put("import", importOut);
+                List<Identity> targets = listScopedIdentities(viewer, version);
+                String user = viewer == null ? "" : viewer.trim();
+                int updated = 0;
+                for (Identity id : targets) {
+                    updated += jdbcTemplate.update(
+                            "UPDATE dbo.PVA_Opo SET LastSubmitUser = ?, LastSubmitTime = GETDATE(), UpdatedFlag = N'Y' "
+                                    + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ?"
+                                    + " AND LTRIM(RTRIM(ISNULL(CompanyCode, N''))) = ?"
+                                    + " AND LTRIM(RTRIM(ISNULL(PurchaseOrder, N''))) = ?"
+                                    + " AND LTRIM(RTRIM(ISNULL(ItemNo, N''))) = ?"
+                                    + " AND LTRIM(RTRIM(ISNULL(MaterialNo, N''))) = ?",
+                            user.isEmpty() ? null : user, version,
+                            id.companyCode, id.purchaseOrder, id.itemNo, id.materialNo);
+                }
+                reportService.clearFactsCacheForVersion(version);
+                out.put("versionNo", version);
+                out.put("updated", Integer.valueOf(updated));
+                out.put("total", Integer.valueOf(targets.size()));
+                return out;
             }
             int persistedDisplay = persistExportStampDisplayBeforeMark(viewer, version);
             int marked = stampSubmitRows(viewer, version, exported);

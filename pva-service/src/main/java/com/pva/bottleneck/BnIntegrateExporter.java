@@ -86,9 +86,10 @@ public final class BnIntegrateExporter {
         for (String planProc : fullProcOrder(ctx, sheetModels, byProc)) {
             // 每个机种一行制程组头（黄行），机型行分别引用各自组头周量
             int[] groupHdrRows = new int[sheetModels.size()];
+            boolean mergedSheet = sheetModels.size() > 1;
             for (int i = 0; i < sheetModels.size(); i++) {
                 groupHdrRows[i] = baseRow;
-                writeProcGroupHeader(sheet, ctx, theme, sheetModels.get(i), planProc, baseRow);
+                writeProcGroupHeader(sheet, ctx, theme, sheetModels.get(i), planProc, baseRow, mergedSheet);
                 baseRow += BnOutLayout.GROUP_HDR_ROWS;
             }
             List<BnExportContext.MaterialBlock> blocks = byProc.get(planProc);
@@ -162,12 +163,15 @@ public final class BnIntegrateExporter {
     }
 
     private void writeProcGroupHeader(Sheet sheet, BnExportContext ctx, BnOutSheetTheme theme,
-                                      String modelKey, String planProc, int targetRow) {
+                                      String modelKey, String planProc, int targetRow, boolean mergedSheet) {
         String displayProc = displayPlanProc(ctx, modelKey, planProc);
         int tailEnd = BnOutLayout.tailEndCol(ctx.weekCount());
         clearProcGroupMetaColumns(sheet, targetRow);
         paintRowStyle(sheet, targetRow, BnOutLayout.COL_RISK, tailEnd, theme.pcbaRow);
         BnExportCells.value(sheet, targetRow, BnOutLayout.COL_ITEM, displayProc, theme.pcbaRow, theme.pcbaRow);
+        if (mergedSheet && modelKey != null && !modelKey.isEmpty()) {
+            BnExportCells.value(sheet, targetRow, BnOutLayout.COL_PN, modelKey, theme.pcbaRow, theme.pcbaRow);
+        }
 
         BnExportContext.PlanRow plan = ctx.planRow(modelKey, planProc);
         int planExcelRow = plan == null ? BnSourceCols.PLAN_DATA_START : plan.excelRow;
@@ -285,11 +289,11 @@ public final class BnIntegrateExporter {
                     theme.weekFormula);
             BnExportCells.formula(sheet, prodRow, outCol,
                     BnFormulaBuilder.gapProdCumulative(ctx, mainRow, otherRow, arrRow, ordRow, outCol, factory,
-                            modelAddrs),
+                            modelAddrs, altGroupSiblings),
                     theme.weekGap);
             BnExportCells.formula(sheet, ordRow, outCol,
                     BnFormulaBuilder.gapOrdCumulative(ctx, mainRow, otherRow, arrRow, ordRow, outCol, factory,
-                            modelAddrs),
+                            modelAddrs, altGroupSiblings),
                     theme.weekOrdGapWeekCell(w - 1, ltDays, periodLabels));
         }
         writeBlockTailFormulas(sheet, ctx, theme, mainRow, otherRow, ordRow, pnAddr, tailStart);
@@ -495,7 +499,7 @@ public final class BnIntegrateExporter {
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_OVER_ISSUE, "超领", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_STK, "RD库存-1000", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_OPEN, "RD未清-总", theme);
-        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_OPR, "RD OPO-总", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_OPR, "RD OPR-总", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_ITEM, "项目", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_QTY, "用量", theme);
 

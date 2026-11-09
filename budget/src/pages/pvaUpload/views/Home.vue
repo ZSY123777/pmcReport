@@ -28,22 +28,124 @@
         <el-button text @click="loadStats">刷新库内统计</el-button>
       </section>
 
-      <section v-if="lockPreview.canLock" class="pva-lock-board">
-        <div class="field">
+      <section v-if="backendOk" class="pva-lock-board" :class="{ 'pva-lock-board--warn': !lockPreview.canLock && lockPreview.message }">
+        <div class="field lock-board-head">
           <span class="label">季度报告锁板</span>
-          <el-tag type="success" effect="plain">{{ lockPreview.unifiedVersion }}</el-tag>
-          <span class="hint">
-            与按月表统一版本一致
-            <template v-if="lockPreview.monthRange"> · {{ lockPreview.monthRange }}</template>
-          </span>
+          <el-select
+            v-model="lockBoardVersion"
+            filterable
+            allow-create
+            default-first-option
+            clearable
+            placeholder="选择 YYYYMM"
+            size="small"
+            style="width: 132px"
+            @change="refreshLockPreview"
+          >
+            <el-option v-for="v in lockVersionOptions" :key="v" :label="v" :value="v" />
+          </el-select>
+          <span class="hint">各按月表须存在与所选 VersionNo 完全一致的数据（如 202609），不用更早月份顶替</span>
         </div>
-        <el-button type="warning" :loading="lockBoardLoading" @click="runLockBoard">
+        <p v-if="lockPreview.message" class="lock-warn-text" :class="{ 'lock-ok-text': lockPreview.canLock }">
+          {{ lockPreview.message }}
+        </p>
+        <table v-if="(lockPreview.tables || []).length && lockBoardVersion" class="lock-board-table">
+          <thead>
+            <tr>
+              <th>按月表</th>
+              <th>库内最新</th>
+              <th>VersionNo={{ lockBoardVersion }}</th>
+              <th>行数</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, idx) in lockPreview.tables" :key="idx" :class="{ 'lock-row-bad': !row.ok }">
+              <td>{{ row.label }}</td>
+              <td>{{ row.maxVersion || '—' }}</td>
+              <td>{{ row.resolvedVersion || '—' }}</td>
+              <td>{{ row.rowsAtMonth ?? 0 }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <el-button
+          type="warning"
+          :disabled="!lockPreview.canLock || !lockBoardVersion"
+          :loading="lockBoardLoading"
+          @click="runLockBoard"
+        >
           {{ lockBoardLoading ? '锁板中…' : '锁板（生成 Y26 季度汇总）' }}
         </el-button>
       </section>
-      <section v-else-if="lockPreview.message" class="pva-lock-board pva-lock-board--warn">
-        <span class="label">季度报告锁板</span>
-        <p class="lock-warn-text">{{ lockPreview.message }}</p>
+
+      <section v-if="backendOk" class="pva-fee-proj-rules">
+        <div class="field lock-board-head">
+          <span class="label">项目分布 · 规则（PVA_QuarterlyFeePgRule）</span>
+          <el-input-number v-model="feeRuleYear" :min="2020" :max="2099" size="small" controls-position="right" @change="loadFeeProjRules" />
+          <span class="hint">每行一个 TOP 槽位：产品组 + TOP 1~5 + 项目汇总 + 项目合并（|| 分隔）。Excel 导入会<strong>整表替换</strong>当前预算年。未配置的产品组锁板仍自动 TOP。</span>
+        </div>
+        <div class="fee-rule-toolbar">
+          <el-button size="small" type="primary" :loading="feeRuleSaving" @click="saveFeeProjRules">保存本预算年</el-button>
+          <el-button size="small" :loading="feeRuleExporting" @click="exportFeeProjRulesExcel">导出 Excel</el-button>
+          <el-upload
+            :auto-upload="false"
+            :show-file-list="false"
+            accept=".xlsx,.xls"
+            :disabled="feeRuleImporting"
+            @change="onFeeProjRulesFile"
+          >
+            <el-button size="small" :loading="feeRuleImporting">导入 Excel（全表替换）</el-button>
+          </el-upload>
+          <el-button size="small" text @click="loadFeeProjRules">刷新</el-button>
+          <el-button size="small" text @click="addFeeProjRuleRow">加一行</el-button>
+        </div>
+        <el-table
+          :data="feeProjRules"
+          size="small"
+          border
+          style="width: 100%; max-width: 1200px"
+          :empty-text="feeProjRulesLoaded ? `预算年 ${feeRuleYear} 暂无规则，可导入 Excel 或点「加一行」` : '加载中…'"
+        >
+          <el-table-column prop="bucketLabel" label="产品组" min-width="118">
+            <template #default="{ row }">
+              <el-input
+                v-model="row.bucketLabel"
+                size="small"
+                placeholder="1.6T&0.8T；800G 或 AOC 均并入 800G&AOC"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column prop="topSort" label="TOP排序" width="96" align="center">
+            <template #default="{ row }">
+              <el-input-number v-model="row.topSort" size="small" :min="1" :max="5" controls-position="right" style="width: 72px" />
+            </template>
+          </el-table-column>
+          <el-table-column prop="projectSummary" label="项目汇总" min-width="150">
+            <template #default="{ row }">
+              <el-input v-model="row.projectSummary" size="small" placeholder="1.6T 2XGR4" />
+            </template>
+          </el-table-column>
+          <el-table-column prop="projectMerge" label="项目合并（||）" min-width="320">
+            <template #default="{ row }">
+              <el-input
+                v-model="row.projectMerge"
+                size="small"
+                type="textarea"
+                :autosize="{ minRows: 1, maxRows: 4 }"
+                placeholder="与分析汇总项目名一致，多个用 || 连接（勿用换行），例：项目A/TH||项目B/TH"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column prop="remark" label="备注" min-width="100">
+            <template #default="{ row }">
+              <el-input v-model="row.remark" size="small" />
+            </template>
+          </el-table-column>
+          <el-table-column label="" width="64" align="center">
+            <template #default="{ $index }">
+              <el-button text type="danger" size="small" @click="removeFeeProjRuleRow($index)">删</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
       </section>
 
       <section class="pva-view-all">
@@ -201,7 +303,7 @@
 </template>
 
 <script>
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchPublicUsernames } from '@fileVaultAuth'
 import { currentMc, loadMcScope } from '../../pvaShared/mc'
 import { listPvaViewAllUsers, savePvaViewAllUsers } from '../../../modules/userManage/pvaViewAllApi'
@@ -214,7 +316,11 @@ import {
   exportPvaTable,
   saveBlob,
   previewQuarterlyLockBoard,
-  lockQuarterlyBoard
+  lockQuarterlyBoard,
+  getFeeProjectDistRules,
+  saveFeeProjectDistRules,
+  exportFeeProjectDistRules,
+  importFeeProjectDistRules
 } from '../api/pva'
 import PvaAutoFetchPanel from '../../pvaShared/PvaAutoFetchPanel.vue'
 
@@ -256,7 +362,14 @@ export default {
       backendOk: false,
       versionNo: currentVersion(),
       lockPreview: { canLock: false, unifiedVersion: '', monthRange: '', message: '' },
+      lockBoardVersion: '',
       lockBoardLoading: false,
+      feeRuleYear: 2026,
+      feeProjRules: [],
+      feeProjRulesLoaded: false,
+      feeRuleSaving: false,
+      feeRuleExporting: false,
+      feeRuleImporting: false,
       uploadingAll: false,
       stats: [],
       slots: [
@@ -433,6 +546,17 @@ export default {
     canUploadAll() {
       return this.slots.some((s) => s.file) && !this.uploadingAll
     },
+    lockVersionOptions() {
+      const set = new Set()
+      ;(this.stats || []).forEach((row) => {
+        if (!row.useVersionNo) return
+        ;(row.versions || []).forEach((v) => {
+          const no = String(v.versionNo || '').trim()
+          if (/^\d{6}$/.test(no)) set.add(no)
+        })
+      })
+      return [...set].sort((a, b) => b.localeCompare(a))
+    },
     uploadGroups() {
       const definitions = [
         {
@@ -473,12 +597,13 @@ export default {
       }
     }
   },
-  mounted() {
+  async mounted() {
     if (!this.canUpload) return
     this.refreshMcScope()
     this.loadViewAll()
-    this.ping()
+    await this.ping()
     this.loadStats()
+    await this.loadFeeProjRules()
   },
   methods: {
     async refreshMcScope() {
@@ -549,7 +674,8 @@ export default {
     },
     async refreshLockPreview() {
       try {
-        const res = await previewQuarterlyLockBoard()
+        const ver = String(this.lockBoardVersion || '').trim()
+        const res = await previewQuarterlyLockBoard(ver || undefined)
         if (res.data?.code === 200 && res.data?.data) {
           this.lockPreview = res.data.data
         }
@@ -562,17 +688,133 @@ export default {
         }
       }
     },
+    async loadFeeProjRules() {
+      if (!this.backendOk) {
+        this.feeProjRulesLoaded = false
+        return
+      }
+      this.feeProjRulesLoaded = false
+      try {
+        const res = await getFeeProjectDistRules(this.feeRuleYear)
+        const body = res.data
+        if (body?.code !== 200) {
+          throw new Error(body?.message || '加载规则失败')
+        }
+        const list = Array.isArray(body.data) ? body.data : []
+        this.feeProjRules = list.map((r) => ({
+          id: r.Id ?? r.id,
+          bucketLabel: r.BucketLabel ?? r.bucketLabel ?? '',
+          topSort: r.TopSort ?? r.topSort ?? 1,
+          projectSummary: r.ProjectSummary ?? r.projectSummary ?? '',
+          projectMerge: r.ProjectMerge ?? r.projectMerge ?? '',
+          remark: r.Remark ?? r.remark ?? ''
+        }))
+      } catch (e) {
+        this.feeProjRules = []
+        ElMessage.error(e.response?.data?.message || e.message || '加载规则失败')
+      } finally {
+        this.feeProjRulesLoaded = true
+      }
+    },
+    addFeeProjRuleRow() {
+      this.feeProjRules.push({
+        bucketLabel: '1.6T&0.8T',
+        topSort: 1,
+        projectSummary: '',
+        projectMerge: '',
+        remark: ''
+      })
+    },
+    removeFeeProjRuleRow(idx) {
+      this.feeProjRules.splice(idx, 1)
+    },
+    async exportFeeProjRulesExcel() {
+      this.feeRuleExporting = true
+      try {
+        const res = await exportFeeProjectDistRules(this.feeRuleYear)
+        const blob = res.data
+        saveBlob(blob, `PVA_QuarterlyFeePgRule_${this.feeRuleYear}.xlsx`)
+        ElMessage.success('已导出')
+      } catch (e) {
+        ElMessage.error(e.response?.data?.message || e.message || '导出失败')
+      } finally {
+        this.feeRuleExporting = false
+      }
+    },
+    async onFeeProjRulesFile(upload) {
+      const file = upload?.raw
+      if (!file) return
+      try {
+        await ElMessageBox.confirm(
+          `将用 Excel 内容覆盖 ${this.feeRuleYear} 年度全部项目分布规则，是否继续？`,
+          '导入确认',
+          { type: 'warning' }
+        )
+      } catch {
+        return
+      }
+      this.feeRuleImporting = true
+      try {
+        const res = await importFeeProjectDistRules(this.feeRuleYear, file)
+        if (res.data?.code === 200) {
+          ElMessage.success(res.data.message || '导入成功')
+          await this.loadFeeProjRules()
+        }
+      } catch (e) {
+        ElMessage.error(e.response?.data?.message || e.message || '导入失败')
+      } finally {
+        this.feeRuleImporting = false
+      }
+    },
+    async saveFeeProjRules() {
+      for (const r of this.feeProjRules) {
+        if (!String(r.bucketLabel || '').trim()) {
+          ElMessage.warning('产品组不能为空')
+          return
+        }
+        if (!String(r.projectSummary || '').trim()) {
+          ElMessage.warning('项目汇总不能为空')
+          return
+        }
+        const ts = Number(r.topSort)
+        if (!ts || ts < 1 || ts > 5) {
+          ElMessage.warning('TOP排序须为 1~5')
+          return
+        }
+      }
+      this.feeRuleSaving = true
+      try {
+        const rows = this.feeProjRules.map((r) => ({
+          bucketLabel: String(r.bucketLabel || '').trim(),
+          topSort: Number(r.topSort) || 1,
+          projectSummary: String(r.projectSummary || '').trim(),
+          projectMerge: String(r.projectMerge || '').trim(),
+          remark: String(r.remark || '').trim() || null
+        }))
+        const res = await saveFeeProjectDistRules(this.feeRuleYear, rows)
+        if (res.data?.code === 200) {
+          ElMessage.success('已保存项目分布规则')
+          await this.loadFeeProjRules()
+        }
+      } catch (e) {
+        ElMessage.error(e.response?.data?.message || e.message || '保存失败')
+      } finally {
+        this.feeRuleSaving = false
+      }
+    },
     async runLockBoard() {
-      if (!this.lockPreview.canLock) {
+      if (!this.lockPreview.canLock || !this.lockBoardVersion) {
         return
       }
       this.lockBoardLoading = true
       try {
-        const res = await lockQuarterlyBoard()
+        const res = await lockQuarterlyBoard(String(this.lockBoardVersion).trim())
         const d = res.data?.data
         const msg = res.data?.message || '锁板完成'
+        const pr = d?.procResult || {}
         const detail = d
-          ? `统一版本 ${d.unifiedVersion}，汇总 ${d.summaryRowCount} 行`
+          ? `汇总 VersionNo=${d.unifiedVersion}，${d.summaryRowCount} 行`
+              + (pr.InvVersionUsed ? `（库存快照 ${pr.InvVersionUsed}）` : '')
           : ''
         ElMessage.success(detail ? `${msg}：${detail}` : msg)
       } catch (e) {
@@ -763,6 +1005,74 @@ export default {
   font-size: 13px;
   line-height: 1.5;
   color: #e6a23c;
+}
+
+.pva-lock-board .lock-board-head {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+
+.pva-lock-board .lock-warn-text {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.pva-lock-board .lock-ok-text {
+  color: #67c23a;
+}
+
+.lock-board-table {
+  flex: 1 1 100%;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.lock-board-table th,
+.lock-board-table td {
+  border: 1px solid #ebeef5;
+  padding: 4px 8px;
+  text-align: left;
+}
+
+.lock-board-table th {
+  background: #f5f7fa;
+  color: #606266;
+}
+
+.lock-board-table tr.lock-row-bad td {
+  color: #e6a23c;
+}
+
+.pva-fee-proj-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin-bottom: 24px;
+  box-shadow: 0 5px 18px rgba(31, 56, 88, .05);
+}
+
+.pva-fee-proj-rules .lock-board-head {
+  align-items: flex-start;
+}
+
+.pva-fee-proj-rules .hint {
+  flex: 1 1 100%;
+  font-size: 12px;
+  color: #909399;
+  line-height: 1.45;
+}
+
+.fee-rule-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .field {

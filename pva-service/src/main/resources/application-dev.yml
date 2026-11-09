@@ -98,7 +98,7 @@ spring:
   datasource:
     type: com.alibaba.druid.pool.DruidDataSource
     driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
-    url: jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true;socketTimeout=600000;loginTimeout=30;useBulkCopyForBatchInsert=true
+    url: jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true;socketTimeout=3600000;socketKeepAlive=true;loginTimeout=30;useBulkCopyForBatchInsert=true;responseBuffering=full
     username: ProjmtrUser
     password: ProjmtrUser2025
     druid:
@@ -111,6 +111,7 @@ spring:
       # 长导入/拆月勿回收连接（默认 remove-abandoned 可能误杀）
       remove-abandoned: false
       query-timeout: 0
+      connection-properties: socketTimeout=3600000;socketKeepAlive=true
   servlet:
     multipart:
       enabled: true

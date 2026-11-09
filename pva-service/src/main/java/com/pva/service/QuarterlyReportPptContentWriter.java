@@ -69,7 +69,7 @@ final class QuarterlyReportPptContentWriter {
                 rows.add(
                         new String[] {
                             str(b.get("group")),
-                            "TOP4 " + fmtPercent(b.get("top4")),
+                            "TOP5 " + fmtPercent(b.get("top5") != null ? b.get("top5") : b.get("top4")),
                             fmtNum(b.get("total"))
                         });
                 @SuppressWarnings("unchecked")

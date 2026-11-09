@@ -529,11 +529,15 @@ export default {
     }
     this.$nextTick(() => {
       window.addEventListener('resize', this.onResize)
-      const root = this.$el?.querySelector?.('.qr-canvas')
-      if (root && typeof ResizeObserver !== 'undefined') {
+      const observeLayout = (...els) => {
+        if (typeof ResizeObserver === 'undefined') return
         this._feeRo = new ResizeObserver(() => this.onResize())
-        this._feeRo.observe(root)
+        els.filter(Boolean).forEach((el) => this._feeRo.observe(el))
       }
+      observeLayout(
+        this.$el?.querySelector?.('.qr-canvas'),
+        this.$el?.querySelector?.('.fee-dist-panel')
+      )
     })
   },
   beforeUnmount() {
@@ -685,7 +689,11 @@ export default {
       this.$nextTick(() => {
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
-            Object.values(this.charts).forEach((c) => c.resize())
+            if (this.activeTab === 'fee') {
+              this.renderFeeDist()
+            } else {
+              Object.values(this.charts).forEach((c) => c.resize())
+            }
           })
         })
       })
@@ -781,12 +789,12 @@ export default {
       const cw = chart.getWidth() || el.clientWidth || 1
       const ch = chart.getHeight() || el.clientHeight || 1
       const { max: yMax, interval: yInterval } = this.feeDistYScale(blocks)
-      const gap = 1.2
-      const side = 4.5
-      const usable = 100 - side * 2 - gap * (n - 1)
+      const gap = 0.8
+      const edge = 2.6
+      const usable = 100 - edge * 2 - gap * (n - 1)
       const w = usable / n
-      const gridTop = 56
-      const gridBottom = 108
+      const gridTop = Math.max(48, Math.round(ch * 0.1))
+      const gridBottom = Math.max(92, Math.round(ch * 0.28))
       const grids = []
       const xAxes = []
       const yAxes = []
@@ -824,12 +832,13 @@ export default {
       }
 
       blocks.forEach((block, i) => {
-        const left = side + i * (w + gap)
-        const right = 100 - (left + w)
+        const left = edge + i * (w + gap)
+        const right = 100 - left - w
         const last = block.items.length - 1
+        const labelCount = (block.items || []).length
         grids.push({
-          left: `${left + (i === 0 ? 3.5 : 0)}%`,
-          right: `${right + (i === n - 1 ? 2 : 0)}%`,
+          left: `${left}%`,
+          right: `${right}%`,
           top: gridTop,
           bottom: gridBottom,
           containLabel: false
@@ -843,31 +852,37 @@ export default {
           axisLabel: {
             interval: 0,
             rotate: 90,
-            fontSize: 8,
+            fontSize: labelCount >= 5 ? 7 : 8,
             color: '#7A8694',
-            margin: 2,
-            hideOverlap: false,
+            margin: 4,
+            hideOverlap: true,
             align: 'right',
-            verticalAlign: 'middle'
+            verticalAlign: 'middle',
+            width: labelCount >= 5 ? 58 : 48,
+            overflow: 'truncate'
           }
         })
+        const showY = i === 0 || i === n - 1
+        const yOnRight = i === n - 1
         yAxes.push({
           gridIndex: i,
           type: 'value',
           min: 0,
           max: yMax,
           interval: yInterval,
-          position: i === n - 1 ? 'right' : 'left',
-          show: i === 0 || i === n - 1,
+          position: yOnRight ? 'right' : 'left',
+          show: showY,
           axisLine: { show: false },
           axisTick: { show: false },
           splitLine: { show: false },
           axisLabel: {
-            show: i === 0 || i === n - 1,
-            fontSize: 10,
+            show: showY,
+            fontSize: 9,
             color: '#8A94A0',
-            width: 52,
+            width: 44,
+            margin: 8,
             overflow: 'none',
+            align: yOnRight ? 'left' : 'right',
             formatter: (val) => Math.round(Number(val) || 0).toLocaleString('en-US')
           }
         })
@@ -909,7 +924,7 @@ export default {
             style: {
               x: cx,
               y: 32,
-              text: `TOP4 占比${block.top4}%`,
+              text: `TOP5 占比${block.top5 ?? block.top4}%`,
               textAlign: 'center',
               textVerticalAlign: 'top',
               fill: '#5B6B7A',
@@ -1434,19 +1449,25 @@ export default {
   color: #C47A2C;
 }
 
+/* 行高比例对齐 quarterlySlideLayout FEE（distY≈35% 上区 / 65% 项目分布） */
 .fee-slide {
-  gap: 8px;
+  display: grid;
+  grid-template-rows: minmax(52px, 13.5%) minmax(128px, 26%) minmax(0, 1fr);
+  gap: 6px;
+  height: 100%;
+  min-height: 0;
 }
 
 /* PPT 上排：标题一行 + 左 KPI + 右四圆环 */
 .fee-row {
-  flex: 0 0 auto;
   min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  padding: 0 4px 6px;
+  padding: 0 4px 2px;
 }
 
 .fee-row-head {
@@ -1515,9 +1536,9 @@ export default {
 
 .chart-gauge {
   width: 100%;
-  height: 132px;
-  max-width: 188px;
-  margin: 0 auto -30px;
+  height: clamp(88px, 12vh, 120px);
+  max-width: 168px;
+  margin: 0 auto -22px;
   flex: 0 0 auto;
 }
 
@@ -1599,12 +1620,11 @@ export default {
 }
 
 .fee-dist {
-  flex: 1 1 auto;
   min-height: 0;
-  max-height: 56%;
   display: flex;
   flex-direction: column;
   width: 100%;
+  overflow: hidden;
 }
 
 .fee-dist-panel {
@@ -1612,7 +1632,7 @@ export default {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 2px 6px 4px;
+  padding: 2px 4px 4px;
   border: 1px solid rgba(180, 198, 214, 0.9);
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.55);
@@ -1620,8 +1640,7 @@ export default {
 
 .chart-fee-dist {
   flex: 1 1 auto;
-  min-height: 200px;
-  max-height: 100%;
+  min-height: 240px;
   width: 100%;
   height: 100%;
 }
@@ -2047,7 +2066,7 @@ export default {
   overflow-y: visible;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .opo-slide .opo-kpi-box {
@@ -2065,11 +2084,12 @@ export default {
   min-width: 0;
   width: 100%;
   max-width: 100%;
+  margin-top: -4px;
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
   grid-template-rows: auto minmax(0, 1fr);
   column-gap: 10px;
-  row-gap: 6px;
+  row-gap: 4px;
   align-items: stretch;
   overflow-x: hidden;
   overflow-y: visible;

@@ -75,13 +75,16 @@ class BnFormulaBuilderTest {
     }
 
     @Test
-    void mfgStockPlantsUsesAnyModelDoFlag() {
+    void mfgStockPlantsShowsQtyWithoutDoGate() {
         BnExportContext ctx = BnFormulaBuilderTestSupport.stubContext();
-        String f = BnFormulaBuilder.mfgStockPlants(ctx, "$K$9",
+        String display = BnFormulaBuilder.mfgStockPlants(ctx, "$K$9",
                 java.util.List.of("$T$9", "$T$10"), "5000", BnOutLayout.MFG_STK_PLANTS_5000);
-        assertTrue(f.startsWith("LET("), f);
-        assertTrue(f.contains("MFG"), f);
-        assertTrue(f.contains("SUMPRODUCT") || f.contains("flag"), f);
+        assertTrue(display.contains("MFG"), display);
+        assertFalse(display.startsWith("LET("), display);
+        String gap = BnFormulaBuilder.mfgStockForGap(ctx, "$K$9",
+                java.util.List.of("$T$9", "$T$10"), "5000");
+        assertTrue(gap.startsWith("LET("), gap);
+        assertTrue(gap.contains("flag"), gap);
     }
 
     @Test
@@ -91,7 +94,8 @@ class BnFormulaBuilderTest {
         assertTrue(f.contains("SUMIFS"), f);
         assertTrue(f.contains("\"1000\""), f);
         assertTrue(f.contains("库存禁用"), f);
-        assertTrue(f.contains("库存禁用!$T$2:$T$10000,\"RD\""), f);
+        assertTrue(f.contains("库存禁用!$T$2:$T$"), f);
+        assertFalse(f.contains("$10000"), f);
         assertTrue(f.contains("-"), f);
         String summary = BnFormulaBuilder.summaryStockQty(ctx, "$D$8");
         assertTrue(summary.contains("库存禁用"), summary);

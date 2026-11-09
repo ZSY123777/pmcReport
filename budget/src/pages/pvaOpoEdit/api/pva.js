@@ -38,7 +38,8 @@ export function exportOpoEdit(versionNo, rowKeys) {
 }
 
 export function markAllOpoEdit(versionNo, rows) {
-  return request.put('/opo-edit/mark-all', rows || null, { params: withMc({ versionNo }) })
+  const body = Array.isArray(rows) && rows.length ? rows : []
+  return request.put('/opo-edit/mark-all', body, { params: withMc({ versionNo }) })
 }
 
 export function submitModifiedOpoEdit(versionNo, rows) {

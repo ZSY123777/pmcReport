@@ -1,0 +1,131 @@
+server:
+  port: 8082
+  servlet:
+    context-path: /pva-api
+  tomcat:
+    uri-encoding: UTF-8
+    connection-timeout: 600000
+
+app:
+  startup:
+    host: localhost
+
+pva:
+  public-api-base: http://127.0.0.1:8082/pva-api
+  pp-export-xlsm: true
+  pp-weekly-snapshot:
+    enabled: false
+    cron: "0 0 3 * * MON"
+  auto-fetch:
+    enabled: false
+    cron: "0 30 8 * * MON-FRI"
+    default-trigger-user: admin
+    sources:
+      bom-catalog:
+        enabled: true
+        table-key: bomCatalog
+        label: BOM清册
+        watch-dir: "\\\\sznas01\\MFGOA\\PMC\\PMC（物控组&RD物料组)"
+        file-pattern: "RD需求汇总*.xlsx"
+        exclude-file-patterns:
+          - "*- DP*.xlsx"
+          - "*-DP*.xlsx"
+          - "* DP*.xlsx"
+        env-dir-key: PVA_AUTO_FETCH_BOM_WATCH_DIR
+
+# 飞书开放平台配置；App ID 和 App Secret 已配置。
+# Verification Token、Encrypt Key 在飞书「事件与回调」页面复制。
+feishu:
+  app-id: ${FEISHU_APP_ID:}
+  app-secret: ${FEISHU_APP_SECRET:}
+  verification-token:
+  encrypt-key:
+  inventory-notify:
+    # false=只写多维表格不发私聊；凭证用 FEISHU_DM_*，未填则回退 FEISHU_APP_*
+    enabled: true
+    app-id: ${FEISHU_DM_APP_ID:${FEISHU_APP_ID:}}
+    app-secret: ${FEISHU_DM_APP_SECRET:${FEISHU_APP_SECRET:}}
+    bitable:
+      enabled: ${FEISHU_PROJECT_CHANGE_BITABLE_ENABLED:true}
+      # 写表可用独立应用（须开通 bitable:app）；未填则与 FEISHU_DM_* / FEISHU_APP_* 相同
+      app-id: ${FEISHU_PROJECT_CHANGE_BITABLE_APP_ID:}
+      app-secret: ${FEISHU_PROJECT_CHANGE_BITABLE_APP_SECRET:}
+      app-token: ${FEISHU_PROJECT_CHANGE_BITABLE_APP_TOKEN:LmIRbcZFWaSpfAsFBhUcVRiknXe}
+      table-id: ${FEISHU_PROJECT_CHANGE_BITABLE_TABLE_ID:}
+      table-name: ${FEISHU_PROJECT_CHANGE_BITABLE_TABLE_NAME:项目价值分析项目变更表}
+      startup-probe: ${FEISHU_PROJECT_CHANGE_BITABLE_STARTUP_PROBE:true}
+      field-change-user: 变更人
+      # 旧列名「提交人」仍可用环境变量 FEISHU_PROJECT_CHANGE_BITABLE_FIELD_SUBMIT_USER 覆盖 field-submit-user
+      field-submit-user:
+      field-material-no: 物料号
+      field-project-name: 变更后项目
+      field-new-mc: MC
+      field-pc: PC
+      field-change-time: 变更时间
+      # 表内无「来源」列时留空，否则 batch_create 会 FieldNameNotFound
+      field-source: ${FEISHU_PROJECT_CHANGE_BITABLE_FIELD_SOURCE:}
+
+security:
+  auth:
+    enabled: true
+    poi-base-url: ${POI_AUTH_BASE_URL:http://127.0.0.1:8081/poi-api}
+  cors:
+    allowed-origins:
+      - http://localhost:8091
+      - http://localhost:*
+      - http://127.0.0.1:8091
+      - http://127.0.0.1:*
+      - http://10.162.100.144:8091
+      - http://10.162.100.228:8091
+      - http://10.162.122.141
+      - http://10.162.122.141:8091
+      - http://rdpmc.apps.innolight.com:18888
+      - http://rdpmc.apps.innolight.com:*
+      - https://rdpmc.apps.innolight.com:*
+      - http://*.apps.innolight.com:*
+      - https://*.apps.innolight.com:*
+      - https://open.feishu.cn
+      - https://*.feishu.cn
+      - https://*.larksuite.com
+      - https://*.feishucdn.com
+      - https://*.larksuitecdn.com
+      - https://*.larkoffice.com
+
+spring:
+  application:
+    name: pva-service
+  # ProjMTR — 账号密码写在 yml（dev/prod 同库）
+  datasource:
+    type: com.alibaba.druid.pool.DruidDataSource
+    driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
+    url: jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true;socketTimeout=0;loginTimeout=30;useBulkCopyForBatchInsert=true
+    username: ProjmtrUser
+    password: ProjmtrUser2025
+    druid:
+      initial-size: 3
+      min-idle: 3
+      max-active: 20
+      max-wait: 120000
+      test-while-idle: true
+      validation-query: SELECT 1
+      # 长导入/拆月勿回收连接（默认 remove-abandoned 可能误杀）
+      remove-abandoned: false
+      query-timeout: 0
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 512MB
+      max-request-size: 512MB
+
+# MTRDB_V2 料号-项目关系，只读用于 OPO/库存的第四级匹配 — 账号密码写在 yml
+mtrdb:
+  driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
+  url: jdbc:sqlserver://10.168.0.93:1433;databaseName=MTRDB_V2;encrypt=false;trustServerCertificate=true;socketTimeout=600000;loginTimeout=30
+  username: ProjmtrUser
+  password: fmhPJgb1
+
+logging:
+  level:
+    root: warn
+    com.pva: info
+    com.pva.feishu: info
