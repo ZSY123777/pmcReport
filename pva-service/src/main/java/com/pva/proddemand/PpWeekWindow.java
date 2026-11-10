@@ -28,6 +28,18 @@ public final class PpWeekWindow {
         return PpThursdayWeeks.editableFrom(day);
     }
 
+    /**
+     * 历史周：早于当前可填起点；导入落库、导出只写数值不写联动公式。
+     * 与 {@link com.pva.proddemand.PpProdDemandImporter} 判定一致。
+     */
+    public static boolean isHistoricalWeek(LocalDate periodDate) {
+        if (periodDate == null) {
+            return true;
+        }
+        LocalDate openFrom = editableFrom(today());
+        return openFrom != null && periodDate.isBefore(openFrom);
+    }
+
     public static boolean openForEdit(LocalDate periodDate, LocalDate today) {
         if (periodDate == null || today == null) {
             return false;

@@ -15,7 +15,13 @@ public final class PpVersionCompare {
         if (explicitCompare != null && !explicitCompare.trim().isEmpty()) {
             String p = explicitCompare.trim();
             if (!p.equals(currentVersion)) {
-                return p;
+                if (versionExists(jdbc, user, p)) {
+                    return p;
+                }
+                if (versionExists(jdbc, null, p)) {
+                    return p;
+                }
+                // 前端曾选的对比版已删库：退回默认上一版，避免导出/差异卡死或空转
             }
         }
         // 固定规则：202609W4 只对比 202609W3（同月 W-1，W1 对比上月 W4），不混用同版本重复上传批次

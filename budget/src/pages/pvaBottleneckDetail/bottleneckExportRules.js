@@ -87,7 +87,12 @@ export const BN_EXPORT_RULE_SECTIONS = [
         col2: '采购',
         col3: 'INDEX+MATCH(物料主数据!采购组, 料号=本行 BOM 料号)。'
       },
-      { col1: 'K', col2: 'BOM料号', col3: '块主料号或替代料竖排时各行料号（常量或上传值）。' },
+      {
+        col1: 'K',
+        col2: 'BOM料号',
+        col3:
+          '料号块：主料或替代料各行料号。多机种合并同 Sheet 时，各制程黄行（PCBA/BOSA 等）在 K 列写对应机种名（黑字加粗，与黄行样式一致）。'
+      },
       { col1: 'L', col2: '版本', col3: 'BOM清单 / 块元数据。' },
       { col1: 'M', col2: '描述', col3: 'BOM清单 描述。' },
       {
@@ -118,8 +123,8 @@ export const BN_EXPORT_RULE_SECTIONS = [
       },
       {
         col1: 'S',
-        col2: 'RD OPO-总',
-        col3: '同 R 的厂区与 DO 规则，指标列为 RD_OPR（库存数据内字段）。'
+        col2: 'RD OPR-总',
+        col3: '按生产工厂允许厂区汇总库存数据 RD_OPR（与 R 列 DO 规则独立）。'
       },
       {
         col1: 'T',
@@ -135,19 +140,19 @@ export const BN_EXPORT_RULE_SECTIONS = [
     ]
   },
   {
-    title: '是否 DO（MFG 展示列 & 未清/OPO & 缺口内 MFG）',
+    title: '是否 DO（MFG 缺口 & 未清/OPO）',
     table: true,
     columns: ['场景', 'BOM 怎么判 DO'],
     rows: [
       {
         col1: '块内仅一个「项目」机种',
         col2:
-          '仅当 BOM清单 中存在：料号=块料号 且 机种列包含该项目 且 是否DO∈{是,Y,YES} 的行时，MFG 展示列/未清/OPO 的 MFG 部分/缺口 MFG 才计入。'
+          'G～I 列 MFG 库存始终展示线边−禁用。未清/OPO 的 MFG 部分、投产/订单缺口内对 H/I/G 的加计，仍须 BOM 料号+块内机种 DO=是。'
       },
       {
         col1: '块内多个「项目」机种（合并 Sheet）',
         col2:
-          'SUMPRODUCT：料号匹配 × DO=是 ×（任一块内项目单元格在 BOM 机种列 SEARCH 命中）。任一行命中即 flag=是。'
+          '未清/OPO/缺口：SUMPRODUCT 料号 × DO=是 × 任一块内项目在 BOM 机种列命中。G～I 展示列不受此限制。'
       },
       {
         col1: '不同 Sheet 未合并',
@@ -175,11 +180,11 @@ export const BN_EXPORT_RULE_SECTIONS = [
       {
         col1: '投产缺口',
         col2:
-          '按该块对应投产计划行的生产工厂：1000/2000/2002 为 SUM(Q)+SUM(F)+SUM(H)+SUM(I)−周需求；3000/5000/5001/6000/7000 再加 SUM(E)+SUM(G)。与制程名称无关。订单缺口另加 SUM(R)+SUM(S)。'
+          'G/H/I 只写 MFG 库存。投产缺口、订单缺口：是否DO恰好为「是」才加 MFG。5000/3000/6000/7000 为 SUM($G:$I)；1000/2000/2002 不含 G，为 SUM($H:$I)。再减需求累加；订单缺口另加 SUM(R)+SUM(S)。'
       },
       {
         col1: '订单缺口',
-        col2: '投产缺口库存项 + SUM(R 列 RD未清) + SUM(S 列 RD OPO) − 同上需求累加。'
+        col2: '投产缺口库存项 + SUM(R 列 RD未清) + SUM(S 列 RD OPR) − 同上需求累加。'
       }
     ]
   },

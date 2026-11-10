@@ -192,7 +192,7 @@ public class PpTemplateExporter {
                     yield != null ? layoutFromSheet(yield, YIELD_HEADER_ROW) : null);
             long styleMs = System.currentTimeMillis() - tStyle;
             if (lastDetailRow >= DETAIL_DATA_START) {
-                PpDetailNotes.apply(detail, jdbc, uploadUser, versionNo, restrictPc);
+                PpDetailNotes.apply(detail, jdbc, uploadUser, versionNo, restrictPc, lastDetailRow);
             }
             wb.setForceFormulaRecalculation(false);
             long tWrite0 = System.currentTimeMillis();
@@ -219,6 +219,11 @@ public class PpTemplateExporter {
 
     public byte[] fill(Path templateFile, String uploadUser, String versionNo, String projectType)
             throws Exception {
+        return fill(templateFile, uploadUser, versionNo, projectType, null);
+    }
+
+    public byte[] fill(Path templateFile, String uploadUser, String versionNo, String projectType,
+                     String compareVersionNo) throws Exception {
         long t0 = System.currentTimeMillis();
         byte[] tplBytes = PvaExcelBytes.loadExcelBytes(templateFile);
         long loadMs = System.currentTimeMillis() - t0;
@@ -232,7 +237,7 @@ public class PpTemplateExporter {
         long tPatch0 = System.currentTimeMillis();
         byte[] bytes = PpExportXmlFill.fill(tplBytes, jdbc, uploadUser, versionNo, projectType);
         if (full) {
-            bytes = finishFullExportWithPoi(bytes, uploadUser, versionNo);
+            bytes = finishFullExportWithPoi(bytes, uploadUser, versionNo, compareVersionNo);
         }
         long patchMs = System.currentTimeMillis() - tPatch0;
         long tZip0 = System.currentTimeMillis();
@@ -247,7 +252,8 @@ public class PpTemplateExporter {
      * 全量导出收尾：XML 回填投产明细和良率。POI 写表头样式、达成率、总结、较上一版。
      * 周列折叠由 ZipPost 按「上周起点之前」写出 OOXML outline（今天 10/23 则折到 10/15 前）。
      */
-    private byte[] finishFullExportWithPoi(byte[] xlsxBytes, String uploadUser, String versionNo) throws Exception {
+    private byte[] finishFullExportWithPoi(byte[] xlsxBytes, String uploadUser, String versionNo,
+                                           String compareVersionNo) throws Exception {
         long open0 = System.currentTimeMillis();
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(xlsxBytes));
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -266,8 +272,9 @@ public class PpTemplateExporter {
                     PpExportSheetStyles.applyDetailSheet(detail, layout, YIELD_HEADER_ROW, DETAIL_DATA_START,
                             lastRow, detailExportLastCol(detail, YIELD_HEADER_ROW, versionNo), versionNo);
                     PpDetailExportFormulas.applyFromSheet(detail, layout, YIELD_HEADER_ROW, DETAIL_DATA_START,
-                            lastRow, PpModulePlanInputCalc.yields(jdbc, uploadUser, versionNo),
-                            PpUploadVersion.weekPeriodStart(versionNo));
+                            lastRow, PpModulePlanInputCalc.yields(jdbc, uploadUser, versionNo));
+                    PpDetailHistoryPlain.coerceWeekCells(detail, layout, YIELD_HEADER_ROW, DETAIL_DATA_START,
+                            lastRow);
                     PpExportSheetStyles.applyPeriodQtyIntegerFormat(detail, layout, DETAIL_DATA_START, lastRow);
                     PpExportSheetStyles.scrubDetailColumnsAfterRollup(detail, YIELD_HEADER_ROW, DETAIL_DATA_START,
                             lastRow, versionNo);
@@ -290,7 +297,8 @@ public class PpTemplateExporter {
             log.info("pp export full styleMs={}", System.currentTimeMillis() - style0);
             long note0 = System.currentTimeMillis();
             if (detail != null) {
-                PpDetailNotes.apply(detail, jdbc, uploadUser, versionNo);
+                int detailLast = Math.max(detail.getLastRowNum() + 1, DETAIL_DATA_START);
+                PpDetailNotes.apply(detail, jdbc, uploadUser, versionNo, null, detailLast);
             }
             PpAchievementSheet.write(wb, jdbc, uploadUser, versionNo, null);
             log.info("pp export full notesMs={}", System.currentTimeMillis() - note0);
@@ -298,12 +306,13 @@ public class PpTemplateExporter {
             if (summary != null && detail != null) {
                 PpSheetLayout detailLayout = layoutFromSheet(detail, YIELD_HEADER_ROW);
                 int detailLast = Math.max(detail.getLastRowNum() + 1, DETAIL_DATA_START);
+                PpExportSummarySheets.syncWeekHeadersFromDetail(summary, detail, YIELD_HEADER_ROW, YIELD_HEADER_ROW);
+                PpExportSummarySheets.applySummarySheet(summary);
                 PpSummaryFormulas.apply(summary, detail, detailLayout, YIELD_HEADER_ROW, DETAIL_DATA_START,
                         detailLast);
-                PpExportSummarySheets.applySummarySheet(summary);
             }
             long diff0 = System.currentTimeMillis();
-            String prevVer = PpVersionCompare.resolve(jdbc, uploadUser, versionNo, null);
+            String prevVer = PpVersionCompare.resolve(jdbc, uploadUser, versionNo, compareVersionNo);
             LocalDate versionDay = PpUploadVersion.weekPeriodStart(versionNo);
             if (versionDay == null) {
                 versionDay = PpWeekWindow.today();
@@ -313,7 +322,7 @@ public class PpTemplateExporter {
             Map<String, Object> diff = new PpProdDetailDiff(jdbc).compute(
                     uploadUser, versionNo, prevVer, null,
                     PpProdDetailDiff.WeekColumns.ROW_WEEKS, from, to);
-            log.info("pp export full diffComputeMs={}", System.currentTimeMillis() - diff0);
+            log.info("pp export full diffComputeMs={} compareVer={}", System.currentTimeMillis() - diff0, prevVer);
             long sheet0 = System.currentTimeMillis();
             addDiffSheet(wb, diff, null);
             log.info("pp export full diffSheetMs={}", System.currentTimeMillis() - sheet0);
@@ -491,6 +500,7 @@ public class PpTemplateExporter {
         int seq = 0;
         List<Map<String, Object>> mergeMeta = new ArrayList<>();
         List<Integer> orderedRowNos = PpDetailExportOrder.sortRowNosByPcThenRowNo(meta);
+        Map<LocalDate, Integer> dateToCol = weekDateToCol(sheet, YIELD_HEADER_ROW, weekCols);
         for (int rowNo : orderedRowNos) {
             Map<String, Object> m = meta.get(rowNo);
             if (m == null || str(m.get("PC")).isEmpty()) {
@@ -501,17 +511,19 @@ public class PpTemplateExporter {
             int excelRow = DETAIL_DATA_START + seq - 1;
             writeProjectFields(sheet, excelRow, layout, exportM, true);
             mergeMeta.add(PpExportProjectMerge.metaFromDbRow(exportM));
-            Map<Integer, BigDecimal> cols = byCol.getOrDefault(rowNo, Collections.<Integer, BigDecimal>emptyMap());
+            Map<LocalDate, BigDecimal> qtyByDate = weeks.getOrDefault(rowNo, Collections.emptyMap());
             java.util.Set<Integer> manualCols = new java.util.HashSet<>();
-            for (Map.Entry<Integer, BigDecimal> pe : cols.entrySet()) {
-                if (pe.getValue() != null) {
-                    manualCols.add(pe.getKey());
-                    PpCellWriter.set(sheet, excelRow, pe.getKey(), pe.getValue());
+            for (Map.Entry<LocalDate, BigDecimal> pe : qtyByDate.entrySet()) {
+                Integer colNo = dateToCol.get(pe.getKey());
+                if (pe.getValue() == null || colNo == null || !weekCols.contains(colNo)) {
+                    continue;
                 }
+                manualCols.add(colNo);
+                PpCellWriter.set(sheet, excelRow, colNo, pe.getValue());
             }
             PpDetailPeriodFormulas.writeMissingFormulas(sheet, layout, excelRow, exportM, weekCols, manualCols);
             for (int col : weekCols) {
-                if (!manualCols.contains(col) && !cols.containsKey(col)) {
+                if (!manualCols.contains(col)) {
                     Row rowObj = sheet.getRow(excelRow - 1);
                     Cell cell = rowObj == null ? null : rowObj.getCell(col - 1);
                     if (cell == null || cell.getCellType() != org.apache.poi.ss.usermodel.CellType.FORMULA) {
@@ -1412,7 +1424,9 @@ public class PpTemplateExporter {
                     continue;
                 }
                 String note = rowNotes.getOrDefault(pe.getKey(), "");
-                if (!PpDetailExportFormulas.writeDbWeekQty(exportM, scopeMeta, note, true)) {
+                LocalDate wd = pe.getKey();
+                boolean past = PpWeekWindow.isHistoricalWeek(wd);
+                if (!past && !PpDetailExportFormulas.writeDbWeekQty(exportM, scopeMeta, note, true)) {
                     continue;
                 }
                 manual.add(colNo);
@@ -1702,17 +1716,21 @@ public class PpTemplateExporter {
             }
         }
         PpSheetLayout layout = layoutFromSheet(sheet, YIELD_HEADER_ROW);
+        List<Integer> weekCols = weekColumns(sheet, YIELD_HEADER_ROW, layout.itemCol + 1);
+        Map<LocalDate, Integer> dateToCol = weekDateToCol(sheet, YIELD_HEADER_ROW, weekCols);
         Map<String, Integer> headerCols = scanHeaderColumns(sheet, YIELD_HEADER_ROW, layout.itemCol + 1);
         for (Map.Entry<Integer, Map<String, Object>> e : meta.entrySet()) {
             int rowNo = e.getKey();
             int excelRow = DETAIL_DATA_START + rowNo - 1;
             Map<String, Object> m = e.getValue();
             writeProjectFields(sheet, excelRow, layout, m, true);
-            Map<Integer, BigDecimal> rowQty = byCol.getOrDefault(rowNo, Collections.<Integer, BigDecimal>emptyMap());
-            for (Map.Entry<Integer, BigDecimal> pe : rowQty.entrySet()) {
-                if (pe.getValue() != null) {
-                    PpCellWriter.set(sheet, excelRow, pe.getKey(), pe.getValue());
+            Map<LocalDate, BigDecimal> qtyByDate = weeks.getOrDefault(rowNo, Collections.emptyMap());
+            for (Map.Entry<LocalDate, BigDecimal> pe : qtyByDate.entrySet()) {
+                Integer colNo = dateToCol.get(pe.getKey());
+                if (pe.getValue() == null || colNo == null || !weekCols.contains(colNo)) {
+                    continue;
                 }
+                PpCellWriter.set(sheet, excelRow, colNo, pe.getValue());
             }
             writeMonthAndYearTotals(sheet, excelRow, weeks.get(rowNo), headerCols, false);
         }

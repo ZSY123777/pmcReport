@@ -23,6 +23,7 @@ import {
 } from './quarterlyPptSlideChrome.js'
 import { repairPptxBlob } from './quarterlyPptRepairShapeIds.js'
 import { sortStockKpis } from './applyReportPack.js'
+import { normalizeValueLine } from './valueLineOrder.js'
 import { loadPageBgDataUrl } from './quarterlyPageBg.js'
 
 export { loadPageBgDataUrl }
@@ -321,20 +322,21 @@ function writeFee(slide, pptx, fee, fmt, bg) {
 function writeValue(slide, pptx, value, fmt, bg, noteLines) {
   initSlide(slide, pptx, bg, value?.title, value?.unit)
   const V = L.VALUE
+  const line = normalizeValueLine(value?.line)
 
   /* 折线拉高，少留空白 */
   const lineH = 2.45
   const chartX = V.chartX + 0.02
   const chartW = V.chartW - 0.04
-  addValueLineChart(slide, pptx, value?.line, {
+  addValueLineChart(slide, pptx, line, {
     x: chartX,
     y: V.topY + 0.02,
     w: chartW,
     h: lineH
   })
 
-  const cats = value?.line?.cats || []
-  const series = value?.line?.series || []
+  const cats = line?.cats || []
+  const series = line?.series || []
   if (cats.length && series.length) {
     const thSmall = (text, align = 'center') =>
       tc(text, { bold: true, fill: 'E8EEF3', color: '646464', fontSize: 8, align, border: CELL_BORDER })
@@ -493,13 +495,14 @@ function writeOpo(slide, pptx, opo, fmt, bg, noteLines) {
   const tableW = O.rightW * 0.5
   const notesX = O.rightX + tableW + 0.1
   const notesW = O.rightW - tableW - 0.1
-  const blockH = O.upperY + O.upperH - O.detailY - 0.04
+  const distTop = O.detailY - 0.08
+  const blockH = O.upperY + O.upperH - distTop - 0.04
 
   slide.addText('主要分布：', {
     x: O.rightX + 0.04,
-    y: O.detailY + 0.02,
+    y: distTop,
     w: 1.6,
-    h: 0.22,
+    h: 0.2,
     fontSize: 12,
     bold: true,
     color: C_TEXT,
@@ -508,7 +511,7 @@ function writeOpo(slide, pptx, opo, fmt, bg, noteLines) {
 
   /* 主要分布表：微软雅黑 11，与「主要分布」标题同一上沿区域 */
   if (table.length) {
-    addRoundedPanel(slide, pptx, O.rightX, O.detailY + 0.2, tableW, blockH - 0.2)
+    addRoundedPanel(slide, pptx, O.rightX, distTop + 0.14, tableW, blockH - 0.14)
     const tRows = [[
       tc('是否策略', { align: 'center', bold: true, fill: C_TABLE_HEAD, color: 'FFFFFF', fontSize: 10 }),
       tc('品类', { align: 'center', bold: true, fill: C_TABLE_HEAD, color: 'FFFFFF', fontSize: 10 }),
@@ -521,15 +524,15 @@ function writeOpo(slide, pptx, opo, fmt, bg, noteLines) {
         tc(fmt(r.amount), { align: 'center', fontSize: 10 })
       ])
     })
-    addTable(slide, tRows, O.rightX, O.detailY + 0.24, tableW, [1.2, 1.75, 1.25], {
+    addTable(slide, tRows, O.rightX, distTop + 0.18, tableW, [1.2, 1.75, 1.25], {
       fontSize: 10,
       rowH: 0.22,
-      maxH: blockH - 0.28
+      maxH: blockH - 0.22
     })
   }
 
   if (noteLines?.length) {
-    addRoundedPanel(slide, pptx, notesX, O.detailY + 0.24, notesW, blockH - 0.24, { transparency: 55 })
+    addRoundedPanel(slide, pptx, notesX, distTop + 0.18, notesW, blockH - 0.18, { transparency: 55 })
     slide.addText(
       noteLines.map((l) => ({
         text: l,
@@ -537,9 +540,9 @@ function writeOpo(slide, pptx, opo, fmt, bg, noteLines) {
       })),
       {
         x: notesX + 0.1,
-        y: O.detailY + 0.32,
+        y: distTop + 0.26,
         w: notesW - 0.18,
-        h: blockH - 0.44,
+        h: blockH - 0.36,
         fontSize: 11,
         color: C_TEXT,
         fontFace: FONT,
@@ -554,19 +557,23 @@ function writeOpo(slide, pptx, opo, fmt, bg, noteLines) {
   if (cats.length) {
     const panelX = O.pieX
     const panelW = L.W - O.pieX - L.PAD.r
-    const panelY = O.barY
-    const panelH = Math.min(O.barH, L.H - panelY - L.PAD.b)
+    const panelY = O.barY + 0.03
+    const panelH = Math.min(O.barH, L.H - panelY - L.PAD.b) - 0.04
     const tableH = 0.66
-    const chartX = panelX + 0.06
-    const chartW = panelW - 0.12
-    const stubW = 0.82
+    const panelPad = 0.08
+    const yAxisGutter = 0.54
+    const chartX = panelX + panelPad + yAxisGutter
+    const chartW = panelW - panelPad * 2 - yAxisGutter
+    const stubW = 0.76
     addRoundedPanel(slide, pptx, panelX, panelY, panelW, panelH)
     addOpoTopBarChart(slide, pptx, opo?.topBar, {
       x: chartX,
-      y: panelY + 0.02,
+      y: panelY + 0.04,
       w: chartW,
-      h: Math.max(panelH - tableH - 0.02, 1.15),
-      plotLeft: stubW
+      h: Math.max(panelH - tableH - 0.06, 1.08),
+      plotLeft: stubW,
+      panelX,
+      yAxisGutter
     })
     const vals = opo?.topBar?.vals || []
     const catW = (chartW - stubW) / Math.max(cats.length, 1)

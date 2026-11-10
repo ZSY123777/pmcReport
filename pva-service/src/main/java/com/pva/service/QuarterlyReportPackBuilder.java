@@ -1,6 +1,7 @@
 package com.pva.service;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -17,6 +18,10 @@ final class QuarterlyReportPackBuilder {
             "800G", "#EEA512",
             "400G&200G", "#77A241",
             "预研&其他", "#35A6D9");
+
+    /** 项目分布四组柱顺序（与锁板 FeeProductGroup 一致） */
+    private static final List<String> FEE_PG_BAR_ORDER =
+            List.of("1.6T&0.8T", "800G&AOC", "800G", "400G&200G", "预研&其他");
 
     private QuarterlyReportPackBuilder() {}
 
@@ -63,7 +68,7 @@ final class QuarterlyReportPackBuilder {
         for (Map<String, Object> r : rows) {
             String title = str(r.get("title"));
             String val = str(r.get("value"));
-            String pg = str(r.get("productGroup"));
+            String pg = normalizeFeePg(str(r.get("productGroup")));
             String proj = str(r.get("projectName"));
             if ("2026年度预算".equals(title)) {
                 continue;
@@ -89,7 +94,7 @@ final class QuarterlyReportPackBuilder {
                 }
             } else if ("实际物耗".equals(title) && !pg.isEmpty()) {
                 groupAcc.computeIfAbsent(pg, k -> new LinkedHashMap<>()).put("amount", amount(r, val));
-            } else if ("TOP4占比".equals(title) && !pg.isEmpty()) {
+            } else if (("TOP4占比".equals(title) || "TOP5占比".equals(title)) && !pg.isEmpty()) {
                 groupTop4.put(pg, parseIntPercent(val));
             } else if ("项目分布".equals(title) && !pg.isEmpty()) {
                 if ("合计".equals(proj)) {
@@ -126,22 +131,67 @@ final class QuarterlyReportPackBuilder {
             Map<String, Object> block = new LinkedHashMap<>();
             block.put("group", e.getKey());
             block.put("short", shortGroup(e.getKey()));
-            block.put("top4", groupTop4.getOrDefault(e.getKey(), 90));
+            int topPct = groupTop4.getOrDefault(e.getKey(), 90);
+            block.put("top4", topPct);
+            block.put("top5", topPct);
             block.put("total", total);
-            block.put("items", e.getValue());
+            block.put("items", orderDistItems(e.getValue()));
             bars.add(block);
         }
+        bars.sort(Comparator.comparingInt(b -> feePgBarOrderIndex(str(b.get("group")))));
         fee.put("projectBars", bars);
         fee.put("standardRate", standardRateFromMeta(feeMeta));
         return fee;
     }
 
-    /** 与 Q1/Q2 灌数一致：产品组写在 ProjectName；兼容仅填 ProductGroup 的旧数据。 */
-    private static String feeProductGroupKey(String projectName, String productGroup) {
-        if (!projectName.isEmpty()) {
-            return projectName;
+    /**
+     * 锁板写入：预算使用率行的 ProductGroup = 四组名（1.6T&0.8T 等），Reason 为空。
+     * 旧手工数据曾把组名写在 ProjectName，故优先 ProductGroup。
+     */
+    private static int feePgBarOrderIndex(String pg) {
+        int i = FEE_PG_BAR_ORDER.indexOf(pg);
+        return i < 0 ? 99 : i;
+    }
+
+    /** 锁板 SortNo 顺序为主；「其他」固定排在第 5 柱（若存在）。 */
+    private static List<Map<String, Object>> orderDistItems(List<Map<String, Object>> items) {
+        if (items == null || items.isEmpty()) {
+            return List.of();
         }
-        return productGroup;
+        List<Map<String, Object>> ordered = new ArrayList<>();
+        Map<String, Object> other = null;
+        for (Map<String, Object> it : items) {
+            String name = str(it.get("name"));
+            if ("其他".equals(name)) {
+                other = it;
+            } else {
+                ordered.add(it);
+            }
+        }
+        if (other != null) {
+            ordered.add(other);
+        }
+        return ordered;
+    }
+
+    private static String feeProductGroupKey(String projectName, String productGroup) {
+        String pg = productGroup.isEmpty() ? projectName : productGroup;
+        return normalizeFeePg(pg);
+    }
+
+    /** 与锁板 FeeProductGroup / 规则桶映射一致：800G、AOC 展示并入 800G&AOC */
+    private static String normalizeFeePg(String pg) {
+        if (pg == null || pg.isEmpty()) {
+            return "";
+        }
+        String t = pg.trim();
+        if ("800G".equals(t) || "AOC".equals(t)) {
+            return "800G&AOC";
+        }
+        if ("1.6T/0.8T".equals(t)) {
+            return "1.6T&0.8T";
+        }
+        return t;
     }
 
     private static int standardRateFromMeta(Map<String, Object> feeMeta) {
@@ -642,6 +692,30 @@ final class QuarterlyReportPackBuilder {
         return legacyText;
     }
 
+    /** 季度标签 Y25/Q4 → 时间升序（页面/PPT 最左最旧） */
+    private static int quarterLabelSortKey(String label) {
+        if (label == null) {
+            return 0;
+        }
+        String s = label.trim();
+        Matcher m = Pattern.compile("^Y(\\d{2,4})/Q([1-4])$", Pattern.CASE_INSENSITIVE).matcher(s);
+        if (!m.find()) {
+            return 0;
+        }
+        int y = Integer.parseInt(m.group(1));
+        if (y < 100) {
+            y += 2000;
+        }
+        int q = Integer.parseInt(m.group(2));
+        return y * 10 + q;
+    }
+
+    private static List<String> sortQuarterCats(List<String> labels) {
+        List<String> out = new ArrayList<>(labels);
+        out.sort(Comparator.comparingInt(QuarterlyReportPackBuilder::quarterLabelSortKey));
+        return out;
+    }
+
     private static Map<String, Object> parseLineSeries(List<Map<String, Object>> rows) {
         Map<String, String> colors = Map.of("库存", "#216BA5", "WIP", "#EEA512", "OPO", "#77A241");
         List<String> cats = null;
@@ -660,7 +734,7 @@ final class QuarterlyReportPackBuilder {
                 }
             }
             if (cats == null) {
-                cats = new ArrayList<>(points.keySet());
+                cats = sortQuarterCats(new ArrayList<>(points.keySet()));
             }
             List<Long> data = new ArrayList<>();
             for (String c : cats) {

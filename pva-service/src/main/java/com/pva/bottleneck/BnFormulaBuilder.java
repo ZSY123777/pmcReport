@@ -207,10 +207,9 @@ public final class BnFormulaBuilder {
                 + BnExcelRef.lit("是") + ",\"\")";
     }
 
-    /** 是否 DO 列视为「是」（兼容大小写/英文）。 */
+    /** 是否 DO 只认「是」，其余（空、否、Y、YES）一律不算。 */
     private static String doYesMatchExpr(String cDo) {
-        return "((" + cDo + "=" + BnExcelRef.lit("是") + ")+(" + cDo + "=" + BnExcelRef.lit("Y") + ")+("
-                + cDo + "=" + BnExcelRef.lit("YES") + ")+(" + cDo + "=" + BnExcelRef.lit("Yes") + "))";
+        return "(" + cDo + "=" + BnExcelRef.lit("是") + ")";
     }
 
     /** 汇总等无分机种上下文：BOM 任一行该料号 IsDo=是 即视为 DO。 */
@@ -404,12 +403,13 @@ public final class BnFormulaBuilder {
     public static String blockedStock(BnExportContext ctx, String pnAddr, String factory, String lineSide) {
         String sh = shBlock(ctx);
         int start = BnSheetLayout.InventoryBlock.DATA_START_ROW;
+        int end = ctx == null ? start : ctx.bounds().invBlockEnd;
         String line = BnExcelRef.colLetter(BnInventoryBlockFormulas.COL_LINE);
         String ls = lineSide == null || lineSide.isEmpty() ? "RD" : lineSide;
-        return "IFERROR(SUMIFS(" + sh + "!$H$" + start + ":$H$10000," + sh + "!$C$" + start + ":$C$10000," + pnAddr
-                + "," + sh + "!$A$" + start + ":$A$10000," + BnExcelRef.lit(factory)
-                + "," + sh + "!$S$" + start + ":$S$10000,\"<>否\","
-                + sh + "!$" + line + "$" + start + ":$" + line + "$10000," + BnExcelRef.lit(ls) + "),0)";
+        return "IFERROR(SUMIFS(" + sh + "!$H$" + start + ":$H$" + end + "," + sh + "!$C$" + start + ":$C$" + end + ","
+                + pnAddr + "," + sh + "!$A$" + start + ":$A$" + end + "," + BnExcelRef.lit(factory)
+                + "," + sh + "!$S$" + start + ":$S$" + end + ",\"<>否\","
+                + sh + "!$" + line + "$" + start + ":$" + line + "$" + end + "," + BnExcelRef.lit(ls) + "),0)";
     }
 
     private static String shBlock(BnExportContext ctx) {
@@ -448,8 +448,8 @@ public final class BnFormulaBuilder {
     }
 
     /**
-     * 分机种 MFG 库存<strong>展示列</strong>：先判 DO，再按列名厂区（5000/2000/1000 组）取 MFG 线边 − 禁用。
-     * 不受生产工厂窄/宽过滤（便于 CB@1000 仍看到 5000 厂 MFG）；缺口见 {@link #mfgStockForGap}。
+     * 分机种 MFG 库存<strong>展示列</strong>：按列名厂区取 MFG 线边 − 禁用，与 DO 无关。
+     * 缺口内是否加计 MFG 见 {@link #mfgStockForGap}、{@link #gapProdStockSum}。
      */
     public static String mfgStockPlants(BnExportContext ctx, String pnAddr, String modelAddr,
                                        String planFactory, java.util.List<String> columnPlants) {
@@ -466,12 +466,14 @@ public final class BnFormulaBuilder {
     }
 
     /**
-     * 投产/订单缺口用 MFG：先 DO，再仅汇总「生产工厂」允许厂区内的 MFG（窄厂 1000 不含 5000）。
+     * 投产/订单缺口用 MFG：DO=是 时汇总「生产工厂」允许厂区内 MFG 线边 − 禁用。
      */
     public static String mfgStockForGap(BnExportContext ctx, String pnAddr,
                                       java.util.List<String> modelAddrList, String planFactory) {
         java.util.List<String> plants = BnOutLayout.allowedStockPlants(planFactory);
-        return mfgStockWithPlants(ctx, pnAddr, modelAddrList, plants);
+        String flag = bomIsDoFlagAnyModels(ctx, modelAddrList, pnAddr);
+        String mfg = mfgStockPlantsRaw(ctx, pnAddr, plants);
+        return letWrap("flag," + flag + ",mfg," + mfg + ",IF(flag=" + BnExcelRef.lit("是") + ",mfg,0)");
     }
 
     public static String mfgStockForGapAltGroup(BnExportContext ctx, java.util.List<String> members,
@@ -483,10 +485,13 @@ public final class BnFormulaBuilder {
     private static String mfgStockWithPlants(BnExportContext ctx, String pnAddr,
                                             java.util.List<String> modelAddrList,
                                             java.util.List<String> plants) {
+        return mfgStockPlantsRaw(ctx, pnAddr, plants);
+    }
+
+    private static String mfgStockPlantsRaw(BnExportContext ctx, String pnAddr, java.util.List<String> plants) {
         if (plants == null || plants.isEmpty()) {
             return "0";
         }
-        String flag = bomIsDoFlagAnyModels(ctx, modelAddrList, pnAddr);
         StringBuilder mfg = new StringBuilder();
         for (int i = 0; i < plants.size(); i++) {
             if (i > 0) {
@@ -496,7 +501,7 @@ public final class BnFormulaBuilder {
             mfg.append('(').append(stockSum(ctx, BnSourceCols.STK_QTY, pnAddr, fac, "MFG"))
                     .append('-').append(blockedStock(ctx, pnAddr, fac, "MFG")).append(')');
         }
-        return letWrap("flag," + flag + ",mfg," + mfg + ",IF(flag=" + BnExcelRef.lit("是") + ",mfg,0)");
+        return mfg.toString();
     }
 
     public static String rdStock1000(BnExportContext ctx, String pnAddr, String planFactory) {
@@ -594,8 +599,9 @@ public final class BnFormulaBuilder {
     private static String blockedStockAll(BnExportContext ctx, String pnAddr) {
         String sh = shBlock(ctx);
         int start = BnSheetLayout.InventoryBlock.DATA_START_ROW;
-        return "IFERROR(SUMIFS(" + sh + "!$H$" + start + ":$H$10000," + sh + "!$C$" + start + ":$C$10000," + pnAddr
-                + "," + sh + "!$S$" + start + ":$S$10000,\"<>否\"),0)";
+        int end = ctx.bounds().invBlockEnd;
+        return "IFERROR(SUMIFS(" + sh + "!$H$" + start + ":$H$" + end + "," + sh + "!$C$" + start + ":$C$" + end + ","
+                + pnAddr + "," + sh + "!$S$" + start + ":$S$" + end + ",\"<>否\"),0)";
     }
 
     private static String altGroupSum(java.util.List<String> members, java.util.function.Function<String, String> perPn) {
@@ -1226,10 +1232,14 @@ public final class BnFormulaBuilder {
     public static String gapProdCumulative(BnExportContext ctx, int mainRow, int otherRow, int arrRow, int ordRow,
                                            int endCol, String planFactory,
                                            java.util.List<String> modelAddrList) {
-        String endLet = BnExcelRef.colLetter(endCol);
-        String firstWC = BnExcelRef.colLetter(BnOutLayout.COL_WEEK_START);
-        return gapProdStockSum(ctx, mainRow, ordRow, planFactory, modelAddrList)
-                + "-" + weekDemandCum(mainRow, otherRow, firstWC, endLet);
+        return gapProdCumulative(ctx, mainRow, otherRow, arrRow, ordRow, endCol, planFactory, modelAddrList, false);
+    }
+
+    public static String gapProdCumulative(BnExportContext ctx, int mainRow, int otherRow, int arrRow, int ordRow,
+                                           int endCol, String planFactory,
+                                           java.util.List<String> modelAddrList, boolean altGroupSiblings) {
+        return gapProdStockSum(ctx, mainRow, ordRow, arrRow, planFactory, modelAddrList, altGroupSiblings)
+                + "-" + weekDemandCum(mainRow, otherRow);
     }
 
     /**
@@ -1243,11 +1253,15 @@ public final class BnFormulaBuilder {
     public static String gapOrdCumulative(BnExportContext ctx, int mainRow, int otherRow, int arrRow, int ordRow,
                                           int endCol, String planFactory,
                                           java.util.List<String> modelAddrList) {
-        String endLet = BnExcelRef.colLetter(endCol);
-        String firstWC = BnExcelRef.colLetter(BnOutLayout.COL_WEEK_START);
+        return gapOrdCumulative(ctx, mainRow, otherRow, arrRow, ordRow, endCol, planFactory, modelAddrList, false);
+    }
+
+    public static String gapOrdCumulative(BnExportContext ctx, int mainRow, int otherRow, int arrRow, int ordRow,
+                                          int endCol, String planFactory,
+                                          java.util.List<String> modelAddrList, boolean altGroupSiblings) {
         String rdOpr = BnExcelRef.colLetter(BnOutLayout.COL_RD_OPR);
-        return gapOrdStockSum(ctx, mainRow, ordRow, planFactory, modelAddrList)
-                + "-" + weekDemandCum(mainRow, otherRow, firstWC, endLet)
+        return gapOrdStockSum(ctx, mainRow, ordRow, arrRow, planFactory, modelAddrList, altGroupSiblings)
+                + "-" + weekDemandCum(mainRow, otherRow)
                 + "+" + rdOprColSum(mainRow, ordRow, rdOpr);
     }
 
@@ -1258,33 +1272,105 @@ public final class BnFormulaBuilder {
 
     /**
      * 投产/订单缺口库存：按投产计划该制程行的「生产工厂」选列，与制程名称无关。
-     * 工厂为 1000/2000/2002：SUM(Q)+SUM(F)+SUM(H)+SUM(I)。
-     * 工厂为 3000/5000/5001/6000/7000：再加 SUM(E)+SUM(G)。
-     * H/I/G 为 MFG 列，非 DO 时格内已是 0。
+     * 工厂为 1000/2000/2002：SUM(Q)+SUM(F)+MFG(H/I 按 DO)。
+     * 工厂为 3000/5000/5001/6000/7000：再加 SUM(E)+MFG(G)。
+     * G/H/I 只写 MFG 库存。投产缺口和订单缺口公式内：是否DO 恰好为「是」才加上对应 MFG 列，否则加 0。
      */
-    private static String gapProdStockSum(BnExportContext ctx, int mainRow, int ordRow, String planFactory,
-                                          java.util.List<String> modelAddrList) {
+    private static String gapProdStockSum(BnExportContext ctx, int mainRow, int ordRow, int arrRow,
+                                          String planFactory, java.util.List<String> modelAddrList,
+                                          boolean altGroupSiblings) {
         if (BnOutLayout.isNarrowPlanFactory(planFactory)) {
-            return stockColsSum(mainRow, ordRow,
-                    BnOutLayout.COL_RD_STK,
-                    BnOutLayout.COL_RD_STK_M2000,
-                    BnOutLayout.COL_MFG_STK_M2000,
-                    BnOutLayout.COL_MFG_STK_M1000);
+            return gapProdStockSumNarrow(ctx, mainRow, ordRow, arrRow, modelAddrList, altGroupSiblings);
         }
-        return stockColsSum(mainRow, ordRow,
+        return gapProdStockSumBroad(ctx, mainRow, ordRow, arrRow, modelAddrList, altGroupSiblings);
+    }
+
+    private static String gapProdStockSumNarrow(BnExportContext ctx, int mainRow, int ordRow, int arrRow,
+                                                java.util.List<String> modelAddrList, boolean altGroupSiblings) {
+        String rd = stockColsSum(mainRow, ordRow,
+                BnOutLayout.COL_RD_STK,
+                BnOutLayout.COL_RD_STK_M2000);
+        return rd + "+" + mfgForGap(ctx, mainRow, ordRow, arrRow, modelAddrList, altGroupSiblings,
+                BnOutLayout.COL_MFG_STK_M2000, BnOutLayout.COL_MFG_STK_M1000);
+    }
+
+    private static String gapProdStockSumBroad(BnExportContext ctx, int mainRow, int ordRow, int arrRow,
+                                               java.util.List<String> modelAddrList, boolean altGroupSiblings) {
+        String rd = stockColsSum(mainRow, ordRow,
                 BnOutLayout.COL_RD_STK,
                 BnOutLayout.COL_RD_STK_M2000,
-                BnOutLayout.COL_RD_STK_M5000,
-                BnOutLayout.COL_MFG_STK_M2000,
-                BnOutLayout.COL_MFG_STK_M1000,
-                BnOutLayout.COL_MFG_STK_M5000);
+                BnOutLayout.COL_RD_STK_M5000);
+        return rd + "+" + mfgForGap(ctx, mainRow, ordRow, arrRow, modelAddrList, altGroupSiblings,
+                BnOutLayout.COL_MFG_STK_M2000, BnOutLayout.COL_MFG_STK_M1000, BnOutLayout.COL_MFG_STK_M5000);
+    }
+
+    /**
+     * G/H/I 列本身只写 MFG 库存。投产缺口、订单缺口公式里判断是否DO：恰好为「是」才把这些列加进去，否则加 0。
+     */
+    private static String mfgForGap(BnExportContext ctx, int mainRow, int ordRow, int arrRow,
+                                    java.util.List<String> modelAddrList, boolean altGroupSiblings,
+                                    int... mfgCols) {
+        String mfgSum = mfgBlockSum(mainRow, ordRow, mfgCols);
+        if (ctx == null || modelAddrList == null || modelAddrList.isEmpty()) {
+            return mfgSum;
+        }
+        return "IF(" + mfgDoHits(ctx, mainRow, arrRow, modelAddrList, altGroupSiblings) + ">0," + mfgSum + ",0)";
+    }
+
+    private static String mfgDoHits(BnExportContext ctx, int mainRow, int arrRow,
+                                    java.util.List<String> modelAddrList, boolean altGroupSiblings) {
+        if (!altGroupSiblings) {
+            String pnMain = "$" + BnExcelRef.colLetter(BnOutLayout.COL_PN) + mainRow;
+            return bomDoYesCount(ctx, pnMain, modelAddrList);
+        }
+        String pnLet = BnExcelRef.colLetter(BnOutLayout.COL_PN);
+        String pnRange = "$" + pnLet + "$" + mainRow + ":$" + pnLet + "$" + arrRow;
+        String perPn = bomDoYesCount(ctx, pnRange, modelAddrList);
+        return "SUMPRODUCT((" + pnRange + "<>\"\")*(" + perPn + "))";
+    }
+
+    /**
+     * BOM 上该料号、块内机种、是否DO 恰好为「是」的行数。
+     * 机种用「项目」单元格精确匹配，不用 {@code *机种*}：通配符会让每一格都整列扫描。
+     */
+    private static String bomDoYesCount(BnExportContext ctx, String pnExpr, java.util.List<String> modelAddrList) {
+        String cPn = bomCol(ctx, BnSourceCols.BOM_PN);
+        String cDo = bomCol(ctx, BnSourceCols.BOM_IS_DO);
+        String yes = BnExcelRef.lit("是");
+        if (modelAddrList == null || modelAddrList.isEmpty()) {
+            return "COUNTIFS(" + cPn + "," + pnExpr + "," + cDo + "," + yes + ")";
+        }
+        String cM = bomCol(ctx, BnSourceCols.BOM_MODEL);
+        StringBuilder sb = new StringBuilder();
+        for (String addr : modelAddrList) {
+            if (sb.length() > 0) {
+                sb.append('+');
+            }
+            sb.append("COUNTIFS(").append(cPn).append(',').append(pnExpr)
+                    .append(',').append(cDo).append(',').append(yes)
+                    .append(',').append(cM).append(',').append(addr).append(')');
+        }
+        return sb.toString();
     }
 
     /** 投产缺口库存 + RD未清。 */
-    private static String gapOrdStockSum(BnExportContext ctx, int mainRow, int ordRow, String planFactory,
-                                         java.util.List<String> modelAddrList) {
-        return gapProdStockSum(ctx, mainRow, ordRow, planFactory, modelAddrList)
+    private static String gapOrdStockSum(BnExportContext ctx, int mainRow, int ordRow, int arrRow, String planFactory,
+                                         java.util.List<String> modelAddrList, boolean altGroupSiblings) {
+        return gapProdStockSum(ctx, mainRow, ordRow, arrRow, planFactory, modelAddrList, altGroupSiblings)
                 + "+" + rdStkColSum(mainRow, ordRow, BnExcelRef.colLetter(BnOutLayout.COL_RD_OPEN));
+    }
+
+    /** G/H/I 连在一起：5000 档 SUM($G行:$I行)，1000/2000/2002 档 SUM($H行:$I行)。 */
+    private static String mfgBlockSum(int mainRow, int ordRow, int... mfgCols) {
+        int lo = mfgCols[0];
+        int hi = mfgCols[0];
+        for (int col : mfgCols) {
+            lo = Math.min(lo, col);
+            hi = Math.max(hi, col);
+        }
+        String left = BnExcelRef.colLetter(lo);
+        String right = BnExcelRef.colLetter(hi);
+        return "SUM($" + left + mainRow + ":$" + right + ordRow + ")";
     }
 
     private static String stockColsSum(int mainRow, int ordRow, int... cols) {
@@ -1302,9 +1388,15 @@ public final class BnFormulaBuilder {
         return "SUM($" + colLet + mainRow + ":$" + colLet + ordRow + ")";
     }
 
-    /** 机型+其他机种周需求矩形累加：{@code SUM($S4:T5)}。 */
-    private static String weekDemandCum(int mainRow, int otherRow, String firstWC, String endColLet) {
-        return "SUM($" + firstWC + mainRow + ":" + endColLet + otherRow + ")";
+    /**
+     * 机种行到其他机种行，从「用量」右侧第一周累加到公式所在列。
+     * 不写死第一周列、也不引用左边缺口格，删掉首个时间列不会变成 #REF。
+     */
+    private static String weekDemandCum(int mainRow, int otherRow) {
+        int height = otherRow - mainRow + 1;
+        String block = "$" + mainRow + ":$" + otherRow;
+        String anchor = "$" + BnExcelRef.colLetter(BnOutLayout.COL_QTY) + "$" + BnOutLayout.ROW_HDR;
+        return "SUM(INDEX(" + block + ",1,COLUMN(" + anchor + ")+1):INDEX(" + block + "," + height + ",COLUMN()))";
     }
 
     private static String weekArriveCum(int arrRow, String firstWC, String endColLet) {

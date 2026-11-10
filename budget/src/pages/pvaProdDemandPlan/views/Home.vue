@@ -177,6 +177,19 @@
       <div v-if="activeSheetName" class="pp-sheet-title">
         <span class="pp-sheet-title-name">{{ activeSheetName }}</span>
         <span v-if="sheetHint" class="pp-meta-chip">{{ sheetHint }}</span>
+        <template v-if="activeSheetKind === 'diff' && isSummaryPage">
+          <span class="pp-label pp-compare-inline">对比版</span>
+          <el-select
+            v-model="compareVersionNo"
+            filterable
+            clearable
+            class="pp-version-select pp-compare-inline-select"
+            placeholder="默认上一周次"
+            @change="onCompareVersionChange"
+          >
+            <el-option v-for="v in versionOptions" :key="v.value" :label="v.label" :value="v.value" />
+          </el-select>
+        </template>
         <el-input
           v-model="sheetQuery"
           class="pp-sheet-search"
@@ -396,7 +409,7 @@
             clearable
             class="pp-version-select"
             placeholder="默认上一周次"
-            @change="loadDiff"
+            @change="onCompareVersionChange"
           >
             <el-option v-for="v in versionOptions" :key="v.value" :label="v.label" :value="v.value" />
           </el-select>
@@ -458,6 +471,8 @@ import {
   submitPpGrid
 } from '../api/pva'
 import { PP_DIFF_META_FIELDS } from '../ppDiffMeta'
+
+const PP_COMPARE_BY_VERSION_KEY = 'ppProdDemandCompareByVersion'
 import { parseQtyNumber, qtyDisplay, qtyExact, qtyTitle } from '../ppQtyFormat'
 import {
   editableFromMs,
@@ -798,7 +813,11 @@ export default {
   },
   watch: {
     diffDrawer(open) {
-      if (open && this.versionNo) this.loadDiff()
+      if (open && this.versionNo) {
+        this.loadDiff()
+      } else if (!open && this.versionNo && this.activeSheetKind === 'diff') {
+        this.selectSheet(this.activeSheetKey, true)
+      }
     }
   },
   async mounted() {
@@ -837,6 +856,7 @@ export default {
         if (!this.versionNo && this.versionOptions.length) {
           this.versionNo = this.versionOptions[0].value
         }
+        this.compareVersionNo = this.readStoredCompare(this.versionNo)
         await this.loadPreview()
         await this.loadSheetTabs(true)
       } catch (e) {
@@ -844,7 +864,7 @@ export default {
       }
     },
     onVersionChange() {
-      this.compareVersionNo = ''
+      this.compareVersionNo = this.readStoredCompare(this.versionNo)
       this.sheetQuery = ''
       this.loadPreview()
       this.loadSheetTabs(true)
@@ -859,7 +879,44 @@ export default {
       const paging = this.sheetPagingParams(kind, rowOffset) || {}
       const q = String(this.sheetQuery || '').trim()
       if (q) paging.q = q
+      if (kind === 'diff' && this.compareVersionNo) {
+        paging.compareVersionNo = this.compareVersionNo
+      }
       return Object.keys(paging).length ? paging : undefined
+    },
+    readStoredCompare(versionNo) {
+      if (!versionNo) return ''
+      try {
+        const raw = localStorage.getItem(PP_COMPARE_BY_VERSION_KEY)
+        if (!raw) return ''
+        const map = JSON.parse(raw)
+        const hit = map && map[versionNo]
+        return hit && this.versionOptions.some((o) => o.value === hit) ? hit : ''
+      } catch {
+        return ''
+      }
+    },
+    saveStoredCompare(versionNo, compareVersionNo) {
+      if (!versionNo) return
+      try {
+        const raw = localStorage.getItem(PP_COMPARE_BY_VERSION_KEY)
+        const map = raw ? JSON.parse(raw) : {}
+        if (compareVersionNo) {
+          map[versionNo] = compareVersionNo
+        } else {
+          delete map[versionNo]
+        }
+        localStorage.setItem(PP_COMPARE_BY_VERSION_KEY, JSON.stringify(map))
+      } catch {
+        /* ignore quota */
+      }
+    },
+    onCompareVersionChange() {
+      this.saveStoredCompare(this.versionNo, this.compareVersionNo)
+      this.loadDiff()
+      if (this.activeSheetKind === 'diff') {
+        this.selectSheet(this.activeSheetKey, true)
+      }
     },
     async loadPreview() {
       if (!this.versionNo) {
@@ -1007,19 +1064,12 @@ export default {
       return col.labelFull || col.label || ''
     },
     cellTitle(row, col) {
-      if (this.activeSheetKind === 'detail' && col?.key) {
-        const exact = qtyTitle(row[col.key])
-        const weekTip = isWeekPeriodCol(col) ? periodColDateLabel(col) : ''
-        if (exact && weekTip) return `${exact} · ${weekTip}`
-        if (exact) return exact
-        if (weekTip) return weekTip
-      } else {
-        const weekTip = isWeekPeriodCol(col) ? periodColDateLabel(col) : ''
-        if (weekTip) return weekTip
-      }
-
       const note = this.cellNote(row, col)
       if (note) return note
+      if (this.activeSheetKind === 'detail' && col?.key) {
+        const exact = qtyTitle(row[col.key])
+        if (exact) return exact
+      }
       if (this.isFormulaLogicCell(row) && !isManualWeek(row, col)) return '联动值；直接改数并提交即按手填落库'
       if (this.canOpenNote(row, col)) return '右键可添加批注（可选）'
       return ''
@@ -1629,7 +1679,10 @@ export default {
         this.diff = res.data?.data || null
         if (this.diff?.compareVersion && !this.compareVersionNo) {
           const has = this.versionOptions.some((o) => o.value === this.diff.compareVersion)
-          if (has) this.compareVersionNo = this.diff.compareVersion
+          if (has) {
+            this.compareVersionNo = this.diff.compareVersion
+            this.saveStoredCompare(this.versionNo, this.compareVersionNo)
+          }
         }
       } catch (e) {
         this.diff = null
@@ -1640,7 +1693,7 @@ export default {
         this.exporting = true
         const loading = ElLoading.service({ lock: true, text: '正在生成 Excel（全量约 1～3 分钟）…' })
         try {
-          await exportPpExcel(this.versionNo, this.projectType, 'full')
+          await exportPpExcel(this.versionNo, this.projectType, 'full', this.compareVersionNo || undefined)
           ElMessage.success('已开始下载')
         } catch (e) {
           this.lastError = readPvaError(e)

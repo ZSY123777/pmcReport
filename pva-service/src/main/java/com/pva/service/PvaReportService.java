@@ -197,6 +197,17 @@ public class PvaReportService {
         return queryInternal(reportKey, versionNo, false, mc, allProjects);
     }
 
+    /** 季度报告 / 锁板同步：全量 workbook 行，不按 MC 过滤（与登录无关）。 */
+    public ReportData queryForSystemSync(String reportKey, String versionNo) {
+        return queryInternal(reportKey, versionNo, true, null, true);
+    }
+
+    /** 季度报告库存页同步：全量分析/分类汇总行（保留 _level 等内部字段）。 */
+    List<Map<String, Object>> workbookSummaryRows(String reportKey, String versionNo) {
+        ReportData data = queryForSystemSync(reportKey, versionNo);
+        return data == null || data.rows == null ? List.of() : data.rows;
+    }
+
     private ReportData queryInternal(String reportKey, String versionNo, boolean forExport) {
         return queryInternal(reportKey, versionNo, forExport, null, false);
     }

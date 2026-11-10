@@ -491,7 +491,11 @@ export default {
         const payload = changedRows.map((row) => this.buildMarkAllRow(row))
         const res = await submitModifiedInventoryEdit(this.versionNo, payload)
         const data = res.data?.data || {}
-        const importN = data.import?.updated ?? data.updated ?? 0
+        const importN = data.import?.submitted
+          ?? ((data.import?.updated ?? 0) + (data.import?.flagged ?? 0))
+          ?? data.updated
+          ?? 0
+        const fieldN = data.import?.updated ?? 0
         const importUnchanged = data.import?.unchanged ?? 0
         const updatedRows = data.import?.updatedRows || []
         const updatedHint = updatedRows.length
@@ -500,8 +504,10 @@ export default {
         if (payload.length > 0 && importN === 0) {
           ElMessage.warning(
             `提交 0 行改动（${importUnchanged || payload.length} 行与数据库一致）。` +
-              '若项目不对，请确认黄列「项目」已改且您仍是原项目 MC。'
+              '若项目不对，请确认黄列「项目」已改且您仍是原项目 MC/PC。'
           )
+        } else if (fieldN < importN && fieldN >= 0) {
+          ElMessage.success(`已提交 ${importN} 行（落库 ${fieldN} 行，其余已标为已更新）${updatedHint}`)
         } else {
           ElMessage.success(`已提交 ${importN} 行修改${updatedHint}`)
         }

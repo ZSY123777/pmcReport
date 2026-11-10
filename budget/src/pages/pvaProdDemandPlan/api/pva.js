@@ -70,8 +70,11 @@ export function getPpSheetTabs(versionNo, browseAll = false) {
 
 export function getPpSheetData(versionNo, sheetKey, paging, browseAll = false) {
   const extra = paging && typeof paging === 'object' ? paging : {}
+  const { compareVersionNo, ...rest } = extra
+  const params = { versionNo, sheetKey, ...rest }
+  if (compareVersionNo) params.compareVersionNo = compareVersionNo
   return request.get('/prod-demand-plan/sheet-data', {
-    params: withMc(withBrowse({ versionNo, sheetKey, ...extra }, browseAll))
+    params: withMc(withBrowse(params, browseAll))
   })
 }
 
@@ -84,11 +87,22 @@ export function importPpExcel(file) {
   })
 }
 
-export async function exportPpExcel(versionNo, projectType, scope = 'full') {
-  const res = await request.get('/prod-demand-plan/export', {
-    params: withMc({ versionNo, projectType, scope }),
-    responseType: 'blob'
-  })
+export async function exportPpExcel(versionNo, projectType, scope = 'full', compareVersionNo) {
+  const params = { versionNo, projectType, scope }
+  if (compareVersionNo) params.compareVersionNo = compareVersionNo
+  let res
+  try {
+    res = await request.get('/prod-demand-plan/export', {
+      params: withMc(params),
+      responseType: 'blob'
+    })
+  } catch (err) {
+    const blob = err?.response?.data
+    if (blob && typeof Blob !== 'undefined' && blob instanceof Blob) {
+      throw new Error(await readBlobError(blob))
+    }
+    throw err
+  }
   const blob = res.data
   const contentType = String(res.headers?.['content-type'] || blob?.type || '')
   if (contentType.includes('application/json')) {

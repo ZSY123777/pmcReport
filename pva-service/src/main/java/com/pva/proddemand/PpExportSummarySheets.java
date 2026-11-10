@@ -6,6 +6,7 @@ import org.apache.poi.ss.usermodel.Sheet;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -31,9 +32,84 @@ final class PpExportSummarySheets {
             "<location ref=\"[^\"]+\"[^>]*firstDataCol=\"(\\d+)\"");
     private static final Pattern ISO_DATETIME_HEADER = Pattern.compile("^20\\d{2}-\\d{2}-\\d{2}");
     private static final Pattern FORMULA_HEADER = Pattern.compile("^=.+");
-    private static final Pattern YEAR_SLASH_DUPLICATE = Pattern.compile("(?i)^\\s*20\\d{2}/\\d");
+    private static final DateTimeFormatter WEEK_HEADER = DateTimeFormatter.ofPattern("yyyy/M/d");
 
     private PpExportSummarySheets() {
+    }
+
+    /**
+     * 总结周列表头写成与投产明细一致的 {@code yyyy/M/d}（如 2026/10/15），避免仅 M/D 导致 SUMIFS 对不齐明细列。
+     */
+    static void syncWeekHeadersFromDetail(Sheet summary, Sheet detail, int summaryHeaderRow1, int detailHeaderRow1) {
+        if (summary == null || detail == null) {
+            return;
+        }
+        Row sumHeader = summary.getRow(summaryHeaderRow1 - 1);
+        if (sumHeader == null) {
+            return;
+        }
+        Map<LocalDate, Integer> detailWeeks = PpSummaryFormulas.detailWeekColumnMap(detail, detailHeaderRow1);
+        if (detailWeeks.isEmpty()) {
+            return;
+        }
+        int headerYear = PpSummaryReportWindow.end().getYear();
+        short last = sumHeader.getLastCellNum();
+        LocalDate prev = null;
+        for (int c = 0; c < last; c++) {
+            Cell cell = sumHeader.getCell(c);
+            if (cell == null || isSummaryAuxDuplicateHeader(cell)) {
+                continue;
+            }
+            LocalDate guess = weekHeaderDate(cell, headerYear, c, summary, summaryHeaderRow1);
+            if (guess == null) {
+                continue;
+            }
+            LocalDate sequenced = sequenceWeekHeader(prev, guess);
+            cell.setCellValue(WEEK_HEADER.format(sequenced));
+            prev = sequenced;
+        }
+    }
+
+    /**
+     * 从左到右排周列。跨年时 12 月后面的 1 月是下一年；标签乱序（1/15、1/8、1/1）时改成上一列的下一周。
+     */
+    static LocalDate sequenceWeekHeader(LocalDate prev, LocalDate parsed) {
+        if (parsed == null) {
+            return prev;
+        }
+        if (prev == null) {
+            return parsed;
+        }
+        LocalDate candidate = parsed;
+        if (!candidate.isAfter(prev)) {
+            int year = prev.getYear();
+            int month = parsed.getMonthValue();
+            int day = Math.min(parsed.getDayOfMonth(), java.time.YearMonth.of(year, month).lengthOfMonth());
+            candidate = LocalDate.of(year, month, day);
+            while (!candidate.isAfter(prev)) {
+                year++;
+                day = Math.min(parsed.getDayOfMonth(), java.time.YearMonth.of(year, month).lengthOfMonth());
+                candidate = LocalDate.of(year, month, day);
+            }
+        }
+        if (candidate.isAfter(prev.plusDays(14))) {
+            return nextPlanWeek(prev);
+        }
+        return candidate;
+    }
+
+    static LocalDate nextPlanWeek(LocalDate date) {
+        int day = date.getDayOfMonth();
+        if (day < 8) {
+            return date.withDayOfMonth(8);
+        }
+        if (day < 15) {
+            return date.withDayOfMonth(15);
+        }
+        if (day < 22) {
+            return date.withDayOfMonth(22);
+        }
+        return date.plusMonths(1).withDayOfMonth(1);
     }
 
     static void applyZip(Map<String, byte[]> zip) {
@@ -109,8 +185,7 @@ final class PpExportSummarySheets {
         if (t.isEmpty()) {
             return false;
         }
-        return YEAR_SLASH_DUPLICATE.matcher(t).find()
-                || ISO_DATETIME_HEADER.matcher(t).find()
+        return ISO_DATETIME_HEADER.matcher(t).find()
                 || FORMULA_HEADER.matcher(t).find();
     }
 

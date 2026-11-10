@@ -24,8 +24,13 @@ public class PpProdDemandExporter {
     }
 
     public byte[] export(String uploadUser, String versionNo, String projectType) throws Exception {
+        return export(uploadUser, versionNo, projectType, null);
+    }
+
+    public byte[] export(String uploadUser, String versionNo, String projectType, String compareVersionNo)
+            throws Exception {
         Path template = templateStore.exportTemplatePath(uploadUser, versionNo, bundledTemplate);
-        return new PpTemplateExporter(jdbcTemplate).fill(template, uploadUser, versionNo, projectType);
+        return new PpTemplateExporter(jdbcTemplate).fill(template, uploadUser, versionNo, projectType, compareVersionNo);
     }
 
     public byte[] exportPcDetail(String uploadUser, String versionNo, String restrictPc, String exportStamp,

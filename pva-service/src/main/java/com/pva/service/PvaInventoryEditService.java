@@ -18,6 +18,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -1042,14 +1043,14 @@ public class PvaInventoryEditService {
         return changed;
     }
 
-    private void applyWebImportRowUpdate(String viewer, String version, Identity id, Map<String, Object> fields,
+    private boolean applyWebImportRowUpdate(String viewer, String version, Identity id, Map<String, Object> fields,
                                          String restrictMc, Map<String, String[]> projectLookup,
                                          List<PendingMcTransfer> mcTransfers, boolean excelFileImport,
                                          String snapProject) {
         assertRowAllowed(viewer, version, id, restrictMc);
         Map<String, String> editable = normalizeEditable(fields);
         if (editable.isEmpty()) {
-            return;
+            return false;
         }
 
         String projectName = editable.get("ProjectName");
@@ -1086,7 +1087,7 @@ public class PvaInventoryEditService {
             }
         }
         if (editable.isEmpty()) {
-            return;
+            return false;
         }
 
         List<String> sets = new ArrayList<String>();
@@ -1140,6 +1141,82 @@ public class PvaInventoryEditService {
             transfer.newMc = newMc;
             transfer.stockKind = loadInventoryStockKind(version, id);
             mcTransfers.add(transfer);
+        }
+        return true;
+    }
+
+    private Map<String, Map<String, String>> buildEnrichedEditableDbCache(String version, List<Identity> ids) {
+        Map<String, Map<String, String>> cache = new LinkedHashMap<String, Map<String, String>>();
+        if (ids == null || ids.isEmpty()) {
+            return cache;
+        }
+        List<Map<String, Object>> rowMaps = new ArrayList<Map<String, Object>>();
+        for (Identity id : ids) {
+            Map<String, Object> row = loadRawInventoryRowMap(version, id);
+            if (row != null) {
+                rowMaps.add(row);
+            }
+        }
+        if (!rowMaps.isEmpty()) {
+            reportService.enrichInventoryEditRowMaps(rowMaps, version, false);
+        }
+        for (Map<String, Object> row : rowMaps) {
+            Identity id = inventoryIdentityFromRow(row);
+            Map<String, String> vals = new LinkedHashMap<String, String>();
+            for (String[] pair : EDITABLE) {
+                vals.put(pair[0], text(first(row, pair[0], pair[1])));
+            }
+            cache.put(id.rowKey, vals);
+        }
+        return cache;
+    }
+
+    private Map<String, Object> loadRawInventoryRowMap(String version, Identity id) {
+        if (id == null) {
+            return null;
+        }
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT TOP 1 * FROM dbo.PVA_RdInventory WHERE VersionNo = ?"
+                        + " AND LTRIM(RTRIM(ISNULL(Plant, N''))) = ?"
+                        + " AND LTRIM(RTRIM(ISNULL(MaterialNo, N''))) = ?"
+                        + " AND LTRIM(RTRIM(ISNULL(StorageLocation, N''))) = ?"
+                        + " AND LTRIM(RTRIM(ISNULL(SpecialStock, N''))) = ?"
+                        + " AND LTRIM(RTRIM(ISNULL(SpecialStockIndicator, N''))) = ?",
+                version, id.plant, id.materialNo, id.storageLocation, id.specialStock, id.specialStockIndicator);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    private static boolean parsedContainsEditableYellow(Map<String, String> parsed) {
+        if (parsed == null || parsed.isEmpty()) {
+            return false;
+        }
+        for (String[] pair : EDITABLE) {
+            if (parsed.containsKey(pair[0]) || parsed.containsKey(pair[1])) {
+                return true;
+            }
+        }
+        return parsed.containsKey("OriginProjectName");
+    }
+
+    private void stampInventoryRowSubmitted(String viewer, String version, Identity id) {
+        assertRowAllowed(viewer, version, id, viewAllService.inventoryEditRestrictMc(viewer));
+        String user = viewer == null ? "" : viewer.trim();
+        List<String> sets = new ArrayList<String>();
+        List<Object> args = new ArrayList<Object>();
+        appendSubmitAudit(sets, args, viewer);
+        StringBuilder sql = new StringBuilder("UPDATE dbo.PVA_RdInventory SET ");
+        for (int i = 0; i < sets.size(); i++) {
+            if (i > 0) {
+                sql.append(", ");
+            }
+            sql.append(sets.get(i));
+        }
+        sql.append(" WHERE VersionNo = ?");
+        args.add(version);
+        appendIdentityWhere(sql, args, id);
+        int count = jdbcTemplate.update(sql.toString(), args.toArray());
+        if (count <= 0) {
+            throw new IllegalArgumentException("找不到可更新的库存行");
         }
     }
 
@@ -1435,7 +1512,8 @@ public class PvaInventoryEditService {
     }
 
     /**
-     * 网页「提交修改」：只上传 payload 中的行，落库时已写 UpdatedFlag=Y；不整表 mark-all。
+     * 网页「提交修改」：仅 payload 行；比对基准与维护列表一致（含往月带出展示）；
+     * 黄列落库或仅打提交标，与弹窗「标为已更新」一致。范围含成品/半成品 PC 权限。
      */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> submitModifiedRows(String viewer, String versionNo, List<Map<String, Object>> rows) {
@@ -1445,29 +1523,99 @@ public class PvaInventoryEditService {
         if (rows == null || rows.isEmpty()) {
             throw new IllegalArgumentException("没有可提交的修改");
         }
-        Map<String, Object> importOut = importJsonRows(viewer, versionNo, rows, false, true);
-        int importUpdated = 0;
-        Object updatedObj = importOut.get("updated");
-        if (updatedObj instanceof Number) {
-            importUpdated = ((Number) updatedObj).intValue();
-        }
-        Set<String> touchedMaterials = new LinkedHashSet<String>();
+        List<Map<String, String>> parsedRows = new ArrayList<Map<String, String>>();
         for (Map<String, Object> row : rows) {
-            String materialNo = text(row == null ? null : row.get("MaterialNo"));
-            if (!materialNo.isEmpty()) {
-                touchedMaterials.add(materialNo);
+            Map<String, String> parsed = new LinkedHashMap<String, String>();
+            if (row != null) {
+                for (Map.Entry<String, Object> entry : row.entrySet()) {
+                    parsed.put(entry.getKey(), text(entry.getValue()));
+                }
+            }
+            parsedRows.add(parsed);
+        }
+        Map<String, Identity> allowed = scopedIdentitiesAsMap(viewer, version);
+        Map<String, String[]> projectLookup = loadProjectListLookupCached();
+        List<String> validationErrors = new ArrayList<String>();
+        List<Map<String, String>> work = new ArrayList<Map<String, String>>();
+        List<Identity> workIds = new ArrayList<Identity>();
+        for (int i = 0; i < parsedRows.size(); i++) {
+            Map<String, String> parsed = filterSubmitImportRow(parsedRows.get(i));
+            String materialNo = parsedMaterialNo(parsed);
+            String rowLabel = materialNo.isEmpty() ? ("第 " + (i + 2) + " 行") : ("物料号 " + materialNo);
+            Identity id = matchImportIdentity(allowed, parsed);
+            Map<String, String> dbValues = id == null ? null : loadDisplayValuesForIdentity(version, id);
+            String validationError = validateImportRow(viewer, version, rowLabel, parsed, id,
+                    dbValues, false, false);
+            if (validationError != null) {
+                validationErrors.add(validationError);
+                continue;
+            }
+            work.add(parsed);
+            workIds.add(id);
+        }
+        if (!validationErrors.isEmpty()) {
+            throw new IllegalArgumentException(formatValidationErrors(validationErrors));
+        }
+        Map<String, Map<String, String>> dbCache = buildEnrichedEditableDbCache(version, workIds);
+        String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
+        int updated = 0;
+        int flagged = 0;
+        List<String> errors = new ArrayList<String>();
+        List<String> updatedRowLabels = new ArrayList<String>();
+        List<PendingMcTransfer> mcTransfers = new ArrayList<PendingMcTransfer>();
+        Set<String> touchedMaterials = new LinkedHashSet<String>();
+        for (int i = 0; i < work.size(); i++) {
+            Map<String, String> parsed = work.get(i);
+            Identity id = workIds.get(i);
+            Map<String, String> dbValues = dbCache.get(id.rowKey);
+            if (dbValues == null) {
+                dbValues = Collections.emptyMap();
+            }
+            Map<String, Object> fields = collectChangedEditableFields(parsed, dbValues, projectLookup);
+            boolean sentYellow = parsedContainsEditableYellow(parsed);
+            try {
+                boolean wrote = false;
+                if (!fields.isEmpty()) {
+                    wrote = applyWebImportRowUpdate(viewer, version, id, fields, restrictMc, projectLookup,
+                            mcTransfers, false, "");
+                    if (wrote) {
+                        updated++;
+                        if (!id.materialNo.isEmpty()) {
+                            touchedMaterials.add(id.materialNo);
+                        }
+                        updatedRowLabels.add(formatUpdatedRowLabel(id));
+                    }
+                }
+                if (sentYellow && !wrote) {
+                    stampInventoryRowSubmitted(viewer, version, id);
+                    flagged++;
+                    updatedRowLabels.add(formatUpdatedRowLabel(id));
+                }
+            } catch (Exception ex) {
+                errors.add(formatUpdatedRowLabel(id) + "：" + ex.getMessage());
             }
         }
-        if (importUpdated > 0 && !touchedMaterials.isEmpty()) {
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException(formatValidationErrors(errors));
+        }
+        if (updated > 0 && !touchedMaterials.isEmpty()) {
             persistComputedInventoryRules(version, touchedMaterials);
         }
+        scheduleMcTransferNotifiesAfterCommit(viewer, version, mcTransfers, false);
         reportService.clearFactsCache();
         mcNotifyDebouncer.flushPending(viewer, version);
+        Map<String, Object> importOut = new LinkedHashMap<String, Object>();
+        importOut.put("updated", Integer.valueOf(updated));
+        importOut.put("flagged", Integer.valueOf(flagged));
+        importOut.put("submitted", Integer.valueOf(updated + flagged));
+        importOut.put("unchanged", Integer.valueOf(0));
+        importOut.put("updatedRows", updatedRowLabels);
+        importOut.put("errors", errors);
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("import", importOut);
         out.put("versionNo", version);
-        out.put("updated", Integer.valueOf(importUpdated));
-        out.put("submitted", Integer.valueOf(importUpdated));
+        out.put("updated", Integer.valueOf(updated + flagged));
+        out.put("submitted", Integer.valueOf(updated + flagged));
         return out;
     }
 
@@ -1478,7 +1626,17 @@ public class PvaInventoryEditService {
         if (rows == null || rows.isEmpty()) {
             List<Identity> exported = identitiesFromExportStamp(viewer, version);
             if (exported.isEmpty()) {
-                throw new IllegalArgumentException("没有本次导出的行，请先从页面导出后再点全部提交");
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                Map<String, Object> importOut = new LinkedHashMap<String, Object>();
+                importOut.put("updated", Integer.valueOf(0));
+                importOut.put("unchanged", Integer.valueOf(0));
+                importOut.put("updatedRows", new ArrayList<String>());
+                importOut.put("errors", new ArrayList<String>());
+                out.put("import", importOut);
+                out.putAll(markAllSubmittedFlags(viewer, version, listScopedIdentities(viewer, version), false));
+                reportService.clearFactsCache();
+                mcNotifyDebouncer.flushPending(viewer, version);
+                return out;
             }
             int persistedDisplay = persistExportStampDisplayBeforeMark(viewer, version);
             Map<String, Object> stamped = markAllSubmittedFlags(viewer, version, exported, true);

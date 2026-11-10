@@ -222,12 +222,9 @@ final class BnModelGapCalculator {
                                               boolean altGroupSiblings, int blockSize,
                                               java.util.Collection<String> blockModels) {
         if (altGroupSiblings && altMembers != null && !altMembers.isEmpty()) {
-            BigDecimal sum = BigDecimal.ZERO;
             int rowsWithPn = Math.min(altMembers.size(), Math.max(1, blockSize));
-            for (int i = 0; i < rowsWithPn; i++) {
-                sum = sum.add(orderStockLine(values, model, factory, altMembers.get(i), blockModels));
-            }
-            return sum;
+            List<String> shown = altMembers.subList(0, rowsWithPn);
+            return stockLines(values, model, factory, shown, blockModels, true);
         }
         return orderStockCombined(values, model, factory, anchorPn, blockModels);
     }
@@ -237,6 +234,62 @@ final class BnModelGapCalculator {
         BigDecimal sum = BigDecimal.ZERO;
         for (String member : values.altGroupMembers(pn)) {
             sum = sum.add(orderStockLine(values, model, factory, member, blockModels));
+        }
+        return sum;
+    }
+
+    /**
+     * 替代组：RD（及未清）逐料相加；组内任一料号 DO=是 则整组 MFG 计入，否则 MFG 为 0。
+     */
+    private static BigDecimal stockLines(BnIntegrateValues values, String model, String factory,
+                                         List<String> pns, java.util.Collection<String> blockModels,
+                                         boolean withOpen) {
+        boolean anyDo = false;
+        BigDecimal rd = BigDecimal.ZERO;
+        BigDecimal mfg = BigDecimal.ZERO;
+        BigDecimal open = BigDecimal.ZERO;
+        for (String pn : pns) {
+            rd = rd.add(rdPlants(values, pn, factory));
+            mfg = mfg.add(mfgPlants(values, pn, factory));
+            if (withOpen) {
+                open = open.add(nz(values.stockOpoLine(model, pn, factory)));
+            }
+            boolean doOk = blockModels != null && !blockModels.isEmpty()
+                    ? values.isDoForStockBlock(blockModels, "", pn)
+                    : values.isDoForStockBlock(java.util.List.of(model), "", pn);
+            if (doOk) {
+                anyDo = true;
+            }
+        }
+        BigDecimal sum = rd.add(anyDo ? mfg : BigDecimal.ZERO);
+        return withOpen ? sum.add(open) : sum;
+    }
+
+    private static BigDecimal rdPlants(BnIntegrateValues values, String pn, String factory) {
+        BigDecimal sum = nz(values.stockRdStkPlantsLine(pn, factory, BnOutLayout.RD_STK_PLANTS_1000))
+                .add(nz(values.stockRdStkPlantsLine(pn, factory, BnOutLayout.RD_STK_PLANTS_2000)));
+        if (!BnOutLayout.isNarrowPlanFactory(factory)) {
+            sum = sum.add(nz(values.stockRdStkPlantsLine(pn, factory, BnOutLayout.RD_STK_PLANTS_5000)));
+        }
+        return sum;
+    }
+
+    private static BigDecimal mfgPlants(BnIntegrateValues values, String pn, String factory) {
+        BigDecimal sum = mfgQty(values, pn, BnOutLayout.MFG_STK_PLANTS_1000)
+                .add(mfgQty(values, pn, BnOutLayout.MFG_STK_PLANTS_2000));
+        if (!BnOutLayout.isNarrowPlanFactory(factory)) {
+            sum = sum.add(mfgQty(values, pn, BnOutLayout.MFG_STK_PLANTS_5000));
+        }
+        return sum;
+    }
+
+    private static BigDecimal mfgQty(BnIntegrateValues values, String pn, java.util.List<String> plants) {
+        BigDecimal sum = BigDecimal.ZERO;
+        if (plants == null) {
+            return sum;
+        }
+        for (String fac : plants) {
+            sum = sum.add(nz(values.stockMfgQty(pn, fac)));
         }
         return sum;
     }
@@ -271,12 +324,9 @@ final class BnModelGapCalculator {
                                              String anchorPn, List<String> altMembers, boolean altGroupSiblings,
                                              int blockSize, java.util.Collection<String> blockModels) {
         if (altGroupSiblings && altMembers != null && !altMembers.isEmpty()) {
-            BigDecimal sum = BigDecimal.ZERO;
             int rowsWithPn = Math.min(altMembers.size(), Math.max(1, blockSize));
-            for (int i = 0; i < rowsWithPn; i++) {
-                sum = sum.add(prodStockLine(values, model, factory, altMembers.get(i), blockModels));
-            }
-            return sum;
+            List<String> shown = altMembers.subList(0, rowsWithPn);
+            return stockLines(values, model, factory, shown, blockModels, false);
         }
         BigDecimal sum = BigDecimal.ZERO;
         for (String member : values.altGroupMembers(anchorPn)) {

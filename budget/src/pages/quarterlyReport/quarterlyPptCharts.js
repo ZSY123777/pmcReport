@@ -21,17 +21,8 @@ const NO_GRID = {
   serGridLine: { style: 'none' }
 }
 
-/** 与 Home.vue feeDistYScale 相同 */
-export function feeDistYScale(blocks) {
-  let peak = 0
-  ;(blocks || []).forEach((block) => {
-    peak = Math.max(peak, Number(block.total) || 0)
-    ;(block.items || []).forEach((it) => {
-      peak = Math.max(peak, Number(it.value) || 0)
-    })
-  })
-  if (peak <= 0) return { max: 100, interval: 20 }
-  const padded = peak * 1.12
+function niceYAxisMax(padded) {
+  if (padded <= 0) return { max: 100, interval: 20 }
   const exp = 10 ** Math.floor(Math.log10(padded))
   const fr = padded / exp
   let nice = 10
@@ -48,6 +39,27 @@ export function feeDistYScale(blocks) {
   else if (iFr > 2.5) iNice = 5
   else if (iFr > 2) iNice = 2
   return { max: yMax, interval: iNice * iExp }
+}
+
+/** 单产品组 Y 轴：贴合本组合计高度，避免四组共用一个顶到 2 万的刻度 */
+export function feeDistYScaleForBlock(block) {
+  let peak = Number(block?.total) || 0
+  ;(block?.items || []).forEach((it) => {
+    peak = Math.max(peak, Number(it.value) || 0)
+  })
+  return niceYAxisMax(peak * 1.06)
+}
+
+/** 多组合一刻度（仅 OPO 等单图复用） */
+export function feeDistYScale(blocks) {
+  let peak = 0
+  ;(blocks || []).forEach((block) => {
+    peak = Math.max(peak, Number(block.total) || 0)
+    ;(block.items || []).forEach((it) => {
+      peak = Math.max(peak, Number(it.value) || 0)
+    })
+  })
+  return niceYAxisMax(peak * 1.06)
 }
 
 function chartType(pptx, name) {
@@ -196,8 +208,6 @@ export function addFeeDistCharts(slide, pptx, blocks, box, fmt) {
   const n = list.length
   const gap = 0.1
   const panelW = (w - gap * (n - 1)) / n
-  const { max: yMax, interval: yInterval } = feeDistYScale(list)
-
   slide.addText('项目分布', {
     x: x + w / 2 - 0.95,
     y: y + 0.04,
@@ -215,18 +225,21 @@ export function addFeeDistCharts(slide, pptx, blocks, box, fmt) {
   list.forEach((block, i) => {
     const bx = x + i * (panelW + gap)
     const items = block.items || []
-    const labels = items.map((it) => String(it.name || '').slice(0, 22))
+    const labels = items.map((it) => String(it.name || ''))
     const values = items.map((it) => Number(it.value) || 0)
     const total = Number(block.total) || 0
+    const { max: yMax, interval: yInterval } = feeDistYScaleForBlock(block)
     /* 四组用同一块绘图区，避免后两组因为坐标轴被挤偏 */
     const chartTop = y + 0.68
     const chartH = h - 0.9
     const chartX = bx
     const chartW = panelW
-    const layout = { x: 0.06, y: 0.0, w: 0.9, h: 0.74 }
+    /* 第一组预留 Y 轴刻度区，避免手工刻度画到面板外 */
+    const layout =
+      i === 0 ? { x: 0.17, y: 0.0, w: 0.8, h: 0.74 } : { x: 0.06, y: 0.0, w: 0.9, h: 0.74 }
 
-    /* 6. TOP4 与合计数拉开距离 */
-    slide.addText(`TOP4 占比${block.top4 ?? ''}%`, {
+    /* 6. TOP5 与合计数拉开距离 */
+    slide.addText(`TOP5 占比${block.top5 ?? block.top4 ?? ''}%`, {
       x: bx,
       y: y + 0.46,
       w: panelW,
@@ -295,13 +308,16 @@ export function addFeeDistCharts(slide, pptx, blocks, box, fmt) {
       const slotW = plotW / Math.max(labels.length, 1)
       if (i === 0) {
         const steps = Math.max(1, Math.round(yMax / yInterval))
+        const yLabelRight = plotX - 0.04
+        const yLabelLeft = Math.max(x + 0.04, yLabelRight - 0.52)
+        const yLabelW = Math.max(0.34, yLabelRight - yLabelLeft)
         for (let s = 0; s <= steps; s += 1) {
           const val = Math.round((yMax * s) / steps)
           const ly = plotY + plotH * (1 - val / yMax) - 0.07
           slide.addText(String(val.toLocaleString('en-US')), {
-            x: chartX - 0.58,
+            x: yLabelLeft,
             y: ly,
-            w: 0.55,
+            w: yLabelW,
             h: 0.14,
             fontSize: 7.5,
             color: '8A94A0',
@@ -486,7 +502,7 @@ function cleanCatLabel(c) {
     .trim()
 }
 
-/** OPO TOP10 — 柱与底表同宽对齐；类目留给表格，柱上数值缩小 */
+/** OPO TOP10 — 柱与底表同宽对齐；Y 轴刻度手工绘制，避免贴 chart 左缘溢出面板 */
 export function addOpoTopBarChart(slide, pptx, topBar, box) {
   const cats = (topBar?.cats || []).map(cleanCatLabel)
   const vals = (topBar?.vals || []).map((v) => Number(v) || 0)
@@ -502,15 +518,25 @@ export function addOpoTopBarChart(slide, pptx, topBar, box) {
     fontFace: FONT,
     align: 'center'
   })
-  const plotLeft = box.plotLeft || 0
-  const fracX = box.w > 0 ? plotLeft / box.w : 0
-  const fracW = box.w > 0 ? Math.max((box.w - plotLeft) / box.w, 0.5) : 1
+  const plotLeft = box.plotLeft || 0.76
+  const panelX = box.panelX ?? box.x - (box.yAxisGutter || 0.54)
+  const chartX = box.x
+  const chartW = box.w
+  const chartTop = box.y + 0.22
+  const chartH = box.h - 0.24
+  const peak = vals.length ? Math.max(...vals) : 0
+  const { max: yMax, interval: yInterval } = feeDistYScale([
+    { total: peak, items: vals.map((v) => ({ value: v })) }
+  ])
+  const fracX = chartW > 0 ? plotLeft / chartW : 0.12
+  const fracW = chartW > 0 ? Math.max((chartW - plotLeft) / chartW, 0.48) : 0.88
+  const layout = { x: fracX, y: 0.05, w: fracW, h: 0.86 }
   try {
     slide.addChart(chartType(pptx, 'bar'), [{ name: 'OPO', labels: cats, values: vals }], {
-      x: box.x,
-      y: box.y + 0.2,
-      w: box.w,
-      h: box.h - 0.2,
+      x: chartX,
+      y: chartTop,
+      w: chartW,
+      h: chartH,
       barDir: 'col',
       barGapWidthPct: 80,
       chartColors: [PAGE_BLUE],
@@ -529,16 +555,42 @@ export function addOpoTopBarChart(slide, pptx, topBar, box) {
       catAxisLabelColor: 'FFFFFF',
       catAxisLineShow: false,
       valAxisLineShow: false,
-      valAxisLabelFontSize: 8,
-      valAxisLabelColor: '8A94A0',
+      valAxisHidden: true,
+      showValAxis: false,
+      valAxisLabelFontSize: 1,
+      valAxisLabelColor: 'FFFFFF',
+      valAxisMaxVal: yMax,
+      valAxisMinVal: 0,
+      valAxisMajorUnit: yInterval,
       valLabelFormatCode: '#,##0',
-      /* 绘图区从「品类」列右侧开始，柱心对齐下面每一列 */
-      layout: { x: fracX, y: 0.04, w: fracW, h: 0.9 },
+      layout,
       ...NO_GRID,
       plotArea: { fill: { transparency: 100 } }
     })
   } catch (e) {
     console.warn('[quarterlyPpt] opo bar', e)
+  }
+  const plotX = chartX + chartW * layout.x
+  const plotY = chartTop + chartH * layout.y
+  const plotH = chartH * layout.h
+  const yLabelRight = plotX - 0.03
+  const yLabelLeft = Math.max(panelX + 0.06, yLabelRight - 0.54)
+  const yLabelW = Math.max(0.34, yLabelRight - yLabelLeft)
+  const steps = Math.max(1, Math.round(yMax / yInterval))
+  for (let s = 0; s <= steps; s += 1) {
+    const val = Math.round((yMax * s) / steps)
+    const ly = plotY + plotH * (1 - val / yMax) - 0.06
+    slide.addText(String(val.toLocaleString('en-US')), {
+      x: yLabelLeft,
+      y: ly,
+      w: yLabelW,
+      h: 0.12,
+      fontSize: 7.5,
+      color: '8A94A0',
+      fontFace: FONT,
+      align: 'right',
+      wrap: false
+    })
   }
 }
 

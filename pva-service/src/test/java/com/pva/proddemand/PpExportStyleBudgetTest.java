@@ -9,8 +9,11 @@ import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
+import org.apache.poi.xssf.usermodel.XSSFSheet;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 导出样式不得按单元格膨胀（Excel 上限 64000 CellStyle）。 */
@@ -58,6 +61,27 @@ class PpExportStyleBudgetTest {
             assertTrue(sh.isColumnHidden(17), "month rollup should be hidden");
             assertFalse(sh.isColumnHidden(16), "week column must stay");
             assertEquals(7d, sh.getRow(3).getCell(16).getNumericCellValue(), 0.001);
+        }
+    }
+
+    @Test
+    void detailAutoFilterDoesNotIncludeWeekColumns() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet sh = wb.createSheet("detail");
+            PpSheetLayout layout = PpSheetLayout.forNameMap(
+                    java.util.Map.of("PC", 4, "Item", 5, "制程", 7, "优先级", 8), true);
+            Row h = sh.createRow(2);
+            h.createCell(4).setCellValue("PC");
+            h.createCell(5).setCellValue("Item");
+            h.createCell(6).setCellValue("2026/1/1");
+            sh.createRow(3).createCell(4).setCellValue("PC1");
+            PpExportSheetStyles.applyDetailSheet(sh, layout, 3, 4, 4, 20, "202610W3");
+            XSSFSheet xssf = (XSSFSheet) sh;
+            assertNotNull(xssf.getCTWorksheet().getAutoFilter());
+            String ref = xssf.getCTWorksheet().getAutoFilter().getRef();
+            assertTrue(ref.matches("(?i)[A-Z]+3:[A-Z]+4"),
+                    "filter ref should be compact meta cols, got " + ref);
+            assertFalse(ref.contains(":M"), "must not span week columns");
         }
     }
 

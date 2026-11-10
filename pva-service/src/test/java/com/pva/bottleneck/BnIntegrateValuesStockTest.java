@@ -132,7 +132,7 @@ class BnIntegrateValuesStockTest {
     }
 
     @Test
-    void stockMfgStk_respectsDoPerSheetModel_notOtherModel() {
+    void stockMfgStk_displayIgnoresDo_gapStillGated() {
         BnIntegrateValues values = loadWithBom(
                 List.of(
                         bomDoRow("100-0024", "ModelA", "是"),
@@ -141,14 +141,12 @@ class BnIntegrateValuesStockTest {
                 List.of());
         assertEquals(BigDecimal.valueOf(40),
                 values.stockMfgStkPlants("ModelA", "", "100-0024", "1000", BnOutLayout.MFG_STK_PLANTS_1000));
-        assertEquals(BigDecimal.ZERO,
+        assertEquals(BigDecimal.valueOf(40),
                 values.stockMfgStkPlants("ModelB", "", "100-0024", "1000", BnOutLayout.MFG_STK_PLANTS_1000));
         assertEquals(BigDecimal.valueOf(40),
-                values.stockMfgStkPlants("ModelA", "", "100-0024", "1000", BnOutLayout.MFG_STK_PLANTS_1000,
-                        java.util.List.of("ModelA", "ModelB")));
+                values.stockMfgStkForGap("ModelA", "", "100-0024", "1000", java.util.List.of("ModelA", "ModelB")));
         assertEquals(BigDecimal.ZERO,
-                values.stockMfgStkPlants("ModelB", "", "100-0024", "1000", BnOutLayout.MFG_STK_PLANTS_1000,
-                        java.util.List.of("ModelB")));
+                values.stockMfgStkForGap("ModelB", "", "100-0024", "1000", java.util.List.of("ModelB")));
     }
 
     @Test

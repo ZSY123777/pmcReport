@@ -47,7 +47,7 @@ class PpPcExportLiveTest {
         assumeTrue(!uploadUser.isEmpty() && !versionNo.isEmpty() && !pc.isEmpty());
 
         long t0 = System.currentTimeMillis();
-        byte[] bytes = planService.exportExcel(pc, versionNo, null, "pc");
+        byte[] bytes = planService.exportExcel(pc, versionNo, null, null, "pc");
         long ms = System.currentTimeMillis() - t0;
 
         assertTrue(bytes.length > 20_000, "export too small: " + bytes.length);

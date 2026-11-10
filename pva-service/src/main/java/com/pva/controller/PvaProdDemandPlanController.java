@@ -56,9 +56,10 @@ public class PvaProdDemandPlanController {
             @RequestParam(value = "rowOffset", required = false) Integer rowOffset,
             @RequestParam(value = "rowLimit", required = false) Integer rowLimit,
             @RequestParam(value = "q", required = false) String keyword,
+            @RequestParam(value = "compareVersionNo", required = false) String compareVersionNo,
             @RequestParam(value = "browse", required = false) String browse) {
         return Result.success(service.sheetData(mc, versionNo, sheetKey, rowOffset, rowLimit, keyword,
-                isBrowseAll(browse)));
+                compareVersionNo, isBrowseAll(browse)));
     }
 
     @GetMapping("/preview")
@@ -81,8 +82,9 @@ public class PvaProdDemandPlanController {
             @RequestParam(value = "mc", required = false) String mc,
             @RequestParam(value = "versionNo", required = false) String versionNo,
             @RequestParam(value = "projectType", required = false) String projectType,
+            @RequestParam(value = "compareVersionNo", required = false) String compareVersionNo,
             @RequestParam(value = "scope", required = false, defaultValue = "full") String scope) throws Exception {
-        byte[] bytes = service.exportExcel(mc, versionNo, projectType, scope);
+        byte[] bytes = service.exportExcel(mc, versionNo, projectType, compareVersionNo, scope);
         boolean pc = "pc".equalsIgnoreCase(scope) || "mine".equalsIgnoreCase(scope);
         String ext = pc && PpProdDemandXlsmExporter.isMacroEnabledWorkbook(bytes) ? ".xlsm" : ".xlsx";
         String timeSuffix = LocalDateTime.now().format(EXPORT_MMDD_TIME);

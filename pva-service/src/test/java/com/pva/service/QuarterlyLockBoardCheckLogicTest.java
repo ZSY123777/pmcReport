@@ -10,43 +10,51 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 锁板校验：各表 max VersionNo 须一致且等于所选月份（逻辑与 buildLockBoardCheck 一致）。 */
+/** 锁板校验：所选 YYYYMM 下各表行数均 &gt; 0 即可（不要求 MAX 一致）。 */
 class QuarterlyLockBoardCheckLogicTest {
 
     @Test
-    void rejectsWhenMaxVersionsDiffer() {
+    void selectedVersionCanLockWhenAllHaveRowsEvenIfMaxDiffers() {
         List<Map<String, Object>> tables = new ArrayList<>();
-        tables.add(row("库存", "202609", 100));
-        tables.add(row("OPO", "202610", 50));
-        assertFalse(canLock("202610", tables));
+        tables.add(row("研发物料消耗", "202609", 100, "202609"));
+        tables.add(row("OPO", "202610", 50, "202609"));
+        assertTrue(canLockAtSelected("202609", tables));
     }
 
     @Test
-    void acceptsWhenAllMatchSelectedMonth() {
+    void selectedVersionRejectsWhenAnyTableMissingRows() {
         List<Map<String, Object>> tables = new ArrayList<>();
-        tables.add(row("库存", "202610", 100));
-        tables.add(row("OPO", "202610", 50));
-        assertTrue(canLock("202610", tables));
+        tables.add(row("研发物料消耗", "202609", 100, "202609"));
+        tables.add(row("OPO", "202610", 0, "202609"));
+        assertFalse(canLockAtSelected("202609", tables));
     }
 
     @Test
-    void rejectsWhenUnifiedMaxDiffersFromSelection() {
+    void autoModeRejectsWhenMaxVersionsDiffer() {
         List<Map<String, Object>> tables = new ArrayList<>();
-        tables.add(row("库存", "202610", 100));
-        tables.add(row("OPO", "202610", 50));
-        assertFalse(canLock("202609", tables));
+        tables.add(row("库存", "202609", 100, "202609"));
+        tables.add(row("OPO", "202610", 50, "202610"));
+        assertFalse(autoCanLock(tables));
     }
 
-    private static Map<String, Object> row(String label, String maxVersion, long rowsAtMonth) {
+    private static Map<String, Object> row(String label, String maxVersion, long rowsAtMonth, String selected) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("label", label);
         m.put("maxVersion", maxVersion);
         m.put("rowsAtMonth", rowsAtMonth);
-        m.put("ok", maxVersion.equals("202610") && rowsAtMonth > 0);
+        m.put("ok", rowsAtMonth > 0);
+        m.put("selected", selected);
         return m;
     }
 
-    private static boolean canLock(String monthYyyyMm, List<Map<String, Object>> tables) {
+    private static boolean canLockAtSelected(String monthYyyyMm, List<Map<String, Object>> tables) {
+        return tables.stream().allMatch(r -> {
+            long rows = ((Number) r.get("rowsAtMonth")).longValue();
+            return rows > 0;
+        }) && monthYyyyMm != null && monthYyyyMm.length() == 6;
+    }
+
+    private static boolean autoCanLock(List<Map<String, Object>> tables) {
         String unifiedMax = null;
         boolean versionsAgree = true;
         for (Map<String, Object> t : tables) {
@@ -64,13 +72,11 @@ class QuarterlyLockBoardCheckLogicTest {
         if (!versionsAgree || unifiedMax == null) {
             return false;
         }
-        if (!unifiedMax.equals(monthYyyyMm)) {
-            return false;
-        }
+        final String month = unifiedMax;
         return tables.stream().allMatch(r -> {
             String max = String.valueOf(r.get("maxVersion")).trim();
             long rows = ((Number) r.get("rowsAtMonth")).longValue();
-            return max.equals(monthYyyyMm) && rows > 0;
+            return max.equals(month) && rows > 0;
         });
     }
 }

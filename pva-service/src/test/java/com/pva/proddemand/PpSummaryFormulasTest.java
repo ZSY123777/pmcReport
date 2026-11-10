@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.util.LinkedHashMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PpSummaryFormulasTest {
@@ -22,9 +23,8 @@ class PpSummaryFormulasTest {
         String f = PpSummaryFormulas.sumifs("'投产明细（填写）'", 4, 2, 4, 100, 15, layout, "相干",
                 "1000", "Lab", "Module");
         assertTrue(f.startsWith("SUMIFS("));
-        assertTrue(f.contains("\"*相干*\""));
-        assertTrue(f.contains("-SUMIFS("));
-        assertTrue(f.contains("\"*非相干*\""));
+        assertTrue(f.contains(",\"相干\""));
+        assertFalse(f.contains("*相干*"));
         assertTrue(f.contains("\"1000\""));
         assertTrue(f.contains("\"Lab\""));
         assertTrue(f.contains("\"Module\""));
@@ -37,9 +37,9 @@ class PpSummaryFormulasTest {
         String f = PpSummaryFormulas.sumifs("'投产明细（填写）'", 8, 2, 4, 100, 15, layout, "非相干",
                 "1000", "Lab", "Module");
         assertTrue(f.startsWith("SUMIFS("));
-        assertTrue(f.contains("-("));
-        assertTrue(f.contains("\"*相干*\""));
-        assertTrue(f.contains("\"*非相干*\""));
+        assertTrue(f.contains("-SUMIFS("));
+        assertTrue(f.contains(",\"相干\""));
+        assertFalse(f.contains("*相干*"));
         assertTrue(f.contains("\"1000\""));
         assertTrue(f.contains("\"Module\""));
     }
@@ -48,6 +48,11 @@ class PpSummaryFormulasTest {
     void sectionMarkerPrefersNonCoherent() {
         assertEquals("非相干", PpSummaryFormulas.markerOf("非相干"));
         assertEquals("相干", PpSummaryFormulas.markerOf("相干产品"));
+    }
+
+    @Test
+    void weekHeaderWithYear_isNotJunk() {
+        assertFalse(PpExportSummarySheets.isSummaryJunkHeaderText("2026/10/15"));
     }
 
     @Test

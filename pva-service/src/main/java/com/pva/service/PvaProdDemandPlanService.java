@@ -14,6 +14,8 @@ import com.pva.proddemand.PpUploadTemplateStore;
 import com.pva.proddemand.PpUploadVersion;
 import com.pva.proddemand.PpWeekWindow;
 import com.pva.proddemand.PpVersionCompare;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -28,6 +30,8 @@ import java.util.Map;
 
 @Service
 public class PvaProdDemandPlanService {
+
+    private static final Logger log = LoggerFactory.getLogger(PvaProdDemandPlanService.class);
 
     private final JdbcTemplate jdbcTemplate;
     private final PvaViewAllService viewAllService;
@@ -72,10 +76,14 @@ public class PvaProdDemandPlanService {
         }
     }
 
-    public byte[] exportExcel(String viewer, String versionNo, String projectType, String scope) throws Exception {
+    public byte[] exportExcel(String viewer, String versionNo, String projectType, String compareVersionNo,
+                              String scope) throws Exception {
         requireUser(viewer);
         String ver = resolveVersion(versionNo);
         String uploadUser = requireUploadUser(ver);
+        long t0 = System.currentTimeMillis();
+        log.info("pp export request viewer={} ver={} compare={} scope={} uploadUser={}",
+                viewer, ver, compareVersionNo, scope, uploadUser);
         String mode = scope == null ? "full" : scope.trim().toLowerCase(Locale.ROOT);
         if ("pc".equals(mode) || "mine".equals(mode)) {
             String restrictPc = PpPlanScope.restrictPc(viewAllService, viewer);
@@ -87,11 +95,15 @@ public class PvaProdDemandPlanService {
             boolean latest = latestNo != null && latestNo.equals(ver);
             java.time.LocalDate openFrom = latest ? PpWeekWindow.editableFrom(PpWeekWindow.today()) : null;
             // 个人页仅网页「Excel 导入提交」，不导出含宏 xlsm
-            return new PpProdDemandExporter(jdbcTemplate, templateStore, bundledTemplate)
+            byte[] pc = new PpProdDemandExporter(jdbcTemplate, templateStore, bundledTemplate)
                     .exportPcDetail(uploadUser, ver, restrictPc, stamp, viewer, xlsmExporter, false, openFrom);
+            log.info("pp export done scope=pc bytes={} ms={}", pc.length, System.currentTimeMillis() - t0);
+            return pc;
         }
-        return new PpProdDemandExporter(jdbcTemplate, templateStore, bundledTemplate)
-                .export(uploadUser, ver, projectType);
+        byte[] bytes = new PpProdDemandExporter(jdbcTemplate, templateStore, bundledTemplate)
+                .export(uploadUser, ver, projectType, compareVersionNo);
+        log.info("pp export done scope={} bytes={} ms={}", mode, bytes.length, System.currentTimeMillis() - t0);
+        return bytes;
     }
 
     public Map<String, Object> submitImportExcel(String viewer, String versionNo, MultipartFile file)
@@ -166,7 +178,8 @@ public class PvaProdDemandPlanService {
 
     /** 当前 Sheet 表格数据（固定列 + 周期列）。 */
     public Map<String, Object> sheetData(String viewer, String versionNo, String sheetKey, Integer rowOffset,
-                                         Integer rowLimit, String keyword, boolean browseAll) {
+                                         Integer rowLimit, String keyword, String compareVersionNo,
+                                         boolean browseAll) {
         requireUser(viewer);
         String ver = resolveVersion(versionNo);
         String uploadUser = requireUploadUser(ver);
@@ -179,7 +192,7 @@ public class PvaProdDemandPlanService {
             openFrom = PpWeekWindow.editableFrom(PpWeekWindow.today());
         }
         Map<String, Object> data = new PpSheetBrowser(jdbcTemplate).loadSheet(uploadUser, ver, sheetKey, restrictPc,
-                rowOffset, rowLimit, keyword, openFrom);
+                rowOffset, rowLimit, keyword, openFrom, compareVersionNo);
         data.put("versionEditable", Boolean.valueOf(personalLatest));
         data.put("editableFrom", openFrom == null ? "" : openFrom.toString());
         if (personalLatest && restrictPc != null && !restrictPc.isEmpty()) {

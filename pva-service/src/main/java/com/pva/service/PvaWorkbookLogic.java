@@ -1421,7 +1421,8 @@ final class PvaWorkbookLogic {
         String consume = normalizeConsume(text(line.get("消耗规则")));
         for (String project : projects) {
             add(stockByProject, project, kind, share);
-            if (consumeByProject != null && !consume.isEmpty()) {
+            /* 「库存 无法/缓慢/正常」列只对原材料库存按消耗规则汇总，不含半成品/成品行。 */
+            if (consumeByProject != null && !consume.isEmpty() && "原材料".equals(kind)) {
                 add(consumeByProject, project, consume, share);
             }
         }

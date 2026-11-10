@@ -244,6 +244,10 @@ export function buildOpoPieOption(pieItems) {
   }
 }
 
+/** 与 PPT / 页面底表同宽：品类只在底表展示，柱图不重复 X 轴文字 */
+export const OPO_BAR_GRID_LEFT = 58
+export const OPO_BAR_STUB_PX = OPO_BAR_GRID_LEFT
+
 export function buildOpoBarOption(cats, vals, fmt) {
   return {
     title: {
@@ -252,22 +256,19 @@ export function buildOpoBarOption(cats, vals, fmt) {
       top: 2,
       textStyle: { fontSize: 14, color: '#2D4F6E', fontWeight: 700 }
     },
-    grid: { left: 52, right: 8, top: 34, bottom: 44, containLabel: false },
+    grid: {
+      left: OPO_BAR_GRID_LEFT,
+      right: 10,
+      top: 34,
+      bottom: 10,
+      containLabel: false
+    },
     xAxis: {
       type: 'category',
       data: cats,
-      axisLine: { lineStyle: { color: '#C8D0D8' } },
+      axisLine: { show: true, lineStyle: { color: '#C8D0D8' } },
       axisTick: { show: false },
-      axisLabel: {
-        fontSize: 9,
-        color: '#646464',
-        interval: 0,
-        lineHeight: 11,
-        // 标签完整显示：超出宽度时换行而不是省略号
-        width: 52,
-        overflow: 'break',
-        formatter: (v) => String(v).replace(/\\n/g, '\n')
-      }
+      axisLabel: { show: false }
     },
     yAxis: {
       type: 'value',
@@ -277,7 +278,10 @@ export function buildOpoBarOption(cats, vals, fmt) {
       axisLabel: {
         fontSize: 9,
         color: '#8A94A0',
-        margin: 8
+        width: 48,
+        overflow: 'truncate',
+        align: 'right',
+        margin: 4
       }
     },
     series: [{

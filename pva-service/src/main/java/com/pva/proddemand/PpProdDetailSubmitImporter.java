@@ -88,7 +88,9 @@ public class PpProdDetailSubmitImporter {
                 throw new IllegalArgumentException("投产明细：第 3 行表头为空");
             }
             int itemCol = importer.findColumnPublic(header, "Item", COL_ITEM_DETAIL);
-            List<PpPeriodHeader> periods = weekPeriodsOnly(importer.readPeriodsPublic(header, itemCol + 1));
+            PpSheetLayout layoutEarly = PpSheetLayout.forYieldOrDetailHeader(header);
+            List<PpPeriodHeader> periods = weekPeriodsOnly(
+                    importer.readPeriodsPublic(detail, 3, layoutEarly.itemCol + 1));
             if (periods.isEmpty()) {
                 throw new IllegalArgumentException("投产明细：未识别到日期列");
             }
@@ -164,10 +166,13 @@ public class PpProdDetailSubmitImporter {
                     }
                     boolean formula = importer.isFormulaCellPublic(row, ph.colNo - 1);
                     String key = qtyKey(rowNo, storedCol);
-                    String excelNote = PpDetailNotes.normalize(PpDetailNotes.textOf(row.getCell(ph.colNo - 1)));
+                    String excelNote = PpDetailNotes.normalize(PpDetailImportWeekCells.readNote(row, ph.colNo));
                     String dbNote = dbNotes.getOrDefault(key, "");
                     boolean noteChanged = !excelNote.equals(dbNote);
-                    BigDecimal excelQty = formula ? null : importer.decimalPublic(row, ph.colNo - 1, ev);
+                    boolean past = PpWeekWindow.isHistoricalWeek(ph.periodDate);
+                    BigDecimal excelQty = past
+                            ? PpDetailImportWeekCells.readPastWeekQty(row, ph.colNo)
+                            : PpDetailImportWeekCells.readFutureWeekQty(row, ph.colNo, formula, importer, ev);
                     if (excelQty != null && excelQty.signum() < 0) {
                         errors.add("第 " + (r + 1) + " 行周列数量不能为负（" + excelQty + "），请改后再提交");
                         continue;
@@ -285,7 +290,8 @@ public class PpProdDetailSubmitImporter {
         }
         importer.bindMergeResolver(yield);
         PpSheetLayout layout = PpSheetLayout.forYieldOrDetailHeader(header);
-        List<PpPeriodHeader> periods = weekPeriodsOnly(importer.readPeriodsPublic(header, layout.itemCol + 1));
+        List<PpPeriodHeader> periods = weekPeriodsOnly(
+                importer.readPeriodsPublic(yield, 3, layout.itemCol + 2));
         if (periods.isEmpty()) {
             return new int[] {0, 0};
         }
@@ -794,12 +800,15 @@ public class PpProdDetailSubmitImporter {
             if (!PpPeriodHeader.KIND_WEEK.equals(ph.kind)) {
                 continue;
             }
-            int col0 = ph.colNo - 1;
-            if (importer.isFormulaCellPublic(row, col0)) {
+            boolean formula = importer.isFormulaCellPublic(row, ph.colNo - 1);
+            String note = PpDetailImportWeekCells.readNote(row, ph.colNo);
+            boolean past = PpWeekWindow.isHistoricalWeek(ph.periodDate);
+            BigDecimal qty = past
+                    ? PpDetailImportWeekCells.readPastWeekQty(row, ph.colNo)
+                    : PpDetailImportWeekCells.readFutureWeekQty(row, ph.colNo, formula, importer, ev);
+            if (formula && !past && note == null) {
                 continue;
             }
-            BigDecimal qty = importer.decimalPublic(row, col0, ev);
-            String note = PpDetailNotes.dbValue(PpDetailNotes.textOf(row.getCell(col0)));
             if (qty == null && note == null) {
                 continue;
             }

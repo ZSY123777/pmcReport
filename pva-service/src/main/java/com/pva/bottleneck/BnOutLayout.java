@@ -56,7 +56,7 @@ public final class BnOutLayout {
     public static final int COL_OVER_ISSUE = 16;
     public static final int COL_RD_STK = 17;
     public static final int COL_RD_OPEN = 18;
-    /** RD OPO-总（自「采购」前挪到 RD未清 与 项目 之间）。 */
+    /** RD OPR-总（自「采购」前挪到 RD未清 与 项目 之间）。 */
     public static final int COL_RD_OPR = 19;
     public static final int COL_ITEM = 20;
     public static final int COL_QTY = 21;

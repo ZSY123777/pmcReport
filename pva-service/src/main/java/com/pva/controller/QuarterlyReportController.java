@@ -10,9 +10,11 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -121,15 +123,66 @@ public class QuarterlyReportController {
     /** 锁板预览：各按月表 MAX(VersionNo) 须一致，锁板版本即该统一 YYYYMM（非「本月版本」）。 */
     @GetMapping("/lock-board/preview")
     public Result<Map<String, Object>> lockBoardPreview(
-            @RequestParam(value = "mc", required = false) String mc) {
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo) {
         PvaUploadAccess.require(mc);
-        return Result.success(quarterlyReportService.lockBoardPreview());
+        return Result.success(quarterlyReportService.lockBoardPreview(versionNo));
     }
 
     /** 季度报告锁板：版本统一后跑 PVA_QuarterlyReportSummary_BuildFromPva。 */
     @PostMapping("/lock-board")
-    public Result<Map<String, Object>> lockBoard(@RequestParam(value = "mc", required = false) String mc) {
+    public Result<Map<String, Object>> lockBoard(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "versionNo", required = false) String versionNo) {
         PvaUploadAccess.require(mc);
-        return Result.success("锁板完成", quarterlyReportService.lockBoardFromPva());
+        return Result.success("锁板完成", quarterlyReportService.lockBoardFromPva(versionNo));
+    }
+
+    /** 「研发费用-财务 · 项目分布」规则（单表：TOP 排序 + 项目汇总 + 项目合并）。 */
+    @GetMapping("/fee-project-dist-rules")
+    public Result<List<Map<String, Object>>> feeProjectDistRules(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "budgetYear", defaultValue = "2026") int budgetYear) {
+        PvaUploadAccess.require(mc);
+        return Result.success(quarterlyReportService.listFeeProjectDistRules(budgetYear));
+    }
+
+    @PostMapping("/fee-project-dist-rules")
+    public Result<Map<String, Object>> saveFeeProjectDistRules(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "budgetYear", defaultValue = "2026") int budgetYear,
+            @RequestBody List<Map<String, Object>> rows) {
+        PvaUploadAccess.require(mc);
+        quarterlyReportService.saveFeeProjectDistRules(budgetYear, rows);
+        return Result.success(Map.of("budgetYear", budgetYear, "saved", rows == null ? 0 : rows.size()));
+    }
+
+    @GetMapping("/fee-project-dist-rules/export")
+    public ResponseEntity<byte[]> exportFeeProjectDistRules(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "budgetYear", defaultValue = "2026") int budgetYear)
+            throws Exception {
+        PvaUploadAccess.require(mc);
+        byte[] body = quarterlyReportService.exportFeeProjectDistRulesExcel(budgetYear);
+        String fn = "PVA_QuarterlyFeePgRule_" + budgetYear + ".xlsx";
+        String encoded = URLEncoder.encode(fn, StandardCharsets.UTF_8).replace("+", "%20");
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + encoded)
+                .contentType(
+                        MediaType.parseMediaType(
+                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(body);
+    }
+
+    /** 导入后覆盖该 BudgetYear 全部规则行 */
+    @PostMapping("/fee-project-dist-rules/import")
+    public Result<Map<String, Object>> importFeeProjectDistRules(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "budgetYear", defaultValue = "2026") int budgetYear,
+            @RequestParam("file") MultipartFile file)
+            throws Exception {
+        PvaUploadAccess.require(mc);
+        int n = quarterlyReportService.importFeeProjectDistRulesExcel(budgetYear, file);
+        return Result.success("已导入并替换本预算年全部规则", Map.of("budgetYear", budgetYear, "saved", n));
     }
 }
