@@ -1,5 +1,6 @@
 package com.poi.modelprodsales.integrate;
 
+import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFRow;
@@ -93,6 +94,9 @@ class ModelProdSalesSheetTopTotalSupportTest {
                     formula);
             assertEquals(CellType.FORMULA,
                     sheet.getRow(1).getCell(cols.monthStart()).getCellType());
+            Cell remark = sheet.getRow(1).getCell(cols.bridgeEnd());
+            assertTrue(remark == null || remark.getCellType() == CellType.BLANK,
+                    "顶部备注列应留空");
         }
     }
 }

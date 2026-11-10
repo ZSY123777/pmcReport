@@ -1,6 +1,7 @@
 package com.poi.feishu;
 
 import com.alibaba.fastjson.JSONObject;
+import com.poi.auth.FileVaultAuthCookies;
 import com.poi.entity.FeishuOauthUser;
 import com.poi.entity.FileVaultUser;
 import com.poi.mapper.FeishuOauthUserMapper;
@@ -12,12 +13,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+import org.springframework.web.util.UriComponentsBuilder;
 
 import javax.servlet.http.HttpServletRequest;
+import java.net.URI;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -47,7 +51,7 @@ public class FeishuOauthLoginService {
     @Autowired
     private PortalAccessService portalAccessService;
 
-    private final ConcurrentHashMap<String, Long> pendingStates = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, StatePayload> pendingStates = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, TicketPayload> pendingTickets = new ConcurrentHashMap<>();
 
     public boolean isEnabled() {
@@ -66,14 +70,30 @@ public class FeishuOauthLoginService {
         return out;
     }
 
-    public String beginAuthorize() {
+    /**
+     * 开始授权。带有效 Cookie 时直接回 {@code return_to}，不再跳飞书。
+     * {@code return_to} 用于登录后回到发起页同源（避免 localhost 与 127.0.0.1 分源丢 token）。
+     */
+    public String beginAuthorize(String returnTo, HttpServletRequest request) {
         if (!isEnabled()) {
             throw new IllegalStateException("飞书登录未启用或未配置 App ID/Secret（feishu.oauth 或 feishu.dm）");
         }
+        String safeReturn = sanitizeReturnTo(returnTo);
+        String cookieToken = FileVaultAuthCookies.readToken(request);
+        if (StringUtils.hasText(cookieToken)
+                && StringUtils.hasText(fileVaultAuthService.validateToken(cookieToken.trim(), request))) {
+            log.info("飞书授权跳过：浏览器已有有效会话，直接回 {}", safeReturn);
+            return safeReturn;
+        }
         purgeExpired();
         String state = randomHex(16);
-        pendingStates.put(state, System.currentTimeMillis() + STATE_TTL_MS);
+        pendingStates.put(state, new StatePayload(System.currentTimeMillis() + STATE_TTL_MS, safeReturn));
         return oauthClient.buildAuthorizeUrl(resolveAppId(), resolveRedirectUri(), state);
+    }
+
+    /** @deprecated 兼容旧调用；请用 {@link #beginAuthorize(String, HttpServletRequest)} */
+    public String beginAuthorize() {
+        return beginAuthorize(null, null);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -84,7 +104,8 @@ public class FeishuOauthLoginService {
         if (!StringUtils.hasText(code)) {
             throw new IllegalArgumentException("缺少授权码 code");
         }
-        if (!StringUtils.hasText(state) || !consumeState(state)) {
+        StatePayload statePayload = consumeState(state);
+        if (statePayload == null) {
             throw new IllegalArgumentException("登录状态已失效，请重新点击飞书登录");
         }
         JSONObject tokenJson = oauthClient.exchangeCode(
@@ -111,7 +132,7 @@ public class FeishuOauthLoginService {
                 System.currentTimeMillis() + TICKET_TTL_MS,
                 auth
         ));
-        return buildSuccessRedirect(ticket);
+        return buildSuccessRedirect(ticket, statePayload.returnTo);
     }
 
     private void enrichAuthPayload(Map<String, Object> auth, FeishuOauthUser profile, FileVaultUser vaultUser) {
@@ -332,22 +353,99 @@ public class FeishuOauthLoginService {
                 duplicate.getUsername(), duplicate.getId(), keepId);
     }
 
-    private boolean consumeState(String state) {
+    private StatePayload consumeState(String state) {
+        if (!StringUtils.hasText(state)) {
+            return null;
+        }
         purgeExpired();
-        Long exp = pendingStates.remove(state.trim());
-        return exp != null && exp >= System.currentTimeMillis();
+        StatePayload payload = pendingStates.remove(state.trim());
+        if (payload == null || payload.expireAtMs < System.currentTimeMillis()) {
+            return null;
+        }
+        return payload;
     }
 
     private void purgeExpired() {
         long now = System.currentTimeMillis();
-        pendingStates.entrySet().removeIf(e -> e.getValue() < now);
+        pendingStates.entrySet().removeIf(e -> e.getValue().expireAtMs < now);
         pendingTickets.entrySet().removeIf(e -> e.getValue().expireAtMs < now);
     }
 
-    private String buildSuccessRedirect(String ticket) {
-        String base = resolveFrontendSuccessUrl();
+    private String buildSuccessRedirect(String ticket, String returnTo) {
+        String base = sanitizeReturnTo(returnTo);
         String sep = base.contains("?") ? "&" : "?";
         return base + sep + "feishu_ticket=" + ticket;
+    }
+
+    /**
+     * 校验并清洗 return_to：须与配置的 frontend-success-url 同端口/协议；
+     * localhost 与 127.0.0.1 视为互通，避免分源导致网页 token 存到另一主机名。
+     */
+    String sanitizeReturnTo(String returnTo) {
+        String fallback = resolveFrontendSuccessUrl();
+        if (!StringUtils.hasText(returnTo)) {
+            return fallback;
+        }
+        try {
+            URI candidate = URI.create(returnTo.trim());
+            URI allowed = URI.create(fallback);
+            if (!isAllowedReturnOrigin(candidate, allowed)) {
+                log.warn("拒绝飞书 return_to（与配置不同源）: {}", returnTo);
+                return fallback;
+            }
+            UriComponentsBuilder b = UriComponentsBuilder.fromUri(candidate);
+            b.replaceQueryParam("feishu_ticket");
+            b.replaceQueryParam("feishu_error");
+            String cleaned = b.build(true).toUriString();
+            return StringUtils.hasText(cleaned) ? cleaned : fallback;
+        } catch (Exception e) {
+            log.warn("非法飞书 return_to，回退默认: {} ({})", returnTo, e.toString());
+            return fallback;
+        }
+    }
+
+    private static boolean isAllowedReturnOrigin(URI candidate, URI allowed) {
+        if (candidate == null || allowed == null) {
+            return false;
+        }
+        String scheme = candidate.getScheme();
+        if (!StringUtils.hasText(scheme)
+                || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) {
+            return false;
+        }
+        if (!scheme.equalsIgnoreCase(allowed.getScheme())) {
+            return false;
+        }
+        String ch = candidate.getHost();
+        String ah = allowed.getHost();
+        if (!StringUtils.hasText(ch) || !StringUtils.hasText(ah)) {
+            return false;
+        }
+        ch = ch.toLowerCase(Locale.ROOT);
+        ah = ah.toLowerCase(Locale.ROOT);
+        if (portOf(candidate) != portOf(allowed)) {
+            return false;
+        }
+        if (ch.equals(ah)) {
+            return true;
+        }
+        // 本地开发：localhost 与 127.0.0.1 互通
+        return isLoopbackHost(ch) && isLoopbackHost(ah);
+    }
+
+    private static int portOf(URI uri) {
+        int p = uri.getPort();
+        if (p > 0) {
+            return p;
+        }
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+    }
+
+    private static boolean isLoopbackHost(String host) {
+        return "localhost".equals(host)
+                || "127.0.0.1".equals(host)
+                || "::1".equals(host)
+                || "[::1]".equals(host);
     }
 
     private FeishuProperties.Oauth oauthConfig() {
@@ -431,6 +529,16 @@ public class FeishuOauthLoginService {
             sb.append(String.format("%02x", b));
         }
         return sb.toString();
+    }
+
+    private static final class StatePayload {
+        final long expireAtMs;
+        final String returnTo;
+
+        StatePayload(long expireAtMs, String returnTo) {
+            this.expireAtMs = expireAtMs;
+            this.returnTo = returnTo;
+        }
     }
 
     private static final class TicketPayload {

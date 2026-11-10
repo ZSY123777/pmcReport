@@ -184,15 +184,49 @@ public final class ModelProdSalesFormulaValueFlattener {
             return false;
         }
         Cell h = header.getCell(col0);
-        if (h == null || h.getCellType() != CellType.STRING) {
+        if (h == null) {
             return false;
         }
-        String text = h.getStringCellValue();
-        if (text == null) {
+        String text;
+        if (h.getCellType() == CellType.STRING) {
+            text = h.getStringCellValue();
+        } else if (h.getCellType() == CellType.NUMERIC) {
+            // 偶发被 Excel 认成日期时仍按月列保留
+            text = null;
+        } else {
             return false;
         }
-        text = text.trim();
-        return "Total".equalsIgnoreCase(text) || text.matches("\\d{4}-\\d{2}");
+        if (text != null) {
+            text = text.trim();
+            if ("Total".equalsIgnoreCase(text) || text.matches("\\d{4}-\\d{2}")
+                    || text.matches("[A-Za-z]{3}-\\d{2}")) {
+                return true;
+            }
+        }
+        // 结构兜底：落在标准月区 / Total 桥接列
+        try {
+            java.util.List<Integer> years = new java.util.ArrayList<Integer>();
+            for (int c = 0; c < header.getLastCellNum(); c++) {
+                Cell hc = header.getCell(c);
+                if (hc == null || hc.getCellType() != CellType.STRING) {
+                    continue;
+                }
+                String t = hc.getStringCellValue();
+                if (t != null && t.matches("\\d{4}-\\d{2}")) {
+                    int y = Integer.parseInt(t.substring(0, 4));
+                    if (!years.contains(Integer.valueOf(y))) {
+                        years.add(Integer.valueOf(y));
+                    }
+                }
+            }
+            if (!years.isEmpty()) {
+                ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
+                return cols.isMonthCol(col0) || col0 == cols.bridgeTotalCol();
+            }
+        } catch (RuntimeException ignored) {
+            // fall through
+        }
+        return false;
     }
 
     /** 依赖求值写入的缓存结果，就地去掉公式。 */

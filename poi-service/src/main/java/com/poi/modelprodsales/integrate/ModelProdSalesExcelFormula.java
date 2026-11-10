@@ -10,14 +10,14 @@ import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 
 /**
- * 生成带换行/缩进的 Excel 公式（便于在公式栏阅读）。
+ * Excel 公式生成与写入。
  * <p>
  * 假定「项目汇总」「产销汇总」动态列已是数值格式（非文本数字），
  * 故不做空/"-"/文本数字的多重防护套娃。
  * </p>
  * <p>
- * 注意：{@link Cell#setCellFormula(String)} 经 POI 解析后会丢掉换行；
- * 写入单元格请用 {@link #setCellFormulaPreservingNewlines(Cell, String)}。
+ * 生成器内部可用换行拼装；{@link #setCellFormulaPreservingNewlines(Cell, String)}
+ * <b>落盘为紧凑单行</b>（避免公式栏一字一行）。
  * </p>
  */
 public final class ModelProdSalesExcelFormula {
@@ -31,8 +31,8 @@ public final class ModelProdSalesExcelFormula {
     }
 
     /**
-     * 写入公式并保留换行/缩进。POI 的 {@link Cell#setCellFormula(String)} 会把换行压成一行，
-     * 这里先用无换行版完成类型校验，再把带换行文本写回 OOXML {@code <f xml:space="preserve">}。
+     * 写入公式：生成器可带换行，落盘前压成紧凑单行（公式栏不再一字一行）。
+     * 方法名历史遗留，行为已改为 compact。
      */
     public static void setCellFormulaPreservingNewlines(Cell cell, String formula) {
         if (cell == null) {
@@ -43,15 +43,9 @@ public final class ModelProdSalesExcelFormula {
             return;
         }
         String pretty = formula.charAt(0) == '=' ? formula.substring(1) : formula;
+        // 只写紧凑公式：不再把每个括号/片段硬拆成一行（公式栏「一字一行」极难看）
         String compact = compactFormula(pretty);
-        if (!(cell instanceof XSSFCell)) {
-            cell.setCellFormula(compact);
-            return;
-        }
-        XSSFCell xssf = (XSSFCell) cell;
-        // 先走 POI 校验/设类型（会丢换行）
-        xssf.setCellFormula(compact);
-        writePrettyFormulaXml(xssf, pretty);
+        cell.setCellFormula(compact);
     }
 
     /** 读取公式文本；优先取 OOXML 原文，避免 POI 解析后丢失换行。 */

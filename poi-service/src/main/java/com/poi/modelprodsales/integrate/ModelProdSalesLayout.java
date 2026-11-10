@@ -196,7 +196,7 @@ public final class ModelProdSalesLayout {
     public static final int ITEM_DP_PLAN = 2;
     /** 瓶颈投产-物料：项目汇总瓶颈 × Optics 投产厂别比例（无周期/良率）；先周后月 */
     public static final int ITEM_BOTTLENECK_MATERIAL = 3;
-    /** 瓶颈投产-光学产能：留空 */
+    /** 瓶颈投产-光学产能：留空（手填/占位）；集团汇总据此算「投产-光学差异」 */
     public static final int ITEM_BOTTLENECK_OPTICAL_CAPACITY = 4;
     /** 模块投入：源周瓶颈 × 源周 Optics良率 × 源周 Module 厂别比例（|Optics 周期| 定源周）；跨厂缺厂可再延 1 周 */
     public static final int ITEM_MODULE_INPUT = 5;
@@ -267,8 +267,10 @@ public final class ModelProdSalesLayout {
         return ROW_DATA_START - 1 + GROUP_SUMMARY_TOP_EXTRA_ROWS;
     }
 
-    /** 集团汇总新增行（插在产能之后 / 模块产能之后） */
+    /** 集团汇总：投产-光学差异 = 光学产能 − 物料（插在模块投入前） */
     public static final String ITEM_LABEL_OPTICAL_DIFF = "投产-光学差异";
+
+    /** 集团汇总：投产-模块差异 = 模块-产能 − 模块投入（插在模块产出前） */
     public static final String ITEM_LABEL_MODULE_DIFF = "投产-模块差异";
 
     /** 集团汇总每套行数 = 八项 + 光学差异 + 模块差异 */

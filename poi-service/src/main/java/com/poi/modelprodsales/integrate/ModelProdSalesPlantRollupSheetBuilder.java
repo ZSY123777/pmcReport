@@ -156,7 +156,7 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
 
         for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
             int r = blockStart + i;
-            boolean accent = i >= 5;
+            boolean accent = i >= ModelProdSalesLayout.ITEM_MODULE_INPUT;
             Row row = sheet.getRow(r);
             if (row == null) {
                 row = sheet.createRow(r);
@@ -166,13 +166,16 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
             itemCell.setCellValue(ModelProdSalesLayout.ITEM_LABELS[i]);
             itemCell.setCellStyle(styles.itemLabel(accent));
 
-            // 八项均写 SUM(厂别)：含 PMC / 光学产能 / 模块-产能
-            // Total
+            // 周 = SUM(厂别)；月 = SUM(本行四周)；Total = SUM(本行各月)
+            int excelRow = r + 1;
             Cell total = getOrCreate(row, cols.bridgeTotalCol());
             total.setCellStyle(styles.blockNumeric(accent));
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(total, sumPlantCells(refs, i, cols.bridgeTotalCol()));
+            String monthFirst = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthStart());
+            String monthLast = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthEnd());
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                    total, ModelProdSalesExcelFormula.sumMonthRangeCoerced(monthFirst, monthLast, excelRow));
 
-            // bridge others（当前仅备注）
+            // bridge others（当前仅备注）留空
             for (int c = cols.bridgeStart() + 1; c <= cols.bridgeEnd(); c++) {
                 Cell cell = getOrCreate(row, c);
                 cell.setCellStyle(styles.blockPlain());
@@ -183,16 +186,20 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
             if (cols.spacerRight() >= 0) {
                 getOrCreate(row, cols.spacerRight()).setCellStyle(styles.blockPlain());
             }
-            // months + weeks：一律 SUM(各厂别同格)
             List years = cols.getYears();
             for (int yi = 0; yi < years.size(); yi++) {
                 for (int month = 1; month <= 12; month++) {
                     int monthCol = cols.monthCol(yi, month);
-                    writeDyn(row, monthCol, styles, accent, refs, i);
+                    int weekFirst = cols.weekCol(yi, month, 0);
+                    int weekLast = cols.weekColEnd(yi, month);
                     for (int w = 0; w < 4; w++) {
                         int weekCol = cols.weekCol(yi, month, w);
                         writeDyn(row, weekCol, styles, accent, refs, i);
                     }
+                    Cell monthCell = getOrCreate(row, monthCol);
+                    monthCell.setCellStyle(styles.periodNumeric(accent));
+                    ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                            monthCell, ModelProdSalesExcelFormula.sumMonthWeeks(weekFirst, weekLast, excelRow));
                 }
             }
         }

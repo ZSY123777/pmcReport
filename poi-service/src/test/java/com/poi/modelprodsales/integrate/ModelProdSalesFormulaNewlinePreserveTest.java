@@ -1,58 +1,47 @@
 package com.poi.modelprodsales.integrate;
 
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 确认 OOXML 写出后再读回，公式中的换行仍在（Excel 公式栏才可能错落显示）。
+ * 落盘公式为紧凑单行（可读生成器可含换行，写入时压平）。
  */
 class ModelProdSalesFormulaNewlinePreserveTest {
 
     @Test
-    void safeDpPlanWeek_newlinesSurviveRoundTrip() throws Exception {
-        String formula = ModelProdSalesExcelFormula.safeDpPlanWeek(
+    void setCellFormulaPreservingNewlines_writesCompactFormula() throws Exception {
+        String pretty = ModelProdSalesExcelFormula.safeDpPlanWeek(
                 "'项目'!BO15", "'项目'!BI17", "'项目'!BN18", "'项目'!BO21");
-        assertTrue(formula.contains("\n"), "生成公式本身应含换行: " + formula);
+        assertTrue(pretty.contains("\n"), "生成器内部可含换行: " + pretty);
 
         byte[] bytes;
         try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             Sheet sheet = wb.createSheet("t");
             Cell cell = sheet.createRow(0).createCell(0);
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, formula);
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, pretty);
+            assertEquals(CellType.FORMULA, cell.getCellType());
+            assertFalse(cell.getCellFormula().contains("\n"),
+                    "POI 读到的公式应已紧凑: " + cell.getCellFormula());
             wb.write(bos);
             bytes = bos.toByteArray();
         }
 
-        String sheetXml = readZipEntry(bytes, "xl/worksheets/sheet1.xml");
-        assertTrue(sheetXml.contains("&#10;") || sheetXml.contains("\n"),
-                "sheet XML 应保留换行/实体: " + sheetXml.substring(0, Math.min(500, sheetXml.length())));
-
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
             Cell cell = wb.getSheetAt(0).getRow(0).getCell(0);
             String back = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(cell);
-            assertTrue(back != null && back.contains("\n"), "读回后应仍含换行，实际: " + back);
+            assertTrue(back != null && !back.isBlank(), "读回应有公式");
+            assertFalse(back.contains("\n"), "落盘后应为紧凑单行，实际: " + back);
+            assertTrue(back.contains("BO15") || back.contains("BI17"), back);
         }
-    }
-
-    private static String readZipEntry(byte[] zipBytes, String name) throws Exception {
-        try (ZipInputStream zin = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
-            ZipEntry e;
-            while ((e = zin.getNextEntry()) != null) {
-                if (name.equals(e.getName())) {
-                    return new String(zin.readAllBytes(), StandardCharsets.UTF_8);
-                }
-            }
-        }
-        throw new IllegalStateException("missing " + name);
     }
 }

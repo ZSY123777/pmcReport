@@ -19,12 +19,13 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ModelProdSalesGroupSummarySupportTest {
 
     @Test
-    void buildFromSummary_insertsDiffRows_withRelativeFormulas() throws Exception {
+    void buildFromPlants_insertsDiffRows_withRelativeFormulas() throws Exception {
         java.time.YearMonth prev = ModelProdSalesLayout.periodAnchor();
         ModelProdSalesLayout.setPeriodAnchor(java.time.YearMonth.of(2026, 6));
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
@@ -40,25 +41,14 @@ class ModelProdSalesGroupSummarySupportTest {
                     "MAJOR", "MODEL", "ACME", "CFG", "1000",
                     null, null, null, false, fixed);
 
-            ModelProdSalesSheetBuilder.buildOutputSheet(
-                    wb, ModelProdSalesConstants.SUMMARY_SHEET_NAME,
-                    Arrays.asList(2026), false, true,
-                    Arrays.asList(rec),
-                    null, null, null,
-                    null, null, null,
-                    null, null, null, null,
-                    null, null, null, null);
-
-            Sheet summary = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
-            assertNotNull(summary);
-            int dataStart = ModelProdSalesLayout.ROW_DATA_START - 1;
-            assertTrue(hasMergedInCol(summary, 0, dataStart, dataStart + 7),
-                    "汇总项目信息列应纵向合并");
-            assertEquals("RD", summary.getRow(dataStart).getCell(0).getStringCellValue());
-            assertEquals("RD", summary.getRow(dataStart + 7).getCell(0).getStringCellValue());
-
-            ModelProdSalesGroupSummarySupport.buildFromSummary(wb, null);
+            java.util.List<Integer> buildYears = ModelProdSalesProdSalesDataSupport
+                    .yearsCoveringRollingWindow(java.time.YearMonth.of(2026, 6));
+            ModelProdSalesGroupSummarySupport.buildFromPlants(
+                    wb, buildYears, Arrays.asList(rec),
+                    Arrays.asList("1000"), null, null);
             Sheet group = wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME),
+                    "不应再生成汇总 Sheet");
             assertNotNull(group);
 
             // 顶部插入 2 行后，数据起点下移
@@ -81,19 +71,18 @@ class ModelProdSalesGroupSummarySupportTest {
             assertEquals("模块产出", text(group, groupDataStart + 9, cat));
 
             int dynCol = cat + 1;
-            int matExcel = groupDataStart + 3 + 1;
-            int capExcel = groupDataStart + 4 + 1;
             int inExcel = groupDataStart + 6 + 1;
             int modCapExcel = groupDataStart + 7 + 1;
+            int materialExcel = groupDataStart + 3 + 1;
+            int opticalCapExcel = groupDataStart + 4 + 1;
+
             Cell optical = group.getRow(groupDataStart + 5).getCell(dynCol);
             assertEquals(CellType.FORMULA, optical.getCellType());
-            String f1 = optical.getCellFormula();
-            assertFalse(f1.contains("$"), f1);
-            assertTrue(f1.contains("IFERROR("), f1);
-            // 产能 − 物料
-            assertTrue(f1.indexOf(String.valueOf(capExcel))
-                            < f1.indexOf(String.valueOf(matExcel)),
-                    "光学差异应为产能−物料: " + f1);
+            String fOpt = optical.getCellFormula();
+            assertFalse(fOpt.contains("$"), fOpt);
+            assertTrue(fOpt.indexOf(String.valueOf(opticalCapExcel))
+                            < fOpt.indexOf(String.valueOf(materialExcel)),
+                    "光学差异应为产能−物料: " + fOpt);
 
             Cell module = group.getRow(groupDataStart + 8).getCell(dynCol);
             assertEquals(CellType.FORMULA, module.getCellType());
@@ -104,15 +93,24 @@ class ModelProdSalesGroupSummarySupportTest {
                             < f2.indexOf(String.valueOf(inExcel)),
                     "模块差异应为产能−投入: " + f2);
 
-            assertTrue(hasMergedInCol(group, 0, groupDataStart, groupDataStart + 9),
-                    "集团汇总扩项后项目信息列应按 10 行合并");
-            assertEquals("RD", group.getRow(groupDataStart).getCell(0).getStringCellValue());
-            assertEquals("RD", group.getRow(groupDataStart + 9).getCell(0).getStringCellValue());
+            ModelProdSalesColumnMap remarkCols = new ModelProdSalesColumnMap(
+                    buildYears, java.time.YearMonth.of(2026, 6));
+            Cell diffRemark = group.getRow(groupDataStart + 8).getCell(remarkCols.bridgeEnd());
+            assertTrue(diffRemark == null || diffRemark.getCellType() == CellType.BLANK
+                            || (diffRemark.getCellType() == CellType.STRING
+                            && (diffRemark.getStringCellValue() == null
+                            || diffRemark.getStringCellValue().trim().isEmpty())),
+                    "集团差异行备注应留空");
 
-            // 周列（AT 起）应被删除/隐藏，表头无周日期
+            int groupEnd = groupDataStart + ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK - 1;
+            assertTrue(hasMergedInCol(group, 0, groupDataStart, groupEnd),
+                    "集团汇总扩项后项目信息列应按套合并");
+            assertEquals("RD", group.getRow(groupDataStart).getCell(0).getStringCellValue());
+            assertEquals("RD", group.getRow(groupEnd).getCell(0).getStringCellValue());
+
+            // 周列（AT 起）应被删除/隐藏，表头无周日期（列图须与 build 时 years 一致）
             java.time.YearMonth anchor = ModelProdSalesLayout.periodAnchor();
-            java.util.List<Integer> years = com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport
-                    .yearsCoveringRollingWindow(anchor);
+            java.util.List<Integer> years = buildYears;
             ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
             assertTrue(cols.weekStart() >= 45, "weekStart 应对齐 AT(=45)");
             assertTrue(group.isColumnHidden(cols.weekStart()), "周列起始应 hidden");
@@ -188,12 +186,6 @@ class ModelProdSalesGroupSummarySupportTest {
             ModelProdSalesRecord summaryRec = new ModelProdSalesRecord(
                     "MAJOR", "MODEL", "ACME", "CFG", "1000",
                     null, null, null, false, fixed);
-            ModelProdSalesSheetBuilder.buildOutputSheet(
-                    wb, ModelProdSalesConstants.SUMMARY_SHEET_NAME,
-                    years, false, true,
-                    Arrays.asList(summaryRec),
-                    null, null, null, null, null, null, null, null, null, null,
-                    null, null, null, null);
             ModelProdSalesRecord plant1000 = new ModelProdSalesRecord(
                     "MAJOR", "MODEL", "ACME", "CFG", "1000",
                     null, null, null, false, fixed);
@@ -237,15 +229,12 @@ class ModelProdSalesGroupSummarySupportTest {
                     }
                 }
             }
-            ModelProdSalesSummaryModuleRollupSupport.rewriteAllItemRowsFromPlants(
-                    wb, years,
-                    Arrays.asList(summaryRec),
-                    Arrays.asList(plant1000, plant5000),
-                    Arrays.asList("1000", "5000"),
-                    true, null);
 
-            ModelProdSalesGroupSummarySupport.buildFromSummary(wb, null);
+            ModelProdSalesGroupSummarySupport.buildFromPlants(
+                    wb, years, Arrays.asList(summaryRec),
+                    Arrays.asList("1000", "5000"), null, null);
             Sheet group = wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
             int groupStart = ModelProdSalesLayout.groupSummaryDataStartRow0();
             // 集团汇总套内行：八项中间插入两行差异
             int[] plantItem = {0, 1, 2, 3, 4, -1, 5, 6, -1, 7};
@@ -304,12 +293,14 @@ class ModelProdSalesGroupSummarySupportTest {
         }
     }
 
-    /** 厂别相加行取两厂同项之和；光学差异 = 光学产能 − 物料；模块差异 = 模块产能 − 模块投入。 */
+    /** 厂别相加行取两厂同项之和；光学差异=产能−物料；模块差异=模块产能−投入。 */
     private static double expectedGroupMonth(double[][][] plant, int[] plantItem, int rowOff, int slot) {
         if (rowOff == 5) {
+            // 光学产能(4) − 物料(3)
             return (plant[0][4][slot] + plant[1][4][slot]) - (plant[0][3][slot] + plant[1][3][slot]);
         }
         if (rowOff == 8) {
+            // 模块产能(6) − 模块投入(5)
             return (plant[0][6][slot] + plant[1][6][slot]) - (plant[0][5][slot] + plant[1][5][slot]);
         }
         int item = plantItem[rowOff];
@@ -324,24 +315,24 @@ class ModelProdSalesGroupSummarySupportTest {
     }
 
     @Test
-    void sheetTabColors_projectAndSummary_useArgbLightGray() throws Exception {
+    void sheetTabColors_projectAndGroupSummary_useArgbLightGray() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
-            wb.createSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
+            wb.createSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
             wb.createSheet("2000");
             ModelProdSalesSheetTabColors.applyProjectAndSummary(wb);
 
             org.apache.poi.xssf.usermodel.XSSFSheet project =
                     (org.apache.poi.xssf.usermodel.XSSFSheet) wb.getSheet(
                             ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
-            org.apache.poi.xssf.usermodel.XSSFSheet summary =
+            org.apache.poi.xssf.usermodel.XSSFSheet group =
                     (org.apache.poi.xssf.usermodel.XSSFSheet) wb.getSheet(
-                            ModelProdSalesConstants.SUMMARY_SHEET_NAME);
+                            ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
             org.apache.poi.xssf.usermodel.XSSFSheet plant =
                     (org.apache.poi.xssf.usermodel.XSSFSheet) wb.getSheet("2000");
 
             assertNotNull(project.getTabColor(), "项目页签应有颜色");
-            assertNotNull(summary.getTabColor(), "汇总页签应有颜色");
+            assertNotNull(group.getTabColor(), "集团汇总页签应有颜色");
             byte[] rgb = project.getTabColor().getRGB();
             assertNotNull(rgb);
             // getRGB 可能返回 3 或 4 字节；末三字节应为 D9D9D9

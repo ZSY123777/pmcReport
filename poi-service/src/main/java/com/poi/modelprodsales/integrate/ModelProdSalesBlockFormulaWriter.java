@@ -86,7 +86,7 @@ public final class ModelProdSalesBlockFormulaWriter {
     }
 
     public static void writeBlock(Sheet sheet, ModelProdSalesColumnMap cols, int blockStartRow0, ModelProdSalesStyles styles, boolean formulaMode, ModelProdSalesRecord record, ModelProdSalesSheetLayout salesForecastLayout, Sheet salesForecastSheet, ModelProdSalesSalesForecastIndex salesForecastIndex, ModelProdSalesPlantMasterLayout plantMasterLayout, Sheet plantMasterSheet, ModelProdSalesPlantMasterIndex plantMasterIndex, ModelProdSalesYieldCycleLayout yieldCycleLayout, Sheet yieldCycleSheet, ModelProdSalesYieldCycleIndex yieldCycleIndex, ModelProdSalesYieldCycleProcessIndex yieldProcessIndex, ModelProdSalesBundleSheetIndex bundleIndex, Sheet bundleSheet, ModelProdSalesSummarySalesIndex summarySalesIndex) {
-        int blockEndRow0 = blockStartRow0 + 8 - 1;
+        int blockEndRow0 = blockStartRow0 + ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
         ModelProdSalesWeekAxis weekAxis = ModelProdSalesWeekAxis.of((ModelProdSalesColumnMap)cols);
         boolean useBundle = bundleIndex != null && !bundleIndex.isEmpty();
         List sfMatchRows = null;
@@ -95,9 +95,9 @@ public final class ModelProdSalesBlockFormulaWriter {
             sfMatchRows = ModelProdSalesSalesForecastLinker.resolveSalesForecastMatchRows((Sheet)salesForecastSheet, (ModelProdSalesSheetLayout)salesForecastLayout, (ModelProdSalesRecord)record, (ModelProdSalesSalesForecastIndex)salesForecastIndex);
             pmcMatchRows = ModelProdSalesSalesForecastLinker.resolvePmcMatchRows((Sheet)salesForecastSheet, (ModelProdSalesSheetLayout)salesForecastLayout, (ModelProdSalesRecord)record, (ModelProdSalesSalesForecastIndex)salesForecastIndex);
         }
-        for (int itemIdx = 0; itemIdx < 8; ++itemIdx) {
+        for (int itemIdx = 0; itemIdx < ModelProdSalesLayout.ROWS_PER_BLOCK; ++itemIdx) {
             int excelRow = blockStartRow0 + itemIdx + 1;
-            boolean accent = itemIdx >= 5;
+            boolean accent = itemIdx >= ModelProdSalesLayout.ITEM_MODULE_INPUT;
             ModelProdSalesBlockFormulaWriter.writeSpacerColumns(sheet, cols, excelRow, styles, accent);
             ModelProdSalesBlockFormulaWriter.writeTotalColumn(sheet, cols, excelRow, styles, formulaMode, accent, itemIdx);
             ModelProdSalesBlockFormulaWriter.writeBridgeOtherColumns(sheet, cols, excelRow, styles, accent);
@@ -122,15 +122,11 @@ public final class ModelProdSalesBlockFormulaWriter {
     private static void writeTotalColumn(Sheet sheet, ModelProdSalesColumnMap cols, int excelRow, ModelProdSalesStyles styles, boolean formulaMode, boolean accent, int itemIdx) {
         Cell cell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, cols.bridgeTotalCol());
         cell.setCellStyle(styles.blockNumeric(accent));
-        // 八项一律 SUM(月列)；空内容也是公式（结果为 0/-），不得因 emptyItem 跳过
-        if (formulaMode) {
-            String first = ModelProdSalesExcelUtils.colLetterFromIndex((int) cols.monthStart());
-            String last = ModelProdSalesExcelUtils.colLetterFromIndex((int) cols.monthEnd());
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
-                    cell, ModelProdSalesExcelFormula.sumMonthRangeCoerced(first, last, excelRow));
-        } else {
-            ModelProdSalesBlockFormulaWriter.writeDashZero(cell);
-        }
+        // 各项一律 SUM(月列)；公式版/数据版都不得写成常数
+        String first = ModelProdSalesExcelUtils.colLetterFromIndex((int) cols.monthStart());
+        String last = ModelProdSalesExcelUtils.colLetterFromIndex((int) cols.monthEnd());
+        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                cell, ModelProdSalesExcelFormula.sumMonthRangeCoerced(first, last, excelRow));
     }
 
     private static void writeBridgeOtherColumns(Sheet sheet, ModelProdSalesColumnMap cols, int excelRow, ModelProdSalesStyles styles, boolean accent) {
@@ -201,7 +197,7 @@ public final class ModelProdSalesBlockFormulaWriter {
                     ModelProdSalesBlockFormulaWriter.writeBottleneckMaterialFromPlant(sheet, excelRow, year, month, monthCol, weekColFirst, weekColLast, styles, formulaMode, accent, record, plantMasterLayout, plantMasterSheet, plantMasterIndex);
                     continue;
                 }
-                if (itemIdx == 5) {
+                if (itemIdx == ModelProdSalesLayout.ITEM_MODULE_INPUT) {
                     if (useBundle) {
                         // summary bottleneck * Optics yield * Module plant ratio + Optics cycle
                         ModelProdSalesBlockFormulaWriter.writeModuleInputFromBundle(
@@ -209,12 +205,12 @@ public final class ModelProdSalesBlockFormulaWriter {
                                 styles, formulaMode, accent, record, bundleIndex, bundleSheet);
                         continue;
                     }
-                    ModelProdSalesBlockFormulaWriter.writeModuleFlowMonthWeek(sheet, cols, weekAxis, excelRow, blockStartRow0, monthCol, weekColFirst, weekColLast, styles, formulaMode, accent, record, yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex, "\u5149\u5b66", 3, true, null, null, "Optics\u826f\u7387", "Optics \u5468\u671f");
+                    ModelProdSalesBlockFormulaWriter.writeModuleFlowMonthWeek(sheet, cols, weekAxis, excelRow, blockStartRow0, monthCol, weekColFirst, weekColLast, styles, formulaMode, accent, record, yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex, "\u5149\u5b66", ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL, true, null, null, "Optics\u826f\u7387", "Optics \u5468\u671f");
                     continue;
                 }
-                if (itemIdx == 7) {
+                if (itemIdx == ModelProdSalesLayout.ITEM_MODULE_OUTPUT) {
                     // this-sheet module input * Module yield + Module cycle
-                    ModelProdSalesBlockFormulaWriter.writeModuleFlowMonthWeek(sheet, cols, weekAxis, excelRow, blockStartRow0, monthCol, weekColFirst, weekColLast, styles, formulaMode, accent, record, yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex, "Module", 5, false, (ModelProdSalesBundleSheetIndex)(useBundle ? bundleIndex : null), bundleSheet, "Module \u826f\u7387", "Module \u5468\u671f");
+                    ModelProdSalesBlockFormulaWriter.writeModuleFlowMonthWeek(sheet, cols, weekAxis, excelRow, blockStartRow0, monthCol, weekColFirst, weekColLast, styles, formulaMode, accent, record, yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex, "Module", ModelProdSalesLayout.ITEM_MODULE_INPUT, false, (ModelProdSalesBundleSheetIndex)(useBundle ? bundleIndex : null), bundleSheet, "Module \u826f\u7387", "Module \u5468\u671f");
                     continue;
                 }
                 ModelProdSalesBlockFormulaWriter.writeItemMonthFromWeeks(sheet, excelRow, monthCol, weekColFirst, weekColLast, styles, formulaMode, accent);
@@ -287,12 +283,14 @@ public final class ModelProdSalesBlockFormulaWriter {
         ModelProdSalesBundleWeekFactIndex facts = ModelProdSalesBundleWeekFactIndex.of(bundle);
 
         if (!formulaMode) {
-            writeDashZero(monthCell);
             for (int w = 0; w < 4; w++) {
                 Cell weekCell = getOrCreateCell(sheet, excelRow - 1, weekColFirst + w);
                 weekCell.setCellStyle(styles.periodNumeric(accent));
                 writeDashZero(weekCell);
             }
+            // 数据版周可落 0，月格仍必须 SUM(四周)，禁止常数
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                    monthCell, ModelProdSalesExcelFormula.sumMonthWeeks(weekColFirst, weekColLast, excelRow));
             return;
         }
 
@@ -368,11 +366,12 @@ public final class ModelProdSalesBlockFormulaWriter {
     }
 
     private static boolean isEmptyItem(int itemIdx) {
-        return itemIdx == 4 || itemIdx == 6;
+        return itemIdx == ModelProdSalesLayout.ITEM_MODULE_CAPACITY
+                || itemIdx == ModelProdSalesLayout.ITEM_BOTTLENECK_OPTICAL_CAPACITY;
     }
 
     /**
-     * 光学产能 / 模块-产能等手填项：周格先落 0（显示「-」），月列 = SUM(四周)。
+     * 模块-产能等手填项：周格先落 0（显示「-」），月列 = SUM(四周)。
      */
     private static void writeEmptyMonthWeeks(Sheet sheet, ModelProdSalesColumnMap cols, int excelRow, ModelProdSalesStyles styles, boolean accent) {
         List years = cols.getYears();
@@ -444,11 +443,9 @@ public final class ModelProdSalesBlockFormulaWriter {
         }
         Cell monthCell = getOrCreateCell(sheet, excelRow - 1, monthCol);
         monthCell.setCellStyle(styles.periodNumeric(accent));
-        if (formulaMode) {
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(monthCell, ModelProdSalesExcelFormula.sumMonthWeeks(weekColFirst, weekColLast, excelRow));
-        } else {
-            writeDashZero(monthCell);
-        }
+        // 月格始终 SUM(四周)；数据版也不许写常数
+        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                monthCell, ModelProdSalesExcelFormula.sumMonthWeeks(weekColFirst, weekColLast, excelRow));
     }
 
     /**
@@ -583,12 +580,9 @@ public final class ModelProdSalesBlockFormulaWriter {
 
         Cell monthCell = getOrCreateCell(sheet, excelRow - 1, monthCol);
         monthCell.setCellStyle(styles.periodNumeric(accent));
-        if (formulaMode) {
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(monthCell, ModelProdSalesExcelFormula.sumMonthWeeks(
-                    weekColFirst, weekColLast, excelRow));
-        } else {
-            writeDashZero(monthCell);
-        }
+        // 月格始终 SUM(四周)；数据版也不许写常数
+        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                monthCell, ModelProdSalesExcelFormula.sumMonthWeeks(weekColFirst, weekColLast, excelRow));
     }
 
     /**
@@ -732,11 +726,9 @@ public final class ModelProdSalesBlockFormulaWriter {
         }
         Cell monthCell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, monthCol);
         monthCell.setCellStyle(styles.periodNumeric(accent));
-        if (formulaMode) {
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(monthCell, ModelProdSalesExcelFormula.sumMonthWeeks(weekColFirst, weekColLast, excelRow));
-        } else {
-            ModelProdSalesBlockFormulaWriter.writeDashZero(monthCell);
-        }
+        // 月格始终 SUM(四周)；数据版也不许写常数
+        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                monthCell, ModelProdSalesExcelFormula.sumMonthWeeks(weekColFirst, weekColLast, excelRow));
     }
 
     /**
@@ -778,23 +770,11 @@ public final class ModelProdSalesBlockFormulaWriter {
         boolean linked = plantLayout != null && plantSheet != null && record != null && record.hasPlantRatio();
         boolean weekSource = ModelProdSalesBottleneckMaterialPeriod.usesWeekSource((int)year, (int)month);
         String weekSourceCond = ModelProdSalesBottleneckMaterialPeriod.excelWeekSourceCondition((int)year, (int)month);
-        String monthRef = ModelProdSalesExcelUtils.cellRef((int)monthCol, (int)excelRow);
         Cell monthCell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, monthCol);
         monthCell.setCellStyle(styles.periodNumeric(accent));
-        if (formulaMode && linked) {
-            String sumWeeks = ModelProdSalesExcelFormula.sumMonthWeeks(weekColFirst, weekColLast, excelRow);
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(monthCell,
-                    ModelProdSalesBlockFormulaWriter.filterByPlantDpMatch(record, excelRow, sumWeeks));
-        } else if (formulaMode) {
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(monthCell, ModelProdSalesBlockFormulaWriter.filterByPlantDpMatch(record, excelRow, ModelProdSalesExcelFormula.sumMonthWeeks((int)weekColFirst, (int)weekColLast, (int)excelRow)));
-        } else if (linked && weekSource) {
-            ModelProdSalesBlockFormulaWriter.writeNumericOrDash(monthCell, ModelProdSalesBlockFormulaWriter.sumPlantWeekValues(plantLayout, year, month, record, plantSheet, plantIndex));
-        } else if (linked) {
-            double v = ModelProdSalesPlantMasterLinker.monthValue((ModelProdSalesPlantMasterLayout)plantLayout, (String)monthLabel, (ModelProdSalesRecord)record, (Sheet)plantSheet, (ModelProdSalesPlantMasterIndex)plantIndex);
-            ModelProdSalesBlockFormulaWriter.writeNumericOrDash(monthCell, v);
-        } else if (!formulaMode) {
-            ModelProdSalesBlockFormulaWriter.writeDashZero(monthCell);
-        }
+        // 月格始终 SUM(四周)，含已过去的月；不得写成常数、不得因厂别不匹配写成 0
+        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                monthCell, ModelProdSalesExcelFormula.sumMonthWeeks(weekColFirst, weekColLast, excelRow));
         for (int w = 0; w < 4; ++w) {
             int wc = weekColFirst + w;
             String weekLabel = ModelProdSalesLayout.weekHeaderText((int)year, (int)month, (int)w);
@@ -812,7 +792,10 @@ public final class ModelProdSalesBlockFormulaWriter {
                 continue;
             }
             if (formulaMode) {
-                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(weekCell, ModelProdSalesBlockFormulaWriter.filterByPlantDpMatch(record, excelRow, ModelProdSalesExcelFormula.divideMonthToWeek((String)monthRef)));
+                // 无厂别源时周写 0，月仍是 SUM(四周)；禁止回引本表月格造成环引用
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(weekCell,
+                        ModelProdSalesBlockFormulaWriter.filterByPlantDpMatch(
+                                record, excelRow, "0"));
                 continue;
             }
             if (linked && weekSource) {
@@ -821,7 +804,8 @@ public final class ModelProdSalesBlockFormulaWriter {
                 continue;
             }
             if (linked) {
-                double monthVal = ModelProdSalesBlockFormulaWriter.readSameSheetNumeric(sheet, monthCol, excelRow);
+                double monthVal = ModelProdSalesPlantMasterLinker.monthValue(
+                        plantLayout, monthLabel, record, plantSheet, plantIndex);
                 if (Double.isNaN(monthVal) || monthVal == 0.0) {
                     ModelProdSalesBlockFormulaWriter.writeDashZero(weekCell);
                     continue;
@@ -829,7 +813,6 @@ public final class ModelProdSalesBlockFormulaWriter {
                 weekCell.setCellValue(monthVal / 4.0);
                 continue;
             }
-            if (formulaMode) continue;
             ModelProdSalesBlockFormulaWriter.writeDashZero(weekCell);
         }
     }
@@ -848,80 +831,70 @@ public final class ModelProdSalesBlockFormulaWriter {
     }
 
     private static void writeSalesForecastMonthWeek(Sheet sheet, int excelRow, int monthCol, int weekColFirst, int weekColLast, String monthLabel, ModelProdSalesStyles styles, boolean formulaMode, boolean accent, ModelProdSalesRecord record, ModelProdSalesSheetLayout salesForecastLayout, Sheet salesForecastSheet, ModelProdSalesSalesForecastIndex salesForecastIndex, List<Integer> matchRows, String bizCategoryRequired) {
-        boolean linked;
-        Cell monthCell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, monthCol);
-        monthCell.setCellStyle(styles.periodNumeric(accent));
-        boolean bl = linked = salesForecastLayout != null && record != null;
-        if (formulaMode) {
-            String formula = null;
-            if (linked && salesForecastSheet != null) {
-                formula = ModelProdSalesSalesForecastLinker.monthFormula((ModelProdSalesSheetLayout)salesForecastLayout, (String)monthLabel, (ModelProdSalesRecord)record, (Sheet)salesForecastSheet, (ModelProdSalesSalesForecastIndex)salesForecastIndex, matchRows, (String)bizCategoryRequired);
-            }
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(monthCell, ModelProdSalesBlockFormulaWriter.filterByPlantDpMatch(record, excelRow, formula != null ? formula : ModelProdSalesExcelFormula.unlinkedDashFormula()));
-        } else if (linked && salesForecastSheet != null) {
-            double v = ModelProdSalesSalesForecastLinker.monthValue((Sheet)salesForecastSheet, (ModelProdSalesSheetLayout)salesForecastLayout, (ModelProdSalesRecord)record, (String)monthLabel, (ModelProdSalesSalesForecastIndex)salesForecastIndex, matchRows, (String)bizCategoryRequired);
-            ModelProdSalesBlockFormulaWriter.writeNumericOrDash(monthCell, v);
-        } else if (!formulaMode) {
-            ModelProdSalesBlockFormulaWriter.writeDashZero(monthCell);
+        boolean linked = salesForecastLayout != null && record != null && salesForecastSheet != null;
+        // 先写周（引源月÷4），再月 = SUM(四周)；禁止月格写成常数 / 按周是否有数改 0
+        String sourceMonthFormula = null;
+        if (formulaMode && linked) {
+            sourceMonthFormula = ModelProdSalesSalesForecastLinker.monthFormula(
+                    salesForecastLayout, monthLabel, record, salesForecastSheet,
+                    salesForecastIndex, matchRows, bizCategoryRequired);
         }
-        String monthRef = ModelProdSalesExcelUtils.cellRef((int)monthCol, (int)excelRow);
-        for (int wc = weekColFirst; wc <= weekColLast; ++wc) {
+        for (int w = 0; w < 4; ++w) {
+            int wc = weekColFirst + w;
             Cell weekCell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, wc);
             weekCell.setCellStyle(styles.periodNumeric(accent));
             if (formulaMode) {
-                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(weekCell, ModelProdSalesBlockFormulaWriter.filterByPlantDpMatch(record, excelRow, ModelProdSalesExcelFormula.divideMonthToWeek((String)monthRef)));
+                String weekCore = sourceMonthFormula != null
+                        ? ModelProdSalesExcelFormula.divideExprByFour(sourceMonthFormula)
+                        : ModelProdSalesExcelFormula.unlinkedDashFormula();
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(weekCell,
+                        ModelProdSalesBlockFormulaWriter.filterByPlantDpMatch(record, excelRow, weekCore));
                 continue;
             }
-            if (!linked) {
-                ModelProdSalesBlockFormulaWriter.writeDashZero(weekCell);
-                continue;
-            }
-            if (monthCell.getCellType() == CellType.NUMERIC) {
-                double monthVal = monthCell.getNumericCellValue();
-                if (monthVal == 0.0) {
+            if (linked) {
+                double monthVal = ModelProdSalesSalesForecastLinker.monthValue(
+                        salesForecastSheet, salesForecastLayout, record, monthLabel,
+                        salesForecastIndex, matchRows, bizCategoryRequired);
+                if (Double.isNaN(monthVal) || monthVal == 0.0) {
                     ModelProdSalesBlockFormulaWriter.writeDashZero(weekCell);
-                    continue;
+                } else {
+                    weekCell.setCellValue(monthVal / 4.0);
                 }
-                weekCell.setCellValue(monthVal / 4.0);
                 continue;
             }
             ModelProdSalesBlockFormulaWriter.writeDashZero(weekCell);
         }
+        Cell monthCell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, monthCol);
+        monthCell.setCellStyle(styles.periodNumeric(accent));
+        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                monthCell, ModelProdSalesExcelFormula.sumMonthWeeks(weekColFirst, weekColLast, excelRow));
     }
 
     private static void writeItemMonthFromWeeks(Sheet sheet, int excelRow, int monthCol, int weekColFirst, int weekColLast, ModelProdSalesStyles styles, boolean formulaMode, boolean accent) {
-        String monthRef = ModelProdSalesExcelUtils.cellRef((int)monthCol, (int)excelRow);
         for (int wc = weekColFirst; wc <= weekColLast; ++wc) {
             Cell weekCell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, wc);
             weekCell.setCellStyle(styles.periodNumeric(accent));
-            if (formulaMode) {
-                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(weekCell, ModelProdSalesExcelFormula.divideMonthToWeek((String)monthRef));
-                continue;
-            }
             ModelProdSalesBlockFormulaWriter.writeDashZero(weekCell);
         }
         Cell monthCell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, monthCol);
         monthCell.setCellStyle(styles.periodNumeric(accent));
-        if (formulaMode) {
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(monthCell, ModelProdSalesExcelFormula.sumMonthWeeks((int)weekColFirst, (int)weekColLast, (int)excelRow));
-        } else {
-            ModelProdSalesBlockFormulaWriter.writeDashZero(monthCell);
-        }
+        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(monthCell,
+                ModelProdSalesExcelFormula.sumMonthWeeks(weekColFirst, weekColLast, excelRow));
     }
 
     public static void writeBlockAligned(Sheet sheet, ModelProdSalesBundleAlignedLayout aligned, int blockStartRow0, ModelProdSalesStyles styles, boolean formulaMode, ModelProdSalesRecord record, ModelProdSalesBundleSheetIndex bundleIndex, Sheet bundleSheet) {
         if (aligned == null || aligned.isEmpty() || bundleIndex == null || bundleIndex.isEmpty()) {
             return;
         }
-        int blockEndRow0 = blockStartRow0 + 8 - 1;
+        int blockEndRow0 = blockStartRow0 + ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
         ModelProdSalesWeekAxis weekAxis = aligned.weekAxis();
-        for (int itemIdx = 0; itemIdx < 8; ++itemIdx) {
+        for (int itemIdx = 0; itemIdx < ModelProdSalesLayout.ROWS_PER_BLOCK; ++itemIdx) {
             Cell cell;
             boolean accent;
             int excelRow = blockStartRow0 + itemIdx + 1;
-            boolean bl = accent = itemIdx >= 5;
+            boolean bl = accent = itemIdx >= ModelProdSalesLayout.ITEM_MODULE_INPUT;
             if (ModelProdSalesBlockFormulaWriter.isEmptyItem(itemIdx)) {
-                // 光学产能 / 模块-产能：周=0，月在下方按月块写 SUM；对齐布局先落周 0
+                // 模块-产能：周=0，月在下方按月块写 SUM；对齐布局先落周 0
                 for (ModelProdSalesBundleAlignedLayout.DynCol dc : aligned.dynCols()) {
                     cell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, dc.col0());
                     cell.setCellStyle(styles.periodNumeric(accent));
@@ -942,7 +915,7 @@ public final class ModelProdSalesBlockFormulaWriter {
                                 cell,
                                 ModelProdSalesExcelFormula.sumMonthWeeks(weekRange[0], weekRange[1], excelRow));
                     } else {
-                        ModelProdSalesBlockFormulaWriter.writeDashZero(cell);
+                        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, "0");
                     }
                 }
                 continue;
@@ -969,12 +942,16 @@ public final class ModelProdSalesBlockFormulaWriter {
                                 cell,
                                 ModelProdSalesExcelFormula.sumMonthWeeks(weekRange[0], weekRange[1], excelRow));
                     } else {
-                        ModelProdSalesBlockFormulaWriter.writeDashZero(cell);
+                        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, "0");
                     }
                 }
                 continue;
             }
+            // 先写周，再月 = SUM(四周)
             for (ModelProdSalesBundleAlignedLayout.DynCol dc : aligned.dynCols()) {
+                if (dc.isMonth()) {
+                    continue;
+                }
                 cell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, dc.col0());
                 cell.setCellStyle(styles.periodNumeric(accent));
                 if (!formulaMode) {
@@ -983,6 +960,21 @@ public final class ModelProdSalesBlockFormulaWriter {
                 }
                 String formula = ModelProdSalesBlockFormulaWriter.alignedFormulaForItem(sheet, weekAxis, excelRow, blockStartRow0, itemIdx, dc, record, bundleIndex, bundleSheet);
                 ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, formula != null ? formula : ModelProdSalesExcelFormula.unlinkedDashFormula());
+            }
+            for (ModelProdSalesBundleAlignedLayout.DynCol dc : aligned.dynCols()) {
+                if (!dc.isMonth()) {
+                    continue;
+                }
+                cell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, dc.col0());
+                cell.setCellStyle(styles.periodNumeric(accent));
+                int[] weekRange = aligned.weekColsForMonth(dc);
+                if (weekRange != null && weekRange.length == 2) {
+                    ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                            cell, ModelProdSalesExcelFormula.sumMonthWeeks(weekRange[0], weekRange[1], excelRow));
+                } else {
+                    // 找不到四周时也写 0 公式，禁止落常数空月
+                    ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, "0");
+                }
             }
         }
         for (int r = blockStartRow0; r <= blockEndRow0; ++r) {
@@ -997,25 +989,26 @@ public final class ModelProdSalesBlockFormulaWriter {
             return null;
         }
         String label = dc.label();
-        if (itemIdx == 0) {
-            String formula = dc.isWeek() ? bundle.weekFormula(record, "\u9500\u552e\u9884\u6d4b", label) : bundle.monthFormula(record, "\u9500\u552e\u9884\u6d4b", label);
+        if (itemIdx == ModelProdSalesLayout.ITEM_SALES_FORECAST) {
+            String formula = bundle.weekFormula(record, "\u9500\u552e\u9884\u6d4b", label);
             return ModelProdSalesBlockFormulaWriter.filterByPlantDpMatch(record, excelRow, formula != null ? formula : ModelProdSalesExcelFormula.unlinkedDashFormula());
         }
-        if (itemIdx == 3) {
-            String formula = dc.isWeek() ? bundle.weekFormula(record, "\u74f6\u9888\u7269\u6599", label) : bundle.monthFormula(record, "\u74f6\u9888\u7269\u6599", label);
+        if (itemIdx == ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL) {
+            String formula = bundle.weekFormula(record, "\u74f6\u9888\u7269\u6599", label);
             String base = formula != null ? formula : ModelProdSalesExcelFormula.unlinkedDashFormula();
             return ModelProdSalesBlockFormulaWriter.applyOpticsPlantRatio(record, bundle, label, base);
         }
-        if (itemIdx == 2) {
+        if (itemIdx == ModelProdSalesLayout.ITEM_DP_PLAN) {
             String formula = ModelProdSalesBlockFormulaWriter.alignedDpPlanFormula(weekAxis, blockStartRow0, dc, record, bundle, bundleSheet);
             return formula != null ? formula : ModelProdSalesExcelFormula.unlinkedDashFormula();
         }
-        if (itemIdx == 5) {
+        if (itemIdx == ModelProdSalesLayout.ITEM_MODULE_INPUT) {
             return alignedModuleInputFromBundle(weekAxis, dc, record, bundle, bundleSheet);
         }
-        if (itemIdx == 7) {
-            // 模块产出 = 源周模块投入 × 源周 Module 良率（源周按 |Module 周期| 往前）
-            String formula = ModelProdSalesBlockFormulaWriter.alignedModuleFormula(weekAxis, excelRow, blockStartRow0, dc, record, bundle, bundleSheet, 5, "Module \u826f\u7387", "Module \u5468\u671f");
+        if (itemIdx == ModelProdSalesLayout.ITEM_MODULE_OUTPUT) {
+            String formula = ModelProdSalesBlockFormulaWriter.alignedModuleFormula(
+                    weekAxis, excelRow, blockStartRow0, dc, record, bundle, bundleSheet,
+                    ModelProdSalesLayout.ITEM_MODULE_INPUT, "Module \u826f\u7387", "Module \u5468\u671f");
             return formula != null ? formula : ModelProdSalesExcelFormula.unlinkedDashFormula();
         }
         return null;

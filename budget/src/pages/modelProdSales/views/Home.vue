@@ -33,7 +33,7 @@
             type="button"
             class="mps-header-guide-btn mps-page-guide-fab"
             title="操作说明书"
-            @click="openGuide('g-swim')"
+            @click="openGuide('g-fill')"
           >
             操作说明书
           </button>
@@ -806,7 +806,7 @@
           <button
             type="button"
             class="mps-guide-inline"
-            @click="openGuide(activeFlowStep.guideSection || 'g-flow')"
+            @click="openGuide(activeFlowStep.guideSection || 'g-fill')"
           >
             新标签页打开说明书 →
           </button>
@@ -2515,37 +2515,37 @@ const FLOW_DETAIL_META = {
   public: {
     drawerTitle: '一、公共数据',
     drawerLead: '上传公共 PCS（坑位1）供填报按「项目号」匹配；坑位2「5001」可选上传，汇总时原样置末尾。同坑位再传覆盖。',
-    guideSection: 'g-steps'
+    guideSection: 'g-fill'
   },
   master: {
     drawerTitle: '二、项目信息区',
     drawerLead: '上传项目信息后选月，生成并下载「产销填写」模板；也可空表头或汇总版。',
-    guideSection: 'g-steps'
+    guideSection: 'g-fill'
   },
   collect: {
     drawerTitle: '三、生成产销表',
     drawerLead: '点「公式版 / 数据版」：弹窗选目标月并勾选填写 Excel，确认后写入第四步直接生成区（默认公式版）。瓶颈>DP 会标红提醒。',
-    guideSection: 'g-bn-dp'
+    guideSection: 'g-plant'
   },
   export: {
     drawerTitle: '三、生成产销表',
     drawerLead: '点「公式版 / 数据版」弹窗选月并上传 → 写出进入第四步。确认在第五步，多份合并在第六步。',
-    guideSection: 'g-bn-dp'
+    guideSection: 'g-plant'
   },
   output: {
     drawerTitle: '四、产销表存储、上传手改产销表',
     drawerLead: '先选目标月：左看自动表，右可选手改回传；行内「确认」后进入第五步（人+月唯一）。上传手改若瓶颈超限会弹确认框。',
-    guideSection: 'g-bn-dp'
+    guideSection: 'g-plant'
   },
   confirm: {
     drawerTitle: '五、确认产销表',
     drawerLead: '本月每人仅一份已确认。换表或删源须先取消确认。',
-    guideSection: 'g-steps'
+    guideSection: 'g-fill'
   },
   rollup: {
     drawerTitle: '六、产销汇总',
     drawerLead: '管理用户：选月 → 汇总（带公式 / 纯数据）→ 勾选已确认并调序。普通用户可查看终表历史。',
-    guideSection: 'g-rollup'
+    guideSection: 'g-sumrows'
   }
 }
 
@@ -2806,7 +2806,7 @@ function onEmbedParentShellMessage(ev) {
     return
   }
   if (ev.data?.type === 'mps-open-guide') {
-    openGuide(ev.data?.section || 'g-flow')
+    openGuide(ev.data?.section || 'g-fill')
   }
 }
 
@@ -2818,12 +2818,12 @@ const activeFlowStep = computed(() => {
   return null
 })
 
-/** 操作说明书：页内弹窗；泳道图才新开标签 */
+/** 操作说明书：页内弹窗（项目填写 / 分厂表 / 集团汇总） */
 const guideVisible = ref(false)
-const guideSection = ref('g-swim')
+const guideSection = ref('g-fill')
 
-function openGuide(section = 'g-swim') {
-  guideSection.value = section || 'g-swim'
+function openGuide(section = 'g-fill') {
+  guideSection.value = section || 'g-fill'
   guideVisible.value = true
 }
 
@@ -4139,6 +4139,40 @@ async function finishRollupEditedUpload(meta) {
     rollupSelectedFileIds.value = [...rollupSelectedFileIds.value, meta.file_id]
   }
   await patchPageRevisionBaseline(['rollup'])
+  await showFormulaWarningsIfAny(meta?.formula_warnings)
+}
+
+/** 月格/Total 未用公式：仅提示，不阻断 */
+async function showFormulaWarningsIfAny(warnings) {
+  const list = Array.isArray(warnings) ? warnings.filter(Boolean) : []
+  if (!list.length) return
+  const maxShow = 12
+  const items = list.slice(0, maxShow).map((w, i) =>
+    `<li><span class="mps-bn-dp-idx">${i + 1}</span>${escapeMpsHtml(w)}</li>`
+  ).join('')
+  const more = list.length > maxShow
+    ? `<p class="mps-bn-dp-more">另有 ${list.length - maxShow} 处未列出</p>`
+    : ''
+  const html =
+    `<div class="mps-bn-dp-confirm-body">` +
+      `<div class="mps-bn-dp-banner">` +
+        `<div class="mps-bn-dp-banner-title">月格 / Total 建议用公式 · ${list.length} 处</div>` +
+      `</div>` +
+      `<p class="mps-bn-dp-lead">不影响上传。生成时月=SUM(四周)、Total=SUM(各月)；手改可写常数，但汇总列更建议保留公式。</p>` +
+      `<ol class="mps-bn-dp-list">${items}</ol>` +
+      more +
+    `</div>`
+  try {
+    await ElMessageBox.alert(html, '月格/Total 公式提示', {
+      type: 'warning',
+      dangerouslyUseHTMLString: true,
+      confirmButtonText: '知道了',
+      customClass: 'mps-bn-dp-confirm-box',
+      zIndex: MPS_MSGBOX_Z
+    })
+  } catch {
+    /* ignore */
+  }
 }
 
 async function onRollupEditedUpload(event) {
@@ -4197,6 +4231,7 @@ async function confirmRollup() {
       await downloadMetaFile(lastRollupResult.value, { silent: true })
     }
     mpsTip('success', res?.message || '汇总完成')
+    await showFormulaWarningsIfAny(lastRollupResult.value?.formula_warnings)
   } catch (error) {
     await showRollupHeaderOrError(error, '汇总失败')
   } finally {

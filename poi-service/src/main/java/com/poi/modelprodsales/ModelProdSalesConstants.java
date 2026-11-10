@@ -51,7 +51,7 @@ public final class ModelProdSalesConstants {
      */
     public static final String SUMMARY_SHEET_NAME = "汇总";
 
-    /** 集团汇总：在「汇总」基础上多「投产-光学差异」「投产-模块差异」两行 */
+    /** 集团汇总：在「汇总」基础上多插「投产-模块差异」 */
     public static final String GROUP_SUMMARY_SHEET_NAME = "集团汇总";
 
     /** @deprecated 历史 Sheet 名，读取时与 {@link #SUMMARY_SHEET_NAME} 等价 */

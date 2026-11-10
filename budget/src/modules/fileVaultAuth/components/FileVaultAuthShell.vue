@@ -265,6 +265,8 @@ import {
   getUsername,
   isLoggedIn,
   isManager as readIsManager,
+  readLocalAuthSnapshot,
+  subscribeAuthSync,
   AUTH_ALIGN_INTERVAL_MS,
   FV_AUTH_ALIGNED_EVENT,
   FV_AUTH_EXPIRED_EVENT
@@ -378,9 +380,15 @@ function acceptRestoredUser(data, fallbackName = '') {
   authRoleLabel.value =
     data?.roleLabel || (authIsManager.value ? '超级管理员' : '普通用户')
   authAvatarUrl.value = data?.avatarUrl || getAvatarUrl() || ''
-  authPageKeys.value = Array.isArray(data?.pageKeys) ? [...data.pageKeys] : []
-  authRoleIds.value = Array.isArray(data?.roleIds) ? [...data.roleIds] : []
-  authAccessMode.value = String(data?.accessMode || data?.mode || '')
+  if (Array.isArray(data?.pageKeys)) {
+    authPageKeys.value = [...data.pageKeys]
+  }
+  if (Array.isArray(data?.roleIds)) {
+    authRoleIds.value = [...data.roleIds]
+  }
+  if (data?.accessMode != null || data?.mode != null) {
+    authAccessMode.value = String(data?.accessMode || data?.mode || '')
+  }
   if (data?.mustChangePassword) {
     openForcePassword('')
     settleParentAuthWaiters(false)
@@ -977,6 +985,12 @@ async function tryRestoreSession() {
       if (handed && authenticated.value) return true
     }
 
+    // 乐观恢复：本地已有飞书/密码会话时先放行，避免刷新/新标签又跳飞书授权页
+    const local = readLocalAuthSnapshot()
+    if (local && !authenticated.value) {
+      acceptRestoredUser(local)
+    }
+
     const data = await fetchCurrentUser()
     if (seq !== restoreSeq) return false
     acceptRestoredUser(data)
@@ -990,10 +1004,15 @@ async function tryRestoreSession() {
       status === 401 ||
       code === 401 ||
       /请先登录|登录已失|登录已过|未登录/.test(msg)
-    // 仅明确鉴权失败时清 token；网络异常保留本地会话，便于后端恢复后刷新
+    // 仅明确鉴权失败时清 token；网络异常保留本地会话（含乐观恢复），便于后端恢复后刷新
     if (authFail) {
       clearAuth()
+      clearModels()
       if (embedInParent) notifyParentAuthExpired()
+      return false
+    }
+    if (authenticated.value) {
+      return true
     }
     clearModels()
     return false
@@ -1003,6 +1022,27 @@ async function tryRestoreSession() {
       if (!authenticated.value) {
         loadUsernames(true)
       }
+    }
+  }
+}
+
+function onAuthSyncFromOtherTab(ev) {
+  if (sessionRestoring.value) return
+  const type = String(ev?.type || '')
+  if (type === 'clear' || (!isLoggedIn() && authenticated.value)) {
+    clearModels()
+    loadUsernames(true)
+    return
+  }
+  if (!authenticated.value && isLoggedIn()) {
+    const snap = readLocalAuthSnapshot()
+    if (snap) {
+      acceptRestoredUser(snap)
+      fetchCurrentUser()
+        .then((data) => {
+          if (isLoggedIn()) acceptRestoredUser(data)
+        })
+        .catch(() => {})
     }
   }
 }
@@ -1066,6 +1106,8 @@ function ensureGateFonts() {
   document.head.appendChild(link)
 }
 
+let unsubscribeAuthSync = null
+
 onMounted(() => {
   ensureGateFonts()
   if (embedInParent) {
@@ -1077,6 +1119,7 @@ onMounted(() => {
     window.addEventListener(FV_AUTH_EXPIRED_EVENT, onAuthExpiredFromApi)
     window.addEventListener(FV_AUTH_ALIGNED_EVENT, onAuthAligned)
   }
+  unsubscribeAuthSync = subscribeAuthSync(onAuthSyncFromOtherTab)
   loadFeishuLoginStatus()
   // 有本地会话时先转圈校验 /me，成功则进页；失败再弹登录并拉用户列表
   tryRestoreSession()
@@ -1090,6 +1133,10 @@ onUnmounted(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener(FV_AUTH_EXPIRED_EVENT, onAuthExpiredFromApi)
     window.removeEventListener(FV_AUTH_ALIGNED_EVENT, onAuthAligned)
+  }
+  if (typeof unsubscribeAuthSync === 'function') {
+    unsubscribeAuthSync()
+    unsubscribeAuthSync = null
   }
   stopAlignLoop()
   settleParentAuthWaiters(false)

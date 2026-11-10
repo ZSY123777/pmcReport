@@ -84,6 +84,8 @@ public final class ModelProdSalesItemCommentSupport {
                 return "公式计算方式：= SUM(各产销xxxx「瓶颈投产-物料」)\n"
                         + "制程周期：无";
             case ModelProdSalesLayout.ITEM_BOTTLENECK_OPTICAL_CAPACITY:
+                return "公式计算方式：空（显示「-」，可手填）；集团汇总「投产-光学差异」= 本行 − 瓶颈投产-物料\n"
+                        + "制程周期：—";
             case ModelProdSalesLayout.ITEM_MODULE_CAPACITY:
                 return "公式计算方式：空（显示「-」）\n"
                         + "制程周期：—";

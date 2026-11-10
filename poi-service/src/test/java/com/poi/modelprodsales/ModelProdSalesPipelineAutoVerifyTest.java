@@ -23,6 +23,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -68,12 +69,10 @@ class ModelProdSalesPipelineAutoVerifyTest {
         byte[] generated = generateDataS1();
         try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(generated, "pipeline-gen")) {
             Sheet plant = wb.getSheet(ModelProdSalesConstants.plantOutputSheetName(PLANT));
-            Sheet summary = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
             assertNotNull(plant, "应有厂别表 产销" + PLANT);
-            assertNotNull(summary, "应有产销汇总");
+            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), "终表不应有汇总");
 
             assertNoFormulaInDynArea(plant, "厂别表");
-            assertHasFormulaInDynArea(summary, "产销汇总");
             Sheet group = wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
             assertNotNull(group, "应有集团汇总");
             assertHasFormulaInDynArea(group, "集团汇总");
@@ -83,9 +82,6 @@ class ModelProdSalesPipelineAutoVerifyTest {
 
             double sales = numericAt(plant, ModelProdSalesLayout.ITEM_SALES_FORECAST, SALES_WEEK);
             assertEquals(SALES_QTY, sales, 0.51, "销售@" + SALES_WEEK);
-
-            double sumSales = numericAt(summary, ModelProdSalesLayout.ITEM_SALES_FORECAST, SALES_WEEK);
-            assertEquals(SALES_QTY, sumSales, 0.51, "汇总销售");
         }
 
         ModelProdSalesRollupResult rollup = ModelProdSalesRollupEngine.rollup(
@@ -97,11 +93,10 @@ class ModelProdSalesPipelineAutoVerifyTest {
                 String.valueOf(rollup.getWarnings()));
         try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(rollup.getBytes(), "pipeline-rollup")) {
             Sheet plant = wb.getSheet(ModelProdSalesConstants.plantOutputSheetName(PLANT));
-            Sheet summary = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
             assertNotNull(plant);
-            assertNotNull(summary);
+            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+            assertNotNull(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
             assertNoFormulaInDynArea(plant, "汇总后厂别表");
-            assertNoFormulaInDynArea(summary, "汇总后产销汇总");
             assertEquals(EXPECT_DP,
                     numericAtBlock(plant, 0, ModelProdSalesLayout.ITEM_DP_PLAN, EXPECT_LAND), 0.51);
             assertEquals(EXPECT_DP,
@@ -203,7 +198,23 @@ class ModelProdSalesPipelineAutoVerifyTest {
                 }
             }
         }
-        assertEquals(0, formulas, label + " 动态区不应有活公式，实际=" + formulas);
+        // 数据版刻意保留月格/Total 的 SUM；周格应已固化
+        ModelProdSalesColumnMap map = ModelProdSalesLayout.columnMap(YEARS);
+        int weekFormulas = 0;
+        for (int r = start; r <= sheet.getLastRowNum(); r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            for (int c = map.weekStart(); c <= map.weekEnd(); c++) {
+                Cell cell = row.getCell(c);
+                if (cell != null && cell.getCellType() == CellType.FORMULA) {
+                    weekFormulas++;
+                }
+            }
+        }
+        assertEquals(0, weekFormulas, label + " 周区不应有活公式，实际=" + weekFormulas
+                + "（动态区公式含月/Total 保留=" + formulas + "）");
     }
 
     private static void assertHasFormulaInDynArea(Sheet sheet, String label) {

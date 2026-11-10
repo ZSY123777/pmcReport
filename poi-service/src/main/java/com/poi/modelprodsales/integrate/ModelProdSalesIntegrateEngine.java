@@ -313,29 +313,6 @@ public class ModelProdSalesIntegrateEngine {
             }
             try {
             ModelProdSalesStyles sharedStyles = new ModelProdSalesStyles(wb);
-            if (projectRecords != null && !projectRecords.isEmpty()
-                    && bundleIndex != null && !bundleIndex.isEmpty()) {
-                integrateLog.section("生成产销汇总（直链项目汇总）");
-                integrateLog.beginStep("写入产销汇总");
-                String summaryName = ModelProdSalesConstants.SUMMARY_SHEET_NAME;
-                int existing = wb.getSheetIndex(summaryName);
-                if (existing >= 0) {
-                    wb.removeSheetAt(existing);
-                }
-                // 产销汇总先写临时公式（直链项目汇总）；厂别写完后各项再改为 SUM(产销xxxx)
-                ModelProdSalesSheetBuilder.buildOutputSheet(wb, summaryName, years, false, true,
-                        projectRecords, salesForecastLayout, salesForecastSheet, salesForecastIndex,
-                        plantMasterLayout, plantMasterSheet, plantMasterIndex,
-                        yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex,
-                        bundleIndex, bundleSheet, null, sharedStyles);
-                ModelProdSalesIntegrateDiagnostic.logOutputSheet(
-                        wb.getSheet(summaryName), summaryName, years, true, projectRecords);
-                outputSheets.add(summaryName);
-                totalBlocks += projectRecords.size();
-                integrateLog.info("「" + summaryName + "」项目套 " + projectRecords.size()
-                        + "（临时直链「项目汇总」；稍后各项改为 SUM 厂别表）");
-                integrateLog.endStep("写入产销汇总");
-            }
 
             if (plantIds != null && !plantIds.isEmpty()) {
                 integrateLog.section("按厂别写出产销xxxx");
@@ -364,8 +341,7 @@ public class ModelProdSalesIntegrateEngine {
                         String outName = ModelProdSalesConstants.plantOutputSheetName(plantId);
                         totalBlocks += plantRecords.size();
                         integrateLog.info("Sheet「" + outName + "」数据套数：" + plantRecords.size());
-                        // 数据版也先写公式，再固化为数值，保证与公式版打开所见一致
-                        // 产销xxxx：直链「项目汇总」（含投产计划-DP 销售，不经产销汇总，避免环引用）
+                        // 产销xxxx：直链「项目」（含投产计划-DP 销售）
                         ModelProdSalesSheetBuilder.buildOutputSheet(wb, outName, years, false, true,
                                 plantRecords, salesForecastLayout, salesForecastSheet, salesForecastIndex,
                                 plantMasterLayout, plantMasterSheet, plantMasterIndex,
@@ -379,13 +355,14 @@ public class ModelProdSalesIntegrateEngine {
                     ModelProdSalesCrossPlantModuleInputPlan.clear();
                 }
                 integrateLog.endStep("写入各厂别产销 Sheet");
-                integrateLog.beginStep("产销汇总各项改为 SUM 厂别表");
-                ModelProdSalesSummaryModuleRollupSupport.rewriteAllItemRowsFromPlants(
-                        wb, years, projectRecords, records, plantIds, true, integrateLog);
-                integrateLog.endStep("产销汇总各项改为 SUM 厂别表");
-                integrateLog.beginStep("生成集团汇总");
-                ModelProdSalesGroupSummarySupport.buildFromSummary(wb, integrateLog);
-                integrateLog.endStep("生成集团汇总");
+                if (projectRecords != null && !projectRecords.isEmpty()) {
+                    integrateLog.beginStep("生成集团汇总（独立生成，非克隆汇总）");
+                    ModelProdSalesGroupSummarySupport.buildFromPlants(
+                            wb, years, projectRecords, plantIds, sharedStyles, integrateLog);
+                    outputSheets.add(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+                    totalBlocks += projectRecords.size();
+                    integrateLog.endStep("生成集团汇总（独立生成，非克隆汇总）");
+                }
                 int plantSheetCount = 0;
                 for (String n : outputSheets) {
                     if (ModelProdSalesConstants.isPlantOutputSheetName(n)) {
@@ -395,16 +372,19 @@ public class ModelProdSalesIntegrateEngine {
                 integrateLog.stat("plant_sheet_count", plantSheetCount);
             } else if (projectRecords == null || projectRecords.isEmpty()) {
                 integrateLog.section("无项目/厂别数据");
-                integrateLog.info("不生成「产销汇总」「产销xxxx」；裁剪时将月集成保留为「项目汇总」");
+                integrateLog.info("不生成「集团汇总」「产销xxxx」；裁剪时将月集成保留为「项目」");
                 if (writeSample) {
                     integrateLog.info("无上传数据且需样例：仍不生成独立汇总表（样例场景请带源文件）");
                 }
             } else if (plantIds == null || plantIds.isEmpty()) {
                 integrateLog.section("无厂别数据");
-                integrateLog.info("已生成「产销汇总」；不生成「产销xxxx」");
-                integrateLog.beginStep("生成集团汇总");
-                ModelProdSalesGroupSummarySupport.buildFromSummary(wb, integrateLog);
-                integrateLog.endStep("生成集团汇总");
+                integrateLog.beginStep("生成集团汇总（仅项目套骨架）");
+                ModelProdSalesGroupSummarySupport.buildFromPlants(
+                        wb, years, projectRecords, java.util.Collections.<String>emptyList(),
+                        sharedStyles, integrateLog);
+                outputSheets.add(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+                totalBlocks += projectRecords.size();
+                integrateLog.endStep("生成集团汇总（仅项目套骨架）");
             }
             } finally {
                 if (dpPlantContextInstalled) {
@@ -429,10 +409,10 @@ public class ModelProdSalesIntegrateEngine {
             List<String> finalSheets = ModelProdSalesFinalWorkbookTrimSupport.trimToProdSalesAndOutputs(
                     wb, formulaMode, integrateLog);
             integrateLog.endStep("裁剪最终工作簿 Sheet");
-            integrateLog.beginStep("项目/汇总标签色 + 项目隐藏1-12行并冻结表头");
+            integrateLog.beginStep("项目/集团汇总标签色 + 项目隐藏1-12行并冻结表头");
             ModelProdSalesSheetTabColors.applyProjectAndSummary(wb);
             ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(wb);
-            integrateLog.endStep("项目/汇总标签色 + 项目隐藏1-12行并冻结表头");
+            integrateLog.endStep("项目/集团汇总标签色 + 项目隐藏1-12行并冻结表头");
             integrateLog.beginStep("项目瓶颈物料当月及之后周置灰锁定");
             int lockedBottleneck = ModelProdSalesProjectBottleneckRollupSupport.grayLockCurrentAndLaterWeeks(
                     ModelProdSalesConstants.findProjectSummarySheet(wb),
@@ -464,6 +444,11 @@ public class ModelProdSalesIntegrateEngine {
                 ModelProdSalesFormulaValueFlattener.flattenOutputSheets(wb, integrateLog);
                 integrateLog.endStep("数据版：厂别表公式算值并固化为数值（汇总与集团汇总保留公式）");
             }
+
+            // 无论公式版/数据版：厂别月=SUM(四周)、Total=SUM(各月)；5001 不动
+            integrateLog.beginStep("厂别月/Total 强制 SUM（跳过 5001）");
+            ModelProdSalesPlantMonthSumSupport.rewriteAllPlantSheets(wb, integrateLog);
+            integrateLog.endStep("厂别月/Total 强制 SUM（跳过 5001）");
 
             integrateLog.beginStep("输出 xlsx 文件");
             wb.write(bos);

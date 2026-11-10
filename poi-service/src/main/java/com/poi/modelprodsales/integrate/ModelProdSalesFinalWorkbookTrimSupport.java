@@ -17,9 +17,9 @@ import java.util.Set;
  * <ul>
  *   <li>公共数据区 Sheet → 保留</li>
  *   <li>月集成 →「项目」（写公式前已重命名；此处兜底；兼容旧名「项目汇总」）</li>
- *   <li>「产销汇总」= 项目套，各项 = SUM(产销xxxx) → 保留</li>
- *   <li>最终「产销1000」「产销2000」… → 保留；公式直链「项目」</li>
- *   <li>适配器临时三表、误用的合并 Sheet（产销 / 产销+厂别）→ 删除</li>
+ *   <li>「集团汇总」→ 保留（独立生成，非克隆汇总）</li>
+ *   <li>最终「1000」「2000」… → 保留；公式直链「项目」</li>
+ *   <li>「汇总」「PCS_DP_DETAIL」、适配器临时三表、误用的合并 Sheet → 删除</li>
  * </ul>
  */
 public final class ModelProdSalesFinalWorkbookTrimSupport {
@@ -42,7 +42,9 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
         }
         for (int i = wb.getNumberOfSheets() - 1; i >= 0; i--) {
             String name = wb.getSheetName(i);
-            if (ADAPTER_TEMP_SHEETS.contains(name) || isLegacyCombinedPlantSheet(name)) {
+            if (ADAPTER_TEMP_SHEETS.contains(name)
+                    || isLegacyCombinedPlantSheet(name)
+                    || shouldDropFromFinal(name)) {
                 wb.removeSheetAt(i);
             }
         }
@@ -54,10 +56,23 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
             finalNames.add(wb.getSheetName(i));
         }
         if (log != null) {
-            log.info("最终 Sheet（公共 + 项目 + 汇总 + 集团汇总 + 产销xxxx）" + finalNames
+            log.info("最终 Sheet（项目 + 集团汇总 + 产销xxxx；无汇总/PCS_DP_DETAIL）" + finalNames
                     + (formulaMode ? " [公式版·直链项目]" : " [数据版]"));
         }
         return finalNames;
+    }
+
+    /** 终表不再保留「汇总」与 PCS_DP_DETAIL。 */
+    private static boolean shouldDropFromFinal(String name) {
+        if (name == null) {
+            return false;
+        }
+        String t = name.trim();
+        if (ModelProdSalesConstants.isSummarySheetName(t)) {
+            return true;
+        }
+        return ModelProdSalesConstants.sheetNameMatchesSlot(
+                t, ModelProdSalesConstants.SHEET_PCS_DP_DETAIL);
     }
 
     private static void alignProjectSheetToFillTemplate(Workbook wb, ModelProdSalesIntegrateLog log) {
@@ -186,21 +201,20 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
         List<String> publicTail = new ArrayList<>();
         List<String> plantNames = new ArrayList<>();
         boolean hasProject = false;
-        boolean hasPlantRollup = false;
         boolean hasGroupSummary = false;
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             String name = wb.getSheetName(i);
             if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
                 hasProject = true;
-            } else if (ModelProdSalesConstants.isSummarySheetName(name)) {
-                hasPlantRollup = true;
             } else if (ModelProdSalesConstants.isGroupSummarySheetName(name)) {
                 hasGroupSummary = true;
             } else if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                 plantNames.add(name);
             } else if (ModelProdSalesConstants.isPublicTailSheet(name)) {
                 publicTail.add(name);
-            } else {
+            } else if (!ModelProdSalesConstants.isSummarySheetName(name)
+                    && !ModelProdSalesConstants.sheetNameMatchesSlot(
+                    name, ModelProdSalesConstants.SHEET_PCS_DP_DETAIL)) {
                 publicFront.add(name);
             }
         }
@@ -213,12 +227,6 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
         int projectIdx = ModelProdSalesConstants.findProjectSummarySheetIndex(wb);
         if (hasProject && projectIdx >= 0) {
             wb.setSheetOrder(wb.getSheetName(projectIdx), order++);
-        }
-        if (hasPlantRollup) {
-            String summaryName = ModelProdSalesConstants.findSummarySheetName(wb);
-            if (summaryName != null) {
-                wb.setSheetOrder(summaryName, order++);
-            }
         }
         if (hasGroupSummary
                 && wb.getSheetIndex(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) >= 0) {

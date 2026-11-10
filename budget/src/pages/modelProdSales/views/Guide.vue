@@ -22,7 +22,7 @@ const section = computed(() => {
   const q = route.query?.section
   if (typeof q === 'string' && q.trim()) return q.trim()
   const hash = String(route.hash || '').replace(/^#/, '').trim()
-  return hash || 'g-flow'
+  return hash || 'g-fill'
 })
 
 function syncTitle() {
