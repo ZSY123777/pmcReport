@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
 
 final class PpPeriodHeader {
 
@@ -53,11 +54,19 @@ final class PpPeriodHeader {
         return new PpPeriodHeader(colNo, KIND_WEEK, label, periodDate, 0);
     }
 
-    /**
-     * 导入专用：只扫 Excel 第 3 行表头，不认 Total / 月汇总 / 纯序号，只入库周日期（1/8/15/22）。
-     * 导出仍用 {@link PpExportXmlFill} / {@link PpExportSheetStyles} 第 1 行日期带回落，与导入分离。
-     */
     static List<PpPeriodHeader> listImportWeeks(Row headerRow3, int startCol0) {
+        return listImportWeeks(null, 3, startCol0, headerRow3);
+    }
+
+    /**
+     * 导入专用：周列日期与导出 {@link PpDetailExportFormulas#weekDateAtColumn} 对齐（第 3 行 + 日期带回落）。
+     */
+    static List<PpPeriodHeader> listImportWeeks(Sheet sheet, int headerRow1, int startCol0) {
+        Row headerRow3 = sheet == null ? null : sheet.getRow(headerRow1 - 1);
+        return listImportWeeks(sheet, headerRow1, startCol0, headerRow3);
+    }
+
+    private static List<PpPeriodHeader> listImportWeeks(Sheet sheet, int headerRow1, int startCol0, Row headerRow3) {
         if (headerRow3 == null || startCol0 < 0) {
             return List.of();
         }
@@ -66,7 +75,14 @@ final class PpPeriodHeader {
                 startCol0 + IMPORT_WEEK_SCAN_COLS);
         int blankStreak = 0;
         for (int c = startCol0; c < limit; c++) {
-            PpPeriodHeader ph = parseRow3Week(headerRow3.getCell(c), c + 1);
+            if (isNonWeekBandText(headerRow3.getCell(c))) {
+                blankStreak++;
+                if (blankStreak >= 16 && !byCol.isEmpty()) {
+                    break;
+                }
+                continue;
+            }
+            PpPeriodHeader ph = resolveImportWeekAt(sheet, headerRow1, c, headerRow3.getCell(c));
             if (ph == null) {
                 blankStreak++;
                 if (blankStreak >= 16 && !byCol.isEmpty()) {
@@ -78,6 +94,30 @@ final class PpPeriodHeader {
             byCol.put(c + 1, ph);
         }
         return new ArrayList<>(byCol.values());
+    }
+
+    private static boolean isNonWeekBandText(Cell cell) {
+        if (cell == null) {
+            return false;
+        }
+        String text = CellValues.rawCellText(cell).trim();
+        if (text.isEmpty()) {
+            return false;
+        }
+        return YEAR_TOTAL.matcher(text).matches() || CN_MONTH.matcher(text).matches()
+                || BARE_MONTH.matcher(text).matches();
+    }
+
+    private static PpPeriodHeader resolveImportWeekAt(Sheet sheet, int headerRow1, int col0, Cell row3Cell) {
+        LocalDate d = sheet == null ? null : PpDetailExportFormulas.weekDateAtColumn(sheet, headerRow1, col0);
+        if (d != null && isPlanWeekColumn(new PpPeriodHeader(col0 + 1, KIND_WEEK, formatWeekLabel(d), d, 0))) {
+            return new PpPeriodHeader(col0 + 1, KIND_WEEK, formatWeekLabel(d), d, 0);
+        }
+        PpPeriodHeader ph = parseRow3Week(row3Cell, col0 + 1);
+        if (ph != null && ph.importable()) {
+            return ph;
+        }
+        return null;
     }
 
     static PpPeriodHeader parseRow3Week(Cell cell, int colNo) {

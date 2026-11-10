@@ -23,6 +23,7 @@ import {
 } from './quarterlyPptSlideChrome.js'
 import { repairPptxBlob } from './quarterlyPptRepairShapeIds.js'
 import { sortStockKpis } from './applyReportPack.js'
+import { normalizeValueLine } from './valueLineOrder.js'
 import { loadPageBgDataUrl } from './quarterlyPageBg.js'
 
 export { loadPageBgDataUrl }
@@ -321,20 +322,21 @@ function writeFee(slide, pptx, fee, fmt, bg) {
 function writeValue(slide, pptx, value, fmt, bg, noteLines) {
   initSlide(slide, pptx, bg, value?.title, value?.unit)
   const V = L.VALUE
+  const line = normalizeValueLine(value?.line)
 
   /* 折线拉高，少留空白 */
   const lineH = 2.45
   const chartX = V.chartX + 0.02
   const chartW = V.chartW - 0.04
-  addValueLineChart(slide, pptx, value?.line, {
+  addValueLineChart(slide, pptx, line, {
     x: chartX,
     y: V.topY + 0.02,
     w: chartW,
     h: lineH
   })
 
-  const cats = value?.line?.cats || []
-  const series = value?.line?.series || []
+  const cats = line?.cats || []
+  const series = line?.series || []
   if (cats.length && series.length) {
     const thSmall = (text, align = 'center') =>
       tc(text, { bold: true, fill: 'E8EEF3', color: '646464', fontSize: 8, align, border: CELL_BORDER })

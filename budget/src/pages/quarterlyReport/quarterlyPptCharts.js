@@ -21,17 +21,8 @@ const NO_GRID = {
   serGridLine: { style: 'none' }
 }
 
-/** 与 Home.vue feeDistYScale 相同 */
-export function feeDistYScale(blocks) {
-  let peak = 0
-  ;(blocks || []).forEach((block) => {
-    peak = Math.max(peak, Number(block.total) || 0)
-    ;(block.items || []).forEach((it) => {
-      peak = Math.max(peak, Number(it.value) || 0)
-    })
-  })
-  if (peak <= 0) return { max: 100, interval: 20 }
-  const padded = peak * 1.12
+function niceYAxisMax(padded) {
+  if (padded <= 0) return { max: 100, interval: 20 }
   const exp = 10 ** Math.floor(Math.log10(padded))
   const fr = padded / exp
   let nice = 10
@@ -48,6 +39,27 @@ export function feeDistYScale(blocks) {
   else if (iFr > 2.5) iNice = 5
   else if (iFr > 2) iNice = 2
   return { max: yMax, interval: iNice * iExp }
+}
+
+/** 单产品组 Y 轴：贴合本组合计高度，避免四组共用一个顶到 2 万的刻度 */
+export function feeDistYScaleForBlock(block) {
+  let peak = Number(block?.total) || 0
+  ;(block?.items || []).forEach((it) => {
+    peak = Math.max(peak, Number(it.value) || 0)
+  })
+  return niceYAxisMax(peak * 1.06)
+}
+
+/** 多组合一刻度（仅 OPO 等单图复用） */
+export function feeDistYScale(blocks) {
+  let peak = 0
+  ;(blocks || []).forEach((block) => {
+    peak = Math.max(peak, Number(block.total) || 0)
+    ;(block.items || []).forEach((it) => {
+      peak = Math.max(peak, Number(it.value) || 0)
+    })
+  })
+  return niceYAxisMax(peak * 1.06)
 }
 
 function chartType(pptx, name) {
@@ -196,8 +208,6 @@ export function addFeeDistCharts(slide, pptx, blocks, box, fmt) {
   const n = list.length
   const gap = 0.1
   const panelW = (w - gap * (n - 1)) / n
-  const { max: yMax, interval: yInterval } = feeDistYScale(list)
-
   slide.addText('项目分布', {
     x: x + w / 2 - 0.95,
     y: y + 0.04,
@@ -215,9 +225,10 @@ export function addFeeDistCharts(slide, pptx, blocks, box, fmt) {
   list.forEach((block, i) => {
     const bx = x + i * (panelW + gap)
     const items = block.items || []
-    const labels = items.map((it) => String(it.name || '').slice(0, 22))
+    const labels = items.map((it) => String(it.name || ''))
     const values = items.map((it) => Number(it.value) || 0)
     const total = Number(block.total) || 0
+    const { max: yMax, interval: yInterval } = feeDistYScaleForBlock(block)
     /* 四组用同一块绘图区，避免后两组因为坐标轴被挤偏 */
     const chartTop = y + 0.68
     const chartH = h - 0.9

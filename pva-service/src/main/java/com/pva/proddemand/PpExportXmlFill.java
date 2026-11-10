@@ -145,10 +145,6 @@ final class PpExportXmlFill {
         for (Map.Entry<Integer, LocalDate> e : colToDate.entrySet()) {
             dateToCol.putIfAbsent(e.getValue(), e.getKey());
         }
-        LocalDate benchmark = PpUploadVersion.weekPeriodStart(version);
-        if (benchmark == null) {
-            benchmark = PpWeekWindow.today();
-        }
         Map<String, Map<String, Object>> lineCanon = PpProjectLineCanon.index(grouped.meta.values());
         List<Integer> order = PpDetailExportOrder.sortRowNosByPcThenRowNo(grouped.meta);
         List<Map<String, Object>> orderedMetas = new ArrayList<>();
@@ -182,12 +178,10 @@ final class PpExportXmlFill {
             metaOrder.add(exportMeta);
             xml.clearRowColumns(excelRow, firstCol, lastCol);
             writeMeta(xml, excelRow, layout, exportMeta, true);
-            Map<Integer, BigDecimal> qtyByCol = grouped.byCol.getOrDefault(rowNo, Map.of());
             Map<LocalDate, BigDecimal> qtyByDate = grouped.weeks.getOrDefault(rowNo, Map.of());
-            Map<Integer, String> rowNotes = grouped.notesByRowCol.getOrDefault(rowNo, Map.of());
+            Map<LocalDate, String> rowNotes = grouped.notesByDate.getOrDefault(rowNo, Map.of());
             int periodStartCol = layout.itemCol + 2;
             java.util.Set<Integer> manualCols = new java.util.HashSet<>();
-            java.util.Set<Integer> writtenCols = new java.util.HashSet<>();
             for (Map.Entry<LocalDate, BigDecimal> pe : qtyByDate.entrySet()) {
                 Integer col = dateToCol.get(pe.getKey());
                 if (col == null || col < periodStartCol || !weekCols.contains(col)) {
@@ -197,27 +191,11 @@ final class PpExportXmlFill {
                 if (v == null) {
                     continue;
                 }
-                String note = rowNotes.getOrDefault(col, "");
-                LocalDate wd = pe.getKey();
-                boolean past = !wd.isAfter(benchmark);
-                if (shouldWriteDetailWeekDb(exportMeta, scopeMeta, note, past, true)) {
-                    manualCols.add(col);
-                    writtenCols.add(col);
-                    xml.setNumberPreserve(excelRow, col, v);
-                }
-            }
-            for (Map.Entry<Integer, BigDecimal> pe : qtyByCol.entrySet()) {
-                int col = pe.getKey();
-                if (writtenCols.contains(col) || col < periodStartCol || !weekCols.contains(col)) {
+                String note = rowNotes.getOrDefault(pe.getKey(), "");
+                boolean past = PpWeekWindow.isHistoricalWeek(pe.getKey());
+                if (past && v.signum() == 0 && note.isEmpty()) {
                     continue;
                 }
-                BigDecimal v = pe.getValue();
-                if (v == null) {
-                    continue;
-                }
-                String note = rowNotes.getOrDefault(col, "");
-                LocalDate wd = colToDate.get(col);
-                boolean past = wd != null && !wd.isAfter(benchmark);
                 if (shouldWriteDetailWeekDb(exportMeta, scopeMeta, note, past, true)) {
                     manualCols.add(col);
                     xml.setNumberPreserve(excelRow, col, v);
@@ -228,7 +206,7 @@ final class PpExportXmlFill {
                     continue;
                 }
                 LocalDate wd = colToDate.get(col);
-                boolean past = wd != null && !wd.isAfter(benchmark);
+                boolean past = PpWeekWindow.isHistoricalWeek(wd);
                 if (past) {
                     if (!manualCols.contains(col)) {
                         xml.clearDash(excelRow, col);
@@ -253,6 +231,9 @@ final class PpExportXmlFill {
                 if (manuals.get(i).contains(col)) {
                     continue;
                 }
+                if (PpWeekWindow.isHistoricalWeek(colToDate.get(col))) {
+                    continue;
+                }
                 String f = PpModuleInputFormulas.formula(self, col, placed, weekCols);
                 if (f != null) {
                     xml.setFormula(self.excelRow1, col, f);
@@ -269,16 +250,6 @@ final class PpExportXmlFill {
             for (Map.Entry<LocalDate, BigDecimal> pe : wq.entrySet()) {
                 Integer col = dateToCol.get(pe.getKey());
                 if (col == null || !weekCols.contains(col) || xml.hasCell(self.excelRow1, col)) {
-                    continue;
-                }
-                if (pe.getValue() != null) {
-                    xml.setNumberPreserve(self.excelRow1, col, pe.getValue());
-                }
-            }
-            Map<Integer, BigDecimal> qty = grouped.byCol.getOrDefault(srcRowNo, Map.of());
-            for (Map.Entry<Integer, BigDecimal> pe : qty.entrySet()) {
-                int col = pe.getKey();
-                if (!weekCols.contains(col) || xml.hasCell(self.excelRow1, col)) {
                     continue;
                 }
                 if (pe.getValue() != null) {
@@ -384,7 +355,7 @@ final class PpExportXmlFill {
             writeMonthYear(xml, excelRow, HEADER_BETA);
         }
         mergeFrontSequential(xml, DATA_BETA, layout, ordered(grouped.meta));
-        xml.prepareFilter(HEADER_BETA);
+        xml.prepareFilter(HEADER_BETA, layout.joinColStart + 1, layout.itemCol + 1);
         zip.put(sheet.path, xml.toXml().getBytes(StandardCharsets.UTF_8));
     }
 
@@ -1004,6 +975,9 @@ final class PpExportXmlFill {
                 String note = str(r.get("NoteText"));
                 if (!note.isEmpty()) {
                     g.notesByRowCol.computeIfAbsent(rowNo, k -> new LinkedHashMap<>()).put(colNo, note);
+                    if (weekDate != null) {
+                        g.notesByDate.computeIfAbsent(rowNo, k -> new LinkedHashMap<>()).put(weekDate, note);
+                    }
                 }
             }
             BigDecimal qty = dec(detailQty ? r.get("QtyValue") : firstNonNull(r.get("QtyValue"), r.get("YieldValue")));
@@ -1633,6 +1607,13 @@ final class PpExportXmlFill {
             setAutoFilter(headerRow, c0, c1, lastRow());
         }
 
+        void prepareFilter(int headerRow, int firstCol1, int lastCol1) {
+            showAllRows();
+            int c0 = Math.max(1, firstCol1);
+            int c1 = Math.max(c0, lastCol1);
+            setAutoFilter(headerRow, c0, c1, lastRow());
+        }
+
         void setAutoFilter(int headerRow, int firstCol, int lastCol, int lastRow) {
             if (lastCol < firstCol) {
                 lastCol = firstCol;
@@ -2067,6 +2048,7 @@ final class PpExportXmlFill {
         final Map<Integer, Map<String, Object>> meta = new LinkedHashMap<>();
         final Map<Integer, Map<Integer, BigDecimal>> byCol = new LinkedHashMap<>();
         final Map<Integer, Map<Integer, String>> notesByRowCol = new LinkedHashMap<>();
+        final Map<Integer, Map<LocalDate, String>> notesByDate = new LinkedHashMap<>();
         final Map<Integer, Map<LocalDate, BigDecimal>> weeks = new LinkedHashMap<>();
     }
 }

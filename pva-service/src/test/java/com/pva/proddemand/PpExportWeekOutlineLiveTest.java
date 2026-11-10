@@ -31,7 +31,7 @@ class PpExportWeekOutlineLiveTest {
         assumeTrue(row != null);
         String user = String.valueOf(row.get("UploadUser")).trim();
         String ver = String.valueOf(row.get("VersionNo")).trim();
-        byte[] bytes = planService.exportExcel(user, ver, null, "full");
+        byte[] bytes = planService.exportExcel(user, ver, null, null, "full");
         assumeTrue(bytes != null && bytes.length > 10_000);
         int collapsed = PpExportWeekOutline.countCollapsedTargets(bytes);
         assertTrue(collapsed >= 2, "良率和投产明细都应折叠上周之前的周列, actual=" + collapsed);

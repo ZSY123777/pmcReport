@@ -120,7 +120,7 @@ class PpSubmitJsonFromExportLiveTest {
         String pc = String.valueOf(row.get("PC")).trim();
         assumeTrue(!uploadUser.isEmpty() && !versionNo.isEmpty() && !pc.isEmpty());
 
-        byte[] bytes = planService.exportExcel(pc, versionNo, null, "pc");
+        byte[] bytes = planService.exportExcel(pc, versionNo, null, null, "pc");
         assumeTrue(bytes.length > 20_000);
 
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(bytes))) {

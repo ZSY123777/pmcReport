@@ -89,6 +89,12 @@ public class PpSheetBrowser {
     public Map<String, Object> loadSheet(String uploadUser, String versionNo, String sheetKey, String restrictPc,
                                          Integer rowOffset, Integer rowLimit, String keyword,
                                          java.time.LocalDate openFrom) {
+        return loadSheet(uploadUser, versionNo, sheetKey, restrictPc, rowOffset, rowLimit, keyword, openFrom, null);
+    }
+
+    public Map<String, Object> loadSheet(String uploadUser, String versionNo, String sheetKey, String restrictPc,
+                                         Integer rowOffset, Integer rowLimit, String keyword,
+                                         java.time.LocalDate openFrom, String compareVersionNo) {
         ParsedKey key = parseKey(sheetKey);
         Map<String, Object> grid;
         if (key.kind.equals(KIND_BETA)) {
@@ -100,7 +106,7 @@ public class PpSheetBrowser {
         } else if (key.kind.equals(KIND_ACHIEVEMENT)) {
             grid = loadAchievement(uploadUser, versionNo, restrictPc);
         } else if (key.kind.equals(KIND_DIFF)) {
-            grid = loadDiffSheet(uploadUser, versionNo, restrictPc);
+            grid = loadDiffSheet(uploadUser, versionNo, restrictPc, compareVersionNo);
         } else {
             throw new IllegalArgumentException("未知 Sheet：" + sheetKey);
         }
@@ -237,10 +243,11 @@ public class PpSheetBrowser {
         return grid;
     }
 
-    /** 汇总页「较上一版变动差异」：只比 Plan Input，版本日所在月和下一月。 */
+      /** 汇总页「较上一版变动差异」：只比 Plan Input，版本日所在月和下一月。 */
     @SuppressWarnings("unchecked")
-    private Map<String, Object> loadDiffSheet(String uploadUser, String versionNo, String restrictPc) {
-        String prev = PpVersionCompare.resolve(jdbc, uploadUser, versionNo, null);
+    private Map<String, Object> loadDiffSheet(String uploadUser, String versionNo, String restrictPc,
+                                              String compareVersionNo) {
+        String prev = PpVersionCompare.resolve(jdbc, uploadUser, versionNo, compareVersionNo);
         LocalDate from = PpWeekWindow.diffWeekWindowStart();
         LocalDate to = PpWeekWindow.diffWeekWindowEnd();
         Map<String, Object> diff = new PpProdDetailDiff(jdbc).compute(uploadUser, versionNo, prev, restrictPc,

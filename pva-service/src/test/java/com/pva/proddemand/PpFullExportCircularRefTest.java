@@ -32,7 +32,7 @@ class PpFullExportCircularRefTest {
         assumeTrue(row != null);
         String user = String.valueOf(row.get("UploadUser")).trim();
         String ver = String.valueOf(row.get("VersionNo")).trim();
-        byte[] bytes = planService.exportExcel(user, ver, null, "full");
+        byte[] bytes = planService.exportExcel(user, ver, null, null, "full");
         assumeTrue(bytes != null && bytes.length > 10_000);
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(bytes))) {
             List<String> hits = PpExportCircularRefScan.findSuspiciousFormulas(wb);

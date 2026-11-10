@@ -14,10 +14,13 @@ import java.sql.ResultSetMetaData;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.StringJoiner;
 import java.util.concurrent.Executors;
 
@@ -33,9 +36,13 @@ public class QuarterlyReportService {
     private static final int LOCK_BOARD_NETWORK_TIMEOUT_MS = 3_600_000;
 
     private final JdbcTemplate jdbcTemplate;
+    private final QuarterlyReportStockPageSync stockPageSync;
 
-    public QuarterlyReportService(@Qualifier("jdbcTemplate") JdbcTemplate jdbcTemplate) {
+    public QuarterlyReportService(
+            @Qualifier("jdbcTemplate") JdbcTemplate jdbcTemplate,
+            QuarterlyReportStockPageSync stockPageSync) {
         this.jdbcTemplate = jdbcTemplate;
+        this.stockPageSync = stockPageSync;
     }
 
     public void ensureSummaryTable() {
@@ -496,10 +503,43 @@ public class QuarterlyReportService {
     }
 
     public Map<String, Object> lockBoardPreview(String versionNoOpt) {
+        Map<String, Object> out;
         if (versionNoOpt != null && !versionNoOpt.isBlank()) {
-            return buildLockBoardCheckForVersion(versionNoOpt.trim());
+            out = buildLockBoardCheckForVersion(versionNoOpt.trim());
+        } else {
+            out = buildLockBoardCheckAuto();
         }
-        return buildLockBoardCheckAuto();
+        out.put("eligibleVersions", listLockBoardEligibleVersions());
+        return out;
+    }
+
+    /**
+     * 锁板校验涉及的全部按月表都至少有一行数据的 VersionNo 交集（降序）。
+     * 下拉只应展示这些版本；选中其一且预览 canLock 才可锁板。
+     */
+    public List<String> listLockBoardEligibleVersions() {
+        Set<String> intersection = null;
+        for (TableSpec spec : lockBoardCheckSpecs()) {
+            String tableName = spec.getTableName();
+            if (!tableExists(tableName) || !columnExists(tableName, "VersionNo")) {
+                return List.of();
+            }
+            List<String> vers = versionNosWithRows(tableName);
+            if (vers.isEmpty()) {
+                return List.of();
+            }
+            if (intersection == null) {
+                intersection = new LinkedHashSet<>(vers);
+            } else {
+                intersection.retainAll(vers);
+            }
+        }
+        if (intersection == null || intersection.isEmpty()) {
+            return List.of();
+        }
+        List<String> sorted = new ArrayList<>(intersection);
+        sorted.sort(Comparator.reverseOrder());
+        return sorted;
     }
 
     /** 锁板：按统一 MAX 或所选 YYYYMM 跑 PVA_QuarterlyReportSummary_BuildFromPva。 */
@@ -543,6 +583,9 @@ public class QuarterlyReportService {
                             + " 的数据（不用更早月份顶替）；请确认已执行最新 BuildProc.sql。"
                             + (procMeta.isEmpty() ? "" : " InvVersionUsed=" + procMeta.get("InvVersionUsed")));
         }
+        /* 原材料/成品&半成品：消耗规则与分类汇总、库存查询一致（enrich + 规则表） */
+        stockPageSync.syncRaw(month);
+        stockPageSync.syncFg(month);
         Map<String, Object> out = new LinkedHashMap<>(check);
         out.put("summaryRowCount", rowCnt);
         out.put("procRowsInserted", inserted);
@@ -705,12 +748,19 @@ public class QuarterlyReportService {
         return out;
     }
 
+    private List<TableSpec> lockBoardCheckSpecs() {
+        List<TableSpec> specs = new ArrayList<>();
+        for (TableSpec spec : PvaTableRegistry.all().values()) {
+            if (isVersionPartitionedForUpload(spec) && !isLockBoardVersionCheckExcluded(spec)) {
+                specs.add(spec);
+            }
+        }
+        return specs;
+    }
+
     private List<Map<String, Object>> collectLockBoardTableRows(String countAtVersion) {
         List<Map<String, Object>> tables = new ArrayList<>();
-        for (TableSpec spec : PvaTableRegistry.all().values()) {
-            if (!isVersionPartitionedForUpload(spec) || isLockBoardVersionCheckExcluded(spec)) {
-                continue;
-            }
+        for (TableSpec spec : lockBoardCheckSpecs()) {
             String tableName = spec.getTableName();
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("tableKey", spec.getKey());
@@ -788,6 +838,26 @@ public class QuarterlyReportService {
             return n == null ? 0L : n;
         } catch (Exception e) {
             return 0L;
+        }
+    }
+
+    private List<String> versionNosWithRows(String tableName) {
+        String sql = "SELECT LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) AS versionNo "
+                + "FROM dbo." + tableName + " WITH (NOLOCK) "
+                + "GROUP BY VersionNo HAVING COUNT(1) > 0";
+        try {
+            return jdbcTemplate.query(
+                    sql,
+                    ps -> ps.setQueryTimeout(30),
+                    (rs, rowNum) -> {
+                        String v = rs.getString("versionNo");
+                        return v == null ? "" : v.trim();
+                    }).stream()
+                    .filter(v -> v.length() == 6 && v.chars().allMatch(Character::isDigit))
+                    .distinct()
+                    .collect(java.util.stream.Collectors.toList());
+        } catch (Exception e) {
+            return List.of();
         }
     }
 

@@ -5,7 +5,6 @@ import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
-
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -44,7 +43,8 @@ final class PpSummaryFormulas {
         int weekFrom0 = cols[2];
         int headerYear = firstExplicitYear(summary.getRow(SUMMARY_HEADER_ROW_0), weekFrom0);
         String quoted = "'" + detail.getSheetName().replace("'", "''") + "'";
-        String section = null;
+        // 模版上半区常在「非相干产品」标记之前：与明细筛选「取消勾选相干」一致，默认按非相干汇总。
+        String section = "\u975e\u76f8\u5e72";
         String label = "";
         int last = Math.max(summary.getLastRowNum(), SUMMARY_HEADER_ROW_0);
         for (int r = SUMMARY_HEADER_ROW_0; r <= last; r++) {
@@ -66,7 +66,7 @@ final class PpSummaryFormulas {
                 continue;
             }
             String[] key = parseRowKey(label);
-            if (!isPlanOrReal(item) || key == null || section == null) {
+            if (!isPlanOrReal(item) || key == null) {
                 continue;
             }
             Row header = summary.getRow(SUMMARY_HEADER_ROW_0);
@@ -80,7 +80,7 @@ final class PpSummaryFormulas {
                 if (day != null && !PpSummaryReportWindow.contains(day)) {
                     continue;
                 }
-                Integer detailCol1 = day == null ? null : detailWeeks.get(day);
+                Integer detailCol1 = matchDetailWeekColumn(day, detailWeeks);
                 if (detailCol1 == null) {
                     continue;
                 }
@@ -122,12 +122,12 @@ final class PpSummaryFormulas {
             base.append(",").append(proc).append(",\"").append(process.replace("\"", "")).append("\"");
         }
         String all = "SUMIFS(" + base + ")";
-        String coherent = "SUMIFS(" + base + "," + family + ",\"*\u76f8\u5e72*\")-SUMIFS(" + base + ","
-                + family + ",\"*\u975e\u76f8\u5e72*\")";
+        // 与投产逻辑一致：产品组恰为「相干」才归入相干，其它（800G、AOC 等）均为非相干。
+        String coherentOnly = "SUMIFS(" + base + "," + family + ",\"\u76f8\u5e72\")";
         if ("\u76f8\u5e72".equals(section)) {
-            return coherent;
+            return coherentOnly;
         }
-        return all + "-(" + coherent + ")";
+        return all + "-" + coherentOnly;
     }
 
     static String[] parseRowKey(String raw) {
@@ -169,6 +169,30 @@ final class PpSummaryFormulas {
         } catch (DateTimeParseException ex) {
             return null;
         }
+    }
+
+    /** 总结与明细周列对齐（支持 M/D 与 yyyy/M/d 混用）。 */
+    static Integer matchDetailWeekColumn(LocalDate summaryDay, Map<LocalDate, Integer> detailWeeks) {
+        if (summaryDay == null || detailWeeks == null || detailWeeks.isEmpty()) {
+            return null;
+        }
+        Integer exact = detailWeeks.get(summaryDay);
+        if (exact != null) {
+            return exact;
+        }
+        for (Map.Entry<LocalDate, Integer> e : detailWeeks.entrySet()) {
+            LocalDate d = e.getKey();
+            if (d.getYear() == summaryDay.getYear()
+                    && d.getMonthValue() == summaryDay.getMonthValue()
+                    && d.getDayOfMonth() == summaryDay.getDayOfMonth()) {
+                return e.getValue();
+            }
+        }
+        return null;
+    }
+
+    static Map<LocalDate, Integer> detailWeekColumnMap(Sheet detail, int headerRow1) {
+        return weekColumns(detail, headerRow1);
     }
 
     private static Map<LocalDate, Integer> weekColumns(Sheet detail, int headerRow1) {

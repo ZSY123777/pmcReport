@@ -692,6 +692,30 @@ final class QuarterlyReportPackBuilder {
         return legacyText;
     }
 
+    /** 季度标签 Y25/Q4 → 时间升序（页面/PPT 最左最旧） */
+    private static int quarterLabelSortKey(String label) {
+        if (label == null) {
+            return 0;
+        }
+        String s = label.trim();
+        Matcher m = Pattern.compile("^Y(\\d{2,4})/Q([1-4])$", Pattern.CASE_INSENSITIVE).matcher(s);
+        if (!m.find()) {
+            return 0;
+        }
+        int y = Integer.parseInt(m.group(1));
+        if (y < 100) {
+            y += 2000;
+        }
+        int q = Integer.parseInt(m.group(2));
+        return y * 10 + q;
+    }
+
+    private static List<String> sortQuarterCats(List<String> labels) {
+        List<String> out = new ArrayList<>(labels);
+        out.sort(Comparator.comparingInt(QuarterlyReportPackBuilder::quarterLabelSortKey));
+        return out;
+    }
+
     private static Map<String, Object> parseLineSeries(List<Map<String, Object>> rows) {
         Map<String, String> colors = Map.of("库存", "#216BA5", "WIP", "#EEA512", "OPO", "#77A241");
         List<String> cats = null;
@@ -710,7 +734,7 @@ final class QuarterlyReportPackBuilder {
                 }
             }
             if (cats == null) {
-                cats = new ArrayList<>(points.keySet());
+                cats = sortQuarterCats(new ArrayList<>(points.keySet()));
             }
             List<Long> data = new ArrayList<>();
             for (String c : cats) {

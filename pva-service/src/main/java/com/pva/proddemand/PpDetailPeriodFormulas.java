@@ -35,11 +35,21 @@ final class PpDetailPeriodFormulas {
     static void writeMissingFormulas(Sheet sheet, PpSheetLayout layout, int excelRow1, Map<String, Object> meta,
                                       java.util.Collection<Integer> weekCols1Based,
                                       java.util.Set<Integer> manualCols1Based) {
+        writeMissingFormulas(sheet, layout, excelRow1, meta, weekCols1Based, manualCols1Based, null);
+    }
+
+    static void writeMissingFormulas(Sheet sheet, PpSheetLayout layout, int excelRow1, Map<String, Object> meta,
+                                      java.util.Collection<Integer> weekCols1Based,
+                                      java.util.Set<Integer> manualCols1Based,
+                                      java.util.Map<Integer, java.time.LocalDate> colToDate) {
         if (sheet == null || layout == null || weekCols1Based == null) {
             return;
         }
         for (int col1 : weekCols1Based) {
             if (manualCols1Based != null && manualCols1Based.contains(col1)) {
+                continue;
+            }
+            if (colToDate != null && PpWeekWindow.isHistoricalWeek(colToDate.get(col1))) {
                 continue;
             }
             String f = defaultFormula(layout, excelRow1, col1, meta);

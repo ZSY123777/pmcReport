@@ -1,5 +1,7 @@
 /** 将 /quarterly-report/pack 合并进页面 slide 对象（保留 mock 缺省字段） */
 
+import { normalizeValueLine } from './valueLineOrder'
+
 function hasItems(arr) {
   return Array.isArray(arr) && arr.length > 0
 }
@@ -20,10 +22,10 @@ function fgSplitTitle(name, sum) {
 
 function mergeLine(current, incoming) {
   if (!incoming || !hasItems(incoming.cats)) return current
-  return {
+  return normalizeValueLine({
     cats: incoming.cats,
     series: hasItems(incoming.series) ? incoming.series : current?.series || []
-  }
+  })
 }
 
 /** 与 PPT 模板一致：Total / 账龄 / 无法消耗 / 缓慢消耗 / 正常消耗 */

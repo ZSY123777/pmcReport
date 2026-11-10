@@ -5,6 +5,8 @@ import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.DateUtil;
 import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.xssf.usermodel.XSSFCell;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.STCellType;
 
 import java.math.BigDecimal;
 import java.sql.Date;
@@ -85,6 +87,186 @@ public final class CellValues {
             return "";
         }
         return FORMATTER.formatCellValue(cell).trim();
+    }
+
+    /** 数量列入库：数值格读显示；公式格只读 xlsx 内公式结果缓存，禁止 POI 整条引用链重算。 */
+    public static BigDecimal decimalQty(Cell cell) {
+        if (cell == null) {
+            return null;
+        }
+        if (cell.getCellType() == CellType.FORMULA) {
+            return decimalQtyFromFormulaCache(cell);
+        }
+        return decimalQtyFromPlainCell(cell);
+    }
+
+    /**
+     * 历史周投产数量入库：只认格子显示（与肉眼所见一致）。
+     * 空白 / “-” 不入库，不读公式缓存 &lt;v&gt;（避免公式链残留 140、180 等未展示数）。
+     */
+    public static BigDecimal pastWeekImportQty(Cell cell) {
+        if (cell == null || cell.getCellType() == CellType.BLANK) {
+            return null;
+        }
+        String shown = displayCellText(cell);
+        boolean blankShow = isBlankQtyDisplay(shown);
+        if (cell.getCellType() == CellType.FORMULA) {
+            if (xssfFormulaStringResultEmpty(cell)) {
+                return null;
+            }
+            CellType cached = cell.getCachedFormulaResultType();
+            if (cached == CellType.BLANK || cached == CellType.ERROR) {
+                return null;
+            }
+            if (cached == CellType.STRING) {
+                String s = cell.getStringCellValue();
+                if (s == null || s.trim().isEmpty()) {
+                    return null;
+                }
+                return parseDecimalQtyText(s);
+            }
+            // 显示为空时，不信 NUMERIC / &lt;v&gt; 残留（如 5、180）
+            if (blankShow) {
+                return null;
+            }
+            BigDecimal raw = rawQtyBehindDisplay(cell);
+            if (raw != null) {
+                return raw;
+            }
+            return parseDecimalQtyText(shown);
+        }
+        if (blankShow) {
+            return null;
+        }
+        BigDecimal rawPlain = rawQtyBehindDisplay(cell);
+        if (rawPlain != null) {
+            return rawPlain;
+        }
+        BigDecimal fromDisplay = parseDecimalQtyText(shown);
+        if (fromDisplay != null) {
+            return fromDisplay;
+        }
+        return decimalQtyFromPlainCell(cell);
+    }
+
+    /** 显示不是空时，入库用文件里的原始数（3.2、53.1），不用整数格式化后的显示。 */
+    private static BigDecimal rawQtyBehindDisplay(Cell cell) {
+        if (!(cell instanceof XSSFCell)) {
+            return null;
+        }
+        CellType type = cell.getCellType();
+        if (type == CellType.FORMULA) {
+            CellType cached = cell.getCachedFormulaResultType();
+            if (cached != CellType.NUMERIC) {
+                return null;
+            }
+        } else if (type != CellType.NUMERIC) {
+            return null;
+        }
+        try {
+            if (DateUtil.isCellDateFormatted(cell)) {
+                return null;
+            }
+        } catch (RuntimeException ex) {
+            return null;
+        }
+        org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCell ct = ((XSSFCell) cell).getCTCell();
+        if (ct != null && ct.isSetV()) {
+            BigDecimal fromV = parseDecimalQtyText(ct.getV());
+            if (fromV != null) {
+                return fromV;
+            }
+        }
+        try {
+            return BigDecimal.valueOf(cell.getNumericCellValue());
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static boolean isBlankQtyDisplay(String shown) {
+        if (shown == null) {
+            return true;
+        }
+        String t = shown.trim();
+        return t.isEmpty() || "-".equals(t);
+    }
+
+    private static boolean xssfFormulaStringResultEmpty(Cell cell) {
+        if (!(cell instanceof XSSFCell) || cell.getCellType() != CellType.FORMULA) {
+            return false;
+        }
+        org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCell ct =
+                ((XSSFCell) cell).getCTCell();
+        if (ct == null || !ct.isSetT()) {
+            return false;
+        }
+        if (ct.getT() != STCellType.STR) {
+            return false;
+        }
+        String v = ct.isSetV() ? ct.getV() : "";
+        return v == null || v.isEmpty();
+    }
+
+    /** 导出读公式格：优先文件内 &lt;v&gt;，再显示（不重算整链）。 */
+    public static BigDecimal decimalQtyFromFormulaCache(Cell cell) {
+        if (cell == null || cell.getCellType() != CellType.FORMULA) {
+            return null;
+        }
+        BigDecimal fromFileV = formulaCachedVFromFile(cell);
+        if (fromFileV != null) {
+            return fromFileV;
+        }
+        BigDecimal fromDisplay = parseDecimalQtyText(displayCellText(cell));
+        if (fromDisplay != null) {
+            return fromDisplay;
+        }
+        if (cell.getCachedFormulaResultType() == CellType.STRING) {
+            return parseDecimalQtyText(cell.getStringCellValue());
+        }
+        return null;
+    }
+
+    private static BigDecimal decimalQtyFromPlainCell(Cell cell) {
+        BigDecimal fromDisplay = parseDecimalQtyText(displayCellText(cell));
+        if (fromDisplay != null) {
+            return fromDisplay;
+        }
+        CellType type = resultType(cell);
+        if (type == CellType.NUMERIC && !DateUtil.isCellDateFormatted(cell)) {
+            return BigDecimal.valueOf(cell.getNumericCellValue());
+        }
+        return parseDecimalQtyText(rawString(cell));
+    }
+
+    private static BigDecimal formulaCachedVFromFile(Cell cell) {
+        if (!(cell instanceof XSSFCell)) {
+            return null;
+        }
+        XSSFCell x = (XSSFCell) cell;
+        if (!x.getCTCell().isSetV()) {
+            return null;
+        }
+        String v = x.getCTCell().getV();
+        if (v == null || v.isEmpty()) {
+            return null;
+        }
+        return parseDecimalQtyText(v);
+    }
+
+    private static BigDecimal parseDecimalQtyText(String text) {
+        if (text == null) {
+            return null;
+        }
+        String normalized = text.replace(",", "").trim();
+        if (normalized.isEmpty() || "-".equals(normalized)) {
+            return null;
+        }
+        try {
+            return new BigDecimal(normalized);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     public static String headerText(Cell cell) {

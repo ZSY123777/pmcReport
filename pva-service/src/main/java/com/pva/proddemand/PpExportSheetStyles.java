@@ -54,13 +54,16 @@ final class PpExportSheetStyles {
         applyDetailSheet(sheet, layout, headerRow1, dataStart1, dataEnd1, lastCol1, null);
     }
 
+    /** 与上传表一致：显示成整数（含 0 显示为 -），格子里仍是 8.5、110.925 这类实际数。 */
+    static final String QTY_INTEGER_DISPLAY_FORMAT = "_ * #,##0_ ;_ * \\-#,##0_ ;_ * \"-\"??_ ;_ @_ ";
+
     /** 公式格写入后仍保持数量列「显示为整数、值为原小数」的 Excel 格式。 */
     static void applyPeriodQtyIntegerFormat(Sheet sheet, PpSheetLayout layout, int dataStart1, int dataEnd1) {
         if (sheet == null || layout == null || dataEnd1 < dataStart1) {
             return;
         }
         Workbook wb = sheet.getWorkbook();
-        short intQtyFmt = wb.createDataFormat().getFormat("#,##0;-#,##0;\"-\"");
+        short intQtyFmt = wb.createDataFormat().getFormat(QTY_INTEGER_DISPLAY_FORMAT);
         int periodStart0 = layout.itemCol + 1;
         int colEnd = Math.min(260, periodStart0 + 200);
         Map<Short, CellStyle> byFmt = new HashMap<>();
@@ -139,7 +142,7 @@ final class PpExportSheetStyles {
             applyDetailRollupBandStyle(sheet, layout, headerRow1, dataStart1, dataEnd1, versionNo);
         }
         ensureDetailDataBottomEdge(sheet, dataEnd1, c0, c1);
-        applyAutoFilter(sheet, headerRow1 - 1, dataEnd1 - 1, c0, c1 - 1);
+        applyMetaAutoFilter(sheet, layout, headerRow1 - 1, dataEnd1 - 1);
     }
 
     /** 个人导出：最后一周右侧的月 Total / 年 Total 列清掉表头与数据。 */
@@ -556,7 +559,7 @@ final class PpExportSheetStyles {
             outlineProcessCycle(sheet, layout, dataStart1, dataEnd1);
         }
         writeYearTotalFormulas(sheet, headerRow1, dataStart1, dataEnd1);
-        applyAutoFilter(sheet, headerRow1 - 1, dataEnd1 - 1, 0, c1 - 1);
+        applyMetaAutoFilter(sheet, layout, headerRow1 - 1, dataEnd1 - 1);
     }
 
     static void applyBetaSheet(Sheet sheet, int headerRow1, int dataStart1, int dataEnd1, int lastCol1) {
@@ -595,7 +598,7 @@ final class PpExportSheetStyles {
         relaxRowHeights(sheet, headerRow1, dataEnd1);
         ensureMerge(sheet, 0, 1, 4, 13);
         ensureDetailDataBottomEdge(sheet, dataEnd1, 0, c1);
-        applyAutoFilter(sheet, headerRow1 - 1, dataEnd1 - 1, 0, c1 - 1);
+        applyYieldAutoFilter(sheet, headerRow1, dataEnd1 - 1);
         if (personalWeeksOnly) {
             int keepCol0 = avgCol0 >= 0 ? avgCol0 : findHeaderCol(sheet, headerRow1, "Item");
             scrubPersonalNonWeekColumns(sheet, headerRow1, dataStart1, dataEnd1, keepCol0);
@@ -783,7 +786,7 @@ final class PpExportSheetStyles {
                                     int colStart0, int colEndExclusive) {
         Workbook wb = sheet.getWorkbook();
         Map<String, CellStyle> cache = new HashMap<>();
-        short intQtyFmt = wb.createDataFormat().getFormat("#,##0;-#,##0;\"-\"");
+        short intQtyFmt = wb.createDataFormat().getFormat(QTY_INTEGER_DISPLAY_FORMAT);
         int itemCol0 = layout == null ? findHeaderCol(sheet, headerRow1, "Item") : layout.itemCol;
         int periodStart0 = layout != null ? layout.itemCol + 1 : (itemCol0 >= 0 ? itemCol0 + 1 : colStart0);
         int colEnd = Math.min(colEndExclusive, 260);
@@ -1791,7 +1794,7 @@ final class PpExportSheetStyles {
         int baseYear = PpVersionPeriodLayout.fromVersion(versionNo).baseYear;
         Workbook wb = sheet.getWorkbook();
         short textFmt = wb.createDataFormat().getFormat("@");
-        short intQtyFmt = wb.createDataFormat().getFormat("#,##0;-#,##0;\"-\"");
+        short intQtyFmt = wb.createDataFormat().getFormat(QTY_INTEGER_DISPLAY_FORMAT);
         Map<String, CellStyle> headerCache = new HashMap<>();
         Map<String, CellStyle> bodyCache = new HashMap<>();
         Row headerRow = sheet.getRow(headerRow1 - 1);
@@ -2244,6 +2247,30 @@ final class PpExportSheetStyles {
         for (int i = ct.sizeOfConditionalFormattingArray() - 1; i >= 0; i--) {
             ct.removeConditionalFormatting(i);
         }
+    }
+
+    /** 筛选只覆盖 Join～Item 维度列；包含周/月列时 Excel 筛选会极慢。 */
+    static void applyMetaAutoFilter(Sheet sheet, PpSheetLayout layout, int headerRow0, int lastRow0) {
+        if (sheet == null || layout == null || lastRow0 < headerRow0) {
+            return;
+        }
+        int c0 = Math.max(0, layout.joinColStart);
+        int c1 = Math.max(c0, layout.itemCol);
+        applyAutoFilter(sheet, headerRow0, lastRow0, c0, c1);
+    }
+
+    static void applyYieldAutoFilter(Sheet sheet, int headerRow1, int lastRow0) {
+        if (sheet == null || lastRow0 < headerRow1 - 1) {
+            return;
+        }
+        int itemCol = findHeaderCol(sheet, headerRow1, "Item");
+        if (itemCol < 0) {
+            itemCol = findHeaderCol(sheet, headerRow1, "AVG");
+        }
+        if (itemCol < 0) {
+            itemCol = 12;
+        }
+        applyAutoFilter(sheet, headerRow1 - 1, lastRow0, 0, itemCol);
     }
 
     static void applyAutoFilter(Sheet sheet, int headerRow0, int lastRow0, int firstCol0, int lastCol0) {

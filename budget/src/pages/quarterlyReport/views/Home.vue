@@ -103,11 +103,11 @@
                   <thead>
                     <tr>
                       <th class="name-col" />
-                      <th v-for="c in (value.line?.cats || [])" :key="c">{{ c }}</th>
+                      <th v-for="c in valueLineDisplay.cats" :key="c">{{ c }}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="s in (value.line?.series || [])" :key="s.name">
+                    <tr v-for="s in valueLineDisplay.series" :key="s.name">
                       <td class="name-col" :style="{ color: s.color }">{{ s.name }}</td>
                       <td v-for="(v, idx) in s.data" :key="idx">{{ fmt(v) }}</td>
                     </tr>
@@ -192,19 +192,22 @@
                 <div class="opo-detail-row">
                   <div class="opo-block-title">主要分布：</div>
                   <div class="opo-table-shell">
-                      <table class="ppt-table opo-dist-table">
+                      <table
+                        class="ppt-table opo-dist-table"
+                        :style="{ '--opo-body-rows': Math.max((opo.table || []).length, 1) }"
+                      >
                         <thead>
                           <tr>
-                            <th class="tl">是否策略</th>
-                            <th class="tl">品类</th>
+                            <th>是否策略</th>
+                            <th>品类</th>
                             <th>金额（万元）</th>
                           </tr>
                         </thead>
                         <tbody>
                           <tr v-for="(row, idx) in opo.table" :key="idx">
-                            <td v-if="idx === 0" class="tl opo-strategy-cell" :rowspan="3">策略 98%</td>
-                            <td v-if="idx === 3" class="tl opo-strategy-cell" :rowspan="5">非策略 2%</td>
-                            <td class="tl">{{ row.category }}</td>
+                            <td v-if="idx === 0" class="opo-strategy-cell" :rowspan="3">策略 98%</td>
+                            <td v-if="idx === 3" class="opo-strategy-cell" :rowspan="5">非策略 2%</td>
+                            <td>{{ row.category }}</td>
                             <td class="col-amt">{{ fmt(row.amount) }}</td>
                           </tr>
                         </tbody>
@@ -217,18 +220,28 @@
               </div>
             </div>
             <div class="opo-bar-panel">
-              <div ref="opoBar" class="opo-bar-chart" />
-              <div class="opo-bar-grid-wrap">
+              <div class="opo-bar-plot">
+                <div ref="opoBar" class="opo-bar-chart" />
                 <table class="opo-bar-grid">
+                  <colgroup>
+                    <col class="opo-bar-col-stub" />
+                    <col
+                      v-for="(_, i) in (opo.topBar?.cats || [])"
+                      :key="'col' + i"
+                    />
+                  </colgroup>
                   <tbody>
                     <tr>
+                      <th class="opo-bar-grid-stub">品类</th>
                       <th
                         v-for="(c, i) in (opo.topBar?.cats || [])"
                         :key="'h' + i"
-                        class="tl"
                       >{{ c.replace(/\n/g, ' ') }}</th>
                     </tr>
                     <tr>
+                      <th class="opo-bar-grid-stub opo-bar-amt-head">
+                        <span class="opo-bar-legend" aria-hidden="true" />金额
+                      </th>
                       <td v-for="(v, i) in (opo.topBar?.vals || [])" :key="'v' + i">{{ fmt(v) }}</td>
                     </tr>
                   </tbody>
@@ -422,9 +435,11 @@ import {
   wipSlide
 } from '../mockData'
 import { buildOpoBarOption, buildOpoPieOption } from '../opoChartOptions'
+import { normalizeValueLine } from '../valueLineOrder'
 import { fetchReportPack } from '../api/quarterlyReport'
 import { buildEditableQuarterlyPpt, savePptxBlob } from '../exportQuarterlyPptStructured'
 import { applyReportPackToSlides } from '../applyReportPack'
+import { feeDistYScaleForBlock } from '../quarterlyPptCharts'
 import { QUARTERLY_PAGE_BG_URL } from '../quarterlyPageBg.js'
 
 const REPORT_BUDGET_YEAR = 2026
@@ -492,6 +507,9 @@ export default {
         .split(/[；;]/)
         .map((s) => s.trim())
         .filter(Boolean)
+    },
+    valueLineDisplay() {
+      return normalizeValueLine(this.value?.line || { cats: [], series: [] })
     },
     tabs() {
       return TABS
@@ -745,34 +763,36 @@ export default {
       })
       this.renderFeeDist()
     },
-    /** 项目分布 Y 轴：按各组合计/柱顶数据取整，避免硬编码 11800 把柱压扁 */
-    feeDistYScale(blocks) {
-      let peak = 0
-      blocks.forEach((block) => {
-        peak = Math.max(peak, Number(block.total) || 0)
-        ;(block.items || []).forEach((it) => {
-          peak = Math.max(peak, Number(it.value) || 0)
-        })
+    /** 项目分布 X 轴：按空格/斜杠断行，避免竖排溢出 */
+    feeDistAxisLabel(name) {
+      const s = String(name || '').replace(/\s+/g, ' ').trim()
+      if (!s) return ''
+      if (s.length <= 12) return s
+      const tokens = s.split(/(\s+|\/|&)/).filter((t) => t && !/^\s+$/.test(t))
+      const lines = []
+      let line = ''
+      const pushLine = () => {
+        if (line) lines.push(line)
+        line = ''
+      }
+      const maxPerLine = 14
+      tokens.forEach((tok) => {
+        if (tok === '/' || tok === '&') {
+          if (line) pushLine()
+          line = tok === '/' ? '/' : '&'
+          return
+        }
+        const sep = line && !line.endsWith('/') && !line.endsWith('&') ? ' ' : ''
+        const candidate = `${line}${sep}${tok}`
+        if (candidate.length > maxPerLine && line) {
+          pushLine()
+          line = tok
+        } else {
+          line = candidate
+        }
       })
-      if (peak <= 0) return { max: 100, interval: 20 }
-      const padded = peak * 1.12
-      const exp = 10 ** Math.floor(Math.log10(padded))
-      const fr = padded / exp
-      let nice = 10
-      if (fr <= 1) nice = 1
-      else if (fr <= 2) nice = 2
-      else if (fr <= 2.5) nice = 2.5
-      else if (fr <= 5) nice = 5
-      const yMax = nice * exp
-      const rawInterval = yMax / 5
-      const iExp = 10 ** Math.floor(Math.log10(Math.max(rawInterval, 1)))
-      const iFr = rawInterval / iExp
-      let iNice = 1
-      if (iFr > 5) iNice = 10
-      else if (iFr > 2.5) iNice = 5
-      else if (iFr > 2) iNice = 2
-      const interval = iNice * iExp
-      return { max: yMax, interval }
+      pushLine()
+      return lines.length ? lines.join('\n') : s
     },
     /** PPT 项目分布：整图四组，蓝合计底块 + 橙项目柱 + 双 Y 轴 */
     renderFeeDist() {
@@ -788,13 +808,19 @@ export default {
       chart.resize()
       const cw = chart.getWidth() || el.clientWidth || 1
       const ch = chart.getHeight() || el.clientHeight || 1
-      const { max: yMax, interval: yInterval } = this.feeDistYScale(blocks)
       const gap = 0.8
       const edge = 2.6
       const usable = 100 - edge * 2 - gap * (n - 1)
       const w = usable / n
-      const gridTop = Math.max(48, Math.round(ch * 0.1))
-      const gridBottom = Math.max(92, Math.round(ch * 0.28))
+      let maxLabelLines = 2
+      blocks.forEach((block) => {
+        ;(block.items || []).forEach((it) => {
+          const lines = this.feeDistAxisLabel(it.name).split('\n').length
+          if (lines > maxLabelLines) maxLabelLines = lines
+        })
+      })
+      const gridTop = Math.max(46, Math.round(ch * 0.09))
+      const gridBottom = Math.max(76, Math.min(Math.round(ch * 0.4), 24 + maxLabelLines * 13))
       const grids = []
       const xAxes = []
       const yAxes = []
@@ -836,6 +862,7 @@ export default {
         const right = 100 - left - w
         const last = block.items.length - 1
         const labelCount = (block.items || []).length
+        const { max: yMax, interval: yInterval } = feeDistYScaleForBlock(block)
         grids.push({
           left: `${left}%`,
           right: `${right}%`,
@@ -851,15 +878,17 @@ export default {
           axisLine: { lineStyle: { color: '#C8D0D8' } },
           axisLabel: {
             interval: 0,
-            rotate: 90,
-            fontSize: labelCount >= 5 ? 7 : 8,
+            rotate: 0,
+            fontSize: 7,
+            lineHeight: 11,
             color: '#7A8694',
-            margin: 4,
-            hideOverlap: true,
-            align: 'right',
-            verticalAlign: 'middle',
-            width: labelCount >= 5 ? 58 : 48,
-            overflow: 'truncate'
+            margin: 10,
+            hideOverlap: false,
+            align: 'center',
+            verticalAlign: 'top',
+            overflow: 'truncate',
+            width: Math.max(36, Math.round((cw * w) / 100 / Math.max(labelCount, 1) - 4)),
+            formatter: (val) => this.feeDistAxisLabel(val)
           }
         })
         const showY = i === 0 || i === n - 1
@@ -974,7 +1003,7 @@ export default {
     renderValue() {
       const chart = this.ensureChart('valueLine', this.$refs.valueLine)
       if (!chart) return
-      const line = this.value.line || { cats: [], series: [] }
+      const line = this.valueLineDisplay
       chart.setOption({
         color: (line.series || []).map((s) => s.color),
         legend: {
@@ -1160,7 +1189,7 @@ export default {
         const pptx = await buildEditableQuarterlyPpt({
           slides: {
             fee: this.fee,
-            value: this.value,
+            value: { ...this.value, line: this.valueLineDisplay },
             opo: this.opo,
             raw: this.raw,
             fg: this.fg,
@@ -2108,8 +2137,10 @@ export default {
   min-height: 0;
   min-width: 0;
   max-width: 100%;
-  position: relative;
-  overflow: hidden;
+  padding: 0;
+  overflow: visible;
+  display: block;
+  background: #fff;
 }
 
 .opo-slide .opo-detail-row .opo-notes-panel {
@@ -2138,23 +2169,8 @@ export default {
 }
 
 .opo-slide .opo-table-shell {
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-  max-width: 100%;
-  overflow-x: hidden;
-  overflow-y: auto;
-  border: 1px solid #D7DFE7;
+  box-sizing: border-box;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.88);
-}
-
-.opo-slide .opo-table-shell .ppt-table {
-  position: absolute;
-  inset: 0;
-  height: 100%;
-  width: 100%;
-  table-layout: fixed;
 }
 
 /* 策略列合并单元格，垂直居中 */
@@ -2165,49 +2181,65 @@ export default {
   background: rgba(232, 238, 243, 0.55);
 }
 
-.opo-slide .opo-dist-table {
+.opo-slide .opo-table-shell .opo-dist-table {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  table-layout: fixed;
+  border-collapse: collapse;
+  border: 1px solid #b8c5d4;
+  box-sizing: border-box;
   font-size: 11px;
-}
-
-.opo-slide .opo-dist-table thead th {
-  text-align: center;
 }
 
 .opo-slide .opo-dist-table th,
 .opo-slide .opo-dist-table td {
-  padding: 3px 6px;
-  line-height: 1.25;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  padding: 4px 6px;
+  line-height: 1.3;
+  text-align: center;
+  vertical-align: middle;
+  border: 1px solid #c8d5e0;
+  box-sizing: border-box;
+}
+
+/* 表头：与全站 ppt-table 深蓝一致 */
+.opo-slide .opo-dist-table thead th {
+  background: linear-gradient(180deg, #2a7bb8 0%, #216ba5 100%) !important;
+  color: #fff !important;
+  font-weight: 700;
+  border-color: #1a5a8c;
+  border-bottom: 1px solid #164a74;
+  position: static;
+}
+
+.opo-slide .opo-dist-table thead th {
+  height: 28px;
 }
 
 .opo-slide .opo-dist-table th:first-child,
 .opo-slide .opo-dist-table .opo-strategy-cell {
   width: 22%;
-  white-space: nowrap;
 }
 
-.opo-slide .opo-dist-table td.tl:not(.opo-strategy-cell) {
+.opo-slide .opo-dist-table td:nth-child(2) {
   white-space: normal;
-  word-break: break-all;
-  text-align: left;
+  word-break: break-word;
 }
 
 .opo-slide .opo-dist-table .opo-strategy-cell {
-  text-align: center;
+  font-weight: 600;
+  background: rgba(232, 238, 243, 0.55);
 }
 
-/* 金额列加粗 */
 .opo-slide .opo-dist-table td.col-amt {
   width: 28%;
   white-space: nowrap;
-  text-align: center;
   font-weight: 700;
 }
 
-/* 行高随壳体拉伸（表头约 26px，其余 8 行均分） */
+/* 表体撑满外壳剩余高度，行均分 */
 .opo-slide .opo-dist-table tbody tr {
-  height: calc((100% - 26px) / 8);
+  height: calc((100% - 28px) / var(--opo-body-rows, 8));
 }
 
 .opo-slide .opo-notes-panel {
@@ -2240,21 +2272,30 @@ export default {
   min-width: 0;
   width: 100%;
   max-width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
   margin-top: 0;
-  padding-top: 6px;
-  border-top: 1px solid #D7DFE7;
+  padding: 6px 8px 8px;
   overflow: hidden;
   box-sizing: border-box;
+  border: 1px solid #d7dfe7;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.92);
+}
+
+/* 柱图 + 底表同一面板（对齐 PPT：Y 轴左留白 = 表首列「品类/金额」） */
+.opo-slide .opo-bar-plot {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  gap: 0;
 }
 
 .opo-slide .opo-bar-chart {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 120px;
   min-width: 0;
-  height: 0;
   width: 100%;
   max-width: 100%;
   overflow: hidden;
@@ -2262,54 +2303,73 @@ export default {
   border: none;
 }
 
-.opo-slide .opo-bar-grid-wrap {
-  flex: 0 0 auto;
-  min-width: 0;
-  width: 100%;
-  max-width: 100%;
-  padding-left: 52px;
-  box-sizing: border-box;
-  overflow: hidden;
+.opo-bar-col-stub {
+  width: 58px;
 }
 
 .opo-bar-grid {
+  flex: 0 0 auto;
   margin: 0;
   width: 100%;
   border-collapse: collapse;
-  font-size: 9px;
+  font-size: 8px;
   table-layout: fixed;
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.88);
   border: 1px solid rgba(183, 201, 217, 0.75);
+  border-top: 1px solid #c8d0d8;
 }
 
 .opo-bar-grid th,
 .opo-bar-grid td {
   border: none;
-  border-left: 1px solid #E2E8EE;
-  padding: 3px 2px;
+  border-left: 1px solid #e2e8ee;
+  padding: 4px 3px;
   text-align: center;
   white-space: normal;
   word-break: break-all;
-  line-height: 1.2;
+  line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
+  vertical-align: middle;
 }
 
-.opo-bar-grid th:first-child,
-.opo-bar-grid td:first-child {
-  border-left: none;
+.opo-bar-grid-stub {
+  width: 58px;
+  min-width: 58px;
+  max-width: 58px;
+  border-left: none !important;
+  background: rgba(232, 238, 243, 0.95);
+  color: #646464;
+  font-weight: 700;
+  font-size: 8px;
 }
 
-.opo-bar-grid th {
+.opo-bar-grid tr:first-child th:not(.opo-bar-grid-stub) {
   background: rgba(232, 238, 243, 0.95);
   color: #646464;
   font-weight: 600;
-  text-align: center;
+  font-size: 8px;
+}
+
+.opo-bar-amt-head {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.opo-bar-legend {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 4px;
+  vertical-align: middle;
+  background: #216ba5;
+  border-radius: 1px;
 }
 
 .opo-bar-grid td {
-  color: #2D4F6E;
+  color: #2d4f6e;
   font-weight: 600;
+  font-size: 8px;
 }
 
 .chart-pie {

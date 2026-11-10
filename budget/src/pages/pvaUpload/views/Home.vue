@@ -34,17 +34,16 @@
           <el-select
             v-model="lockBoardVersion"
             filterable
-            allow-create
-            default-first-option
             clearable
-            placeholder="选择 YYYYMM"
+            :placeholder="lockVersionOptions.length ? '选择 YYYYMM' : '无共有版本'"
             size="small"
-            style="width: 132px"
-            @change="refreshLockPreview"
+            style="width: 148px"
+            :disabled="!lockVersionOptions.length"
+            @change="onLockBoardVersionChange"
           >
             <el-option v-for="v in lockVersionOptions" :key="v" :label="v" :value="v" />
           </el-select>
-          <span class="hint">各按月表须存在与所选 VersionNo 完全一致的数据（如 202609），不用更早月份顶替</span>
+          <span class="hint">下拉仅列出锁板校验涉及的<strong>全部按月表都有数据</strong>的 VersionNo；须先选版本再看下方行数，绿字可锁板后再点按钮。</span>
         </div>
         <p v-if="lockPreview.message" class="lock-warn-text" :class="{ 'lock-ok-text': lockPreview.canLock }">
           {{ lockPreview.message }}
@@ -361,8 +360,10 @@ export default {
     return {
       backendOk: false,
       versionNo: currentVersion(),
-      lockPreview: { canLock: false, unifiedVersion: '', monthRange: '', message: '' },
+      lockPreview: { canLock: false, unifiedVersion: '', monthRange: '', message: '', eligibleVersions: [] },
       lockBoardVersion: '',
+      lockBoardVersionTouched: false,
+      lockBoardAutoPicking: false,
       lockBoardLoading: false,
       feeRuleYear: 2026,
       feeProjRules: [],
@@ -547,15 +548,9 @@ export default {
       return this.slots.some((s) => s.file) && !this.uploadingAll
     },
     lockVersionOptions() {
-      const set = new Set()
-      ;(this.stats || []).forEach((row) => {
-        if (!row.useVersionNo) return
-        ;(row.versions || []).forEach((v) => {
-          const no = String(v.versionNo || '').trim()
-          if (/^\d{6}$/.test(no)) set.add(no)
-        })
-      })
-      return [...set].sort((a, b) => b.localeCompare(a))
+      const list = this.lockPreview?.eligibleVersions
+      if (!Array.isArray(list)) return []
+      return list.map((v) => String(v || '').trim()).filter((v) => /^\d{6}$/.test(v))
     },
     uploadGroups() {
       const definitions = [
@@ -672,19 +667,45 @@ export default {
       }
       await this.refreshLockPreview()
     },
+    onLockBoardVersionChange() {
+      this.lockBoardVersionTouched = true
+      this.refreshLockPreview()
+    },
     async refreshLockPreview() {
       try {
         const ver = String(this.lockBoardVersion || '').trim()
         const res = await previewQuarterlyLockBoard(ver || undefined)
         if (res.data?.code === 200 && res.data?.data) {
           this.lockPreview = res.data.data
+          await this.syncLockBoardVersionWithEligible()
         }
       } catch (e) {
         this.lockPreview = {
           canLock: false,
           unifiedVersion: '',
           monthRange: '',
-          message: e.response?.data?.message || e.message || '校验失败'
+          message: e.response?.data?.message || e.message || '校验失败',
+          eligibleVersions: this.lockPreview?.eligibleVersions || []
+        }
+      }
+    },
+    async syncLockBoardVersionWithEligible() {
+      if (this.lockBoardAutoPicking) return
+      const opts = this.lockVersionOptions
+      const cur = String(this.lockBoardVersion || '').trim()
+      if (cur && opts.length && !opts.includes(cur)) {
+        this.lockBoardVersion = ''
+        this.lockBoardVersionTouched = false
+        ElMessage.warning(`${cur} 不是各锁板按月表都有的版本，请从下拉重选`)
+        return
+      }
+      if (!this.lockBoardVersionTouched && !cur && opts.length === 1) {
+        this.lockBoardAutoPicking = true
+        this.lockBoardVersion = opts[0]
+        try {
+          await this.refreshLockPreview()
+        } finally {
+          this.lockBoardAutoPicking = false
         }
       }
     },
@@ -803,7 +824,13 @@ export default {
       }
     },
     async runLockBoard() {
-      if (!this.lockPreview.canLock || !this.lockBoardVersion) {
+      const ver = String(this.lockBoardVersion || '').trim()
+      const opts = this.lockVersionOptions
+      if (!opts.includes(ver)) {
+        ElMessage.warning('请从下拉选择各按月表均已有数据的 VersionNo')
+        return
+      }
+      if (!this.lockPreview.canLock || !ver) {
         return
       }
       this.lockBoardLoading = true

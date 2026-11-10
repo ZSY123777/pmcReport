@@ -98,8 +98,14 @@ final class PpDetailImportBounds {
             if (!PpPeriodHeader.KIND_WEEK.equals(ph.kind)) {
                 continue;
             }
-            BigDecimal qty = importer.decimalPublic(row, ph.colNo - 1, ev);
+            BigDecimal qty = PpWeekWindow.isHistoricalWeek(ph.periodDate)
+                    ? PpDetailImportWeekCells.readPastWeekQty(row, ph.colNo)
+                    : importer.decimalPublic(row, ph.colNo - 1, ev);
             if (qty != null) {
+                return true;
+            }
+            String note = PpDetailNotes.normalize(PpDetailImportWeekCells.readNote(row, ph.colNo));
+            if (!note.isEmpty()) {
                 return true;
             }
         }

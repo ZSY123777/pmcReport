@@ -74,7 +74,43 @@ final class PpDetailExportFormulas {
         return o == null ? "" : String.valueOf(o).trim();
     }
 
-    private static java.time.LocalDate weekHeaderDate(Row header, Row dateBand, int col0, int headerRow1) {
+    /**
+     * 与导出公式链一致：优先第 3 行周表头；空则回退第 1、2 行日期带（用户看见的 yyyy/M/d）。
+     */
+    static java.time.LocalDate weekDateAtColumn(Sheet sheet, int headerRow1, int col0) {
+        if (sheet == null || col0 < 0) {
+            return null;
+        }
+        Row header = sheet.getRow(headerRow1 - 1);
+        Row band0 = headerRow1 > 2 ? sheet.getRow(0) : null;
+        java.time.LocalDate d = weekHeaderDate(header, band0, col0, headerRow1);
+        if (d != null) {
+            return d;
+        }
+        if (headerRow1 <= 2) {
+            return null;
+        }
+        for (int bandRow0 : new int[]{1}) {
+            Row band = sheet.getRow(bandRow0);
+            if (band == null) {
+                continue;
+            }
+            Cell cell = band.getCell(col0);
+            d = PpExportSheetStyles.dateAt(cell);
+            if (d == null && cell != null) {
+                PpPeriodHeader h = PpPeriodHeader.parse(cell, col0 + 1);
+                if (h != null && h.periodDate != null) {
+                    d = h.periodDate;
+                }
+            }
+            if (d != null) {
+                return d;
+            }
+        }
+        return null;
+    }
+
+    static java.time.LocalDate weekHeaderDate(Row header, Row dateBand, int col0, int headerRow1) {
         java.time.LocalDate d = PpExportSheetStyles.dateAt(header == null ? null : header.getCell(col0));
         if (d != null) {
             PpPeriodHeader h = PpPeriodHeader.parse(header.getCell(col0), col0 + 1);
@@ -105,11 +141,6 @@ final class PpDetailExportFormulas {
 
     static void applyFromSheet(Sheet sheet, PpSheetLayout layout, int headerRow1, int dataStart1, int dataEnd1,
                                Map<String, BigDecimal> yields) {
-        applyFromSheet(sheet, layout, headerRow1, dataStart1, dataEnd1, yields, null);
-    }
-
-    static void applyFromSheet(Sheet sheet, PpSheetLayout layout, int headerRow1, int dataStart1, int dataEnd1,
-                               Map<String, BigDecimal> yields, java.time.LocalDate benchmark) {
         if (sheet == null || layout == null || dataEnd1 < dataStart1) {
             return;
         }
@@ -172,17 +203,14 @@ final class PpDetailExportFormulas {
                 if (cell.getCellType() == CellType.NUMERIC && !formulaRow) {
                     manual.add(col1);
                 }
-                if (benchmark != null) {
-                    java.time.LocalDate wd = colToDate.get(col1);
-                    if (wd != null && !wd.isAfter(benchmark)) {
-                        manual.add(col1);
-                    }
+                if (PpWeekWindow.isHistoricalWeek(colToDate.get(col1))) {
+                    manual.add(col1);
                 }
             }
             placed.add(new PpModuleInputFormulas.RowRef(r, meta, manual, layout.processSubCol + 1));
             placedMeta.add(meta);
         }
-        applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols);
+        applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols, colToDate);
     }
 
     private static void putIfPresent(Map<String, Object> meta, String key, String value) {
@@ -214,6 +242,14 @@ final class PpDetailExportFormulas {
                                   List<PpModuleInputFormulas.RowRef> placed,
                                   List<Map<String, Object>> placedMeta,
                                   List<Integer> weekCols) {
+        applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols, null);
+    }
+
+    static void applyWeekFormulas(Sheet sheet, PpSheetLayout layout,
+                                  List<PpModuleInputFormulas.RowRef> placed,
+                                  List<Map<String, Object>> placedMeta,
+                                  List<Integer> weekCols,
+                                  Map<Integer, java.time.LocalDate> colToDate) {
         if (sheet == null || layout == null || placed == null || weekCols == null || placed.isEmpty()) {
             return;
         }
@@ -222,11 +258,15 @@ final class PpDetailExportFormulas {
             Map<String, Object> meta = placedMeta != null && i < placedMeta.size()
                     ? placedMeta.get(i) : Map.of();
             PpDetailPeriodFormulas.writeMissingFormulas(sheet, layout, self.excelRow1, meta, weekCols,
-                    self.manualWeekCols);
+                    self.manualWeekCols, colToDate);
         }
         for (PpModuleInputFormulas.RowRef self : placed) {
             for (int col : weekCols) {
                 if (self.manualWeekCols.contains(col)) {
+                    continue;
+                }
+                java.time.LocalDate wd = colToDate == null ? null : colToDate.get(col);
+                if (PpWeekWindow.isHistoricalWeek(wd)) {
                     continue;
                 }
                 String formula = PpModuleInputFormulas.formula(self, col, placed, weekCols);
