@@ -187,8 +187,10 @@ public final class BottleneckExcelUtils {
      * 写入 xlsx 前的公式规范化：
      * 去 {@code @}（宏从不写 @；365 打开 POI 文件可能插入，会导致 AGGREGATE/UDF 失效）→
      * 补 {@code _xlfn.} → LET 变量补 {@code _xlpm.} → 保留换行（对齐 VBA {@code vbLf}，公式栏可读）。
+     * <p>机种产销等模块写 LET 时也须走此方法，否则中文变量名会被当成「定义名称」报
+     * {@code Specified named range '说明' does not exist}。</p>
      */
-    static String prepareFormulaForXlsxStorage(String formula) {
+    public static String prepareFormulaForXlsxStorage(String formula) {
         if (formula == null || formula.isEmpty()) {
             return formula;
         }
@@ -509,21 +511,80 @@ public final class BottleneckExcelUtils {
         return parts;
     }
 
+    /**
+     * 把 LET 结果/右值里的局部变量引用补成 {@code _xlpm.名}。
+     * <ul>
+     *   <li>跳过 {@code "..."} 字符串（注释里的「剩余销」不能被改）</li>
+     *   <li>按名称长度降序匹配，且用 Unicode 字母边界，避免「销」误伤「剩余销」</li>
+     * </ul>
+     */
     private static String prefixXlpmVarRefs(String expr, List<String> names) {
         if (expr == null || expr.isEmpty() || names.isEmpty()) {
             return expr;
         }
-        List<String> sorted = new ArrayList<>(names);
+        List<String> sorted = new ArrayList<String>(names);
         sorted.sort(Comparator.comparingInt(String::length).reversed());
-        String result = expr;
-        for (String n : sorted) {
-            if (n == null || n.isEmpty()) {
+        StringBuilder out = new StringBuilder(expr.length() + 16);
+        int i = 0;
+        while (i < expr.length()) {
+            char ch = expr.charAt(i);
+            if (ch == '"') {
+                out.append('"');
+                i++;
+                while (i < expr.length()) {
+                    char c2 = expr.charAt(i);
+                    out.append(c2);
+                    i++;
+                    if (c2 == '"') {
+                        if (i < expr.length() && expr.charAt(i) == '"') {
+                            out.append('"');
+                            i++;
+                            continue;
+                        }
+                        break;
+                    }
+                }
                 continue;
             }
-            Pattern p = Pattern.compile("(?<![A-Za-z0-9_.])" + Pattern.quote(n) + "(?![A-Za-z0-9_])");
-            result = p.matcher(result).replaceAll("_xlpm." + n);
+            boolean matched = false;
+            for (String n : sorted) {
+                if (n == null || n.isEmpty() || i + n.length() > expr.length()) {
+                    continue;
+                }
+                if (!expr.regionMatches(i, n, 0, n.length())) {
+                    continue;
+                }
+                if (!isLetIdentBoundaryBefore(expr, i) || !isLetIdentBoundaryAfter(expr, i + n.length())) {
+                    continue;
+                }
+                if (i >= 6 && expr.regionMatches(true, i - 6, "_xlpm.", 0, 6)) {
+                    out.append(n);
+                } else {
+                    out.append("_xlpm.").append(n);
+                }
+                i += n.length();
+                matched = true;
+                break;
+            }
+            if (!matched) {
+                out.append(ch);
+                i++;
+            }
         }
-        return result.replace("_xlpm._xlpm.", "_xlpm.");
+        return out.toString().replace("_xlpm._xlpm.", "_xlpm.");
+    }
+
+    /** LET 标识边界：字母/数字/下划线/点（含中文）都算标识字符。 */
+    private static boolean isLetIdentChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '.';
+    }
+
+    private static boolean isLetIdentBoundaryBefore(String s, int idx) {
+        return idx <= 0 || !isLetIdentChar(s.charAt(idx - 1));
+    }
+
+    private static boolean isLetIdentBoundaryAfter(String s, int idx) {
+        return idx >= s.length() || !isLetIdentChar(s.charAt(idx));
     }
 
     /** @deprecated 使用 {@link #prepareFormulaForXlsxStorage} */

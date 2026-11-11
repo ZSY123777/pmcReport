@@ -39,12 +39,21 @@ public final class ModelProdSalesBundleDrivenSupport {
         private final List<String> plantIds;
         private final List<ModelProdSalesRecord> records;
         private final List<ModelProdSalesRecord> projectRecords;
+        private final List<String> warnings;
 
         Result(List<String> plantIds, List<ModelProdSalesRecord> records,
                List<ModelProdSalesRecord> projectRecords) {
+            this(plantIds, records, projectRecords, Collections.<String>emptyList());
+        }
+
+        Result(List<String> plantIds, List<ModelProdSalesRecord> records,
+               List<ModelProdSalesRecord> projectRecords, List<String> warnings) {
             this.plantIds = plantIds;
             this.records = records;
             this.projectRecords = projectRecords;
+            this.warnings = warnings == null
+                    ? Collections.<String>emptyList()
+                    : Collections.unmodifiableList(warnings);
         }
 
         /** 厂别套（含厂别比例），驱动产销xxxx */
@@ -59,6 +68,11 @@ public final class ModelProdSalesBundleDrivenSupport {
         /** 项目套（无厂别比例），驱动产销汇总直链项目汇总 */
         public List<ModelProdSalesRecord> getProjectRecords() {
             return projectRecords;
+        }
+
+        /** 解析告警（如销售预测括号厂别未能唯一解析）。 */
+        public List<String> getWarnings() {
+            return warnings;
         }
 
         public boolean hasPlants() {
@@ -120,6 +134,7 @@ public final class ModelProdSalesBundleDrivenSupport {
         Map<String, ModelProdSalesRecord> projectByKey = new LinkedHashMap<String, ModelProdSalesRecord>();
         Map<String, ModelProdSalesRecord> plantByKey = new LinkedHashMap<String, ModelProdSalesRecord>();
         Set<String> plantIdSet = new TreeSet<String>();
+        List<String> warnings = new ArrayList<String>();
         int lastRow = sheet.getLastRowNum();
 
         for (int r = headerRow0 + 1; r <= lastRow; ) {
@@ -150,6 +165,12 @@ public final class ModelProdSalesBundleDrivenSupport {
             Set<String> plants = detectPlants(sheet, bizRows, dynCols, fixedColCount);
             String salesPlantId = ModelProdSalesConstants.parseExclusiveSalesForecastPlant(
                     biz == null ? null : biz.trim());
+            if (salesPlantId == null) {
+                // Excel 行号 = r+1；C 模式非跨段依赖此厂别，解析失败则 R 无人接
+                warnings.add("项目汇总第 " + (r + 1) + " 行业务分类「"
+                        + (biz == null ? "" : biz.trim())
+                        + "」未能解析唯一销售预测厂别（须括号内唯一命中 1000/2000/5000/6000）");
+            }
             // 销售预测括号厂别也要在该厂出套（哪怕本厂投产厂别比例为空）
             if (salesPlantId != null
                     && !ModelProdSalesConstants.isPublicTailSheet(salesPlantId)
@@ -193,7 +214,7 @@ public final class ModelProdSalesBundleDrivenSupport {
                 ModelProdSalesDatasetBuilder.applyCrossPlantFlags(new ArrayList<ModelProdSalesRecord>(plantByKey.values()));
         List<ModelProdSalesRecord> projectRecords =
                 ModelProdSalesDatasetBuilder.applyCrossPlantFlags(new ArrayList<ModelProdSalesRecord>(projectByKey.values()));
-        return new Result(new ArrayList<String>(plantIdSet), records, projectRecords);
+        return new Result(new ArrayList<String>(plantIdSet), records, projectRecords, warnings);
     }
 
     private static Integer findBizRow(Map<String, Integer> bizRows, String want) {

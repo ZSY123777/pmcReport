@@ -22,6 +22,7 @@ import javax.annotation.PreDestroy;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.TimeZone;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -157,7 +158,10 @@ public class ScheduledTaskSchedulerService implements ApplicationRunner {
             ScheduledFuture<?> future;
             if ("cron".equals(cfg.scheduleType)) {
                 String expr = StringUtils.hasText(cfg.cronExpression) ? cfg.cronExpression : resolveDefaultCron(def);
-                future = scheduler.schedule(wrap(taskId, runnable, "schedule", "scheduler"), new CronTrigger(expr));
+                // 显式北京时间，避免生产 JVM 默认 UTC 时预算/飞书等 cron 偏 8 小时
+                future = scheduler.schedule(
+                        wrap(taskId, runnable, "schedule", "scheduler"),
+                        new CronTrigger(expr, TimeZone.getTimeZone("Asia/Shanghai")));
             } else {
                 long interval = cfg.intervalMs != null ? cfg.intervalMs : (def.defaultIntervalMs != null ? def.defaultIntervalMs : 8000L);
                 long initial = cfg.initialDelayMs != null ? cfg.initialDelayMs

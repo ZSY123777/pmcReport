@@ -13,6 +13,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -300,6 +301,9 @@ public class FeishuPushFailService {
     private String buildAlertText(FeishuPushFailLog row) {
         StringBuilder sb = new StringBuilder();
         sb.append("【飞书推送失败】外发泰国单据提醒\n");
+        sb.append("操作时间：")
+                .append(beijingNow().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")))
+                .append('\n');
         sb.append("事件：").append(nz(row.getEventKey())).append('\n');
         sb.append("单号：").append(nz(row.getFormNo())).append('\n');
         sb.append("通道：").append(nz(row.getChannel())).append('\n');

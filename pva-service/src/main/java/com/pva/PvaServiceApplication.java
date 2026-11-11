@@ -9,6 +9,8 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
+import java.util.TimeZone;
+
 @SpringBootApplication
 @EnableScheduling
 public class PvaServiceApplication {
@@ -29,6 +31,8 @@ public class PvaServiceApplication {
     }
 
     public static void main(String[] args) {
+        // 与 poi-service 一致：生产 JVM 常为 UTC，强制北京时间避免业务时间偏 8 小时
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
         SpringApplication.run(PvaServiceApplication.class, args);
     }
 

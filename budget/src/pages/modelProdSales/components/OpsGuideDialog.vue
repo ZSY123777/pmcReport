@@ -16,7 +16,7 @@
   >
     <template #header="{ titleId, titleClass, close }">
       <div class="guide-dialog-header">
-        <span :id="titleId" :class="titleClass">机种产销数据表 · 操作说明</span>
+        <span :id="titleId" :class="titleClass">机种产销数据表 · 逻辑说明</span>
         <div class="guide-dialog-header-actions">
           <button type="button" class="guide-size-btn" @click="toggleMaximize">
             {{ isMaximized ? '还原' : '放大' }}
@@ -48,9 +48,23 @@
       <div ref="contentRef" class="guide-content" @scroll.passive="onContentScroll">
         <section id="g-fill" class="guide-sec">
           <h4>项目 · 填写指导</h4>
-          <p class="guide-lead">
-            一个项目 = 一组业务行；数量只填<strong>周列</strong>。销售预测括号厂别必须唯一命中 1000/2000/5000/6000，否则整单失败。
-          </p>
+          <table class="guide-table guide-table--compact mps-kv-table">
+            <thead>
+              <tr>
+                <th>项</th>
+                <th>取值 / 规则</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>粒度</td><td>一个项目 = 一组业务行；数量只填<strong>周列</strong></td></tr>
+              <tr><td>销售括号厂别</td><td>必须唯一命中 1000 / 2000 / 5000 / 6000，否则整单失败</td></tr>
+              <tr><td>多套合并</td><td>A–R 相同多套会合成相加；勿重复填同比例</td></tr>
+              <tr><td>量产 PC</td><td>不决定落厂</td></tr>
+              <tr><td>5001</td><td>不进分厂表</td></tr>
+            </tbody>
+          </table>
+
+          <h5 class="guide-subh">业务行</h5>
           <table class="guide-table guide-table--compact mps-row-table">
             <thead>
               <tr>
@@ -62,42 +76,57 @@
             <tbody>
               <tr>
                 <td class="col-item">销售预测（需填写厂别）</td>
-                <td class="col-src">手填销量；改成「销售预测（厂别）」，括号内仅一个厂别号（可夹字，如 1000-SZ）。</td>
-                <td class="col-formula">命中厂整额落表；其它厂 0。未改/无厂/多厂 → 失败。</td>
+                <td class="col-src">手填销量；改成「销售预测（厂别）」，括号内仅一个厂别号（可夹字，如 1000-SZ）</td>
+                <td class="col-formula">命中厂整额落表；其它厂 0。未改 / 无厂 / 多厂 → 失败</td>
               </tr>
               <tr>
                 <td class="col-item">瓶颈物料</td>
-                <td class="col-src">生成前可手填；生成后变公式，当月及之后周置灰锁定。</td>
-                <td class="col-formula">= SUM(各厂「瓶颈投产-物料」)。BN&gt;DP 见分厂表标红。</td>
+                <td class="col-src">生成前可手填；生成后变公式，当月及之后周置灰锁定</td>
+                <td class="col-formula">= SUM(各厂「瓶颈投产-物料」)。BN&gt;DP 见分厂表标红</td>
               </tr>
               <tr>
                 <td class="col-item">Optics / Module 良率</td>
-                <td class="col-src">百分比（90% 或 0.9）；空 = 100%。</td>
-                <td class="col-formula">参与 DP / 模块投入 / 产出；取周见分厂表。</td>
+                <td class="col-src">百分比（90% 或 0.9）</td>
+                <td class="col-formula">空 = 100%。参与 DP / 模块投入 / 产出；取周见分厂表</td>
               </tr>
               <tr>
                 <td class="col-item">Optics / Module 周期</td>
-                <td class="col-src">手填周数（正负同义，取绝对值）；橙色字。</td>
-                <td class="col-formula">定 DP lead 与模块源周偏移。</td>
+                <td class="col-src">手填周数（正负同义，取绝对值）；橙色字</td>
+                <td class="col-formula">定 DP lead 与模块源周偏移</td>
               </tr>
               <tr>
                 <td class="col-item">Optics 投产厂别<br>(1000…6000)</td>
-                <td class="col-src">百分比；空 /「-」= 0%。</td>
-                <td class="col-formula">乘到本厂 DP、瓶颈；有数或销售括号命中才出该厂套。</td>
+                <td class="col-src">百分比</td>
+                <td class="col-formula">空 /「-」= 0%。乘到本厂 DP、瓶颈；有数或销售括号命中才出该厂套</td>
               </tr>
               <tr>
                 <td class="col-item">Module 投产厂别<br>(1000…6000)</td>
-                <td class="col-src">百分比；空 /「-」= 0%。</td>
-                <td class="col-formula">乘到模块投入（取源周比例列）。</td>
+                <td class="col-src">百分比</td>
+                <td class="col-formula">空 /「-」= 0%。乘到模块投入（取源周比例列）</td>
               </tr>
             </tbody>
           </table>
-          <p class="guide-note">A–R 相同多套会合成相加，勿重复填同比例。量产PC 不决定落厂。5001 不进分厂表。</p>
         </section>
 
         <section id="g-plant" class="guide-sec">
           <h4>分厂表（1000 / 2000 / 5000 / 6000）</h4>
-          <p class="guide-lead">每套 8 行。共同约定：先写周 → 月 = SUM(四周) → Total = SUM(本行各月)。备注空。</p>
+          <table class="guide-table guide-table--compact mps-kv-table">
+            <thead>
+              <tr>
+                <th>项</th>
+                <th>取值 / 规则</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>行数</td><td>每套 8 行</td></tr>
+              <tr><td>周 → 月 → Total</td><td>先写周 → 月 = SUM(四周) → Total = SUM(本行各月)</td></tr>
+              <tr><td>备注</td><td>空</td></tr>
+              <tr><td>lead</td><td>|Optics周期| + |Module周期|；多厂且满足条件时再 +1</td></tr>
+              <tr><td>BN&gt;DP</td><td>同周标红提醒，不中断（空 / 0 都按 0 比；仅当月及之后周）</td></tr>
+            </tbody>
+          </table>
+
+          <h5 class="guide-subh">每一行</h5>
           <table class="guide-table guide-table--compact mps-row-table">
             <thead>
               <tr>
@@ -174,12 +203,30 @@
               <tr><td>光学厂别比例</td><td>销售源周 S</td></tr>
             </tbody>
           </table>
-          <p class="guide-note">lead = |Optics周期| + |Module周期|；多厂且满足条件时再 +1。BN&gt;DP 同周标红提醒，不中断。</p>
         </section>
 
         <section id="g-sumrows" class="guide-sec">
           <h4>集团汇总</h4>
-          <p class="guide-lead">独立生成。无周（清掉）。月 = SUM(厂别同套同项月)。Total = SUM(本行各月)。每套 10 行。</p>
+          <table class="guide-table guide-table--compact mps-kv-table">
+            <thead>
+              <tr>
+                <th>项</th>
+                <th>取值 / 规则</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>生成方式</td><td>独立生成（不克隆「汇总」）</td></tr>
+              <tr><td>周列</td><td>无周（清掉）</td></tr>
+              <tr><td>月</td><td>SUM(厂别同套同项月)</td></tr>
+              <tr><td>Total</td><td>SUM(本行各月)</td></tr>
+              <tr><td>行数</td><td>每套 10 行（含光学差异、模块差异）</td></tr>
+              <tr><td>顶部合计 · 月</td><td>SUMIF(数据区同类别)</td></tr>
+              <tr><td>顶部合计 · Total</td><td>SUM(本行各月)</td></tr>
+              <tr><td>备注</td><td>空</td></tr>
+            </tbody>
+          </table>
+
+          <h5 class="guide-subh">每一行</h5>
           <table class="guide-table guide-table--compact mps-row-table">
             <thead>
               <tr>
@@ -241,7 +288,6 @@
               </tr>
             </tbody>
           </table>
-          <p class="guide-note">顶部合计：月 = SUMIF(数据区同类别)；Total = SUM(本行各月)；备注空。</p>
         </section>
       </div>
     </div>
@@ -1187,6 +1233,19 @@ onBeforeUnmount(() => {
 
 .guide-table--compact .col-item {
   width: 7em;
+}
+
+.guide-table.mps-kv-table {
+  margin-bottom: 4px;
+}
+
+.guide-table.mps-kv-table th:first-child,
+.guide-table.mps-kv-table td:first-child {
+  width: 9.5em;
+  font-weight: 600;
+  color: #2c2820;
+  background: rgba(248, 244, 236, 0.85);
+  white-space: nowrap;
 }
 
 .guide-table.mps-row-table .col-item {

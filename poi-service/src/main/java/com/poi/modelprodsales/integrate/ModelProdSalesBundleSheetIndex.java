@@ -565,6 +565,140 @@ public final class ModelProdSalesBundleSheetIndex {
     }
 
     /**
+     * 同套兄弟厂别记录（已 installDpMultiPlantProducts）；无则仅含本厂。
+     */
+    static List<ModelProdSalesRecord> siblingPlantRecords(ModelProdSalesRecord record) {
+        List<ModelProdSalesRecord> all = DP_PLANT_RECORDS.get();
+        List<ModelProdSalesRecord> out = new ArrayList<ModelProdSalesRecord>();
+        if (record == null) {
+            return out;
+        }
+        if (all == null || all.isEmpty()) {
+            if (record.hasPlantRatio()) {
+                out.add(record);
+            }
+            return out;
+        }
+        String suiteId = record.suiteInstanceId();
+        for (ModelProdSalesRecord p : all) {
+            if (p != null && p.hasPlantRatio() && suiteId.equals(p.suiteInstanceId())) {
+                out.add(p);
+            }
+        }
+        if (out.isEmpty() && record.hasPlantRatio()) {
+            out.add(record);
+        }
+        return out;
+    }
+
+    /**
+     * 两段式跨份额（小数）：{@code max(0, 光% − 模%)}；空当 0。
+     */
+    static double dpPlanCrossShareFraction(Double opticsPlantRatio, Double modulePlantRatio) {
+        double o = opticsPlantRatio == null ? 0.0 : opticsPlantRatio.doubleValue();
+        double m = modulePlantRatio == null ? 0.0 : modulePlantRatio.doubleValue();
+        double d = o - m;
+        return d > 0.0 ? d : 0.0;
+    }
+
+    /**
+     * DP 测试版 A：先站在 {@code W_cross = S - (|光|+|模|+1)} 用投产比例判跨厂（不看销量）；
+     * 跨厂则 lead=base+1，否则 lead=base；命中 {@code targetIdx + lead == src} 的销售源周。
+     */
+    public int[] resolveAllDpPlanSourceWeekIndicesTest(Sheet sheet, ModelProdSalesRecord record,
+                                                       ModelProdSalesWeekAxis weekAxis, int targetIdx) {
+        if (weekAxis == null || targetIdx < 0 || targetIdx >= weekAxis.size()) {
+            return new int[0];
+        }
+        int limit = Math.min(weekAxis.size() - 1, targetIdx + 60);
+        java.util.ArrayList<Integer> hits = new java.util.ArrayList<Integer>();
+        for (int src = targetIdx; src <= limit; src++) {
+            String srcLabel = weekAxis.weekLabelAt(src);
+            if (srcLabel == null || srcLabel.isEmpty()) {
+                continue;
+            }
+            int base = dpPlanBaseLeadWeeksForLabel(sheet, record, srcLabel);
+            if (base < 0) {
+                continue;
+            }
+            int extra = 0;
+            int wCross = src - (base + 1);
+            if (wCross >= 0) {
+                String wCrossLabel = weekAxis.weekLabelAt(wCross);
+                if (wCrossLabel != null && !wCrossLabel.isEmpty()) {
+                    extra = dpPlanExtraLeadWeeks(sheet, record, wCrossLabel);
+                }
+            }
+            int lead = base + (extra == 1 ? 1 : 0);
+            if (targetIdx + lead == src) {
+                hits.add(Integer.valueOf(src));
+            }
+        }
+        int[] out = new int[hits.size()];
+        for (int i = 0; i < hits.size(); i++) {
+            out[i] = hits.get(i).intValue();
+        }
+        return out;
+    }
+
+    /**
+     * DP 测试 B/C 两段式反查：同一销售源可同时贡献 W_cross（跨份额&gt;0）与 W_normal（剩余）。
+     * @param salesPlantOnlyNormal true=C：跨段同 B；非跨段仅销售预测厂
+     */
+    public int[] resolveAllDpPlanSourceWeekIndicesTestBC(Sheet sheet, ModelProdSalesRecord record,
+                                                         ModelProdSalesWeekAxis weekAxis, int targetIdx,
+                                                         boolean salesPlantOnlyNormal) {
+        if (weekAxis == null || targetIdx < 0 || targetIdx >= weekAxis.size()) {
+            return new int[0];
+        }
+        // 无厂别套：回退 A
+        if (record == null || !record.hasPlantRatio()) {
+            return resolveAllDpPlanSourceWeekIndicesTest(sheet, record, weekAxis, targetIdx);
+        }
+        int limit = Math.min(weekAxis.size() - 1, targetIdx + 60);
+        java.util.LinkedHashSet<Integer> hitSet = new java.util.LinkedHashSet<Integer>();
+        ModelProdSalesBundleWeekNumericFacts nums = ModelProdSalesBundleWeekNumericFacts.of(this, sheet);
+        String plant = record.getRatio() == null ? "" : record.getRatio().trim();
+        String opticsBiz = "Optics \u6295\u4ea7\u5382\u522b (" + plant + ")";
+        String moduleBiz = "Module \u6295\u4ea7\u5382\u522b (" + plant + ")";
+        for (int src = targetIdx; src <= limit; src++) {
+            String srcLabel = weekAxis.weekLabelAt(src);
+            if (srcLabel == null || srcLabel.isEmpty()) {
+                continue;
+            }
+            int base = dpPlanBaseLeadWeeksForLabel(sheet, record, srcLabel);
+            if (base < 0) {
+                continue;
+            }
+            int wCross = src - (base + 1);
+            int wNormal = src - base;
+            if (targetIdx == wCross && wCross >= 0) {
+                String wCrossLabel = weekAxis.weekLabelAt(wCross);
+                if (wCrossLabel != null && !wCrossLabel.isEmpty()) {
+                    Double o = nums.ratioIfPresent(record, opticsBiz, wCrossLabel);
+                    Double m = nums.ratioIfPresent(record, moduleBiz, wCrossLabel);
+                    if (dpPlanCrossShareFraction(o, m) > 0.0) {
+                        hitSet.add(Integer.valueOf(src));
+                    }
+                }
+            }
+            if (targetIdx == wNormal) {
+                if (salesPlantOnlyNormal && !record.salesPlantMatchesRatio()) {
+                    // C：非销售预测厂不接剩余段
+                } else {
+                    hitSet.add(Integer.valueOf(src));
+                }
+            }
+        }
+        int[] out = new int[hitSet.size()];
+        int i = 0;
+        for (Integer v : hitSet) {
+            out[i++] = v.intValue();
+        }
+        return out;
+    }
+
+    /**
      * 厂别套：本厂比例判定；产销汇总（无厂别）：同产品任一厂应加周则 +1。
      */
     public int dpPlanExtraLeadWeeks(Sheet sheet, ModelProdSalesRecord record, String label) {

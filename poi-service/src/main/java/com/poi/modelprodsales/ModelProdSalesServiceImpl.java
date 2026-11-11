@@ -2,6 +2,7 @@ package com.poi.modelprodsales;
 
 import com.poi.entity.ExcelFile;
 import com.poi.mapper.ExcelFileMapper;
+import com.poi.modelprodsales.integrate.ModelProdSalesBlockFormulaWriter;
 import com.poi.modelprodsales.integrate.ModelProdSalesIntegrateEngine;
 import com.poi.modelprodsales.integrate.ModelProdSalesIntegrateFileLog;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
@@ -1157,9 +1158,30 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         String periodKey = ModelProdSalesPersonalCollectSupport.periodKey(ym);
         String periodLabel = ModelProdSalesPersonalCollectSupport.periodVersionLabel(ym);
         List<Integer> yearList = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(ym);
-        boolean formulaMode = !ModelProdSalesConstants.MODE_DATA.equalsIgnoreCase(mode);
-        String modeKey = formulaMode ? "formula" : "data";
-        String runningName = periodKey + (formulaMode ? " 公式版生成中…" : " 数据版生成中…");
+        ModelProdSalesBlockFormulaWriter.DpTestVariant dpVariant =
+                ModelProdSalesConstants.isFormulaDpTestCMode(mode)
+                        ? ModelProdSalesBlockFormulaWriter.DpTestVariant.C
+                        : (ModelProdSalesConstants.isFormulaDpTestBMode(mode)
+                        ? ModelProdSalesBlockFormulaWriter.DpTestVariant.B
+                        : (ModelProdSalesConstants.isFormulaDpTestMode(mode)
+                        ? ModelProdSalesBlockFormulaWriter.DpTestVariant.A
+                        : ModelProdSalesBlockFormulaWriter.DpTestVariant.OFF));
+        boolean dpTest = dpVariant != ModelProdSalesBlockFormulaWriter.DpTestVariant.OFF;
+        boolean formulaMode = !ModelProdSalesConstants.isDataMode(mode);
+        String modeKey = dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.C
+                ? ModelProdSalesConstants.MODE_FORMULA_DP_TEST_C
+                : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.B
+                ? ModelProdSalesConstants.MODE_FORMULA_DP_TEST_B
+                : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.A
+                ? ModelProdSalesConstants.MODE_FORMULA_DP_TEST
+                : (formulaMode ? "formula" : "data")));
+        String runningName = periodKey + (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.C
+                ? " DP测试C生成中…"
+                : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.B
+                ? " DP测试B生成中…"
+                : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.A
+                ? " DP测试A生成中…"
+                : (formulaMode ? " 公式版生成中…" : " 数据版生成中…"))));
         String jobId = ModelProdSalesFinalGenerateGuard.begin(
                 ModelProdSalesFinalGenerateGuard.KIND_EXPORT_FINAL, actor, modeKey, periodKey, runningName);
         try {
@@ -1193,9 +1215,11 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                     publicWb = null; // 所有权已交给 mergedWb，避免二次 close
                 }
                 ModelProdSalesLayout.setPeriodAnchor(ym);
+                ModelProdSalesBlockFormulaWriter.setDpTestVariant(dpVariant);
                 result = integrateEngine.integrate(mergedWb, formulaMode, yearList, false);
                 mergedWb = null; // 所有权已交给 integrate（内部 close）
             } finally {
+                ModelProdSalesBlockFormulaWriter.clearDpTestVariant();
                 ModelProdSalesLayout.clearPeriodAnchor();
                 if (publicWb != null) {
                     try {
@@ -1222,7 +1246,20 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
 
             String outBase = ModelProdSalesPersonalCollectSupport.periodBundleFileName(ym)
                     .replace(".xlsx", "") + "_生成产销表.xlsx";
-            Map<String, Object> meta = saveResult(result, outBase, formulaMode, yearList, false, actor, periodKey);
+            String outNameOverride = null;
+            String modeLabelOverride = null;
+            if (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.C) {
+                outNameOverride = ModelProdSalesDownloadFileNames.forFormulaDpTestC(ym);
+                modeLabelOverride = "公式版·DP测试C";
+            } else if (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.B) {
+                outNameOverride = ModelProdSalesDownloadFileNames.forFormulaDpTestB(ym);
+                modeLabelOverride = "公式版·DP测试B";
+            } else if (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.A) {
+                outNameOverride = ModelProdSalesDownloadFileNames.forFormulaDpTest(ym);
+                modeLabelOverride = "公式版·DP测试A";
+            }
+            Map<String, Object> meta = saveResult(result, outBase, formulaMode, yearList, false, actor,
+                    periodKey, outNameOverride, modeLabelOverride);
             meta.put("public_sheet_count", publicSheetNames.size());
             meta.put("public_sheets", publicSheetNames);
             meta.put("public_file_name", String.join("、", publicSheetNames));
@@ -1231,6 +1268,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             meta.put("period", periodKey);
             meta.put("period_label", periodLabel);
             meta.put("personal_file_count", 1);
+            meta.put("dp_variant", dpTest ? String.valueOf(dpVariant) : "prod");
             return meta;
         } finally {
             ModelProdSalesFinalGenerateGuard.end(jobId);
@@ -1886,11 +1924,22 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                                            boolean formulaMode, List<Integer> years,
                                            boolean templateOnly, String uploaderUsername,
                                            String periodKey) throws Exception {
+        return saveResult(result, origName, formulaMode, years, templateOnly, uploaderUsername,
+                periodKey, null, null);
+    }
+
+    private Map<String, Object> saveResult(ModelProdSalesIntegrateResult result, String origName,
+                                           boolean formulaMode, List<Integer> years,
+                                           boolean templateOnly, String uploaderUsername,
+                                           String periodKey, String outNameOverride,
+                                           String modeLabelOverride) throws Exception {
         byte[] outBytes = result.getWorkbookBytes();
         java.time.YearMonth periodYm = StringUtils.hasText(periodKey)
                 ? ModelProdSalesPersonalCollectSupport.parsePeriod(periodKey)
                 : java.time.YearMonth.now();
-        String outName = ModelProdSalesDownloadFileNames.forFormulaOrData(periodYm, formulaMode);
+        String outName = StringUtils.hasText(outNameOverride)
+                ? outNameOverride.trim()
+                : ModelProdSalesDownloadFileNames.forFormulaOrData(periodYm, formulaMode);
         validateIntegrateOutputReadable(outBytes);
 
         String category = formulaMode ? FILE_CATEGORY_FORMULA : FILE_CATEGORY_DATA;
@@ -1907,7 +1956,9 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         }
         excelFileMapper.insert(excelFile);
 
-        String modeLabel = formulaMode ? "公式版" : "数据版";
+        String modeLabel = StringUtils.hasText(modeLabelOverride)
+                ? modeLabelOverride.trim()
+                : (formulaMode ? "公式版" : "数据版");
         log.info("机种产销({})完成 fileId={} years={} sourceSheets={} outputSheets={}",
                 modeLabel, excelFile.getId(), years, result.getSourceSheetCount(), result.getOutputSheetNames());
 

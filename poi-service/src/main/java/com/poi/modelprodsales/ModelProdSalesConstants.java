@@ -516,4 +516,43 @@ public final class ModelProdSalesConstants {
 
     public static final String MODE_FORMULA = "formula";
     public static final String MODE_DATA = "data";
+    /** 第三步「投产-DP测试A」：整厂 0/1 跨厂 */
+    public static final String MODE_FORMULA_DP_TEST = "formula-dp-test";
+    /** 第三步「投产-DP测试B」：两段式，剩余 R×光%(W_normal) */
+    public static final String MODE_FORMULA_DP_TEST_B = "formula-dp-test-b";
+    /** 第三步「投产-DP测试C」：两段式，剩余 R×100% 仅销售预测厂 */
+    public static final String MODE_FORMULA_DP_TEST_C = "formula-dp-test-c";
+
+    public static boolean isFormulaDpTestMode(String mode) {
+        if (mode == null) {
+            return false;
+        }
+        String m = mode.trim();
+        return MODE_FORMULA_DP_TEST.equalsIgnoreCase(m) || "dp-test".equalsIgnoreCase(m);
+    }
+
+    public static boolean isFormulaDpTestBMode(String mode) {
+        if (mode == null) {
+            return false;
+        }
+        String m = mode.trim();
+        return MODE_FORMULA_DP_TEST_B.equalsIgnoreCase(m) || "dp-test-b".equalsIgnoreCase(m);
+    }
+
+    public static boolean isFormulaDpTestCMode(String mode) {
+        if (mode == null) {
+            return false;
+        }
+        String m = mode.trim();
+        return MODE_FORMULA_DP_TEST_C.equalsIgnoreCase(m) || "dp-test-c".equalsIgnoreCase(m);
+    }
+
+    /** A/B/C 任一测试版 */
+    public static boolean isAnyFormulaDpTestMode(String mode) {
+        return isFormulaDpTestMode(mode) || isFormulaDpTestBMode(mode) || isFormulaDpTestCMode(mode);
+    }
+
+    public static boolean isDataMode(String mode) {
+        return mode != null && MODE_DATA.equalsIgnoreCase(mode.trim());
+    }
 }

@@ -35,6 +35,7 @@ public class ModelProdSalesIntegrateEngine {
             ModelProdSalesCellReader.clearCaches();
             ModelProdSalesBundleWeekFactIndex.clearCache();
             ModelProdSalesLayout.clearPlantColumnBind();
+            ModelProdSalesBlockFormulaWriter.clearDpTestVariant();
         }
     }
 
@@ -50,6 +51,7 @@ public class ModelProdSalesIntegrateEngine {
             ModelProdSalesCellReader.clearCaches();
             ModelProdSalesBundleWeekFactIndex.clearCache();
             ModelProdSalesLayout.clearPlantColumnBind();
+            ModelProdSalesBlockFormulaWriter.clearDpTestVariant();
         }
     }
 
@@ -162,6 +164,7 @@ public class ModelProdSalesIntegrateEngine {
                         + (bundleIndex.isEmpty() ? 0 : "已就绪") + "，公式将直链此 Sheet");
                 ModelProdSalesBundleDrivenSupport.Result driven =
                         ModelProdSalesBundleDrivenSupport.build(bundleSheet, years);
+                logDrivenSalesPlantWarnings(integrateLog, driven);
                 projectRecords = driven.getProjectRecords();
                 if (driven.hasPlants()) {
                     plantIds = driven.getPlantIds();
@@ -265,6 +268,7 @@ public class ModelProdSalesIntegrateEngine {
                         + (bundleIndex.isEmpty() ? 0 : "已就绪") + "，公式将直链此 Sheet");
                 ModelProdSalesBundleDrivenSupport.Result driven =
                         ModelProdSalesBundleDrivenSupport.build(bundleSheet, years);
+                logDrivenSalesPlantWarnings(integrateLog, driven);
                 projectRecords = driven.getProjectRecords();
                 if (driven.hasPlants()) {
                     plantIds = driven.getPlantIds();
@@ -566,6 +570,19 @@ public class ModelProdSalesIntegrateEngine {
                     null, null, null, styles);
             if (log != null) {
                 log.info("厂别 " + name + " 无数据套，已生成空表（表头）");
+            }
+        }
+    }
+
+    /** 销售预测括号厂别解析失败时直接打出行号，便于用户改表（不做兜底改写）。 */
+    private static void logDrivenSalesPlantWarnings(ModelProdSalesIntegrateLog log,
+                                                    ModelProdSalesBundleDrivenSupport.Result driven) {
+        if (log == null || driven == null || driven.getWarnings() == null) {
+            return;
+        }
+        for (String w : driven.getWarnings()) {
+            if (w != null && !w.isEmpty()) {
+                log.info("警告：" + w);
             }
         }
     }

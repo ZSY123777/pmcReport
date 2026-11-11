@@ -48,10 +48,38 @@ class ModelProdSalesCrossPlantModuleInputPlanTest {
         assertTrue(sum.contains("A"), sum);
         assertTrue(sum.contains("B"), sum);
         assertTrue(sum.contains("+"), sum);
-        assertTrue(sum.contains("\n"), sum);
+        assertFalse(sum.contains("IFERROR"), sum);
+        assertFalse(sum.contains("*1"), sum);
+        assertTrue(sum.contains("LET("), sum);
+        assertFalse(sum.contains("说明"), sum);
         assertEquals("A", ModelProdSalesExcelFormula.sumTwoExprs("A", null));
         assertEquals("B", ModelProdSalesExcelFormula.sumTwoExprs("0", "B"));
         assertEquals("0", ModelProdSalesExcelFormula.sumTwoExprs("0", null));
+    }
+
+    @Test
+    void sumTwoExprs_dpRoundResults_plainAdd_withoutDuplicatingSum() {
+        String a = ModelProdSalesExcelFormula.safeDpPlanWeek("S1", "1", "1", null);
+        String b = ModelProdSalesExcelFormula.safeDpPlanWeek("S2", "1", "1", null);
+        String sum = ModelProdSalesExcelFormula.sumTwoExprs(a, b);
+        assertTrue(sum.contains("S1"), sum);
+        assertTrue(sum.contains("S2"), sum);
+        assertTrue(sum.contains("ROUND"), sum);
+        assertFalse(sum.contains("*1"), sum);
+        int s1 = countOccurrences(sum, "S1");
+        int s2 = countOccurrences(sum, "S2");
+        assertEquals(1, s1, sum);
+        assertEquals(1, s2, sum);
+    }
+
+    private static int countOccurrences(String haystack, String needle) {
+        int n = 0;
+        for (int i = 0; i <= haystack.length() - needle.length(); i++) {
+            if (haystack.startsWith(needle, i)) {
+                n++;
+            }
+        }
+        return n;
     }
 
     @Test

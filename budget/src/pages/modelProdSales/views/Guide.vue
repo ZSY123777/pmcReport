@@ -26,7 +26,7 @@ const section = computed(() => {
 })
 
 function syncTitle() {
-  document.title = '机种产销 · 操作说明'
+  document.title = '机种产销 · 逻辑说明'
 }
 
 function onDialogVisible(v) {

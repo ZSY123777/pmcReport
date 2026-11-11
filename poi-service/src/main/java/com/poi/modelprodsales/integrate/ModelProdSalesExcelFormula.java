@@ -1,11 +1,13 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.bottleneck.BottleneckExcelUtils;
 import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.xssf.usermodel.XSSFCell;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCell;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCellFormula;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.STCellFormulaType;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 
@@ -16,8 +18,8 @@ import org.w3c.dom.Node;
  * 故不做空/"-"/文本数字的多重防护套娃。
  * </p>
  * <p>
- * 生成器内部可用换行拼装；{@link #setCellFormulaPreservingNewlines(Cell, String)}
- * <b>落盘为紧凑单行</b>（避免公式栏一字一行）。
+ * 复杂式用中文名 {@code LET}（销/光良/跨总和…），无「说明」；
+ * 落盘必须 {@code _xlfn.LET} + {@code _xlpm.变量}（否则 Excel 会插 {@code @} → #NAME?）。
  * </p>
  */
 public final class ModelProdSalesExcelFormula {
@@ -25,14 +27,12 @@ public final class ModelProdSalesExcelFormula {
     private static final String NL = "\n";
     private static final String IND1 = "  ";
     private static final String IND2 = "    ";
-    private static final String IND3 = "      ";
 
     private ModelProdSalesExcelFormula() {
     }
 
     /**
-     * 写入公式：生成器可带换行，落盘前压成紧凑单行（公式栏不再一字一行）。
-     * 方法名历史遗留，行为已改为 compact。
+     * 写入公式。含 LET 时走与瓶颈表相同的 Excel 365 落盘规范（剥 @、补 _xlfn./_xlpm.）。
      */
     public static void setCellFormulaPreservingNewlines(Cell cell, String formula) {
         if (cell == null) {
@@ -42,10 +42,79 @@ public final class ModelProdSalesExcelFormula {
             cell.setBlank();
             return;
         }
-        String pretty = formula.charAt(0) == '=' ? formula.substring(1) : formula;
-        // 只写紧凑公式：不再把每个括号/片段硬拆成一行（公式栏「一字一行」极难看）
-        String compact = compactFormula(pretty);
-        cell.setCellFormula(compact);
+        String raw = formula.charAt(0) == '=' ? formula.substring(1) : formula;
+        boolean needPretty = raw.toUpperCase().contains("LET(") || raw.indexOf('\n') >= 0;
+        if (cell instanceof XSSFCell && needPretty) {
+            String stored = BottleneckExcelUtils.prepareFormulaForXlsxStorage(raw);
+            writeXssfFormulaDirect((XSSFCell) cell, stored);
+            return;
+        }
+        String compact = compactFormula(stripExcelAt(raw));
+        try {
+            cell.setCellFormula(compact);
+        } catch (RuntimeException ex) {
+            if (cell instanceof XSSFCell) {
+                writeXssfFormulaDirect((XSSFCell) cell,
+                        BottleneckExcelUtils.prepareFormulaForXlsxStorage(raw));
+                return;
+            }
+            throw ex;
+        }
+    }
+
+    /**
+     * Excel {@code LET}：{@code parts} 为 name, expr, name, expr, …, result（奇数段）。
+     * 统一格式（一行一对）：
+     * <pre>
+     * LET(
+     *   变量, 计算公式,
+     *   变量, 计算公式,
+     *   …,
+     *   结果式
+     * )
+     * </pre>
+     * 嵌套多行值时，值整体缩进挂在「变量,」之后。
+     */
+    public static String let(String... parts) {
+        if (parts == null || parts.length < 1) {
+            return "0";
+        }
+        if (parts.length == 1) {
+            return parts[0];
+        }
+        if ((parts.length % 2) == 0) {
+            throw new IllegalArgumentException("LET 参数须为 name,expr,…,result（奇数个）");
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("LET(").append(NL);
+        for (int i = 0; i < parts.length; i++) {
+            String p = parts[i] == null ? "" : parts[i].trim();
+            boolean last = i == parts.length - 1;
+            if (last) {
+                // 最后一项是结果表达式（不是「变量, 式」）
+                if (p.contains("\n")) {
+                    sb.append(nest(p, IND1));
+                } else {
+                    sb.append(IND1).append(p);
+                }
+                sb.append(NL).append(")");
+                break;
+            }
+            if ((i % 2) == 0) {
+                String name = p;
+                String val = parts[i + 1] == null ? "" : parts[i + 1].trim();
+                // 变量, 计算公式,
+                if (val.contains("\n")) {
+                    sb.append(IND1).append(name).append(",").append(NL);
+                    sb.append(nest(val, IND2));
+                    sb.append(",").append(NL);
+                } else {
+                    sb.append(IND1).append(name).append(", ").append(val).append(",").append(NL);
+                }
+                i++; // 跳过值；外层 for 还会再 +1
+            }
+        }
+        return sb.toString();
     }
 
     /** 读取公式文本；优先取 OOXML 原文，避免 POI 解析后丢失换行。 */
@@ -63,22 +132,52 @@ public final class ModelProdSalesExcelFormula {
     }
 
     private static void writePrettyFormulaXml(XSSFCell xssf, String pretty) {
-        CTCell ct = xssf.getCTCell();
-        CTCellFormula f = ct.isSetF() ? ct.getF() : ct.addNewF();
-        f.setStringValue(pretty);
-        Node node = f.getDomNode();
-        if (node instanceof Element) {
-            ((Element) node).setAttributeNS(
-                    "http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
+        writeXssfFormulaDirect(xssf, pretty);
+    }
+
+    /** 直写 OOXML {@code <f>}，绕过 POI 对 LET/中文名的错误解析。 */
+    private static void writeXssfFormulaDirect(XSSFCell cell, String a1Formula) {
+        String stored = a1Formula == null || a1Formula.isEmpty() ? "\"\"" : a1Formula;
+        CTCell ct = cell.getCTCell();
+        if (!ct.isSetR() && cell.getAddress() != null) {
+            ct.setR(cell.getAddress().formatAsString());
         }
         if (ct.isSetT()) {
             ct.unsetT();
+        }
+        if (ct.isSetIs()) {
+            ct.unsetIs();
+        }
+        if (ct.isSetV()) {
+            ct.unsetV();
+        }
+        CTCellFormula xf = ct.isSetF() ? ct.getF() : ct.addNewF();
+        xf.setStringValue(stored);
+        xf.setT(STCellFormulaType.NORMAL);
+        if (xf.isSetSi()) {
+            xf.unsetSi();
+        }
+        Node node = xf.getDomNode();
+        if (node instanceof Element && stored.indexOf('\n') >= 0) {
+            ((Element) node).setAttributeNS(
+                    "http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
         }
     }
 
     private static String compactFormula(String pretty) {
         return pretty.replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ')
                 .replaceAll(" +", " ").trim();
+    }
+
+    /**
+     * 去掉 Excel 隐式交集 {@code @}（出现在函数名/变量名/( 前）。
+     * {@code (LET(...))*比例} 被 Excel 改写后会出现 {@code (@LET}、{@code @数量} → #NAME?。
+     */
+    static String stripExcelAt(String formula) {
+        if (formula == null || formula.indexOf('@') < 0) {
+            return formula;
+        }
+        return formula.replace("@", "");
     }
 
     /** 直引单元格（源表已数值化，不再包 IF 空值）。 */
@@ -100,17 +199,15 @@ public final class ModelProdSalesExcelFormula {
      * <p>本表模块投入空周常写 IFERROR → "-"，须认 "-"，否则不会回退。</p>
      */
     public static String preferPrimaryOrFallback(String primaryRef, String fallbackExpr) {
-        return join(
-                "IF(",
-                IND1 + "OR(",
-                IND2 + primaryRef + "=\"\",",
-                IND2 + primaryRef + "=\"-\",",
-                IND2 + primaryRef + "=0",
-                IND1 + "),",
-                IND1 + fallbackExpr + ",",
-                IND1 + primaryRef,
-                ")"
-        );
+        if (fallbackExpr != null && fallbackExpr.contains("\n")) {
+            return join(
+                    "IF(OR(" + primaryRef + "=\"\"," + primaryRef + "=\"-\"," + primaryRef + "=0),",
+                    nest(fallbackExpr, IND1) + ",",
+                    IND1 + primaryRef + ")"
+            );
+        }
+        return "IF(OR(" + primaryRef + "=\"\"," + primaryRef + "=\"-\"," + primaryRef + "=0),"
+                + fallbackExpr + "," + primaryRef + ")";
     }
 
     public static String sumMonthRangeCoerced(String firstCol, String lastCol, int excelRow) {
@@ -118,23 +215,17 @@ public final class ModelProdSalesExcelFormula {
     }
 
     public static String ifSumZero(String sumExpr) {
-        return join(
-                "IF(",
-                IND1 + "(" + sumExpr + ")=0,",
-                IND1 + "\"-\",",
-                IND1 + sumExpr,
-                ")"
-        );
+        if (sumExpr != null && sumExpr.contains("\n")) {
+            return join(
+                    "IF((" + NL + nest(sumExpr, IND1) + NL + ")=0,\"-\",",
+                    nest(sumExpr, IND1) + ")"
+            );
+        }
+        return "IF((" + sumExpr + ")=0,\"-\"," + sumExpr + ")";
     }
 
     public static String ifExpr(String condition, String whenTrue, String whenFalse) {
-        return join(
-                "IF(",
-                IND1 + condition + ",",
-                IND1 + whenTrue + ",",
-                IND1 + whenFalse,
-                ")"
-        );
+        return "IF(" + condition + "," + whenTrue + "," + whenFalse + ")";
     }
 
     public static String literalDash() {
@@ -170,49 +261,33 @@ public final class ModelProdSalesExcelFormula {
     }
 
     /**
-     * 多 Sheet 同格相加：厂别空周若为文本「-」，{@code A+B} 会 #VALUE!。
-     * 用 {@code SUM(IFERROR(ref*1,0),…)} 强制各项为数；全 0 显示「-」。
+     * 多 Sheet 同格相加。假设源格已是数值（0 由千分格式显示「-」）。
      */
     public static String sumRefsCoerced(String... cellRefs) {
         if (cellRefs == null || cellRefs.length == 0) {
-            return literalDash();
+            return "0";
         }
         StringBuilder args = new StringBuilder();
         for (int i = 0; i < cellRefs.length; i++) {
             if (i > 0) {
-                args.append(',').append(NL).append(IND1);
+                args.append(',');
             }
             args.append(coerceRefToNumber(cellRefs[i]));
         }
-        String sum = "SUM(" + NL + IND1 + args + NL + ")";
-        return join(
-                "IFERROR(",
-                IND1 + "IF(",
-                IND2 + sum + "=0,",
-                IND2 + literalDash() + ",",
-                IND2 + sum,
-                IND1 + "),",
-                IND1 + literalDash(),
-                ")"
-        );
+        return "SUM(" + args + ")";
     }
 
-    /**
-     * 厂别格空 /「-」/ 错误 → 0；数值原样。不用 {@code N()}（POI 数据版求值未实现）。
-     */
+    /** 直引单元格；空引用给 0。不做 IFERROR 强制转数。 */
     public static String coerceRefToNumber(String cellRef) {
         if (cellRef == null || cellRef.trim().isEmpty()) {
             return "0";
         }
-        return join(
-                "IFERROR(",
-                IND1 + cellRef + "*1,",
-                IND1 + "0",
-                ")"
-        );
+        return cellRef.trim();
     }
 
-    /** 两段周公式相加（跨厂延周落入同格时）；任一侧空则返回另一侧。 */
+    /**
+     * 两段投产-DP 周公式相加（多源 / 跨+不跨落入同格）。
+     */
     public static String sumTwoExprs(String left, String right) {
         boolean leftOk = left != null && !left.trim().isEmpty() && !"0".equals(left.trim());
         boolean rightOk = right != null && !right.trim().isEmpty() && !"0".equals(right.trim());
@@ -225,173 +300,175 @@ public final class ModelProdSalesExcelFormula {
         if (!rightOk) {
             return left;
         }
-        return join(
-                "(",
-                IND1 + left,
-                ")",
-                IND1 + "+ (",
-                IND2 + right,
-                IND1 + ")"
+        return let(
+                "跨段", left.trim(),
+                "不跨段", right.trim(),
+                "跨段+不跨段"
         );
     }
 
-    /** 两格相减（集团差异行等）：两侧空/"-" 当 0。 */
+    /** 直传表达式（兼容旧调用）；不做 IFERROR。 */
+    public static String coerceExprToNumber(String expr) {
+        if (expr == null || expr.trim().isEmpty()) {
+            return "0";
+        }
+        return expr.trim();
+    }
+
+    /** 两格相减（集团差异行等）。 */
     public static String subtractRefsCoerced(String minuendRef, String subtrahendRef) {
-        return join(
-                coerceRefToNumber(minuendRef),
-                IND1 + "- " + coerceRefToNumber(subtrahendRef)
-        );
+        return coerceRefToNumber(minuendRef) + "-" + coerceRefToNumber(subtrahendRef);
     }
 
     public static String sumRowRange(String firstCol, String lastCol, int excelRow) {
-        String range = firstCol + excelRow + ":" + lastCol + excelRow;
-        return join(
-                "SUM(",
-                IND1 + range,
-                ")"
-        );
+        return "SUM(" + firstCol + excelRow + ":" + lastCol + excelRow + ")";
     }
 
     public static String divide(String numeratorRef, String denominator) {
-        return join(
-                numeratorRef,
-                IND1 + "/ " + denominator
-        );
+        return numeratorRef + "/" + denominator;
     }
 
     /** 远窗周：月格 ÷ 4。 */
     public static String divideMonthToWeek(String monthCellRef) {
-        return join(
-                monthCellRef,
-                IND1 + "/ 4"
+        return monthCellRef + "/4";
+    }
+
+    /**
+     * 跨厂份额 Excel：{@code MAX(0, pct0(光%) - pct0(模%))}；空/"-"→0。
+     */
+    public static String crossShareExpr(String opticsPlantRatioRef, String modulePlantRatioRef) {
+        return "MAX(0,(" + factorOrZero(opticsPlantRatioRef) + ")-("
+                + factorOrZero(modulePlantRatioRef) + "))";
+    }
+
+    /**
+     * 投产计划-DP 周值，比例因子为<strong>已拼好的表达式</strong>（跨份额等）。
+     */
+    public static String safeDpPlanWeekWithFactorExpr(String salesRef, String opticsYieldRef,
+                                                      String moduleYieldRef, String factorExpr) {
+        String optics = yieldDivisorOrOne(opticsYieldRef);
+        String module = yieldDivisorOrOne(moduleYieldRef);
+        String factor = (factorExpr == null || factorExpr.trim().isEmpty()) ? "1" : factorExpr.trim();
+        return let(
+                "销", numberOrZero(salesRef),
+                "光良", optics,
+                "模良", module,
+                "比例因子", factor,
+                "ROUND(销/(光良*模良)*比例因子,0)"
         );
     }
 
     /**
-     * 投产计划-DP 周值：
-     * {@code ROUND(销售 / (光学良率 * 模块良率) [* 光学厂别比例], 0)}。
+     * 投产计划-DP 周值。
      */
     public static String safeDpPlanWeek(String salesRef, String opticsYieldRef,
                                         String moduleYieldRef, String plantRatioRef) {
         String optics = yieldDivisorOrOne(opticsYieldRef);
         String module = yieldDivisorOrOne(moduleYieldRef);
         if (plantRatioRef == null || plantRatioRef.trim().isEmpty()) {
-            return join(
-                    "IFERROR(",
-                    IND1 + "ROUND(",
-                    IND2 + salesRef,
-                    IND2 + "/ (",
-                    nest(optics, IND3),
-                    IND3 + "* (",
-                    nest(module, IND3 + IND1),
-                    IND3 + ")",
-                    IND2 + "),",
-                    IND2 + "0",
-                    IND1 + "),",
-                    IND1 + "\"-\"",
-                    ")"
+            return let(
+                    "销", numberOrZero(salesRef),
+                    "光良", optics,
+                    "模良", module,
+                    "ROUND(销/(光良*模良),0)"
             );
         }
-        // 厂别比例：空 / "-" → 0（与说明书一致）；显式 0% 仍为 0（跨厂不生产该周）
-        // 须识别 "-"，否则文本乘除进 IFERROR 整行变 "-"，掩盖真实 0
-        String ratio = factorOrZero(plantRatioRef);
-        return join(
-                "IFERROR(",
-                IND1 + "ROUND(",
-                IND2 + salesRef,
-                IND2 + "/ (",
-                nest(optics, IND3),
-                IND3 + "* (",
-                nest(module, IND3 + IND1),
-                IND3 + ")",
-                IND2 + ")",
-                IND2 + "* (",
-                nest(ratio, IND3),
-                IND2 + "),",
-                IND2 + "0",
-                IND1 + "),",
-                IND1 + "\"-\"",
-                ")"
+        return let(
+                "销", numberOrZero(salesRef),
+                "光良", optics,
+                "模良", module,
+                "光比例", factorOrZero(plantRatioRef),
+                "ROUND(销/(光良*模良)*光比例,0)"
+        );
+    }
+
+    /**
+     * 不跨段：剩余销=销×(1−跨总和)，再÷良率[×光比例]。
+     * C 模式 {@code plantRatioRef=null} 时不乘光比例。
+     */
+    public static String safeDpPlanWeekRemaining(String salesRef, String sigmaCrossExpr,
+                                                 String opticsYieldRef, String moduleYieldRef,
+                                                 String plantRatioRef) {
+        String optics = yieldDivisorOrOne(opticsYieldRef);
+        String module = yieldDivisorOrOne(moduleYieldRef);
+        String sigma = (sigmaCrossExpr == null || sigmaCrossExpr.trim().isEmpty())
+                ? "0" : sigmaCrossExpr.trim();
+        if (plantRatioRef == null || plantRatioRef.trim().isEmpty()) {
+            return let(
+                    "销", numberOrZero(salesRef),
+                    "跨总和", sigma,
+                    "剩余销", "销*(1-跨总和)",
+                    "光良", optics,
+                    "模良", module,
+                    "ROUND(剩余销/(光良*模良),0)"
+            );
+        }
+        return let(
+                "销", numberOrZero(salesRef),
+                "跨总和", sigma,
+                "剩余销", "销*(1-跨总和)",
+                "光良", optics,
+                "模良", module,
+                "光比例", factorOrZero(plantRatioRef),
+                "ROUND(剩余销/(光良*模良)*光比例,0)"
         );
     }
 
     /** 销售 ÷ 良率。 */
     public static String safeDivideByYield(String salesRef, String yieldRef) {
-        return join(
-                "IFERROR(",
-                IND1 + salesRef,
-                IND1 + "/ (",
-                nest(yieldDivisorOrOne(yieldRef), IND2),
-                IND1 + "),",
-                IND1 + "\"-\"",
-                ")"
+        return let(
+                "销", numberOrZero(salesRef),
+                "良率", yieldDivisorOrOne(yieldRef),
+                "销/良率"
         );
     }
 
     /**
-     * 良率除数/乘数：缺省为 1；源格空白时也当 1。
+     * 良率除数/乘数：缺省为 1；源格空白或 "-" 时也当 1。
      * <p>Excel 中空白格参与乘法得 0，千分格式会显示成 "-"，造成「有投入却无产出」的假空洞。</p>
      */
     public static String yieldDivisorOrOne(String yieldRef) {
         if (yieldRef == null || yieldRef.trim().isEmpty() || "1".equals(yieldRef.trim())) {
             return "1";
         }
-        // 百分比源格为空或引用异常时都按 1，避免公式直接炸成 #REF!
-        // 仅判 ""：显式 0 仍按 0；空白格 A1="" 为真而显式 0 为假
-        return join(
-                "IFERROR(",
-                IND1 + "IF(",
-                IND2 + yieldRef + "=\"\",",
-                IND2 + "1,",
-                IND2 + yieldRef,
-                IND1 + "),",
-                IND1 + "1",
-                ")"
-        );
+        // 显式 0 仍按 0；空白/"-" 当 1
+        String r = yieldRef.trim();
+        return "IF(OR(" + r + "=\"\"," + r + "=\"-\"),1," + r + ")";
     }
 
     public static String safeMultiplyRound(String leftRef, String rightRef) {
-        return join(
-                "ROUND(",
-                IND1 + leftRef,
-                IND1 + "* " + rightRef + ",",
-                IND1 + "0",
-                ")"
-        );
+        return "ROUND(" + leftRef + "*" + rightRef + ",0)";
     }
 
-    /** 左侧 × 良率，四舍五入。 */
+    /**
+     * 数量/销量等叶子引用：空 / "-" → 0（只在最内层判一次，外层不再包）。
+     */
+    public static String numberOrZero(String cellRef) {
+        return factorOrZero(cellRef);
+    }
+
+    /** 左侧 × 良率，四舍五入；数量源格空/"-" 当 0。 */
     public static String safeMultiplyByYield(String leftRef, String yieldRef) {
-        return join(
-                "IFERROR(",
-                IND1 + "ROUND(",
-                IND2 + leftRef,
-                IND2 + "* (",
-                nest(yieldDivisorOrOne(yieldRef), IND3),
-                IND2 + "),",
-                IND2 + "0",
-                IND1 + "),",
-                IND1 + "\"-\"",
-                ")"
+        return let(
+                "数量", numberOrZero(leftRef),
+                "良率", yieldDivisorOrOne(yieldRef),
+                "ROUND(数量*良率,0)"
         );
     }
 
-    /** 左式 × 因子（厂别比例等）。 */
+    /** 左式 × 因子（厂别比例等）。禁止 {@code (LET)*x}（Excel 会插 @ 导致 #NAME?）。 */
     public static String safeMultiplyWithZero(String leftExpr, String factorRef) {
-        return join(
-                "(",
-                nest(leftExpr, IND1),
-                ")",
-                IND1 + "* (",
-                nest(factorOrZero(factorRef), IND2),
-                IND1 + ")"
+        String factor = factorOrZero(factorRef);
+        return let(
+                "半成品", leftExpr == null ? "0" : leftExpr.trim(),
+                "厂别比例", factor,
+                "半成品*厂别比例"
         );
     }
 
     /**
-     * 模块投入：左侧在瓶颈为文本「-」时已是「-」，再乘比例会 #VALUE!。
-     * 先把左侧收成数值（「-」/错误 → 0），再 × <b>模块厂别比例</b>。
-     * 默认空 / 「-」按 <b>0</b>（空 ≡ 0%，与光学厂别比例一致）；显式 0% 仍为 0。
+     * 模块投入：左侧 × <b>模块厂别比例</b>。
+     * 用外层 LET 相乘，避免 {@code (LET(...))*比例} 被 Excel 改成 {@code (@LET}/{@code @变量} → #NAME?。
      */
     public static String safeMultiplyCoercingDash(String leftExpr, String factorRef) {
         return safeMultiplyCoercingDash(leftExpr, factorRef, false);
@@ -401,45 +478,21 @@ public final class ModelProdSalesExcelFormula {
      * @param blankAsOne true=空/"-"按 100%；false=空/"-"按 0（现行模块比例口径）
      */
     public static String safeMultiplyCoercingDash(String leftExpr, String factorRef, boolean blankAsOne) {
-        String leftNum = join(
-                "IFERROR(",
-                IND1 + "(",
-                nest(leftExpr, IND2),
-                IND1 + ")*1,",
-                IND1 + "0",
-                ")"
-        );
         String factor = blankAsOne ? factorOrOne(factorRef) : factorOrZero(factorRef);
-        return join(
-                "IFERROR(",
-                nest(leftNum, IND1),
-                IND1 + "* (",
-                nest(factor, IND2),
-                IND1 + "),",
-                IND1 + "0",
-                ")"
+        return let(
+                "半成品", leftExpr == null ? "0" : leftExpr.trim(),
+                "厂别比例", factor,
+                "半成品*厂别比例"
         );
     }
 
-    /** 光学厂别比例等：空 / "-" / 引用异常 → 0；显式 0 仍为 0（跨厂该周不生产）。 */
+    /** 光学厂别比例等：空 / "-" → 0；显式 0 仍为 0（跨厂该周不生产）。 */
     public static String factorOrZero(String factorRef) {
         if (factorRef == null || factorRef.trim().isEmpty() || "0".equals(factorRef.trim())) {
             return "0";
         }
         String r = factorRef.trim();
-        return join(
-                "IFERROR(",
-                IND1 + "IF(",
-                IND2 + "OR(",
-                IND3 + r + "=\"\",",
-                IND3 + r + "=\"-\"",
-                IND2 + "),",
-                IND2 + "0,",
-                IND2 + r,
-                IND1 + "),",
-                IND1 + "0",
-                ")"
-        );
+        return "IF(OR(" + r + "=\"\"," + r + "=\"-\"),0," + r + ")";
     }
 
     /**
@@ -454,19 +507,7 @@ public final class ModelProdSalesExcelFormula {
             return "0";
         }
         String r = factorRef.trim();
-        return join(
-                "IFERROR(",
-                IND1 + "IF(",
-                IND2 + "OR(",
-                IND3 + r + "=\"\",",
-                IND3 + r + "=\"-\"",
-                IND2 + "),",
-                IND2 + "1,",
-                IND2 + r,
-                IND1 + "),",
-                IND1 + "1",
-                ")"
-        );
+        return "IF(OR(" + r + "=\"\"," + r + "=\"-\"),1," + r + ")";
     }
 
     /**
@@ -518,10 +559,7 @@ public final class ModelProdSalesExcelFormula {
 
     /** 两格相除（保留 API，假定数值格式正确）。 */
     public static String safeDivide(String numeratorRef, String denominatorRef) {
-        return join(
-                numeratorRef,
-                IND1 + "/ " + denominatorRef
-        );
+        return numeratorRef + "/" + denominatorRef;
     }
 
     private static String join(String... lines) {

@@ -89,58 +89,110 @@ class DeployVersionCommandRunner {
         }
     }
 
-    /** 本地 Windows：后台 detached 执行（切换会重启 poi-service，不能同步等待） */
+    /**
+     * 本地模式后台 detached 执行（切换/回滚会重启 poi-service，不能同步等待）。
+     * Windows：Start-Process；Ubuntu：nohup bash。
+     */
     void runDetached(String scriptPath, String... subArgs) {
-        if (isSshMode() || !isWindows()) {
-            throw new IllegalStateException("runDetached 仅支持 Windows local 模式");
-        }
-        if (!scriptPath.toLowerCase(Locale.ROOT).endsWith(".ps1")) {
-            throw new IllegalStateException("runDetached 需要 .ps1 脚本");
+        if (isSshMode()) {
+            throw new IllegalStateException("runDetached 不支持 ssh 模式");
         }
         try {
-            Path scriptDir = Paths.get(scriptPath).getParent();
-            Path logDir = scriptDir == null ? Paths.get(".") : scriptDir.resolve("logs");
-            Files.createDirectories(logDir);
-            String logBase = logDir.resolve("activate-" + System.currentTimeMillis() + ".log").toString();
-
-            List<String> psArgs = new ArrayList<>();
-            psArgs.add("-NoProfile");
-            psArgs.add("-ExecutionPolicy");
-            psArgs.add("Bypass");
-            psArgs.add("-File");
-            psArgs.add(scriptPath);
-            psArgs.addAll(Arrays.asList(subArgs));
-
-            StringBuilder argLiteral = new StringBuilder();
-            argLiteral.append("@(");
-            for (int i = 0; i < psArgs.size(); i++) {
-                if (i > 0) {
-                    argLiteral.append(',');
-                }
-                argLiteral.append('\'').append(psArgs.get(i).replace("'", "''")).append('\'');
+            if (isWindows()) {
+                runDetachedWindows(scriptPath, subArgs);
+            } else {
+                runDetachedLinux(scriptPath, subArgs);
             }
-            argLiteral.append(')');
-
-            String deployDir = properties.getDeployDir() == null ? "" : properties.getDeployDir();
-            String agentDir = properties.getAgentDir() == null ? "" : properties.getAgentDir();
-            String command = "$env:DEPLOY_DIR='" + deployDir.replace("'", "''") + "'; "
-                    + "$env:AGENT_DIR='" + agentDir.replace("'", "''") + "'; "
-                    + "Start-Process -FilePath powershell.exe -WindowStyle Hidden "
-                    + "-ArgumentList " + argLiteral + " "
-                    + "-RedirectStandardOutput '" + logBase.replace("'", "''") + "' "
-                    + "-RedirectStandardError '" + (logBase + ".err").replace("'", "''") + "'";
-
-            ProcessBuilder pb = new ProcessBuilder(
-                    "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command);
-            pb.redirectErrorStream(true);
-            pb.start();
-            // 不 wait：activate 会重启 poi-service，必须让 HTTP 先返回 pending
-            log.info("deploy-control detached (fire-and-forget): {} log={}", String.join(" ", subArgs), logBase);
         } catch (IllegalStateException e) {
             throw e;
         } catch (Exception e) {
             throw new IllegalStateException("启动后台 deploy-control 失败: " + e.getMessage(), e);
         }
+    }
+
+    private void runDetachedWindows(String scriptPath, String... subArgs) throws Exception {
+        if (!scriptPath.toLowerCase(Locale.ROOT).endsWith(".ps1")) {
+            throw new IllegalStateException("Windows runDetached 需要 .ps1 脚本");
+        }
+        Path scriptDir = Paths.get(scriptPath).getParent();
+        Path logDir = scriptDir == null ? Paths.get(".") : scriptDir.resolve("logs");
+        Files.createDirectories(logDir);
+        String logBase = logDir.resolve("activate-" + System.currentTimeMillis() + ".log").toString();
+
+        List<String> psArgs = new ArrayList<>();
+        psArgs.add("-NoProfile");
+        psArgs.add("-ExecutionPolicy");
+        psArgs.add("Bypass");
+        psArgs.add("-File");
+        psArgs.add(scriptPath);
+        psArgs.addAll(Arrays.asList(subArgs));
+
+        StringBuilder argLiteral = new StringBuilder();
+        argLiteral.append("@(");
+        for (int i = 0; i < psArgs.size(); i++) {
+            if (i > 0) {
+                argLiteral.append(',');
+            }
+            argLiteral.append('\'').append(psArgs.get(i).replace("'", "''")).append('\'');
+        }
+        argLiteral.append(')');
+
+        String deployDir = properties.getDeployDir() == null ? "" : properties.getDeployDir();
+        String agentDir = properties.getAgentDir() == null ? "" : properties.getAgentDir();
+        String command = "$env:DEPLOY_DIR='" + deployDir.replace("'", "''") + "'; "
+                + "$env:AGENT_DIR='" + agentDir.replace("'", "''") + "'; "
+                + "Start-Process -FilePath powershell.exe -WindowStyle Hidden "
+                + "-ArgumentList " + argLiteral + " "
+                + "-RedirectStandardOutput '" + logBase.replace("'", "''") + "' "
+                + "-RedirectStandardError '" + (logBase + ".err").replace("'", "''") + "'";
+
+        ProcessBuilder pb = new ProcessBuilder(
+                "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command);
+        pb.redirectErrorStream(true);
+        pb.start();
+        // 不 wait：activate 会重启 poi-service，必须让 HTTP 先返回 pending
+        log.info("deploy-control detached windows: {} log={}", String.join(" ", subArgs), logBase);
+    }
+
+    private void runDetachedLinux(String scriptPath, String... subArgs) throws Exception {
+        Path script = Paths.get(scriptPath);
+        Path scriptDir = script.getParent();
+        Path logDir;
+        if (StringUtils.hasText(properties.getDeployDir())) {
+            logDir = Paths.get(properties.getDeployDir().trim(), "logs");
+        } else if (scriptDir != null) {
+            logDir = scriptDir.resolve("logs");
+        } else {
+            logDir = Paths.get("logs");
+        }
+        Files.createDirectories(logDir);
+        Path logFile = logDir.resolve("activate-" + System.currentTimeMillis() + ".log");
+
+        String bash = StringUtils.hasText(properties.getBashPath()) ? properties.getBashPath() : "/bin/bash";
+        List<String> cmd = new ArrayList<>();
+        cmd.add(bash);
+        cmd.add(scriptPath);
+        if (subArgs != null) {
+            cmd.addAll(Arrays.asList(subArgs));
+        }
+
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        if (StringUtils.hasText(properties.getDeployDir())) {
+            pb.environment().put("DEPLOY_DIR", properties.getDeployDir().trim());
+            pb.directory(new java.io.File(properties.getDeployDir().trim()));
+        }
+        if (StringUtils.hasText(properties.getAgentDir())) {
+            pb.environment().put("AGENT_DIR", properties.getAgentDir().trim());
+        }
+        pb.redirectOutput(logFile.toFile());
+        pb.redirectError(logFile.toFile());
+        pb.start();
+        // 不 wait：activate 会杀本进程，必须先返回 pending，由前端轮询后再发私信
+        log.info("deploy-control detached linux: {} log={}", String.join(" ", subArgs), logFile);
+    }
+
+    boolean isLocalMode() {
+        return !isSshMode();
     }
 
     private boolean isSshMode() {

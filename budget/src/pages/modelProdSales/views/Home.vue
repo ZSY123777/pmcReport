@@ -32,10 +32,10 @@
             v-if="authenticated"
             type="button"
             class="mps-header-guide-btn mps-page-guide-fab"
-            title="操作说明书"
+            title="逻辑说明"
             @click="openGuide('g-fill')"
           >
-            操作说明书
+            逻辑说明
           </button>
           <aside class="paper-panel mps-flow" aria-label="操作流程">
             <div class="mps-flow-track">
@@ -261,9 +261,9 @@
                       type="button"
                       class="paper-btn paper-btn--primary mps-head-btn"
                       :disabled="!canExport"
-                      @click="exportFinal('formula')"
+                      @click="exportFinal('formula-dp-test-c')"
                     >
-                      {{ exportBusyLabel('formula') }}
+                      {{ exportBusyLabel('formula-dp-test-c') }}
                     </button>
                   </div>
                   <div class="mps-action-row">
@@ -990,18 +990,14 @@
           </template>
 
           <div v-else-if="activeFlowKey === 'export' || activeFlowKey === 'collect'" class="mps-drawer-export">
-            <p class="mps-drawer-note">
-              页面此处<strong>不必先选月</strong>：点下方按钮后在弹窗里选目标月并上传「产销填写」Excel。
-              默认生成<strong>公式版</strong>（厂别表、汇总、集团汇总都保留公式）。数据版把厂别表落成数值，汇总和集团汇总仍是公式，手改厂别后会重算。同时间只允许一人生成。多份合并请到「系统汇总」。
-            </p>
             <div class="mps-drawer-actions mps-drawer-actions--row">
               <button
                 type="button"
                 class="paper-btn paper-btn--primary"
                 :disabled="!canExport"
-                @click="exportFinal('formula')"
+                @click="exportFinal('formula-dp-test-c')"
               >
-                {{ exportBusyLabel('formula') }}
+                {{ exportBusyLabel('formula-dp-test-c') }}
               </button>
               <button
                 type="button"
@@ -2177,16 +2173,26 @@ const canConfirmGenExport = computed(() => {
   return !!genDialogFile.value
 })
 
+function dpExportModeLabel(mode) {
+  if (mode === 'data') return '数据版'
+  if (mode === 'formula-dp-test') return '投产-DP测试A'
+  if (mode === 'formula-dp-test-b') return '投产-DP测试B'
+  if (mode === 'formula-dp-test-c') return '公式版'
+  return '公式版'
+}
+
 const genExportConfirmLabel = computed(() => {
   if (mineUploading.value) return '上传中...'
   if (exporting.value) return '生成中...'
-  const mode = exportPendingMode.value === 'data' ? '数据版' : '公式版'
-  return `上传并生成${mode}`
+  return `上传并生成${dpExportModeLabel(exportPendingMode.value)}`
 })
 
 const exportProgressText = computed(() => {
   if (integratingPeriod.value) return '正在准备本月数据…'
   if (exporting.value && exportMode.value === 'data') return '正在生成数据版…'
+  if (exporting.value && exportMode.value === 'formula-dp-test') return '正在生成投产-DP测试A…'
+  if (exporting.value && exportMode.value === 'formula-dp-test-b') return '正在生成投产-DP测试B…'
+  if (exporting.value && exportMode.value === 'formula-dp-test-c') return '正在生成公式版…'
   if (exporting.value) return '正在生成公式版…'
   return '处理中…'
 })
@@ -2198,7 +2204,11 @@ function exportBusyLabel(mode) {
   if (exporting.value && exportMode.value === mode) {
     return '生成中...'
   }
-  return mode === 'data' ? '生成数据版' : '生成公式版'
+  if (mode === 'data') return '数据版'
+  if (mode === 'formula-dp-test') return '投产-DP测试A'
+  if (mode === 'formula-dp-test-b') return '投产-DP测试B'
+  if (mode === 'formula-dp-test-c') return '公式版'
+  return '公式版'
 }
 
 function closeExportFileDialog(confirm, fileIdsOverride = null) {
@@ -2612,10 +2622,7 @@ const flowSteps = computed(() => {
   ]
 })
 
-const exportFileDialogTitle = computed(() => {
-  const mode = exportPendingMode.value === 'data' ? '数据版' : '公式版'
-  return `生成${mode}`
-})
+const exportFileDialogTitle = computed(() => `生成${dpExportModeLabel(exportPendingMode.value)}`)
 
 const periodBundles = computed(() =>
   personalBundles.value.filter(row => (row.period || row.sheet_name) === collectPeriod.value)
@@ -2793,7 +2800,7 @@ function onWindowResizeForLayout() {
 }
 /**
  * 管理中心 iframe（embed=1）内隐藏本页鉴权壳顶栏（用户区由 Main 提供），
- * 「操作说明书」始终放在页内右上，不占用 Main / 本页顶栏。
+ * 「逻辑说明」始终放在页内右上，不占用 Main / 本页顶栏。
  */
 const embedInParent = isEmbedInParentFrame()
 const showLocalMpsHeader = computed(() => !embedInParent)
@@ -2818,7 +2825,7 @@ const activeFlowStep = computed(() => {
   return null
 })
 
-/** 操作说明书：页内弹窗（项目填写 / 分厂表 / 集团汇总） */
+/** 逻辑说明：页内弹窗（项目填写 / 分厂表 / 集团汇总） */
 const guideVisible = ref(false)
 const guideSection = ref('g-fill')
 
@@ -3829,7 +3836,7 @@ async function exportFinal(mode) {
       await downloadMetaFile(lastResult.value, { silent: true })
     }
     await refreshPanelOutput().catch(() => {})
-    const modeLabel = mode === 'data' ? '数据版' : '公式版'
+    const modeLabel = dpExportModeLabel(mode)
     const periodLabel = periodLabelOf(lastResult.value?.period || collectPeriod.value)
     const fileName = lastResult.value?.file_name
     const detail = fileName

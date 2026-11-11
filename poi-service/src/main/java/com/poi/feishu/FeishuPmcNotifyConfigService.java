@@ -470,7 +470,9 @@ public class FeishuPmcNotifyConfigService {
         if (!StringUtils.hasText(tpl)) return "";
         Map<String, String> all = new LinkedHashMap<>();
         if (vars != null) all.putAll(vars);
-        all.putIfAbsent("时间", LocalDateTime.now(ZONE_BEIJING).format(TIME_FMT));
+        String now = LocalDateTime.now(ZONE_BEIJING).format(TIME_FMT);
+        all.putIfAbsent("时间", now);
+        all.putIfAbsent("操作时间", all.get("时间"));
         all.putIfAbsent("机器人", bot.getName());
         String text = renderTemplate(tpl, all, parseMentions(bot.getAtMentionsJson()));
         // 已落库的旧模板可能没有 {链接}：有地址时自动补一行，避免漏链
@@ -478,6 +480,11 @@ public class FeishuPmcNotifyConfigService {
         if (StringUtils.hasText(link) && tpl != null && !tpl.contains("{链接}")
                 && text != null && !text.contains(link.trim())) {
             text = text + "\n打开单据：" + link.trim();
+        }
+        // 旧模板若既无 {时间} 也无 {操作时间}，自动补操作时间行
+        if (tpl != null && !tpl.contains("{时间}") && !tpl.contains("{操作时间}")
+                && text != null && !text.contains(all.get("时间"))) {
+            text = text + "\n操作时间：" + all.get("时间");
         }
         return text;
     }
@@ -1675,11 +1682,14 @@ public class FeishuPmcNotifyConfigService {
 
     /** 扩展录入、表单备注、建单图片没有群文案，私信测试用与正式通知同结构的示例。 */
     private static String outthDmTestPlainText(String eventKey) {
+        String now = LocalDateTime.now(ZONE_BEIJING).format(TIME_FMT);
         if (EVENT_EXTENDED.equals(eventKey)) {
-            return "【外发泰国】扩展录入\n单据号：TEST\n操作人：测试\n状态：—\n内容：\n私信连通性测试";
+            return "【外发泰国】扩展录入\n操作时间：" + now
+                    + "\n单据号：TEST\n操作人：测试\n状态：—\n内容：\n私信连通性测试";
         }
         if (EVENT_ADMIN_REMARK.equals(eventKey)) {
-            return "【外发泰国】物料管理员备注\n单据号：TEST\n操作人：测试\n表单备注：私信连通性测试";
+            return "【外发泰国】物料管理员备注\n操作时间：" + now
+                    + "\n单据号：TEST\n操作人：测试\n表单备注：私信连通性测试";
         }
         if (EVENT_CREATED_IMAGE.equals(eventKey)) {
             return "【外发泰国】新建单据·图片\n正式发送时是物料表图片。这是私信连通性测试。";
@@ -2472,7 +2482,8 @@ public class FeishuPmcNotifyConfigService {
         list.add(ph("操作人", "操作人姓名（纯文本）"));
         list.add(ph("行数", "明细行数"));
         list.add(ph("链接", "浏览器打开该单的地址（可点击）"));
-        list.add(ph("时间", "推送时间"));
+        list.add(ph("时间", "操作时间（北京时间）"));
+        list.add(ph("操作时间", "同 {时间}，北京时间"));
         list.add(ph("机器人", "机器人名称"));
         list.addAll(atPlaceholderMeta(mentions));
         return list;
@@ -2547,15 +2558,15 @@ public class FeishuPmcNotifyConfigService {
     public static Map<String, String> defaultTemplates() {
         Map<String, String> m = new LinkedHashMap<>();
         m.put(EVENT_CREATED,
-                "【{机器人}】外发泰国单据提醒\n时间：{时间}\n【新建单据】\n单据号：{单号} 已创建\n明细行：{行数} 行\n操作人：{操作人}\n打开单据：{链接}");
+                "【{机器人}】外发泰国单据提醒\n操作时间：{时间}\n【新建单据】\n单据号：{单号} 已创建\n明细行：{行数} 行\n操作人：{操作人}\n打开单据：{链接}");
         m.put(EVENT_STATUS,
-                "【{机器人}】外发泰国单据提醒\n时间：{时间}\n【状态变更】\n单据号：{单号}\n状态：{状态前} → {状态后}\n原因：{原因}\n操作人：{操作人}\n打开单据：{链接}");
+                "【{机器人}】外发泰国单据提醒\n操作时间：{时间}\n【状态变更】\n单据号：{单号}\n状态：{状态前} → {状态后}\n原因：{原因}\n操作人：{操作人}\n打开单据：{链接}");
         m.put(EVENT_SPLIT,
-                "【{机器人}】外发泰国单据提醒\n时间：{时间}\n【拆单】\n原单：{原单号}\n新单：{新单号}\n原因：{原因}\n操作人：{操作人}\n打开单据：{链接}");
+                "【{机器人}】外发泰国单据提醒\n操作时间：{时间}\n【拆单】\n原单：{原单号}\n新单：{新单号}\n原因：{原因}\n操作人：{操作人}\n打开单据：{链接}");
         m.put(EVENT_MERGE,
-                "【{机器人}】外发泰国单据提醒\n时间：{时间}\n【合单】\n来源：{来源单号}\n目标单：{目标单号}\n原因：{原因}\n操作人：{操作人}\n打开单据：{链接}");
+                "【{机器人}】外发泰国单据提醒\n操作时间：{时间}\n【合单】\n来源：{来源单号}\n目标单：{目标单号}\n原因：{原因}\n操作人：{操作人}\n打开单据：{链接}");
         m.put(EVENT_DELETED,
-                "【{机器人}】外发泰国单据提醒\n时间：{时间}\n【删除单据】\n单据号：{单据列表}\n操作人：{操作人}");
+                "【{机器人}】外发泰国单据提醒\n操作时间：{时间}\n【删除单据】\n单据号：{单据列表}\n操作人：{操作人}");
         return m;
     }
 
