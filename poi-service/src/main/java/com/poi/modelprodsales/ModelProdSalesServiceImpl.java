@@ -1477,7 +1477,8 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         String periodKey = ModelProdSalesPersonalCollectSupport.periodKey(ym);
         String periodLabel = ModelProdSalesPersonalCollectSupport.periodVersionLabel(ym);
         byte[] bytes = file.getBytes();
-        List<String> bnDpWarnings;
+        List<String> bnDpWarnings = java.util.Collections.emptyList();
+        List<String> formulaWarnings = java.util.Collections.emptyList();
         byte[] bytesToSave = bytes;
         try (org.apache.poi.ss.usermodel.Workbook wb =
                      ModelProdSalesPoiBootstrap.openWorkbook(bytes, "手改产销表校验")) {
@@ -1490,10 +1491,13 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             }
             bnDpWarnings = com.poi.modelprodsales.integrate.ModelProdSalesPlantBottleneckDpValidateSupport
                     .validateAfterEvaluate(wb, null, ym);
+            formulaWarnings = com.poi.modelprodsales.integrate
+                    .ModelProdSalesMonthTotalFormulaWarnSupport.scanWorkbook(wb, file.getOriginalFilename());
             if (!bnDpWarnings.isEmpty() && !acceptBnDpWarning) {
                 Map<String, Object> confirm = new LinkedHashMap<>();
                 confirm.put("need_bn_dp_confirm", true);
                 confirm.put("warnings", bnDpWarnings);
+                confirm.put("formula_warnings", formulaWarnings);
                 confirm.put("period", periodKey);
                 confirm.put("period_label", periodLabel);
                 confirm.put("file_name", file.getOriginalFilename());
@@ -1520,8 +1524,9 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         meta.put("source_type", "edited_upload");
         meta.put("source_label", "手改上传");
         meta.put("need_bn_dp_confirm", false);
-        meta.put("warnings", bnDpWarnings == null ? java.util.Collections.emptyList() : bnDpWarnings);
-        meta.put("bn_dp_accepted", acceptBnDpWarning && bnDpWarnings != null && !bnDpWarnings.isEmpty());
+        meta.put("warnings", bnDpWarnings);
+        meta.put("formula_warnings", formulaWarnings);
+        meta.put("bn_dp_accepted", acceptBnDpWarning && !bnDpWarnings.isEmpty());
         return meta;
     }
 
@@ -1585,6 +1590,19 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 publicMerged = ModelProdSalesPublicSheetSupport.mergePublicSheets(publicBytes);
             }
 
+            List<String> formulaWarnings = new ArrayList<>();
+            for (com.poi.modelprodsales.rollup.ModelProdSalesRollupEngine.NamedBytes src : sources) {
+                if (src == null || src.getBytes() == null) {
+                    continue;
+                }
+                try (org.apache.poi.ss.usermodel.Workbook srcWb =
+                             ModelProdSalesPoiBootstrap.openWorkbook(src.getBytes(), "汇总前公式提示")) {
+                    formulaWarnings.addAll(com.poi.modelprodsales.integrate
+                            .ModelProdSalesMonthTotalFormulaWarnSupport.scanWorkbook(
+                                    srcWb, src.getFileLabel()));
+                }
+            }
+
             com.poi.modelprodsales.rollup.ModelProdSalesRollupResult result;
             try {
                 ModelProdSalesLayout.setPeriodAnchor(ym);
@@ -1605,6 +1623,9 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             excelFile.setSheetName(periodKey);
             excelFileMapper.insert(excelFile);
 
+            List<String> allWarnings = new ArrayList<>(result.getWarnings());
+            allWarnings.addAll(formulaWarnings);
+
             Map<String, Object> meta = new LinkedHashMap<>();
             meta.put("file_id", excelFile.getId());
             meta.put("file_name", outName);
@@ -1618,7 +1639,8 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             meta.put("source_files", sourceNames);
             meta.put("output_sheets", result.getSheetNames());
             meta.put("set_counts", result.getSetCounts());
-            meta.put("warnings", result.getWarnings());
+            meta.put("warnings", allWarnings);
+            meta.put("formula_warnings", formulaWarnings);
             return meta;
         } catch (com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderException hex) {
             throw new IllegalArgumentException(formatRollupHeaderMessage(hex), hex);

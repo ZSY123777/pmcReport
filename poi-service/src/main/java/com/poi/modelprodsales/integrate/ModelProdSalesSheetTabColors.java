@@ -11,7 +11,7 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTSheetPr;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
 
 /**
- * 工作表标签色：「项目」「汇总」标浅灰（Excel「浅灰」#D9D9D9）。
+ * 工作表标签色：「项目」「集团汇总」标浅灰（Excel「浅灰」#D9D9D9）。
  * CTColor.rgb 须用 4 字节 AARRGGBB；3 字节会被 Excel/WPS 忽略。
  */
 public final class ModelProdSalesSheetTabColors {
@@ -31,7 +31,7 @@ public final class ModelProdSalesSheetTabColors {
             return;
         }
         paint(ModelProdSalesConstants.findProjectSummarySheet(wb));
-        paint(ModelProdSalesConstants.findSummarySheet(wb));
+        paint(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
     }
 
     private static void paint(Sheet sheet) {

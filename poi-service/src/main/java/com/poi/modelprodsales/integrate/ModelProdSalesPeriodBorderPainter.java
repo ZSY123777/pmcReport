@@ -20,7 +20,8 @@ public final class ModelProdSalesPeriodBorderPainter {
             return;
         }
         for (int r = blockStart0; r <= blockEnd0; r++) {
-            boolean accent = (r - blockStart0) >= 5;
+            // 与 BlockFormulaWriter 一致：模块投入及之后行用强调底色
+            boolean accent = (r - blockStart0) >= ModelProdSalesLayout.ITEM_MODULE_INPUT;
             Row row = sheet.getRow(r);
             if (row == null) {
                 continue;

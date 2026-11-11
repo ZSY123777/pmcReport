@@ -41,7 +41,8 @@ class ModelProdSalesFinalExportSheetsTest {
         try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(result.getWorkbookBytes(), "final")) {
             assertNotNull(wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
             assertNull(wb.getSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA));
-            assertNotNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), "终表不应再有汇总");
+            assertNull(wb.getSheet(ModelProdSalesConstants.SHEET_PCS_DP_DETAIL), "终表不应再有 PCS_DP_DETAIL");
             assertNotNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("1000")));
             assertNull(wb.getSheet("产销"));
             assertNull(wb.getSheet("产销+厂别"));
@@ -50,14 +51,14 @@ class ModelProdSalesFinalExportSheetsTest {
             assertNull(wb.getSheet(ModelProdSalesConstants.SHEET_YIELD_CYCLE));
             assertEquals(0, wb.getSheetIndex(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
             assertTrue(result.getOutputSheetNames().contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
-            assertTrue(result.getOutputSheetNames().contains(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+            assertFalse(result.getOutputSheetNames().contains(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
             assertTrue(result.getOutputSheetNames().contains(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME),
                     "outputSheets 应上报「集团汇总」避免 UI 漏报");
             assertNotNull(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
             assertNotNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("2000")));
             assertNotNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("5000")));
             assertNotNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("6000")));
-            assertEquals(7, wb.getNumberOfSheets());
+            assertEquals(6, wb.getNumberOfSheets());
 
             Sheet plant = wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("1000"));
             boolean linked = false;
@@ -91,33 +92,20 @@ class ModelProdSalesFinalExportSheetsTest {
             Sheet project = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
             assertTrue(project.getNumMergedRegions() > 0);
 
-            Sheet rollup = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
+            Sheet group = wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
             ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
-            int bnRow = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL;
-            org.apache.poi.ss.usermodel.Cell rollupBn = rollup.getRow(bnRow).getCell(cols.weekCol(0, 7, 0));
-            assertEquals(CellType.FORMULA, rollupBn.getCellType());
-            // 产销汇总各项 = SUM(产销xxxx)，不再直链项目汇总
-            assertTrue(rollupBn.getCellFormula().contains("1000"),
-                    "产销汇总瓶颈应 SUM 厂别表: " + rollupBn.getCellFormula());
-            assertFalse(rollupBn.getCellFormula().contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME),
-                    rollupBn.getCellFormula());
-
-            int rollupModIn = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_MODULE_INPUT;
-            String rollupModInF = rollup.getRow(rollupModIn).getCell(cols.weekCol(0, 7, 0)).getCellFormula();
-            assertTrue(rollupModInF.contains("1000"),
-                    "产销汇总模块投入应 SUM 厂别表: " + rollupModInF);
-            int rollupSales = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_SALES_FORECAST;
-            String rollupSalesF = rollup.getRow(rollupSales).getCell(cols.weekCol(0, 7, 0)).getCellFormula();
-            assertTrue(rollupSalesF.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME),
-                    "产销汇总销售应直链项目汇总: " + rollupSalesF);
-            assertFalse(rollupSalesF.contains("'1000'!") || rollupSalesF.contains("1000!"),
-                    "产销汇总销售不应 SUM 厂别表: " + rollupSalesF);
-            int rollupDp = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_DP_PLAN;
-            String rollupDpF = rollup.getRow(rollupDp).getCell(cols.weekCol(0, 7, 0)).getCellFormula();
-            assertTrue(rollupDpF.contains("1000"),
-                    "产销汇总投产计划-DP 应 SUM 厂别表: " + rollupDpF);
-            assertFalse(rollupDpF.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME),
-                    "产销汇总 DP 不应再直链项目汇总算式: " + rollupDpF);
+            int groupBnRow = ModelProdSalesLayout.groupSummaryDataStartRow0()
+                    + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL;
+            org.apache.poi.ss.usermodel.Cell groupBn =
+                    group.getRow(groupBnRow).getCell(cols.monthCol(0, 7));
+            assertEquals(CellType.FORMULA, groupBn.getCellType());
+            assertTrue(groupBn.getCellFormula().contains("1000"),
+                    "集团汇总瓶颈月应 SUM 厂别月: " + groupBn.getCellFormula());
+            int groupSales = ModelProdSalesLayout.groupSummaryDataStartRow0()
+                    + ModelProdSalesLayout.ITEM_SALES_FORECAST;
+            String groupSalesF = group.getRow(groupSales).getCell(cols.monthCol(0, 7)).getCellFormula();
+            assertTrue(groupSalesF.contains("1000"),
+                    "集团汇总销售月应 SUM 厂别月: " + groupSalesF);
             Row plantHeader = plant.getRow(ModelProdSalesLayout.ROW_HEADER - 1);
             assertEquals(ModelProdSalesLayout.monthHeaderText(2026, 1),
                     plantHeader.getCell(cols.monthStart()).getStringCellValue());
@@ -141,8 +129,10 @@ class ModelProdSalesFinalExportSheetsTest {
             String julSalesWeek1F = julSalesWeek1.getCellFormula();
             assertTrue(julSalesWeek1F.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), julSalesWeek1F);
             assertFalse(julSalesWeek1F.contains("/4"), "近窗空周也不应摊成月/4: " + julSalesWeek1F);
-            assertTrue(julSalesMonthF.contains("SUM("), julSalesMonthF);
-            assertTrue(octSalesMonthF.contains("SUM("), "远窗月=SUM(四周): " + octSalesMonthF);
+            assertTrue(julSalesMonthF.startsWith("SUM("), julSalesMonthF);
+            assertFalse(julSalesMonthF.contains("IF("), "销售预测月应是四周 SUM，不要按周是否有数改成 0 或「-」: " + julSalesMonthF);
+            assertTrue(octSalesMonthF.startsWith("SUM("), "远窗月=SUM(四周): " + octSalesMonthF);
+            assertFalse(octSalesMonthF.contains("IF("), octSalesMonthF);
             assertTrue(octSalesWeek0F.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), octSalesWeek0F);
             assertFalse(octSalesWeek0F.contains("/4") || octSalesWeek0F.contains("/ 4"),
                     "项目表全是周列，周事实应直引周格: " + octSalesWeek0F);
@@ -209,8 +199,7 @@ class ModelProdSalesFinalExportSheetsTest {
             assertNotNull(project);
             Sheet plant = wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("1000"));
             assertNotNull(plant);
-            Sheet rollup = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
-            assertNotNull(rollup);
+            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
 
             // 项目汇总：个人区 5 月周列仍在，且默认隐藏
             int projectMayWeek = findHeaderCol(project,
@@ -232,7 +221,6 @@ class ModelProdSalesFinalExportSheetsTest {
             int julW0 = cols.weekCol(yearIdx2026, 7, 0);
             assertTrue(plant.isColumnHidden(mayW0), "产销xxxx 5 月周列应默认隐藏");
             assertFalse(plant.isColumnHidden(julW0), "产销xxxx 7 月周列应可见");
-            assertTrue(rollup.isColumnHidden(mayW0), "产销汇总 5 月周列应默认隐藏");
 
             int salesRow0 = ModelProdSalesLayout.ROW_DATA_START - 1
                     + ModelProdSalesLayout.ITEM_SALES_FORECAST;
@@ -374,7 +362,8 @@ class ModelProdSalesFinalExportSheetsTest {
         try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(result.getWorkbookBytes(), "final")) {
             assertNotNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("1000")));
             assertNotNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("5000")));
-            assertNotNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+            assertNotNull(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
             ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
             int bnRow = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL;
             org.apache.poi.ss.usermodel.Cell bottleneck1000 = wb.getSheet(
@@ -388,11 +377,12 @@ class ModelProdSalesFinalExportSheetsTest {
             assertTrue(bottleneck1000.getNumericCellValue() > 0);
             assertTrue(bottleneck5000.getNumericCellValue() > 0);
 
-            String rollupF = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME)
-                    .getRow(bnRow).getCell(cols.weekCol(0, 7, 0)).getCellFormula();
-            assertTrue(rollupF.contains("1000") && rollupF.contains("5000"),
-                    "产销汇总瓶颈应 SUM 各厂别表: " + rollupF);
-            assertFalse(rollupF.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), rollupF);
+            int groupBnRow = ModelProdSalesLayout.groupSummaryDataStartRow0()
+                    + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL;
+            String groupBnF = wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME)
+                    .getRow(groupBnRow).getCell(cols.monthCol(0, 7)).getCellFormula();
+            assertTrue(groupBnF.contains("1000") && groupBnF.contains("5000"),
+                    "集团汇总瓶颈月应 SUM 各厂别表: " + groupBnF);
         }
     }
 
@@ -427,48 +417,33 @@ class ModelProdSalesFinalExportSheetsTest {
             int monthCol = cols.monthCol(0, 8);
             for (int item : itemRows) {
                 int r = ModelProdSalesLayout.ROW_DATA_START - 1 + item;
-                for (int c : new int[]{weekCol, monthCol}) {
-                    org.apache.poi.ss.usermodel.Cell fCell = formulaSheet.getRow(r).getCell(c);
-                    org.apache.poi.ss.usermodel.Cell dCell = dataSheet.getRow(r).getCell(c);
-                    assertTrue(dCell.getCellType() != CellType.FORMULA);
-                    assertEquals(displayOf(fCell, ev), displayOf(dCell, null));
-                }
+                org.apache.poi.ss.usermodel.Cell fWeek = formulaSheet.getRow(r).getCell(weekCol);
+                org.apache.poi.ss.usermodel.Cell dWeek = dataSheet.getRow(r).getCell(weekCol);
+                assertTrue(dWeek.getCellType() != CellType.FORMULA, "数据版周格应固化");
+                assertEquals(displayOf(fWeek, ev), displayOf(dWeek, null));
+                // 月格刻意保留 SUM(四周)
+                org.apache.poi.ss.usermodel.Cell fMonth = formulaSheet.getRow(r).getCell(monthCol);
+                org.apache.poi.ss.usermodel.Cell dMonth = dataSheet.getRow(r).getCell(monthCol);
+                assertEquals(CellType.FORMULA, dMonth.getCellType(), "数据版月格应保留公式");
+                assertEquals(fMonth.getCellFormula(), dMonth.getCellFormula());
             }
-            // 数据版只固化厂别表；汇总 / 集团汇总与公式版同一套活公式
-            Sheet dataSummary = dataWb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
-            assertNotNull(dataSummary);
-            int salesRow = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_SALES_FORECAST;
-            org.apache.poi.ss.usermodel.Cell sumCell = dataSummary.getRow(salesRow).getCell(weekCol);
-            Sheet formulaSummary = formulaWb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
-            org.apache.poi.ss.usermodel.Cell formulaSumCell =
-                    formulaSummary.getRow(salesRow).getCell(weekCol);
-            assertEquals(CellType.FORMULA, formulaSumCell.getCellType());
-            assertEquals(CellType.FORMULA, sumCell.getCellType(), "数据版汇总应保留公式");
-            String sumF = formulaSumCell.getCellFormula();
-            assertEquals(sumF, sumCell.getCellFormula());
-            assertTrue(sumF.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), sumF);
-            assertFalse(sumF.contains(ModelProdSalesConstants.plantOutputSheetName("1000") + "!"), sumF);
-            org.apache.poi.ss.usermodel.FormulaEvaluator dataEv =
-                    dataWb.getCreationHelper().createFormulaEvaluator();
-            assertEquals(displayOf(formulaSumCell, ev), displayOf(sumCell, dataEv));
-
-            int dpRow = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_DP_PLAN;
-            org.apache.poi.ss.usermodel.Cell dataDp = dataSummary.getRow(dpRow).getCell(weekCol);
-            org.apache.poi.ss.usermodel.Cell formulaDp = formulaSummary.getRow(dpRow).getCell(weekCol);
-            assertEquals(CellType.FORMULA, dataDp.getCellType(), "数据版汇总投产计划-DP 应保留 SUM");
-            assertEquals(formulaDp.getCellFormula(), dataDp.getCellFormula());
-            assertTrue(dataDp.getCellFormula().contains("1000"), dataDp.getCellFormula());
+            // 数据版只固化厂别表；集团汇总与公式版同一套活公式（终表无汇总）
+            assertNull(dataWb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+            assertNull(formulaWb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
 
             Sheet dataGroup = dataWb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
             Sheet formulaGroup = formulaWb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
             assertNotNull(dataGroup);
             assertNotNull(formulaGroup);
-            int optRow = ModelProdSalesLayout.groupSummaryDataStartRow0() + 5;
-            org.apache.poi.ss.usermodel.Cell dataOpt = dataGroup.getRow(optRow).getCell(weekCol);
-            org.apache.poi.ss.usermodel.Cell formulaOpt = formulaGroup.getRow(optRow).getCell(weekCol);
-            assertEquals(CellType.FORMULA, dataOpt.getCellType(), "数据版集团汇总差异行应保留公式");
-            assertEquals(formulaOpt.getCellFormula(), dataOpt.getCellFormula());
-            assertTrue(dataOpt.getCellFormula().contains("IFERROR"), dataOpt.getCellFormula());
+            // 集团套内：光学差异=+5，模块差异=+8（八项 + 两行差异）
+            int moduleDiffRow = ModelProdSalesLayout.groupSummaryDataStartRow0() + 8;
+            org.apache.poi.ss.usermodel.Cell dataDiff = dataGroup.getRow(moduleDiffRow).getCell(monthCol);
+            org.apache.poi.ss.usermodel.Cell formulaDiff = formulaGroup.getRow(moduleDiffRow).getCell(monthCol);
+            assertEquals(CellType.FORMULA, dataDiff.getCellType(), "数据版集团汇总模块差异行应保留公式");
+            assertEquals(formulaDiff.getCellFormula(), dataDiff.getCellFormula());
+            assertTrue(dataDiff.getCellFormula().contains("IFERROR")
+                            || dataDiff.getCellFormula().contains("-"),
+                    dataDiff.getCellFormula());
         }
     }
 
@@ -483,23 +458,15 @@ class ModelProdSalesFinalExportSheetsTest {
             assertNotNull(wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
             Sheet emptyPlant = wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("1000"));
             assertNotNull(emptyPlant, "无数据厂别仍应有空表");
-            assertTrue(emptyPlant.getLastRowNum() < ModelProdSalesLayout.ROW_DATA_START,
-                    "空厂别表不应有项目数据行");
             org.apache.poi.ss.usermodel.Cell topSales = emptyPlant.getRow(1).getCell(
                     ModelProdSalesHeaderCatalog.plantFixedCount());
             assertEquals(CellType.FORMULA, topSales.getCellType(), "空厂别顶部汇总仍应是 SUMIF");
             assertTrue(topSales.getCellFormula().contains("SUMIF"), topSales.getCellFormula());
-            // 无厂别套仍生成产销汇总（直链项目汇总）
-            Sheet rollup = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
-            assertNotNull(rollup);
-            ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
-            int salesRow = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_SALES_FORECAST;
-            String f = rollup.getRow(salesRow).getCell(cols.weekCol(0, 7, 0)).getCellFormula();
-            assertTrue(f.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), f);
+            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
             assertNotNull(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
             assertNotNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("2000")));
             assertNotNull(wb.getSheet(ModelProdSalesConstants.plantOutputSheetName("6000")));
-            assertEquals(7, wb.getNumberOfSheets());
+            assertEquals(6, wb.getNumberOfSheets());
         }
     }
 
@@ -573,8 +540,8 @@ class ModelProdSalesFinalExportSheetsTest {
                     formulaWb.getCreationHelper().createFormulaEvaluator();
             org.apache.poi.ss.usermodel.FormulaEvaluator dataEv =
                     dataWb.getCreationHelper().createFormulaEvaluator();
-            compareLogicSheet(formulaWb, dataWb, formulaEv, dataEv,
-                    ModelProdSalesConstants.SUMMARY_SHEET_NAME, label);
+            assertNull(formulaWb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), label);
+            assertNull(dataWb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), label);
             compareLogicSheet(formulaWb, dataWb, formulaEv, dataEv,
                     ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME, label);
         }

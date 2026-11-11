@@ -18,6 +18,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -34,10 +35,11 @@ class ModelProdSalesRollupEngineTest {
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
             Sheet sheet = output.getSheet("1000");
             int data0 = ModelProdSalesLayout.ROW_DATA_START - 1;
-            assertEquals(data0 + 16 - 1, sheet.getLastRowNum()); // 两个 8 行套
+            int suite = ModelProdSalesLayout.ROWS_PER_BLOCK;
+            assertEquals(data0 + suite * 2 - 1, sheet.getLastRowNum());
             assertEquals("same-key", sheet.getRow(data0).getCell(0).getStringCellValue());
-            assertEquals("same-key", sheet.getRow(data0 + 8).getCell(0).getStringCellValue());
-            assertEquals("A" + (data0 + 8 + 1) + "+1", sheet.getRow(data0 + 8).getCell(1).getCellFormula());
+            assertEquals("same-key", sheet.getRow(data0 + suite).getCell(0).getStringCellValue());
+            assertEquals("A" + (data0 + suite + 1) + "+1", sheet.getRow(data0 + suite).getCell(1).getCellFormula());
         }
         assertEquals(Integer.valueOf(2), result.getSetCounts().get("1000"));
     }
@@ -52,8 +54,9 @@ class ModelProdSalesRollupEngineTest {
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
             Sheet plant = output.getSheet("1000");
             int data0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+            int suite = ModelProdSalesLayout.ROWS_PER_BLOCK;
             assertTrue(plant.getRow(data0).getCell(1).getCellType() != CellType.FORMULA);
-            assertTrue(plant.getRow(data0 + 8).getCell(1).getCellType() != CellType.FORMULA);
+            assertTrue(plant.getRow(data0 + suite).getCell(1).getCellType() != CellType.FORMULA);
         }
     }
 
@@ -73,22 +76,23 @@ class ModelProdSalesRollupEngineTest {
             int projectSuite = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
             int projectDataStart = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW + 1;
             int plantData0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+            int plantSuite = ModelProdSalesLayout.ROWS_PER_BLOCK;
             assertEquals(projectDataStart - 1 + projectSuite * 2 - 1, project.getLastRowNum());
             // 第二套产销表首行
-            String plantFormula = plant.getRow(plantData0 + 8).getCell(1).getCellFormula().replace("'", "");
+            String plantFormula = plant.getRow(plantData0 + plantSuite).getCell(1).getCellFormula().replace("'", "");
             assertEquals(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME + "!A" + (projectDataStart + projectSuite), plantFormula);
             // 反向：项目汇总第二套首行公式指向第二套产销表首行
             int projectSecondStart0 = projectDataStart - 1 + projectSuite;
             String projectFormula = project.getRow(projectSecondStart0).getCell(1).getCellFormula().replace("'", "");
-            assertEquals("1000!B" + (plantData0 + 8 + 1), projectFormula);
+            assertEquals("1000!B" + (plantData0 + plantSuite + 1), projectFormula);
         }
         assertEquals(Integer.valueOf(2), result.getSetCounts().get(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
         assertEquals(Integer.valueOf(2), result.getSetCounts().get("1000"));
     }
 
     @Test
-    void rewritesSummarySumOfPlantRefsBySuite() throws Exception {
-        // 新口径：产销汇总 = SUM(产销xxxx)；叠两份后第二套汇总公式应指向第二套厂别行
+    void dropsSummarySheetAndStacksPlantSuites() throws Exception {
+        // 终表不再保留「汇总」；厂别套仍按来源叠两套
         ModelProdSalesRollupResult result = ModelProdSalesRollupEngine.rollup(Arrays.asList(
                 new ModelProdSalesRollupEngine.NamedBytes("first.xlsx",
                         workbookWithSummarySumOfPlant("k1")),
@@ -97,18 +101,17 @@ class ModelProdSalesRollupEngineTest {
                 PERIOD, null);
 
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
-            Sheet summary = output.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
+            assertNull(output.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME),
+                    "叠表终表不应再有汇总");
+            assertNotNull(output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
+            Sheet plant = output.getSheet("1000");
             int data0 = ModelProdSalesLayout.ROW_DATA_START - 1;
-            assertEquals(data0 + 16 - 1, summary.getLastRowNum());
-            String first = summary.getRow(data0).getCell(1).getCellFormula().replace("'", "");
-            assertTrue(first.contains("1000!B" + (data0 + 1)), first);
-            assertFalse(first.contains("项目汇总"), first);
-            String second = summary.getRow(data0 + 8).getCell(1).getCellFormula().replace("'", "");
-            assertTrue(second.contains("1000!B" + (data0 + 8 + 1)),
-                    "第二套产销汇总 SUM 应平移到厂别第二套: " + second);
-            assertFalse(second.contains("1000!B" + (data0 + 1)), second);
+            int suite = ModelProdSalesLayout.ROWS_PER_BLOCK;
+            assertEquals(data0 + suite * 2 - 1, plant.getLastRowNum());
+            assertEquals("k1", plant.getRow(data0).getCell(0).getStringCellValue());
+            assertEquals("k2", plant.getRow(data0 + suite).getCell(0).getStringCellValue());
         }
-        assertEquals(Integer.valueOf(2), result.getSetCounts().get(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+        assertNull(result.getSetCounts().get(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
         assertEquals(Integer.valueOf(2), result.getSetCounts().get("1000"));
     }
 
@@ -409,7 +412,7 @@ class ModelProdSalesRollupEngineTest {
         Sheet sheet = wb.createSheet(name);
         writePlantHeaders(sheet, omitCustomer);
         int dataStart0 = ModelProdSalesLayout.ROW_DATA_START - 1;
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < ModelProdSalesLayout.ROWS_PER_BLOCK; i++) {
             int row = dataStart0 + i;
             Row data = sheet.createRow(row);
             data.createCell(0).setCellValue(key);

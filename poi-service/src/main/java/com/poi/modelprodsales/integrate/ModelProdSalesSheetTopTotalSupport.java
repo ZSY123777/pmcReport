@@ -92,8 +92,9 @@ public final class ModelProdSalesSheetTopTotalSupport {
             int excelRow = row0 + 1;
             for (int c = catCol + 1; c < cols.totalCols(); c++) {
                 Cell cell = getOrCreateCell(row, c);
-                // 备注列：纯文本留空
+                // 备注列：留空，清掉模板或旧 SUMIF
                 if (c == remarkCol && remarkCol != totalCol) {
+                    cell.setBlank();
                     cell.setCellStyle(styles.blockPlain());
                     continue;
                 }

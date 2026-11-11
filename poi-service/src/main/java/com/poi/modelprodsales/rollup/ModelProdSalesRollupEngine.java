@@ -90,8 +90,9 @@ public final class ModelProdSalesRollupEngine {
                 Map<Integer, Map<String, Map<Integer, Integer>>> rowMaps = allocateRows(output, opened, names);
                 copySources(output, opened, names, rowMaps, warnings, keepFormulas);
                 copyPublicSheets(output, publicMergedWorkbookOrNull);
-                // 旧确认表可能没有「集团汇总」：叠完「汇总」后按生成口径补建，避免终表缺页
+                // 旧确认表可能没有「集团汇总」：按厂别表独立补建（不克隆汇总）
                 ensureGroupSummarySheet(output, warnings);
+                dropLegacySummaryAndPcsDetail(output);
                 orderSheets(output);
                 applyStandardHeaderAndViews(output, period);
                 // 集团汇总：叠表后重写 Total 范围 / 只要月度；公式·纯数据均保留活公式
@@ -163,13 +164,11 @@ public final class ModelProdSalesRollupEngine {
     private static List<String> targetSheetNames(List<OpenSource> sources) {
         Set<String> plants = new LinkedHashSet<String>();
         boolean project = false;
-        boolean summary = false;
         boolean groupSummary = false;
         for (OpenSource source : sources) {
             for (int i = 0; i < source.workbook.getNumberOfSheets(); i++) {
                 String name = source.workbook.getSheetName(i);
                 project |= ModelProdSalesConstants.isProjectSummarySheetName(name);
-                summary |= ModelProdSalesConstants.isSummarySheetName(name);
                 groupSummary |= ModelProdSalesConstants.isGroupSummarySheetName(name);
                 if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
                     plants.add(name);
@@ -180,9 +179,7 @@ public final class ModelProdSalesRollupEngine {
         if (project) {
             result.add(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
         }
-        if (summary) {
-            result.add(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
-        }
+        // 「汇总」不再叠入终表；集团汇总由厂别独立生成或来源自带
         if (groupSummary) {
             result.add(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
         }
@@ -193,7 +190,7 @@ public final class ModelProdSalesRollupEngine {
     }
 
     /**
-     * 来源都没有「集团汇总」时，在叠好的「汇总」上现建；已有则保留叠表结果。
+     * 来源都没有「集团汇总」时，按厂别表独立生成；已有则保留叠表结果。
      */
     private static void ensureGroupSummarySheet(XSSFWorkbook output, List<String> warnings) {
         if (output == null) {
@@ -202,13 +199,25 @@ public final class ModelProdSalesRollupEngine {
         if (output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) != null) {
             return;
         }
-        if (ModelProdSalesConstants.findSummarySheetName(output) == null) {
-            return;
-        }
         ModelProdSalesGroupSummarySupport.buildFromSummary(output, null);
         if (output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) != null
                 && warnings != null) {
-            warnings.add("来源产销表无「集团汇总」，已按「汇总」自动生成");
+            warnings.add("来源产销表无「集团汇总」，已按厂别表独立生成");
+        }
+    }
+
+    /** 终表与生成口径一致：去掉「汇总」与 PCS_DP_DETAIL。 */
+    private static void dropLegacySummaryAndPcsDetail(XSSFWorkbook output) {
+        if (output == null) {
+            return;
+        }
+        for (int i = output.getNumberOfSheets() - 1; i >= 0; i--) {
+            String name = output.getSheetName(i);
+            if (ModelProdSalesConstants.isSummarySheetName(name)
+                    || ModelProdSalesConstants.sheetNameMatchesSlot(
+                    name, ModelProdSalesConstants.SHEET_PCS_DP_DETAIL)) {
+                output.removeSheetAt(i);
+            }
         }
     }
 
@@ -394,7 +403,8 @@ public final class ModelProdSalesRollupEngine {
                 to.setCellValue(from.getBooleanCellValue());
                 break;
             case FORMULA:
-                if (keepFormulas) {
+                // 纯数据模式：月格 / Total 仍保留 SUM 公式（=SUM(四周) / =SUM(各月)），其它格落成数值
+                if (keepFormulas || isMonthOrTotalHeaderCol(from.getSheet(), from.getColumnIndex())) {
                     writeFormulaPreferringRewrite(from, to, currentSheet, rowDelta, sourceMaps,
                             fileLabel, warnings, targetRow1);
                 } else {
@@ -499,6 +509,34 @@ public final class ModelProdSalesRollupEngine {
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    /** 表头为 YYYY-MM / Jan-26 / Total 的列：纯数据模式也保留公式。 */
+    private static boolean isMonthOrTotalHeaderCol(Sheet sheet, int col0) {
+        if (sheet == null || col0 < 0) {
+            return false;
+        }
+        int header0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        Row header = sheet.getRow(header0);
+        if (header == null) {
+            header0 = ModelProdSalesLayout.groupSummaryHeaderRow0();
+            header = sheet.getRow(header0);
+        }
+        if (header == null) {
+            return false;
+        }
+        Cell h = header.getCell(col0);
+        if (h == null || h.getCellType() != CellType.STRING) {
+            return false;
+        }
+        String text = h.getStringCellValue();
+        if (text == null) {
+            return false;
+        }
+        text = text.trim();
+        return "Total".equalsIgnoreCase(text)
+                || text.matches("\\d{4}-\\d{2}")
+                || text.matches("[A-Za-z]{3}-\\d{2}");
     }
 
     private static CellStyle cloneStyle(CellStyle from, Workbook output, Map<CellStyle, CellStyle> styles) {

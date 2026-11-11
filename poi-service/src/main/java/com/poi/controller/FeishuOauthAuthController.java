@@ -34,11 +34,13 @@ public class FeishuOauthAuthController {
         return Result.success("ok", feishuOauthLoginService.status());
     }
 
-    /** 跳转到飞书授权页 */
+    /** 跳转到飞书授权页；return_to 为登录成功后回到的前端地址（须与配置同域，localhost/127.0.0.1 互通） */
     @GetMapping("/authorize")
-    public void authorize(HttpServletResponse response) throws IOException {
+    public void authorize(@RequestParam(value = "return_to", required = false) String returnTo,
+                          HttpServletRequest request,
+                          HttpServletResponse response) throws IOException {
         try {
-            String url = feishuOauthLoginService.beginAuthorize();
+            String url = feishuOauthLoginService.beginAuthorize(returnTo, request);
             response.sendRedirect(url);
         } catch (Exception e) {
             log.warn("飞书授权跳转失败: {}", e.toString());

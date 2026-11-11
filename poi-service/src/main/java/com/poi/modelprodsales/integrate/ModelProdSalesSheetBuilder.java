@@ -470,7 +470,7 @@ public final class ModelProdSalesSheetBuilder {
             mergeBlockFixedColumnsByConfig(sheet, blockStart, blockEnd, styles);
             for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
                 int r = blockStart + i;
-                boolean accent = i >= 5;
+                boolean accent = i >= ModelProdSalesLayout.ITEM_MODULE_INPUT;
                 Row row = sheet.getRow(r);
                 if (row == null) {
                     row = sheet.createRow(r);
@@ -789,7 +789,7 @@ public final class ModelProdSalesSheetBuilder {
 
         for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
             int r = blockStart + i;
-            boolean accent = i >= 5;
+            boolean accent = i >= ModelProdSalesLayout.ITEM_MODULE_INPUT;
             Row row = sheet.getRow(r);
             if (row == null) {
                 row = sheet.createRow(r);

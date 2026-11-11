@@ -28,6 +28,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -235,9 +236,9 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
 
         try (Workbook wb = open(result.getBytes(), "rollup-data")) {
             Sheet plant = wb.getSheet("1000");
-            Sheet summary = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
             assertNotNull(plant);
-            assertNotNull(summary);
+            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+            assertNotNull(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
             int firstDpRow = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_DP_PLAN;
             int secondDpRow = firstDpRow + ModelProdSalesLayout.ROWS_PER_BLOCK;
             Cell a = cellAtRow(plant, firstDpRow, c.expectLand);
@@ -247,7 +248,6 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
             assertEquals(c.expectQty, a.getNumericCellValue(), 0.51);
             assertEquals(Math.round(2200 / (0.9 * 0.8)), b.getNumericCellValue(), 0.51);
             assertNoFormulaInDataArea(plant);
-            assertNoFormulaInDataArea(summary);
         }
     }
 

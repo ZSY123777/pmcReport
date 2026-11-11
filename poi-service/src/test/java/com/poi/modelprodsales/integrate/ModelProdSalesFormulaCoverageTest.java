@@ -16,13 +16,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 公式版：业务行（0–3、5、7）所有月/周格必须有公式；产能行（4、6）为数值 0（千分格式显示「-」）。
+ * 公式版：业务行月/周格必须有公式；模块-产能周为数值 0，月/Total 为 SUM。
  */
 class ModelProdSalesFormulaCoverageTest {
 
   private static final int[] FORMULA_ITEM_INDICES = {
           ModelProdSalesLayout.ITEM_SALES_FORECAST,
-          // C2：PMC回复出货暂留空，不要求公式
+          // C2：PMC回复出货暂留空，不要求周公式
           ModelProdSalesLayout.ITEM_DP_PLAN,
           ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL,
           ModelProdSalesLayout.ITEM_MODULE_INPUT,
@@ -30,7 +30,6 @@ class ModelProdSalesFormulaCoverageTest {
   };
 
   private static final int[] DASH_ITEM_INDICES = {
-          ModelProdSalesLayout.ITEM_BOTTLENECK_OPTICAL_CAPACITY,
           ModelProdSalesLayout.ITEM_MODULE_CAPACITY
   };
 
@@ -101,6 +100,15 @@ class ModelProdSalesFormulaCoverageTest {
       assertEquals(CellType.FORMULA, c.getCellType(), "产能项月应为 SUM");
       assertTrue(c.getCellFormula().contains("SUM("), c.getCellFormula());
     }
+
+    int capRow = blockStart + ModelProdSalesLayout.ITEM_MODULE_CAPACITY;
+    Cell capWeek = out.getRow(capRow).getCell(cols.weekCol(0, 1, 0));
+    assertEquals(CellType.NUMERIC, capWeek.getCellType());
+    assertEquals(0.0, capWeek.getNumericCellValue(), 0.0);
+    String capMonth = out.getRow(capRow).getCell(cols.monthCol(0, 1)).getCellFormula();
+    assertTrue(capMonth.startsWith("SUM("), capMonth);
+    String capTotal = out.getRow(capRow).getCell(cols.bridgeTotalCol()).getCellFormula();
+    assertTrue(capTotal.startsWith("SUM("), capTotal);
 
     int dpRow = blockStart + ModelProdSalesLayout.ITEM_DP_PLAN;
     int bnRow = blockStart + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL;

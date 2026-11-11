@@ -4,6 +4,12 @@ import {
   clearAuth,
   getToken,
   getUsername,
+  getLoginMethod,
+  getAvatarUrl,
+  getRoleLabel,
+  getPageKeys,
+  getRoleIds,
+  getAccessMode,
   isManager,
   notifyAuthExpired,
   saveAuth,
@@ -88,16 +94,31 @@ function pickAuthSave(data) {
   return {
     username: data?.username,
     isManager: data?.isManager,
-    token: data?.token,
-    roleLabel: data?.roleLabel,
-    avatarUrl: data?.avatarUrl,
-    loginMethod: data?.loginMethod
+    // 保留已有 token：/me、部分对齐响应可能不带 token，绝不能冲掉飞书登录缓存
+    token: data?.token || getToken() || undefined,
+    roleLabel: data?.roleLabel || getRoleLabel() || undefined,
+    avatarUrl: data?.avatarUrl !== undefined ? data.avatarUrl : getAvatarUrl() || undefined,
+    loginMethod: data?.loginMethod || getLoginMethod() || undefined,
+    pageKeys: Array.isArray(data?.pageKeys) ? data.pageKeys : undefined,
+    roleIds: Array.isArray(data?.roleIds) ? data.roleIds : undefined,
+    accessMode: data?.accessMode || data?.mode || undefined
   }
 }
 
-/** 飞书授权登录入口（整页跳转） */
+/** 飞书授权登录入口（整页跳转）；带上当前页 return_to，避免 127.0.0.1 / localhost 不同源导致 token 存丢 */
 export function feishuAuthorizeUrl() {
-  return `${POI_BASE_URL}/file-vault/auth/feishu/authorize`
+  let url = `${POI_BASE_URL}/file-vault/auth/feishu/authorize`
+  if (typeof window === 'undefined') return url
+  try {
+    const u = new URL(window.location.href)
+    u.searchParams.delete('feishu_ticket')
+    u.searchParams.delete('feishu_error')
+    const returnTo = u.toString()
+    url += `?return_to=${encodeURIComponent(returnTo)}`
+  } catch {
+    /* ignore */
+  }
+  return url
 }
 
 export async function fetchFeishuLoginStatus() {
@@ -167,11 +188,12 @@ export async function alignSession(reason = 'interval') {
         notifyAuthExpired()
         return data
       }
-      saveAuth({
+      saveAuth(pickAuthSave({
+        ...data,
         username: data?.username,
         isManager: !!data?.isManager,
-        token: data?.token || undefined
-      })
+        token: data?.token || getToken() || undefined
+      }))
       if (data?.changed && typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent(FV_AUTH_ALIGNED_EVENT, { detail: data }))
       }
@@ -194,11 +216,15 @@ export async function fetchCurrentUser() {
     authAxios.get(`${POI_BASE_URL}/file-vault/auth/me`),
     '获取登录信息失败'
   )
+  // /me 会回写 Cookie + token；本地合并保存，供刷新/新标签直接复用
   saveAuth(pickAuthSave({
     ...data,
-    // /me 通常不换发 token，保留本地已有
-    token: data?.token || undefined,
-    loginMethod: data?.loginMethod || undefined
+    token: data?.token || getToken() || undefined,
+    loginMethod: data?.loginMethod || getLoginMethod() || undefined,
+    avatarUrl: data?.avatarUrl || getAvatarUrl() || undefined,
+    pageKeys: Array.isArray(data?.pageKeys) ? data.pageKeys : getPageKeys(),
+    roleIds: Array.isArray(data?.roleIds) ? data.roleIds : getRoleIds(),
+    accessMode: data?.accessMode || data?.mode || getAccessMode() || undefined
   }))
   return data
 }

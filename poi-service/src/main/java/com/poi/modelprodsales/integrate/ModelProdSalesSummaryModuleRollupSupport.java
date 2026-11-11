@@ -14,8 +14,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 产销汇总：除「销售预测」外，各项月/周 = SUM(各产销xxxx 同<strong>套实例</strong>同格)。
- * 「销售预测」保持直链「项目汇总」（项目级全量，不经厂别量产PC过滤）。
+ * 产销汇总：除「销售预测」外，各项<strong>周</strong> = SUM(各产销xxxx 同<strong>套实例</strong>同格)。
+ * 月格一律 = SUM(本行四周)；Total = SUM(本行各月)。
+ * 「销售预测」周保持直链「项目汇总」；月同样是本行四周 SUM。
  * 同唯一键多套各 SUM 各的，不合并。产销xxxx 本身直链「项目汇总」。
  * <p>厂别格空常为文本「-」，相加须 {@link ModelProdSalesExcelFormula#sumRefsCoerced}，避免 #VALUE!。</p>
  */
@@ -212,25 +213,29 @@ public final class ModelProdSalesSummaryModuleRollupSupport {
             return 0;
         }
         int n = 0;
+        int excelRow = row0 + 1;
         List<Integer> years = cols.getYears();
         for (int yearIdx = 0; yearIdx < years.size(); yearIdx++) {
             for (int month = 1; month <= 12; month++) {
                 int monthCol = cols.monthCol(yearIdx, month);
                 int weekFirst = cols.weekCol(yearIdx, month, 0);
                 int weekLast = cols.weekColEnd(yearIdx, month);
-                setSumFormula(summary, row0, monthCol, plantRows);
-                n++;
                 for (int w = weekFirst; w <= weekLast; w++) {
                     setSumFormula(summary, row0, w, plantRows);
                     n++;
                 }
+                // 月格 = SUM(本行四周)，含已过去的月；不写厂别月常数、不按周是否有数改 0
+                Cell monthCell = getOrCreate(summary, row0, monthCol);
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                        monthCell, ModelProdSalesExcelFormula.sumMonthWeeks(weekFirst, weekLast, excelRow));
+                n++;
             }
         }
-        // Total 列：仍用本表月列 SUM（与其它行一致）
+        // Total = SUM(本行各月)
         Cell total = getOrCreate(summary, row0, cols.bridgeTotalCol());
         String first = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthStart());
         String last = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthEnd());
-        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(total, ModelProdSalesExcelFormula.sumMonthRangeCoerced(first, last, row0 + 1));
+        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(total, ModelProdSalesExcelFormula.sumMonthRangeCoerced(first, last, excelRow));
         return n;
     }
 

@@ -1,5 +1,5 @@
 /**
- * 文件库共用登录模块（HttpOnly Cookie 优先 + sessionStorage Bearer 兜底）
+ * 文件库共用登录模块（HttpOnly Cookie 优先 + localStorage 头兜底；跨刷新/标签复用）
  *
  * 需要登录的页面：
  * 1. 用 FileVaultAuthShell 包裹业务内容

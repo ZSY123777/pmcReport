@@ -1,6 +1,12 @@
 ﻿import { createAuthAxios } from '@fileVaultAuth'
 import axios from 'axios'
-import { AUTH_WITH_CREDENTIALS, clearAuth, formatApiError, attachAuthRequest, watchAuthAlign } from '@fileVaultAuth'
+import {
+  AUTH_WITH_CREDENTIALS,
+  formatApiError,
+  attachAuthRequest,
+  watchAuthAlign,
+  notifyAuthExpired
+} from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 const POI_DEFAULT_TIMEOUT_MS = 60000
@@ -41,7 +47,8 @@ poiRequest.interceptors.response.use(
   },
   error => {
     if (error?.response?.status === 401) {
-      clearAuth()
+      // createAuthAxios 已挂 watchAuthExpired；此处再兜底，避免顶栏仍显示已登录
+      notifyAuthExpired()
       error.message = error?.response?.data?.message || '登录已失效，请重新登录'
     } else {
       error.message = formatApiError(error, error.message || '请求失败')
@@ -143,7 +150,7 @@ export async function rollModelProdSalesMineNextMonth(fileId, fallbackName) {
     }
   )
   if (response.status === 401) {
-    clearAuth()
+    notifyAuthExpired()
     throw new Error('登录已失效，请重新登录')
   }
   if (response.status < 200 || response.status >= 300) {
@@ -365,7 +372,7 @@ export async function downloadModelProdSalesFile(fileId, fallbackName) {
     validateStatus: () => true
   })
   if (response.status === 401) {
-    clearAuth()
+    notifyAuthExpired()
     throw new Error('登录已失效，请重新登录')
   }
   if (response.status < 200 || response.status >= 300) {
@@ -388,7 +395,7 @@ export async function downloadModelProdSalesPublicTemplate(sheetName) {
     validateStatus: () => true
   })
   if (response.status === 401) {
-    clearAuth()
+    notifyAuthExpired()
     throw new Error('登录已失效，请重新登录')
   }
   if (response.status < 200 || response.status >= 300) {
@@ -410,7 +417,7 @@ export async function downloadModelProdSalesMasterTemplate() {
     validateStatus: () => true
   })
   if (response.status === 401) {
-    clearAuth()
+    notifyAuthExpired()
     throw new Error('登录已失效，请重新登录')
   }
   if (response.status < 200 || response.status >= 300) {
@@ -441,7 +448,7 @@ export async function downloadModelProdSalesMasterDateTemplate(
     }
   )
   if (response.status === 401) {
-    clearAuth()
+    notifyAuthExpired()
     throw new Error('登录已失效，请重新登录')
   }
   if (response.status < 200 || response.status >= 300) {

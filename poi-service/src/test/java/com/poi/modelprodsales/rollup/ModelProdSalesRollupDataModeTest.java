@@ -26,7 +26,7 @@ class ModelProdSalesRollupDataModeTest {
     private static final YearMonth PERIOD = YearMonth.of(2026, 7);
     private static final String[] BLOCK_ITEMS = {
             "销售预测", "PMC回复出货", "投产计划-DP", "瓶颈投产-物料",
-            "光学投入", "光学产出", "模块投入", "模块产出"
+            "模块投入", "模块-产能", "模块产出"
     };
 
     @Test
@@ -38,27 +38,24 @@ class ModelProdSalesRollupDataModeTest {
                         dataWorkbook("Bob-Key", 20.0, "1000"))),
                 PERIOD, null, false);
 
-        assertTrue(result.getWarnings().isEmpty(), String.valueOf(result.getWarnings()));
+        assertTrue(result.getWarnings().stream().allMatch(w -> w.contains("集团汇总")),
+                String.valueOf(result.getWarnings()));
         Integer projectSets = result.getSetCounts().get(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
         assertTrue(projectSets == null || projectSets == 0, String.valueOf(projectSets));
-        assertEquals(Integer.valueOf(2), result.getSetCounts().get(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+        assertNull(result.getSetCounts().get(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
         assertEquals(Integer.valueOf(2), result.getSetCounts().get("1000"));
 
         int data0 = ModelProdSalesLayout.ROW_DATA_START - 1;
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
-            Sheet summary = output.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
+            assertNull(output.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
             Sheet plant = output.getSheet("1000");
-            // 两套 × 8
-            assertEquals(data0 + 16 - 1, summary.getLastRowNum());
-            assertEquals(data0 + 16 - 1, plant.getLastRowNum());
+            // 两套 × ROWS_PER_BLOCK
+            assertEquals(data0 + ModelProdSalesLayout.ROWS_PER_BLOCK * 2 - 1, plant.getLastRowNum());
 
-            assertSuiteValues(summary, data0, "Alice-Key", 10.0);
-            assertSuiteValues(summary, data0 + 8, "Bob-Key", 20.0);
             assertSuiteValues(plant, data0, "Alice-Key", 10.0);
-            assertSuiteValues(plant, data0 + 8, "Bob-Key", 20.0);
+            assertSuiteValues(plant, data0 + ModelProdSalesLayout.ROWS_PER_BLOCK, "Bob-Key", 20.0);
 
             // 同产品键也各叠各套（不去重）
-            assertNoFormulaInDataArea(summary);
             assertNoFormulaInDataArea(plant);
         }
     }
@@ -74,11 +71,12 @@ class ModelProdSalesRollupDataModeTest {
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
             Sheet plant = output.getSheet("1000");
             assertEquals("same-key", plant.getRow(data0).getCell(0).getStringCellValue());
-            assertEquals("same-key", plant.getRow(data0 + 8).getCell(0).getStringCellValue());
+            int suite = ModelProdSalesLayout.ROWS_PER_BLOCK;
+            assertEquals("same-key", plant.getRow(data0 + suite).getCell(0).getStringCellValue());
             assertEquals(1.5, plant.getRow(data0).getCell(13).getNumericCellValue(), 1e-9);
-            assertEquals(2.5, plant.getRow(data0 + 8).getCell(13).getNumericCellValue(), 1e-9);
+            assertEquals(2.5, plant.getRow(data0 + suite).getCell(13).getNumericCellValue(), 1e-9);
             assertEquals("-", plant.getRow(data0).getCell(14).getStringCellValue());
-            assertEquals("-", plant.getRow(data0 + 8).getCell(14).getStringCellValue());
+            assertEquals("-", plant.getRow(data0 + suite).getCell(14).getStringCellValue());
         }
     }
 
@@ -91,16 +89,15 @@ class ModelProdSalesRollupDataModeTest {
                         dataWorkbook("K2000", 200.0, "2000"))),
                 PERIOD, null, false);
 
-        assertEquals(Integer.valueOf(2), result.getSetCounts().get(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+        assertNull(result.getSetCounts().get(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
         assertEquals(Integer.valueOf(1), result.getSetCounts().get("1000"));
         assertEquals(Integer.valueOf(1), result.getSetCounts().get("2000"));
 
         int data0 = ModelProdSalesLayout.ROW_DATA_START - 1;
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
+            assertNull(output.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
             assertSuiteValues(output.getSheet("1000"), data0, "K1000", 100.0);
             assertSuiteValues(output.getSheet("2000"), data0, "K2000", 200.0);
-            assertSuiteValues(output.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), data0, "K1000", 100.0);
-            assertSuiteValues(output.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), data0 + 8, "K2000", 200.0);
         }
     }
 
@@ -118,9 +115,10 @@ class ModelProdSalesRollupDataModeTest {
         int data0 = ModelProdSalesLayout.ROW_DATA_START - 1;
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
             Sheet plant = output.getSheet("1000");
-            assertEquals(data0 + 16 - 1, plant.getLastRowNum());
-            assertEquals("second", plant.getRow(data0 + 8).getCell(0).getStringCellValue());
-            assertEquals(4.0, plant.getRow(data0 + 8).getCell(13).getNumericCellValue(), 1e-9);
+            int suite = ModelProdSalesLayout.ROWS_PER_BLOCK;
+            assertEquals(data0 + suite * 2 - 1, plant.getLastRowNum());
+            assertEquals("second", plant.getRow(data0 + suite).getCell(0).getStringCellValue());
+            assertEquals(4.0, plant.getRow(data0 + suite).getCell(13).getNumericCellValue(), 1e-9);
         }
     }
 
@@ -153,7 +151,6 @@ class ModelProdSalesRollupDataModeTest {
     private static byte[] dataWorkbook(String key, double marker, String plantSheet) throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             writeMinimalProjectSummary(wb);
-            writeDataPlantSheet(wb, ModelProdSalesConstants.SUMMARY_SHEET_NAME, key, marker);
             writeDataPlantSheet(wb, plantSheet, key, marker);
             wb.write(out);
             return out.toByteArray();
@@ -164,7 +161,6 @@ class ModelProdSalesRollupDataModeTest {
                                                             int ghostLastRow0) throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             writeMinimalProjectSummary(wb);
-            writeDataPlantSheet(wb, ModelProdSalesConstants.SUMMARY_SHEET_NAME, key, marker);
             Sheet plant = writeDataPlantSheet(wb, plantSheet, key, marker);
             plant.createRow(ghostLastRow0);
             wb.write(out);

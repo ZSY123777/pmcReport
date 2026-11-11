@@ -65,7 +65,14 @@ public class FileVaultAuthController {
     @GetMapping("/me")
     public Result<Map<String, Object>> me(HttpServletRequest request, HttpServletResponse response) {
         try {
-            return Result.success("查询成功", fileVaultAuthService.currentUser(resolveTokenPreferringValid(request)));
+            String token = resolveTokenPreferringValid(request);
+            Map<String, Object> data = fileVaultAuthService.currentUser(token);
+            // 回写 token：刷新/新标签时让前端 localStorage 与 HttpOnly Cookie 自我续期，避免反复飞书授权
+            if (data != null && StringUtils.hasText(token)) {
+                data.put("token", token.trim());
+            }
+            attachAuthCookie(request, response, data);
+            return Result.success("查询成功", data);
         } catch (Exception e) {
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             return Result.error(401, ApiMessageUtils.toUserMessage(e));

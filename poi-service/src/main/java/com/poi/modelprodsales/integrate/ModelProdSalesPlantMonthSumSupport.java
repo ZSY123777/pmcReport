@@ -1,0 +1,143 @@
+package com.poi.modelprodsales.integrate;
+
+import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesExcelUtils;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 厂别表收尾：月格一律 {@code SUM(四周)}，Total 一律 {@code SUM(本行各月)}。
+ * 禁止任何路径留下月/Total 常数。不碰 5001 等公共透传 Sheet。
+ */
+public final class ModelProdSalesPlantMonthSumSupport {
+
+    private ModelProdSalesPlantMonthSumSupport() {
+    }
+
+    public static int rewriteAllPlantSheets(Workbook wb, ModelProdSalesIntegrateLog log) {
+        if (wb == null) {
+            return 0;
+        }
+        int total = 0;
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet sheet = wb.getSheetAt(i);
+            if (sheet == null) {
+                continue;
+            }
+            String name = sheet.getSheetName();
+            // 5001 / PCS 等公共坑位原样保留；只修正式厂别产出表
+            if (!ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+                continue;
+            }
+            total += rewriteOnePlantSheet(sheet);
+        }
+        if (log != null) {
+            log.info("厂别月/Total 已强制 SUM（四周/各月），改写格数 " + total + "（未改 5001）");
+            log.stat("plant_month_sum_rewritten", total);
+        }
+        return total;
+    }
+
+    static int rewriteOnePlantSheet(Sheet sheet) {
+        if (sheet == null) {
+            return 0;
+        }
+        ModelProdSalesColumnMap cols = columnMapFromHeader(sheet);
+        if (cols == null || cols.monthCount() <= 0 || cols.weekCount() <= 0) {
+            return 0;
+        }
+        Map<String, Integer> blocks = ModelProdSalesSummaryModuleRollupSupport.scanSuiteBlockStarts(sheet);
+        if (blocks == null || blocks.isEmpty()) {
+            return 0;
+        }
+        String monthFirst = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthStart());
+        String monthLast = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthEnd());
+        int rewritten = 0;
+        for (Integer blockStartObj : blocks.values()) {
+            if (blockStartObj == null) {
+                continue;
+            }
+            int blockStart = blockStartObj.intValue();
+            for (int itemIdx = 0; itemIdx < ModelProdSalesLayout.ROWS_PER_BLOCK; itemIdx++) {
+                int row0 = blockStart + itemIdx;
+                Row row = sheet.getRow(row0);
+                if (row == null) {
+                    row = sheet.createRow(row0);
+                }
+                int excelRow = row0 + 1;
+                List<Integer> years = cols.getYears();
+                for (int yi = 0; yi < years.size(); yi++) {
+                    for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
+                        int monthCol = cols.monthCol(yi, month);
+                        int weekFirst = cols.weekCol(yi, month, 0);
+                        int weekLast = cols.weekColEnd(yi, month);
+                        Cell monthCell = row.getCell(monthCol);
+                        if (monthCell == null) {
+                            monthCell = row.createCell(monthCol);
+                        }
+                        CellStyle keep = monthCell.getCellStyle();
+                        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                                monthCell,
+                                ModelProdSalesExcelFormula.sumMonthWeeks(weekFirst, weekLast, excelRow));
+                        if (keep != null) {
+                            monthCell.setCellStyle(keep);
+                        }
+                        rewritten++;
+                    }
+                }
+                Cell total = row.getCell(cols.bridgeTotalCol());
+                if (total == null) {
+                    total = row.createCell(cols.bridgeTotalCol());
+                }
+                CellStyle totalStyle = total.getCellStyle();
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                        total,
+                        ModelProdSalesExcelFormula.sumMonthRangeCoerced(monthFirst, monthLast, excelRow));
+                if (totalStyle != null) {
+                    total.setCellStyle(totalStyle);
+                }
+                rewritten++;
+            }
+        }
+        return rewritten;
+    }
+
+    private static ModelProdSalesColumnMap columnMapFromHeader(Sheet sheet) {
+        int header0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        Row header = sheet.getRow(header0);
+        if (header == null) {
+            return null;
+        }
+        List<Integer> years = new ArrayList<Integer>();
+        short last = header.getLastCellNum();
+        for (int c = 0; c < last; c++) {
+            Cell hc = header.getCell(c);
+            if (hc == null || hc.getCellType() != CellType.STRING) {
+                continue;
+            }
+            String t = hc.getStringCellValue();
+            if (t == null) {
+                continue;
+            }
+            t = t.trim();
+            if (t.matches("\\d{4}-\\d{2}")) {
+                int y = Integer.parseInt(t.substring(0, 4));
+                if (!years.contains(Integer.valueOf(y))) {
+                    years.add(Integer.valueOf(y));
+                }
+            }
+        }
+        if (years.isEmpty()) {
+            return null;
+        }
+        return ModelProdSalesLayout.columnMap(years);
+    }
+}
