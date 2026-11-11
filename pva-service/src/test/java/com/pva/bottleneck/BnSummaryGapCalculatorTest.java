@@ -52,7 +52,7 @@ class BnSummaryGapCalculatorTest {
                 values, demand, periodQty, "140-1748", "PCBA", models, periods);
         assertTrue(orderGaps.get("10/22~10/28").compareTo(BigDecimal.ZERO) < 0);
         assertEquals("高风险预警",
-                BnSummaryRiskSupport.evaluateOrderGapRisk(
+                BnSummaryRiskSupport.evaluateProdGapRisk(
                         values, demand, periodQty, "140-1748", "PCBA", models, periods, 20));
     }
 

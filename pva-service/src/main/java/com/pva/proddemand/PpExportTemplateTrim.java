@@ -34,6 +34,12 @@ final class PpExportTemplateTrim {
 
     static byte[] trimDataSheets(byte[] xlsx, JdbcTemplate jdbc, String uploadUser, String versionNo)
             throws IOException {
+        return trimDataSheets(xlsx, jdbc, uploadUser, versionNo, true);
+    }
+
+    private static byte[] trimDataSheets(byte[] xlsx, JdbcTemplate jdbc, String uploadUser, String versionNo,
+                                         boolean stripComments)
+            throws IOException {
         if (xlsx == null || xlsx.length == 0) {
             return xlsx;
         }
@@ -55,6 +61,9 @@ final class PpExportTemplateTrim {
             byte[] trimmed = shrinkSheetXml(part, Math.max(lastRow1, 0), ref.name);
             if (trimmed != part) {
                 zip.put(ref.partPath, trimmed);
+                changed = true;
+            }
+            if (stripComments && stripDataSheetCommentsAndVml(zip, ref)) {
                 changed = true;
             }
         }
@@ -187,7 +196,9 @@ final class PpExportTemplateTrim {
                 continue;
             }
             String text = new String(zip.get(name), StandardCharsets.UTF_8);
-            String cleaned = text.replaceAll("<Relationship\\b[^>]*(slicer|Slicer|pivotTable|chart|drawing)[^>]*/>",
+            // vmlDrawing / comments 是批注，导出时新写的要保留
+            String cleaned = text.replaceAll(
+                    "<Relationship\\b(?=[^>]*Type=\"[^\"]*(?:/pivotTable|/chart|/slicer|/drawing)\")[^>]*/>",
                     "");
             if (!cleaned.equals(text)) {
                 zip.put(name, cleaned.getBytes(StandardCharsets.UTF_8));
@@ -196,6 +207,9 @@ final class PpExportTemplateTrim {
     }
 
     private static boolean isPcExtraPart(String name) {
+        if (name.startsWith("xl/drawings/vmlDrawing")) {
+            return false;
+        }
         return name.startsWith("xl/pivotCache/") || name.startsWith("xl/pivotTables/")
                 || name.startsWith("xl/slicerCaches/") || name.startsWith("xl/slicers/")
                 || name.startsWith("xl/charts/") || name.startsWith("xl/drawings/")
@@ -243,7 +257,7 @@ final class PpExportTemplateTrim {
         out = out.replaceAll("(?s)<tableParts>.*?</tableParts>", "");
         out = out.replaceAll("<tableParts\\b[^>]*/>", "");
         out = out.replaceAll("<drawing\\b[^>]*/>", "");
-        out = out.replaceAll("<legacyDrawing\\b[^>]*/>", "");
+        // legacyDrawing 是批注图形引用，导出时新写的批注要靠它显示，不能删
         out = out.replaceAll("<legacyDrawingHF\\b[^>]*/>", "");
         return out.equals(xml) ? sheetXml : out.getBytes(StandardCharsets.UTF_8);
     }
@@ -256,12 +270,92 @@ final class PpExportTemplateTrim {
             return;
         }
         String text = new String(rels, StandardCharsets.UTF_8);
+        // 只删透视/图表/切片/普通 DrawingML；批注的 comments / vmlDrawing 关系保留
         String cleaned = text.replaceAll(
-                "<Relationship\\b(?=[^>]*Type=\"[^\"]*(?:pivotTable|chart|drawing|slicer|vmlDrawing)[^\"]*\")[^>]*/>",
+                "<Relationship\\b(?=[^>]*Type=\"[^\"]*(?:/pivotTable|/chart|/slicer|/drawing)\")[^>]*/>",
                 "");
         if (!cleaned.equals(text)) {
             zip.put(relPath, cleaned.getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    /** 去掉数据表自带的 comments / vmlDrawing 批注部件，避免 POI 把模板旧批注重新写出。 */
+    private static boolean stripDataSheetCommentsAndVml(Map<String, byte[]> zip, SheetRef ref) {
+        boolean changed = false;
+        byte[] sheetXml = zip.get(ref.partPath);
+        if (sheetXml != null) {
+            String xml = new String(sheetXml, StandardCharsets.UTF_8);
+            String cleaned = xml.replaceAll("<legacyDrawing\\b[^>]*/>", "");
+            if (!cleaned.equals(xml)) {
+                zip.put(ref.partPath, cleaned.getBytes(StandardCharsets.UTF_8));
+                changed = true;
+            }
+        }
+        String base = ref.partPath.substring(ref.partPath.lastIndexOf('/') + 1);
+        String relPath = "xl/worksheets/_rels/" + base + ".rels";
+        byte[] relsBytes = zip.get(relPath);
+        if (relsBytes == null) {
+            return changed;
+        }
+        String rels = new String(relsBytes, StandardCharsets.UTF_8);
+        java.util.List<String> relIds = new java.util.ArrayList<>();
+        java.util.Set<String> drop = new java.util.HashSet<>();
+        Matcher m = Pattern.compile("<Relationship\\b([^>]*)/?>").matcher(rels);
+        while (m.find()) {
+            String attrs = m.group(1);
+            String type = attr(attrs, "Type");
+            if (type == null || type.isEmpty()) {
+                continue;
+            }
+            boolean isComments = type.endsWith("/comments");
+            boolean isVml = type.endsWith("/vmlDrawing");
+            if (!isComments && !isVml) {
+                continue;
+            }
+            String id = attr(attrs, "Id");
+            String target = attr(attrs, "Target");
+            if (id.isEmpty() || target.isEmpty()) {
+                continue;
+            }
+            relIds.add(id);
+            String part = resolvePartName(ref.partPath, target);
+            if (part != null) {
+                drop.add(part);
+                if (isVml) {
+                    drop.add("xl/drawings/_rels/" + part.substring(part.lastIndexOf('/') + 1) + ".rels");
+                }
+            }
+        }
+        if (relIds.isEmpty()) {
+            return changed;
+        }
+        changed = true;
+        String cleanedRels = rels;
+        for (String id : relIds) {
+            cleanedRels = cleanedRels.replaceAll(
+                    "<Relationship\\b[^>]*Id=\"" + Pattern.quote(id) + "\"[^>]*/>", "");
+        }
+        zip.put(relPath, cleanedRels.getBytes(StandardCharsets.UTF_8));
+        for (String part : drop) {
+            zip.remove(part);
+        }
+        if (!drop.isEmpty()) {
+            patchContentTypesDrop(zip, drop);
+        }
+        return changed;
+    }
+
+    private static String resolvePartName(String fromPartPath, String target) {
+        if (target == null || target.isEmpty()) {
+            return null;
+        }
+        if (target.startsWith("/")) {
+            return target.substring(1);
+        }
+        if (target.startsWith("../")) {
+            return "xl/" + target.substring(3);
+        }
+        return "xl/worksheets/" + target;
     }
 
     static byte[] shrinkPcSheets(byte[] xlsx, int detailLastRow1, int yieldLastRow1) throws IOException {
@@ -376,7 +470,7 @@ final class PpExportTemplateTrim {
         if (!isZip(xlsx)) {
             return xlsx;
         }
-        return trimDataSheets(xlsx, null, null, null);
+        return trimDataSheets(xlsx, null, null, null, false);
     }
 
     private static boolean isZip(byte[] xlsx) {

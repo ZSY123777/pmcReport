@@ -38,36 +38,40 @@ public final class BnOutLayout {
         return Math.max(1, modelCount) + BLOCK_TAIL_ROWS;
     }
 
-    public static final int COL_RISK = 1;
-    public static final int COL_REMARK = 2;
-    public static final int COL_SHARED = 3;
-    public static final int COL_CATEGORY = 4;
-    public static final int COL_RD_STK_M5000 = 5;
-    public static final int COL_RD_STK_M2000 = 6;
-    public static final int COL_MFG_STK_M5000 = 7;
-    public static final int COL_MFG_STK_M2000 = 8;
-    public static final int COL_MFG_STK_M1000 = 9;
-    public static final int COL_BUY = 10;
-    public static final int COL_PN = 11;
-    public static final int COL_VER = 12;
-    public static final int COL_DESC = 13;
-    public static final int COL_SUPP = 14;
-    public static final int COL_LT = 15;
-    public static final int COL_OVER_ISSUE = 16;
-    public static final int COL_RD_STK = 17;
-    public static final int COL_RD_OPEN = 18;
+    public static final int COL_PROD_RISK = 1;
+    /** 订单风险（与 {@link #COL_PROD_RISK} 并列）。 */
+    public static final int COL_ORD_RISK = 2;
+    /** @deprecated 使用 {@link #COL_PROD_RISK} */
+    public static final int COL_RISK = COL_PROD_RISK;
+    public static final int COL_REMARK = 3;
+    public static final int COL_SHARED = 4;
+    public static final int COL_CATEGORY = 5;
+    public static final int COL_RD_STK_M5000 = 6;
+    public static final int COL_RD_STK_M2000 = 7;
+    public static final int COL_MFG_STK_M5000 = 8;
+    public static final int COL_MFG_STK_M2000 = 9;
+    public static final int COL_MFG_STK_M1000 = 10;
+    public static final int COL_BUY = 11;
+    public static final int COL_PN = 12;
+    public static final int COL_VER = 13;
+    public static final int COL_DESC = 14;
+    public static final int COL_SUPP = 15;
+    public static final int COL_LT = 16;
+    public static final int COL_OVER_ISSUE = 17;
+    public static final int COL_RD_STK = 18;
+    public static final int COL_RD_OPEN = 19;
     /** RD OPR-总（自「采购」前挪到 RD未清 与 项目 之间）。 */
-    public static final int COL_RD_OPR = 19;
-    public static final int COL_ITEM = 20;
-    public static final int COL_QTY = 21;
-    public static final int COL_WEEK_START = 22;
+    public static final int COL_RD_OPR = 20;
+    public static final int COL_ITEM = 21;
+    public static final int COL_QTY = 22;
+    public static final int COL_WEEK_START = 23;
     /** 最大周列数；超出时尾部列仍从 {@link #tailStartCol(int)} 起算。 */
-    public static final int COL_TAIL_START = 51;
-    public static final int COL_TAIL_END = 60;
+    public static final int COL_TAIL_START = 52;
+    public static final int COL_TAIL_END = 61;
     public static final int TAIL_COLUMN_COUNT = 10;
-    public static final int COL_OUTPUT_MAX = 130;
-    public static final int COL_MODEL_KEY = 129;
-    public static final int COL_MARKER = 130;
+    public static final int COL_OUTPUT_MAX = 131;
+    public static final int COL_MODEL_KEY = 130;
+    public static final int COL_MARKER = 131;
     public static final int OUTPUT_SHEET_MODEL_TAIL_LEN = 25;
     public static final String OUTPUT_MARKER = "BOTTLENECK_OUT_V1";
 

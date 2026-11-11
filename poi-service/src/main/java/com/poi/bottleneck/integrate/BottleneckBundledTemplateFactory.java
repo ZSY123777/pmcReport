@@ -53,7 +53,8 @@ public final class BottleneckBundledTemplateFactory {
 
     private static void writeHeaders(Sheet sh, StyleSet styles) {
         set(sh, BottleneckConstants.ROW_LT_DAYS, BottleneckConstants.COL_RD_OPEN, "天数", styles.header);
-        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RISK, "风险", styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_PROD_RISK, "投产风险", styles.header);
+        set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_ORD_RISK, "订单风险", styles.header);
         set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_REMARK, "备注", styles.header);
         set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_SHARED, "公用/专用", styles.header);
         set(sh, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_CATEGORY, "品类", styles.header);

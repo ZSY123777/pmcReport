@@ -59,13 +59,20 @@ final class PpExportSheetStyles {
 
     /** 公式格写入后仍保持数量列「显示为整数、值为原小数」的 Excel 格式。 */
     static void applyPeriodQtyIntegerFormat(Sheet sheet, PpSheetLayout layout, int dataStart1, int dataEnd1) {
+        applyPeriodQtyIntegerFormat(sheet, layout, dataStart1, dataEnd1, -1);
+    }
+
+    /** @param lastCol1 数量列扫描到哪列为止（-1 按旧的 +200 兜底）；周列实际 ~110，比全扫 260 列省大半时间。 */
+    static void applyPeriodQtyIntegerFormat(Sheet sheet, PpSheetLayout layout, int dataStart1, int dataEnd1,
+                                            int lastCol1) {
         if (sheet == null || layout == null || dataEnd1 < dataStart1) {
             return;
         }
         Workbook wb = sheet.getWorkbook();
         short intQtyFmt = wb.createDataFormat().getFormat(QTY_INTEGER_DISPLAY_FORMAT);
         int periodStart0 = layout.itemCol + 1;
-        int colEnd = Math.min(260, periodStart0 + 200);
+        int colEnd = lastCol1 > 0 ? Math.min(lastCol1, periodStart0 + 200)
+                : Math.min(260, periodStart0 + 200);
         Map<Short, CellStyle> byFmt = new HashMap<>();
         for (int r = dataStart1; r <= dataEnd1; r++) {
             Row row = sheet.getRow(r - 1);

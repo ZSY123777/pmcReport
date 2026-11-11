@@ -180,6 +180,7 @@ final class PpExportXmlFill {
             writeMeta(xml, excelRow, layout, exportMeta, true);
             Map<LocalDate, BigDecimal> qtyByDate = grouped.weeks.getOrDefault(rowNo, Map.of());
             Map<LocalDate, String> rowNotes = grouped.notesByDate.getOrDefault(rowNo, Map.of());
+            PpDetailNotes.markWeekNotes(excelRow, dateToCol, rowNotes);
             int periodStartCol = layout.itemCol + 2;
             java.util.Set<Integer> manualCols = new java.util.HashSet<>();
             for (Map.Entry<LocalDate, BigDecimal> pe : qtyByDate.entrySet()) {
@@ -974,9 +975,13 @@ final class PpExportXmlFill {
             if (detailQty) {
                 String note = str(r.get("NoteText"));
                 if (!note.isEmpty()) {
+                    LocalDate noteDate = weekDate != null ? weekDate : toDate(r.get("PeriodDate"));
+                    if (noteDate == null) {
+                        noteDate = PpPeriodHeader.parseWeekLabel(str(r.get("PeriodLabel")));
+                    }
                     g.notesByRowCol.computeIfAbsent(rowNo, k -> new LinkedHashMap<>()).put(colNo, note);
-                    if (weekDate != null) {
-                        g.notesByDate.computeIfAbsent(rowNo, k -> new LinkedHashMap<>()).put(weekDate, note);
+                    if (noteDate != null) {
+                        g.notesByDate.computeIfAbsent(rowNo, k -> new LinkedHashMap<>()).put(noteDate, note);
                     }
                 }
             }

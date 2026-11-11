@@ -127,6 +127,7 @@ public class PpTemplateExporter {
                                                  String restrictPc, String exportStamp, String apiBase, String mc,
                                                  java.time.LocalDate openFrom)
             throws Exception {
+        PpDetailNotes.beginExport();
         long t0 = System.currentTimeMillis();
         long loadMs = 0;
         long tTrim = System.currentTimeMillis();
@@ -224,6 +225,7 @@ public class PpTemplateExporter {
 
     public byte[] fill(Path templateFile, String uploadUser, String versionNo, String projectType,
                      String compareVersionNo) throws Exception {
+        PpDetailNotes.beginExport();
         long t0 = System.currentTimeMillis();
         byte[] tplBytes = PvaExcelBytes.loadExcelBytes(templateFile);
         long loadMs = System.currentTimeMillis() - t0;
@@ -269,17 +271,32 @@ public class PpTemplateExporter {
                 PpSheetLayout layout = layoutFromSheet(detail, YIELD_HEADER_ROW);
                 int lastRow = detail.getLastRowNum() + 1;
                 if (lastRow >= DETAIL_DATA_START) {
+                    int lastCol1 = detailExportLastCol(detail, YIELD_HEADER_ROW, versionNo);
+                    long t = System.currentTimeMillis();
                     PpExportSheetStyles.applyDetailSheet(detail, layout, YIELD_HEADER_ROW, DETAIL_DATA_START,
-                            lastRow, detailExportLastCol(detail, YIELD_HEADER_ROW, versionNo), versionNo);
+                            lastRow, lastCol1, versionNo);
+                    log.info("pp perf detailStyle rows={} cols={} ms={}", lastRow, lastCol1,
+                            System.currentTimeMillis() - t);
+                    t = System.currentTimeMillis();
                     PpDetailExportFormulas.applyFromSheet(detail, layout, YIELD_HEADER_ROW, DETAIL_DATA_START,
                             lastRow, PpModulePlanInputCalc.yields(jdbc, uploadUser, versionNo));
+                    log.info("pp perf detailFormulas ms={}", System.currentTimeMillis() - t);
+                    t = System.currentTimeMillis();
                     PpDetailHistoryPlain.coerceWeekCells(detail, layout, YIELD_HEADER_ROW, DETAIL_DATA_START,
                             lastRow);
-                    PpExportSheetStyles.applyPeriodQtyIntegerFormat(detail, layout, DETAIL_DATA_START, lastRow);
+                    log.info("pp perf coerceWeeks ms={}", System.currentTimeMillis() - t);
+                    t = System.currentTimeMillis();
+                    PpExportSheetStyles.applyPeriodQtyIntegerFormat(detail, layout, DETAIL_DATA_START, lastRow,
+                            lastCol1);
+                    log.info("pp perf qtyFormat ms={}", System.currentTimeMillis() - t);
+                    t = System.currentTimeMillis();
                     PpExportSheetStyles.scrubDetailColumnsAfterRollup(detail, YIELD_HEADER_ROW, DETAIL_DATA_START,
                             lastRow, versionNo);
+                    log.info("pp perf scrubRollup ms={}", System.currentTimeMillis() - t);
+                    t = System.currentTimeMillis();
                     PpExportSheetStyles.collapseWeeksBefore(detail, YIELD_HEADER_ROW, layout.itemCol + 1,
                             PpWeekWindow.editableFrom(PpWeekWindow.today()));
+                    log.info("pp perf collapseWeeks ms={}", System.currentTimeMillis() - t);
                 }
             }
             if (yield != null) {
@@ -300,7 +317,11 @@ public class PpTemplateExporter {
                 int detailLast = Math.max(detail.getLastRowNum() + 1, DETAIL_DATA_START);
                 PpDetailNotes.apply(detail, jdbc, uploadUser, versionNo, null, detailLast);
             }
-            PpAchievementSheet.write(wb, jdbc, uploadUser, versionNo, null);
+            if (detail != null) {
+                PpAchievementSheet.write(wb, detail, layoutFromSheet(detail, YIELD_HEADER_ROW), versionNo);
+            } else {
+                PpAchievementSheet.write(wb, jdbc, uploadUser, versionNo, null);
+            }
             log.info("pp export full notesMs={}", System.currentTimeMillis() - note0);
             Sheet summary = findSheet(wb, "总结", null);
             if (summary != null && detail != null) {
@@ -1355,16 +1376,16 @@ public class PpTemplateExporter {
             }
             int rowNo = intVal(r.get("RowNo"));
             meta.putIfAbsent(rowNo, r);
-            if (!PpPeriodHeader.KIND_WEEK.equals(str(r.get("PeriodKind")))) {
-                continue;
-            }
             LocalDate d = toLocalDate(r.get("PeriodDate"));
             if (d == null) {
-                continue;
+                d = PpPeriodHeader.parseWeekLabel(str(r.get("PeriodLabel")));
             }
             String note = str(r.get("NoteText"));
-            if (!note.isEmpty()) {
+            if (!note.isEmpty() && d != null) {
                 notesByDate.computeIfAbsent(rowNo, k -> new HashMap<>()).put(d, note);
+            }
+            if (!PpPeriodHeader.KIND_WEEK.equals(str(r.get("PeriodKind"))) || d == null) {
+                continue;
             }
             BigDecimal qty = dec(r.get("QtyValue"));
             if (qty != null) {
@@ -1417,6 +1438,7 @@ public class PpTemplateExporter {
             mergeMeta.add(PpExportProjectMerge.metaFromDbRow(exportM));
             Map<LocalDate, BigDecimal> qtyByDate = weeks.getOrDefault(rowNo, Collections.emptyMap());
             Map<LocalDate, String> rowNotes = notesByDate.getOrDefault(rowNo, Collections.emptyMap());
+            PpDetailNotes.markWeekNotes(excelRow, dateToCol, rowNotes);
             java.util.Set<Integer> manual = new java.util.HashSet<>();
             for (Map.Entry<LocalDate, BigDecimal> pe : qtyByDate.entrySet()) {
                 Integer colNo = dateToCol.get(pe.getKey());

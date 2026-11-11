@@ -8,7 +8,8 @@ import com.poi.bottleneck.BottleneckExcelUtils;
  */
 public final class BottleneckOutputColumnMap {
 
-    private final int risk;
+    private final int prodRisk;
+    private final int ordRisk;
     private final int remark;
     private final int shared;
     private final int category;
@@ -31,13 +32,14 @@ public final class BottleneckOutputColumnMap {
     private final int qty;
     private final int weekStart;
 
-    private BottleneckOutputColumnMap(int risk, int remark, int shared, int category,
+    private BottleneckOutputColumnMap(int prodRisk, int ordRisk, int remark, int shared, int category,
                                        int rdStkM5000, int rdStkM2000,
                                        int mfgStkM5000, int mfgStkM2000, int mfgStkM1000,
                                        int rdOpr, int buy,
                                        int pn, int ver, int desc, int supp, int lt, int overIssue,
                                        int rdStk, int rdOpen, int item, int qty, int weekStart) {
-        this.risk = risk;
+        this.prodRisk = prodRisk;
+        this.ordRisk = ordRisk;
         this.remark = remark;
         this.shared = shared;
         this.category = category;
@@ -65,7 +67,8 @@ public final class BottleneckOutputColumnMap {
         int lead = ctx.getLayoutColLead() > 0 ? ctx.getLayoutColLead() : 1;
         ctx.setLayoutColLead(lead);
         return new BottleneckOutputColumnMap(
-                outCol(ctx, BottleneckConstants.COL_RISK, "风险"),
+                outCol(ctx, BottleneckConstants.COL_PROD_RISK, "投产风险", "风险"),
+                outCol(ctx, BottleneckConstants.COL_ORD_RISK, "订单风险"),
                 outCol(ctx, BottleneckConstants.COL_REMARK, "备注"),
                 outCol(ctx, BottleneckConstants.COL_SHARED, "公用/专用"),
                 outCol(ctx, BottleneckConstants.COL_CATEGORY, "品类", "三级品类"),
@@ -151,7 +154,14 @@ public final class BottleneckOutputColumnMap {
                 + " 项目=" + BottleneckExcelUtils.colLetter(item);
     }
 
-    public int risk() { return risk; }
+  /** 投产风险列（输出表 1-based 列号）。 */
+    public int prodRisk() { return prodRisk; }
+
+    /** 订单风险列。 */
+    public int ordRisk() { return ordRisk; }
+
+    /** @deprecated 使用 {@link #prodRisk()} */
+    public int risk() { return prodRisk; }
     public int remark() { return remark; }
     public int shared() { return shared; }
     public int category() { return category; }

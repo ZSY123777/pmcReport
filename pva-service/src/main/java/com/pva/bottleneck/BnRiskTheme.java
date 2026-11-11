@@ -13,7 +13,7 @@ final class BnRiskTheme {
     private final XSSFWorkbook workbook;
     private final XSSFFont font;
     private final CellStyle[] remarkBorderCache = new CellStyle[16];
-    private final CellStyle[][] riskRemarkBorderCache = new CellStyle[4][16];
+    private final CellStyle[][] riskRemarkBorderCache = new CellStyle[7][16];
 
     BnRiskTheme(XSSFWorkbook workbook, XSSFFont font) {
         this.workbook = workbook;
@@ -62,6 +62,15 @@ final class BnRiskTheme {
         if ("新物料/项目导入".equals(risk)) {
             return 3;
         }
+        if (BnOrdGapRiskLabels.HIGH.equals(risk)) {
+            return 4;
+        }
+        if (BnOrdGapRiskLabels.MEDIUM.equals(risk)) {
+            return 5;
+        }
+        if (BnOrdGapRiskLabels.LOW.equals(risk)) {
+            return 6;
+        }
         return -1;
     }
 
@@ -74,8 +83,14 @@ final class BnRiskTheme {
             case 2:
                 return new int[]{146, 208, 80};
             case 3:
-            default:
                 return new int[]{0, 176, 240};
+            case 4:
+                return new int[]{255, 0, 0};
+            case 5:
+                return new int[]{255, 255, 0};
+            case 6:
+            default:
+                return new int[]{146, 208, 80};
         }
     }
 

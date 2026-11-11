@@ -30,7 +30,8 @@ final class BnModelBlockMerger {
         int r1 = baseRow - 1;
         int r2 = baseRow + Math.max(1, blockSize) - 2;
         int tailStart = BnOutLayout.tailStartCol(weekCount);
-        mergeCol(sheet, r1, r2, BnOutLayout.COL_RISK - 1);
+        mergeCol(sheet, r1, r2, BnOutLayout.COL_PROD_RISK - 1);
+        mergeCol(sheet, r1, r2, BnOutLayout.COL_ORD_RISK - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_SHARED - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_CATEGORY - 1);
         // 大替代竖排：有料号行的采购员不一致时不合并

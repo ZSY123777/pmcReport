@@ -59,7 +59,7 @@ public class PpSheetBrowser {
         if (!personal && hasRows(KIND_DETAIL, uploadUser, versionNo, restrictPc, null)) {
             Map<String, Object> ach = new LinkedHashMap<>();
             ach.put("key", KIND_ACHIEVEMENT);
-            ach.put("name", "达成率");
+            ach.put("name", "达成率（<97%）");
             ach.put("kind", KIND_ACHIEVEMENT);
             tabs.add(ach);
             Map<String, Object> diff = new LinkedHashMap<>();
@@ -209,13 +209,8 @@ public class PpSheetBrowser {
         return grid;
     }
 
-    /** 汇总页「达成率」：只看本版本、版本周的上一周。计划有数且低于 98% 才列出。 */
+    /** 汇总页「达成率（<97%）」：只看上一周。理论 Plan Input 有数且实投 < 理论×97% 才列出。 */
     private Map<String, Object> loadAchievement(String uploadUser, String versionNo, String restrictPc) {
-        LocalDate versionDay = PpUploadVersion.weekPeriodStart(versionNo);
-        if (versionDay == null) {
-            versionDay = PpWeekWindow.today();
-        }
-        LocalDate target = PpWeekWindow.editableFrom(versionDay);
         List<Map<String, Object>> cols = new ArrayList<>();
         addCol(cols, "PC", "PC", 88);
         addCol(cols, "ProjectName", "项目名称", 180);
@@ -230,8 +225,8 @@ public class PpSheetBrowser {
         grid.put("fixedColumns", cols);
         grid.put("periodColumns", Collections.emptyList());
         grid.put("sheetKind", KIND_ACHIEVEMENT);
-        grid.put("sheetHint", "只看本版本 " + versionNo + " 的上一周"
-                + (target == null ? "" : " " + target));
+        grid.put("sheetHint", "版本 " + versionNo + " 的上一周达成率（"
+                + PpAchievementQuery.targetWeek(versionNo) + "）：理论 Plan Input 有数且实投 < 理论×97%");
         List<Map<String, Object>> rows = new ArrayList<>();
         for (PpAchievementQuery.Line line : PpAchievementQuery.load(jdbc, uploadUser, versionNo, restrictPc)) {
             rows.add(line.toGridRow());

@@ -12,16 +12,16 @@ final class BnModelBlockBorderPainter {
     }
 
     static void paintBlock(Sheet sheet, int blockFirst, int blockEnd, BnOutSheetTheme theme,
-                           String risk, boolean mergePn, int tailStart) {
-        paintBlock(sheet, blockFirst, blockEnd, theme, risk, mergePn, true, tailStart);
+                           String prodRisk, String ordRisk, boolean mergePn, int tailStart) {
+        paintBlock(sheet, blockFirst, blockEnd, theme, prodRisk, ordRisk, mergePn, true, tailStart);
     }
 
     static void paintBlock(Sheet sheet, int blockFirst, int blockEnd, BnOutSheetTheme theme,
-                           String risk, boolean mergePn, boolean mergeLt, int tailStart) {
+                           String prodRisk, String ordRisk, boolean mergePn, boolean mergeLt, int tailStart) {
         if (sheet == null || theme == null || blockEnd < blockFirst) {
             return;
         }
-        paintRiskColumn(sheet, blockFirst, blockEnd, theme, risk);
+        paintRiskColumns(sheet, blockFirst, blockEnd, theme, prodRisk, ordRisk);
         paintRemarkColumn(sheet, blockFirst, blockEnd, theme);
         for (int c = BnOutLayout.COL_SHARED; c <= BnOutLayout.COL_ITEM; c++) {
             if (c == BnOutLayout.COL_PN && !mergePn) {
@@ -39,18 +39,26 @@ final class BnModelBlockBorderPainter {
         applyMergeTopAlign(sheet, blockFirst, theme, mergePn, mergeLt, tailStart);
     }
 
-    private static void paintRiskColumn(Sheet sheet, int blockFirst, int blockEnd,
-                                      BnOutSheetTheme theme, String risk) {
-        boolean hasRisk = risk != null && !risk.isEmpty();
+    private static void paintRiskColumns(Sheet sheet, int blockFirst, int blockEnd, BnOutSheetTheme theme,
+                                         String prodRisk, String ordRisk) {
         for (int r = blockFirst; r <= blockEnd; r++) {
             int edges = BnSummaryBorderSupport.blockEdges(r, blockFirst, blockEnd);
-            Cell cell = ensureCell(sheet, r, BnOutLayout.COL_RISK);
-            if (r == blockFirst && hasRisk) {
-                cell.setCellValue(risk);
-                cell.setCellStyle(theme.riskRemarkBorder(risk, edges));
-            } else {
-                cell.setCellStyle(theme.remarkBorder(edges));
+            paintOneRiskCol(sheet, r, blockFirst, BnOutLayout.COL_PROD_RISK, theme, prodRisk, edges);
+            paintOneRiskCol(sheet, r, blockFirst, BnOutLayout.COL_ORD_RISK, theme, ordRisk, edges);
+        }
+    }
+
+    private static void paintOneRiskCol(Sheet sheet, int row, int blockFirst, int col, BnOutSheetTheme theme,
+                                        String risk, int edges) {
+        Cell cell = ensureCell(sheet, row, col);
+        if (row == blockFirst && risk != null && !risk.isEmpty()) {
+            cell.setCellValue(risk);
+            cell.setCellStyle(theme.riskRemarkBorder(risk, edges));
+        } else {
+            if (row != blockFirst) {
+                cell.setBlank();
             }
+            cell.setCellStyle(theme.remarkBorder(edges));
         }
     }
 

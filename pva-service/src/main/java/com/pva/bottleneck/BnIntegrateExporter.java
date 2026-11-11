@@ -80,7 +80,7 @@ public final class BnIntegrateExporter {
         if (byProc.isEmpty()) {
             applyOutlines(sheet, extras.outlines(sheetName));
             BnExportAutoFilter.apply(sheet, BnOutLayout.ROW_HDR, BnOutLayout.ROW_HDR,
-                    BnOutLayout.COL_RISK, BnOutLayout.periodEndCol(ctx.weekCount()));
+                    BnOutLayout.COL_PROD_RISK, BnOutLayout.periodEndCol(ctx.weekCount()));
             return;
         }
         for (String planProc : fullProcOrder(ctx, sheetModels, byProc)) {
@@ -112,9 +112,21 @@ public final class BnIntegrateExporter {
             }
         }
         applyOutlines(sheet, extras.outlines(sheetName));
-        BnExportAutoFilter.apply(sheet, BnOutLayout.ROW_HDR, baseRow - 1,
-                BnOutLayout.COL_RISK, BnOutLayout.periodEndCol(ctx.weekCount()));
+        int lastRow = Math.max(baseRow - 1, BnOutLayout.ROW_DATA_START);
+        // A/B 风险列：文字+底色在 writeBlockRiskLabels / BnModelBlockBorderPainter 已用 CellStyle 写好，不再灌条件格式公式
+        BnModelGapFormatter.applySheet((org.apache.poi.xssf.usermodel.XSSFSheet) unwrapXssf(sheet),
+                BnOutLayout.ROW_DATA_START, lastRow, BnOutLayout.periodEndCol(ctx.weekCount()));
+        BnExportAutoFilter.apply(sheet, BnOutLayout.ROW_HDR, lastRow,
+                BnOutLayout.COL_PROD_RISK, BnOutLayout.periodEndCol(ctx.weekCount()));
         flushModelSheet(sheet);
+    }
+
+    private static org.apache.poi.xssf.usermodel.XSSFSheet unwrapXssf(Sheet sheet) {
+        if (sheet instanceof SXSSFSheet) {
+            SXSSFSheet sx = (SXSSFSheet) sheet;
+            return sx.getWorkbook().getXSSFWorkbook().getSheet(sx.getSheetName());
+        }
+        return (org.apache.poi.xssf.usermodel.XSSFSheet) sheet;
     }
 
     private static Map<String, List<BnExportContext.MaterialBlock>> unionMaterialsByProc(
@@ -167,7 +179,7 @@ public final class BnIntegrateExporter {
         String displayProc = displayPlanProc(ctx, modelKey, planProc);
         int tailEnd = BnOutLayout.tailEndCol(ctx.weekCount());
         clearProcGroupMetaColumns(sheet, targetRow);
-        paintRowStyle(sheet, targetRow, BnOutLayout.COL_RISK, tailEnd, theme.pcbaRow);
+        paintRowStyle(sheet, targetRow, BnOutLayout.COL_PROD_RISK, tailEnd, theme.pcbaRow);
         BnExportCells.value(sheet, targetRow, BnOutLayout.COL_ITEM, displayProc, theme.pcbaRow, theme.pcbaRow);
         if (mergedSheet && modelKey != null && !modelKey.isEmpty()) {
             BnExportCells.value(sheet, targetRow, BnOutLayout.COL_PN, modelKey, theme.pcbaRow, theme.pcbaRow);
@@ -256,7 +268,7 @@ public final class BnIntegrateExporter {
                 sharedUsageLabel(demandSummary, mat.materialNo, sheetModels), theme.metaText, theme.metaQty);
         int tailStart = BnOutLayout.tailStartCol(ctx.weekCount());
 
-        // 计算（风险/缺口天数/订单缺口周样式）只按主料 L/T
+        // 计算（风险/缺口天数/订单缺口周列底色）只按主料 L/T；缺料天数按投产缺口
         int ltDays = BnMaterialLt.resolveDays(values, mat.materialNo, altMembers);
         boolean sameLt = !altGroupSiblings || BnMaterialLt.sameLeadTimes(values, altMembers);
         boolean mergeLt = sameLt;
@@ -308,10 +320,15 @@ public final class BnIntegrateExporter {
             int planExcelRow = plan == null ? 0 : plan.excelRow;
             demands.add(new BnModelGapCalculator.ModelDemand(model, planStage, planExcelRow, bomQty, overIssue));
         }
-        Map<String, BigDecimal> gapByPeriod = BnModelGapCalculator.orderGapByPeriod(
+        Map<String, BigDecimal> gapByPeriod = BnModelGapCalculator.prodGapByPeriod(
                 ctx, values, periodQty, demandSummary, demands, factory, mat.materialNo,
                 periodLabels, altMembers, altGroupSiblings, blockSize);
-        String risk = BnRiskEvaluator.evaluate(periodLabels, gapByPeriod, ltDays);
+        Map<String, BigDecimal> ordGapByPeriod = BnModelGapCalculator.orderGapByPeriod(
+                ctx, values, periodQty, demandSummary, demands, factory, mat.materialNo,
+                periodLabels, altMembers, altGroupSiblings, blockSize);
+        String prodRisk = BnRiskEvaluator.evaluate(periodLabels, gapByPeriod, ltDays);
+        String ordRisk = BnOrdGapRiskEvaluator.evaluate(periodLabels, ordGapByPeriod, ltDays);
+        writeBlockRiskLabels(sheet, mainRow, prodRisk, ordRisk, theme);
         repeatMetaColumnsForMerge(sheet, baseRow, blockEnd, altGroupSiblings);
         if (altGroupSiblings) {
             writeAltGroupPns(sheet, baseRow, arrRow, blockEnd, altMembers, theme);
@@ -323,9 +340,11 @@ public final class BnIntegrateExporter {
             }
         }
         BnModelBlockMerger.apply(sheet, baseRow, altGroupSiblings, ctx.weekCount(), blockSize, mergeLt);
-        BnModelBlockBorderPainter.paintBlock(sheet, baseRow, blockEnd, theme, risk, mergePn, mergeLt, tailStart);
-        if (risk != null && !risk.isEmpty()) {
-            BnFilterableMerge.repeatColumns(sheet, baseRow, blockEnd, BnOutLayout.COL_RISK, BnOutLayout.COL_RISK);
+        BnModelBlockBorderPainter.paintBlock(sheet, baseRow, blockEnd, theme, prodRisk, ordRisk, mergePn, mergeLt,
+                tailStart);
+        if ((prodRisk != null && !prodRisk.isEmpty()) || (ordRisk != null && !ordRisk.isEmpty())) {
+            BnFilterableMerge.repeatColumns(sheet, baseRow, blockEnd, BnOutLayout.COL_PROD_RISK,
+                    BnOutLayout.COL_ORD_RISK);
         }
         writeBlockUserExtras(sheet, extras, theme, sheetName, baseRow, blockEnd, mat.materialNo, userCols);
         paintMaterialBlock(sheet, theme, baseRow, blockSize);
@@ -368,8 +387,9 @@ public final class BnIntegrateExporter {
     private static void writeBlockTailFormulas(Sheet sheet, BnExportContext ctx, BnOutSheetTheme theme,
                                                int mainRow, int otherRow, int ordRow, String pnAddr, int tailStart) {
         int weekCount = ctx.weekCount();
+        int prodRow = ordRow - 1;
         tailFormula(sheet, mainRow, tailStart,
-                BnTailFormulaBuilder.gapDays(mainRow, ordRow, weekCount), theme.metaGapDays, 0);
+                BnTailFormulaBuilder.gapDays(mainRow, prodRow, weekCount), theme.metaGapDays, 0);
         BnExportCells.formula(sheet, mainRow, tailStart + 1,
                 BnFormulaBuilder.matLookup(ctx, BnSourceCols.MAT_MIN_PACK, pnAddr, "\"\""), theme.metaQty);
         tailFormula(sheet, mainRow, tailStart + 2,
@@ -479,9 +499,11 @@ public final class BnIntegrateExporter {
 
     private void writeOutputHeaders(Sheet sheet, BnExportContext ctx, BnOutSheetTheme theme) {
         header(sheet, BnOutLayout.ROW_LT_DAYS, BnOutLayout.COL_RD_OPEN, "天数", theme);
-        paintRowStyle(sheet, BnOutLayout.ROW_LT_DAYS, BnOutLayout.COL_RISK, BnOutLayout.COL_WEEK_START - 1, theme.header);
+        paintRowStyle(sheet, BnOutLayout.ROW_LT_DAYS, BnOutLayout.COL_PROD_RISK, BnOutLayout.COL_WEEK_START - 1,
+                theme.header);
 
-        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RISK, "风险", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_PROD_RISK, "投产风险", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_ORD_RISK, "订单风险", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_REMARK, "备注", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_SHARED, "公用/专用", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_CATEGORY, "品类", theme);
@@ -519,7 +541,7 @@ public final class BnIntegrateExporter {
         for (int i = 0; i < tailHeaders.length; i++) {
             header(sheet, BnOutLayout.ROW_HDR, tailStart + i, tailHeaders[i], theme);
         }
-        paintRowStyle(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RISK,
+        paintRowStyle(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_PROD_RISK,
                 BnOutLayout.tailEndCol(ctx.weekCount()), theme.header);
 
         for (int w = 1; w <= ctx.weekCount(); w++) {
@@ -615,6 +637,17 @@ public final class BnIntegrateExporter {
                 theme.label, theme.metaQty);
         BnExportCells.value(sheet, baseRow + modelCount + 3, BnOutLayout.COL_ITEM, "订单缺口",
                 theme.label, theme.metaQty);
+    }
+
+    /** 风险列由 Java 预写文字（与导出公式口径一致），避免整表 ARRAY/SUMPRODUCT 拖慢 Excel。 */
+    private static void writeBlockRiskLabels(Sheet sheet, int mainRow, String prodRisk, String ordRisk,
+                                           BnOutSheetTheme theme) {
+        if (prodRisk != null && !prodRisk.isEmpty()) {
+            BnExportCells.textValue(sheet, mainRow, BnOutLayout.COL_PROD_RISK, prodRisk, theme.metaText);
+        }
+        if (ordRisk != null && !ordRisk.isEmpty()) {
+            BnExportCells.textValue(sheet, mainRow, BnOutLayout.COL_ORD_RISK, ordRisk, theme.metaText);
+        }
     }
 
     /** 行高 + 订单缺口行标签样式；周列/库存列由写格与 {@link BnModelBlockBorderPainter} 负责。 */

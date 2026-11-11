@@ -26,15 +26,23 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 达成率：只生成实投/理论 &lt; 98% 的周。两边都是 0、100% 以及 ≥98% 不进这张表。 */
+/** 达成率（<97%）：只生成上一周实投/理论 &lt; 97% 的行。两边都是 0、100% 以及 ≥97% 不进这张表。 */
 final class PpAchievementSheet {
 
-    static final String SHEET_NAME = "达成率";
+    static final String SHEET_NAME = "达成率（<97%）";
 
     private PpAchievementSheet() {
     }
 
     static void write(Workbook wb, Sheet detail, PpSheetLayout layout) {
+        write(wb, detail, layout, null);
+    }
+
+    /**
+     * 全量导出用：直接对导出明细的单元格求值（含 Module Plan Input 的公式理论值，
+     * 与用户在表里看到的数完全一致），列出上一周实投 < 理论×97% 的行。
+     */
+    static void write(Workbook wb, Sheet detail, PpSheetLayout layout, String versionNo) {
         if (wb == null || detail == null || layout == null) {
             return;
         }
@@ -57,7 +65,8 @@ final class PpAchievementSheet {
         CellStyle date = textStyle(wb, true);
         CellStyle qty = integerStyle(wb, text);
         CellStyle pct = percentStyle(wb, text);
-        LocalDate previousWeek = PpWeekWindow.editableFrom(PpWeekWindow.today());
+        LocalDate previousWeek = versionNo != null ? PpAchievementQuery.targetWeek(versionNo)
+                : PpAchievementQuery.previousWeekAnchor(LocalDate.now());
         String[] titles = {"PC", "项目名称", "厂区", "线别", "制程", "周次", "理论Plan Input", "实投Real Input", "达成率"};
         Row head = sheet.createRow(0);
         for (int c = 0; c < titles.length; c++) {
@@ -67,22 +76,32 @@ final class PpAchievementSheet {
         }
         String quoted = "'" + detail.getSheetName().replace("'", "''") + "'";
         int excelRow = 2;
+        int debugPairs = 0;
+        int debugTargetHit = 0;
+        int debugPlanNull = 0;
+        int debugIncluded = 0;
         for (Pair pair : pairs.values()) {
             if (pair.planRow1 <= 0 || pair.realRow1 <= 0) {
                 continue;
             }
+            debugPairs++;
             for (int col0 : weeks) {
                 LocalDate day = PpExportSheetStyles.dateAt(detail.getRow(2).getCell(col0));
                 if (previousWeek != null && (day == null || !day.equals(previousWeek))) {
                     continue;
                 }
+                debugTargetHit++;
                 Row planSrc = detail.getRow(pair.planRow1 - 1);
                 Row realSrc = detail.getRow(pair.realRow1 - 1);
                 BigDecimal planQty = numberOf(planSrc == null ? null : planSrc.getCell(col0), evaluator);
+                if (planQty == null) {
+                    debugPlanNull++;
+                }
                 BigDecimal realQty = numberOf(realSrc == null ? null : realSrc.getCell(col0), evaluator);
                 if (!include(planQty, realQty)) {
                     continue;
                 }
+                debugIncluded++;
                 Row row = sheet.createRow(excelRow - 1);
                 put(row, 0, pair.pc, text);
                 put(row, 1, pair.project, text);
@@ -110,6 +129,9 @@ final class PpAchievementSheet {
             }
         }
         if (excelRow == 2) {
+            org.slf4j.LoggerFactory.getLogger(PpAchievementSheet.class).info(
+                    "pp achievement detail-eval empty: pairs={} targetCells={} planNull={} included={} targetWeek={}",
+                    debugPairs, debugTargetHit, debugPlanNull, debugIncluded, previousWeek);
             wb.removeSheetAt(wb.getSheetIndex(SHEET_NAME));
             return;
         }
@@ -182,13 +204,13 @@ final class PpAchievementSheet {
         placeSecondToLast(wb);
     }
 
-    /** 理论为 0（含两边都是 0）或达成率 ≥ 98% 时不生成。 */
+    /** 理论为 0（含两边都是 0）或达成率 ≥ 97% 时不生成。 */
     static boolean include(BigDecimal plan, BigDecimal real) {
         if (plan == null || plan.compareTo(BigDecimal.ZERO) == 0) {
             return false;
         }
         BigDecimal actual = real == null ? BigDecimal.ZERO : real;
-        return actual.multiply(BigDecimal.valueOf(100)).compareTo(plan.multiply(new BigDecimal("98"))) < 0;
+        return actual.multiply(BigDecimal.valueOf(100)).compareTo(plan.multiply(new BigDecimal("97"))) < 0;
     }
 
     static void placeSecondToLast(Workbook wb) {
@@ -261,13 +283,13 @@ final class PpAchievementSheet {
             if (row == null) {
                 continue;
             }
-            String pcCell = text(row, layout.pcCol);
+            String pcCell = literalText(row, layout.pcCol);
             if (!pcCell.isEmpty()) {
                 pc = pcCell;
-                project = text(row, layout.projectNameCol);
-                factory = PpFactoryField.factoryKey(text(row, layout.batchQtyCol));
-                line = text(row, layout.lineTypeCol);
-                process = text(row, layout.processStageCol);
+                project = literalText(row, layout.projectNameCol);
+                factory = PpFactoryField.factoryKey(literalText(row, layout.batchQtyCol));
+                line = literalText(row, layout.lineTypeCol);
+                process = literalText(row, layout.processStageCol);
             }
             String item = PpModuleInputFormulas.itemKind(text(row, layout.itemCol));
             if (!"PI".equals(item) && !"RI".equals(item)) {
@@ -320,6 +342,18 @@ final class PpAchievementSheet {
         }
         Cell cell = row.getCell(col0);
         if (cell == null) {
+            return "";
+        }
+        return com.pva.excel.CellValues.rawCellText(cell).trim();
+    }
+
+    /** 只读字面值：子行的元数据列是跟随公式（无缓存值，读出来是 "0"），须继承上一行携带值。 */
+    private static String literalText(Row row, int col0) {
+        if (row == null || col0 < 0) {
+            return "";
+        }
+        Cell cell = row.getCell(col0);
+        if (cell == null || cell.getCellType() == CellType.FORMULA) {
             return "";
         }
         return com.pva.excel.CellValues.rawCellText(cell).trim();

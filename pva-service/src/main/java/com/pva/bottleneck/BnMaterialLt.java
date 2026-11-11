@@ -7,7 +7,7 @@ import java.util.Objects;
  * 分机种块 L/T：
  * <ul>
  *   <li>展示：主/替代交期相同则合并显示一个；不同则各料号行各写各的</li>
- *   <li>计算（风险/缺口天数/订单缺口周样式）：优先块内料号，再扫 BOM 并集</li>
+ *   <li>计算（风险/缺料天数/订单缺口周列底色）：优先块内料号，再扫 BOM 并集</li>
  * </ul>
  */
 final class BnMaterialLt {

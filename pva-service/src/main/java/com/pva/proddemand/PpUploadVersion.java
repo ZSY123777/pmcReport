@@ -18,8 +18,12 @@ public final class PpUploadVersion {
 
     public static String from(LocalDateTime at) {
         LocalDate d = at.toLocalDate();
-        int week = weekOfMonth(d);
-        return YM.format(d) + "W" + week;
+        // 版本周 = 当前自然周（周一~周日）里的那个周四；月与 W 序号都按该周四算。
+        // 例：周一 11.9 ~ 周日 11.15 里周四为 11.12（11 月第 2 个周四）→ 202611W2；
+        //     周一 9.28 的周四为 10.1 → 202610W1（10 月 5 个周四就有 W1~W5 五版）。
+        LocalDate thursday = d.with(java.time.DayOfWeek.THURSDAY);
+        int week = PpThursdayWeeks.weekIndex(thursday);
+        return YM.format(thursday) + "W" + week;
     }
 
     public static String now() {

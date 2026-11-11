@@ -49,6 +49,7 @@ final class PpExportZipPost {
         }
         PpExportSummarySheets.applyZip(zip);
         PpExportWeekOutline.apply(zip, PpWeekWindow.editableFrom(PpWeekWindow.today()));
+        PpDetailNotes.drainExportMarks();
         byte[] styles = zip.get("xl/styles.xml");
         if (styles != null) {
             byte[] normalized = normalizeStylesXml(styles);
@@ -162,26 +163,37 @@ final class PpExportZipPost {
     }
 
     private static String detailSheetPath(Map<String, byte[]> zip) {
-        byte[] wb = zip.get("xl/workbook.xml");
-        byte[] rels = zip.get("xl/_rels/workbook.xml.rels");
-        if (wb == null || rels == null) {
+        byte[] wbBytes = zip.get("xl/workbook.xml");
+        byte[] relBytes = zip.get("xl/_rels/workbook.xml.rels");
+        if (wbBytes == null || relBytes == null) {
             return null;
         }
-        String workbook = new String(wb, StandardCharsets.UTF_8);
-        java.util.regex.Matcher sheet = java.util.regex.Pattern.compile(
-                "<sheet [^>]*name=\"([^\"]*æäº§æç»[^\"]*å¡«å[^\"]*)\"[^>]*r:id=\"([^\"]+)\"")
-                .matcher(workbook);
-        if (!sheet.find()) {
-            sheet = java.util.regex.Pattern.compile(
-                    "<sheet [^>]*r:id=\"([^\"]+)\"[^>]*name=\"([^\"]*æäº§æç»[^\"]*å¡«å[^\"]*)\"")
-                    .matcher(workbook);
-            if (!sheet.find()) {
+        String wb = new String(wbBytes, StandardCharsets.UTF_8);
+        String rels = new String(relBytes, StandardCharsets.UTF_8);
+        java.util.Map<String, String> idToTarget = new java.util.LinkedHashMap<>();
+        java.util.regex.Matcher rel = java.util.regex.Pattern.compile("<Relationship\\b([^>]*)/?>").matcher(rels);
+        while (rel.find()) {
+            String id = attr(rel.group(1), "Id");
+            String target = attr(rel.group(1), "Target");
+            if (!id.isEmpty() && !target.isEmpty()) {
+                idToTarget.put(id, target);
+            }
+        }
+        java.util.regex.Matcher sheet = java.util.regex.Pattern.compile("<sheet\\b([^>]*)/?>").matcher(wb);
+        while (sheet.find()) {
+            String name = attr(sheet.group(1), "name");
+            if (!name.contains("\u6295\u4ea7\u660e\u7ec6") || !name.contains("\u586b\u5199")) {
+                continue;
+            }
+            String target = idToTarget.get(attr(sheet.group(1), "r:id"));
+            if (target == null) {
                 return null;
             }
-            String rid = sheet.group(1);
-            return relTarget(new String(rels, StandardCharsets.UTF_8), rid);
+            int slash = target.lastIndexOf('/');
+            String file = slash >= 0 ? target.substring(slash + 1) : target;
+            return "xl/worksheets/" + file;
         }
-        return relTarget(new String(rels, StandardCharsets.UTF_8), sheet.group(2));
+        return null;
     }
 
     private static String relTarget(String rels, String rid) {
@@ -256,5 +268,10 @@ final class PpExportZipPost {
             }
         }
         return false;
+    }
+
+    private static String attr(String attrs, String key) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(key + "=\"([^\"]*)\"").matcher(attrs);
+        return m.find() ? m.group(1) : "";
     }
 }

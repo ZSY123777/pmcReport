@@ -18,8 +18,11 @@ class PpAchievementSheetTest {
     }
 
     @Test
-    void keepsRatesBelow98() {
-        assertTrue(PpAchievementSheet.include(new BigDecimal("200"), new BigDecimal("195")));
+    void keepsRatesBelow97() {
+        // 97% 整不进（只列 <97%）
+        assertFalse(PpAchievementSheet.include(new BigDecimal("200"), new BigDecimal("194")));
+        assertTrue(PpAchievementSheet.include(new BigDecimal("200"), new BigDecimal("193")));
+        assertTrue(PpAchievementSheet.include(new BigDecimal("100"), new BigDecimal("42")));
         assertTrue(PpAchievementSheet.include(new BigDecimal("200"), BigDecimal.ZERO));
         assertTrue(PpAchievementSheet.include(new BigDecimal("200"), null));
     }

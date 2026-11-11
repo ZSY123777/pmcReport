@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 分机种风险：只看订单缺口，且只看 L/T 覆盖到的列（列开始日不晚于今天+L/T）。
+ * 分机种/汇总风险：只看投产缺口（分配前总缺口），且只看 L/T 覆盖到的列（列开始日不晚于今天+L/T）。
  * 1. 这类列里，与 [今天, 今天+30天] 相交的周为负 → 紧急停线
  * 2. 否则其余周为负 → 高风险预警
  * 3. 否则月份列为负 → 潜在风险监控（同一 L/T、同一处开始为负，结果相同）
@@ -63,7 +63,7 @@ public final class BnRiskEvaluator {
         return "";
     }
 
-    /** 订单缺口为负，且该列没有整段落在今天+L/T 之后。 */
+    /** 投产缺口为负，且该列没有整段落在今天+L/T 之后。 */
     private static boolean countsForRisk(String label, Map<String, BigDecimal> gapByPeriod,
                                          LocalDate today, LocalDate ltHorizon) {
         if (!isNegative(gapByPeriod.get(label))) {

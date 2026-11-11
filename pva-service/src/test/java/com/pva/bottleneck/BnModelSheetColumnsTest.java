@@ -1,5 +1,6 @@
 package com.pva.bottleneck;
 
+import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
@@ -13,12 +14,13 @@ class BnModelSheetColumnsTest {
     void resolvesRemarkOrderNoteAndBomByHeaderNames() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             XSSFSheet sheet = wb.createSheet("S");
-            sheet.createRow(BnOutLayout.ROW_HDR - 1).createCell(4).setCellValue("备注");
-            sheet.getRow(BnOutLayout.ROW_HDR - 1).createCell(8).setCellValue("BOM料号");
-            sheet.getRow(BnOutLayout.ROW_HDR - 1).createCell(50).setCellValue(BnTailHeaders.ORDER_NOTE);
+            Row hdr = sheet.createRow(BnOutLayout.ROW_HDR - 1);
+            hdr.createCell(BnOutLayout.COL_REMARK - 1).setCellValue("备注");
+            hdr.createCell(BnOutLayout.COL_PN - 1).setCellValue("BOM料号");
+            hdr.createCell(50).setCellValue(BnTailHeaders.ORDER_NOTE);
             BnModelSheetColumns cols = BnModelSheetColumns.fromHeaderRow(sheet);
-            assertEquals(5, cols.remarkCol);
-            assertEquals(9, cols.bomPnCol);
+            assertEquals(BnOutLayout.COL_REMARK, cols.remarkCol);
+            assertEquals(BnOutLayout.COL_PN, cols.bomPnCol);
             assertEquals(51, cols.orderNoteCol);
         }
     }

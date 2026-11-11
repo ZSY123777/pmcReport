@@ -21,7 +21,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 瓶颈汇总/机种输出表版式（对齐用户端模板灰底表头、橙底订单缺口行）。 */
+/** 瓶颈汇总/机种输出表版式（对齐用户端模板灰底表头、橙底订单缺口行标签）。 */
 public final class BnOutSheetTheme {
 
     /** 负数用减号并标红，不用会计括号。 */
@@ -200,7 +200,7 @@ public final class BnOutSheetTheme {
 
     public static void applyLayout(Sheet sheet, int weekCount) {
         sheet.setDisplayGridlines(false);
-        int[] widths = {2800, 3200, 3200, 3200, 3600, 3600, 3600, 2800, 4200, 2800, 5200, 3600, 2800, 2800,
+        int[] widths = {3200, 3600, 3200, 3200, 3200, 3600, 3600, 3600, 2800, 4200, 2800, 5200, 3600, 2800, 2800,
                 3600, 3600, 3200, 2800};
         for (int i = 0; i < widths.length; i++) {
             sheet.setColumnWidth(i, widths[i]);

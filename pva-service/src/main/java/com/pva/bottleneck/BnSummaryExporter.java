@@ -94,7 +94,7 @@ public final class BnSummaryExporter {
         String pn = mat.materialNo;
         List<String> altMembers = values.altGroupMembersForSummary(pn);
         int ltDays = BnMaterialLt.resolveDays(values, pn, altMembers);
-        return BnSummaryRiskSupport.evaluateOrderGapRisk(
+        return BnSummaryRiskSupport.evaluateProdGapRisk(
                 values, demandSummary, periodQty, pn, mat.processOrPcba, partition.allModels(),
                 ctx.periodLabels(), ltDays);
     }
@@ -262,14 +262,15 @@ public final class BnSummaryExporter {
             BnExportCells.formula(sheet, gapAfter, outCol,
                     BnSummaryFormulaBuilder.totalGapWeek(blockFirst, modelAfterFirst, totalBefore, totalAfter,
                             arrival, outCol, false, altGroupSiblings, inventorySumEndRow), theme.weekGap);
+            CellStyle ordWeek = theme.weekOrderGapWeekCell(w - 1, ltDays, periodLabels);
             BnExportCells.formula(sheet, ordBefore, outCol,
                     BnSummaryFormulaBuilder.orderGapWeek(blockFirst, modelAfterFirst, totalBefore, totalAfter,
                             arrival, outCol, true, altGroupSiblings, inventorySumEndRow),
-                    theme.weekOrderGapWeekCell(w - 1, ltDays, periodLabels));
+                    ordWeek);
             BnExportCells.formula(sheet, ordAfter, outCol,
                     BnSummaryFormulaBuilder.orderGapWeek(blockFirst, modelAfterFirst, totalBefore, totalAfter,
                             arrival, outCol, false, altGroupSiblings, inventorySumEndRow),
-                    theme.weekOrderGapWeekCell(w - 1, ltDays, periodLabels));
+                    ordWeek);
         }
 
         // 合并列每行写同值，筛选时整块保留；大替代组跳过料号列，避免覆盖各替代料行

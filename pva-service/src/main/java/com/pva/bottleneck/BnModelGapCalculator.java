@@ -13,7 +13,8 @@ import java.util.Set;
  * 分机种订单/投产缺口：PVA 原生算法，与导出 Excel 公式 {@link BnFormulaBuilder#gapOrdCumulative} /
  * {@link BnFormulaBuilder#gapProdCumulative} 同构（读库表算数，不用 POI 重算公式）。
  * <ul>
- *   <li>订单缺口（风险用这套数）：按投产计划生产工厂，1000/2000/2002 为 Q+F+H+I+R+S，3000/5000/5001/6000/7000 再加 E+G，减累计需求</li>
+ *   <li>订单缺口：按投产计划生产工厂，1000/2000/2002 为 Q+F+H+I+R+S，3000/5000/5001/6000/7000 再加 E+G，减累计需求</li>
+ *   <li>投产缺口（风险用这套数）：同上但不加 RD未清、OPR；MFG 仍按 DO=是 计入</li>
  *   <li>机型周需求：组头 {@link BnPeriodQtyValues#planWeekAtRow} × 用量 × (1+超领)</li>
  *   <li>其他机种：{@link BnFormulaBuilder#rdOtherWeekForMaterial} → {@link BnPeriodQtyValues#rdOther}</li>
  *   <li>同 Sheet 多机种：机型需求相加，其他机种排除本组全部机种；替代料并集一并计入</li>

@@ -11,7 +11,7 @@ public final class BnTailFormulaBuilder {
 
     /**
      * 缺料天数（数组公式，对齐 666/100-0021）：
-     * {@code MIN(IF(订单缺口<0,天数行,MAX(天数行,0)))-L/T}。
+     * {@code MIN(IF(投产缺口<0,天数行,MAX(天数行,0)))-L/T}。
      */
     public static String gapDays(int mainRow, int ordRow, int weekCount) {
         PeriodRange pr = periodRange(weekCount);

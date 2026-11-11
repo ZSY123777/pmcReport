@@ -19,7 +19,7 @@ public class PpWeeklySnapshotScheduler {
         this.snapshotService = snapshotService;
     }
 
-    @Scheduled(cron = "${pva.pp-weekly-snapshot.cron:0 0 3 * * MON}", zone = "Asia/Shanghai")
+    @Scheduled(cron = "${pva.pp-weekly-snapshot.cron:0 0 6 * * MON}", zone = "Asia/Shanghai")
     public void scheduledSnapshot() {
         if (!properties.isEnabled()) {
             return;

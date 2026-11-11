@@ -1259,10 +1259,8 @@ public final class BnFormulaBuilder {
     public static String gapOrdCumulative(BnExportContext ctx, int mainRow, int otherRow, int arrRow, int ordRow,
                                           int endCol, String planFactory,
                                           java.util.List<String> modelAddrList, boolean altGroupSiblings) {
-        String rdOpr = BnExcelRef.colLetter(BnOutLayout.COL_RD_OPR);
         return gapOrdStockSum(ctx, mainRow, ordRow, arrRow, planFactory, modelAddrList, altGroupSiblings)
-                + "-" + weekDemandCum(mainRow, otherRow)
-                + "+" + rdOprColSum(mainRow, ordRow, rdOpr);
+                + "-" + weekDemandCum(mainRow, otherRow);
     }
 
     /** 汇总表引用机种表同格（比 INDEX+元数据更稳）。 */
@@ -1279,29 +1277,28 @@ public final class BnFormulaBuilder {
     private static String gapProdStockSum(BnExportContext ctx, int mainRow, int ordRow, int arrRow,
                                           String planFactory, java.util.List<String> modelAddrList,
                                           boolean altGroupSiblings) {
+        String rd = rdStockColsSum(mainRow, ordRow, planFactory);
+        String mfg = mfgForGap(ctx, mainRow, ordRow, arrRow, modelAddrList, altGroupSiblings, mfgGapCols(planFactory));
+        return joinPlus(rd, mfg);
+    }
+
+    private static String rdStockColsSum(int mainRow, int ordRow, String planFactory) {
         if (BnOutLayout.isNarrowPlanFactory(planFactory)) {
-            return gapProdStockSumNarrow(ctx, mainRow, ordRow, arrRow, modelAddrList, altGroupSiblings);
+            return stockColsSum(mainRow, ordRow,
+                    BnOutLayout.COL_RD_STK,
+                    BnOutLayout.COL_RD_STK_M2000);
         }
-        return gapProdStockSumBroad(ctx, mainRow, ordRow, arrRow, modelAddrList, altGroupSiblings);
-    }
-
-    private static String gapProdStockSumNarrow(BnExportContext ctx, int mainRow, int ordRow, int arrRow,
-                                                java.util.List<String> modelAddrList, boolean altGroupSiblings) {
-        String rd = stockColsSum(mainRow, ordRow,
-                BnOutLayout.COL_RD_STK,
-                BnOutLayout.COL_RD_STK_M2000);
-        return rd + "+" + mfgForGap(ctx, mainRow, ordRow, arrRow, modelAddrList, altGroupSiblings,
-                BnOutLayout.COL_MFG_STK_M2000, BnOutLayout.COL_MFG_STK_M1000);
-    }
-
-    private static String gapProdStockSumBroad(BnExportContext ctx, int mainRow, int ordRow, int arrRow,
-                                               java.util.List<String> modelAddrList, boolean altGroupSiblings) {
-        String rd = stockColsSum(mainRow, ordRow,
+        return stockColsSum(mainRow, ordRow,
                 BnOutLayout.COL_RD_STK,
                 BnOutLayout.COL_RD_STK_M2000,
                 BnOutLayout.COL_RD_STK_M5000);
-        return rd + "+" + mfgForGap(ctx, mainRow, ordRow, arrRow, modelAddrList, altGroupSiblings,
-                BnOutLayout.COL_MFG_STK_M2000, BnOutLayout.COL_MFG_STK_M1000, BnOutLayout.COL_MFG_STK_M5000);
+    }
+
+    private static int[] mfgGapCols(String planFactory) {
+        if (BnOutLayout.isNarrowPlanFactory(planFactory)) {
+            return new int[]{BnOutLayout.COL_MFG_STK_M2000, BnOutLayout.COL_MFG_STK_M1000};
+        }
+        return new int[]{BnOutLayout.COL_MFG_STK_M2000, BnOutLayout.COL_MFG_STK_M1000, BnOutLayout.COL_MFG_STK_M5000};
     }
 
     /**
@@ -1353,11 +1350,30 @@ public final class BnFormulaBuilder {
         return sb.toString();
     }
 
-    /** 投产缺口库存 + RD未清。 */
+    /**
+     * 订单缺口供应项：先并列 SUM(RD 库存/OPO 等)，再 DO 条件 MFG，最后 RD 未清；与投产块逻辑一致仅多 OPO/未清。
+     */
     private static String gapOrdStockSum(BnExportContext ctx, int mainRow, int ordRow, int arrRow, String planFactory,
                                          java.util.List<String> modelAddrList, boolean altGroupSiblings) {
-        return gapProdStockSum(ctx, mainRow, ordRow, arrRow, planFactory, modelAddrList, altGroupSiblings)
-                + "+" + rdStkColSum(mainRow, ordRow, BnExcelRef.colLetter(BnOutLayout.COL_RD_OPEN));
+        String rd = rdStockColsSum(mainRow, ordRow, planFactory);
+        String opr = rdOprColSum(mainRow, ordRow, BnExcelRef.colLetter(BnOutLayout.COL_RD_OPR));
+        String mfg = mfgForGap(ctx, mainRow, ordRow, arrRow, modelAddrList, altGroupSiblings, mfgGapCols(planFactory));
+        String rdOpen = rdStkColSum(mainRow, ordRow, BnExcelRef.colLetter(BnOutLayout.COL_RD_OPEN));
+        return joinPlus(rd, opr, mfg, rdOpen);
+    }
+
+    private static String joinPlus(String... parts) {
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) {
+            if (p == null || p.isEmpty()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append('+');
+            }
+            sb.append(p);
+        }
+        return sb.toString();
     }
 
     /** G/H/I 连在一起：5000 档 SUM($G行:$I行)，1000/2000/2002 档 SUM($H行:$I行)。 */

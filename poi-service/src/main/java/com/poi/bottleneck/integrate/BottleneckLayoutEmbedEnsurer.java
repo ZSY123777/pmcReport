@@ -123,10 +123,11 @@ public final class BottleneckLayoutEmbedEnsurer {
         if (ctx == null || ctx.getWsUser() == null) {
             return false;
         }
-        String risk = ctx.layoutCellString(BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RISK);
+        String prodRisk = ctx.layoutCellString(BottleneckConstants.ROW_HDR, BottleneckConstants.COL_PROD_RISK);
+        String ordRisk = ctx.layoutCellString(BottleneckConstants.ROW_HDR, BottleneckConstants.COL_ORD_RISK);
         String pnHdr = ctx.layoutCellString(BottleneckConstants.ROW_HDR, BottleneckConstants.COL_PN);
         String itemHdr = ctx.layoutCellString(BottleneckConstants.ROW_HDR, BottleneckConstants.COL_ITEM);
-        return !risk.isEmpty() && !pnHdr.isEmpty() && !itemHdr.isEmpty();
+        return !prodRisk.isEmpty() && !ordRisk.isEmpty() && !pnHdr.isEmpty() && !itemHdr.isEmpty();
     }
 
     private static void supplementEmbedHeaders(BottleneckIntegrateContext ctx) {
@@ -134,8 +135,12 @@ public final class BottleneckLayoutEmbedEnsurer {
         if (wsUser == null) {
             return;
         }
-        if (ctx.layoutCellString(BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RISK).isEmpty()) {
-            setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RISK, "风险");
+        if (ctx.layoutCellString(BottleneckConstants.ROW_HDR, BottleneckConstants.COL_PROD_RISK).isEmpty()) {
+            setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_PROD_RISK, "投产风险");
+        }
+        String ordRiskHdr = ctx.layoutCellString(BottleneckConstants.ROW_HDR, BottleneckConstants.COL_ORD_RISK);
+        if (ordRiskHdr.isEmpty() || "订单缺口风险".equals(ordRiskHdr)) {
+            setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_ORD_RISK, "订单风险");
         }
         if (ctx.layoutCellString(BottleneckConstants.ROW_HDR, BottleneckConstants.COL_PN).isEmpty()) {
             setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_PN, "BOM料号");

@@ -21,7 +21,8 @@ public final class BottleneckBundledLayout {
                 }
                 BottleneckExcelUtils.setCellString(wsUser, 0, 25, BottleneckConstants.USER_CLIENT_MARKER);
                 setLayoutCell(wsUser, BottleneckConstants.ROW_LT_DAYS, BottleneckConstants.COL_RD_OPEN, "天数");
-                setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_RISK, "风险");
+                setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_PROD_RISK, "投产风险");
+                setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_ORD_RISK, "订单风险");
                 setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_REMARK, "备注");
                 setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_SHARED, "公用/专用");
                 setLayoutCell(wsUser, BottleneckConstants.ROW_HDR, BottleneckConstants.COL_CATEGORY, "品类");

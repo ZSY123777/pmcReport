@@ -7,7 +7,7 @@ final class BnRiskFormulaLogic {
     }
 
     /**
-     * 直接看订单缺口行（与表上算出来的数同一行），不再用 Java 预写的文字。
+     * 投产缺口 / 汇总总缺口（订单缺口风险见 {@link BnOrdGapRiskFormulaLogic}）。
      * 周列表头含反引号；月份列表头是日期。
      * 1. 周区间与 [今天, 今天+30天] 相交且缺口&lt;0 → 紧急停线风险
      * 2. 其余周列缺口&lt;0 → 高风险预警
