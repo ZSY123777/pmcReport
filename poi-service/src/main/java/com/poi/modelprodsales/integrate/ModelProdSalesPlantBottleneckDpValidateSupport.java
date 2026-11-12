@@ -27,6 +27,8 @@ import java.util.Map;
  * 瓶颈投产-物料为空或 0 仍参与对比（空按 0）；投产计划-DP 为空亦按 0。
  * 仅周列（表头如 26/9/8）；月列、Total、备注不比。
  * <p>按<strong>已选月版本</strong>限制：只比对该月及之后的周（如 10 月版本不比对 9 月及更早周）。</p>
+ * <p>POI 不能求值 Excel 365 {@code LET}：此类公式格<strong>跳过</strong>比对，避免把未求值缓存 0
+ * 当成真实 DP=0 而误标红（打开 Excel 后公式仍会正确计算）。</p>
  */
 public final class ModelProdSalesPlantBottleneckDpValidateSupport {
 
@@ -132,6 +134,10 @@ public final class ModelProdSalesPlantBottleneckDpValidateSupport {
                         continue;
                     }
                 }
+                // POI 无法求值 Excel 365 LET：缓存常为 0，不能当真实 DP/BN=0，否则会误标红
+                if (isUnevaluableLetFormula(sheet, bnRow, c) || isUnevaluableLetFormula(sheet, dpRow, c)) {
+                    continue;
+                }
                 Double bnRaw = readNumeric(sheet, bnRow, c);
                 Double dpRaw = readNumeric(sheet, dpRow, c);
                 double bn = bnRaw == null ? 0.0 : bnRaw.doubleValue();
@@ -145,6 +151,36 @@ public final class ModelProdSalesPlantBottleneckDpValidateSupport {
                 }
             }
         }
+    }
+
+    /**
+     * 落盘后的 {@code _xlfn.LET}/中文 LET：POI FormulaEvaluator 会失败并把缓存当成 0。
+     * 此类格不参与 BN-DP 数值比对（避免假阳性）；真实空/0 仍由非 LET 数值格按 0 对比。
+     */
+    static boolean isUnevaluableLetFormula(Sheet sheet, int row0, int col) {
+        Row row = sheet.getRow(row0);
+        if (row == null) {
+            return false;
+        }
+        Cell cell = row.getCell(col);
+        if (cell == null || cell.getCellType() != CellType.FORMULA) {
+            return false;
+        }
+        String f;
+        try {
+            f = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(cell);
+        } catch (RuntimeException ex) {
+            try {
+                f = cell.getCellFormula();
+            } catch (RuntimeException ignored) {
+                return false;
+            }
+        }
+        if (f == null || f.isEmpty()) {
+            return false;
+        }
+        String u = f.toUpperCase(java.util.Locale.ROOT);
+        return u.contains("_XLFN.LET") || u.contains("LET(") || u.contains("_XLPM.");
     }
 
     private static void markRed(Sheet sheet, int row0, int col,

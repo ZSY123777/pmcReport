@@ -26,9 +26,10 @@
     <meta charset="utf-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width,initial-scale=1.0">
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png">
-    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png">
-    <link rel="shortcut icon" href="/favicon.ico">
+    <!-- 用 /brand/…：正式 nginx 曾把 /favicon.png 301 成 /favicon.png/ 导致标签页无图标 -->
+    <link rel="icon" type="image/png" sizes="32x32" href="/brand/logo-128.png">
+    <link rel="icon" type="image/png" sizes="128x128" href="/brand/logo-128.png">
+    <link rel="shortcut icon" type="image/png" href="/brand/logo-128.png">
     <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
     <title>物料组管理系统</title>
   </head>

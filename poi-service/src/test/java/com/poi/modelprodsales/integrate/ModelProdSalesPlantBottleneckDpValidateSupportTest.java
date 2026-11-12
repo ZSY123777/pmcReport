@@ -132,6 +132,25 @@ class ModelProdSalesPlantBottleneckDpValidateSupportTest {
         }
     }
 
+    @Test
+    void skipsLetFormulaDpSoPoiZeroCacheDoesNotFalseRed() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet sheet = wb.createSheet("1000");
+            writeMinimalPlantBlockOptional(sheet, 500.0, null);
+            int dataStart = ModelProdSalesLayout.ROW_DATA_START - 1;
+            int dynCol = ModelProdSalesLayout.colItem() + 1;
+            Cell dp = sheet.getRow(dataStart + ModelProdSalesLayout.ITEM_DP_PLAN).createCell(dynCol);
+            // 与生成产销相同：中文 LET 落盘后 POI 缓存为 0，旧逻辑会误判 BN>DP
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                    dp, ModelProdSalesExcelFormula.safeDpPlanWeek("1000", "1", "1", null));
+            assertTrue(ModelProdSalesPlantBottleneckDpValidateSupport
+                    .isUnevaluableLetFormula(sheet, dataStart + ModelProdSalesLayout.ITEM_DP_PLAN, dynCol));
+            List<String> warnings = ModelProdSalesPlantBottleneckDpValidateSupport
+                    .validateAfterEvaluate(wb, null, SEP);
+            assertTrue(warnings.isEmpty(), "LET 公式 DP 不可信为 0，不应误标红: " + warnings);
+        }
+    }
+
     private static void writeMinimalPlantBlock(Sheet sheet, double bn, double dp) {
         writeMinimalPlantBlockOptional(sheet, bn, dp);
     }

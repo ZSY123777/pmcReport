@@ -685,7 +685,6 @@
                     >
                       {{ rollupping && rollupDialogMode === 'formula' ? '汇总中...' : '汇总（带公式）' }}
                     </button>
-                    <span class="mps-action-hint">勾选已确认表，合并为带公式终表（推荐）</span>
                   </div>
                   <div class="mps-action-row">
                     <button
@@ -696,7 +695,6 @@
                     >
                       {{ rollupping && rollupDialogMode === 'data' ? '汇总中...' : '汇总（纯数据）' }}
                     </button>
-                    <span class="mps-action-hint">兼容：勾选第五步已确认表，合并为纯数据终表</span>
                   </div>
                 </div>
                 <p v-else class="mps-action-hint mps-action-hint--solo">
@@ -1584,15 +1582,6 @@
         class="mps-gen-dialog mps-rollup-dialog"
         @closed="onRollupDialogClosed"
       >
-        <p class="mps-dialog-lead">
-          <template v-if="rollupDialogMode === 'data'">
-            纯数据：按勾选顺序纵向叠表，所有公式落成数值/文本，不保留活公式。
-          </template>
-          <template v-else>
-            带公式：保留个人表中的公式，并按叠表行偏移重写项目 / 汇总 / 产销xxxx 的引用。
-          </template>
-          仅勾选第五步「已确认」的产销表；下方可调合并顺序后确认。
-        </p>
         <div
           v-if="rollupDialogTip"
           class="mps-dialog-tip"
@@ -1643,7 +1632,6 @@
         <div class="mps-rollup-order">
           <div class="mps-rollup-order-head">
             <strong>合并顺序</strong>
-            <span class="mps-select-files-count">默认自上而下；可上下调整</span>
             <button
               type="button"
               class="paper-link"

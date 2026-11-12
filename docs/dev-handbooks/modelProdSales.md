@@ -10,26 +10,26 @@
 
 ## 1. 代码与文档落点
 
-| 层 | 路径 |
-|----|------|
-| 前端页 | `budget/src/pages/modelProdSales/`（主页 `views/Home.vue`，API `api/poi.js`） |
-| 后端 | `poi-service/.../com/poi/modelprodsales/`（`ModelProdSalesController` / `ServiceImpl`） |
-| 门户授权 | `PortalPageCatalog`：`modelProdSales` / `modelProdSalesManager` |
-| 逻辑说明 | 页内 `OpsGuideDialog.vue`（三节：项目填写 / 分厂表 / 集团汇总；表格为主） |
-| 本地改后端 | 收尾按 `.cursor/skills/local-restart-backend` 重启 `poi-service`（:8081） |
+| 层         | 路径                                                                                    |
+| ---------- | --------------------------------------------------------------------------------------- |
+| 前端页     | `budget/src/pages/modelProdSales/`（主页 `views/Home.vue`，API `api/poi.js`）           |
+| 后端       | `poi-service/.../com/poi/modelprodsales/`（`ModelProdSalesController` / `ServiceImpl`） |
+| 门户授权   | `PortalPageCatalog`：`modelProdSales` / `modelProdSalesManager`                         |
+| 逻辑说明   | 页内 `OpsGuideDialog.vue`（三节：项目填写 / 分厂表 / 集团汇总；表格为主）               |
+| 本地改后端 | 收尾按 `.cursor/skills/local-restart-backend` 重启 `poi-service`（:8081）               |
 
 ---
 
 ## 2. 六步业务（开发边界）
 
-| 步 | 名称 | 要点 |
-|----|------|------|
-| 一 | 公共数据 | 须含 `PCS_DP_DETAIL` 等坑位 |
-| 二 | 项目信息 | 主数据 → 按月生成**填写模板**；项目号与 PCS 匹配仅作字段补全，**未匹配仍写入**并弹提醒（不阻断） |
-| 三 | 个人填写 / 月集成 | 上传取<strong>第一个 Sheet</strong>（不验名）→ 表头+数据行强校验 → 月集成 bundle |
-| 四 | 产销表产出 | **直接生成区**（公式/数据）+ **手改区**；可确认、下载、**生成下月** |
-| 五 | 已确认 | 人 + 月唯一；取消确认后才能再确认/删源 |
-| 六 | 产销汇总（终表） | **仅管理用户**可执行；普通用户可看**汇总历史** |
+| 步  | 名称              | 要点                                                                                             |
+| --- | ----------------- | ------------------------------------------------------------------------------------------------ |
+| 一  | 公共数据          | 须含 `PCS_DP_DETAIL` 等坑位                                                                      |
+| 二  | 项目信息          | 主数据 → 按月生成**填写模板**；项目号与 PCS 匹配仅作字段补全，**未匹配仍写入**并弹提醒（不阻断） |
+| 三  | 个人填写 / 月集成 | 上传取<strong>第一个 Sheet</strong>（不验名）→ 表头+数据行强校验 → 月集成 bundle                 |
+| 四  | 产销表产出        | **直接生成区**（公式/数据）+ **手改区**；可确认、下载、**生成下月**                              |
+| 五  | 已确认            | 人 + 月唯一；取消确认后才能再确认/删源                                                           |
+| 六  | 产销汇总（终表）  | **仅管理用户**可执行；普通用户可看**汇总历史**                                                   |
 
 目标月一律用 `yyyy-MM`（`collectPeriod` / `sheet_name`）。
 
@@ -39,9 +39,9 @@
 
 ### 3.1 两个门户 pageKey
 
-| pageKey | 展示名 | 能力 |
-|---------|--------|------|
-| `modelProdSales` | 产销汇总（普通） | 仅本人上传/生成数据；可走 1～5 步；**可看**第六步终表历史 |
+| pageKey                 | 展示名           | 能力                                                                  |
+| ----------------------- | ---------------- | --------------------------------------------------------------------- |
+| `modelProdSales`        | 产销汇总（普通） | 仅本人上传/生成数据；可走 1～5 步；**可看**第六步终表历史             |
 | `modelProdSalesManager` | 产销汇总（管理） | **含普通全部能力** + 看全部人数据 + **可执行汇总** / 清历史等管理操作 |
 
 - 配置入口：**权限管理**（门户页面授权），不要另做一套「产销管理员」旁路 Tab。
@@ -71,15 +71,15 @@ isManager(user) =
 
 ## 4. 文件分类与列表归属
 
-| category（常量） | 含义 | 主要出现位置 |
-|------------------|------|----------------|
-| `model_prod_sales_public` | 公共坑位 | 第一步 |
-| `model_prod_sales_master` | 项目信息 | 第二步 |
-| `model_prod_sales_personal` / `_hist` / `_bundle` | 填写 / 历史 / 月集成 | 第三步 |
-| `model_prod_sales_formula` / `_data` | 直接生成区 | 第四步左 |
-| `model_prod_sales_edited` | 手改区 | 第四步右 |
-| `model_prod_sales_confirmed` | 已确认副本 | 第五步；汇总源 |
-| `model_prod_sales_rollup` | 终表 | 第六步 |
+| category（常量）                                  | 含义                 | 主要出现位置   |
+| ------------------------------------------------- | -------------------- | -------------- |
+| `model_prod_sales_public`                         | 公共坑位             | 第一步         |
+| `model_prod_sales_master`                         | 项目信息             | 第二步         |
+| `model_prod_sales_personal` / `_hist` / `_bundle` | 填写 / 历史 / 月集成 | 第三步         |
+| `model_prod_sales_formula` / `_data`              | 直接生成区           | 第四步左       |
+| `model_prod_sales_edited`                         | 手改区               | 第四步右       |
+| `model_prod_sales_confirmed`                      | 已确认副本           | 第五步；汇总源 |
+| `model_prod_sales_rollup`                         | 终表                 | 第六步         |
 
 删除：
 
@@ -121,7 +121,7 @@ isManager(user) =
 - **投产计划-DP（正式公式/数据版）**：销售按 lead 取源周；**光学良率取 DP 结果周**；**模块良率取销售周往前 |模周期|**；光学厂别比例仍取销售源周（空→0）。细则见 `ModelProdSales-项公式规则.md`。
 - **投产计划-DP（第三步测试按钮，正式公式/数据版不动）**：
   - **A** `formula-dp-test`：整厂 0/1 跨；先站 `W_cross` 判跨，跨则落该周否则落 `W_normal`；数量 `ROUND(销÷(光良×模良)×落周光%,0)`；光良/光%取落周，模良取 S−|模|。文件名 `产销_公式_DP测试A_*.xlsx`。
-  - **B** `formula-dp-test-b`：两段式；跨份额=`max(0,光−模)@W_cross` 落本厂 W_cross；剩余 `R=销×(1−Σ跨)` × **光%(W_normal)** 落各厂 W_normal。算例见 `dp-test-cross-plant-examples.md`。文件名 `…DP测试B_*.xlsx`。
+  - **B** `formula-dp-test-b`：两段式；跨份额=`max(0,光−模)@W_cross` 落本厂 W*cross；剩余 `R=销×(1−Σ跨)` × **光%(W_normal)** 落各厂 W_normal。算例见 `dp-test-cross-plant-examples.md`。文件名 `…DP测试B*\*.xlsx`。
   - **C** `formula-dp-test-c`：跨厂段同 B；非跨段 **不再×光%**，R×100% **仅写入项目「销售预测（厂别）」对应分厂**。文件名 `…DP测试C_*.xlsx`。
 - **良率、投产厂别显示**：格式固定 `0%`（看起来是整数百分比，100 显示成 100%）。底层小数有几位就留几位，不截断、不按两位收。抓取和公式用底层数值，不读显示文本。投产厂别空 /「-」/ 缺行按 0%。
 - **集团汇总**：八项月列一律 SUM(厂别同套月)；再插光学差异/模块差异两行本表相减；Total=SUM(本行月)；周列清掉。见项公式规则「集团汇总」。
@@ -166,8 +166,8 @@ isManager(user) =
 - 入口：第四步**直接生成区**与**手改区**行内「生成下月」。
 - 源：公式 / 数据 / 手改。
 - 结果：**入库**到目标月（不是只下载）。
-  - 公式/数据 → 直接生成区  
-  - 手改 → 手改区  
+  - 公式/数据 → 直接生成区
+  - 手改 → 手改区
 - 成功后前端切到目标月并刷新列表；可顺带下载。
 - **BN-DP**：按**目标月**做校验（仅比对该月及之后周）；超限则文件标红，并弹与手改上传同款红框（不阻断入库）。
 
@@ -181,17 +181,17 @@ isManager(user) =
 
 ### 6.3 异步：刷新不断、受理 ≠ 完成
 
-| 要求 | 实现 |
-|------|------|
-| 刷新页面也不要停 | 后台线程执行 roll + 入库；`ModelProdSalesFinalGenerateGuard.KIND_ROLL_NEXT` 登记「生成中」 |
-| 不要刚发请求就返回「完成」 | Controller 用 **`DeferredResult` 挂起到真正入库** 才 `Result.success` |
-| 前端不要轮询 | 只 `await` 一次长请求；**禁止**为完成态做 `setInterval` 轮询 |
-| 刷新中断等待 | 任务仍跑；提示「后台继续，稍后刷新列表」；列表接口可拼出 running 行 |
+| 要求                       | 实现                                                                                       |
+| -------------------------- | ------------------------------------------------------------------------------------------ |
+| 刷新页面也不要停           | 后台线程执行 roll + 入库；`ModelProdSalesFinalGenerateGuard.KIND_ROLL_NEXT` 登记「生成中」 |
+| 不要刚发请求就返回「完成」 | Controller 用 **`DeferredResult` 挂起到真正入库** 才 `Result.success`                      |
+| 前端不要轮询               | 只 `await` 一次长请求；**禁止**为完成态做 `setInterval` 轮询                               |
+| 刷新中断等待               | 任务仍跑；提示「后台继续，稍后刷新列表」；列表接口可拼出 running 行                        |
 
 进行中行：
 
-- 公式/数据 → `listIntegrateHistory` 顶置  
-- 手改 → `listRollupSources`（`edited`）顶置  
+- 公式/数据 → `listIntegrateHistory` 顶置
+- 手改 → `listRollupSources`（`edited`）顶置
 
 超时：客户端等待可超时，但**不要取消**后台任务；提示用户稍后刷新。
 
@@ -228,11 +228,11 @@ isManager(user) =
 
 `ModelProdSalesFinalGenerateGuard`（进程内；**重启清空**）：
 
-| kind | 用途 | 列表出现位置 |
-|------|------|----------------|
-| `export_final` | 生成产销表进行中 | 直接生成区历史 |
-| `rollup` | 汇总进行中 | 终表历史 |
-| `roll_next` | 生成下月进行中 | 公式/数据→直接生成区；edited→手改源 |
+| kind           | 用途             | 列表出现位置                        |
+| -------------- | ---------------- | ----------------------------------- |
+| `export_final` | 生成产销表进行中 | 直接生成区历史                      |
+| `rollup`       | 汇总进行中       | 终表历史                            |
+| `roll_next`    | 生成下月进行中   | 公式/数据→直接生成区；edited→手改源 |
 
 行字段：`run_status=running`、`job_id`、`mode`、`period`、`mode_label` 含「生成中」。  
 前端：`isRunningHistoryRow` → 禁用下载/确认/再生成等。
@@ -243,25 +243,25 @@ isManager(user) =
 
 ## 11. 改本域时检查清单
 
-1. **权限**：新列表/写接口是否按普通仅本人、管理全量？汇总是否 `requireManager`？超管是否仍放行？  
-2. **pageKey**：是否只走权限管理里的两个 key？管理是否包含普通能力？  
-3. **BN-DP**：空/0 是否按 0？是否只标红提醒、手改是否可二次确认？  
-4. **生成下月**：是否入库到正确分区？是否异步 + DeferredResult？前端是否**没有**完成态轮询？刷新是否仍能看到 running / 最终文件？  
-5. **假数据**：是否引入了前端 seed？  
-6. **确认/删除**：人+月唯一、已确认源不可直接删。  
+1. **权限**：新列表/写接口是否按普通仅本人、管理全量？汇总是否 `requireManager`？超管是否仍放行？
+2. **pageKey**：是否只走权限管理里的两个 key？管理是否包含普通能力？
+3. **BN-DP**：空/0 是否按 0？是否只标红提醒、手改是否可二次确认？
+4. **生成下月**：是否入库到正确分区？是否异步 + DeferredResult？前端是否**没有**完成态轮询？刷新是否仍能看到 running / 最终文件？
+5. **假数据**：是否引入了前端 seed？
+6. **确认/删除**：人+月唯一、已确认源不可直接删。
 7. **本地验证**：改 Java/yml 后重启 `poi-service`；前端热更新即可。
 
 ---
 
 ## 12. 相关文档
 
-| 文档 | 内容 |
-|------|------|
-| 页内逻辑说明 | 业务填写与分厂/集团规则（三节，表格为主） |
-| `docs/ModelProdSales-week-month.md` | 周月轴、表头 |
-| `docs/ModelProdSales-项公式规则.md` | 项级公式 |
-| `docs/ModelProdSales-落周示例与验算.md` | 验算样例 |
-| `docs/项目架构入门.md` | 整仓拓扑与登录 |
+| 文档                                    | 内容                                      |
+| --------------------------------------- | ----------------------------------------- |
+| 页内逻辑说明                            | 业务填写与分厂/集团规则（三节，表格为主） |
+| `docs/ModelProdSales-week-month.md`     | 周月轴、表头                              |
+| `docs/ModelProdSales-项公式规则.md`     | 项级公式                                  |
+| `docs/ModelProdSales-落周示例与验算.md` | 验算样例                                  |
+| `docs/项目架构入门.md`                  | 整仓拓扑与登录                            |
 
 ---
 
@@ -271,14 +271,14 @@ isManager(user) =
 
 脚本：`poi-service/scripts/verify_mps_roles_and_bndp.py`（账号 `mps_ord_verify` / `mps_mgr_verify`）。
 
-| 用例 | 结果 |
-|------|------|
-| 超管 `managers/me` → isPageManager / hasManagerPage | PASS |
-| 门户目录含 `modelProdSales` + `modelProdSalesManager` | PASS |
-| 普通：isPageManager=false，hasOrdinaryPage=true，hasManagerPage=false | PASS |
-| 普通调 `/rollup` → 拒绝「仅管理用户…」 | PASS |
+| 用例                                                                          | 结果 |
+| ----------------------------------------------------------------------------- | ---- |
+| 超管 `managers/me` → isPageManager / hasManagerPage                           | PASS |
+| 门户目录含 `modelProdSales` + `modelProdSalesManager`                         | PASS |
+| 普通：isPageManager=false，hasOrdinaryPage=true，hasManagerPage=false         | PASS |
+| 普通调 `/rollup` → 拒绝「仅管理用户…」                                        | PASS |
 | 管理（非超管）：isPageManager=true，hasOrdinaryPage=true，hasManagerPage=true | PASS |
-| 普通 visible-pages 含普通、不含 Manager；管理含 Manager | PASS |
+| 普通 visible-pages 含普通、不含 Manager；管理含 Manager                       | PASS |
 
 ### 13.2 BN-DP（JUnit）
 
@@ -286,14 +286,14 @@ isManager(user) =
 mvn test -DskipTests=false -Dtest=ModelProdSalesPlantBottleneckDpValidateSupportTest,ModelProdSalesEditedUploadBnDpGateTest
 ```
 
-| 用例 | 结果 |
-|------|------|
-| 瓶颈>DP 标红并 warnings | PASS |
-| 瓶颈≤DP 无警告 | PASS |
-| 月列/Total 不参与 | PASS |
-| 无厂别时回落「汇总」 | PASS |
-| **空瓶颈≡0**；瓶颈有值且 DP 空→0 仍超限 | PASS |
-| 瓶颈=0 且 DP>0 不超限 | PASS |
+| 用例                                                       | 结果 |
+| ---------------------------------------------------------- | ---- |
+| 瓶颈>DP 标红并 warnings                                    | PASS |
+| 瓶颈≤DP 无警告                                             | PASS |
+| 月列/Total 不参与                                          | PASS |
+| 无厂别时回落「汇总」                                       | PASS |
+| **空瓶颈≡0**；瓶颈有值且 DP 空→0 仍超限                    | PASS |
+| 瓶颈=0 且 DP>0 不超限                                      | PASS |
 | 表头通过后的手改闸门：`need_bn_dp_confirm` / accept 后放行 | PASS |
 
 说明：手改 HTTP 上传还须先过标准表头；最小假 xlsx 会被表头校验拦住。业务闸门与空≡0 以 JUnit 为准（与 `uploadRollupEditedWorkbook` / 生成产销表同源 `PlantBottleneckDpValidateSupport`）。
@@ -302,24 +302,24 @@ mvn test -DskipTests=false -Dtest=ModelProdSalesPlantBottleneckDpValidateSupport
 
 ## 14. 修订记录
 
-| 日期 | 说明 |
-|------|------|
-| 2026-10-12 | 初版：汇总会话约定（普通/管理 pageKey、BN-DP 空≡0、禁假数据、生成下月异步 DeferredResult 且前端不轮询、列表归属与 Guard） |
-| 2026-10-12 | 补自测：HTTP 普通/管理；JUnit BN-DP + 手改闸门 |
-| 2026-10-12 | 讨论公式层 BN≤DP：拍板**不改公式**，维持求值后标红+提醒 |
-| 2026-10-19 | 数据版只固化厂别表；「汇总」「集团汇总」保留公式 |
-| 2026-11-02 | 汇总兼容旧「项目」远月表头；来源无「集团汇总」时终表自动补建 |
-| 2026-11-02 | 「项目」S 列（业务分类）列宽 22→25 |
-| 2026-11-03 | 飞书内置浏览器禁用上传并引导外开 Chrome/Edge；链接带 mpsUpload 直达上传口 |
-| 2026-11-03 | DP：光良率改取结果周、模良率取销售周-|模周期|；投入/产出明确源周对齐 |
-| 2026-11-03 | 操作说明书「厂别表·每一类别」补取周对照表；规则泳道同步 |
+| 日期       | 说明                                                                                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------ | ----------------------- |
+| 2026-10-12 | 初版：汇总会话约定（普通/管理 pageKey、BN-DP 空≡0、禁假数据、生成下月异步 DeferredResult 且前端不轮询、列表归属与 Guard）                              |
+| 2026-10-12 | 补自测：HTTP 普通/管理；JUnit BN-DP + 手改闸门                                                                                                         |
+| 2026-10-12 | 讨论公式层 BN≤DP：拍板**不改公式**，维持求值后标红+提醒                                                                                                |
+| 2026-10-19 | 数据版只固化厂别表；「汇总」「集团汇总」保留公式                                                                                                       |
+| 2026-11-02 | 汇总兼容旧「项目」远月表头；来源无「集团汇总」时终表自动补建                                                                                           |
+| 2026-11-02 | 「项目」S 列（业务分类）列宽 22→25                                                                                                                     |
+| 2026-11-03 | 飞书内置浏览器禁用上传并引导外开 Chrome/Edge；链接带 mpsUpload 直达上传口                                                                              |
+| 2026-11-03 | DP：光良率改取结果周、模良率取销售周-                                                                                                                  | 模周期 | ；投入/产出明确源周对齐 |
+| 2026-11-03 | 操作说明书「厂别表·每一类别」补取周对照表；规则泳道同步                                                                                                |
 | 2026-11-05 | 千分位整数无小数点；项目/汇总浅灰页签（ARGB）；集团汇总物理删周列+仅月列组合；库存 SUM 撤回；汇总 Top Total=`SUM(月)`；项目冻结/隐藏覆盖填写模板等各步 |
-| 2026-11-05 | 「操作说明书」迁到页内右上，不再占用壳/Main 顶栏 |
-| 2026-11-06 | 集团汇总销售预测月列改为 SUM(厂别月)，不再按本表周求和 |
-| 2026-11-10 | 月格一律 SUM(四周)、Total=SUM(各月)；顶部备注留空 |
-| 2026-11-10 | 恢复厂别「瓶颈投产-光学产能」与集团「投产-光学差异」；集团每套 10 行；公式改为紧凑写入 |
-| 2026-11-10 | 集团汇总改为独立生成（不克隆汇总）；终表去掉「汇总」「PCS_DP_DETAIL」；项公式规则补「集团汇总」三原则 |
-| 2026-11-10 | 操作说明书精简为：项目填写指导 + 分厂表 + 集团汇总 |
-| 2026-11-10 | 第三步「投产-DP测试版」：mode=`formula-dp-test`，仅 DP 定周先 W_cross 判跨厂、落周取良率/光学厂别；正式公式/数据版不变 |
-| 2026-11-11 | 第三步测试拆 A/B/C：A=整厂跨；B=两段式×光%；C=两段式剩余整落销售预测厂；正式版不动 |
-| 2026-11-11 | 页内「操作说明书」改名「逻辑说明」；正文改为表格为主（对齐举例文档风格） |
+| 2026-11-05 | 「操作说明书」迁到页内右上，不再占用壳/Main 顶栏                                                                                                       |
+| 2026-11-06 | 集团汇总销售预测月列改为 SUM(厂别月)，不再按本表周求和                                                                                                 |
+| 2026-11-10 | 月格一律 SUM(四周)、Total=SUM(各月)；顶部备注留空                                                                                                      |
+| 2026-11-10 | 恢复厂别「瓶颈投产-光学产能」与集团「投产-光学差异」；集团每套 10 行；公式改为紧凑写入                                                                 |
+| 2026-11-10 | 集团汇总改为独立生成（不克隆汇总）；终表去掉「汇总」「PCS_DP_DETAIL」；项公式规则补「集团汇总」三原则                                                  |
+| 2026-11-10 | 操作说明书精简为：项目填写指导 + 分厂表 + 集团汇总                                                                                                     |
+| 2026-11-10 | 第三步「投产-DP测试版」：mode=`formula-dp-test`，仅 DP 定周先 W_cross 判跨厂、落周取良率/光学厂别；正式公式/数据版不变                                 |
+| 2026-11-11 | 第三步测试拆 A/B/C：A=整厂跨；B=两段式×光%；C=两段式剩余整落销售预测厂；正式版不动                                                                     |
+| 2026-11-11 | 页内「操作说明书」改名「逻辑说明」；正文改为表格为主（对齐举例文档风格）                                                                               |
