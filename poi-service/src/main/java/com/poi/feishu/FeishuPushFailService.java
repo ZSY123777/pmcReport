@@ -208,15 +208,23 @@ public class FeishuPushFailService {
         }
         if (CHANNEL_DM.equals(channel)) {
             String creator = configService.findFormCreator(row.getFormNo());
-            int expected = configService.dmRecipientCount(creator);
-            if (expected <= 0) {
-                return RetryResult.fail("无私信接收人（创建人/物料管理员缺 open_id）");
+            java.util.List<FeishuPmcNotifyConfigService.AtMention> people =
+                    configService.resolveBizDmRecipients(creator);
+            if (people.isEmpty()) {
+                return RetryResult.fail("无私信接收人（创建人/物料管理员没有 open_id）");
             }
-            int sent = configService.sendOutthDmText(payload, creator);
-            if (sent >= expected) {
-                return RetryResult.ok("私信重发成功 sent=" + sent + "/" + expected);
+            FeishuPmcNotifyConfigService.DmFanout fan = configService.deliverTexts(payload, people);
+            if (fan.getFailed() == 0 && fan.getSent() > 0) {
+                return RetryResult.ok("私信重发成功 sent=" + fan.getSent()
+                        + (org.springframework.util.StringUtils.hasText(fan.getDroppedDetail())
+                        ? "；剔除：" + fan.getDroppedDetail() : ""));
             }
-            return RetryResult.fail("私信重发未全部成功 sent=" + sent + "/" + expected);
+            if (fan.getFailed() == 0) {
+                return RetryResult.fail("无可投递 open_id"
+                        + (org.springframework.util.StringUtils.hasText(fan.getDroppedDetail())
+                        ? "：" + fan.getDroppedDetail() : ""));
+            }
+            return RetryResult.fail("私信重发失败 sent=" + fan.getSent() + " 失败=" + fan.getFailedDetail());
         }
         // group_text / other 有文案 → 按群文本重发
         int expected = configService.selectedChatIds().size();

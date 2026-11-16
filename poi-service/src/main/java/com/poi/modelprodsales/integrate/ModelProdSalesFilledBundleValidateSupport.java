@@ -1,6 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesPlantConfigSupport;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 
@@ -12,7 +13,8 @@ import java.util.Map;
 /**
  * 第三步「生成产销表」前：校验已填写的项目汇总/月集成。
  * <ul>
- *   <li>销售预测业务分类括号内须唯一模糊匹配 1000/2000/5000/6000</li>
+ *   <li>销售预测业务分类括号内须唯一模糊匹配当前产销配置厂别号</li>
+ *   <li>表内投产厂别 / 销售预测厂别须 ⊆ 产销配置</li>
  * </ul>
  * <p>「瓶颈投产-物料 ≤ 投产计划-DP」在厂别表（或汇总表）写出求值后校验，
  * 见 {@link ModelProdSalesPlantBottleneckDpValidateSupport}。</p>
@@ -55,7 +57,6 @@ public final class ModelProdSalesFilledBundleValidateSupport {
         if (bizCol == null) {
             return;
         }
-        int setSize = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
         int lastRow = sheet.getLastRowNum();
         List<String> errors = new ArrayList<String>();
 
@@ -65,12 +66,18 @@ public final class ModelProdSalesFilledBundleValidateSupport {
                 r++;
                 continue;
             }
+            int setSize = ModelProdSalesBizSuiteWalkSupport.suiteLengthAt(sheet, r, bizCol, lastRow);
+            if (setSize <= 0) {
+                break;
+            }
             String salesBiz = biz == null ? "" : biz.trim();
             String plant = ModelProdSalesConstants.parseExclusiveSalesForecastPlant(salesBiz);
             String projectHint = projectHint(sheet, r, projectCol, modelCol, customerCol);
             if (plant == null) {
                 errors.add(projectHint + "业务分类「" + salesBiz + "」须改为「销售预测（厂别）」，"
-                        + "括号内唯一模糊匹配 1000/2000/5000/6000 之一（可夹杂其他字符，不可多个）");
+                        + "括号内唯一模糊匹配 "
+                        + ModelProdSalesConstants.salesForecastPlantIdsJoined()
+                        + " 之一（可夹杂其他字符，不可多个）");
             }
             r += setSize;
         }
@@ -86,6 +93,10 @@ public final class ModelProdSalesFilledBundleValidateSupport {
                 sb.append("…其余 ").append(errors.size() - limit).append(" 条省略");
             }
             throw new IllegalArgumentException(sb.toString().trim());
+        }
+        ModelProdSalesPlantConfigSupport plantCfg = ModelProdSalesPlantConfigSupport.tryGet();
+        if (plantCfg != null) {
+            plantCfg.assertSheetPlantsMatchConfig(sheet, bizCol);
         }
     }
 

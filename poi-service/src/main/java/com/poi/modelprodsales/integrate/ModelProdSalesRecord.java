@@ -29,7 +29,7 @@ public final class ModelProdSalesRecord {
     /** 产销汇总固定列（不含业务分类）；可空 */
     private final Map<String, String> fixedFields;
     /**
-     * 销售预测业务分类括号内解析出的目标厂别（1000/2000/5000/6000）；
+     * 销售预测业务分类括号内解析出的目标厂别（见 {@link ModelProdSalesConstants#SALES_FORECAST_PLANT_IDS}）；
      * 厂别 Sheet 销售预测仅落在 ratio 与此相等的套。
      */
     private final String salesPlantId;

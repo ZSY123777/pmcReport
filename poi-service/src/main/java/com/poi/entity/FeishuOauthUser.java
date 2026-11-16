@@ -21,7 +21,7 @@ public class FeishuOauthUser {
     @TableField("open_id")
     private String openId;
 
-    /** 飞书企业内 user_id（若授权返回） */
+    /** 飞书企业内 user_id，即工号（如 E259C4）。employee_no 在正式环境为空。 */
     @TableField("user_id")
     private String userId;
 

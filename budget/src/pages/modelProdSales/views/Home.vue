@@ -62,6 +62,16 @@
                 </button>
                 <span v-if="index < flowSteps.length - 1" class="mps-flow-arrow" aria-hidden="true">↓</span>
               </div>
+              <div class="mps-flow-config">
+                <button
+                  type="button"
+                  class="mps-flow-config-btn"
+                  title="配置产销厂别代码"
+                  @click="openPlantConfig"
+                >
+                  产销配置
+                </button>
+              </div>
             </div>
           </aside>
 
@@ -1706,6 +1716,98 @@
         v-model="guideVisible"
         :section="guideSection"
       />
+
+      <el-dialog
+        v-model="plantConfigVisible"
+        title="产销配置"
+        width="520px"
+        append-to-body
+        destroy-on-close
+        :z-index="MPS_DIALOG_Z"
+        class="mps-gen-dialog mps-plant-config-dialog"
+        @closed="onPlantConfigClosed"
+      >
+        <p class="mps-dialog-lead">
+          配置厂别（可用数字或中文名，如 1000、深圳厂）。后续模板、生成、上传均按此列表校验；勿含括号与 Excel 非法字符；5001 公共坑位不可配。
+        </p>
+        <el-alert
+          v-if="!mpsIsPageManager"
+          type="info"
+          :closable="false"
+          show-icon
+          class="mps-dialog-tip is-info"
+          title="当前为只读：仅 PC 管理 / 超级管理员可保存。"
+        />
+        <div v-loading="plantConfigLoading" class="mps-plant-config-body">
+          <div
+            v-for="(code, idx) in plantConfigCodes"
+            :key="'plant-' + idx"
+            class="mps-plant-config-row"
+          >
+            <span class="mps-plant-config-idx">{{ idx + 1 }}</span>
+            <el-input
+              v-model="plantConfigCodes[idx]"
+              placeholder="厂别，如 1000 或 深圳厂"
+              maxlength="31"
+              :disabled="!mpsIsPageManager || plantConfigSaving"
+            />
+            <template v-if="mpsIsPageManager">
+              <button
+                type="button"
+                class="paper-btn paper-btn--ghost mps-plant-config-move"
+                :disabled="plantConfigSaving || idx === 0"
+                title="上移"
+                @click="movePlantConfigRow(idx, -1)"
+              >
+                上移
+              </button>
+              <button
+                type="button"
+                class="paper-btn paper-btn--ghost mps-plant-config-move"
+                :disabled="plantConfigSaving || idx >= plantConfigCodes.length - 1"
+                title="下移"
+                @click="movePlantConfigRow(idx, 1)"
+              >
+                下移
+              </button>
+              <button
+                type="button"
+                class="paper-btn paper-btn--ghost mps-plant-config-del"
+                :disabled="plantConfigSaving || plantConfigCodes.length <= 1"
+                title="删除"
+                @click="removePlantConfigRow(idx)"
+              >
+                删除
+              </button>
+            </template>
+          </div>
+          <button
+            v-if="mpsIsPageManager"
+            type="button"
+            class="paper-btn paper-btn--soft mps-plant-config-add"
+            :disabled="plantConfigSaving"
+            @click="addPlantConfigRow"
+          >
+            添加工厂
+          </button>
+        </div>
+        <template #footer>
+          <div class="mps-dialog-footer">
+            <button type="button" class="paper-btn paper-btn--ghost" @click="plantConfigVisible = false">
+              关闭
+            </button>
+            <button
+              v-if="mpsIsPageManager"
+              type="button"
+              class="paper-btn paper-btn--primary"
+              :disabled="plantConfigSaving || plantConfigLoading"
+              @click="savePlantConfig"
+            >
+              {{ plantConfigSaving ? '保存中...' : '保存' }}
+            </button>
+          </div>
+        </template>
+      </el-dialog>
     </div>
   </FileVaultAuthShell>
 </template>
@@ -1753,6 +1855,8 @@ import {
   getModelProdSalesPublicSheets,
   getModelProdSalesHeaderMeta,
   saveModelProdSalesHeaderMeta,
+  getModelProdSalesPlantConfig,
+  saveModelProdSalesPlantConfig,
   integrateModelProdSalesPeriod,
   rollupModelProdSales,
   uploadModelProdSalesRollupSource,
@@ -2042,6 +2146,82 @@ async function openStepHeaders(key) {
   stepHeadersEdits.value = {}
   stepHeadersVisible.value = true
   await reloadStepHeaders()
+}
+
+const plantConfigVisible = ref(false)
+const plantConfigLoading = ref(false)
+const plantConfigSaving = ref(false)
+const plantConfigCodes = ref([])
+
+async function openPlantConfig() {
+  plantConfigVisible.value = true
+  plantConfigLoading.value = true
+  plantConfigCodes.value = []
+  try {
+    const res = await getModelProdSalesPlantConfig()
+    const data = res?.data
+    const codes = Array.isArray(data?.plantCodes) ? data.plantCodes : []
+    plantConfigCodes.value = codes.length ? codes.map((c) => String(c)) : ['']
+  } catch (e) {
+    ElMessage.error(e?.message || String(e))
+    plantConfigCodes.value = ['']
+  } finally {
+    plantConfigLoading.value = false
+  }
+}
+
+function onPlantConfigClosed() {
+  plantConfigCodes.value = []
+}
+
+function addPlantConfigRow() {
+  plantConfigCodes.value = [...plantConfigCodes.value, '']
+}
+
+function removePlantConfigRow(idx) {
+  if (plantConfigCodes.value.length <= 1) return
+  const next = plantConfigCodes.value.slice()
+  next.splice(idx, 1)
+  plantConfigCodes.value = next
+}
+
+function movePlantConfigRow(idx, delta) {
+  const next = plantConfigCodes.value.slice()
+  const to = idx + delta
+  if (to < 0 || to >= next.length) return
+  const tmp = next[idx]
+  next[idx] = next[to]
+  next[to] = tmp
+  plantConfigCodes.value = next
+}
+
+async function savePlantConfig() {
+  if (!mpsIsPageManager.value) {
+    ElMessage.warning('仅管理用户可保存产销配置')
+    return
+  }
+  const codes = plantConfigCodes.value
+    .map((c) => String(c == null ? '' : c).trim())
+    .filter(Boolean)
+  if (!codes.length) {
+    ElMessage.warning('至少配置一个厂别代码')
+    return
+  }
+  plantConfigSaving.value = true
+  try {
+    const res = await saveModelProdSalesPlantConfig(codes)
+    const code = res?.code
+    const ok = code === undefined || code === 0 || code === 200 || code === '0' || code === '200'
+    if (!ok) {
+      throw new Error(res?.message || '保存失败')
+    }
+    plantConfigVisible.value = false
+    ElMessage.success(res?.message || '产销配置已保存')
+  } catch (e) {
+    ElMessage.error(e?.message || String(e))
+  } finally {
+    plantConfigSaving.value = false
+  }
 }
 
 const authenticated = ref(false)
@@ -5272,6 +5452,65 @@ label.paper-btn.is-disabled {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.mps-flow-config {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--paper-border, #e6ddd0);
+}
+
+.mps-flow-config-btn {
+  appearance: none;
+  width: 100%;
+  border: 1px solid var(--paper-border, #e6ddd0);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--paper-muted-bg, #faf4ea);
+  color: var(--paper-text, #2c2820);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+
+.mps-flow-config-btn:hover {
+  background: var(--paper-hover-bg, #f5ebe0);
+  border-color: var(--paper-primary, #b8956a);
+  color: var(--paper-primary-strong, #a67c52);
+}
+
+.mps-plant-config-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 80px;
+  margin-top: 12px;
+}
+
+.mps-plant-config-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mps-plant-config-idx {
+  width: 22px;
+  flex: none;
+  text-align: center;
+  color: var(--paper-text-secondary, #6b6458);
+  font-size: 12px;
+}
+
+.mps-plant-config-del,
+.mps-plant-config-move {
+  flex: none;
+  padding: 6px 10px !important;
+}
+
+.mps-plant-config-add {
+  align-self: flex-start;
 }
 
 .mps-flow-arrow {

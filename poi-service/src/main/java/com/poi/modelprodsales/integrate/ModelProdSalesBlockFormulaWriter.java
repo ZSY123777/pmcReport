@@ -1048,7 +1048,7 @@ public final class ModelProdSalesBlockFormulaWriter {
             return "0";
         }
         String sum = null;
-        for (String plant : ModelProdSalesConstants.SALES_FORECAST_PLANT_IDS) {
+        for (String plant : ModelProdSalesConstants.activeSalesForecastPlantIds()) {
             if (plant == null || plant.isEmpty()) {
                 continue;
             }

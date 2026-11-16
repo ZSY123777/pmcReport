@@ -175,6 +175,37 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
         }
     }
 
+    /**
+     * 厂别页签顺序：先按产销配置（含中文厂名），配置外的数字厂号再按数值排。
+     * 5001 不走这里。
+     */
+    public static int plantConfigOrder(String name) {
+        String code = sheetPlantCode(name);
+        String[] plants = ModelProdSalesConstants.activeSalesForecastPlantIds();
+        for (int i = 0; i < plants.length; i++) {
+            if (plants[i] != null && plants[i].equals(code)) {
+                return i;
+            }
+        }
+        int numeric = plantSheetSortKey(name);
+        if (numeric == Integer.MAX_VALUE) {
+            return 20_000;
+        }
+        return 10_000 + numeric;
+    }
+
+    private static String sheetPlantCode(String name) {
+        if (name == null) {
+            return "";
+        }
+        String t = name.trim();
+        String prefix = ModelProdSalesConstants.OUTPUT_SHEET_PREFIX_LEGACY;
+        if (t.startsWith(prefix) && t.length() > prefix.length()) {
+            return t.substring(prefix.length()).trim();
+        }
+        return t;
+    }
+
     /** 厂别页签按厂别号数值排，空表也不打乱。5001 不走这里。 */
     public static int plantSheetSortKey(String name) {
         if (name == null) {
@@ -232,14 +263,14 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
                 && wb.getSheetIndex(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) >= 0) {
             wb.setSheetOrder(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME, order++);
         }
-        plantNames.sort(Comparator.comparingInt(ModelProdSalesFinalWorkbookTrimSupport::plantSheetSortKey)
+        plantNames.sort(Comparator.comparingInt(ModelProdSalesFinalWorkbookTrimSupport::plantConfigOrder)
                 .thenComparing(n -> n == null ? "" : n));
         for (String name : plantNames) {
             if (wb.getSheetIndex(name) >= 0) {
                 wb.setSheetOrder(name, order++);
             }
         }
-        // 5001 等透传公共 Sheet：始终放在 1000→6000 之后，不参与公式
+        // 5001 等透传公共 Sheet：始终放在标准厂别表之后，不参与公式
         for (String name : publicTail) {
             if (wb.getSheetIndex(name) >= 0) {
                 wb.setSheetOrder(name, order++);

@@ -65,6 +65,7 @@ public class FeishuOauthAuthController {
             response.sendRedirect(redirect);
         } catch (Exception e) {
             log.warn("飞书登录回调失败: {}", e.toString());
+            recordFeishuLoginFailure(request, e.getMessage());
             response.sendRedirect(errorRedirect(e.getMessage()));
         }
     }
@@ -91,6 +92,28 @@ public class FeishuOauthAuthController {
         boolean secure = FileVaultAuthCookies.resolveSecure(request);
         int maxAge = FileVaultAuthCookies.maxAgeSeconds(fileVaultAuthService.tokenTtlDays());
         FileVaultAuthCookies.setToken(response, String.valueOf(data.get("token")), secure, maxAge);
+    }
+
+    /** 回调里的失败发生在登录事务回滚之前，必须另起事务才能留在 file_vault_login_log。 */
+    private void recordFeishuLoginFailure(HttpServletRequest request, String message) {
+        try {
+            fileVaultAuthService.recordLoginFailure(usernameFromFeishuError(message), request,
+                    "飞书登录失败：" + (message == null ? "" : message));
+        } catch (Exception logEx) {
+            log.warn("写入飞书登录失败日志未成功: {}", logEx.toString());
+        }
+    }
+
+    private static String usernameFromFeishuError(String message) {
+        if (!StringUtils.hasText(message)) {
+            return null;
+        }
+        int start = message.indexOf('「');
+        int end = message.indexOf('」', start + 1);
+        if (start >= 0 && end > start) {
+            return message.substring(start + 1, end).trim();
+        }
+        return null;
     }
 
     private String errorRedirect(String message) {

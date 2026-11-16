@@ -35,6 +35,18 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
         ModelProdSalesLayout.clearPeriodAnchor();
     }
 
+
+    private static int ratioRow(int suiteStart, String plantId, boolean optics) {
+        String biz = optics
+                ? ModelProdSalesConstants.opticsPlantRatioBiz(plantId)
+                : ModelProdSalesConstants.modulePlantRatioBiz(plantId);
+        int off = ModelProdSalesConstants.dateTemplateBizOffset(biz);
+        if (off < 0) {
+            throw new IllegalStateException("missing " + biz);
+        }
+        return suiteStart + off;
+    }
+
     @Test
     void pureCompare_matrixFromUserExamples() {
         // 列1–4 用户期望：1000 → 0 + 0 0；2000 → + + 0 +；5000 列4 → +
@@ -310,8 +322,8 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
             sheet.getRow(start + 3).createCell(firstDyn + w).setCellValue(0.8);
             sheet.getRow(start + 4).createCell(firstDyn + w).setCellValue(4);
             sheet.getRow(start + 5).createCell(firstDyn + w).setCellValue(1);
-            sheet.getRow(start + 6).createCell(firstDyn + w).setCellValue(1.0);  // O1000
-            sheet.getRow(start + 10).createCell(firstDyn + w).setCellValue(1.0); // M1000
+            sheet.getRow(ratioRow(start, "1000", true)).createCell(firstDyn + w).setCellValue(1.0);  // O1000
+            sheet.getRow(ratioRow(start, "1000", false)).createCell(firstDyn + w).setCellValue(1.0); // M1000
         }
         return wb;
     }
@@ -446,12 +458,12 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
             sheet.getRow(start + 3).createCell(c).setCellValue(0.8);
             sheet.getRow(start + 4).createCell(c).setCellValue(4);
             sheet.getRow(start + 5).createCell(c).setCellValue(1);
-            sheet.getRow(start + 6).createCell(c).setCellValue(1.0);
+            sheet.getRow(ratioRow(start, "1000", true)).createCell(c).setCellValue(1.0);
             if (compareWeekLabel(lab, "26/9/8") <= 0) {
-                sheet.getRow(start + 10).createCell(c).setCellValue(1.0);
+                sheet.getRow(ratioRow(start, "1000", false)).createCell(c).setCellValue(1.0);
             }
             if (compareWeekLabel(lab, "26/9/15") >= 0) {
-                sheet.getRow(start + 12).createCell(c).setCellValue(1.0);
+                sheet.getRow(ratioRow(start, "5000", false)).createCell(c).setCellValue(1.0);
             }
         }
         return wb;
@@ -548,13 +560,12 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
             sheet.getRow(start + 4).createCell(firstDyn + w).setCellValue(4);
             sheet.getRow(start + 5).createCell(firstDyn + w).setCellValue(1);
             // Optics 1000 = 100%
-            sheet.getRow(start + 6).createCell(firstDyn + w).setCellValue(1.0);
+            sheet.getRow(ratioRow(start, "1000", true)).createCell(firstDyn + w).setCellValue(1.0);
             // Module 1000：至 9/8（w<=9）；Module 5000：自 9/15（w>=10）
-            // cats: 6=O1000,7=O2000,8=O5000,9=O6000,10=M1000,11=M2000,12=M5000,13=M6000
             if (w <= 9) {
-                sheet.getRow(start + 10).createCell(firstDyn + w).setCellValue(1.0);
+                sheet.getRow(ratioRow(start, "1000", false)).createCell(firstDyn + w).setCellValue(1.0);
             } else {
-                sheet.getRow(start + 12).createCell(firstDyn + w).setCellValue(1.0);
+                sheet.getRow(ratioRow(start, "5000", false)).createCell(firstDyn + w).setCellValue(1.0);
             }
         }
         return wb;
@@ -592,8 +603,8 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
             sheet.getRow(start + 4).createCell(firstDyn + w).setCellValue(opticsCycle);
             sheet.getRow(start + 5).createCell(firstDyn + w).setCellValue(moduleCycle);
             // Optics/Module 1000 = 100%；其它厂别行保持空
-            sheet.getRow(start + 6).createCell(firstDyn + w).setCellValue(1.0);
-            sheet.getRow(start + 10).createCell(firstDyn + w).setCellValue(1.0);
+            sheet.getRow(ratioRow(start, "1000", true)).createCell(firstDyn + w).setCellValue(1.0);
+            sheet.getRow(ratioRow(start, "1000", false)).createCell(firstDyn + w).setCellValue(1.0);
         }
         // 空厂别行写 "-"，不得被 detectPlants 收录
         for (int rowOff : new int[]{7, 8, 9, 11, 12, 13}) {
@@ -647,8 +658,8 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
             writeBizBlock(sheet, header + 1, -3, -1);
             // Optics1000 只填月 50%；Module1000 空；再造 2000 使多厂
             int start = header + 1;
-            sheet.getRow(start + 6).createCell(firstDyn).setCellValue(0.5); // month
-            sheet.getRow(start + 7).createCell(firstDyn).setCellValue(0.5); // optics2000 month
+            sheet.getRow(ratioRow(start, "1000", true)).createCell(firstDyn).setCellValue(0.5); // month
+            sheet.getRow(ratioRow(start, "2000", true)).createCell(firstDyn).setCellValue(0.5); // optics2000 month
             // module 两侧空
 
             ModelProdSalesBundleSheetIndex idx = ModelProdSalesBundleSheetIndex.build(sheet, YEARS);

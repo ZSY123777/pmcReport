@@ -54,6 +54,9 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
     private ModelProdSalesHeaderMetaSupport headerMetaSupport;
 
     @Autowired
+    private ModelProdSalesPlantConfigSupport plantConfigSupport;
+
+    @Autowired
     private FileVaultAuthService fileVaultAuthService;
 
     @Autowired
@@ -75,6 +78,17 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
     @Override
     public Map<String, Object> saveHeaderColEdits(List<Map<String, Object>> edits) {
         return headerMetaSupport.saveColEdits(edits);
+    }
+
+    @Override
+    public Map<String, Object> getPlantConfig() {
+        return plantConfigSupport.getConfigView();
+    }
+
+    @Override
+    public Map<String, Object> savePlantConfig(List<String> plantCodes, String username) {
+        String actor = requireManager(username, "仅管理用户可保存产销配置");
+        return plantConfigSupport.savePlantCodes(plantCodes, actor);
     }
 
     @Override
@@ -1527,6 +1541,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 throw new com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderException(
                         vr.issues, ym, vr.suggestedPeriod);
             }
+            plantConfigSupport.assertWorkbookPlantSheetsMatchConfig(wb);
             bnDpWarnings = com.poi.modelprodsales.integrate.ModelProdSalesPlantBottleneckDpValidateSupport
                     .validateAfterEvaluate(wb, null, ym);
             formulaWarnings = com.poi.modelprodsales.integrate.ModelProdSalesMonthTotalFormulaWarnSupport
@@ -2067,9 +2082,14 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
     }
 
     private String requireManager(String username) {
+        return requireManager(username, "仅管理用户可执行产销汇总或清空历史");
+    }
+
+    private String requireManager(String username, String denyMessage) {
         String actor = requireUsername(username);
         if (!isManager(actor)) {
-            throw new IllegalArgumentException("仅管理用户可执行产销汇总或清空历史");
+            throw new IllegalArgumentException(
+                    StringUtils.hasText(denyMessage) ? denyMessage : "仅管理用户可操作");
         }
         return actor;
     }

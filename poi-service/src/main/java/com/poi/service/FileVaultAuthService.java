@@ -20,10 +20,21 @@ public interface FileVaultAuthService {
     Map<String, Object> issueSessionForUser(FileVaultUser user, HttpServletRequest request, String auditRemark);
 
     /**
+     * @param rejectIfDisabled 为 false 时禁用账号也签发会话（飞书登录放行，另记日志私信）
+     */
+    Map<String, Object> issueSessionForUser(FileVaultUser user, HttpServletRequest request, String auditRemark,
+                                            boolean rejectIfDisabled);
+
+    /**
      * 飞书已认证、但系统里没有对应账号：签发会话，不建用户。
      * 可见页面由门户按「无此用户」返回空。
      */
     Map<String, Object> issueSessionForUnboundIdentity(String username, HttpServletRequest request, String auditRemark);
+
+    /**
+     * 飞书等外部登录在签发会话前失败。独立事务写入，避免被外层回滚一起抹掉。
+     */
+    void recordLoginFailure(String username, HttpServletRequest request, String message);
 
     Map<String, Object> register(String username, String password, HttpServletRequest request);
 

@@ -399,13 +399,14 @@ public class ModelProdSalesIntegrateEngine {
             integrateLog.stat("summary_blocks", totalBlocks);
             integrateLog.stat("summary_total_columns", ModelProdSalesLayout.totalColCount(years));
 
-            integrateLog.beginStep("补齐厂别表 1000/2000/5000/6000");
+            String plantIdsLabel = ModelProdSalesConstants.salesForecastPlantIdsJoined();
+            integrateLog.beginStep("补齐厂别表 " + plantIdsLabel);
             ensureStandardPlantSheets(wb, years, integrateLog);
-            integrateLog.endStep("补齐厂别表 1000/2000/5000/6000");
+            integrateLog.endStep("补齐厂别表 " + plantIdsLabel);
             integrateLog.beginStep("项目瓶颈物料改为 SUM 分厂");
             ModelProdSalesProjectBottleneckRollupSupport.rewriteFromPlants(
                     wb, bundleSheet, bundleIndex, projectRecords,
-                    java.util.Arrays.asList(ModelProdSalesConstants.SALES_FORECAST_PLANT_IDS),
+                    java.util.Arrays.asList(ModelProdSalesConstants.activeSalesForecastPlantIds()),
                     integrateLog);
             integrateLog.endStep("项目瓶颈物料改为 SUM 分厂");
 
@@ -550,14 +551,14 @@ public class ModelProdSalesIntegrateEngine {
         }
     }
 
-    /** 四个标准厂别都出表；没有数据套时只保留表头和顶部 Total。 */
+    /** 标准厂别都出表（含无数据套的空表头）；页签顺序由常量数组决定。 */
     private static void ensureStandardPlantSheets(XSSFWorkbook wb, List<Integer> years,
                                                   ModelProdSalesIntegrateLog log) {
         if (wb == null) {
             return;
         }
         ModelProdSalesStyles styles = new ModelProdSalesStyles(wb);
-        for (String plantId : ModelProdSalesConstants.SALES_FORECAST_PLANT_IDS) {
+        for (String plantId : ModelProdSalesConstants.activeSalesForecastPlantIds()) {
             String name = ModelProdSalesConstants.plantOutputSheetName(plantId);
             if (wb.getSheet(name) != null) {
                 continue;

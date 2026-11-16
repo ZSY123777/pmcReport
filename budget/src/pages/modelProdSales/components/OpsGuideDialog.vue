@@ -57,7 +57,7 @@
             </thead>
             <tbody>
               <tr><td>粒度</td><td>一个项目 = 一组业务行；数量只填<strong>周列</strong></td></tr>
-              <tr><td>销售括号厂别</td><td>必须唯一命中 1000 / 2000 / 5000 / 6000，否则整单失败</td></tr>
+              <tr><td>销售括号厂别</td><td>必须唯一命中 1000 / 2000 / 5000 / 6000 / 7000 / 8000，否则整单失败</td></tr>
               <tr><td>多套合并</td><td>A–R 相同多套会合成相加；勿重复填同比例</td></tr>
               <tr><td>量产 PC</td><td>不决定落厂</td></tr>
               <tr><td>5001</td><td>不进分厂表</td></tr>
@@ -95,12 +95,12 @@
                 <td class="col-formula">定 DP lead 与模块源周偏移</td>
               </tr>
               <tr>
-                <td class="col-item">Optics 投产厂别<br>(1000…6000)</td>
+                <td class="col-item">Optics 投产厂别<br>(1000…8000)</td>
                 <td class="col-src">百分比</td>
                 <td class="col-formula">空 /「-」= 0%。乘到本厂 DP、瓶颈；有数或销售括号命中才出该厂套</td>
               </tr>
               <tr>
-                <td class="col-item">Module 投产厂别<br>(1000…6000)</td>
+                <td class="col-item">Module 投产厂别<br>(1000…8000)</td>
                 <td class="col-src">百分比</td>
                 <td class="col-formula">空 /「-」= 0%。乘到模块投入（取源周比例列）</td>
               </tr>
@@ -109,7 +109,7 @@
         </section>
 
         <section id="g-plant" class="guide-sec">
-          <h4>分厂表（1000 / 2000 / 5000 / 6000）</h4>
+          <h4>分厂表（1000 / 2000 / 5000 / 6000 / 7000 / 8000）</h4>
           <table class="guide-table guide-table--compact mps-kv-table">
             <thead>
               <tr>

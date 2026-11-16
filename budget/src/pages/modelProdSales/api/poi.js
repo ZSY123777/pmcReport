@@ -189,6 +189,18 @@ export function saveModelProdSalesHeaderMeta(edits) {
   return poiRequest.post('/model-prod-sales/header-meta/save', { edits: edits || [] })
 }
 
+/** 产销厂别配置（只读查询） */
+export function getModelProdSalesPlantConfig() {
+  return poiRequest.get('/model-prod-sales/plant-config')
+}
+
+/** 保存产销厂别代码（管理用户） */
+export function saveModelProdSalesPlantConfig(plantCodes) {
+  return poiRequest.post('/model-prod-sales/plant-config/save', {
+    plantCodes: plantCodes || []
+  })
+}
+
 export function getModelProdSalesMasterLatest() {
   return poiRequest.get('/model-prod-sales/master/latest')
 }

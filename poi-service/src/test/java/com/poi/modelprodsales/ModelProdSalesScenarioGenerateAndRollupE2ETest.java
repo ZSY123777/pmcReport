@@ -325,6 +325,22 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
         }
     }
 
+
+    private static int ratioOff(String plantId, boolean optics) {
+        String biz = optics
+                ? ModelProdSalesConstants.opticsPlantRatioBiz(plantId)
+                : ModelProdSalesConstants.modulePlantRatioBiz(plantId);
+        int off = ModelProdSalesConstants.dateTemplateBizOffset(biz);
+        if (off < 0) {
+            throw new IllegalStateException("缺比例行 " + biz);
+        }
+        return off;
+    }
+
+    private static void setRatio(Sheet sheet, int dataStart, int col, String plantId, boolean optics, double val) {
+        sheet.getRow(dataStart + ratioOff(plantId, optics)).createCell(col).setCellValue(val);
+    }
+
     private static void put(WeekBag w, String week,
                             double sales, double bottleneck,
                             double oYield, double mYield,
@@ -338,16 +354,16 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
         w.sheet.getRow(w.dataStart + 4).createCell(c).setCellValue(oCycle);
         w.sheet.getRow(w.dataStart + 5).createCell(c).setCellValue(mCycle);
         if (o1000 != null) {
-            w.sheet.getRow(w.dataStart + 6).createCell(c).setCellValue(o1000);
+            setRatio(w.sheet, w.dataStart, c, "1000", true, o1000);
         }
         if (o5000 != null) {
-            w.sheet.getRow(w.dataStart + 8).createCell(c).setCellValue(o5000);
+            setRatio(w.sheet, w.dataStart, c, "5000", true, o5000);
         }
         if (m1000 != null) {
-            w.sheet.getRow(w.dataStart + 10).createCell(c).setCellValue(m1000);
+            setRatio(w.sheet, w.dataStart, c, "1000", false, m1000);
         }
         if (m5000 != null) {
-            w.sheet.getRow(w.dataStart + 12).createCell(c).setCellValue(m5000);
+            setRatio(w.sheet, w.dataStart, c, "5000", false, m5000);
         }
     }
 
@@ -396,20 +412,20 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
                     sheet.getRow(dataStart + 4).createCell(col).setCellValue(c.opticsCycle);
                     sheet.getRow(dataStart + 5).createCell(col).setCellValue(c.moduleCycle);
                     if (c.o1000 != null) {
-                        sheet.getRow(dataStart + 6).createCell(col).setCellValue(c.o1000);
+                        setRatio(sheet, dataStart, col, "1000", true, c.o1000);
                     }
                     if (c.o5000 != null) {
-                        sheet.getRow(dataStart + 8).createCell(col).setCellValue(c.o5000);
+                        setRatio(sheet, dataStart, col, "5000", true, c.o5000);
                     }
                     if (c.m1000 != null) {
-                        sheet.getRow(dataStart + 10).createCell(col).setCellValue(c.m1000);
+                        setRatio(sheet, dataStart, col, "1000", false, c.m1000);
                     }
                     if (c.m5000 != null) {
-                        sheet.getRow(dataStart + 12).createCell(col).setCellValue(c.m5000);
+                        setRatio(sheet, dataStart, col, "5000", false, c.m5000);
                     }
                     if (c.crossPlant && c.o5000 == null && c.m5000 == null) {
                         // 占位第二厂，触发多厂判定
-                        sheet.getRow(dataStart + 7).createCell(col).setCellValue(0.01);
+                        setRatio(sheet, dataStart, col, "2000", true, 0.01);
                     }
                 }
             }
@@ -446,12 +462,12 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
                     w.sheet.getRow(w.dataStart + 3).createCell(col).setCellValue(0.8);
                     w.sheet.getRow(w.dataStart + 4).createCell(col).setCellValue(4);
                     w.sheet.getRow(w.dataStart + 5).createCell(col).setCellValue(1);
-                    w.sheet.getRow(w.dataStart + 6).createCell(col).setCellValue(1.0);
+                    setRatio(w.sheet, w.dataStart, col, "1000", true, 1.0);
                     if (weekOnOrBefore(lab, "26/9/8")) {
-                        w.sheet.getRow(w.dataStart + 10).createCell(col).setCellValue(1.0);
+                        setRatio(w.sheet, w.dataStart, col, "1000", false, 1.0);
                     }
                     if (weekOnOrAfter(lab, "26/9/15")) {
-                        w.sheet.getRow(w.dataStart + 12).createCell(col).setCellValue(1.0);
+                        setRatio(w.sheet, w.dataStart, col, "5000", false, 1.0);
                     }
                 }
             }

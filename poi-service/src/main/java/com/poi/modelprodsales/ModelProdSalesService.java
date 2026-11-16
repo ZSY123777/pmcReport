@@ -60,6 +60,15 @@ public interface ModelProdSalesService {
     /** 保存表头配置编辑（分行/合并、隐藏、表头名） */
     Map<String, Object> saveHeaderColEdits(java.util.List<java.util.Map<String, Object>> edits);
 
+    /** 产销厂别配置（只读，进页即可） */
+    Map<String, Object> getPlantConfig();
+
+    /**
+     * 保存产销厂别代码列表（有序）。仅页面管理用户 / 超级管理员。
+     * @param plantCodes 厂别代码，如 1000、2000
+     */
+    Map<String, Object> savePlantConfig(java.util.List<String> plantCodes, String username);
+
     Map<String, Object> uploadPublicWorkbook(MultipartFile file, String sheetName, String username) throws Exception;
 
     /** 上传主数据模板（追加记录） */

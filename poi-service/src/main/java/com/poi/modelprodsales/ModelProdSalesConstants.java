@@ -213,27 +213,68 @@ public final class ModelProdSalesConstants {
     public static final int DATE_TEMPLATE_HEADER_ROW = 14;
 
     /**
+     * 默认投产/销售预测厂别号（种子 / 库空兜底）。
+     * <p>运行时请用 {@link #activeSalesForecastPlantIds()}（读产销配置表）。
+     * 勿与透传公共坑位「5001」混淆。</p>
+     */
+    public static final String[] SALES_FORECAST_PLANT_IDS = {
+            "1000", "2000", "5000", "6000", "7000", "8000"
+    };
+
+    /** 单测注入厂别（中文名或数字）。生产路径不要调用；传 null 恢复。 */
+    private static volatile String[] plantIdsOverride;
+
+    public static void usePlantIdsForTest(String[] ids) {
+        plantIdsOverride = ids == null ? null : ids.clone();
+    }
+
+    /** 当前启用厂别（产销配置；库空回落 {@link #SALES_FORECAST_PLANT_IDS}）。 */
+    public static String[] activeSalesForecastPlantIds() {
+        String[] over = plantIdsOverride;
+        if (over != null) {
+            return over.clone();
+        }
+        ModelProdSalesPlantConfigSupport s = ModelProdSalesPlantConfigSupport.tryGet();
+        if (s != null) {
+            return s.activePlantIds();
+        }
+        return SALES_FORECAST_PLANT_IDS.clone();
+    }
+
+    /** 当前模板业务分类行（随厂别配置变化）。 */
+    public static String[] activeDateTemplateBizCategories() {
+        String[] over = plantIdsOverride;
+        if (over != null) {
+            return buildDateTemplateBizCategoriesForPlants(over);
+        }
+        ModelProdSalesPlantConfigSupport s = ModelProdSalesPlantConfigSupport.tryGet();
+        if (s != null) {
+            return s.dateTemplateBizCategories();
+        }
+        return DATE_TEMPLATE_BIZ_CATEGORIES.clone();
+    }
+
+    /**
+     * 扩厂前标准厂别（仅兼容旧「产销数据」套行序；新模板 / 新生成一律用 {@link #SALES_FORECAST_PLANT_IDS}）。
+     */
+    public static final String[] LEGACY_SALES_FORECAST_PLANT_IDS = {
+            "1000", "2000", "5000", "6000"
+    };
+
+    /**
      * 每套主数据展开的业务分类行。
      * <p>
-     * 「Optics/Module 投产厂别 (xxxx)」八行：格子里填的是<strong>比例</strong>（非数量），
+     * 「Optics/Module 投产厂别 (xxxx)」按 {@link #SALES_FORECAST_PLANT_IDS} 各厂两行：格子里填的是<strong>比例</strong>（非数量），
      * 月→周滚动须原样复制，禁止 ÷4。
      */
-    public static final String[] DATE_TEMPLATE_BIZ_CATEGORIES = {
-            "销售预测（需填写厂别）",
-            "瓶颈物料",
-            "Optics良率",
-            "Module 良率",
-            "Optics 周期",
-            "Module 周期",
-            "Optics 投产厂别 (1000)",
-            "Optics 投产厂别 (2000)",
-            "Optics 投产厂别 (5000)",
-            "Optics 投产厂别 (6000)",
-            "Module 投产厂别 (1000)",
-            "Module 投产厂别 (2000)",
-            "Module 投产厂别 (5000)",
-            "Module 投产厂别 (6000)"
-    };
+    public static final String[] DATE_TEMPLATE_BIZ_CATEGORIES =
+            buildDateTemplateBizCategoriesForPlants(SALES_FORECAST_PLANT_IDS);
+
+    /**
+     * 扩厂前套业务分类（14 行：四厂光/模比例）。上传校验与套步进须同时认此布局，避免旧表整单失败。
+     */
+    public static final String[] LEGACY_DATE_TEMPLATE_BIZ_CATEGORIES =
+            buildDateTemplateBizCategoriesForPlants(LEGACY_SALES_FORECAST_PLANT_IDS);
 
     /** 模板占位文案前缀（套起点识别用） */
     public static final String BIZ_SALES_FORECAST_PREFIX = "销售预测";
@@ -242,14 +283,99 @@ public final class ModelProdSalesConstants {
     public static final String BIZ_SALES_FORECAST_TEMPLATE =
             DATE_TEMPLATE_BIZ_CATEGORIES[0];
 
-    /** 销售预测括号内允许的厂别号（唯一匹配其一） */
-    public static final String[] SALES_FORECAST_PLANT_IDS = {
-            "1000", "2000", "5000", "6000"
-    };
+    /** 按厂别列表拼一套业务分类（销售/瓶颈/良率/周期 + 各厂 Optics/Module 比例）。 */
+    public static String[] buildDateTemplateBizCategoriesForPlants(String[] plantIds) {
+        java.util.ArrayList<String> list = new java.util.ArrayList<String>();
+        list.add("销售预测（需填写厂别）");
+        list.add("瓶颈物料");
+        list.add("Optics良率");
+        list.add("Module 良率");
+        list.add("Optics 周期");
+        list.add("Module 周期");
+        if (plantIds != null) {
+            for (String plant : plantIds) {
+                list.add(opticsPlantRatioBiz(plant));
+            }
+            for (String plant : plantIds) {
+                list.add(modulePlantRatioBiz(plant));
+            }
+        }
+        return list.toArray(new String[0]);
+    }
+
+    /**
+     * 上传数据行数推断套模板：优先当前厂别配置套，其次扩厂前四厂；对不上返回 null。
+     */
+    public static String[] resolveDateTemplateBizCategoriesForDataCount(int dataRowCount) {
+        return resolveDateTemplateBizCategoriesForDataCount(dataRowCount, activeSalesForecastPlantIds());
+    }
+
+    public static String[] resolveDateTemplateBizCategoriesForDataCount(int dataRowCount, String[] plantIds) {
+        if (dataRowCount <= 0) {
+            return null;
+        }
+        String[] curCats = buildDateTemplateBizCategoriesForPlants(
+                plantIds != null && plantIds.length > 0 ? plantIds : SALES_FORECAST_PLANT_IDS);
+        int cur = curCats.length;
+        int legacy = LEGACY_DATE_TEMPLATE_BIZ_CATEGORIES.length;
+        if (dataRowCount % cur == 0) {
+            return curCats;
+        }
+        if (dataRowCount % legacy == 0) {
+            return LEGACY_DATE_TEMPLATE_BIZ_CATEGORIES;
+        }
+        return null;
+    }
+
+    /** 光学投产厂别比例业务分类名 */
+    public static String opticsPlantRatioBiz(String plantId) {
+        return "Optics 投产厂别 (" + String.valueOf(plantId).trim() + ")";
+    }
+
+    /** 模块投产厂别比例业务分类名 */
+    public static String modulePlantRatioBiz(String plantId) {
+        return "Module 投产厂别 (" + String.valueOf(plantId).trim() + ")";
+    }
+
+    /** 报错/说明书用：当前配置厂别 1000/2000/… */
+    public static String salesForecastPlantIdsJoined() {
+        return String.join("/", activeSalesForecastPlantIds());
+    }
+
+    /** 说明书用：当前配置厂别 1000 / 2000 / … */
+    public static String salesForecastPlantIdsJoinedSpaced() {
+        return String.join(" / ", activeSalesForecastPlantIds());
+    }
+
+    /**
+     * 「产销数据」模板内业务分类相对套起点的行偏移（0=销售预测行）。
+     * 扩厂后测试与写格请用此方法，勿写死 start+10 一类下标。
+     */
+    public static int dateTemplateBizOffset(String bizExact) {
+        if (bizExact == null) {
+            return -1;
+        }
+        String[] cats = activeDateTemplateBizCategories();
+        for (int i = 0; i < cats.length; i++) {
+            if (bizExact.equals(cats[i])) {
+                return i;
+            }
+        }
+        return -1;
+    }
 
     /** 业务分类名是否为投产厂别比例行（Optics/Module × 厂别号） */
     public static boolean isPlantRatioBizCategory(String biz) {
         return biz != null && biz.contains("投产厂别");
+    }
+
+    /** Module 投产厂别比例行（填写模板动态列浅紫底） */
+    public static boolean isModulePlantRatioBizCategory(String biz) {
+        if (biz == null) {
+            return false;
+        }
+        String t = biz.trim();
+        return t.startsWith("Module") && t.contains("投产厂别");
     }
 
     /** 是否为销售预测业务行（含「销售预测（需填写厂别）」「销售预测（1000）」等） */
@@ -262,11 +388,16 @@ public final class ModelProdSalesConstants {
     }
 
     /**
-     * 从「销售预测（…）」括号内模糊解析唯一厂别号。
-     * 括号内须恰好命中 {@link #SALES_FORECAST_PLANT_IDS} 中的一个（可夹杂其他字符）；
-     * 0 个或多个命中、或仍为「需填写厂别」时返回 null。
+     * 从「销售预测（…）」括号内解析唯一厂别。
+     * 先整段精确命中（数字或中文名），否则括号内可夹杂其它字符、但只能唯一命中一个配置厂；
+     * 短名若是长名的子串（如「深圳」之于「深圳厂」）让位给更长的那个。
+     * 0 个或多个互不包含的命中、或仍为「需填写厂别」时返回 null。返回值用配置里的原文。
      */
     public static String parseExclusiveSalesForecastPlant(String biz) {
+        return parseExclusiveSalesForecastPlant(biz, activeSalesForecastPlantIds());
+    }
+
+    public static String parseExclusiveSalesForecastPlant(String biz, String[] plantIds) {
         if (!isSalesForecastBizCategory(biz)) {
             return null;
         }
@@ -274,20 +405,91 @@ public final class ModelProdSalesConstants {
         if (inside == null) {
             return null;
         }
-        String compact = inside.replace(" ", "").replace("\u3000", "");
-        if (compact.isEmpty() || compact.contains("需填写厂别")) {
+        return resolveConfiguredPlant(inside, plantIds);
+    }
+
+    /**
+     * 把表内厂别文本对齐到当前配置（数字或中文）。
+     * 精确命中优先；否则取唯一的最长包含（「1000-SZ」→ 1000，「深圳厂」不会被「深圳」抢走）。
+     */
+    public static String resolveConfiguredPlant(String raw, String[] plantIds) {
+        String normRaw = normalizePlantToken(raw);
+        if (normRaw.isEmpty() || normRaw.contains("需填写厂别")) {
             return null;
         }
-        String hit = null;
-        for (String plant : SALES_FORECAST_PLANT_IDS) {
-            if (compact.contains(plant)) {
-                if (hit != null) {
+        String[] source = plantIds != null && plantIds.length > 0
+                ? plantIds
+                : SALES_FORECAST_PLANT_IDS;
+        String exact = null;
+        for (String plant : source) {
+            if (plant == null || plant.isEmpty()) {
+                continue;
+            }
+            if (normalizePlantToken(plant).equals(normRaw)) {
+                if (exact != null && !exact.equals(plant)) {
                     return null;
                 }
-                hit = plant;
+                exact = plant;
             }
         }
-        return hit;
+        if (exact != null) {
+            return exact;
+        }
+        java.util.ArrayList<String> hits = new java.util.ArrayList<String>();
+        for (String plant : source) {
+            if (plant == null || plant.isEmpty()) {
+                continue;
+            }
+            String n = normalizePlantToken(plant);
+            if (!n.isEmpty() && normRaw.contains(n)) {
+                hits.add(plant);
+            }
+        }
+        java.util.ArrayList<String> kept = new java.util.ArrayList<String>();
+        for (String hit : hits) {
+            String hn = normalizePlantToken(hit);
+            boolean dominated = false;
+            for (String other : hits) {
+                if (other == hit) {
+                    continue;
+                }
+                String on = normalizePlantToken(other);
+                if (on.length() > hn.length() && on.contains(hn)) {
+                    dominated = true;
+                    break;
+                }
+            }
+            if (!dominated) {
+                kept.add(hit);
+            }
+        }
+        if (kept.size() == 1) {
+            return kept.get(0);
+        }
+        return null;
+    }
+
+    /** 厂别比较用：去空白，全角数字/字母转半角。中文原样保留。 */
+    public static String normalizePlantToken(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (Character.isWhitespace(ch) || ch == '\u3000') {
+                continue;
+            }
+            if (ch >= '０' && ch <= '９') {
+                ch = (char) ('0' + (ch - '０'));
+            } else if (ch >= 'Ａ' && ch <= 'Ｚ') {
+                ch = (char) ('A' + (ch - 'Ａ'));
+            } else if (ch >= 'ａ' && ch <= 'ｚ') {
+                ch = (char) ('a' + (ch - 'ａ'));
+            }
+            sb.append(ch);
+        }
+        return sb.toString();
     }
 
     /** 取出业务分类中全角/半角括号内文本；无括号返回 null */
@@ -456,7 +658,10 @@ public final class ModelProdSalesConstants {
         return name == null ? null : wb.getSheet(name);
     }
 
-    /** 「1000」等厂别结果 Sheet（不含「项目」「汇总」「产销数据」、不含公共坑位、不含误用的合并名） */
+    /**
+     * 厂别结果 Sheet：数字厂号、产销配置中的厂名（可中文）、或历史「产销」+厂名。
+     * 不含「项目」「汇总」「产销数据」、不含公共坑位、不含误用的合并名。
+     */
     public static boolean isPlantOutputSheetName(String name) {
         if (name == null || name.isEmpty()) {
             return false;
@@ -474,20 +679,38 @@ public final class ModelProdSalesConstants {
                 return false;
             }
         }
-        // 新名：纯厂别号
+        // 纯数字厂号（兼容默认种子）
         if (isDigitsOnly(trimmed)) {
             return true;
         }
-        // 历史：产销 + 厂别号，如 产销1000
-        if (!trimmed.startsWith(OUTPUT_SHEET_PREFIX_LEGACY)
-                || trimmed.length() <= OUTPUT_SHEET_PREFIX_LEGACY.length()) {
-            return false;
+        // 历史：产销 + 厂别
+        String legacySuffix = null;
+        if (trimmed.startsWith(OUTPUT_SHEET_PREFIX_LEGACY)
+                && trimmed.length() > OUTPUT_SHEET_PREFIX_LEGACY.length()) {
+            legacySuffix = trimmed.substring(OUTPUT_SHEET_PREFIX_LEGACY.length()).trim();
+            if (isDigitsOnly(legacySuffix)) {
+                return true;
+            }
         }
-        String suffix = trimmed.substring(OUTPUT_SHEET_PREFIX_LEGACY.length());
-        return isDigitsOnly(suffix);
+        // 产销配置中的厂名（含中文）
+        for (String plant : activeSalesForecastPlantIds()) {
+            if (plant == null || plant.isEmpty()) {
+                continue;
+            }
+            if (trimmed.equals(plant)) {
+                return true;
+            }
+            if (legacySuffix != null && legacySuffix.equals(plant)) {
+                return true;
+            }
+            if (trimmed.equals(OUTPUT_SHEET_PREFIX_LEGACY + plant)) {
+                return true;
+            }
+        }
+        return false;
     }
 
-    private static boolean isDigitsOnly(String s) {
+    public static boolean isDigitsOnly(String s) {
         if (s == null || s.isEmpty()) {
             return false;
         }

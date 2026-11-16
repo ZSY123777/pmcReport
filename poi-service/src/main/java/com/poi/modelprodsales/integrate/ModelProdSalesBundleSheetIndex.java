@@ -103,7 +103,6 @@ public final class ModelProdSalesBundleSheetIndex {
         if (majorCol == null) {
             return empty();
         }
-        int setSize = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
         Map<String, List<Map<String, Integer>>> rowByUnionBiz =
                 new LinkedHashMap<String, List<Map<String, Integer>>>();
         int lastRow = sheet.getLastRowNum();
@@ -113,6 +112,10 @@ public final class ModelProdSalesBundleSheetIndex {
             if (!ModelProdSalesConstants.isSalesForecastBizCategory(firstBiz)) {
                 r++;
                 continue;
+            }
+            int setSize = ModelProdSalesBizSuiteWalkSupport.suiteLengthAt(sheet, r, bizCol, lastRow);
+            if (setSize <= 0) {
+                break;
             }
             String major = ModelProdSalesCellReader.read(sheet, r, majorCol);
             String model = ModelProdSalesCellReader.read(sheet, r, modelCol);

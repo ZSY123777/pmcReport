@@ -34,9 +34,11 @@ import com.poi.service.FileVaultAuthService;
 import com.poi.service.PortalAccessService;
 import com.poi.util.HttpRequestUtils;
 import lombok.extern.slf4j.Slf4j;
+import com.poi.feishu.FeishuLoginAlertService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -83,6 +85,10 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
   @Autowired
   private FileVaultLoginLogMapper loginLogMapper;
+
+  @Autowired(required = false)
+  @Lazy
+  private FeishuLoginAlertService loginAlertService;
 
   @Autowired
   private FileVaultCategoryMapper categoryMapper;
@@ -345,10 +351,17 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
   @Override
   @Transactional(rollbackFor = Exception.class)
   public Map<String, Object> issueSessionForUser(FileVaultUser user, HttpServletRequest request, String auditRemark) {
+    return issueSessionForUser(user, request, auditRemark, true);
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
+  public Map<String, Object> issueSessionForUser(FileVaultUser user, HttpServletRequest request, String auditRemark,
+                                                 boolean rejectIfDisabled) {
     if (user == null || user.getId() == null) {
       throw new IllegalArgumentException("用户无效");
     }
-    if (Boolean.FALSE.equals(user.getEnabled())) {
+    if (rejectIfDisabled && Boolean.FALSE.equals(user.getEnabled())) {
       throw new IllegalArgumentException("账号已禁用，请联系管理员恢复后再登录");
     }
     String ip = HttpRequestUtils.clientIp(request);
@@ -419,6 +432,20 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     String remark = StringUtils.hasText(auditRemark) ? auditRemark.trim() : "飞书登录未匹配系统用户";
     writeLoginLog(null, name, ACTION_LOGIN_SUCCESS, true, token, ip, ua, uri, remark);
     return buildAuthResponse(name, token, now, ip, false);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+  public void recordLoginFailure(String username, HttpServletRequest request, String message) {
+    String ip = HttpRequestUtils.clientIp(request);
+    String ua = HttpRequestUtils.userAgent(request);
+    String uri = request == null ? null : request.getRequestURI();
+    String msg = message == null ? "" : message.trim();
+    if (msg.length() > 400) {
+      msg = msg.substring(0, 400);
+    }
+    String name = StringUtils.hasText(username) ? username.trim() : null;
+    writeLoginLog(null, name, ACTION_LOGIN_FAIL, false, null, ip, ua, uri, msg);
   }
 
   @Override
@@ -1644,6 +1671,9 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       loginLogMapper.insert(logRow);
     } catch (Exception e) {
       log.warn("写入文件库登录日志失败：{}", e.getMessage());
+    }
+    if (!success && ACTION_LOGIN_FAIL.equals(action) && loginAlertService != null) {
+      loginAlertService.notifyLoginError(username, message);
     }
   }
 

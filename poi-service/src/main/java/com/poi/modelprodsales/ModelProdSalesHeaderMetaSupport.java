@@ -609,7 +609,7 @@ public class ModelProdSalesHeaderMetaSupport {
             return new ArrayList<>(java.util.Arrays.asList(ModelProdSalesLayout.ITEM_LABELS));
         }
         if ("fill".equals(scope)) {
-            return new ArrayList<>(java.util.Arrays.asList(ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES));
+            return new ArrayList<>(java.util.Arrays.asList(ModelProdSalesConstants.activeDateTemplateBizCategories()));
         }
         return new ArrayList<>();
     }

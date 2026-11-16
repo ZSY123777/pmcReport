@@ -110,7 +110,7 @@ public class ModelProdSalesHeaderCatalog {
     }
 
     /**
-     * 填写模板回退：项目信息列合并，但「PIC版本」「业务分类」分行。
+     * 填写模板回退：项目信息列（含 PIC版本）合并；仅「业务分类」分行。
      */
     private static boolean[] defaultFillMergeFlags(String[] headers) {
         if (headers == null) {
@@ -119,9 +119,7 @@ public class ModelProdSalesHeaderCatalog {
         boolean[] out = new boolean[headers.length];
         for (int i = 0; i < headers.length; i++) {
             String h = headers[i] == null ? "" : headers[i].trim();
-            out[i] = !h.isEmpty()
-                    && !"业务分类".equals(h)
-                    && !"PIC版本".equals(h);
+            out[i] = !h.isEmpty() && !"业务分类".equals(h);
         }
         return out;
     }

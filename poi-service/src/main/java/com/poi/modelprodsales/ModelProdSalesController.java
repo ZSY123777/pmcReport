@@ -321,6 +321,52 @@ public class ModelProdSalesController {
         }
     }
 
+    /**
+     * GET /poi-api/model-prod-sales/plant-config
+     * 产销厂别配置（厂别代码列表）；有页权限即可查看。
+     */
+    @GetMapping("/plant-config")
+    public Result<Map<String, Object>> plantConfig() {
+        try {
+            return Result.success("查询成功", modelProdSalesService.getPlantConfig());
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("查询机种产销厂别配置失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /**
+     * POST /poi-api/model-prod-sales/plant-config/save
+     * body: { plantCodes: ["1000","2000",...] }
+     * 仅管理用户 / 超级管理员可保存。
+     */
+    @PostMapping("/plant-config/save")
+    public Result<Map<String, Object>> savePlantConfig(
+            @org.springframework.web.bind.annotation.RequestBody Map<String, Object> body,
+            HttpServletRequest request) {
+        try {
+            Object raw = body == null ? null : body.get("plantCodes");
+            List<String> codes = null;
+            if (raw instanceof List) {
+                codes = new java.util.ArrayList<>();
+                for (Object o : (List<?>) raw) {
+                    if (o != null) {
+                        codes.add(String.valueOf(o));
+                    }
+                }
+            }
+            return Result.success("已保存",
+                    modelProdSalesService.savePlantConfig(codes, username(request)));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("保存机种产销厂别配置失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
     @GetMapping("/public/template")
     public void downloadPublicSlotTemplate(@RequestParam("sheetName") String sheetName,
                                            HttpServletResponse response) {

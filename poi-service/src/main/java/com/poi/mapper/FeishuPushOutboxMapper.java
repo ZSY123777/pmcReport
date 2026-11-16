@@ -97,6 +97,22 @@ public interface FeishuPushOutboxMapper extends BaseMapper<FeishuPushOutbox> {
                    @Param("now") LocalDateTime now);
 
     @Update("UPDATE dbo.feishu_push_outbox SET "
+            + " status = N'skipped', "
+            + " next_retry_at = NULL, "
+            + " last_error = NULL, "
+            + " result_detail = #{detail}, "
+            + " recipients = #{recipients}, "
+            + " claim_token = NULL, "
+            + " claimed_at = NULL, "
+            + " updated_at = #{now} "
+            + "WHERE id = #{id} AND claim_token = #{token} AND status = N'sending'")
+    int markSkipped(@Param("id") Long id,
+                    @Param("token") String token,
+                    @Param("now") LocalDateTime now,
+                    @Param("detail") String detail,
+                    @Param("recipients") String recipients);
+
+    @Update("UPDATE dbo.feishu_push_outbox SET "
             + " status = N'pending', "
             + " claim_token = NULL, "
             + " claimed_at = NULL, "

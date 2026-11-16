@@ -191,8 +191,6 @@ final class ModelProdSalesPersonalCollectSupport {
         if (bizCol < 0) {
             return;
         }
-        String[] expectedBiz = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES;
-        int setSize = expectedBiz.length;
         int last = sheet.getLastRowNum();
         int firstData = headerRow0 + 1;
         int dataEnd = firstData - 1;
@@ -207,12 +205,23 @@ final class ModelProdSalesPersonalCollectSupport {
             return;
         }
         int dataCount = dataEnd - firstData + 1;
-        if (dataCount % setSize != 0) {
+        String[] expectedBiz = ModelProdSalesConstants.resolveDateTemplateBizCategoriesForDataCount(dataCount);
+        if (expectedBiz == null) {
+            int cur = ModelProdSalesConstants.activeDateTemplateBizCategories().length;
+            int legacy = ModelProdSalesConstants.LEGACY_DATE_TEMPLATE_BIZ_CATEGORIES.length;
             throw new IllegalArgumentException(
                     "数据行强校验未通过：从第 " + (firstData + 1) + " 行到第 " + (dataEnd + 1)
-                            + " 行共 " + dataCount + " 行，须为每套 " + setSize
-                            + " 行（业务分类）的整数倍；请按模板套结构填写，不要删漏行。");
+                            + " 行共 " + dataCount + " 行，须为每套 " + cur
+                            + " 行（当前产销配置厂别 "
+                            + ModelProdSalesConstants.salesForecastPlantIdsJoined()
+                            + "）或 " + legacy
+                            + " 行（扩厂前四厂模板）的整数倍；请按模板套结构填写，不要删漏行。");
         }
+        ModelProdSalesPlantConfigSupport plantCfg = ModelProdSalesPlantConfigSupport.tryGet();
+        if (plantCfg != null) {
+            plantCfg.assertSheetPlantsMatchConfig(sheet, bizCol);
+        }
+        int setSize = expectedBiz.length;
         List<String> errors = new ArrayList<>();
         for (int setStart = firstData; setStart <= dataEnd; setStart += setSize) {
             for (int i = 0; i < setSize; i++) {

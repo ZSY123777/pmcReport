@@ -131,6 +131,16 @@ public final class ModelProdSalesGroupSummarySupport {
         }
         int lastCol = Math.max(catCol, lastDataCol(dest));
 
+        YearMonth anchor = ModelProdSalesLayout.periodAnchor();
+        if (anchor == null) {
+            anchor = YearMonth.now();
+        }
+        ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
+        // 插差异行前去掉骨架上全部公式（含周区 LET/DP）。否则 shiftRows 会逐格解析
+        // _xlfn.LET/_xlpm.*，POI 刷屏甚至拖垮生成/单测。月 SUM 在 finalize 重写。
+        clearWeekColumnCells(dest, cols);
+        stripAllFormulas(dest);
+
         for (int b = nBlocks - 1; b >= 0; b--) {
             int blockStart = dataStart0 + b * ModelProdSalesLayout.ROWS_PER_BLOCK;
             expandOneBlock(dest, blockStart, catCol, lastCol);
@@ -140,12 +150,6 @@ public final class ModelProdSalesGroupSummarySupport {
         int newHeader0 = ModelProdSalesLayout.groupSummaryHeaderRow0();
         int newLast = dest.getLastRowNum();
         remMergeAfterExpand(dest, nBlocks, catCol);
-
-        YearMonth anchor = ModelProdSalesLayout.periodAnchor();
-        if (anchor == null) {
-            anchor = YearMonth.now();
-        }
-        ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
         dest.setAutoFilter(new CellRangeAddress(
                 newHeader0, Math.max(newHeader0, newLast), 0, cols.bridgeEnd()));
         finalizeAfterExpand(dest, cols, catCol, nBlocks);
@@ -356,6 +360,25 @@ public final class ModelProdSalesGroupSummarySupport {
         }
         if (cols.spacerRight() >= 0) {
             getOrCreate(row, cols.spacerRight()).setCellStyle(styles.blockPlain());
+        }
+    }
+
+    /** 去掉 Sheet 上全部公式格（插行前用；避免 POI shiftRows 解析 LET）。 */
+    private static void stripAllFormulas(XSSFSheet sheet) {
+        if (sheet == null) {
+            return;
+        }
+        for (int r = 0; r <= sheet.getLastRowNum(); r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            for (int c = 0; c < row.getLastCellNum(); c++) {
+                Cell cell = row.getCell(c);
+                if (cell != null && cell.getCellType() == CellType.FORMULA) {
+                    row.removeCell(cell);
+                }
+            }
         }
     }
 
@@ -615,10 +638,9 @@ public final class ModelProdSalesGroupSummarySupport {
      * …光学产能 | 光学差异 | 投入 | 模块产能 | 模块差异 | 产出
      */
     private static void expandOneBlock(XSSFSheet sheet, int blockStart, int catCol, int lastCol) {
-        int last = sheet.getLastRowNum();
         // 先在「模块产出」前插入「投产-模块差异」
         int moduleOutputRow = blockStart + ModelProdSalesLayout.ITEM_MODULE_OUTPUT;
-        sheet.shiftRows(moduleOutputRow, last, 1, true, false);
+        insertBlankRowsNoFormulaUpdate(sheet, moduleOutputRow, 1);
         int moduleDiffRow = moduleOutputRow;
         int moduleInputRow = blockStart + ModelProdSalesLayout.ITEM_MODULE_INPUT;
         int moduleCapRow = blockStart + ModelProdSalesLayout.ITEM_MODULE_CAPACITY;
@@ -626,16 +648,76 @@ public final class ModelProdSalesGroupSummarySupport {
                 ModelProdSalesLayout.ITEM_LABEL_MODULE_DIFF,
                 moduleCapRow, moduleInputRow, catCol, lastCol);
 
-        last = sheet.getLastRowNum();
         // 再在「模块投入」前插入「投产-光学差异」
         int moduleInputNow = blockStart + ModelProdSalesLayout.ITEM_MODULE_INPUT;
-        sheet.shiftRows(moduleInputNow, last, 1, true, false);
+        insertBlankRowsNoFormulaUpdate(sheet, moduleInputNow, 1);
         int opticalDiffRow = moduleInputNow;
         int materialRow = blockStart + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL;
         int opticalCapRow = blockStart + ModelProdSalesLayout.ITEM_BOTTLENECK_OPTICAL_CAPACITY;
         writeDiffRow(sheet, opticalDiffRow, blockStart,
                 ModelProdSalesLayout.ITEM_LABEL_OPTICAL_DIFF,
                 opticalCapRow, materialRow, catCol, lastCol);
+    }
+
+    /**
+     * 向下插入空行，不走 {@link XSSFSheet#shiftRows}（其会全簿重解析公式，
+     * 碰上厂别表中文 LET/{@code _xlpm.*} 时 POI 刷屏甚至拖垮进程）。
+     */
+    private static void insertBlankRowsNoFormulaUpdate(XSSFSheet sheet, int insertAt, int n) {
+        if (sheet == null || n <= 0 || insertAt < 0) {
+            return;
+        }
+        int last = sheet.getLastRowNum();
+        for (int r = last; r >= insertAt; r--) {
+            Row src = sheet.getRow(r);
+            int destIdx = r + n;
+            Row existing = sheet.getRow(destIdx);
+            if (existing != null) {
+                sheet.removeRow(existing);
+            }
+            Row dest = sheet.createRow(destIdx);
+            if (src == null) {
+                continue;
+            }
+            dest.setHeight(src.getHeight());
+            short lastCell = src.getLastCellNum();
+            for (int c = 0; c < lastCell; c++) {
+                Cell old = src.getCell(c);
+                if (old == null) {
+                    continue;
+                }
+                copyCellShallow(old, dest.createCell(c));
+            }
+            sheet.removeRow(src);
+        }
+        for (int i = 0; i < n; i++) {
+            if (sheet.getRow(insertAt + i) == null) {
+                sheet.createRow(insertAt + i);
+            }
+        }
+    }
+
+    private static void copyCellShallow(Cell from, Cell to) {
+        if (from == null || to == null) {
+            return;
+        }
+        to.setCellStyle(from.getCellStyle());
+        CellType type = from.getCellType();
+        if (type == CellType.STRING) {
+            to.setCellValue(from.getStringCellValue());
+        } else if (type == CellType.NUMERIC) {
+            to.setCellValue(from.getNumericCellValue());
+        } else if (type == CellType.BOOLEAN) {
+            to.setCellValue(from.getBooleanCellValue());
+        } else if (type == CellType.FORMULA) {
+            try {
+                to.setCellFormula(from.getCellFormula());
+            } catch (RuntimeException ex) {
+                to.setBlank();
+            }
+        } else if (type == CellType.ERROR) {
+            to.setBlank();
+        }
     }
 
     /**
@@ -754,18 +836,16 @@ public final class ModelProdSalesGroupSummarySupport {
 
     /** 顶部 Total 区同样插入模块差异 */
     private static void expandTopTotal(XSSFSheet sheet, int catCol, int lastCol) {
-        int last = sheet.getLastRowNum();
         int topModuleOutput = 1 + ModelProdSalesLayout.ITEM_MODULE_OUTPUT;
-        sheet.shiftRows(topModuleOutput, last, 1, true, false);
+        insertBlankRowsNoFormulaUpdate(sheet, topModuleOutput, 1);
         writeDiffRow(sheet, topModuleOutput, 1,
                 ModelProdSalesLayout.ITEM_LABEL_MODULE_DIFF,
                 1 + ModelProdSalesLayout.ITEM_MODULE_CAPACITY,
                 1 + ModelProdSalesLayout.ITEM_MODULE_INPUT,
                 catCol, lastCol);
 
-        last = sheet.getLastRowNum();
         int topModuleInput = 1 + ModelProdSalesLayout.ITEM_MODULE_INPUT;
-        sheet.shiftRows(topModuleInput, last, 1, true, false);
+        insertBlankRowsNoFormulaUpdate(sheet, topModuleInput, 1);
         writeDiffRow(sheet, topModuleInput, 1,
                 ModelProdSalesLayout.ITEM_LABEL_OPTICAL_DIFF,
                 1 + ModelProdSalesLayout.ITEM_BOTTLENECK_OPTICAL_CAPACITY,

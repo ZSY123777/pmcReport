@@ -337,12 +337,12 @@ class ModelProdSalesDpTestBcFigure1Test {
             sheet.getRow(start).createCell(firstDyn + w);
         }
         sheet.getRow(start).getCell(firstDyn + salesWeekIndex).setCellValue(salesQty);
-        writeRatioRow(sheet, start + 6, firstDyn, o1000);
-        writeRatioRow(sheet, start + 7, firstDyn, o2000);
-        writeRatioRow(sheet, start + 8, firstDyn, o5000);
-        writeRatioRow(sheet, start + 10, firstDyn, m1000);
-        writeRatioRow(sheet, start + 11, firstDyn, m2000);
-        writeRatioRow(sheet, start + 12, firstDyn, m5000);
+        writeRatioRow(sheet, ratioRow(start, "1000", true), firstDyn, o1000);
+        writeRatioRow(sheet, ratioRow(start, "2000", true), firstDyn, o2000);
+        writeRatioRow(sheet, ratioRow(start, "5000", true), firstDyn, o5000);
+        writeRatioRow(sheet, ratioRow(start, "1000", false), firstDyn, m1000);
+        writeRatioRow(sheet, ratioRow(start, "2000", false), firstDyn, m2000);
+        writeRatioRow(sheet, ratioRow(start, "5000", false), firstDyn, m5000);
         return wb;
     }
 
@@ -372,13 +372,25 @@ class ModelProdSalesDpTestBcFigure1Test {
         }
         sheet.getRow(start).getCell(firstDyn + 4).setCellValue(1000); // 27/3/1
 
-        writeRatioRow(sheet, start + 6, firstDyn, o1000);
-        writeRatioRow(sheet, start + 7, firstDyn, o2000);
-        writeRatioRow(sheet, start + 8, firstDyn, o5000);
-        writeRatioRow(sheet, start + 10, firstDyn, m1000);
-        writeRatioRow(sheet, start + 11, firstDyn, m2000);
-        writeRatioRow(sheet, start + 12, firstDyn, m5000);
+        writeRatioRow(sheet, ratioRow(start, "1000", true), firstDyn, o1000);
+        writeRatioRow(sheet, ratioRow(start, "2000", true), firstDyn, o2000);
+        writeRatioRow(sheet, ratioRow(start, "5000", true), firstDyn, o5000);
+        writeRatioRow(sheet, ratioRow(start, "1000", false), firstDyn, m1000);
+        writeRatioRow(sheet, ratioRow(start, "2000", false), firstDyn, m2000);
+        writeRatioRow(sheet, ratioRow(start, "5000", false), firstDyn, m5000);
         return wb;
+    }
+
+    /** 套内 Optics/Module 投产厂别行绝对行号（随扩厂自动移位） */
+    private static int ratioRow(int suiteStart, String plantId, boolean optics) {
+        String biz = optics
+                ? ModelProdSalesConstants.opticsPlantRatioBiz(plantId)
+                : ModelProdSalesConstants.modulePlantRatioBiz(plantId);
+        int off = ModelProdSalesConstants.dateTemplateBizOffset(biz);
+        if (off < 0) {
+            throw new IllegalStateException("模板缺业务分类: " + biz);
+        }
+        return suiteStart + off;
     }
 
     private static void writeRatioRow(Sheet sheet, int row0, int firstDyn, Object vals) {

@@ -191,7 +191,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
 
             int rowIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW;
             String[] fixed = ModelProdSalesHeaderCatalog.fillFixedHeaders();
-            String[] bizCats = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES;
+            String[] bizCats = ModelProdSalesConstants.activeDateTemplateBizCategories();
             boolean[] mergeFlags = ModelProdSalesHeaderCatalog.fillMergeFlags();
             int bizCol = -1;
             for (int i = 0; i < fixed.length; i++) {
@@ -228,7 +228,9 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                     }
                     for (int c = cols.fixedCount; c < cols.totalCols; c++) {
                         Cell dyn = row.createCell(c);
-                        if (ModelProdSalesPercentSupport.isPercentBiz(biz)) {
+                        if (ModelProdSalesConstants.isModulePlantRatioBizCategory(biz)) {
+                            dyn.setCellStyle(styles.modulePlantCenter);
+                        } else if (ModelProdSalesPercentSupport.isPercentBiz(biz)) {
                             dyn.setCellStyle(styles.percentCenter);
                         } else if (biz != null && biz.contains("周期")) {
                             dyn.setCellStyle(styles.cycleCenter);
@@ -387,7 +389,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         writeHeaderRows(sheet, styles, cols);
         boolean[] mergeFlags = ModelProdSalesHeaderCatalog.fillMergeFlags();
         int bizCol = ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
-        int bizPerSet = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
+        int bizPerSet = ModelProdSalesConstants.activeDateTemplateBizCategories().length;
         int rowIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW;
         int i = 0;
         while (i < dataRows.size()) {
@@ -468,8 +470,8 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                 break;
             }
         }
-        String firstBiz = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES[0];
-        int bizPerSet = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
+        String firstBiz = ModelProdSalesConstants.activeDateTemplateBizCategories()[0];
+        int bizPerSet = ModelProdSalesConstants.activeDateTemplateBizCategories().length;
 
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             Sheet sheet = wb.createSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
@@ -562,7 +564,9 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                     cell.setCellValue(v);
                 }
             }
-            if (c >= cols.fixedCount && biz != null && biz.contains("周期")) {
+            if (c >= cols.fixedCount && ModelProdSalesConstants.isModulePlantRatioBizCategory(biz)) {
+                cell.setCellStyle(styles.modulePlantCenter);
+            } else if (c >= cols.fixedCount && biz != null && biz.contains("周期")) {
                 cell.setCellStyle(styles.cycleCenter);
             } else if (c < cols.fixedCount) {
                 cell.setCellStyle(styles.textCenter);
@@ -593,10 +597,12 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             }
             boolean percentRow = false;
             boolean cycleRow = false;
+            boolean modulePlantRow = false;
             if (bizCol >= 0) {
                 String biz = cellText(row.getCell(bizCol));
                 percentRow = ModelProdSalesPercentSupport.isPercentBiz(biz);
                 cycleRow = biz != null && biz.contains("周期");
+                modulePlantRow = ModelProdSalesConstants.isModulePlantRatioBizCategory(biz);
             }
             for (int c = colStart; c <= colEnd; c++) {
                 Cell cell = row.getCell(c);
@@ -606,8 +612,8 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                 int edges = ModelProdSalesBorderSupport.outerEdges(
                         r, c, blockStart, blockEnd, colStart, colEnd);
                 boolean percent = percentRow || ModelProdSalesPercentSupport.isPercentFormat(cell);
-                // Optics/Module 周期：动态列沿用业务分类的周期蓝底
-                cell.setCellStyle(styles.periodCell(percent, edges, cycleRow));
+                // 周期：蓝底；Module 投产厂别：浅紫底（同周期行机制，仅颜色不同）
+                cell.setCellStyle(styles.periodCell(percent, edges, cycleRow, modulePlantRow));
                 if (percent) {
                     // 良率、投产厂别都显示整数百分比，不改底层小数
                     ModelProdSalesPercentSupport.applyYieldIntegerDisplay(cell);
@@ -1232,8 +1238,11 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         if (biz != null && biz.contains("良率")) {
             return styles.bizBlue;
         }
+        if (ModelProdSalesConstants.isModulePlantRatioBizCategory(biz)) {
+            return styles.bizPurple; // 业务分类列起浅紫（同周期行机制）
+        }
         if (biz != null && biz.contains("投产厂别")) {
-            return styles.bizYellow;
+            return styles.bizYellow; // Optics 投产厂别仍淡黄
         }
         return styles.center;
     }
@@ -1404,6 +1413,8 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         final CellStyle percentCenter;
         /** Optics/Module 周期动态列：与业务分类同蓝底 */
         final CellStyle cycleCenter;
+        /** Module 投产厂别动态列：浅紫底（百分比格式另叠） */
+        final CellStyle modulePlantCenter;
         final CellStyle yearBand;
         /** @deprecated 请用 {@link #periodGroupLabel(int)} */
         final CellStyle weekGroupLabel;
@@ -1415,8 +1426,10 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         final CellStyle bizBlueOrange;
         /** @deprecated 兼容旧名，等同 {@link #bizBlueOrange} */
         final CellStyle bizBlueRed;
-        /** 投产厂别（Optics/Module 共 8 行）：淡黄底黑字 */
+        /** Optics 投产厂别：淡黄底黑字 */
         final CellStyle bizYellow;
+        /** Module 投产厂别业务分类：浅紫底黑字 */
+        final CellStyle bizPurple;
         /** 业务分类默认黑字（富文本前缀） */
         final Font bizDefaultFont;
         /** 「（需填写厂别）」红字 */
@@ -1430,8 +1443,10 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
 
         private Styles(Workbook workbook, CellStyle header, CellStyle center, CellStyle textCenter,
                        CellStyle percentCenter,
-                       CellStyle cycleCenter, CellStyle yearBand, CellStyle weekGroupLabel,
-                       CellStyle bizGreen, CellStyle bizBlue, CellStyle bizBlueOrange, CellStyle bizYellow,
+                       CellStyle cycleCenter, CellStyle modulePlantCenter,
+                       CellStyle yearBand, CellStyle weekGroupLabel,
+                       CellStyle bizGreen, CellStyle bizBlue, CellStyle bizBlueOrange,
+                       CellStyle bizYellow, CellStyle bizPurple,
                        Font bizDefaultFont, Font bizHintRedFont,
                        Font boldFont, Font smallFont) {
             this.workbook = workbook;
@@ -1440,6 +1455,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             this.textCenter = textCenter;
             this.percentCenter = percentCenter;
             this.cycleCenter = cycleCenter;
+            this.modulePlantCenter = modulePlantCenter;
             this.yearBand = yearBand;
             this.weekGroupLabel = weekGroupLabel;
             this.bizGreen = bizGreen;
@@ -1447,6 +1463,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             this.bizBlueOrange = bizBlueOrange;
             this.bizBlueRed = bizBlueOrange;
             this.bizYellow = bizYellow;
+            this.bizPurple = bizPurple;
             this.bizDefaultFont = bizDefaultFont;
             this.bizHintRedFont = bizHintRedFont;
             this.boldFont = boldFont;
@@ -1476,16 +1493,28 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             });
         }
 
-        /** 动态列边框：外缘黑、其余灰；cycleFill 时用周期蓝底 */
+        /** 动态列边框：外缘黑、其余灰；cycleFill 蓝底；modulePlantFill 浅紫底 */
         CellStyle periodCell(boolean percent, int outerEdges) {
-            return periodCell(percent, outerEdges, false);
+            return periodCell(percent, outerEdges, false, false);
         }
 
         CellStyle periodCell(boolean percent, int outerEdges, boolean cycleFill) {
-            int key = (cycleFill ? 1 : 0) << 5 | (percent ? 1 : 0) << 4 | (outerEdges & 0xF);
+            return periodCell(percent, outerEdges, cycleFill, false);
+        }
+
+        CellStyle periodCell(boolean percent, int outerEdges, boolean cycleFill, boolean modulePlantFill) {
+            // fillKind: 0 无底 / 1 周期蓝 / 2 Module 投产浅紫
+            int fillKind = modulePlantFill ? 2 : (cycleFill ? 1 : 0);
+            int key = fillKind << 5 | (percent ? 1 : 0) << 4 | (outerEdges & 0xF);
             return periodByKey.computeIfAbsent(key, k -> {
                 XSSFCellStyle st = (XSSFCellStyle) workbook.createCellStyle();
-                if (cycleFill) {
+                if (fillKind == 2) {
+                    st.cloneStyleFrom(modulePlantCenter);
+                    if (percent) {
+                        st.setDataFormat(ModelProdSalesPercentSupport.percentDataFormat(
+                                workbook.createDataFormat()));
+                    }
+                } else if (fillKind == 1) {
                     st.cloneStyleFrom(cycleCenter);
                 } else {
                     st.cloneStyleFrom(percent ? percentCenter : center);
@@ -1554,11 +1583,21 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             CellStyle bizYellow = solidRgb(wb, (byte) 0xFF, (byte) 0xF9, (byte) 0xE6, null);
             bizYellow.setDataFormat(textFmt);
             bizYellow.setWrapText(false);
+            // Module 投产厂别：更浅紫底（≈ #FAF5FC）
+            CellStyle bizPurple = solidRgb(wb, (byte) 0xFA, (byte) 0xF5, (byte) 0xFC, null);
+            bizPurple.setDataFormat(textFmt);
+            bizPurple.setWrapText(false);
             // 周期动态列：同蓝底，黑字（业务分类格用橙色字）
             CellStyle cycleCenter = solidRgb(wb, (byte) 0xE3, (byte) 0xF2, (byte) 0xFD, null);
+            // Module 投产厂别动态列：同浅紫底 + 百分比格式
+            CellStyle modulePlantCenter = solidRgb(wb, (byte) 0xFA, (byte) 0xF5, (byte) 0xFC, null);
+            modulePlantCenter.setDataFormat(
+                    ModelProdSalesPercentSupport.percentDataFormat(wb.createDataFormat()));
 
-            return new Styles(wb, header, center, textCenter, percentCenter, cycleCenter, yearBand, weekGroupLabel,
-                    bizGreen, bizBlue, bizBlueOrange, bizYellow, bizDefault, hintRed, bold, small);
+            return new Styles(wb, header, center, textCenter, percentCenter,
+                    cycleCenter, modulePlantCenter, yearBand, weekGroupLabel,
+                    bizGreen, bizBlue, bizBlueOrange, bizYellow, bizPurple,
+                    bizDefault, hintRed, bold, small);
         }
 
         private static CellStyle solidRgb(Workbook wb, byte r, byte g, byte b, Font font) {

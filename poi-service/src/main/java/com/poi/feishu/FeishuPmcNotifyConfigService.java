@@ -663,7 +663,7 @@ public class FeishuPmcNotifyConfigService {
         }
         AtMention m = resolveCreatorMention(creatorUsername);
         if (m == null || !StringUtils.hasText(m.getOpenId())) return 0;
-        return feishuOpenApiClient.sendTextToOpenId(cred[0], cred[1], m.getOpenId(), body) ? 1 : 0;
+        return deliverTexts(body, List.of(m)).getSent();
     }
 
     /** 私信卡片（互动卡片 JSON）只发给单据创建人 */
@@ -677,25 +677,98 @@ public class FeishuPmcNotifyConfigService {
         }
         AtMention m = resolveCreatorMention(creatorUsername);
         if (m == null || !StringUtils.hasText(m.getOpenId())) return 0;
-        return feishuOpenApiClient.sendCardToOpenId(cred[0], cred[1], m.getOpenId(), cardJson) ? 1 : 0;
+        return deliverCards(cardJson, List.of(m)).getSent();
     }
 
     /** 私信卡片（互动卡片 JSON）给创建人 + 物料管理员 */
     public int sendCardToDmRecipients(String cardJson, String creatorUsername) {
-        if (!StringUtils.hasText(cardJson) || !canSendCreatorDm()) return 0;
-        FeishuBot bot = findOutthBotAnyState();
-        String[] cred = resolveDmCredentials(bot);
+        return deliverCards(cardJson, resolveBizDmRecipients(creatorUsername)).getSent();
+    }
+
+    /**
+     * 按已解析的收件人发卡片。没有 open_id 的人应在解析阶段剔除；
+     * open_id 不属于当前应用的人在这里剔除并记日志，不计入失败。
+     */
+    public DmFanout deliverCards(String cardJson, List<AtMention> recipients) {
+        if (!StringUtils.hasText(cardJson)) {
+            return DmFanout.hardFail(recipients, "卡片内容为空");
+        }
+        if (!canSendCreatorDm()) {
+            return DmFanout.hardFail(recipients, "私信通道未开启");
+        }
+        String[] cred = resolveDmCredentials(findOutthBotAnyState());
         if (cred == null) {
             log.warn("私信凭证未配置，跳过单据卡片私信");
-            return 0;
+            return DmFanout.hardFail(recipients, "私信凭证未配置");
         }
-        int sent = 0;
-        for (AtMention m : resolveBizDmRecipients(creatorUsername)) {
-            if (feishuOpenApiClient.sendCardToOpenId(cred[0], cred[1], m.getOpenId(), cardJson)) {
-                sent++;
+        String appId = cred[0];
+        String appSecret = cred[1];
+        return fanout(recipients, openId ->
+                feishuOpenApiClient.sendCardToOpenIdDetailed(appId, appSecret, openId, cardJson));
+    }
+
+    /** 按已解析的收件人发文本。不可用 open_id 剔除，不影响其余人。 */
+    public DmFanout deliverTexts(String text, List<AtMention> recipients) {
+        String body = stripAtTagsForDm(text);
+        if (!StringUtils.hasText(body)) {
+            return DmFanout.hardFail(recipients, "私信正文为空");
+        }
+        String[] cred = resolveDmCredentials(findOutthBotAnyState());
+        if (cred == null) {
+            log.warn("私信凭证未配置，跳过私信");
+            return DmFanout.hardFail(recipients, "私信凭证未配置");
+        }
+        String appId = cred[0];
+        String appSecret = cred[1];
+        return fanout(recipients, openId ->
+                feishuOpenApiClient.sendTextToOpenIdDetailed(appId, appSecret, openId, body));
+    }
+
+    private DmFanout fanout(List<AtMention> recipients, OpenIdSender sender) {
+        DmFanout fan = new DmFanout();
+        if (recipients == null || recipients.isEmpty()) return fan;
+        List<String> dropped = new ArrayList<>();
+        List<String> failed = new ArrayList<>();
+        for (AtMention m : recipients) {
+            if (m == null || !StringUtils.hasText(m.getOpenId())) {
+                String name = m == null || !StringUtils.hasText(m.getName()) ? "未知" : m.getName().trim();
+                log.warn("飞书推送剔除：「{}」没有 open_id，已从本次推送列表移除", name);
+                dropped.add(name + "没有 open_id");
+                continue;
             }
+            String name = StringUtils.hasText(m.getName()) ? m.getName().trim() : m.getOpenId();
+            FeishuOpenApiClient.SendResult result;
+            try {
+                result = sender.send(m.getOpenId().trim());
+            } catch (Exception e) {
+                failed.add(name + ":" + e.getMessage());
+                log.warn("飞书私信发送异常 username={}: {}", name, e.getMessage());
+                continue;
+            }
+            if (result != null && result.isOk()) {
+                fan.sent++;
+                continue;
+            }
+            String err = result == null ? "无返回" : result.getError();
+            if (FeishuOpenApiClient.unusableOpenIdError(err)) {
+                log.warn("飞书推送剔除：「{}」的 open_id 不属于当前私信应用，已从本次推送列表移除 err={}",
+                        name, err);
+                dropped.add(name + "的 open_id 不属于当前私信应用");
+                continue;
+            }
+            failed.add(name + ":" + (StringUtils.hasText(err) ? err : "发送失败"));
+            log.warn("飞书私信发送失败 username={} err={}", name, err);
         }
-        return sent;
+        fan.dropped = dropped.size();
+        fan.failed = failed.size();
+        fan.droppedDetail = String.join("；", dropped);
+        fan.failedDetail = String.join("；", failed);
+        return fan;
+    }
+
+    @FunctionalInterface
+    private interface OpenIdSender {
+        FeishuOpenApiClient.SendResult send(String openId);
     }
 
     /** 该事项是否私信给单据创建人 + 物料管理员（按该类开关，不看群推送开关） */
@@ -963,21 +1036,8 @@ public class FeishuPmcNotifyConfigService {
     /** 私信文本给创建人 + 物料管理员 */
     public int sendOutthDmText(String text, String creatorUsername) {
         if (!StringUtils.hasText(text)) return 0;
-        FeishuBot bot = requireOutthBot();
-        String body = stripAtTagsForDm(text);
-        if (!StringUtils.hasText(body)) return 0;
-        String[] cred = resolveDmCredentials(bot);
-        if (cred == null) {
-            log.warn("私信凭证未配置（feishu.dm / 外发机器人 App），跳过私信重发");
-            return 0;
-        }
-        int sent = 0;
-        for (AtMention m : resolveBizDmRecipients(creatorUsername)) {
-            if (feishuOpenApiClient.sendTextToOpenId(cred[0], cred[1], m.getOpenId(), body)) {
-                sent++;
-            }
-        }
-        return sent;
+        requireOutthBot();
+        return deliverTexts(text, resolveBizDmRecipients(creatorUsername)).getSent();
     }
 
     /** 按模板把该事项私信给创建人 + 物料管理员（凭证用 feishu.dm） */
@@ -987,21 +1047,10 @@ public class FeishuPmcNotifyConfigService {
 
     public int sendRenderedToPersons(String eventKey, Map<String, String> vars, String creatorUsername) {
         if (!shouldDmEvent(eventKey)) return 0;
-        FeishuBot bot = requireOutthBot();
+        requireOutthBot();
         String text = stripAtTagsForDm(render(eventKey, vars));
         if (!StringUtils.hasText(text)) return 0;
-        String[] cred = resolveDmCredentials(bot);
-        if (cred == null) {
-            log.warn("私信凭证未配置（feishu.dm / 外发机器人 App），跳过私信");
-            return 0;
-        }
-        int sent = 0;
-        for (AtMention m : resolveBizDmRecipients(creatorUsername)) {
-            if (feishuOpenApiClient.sendTextToOpenId(cred[0], cred[1], m.getOpenId(), text)) {
-                sent++;
-            }
-        }
-        return sent;
+        return deliverTexts(text, resolveBizDmRecipients(creatorUsername)).getSent();
     }
 
     /**
@@ -1151,19 +1200,7 @@ public class FeishuPmcNotifyConfigService {
     /** 私信卡片只发给全部物料管理员。 */
     public int sendCardToAdminsOnly(String cardJson) {
         if (!StringUtils.hasText(cardJson) || !canSendCreatorDm()) return 0;
-        FeishuBot bot = findOutthBotAnyState();
-        String[] cred = resolveDmCredentials(bot);
-        if (cred == null) {
-            log.warn("私信凭证未配置，跳过物料管理员卡片私信");
-            return 0;
-        }
-        int sent = 0;
-        for (AtMention m : resolveAdminRecipients(null)) {
-            if (feishuOpenApiClient.sendCardToOpenId(cred[0], cred[1], m.getOpenId(), cardJson)) {
-                sent++;
-            }
-        }
-        return sent;
+        return deliverCards(cardJson, resolveAdminRecipients(null)).getSent();
     }
 
     /** 不能单独私信物料管理员时返回原因；可以则返回空串。 */
@@ -1193,8 +1230,8 @@ public class FeishuPmcNotifyConfigService {
                 user = fileVaultUserMapper.selectByUsername(name);
             }
             if (user == null || !StringUtils.hasText(user.getUserid())) {
-                log.warn("飞书私信跳过{}：人员库无 open_id username={}", roleHint, name);
-                noteSkip(skippedOut, roleHint, name, "未绑定飞书");
+                log.warn("飞书推送剔除：{}「{}」没有 open_id，已从本次推送列表移除", roleHint, name);
+                noteSkip(skippedOut, roleHint, name, "没有 open_id");
                 return;
             }
             String openId = user.getUserid().trim();
@@ -1370,6 +1407,7 @@ public class FeishuPmcNotifyConfigService {
         String fileName = "out-th-" + formNo.trim().replaceAll("[^A-Za-z0-9_-]", "_") + ".png";
         int expected = 0;
         int sent = 0;
+        int hardFailed = 0;
         List<String> parts = new ArrayList<>();
         if (toGroup) {
             int groupExpected = selectedChatIds().size();
@@ -1378,9 +1416,11 @@ public class FeishuPmcNotifyConfigService {
                 parts.add("群:无勾选推送群");
             } else if (!shouldPushImage()) {
                 parts.add("群:图片通道未启用");
+                hardFailed += groupExpected;
             } else {
                 int groupSent = sendPngToOutthChats(png, fileName);
                 sent += groupSent;
+                if (groupSent < groupExpected) hardFailed += groupExpected - groupSent;
                 parts.add("群:" + groupSent + "/" + groupExpected);
             }
         }
@@ -1388,23 +1428,20 @@ public class FeishuPmcNotifyConfigService {
             int dmExpected = dmRecipientCountFor(creator, toDmCreator, toDmAdmin);
             expected += dmExpected;
             if (dmExpected <= 0) {
-                parts.add("私信:无收件人(该私信接收方缺 open_id)");
+                parts.add("私信:无收件人(该私信接收方没有 open_id)");
             } else {
                 ImageSendOutcome dm = sendPngToOutthDmPersonsDetailed(png, fileName, creator, toDmCreator, toDmAdmin);
                 sent += dm.sent;
-                if (StringUtils.hasText(dm.message) && !dm.ok) {
-                    parts.add("私信:" + dm.message);
-                } else {
-                    parts.add("私信:" + dm.sent + "/" + dmExpected);
-                }
+                hardFailed += dm.hardFailed;
+                parts.add("私信:" + (StringUtils.hasText(dm.message) ? dm.message : (dm.sent + "/" + dmExpected)));
             }
         }
         String summary = String.join("; ", parts);
-        if (expected <= 0) {
-            return ImageSendOutcome.fail(0, 0, "无可发送目标: " + summary);
-        }
-        if (sent >= expected) {
+        if (hardFailed == 0 && sent > 0) {
             return ImageSendOutcome.ok(sent, expected, "图片重发成功 " + summary);
+        }
+        if (hardFailed == 0) {
+            return ImageSendOutcome.unusable("无可发送目标: " + summary);
         }
         return ImageSendOutcome.fail(sent, expected, "图片重发未全部成功 " + summary);
     }
@@ -1434,8 +1471,8 @@ public class FeishuPmcNotifyConfigService {
         }
         List<AtMention> recipients = resolveDmRecipientsTo(creatorUsername, includeCreator, includeAdmins, null);
         if (recipients.isEmpty()) {
-            log.warn("建单图片私信无收件人（创建人/物料管理员缺 open_id）");
-            return ImageSendOutcome.fail(0, 0, "无私信收件人(缺 open_id)");
+            log.warn("建单图片私信无收件人（创建人/物料管理员没有 open_id）");
+            return ImageSendOutcome.unusable("无私信收件人(没有 open_id)");
         }
         int expected = recipients.size();
         String imageKey = feishuOpenApiClient.uploadImage(
@@ -1443,23 +1480,42 @@ public class FeishuPmcNotifyConfigService {
                 StringUtils.hasText(filename) ? filename : "out-th-form.png");
         if (!StringUtils.hasText(imageKey)) {
             log.warn("建单物料表图片上传失败（私信应用），跳过图片私信");
-            return ImageSendOutcome.fail(0, expected, "私信应用上传图片失败(检查 im:resource 权限)");
+            ImageSendOutcome uploadFail = ImageSendOutcome.fail(0, expected, "私信应用上传图片失败(检查 im:resource 权限)");
+            uploadFail.hardFailed = expected;
+            return uploadFail;
         }
         int sent = 0;
         List<String> failNames = new ArrayList<>();
+        List<String> dropped = new ArrayList<>();
         for (AtMention m : recipients) {
-            if (feishuOpenApiClient.sendImageToOpenId(cred[0], cred[1], m.getOpenId(), imageKey)) {
+            String name = StringUtils.hasText(m.getName()) ? m.getName() : m.getOpenId();
+            FeishuOpenApiClient.SendResult result =
+                    feishuOpenApiClient.sendImageToOpenIdDetailed(cred[0], cred[1], m.getOpenId(), imageKey);
+            if (result != null && result.isOk()) {
                 sent++;
-            } else {
-                failNames.add(StringUtils.hasText(m.getName()) ? m.getName() : m.getOpenId());
+                continue;
             }
+            String err = result == null ? "无返回" : result.getError();
+            if (FeishuOpenApiClient.unusableOpenIdError(err)) {
+                log.warn("飞书推送剔除：「{}」的 open_id 不属于当前私信应用，已从本次图片推送列表移除 err={}",
+                        name, err);
+                dropped.add(name);
+                continue;
+            }
+            failNames.add(name);
         }
-        if (sent >= expected) {
-            return ImageSendOutcome.ok(sent, expected, "私信图片成功 sent=" + sent);
+        String dropHint = dropped.isEmpty() ? "" : (" 剔除=" + String.join(",", dropped));
+        if (failNames.isEmpty() && sent > 0) {
+            return ImageSendOutcome.ok(sent, expected, "私信图片成功 sent=" + sent + dropHint);
         }
-        String failHint = failNames.isEmpty() ? "" : (" 失败人=" + String.join(",", failNames));
-        return ImageSendOutcome.fail(sent, expected,
-                "私信图片未全部成功 sent=" + sent + "/" + expected + failHint);
+        if (failNames.isEmpty()) {
+            return ImageSendOutcome.unusable("私信图片无可投递收件人" + dropHint);
+        }
+        ImageSendOutcome bad = ImageSendOutcome.fail(sent, expected,
+                "私信图片未全部成功 sent=" + sent + "/" + expected
+                        + " 失败人=" + String.join(",", failNames) + dropHint);
+        bad.hardFailed = failNames.size();
+        return bad;
     }
 
     /** 重渲染用：把 legacy 物料的仓位/日期叠到明细行（与台账 overlay 同源字段） */
@@ -1515,8 +1571,12 @@ public class FeishuPmcNotifyConfigService {
     @Data
     public static class ImageSendOutcome {
         private boolean ok;
+        /** 没有可投递的人（没有 open_id / open_id 不属于当前应用），不是发送失败 */
+        private boolean unusableOnly;
         private int sent;
         private int expected;
+        /** 真正发送失败的人数；没有 open_id 或跨应用 open_id 不计入 */
+        private int hardFailed;
         private String message;
 
         public static ImageSendOutcome ok(int sent, int expected, String message) {
@@ -1533,8 +1593,34 @@ public class FeishuPmcNotifyConfigService {
             o.ok = false;
             o.sent = sent;
             o.expected = expected;
+            o.hardFailed = Math.max(expected - sent, 1);
             o.message = message;
             return o;
+        }
+
+        public static ImageSendOutcome unusable(String message) {
+            ImageSendOutcome o = new ImageSendOutcome();
+            o.ok = false;
+            o.unusableOnly = true;
+            o.message = message;
+            return o;
+        }
+    }
+
+    @Data
+    public static class DmFanout {
+        private int sent;
+        private int dropped;
+        private int failed;
+        private String droppedDetail = "";
+        private String failedDetail = "";
+
+        static DmFanout hardFail(List<AtMention> recipients, String reason) {
+            DmFanout fan = new DmFanout();
+            int n = recipients == null ? 0 : (int) recipients.stream().filter(m -> m != null).count();
+            fan.failed = Math.max(n, 1);
+            fan.failedDetail = reason == null ? "" : reason;
+            return fan;
         }
     }
 
