@@ -121,7 +121,7 @@ feishu:
       cron: "0 0 9 * * MON-FRI"
     outth-form:
       enabled: ${FEISHU_OUTTH_FORM_NOTIFY_ENABLED:true}
-      form-link-base: ${OUTTH_FORM_LINK_BASE:http://localhost:8091/outTH/}
+      form-link-base: ${OUTTH_FORM_LINK_BASE:http://localhost:8091/main/}
       fail-alert-names: ${FEISHU_OUTTH_FAIL_ALERT_NAMES:赖金荣}
 
 # RD需求汇总：本地写入 BudgetDB 后，把同一批复制到生产 ProjMTR。生产进程里关闭。

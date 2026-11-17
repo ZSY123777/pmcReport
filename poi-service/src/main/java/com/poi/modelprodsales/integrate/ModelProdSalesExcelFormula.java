@@ -397,6 +397,12 @@ public final class ModelProdSalesExcelFormula {
                 + factorOrZero(modulePlantRatioRef) + "))";
     }
 
+    /** 落点周测试不跨比例：{@code MIN(pct0(光%), pct0(模%))}。公式版 C 不使用。 */
+    public static String coveredShareExpr(String opticsPlantRatioRef, String modulePlantRatioRef) {
+        return "MIN((" + factorOrZero(opticsPlantRatioRef) + "),("
+                + factorOrZero(modulePlantRatioRef) + "))";
+    }
+
     /**
      * 投产计划-DP 周值，比例因子为<strong>已拼好的表达式</strong>（跨份额等）。
      */

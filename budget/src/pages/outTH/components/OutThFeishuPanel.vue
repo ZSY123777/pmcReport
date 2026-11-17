@@ -197,7 +197,7 @@
       </el-tab-pane>
 
       <el-tab-pane label="推送记录" name="records">
-        <section class="otn-card">
+        <section class="otn-card otn-records">
           <div class="otn-card-head">
             <div class="otn-filters">
               <el-select v-model="recordsQuery.channel" clearable placeholder="通道" style="width: 140px">
@@ -217,7 +217,8 @@
               <el-button type="primary" :loading="recordsLoading" @click="loadRecords(1)">查询</el-button>
             </div>
           </div>
-          <el-table v-loading="recordsLoading" :data="records" size="small" border>
+          <div class="otn-table-wrap">
+          <el-table v-loading="recordsLoading" :data="records" size="small" border height="100%">
             <el-table-column prop="createdAt" label="入队时间" width="160" />
             <el-table-column prop="channelLabel" label="通道" width="100" />
             <el-table-column prop="eventKey" label="事项" width="110" />
@@ -233,6 +234,7 @@
               </template>
             </el-table-column>
           </el-table>
+          </div>
           <div class="otn-pager">
             <el-pagination
               background
@@ -615,7 +617,24 @@ onMounted(load)
 .otn-head-actions { margin-left: auto; display: flex; gap: 8px; }
 .otn-tabs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .otn-tabs :deep(.el-tabs__header) { margin: 0; padding: 0 12px; }
-.otn-tabs :deep(.el-tabs__content) { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 12px; }
+.otn-tabs :deep(.el-tabs__content) {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px 12px;
+}
+.otn-tabs :deep(.el-tab-pane) {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+.otn-records { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.otn-table-wrap { flex: 1; min-height: 0; }
 .otn-card { min-width: 0; }
 .otn-grid {
   display: grid;

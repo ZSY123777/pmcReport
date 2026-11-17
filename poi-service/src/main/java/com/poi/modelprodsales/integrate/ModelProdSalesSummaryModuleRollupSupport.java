@@ -198,9 +198,23 @@ public final class ModelProdSalesSummaryModuleRollupSupport {
         }
     }
 
-    /** 扫描 Sheet 上各套块起始行（suiteInstanceId → blockStart0） */
-    public static Map<String, Integer> scanSuiteBlockStarts(Sheet sheet) {
-        Map<String, Integer> out = new LinkedHashMap<String, Integer>();
+    /** 一套数据块：键 + 起始行。同键多套都保留，按表上从上到下的顺序。 */
+    public static final class SuiteBlock {
+        public final String key;
+        public final int row0;
+
+        public SuiteBlock(String key, int row0) {
+            this.key = key;
+            this.row0 = row0;
+        }
+    }
+
+    /**
+     * 全部套块，同项目键不合并。
+     * {@link #scanSuiteBlockStarts} 的 Map 同键只留最后一套，集团汇总不能用它配对。
+     */
+    public static java.util.List<SuiteBlock> listSuiteBlocks(Sheet sheet) {
+        java.util.List<SuiteBlock> out = new java.util.ArrayList<SuiteBlock>();
         if (sheet == null) {
             return out;
         }
@@ -209,31 +223,7 @@ public final class ModelProdSalesSummaryModuleRollupSupport {
         int start = ModelProdSalesLayout.ROW_DATA_START - 1;
         int last = sheet.getLastRowNum();
         for (int block = start; block <= last; block += ModelProdSalesLayout.ROWS_PER_BLOCK) {
-            String cat = ModelProdSalesCellReader.read(sheet, block, catCol);
-            boolean looksLikeBlock = false;
-            if (cat != null && !cat.isEmpty()) {
-                String t = cat.trim();
-                for (String label : ModelProdSalesLayout.ITEM_LABELS) {
-                    if (label != null && label.equals(t)) {
-                        looksLikeBlock = true;
-                        break;
-                    }
-                }
-            }
-            if (!looksLikeBlock) {
-                for (int c = 0; c < fixedHeaders.length; c++) {
-                    String h = fixedHeaders[c];
-                    if (h == null || h.isEmpty() || ModelProdSalesLayout.isCategoryHeader(h)) {
-                        continue;
-                    }
-                    String v = ModelProdSalesCellReader.read(sheet, block, c);
-                    if (v != null && !v.isEmpty()) {
-                        looksLikeBlock = true;
-                        break;
-                    }
-                }
-            }
-            if (!looksLikeBlock) {
+            if (!looksLikeSuiteBlock(sheet, block, catCol, fixedHeaders)) {
                 break;
             }
             Map<String, String> fixed = new LinkedHashMap<String, String>();
@@ -249,10 +239,42 @@ public final class ModelProdSalesSummaryModuleRollupSupport {
             }
             String productKey = ModelProdSalesProductKey.of(fixed);
             if (!ModelProdSalesProductKey.isBlank(productKey)) {
-                out.put("pk:" + productKey, Integer.valueOf(block));
+                out.add(new SuiteBlock("pk:" + productKey, block));
             }
         }
         return out;
+    }
+
+    /** 扫描 Sheet 上各套块起始行（同键只保留最后一套，供旧的按键查找）。 */
+    public static Map<String, Integer> scanSuiteBlockStarts(Sheet sheet) {
+        Map<String, Integer> out = new LinkedHashMap<String, Integer>();
+        for (SuiteBlock block : listSuiteBlocks(sheet)) {
+            out.put(block.key, Integer.valueOf(block.row0));
+        }
+        return out;
+    }
+
+    private static boolean looksLikeSuiteBlock(Sheet sheet, int block, int catCol, String[] fixedHeaders) {
+        String cat = ModelProdSalesCellReader.read(sheet, block, catCol);
+        if (cat != null && !cat.isEmpty()) {
+            String t = cat.trim();
+            for (String label : ModelProdSalesLayout.ITEM_LABELS) {
+                if (label != null && label.equals(t)) {
+                    return true;
+                }
+            }
+        }
+        for (int c = 0; c < fixedHeaders.length; c++) {
+            String h = fixedHeaders[c];
+            if (h == null || h.isEmpty() || ModelProdSalesLayout.isCategoryHeader(h)) {
+                continue;
+            }
+            String v = ModelProdSalesCellReader.read(sheet, block, c);
+            if (v != null && !v.isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static int rewriteRow(Sheet summary, int row0, ModelProdSalesColumnMap cols,

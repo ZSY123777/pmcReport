@@ -2229,6 +2229,17 @@ public class OutThServiceImpl implements OutThService {
     }
 
     @Override
+    public void requireSuperAdmin(String username, String denyMessage) {
+        if (s(username).isEmpty()) {
+            throw new IllegalArgumentException("未登录");
+        }
+        if (!isSuperAdmin(username)) {
+            throw new IllegalArgumentException(
+                    denyMessage == null || denyMessage.isBlank() ? "仅超管可操作" : denyMessage);
+        }
+    }
+
+    @Override
     public void requireMaterialAdmin(String username, String denyMessage) {
         if (s(username).isEmpty()) {
             throw new IllegalArgumentException("未登录");

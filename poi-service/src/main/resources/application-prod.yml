@@ -100,7 +100,7 @@ feishu:
   notify:
     link-base: ${FEISHU_NOTIFY_LINK_BASE:https://rdpmc.apps.innolight.com:18888/main/}
     outth-form:
-      form-link-base: ${OUTTH_FORM_LINK_BASE:http://10.162.122.141/outTH/}
+      form-link-base: ${OUTTH_FORM_LINK_BASE:https://rdpmc.apps.innolight.com:18888/main/}
   oauth:
     redirect-uri: ${FEISHU_OAUTH_REDIRECT_URI:https://rdpmc.apps.innolight.com:18888/poi-api/file-vault/auth/feishu/callback}
     frontend-success-url: ${FEISHU_OAUTH_FRONTEND_SUCCESS_URL:https://rdpmc.apps.innolight.com:18888/main/}

@@ -17,7 +17,10 @@ class ModelProdSalesSheetTopTotalSupportTest {
     @Test
     void totalLabel_plantUsesSuffix() {
         assertEquals("Total-1000", ModelProdSalesSheetTopTotalSupport.totalLabel("1000"));
+        assertEquals("Total-深圳厂", ModelProdSalesSheetTopTotalSupport.totalLabel("深圳厂"));
         assertEquals("Total", ModelProdSalesSheetTopTotalSupport.totalLabel("汇总"));
+        assertEquals("Total", ModelProdSalesSheetTopTotalSupport.totalLabel("集团汇总"));
+        assertEquals("Total", ModelProdSalesSheetTopTotalSupport.totalLabel("项目"));
         assertEquals("Total", ModelProdSalesSheetTopTotalSupport.totalLabel(null));
     }
 

@@ -1,6 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -257,7 +258,167 @@ class ModelProdSalesDpTestBcFigure1Test {
         }
     }
 
+    @Test
+    void weekLandingWriter_confirmedSlices_onCycleOnePlusOne() throws Exception {
+        ModelProdSalesLayout.setPeriodAnchor(YearMonth.of(2027, 2));
+        double[] oy = {0.70, 0.80, 0.90, 0.94, 0.70};
+        double[] p30 = {0.30, 0.30, 0.30, 0.30, 0.30};
+        double[] p40 = {0.40, 0.40, 0.40, 0.40, 0.40};
+        double[] p50 = {0.50, 0.50, 0.50, 0.50, 0.50};
+        double[] p60 = {0.60, 0.60, 0.60, 0.60, 0.60};
+        double[] all1 = {1, 1, 1, 1, 1};
+
+        // 例4：光 30/40/30，模只有 2000=100%。销售 27/3/1，周期 1+1 → 跨 27/2/8，不跨 27/2/15
+        try (XSSFWorkbook wb = buildCustomWeeksWorkbook(
+                "5000", WEEK_LABELS, p30, p40, p30, null, all1, null, oy, 1000, 4)) {
+            Map<String, Double> v = landFebruary(wb, "5000");
+            assertEquals(3, v.size(), v.toString());
+            assertEquals(469, v.get("1000@1"), 0.01);
+            assertEquals(556, v.get("2000@2"), 0.01);
+            assertEquals(469, v.get("5000@1"), 0.01);
+            assertTrue(formulaAt(wb, "1000", 1).contains("MAX"));
+            assertTrue(formulaAt(wb, "2000", 2).contains("MIN"));
+        }
+
+        // 图1-乙：模集中在 1000
+        try (XSSFWorkbook wb = buildCustomWeeksWorkbook(
+                "2000", WEEK_LABELS, p30, p40, p30, all1, null, null, oy, 1000, 4)) {
+            Map<String, Double> v = landFebruary(wb, "2000");
+            assertEquals(3, v.size(), v.toString());
+            assertEquals(625, v.get("2000@1"), 0.01);
+            assertEquals(469, v.get("5000@1"), 0.01);
+            assertEquals(417, v.get("1000@2"), 0.01);
+        }
+
+        // 例5：1000 光40模60 只不跨；2000 光60模40 拆成跨 20% + 不跨 40%
+        try (XSSFWorkbook wb = buildCustomWeeksWorkbook(
+                "1000", WEEK_LABELS, p40, p60, null, p60, p40, null, oy, 1000, 4)) {
+            Map<String, Double> v = landFebruary(wb, "1000");
+            assertEquals(3, v.size(), v.toString());
+            assertEquals(556, v.get("1000@2"), 0.01);
+            assertEquals(313, v.get("2000@1"), 0.01);
+            assertEquals(556, v.get("2000@2"), 0.01);
+        }
+
+        // 例6：跨厂周仍 40/60 与 60/40；不跨周光%改成 30/70，模%不变
+        double[] o1000 = {0.40, 0.40, 0.30, 0.30, 0.30};
+        double[] o2000 = {0.60, 0.60, 0.70, 0.70, 0.70};
+        try (XSSFWorkbook wb = buildCustomWeeksWorkbook(
+                "1000", WEEK_LABELS, o1000, o2000, null, p60, p40, null, oy, 1000, 4)) {
+            Map<String, Double> v = landFebruary(wb, "1000");
+            assertEquals(3, v.size(), v.toString());
+            assertEquals(417, v.get("1000@2"), 0.01);
+            assertEquals(313, v.get("2000@1"), 0.01);
+            assertEquals(556, v.get("2000@2"), 0.01);
+        }
+
+        // 例3甲：模整行没有，销售预测（1000），光 1000=100% → 不跨 100%
+        try (XSSFWorkbook wb = buildCustomWeeksWorkbook(
+                "1000", WEEK_LABELS, all1, null, null, null, null, null, oy, 1000, 4)) {
+            Map<String, Double> v = landFebruary(wb, "1000");
+            assertEquals(1, v.size(), v.toString());
+            assertEquals(1389, v.get("1000@2"), 0.01);
+        }
+
+        // 例3乙：模整行没有，销售预测（2000），光只有 1000 → 1000 整笔跨
+        try (XSSFWorkbook wb = buildCustomWeeksWorkbook(
+                "2000", WEEK_LABELS, all1, null, null, null, null, null, oy, 1000, 4)) {
+            Map<String, Double> v = landFebruary(wb, "2000");
+            assertEquals(1, v.size(), v.toString());
+            assertEquals(1563, v.get("1000@1"), 0.01);
+        }
+
+        // 模没有，光 1000=50%、5000=50%，销售厂 5000
+        try (XSSFWorkbook wb = buildCustomWeeksWorkbook(
+                "5000", WEEK_LABELS, p50, null, p50, null, null, null, oy, 1000, 4)) {
+            Map<String, Double> v = landFebruary(wb, "5000");
+            assertEquals(2, v.size(), v.toString());
+            assertEquals(781, v.get("1000@1"), 0.01);
+            assertEquals(694, v.get("5000@2"), 0.01);
+        }
+
+        // 例10：没有光比例
+        try (XSSFWorkbook wb = buildCustomWeeksWorkbook(
+                "1000", WEEK_LABELS, null, null, null, p60, p40, null, oy, 1000, 4)) {
+            Map<String, Double> v = landFebruary(wb, "1000");
+            assertEquals(0, v.size(), v.toString());
+        }
+    }
+
+    @Test
+    void salesWeek_9_1_cycleOnePlusOne_landsAugust_notJuly() {
+        ModelProdSalesLayout.setPeriodAnchor(YearMonth.of(2026, 7));
+        ModelProdSalesWeekAxis axis = ModelProdSalesWeekAxis.of(
+                ModelProdSalesLayout.columnMap(Arrays.asList(Integer.valueOf(2026))));
+        int sales = indexOf(axis, ModelProdSalesLayout.weekHeaderText(2026, 9, 0));
+        int[] back = ModelProdSalesDpWeekLandingWriter.landingBackWeeks(2);
+        assertEquals("26/8/8", axis.weekLabelAt(sales - back[0]));
+        assertEquals("26/8/15", axis.weekLabelAt(sales - back[1]));
+    }
+
     // --- helpers ---
+
+    /** 键：厂@2月周序（0=2/1，1=2/8，2=2/15，3=2/22）。只收录写出了数量缓存的格。 */
+    private static Map<String, Double> landFebruary(XSSFWorkbook projectWb, String salesPlant) throws Exception {
+        Sheet project = projectWb.getSheetAt(0);
+        ModelProdSalesBundleSheetIndex idx = ModelProdSalesBundleSheetIndex.build(project, YEARS);
+        List<ModelProdSalesRecord> plants = plantRecords(salesPlant, true, "1000", "2000", "5000");
+        ModelProdSalesBundleSheetIndex.installDpMultiPlantProducts(plants);
+        ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(YEARS);
+        ModelProdSalesWeekAxis axis = ModelProdSalesWeekAxis.of(cols);
+        Map<String, Double> out = new HashMap<String, Double>();
+        try (XSSFWorkbook outWb = new XSSFWorkbook()) {
+            Sheet outSheet = outWb.createSheet("out");
+            ModelProdSalesStyles styles = new ModelProdSalesStyles(outWb);
+            for (ModelProdSalesRecord plant : plants) {
+                ModelProdSalesExcelFormula.clearRemembered();
+                ModelProdSalesDpWeekLandingWriter.writeMonthWeek(
+                        outSheet, axis, 2, 1, 2027, 2,
+                        cols.monthCol(0, 2),
+                        cols.weekCol(0, 2, 0),
+                        cols.weekCol(0, 2, 3),
+                        styles, true, false,
+                        plant, null, null, null, idx, project, null);
+                Row row = outSheet.getRow(1);
+                for (int w = 0; w < 4; w++) {
+                    Cell cell = row.getCell(cols.weekCol(0, 2, w));
+                    Double n = ModelProdSalesExcelFormula.rememberedNumeric(cell);
+                    if (n != null) {
+                        out.put(plant.getRatio() + "@" + w, n);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static String formulaAt(XSSFWorkbook projectWb, String plantId, int febWeek) throws Exception {
+        Sheet project = projectWb.getSheetAt(0);
+        ModelProdSalesBundleSheetIndex idx = ModelProdSalesBundleSheetIndex.build(project, YEARS);
+        List<ModelProdSalesRecord> plants = plantRecords("5000", true, "1000", "2000", "5000");
+        ModelProdSalesBundleSheetIndex.installDpMultiPlantProducts(plants);
+        ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(YEARS);
+        ModelProdSalesWeekAxis axis = ModelProdSalesWeekAxis.of(cols);
+        ModelProdSalesRecord plant = null;
+        for (ModelProdSalesRecord p : plants) {
+            if (plantId.equals(p.getRatio())) {
+                plant = p;
+            }
+        }
+        try (XSSFWorkbook outWb = new XSSFWorkbook()) {
+            Sheet outSheet = outWb.createSheet("out");
+            ModelProdSalesStyles styles = new ModelProdSalesStyles(outWb);
+            ModelProdSalesExcelFormula.clearRemembered();
+            ModelProdSalesDpWeekLandingWriter.writeMonthWeek(
+                    outSheet, axis, 2, 1, 2027, 2,
+                    cols.monthCol(0, 2),
+                    cols.weekCol(0, 2, 0),
+                    cols.weekCol(0, 2, 3),
+                    styles, true, false,
+                    plant, null, null, null, idx, project, null);
+            return outSheet.getRow(1).getCell(cols.weekCol(0, 2, febWeek)).getCellFormula();
+        }
+    }
 
     private static int roundDp(double salesBase, double oy, double my, double share) {
         return (int) Math.round(salesBase / (oy * my) * share);

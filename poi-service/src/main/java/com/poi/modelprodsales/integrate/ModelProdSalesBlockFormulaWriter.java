@@ -59,9 +59,9 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 
 public final class ModelProdSalesBlockFormulaWriter {
-    /** 第三步投产-DP 测试变体：A 整厂跨；B 两段式×光%；C 两段式剩余落销售厂。 */
+    /** 第三步投产-DP 测试变体：A 整厂跨；B 两段式×光%；C 两段式剩余落销售厂；W 落点周测试（独立写入）。 */
     public enum DpTestVariant {
-        OFF, A, B, C
+        OFF, A, B, C, W
     }
 
     private static final ThreadLocal<DpTestVariant> DP_TEST_VARIANT = new ThreadLocal<DpTestVariant>();
@@ -187,7 +187,7 @@ public final class ModelProdSalesBlockFormulaWriter {
 
     private static void writeMonthAndWeekColumns(Sheet sheet, ModelProdSalesColumnMap cols, ModelProdSalesWeekAxis weekAxis, int excelRow, int itemIdx, ModelProdSalesStyles styles, boolean formulaMode, boolean accent, int blockStartRow0, ModelProdSalesRecord record, ModelProdSalesSheetLayout salesForecastLayout, Sheet salesForecastSheet, ModelProdSalesSalesForecastIndex salesForecastIndex, List<Integer> sfMatchRows, List<Integer> pmcMatchRows, ModelProdSalesPlantMasterLayout plantMasterLayout, Sheet plantMasterSheet, ModelProdSalesPlantMasterIndex plantMasterIndex, ModelProdSalesYieldCycleLayout yieldCycleLayout, Sheet yieldCycleSheet, ModelProdSalesYieldCycleIndex yieldCycleIndex, ModelProdSalesYieldCycleProcessIndex yieldProcessIndex, ModelProdSalesBundleSheetIndex bundleIndex, Sheet bundleSheet, boolean useBundle, ModelProdSalesSummarySalesIndex summarySalesIndex) {
         if (ModelProdSalesBlockFormulaWriter.isEmptyItem(itemIdx)) {
-            ModelProdSalesBlockFormulaWriter.writeEmptyMonthWeeks(sheet, cols, excelRow, styles, accent);
+            ModelProdSalesBlockFormulaWriter.writeEmptyMonthWeeks(sheet, cols, excelRow, styles, accent, formulaMode);
             return;
         }
         List years = cols.getYears();
@@ -207,11 +207,11 @@ public final class ModelProdSalesBlockFormulaWriter {
                     continue;
                 }
                 if (itemIdx == 1) {
-                    // PMC回复出货：周先落 0（可手填），月 = SUM(四周)（避免 month↔week 环引用）
+                    // PMC回复出货：周先落公式 0（可手填），月 = SUM(四周)（避免 month↔week 环引用）
                     for (int wc = weekColFirst; wc <= weekColLast; ++wc) {
                         Cell weekCell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, wc);
                         weekCell.setCellStyle(styles.periodNumeric(accent));
-                        ModelProdSalesBlockFormulaWriter.writeDashZero(weekCell);
+                        ModelProdSalesBlockFormulaWriter.writePlaceholderWeek(weekCell, formulaMode);
                     }
                     Cell monthCell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, monthCol);
                     monthCell.setCellStyle(styles.periodNumeric(accent));
@@ -222,7 +222,9 @@ public final class ModelProdSalesBlockFormulaWriter {
                 }
                 if (itemIdx == 2) {
                     DpTestVariant dpVar = getDpTestVariant();
-                    if (dpVar == DpTestVariant.B || dpVar == DpTestVariant.C) {
+                    if (dpVar == DpTestVariant.W) {
+                        ModelProdSalesDpWeekLandingWriter.writeMonthWeek(sheet, weekAxis, excelRow, blockStartRow0, year, month, monthCol, weekColFirst, weekColLast, styles, formulaMode, accent, record, yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, (ModelProdSalesBundleSheetIndex)(useBundle ? bundleIndex : null), bundleSheet, summarySalesIndex);
+                    } else if (dpVar == DpTestVariant.B || dpVar == DpTestVariant.C) {
                         ModelProdSalesBlockFormulaWriter.writeDpPlanMonthWeekTestBC(sheet, weekAxis, excelRow, blockStartRow0, year, month, monthCol, weekColFirst, weekColLast, styles, formulaMode, accent, record, yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, (ModelProdSalesBundleSheetIndex)(useBundle ? bundleIndex : null), bundleSheet, summarySalesIndex, dpVar == DpTestVariant.C);
                     } else if (dpVar == DpTestVariant.A) {
                         ModelProdSalesBlockFormulaWriter.writeDpPlanMonthWeekTest(sheet, weekAxis, excelRow, blockStartRow0, year, month, monthCol, weekColFirst, weekColLast, styles, formulaMode, accent, record, yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, (ModelProdSalesBundleSheetIndex)(useBundle ? bundleIndex : null), bundleSheet, summarySalesIndex);
@@ -415,7 +417,7 @@ public final class ModelProdSalesBlockFormulaWriter {
     /**
      * 模块-产能等手填项：周格先落 0（显示「-」），月列 = SUM(四周)。
      */
-    private static void writeEmptyMonthWeeks(Sheet sheet, ModelProdSalesColumnMap cols, int excelRow, ModelProdSalesStyles styles, boolean accent) {
+    private static void writeEmptyMonthWeeks(Sheet sheet, ModelProdSalesColumnMap cols, int excelRow, ModelProdSalesStyles styles, boolean accent, boolean formulaMode) {
         List years = cols.getYears();
         for (int yearIdx = 0; yearIdx < years.size(); ++yearIdx) {
             for (int month = 1; month <= 12; ++month) {
@@ -425,7 +427,7 @@ public final class ModelProdSalesBlockFormulaWriter {
                 for (int wc = weekColFirst; wc <= weekColLast; ++wc) {
                     Cell weekCell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, wc);
                     weekCell.setCellStyle(styles.periodNumeric(accent));
-                    ModelProdSalesBlockFormulaWriter.writeDashZero(weekCell);
+                    ModelProdSalesBlockFormulaWriter.writePlaceholderWeek(weekCell, formulaMode);
                 }
                 Cell monthCell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, monthCol);
                 monthCell.setCellStyle(styles.periodNumeric(accent));
@@ -799,7 +801,7 @@ public final class ModelProdSalesBlockFormulaWriter {
      * DP 测试版：先按 W_cross 比例判跨厂再定落点；数量式同 {@link ModelProdSalesExcelFormula#safeDpPlanWeek}；
      * 光学良率/光学厂别取<strong>落周</strong>；模块良率取销售周往前 |模周期|；销售取销售源周。
      */
-    private static void writeDpPlanMonthWeekTest(
+    static void writeDpPlanMonthWeekTest(
             Sheet sheet, ModelProdSalesWeekAxis weekAxis, int excelRow, int blockStartRow0,
             int year, int month, int monthCol, int weekColFirst, int weekColLast,
             ModelProdSalesStyles styles, boolean formulaMode, boolean accent,
@@ -1544,7 +1546,7 @@ public final class ModelProdSalesBlockFormulaWriter {
         for (int wc = weekColFirst; wc <= weekColLast; ++wc) {
             Cell weekCell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, wc);
             weekCell.setCellStyle(styles.periodNumeric(accent));
-            ModelProdSalesBlockFormulaWriter.writeDashZero(weekCell);
+            ModelProdSalesBlockFormulaWriter.writePlaceholderWeek(weekCell, formulaMode);
         }
         Cell monthCell = ModelProdSalesBlockFormulaWriter.getOrCreateCell(sheet, excelRow - 1, monthCol);
         monthCell.setCellStyle(styles.periodNumeric(accent));
@@ -1571,7 +1573,7 @@ public final class ModelProdSalesBlockFormulaWriter {
                     if (dc.isMonth()) {
                         continue;
                     }
-                    ModelProdSalesBlockFormulaWriter.writeDashZero(cell);
+                    ModelProdSalesBlockFormulaWriter.writePlaceholderWeek(cell, formulaMode);
                 }
                 for (ModelProdSalesBundleAlignedLayout.DynCol dc : aligned.dynCols()) {
                     if (!dc.isMonth()) {
@@ -1598,7 +1600,7 @@ public final class ModelProdSalesBlockFormulaWriter {
                     if (dc.isMonth()) {
                         continue;
                     }
-                    ModelProdSalesBlockFormulaWriter.writeDashZero(cell);
+                    ModelProdSalesBlockFormulaWriter.writePlaceholderWeek(cell, formulaMode);
                 }
                 for (ModelProdSalesBundleAlignedLayout.DynCol dc : aligned.dynCols()) {
                     if (!dc.isMonth()) {
@@ -1671,9 +1673,13 @@ public final class ModelProdSalesBlockFormulaWriter {
         if (itemIdx == ModelProdSalesLayout.ITEM_DP_PLAN) {
             DpTestVariant dpVar = getDpTestVariant();
             String formula;
-            if (dpVar == DpTestVariant.B || dpVar == DpTestVariant.C) {
+            if (dpVar == DpTestVariant.W) {
+                formula = ModelProdSalesDpWeekLandingWriter.alignedFormula(
+                        weekAxis, blockStartRow0, dc, record, bundle, bundleSheet);
+            } else if (dpVar == DpTestVariant.B || dpVar == DpTestVariant.C) {
                 formula = ModelProdSalesBlockFormulaWriter.alignedDpPlanFormulaTestBC(
-                        weekAxis, blockStartRow0, dc, record, bundle, bundleSheet, dpVar == DpTestVariant.C);
+                        weekAxis, blockStartRow0, dc, record, bundle, bundleSheet,
+                        dpVar == DpTestVariant.C);
             } else if (dpVar == DpTestVariant.A) {
                 formula = ModelProdSalesBlockFormulaWriter.alignedDpPlanFormulaTest(
                         weekAxis, blockStartRow0, dc, record, bundle, bundleSheet);
@@ -1887,7 +1893,7 @@ public final class ModelProdSalesBlockFormulaWriter {
     }
 
     /** 对齐布局下的 DP 测试版（定周/取周同 writeDpPlanMonthWeekTest）。 */
-    private static String alignedDpPlanFormulaTest(ModelProdSalesWeekAxis weekAxis, int blockStartRow0,
+    static String alignedDpPlanFormulaTest(ModelProdSalesWeekAxis weekAxis, int blockStartRow0,
                                                   ModelProdSalesBundleAlignedLayout.DynCol dc,
                                                   ModelProdSalesRecord record,
                                                   ModelProdSalesBundleSheetIndex bundle,
@@ -2053,6 +2059,15 @@ public final class ModelProdSalesBlockFormulaWriter {
     private static void writeDashZero(Cell cell) {
         // 数值 0 + 千分格式 #,##0;-#,##0;"-" → 显示「-」；避免文本「-」被汇总公式相加成 #VALUE!
         cell.setCellValue(0);
+    }
+
+    /** 公式版占位周：写成公式 0，显示仍是「-」。瓶颈物料周不走这里。 */
+    private static void writePlaceholderWeek(Cell cell, boolean formulaMode) {
+        if (formulaMode) {
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, "0");
+            return;
+        }
+        writeDashZero(cell);
     }
 
     private static Cell getOrCreateCell(Sheet sheet, int rowIdx, int col) {

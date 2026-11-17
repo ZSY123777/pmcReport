@@ -777,6 +777,8 @@ public final class ModelProdSalesConstants {
     public static final String MODE_FORMULA_DP_TEST_B = "formula-dp-test-b";
     /** 第三步「投产-DP测试C」：两段式，剩余 R×100% 仅销售预测厂 */
     public static final String MODE_FORMULA_DP_TEST_C = "formula-dp-test-c";
+    /** 第三步「落点周测试」：Sheet 与比例同 C，只改投产-DP 落点周 */
+    public static final String MODE_FORMULA_DP_TEST_WEEK = "formula-dp-test-week";
 
     public static boolean isFormulaDpTestMode(String mode) {
         if (mode == null) {
@@ -802,9 +804,18 @@ public final class ModelProdSalesConstants {
         return MODE_FORMULA_DP_TEST_C.equalsIgnoreCase(m) || "dp-test-c".equalsIgnoreCase(m);
     }
 
-    /** A/B/C 任一测试版 */
+    public static boolean isFormulaDpTestWeekMode(String mode) {
+        if (mode == null) {
+            return false;
+        }
+        String m = mode.trim();
+        return MODE_FORMULA_DP_TEST_WEEK.equalsIgnoreCase(m) || "dp-test-week".equalsIgnoreCase(m);
+    }
+
+    /** A/B/C/落点周 任一测试版 */
     public static boolean isAnyFormulaDpTestMode(String mode) {
-        return isFormulaDpTestMode(mode) || isFormulaDpTestBMode(mode) || isFormulaDpTestCMode(mode);
+        return isFormulaDpTestMode(mode) || isFormulaDpTestBMode(mode) || isFormulaDpTestCMode(mode)
+                || isFormulaDpTestWeekMode(mode);
     }
 
     public static boolean isDataMode(String mode) {

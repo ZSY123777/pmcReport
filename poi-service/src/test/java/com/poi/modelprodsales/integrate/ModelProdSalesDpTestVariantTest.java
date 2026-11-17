@@ -19,7 +19,9 @@ class ModelProdSalesDpTestVariantTest {
         assertTrue(ModelProdSalesConstants.isFormulaDpTestMode("DP-TEST"));
         assertTrue(ModelProdSalesConstants.isFormulaDpTestBMode("formula-dp-test-b"));
         assertTrue(ModelProdSalesConstants.isFormulaDpTestCMode("formula-dp-test-c"));
+        assertTrue(ModelProdSalesConstants.isFormulaDpTestWeekMode("formula-dp-test-week"));
         assertTrue(ModelProdSalesConstants.isAnyFormulaDpTestMode("formula-dp-test-b"));
+        assertTrue(ModelProdSalesConstants.isAnyFormulaDpTestMode("formula-dp-test-week"));
         assertFalse(ModelProdSalesConstants.isFormulaDpTestMode("formula"));
         assertFalse(ModelProdSalesConstants.isFormulaDpTestBMode("formula-dp-test"));
         assertFalse(ModelProdSalesConstants.isDataMode("formula-dp-test"));
@@ -32,6 +34,7 @@ class ModelProdSalesDpTestVariantTest {
         assertTrue(ModelProdSalesDownloadFileNames.forFormulaDpTest(ym).contains("DP测试A"));
         assertTrue(ModelProdSalesDownloadFileNames.forFormulaDpTestB(ym).contains("DP测试B"));
         assertTrue(ModelProdSalesDownloadFileNames.forFormulaDpTestC(ym).contains("DP测试C"));
+        assertTrue(ModelProdSalesDownloadFileNames.forFormulaDpTestWeek(ym).contains("DP落点周测试"));
     }
 
     @Test
@@ -75,6 +78,12 @@ class ModelProdSalesDpTestVariantTest {
                     ModelProdSalesBlockFormulaWriter.DpTestVariant.C);
             assertEquals(ModelProdSalesBlockFormulaWriter.DpTestVariant.C,
                     ModelProdSalesBlockFormulaWriter.getDpTestVariant());
+            ModelProdSalesBlockFormulaWriter.setDpTestVariant(
+                    ModelProdSalesBlockFormulaWriter.DpTestVariant.W);
+            assertEquals(ModelProdSalesBlockFormulaWriter.DpTestVariant.W,
+                    ModelProdSalesBlockFormulaWriter.getDpTestVariant());
+            assertEquals(2, ModelProdSalesDpWeekLandingWriter.landingBackWeeks(1)[0]);
+            assertEquals(1, ModelProdSalesDpWeekLandingWriter.landingBackWeeks(1)[1]);
         } finally {
             ModelProdSalesBlockFormulaWriter.clearDpTestVariant();
         }

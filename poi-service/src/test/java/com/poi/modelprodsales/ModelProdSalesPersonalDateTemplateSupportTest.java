@@ -177,7 +177,7 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
     }
 
     @Test
-    void unmatchedPcsProjectStillWrittenWithWarning() throws Exception {
+    void unmatchedPcsProjectStillWrittenWithoutWarning() throws Exception {
         byte[] masterMatched = buildMaster("P001");
         byte[] masterMiss = buildMaster("P999");
         // 合并两行主数据
@@ -190,9 +190,8 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
                 ModelProdSalesPersonalDateTemplateSupport.buildDateTemplateFromMasterRows(
                         rows, pcs, null, YearMonth.of(2026, 7));
 
-        assertEquals(List.of("P999"), built.getUnmatchedProjectCodes());
-        assertTrue(built.getWarningMessage().contains("P999"));
-        assertTrue(built.getWarningMessage().contains("模板已生成"));
+        assertTrue(built.getUnmatchedProjectCodes().isEmpty());
+        assertNull(built.getWarningMessage());
 
         int setSize = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
         try (Workbook wb = new XSSFWorkbook(new java.io.ByteArrayInputStream(built.getBytes()))) {

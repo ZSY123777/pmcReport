@@ -121,6 +121,11 @@ public final class ModelProdSalesDownloadFileNames {
         return "产销_公式_DP测试C_" + periodStamp(period) + ".xlsx";
     }
 
+    /** 第三步 · 落点周测试（Sheet 与比例同 C，文件名分开） */
+    public static String forFormulaDpTestWeek(YearMonth period) {
+        return "产销_公式_DP落点周测试_" + periodStamp(period) + ".xlsx";
+    }
+
     /** 第三/四/五步 · 数据版（含生成下月） */
     public static String forData(YearMonth period) {
         return "产销_数据_" + periodStamp(period) + ".xlsx";

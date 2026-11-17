@@ -96,11 +96,22 @@ public final class ModelProdSalesRollupEngine {
                 ensureGroupSummarySheet(output, warnings);
                 dropLegacySummaryAndPcsDetail(output);
                 orderSheets(output);
-                applyStandardHeaderAndViews(output, period);
-                // 集团汇总：叠表后重写 Total 范围 / 只要月度；公式·纯数据均保留活公式
-                Sheet groupSheet = output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
-                if (groupSheet != null) {
-                    ModelProdSalesGroupSummarySupport.finalizeExisting(groupSheet);
+                // 表头和集团汇总月公式都按本次汇总月份，不用当天日期，避免列对错
+                java.time.YearMonth savedAnchor = ModelProdSalesLayout.periodAnchor();
+                ModelProdSalesLayout.setPeriodAnchor(period);
+                try {
+                    applyStandardHeaderAndViews(output, period);
+                    // 集团汇总：叠表后按套顺序重写厂别 SUM；公式·纯数据均保留活公式
+                    Sheet groupSheet = output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+                    if (groupSheet != null) {
+                        ModelProdSalesGroupSummarySupport.finalizeExisting(groupSheet);
+                    }
+                } finally {
+                    if (savedAnchor != null) {
+                        ModelProdSalesLayout.setPeriodAnchor(savedAnchor);
+                    } else {
+                        ModelProdSalesLayout.clearPeriodAnchor();
+                    }
                 }
                 ModelProdSalesSheetTabColors.applyProjectAndSummary(output);
                 ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(output);

@@ -1174,29 +1174,35 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         String periodKey = ModelProdSalesPersonalCollectSupport.periodKey(ym);
         String periodLabel = ModelProdSalesPersonalCollectSupport.periodVersionLabel(ym);
         List<Integer> yearList = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(ym);
-        ModelProdSalesBlockFormulaWriter.DpTestVariant dpVariant = ModelProdSalesConstants.isFormulaDpTestCMode(mode)
+        ModelProdSalesBlockFormulaWriter.DpTestVariant dpVariant = ModelProdSalesConstants.isFormulaDpTestWeekMode(mode)
+                ? ModelProdSalesBlockFormulaWriter.DpTestVariant.W
+                : (ModelProdSalesConstants.isFormulaDpTestCMode(mode)
                 ? ModelProdSalesBlockFormulaWriter.DpTestVariant.C
                 : (ModelProdSalesConstants.isFormulaDpTestBMode(mode)
                         ? ModelProdSalesBlockFormulaWriter.DpTestVariant.B
                         : (ModelProdSalesConstants.isFormulaDpTestMode(mode)
                                 ? ModelProdSalesBlockFormulaWriter.DpTestVariant.A
-                                : ModelProdSalesBlockFormulaWriter.DpTestVariant.OFF));
+                                : ModelProdSalesBlockFormulaWriter.DpTestVariant.OFF)));
         boolean dpTest = dpVariant != ModelProdSalesBlockFormulaWriter.DpTestVariant.OFF;
         boolean formulaMode = !ModelProdSalesConstants.isDataMode(mode);
-        String modeKey = dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.C
+        String modeKey = dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.W
+                ? ModelProdSalesConstants.MODE_FORMULA_DP_TEST_WEEK
+                : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.C
                 ? ModelProdSalesConstants.MODE_FORMULA_DP_TEST_C
                 : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.B
                         ? ModelProdSalesConstants.MODE_FORMULA_DP_TEST_B
                         : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.A
                                 ? ModelProdSalesConstants.MODE_FORMULA_DP_TEST
-                                : (formulaMode ? "formula" : "data")));
-        String runningName = periodKey + (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.C
+                                : (formulaMode ? "formula" : "data"))));
+        String runningName = periodKey + (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.W
+                ? " 落点周测试生成中…"
+                : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.C
                 ? " DP测试C生成中…"
                 : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.B
                         ? " DP测试B生成中…"
                         : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.A
                                 ? " DP测试A生成中…"
-                                : (formulaMode ? " 公式版生成中…" : " 数据版生成中…"))));
+                                : (formulaMode ? " 公式版生成中…" : " 数据版生成中…")))));
         String jobId = ModelProdSalesFinalGenerateGuard.begin(
                 ModelProdSalesFinalGenerateGuard.KIND_EXPORT_FINAL, actor, modeKey, periodKey, runningName);
         try {
@@ -1263,7 +1269,10 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                     .replace(".xlsx", "") + "_生成产销表.xlsx";
             String outNameOverride = null;
             String modeLabelOverride = null;
-            if (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.C) {
+            if (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.W) {
+                outNameOverride = ModelProdSalesDownloadFileNames.forFormulaDpTestWeek(ym);
+                modeLabelOverride = "公式版·落点周测试";
+            } else if (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.C) {
                 outNameOverride = ModelProdSalesDownloadFileNames.forFormulaDpTestC(ym);
                 modeLabelOverride = "公式版·DP测试C";
             } else if (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.B) {

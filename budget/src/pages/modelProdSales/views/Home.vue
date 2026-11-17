@@ -263,6 +263,15 @@
                     >
                       表头
                     </button>
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--soft mps-title-side-btn"
+                      :disabled="!authenticated || backendOnline === false"
+                      :title="historyRows.length ? `共 ${historyRows.length} 条生成记录` : '记录'"
+                      @click="openExportHistoryDrawer"
+                    >
+                      记录
+                    </button>
                   </div>
                 </div>
                 <div class="mps-action-list">
@@ -274,6 +283,17 @@
                       @click="exportFinal('formula-dp-test-c')"
                     >
                       {{ exportBusyLabel('formula-dp-test-c') }}
+                    </button>
+                  </div>
+                  <div class="mps-action-row">
+                    <button
+                      type="button"
+                      class="paper-btn paper-btn--ghost mps-head-btn"
+                      :disabled="!canExport"
+                      title="Sheet 和比例与公式版相同，只改投产-DP 落点周"
+                      @click="exportFinal('formula-dp-test-week')"
+                    >
+                      {{ exportBusyLabel('formula-dp-test-week') }}
                     </button>
                   </div>
                   <div class="mps-action-row">
@@ -1011,6 +1031,15 @@
                 type="button"
                 class="paper-btn paper-btn--ghost"
                 :disabled="!canExport"
+                title="Sheet 和比例与公式版相同，只改投产-DP 落点周"
+                @click="exportFinal('formula-dp-test-week')"
+              >
+                {{ exportBusyLabel('formula-dp-test-week') }}
+              </button>
+              <button
+                type="button"
+                class="paper-btn paper-btn--ghost"
+                :disabled="!canExport"
                 @click="exportFinal('data')"
               >
                 {{ exportBusyLabel('data') }}
@@ -1226,6 +1255,76 @@
         </div>
       </el-drawer>
 
+      <el-drawer
+        v-model="exportHistoryVisible"
+        class="mps-flow-drawer"
+        modal-class="mps-flow-drawer-modal"
+        direction="rtl"
+        size="56%"
+        title="生成产销表 · 记录"
+        append-to-body
+        destroy-on-close
+        :z-index="MPS_DRAWER_Z"
+      >
+        <div class="mps-drawer-body paper-input">
+          <p class="mps-drawer-lead">
+            已生成的产销表，含各月的公式版、数据版和落点周测试。可下载；已确认的来源须先取消确认才能删除。
+          </p>
+          <el-table
+            border
+            v-loading="historyLoading"
+            class="paper-table mps-drawer-table"
+            size="small"
+            :height="drawerTableHeight"
+            :data="exportHistoryRows"
+            :row-class-name="historyRowClassName"
+            empty-text="暂无生成记录"
+          >
+            <el-table-column label="操作" width="168" align="left">
+              <template #default="{ row }">
+                <div class="mps-row-ops">
+                  <button
+                    type="button"
+                    class="paper-btn paper-btn--soft mps-row-btn"
+                    :disabled="isRunningHistoryRow(row)"
+                    :title="isRunningHistoryRow(row) ? '生成中，完成后可下载' : '下载'"
+                    @click="downloadMetaFile(row)"
+                  >
+                    下载
+                  </button>
+                  <button
+                    type="button"
+                    class="paper-btn paper-btn--ghost mps-row-btn mps-row-btn--danger"
+                    :disabled="!canDeleteConfirmedSourceRow(row) || isRunningHistoryRow(row)"
+                    :title="deleteConfirmedSourceTitle(row)"
+                    @click="deleteUploadedMeta(row, 'history')"
+                  >
+                    删除
+                  </button>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="upload_time" label="生成时间" width="176" show-overflow-tooltip>
+              <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
+            </el-table-column>
+            <el-table-column label="月版本" width="140" show-overflow-tooltip>
+              <template #default="{ row }">{{ periodLabelOf(row.period || row.sheet_name) }}</template>
+            </el-table-column>
+            <el-table-column prop="mode_label" label="类型" width="120" align="center">
+              <template #default="{ row }">
+                <span class="mps-type-chip" :class="historyTypeChipClass(row)">{{ historyTypeLabel(row) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="uploader_username" label="生成人" width="110" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.uploader_username || '—' }}</template>
+            </el-table-column>
+            <el-table-column prop="file_name" label="文件名" min-width="220" show-overflow-tooltip />
+            <el-table-column prop="file_id" label="文件 ID" width="100" align="center">
+              <template #default="{ row }">{{ row.file_id || '—' }}</template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </el-drawer>
 
       <el-dialog
         v-model="stepHeadersVisible"
@@ -2275,6 +2374,7 @@ const genTemplateAggregate = ref(false)
 const genTemplateAfterUpload = ref(false)
 const pendingGenMasterFileId = ref(null)
 const masterHistoryVisible = ref(false)
+const exportHistoryVisible = ref(false)
 const genDialogInputRef = ref(null)
 const genDialogPeriod = ref(currentPeriodValue())
 const genDialogFile = ref(null)
@@ -2346,6 +2446,7 @@ function dpExportModeLabel(mode) {
   if (mode === 'formula-dp-test') return '投产-DP测试A'
   if (mode === 'formula-dp-test-b') return '投产-DP测试B'
   if (mode === 'formula-dp-test-c') return '公式版'
+  if (mode === 'formula-dp-test-week') return '落点周测试'
   return '公式版'
 }
 
@@ -2361,6 +2462,7 @@ const exportProgressText = computed(() => {
   if (exporting.value && exportMode.value === 'formula-dp-test') return '正在生成投产-DP测试A…'
   if (exporting.value && exportMode.value === 'formula-dp-test-b') return '正在生成投产-DP测试B…'
   if (exporting.value && exportMode.value === 'formula-dp-test-c') return '正在生成公式版…'
+  if (exporting.value && exportMode.value === 'formula-dp-test-week') return '正在生成落点周测试…'
   if (exporting.value) return '正在生成公式版…'
   return '处理中…'
 })
@@ -2376,6 +2478,7 @@ function exportBusyLabel(mode) {
   if (mode === 'formula-dp-test') return '投产-DP测试A'
   if (mode === 'formula-dp-test-b') return '投产-DP测试B'
   if (mode === 'formula-dp-test-c') return '公式版'
+  if (mode === 'formula-dp-test-week') return '落点周测试'
   return '公式版'
 }
 
@@ -3836,6 +3939,26 @@ function openMasterHistoryDrawer() {
   masterHistoryVisible.value = true
 }
 
+const exportHistoryRows = computed(() => {
+  return [...(historyRows.value || [])].sort((a, b) => {
+    const ta = String(a?.upload_time || '')
+    const tb = String(b?.upload_time || '')
+    return tb.localeCompare(ta)
+  })
+})
+
+async function openExportHistoryDrawer() {
+  exportHistoryVisible.value = true
+  if (!authenticated.value || backendOnline.value === false) {
+    return
+  }
+  try {
+    await refreshStepExport()
+  } catch {
+    // 列表打不开时仍保留已加载的记录
+  }
+}
+
 function openGenerateTemplateAfterUpload(meta) {
   pendingGenMasterFileId.value = meta?.file_id || null
   genTemplateAggregate.value = false
@@ -4574,30 +4697,16 @@ async function confirmGenerateTemplate() {
       : aggregateAll
         ? '汇总版产销数据模板'
         : '产销数据模板'
-    const warn = dl && typeof dl.warning === 'string' ? dl.warning.trim() : ''
-    if (warn) {
-      await ElMessageBox.alert(
-        `「${label}」${kind}已生成并下载。\n\n${warn}`,
-        '已生成（有提醒）',
-        {
-          type: 'warning',
-          confirmButtonText: '知道了',
-          customClass: 'mps-export-success-box',
-          zIndex: MPS_MSGBOX_Z
-        }
-      )
-    } else {
-      await ElMessageBox.alert(
-        `「${label}」${kind}已生成成功，并且已经下载。`,
-        '已生成成功',
-        {
-          type: 'success',
-          confirmButtonText: '知道了',
-          customClass: 'mps-export-success-box',
-          zIndex: MPS_MSGBOX_Z
-        }
-      )
-    }
+    await ElMessageBox.alert(
+      `「${label}」${kind}已生成成功，并且已经下载。`,
+      '已生成成功',
+      {
+        type: 'success',
+        confirmButtonText: '知道了',
+        customClass: 'mps-export-success-box',
+        zIndex: MPS_MSGBOX_Z
+      }
+    )
   } catch (error) {
     mpsTip('error', error.message || '生成产销数据模板失败')
   } finally {

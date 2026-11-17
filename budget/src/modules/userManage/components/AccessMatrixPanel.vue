@@ -471,17 +471,10 @@ const roleMenuDirty = computed(() =>
 )
 
 const userRoleDirty = computed(() => {
+  // 只比较矩阵里能改的人。账号已删除、改名留下的旧用户名，或超管不在名单里时，
+  // 库里残留的角色绑定不是这次编辑，不能当成未保存。
   const users = userRows.value.filter((u) => !u.isManager)
-  if (users.some((u) => !sameIdList(u.roleIds, baselineUserRoles.value.get(u.username) || []))) {
-    return true
-  }
-  for (const [username] of baselineUserRoles.value) {
-    if (!users.some((u) => u.username === username)) {
-      // 基线里有、当前无绑定的用户：若基线非空则算脏（一般不会）
-      if ((baselineUserRoles.value.get(username) || []).length) return true
-    }
-  }
-  return false
+  return users.some((u) => !sameIdList(u.roleIds, baselineUserRoles.value.get(u.username) || []))
 })
 
 const viewAllDirty = computed(() => !sameKeyList(viewAllNames.value, baselineViewAll.value))
@@ -490,17 +483,23 @@ const anyDirty = computed(() => roleMenuDirty.value || userRoleDirty.value || vi
 
 function onToggleRolePage(role, pageKey, on) {
   if (!role?.id || savingRoleMenu.value) return
+  const has = (role.pageKeys || []).includes(pageKey)
+  const want = on === true || on === 1 || on === 'true'
+  if (has === want) return
   const next = new Set(role.pageKeys || [])
-  if (on) next.add(pageKey)
+  if (want) next.add(pageKey)
   else next.delete(pageKey)
   role.pageKeys = [...next]
 }
 
 function onToggleUserRole(user, roleId, on) {
   if (!user?.username || user.isManager || savingUserRoles.value) return
-  const next = new Set((user.roleIds || []).map(Number))
   const id = Number(roleId)
-  if (on) next.add(id)
+  const has = (user.roleIds || []).some((item) => Number(item) === id)
+  const want = on === true || on === 1 || on === 'true'
+  if (has === want) return
+  const next = new Set((user.roleIds || []).map(Number))
+  if (want) next.add(id)
   else next.delete(id)
   const ids = [...next]
   user.roleIds = ids
@@ -753,12 +752,14 @@ async function reloadViewAll() {
 function toggleViewAll(row, on) {
   const name = String(row?.username || '').trim()
   if (!name || viewAllSaving.value) return
-  if (name.toLowerCase() === currentUsername.value.toLowerCase() && !on) {
+  const want = on === true || on === 1 || on === 'true'
+  if (name.toLowerCase() === currentUsername.value.toLowerCase() && !want) {
     ElMessage.warning('不能关掉自己')
     return
   }
+  if (viewAllNameSet.value.has(name.toLowerCase()) === want) return
   const next = new Set(viewAllNames.value.map((item) => String(item || '').trim()).filter(Boolean))
-  if (on) next.add(name)
+  if (want) next.add(name)
   else next.delete(name)
   if (currentUsername.value) next.add(currentUsername.value)
   viewAllNames.value = [...next]

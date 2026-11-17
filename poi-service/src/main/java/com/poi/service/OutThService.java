@@ -175,8 +175,11 @@ public interface OutThService {
     /** 全局操作记录（新增/修改/删除等）；仅物料管理员 */
     List<Map<String, Object>> listRecentOpLogs(String keyword, Integer limit, String username);
 
-    /** 物料管理员（含超级管理员）校验，供页内飞书通知等入口复用 */
+    /** 物料管理员（含超级管理员）校验 */
     void requireMaterialAdmin(String username, String denyMessage);
+
+    /** 权限矩阵「超管」校验，供飞书通知等仅超管入口复用 */
+    void requireSuperAdmin(String username, String denyMessage);
 
     Map<String, Object> listFormNoTrace(Long formId);
 

@@ -539,9 +539,75 @@
                     推送记录
                   </div>
                   <div class="bn-help" style="margin-top: 4px">
-                    外发泰国的推送记录已改到外发泰国页面左侧「飞书通知 → 推送记录」。
+                    群文本、群图片、私信都在这张表里。按通道、状态、单号筛选。
                   </div>
                 </div>
+                <el-button type="primary" :loading="recordsLoading" @click="loadRecords(1)">刷新</el-button>
+              </div>
+              <div class="bn-records-filters">
+                <el-select v-model="recordsQuery.channel" clearable placeholder="通道" style="width: 150px">
+                  <el-option label="群文本" value="group_text" />
+                  <el-option label="群图片" value="image" />
+                  <el-option label="私信文本" value="dm" />
+                  <el-option label="创建人私信" value="dm_creator" />
+                  <el-option label="物料管理员私信" value="dm_admin" />
+                  <el-option label="私信图片" value="dm_image" />
+                </el-select>
+                <el-select v-model="recordsQuery.status" clearable placeholder="状态" style="width: 120px">
+                  <el-option label="待发送" value="pending" />
+                  <el-option label="发送中" value="sending" />
+                  <el-option label="成功" value="sent" />
+                  <el-option label="失败" value="failed" />
+                </el-select>
+                <el-input
+                  v-model="recordsQuery.formNo"
+                  clearable
+                  placeholder="单号"
+                  style="width: 180px"
+                  @keyup.enter="loadRecords(1)"
+                />
+                <el-button type="primary" :loading="recordsLoading" @click="loadRecords(1)">查询</el-button>
+              </div>
+              <el-table
+                v-loading="recordsLoading"
+                :data="recordsList"
+                size="small"
+                border
+                stripe
+                class="bn-table"
+                empty-text="暂无推送记录"
+              >
+                <el-table-column prop="createdAt" label="入队时间" width="168" />
+                <el-table-column prop="channelLabel" label="通道" width="120" />
+                <el-table-column prop="eventKey" label="事项" width="110" />
+                <el-table-column prop="formNo" label="单号" min-width="120" show-overflow-tooltip />
+                <el-table-column prop="recipients" label="收件人" min-width="160" show-overflow-tooltip />
+                <el-table-column label="状态" width="88">
+                  <template #default="{ row }">
+                    <el-tag size="small" :type="recordStatusType(row.status)">
+                      {{ recordStatusLabel(row.status) }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="结果" min-width="180" show-overflow-tooltip>
+                  <template #default="{ row }">{{ row.resultDetail || row.lastError || '—' }}</template>
+                </el-table-column>
+                <el-table-column prop="sentAt" label="发送时间" width="168" />
+                <el-table-column label="内容" width="72" fixed="right">
+                  <template #default="{ row }">
+                    <el-button link type="primary" size="small" @click="openRecordPayload(row)">查看</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <div class="bn-records-pager">
+                <el-pagination
+                  background
+                  layout="total, prev, pager, next"
+                  :total="recordsTotal"
+                  :page-size="recordsQuery.size"
+                  :current-page="recordsQuery.page"
+                  @current-change="loadRecords"
+                />
               </div>
             </div>
           </div>
@@ -1401,8 +1467,16 @@ function recordStatusType(status) {
 }
 
 function openRecordPayload(row) {
-  const text = row?.payloadText || '（无正文）'
-  ElMessageBox.alert(text, `推送内容 #${row?.id || ''}`, {
+  const lines = [
+    row?.channelLabel ? `通道：${row.channelLabel}` : '',
+    row?.eventKey ? `事项：${row.eventKey}` : '',
+    row?.formNo ? `单号：${row.formNo}` : '',
+    row?.recipients ? `收件人：${row.recipients}` : '',
+    row?.resultDetail ? `结果：${row.resultDetail}` : '',
+    row?.lastError ? `错误：${row.lastError}` : '',
+    row?.payloadText ? `正文：\n${row.payloadText}` : ''
+  ].filter(Boolean)
+  ElMessageBox.alert(lines.join('\n') || '（无正文）', `推送内容 #${row?.id || ''}`, {
     confirmButtonText: '关闭',
     customClass: 'bn-payload-box'
   })

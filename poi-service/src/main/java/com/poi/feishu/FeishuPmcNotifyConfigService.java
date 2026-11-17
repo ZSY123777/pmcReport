@@ -2357,7 +2357,7 @@ public class FeishuPmcNotifyConfigService {
         m.put("原因", "示例原因");
         m.put("操作人", "张三");
         m.put("行数", "3");
-        m.put("链接", "http://localhost:8091/outTH/?formId=1&formNo=OT-2026-001");
+        m.put("链接", "http://localhost:8091/main/?formId=1&formNo=OT-2026-001");
         m.put("时间", LocalDateTime.now(ZONE_BEIJING).format(TIME_FMT));
         m.put("机器人", StringUtils.hasText(botName) ? botName : "PMC机器人");
         return m;
@@ -2495,7 +2495,10 @@ public class FeishuPmcNotifyConfigService {
         return dmEventGroups(bot).get("admin");
     }
 
-    /** 旧「创建人+物料管理员」模式下归为「双发」的事项；迁移/默认时物料管理员默认沿用这些 */
+    /**
+     * 仅用于旧版 dm_events_json 迁移，以及未保存配置时的初始开关。
+     * 已保存的 v3 配置以「发给创建人 / 发给物料管理员」两组开关为准，发送时不再套这张表。
+     */
     private static final Set<String> DM_BOTH_EVENT_KEYS = Set.of(
             EVENT_CREATED, EVENT_CREATED_IMAGE, EVENT_SPLIT, EVENT_MERGE, EVENT_DELETED);
 

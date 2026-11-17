@@ -1242,7 +1242,7 @@ public class OutThController {
     @GetMapping("/feishu-notify")
     public Result<?> feishuNotify(HttpServletRequest request) {
         try {
-            outThService.requireMaterialAdmin(username(request), "仅物料管理员可查看飞书通知配置");
+            outThService.requireSuperAdmin(username(request), "仅超管可查看飞书通知");
             return Result.success("查询成功", feishuNotifyConfigService.buildOutThNotifyView());
         } catch (Exception e) {
             return Result.error(ApiMessageUtils.toUserMessage(e));
@@ -1252,7 +1252,7 @@ public class OutThController {
     @PutMapping("/feishu-notify")
     public Result<?> saveFeishuNotify(@RequestBody BotUpsertRequest body, HttpServletRequest request) {
         try {
-            outThService.requireMaterialAdmin(username(request), "仅物料管理员可修改飞书通知配置");
+            outThService.requireSuperAdmin(username(request), "仅超管可配置飞书通知");
             return Result.success("已保存", feishuNotifyConfigService.saveOutThNotify(body));
         } catch (Exception e) {
             return Result.error(ApiMessageUtils.toUserMessage(e));
@@ -1262,7 +1262,7 @@ public class OutThController {
     @PostMapping("/feishu-notify/test-group")
     public Result<?> testFeishuGroup(@RequestBody(required = false) Map<String, Object> body, HttpServletRequest request) {
         try {
-            outThService.requireMaterialAdmin(username(request), "仅物料管理员可发送飞书测试");
+            outThService.requireSuperAdmin(username(request), "仅超管可发送飞书测试");
             String eventKey = body == null || body.get("eventKey") == null ? "" : String.valueOf(body.get("eventKey"));
             int sent = feishuNotifyConfigService.sendOutThGroupTest(eventKey);
             return Result.success("群测试已发送 " + sent + " 个群", Map.of("sent", sent));
@@ -1274,7 +1274,7 @@ public class OutThController {
     @PostMapping("/feishu-notify/chats")
     public Result<?> createFeishuChat(@RequestBody ChatUpsertRequest body, HttpServletRequest request) {
         try {
-            outThService.requireMaterialAdmin(username(request), "仅物料管理员可修改飞书通知配置");
+            outThService.requireSuperAdmin(username(request), "仅超管可配置飞书通知");
             feishuNotifyConfigService.createChat(body);
             return Result.success("推送群已添加", feishuNotifyConfigService.buildOutThNotifyView());
         } catch (Exception e) {
@@ -1285,7 +1285,7 @@ public class OutThController {
     @PutMapping("/feishu-notify/chats/{id}")
     public Result<?> updateFeishuChat(@PathVariable Long id, @RequestBody ChatUpsertRequest body, HttpServletRequest request) {
         try {
-            outThService.requireMaterialAdmin(username(request), "仅物料管理员可修改飞书通知配置");
+            outThService.requireSuperAdmin(username(request), "仅超管可配置飞书通知");
             feishuNotifyConfigService.updateChat(id, body);
             return Result.success("已保存", feishuNotifyConfigService.buildOutThNotifyView());
         } catch (Exception e) {
@@ -1296,7 +1296,7 @@ public class OutThController {
     @DeleteMapping("/feishu-notify/chats/{id}")
     public Result<?> deleteFeishuChat(@PathVariable Long id, HttpServletRequest request) {
         try {
-            outThService.requireMaterialAdmin(username(request), "仅物料管理员可修改飞书通知配置");
+            outThService.requireSuperAdmin(username(request), "仅超管可配置飞书通知");
             feishuNotifyConfigService.deleteChat(id);
             return Result.success("已删除", feishuNotifyConfigService.buildOutThNotifyView());
         } catch (Exception e) {
@@ -1307,7 +1307,7 @@ public class OutThController {
     @PostMapping("/feishu-notify/chats/{id}/refresh-name")
     public Result<?> refreshFeishuChatName(@PathVariable Long id, HttpServletRequest request) {
         try {
-            outThService.requireMaterialAdmin(username(request), "仅物料管理员可修改飞书通知配置");
+            outThService.requireSuperAdmin(username(request), "仅超管可配置飞书通知");
             String name = feishuNotifyConfigService.refreshOutThChatName(id);
             Map<String, Object> view = feishuNotifyConfigService.buildOutThNotifyView();
             view.put("refreshedName", name);
@@ -1320,7 +1320,7 @@ public class OutThController {
     @PutMapping("/feishu-notify/persons/{id}")
     public Result<?> updateFeishuPerson(@PathVariable Long id, @RequestBody PersonUpsertRequest body, HttpServletRequest request) {
         try {
-            outThService.requireMaterialAdmin(username(request), "仅物料管理员可修改飞书通知配置");
+            outThService.requireSuperAdmin(username(request), "仅超管可配置飞书通知");
             feishuNotifyConfigService.updatePersonOpenId(id, body);
             return Result.success("已保存", feishuNotifyConfigService.buildOutThNotifyView());
         } catch (Exception e) {
@@ -1336,7 +1336,7 @@ public class OutThController {
                                    @RequestParam(value = "size", defaultValue = "20") int size,
                                    HttpServletRequest request) {
         try {
-            outThService.requireMaterialAdmin(username(request), "仅物料管理员可查看飞书通知配置");
+            outThService.requireSuperAdmin(username(request), "仅超管可查看飞书通知");
             return Result.success("查询成功", feishuPushOutboxService.listHistory(
                     channel, status, formNo, null, page, size, FeishuPushOutboxService.BIZ_OUTTH_FORM));
         } catch (Exception e) {
@@ -1347,7 +1347,7 @@ public class OutThController {
     @GetMapping("/feishu-notify/records/{id}")
     public Result<?> feishuRecord(@PathVariable long id, HttpServletRequest request) {
         try {
-            outThService.requireMaterialAdmin(username(request), "仅物料管理员可查看飞书通知配置");
+            outThService.requireSuperAdmin(username(request), "仅超管可查看飞书通知");
             Map<String, Object> detail = feishuPushOutboxService.getHistoryDetail(id);
             Object biz = detail == null ? null : detail.get("bizType");
             if (detail == null || !FeishuPushOutboxService.BIZ_OUTTH_FORM.equals(String.valueOf(biz))) {
@@ -1362,7 +1362,7 @@ public class OutThController {
     @PostMapping("/feishu-notify/test-dm")
     public Result<?> testFeishuDm(@RequestBody(required = false) Map<String, Object> body, HttpServletRequest request) {
         try {
-            outThService.requireMaterialAdmin(username(request), "仅物料管理员可发送飞书测试");
+            outThService.requireSuperAdmin(username(request), "仅超管可发送飞书测试");
             String eventKey = body == null || body.get("eventKey") == null ? "" : String.valueOf(body.get("eventKey"));
             List<String> openIds = new ArrayList<>();
             if (body != null && body.get("openIds") instanceof List) {

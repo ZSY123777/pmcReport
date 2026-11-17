@@ -447,11 +447,17 @@ public class FeishuPushOutboxService {
                     recipients);
         }
 
-        // 兼容旧 hint：dm 通道但 payload 是图片提示
+        // 兼容旧 hint：dm 通道但 payload 是图片提示。收件人仍看两组私信开关。
         if (CHANNEL_DM.equals(channel) && isCreatedMaterialImageHint(payload)) {
-            String recipients = configService.describeDmRecipients(creator);
+            String imageEvent = StringUtils.hasText(row.getEventKey()) ? row.getEventKey() : "created_image";
+            boolean toDmCreator = configService.isDmEventOn(imageEvent);
+            boolean toDmAdmin = configService.isDmAdminEventOn(imageEvent);
+            String recipients = configService.describeDmRecipientsFor(creator, toDmCreator, toDmAdmin);
+            if (!toDmCreator && !toDmAdmin) {
+                return SendResult.skipped("跳过：新建单据图片私信已关闭", recipients);
+            }
             FeishuPmcNotifyConfigService.ImageSendOutcome out =
-                    configService.resendCreatedMaterialImage(row.getFormNo(), false, true);
+                    configService.resendCreatedMaterialImage(row.getFormNo(), false, toDmCreator, toDmAdmin);
             if (out.isOk()) {
                 return SendResult.ok(out.getMessage(), recipients);
             }
@@ -503,14 +509,15 @@ public class FeishuPushOutboxService {
 
         if (CHANNEL_DM.equals(channel)) {
             List<String> skipped = new ArrayList<>();
-            List<FeishuPmcNotifyConfigService.AtMention> people =
-                    configService.resolveDmRecipientsTo(creator, true, true, skipped);
-            String recipients = configService.describeDmRecipients(creator);
-            String skipNote = skipped.isEmpty() ? "" : String.join("；", skipped);
-            if (!configService.isDmEventOn(row.getEventKey())) {
-                return SendResult.skipped("跳过：该私信已关闭"
-                        + (StringUtils.hasText(skipNote) ? "；跳过：" + skipNote : ""), recipients);
+            boolean toCreator = configService.isDmEventOn(row.getEventKey());
+            boolean toAdmin = configService.isDmAdminEventOn(row.getEventKey());
+            String recipients = configService.describeDmRecipientsFor(creator, toCreator, toAdmin);
+            if (!toCreator && !toAdmin) {
+                return SendResult.skipped("跳过：该类私信已关闭", recipients);
             }
+            List<FeishuPmcNotifyConfigService.AtMention> people =
+                    configService.resolveDmRecipientsTo(creator, toCreator, toAdmin, skipped);
+            String skipNote = skipped.isEmpty() ? "" : String.join("；", skipped);
             if (people.isEmpty()) {
                 return SendResult.skipped("跳过：" + (StringUtils.hasText(skipNote)
                         ? skipNote : "无私信接收人（创建人/物料管理员没有 open_id）"), recipients);

@@ -997,7 +997,9 @@ export default {
       await Promise.all([this.loadProfile(), this.loadVisiblePages(), this.loadHomeBoard(), this.loadMenuConfig()])
       this.applyFileVaultBadge()
       if (!this.noPortalPages) {
-        if (!this.restoreOpenedTabs()) this.restoreLastPage()
+        const restored = this.restoreOpenedTabs()
+        const deep = this.consumeOutThEntry()
+        if (!restored && !deep) this.restoreLastPage()
       }
     },
     onLogout() {
@@ -1063,17 +1065,30 @@ export default {
       this.flushPendingOutThOpen()
     },
     findOutThMenuIndex() {
-      for (let gi = 0; gi < this.moduleGroups.length; gi++) {
-        const items = this.moduleGroups[gi]?.items || []
-        for (let ii = 0; ii < items.length; ii++) {
-          if (items[ii]?.pageKey === 'outTH') return { gi, ii, item: items[ii] }
+      const groups = this.moduleGroups || []
+      for (let gi = 0; gi < groups.length; gi++) {
+        const group = groups[gi] || {}
+        const top = group.items || []
+        for (let ii = 0; ii < top.length; ii++) {
+          if (top[ii]?.pageKey === 'outTH' || top[ii]?.id === 'outTH') {
+            return { gi, si: -1, ii, item: top[ii] }
+          }
+        }
+        const sections = group.sections || []
+        for (let si = 0; si < sections.length; si++) {
+          const items = sections[si]?.items || []
+          for (let ii = 0; ii < items.length; ii++) {
+            if (items[ii]?.pageKey === 'outTH' || items[ii]?.id === 'outTH') {
+              return { gi, si, ii, item: items[ii] }
+            }
+          }
         }
       }
       return null
     },
     openOutThEmbed({ open = '', status = '', formId = '', formNo = '' } = {}) {
       const found = this.findOutThMenuIndex()
-      if (!found) return
+      if (!found) return false
       const action = {}
       if (open) action.open = open
       if (status) action.status = status
@@ -1088,13 +1103,45 @@ export default {
         embedSrc,
         kind: 'embed',
         gi: found.gi,
-        si: -1,
+        si: found.si != null ? found.si : -1,
         ii: found.ii
       })
       this.setSideCollapsed(true)
       this.$nextTick(() => {
         if (this.outThEmbedActive) this.flushPendingOutThOpen()
       })
+      return true
+    },
+    consumeOutThEntry() {
+      let formId = ''
+      let formNo = ''
+      let open = ''
+      let status = ''
+      let page = ''
+      try {
+        const q = new URLSearchParams(window.location.search)
+        formId = String(q.get('formId') || '').trim()
+        formNo = String(q.get('formNo') || '').trim()
+        open = String(q.get('open') || '').trim()
+        status = String(q.get('status') || '').trim()
+        page = String(q.get('page') || '').trim()
+      } catch (_) {
+        return false
+      }
+      const pageIsOutTh = page === '/outTH' || page === '/outTH/'
+      if (!formId && !formNo && !open && !status && !pageIsOutTh) return false
+      const opened = this.openOutThEmbed({ open, status, formId, formNo })
+      if (!opened) return false
+      try {
+        const url = new URL(window.location.href)
+        ;['formId', 'formNo', 'open', 'status'].forEach((key) => url.searchParams.delete(key))
+        if (pageIsOutTh) url.searchParams.delete('page')
+        const qs = url.searchParams.toString()
+        window.history.replaceState(null, '', `${url.pathname}${qs ? `?${qs}` : ''}${url.hash}`)
+      } catch (_) {
+        /* ignore */
+      }
+      return true
     },
     openOutThFromHome() {
       this.openOutThEmbed()

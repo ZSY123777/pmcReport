@@ -146,6 +146,9 @@ public final class ModelProdSalesGroupSummarySupport {
             expandOneBlock(dest, blockStart, catCol, lastCol);
         }
         expandTopTotal(dest, catCol, lastCol);
+        // 插行不走 shiftRows，公式行号不会自动下移。顶部再插 2 行、多套从下往上插，
+        // 都会把已写好的差异公式留在旧行。全部插完后按最终 10 行重写。
+        rewriteGroupDiffFormulas(dest, nBlocks, catCol, lastCol);
 
         int newHeader0 = ModelProdSalesLayout.groupSummaryHeaderRow0();
         int newLast = dest.getLastRowNum();
@@ -217,10 +220,11 @@ public final class ModelProdSalesGroupSummarySupport {
         if (sheet == null) {
             return out;
         }
-        Map<String, Integer> blocks = ModelProdSalesSummaryModuleRollupSupport.scanSuiteBlockStarts(sheet);
+        java.util.List<ModelProdSalesSummaryModuleRollupSupport.SuiteBlock> blocks =
+                ModelProdSalesSummaryModuleRollupSupport.listSuiteBlocks(sheet);
         String[] fixedHeaders = ModelProdSalesHeaderCatalog.plantFixedHeaders();
-        for (Map.Entry<String, Integer> e : blocks.entrySet()) {
-            int blockStart = e.getValue().intValue();
+        for (ModelProdSalesSummaryModuleRollupSupport.SuiteBlock block : blocks) {
+            int blockStart = block.row0;
             Map<String, String> fixed = new LinkedHashMap<String, String>();
             for (int c = 0; c < fixedHeaders.length; c++) {
                 String h = fixedHeaders[c];
@@ -634,6 +638,28 @@ public final class ModelProdSalesGroupSummarySupport {
     }
 
     /**
+     * 全部插行结束后重写差异公式。最终每套 10 行：
+     * +3 物料、+4 光学产能、+5 光学差异、+6 模块投入、+7 模块-产能、+8 模块差异、+9 模块产出。
+     * 光学差异 = 光学产能 − 物料；模块差异 = 模块-产能 − 模块投入。
+     */
+    private static void rewriteGroupDiffFormulas(XSSFSheet sheet, int nBlocks, int catCol, int lastCol) {
+        if (sheet == null || nBlocks <= 0) {
+            return;
+        }
+        int dataStart = ModelProdSalesLayout.groupSummaryDataStartRow0();
+        int groupRows = ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
+        for (int b = 0; b < nBlocks; b++) {
+            int start = dataStart + b * groupRows;
+            writeDiffRow(sheet, start + 5, start,
+                    ModelProdSalesLayout.ITEM_LABEL_OPTICAL_DIFF,
+                    start + 4, start + 3, catCol, lastCol);
+            writeDiffRow(sheet, start + 8, start,
+                    ModelProdSalesLayout.ITEM_LABEL_MODULE_DIFF,
+                    start + 7, start + 6, catCol, lastCol);
+        }
+    }
+
+    /**
      * 在 8 行套内插入两行差异：
      * …光学产能 | 光学差异 | 投入 | 模块产能 | 模块差异 | 产出
      */
@@ -979,7 +1005,7 @@ public final class ModelProdSalesGroupSummarySupport {
     /**
      * 集团汇总硬原则：无周；标准八项（含光学产能、模块-产能）月列一律 SUM(各厂别同套同月)；
      * 差异行保留本表减法；Total = SUM(本行各月)。厂别空格由 SUM 自然处理，不做特殊分支。
-     * <p>匹配键为 {@code pk:} + 项目信息唯一键，须与厂别 {@code scanSuiteBlockStarts} 同一套规则。</p>
+     * <p>匹配键为 {@code pk:} + 项目信息唯一键。同键多套按从上到下的第几套配对，不把两套都加到最后一套上。</p>
      */
     private static void rewriteAllItemMonthsFromPlants(XSSFSheet group, ModelProdSalesColumnMap cols) {
         if (group == null || cols == null) {
@@ -987,28 +1013,35 @@ public final class ModelProdSalesGroupSummarySupport {
         }
         XSSFWorkbook wb = group.getWorkbook();
         ModelProdSalesStyles styles = new ModelProdSalesStyles(wb);
-        Map<String, Map<Integer, List<SheetRowRef>>> plantsByKeyItem =
-                new LinkedHashMap<String, Map<Integer, List<SheetRowRef>>>();
+        // 同键多套按出现顺序分开，禁止两套都去加最后一套厂别行
+        Map<String, List<Map<Integer, List<SheetRowRef>>>> plantsByKeyOcc =
+                new LinkedHashMap<String, List<Map<Integer, List<SheetRowRef>>>>();
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             Sheet sheet = wb.getSheetAt(i);
             if (sheet == null || !ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
                 continue;
             }
-            Map<String, Integer> blocks = ModelProdSalesSummaryModuleRollupSupport.scanSuiteBlockStarts(sheet);
-            for (Map.Entry<String, Integer> e : blocks.entrySet()) {
-                Map<Integer, List<SheetRowRef>> byItem = plantsByKeyItem.get(e.getKey());
-                if (byItem == null) {
-                    byItem = new LinkedHashMap<Integer, List<SheetRowRef>>();
-                    plantsByKeyItem.put(e.getKey(), byItem);
+            Map<String, Integer> seenOnPlant = new LinkedHashMap<String, Integer>();
+            for (ModelProdSalesSummaryModuleRollupSupport.SuiteBlock block
+                    : ModelProdSalesSummaryModuleRollupSupport.listSuiteBlocks(sheet)) {
+                int occ = seenOnPlant.containsKey(block.key) ? seenOnPlant.get(block.key).intValue() : 0;
+                seenOnPlant.put(block.key, Integer.valueOf(occ + 1));
+                List<Map<Integer, List<SheetRowRef>>> occList = plantsByKeyOcc.get(block.key);
+                if (occList == null) {
+                    occList = new ArrayList<Map<Integer, List<SheetRowRef>>>();
+                    plantsByKeyOcc.put(block.key, occList);
                 }
+                while (occList.size() <= occ) {
+                    occList.add(new LinkedHashMap<Integer, List<SheetRowRef>>());
+                }
+                Map<Integer, List<SheetRowRef>> byItem = occList.get(occ);
                 for (int itemIdx = 0; itemIdx < ModelProdSalesLayout.ITEM_LABELS.length; itemIdx++) {
                     List<SheetRowRef> list = byItem.get(Integer.valueOf(itemIdx));
                     if (list == null) {
                         list = new ArrayList<SheetRowRef>();
                         byItem.put(Integer.valueOf(itemIdx), list);
                     }
-                    list.add(new SheetRowRef(sheet.getSheetName(),
-                            e.getValue().intValue() + itemIdx));
+                    list.add(new SheetRowRef(sheet.getSheetName(), block.row0 + itemIdx));
                 }
             }
         }
@@ -1023,10 +1056,15 @@ public final class ModelProdSalesGroupSummarySupport {
         List<Integer> years = cols.getYears();
         String first = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthStart());
         String lastMonth = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthEnd());
+        Map<String, Integer> seenOnGroup = new LinkedHashMap<String, Integer>();
         for (int b = 0; b < nBlocks; b++) {
             int blockStart = dataStart + b * groupRows;
             String key = "pk:" + productKeyOfRow(group, blockStart);
-            Map<Integer, List<SheetRowRef>> byItem = plantsByKeyItem.get(key);
+            int occ = seenOnGroup.containsKey(key) ? seenOnGroup.get(key).intValue() : 0;
+            seenOnGroup.put(key, Integer.valueOf(occ + 1));
+            List<Map<Integer, List<SheetRowRef>>> occList = plantsByKeyOcc.get(key);
+            Map<Integer, List<SheetRowRef>> byItem =
+                    occList != null && occ < occList.size() ? occList.get(occ) : null;
             for (int r = 0; r < groupRows; r++) {
                 int row0 = blockStart + r;
                 String cat = ModelProdSalesCellReader.read(group, row0, catCol);

@@ -109,7 +109,7 @@
             <el-icon><UserFilled /></el-icon>
             <span class="out-th-side-item-text">权限管控</span>
           </el-menu-item>
-          <el-menu-item v-if="isMaterialAdmin" index="feishu" class="out-th-side-top-item">
+          <el-menu-item v-if="canGrantRoles" index="feishu" class="out-th-side-top-item">
             <el-icon><Promotion /></el-icon>
             <span class="out-th-side-item-text">飞书通知</span>
           </el-menu-item>
@@ -351,7 +351,7 @@
     </div>
     </div>
 
-    <div class="ledger-card">
+    <div v-show="activeTab !== 'feishu' && activeTab !== 'pageAdmin'" class="ledger-card">
       <div class="out-th-main-panels">
       <div v-show="activeTab === 'form' || activeTab === 'formClosed' || activeTab === 'todo'" ref="formTableContainerRef" class="table-container list-table-panel">
         <div ref="formTableWrapRef" class="table-body-wrap">
@@ -3002,7 +3002,7 @@ const canViewWarehouse = ref(false)
 const canEditWarehouse = ref(false)
 const canAccessFiles = ref(false)
 const canAccessTodo = ref(false)
-/** 物料管理员和超级管理员：操作记录、飞书通知。超级管理员就是权限矩阵里的「超管」 */
+/** 物料管理员和超级管理员：操作记录。飞书通知只给权限矩阵里的「超管」 */
 const isMaterialAdmin = ref(false)
 /** 查看角色标记（展示用；具体能力以矩阵为准） */
 const isViewer = ref(false)
@@ -4332,8 +4332,8 @@ function onSideNavSelect(index) {
     return
   }
   if (index === 'feishu') {
-    if (!isMaterialAdmin.value) {
-      ElMessage.error('仅物料管理员可配置飞书通知')
+    if (!canGrantRoles.value) {
+      ElMessage.error('仅超管可配置飞书通知')
       return
     }
     activeTab.value = 'feishu'
@@ -4773,7 +4773,7 @@ async function refreshOutThManagePermission() {
     canAccessFiles.value = data.canAccessFiles != null ? !!data.canAccessFiles : !!data.canManage
     canAccessTodo.value = data.canAccessTodo != null ? !!data.canAccessTodo : !!data.canManage
     isMaterialAdmin.value = data.isMaterialAdmin != null ? !!data.isMaterialAdmin : !!(data.isSuperAdmin || data.isGlobalManager)
-    if (!isMaterialAdmin.value && activeTab.value === 'feishu') activeTab.value = 'form'
+    if (!canGrantRoles.value && activeTab.value === 'feishu') activeTab.value = 'form'
     canOpenRoleAdmin.value = !!data.canGrantRoles
     if (!data.canGrantRoles && activeTab.value === 'pageAdmin') activeTab.value = 'form'
     isViewer.value = !!data.isViewer

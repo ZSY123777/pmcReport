@@ -67,7 +67,7 @@ public class OutThFormChangeNotifyService {
     }
 
     /**
-     * 扩展录入内容单独私信单据创建人。
+     * 扩展录入按「发给创建人 / 发给物料管理员」两组开关私信。
      */
     @Async("feishuNotifyExecutor")
     public void notifyExtendedEntry(String formNo, List<String> lines, String statusNote,
@@ -86,7 +86,7 @@ public class OutThFormChangeNotifyService {
     }
 
     /**
-     * 物料管理员备注单独私信单据创建人。
+     * 表单备注按「发给创建人 / 发给物料管理员」两组开关私信。
      */
     @Async("feishuNotifyExecutor")
     public void notifyAdminRemark(String formNo, String formRemark, List<String> lineBits,
@@ -500,8 +500,7 @@ public class OutThFormChangeNotifyService {
     }
 
     /**
-     * @param includeDm false 时不走「创建人+物料管理员」私信，只保留群消息。
-     *                  状态变更改由 {@link #enqueueCreatorCard} 单独私信创建人。
+     * @param includeDm false 时群文本不再附带私信。私信走卡片，收件人只看两组开关。
      */
     private void enqueueText(String eventKey, Map<String, String> vars, String creatorUsername, boolean includeDm) {
         String formNo = vars == null ? null : vars.get("单号");

@@ -46,7 +46,8 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
             return;
         }
         Map<String, Map<String, Integer>> plantWeekCols = new LinkedHashMap<String, Map<String, Integer>>();
-        Map<String, Map<String, Integer>> plantBlocks = new LinkedHashMap<String, Map<String, Integer>>();
+        Map<String, Map<String, java.util.List<Integer>>> plantBlocksInOrder =
+                new LinkedHashMap<String, Map<String, java.util.List<Integer>>>();
         if (plantIds != null) {
             for (String plantId : plantIds) {
                 if (plantId == null || plantId.trim().isEmpty()
@@ -60,10 +61,21 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
                     continue;
                 }
                 plantWeekCols.put(name, weekColumnIndex(plant, ModelProdSalesLayout.ROW_HEADER - 1));
-                plantBlocks.put(name, ModelProdSalesSummaryModuleRollupSupport.scanSuiteBlockStarts(plant));
+                Map<String, java.util.List<Integer>> ordered = new LinkedHashMap<String, java.util.List<Integer>>();
+                for (ModelProdSalesSummaryModuleRollupSupport.SuiteBlock block
+                        : ModelProdSalesSummaryModuleRollupSupport.listSuiteBlocks(plant)) {
+                    java.util.List<Integer> rows = ordered.get(block.key);
+                    if (rows == null) {
+                        rows = new java.util.ArrayList<Integer>();
+                        ordered.put(block.key, rows);
+                    }
+                    rows.add(Integer.valueOf(block.row0));
+                }
+                plantBlocksInOrder.put(name, ordered);
             }
         }
         int rewritten = 0;
+        Map<String, Integer> seenSuite = new LinkedHashMap<String, Integer>();
         for (ModelProdSalesRecord record : projectRecords) {
             if (record == null) {
                 continue;
@@ -73,10 +85,13 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
                 continue;
             }
             String sid = record.suiteInstanceId();
+            int occ = seenSuite.containsKey(sid) ? seenSuite.get(sid).intValue() : 0;
+            seenSuite.put(sid, Integer.valueOf(occ + 1));
             for (WeekCol week : projectWeeks) {
                 List<String> refs = new ArrayList<String>();
-                for (Map.Entry<String, Map<String, Integer>> e : plantBlocks.entrySet()) {
-                    Integer block = e.getValue().get(sid);
+                for (Map.Entry<String, Map<String, java.util.List<Integer>>> e : plantBlocksInOrder.entrySet()) {
+                    java.util.List<Integer> rows = e.getValue().get(sid);
+                    Integer block = rows != null && occ < rows.size() ? rows.get(occ) : null;
                     Integer col = plantWeekCols.get(e.getKey()).get(week.label);
                     if (block == null || col == null) {
                         continue;

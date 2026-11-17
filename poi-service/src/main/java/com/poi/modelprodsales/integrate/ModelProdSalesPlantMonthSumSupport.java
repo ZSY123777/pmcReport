@@ -53,18 +53,19 @@ public final class ModelProdSalesPlantMonthSumSupport {
         if (cols == null || cols.monthCount() <= 0 || cols.weekCount() <= 0) {
             return 0;
         }
-        Map<String, Integer> blocks = ModelProdSalesSummaryModuleRollupSupport.scanSuiteBlockStarts(sheet);
+        java.util.List<ModelProdSalesSummaryModuleRollupSupport.SuiteBlock> blocks =
+                ModelProdSalesSummaryModuleRollupSupport.listSuiteBlocks(sheet);
         if (blocks == null || blocks.isEmpty()) {
             return 0;
         }
         String monthFirst = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthStart());
         String monthLast = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthEnd());
         int rewritten = 0;
-        for (Integer blockStartObj : blocks.values()) {
-            if (blockStartObj == null) {
+        for (ModelProdSalesSummaryModuleRollupSupport.SuiteBlock block : blocks) {
+            if (block == null) {
                 continue;
             }
-            int blockStart = blockStartObj.intValue();
+            int blockStart = block.row0;
             for (int itemIdx = 0; itemIdx < ModelProdSalesLayout.ROWS_PER_BLOCK; itemIdx++) {
                 int row0 = blockStart + itemIdx;
                 Row row = sheet.getRow(row0);
