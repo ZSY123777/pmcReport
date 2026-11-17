@@ -29,7 +29,6 @@ import com.poi.outth.OutThFormFields;
 import com.poi.outth.OutThOpChangeDiff;
 import com.poi.outth.OutThRolePermissionService;
 import com.poi.outth.OutThUnifiedFields;
-import com.poi.service.FileVaultAuthService;
 import com.poi.service.OutThService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -82,8 +81,6 @@ public class OutThServiceImpl implements OutThService {
     private OutThFileRecordMapper outThFileRecordMapper;
     @Autowired
     private FileVaultUserMapper fileVaultUserMapper;
-    @Autowired
-    private FileVaultAuthService fileVaultAuthService;
     @Autowired
     private OutThFormOperations outThFormOperations;
     @Autowired
@@ -1114,8 +1111,8 @@ public class OutThServiceImpl implements OutThService {
         out.put("isSuperAdmin", superAdmin);
         out.put("isGlobalManager", superAdmin);
         out.put("isViewer", viewer);
-        out.put("roleCode", superAdmin && fileVaultAuthService.isManager(actor) ? "" : roleCode);
-        out.put("roleLabel", superAdmin && fileVaultAuthService.isManager(actor) ? "" : roleLabel(roleCode));
+        out.put("roleCode", roleCode);
+        out.put("roleLabel", roleCode.isEmpty() ? "" : roleLabel(roleCode));
         out.put("isPageAdmin", canManage || canAccessTodo || materialAdmin);
         out.put("isPmc", pmc);
         out.put("isMaterialAdmin", materialAdmin);
@@ -1140,6 +1137,7 @@ public class OutThServiceImpl implements OutThService {
         out.put("canMaintainConfig", canEditBlocked || canEditWarehouse);
         out.put("canAccessFiles", canAccessFiles);
         out.put("canGrantRoles", superAdmin);
+        out.put("canOpenRoleAdmin", superAdmin);
         out.put("permissions", perms);
         return out;
     }
@@ -1171,6 +1169,26 @@ public class OutThServiceImpl implements OutThService {
     }
 
     @Override
+    public List<Map<String, Object>> listRoleAdminAccounts(String actorUsername) {
+        requireGlobalManager(actorUsername);
+        List<FileVaultUser> users = fileVaultUserMapper.selectList(
+                new QueryWrapper<FileVaultUser>().orderByAsc("username"));
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (users == null) return out;
+        for (FileVaultUser user : users) {
+            if (user == null) continue;
+            String name = s(user.getUsername());
+            if (name.isEmpty()) continue;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("username", name);
+            row.put("enabled", user.getEnabled() == null || user.getEnabled());
+            row.put("frameworkSuper", rolePermissionService.hasFrameworkSuperRole(name));
+            out.add(row);
+        }
+        return out;
+    }
+
+    @Override
     public List<Map<String, Object>> listShareCandidates(String actorUsername) {
         String actor = s(actorUsername);
         if (actor.isEmpty()) throw new IllegalArgumentException("未登录");
@@ -1183,8 +1201,7 @@ public class OutThServiceImpl implements OutThService {
         List<Map<String, Object>> out = new ArrayList<>();
         for (OutThPageAdmin row : rows) {
             String name = s(row.getUsername());
-            // 文件库 bootstrap（admin）不出现在名单；页面授权的超级管理员要展示
-            if (name.isEmpty() || fileVaultAuthService.isManager(name)) {
+            if (name.isEmpty()) {
                 continue;
             }
             Map<String, Object> m = new LinkedHashMap<>();
@@ -1213,15 +1230,15 @@ public class OutThServiceImpl implements OutThService {
         String normalizedRole = normalizeGrantRoleCode(roleCode);
         FileVaultUser user = fileVaultUserMapper.selectByUsername(target);
         if (user == null) {
-            throw new IllegalArgumentException("用户不存在，请先在文件库权限管理中创建账号：" + target);
+            throw new IllegalArgumentException("用户不存在，请先在账号管理中创建账号：" + target);
         }
         if (user.getEnabled() != null && !user.getEnabled()) {
             throw new IllegalArgumentException("该用户已停用，无法授权");
         }
         // 用库里标准用户名，避免大小写不一致
         String canonical = s(user.getUsername());
-        if (fileVaultAuthService.isManager(canonical)) {
-            throw new IllegalArgumentException("该用户无需授权，且不可出现在角色名单中");
+        if (rolePermissionService.hasFrameworkSuperRole(canonical)) {
+            throw new IllegalArgumentException("该用户已是超级管理员（权限矩阵里的「超管」），拥有全部外发泰国权限");
         }
         OutThPageAdmin existing = outThPageAdminMapper.selectFirstByUsername(canonical);
         if (existing != null) {
@@ -2043,11 +2060,10 @@ public class OutThServiceImpl implements OutThService {
 
     private String normalizeGrantRoleCode(String raw) {
         String code = s(raw).toLowerCase(Locale.ROOT);
-        if (ROLE_PMC.equals(code) || ROLE_MATERIAL_ADMIN.equals(code)
-                || ROLE_VIEWER.equals(code) || ROLE_SUPER_ADMIN.equals(code)) {
+        if (ROLE_PMC.equals(code) || ROLE_MATERIAL_ADMIN.equals(code) || ROLE_VIEWER.equals(code)) {
             return code;
         }
-        throw new IllegalArgumentException("角色无效，仅支持 PMC、物料管理员、查看、超级管理员");
+        throw new IllegalArgumentException("角色无效，仅支持 PMC、物料管理员、查看");
     }
 
     private String roleLabel(String roleCode) {
@@ -2190,14 +2206,36 @@ public class OutThServiceImpl implements OutThService {
         }
     }
 
-    /** 「权限管控」：文件库 admin（配置）或本页授权的超级管理员 */
+    /**
+     * 外发泰国角色授权：仅文件库超管或本页超级管理员。
+     */
     private void requireGlobalManager(String username) {
         String actor = s(username);
         if (actor.isEmpty()) {
             throw new IllegalArgumentException("未登录");
         }
-        if (!isSuperAdmin(actor)) {
-            throw new IllegalArgumentException("当前账号无权限管控权限");
+        if (isSuperAdmin(actor)) {
+            return;
+        }
+        throw new IllegalArgumentException("仅超管可管理外发泰国权限");
+    }
+
+    private boolean isMaterialAdmin(String username) {
+        String actor = s(username);
+        if (actor.isEmpty()) return false;
+        if (isSuperAdmin(actor)) return true;
+        if (isViewer(actor)) return false;
+        return ROLE_MATERIAL_ADMIN.equals(getOutThRoleCode(actor));
+    }
+
+    @Override
+    public void requireMaterialAdmin(String username, String denyMessage) {
+        if (s(username).isEmpty()) {
+            throw new IllegalArgumentException("未登录");
+        }
+        if (!isMaterialAdmin(username)) {
+            throw new IllegalArgumentException(
+                    denyMessage == null || denyMessage.isEmpty() ? "仅物料管理员可操作" : denyMessage);
         }
     }
 
@@ -2698,12 +2736,14 @@ public class OutThServiceImpl implements OutThService {
     }
 
     @Override
-    public List<Map<String, Object>> listFormOpLogs(Long formId) {
+    public List<Map<String, Object>> listFormOpLogs(Long formId, String username) {
+        requireMaterialAdmin(username, "仅物料管理员可查看操作记录");
         return outThFormOperations.listFormOpLogs(formId);
     }
 
     @Override
-    public List<Map<String, Object>> listRecentOpLogs(String keyword, Integer limit) {
+    public List<Map<String, Object>> listRecentOpLogs(String keyword, Integer limit, String username) {
+        requireMaterialAdmin(username, "仅物料管理员可查看操作记录");
         return outThFormOperations.listRecentOpLogs(keyword, limit);
     }
 

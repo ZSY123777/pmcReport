@@ -25,6 +25,54 @@ public final class ModelProdSalesSummaryModuleRollupSupport {
     private ModelProdSalesSummaryModuleRollupSupport() {
     }
 
+    /**
+     * 厂别结果页：当前配置里的厂、纯数字厂号，以及名字已不在配置里但表头仍是厂别表（有「类别」）的旧页。
+     * 集团汇总和产销汇总都要把后者算进去，不能因为改了配置就丢掉。
+     */
+    public static boolean countsAsPlantResultSheet(Sheet sheet) {
+        if (sheet == null) {
+            return false;
+        }
+        String name = sheet.getSheetName();
+        if (name == null || name.trim().isEmpty()) {
+            return false;
+        }
+        if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+            return true;
+        }
+        String t = name.trim();
+        if (ModelProdSalesConstants.isSummarySheetName(t)
+                || ModelProdSalesConstants.isGroupSummarySheetName(t)
+                || ModelProdSalesConstants.isProjectSummarySheetName(t)
+                || ModelProdSalesConstants.SHEET_PROD_SALES_DATA.equals(t)
+                || ModelProdSalesConstants.isPublicSheetSlot(t)
+                || ModelProdSalesConstants.isPublicTailSheet(t)
+                || ModelProdSalesConstants.SHEET_SALES_FORECAST.equals(t)
+                || ModelProdSalesConstants.SHEET_PLANT_MASTER.equals(t)
+                || ModelProdSalesConstants.SHEET_YIELD_CYCLE.equals(t)
+                || ModelProdSalesConstants.sheetNameMatchesSlot(t, ModelProdSalesConstants.SHEET_PCS_DP_DETAIL)) {
+            return false;
+        }
+        for (String legacy : ModelProdSalesConstants.LEGACY_COMBINED_PLANT_SHEETS) {
+            if (legacy.equals(t)) {
+                return false;
+            }
+        }
+        int header0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        Row header = sheet.getRow(header0);
+        if (header == null) {
+            return false;
+        }
+        short last = header.getLastCellNum();
+        for (int c = 0; c < last; c++) {
+            String v = ModelProdSalesCellReader.read(sheet, header0, c);
+            if (v != null && "类别".equals(v.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** @deprecated 请用 {@link #rewriteAllItemRowsFromPlants} */
     public static void rewriteModuleRowsFromPlants(
             XSSFWorkbook wb,

@@ -355,6 +355,9 @@ public final class ModelProdSalesBundleSourceAdapter {
                 String raw = m.group(1) == null ? "" : m.group(1).trim();
                 String plantId = ModelProdSalesConstants.resolveConfiguredPlant(
                         raw, ModelProdSalesConstants.activeSalesForecastPlantIds());
+                if (plantId == null) {
+                    plantId = ModelProdSalesConstants.keepUnknownPlantToken(raw);
+                }
                 if (plantId != null && !plantId.isEmpty()) {
                     plants.add(plantId);
                 }

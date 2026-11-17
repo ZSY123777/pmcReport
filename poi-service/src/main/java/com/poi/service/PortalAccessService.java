@@ -13,6 +13,17 @@ public interface PortalAccessService {
 
     void deleteRole(String actor, Long roleId);
 
+    List<Map<String, Object>> listRoleGroups();
+
+    Map<String, Object> createRoleGroup(String actor, String groupName, String description);
+
+    void updateRoleGroup(String actor, Long groupId, String groupName, String description);
+
+    void deleteRoleGroup(String actor, Long groupId);
+
+    /** 把角色放进角色组。groupId 为空表示移出。不改变该角色的页面权限。 */
+    void assignRoleGroup(String actor, Long roleId, Long groupId);
+
     List<String> getRolePageKeys(Long roleId);
 
     void saveRolePages(String actor, Long roleId, List<String> pageKeys);
@@ -34,4 +45,7 @@ public interface PortalAccessService {
 
     /** 用户是否拥有指定 pageKey（超级管理员恒为 true） */
     boolean userHasPageKey(String username, String pageKey);
+
+    /** 用户是否被分配了任一指定角色名（权限矩阵里的角色，按名称匹配） */
+    boolean userHasAnyRoleName(String username, String... roleNames);
 }

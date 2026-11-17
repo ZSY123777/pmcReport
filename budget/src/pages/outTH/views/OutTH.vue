@@ -65,7 +65,7 @@
               <span class="out-th-side-item-text">已完结物料列表</span>
             </el-menu-item>
           </el-sub-menu>
-          <el-sub-menu v-if="canExport || canAccessFiles" index="extend">
+          <el-sub-menu v-if="canExport || canAccessFiles || isMaterialAdmin" index="extend">
             <template #title>
               <span>扩展</span>
             </template>
@@ -77,8 +77,12 @@
               <el-icon><FolderOpened /></el-icon>
               <span class="out-th-side-item-text">文件记录</span>
             </el-menu-item>
+            <el-menu-item v-if="isMaterialAdmin" index="opHistory">
+              <el-icon><Clock /></el-icon>
+              <span class="out-th-side-item-text">操作记录</span>
+            </el-menu-item>
           </el-sub-menu>
-          <el-sub-menu v-if="canViewBlocked || canViewCustoms || canViewWarehouse || canGrantRoles" index="config">
+          <el-sub-menu v-if="canViewBlocked || canViewCustoms || canViewWarehouse" index="config">
             <template #title>
               <span>配置</span>
             </template>
@@ -100,11 +104,15 @@
               <el-icon><OfficeBuilding /></el-icon>
               <span class="out-th-side-item-text">仓位</span>
             </el-menu-item>
-            <el-menu-item index="pageAdmin" v-if="canGrantRoles">
-              <el-icon><UserFilled /></el-icon>
-              <span class="out-th-side-item-text">权限管控</span>
-            </el-menu-item>
           </el-sub-menu>
+          <el-menu-item v-if="canGrantRoles" index="pageAdmin" class="out-th-side-top-item">
+            <el-icon><UserFilled /></el-icon>
+            <span class="out-th-side-item-text">权限管控</span>
+          </el-menu-item>
+          <el-menu-item v-if="isMaterialAdmin" index="feishu" class="out-th-side-top-item">
+            <el-icon><Promotion /></el-icon>
+            <span class="out-th-side-item-text">飞书通知</span>
+          </el-menu-item>
         </el-menu>
       </div>
       <div class="out-th-side-user">
@@ -114,7 +122,11 @@
     </aside>
     <div class="out-th-main">
     <div class="lplan-container" v-loading="loading" element-loading-text="处理中...">
-    <div class="control-panel">
+    <OutThFeishuPanel v-if="activeTab === 'feishu'" />
+    <div v-else-if="activeTab === 'pageAdmin'" class="out-th-roles-page">
+      <OutThRolesPanel />
+    </div>
+    <div v-show="activeTab !== 'feishu' && activeTab !== 'pageAdmin'" class="control-panel">
     <div class="top-toolbar">
       <div class="toolbar-content">
         <div class="toolbar-section">
@@ -233,13 +245,6 @@
             :loading="formSplitSaving"
             @click="openSplitForSelectedForm">
             拆单
-          </el-button>
-          <el-button
-            type="primary"
-            plain
-            class="toolbar-btn"
-            @click="openOpHistoryDialog">
-            操作记录
           </el-button>
       </div>
       </div>
@@ -757,6 +762,7 @@
       :logs-loading="formDrawerLogsLoading"
       :op-logs="formDrawerOpLogs"
       :op-logs-loading="formDrawerOpLogsLoading"
+      :show-op-logs="isMaterialAdmin"
       :form-no-trace="formDrawerNoTrace"
       :form-no-trace-loading="formDrawerNoTraceLoading"
       :normalize-status="normalizeOutThStatus" />
@@ -1372,7 +1378,7 @@
           </div>
         </section>
 
-        <section class="detail-drawer-section">
+        <section v-if="isMaterialAdmin" class="detail-drawer-section">
           <div class="detail-drawer-section-title">
             <el-icon><Clock /></el-icon>
             <span>操作记录</span>
@@ -1964,22 +1970,6 @@
       </template>
     </el-dialog>
 
-    <!-- 系统配置：权限管控（与用户管理页共用组件） -->
-    <el-dialog
-      v-model="pageAdminVisible"
-      title="权限管控 · 外发泰国"
-      width="960px"
-      append-to-body
-      destroy-on-close
-      class="out-th-sys-dialog"
-    >
-      <OutThRolesPanel v-if="pageAdminVisible" />
-      <template #footer>
-        <el-button @click="goUserManageOutTh">打开用户管理</el-button>
-        <el-button type="primary" @click="pageAdminVisible = false">关闭</el-button>
-      </template>
-    </el-dialog>
-
     <!-- 扩展录入内：表格勾选单号（大数据量）；也用于 Excel「选择单号导出」 -->
     <el-dialog
       v-model="extendedFormPickVisible"
@@ -2138,6 +2128,7 @@ import { ArrowDown, ArrowUp, CircleCheck, CircleClose, Clock, Document, Download
 import { FileVaultAuthShell, clearAuth, formatApiError, FV_AUTH_ALIGNED_EVENT, isManager as readIsManager } from '@fileVaultAuth'
 import { OutThRolesPanel } from '@userManage'
 import FormDrawer from '../components/FormDrawer.vue'
+import OutThFeishuPanel from '../components/OutThFeishuPanel.vue'
 import FormNoTracePanel from '../components/FormNoTracePanel.vue'
 import FormOpLogPanel from '../components/FormOpLogPanel.vue'
 import FormEditorDialog from '../components/FormEditorDialog.vue'
@@ -2986,7 +2977,7 @@ const todoActionSaving = ref(false)
 const deleteFormSaving = ref(false)
 const authenticated = ref(false)
 const authUsername = ref('')
-/** 超级管理员：文件库 admin，或本页授权的 super_admin；可「权限管控」 */
+/** 超级管理员：权限矩阵里的「超管」；可「权限管控」 */
 const authIsManager = ref(false)
 /** 能力 flag：来自 /page-admins/me（角色权限矩阵） */
 const canCreateMaterial = ref(false)
@@ -3011,20 +3002,22 @@ const canViewWarehouse = ref(false)
 const canEditWarehouse = ref(false)
 const canAccessFiles = ref(false)
 const canAccessTodo = ref(false)
+/** 物料管理员和超级管理员：操作记录、飞书通知。超级管理员就是权限矩阵里的「超管」 */
+const isMaterialAdmin = ref(false)
 /** 查看角色标记（展示用；具体能力以矩阵为准） */
 const isViewer = ref(false)
 /** PMC 角色（不含超级管理员） */
 const isPmc = ref(false)
 /** PMC：创建人默认筛「自己」是否已初始化（用户放开后不再强制改回） */
 const pmcFormCreatorFilterInitialized = ref(false)
-/** 权限管控入口 */
+/** 权限管控入口：超级管理员（权限矩阵里的「超管」）。没有这个角色时不显示左侧标签。 */
 const canGrantRoles = ref(false)
+const canOpenRoleAdmin = ref(false)
 function canEditUrgency(row) {
   if (!row) return false
   if (normalizeOutThStatus(row.status) === '结案') return false
   return canEditUrgencyFlag.value
 }
-const pageAdminVisible = ref(false)
 const guideVisible = ref(false)
 const guideSection = ref('')
 const deleteFormDialogVisible = ref(false)
@@ -4198,6 +4191,8 @@ function setViewTab(tab) {
 }
 
 const sideNavActive = computed(() => {
+  if (activeTab.value === 'feishu') return 'feishu'
+  if (activeTab.value === 'pageAdmin') return 'pageAdmin'
   if (activeTab.value === 'form') return 'form'
   if (activeTab.value === 'formClosed') return 'formClosed'
   if (activeTab.value === 'detailClosed') return 'detailClosed'
@@ -4209,7 +4204,7 @@ const sideMenuDefaultOpeneds = ['edit', 'query', 'extend', 'config']
 const sideMenuRef = ref(null)
 /** 强制 el-menu 随 activeTab / 弹窗点击后高亮回退重挂载（default-active 非受控） */
 const sideMenuEpoch = ref(0)
-const sideMenuKey = computed(() => `${sideNavActive.value}-${sideMenuEpoch.value}`)
+const sideMenuKey = computed(() => `${sideNavActive.value}-${sideMenuEpoch.value}-${canGrantRoles.value ? 1 : 0}`)
 
 function openAllSideMenus() {
   const menu = sideMenuRef.value
@@ -4308,10 +4303,11 @@ function onSideNavSelect(index) {
     return
   }
   if (index === 'pageAdmin') {
-    openPageAdminDialog()
-    nextTick(() => {
-      sideMenuEpoch.value += 1
-    })
+    if (!canGrantRoles.value) {
+      ElMessage.error('仅超管可管理外发泰国权限')
+      return
+    }
+    activeTab.value = 'pageAdmin'
     return
   }
   if (index === 'guide') {
@@ -4326,6 +4322,21 @@ function onSideNavSelect(index) {
     nextTick(() => {
       sideMenuEpoch.value += 1
     })
+    return
+  }
+  if (index === 'opHistory') {
+    openOpHistoryDialog()
+    nextTick(() => {
+      sideMenuEpoch.value += 1
+    })
+    return
+  }
+  if (index === 'feishu') {
+    if (!isMaterialAdmin.value) {
+      ElMessage.error('仅物料管理员可配置飞书通知')
+      return
+    }
+    activeTab.value = 'feishu'
   }
 }
 
@@ -4412,7 +4423,7 @@ async function openDetailDrawer(row, tab) {
     if (row.formId) {
       const [logsRes, opRes, traceRes] = await Promise.all([
         getOutThFormStatusLogs(row.formId),
-        getOutThFormOpLogs(row.formId),
+        isMaterialAdmin.value ? getOutThFormOpLogs(row.formId) : Promise.resolve({ data: [] }),
         getOutThFormNoTrace(row.formId)
       ])
       detailDrawerLogs.value = Array.isArray(logsRes?.data) ? logsRes.data : []
@@ -4421,7 +4432,9 @@ async function openDetailDrawer(row, tab) {
     } else {
       const [logsRes, opRes] = await Promise.all([
         getOutThStatusLogs({ tabName: detailDrawerTab.value, recordId: id }),
-        getOutThRecentOpLogs({ keyword: `物料#${id}`, limit: 100 })
+        isMaterialAdmin.value
+          ? getOutThRecentOpLogs({ keyword: `物料#${id}`, limit: 100 })
+          : Promise.resolve({ data: [] })
       ])
       detailDrawerLogs.value = Array.isArray(logsRes?.data) ? logsRes.data : []
       detailDrawerOpLogs.value = Array.isArray(opRes?.data) ? opRes.data : []
@@ -4726,9 +4739,11 @@ async function refreshOutThManagePermission() {
     canEditWarehouse.value = false
     canAccessFiles.value = false
     canAccessTodo.value = false
+    isMaterialAdmin.value = false
     isViewer.value = false
     isPmc.value = false
     canGrantRoles.value = false
+    canOpenRoleAdmin.value = false
   }
   if (!loggedIn) {
     clearPerms()
@@ -4757,6 +4772,10 @@ async function refreshOutThManagePermission() {
     canEditWarehouse.value = data.canEditWarehouse != null ? !!data.canEditWarehouse : (!!data.canCreateMaterial || !!data.canManage)
     canAccessFiles.value = data.canAccessFiles != null ? !!data.canAccessFiles : !!data.canManage
     canAccessTodo.value = data.canAccessTodo != null ? !!data.canAccessTodo : !!data.canManage
+    isMaterialAdmin.value = data.isMaterialAdmin != null ? !!data.isMaterialAdmin : !!(data.isSuperAdmin || data.isGlobalManager)
+    if (!isMaterialAdmin.value && activeTab.value === 'feishu') activeTab.value = 'form'
+    canOpenRoleAdmin.value = !!data.canGrantRoles
+    if (!data.canGrantRoles && activeTab.value === 'pageAdmin') activeTab.value = 'form'
     isViewer.value = !!data.isViewer
     isPmc.value = !!data.isPmc
     canGrantRoles.value = !!data.canGrantRoles
@@ -4784,7 +4803,9 @@ async function refreshOutThManagePermission() {
     canEditWarehouse.value = mgr
     canAccessFiles.value = mgr
     canAccessTodo.value = mgr
+    isMaterialAdmin.value = mgr
     canGrantRoles.value = mgr
+    canOpenRoleAdmin.value = mgr
     if (mgr) authIsManager.value = true
     if (!canAccessTodo.value && activeTab.value === 'todo') activeTab.value = 'form'
     await refreshCustomsPendingCount()
@@ -4808,7 +4829,7 @@ function canOperateForm(row) {
 /** 创建人或超管可分享 */
 function canShareForm(row) {
   if (!row?.id) return false
-  if (canGrantRoles.value || authIsManager.value) return true
+  if (canGrantRoles.value) return true
   const mine = String(authUsername.value || '').trim()
   if (!mine) return false
   return mine.toLowerCase() === String(row.createdBy || '').trim().toLowerCase()
@@ -4816,7 +4837,7 @@ function canShareForm(row) {
 
 async function openFormShareDialog(row) {
   if (!canShareForm(row)) {
-    ElMessage.error('仅创建人或超级管理员可设置分享')
+    ElMessage.error('仅创建人或超管可设置分享')
     return
   }
   formShareTarget.value = row
@@ -5181,7 +5202,7 @@ async function openFormDrawer(row) {
     const [formRes, logsRes, opRes, traceRes] = await Promise.all([
       getOutThForm(row.id),
       getOutThFormStatusLogs(row.id),
-      getOutThFormOpLogs(row.id),
+      isMaterialAdmin.value ? getOutThFormOpLogs(row.id) : Promise.resolve({ data: [] }),
       getOutThFormNoTrace(row.id)
     ])
     formDrawerForm.value = formRes?.data || { ...row }
@@ -5632,6 +5653,7 @@ function onAuthLogout() {
   isViewer.value = false
   isPmc.value = false
   canGrantRoles.value = false
+  canOpenRoleAdmin.value = false
   customsPendingCount.value = 0
   pmcFormCreatorFilterInitialized.value = false
   Object.keys(formHeaderFilterAllowed).forEach(key => delete formHeaderFilterAllowed[key])
@@ -5976,6 +5998,10 @@ async function loadOpHistory() {
 }
 
 function openOpHistoryDialog() {
+  if (!isMaterialAdmin.value) {
+    ElMessage.error('仅物料管理员可查看操作记录')
+    return
+  }
   opHistoryVisible.value = true
 }
 
@@ -8001,18 +8027,6 @@ async function removeSelectedFromTodo() {
   }
 }
 
-function openPageAdminDialog() {
-  if (!canGrantRoles.value) {
-    ElMessage.error('当前账号无权限管控权限')
-    return
-  }
-  pageAdminVisible.value = true
-}
-
-function goUserManageOutTh() {
-  window.open('/userManage/?tab=outTH', '_blank')
-}
-
 function openBlockedModelDialog() {
   if (!authenticated.value) {
     ElMessage.error('请先登录')
@@ -8212,7 +8226,7 @@ async function refreshCustomsModelKeySet() {
 
 /** 红点仅对：物料管理员、超级管理员、本人有待确认提报的 PMC（后端已按角色过滤数量） */
 function canSeeCustomsPendingBadge() {
-  return !!(canEditCustomsModels.value || canGrantRoles.value || authIsManager.value || (isPmc.value && canViewCustoms.value))
+  return !!(canEditCustomsModels.value || canGrantRoles.value || (isPmc.value && canViewCustoms.value))
 }
 
 async function refreshCustomsPendingCount() {
@@ -10169,7 +10183,8 @@ onUnmounted(() => {
   padding-left: 10px !important;
 }
 
-.out-th-side-menu :deep(.el-sub-menu__title) {
+.out-th-side-menu :deep(.el-sub-menu__title),
+.out-th-side-menu :deep(.el-menu-item.out-th-side-top-item) {
   height: 30px;
   line-height: 30px;
   font-size: 13px;
@@ -10348,6 +10363,19 @@ button.guide-jump:hover {
   line-height: 1.5;
   color: var(--out-text);
   -webkit-font-smoothing: antialiased;
+}
+
+.out-th-roles-page {
+  flex: 1;
+  min-height: 0;
+  margin: 6px var(--out-page-x) 8px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--out-surface, #fffdf8);
+  border: 1px solid var(--out-border, #e6ddd0);
+  border-radius: var(--out-radius, 8px);
+  padding: 8px 12px 12px;
 }
 
 .control-panel {

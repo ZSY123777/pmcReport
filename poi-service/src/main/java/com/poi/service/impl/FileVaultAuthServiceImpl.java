@@ -760,8 +760,14 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       return cached.getUsername();
     }
 
-    FileVaultToken row = tokenMapper.selectActiveByToken(trimmed);
+    FileVaultToken row = tokenMapper.selectByToken(trimmed);
     if (row == null) {
+      return null;
+    }
+    if (isReplacedWithinGrace(row)) {
+      return row.getUsername();
+    }
+    if (!TOKEN_STATUS_ACTIVE.equalsIgnoreCase(String.valueOf(row.getStatus()))) {
       return null;
     }
     if (isTokenExpired(row)) {
@@ -887,8 +893,21 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       throw new IllegalArgumentException("未登录");
     }
     String trimmed = token.trim();
-    FileVaultToken row = tokenMapper.selectActiveByToken(trimmed);
+    FileVaultToken row = tokenMapper.selectByToken(trimmed);
     if (row == null) {
+      tokenRuntimeCache.remove(trimmed);
+      throw new IllegalArgumentException("登录已失效，请重新登录");
+    }
+    if (isReplacedWithinGrace(row)) {
+      FileVaultToken active = latestActiveToken(row);
+      if (active == null) {
+        throw new IllegalArgumentException("登录已失效，请重新登录");
+      }
+      AlignSnapshot activeSnap = buildAlignSnapshot(active);
+      authAlignGate.ack(activeSnap.username);
+      return alignView(active, activeSnap, true, true);
+    }
+    if (!TOKEN_STATUS_ACTIVE.equalsIgnoreCase(String.valueOf(row.getStatus()))) {
       tokenRuntimeCache.remove(trimmed);
       throw new IllegalArgumentException("登录已失效，请重新登录");
     }
@@ -920,15 +939,32 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     }
 
     FileVaultToken issued = issueReplacementToken(row, snapshot, now, request);
-    revokeTokenEntity(row);
+    markTokenReplaced(row, now);
     authAlignGate.ack(snapshot.username);
     String ip = HttpRequestUtils.clientIp(request);
     String ua = HttpRequestUtils.userAgent(request);
     String uri = request == null ? null : request.getRequestURI();
     writeLoginLog(issued.getUserId(), issued.getUsername(), ACTION_ALIGN, true, issued.getToken(), ip, ua, uri,
-        "会话对齐发现差异，已换发 token");
+        "会话对齐已换发 token，页面权限已更新");
     log.info("会话对齐已换发 token user={}", issued.getUsername());
     return alignView(issued, snapshot, true, true);
+  }
+
+  @Override
+  public String preferActiveToken(String presentedToken) {
+    if (!StringUtils.hasText(presentedToken)) {
+      return presentedToken;
+    }
+    String trimmed = presentedToken.trim();
+    FileVaultToken row = tokenMapper.selectByToken(trimmed);
+    if (row == null || !isReplacedWithinGrace(row)) {
+      return trimmed;
+    }
+    FileVaultToken active = latestActiveToken(row);
+    if (active != null && StringUtils.hasText(active.getToken())) {
+      return active.getToken().trim();
+    }
+    return trimmed;
   }
 
   private void retargetActiveTokens(Long userId, String newUsername) {
@@ -1116,6 +1152,45 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       return true;
     }
     return isSessionExpired(cached.getAlignedAt(), cached.getLoginAt());
+  }
+
+  private static final int REPLACED_TOKEN_GRACE_MINUTES = 3;
+
+  /** 刚换发的旧 token 在短时间内仍可认出登录，避免进行中的请求把人打回飞书。 */
+  private boolean isReplacedWithinGrace(FileVaultToken row) {
+    if (row == null || !"replaced".equalsIgnoreCase(String.valueOf(row.getStatus()))) {
+      return false;
+    }
+    LocalDateTime at = row.getAlignedAt() != null ? row.getAlignedAt() : row.getLastUsedAt();
+    if (at == null) {
+      return false;
+    }
+    return at.plusMinutes(REPLACED_TOKEN_GRACE_MINUTES).isAfter(LocalDateTime.now());
+  }
+
+  private FileVaultToken latestActiveToken(FileVaultToken replaced) {
+    if (replaced == null) {
+      return null;
+    }
+    if (replaced.getUserId() != null) {
+      return tokenMapper.selectLatestActiveByUserId(replaced.getUserId());
+    }
+    if (StringUtils.hasText(replaced.getUsername())) {
+      return tokenMapper.selectLatestActiveByUsername(replaced.getUsername().trim());
+    }
+    return null;
+  }
+
+  private void markTokenReplaced(FileVaultToken row, LocalDateTime now) {
+    if (row == null) {
+      return;
+    }
+    row.setStatus("replaced");
+    row.setAlignedAt(now);
+    tokenMapper.updateById(row);
+    if (StringUtils.hasText(row.getToken())) {
+      tokenRuntimeCache.remove(row.getToken());
+    }
   }
 
   /** 对齐成功后续期；还没对齐过的，仍从登录时间起算 */
@@ -1635,8 +1710,17 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       row.setUseCount(cached.getUseCount());
       return row;
     }
-    FileVaultToken row = tokenMapper.selectActiveByToken(token.trim());
-    if (row == null) {
+    FileVaultToken row = tokenMapper.selectByToken(token.trim());
+    if (row == null || isReplacedWithinGrace(row)) {
+      if (row != null && isReplacedWithinGrace(row)) {
+        FileVaultToken active = latestActiveToken(row);
+        if (active != null) {
+          return active;
+        }
+      }
+      throw new IllegalArgumentException("登录已失效，请重新登录");
+    }
+    if (!TOKEN_STATUS_ACTIVE.equalsIgnoreCase(String.valueOf(row.getStatus()))) {
       throw new IllegalArgumentException("登录已失效，请重新登录");
     }
     if (isTokenExpired(row)) {

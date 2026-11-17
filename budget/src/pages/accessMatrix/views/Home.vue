@@ -6,7 +6,7 @@
     v-model:is-manager="authIsManager"
     title="权限矩阵"
     login-title="权限矩阵登录"
-    :show-header="showLocalHeader"
+    :show-header="false"
     :show-permission="false"
     :show-audit="false"
     :show-page-admin-grant="false"
@@ -23,13 +23,12 @@
 
 <script setup>
 import { ref } from 'vue'
-import { FileVaultAuthShell, isEmbedInParentFrame } from '@fileVaultAuth'
+import { FileVaultAuthShell } from '@fileVaultAuth'
 import { AccessMatrixPanel } from '@userManage'
 
 const authenticated = ref(false)
 const authUsername = ref('')
 const authIsManager = ref(false)
-const showLocalHeader = !isEmbedInParentFrame()
 
 async function onAuthReady() {
   /* 可见性由门户 pageKey=accessMatrix 控制，不再卡超管 */

@@ -6,6 +6,9 @@ import {
   formatApiError,
   attachAuthRequest,
   watchAuthAlign,
+  alignInFlight,
+  getToken,
+  FV_AUTH_HEADER,
   isEmbedRequested,
   notifyParentAuthExpired
 } from '@fileVaultAuth'
@@ -18,7 +21,14 @@ const poiRequest = createAuthAxios({
   withCredentials: true
 })
 
-function handleAuthExpired() {
+function handleAuthExpired(error) {
+  const headers = error?.config?.headers || {}
+  const sent = String(headers[FV_AUTH_HEADER] || headers[FV_AUTH_HEADER.toLowerCase()] || '').trim()
+  const current = getToken()
+  // 改权限触发的对齐，或已经换过的旧请求，不能把整站打回飞书授权
+  if (alignInFlight() || (sent && current && sent !== current)) {
+    return
+  }
   notifyAuthExpired()
   if (isEmbedRequested()) {
     notifyParentAuthExpired()
@@ -38,7 +48,7 @@ poiRequest.interceptors.response.use(
     const data = response.data
     if (data && data.code && data.code !== 200 && data.code !== 0) {
       if (isAuthExpiredPayload(data)) {
-        handleAuthExpired()
+        handleAuthExpired(response)
       }
       const error = new Error(data.message || data.msg || '\u8bf7\u6c42\u5931\u8d25')
       error.response = response
@@ -50,7 +60,7 @@ poiRequest.interceptors.response.use(
     const status = error?.response?.status
     const body = error?.response?.data
     if (status === 401 || isAuthExpiredPayload(body)) {
-      handleAuthExpired()
+      handleAuthExpired(error)
       error.message = body?.message || body?.msg || '???????????'
     } else {
       error.message = formatApiError(error, error.message || '\u8bf7\u6c42\u5931\u8d25')
@@ -150,6 +160,51 @@ export function getOutThFormOpLogs(id) {
 /** 全局操作记录（添加/修改/删除等） */
 export function getOutThRecentOpLogs(params) {
   return poiRequest.get('/out-th/op-logs', { params })
+}
+
+/** 外发泰国页内飞书通知（与框架机器人配置分开） */
+export function getOutThFeishuNotify() {
+  return poiRequest.get('/out-th/feishu-notify')
+}
+
+export function saveOutThFeishuNotify(payload) {
+  return poiRequest.put('/out-th/feishu-notify', payload)
+}
+
+export function testOutThFeishuGroup(payload) {
+  return poiRequest.post('/out-th/feishu-notify/test-group', payload || {})
+}
+
+export function testOutThFeishuDm(payload) {
+  return poiRequest.post('/out-th/feishu-notify/test-dm', payload || {})
+}
+
+export function createOutThFeishuChat(payload) {
+  return poiRequest.post('/out-th/feishu-notify/chats', payload)
+}
+
+export function updateOutThFeishuChat(id, payload) {
+  return poiRequest.put(`/out-th/feishu-notify/chats/${id}`, payload)
+}
+
+export function deleteOutThFeishuChat(id) {
+  return poiRequest.delete(`/out-th/feishu-notify/chats/${id}`)
+}
+
+export function refreshOutThFeishuChatName(id) {
+  return poiRequest.post(`/out-th/feishu-notify/chats/${id}/refresh-name`)
+}
+
+export function updateOutThFeishuPerson(id, payload) {
+  return poiRequest.put(`/out-th/feishu-notify/persons/${id}`, payload)
+}
+
+export function getOutThFeishuRecords(params) {
+  return poiRequest.get('/out-th/feishu-notify/records', { params })
+}
+
+export function getOutThFeishuRecord(id) {
+  return poiRequest.get(`/out-th/feishu-notify/records/${id}`)
 }
 
 export function getOutThFormNoTrace(id) {

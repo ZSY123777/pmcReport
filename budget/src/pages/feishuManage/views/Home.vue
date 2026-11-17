@@ -6,6 +6,7 @@
     v-model:is-manager="authIsManager"
     title="飞书管理"
     login-title="飞书管理登录"
+    :show-header="false"
     :show-permission="false"
     :show-audit="false"
     :show-page-admin-grant="false"
@@ -16,7 +17,6 @@
       <template v-else>
         <header class="fm-topbar">
           <div class="fm-topbar-left">
-            <h2 class="fm-title">飞书管理</h2>
             <span class="fm-subtitle">授权登录 · 连接自检 · 用户档案</span>
           </div>
           <div class="fm-topbar-right">

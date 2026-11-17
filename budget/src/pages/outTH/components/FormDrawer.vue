@@ -81,7 +81,7 @@
           :current-form-no="form.formNo" />
       </section>
 
-      <section class="fd-section">
+      <section v-if="showOpLogs" class="fd-section">
         <div class="fd-section-title">
           操作记录
           <em>添加 / 修改 / 删除</em>
@@ -107,6 +107,7 @@ const props = defineProps({
   logsLoading: { type: Boolean, default: false },
   opLogs: { type: Array, default: () => [] },
   opLogsLoading: { type: Boolean, default: false },
+  showOpLogs: { type: Boolean, default: false },
   formNoTrace: { type: Object, default: null },
   formNoTraceLoading: { type: Boolean, default: false },
   normalizeStatus: { type: Function, required: true }

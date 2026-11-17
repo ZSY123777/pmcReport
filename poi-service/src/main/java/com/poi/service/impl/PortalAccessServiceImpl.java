@@ -1,11 +1,14 @@
 package com.poi.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.poi.entity.FileVaultUser;
 import com.poi.entity.PortalRole;
+import com.poi.entity.PortalRoleGroup;
 import com.poi.entity.PortalRolePage;
 import com.poi.entity.PortalUserRole;
 import com.poi.mapper.FileVaultUserMapper;
+import com.poi.mapper.PortalRoleGroupMapper;
 import com.poi.mapper.PortalRoleMapper;
 import com.poi.mapper.PortalRolePageMapper;
 import com.poi.mapper.PortalUserRoleMapper;
@@ -22,6 +25,7 @@ import org.springframework.util.StringUtils;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -35,6 +39,9 @@ public class PortalAccessServiceImpl implements PortalAccessService {
 
     @Autowired
     private PortalRoleMapper roleMapper;
+
+    @Autowired
+    private PortalRoleGroupMapper roleGroupMapper;
     @Autowired
     private PortalRolePageMapper rolePageMapper;
     @Autowired
@@ -76,6 +83,7 @@ public class PortalAccessServiceImpl implements PortalAccessService {
             m.put("roleName", r.getRoleName());
             m.put("description", r.getDescription());
             m.put("isSystem", Boolean.TRUE.equals(r.getIsSystem()));
+            m.put("groupId", r.getGroupId());
             m.put("pageKeys", getRolePageKeys(r.getId()));
             out.add(m);
         }
@@ -176,6 +184,143 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         fileVaultAuthService.markAuthAlignDirty(null);
         audit(actor, "delete_role", "role", String.valueOf(roleId),
                 "删除角色 " + r.getRoleName() + " (" + r.getRoleKey() + ")", r);
+    }
+
+    @Override
+    public List<Map<String, Object>> listRoleGroups() {
+        List<PortalRoleGroup> groups = roleGroupMapper.selectList(new LambdaQueryWrapper<PortalRoleGroup>()
+                .orderByAsc(PortalRoleGroup::getSortNo)
+                .orderByAsc(PortalRoleGroup::getId));
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (PortalRoleGroup g : groups) {
+            out.add(toGroupMap(g));
+        }
+        return out;
+    }
+
+    @Override
+    @Transactional
+    public Map<String, Object> createRoleGroup(String actor, String groupName, String description) {
+        requireManager(actor);
+        String name = cleanGroupName(groupName);
+        String key = newGroupKey();
+        PortalRoleGroup row = new PortalRoleGroup();
+        row.setGroupKey(key);
+        row.setGroupName(name);
+        row.setDescription(blankToNull(description));
+        row.setSortNo(nextGroupSort());
+        row.setCreatedAt(LocalDateTime.now());
+        roleGroupMapper.insert(row);
+        audit(actor, "create_role_group", "role_group", String.valueOf(row.getId()),
+                "新建角色组 " + row.getGroupName(), row);
+        return toGroupMap(row);
+    }
+
+    @Override
+    @Transactional
+    public void updateRoleGroup(String actor, Long groupId, String groupName, String description) {
+        requireManager(actor);
+        PortalRoleGroup row = requireGroup(groupId);
+        String name = cleanGroupName(groupName);
+        roleGroupMapper.update(null, new LambdaUpdateWrapper<PortalRoleGroup>()
+                .eq(PortalRoleGroup::getId, row.getId())
+                .set(PortalRoleGroup::getGroupName, name)
+                .set(PortalRoleGroup::getDescription, blankToNull(description)));
+        audit(actor, "update_role_group", "role_group", String.valueOf(row.getId()),
+                "修改角色组 " + name, name);
+    }
+
+    @Override
+    @Transactional
+    public void deleteRoleGroup(String actor, Long groupId) {
+        requireManager(actor);
+        PortalRoleGroup row = requireGroup(groupId);
+        roleMapper.update(null, new LambdaUpdateWrapper<PortalRole>()
+                .eq(PortalRole::getGroupId, row.getId())
+                .set(PortalRole::getGroupId, null));
+        roleGroupMapper.deleteById(row.getId());
+        audit(actor, "delete_role_group", "role_group", String.valueOf(row.getId()),
+                "删除角色组 " + row.getGroupName() + "（组内角色改为未分组，权限不变）", row);
+    }
+
+    @Override
+    @Transactional
+    public void assignRoleGroup(String actor, Long roleId, Long groupId) {
+        requireManager(actor);
+        PortalRole role = roleMapper.selectById(roleId);
+        if (role == null) {
+            throw new IllegalArgumentException("角色不存在");
+        }
+        if (groupId != null) {
+            requireGroup(groupId);
+        }
+        roleMapper.update(null, new LambdaUpdateWrapper<PortalRole>()
+                .eq(PortalRole::getId, roleId)
+                .set(PortalRole::getGroupId, groupId));
+        audit(actor, "assign_role_group", "role", String.valueOf(roleId),
+                "角色 " + role.getRoleName() + " 归入角色组 " + (groupId == null ? "未分组" : groupId),
+                groupId);
+    }
+
+    private PortalRoleGroup requireGroup(Long groupId) {
+        if (groupId == null) {
+            throw new IllegalArgumentException("角色组不存在");
+        }
+        PortalRoleGroup row = roleGroupMapper.selectById(groupId);
+        if (row == null) {
+            throw new IllegalArgumentException("角色组不存在");
+        }
+        return row;
+    }
+
+    private String cleanGroupName(String groupName) {
+        String name = String.valueOf(groupName == null ? "" : groupName).trim();
+        if (name.isEmpty()) {
+            throw new IllegalArgumentException("请填写角色组名称");
+        }
+        if (name.length() > 64) {
+            throw new IllegalArgumentException("角色组名称过长");
+        }
+        return name;
+    }
+
+    private String blankToNull(String text) {
+        String value = String.valueOf(text == null ? "" : text).trim();
+        return value.isEmpty() || "null".equals(value) ? null : value;
+    }
+
+    private int nextGroupSort() {
+        List<PortalRoleGroup> rows = roleGroupMapper.selectList(new LambdaQueryWrapper<PortalRoleGroup>()
+                .orderByDesc(PortalRoleGroup::getSortNo)
+                .orderByDesc(PortalRoleGroup::getId));
+        if (rows.isEmpty() || rows.get(0).getSortNo() == null) {
+            return 10;
+        }
+        return rows.get(0).getSortNo() + 10;
+    }
+
+    private String newGroupKey() {
+        String key = "rg_" + Long.toString(System.currentTimeMillis(), 36);
+        int guard = 0;
+        while (guard++ < 8) {
+            Long exists = roleGroupMapper.selectCount(new LambdaQueryWrapper<PortalRoleGroup>()
+                    .eq(PortalRoleGroup::getGroupKey, key));
+            if (exists == null || exists == 0) {
+                return key;
+            }
+            key = "rg_" + Long.toString(System.currentTimeMillis(), 36) + "_" + guard;
+        }
+        throw new IllegalArgumentException("角色组标识生成失败，请重试");
+    }
+
+    private Map<String, Object> toGroupMap(PortalRoleGroup row) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", row.getId());
+        map.put("groupKey", row.getGroupKey());
+        map.put("groupName", row.getGroupName());
+        map.put("description", row.getDescription());
+        map.put("sortNo", row.getSortNo() == null ? 0 : row.getSortNo());
+        return map;
     }
 
     @Override
@@ -374,6 +519,30 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         }
         ensurePortalRolesSeeded();
         return resolveUserPageKeys(name).contains(pageKey.trim());
+    }
+
+    @Override
+    public boolean userHasAnyRoleName(String username, String... roleNames) {
+        if (!StringUtils.hasText(username) || roleNames == null || roleNames.length == 0) {
+            return false;
+        }
+        Set<String> want = new HashSet<>();
+        for (String roleName : roleNames) {
+            if (StringUtils.hasText(roleName)) {
+                want.add(roleName.trim());
+            }
+        }
+        if (want.isEmpty()) {
+            return false;
+        }
+        for (Long id : getUserRoleIds(username.trim())) {
+            if (id == null) continue;
+            PortalRole role = roleMapper.selectById(id);
+            if (role != null && StringUtils.hasText(role.getRoleName()) && want.contains(role.getRoleName().trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 系统用户表里没有这个姓名。飞书未对上人时不落用户，因此没有角色、也没有页面。 */

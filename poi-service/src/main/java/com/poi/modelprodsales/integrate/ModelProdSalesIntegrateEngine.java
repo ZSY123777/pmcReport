@@ -36,6 +36,7 @@ public class ModelProdSalesIntegrateEngine {
             ModelProdSalesBundleWeekFactIndex.clearCache();
             ModelProdSalesLayout.clearPlantColumnBind();
             ModelProdSalesBlockFormulaWriter.clearDpTestVariant();
+            ModelProdSalesExcelFormula.clearRemembered();
         }
     }
 
@@ -52,6 +53,7 @@ public class ModelProdSalesIntegrateEngine {
             ModelProdSalesBundleWeekFactIndex.clearCache();
             ModelProdSalesLayout.clearPlantColumnBind();
             ModelProdSalesBlockFormulaWriter.clearDpTestVariant();
+            ModelProdSalesExcelFormula.clearRemembered();
         }
     }
 
@@ -59,6 +61,7 @@ public class ModelProdSalesIntegrateEngine {
                                                             boolean formulaMode,
                                                             List<Integer> years,
                                                             boolean includeSampleBlock) throws Exception {
+        ModelProdSalesExcelFormula.clearRemembered();
         String modeLabel = formulaMode ? "公式版" : "数据版";
         ModelProdSalesIntegrateFileLog.beginSession("机种产销集成(" + modeLabel + ")");
         ModelProdSalesIntegrateLog integrateLog = new ModelProdSalesIntegrateLog();
@@ -369,7 +372,8 @@ public class ModelProdSalesIntegrateEngine {
                 }
                 int plantSheetCount = 0;
                 for (String n : outputSheets) {
-                    if (ModelProdSalesConstants.isPlantOutputSheetName(n)) {
+                    if (n != null && wb.getSheet(n) != null
+                            && ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(wb.getSheet(n))) {
                         plantSheetCount++;
                     }
                 }
@@ -404,9 +408,22 @@ public class ModelProdSalesIntegrateEngine {
             ensureStandardPlantSheets(wb, years, integrateLog);
             integrateLog.endStep("补齐厂别表 " + plantIdsLabel);
             integrateLog.beginStep("项目瓶颈物料改为 SUM 分厂");
+            java.util.LinkedHashSet<String> sumPlants = new java.util.LinkedHashSet<String>();
+            for (String configured : ModelProdSalesConstants.activeSalesForecastPlantIds()) {
+                if (configured != null && !configured.trim().isEmpty()) {
+                    sumPlants.add(configured.trim());
+                }
+            }
+            if (plantIds != null) {
+                for (String found : plantIds) {
+                    if (found != null && !found.trim().isEmpty()) {
+                        sumPlants.add(found.trim());
+                    }
+                }
+            }
             ModelProdSalesProjectBottleneckRollupSupport.rewriteFromPlants(
                     wb, bundleSheet, bundleIndex, projectRecords,
-                    java.util.Arrays.asList(ModelProdSalesConstants.activeSalesForecastPlantIds()),
+                    new java.util.ArrayList<String>(sumPlants),
                     integrateLog);
             integrateLog.endStep("项目瓶颈物料改为 SUM 分厂");
 

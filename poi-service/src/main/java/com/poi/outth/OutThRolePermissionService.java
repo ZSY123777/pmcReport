@@ -7,6 +7,7 @@ import com.poi.entity.OutThRolePermConfig;
 import com.poi.mapper.OutThPageAdminMapper;
 import com.poi.mapper.OutThRolePermConfigMapper;
 import com.poi.service.FileVaultAuthService;
+import com.poi.service.PortalAccessService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -21,7 +22,8 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * OutTH 角色权限矩阵：DB 单行配置 + 代码默认回退；超级管理员始终全开。
+ * OutTH 角色权限矩阵：DB 单行配置 + 代码默认回退。
+ * 超级管理员就是权限矩阵里的「超管」或「超级管理员」，始终全开。
  */
 @Slf4j
 @Service
@@ -94,6 +96,8 @@ public class OutThRolePermissionService {
     private OutThPageAdminMapper outThPageAdminMapper;
     @Autowired
     private FileVaultAuthService fileVaultAuthService;
+    @Autowired
+    private PortalAccessService portalAccessService;
 
     private static Map<String, String> entry(String key, String label) {
         Map<String, String> m = new LinkedHashMap<String, String>();
@@ -233,11 +237,23 @@ public class OutThRolePermissionService {
         return getConfigView();
     }
 
+    /** 权限矩阵里名称是「超管」或「超级管理员」的系统角色。 */
+    public boolean hasFrameworkSuperRole(String username) {
+        String actor = s(username);
+        if (actor.isEmpty() || portalAccessService == null) return false;
+        try {
+            return portalAccessService.userHasAnyRoleName(actor, "超管", "超级管理员");
+        } catch (Exception e) {
+            log.warn("读取系统角色失败: {}", e.getMessage());
+            return false;
+        }
+    }
+
     public boolean isSuperAdmin(String username) {
         String actor = s(username);
         if (actor.isEmpty()) return false;
-        if (fileVaultAuthService.isManager(actor)) return true;
-        return ROLE_SUPER_ADMIN.equals(getRoleCode(actor));
+        if (ROLE_SUPER_ADMIN.equals(getRoleCode(actor))) return true;
+        return hasFrameworkSuperRole(actor);
     }
 
     public String getRoleCode(String username) {

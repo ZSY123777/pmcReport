@@ -11,8 +11,7 @@
     <template v-else>
       <header class="ops-header">
         <div class="ops-header__title">
-          <h1>定时任务</h1>
-          <p>可暂停/运行，并修改名称、说明与调度<span v-if="authUsername"> · {{ authUsername }}</span></p>
+          <p>可暂停/运行，并修改名称、说明与调度</p>
         </div>
         <div class="ops-header__actions">
           <el-button :loading="loading" @click="load">刷新</el-button>

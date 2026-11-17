@@ -74,10 +74,10 @@ public final class ModelProdSalesFilledBundleValidateSupport {
             String plant = ModelProdSalesConstants.parseExclusiveSalesForecastPlant(salesBiz);
             String projectHint = projectHint(sheet, r, projectCol, modelCol, customerCol);
             if (plant == null) {
-                errors.add(projectHint + "业务分类「" + salesBiz + "」须改为「销售预测（厂别）」，"
-                        + "括号内唯一模糊匹配 "
+                errors.add(projectHint + "业务分类「" + salesBiz + "」须写成「销售预测（厂别）」。"
+                        + "括号内写一个厂别名即可，对不上当前配置（"
                         + ModelProdSalesConstants.salesForecastPlantIdsJoined()
-                        + " 之一（可夹杂其他字符，不可多个）");
+                        + "）也会按原名保留；不要留「需填写厂别」，也不要写多个厂别。");
             }
             r += setSize;
         }

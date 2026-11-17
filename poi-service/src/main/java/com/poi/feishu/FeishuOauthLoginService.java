@@ -82,9 +82,7 @@ public class FeishuOauthLoginService {
             throw new IllegalStateException("飞书登录未启用或未配置 App ID/Secret（feishu.oauth 或 feishu.dm）");
         }
         String safeReturn = sanitizeReturnTo(returnTo);
-        String cookieToken = FileVaultAuthCookies.readToken(request);
-        if (StringUtils.hasText(cookieToken)
-                && StringUtils.hasText(fileVaultAuthService.validateToken(cookieToken.trim(), request))) {
+        if (hasLiveSession(request)) {
             log.info("飞书授权跳过：浏览器已有有效会话，直接回 {}", safeReturn);
             return safeReturn;
         }
@@ -92,6 +90,21 @@ public class FeishuOauthLoginService {
         String state = randomHex(16);
         pendingStates.put(state, new StatePayload(System.currentTimeMillis() + STATE_TTL_MS, safeReturn));
         return oauthClient.buildAuthorizeUrl(resolveAppId(), resolveRedirectUri(), state);
+    }
+
+    /** Cookie 或专用请求头里已有本系统登录，就不再去飞书。 */
+    private boolean hasLiveSession(HttpServletRequest request) {
+        if (request == null) {
+            return false;
+        }
+        String cookieToken = FileVaultAuthCookies.readToken(request);
+        if (StringUtils.hasText(cookieToken)
+                && StringUtils.hasText(fileVaultAuthService.validateToken(cookieToken.trim(), request))) {
+            return true;
+        }
+        String headerToken = request.getHeader(FileVaultAuthCookies.AUTH_HEADER);
+        return StringUtils.hasText(headerToken)
+                && StringUtils.hasText(fileVaultAuthService.validateToken(headerToken.trim(), request));
     }
 
     /** @deprecated 兼容旧调用；请用 {@link #beginAuthorize(String, HttpServletRequest)} */

@@ -26,6 +26,10 @@ public class PortalRole {
     @TableField("is_system")
     private Boolean isSystem;
 
+    /** 所属角色组。只用于归类和报表，不参与页面鉴权。 */
+    @TableField("group_id")
+    private Long groupId;
+
     @TableField("created_at")
     private LocalDateTime createdAt;
 }

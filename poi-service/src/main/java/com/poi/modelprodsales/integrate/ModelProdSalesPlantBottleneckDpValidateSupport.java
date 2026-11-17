@@ -62,7 +62,7 @@ public final class ModelProdSalesPlantBottleneckDpValidateSupport {
         List<Sheet> targets = new ArrayList<Sheet>();
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             Sheet sheet = wb.getSheetAt(i);
-            if (ModelProdSalesConstants.isPlantOutputSheetName(sheet.getSheetName())) {
+            if (ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
                 targets.add(sheet);
             }
         }
@@ -134,12 +134,12 @@ public final class ModelProdSalesPlantBottleneckDpValidateSupport {
                         continue;
                     }
                 }
-                // POI 无法求值 Excel 365 LET：缓存常为 0，不能当真实 DP/BN=0，否则会误标红
-                if (isUnevaluableLetFormula(sheet, bnRow, c) || isUnevaluableLetFormula(sheet, dpRow, c)) {
+                // LET 只认生成时写入的数值缓存。没有这份缓存就跳过，避免把 POI 的空缓存 0 当成真实值。
+                if (letWithoutRememberedValue(sheet, bnRow, c) || letWithoutRememberedValue(sheet, dpRow, c)) {
                     continue;
                 }
-                Double bnRaw = readNumeric(sheet, bnRow, c);
-                Double dpRaw = readNumeric(sheet, dpRow, c);
+                Double bnRaw = readCompared(sheet, bnRow, c);
+                Double dpRaw = readCompared(sheet, dpRow, c);
                 double bn = bnRaw == null ? 0.0 : bnRaw.doubleValue();
                 double dp = dpRaw == null ? 0.0 : dpRaw.doubleValue();
                 if (bn > dp + TOLERANCE) {
@@ -154,15 +154,40 @@ public final class ModelProdSalesPlantBottleneckDpValidateSupport {
     }
 
     /**
-     * 落盘后的 {@code _xlfn.LET}/中文 LET：POI FormulaEvaluator 会失败并把缓存当成 0。
-     * 此类格不参与 BN-DP 数值比对（避免假阳性）；真实空/0 仍由非 LET 数值格按 0 对比。
+     * LET 且没有生成时写入的数值缓存。POI 不能算 {@code _xlfn.LET}，空缓存常被看成 0。
      */
-    static boolean isUnevaluableLetFormula(Sheet sheet, int row0, int col) {
-        Row row = sheet.getRow(row0);
-        if (row == null) {
+    private static boolean letWithoutRememberedValue(Sheet sheet, int row0, int col) {
+        if (!isUnevaluableLetFormula(sheet, row0, col)) {
             return false;
         }
-        Cell cell = row.getCell(col);
+        Row row = sheet.getRow(row0);
+        Cell cell = row == null ? null : row.getCell(col);
+        if (ModelProdSalesExcelFormula.rememberedNumeric(cell) != null) {
+            return false;
+        }
+        return !ModelProdSalesExcelFormula.hasRememberedNumeric(cell);
+    }
+
+    /** 优先用写公式时记下的数量。SUM 求值可能把 LET 格的缓存改成 0。 */
+    private static Double readCompared(Sheet sheet, int row0, int col) {
+        Row row = sheet.getRow(row0);
+        Cell cell = row == null ? null : row.getCell(col);
+        Double remembered = ModelProdSalesExcelFormula.rememberedNumeric(cell);
+        if (remembered != null) {
+            return remembered;
+        }
+        return readNumeric(sheet, row0, col);
+    }
+
+    /**
+     * 落盘后的 {@code _xlfn.LET}/中文 LET：POI FormulaEvaluator 会失败并把缓存当成 0。
+     */
+    static boolean isUnevaluableLetFormula(Sheet sheet, int row0, int col) {
+        Row row = sheet == null ? null : sheet.getRow(row0);
+        return isUnevaluableLetFormula(row == null ? null : row.getCell(col));
+    }
+
+    static boolean isUnevaluableLetFormula(Cell cell) {
         if (cell == null || cell.getCellType() != CellType.FORMULA) {
             return false;
         }

@@ -595,6 +595,8 @@ public final class ModelProdSalesBlockFormulaWriter {
             ModelProdSalesBundleWeekNumericFacts nums =
                     ModelProdSalesBundleWeekNumericFacts.of(bundleIndex, bundleSheet);
             String combined = null;
+            double combinedValue = 0.0;
+            boolean valueKnown = true;
             for (int srcIdx : srcIndices) {
                 String srcWeekLabel = weekAxis.weekLabelAt(srcIdx);
                 int srcCol = weekAxis.colAt(srcIdx);
@@ -614,10 +616,21 @@ public final class ModelProdSalesBlockFormulaWriter {
                     continue;
                 }
                 combined = combined == null ? one : ModelProdSalesExcelFormula.sumTwoExprs(combined, one);
+                Double part = dpContributionValue(
+                        record, nums, bundleIndex, bundleSheet,
+                        dpResultWeekLabel, srcWeekLabel, useSummarySales);
+                if (part == null) {
+                    valueKnown = false;
+                } else {
+                    combinedValue += part.doubleValue();
+                }
             }
             ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(weekCell, combined != null
                     ? combined
                     : ModelProdSalesExcelFormula.unlinkedDashFormula());
+            if (combined != null && valueKnown) {
+                ModelProdSalesExcelFormula.rememberNumeric(weekCell, combinedValue);
+            }
         }
 
         Cell monthCell = getOrCreateCell(sheet, excelRow - 1, monthCol);
@@ -693,6 +706,96 @@ public final class ModelProdSalesBlockFormulaWriter {
     }
 
     /**
+     * 与 {@link #buildDpPlanWeekContribution} 同一套周：各源先 ROUND 再相加。
+     * 销量为项目表「销售预测」（公式链到产销汇总后仍是这个数）。
+     * 良率显式为 0 时 Excel 会 #DIV/0!，返回 null，不把缓存写成 0。
+     */
+    private static Double dpContributionValue(
+            ModelProdSalesRecord record,
+            ModelProdSalesBundleWeekNumericFacts nums,
+            ModelProdSalesBundleSheetIndex bundle,
+            Sheet bundleSheet,
+            String dpResultWeekLabel,
+            String srcWeekLabel,
+            boolean useSummarySales) {
+        if (nums == null || srcWeekLabel == null) {
+            return null;
+        }
+        // useSummarySales：公式引用产销汇总，写出时汇总格往往还未算出。
+        // 汇总销售预测直链项目表，比对用项目表「销售预测」原数。
+        double sales = nums.quantity(record, "\u9500\u552e\u9884\u6d4b", srcWeekLabel);
+        String opticsWeek = (dpResultWeekLabel == null || dpResultWeekLabel.isEmpty())
+                ? srcWeekLabel : dpResultWeekLabel;
+        double opticsYield = nums.ratio(record, "Optics\u826f\u7387", opticsWeek, 1.0);
+        if (opticsYield == 0.0) {
+            return null;
+        }
+        String moduleYieldWeek = srcWeekLabel;
+        if (bundle != null) {
+            int moduleCycle = bundle.processCycleWeeksForLabel(
+                    bundleSheet, record, "Module \u5468\u671f", srcWeekLabel);
+            String shifted = shiftWeekLabel(
+                    srcWeekLabel, ModelProdSalesLayout.moduleSourceWeekShift(moduleCycle));
+            if (shifted != null) {
+                moduleYieldWeek = shifted;
+            }
+        }
+        double moduleYield = nums.ratio(record, "Module \u826f\u7387", moduleYieldWeek, 1.0);
+        if (moduleYield == 0.0) {
+            return null;
+        }
+        double factor = 1.0;
+        if (record != null && record.hasPlantRatio() && record.getRatio() != null
+                && !record.getRatio().trim().isEmpty()) {
+            factor = opticsPlantFactor(nums, bundle, record, record.getRatio().trim(), srcWeekLabel);
+        }
+        return Double.valueOf(Math.round(sales / (opticsYield * moduleYield) * factor));
+    }
+
+    /** 比例取 {@code ratioWeek}（测试 A 取落周，正式算法取销售源周）。 */
+    private static Double dpContributionValue(
+            ModelProdSalesRecord record,
+            ModelProdSalesBundleWeekNumericFacts nums,
+            ModelProdSalesBundleSheetIndex bundle,
+            Sheet bundleSheet,
+            String dpResultWeekLabel,
+            String srcWeekLabel,
+            boolean useSummarySales,
+            String ratioWeek) {
+        if (nums == null || srcWeekLabel == null) {
+            return null;
+        }
+        double sales = nums.quantity(record, "\u9500\u552e\u9884\u6d4b", srcWeekLabel);
+        String opticsWeek = (dpResultWeekLabel == null || dpResultWeekLabel.isEmpty())
+                ? srcWeekLabel : dpResultWeekLabel;
+        Double opticsYield = yieldOrZeroDiv(nums, record, "Optics\u826f\u7387", opticsWeek);
+        if (opticsYield == null) {
+            return null;
+        }
+        String moduleYieldWeek = srcWeekLabel;
+        if (bundle != null) {
+            int moduleCycle = bundle.processCycleWeeksForLabel(
+                    bundleSheet, record, "Module \u5468\u671f", srcWeekLabel);
+            String shifted = shiftWeekLabel(
+                    srcWeekLabel, ModelProdSalesLayout.moduleSourceWeekShift(moduleCycle));
+            if (shifted != null) {
+                moduleYieldWeek = shifted;
+            }
+        }
+        Double moduleYield = yieldOrZeroDiv(nums, record, "Module \u826f\u7387", moduleYieldWeek);
+        if (moduleYield == null) {
+            return null;
+        }
+        String ratioAt = (ratioWeek == null || ratioWeek.isEmpty()) ? srcWeekLabel : ratioWeek;
+        double factor = 1.0;
+        if (record != null && record.hasPlantRatio() && record.getRatio() != null
+                && !record.getRatio().trim().isEmpty()) {
+            factor = opticsPlantFactor(nums, bundle, record, record.getRatio().trim(), ratioAt);
+        }
+        return Double.valueOf(Math.round(sales / (opticsYield.doubleValue() * moduleYield.doubleValue()) * factor));
+    }
+
+    /**
      * DP 测试版：先按 W_cross 比例判跨厂再定落点；数量式同 {@link ModelProdSalesExcelFormula#safeDpPlanWeek}；
      * 光学良率/光学厂别取<strong>落周</strong>；模块良率取销售周往前 |模周期|；销售取销售源周。
      */
@@ -744,6 +847,8 @@ public final class ModelProdSalesBlockFormulaWriter {
             ModelProdSalesBundleWeekNumericFacts nums =
                     ModelProdSalesBundleWeekNumericFacts.of(bundleIndex, bundleSheet);
             String combined = null;
+            double combinedValue = 0.0;
+            boolean valueKnown = true;
             for (int srcIdx : srcIndices) {
                 String srcWeekLabel = weekAxis.weekLabelAt(srcIdx);
                 int srcCol = weekAxis.colAt(srcIdx);
@@ -762,10 +867,21 @@ public final class ModelProdSalesBlockFormulaWriter {
                     continue;
                 }
                 combined = combined == null ? one : ModelProdSalesExcelFormula.sumTwoExprs(combined, one);
+                Double part = dpContributionValue(
+                        record, nums, bundleIndex, bundleSheet,
+                        landWeekLabel, srcWeekLabel, useSummarySales, landWeekLabel);
+                if (part == null) {
+                    valueKnown = false;
+                } else {
+                    combinedValue += part.doubleValue();
+                }
             }
             ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(weekCell, combined != null
                     ? combined
                     : ModelProdSalesExcelFormula.unlinkedDashFormula());
+            if (combined != null && valueKnown) {
+                ModelProdSalesExcelFormula.rememberNumeric(weekCell, combinedValue);
+            }
         }
 
         Cell monthCell = getOrCreateCell(sheet, excelRow - 1, monthCol);
@@ -893,6 +1009,8 @@ public final class ModelProdSalesBlockFormulaWriter {
             ModelProdSalesBundleWeekNumericFacts nums =
                     ModelProdSalesBundleWeekNumericFacts.of(bundleIndex, bundleSheet);
             String combined = null;
+            double combinedValue = 0.0;
+            boolean valueKnown = true;
             for (int srcIdx : srcIndices) {
                 String srcWeekLabel = weekAxis.weekLabelAt(srcIdx);
                 int srcCol = weekAxis.colAt(srcIdx);
@@ -917,10 +1035,22 @@ public final class ModelProdSalesBlockFormulaWriter {
                     continue;
                 }
                 combined = combined == null ? one : ModelProdSalesExcelFormula.sumTwoExprs(combined, one);
+                Double part = dpContributionValueTestBC(
+                        record, nums, bundleIndex, bundleSheet, weekAxis,
+                        landWeekLabel, srcWeekLabel, srcIdx, base,
+                        crossLand, normalLand, salesPlantOnlyNormal);
+                if (part == null) {
+                    valueKnown = false;
+                } else {
+                    combinedValue += part.doubleValue();
+                }
             }
             ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(weekCell, combined != null
                     ? combined
                     : ModelProdSalesExcelFormula.unlinkedDashFormula());
+            if (combined != null && valueKnown) {
+                ModelProdSalesExcelFormula.rememberNumeric(weekCell, combinedValue);
+            }
         }
 
         Cell monthCell = getOrCreateCell(sheet, excelRow - 1, monthCol);
@@ -1033,6 +1163,128 @@ public final class ModelProdSalesBlockFormulaWriter {
             return crossPart;
         }
         return ModelProdSalesExcelFormula.sumTwoExprs(crossPart, normalPart);
+    }
+
+    /**
+     * 与 {@link #buildDpPlanWeekContributionTestBC} 同一套：跨段、剩余段各自 ROUND 再相加。
+     * 良率显式为 0 时返回 null。
+     */
+    private static Double dpContributionValueTestBC(
+            ModelProdSalesRecord record,
+            ModelProdSalesBundleWeekNumericFacts nums,
+            ModelProdSalesBundleSheetIndex bundle,
+            Sheet bundleSheet,
+            ModelProdSalesWeekAxis weekAxis,
+            String landWeekLabel,
+            String srcWeekLabel,
+            int srcIdx,
+            int base,
+            boolean crossLand,
+            boolean normalLand,
+            boolean salesPlantOnlyNormal) {
+        if (nums == null || record == null || (!crossLand && !normalLand)) {
+            return null;
+        }
+        double sales = nums.quantity(record, "\u9500\u552e\u9884\u6d4b", srcWeekLabel);
+        String moduleYieldWeek = srcWeekLabel;
+        if (bundle != null) {
+            int moduleCycle = bundle.processCycleWeeksForLabel(
+                    bundleSheet, record, "Module \u5468\u671f", srcWeekLabel);
+            String shifted = shiftWeekLabel(
+                    srcWeekLabel, ModelProdSalesLayout.moduleSourceWeekShift(moduleCycle));
+            if (shifted != null) {
+                moduleYieldWeek = shifted;
+            }
+        }
+        Double moduleYield = yieldOrZeroDiv(nums, record, "Module \u826f\u7387", moduleYieldWeek);
+        if (moduleYield == null) {
+            return null;
+        }
+        int wCrossIdx = srcIdx - (base + 1);
+        String wCrossLabel = weekAxis != null ? weekAxis.weekLabelAt(wCrossIdx) : null;
+        String plant = record.getRatio() == null ? "" : record.getRatio().trim();
+        double total = 0.0;
+        boolean any = false;
+        if (crossLand && wCrossLabel != null && !wCrossLabel.isEmpty()) {
+            Double opticsYield = yieldOrZeroDiv(nums, record, "Optics\u826f\u7387", wCrossLabel);
+            if (opticsYield == null) {
+                return null;
+            }
+            double share = crossShare(nums, record, plant, wCrossLabel);
+            total += Math.round(sales / (opticsYield.doubleValue() * moduleYield.doubleValue()) * share);
+            any = true;
+        }
+        if (normalLand && !(salesPlantOnlyNormal && !record.salesPlantMatchesRatio())) {
+            String land = (landWeekLabel == null || landWeekLabel.isEmpty()) ? srcWeekLabel : landWeekLabel;
+            Double opticsYield = yieldOrZeroDiv(nums, record, "Optics\u826f\u7387", land);
+            if (opticsYield == null) {
+                return null;
+            }
+            double sigma = sigmaCrossShare(nums, record, wCrossLabel);
+            double remain = sales * (1.0 - sigma);
+            double factor = 1.0;
+            if (!salesPlantOnlyNormal) {
+                factor = opticsPlantFactor(nums, bundle, record, plant, land);
+            }
+            total += Math.round(remain / (opticsYield.doubleValue() * moduleYield.doubleValue()) * factor);
+            any = true;
+        }
+        return any ? Double.valueOf(total) : null;
+    }
+
+    /** 空白/"-" 当 1；显式 0 无法做除数，返回 null。 */
+    private static Double yieldOrZeroDiv(ModelProdSalesBundleWeekNumericFacts nums,
+                                         ModelProdSalesRecord record, String biz, String week) {
+        double y = nums.ratio(record, biz, week, 1.0);
+        if (y == 0.0) {
+            return null;
+        }
+        return Double.valueOf(y);
+    }
+
+    /** 跨份额 MAX(0, 光% − 模%)。缺行或空按 0。 */
+    private static double crossShare(ModelProdSalesBundleWeekNumericFacts nums,
+                                     ModelProdSalesRecord record, String plant, String week) {
+        if (plant == null || plant.isEmpty() || week == null || week.isEmpty()) {
+            return 0.0;
+        }
+        String optBiz = "Optics \u6295\u4ea7\u5382\u522b (" + plant + ")";
+        String modBiz = "Module \u6295\u4ea7\u5382\u522b (" + plant + ")";
+        Double opt = nums.ratioIfPresent(record, optBiz, week);
+        Double mod = nums.ratioIfPresent(record, modBiz, week);
+        double o = opt == null ? 0.0 : opt.doubleValue();
+        double m = mod == null ? 0.0 : mod.doubleValue();
+        return Math.max(0.0, o - m);
+    }
+
+    private static double sigmaCrossShare(ModelProdSalesBundleWeekNumericFacts nums,
+                                          ModelProdSalesRecord record, String wCrossLabel) {
+        if (wCrossLabel == null || wCrossLabel.isEmpty()) {
+            return 0.0;
+        }
+        double sum = 0.0;
+        for (String plant : ModelProdSalesConstants.activeSalesForecastPlantIds()) {
+            if (plant == null || plant.isEmpty()) {
+                continue;
+            }
+            sum += crossShare(nums, record, plant, wCrossLabel);
+        }
+        return sum;
+    }
+
+    /** 无比例行按 1（公式不乘）；有行但空/- 按 0。 */
+    private static double opticsPlantFactor(ModelProdSalesBundleWeekNumericFacts nums,
+                                            ModelProdSalesBundleSheetIndex bundle,
+                                            ModelProdSalesRecord record, String plant, String week) {
+        if (plant == null || plant.isEmpty()) {
+            return 1.0;
+        }
+        String optBiz = "Optics \u6295\u4ea7\u5382\u522b (" + plant + ")";
+        if (bundle != null && bundle.row0(record, optBiz) == null) {
+            return 1.0;
+        }
+        Double present = nums.ratioIfPresent(record, optBiz, week);
+        return present == null ? 0.0 : present.doubleValue();
     }
 
     /**

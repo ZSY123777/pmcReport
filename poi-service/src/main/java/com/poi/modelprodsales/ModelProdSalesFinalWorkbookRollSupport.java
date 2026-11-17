@@ -10,6 +10,7 @@ import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesProjectBottleneckRollupSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetTopTotalSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesSummaryModuleRollupSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesStyles;
 import com.poi.modelprodsales.integrate.ModelProdSalesVisualGroupSupport;
 import com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderValidator;
@@ -166,7 +167,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                             // 月视图 + 删周列 + 库存 SUM（与生成口径一致）
                             ModelProdSalesGroupSummarySupport.finalizeExisting(sheet);
                         } else if (ModelProdSalesConstants.isSummarySheetName(sheetName)
-                                || ModelProdSalesConstants.isPlantOutputSheetName(sheetName)) {
+                                || ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
                             ModelProdSalesColumnGrouping.apply(sheet, plantCols);
                         }
                     }
@@ -222,8 +223,10 @@ final class ModelProdSalesFinalWorkbookRollSupport {
     private static List<String> listRollableSheets(Workbook wb) {
         List<String> out = new ArrayList<>();
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
-            String name = wb.getSheetName(i);
-            if (isRollableSheetName(name)) {
+            Sheet sheet = wb.getSheetAt(i);
+            String name = sheet.getSheetName();
+            if (isRollableSheetName(name)
+                    || ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
                 out.add(name);
             }
         }

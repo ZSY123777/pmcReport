@@ -5,7 +5,9 @@ import {
   formatApiError,
   attachAuthRequest,
   watchAuthAlign,
-  notifyAuthExpired
+  notifyAuthExpired,
+  authHeaders,
+  isCurrentSessionRejected
 } from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
@@ -32,6 +34,14 @@ const poiRequest = createAuthAxios({
   }
 })
 
+function rejectUnauthorized(response) {
+  if (response.status !== 401) return
+  const headers = authHeaders()
+  const error = { response: { status: 401, config: { headers } }, config: { headers } }
+  if (isCurrentSessionRejected(error)) notifyAuthExpired()
+  throw new Error('登录已失效，请重新登录')
+}
+
 poiRequest.interceptors.request.use(config => attachAuthRequest(config))
 watchAuthAlign(poiRequest)
 
@@ -47,8 +57,6 @@ poiRequest.interceptors.response.use(
   },
   error => {
     if (error?.response?.status === 401) {
-      // createAuthAxios 已挂 watchAuthExpired；此处再兜底，避免顶栏仍显示已登录
-      notifyAuthExpired()
       error.message = error?.response?.data?.message || '登录已失效，请重新登录'
     } else {
       error.message = formatApiError(error, error.message || '请求失败')
@@ -146,13 +154,11 @@ export async function rollModelProdSalesMineNextMonth(fileId, fallbackName) {
       responseType: 'blob',
       timeout: POI_INTEGRATE_TIMEOUT_MS,
       withCredentials: true,
+      headers: authHeaders(),
       validateStatus: () => true
     }
   )
-  if (response.status === 401) {
-    notifyAuthExpired()
-    throw new Error('登录已失效，请重新登录')
-  }
+  rejectUnauthorized(response)
   if (response.status < 200 || response.status >= 300) {
     throw new Error(await readBlobError(response.data, `生成下月失败(${response.status})`))
   }
@@ -381,12 +387,10 @@ export async function downloadModelProdSalesFile(fileId, fallbackName) {
     responseType: 'blob',
     timeout: POI_INTEGRATE_TIMEOUT_MS,
     withCredentials: true,
+    headers: authHeaders(),
     validateStatus: () => true
   })
-  if (response.status === 401) {
-    notifyAuthExpired()
-    throw new Error('登录已失效，请重新登录')
-  }
+  rejectUnauthorized(response)
   if (response.status < 200 || response.status >= 300) {
     throw new Error(await readBlobError(response.data, `下载失败(${response.status})`))
   }
@@ -404,12 +408,10 @@ export async function downloadModelProdSalesPublicTemplate(sheetName) {
     responseType: 'blob',
     timeout: POI_DEFAULT_TIMEOUT_MS,
     withCredentials: true,
+    headers: authHeaders(),
     validateStatus: () => true
   })
-  if (response.status === 401) {
-    notifyAuthExpired()
-    throw new Error('登录已失效，请重新登录')
-  }
+  rejectUnauthorized(response)
   if (response.status < 200 || response.status >= 300) {
     throw new Error(await readBlobError(response.data, `下载模板失败(${response.status})`))
   }
@@ -426,12 +428,10 @@ export async function downloadModelProdSalesMasterTemplate() {
     responseType: 'blob',
     timeout: POI_DEFAULT_TIMEOUT_MS,
     withCredentials: true,
+    headers: authHeaders(),
     validateStatus: () => true
   })
-  if (response.status === 401) {
-    notifyAuthExpired()
-    throw new Error('登录已失效，请重新登录')
-  }
+  rejectUnauthorized(response)
   if (response.status < 200 || response.status >= 300) {
     throw new Error(await readBlobError(response.data, `下载模板失败(${response.status})`))
   }
@@ -456,13 +456,11 @@ export async function downloadModelProdSalesMasterDateTemplate(
       responseType: 'blob',
       timeout: POI_INTEGRATE_TIMEOUT_MS,
       withCredentials: true,
+      headers: authHeaders(),
       validateStatus: () => true
     }
   )
-  if (response.status === 401) {
-    notifyAuthExpired()
-    throw new Error('登录已失效，请重新登录')
-  }
+  rejectUnauthorized(response)
   if (response.status < 200 || response.status >= 300) {
     throw new Error(await readBlobError(response.data, `生成产销数据模板失败(${response.status})`))
   }

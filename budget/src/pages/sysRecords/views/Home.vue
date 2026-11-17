@@ -23,13 +23,11 @@
             <div class="sr-brand">
               <span class="sr-brand-mark" aria-hidden="true" />
               <div>
-                <h1>系统记录中心</h1>
                 <p>运行态势驾驶舱</p>
               </div>
             </div>
             <span class="sr-clock">{{ nowText }}</span>
             <div class="sr-head-right">
-              <span class="sr-user">{{ authUsername }}</span>
               <button type="button" class="sr-btn ghost" :disabled="healthLoading" @click="loadHealth">探活</button>
               <button type="button" class="sr-btn primary" :disabled="loading" @click="refreshAll">刷新</button>
             </div>

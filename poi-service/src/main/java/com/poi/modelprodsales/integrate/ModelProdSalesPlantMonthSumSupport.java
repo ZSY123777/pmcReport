@@ -32,9 +32,8 @@ public final class ModelProdSalesPlantMonthSumSupport {
             if (sheet == null) {
                 continue;
             }
-            String name = sheet.getSheetName();
-            // 5001 / PCS 等公共坑位原样保留；只修正式厂别产出表
-            if (!ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+            // 5001 / PCS 等公共坑位原样保留；配置外的旧厂别页同样改月/Total
+            if (!ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
                 continue;
             }
             total += rewriteOnePlantSheet(sheet);

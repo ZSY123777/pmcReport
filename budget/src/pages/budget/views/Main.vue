@@ -794,12 +794,14 @@ export default {
         const url = new URL(this.buildEmbedPath(path), window.location.origin)
         let p = url.pathname || '/'
         if (!p.endsWith('/')) p = `${p}/`
-        return p
+        const params = new URLSearchParams(url.search)
+        params.delete('embed')
+        const q = params.toString()
+        return q ? `${p}?${q}` : p
       } catch (_) {
         let raw = String(path || '').trim()
         if (!raw.startsWith('/')) raw = `/${raw}`
-        if (!raw.endsWith('/')) raw = `${raw}/`
-        return raw.split('?')[0]
+        return raw
       }
     },
     embedTabId(path) {
@@ -1189,7 +1191,11 @@ export default {
       }
     },
     onChildAuthExpired() {
-      // iframe 内接口 401：父页同步退出，避免顶栏仍显示已登录
+      // 浏览器里还有 token 时，子页 401 只说明那一次请求没带上登录，不把整站打回授权
+      if (getToken()) {
+        this.postEmbedAuth()
+        return
+      }
       notifyAuthExpired()
       this.authenticated = false
       this.authUsername = ''
@@ -1300,16 +1306,25 @@ export default {
     buildEmbedPath(path) {
       let raw = String(path || '').trim()
       if (/^https?:\/\//i.test(raw)) {
-        return raw
+        try {
+          const url = new URL(raw)
+          url.searchParams.set('embed', '1')
+          return url.toString()
+        } catch (_) {
+          return raw
+        }
       }
       if (!raw.startsWith('/')) raw = `/${raw}`
-      if (!raw.endsWith('/')) raw = `${raw}/`
+      const cut = raw.search(/[?#]/)
+      let pathPart = cut >= 0 ? raw.slice(0, cut) : raw
+      const rest = cut >= 0 ? raw.slice(cut) : ''
+      if (!pathPart.endsWith('/')) pathPart = `${pathPart}/`
       try {
-        const url = new URL(raw, window.location.origin)
+        const url = new URL(pathPart + rest, window.location.origin)
         url.searchParams.set('embed', '1')
         return `${url.pathname}${url.search}${url.hash}`
       } catch (_) {
-        return `${raw}?embed=1`
+        return `${pathPart}?embed=1`
       }
     },
     hasHomePage(pageKey) {

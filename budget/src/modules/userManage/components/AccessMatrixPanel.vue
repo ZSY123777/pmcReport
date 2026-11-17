@@ -87,6 +87,10 @@
         </div>
       </el-tab-pane>
 
+      <el-tab-pane label="角色组" name="roleGroup">
+        <RoleGroupPanel v-if="innerTab === 'roleGroup'" />
+      </el-tab-pane>
+
       <el-tab-pane label="人员菜单" name="userMenu">
         <div class="am-toolbar">
           <el-input
@@ -296,6 +300,7 @@ import {
   savePortalUserRoles
 } from '../portalApi'
 import { listPvaViewAllUsers, savePvaViewAllUsers } from '../pvaViewAllApi'
+import RoleGroupPanel from './RoleGroupPanel.vue'
 import { buildMatrixPageColumns } from '@/shared/menuConfig'
 import { fetchMenuConfig } from '@/shared/menuConfigApi'
 

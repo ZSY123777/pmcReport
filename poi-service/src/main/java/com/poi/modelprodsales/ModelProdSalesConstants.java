@@ -391,7 +391,8 @@ public final class ModelProdSalesConstants {
      * 从「销售预测（…）」括号内解析唯一厂别。
      * 先整段精确命中（数字或中文名），否则括号内可夹杂其它字符、但只能唯一命中一个配置厂；
      * 短名若是长名的子串（如「深圳」之于「深圳厂」）让位给更长的那个。
-     * 0 个或多个互不包含的命中、或仍为「需填写厂别」时返回 null。返回值用配置里的原文。
+     * 对不上当前配置时，仍保留括号内这一段原文当厂别名（旧月份不用改名）。
+     * 仍为「需填写厂别」、或明显写了多个厂别时返回 null。
      */
     public static String parseExclusiveSalesForecastPlant(String biz) {
         return parseExclusiveSalesForecastPlant(biz, activeSalesForecastPlantIds());
@@ -405,7 +406,38 @@ public final class ModelProdSalesConstants {
         if (inside == null) {
             return null;
         }
-        return resolveConfiguredPlant(inside, plantIds);
+        String configured = resolveConfiguredPlant(inside, plantIds);
+        if (configured != null) {
+            return configured;
+        }
+        return keepUnknownPlantToken(inside);
+    }
+
+    /**
+     * 厂别文本对不上当前配置时，保留规范化后的原文。
+     * 空、「需填写厂别」、公共坑位，或一段里写了多个厂别时返回 null。
+     */
+    public static String keepUnknownPlantToken(String raw) {
+        String norm = normalizePlantToken(raw);
+        if (norm.isEmpty() || norm.contains("需填写厂别")) {
+            return null;
+        }
+        if (norm.indexOf('、') >= 0 || norm.indexOf('/') >= 0 || norm.indexOf(',') >= 0
+                || norm.indexOf('，') >= 0 || norm.indexOf(';') >= 0 || norm.indexOf('；') >= 0
+                || norm.indexOf('+') >= 0 || norm.indexOf('|') >= 0
+                || norm.indexOf('&') >= 0 || norm.indexOf('＆') >= 0) {
+            return null;
+        }
+        int he = norm.indexOf('和');
+        if (he > 0 && he + 1 < norm.length()
+                && Character.isDigit(norm.charAt(he - 1))
+                && Character.isDigit(norm.charAt(he + 1))) {
+            return null;
+        }
+        if (isPublicTailSheet(norm) || isPublicSheetSlot(norm)) {
+            return null;
+        }
+        return norm;
     }
 
     /**

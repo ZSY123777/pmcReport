@@ -173,8 +173,8 @@ public final class ModelProdSalesBundleDrivenSupport {
                 // Excel 行号 = r+1；C 模式非跨段依赖此厂别，解析失败则 R 无人接
                 warnings.add("项目汇总第 " + (r + 1) + " 行业务分类「"
                         + (biz == null ? "" : biz.trim())
-                        + "」未能解析唯一销售预测厂别（须括号内唯一命中 "
-                        + ModelProdSalesConstants.salesForecastPlantIdsJoined() + "）");
+                        + "」未能解析销售预测厂别（括号内写一个厂别；对不上当前配置会按原名保留。"
+                        + "不要留「需填写厂别」，也不要写多个厂别）");
             }
             // 销售预测括号厂别也要在该厂出套（哪怕本厂投产厂别比例为空）
             if (salesPlantId != null
@@ -298,6 +298,9 @@ public final class ModelProdSalesBundleDrivenSupport {
                 String raw = m.group(1) == null ? "" : m.group(1).trim();
                 String plantId = ModelProdSalesConstants.resolveConfiguredPlant(
                         raw, ModelProdSalesConstants.activeSalesForecastPlantIds());
+                if (plantId == null) {
+                    plantId = ModelProdSalesConstants.keepUnknownPlantToken(raw);
+                }
                 if (plantId == null || plantId.isEmpty()
                         || ModelProdSalesConstants.isPublicTailSheet(plantId)
                         || ModelProdSalesConstants.isPublicSheetSlot(plantId)) {

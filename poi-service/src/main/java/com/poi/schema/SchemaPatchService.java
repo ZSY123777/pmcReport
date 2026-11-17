@@ -72,6 +72,7 @@ public class SchemaPatchService {
             new PatchDef("feishu_push_outbox_result", "feishu_push_outbox_result_patch.sql"),
             new PatchDef("feishu_push_fail_retry", "feishu_push_fail_retry_patch.sql"),
             new PatchDef("portal_page_rbac", "portal_page_rbac.sql"),
+            new PatchDef("portal_role_group", "portal_role_group.sql"),
             new PatchDef("file_vault_prod_release", "file_vault_prod_release.sql"),
             new PatchDef("file_vault_token_align", "file_vault_token_align.sql"),
             new PatchDef("file_vault_must_change_password", "file_vault_migration_007_must_change_password.sql"),

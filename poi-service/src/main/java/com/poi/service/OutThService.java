@@ -67,8 +67,11 @@ public interface OutThService {
     /** 保存角色权限矩阵（仅超级管理员） */
     Map<String, Object> saveRolePermissions(String actorUsername, Map<String, Object> matrix);
 
-    /** 列出本页管理员（仅超级管理员可查） */
+    /** 列出本页管理员（仅超管可查） */
     List<Map<String, Object>> listPageAdmins(String actorUsername);
+
+    /** 权限管控里的全部账号（仅超管可查） */
+    List<Map<String, Object>> listRoleAdminAccounts(String actorUsername);
 
     /** 表单分享候选人（已授权外发泰国的用户；登录即可读） */
     List<Map<String, Object>> listShareCandidates(String actorUsername);
@@ -166,10 +169,14 @@ public interface OutThService {
 
     List<Map<String, Object>> listFormStatusLogs(Long formId);
 
-    List<Map<String, Object>> listFormOpLogs(Long formId);
+    /** 单张单据操作记录；仅物料管理员 */
+    List<Map<String, Object>> listFormOpLogs(Long formId, String username);
 
-    /** 全局操作记录（新增/修改/删除等） */
-    List<Map<String, Object>> listRecentOpLogs(String keyword, Integer limit);
+    /** 全局操作记录（新增/修改/删除等）；仅物料管理员 */
+    List<Map<String, Object>> listRecentOpLogs(String keyword, Integer limit, String username);
+
+    /** 物料管理员（含超级管理员）校验，供页内飞书通知等入口复用 */
+    void requireMaterialAdmin(String username, String denyMessage);
 
     Map<String, Object> listFormNoTrace(Long formId);
 

@@ -13,6 +13,7 @@ import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesProjectBottleneckRollupSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetBuilder;
+import com.poi.modelprodsales.integrate.ModelProdSalesSummaryModuleRollupSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetTabColors;
 import com.poi.modelprodsales.integrate.ModelProdSalesStyles;
 import com.poi.modelprodsales.integrate.ModelProdSalesVisualGroupSupport;
@@ -90,6 +91,7 @@ public final class ModelProdSalesRollupEngine {
                 Map<Integer, Map<String, Map<Integer, Integer>>> rowMaps = allocateRows(output, opened, names);
                 copySources(output, opened, names, rowMaps, warnings, keepFormulas);
                 copyPublicSheets(output, publicMergedWorkbookOrNull);
+                keepUnstackedSheets(output, opened, keepFormulas);
                 // 旧确认表可能没有「集团汇总」：按厂别表独立补建（不克隆汇总）
                 ensureGroupSummarySheet(output, warnings);
                 dropLegacySummaryAndPcsDetail(output);
@@ -167,10 +169,11 @@ public final class ModelProdSalesRollupEngine {
         boolean groupSummary = false;
         for (OpenSource source : sources) {
             for (int i = 0; i < source.workbook.getNumberOfSheets(); i++) {
-                String name = source.workbook.getSheetName(i);
+                Sheet sheet = source.workbook.getSheetAt(i);
+                String name = sheet.getSheetName();
                 project |= ModelProdSalesConstants.isProjectSummarySheetName(name);
                 groupSummary |= ModelProdSalesConstants.isGroupSummarySheetName(name);
-                if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+                if (ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
                     plants.add(name);
                 }
             }
@@ -597,6 +600,59 @@ public final class ModelProdSalesRollupEngine {
         }
     }
 
+    /**
+     * 名字对不上当前厂别配置、也不是厂别结果表的页签：不叠套，只从第一份来源原样留下。
+     */
+    private static void keepUnstackedSheets(XSSFWorkbook output, List<OpenSource> sources, boolean keepFormulas) {
+        if (output == null || sources == null) {
+            return;
+        }
+        Map<Workbook, Map<CellStyle, CellStyle>> styleMaps = new HashMap<Workbook, Map<CellStyle, CellStyle>>();
+        Map<Workbook, org.apache.poi.ss.usermodel.FormulaEvaluator> evaluators = keepFormulas
+                ? null
+                : new java.util.IdentityHashMap<Workbook, org.apache.poi.ss.usermodel.FormulaEvaluator>();
+        for (OpenSource source : sources) {
+            if (source == null || source.workbook == null) {
+                continue;
+            }
+            for (int i = 0; i < source.workbook.getNumberOfSheets(); i++) {
+                Sheet from = source.workbook.getSheetAt(i);
+                if (from == null) {
+                    continue;
+                }
+                String name = from.getSheetName();
+                if (name == null || output.getSheet(name) != null) {
+                    continue;
+                }
+                if (ModelProdSalesConstants.isSummarySheetName(name)
+                        || ModelProdSalesConstants.sheetNameMatchesSlot(
+                        name, ModelProdSalesConstants.SHEET_PCS_DP_DETAIL)) {
+                    continue;
+                }
+                Sheet target = output.createSheet(name);
+                copySheetSettings(from, target);
+                int last = Math.max(0, from.getLastRowNum());
+                Map<CellStyle, CellStyle> styles = styleMaps.get(source.workbook);
+                if (styles == null) {
+                    styles = new HashMap<CellStyle, CellStyle>();
+                    styleMaps.put(source.workbook, styles);
+                }
+                org.apache.poi.ss.usermodel.FormulaEvaluator evaluator = null;
+                if (evaluators != null) {
+                    evaluator = evaluators.get(source.workbook);
+                    if (evaluator == null) {
+                        evaluator = source.workbook.getCreationHelper().createFormulaEvaluator();
+                        evaluators.put(source.workbook, evaluator);
+                    }
+                }
+                copyRows(from, target, 0, last, 0,
+                        Collections.<String, Map<Integer, Integer>>emptyMap(), name, styles,
+                        source.fileLabel, null, keepFormulas, evaluator);
+                copyMergedRegions(from, target, 0, last, 0, true);
+            }
+        }
+    }
+
     private static void copyPublicSheets(XSSFWorkbook output, byte[] publicBytes) throws Exception {
         if (publicBytes == null || publicBytes.length == 0) {
             return;
@@ -676,7 +732,8 @@ public final class ModelProdSalesRollupEngine {
         List<String> plants = new ArrayList<String>();
         for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
             String name = workbook.getSheetName(i);
-            if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+            if (ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(
+                    workbook.getSheet(name))) {
                 plants.add(name);
             } else if (ModelProdSalesConstants.isPublicTailSheet(name)) {
                 publicTail.add(name);
@@ -729,7 +786,7 @@ public final class ModelProdSalesRollupEngine {
                 String name = output.getSheetName(i);
                 Sheet sheet = output.getSheetAt(i);
                 if (ModelProdSalesConstants.isSummarySheetName(name)
-                        || ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+                        || ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
                     ModelProdSalesSheetBuilder.applyStandardHeaderAndColumnView(sheet, years, sharedStyles);
                 } else if (ModelProdSalesConstants.isGroupSummarySheetName(name)) {
                     // 集团汇总：月视图 + Total 范围重写在 finalizeExisting；此处仅占位避免旧逻辑冲掉

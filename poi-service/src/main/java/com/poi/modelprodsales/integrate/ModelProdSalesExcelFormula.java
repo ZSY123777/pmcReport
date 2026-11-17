@@ -11,6 +11,9 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.STCellFormulaType;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 
+import java.util.HashMap;
+import java.util.Map;
+
 /**
  * Excel 公式生成与写入。
  * <p>
@@ -162,6 +165,59 @@ public final class ModelProdSalesExcelFormula {
             ((Element) node).setAttributeNS(
                     "http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
         }
+    }
+
+    /** 生成线程里记下的周数量。后面的 SUM 求值会改掉格子缓存，比对以这里为准。 */
+    private static final ThreadLocal<Map<String, Double>> REMEMBERED = new ThreadLocal<Map<String, Double>>();
+
+    public static void clearRemembered() {
+        REMEMBERED.remove();
+    }
+
+    /**
+     * 把 Java 已算好的周数量写进公式缓存，并记在本线程。
+     * POI 不会算 {@code _xlfn.LET}，比对不能把未计算的空缓存当成 0。
+     */
+    public static void rememberNumeric(Cell cell, double value) {
+        if (cell == null || Double.isNaN(value) || Double.isInfinite(value)) {
+            return;
+        }
+        Map<String, Double> map = REMEMBERED.get();
+        if (map == null) {
+            map = new HashMap<String, Double>();
+            REMEMBERED.set(map);
+        }
+        map.put(rememberKey(cell), Double.valueOf(value));
+        if (!(cell instanceof XSSFCell)) {
+            return;
+        }
+        CTCell ct = ((XSSFCell) cell).getCTCell();
+        if (ct.isSetT()) {
+            ct.unsetT();
+        }
+        ct.setV(Double.toString(value));
+    }
+
+    /** 本线程在写公式时记下的数量；没有则返回 null。 */
+    public static Double rememberedNumeric(Cell cell) {
+        Map<String, Double> map = REMEMBERED.get();
+        if (map == null || cell == null) {
+            return null;
+        }
+        return map.get(rememberKey(cell));
+    }
+
+    private static String rememberKey(Cell cell) {
+        return System.identityHashCode(cell.getSheet()) + "#" + cell.getRowIndex() + "#" + cell.getColumnIndex();
+    }
+
+    /** 公式格是否带了我们写入的数值缓存。未写入时不要把 POI 的空缓存当成 0。 */
+    public static boolean hasRememberedNumeric(Cell cell) {
+        if (!(cell instanceof XSSFCell) || cell.getCellType() != CellType.FORMULA) {
+            return false;
+        }
+        CTCell ct = ((XSSFCell) cell).getCTCell();
+        return ct.isSetV() && ct.getV() != null && !ct.getV().trim().isEmpty();
     }
 
     private static String compactFormula(String pretty) {

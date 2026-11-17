@@ -6,6 +6,7 @@
     v-model:is-manager="authIsManager"
     title="版本中控"
     login-title="版本中控登录"
+    :show-header="false"
     :show-permission="false"
     :show-audit="false"
     :show-page-admin-grant="false"
@@ -16,7 +17,6 @@
       <template v-else>
         <header class="dv-topbar">
           <div class="dv-topbar-left">
-            <h2 class="dv-title">部署版本中控</h2>
             <el-tag size="small" effect="dark" type="success" class="dv-ui-badge">UI 831031</el-tag>
             <span class="dv-subtitle">切换 = 同步 release 文件并重启前后端 + Agent（约 1–3 分钟）</span>
           </div>

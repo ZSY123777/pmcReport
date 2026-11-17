@@ -239,7 +239,8 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
                 hasProject = true;
             } else if (ModelProdSalesConstants.isGroupSummarySheetName(name)) {
                 hasGroupSummary = true;
-            } else if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+            } else if (ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(
+                    wb.getSheet(name))) {
                 plantNames.add(name);
             } else if (ModelProdSalesConstants.isPublicTailSheet(name)) {
                 publicTail.add(name);

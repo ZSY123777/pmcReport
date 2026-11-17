@@ -564,12 +564,21 @@ public class FeishuPushOutboxService {
      */
     public Map<String, Object> listHistory(String channel, String status, String formNo,
                                            String eventKey, int page, int size) {
+        return listHistory(channel, status, formNo, eventKey, page, size, null);
+    }
+
+    public Map<String, Object> listHistory(String channel, String status, String formNo,
+                                           String eventKey, int page, int size, String bizType) {
         int pageNo = LogQuerySupport.pageNo(page);
         int pageSize = LogQuerySupport.pageSize(size);
         long offset = LogQuerySupport.offset(pageNo, pageSize);
 
         StringBuilder where = new StringBuilder(" WHERE 1=1 ");
         List<Object> args = new ArrayList<>();
+        if (StringUtils.hasText(bizType)) {
+            where.append(" AND biz_type = ? ");
+            args.add(bizType.trim());
+        }
         if (StringUtils.hasText(channel)) {
             where.append(" AND channel = ? ");
             args.add(channel.trim());
@@ -633,7 +642,7 @@ public class FeishuPushOutboxService {
     /** 推送正文按需加载（图片通道仅存 hint，预览走重渲染接口） */
     public Map<String, Object> getHistoryDetail(long id) {
         List<Map<String, Object>> rows = LogQuerySupport.queryMaps(dataSource,
-                "SELECT TOP 1 id, channel, event_key, form_no, status, recipients, result_detail, "
+                "SELECT TOP 1 id, biz_type, channel, event_key, form_no, status, recipients, result_detail, "
                         + "last_error, payload_text, created_at, sent_at "
                         + "FROM dbo.feishu_push_outbox WHERE id = ?",
                 id);
@@ -641,6 +650,7 @@ public class FeishuPushOutboxService {
         Map<String, Object> row = rows.get(0);
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", row.get("id"));
+        m.put("bizType", row.get("biz_type"));
         String ch = row.get("channel") == null ? null : String.valueOf(row.get("channel"));
         m.put("channel", ch);
         m.put("channelLabel", channelLabel(ch));

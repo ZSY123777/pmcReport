@@ -175,6 +175,138 @@ public class FeishuPmcNotifyConfigService {
         return out;
     }
 
+    /**
+     * 外发泰国页内「飞书通知」：只返回这一用途的群推送 / 文案 / 私信开关，不含其它机器人凭证。
+     */
+    public Map<String, Object> buildOutThNotifyView() {
+        ensureSeeded();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("events", eventMeta());
+        out.put("dmEventMeta", dmEventMeta());
+        out.put("materialAdmins", listMaterialAdminPersonViews());
+        Map<String, Object> sender = dmSenderInfo();
+        Map<String, Object> senderSafe = new LinkedHashMap<>();
+        senderSafe.put("name", sender.get("name") == null ? "" : sender.get("name"));
+        senderSafe.put("source", sender.get("source") == null ? "" : sender.get("source"));
+        out.put("dmSender", senderSafe);
+        List<Map<String, Object>> persons = new ArrayList<>();
+        for (Map<String, Object> p : listPersons()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", p.get("id"));
+            row.put("name", p.get("name"));
+            row.put("openId", p.get("openId"));
+            row.put("remark", p.get("remark"));
+            row.put("enabled", p.get("enabled"));
+            persons.add(row);
+        }
+        out.put("persons", persons);
+        List<FeishuChat> chats = listChats();
+        out.put("chats", chats.stream().map(this::chatRow).collect(Collectors.toList()));
+
+        FeishuBot bot = findOutthBotAnyState();
+        if (bot == null) {
+            out.put("configured", false);
+            return out;
+        }
+        List<FeishuBotChat> binds = listAllBinds().stream()
+                .filter(b -> b != null && bot.getId().equals(b.getBotId()))
+                .collect(Collectors.toList());
+        Map<String, String> templates = loadAllTemplates().getOrDefault(bot.getId(), Map.of());
+        Map<String, Object> view = buildBotView(bot, chats, binds, templates);
+        out.put("configured", true);
+        out.put("bot", view);
+        return out;
+    }
+
+    /**
+     * 外发泰国页内保存：发信应用、群勾选、文案、私信开关都在这一处。
+     * 尚无机器人时，用 App ID / Secret 新建并固定用途 outth_form。
+     */
+    public Map<String, Object> saveOutThNotify(BotUpsertRequest req) {
+        ensureSeeded();
+        FeishuBot bot = findOutthBotAnyState();
+        if (bot == null) {
+            if (req == null || !StringUtils.hasText(req.getAppId()) || !StringUtils.hasText(req.getAppSecret())) {
+                throw new IllegalArgumentException("请先填写发信应用的 App ID 和 App Secret");
+            }
+            BotUpsertRequest create = new BotUpsertRequest();
+            create.setBotKey(freeOutThBotKey(req.getBotKey()));
+            create.setName(StringUtils.hasText(req.getName()) ? req.getName().trim() : "外发泰国单据提醒");
+            create.setPurpose(req.getPurpose());
+            create.setAppId(req.getAppId().trim());
+            create.setAppSecret(req.getAppSecret().trim());
+            create.setFeatureCode(FEATURE_OUTTH_FORM);
+            create.setEnabled(req.getEnabled() == null || req.getEnabled());
+            bot = createBot(create);
+        }
+        BotUpsertRequest safe = new BotUpsertRequest();
+        if (req != null) {
+            safe.setName(req.getName());
+            safe.setPurpose(req.getPurpose());
+            if (StringUtils.hasText(req.getAppId())) safe.setAppId(req.getAppId());
+            if (StringUtils.hasText(req.getAppSecret())) safe.setAppSecret(req.getAppSecret());
+            safe.setEnabled(req.getEnabled());
+            if (req.getPushChannels() != null || req.getDmEvents() != null || req.getDmAdminEvents() != null) {
+                List<String> channels = req.getPushChannels() == null
+                        ? new ArrayList<>()
+                        : new ArrayList<>(req.getPushChannels());
+                boolean dmOn = (req.getDmEvents() != null && !req.getDmEvents().isEmpty())
+                        || (req.getDmAdminEvents() != null && !req.getDmAdminEvents().isEmpty());
+                channels.remove(CHANNEL_DM);
+                if (dmOn) channels.add(CHANNEL_DM);
+                safe.setPushChannels(channels);
+                safe.setDmEvents(req.getDmEvents());
+                safe.setDmAdminEvents(req.getDmAdminEvents());
+            }
+            if (req.getSelectedChatIds() != null) safe.setSelectedChatIds(req.getSelectedChatIds());
+            if (req.getTemplates() != null && !req.getTemplates().isEmpty()) safe.setTemplates(req.getTemplates());
+        }
+        updateBot(bot.getId(), safe);
+        return buildOutThNotifyView();
+    }
+
+    public boolean isOutThFeatureBot(Long id) {
+        if (id == null) return false;
+        FeishuBot bot = botMapper.selectById(id);
+        return bot != null && FEATURE_OUTTH_FORM.equals(bot.getFeatureCode());
+    }
+
+    public String refreshOutThChatName(Long chatPk) {
+        ensureSeeded();
+        FeishuBot bot = findOutthBotAnyState();
+        if (bot == null) throw new IllegalArgumentException("请先保存外发泰国发信应用");
+        return refreshChatName(chatPk, bot.getId());
+    }
+
+    private String freeOutThBotKey(String preferred) {
+        String key = StringUtils.hasText(preferred) ? normalizeKey(preferred) : "outth";
+        if (findByKey(key) == null) return key;
+        if (findByKey("outth_form") == null) return "outth_form";
+        for (int i = 2; i < 20; i++) {
+            String next = "outth" + i;
+            if (findByKey(next) == null) return next;
+        }
+        throw new IllegalArgumentException("发信应用标识已被占用，请换一个 botKey");
+    }
+
+    public int sendOutThGroupTest(String eventKey) {
+        ensureSeeded();
+        FeishuBot bot = findOutthBotAnyState();
+        if (bot == null) {
+            throw new IllegalArgumentException("尚未配置「外发泰国单据提醒」机器人");
+        }
+        return sendTest(bot.getBotKey(), eventKey, null);
+    }
+
+    public Map<String, Object> sendOutThDmTest(String eventKey, List<String> openIds) {
+        ensureSeeded();
+        FeishuBot bot = findOutthBotAnyState();
+        if (bot == null) {
+            throw new IllegalArgumentException("尚未配置「外发泰国单据提醒」机器人");
+        }
+        return sendDmTest(bot.getBotKey(), eventKey, openIds);
+    }
+
     public FeishuBot createBot(BotUpsertRequest req) {
         if (req == null) throw new IllegalArgumentException("参数不能为空");
         String key = normalizeKey(req.getBotKey());

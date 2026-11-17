@@ -169,7 +169,9 @@ final class ModelProdSalesPersonalCollectSupport {
     }
 
     /**
-     * 数据行强校验：非空数据须按每套业务分类行数对齐；套内「业务分类」须与模板顺序一致（允许销售预测带厂别后缀）。
+     * 数据行强校验：非空数据须按每套业务分类行数对齐。
+     * 行数对得上当前配置或旧四厂模板时，套内「业务分类」须与该模板顺序一致（销售预测、投产厂别允许括号里换厂别名）。
+     * 对不上时，只要各套都以「销售预测」等距分行，就按文件自己的套长放行，旧月份不用改行。
      */
     static void validateDataSuiteRows(Sheet sheet, int headerRow0, List<String> headerLabels) {
         if (sheet == null || headerRow0 < 0) {
@@ -207,6 +209,9 @@ final class ModelProdSalesPersonalCollectSupport {
         int dataCount = dataEnd - firstData + 1;
         String[] expectedBiz = ModelProdSalesConstants.resolveDateTemplateBizCategoriesForDataCount(dataCount);
         if (expectedBiz == null) {
+            if (acceptHistoricalSuiteLayout(sheet, bizCol, firstData, dataEnd, dataCount)) {
+                return;
+            }
             int cur = ModelProdSalesConstants.activeDateTemplateBizCategories().length;
             int legacy = ModelProdSalesConstants.LEGACY_DATE_TEMPLATE_BIZ_CATEGORIES.length;
             throw new IllegalArgumentException(
@@ -215,7 +220,7 @@ final class ModelProdSalesPersonalCollectSupport {
                             + " 行（当前产销配置厂别 "
                             + ModelProdSalesConstants.salesForecastPlantIdsJoined()
                             + "）或 " + legacy
-                            + " 行（扩厂前四厂模板）的整数倍；请按模板套结构填写，不要删漏行。");
+                            + " 行（扩厂前四厂模板）的整数倍，或各套行数一致（按「销售预测」分行）。请按模板套结构填写，不要删漏行。");
         }
         ModelProdSalesPlantConfigSupport plantCfg = ModelProdSalesPlantConfigSupport.tryGet();
         if (plantCfg != null) {
@@ -252,6 +257,79 @@ final class ModelProdSalesPersonalCollectSupport {
             }
             throw new IllegalArgumentException(sb.toString().trim());
         }
+    }
+
+    /**
+     * 套长既不是当前配置、也不是旧四厂 14 行时，按相邻「销售预测」的间隔认套。
+     * @return true 已放行（结构不合格则直接抛错）
+     */
+    private static boolean acceptHistoricalSuiteLayout(Sheet sheet, int bizCol,
+                                                       int firstData, int dataEnd, int dataCount) {
+        int suite = repeatingSuiteLength(sheet, bizCol, firstData, dataEnd);
+        if (suite < 6 || dataCount % suite != 0) {
+            return false;
+        }
+        List<String> errors = new ArrayList<>();
+        for (int setStart = firstData; setStart <= dataEnd; setStart += suite) {
+            for (int i = 0; i < suite; i++) {
+                int r = setStart + i;
+                String biz = ModelProdSalesCellReader.read(sheet, r, bizCol);
+                if (i == 0) {
+                    if (!ModelProdSalesConstants.isSalesForecastBizCategory(biz)) {
+                        errors.add("第 " + (r + 1) + " 行应为「销售预测（厂别）」");
+                    }
+                } else if (biz == null || biz.trim().isEmpty()) {
+                    errors.add("第 " + (r + 1) + " 行业务分类为空");
+                }
+                if (errors.size() >= 20) {
+                    break;
+                }
+            }
+            if (errors.size() >= 20) {
+                break;
+            }
+        }
+        if (!errors.isEmpty()) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("数据行强校验未通过（共 ").append(errors.size()).append(" 条）：\n");
+            for (int i = 0; i < errors.size(); i++) {
+                sb.append(i + 1).append(". ").append(errors.get(i)).append('\n');
+            }
+            throw new IllegalArgumentException(sb.toString().trim());
+        }
+        return true;
+    }
+
+    /** 各套「销售预测」间隔一致时返回套长；只有一套时返回整段行数。认不出返回 -1。 */
+    private static int repeatingSuiteLength(Sheet sheet, int bizCol, int firstData, int dataEnd) {
+        int gap = -1;
+        int prev = -1;
+        for (int r = firstData; r <= dataEnd; r++) {
+            String biz = ModelProdSalesCellReader.read(sheet, r, bizCol);
+            if (!ModelProdSalesConstants.isSalesForecastBizCategory(biz)) {
+                continue;
+            }
+            if (prev >= 0) {
+                int step = r - prev;
+                if (gap < 0) {
+                    gap = step;
+                } else if (step != gap) {
+                    return -1;
+                }
+            }
+            prev = r;
+        }
+        if (prev < 0) {
+            return -1;
+        }
+        int tail = dataEnd - prev + 1;
+        if (gap < 0) {
+            return tail;
+        }
+        if (tail != gap) {
+            return -1;
+        }
+        return gap;
     }
 
     /** 模板业务分类匹配：销售预测行允许括号内带厂别；其余须规范化后相等。 */

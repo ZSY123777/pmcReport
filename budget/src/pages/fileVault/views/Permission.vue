@@ -6,7 +6,7 @@
 import { onMounted } from 'vue'
 
 onMounted(() => {
-  window.location.replace('/userManage/?tab=accounts')
+  window.location.replace('/userManage/')
 })
 </script>
 

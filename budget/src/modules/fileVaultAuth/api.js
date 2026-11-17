@@ -168,7 +168,7 @@ export async function logout() {
 
 /**
  * 把当前登录和库里的用户资料、权限对一下。
- * 没差异：原 token 继续有效并续期。有差异：换发 token，调用方无感替换。
+ * 没差异：原 token 续期。有差异：换发 token，并通知页面刷新权限。不跳飞书授权。
  */
 export async function alignSession(reason = 'interval') {
   return trackAlign(async () => {
@@ -200,9 +200,9 @@ export async function alignSession(reason = 'interval') {
       return data
     } catch (e) {
       if (epoch !== currentAuthEpoch()) throw e
-      const status = e?.response?.status
-      const code = Number(e?.code ?? e?.response?.data?.code)
-      if (status === 401 || code === 401) {
+      // 更新权限、定时对齐失败时保留浏览器里的 token，不跳回飞书授权
+      const relogin = String(reason || '').toLowerCase() === 'logout'
+      if (relogin) {
         clearAuth()
         notifyAuthExpired()
       }

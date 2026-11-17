@@ -6,6 +6,7 @@
     v-model:is-manager="authIsManager"
     title="机器人配置"
     login-title="机器人配置登录"
+    :show-header="false"
     :show-permission="false"
     :show-audit="false"
     :show-page-admin-grant="false"
@@ -16,8 +17,7 @@
       <template v-else>
         <header class="bn-topbar">
           <div class="bn-topbar-left">
-            <h2 class="bn-title">飞书机器人配置</h2>
-            <span class="bn-subtitle">机器人 · Agent推送 · 推送群 · 外发泰国私信 · 推送记录 · 人员库</span>
+            <span class="bn-subtitle">机器人 · Agent推送 · 推送群 · 推送记录 · 人员库</span>
           </div>
           <div class="bn-topbar-right">
             <el-button :loading="loading" @click="load">刷新</el-button>
@@ -49,14 +49,6 @@
               @click="mainTab = 'chats'"
             >
               推送群库
-            </button>
-            <button
-              type="button"
-              class="bn-tab"
-              :class="{ active: mainTab === 'dm' }"
-              @click="mainTab = 'dm'"
-            >
-              外发泰国私信
             </button>
             <button
               type="button"
@@ -105,12 +97,17 @@
               <div class="bn-card">
                 <div class="bn-card-head">
                   <div class="bn-card-title">基础信息</div>
-                  <div class="bn-card-actions">
+                  <div v-if="!showTemplates" class="bn-card-actions">
                     <el-button type="danger" plain :loading="deleting" @click="removeBot">删除</el-button>
                     <el-button type="primary" :loading="saving" @click="saveCurrentBot">保存</el-button>
                   </div>
                 </div>
-                <div class="bn-form">
+                <div v-if="showTemplates" class="bn-form">
+                  <p class="bn-help" style="padding: 8px 4px 16px">
+                    此外发泰国发信应用的名称、App 凭证、推送群、群文案、私信开关、人员 open_id 和推送记录，都在外发泰国页面左侧「飞书通知」。本页不再维护。
+                  </p>
+                </div>
+                <div v-else class="bn-form">
                   <div class="bn-form-row">
                     <div class="bn-form-label"><div class="bn-label">名称</div></div>
                     <div class="bn-form-control"><el-input v-model="form.name" maxlength="64" /></div>
@@ -147,7 +144,7 @@
                     <div class="bn-form-control">
                       <el-select v-model="form.featureCode" clearable placeholder="无（自定义）" style="width: 280px">
                         <el-option
-                          v-for="f in featureOptions"
+                          v-for="f in frameworkFeatures"
                           :key="f.code || '_'"
                           :label="f.label"
                           :value="f.code"
@@ -155,25 +152,13 @@
                       </el-select>
                     </div>
                   </div>
-                  <div class="bn-form-row">
+                  <div v-if="!showTemplates" class="bn-form-row">
                     <div class="bn-form-label"><div class="bn-label">推送开关</div></div>
                     <div class="bn-form-control">
                       <el-switch v-model="form.enabled" active-text="开启" inactive-text="关闭" />
                     </div>
                   </div>
-                  <div v-if="showTemplates" class="bn-form-row">
-                    <div class="bn-form-label">
-                      <div class="bn-label">推送内容</div>
-                      <div class="bn-help">仅群推送；外发泰国私信请到「外发泰国私信」单独配置</div>
-                    </div>
-                    <div class="bn-form-control">
-                      <el-checkbox-group v-model="form.pushChannels" class="bn-channel-grid">
-                        <el-checkbox label="text" border>推送文字消息（群）</el-checkbox>
-                        <el-checkbox label="image" border>推送物料表图片（群）</el-checkbox>
-                      </el-checkbox-group>
-                    </div>
-                  </div>
-                  <div class="bn-form-row">
+                  <div v-if="!showTemplates" class="bn-form-row">
                     <div class="bn-form-label">
                       <div class="bn-label">推送群</div>
                       <div class="bn-help">从群库勾选；未在库中的可先到「推送群库」新增</div>
@@ -194,7 +179,7 @@
                       <p v-if="!chatPool.length" class="bn-empty">群库为空，请先到「推送群库」添加</p>
                     </div>
                   </div>
-                  <div class="bn-form-row">
+                  <div v-if="!showTemplates" class="bn-form-row">
                     <div class="bn-form-label">
                       <div class="bn-label">群连通性测试</div>
                       <div class="bn-help">只发到已勾选推送群，不发私信</div>
@@ -213,7 +198,7 @@
                 </div>
               </div>
 
-              <div v-if="showTemplates" class="bn-card bn-tpl-card">
+              <div v-if="false" class="bn-card bn-tpl-card">
                 <div class="bn-card-title">消息模板（外发单据提醒）</div>
                 <div class="bn-tpl-layout">
                   <aside class="bn-event-list">
@@ -392,7 +377,7 @@
           </div>
 
           <!-- 私信推送（独立模块） -->
-          <div v-show="mainTab === 'dm'" class="bn-pane bn-pane-chats">
+          <div v-if="false" class="bn-pane bn-pane-chats">
             <div v-if="!dmForm.botId" class="bn-card" style="width: 100%">
               <p class="bn-empty" style="padding: 24px 16px">
                 尚未配置「外发泰国单据提醒」机器人。请先在「机器人」页新增并绑定用途后再配私信。
@@ -554,76 +539,9 @@
                     推送记录
                   </div>
                   <div class="bn-help" style="margin-top: 4px">
-                    外发泰国单据的群文本 / 群图片 / 私信文本 / 私信图片，以及测试发送，均落库可查。
+                    外发泰国的推送记录已改到外发泰国页面左侧「飞书通知 → 推送记录」。
                   </div>
                 </div>
-                <el-button :loading="recordsLoading" @click="loadRecords()">刷新</el-button>
-              </div>
-              <div class="bn-records-filters">
-                <el-select v-model="recordsQuery.channel" clearable placeholder="通道" style="width: 140px">
-                  <el-option label="群文本" value="group_text" />
-                  <el-option label="群图片" value="image" />
-                  <el-option label="私信文本" value="dm" />
-                  <el-option label="创建人私信" value="dm_creator" />
-                  <el-option label="私信图片" value="dm_image" />
-                </el-select>
-                <el-select v-model="recordsQuery.status" clearable placeholder="状态" style="width: 120px">
-                  <el-option label="待发送" value="pending" />
-                  <el-option label="发送中" value="sending" />
-                  <el-option label="成功" value="sent" />
-                  <el-option label="失败" value="failed" />
-                </el-select>
-                <el-input
-                  v-model="recordsQuery.formNo"
-                  clearable
-                  placeholder="单号"
-                  style="width: 160px"
-                  @keyup.enter="loadRecords(1)"
-                />
-                <el-button type="primary" :loading="recordsLoading" @click="loadRecords(1)">查询</el-button>
-              </div>
-              <el-table
-                v-loading="recordsLoading"
-                :data="recordsList"
-                size="small"
-                border
-                stripe
-                class="bn-table"
-              >
-                <el-table-column prop="id" label="ID" width="70" />
-                <el-table-column prop="createdAt" label="入队时间" width="160" />
-                <el-table-column prop="channelLabel" label="通道" width="90" />
-                <el-table-column prop="eventKey" label="事项" width="90" />
-                <el-table-column prop="formNo" label="单号" min-width="110" show-overflow-tooltip />
-                <el-table-column prop="recipients" label="收件人" min-width="140" show-overflow-tooltip />
-                <el-table-column prop="status" label="状态" width="80">
-                  <template #default="{ row }">
-                    <el-tag size="small" :type="recordStatusType(row.status)">
-                      {{ recordStatusLabel(row.status) }}
-                    </el-tag>
-                  </template>
-                </el-table-column>
-                <el-table-column prop="resultDetail" label="结果" min-width="160" show-overflow-tooltip>
-                  <template #default="{ row }">
-                    {{ row.resultDetail || row.lastError || '—' }}
-                  </template>
-                </el-table-column>
-                <el-table-column prop="sentAt" label="发送时间" width="160" />
-                <el-table-column label="内容" width="80" fixed="right">
-                  <template #default="{ row }">
-                    <el-button link type="primary" size="small" @click="openRecordPayload(row)">查看</el-button>
-                  </template>
-                </el-table-column>
-              </el-table>
-              <div class="bn-records-pager">
-                <el-pagination
-                  background
-                  layout="total, prev, pager, next"
-                  :total="recordsTotal"
-                  :page-size="recordsQuery.size"
-                  :current-page="recordsQuery.page"
-                  @current-change="loadRecords"
-                />
               </div>
             </div>
           </div>
@@ -637,7 +555,7 @@
                     人员库
                   </div>
                   <div class="bn-help" style="margin-top: 4px">
-                    数据来自文件库用户；open_id 对应 file_vault_user.userid（ou_ 开头）。外发泰国私信按类开关，在「外发泰国私信」里配置。
+                    数据来自文件库用户；open_id 对应 file_vault_user.userid（ou_ 开头）。外发泰国私信收件人也可以在外发泰国页面「飞书通知 → 人员」里改。
                   </div>
                 </div>
               </div>
@@ -690,7 +608,7 @@
         <el-form-item label="业务用途">
           <el-select v-model="newBot.featureCode" clearable placeholder="无" style="width: 100%">
             <el-option
-              v-for="f in featureOptions"
+              v-for="f in frameworkFeatures"
               :key="f.code || '_'"
               :label="f.label"
               :value="f.code"
@@ -867,6 +785,9 @@ const DEFAULT_TEMPLATES = {
 
 const currentBot = computed(() => bots.value.find((b) => b.id === activeBotId.value) || null)
 const showTemplates = computed(() => form.featureCode === 'outth_form')
+const frameworkFeatures = computed(() =>
+  (featureOptions.value || []).filter((f) => f && f.code !== 'outth_form')
+)
 function isDmEventOn(key) {
   return dmForm.events.includes(key)
 }
@@ -1121,11 +1042,13 @@ async function saveCurrentBot() {
       purpose: form.purpose,
       appId: form.appId,
       featureCode: form.featureCode || '',
-      enabled: form.enabled,
-      boundChatIds: form.selectedChatIds,
-      selectedChatIds: form.selectedChatIds,
-      pushChannels: showTemplates.value ? channels : undefined,
-      templates: showTemplates.value ? form.templates : undefined
+      enabled: showTemplates.value ? undefined : form.enabled
+    }
+    // 外发泰国的群、文案、私信只在外发泰国页保存，这里改凭证不能把那些配置写空
+    if (!showTemplates.value) {
+      payload.boundChatIds = form.selectedChatIds
+      payload.selectedChatIds = form.selectedChatIds
+      payload.pushChannels = channels
     }
     if (form.appSecret) payload.appSecret = form.appSecret
     applyView(await updateBot(form.id, payload), form.id)

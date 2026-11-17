@@ -96,6 +96,29 @@ export function deletePortalRole(id) {
   return call(authAxios.delete(`${POI_BASE_URL}/portal/roles/${id}`), '删除角色失败')
 }
 
+export function listPortalRoleGroups() {
+  return call(authAxios.get(`${POI_BASE_URL}/portal/role-groups`), '加载角色组失败')
+}
+
+export function createPortalRoleGroup(payload) {
+  return call(authAxios.post(`${POI_BASE_URL}/portal/role-groups`, payload), '创建角色组失败')
+}
+
+export function updatePortalRoleGroup(id, payload) {
+  return call(authAxios.put(`${POI_BASE_URL}/portal/role-groups/${id}`, payload), '保存角色组失败')
+}
+
+export function deletePortalRoleGroup(id) {
+  return call(authAxios.delete(`${POI_BASE_URL}/portal/role-groups/${id}`), '删除角色组失败')
+}
+
+export function assignPortalRoleGroup(roleId, groupId) {
+  return call(
+    authAxios.put(`${POI_BASE_URL}/portal/roles/${roleId}/group`, { groupId: groupId ?? null }),
+    '保存角色分组失败'
+  )
+}
+
 export function savePortalRolePages(id, pageKeys) {
   return call(
     authAxios.put(`${POI_BASE_URL}/portal/roles/${id}/pages`, { pageKeys }),

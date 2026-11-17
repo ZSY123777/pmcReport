@@ -180,11 +180,11 @@ public final class ModelProdSalesGroupSummarySupport {
             return out;
         }
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
-            String name = wb.getSheetName(i);
-            if (!ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+            Sheet sheet = wb.getSheetAt(i);
+            if (sheet == null || !ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
                 continue;
             }
-            String id = name.trim();
+            String id = sheet.getSheetName().trim();
             if (!out.contains(id)) {
                 out.add(id);
             }
@@ -198,7 +198,7 @@ public final class ModelProdSalesGroupSummarySupport {
         }
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             Sheet sheet = wb.getSheetAt(i);
-            if (sheet != null && ModelProdSalesConstants.isPlantOutputSheetName(sheet.getSheetName())) {
+            if (sheet != null && ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
                 List<ModelProdSalesRecord> fromPlant = scanProjectRecordsFromSheet(sheet);
                 if (!fromPlant.isEmpty()) {
                     return fromPlant;
@@ -991,7 +991,7 @@ public final class ModelProdSalesGroupSummarySupport {
                 new LinkedHashMap<String, Map<Integer, List<SheetRowRef>>>();
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             Sheet sheet = wb.getSheetAt(i);
-            if (sheet == null || !ModelProdSalesConstants.isPlantOutputSheetName(sheet.getSheetName())) {
+            if (sheet == null || !ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
                 continue;
             }
             Map<String, Integer> blocks = ModelProdSalesSummaryModuleRollupSupport.scanSuiteBlockStarts(sheet);

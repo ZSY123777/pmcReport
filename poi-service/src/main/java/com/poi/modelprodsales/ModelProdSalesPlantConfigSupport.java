@@ -15,7 +15,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -24,10 +23,6 @@ import java.util.regex.Pattern;
  */
 @Component
 public class ModelProdSalesPlantConfigSupport {
-
-    /** 投产厂别括号内厂名（数字或中文等） */
-    private static final Pattern PLANT_RATIO_CODE = Pattern.compile(
-            "投产厂别\\s*[（(]\\s*([^）)]+?)\\s*[）)]");
 
     /** Excel Sheet 名禁用字符 */
     private static final Pattern SHEET_ILLEGAL = Pattern.compile("[\\\\/?*\\[\\]]");
@@ -125,105 +120,15 @@ public class ModelProdSalesPlantConfigSupport {
     }
 
     /**
-     * 工作簿厂别 Sheet 名（如 1000 / 产销1000）须 ⊆ 当前配置。
+     * 厂别 Sheet 名不再要求 ⊆ 当前配置。对不上的页签原样保留，汇总时照样叠入。
      */
     public void assertWorkbookPlantSheetsMatchConfig(org.apache.poi.ss.usermodel.Workbook wb) {
-        if (wb == null) {
-            return;
-        }
-        LinkedHashSet<String> configured = new LinkedHashSet<>();
-        for (String p : activePlantIds()) {
-            configured.add(p);
-        }
-        LinkedHashSet<String> unknown = new LinkedHashSet<>();
-        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
-            String name = wb.getSheetName(i);
-            if (!ModelProdSalesConstants.isPlantOutputSheetName(name)) {
-                continue;
-            }
-            String code = extractPlantCodeFromSheetName(name);
-            if (code != null && !configured.contains(code)) {
-                unknown.add(code);
-            }
-        }
-        if (!unknown.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "上传校验未通过：表内厂别 Sheet "
-                            + String.join("、", unknown)
-                            + " 不在产销配置中（当前配置："
-                            + plantIdsJoined()
-                            + "）。请先在「产销配置」中维护厂别，或修正表格后再上传。");
-        }
-    }
-
-    private static String extractPlantCodeFromSheetName(String name) {
-        if (name == null) {
-            return null;
-        }
-        String t = name.trim();
-        if (t.isEmpty()) {
-            return null;
-        }
-        if (t.startsWith(ModelProdSalesConstants.OUTPUT_SHEET_PREFIX_LEGACY)
-                && t.length() > ModelProdSalesConstants.OUTPUT_SHEET_PREFIX_LEGACY.length()) {
-            String rest = t.substring(ModelProdSalesConstants.OUTPUT_SHEET_PREFIX_LEGACY.length()).trim();
-            return rest.isEmpty() ? null : rest;
-        }
-        return t;
     }
 
     /**
-     * 从表内业务分类收集厂别码，须全部属于当前配置；否则抛中文 IllegalArgumentException。
+     * 表内厂别不再要求 ⊆ 当前配置。对不上的厂别按原名出 Sheet，并进入集团汇总。
      */
     public void assertSheetPlantsMatchConfig(org.apache.poi.ss.usermodel.Sheet sheet, int bizCol) {
-        if (sheet == null || bizCol < 0) {
-            return;
-        }
-        LinkedHashSet<String> configured = new LinkedHashSet<>();
-        for (String p : activePlantIds()) {
-            configured.add(p);
-        }
-        LinkedHashSet<String> found = new LinkedHashSet<>();
-        LinkedHashSet<String> unknown = new LinkedHashSet<>();
-        int last = sheet.getLastRowNum();
-        for (int r = 0; r <= last; r++) {
-            String biz = com.poi.modelprodsales.integrate.ModelProdSalesCellReader.read(sheet, r, bizCol);
-            if (biz == null || biz.trim().isEmpty()) {
-                continue;
-            }
-            String t = biz.trim();
-            if (ModelProdSalesConstants.isSalesForecastBizCategory(t)) {
-                String plant = ModelProdSalesConstants.parseExclusiveSalesForecastPlant(t, activePlantIds());
-                if (plant != null) {
-                    found.add(plant);
-                } else {
-                    String inside = ModelProdSalesConstants.extractBizParenContent(t);
-                    if (inside != null) {
-                        String compact = inside.replace(" ", "").replace("\u3000", "");
-                        if (!compact.isEmpty() && !compact.contains("需填写厂别")) {
-                            // 未能唯一命中配置厂：整段括号内容视为未知厂名提示
-                            unknown.add(compact);
-                        }
-                    }
-                }
-            }
-            Matcher rm = PLANT_RATIO_CODE.matcher(t);
-            if (rm.find()) {
-                String code = rm.group(1);
-                found.add(code);
-                if (!configured.contains(code)) {
-                    unknown.add(code);
-                }
-            }
-        }
-        if (!unknown.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "上传校验未通过：表内厂别 "
-                            + String.join("、", unknown)
-                            + " 不在产销配置中（当前配置："
-                            + plantIdsJoined()
-                            + "）。请先在「产销配置」中维护厂别，或修正表格后再上传。");
-        }
     }
 
     private boolean cachedFromDb() {
