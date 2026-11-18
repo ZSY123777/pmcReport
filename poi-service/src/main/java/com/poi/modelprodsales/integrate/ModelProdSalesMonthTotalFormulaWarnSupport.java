@@ -43,8 +43,9 @@ public final class ModelProdSalesMonthTotalFormulaWarnSupport {
                     || ModelProdSalesConstants.isPublicSheetSlot(name)) {
                 continue;
             }
-            boolean plant = ModelProdSalesConstants.isPlantOutputSheetName(name);
             boolean group = ModelProdSalesConstants.isGroupSummarySheetName(name);
+            // 中文厂名不在数字厂号名单里，也要扫；和生成/汇总同一套「厂别结果页」判断
+            boolean plant = !group && ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet);
             if (!plant && !group) {
                 continue;
             }
@@ -65,14 +66,16 @@ public final class ModelProdSalesMonthTotalFormulaWarnSupport {
         if (catCol < 0) {
             catCol = ModelProdSalesLayout.colItem();
         }
-        Map<String, Integer> blocks = ModelProdSalesSummaryModuleRollupSupport.scanSuiteBlockStarts(sheet);
         int rowsPer = plantBlock
                 ? ModelProdSalesLayout.ROWS_PER_BLOCK
                 : ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
         // 集团 scanSuiteBlockStarts 按 8 行步进；集团实际 10 行。集团改用数据起点按 10 行扫。
         List<Integer> starts = new ArrayList<Integer>();
-        if (plantBlock && blocks != null && !blocks.isEmpty()) {
-            starts.addAll(blocks.values());
+        if (plantBlock) {
+            for (ModelProdSalesSummaryModuleRollupSupport.SuiteBlock block
+                    : ModelProdSalesSummaryModuleRollupSupport.listSuiteBlocks(sheet)) {
+                starts.add(Integer.valueOf(block.row0));
+            }
         } else if (!plantBlock) {
             int dataStart = ModelProdSalesLayout.groupSummaryDataStartRow0();
             int last = sheet.getLastRowNum();

@@ -77,13 +77,29 @@ public final class ModelProdSalesRollupFormulaRewriter {
                 ? ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME
                 : sheetName;
         if (quotedSheet != null || ModelProdSalesConstants.isProjectSummarySheetName(sheetName)
-                || outName.contains(" ") || outName.contains("-")) {
+                || !isSimpleSheetIdent(outName)) {
             return "'" + outName.replace("'", "''") + "'!";
         }
         if (plainSheet != null) {
             return outName + "!";
         }
         return "";
+    }
+
+    /** Excel 可不加引号的表名：ASCII 字母或下划线开头。数字厂号、中文厂名必须加引号。 */
+    private static boolean isSimpleSheetIdent(String name) {
+        if (name == null || name.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            boolean ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
+                    || (i > 0 && ((c >= '0' && c <= '9') || c == '.'));
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static Integer resolveNewRow(String refSheetName, int oldRow, String currentSheetName,

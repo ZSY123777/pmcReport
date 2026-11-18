@@ -254,6 +254,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
+  alignInFlight,
   clearAuth,
   getAvatarUrl,
   getRoleLabel,
@@ -892,13 +893,22 @@ async function loadFeishuLoginStatus() {
   }
 }
 
-function startFeishuLogin() {
+async function startFeishuLogin() {
   loginError.value = ''
   if (!feishuLoginConfigured.value) {
     loginError.value = '飞书登录未配置 App ID/Secret。本地填 local-app-secrets.env，正式填 prod-app-secrets.env（FEISHU_OAUTH_APP_ID/SECRET 或 FEISHU_DM_*），并在飞书后台登记正式回调地址'
     return
   }
   feishuLoginLoading.value = true
+  // 浏览器里还有本系统登录时，先续上会话，不去飞书
+  try {
+    const data = await fetchCurrentUser()
+    acceptRestoredUser(data)
+    feishuLoginLoading.value = false
+    return
+  } catch {
+    /* 本系统 token 已不能用，才走飞书 */
+  }
   window.location.href = feishuAuthorizeUrl()
 }
 
@@ -988,6 +998,8 @@ function fetchMeForRestore() {
 
 async function tryRestoreSession() {
   const seq = ++restoreSeq
+  sessionRestoring.value = true
+  const tokenAtStart = getToken()
   try {
     const feishuOk = await consumeFeishuCallbackIfAny()
     if (seq !== restoreSeq) return false
@@ -1018,12 +1030,27 @@ async function tryRestoreSession() {
       status === 401 ||
       code === 401 ||
       /请先登录|登录已失|登录已过|未登录/.test(msg)
+    // 仅明确鉴权失败时清 token；网络异常保留本地会话（含乐观恢复），便于后端恢复后刷新。
+    // 校验期间若对齐已经写下新 token，不能把这次 401 当成整段登录失效。
     if (authFail) {
-      if (!loginLoading.value && !authenticated.value) {
-        clearAuth()
-        clearModels()
-        if (embedInParent) notifyParentAuthExpired()
+      const current = getToken()
+      if ((tokenAtStart && current && current !== tokenAtStart) || alignInFlight()) {
+        return authenticated.value || !!current
       }
+      if (current) {
+        try {
+          const again = await fetchCurrentUser()
+          if (seq !== restoreSeq) return false
+          acceptRestoredUser(again)
+          return true
+        } catch {
+          /* 再确认一次仍失败，才清登录 */
+        }
+      }
+      clearAuth()
+      clearModels()
+      if (embedInParent) notifyParentAuthExpired()
+      return false
     }
     return false
   } finally {

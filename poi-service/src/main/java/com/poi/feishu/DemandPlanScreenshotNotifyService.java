@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 
 /**
@@ -22,6 +23,7 @@ public class DemandPlanScreenshotNotifyService {
 
     private static final DateTimeFormatter TIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final ZoneId ZONE_BEIJING = ZoneId.of("Asia/Shanghai");
 
     @Autowired
     private FeishuProperties feishuProperties;
@@ -49,7 +51,7 @@ public class DemandPlanScreenshotNotifyService {
         saveLatest(bytes);
 
         String title = StringUtils.hasText(caption) ? caption.trim() : "【Demand Plan 页面截图】";
-        String timeLine = "推送时间：" + LocalDateTime.now().format(TIME_FORMATTER);
+        String timeLine = "推送时间：" + LocalDateTime.now(ZONE_BEIJING).format(TIME_FORMATTER);
 
         String imageKey = feishuOpenApiClient.uploadImage(bytes, "demand-plan.png");
         if (!StringUtils.hasText(imageKey)) {

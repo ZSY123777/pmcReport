@@ -40,6 +40,18 @@ class ModelProdSalesPlacementScenarioCatalogTest {
         ModelProdSalesCrossPlantModuleInputPlan.clear();
     }
 
+
+    private static int ratioRow(int suiteStart, String plantId, boolean optics) {
+        String biz = optics
+                ? ModelProdSalesConstants.opticsPlantRatioBiz(plantId)
+                : ModelProdSalesConstants.modulePlantRatioBiz(plantId);
+        int off = ModelProdSalesConstants.dateTemplateBizOffset(biz);
+        if (off < 0) {
+            throw new IllegalStateException("missing " + biz);
+        }
+        return suiteStart + off;
+    }
+
     @Test
     void runCatalog_writeMarkdown_andAssertAllPass() throws Exception {
         ModelProdSalesLayout.setPeriodAnchor(YearMonth.of(2026, 8));
@@ -279,12 +291,12 @@ class ModelProdSalesPlacementScenarioCatalogTest {
             sheet.getRow(start + 3).createCell(c).setCellValue(0.8);
             sheet.getRow(start + 4).createCell(c).setCellValue(4);
             sheet.getRow(start + 5).createCell(c).setCellValue(1);
-            sheet.getRow(start + 6).createCell(c).setCellValue(1.0); // O1000
+            sheet.getRow(ratioRow(start, "1000", true)).createCell(c).setCellValue(1.0); // O1000
             if (weekOnOrBefore(lab, "26/9/8")) {
-                sheet.getRow(start + 10).createCell(c).setCellValue(1.0); // M1000
+                sheet.getRow(ratioRow(start, "1000", false)).createCell(c).setCellValue(1.0); // M1000
             }
             if (weekOnOrAfter(lab, "26/9/15")) {
-                sheet.getRow(start + 12).createCell(c).setCellValue(1.0); // M5000
+                sheet.getRow(ratioRow(start, "5000", false)).createCell(c).setCellValue(1.0); // M5000
             }
         }
         return wb;
@@ -405,29 +417,29 @@ class ModelProdSalesPlacementScenarioCatalogTest {
             int c = firstDyn + w;
             String lab = weeks.get(w);
             if (s.o1000 != null) {
-                sheet.getRow(start + 6).createCell(c).setCellValue(s.o1000);
+                sheet.getRow(ratioRow(start, "1000", true)).createCell(c).setCellValue(s.o1000);
             }
             if (s.o5000 != null) {
-                sheet.getRow(start + 8).createCell(c).setCellValue(s.o5000);
+                sheet.getRow(ratioRow(start, "5000", true)).createCell(c).setCellValue(s.o5000);
             }
             if (s.module1000ThroughSep8) {
                 if (weekOnOrBefore(lab, "26/9/8") && s.m1000 != null) {
-                    sheet.getRow(start + 10).createCell(c).setCellValue(s.m1000);
+                    sheet.getRow(ratioRow(start, "1000", false)).createCell(c).setCellValue(s.m1000);
                 }
             } else if (s.m1000 != null) {
-                sheet.getRow(start + 10).createCell(c).setCellValue(s.m1000);
+                sheet.getRow(ratioRow(start, "1000", false)).createCell(c).setCellValue(s.m1000);
             }
             if (s.module5000FromSep15) {
                 if (weekOnOrAfter(lab, "26/9/15")) {
-                    sheet.getRow(start + 12).createCell(c).setCellValue(1.0);
+                    sheet.getRow(ratioRow(start, "5000", false)).createCell(c).setCellValue(1.0);
                 }
             } else if (s.m5000 != null) {
-                sheet.getRow(start + 12).createCell(c).setCellValue(s.m5000);
+                sheet.getRow(ratioRow(start, "5000", false)).createCell(c).setCellValue(s.m5000);
             }
         }
         // 跨厂需要第二厂有任意有效比例：若 o5000/m5000 都空，给 2000 一行占位比例（仅检测用）
         if (s.crossPlant && s.o5000 == null && s.m5000 == null && !s.module5000FromSep15) {
-            sheet.getRow(start + 7).createCell(firstDyn).setCellValue(0.01);
+            sheet.getRow(ratioRow(start, "2000", true)).createCell(firstDyn).setCellValue(0.01);
         }
         return wb;
     }

@@ -414,14 +414,31 @@ export function watchAuthAlign(client) {
  * 业务 API 401：通知 Shell 退出，而不是只清 storage 却顶栏仍显示已登录。
  * 可挂到任意 axios instance。
  */
+/** 这次 401 是否还代表当前登录已死。换 token、对齐进行中都不算，避免误跳飞书。 */
+export function isCurrentSessionRejected(error) {
+  const status = error?.response?.status
+  const code = Number(error?.code ?? error?.response?.data?.code)
+  if (status !== 401 && code !== 401) return false
+  if (alignInFlight()) return false
+  const headers = error?.config?.headers || error?.response?.config?.headers || {}
+  const sent = String(headers[FV_AUTH_HEADER] || headers[FV_AUTH_HEADER.toLowerCase()] || '').trim()
+  const current = getToken()
+  if (sent && current && sent !== current) return false
+  return true
+}
+
 export function watchAuthExpired(client) {
   if (!client || client.__fvExpiredWatched) return client
   client.__fvExpiredWatched = true
   client.interceptors.response.use(
     (response) => response,
     (error) => {
-      // 首页项目清单等探测请求带 skipAuthExpire，401 不能把刚登录的会话清掉
+      // 首页项目清单等探测请求带 skipAuthExpire，401 不能把刚登录的会话清掉；
+      // 其余 401 还需确认是「当前会话失效」（排除校准期间换了新 token 的场景）
       if (error?.response?.status === 401 && !error?.config?.skipAuthExpire) {
+        if (!isCurrentSessionRejected(error)) {
+          return Promise.reject(error)
+        }
         notifyAuthExpired()
         const msg = error?.response?.data?.message || error?.response?.data?.msg
         if (msg) error.message = msg

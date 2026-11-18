@@ -23,6 +23,7 @@ docs/dev-handbooks/<pageKey>.md
 | main | [main.md](./main.md) | 管理中心 |
 | userManage | [userManage.md](./userManage.md) | 账号 / OutTH 角色 |
 | accessMatrix | [accessMatrix.md](./accessMatrix.md) | 权限矩阵（角色/人员×菜单） |
+| permReport | [permReport.md](./permReport.md) | 权限报表（角色组/角色/人员 × 三级菜单） |
 | botNotify | [botNotify.md](./botNotify.md) | 机器人配置 |
 | deployVersion | [deployVersion.md](./deployVersion.md) | 版本中控 |
 | sysRecords | [sysRecords.md](./sysRecords.md) | 系统记录中心 |

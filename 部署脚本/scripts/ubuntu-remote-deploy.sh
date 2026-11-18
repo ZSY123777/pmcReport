@@ -63,12 +63,18 @@ fi
 JAR_NAME="$(strip_cr "${BACKEND_JAR_NAME:-poi-service.jar}")"
 JAR_PATH="$DEPLOY_DIR/jar/$JAR_NAME"
 SPRING_PROFILE="$(strip_cr "${SPRING_PROFILE:-prod}")"
-JAVA_OPTS="$(strip_cr "${JAVA_OPTS:--Xms8g -Xmx24g -XX:+UseG1GC -XX:MaxGCPauseMillis=200}")"
+JAVA_OPTS="$(strip_cr "${JAVA_OPTS:--Xms8g -Xmx24g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -Duser.timezone=Asia/Shanghai}")"
+if [[ " ${JAVA_OPTS} " != *" -Duser.timezone="* ]]; then
+  JAVA_OPTS="${JAVA_OPTS} -Duser.timezone=Asia/Shanghai"
+fi
 PVA_JAR_NAME="$(strip_cr "${PVA_JAR_NAME:-pva-service.jar}")"
 PVA_JAR_PATH="$DEPLOY_DIR/jar/$PVA_JAR_NAME"
 PVA_NEW_JAR_PATH="${PVA_JAR_NEW_PATH:-$DEPLOY_DIR/jar/${PVA_JAR_NAME}.new}"
 PVA_PORT="$(strip_cr "${PVA_SERVICE_PORT:-8082}")"
-PVA_JAVA_OPTS="$(strip_cr "${PVA_JAVA_OPTS:--Xms256m -Xmx2g}")"
+PVA_JAVA_OPTS="$(strip_cr "${PVA_JAVA_OPTS:--Xms256m -Xmx2g -Duser.timezone=Asia/Shanghai}")"
+if [[ " ${PVA_JAVA_OPTS} " != *" -Duser.timezone="* ]]; then
+  PVA_JAVA_OPTS="${PVA_JAVA_OPTS} -Duser.timezone=Asia/Shanghai"
+fi
 SKIP_PVA_SERVICE="$(strip_cr "${SKIP_PVA_SERVICE:-0}")"
 
 # 默认跳过 agent；显式 SKIP_AGENT_DEPLOY=0 才重启（全量 ubuntu-run 会传 1）
@@ -131,6 +137,7 @@ start_backend() {
   local jar_file="$1"
   mkdir -p "$DEPLOY_DIR/logs"
   load_runtime_secrets || { log "ERROR: refuse to start poi without valid prod secrets"; return 1; }
+  cd "$DEPLOY_DIR"
   # shellcheck disable=SC2086
   nohup java $JAVA_OPTS -jar "$jar_file" --spring.profiles.active="$SPRING_PROFILE" \
     >"$DEPLOY_DIR/logs/poi-service.log" 2>&1 &

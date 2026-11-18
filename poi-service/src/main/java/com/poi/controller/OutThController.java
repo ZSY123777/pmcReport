@@ -3,6 +3,11 @@ package com.poi.controller;
 import com.poi.common.Result;
 import com.poi.mtrpart.MaterialAutofillDTO;
 import com.poi.mtrpart.MtrPartQueryService;
+import com.poi.feishu.FeishuPmcNotifyConfigService;
+import com.poi.feishu.FeishuPmcNotifyConfigService.BotUpsertRequest;
+import com.poi.feishu.FeishuPmcNotifyConfigService.ChatUpsertRequest;
+import com.poi.feishu.FeishuPmcNotifyConfigService.PersonUpsertRequest;
+import com.poi.feishu.FeishuPushOutboxService;
 import com.poi.service.OutThService;
 import com.poi.util.ApiMessageUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -39,6 +44,12 @@ public class OutThController {
 
     @Autowired
     private OutThService outThService;
+
+    @Autowired
+    private FeishuPmcNotifyConfigService feishuNotifyConfigService;
+
+    @Autowired
+    private FeishuPushOutboxService feishuPushOutboxService;
 
     @Autowired
     private MtrPartQueryService mtrPartQueryService;
@@ -418,7 +429,19 @@ public class OutThController {
         }
     }
 
-    /** 本页管理员名单（仅超级管理员） */
+    /** 权限管控账号名单（仅超管） */
+    @GetMapping("/page-admins/accounts")
+    public Result<?> listRoleAdminAccounts(HttpServletRequest request) {
+        try {
+            return Result.success("查询成功", outThService.listRoleAdminAccounts(username(request)));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    /** 本页管理员名单（仅超管） */
     @GetMapping("/page-admins")
     public Result<?> listPageAdmins(HttpServletRequest request) {
         try {
@@ -1196,9 +1219,9 @@ public class OutThController {
     }
 
     @GetMapping("/forms/{id}/op-logs")
-    public Result<?> formOpLogs(@PathVariable Long id) {
+    public Result<?> formOpLogs(@PathVariable Long id, HttpServletRequest request) {
         try {
-            return Result.success("查询成功", outThService.listFormOpLogs(id));
+            return Result.success("查询成功", outThService.listFormOpLogs(id, username(request)));
         } catch (Exception e) {
             return Result.error(ApiMessageUtils.toUserMessage(e));
         }
@@ -1206,9 +1229,148 @@ public class OutThController {
 
     @GetMapping("/op-logs")
     public Result<?> recentOpLogs(@RequestParam(value = "keyword", required = false) String keyword,
-                                  @RequestParam(value = "limit", required = false) Integer limit) {
+                                  @RequestParam(value = "limit", required = false) Integer limit,
+                                  HttpServletRequest request) {
         try {
-            return Result.success("查询成功", outThService.listRecentOpLogs(keyword, limit));
+            return Result.success("查询成功", outThService.listRecentOpLogs(keyword, limit, username(request)));
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    /** 外发泰国页内飞书通知（群文案 / 私信开关），与框架「机器人配置」分开 */
+    @GetMapping("/feishu-notify")
+    public Result<?> feishuNotify(HttpServletRequest request) {
+        try {
+            outThService.requireSuperAdmin(username(request), "仅超管可查看飞书通知");
+            return Result.success("查询成功", feishuNotifyConfigService.buildOutThNotifyView());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PutMapping("/feishu-notify")
+    public Result<?> saveFeishuNotify(@RequestBody BotUpsertRequest body, HttpServletRequest request) {
+        try {
+            outThService.requireSuperAdmin(username(request), "仅超管可配置飞书通知");
+            return Result.success("已保存", feishuNotifyConfigService.saveOutThNotify(body));
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PostMapping("/feishu-notify/test-group")
+    public Result<?> testFeishuGroup(@RequestBody(required = false) Map<String, Object> body, HttpServletRequest request) {
+        try {
+            outThService.requireSuperAdmin(username(request), "仅超管可发送飞书测试");
+            String eventKey = body == null || body.get("eventKey") == null ? "" : String.valueOf(body.get("eventKey"));
+            int sent = feishuNotifyConfigService.sendOutThGroupTest(eventKey);
+            return Result.success("群测试已发送 " + sent + " 个群", Map.of("sent", sent));
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PostMapping("/feishu-notify/chats")
+    public Result<?> createFeishuChat(@RequestBody ChatUpsertRequest body, HttpServletRequest request) {
+        try {
+            outThService.requireSuperAdmin(username(request), "仅超管可配置飞书通知");
+            feishuNotifyConfigService.createChat(body);
+            return Result.success("推送群已添加", feishuNotifyConfigService.buildOutThNotifyView());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PutMapping("/feishu-notify/chats/{id}")
+    public Result<?> updateFeishuChat(@PathVariable Long id, @RequestBody ChatUpsertRequest body, HttpServletRequest request) {
+        try {
+            outThService.requireSuperAdmin(username(request), "仅超管可配置飞书通知");
+            feishuNotifyConfigService.updateChat(id, body);
+            return Result.success("已保存", feishuNotifyConfigService.buildOutThNotifyView());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @DeleteMapping("/feishu-notify/chats/{id}")
+    public Result<?> deleteFeishuChat(@PathVariable Long id, HttpServletRequest request) {
+        try {
+            outThService.requireSuperAdmin(username(request), "仅超管可配置飞书通知");
+            feishuNotifyConfigService.deleteChat(id);
+            return Result.success("已删除", feishuNotifyConfigService.buildOutThNotifyView());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PostMapping("/feishu-notify/chats/{id}/refresh-name")
+    public Result<?> refreshFeishuChatName(@PathVariable Long id, HttpServletRequest request) {
+        try {
+            outThService.requireSuperAdmin(username(request), "仅超管可配置飞书通知");
+            String name = feishuNotifyConfigService.refreshOutThChatName(id);
+            Map<String, Object> view = feishuNotifyConfigService.buildOutThNotifyView();
+            view.put("refreshedName", name);
+            return Result.success("已更新群名", view);
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PutMapping("/feishu-notify/persons/{id}")
+    public Result<?> updateFeishuPerson(@PathVariable Long id, @RequestBody PersonUpsertRequest body, HttpServletRequest request) {
+        try {
+            outThService.requireSuperAdmin(username(request), "仅超管可配置飞书通知");
+            feishuNotifyConfigService.updatePersonOpenId(id, body);
+            return Result.success("已保存", feishuNotifyConfigService.buildOutThNotifyView());
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @GetMapping("/feishu-notify/records")
+    public Result<?> feishuRecords(@RequestParam(value = "channel", required = false) String channel,
+                                   @RequestParam(value = "status", required = false) String status,
+                                   @RequestParam(value = "formNo", required = false) String formNo,
+                                   @RequestParam(value = "page", defaultValue = "1") int page,
+                                   @RequestParam(value = "size", defaultValue = "20") int size,
+                                   HttpServletRequest request) {
+        try {
+            outThService.requireSuperAdmin(username(request), "仅超管可查看飞书通知");
+            return Result.success("查询成功", feishuPushOutboxService.listHistory(
+                    channel, status, formNo, null, page, size, FeishuPushOutboxService.BIZ_OUTTH_FORM));
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @GetMapping("/feishu-notify/records/{id}")
+    public Result<?> feishuRecord(@PathVariable long id, HttpServletRequest request) {
+        try {
+            outThService.requireSuperAdmin(username(request), "仅超管可查看飞书通知");
+            Map<String, Object> detail = feishuPushOutboxService.getHistoryDetail(id);
+            Object biz = detail == null ? null : detail.get("bizType");
+            if (detail == null || !FeishuPushOutboxService.BIZ_OUTTH_FORM.equals(String.valueOf(biz))) {
+                return Result.error("记录不存在");
+            }
+            return Result.success("查询成功", detail);
+        } catch (Exception e) {
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PostMapping("/feishu-notify/test-dm")
+    public Result<?> testFeishuDm(@RequestBody(required = false) Map<String, Object> body, HttpServletRequest request) {
+        try {
+            outThService.requireSuperAdmin(username(request), "仅超管可发送飞书测试");
+            String eventKey = body == null || body.get("eventKey") == null ? "" : String.valueOf(body.get("eventKey"));
+            List<String> openIds = new ArrayList<>();
+            if (body != null && body.get("openIds") instanceof List) {
+                for (Object o : (List<?>) body.get("openIds")) {
+                    if (o != null && !String.valueOf(o).trim().isEmpty()) openIds.add(String.valueOf(o).trim());
+                }
+            }
+            return Result.success("私信测试已发送", feishuNotifyConfigService.sendOutThDmTest(eventKey, openIds));
         } catch (Exception e) {
             return Result.error(ApiMessageUtils.toUserMessage(e));
         }

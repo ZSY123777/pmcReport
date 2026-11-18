@@ -35,13 +35,14 @@ import java.util.concurrent.Executors;
 
 /**
  * 版本中控 → Ubuntu 正式环境部署私信通知。
- * 收件人可配置（人员库 username，须有飞书 open_id）；落盘 ./data/deploy-notify.json。
+ * 收件人可配置（人员库 username，须有飞书 open_id）；
+ * 落盘 {@code {deploy-dir}/data/deploy-notify.json}（不再依赖 JVM cwd）。
  */
 @Slf4j
 @Service
 public class DeployNotifyConfigService {
 
-    private static final Path CONFIG_PATH = Paths.get("./data/deploy-notify.json");
+    private static final String CONFIG_FILE_NAME = "deploy-notify.json";
     private static final String PENDING_FILE_NAME = "deploy-notify-pending.json";
     private static final ZoneId ZONE_BEIJING = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -110,11 +111,14 @@ public class DeployNotifyConfigService {
         if (!cfg.isEnabled()) {
             out.put("skipped", true);
             out.put("reason", "部署私信已关闭");
+            log.info("部署私信跳过：已关闭 action={} version={}", action, version);
             return out;
         }
         if (cfg.getRecipientUsernames().isEmpty()) {
             out.put("skipped", true);
-            out.put("reason", "未配置收件人");
+            out.put("reason", "未配置收件人（请检查 " + resolveConfigPath() + "）");
+            log.warn("部署私信跳过：未配置收件人 path={} action={} version={}",
+                    resolveConfigPath(), action, version);
             return out;
         }
         String previousBuiltAt = resolvePreviousBuiltAt(fromVersion, fromBuiltAt);
@@ -199,11 +203,24 @@ public class DeployNotifyConfigService {
         }
     }
 
-    private Path resolvePendingPath() {
+    private Path resolveDataDir() {
         if (deployVersionProperties != null && StringUtils.hasText(deployVersionProperties.getDeployDir())) {
-            return Paths.get(deployVersionProperties.getDeployDir().trim(), "data", PENDING_FILE_NAME);
+            return Paths.get(deployVersionProperties.getDeployDir().trim(), "data");
         }
-        return Paths.get("./data", PENDING_FILE_NAME);
+        return Paths.get("./data");
+    }
+
+    private Path resolveConfigPath() {
+        return resolveDataDir().resolve(CONFIG_FILE_NAME);
+    }
+
+    private Path resolvePendingPath() {
+        return resolveDataDir().resolve(PENDING_FILE_NAME);
+    }
+
+    /** 兼容旧版相对 cwd 的 ./data/deploy-notify.json */
+    private Path resolveLegacyConfigPath() {
+        return Paths.get("./data", CONFIG_FILE_NAME);
     }
 
     private static String textOr(JSONObject json, String key, String fallback) {
@@ -441,11 +458,30 @@ public class DeployNotifyConfigService {
 
     private NotifyConfig load() {
         NotifyConfig cfg = new NotifyConfig();
+        Path path = resolveConfigPath();
+        Path legacy = resolveLegacyConfigPath();
         try {
-            if (!Files.isRegularFile(CONFIG_PATH)) {
+            if (!Files.isRegularFile(path) && Files.isRegularFile(legacy)
+                    && !path.toAbsolutePath().normalize().equals(legacy.toAbsolutePath().normalize())) {
+                // 旧 cwd 相对路径有配置、deploy-dir 下没有：迁移一份，避免正式环境读不到收件人
+                try {
+                    Path parent = path.getParent();
+                    if (parent != null && !Files.isDirectory(parent)) {
+                        Files.createDirectories(parent);
+                    }
+                    Files.copy(legacy, path, StandardCopyOption.REPLACE_EXISTING);
+                    log.info("已迁移部署私信配置 {} -> {}", legacy.toAbsolutePath(), path.toAbsolutePath());
+                } catch (Exception migrateEx) {
+                    log.warn("迁移部署私信配置失败，回退读旧路径: {}", migrateEx.getMessage());
+                    path = legacy;
+                }
+            } else if (!Files.isRegularFile(path) && Files.isRegularFile(legacy)) {
+                path = legacy;
+            }
+            if (!Files.isRegularFile(path)) {
                 return cfg;
             }
-            String raw = Files.readString(CONFIG_PATH, StandardCharsets.UTF_8);
+            String raw = Files.readString(path, StandardCharsets.UTF_8);
             JSONObject json = JSON.parseObject(raw);
             if (json == null) {
                 return cfg;
@@ -465,14 +501,15 @@ public class DeployNotifyConfigService {
                 cfg.setRecipientUsernames(normalizeNames(names));
             }
         } catch (Exception e) {
-            log.warn("读取部署私信配置失败: {}", e.getMessage());
+            log.warn("读取部署私信配置失败 path={}: {}", path, e.getMessage());
         }
         return cfg;
     }
 
     private void save(NotifyConfig cfg) {
+        Path path = resolveConfigPath();
         try {
-            Path parent = CONFIG_PATH.getParent();
+            Path parent = path.getParent();
             if (parent != null && !Files.isDirectory(parent)) {
                 Files.createDirectories(parent);
             }
@@ -480,9 +517,10 @@ public class DeployNotifyConfigService {
             json.put("enabled", cfg.isEnabled());
             json.put("recipientUsernames", cfg.getRecipientUsernames());
             json.put("updatedAt", LocalDateTime.now(ZONE_BEIJING).format(TIME_FMT));
-            Files.writeString(CONFIG_PATH, JSON.toJSONString(json, true), StandardCharsets.UTF_8);
+            Files.writeString(path, JSON.toJSONString(json, true), StandardCharsets.UTF_8);
+            log.info("已保存部署私信配置 path={} recipients={}", path.toAbsolutePath(), cfg.getRecipientUsernames());
         } catch (Exception e) {
-            throw new IllegalStateException("保存部署私信配置失败: " + e.getMessage(), e);
+            throw new IllegalStateException("保存部署私信配置失败 (" + path + "): " + e.getMessage(), e);
         }
     }
 

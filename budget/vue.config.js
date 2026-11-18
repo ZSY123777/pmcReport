@@ -111,8 +111,15 @@ const allPages = {
     entry: 'src/pages/userManage/main.js',
     template: 'public/index.html',
     filename: 'userManage/index.html',
-    title: '用户管理',
+    title: '账号管理',
     chunks: ['chunk-vendors', 'chunk-common', 'userManage']
+  },
+  outThPerm: {
+    entry: 'src/pages/outThPerm/main.js',
+    template: 'public/index.html',
+    filename: 'outThPerm/index.html',
+    title: '外发泰国权限',
+    chunks: ['chunk-vendors', 'chunk-common', 'outThPerm']
   },
   accessMatrix: {
     entry: 'src/pages/accessMatrix/main.js',
@@ -120,6 +127,13 @@ const allPages = {
     filename: 'accessMatrix/index.html',
     title: '权限矩阵',
     chunks: ['chunk-vendors', 'chunk-common', 'accessMatrix']
+  },
+  permReport: {
+    entry: 'src/pages/permReport/main.js',
+    template: 'public/index.html',
+    filename: 'permReport/index.html',
+    title: '权限报表',
+    chunks: ['chunk-vendors', 'chunk-common', 'permReport']
   },
   botNotify: {
     entry: 'src/pages/botNotify/main.js',
@@ -409,6 +423,9 @@ module.exports = defineConfig({
         { from: /^\/fileVault\/login/, to: '/fileVault/index.html' },
         { from: /^\/fileVault/, to: '/fileVault/index.html' },
         { from: /^\/userManage/, to: '/userManage/index.html' },
+        { from: /^\/outThPerm/, to: '/outThPerm/index.html' },
+        { from: /^\/accessMatrix/, to: '/accessMatrix/index.html' },
+        { from: /^\/permReport/, to: '/permReport/index.html' },
         { from: /^\/botNotify/, to: '/botNotify/index.html' },
         { from: /^\/feishuManage/, to: '/feishuManage/index.html' },
         { from: /^\/deployVersion/, to: '/deployVersion/index.html' },

@@ -5,7 +5,7 @@
     v-model:is-manager="authIsManager"
     title="菜单配置"
     login-title="菜单配置登录"
-    :show-header="!embedInParent"
+    :show-header="false"
     :show-permission="false"
     :show-audit="false"
     :show-page-admin-grant="false"
@@ -15,7 +15,6 @@
       <div v-if="!authenticated" class="mc-placeholder" />
       <template v-else>
         <header class="mc-topbar">
-          <h2 class="mc-title">菜单配置</h2>
           <div class="mc-topbar-right">
             <el-button :loading="saving" @click="addGroup">新增一级菜单</el-button>
             <el-button :loading="saving" @click="doReset">恢复默认</el-button>
@@ -162,7 +161,7 @@
 </template>
 
 <script>
-import { FileVaultAuthShell, isManager as readIsManager, isEmbedInParentFrame } from '@fileVaultAuth'
+import { FileVaultAuthShell, isManager as readIsManager } from '@fileVaultAuth'
 import { ArrowUp, ArrowDown } from '@element-plus/icons-vue'
 import { buildEditableGroups, serializeMenuConfig, CATALOG_ITEMS, isCustomMenuItem } from '@/shared/menuConfig'
 import { fetchMenuConfig, saveMenuConfig } from '@/shared/menuConfigApi'
@@ -178,7 +177,6 @@ export default {
       loading: false,
       saving: false,
       loaded: false,
-      embedInParent: isEmbedInParentFrame(),
       groups: buildEditableGroups(null),
       moveVisible: false,
       moveSrc: null,

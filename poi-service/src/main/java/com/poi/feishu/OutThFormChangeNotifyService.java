@@ -7,6 +7,9 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -21,6 +24,9 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 public class OutThFormChangeNotifyService {
+
+    private static final ZoneId ZONE_BEIJING = ZoneId.of("Asia/Shanghai");
+    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Autowired
     private FeishuPmcNotifyConfigService configService;
@@ -61,7 +67,7 @@ public class OutThFormChangeNotifyService {
     }
 
     /**
-     * 扩展录入内容单独私信单据创建人。
+     * 扩展录入按「发给创建人 / 发给物料管理员」两组开关私信。
      */
     @Async("feishuNotifyExecutor")
     public void notifyExtendedEntry(String formNo, List<String> lines, String statusNote,
@@ -80,7 +86,7 @@ public class OutThFormChangeNotifyService {
     }
 
     /**
-     * 物料管理员备注单独私信单据创建人。
+     * 表单备注按「发给创建人 / 发给物料管理员」两组开关私信。
      */
     @Async("feishuNotifyExecutor")
     public void notifyAdminRemark(String formNo, String formRemark, List<String> lineBits,
@@ -375,8 +381,9 @@ public class OutThFormChangeNotifyService {
 
         List<Object> elements = new ArrayList<>();
         StringBuilder md = new StringBuilder();
-        if (fields != null) {
-            for (String[] f : fields) {
+        List<String[]> cardFields = withOperationTime(fields);
+        if (cardFields != null) {
+            for (String[] f : cardFields) {
                 if (f == null || f.length < 2) continue;
                 String value = StringUtils.hasText(f[1]) ? f[1] : "—";
                 String color = f.length > 2 && StringUtils.hasText(f[2]) ? f[2].trim() : null;
@@ -493,8 +500,7 @@ public class OutThFormChangeNotifyService {
     }
 
     /**
-     * @param includeDm false 时不走「创建人+物料管理员」私信，只保留群消息。
-     *                  状态变更改由 {@link #enqueueCreatorCard} 单独私信创建人。
+     * @param includeDm false 时群文本不再附带私信。私信走卡片，收件人只看两组开关。
      */
     private void enqueueText(String eventKey, Map<String, String> vars, String creatorUsername, boolean includeDm) {
         String formNo = vars == null ? null : vars.get("单号");
@@ -577,7 +583,39 @@ public class OutThFormChangeNotifyService {
     private static Map<String, String> base(String username) {
         Map<String, String> vars = new LinkedHashMap<>();
         vars.put("操作人", nz(username));
+        String now = beijingNow();
+        vars.put("时间", now);
+        vars.put("操作时间", now);
         return vars;
+    }
+
+    /** 北京时间操作时刻（yyyy-MM-dd HH:mm:ss） */
+    private static String beijingNow() {
+        return LocalDateTime.now(ZONE_BEIJING).format(TIME_FMT);
+    }
+
+    /** 私信卡片统一带「操作时间」；已有「操作时间/时间」字段则不重复加。 */
+    private static List<String[]> withOperationTime(List<String[]> fields) {
+        List<String[]> out = new ArrayList<>();
+        if (fields != null) {
+            for (String[] f : fields) {
+                if (f != null) out.add(f);
+            }
+        }
+        for (String[] f : out) {
+            if (f.length > 0 && ("操作时间".equals(f[0]) || "时间".equals(f[0]))) {
+                return out;
+            }
+        }
+        int insertAt = out.size();
+        for (int i = 0; i < out.size(); i++) {
+            if (out.get(i).length > 0 && "操作人".equals(out.get(i)[0])) {
+                insertAt = i + 1;
+                break;
+            }
+        }
+        out.add(insertAt, new String[]{"操作时间", beijingNow(), null});
+        return out;
     }
 
     /** 按单号取料号列表（异常时返回空，不阻断发信）。 */

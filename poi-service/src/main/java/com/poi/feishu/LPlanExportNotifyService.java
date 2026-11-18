@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
@@ -24,6 +25,7 @@ public class LPlanExportNotifyService {
 
     private static final DateTimeFormatter TIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final ZoneId ZONE_BEIJING = ZoneId.of("Asia/Shanghai");
     private static final String LATEST_NAME = "lplan-export-latest.xlsx";
 
     @Autowired
@@ -85,7 +87,7 @@ public class LPlanExportNotifyService {
 
         String title = StringUtils.hasText(caption) ? caption.trim() : "【LPlan 导出】";
         String text = title + "\n文件：" + filename + "\n大小：" + (bytes.length / 1024) + " KB\n推送时间："
-                + LocalDateTime.now().format(TIME_FORMATTER);
+                + LocalDateTime.now(ZONE_BEIJING).format(TIME_FORMATTER);
         feishuWebhookClient.sendText(text);
 
         String fileKey = feishuOpenApiClient.uploadFile(bytes, filename);

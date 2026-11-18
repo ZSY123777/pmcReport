@@ -27,6 +27,8 @@ import java.util.Map;
  * 瓶颈投产-物料为空或 0 仍参与对比（空按 0）；投产计划-DP 为空亦按 0。
  * 仅周列（表头如 26/9/8）；月列、Total、备注不比。
  * <p>按<strong>已选月版本</strong>限制：只比对该月及之后的周（如 10 月版本不比对 9 月及更早周）。</p>
+ * <p>POI 不能求值 Excel 365 {@code LET}：此类公式格<strong>跳过</strong>比对，避免把未求值缓存 0
+ * 当成真实 DP=0 而误标红（打开 Excel 后公式仍会正确计算）。</p>
  */
 public final class ModelProdSalesPlantBottleneckDpValidateSupport {
 
@@ -60,7 +62,7 @@ public final class ModelProdSalesPlantBottleneckDpValidateSupport {
         List<Sheet> targets = new ArrayList<Sheet>();
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             Sheet sheet = wb.getSheetAt(i);
-            if (ModelProdSalesConstants.isPlantOutputSheetName(sheet.getSheetName())) {
+            if (ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
                 targets.add(sheet);
             }
         }
@@ -132,8 +134,12 @@ public final class ModelProdSalesPlantBottleneckDpValidateSupport {
                         continue;
                     }
                 }
-                Double bnRaw = readNumeric(sheet, bnRow, c);
-                Double dpRaw = readNumeric(sheet, dpRow, c);
+                // LET 只认生成时写入的数值缓存。没有这份缓存就跳过，避免把 POI 的空缓存 0 当成真实值。
+                if (letWithoutRememberedValue(sheet, bnRow, c) || letWithoutRememberedValue(sheet, dpRow, c)) {
+                    continue;
+                }
+                Double bnRaw = readCompared(sheet, bnRow, c);
+                Double dpRaw = readCompared(sheet, dpRow, c);
                 double bn = bnRaw == null ? 0.0 : bnRaw.doubleValue();
                 double dp = dpRaw == null ? 0.0 : dpRaw.doubleValue();
                 if (bn > dp + TOLERANCE) {
@@ -145,6 +151,61 @@ public final class ModelProdSalesPlantBottleneckDpValidateSupport {
                 }
             }
         }
+    }
+
+    /**
+     * LET 且没有生成时写入的数值缓存。POI 不能算 {@code _xlfn.LET}，空缓存常被看成 0。
+     */
+    private static boolean letWithoutRememberedValue(Sheet sheet, int row0, int col) {
+        if (!isUnevaluableLetFormula(sheet, row0, col)) {
+            return false;
+        }
+        Row row = sheet.getRow(row0);
+        Cell cell = row == null ? null : row.getCell(col);
+        if (ModelProdSalesExcelFormula.rememberedNumeric(cell) != null) {
+            return false;
+        }
+        return !ModelProdSalesExcelFormula.hasRememberedNumeric(cell);
+    }
+
+    /** 优先用写公式时记下的数量。SUM 求值可能把 LET 格的缓存改成 0。 */
+    private static Double readCompared(Sheet sheet, int row0, int col) {
+        Row row = sheet.getRow(row0);
+        Cell cell = row == null ? null : row.getCell(col);
+        Double remembered = ModelProdSalesExcelFormula.rememberedNumeric(cell);
+        if (remembered != null) {
+            return remembered;
+        }
+        return readNumeric(sheet, row0, col);
+    }
+
+    /**
+     * 落盘后的 {@code _xlfn.LET}/中文 LET：POI FormulaEvaluator 会失败并把缓存当成 0。
+     */
+    static boolean isUnevaluableLetFormula(Sheet sheet, int row0, int col) {
+        Row row = sheet == null ? null : sheet.getRow(row0);
+        return isUnevaluableLetFormula(row == null ? null : row.getCell(col));
+    }
+
+    static boolean isUnevaluableLetFormula(Cell cell) {
+        if (cell == null || cell.getCellType() != CellType.FORMULA) {
+            return false;
+        }
+        String f;
+        try {
+            f = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(cell);
+        } catch (RuntimeException ex) {
+            try {
+                f = cell.getCellFormula();
+            } catch (RuntimeException ignored) {
+                return false;
+            }
+        }
+        if (f == null || f.isEmpty()) {
+            return false;
+        }
+        String u = f.toUpperCase(java.util.Locale.ROOT);
+        return u.contains("_XLFN.LET") || u.contains("LET(") || u.contains("_XLPM.");
     }
 
     private static void markRed(Sheet sheet, int row0, int col,

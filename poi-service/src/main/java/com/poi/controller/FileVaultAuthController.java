@@ -67,9 +67,10 @@ public class FileVaultAuthController {
         try {
             String token = resolveTokenPreferringValid(request);
             Map<String, Object> data = fileVaultAuthService.currentUser(token);
-            // 回写 token：刷新/新标签时让前端 localStorage 与 HttpOnly Cookie 自我续期，避免反复飞书授权
-            if (data != null && StringUtils.hasText(token)) {
-                data.put("token", token.trim());
+            // 回写当前有效 token：旧 token 换发后这里改成新 token，页面保持登录，不走飞书授权
+            String canonical = fileVaultAuthService.preferActiveToken(token);
+            if (data != null && StringUtils.hasText(canonical)) {
+                data.put("token", canonical.trim());
             }
             attachAuthCookie(request, response, data);
             return Result.success("查询成功", data);
@@ -80,7 +81,7 @@ public class FileVaultAuthController {
     }
 
     /**
-     * 会话对齐：无差异则续期；有差异则换发 token 并写回 Cookie。用户保持登录。
+     * 会话对齐：无变化则续期；有变化则换发 token 并刷新页面。不走飞书授权。
      * reason=logout 时按注销处理。
      */
     @PostMapping("/align")

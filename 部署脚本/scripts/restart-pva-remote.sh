@@ -11,7 +11,7 @@ if [[ -f "$SCRIPT_DIR/lib-pva-autofetch-env.sh" ]]; then
   source "$SCRIPT_DIR/lib-pva-autofetch-env.sh"
 fi
 PVA_JAR_NAME="${PVA_JAR_NAME:-pva-service.jar}"
-PVA_JAVA_OPTS="${PVA_JAVA_OPTS:--Xms256m -Xmx2g}"
+PVA_JAVA_OPTS="${PVA_JAVA_OPTS:--Xms256m -Xmx2g -Duser.timezone=Asia/Shanghai}"
 SPRING_PROFILE="${SPRING_PROFILE:-prod}"
 PVA_PORT="${PVA_SERVICE_PORT:-8082}"
 
@@ -43,7 +43,10 @@ fi
 JAR_PATH="$DEPLOY_DIR/jar/$(strip_cr "${PVA_JAR_NAME:-pva-service.jar}")"
 LOG_FILE="$DEPLOY_DIR/logs/pva-service.log"
 PID_FILE="$DEPLOY_DIR/pva-service.pid"
-PVA_JAVA_OPTS="$(strip_cr "${PVA_JAVA_OPTS:--Xms256m -Xmx2g}")"
+PVA_JAVA_OPTS="$(strip_cr "${PVA_JAVA_OPTS:--Xms256m -Xmx2g -Duser.timezone=Asia/Shanghai}")"
+if [[ " ${PVA_JAVA_OPTS} " != *" -Duser.timezone="* ]]; then
+  PVA_JAVA_OPTS="${PVA_JAVA_OPTS} -Duser.timezone=Asia/Shanghai"
+fi
 SPRING_PROFILE="$(strip_cr "${SPRING_PROFILE:-prod}")"
 PVA_PORT="$(strip_cr "${PVA_SERVICE_PORT:-8082}")"
 

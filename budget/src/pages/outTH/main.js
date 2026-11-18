@@ -21,11 +21,29 @@ if (process.env.NODE_ENV === 'development' && typeof window !== 'undefined') {
   )
 }
 
-const app = createApp(App)
+function redirectStandaloneToPortal() {
+  if (typeof window === 'undefined') return false
+  try {
+    const inFrame = window.parent && window.parent !== window
+    const current = new URLSearchParams(window.location.search)
+    if (inFrame || current.get('embed') === '1') return false
+    const next = new URLSearchParams(window.location.search)
+    next.delete('embed')
+    const hasTarget = ['formId', 'formNo', 'open', 'status', 'page'].some((key) =>
+      String(next.get(key) || '').trim()
+    )
+    if (!hasTarget) next.set('page', '/outTH')
+    const qs = next.toString()
+    window.location.replace(`/main/${qs ? `?${qs}` : ''}${window.location.hash || ''}`)
+    return true
+  } catch (_) {
+    return false
+  }
+}
 
-app.use(router)
-app.use(ElementPlus, {
-  locale: zhCn
-})
-
-app.mount('#app')
+if (!redirectStandaloneToPortal()) {
+  const app = createApp(App)
+  app.use(router)
+  app.use(ElementPlus, { locale: zhCn })
+  app.mount('#app')
+}

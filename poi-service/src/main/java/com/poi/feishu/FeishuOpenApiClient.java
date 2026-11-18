@@ -112,21 +112,30 @@ public class FeishuOpenApiClient {
 
     /** 指定应用凭证向个人发图片（receive_id_type=open_id；image_key 须同应用上传） */
     public boolean sendImageToOpenId(String appId, String appSecret, String openId, String imageKey) {
-        return sendImage(appId, appSecret, openId, "open_id", imageKey);
+        return sendImageToOpenIdDetailed(appId, appSecret, openId, imageKey).isOk();
+    }
+
+    public SendResult sendImageToOpenIdDetailed(String appId, String appSecret, String openId, String imageKey) {
+        return sendImageResult(appId, appSecret, openId, "open_id", imageKey);
     }
 
     private boolean sendImage(String appId, String appSecret, String receiveId,
                               String receiveIdType, String imageKey) {
+        return sendImageResult(appId, appSecret, receiveId, receiveIdType, imageKey).isOk();
+    }
+
+    private SendResult sendImageResult(String appId, String appSecret, String receiveId,
+                                       String receiveIdType, String imageKey) {
         if (!StringUtils.hasText(receiveId) || !StringUtils.hasText(imageKey)) {
-            return false;
+            return SendResult.fail("receive_id 或 image_key 为空");
         }
         if (!StringUtils.hasText(appId) || !StringUtils.hasText(appSecret)) {
             log.warn("飞书 app 未配置，无法发图片 type={}", receiveIdType);
-            return false;
+            return SendResult.fail("机器人 App 未配置");
         }
         String token = getTenantAccessToken(appId, appSecret);
         if (!StringUtils.hasText(token)) {
-            return false;
+            return SendResult.fail("获取 tenant_access_token 失败");
         }
         JSONObject content = new JSONObject();
         content.put("image_key", imageKey);
@@ -143,14 +152,16 @@ public class FeishuOpenApiClient {
                     .body();
             JSONObject json = JSONObject.parseObject(body);
             if (json == null || json.getIntValue("code") != 0) {
+                String msg = json == null ? body : json.getString("msg");
+                int code = json == null ? -1 : json.getIntValue("code");
                 log.error("飞书发送图片失败 type={} id={}: {}", receiveIdType, receiveId, body);
-                return false;
+                return SendResult.fail("飞书错误 " + code + ": " + (StringUtils.hasText(msg) ? msg : body));
             }
             log.info("飞书图片已发送 type={} id={}", receiveIdType, receiveId);
-            return true;
+            return SendResult.ok();
         } catch (Exception e) {
             log.error("飞书发送图片异常 type={} id={}", receiveIdType, receiveId, e);
-            return false;
+            return SendResult.fail("请求异常: " + e.getMessage());
         }
     }
 
@@ -383,16 +394,20 @@ public class FeishuOpenApiClient {
 
     /** 指定应用凭证向个人发互动卡片（msg_type=interactive；cardJson 为卡片 JSON 字符串） */
     public boolean sendCardToOpenId(String appId, String appSecret, String openId, String cardJson) {
+        return sendCardToOpenIdDetailed(appId, appSecret, openId, cardJson).isOk();
+    }
+
+    public SendResult sendCardToOpenIdDetailed(String appId, String appSecret, String openId, String cardJson) {
         if (!StringUtils.hasText(openId) || !StringUtils.hasText(cardJson)) {
-            return false;
+            return SendResult.fail("open_id 或卡片内容为空");
         }
         if (!StringUtils.hasText(appId) || !StringUtils.hasText(appSecret)) {
             log.warn("飞书 app 未配置，无法发卡片 openId={}", openId);
-            return false;
+            return SendResult.fail("机器人 App 未配置");
         }
         String token = getTenantAccessToken(appId, appSecret);
         if (!StringUtils.hasText(token)) {
-            return false;
+            return SendResult.fail("获取 tenant_access_token 失败");
         }
         JSONObject req = new JSONObject();
         req.put("receive_id", openId);
@@ -411,14 +426,21 @@ public class FeishuOpenApiClient {
                 int code = json == null ? -1 : json.getIntValue("code");
                 String err = StringUtils.hasText(msg) ? msg : body;
                 log.error("飞书发送卡片失败 openId={} code={}: {}", openId, code, err);
-                return false;
+                return SendResult.fail("飞书错误 " + code + ": " + err);
             }
             log.info("飞书卡片已发送 openId={}", openId);
-            return true;
+            return SendResult.ok();
         } catch (Exception e) {
             log.error("飞书发送卡片异常 openId={}", openId, e);
-            return false;
+            return SendResult.fail("请求异常: " + e.getMessage());
         }
+    }
+
+    /** 该 open_id 不能被当前应用使用（跨应用），应剔除此人而不是让整批失败。 */
+    public static boolean unusableOpenIdError(String error) {
+        if (!StringUtils.hasText(error)) return false;
+        String e = error.toLowerCase();
+        return e.contains("cross app") || e.contains("99992361");
     }
 
     @lombok.Data

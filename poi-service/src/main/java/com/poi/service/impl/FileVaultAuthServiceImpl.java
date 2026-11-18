@@ -34,9 +34,11 @@ import com.poi.service.FileVaultAuthService;
 import com.poi.service.PortalAccessService;
 import com.poi.util.HttpRequestUtils;
 import lombok.extern.slf4j.Slf4j;
+import com.poi.feishu.FeishuLoginAlertService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -83,6 +85,10 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
 
   @Autowired
   private FileVaultLoginLogMapper loginLogMapper;
+
+  @Autowired(required = false)
+  @Lazy
+  private FeishuLoginAlertService loginAlertService;
 
   @Autowired
   private FileVaultCategoryMapper categoryMapper;
@@ -355,10 +361,17 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
   @Override
   @Transactional(rollbackFor = Exception.class)
   public Map<String, Object> issueSessionForUser(FileVaultUser user, HttpServletRequest request, String auditRemark) {
+    return issueSessionForUser(user, request, auditRemark, true);
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
+  public Map<String, Object> issueSessionForUser(FileVaultUser user, HttpServletRequest request, String auditRemark,
+                                                 boolean rejectIfDisabled) {
     if (user == null || user.getId() == null) {
       throw new IllegalArgumentException("用户无效");
     }
-    if (Boolean.FALSE.equals(user.getEnabled())) {
+    if (rejectIfDisabled && Boolean.FALSE.equals(user.getEnabled())) {
       throw new IllegalArgumentException("账号已禁用，请联系管理员恢复后再登录");
     }
     String ip = HttpRequestUtils.clientIp(request);
@@ -429,6 +442,20 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     String remark = StringUtils.hasText(auditRemark) ? auditRemark.trim() : "飞书登录未匹配系统用户";
     writeLoginLog(null, name, ACTION_LOGIN_SUCCESS, true, token, ip, ua, uri, remark);
     return buildAuthResponse(name, token, now, ip, false);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+  public void recordLoginFailure(String username, HttpServletRequest request, String message) {
+    String ip = HttpRequestUtils.clientIp(request);
+    String ua = HttpRequestUtils.userAgent(request);
+    String uri = request == null ? null : request.getRequestURI();
+    String msg = message == null ? "" : message.trim();
+    if (msg.length() > 400) {
+      msg = msg.substring(0, 400);
+    }
+    String name = StringUtils.hasText(username) ? username.trim() : null;
+    writeLoginLog(null, name, ACTION_LOGIN_FAIL, false, null, ip, ua, uri, msg);
   }
 
   @Override
@@ -743,8 +770,14 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       return cached.getUsername();
     }
 
-    FileVaultToken row = tokenMapper.selectActiveByToken(trimmed);
+    FileVaultToken row = tokenMapper.selectByToken(trimmed);
     if (row == null) {
+      return null;
+    }
+    if (isReplacedWithinGrace(row)) {
+      return row.getUsername();
+    }
+    if (!TOKEN_STATUS_ACTIVE.equalsIgnoreCase(String.valueOf(row.getStatus()))) {
       return null;
     }
     if (isTokenExpired(row)) {
@@ -870,8 +903,21 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       throw new IllegalArgumentException("未登录");
     }
     String trimmed = token.trim();
-    FileVaultToken row = tokenMapper.selectActiveByToken(trimmed);
+    FileVaultToken row = tokenMapper.selectByToken(trimmed);
     if (row == null) {
+      tokenRuntimeCache.remove(trimmed);
+      throw new IllegalArgumentException("登录已失效，请重新登录");
+    }
+    if (isReplacedWithinGrace(row)) {
+      FileVaultToken active = latestActiveToken(row);
+      if (active == null) {
+        throw new IllegalArgumentException("登录已失效，请重新登录");
+      }
+      AlignSnapshot activeSnap = buildAlignSnapshot(active);
+      authAlignGate.ack(activeSnap.username);
+      return alignView(active, activeSnap, true, true);
+    }
+    if (!TOKEN_STATUS_ACTIVE.equalsIgnoreCase(String.valueOf(row.getStatus()))) {
       tokenRuntimeCache.remove(trimmed);
       throw new IllegalArgumentException("登录已失效，请重新登录");
     }
@@ -903,15 +949,32 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     }
 
     FileVaultToken issued = issueReplacementToken(row, snapshot, now, request);
-    revokeTokenEntity(row);
+    markTokenReplaced(row, now);
     authAlignGate.ack(snapshot.username);
     String ip = HttpRequestUtils.clientIp(request);
     String ua = HttpRequestUtils.userAgent(request);
     String uri = request == null ? null : request.getRequestURI();
     writeLoginLog(issued.getUserId(), issued.getUsername(), ACTION_ALIGN, true, issued.getToken(), ip, ua, uri,
-        "会话对齐发现差异，已换发 token");
+        "会话对齐已换发 token，页面权限已更新");
     log.info("会话对齐已换发 token user={}", issued.getUsername());
     return alignView(issued, snapshot, true, true);
+  }
+
+  @Override
+  public String preferActiveToken(String presentedToken) {
+    if (!StringUtils.hasText(presentedToken)) {
+      return presentedToken;
+    }
+    String trimmed = presentedToken.trim();
+    FileVaultToken row = tokenMapper.selectByToken(trimmed);
+    if (row == null || !isReplacedWithinGrace(row)) {
+      return trimmed;
+    }
+    FileVaultToken active = latestActiveToken(row);
+    if (active != null && StringUtils.hasText(active.getToken())) {
+      return active.getToken().trim();
+    }
+    return trimmed;
   }
 
   private void retargetActiveTokens(Long userId, String newUsername) {
@@ -1099,6 +1162,45 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       return true;
     }
     return isSessionExpired(cached.getAlignedAt(), cached.getLoginAt());
+  }
+
+  private static final int REPLACED_TOKEN_GRACE_MINUTES = 3;
+
+  /** 刚换发的旧 token 在短时间内仍可认出登录，避免进行中的请求把人打回飞书。 */
+  private boolean isReplacedWithinGrace(FileVaultToken row) {
+    if (row == null || !"replaced".equalsIgnoreCase(String.valueOf(row.getStatus()))) {
+      return false;
+    }
+    LocalDateTime at = row.getAlignedAt() != null ? row.getAlignedAt() : row.getLastUsedAt();
+    if (at == null) {
+      return false;
+    }
+    return at.plusMinutes(REPLACED_TOKEN_GRACE_MINUTES).isAfter(LocalDateTime.now());
+  }
+
+  private FileVaultToken latestActiveToken(FileVaultToken replaced) {
+    if (replaced == null) {
+      return null;
+    }
+    if (replaced.getUserId() != null) {
+      return tokenMapper.selectLatestActiveByUserId(replaced.getUserId());
+    }
+    if (StringUtils.hasText(replaced.getUsername())) {
+      return tokenMapper.selectLatestActiveByUsername(replaced.getUsername().trim());
+    }
+    return null;
+  }
+
+  private void markTokenReplaced(FileVaultToken row, LocalDateTime now) {
+    if (row == null) {
+      return;
+    }
+    row.setStatus("replaced");
+    row.setAlignedAt(now);
+    tokenMapper.updateById(row);
+    if (StringUtils.hasText(row.getToken())) {
+      tokenRuntimeCache.remove(row.getToken());
+    }
   }
 
   /** 对齐成功后续期；还没对齐过的，仍从登录时间起算 */
@@ -1618,8 +1720,17 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       row.setUseCount(cached.getUseCount());
       return row;
     }
-    FileVaultToken row = tokenMapper.selectActiveByToken(token.trim());
-    if (row == null) {
+    FileVaultToken row = tokenMapper.selectByToken(token.trim());
+    if (row == null || isReplacedWithinGrace(row)) {
+      if (row != null && isReplacedWithinGrace(row)) {
+        FileVaultToken active = latestActiveToken(row);
+        if (active != null) {
+          return active;
+        }
+      }
+      throw new IllegalArgumentException("登录已失效，请重新登录");
+    }
+    if (!TOKEN_STATUS_ACTIVE.equalsIgnoreCase(String.valueOf(row.getStatus()))) {
       throw new IllegalArgumentException("登录已失效，请重新登录");
     }
     if (isTokenExpired(row)) {
@@ -1654,6 +1765,9 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       loginLogMapper.insert(logRow);
     } catch (Exception e) {
       log.warn("写入文件库登录日志失败：{}", e.getMessage());
+    }
+    if (!success && ACTION_LOGIN_FAIL.equals(action) && loginAlertService != null) {
+      loginAlertService.notifyLoginError(username, message);
     }
   }
 

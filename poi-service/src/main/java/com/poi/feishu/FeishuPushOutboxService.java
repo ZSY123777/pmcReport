@@ -64,6 +64,8 @@ public class FeishuPushOutboxService {
     public static final String STATUS_SENDING = "sending";
     public static final String STATUS_SENT = "sent";
     public static final String STATUS_FAILED = "failed";
+    /** 主动跳过（私信开关未开 / 收件人缺 open_id 等）：终态、不重试、不告警 */
+    public static final String STATUS_SKIPPED = "skipped";
 
     public static final int MAX_RETRY = 3;
     public static final long RETRY_INTERVAL_MINUTES = 1L;
@@ -331,6 +333,17 @@ public class FeishuPushOutboxService {
         String recipients = trimTo(result.recipients, 2000);
         String detail = trimTo(result.message, 2000);
 
+        if (result.skip) {
+            int updated = outboxMapper.markSkipped(id, token, beijingNow(), detail, recipients);
+            if (updated > 0) {
+                log.info("飞书 outbox 跳过投递 id={} channel={} formNo={} detail={}",
+                        id, row.getChannel(), row.getFormNo(), detail);
+            } else {
+                log.warn("飞书 outbox markSkipped 未生效 id={}（token 已失效）", id);
+            }
+            return true;
+        }
+
         if (result.ok) {
             int updated = outboxMapper.markSent(id, token, beijingNow(), detail, recipients);
             if (updated > 0) {
@@ -410,8 +423,12 @@ public class FeishuPushOutboxService {
                 toDmCreator = configService.isDmEventOn(eventKey);
                 toDmAdmin = configService.isDmAdminEventOn(eventKey);
                 if (!toDmCreator && !toDmAdmin) {
-                    return SendResult.fail("新建单据图片私信已关闭",
+                    return SendResult.skipped("跳过：新建单据图片私信已关闭",
                             configService.describeDmRecipients(creator));
+                }
+                if (configService.dmRecipientCountFor(creator, toDmCreator, toDmAdmin) <= 0) {
+                    return SendResult.skipped("跳过：新建单据图片无私信接收人（缺 open_id）",
+                            configService.describeDmRecipientsFor(creator, toDmCreator, toDmAdmin));
                 }
             }
             String recipients = toDmCreator || toDmAdmin
@@ -422,18 +439,30 @@ public class FeishuPushOutboxService {
             if (out.isOk()) {
                 return SendResult.ok(out.getMessage(), recipients);
             }
+            if (out.isUnusableOnly()) {
+                return SendResult.skipped(out.getMessage(), recipients);
+            }
             return SendResult.fail(
                     StringUtils.hasText(out.getMessage()) ? out.getMessage() : "图片发送失败",
                     recipients);
         }
 
-        // 兼容旧 hint：dm 通道但 payload 是图片提示
+        // 兼容旧 hint：dm 通道但 payload 是图片提示。收件人仍看两组私信开关。
         if (CHANNEL_DM.equals(channel) && isCreatedMaterialImageHint(payload)) {
-            String recipients = configService.describeDmRecipients(creator);
+            String imageEvent = StringUtils.hasText(row.getEventKey()) ? row.getEventKey() : "created_image";
+            boolean toDmCreator = configService.isDmEventOn(imageEvent);
+            boolean toDmAdmin = configService.isDmAdminEventOn(imageEvent);
+            String recipients = configService.describeDmRecipientsFor(creator, toDmCreator, toDmAdmin);
+            if (!toDmCreator && !toDmAdmin) {
+                return SendResult.skipped("跳过：新建单据图片私信已关闭", recipients);
+            }
             FeishuPmcNotifyConfigService.ImageSendOutcome out =
-                    configService.resendCreatedMaterialImage(row.getFormNo(), false, true);
+                    configService.resendCreatedMaterialImage(row.getFormNo(), false, toDmCreator, toDmAdmin);
             if (out.isOk()) {
                 return SendResult.ok(out.getMessage(), recipients);
+            }
+            if (out.isUnusableOnly()) {
+                return SendResult.skipped(out.getMessage(), recipients);
             }
             return SendResult.fail(
                     StringUtils.hasText(out.getMessage()) ? out.getMessage() : "图片私信失败",
@@ -446,67 +475,59 @@ public class FeishuPushOutboxService {
 
         if (CHANNEL_DM_CREATOR.equals(channel)) {
             String recipients = configService.describeCreatorRecipient(creator);
-            if (!configService.isDmEventOn(row.getEventKey())) {
-                return SendResult.fail(configService.creatorDmBlockReason(creator, row.getEventKey()), recipients);
+            String block = configService.creatorDmBlockReason(creator, row.getEventKey());
+            if (StringUtils.hasText(block)) {
+                return SendResult.skipped("跳过：" + block, recipients);
             }
-            if (MSG_CARD.equals(row.getMsgType())) {
-                int sent = configService.sendCardToCreatorOnly(payload, creator);
-                if (sent > 0) {
-                    return SendResult.ok("已私信创建人卡片 sent=" + sent, recipients);
-                }
-                return SendResult.fail("创建人卡片私信失败（缺 open_id 或发送未成功）", recipients);
+            FeishuPmcNotifyConfigService.AtMention creatorMention = configService.resolveCreatorMention(creator);
+            if (creatorMention == null) {
+                log.warn("飞书推送剔除：创建人「{}」没有 open_id，已从本次推送列表移除", creator);
+                return SendResult.skipped("跳过：创建人「" + creator + "」没有 open_id", recipients);
             }
-            int sent = configService.sendTextToCreatorOnly(payload, creator);
-            if (sent > 0) {
-                return SendResult.ok("已私信创建人 sent=" + sent, recipients);
-            }
-            return SendResult.fail("创建人私信失败（缺 open_id 或发送未成功）", recipients);
+            FeishuPmcNotifyConfigService.DmFanout fan = MSG_CARD.equals(row.getMsgType())
+                    ? configService.deliverCards(payload, List.of(creatorMention))
+                    : configService.deliverTexts(payload, List.of(creatorMention));
+            return fromFanout("已私信创建人", "创建人私信失败", fan, recipients, "");
         }
 
         if (CHANNEL_DM_ADMIN.equals(channel)) {
+            List<String> skipped = new ArrayList<>();
+            List<FeishuPmcNotifyConfigService.AtMention> admins = configService.resolveAdminRecipients(skipped);
             String recipients = configService.describeAdminRecipients();
-            String skipNote = configService.describeAdminSkipNote();
-            String skipSuffix = StringUtils.hasText(skipNote) ? "；跳过：" + skipNote : "";
+            String skipNote = skipped.isEmpty() ? "" : String.join("；", skipped);
             if (!configService.isDmAdminEventOn(row.getEventKey())) {
-                return SendResult.fail("物料管理员私信已关闭" + skipSuffix, recipients);
+                return SendResult.skipped("跳过：物料管理员私信已关闭"
+                        + (StringUtils.hasText(skipNote) ? "；跳过：" + skipNote : ""), recipients);
             }
-            int expected = configService.adminRecipientCount();
-            if (expected <= 0) {
-                return SendResult.fail(StringUtils.hasText(skipNote)
-                        ? skipNote : "无物料管理员（缺 open_id）", recipients);
+            if (admins.isEmpty()) {
+                return SendResult.skipped("跳过：" + (StringUtils.hasText(skipNote)
+                        ? skipNote : "无物料管理员（没有 open_id）"), recipients);
             }
-            int sent = configService.sendCardToAdminsOnly(payload);
-            if (sent >= expected) {
-                return SendResult.ok("物料管理员卡片私信成功 sent=" + sent + "/" + expected + skipSuffix, recipients);
-            }
-            return SendResult.fail("物料管理员卡片私信未全部成功 sent=" + sent + "/" + expected + skipSuffix, recipients);
+            return fromFanout("物料管理员卡片私信成功", "物料管理员卡片私信失败",
+                    configService.deliverCards(payload, admins), recipients, skipNote);
         }
 
         if (CHANNEL_DM.equals(channel)) {
-            String recipients = configService.describeDmRecipients(creator);
-            String skipNote = configService.describeDmSkipNote(creator);
-            String skipSuffix = StringUtils.hasText(skipNote) ? "；跳过：" + skipNote : "";
-            if (!configService.isDmEventOn(row.getEventKey())) {
-                return SendResult.fail("该私信已关闭" + skipSuffix, recipients);
+            List<String> skipped = new ArrayList<>();
+            boolean toCreator = configService.isDmEventOn(row.getEventKey());
+            boolean toAdmin = configService.isDmAdminEventOn(row.getEventKey());
+            String recipients = configService.describeDmRecipientsFor(creator, toCreator, toAdmin);
+            if (!toCreator && !toAdmin) {
+                return SendResult.skipped("跳过：该类私信已关闭", recipients);
             }
-            int expected = configService.dmRecipientCount(creator);
-            if (expected <= 0) {
-                return SendResult.fail(StringUtils.hasText(skipNote)
-                        ? skipNote : "无私信接收人（创建人/物料管理员缺 open_id）", recipients);
+            List<FeishuPmcNotifyConfigService.AtMention> people =
+                    configService.resolveDmRecipientsTo(creator, toCreator, toAdmin, skipped);
+            String skipNote = skipped.isEmpty() ? "" : String.join("；", skipped);
+            if (people.isEmpty()) {
+                return SendResult.skipped("跳过：" + (StringUtils.hasText(skipNote)
+                        ? skipNote : "无私信接收人（创建人/物料管理员没有 open_id）"), recipients);
             }
-            int sent;
-            if (MSG_CARD.equals(row.getMsgType())) {
-                sent = configService.sendCardToDmRecipients(payload, creator);
-                if (sent >= expected) {
-                    return SendResult.ok("卡片私信成功 sent=" + sent + "/" + expected + skipSuffix, recipients);
-                }
-                return SendResult.fail("卡片私信未全部成功 sent=" + sent + "/" + expected + skipSuffix, recipients);
-            }
-            sent = configService.sendOutthDmText(payload, creator);
-            if (sent >= expected) {
-                return SendResult.ok("私信成功 sent=" + sent + "/" + expected + skipSuffix, recipients);
-            }
-            return SendResult.fail("私信未全部成功 sent=" + sent + "/" + expected + skipSuffix, recipients);
+            FeishuPmcNotifyConfigService.DmFanout fan = MSG_CARD.equals(row.getMsgType())
+                    ? configService.deliverCards(payload, people)
+                    : configService.deliverTexts(payload, people);
+            return fromFanout(MSG_CARD.equals(row.getMsgType()) ? "卡片私信成功" : "私信成功",
+                    MSG_CARD.equals(row.getMsgType()) ? "卡片私信失败" : "私信失败",
+                    fan, recipients, skipNote);
         }
 
         // group_text / 其它文本
@@ -525,17 +546,46 @@ public class FeishuPushOutboxService {
         return SendResult.fail("群文本未全部成功 sent=" + sent + "/" + expected, recipients);
     }
 
+    /** 没有 open_id、或 open_id 不属于当前应用的人已剔除；只有其余人真正发送失败才算失败。 */
+    private SendResult fromFanout(String okPrefix, String failPrefix,
+                                  FeishuPmcNotifyConfigService.DmFanout fan,
+                                  String recipients, String skipNote) {
+        String skipSuffix = StringUtils.hasText(skipNote) ? "；跳过：" + skipNote : "";
+        String dropSuffix = fan != null && StringUtils.hasText(fan.getDroppedDetail())
+                ? "；剔除：" + fan.getDroppedDetail() : "";
+        if (fan != null && fan.getFailed() == 0 && fan.getSent() > 0) {
+            return SendResult.ok(okPrefix + " sent=" + fan.getSent() + dropSuffix + skipSuffix, recipients);
+        }
+        if (fan == null || fan.getFailed() == 0) {
+            String why = fan != null && StringUtils.hasText(fan.getDroppedDetail())
+                    ? fan.getDroppedDetail()
+                    : (StringUtils.hasText(skipNote) ? skipNote : "没有可用 open_id");
+            return SendResult.skipped("跳过：" + why, recipients);
+        }
+        return SendResult.fail(failPrefix + " sent=" + fan.getSent()
+                + " 失败=" + fan.getFailedDetail() + dropSuffix + skipSuffix, recipients);
+    }
+
     /**
      * 推送记录分页（&lt;3s）：不返回 payload_text；有界 COUNT；OFFSET/FETCH。
      */
     public Map<String, Object> listHistory(String channel, String status, String formNo,
                                            String eventKey, int page, int size) {
+        return listHistory(channel, status, formNo, eventKey, page, size, null);
+    }
+
+    public Map<String, Object> listHistory(String channel, String status, String formNo,
+                                           String eventKey, int page, int size, String bizType) {
         int pageNo = LogQuerySupport.pageNo(page);
         int pageSize = LogQuerySupport.pageSize(size);
         long offset = LogQuerySupport.offset(pageNo, pageSize);
 
         StringBuilder where = new StringBuilder(" WHERE 1=1 ");
         List<Object> args = new ArrayList<>();
+        if (StringUtils.hasText(bizType)) {
+            where.append(" AND biz_type = ? ");
+            args.add(bizType.trim());
+        }
         if (StringUtils.hasText(channel)) {
             where.append(" AND channel = ? ");
             args.add(channel.trim());
@@ -599,7 +649,7 @@ public class FeishuPushOutboxService {
     /** 推送正文按需加载（图片通道仅存 hint，预览走重渲染接口） */
     public Map<String, Object> getHistoryDetail(long id) {
         List<Map<String, Object>> rows = LogQuerySupport.queryMaps(dataSource,
-                "SELECT TOP 1 id, channel, event_key, form_no, status, recipients, result_detail, "
+                "SELECT TOP 1 id, biz_type, channel, event_key, form_no, status, recipients, result_detail, "
                         + "last_error, payload_text, created_at, sent_at "
                         + "FROM dbo.feishu_push_outbox WHERE id = ?",
                 id);
@@ -607,6 +657,7 @@ public class FeishuPushOutboxService {
         Map<String, Object> row = rows.get(0);
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", row.get("id"));
+        m.put("bizType", row.get("biz_type"));
         String ch = row.get("channel") == null ? null : String.valueOf(row.get("channel"));
         m.put("channel", ch);
         m.put("channelLabel", channelLabel(ch));
@@ -644,6 +695,39 @@ public class FeishuPushOutboxService {
         Object formNo = detail.get("formNo");
         return configService.renderCreatedMaterialImagePng(
                 formNo == null ? null : String.valueOf(formNo));
+    }
+
+    /**
+     * 直写一条「已跳过」记录（私信开关关闭 / 收件人缺 open_id 等）。
+     * 跳过是终态：status=skipped、不重试、不告警，结果写 result_detail 而非 last_error。
+     */
+    public Long recordSkipped(String eventKey, String formNo, String channel, String msgType,
+                              String payloadText, String creatorUsername, String reason) {
+        try {
+            FeishuPushOutbox row = new FeishuPushOutbox();
+            row.setBizType(BIZ_OUTTH_FORM);
+            row.setEventKey(eventKey);
+            row.setFormNo(formNo);
+            row.setChannel(normalizeChannel(channel));
+            row.setMsgType(StringUtils.hasText(msgType) ? msgType.trim() : MSG_TEXT);
+            row.setPayloadText(payloadText);
+            row.setCreatorUsername(trimTo(creatorUsername, 128));
+            row.setRecipients("");
+            row.setResultDetail(trimTo("跳过：" + (StringUtils.hasText(reason) ? reason.trim() : "未知原因"), 2000));
+            row.setLastError(null);
+            row.setStatus(STATUS_SKIPPED);
+            row.setRetryCount(0);
+            row.setMaxRetry(MAX_RETRY);
+            row.setDedupeKey("skip|" + UUID.randomUUID().toString().replace("-", ""));
+            LocalDateTime now = beijingNow();
+            row.setCreatedAt(now);
+            row.setUpdatedAt(now);
+            outboxMapper.insert(row);
+            return row.getId();
+        } catch (Exception e) {
+            log.warn("飞书推送跳过记录失败 channel={} event={}: {}", channel, eventKey, e.getMessage());
+            return null;
+        }
     }
 
     /**
@@ -852,29 +936,39 @@ public class FeishuPushOutboxService {
 
     private static final class SendResult {
         final boolean ok;
+        final boolean skip;
         final String message;
         final String recipients;
 
-        private SendResult(boolean ok, String message, String recipients) {
+        private SendResult(boolean ok, boolean skip, String message, String recipients) {
             this.ok = ok;
+            this.skip = skip;
             this.message = message;
             this.recipients = recipients;
         }
 
         static SendResult ok(String message) {
-            return new SendResult(true, message, null);
+            return new SendResult(true, false, message, null);
         }
 
         static SendResult ok(String message, String recipients) {
-            return new SendResult(true, message, recipients);
+            return new SendResult(true, false, message, recipients);
         }
 
         static SendResult fail(String message) {
-            return new SendResult(false, message, null);
+            return new SendResult(false, false, message, null);
         }
 
         static SendResult fail(String message, String recipients) {
-            return new SendResult(false, message, recipients);
+            return new SendResult(false, false, message, recipients);
+        }
+
+        static SendResult skipped(String message) {
+            return new SendResult(false, true, message, null);
+        }
+
+        static SendResult skipped(String message, String recipients) {
+            return new SendResult(false, true, message, recipients);
         }
     }
 }

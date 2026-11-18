@@ -34,7 +34,7 @@ import com.poi.modelprodsales.integrate.ModelProdSalesExcelFormula;
  */
 public final class ModelProdSalesBundleSourceAdapter {
 
-    private static final Pattern PLANT_BIZ = Pattern.compile("投产厂别\\s*\\((\\d+)\\)");
+    private static final Pattern PLANT_BIZ = Pattern.compile("投产厂别\\s*[（(]\\s*([^）)]+?)\\s*[）)]");
     private static final String BIZ_SALES = "销售预测";
     private static final String BIZ_BOTTLENECK = "瓶颈物料";
     private static final String BIZ_OPTICS_YIELD = "Optics良率";
@@ -352,7 +352,15 @@ public final class ModelProdSalesBundleSourceAdapter {
                 continue;
             }
             if (rowHasAnyDynamicValue(parsed, e.getValue())) {
-                plants.add(m.group(1));
+                String raw = m.group(1) == null ? "" : m.group(1).trim();
+                String plantId = ModelProdSalesConstants.resolveConfiguredPlant(
+                        raw, ModelProdSalesConstants.activeSalesForecastPlantIds());
+                if (plantId == null) {
+                    plantId = ModelProdSalesConstants.keepUnknownPlantToken(raw);
+                }
+                if (plantId != null && !plantId.isEmpty()) {
+                    plants.add(plantId);
+                }
             }
         }
         // 销售预测（厂别）括号唯一命中也出该厂（与 BundleDrivenSupport 一致）
@@ -504,7 +512,6 @@ public final class ModelProdSalesBundleSourceAdapter {
                 colByLabel.putIfAbsent(text.trim(), c);
             }
         }
-        int setSize = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
         List<SetBlock> sets = new ArrayList<>();
         int lastRow = sheet.getLastRowNum();
         for (int r = headerRow0 + 1; r <= lastRow; ) {
@@ -512,6 +519,11 @@ public final class ModelProdSalesBundleSourceAdapter {
             if (!ModelProdSalesConstants.isSalesForecastBizCategory(biz)) {
                 r++;
                 continue;
+            }
+            int setSize = com.poi.modelprodsales.integrate.ModelProdSalesBizSuiteWalkSupport
+                    .suiteLengthAt(sheet, r, bizCol, lastRow);
+            if (setSize <= 0) {
+                break;
             }
             SetBlock block = new SetBlock();
             block.major = ModelProdSalesCellReader.read(sheet, r, majorCol);

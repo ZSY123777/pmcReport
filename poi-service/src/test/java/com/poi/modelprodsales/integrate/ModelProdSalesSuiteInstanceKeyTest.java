@@ -14,11 +14,13 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A–R 唯一键相同的多源套应合并为同一 suiteInstanceId，公式 SUM 同源格。
+ * 相同项目信息的多套按源行分开。公式只引用自己那一行，不把两套 SUM 到一起。
  */
 class ModelProdSalesSuiteInstanceKeyTest {
 
@@ -28,22 +30,21 @@ class ModelProdSalesSuiteInstanceKeyTest {
     }
 
     @Test
-    void sameUniqueKeyDifferentSourceRowsMergeToOneSuite() {
+    void sameUniqueKeyDifferentSourceRowsStaySeparateSuites() {
         Map<String, String> fields = masterFields("配置同");
         ModelProdSalesRecord a = new ModelProdSalesRecord(
                 "大", "机", "客", "配置同", null, 10, null, null, false, fields);
         ModelProdSalesRecord b = new ModelProdSalesRecord(
                 "大", "机", "客", "配置同", null, 24, null, null, false, fields);
         assertEquals(a.productUniqueKey(), b.productUniqueKey());
-        assertEquals(a.suiteInstanceId(), b.suiteInstanceId());
+        assertNotEquals(a.suiteInstanceId(), b.suiteInstanceId());
 
         ModelProdSalesSummarySalesIndex index =
                 ModelProdSalesSummarySalesIndex.fromProjectRecords(Arrays.asList(a, b));
-        // 汇总索引按 suite 去重后只保留一套销售行
         String refA = index.salesWeekAbsRef(a, 13);
         String refB = index.salesWeekAbsRef(b, 13);
         assertTrue(refA != null && refB != null);
-        assertEquals(refA, refB);
+        assertNotEquals(refA, refB);
     }
 
     @Test
@@ -60,8 +61,11 @@ class ModelProdSalesSuiteInstanceKeyTest {
                 ModelProdSalesPlantRollupSheetBuilder.groupByProductKey(
                         Arrays.asList("1000", "2000"),
                         Arrays.asList(p1000a, p2000a, p1000b));
-        assertEquals(1, groups.size());
-        assertEquals(3, groups.get(p1000a.suiteInstanceId()).size());
+        assertEquals(p1000a.suiteInstanceId(), p2000a.suiteInstanceId());
+        assertNotEquals(p1000a.suiteInstanceId(), p1000b.suiteInstanceId());
+        assertEquals(2, groups.size());
+        assertEquals(2, groups.get(p1000a.suiteInstanceId()).size());
+        assertEquals(1, groups.get(p1000b.suiteInstanceId()).size());
     }
 
     @Test
@@ -98,24 +102,29 @@ class ModelProdSalesSuiteInstanceKeyTest {
                     "大机种A", "机种A", "客户A", "配置同", "1000",
                     Integer.valueOf(setB), null, null, false, fields, "1000");
             assertEquals(a.productUniqueKey(), b.productUniqueKey());
-            assertEquals(a.suiteInstanceId(), b.suiteInstanceId());
+            assertNotEquals(a.suiteInstanceId(), b.suiteInstanceId());
 
             Integer rowA = index.row0(a, ModelProdSalesBundleSheetIndex.BIZ_SALES);
-            assertNotNull(rowA);
+            Integer rowB = index.row0(b, ModelProdSalesBundleSheetIndex.BIZ_SALES);
+            assertEquals(Integer.valueOf(setA), rowA);
+            assertEquals(Integer.valueOf(setB), rowB);
 
             ModelProdSalesRecord noSourceRow = new ModelProdSalesRecord(
                     "大机种A", "机种A", "客户A", "配置同", "1000",
                     null, null, null, false, fields, "1000");
-            assertNotNull(index.row0(noSourceRow, ModelProdSalesBundleSheetIndex.BIZ_SALES));
+            assertNull(index.row0(noSourceRow, ModelProdSalesBundleSheetIndex.BIZ_SALES));
 
             ModelProdSalesBundleWeekFactIndex facts = ModelProdSalesBundleWeekFactIndex.of(index);
-            String expr = facts.weekFact(a, ModelProdSalesBundleSheetIndex.BIZ_SALES, weekLabel,
+            String exprA = facts.weekFact(a, ModelProdSalesBundleSheetIndex.BIZ_SALES, weekLabel,
                     ModelProdSalesBundleWeekFactIndex.Kind.QUANTITY);
-            assertNotNull(expr);
-            assertTrue(expr.contains(String.valueOf(setA + 1)), expr);
-            assertTrue(expr.contains(String.valueOf(setB + 1)), expr);
-            assertEquals(expr, facts.weekFact(b, ModelProdSalesBundleSheetIndex.BIZ_SALES, weekLabel,
-                    ModelProdSalesBundleWeekFactIndex.Kind.QUANTITY));
+            String exprB = facts.weekFact(b, ModelProdSalesBundleSheetIndex.BIZ_SALES, weekLabel,
+                    ModelProdSalesBundleWeekFactIndex.Kind.QUANTITY);
+            assertNotNull(exprA);
+            assertNotNull(exprB);
+            assertTrue(exprA.contains(String.valueOf(setA + 1)), exprA);
+            assertTrue(!exprA.contains(String.valueOf(setB + 1)), exprA);
+            assertTrue(exprB.contains(String.valueOf(setB + 1)), exprB);
+            assertNotEquals(exprA, exprB);
         }
     }
 

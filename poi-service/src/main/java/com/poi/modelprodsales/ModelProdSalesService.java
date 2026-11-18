@@ -60,6 +60,15 @@ public interface ModelProdSalesService {
     /** 保存表头配置编辑（分行/合并、隐藏、表头名） */
     Map<String, Object> saveHeaderColEdits(java.util.List<java.util.Map<String, Object>> edits);
 
+    /** 产销厂别配置（只读，进页即可） */
+    Map<String, Object> getPlantConfig();
+
+    /**
+     * 保存产销厂别代码列表（有序）。仅页面管理用户 / 超级管理员。
+     * @param plantCodes 厂别代码，如 1000、2000
+     */
+    Map<String, Object> savePlantConfig(java.util.List<String> plantCodes, String username);
+
     Map<String, Object> uploadPublicWorkbook(MultipartFile file, String sheetName, String username) throws Exception;
 
     /** 上传主数据模板（追加记录） */
@@ -187,6 +196,15 @@ public interface ModelProdSalesService {
      */
     Map<String, Object> uploadRollupEditedWorkbook(MultipartFile file, String username, String period,
                                                    boolean acceptBnDpWarning)
+            throws Exception;
+
+    /**
+     * 第四步 Luckysheet 保存：在原文件上只改动过的格子，再按手改产销表入库。
+     * 未改动的公式保持原样。瓶颈超限时与上传手改相同，需确认后才入库。
+     */
+    Map<String, Object> saveHandEditFromPreview(Integer fileId, String period, String username,
+                                                 boolean acceptBnDpWarning,
+                                                 List<Map<String, Object>> changes)
             throws Exception;
 
     /**

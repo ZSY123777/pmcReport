@@ -128,8 +128,8 @@ public class FeishuProperties {
         /** 外发泰国单据变更是否由 PMC机器人 推飞书群 */
         private boolean enabled = true;
         /**
-         * 消息里「打开单据」链接的前端基址，例如 http://localhost:8091/outTH/
-         * 会拼上 ?formId=&formNo=
+         * 消息里「打开单据」链接的前端基址，例如 http://localhost:8091/main/
+         * 会拼上 ?formId=&formNo=。进门户主页后定位外发泰国，沿用浏览器已有登录，不再单独打开 /outTH/。
          */
         private String formLinkBase = "";
         /**

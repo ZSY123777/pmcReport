@@ -49,9 +49,9 @@ public final class PortalPageCatalog {
         add(list, "arrivePlanFill", "到料计划展开", "其他", "/arrivePlanFill/");
         add(list, "bomCalc", "替代组分组", "其他", "/bomCalc");
         add(list, "gapSwap", "GAP Swap", "其他", "/gapSwap");
-        add(list, "userManage", "账号管理", "系统与权限", "/userManage/?tab=accounts");
-        add(list, "userManageOutth", "外发泰国权限", "系统与权限", "/userManage/?tab=outTH");
+        add(list, "userManage", "账号管理", "系统与权限", "/userManage/");
         add(list, "accessMatrix", "权限矩阵", "系统与权限", "/accessMatrix/");
+        add(list, "permReport", "权限报表", "系统与权限", "/permReport/");
         add(list, "menuConfig", "菜单配置", "系统与权限", "/menuConfig/");
         add(list, "botNotify", "机器人配置", "系统与权限", "/botNotify/");
         add(list, "feishuManage", "飞书管理", "系统与权限", "/feishuManage/");

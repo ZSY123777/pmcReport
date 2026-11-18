@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 从「产销数据 / 月集成」Sheet 抽取数据套（每套 14 行业务分类），供产销表表头与数据区使用。
+ * 从「产销数据 / 月集成」Sheet 抽取数据套（每套业务分类行随厂别扩展），供产销表表头与数据区使用。
  */
 public final class ModelProdSalesProdSalesDataSupport {
 
@@ -68,7 +68,7 @@ public final class ModelProdSalesProdSalesDataSupport {
     }
 
     /**
-     * 按固定表头行（第 14 行）与每套 14 行业务分类抽取数据套。
+     * 按固定表头行（第 14 行）与套内业务分类抽取数据套（兼容扩厂前后套长）。
      * 不按产品唯一键去重；同键多套并存。机种列映射为汇总「机种-DP/MRP」。
      */
     public static List<ModelProdSalesRecord> extractRecords(Sheet sheet) {
@@ -100,9 +100,22 @@ public final class ModelProdSalesProdSalesDataSupport {
                 colByHeader.putIfAbsent(text.trim(), c);
             }
         }
-        int setSize = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length;
         int last = sheet.getLastRowNum();
-        for (int r = headerRow0 + 1; r <= last; r += setSize) {
+        for (int r = headerRow0 + 1; r <= last; ) {
+            if (bizCol >= 0) {
+                String headBiz = ModelProdSalesCellReader.read(sheet, r, bizCol);
+                if (!ModelProdSalesConstants.isSalesForecastBizCategory(headBiz)) {
+                    r++;
+                    continue;
+                }
+            }
+            int setSize = bizCol >= 0
+                    ? com.poi.modelprodsales.integrate.ModelProdSalesBizSuiteWalkSupport
+                    .suiteLengthAt(sheet, r, bizCol, last)
+                    : ModelProdSalesConstants.activeDateTemplateBizCategories().length;
+            if (setSize <= 0) {
+                break;
+            }
             String major = ModelProdSalesCellReader.read(sheet, r, majorCol);
             String model = ModelProdSalesCellReader.read(sheet, r, modelCol);
             String customer = ModelProdSalesCellReader.read(sheet, r, customerCol);
@@ -112,9 +125,11 @@ public final class ModelProdSalesProdSalesDataSupport {
                 if (bizCol >= 0) {
                     String biz = ModelProdSalesCellReader.read(sheet, r, bizCol);
                     if (!ModelProdSalesConstants.isSalesForecastBizCategory(biz)) {
+                        r += setSize;
                         continue;
                     }
                 } else {
+                    r += setSize;
                     continue;
                 }
             }
@@ -135,10 +150,12 @@ public final class ModelProdSalesProdSalesDataSupport {
             ModelProdSalesRecord record = new ModelProdSalesRecord(
                     major, model, customer, config, null, Integer.valueOf(r), null, null, false, fixedFields);
             if (!record.hasAnyKey() && ModelProdSalesProductKey.isBlank(record.productUniqueKey())) {
+                r += setSize;
                 continue;
             }
             // 不按产品唯一键去重：同键多套并存（唯一键=全部项目信息列，仅标识）
             out.add(record);
+            r += setSize;
         }
         return out;
     }

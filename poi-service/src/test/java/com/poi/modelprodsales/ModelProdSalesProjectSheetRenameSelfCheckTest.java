@@ -112,11 +112,13 @@ class ModelProdSalesProjectSheetRenameSelfCheckTest {
     }
 
     @Test
-    void trim_ordersPlants1000Then2000Then5000Then6000And5001Last() throws Exception {
+    void trim_ordersPlantsByNumericIdAnd5001Last() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            wb.createSheet("8000");
             wb.createSheet("5000");
             wb.createSheet("2000");
             wb.createSheet(ModelProdSalesConstants.SHEET_PUBLIC_5001);
+            wb.createSheet("7000");
             wb.createSheet("6000");
             wb.createSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
             wb.createSheet("1000");
@@ -136,7 +138,9 @@ class ModelProdSalesProjectSheetRenameSelfCheckTest {
             assertEquals("2000", wb.getSheetName(3));
             assertEquals("5000", wb.getSheetName(4));
             assertEquals("6000", wb.getSheetName(5));
-            assertEquals(ModelProdSalesConstants.SHEET_PUBLIC_5001, wb.getSheetName(6));
+            assertEquals("7000", wb.getSheetName(6));
+            assertEquals("8000", wb.getSheetName(7));
+            assertEquals(ModelProdSalesConstants.SHEET_PUBLIC_5001, wb.getSheetName(8));
         }
     }
 

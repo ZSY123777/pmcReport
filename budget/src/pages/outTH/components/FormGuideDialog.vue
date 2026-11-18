@@ -198,14 +198,14 @@
         <section id="g-role" class="guide-sec">
           <h4>角色权限</h4>
           <p class="guide-lead">
-            下表为<strong>默认</strong>能力对照。实际以超级管理员在「权限管控 → 角色权限」中的配置为准（可勾选调整；超管始终全有）。
-            编辑不限「是否本人创建」。文件库 bootstrap 账号 admin 默认全有。
+            下表为<strong>默认</strong>能力对照。本页只配置 PMC、物料管理员、查看。超管在权限矩阵里，不在本页角色中，默认全有。
+            编辑不限「是否本人创建」。
           </p>
           <table class="guide-table guide-table--compact guide-role-table">
             <thead>
               <tr>
                 <th class="col-item">能力</th>
-                <th class="col-mw">超级管理员</th>
+                <th class="col-mw">超管</th>
                 <th class="col-mw">PMC</th>
                 <th class="col-mw">物料管理员</th>
                 <th class="col-mw">查看</th>

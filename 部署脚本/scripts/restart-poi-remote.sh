@@ -5,7 +5,7 @@ set -euo pipefail
 DEPLOY_DIR="${DEPLOY_DIR:-/home/l/local/budget}"
 CONFIG_FILE="${CONFIG_FILE:-$DEPLOY_DIR/deploy.config}"
 POI_JAR_NAME="${BACKEND_JAR_NAME:-poi-service.jar}"
-POI_JAVA_OPTS="${JAVA_OPTS:--Xms8g -Xmx24g -XX:+UseG1GC -XX:MaxGCPauseMillis=200}"
+POI_JAVA_OPTS="${JAVA_OPTS:--Xms8g -Xmx24g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -Duser.timezone=Asia/Shanghai}"
 SPRING_PROFILE="${SPRING_PROFILE:-prod}"
 POI_PORT="${POI_SERVICE_PORT:-8081}"
 
@@ -34,7 +34,11 @@ DEPLOY_DIR="$(strip_cr "${REMOTE_DIR:-$DEPLOY_DIR}")"
 JAR_PATH="$DEPLOY_DIR/jar/$(strip_cr "${BACKEND_JAR_NAME:-poi-service.jar}")"
 LOG_FILE="$DEPLOY_DIR/logs/poi-service.log"
 PID_FILE="$DEPLOY_DIR/poi-service.pid"
-POI_JAVA_OPTS="$(strip_cr "${JAVA_OPTS:--Xms8g -Xmx24g -XX:+UseG1GC -XX:MaxGCPauseMillis=200}")"
+POI_JAVA_OPTS="$(strip_cr "${JAVA_OPTS:--Xms8g -Xmx24g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -Duser.timezone=Asia/Shanghai}")"
+# 配置里自定义 JAVA_OPTS 时也强制北京时区
+if [[ " ${POI_JAVA_OPTS} " != *" -Duser.timezone="* ]]; then
+  POI_JAVA_OPTS="${POI_JAVA_OPTS} -Duser.timezone=Asia/Shanghai"
+fi
 SPRING_PROFILE="$(strip_cr "${SPRING_PROFILE:-prod}")"
 POI_PORT="$(strip_cr "${POI_SERVICE_PORT:-8081}")"
 
@@ -131,6 +135,8 @@ if [[ -z "${POI_DB_PASSWORD:-}" ]]; then
   log "ERROR: POI_DB_PASSWORD empty after secrets load — refuse to start"
   exit 1
 fi
+# 必须在 deploy-dir 下启动，保证 ./data 与 {deploy-dir}/data 一致（部署私信配置）
+cd "$DEPLOY_DIR"
 nohup java $POI_JAVA_OPTS -jar "$JAR_PATH" --spring.profiles.active="$SPRING_PROFILE" >"$LOG_FILE" 2>&1 &
 started_pid=$!
 echo "$started_pid" >"$PID_FILE"

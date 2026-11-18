@@ -9,6 +9,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
@@ -21,6 +22,7 @@ public class BudgetNotifyService {
 
     private static final DateTimeFormatter TIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final ZoneId ZONE_BEIJING = ZoneId.of("Asia/Shanghai");
 
     @Autowired
     private FeishuProperties feishuProperties;
@@ -64,7 +66,7 @@ public class BudgetNotifyService {
         sb.append("年份：").append(year).append('\n');
         sb.append("版本：").append(versionLabel).append('\n');
         sb.append("记录数：").append(count).append('\n');
-        sb.append("推送时间：").append(LocalDateTime.now().format(TIME_FORMATTER));
+        sb.append("推送时间：").append(LocalDateTime.now(ZONE_BEIJING).format(TIME_FORMATTER));
         return sb.toString();
     }
 }

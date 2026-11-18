@@ -117,6 +117,7 @@ public class FeishuPmcNotifyController {
     public Result<Map<String, Object>> createBot(@RequestBody BotUpsertRequest body, HttpServletRequest request) {
         try {
             requireManager(request);
+            rejectOutThFromFramework(body, null);
             FeishuBot bot = configService.createBot(body);
             Map<String, Object> view = configService.buildAdminView();
             view.put("createdBotId", bot.getId());
@@ -132,6 +133,7 @@ public class FeishuPmcNotifyController {
                                                  HttpServletRequest request) {
         try {
             requireManager(request);
+            rejectOutThFromFramework(body, id);
             configService.updateBot(id, body);
             return Result.success("已保存", configService.buildAdminView());
         } catch (Exception e) {
@@ -143,6 +145,7 @@ public class FeishuPmcNotifyController {
     public Result<Map<String, Object>> deleteBot(@PathVariable("id") Long id, HttpServletRequest request) {
         try {
             requireManager(request);
+            rejectOutThFromFramework(null, id);
             configService.deleteBot(id);
             return Result.success("已删除", configService.buildAdminView());
         } catch (Exception e) {
@@ -340,6 +343,16 @@ public class FeishuPmcNotifyController {
 
     private void requireManager(HttpServletRequest request) {
         portalPageAuth.requirePage(request, "botNotify");
+    }
+
+    /** 外发泰国发信应用只在外发泰国页面维护，框架机器人接口不能新建、改写或删除。 */
+    private void rejectOutThFromFramework(BotUpsertRequest body, Long id) {
+        boolean feature = body != null
+                && FeishuPmcNotifyConfigService.FEATURE_OUTTH_FORM.equals(
+                body.getFeatureCode() == null ? "" : body.getFeatureCode().trim());
+        if (feature || configService.isOutThFeatureBot(id)) {
+            throw new IllegalArgumentException("外发泰国发信应用请在外发泰国页面左侧「飞书通知」里配置");
+        }
     }
 
     @Data

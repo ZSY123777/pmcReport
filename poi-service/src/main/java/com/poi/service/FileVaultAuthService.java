@@ -20,10 +20,21 @@ public interface FileVaultAuthService {
     Map<String, Object> issueSessionForUser(FileVaultUser user, HttpServletRequest request, String auditRemark);
 
     /**
+     * @param rejectIfDisabled 为 false 时禁用账号也签发会话（飞书登录放行，另记日志私信）
+     */
+    Map<String, Object> issueSessionForUser(FileVaultUser user, HttpServletRequest request, String auditRemark,
+                                            boolean rejectIfDisabled);
+
+    /**
      * 飞书已认证、但系统里没有对应账号：签发会话，不建用户。
      * 可见页面由门户按「无此用户」返回空。
      */
     Map<String, Object> issueSessionForUnboundIdentity(String username, HttpServletRequest request, String auditRemark);
+
+    /**
+     * 飞书等外部登录在签发会话前失败。独立事务写入，避免被外层回滚一起抹掉。
+     */
+    void recordLoginFailure(String username, HttpServletRequest request, String message);
 
     Map<String, Object> register(String username, String password, HttpServletRequest request);
 
@@ -65,10 +76,15 @@ public interface FileVaultAuthService {
     int tokenTtlDays();
 
     /**
-     * 会话对齐。reason=logout 时吊销当前用户全部登录；
-     * 其余原因比较用户资料与权限，无差异则续期，有差异则换发 token，不踢下线。
+     * 会话对齐。reason=logout 时吊销当前用户全部登录。
+     * 资料或权限有变化时换发 token 并让页面刷新；浏览器写回新 token，不走飞书授权。
      */
     Map<String, Object> alignSession(String token, String reason, HttpServletRequest request);
+
+    /**
+     * 请求里若是刚被换下的旧 token，返回当前有效 token，便于浏览器改写本地登录。
+     */
+    String preferActiveToken(String presentedToken);
 
     /** 系统记录中心：分页查看登录 token，不返回 token 原文 */
     Map<String, Object> pageManagedTokens(String username, String status, int page, int size);

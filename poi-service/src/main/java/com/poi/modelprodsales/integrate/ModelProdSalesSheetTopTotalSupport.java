@@ -122,18 +122,21 @@ public final class ModelProdSalesSheetTopTotalSupport {
         }
     }
 
+    /**
+     * 厂别页（含中文厂名）写 {@code Total-厂名}。汇总、集团汇总、项目页仍只写 Total。
+     */
     static String totalLabel(String sheetName) {
         if (sheetName == null) {
             return "Total";
         }
         String name = sheetName.trim();
-        if (name.isEmpty()) {
+        if (name.isEmpty()
+                || com.poi.modelprodsales.ModelProdSalesConstants.isSummarySheetName(name)
+                || com.poi.modelprodsales.ModelProdSalesConstants.isGroupSummarySheetName(name)
+                || com.poi.modelprodsales.ModelProdSalesConstants.isProjectSummarySheetName(name)) {
             return "Total";
         }
-        if (name.chars().allMatch(Character::isDigit)) {
-            return "Total-" + name;
-        }
-        return "Total";
+        return "Total-" + name;
     }
 
     /** 取数据区首套项目的部门（合并单元格时在套首行）。 */

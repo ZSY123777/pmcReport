@@ -285,16 +285,34 @@ export const MENU_DEFAULT = [
     id: 'systemPerm',
     title: '系统与权限',
     // 可见性改由角色 pageKey 控制，不再整组要求超级管理员
-    items: [
-      { id: 'userManageAccounts', pageKey: 'userManage', label: '全局账号：新增、改名、改密、启禁用', desc: '账号管理', path: '/userManage/?tab=accounts', type: 'warning' },
-      { id: 'userManageOutth', pageKey: 'userManageOutth', label: 'OutTH 台账角色：超管 / PMC / 物料管理员 / 查看', desc: '外发泰国权限', path: '/userManage/?tab=outTH', type: 'warning' },
-      { id: 'accessMatrix', pageKey: 'accessMatrix', label: '角色菜单 / 人员菜单 / 人员角色矩阵', desc: '权限矩阵', path: '/accessMatrix/', type: 'warning' },
-      { id: 'botNotify', pageKey: 'botNotify', label: '飞书机器人：新增机器人 / 推送群 / 模板（数据库）', desc: '机器人配置', path: '/botNotify/', type: 'warning' },
-      { id: 'feishuManage', pageKey: 'feishuManage', label: '飞书登录：连接自检 / 授权用户档案', desc: '飞书管理', path: '/feishuManage/', type: 'warning' },
-      { id: 'deployVersion', pageKey: 'deployVersion', label: 'Ubuntu 部署版本：查看 / 切换 / 回滚', desc: '版本中控', path: '/deployVersion/', type: 'warning' },
-      { id: 'sysRecords', pageKey: 'sysRecords', label: '业务审计 / 异常 / SQL补丁 / 飞书推送', desc: '系统记录中心', path: '/sysRecords/', type: 'warning' },
-      { id: 'scheduledTasks', pageKey: 'scheduledTasks', label: 'Cron / 间隔任务一览 · 运行态', desc: '定时任务', path: '/scheduledTasks/', type: 'warning' },
-      { id: 'menuConfig', pageKey: 'menuConfig', label: '管理中心侧边菜单：重命名 / 排序', desc: '菜单配置', path: '/menuConfig/', type: 'warning' }
+    sections: [
+      {
+        id: 'sysAccount',
+        title: '账号与权限',
+        items: [
+          { id: 'userManageAccounts', pageKey: 'userManage', label: '全局账号：新增、改名、改密、启禁用', desc: '账号管理', path: '/userManage/', type: 'warning' },
+          { id: 'accessMatrix', pageKey: 'accessMatrix', label: '角色菜单 / 人员菜单 / 人员角色矩阵', desc: '权限矩阵', path: '/accessMatrix/', type: 'warning' },
+          { id: 'permReport', pageKey: 'permReport', label: '角色组 / 角色 / 人员 × 菜单', desc: '权限报表', path: '/permReport/', type: 'warning' }
+        ]
+      },
+      {
+        id: 'sysNotify',
+        title: '消息通知',
+        items: [
+          { id: 'botNotify', pageKey: 'botNotify', label: '飞书机器人：新增机器人 / 推送群 / 模板（数据库）', desc: '机器人配置', path: '/botNotify/', type: 'warning' },
+          { id: 'feishuManage', pageKey: 'feishuManage', label: '飞书登录：连接自检 / 授权用户档案', desc: '飞书管理', path: '/feishuManage/', type: 'warning' }
+        ]
+      },
+      {
+        id: 'sysOps',
+        title: '系统运维',
+        items: [
+          { id: 'deployVersion', pageKey: 'deployVersion', label: 'Ubuntu 部署版本：查看 / 切换 / 回滚', desc: '版本中控', path: '/deployVersion/', type: 'warning' },
+          { id: 'sysRecords', pageKey: 'sysRecords', label: '业务审计 / 异常 / SQL补丁 / 飞书推送', desc: '系统记录中心', path: '/sysRecords/', type: 'warning' },
+          { id: 'scheduledTasks', pageKey: 'scheduledTasks', label: 'Cron / 间隔任务一览 · 运行态', desc: '定时任务', path: '/scheduledTasks/', type: 'warning' },
+          { id: 'menuConfig', pageKey: 'menuConfig', label: '管理中心侧边菜单：重命名 / 排序', desc: '菜单配置', path: '/menuConfig/', type: 'warning' }
+        ]
+      }
     ]
   }
 ]
@@ -392,13 +410,16 @@ const ITEM_ID_ALIASES = {
   userManagePageAccess: 'accessMatrix'
 }
 
+/** 已从门户撤下的菜单。库里还留着时直接丢掉，不再显示成待开发项。 */
+const RETIRED_ITEM_IDS = new Set(['userManageOutth'])
+
 function resolveCatalogId(id) {
   const raw = String(id || '')
   return ITEM_ID_ALIASES[raw] || raw
 }
 
 function buildCatalogItem(ci) {
-  if (!ci || !ci.id) return null
+  if (!ci || !ci.id || RETIRED_ITEM_IDS.has(String(ci.id))) return null
   const catalogId = resolveCatalogId(ci.id)
   const def = ITEM_CATALOG.get(catalogId)
   if (def) {
@@ -456,8 +477,9 @@ export function cloneMenu(groups) {
  * 无配置时返回默认结构。有配置时严格只渲染配置中的一级分组（不再自动补 MENU_DEFAULT）。空分组/空子分组会被过滤。
  */
 export function buildMenu(config) {
-  if (config == null) return cloneMenu(MENU_DEFAULT)
-  const list = Array.isArray(config.groups) ? config.groups : []
+  const source = normalizeSystemPermConfig(config)
+  if (source == null) return cloneMenu(MENU_DEFAULT)
+  const list = Array.isArray(source.groups) ? source.groups : []
   const built = list
     .map((cg) => {
       if (!cg || !cg.id) return null
@@ -492,6 +514,93 @@ export function buildMenu(config) {
 
 /** 仍按 id 识别的系统分组（历史配置可能还带 requireSuperAdmin，已不再用于侧栏门槛） */
 const SYSTEM_PERM_GROUP_ID = 'systemPerm'
+
+/** 系统与权限的二级菜单。已保存的平铺配置在渲染时按此归类，不改其它一级菜单。 */
+const SYSTEM_PERM_SECTION_DEFS = [
+  {
+    id: 'sysAccount',
+    title: '账号与权限',
+    itemIds: ['userManageAccounts', 'accessMatrix', 'userManagePageAccess', 'permReport']
+  },
+  {
+    id: 'sysNotify',
+    title: '消息通知',
+    itemIds: ['botNotify', 'feishuManage']
+  },
+  {
+    id: 'sysOps',
+    title: '系统运维',
+    itemIds: ['deployVersion', 'sysRecords', 'scheduledTasks', 'menuConfig']
+  }
+]
+
+const SYSTEM_PERM_ITEM_SECTION = new Map()
+SYSTEM_PERM_SECTION_DEFS.forEach((section) => {
+  section.itemIds.forEach((id) => SYSTEM_PERM_ITEM_SECTION.set(id, section.id))
+})
+
+/**
+ * 库里的「系统与权限」若仍是平铺 items，按上面的二级菜单归类。
+ * 已经有子分组的配置保持原样。组内项的相对顺序沿用配置里的顺序。
+ */
+function normalizeSystemPermConfig(config) {
+  if (config == null || !Array.isArray(config.groups)) return config
+  let changed = false
+  const groups = config.groups.map((group) => {
+    const next = normalizeSystemPermGroup(group)
+    if (next !== group) changed = true
+    return next
+  })
+  return changed ? { ...config, groups } : config
+}
+
+function normalizeSystemPermGroup(group) {
+  if (!group || group.id !== SYSTEM_PERM_GROUP_ID) return group
+  if (Array.isArray(group.sections) && group.sections.length) return group
+  const items = Array.isArray(group.items) ? group.items : []
+  const buckets = new Map(SYSTEM_PERM_SECTION_DEFS.map((section) => [section.id, []]))
+  const other = []
+  for (const item of items) {
+    const sectionId = item?.id ? SYSTEM_PERM_ITEM_SECTION.get(item.id) : null
+    if (sectionId && buckets.has(sectionId)) buckets.get(sectionId).push(item)
+    else other.push(item)
+  }
+  const sections = []
+  for (const def of SYSTEM_PERM_SECTION_DEFS) {
+    const bucket = buckets.get(def.id) || []
+    if (!bucket.length) continue
+    sections.push({ id: def.id, title: def.title, items: bucket })
+  }
+  if (other.length) sections.push({ id: 'sysOther', title: '其他', items: other })
+  const next = { ...group, sections }
+  delete next.items
+  return next
+}
+
+function placeSystemPermItem(target, item) {
+  if (!target.sections) target.sections = []
+  const sectionId = item?.id ? SYSTEM_PERM_ITEM_SECTION.get(item.id) : null
+  let section = sectionId ? target.sections.find((row) => row.id === sectionId) : null
+  if (!section && sectionId) {
+    const def = SYSTEM_PERM_SECTION_DEFS.find((row) => row.id === sectionId)
+    section = { id: sectionId, title: def?.title || sectionId, items: [] }
+    const incomingIndex = SYSTEM_PERM_SECTION_DEFS.findIndex((row) => row.id === sectionId)
+    const insertAt = target.sections.findIndex((row) => {
+      const index = SYSTEM_PERM_SECTION_DEFS.findIndex((defRow) => defRow.id === row.id)
+      return index === -1 || (incomingIndex !== -1 && index > incomingIndex)
+    })
+    if (insertAt === -1) target.sections.push(section)
+    else target.sections.splice(insertAt, 0, section)
+  }
+  if (!section) {
+    section = target.sections[target.sections.length - 1]
+  }
+  if (!section) {
+    target.items = [...(target.items || []), item]
+    return
+  }
+  section.items = [...(section.items || []), item]
+}
 
 /**
  * 把 MENU_DEFAULT「系统与权限」里配置尚未收录的菜单项追加到对应分组末尾。
@@ -528,9 +637,7 @@ function appendMissingSystemPermItems(built) {
     if (!missing.length) continue
 
     if (target.sections?.length) {
-      // 配置用了子分组时，缺项挂到最后一个子分组，避免无处可放
-      const last = target.sections[target.sections.length - 1]
-      last.items = [...(last.items || []), ...missing]
+      missing.forEach((item) => placeSystemPermItem(target, item))
     } else {
       target.items = [...(target.items || []), ...missing]
     }
@@ -629,12 +736,83 @@ export function buildMatrixPageColumns(config, pageList) {
 }
 
 /**
+ * 权限报表表头：按侧栏顺序展开三级。
+ * 没有二级分组的一级菜单，第二行用「直属」，叶子仍在第三行。
+ * 侧栏没有、但门户目录有的 pageKey 追加在末尾，不打乱前面的菜单顺序。
+ */
+export function buildMenuColumnTree(config, pageList) {
+  const menu = buildMenu(config)
+  const tree = []
+  const usedKeys = new Set()
+
+  const toLeaf = (item) => {
+    const pageKey = item?.pageKey ? String(item.pageKey) : ''
+    if (!pageKey) return null
+    usedKeys.add(pageKey)
+    return {
+      colId: String(item.id || pageKey),
+      pageKey,
+      title: String(item.desc || item.label || item.id || pageKey).trim()
+    }
+  }
+
+  const pushGroup = (id, title, sections) => {
+    const nextSections = (sections || [])
+      .map((section) => ({
+        id: section.id,
+        title: String(section.title || '直属').trim() || '直属',
+        items: (section.items || []).map(toLeaf).filter(Boolean)
+      }))
+      .filter((section) => section.items.length)
+    if (!nextSections.length) return
+    tree.push({
+      id,
+      title: String(title || '其他').trim() || '其他',
+      sections: nextSections
+    })
+  }
+
+  for (const group of menu) {
+    if (group.sections?.length) {
+      pushGroup(group.id, group.title, group.sections)
+    } else {
+      pushGroup(group.id, group.title, [{
+        id: `${group.id}__direct`,
+        title: '直属',
+        items: group.items || []
+      }])
+    }
+  }
+
+  const extras = []
+  for (const page of pageList || []) {
+    const pageKey = page?.pageKey ? String(page.pageKey) : ''
+    if (!pageKey || usedKeys.has(pageKey)) continue
+    usedKeys.add(pageKey)
+    extras.push({
+      colId: pageKey,
+      pageKey,
+      title: String(page.title || pageKey).trim()
+    })
+  }
+  if (extras.length) {
+    tree.push({
+      id: '__extra',
+      title: '其他授权',
+      sections: [{ id: '__extra_sec', title: '未挂菜单', items: extras }]
+    })
+  }
+  return tree
+}
+
+/**
  * 生成「配置页」用的可编辑模型：分组增删/顺序为配置为准；子分组（二级菜单）与
  * 菜单项都按配置直接还原。目录项只保留 {id,label,desc}；
  * 自定义页面保留 pageKey，侧栏名和完整名称一并还原。打开后走「功能待开发」。
  */
 export function buildEditableGroups(config) {
-  const src = config == null ? MENU_DEFAULT : (Array.isArray(config.groups) ? config.groups : [])
+  const source = config == null ? null : normalizeSystemPermConfig(config)
+  const src = source == null ? MENU_DEFAULT : (Array.isArray(source.groups) ? source.groups : [])
   return src
     .filter((cg) => cg && cg.id)
     .map((cg) => editableGroup(cg))
@@ -652,15 +830,16 @@ function editableGroup(cg) {
     g.sections = cg.sections.map((s) => ({
       id: s.id,
       title: s.title,
-      items: (s.items || []).map(editableItem)
+      items: (s.items || []).map(editableItem).filter(Boolean)
     }))
   } else {
-    g.items = (cg.items || []).map(editableItem)
+    g.items = (cg.items || []).map(editableItem).filter(Boolean)
   }
   return g
 }
 
 function editableItem(i) {
+  if (!i || RETIRED_ITEM_IDS.has(String(i.id || ''))) return null
   const known = ITEM_CATALOG.has(i.id)
   const def = known ? ITEM_CATALOG.get(i.id) : null
   const item = {

@@ -43,8 +43,7 @@ public final class ModelProdSalesFormulaValueFlattener {
         int total = 0;
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             Sheet sheet = wb.getSheetAt(i);
-            String name = sheet.getSheetName();
-            if (!ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+            if (!ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
                 continue;
             }
             total += flattenSheetFromCache(sheet, log);
@@ -69,7 +68,7 @@ public final class ModelProdSalesFormulaValueFlattener {
         }
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             Sheet sheet = wb.getSheetAt(i);
-            if (ModelProdSalesConstants.isPlantOutputSheetName(sheet.getSheetName())) {
+            if (ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
                 ordered.add(sheet);
             }
         }
@@ -100,6 +99,10 @@ public final class ModelProdSalesFormulaValueFlattener {
             }
             for (Cell cell : row) {
                 if (cell == null || cell.getCellType() != CellType.FORMULA) {
+                    continue;
+                }
+                // LET 的数值缓存在写公式时已经记下。POI 再求值会失败并把缓存盖成 0。
+                if (ModelProdSalesPlantBottleneckDpValidateSupport.isUnevaluableLetFormula(cell)) {
                     continue;
                 }
                 try {

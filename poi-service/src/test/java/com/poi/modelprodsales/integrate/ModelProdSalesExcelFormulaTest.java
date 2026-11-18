@@ -12,20 +12,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ModelProdSalesExcelFormulaTest {
 
     @Test
-    void formulasContainLineBreaks() {
+    void formulasArePlainMath() {
         String sum = ModelProdSalesExcelFormula.sumRowRange("Q", "T", 124);
-        assertTrue(sum.contains("\n"));
         assertTrue(sum.contains("Q124:T124"));
+        assertEquals("SUM(Q124:T124)", sum);
 
         String div = ModelProdSalesExcelFormula.divide("Q124", "4");
-        assertTrue(div.contains("\n"));
-        assertTrue(div.contains("/ 4"));
+        assertEquals("Q124/4", div);
 
         String week = ModelProdSalesExcelFormula.divideMonthToWeek("Q124");
-        assertTrue(week.contains("\n"), week);
-        assertTrue(week.contains("/ 4"), week);
+        assertEquals("Q124/4", week);
         assertFalse(week.contains("ISNUMBER"), week);
         assertFalse(week.contains("*1"), "数值源表后不再 *1: " + week);
+        assertFalse(week.contains("IFERROR"), week);
     }
 
     @Test
@@ -36,7 +35,7 @@ class ModelProdSalesExcelFormulaTest {
         assertTrue(f.contains("=0"), f);
         assertTrue(f.contains("B1/4"), f);
         assertTrue(f.contains("'汇总'!A1"), f);
-        assertTrue(f.contains("\n"), f);
+        assertFalse(f.contains("IFERROR"), f);
     }
 
     @Test
@@ -49,35 +48,36 @@ class ModelProdSalesExcelFormulaTest {
     }
 
     @Test
-    void safeMultiplyByYieldIsMultilineReadable() {
+    void safeMultiplyByYieldIsLet() {
         String f = ModelProdSalesExcelFormula.safeMultiplyByYield("EK15", "'汇总'!BJ27");
-        assertTrue(f.contains("\n"), f);
-        assertTrue(f.contains("ROUND("), f);
+        assertTrue(f.startsWith("LET("), f);
+        assertTrue(f.contains("ROUND(数量*良率,0)"), f);
         assertTrue(f.contains("EK15"), f);
-        assertTrue(f.contains("IFERROR"), f);
+        assertFalse(f.contains("IFERROR"), f);
         assertTrue(f.contains("IF("), f);
+        assertTrue(f.contains("EK15=\"\""), f);
+        assertTrue(f.contains("EK15=\"-\""), f);
         assertTrue(f.contains("'汇总'!BJ27=\"\""), f);
-        assertTrue(f.contains("'汇总'!BJ27"), f);
+        assertTrue(f.contains("'汇总'!BJ27=\"-\""), f);
     }
 
     @Test
-    void safeDpPlanWeekIsShortAndMultiline() {
+    void safeDpPlanWeekIsLetWithoutNote() {
         String f = ModelProdSalesExcelFormula.safeDpPlanWeek(
                 "'汇总'!CU4",
                 "'项目汇总'!AY13",
                 "'项目汇总'!AY14",
                 "'项目汇总'!AY17");
-        assertTrue(f.contains("\n"), f);
-        assertTrue(f.contains("ROUND("), f);
+        assertTrue(f.startsWith("LET("), f);
+        assertFalse(f.contains("说明"), f);
+        assertTrue(f.contains("销,"), f);
         assertTrue(f.contains("'汇总'!CU4"), f);
         assertTrue(f.contains("'项目汇总'!AY13"), f);
         assertTrue(f.contains("'项目汇总'!AY17"), f);
-        assertTrue(f.contains("IFERROR"), "仅保留一层 IFERROR: " + f);
+        assertFalse(f.contains("IFERROR"), f);
         assertFalse(f.contains("*1"), "不应再 *1 强制转数值: " + f);
-        // 厂别比例经 factorOrZero：空 / "-" → 0（跨厂显式 0% 仍为 0）
         assertTrue(f.contains("'项目汇总'!AY17=\"\""), f);
         assertTrue(f.contains("'项目汇总'!AY17=\"-\""), f);
-        assertTrue(f.contains("'项目汇总'!AY17"), f);
     }
 
     @Test
@@ -90,17 +90,24 @@ class ModelProdSalesExcelFormulaTest {
 
     @Test
     void safeMultiplyCoercingDash_blankEqualsZeroPercent() {
-        String f = ModelProdSalesExcelFormula.safeMultiplyCoercingDash(
-                "IFERROR(ROUND(('项目'!BD16)*1,0),\"-\")", "'项目'!BD25");
-        assertTrue(f.contains("IFERROR("), f);
-        assertTrue(f.contains("*1"), f);
+        String left = ModelProdSalesExcelFormula.safeMultiplyByYield("'项目'!BD16", "1");
+        String f = ModelProdSalesExcelFormula.safeMultiplyCoercingDash(left, "'项目'!BD25");
+        assertTrue(f.startsWith("LET("), f);
+        assertTrue(f.contains("半成品,"), f);
+        assertTrue(f.contains("厂别比例,"), f);
         assertTrue(f.contains("'项目'!BD25"), f);
-        assertTrue(f.contains("\n"), f);
-        assertFalse(f.endsWith("\"-\")"), f);
-        // 默认空/"-" → 0（空 ≡ 0%）
+        assertFalse(f.contains("(LET(") || f.matches("(?s).*\\)\\s*\\*\\s*\\(.*"),
+                "禁止 (LET)*比例: " + f);
         assertTrue(f.contains("=\"\""), f);
         assertTrue(f.contains("=\"-\""), f);
-        assertTrue(f.contains("0"), f);
+    }
+
+    @Test
+    void stripExcelAt_removesImplicitIntersection() {
+        String dirty = "(@\n  LET(\n    数量, A1,\n    ROUND(@数量*1,0)\n  )\n)*B1";
+        String clean = ModelProdSalesExcelFormula.stripExcelAt(dirty);
+        assertFalse(clean.contains("@"), clean);
+        assertTrue(clean.contains("LET("), clean);
     }
 
     @Test
@@ -112,18 +119,17 @@ class ModelProdSalesExcelFormulaTest {
         assertTrue(f.contains("=\"\""), f);
         assertTrue(f.contains("=\"-\""), f);
         assertTrue(f.contains("1"), f);
-        assertTrue(f.contains("\n"), f);
+        assertFalse(f.contains("IFERROR"), f);
+        assertFalse(f.contains("\n"), "叶子函数应单行: " + f);
     }
 
     @Test
-    void sumRefsCoerced_guardsDashTextFromPlantSheets() {
+    void sumRefsCoerced_isPlainSum() {
         String s = ModelProdSalesExcelFormula.sumRefsCoerced("'1000'!B10", "'2000'!B10");
         assertTrue(s.contains("'1000'!B10"), s);
         assertTrue(s.contains("'2000'!B10"), s);
-        assertTrue(s.contains("IFERROR("), s);
-        assertTrue(s.contains("\n"), s);
         assertTrue(s.contains("SUM("), s);
-        assertTrue(s.contains("\"-\""), s);
+        assertFalse(s.contains("IFERROR"), s);
     }
 
     @Test
@@ -135,15 +141,16 @@ class ModelProdSalesExcelFormulaTest {
         String f = ModelProdSalesExcelFormula.shiftedWeekMultiply(axis, wc, 8, -4, null);
         assertTrue(f.contains("ROUND"), f);
         assertFalse(f.trim().equals("\"-\""), f);
+        assertFalse(f.contains("IFERROR"), f);
     }
 
     @Test
-    void factorOrZeroGuardsBlankAndRefErrors() {
+    void factorOrZeroGuardsBlankWithoutIferror() {
         String f = ModelProdSalesExcelFormula.factorOrZero("'项目汇总'!AY17");
-        assertTrue(f.contains("IFERROR"), f);
+        assertFalse(f.contains("IFERROR"), f);
         assertTrue(f.contains("=\"\""), f);
         assertTrue(f.contains("=\"-\""), f);
-        assertTrue(f.contains("\n"), f);
+        assertFalse(f.contains("\n"), "叶子函数应单行: " + f);
         assertTrue(f.trim().endsWith(")"), f);
         assertTrue("0".equals(ModelProdSalesExcelFormula.factorOrZero(null)));
         assertTrue("0".equals(ModelProdSalesExcelFormula.factorOrZero("0")));

@@ -35,6 +35,8 @@ public class ModelProdSalesIntegrateEngine {
             ModelProdSalesCellReader.clearCaches();
             ModelProdSalesBundleWeekFactIndex.clearCache();
             ModelProdSalesLayout.clearPlantColumnBind();
+            ModelProdSalesBlockFormulaWriter.clearDpTestVariant();
+            ModelProdSalesExcelFormula.clearRemembered();
         }
     }
 
@@ -50,6 +52,8 @@ public class ModelProdSalesIntegrateEngine {
             ModelProdSalesCellReader.clearCaches();
             ModelProdSalesBundleWeekFactIndex.clearCache();
             ModelProdSalesLayout.clearPlantColumnBind();
+            ModelProdSalesBlockFormulaWriter.clearDpTestVariant();
+            ModelProdSalesExcelFormula.clearRemembered();
         }
     }
 
@@ -57,6 +61,7 @@ public class ModelProdSalesIntegrateEngine {
                                                             boolean formulaMode,
                                                             List<Integer> years,
                                                             boolean includeSampleBlock) throws Exception {
+        ModelProdSalesExcelFormula.clearRemembered();
         String modeLabel = formulaMode ? "公式版" : "数据版";
         ModelProdSalesIntegrateFileLog.beginSession("机种产销集成(" + modeLabel + ")");
         ModelProdSalesIntegrateLog integrateLog = new ModelProdSalesIntegrateLog();
@@ -162,6 +167,7 @@ public class ModelProdSalesIntegrateEngine {
                         + (bundleIndex.isEmpty() ? 0 : "已就绪") + "，公式将直链此 Sheet");
                 ModelProdSalesBundleDrivenSupport.Result driven =
                         ModelProdSalesBundleDrivenSupport.build(bundleSheet, years);
+                logDrivenSalesPlantWarnings(integrateLog, driven);
                 projectRecords = driven.getProjectRecords();
                 if (driven.hasPlants()) {
                     plantIds = driven.getPlantIds();
@@ -265,6 +271,7 @@ public class ModelProdSalesIntegrateEngine {
                         + (bundleIndex.isEmpty() ? 0 : "已就绪") + "，公式将直链此 Sheet");
                 ModelProdSalesBundleDrivenSupport.Result driven =
                         ModelProdSalesBundleDrivenSupport.build(bundleSheet, years);
+                logDrivenSalesPlantWarnings(integrateLog, driven);
                 projectRecords = driven.getProjectRecords();
                 if (driven.hasPlants()) {
                     plantIds = driven.getPlantIds();
@@ -317,17 +324,7 @@ public class ModelProdSalesIntegrateEngine {
             if (plantIds != null && !plantIds.isEmpty()) {
                 integrateLog.section("按厂别写出产销xxxx");
                 integrateLog.beginStep("写入各厂别产销 Sheet");
-                ModelProdSalesWeekAxis weekAxis = ModelProdSalesWeekAxis.of(
-                        ModelProdSalesLayout.columnMap(years));
-                ModelProdSalesCrossPlantModuleInputPlan delayPlan =
-                        ModelProdSalesCrossPlantModuleInputPlan.build(
-                                records, weekAxis, bundleIndex, bundleSheet);
-                if (!delayPlan.isEmpty()) {
-                    integrateLog.info("跨厂模块投入延周：已生成判定计划");
-                }
-                try {
-                    ModelProdSalesCrossPlantModuleInputPlan.install(delayPlan);
-                    for (String plantId : plantIds) {
+                for (String plantId : plantIds) {
                         if (ModelProdSalesConstants.isPublicTailSheet(plantId)
                                 || ModelProdSalesConstants.isPublicSheetSlot(plantId)) {
                             integrateLog.info("厂别 " + plantId + " 为透传公共 Sheet，跳过生成");
@@ -351,9 +348,6 @@ public class ModelProdSalesIntegrateEngine {
                                 wb.getSheet(outName), outName, years, true, plantRecords);
                         outputSheets.add(outName);
                     }
-                } finally {
-                    ModelProdSalesCrossPlantModuleInputPlan.clear();
-                }
                 integrateLog.endStep("写入各厂别产销 Sheet");
                 if (projectRecords != null && !projectRecords.isEmpty()) {
                     integrateLog.beginStep("生成集团汇总（独立生成，非克隆汇总）");
@@ -365,7 +359,8 @@ public class ModelProdSalesIntegrateEngine {
                 }
                 int plantSheetCount = 0;
                 for (String n : outputSheets) {
-                    if (ModelProdSalesConstants.isPlantOutputSheetName(n)) {
+                    if (n != null && wb.getSheet(n) != null
+                            && ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(wb.getSheet(n))) {
                         plantSheetCount++;
                     }
                 }
@@ -395,13 +390,28 @@ public class ModelProdSalesIntegrateEngine {
             integrateLog.stat("summary_blocks", totalBlocks);
             integrateLog.stat("summary_total_columns", ModelProdSalesLayout.totalColCount(years));
 
-            integrateLog.beginStep("补齐厂别表 1000/2000/5000/6000");
+            String plantIdsLabel = ModelProdSalesConstants.salesForecastPlantIdsJoined();
+            integrateLog.beginStep("补齐厂别表 " + plantIdsLabel);
             ensureStandardPlantSheets(wb, years, integrateLog);
-            integrateLog.endStep("补齐厂别表 1000/2000/5000/6000");
+            integrateLog.endStep("补齐厂别表 " + plantIdsLabel);
             integrateLog.beginStep("项目瓶颈物料改为 SUM 分厂");
+            java.util.LinkedHashSet<String> sumPlants = new java.util.LinkedHashSet<String>();
+            for (String configured : ModelProdSalesConstants.activeSalesForecastPlantIds()) {
+                if (configured != null && !configured.trim().isEmpty()) {
+                    sumPlants.add(configured.trim());
+                }
+            }
+            if (plantIds != null) {
+                for (String found : plantIds) {
+                    if (found != null && !found.trim().isEmpty()) {
+                        sumPlants.add(found.trim());
+                    }
+                }
+            }
             ModelProdSalesProjectBottleneckRollupSupport.rewriteFromPlants(
                     wb, bundleSheet, bundleIndex, projectRecords,
-                    java.util.Arrays.asList(ModelProdSalesConstants.SALES_FORECAST_PLANT_IDS),
+                    new java.util.ArrayList<String>(sumPlants),
+                    records,
                     integrateLog);
             integrateLog.endStep("项目瓶颈物料改为 SUM 分厂");
 
@@ -546,14 +556,14 @@ public class ModelProdSalesIntegrateEngine {
         }
     }
 
-    /** 四个标准厂别都出表；没有数据套时只保留表头和顶部 Total。 */
+    /** 标准厂别都出表（含无数据套的空表头）；页签顺序由常量数组决定。 */
     private static void ensureStandardPlantSheets(XSSFWorkbook wb, List<Integer> years,
                                                   ModelProdSalesIntegrateLog log) {
         if (wb == null) {
             return;
         }
         ModelProdSalesStyles styles = new ModelProdSalesStyles(wb);
-        for (String plantId : ModelProdSalesConstants.SALES_FORECAST_PLANT_IDS) {
+        for (String plantId : ModelProdSalesConstants.activeSalesForecastPlantIds()) {
             String name = ModelProdSalesConstants.plantOutputSheetName(plantId);
             if (wb.getSheet(name) != null) {
                 continue;
@@ -566,6 +576,19 @@ public class ModelProdSalesIntegrateEngine {
                     null, null, null, styles);
             if (log != null) {
                 log.info("厂别 " + name + " 无数据套，已生成空表（表头）");
+            }
+        }
+    }
+
+    /** 销售预测括号厂别解析失败时直接打出行号，便于用户改表（不做兜底改写）。 */
+    private static void logDrivenSalesPlantWarnings(ModelProdSalesIntegrateLog log,
+                                                    ModelProdSalesBundleDrivenSupport.Result driven) {
+        if (log == null || driven == null || driven.getWarnings() == null) {
+            return;
+        }
+        for (String w : driven.getWarnings()) {
+            if (w != null && !w.isEmpty()) {
+                log.info("警告：" + w);
             }
         }
     }

@@ -69,7 +69,8 @@ public class DeployVersionService {
 
     public Map<String, Object> activate(String version, boolean agentOnly, String operator) {
         List<String> args = buildActivateArgs(version, agentOnly, operator);
-        if (localDeployVersionReader.isEnabled()) {
+        // local（Windows 中控 / Ubuntu 正式）activate 都会重启本进程：必须 detached，否则 HTTP 被杀、前端发不出私信
+        if (commandRunner.isLocalMode()) {
             commandRunner.runDetached(resolveControlScript(), args.toArray(new String[0]));
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("activated", version);
@@ -86,23 +87,18 @@ public class DeployVersionService {
     }
 
     public Map<String, Object> rollbackLastSuccess(String operator) {
-        if (localDeployVersionReader.isEnabled()) {
-            List<String> args = new ArrayList<>();
-            args.add("rollback-last-success");
-            if (StringUtils.hasText(operator)) {
-                args.add(operator);
-            }
+        List<String> args = new ArrayList<>();
+        args.add("rollback-last-success");
+        if (StringUtils.hasText(operator)) {
+            args.add(operator);
+        }
+        if (commandRunner.isLocalMode()) {
             commandRunner.runDetached(resolveControlScript(), args.toArray(new String[0]));
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("rolledBack", true);
             out.put("pending", true);
             out.put("message", "回滚已提交，正在重启前后端与 Agent（约 1–3 分钟）");
             return out;
-        }
-        List<String> args = new ArrayList<>();
-        args.add("rollback-last-success");
-        if (StringUtils.hasText(operator)) {
-            args.add(operator);
         }
         runTextCommand(args.toArray(new String[0]));
         Map<String, Object> out = overview();

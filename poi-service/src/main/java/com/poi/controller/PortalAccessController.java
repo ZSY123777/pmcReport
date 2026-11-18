@@ -76,6 +76,87 @@ public class PortalAccessController {
         }
     }
 
+    @GetMapping("/role-groups")
+    public Result<?> roleGroups(HttpServletRequest request) {
+        try {
+            return Result.success("ok", portalAccessService.listRoleGroups());
+        } catch (Exception e) {
+            log.warn("list role groups failed", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PostMapping("/role-groups")
+    public Result<?> createRoleGroup(@RequestBody Map<String, Object> body, HttpServletRequest request) {
+        try {
+            String groupName = body == null ? null : String.valueOf(body.getOrDefault("groupName", ""));
+            String description = body == null ? null : String.valueOf(body.getOrDefault("description", ""));
+            return Result.success("已创建", portalAccessService.createRoleGroup(username(request), groupName, description));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("create role group failed", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PutMapping("/role-groups/{id}")
+    public Result<?> updateRoleGroup(@PathVariable("id") Long id,
+                                      @RequestBody Map<String, Object> body,
+                                      HttpServletRequest request) {
+        try {
+            String groupName = body == null ? null : String.valueOf(body.getOrDefault("groupName", ""));
+            String description = body == null ? null : String.valueOf(body.getOrDefault("description", ""));
+            portalAccessService.updateRoleGroup(username(request), id, groupName, description);
+            return Result.success("已保存");
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("update role group failed", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @DeleteMapping("/role-groups/{id}")
+    public Result<?> deleteRoleGroup(@PathVariable("id") Long id, HttpServletRequest request) {
+        try {
+            portalAccessService.deleteRoleGroup(username(request), id);
+            return Result.success("已删除");
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("delete role group failed", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    @PutMapping("/roles/{id}/group")
+    public Result<?> assignRoleGroup(@PathVariable("id") Long id,
+                                      @RequestBody Map<String, Object> body,
+                                      HttpServletRequest request) {
+        try {
+            portalAccessService.assignRoleGroup(username(request), id, readLongOrNull(body == null ? null : body.get("groupId")));
+            return Result.success("已保存角色分组");
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("assign role group failed", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
+    private static Long readLongOrNull(Object raw) {
+        if (raw == null) return null;
+        if (raw instanceof Number) return ((Number) raw).longValue();
+        String text = String.valueOf(raw).trim();
+        if (text.isEmpty() || "null".equalsIgnoreCase(text)) return null;
+        try {
+            return Long.valueOf(text);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("角色组参数错误");
+        }
+    }
+
     @DeleteMapping("/roles/{id}")
     public Result<?> deleteRole(@PathVariable("id") Long id, HttpServletRequest request) {
         try {

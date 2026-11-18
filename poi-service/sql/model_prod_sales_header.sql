@@ -154,7 +154,7 @@ BEGIN
     (N'fill', N'项目汇总', 15, N'O', 14, N'VIM库存', N'合并', NULL),
     (N'fill', N'项目汇总', 16, N'P', 15, N'未清销售PO', N'合并', NULL),
     (N'fill', N'项目汇总', 17, N'Q', 16, N'Total良率', N'合并', NULL),
-    (N'fill', N'项目汇总', 18, N'R', 17, N'PIC版本', N'分行', NULL),
+    (N'fill', N'项目汇总', 18, N'R', 17, N'PIC版本', N'合并', NULL),
     (N'fill', N'项目汇总', 19, N'S', 18, N'业务分类', N'分行', NULL),
     (N'fill', N'项目汇总', 20, N'T', 19, N'历史周', N'分行', N'fill_history_weeks'),
     (N'fill', N'项目汇总', 21, NULL, NULL, N'近窗周', N'分行', N'fill_near_weeks'),

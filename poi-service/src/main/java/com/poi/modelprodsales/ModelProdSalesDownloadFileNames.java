@@ -106,6 +106,26 @@ public final class ModelProdSalesDownloadFileNames {
         return "产销_公式_" + periodStamp(period) + ".xlsx";
     }
 
+    /** 第三步 · 投产-DP测试A（整厂 0/1 跨） */
+    public static String forFormulaDpTest(YearMonth period) {
+        return "产销_公式_DP测试A_" + periodStamp(period) + ".xlsx";
+    }
+
+    /** 第三步 · 投产-DP测试B（两段式 × 光%） */
+    public static String forFormulaDpTestB(YearMonth period) {
+        return "产销_公式_DP测试B_" + periodStamp(period) + ".xlsx";
+    }
+
+    /** 第三步 · 投产-DP测试C（两段式，剩余整落销售预测厂） */
+    public static String forFormulaDpTestC(YearMonth period) {
+        return "产销_公式_DP测试C_" + periodStamp(period) + ".xlsx";
+    }
+
+    /** 旧文件名。页面公式版已改用 {@link #forFormula}。 */
+    public static String forFormulaDpTestWeek(YearMonth period) {
+        return "产销_公式_DP落点周测试_" + periodStamp(period) + ".xlsx";
+    }
+
     /** 第三/四/五步 · 数据版（含生成下月） */
     public static String forData(YearMonth period) {
         return "产销_数据_" + periodStamp(period) + ".xlsx";

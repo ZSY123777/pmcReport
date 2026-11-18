@@ -305,6 +305,27 @@ class BottleneckFormulaWriteTest {
     }
 
     @Test
+    void prepareFormula_chineseLetNames_doNotSplitCompoundOrTouchStrings() {
+        // 机种产销：说明注释含「剩余销/销」；结果用剩余销。旧逻辑会把剩余销拆成 剩余_xlpm.销
+        String f = "LET(\n"
+                + "  说明, \"不跨段C：剩余销=销*(1-跨总和)，仅销售预测厂\",\n"
+                + "  销, A1,\n"
+                + "  跨总和, 0.5,\n"
+                + "  剩余销, 销*(1-跨总和),\n"
+                + "  光良, 1,\n"
+                + "  模良, 1,\n"
+                + "  ROUND(剩余销/(光良*模良),0)\n"
+                + ")";
+        String stored = BottleneckExcelUtils.prepareFormulaForXlsxStorage(f);
+        assertTrue(stored.contains("_xlpm.剩余销"), stored);
+        assertTrue(stored.contains("_xlpm.销"), stored);
+        assertFalse(stored.contains("剩余_xlpm.销"), "不可把剩余销拆开: " + stored);
+        assertTrue(stored.contains("\"不跨段C：剩余销=销*(1-跨总和)，仅销售预测厂\""),
+                "注释字符串内不得插入 _xlpm.: " + stored);
+        assertTrue(stored.contains("ROUND(_xlpm.剩余销/(_xlpm.光良*_xlpm.模良),0)"), stored);
+    }
+
+    @Test
     void tailGapDaysWrittenAsPlainLetFormula() throws Exception {
         BottleneckIntegrateContext ctx = new BottleneckIntegrateContext();
         ctx.setLayoutColLead(1);

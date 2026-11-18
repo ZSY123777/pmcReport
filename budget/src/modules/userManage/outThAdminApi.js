@@ -1,5 +1,5 @@
 ﻿import { createAuthAxios } from '@fileVaultAuth'
-import { attachAuthRequest, clearAuth, formatApiError, watchAuthAlign } from '@fileVaultAuth'
+import { attachAuthRequest, formatApiError, watchAuthAlign } from '@fileVaultAuth'
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 
@@ -24,7 +24,6 @@ poiRequest.interceptors.response.use(
   },
   (error) => {
     if (error?.response?.status === 401) {
-      clearAuth()
       error.message = error?.response?.data?.message || '登录已失效，请重新登录'
     } else {
       error.message = formatApiError(error, error.message || '请求失败')
@@ -39,6 +38,10 @@ export function getOutThPageAdminMe() {
 
 export function listOutThPageAdmins() {
   return poiRequest.get('/out-th/page-admins')
+}
+
+export function listOutThRoleAccounts() {
+  return poiRequest.get('/out-th/page-admins/accounts')
 }
 
 export function addOutThPageAdmin(username, roleCode) {
@@ -58,7 +61,6 @@ export function saveOutThRolePermissions(matrix) {
 }
 
 export const OUT_TH_ROLE_OPTIONS = [
-  { value: 'super_admin', label: '超级管理员' },
   { value: 'pmc', label: 'PMC' },
   { value: 'material_admin', label: '物料管理员' },
   { value: 'viewer', label: '查看' }

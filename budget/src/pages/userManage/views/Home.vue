@@ -4,8 +4,9 @@
     v-model:authenticated="authenticated"
     v-model:username="authUsername"
     v-model:is-manager="authIsManager"
-    title="用户管理"
-    login-title="用户管理登录"
+    title="账号管理"
+    login-title="账号管理登录"
+    :show-header="false"
     :show-permission="false"
     :show-audit="false"
     :show-page-admin-grant="false"
@@ -15,117 +16,53 @@
       <div v-if="!authenticated" class="um-placeholder" />
 
       <template v-else>
-        <header class="um-main-header">
-          <h2 class="um-main-title">用户管理</h2>
-        </header>
-
         <div v-if="forbidden" class="um-panel um-forbidden">
           <p>{{ forbiddenMsg }}</p>
         </div>
-
-        <template v-else>
-          <nav v-if="moduleTabs.length" class="um-modules" aria-label="管理模块">
-            <button
-              v-for="tab in moduleTabs"
-              :key="tab.key"
-              type="button"
-              class="um-module-btn"
-              :class="{ active: activeTab === tab.key }"
-              @click="switchTab(tab.key)"
-            >
-              <span class="um-module-title">{{ tab.title }}</span>
-              <span class="um-module-desc">{{ tab.desc }}</span>
-            </button>
-          </nav>
-
-          <div class="um-panel">
-            <AccountsPanel v-if="activeTab === 'accounts' && canManageAccounts" />
-            <OutThRolesPanel v-else-if="activeTab === 'outTH' && canGrantOutTh" />
-            <div v-else class="um-forbidden inner">
-              <p>当前账号没有任何可管理的权限模块</p>
-            </div>
-          </div>
-        </template>
+        <div v-else class="um-panel">
+          <AccountsPanel />
+        </div>
       </template>
     </div>
   </FileVaultAuthShell>
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import {
   FileVaultAuthShell,
   isManager
 } from '@fileVaultAuth'
 import {
   AccountsPanel,
-  OutThRolesPanel,
   fetchMyVisiblePages
 } from '@userManage'
 
 const route = useRoute()
-const router = useRouter()
 
 const authenticated = ref(false)
 const authUsername = ref('')
 const authIsManager = ref(false)
 const forbidden = ref(false)
 const forbiddenMsg = ref('')
-const canManageAccounts = ref(false)
-const canGrantOutTh = ref(false)
-const activeTab = ref('accounts')
-const permReady = ref(false)
 
-const TAB_META = {
-  accounts: {
-    title: '账号管理',
-    desc: '全部用户 · 新增改密启禁用'
-  },
-  outTH: {
-    title: '外发泰国权限',
-    desc: '全部用户 · 台账角色'
-  }
-}
-
-const moduleTabs = computed(() => {
-  const tabs = []
-  if (canManageAccounts.value) tabs.push({ key: 'accounts', ...TAB_META.accounts })
-  if (canGrantOutTh.value) tabs.push({ key: 'outTH', ...TAB_META.outTH })
-  return tabs
-})
-
-const availableTabs = computed(() => moduleTabs.value.map((t) => t.key))
-
-function readTabFromQuery() {
+function redirectLegacy() {
   const q = String(route.query.tab || '').trim()
+  const embed = window.location.search.includes('embed=1') ? '?embed=1' : ''
+  if (q === 'outTH' || q === 'outth' || q === 'out-th') {
+    window.location.replace('/outTH/' + embed)
+    return true
+  }
   if (q === 'pageAccess' || q === 'pages' || q === 'page-access' || q === 'rbac') {
-    window.location.replace('/accessMatrix/' + (window.location.search.includes('embed=1') ? '?embed=1' : ''))
-    return ''
+    window.location.replace('/accessMatrix/' + embed)
+    return true
   }
-  if (q === 'outTH' || q === 'outth' || q === 'out-th') return 'outTH'
-  if (q === 'accounts' || q === 'account' || q === 'users') return 'accounts'
-  return ''
-}
-
-function syncTab() {
-  const tabs = availableTabs.value
-  if (!tabs.length) return
-  const fromQuery = readTabFromQuery()
-  if (fromQuery && tabs.includes(fromQuery)) {
-    activeTab.value = fromQuery
-  } else if (!tabs.includes(activeTab.value)) {
-    activeTab.value = tabs[0]
-  }
-}
-
-function switchTab(key) {
-  if (!availableTabs.value.includes(key) || key === activeTab.value) return
-  activeTab.value = key
-  router.replace({ query: { ...route.query, tab: key } })
+  return false
 }
 
 async function refreshPermissions() {
+  if (redirectLegacy()) return
   const mgr = !!(authIsManager.value || isManager())
   let keys = []
   try {
@@ -134,14 +71,9 @@ async function refreshPermissions() {
   } catch {
     keys = []
   }
-  canManageAccounts.value = mgr || keys.includes('userManage')
-  canGrantOutTh.value = mgr || keys.includes('userManageOutth')
-  const ok = canManageAccounts.value || canGrantOutTh.value
+  const ok = mgr || keys.includes('userManage')
   forbidden.value = !ok
-  forbiddenMsg.value = ok ? '' : '无权访问，请先在权限矩阵授权「账号管理」或「外发泰国权限」'
-  permReady.value = true
-  await nextTick()
-  syncTab()
+  forbiddenMsg.value = ok ? '' : '无权访问账号管理，请先在权限矩阵勾选「账号管理」'
 }
 
 async function onAuthReady() {
@@ -151,7 +83,7 @@ async function onAuthReady() {
 watch(
   () => route.query.tab,
   () => {
-    if (permReady.value) syncTab()
+    refreshPermissions()
   }
 )
 

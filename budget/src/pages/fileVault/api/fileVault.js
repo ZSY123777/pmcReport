@@ -7,7 +7,7 @@
 import axios from 'axios'
 import { createAuthAxios } from '@fileVaultAuth'
 
-import { AUTH_WITH_CREDENTIALS, authHeaders, clearAuth, formatApiError, attachAuthRequest, watchAuthAlign } from '@fileVaultAuth'
+import { AUTH_WITH_CREDENTIALS, authHeaders, formatApiError, attachAuthRequest, watchAuthAlign } from '@fileVaultAuth'
 
 
 
@@ -47,7 +47,6 @@ request.interceptors.response.use(
   (error) => {
 
     if (error.response?.status === 401) {
-      clearAuth()
       error.message = formatApiError(error, '登录已失效，请重新登录')
     }
 

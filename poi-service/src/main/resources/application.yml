@@ -149,6 +149,6 @@ feishu:
     outth-form:
       enabled: ${FEISHU_OUTTH_FORM_NOTIFY_ENABLED:true}
       # 飞书消息里可点击打开该单的前端地址（环境变量 OUTTH_FORM_LINK_BASE）
-      form-link-base: ${OUTTH_FORM_LINK_BASE:http://localhost:8091/outTH/}
+      form-link-base: ${OUTTH_FORM_LINK_BASE:http://localhost:8091/main/}
       # 推送失败时私信告警人（须在推送人库有 username + userid/open_id）
       fail-alert-names: ${FEISHU_OUTTH_FAIL_ALERT_NAMES:赖金荣}
