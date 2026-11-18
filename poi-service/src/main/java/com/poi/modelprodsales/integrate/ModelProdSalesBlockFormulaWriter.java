@@ -59,7 +59,7 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 
 public final class ModelProdSalesBlockFormulaWriter {
-    /** 第三步投产-DP 测试变体：A 整厂跨；B 两段式×光%；C 两段式剩余落销售厂；W 落点周测试（独立写入）。 */
+    /** 投产-DP 写入：W 为公式版/数据版；A/B/C 为旧测试入口。 */
     public enum DpTestVariant {
         OFF, A, B, C, W
     }

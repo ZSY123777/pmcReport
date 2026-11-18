@@ -280,20 +280,9 @@
                       type="button"
                       class="paper-btn paper-btn--primary mps-head-btn"
                       :disabled="!canExport"
-                      @click="exportFinal('formula-dp-test-c')"
+                      @click="exportFinal('formula')"
                     >
-                      {{ exportBusyLabel('formula-dp-test-c') }}
-                    </button>
-                  </div>
-                  <div class="mps-action-row">
-                    <button
-                      type="button"
-                      class="paper-btn paper-btn--ghost mps-head-btn"
-                      :disabled="!canExport"
-                      title="Sheet 和比例与公式版相同，只改投产-DP 落点周"
-                      @click="exportFinal('formula-dp-test-week')"
-                    >
-                      {{ exportBusyLabel('formula-dp-test-week') }}
+                      {{ exportBusyLabel('formula') }}
                     </button>
                   </div>
                   <div class="mps-action-row">
@@ -1023,18 +1012,9 @@
                 type="button"
                 class="paper-btn paper-btn--primary"
                 :disabled="!canExport"
-                @click="exportFinal('formula-dp-test-c')"
+                @click="exportFinal('formula')"
               >
-                {{ exportBusyLabel('formula-dp-test-c') }}
-              </button>
-              <button
-                type="button"
-                class="paper-btn paper-btn--ghost"
-                :disabled="!canExport"
-                title="Sheet 和比例与公式版相同，只改投产-DP 落点周"
-                @click="exportFinal('formula-dp-test-week')"
-              >
-                {{ exportBusyLabel('formula-dp-test-week') }}
+                {{ exportBusyLabel('formula') }}
               </button>
               <button
                 type="button"
@@ -1268,7 +1248,7 @@
       >
         <div class="mps-drawer-body paper-input">
           <p class="mps-drawer-lead">
-            已生成的产销表，含各月的公式版、数据版和落点周测试。可下载；已确认的来源须先取消确认才能删除。
+            已生成的产销表，含各月的公式版和数据版。可下载；已确认的来源须先取消确认才能删除。
           </p>
           <el-table
             border
@@ -2445,8 +2425,8 @@ function dpExportModeLabel(mode) {
   if (mode === 'data') return '数据版'
   if (mode === 'formula-dp-test') return '投产-DP测试A'
   if (mode === 'formula-dp-test-b') return '投产-DP测试B'
-  if (mode === 'formula-dp-test-c') return '公式版'
-  if (mode === 'formula-dp-test-week') return '落点周测试'
+  if (mode === 'formula-dp-test-c') return '公式版·DP测试C'
+  if (mode === 'formula-dp-test-week') return '公式版'
   return '公式版'
 }
 
@@ -2461,8 +2441,8 @@ const exportProgressText = computed(() => {
   if (exporting.value && exportMode.value === 'data') return '正在生成数据版…'
   if (exporting.value && exportMode.value === 'formula-dp-test') return '正在生成投产-DP测试A…'
   if (exporting.value && exportMode.value === 'formula-dp-test-b') return '正在生成投产-DP测试B…'
-  if (exporting.value && exportMode.value === 'formula-dp-test-c') return '正在生成公式版…'
-  if (exporting.value && exportMode.value === 'formula-dp-test-week') return '正在生成落点周测试…'
+  if (exporting.value && exportMode.value === 'formula-dp-test-c') return '正在生成公式版·DP测试C…'
+  if (exporting.value && exportMode.value === 'formula-dp-test-week') return '正在生成公式版…'
   if (exporting.value) return '正在生成公式版…'
   return '处理中…'
 })
@@ -2477,8 +2457,8 @@ function exportBusyLabel(mode) {
   if (mode === 'data') return '数据版'
   if (mode === 'formula-dp-test') return '投产-DP测试A'
   if (mode === 'formula-dp-test-b') return '投产-DP测试B'
-  if (mode === 'formula-dp-test-c') return '公式版'
-  if (mode === 'formula-dp-test-week') return '落点周测试'
+  if (mode === 'formula-dp-test-c') return '公式版·DP测试C'
+  if (mode === 'formula-dp-test-week') return '公式版'
   return '公式版'
 }
 

@@ -1174,35 +1174,32 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         String periodKey = ModelProdSalesPersonalCollectSupport.periodKey(ym);
         String periodLabel = ModelProdSalesPersonalCollectSupport.periodVersionLabel(ym);
         List<Integer> yearList = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(ym);
-        ModelProdSalesBlockFormulaWriter.DpTestVariant dpVariant = ModelProdSalesConstants.isFormulaDpTestWeekMode(mode)
-                ? ModelProdSalesBlockFormulaWriter.DpTestVariant.W
-                : (ModelProdSalesConstants.isFormulaDpTestCMode(mode)
-                ? ModelProdSalesBlockFormulaWriter.DpTestVariant.C
-                : (ModelProdSalesConstants.isFormulaDpTestBMode(mode)
-                        ? ModelProdSalesBlockFormulaWriter.DpTestVariant.B
-                        : (ModelProdSalesConstants.isFormulaDpTestMode(mode)
-                                ? ModelProdSalesBlockFormulaWriter.DpTestVariant.A
-                                : ModelProdSalesBlockFormulaWriter.DpTestVariant.OFF)));
-        boolean dpTest = dpVariant != ModelProdSalesBlockFormulaWriter.DpTestVariant.OFF;
         boolean formulaMode = !ModelProdSalesConstants.isDataMode(mode);
-        String modeKey = dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.W
-                ? ModelProdSalesConstants.MODE_FORMULA_DP_TEST_WEEK
-                : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.C
-                ? ModelProdSalesConstants.MODE_FORMULA_DP_TEST_C
-                : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.B
-                        ? ModelProdSalesConstants.MODE_FORMULA_DP_TEST_B
-                        : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.A
-                                ? ModelProdSalesConstants.MODE_FORMULA_DP_TEST
-                                : (formulaMode ? "formula" : "data"))));
-        String runningName = periodKey + (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.W
-                ? " 落点周测试生成中…"
-                : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.C
-                ? " DP测试C生成中…"
-                : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.B
-                        ? " DP测试B生成中…"
-                        : (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.A
-                                ? " DP测试A生成中…"
-                                : (formulaMode ? " 公式版生成中…" : " 数据版生成中…")))));
+        // 页面上的公式版、数据版都走落点周写入。A/B/C 只留给仍显式传入的旧入口。
+        // 数据版与公式版同一套公式，生成后再把厂别周格固化成数值。
+        ModelProdSalesBlockFormulaWriter.DpTestVariant dpVariant;
+        String modeKey;
+        String runningName;
+        if (ModelProdSalesConstants.isFormulaDpTestCMode(mode)) {
+            dpVariant = ModelProdSalesBlockFormulaWriter.DpTestVariant.C;
+            modeKey = ModelProdSalesConstants.MODE_FORMULA_DP_TEST_C;
+            runningName = periodKey + " DP测试C生成中…";
+        } else if (ModelProdSalesConstants.isFormulaDpTestBMode(mode)) {
+            dpVariant = ModelProdSalesBlockFormulaWriter.DpTestVariant.B;
+            modeKey = ModelProdSalesConstants.MODE_FORMULA_DP_TEST_B;
+            runningName = periodKey + " DP测试B生成中…";
+        } else if (ModelProdSalesConstants.isFormulaDpTestMode(mode)) {
+            dpVariant = ModelProdSalesBlockFormulaWriter.DpTestVariant.A;
+            modeKey = ModelProdSalesConstants.MODE_FORMULA_DP_TEST;
+            runningName = periodKey + " DP测试A生成中…";
+        } else {
+            dpVariant = ModelProdSalesBlockFormulaWriter.DpTestVariant.W;
+            modeKey = formulaMode ? "formula" : "data";
+            runningName = periodKey + (formulaMode ? " 公式版生成中…" : " 数据版生成中…");
+        }
+        boolean namedDpTest = dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.A
+                || dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.B
+                || dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.C;
         String jobId = ModelProdSalesFinalGenerateGuard.begin(
                 ModelProdSalesFinalGenerateGuard.KIND_EXPORT_FINAL, actor, modeKey, periodKey, runningName);
         try {
@@ -1269,10 +1266,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                     .replace(".xlsx", "") + "_生成产销表.xlsx";
             String outNameOverride = null;
             String modeLabelOverride = null;
-            if (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.W) {
-                outNameOverride = ModelProdSalesDownloadFileNames.forFormulaDpTestWeek(ym);
-                modeLabelOverride = "公式版·落点周测试";
-            } else if (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.C) {
+            if (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.C) {
                 outNameOverride = ModelProdSalesDownloadFileNames.forFormulaDpTestC(ym);
                 modeLabelOverride = "公式版·DP测试C";
             } else if (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.B) {
@@ -1292,7 +1286,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             meta.put("period", periodKey);
             meta.put("period_label", periodLabel);
             meta.put("personal_file_count", 1);
-            meta.put("dp_variant", dpTest ? String.valueOf(dpVariant) : "prod");
+            meta.put("dp_variant", namedDpTest ? String.valueOf(dpVariant) : "prod");
             return meta;
         } finally {
             ModelProdSalesFinalGenerateGuard.end(jobId);
@@ -1927,8 +1921,15 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         validateUpload(file);
         List<Integer> yearList = ModelProdSalesLayout.parseYears(years);
         byte[] input = file.getBytes();
-        ModelProdSalesIntegrateResult result = integrateEngine.integrate(
-                input, formulaMode, yearList, includeSampleBlock);
+        ModelProdSalesBlockFormulaWriter.setDpTestVariant(
+                ModelProdSalesBlockFormulaWriter.DpTestVariant.W);
+        ModelProdSalesIntegrateResult result;
+        try {
+            result = integrateEngine.integrate(
+                    input, formulaMode, yearList, includeSampleBlock);
+        } finally {
+            ModelProdSalesBlockFormulaWriter.clearDpTestVariant();
+        }
         return saveResult(result, file.getOriginalFilename(), formulaMode, yearList, false, null);
     }
 

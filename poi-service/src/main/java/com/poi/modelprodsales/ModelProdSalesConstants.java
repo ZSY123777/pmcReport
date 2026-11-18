@@ -777,7 +777,7 @@ public final class ModelProdSalesConstants {
     public static final String MODE_FORMULA_DP_TEST_B = "formula-dp-test-b";
     /** 第三步「投产-DP测试C」：两段式，剩余 R×100% 仅销售预测厂 */
     public static final String MODE_FORMULA_DP_TEST_C = "formula-dp-test-c";
-    /** 第三步「落点周测试」：Sheet 与比例同 C，只改投产-DP 落点周 */
+    /** 旧入口，与公式版相同：投产-DP 走落点周写入 */
     public static final String MODE_FORMULA_DP_TEST_WEEK = "formula-dp-test-week";
 
     public static boolean isFormulaDpTestMode(String mode) {
