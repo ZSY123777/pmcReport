@@ -324,17 +324,7 @@ public class ModelProdSalesIntegrateEngine {
             if (plantIds != null && !plantIds.isEmpty()) {
                 integrateLog.section("按厂别写出产销xxxx");
                 integrateLog.beginStep("写入各厂别产销 Sheet");
-                ModelProdSalesWeekAxis weekAxis = ModelProdSalesWeekAxis.of(
-                        ModelProdSalesLayout.columnMap(years));
-                ModelProdSalesCrossPlantModuleInputPlan delayPlan =
-                        ModelProdSalesCrossPlantModuleInputPlan.build(
-                                records, weekAxis, bundleIndex, bundleSheet);
-                if (!delayPlan.isEmpty()) {
-                    integrateLog.info("跨厂模块投入延周：已生成判定计划");
-                }
-                try {
-                    ModelProdSalesCrossPlantModuleInputPlan.install(delayPlan);
-                    for (String plantId : plantIds) {
+                for (String plantId : plantIds) {
                         if (ModelProdSalesConstants.isPublicTailSheet(plantId)
                                 || ModelProdSalesConstants.isPublicSheetSlot(plantId)) {
                             integrateLog.info("厂别 " + plantId + " 为透传公共 Sheet，跳过生成");
@@ -358,9 +348,6 @@ public class ModelProdSalesIntegrateEngine {
                                 wb.getSheet(outName), outName, years, true, plantRecords);
                         outputSheets.add(outName);
                     }
-                } finally {
-                    ModelProdSalesCrossPlantModuleInputPlan.clear();
-                }
                 integrateLog.endStep("写入各厂别产销 Sheet");
                 if (projectRecords != null && !projectRecords.isEmpty()) {
                     integrateLog.beginStep("生成集团汇总（独立生成，非克隆汇总）");
@@ -424,6 +411,7 @@ public class ModelProdSalesIntegrateEngine {
             ModelProdSalesProjectBottleneckRollupSupport.rewriteFromPlants(
                     wb, bundleSheet, bundleIndex, projectRecords,
                     new java.util.ArrayList<String>(sumPlants),
+                    records,
                     integrateLog);
             integrateLog.endStep("项目瓶颈物料改为 SUM 分厂");
 

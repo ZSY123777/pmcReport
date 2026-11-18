@@ -397,10 +397,32 @@ public final class ModelProdSalesExcelFormula {
                 + factorOrZero(modulePlantRatioRef) + "))";
     }
 
-    /** 落点周测试不跨比例：{@code MIN(pct0(光%), pct0(模%))}。公式版 C 不使用。 */
+    /** 不跨比例：{@code MIN(pct0(光%), pct0(模%))}。空 /「-」按 0。 */
     public static String coveredShareExpr(String opticsPlantRatioRef, String modulePlantRatioRef) {
         return "MIN((" + factorOrZero(opticsPlantRatioRef) + "),("
                 + factorOrZero(modulePlantRatioRef) + "))";
+    }
+
+    /**
+     * 模块投入跨出的那截：{@code MAX(0, pct0(模%) − pct0(光%))}。
+     * 与投产-DP 的跨份额方向相反：多出来的是模，不是光。
+     */
+    public static String moduleExcessExpr(String modulePlantRatioRef, String opticsPlantRatioRef) {
+        return "MAX(0,(" + factorOrZero(modulePlantRatioRef) + ")-("
+                + factorOrZero(opticsPlantRatioRef) + "))";
+    }
+
+    /**
+     * 已算好的数量表达式再乘比例表达式（MIN / MAX / 字面 0）。
+     * 用外层 LET，避免 {@code (LET)*比例} 被 Excel 改成 {@code @LET}。
+     */
+    public static String multiplyByFactorExpr(String leftExpr, String factorExpr) {
+        String factor = (factorExpr == null || factorExpr.trim().isEmpty()) ? "0" : factorExpr.trim();
+        return let(
+                "半成品", leftExpr == null ? "0" : leftExpr.trim(),
+                "比例", factor,
+                "半成品*比例"
+        );
     }
 
     /**

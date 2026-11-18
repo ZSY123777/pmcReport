@@ -91,9 +91,11 @@ public final class ModelProdSalesItemCommentSupport {
                         + "制程周期：—";
             case ModelProdSalesLayout.ITEM_MODULE_INPUT:
                 if (plantSheet) {
-                    return "公式计算方式：源周瓶颈 × 源周Optics良率 × 源周Module投产厂别比例"
-                            + "（模块比例空/-/缺行按0%；显式0%仍为0）\n"
-                            + "制程周期：往前（|Optics周期|）定源周";
+                    return "公式计算方式：ROUND(源周瓶颈×源周Optics良率,0) × 落点周拆分比例。"
+                            + "不跨=min(光%,Module投产厂别比例)，落|Optics周期|周；"
+                            + "跨=max(0,Module投产厂别比例−光%)，落下一周。"
+                            + "空/-按0%。模行整段没有时按0%写在光制程周期，不跨厂。\n"
+                            + "制程周期：不跨=|Optics周期|，跨厂再+1";
                 }
                 return "公式计算方式：= SUM(各产销xxxx「模块投入」)\n"
                         + "制程周期：汇总（无额外偏移）";

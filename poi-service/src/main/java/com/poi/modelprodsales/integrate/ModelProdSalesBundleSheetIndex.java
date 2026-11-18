@@ -31,7 +31,7 @@ public final class ModelProdSalesBundleSheetIndex {
 
     private final String sheetName;
     private final Map<String, Integer> colByLabel;
-    /** suiteInstanceId → 同 A–R 合并后的多源套业务行（公式 SUM） */
+    /** suiteInstanceId → 该套的业务行。套按源行分开，不把相同项目信息 SUM 到一起。 */
     private final Map<String, List<Map<String, Integer>>> rowByUnionBiz;
     private final int fixedColCount;
 
@@ -106,7 +106,7 @@ public final class ModelProdSalesBundleSheetIndex {
         Map<String, List<Map<String, Integer>>> rowByUnionBiz =
                 new LinkedHashMap<String, List<Map<String, Integer>>>();
         int lastRow = sheet.getLastRowNum();
-        // 以「销售预测…」行为套起点；同 A–R 多套追加到同一键，公式侧 SUM
+        // 以「销售预测…」行为套起点；相同项目信息按源行各记一套
         for (int r = headerRow0 + 1; r <= lastRow; ) {
             String firstBiz = ModelProdSalesCellReader.read(sheet, r, bizCol);
             if (!ModelProdSalesConstants.isSalesForecastBizCategory(firstBiz)) {
@@ -235,7 +235,7 @@ public final class ModelProdSalesBundleSheetIndex {
         return label == null ? null : colByLabel.get(label);
     }
 
-    /** 跨表单元格相对引用（不含 $），如 {@code '项目汇总'!AY13}；同键多套 SUM */
+    /** 跨表单元格相对引用（不含 $），如 {@code '项目汇总'!AY13}。一套只引用自己的源行。 */
     public String absoluteCellRef(ModelProdSalesRecord record, String biz, String label) {
         if (record == null || biz == null || label == null) {
             return null;

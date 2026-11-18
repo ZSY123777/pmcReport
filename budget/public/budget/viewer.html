@@ -30,6 +30,50 @@
       width: 100%;
       height: 100vh;
     }
+    body.mps-edit #luckysheet {
+      height: calc(100vh - 42px);
+      margin-top: 42px;
+    }
+    #mps-edit-bar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 10000;
+      height: 42px;
+      display: none;
+      align-items: center;
+      gap: 12px;
+      padding: 0 14px;
+      background: #f7f4ee;
+      border-bottom: 1px solid #e4d8c4;
+      color: #3d3428;
+      font-size: 13px;
+    }
+    body.mps-edit #mps-edit-bar {
+      display: flex;
+    }
+    #mps-edit-bar button {
+      margin-left: auto;
+      height: 28px;
+      padding: 0 12px;
+      border: 1px solid #8d6a3a;
+      border-radius: 4px;
+      background: #8d6a3a;
+      color: #fff;
+      cursor: pointer;
+    }
+    #mps-edit-bar button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    #mps-edit-status {
+      color: #8a5a12;
+      max-width: 46vw;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .loading {
       display: flex;
       flex-direction: column;
@@ -151,6 +195,11 @@
     <div id="error-message"></div>
     <button onclick="loadFile()">重试</button>
   </div>
+  <div id="mps-edit-bar">
+    <span>第四步可修改。保存后写入「手改产销表」，没改过的公式仍留在原文件里。</span>
+    <span id="mps-edit-status"></span>
+    <button id="mps-edit-save" type="button">保存到手改产销表</button>
+  </div>
   <div id="luckysheet"></div>
 
   <script>
@@ -170,6 +219,232 @@
     function getFileIdFromUrl() {
       const params = new URLSearchParams(window.location.search)
       return params.get('fileId')
+    }
+
+    function authHeaderFromStorage() {
+      try {
+        const token = localStorage.getItem('budget-fv-auth-token')
+        return token ? { 'X-Budget-Fv-Auth': token } : {}
+      } catch (e) {
+        return {}
+      }
+    }
+
+    const pageParams = new URLSearchParams(window.location.search)
+    const previewEditable = pageParams.get('edit') === '1'
+    const previewPeriod = pageParams.get('period') || ''
+    let initialCellSig = null
+
+    function fileNameFromDisposition(header) {
+      if (!header) return ''
+      const star = header.match(/filename\*=UTF-8''([^;]+)/i)
+      if (star) {
+        try { return decodeURIComponent(star[1].trim()) } catch (e) { return star[1].trim() }
+      }
+      const plain = header.match(/filename="?([^";]+)"?/i)
+      return plain ? plain[1] : ''
+    }
+
+    function luckysheetCreateOptions(data, title) {
+      const options = {
+        container: 'luckysheet',
+        data: data,
+        title: title || 'Excel文件',
+        userInfo: false,
+        myFolderUrl: '',
+        lang: 'zh',
+        showtoolbar: true,
+        showinfobar: false,
+        showsheetbar: true,
+        allowEdit: previewEditable,
+        enableAddRow: false,
+        enableAddCol: false,
+        allowCopy: true,
+        allowDelete: false,
+        allowSheetEdit: false
+      }
+      if (previewEditable) {
+        options.hook = {
+          workbookCreateAfter: function () {
+            setTimeout(snapshotInitialCells, 0)
+          }
+        }
+      }
+      return options
+    }
+
+    function unwrapCell(cell) {
+      if (!cell || typeof cell !== 'object') return cell
+      const wrapper = Object.prototype.hasOwnProperty.call(cell, 'r')
+        && Object.prototype.hasOwnProperty.call(cell, 'c')
+        && Object.prototype.hasOwnProperty.call(cell, 'v')
+        && !Object.prototype.hasOwnProperty.call(cell, 'f')
+        && !Object.prototype.hasOwnProperty.call(cell, 'm')
+      return wrapper ? cell.v : cell
+    }
+
+    function cellPayload(raw) {
+      const cell = unwrapCell(raw)
+      if (cell == null || cell === '') return { t: 'empty' }
+      if (typeof cell === 'number') return { t: 'n', v: cell }
+      if (typeof cell === 'boolean') return { t: 'b', v: cell }
+      if (typeof cell === 'string') return { t: 's', v: cell }
+      if (cell.f) return { t: 'f', f: String(cell.f).replace(/^=/, '') }
+      if (cell.v == null || cell.v === '') return { t: 'empty' }
+      if (typeof cell.v === 'number') return { t: 'n', v: cell.v }
+      if (typeof cell.v === 'boolean') return { t: 'b', v: cell.v }
+      return { t: 's', v: String(cell.v) }
+    }
+
+    function cellSig(raw) {
+      const payload = cellPayload(raw)
+      if (!payload || payload.t === 'empty') return ''
+      if (payload.t === 'f') return 'f:' + payload.f
+      if (payload.t === 'n') return 'n:' + String(payload.v)
+      if (payload.t === 'b') return 'b:' + (payload.v ? '1' : '0')
+      return 's:' + payload.v
+    }
+
+    function payloadFromSig(sig) {
+      if (!sig) return { t: 'empty' }
+      if (sig.indexOf('f:') === 0) return { t: 'f', f: sig.slice(2) }
+      if (sig.indexOf('n:') === 0) return { t: 'n', v: Number(sig.slice(2)) }
+      if (sig.indexOf('b:') === 0) return { t: 'b', v: sig.slice(2) === '1' }
+      return { t: 's', v: sig.slice(2) }
+    }
+
+    function captureSheetSigs() {
+      const out = new Map()
+      const files = (window.luckysheet && typeof luckysheet.getluckysheetfile === 'function')
+        ? luckysheet.getluckysheetfile()
+        : []
+      ;(files || []).forEach(function (sheet) {
+        const name = sheet && sheet.name ? sheet.name : ''
+        const map = new Map()
+        if (sheet && Array.isArray(sheet.data) && sheet.data.length) {
+          sheet.data.forEach(function (row, r) {
+            if (!row) return
+            row.forEach(function (cell, c) {
+              const sig = cellSig(cell)
+              if (sig) map.set(r + ',' + c, sig)
+            })
+          })
+        } else if (sheet && Array.isArray(sheet.celldata)) {
+          sheet.celldata.forEach(function (cell) {
+            if (!cell) return
+            const sig = cellSig(cell)
+            if (sig) map.set(cell.r + ',' + cell.c, sig)
+          })
+        }
+        out.set(name, map)
+      })
+      return out
+    }
+
+    function snapshotInitialCells() {
+      if (initialCellSig) return
+      const snap = captureSheetSigs()
+      let count = 0
+      snap.forEach(function (map) { count += map.size })
+      if (count > 0) initialCellSig = snap
+    }
+
+    function collectChanges() {
+      if (window.luckysheet && typeof luckysheet.exitEditMode === 'function') {
+        luckysheet.exitEditMode()
+      }
+      const now = captureSheetSigs()
+      const changes = []
+      const names = new Set([].concat(Array.from(initialCellSig.keys()), Array.from(now.keys())))
+      names.forEach(function (name) {
+        const before = initialCellSig.get(name) || new Map()
+        const after = now.get(name) || new Map()
+        const keys = new Set([].concat(Array.from(before.keys()), Array.from(after.keys())))
+        keys.forEach(function (key) {
+          const left = before.get(key) || ''
+          const right = after.get(key) || ''
+          if (left === right) return
+          const parts = key.split(',')
+          const payload = payloadFromSig(right)
+          changes.push({
+            sheet: name,
+            r: Number(parts[0]),
+            c: Number(parts[1]),
+            t: payload.t,
+            v: payload.v,
+            f: payload.f
+          })
+        })
+      })
+      return changes
+    }
+
+    function setEditStatus(text) {
+      const status = document.getElementById('mps-edit-status')
+      if (status) status.textContent = text || ''
+    }
+
+    async function saveHandEdit(accept) {
+      const btn = document.getElementById('mps-edit-save')
+      if (!previewPeriod) {
+        setEditStatus('缺少月版本，请从第四步重新打开')
+        return
+      }
+      snapshotInitialCells()
+      if (!initialCellSig) {
+        setEditStatus('表格还没准备好，请稍后再保存')
+        return
+      }
+      const changes = collectChanges()
+      if (!changes.length) {
+        setEditStatus('没有修改')
+        return
+      }
+      if (btn) btn.disabled = true
+      setEditStatus('正在保存…')
+      try {
+        const response = await fetch(POI_BASE_URL + '/model-prod-sales/save-hand-edit', {
+          method: 'POST',
+          credentials: 'include',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaderFromStorage()),
+          body: JSON.stringify({
+            fileId: Number(getFileIdFromUrl()),
+            period: previewPeriod,
+            acceptBnDpWarning: !!accept,
+            changes: changes
+          })
+        })
+        const result = await response.json()
+        if (!response.ok || result.code !== 200) {
+          throw new Error(result.message || result.msg || '保存失败')
+        }
+        const data = result.data || {}
+        if (data.need_bn_dp_confirm) {
+          if (btn) btn.disabled = false
+          const warnings = (data.warnings || []).slice(0, 8).join('\n')
+          const ok = window.confirm((data.message || '瓶颈投产超限') + '\n\n' + warnings + '\n\n仍要保存到手改产销表？')
+          if (ok) return saveHandEdit(true)
+          setEditStatus('已取消保存')
+          return
+        }
+        initialCellSig = captureSheetSigs()
+        try {
+          localStorage.setItem('mps-hand-edit-saved', JSON.stringify({
+            period: previewPeriod,
+            fileId: data.file_id,
+            ts: Date.now()
+          }))
+        } catch (e) { /* 父页收不到通知时，用户可手动刷新第四步 */ }
+        setEditStatus('已保存到手改产销表')
+        const formulaWarnings = data.formula_warnings || []
+        if (formulaWarnings.length) {
+          window.alert('已保存。另有 ' + formulaWarnings.length + ' 处月格 / Total 建议用公式：\n' + formulaWarnings.slice(0, 8).join('\n'))
+        }
+      } catch (error) {
+        setEditStatus(error.message || '保存失败')
+      } finally {
+        if (btn) btn.disabled = false
+      }
     }
     
     // 格式化文件大小
@@ -231,48 +506,79 @@
       const errorEl = document.getElementById('error')
       const luckysheetEl = document.getElementById('luckysheet')
       
+      if (previewEditable) document.body.classList.add('mps-edit')
       loadingEl.style.display = 'flex'
       errorEl.style.display = 'none'
       luckysheetEl.style.display = 'none'
       
       try {
-        // 步骤1: 获取文件预览数据
-        updateProgress(10, '正在从服务器获取文件...')
-        console.log('正在请求文件预览，fileId:', fileId)
-        const response = await fetch(`${POI_BASE_URL}/excel/preview/${fileId}`)
-        
-        if (!response.ok) {
-          throw new Error(`HTTP错误：${response.status} ${response.statusText}`)
+        const source = new URLSearchParams(window.location.search).get('source')
+        let blob
+        let file_name = new URLSearchParams(window.location.search).get('name') || 'Excel文件'
+
+        if (source === 'mps') {
+          updateProgress(10, '正在从服务器获取文件...')
+          console.log('正在请求机种产销文件，fileId:', fileId)
+          const response = await fetch(`${POI_BASE_URL}/model-prod-sales/download/${fileId}`, {
+            credentials: 'include',
+            headers: authHeaderFromStorage()
+          })
+          if (!response.ok) {
+            let message = `HTTP错误：${response.status}`
+            try {
+              const text = await response.text()
+              const json = JSON.parse(text)
+              message = json.error || json.msg || json.message || message
+            } catch (e) { /* 非 JSON 错误体 */ }
+            throw new Error(message)
+          }
+          updateProgress(40, '正在准备表格...')
+          blob = await response.blob()
+          file_name = fileNameFromDisposition(response.headers.get('content-disposition')) || file_name
+        } else {
+          // 步骤1: 获取文件预览数据
+          updateProgress(10, '正在从服务器获取文件...')
+          console.log('正在请求文件预览，fileId:', fileId)
+          const response = await fetch(`${POI_BASE_URL}/excel/preview/${fileId}`)
+          
+          if (!response.ok) {
+            throw new Error(`HTTP错误：${response.status} ${response.statusText}`)
+          }
+          
+          const result = await response.json()
+          console.log('文件预览响应:', result)
+          
+          if (result.code !== 200 || !result.data) {
+            const errorMsg = result.msg || result.message || '获取文件失败'
+            console.error('获取文件失败:', errorMsg, result)
+            throw new Error(errorMsg)
+          }
+          
+          updateProgress(30, '正在解析文件数据...')
+          const file_data = result.data.file_data
+          file_name = result.data.file_name || file_name
+          
+          if (!file_data) {
+            throw new Error('文件数据为空，无法加载')
+          }
+          
+          // 步骤2: 将Base64转换为Blob，并计算实际文件大小
+          updateProgress(40, '正在转换文件格式...')
+          const byteCharacters = atob(file_data)
+          const byteNumbers = new Array(byteCharacters.length)
+          for (let i = 0; i < byteCharacters.length; i++) {
+            byteNumbers[i] = byteCharacters.charCodeAt(i)
+          }
+          const byteArray = new Uint8Array(byteNumbers)
+          blob = new Blob([byteArray], { 
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' 
+          })
         }
-        
-        const result = await response.json()
-        console.log('文件预览响应:', result)
-        
-        if (result.code !== 200 || !result.data) {
-          const errorMsg = result.msg || result.message || '获取文件失败'
-          console.error('获取文件失败:', errorMsg, result)
-          throw new Error(errorMsg)
-        }
-        
-        updateProgress(30, '正在解析文件数据...')
-        const { file_data, file_name } = result.data
-        
-        if (!file_data) {
+
+        if (!blob || blob.size === 0) {
           throw new Error('文件数据为空，无法加载')
         }
-        
-        // 步骤2: 将Base64转换为Blob，并计算实际文件大小
-        updateProgress(40, '正在转换文件格式...')
-        const base64Data = file_data
-        const byteCharacters = atob(base64Data)
-        const byteNumbers = new Array(byteCharacters.length)
-        for (let i = 0; i < byteCharacters.length; i++) {
-          byteNumbers[i] = byteCharacters.charCodeAt(i)
-        }
-        const byteArray = new Uint8Array(byteNumbers)
-        const blob = new Blob([byteArray], { 
-          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' 
-        })
+        document.title = file_name
         
         // 使用Blob的实际大小（更准确）
         const fileSizeBytes = blob.size
@@ -280,7 +586,7 @@
         // 更新文件大小显示
         updateFileSize(fileSizeBytes)
         
-        console.log('文件数据长度:', file_data.length, '文件名:', file_name, '文件大小:', formatFileSize(fileSizeBytes))
+        console.log('文件名:', file_name, '文件大小:', formatFileSize(fileSizeBytes))
         
         // 步骤3: 使用LuckyExcel解析Excel文件
         updateProgress(50, '正在解析Excel内容...')
@@ -416,28 +722,13 @@
                     return cleanSheet
                   })
                   
-                  luckysheet.create({
-                    container: 'luckysheet',
-                    data: finalSheetsData,
-                    title: file_name || 'Excel文件',
-                    userInfo: false,
-                    myFolderUrl: '',
-                    lang: 'zh',
-                    showtoolbar: true,
-                    showinfobar: false,
-                    showsheetbar: true,
-                    allowEdit: false, // 只读模式
-                    enableAddRow: false,
-                    enableAddCol: false,
-                    allowCopy: true,
-                    allowDelete: false,
-                    allowSheetEdit: false
-                  })
+                  luckysheet.create(luckysheetCreateOptions(finalSheetsData, file_name))
                     
                     updateProgress(100, '加载完成！')
                     setTimeout(() => {
                       loadingEl.style.display = 'none'
                       luckysheetEl.style.display = 'block'
+                      if (previewEditable) snapshotInitialCells()
                     }, 300)
                   } catch (createError) {
                     console.error('Luckysheet.create 失败:', createError)
@@ -469,22 +760,13 @@
                         return simplified
                       })
                       
-                      luckysheet.create({
-                        container: 'luckysheet',
-                        data: simplifiedSheets,
-                        title: file_name || 'Excel文件',
-                        userInfo: false,
-                        lang: 'zh',
-                        showtoolbar: true,
-                        showinfobar: false,
-                        showsheetbar: true,
-                        allowEdit: false
-                      })
+                      luckysheet.create(luckysheetCreateOptions(simplifiedSheets, file_name))
                       
                       updateProgress(100, '加载完成！')
                       setTimeout(() => {
                         loadingEl.style.display = 'none'
                         luckysheetEl.style.display = 'block'
+                        if (previewEditable) snapshotInitialCells()
                       }, 300)
                     } catch (retryError) {
                       console.error('简化配置初始化也失败:', retryError)
@@ -526,7 +808,11 @@
     }
     
     // 页面加载完成后自动加载文件
-    window.addEventListener('DOMContentLoaded', loadFile)
+    window.addEventListener('DOMContentLoaded', function () {
+      const saveBtn = document.getElementById('mps-edit-save')
+      if (saveBtn) saveBtn.addEventListener('click', function () { saveHandEdit(false) })
+      loadFile()
+    })
   </script>
 </body>
 </html>

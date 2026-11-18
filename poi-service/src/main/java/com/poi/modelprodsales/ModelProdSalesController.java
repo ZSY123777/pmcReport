@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -609,6 +610,57 @@ public class ModelProdSalesController {
             log.error("取消确认失败 period={}", period, e);
             return Result.error(e.getMessage());
         }
+    }
+
+    /** 第四步 Luckysheet：只提交改过的格子，保存结果进入手改产销表 */
+    @PostMapping("/save-hand-edit")
+    public Result<Map<String, Object>> saveHandEdit(@RequestBody Map<String, Object> body,
+                                                     HttpServletRequest request) {
+        try {
+            if (body == null) {
+                return Result.error("请求为空");
+            }
+            Integer fileId = intBody(body.get("fileId"));
+            String period = body.get("period") == null ? "" : String.valueOf(body.get("period"));
+            boolean accept = Boolean.TRUE.equals(body.get("acceptBnDpWarning"))
+                    || "true".equalsIgnoreCase(String.valueOf(body.get("acceptBnDpWarning")));
+            Object rawChanges = body.get("changes");
+            List<Map<String, Object>> changes = new java.util.ArrayList<>();
+            if (rawChanges instanceof List) {
+                for (Object item : (List<?>) rawChanges) {
+                    if (item instanceof Map) {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> cell = (Map<String, Object>) item;
+                        changes.add(cell);
+                    }
+                }
+            }
+            Map<String, Object> meta = modelProdSalesService.saveHandEditFromPreview(
+                    fileId, period, username(request), accept, changes);
+            if (!Boolean.TRUE.equals(meta.get("need_bn_dp_confirm"))) {
+                auditOk(request, "save_hand_edit", "file", String.valueOf(fileId),
+                        "Luckysheet 保存到手改产销表 fileId=" + fileId, meta);
+            }
+            String message = meta.get("message") == null ? "手改产销表已保存" : String.valueOf(meta.get("message"));
+            return Result.success(message, meta);
+        } catch (Exception e) {
+            log.error("Luckysheet 保存手改产销表失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    private static Integer intBody(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number) {
+            return ((Number) value).intValue();
+        }
+        String text = String.valueOf(value).trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+        return Integer.valueOf(text);
     }
 
     @PostMapping("/upload-rollup-source")

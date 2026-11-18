@@ -35,6 +35,7 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
                                           ModelProdSalesBundleSheetIndex bundle,
                                           List<ModelProdSalesRecord> projectRecords,
                                           List<String> plantIds,
+                                          List<ModelProdSalesRecord> plantLevelRecords,
                                           ModelProdSalesIntegrateLog log) {
         if (wb == null || projectSheet == null || bundle == null || bundle.isEmpty()
                 || projectRecords == null || projectRecords.isEmpty()) {
@@ -46,8 +47,8 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
             return;
         }
         Map<String, Map<String, Integer>> plantWeekCols = new LinkedHashMap<String, Map<String, Integer>>();
-        Map<String, Map<String, java.util.List<Integer>>> plantBlocksInOrder =
-                new LinkedHashMap<String, Map<String, java.util.List<Integer>>>();
+        // 套实例 ID（含源行）→ 该厂别表上这一套的起始行。厂别表扫出来的键只有 pk:，不能拿 suiteInstanceId 去对。
+        Map<String, Map<String, Integer>> blockRowBySuite = new LinkedHashMap<String, Map<String, Integer>>();
         if (plantIds != null) {
             for (String plantId : plantIds) {
                 if (plantId == null || plantId.trim().isEmpty()
@@ -55,27 +56,17 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
                         || ModelProdSalesConstants.isPublicSheetSlot(plantId)) {
                     continue;
                 }
-                String name = ModelProdSalesConstants.plantOutputSheetName(plantId.trim());
+                String id = plantId.trim();
+                String name = ModelProdSalesConstants.plantOutputSheetName(id);
                 Sheet plant = wb.getSheet(name);
                 if (plant == null) {
                     continue;
                 }
                 plantWeekCols.put(name, weekColumnIndex(plant, ModelProdSalesLayout.ROW_HEADER - 1));
-                Map<String, java.util.List<Integer>> ordered = new LinkedHashMap<String, java.util.List<Integer>>();
-                for (ModelProdSalesSummaryModuleRollupSupport.SuiteBlock block
-                        : ModelProdSalesSummaryModuleRollupSupport.listSuiteBlocks(plant)) {
-                    java.util.List<Integer> rows = ordered.get(block.key);
-                    if (rows == null) {
-                        rows = new java.util.ArrayList<Integer>();
-                        ordered.put(block.key, rows);
-                    }
-                    rows.add(Integer.valueOf(block.row0));
-                }
-                plantBlocksInOrder.put(name, ordered);
+                blockRowBySuite.put(name, blockRowBySuite(plant, recordsOnPlant(plantLevelRecords, id)));
             }
         }
         int rewritten = 0;
-        Map<String, Integer> seenSuite = new LinkedHashMap<String, Integer>();
         for (ModelProdSalesRecord record : projectRecords) {
             if (record == null) {
                 continue;
@@ -85,13 +76,10 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
                 continue;
             }
             String sid = record.suiteInstanceId();
-            int occ = seenSuite.containsKey(sid) ? seenSuite.get(sid).intValue() : 0;
-            seenSuite.put(sid, Integer.valueOf(occ + 1));
             for (WeekCol week : projectWeeks) {
                 List<String> refs = new ArrayList<String>();
-                for (Map.Entry<String, Map<String, java.util.List<Integer>>> e : plantBlocksInOrder.entrySet()) {
-                    java.util.List<Integer> rows = e.getValue().get(sid);
-                    Integer block = rows != null && occ < rows.size() ? rows.get(occ) : null;
+                for (Map.Entry<String, Map<String, Integer>> e : blockRowBySuite.entrySet()) {
+                    Integer block = e.getValue().get(sid);
                     Integer col = plantWeekCols.get(e.getKey()).get(week.label);
                     if (block == null || col == null) {
                         continue;
@@ -100,13 +88,12 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
                     refs.add(ModelProdSalesExcelUtils.sheetCellRef(
                             "'" + e.getKey().replace("'", "''") + "'", col.intValue(), plantRow + 1));
                 }
-                Cell cell = cell(projectSheet, row0.intValue(), week.col);
                 if (refs.isEmpty()) {
-                    cell.setCellValue(0);
-                } else {
-                    ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, ModelProdSalesExcelFormula.sumRefsCoerced(
-                            refs.toArray(new String[0])));
+                    continue;
                 }
+                Cell cell = cell(projectSheet, row0.intValue(), week.col);
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, ModelProdSalesExcelFormula.sumRefsCoerced(
+                        refs.toArray(new String[0])));
                 rewritten++;
             }
         }
@@ -206,6 +193,49 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
         xssf.lockAutoFilter(false);
         xssf.lockSort(false);
         return locked;
+    }
+
+    /**
+     * 厂别表套块顺序与写入顺序一致。按这个顺序把套实例 ID 对到起始行。
+     * 项目信息全空的套，扫描时不会收进套块，这里同样跳过。
+     */
+    private static Map<String, Integer> blockRowBySuite(Sheet plant, List<ModelProdSalesRecord> written) {
+        Map<String, Integer> out = new LinkedHashMap<String, Integer>();
+        if (plant == null || written == null || written.isEmpty()) {
+            return out;
+        }
+        List<ModelProdSalesSummaryModuleRollupSupport.SuiteBlock> blocks =
+                ModelProdSalesSummaryModuleRollupSupport.listSuiteBlocks(plant);
+        int bi = 0;
+        for (int i = 0; i < written.size(); i++) {
+            ModelProdSalesRecord pr = written.get(i);
+            if (pr == null || ModelProdSalesProductKey.isBlank(pr.productUniqueKey())) {
+                continue;
+            }
+            if (bi >= blocks.size()) {
+                break;
+            }
+            ModelProdSalesSummaryModuleRollupSupport.SuiteBlock block = blocks.get(bi++);
+            String sid = pr.suiteInstanceId();
+            if (sid != null && !sid.isEmpty() && !out.containsKey(sid)) {
+                out.put(sid, Integer.valueOf(block.row0));
+            }
+        }
+        return out;
+    }
+
+    private static List<ModelProdSalesRecord> recordsOnPlant(List<ModelProdSalesRecord> records, String plantId) {
+        List<ModelProdSalesRecord> out = new ArrayList<ModelProdSalesRecord>();
+        if (records == null || plantId == null) {
+            return out;
+        }
+        for (int i = 0; i < records.size(); i++) {
+            ModelProdSalesRecord r = records.get(i);
+            if (r != null && plantId.equals(r.getRatio())) {
+                out.add(r);
+            }
+        }
+        return out;
     }
 
     private static List<WeekCol> weekColumns(Sheet sheet, int header0) {

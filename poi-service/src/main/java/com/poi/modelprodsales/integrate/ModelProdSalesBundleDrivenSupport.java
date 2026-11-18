@@ -19,11 +19,11 @@ import java.util.regex.Pattern;
 /**
  * 从「项目汇总」/月集成解析数据套与有数厂别：
  * <ul>
- *   <li>唯一键 = A–R 主数据列；同键合并为一套</li>
+ *   <li>唯一键 = A–R 主数据列，只作标识；相同项目信息的多套都保留</li>
  *   <li>厂别套（产销xxxx）：Optics/Module「投产厂别 (xxxx)」有动态列值 → 出该厂别套；
  *       另：业务分类「销售预测（厂别）」括号唯一命中的厂别也出该厂套（即使该厂投产比例为空）</li>
  *   <li>销售预测按业务分类括号厂别落位，不按光学投产比例分摊</li>
- *   <li>项目套（产销汇总）：同 A–R 合并后各出一套</li>
+ *   <li>项目套（产销汇总）：每一套源行各出一套</li>
  * </ul>
  */
 public final class ModelProdSalesBundleDrivenSupport {
@@ -129,8 +129,8 @@ public final class ModelProdSalesBundleDrivenSupport {
             return empty();
         }
 
-        Map<String, ModelProdSalesRecord> projectByKey = new LinkedHashMap<String, ModelProdSalesRecord>();
-        Map<String, ModelProdSalesRecord> plantByKey = new LinkedHashMap<String, ModelProdSalesRecord>();
+        List<ModelProdSalesRecord> projectRecords = new ArrayList<ModelProdSalesRecord>();
+        List<ModelProdSalesRecord> plantRecords = new ArrayList<ModelProdSalesRecord>();
         Set<String> plantIdSet = new LinkedHashSet<String>();
         List<String> warnings = new ArrayList<String>();
         int lastRow = sheet.getLastRowNum();
@@ -186,39 +186,24 @@ public final class ModelProdSalesBundleDrivenSupport {
             ModelProdSalesRecord projectRec = new ModelProdSalesRecord(
                     major, model, customer, config, null, Integer.valueOf(r), null, cycleWeeks,
                     plants.size() > 1, fixedFields, salesPlantId);
-            String productKey = projectRec.productUniqueKey();
-            ModelProdSalesRecord existingProject = projectByKey.get(productKey);
-            if (existingProject == null) {
-                projectByKey.put(productKey, projectRec);
-            } else if (!existingProject.hasSalesPlantId() && projectRec.hasSalesPlantId()) {
-                projectByKey.put(productKey, projectRec);
-            }
+            projectRecords.add(projectRec);
 
             for (String plantId : plants) {
                 String salesForPlant = plantId.equals(salesPlantId) ? salesPlantId : null;
-                ModelProdSalesRecord record = new ModelProdSalesRecord(
+                plantRecords.add(new ModelProdSalesRecord(
                         major, model, customer, config, plantId, Integer.valueOf(r), null, cycleWeeks,
-                        false, fixedFields, salesForPlant);
-                String plantKey = record.plantRecordKey();
-                ModelProdSalesRecord existing = plantByKey.get(plantKey);
-                if (existing == null) {
-                    plantByKey.put(plantKey, record);
-                } else if (!existing.hasSalesPlantId() && record.hasSalesPlantId()) {
-                    // 同 A–R+厂别合并：保留带销售落位的那套
-                    plantByKey.put(plantKey, record);
-                }
+                        false, fixedFields, salesForPlant));
                 plantIdSet.add(plantId);
             }
             r += setSize;
         }
 
-        if (plantByKey.isEmpty() && projectByKey.isEmpty()) {
+        if (plantRecords.isEmpty() && projectRecords.isEmpty()) {
             return empty();
         }
         List<ModelProdSalesRecord> records =
-                ModelProdSalesDatasetBuilder.applyCrossPlantFlags(new ArrayList<ModelProdSalesRecord>(plantByKey.values()));
-        List<ModelProdSalesRecord> projectRecords =
-                ModelProdSalesDatasetBuilder.applyCrossPlantFlags(new ArrayList<ModelProdSalesRecord>(projectByKey.values()));
+                ModelProdSalesDatasetBuilder.applyCrossPlantFlags(plantRecords);
+        projectRecords = ModelProdSalesDatasetBuilder.applyCrossPlantFlags(projectRecords);
         return new Result(orderPlantIds(plantIdSet), records, projectRecords, warnings);
     }
 

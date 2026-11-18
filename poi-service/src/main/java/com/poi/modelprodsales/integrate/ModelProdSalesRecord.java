@@ -176,19 +176,23 @@ public final class ModelProdSalesRecord {
     }
 
     /**
-     * 套实例 ID：按 A–R 产品唯一键合并（同键多源套合并为一套，公式 SUM 同源格）。
+     * 套实例 ID。有源行时按源行分开，相同项目信息的两套各算各的，公式不把它们 SUM 到一起。
+     * 没有源行时才退回产品唯一键。
      */
     public String suiteInstanceId() {
-        if (hasFixedFields() || (productUniqueKey() != null && !productUniqueKey().isEmpty())) {
-            return "pk:" + productUniqueKey();
-        }
+        String pk = productUniqueKey();
+        String pkPart = (pk == null || pk.isEmpty()) ? "" : ("pk:" + pk);
         if (salesForecastSourceRow0 != null) {
-            return "sf:" + salesForecastSourceRow0;
+            return pkPart.isEmpty()
+                    ? ("sf:" + salesForecastSourceRow0)
+                    : ("sf:" + salesForecastSourceRow0 + "\u0001" + pkPart);
         }
         if (plantMasterSourceRow0 != null) {
-            return "pm:" + plantMasterSourceRow0 + "\u0001" + productUniqueKey();
+            return pkPart.isEmpty()
+                    ? ("pm:" + plantMasterSourceRow0)
+                    : ("pm:" + plantMasterSourceRow0 + "\u0001" + pkPart);
         }
-        return "pk:" + productUniqueKey();
+        return pkPart.isEmpty() ? "pk:" : pkPart;
     }
 
     public boolean hasPlantRatio() {

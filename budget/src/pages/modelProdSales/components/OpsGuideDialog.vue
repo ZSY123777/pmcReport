@@ -102,7 +102,7 @@
               <tr>
                 <td class="col-item">Module 投产厂别<br>(1000…8000)</td>
                 <td class="col-src">百分比</td>
-                <td class="col-formula">空 /「-」= 0%。乘到模块投入（取源周比例列）</td>
+                <td class="col-formula">空 /「-」= 0%。模块投入按落点周拆：不跨 min(光%,模%)，多出来的模 max(0,模%−光%) 落下一周</td>
               </tr>
             </tbody>
           </table>
@@ -169,7 +169,7 @@
               </tr>
               <tr>
                 <td class="col-item">模块投入</td>
-                <td class="col-src">源周瓶颈 × 源周光良率 × 源周 Module 比例（|Optics周期| 往前；比例空按 0%）</td>
+                <td class="col-src">ROUND(源周瓶颈 × 源周光良率, 0) × 落点周拆分比例。不跨 min(光%,模%) 落 |Optics周期| 周；多出来的模落下一周。模整行没有则按 0% 写在光制程周期</td>
                 <td class="col-formula">SUM(四周)</td>
                 <td class="col-check">SUM(本行各月)</td>
               </tr>

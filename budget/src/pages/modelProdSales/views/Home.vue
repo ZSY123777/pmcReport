@@ -118,7 +118,7 @@
                     :data="publicRows"
                     empty-text="暂无公共坑位"
                   >
-                    <el-table-column label="操作" width="280" align="left">
+                    <el-table-column label="操作" width="340" align="left">
                       <template #default="{ row }">
                         <div class="mps-row-ops">
                           <button
@@ -145,6 +145,15 @@
                             @click="downloadMetaFile(row)"
                           >
                             下载
+                          </button>
+                          <button
+                            v-if="showExcelPreview && row.file_id"
+                            type="button"
+                            class="paper-btn paper-btn--ghost mps-row-btn"
+                            title="用表格打开查看"
+                            @click="openExcelPreview(row)"
+                          >
+                            Excel
                           </button>
                           <button
                             v-if="row.file_id"
@@ -373,7 +382,7 @@
                             :row-class-name="historyRowClassName"
                             empty-text="暂无生成记录"
                           >
-                            <el-table-column label="操作" :width="216" class-name="mps-col-ops" align="left">
+                            <el-table-column label="操作" :width="272" class-name="mps-col-ops" align="left">
                               <template #default="{ row }">
                                 <div class="mps-row-ops">
                                   <button
@@ -393,6 +402,16 @@
                                     @click="downloadMetaFile(row)"
                                   >
                                     下载
+                                  </button>
+                                  <button
+                                    v-if="showExcelPreview"
+                                    type="button"
+                                    class="paper-btn paper-btn--ghost mps-row-btn"
+                                    :disabled="isRunningHistoryRow(row) || !row.file_id"
+                                    :title="isRunningHistoryRow(row) ? '生成中，完成后可修改' : '在表格里修改，保存到手改产销表'"
+                                    @click="openExcelPreview(row, { edit: true })"
+                                  >
+                                    Excel
                                   </button>
                                   <button
                                     type="button"
@@ -496,7 +515,7 @@
                             :data="editedSourceRows"
                             empty-text="可选手改后回传"
                           >
-                            <el-table-column label="操作" :width="216" class-name="mps-col-ops" align="left">
+                            <el-table-column label="操作" :width="272" class-name="mps-col-ops" align="left">
                               <template #default="{ row }">
                                 <div class="mps-row-ops">
                                   <button
@@ -516,6 +535,16 @@
                                     @click="downloadMetaFile(row)"
                                   >
                                     下载
+                                  </button>
+                                  <button
+                                    v-if="showExcelPreview"
+                                    type="button"
+                                    class="paper-btn paper-btn--ghost mps-row-btn"
+                                    :disabled="isRunningHistoryRow(row) || !row.file_id"
+                                    :title="isRunningHistoryRow(row) ? '生成中，完成后可修改' : '在表格里修改，保存到手改产销表'"
+                                    @click="openExcelPreview(row, { edit: true })"
+                                  >
+                                    Excel
                                   </button>
                                   <button
                                     type="button"
@@ -614,7 +643,7 @@
                         :data="confirmedTableRows"
                         empty-text="暂无已确认表"
                       >
-                        <el-table-column label="操作" width="188" align="left">
+                        <el-table-column label="操作" width="240" align="left">
                           <template #default="{ row }">
                             <div class="mps-row-ops">
                               <button
@@ -632,6 +661,16 @@
                                 @click="downloadMetaFile(row)"
                               >
                                 下载
+                              </button>
+                              <button
+                                v-if="showExcelPreview"
+                                type="button"
+                                class="paper-btn paper-btn--ghost mps-row-btn"
+                                :disabled="!row.file_id"
+                                title="用表格打开查看"
+                                @click="openExcelPreview(row)"
+                              >
+                                Excel
                               </button>
                             </div>
                           </template>
@@ -742,7 +781,7 @@
                         :row-class-name="historyRowClassName"
                         empty-text="暂无终表"
                       >
-                        <el-table-column label="操作" width="140" align="left">
+                        <el-table-column label="操作" width="188" align="left">
                           <template #default="{ row }">
                             <div class="mps-row-ops mps-row-ops--links">
                               <button
@@ -752,6 +791,14 @@
                                 :title="isRunningHistoryRow(row) ? '生成中，完成后可下载' : '下载'"
                                 @click="downloadMetaFile(row)"
                               >下载</button>
+                              <button
+                                v-if="showExcelPreview"
+                                type="button"
+                                class="paper-link"
+                                :disabled="isRunningHistoryRow(row) || !row.file_id"
+                                :title="isRunningHistoryRow(row) ? '生成中，完成后可查看' : '用表格打开查看'"
+                                @click="openExcelPreview(row)"
+                              >Excel</button>
                               <button
                                 type="button"
                                 class="paper-link mps-link-danger"
@@ -843,7 +890,7 @@
               :data="publicRows"
               empty-text="暂无公共坑位"
             >
-              <el-table-column label="操作" width="320" align="left">
+              <el-table-column label="操作" width="376" align="left">
                 <template #default="{ row }">
                   <div class="mps-row-ops">
                     <button
@@ -870,6 +917,16 @@
                       @click="downloadMetaFile(row)"
                     >
                       下载
+                    </button>
+                    <button
+                      v-if="showExcelPreview"
+                      type="button"
+                      class="paper-btn paper-btn--ghost mps-row-btn"
+                      :disabled="!row.file_id"
+                      title="用表格打开查看"
+                      @click="openExcelPreview(row)"
+                    >
+                      Excel
                     </button>
                     <button
                       v-if="row.file_id"
@@ -966,7 +1023,7 @@
               :data="masterRows"
               empty-text="暂无项目信息上传记录"
             >
-              <el-table-column label="操作" width="380" align="left">
+              <el-table-column label="操作" width="436" align="left">
                 <template #default="{ row }">
                   <div class="mps-row-ops">
                     <button
@@ -983,6 +1040,16 @@
                       @click="downloadMetaFile(row)"
                     >
                       下载源文件
+                    </button>
+                    <button
+                      v-if="showExcelPreview"
+                      type="button"
+                      class="paper-btn paper-btn--ghost mps-row-btn"
+                      :disabled="!row.file_id"
+                      title="用表格打开查看"
+                      @click="openExcelPreview(row)"
+                    >
+                      Excel
                     </button>
                     <button
                       type="button"
@@ -1034,7 +1101,7 @@
               :data="allBundlesSorted"
               empty-text="暂无中间集成历史"
             >
-              <el-table-column label="操作" width="168" align="left">
+              <el-table-column label="操作" width="224" align="left">
                 <template #default="{ row }">
                   <div class="mps-row-ops">
                     <button
@@ -1044,6 +1111,16 @@
                       @click="downloadMetaFile(row)"
                     >
                       下载
+                    </button>
+                    <button
+                      v-if="showExcelPreview"
+                      type="button"
+                      class="paper-btn paper-btn--ghost mps-row-btn"
+                      :disabled="!row.file_id"
+                      title="用表格打开查看"
+                      @click="openExcelPreview(row)"
+                    >
+                      Excel
                     </button>
                     <button
                       type="button"
@@ -1081,7 +1158,7 @@
             <ol class="mps-drawer-ol">
               <li>在页面顶栏选好目标月（与下方系统汇总同月）。</li>
               <li><strong>直接生成区</strong>：查看本月公式版 / 数据版；可确认、下载、生成下月（入库到下一月）；已确认源不可删。</li>
-              <li><strong>手改产销表</strong>（可选）：下载生成表手改后「上传手改」；行内亦可「确认」。</li>
+              <li><strong>手改产销表</strong>（可选）：下载后修改，再「上传手改」。行内亦可「确认」。</li>
               <li>点「确认」后进入第五步；已确认源须先取消确认才能删除或换表。</li>
             </ol>
             <div class="mps-drawer-actions mps-drawer-actions--row">
@@ -1194,7 +1271,7 @@
             :data="masterRows"
             empty-text="暂无项目信息上传记录"
           >
-            <el-table-column label="操作" width="380" align="left">
+            <el-table-column label="操作" width="436" align="left">
               <template #default="{ row }">
                 <div class="mps-row-ops">
                   <button
@@ -1211,6 +1288,16 @@
                     @click="downloadMetaFile(row)"
                   >
                     下载源文件
+                  </button>
+                  <button
+                    v-if="showExcelPreview"
+                    type="button"
+                    class="paper-btn paper-btn--ghost mps-row-btn"
+                    :disabled="!row.file_id"
+                    title="用表格打开查看"
+                    @click="openExcelPreview(row)"
+                  >
+                    Excel
                   </button>
                   <button
                     type="button"
@@ -1260,7 +1347,7 @@
             :row-class-name="historyRowClassName"
             empty-text="暂无生成记录"
           >
-            <el-table-column label="操作" width="168" align="left">
+            <el-table-column label="操作" width="224" align="left">
               <template #default="{ row }">
                 <div class="mps-row-ops">
                   <button
@@ -1271,6 +1358,16 @@
                     @click="downloadMetaFile(row)"
                   >
                     下载
+                  </button>
+                  <button
+                    v-if="showExcelPreview"
+                    type="button"
+                    class="paper-btn paper-btn--ghost mps-row-btn"
+                    :disabled="isRunningHistoryRow(row) || !row.file_id"
+                    :title="isRunningHistoryRow(row) ? '生成中，完成后可查看' : '用表格打开查看'"
+                    @click="openExcelPreview(row)"
+                  >
+                    Excel
                   </button>
                   <button
                     type="button"
@@ -1629,10 +1726,20 @@
           :data="mineHistoryRows"
           empty-text="暂无覆盖前版本（尚未对该记录执行过覆盖）"
         >
-          <el-table-column label="操作" width="220" align="left">
+          <el-table-column label="操作" width="276" align="left">
             <template #default="{ row }">
               <div class="mps-row-ops">
                 <button type="button" class="paper-btn paper-btn--soft mps-row-btn" @click="downloadMetaFile(row)">下载</button>
+                <button
+                  v-if="showExcelPreview"
+                  type="button"
+                  class="paper-btn paper-btn--ghost mps-row-btn"
+                  :disabled="!row.file_id"
+                  title="用表格打开查看"
+                  @click="openExcelPreview(row)"
+                >
+                  Excel
+                </button>
                 <button
                   type="button"
                   class="paper-btn paper-btn--ghost mps-row-btn"
@@ -3125,6 +3232,7 @@ function onAuthAlignedRefreshRole() {
 onMounted(() => {
   if (typeof window === 'undefined') return
   window.addEventListener(FV_AUTH_ALIGNED_EVENT, onAuthAlignedRefreshRole)
+  window.addEventListener('storage', onHandEditSaved)
   window.addEventListener('message', onEmbedParentShellMessage)
   window.addEventListener('resize', onWindowResizeForLayout)
   const page = mpsPageRef.value
@@ -3148,6 +3256,7 @@ onBeforeUnmount(() => {
   }
   if (typeof window !== 'undefined') {
     window.removeEventListener(FV_AUTH_ALIGNED_EVENT, onAuthAlignedRefreshRole)
+    window.removeEventListener('storage', onHandEditSaved)
     window.removeEventListener('message', onEmbedParentShellMessage)
     window.removeEventListener('resize', onWindowResizeForLayout)
   }
@@ -4550,6 +4659,31 @@ async function downloadMetaFile(meta, options = {}) {
   } catch (error) {
     mpsTip('error', error.message || '下载失败')
   }
+}
+
+/** 行内「Excel」预览先隐藏。改成 true 即恢复按钮，打开逻辑仍在。 */
+const showExcelPreview = false
+
+function openExcelPreview(meta, options = {}) {
+  if (!meta?.file_id) {
+    mpsTip('warning', '没有可查看的文件')
+    return
+  }
+  const query = new URLSearchParams({ fileId: String(meta.file_id), source: 'mps' })
+  const name = meta.file_name || meta.sheet_name || ''
+  if (name) query.set('name', name)
+  if (options.edit) {
+    query.set('edit', '1')
+    const period = meta.period || collectPeriod.value || ''
+    if (period) query.set('period', period)
+  }
+  window.open(`/budget/viewer.html?${query.toString()}`, '_blank', 'noopener')
+}
+
+function onHandEditSaved(event) {
+  if (!event || event.key !== 'mps-hand-edit-saved' || !event.newValue) return
+  refreshPanelOutput().catch(() => {})
+  mpsTip('success', '已保存到手改产销表')
 }
 
 async function deleteUploadedMeta(meta, scope = '') {
@@ -6670,7 +6804,7 @@ label.paper-btn.is-disabled {
   border: none !important;
 }
 
-/* 历史表按列宽之和排，操作列只留四个按钮的宽度 */
+/* 历史表按列宽之和排，操作列只留五个按钮的宽度 */
 .mps-module :deep(.el-table.mps-history-table) {
   width: max-content !important;
   max-width: none !important;
@@ -6680,8 +6814,8 @@ label.paper-btn.is-disabled {
 
 .mps-history-table :deep(th.mps-col-ops),
 .mps-history-table :deep(td.mps-col-ops) {
-  width: 216px !important;
-  max-width: 216px !important;
+  width: 272px !important;
+  max-width: 272px !important;
 }
 
 .mps-history-table :deep(th.mps-col-ops .cell),

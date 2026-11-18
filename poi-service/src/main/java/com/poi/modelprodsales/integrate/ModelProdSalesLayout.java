@@ -198,7 +198,7 @@ public final class ModelProdSalesLayout {
     public static final int ITEM_BOTTLENECK_MATERIAL = 3;
     /** 瓶颈投产-光学产能：留空（手填/占位）；集团汇总据此算「投产-光学差异」 */
     public static final int ITEM_BOTTLENECK_OPTICAL_CAPACITY = 4;
-    /** 模块投入：源周瓶颈 × 源周 Optics良率 × 源周 Module 厂别比例（|Optics 周期| 定源周）；跨厂缺厂可再延 1 周 */
+    /** 模块投入：ROUND(源周瓶颈 × 源周光良率, 0) × 落点周拆分比例。不跨 min(光%,模%) 落 |光周期|；跨 max(0,模%−光%) 落下一周。模整行没有则按 0% 写在光制程周期 */
     public static final int ITEM_MODULE_INPUT = 5;
     /** 模块-产能：留空 */
     public static final int ITEM_MODULE_CAPACITY = 6;

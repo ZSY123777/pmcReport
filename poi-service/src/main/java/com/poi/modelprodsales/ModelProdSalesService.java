@@ -199,6 +199,15 @@ public interface ModelProdSalesService {
             throws Exception;
 
     /**
+     * 第四步 Luckysheet 保存：在原文件上只改动过的格子，再按手改产销表入库。
+     * 未改动的公式保持原样。瓶颈超限时与上传手改相同，需确认后才入库。
+     */
+    Map<String, Object> saveHandEditFromPreview(Integer fileId, String period, String username,
+                                                 boolean acceptBnDpWarning,
+                                                 List<Map<String, Object>> changes)
+            throws Exception;
+
+    /**
      * 勾选「已确认」产销表生成第 6 步产销汇总；mode=formula|data。
      * 仅管理用户可执行。
      */

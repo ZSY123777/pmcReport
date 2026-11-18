@@ -11,7 +11,11 @@ import com.poi.portal.PortalPageCatalog;
 import com.poi.service.FileVaultAuthService;
 import com.poi.service.PortalAccessService;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.util.CellReference;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -1528,18 +1532,157 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             boolean acceptBnDpWarning)
             throws Exception {
         validateUpload(file);
+        return storeEditedWorkbookBytes(file.getOriginalFilename(), file.getBytes(), username, period,
+                acceptBnDpWarning);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> saveHandEditFromPreview(Integer fileId, String period, String username,
+            boolean acceptBnDpWarning, List<Map<String, Object>> changes) throws Exception {
+        if (fileId == null) {
+            throw new IllegalArgumentException("缺少文件");
+        }
+        ExcelFileWithAccess src = getDownloadableFile(fileId, username);
+        byte[] patched = applyPreviewCellEdits(src.getFileData(), changes);
+        String name = src.getFileName();
+        if (name == null || !name.toLowerCase(Locale.ROOT).matches(".*\\.(xlsx|xlsm|xls)$")) {
+            name = "手改产销表.xlsx";
+        }
+        Map<String, Object> meta = storeEditedWorkbookBytes(name, patched, username, period, acceptBnDpWarning);
+        if (!Boolean.TRUE.equals(meta.get("need_bn_dp_confirm"))) {
+            meta.put("message", "已保存到手改产销表");
+            meta.put("source_label", "表格保存");
+        }
+        return meta;
+    }
+
+    /** 只改 Luckysheet 里发生变化的格子，其余公式和样式保持原文件。 */
+    private byte[] applyPreviewCellEdits(byte[] source, List<Map<String, Object>> changes) throws Exception {
+        if (changes == null || changes.isEmpty()) {
+            throw new IllegalArgumentException("没有可保存的修改");
+        }
+        if (changes.size() > 8000) {
+            throw new IllegalArgumentException("一次改动过多（" + changes.size()
+                    + " 格），请分次保存，或下载后用 Excel 修改再上传手改");
+        }
+        try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(source, "手改预览保存");
+                ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            for (Map<String, Object> change : changes) {
+                applyOnePreviewCell(wb, change);
+            }
+            wb.write(bos);
+            return bos.toByteArray();
+        }
+    }
+
+    private static void applyOnePreviewCell(Workbook wb, Map<String, Object> change) {
+        if (change == null) {
+            return;
+        }
+        String sheetName = change.get("sheet") == null ? "" : String.valueOf(change.get("sheet")).trim();
+        Sheet sheet = wb.getSheet(sheetName);
+        if (sheet == null) {
+            for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+                if (sheetName.equalsIgnoreCase(wb.getSheetName(i))) {
+                    sheet = wb.getSheetAt(i);
+                    break;
+                }
+            }
+        }
+        if (sheet == null) {
+            throw new IllegalArgumentException("找不到工作表「" + sheetName + "」");
+        }
+        int rowIndex = previewIndex(change.get("r"), "行");
+        int colIndex = previewIndex(change.get("c"), "列");
+        Row row = sheet.getRow(rowIndex);
+        if (row == null) {
+            row = sheet.createRow(rowIndex);
+        }
+        Cell cell = row.getCell(colIndex);
+        if (cell == null) {
+            cell = row.createCell(colIndex);
+        }
+        String where = sheet.getSheetName() + "!" + new CellReference(rowIndex, colIndex).formatAsString();
+        String type = change.get("t") == null ? "" : String.valueOf(change.get("t"));
+        try {
+            if ("f".equals(type)) {
+                String formula = change.get("f") == null ? "" : String.valueOf(change.get("f")).trim();
+                if (formula.startsWith("=")) {
+                    formula = formula.substring(1);
+                }
+                if (formula.isEmpty()) {
+                    cell.setBlank();
+                } else {
+                    cell.setCellFormula(formula);
+                }
+                return;
+            }
+            if ("empty".equals(type)) {
+                cell.setBlank();
+                return;
+            }
+            if ("n".equals(type)) {
+                cell.setCellValue(previewDouble(change.get("v")));
+                return;
+            }
+            if ("b".equals(type)) {
+                cell.setCellValue(Boolean.parseBoolean(String.valueOf(change.get("v"))));
+                return;
+            }
+            cell.setCellValue(change.get("v") == null ? "" : String.valueOf(change.get("v")));
+        } catch (RuntimeException ex) {
+            throw new IllegalArgumentException(where + " 写不进去：" + ex.getMessage(), ex);
+        }
+    }
+
+    private static int previewIndex(Object value, String label) {
+        int index;
+        if (value instanceof Number) {
+            index = ((Number) value).intValue();
+        } else {
+            try {
+                index = Integer.parseInt(String.valueOf(value).trim());
+            } catch (NumberFormatException ex) {
+                throw new IllegalArgumentException(label + "号无效");
+            }
+        }
+        if (index < 0 || index > 20000) {
+            throw new IllegalArgumentException(label + "号超出范围");
+        }
+        return index;
+    }
+
+    private static double previewDouble(Object value) {
+        if (value instanceof Number) {
+            return ((Number) value).doubleValue();
+        }
+        try {
+            return Double.parseDouble(String.valueOf(value).trim());
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("数值无效：" + value);
+        }
+    }
+
+    private Map<String, Object> storeEditedWorkbookBytes(String fileName, byte[] bytes, String username,
+            String period, boolean acceptBnDpWarning) throws Exception {
+        if (bytes == null || bytes.length == 0) {
+            throw new IllegalArgumentException("文件不能为空");
+        }
+        if (bytes.length > MAX_FILE_SIZE) {
+            throw new IllegalArgumentException("文件大小不能超过50MB");
+        }
         String actor = requireUsername(username);
         java.time.YearMonth ym = ModelProdSalesPersonalCollectSupport.parsePeriod(period);
         String periodKey = ModelProdSalesPersonalCollectSupport.periodKey(ym);
         String periodLabel = ModelProdSalesPersonalCollectSupport.periodVersionLabel(ym);
-        byte[] bytes = file.getBytes();
         List<String> bnDpWarnings = java.util.Collections.emptyList();
         List<String> formulaWarnings = java.util.Collections.emptyList();
         byte[] bytesToSave = bytes;
         try (org.apache.poi.ss.usermodel.Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(bytes, "手改产销表校验")) {
             com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderValidator.ValidateResult vr = com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderValidator
                     .validateDetailed(
-                            wb, file.getOriginalFilename(), ym);
+                            wb, fileName, ym);
             if (!vr.issues.isEmpty()) {
                 throw new com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderException(
                         vr.issues, ym, vr.suggestedPeriod);
@@ -1548,7 +1691,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             bnDpWarnings = com.poi.modelprodsales.integrate.ModelProdSalesPlantBottleneckDpValidateSupport
                     .validateAfterEvaluate(wb, null, ym);
             formulaWarnings = com.poi.modelprodsales.integrate.ModelProdSalesMonthTotalFormulaWarnSupport
-                    .scanWorkbook(wb, file.getOriginalFilename());
+                    .scanWorkbook(wb, fileName);
             if (!bnDpWarnings.isEmpty() && !acceptBnDpWarning) {
                 Map<String, Object> confirm = new LinkedHashMap<>();
                 confirm.put("need_bn_dp_confirm", true);
@@ -1556,7 +1699,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 confirm.put("formula_warnings", formulaWarnings);
                 confirm.put("period", periodKey);
                 confirm.put("period_label", periodLabel);
-                confirm.put("file_name", file.getOriginalFilename());
+                confirm.put("file_name", fileName);
                 confirm.put("message", "检测到 " + bnDpWarnings.size()
                         + " 处「瓶颈投产-物料」大于「投产计划-DP」（仅比对 "
                         + periodLabel + " 及之后周；空/0 按 0 对比），"
@@ -1573,7 +1716,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         } catch (com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderException hex) {
             throw new IllegalArgumentException(formatRollupHeaderMessage(hex), hex);
         }
-        ExcelFile saved = saveUploadedBytes(file.getOriginalFilename(), bytesToSave,
+        ExcelFile saved = saveUploadedBytes(fileName, bytesToSave,
                 FILE_CATEGORY_EDITED, actor, periodKey);
         Map<String, Object> meta = toStoredFileMeta(saved, "手改产销表已上传");
         meta.put("period", periodKey);

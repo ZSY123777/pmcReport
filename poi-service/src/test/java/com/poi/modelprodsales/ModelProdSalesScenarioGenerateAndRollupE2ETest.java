@@ -131,12 +131,157 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
         byte[] out = integrate(bundle, true);
         try (Workbook wb = open(out, "S6")) {
             Sheet plant = wb.getSheet("1000");
+            Sheet project = wb.getSheet("项目");
             assertNotNull(plant);
-            double atTarget = numericAt(plant, ModelProdSalesLayout.ITEM_MODULE_INPUT, "26/9/1", true);
-            assertTrue(atTarget > 0, "S6 模块投入应落在 26/9/1，实际=" + atTarget);
-            double atSrc = numericAt(plant, ModelProdSalesLayout.ITEM_MODULE_INPUT, "26/8/1", true);
-            assertEquals(0.0, atSrc, 0.51, "S6 源周 8/1 不应再有模块投入");
+            assertNotNull(project);
+            String atTarget = formulaAt(plant, ModelProdSalesLayout.ITEM_MODULE_INPUT, "26/9/1");
+            String atNext = formulaAt(plant, ModelProdSalesLayout.ITEM_MODULE_INPUT, "26/9/8");
+            String bn = projectRef(project, "26/8/1", 1);
+            String moduleRatio = projectRef(project, "26/9/1",
+                    ModelProdSalesConstants.dateTemplateBizOffset(
+                            ModelProdSalesConstants.modulePlantRatioBiz("1000")));
+            String opticsRatio = projectRef(project, "26/9/1",
+                    ModelProdSalesConstants.dateTemplateBizOffset(
+                            ModelProdSalesConstants.opticsPlantRatioBiz("1000")));
+            String ratioOnSource = projectRef(project, "26/8/1",
+                    ModelProdSalesConstants.dateTemplateBizOffset(
+                            ModelProdSalesConstants.modulePlantRatioBiz("1000")));
+            assertTrue(atTarget.contains(bn), "应取源周瓶颈 " + bn + " : " + atTarget);
+            assertTrue(atTarget.contains("MIN"), "光=模=100% 应走不跨 min: " + atTarget);
+            assertTrue(atTarget.contains(moduleRatio), "不跨应取 9/1 模块比例 " + moduleRatio + " : " + atTarget);
+            assertTrue(atTarget.contains(opticsRatio), "不跨应取 9/1 光学比例 " + opticsRatio + " : " + atTarget);
+            assertFalse(atTarget.contains(ratioOnSource), "不应取源周模块比例 " + ratioOnSource + " : " + atTarget);
+            assertFalse(atNext.contains(bn), "没有多出来的模，9/8 不应承接 8/1 这笔: " + atNext);
+            String atSrc = formulaAt(plant, ModelProdSalesLayout.ITEM_MODULE_INPUT, "26/8/1");
+            assertFalse(atSrc.contains(bn), "源周 8/1 不应承接这笔投入: " + atSrc);
         }
+    }
+
+    @Test
+    void generate_moduleInput_samePlantSplitsCoveredAndExcess() throws Exception {
+        DpCase base = DpCase.of("M5", "26/9/1", 0, 4, 1, 0.9, 0.8,
+                1.0, 1.0, null, null, "1000-SZ", false,
+                "1000", "26/7/22", 0);
+        byte[] bundle = buildBundle(base, weekVals -> {
+            put(weekVals, "26/8/1", 0, 1000, 0.9, 0.8, 4, 1, 0.4, 0.6, null, null);
+            put(weekVals, "26/9/1", 0, 0, 0.9, 0.8, 4, 1, 0.4, 0.6, null, null);
+            put(weekVals, "26/9/8", 0, 0, 0.9, 0.8, 4, 1, 0.4, 0.6, null, null);
+        });
+        byte[] out = integrate(bundle, true);
+        try (Workbook wb = open(out, "M5")) {
+            Sheet plant = wb.getSheet("1000");
+            Sheet project = wb.getSheet("项目");
+            assertNotNull(plant);
+            assertNotNull(project);
+            String bn = projectRef(project, "26/8/1", 1);
+            int moduleOff = ModelProdSalesConstants.dateTemplateBizOffset(
+                    ModelProdSalesConstants.modulePlantRatioBiz("1000"));
+            int opticsOff = ModelProdSalesConstants.dateTemplateBizOffset(
+                    ModelProdSalesConstants.opticsPlantRatioBiz("1000"));
+            String atCovered = formulaAt(plant, ModelProdSalesLayout.ITEM_MODULE_INPUT, "26/9/1");
+            String atExcess = formulaAt(plant, ModelProdSalesLayout.ITEM_MODULE_INPUT, "26/9/8");
+            assertTrue(atCovered.contains(bn), atCovered);
+            assertTrue(atCovered.contains("MIN"), atCovered);
+            assertTrue(atCovered.contains(projectRef(project, "26/9/1", moduleOff)), atCovered);
+            assertTrue(atCovered.contains(projectRef(project, "26/9/1", opticsOff)), atCovered);
+            assertTrue(atExcess.contains(bn), atExcess);
+            assertTrue(atExcess.contains("MAX"), atExcess);
+            assertTrue(atExcess.contains(projectRef(project, "26/9/8", moduleOff)), atExcess);
+            assertTrue(atExcess.contains(projectRef(project, "26/9/8", opticsOff)), atExcess);
+        }
+    }
+
+    @Test
+    void generate_moduleInput_example1_bothPensOnModulePlant() throws Exception {
+        DpCase base = DpCase.of("M1", "26/9/1", 0, 4, 1, 0.9, 0.8,
+                null, null, null, null, "1000-SZ", false,
+                "1000", "26/7/22", 0);
+        byte[] bundle = buildBundle(base, weekVals -> {
+            put(weekVals, "26/8/1", 0, 1000, 0.9, 0.8, 4, 1, null, null, null, null);
+            for (String lab : new String[] {"26/9/1", "26/9/8"}) {
+                int col = weekVals.col(lab);
+                setRatio(weekVals.sheet, weekVals.dataStart, col, "1000", true, 0.5);
+                setRatio(weekVals.sheet, weekVals.dataStart, col, "2000", true, 0.5);
+                setRatio(weekVals.sheet, weekVals.dataStart, col, "2000", false, 1.0);
+            }
+        });
+        byte[] out = integrate(bundle, true);
+        try (Workbook wb = open(out, "M1")) {
+            Sheet plant1000 = wb.getSheet("1000");
+            Sheet plant2000 = wb.getSheet("2000");
+            Sheet project = wb.getSheet("项目");
+            assertNotNull(plant1000);
+            assertNotNull(plant2000);
+            assertNotNull(project);
+            String bn = projectRef(project, "26/8/1", 1);
+            int moduleOff = ModelProdSalesConstants.dateTemplateBizOffset(
+                    ModelProdSalesConstants.modulePlantRatioBiz("2000"));
+            int opticsOff = ModelProdSalesConstants.dateTemplateBizOffset(
+                    ModelProdSalesConstants.opticsPlantRatioBiz("2000"));
+            String covered = formulaAt(plant2000, ModelProdSalesLayout.ITEM_MODULE_INPUT, "26/9/1");
+            String excess = formulaAt(plant2000, ModelProdSalesLayout.ITEM_MODULE_INPUT, "26/9/8");
+            assertTrue(covered.contains(bn) && covered.contains("MIN"), covered);
+            assertTrue(covered.contains(projectRef(project, "26/9/1", moduleOff)), covered);
+            assertTrue(covered.contains(projectRef(project, "26/9/1", opticsOff)), covered);
+            assertTrue(excess.contains(bn) && excess.contains("MAX"), excess);
+            assertTrue(excess.contains(projectRef(project, "26/9/8", moduleOff)), excess);
+            assertTrue(excess.contains(projectRef(project, "26/9/8", opticsOff)), excess);
+            String opticsOnly = formulaAt(plant1000, ModelProdSalesLayout.ITEM_MODULE_INPUT, "26/9/1");
+            assertFalse(opticsOnly.contains(bn), "1000 没有模，不写这笔: " + opticsOnly);
+        }
+    }
+
+    @Test
+    void generate_moduleInput_moduleRowAbsent_writesZeroAtOpticsCycle() throws Exception {
+        DpCase base = DpCase.of("M3", "26/9/1", 0, 4, 1, 0.9, 0.8,
+                1.0, null, null, null, "1000-SZ", false,
+                "1000", "26/7/22", 0);
+        byte[] bundle = buildBundle(base, weekVals -> {
+            put(weekVals, "26/8/1", 0, 1000, 0.9, 0.8, 4, 1, 1.0, null, null, null);
+        });
+        byte[] out = integrate(bundle, true);
+        try (Workbook wb = open(out, "M3")) {
+            Sheet plant = wb.getSheet("1000");
+            Sheet project = wb.getSheet("项目");
+            assertNotNull(plant);
+            assertNotNull(project);
+            String bn = projectRef(project, "26/8/1", 1);
+            String moduleRatio = projectRef(project, "26/9/1",
+                    ModelProdSalesConstants.dateTemplateBizOffset(
+                            ModelProdSalesConstants.modulePlantRatioBiz("1000")));
+            String atCycle = formulaAt(plant, ModelProdSalesLayout.ITEM_MODULE_INPUT, "26/9/1");
+            String atNext = formulaAt(plant, ModelProdSalesLayout.ITEM_MODULE_INPUT, "26/9/8");
+            assertTrue(atCycle.contains(bn), atCycle);
+            String flat = atCycle.replace("\r", "").replace("\n", "").replace(" ", "");
+            assertTrue(flat.contains("比例,0"), atCycle);
+            assertFalse(atCycle.contains(moduleRatio), "模整行没有，不读模%格: " + atCycle);
+            assertFalse(atCycle.contains("MIN"), atCycle);
+            assertFalse(atNext.contains(bn), "不跨厂，9/8 不承接 8/1: " + atNext);
+        }
+    }
+
+    private static String formulaAt(Sheet sheet, int itemIndex, String weekLabel) {
+        Cell cell = cellAt(sheet, itemIndex, weekLabel);
+        assertNotNull(cell, weekLabel);
+        assertEquals(CellType.FORMULA, cell.getCellType(), weekLabel);
+        return cell.getCellFormula();
+    }
+
+    /** 项目表数据行偏移（0=销售预测，1=瓶颈物料）对应的单元格引用。 */
+    private static String projectRef(Sheet project, String weekLabel, int dataOffset) {
+        Row header = project.getRow(ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1);
+        assertNotNull(header);
+        int col = -1;
+        for (int c = 0; c < header.getLastCellNum(); c++) {
+            Cell cell = header.getCell(c);
+            if (cell != null && weekLabel.equals(cell.toString().trim())) {
+                col = c;
+                break;
+            }
+        }
+        assertTrue(col >= 0, "项目表没有周列 " + weekLabel);
+        int excelRow = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW + 1 + dataOffset;
+        return ModelProdSalesExcelUtils.cellRef(col, excelRow);
     }
 
     @Test
